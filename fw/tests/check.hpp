@@ -1,0 +1,54 @@
+#pragma once
+
+// Minimal test helper. The framework has no test dependency yet; switch to ament_cmake_gtest
+// once the build moves to the ROS environment.
+
+#include <cstdio>
+#include <functional>
+#include <vector>
+
+namespace fwtest {
+
+inline int& failures() {
+    static int n = 0;
+    return n;
+}
+
+struct Case {
+    const char* name;
+    void (*fn)();
+};
+
+inline std::vector<Case>& cases() {
+    static std::vector<Case> c;
+    return c;
+}
+
+struct Register {
+    Register(const char* name, void (*fn)()) { cases().push_back({name, fn}); }
+};
+
+inline int run_all() {
+    for (const auto& c : cases()) {
+        const int before = failures();
+        c.fn();
+        std::printf("%s %s\n", failures() == before ? "[ ok ]" : "[FAIL]", c.name);
+    }
+    std::printf("%d failure(s)\n", failures());
+    return failures() == 0 ? 0 : 1;
+}
+
+}  // namespace fwtest
+
+#define TEST_CASE(name)                                       \
+    static void name();                                       \
+    static ::fwtest::Register name##_reg(#name, &name);       \
+    static void name()
+
+#define CHECK(cond)                                                                  \
+    do {                                                                             \
+        if (!(cond)) {                                                               \
+            ++::fwtest::failures();                                                  \
+            std::printf("  %s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #cond);   \
+        }                                                                            \
+    } while (0)

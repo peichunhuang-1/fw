@@ -1,0 +1,87 @@
+// Compile-fail cases for FW_REGISTER_ALGORITHM; CMake builds each with -DCASE_<name>.
+
+#include <map>
+
+#include "fw/fw.hpp"
+
+void two_in(const int&, const int&, int&) {}
+void one_in(const int&, int&) {}
+void double_in(const double&, int&) {}
+void optional_in(fw::Optional<const int&>, int&) {}
+void map_in(const std::map<int, int>&, int&) {}
+void map_out(const int&, std::map<int, int>&) {}
+
+#if defined(CASE_two_triggers)
+FW_REGISTER_ALGORITHM(two_in, INPUTS(("a", int, trigger), ("b", int, trigger)), OUTPUTS(("o", int)));
+#elif defined(CASE_no_trigger)
+FW_REGISTER_ALGORITHM(one_in, INPUTS(("a", int, latest)), OUTPUTS(("o", int)));
+#elif defined(CASE_wrong_type)
+FW_REGISTER_ALGORITHM(double_in, INPUTS(("a", int, trigger)), OUTPUTS(("o", int)));
+#elif defined(CASE_optional_on_trigger)
+FW_REGISTER_ALGORITHM(optional_in, INPUTS(("a", int, trigger)), OUTPUTS(("o", int)));
+#elif defined(CASE_comma_in_input_type)
+FW_REGISTER_ALGORITHM(map_in, INPUTS(("m", std::map<int, int>, trigger)), OUTPUTS(("o", int)));
+#elif defined(CASE_comma_in_output_type)
+FW_REGISTER_ALGORITHM(map_out, INPUTS(("a", int, trigger)), OUTPUTS(("m", std::map<int, int>)));
+#elif defined(CASE_misspelled_option)
+FW_REGISTER_ALGORITHM(one_in, INPUTS(("a", int, trigger, QUEU(1, drop_oldest))), OUTPUTS(("o", int)));
+#elif defined(CASE_misspelled_policy)
+FW_REGISTER_ALGORITHM(one_in, INPUTS(("a", int, triger)), OUTPUTS(("o", int)));
+#elif defined(CASE_unknown_clause)
+FW_REGISTER_ALGORITHM(one_in, INPUT(("a", int, trigger)), OUTPUTS(("o", int)));
+#elif defined(CASE_unknown_block_option)
+FW_REGISTER_ALGORITHM(one_in, INPUTS(("a", int, trigger)), OUTPUTS(("o", int)), OPTIONS(REENTRANT));
+#elif defined(CASE_stream_on_input)
+FW_REGISTER_ALGORITHM(one_in, INPUTS(("a", int, trigger, STREAM(10))), OUTPUTS(("o", int)));
+#else
+struct H {
+    void on_a(const int&, int&) {}
+    void on_a_p(const int&, const int&, int&) {}
+    void on_b(const int&) {}
+    void on_b_d(const int&, double&) {}
+    void cfg() {}
+};
+struct Other { void f(const int&) {} };
+struct NoCall {};
+#if defined(CASE_uses_unknown)
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
+    ON(("a", int, trigger), &H::on_a_p, USES("nope"), EMITS("o")), ON(("b", int, trigger), &H::on_b));
+#elif defined(CASE_uses_trigger_port)
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
+    ON(("a", int, trigger), &H::on_a_p, USES("b"), EMITS("o")), ON(("b", int, trigger), &H::on_b));
+#elif defined(CASE_emits_unknown)
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
+    ON(("a", int, trigger), &H::on_a, EMITS("o")), ON(("b", int, trigger), &H::on_a, EMITS("x")));
+#elif defined(CASE_latest_unused)
+FW_REGISTER_ALGORITHM_CLASS(H, INPUTS(("p", int, latest)), OUTPUTS(("o", int)),
+    ON(("a", int, trigger), &H::on_a, EMITS("o")), ON(("b", int, trigger), &H::on_b));
+#elif defined(CASE_output_not_emitted)
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
+    ON(("a", int, trigger), &H::on_b), ON(("b", int, trigger), &H::on_b));
+#elif defined(CASE_multi_with_trigger_inputs)
+FW_REGISTER_ALGORITHM_CLASS(H, INPUTS(("c", int, trigger)), OUTPUTS(("o", int)),
+    ON(("a", int, trigger), &H::on_a, EMITS("o")), ON(("b", int, trigger), &H::on_b));
+#elif defined(CASE_reentrant_multi)
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
+    ON(("a", int, trigger), &H::on_a, EMITS("o")), ON(("b", int, trigger), &H::on_b), OPTIONS(FW_REENTRANT));
+#elif defined(CASE_handler_param_type)
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
+    ON(("a", int, trigger), &H::on_b_d, EMITS("o")), ON(("b", int, trigger), &H::on_b));
+#elif defined(CASE_handler_other_class)
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
+    ON(("a", int, trigger), &H::on_a, EMITS("o")), ON(("b", int, trigger), &Other::f));
+#elif defined(CASE_lifecycle_emits)
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
+    ON(("a", int, trigger), &H::on_a, EMITS("o")), ON_CONFIGURE(&H::cfg, EMITS("o")));
+#elif defined(CASE_class_without_call_op)
+FW_REGISTER_ALGORITHM_CLASS(NoCall, INPUTS(("a", int, trigger)));
+#elif defined(CASE_unknown_handler_option)
+FW_REGISTER_ALGORITHM_CLASS(H, OUTPUTS(("o", int)),
+    ON(("a", int, trigger), &H::on_a, EMIT("o")), ON(("b", int, trigger), &H::on_b));
+#elif defined(CASE_init_on_trigger)
+FW_REGISTER_ALGORITHM(one_in, INPUTS(("a", int, trigger, INIT(0))), OUTPUTS(("o", int)));
+#elif defined(CASE_driver_params)
+void drv(fw::DriverContext&) {}
+FW_REGISTER_DRIVER(drv, OUTPUTS(("o", int)), PARAMS(int));
+#endif
+#endif
