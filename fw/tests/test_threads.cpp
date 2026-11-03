@@ -1,0 +1,275 @@
+// Block threads (§4.3): THREADS and the graph's override, fw::parallel_for, the budget check at load, the
+// configure-time detection and the process check.
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <numeric>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "check.hpp"
+#include "fw/fw.hpp"
+
+using namespace std::chrono_literals;
+
+namespace {
+
+std::mutex mu;
+std::vector<std::size_t> budgets;          // ctx.threads() seen
+std::set<std::thread::id> ids;             // threads that ran parallel bodies
+std::atomic<long long> sum{0};
+std::atomic<int> nested_same{0};
+
+struct NoSvc {
+    struct Request {};
+    struct Response {};
+};
+
+struct Par {
+    void operator()(fw::Context& ctx, const int& n) {
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            budgets.push_back(ctx.threads());
+        }
+        if (n < 0) {  // the first exception reaches the handler
+            fw::parallel_for(ctx, 0, 100, [](std::size_t i) {
+                if (i == 37) throw std::runtime_error("bad element");
+            });
+        }
+        fw::parallel_for(ctx, 0, static_cast<std::size_t>(n), [&](std::size_t i) {
+            sum += static_cast<long long>(i);
+            const auto outer = std::this_thread::get_id();
+            fw::parallel_for(ctx, 0, 3, [&](std::size_t) {  // nested: sequential, on the same thread
+                if (std::this_thread::get_id() == outer) ++nested_same;
+            });
+            std::this_thread::sleep_for(std::chrono::microseconds(50));
+            std::lock_guard<std::mutex> lk(mu);
+            ids.insert(std::this_thread::get_id());
+        });
+    }
+};
+
+// ctx.call is not allowed inside a parallel body
+struct ParCall {
+    void on_x(fw::Context& ctx, const int&) {
+        fw::parallel_for(ctx, 0, 4, [&](std::size_t) { ctx.call("svc", NoSvc::Request{}); });
+    }
+    void on_reply(const fw::Reply<NoSvc>&) {}
+};
+
+// Starts n threads in its constructor (configure) or on the first message (later), kept until destroyed
+template <int N, bool Lazy>
+struct Spawner {
+    Spawner() {
+        if (!Lazy) start();
+    }
+    ~Spawner() {
+        stop = true;
+        for (auto& t : ts) t.join();
+    }
+    void start() {
+        for (int k = 0; k < N; ++k)
+            ts.emplace_back([this] {
+                while (!stop) std::this_thread::sleep_for(2ms);
+            });
+    }
+    void on_x(const int&) {
+        if (Lazy && ts.empty()) start();
+    }
+    std::vector<std::thread> ts;
+    std::atomic<bool> stop{false};
+};
+using Eager2 = Spawner<2, false>;
+using Lazy3 = Spawner<3, true>;
+
+}  // namespace
+
+FW_REGISTER_TYPE(NoSvc::Request, "test/NoSvc_Request")
+FW_REGISTER_TYPE(NoSvc::Response, "test/NoSvc_Response")
+FW_REGISTER_ALGORITHM_CLASS(Par, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), OPTIONS(THREADS(4), FW_REENTRANT));
+FW_REGISTER_ALGORITHM_CLASS(ParCall, ON(("x", int, trigger), &ParCall::on_x, USES("svc")),
+                            CALLS(("svc", NoSvc), &ParCall::on_reply), OPTIONS(THREADS(2)));
+FW_REGISTER_ALGORITHM_CLASS(Eager2, ON(("x", int, trigger), &Eager2::on_x));
+FW_REGISTER_ALGORITHM_CLASS(Lazy3, ON(("x", int, trigger), &Lazy3::on_x), OPTIONS(THREADS(2)));
+
+namespace {
+
+struct Logs {
+    std::mutex mu;
+    std::vector<std::string> lines;
+    fw::LogSink sink() {
+        return [this](fw::Severity, const std::string& m) {
+            std::lock_guard<std::mutex> lk(mu);
+            lines.push_back(m);
+        };
+    }
+    int count(const std::string& part) {
+        std::lock_guard<std::mutex> lk(mu);
+        return static_cast<int>(std::count_if(lines.begin(), lines.end(),
+                                               [&](const std::string& l) { return l.find(part) != std::string::npos; }));
+    }
+};
+
+bool has(const std::vector<std::string>& v, const std::string& part) {
+    for (const auto& s : v)
+        if (s.find(part) != std::string::npos) return true;
+    std::printf("  missing: %s\n", part.c_str());
+    for (const auto& s : v) std::printf("    have: %s\n", s.c_str());
+    return false;
+}
+
+const fw::BlockThreadStats* thread_stats(const fw::BoxStats& s, const std::string& block) {
+    for (const auto& t : s.threads)
+        if (t.block == block) return &t;
+    return nullptr;
+}
+
+}  // namespace
+
+TEST_CASE(parallel_for_uses_the_block_budget) {
+    budgets.clear();
+    ids.clear();
+    sum = 0;
+    nested_same = 0;
+    Logs logs;
+    fw::GraphSpec g;
+    g.add("p", "Par");
+    fw::Container c(g, {nullptr, logs.sink()});
+    CHECK(c.configure() == fw::Result::ok);
+    CHECK(c.activate() == fw::Result::ok);
+    for (int k = 0; k < 3; ++k) c.push("p.x", fw::make_msg(200, fw::Time{k}));  // reentrant: may run together
+    CHECK(c.wait_quiescent(5s));
+    CHECK(sum == 3LL * (199 * 200 / 2));
+    CHECK(nested_same == 3 * 200 * 3);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(budgets.size() == 3 && budgets[0] == 4);
+        CHECK(ids.size() > 1);  // the pool took part
+    }
+    const auto s = c.stats();
+    const auto* t = thread_stats(s, "p");
+    CHECK(t && t->threads == 4 && t->pool == 3);  // one pool of THREADS - 1, made once
+    CHECK(logs.count("exceeds its thread budget") == 0);
+    // the first exception reaches the handler
+    c.push("p.x", fw::make_msg(-1, fw::Time{9}));
+    CHECK(c.wait_quiescent(5s));
+    CHECK(logs.count("threw: bad element") == 1);
+    c.shutdown();
+    // ctx.call inside the body is refused
+    fw::GraphSpec g2;
+    g2.add("pc", "ParCall");
+    fw::Container c2(g2, {nullptr, logs.sink()});
+    CHECK(c2.configure() == fw::Result::ok && c2.activate() == fw::Result::ok);
+    c2.push("pc.x", fw::make_msg(1, fw::Time{1}));
+    CHECK(c2.wait_quiescent(5s));
+    CHECK(logs.count("threw: fw: ctx.call inside fw::parallel_for") == 1);
+    c2.shutdown();
+}
+
+TEST_CASE(graph_override_and_sequential_budget) {
+    budgets.clear();
+    ids.clear();
+    sum = 0;
+    fw::GraphSpec g;
+    g.add("p", "Par");
+    g.block("p").threads = 1;
+    fw::Container c(g);
+    CHECK(c.configure() == fw::Result::ok);
+    CHECK(c.activate() == fw::Result::ok);
+    c.push("p.x", fw::make_msg(50, fw::Time{1}));
+    CHECK(c.wait_quiescent(5s));
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(budgets.size() == 1 && budgets[0] == 1 && ids.size() == 1);  // THREADS 1: on the calling thread only
+    }
+    const auto s = c.stats();
+    const auto* t = thread_stats(s, "p");
+    CHECK(t && t->threads == 1 && t->pool == 0 && sum == 49 * 50 / 2);
+    c.shutdown();
+}
+
+TEST_CASE(thread_budget_at_load) {
+    auto report = [](const fw::GraphSpec& g) { return fw::Container(g, {nullptr, {}, "a"}).validate(); };
+    fw::GraphSpec g;
+    g.cores = 6;
+    g.box("a").workers = 4;
+    g.box("b").workers = 2;
+    g.add("p", "Par", "a").add("q", "Lazy3", "b");
+    const auto r = report(g);
+    CHECK(has(r.warnings, "box 'a' needs 7 threads (workers + THREADS - 1 of its blocks), more than the 6 cores of the target machine"));
+    CHECK(has(r.warnings, "the boxes need 10 threads together, more than the 6 cores of the target machine"));
+    g.cores = 16;
+    for (const auto& w : report(g).warnings) CHECK(w.find("cores") == std::string::npos);
+    g.cores.reset();
+    g.cores = 1000;
+    g.block("q").threads = 0;
+    CHECK(has(report(g).errors, "block 'q': threads must be at least 1"));
+}
+
+TEST_CASE(threads_created_at_configure_are_named) {
+    Logs logs;
+    fw::GraphSpec g;
+    g.add("e", "Eager2");
+    fw::Container c(g, {nullptr, logs.sink()});
+    CHECK(c.configure() == fw::Result::ok);
+    CHECK(logs.count("block 'e' created 2 thread(s) in its constructor / ON_CONFIGURE / ON_ACTIVATE but declares THREADS(1)") == 1);
+    const auto s = c.stats();
+    const auto* t = thread_stats(s, "e");
+    CHECK(t && t->configure_created == 2);
+    c.shutdown();
+    // declared: no warning
+    Logs ok;
+    g.block("e").threads = 3;
+    fw::Container d(g, {nullptr, ok.sink()});
+    CHECK(d.configure() == fw::Result::ok);
+    CHECK(ok.count("created 2 thread(s)") == 0);
+    d.shutdown();
+}
+
+TEST_CASE(process_check_catches_later_threads) {
+    Logs logs;
+    fw::GraphSpec g;
+    g.box("box").stats_window = 30ms;
+    g.add("l", "Lazy3");  // THREADS(2): one extra allowed, creates 3 on its first message
+    fw::Container c(g, {nullptr, logs.sink()});
+    CHECK(c.configure() == fw::Result::ok);
+    CHECK(c.activate() == fw::Result::ok);
+    std::this_thread::sleep_for(100ms);
+    CHECK(logs.count("exceeds its thread budget") == 0);
+    c.push("l.x", fw::make_msg(1, fw::Time{1}));
+    CHECK(c.wait_quiescent(1s));
+    for (int k = 0; k < 100 && logs.count("exceeds its thread budget") == 0; ++k) std::this_thread::sleep_for(10ms);
+    CHECK(logs.count("box 'box' exceeds its thread budget: 3 thread(s) more than after activate, 1 declared") == 1);
+    std::this_thread::sleep_for(100ms);
+    CHECK(logs.count("exceeds its thread budget") == 1);  // once, while it stays over
+    const auto s = c.stats();
+    CHECK(s.process_threads.checked && s.process_threads.allowed == 1 &&
+          s.process_threads.current - s.process_threads.baseline == 3);
+    c.shutdown();
+}
+
+TEST_CASE(process_check_is_off_with_several_boxes) {
+    Logs la, lb;
+    fw::GraphSpec g;
+    g.box("a").stats_window = 30ms;
+    g.box("b").stats_window = 30ms;
+    g.add("l", "Lazy3", "a").add("m", "Lazy3", "b");
+    fw::Container a(g, {nullptr, la.sink(), "a"});
+    fw::Container b(g, {nullptr, lb.sink(), "b"});
+    CHECK(a.configure() == fw::Result::ok && b.configure() == fw::Result::ok);
+    CHECK(a.activate() == fw::Result::ok && b.activate() == fw::Result::ok);
+    a.push("l.x", fw::make_msg(1, fw::Time{1}));
+    CHECK(a.wait_quiescent(1s));
+    std::this_thread::sleep_for(150ms);
+    CHECK(la.count("exceeds its thread budget") == 0);
+    CHECK(la.count("several boxes run in this process") == 1);
+    CHECK(!a.stats().process_threads.checked);
+    a.shutdown();
+    b.shutdown();
+}
+
+int main() { return fwtest::run_all(); }

@@ -9,10 +9,13 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "fw/call.hpp"
 #include "fw/descriptor.hpp"
 #include "fw/time.hpp"
 
@@ -20,35 +23,87 @@ namespace fw {
 
 using namespace std::chrono_literals;
 
-// ---- Graph (M1: built in code) ----
-struct GraphSpec {
-    struct Block {
-        std::string name;                         // instance name
-        std::string type;                         // registered block name
-        std::map<std::string, QueueSpec> queue;   // per-port queue override
-        std::map<std::string, MaxWait> max_wait;  // per-port MAX_WAIT override
-    };
-    struct Edge {
-        std::string from;  // "block.output"
-        std::string to;    // "block.input"
-    };
-
-    std::string box = "box";
+// ---- Graph (the whole graph, all process boxes; from M3 parsed from the graph file) ----
+// Per-box settings (§4.3 §5)
+struct BoxSpec {
     std::size_t workers = 2;
     Duration stop_timeout = 5s;  // driver join + drain on deactivate (§5)
     Duration stats_window = 1s;  // cross-handler blocking detection window (§4.3)
     // Samples a port needs before it is judged with the default allowed wait (mean arrival interval);
     // fewer samples carry over to the next window. Ports with an explicit MAX_WAIT are judged on any sample.
     std::size_t detection_min_samples = 20;
+    // Taps (§4.10): where recordings go (<tap_dir>/<box>-<time>.mcap; empty: taps cannot record) and how many
+    // tapped messages may wait for the tap thread before new ones are dropped
+    std::string tap_dir;
+    std::size_t tap_queue = 256;
+};
+
+// Cross-box QoS override of one connection (§4.3); unset fields keep the derived value
+struct QosOverride {
+    std::optional<Reliability> reliability;
+    std::optional<std::size_t> depth;
+};
+
+inline constexpr const char* kDefaultBox = "box";
+
+// The external ROS service of a ros_service_in / ros_service_out block (§4.7)
+struct RosService {
+    std::string name;                           // e.g. /localization/initialize
+    std::optional<Duration> timeout;            // ros_service_in: required, the call's TIMEOUT
+    std::optional<std::size_t> max_inflight;    // ros_service_in: the call's MAX_INFLIGHT (default 1)
+};
+
+// A tap on an output (§4.10): record to mcap and / or publish on /fw/tap/<box>/<block>/<port>
+struct TapSpec {
+    std::string output;  // "block.port"
+    bool record = false;
+    bool publish = false;
+};
+
+struct GraphSpec {
+    struct Block {
+        std::string name;                         // instance name
+        std::string type;                         // registered block name
+        std::string box;                          // its process box; empty: the default box "box"
+        std::map<std::string, QueueSpec> queue;   // per-port queue override
+        std::map<std::string, MaxWait> max_wait;  // per-port MAX_WAIT override
+        std::map<std::string, RosPort> ros;       // ROS boundary blocks: per-port topic binding
+        RosService service;                       // ROS service blocks
+        std::optional<std::size_t> threads;       // THREADS override (§4.3), at least 1
+    };
+    struct Edge {
+        std::string from;  // "block.output"
+        std::string to;    // "block.input"
+        std::optional<QosOverride> qos;  // cross-box connections only
+    };
+
+    // Declared boxes. Undeclared, the default box "box" has default settings; once any box is declared,
+    // every block names a declared box (blocks without one are in "box", which must then be declared).
+    std::map<std::string, BoxSpec> boxes;
     std::vector<Block> blocks;
     std::vector<Edge> edges;
+    std::vector<TapSpec> taps;  // initial taps; Container::set_tap changes them while running
+    // Cores of the target machine, for the thread budget check (§4.3; fw_project.yaml from M3). Unset: this machine's
+    std::optional<std::size_t> cores;
 
-    GraphSpec& add(std::string name, std::string type) {
-        blocks.push_back({std::move(name), std::move(type), {}, {}});
+    // Declares a box (if needed) and returns its settings: g.box("slam").workers = 4;
+    BoxSpec& box(const std::string& name) { return boxes[name]; }
+    GraphSpec& add(std::string name, std::string type, std::string box = {}) {
+        blocks.push_back({std::move(name), std::move(type), std::move(box), {}, {}, {}, {}, {}});
         return *this;
     }
-    GraphSpec& connect(std::string from, std::string to) {
-        edges.push_back({std::move(from), std::move(to)});
+    // A block instance by name; throws std::out_of_range
+    Block& block(const std::string& name) {
+        for (auto& b : blocks)
+            if (b.name == name) return b;
+        throw std::out_of_range("fw: no block instance '" + name + "' in the graph");
+    }
+    GraphSpec& connect(std::string from, std::string to, std::optional<QosOverride> qos = {}) {
+        edges.push_back({std::move(from), std::move(to), qos});
+        return *this;
+    }
+    GraphSpec& tap(std::string output, bool record, bool publish) {
+        taps.push_back({std::move(output), record, publish});
         return *this;
     }
 };
@@ -92,6 +147,7 @@ struct PortStats {
     std::uint64_t received = 0;
     std::uint64_t dropped = 0;    // queue overflow
     std::uint64_t discarded = 0;  // blocked items discarded when draining (§4.3)
+    std::uint64_t expired = 0;    // SERVES ports: requests whose call ended (timeout) before the provider took them
     bool blocking_detection = false;   // cross-handler blocking detection applies to this port
     std::size_t detection_records = 0; // records held for that detection (bounded by one stats window)
     LatencyStats wait;     // runnable -> start of the handler (real time): the delay the scheduler adds
@@ -121,8 +177,116 @@ struct HandlerStats {
     Duration exec_max{};
 };
 
+// Call connections (§4.3): every call ends in exactly one of ok / failed / timeout / unavailable / busy /
+// abandoned; late counts replies that arrived after the caller had its answer (usually a timeout).
+struct CallStats {
+    std::string block;
+    std::string port;
+    std::uint64_t sent = 0, ok = 0, failed = 0, timeouts = 0, unavailable = 0, busy = 0, abandoned = 0, late = 0;
+};
+
+struct BlockHealth {
+    std::string block;
+    Health health = Health::ok;
+    std::string message;  // the latest ctx.report() (§5)
+};
+
+// Cross-box connections (§4.3 §5)
+struct RemoteOutStats {
+    std::string block;
+    std::string port;
+    std::string topic;
+    std::uint64_t sent = 0;
+    std::uint64_t failed = 0;  // serialization or publish failures
+    LatencyStats serialize;    // time to serialize and publish, on the worker that ran the handler
+    std::uint64_t bytes = 0;      // serialized size, total (mean: bytes / sent)
+    std::uint64_t max_bytes = 0;  // the largest message: large state is better kept in one box (§4.3)
+};
+
+struct RemoteInStats {
+    std::string topic;  // one subscription per (source output, this box, latest or not)
+    bool latest = false;  // the subscription for latest inputs (transient_local, from activate to deactivate)
+    std::uint64_t received = 0;
+    std::uint64_t lost = 0;          // sequence gaps: dropped on the way (best_effort)
+    std::uint64_t not_active = 0;    // arrived while the box was not active (deactivate)
+    std::uint64_t type_mismatch = 0; // the content type differs from the expected one (block versions differ)
+    std::uint64_t malformed = 0;     // envelope or content could not be deserialized
+};
+
+// ROS boundary topics (§4.7 §4.12 §5)
+struct RosInStats {
+    std::string block;
+    std::string port;
+    std::string topic;
+    std::uint64_t received = 0;
+    std::uint64_t zero_stamp = 0;        // stamp: header, header.stamp was zero: dropped
+    std::uint64_t not_active = 0;        // arrived while the box was not active
+    std::uint64_t malformed = 0;         // could not be deserialized
+    std::uint64_t qos_incompatible = 0;  // a publisher's QoS is incompatible with the subscription
+};
+
+struct RosOutStats {
+    std::string block;
+    std::string port;
+    std::string topic;
+    std::uint64_t sent = 0;
+    std::uint64_t failed = 0;            // serialization or publish failures
+    std::uint64_t qos_incompatible = 0;  // a subscriber's QoS is incompatible with the publisher
+    LatencyStats serialize;              // time to serialize and publish, on the worker that sent it
+};
+
+// ROS services (§4.7): ros_service_in requests from external clients; ros_service_out forwarded calls
+struct RosServiceStats {
+    std::string block;
+    std::string service;
+    std::uint64_t requests = 0;
+    std::uint64_t unanswered = 0;   // ros_service_in: failed calls left without a response (no on_error)
+    std::uint64_t unavailable = 0;  // ros_service_out: the external service was not available
+};
+
+// Taps (§4.10 §5)
+struct TapStats {
+    std::string block;
+    std::string port;
+    std::string topic;
+    bool record = false;
+    bool publish = false;
+    std::uint64_t queued = 0;
+    std::uint64_t written = 0;        // handed to the recorder / publisher
+    std::uint64_t dropped = 0;        // the tap queue was full, or left over when deactivate ran out of time
+    std::uint64_t failed = 0;         // the view conversion, serialization or the sink threw
+    std::uint64_t stamp_invalid = 0;  // a negative envelope stamp (recorded with publish_time 0)
+    std::uint64_t bytes = 0;
+};
+
+// Threads (§4.3 §5)
+struct BlockThreadStats {
+    std::string block;
+    std::size_t threads = 1;         // THREADS, after the graph's override
+    std::size_t pool = 0;            // threads of its fw::parallel_for pool (0 until first used)
+    std::int64_t configure_created = 0;  // process threads added by its constructor, ON_CONFIGURE and ON_ACTIVATE
+};
+
+struct ProcessThreadStats {
+    bool checked = false;        // false: unsupported platform, or several boxes in this process
+    std::int64_t current = 0;    // process threads at the last check
+    std::int64_t baseline = 0;   // after activate
+    std::int64_t framework = 0;  // added by the framework since (fw::parallel_for pools)
+    std::int64_t allowed = 0;    // declared threads not yet created at the baseline
+};
+
 struct BoxStats {
     std::vector<PortStats> ports;
+    std::vector<RemoteOutStats> remote_out;
+    std::vector<RemoteInStats> remote_in;
+    std::vector<RosInStats> ros_in;
+    std::vector<RosOutStats> ros_out;
+    std::vector<RosServiceStats> ros_services;
+    std::vector<TapStats> taps;
+    std::vector<BlockThreadStats> threads;
+    ProcessThreadStats process_threads;
+    std::vector<CallStats> calls;
+    std::vector<BlockHealth> health;
     std::vector<OutputStats> outputs;
     std::vector<HandlerStats> handlers;
     std::uint64_t discarded_blocked = 0;  // blocked data discarded when draining (§4.3)
@@ -136,11 +300,92 @@ enum class Result {
     restart_required,  // stop_timeout exceeded: the process must be restarted (§5)
 };
 
+// Result of Container::push (M2): the cross-box receiver counts rejections by reason
+enum class PushResult { accepted, not_active, no_such_port, type_mismatch, zero_stamp };
+
+const char* to_string(PushResult r);
+
+// A cross-box connection seen from this box (§4.3). The ROS boundary creates one publisher per RemoteOut
+// and one subscription per RemoteIn; indices are stable from configure to cleanup.
+struct RemoteEndpoint {
+    std::string topic;          // /fw/<source box>/<block>/<port>
+    TypeId wire;                // content type (.msg form)
+    TypeId type;                // port type (differs from wire for TypeAdapter types)
+    const WireCodec* codec = nullptr;
+    Reliability reliability = Reliability::best_effort;
+    std::size_t depth = 1;
+    Durability durability = Durability::volatile_;  // transient_local when a connection feeds a latest input
+    // RemoteIn only: feeds latest inputs only. Its subscription is transient_local and lives from activate to
+    // deactivate, so each activation gets the source's last message (§4.3); otherwise it lives from configure.
+    bool latest = false;
+};
+
+// Events the ROS boundary reports for a RemoteIn
+enum class RemoteEvent { lost, type_mismatch, malformed };
+
+// A ROS boundary port of this box (§4.7 §4.12): a ROS input block's output, subscribed, or a ROS output block's
+// input, published. Indices are stable from configure to cleanup.
+struct RosEndpoint {
+    std::string block;
+    std::string port;
+    std::string topic;
+    TypeId wire;  // .msg form
+    TypeId type;  // port type
+    const WireCodec* codec = nullptr;
+    RosStamp stamp = RosStamp::receive;
+    Reliability reliability = Reliability::reliable;
+    std::size_t depth = 10;
+    Durability durability = Durability::volatile_;
+    bool tf = false;  // a tf_out port: published inside a TFMessage on /tf or /tf_static (topic), shared per box
+};
+
+enum class RosEvent { malformed, qos_incompatible };
+
+// A ROS service block of this box (§4.7); indices are stable from configure to cleanup
+struct RosServiceEndpoint {
+    std::string block;
+    std::string service;
+    TypeId request;
+    TypeId response;
+    const void* ops = nullptr;  // fw::ros::ServiceOps
+};
+
+// A tapped output of this box (§4.10); indices are stable from configure to cleanup, new taps are appended
+struct TapEndpoint {
+    std::string block;
+    std::string port;
+    std::string topic;  // /fw/tap/<box>/<block>/<port>
+    TypeId type;        // port type
+    TypeId schema;      // what is recorded: the .msg form, or the view
+    bool view = false;
+    bool record = false;
+    bool publish = false;
+};
+
+// Completes a call that crosses the ROS boundary
+using RosCallDone = std::function<void(CallStatus, AnyMsg response, std::string error)>;
+
 class Container {
 public:
     struct Options {
         std::shared_ptr<Clock> clock;  // default: SystemClock
         LogSink log;                   // default: stderr
+        std::string box{};             // the box this container runs; empty: the only box of the graph
+        // Sends a cross-box output (index into remote_outputs()), called on the worker after the handler
+        // returned (R4); returns the serialized size. It may throw; the failure is counted and logged.
+        // Unset: cross-box outputs are dropped.
+        std::function<std::size_t(std::size_t, const AnyMsg&)> egress{};
+        // Publishes to a ROS output (index into ros_outputs()), called where the message is delivered: on the
+        // worker after the handler returned, or on the thread of a cross-box / ROS receive. It may throw; the
+        // failure is counted and logged. Unset: ROS outputs are dropped.
+        std::function<void(std::size_t, const AnyMsg&)> ros_egress{};
+        // Forwards a call to a ros_service_out's external service (index into ros_services_out()); done is called
+        // once with the outcome, from any thread. Returns a function that forgets the pending ROS request, used
+        // when the call ends without its reply. Unset: such calls are answered unavailable.
+        std::function<std::function<void()>(std::size_t, const AnyMsg&, RosCallDone)> ros_call{};
+        // Records / publishes one tapped message (index into taps(); the endpoint as it was when the message was
+        // queued), serialized, on the box's tap thread. It may throw; the failure is counted and logged once.
+        std::function<void(std::size_t, const TapEndpoint&, const AnyMsg&, const std::uint8_t*, std::size_t)> tap_sink{};
     };
 
     explicit Container(GraphSpec graph);
@@ -160,25 +405,59 @@ public:
     Result shutdown();
     LifecycleState state() const;
 
-    // Delivers a message to an input port from outside the box ("block.input"), as the ROS boundary will.
-    // Thread-safe against lifecycle transitions. Returns false when the port does not exist, the type
-    // differs, or the box is not active (deactivate stops external input before draining, §5).
-    // Takes Msg<T> (built with fw::make_msg) so the payload is never a const object (§4.2 ownership).
+    // Delivers a message to an input port from outside the box ("block.input"), as the ROS boundary does.
+    // Thread-safe against lifecycle transitions; only accepted while active (deactivate stops external input
+    // before draining, §5). Takes Msg<T> (built with fw::make_msg) so the payload is never a const object
+    // (§4.2 ownership).
     template <class T>
-    bool push(const std::string& port, Msg<T> msg) {
+    PushResult push(const std::string& port, Msg<T> msg) {
         return push_any(port, std::move(msg).any());
     }
+    // Type-erased form, for the cross-box receiver
+    PushResult push_any(const std::string& port, AnyMsg msg);
+
+    // Cross-box connections of this box, valid from configure to cleanup
+    std::vector<RemoteEndpoint> remote_outputs() const;
+    std::vector<RemoteEndpoint> remote_inputs() const;
+    // Delivers a received cross-box message to every input it feeds in this box
+    PushResult push_remote(std::size_t remote_in, AnyMsg msg);
+    void note_remote(std::size_t remote_in, RemoteEvent e, std::uint64_t n = 1);
+    // ROS boundary ports of this box, valid from configure to cleanup
+    std::vector<RosEndpoint> ros_inputs() const;
+    std::vector<RosEndpoint> ros_outputs() const;
+    // Delivers a message received on a ROS input. header_stamp: the message's header.stamp (types with a header);
+    // the envelope stamp follows the port's RosStamp setting (§4.3).
+    PushResult push_ros(std::size_t ros_in, std::shared_ptr<void> payload, std::optional<Time> header_stamp);
+    // qos_incompatible also reports the boundary block degraded, with detail (the offending QoS policy)
+    void note_ros_in(std::size_t ros_in, RosEvent e, const std::string& detail = {});
+    void note_ros_out(std::size_t ros_out, RosEvent e, const std::string& detail = {});
+    // ROS service blocks of this box, valid from configure to cleanup
+    std::vector<RosServiceEndpoint> ros_services_in() const;
+    std::vector<RosServiceEndpoint> ros_services_out() const;
+    // Calls on behalf of an external ROS client through a ros_service_in; done is called exactly once (also when
+    // the box is not active: unavailable), possibly with internal locks held: it must only hand the outcome on.
+    // The request's envelope stamp is the ROS clock on receipt. A call that does not end ok counts as unanswered
+    // when the block has no on_error.
+    PushResult call_ros(std::size_t service_in, std::shared_ptr<void> request, RosCallDone done);
+    // The box this container runs, and its settings
+    const std::string& box() const;
+    const BoxSpec& box_spec() const;
 
     // Waits until the box is quiescent (§4.3). Returns false on timeout.
     bool wait_quiescent(Duration timeout);
+    // Waits until the box is idle: quiescent and the tap queue empty (§4.3 §4.10). Returns false on timeout.
+    bool wait_idle(Duration timeout);
+
+    // Taps (§4.10). set_tap turns a tap on or off ("block.port"; both false: off) from configure to cleanup;
+    // returns empty on success, else why the output cannot be tapped.
+    std::string set_tap(const std::string& output, bool record, bool publish);
+    std::vector<TapEndpoint> taps() const;
 
     BoxStats stats() const;
 
     struct Core;
 
 private:
-    bool push_any(const std::string& port, AnyMsg msg);
-
     std::shared_ptr<Core> core_;
 };
 

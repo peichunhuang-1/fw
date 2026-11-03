@@ -1,0 +1,582 @@
+// Cross-box connections over ROS 2 (§4.3): BoxNodes in one process (through DDS) and in two processes.
+// Built only with ROS 2 and fw_msgs; run with fw_msgs sourced.
+
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <fw_msgs/msg/envelope.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <lifecycle_msgs/msg/state.hpp>
+#include <rclcpp/rclcpp.hpp>
+#include <rclcpp/serialization.hpp>
+#include <sensor_msgs/msg/image.hpp>
+#include <std_msgs/msg/int32.hpp>
+
+#ifdef FW_TEST_IMAGE
+#include <opencv2/core.hpp>
+
+#include "fw/ros/image.hpp"
+#endif
+
+#include "check.hpp"
+#include "fw/fw.hpp"
+#include "fw/ros/box_node.hpp"
+#include "fw/ros/envelope.hpp"
+
+extern char** environ;
+
+using namespace std::chrono_literals;
+using Int32 = std_msgs::msg::Int32;
+using PoseStamped = geometry_msgs::msg::PoseStamped;
+using RosImage = sensor_msgs::msg::Image;
+
+namespace {
+
+struct Got {
+    std::string sink;
+    int value;
+    std::int64_t stamp;
+};
+std::mutex got_mu;
+std::vector<Got> got;
+
+void record(const std::string& sink, int v, std::int64_t stamp) {
+    std::lock_guard<std::mutex> lk(got_mu);
+    got.push_back({sink, v, stamp});
+}
+std::vector<Got> got_of(const std::string& sink) {
+    std::lock_guard<std::mutex> lk(got_mu);
+    std::vector<Got> r;
+    for (const auto& g : got)
+        if (g.sink == sink) r.push_back(g);
+    return r;
+}
+void clear_got() {
+    std::lock_guard<std::mutex> lk(got_mu);
+    got.clear();
+}
+
+void relay(const Int32& x, Int32& y) { y.data = x.data + 1; }
+void collect(fw::Msg<Int32> x) { record("collect", x->data, x.stamp().ns); }
+void collect2(fw::Msg<Int32> x) { record("collect2", x->data, x.stamp().ns); }
+
+// Header stamps are content: a deliberately zero stamp (TF "latest") must survive the crossing
+void pose_fwd(const PoseStamped& p, PoseStamped& out) { out = p; }
+void pose_sink(fw::Msg<PoseStamped> p) {
+    record("pose_header", static_cast<int>(p->header.stamp.sec * 1000 + p->header.stamp.nanosec), p.stamp().ns);
+}
+
+void big_fwd(const RosImage& in, RosImage& out) { out = in; }
+void big_sink(const RosImage& img) { record("big", static_cast<int>(img.data.size()), 0); }
+
+// Cross-box cycle with a latest connection (R1 allows it): ping adds pong's feedback
+void ping(const Int32& tick, const Int32& fb, Int32& out) { out.data = tick.data + fb.data; }
+void pong(const Int32& x, Int32& y) { y.data = x.data * 10; }
+void ping_sink(fw::Msg<Int32> x) { record("ping", x->data, x.stamp().ns); }
+
+#ifdef FW_TEST_IMAGE
+void img_fwd(const fw::Image& in, fw::Image& out) { out = in; }
+std::mutex img_mu;
+fw::Image img_got;
+void img_sink(const fw::Image& img) {
+    std::lock_guard<std::mutex> lk(img_mu);
+    img_got = {img.mat.clone(), img.encoding, img.frame_id};
+}
+#endif
+
+}  // namespace
+
+FW_REGISTER_ALGORITHM(relay, INPUTS(("x", Int32, trigger, QUEUE(64, drop_oldest))), OUTPUTS(("y", Int32, STREAM(64))));
+FW_REGISTER_ALGORITHM(collect, INPUTS(("x", Int32, trigger, QUEUE(256, drop_oldest))));
+FW_REGISTER_ALGORITHM(collect2, INPUTS(("x", Int32, trigger, QUEUE(256, drop_oldest))));
+FW_REGISTER_ALGORITHM(pose_fwd, INPUTS(("p", PoseStamped, trigger)), OUTPUTS(("out", PoseStamped, STREAM(4))));
+FW_REGISTER_ALGORITHM(pose_sink, INPUTS(("p", PoseStamped, trigger, QUEUE(4, drop_oldest))));
+FW_REGISTER_ALGORITHM(big_fwd, INPUTS(("img", RosImage, trigger, QUEUE(8, drop_oldest))), OUTPUTS(("out", RosImage, STREAM(8))));
+FW_REGISTER_ALGORITHM(big_sink, INPUTS(("img", RosImage, trigger, QUEUE(8, drop_oldest))));
+FW_REGISTER_ALGORITHM(ping, INPUTS(("tick", Int32, trigger, QUEUE(16, drop_oldest)), ("fb", Int32, latest, INIT(Int32()))),
+                      OUTPUTS(("out", Int32, STREAM(16))));
+FW_REGISTER_ALGORITHM(pong, INPUTS(("x", Int32, trigger, QUEUE(16, drop_oldest))), OUTPUTS(("y", Int32)));
+FW_REGISTER_ALGORITHM(ping_sink, INPUTS(("x", Int32, trigger, QUEUE(64, drop_oldest))));
+#ifdef FW_TEST_IMAGE
+FW_REGISTER_ALGORITHM(img_fwd, INPUTS(("img", fw::Image, trigger)), OUTPUTS(("out", fw::Image, STREAM(2))));
+FW_REGISTER_ALGORITHM(img_sink, INPUTS(("img", fw::Image, trigger, QUEUE(2, drop_oldest))));
+#endif
+
+namespace {
+
+template <class T>
+fw::Msg<T> msg(T v, std::int64_t stamp = 0) { return fw::make_msg(std::move(v), fw::Time{stamp}); }
+
+Int32 i32(int v) {
+    Int32 m;
+    m.data = v;
+    return m;
+}
+
+bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 5000ms) {
+    const auto end = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < end) {
+        if (pred()) return true;
+        std::this_thread::sleep_for(5ms);
+    }
+    return pred();
+}
+
+using Node = std::shared_ptr<fw::ros::BoxNode>;
+
+// Spins the nodes in a background executor for the life of the object
+struct Spinner {
+    rclcpp::executors::MultiThreadedExecutor exec{rclcpp::ExecutorOptions(), 4};
+    std::thread th;
+    explicit Spinner(const std::vector<Node>& nodes) {
+        for (const auto& n : nodes) exec.add_node(n->get_node_base_interface());
+        th = std::thread([this] { exec.spin(); });
+    }
+    ~Spinner() {
+        exec.cancel();
+        th.join();
+    }
+};
+
+bool up(const std::vector<Node>& nodes) {
+    for (const auto& n : nodes)
+        if (n->configure().id() != lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE) return false;
+    for (const auto& n : nodes)
+        if (n->activate().id() != lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE) return false;
+    return true;
+}
+
+void down(const std::vector<Node>& nodes) {
+    for (const auto& n : nodes) n->shutdown();
+}
+
+// Waits until every cross-box topic of the nodes has its publisher and subscriptions matched
+bool matched(const std::vector<Node>& nodes) {
+    return wait_until([&] {
+        for (const auto& n : nodes) {
+            for (const auto& o : n->box().remote_outputs())
+                if (n->count_subscribers(o.topic) == 0) return false;
+            for (const auto& i : n->box().remote_inputs())
+                if (n->count_publishers(i.topic) == 0) return false;
+        }
+        return true;
+    });
+}
+
+const fw::RemoteInStats* rin(const fw::BoxStats& s, const std::string& topic) {
+    for (const auto& r : s.remote_in)
+        if (r.topic == topic) return &r;
+    return nullptr;
+}
+
+fw::GraphSpec chain_graph() {
+    // a.r1 -> b.r2 -> c.s ; a.r1 -> c.s2 (one output to two boxes)
+    fw::GraphSpec g;
+    g.box("a");
+    g.box("b");
+    g.box("c");
+    g.add("r1", "relay", "a").add("r2", "relay", "b").add("s", "collect", "c").add("s2", "collect2", "c");
+    g.connect("r1.y", "r2.x").connect("r2.y", "s.x").connect("r1.y", "s2.x");
+    return g;
+}
+
+}  // namespace
+
+TEST_CASE(envelope_layout_matches_rosidl) {
+    const std::vector<std::uint8_t> payload = {0x00, 0x01, 0x00, 0x00, 7, 0, 0, 0};
+    for (const std::string type : {"std_msgs/msg/Int32", "a/msg/Bc", "abc/msg/Defg"}) {  // every padding
+        rclcpp::SerializedMessage m;
+        fw::ros::encode_envelope(m, -123456789012345, type, payload.data(), payload.size());
+        fw::ros::set_envelope_seq(m, 42);
+        fw_msgs::msg::Envelope e;
+        rclcpp::Serialization<fw_msgs::msg::Envelope>().deserialize_message(&m, &e);
+        CHECK(e.stamp == -123456789012345 && e.seq == 42 && e.type == type && e.payload == payload);
+        // and the other way: what the rosidl type support writes, we read
+        rclcpp::SerializedMessage back;
+        rclcpp::Serialization<fw_msgs::msg::Envelope>().serialize_message(&e, &back);
+        fw::ros::EnvelopeView v;
+        CHECK(fw::ros::decode_envelope(back, v));
+        CHECK(v.stamp == e.stamp && v.seq == 42 && v.type == type && v.size == payload.size() &&
+              std::equal(payload.begin(), payload.end(), v.payload));
+    }
+}
+
+TEST_CASE(three_boxes_in_one_process) {
+    clear_got();
+    auto a = std::make_shared<fw::ros::BoxNode>(chain_graph(), "a");
+    auto b = std::make_shared<fw::ros::BoxNode>(chain_graph(), "b");
+    auto c = std::make_shared<fw::ros::BoxNode>(chain_graph(), "c");
+    const std::vector<Node> nodes{a, b, c};
+    Spinner spin(nodes);
+    CHECK(up(nodes));
+    CHECK(matched(nodes));
+    for (int i = 0; i < 50; ++i) CHECK(a->box().push("r1.x", msg(i32(i), 1000 + i)) == fw::PushResult::accepted);
+    CHECK(wait_until([] { return got_of("collect").size() == 50 && got_of("collect2").size() == 50; }));
+    const auto s = got_of("collect"), s2 = got_of("collect2");
+    bool ordered = s.size() == 50 && s2.size() == 50;
+    for (std::size_t i = 0; ordered && i < 50; ++i)
+        ordered = s[i].value == int(i) + 2 && s[i].stamp == 1000 + int(i) && s2[i].value == int(i) + 1 && s2[i].stamp == 1000 + int(i);
+    CHECK(ordered);  // STREAM: reliable, every item, in order, the envelope stamp preserved over two boxes
+    const auto cs = c->box().stats();
+    CHECK(rin(cs, "/fw/b/r2/y") && rin(cs, "/fw/b/r2/y")->received == 50 && rin(cs, "/fw/b/r2/y")->lost == 0);
+    CHECK(rin(cs, "/fw/a/r1/y") && rin(cs, "/fw/a/r1/y")->received == 50);
+    const auto as = a->box().stats();
+    CHECK(as.remote_out.size() == 1 && as.remote_out[0].sent == 50);  // one publisher for two boxes
+    down(nodes);
+}
+
+TEST_CASE(header_is_content_not_the_envelope) {
+    clear_got();
+    fw::GraphSpec g;
+    g.box("a");
+    g.box("b");
+    g.add("f", "pose_fwd", "a").add("p", "pose_sink", "b").connect("f.out", "p.p");
+    auto a = std::make_shared<fw::ros::BoxNode>(g, "a");
+    auto b = std::make_shared<fw::ros::BoxNode>(g, "b");
+    const std::vector<Node> nodes{a, b};
+    Spinner spin(nodes);
+    CHECK(up(nodes));
+    CHECK(matched(nodes));
+    PoseStamped zero;  // header.stamp 0: "use the latest transform"
+    PoseStamped hw;    // header in a sensor clock: 7.5 s
+    hw.header.stamp.sec = 7;
+    hw.header.stamp.nanosec = 500;
+    a->box().push("f.p", msg(zero, 123456));
+    CHECK(wait_until([] { return got_of("pose_header").size() == 1; }));
+    a->box().push("f.p", msg(hw, 999));
+    CHECK(wait_until([] { return got_of("pose_header").size() == 2; }));
+    const auto r = got_of("pose_header");
+    CHECK(r.size() == 2 && r[0].value == 0 && r[0].stamp == 123456);  // header untouched, envelope crossed
+    CHECK(r.size() == 2 && r[1].value == 7500 && r[1].stamp == 999);
+    down(nodes);
+}
+
+TEST_CASE(large_messages_stream_without_loss) {
+    clear_got();
+    fw::GraphSpec g;
+    g.box("a");
+    g.box("b");
+    g.add("f", "big_fwd", "a").add("s", "big_sink", "b").connect("f.out", "s.img");
+    auto a = std::make_shared<fw::ros::BoxNode>(g, "a");
+    auto b = std::make_shared<fw::ros::BoxNode>(g, "b");
+    const std::vector<Node> nodes{a, b};
+    Spinner spin(nodes);
+    CHECK(up(nodes));
+    CHECK(matched(nodes));
+    RosImage img;
+    img.width = 1920;
+    img.height = 1080;
+    img.encoding = "bgr8";
+    img.step = 1920 * 3;
+    img.data.assign(1920 * 1080 * 3, 0x5a);
+    constexpr int n = 20;
+    for (int i = 0; i < n; ++i) {
+        CHECK(a->box().push("f.img", msg(img, i)) == fw::PushResult::accepted);
+        // STREAM(8) holds the backlog; pace so the sender's input queue (8) does not overflow
+        wait_until([i] { return got_of("big").size() + 8 > std::size_t(i + 1); }, 2000ms);
+    }
+    CHECK(wait_until([] { return got_of("big").size() == n; }, 10000ms));
+    const auto r = got_of("big");
+    CHECK(std::all_of(r.begin(), r.end(), [](const Got& x) { return x.value == 1920 * 1080 * 3; }));
+    const auto bs = b->box().stats();
+    CHECK(bs.remote_in.size() == 1 && bs.remote_in[0].lost == 0 && bs.remote_in[0].received == std::uint64_t(n));
+    down(nodes);
+}
+
+TEST_CASE(cross_box_cycle_through_latest) {
+    clear_got();
+    fw::GraphSpec g;
+    g.box("a");
+    g.box("b");
+    g.add("ping", "ping", "a").add("ps", "ping_sink", "a").add("pong", "pong", "b");
+    g.connect("ping.out", "pong.x").connect("pong.y", "ping.fb").connect("ping.out", "ps.x");
+    auto a = std::make_shared<fw::ros::BoxNode>(g, "a");
+    auto b = std::make_shared<fw::ros::BoxNode>(g, "b");
+    const std::vector<Node> nodes{a, b};
+    Spinner spin(nodes);
+    CHECK(a->box().validate().ok());
+    CHECK(up(nodes));
+    CHECK(matched(nodes));
+    a->box().push("ping.tick", msg(i32(1)));  // fb = 0 (INIT): out 1, pong -> 10
+    CHECK(wait_until([] { return got_of("ping").size() == 1; }));
+    CHECK(wait_until([&] {
+        const auto st = a->box().stats();
+        return rin(st, "/fw/b/pong/y") && rin(st, "/fw/b/pong/y")->received == 1;
+    }));
+    a->box().push("ping.tick", msg(i32(2)));  // fb = 10: out 12
+    CHECK(wait_until([] { return got_of("ping").size() == 2; }));
+    const auto r = got_of("ping");
+    CHECK(r.size() == 2 && r[0].value == 1 && r[1].value == 12);
+    down(nodes);
+}
+
+#ifdef FW_TEST_IMAGE
+TEST_CASE(type_adapter_crosses_boxes) {
+    fw::GraphSpec g;
+    g.box("a");
+    g.box("b");
+    g.add("f", "img_fwd", "a").add("s", "img_sink", "b").connect("f.out", "s.img");
+    auto a = std::make_shared<fw::ros::BoxNode>(g, "a");
+    auto b = std::make_shared<fw::ros::BoxNode>(g, "b");
+    const std::vector<Node> nodes{a, b};
+    Spinner spin(nodes);
+    CHECK(up(nodes));
+    CHECK(matched(nodes));
+    fw::Image img{cv::Mat(48, 64, CV_8UC3), "bgr8", "cam0"};
+    cv::randu(img.mat, cv::Scalar::all(0), cv::Scalar::all(255));
+    a->box().push("f.img", msg(img, 77));
+    CHECK(wait_until([] {
+        std::lock_guard<std::mutex> lk(img_mu);
+        return !img_got.mat.empty();
+    }));
+    std::lock_guard<std::mutex> lk(img_mu);
+    CHECK(img_got.encoding == "bgr8" && img_got.frame_id == "cam0" && img_got.mat.size() == img.mat.size() &&
+          cv::norm(img_got.mat, img.mat, cv::NORM_INF) == 0);
+    down(nodes);
+}
+#endif
+
+TEST_CASE(receiver_lifecycle) {
+    clear_got();
+    fw::GraphSpec g;
+    g.box("la");
+    g.box("lb");
+    g.add("r", "relay", "la").add("s", "collect", "lb").connect("r.y", "s.x");
+    auto a = std::make_shared<fw::ros::BoxNode>(g, "la");
+    auto b = std::make_shared<fw::ros::BoxNode>(g, "lb");
+    const std::vector<Node> nodes{a, b};
+    Spinner spin(nodes);
+    CHECK(up(nodes));
+    CHECK(matched(nodes));
+    a->box().push("r.x", msg(i32(1)));
+    CHECK(wait_until([] { return got_of("collect").size() == 1; }));
+
+    b->deactivate();  // the sender keeps sending; the receiver turns it away and counts it
+    for (int i = 0; i < 5; ++i) a->box().push("r.x", msg(i32(10 + i)));
+    CHECK(wait_until([&] {
+        const auto st = b->box().stats();
+        return !st.remote_in.empty() && st.remote_in[0].not_active == 5;
+    }));
+    b->activate();
+    a->box().push("r.x", msg(i32(20)));
+    CHECK(wait_until([] { return got_of("collect").size() == 2; }));
+
+    b->deactivate();  // cleanup and configure again: the subscription is rebuilt
+    b->cleanup();
+    CHECK(b->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+    b->activate();
+    // The new subscription matches the publisher asynchronously; until then messages are not delivered
+    // (volatile), so probe until one arrives
+    for (int k = 0; k < 50 && got_of("collect").size() < 3; ++k) {
+        a->box().push("r.x", msg(i32(30 + k)));
+        wait_until([] { return got_of("collect").size() >= 3; }, 100ms);
+    }
+    const auto r = got_of("collect");
+    CHECK(r.size() >= 3 && r[0].value == 2 && r[1].value == 21 && r[2].value >= 31);
+    const auto st = b->box().stats();  // stats start again at configure; the sender's sequence went on: no loss
+    CHECK(!st.remote_in.empty() && st.remote_in[0].received >= 1 && st.remote_in[0].lost == 0);
+    down(nodes);
+}
+
+TEST_CASE(latest_reaches_late_receivers) {
+    // A cross-box latest input gets the source's last message even when its box starts later, and again after
+    // deactivate / activate (transient_local, subscribed while active). The same output also feeds a trigger input
+    // there: that subscription is volatile, so the old message never triggers it (§4.3).
+    clear_got();
+    fw::GraphSpec g;
+    g.box("xa");
+    g.box("xb");
+    g.add("r", "relay", "xa").add("p", "ping", "xb").add("s", "ping_sink", "xb").add("c", "collect", "xb");
+    g.connect("r.y", "p.fb").connect("r.y", "c.x").connect("p.out", "s.x");
+    auto a = std::make_shared<fw::ros::BoxNode>(g, "xa");
+    auto b = std::make_shared<fw::ros::BoxNode>(g, "xb");
+    Spinner spin({a, b});
+    CHECK(up({a}));
+    a->box().push("r.x", msg(i32(6)));  // r.y = 7, sent before box xb exists
+    CHECK(a->box().wait_quiescent(1s));
+    CHECK(up({b}));
+    auto ping_until = [&](int want) {
+        return wait_until([&] {
+            b->box().push("p.tick", msg(i32(100)));
+            std::this_thread::sleep_for(20ms);
+            for (const auto& r : got_of("ping"))
+                if (r.value == want) return true;
+            return false;
+        });
+    };
+    CHECK(ping_until(107));  // tick 100 + the last value 7
+    std::this_thread::sleep_for(200ms);
+    CHECK(got_of("collect").empty());  // the old message did not trigger collect
+
+    CHECK(b->deactivate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+    a->box().push("r.x", msg(i32(8)));  // 9, sent while xb is inactive: turned away there
+    CHECK(a->box().wait_quiescent(1s));
+    std::this_thread::sleep_for(200ms);
+    CHECK(b->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
+    CHECK(ping_until(109));  // picked up again on activate
+    CHECK(got_of("collect").empty());
+    const auto st = b->box().stats();
+    bool latest_seen = false;
+    for (const auto& r : st.remote_in)
+        if (r.latest) latest_seen = r.received >= 1 && r.lost == 0;
+    CHECK(latest_seen);
+    down({a, b});
+}
+
+TEST_CASE(latest_skips_are_not_loss) {
+    // A burst into a latest input while its box does not take messages: the depth-1 reader keeps only the newest,
+    // and the skipped ones are not counted as loss (§4.3)
+    clear_got();
+    fw::GraphSpec g;
+    g.box("ya");
+    g.box("yb");
+    g.add("r", "relay", "ya").add("p", "ping", "yb").add("s", "ping_sink", "yb");
+    g.connect("r.y", "p.fb").connect("p.out", "s.x");
+    auto a = std::make_shared<fw::ros::BoxNode>(g, "ya");
+    auto b = std::make_shared<fw::ros::BoxNode>(g, "yb");
+    Spinner spin_a({a});
+    auto ping_until = [&](int want) {
+        return wait_until([&] {
+            b->box().push("p.tick", msg(i32(1000)));
+            std::this_thread::sleep_for(20ms);
+            for (const auto& r : got_of("ping"))
+                if (r.value == want) return true;
+            return false;
+        });
+    };
+    {
+        Spinner spin_b({b});
+        CHECK(up({a, b}));
+        CHECK(matched({a, b}));
+        a->box().push("r.x", msg(i32(0)));  // 1
+        CHECK(ping_until(1001));
+    }
+    // yb's executor is stopped: the burst waits in the DDS reader, which keeps the last one
+    for (int k = 1; k < 100; ++k) a->box().push("r.x", msg(i32(k)));  // 2 .. 100
+    CHECK(a->box().wait_quiescent(2s));
+    std::this_thread::sleep_for(300ms);
+    {
+        Spinner spin_b({b});
+        CHECK(ping_until(1100));
+        const auto st = b->box().stats();
+        bool seen = false;
+        for (const auto& r : st.remote_in)
+            if (r.latest) seen = r.received >= 2 && r.received < 100 && r.lost == 0;
+        CHECK(seen);
+        down({a, b});
+    }
+}
+
+TEST_CASE(sequence_gaps_types_and_garbage) {
+    fw::GraphSpec g;
+    g.box("qa");
+    g.box("qb");
+    g.add("q", "relay", "qa").add("s", "collect", "qb").connect("q.y", "s.x");
+    auto b = std::make_shared<fw::ros::BoxNode>(g, "qb");
+    auto raw = rclcpp::Node::make_shared("raw_sender");
+    auto pub = raw->create_generic_publisher("/fw/qa/q/y", fw::ros::kEnvelopeType, rclcpp::QoS(16).reliable());
+    rclcpp::executors::MultiThreadedExecutor exec;
+    exec.add_node(b->get_node_base_interface());
+    exec.add_node(raw);
+    std::thread th([&] { exec.spin(); });
+    CHECK(b->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+    CHECK(b->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
+    CHECK(wait_until([&] { return pub->get_subscription_count() == 1; }));
+
+    auto send = [&](std::uint64_t seq, const std::string& type) {
+        rclcpp::SerializedMessage content;
+        Int32 v = i32(int(seq));
+        rclcpp::Serialization<Int32>().serialize_message(&v, &content);
+        const auto& c = content.get_rcl_serialized_message();
+        rclcpp::SerializedMessage m;
+        fw::ros::encode_envelope(m, 5, type, c.buffer, c.buffer_length);
+        fw::ros::set_envelope_seq(m, seq);
+        pub->publish(m);
+    };
+    send(1, "std_msgs/msg/Int32");
+    send(2, "std_msgs/msg/Int32");
+    send(5, "std_msgs/msg/Int32");  // 3 and 4 lost
+    send(1, "std_msgs/msg/Int32");  // the sender restarted: no loss
+    send(2, "std_msgs/msg/Float64");  // a different block version
+    rclcpp::SerializedMessage garbage(8);
+    garbage.get_rcl_serialized_message().buffer_length = 3;
+    pub->publish(garbage);
+    CHECK(wait_until([&] {
+        const auto st = b->box().stats();
+        return !st.remote_in.empty() && st.remote_in[0].received == 4 && st.remote_in[0].type_mismatch == 1 &&
+               st.remote_in[0].malformed == 1;
+    }));
+    const auto st = b->box().stats();
+    CHECK(!st.remote_in.empty() && st.remote_in[0].lost == 2);
+    b->shutdown();
+    exec.cancel();
+    th.join();
+}
+
+// a (this process) -> b (child process) -> c (this process)
+fw::GraphSpec process_graph() {
+    fw::GraphSpec g;
+    g.box("pa");
+    g.box("pb");
+    g.box("pc");
+    g.add("x1", "relay", "pa").add("x2", "relay", "pb").add("x3", "collect", "pc");
+    g.connect("x1.y", "x2.x").connect("x2.y", "x3.x");
+    return g;
+}
+
+int run_child() {
+    auto b = std::make_shared<fw::ros::BoxNode>(process_graph(), "pb");
+    b->configure();
+    b->activate();
+    rclcpp::executors::SingleThreadedExecutor exec;
+    exec.add_node(b->get_node_base_interface());
+    const auto end = std::chrono::steady_clock::now() + 30s;  // the parent ends it sooner
+    while (rclcpp::ok() && std::chrono::steady_clock::now() < end) exec.spin_some(50ms);
+    b->shutdown();
+    return 0;
+}
+
+char** g_argv = nullptr;
+
+TEST_CASE(two_processes) {
+    clear_got();
+    pid_t child = 0;
+    char* args[] = {g_argv[0], const_cast<char*>("--child"), nullptr};
+    CHECK(posix_spawn(&child, "/proc/self/exe", nullptr, nullptr, args, environ) == 0);
+    auto a = std::make_shared<fw::ros::BoxNode>(process_graph(), "pa");
+    auto c = std::make_shared<fw::ros::BoxNode>(process_graph(), "pc");
+    const std::vector<Node> nodes{a, c};
+    Spinner spin(nodes);
+    CHECK(up(nodes));
+    CHECK(matched(nodes));  // includes the child's publisher and subscription
+    for (int i = 0; i < 10; ++i) a->box().push("x1.x", msg(i32(i), 500 + i));
+    CHECK(wait_until([] { return got_of("collect").size() == 10; }, 10000ms));
+    const auto r = got_of("collect");
+    CHECK(r.size() == 10 && r.front().value == 2 && r.front().stamp == 500 && r.back().value == 11);
+    down(nodes);
+    kill(child, SIGTERM);
+    int status = 0;
+    waitpid(child, &status, 0);
+}
+
+int main(int argc, char** argv) {
+    g_argv = argv;
+    rclcpp::init(argc, argv);
+    int rc = 0;
+    if (argc > 1 && std::string(argv[1]) == "--child") rc = run_child();
+    else rc = fwtest::run_all();
+    rclcpp::shutdown();
+    return rc;
+}

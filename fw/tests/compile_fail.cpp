@@ -85,3 +85,34 @@ void drv(fw::DriverContext&) {}
 FW_REGISTER_DRIVER(drv, OUTPUTS(("o", int)), PARAMS(int));
 #endif
 #endif
+
+// ---- call connections (§4.3) ----
+struct Svc {
+    struct Request { int x; };
+    struct Response { int y; };
+};
+FW_REGISTER_TYPE(Svc::Request, "cf/Svc_Request")
+FW_REGISTER_TYPE(Svc::Response, "cf/Svc_Response")
+struct CallBlock {
+    void on_a(const int&) {}
+    void on_reply(const fw::Reply<Svc>&) {}
+    void serve_bad(const Svc::Request&) {}
+    void on_eos() {}
+};
+#if defined(CASE_calls_unused)
+FW_REGISTER_ALGORITHM_CLASS(CallBlock, ON(("a", int, trigger), &CallBlock::on_a), CALLS(("svc", Svc), &CallBlock::on_reply));
+#elif defined(CASE_serve_signature)
+FW_REGISTER_ALGORITHM_CLASS(CallBlock, SERVES(("svc", Svc), &CallBlock::serve_bad));
+#elif defined(CASE_eos_uses_call)
+FW_REGISTER_ALGORITHM_CLASS(CallBlock, ON(("a", int, trigger), &CallBlock::on_a, USES("svc")),
+    CALLS(("svc", Svc), &CallBlock::on_reply), ON_EOS(&CallBlock::on_eos, USES("svc")));
+#elif defined(CASE_unknown_call_option)
+FW_REGISTER_ALGORITHM_CLASS(CallBlock, ON(("a", int, trigger), &CallBlock::on_a, USES("svc")),
+    CALLS(("svc", Svc, RETRIES(3)), &CallBlock::on_reply));
+#endif
+
+// ---- type registration (§4.5) ----
+#if defined(CASE_reserved_type_name)
+struct Reserved {};
+FW_REGISTER_TYPE(Reserved, "pkg/msg/Reserved")
+#endif

@@ -108,7 +108,7 @@ FW_REGISTER_ALGORITHM(detect,
   FW_REGISTER_ALGORITHM_CLASS(Rtabmap,
       INPUTS(("params", RtabParams, latest)),
       RESOURCES(("db", fw::File, read_write)),
-      OUTPUTS(("map_data", MapData), ("map_to_odom", Transform)),
+      OUTPUTS(("map_data", MapData), ("map_to_odom", TransformStamped)),
       ON_SYNC((("rgb", Image), ("depth", Image), ("odom", Odometry)), &Rtabmap::on_frame,
               USES("params", "db"), EMITS("map_data", "map_to_odom")),
       SERVES(("reset", Reset), &Rtabmap::on_reset, USES("db")),
@@ -116,6 +116,7 @@ FW_REGISTER_ALGORITHM(detect,
       OPTIONS(SYNC_EXACT));
   ```
 
+  - **執行期介面 `fw::Context&`**：任何處理函式（含一般函式形式與生命週期回呼）可在**第一個參數**宣告 `fw::Context& ctx`，依型別辨識、不對應任何埠，提供 `ctx.call()`、`ctx.report()`、`ctx.threads()`；不需要時不宣告。下表的參數順序接在它之後
   - **參數順序**（依位置對應，型別於編譯期檢查；`USES` 中的呼叫埠只授權、不產生參數）：
 
     | 處理函式 | 參數 |
@@ -175,11 +176,15 @@ FW_REGISTER_ALGORITHM(detect,
 
   - **處理順序**：同一 block 的可執行資料依**到達順序**跨所有埠先進先出處理，不依埠的宣告順序；受阻的資料不阻擋其他資料，留在自己的佇列依佇列策略處理，條件滿足後轉為可執行
   - **阻塞偵測**只計可執行狀態下的等待（見下）
-  - **`lossless` 的閒置**即靜止（§4.7）
-  - **靜止**：整個行程框沒有可執行或執行中的資料，且沒有進行中的呼叫（瞬間狀態，由排程器判定）
+  - **閒置**：靜止，且 tap 佇列已清空（§4.10）。`lossless` driver 與 job 模式的結束判定看閒置；排空只看靜止，tap 佇列另外處理（見第 2 步之後）
+  - **靜止**：整個行程框沒有可執行或執行中的資料，且沒有進行中的呼叫（瞬間狀態，由排程器判定）。**進行中的呼叫**指提供者已取走請求、尚未回應的呼叫（含存起 `Responder` 稍後回應）；請求仍在提供者佇列中受阻時屬於受阻資料，不算進行中，排空時依下方第 2 步回 `abandoned`
   - **排空（drain）**：源頭不再送入新資料後，把框內資料處理完。EOS 與 deactivate 共用同一程序：
-    1. 可執行的資料照常處理，產生的新資料在框內繼續處理；進行中的呼叫等到回應（成功或逾時）
-    2. 框內**靜止**後，剩下的受阻資料才確定不會再轉為可執行（latest 可能由框內其他 block 產生，靜止前不能判定）：未配對的 sync 組若宣告了 `SYNC_TIMEOUT` 且它可執行，逐組交給它；其餘丟棄並記錄警示；被丟棄的 `SERVES` 請求回 `abandoned`。這些處理又可能產生新資料，回到第 1 步，直到靜止且沒有受阻資料
+    1. 可執行的資料照常處理，產生的新資料在框內繼續處理；進行中的呼叫等到回應或逾時
+    2. 框內**靜止**後，剩下的受阻資料才確定不會再轉為可執行（latest 可能由框內其他 block 產生，靜止前不能判定）。**先做還會產生資料的收尾，每做一項就回到第 1 步**，全都做不了時才丟棄：
+       - a. 未配對的 sync 組若宣告了 `SYNC_TIMEOUT` 且它可執行，逐組交給它
+       - b. 受阻的 `SERVES` 請求回 `abandoned`（呼叫者的回應處理函式可能送出其他受阻資料等待的 latest）
+       - c. 其餘受阻資料丟棄並記錄警示；丟棄不產生資料，排空到此結束
+       - 必定結束：a 不會循環，因為 sync 埠不在環上（R3，呼叫連線也算邊），排空時源頭與 `PERIOD` 已停；b 只在回應處理函式收到 `abandoned` 仍重試時重複，這與正常運作時的無限重試相同，由 `stop_timeout` 結束，錯誤訊息指出一再重新呼叫的 `CALLS` 埠
     3. 之後依情況呼叫 `ON_EOS` 或 `ON_DEACTIVATE`
   - 框架只保證到達順序。需要依**時間戳記**排序的融合（延遲量測、多感測器 collator）由演算法自行緩衝排序，文件提供範例
 - **跨處理函式阻塞偵測**：排程器記錄每筆資料的入列時間、開始執行時間，以及等待期間占用 block 的是哪個處理函式。每個統計視窗（`stats_window`，預設 1 s）結束時評估一次：若某個 `trigger` 埠的等待時間 p95 超過該埠的**容許等待時間**，且主要是被**同一 block 的其他處理函式**占用，即發出警示，例如：
@@ -226,15 +231,17 @@ FW_REGISTER_ALGORITHM(detect,
   void NdtMatcher::serve(const NdtAlign::Request& req, fw::Responder<NdtAlign> res);  // 可當場 res.reply()，或存起來稍後回應
   ```
 
-  - **每次呼叫恰好一個回應**：成功，或 `timeout` / `unavailable` / `busy` / `abandoned` 其中之一，由框架保證，呼叫者不會無限等待。deactivate 時進行中的呼叫隨排空完成（§5）；唯一例外是排空超過 `stop_timeout` 而重啟整個行程，此時行程內的一切隨之消失
+  - **每次呼叫恰好一個回應**：成功，或 `failed`（提供者以 `res.fail(message)` 回報失敗，如 §4.8 寫入失敗）/ `timeout` / `unavailable` / `busy` / `abandoned` 其中之一，由框架保證，呼叫者不會無限等待。deactivate 時進行中的呼叫隨排空完成（§5）；唯一例外是排空超過 `stop_timeout` 而重啟整個行程，此時行程內的一切隨之消失
     - 提供者回應太晚：呼叫者已收到 `timeout`，遲到的回應丟棄並計入統計
+    - 請求還在提供者佇列中就逾時：移出佇列、提供者不會收到（不做白工，也不會在呼叫者以為失敗後才產生副作用），計入統計；它也不再佔用佇列空間，有效的請求不會被擠掉
     - 提供者沒回應就丟掉 `Responder`（或 block 被銷毀）：框架自動回 `abandoned`
+    - `abandoned` 表示提供者已放棄這個請求，不應重試；`timeout` / `busy` 才適合重試，且應有次數上限（文件說明）
     - 請求在排空時仍受阻而被丟棄（見「資料的狀態」）：同樣回 `abandoned`
   - **逾時以實際時間計算**（時鐘原則，見下方「時鐘」）。預設 1 s，可宣告 `TIMEOUT(...)`
-  - **同時進行的呼叫數**：`MAX_INFLIGHT(n)`（預設 1），超過時立即回 `busy`。提供者的請求佇列長度因此有上限（各呼叫者 `MAX_INFLIGHT` 之和），請求不會被丟棄
+  - **同時進行的呼叫數**：`MAX_INFLIGHT(n)`（預設 1），超過時立即回 `busy`。提供者的請求佇列長度因此有上限（各呼叫者 `MAX_INFLIGHT` 之和），請求不會因佇列滿而被丟棄（在佇列中就逾時的請求會移出，見上方）
   - **圖上是一條「呼叫者 → 提供者」的連線**，回應不另成一條：R1 / R6 將它視為該方向的 trigger 連線。因此呼叫連線構成的環（A 呼叫 B、B 又呼叫 A）在載入時即被 R1 擋下，不會出現互等到逾時的情況
   - 一個 `CALLS` 埠只能接一個提供者（同「輸入埠只接一條上游」，§4.3）；一個提供者可服務多個呼叫者；block 不可呼叫自己；呼叫連線限同一行程框（跨框改用 `ros_service_in` / `out`）
-  - `ctx.call()` 與 `res.reply()` 比照輸出，於函式返回後才送出（R4）；`on_align`、`serve` 都是處理函式，適用不重入、到達順序、`MAX_WAIT`、`USES` / `EMITS`；`ctx.call()` 只能在 `USES` 該呼叫埠的處理函式中使用（§4.1）
+  - `ctx.call()` 與 `res.reply()` 比照輸出，於函式返回後才送出（R4）；在處理函式以外（如使用者自己的執行緒）呼叫 `res.reply()` 時立即送出，此時沒有處理函式在執行、也不持鎖，R4 要防止的重入與持鎖觸發不會發生；`on_align`、`serve` 都是處理函式，適用不重入、到達順序、`MAX_WAIT`、`USES` / `EMITS`；`ctx.call()` 只能在 `USES` 該呼叫埠的處理函式中使用（§4.1）
   - 不提供同步呼叫（呼叫中等待回應會占住 worker，互相呼叫時死結）
   - `fw::Reply` 附帶原請求，呼叫者據此對應狀態；時間戳記見「時間戳記」
   - 呼叫者在等待期間照常處理其他輸入；它重複「收到回應就再呼叫」時，速率受 `MAX_INFLIGHT` 與對方處理速度限制，文件提醒
@@ -247,12 +254,24 @@ FW_REGISTER_ALGORITHM(detect,
   - 若該下游為不重入且正在執行中，則不接續，資料依其輸入埠佇列策略等待
   - 若該下游已有更早到達的可執行資料（處理順序規則），或取不到其宣告的資源鎖（§4.4），同樣不接續，改為排入佇列
 - **跨行程框**：邊界轉為 ROS 2 pub/sub，接收端再進入框架排程器
-  - **QoS 由連線宣告推導**：上游輸出宣告 `STREAM(n)` → reliable、depth n；其餘 → best_effort、depth 與接收端佇列深度相同；`mode: job` 一律 reliable（見 EOS）；圖描述檔可逐連線覆寫。DDS 層與接收端佇列的深度一致，`STREAM` 的「每筆都要」不會在進入框架前失效
+  - topic 名稱 `/fw/<來源框>/<block>/<port>`，每個輸出埠一個 topic；同一輸出接到多個框時共用該 topic，各接收框各自訂閱（依用途最多兩個，見 QoS）
+  - **跨框 topic 的型別為 fw 信封 `fw_msgs/msg/Envelope`**：信封時間戳記、序號、內容型別名稱、內容（原型別 `.msg` 形式的 CDR 序列化）。信封與內容各自完整保留，`header` 原樣傳遞，任何具 `.msg` 形式的型別都能跨框（不要求含 Header）。接收端核對內容型別名稱，不符（兩框的 block 版本不一致）時依 `type_mismatch` 計入統計並記錄
+  - **序號**：每個 publisher 從 1 起遞增；接收端看到缺口即計入「傳輸遺失」（best_effort 連線丟了多少筆因此可見）；序號變小表示送出端重啟，接收端重新起算，不計遺失；送往 latest 埠的 subscription 不計缺口（latest 只取最新一筆，略過的不算遺失，不論 QoS）
+  - `/fw/<box>/...` 跨框 topic 屬框架內部，外部 ROS 工具看到的是信封型別；要以原型別觀察或錄製內部資料用 tap，其 topic 為 `/fw/tap/<box>/<block>/<port>`，原型別（§4.10）。`tap` 因此不可作為行程框名稱。與外部節點互通的 topic（ROS 輸入、transport 對外）一律為原型別
+  - 序列化在執行完處理函式的 worker 上進行（與框內送出同一時機，R4），每個跨框輸出的序列化時間計入統計；之後如有需要再改為每框一條送出執行緒
+  - 圖描述整張圖（所有行程框），每個 `fw_container` 讀同一份圖、只執行自己的行程框
+  - **QoS 由連線宣告推導**：接到 **latest 埠**（不論上游是否宣告 `STREAM`，latest 優先）→ reliable、transient_local、depth 1（保留最後一筆，比照 `/tf_static`：接收框比上游晚啟動或重啟時，仍能拿到最後一筆，不會因上游很少送而永遠沒有值）；上游輸出宣告 `STREAM(n)` → reliable、depth n；其餘 → best_effort、depth 與接收端佇列深度相同；`mode: job` 一律 reliable（見 EOS）；圖描述檔可逐連線覆寫。DDS 層與接收端佇列的深度一致，`STREAM` 的「每筆都要」不會在進入框架前失效
+    - 同一輸出接到多個框時共用一個 publisher：任一連線需要 reliable 即用 reliable（reliable 的 publisher 也與 best_effort 的 subscriber 相容），depth 取各連線最大值，任一連線接 latest 埠即用 transient_local（volatile 的 subscriber 與之相容，只是不收歷史）；每條連線的 subscription 各自依規則推導。一律 keep_last
+    - 接收端依用途最多兩個 subscription：送往 latest 埠的用 transient_local，只送進 latest 埠，於 activate 時建立、deactivate 時釋放（每次啟用都重新取得上游最後一筆，停用期間被拒收的更新因此不會遺失）；送往 trigger / sync 埠的用 volatile，configure 時建立。同一輸出在同一接收框同時接了兩種埠時才會有兩個，避免重啟後過期的那一筆觸發處理函式；兩者各自追蹤序號，新建立時重新起算，不計遺失
+    - 圖上把接 latest 埠的連線覆寫為 best_effort 時警示：DDS 不保證 best_effort 能把歷史送給後加入的訂閱者，後啟動的框可能拿不到值
+    - 送出端每個輸出的 DDS writer 保留最近 depth 筆序列化內容（只接 latest 埠時為 1 筆），不隨接收框數增加；同一輸出也接了 `STREAM(n)` 或較深的佇列時，後啟動的 latest 訂閱者會一次收到這些歷史，latest 埠只留最後一筆，結果仍正確；兩框都重啟時，上游重新送出前下游仍沒有值
+    - 文件說明：大型狀態（地圖等）優先同框以 `Snapshot` / `fw::Shared` 零複製存取；需要跨框時送局部、降解析度的版本或變更事件，代價主要在每次的序列化與傳輸。跨框輸出統計每筆序列化大小（總量、最大值），可據此找出過大的輸出。activate 後上游的最後一筆要等 DDS 配對完成才會到達，第一次啟動時用到該 latest 埠的處理函式會受阻一小段時間，屬預期行為（受阻時間計入統計）
+    - 覆寫只存在於圖（程式碼宣告預設、圖覆寫，同佇列與 `MAX_WAIT` 的「圖 > 埠 > block」），不回寫程式碼，編輯器顯示實際生效的 QoS 與其來源。加強（best_effort → reliable、加大 depth）允許；削弱 `STREAM(n)` 的保證（改為 best_effort 或 depth 小於 n）為載入錯誤，要削弱須改程式碼（接 latest 埠的連線除外：latest 本來就只取最新一筆，見附錄 C）
 - 時鐘：統一走 ROS 2 時鐘（支援 `use_sim_time`），重播 mcap 時使用模擬時間。**原則**：與資料語意有關的時間（時間戳記、`PERIOD` / `ON_PERIOD`、`SYNC_TIMEOUT`）用 ROS 時鐘；防止卡死的逾時與效能量測（呼叫 `TIMEOUT`、`stop_timeout`、跨框 EOS 逾時、阻塞偵測）用實際時間，因為模擬時間在 `lossless` 下會凍結
 
 #### 時間戳記
 
-**唯一依據為 `Msg<T>` 信封上的時間戳記**，型別內的 `header` 僅在 ROS 邊界鏡像：
+**唯一依據為 `Msg<T>` 信封上的時間戳記**。型別內的 `header` 是**訊息內容**，框架在框內與跨框都不修改它；兩者可以刻意不同（如 `header.stamp = 0` 表示查最新 TF、`header` 存感測器硬體時鐘），只有在與外部 ROS 節點的邊界依明確設定互相轉換：
 
 - driver 於 `emit` 時設定（感測器取樣時間）
 - 處理函式的輸出預設繼承**觸發它的那筆資料**的時間戳記；沒有觸發資料的取當下 ROS 時鐘時間。使用者可明確覆寫（`Msg<T>&` 輸出搭配 `fw::make_msg`）：
@@ -270,7 +289,14 @@ FW_REGISTER_ALGORITHM(detect,
 - 以 `Msg<T>` 轉送的訊息保留原本的信封（含時間戳記），不繼承觸發輸入的時間戳記
 - **讀取輸入的時間戳記**：輸入參數宣告為 `Msg<T>`（或 `const Msg<T>&`）時可呼叫 `stamp()`；`latest` 埠可宣告為 `fw::Optional<Msg<T>>`（無值時為空）。`const T&` 仍為最簡寫法，不需要時間戳記時使用
 - `latest` 上的事件型回饋（如重定位結果）每次執行都會讀到同一筆，演算法以時間戳記判斷是否為新值；文件提供範例
-- ROS 邊界進入：信封時間戳記取自 `header.stamp`；送出：以信封時間戳記覆寫 `header.stamp`
+- ROS 邊界（外部節點）進入：ROS 輸入埠逐埠設定 `stamp`
+  - `header`（含 header 的型別預設）：取 `header.stamp`；為 0 時**丟棄**，計入 `zero_stamp`、警示一次並回報 degraded（訊息提示改用 `header_or_receive`）。不自動改用接收時間：那是替使用者猜，且會悄悄混用兩種時鐘
+  - `header_or_receive`：取 `header.stamp`，為 0 時改用接收當下的 ROS 時鐘（明確接受混用）
+  - `receive`：接收當下的 ROS 時鐘；不含 header 的型別只能用它（因此是其預設，不需設定），含 header 的型別也可選用。不採用 DDS 的 source timestamp（發送端系統時間，`use_sim_time` 下錯誤）
+  - 不含 header 的型別設定 `header` / `header_or_receive` 為載入錯誤；`header` 內容原樣保留
+- ROS 邊界對外送出：ROS 輸出埠設定 `stamp: envelope`（含 header 的型別預設，以信封時間戳記寫入 `header.stamp`）或 `stamp: message`（保留處理函式寫入的值）；不含頂層 header 的型別設 `envelope` 為載入錯誤。實作見 §4.12
+- 跨行程框與 tap 錄製不經過 `header`：信封時間戳記另外攜帶（§4.3 跨行程框、§4.10），訊息內容原樣傳遞
+- 讀資料時間用 `Msg<T>::stamp()`；`header.stamp` 是使用者自己的欄位，框架不保證它等於信封時間戳記
 - 框架內的 `sync`、延遲統計只看信封；無 `header` 的型別同樣適用
 
 #### 錯誤處理
@@ -308,7 +334,7 @@ FW_REGISTER_ALGORITHM(detect,
 #### 結束訊號（EOS）與 job 模式
 
 - driver 呼叫 `ctx.eos()` 送出 EOS（例如 mcap 讀完、資料集讀完），沿連線往下游傳遞
-- 跨行程框：資料 topic 維持原型別不變，EOS 走控制 topic `/fw/<box>/flow`，事件標明連線並附帶該連線已送出的筆數；接收端收齊筆數才視為結束（資料與控制為不同 topic，到達順序不保證）。job 模式下跨框連線使用 reliable QoS；任何模式都以逾時作為保險（service 模式的 best_effort 連線可能丟資料，筆數收不齊時逾時結束並記錄）
+- 跨行程框：資料 topic 為 fw 信封（§4.3），EOS 走控制 topic `/fw/<box>/flow`，事件標明連線並附帶該連線已送出的筆數；接收端收齊筆數才視為結束（資料與控制為不同 topic，到達順序不保證）。job 模式下跨框連線使用 reliable QoS；任何模式都以逾時作為保險（service 模式的 best_effort 連線可能丟資料，筆數收不齊時逾時結束並記錄）
 - **判定規則**：只看 `trigger` / `sync` 連線，`latest` 連線一律不計（參數來源等永遠不會送出 EOS）：
   - block 的所有 trigger / sync 上游皆送出 EOS 後，依「資料的狀態」的排空程序處理完自己的佇列，再呼叫其 `ON_EOS` 處理函式收尾（存檔、輸出結果；可 `USES` / `EMITS`，§4.1）
     - `ON_EOS` 用到的 latest 埠沒有值時不呼叫它（框架不補值）：block 健康狀態轉為 error 並記錄原因；`mode: job` 以非零結束碼結束
@@ -316,7 +342,7 @@ FW_REGISTER_ALGORITHM(detect,
   - 呼叫連線：呼叫者等自己發出的呼叫都收到回應才呼叫 `ON_EOS`；提供者在所有呼叫者都送出 EOS、手上的 `Responder` 都已回應（或逾時）後才收尾
   - 共享資源：寫入者的 `ON_EOS` 先於讀取者
   - 由 R1，扣除 `latest` 連線後的圖必無環，判定一定會結束
-- 所有 block 完成 `ON_EOS` 後，行程框結束；圖描述檔可設定 `mode: job`（全部結束即退出行程）或 `mode: service`（預設，常駐）
+- 所有 block 完成 `ON_EOS` 且行程框閒置（tap 已錄完）後，行程框結束；圖描述檔可設定 `mode: job`（全部結束即退出行程）或 `mode: service`（預設，常駐）
 - 用途：離線批次處理（如 HBA）、mcap 重播結束時輸出軌跡與評估結果
 - **源頭是否會結束**：只有呼叫 `ctx.eos()` 的 driver（mcap、資料集）會結束；即時感測器 driver、ROS 輸入、`tf_in`、`ros_service_in`、filesystem 資料來源永不送出 EOS。`mode: job` 卻接有永不結束的觸發源頭時，編輯器警示
 
@@ -324,11 +350,17 @@ FW_REGISTER_ALGORITHM(detect,
 
 框架無法阻止 block 自行開執行緒，因此採「宣告 + 預算 + 偵測」：
 
-- 註冊時宣告：`OPTIONS(THREADS(4))`，預設 1（不開額外執行緒）
-- 圖描述檔可針對實例覆寫：`gba: { algorithm: global_ba, threads: 2 }`
-- 框架提供 `ctx.threads()` 供 OpenMP / TBB 設定，並提供使用該預算的 `fw::parallel_for`（建議寫法）
-- 預算檢查：`fw_project.yaml` 宣告目標機器核心數；行程框的 worker 數加上所有 `THREADS` 超過核心數時，編輯器與啟動時警示
-- debug 模式偵測：比較 block 首次執行前後的執行緒數，增加時警示「block 建立了未宣告的執行緒」
+- 註冊時宣告：`OPTIONS(THREADS(4))`，預設 1（不開額外執行緒）。n 是 block 執行時**總共**可用的執行緒數，含執行它的那條 worker，額外的是 n−1 條；可重入 block 的多次同時執行共用這份預算
+- 圖描述檔可針對實例覆寫：`gba: { algorithm: global_ba, threads: 2 }`（至少 1）；`ctx.threads()` 回傳覆寫後的值
+- **`fw::parallel_for(ctx, begin, end, fn [, grain])`**（建議寫法）：每個 block 一個 n−1 條執行緒的池，第一次呼叫時建立、cleanup 時銷毀；呼叫端也參與運算（`THREADS(1)` 即循序執行，同時呼叫不會死結）；巢狀呼叫在內層循序執行；切塊拋出的例外保留第一個，全部結束後在呼叫端重新拋出
+- `ctx.threads()` 也可供 OpenMP / TBB 設定，但文件說明：libgomp 為每條呼叫它的執行緒各保留一組執行緒，block 在不同 worker 上執行時 OpenMP 的執行緒可能累積到 worker 數 ×（n−1），`omp_set_num_threads` 限制不了；偵測會提示改用 `fw::parallel_for`
+- 預算檢查：目標機器核心數由 `fw_project.yaml` 宣告（M2 以 `GraphSpec::cores` 設定，未設時取本機核心數並於訊息註明）；**worker 數 + Σ(THREADS − 1)**（`THREADS` 已含執行它的 worker，不重複計算；driver、計時器、tap、DDS 執行緒多在等待，不計入）超過核心數時，編輯器與啟動時警示，逐框與全部框合計各檢查一次（目前假設所有框在同一台機器）
+- **configure 時偵測**（一律開啟；同一行程有多個框時停用，理由同下方的整體檢查）：建立 block 實例、`ON_CONFIGURE`、`ON_ACTIVATE` 本來就逐一循序執行，前後各讀一次行程的執行緒數，增加量超過 n−1 時警示並指出 block（如在建構子或 `ON_CONFIGURE` 建立自己的執行緒池）
+- **執行中的整體檢查**（一律開啟）：每個統計視窗讀一次整個行程的執行緒數（Linux `/proc/self/status`，macOS mach `task_threads`），以 activate 完成後的數量為基準，增量超過「宣告了但基準時還沒建立的執行緒數」時警示（`fw::parallel_for` 的池算進該 block 自己的 `THREADS`，否則用了池的 block 還能再自開 n−1 條而不被發現）「行程框超出執行緒預算」，不指出來源，訊息列出常見來源（OpenMP、OpenCV `cv::parallel_for_`、TBB 等多在第一次使用時建立）；只在剛超過時警示，回到預算內後再超過才再警示
+  - 一個行程內有多個行程框時（測試，或使用者自行建立多個 `Container`；正式部署為一框一行程）無法區分各框的執行緒，此檢查停用並記錄一次
+  - DDS 可能在 activate 後建立執行緒而誤報：只警示、附上實際數字與預算，不設寬限值（那是替使用者猜）
+- 不做「第一次執行獨占行程框」的偵測：它會序列化排程，且第二次才建立、或在背景建立的執行緒都抓不到，整體檢查已涵蓋
+- 統計：每個 block 的 threads、`parallel_for` 池大小、configure 時偵測到的增量；每個框的行程執行緒數、基準、預算
 
 ### 4.4 共享狀態
 
@@ -438,10 +470,16 @@ ROS 2 topic 只能傳遞以 `.msg` 定義、有序列化程式碼的型別。以
 做法：
 
 - **前期以 `.msg` 作為 IDL**：使用者直接使用 ROS 產生的 struct 作為內部型別，不需轉換
-- 重型別（`cv::Mat`、點雲）由框架提供 **Type Adaptation（REP 2007）** 轉接，同行程內傳原生型別，序列化時才轉換
-- **型別識別**：埠的型別檢查與型別擦除後的轉換以穩定的型別 ID 進行，不依賴 `typeid`（分別 `dlopen` 的 `.so` 之間不可靠）。`.msg` 型別以其名稱為 ID；其餘型別（行程內型別、`cv::Mat` 等）以 `FW_REGISTER_TYPE(Atlas, "slam/Atlas")` 註冊
-- **跨框型別須帶時間戳記**：信封時間戳記跨框時只能經 `header.stamp` 傳遞，因此跨框連線的型別必須含 `std_msgs/Header`，由編輯器與 `fw_container` 載入時檢查
-- **行程內型別**：`Snapshot`、`Shared` 等含共享指標的結構可標記為行程內型別，編輯器禁止其跨行程框連線；需錄製或跨行程時，由 block 另行輸出可序列化版本
+- 重型別由框架提供 **Type Adaptation（REP 2007）** 轉接，同行程內傳原生型別，序列化時才轉換：
+  - 影像：`fw::Image { cv::Mat mat; std::string encoding; std::string frame_id; }` 轉接 `sensor_msgs/Image`（轉換以 `cv_bridge` 實作，獨立目標，找到 OpenCV 與 `cv_bridge` 時才建置）；`cv::Mat` 本身沒有 `encoding` 與 `frame_id`，跨框會遺失資訊，因此只能作為行程內型別
+  - 點雲：以 `sensor_msgs/PointCloud2` 為主要型別，行程內同樣零複製；PCL（`pcl::PointCloud<T>`）轉接視需要再做
+- **型別識別**：埠的型別檢查與型別擦除後的轉換以穩定的型別 ID 進行，不依賴 `typeid`（分別 `dlopen` 的 `.so` 之間不可靠）
+  - `.msg` 型別（含 `.srv` 的 Request / Response）自動取得 ID，不需註冊，ID 為 ROS 完整名稱（`sensor_msgs/msg/Image`、`std_srvs/srv/SetBool_Request`），與 `ros2 topic info`、mcap 記錄的型別字串一致；對 `.msg` 型別使用 `FW_REGISTER_TYPE` 為編譯期錯誤
+  - 其餘型別以 `FW_REGISTER_TYPE(Atlas, "slam/Atlas")` 註冊；名稱不可含 `/msg/`、`/srv/`（避免與 `.msg` 撞名，編譯期檢查）
+  - 有 `.msg` 形式的自訂型別以第三個參數宣告：`FW_REGISTER_TYPE(fw::Image, "fw/Image", sensor_msgs::msg::Image)`；轉換沿用 ROS 標準的 `rclcpp::TypeAdapter` 特化（REP 2007），未提供時編譯期錯誤
+  - 行程內型別可改以第三個參數宣告**檢視**，供 tap 使用：`FW_REGISTER_TYPE(slam::Atlas, "slam/Atlas", VIEW(slam_msgs::msg::AtlasSummary, &atlas_summary))`，轉換函式為 `void atlas_summary(const slam::Atlas&, slam_msgs::msg::AtlasSummary&)`（同 TypeAdapter 的方向與參數順序）。檢視是單向、可有損的（如只取關鍵幀位姿、轉成 `visualization_msgs/MarkerArray` 給 RViz），型別仍是行程內型別：不可跨框、tap 錄下的內容不能重播回原型別。`.msg` 形式與檢視擇一宣告
+- **行程內型別**：沒有 `.msg` 形式（不是 `.msg` 型別、也未以 `FW_REGISTER_TYPE` 宣告 `.msg` 形式）的型別即為行程內型別，由框架自動判定，不需標記：`slam/Atlas`、`cv::Mat`、`Snapshot`、`Shared`、內建數值型別（`fw/int32` 等）皆是。行程內型別不可跨行程框；宣告了檢視才可 tap（錄製 / 發佈檢視內容）。需重播或跨行程時，由 block 另行輸出可序列化版本
+- **跨框型別**：須具 `.msg` 形式（行程內型別不可跨框，載入時檢查）；信封時間戳記由 fw 信封另外攜帶，不要求型別含 Header（§4.3）。描述子仍記錄 `.msg` 形式最上層是否含 `std_msgs/Header header`（巢狀欄位中的 Header 不算），供 ROS 邊界 `stamp: envelope` 使用
 - 自訂 IDL 產生器（同時產生 C++ 結構、`.msg`、TypeAdapter、protobuf/JSON）延至 transport 階段，視需要再做
 
 ### 4.6 內建演算法
@@ -473,42 +511,67 @@ ROS 2 topic 只能傳遞以 `.msg` 定義、有序列化程式碼的型別。以
 
   阻塞式讀取需能於 deactivate 時返回（設定逾時或由 `ctx` 提供的停止通知中斷）
 - **結束**：資料有限的 driver（如讀檔）呼叫 `ctx.eos()` 後返回 `run()`，視為正常結束；未呼叫 `ctx.eos()` 即返回或拋出例外，視為錯誤，依 `on_error` 處理（§5）
-- **時間戳記來源**：有 `header.stamp` 時使用之；否則 mcap driver 使用 bag 記錄時間，ROS 輸入使用接收時間
-- **既有 ROS 2 節點的資料**：比照 mcap driver 提供固定埠模板，topic 名稱由參數決定：
+- **時間戳記來源**：
+  - fw tap 錄製的 channel（channel metadata 標示）：`publish_time` 即信封時間戳記，直接使用；`header` 為原內容，可能刻意與信封不同，不採用
+  - 其他 bag：有 `header.stamp` 時使用之；否則使用訊息的 `publish_time`（`ros2 bag record` 錄的 bag 其值等於記錄時間），`publish_time` 為 0 時使用 bag 記錄時間
+  - fw 信封型別的 channel（以 `ros2 bag record` 錄下的 `/fw/...` topic）：自動解開，以內容型別送出，信封時間戳記取自信封
+  - ROS 輸入：見 §4.3「時間戳記」的 ROS 邊界
+- **既有 ROS 2 節點的資料**：比照 mcap driver 提供固定埠模板，各埠對應的 topic 名稱在圖描述檔綁定（block 實例的 `topics`；§4.8「接到哪裡」的分界）：
 
   ```cpp
   FW_REGISTER_ROS_INPUT(velodyne_in, OUTPUTS(("points", PointCloud2)));
   ```
-- **TF 輸入**：內建 `tf_in`，訂閱 `/tf`、`/tf_static`，輸出行程內型別 `fw::TfBuffer`（可依時間查詢，以 `Snapshot` 形式更新），演算法以 `latest` 讀取；比照參數來源，每個用到它的行程框各一份。用於接入只以 TF 發布的資料（如只發 odom→base_link TF 的底盤）；框架內的感測器外參仍以 `calib://` 為準
+  - **邊界 block**：ROS 輸入 / 輸出、`tf_in` / `tf_out`、`ros_service_in` / `out` 在圖上與一般 block 相同（有埠、屬於某個行程框），但沒有處理函式；核心只把它們的埠列為端點，由 ROS 層建立 subscription / publisher / service，核心仍不依賴 ROS
+  - 埠型別須有 `.msg` 形式（含 TypeAdapter 型別），編譯期檢查；接收在 executor callback 上反序列化後送入（同跨框接收），信封時間戳記依埠的 `stamp` 設定（§4.3「時間戳記」）
+  - 逐埠設定：topic、`stamp`、QoS（預設 reliable / volatile / depth 10，即 rclcpp 預設，可覆寫 reliability、depth、durability）
+  - 與外部 publisher 的 QoS 不相容時（如對方是 best_effort 的感測器 driver），以 rclcpp 的 incompatible QoS 事件警示、計入統計並回報 degraded，否則「收不到資料」看不出原因
+  - 統計：received、zero_stamp、malformed、not_active、qos_incompatible
+- **TF 輸入**：拆成兩個 block，重播時以 mcap driver 的 TFMessage 埠取代 `tf_in`（埠一致可互相替換）
+  - `tf_in`：ROS 輸入，輸出 `tf`、`tf_static`（`tf2_msgs/TFMessage`），QoS 同 tf2_ros 的 listener
+  - `tf_buffer`：一般演算法 block，輸入 `tf`、`tf_static`，輸出行程內型別 `fw::TfBuffer`，演算法以 `latest` 讀取；行程內型別不可跨框，因此每個用到它的行程框各一份
+  - `fw::TfBuffer` 為不可變的值：每條 parent→child 邊的歷史切成小塊，更新時只複製最後一塊（Snapshot 做法），讀取的 block 拿到該時刻一致的 TF 樹。不使用 `tf2::BufferCore`（可變、無法便宜複製）；泛用的 `fw::Snapshot<T>` 完成後可改用，API 不變
+  - 查詢 `lookup(target, source, time)` 語意比照 tf2：`time = 0` 為兩者共同的最新時間，線性內插與 slerp；失敗回傳原因（未知 frame、不相連、超出時間範圍）。參數 `cache` 預設 10 s（tf2 預設）
+  - 每筆 TFMessage 更新一次，信封時間戳記取該筆中最新的 transform 時間；只有 static 時取接收當下的 ROS 時鐘
+  - 用於接入只以 TF 發布的資料（如只發 odom→base_link TF 的底盤）；框架內的感測器外參仍以 `calib://` 為準
 - **ROS service**：外部 service 經內建 block 接入呼叫連線（§4.3），圖內外使用同一套 API：
-  - `ros_service_in`：提供 ROS service 伺服端，收到外部請求後**代為呼叫**圖內 `SERVES` 的 block，回應送回外部呼叫者；行程框未啟用時直接回錯誤。永不送出 EOS（同 ROS 輸入）
-    - deactivate 開始後，`ros_service_in` 對新到的外部請求直接回錯誤；已在處理中的請求隨排空完成並正常回應
-  - `ros_service_out`：本身是 `SERVES` 的 block，把呼叫轉為非同步的外部 ROS 呼叫；外部 service 不存在時立即回 `unavailable` 並回報 degraded
-  - 比照 ROS 輸入模板：service 型別在註冊時固定（埠型別須在編譯期確定才能做型別檢查），service 名稱由參數綁定：
+  - `ros_service_in`：提供 ROS service 伺服端，收到外部請求後**代為呼叫**圖內 `SERVES` 的 block，回應送回外部呼叫者（rclcpp 延遲回應，不卡住 executor）。永不送出 EOS（同 ROS 輸入）
+    - 有一個 `CALLS` 埠 `call`；圖上的 `timeout` **必須設定**（ROS 端沒有可沿用的預設，不替使用者猜），`max_inflight` 預設同一般 `CALLS`；沿呼叫鏈的逾時檢查涵蓋它
+    - 請求的信封時間戳記為接收當下的 ROS 時鐘
+    - 外部 ROS service 沒有錯誤通道，非 ok 的結果（failed / timeout / unavailable / busy / abandoned，含行程框未啟用、deactivate 中）：註冊時有提供 `on_error(CallStatus, const std::string&, Srv::Response&)` 則由它填好回應後送出（如 `std_srvs/Trigger`、`ResponseStatus` 的 `success` 欄位）；未提供則**不回應**，計入 `unanswered`，載入時警示一次。不回預設建構的 Response（對呼叫者看似成功）
+    - deactivate 開始後新到的請求依上一條處理；已在處理中的請求隨排空完成並正常回應
+  - `ros_service_out`：本身是 `SERVES` 的 block（埠 `serve`），以 `async_send_request` 把呼叫轉為非同步的外部 ROS 呼叫
+    - 外部 service 未就緒時立即回 `unavailable` 並回報 degraded，連上後恢復 ok
+    - 不經 `Responder`：呼叫送到 `ros_service_out` 時由核心直接交給 ROS 層，外部回應或逾時時直接結束該呼叫；外部 service 持有呼叫期間與提供者取走請求相同，計入靜止判定
+    - 呼叫者先逾時：晚到的回應依既有規則計入 late，並以 `remove_pending_request` 清除 client 端的待處理項
+  - 比照 ROS 輸入模板：service 型別在註冊時固定（埠型別須在編譯期確定才能做型別檢查），service 名稱在圖描述檔綁定（block 實例的 `services`）：
 
     ```cpp
-    FW_REGISTER_ROS_SERVICE_IN(initialize_in, autoware_adapi_v1_msgs::srv::InitializeLocalization);
+    FW_REGISTER_ROS_SERVICE_IN(initialize_in, autoware_adapi_v1_msgs::srv::InitializeLocalization, &fill_error);
     FW_REGISTER_ROS_SERVICE_OUT(global_loc_out, hdl_global_localization::srv::QueryGlobalLocalization);
     ```
-  - 兩者的埠與圖內 block 一致，可互相替換（例如重播時以自寫的模擬 block 取代 `ros_service_out`）
+  - 兩者的埠與圖內 block 一致，可互相替換（例如重播時以自寫的模擬 block 取代 `ros_service_out`）；`ros_service_in` 也可直接接 `ros_service_out`（代理外部 service）
+  - service 型別相關的操作（建立 server / client、送出、`on_error`）在 block 的 `.so` 中產生，經描述子以不透明指標提供，核心不依賴 ROS
+  - 統計：`requests`、`unanswered`（`ros_service_in`）、`unavailable`（`ros_service_out`）；呼叫本身照常計入 `CALLS` 統計
   - 行程框的啟用 / 停用仍走 Lifecycle 標準 service（§4.11），不經此機制
-- mcap 讀取器視為一種 driver，底層使用 rosbag2。框架提供**固定埠模板**，使用者只宣告埠，埠名稱對應的 topic 由參數決定，埠本身在編譯期固定，不支援動態埠：
+- mcap 讀取器視為一種 driver，底層使用 rosbag2。框架提供**固定埠模板**，使用者只宣告埠，埠本身在編譯期固定，不支援動態埠；讀哪個檔案（URI）與各埠對應的 topic 在圖描述檔綁定，播放行為（`rate`、`lossless`）是參數：
 
   ```cpp
   FW_REGISTER_MCAP_DRIVER(slam_bag,
-      OUTPUTS(("left", cv::Mat), ("right", cv::Mat), ("imu", ImuSample)));
+      OUTPUTS(("left", fw::Image), ("right", fw::Image), ("imu", ImuSample)));
   ```
   ```yaml
-  params: { file: bags/corridor.mcap, topics: { left: /cam/left, right: /cam/right, imu: /imu } }
+  bag: { driver: slam_bag, file: bags://corridor.mcap,
+         topics: { left: /cam/left, right: /cam/right, imu: /imu },
+         params: cfg://drivers/slam_bag.yaml }      # rate、lossless
   ```
 
   - **播放模式**：預設依 bag 記錄時間即時播放（`rate` 可調）。`lossless: true` 時，driver 等行程框內沒有待處理工作才送出下一筆，可在不丟資料的前提下以最快速度跑完（離線評估、job 模式）。保證範圍是可執行的資料；受阻的資料依佇列策略處理並計入統計（§4.3「資料的狀態」）。流量控制放在資料源頭而非佇列，driver 不在任何環上，不違反 R5
-    - 「沒有待處理工作」即 §4.3 的靜止：受阻資料不計入（它等的可能正是下一筆輸入，計入的話 driver 會永遠等下去）；進行中的呼叫計入（含經 `ros_service_out` 的外部呼叫）
+    - 「沒有待處理工作」即 §4.3 的閒置（靜止且 tap 佇列已清空，錄製因此不會在 `lossless` 下丟資料；重播速度受錄製速度限制）：受阻資料不計入（它等的可能正是下一筆輸入，計入的話 driver 會永遠等下去）；進行中的呼叫計入（含經 `ros_service_out` 的外部呼叫）
     - 實作約束：上游送出 latest 時，排程器先更新下游處理函式是否可執行，再把上游的工作標記為完成，避免 driver 在兩者之間誤判靜止
     - `lossless` 只保證該 driver 所在行程框不丟資料；下游若在其他行程框仍可能丟棄，job 圖建議使用單一行程框
     - `lossless` 強制使用模擬時間：真實時間下 `PERIOD` 會持續產生工作，行程框永遠不會靜止
     - 文件說明：`lossless` 重播時各 block 都跑完才送下一筆，執行時序與現場不同（現場會丟資料、會有處理延遲），適合驗證演算法結果，不適合評估即時效能
-  - **送出順序**：多個 topic 依 **bag 記錄時間**（接收時間）排序送出，重現現場的到達順序與延遲（如 GNSS 晚到的量測）；送出的 `Msg<T>` 信封時間戳記仍依上方規則取 `header.stamp`
+  - **送出順序**：多個 topic 依 **bag 記錄時間**（接收時間）排序送出，重現現場的到達順序與延遲（如 GNSS 晚到的量測）；送出的 `Msg<T>` 信封時間戳記仍依上方「時間戳記來源」規則
   - **每張圖只用一個 mcap driver**：資料分在多個檔案（如 LiDAR 與相機分開錄製）時，以 `file: [a.mcap, b.mcap]` 交給同一個 driver，依 bag 記錄時間合併送出
   - 使用模擬時間時，由 mcap driver 發布 `/clock`
 
@@ -524,6 +587,7 @@ ROS 2 topic 只能傳遞以 `.msg` 定義、有序列化程式碼的型別。以
 - **大型資料 plugin 全系統一份**：地圖工作集、詞袋等大型資料 plugin 只能有一個實例，避免記憶體與 IO 加倍；其輸出為行程內型別，用到它的 block 必須與它同框，由編輯器檢查
 - **參數即資料**：參數不使用 ROS 參數機制。`cfg://` 節點讀取使用者格式的 YAML，以輸出埠送出，演算法以 `latest` 輸入接收，型別由 `FW_PARAMS` 宣告；使用者不需撰寫 `ros__parameters` 格式
 - **唯一真值**：參數值只來自 YAML 檔（與執行中的暫存層），圖描述檔與 launch 只綁定 URI，不能覆寫參數值
+- **「接到哪裡」在圖、「怎麼運作」在參數**：資料 URI、外部 topic 與 service 名稱描述 block 接到哪裡，屬於圖描述檔（與 `expose` 同類）；裝置設定、播放速率等行為才是參數。外部名稱改變等於改接線，需重啟行程框，不適用參數的熱更新與暫存層
 - **執行中熱更新**：plugin 監看檔案變更 → 送出新值 → 下游以 `latest` 取得
 - **型別驗證**：演算法註冊時宣告參數結構，啟動時自動驗證 YAML，編輯器據此產生參數表單
 - **大型資源**：plugin 統一作為「快照提供者」，輸出 `fw::Snapshot<T>`，與建圖演算法輸出相同型別，下游不需區分來源
@@ -603,7 +667,7 @@ amcl ──每 2 s 輸出 Pose──► [state://amcl_last_pose] ──► disk 
 
 - 路徑由 URI 決定，圖描述檔綁定，與參數同樣可在編輯器中看見與更換；寫入格式由 plugin 決定（框架提供通用的 `out://`：`.msg` 型別序列化為 mcap / YAML，其他型別由使用者以 plugin 擴充）
 - 寫入在 plugin 的背景執行緒進行，block 不因 IO 阻塞；EOS 時 plugin 寫完才結束（plugin 也是 EOS 的下游）
-- **需要寫入確認時**：寫入埠是送出即不管，block 不知道何時真正寫好。寫入 plugin 另提供 `SERVES`，block 以呼叫連線寫入，plugin 寫入並 fsync 後才回應（失敗時回錯誤）；例如「存檔」service 據此在檔案確實寫好後才回覆呼叫者：
+- **需要寫入確認時**：寫入埠是送出即不管，block 不知道何時真正寫好。寫入 plugin 另提供 `SERVES`，block 以呼叫連線寫入，plugin 寫入並 fsync 後才回應（失敗時以 `res.fail()` 回 `failed`）；例如「存檔」service 據此在檔案確實寫好後才回覆呼叫者：
 
   ```cpp
   CALLS(("save", fw::WriteFile<TsdfMap>, TIMEOUT(30s)), &MapSaver::on_saved)
@@ -646,7 +710,26 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 
 #### 可觀測性
 
-框內連線不是 ROS topic，`ros2 topic echo` 看不到。框架提供 **tap**：可選擇將任一內部連線同步發佈至 ROS 2 或錄製至 mcap，只在開啟時序列化。
+框內連線不是 ROS topic，`ros2 topic echo` 看不到。框架提供 **tap**：可選擇將內部資料同步發佈至 ROS 2 或錄製至 mcap，只在開啟時序列化。
+- **tap 的對象是輸出埠**（`block.port`）而不是連線：同一輸出接到多個輸入時資料相同，不重複錄製。driver、ROS 輸入的輸出也可 tap；跨框連線在來源框 tap；未接任何連線的輸出也可 tap
+- **設定**：圖上的 `taps`（`{ output, record, publish }`）為初始狀態，不可 tap 時為載入錯誤；執行中以 `Container::set_tap(output, {record, publish})` 切換（M6 的控制通道使用它），不可 tap 時拒絕並回傳原因，與載入檢查同一套
+- 可 tap 的輸出：型別具 `.msg` 形式（錄完整內容），或行程內型別宣告了檢視（錄檢視內容，§4.5）。`fw::Shared<T>` 是資源、不經輸出埠流動，不在 tap 範圍（觀測資源見 M4 TODO）
+- 不可 tap 時一律說明原因與改法：圖描述檔的 `taps` 於載入時報錯、控制通道的 tap 請求被拒並回傳原因、編輯器停用該輸出的 tap 開關並以相同訊息提示，例如 `output 'map.atlas' carries the in-process type 'slam/Atlas' (no .msg form); to tap it, declare a view: FW_REGISTER_TYPE(slam::Atlas, "slam/Atlas", VIEW(SomeMsg, &to_msg))`；另有「該 block 不含 ROS 編譯」「輸出不存在」「設了 `record` 但行程框沒有 `tap_dir`」
+- **名稱**：發佈的 topic 與錄製的 channel 皆為 `/fw/tap/<box>/<block>/<port>`（不用跨框的 `/fw/<box>/<block>/<port>`：同名掛兩種型別，DDS 會衝突），重播時名稱一致
+- **執行緒與佇列**：worker 在送出輸出時（block 仍占用，順序即執行順序）只檢查旗標並把訊息指標放入行程框的 tap 佇列；每框一條 tap 執行緒做檢視轉換、序列化（錄製與發佈共用一份）、寫 mcap、publish。tap 不反壓資料流
+  - 佇列上限 `tap_queue`（行程框設定，預設 256 筆；存的是指標，但會占住影像等大物件），滿了丟棄並計入 `tap_dropped`、警示一次
+  - tap 佇列中的項目屬於「未完成的工作」：計入閒置判定（§4.3），`lossless` driver 等錄完才送下一筆，job 模式等錄完才結束。tap 執行緒不依賴框內資料、每項必定結束（錄完或失敗計數後移除），不會讓 driver 永遠等待，也不在任何環上
+  - deactivate：框內排空（只看靜止）完成後，在剩餘的 `stop_timeout` 內等 tap 佇列清空，等不完則丟棄並計數、警示，照常完成；tap 不會造成 `restart_required`。tap 丟棄的是觀測紀錄，不算已進框的資料（§5）
+  - 文件說明：tap 佇列持有訊息參照，tap 開啟時取值參數的下游不再是唯一持有者，大型資料可能由移交改為複製（§4.2）；tap 統計標示此影響
+- 檢視轉換只在 tap 開啟時執行，於 tap 的背景執行緒進行（框內資料不可變，交出不需複製），不延後排程；轉換拋出的例外計入 tap 統計並記錄，不影響資料流
+- **mcap 錄製**：
+  - 行程框設定 `tap_dir`：每次 configure 後第一筆錄製時建立 `<tap_dir>/<box>-<YYYYmmdd-HHMMSS>.mcap`（檔名用系統時間，模擬時間下仍有意義；同名時加序號，不覆寫、不追加），cleanup 時關閉並寫入索引；沒有錄製就不建檔。M4 起改由 `out://` 指定
+  - zstd chunk 壓縮；行程異常結束時已寫入的 chunk 可用 `mcap recover` 救回
+  - schema 為 `ros2msg`：由 ament index 讀 `share/<pkg>/msg/*.msg`，遞迴展開依賴型別（與 rosbag2 相同的 `MSG: pkg/Type` 格式）；找不到定義時照常錄製並警示一次（Foxglove 無法解碼）
+  - `log_time` 為寫入當下的 ROS 時鐘、`publish_time` 為信封時間戳記（為負時寫 0 並計入 `stamp_invalid`），`sequence` 每個 channel 遞增；channel metadata 標示 `fw_tap=1`、`fw_box`、`fw_block`、`fw_port`、`fw_type`（埠型別），檢視另標 `fw_view=1`（重播時據此以 `publish_time` 為信封時間戳記，並拒絕把檢視當原型別重播，§4.7）；訊息內容（含 `header`）原樣錄製，不覆寫
+  - 多個行程框各自一個檔案，重播時以 `file: [a.mcap, b.mcap]` 合併（§4.7）；執行中新開的 tap 在已開啟的檔案新增 channel
+- **發佈至 ROS 2**：原型別（或檢視型別）、內容原樣，QoS reliable / volatile / depth 10（`ros2 topic echo`、RViz 預設以 reliable 訂閱，best_effort 的 publisher 會不相容），於 tap 執行緒 publish，供觀察
+- **統計**：每個 tap 的 `queued`、`recorded`、`published`、`dropped`、`failed`、`bytes`；行程框的 mcap 路徑與大小
 
 ### 4.11 除錯控制介面與 fw_agent
 
@@ -654,7 +737,7 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 
 | 使用者 | 操作 | 通道 |
 |---|---|---|
-| 工程師除錯（編輯器、CLI） | 執行統計、開關 tap、暫存參數 diff / commit、讀寫專案檔案、啟動與停止整張圖、健康狀態 | WebSocket（經 `fw_agent`） |
+| 工程師除錯（編輯器、CLI） | 執行統計、開關輸出的 tap、暫存參數 diff / commit、讀寫專案檔案、啟動與停止整張圖、健康狀態 | WebSocket（經 `fw_agent`） |
 | 機器人上的其他程式 | 執行期啟用 / 停用行程框 | ROS 2 Lifecycle 標準 service（行程框本身即 LifecycleNode，不另做自訂 service） |
 
 - 執行期由程式修改參數時，走 filesystem plugin 的「參數提案」輸入埠（§4.8），同樣進入暫存層
@@ -669,10 +752,21 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 ### 4.12 transport
 
 - 每個外部協定一個 adapter（ROS 2 msg、gRPC/protobuf、WebSocket/JSON），方向為對外送出；接收既有 ROS topic 見 §4.7 的 ROS 輸入模板
+- ROS 2 對外送出：`FW_REGISTER_ROS_OUTPUT(name, INPUTS(("odom", Odometry, trigger)))`（埠照一般輸入埠寫出 `trigger`），topic、`stamp`、QoS 逐埠在圖上設定（同 ROS 輸入；durability 可設 transient_local，如 `/map`）。送出路徑同跨框：在遞送該訊息的執行緒上序列化並 publish（上游處理函式返回後的 worker，或跨框 / ROS 接收的執行緒），本身沒有佇列，埠上設定佇列或 `MAX_WAIT` 為載入錯誤
+- `stamp: envelope`（§4.3「時間戳記」）不修改共享的不可變資料，依型別：
+  - TypeAdapter 型別（`fw::Image`）：本來就要轉成 ROS 型別，直接寫在轉出的物件上，無額外成本
+  - `header` 位置固定的 `.msg`（`header` 之前的最上層欄位皆為固定大小，由 rosidl introspection 判斷；`header` 是第一個欄位時必然成立，`sensor_msgs` / `geometry_msgs` / `nav_msgs` 皆是）：第一次送出時以該訊息的複本分別寫入兩個不同的特殊 stamp 並序列化，比對兩者找出 stamp 所在的 8 bytes 與 byte 順序（不假設 RMW 的編碼方式），之後每筆序列化後直接覆寫這 8 bytes。兩份結果長度不同、或差異不是正好一段連續的 8 bytes 時判定探測失敗
+  - 其他（含探測失敗）：每筆複製一份、寫入 stamp 後再序列化
+  - 信封時間戳記為負或超出 `int32` 秒數時該筆計入 failed
 - 前期以 `.msg` 為來源；後期以 IDL 自動產生欄位一致的對外轉換程式（§4.5）
 - 僅語意不同的映射（座標系、單位換算）需手寫
 - 在圖上為最外圈的特殊 block
-- **TF 輸出**：內建 `tf_out`，把 `Transform`（含 parent / child frame）輸出為 `/tf`，標記為 static 的連線輸出為 `/tf_static`；Nav2 等以 TF 取得位姿的下游直接使用
+- **TF 輸出**：`FW_REGISTER_TF_OUTPUT(name, INPUTS(("odom", TransformStamped, trigger), ...))`，固定埠，Nav2 等以 TF 取得位姿的下游直接使用
+  - 型別為 `geometry_msgs/TransformStamped`（本身帶 parent / child frame，可跨框），也接受 `tf2_msgs/TFMessage`
+  - static 標在**埠**上（圖上逐埠 `static`）而不是連線上：每個輸入埠只有一條上游，兩者等價，連線因此不必帶只有 `tf_out` 用到的屬性
+  - TransformStamped 預設 `stamp: envelope`；TFMessage 沒有頂層 header，只能 `message`
+  - `/tf_static`：保留每個 child frame 最新的 static transform，每次重送完整集合（transient_local、depth 1，同 tf2_ros 的 StaticTransformBroadcaster），否則晚加入的訂閱者只收到最後一筆
+  - `/tf`：reliable、depth 100（tf2 預設）；同一框內所有 `tf_out` 共用一個 `/tf` publisher
 
 ---
 
@@ -681,11 +775,11 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 - **生命週期**：每個行程框（`fw_container`）為 ROS 2 Lifecycle Node（configure → activate → deactivate → shutdown），統一處理參數載入失敗、感測器斷線；框內 block 經描述子收到對應回呼
 - **生命週期語意**：
   - **deactivate 是正常停止，已進框的資料完整處理**：停止 driver、計時器與 `ros_service_in` 接收新請求 → 整個行程框排空（§4.3「資料的狀態」）→ 呼叫 `ON_DEACTIVATE`。停止源頭（含等待進行中的外部送入）、driver join 與排空合計受行程框 `stop_timeout` 限制（預設 5 s）；含長時間處理函式（全域 BA、最終優化）的行程框應自行調大
-  - deactivate → activate：佇列已在排空時處理完；block 內部狀態與 `latest` 值保留；排空後仍被提供者持有的 `Responder` 失效（其呼叫者已收到逾時），activate 後不會收到舊呼叫的回應
+  - deactivate → activate：佇列已在排空時處理完；block 內部狀態與 `latest` 值保留，跨框的 latest 於 activate 時重新取得上游最後一筆（§4.3）；排空後仍被提供者持有的 `Responder` 失效（其呼叫者已收到逾時），activate 後不會收到舊呼叫的回應
     - 文件說明：保留的狀態可能已過時（如 ESKF 的上一筆時間、追蹤中的目標）；對時間敏感的演算法應宣告 `ON_ACTIVATE` 自行重置
   - **activate 順序**：filesystem 資料來源中已有初值者（「保證初值」的來源必定有，`state://` 有檔案時也有）先送出所有初值，再啟動 driver 執行緒與 `PERIOD` / `ON_PERIOD` 計時；block 第一次執行時這些值必定已到位
   - cleanup → configure（**乾淨重啟**）：框架銷毀所有 block 實例、共享資源、佇列與 `latest` 值，join 所有 driver 執行緒後重新建立，保證不殘留前一次的狀態
-  - 同一行程內無法保證乾淨的情況，改為重啟整個行程（由 `fw_agent` 重新啟動該行程框）：停止源頭（含等待進行中的外部送入）、driver join 與排空未在 `stop_timeout` 內完成（執行緒無法強制終止；這是唯一會丟失已進框資料的停止方式，屬異常），或 block 宣告 `OPTIONS(RESTART_PROCESS)`（使用了無法由框架清除的全域 / static 狀態）
+  - 同一行程內無法保證乾淨的情況，改為重啟整個行程（由 `fw_agent` 重新啟動該行程框）：停止源頭（含等待進行中的外部送入）、driver join 與排空未在 `stop_timeout` 內完成（執行緒無法強制終止；這是唯一會丟失已進框資料的停止方式，屬異常。tap 未錄完而丟棄的是觀測紀錄，不算已進框資料，也不會因此重啟，§4.10），或 block 宣告 `OPTIONS(RESTART_PROCESS)`（使用了無法由框架清除的全域 / static 狀態）
 - **行程框崩潰**（段錯誤、被系統終止）：`fw_agent` 監看所有行程框，處理方式由圖描述檔逐框設定，預設只回報、不自動重啟；要自動重啟時，由使用者明確設計退避與上限：
 
   ```yaml
@@ -704,13 +798,15 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
   tracking: { algorithm: tracking, on_error: stop_box }              # 整框轉入 error
   export:   { algorithm: map_export, on_error: report }              # 只回報（預設）
   ```
-- **可觀測性**：內部連線經 tap 可錄製為 mcap，形成「錄製 → 重播 → 除錯」閉環（重現輸入資料，不保證確定性）
+- **可觀測性**：內部資料經輸出埠的 tap 可錄製為 mcap，形成「錄製 → 重播 → 除錯」閉環（重現輸入資料，不保證確定性）
 - **執行統計**：計數器與直方圖以 atomic 更新（寫入在排程器既有的 block 鎖內，不另加鎖），讀取統計不取排程器的鎖，控制通道讀取不會延後排程；預設佇列會丟資料，統計讓丟棄不再無聲無息。內容：
   - 每個輸入埠：收到筆數、佇列溢出、排空丟棄；**等待時間**（可執行 → 開始執行，實際時間，即排程器造成的延遲）與**受阻時間**（到達 → 可執行，只計等過 latest 的資料），兩者分開
   - 每個輸出埠：送出筆數、**資料年齡**（送出時的 ROS 時鐘 − 信封時間戳記），包含框架之前的感測器與 driver 延遲；只在實際時間且時鐘與時間戳記同步時有意義，時間戳記被演算法覆寫、`Msg<T>` 轉送、`PERIOD` 輸出時意義不同（文件說明）；時間戳記晚於 ROS 時鐘時另計次數，不計入年齡；`lossless` 重播時不計（M3）
   - 每個處理函式：呼叫次數、例外次數、執行時間、合併與排空丟棄的 `PERIOD` 觸發
+  - 每個 `CALLS` 埠：送出筆數、各種回應結果的次數、遲到的回應；每個 `SERVES` 埠：逾時後才輪到、未執行的請求
+  - 跨框：每個跨框輸出的送出筆數、序列化失敗次數、序列化時間與序列化大小（總量、最大值）；每條跨框連線的收到筆數、傳輸遺失（序號缺口）、依原因的拒收（`not_active` 即 deactivate 期間拒收、`type_mismatch`）、反序列化失敗次數
   - 延遲以固定大小的對數直方圖統計平均、p95、最大值（解析度約 12%，記憶體固定）；樣本少於 20 筆時 p95 即最大值，顯示時附樣本數
-  - **框架主動丟棄的資料一律依原因計入**：佇列溢出、sync 未配對、排空時的受阻資料、遲到的回應。編輯器將其標示於連線與 block 上
+  - **框架主動丟棄的資料一律依原因計入**：佇列溢出、sync 未配對、排空時的受阻資料、遲到的回應、逾時後才輪到的請求。編輯器將其標示於連線與 block 上
 - **拆分粒度指引**（說明文件）：緊耦合的估測器（如 FAST-LIVO2 的 ESIKF，每幀共用完整狀態與地圖）做成單一 block，地圖為私有狀態；只在能帶來並行、重用、可觀測性或行程隔離時才拆分。**例外：高頻輸出與慢速計算不可放在同一 block**（如 IMU 傳播與 40 ms 的滑動視窗優化），否則高頻輸出被不重入擋住；拆成兩個 block，傳播端以 `latest` 讀取最新狀態。框架會以跨處理函式阻塞偵測（§4.3）提示。範例專案比文件更有說服力，以 ORB-SLAM3、LeGO-LOAM、FAST-LIVO2 範本示範
 - **發布形式**：框架以 **installed package** 發布（例如 `.deb`，安裝至 `/opt/fw`，提供 arm64 與 amd64 兩種架構），使用者看不到也不需要框架原始碼。內容包含 header、函式庫、CMake config（`find_package(fw)`）、`fw` CLI（`new` / `manifest` / `editor` / `launch` / `params` / `data`）、`fw_container` 執行檔、內建 block 與 filesystem plugin。使用者專案以 `fw new <name>` 產生骨架，專案內不含任何框架檔案
 - **ABI**：採**固定工具鏈**，綁定 ROS 2 發行版的官方平台（目前為 Humble → Ubuntu 22.04 + GCC 11，arm64 與 amd64 各自建置；ABI 版本號含架構），不做 C ABI 邊界。描述子帶 ABI 版本號，`fw_container` 載入時版本不符即拒絕並明確報錯
@@ -739,20 +835,22 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 - [x] 範例：假 driver → 兩個 algorithm，於單一容器內執行
 
 ### M2：型別與 ROS 2 邊界
-- [ ] `.msg` 作為 IDL；`cv::Mat`、點雲的 TypeAdapter
-- [ ] 跨行程框連線轉為 ROS 2 pub/sub，兩個 `fw_container` 互通；QoS 由連線宣告推導
-- [ ] 內部連線 tap 與 mcap 錄製
-- [ ] block 內部執行緒：`THREADS` 宣告、`ctx.threads()`、`fw::parallel_for`、預算檢查、debug 偵測
-- [ ] 行程內型別標記
-- [ ] 跨框型別須含 `Header` 的檢查
-- [ ] `FW_REGISTER_ROS_INPUT` 固定埠模板、`tf_in` / `tf_out`、呼叫連線（`CALLS` / `SERVES`、`fw::Reply`、`fw::Responder`、逾時與 `MAX_INFLIGHT`、EOS 規則）、`ros_service_in` / `ros_service_out`
+- [x] `.msg` 作為 IDL（型別 ID 自動取得）；`fw::Image` 的 TypeAdapter（`cv_bridge`）；點雲以 `sensor_msgs/PointCloud2` 為主要型別，不需轉接
+- [x] 跨行程框連線轉為 ROS 2 pub/sub，兩個 `fw_container` 互通；QoS 由連線宣告推導
+- [x] `Container::push` 改回傳列舉（`accepted` / `not_active` / `no_such_port` / `type_mismatch`），跨框接收端依原因計入統計（`not_active` 即「deactivate 期間拒收」）
+- [x] 輸出埠的 tap 與 mcap 錄製（`publish_time` 存信封時間戳記、tap 佇列計入閒置、`set_tap`）；行程內型別的 `VIEW` 檢視與不可 tap 時的原因說明
+- [x] block 內部執行緒：`THREADS` 宣告與圖上覆寫、`ctx.threads()`、`fw::parallel_for`、預算檢查、configure 時偵測與執行中的整體檢查
+- [x] 行程內型別判定（無 `.msg` 形式即行程內型別）
+- [x] 跨框信封 `fw_msgs/msg/Envelope`（信封時間戳記、序號與傳輸遺失統計、內容型別、CDR 內容）；行程內型別不可跨框的載入檢查
+- [x] 呼叫連線（`CALLS` / `SERVES`、`fw::Reply`、`fw::Responder`、逾時與 `MAX_INFLIGHT`、排空時的處理）與處理函式的 `fw::Context&`（`call` / `report` / `threads`）；EOS 規則隨 M3
+- [x] ROS 邊界 block：`FW_REGISTER_ROS_INPUT` / `FW_REGISTER_ROS_OUTPUT`（`stamp` 設定、QoS 與不相容警示）、`tf_in` / `tf_buffer` / `tf_out`、`ros_service_in` / `ros_service_out`
 
 ### M3：manifest、圖描述檔與 launch
 - [ ] registry → `fw manifest` 輸出 JSON；建置時自動輸出
 - [ ] 圖描述檔格式定案；圖描述檔 → ROS 2 launch 檔產生器
-- [ ] `FW_REGISTER_MCAP_DRIVER` 固定埠模板、即時 / `lossless` 播放模式、依 bag 記錄時間合併送出、發布 `/clock`
+- [ ] `FW_REGISTER_MCAP_DRIVER` 固定埠模板、即時 / `lossless` 播放模式、依 bag 記錄時間合併送出、發布 `/clock`；fw tap channel 以 `publish_time` 為信封時間戳記、自動解開 fw 信封 channel
 - [ ] `PERIOD` 於模擬時間跳躍時的跳過 / `catchup` 行為
-- [ ] `ctx.eos()`、EOS 傳遞、`ON_EOS`、`mode: job / service`；跨框 EOS 控制 topic；R6（EOS 判定只看 trigger / sync 連線）
+- [ ] `ctx.eos()`、EOS 傳遞、`ON_EOS`、`mode: job / service`；跨框 EOS 控制 topic；R6（EOS 判定只看 trigger / sync 連線）；呼叫連線的 EOS 規則（呼叫者等自己的呼叫都收到回應才 `ON_EOS`，提供者等所有呼叫者 EOS 且 `Responder` 都已回應）
 - [ ] block 健康狀態（例外頻率、driver 執行緒結束、`ctx.report`）與 `on_error: report / restart / stop_box`
 - [ ] installed package 打包（`.deb`，arm64 / amd64）與 `fw new` 專案骨架
 
@@ -769,6 +867,7 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 - [ ] `fw::Snapshot<T>` 切塊快照
 - [ ] `fw::Shared<T>`：資源埠、排程器分派時取鎖（取不到即延後、不占 worker）、固定順序取鎖、版本事件
 - [ ] 鎖策略 `writer_pref` / `versioned`（`fw::TiledMap<T>`、存活版本數警示）、非阻塞讀取
+- [ ] 資源 tap（待提案）：定期取樣 `fw::Shared<T>`，經型別的 `VIEW` 錄製或發佈；`versioned` 讀取不阻塞，`writer_pref` 會短暫擋住寫入者，須明確設定取樣頻率；錄下的是取樣當下的狀態
 - [ ] disk–RAM 共構工作集 plugin
 - [ ] 資料檔寫入埠：通用 `out://`、`state://` plugin，背景寫入，EOS 時寫完才結束
 - [ ] `fw::File` 檔案資源與 `data://` plugin（`create_if_missing`、`backup_on_open` 保留 N 份與 clean / after_crash 標示、`after_crash`、驗證函式、`copy_on_open`）、靜態獨占檢查、生命週期回呼的資源參數；`fw data backups / restore`
@@ -776,7 +875,7 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 
 ### M5：內建演算法與同步
 - [ ] Gate / Switch / Select（泛型埠、型別擦除）、基本運算
-- [ ] `sync` 觸發策略、`ON_SYNC`、`SYNC_TIMEOUT` 逾時處理函式；R3（sync 埠不可在環上）的載入檢查
+- [ ] `sync` 觸發策略、`ON_SYNC`、`SYNC_TIMEOUT` 逾時處理函式；R3（sync 埠不可在環上，呼叫連線也算邊）的載入檢查；排空第 2 步 a（交給 `SYNC_TIMEOUT`）
 
 ### M6：圖形編輯器與 fw_agent（M3 圖描述檔格式定案後可與 M4、M5 並行）
 - [ ] `fw_agent` WebSocket 介面、遠端檔案讀寫、啟動 / 停止行程框、token 權限
@@ -804,7 +903,7 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 
 ### TODO：批次處理（事後加入成本低，不影響既有 API）
 - [ ] `fw::Stream<T>&` 輸出：一次呼叫輸出多筆，返回後依序送出，每筆繼承時間戳記
-- [ ] 信封 `batch{id, index, count}`：由 `Stream` 產生，經一進一出的 block 自動繼承
+- [ ] 信封 `batch{id, index, count}`：由 `Stream` 產生，經一進一出的 block 自動繼承；跨框時由 fw 信封攜帶（`fw_msgs/msg/Envelope` 加欄位）
 - [ ] 內建 `Collect` block：收齊同一 batch 的 count 筆後輸出；需有逾時或錯誤傳遞，避免資料遺失時永久等待
 
 ---
@@ -849,9 +948,10 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 | `FW_REGISTER_ALGORITHM_CLASS(Cls, ...)` | 有狀態 block（`operator()` 或 `ON` 指定的成員函式） | §4.1 |
 | `FW_REGISTER_DRIVER(run, PARAMS(T), OUTPUTS(...))` | 主動式 driver | §4.7 |
 | `FW_REGISTER_MCAP_DRIVER(name, OUTPUTS(...))` | mcap 重播固定埠模板 | §4.7 |
-| `FW_REGISTER_ROS_INPUT(name, OUTPUTS(...))` | 既有 ROS topic 固定埠模板 | §4.7 |
-| `FW_REGISTER_ROS_SERVICE_IN(name, SrvType)` / `_OUT` | ROS service 接入呼叫連線 | §4.7 |
-| `FW_REGISTER_TYPE(T, "pkg/Name")` | 非 `.msg` 型別的穩定型別 ID | §4.5 |
+| `FW_REGISTER_ROS_INPUT(name, OUTPUTS(...))` / `FW_REGISTER_ROS_OUTPUT(name, INPUTS(...))` | 既有 ROS topic 固定埠模板（接收 / 送出） | §4.7 §4.12 |
+| `FW_REGISTER_TF_OUTPUT(name, INPUTS(...))` | TF 輸出固定埠模板 | §4.12 |
+| `FW_REGISTER_ROS_SERVICE_IN(name, SrvType [, &on_error])` / `FW_REGISTER_ROS_SERVICE_OUT(name, SrvType)` | ROS service 接入呼叫連線 | §4.7 |
+| `FW_REGISTER_TYPE(T, "pkg/Name" [, RosMsg \| VIEW(RosMsg, &fn)])` | 非 `.msg` 型別的穩定型別 ID；第三個參數宣告其 `.msg` 形式（需 `rclcpp::TypeAdapter<T, RosMsg>` 特化），或供 tap 使用的單向檢視 | §4.5 §4.10 |
 | `FW_PARAMS(T, GROUP(...), ...)` | 參數結構 | §4.8 |
 
 **註冊巨集內的子句**
@@ -882,10 +982,10 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 | `fw::Read<T>`、`fw::Write<T>`、`fw::Optional<fw::Read<T>>` | `fw::Shared<T>` 存取 | §4.4 |
 | `fw::Snapshot<T>`、`fw::TiledMap<T>` | 切塊快照、copy-on-write 容器 | §4.4 |
 | `fw::File`（`path()`）、`fw::Mmap<T>` | 檔案資源 | §4.4 |
-| `fw::Reply<Srv>`、`fw::Responder<Srv>`、`fw::WriteFile<T>` | 呼叫連線、寫入確認 | §4.3 §4.8 |
-| `fw::TfBuffer` | `tf_in` 的輸出 | §4.7 |
+| `fw::Reply<Srv>`（`ok()`、`status()`、`request()`、`response()`、`error()`）、`fw::Responder<Srv>`（`reply()`、`fail()`，可移動、不可複製）、`fw::WriteFile<T>` | 呼叫連線、寫入確認 | §4.3 §4.8 |
+| `fw::TfBuffer`（`lookup(target, source, time)`） | `tf_buffer` 的輸出 | §4.7 |
 | `fw::DriverContext`：`ok()`、`emit()`、`eos()`、`params()` | driver | §4.7 |
-| `ctx`：`call()`、`report()`、`threads()`；`fw::parallel_for` | block 執行期 | §4.3 §5 |
+| `fw::Context& ctx`（處理函式的第一個參數，選用）：`call()`、`report()`、`threads()`；`fw::parallel_for` | block 執行期 | §4.1 §4.3 §5 |
 | 生命週期回呼（以 `ON_CONFIGURE` 等宣告，不依名稱偵測） | 可 `USES` 資源；`ON_EOS` 另可 `USES` latest 並 `EMITS` | §4.1 §5 |
 
 ## 附錄 B：圖描述檔中已出現的鍵
@@ -895,18 +995,23 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 | 層級 | 鍵 | 章節 |
 |---|---|---|
 | 圖 | `version`、`ros_distro`、`use_sim_time`、`mode: service / job` | §4.3 §4.7 |
-| 行程框 | `workers`、`priority`、`stop_timeout`、`stats_window`、`detection_min_samples`、`on_crash: report / restart`、`restart_backoff`、`max_restarts`、`restart_window` | §4.3 §5 |
-| block 實例 | `algorithm` / `driver` / `transport`、`params`（URI）、`threads`、佇列深度、`MAX_WAIT`、`on_error: report / restart / stop_box`、`restart_backoff` | §4.3 §5 |
+| 行程框 | `workers`、`priority`、`stop_timeout`、`tap_dir`、`tap_queue`、`stats_window`、`detection_min_samples`、`on_crash: report / restart`、`restart_backoff`、`max_restarts`、`restart_window` | §4.3 §5 |
+| block 實例 | `algorithm` / `driver` / `transport`、`params`（URI）、`topics` / `service`（外部名稱；ROS 邊界埠另有 `stamp`、`qos`、`static`（`tf_out`）；`ros_service_in` 的 `service` 另有 `timeout`（必填）、`max_inflight`）、`file`（mcap driver 的資料 URI）、`threads`、佇列深度、`MAX_WAIT`、`on_error: report / restart / stop_box`、`restart_backoff` | §4.3 §5 |
 | 資源 | `type`、`policy: writer_pref / versioned`、`store`；`fw::File`：`plugin`（URI）、`create_if_missing`、`backup_on_open`、`keep`、`after_crash: use_as_is / restore_last_clean`、`copy_on_open` | §4.4 |
-| 連線 | 端點、URI 來源、跨框 QoS 覆寫、`static`（`tf_out`） | §4.3 §4.12 |
-| 其他 | `taps`（錄製 / 發佈）、`expose`（transport 對外名稱） | §4.10 §4.12 |
+| 連線 | 端點、URI 來源、跨框 QoS 覆寫 | §4.3 |
+| 其他 | `taps`（`output`、`record`、`publish`）、`expose`（transport 對外名稱） | §4.10 §4.12 |
 
 ## 附錄 C：載入時檢查（編輯器與 `fw_container` 共用同一套）
 
 | 檢查 | 結果 | 章節 |
 |---|---|---|
 | 埠型別一致、泛型埠型別變數一致 | 錯誤 | §4.5 §4.6 |
-| 跨框連線的型別含 `std_msgs/Header`；行程內型別、`Shared` 不可跨框 | 錯誤 | §4.4 §4.5 |
+| 跨框連線的型別須有 `.msg` 形式（行程內型別不可跨框）；呼叫連線不可跨框 | 錯誤 | §4.3 §4.4 §4.5 |
+| block 指定的行程框不存在；行程框、block、埠名稱不能作為 ROS 名稱的一段（限英數字與底線、字母開頭） | 錯誤 | §4.3 |
+| 圖上的跨框 QoS 覆寫削弱 `STREAM(n)`（best_effort 或 depth 小於 n）；接 latest 埠的連線不檢查（latest 只保留最後一筆，沒有佇列，同框內的規則） | 錯誤 | §4.3 |
+| 圖上把接 latest 埠的跨框連線覆寫為 best_effort（後啟動的框可能拿不到值） | 警示 | §4.3 |
+| `taps` 指定的輸出不可 tap（行程內型別且未宣告檢視、不含 ROS 編譯、輸出不存在、`record` 但行程框無 `tap_dir`） | 錯誤，訊息附宣告 `VIEW` 的寫法 | §4.10 |
+| 行程框命名為 `tap`（與 `/fw/tap/...` 混淆） | 錯誤 | §4.3 §4.10 |
 | R1 環上至少一條 `latest`；R2 環上 `latest` 有初值；R3 `sync` 不在環上（呼叫連線視為 trigger；以處理函式為單位分析） | 錯誤（R2 附修改提示） | §4.3 |
 | 多個 `trigger` 埠未以 `ON` 指定處理函式；一般函式形式同時有 `PERIOD` 與 trigger / sync 埠 | 編譯期 `static_assert` | §4.1 附錄 D |
 | 一般函式形式的 block 沒有任何觸發來源（trigger / sync 埠或 `PERIOD`） | 編譯期 `static_assert` | 附錄 D |
@@ -920,9 +1025,13 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 | `Snapshot` 單一寫入者；資料檔單一寫入者（依實際路徑）；`fw::File` 單一 `read_write` | 錯誤 | §4.4 §4.8 |
 | 呼叫連線：單一提供者、同框、不可呼叫自己 | 錯誤 | §4.3 |
 | 呼叫鏈逾時外層不大於內層 | 警示 | §4.3 |
+| ROS 邊界 block：埠未綁定 topic、綁定不存在的埠、非邊界 block 寫了綁定；埠型別無 `.msg` 形式或不含 ROS 編譯；`stamp` 與方向或型別不符（無 header 卻設 `header` / `envelope`）；QoS depth 為 0；ROS 輸出埠上的佇列或 `MAX_WAIT` | 錯誤（型別無 `.msg` 形式、ROS 輸出埠設 latest / sync 為編譯期錯誤） | §4.3 §4.7 §4.12 |
+| ROS 輸出埠未連線 | 警示 | §4.12 |
+| `ros_service_in` 未設 `timeout`；service 名稱未設；非 service block 寫了 service 綁定；`ros_service_out` 設了 `timeout` / `max_inflight`（屬呼叫者）；service block 不含 ROS 編譯 | 錯誤 | §4.7 |
+| `ros_service_in` 未提供 `on_error`（失敗時外部呼叫者收不到回應） | 警示 | §4.7 |
 | `STREAM(n)` 接到明確設得更小的佇列；環上連線可能丟資料 | 警示 | §4.3 |
 | `mode: job` 接有永不結束的資料源頭 | 警示 | §4.3 |
-| worker 數 + `THREADS` 超過核心數 | 警示 | §4.3 |
+| worker 數 + Σ(`THREADS` − 1) 超過核心數（逐框與全部框合計）；圖上 `threads` 小於 1 為錯誤 | 警示 | §4.3 |
 | 描述子 ABI 版本不符 | 拒絕載入 | §5 |
 
 ## 附錄 D：實作約定（M1 起）
@@ -932,8 +1041,18 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 | 程式碼語言 | 原始碼註解、編譯期與執行期錯誤訊息、警示一律使用英文；設計文件維持中文 |
 | ROS 依賴範圍 | 核心（描述子、registry、排程器）不依賴 ROS 2，可在任何平台建置與測試；LifecycleNode、ROS 時鐘、pub/sub 為獨立目標，於 Humble 環境建置 |
 | 時間戳記 | `fw::Time` 為 ROS 時鐘的 int64 奈秒，可與 `builtin_interfaces/Time` 無損互轉 |
-| 函式參數順序 | 依位置對應，型別與宣告不符時編譯期報錯。單一處理函式：`INPUTS` 依序 → `RESOURCES` 依序 → `OUTPUTS` 依序；多個處理函式：見 §4.1 參數順序表 |
-| 內建數值型別 ID | `fw/bool`、`fw/int32`、`fw/int64`、`fw/float32`、`fw/float64`、`fw/string` |
+| 函式參數順序 | 依位置對應，型別與宣告不符時編譯期報錯。第一個參數可選擇宣告 `fw::Context& ctx`（依型別辨識、不對應任何埠，§4.1），其餘順序接在它之後。單一處理函式：`INPUTS` 依序 → `RESOURCES` 依序 → `OUTPUTS` 依序；多個處理函式：見 §4.1 參數順序表 |
+| 內建數值型別 ID | `fw/bool`、`fw/int32`、`fw/int64`、`fw/float32`、`fw/float64`、`fw/string`（皆為行程內型別） |
+| `.msg` 型別的偵測 | 標頭以 `__has_include` 偵測 rosidl：有 ROS 的編譯單元才啟用 `.msg` 型別 ID，核心不依賴 ROS。rosidl 的型別名稱不是 `constexpr`，`fw::type_id<T>()` 為一般函式 |
+| 埠的型別資訊 | 描述子中每個埠帶 `{ id, wire（.msg 形式的 ID，行程內型別為空）, stamped（.msg 形式最上層含 Header，供 ROS 邊界使用） }`；M2 起描述子 ABI 版本加一 |
+| 多框圖 | `GraphSpec` 是整張圖的內部結構（M3 起由圖描述檔解析產出）：宣告行程框與各框設定（`workers`、`stop_timeout`、`stats_window`、`detection_min_samples`），每個 block 屬於一個框；`Container(graph, box)` 只執行該框，載入檢查作用於整張圖。未宣告任何框時全部 block 屬於同一個隱含的框 |
+| 跨框收發 | 核心不依賴 ROS：跨框輸出於處理函式返回後交給送出介面，接收經 `push_any`；ROS 層（`BoxNode`）於 configure 建立 `rclcpp::GenericPublisher` / `GenericSubscription`、cleanup 時釋放。序列化函式在 block 的 `.so` 中產生（需知道實際型別，含 TypeAdapter 轉換），經描述子提供；不含 ROS 編譯的 block 其埠不能跨框（載入時說明） |
+| `fw_msgs` | 信封等框架訊息型別為獨立的 ament 套件 `fw_msgs`（rosidl 產生），隨 installed package 發布；只供測試的訊息（如 header 位置不同的型別）放在 `fw/tests/fw_test_msgs`，不發布 |
+| ROS 邊界的序列化 | `WireCodec` 的 `to_cdr` 可帶要寫入的 `header.stamp`、`from_cdr` 可取出 `header.stamp`（描述子 ABI 版本 3）。`header.stamp` 的位置每個型別探測一次並快取（§4.12） |
+| ROS 邊界的執行緒 | subscription 與 service 的 callback（含大型訊息的反序列化）都在 executor 執行緒上；M3 的 `fw_container` 主程式改用 MultiThreadedExecutor，每個 subscription 各自一個 callback group，避免一張大影像卡住其他 topic |
+| mcap 讀寫 | Humble 的 rosbag2 訊息結構只有一個時間（寫入時 `log_time` 與 `publish_time` 相同），tap 錄製與 mcap driver 因此直接使用 `mcap_vendor` 的 mcap 函式庫，schema / 編碼沿用 ROS 2 慣例（`ros2msg` + `cdr`），`ros2 bag` 與 Foxglove 照常可讀 |
+| Linux 驗證環境 | `fw/docker/Dockerfile`：以 `ros:humble-ros-base` 為底，加上 `cv_bridge`、OpenCV、`rosbag2_storage_mcap` 等開發依賴；`fw/docker/test.sh` 建置 `fw_msgs`、`fw_test_msgs` 與 fw 並執行全部測試 |
+| 不可重入 block 的輸出順序 | block 從執行開始到輸出全部送出（含跨框序列化）都維持占用，下一次執行不會搶先送出，下游與跨框序號因此依執行順序；阻塞偵測的忙碌時間只計處理函式本身 |
 | `INIT(v)` 時間戳記 | 0 |
 | 一般函式形式的觸發來源 | 恰好一個（單一 trigger 埠、一組 sync 埠或 `PERIOD`）；零個或多個皆為編譯期錯誤，多個時改用 `FW_REGISTER_ALGORITHM_CLASS` 搭配 `ON` / `ON_PERIOD` |
 | `Msg<T>&` 輸出 | 用於轉送收到的訊息，或以 `fw::make_msg(v, stamp)` 明確指定時間戳記；未設值時拋出例外（依一般 block 例外處理），可能不輸出時改用 `fw::Optional<Msg<T>>&` |
@@ -947,6 +1066,6 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 | 跨處理函式阻塞偵測的視窗 | 每個 `stats_window`（預設 1 s）結束時評估一次；判定所需的樣本數規則見 §4.3。到達間隔只記筆數與首末時間，不保留每筆時間，記憶體固定 |
 | 未連線的輸入 | 載入時警示：trigger 埠未連線（永不觸發）、latest 埠未連線且無 `INIT` 又被非 Optional 參數使用（處理函式永不執行） |
 | 需要重啟行程時的容器 | `stop_timeout` 內未停止的執行緒無法收回；容器保留其內部狀態直到行程結束（不釋放，避免執行緒存取已釋放的記憶體），由 `fw_agent` 重啟（M4） |
-| 外部送入資料 | `Container::push("block.input", Msg<T>)` 由行程框外送入資料，M2 的跨框接收端與測試使用。只收 `Msg<T>`（由 `fw::make_msg` 建立），確保資料本體不是 const 物件，取值參數移交所有權時才合法（§4.2）。與生命週期同步：只在 active 時接收，deactivate 一開始即停止接收，與 cleanup 互斥。停止接收以旗標實作，push 在取鎖前後各檢查一次，deactivate 只需等待已進行中的少數 push（不受讀寫鎖偏向讀取端影響），這段等待計入 `stop_timeout`。M2 的跨框接收端在 push 回傳 false 時，以「deactivate 期間拒收」計入統計 |
+| 外部送入資料 | `Container::push("block.input", Msg<T>)` 由行程框外送入資料，M2 的跨框接收端與測試使用。只收 `Msg<T>`（由 `fw::make_msg` 建立），確保資料本體不是 const 物件，取值參數移交所有權時才合法（§4.2）。與生命週期同步：只在 active 時接收，deactivate 一開始即停止接收，與 cleanup 互斥。停止接收以旗標實作，push 在取鎖前後各檢查一次，deactivate 只需等待已進行中的少數 push（不受讀寫鎖偏向讀取端影響），這段等待計入 `stop_timeout`。M2 起 push 回傳列舉（`accepted` / `not_active` / `no_such_port` / `type_mismatch`），跨框接收端在回傳 `not_active` 時以「deactivate 期間拒收」計入統計 |
 | 生命週期回呼拋出例外 | 可回復的轉換（`ON_CONFIGURE`、`ON_ACTIVATE`）失敗即中止轉換；無法回復的轉換（`ON_DEACTIVATE`、`ON_CLEANUP`，資料已排空、源頭已停）照常完成，例外記入日誌與該回呼的統計，交由健康狀態處理（M3） |
 | 阻塞偵測的紀錄範圍 | 只在偵測會生效的埠上記錄（不可重入、兩個以上資料處理函式的 block 的 trigger 埠，且非 `MAX_WAIT(fw::unbounded)`），紀錄量以一個統計視窗為上限 |

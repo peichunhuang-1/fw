@@ -1,0 +1,347 @@
+// ROS boundary blocks over ROS 2 (§4.7 §4.12): the header.stamp position probe of stamp: envelope, and
+// ROS inputs / outputs against an external rclcpp node. Built only with ROS 2, fw_msgs and fw_test_msgs.
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <fw_test_msgs/msg/fixed_header.hpp>
+#include <fw_test_msgs/msg/late_header.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <lifecycle_msgs/msg/state.hpp>
+#include <rclcpp/rclcpp.hpp>
+#include <rclcpp/serialization.hpp>
+#include <std_msgs/msg/int32.hpp>
+
+#ifdef FW_TEST_IMAGE
+#include <opencv2/core.hpp>
+#include <sensor_msgs/msg/image.hpp>
+
+#include "fw/ros/image.hpp"
+#endif
+
+#include "check.hpp"
+#include "fw/fw.hpp"
+#include "fw/ros/box_node.hpp"
+
+using namespace std::chrono_literals;
+using Int32 = std_msgs::msg::Int32;
+using PoseStamped = geometry_msgs::msg::PoseStamped;
+using LateHeader = fw_test_msgs::msg::LateHeader;
+using FixedHeader = fw_test_msgs::msg::FixedHeader;
+
+namespace {
+
+// Zeroes header.stamp on purpose (content, §4.3): stamp: envelope restores the envelope stamp on the way out
+void pose_zero(const PoseStamped& p, PoseStamped& out) {
+    out = p;
+    out.header.stamp.sec = 0;
+    out.header.stamp.nanosec = 0;
+    out.pose.position.x += 1;
+}
+
+}  // namespace
+
+FW_REGISTER_ROS_INPUT(pose_in, OUTPUTS(("pose", PoseStamped), ("plain", Int32)));
+FW_REGISTER_ROS_OUTPUT(pose_out, INPUTS(("env", PoseStamped, trigger), ("msg", PoseStamped, trigger), ("plain", Int32, trigger)));
+FW_REGISTER_ALGORITHM(pose_zero, INPUTS(("p", PoseStamped, trigger, QUEUE(8, drop_oldest))), OUTPUTS(("out", PoseStamped)));
+
+namespace {
+
+bool wait_until(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 10000ms) {
+    const auto end = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < end) {
+        if (pred()) return true;
+        std::this_thread::sleep_for(5ms);
+    }
+    return pred();
+}
+
+template <class W>
+std::vector<std::uint8_t> to_bytes(const W& v, const fw::Time* stamp) {
+    std::vector<std::uint8_t> b;
+    fw::detail::codec_for<W>()->to_cdr(
+        &v, stamp, [](void* c, const std::uint8_t* d, std::size_t n) { static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n); },
+        &b);
+    return b;
+}
+
+template <class W>
+W from_bytes(const std::vector<std::uint8_t>& b) {
+    rclcpp::SerializedMessage m(b.size());
+    std::memcpy(m.get_rcl_serialized_message().buffer, b.data(), b.size());
+    m.get_rcl_serialized_message().buffer_length = b.size();
+    W w;
+    rclcpp::Serialization<W>().deserialize_message(&m, &w);
+    return w;
+}
+
+template <class W>
+bool stamp_is(const W& w, std::int32_t sec, std::uint32_t nanosec) {
+    return w.header.stamp.sec == sec && w.header.stamp.nanosec == nanosec;
+}
+
+using Node = std::shared_ptr<fw::ros::BoxNode>;
+
+struct Spinner {
+    rclcpp::executors::MultiThreadedExecutor exec{rclcpp::ExecutorOptions(), 4};
+    std::thread th;
+    Spinner(const std::vector<Node>& nodes, const std::vector<rclcpp::Node::SharedPtr>& others) {
+        for (const auto& n : nodes) exec.add_node(n->get_node_base_interface());
+        for (const auto& n : others) exec.add_node(n);
+        th = std::thread([this] { exec.spin(); });
+    }
+    ~Spinner() {
+        exec.cancel();
+        th.join();
+    }
+};
+
+bool up(const std::vector<Node>& nodes) {
+    for (const auto& n : nodes)
+        if (n->configure().id() != lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE) return false;
+    for (const auto& n : nodes)
+        if (n->activate().id() != lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE) return false;
+    return true;
+}
+
+// The external side of a test: publishers to the box's ROS inputs, subscriptions to its ROS outputs
+struct External {
+    rclcpp::Node::SharedPtr node;
+    std::mutex mu;
+    std::vector<std::pair<std::string, PoseStamped>> poses;  // topic, message
+    std::vector<int> ints;
+    std::vector<rclcpp::SubscriptionBase::SharedPtr> subs;
+
+    explicit External(const std::string& name) : node(std::make_shared<rclcpp::Node>(name)) {}
+    void listen_pose(const std::string& topic) {
+        subs.push_back(node->create_subscription<PoseStamped>(topic, 10, [this, topic](PoseStamped::ConstSharedPtr m) {
+            std::lock_guard<std::mutex> lk(mu);
+            poses.push_back({topic, *m});
+        }));
+    }
+    void listen_int(const std::string& topic) {
+        subs.push_back(node->create_subscription<Int32>(topic, 10, [this](Int32::ConstSharedPtr m) {
+            std::lock_guard<std::mutex> lk(mu);
+            ints.push_back(m->data);
+        }));
+    }
+    std::vector<PoseStamped> poses_on(const std::string& topic) {
+        std::lock_guard<std::mutex> lk(mu);
+        std::vector<PoseStamped> r;
+        for (const auto& [t, p] : poses)
+            if (t == topic) r.push_back(p);
+        return r;
+    }
+};
+
+PoseStamped pose(std::int32_t sec, std::uint32_t nanosec, double x) {
+    PoseStamped p;
+    p.header.stamp.sec = sec;
+    p.header.stamp.nanosec = nanosec;
+    p.header.frame_id = "map";
+    p.pose.position.x = x;
+    return p;
+}
+
+void bind(fw::GraphSpec& g, const std::string& block, const std::string& port, const std::string& topic,
+          std::optional<fw::RosStamp> stamp = {}) {
+    g.block(block).ros[port] = {topic, stamp, {}};
+}
+
+const fw::RosInStats* ros_in(const fw::BoxStats& s, const std::string& port) {
+    for (const auto& r : s.ros_in)
+        if (r.port == port) return &r;
+    return nullptr;
+}
+
+fw::Health health_of(const fw::BoxStats& s, const std::string& block) {
+    for (const auto& h : s.health)
+        if (h.block == block) return h.health;
+    return fw::Health::error;
+}
+
+}  // namespace
+
+TEST_CASE(stamp_position_probe) {
+    // Patched in place where every top-level field before header has a fixed size; copied otherwise
+    CHECK(fw::detail::header_position_fixed<PoseStamped>());
+    CHECK(fw::detail::header_position_fixed<FixedHeader>());
+    CHECK(!fw::detail::header_position_fixed<LateHeader>());
+    const auto pl = fw::detail::Codec<PoseStamped>::probe(pose(1, 2, 3));
+    CHECK(pl.patch && pl.offset == 4 && pl.little);  // right after the CDR encapsulation header
+    FixedHeader f;
+    f.tail = "abc";
+    const auto fl = fw::detail::Codec<FixedHeader>::probe(f);
+    CHECK(fl.patch && fl.offset > 4);
+    LateHeader l;
+    l.name = "x";
+    CHECK(!fw::detail::Codec<LateHeader>::probe(l).patch);
+}
+
+TEST_CASE(envelope_stamp_on_the_serialized_form) {
+    const fw::Time t{5'000'000'123};
+    {  // patched: the payload itself is never modified
+        const auto p = pose(1, 2, 3.5);
+        const auto w = from_bytes<PoseStamped>(to_bytes(p, &t));
+        CHECK(stamp_is(w, 5, 123) && w.header.frame_id == "map" && w.pose.position.x == 3.5);
+        CHECK(stamp_is(p, 1, 2));
+        CHECK(stamp_is(from_bytes<PoseStamped>(to_bytes(p, nullptr)), 1, 2));  // stamp: message
+    }
+    for (const char* tail : {"", "a much longer tail than before"}) {  // patched at a later fixed position
+        FixedHeader f;
+        f.a = 7;
+        f.b = {1.0, 2.0, 3.0};
+        f.header.stamp.sec = 9;
+        f.header.frame_id = "odom";
+        f.tail = tail;
+        const auto w = from_bytes<FixedHeader>(to_bytes(f, &t));
+        CHECK(stamp_is(w, 5, 123) && w.a == 7 && w.b[2] == 3.0 && w.header.frame_id == "odom" && w.tail == tail);
+    }
+    for (const char* name : {"a", "a name long enough to move the header"}) {  // copied: the position varies
+        LateHeader l;
+        l.name = name;
+        l.header.stamp.sec = 9;
+        l.value = 42;
+        const auto w = from_bytes<LateHeader>(to_bytes(l, &t));
+        CHECK(stamp_is(w, 5, 123) && w.name == name && w.value == 42 && stamp_is(l, 9, 0));
+    }
+    {  // header.stamp on receive
+        const auto b = to_bytes(pose(8, 9, 0), nullptr);
+        fw::Time h{};
+        auto v = fw::detail::codec_for<PoseStamped>()->from_cdr(b.data(), b.size(), &h);
+        CHECK(v && h.ns == 8'000'000'009);
+    }
+    bool threw = false;
+    try {
+        const fw::Time neg{-1};
+        to_bytes(pose(1, 2, 3), &neg);
+    } catch (const std::runtime_error& e) {
+        threw = std::string(e.what()).find("negative stamp") != std::string::npos;
+    }
+    CHECK(threw);
+#ifdef FW_TEST_IMAGE
+    {  // TypeAdapter types: written on the converted message
+        fw::Image img{cv::Mat(2, 3, CV_8UC1, cv::Scalar(7)), "mono8", "cam"};
+        const auto w = from_bytes<sensor_msgs::msg::Image>(to_bytes(img, &t));
+        CHECK(stamp_is(w, 5, 123) && w.header.frame_id == "cam" && w.width == 3 && w.data[0] == 7);
+    }
+#endif
+}
+
+TEST_CASE(external_topics_end_to_end) {
+    fw::GraphSpec g;
+    g.add("in", "pose_in").add("z", "pose_zero").add("out", "pose_out");
+    bind(g, "in", "pose", "/e2e/pose");
+    bind(g, "in", "plain", "/e2e/plain");
+    bind(g, "out", "env", "/e2e/env");
+    bind(g, "out", "msg", "/e2e/msg", fw::RosStamp::message);
+    bind(g, "out", "plain", "/e2e/plain_out");
+    g.connect("in.pose", "z.p").connect("z.out", "out.env").connect("z.out", "out.msg").connect("in.plain", "out.plain");
+    auto box = std::make_shared<fw::ros::BoxNode>(g, "", rclcpp::NodeOptions());
+    External ext("e2e_ext");
+    ext.listen_pose("/e2e/env");
+    ext.listen_pose("/e2e/msg");
+    ext.listen_int("/e2e/plain_out");
+    auto pub = ext.node->create_publisher<PoseStamped>("/e2e/pose", 10);
+    auto ipub = ext.node->create_publisher<Int32>("/e2e/plain", 10);
+    Spinner spin({box}, {ext.node});
+    CHECK(up({box}));
+    CHECK(wait_until([&] {
+        return pub->get_subscription_count() == 1 && ipub->get_subscription_count() == 1 &&
+               box->count_subscribers("/e2e/env") >= 1 && box->count_subscribers("/e2e/msg") >= 1 &&
+               box->count_subscribers("/e2e/plain_out") >= 1;
+    }));
+    pub->publish(pose(7, 500, 1.0));
+    pub->publish(pose(0, 0, 9.0));  // stamp: header drops a zero header.stamp
+    Int32 i;
+    i.data = 5;
+    ipub->publish(i);
+    CHECK(wait_until([&] { return ext.poses_on("/e2e/env").size() == 1 && ext.poses_on("/e2e/msg").size() == 1; }));
+    CHECK(wait_until([&] {
+        std::lock_guard<std::mutex> lk(ext.mu);
+        return ext.ints.size() == 1;
+    }));
+    const auto env = ext.poses_on("/e2e/env"), msg = ext.poses_on("/e2e/msg");
+    CHECK(env.size() == 1 && stamp_is(env[0], 7, 500) && env[0].pose.position.x == 2.0 && env[0].header.frame_id == "map");
+    CHECK(msg.size() == 1 && stamp_is(msg[0], 0, 0) && msg[0].pose.position.x == 2.0);  // as the handler wrote it
+    {
+        std::lock_guard<std::mutex> lk(ext.mu);
+        CHECK(ext.ints.size() == 1 && ext.ints[0] == 5);
+    }
+    const auto s = box->box().stats();
+    const auto* rp = ros_in(s, "pose");
+    CHECK(rp && rp->topic == "/e2e/pose" && rp->received == 1 && rp->zero_stamp == 1);
+    CHECK(health_of(s, "in") == fw::Health::degraded);
+    std::uint64_t sent = 0;
+    for (const auto& o : s.ros_out) sent += o.sent;
+    CHECK(sent == 3);
+    box->shutdown();
+}
+
+TEST_CASE(qos_mismatch_is_reported) {
+    // A best_effort publisher cannot serve the default reliable subscription: reported, not silently empty
+    fw::GraphSpec g;
+    g.add("in", "pose_in").add("z", "pose_zero");
+    bind(g, "in", "pose", "/qos/pose");
+    bind(g, "in", "plain", "/qos/plain");
+    g.connect("in.pose", "z.p");
+    auto box = std::make_shared<fw::ros::BoxNode>(g, "", rclcpp::NodeOptions());
+    External ext("qos_ext");
+    auto pub = ext.node->create_publisher<PoseStamped>("/qos/pose", rclcpp::SensorDataQoS());
+    Spinner spin({box}, {ext.node});
+    CHECK(up({box}));
+    CHECK(wait_until([&] {
+        const auto s = box->box().stats();
+        const auto* r = ros_in(s, "pose");
+        return r && r->qos_incompatible >= 1;
+    }));
+    CHECK(health_of(box->box().stats(), "in") == fw::Health::degraded);
+    box->shutdown();
+}
+
+TEST_CASE(boundary_across_boxes) {
+    // ROS input in box a, ROS output in box b: the envelope stamp (from header.stamp) crosses, so stamp: envelope
+    // writes the input's sensor time even though the handler in b zeroed header.stamp
+    fw::GraphSpec g;
+    g.box("xa");
+    g.box("xb");
+    g.add("in", "pose_in", "xa").add("z", "pose_zero", "xb").add("out", "pose_out", "xb");
+    bind(g, "in", "pose", "/xb/pose");
+    bind(g, "in", "plain", "/xb/plain");
+    bind(g, "out", "env", "/xb/env");
+    bind(g, "out", "msg", "/xb/msg");
+    bind(g, "out", "plain", "/xb/plain_out");
+    g.connect("in.pose", "z.p").connect("z.out", "out.env");
+    auto a = std::make_shared<fw::ros::BoxNode>(g, "xa", rclcpp::NodeOptions());
+    auto b = std::make_shared<fw::ros::BoxNode>(g, "xb", rclcpp::NodeOptions());
+    External ext("xb_ext");
+    ext.listen_pose("/xb/env");
+    auto pub = ext.node->create_publisher<PoseStamped>("/xb/pose", 10);
+    Spinner spin({a, b}, {ext.node});
+    CHECK(up({a, b}));
+    CHECK(wait_until([&] {
+        return pub->get_subscription_count() == 1 && b->count_subscribers("/xb/env") >= 1 &&
+               a->count_subscribers("/fw/xa/in/pose") >= 1;
+    }));
+    pub->publish(pose(11, 22, 0.5));
+    CHECK(wait_until([&] { return ext.poses_on("/xb/env").size() == 1; }));
+    const auto env = ext.poses_on("/xb/env");
+    CHECK(env.size() == 1 && stamp_is(env[0], 11, 22) && env[0].pose.position.x == 1.5);
+    a->shutdown();
+    b->shutdown();
+}
+
+int main(int argc, char** argv) {
+    rclcpp::init(argc, argv);
+    const int r = fwtest::run_all();
+    rclcpp::shutdown();
+    return r;
+}

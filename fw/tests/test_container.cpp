@@ -418,7 +418,7 @@ TEST_CASE(non_reentrant_and_reentrant) {
         active_now = 0;
         active_max = 0;
         fw::GraphSpec g;
-        g.workers = 4;
+        g.box("box").workers = 4;
         g.add("w", type);
         fw::Container c(g, opts(logs));
         c.configure();
@@ -522,11 +522,13 @@ TEST_CASE(deactivate_drains) {
     fw::Container c(g, opts(logs));
     c.configure();
     c.activate();
-    for (int i = 0; i < 5; ++i) c.push("w.x", msg(i));
+    for (int i = 0; i < 5; ++i) CHECK(c.push("w.x", msg(i)) == fw::PushResult::accepted);
+    CHECK(c.push("w.nope", msg(1)) == fw::PushResult::no_such_port);
+    CHECK(c.push("w.x", msg(1.5)) == fw::PushResult::type_mismatch);
     CHECK(c.deactivate() == fw::Result::ok);  // returns only after everything already in the box was processed
     CHECK(rec.get().size() == 5);
     CHECK(c.state() == fw::LifecycleState::inactive);
-    CHECK(!c.push("w.x", msg(9)));
+    CHECK(c.push("w.x", msg(9)) == fw::PushResult::not_active);
 }
 
 TEST_CASE(deactivate_discards_blocked) {
@@ -548,7 +550,7 @@ TEST_CASE(deactivate_discards_blocked) {
 TEST_CASE(stop_timeout_requires_restart) {
     Logs logs;
     fw::GraphSpec g;
-    g.stop_timeout = 50ms;
+    g.box("box").stop_timeout = 50ms;
     g.add("d", "stuck_drv").add("s", "sink").connect("d.out", "s.x");
     {
         fw::Container c(g, opts(logs));
@@ -592,7 +594,7 @@ TEST_CASE(lifecycle_order_and_clean_restart) {
 TEST_CASE(cross_handler_blocking_warning) {
     Logs logs;
     fw::GraphSpec g;
-    g.stats_window = 300ms;
+    g.box("box").stats_window = 300ms;
     g.add("b", "Blocker");
     fw::Container c(g, opts(logs));
     c.configure();
@@ -616,7 +618,7 @@ TEST_CASE(cross_handler_blocking_warning) {
 TEST_CASE(detection_records_only_where_it_applies) {
     Logs logs;
     fw::GraphSpec g;
-    g.workers = 4;
+    g.box("box").workers = 4;
     g.add("single", "count_sink").add("re", "slow_reentrant").add("blk", "Blocker").add("ub", "UnboundedPair");
     fw::Container c(g, opts(logs));
     c.configure();
@@ -648,7 +650,7 @@ TEST_CASE(push_is_synchronised_with_lifecycle) {
     std::thread pusher([&] {
         int i = 0;
         while (!stop) {
-            if (c.push("f.x", msg(i++))) ++accepted;
+            if (c.push("f.x", msg(i++)) == fw::PushResult::accepted) ++accepted;
             if (i % 64 == 0) std::this_thread::sleep_for(100us);
         }
     });
@@ -782,8 +784,8 @@ TEST_CASE(default_wait_needs_min_samples) {
     for (std::size_t min_samples : {std::size_t{20}, std::size_t{5}}) {
         Logs logs;
         fw::GraphSpec g;
-        g.stats_window = 50ms;
-        g.detection_min_samples = min_samples;
+        g.box("box").stats_window = 50ms;
+        g.box("box").detection_min_samples = min_samples;
         g.add("b", "Blocker");
         fw::Container c(g, opts(logs));
         c.configure();
@@ -800,7 +802,7 @@ TEST_CASE(default_wait_needs_min_samples) {
 TEST_CASE(explicit_max_wait_judged_on_any_sample) {
     Logs logs;
     fw::GraphSpec g;
-    g.stats_window = 50ms;  // detection_min_samples stays 20
+    g.box("box").stats_window = 50ms;  // detection_min_samples stays 20
     g.add("b", "StrictBlocker");
     fw::Container c(g, opts(logs));
     c.configure();
@@ -816,7 +818,7 @@ TEST_CASE(explicit_max_wait_judged_on_any_sample) {
 TEST_CASE(many_pushers_do_not_delay_deactivate) {
     Logs logs;
     fw::GraphSpec g;
-    g.workers = 4;
+    g.box("box").workers = 4;
     g.add("f", "fwd").add("k", "count_sink").connect("f.y", "k.x");
     g.blocks[0].queue["x"] = {64, fw::QueuePolicy::drop_oldest};
     fw::Container c(g, opts(logs));
@@ -828,7 +830,7 @@ TEST_CASE(many_pushers_do_not_delay_deactivate) {
         pushers.emplace_back([&] {
             int i = 0;
             while (!stop)
-                if (c.push("f.x", msg(i++))) ++accepted;  // no pause: as busy as a multi-threaded executor gets
+                if (c.push("f.x", msg(i++)) == fw::PushResult::accepted) ++accepted;  // no pause: as busy as a multi-threaded executor gets
         });
     CHECK(c.configure() == fw::Result::ok);
     std::uint64_t dropped = 0;

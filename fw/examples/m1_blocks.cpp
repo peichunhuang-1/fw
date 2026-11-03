@@ -58,8 +58,8 @@ FW_REGISTER_ALGORITHM(printer, INPUTS(("velocity", Velocity, trigger)));
 
 fw::GraphSpec m1_graph() {
     fw::GraphSpec g;
-    g.box = "demo";
-    g.add("imu", "fake_imu").add("integrator", "Integrator").add("printer", "printer");
+    g.box("demo");
+    g.add("imu", "fake_imu", "demo").add("integrator", "Integrator", "demo").add("printer", "printer", "demo");
     g.connect("imu.imu", "integrator.imu").connect("integrator.velocity", "printer.velocity");
     return g;
 }

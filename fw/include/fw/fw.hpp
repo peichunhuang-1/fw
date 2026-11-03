@@ -7,6 +7,7 @@
 #include "fw/optional.hpp"
 #include "fw/register.hpp"
 #include "fw/registry.hpp"
+#include "fw/ros_io.hpp"
 #include "fw/time.hpp"
 #include "fw/type_id.hpp"
 

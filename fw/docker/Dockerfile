@@ -1,0 +1,12 @@
+# Linux verification image (Appendix D): ROS 2 Humble + the optional dependencies of fw's ROS targets.
+#   docker build -t fw-dev:humble fw/docker
+FROM ros:humble-ros-base
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ninja-build \
+        libopencv-dev \
+        ros-humble-cv-bridge \
+        ros-humble-sensor-msgs \
+        ros-humble-std-srvs \
+        ros-humble-rosbag2-cpp \
+        ros-humble-rosbag2-storage-mcap \
+    && rm -rf /var/lib/apt/lists/*
