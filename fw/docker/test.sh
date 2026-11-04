@@ -1,6 +1,7 @@
 #!/bin/bash
 # Linux verification (Appendix D): builds fw_msgs (and the test-only fw_test_msgs) and fw, then runs every test. Run inside fw-dev:humble:
-#   docker run --rm -v <path>/fw:/src:ro fw-dev:humble bash /src/docker/test.sh [ctest args]
+#   docker run --rm --cap-add SYS_NICE --ulimit rtprio=99 -v <path>/fw:/src:ro fw-dev:humble bash /src/docker/test.sh [ctest args]
+# (SYS_NICE / rtprio let test_priority check realtime boxes; priority_denied drops them again with prlimit / setpriv.)
 # BUILD_TYPE (default Release) selects the CMake build type.
 set -eo pipefail
 source /opt/ros/humble/setup.bash

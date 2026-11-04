@@ -34,13 +34,16 @@ namespace fw::ros {
 struct ServiceOps {
     using Respond = std::function<void(const void* response)>;
     using OnRequest = std::function<void(std::shared_ptr<void> request, Respond respond)>;
-    // ros_service_in: a server that hands each request to on_request; respond sends the response (deferred)
-    std::shared_ptr<void> (*serve)(rclcpp_lifecycle::LifecycleNode& node, const std::string& name, OnRequest on_request);
+    // ros_service_in: a server, in the given callback group, that hands each request to on_request; respond sends
+    // the response (deferred)
+    std::shared_ptr<void> (*serve)(rclcpp_lifecycle::LifecycleNode& node, const std::string& name,
+                                   const rclcpp::CallbackGroup::SharedPtr& group, OnRequest on_request);
     // The response for a call that did not end ok (on_error); null without on_error
     std::shared_ptr<void> (*error_response)(CallStatus status, const std::string& error);
-    // ros_service_out: a client; whether its service is available; sends a request (done gets the response) and
-    // returns a function that forgets it while pending
-    std::shared_ptr<void> (*client)(rclcpp_lifecycle::LifecycleNode& node, const std::string& name);
+    // ros_service_out: a client in the given callback group; whether its service is available; sends a request
+    // (done gets the response) and returns a function that forgets it while pending
+    std::shared_ptr<void> (*client)(rclcpp_lifecycle::LifecycleNode& node, const std::string& name,
+                                    const rclcpp::CallbackGroup::SharedPtr& group);
     bool (*ready)(const std::shared_ptr<void>& client);
     std::function<void()> (*send)(const std::shared_ptr<void>& client, const void* request,
                                   std::function<void(std::shared_ptr<void> response)> done);
@@ -54,7 +57,7 @@ struct ServiceOpsFor {
     using Res = typename Srv::Response;
 
     static std::shared_ptr<void> serve(rclcpp_lifecycle::LifecycleNode& node, const std::string& name,
-                                       ServiceOps::OnRequest on_request) {
+                                       const rclcpp::CallbackGroup::SharedPtr& group, ServiceOps::OnRequest on_request) {
         auto holder = std::make_shared<std::weak_ptr<rclcpp::Service<Srv>>>();
         auto svc = node.create_service<Srv>(
             name, [holder, on_request](std::shared_ptr<rmw_request_id_t> id, std::shared_ptr<Req> req) {
@@ -65,7 +68,8 @@ struct ServiceOpsFor {
                         s->send_response(*id, r);
                     }
                 });
-            });
+            },
+            rmw_qos_profile_services_default, group);
         *holder = svc;
         return svc;
     }
@@ -76,8 +80,9 @@ struct ServiceOpsFor {
         return r;
     }
 
-    static std::shared_ptr<void> client(rclcpp_lifecycle::LifecycleNode& node, const std::string& name) {
-        return node.create_client<Srv>(name);
+    static std::shared_ptr<void> client(rclcpp_lifecycle::LifecycleNode& node, const std::string& name,
+                                        const rclcpp::CallbackGroup::SharedPtr& group) {
+        return node.create_client<Srv>(name, rmw_qos_profile_services_default, group);
     }
 
     static bool ready(const std::shared_ptr<void>& c) { return std::static_pointer_cast<rclcpp::Client<Srv>>(c)->service_is_ready(); }

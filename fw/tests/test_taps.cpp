@@ -14,6 +14,7 @@
 
 #include "check.hpp"
 #include "fw/fw.hpp"
+#include "../src/tap_ring.hpp"
 
 using namespace std::chrono_literals;
 
@@ -145,6 +146,62 @@ const fw::TapStats* tap_stats(const fw::BoxStats& s, const std::string& block) {
 }
 
 }  // namespace
+
+TEST_CASE(tap_ring_many_senders) {
+    // Lock-free tap queue (§4.10): every item arrives once, each sender's items in order
+    constexpr int kSenders = 8, kEach = 20000;
+    fw::internal::TapRing<std::pair<int, int>> ring;
+    ring.reset(64);
+    std::atomic<int> refused{0};
+    std::vector<std::thread> senders;
+    for (int t = 0; t < kSenders; ++t)
+        senders.emplace_back([&, t] {
+            for (int k = 0; k < kEach; ++k)
+                while (!ring.push({t, k})) {  // full: the consumer catches up
+                    ++refused;
+                    std::this_thread::yield();
+                }
+        });
+    std::vector<int> next(kSenders, 0);
+    bool ordered = true;
+    std::uint64_t expected_pos = 0;
+    for (int got = 0; got < kSenders * kEach;) {
+        std::pair<int, int> v;
+        std::uint64_t pos = 0;
+        if (!ring.pop(v, pos)) continue;
+        ordered = ordered && v.second == next[v.first] && pos == expected_pos;
+        ++next[v.first];
+        ++expected_pos;
+        ++got;
+    }
+    for (auto& th : senders) th.join();
+    CHECK(ordered);
+    for (int t = 0; t < kSenders; ++t) CHECK(next[t] == kEach);
+    std::pair<int, int> v;
+    std::uint64_t pos = 0;
+    CHECK(!ring.pop(v, pos) && !ring.ready() && ring.tail() == static_cast<std::uint64_t>(kSenders * kEach));
+}
+
+TEST_CASE(tap_ring_full_refuses_without_waiting) {
+    // The consumer does not run: exactly capacity items are taken, the rest refused at once; one slot works too
+    for (std::size_t cap : {std::size_t{1}, std::size_t{5}}) {
+        fw::internal::TapRing<int> ring;
+        ring.reset(cap);
+        std::atomic<int> taken{0}, refused{0};
+        std::vector<std::thread> senders;
+        for (int t = 0; t < 4; ++t)
+            senders.emplace_back([&] {
+                for (int k = 0; k < 10; ++k) (ring.push(int{k}) ? taken : refused)++;
+            });
+        for (auto& th : senders) th.join();
+        CHECK(taken == static_cast<int>(cap) && refused == 40 - static_cast<int>(cap));
+        int v = 0;
+        std::uint64_t pos = 0;
+        for (std::size_t i = 0; i < cap; ++i) CHECK(ring.pop(v, pos) && pos == i);
+        CHECK(!ring.pop(v, pos));
+        CHECK(ring.push(7) && ring.pop(v, pos) && v == 7 && pos == cap);  // the next lap
+    }
+}
 
 TEST_CASE(graph_taps_record_and_publish_in_order) {
     Logs logs;
@@ -281,11 +338,13 @@ TEST_CASE(deactivate_does_not_wait_forever_for_taps) {
     const auto t0 = std::chrono::steady_clock::now();
     CHECK(c.deactivate() == fw::Result::ok);  // not restart_required: taps are observation, not data
     CHECK(std::chrono::steady_clock::now() - t0 < 1s);
+    // The tap thread drops the rest once the one it is writing finishes (deactivate does not wait for it)
+    sink.set_open(true);
+    CHECK(c.wait_idle(1s));
     CHECK(logs.count("deactivate: 4 tapped message(s) were not recorded within stop_timeout and were dropped") == 1);
     const auto s = c.stats();
     const auto* t = tap_stats(s, "r");
-    CHECK(t && t->dropped == 4 && t->queued == 5);
-    sink.set_open(true);  // the one in progress finishes; cleanup joins the tap thread
+    CHECK(t && t->dropped == 4 && t->queued == 5 && t->written == 1);
     CHECK(c.cleanup() == fw::Result::ok);
     c.shutdown();
 }

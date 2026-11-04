@@ -18,6 +18,8 @@
 #include <lifecycle_msgs/msg/state.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp/serialization.hpp>
+#include <diagnostic_msgs/msg/diagnostic_array.hpp>
+#include <rosgraph_msgs/msg/clock.hpp>
 #include <std_msgs/msg/int32.hpp>
 
 #ifdef FW_TEST_IMAGE
@@ -337,6 +339,117 @@ TEST_CASE(boundary_across_boxes) {
     CHECK(env.size() == 1 && stamp_is(env[0], 11, 22) && env[0].pose.position.x == 1.5);
     a->shutdown();
     b->shutdown();
+}
+
+namespace {
+// 1: degraded, 2: error (its box stops: on_error stop_box)
+void health_flip(fw::Context& ctx, const int& x) {
+    if (x == 1) ctx.report(fw::Health::degraded, "imu late");
+    if (x == 2) ctx.report(fw::Health::error, "imu gone");
+}
+}  // namespace
+FW_REGISTER_ALGORITHM(health_flip, INPUTS(("x", int, trigger, QUEUE(4, drop_oldest))));
+
+TEST_CASE(health_on_diagnostics_and_stop_box) {
+    // Block health reaches /diagnostics; on_error: stop_box takes the lifecycle node to inactive (§5)
+    fw::GraphSpec g;
+    g.box("hb");
+    g.add("r", "health_flip", "hb");
+    g.block("r").on_error = fw::OnError::stop_box;
+    auto box = std::make_shared<fw::ros::BoxNode>(g, "hb", rclcpp::NodeOptions());
+    auto ext = std::make_shared<rclcpp::Node>("diag_ext");
+    std::mutex mu;
+    std::vector<diagnostic_msgs::msg::DiagnosticStatus> seen;
+    auto sub = ext->create_subscription<diagnostic_msgs::msg::DiagnosticArray>(
+        "/diagnostics", 10, [&](diagnostic_msgs::msg::DiagnosticArray::ConstSharedPtr m) {
+            std::lock_guard<std::mutex> lk(mu);
+            for (const auto& st : m->status) seen.push_back(st);
+        });
+    Spinner spin({box}, {ext});
+    CHECK(up({box}));
+    auto saw = [&](const std::string& name, std::uint8_t level, const std::string& part) {
+        return wait_until([&] {
+            std::lock_guard<std::mutex> lk(mu);
+            for (const auto& st : seen)
+                if (st.name == name && st.level == level && st.message.find(part) != std::string::npos) return true;
+            return false;
+        });
+    };
+    CHECK(saw("fw/hb/r", diagnostic_msgs::msg::DiagnosticStatus::OK, "ok"));  // once a second
+    box->box().push("r.x", fw::make_msg(1, fw::Time{1}));
+    CHECK(saw("fw/hb/r", diagnostic_msgs::msg::DiagnosticStatus::WARN, "imu late"));
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        bool has_source = false;
+        for (const auto& st : seen)
+            for (const auto& kv : st.values)
+                if (st.name == "fw/hb/r" && kv.key == "report" && kv.value == "degraded: imu late") has_source = true;
+        CHECK(has_source);
+    }
+    box->box().push("r.x", fw::make_msg(2, fw::Time{2}));
+    CHECK(wait_until([&] { return box->get_current_state().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE; }));
+    CHECK(saw("fw/hb", diagnostic_msgs::msg::DiagnosticStatus::ERROR, "stopped: block 'r' entered error (on_error: stop_box)"));
+    box->shutdown();
+}
+
+namespace {
+std::mutex tick_mu;
+std::vector<std::int64_t> tick_stamps;
+void sim_tick(fw::Context&, int& out) { out = 0; }
+void sim_sink(fw::Msg<int> x) {
+    std::lock_guard<std::mutex> lk(tick_mu);
+    tick_stamps.push_back(x.stamp().ns);
+}
+std::size_t ticks() {
+    std::lock_guard<std::mutex> lk(tick_mu);
+    return tick_stamps.size();
+}
+}  // namespace
+FW_REGISTER_ALGORITHM(sim_tick, OUTPUTS(("out", int)), PERIOD(10ms));
+FW_REGISTER_ALGORITHM(sim_sink, INPUTS(("x", int, trigger, QUEUE(256, drop_oldest))));
+
+TEST_CASE(period_follows_clock) {
+    // use_sim_time: PERIOD ticks on /clock and stops while it pauses (§4.3)
+    fw::GraphSpec g;
+    g.box("sim");
+    g.add("t", "sim_tick", "sim").add("s", "sim_sink", "sim").connect("t.out", "s.x");
+    rclcpp::NodeOptions o;
+    o.parameter_overrides({rclcpp::Parameter("use_sim_time", true)});
+    auto box = std::make_shared<fw::ros::BoxNode>(g, "sim", o);
+    auto ext = std::make_shared<rclcpp::Node>("clock_ext");
+    auto pub = ext->create_publisher<rosgraph_msgs::msg::Clock>("/clock", rclcpp::ClockQoS());
+    Spinner spin({box}, {ext});
+    CHECK(up({box}));
+    std::this_thread::sleep_for(200ms);
+    CHECK(ticks() == 0);  // no /clock yet
+    auto publish = [&](std::int64_t ns) {
+        rosgraph_msgs::msg::Clock c;
+        c.clock = rclcpp::Time(ns);
+        pub->publish(c);
+    };
+    const std::int64_t t0 = 100'000'000'000;
+    CHECK(wait_until([&] {
+        publish(t0);
+        std::this_thread::sleep_for(20ms);
+        return box->get_clock()->now().nanoseconds() == t0;
+    }));
+    for (int k = 1; k <= 30; ++k) {  // 300 ms of simulated time
+        publish(t0 + k * 10'000'000);
+        std::this_thread::sleep_for(5ms);
+    }
+    CHECK(wait_until([&] { return ticks() >= 25; }));
+    std::this_thread::sleep_for(300ms);
+    const auto n = ticks();
+    CHECK(n <= 30);
+    {
+        std::lock_guard<std::mutex> lk(tick_mu);
+        bool on_sim = true;
+        for (auto s : tick_stamps) on_sim = on_sim && s > t0 && s <= t0 + 300'000'000 && (s - t0) % 10'000'000 == 0;
+        CHECK(on_sim);  // stamped on the simulated clock
+    }
+    std::this_thread::sleep_for(300ms);
+    CHECK(ticks() == n);  // paused
+    box->shutdown();
 }
 
 int main(int argc, char** argv) {

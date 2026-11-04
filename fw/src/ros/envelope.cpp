@@ -1,6 +1,8 @@
 #include "fw/ros/envelope.hpp"
 
 #include <cstring>
+#include <string>
+#include <vector>
 
 namespace fw::ros {
 namespace {
@@ -70,6 +72,93 @@ bool decode_envelope(const rclcpp::SerializedMessage& in, EnvelopeView& out) {
     out.payload = body + len_at + 4;
     out.size = size;
     return true;
+}
+
+namespace {
+
+// CDR body writer / reader: alignment is relative to the body (after the encapsulation header)
+struct CdrOut {
+    std::vector<std::uint8_t> body;
+    void align(std::size_t n) {
+        while (body.size() % n) body.push_back(0);
+    }
+    template <class T>
+    void num(T v) {
+        align(sizeof v);
+        const auto at = body.size();
+        body.resize(at + sizeof v);
+        put<T>(body.data() + at, v);
+    }
+    void str(const std::string& s) {
+        num<std::uint32_t>(static_cast<std::uint32_t>(s.size() + 1));
+        body.insert(body.end(), s.begin(), s.end());
+        body.push_back(0);
+    }
+};
+
+struct CdrIn {
+    const std::uint8_t* body;
+    std::size_t n, at = 0;
+    bool ok = true;
+    void align(std::size_t a) { at = (at + a - 1) / a * a; }
+    template <class T>
+    T num() {
+        align(sizeof(T));
+        if (at + sizeof(T) > n) {
+            ok = false;
+            return T{};
+        }
+        const T v = get<T>(body + at);
+        at += sizeof(T);
+        return v;
+    }
+    std::string str() {
+        const auto len = num<std::uint32_t>();
+        if (!ok || len == 0 || at + len > n || body[at + len - 1] != 0) {
+            ok = false;
+            return {};
+        }
+        std::string s(reinterpret_cast<const char*>(body + at), len - 1);
+        at += len;
+        return s;
+    }
+};
+
+}  // namespace
+
+void encode_flow(rclcpp::SerializedMessage& out, const std::string& box, const std::vector<FlowOutputState>& outputs) {
+    CdrOut c;
+    c.str(box);
+    c.num<std::uint32_t>(static_cast<std::uint32_t>(outputs.size()));
+    for (const auto& o : outputs) {
+        c.str(o.topic);
+        c.num<std::uint8_t>(o.ended ? 1 : 0);
+        c.num<std::uint64_t>(o.sent);
+    }
+    const std::size_t total = kEncap + c.body.size();
+    out.reserve(total);
+    auto& m = out.get_rcl_serialized_message();
+    std::memcpy(m.buffer, kCdrLe, kEncap);
+    std::memcpy(m.buffer + kEncap, c.body.data(), c.body.size());
+    m.buffer_length = total;
+}
+
+bool decode_flow(const rclcpp::SerializedMessage& in, std::string& box, std::vector<FlowOutputState>& outputs) {
+    const auto& m = in.get_rcl_serialized_message();
+    if (!m.buffer || m.buffer_length < kEncap + 8 || m.buffer[1] != 0x01) return false;
+    CdrIn c{m.buffer + kEncap, m.buffer_length - kEncap};
+    box = c.str();
+    const auto count = c.num<std::uint32_t>();
+    if (!c.ok || count > (c.n - c.at) / 9) return false;  // each output takes at least 9 bytes
+    outputs.clear();
+    for (std::uint32_t k = 0; k < count && c.ok; ++k) {
+        FlowOutputState o;
+        o.topic = c.str();
+        o.ended = c.num<std::uint8_t>() != 0;
+        o.sent = c.num<std::uint64_t>();
+        outputs.push_back(std::move(o));
+    }
+    return c.ok;
 }
 
 }  // namespace fw::ros

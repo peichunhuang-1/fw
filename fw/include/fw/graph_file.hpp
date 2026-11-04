@@ -1,0 +1,43 @@
+#pragma once
+
+// The graph file (appendix B): YAML parsed into the GraphSpec the load-time checks and the containers use.
+//
+// Unknown keys are errors (with a "did you mean" hint, never corrected), every error carries file:line:col, and
+// all errors are reported at once. Keys whose feature arrives later in M3 or with M4 are errors that name it;
+// on_crash: restart parses but warns that fw_agent (M4) carries it out.
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "fw/container.hpp"
+
+namespace fw {
+
+struct GraphFile {
+    GraphSpec spec;
+    std::string path;          // the file as given
+    std::string project_root;  // nearest folder above the file with a package.xml (§5 project structure)
+    std::string sha256;        // of the file's bytes: a generated launch file names the graph it was made from
+    int version = 0;
+    std::string ros_distro;
+    bool use_sim_time = false;
+    std::string mode = "service";
+};
+
+struct GraphFileResult {
+    std::optional<GraphFile> graph;  // set when there are no errors
+    std::vector<std::string> errors;
+    std::vector<std::string> warnings;
+};
+
+// Reads and parses a graph file; the project root is found from its location
+GraphFileResult parse_graph_file(const std::string& path);
+
+// Parses graph text as if it were the file at path (messages name it; the project root is found from it)
+GraphFileResult parse_graph_text(const std::string& text, const std::string& path);
+
+// "60s", "500ms", "1.5m": a number with one of the units ns, us, ms, s, m, h. Empty without a valid unit.
+std::optional<Duration> parse_duration(const std::string& text);
+
+}  // namespace fw

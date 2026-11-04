@@ -946,7 +946,11 @@ BlockDescriptor build_class(const char* name, const Cs&... cs) {
     }
 }
 
-inline bool register_block(BlockDescriptor d) { return Registry::instance().add(std::move(d)); }
+inline bool register_block(BlockDescriptor d, const char* file, int line) {
+    d.source_file = file;
+    d.source_line = line;
+    return Registry::instance().add(std::move(d));
+}
 
 }  // namespace fw::detail
 
@@ -1101,7 +1105,7 @@ inline bool register_block(BlockDescriptor d) { return Registry::instance().add(
     const bool FW_PP_CAT(fw_registered_block_, __LINE__) = ::fw::detail::register_block([] {   \
         using namespace std::chrono_literals;                                                   \
         return expr;                                                                            \
-    }());                                                                                       \
+    }(), __FILE__, __LINE__);                                                                   \
     }
 
 #define FW_REGISTER_ALGORITHM(fn, ...) \

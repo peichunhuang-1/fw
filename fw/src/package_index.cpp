@@ -1,0 +1,122 @@
+#include "fw/package_index.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <set>
+#include <sstream>
+
+#include <yaml-cpp/yaml.h>
+
+#include "fw/loader.hpp"
+#include "fw/registry.hpp"
+
+namespace fw {
+namespace {
+
+namespace fs = std::filesystem;
+
+std::string read_file(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+}  // namespace
+
+PackageIndex read_package_index(const std::string* prefixes) {
+    PackageIndex idx;
+    std::string list;
+    if (prefixes) list = *prefixes;
+    else if (const char* env = std::getenv("AMENT_PREFIX_PATH")) list = env;
+    std::stringstream ss(list);
+    for (std::string p; std::getline(ss, p, ':');)
+        if (!p.empty()) idx.prefixes.push_back(p);
+
+    std::set<std::string> seen_packages;
+    std::map<std::string, std::string> block_owner;  // block -> package
+    for (const auto& prefix : idx.prefixes) {
+        const fs::path dir = fs::path(prefix) / "share" / "ament_index" / "resource_index" / "fw_blocks";
+        std::error_code ec;
+        if (!fs::is_directory(dir, ec)) continue;
+        std::vector<std::string> names;
+        for (const auto& e : fs::directory_iterator(dir, ec)) names.push_back(e.path().filename().string());
+        std::sort(names.begin(), names.end());
+        for (const auto& pkg : names) {
+            if (!seen_packages.insert(pkg).second) continue;  // an earlier prefix (an overlay) has it
+            PackageManifest pm;
+            pm.package = pkg;
+            pm.prefix = prefix;
+            pm.manifest_path = (fs::path(prefix) / "share" / pkg / "fw_manifest.json").string();
+            pm.json = read_file(pm.manifest_path);
+            try {
+                const YAML::Node m = YAML::Load(pm.json);
+                if (!m.IsMap() || !m["libraries"] || !m["libraries"].IsSequence())
+                    throw std::runtime_error("not an fw manifest");
+                for (const auto& lib : m["libraries"]) {
+                    const std::string path = (fs::path(prefix) / lib["path"].as<std::string>()).string();
+                    for (const auto& b : lib["blocks"]) {
+                        const std::string name = b.as<std::string>();
+                        pm.blocks[name] = path;
+                        auto [it, fresh] = block_owner.emplace(name, pkg);
+                        if (!fresh)
+                            idx.errors.push_back("block '" + name + "' is registered by two packages, '" + it->second +
+                                                 "' and '" + pkg + "'; block names must be unique");
+                    }
+                }
+            } catch (const std::exception& e) {
+                idx.errors.push_back("package '" + pkg + "': cannot read its manifest " + pm.manifest_path + " (" +
+                                     e.what() + "); rebuild the package");
+                continue;
+            }
+            idx.packages.push_back(std::move(pm));
+        }
+    }
+    return idx;
+}
+
+std::string merged_manifest(const PackageIndex& index) {
+    std::string out = "{\n  \"fw_manifest\": 1,\n  \"packages\": [";
+    for (std::size_t i = 0; i < index.packages.size(); ++i) {
+        std::string j = index.packages[i].json;
+        while (!j.empty() && (j.back() == '\n' || j.back() == ' ')) j.pop_back();
+        out += (i ? ",\n" : "\n") + j;
+    }
+    out += "\n  ]\n}\n";
+    return out;
+}
+
+std::vector<std::string> load_graph_libraries(const PackageIndex& index, const GraphSpec& graph) {
+    std::vector<std::string> errors;
+    std::map<std::string, std::vector<std::string>> by_library;  // library -> blocks the graph needs from it
+    std::set<std::string> types;
+    for (const auto& b : graph.blocks) types.insert(b.type);
+    for (const auto& type : types) {
+        if (Registry::instance().find(type)) continue;  // linked in (built-in or already loaded)
+        std::string lib;
+        for (const auto& p : index.packages)
+            if (auto it = p.blocks.find(type); it != p.blocks.end()) lib = it->second;
+        if (lib.empty()) {
+            std::string searched;
+            for (const auto& p : index.packages) searched += (searched.empty() ? "" : ", ") + p.package;
+            errors.push_back("block type '" + type + "' is in no package's manifest (searched: " +
+                             (searched.empty() ? "no fw packages; source install/setup.bash" : searched) + ")");
+            continue;
+        }
+        by_library[lib].push_back(type);
+    }
+    for (const auto& [lib, needed] : by_library) {
+        const auto r = load_library(lib);
+        for (const auto& e : r.errors) errors.push_back(e);
+        if (!r.ok) continue;
+        for (const auto& type : needed)
+            if (!Registry::instance().find(type))
+                errors.push_back("'" + lib + "' does not register block '" + type +
+                                 "' although its package's manifest lists it; the manifest is out of date, rebuild the package");
+    }
+    return errors;
+}
+
+}  // namespace fw

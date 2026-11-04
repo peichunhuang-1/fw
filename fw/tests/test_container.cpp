@@ -852,4 +852,44 @@ TEST_CASE(many_pushers_do_not_delay_deactivate) {
     c.cleanup();
 }
 
+// Health written by concurrent handlers while stats() reads it without a lock (§5)
+namespace {
+struct Flapper {
+    void operator()(fw::Context& ctx, const int& x) {
+        ctx.report(x % 2 ? fw::Health::degraded : fw::Health::ok, x % 2 ? "odd " + std::to_string(x) : std::string());
+    }
+};
+}  // namespace
+FW_REGISTER_ALGORITHM_CLASS(Flapper, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))), OPTIONS(FW_REENTRANT));
+
+TEST_CASE(health_written_while_read) {
+    fw::GraphSpec g;
+    g.box("box").workers = 4;
+    g.add("f", "Flapper");
+    fw::Container c(g, {nullptr, [](fw::Severity, const std::string&) {}});
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    std::atomic<bool> stop{false};
+    std::atomic<int> reads{0};
+    bool consistent = true;
+    std::thread reader([&] {
+        while (!stop) {
+            const auto s = c.stats();
+            for (const auto& h : s.health)
+                if (h.block == "f" && (h.health == fw::Health::ok) != h.message.empty()) consistent = false;
+            ++reads;
+        }
+    });
+    for (int k = 0; k < 2000; ++k) c.push("f.x", fw::make_msg(k, fw::Time{k}));
+    CHECK(c.wait_quiescent(10s));
+    c.push("f.x", fw::make_msg(7, fw::Time{9999}));
+    CHECK(c.wait_quiescent(5s));
+    stop = true;
+    reader.join();
+    CHECK(consistent && reads > 0);  // level and message always from the same report
+    const auto s = c.stats();
+    for (const auto& h : s.health)
+        if (h.block == "f") CHECK(h.health == fw::Health::degraded && h.message == "odd 7");
+    c.shutdown();
+}
+
 int main() { return fwtest::run_all(); }

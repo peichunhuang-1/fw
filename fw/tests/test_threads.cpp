@@ -157,7 +157,7 @@ TEST_CASE(parallel_for_uses_the_block_budget) {
     // the first exception reaches the handler
     c.push("p.x", fw::make_msg(-1, fw::Time{9}));
     CHECK(c.wait_quiescent(5s));
-    CHECK(logs.count("threw: bad element") == 1);
+    CHECK(logs.count("handler 'operator()' threw: bad element") == 1);
     c.shutdown();
     // ctx.call inside the body is refused
     fw::GraphSpec g2;
@@ -166,7 +166,7 @@ TEST_CASE(parallel_for_uses_the_block_budget) {
     CHECK(c2.configure() == fw::Result::ok && c2.activate() == fw::Result::ok);
     c2.push("pc.x", fw::make_msg(1, fw::Time{1}));
     CHECK(c2.wait_quiescent(5s));
-    CHECK(logs.count("threw: fw: ctx.call inside fw::parallel_for") == 1);
+    CHECK(logs.count("handler 'on_x' threw: fw: ctx.call inside fw::parallel_for") == 1);
     c2.shutdown();
 }
 

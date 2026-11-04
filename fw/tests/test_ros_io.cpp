@@ -87,6 +87,25 @@ FW_REGISTER_ALGORITHM_CLASS(Middle, SERVES(("svc", Svc), &Middle::serve, USES("d
 FW_REGISTER_ALGORITHM_CLASS(Caller, ON(("go", int, trigger, QUEUE(8, drop_oldest)), &Caller::on_go, USES("svc")),
                             CALLS(("svc", Svc, MAX_INFLIGHT(4), TIMEOUT(100ms)), &Caller::on_reply));
 
+// ON_EOS behind a source that never ends (§4.3): a provider that finishes at the end, a sink that counts
+struct Finisher {
+    void serve(const Svc::Request&, fw::Responder<Svc> res) { res.reply(Svc::Response{}); }
+    void on_eos() {}
+};
+struct EosCount {
+    void on_x(const int&) {}
+    void on_eos() {}
+};
+struct PeriodEos {  // only PERIOD: it ends with its box's trigger sources (§4.3)
+    void on_tick() {}
+    void on_eos() {}
+};
+void ends_at_once(fw::DriverContext& ctx) { ctx.eos(); }
+FW_REGISTER_ALGORITHM_CLASS(Finisher, SERVES(("svc", Svc), &Finisher::serve), ON_EOS(&Finisher::on_eos));
+FW_REGISTER_ALGORITHM_CLASS(EosCount, ON(("x", int, trigger), &EosCount::on_x), ON_EOS(&EosCount::on_eos));
+FW_REGISTER_DRIVER(ends_at_once, OUTPUTS(("n", int)));
+FW_REGISTER_ALGORITHM_CLASS(PeriodEos, ON_PERIOD(1s, &PeriodEos::on_tick), ON_EOS(&PeriodEos::on_eos));
+
 namespace {
 
 void int_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Sink s, void* ctx) {
@@ -697,6 +716,80 @@ TEST_CASE(ros_service_out_without_ros_boundary) {
     }));
     CHECK(c.wait_quiescent(1s));
     c.shutdown();
+}
+
+TEST_CASE(on_eos_never_called_warning) {
+    auto warnings = [](const fw::GraphSpec& g, const std::string& box = "") {
+        fw::Container::Options o;
+        o.box = box;
+        const auto r = fw::Container(g, o).validate();
+        for (const auto& e : r.errors) std::printf("  error: %s\n", e.c_str());
+        CHECK(r.ok());
+        return r.warnings;
+    };
+    auto count = [](const std::vector<std::string>& v) {
+        return std::count_if(v.begin(), v.end(), [](const std::string& s) { return s.find("ON_EOS is never called") != std::string::npos; });
+    };
+    {  // a provider called by ros_service_in, in any mode
+        for (auto mode : {fw::Mode::service, fw::Mode::job}) {
+            auto g = service_in_graph("srv_in_err");
+            g.blocks[1].type = "Finisher";
+            g.mode = mode;
+            const auto w = warnings(g);
+            CHECK(has(w, "'p' (Finisher): ON_EOS is never called: p (ends) waits for p.serve waits for init.call (calls), "
+                         "which never ends"));
+            CHECK(count(w) == 1);
+        }
+    }
+    {  // behind a ROS input, also through another block
+        fw::GraphSpec g;
+        g.add("r", "ros_in").add("i", "inc").add("k", "EosCount").connect("r.u", "i.x").connect("i.y", "k.x");
+        g.block("r").ros["s"].topic = "/s";
+        g.block("r").ros["u"].topic = "/u";
+        const auto w = warnings(g);
+        CHECK(has(w, "'k' (EosCount): ON_EOS is never called: k (ends) waits for k.on_x waits for i.y waits for i.inc "
+                     "waits for r.u, which never ends"));
+        CHECK(count(w) == 1);  // inc has no ON_EOS
+    }
+    {  // a driver may end: no warning
+        fw::GraphSpec g;
+        g.add("d", "ends_at_once").add("k", "EosCount").connect("d.n", "k.x");
+        CHECK(count(warnings(g)) == 0);
+    }
+    {  // only PERIOD: it waits for its box's trigger sources, a ROS input feeding another block among them
+        fw::GraphSpec g;
+        g.add("r", "ros_in").add("i", "inc").add("t", "PeriodEos").connect("r.u", "i.x");
+        g.block("r").ros["s"].topic = "/s";
+        g.block("r").ros["u"].topic = "/u";
+        const auto w = warnings(g);
+        CHECK(has(w, "'t' (PeriodEos): ON_EOS is never called: t (ends) waits for r (ends), which never ends"));
+        CHECK(count(w) == 1);
+    }
+    {  // ... a driver that may end: no warning
+        fw::GraphSpec g;
+        g.add("d", "ends_at_once").add("k", "EosCount").add("t", "PeriodEos").connect("d.n", "k.x");
+        CHECK(count(warnings(g)) == 0);
+    }
+    {  // ... a box without any trigger source: never
+        fw::GraphSpec g;
+        g.add("t", "PeriodEos");
+        const auto w = warnings(g);
+        CHECK(has(w, "'t' (PeriodEos): ON_EOS is never called: t (ends) waits for box 'box' (it has no trigger source), "
+                     "which never ends"));
+    }
+    {  // ... a source in another box does not count; a trigger input from another box does
+        fw::GraphSpec g;
+        g.box("a");
+        g.box("b");
+        g.add("r", "ros_in", "a").add("i", "inc", "a").add("t", "PeriodEos", "b").connect("r.u", "i.x");
+        g.block("r").ros["s"].topic = "/s";
+        g.block("r").ros["u"].topic = "/u";
+        CHECK(has(warnings(g, "b"), "t (ends) waits for box 'b' (it has no trigger source)"));
+        g.add("o", "ros_out", "b").connect("r.s", "o.s");  // r triggers box b now
+        g.block("o").ros["s"].topic = "/os";
+        g.block("o").ros["u"].topic = "/ou";
+        CHECK(has(warnings(g, "b"), "'t' (PeriodEos): ON_EOS is never called: t (ends) waits for r.s, which never ends"));
+    }
 }
 
 TEST_CASE(ros_service_load_checks) {

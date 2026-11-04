@@ -17,7 +17,8 @@ namespace fw {
 
 // ---- ABI (§5) ----
 // Descriptors carry an ABI tag; fw_container compares it with its own at load time and rejects mismatches.
-inline constexpr std::uint32_t kAbiVersion = 3;  // 2: port type information; 3: ROS boundary blocks, header stamps (M2)
+inline constexpr std::uint32_t kAbiVersion = 4;  // 2: port type information; 3: ROS boundary blocks, header stamps (M2);
+                                                  // 4: source location (M3)
 
 #if defined(__aarch64__)
 #define FW_ABI_ARCH "arm64"
@@ -218,10 +219,21 @@ enum class BlockKind { algorithm, driver, ros_input, ros_output, ros_service_in,
 
 class DriverContext;
 
+// An mcap driver's binding in the graph (§4.7): its files (absolute paths), port -> topic, and the YAML file of
+// its play settings (absolute; empty: the defaults)
+struct ReplayBinding {
+    std::vector<std::string> files;
+    std::map<std::string, std::string> topics;
+    std::string params;
+};
+
 struct BlockDescriptor {
     AbiTag abi = kAbiTag;
     std::string name;
     BlockKind kind = BlockKind::algorithm;
+    // Where the block is registered (__FILE__ / __LINE__ of the registration macro), for the manifest (§4.9)
+    std::string source_file;
+    int source_line = 0;
     std::vector<InputPortDesc> inputs;
     std::vector<OutputPortDesc> outputs;
     std::vector<CallPortDesc> calls;
@@ -237,6 +249,10 @@ struct BlockDescriptor {
     bool service_error_reply = false;
     std::function<std::unique_ptr<BlockInstance>()> create;   // algorithms
     std::function<void(DriverContext&)> run;                  // drivers (§4.7)
+    // mcap drivers (FW_REGISTER_MCAP_DRIVER, §4.7): checks the binding at configure (files, topics, types, play
+    // settings); empty when it can play
+    bool mcap_player = false;
+    std::string (*check_replay)(const BlockDescriptor&, const ReplayBinding&) = nullptr;
 
     // Number of data handlers (ON / ON_PERIOD / shorthand); lifecycle callbacks do not count
     std::size_t data_handlers() const {

@@ -11,7 +11,9 @@
 //   }
 //   FW_REGISTER_DRIVER(run, OUTPUTS(("image", Image)));
 //
-// M1 scope: PARAMS (bound to filesystem sources) arrives with M4, ctx.eos() with M3.
+// A finite driver (a file, a dataset) calls ctx.eos() after its last emit and returns: the end of its data reaches
+// every block downstream (§4.3 EOS). Returning without it while the box is active is an error (§4.7).
+// PARAMS (bound to filesystem sources) arrives with M4.
 
 #include <stdexcept>
 #include <string>
@@ -33,6 +35,18 @@ public:
 
     // Sleeps up to d, waking early when the driver is asked to stop. Returns ok() afterwards.
     virtual bool sleep_for(Duration d) = 0;
+
+    // The end of this driver's data (§4.3): nothing may be emitted afterwards (emit throws); return from run() next
+    virtual void eos() = 0;
+
+    // For type-erased drivers such as the mcap driver: the binding (nullptr for other drivers), waiting for the box to
+    // be idle (lossless replay; false once stopping), the ROS clock it drives (/clock), and lossless mode
+    virtual const ReplayBinding* replay() const { return nullptr; }
+    virtual bool wait_idle() { return ok(); }
+    virtual void publish_clock(Time) {}
+    virtual void set_lossless(bool) {}
+    // Emits a message of output `output` whose payload has the port's type (no type check: the caller decoded it)
+    void emit_message(std::size_t output, AnyMsg msg) { emit_any(output, std::move(msg)); }
 
     // Emits a new message with an explicit timestamp (the sensor sampling time, §4.3)
     template <class T>

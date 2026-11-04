@@ -5,6 +5,13 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Installed as a package under /opt/fw (§5): its own libraries next to it, ROS 2's where they were linked from
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+  set(CMAKE_INSTALL_PREFIX /opt/fw CACHE PATH "fw install prefix" FORCE)
+endif()
+set(CMAKE_INSTALL_RPATH "$ORIGIN/../lib;$ORIGIN")
+set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
+
 # The core (descriptors, registry, scheduler) does not depend on ROS 2 and builds and tests anywhere.
 # The ROS boundary (LifecycleNode, clock, pub/sub) is a separate target, built only when rclcpp is found.
 find_package(Threads REQUIRED)
@@ -15,6 +22,8 @@ add_library(fw_core SHARED
   src/container.cpp
   src/loader.cpp
   src/threads.cpp
+  src/manifest.cpp
+  src/priority.cpp
 )
 target_link_libraries(fw_core PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 target_include_directories(fw_core PUBLIC
@@ -27,6 +36,27 @@ set(FW_WARNING_FLAGS
   $<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-c++20-extensions>
 )
 target_compile_options(fw_core PUBLIC ${FW_WARNING_FLAGS})
+add_library(fw::core ALIAS fw_core)
+set_target_properties(fw_core PROPERTIES EXPORT_NAME core)
+
+# The fw command line tool (§5) and fw_add_blocks() (§5 project structure)
+# Graph files and the package index (appendix B, §5): yaml-cpp, kept out of fw_core (block libraries link fw_core)
+find_package(yaml-cpp REQUIRED)
+if(TARGET yaml-cpp::yaml-cpp)
+  set(FW_YAML_TARGET yaml-cpp::yaml-cpp)
+else()
+  set(FW_YAML_TARGET yaml-cpp)
+endif()
+add_library(fw_graph SHARED src/graph_file.cpp src/package_index.cpp src/launch_file.cpp src/sha256.cpp)
+target_link_libraries(fw_graph PUBLIC fw_core PRIVATE ${FW_YAML_TARGET})
+
+add_executable(fw tools/fw.cpp)
+add_executable(fw::fw ALIAS fw)
+target_link_libraries(fw PRIVATE fw_graph)
+if(DEFINED ENV{ROS_DISTRO})
+  target_compile_definitions(fw PRIVATE FW_ROS_DISTRO="$ENV{ROS_DISTRO}")
+endif()
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/FwBlocks.cmake)
 
 add_executable(m1_pipeline examples/m1_pipeline.cpp examples/m1_blocks.cpp)
 target_link_libraries(m1_pipeline PRIVATE fw_core)
@@ -40,19 +70,38 @@ if(rclcpp_lifecycle_FOUND)
   # tf_out publishes TFMessage (§4.12)
   find_package(tf2_msgs REQUIRED)
   find_package(geometry_msgs REQUIRED)
+  # Block health on /diagnostics (§5)
+  find_package(diagnostic_msgs REQUIRED)
   # Tap recording (§4.10): the mcap library of mcap_vendor, .msg definitions from the ament index
   find_package(mcap_vendor REQUIRED)
   find_package(ament_index_cpp REQUIRED)
-  add_library(fw_ros SHARED src/ros/box_node.cpp src/ros/envelope.cpp src/ros/tap_recorder.cpp)
+  add_library(fw_ros SHARED src/ros/box_node.cpp src/ros/envelope.cpp src/ros/tap_recorder.cpp src/ros/mcap_player.cpp)
   target_include_directories(fw_ros PUBLIC ${rclcpp_INCLUDE_DIRS} ${rclcpp_lifecycle_INCLUDE_DIRS}
                              ${rosidl_typesupport_introspection_cpp_INCLUDE_DIRS} ${tf2_msgs_INCLUDE_DIRS}
-                             ${geometry_msgs_INCLUDE_DIRS})
-  target_link_libraries(fw_ros PUBLIC fw_core ${rclcpp_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES}
-                        ${tf2_msgs_LIBRARIES} ${geometry_msgs_LIBRARIES})
-  target_link_libraries(fw_ros PRIVATE mcap_vendor::mcap ament_index_cpp::ament_index_cpp)
+                             ${geometry_msgs_INCLUDE_DIRS} ${diagnostic_msgs_INCLUDE_DIRS})
+  fw_link_unique(fw_ros PUBLIC fw_core ${rclcpp_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES}
+                        ${tf2_msgs_LIBRARIES} ${geometry_msgs_LIBRARIES} ${diagnostic_msgs_LIBRARIES})
+  fw_link_unique(fw_ros PRIVATE mcap_vendor::mcap ament_index_cpp::ament_index_cpp ${FW_YAML_TARGET})
   # TF (§4.7): fw::TfBuffer, tf_in and tf_buffer
   add_library(fw_tf SHARED src/ros/tf.cpp)
   target_link_libraries(fw_tf PUBLIC fw_ros)
+  add_library(fw::ros ALIAS fw_ros)
+  add_library(fw::tf ALIAS fw_tf)
+  set_target_properties(fw_ros PROPERTIES EXPORT_NAME ros)
+  set_target_properties(fw_tf PROPERTIES EXPORT_NAME tf)
+  # The manifest of the built-in blocks (package fw; sources stay absolute: they are not in a user package).
+  # Installed in lib/ with fw's other libraries (fw_container links fw_tf), hence --install-dir lib.
+  add_dependencies(fw_tf fw)
+  add_custom_command(TARGET fw_tf POST_BUILD
+    COMMAND $<TARGET_FILE:fw> manifest --package fw --install-dir lib -o ${CMAKE_CURRENT_BINARY_DIR}/fw_manifest.json
+            $<TARGET_FILE:fw_tf>
+    BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/fw_manifest.json
+    COMMENT "fw: manifest of the built-in blocks"
+    VERBATIM)
+  # fw_container (§5): one box of a graph file; the built-in blocks (fw_tf) are linked in, others are loaded
+  add_executable(fw_container tools/fw_container.cpp)
+  target_link_libraries(fw_container PRIVATE fw_graph fw_tf)
+  target_compile_definitions(fw_container PRIVATE FW_ROS_DISTRO="$ENV{ROS_DISTRO}")
   add_executable(ros_box_demo examples/ros_box_demo.cpp examples/m1_blocks.cpp)
   target_link_libraries(ros_box_demo PRIVATE fw_ros)
   message(STATUS "fw: building the ROS 2 boundary (fw_ros)")
@@ -66,10 +115,44 @@ if(rclcpp_lifecycle_FOUND)
     target_include_directories(fw_image PUBLIC ${OpenCV_INCLUDE_DIRS} ${sensor_msgs_INCLUDE_DIRS}
                                ${rclcpp_INCLUDE_DIRS})
     # cv_bridge exports a CMake target (Humble) rather than include / library variables
-    target_link_libraries(fw_image PUBLIC fw_core ${OpenCV_LIBS} ${sensor_msgs_LIBRARIES} cv_bridge::cv_bridge)
+    fw_link_unique(fw_image PUBLIC fw_core ${OpenCV_LIBS} ${sensor_msgs_LIBRARIES} cv_bridge::cv_bridge)
+    add_library(fw::image ALIAS fw_image)
+    set_target_properties(fw_image PROPERTIES EXPORT_NAME image)
     message(STATUS "fw: building fw::Image (fw_image)")
   endif()
 endif()
+
+# ---- Install (§5): /opt/fw is an ament prefix; find_package(fw) gives fw::core, fw::ros, fw::tf, fw::image, fw::fw
+# (the CLI) and fw_add_blocks() ----
+include(CMakePackageConfigHelpers)
+set(FW_INSTALL_TARGETS fw_core fw_graph fw)
+foreach(t fw_ros fw_tf fw_image fw_container)
+  if(TARGET ${t})
+    list(APPEND FW_INSTALL_TARGETS ${t})
+  endif()
+endforeach()
+set_target_properties(fw_graph PROPERTIES EXPORT_NAME graph)
+install(TARGETS ${FW_INSTALL_TARGETS} EXPORT fwTargets
+        LIBRARY DESTINATION lib RUNTIME DESTINATION bin INCLUDES DESTINATION include)
+install(DIRECTORY include/fw DESTINATION include)
+install(EXPORT fwTargets NAMESPACE fw:: DESTINATION share/fw/cmake)
+install(FILES cmake/FwBlocks.cmake DESTINATION share/fw/cmake)
+set(FW_HAS_ROS ${rclcpp_lifecycle_FOUND})
+set(FW_HAS_IMAGE FALSE)
+if(TARGET fw_image)
+  set(FW_HAS_IMAGE TRUE)
+endif()
+configure_file(cmake/fwConfig.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/fwConfig.cmake @ONLY)
+write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/fwConfigVersion.cmake COMPATIBILITY ExactVersion)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/fwConfig.cmake ${CMAKE_CURRENT_BINARY_DIR}/fwConfigVersion.cmake
+        DESTINATION share/fw/cmake)
+if(TARGET fw_tf)  # the built-in blocks: their manifest, found through the ament index like a user package's
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/fw_index/fw "")
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/fw_manifest.json DESTINATION share/fw)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/fw_index/fw DESTINATION share/ament_index/resource_index/fw_blocks)
+endif()
+install(FILES docker/setup.bash DESTINATION .)
+install(FILES docker/setup.bash DESTINATION . RENAME local_setup.bash)  # colcon looks for local_setup.* in each AMENT_PREFIX_PATH entry
 
 include(CTest)
 if(BUILD_TESTING)
@@ -107,6 +190,39 @@ if(BUILD_TESTING)
   target_compile_definitions(test_loader PRIVATE FW_TEST_PLUGIN="$<TARGET_FILE:test_plugin_blocks>")
   add_dependencies(test_loader test_plugin_blocks)
   add_test(NAME loader COMMAND test_loader)
+  add_executable(test_period tests/test_period.cpp)
+  target_link_libraries(test_period PRIVATE fw_core)
+  add_test(NAME period COMMAND test_period)
+  add_executable(test_eos tests/test_eos.cpp)
+  target_link_libraries(test_eos PRIVATE fw_core)
+  add_test(NAME eos COMMAND test_eos)
+  add_executable(test_health tests/test_health.cpp)
+  target_link_libraries(test_health PRIVATE fw_core)
+  add_test(NAME health COMMAND test_health)
+  add_executable(test_priority tests/test_priority.cpp)
+  target_link_libraries(test_priority PRIVATE fw_core)
+  add_test(NAME priority COMMAND test_priority)
+  # Without the permission (no rtprio limit, no CAP_SYS_NICE): configure must refuse, not fall back
+  find_program(FW_PRLIMIT prlimit)
+  find_program(FW_SETPRIV setpriv)
+  if(FW_PRLIMIT AND FW_SETPRIV)
+    add_test(NAME priority_denied
+      COMMAND ${FW_PRLIMIT} --rtprio=0:0 ${FW_SETPRIV} --inh-caps=-sys_nice --bounding-set=-sys_nice
+              $<TARGET_FILE:test_priority> denied)
+  endif()
+  add_executable(test_graph_file tests/test_graph_file.cpp)
+  target_link_libraries(test_graph_file PRIVATE fw_graph)
+  add_test(NAME graph_file COMMAND test_graph_file)
+
+  # Manifest and fw_add_blocks() (§4.9, §5): a sample user package and a library with another ABI
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_subdirectory(tests/sample_pkg)
+  add_library(test_bad_abi_blocks MODULE tests/bad_abi_blocks.cpp)
+  target_link_libraries(test_bad_abi_blocks PRIVATE fw_core)
+  add_test(NAME manifest
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_manifest.py $<TARGET_FILE:fw>
+            $<TARGET_FILE:fw_sample_fw_blocks> ${CMAKE_CURRENT_BINARY_DIR}/tests/sample_pkg/fw_manifest.json
+            $<TARGET_FILE:test_bad_abi_blocks> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/manifest_scratch)
 
   # Compile-fail tests: each case must fail to compile with the expected message.
   function(fw_compile_fail name expected)
@@ -158,7 +274,7 @@ if(BUILD_TESTING)
     add_executable(test_ros_types tests/test_ros_types.cpp)
     target_include_directories(test_ros_types PRIVATE ${FW_TEST_MSG_INCLUDES})
     # Blocks with .msg ports carry a WireCodec, which needs rmw: link the ROS boundary
-    target_link_libraries(test_ros_types PRIVATE fw_ros ${FW_TEST_MSG_LIBS})
+    fw_link_unique(test_ros_types PRIVATE fw_ros ${FW_TEST_MSG_LIBS})
     if(TARGET fw_image)
       target_link_libraries(test_ros_types PRIVATE fw_image)
       target_compile_definitions(test_ros_types PRIVATE FW_TEST_IMAGE)
@@ -172,7 +288,7 @@ if(BUILD_TESTING)
       add_executable(test_ros_boxes tests/test_ros_boxes.cpp)
       target_include_directories(test_ros_boxes PRIVATE ${FW_TEST_MSG_INCLUDES} ${fw_msgs_INCLUDE_DIRS}
                                  ${geometry_msgs_INCLUDE_DIRS})
-      target_link_libraries(test_ros_boxes PRIVATE fw_ros ${FW_TEST_MSG_LIBS} ${fw_msgs_LIBRARIES}
+      fw_link_unique(test_ros_boxes PRIVATE fw_ros ${FW_TEST_MSG_LIBS} ${fw_msgs_LIBRARIES}
                             ${geometry_msgs_LIBRARIES})
       if(TARGET fw_image)
         target_link_libraries(test_ros_boxes PRIVATE fw_image)
@@ -189,8 +305,8 @@ if(BUILD_TESTING)
     if(fw_msgs_FOUND AND geometry_msgs_FOUND AND fw_test_msgs_FOUND)
       add_executable(test_ros_boundary tests/test_ros_boundary.cpp)
       target_include_directories(test_ros_boundary PRIVATE ${FW_TEST_MSG_INCLUDES} ${geometry_msgs_INCLUDE_DIRS}
-                                 ${fw_test_msgs_INCLUDE_DIRS})
-      target_link_libraries(test_ros_boundary PRIVATE fw_ros ${FW_TEST_MSG_LIBS} ${geometry_msgs_LIBRARIES}
+                                 ${fw_test_msgs_INCLUDE_DIRS} ${diagnostic_msgs_INCLUDE_DIRS})
+      fw_link_unique(test_ros_boundary PRIVATE fw_ros ${FW_TEST_MSG_LIBS} ${geometry_msgs_LIBRARIES}
                             ${fw_test_msgs_LIBRARIES})
       if(TARGET fw_image)
         target_link_libraries(test_ros_boundary PRIVATE fw_image)
@@ -201,21 +317,47 @@ if(BUILD_TESTING)
 
       add_executable(test_ros_tf tests/test_ros_tf.cpp)
       target_include_directories(test_ros_tf PRIVATE ${FW_TEST_MSG_INCLUDES})
-      target_link_libraries(test_ros_tf PRIVATE fw_tf ${FW_TEST_MSG_LIBS})
+      fw_link_unique(test_ros_tf PRIVATE fw_tf ${FW_TEST_MSG_LIBS})
       add_test(NAME ros_tf COMMAND test_ros_tf)
       set_tests_properties(ros_tf PROPERTIES TIMEOUT 180)
 
       add_executable(test_ros_tap tests/test_ros_tap.cpp)
       target_include_directories(test_ros_tap PRIVATE ${FW_TEST_MSG_INCLUDES} ${geometry_msgs_INCLUDE_DIRS})
-      target_link_libraries(test_ros_tap PRIVATE fw_ros ${FW_TEST_MSG_LIBS} ${geometry_msgs_LIBRARIES} mcap_vendor::mcap)
+      fw_link_unique(test_ros_tap PRIVATE fw_ros ${FW_TEST_MSG_LIBS} ${geometry_msgs_LIBRARIES} mcap_vendor::mcap)
       add_test(NAME ros_tap COMMAND test_ros_tap)
       set_tests_properties(ros_tap PROPERTIES TIMEOUT 180)
 
+      add_executable(test_ros_mcap tests/test_ros_mcap.cpp)
+      target_include_directories(test_ros_mcap PRIVATE ${FW_TEST_MSG_INCLUDES} ${geometry_msgs_INCLUDE_DIRS})
+      fw_link_unique(test_ros_mcap PRIVATE fw_ros ${FW_TEST_MSG_LIBS} ${geometry_msgs_LIBRARIES} mcap_vendor::mcap)
+      add_test(NAME ros_mcap COMMAND test_ros_mcap)
+      set_tests_properties(ros_mcap PROPERTIES TIMEOUT 180)
+
       add_executable(test_ros_services tests/test_ros_services.cpp)
       target_include_directories(test_ros_services PRIVATE ${FW_TEST_MSG_INCLUDES})
-      target_link_libraries(test_ros_services PRIVATE fw_ros ${FW_TEST_MSG_LIBS})
+      fw_link_unique(test_ros_services PRIVATE fw_ros ${FW_TEST_MSG_LIBS})
       add_test(NAME ros_services COMMAND test_ros_services)
       set_tests_properties(ros_services PROPERTIES TIMEOUT 180)
+
+      # Manifest of ROS boundary blocks and the built-in blocks (§4.9)
+      add_subdirectory(tests/sample_ros_pkg)
+      add_test(NAME manifest_ros
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_manifest_ros.py
+                ${CMAKE_CURRENT_BINARY_DIR}/tests/sample_ros_pkg/fw_manifest.json
+                ${CMAKE_CURRENT_BINARY_DIR}/fw_manifest.json)
+      # fw_container and fw check on a graph file, two boxes in two processes (§5)
+      add_test(NAME fw_container
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_container.py $<TARGET_FILE:fw>
+                $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_container_scratch)
+      set_tests_properties(fw_container PROPERTIES TIMEOUT 180)
+      add_test(NAME fw_launch
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_launch.py $<TARGET_FILE:fw>
+                $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_launch_scratch)
+      set_tests_properties(fw_launch PROPERTIES TIMEOUT 180)
+      add_test(NAME fw_job
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_job.py $<TARGET_FILE:fw>
+                $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_job_scratch)
+      set_tests_properties(fw_job PROPERTIES TIMEOUT 300)
     else()
       message(STATUS "fw: fw_test_msgs not found, skipping test_ros_boundary (fw/docker/test.sh builds it)")
     endif()

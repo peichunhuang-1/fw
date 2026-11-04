@@ -24,6 +24,16 @@ namespace fw {
 using namespace std::chrono_literals;
 
 // ---- Graph (the whole graph, all process boxes; from M3 parsed from the graph file) ----
+// Scheduling of a box's threads (§5): workers, drivers, the timer and (in fw_container) the executor. nice and
+// realtime exclude each other; unset: the normal scheduler. Applied at configure; missing permission is an error.
+struct BoxPriority {
+    std::optional<int> nice;      // -20 .. 19 (negative values need permission)
+    std::optional<int> realtime;  // SCHED_FIFO priority 1 .. 99 (Linux)
+    std::vector<int> cpus;        // CPU affinity of those threads (Linux)
+    bool lock_memory = false;     // mlockall (Linux)
+    bool set() const { return nice || realtime || !cpus.empty() || lock_memory; }
+};
+
 // Per-box settings (§4.3 §5)
 struct BoxSpec {
     std::size_t workers = 2;
@@ -36,6 +46,21 @@ struct BoxSpec {
     // tapped messages may wait for the tap thread before new ones are dropped
     std::string tap_dir;
     std::size_t tap_queue = 256;
+    BoxPriority priority;
+    // EOS over a cross-box connection (§4.3): how long to wait for its last message once the sender reported it
+    // ended (real time)
+    Duration eos_timeout = 5s;
+};
+
+// What a box does once every block has ended (§4.3 EOS)
+enum class Mode {
+    service,  // stays active (default)
+    job,      // fw_container stops the box and exits: 0, or 4 when a block is in error
+};
+
+struct QueueOverride {
+    std::size_t depth = 1;
+    std::optional<QueuePolicy> policy;
 };
 
 // Cross-box QoS override of one connection (§4.3); unset fields keep the derived value
@@ -53,6 +78,13 @@ struct RosService {
     std::optional<std::size_t> max_inflight;    // ros_service_in: the call's MAX_INFLIGHT (default 1)
 };
 
+// What a block does when it enters error (§5); degraded never triggers it
+enum class OnError {
+    report,    // only report (default)
+    restart,   // re-run a driver's run(), or rebuild an algorithm's instance, after restart_backoff
+    stop_box,  // the whole box stops normally (deactivate, drained) and stays inactive with box health error
+};
+
 // A tap on an output (§4.10): record to mcap and / or publish on /fw/tap/<box>/<block>/<port>
 struct TapSpec {
     std::string output;  // "block.port"
@@ -65,11 +97,26 @@ struct GraphSpec {
         std::string name;                         // instance name
         std::string type;                         // registered block name
         std::string box;                          // its process box; empty: the default box "box"
-        std::map<std::string, QueueSpec> queue;   // per-port queue override
+        // Per-port queue override; an unset policy keeps the port's declared one (drop_oldest when undeclared)
+        std::map<std::string, QueueOverride> queue;
         std::map<std::string, MaxWait> max_wait;  // per-port MAX_WAIT override
         std::map<std::string, RosPort> ros;       // ROS boundary blocks: per-port topic binding
         RosService service;                       // ROS service blocks
         std::optional<std::size_t> threads;       // THREADS override (§4.3), at least 1
+        // The kind key of the graph file (algorithm / driver / ros): checked against the registered kind; empty in
+        // graphs built in code
+        std::string kind;
+        // Health (§5): what to do on error; restart needs restart_backoff, and stops after max_restarts within
+        // restart_window (unset: no limit; window unset: all restarts count)
+        OnError on_error = OnError::report;
+        std::optional<Duration> restart_backoff;
+        std::optional<std::size_t> max_restarts;
+        std::optional<Duration> restart_window;
+        // Per trigger / sync input: degraded when no data arrived for this long (ROS clock) since activate
+        std::map<std::string, Duration> input_timeout;
+        // mcap drivers (§4.7): the files to play (absolute), and the YAML file of the play settings (absolute)
+        std::vector<std::string> files;
+        std::string params;
     };
     struct Edge {
         std::string from;  // "block.output"
@@ -83,13 +130,19 @@ struct GraphSpec {
     std::vector<Block> blocks;
     std::vector<Edge> edges;
     std::vector<TapSpec> taps;  // initial taps; Container::set_tap changes them while running
-    // Cores of the target machine, for the thread budget check (§4.3; fw_project.yaml from M3). Unset: this machine's
+    Mode mode = Mode::service;
+    bool use_sim_time = false;  // the graph's use_sim_time (an mcap driver requires it, §4.7)
+    // Cores of the target machine, for the thread budget check (§4.3; the graph file's cores). Unset: this machine's
     std::optional<std::size_t> cores;
 
     // Declares a box (if needed) and returns its settings: g.box("slam").workers = 4;
     BoxSpec& box(const std::string& name) { return boxes[name]; }
     GraphSpec& add(std::string name, std::string type, std::string box = {}) {
-        blocks.push_back({std::move(name), std::move(type), std::move(box), {}, {}, {}, {}, {}});
+        GraphSpec::Block b;
+        b.name = std::move(name);
+        b.type = std::move(type);
+        b.box = std::move(box);
+        blocks.push_back(std::move(b));
         return *this;
     }
     // A block instance by name; throws std::out_of_range
@@ -117,6 +170,9 @@ class Clock {
 public:
     virtual ~Clock() = default;
     virtual Time now() const = 0;
+    // Simulated time (use_sim_time, §4.3): it moves only when the time source says so, so PERIOD waits for
+    // Container::clock_changed() instead of a real-time deadline
+    virtual bool simulated() const { return false; }
 };
 
 class SystemClock final : public Clock {
@@ -183,12 +239,36 @@ struct CallStats {
     std::string block;
     std::string port;
     std::uint64_t sent = 0, ok = 0, failed = 0, timeouts = 0, unavailable = 0, busy = 0, abandoned = 0, late = 0;
+    // Replies to calls of an instance that has since been restarted: counted by status above, not delivered (§5)
+    std::uint64_t orphaned = 0;
+};
+
+// Where a block's health comes from (§5). Each source is cleared only by itself; the block's health is the worst.
+enum class HealthSource {
+    report,      // ctx.report()
+    exceptions,  // handlers threw in the last stats window
+    driver,      // a driver's run() returned without ctx.eos() or threw
+    lifecycle,   // ON_DEACTIVATE / ON_CLEANUP threw, or a restart failed
+    input,       // input_timeout
+    ros,         // ROS boundary: incompatible QoS, zero stamps, an unavailable external service
+};
+inline constexpr std::size_t kHealthSources = 6;
+const char* to_string(HealthSource s);
+const char* to_string(Health h);
+
+struct HealthEntry {
+    HealthSource source;
+    Health health = Health::ok;
+    std::string message;
 };
 
 struct BlockHealth {
     std::string block;
-    Health health = Health::ok;
-    std::string message;  // the latest ctx.report() (§5)
+    Health health = Health::ok;          // the worst of its sources
+    std::string message;                 // the worst source's message
+    std::vector<HealthEntry> sources;    // the sources that are not ok
+    std::uint64_t restarts = 0;          // on_error: restart (§5)
+    Duration restart_time{};             // total time spent restarting (instance rebuilt, or driver restarted)
 };
 
 // Cross-box connections (§4.3 §5)
@@ -290,6 +370,10 @@ struct BoxStats {
     std::vector<OutputStats> outputs;
     std::vector<HandlerStats> handlers;
     std::uint64_t discarded_blocked = 0;  // blocked data discarded when draining (§4.3)
+    // The box: error while stopped by a block's on_error: stop_box (until it is activated again) or after a
+    // lifecycle callback threw at cleanup; otherwise the worst of its blocks
+    Health box_health = Health::ok;
+    std::string box_message;
 };
 
 enum class LifecycleState { unconfigured, inactive, active, needs_restart, finalized };
@@ -318,6 +402,9 @@ struct RemoteEndpoint {
     // RemoteIn only: feeds latest inputs only. Its subscription is transient_local and lives from activate to
     // deactivate, so each activation gets the source's last message (§4.3); otherwise it lives from configure.
     bool latest = false;
+    // RemoteOut only: a connection feeds a trigger / sync input. Only then is a never-ending source behind it a
+    // trigger source of its box (§4.3 EOS), as for connections inside the box
+    bool feeds_trigger = false;
 };
 
 // Events the ROS boundary reports for a RemoteIn
@@ -386,6 +473,20 @@ public:
         // Records / publishes one tapped message (index into taps(); the endpoint as it was when the message was
         // queued), serialized, on the box's tap thread. It may throw; the failure is counted and logged once.
         std::function<void(std::size_t, const TapEndpoint&, const AnyMsg&, const std::uint8_t*, std::size_t)> tap_sink{};
+        // A block's health changed (§5), from any thread; read stats() for the details (the ROS boundary
+        // publishes /diagnostics). It must only hand the event on.
+        std::function<void()> health_changed{};
+        // A block with on_error: stop_box entered error: the box should deactivate (§5). Called from the
+        // scheduler, so it must not deactivate in place: the ROS boundary runs its lifecycle transition on
+        // another thread. Unset: the container deactivates itself on a thread of its own.
+        std::function<void(const std::string& why)> stop_request{};
+        // EOS (§4.3), from any thread; they must only hand the event on. remote_output_ended: a cross-box output
+        // (index into remote_outputs()) ended, nothing more is sent on it. eos_done: every block of the box has
+        // ended (the box may still be recording taps: wait_idle).
+        std::function<void(std::size_t)> remote_output_ended{};
+        std::function<void()> eos_done{};
+        // The time an mcap driver plays (§4.7): the ROS boundary publishes /clock and sets the node's clock
+        std::function<void(Time)> clock_sink{};
     };
 
     explicit Container(GraphSpec graph);
@@ -421,6 +522,13 @@ public:
     std::vector<RemoteEndpoint> remote_inputs() const;
     // Delivers a received cross-box message to every input it feeds in this box
     PushResult push_remote(std::size_t remote_in, AnyMsg msg);
+    // The sender of a cross-box input reported it ended and its last message arrived (or eos_timeout passed):
+    // EOS reaches the inputs it feeds (§4.3)
+    void remote_input_ended(std::size_t remote_in);
+    // Every block has ended since the box was activated (§4.3 EOS)
+    bool eos_done() const;
+    // The ROS clock moved (simulated time: every /clock), so PERIOD is evaluated again (§4.3)
+    void clock_changed();
     void note_remote(std::size_t remote_in, RemoteEvent e, std::uint64_t n = 1);
     // ROS boundary ports of this box, valid from configure to cleanup
     std::vector<RosEndpoint> ros_inputs() const;

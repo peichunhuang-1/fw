@@ -1,6 +1,7 @@
 #include "fw/container.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -15,9 +16,11 @@
 #include <thread>
 
 #include "fw/driver.hpp"
+#include "fw/priority.hpp"
 #include "fw/registry.hpp"
 #include "model.hpp"
 #include "stats.hpp"
+#include "tap_ring.hpp"
 #include "threads.hpp"
 
 namespace fw {
@@ -42,6 +45,20 @@ std::string ms_text(double nanoseconds) {
     return os.str();
 }
 
+// Waits until an atomic counter is zero. The side that brings it to zero notifies without taking mu (it may be a
+// higher-priority thread than the waiter, §5), so a notify can fall between the waiter's check and its wait: the
+// short wait bounds that delay.
+inline bool wait_counter_zero(const std::atomic<std::size_t>& n, std::mutex& mu, std::condition_variable& cv,
+                              SteadyTime deadline) {
+    std::unique_lock<std::mutex> lk(mu);
+    while (n.load() != 0) {
+        const SteadyTime now = Steady::now();
+        if (now >= deadline) return false;
+        cv.wait_until(lk, std::min(deadline, now + std::chrono::milliseconds(2)));
+    }
+    return true;
+}
+
 class WorkerPool {
 public:
     WorkerPool() = default;
@@ -50,10 +67,15 @@ public:
     ~WorkerPool() {
         if (!threads_.empty()) stop();
     }
-    void start(std::size_t n) {
+    // init runs first on each worker (the box priority, §5)
+    void start(std::size_t n, std::function<void()> init = {}) {
         std::lock_guard<std::mutex> lk(mu_);
         stop_ = false;
-        for (std::size_t i = 0; i < std::max<std::size_t>(n, 1); ++i) threads_.emplace_back([this] { loop(); });
+        for (std::size_t i = 0; i < std::max<std::size_t>(n, 1); ++i)
+            threads_.emplace_back([this, init] {
+                if (init) init();
+                loop();
+            });
     }
     void post(std::function<void()> task) {
         {
@@ -143,6 +165,11 @@ struct InputRt {
     SteadyTime last_arrival;
     SteadyTime samples_since;  // start of the span the held samples cover
     std::deque<Sample> samples;
+    // input_timeout (§5), ROS clock, guarded by BlockRt::mu
+    std::optional<std::int64_t> timeout_ns;
+    std::int64_t last_seen_ns = 0;  // ROS time of the last arrival (activate counts as one)
+    bool timed_out = false;
+    std::atomic<bool> upstream_ended{false};  // EOS reached this port (any trigger): input_timeout stops (§5)
 };
 
 struct HandlerRt {
@@ -151,7 +178,7 @@ struct HandlerRt {
     std::uint64_t tick_seq = 0;
     Time tick_stamp;
     std::optional<SteadyTime> tick_runnable;
-    SteadyTime next_tick;
+    std::int64_t next_tick_ns = 0;  // the next tick, ROS time (§4.3); 0 until the clock has a time
     internal::Counter calls;
     internal::Counter exceptions;
     internal::Counter coalesced;
@@ -203,7 +230,10 @@ struct RosOutRt {
 
 struct CallRt {
     std::size_t inflight = 0;  // guarded by BlockRt::mu
-    internal::Counter sent, busy, unavailable, timeouts, abandoned, failed, ok, late;
+    // Replies between the end of the call (inflight decremented) and their reply queue, guarded by BlockRt::mu:
+    // EOS must not take the call port as done in between (§4.3)
+    std::size_t in_transit = 0;
+    internal::Counter sent, busy, unavailable, timeouts, abandoned, failed, ok, late, orphaned;
 };
 
 struct BlockRt {
@@ -237,12 +267,67 @@ struct BlockRt {
     std::int64_t configure_created = 0;   // threads added by its constructor and lifecycle callbacks at configure
     bool thread_warned = false;
 
-    std::mutex health_mu;
-    Health health = Health::ok;
-    std::string health_message;
+    // Health (§5). Writers are the box's own threads (handlers, ROS callbacks) and take health_write_mu among
+    // themselves; stats() reads without a lock (a lower-priority reader never holds up a writer, §5 priority).
+    // Each change publishes a new immutable snapshot; old ones are freed by a writer once no reader is copying.
+    struct HealthSnap {
+        std::array<Health, kHealthSources> level{};
+        std::array<std::string, kHealthSources> message;
+        std::size_t worst() const {  // index of the worst source (the first of equals)
+            std::size_t w = 0;
+            for (std::size_t i = 1; i < kHealthSources; ++i)
+                if (level[i] > level[w]) w = i;
+            return w;
+        }
+    };
+    std::mutex health_write_mu;
+    std::vector<std::unique_ptr<HealthSnap>> health_snaps;  // writers only; the last one is current
+    std::atomic<const HealthSnap*> health{nullptr};         // null: ok, no message
+    mutable std::atomic<int> health_readers{0};
+
+    HealthSnap read_health() const {
+        health_readers.fetch_add(1);
+        const HealthSnap* p = health.load();
+        HealthSnap r = p ? *p : HealthSnap{};
+        health_readers.fetch_sub(1);
+        return r;
+    }
+
+    std::string last_exception;          // guarded by health_write_mu
+    std::atomic<std::uint64_t> exceptions_in_window{0};
+
+    // on_error (§5). The restart state is guarded by mu (claim reads it). An algorithm's restart: backoff ->
+    // idle (waiting for running handlers and their outputs) -> running (rebuilding on a worker, holding the
+    // block); from scheduling to the end it counts as unfinished work. A driver's: backoff, then a new thread.
+    OnError on_error = OnError::report;
+    std::optional<Duration> restart_backoff, restart_window;
+    std::optional<std::size_t> max_restarts;
+    enum class Restart { none, backoff, idle, running };
+    Restart restart = Restart::none;
+    SteadyTime restart_due;
+    SteadyTime restart_idle_since;
+    bool restart_off = false;            // gave up: max_restarts reached, or a handler never returned
+    std::deque<SteadyTime> restart_times;
+    std::atomic<std::uint64_t> inst_gen{1};  // the instance; calls remember it (CallRecord::caller_gen)
+    internal::Counter restarts, restart_ns;
 
     std::thread driver;
     bool driver_done = true;  // guarded by Core::stop_mu
+    std::atomic<bool> eos_called{false};  // the driver called ctx.eos() (§4.3)
+    ReplayBinding replay;                 // mcap drivers (§4.7)
+
+    // EOS (§4.3), reset at activate. Guarded by Core::eos_mu, except where noted.
+    std::vector<char> in_connected;     // per data input: it has an upstream (fixed at build)
+    std::vector<std::optional<internal::PortRef>> in_upstream;  // per data input: its in-box upstream output
+    std::vector<char> in_ended;         // per data input: its upstream ended, or it has none
+    std::vector<char> h_done;           // per handler: data / reply / serve handlers that can no longer run
+    std::vector<char> call_done;        // per call port: no handler can call it any more
+    std::vector<char> out_ended;        // per output
+    bool eos_waits = false;             // a handler waits for an upstream or a caller; else the sources rule (fixed)
+    std::atomic<bool> ended{false};     // claim reads it under mu
+    bool finishing = false;             // guarded by mu: ON_EOS posted or running; claim refuses
+    std::vector<int> h_running;         // guarded by mu: running executions per handler
+    std::vector<std::size_t> held;      // guarded by mu: per serve port, requests taken and not answered
 
     bool is_driver() const { return desc->kind == BlockKind::driver; }
     bool is_ros_output() const { return desc->kind == BlockKind::ros_output; }
@@ -254,6 +339,9 @@ struct BlockRt {
 struct Work {
     BlockRt* b = nullptr;
     std::size_t h = 0;
+    bool eos_finish = false;  // ON_EOS (§4.3): the block ends when it returns
+    bool ok = true;           // set by execute
+    std::string error;
     std::optional<std::size_t> port;
     AnyMsg trig;
     std::vector<std::optional<AnyMsg>> latest;
@@ -273,6 +361,27 @@ struct DeferredReply {
     AnyMsg response;
     std::string error;
 };
+
+const char* to_string(HealthSource s) {
+    switch (s) {
+        case HealthSource::report: return "report";
+        case HealthSource::exceptions: return "exceptions";
+        case HealthSource::driver: return "driver";
+        case HealthSource::lifecycle: return "lifecycle";
+        case HealthSource::input: return "input";
+        case HealthSource::ros: return "ros";
+    }
+    return "unknown";
+}
+
+const char* to_string(Health h) {
+    switch (h) {
+        case Health::ok: return "ok";
+        case Health::degraded: return "degraded";
+        case Health::error: return "error";
+    }
+    return "unknown";
+}
 
 const char* to_string(CallStatus s) {
     switch (s) {
@@ -302,15 +411,19 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::mutex tap_mu;
     std::vector<std::unique_ptr<TapRt>> taps;
     struct TapItem {
-        TapRt* tap;
+        TapRt* tap = nullptr;
         AnyMsg msg;
-        bool record, publish;
+        bool record = false, publish = false;
     };
+    // The tap queue is lock-free for senders (§4.10): a worker never waits for the tap thread, whatever its
+    // priority. tq_mu and the condition variables are only for the tap thread and for waiting on it.
+    internal::TapRing<TapItem> tq;
+    std::atomic<std::size_t> tq_pending{0};      // queued or being written: unfinished work (§4.3 idle)
+    std::atomic<std::uint64_t> tq_discard{0};    // items queued before this position are dropped (deactivate)
     std::mutex tq_mu;
     std::condition_variable tq_cv;    // items, stop
-    std::condition_variable tq_idle;  // the queue became empty with nothing in progress
-    std::deque<TapItem> tq;
-    std::size_t tq_busy = 0;          // items taken, not yet finished
+    std::mutex tq_idle_mu;            // waiters for tq_idle only (the tap thread never holds it)
+    std::condition_variable tq_idle;  // nothing queued or being written
     bool tq_stop = false;
     std::thread tap_thread;
 
@@ -331,9 +444,11 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::atomic<bool> dispatch{false};    // claiming allowed: active, and while draining
     std::atomic<bool> sources_on{false};  // drivers' ok(), timers ticking
 
+    // Claimed works not yet finished (§4.3 quiescent). Counted without a lock, so a worker never waits for a
+    // lower-priority thread that waits for quiescence (§5 priority); idle_mu is only for the waiters.
+    std::atomic<std::size_t> outstanding{0};
     std::mutex idle_mu;
     std::condition_variable idle_cv;
-    std::size_t outstanding = 0;  // claimed works not yet finished
 
     std::mutex stop_mu;
     std::condition_variable stop_cv;
@@ -345,6 +460,39 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     bool timer_kick = false;  // a new call deadline: re-evaluate when to wake
 
     std::atomic<std::uint64_t> discarded_blocked{0};
+
+    // Health (§5): observers, and the box's own error (stopped by stop_box, a lifecycle callback threw at cleanup)
+    std::function<void()> health_changed;
+    std::function<void(const std::string&)> stop_request;
+    std::function<void()> self_stop;   // Container::deactivate, when stop_request is unset
+    std::thread stopper;               // runs self_stop; joined by shutdown
+    std::mutex driver_restart_mu;
+    // PERIOD on the ROS clock (§4.3), timer thread only
+    std::int64_t last_ros_ns = 0;
+    SteadyTime activated_at;
+    bool clock_warned = false;
+    std::atomic<bool> stop_pending{false};
+    std::mutex box_health_mu;
+    std::string box_error;
+
+    // EOS (§4.3), per activation. eos_mu comes before any BlockRt::mu.
+    std::mutex eos_mu;
+    std::atomic<bool> eos_any{false};          // an EOS happened in this activation
+    std::atomic<bool> eos_quiescence{false};   // a block waits for every source to end and the box to be quiescent
+    std::atomic<bool> eos_task{false};         // that check is posted
+    std::atomic<bool> eos_complete{false};     // every block ended
+    std::vector<char> remote_ended;            // per model.remote_in
+    // per block, per serve port: the (caller block, call port) pairs calling it
+    std::vector<std::vector<std::vector<std::pair<std::size_t, std::size_t>>>> callers;
+    std::vector<BlockRt*> trigger_sources;     // drivers, ROS inputs feeding trigger / sync inputs, ros_service_in
+    std::vector<std::size_t> trigger_remotes;  // cross-box inputs feeding trigger / sync inputs
+    std::function<void(std::size_t)> remote_output_ended;
+    std::function<void()> eos_done_cb;
+
+    // Replay (§4.7): the clock an mcap driver plays, lossless mode (no data age), the last replayed stamp
+    std::function<void(Time)> clock_sink;
+    std::atomic<bool> replay_lossless{false};
+    std::atomic<std::int64_t> replay_last_ns{0};
 
     // Call connections (§4.3). generation changes at cleanup, so replies to calls of a previous run are ignored;
     // blocks_mu guards the blocks' lifetime for threads outside the scheduler (replies, timeouts, stats).
@@ -413,7 +561,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
 
     std::optional<Work> claim(BlockRt& b) {
         std::lock_guard<std::mutex> lk(b.mu);
-        if (!dispatch || !b.inst) return std::nullopt;
+        if (!dispatch || !b.inst || b.restart != BlockRt::Restart::none || b.finishing || b.ended) return std::nullopt;
         if (!b.reentrant && b.running > 0) return std::nullopt;
         for (;;) {
             if (auto w = claim_locked(b)) return w;
@@ -471,8 +619,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                     b.retry_claim = true;
                     return std::nullopt;
                 }
-                std::lock_guard<std::mutex> ilk(idle_mu);
-                ++outstanding;
+                ++b.held[*best_port - b.n_in - b.calls.size()];  // the provider's EOS waits for it (§4.3)
+                outstanding.fetch_add(1);
             }
             if (it.runnable_since) {
                 in.wait.record(ns(now - *it.runnable_since));
@@ -496,24 +644,27 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         for (const auto& u : b.h[w.h].d->uses)
             if (b.in[u.input].latest) w.latest[u.input] = b.in[u.input].latest;
         ++b.running;
+        ++b.h_running[w.h];
         b.running_h = static_cast<int>(w.h);
         b.run_start = now;
-        {
-            std::lock_guard<std::mutex> ilk(idle_mu);
-            ++outstanding;
-        }
+        outstanding.fetch_add(1);
         return w;
     }
 
+    // Without idle_mu: a waiter that misses this notify sees the count on its next short wait (wait_counter_zero)
     void finished_one() {
-        std::lock_guard<std::mutex> lk(idle_mu);
-        if (--outstanding == 0) idle_cv.notify_all();
+        if (outstanding.fetch_sub(1) == 1) {
+            idle_cv.notify_all();
+            if (eos_quiescence) post_eos_quiescent();  // a block's EOS waits for this (§4.3)
+        }
     }
 
     class InvCtx final : public Context {
     public:
         InvCtx(Core& c, BlockRt& b, std::size_t h, Time stamp) : c_(c), b_(b), h_(h), stamp_(stamp) {}
-        void report(Health h, std::string message) override { c_.set_health(b_, h, std::move(message)); }
+        void report(Health h, std::string message) override {
+            c_.set_health(b_, HealthSource::report, h, std::move(message));
+        }
         std::size_t threads() const override { return b_.threads; }
         void parallel_chunks(std::size_t begin, std::size_t end, std::size_t grain,
                              const std::function<void(std::size_t, std::size_t)>& chunk) override {
@@ -550,21 +701,24 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     };
 
     // Single call point for every handler (§4.3 error handling): exceptions are caught here.
-    bool call(BlockRt& b, std::size_t h, Invocation& inv, InvCtx& ctx) {
+    bool call(BlockRt& b, std::size_t h, Invocation& inv, InvCtx& ctx, std::string* error = nullptr) {
         struct Current {
             explicit Current(InvCtx* c) { current = c; }
             ~Current() { current = nullptr; }
         } scope(&ctx);
         inv.ctx = &ctx;
+        std::string what;
         try {
             b.inst->invoke(h, inv);
             return true;
         } catch (const std::exception& e) {
-            emit(Severity::error, "block '" + b.name + "' handler '" + b.h[h].d->name + "' threw: " + e.what());
+            what = e.what();
         } catch (...) {
-            emit(Severity::error, "block '" + b.name + "' handler '" + b.h[h].d->name + "' threw a non-standard exception");
+            what = "a non-standard exception";
         }
+        emit(Severity::error, "block '" + b.name + "' handler '" + b.h[h].d->name + "' threw: " + what);
         b.h[h].exceptions.add();
+        if (error) *error = what;
         return false;
     }
 
@@ -582,8 +736,12 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
 
         InvCtx ctx(*this, b, w.h, w.stamp);
         const SteadyTime t0 = Steady::now();
-        const bool ok = call(b, w.h, inv, ctx);
+        std::string error;
+        const bool ok = call(b, w.h, inv, ctx, &error);
         const SteadyTime t1 = Steady::now();
+        if (!ok) note_exception(b, w.h, error);  // degraded (§5); not an error by itself
+        w.ok = ok;
+        if (!ok) w.error = error;
         {
             std::lock_guard<std::mutex> lk(b.mu);
             auto& hr = b.h[w.h];
@@ -625,7 +783,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         cr.sent.add();
         auto answer_now = [&](CallStatus s, std::string error) {
             if (external) external(s, {}, std::move(error));
-            else deliver_reply(b, k, {std::move(request), {}, s, std::move(error)});
+            else deliver_reply(b, k, {std::move(request), {}, s, std::move(error), b.inst_gen.load()});
         };
         const auto& target = model.call_target[b.index][k];
         if (!target) {
@@ -649,7 +807,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         r->external = std::move(external);
         r->sink = std::weak_ptr<detail::CallSink>(shared_from_this());
         r->caller_block = b.index;
+        r->caller_gen = b.inst_gen.load();
         r->call_port = k;
+        r->provider_block = target->block;
+        r->serve_port = target->port;
         r->generation = generation;
         r->deadline = Steady::now() + cd.timeout;  // real time: it guards against an unresponsive provider
         {
@@ -673,9 +834,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     void forward_call(BlockRt& p, const std::shared_ptr<detail::CallRecord>& r) {
         r->state = detail::CallRecord::held;
         {
-            std::lock_guard<std::mutex> ilk(idle_mu);
-            ++outstanding;
+            std::lock_guard<std::mutex> lk(p.mu);
+            ++p.held[0];
         }
+        outstanding.fetch_add(1);
         p.srv_requests.add();
         const std::size_t i = *model.srv_of[p.index];
         const std::string service = model.srv_out[i].service;
@@ -690,9 +852,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 if (self->generation != gen) return;
                 if (s == CallStatus::unavailable) {
                     pb->srv_unavailable.add();
-                    self->set_health(*pb, Health::degraded, "external service " + service + " is not available");
+                    self->set_health(*pb, HealthSource::ros, Health::degraded,
+                                     "external service " + service + " is not available");
                 } else {
-                    self->set_health(*pb, Health::ok, {});
+                    self->set_health(*pb, HealthSource::ros, Health::ok, {});
                 }
             }
             self->complete(r, s, std::move(response), std::move(error));  // deferred if inside a handler (R4)
@@ -743,6 +906,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         {
             std::lock_guard<std::mutex> blk(b.mu);
             --cr.inflight;
+            ++cr.in_transit;
         }
         if (s == CallStatus::timeout || s == CallStatus::abandoned) {  // a forwarded ROS request is no longer awaited
             std::function<void()> cancel;
@@ -753,7 +917,20 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (cancel) cancel();
         }
         if (r->external) r->external(s, std::move(response), std::move(error));
-        else deliver_reply(b, r->call_port, {r->request, std::move(response), s, std::move(error)});
+        else if (r->caller_gen != b.inst_gen.load()) cr.orphaned.add();  // the caller was restarted (§5)
+        else deliver_reply(b, r->call_port, {r->request, std::move(response), s, std::move(error), r->caller_gen});
+        {
+            std::lock_guard<std::mutex> blk(b.mu);
+            --cr.in_transit;
+        }
+        if (was == detail::CallRecord::held) {
+            if (r->provider_block < blocks.size()) {
+                BlockRt& p = *blocks[r->provider_block];
+                std::lock_guard<std::mutex> plk(p.mu);
+                if (r->serve_port < p.held.size() && p.held[r->serve_port] > 0) --p.held[r->serve_port];
+            }
+        }
+        if (eos_any) eos_eval();  // the caller's and the provider's EOS may wait for this call (§4.3)
         if (was == detail::CallRecord::held) finished_one();  // releases the provider's hold, after the reply was claimed
     }
 
@@ -770,18 +947,809 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         }
     }
 
-    void set_health(BlockRt& b, Health h, std::string message) {
-        bool changed;
+    // One source of a block's health (§5); each source is set and cleared only by itself. Not with b.mu held: a
+    // block entering error may schedule its restart, which takes it.
+    void set_health(BlockRt& b, HealthSource src, Health h, std::string message) {
+        Health before, after;
         {
-            std::lock_guard<std::mutex> lk(b.health_mu);
-            changed = b.health != h || b.health_message != message;
-            b.health = h;
-            b.health_message = message;
+            std::lock_guard<std::mutex> lk(b.health_write_mu);
+            const auto* cur = b.health.load();
+            BlockRt::HealthSnap next = cur ? *cur : BlockRt::HealthSnap{};
+            const auto i = static_cast<std::size_t>(src);
+            if (next.level[i] == h && next.message[i] == message) return;
+            before = next.level[next.worst()];
+            next.level[i] = h;
+            next.message[i] = std::move(message);
+            after = next.level[next.worst()];
+            b.health_snaps.push_back(std::make_unique<BlockRt::HealthSnap>(std::move(next)));
+            b.health.store(b.health_snaps.back().get());
+            // A reader that started before the store may still copy an older snapshot: free them only when none
+            // is reading (a reader that starts after this check loads the new one)
+            if (b.health_readers.load() == 0) b.health_snaps.erase(b.health_snaps.begin(), b.health_snaps.end() - 1);
         }
-        if (!changed) return;
-        const char* level = h == Health::ok ? "ok" : h == Health::degraded ? "degraded" : "error";
+        const auto snap = b.read_health();
+        const auto& msg = snap.message[static_cast<std::size_t>(src)];
         emit(h == Health::error ? Severity::error : h == Health::degraded ? Severity::warning : Severity::info,
-             "block '" + b.name + "' reports " + level + (message.empty() ? "" : ": " + message));
+             "block '" + b.name + "' reports " + to_string(h) +
+                 (src == HealthSource::report ? std::string() : std::string(" (") + to_string(src) + ")") +
+                 (msg.empty() ? "" : ": " + msg));
+        if (health_changed) health_changed();
+        if (after == Health::error && before != Health::error) on_block_error(b);
+    }
+
+    // ---- EOS (§4.3) ----
+    // What an evaluation found, done once eos_mu is released
+    struct EosNotes {
+        std::vector<std::size_t> remote_outs;                       // cross-box outputs that ended
+        std::vector<Work> posts;                                    // ON_EOS executions
+        std::vector<std::shared_ptr<detail::CallRecord>> abandon;   // blocked requests of ending blocks
+        std::vector<std::pair<BlockRt*, std::string>> errors;       // ON_EOS not called
+        std::vector<std::pair<BlockRt*, std::uint64_t>> discarded;  // blocked items dropped by ending blocks
+        bool done = false;                                          // every block ended
+    };
+
+    static bool is_unit(const HandlerDesc& h) {  // handlers that wait for an upstream or a caller
+        return h.kind == HandlerKind::data || h.kind == HandlerKind::reply || h.kind == HandlerKind::serve;
+    }
+
+    // Nothing more comes from a block that is a source of the box's trigger data
+    bool trigger_sources_ended() {
+        if (trigger_sources.empty() && trigger_remotes.empty()) return false;  // no source at all: never (§4.3)
+        for (auto* b : trigger_sources)
+            if (!b->ended) return false;
+        for (auto r : trigger_remotes)
+            if (!remote_ended[r]) return false;
+        return true;
+    }
+
+    // eos_mu held
+    void end_output(BlockRt& b, std::size_t j, EosNotes& n) {
+        if (b.out_ended[j]) return;
+        b.out_ended[j] = 1;
+        for (const auto& t : b.targets[j]) {
+            BlockRt& tb = *blocks[t.block];
+            if (t.port < tb.in_ended.size()) tb.in_ended[t.port] = 1;
+            if (t.port < tb.in.size()) mark_upstream_ended(tb.in[t.port]);
+        }
+        if (b.remote[j]) n.remote_outs.push_back(*b.remote[j]);
+    }
+
+    // input_timeout (§5) stops on a port EOS reached; a port already late is cleared on the timer
+    void mark_upstream_ended(InputRt& in) {
+        if (in.upstream_ended.exchange(true) || !in.timeout_ns) return;
+        kick_timer();
+    }
+
+    // eos_mu held
+    void end_block(BlockRt& b, EosNotes& n) {
+        if (b.ended) return;
+        b.ended = true;
+        for (auto& in : b.in)
+            if (in.timeout_ns) kick_timer();  // its input_timeout stops with it (§5)
+        for (std::size_t j = 0; j < b.out_ended.size(); ++j) end_output(b, j, n);
+        std::fill(b.call_done.begin(), b.call_done.end(), 1);
+        bool all = true;
+        for (auto& bp : blocks)
+            if (!bp->ended && !never_ends_quietly(*bp)) all = false;
+        if (all && !eos_complete.exchange(true)) n.done = true;
+    }
+
+    // A source that never ends but feeds only latest inputs (or nothing) does not keep the box from ending
+    bool never_ends_quietly(const BlockRt& b) const {
+        if (b.desc->kind != BlockKind::ros_input && b.desc->kind != BlockKind::driver) return false;
+        return std::find(trigger_sources.begin(), trigger_sources.end(), &b) == trigger_sources.end();
+    }
+
+    void eos_dispatch(EosNotes& n) {
+        for (auto r : n.remote_outs)
+            if (remote_output_ended) remote_output_ended(r);
+        for (auto& [b, why] : n.errors) set_health(*b, HealthSource::lifecycle, Health::error, why);
+        for (auto& [b, count] : n.discarded)
+            emit(Severity::warning, "EOS: block '" + b->name + "' discarded " + std::to_string(count) +
+                                        " blocked item(s) whose latest inputs will never arrive");
+        for (auto& r : n.abandon)
+            finish_call(r, CallStatus::abandoned, {}, "the request was still blocked when the provider ended (EOS)");
+        for (auto& w : n.posts) post(std::move(w));
+        if (n.done) {
+            emit(Severity::info, "box '" + box_name + "': every block has ended (EOS)");
+            if (eos_done_cb) eos_done_cb();
+        }
+        if (eos_quiescence && outstanding.load() == 0) post_eos_quiescent();
+    }
+
+    // Whether every blocked item of the block waits for latest values that can no longer come: the port has no
+    // upstream, its in-box upstream output ended, or that upstream is a ROS input (it never ends: a value that did
+    // not come by now is not waited for once the box is otherwise done). A cross-box latest is unknown: only
+    // `global` (every trigger source ended, the box quiescent) gives up on it. A block still running upstream, a
+    // driver feeding only latest inputs included, may still send. b.mu held.
+    bool blocked_resolvable(const BlockRt& b, bool global) const {
+        auto port_dead = [&](std::size_t input) {
+            if (input >= b.in_upstream.size()) return false;
+            if (!b.in_connected[input]) return true;
+            const auto& up = b.in_upstream[input];
+            if (!up) return global;  // cross-box
+            const BlockRt& ub = *blocks[up->block];
+            if (ub.out_ended[up->port]) return true;
+            return global && ub.desc->kind == BlockKind::ros_input;
+        };
+        auto handler_dead = [&](std::size_t h) {
+            for (const auto& u : b.h[h].d->uses)
+                if (!u.optional && !b.in[u.input].latest && !port_dead(u.input)) return false;
+            return true;
+        };
+        for (std::size_t i = 0; i < b.in.size(); ++i) {
+            const auto& in = b.in[i];
+            for (const auto& it : in.items) {
+                if (it.runnable_since) continue;
+                int h = in.handler;
+                if (in.kind == InputRt::Kind::reply)
+                    for (std::size_t k = 0; k < b.h.size(); ++k)
+                        if (b.h[k].d->kind == HandlerKind::reply && b.h[k].d->call_port == i - b.n_in) h = static_cast<int>(k);
+                if (in.kind == InputRt::Kind::request)
+                    for (std::size_t k = 0; k < b.h.size(); ++k)
+                        if (b.h[k].d->kind == HandlerKind::serve && b.h[k].d->serve_port == i - b.n_in - b.calls.size())
+                            h = static_cast<int>(k);
+                if (h >= 0 && !handler_dead(static_cast<std::size_t>(h))) return false;
+            }
+        }
+        return true;
+    }
+
+    // The block's blocked requests, taken out to be answered abandoned (deactivate's drain step b, EOS); b.mu held
+    static void take_blocked_requests(BlockRt& b, std::vector<std::shared_ptr<detail::CallRecord>>& abandon) {
+        for (auto& in : b.in) {
+            if (in.kind != InputRt::Kind::request) continue;
+            purge_expired(in);
+            in.discarded.add(in.items.size());
+            for (const auto& it : in.items)
+                abandon.push_back(static_cast<const detail::RequestAny*>(it.msg.data.get())->record);
+            in.items.clear();
+        }
+    }
+
+    // The block's other blocked data, discarded (deactivate's drain step c, EOS); b.mu held. Returns the count.
+    static std::uint64_t discard_blocked(BlockRt& b) {
+        std::uint64_t n = 0;
+        for (auto& in : b.in) {
+            n += in.items.size();
+            in.discarded.add(in.items.size());
+            in.items.clear();
+        }
+        for (auto& hr : b.h) {
+            if (hr.tick_pending) {
+                ++n;
+                hr.discarded_ticks.add();
+            }
+            hr.tick_pending = false;
+            hr.tick_runnable.reset();
+        }
+        return n;
+    }
+
+    // eos_mu held, b.mu not held: ON_EOS, or the end at once
+    void begin_finish(BlockRt& b, EosNotes& n) {
+        std::size_t he = b.h.size();
+        for (std::size_t k = 0; k < b.h.size(); ++k)
+            if (b.h[k].d->kind == HandlerKind::eos) he = k;
+        std::optional<Work> w;
+        std::string why;
+        {
+            std::lock_guard<std::mutex> lk(b.mu);
+            b.finishing = true;
+            if (he < b.h.size()) {
+                if (!b.inst) {
+                    why = "ON_EOS not called: the block has no instance (its restart failed)";
+                } else if (!ready(b, he)) {
+                    for (const auto& u : b.h[he].d->uses)
+                        if (!u.optional && !b.in[u.input].latest)
+                            why = "ON_EOS not called: latest input '" + b.in[u.input].name + "' has no value";
+                } else {
+                    Work x;
+                    x.b = &b;
+                    x.h = he;
+                    x.eos_finish = true;
+                    // §4.3: the current ROS time; in a lossless replay the last replayed data's
+                    x.stamp = replay_lossless ? Time{replay_last_ns.load()} : clock->now();
+                    x.latest.resize(b.in.size());
+                    for (const auto& u : b.h[he].d->uses)
+                        if (b.in[u.input].latest) x.latest[u.input] = b.in[u.input].latest;
+                    ++b.running;
+                    b.running_h = -1;
+                    b.run_start = Steady::now();
+                    w = std::move(x);
+                }
+            }
+        }
+        if (w) {
+            outstanding.fetch_add(1);
+            n.posts.push_back(std::move(*w));
+            return;
+        }
+        if (!why.empty()) n.errors.push_back({&b, why});
+        end_block(b, n);
+    }
+
+    // After ON_EOS returned (run(), outputs sent): the block ends
+    void eos_block_done(BlockRt& b, bool ok, const std::string& error) {
+        EosNotes n;
+        if (!ok) n.errors.push_back({&b, "ON_EOS threw: " + error});
+        {
+            std::lock_guard<std::mutex> lk(eos_mu);
+            end_block(b, n);
+        }
+        eos_dispatch(n);
+        eos_eval();
+    }
+
+    // eos_mu held. One block: handlers that can no longer run, ended outputs, and its end. True when it changed.
+    bool eval_block(BlockRt& b, bool global, EosNotes& n) {
+        const auto kind = b.desc->kind;
+        if (b.ended || kind == BlockKind::driver || kind == BlockKind::ros_input || kind == BlockKind::ros_service_in)
+            return false;
+        auto callers_done = [&](std::size_t serve) {
+            for (const auto& [cb, k] : callers[b.index][serve])
+                if (!blocks[cb]->call_done[k]) return false;
+            return true;
+        };
+        if (kind == BlockKind::ros_output) {
+            for (std::size_t i = 0; i < b.in_ended.size(); ++i)
+                if (!b.in_ended[i]) return false;
+            end_block(b, n);
+            return true;
+        }
+        if (kind == BlockKind::ros_service_out) {
+            std::size_t held = 0;
+            {
+                std::lock_guard<std::mutex> lk(b.mu);
+                held = b.held.empty() ? 0 : b.held[0];
+            }
+            if (held || !callers_done(0)) return false;
+            end_block(b, n);
+            return true;
+        }
+        bool changed = false;
+        std::unique_lock<std::mutex> lk(b.mu);
+        if (b.finishing) return false;
+        auto runnable_in = [&](std::size_t i) {
+            for (const auto& it : b.in[i].items)
+                if (it.runnable_since) return true;
+            return false;
+        };
+        for (std::size_t h = 0; h < b.h.size(); ++h) {
+            const auto& hd = *b.h[h].d;
+            if (b.h_done[h] || !is_unit(hd)) continue;
+            bool done = b.h_running[h] == 0;
+            if (hd.kind == HandlerKind::data) {
+                for (auto p : hd.trigger_ports)
+                    if (!b.in_ended[p] || runnable_in(p)) done = false;
+            } else if (hd.kind == HandlerKind::reply) {
+                if (!b.call_done[*hd.call_port]) done = false;  // done with its port (below)
+            } else {
+                const auto m = *hd.serve_port;
+                if (!callers_done(m) || b.held[m] > 0 || runnable_in(b.n_in + b.calls.size() + m)) done = false;
+            }
+            if (done) {
+                b.h_done[h] = 1;
+                changed = true;
+            }
+        }
+        // A call port is done when no handler can call it any more: the handlers using it are done (its own reply
+        // handler aside), no call is in flight, no reply is waiting and its reply handler is not running. The reply
+        // handler is then done with it (retrying from there ended with the last reply).
+        for (std::size_t k = 0; k < b.call_done.size(); ++k) {
+            if (b.call_done[k]) continue;
+            bool done = b.calls[k].inflight == 0 && b.calls[k].in_transit == 0 &&
+                        !runnable_in(b.n_in + k);  // blocked replies: at the block's end
+            for (std::size_t h = 0; h < b.h.size() && done; ++h) {
+                const auto& hd = *b.h[h].d;
+                const bool own_reply = hd.kind == HandlerKind::reply && hd.call_port == k;
+                if (own_reply && b.h_running[h] > 0) done = false;
+                if (!own_reply && is_unit(hd) && !b.h_done[h] && std::find(hd.calls.begin(), hd.calls.end(), k) != hd.calls.end())
+                    done = false;
+            }
+            if (done) {
+                b.call_done[k] = 1;
+                changed = true;
+                for (std::size_t h = 0; h < b.h.size(); ++h)
+                    if (b.h[h].d->kind == HandlerKind::reply && b.h[h].d->call_port == k) b.h_done[h] = 1;
+            }
+        }
+        bool all_units = true;
+        for (std::size_t h = 0; h < b.h.size(); ++h)
+            if (is_unit(*b.h[h].d) && !b.h_done[h]) all_units = false;
+        for (std::size_t j = 0; j < b.out_ended.size(); ++j) {  // outputs whose emitters can no longer run
+            if (b.out_ended[j]) continue;
+            bool done = true;
+            for (std::size_t h = 0; h < b.h.size(); ++h) {
+                const auto& em = b.h[h].d->emits;
+                if (std::find(em.begin(), em.end(), j) == em.end()) continue;
+                if (!is_unit(*b.h[h].d) || !b.h_done[h]) done = false;  // PERIOD / ON_EOS: at the block's end
+            }
+            if (done) {
+                end_output(b, j, n);
+                changed = true;
+            }
+        }
+        if (!all_units) return changed;
+        if (!b.eos_waits && !global) {  // the sources rule: once every source ended and the box is quiescent
+            if (trigger_sources_ended()) eos_quiescence = true;
+            return changed;
+        }
+        if (b.running > 0 || b.restart != BlockRt::Restart::none) return changed;
+        bool blocked = false;
+        for (std::size_t h = 0; h < b.h.size(); ++h)
+            if (b.h[h].tick_pending) {
+                if (b.h[h].tick_runnable) return changed;  // a tick to run first
+                blocked = true;
+            }
+        for (const auto& in : b.in)
+            if (!in.items.empty()) blocked = true;  // only blocked items are left (the handlers are done)
+        if (blocked) {
+            if (!blocked_resolvable(b, global)) {
+                if (!global && trigger_sources_ended()) eos_quiescence = true;
+                return changed;
+            }
+            take_blocked_requests(b, n.abandon);
+            const auto count = discard_blocked(b);
+            if (count) n.discarded.push_back({&b, count});
+        }
+        lk.unlock();
+        begin_finish(b, n);
+        return true;
+    }
+
+    // Evaluates EOS after any change; global: every source ended and the box is quiescent (the check below)
+    void eos_eval(bool global = false) {
+        if (!sources_on || !eos_any) return;
+        EosNotes n;
+        {
+            std::lock_guard<std::mutex> lk(eos_mu);
+            for (bool changed = true; changed;) {
+                changed = false;
+                for (auto& bp : blocks) changed = eval_block(*bp, global, n) || changed;
+            }
+        }
+        eos_dispatch(n);
+    }
+
+    // When a block waits for every source to end and the box to be quiescent: checked at the next quiescence,
+    // as unfinished work itself
+    void post_eos_quiescent() {
+        if (!sources_on || eos_task.exchange(true)) return;
+        outstanding.fetch_add(1);
+        auto self = shared_from_this();
+        pool.post([self] {
+            self->eos_task = false;
+            self->eos_quiescence = false;
+            const bool global = self->outstanding.load() == 1 && self->trigger_sources_ended();
+            if (global) self->eos_eval(true);
+            else self->eos_quiescence = self->trigger_sources_ended();  // try again at the next quiescence
+            if (self->outstanding.fetch_sub(1) == 1) {
+                self->idle_cv.notify_all();
+                if (self->eos_quiescence) self->post_eos_quiescent();  // other work ended while this ran
+            }
+        });
+    }
+
+    void driver_ended(BlockRt& b) {
+        EosNotes n;
+        {
+            std::lock_guard<std::mutex> lk(eos_mu);
+            if (b.ended) return;
+            eos_any = true;
+            end_block(b, n);
+        }
+        eos_dispatch(n);
+        eos_eval();
+    }
+
+    // The EOS structure of the box (§4.3), once its blocks exist
+    void build_eos() {
+        remote_ended.assign(model.remote_in.size(), 0);
+        callers.assign(blocks.size(), {});
+        trigger_sources.clear();
+        trigger_remotes.clear();
+        for (auto& bp : blocks) {
+            BlockRt& b = *bp;
+            const auto& d = *b.desc;
+            const std::size_t n_data = d.kind == BlockKind::algorithm ? b.n_in : d.inputs.size();
+            b.in_connected.assign(n_data, 0);
+            b.in_upstream.assign(n_data, std::nullopt);
+            b.in_ended.assign(n_data, 1);
+            b.h_done.assign(b.h.size(), 0);
+            b.h_running.assign(b.h.size(), 0);
+            b.call_done.assign(d.calls.size(), 0);
+            b.out_ended.assign(d.outputs.size(), 0);
+            b.held.assign(std::max<std::size_t>(d.serves.size(), d.kind == BlockKind::ros_service_out ? 1 : 0), 0);
+            callers[b.index].assign(b.held.size(), {});
+        }
+        for (auto& bp : blocks)  // in-box upstreams
+            for (std::size_t j = 0; j < bp->targets.size(); ++j)
+                for (const auto& t : bp->targets[j]) {
+                    BlockRt& tb = *blocks[t.block];
+                    if (t.port >= tb.in_connected.size()) continue;
+                    tb.in_connected[t.port] = 1;
+                    tb.in_upstream[t.port] = internal::PortRef{bp->index, j};
+                }
+        for (std::size_t r = 0; r < model.remote_in.size(); ++r) {  // cross-box upstreams
+            bool trig = false;
+            for (const auto& t : model.remote_in_targets[r]) {
+                BlockRt& tb = *blocks[t.block];
+                if (t.port < tb.in_connected.size()) tb.in_connected[t.port] = 1;
+                if (tb.desc->inputs[t.port].trigger != Trigger::latest) trig = true;
+            }
+            if (trig) trigger_remotes.push_back(r);
+        }
+        for (auto& bp : blocks) {  // callers of each serve port, in this box (calls never cross boxes)
+            for (std::size_t k = 0; k < model.call_target[bp->index].size(); ++k)
+                if (const auto& t = model.call_target[bp->index][k]; t && t->port < callers[t->block].size())
+                    callers[t->block][t->port].push_back({bp->index, k});
+        }
+        for (auto& bp : blocks) {
+            BlockRt& b = *bp;
+            const auto& d = *b.desc;
+            // Trigger sources (§4.3): drivers and ROS inputs feeding trigger / sync inputs (in this box or another),
+            // and ros_service_in. A source feeding only latest inputs does not count (R6)
+            bool source = d.kind == BlockKind::ros_service_in;
+            if (d.kind == BlockKind::ros_input || d.kind == BlockKind::driver) {
+                for (const auto& tl : b.targets)
+                    for (const auto& t : tl)
+                        if (blocks[t.block]->desc->inputs[t.port].trigger != Trigger::latest) source = true;
+                for (const auto& r : b.remote)
+                    if (r && model.remote_out[*r].feeds_trigger) source = true;
+            }
+            if (source) trigger_sources.push_back(&b);
+            // Whether a handler waits for something (else the sources rule)
+            b.eos_waits = false;
+            for (const auto& h : d.handlers) {
+                if (h.kind == HandlerKind::data)
+                    for (auto p : h.trigger_ports)
+                        if (b.in_connected[p]) b.eos_waits = true;
+                if (h.kind == HandlerKind::serve && !callers[b.index][*h.serve_port].empty()) b.eos_waits = true;
+            }
+        }
+    }
+
+    // At activate: a new round (§4.3)
+    void eos_reset() {
+        std::lock_guard<std::mutex> lk(eos_mu);
+        eos_any = false;
+        eos_quiescence = false;
+        eos_complete = false;
+        std::fill(remote_ended.begin(), remote_ended.end(), 0);
+        for (auto& bp : blocks) {
+            BlockRt& b = *bp;
+            std::lock_guard<std::mutex> bl(b.mu);
+            for (std::size_t i = 0; i < b.in_ended.size(); ++i) b.in_ended[i] = b.in_connected[i] ? 0 : 1;
+            std::fill(b.h_done.begin(), b.h_done.end(), 0);
+            std::fill(b.call_done.begin(), b.call_done.end(), 0);
+            std::fill(b.out_ended.begin(), b.out_ended.end(), 0);
+            b.ended = false;
+            b.finishing = false;
+            b.eos_called = false;
+        }
+    }
+
+    // ---- on_error (§5) ----
+    // The block entered error (set_health, no lock held)
+    void on_block_error(BlockRt& b) {
+        if (b.ended) return;  // an error at its end (ON_EOS, §4.3) is reported, not acted on
+        {
+            std::lock_guard<std::mutex> lk(b.mu);
+            if (b.finishing) return;
+        }
+        if (b.on_error == OnError::stop_box) {
+            if (!sources_on) return;  // already stopping, or not running
+            request_stop("block '" + b.name + "' entered error (on_error: stop_box)");
+        } else if (b.on_error == OnError::restart && sources_on) {
+            schedule_restart(b);
+        }
+    }
+
+    void request_stop(const std::string& why) {
+        if (stop_pending.exchange(true)) return;
+        {
+            std::lock_guard<std::mutex> lk(box_health_mu);
+            box_error = "stopped: " + why;
+        }
+        emit(Severity::error, "box '" + box_name + "' stops: " + why);
+        if (health_changed) health_changed();
+        if (stop_request) {
+            stop_request(why);
+        } else if (self_stop) {
+            if (stopper.joinable()) stopper.detach();  // a previous stop has long finished
+            stopper = std::thread(self_stop);
+        }
+    }
+
+    // Restarts allowed within restart_window; b.mu held
+    bool restart_allowed(BlockRt& b, SteadyTime now) {
+        if (b.restart_window)
+            while (!b.restart_times.empty() && b.restart_times.front() < now - *b.restart_window) b.restart_times.pop_front();
+        return !b.max_restarts || b.restart_times.size() < *b.max_restarts;
+    }
+
+    void schedule_restart(BlockRt& b) {
+        const SteadyTime now = Steady::now();
+        bool gave_up = false;
+        {
+            std::lock_guard<std::mutex> lk(b.mu);
+            if (b.restart != BlockRt::Restart::none || b.restart_off || !b.restart_backoff) return;
+            if (!restart_allowed(b, now)) {
+                b.restart_off = true;
+                gave_up = true;
+            } else {
+                b.restart = BlockRt::Restart::backoff;
+                b.restart_due = now + *b.restart_backoff;
+                if (!b.is_driver()) outstanding.fetch_add(1);  // an algorithm's restart is unfinished work
+            }
+        }
+        if (gave_up) {
+            emit(Severity::error, "block '" + b.name + "': max_restarts reached; it is not restarted again");
+            if (b.is_driver() && sources_on) driver_ended(b);  // its data ended with an error (§4.3)
+            return;
+        }
+        kick_timer();
+    }
+
+    void kick_timer() {
+        {
+            std::lock_guard<std::mutex> lk(timer_mu);
+            timer_kick = true;
+        }
+        timer_cv.notify_all();
+    }
+
+    // On the timer: due restarts start, a restart waiting too long for a running handler is given up
+    void process_restarts(SteadyTime now) {
+        for (auto& bp : blocks) {
+            BlockRt& b = *bp;
+            bool start = false, start_driver = false, gave_up = false;
+            {
+                std::lock_guard<std::mutex> lk(b.mu);
+                if (b.restart == BlockRt::Restart::backoff && now >= b.restart_due) {
+                    if (b.is_driver()) {
+                        b.restart = BlockRt::Restart::none;
+                        start_driver = sources_on;
+                        if (start_driver) b.restart_times.push_back(now);
+                    } else {
+                        b.restart = BlockRt::Restart::idle;
+                        b.restart_idle_since = now;
+                        if (b.running == 0) {
+                            b.restart = BlockRt::Restart::running;
+                            ++b.running;
+                            start = true;
+                        }
+                    }
+                } else if (b.restart == BlockRt::Restart::idle && now >= b.restart_idle_since + box.stop_timeout) {
+                    b.restart = BlockRt::Restart::none;  // the running handler may still return: it goes on
+                    b.restart_off = true;
+                    gave_up = true;
+                }
+            }
+            if (start) post_restart(b);
+            if (start_driver) restart_driver(b);
+            if (gave_up) {
+                emit(Severity::error, "block '" + b.name + "': restart given up: a handler did not return within "
+                                      "stop_timeout; only restarting the process recovers it (§5)");
+                finished_one();
+            }
+        }
+    }
+
+    // When the timer wakes for restarts (backoff ends, idle waits time out)
+    std::optional<SteadyTime> next_restart_event() {
+        std::optional<SteadyTime> due;
+        for (auto& bp : blocks) {
+            std::lock_guard<std::mutex> lk(bp->mu);
+            std::optional<SteadyTime> t;
+            if (bp->restart == BlockRt::Restart::backoff) t = bp->restart_due;
+            else if (bp->restart == BlockRt::Restart::idle) t = bp->restart_idle_since + box.stop_timeout;
+            if (t && (!due || *t < *due)) due = t;
+        }
+        return due;
+    }
+
+    void post_restart(BlockRt& b) {
+        auto self = shared_from_this();
+        BlockRt* pb = &b;
+        pool.post([self, pb] { self->restart_instance(*pb); });
+    }
+
+    // Runs one block's lifecycle callbacks of a kind (restart); false and why when one threw
+    bool lifecycle_one(BlockRt& b, HandlerKind kind, std::string* why) {
+        bool ok = true;
+        if (!b.inst) return false;
+        for (std::size_t k = 0; k < b.h.size(); ++k) {
+            if (b.h[k].d->kind != kind) continue;
+            Invocation inv;
+            inv.block = b.desc;
+            inv.stamp = clock->now();
+            inv.inputs.assign(b.desc->inputs.size(), nullptr);
+            inv.outputs.resize(b.desc->outputs.size());
+            InvCtx ctx(*this, b, k, inv.stamp);
+            std::string err;
+            if (!call(b, k, inv, ctx, &err)) {
+                ok = false;
+                if (why && why->empty()) *why = b.h[k].d->name + " threw: " + err;
+            }
+            for (auto& dr : ctx.replies) finish_call(dr.record, dr.status, std::move(dr.response), std::move(dr.error));
+            b.h[k].calls.add();
+        }
+        return ok;
+    }
+
+    // An algorithm's restart, on a worker, holding the block (running == 1): the old instance goes, a new one
+    // comes; queues and latest values stay (§5)
+    void restart_instance(BlockRt& b) {
+        const SteadyTime t0 = Steady::now();
+        {
+            std::lock_guard<std::mutex> lk(b.mu);
+            b.restart_times.push_back(t0);
+        }
+        if (b.inst) {  // the old instance may be broken, but may hold devices or files: let it release them
+            lifecycle_one(b, HandlerKind::deactivate, nullptr);
+            lifecycle_one(b, HandlerKind::cleanup, nullptr);
+        }
+        b.inst_gen.fetch_add(1);  // replies to the old instance's calls are not delivered from now on
+        b.inst.reset();           // Responders it held end as abandoned
+        drop_orphaned_replies(b);
+        std::string why;
+        try {
+            b.inst = b.desc->create();
+        } catch (const std::exception& e) {
+            why = std::string("the constructor threw: ") + e.what();
+        } catch (...) {
+            why = "the constructor threw a non-standard exception";
+        }
+        if (why.empty() && !lifecycle_one(b, HandlerKind::configure, &why)) b.inst.reset();
+        if (why.empty() && !lifecycle_one(b, HandlerKind::activate, &why)) b.inst.reset();
+        b.restart_ns.add(static_cast<std::uint64_t>(ns(Steady::now() - t0)));
+        if (!why.empty()) {  // a failed attempt: another after restart_backoff, unless max_restarts is reached
+            b.inst.reset();
+            bool gave_up = false;
+            {
+                std::lock_guard<std::mutex> lk(b.mu);
+                --b.running;
+                if (restart_allowed(b, Steady::now())) {
+                    b.restart = BlockRt::Restart::backoff;
+                    b.restart_due = Steady::now() + *b.restart_backoff;
+                } else {
+                    b.restart = BlockRt::Restart::none;
+                    b.restart_off = true;
+                    gave_up = true;
+                }
+            }
+            set_health(b, HealthSource::lifecycle, Health::error,
+                       "restart failed: " + why + (gave_up ? "; max_restarts reached, not restarted again" : ""));
+            if (gave_up) finished_one();  // no instance: its data stays queued (discarded when draining)
+            else kick_timer();
+            return;
+        }
+        b.restarts.add();
+        for (auto src : {HealthSource::report, HealthSource::exceptions, HealthSource::lifecycle})
+            set_health(b, src, Health::ok, {});
+        b.exceptions_in_window = 0;
+        emit(Severity::info, "block '" + b.name + "' restarted (" + std::to_string(b.restarts.get()) + ")");
+        {
+            std::lock_guard<std::mutex> lk(b.mu);
+            // The time spent restarting is not waiting behind another handler (§4.3 blocking detection)
+            const SteadyTime now = Steady::now();
+            for (auto& in : b.in)
+                for (auto& it : in.items)
+                    if (it.runnable_since) {
+                        it.runnable_since = now;
+                        if (in.track) it.busy_snapshot = busy_now(b, now);
+                    }
+            for (auto& hr : b.h)
+                if (hr.tick_runnable) hr.tick_runnable = now;
+            b.restart = BlockRt::Restart::none;
+            --b.running;
+        }
+        if (auto w = claim(b)) post(std::move(*w));
+        finished_one();  // after the claim, so the box never looks quiescent in between
+    }
+
+    // Replies queued for the old instance's calls: counted, not delivered (§5)
+    void drop_orphaned_replies(BlockRt& b) {
+        std::lock_guard<std::mutex> lk(b.mu);
+        const auto gen = b.inst_gen.load();
+        for (std::size_t k = 0; k < b.calls.size(); ++k) {
+            auto& q = b.in[b.n_in + k].items;
+            for (auto it = q.begin(); it != q.end();) {
+                const auto* r = static_cast<const detail::ReplyAny*>(it->msg.data.get());
+                if (r->caller_gen != gen) {
+                    b.calls[k].orphaned.add();
+                    it = q.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+    }
+
+    void restart_driver(BlockRt& b) {
+        std::lock_guard<std::mutex> rl(driver_restart_mu);  // against deactivate joining the drivers
+        if (!sources_on) return;
+        if (b.driver.joinable()) b.driver.join();  // it returned (that was the error)
+        const SteadyTime t0 = Steady::now();
+        b.restarts.add();
+        emit(Severity::info, "driver '" + b.name + "' restarted (" + std::to_string(b.restarts.get()) + ")");
+        set_health(b, HealthSource::driver, Health::ok, {});  // before the new run, which may end in error at once
+        start_driver(b);
+        b.restart_ns.add(static_cast<std::uint64_t>(ns(Steady::now() - t0)));
+    }
+
+    // ---- automatic health (§5) ----
+    void note_exception(BlockRt& b, std::size_t h, const std::string& what) {
+        b.exceptions_in_window.fetch_add(1);
+        {
+            std::lock_guard<std::mutex> lk(b.health_write_mu);
+            b.last_exception = b.h[h].d->name + " threw: " + what;
+        }
+        const auto snap = b.read_health();
+        if (snap.level[static_cast<std::size_t>(HealthSource::exceptions)] == Health::ok)
+            set_health(b, HealthSource::exceptions, Health::degraded, b.h[h].d->name + " threw: " + what);
+    }
+
+    // Once per stats window: a full window without exceptions clears the source
+    void check_exceptions() {
+        for (auto& bp : blocks) {
+            BlockRt& b = *bp;
+            const auto n = b.exceptions_in_window.exchange(0);
+            if (n == 0) {
+                set_health(b, HealthSource::exceptions, Health::ok, {});
+                continue;
+            }
+            std::string last;
+            {
+                std::lock_guard<std::mutex> lk(b.health_write_mu);
+                last = b.last_exception;
+            }
+            set_health(b, HealthSource::exceptions, Health::degraded,
+                       std::to_string(n) + " exception(s) in the last stats window, last: " + last);
+        }
+    }
+
+    // input_timeout (§5), on the ROS clock; returns when to look again (steady time), if any port has a timeout
+    std::optional<SteadyTime> check_inputs() {
+        if (!sources_on) return std::nullopt;
+        const std::int64_t now_ros = clock->now().ns;
+        const SteadyTime now = Steady::now();
+        std::optional<SteadyTime> next;
+        for (auto& bp : blocks) {
+            BlockRt& b = *bp;
+            std::string late;
+            bool changed = false;
+            {
+                std::lock_guard<std::mutex> lk(b.mu);
+                for (auto& in : b.in) {
+                    if (!in.timeout_ns) continue;
+                    if (b.ended || in.upstream_ended) {  // no more data is expected: not late
+                        if (in.timed_out) {
+                            in.timed_out = false;
+                            changed = true;
+                        }
+                        continue;
+                    }
+                    const std::int64_t left = in.last_seen_ns + *in.timeout_ns - now_ros;
+                    const bool out = left < 0;
+                    if (out != in.timed_out) {
+                        in.timed_out = out;
+                        changed = true;
+                    }
+                    if (out) {
+                        late += (late.empty() ? "" : "; ") + std::string("no data on '") + in.name + "' for more than " +
+                                ms_text(static_cast<double>(*in.timeout_ns));
+                    } else {  // the ROS clock may run at another rate: look again then, at least 1 ms later
+                        const SteadyTime t = now + std::max(std::chrono::nanoseconds(left + 1), std::chrono::nanoseconds(1000000));
+                        if (!next || t < *next) next = t;
+                    }
+                }
+            }
+            if (changed) set_health(b, HealthSource::input, late.empty() ? Health::ok : Health::degraded, late);
+        }
+        return next;
     }
 
     // Delivers to one input; returns the block to try next (none for a ROS output, which publishes right here)
@@ -795,6 +1763,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         auto& in = t.in[ref.port];
         in.received.add();
         const SteadyTime now = Steady::now();
+        if (in.timeout_ns) {  // input_timeout (§5): the timer clears the health
+            in.last_seen_ns = clock->now().ns;
+            if (in.timed_out) kick_timer();
+        }
         if (in.trigger == Trigger::latest) {
             const bool had = in.latest.has_value();
             in.latest = msg;
@@ -847,15 +1819,27 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             }
             // Release the block only now: a non-reentrant block's next execution cannot overtake these outputs,
             // so downstream (and the cross-box sequence) sees them in execution order
+            bool restart_now = false;
             {
                 std::lock_guard<std::mutex> lk(b.mu);
                 --b.running;
+                if (!w.eos_finish && b.h_running[w.h] > 0) --b.h_running[w.h];
                 if (b.running == 0) b.running_h = -1;
+                if (b.running == 0 && b.restart == BlockRt::Restart::idle) {  // a restart waited for this (§5)
+                    b.restart = BlockRt::Restart::running;
+                    ++b.running;
+                    restart_now = true;
+                }
             }
+            if (restart_now) post_restart(b);
             std::vector<Work> next;
             for (BlockRt* t : affected)
                 if (auto nw = claim(*t)) next.push_back(std::move(*nw));
             if (auto nw = claim(b)) next.push_back(std::move(*nw));
+            if (!w.eos_finish && b.h[w.h].d->kind == HandlerKind::period && b.h[w.h].d->period->catchup)
+                kick_timer();  // catchup (§4.3): the next missed tick, if any, now that this one ran
+            if (w.eos_finish) eos_block_done(b, w.ok, w.error);
+            else if (eos_any) eos_eval();  // a handler may be done now (§4.3); before finished_one, like the claims
             finished_one();  // after the follow-up claims, so the box never looks quiescent in between
             if (next.empty()) return;
             for (std::size_t k = 1; k < next.size(); ++k) post(std::move(next[k]));
@@ -914,9 +1898,17 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         auto& o = b.out[j];
         o.sent.add();
         if (TapRt* t = o.tap.load(std::memory_order_acquire)) tap(*t, msg);
+        if (replay_lossless) return;  // §5: data age means nothing while a lossless replay waits for the box
         const std::int64_t age = clock->now().ns - msg.stamp.ns;
         if (age < 0) o.stamp_in_future.add();
         else o.age.record(age);
+    }
+
+    // The box priority on the calling thread (§5); configure checked that it applies, so a failure here is reported
+    void apply_box_priority(const std::string& thread) {
+        if (!box.priority.set()) return;
+        if (auto why = apply_priority(box.priority); !why.empty())
+            emit(Severity::error, "box '" + box_name + "': " + thread + " thread: " + why);
     }
 
     // ---- taps (§4.10) ----
@@ -924,36 +1916,51 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     void tap(TapRt& t, const AnyMsg& msg) {
         const bool rec = t.record.load(std::memory_order_relaxed), pub = t.publish.load(std::memory_order_relaxed);
         if (!rec && !pub) return;
-        {
-            std::lock_guard<std::mutex> lk(tq_mu);
-            if (tq.size() >= std::max<std::size_t>(box.tap_queue, 1)) {
-                t.dropped.add();
-            } else {
-                tq.push_back({&t, msg, rec, pub});
-                t.queued.add();
-                tq_cv.notify_one();
-                return;
-            }
+        tq_pending.fetch_add(1);  // before the item is visible: idle never misses it
+        if (tq.push({&t, msg, rec, pub})) {
+            t.queued.add();
+            tq_cv.notify_one();  // without tq_mu: the tap thread also wakes on a short timeout
+            return;
         }
+        finish_tap_item();
+        t.dropped.add();
         if (!t.drop_logged.exchange(true))
             emit(Severity::warning, "tap '" + t.ep.block + "." + t.ep.port + "': the tap queue (tap_queue " +
                                         std::to_string(box.tap_queue) + ") is full, tapped messages are dropped "
                                         "(further drops are counted, not logged)");
     }
 
+    // An item is done (written, dropped or refused by a full queue)
+    void finish_tap_item() {
+        if (tq_pending.fetch_sub(1) == 1) tq_idle.notify_all();  // without tq_mu, as finished_one
+    }
+
     void tap_loop() {
-        std::unique_lock<std::mutex> lk(tq_mu);
+        TapItem it;
+        std::uint64_t pos = 0;
+        std::uint64_t discarded = 0;
         for (;;) {
-            tq_cv.wait(lk, [this] { return tq_stop || !tq.empty(); });
-            if (tq.empty()) return;  // stopping and drained
-            TapItem it = std::move(tq.front());
-            tq.pop_front();
-            ++tq_busy;
-            lk.unlock();
-            write_tap(it);
-            it.msg = {};  // release the message before reporting idle
-            lk.lock();
-            if (--tq_busy == 0 && tq.empty()) tq_idle.notify_all();
+            if (tq.pop(it, pos)) {
+                const bool drop = pos < tq_discard.load(std::memory_order_acquire);  // deactivate gave up on it
+                if (drop) {
+                    it.tap->dropped.add();
+                    ++discarded;
+                }
+                // Warned at the end of a run of dropped items, before they count as done (so idle sees the warning)
+                if (discarded && (!drop || !tq.ready())) {
+                    emit(Severity::warning, "deactivate: " + std::to_string(discarded) + " tapped message(s) were not "
+                                            "recorded within stop_timeout and were dropped");
+                    discarded = 0;
+                }
+                if (!drop) write_tap(it);
+                it = {};  // release the message before reporting idle
+                finish_tap_item();
+                continue;
+            }
+            std::unique_lock<std::mutex> lk(tq_mu);
+            if (tq_stop && tq_pending.load(std::memory_order_acquire) == 0) return;  // stopping and drained
+            // A sender's notify can come between this check and the wait: the timeout bounds that delay
+            tq_cv.wait_for(lk, std::chrono::milliseconds(5), [this] { return tq_stop || tq.ready(); });
         }
     }
 
@@ -983,12 +1990,11 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     }
 
     // Waits until the tap queue is empty and nothing is in progress
-    bool wait_taps_until(SteadyTime deadline) {
-        std::unique_lock<std::mutex> lk(tq_mu);
-        return tq_idle.wait_until(lk, deadline, [this] { return tq.empty() && tq_busy == 0; });
-    }
+    bool wait_taps_until(SteadyTime deadline) { return wait_counter_zero(tq_pending, tq_idle_mu, tq_idle, deadline); }
 
     void start_taps() {
+        tq.reset(std::max<std::size_t>(box.tap_queue, 1));  // no sender before configure finishes
+        tq_discard = 0;
         {
             std::lock_guard<std::mutex> lk(tq_mu);
             tq_stop = false;
@@ -1147,66 +2153,117 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (auto w = claim(*t)) post(std::move(*w));
     }
 
-    bool wait_quiescent_until(SteadyTime deadline) {
-        std::unique_lock<std::mutex> lk(idle_mu);
-        return idle_cv.wait_until(lk, deadline, [this] { return outstanding == 0; });
-    }
+    bool wait_quiescent_until(SteadyTime deadline) { return wait_counter_zero(outstanding, idle_mu, idle_cv, deadline); }
 
     // ---- timers and blocking detection ----
     void timer_loop() {
         SteadyTime next_stats = Steady::now() + box.stats_window;
+        // Restarts and input timeouts (§5): computed without timer_mu, since they take block locks and a delivery
+        // holding a block lock may kick the timer
+        auto health_due = [this] {
+            auto a = next_restart_event();
+            auto b = check_inputs();
+            if (!a) return b;
+            if (!b) return a;
+            return std::optional<SteadyTime>(std::min(*a, *b));
+        };
+        std::optional<SteadyTime> extra = health_due();
+        std::optional<SteadyTime> tick_due = process_ticks(Steady::now());
         std::unique_lock<std::mutex> lk(timer_mu);
         while (!timer_stop) {
             SteadyTime due = next_stats;
-            if (sources_on)
-                for (auto& bp : blocks)
-                    for (auto& hr : bp->h)
-                        if (hr.d->kind == HandlerKind::period) due = std::min(due, hr.next_tick);
+            if (extra) due = std::min(due, *extra);
+            if (tick_due) due = std::min(due, *tick_due);
             {
                 std::lock_guard<std::mutex> clk(calls_mu);
                 if (!pending.empty()) due = std::min(due, pending.begin()->first);
             }
             timer_cv.wait_until(lk, due, [this] { return timer_stop || timer_kick; });
             if (timer_stop) break;
-            if (timer_kick) {
-                timer_kick = false;
-                continue;
-            }
+            timer_kick = false;  // a kick (a new call, a restart, the clock moved) re-evaluates everything below
             lk.unlock();
             const SteadyTime now = Steady::now();
             expire_calls(now);
-            for (auto& bp : blocks) {
-                if (!sources_on) break;  // PERIOD stops with the sources; call timeouts keep running while draining
-                BlockRt& b = *bp;
-                bool ticked = false;
-                {
-                    std::lock_guard<std::mutex> blk(b.mu);
-                    for (std::size_t k = 0; k < b.h.size(); ++k) {
-                        auto& hr = b.h[k];
-                        if (hr.d->kind != HandlerKind::period || hr.next_tick > now) continue;
-                        if (hr.tick_pending) {
-                            hr.coalesced.add();
-                        } else {
-                            hr.tick_pending = true;
-                            hr.tick_seq = seq++;
-                            hr.tick_stamp = clock->now();
-                            if (ready(b, k)) hr.tick_runnable = now;
-                            ticked = true;
-                        }
-                        hr.next_tick += hr.d->period->period;
-                        if (hr.next_tick <= now) hr.next_tick = now + hr.d->period->period;  // skip missed ticks
-                    }
-                }
-                if (ticked)
-                    if (auto w = claim(b)) post(std::move(*w));
-            }
+            process_restarts(now);
+            tick_due = process_ticks(now);
             if (now >= next_stats) {
                 detect_blocking(now);
                 check_threads();
+                check_exceptions();
                 next_stats = now + box.stats_window;
             }
+            extra = health_due();
+            check_clock(now);
             lk.lock();
         }
+    }
+
+    // PERIOD / ON_PERIOD on the ROS clock (§4.3). Returns when to look again on a real-time clock; a simulated one
+    // kicks the timer whenever it moves (clock_changed). Timer thread only.
+    std::optional<SteadyTime> process_ticks(SteadyTime now) {
+        if (!sources_on) return std::nullopt;  // PERIOD stops with the sources; call timeouts go on while draining
+        const std::int64_t now_ros = clock->now().ns;
+        if (now_ros <= 0) return std::nullopt;  // simulated time before the first /clock: no ticks
+        const bool back = last_ros_ns > 0 && now_ros < last_ros_ns;
+        if (back)
+            emit(Severity::info, "box '" + box_name + "': the ROS clock jumped back by " +
+                                     ms_text(static_cast<double>(last_ros_ns - now_ros)) +
+                                     "; PERIOD starts again from the new time");
+        last_ros_ns = now_ros;
+        std::optional<std::int64_t> next_ns;
+        for (auto& bp : blocks) {
+            BlockRt& b = *bp;
+            bool ticked = false;
+            {
+                std::lock_guard<std::mutex> blk(b.mu);
+                if (b.ended || b.finishing) continue;  // PERIOD stops with the block's end (§4.3)
+                for (std::size_t k = 0; k < b.h.size(); ++k) {
+                    auto& hr = b.h[k];
+                    if (hr.d->kind != HandlerKind::period) continue;
+                    const std::int64_t p = hr.d->period->period.count();
+                    if (hr.next_tick_ns == 0 || back) {  // the first time, or after a jump back: no catching up
+                        hr.next_tick_ns = now_ros + p;
+                    } else if (now_ros >= hr.next_tick_ns) {
+                        auto fire = [&](Time stamp) {
+                            hr.tick_pending = true;
+                            hr.tick_seq = seq++;
+                            hr.tick_stamp = stamp;
+                            if (ready(b, k)) hr.tick_runnable = now;
+                            ticked = true;
+                        };
+                        if (hr.d->period->catchup) {
+                            // Every missed tick, one at a time (the next once this one ran), at its own time
+                            if (!hr.tick_pending) {
+                                fire(Time{hr.next_tick_ns});
+                                hr.next_tick_ns += p;
+                            }
+                        } else {
+                            if (hr.tick_pending) hr.coalesced.add();
+                            else fire(Time{now_ros});
+                            hr.next_tick_ns += p;
+                            if (hr.next_tick_ns <= now_ros) hr.next_tick_ns = now_ros + p;  // skip missed ticks
+                        }
+                    }
+                    if (!next_ns || hr.next_tick_ns < *next_ns) next_ns = hr.next_tick_ns;
+                }
+            }
+            if (ticked)
+                if (auto w = claim(b)) post(std::move(*w));
+        }
+        if (!next_ns || clock->simulated()) return std::nullopt;
+        return now + std::chrono::nanoseconds(std::max<std::int64_t>(*next_ns - now_ros, 0));
+    }
+
+    // use_sim_time without /clock: PERIOD never ticks; say so once (§4.3)
+    void check_clock(SteadyTime now) {
+        if (clock_warned || !sources_on || !clock->simulated() || now < activated_at + std::chrono::seconds(5)) return;
+        if (clock->now().ns > 0) {
+            clock_warned = true;  // it came
+            return;
+        }
+        clock_warned = true;
+        emit(Severity::warning, "box '" + box_name + "': use_sim_time is on but /clock has not been received for 5 s; "
+                                "PERIOD does not tick and time-based checks do not advance until it is");
     }
 
     // Cross-handler blocking detection (§4.3), evaluated once per stats window. With the default allowed wait
@@ -1290,11 +2347,17 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         const SteadyTime now = Steady::now();
         for (auto& bp : blocks) {
             for (auto& hr : bp->h)
-                if (hr.d->kind == HandlerKind::period) hr.next_tick = now + hr.d->period->period;
+                if (hr.d->kind == HandlerKind::period) hr.next_tick_ns = 0;  // from the clock's first time (§4.3)
             for (auto& in : bp->in) in.samples_since = now;
         }
+        last_ros_ns = 0;
+        activated_at = now;
+        clock_warned = false;
         timer_stop = false;
-        timer = std::thread([this] { timer_loop(); });
+        timer = std::thread([this] {
+            apply_box_priority("timer");
+            timer_loop();
+        });
     }
 
     void stop_timer() {
@@ -1311,7 +2374,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         bool ok = true;
         for (auto& bp : blocks) {
             BlockRt& b = *bp;
-            if (b.is_driver()) continue;
+            if (b.is_driver() || !b.inst) continue;  // no instance: its restart failed (§5)
             for (std::size_t k = 0; k < b.h.size(); ++k) {
                 if (b.h[k].d->kind != kind) continue;
                 Invocation inv;
@@ -1324,7 +2387,19 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 // fw::parallel_for pools are the framework's and do not count
                 const bool measure = (kind == HandlerKind::configure || kind == HandlerKind::activate) && configure_detection();
                 const std::int64_t t0 = measure ? internal::process_threads() : 0, f0 = fw_threads;
-                ok = call(b, k, inv, ctx) && ok;
+                std::string error;
+                const bool done = call(b, k, inv, ctx, &error);
+                ok = done && ok;
+                // Transitions that cannot be undone go on; the block reports error (§5). After cleanup the block
+                // is gone, so the box keeps it until it is activated again.
+                if (!done && (kind == HandlerKind::deactivate || kind == HandlerKind::cleanup)) {
+                    const std::string why = b.h[k].d->name + " threw: " + error;
+                    set_health(b, HealthSource::lifecycle, Health::error, why);
+                    if (kind == HandlerKind::cleanup) {
+                        std::lock_guard<std::mutex> bl(box_health_mu);
+                        box_error = "block '" + b.name + "': " + why;
+                    }
+                }
                 if (measure && t0 > 0) b.configure_created += internal::process_threads() - t0 - (fw_threads - f0);
                 for (auto& dr : ctx.replies) finish_call(dr.record, dr.status, std::move(dr.response), std::move(dr.error));
                 b.h[k].calls.add();
@@ -1382,10 +2457,31 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             return ok();
         }
         const BlockDescriptor& descriptor() const override { return *b_->desc; }
+        void eos() override {
+            if (b_->eos_called.exchange(true)) return;
+            if (core_->sources_on) core_->driver_ended(*b_);  // deactivating: not an end of the data (§4.3)
+        }
+        const ReplayBinding* replay() const override { return b_->desc->mcap_player ? &b_->replay : nullptr; }
+        bool wait_idle() override {  // lossless (§4.7): the box idle (this driver is no work of its own)
+            while (ok())
+                if (core_->wait_quiescent_until(Steady::now() + std::chrono::milliseconds(50)) &&
+                    core_->wait_taps_until(Steady::now() + std::chrono::milliseconds(50)) &&
+                    core_->wait_quiescent_until(Steady::now()))
+                    return true;
+            return false;
+        }
+        void publish_clock(Time t) override {
+            if (core_->clock_sink) core_->clock_sink(t);
+            core_->kick_timer();  // in this box at once (PERIOD, input_timeout)
+        }
+        void set_lossless(bool on) override { core_->replay_lossless = on; }
 
     protected:
         void emit_any(std::size_t output, AnyMsg msg) override {
+            if (b_->eos_called)
+                throw std::logic_error("fw: driver '" + b_->name + "' emitted after ctx.eos()");
             if (!core_->dispatch) return;  // the box is no longer active
+            if (b_->desc->mcap_player) core_->replay_last_ns = msg.stamp.ns;  // ON_EOS of a lossless replay (§4.3)
             core_->emit_source(*b_, output, msg);
         }
 
@@ -1395,37 +2491,53 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     };
 
     void start_drivers() {
-        for (auto& bp : blocks) {
-            BlockRt* b = bp.get();
-            if (!b->is_driver()) continue;
-            {
-                std::lock_guard<std::mutex> lk(stop_mu);
-                b->driver_done = false;
-            }
-            auto self = shared_from_this();
-            b->driver = std::thread([self, b] {
-                DriverCtx ctx(self, b);
-                try {
-                    b->desc->run(ctx);
-                } catch (const std::exception& e) {
-                    self->emit(Severity::error, "driver '" + b->name + "' threw: " + e.what());
-                } catch (...) {
-                    self->emit(Severity::error, "driver '" + b->name + "' threw a non-standard exception");
-                }
-                if (self->sources_on)
-                    self->emit(Severity::error, "driver '" + b->name +
-                                                    "' returned while the box is active; a finite driver ends with "
-                                                    "ctx.eos() (M3), otherwise this is an error (§4.7)");
-                {
-                    std::lock_guard<std::mutex> lk(self->stop_mu);
-                    b->driver_done = true;
-                }
-                self->stop_cv.notify_all();
-            });
+        std::lock_guard<std::mutex> rl(driver_restart_mu);  // a driver that ends at once may be restarted meanwhile
+        for (auto& bp : blocks)
+            if (bp->is_driver()) start_driver(*bp);
+    }
+
+    // driver_restart_mu held: BlockRt::driver is written here and by restart_driver
+    void start_driver(BlockRt& block) {
+        BlockRt* b = &block;
+        {
+            std::lock_guard<std::mutex> lk(stop_mu);
+            b->driver_done = false;
         }
+        auto self = shared_from_this();
+        b->driver = std::thread([self, b] {
+            self->apply_box_priority("driver '" + b->name + "'");
+            DriverCtx ctx(self, b);
+            std::string why;
+            try {
+                b->desc->run(ctx);
+            } catch (const std::exception& e) {
+                why = std::string("run() threw: ") + e.what();
+            } catch (...) {
+                why = "run() threw a non-standard exception";
+            }
+            if (why.empty() && self->sources_on && !b->eos_called)
+                why = "run() returned while the box is active without ctx.eos(); a finite driver ends with ctx.eos(), "
+                      "otherwise this is an error (§4.7)";
+            {
+                std::lock_guard<std::mutex> lk(self->stop_mu);
+                b->driver_done = true;
+            }
+            self->stop_cv.notify_all();
+            if (!why.empty()) {
+                self->set_health(*b, HealthSource::driver, Health::error, why);  // may schedule a restart
+                // Its data ended with an error (§4.3): downstream gets EOS, unless it is restarted
+                bool restarting;
+                {
+                    std::lock_guard<std::mutex> lk(b->mu);
+                    restarting = b->restart != BlockRt::Restart::none;
+                }
+                if (!restarting && self->sources_on) self->driver_ended(*b);
+            }
+        });
     }
 
     bool join_drivers_until(SteadyTime deadline) {
+        { std::lock_guard<std::mutex> rl(driver_restart_mu); }  // a driver restart under way has finished starting
         std::unique_lock<std::mutex> lk(stop_mu);
         const bool done = stop_cv.wait_until(lk, deadline, [this] {
             for (auto& bp : blocks)
@@ -1457,6 +2569,20 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             b->ros_out = model.ros_out_of[bi];
             b->out = std::vector<OutputRt>(b->desc->outputs.size());
             b->threads = model.threads[bi];
+            const GraphSpec::Block* spec = nullptr;
+            for (const auto& gb : g.blocks)
+                if (gb.name == b->name) spec = &gb;
+            if (spec && b->desc->mcap_player) {  // its files, topics and play settings (§4.7)
+                b->replay.files = spec->files;
+                b->replay.params = spec->params;
+                for (const auto& [port, rp] : spec->ros) b->replay.topics[port] = rp.topic;
+            }
+            if (spec) {  // on_error (§5)
+                b->on_error = spec->on_error;
+                b->restart_backoff = spec->restart_backoff;
+                b->max_restarts = spec->max_restarts;
+                b->restart_window = spec->restart_window;
+            }
             if (b->desc->kind == BlockKind::algorithm) {
                 const auto& d = *b->desc;
                 const std::int64_t t0 = configure_detection() ? internal::process_threads() : 0;
@@ -1487,6 +2613,9 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                     in.queue = model.queue[bi][i];
                     in.max_wait = model.max_wait[bi][i];
                     if (d.inputs[i].init) in.latest = d.inputs[i].init;
+                    if (spec)
+                        if (auto it = spec->input_timeout.find(in.name); it != spec->input_timeout.end())
+                            in.timeout_ns = it->second.count();
                 }
                 b->h = std::vector<HandlerRt>(d.handlers.size());
                 for (std::size_t k = 0; k < d.handlers.size(); ++k) {
@@ -1504,6 +2633,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (b->desc->kind == BlockKind::ros_service_in) b->calls = std::vector<CallRt>(b->desc->calls.size());
             blocks.push_back(std::move(b));
         }
+        build_eos();
         rout = std::vector<RemoteOutRt>(model.remote_out.size());
         std::atomic_store(&rin, std::make_shared<std::vector<RemoteInRt>>(model.remote_in.size()));
         std::atomic_store(&rosin, std::make_shared<std::vector<RosInRt>>(model.ros_in.size()));
@@ -1547,6 +2677,12 @@ Container::Container(GraphSpec graph, Options options) : core_(std::make_shared<
     core_->ros_egress = std::move(options.ros_egress);
     core_->ros_call = std::move(options.ros_call);
     core_->tap_sink = std::move(options.tap_sink);
+    core_->health_changed = std::move(options.health_changed);
+    core_->remote_output_ended = std::move(options.remote_output_ended);
+    core_->eos_done_cb = std::move(options.eos_done);
+    core_->clock_sink = std::move(options.clock_sink);
+    core_->stop_request = std::move(options.stop_request);
+    if (!core_->stop_request) core_->self_stop = [this] { deactivate(); };  // stop_box without a ROS boundary
     auto& c = *core_;
     c.box_name = internal::choose_box(c.g, options.box, c.box_report);
     if (c.box_name.empty()) c.box_name = options.box.empty() ? std::string(kDefaultBox) : options.box;  // for messages
@@ -1562,6 +2698,7 @@ Container::~Container() {
         if (core_->tap_thread.joinable()) core_->tap_thread.detach();
         for (auto& bp : core_->blocks)
             if (bp->driver.joinable()) bp->driver.detach();
+        if (core_->stopper.joinable()) core_->stopper.detach();
         new std::shared_ptr<Core>(core_);  // intentional leak
         return;
     }
@@ -1597,6 +2734,26 @@ Result Container::configure() {
     for (const auto& w : r.warnings) c.emit(Severity::warning, w);
     for (const auto& e : r.errors) c.emit(Severity::error, e);
     if (!r.ok()) return Result::error;
+    // Box priority (§5): checked before anything is built (platform, permission); a priority that cannot be applied
+    // is an error, never a silent fallback to normal scheduling
+    if (auto why = prepare_priority(c.box.priority); !why.empty()) {
+        c.emit(Severity::error, "box '" + c.box_name + "': " + why);
+        return Result::error;
+    }
+    // mcap drivers (§4.7): files, topics, types and play settings, before anything is built
+    bool replay_ok = true;
+    for (const auto& blk : c.g.blocks) {
+        if (internal::box_of(blk) != c.box_name) continue;
+        const auto* d = Registry::instance().find(blk.type);
+        if (!d || !d->mcap_player || !d->check_replay) continue;
+        ReplayBinding rb{blk.files, {}, blk.params};
+        for (const auto& [port, rp] : blk.ros) rb.topics[port] = rp.topic;
+        if (auto why = d->check_replay(*d, rb); !why.empty()) {
+            c.emit(Severity::error, "block '" + blk.name + "': " + why);
+            replay_ok = false;
+        }
+    }
+    if (!replay_ok) return Result::error;
 
     {
         std::unique_lock<std::shared_timed_mutex> ingress(c.ingress_mu);
@@ -1613,7 +2770,7 @@ Result Container::configure() {
     if (!c.taps.empty() && !c.tap_sink)
         c.emit(Severity::warning, "box '" + c.box_name + "' has taps but no tap sink; tapped messages are serialized "
                                   "and discarded (run the box through the ROS boundary)");
-    c.pool.start(c.box.workers);
+    c.pool.start(c.box.workers, [core = &c] { core->apply_box_priority("worker"); });  // the pool lives in core
     c.start_taps();
     c.dispatch = false;
     if (!c.run_lifecycle(HandlerKind::configure)) {
@@ -1640,6 +2797,24 @@ Result Container::activate() {
     }
     if (!c.run_lifecycle(HandlerKind::activate)) return Result::error;
     // M4: filesystem sources send their initial values here, before drivers and timers start (§5)
+    {
+        const std::int64_t now_ros = c.clock->now().ns;  // input_timeout counts from activate (§5)
+        for (auto& bp : c.blocks) {
+            std::lock_guard<std::mutex> bl(bp->mu);
+            for (auto& in : bp->in) {
+                in.last_seen_ns = now_ros;
+                in.timed_out = false;
+                in.upstream_ended = false;  // a new round (§4.3 EOS)
+            }
+        }
+        for (auto& bp : c.blocks) c.set_health(*bp, HealthSource::input, Health::ok, {});
+        std::lock_guard<std::mutex> bl(c.box_health_mu);
+        c.box_error.clear();  // a stop_box stop, or a cleanup failure, is over once the box runs again
+    }
+    c.stop_pending = false;
+    c.eos_reset();  // a new round (§4.3)
+    c.replay_lossless = false;
+    c.replay_last_ns = 0;
     c.dispatch = true;
     c.sources_on = true;
     c.start_timer();
@@ -1676,6 +2851,15 @@ Result Container::deactivate() {
         }
     }
     c.stop_cv.notify_all();  // PERIOD stops with sources_on; the timer keeps expiring calls while draining
+    // Restarts (§5): a driver's is cancelled (the sources stop); an algorithm's skips the rest of its backoff, so
+    // the drain below is done by the new instance
+    for (auto& bp : c.blocks) {
+        std::lock_guard<std::mutex> bl(bp->mu);
+        if (bp->restart != BlockRt::Restart::backoff) continue;
+        if (bp->is_driver()) bp->restart = BlockRt::Restart::none;
+        else bp->restart_due = Steady::now();
+    }
+    c.kick_timer();
     if (!c.join_drivers_until(deadline)) {
         c.stop_timer();
         c.state = LifecycleState::needs_restart;
@@ -1710,14 +2894,7 @@ Result Container::deactivate() {
         std::vector<std::shared_ptr<detail::CallRecord>> abandoned;
         for (auto& bp : c.blocks) {
             std::lock_guard<std::mutex> blk(bp->mu);
-            for (auto& in : bp->in) {
-                if (in.kind != InputRt::Kind::request) continue;
-                Core::purge_expired(in);
-                in.discarded.add(in.items.size());
-                for (const auto& it : in.items)
-                    abandoned.push_back(static_cast<const detail::RequestAny*>(it.msg.data.get())->record);
-                in.items.clear();
-            }
+            Core::take_blocked_requests(*bp, abandoned);
         }
         if (!abandoned.empty()) {
             c.discarded_blocked += abandoned.size();
@@ -1734,19 +2911,7 @@ Result Container::deactivate() {
         std::uint64_t discarded = 0;
         for (auto& bp : c.blocks) {
             std::lock_guard<std::mutex> blk(bp->mu);
-            for (auto& in : bp->in) {
-                discarded += in.items.size();
-                in.discarded.add(in.items.size());
-                in.items.clear();
-            }
-            for (auto& hr : bp->h) {
-                if (hr.tick_pending) {
-                    ++discarded;
-                    hr.discarded_ticks.add();
-                }
-                hr.tick_pending = false;
-                hr.tick_runnable.reset();
-            }
+            discarded += Core::discard_blocked(*bp);
         }
         if (discarded) {
             c.discarded_blocked += discarded;
@@ -1756,17 +2921,9 @@ Result Container::deactivate() {
         break;
     }
     // The tap queue (§4.10): only for the rest of stop_timeout; what is left is dropped, never a restart
-    if (!c.wait_taps_until(deadline)) {
-        std::uint64_t left = 0;
-        {
-            std::lock_guard<std::mutex> lk(c.tq_mu);
-            for (auto& it : c.tq) it.tap->dropped.add();
-            left = c.tq.size();
-            c.tq.clear();
-        }
-        c.emit(Severity::warning, "deactivate: " + std::to_string(left) + " tapped message(s) were not recorded within "
-                                  "stop_timeout and were dropped");
-    }
+    // The tap thread drops what is still queued (counted, and warned once it got to them); the item it is writing
+    // finishes. Deactivate does not wait for that.
+    if (!c.wait_taps_until(deadline)) c.tq_discard.store(c.tq.tail(), std::memory_order_release);
     c.stop_timer();
     c.dispatch = false;
 
@@ -1801,6 +2958,8 @@ Result Container::cleanup() {
 }
 
 Result Container::shutdown() {
+    // A stop_box stop under way finishes first (it runs deactivate on its own thread)
+    if (core_->stopper.joinable() && core_->stopper.get_id() != std::this_thread::get_id()) core_->stopper.join();
     LifecycleState s = state();
     if (s == LifecycleState::needs_restart) return Result::restart_required;
     if (s == LifecycleState::active) {
@@ -1896,7 +3055,7 @@ PushResult Container::push_ros(std::size_t ros_in, std::shared_ptr<void> payload
                     const std::string m = "ROS input '" + ep.block + "." + ep.port + "' (" + ep.topic +
                                           ") received header.stamp 0 and dropped it (stamp: header); use stamp: "
                                           "header_or_receive to stamp such messages with the receive time";
-                    c.set_health(*c.blocks[c.model.ros_in_ref[ros_in].block], Health::degraded, m);
+                    c.set_health(*c.blocks[c.model.ros_in_ref[ros_in].block], HealthSource::ros, Health::degraded, m);
                 }
                 return PushResult::zero_stamp;
             }
@@ -1924,7 +3083,7 @@ void Container::note_ros_in(std::size_t ros_in, RosEvent e, const std::string& d
     std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
     if (ros_in >= c.model.ros_in.size() || c.model.ros_in_ref[ros_in].block >= c.blocks.size()) return;
     const auto& ep = c.model.ros_in[ros_in];
-    c.set_health(*c.blocks[c.model.ros_in_ref[ros_in].block], Health::degraded,
+    c.set_health(*c.blocks[c.model.ros_in_ref[ros_in].block], HealthSource::ros, Health::degraded,
                  "ROS input '" + ep.block + "." + ep.port + "' (" + ep.topic +
                      "): a publisher's QoS is incompatible with the subscription" +
                      (detail.empty() ? "" : " (" + detail + ")") + "; its messages are not received");
@@ -1943,7 +3102,7 @@ void Container::note_ros_out(std::size_t ros_out, RosEvent e, const std::string&
     std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
     if (ros_out >= c.model.ros_out.size() || c.model.ros_out_ref[ros_out].block >= c.blocks.size()) return;
     const auto& ep = c.model.ros_out[ros_out];
-    c.set_health(*c.blocks[c.model.ros_out_ref[ros_out].block], Health::degraded,
+    c.set_health(*c.blocks[c.model.ros_out_ref[ros_out].block], HealthSource::ros, Health::degraded,
                  "ROS output '" + ep.block + "." + ep.port + "' (" + ep.topic +
                      "): a subscriber's QoS is incompatible with the publisher" +
                      (detail.empty() ? "" : " (" + detail + ")") + "; it receives nothing");
@@ -2033,6 +3192,30 @@ const char* to_string(PushResult r) {
     return "?";
 }
 
+void Container::remote_input_ended(std::size_t remote_in) {
+    auto& c = *core_;
+    std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
+    if (remote_in >= c.remote_ended.size() || !c.sources_on) return;
+    Core::EosNotes n;
+    {
+        std::lock_guard<std::mutex> el(c.eos_mu);
+        if (c.remote_ended[remote_in]) return;
+        c.remote_ended[remote_in] = 1;
+        c.eos_any = true;
+        for (const auto& t : c.model.remote_in_targets[remote_in]) {
+            auto& tb = *c.blocks[t.block];
+            if (t.port < tb.in_ended.size() && tb.desc->inputs[t.port].trigger != Trigger::latest) tb.in_ended[t.port] = 1;
+            if (t.port < tb.in.size()) c.mark_upstream_ended(tb.in[t.port]);
+        }
+    }
+    c.eos_dispatch(n);
+    c.eos_eval();
+}
+
+bool Container::eos_done() const { return core_->eos_complete; }
+
+void Container::clock_changed() { core_->kick_timer(); }
+
 bool Container::wait_quiescent(Duration timeout) {
     return core_->wait_quiescent_until(Steady::now() + timeout);
 }
@@ -2084,6 +3267,8 @@ BoxStats Container::stats() const {
     auto& c = *core_;
     // Only guards the blocks' lifetime (configure / cleanup); no scheduler lock is taken (§4.11)
     std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
+    Health box_worst = Health::ok;
+    std::string box_worst_message;
     for (auto& bp : c.blocks) {
         for (std::size_t j = 0; j < bp->out.size(); ++j) {
             const auto& o = bp->out[j];
@@ -2096,6 +3281,23 @@ BoxStats Container::stats() const {
                                     ro.sent.get(), ro.failed.get(), ro.serialize.snapshot(), ro.bytes.get(),
                                     static_cast<std::uint64_t>(ro.max_bytes.get())});
         }
+        {  // health: every block, drivers included (§5)
+            const auto hs = bp->read_health();
+            const auto w = hs.worst();
+            BlockHealth bh;
+            bh.block = bp->name;
+            bh.health = hs.level[w];
+            bh.message = hs.level[w] == Health::ok ? std::string() : hs.message[w];
+            for (std::size_t i = 0; i < kHealthSources; ++i)
+                if (hs.level[i] != Health::ok) bh.sources.push_back({static_cast<HealthSource>(i), hs.level[i], hs.message[i]});
+            bh.restarts = bp->restarts.get();
+            bh.restart_time = Duration(static_cast<std::int64_t>(bp->restart_ns.get()));
+            if (bh.health > box_worst) {
+                box_worst = bh.health;
+                box_worst_message = "block '" + bp->name + "': " + bh.message;
+            }
+            s.health.push_back(std::move(bh));
+        }
         if (bp->is_driver()) continue;
         for (std::size_t i = 0; i < bp->in.size(); ++i) {
             const auto& in = bp->in[i];
@@ -2106,11 +3308,7 @@ BoxStats Container::stats() const {
         for (std::size_t k = 0; k < bp->calls.size(); ++k) {
             const auto& cr = bp->calls[k];
             s.calls.push_back({bp->name, bp->desc->calls[k].name, cr.sent.get(), cr.ok.get(), cr.failed.get(), cr.timeouts.get(),
-                               cr.unavailable.get(), cr.busy.get(), cr.abandoned.get(), cr.late.get()});
-        }
-        {
-            std::lock_guard<std::mutex> hl(bp->health_mu);
-            s.health.push_back({bp->name, bp->health, bp->health_message});
+                               cr.unavailable.get(), cr.busy.get(), cr.abandoned.get(), cr.late.get(), cr.orphaned.get()});
         }
         for (std::size_t k = 0; k < bp->h.size(); ++k) {
             const auto& hr = bp->h[k];
@@ -2167,6 +3365,16 @@ BoxStats Container::stats() const {
                              c.fw_threads.load() - c.fw_threads_at_baseline, c.thread_allowed};
     }
     s.discarded_blocked = c.discarded_blocked;
+    {
+        std::lock_guard<std::mutex> bl(c.box_health_mu);
+        if (!c.box_error.empty()) {  // stopped by stop_box, or a lifecycle callback threw at cleanup
+            s.box_health = Health::error;
+            s.box_message = c.box_error;
+        } else {
+            s.box_health = box_worst;
+            s.box_message = box_worst == Health::ok ? std::string() : box_worst_message;
+        }
+    }
     return s;
 }
 

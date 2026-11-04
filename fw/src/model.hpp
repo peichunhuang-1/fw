@@ -65,6 +65,26 @@ inline bool is_service(const BlockDescriptor& d) {
     return d.kind == BlockKind::ros_service_in || d.kind == BlockKind::ros_service_out;
 }
 
+// EOS wait graph (§4.3 R6): nodes are handlers, call ports, outputs and block ends; waits[x] lists what x waits
+// for before it is done. A cycle means EOS can never complete. M4 adds the resources' waits (writer before reader).
+struct WaitGraph {
+    std::vector<std::string> names;
+    std::vector<std::vector<std::size_t>> waits;
+    std::vector<char> never;             // nodes that are never done: a ROS input's, a ros_service_in's
+    std::vector<std::size_t> block_end;  // per block: its end node
+    std::size_t add(std::string name) {
+        names.push_back(std::move(name));
+        waits.emplace_back();
+        never.push_back(0);
+        return names.size() - 1;
+    }
+};
+WaitGraph build_wait_graph(const GraphSpec& g, const Model& m);
+// A cycle as a node path (each waits for the next, the last for the first); empty when there is none
+std::vector<std::size_t> find_wait_cycle(const WaitGraph& w);
+// The shortest path from a node to one that is never done (each waits for the next); empty when there is none
+std::vector<std::size_t> find_wait_never(const WaitGraph& w, std::size_t from);
+
 // The box of a block as written in the graph (empty: the default box)
 std::string box_of(const GraphSpec::Block& b);
 

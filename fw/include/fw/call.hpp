@@ -55,6 +55,9 @@ struct CallRecord {
     std::atomic<int> state{queued};
     std::size_t caller_block = 0;
     std::size_t call_port = 0;
+    std::uint64_t caller_gen = 0;  // the calling block's instance (§5 restart): a later instance does not get the reply
+    std::size_t provider_block = 0;  // the provider (block, serve port): requests it holds delay its EOS (§4.3)
+    std::size_t serve_port = 0;
     std::uint64_t generation = 0;
     std::chrono::steady_clock::time_point deadline;
     // A call made for an external ROS client (ros_service_in): the reply goes here instead of a reply queue
@@ -75,6 +78,7 @@ struct ReplyAny {
     AnyMsg response;
     CallStatus status = CallStatus::ok;
     std::string error;
+    std::uint64_t caller_gen = 0;  // the instance that made the call (§5 restart)
 };
 
 struct RequestAny {

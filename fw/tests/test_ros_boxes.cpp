@@ -17,6 +17,7 @@
 #include <vector>
 
 #include <fw_msgs/msg/envelope.hpp>
+#include <fw_msgs/msg/flow.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <lifecycle_msgs/msg/state.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -86,6 +87,38 @@ void ping(const Int32& tick, const Int32& fb, Int32& out) { out.data = tick.data
 void pong(const Int32& x, Int32& y) { y.data = x.data * 10; }
 void ping_sink(fw::Msg<Int32> x) { record("ping", x->data, x.stamp().ns); }
 
+// EOS across boxes (§4.3)
+std::atomic<bool> eos_gate{true};  // eos_five waits for it
+void eos_five(fw::DriverContext& ctx) {
+    while (!eos_gate && ctx.ok()) std::this_thread::sleep_for(1ms);
+    if (!ctx.ok()) return;
+    for (int k = 1; k <= 5; ++k) {
+        Int32 m;
+        m.data = k;
+        ctx.emit("out", m, fw::Time{k});
+    }
+    ctx.eos();
+}
+void live_feed(fw::DriverContext& ctx) {  // a live source: never ends
+    for (int k = 1; ctx.sleep_for(std::chrono::milliseconds(20)); ++k) {
+        Int32 m;
+        m.data = k;
+        ctx.emit("out", m, fw::Time{k});
+    }
+}
+struct TickEos {  // only PERIOD: ends with its box's trigger sources (§4.3)
+    void on_tick() {}
+    void on_eos() { record("tick_eos", 1, 0); }
+};
+struct EosSink {
+    int n = 0;
+    void on_x(const Int32& x) {
+        ++n;
+        record("eos_sink", x.data, 0);
+    }
+    void on_eos() { record("eos_sink_end", n, 0); }
+};
+
 #ifdef FW_TEST_IMAGE
 void img_fwd(const fw::Image& in, fw::Image& out) { out = in; }
 std::mutex img_mu;
@@ -109,6 +142,11 @@ FW_REGISTER_ALGORITHM(ping, INPUTS(("tick", Int32, trigger, QUEUE(16, drop_oldes
                       OUTPUTS(("out", Int32, STREAM(16))));
 FW_REGISTER_ALGORITHM(pong, INPUTS(("x", Int32, trigger, QUEUE(16, drop_oldest))), OUTPUTS(("y", Int32)));
 FW_REGISTER_ALGORITHM(ping_sink, INPUTS(("x", Int32, trigger, QUEUE(64, drop_oldest))));
+FW_REGISTER_DRIVER(eos_five, OUTPUTS(("out", Int32)));
+FW_REGISTER_DRIVER(live_feed, OUTPUTS(("out", Int32)));
+FW_REGISTER_ALGORITHM_CLASS(TickEos, ON_PERIOD(10ms, &TickEos::on_tick), ON_EOS(&TickEos::on_eos));
+FW_REGISTER_ALGORITHM_CLASS(EosSink, ON(("x", Int32, trigger, QUEUE(64, drop_oldest)), &EosSink::on_x),
+                            ON_EOS(&EosSink::on_eos));
 #ifdef FW_TEST_IMAGE
 FW_REGISTER_ALGORITHM(img_fwd, INPUTS(("img", fw::Image, trigger)), OUTPUTS(("out", fw::Image, STREAM(2))));
 FW_REGISTER_ALGORITHM(img_sink, INPUTS(("img", fw::Image, trigger, QUEUE(2, drop_oldest))));
@@ -211,6 +249,177 @@ TEST_CASE(envelope_layout_matches_rosidl) {
         CHECK(v.stamp == e.stamp && v.seq == 42 && v.type == type && v.size == payload.size() &&
               std::equal(payload.begin(), payload.end(), v.payload));
     }
+}
+
+TEST_CASE(flow_layout_matches_rosidl) {
+    std::vector<fw::ros::FlowOutputState> outs = {{"/fw/a/b/c", true, 5}, {"/fw/a/bb/cc", false, 0}, {"/x", true, 77}};
+    rclcpp::SerializedMessage m;
+    fw::ros::encode_flow(m, "box1", outs);
+    fw_msgs::msg::Flow f;
+    rclcpp::Serialization<fw_msgs::msg::Flow>().deserialize_message(&m, &f);
+    CHECK(f.box == "box1" && f.outputs.size() == 3 && f.outputs[0].topic == "/fw/a/b/c" && f.outputs[0].ended &&
+          f.outputs[0].sent == 5 && !f.outputs[1].ended && f.outputs[2].sent == 77);
+    rclcpp::SerializedMessage back;
+    rclcpp::Serialization<fw_msgs::msg::Flow>().serialize_message(&f, &back);
+    std::string box;
+    std::vector<fw::ros::FlowOutputState> got;
+    CHECK(fw::ros::decode_flow(back, box, got));
+    CHECK(box == "box1" && got.size() == 3 && got[1].topic == "/fw/a/bb/cc" && !got[1].ended && got[2].sent == 77);
+}
+
+namespace {
+fw::GraphSpec eos_graph(const std::string& a, const std::string& b) {
+    fw::GraphSpec g;
+    g.box(a);
+    g.box(b).eos_timeout = 300ms;
+    g.add("d", "eos_five", a).add("r", "relay", a).add("k", "EosSink", b);
+    g.connect("d.out", "r.x").connect("r.y", "k.x");
+    return g;
+}
+}  // namespace
+
+TEST_CASE(eos_crosses_boxes) {
+    clear_got();
+    eos_gate = true;
+    const auto g = eos_graph("ea", "eb");
+    auto a = std::make_shared<fw::ros::BoxNode>(g, "ea");
+    auto b = std::make_shared<fw::ros::BoxNode>(g, "eb");
+    Spinner spin({a, b});
+    eos_gate = false;  // b first, then the data
+    CHECK(up({b}) && up({a}));
+    CHECK(matched({a, b}));
+    eos_gate = true;
+    CHECK(wait_until([&] { return a->box().eos_done() && b->box().eos_done(); }));
+    const auto r = got_of("eos_sink"), e = got_of("eos_sink_end");
+    CHECK(r.size() == 5 && e.size() == 1 && e[0].value == 5);  // every message, then its end
+    down({a, b});
+}
+
+TEST_CASE(eos_late_receiver_gets_the_current_state) {
+    // The sender ended before the receiver existed: the receiver learns it from the latched state, and as its
+    // volatile subscription missed the data, it ends at eos_timeout with the messages counted lost
+    clear_got();
+    eos_gate = true;
+    const auto g = eos_graph("la2", "lb2");
+    auto a = std::make_shared<fw::ros::BoxNode>(g, "la2");
+    Spinner spin_a({a});
+    CHECK(up({a}));
+    CHECK(wait_until([&] { return a->box().eos_done(); }));
+    auto b = std::make_shared<fw::ros::BoxNode>(g, "lb2");
+    Spinner spin_b({b});
+    CHECK(up({b}));
+    CHECK(wait_until([&] { return b->box().eos_done(); }, 3000ms));
+    const auto e = got_of("eos_sink_end");
+    CHECK(e.size() == 1 && e[0].value == 0);
+    const auto st = b->box().stats();
+    CHECK(!st.remote_in.empty() && st.remote_in[0].lost == 5);
+    down({a, b});
+}
+
+TEST_CASE(eos_no_stale_state_from_an_earlier_round) {
+    // The sender ended a round, then starts a new one (deactivate / activate): a receiver created now must not take
+    // the earlier round's end; it ends with the new round's data
+    clear_got();
+    eos_gate = true;
+    const auto g = eos_graph("sa", "sb");
+    auto a = std::make_shared<fw::ros::BoxNode>(g, "sa");
+    Spinner spin_a({a});
+    CHECK(up({a}));
+    CHECK(wait_until([&] { return a->box().eos_done(); }));
+    eos_gate = false;
+    CHECK(a->deactivate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+    CHECK(a->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);  // a new round, held back
+    auto b = std::make_shared<fw::ros::BoxNode>(g, "sb");
+    Spinner spin_b({b});
+    CHECK(up({b}));
+    CHECK(matched({a, b}));
+    std::this_thread::sleep_for(600ms);  // past eos_timeout: an earlier round's end would have shown by now
+    CHECK(!b->box().eos_done() && got_of("eos_sink_end").empty());
+    eos_gate = true;
+    CHECK(wait_until([&] { return b->box().eos_done(); }));
+    const auto e = got_of("eos_sink_end");
+    CHECK(e.size() == 1 && e[0].value == 5);
+    const auto st = b->box().stats();
+    CHECK(!st.remote_in.empty() && st.remote_in[0].lost == 0);
+    down({a, b});
+}
+
+TEST_CASE(eos_after_the_sender_restarted) {
+    // The sender's process restarted (its numbers start at 1 again) and reports its end before this round's data
+    // arrived: what was seen of the earlier process must not end the input (§4.3), nor its late messages
+    clear_got();
+    fw::GraphSpec g;
+    g.box("xa");
+    g.box("xb").eos_timeout = 3s;
+    g.add("r", "relay", "xa").add("k", "EosSink", "xb").connect("r.y", "k.x");
+    auto b = std::make_shared<fw::ros::BoxNode>(g, "xb");
+    auto raw = rclcpp::Node::make_shared("restarted_sender");
+    auto pub = raw->create_generic_publisher("/fw/xa/r/y", fw::ros::kEnvelopeType, rclcpp::QoS(64).reliable());
+    rclcpp::QoS fq{rclcpp::KeepLast(1)};
+    fq.reliable().transient_local();
+    auto flow = raw->create_generic_publisher("/fw/xa/flow", fw::ros::kFlowType, fq);
+    rclcpp::executors::MultiThreadedExecutor exec;
+    exec.add_node(b->get_node_base_interface());
+    exec.add_node(raw);
+    std::thread th([&] { exec.spin(); });
+    CHECK(b->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+    CHECK(b->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
+    CHECK(wait_until([&] { return pub->get_subscription_count() == 1 && flow->get_subscription_count() == 1; }));
+    auto send = [&](std::uint64_t seq) {
+        rclcpp::SerializedMessage content;
+        Int32 v = i32(int(seq));
+        rclcpp::Serialization<Int32>().serialize_message(&v, &content);
+        const auto& c = content.get_rcl_serialized_message();
+        rclcpp::SerializedMessage m;
+        fw::ros::encode_envelope(m, 5, "std_msgs/msg/Int32", c.buffer, c.buffer_length);
+        fw::ros::set_envelope_seq(m, seq);
+        pub->publish(m);
+    };
+    for (std::uint64_t k = 1; k <= 8; ++k) send(k);  // the earlier process, which then crashed
+    CHECK(wait_until([&] { return got_of("eos_sink").size() == 8; }));
+    rclcpp::SerializedMessage f;
+    fw::ros::encode_flow(f, "xa", {{"/fw/xa/r/y", true, 3}});  // the new process: ended after 3
+    flow->publish(f);
+    std::this_thread::sleep_for(300ms);
+    CHECK(!b->box().eos_done());
+    send(9);  // a late message of the earlier process
+    std::this_thread::sleep_for(300ms);
+    CHECK(!b->box().eos_done());
+    for (std::uint64_t k = 1; k <= 3; ++k) send(k);  // the new process's data
+    CHECK(wait_until([&] { return b->box().eos_done(); }));
+    const auto e = got_of("eos_sink_end");
+    CHECK(e.size() == 1 && e[0].value == 12);
+    exec.cancel();
+    th.join();
+    b->shutdown();
+}
+
+TEST_CASE(eos_source_into_another_box_latest_only) {
+    // A never-ending source that feeds only latest inputs of another box is not a trigger source of its own box,
+    // as inside a box (§4.3): the box ends with its other sources, and nothing warns
+    clear_got();
+    eos_gate = true;
+    fw::GraphSpec g;
+    g.box("la");
+    g.box("lb");
+    g.add("d", "eos_five", "la").add("k", "EosSink", "la").add("f", "live_feed", "la").add("p", "ping", "lb");
+    g.add("t", "TickEos", "la");
+    g.connect("d.out", "k.x").connect("f.out", "p.fb");
+    {
+        fw::Container::Options o;
+        o.box = "la";
+        const auto r = fw::Container(g, o).validate();
+        CHECK(r.ok());
+        for (const auto& w : r.warnings) CHECK(w.find("ON_EOS is never called") == std::string::npos);
+    }
+    auto a = std::make_shared<fw::ros::BoxNode>(g, "la");
+    Spinner spin({a});
+    CHECK(up({a}));
+    CHECK(wait_until([&] { return a->box().eos_done(); }));
+    const auto e = got_of("eos_sink_end");
+    CHECK(e.size() == 1 && e[0].value == 5);
+    CHECK(got_of("tick_eos").size() == 1);
+    down({a});
 }
 
 TEST_CASE(three_boxes_in_one_process) {
@@ -561,6 +770,15 @@ TEST_CASE(two_processes) {
     Spinner spin(nodes);
     CHECK(up(nodes));
     CHECK(matched(nodes));  // includes the child's publisher and subscription
+    // The child's topics exist from its configure, but it accepts data only once active: warm up until one message
+    // made it through all three boxes
+    CHECK(wait_until([&] {
+        a->box().push("x1.x", msg(i32(-100), 1));
+        std::this_thread::sleep_for(20ms);
+        return !got_of("collect").empty();
+    }, 10000ms));
+    std::this_thread::sleep_for(100ms);
+    clear_got();
     for (int i = 0; i < 10; ++i) a->box().push("x1.x", msg(i32(i), 500 + i));
     CHECK(wait_until([] { return got_of("collect").size() == 10; }, 10000ms));
     const auto r = got_of("collect");

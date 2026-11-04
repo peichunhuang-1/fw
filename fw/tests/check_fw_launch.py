@@ -1,0 +1,133 @@
+"""fw launch (§5): the generated launch file, a run through ros2 launch with data across two boxes, an orderly stop
+that outlasts launch's default 5 s (the box's stop_timeout governs), and a graph changed after generation.
+
+usage: check_fw_launch.py <fw> <fw_container> <build dir> <scratch dir>
+"""
+
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+import rclpy
+from geometry_msgs.msg import PoseStamped
+from rclpy.qos import QoSProfile
+
+fw, fw_container, build_dir, scratch = sys.argv[1:5]
+failures = []
+
+
+def check(cond, what):
+    if not cond:
+        failures.append(what)
+        print("FAIL:", what, flush=True)
+
+
+shutil.rmtree(scratch, ignore_errors=True)
+prefix = os.path.join(scratch, "install")
+r = subprocess.run(["cmake", "--install", build_dir, "--component", "fw_sample_ros", "--prefix", prefix],
+                   capture_output=True, text=True)
+check(r.returncode == 0, "install: %s" % r.stderr)
+env = dict(os.environ)
+env["AMENT_PREFIX_PATH"] = prefix + ":" + env.get("AMENT_PREFIX_PATH", "")
+env["PATH"] = os.path.dirname(fw_container) + ":" + env["PATH"]  # the launch file finds fw_container on the PATH
+
+project = os.path.join(scratch, "project")
+os.makedirs(os.path.join(project, "graphs"))
+open(os.path.join(project, "package.xml"), "w").write("<package/>")
+graph = os.path.join(project, "graphs", "e2e.graph.yaml")
+graph_text = """version: 1
+ros_distro: humble
+boxes:
+  front:
+    stop_timeout: 15s
+    blocks:
+      pin:  { ros: pose_in, topics: { pose: /fwl/in } }
+      fast: { algorithm: pose_relay }
+      slow: { algorithm: slow_relay }
+      sout: { ros: pose_out, topics: { pose: /fwl/slow } }
+  back:
+    blocks:
+      pout: { ros: pose_out, topics: { pose: /fwl/out } }
+edges:
+  - pin.pose -> [fast.pose, slow.pose]
+  - fast.out -> pout.pose
+  - slow.out -> sout.pose
+"""
+open(graph, "w").write(graph_text)
+launch = os.path.join(project, "graphs", "e2e.launch.py")
+
+# A graph with an error: nothing is written
+bad = os.path.join(project, "graphs", "bad.graph.yaml")
+open(bad, "w").write("version: 1\nros_distro: humble\nboxes:\n  a:\n    worker: 2\n")
+r = subprocess.run([fw, "launch", bad, "--no-run"], capture_output=True, text=True, env=env)
+check(r.returncode == 1 and "unknown key 'worker'" in r.stderr and not os.path.exists(
+    os.path.join(project, "graphs", "bad.launch.py")), "bad graph: %d %s" % (r.returncode, r.stderr))
+
+# The launch file
+r = subprocess.run([fw, "launch", graph, "--no-run"], capture_output=True, text=True, env=env)
+check(r.returncode == 0 and os.path.isfile(launch), "fw launch --no-run: %d %s %s" % (r.returncode, r.stdout, r.stderr))
+text = open(launch).read() if os.path.isfile(launch) else ""
+check("_box('back', '10.0')" in text and "_box('front', '20.0')" in text, "stop seconds:\n" + text)
+check(scratch not in text and "'e2e.graph.yaml'" in text, "no absolute path:\n" + text)
+
+# A run: fw launch hands over to ros2 launch
+proc = subprocess.Popen([fw, "launch", graph], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+rclpy.init()
+node = rclpy.create_node("fw_launch_test")
+out, slow = [], []
+node.create_subscription(PoseStamped, "/fwl/out", lambda m: out.append(m), QoSProfile(depth=10))
+node.create_subscription(PoseStamped, "/fwl/slow", lambda m: slow.append(time.time()), QoSProfile(depth=50))
+pub = node.create_publisher(PoseStamped, "/fwl/in", QoSProfile(depth=10))
+
+
+def send(k):
+    m = PoseStamped()
+    m.header.stamp.sec = 100 + k
+    pub.publish(m)
+
+
+end = time.time() + 30
+k = 0
+while not out and time.time() < end and proc.poll() is None:
+    send(k)
+    k += 1
+    rclpy.spin_once(node, timeout_sec=0.1)
+check(bool(out), "data through front and back")
+for i in range(4):  # the slow relay's queue: about 6 s of work when the stop is asked
+    send(1000 + i)
+    rclpy.spin_once(node, timeout_sec=0.05)
+end = time.time() + 1.0
+while time.time() < end:
+    rclpy.spin_once(node, timeout_sec=0.05)
+t0 = time.time()
+proc.send_signal(signal.SIGINT)
+end = t0 + 40
+while proc.poll() is None and time.time() < end:
+    rclpy.spin_once(node, timeout_sec=0.05)
+if proc.poll() is None:
+    proc.kill()
+log = proc.communicate()[0]
+check(proc.returncode == 0, "fw launch exits 0 when every box stopped cleanly: %s" % proc.returncode)
+after = [t - t0 for t in slow if t > t0]
+print("slow outputs after SIGINT at %s s" % ["%.1f" % a for a in after], flush=True)
+check(after and after[-1] > 5.0, "the front box drained past launch's default 5 s: %s" % after)
+check(re.search(r"fw_container_front-\d\]: process has finished cleanly", log) and
+      re.search(r"fw_container_back-\d\]: process has finished cleanly", log), "both boxes stopped cleanly:\n" + log[-3000:])
+check("created 1 thread" not in log and "thread(s) in its constructor" not in log,
+      "no thread warning from the executor's own threads:\n" + log[-3000:])
+node.destroy_node()
+rclpy.shutdown()
+
+# The graph changed after the launch file was written: the boxes refuse to start
+open(graph, "w").write(graph_text + "# changed\n")
+r = subprocess.run(["ros2", "launch", launch], capture_output=True, text=True, env=env, timeout=60)
+check("changed since its launch file was generated; regenerate it with `fw launch" in r.stdout + r.stderr,
+      "stale launch file:\n" + (r.stdout + r.stderr)[-3000:])
+
+shutil.rmtree(scratch, ignore_errors=True)
+print("%d failure(s)" % len(failures))
+sys.exit(1 if failures else 0)

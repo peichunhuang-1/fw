@@ -12,20 +12,27 @@
 //
 // M1 builds the graph in code; from M3 fw_container builds it from the graph file.
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include <rclcpp/generic_publisher.hpp>
 #include <rclcpp/generic_subscription.hpp>
 #include <rclcpp_lifecycle/lifecycle_node.hpp>
+#include <diagnostic_msgs/msg/diagnostic_array.hpp>
+#include <rosgraph_msgs/msg/clock.hpp>
 #include <tf2_msgs/msg/tf_message.hpp>
+#include <thread>
 
 #include "fw/container.hpp"
+#include "fw/ros/envelope.hpp"
 #include "fw/ros/tap_recorder.hpp"
 
 namespace fw::ros {
@@ -36,6 +43,7 @@ public:
 
     // box: the box of the graph this node runs (the node is named after it); empty: the graph's only box
     explicit BoxNode(GraphSpec graph, std::string box = {}, const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
+    ~BoxNode() override;
 
     CallbackReturn on_configure(const rclcpp_lifecycle::State&) override;
     CallbackReturn on_activate(const rclcpp_lifecycle::State&) override;
@@ -49,18 +57,35 @@ public:
     std::string tap_file() const;
 
 private:
+    struct Prepared {
+        std::size_t groups;  // callback groups this box can need (created before the node joins an executor)
+        GraphSpec graph;
+    };
+    BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options);
+
     struct Out {
         RemoteEndpoint ep;
         std::shared_ptr<rclcpp::GenericPublisher> pub;
         std::mutex mu;  // seq and publish together, so the sequence follows the publish order
         std::uint64_t seq = 0;
+        bool ended = false;  // EOS (§4.3), guarded by flow_mu_
     };
     struct In {
         RemoteEndpoint ep;
         std::size_t index = 0;
+        rclcpp::CallbackGroup::SharedPtr group;  // its own (take_group): subscriptions run in parallel, each in order
         std::shared_ptr<rclcpp::GenericSubscription> sub;
-        std::uint64_t last_seq = 0;  // callbacks of one subscription do not overlap (default callback group)
+        std::uint64_t last_seq = 0;  // callbacks of one subscription do not overlap (mutually exclusive group)
         bool type_logged = false;
+        // EOS (§4.3): the sender's last sequence number once it ended; the input ends when it was seen, or at the
+        // deadline (eos_timeout). Guarded by flow_mu_; seen mirrors last_seq for the flow callback and the timer.
+        std::atomic<std::uint64_t> seen{0};
+        std::optional<std::uint64_t> eos_target;
+        // The target was below what was seen: the sender was restarted and numbers from 1 again. What was seen
+        // belongs to the earlier process (and late messages of it may still come), so only the target itself counts
+        bool eos_exact = false;
+        std::chrono::steady_clock::time_point eos_deadline;
+        bool eos_reported = false;
     };
 
     struct RosOut {
@@ -70,6 +95,7 @@ private:
     struct RosIn {
         RosEndpoint ep;
         std::size_t index = 0;
+        rclcpp::CallbackGroup::SharedPtr group;  // its own (take_group): a large message does not hold up other topics
         std::shared_ptr<rclcpp::GenericSubscription> sub;
     };
 
@@ -99,6 +125,14 @@ private:
     // tf_out ports (§4.12): one /tf and one /tf_static publisher per box; /tf_static resends the full set
     void send_tf(const RosOut& o, const AnyMsg& msg);
     rclcpp::Publisher<tf2_msgs::msg::TFMessage>::SharedPtr tf_pub_, tf_static_pub_;
+    // Callback groups, one per subscription / service / client (appendix D). All are created in the constructor,
+    // before the node joins an executor: Humble's executor does not reliably pick up groups created while it
+    // spins, and keeps raw pointers to their guard conditions, so a group destroyed while it spins is a use after
+    // free. cleanup returns them (next_group_ = 0) and the next configure reuses them.
+    rclcpp::CallbackGroup::SharedPtr take_group();
+    std::vector<rclcpp::CallbackGroup::SharedPtr> groups_;
+    std::size_t next_group_ = 0;
+
     std::mutex tf_static_mu_;
     std::map<std::string, geometry_msgs::msg::TransformStamped> tf_static_;  // by child frame
     std::vector<SrvIn> srv_ins_;
@@ -109,6 +143,31 @@ private:
     std::map<std::size_t, std::shared_ptr<rclcpp::GenericPublisher>> tap_pubs_;
     mutable std::mutex tap_file_mu_;
     std::string tap_file_;
+    // Health (§5): /diagnostics on every change and once a second (a plain publisher: also while inactive, e.g.
+    // after a stop_box stop); stop_box runs the lifecycle deactivate on a thread of its own
+    void publish_diagnostics();
+    // EOS across boxes (§4.3): our outputs' state on /fw/<box>/flow, the senders' states we receive
+    void publish_flow();
+    void on_flow(const std::string& source, const rclcpp::SerializedMessage& m);
+    // flow_mu_ held; the inputs that ended are reported after it is released (that may end our outputs)
+    void apply_flow(const std::string& source, std::vector<std::size_t>& ended);
+    bool check_eos(In& in);
+    void check_eos_deadlines();
+    std::mutex flow_mu_;
+    std::shared_ptr<rclcpp::GenericPublisher> flow_pub_;
+    std::vector<std::shared_ptr<rclcpp::GenericSubscription>> flow_subs_;
+    std::map<std::string, std::vector<FlowOutputState>> flows_;  // by source box: its latest state
+    rclcpp::CallbackGroup::SharedPtr flow_group_;
+    rclcpp::TimerBase::SharedPtr flow_timer_;
+    rclcpp::JumpHandler::SharedPtr clock_jump_;  // simulated time: PERIOD follows /clock (§4.3)
+    void publish_clock(Time t);                  // an mcap driver's time (§4.7)
+    std::mutex clock_mu_;
+    std::shared_ptr<rclcpp::Publisher<rosgraph_msgs::msg::Clock>> clock_pub_;
+    rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diag_pub_;
+    rclcpp::CallbackGroup::SharedPtr diag_group_;
+    rclcpp::TimerBase::SharedPtr diag_timer_;
+    std::mutex stopper_mu_;
+    std::thread stopper_;
     Container box_;  // last: destroyed first, so no worker sends to a released publisher
 };
 

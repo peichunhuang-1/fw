@@ -1,0 +1,75 @@
+#include <geometry_msgs/msg/point.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/transform_stamped.hpp>
+#include <sensor_msgs/msg/laser_scan.hpp>
+#include <std_srvs/srv/trigger.hpp>
+
+#include <chrono>
+#include <thread>
+
+#include "fw/fw.hpp"
+#include "fw/ros/service.hpp"
+#include "fw/ros_io.hpp"
+
+namespace sample {
+struct Pose2 {
+    double x = 0, y = 0;
+};
+inline void pose2_view(const Pose2& p, geometry_msgs::msg::Point& out) {
+    out.x = p.x;
+    out.y = p.y;
+}
+}  // namespace sample
+
+FW_REGISTER_TYPE(sample::Pose2, "sample/Pose2", VIEW(geometry_msgs::msg::Point, &sample::pose2_view))
+
+namespace {
+void flatten(const geometry_msgs::msg::PoseStamped& in, sample::Pose2& out) {
+    out = {in.pose.position.x, in.pose.position.y};
+}
+void pose_relay(const geometry_msgs::msg::PoseStamped& in, geometry_msgs::msg::PoseStamped& out) {
+    out = in;
+    out.pose.position.z += 1;
+}
+// 1.5 s per message: a box holding a few of them needs more than launch's default 5 s to drain (fw launch test)
+void slow_relay(const geometry_msgs::msg::PoseStamped& in, geometry_msgs::msg::PoseStamped& out) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    out = in;
+}
+// mode: job (fw launch test): 20 poses, then EOS
+void pose_burst(fw::DriverContext& ctx) {
+    for (int k = 1; k <= 20; ++k) {
+        geometry_msgs::msg::PoseStamped m;
+        m.header.stamp.sec = k;
+        m.pose.position.x = k;
+        ctx.emit("pose", m, fw::Time{std::int64_t{k} * 1000000000});
+    }
+    ctx.eos();
+}
+// Counts poses; its ON_EOS needs a latest value that never comes: the job ends in error (exit code 4)
+struct PoseCount {
+    int n = 0;
+    void on_pose(const geometry_msgs::msg::PoseStamped&) { ++n; }
+    void on_eos(const geometry_msgs::msg::PoseStamped&) {}
+};
+void fill_error(fw::CallStatus, const std::string& error, std_srvs::srv::Trigger::Response& r) {
+    r.success = false;
+    r.message = error;
+}
+}  // namespace
+
+FW_REGISTER_ALGORITHM(flatten, INPUTS(("pose", geometry_msgs::msg::PoseStamped, trigger)), OUTPUTS(("flat", sample::Pose2)));
+FW_REGISTER_ALGORITHM(pose_relay, INPUTS(("pose", geometry_msgs::msg::PoseStamped, trigger, QUEUE(8, drop_oldest))),
+                      OUTPUTS(("out", geometry_msgs::msg::PoseStamped)));
+FW_REGISTER_ALGORITHM(slow_relay, INPUTS(("pose", geometry_msgs::msg::PoseStamped, trigger, QUEUE(4, drop_oldest))),
+                      OUTPUTS(("out", geometry_msgs::msg::PoseStamped)));
+FW_REGISTER_DRIVER(pose_burst, OUTPUTS(("pose", geometry_msgs::msg::PoseStamped)));
+FW_REGISTER_ALGORITHM_CLASS(PoseCount, INPUTS(("ref", geometry_msgs::msg::PoseStamped, latest)),
+                            ON(("pose", geometry_msgs::msg::PoseStamped, trigger, QUEUE(32, drop_oldest)), &PoseCount::on_pose),
+                            ON_EOS(&PoseCount::on_eos, USES("ref")));
+FW_REGISTER_ROS_INPUT(pose_in, OUTPUTS(("pose", geometry_msgs::msg::PoseStamped)));
+FW_REGISTER_ROS_INPUT(scan_in, OUTPUTS(("scan", sensor_msgs::msg::LaserScan)));
+FW_REGISTER_ROS_OUTPUT(pose_out, INPUTS(("pose", geometry_msgs::msg::PoseStamped, trigger)));
+FW_REGISTER_TF_OUTPUT(tf_pub, INPUTS(("odom", geometry_msgs::msg::TransformStamped, trigger)));
+FW_REGISTER_ROS_SERVICE_IN(trigger_in, std_srvs::srv::Trigger, &fill_error);
+FW_REGISTER_ROS_SERVICE_OUT(trigger_out, std_srvs::srv::Trigger);

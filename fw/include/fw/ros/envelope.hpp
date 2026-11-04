@@ -7,7 +7,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include <rclcpp/serialized_message.hpp>
 
@@ -29,5 +31,17 @@ void encode_envelope(rclcpp::SerializedMessage& out, std::int64_t stamp, std::st
 void set_envelope_seq(rclcpp::SerializedMessage& msg, std::uint64_t seq);
 // False when the bytes are not a well-formed envelope
 bool decode_envelope(const rclcpp::SerializedMessage& in, EnvelopeView& out);
+
+// fw_msgs/msg/Flow (§4.3 EOS): a box's cross-box outputs and whether each ended, by hand like the envelope
+inline constexpr const char* kFlowType = "fw_msgs/msg/Flow";
+
+struct FlowOutputState {
+    std::string topic;
+    bool ended = false;
+    std::uint64_t sent = 0;
+};
+
+void encode_flow(rclcpp::SerializedMessage& out, const std::string& box, const std::vector<FlowOutputState>& outputs);
+bool decode_flow(const rclcpp::SerializedMessage& in, std::string& box, std::vector<FlowOutputState>& outputs);
 
 }  // namespace fw::ros

@@ -4,6 +4,8 @@
 // once the build moves to the ROS environment.
 
 #include <cstdio>
+#include <cstdlib>
+#include <string>
 #include <functional>
 #include <vector>
 
@@ -28,8 +30,11 @@ struct Register {
     Register(const char* name, void (*fn)()) { cases().push_back({name, fn}); }
 };
 
+// FW_TEST_ONLY=<case name> runs one case (debugging)
 inline int run_all() {
+    const char* only = std::getenv("FW_TEST_ONLY");
     for (const auto& c : cases()) {
+        if (only && std::string(only) != c.name) continue;
         const int before = failures();
         c.fn();
         std::printf("%s %s\n", failures() == before ? "[ ok ]" : "[FAIL]", c.name);
