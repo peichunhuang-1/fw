@@ -1,0 +1,354 @@
+#include "fw/agent.hpp"
+
+#include <atomic>
+#include <cerrno>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <map>
+#include <mutex>
+#include <stdexcept>
+#include <thread>
+
+#include <fcntl.h>
+#include <poll.h>
+#include <spawn.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <yaml-cpp/yaml.h>
+
+#include "fw/config_source.hpp"
+#include "fw/data_file.hpp"
+
+extern char** environ;
+
+namespace fw {
+
+namespace fs = std::filesystem;
+
+std::string agent_dir() {
+    const char* x = std::getenv("XDG_RUNTIME_DIR");
+    std::string d = x && *x ? std::string(x) + "/fw" : "/tmp/fw-" + std::to_string(::getuid());
+    ::mkdir(d.c_str(), 0700);
+    return d;
+}
+
+std::string agent_socket_path() { return agent_dir() + "/agent.sock"; }
+
+std::string json_string(const std::string& s) {
+    std::string q = "\"";
+    for (const unsigned char c : s) {
+        switch (c) {
+            case '"': q += "\\\""; break;
+            case '\\': q += "\\\\"; break;
+            case '\n': q += "\\n"; break;
+            case '\t': q += "\\t"; break;
+            case '\r': q += "\\r"; break;
+            default:
+                if (c < 0x20) {
+                    char b[8];
+                    std::snprintf(b, sizeof b, "\\u%04x", c);
+                    q += b;
+                } else {
+                    q += static_cast<char>(c);
+                }
+        }
+    }
+    return q + "\"";
+}
+
+namespace {
+
+int connect_socket() {
+    const std::string path = agent_socket_path();
+    sockaddr_un a{};
+    a.sun_family = AF_UNIX;
+    if (path.size() >= sizeof a.sun_path) return -1;
+    std::strncpy(a.sun_path, path.c_str(), sizeof a.sun_path - 1);
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+#ifdef SO_NOSIGPIPE
+    int one = 1;
+    ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+    if (::connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {
+        ::close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+// Starts fw_agent: it detaches itself (its first process returns at once), so it is nobody's child
+bool start_agent(std::string& error) {
+    const char* bin = std::getenv("FW_AGENT_BIN");
+    const std::string exe = bin && *bin ? bin : "fw_agent";
+    const std::string log = agent_dir() + "/agent.log";
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&fa, 1, log.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
+    posix_spawn_file_actions_adddup2(&fa, 1, 2);
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+#ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_CLOEXEC_DEFAULT);  // only 0-2 go along (fw_agent also closes the rest)
+#endif
+    const char* argv[] = {exe.c_str(), "--detach", nullptr};
+    pid_t pid = 0;
+    const int e = posix_spawnp(&pid, exe.c_str(), &fa, &attr, const_cast<char* const*>(argv), environ);
+    posix_spawnattr_destroy(&attr);
+    posix_spawn_file_actions_destroy(&fa);
+    if (e != 0) {
+        error = "cannot start " + exe + " (" + std::strerror(e) + "); is fw's bin folder on the PATH (source /opt/fw/setup.bash)?";
+        return false;
+    }
+    int st = 0;
+    while (::waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+    }
+    return true;
+}
+
+}  // namespace
+
+std::unique_ptr<AgentConnection> AgentConnection::open(std::string& error, bool start) {
+    int fd = connect_socket();
+    if (fd < 0 && start) {
+        if (!start_agent(error)) return nullptr;
+        for (int i = 0; i < 300 && fd < 0; ++i) {  // up to 3 s for it to listen
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            fd = connect_socket();
+        }
+    }
+    if (fd < 0) {
+        if (error.empty()) error = "fw_agent does not answer on " + agent_socket_path() + " (see " + agent_dir() + "/agent.log)";
+        return nullptr;
+    }
+    return std::unique_ptr<AgentConnection>(new AgentConnection(fd));
+}
+
+AgentConnection::~AgentConnection() { ::close(fd_); }
+
+bool AgentConnection::send(const std::string& line) {
+    std::string out = line + "\n";
+    std::size_t off = 0;
+    while (off < out.size()) {
+#ifdef MSG_NOSIGNAL
+        const ssize_t n = ::send(fd_, out.data() + off, out.size() - off, MSG_NOSIGNAL);
+#else
+        const ssize_t n = ::send(fd_, out.data() + off, out.size() - off, 0);
+#endif
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            closed_ = true;
+            return false;
+        }
+        off += static_cast<std::size_t>(n);
+    }
+    return true;
+}
+
+bool AgentConnection::receive(std::string& line, int timeout_ms) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms < 0 ? 0 : timeout_ms);
+    for (;;) {
+        if (const auto nl = buf_.find('\n'); nl != std::string::npos) {
+            line = buf_.substr(0, nl);
+            buf_.erase(0, nl + 1);
+            return true;
+        }
+        int wait = -1;
+        if (timeout_ms >= 0) {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+            if (left <= 0) return false;
+            wait = static_cast<int>(left);
+        }
+        pollfd p{fd_, POLLIN, 0};
+        const int r = ::poll(&p, 1, wait);
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0) {
+            closed_ = true;
+            return false;
+        }
+        if (r == 0) return false;  // no message in time
+        char b[4096];
+        const ssize_t n = ::read(fd_, b, sizeof b);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            closed_ = true;
+            return false;
+        }
+        buf_.append(b, static_cast<std::size_t>(n));
+    }
+}
+
+// ---- the box side ----
+struct AgentLink::Impl {
+    std::string box;
+    std::function<void(const std::string&)> reload;
+    std::atomic<bool> stop{false};
+    std::atomic<bool> files_dirty{true};
+    std::thread thread;
+    std::mutex mu;
+    std::condition_variable cv;
+    std::unique_ptr<AgentConnection> conn;  // guarded by mu (the destructor says goodbye on it)
+    std::mutex send_mu;                     // one message at a time: the link thread and proposals both send
+    long next_id = 0;                       // proposals waiting for their answer, guarded by mu
+    std::map<long, std::string> answered;   // id -> why it failed, empty when it is in the pending layer
+
+    bool send(AgentConnection& c, const std::string& line) {
+        std::lock_guard<std::mutex> lk(send_mu);
+        return c.send(line);
+    }
+
+    // An algorithm's proposal (§4.8): sent, then waited for until fw_agent wrote it to the pending layer
+    std::string propose(const std::string& root, const std::string& path, const std::vector<ProposalEntry>& entries) {
+        std::string msg = "{\"op\":\"propose\",\"root\":" + json_string(root) + ",\"path\":" + json_string(path) + ",\"entries\":[";
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            const auto& e = entries[i];
+            msg += std::string(i ? "," : "") + "{\"key\":" + json_string(e.key) + ",\"value\":" + json_string(e.value) +
+                   ",\"base\":" + (e.has_base ? json_string(e.base) : "null") + ",\"scope\":" + json_string(e.scope) +
+                   ",\"group\":" + json_string(e.group) + ",\"persist\":" + (e.persist ? "true" : "false") +
+                   ",\"apply\":" + (e.apply ? "true" : "false") + "}";
+        }
+        std::unique_lock<std::mutex> lk(mu);
+        const long id = ++next_id;
+        msg += "],\"id\":" + std::to_string(id) + "}";
+        if (!cv.wait_for(lk, std::chrono::seconds(5), [this] { return conn != nullptr || stop.load(); }) || !conn)
+            return "fw_agent is not connected";
+        AgentConnection* c = conn.get();
+        lk.unlock();
+        if (!send(*c, msg)) return "the connection to fw_agent closed";
+        lk.lock();
+        if (!cv.wait_for(lk, std::chrono::seconds(5), [&] { return answered.count(id) > 0 || stop.load(); }))
+            return "fw_agent did not answer within 5 s";
+        if (!answered.count(id)) return "the box is stopping";
+        std::string why = answered[id];
+        answered.erase(id);
+        return why;
+    }
+
+    std::string files_json() {
+        std::string out = "[";
+        bool first = true;
+        for (const auto& [path, root] : config_held_files()) {
+            out += std::string(first ? "" : ",") + "{\"path\":" + json_string(path) + ",\"root\":" + json_string(root) + ",\"overlay\":[";
+            bool f2 = true;
+            for (const auto& [k, v] : config_overlay(path)) {
+                out += std::string(f2 ? "" : ",") + "[" + json_string(k) + "," + json_string(v) + "]";
+                f2 = false;
+            }
+            out += "]}";
+            first = false;
+        }
+        out += "],\"data\":[";  // data files it holds (§4.4): fw data restore leaves them alone
+        first = true;
+        for (const auto& p : data::data_held_files()) {
+            out += std::string(first ? "" : ",") + json_string(p);
+            first = false;
+        }
+        return out + "]";
+    }
+
+    void handle(AgentConnection& c, const std::string& line) {
+        YAML::Node m;
+        try {
+            m = YAML::Load(line);
+        } catch (const std::exception&) {
+            return;
+        }
+        const std::string op = m["op"] ? m["op"].as<std::string>() : "";
+        if (op == "check") {
+            const auto r = config_check_set(m["path"].as<std::string>(), m["key"].as<std::string>(), m["value"].as<std::string>());
+            std::string errs = "[";
+            for (std::size_t i = 0; i < r.errors.size(); ++i) errs += (i ? "," : "") + json_string(r.errors[i]);
+            errs += "]";
+            send(c, "{\"op\":\"checked\",\"id\":" + m["id"].as<std::string>() + ",\"held\":" + (r.held ? "true" : "false") +
+                   ",\"errors\":" + errs + ",\"scope\":" + json_string(r.scope) + ",\"group\":" + json_string(r.group) +
+                   ",\"persist\":" + (r.persist ? "true" : "false") + ",\"base\":" + (r.has_base ? json_string(r.base) : "null") + "}");
+        } else if (op == "overlay") {
+            std::vector<std::pair<std::string, std::string>> entries;
+            for (const auto& e : m["entries"]) entries.emplace_back(e[0].as<std::string>(), e[1].as<std::string>());
+            const std::string path = m["path"].as<std::string>();
+            try {
+                config_set_overlay(path, entries);
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "fw: a pending change of %s is not a YAML value: %s\n", path.c_str(), e.what());
+                return;
+            }
+            reload(path);
+        } else if (op == "proposed") {
+            std::lock_guard<std::mutex> lk(mu);
+            answered[m["id"].as<long>()] = m["ok"].as<bool>() ? std::string() : m["error"].as<std::string>();
+            cv.notify_all();
+        }
+    }
+
+    void run() {
+        bool reported = false;
+        while (!stop) {
+            std::string error;
+            auto c = AgentConnection::open(error);
+            if (!c) {
+                if (!reported) std::fprintf(stderr, "fw: %s; online parameter changes wait for it (retrying)\n", error.c_str());
+                reported = true;
+                std::unique_lock<std::mutex> lk(mu);
+                cv.wait_for(lk, std::chrono::seconds(1), [this] { return stop.load(); });
+                continue;
+            }
+            if (reported) std::fprintf(stderr, "fw: connected to fw_agent\n");
+            reported = false;
+            files_dirty = false;
+            std::string sent_files = files_json();
+            bool ok = send(*c, "{\"op\":\"hello\",\"role\":\"box\",\"box\":" + json_string(box) + ",\"pid\":" +
+                              std::to_string(::getpid()) + ",\"files\":" + sent_files + "}");
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                conn = std::move(c);
+            }
+            cv.notify_all();  // proposals waiting for a connection
+            while (ok && !stop) {
+                // The files this process reads change when its boxes configure or clean up: told as they change
+                files_dirty = false;
+                if (std::string now = files_json(); now != sent_files) {
+                    ok = send(*conn, "{\"op\":\"files\",\"files\":" + now + "}");
+                    sent_files = std::move(now);
+                }
+                std::string line;
+                if (conn->receive(line, 200)) handle(*conn, line);
+                else if (conn->closed()) ok = false;
+            }
+            std::lock_guard<std::mutex> lk(mu);
+            if (!stop) conn.reset();  // gone: start it again
+        }
+    }
+};
+
+AgentLink::AgentLink(std::string box, std::function<void(const std::string&)> reload) : impl_(std::make_unique<Impl>()) {
+    impl_->box = std::move(box);
+    impl_->reload = std::move(reload);
+    Impl* i = impl_.get();
+    impl_->thread = std::thread([i] { i->run(); });
+    config_set_proposer([i](const std::string& root, const std::string& path, const std::vector<ProposalEntry>& e) {
+        return i->propose(root, path, e);
+    });
+}
+
+AgentLink::~AgentLink() {
+    config_set_proposer(nullptr);
+    impl_->stop = true;
+    impl_->cv.notify_all();
+    if (impl_->thread.joinable()) impl_->thread.join();
+    std::lock_guard<std::mutex> lk(impl_->mu);
+    if (impl_->conn) impl_->send(*impl_->conn, "{\"op\":\"bye\"}");  // a normal stop, not a crash
+}
+
+void AgentLink::files_changed() { impl_->files_dirty = true; }
+
+}  // namespace fw

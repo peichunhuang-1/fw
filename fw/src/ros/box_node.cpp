@@ -111,8 +111,19 @@ std::size_t groups_needed(const GraphSpec& g, const std::string& box) {
     return n;
 }
 
+bool declares_restart_process(const GraphSpec& g, const std::string& box) {
+    const std::string me = node_name(g, box);
+    for (const auto& b : g.blocks) {
+        if ((b.box.empty() ? std::string(kDefaultBox) : b.box) != me) continue;
+        const auto* d = Registry::instance().find(b.type);
+        if (d && d->options.restart_process) return true;
+    }
+    return false;
+}
+
 BoxNode::BoxNode(GraphSpec graph, std::string box, const rclcpp::NodeOptions& options)
-    : BoxNode(Prepared{groups_needed(graph, box), std::move(graph)}, std::move(box), options) {}
+    : BoxNode(Prepared{groups_needed(graph, box), declares_restart_process(graph, box), std::move(graph)}, std::move(box),
+              options) {}
 
 BoxNode::BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options)
     : rclcpp_lifecycle::LifecycleNode(node_name(p.graph, box), options), box_(std::move(p.graph), [&] {
@@ -142,7 +153,8 @@ BoxNode::BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options
               });
           };
           return o;
-      }()) {
+      }()),
+      restart_process_(p.restart_process) {
     for (std::size_t i = 0; i < p.groups; ++i)
         groups_.push_back(create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive));
     diag_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
@@ -179,7 +191,7 @@ void BoxNode::publish_flow() {
         std::lock_guard<std::mutex> lk(flow_mu_);
         for (const auto& o : outs_) {
             std::lock_guard<std::mutex> ol(o->mu);  // seq follows the publish order
-            outs.push_back({o->ep.topic, o->ended, o->seq});
+            outs.push_back({o->ep.topic, o->ended, o->seq, process_run_id()});
         }
     }
     rclcpp::SerializedMessage m;
@@ -211,14 +223,7 @@ void BoxNode::apply_flow(const std::string& source, std::vector<std::size_t>& en
         for (auto& in : ins_) {
             if (in->ep.latest || in->ep.topic != st.topic || in->eos_reported) continue;
             if (!in->eos_target) {
-                in->eos_target = st.sent;
-                // A target below what was seen: a restarted sender (§4.3), whose numbers start over. receive() sets
-                // seen without flow_mu_, so a newer number is never overwritten: only the stale value is reset
-                for (auto cur = in->seen.load(); st.sent < cur;)
-                    if (in->seen.compare_exchange_weak(cur, 0)) {
-                        in->eos_exact = true;
-                        break;
-                    }
+                in->eos_target = In::Target{st.run, st.sent};  // only messages of that run count (§4.3)
                 in->eos_deadline = std::chrono::steady_clock::now() +
                                    std::chrono::duration_cast<std::chrono::steady_clock::duration>(box_.box_spec().eos_timeout);
             }
@@ -227,10 +232,26 @@ void BoxNode::apply_flow(const std::string& source, std::vector<std::size_t>& en
     }
 }
 
+void BoxNode::In::note_seen(std::uint64_t run, std::uint64_t seq) {
+    if (seen[0].run == run) {
+        seen[0].seq = std::max(seen[0].seq, seq);
+    } else if (seen[1].run == run) {
+        seen[1].seq = std::max(seen[1].seq, seq);
+    } else {
+        seen[1] = seen[0];
+        seen[0] = {run, seq};
+    }
+}
+
+std::uint64_t BoxNode::In::seen_of(std::uint64_t run) const {
+    for (const auto& s : seen)
+        if (s.run == run) return s.seq;
+    return 0;
+}
+
 bool BoxNode::check_eos(In& in) {
     if (in.eos_reported || !in.eos_target) return false;
-    const auto seen = in.seen.load();
-    if (in.eos_exact ? seen != *in.eos_target : seen < *in.eos_target) return false;
+    if (in.seen_of(in.eos_target->run) < in.eos_target->seq) return false;
     in.eos_reported = true;
     return true;
 }
@@ -247,8 +268,8 @@ void BoxNode::check_eos_deadlines() {
                 continue;
             }
             if (now < in->eos_deadline) continue;
-            const auto seen = in->seen.load();
-            const auto missing = *in->eos_target > seen ? *in->eos_target - seen : 0;
+            const auto seen = in->seen_of(in->eos_target->run);
+            const auto missing = in->eos_target->seq > seen ? in->eos_target->seq - seen : 0;
             box_.note_remote(in->index, RemoteEvent::lost, missing);
             in->eos_reported = true;
             late.push_back({in->index, in->ep.topic + ": the last " + std::to_string(missing) +
@@ -474,7 +495,7 @@ void BoxNode::tap(std::size_t i, const TapEndpoint& ep, const AnyMsg& msg, const
     if (ep.record) {
         if (!recorder_) {
             auto logger = get_logger();
-            recorder_ = std::make_unique<TapRecorder>(box_.box_spec().tap_dir, box_.box(),
+            recorder_ = std::make_unique<TapRecorder>(box_.tap_record_path(), box_.box(),
                                                       [logger](const std::string& m) { RCLCPP_WARN(logger, "%s", m.c_str()); });
         }
         recorder_->write(i, ep, get_clock()->now().nanoseconds(), msg.stamp.ns, data, size);
@@ -497,6 +518,7 @@ std::string BoxNode::tap_file() const {
 
 void BoxNode::subscribe(const std::shared_ptr<In>& in) {
     in->last_seq = 0;  // a new subscription: the sequence starts over, no loss is counted
+    in->last_run = 0;
     // The callback holds the In, so a callback still running while the box is cleaned up stays valid
     if (!in->group) in->group = take_group();  // kept by the In: a latest input resubscribes in the same group
     rclcpp::SubscriptionOptions so;
@@ -552,7 +574,7 @@ std::size_t BoxNode::send(std::size_t i, const AnyMsg& msg) {
         msg.data.get(), nullptr,
         [](void* c, const std::uint8_t* data, std::size_t size) {
             auto* x = static_cast<Ctx*>(c);
-            encode_envelope(*x->out, x->stamp, x->type, data, size);
+            encode_envelope(*x->out, x->stamp, process_run_id(), x->type, data, size);
         },
         &ctx);
     std::lock_guard<std::mutex> lk(o.mu);
@@ -567,28 +589,29 @@ void BoxNode::receive(In& in, const rclcpp::SerializedMessage& m) {
         box_.note_remote(in.index, RemoteEvent::malformed);
         return;
     }
-    // Sequence: a gap is loss on the way; a smaller number means the sender was restarted (§4.3). A latest
-    // subscription keeps only the newest message, so what it skips is not loss
-    if (!in.ep.latest && in.last_seq && v.seq > in.last_seq + 1)
+    // Sequence: a gap is loss on the way; a new run id means the sender was restarted and counts afresh (§4.3). A
+    // latest subscription keeps only the newest message, so what it skips is not loss
+    if (!in.ep.latest && in.last_seq && in.last_run == v.run && v.seq > in.last_seq + 1)
         box_.note_remote(in.index, RemoteEvent::lost, v.seq - in.last_seq - 1);
     in.last_seq = v.seq;
+    in.last_run = v.run;
     // EOS (§4.3): only once this message is in the box (or turned away) does it count as seen, so the end never
     // overtakes it, from here or from the flow callback and the timer
     struct Seen {
         BoxNode& node;
         In& in;
-        std::uint64_t seq;
+        std::uint64_t run, seq;
         ~Seen() {
-            in.seen = seq;
             if (in.ep.latest) return;
             bool ended;
             {
                 std::lock_guard<std::mutex> lk(node.flow_mu_);
+                in.note_seen(run, seq);
                 ended = node.check_eos(in);  // the sender may have reported this as its last message
             }
             if (ended) node.box_.remote_input_ended(in.index);
         }
-    } seen{*this, in, v.seq};
+    } seen{*this, in, v.run, v.seq};
     if (v.type != in.ep.wire) {
         box_.note_remote(in.index, RemoteEvent::type_mismatch);
         if (!in.type_logged) {
@@ -611,6 +634,11 @@ void BoxNode::receive(In& in, const rclcpp::SerializedMessage& m) {
 }
 
 BoxNode::CallbackReturn BoxNode::on_configure(const rclcpp_lifecycle::State&) {
+    if (restart_needed_) {
+        RCLCPP_ERROR(get_logger(), "configure: a block of this box declares RESTART_PROCESS and the box was cleaned up; "
+                     "it configures again only in a new process (fw_container restarts it, §5)");
+        return CallbackReturn::FAILURE;
+    }
     const auto r = box_.configure();
     if (r != Result::ok) return result(r, "configure");
     try {
@@ -633,7 +661,6 @@ BoxNode::CallbackReturn BoxNode::on_activate(const rclcpp_lifecycle::State&) {
         for (auto& o : outs_) o->ended = false;
         for (auto& in : ins_) {
             in->eos_target.reset();
-            in->eos_exact = false;
             in->eos_reported = false;
         }
     }
@@ -661,6 +688,7 @@ BoxNode::CallbackReturn BoxNode::on_deactivate(const rclcpp_lifecycle::State&) {
 BoxNode::CallbackReturn BoxNode::on_cleanup(const rclcpp_lifecycle::State&) {
     const auto r = box_.cleanup();
     close_remote();
+    if (restart_process_) restart_needed_ = true;  // even after a failed cleanup: this process is not clean (§5)
     return result(r, "cleanup");
 }
 

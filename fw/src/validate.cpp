@@ -9,13 +9,14 @@
 #include <tuple>
 
 #include "fw/registry.hpp"
+#include "fw/params.hpp"
 #include "model.hpp"
 
 namespace fw::internal {
 namespace {
 
 bool split_ref(const std::string& ref, std::string& block, std::string& port) {
-    const auto dot = ref.find('.');
+    const auto dot = ref.rfind('.');  // the last one: a plugin instance is named by its URI (config://cam.yaml)
     if (dot == std::string::npos || dot == 0 || dot + 1 == ref.size()) return false;
     block = ref.substr(0, dot);
     port = ref.substr(dot + 1);
@@ -184,6 +185,16 @@ HandlerGraph build_handler_graph(const Model& m) {
         std::vector<std::size_t> emitters;
         if (src->kind == BlockKind::driver) {
             emitters.push_back(node_of[e.from.block][0]);
+        } else if (src->kind == BlockKind::resource) {  // the version port: every handler that writes it (§4.4)
+            for (std::size_t cb = 0; cb < m.desc.size(); ++cb)
+                for (std::size_t k = 0; k < m.resource_of[cb].size(); ++k) {
+                    if (m.resource_of[cb][k] != e.from.block || !m.desc[cb]->resources[k].write) continue;
+                    for (std::size_t h = 0; h < m.desc[cb]->handlers.size(); ++h) {
+                        const auto& hd = m.desc[cb]->handlers[h];
+                        if (is_data_handler(hd) && std::find(hd.resources.begin(), hd.resources.end(), k) != hd.resources.end())
+                            emitters.push_back(node_of[cb][h]);
+                    }
+                }
         } else {
             for (std::size_t h = 0; h < src->handlers.size(); ++h) {
                 const auto& hd = src->handlers[h];
@@ -288,7 +299,7 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
         end[b] = w.add(n + " (ends)");
         for (const auto& o : d.outputs) output[b].push_back(w.add(n + "." + o.name));
         for (const auto& c : d.calls) call[b].push_back(w.add(n + "." + c.name + " (calls)"));
-        if (d.kind == BlockKind::ros_input || d.kind == BlockKind::ros_service_in) {  // never send EOS (§4.3)
+        if (d.kind == BlockKind::ros_input || d.kind == BlockKind::ros_service_in || d.source_plugin()) {  // never send EOS (§4.3)
             w.never[end[b]] = 1;
             for (auto o : output[b]) w.never[o] = 1;
             for (auto c : call[b]) w.never[c] = 1;
@@ -322,7 +333,7 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
         const auto& d = *m.desc[b];
         const std::string box = box_of(g.blocks[b]);
         bool source = d.kind == BlockKind::ros_service_in;
-        if (d.kind == BlockKind::ros_input || d.kind == BlockKind::driver)
+        if (d.kind == BlockKind::ros_input || d.kind == BlockKind::driver || d.source_plugin())
             for (const auto& e : m.edges)  // in this box or another: only into trigger / sync inputs
                 if (e.from.block == b && m.desc[e.to.block]->inputs[e.to.port].trigger != Trigger::latest) source = true;
         if (source) box_sources[box].push_back(end[b]);
@@ -340,6 +351,16 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
             case BlockKind::ros_input:
             case BlockKind::ros_service_in:
                 continue;  // sources: a driver ends with ctx.eos(), the others never
+            case BlockKind::fs_plugin:
+                if (d.source_plugin()) continue;  // a source; one with write ports ends like an algorithm (§4.8)
+                break;
+            case BlockKind::resource:  // ends with its last writer (§4.4); its version port with it
+                for (std::size_t cb = 0; cb < m.desc.size(); ++cb)
+                    for (std::size_t k = 0; k < m.resource_of[cb].size(); ++k)
+                        if (m.resource_of[cb][k] == b && m.desc[cb]->resources[k].write && !m.desc[cb]->resources[k].file)
+                            endw.push_back(end[cb]);
+                if (!output[b].empty()) w.waits[output[b][0]].push_back(end[b]);  // a fw::File has none
+                continue;
             case BlockKind::ros_output:
                 for (std::size_t i = 0; i < d.inputs.size(); ++i)
                     for (auto o : upstream(b, i)) endw.push_back(o);
@@ -370,6 +391,10 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
                 for (auto c : callers_of(b, *hd.serve_port)) hw.push_back(c);
             endw.push_back(handler[b][h]);
         }
+        // A reader ends after the writers of what it reads (§4.4): its end waits for the resource's
+        for (std::size_t k = 0; k < m.resource_of[b].size(); ++k)
+            if (m.resource_of[b][k] && !d.resources[k].write && !d.resources[k].file)  // fw::File: no order
+                w.waits[end[b]].push_back(end[*m.resource_of[b][k]]);
         // No handler waits for an upstream or a caller (only PERIOD, only latest inputs, nothing connected): the
         // block ends with its box's trigger sources (§4.3), so its ON_EOS waits for them
         bool waits = false;
@@ -492,8 +517,17 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
     m.max_wait.resize(m.desc.size());
     m.call_target.resize(m.desc.size());
     m.serve_depth.resize(m.desc.size());
+    m.resource_of.resize(m.desc.size());
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         m.call_target[b].resize(m.desc[b]->calls.size());
+        // Resource bindings (§4.4): made by expand_resources, the resource node is a block of the graph
+        m.resource_of[b].resize(m.desc[b]->resources.size());
+        if (m.desc[b]->kind != BlockKind::resource)
+            for (const auto& [port, r] : g.blocks[b].resources)
+                for (std::size_t k = 0; k < m.desc[b]->resources.size(); ++k)
+                    if (m.desc[b]->resources[k].name == port)
+                        for (std::size_t rb = 0; rb < g.blocks.size(); ++rb)
+                            if (g.blocks[rb].name == r) m.resource_of[b][k] = rb;
         m.serve_depth[b].assign(m.desc[b]->serves.size(), 0);
         m.targets[b].resize(m.desc[b]->outputs.size());
         m.queue[b].resize(m.desc[b]->inputs.size());
@@ -626,8 +660,25 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
 
 bool split_port_ref(const std::string& ref, std::string& block, std::string& port) { return split_ref(ref, block, port); }
 
+std::string resource_tap_problem(const BlockDescriptor& d, const std::string& resource, bool record,
+                                 std::optional<Duration> period, const std::string& box, const std::string& tap_record) {
+    const std::string ref = "tap on resource '" + resource + "'";
+    if (d.kind != BlockKind::resource || d.resources.empty()) return ref + ": '" + resource + "' is not a resource";
+    const auto& r = d.resources[0];
+    if (r.file) return ref + ": it is a fw::File; a file is not tapped (its content belongs to the library using it)";
+    if (!period) return ref + ": period is required (how often it is sampled; the framework does not pick one, §4.10)";
+    if (period->count() <= 0) return ref + ": period must be greater than 0";
+    if (r.wire.empty() && r.view.empty())
+        return ref + ": it is the in-process type '" + std::string(r.type) + "' (no .msg form); to tap it, declare a "
+               "view: FW_REGISTER_TYPE(<the type>, \"" + std::string(r.type) + "\", VIEW(SomeMsg, &to_msg))";
+    if (!(r.wire.empty() ? r.view_codec : r.codec))
+        return ref + ": its type was built without ROS 2, so it cannot be serialized for a tap";
+    if (record && tap_record.empty()) return ref + ": recording needs a tap_record, and box '" + box + "' has none";
+    return {};
+}
+
 std::string tap_problem(const BlockDescriptor& d, const std::string& block, const std::string& port, bool record,
-                        const std::string& box, const std::string& tap_dir) {
+                        const std::string& box, const std::string& tap_record) {
     const std::string ref = "output '" + block + "." + port + "'";
     auto out = find_output(d, port);
     if (!out) return ref + " does not exist (block type '" + d.name + "' has no output '" + port + "')";
@@ -637,7 +688,7 @@ std::string tap_problem(const BlockDescriptor& d, const std::string& block, cons
                "view: FW_REGISTER_TYPE(<the type>, \"" + std::string(p.type) + "\", VIEW(SomeMsg, &to_msg))";
     if (!(p.wire.empty() ? p.view_codec : p.codec))
         return ref + ": block type '" + d.name + "' was built without ROS 2, so the output cannot be serialized for a tap";
-    if (record && tap_dir.empty()) return ref + ": recording needs a tap_dir, and box '" + box + "' has none";
+    if (record && tap_record.empty()) return ref + ": recording needs a tap_record, and box '" + box + "' has none";
     return {};
 }
 
@@ -673,12 +724,17 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         for (int c : p.cpus)
             if (c < 0 || !cpus.insert(c).second)
                 report.errors.push_back("box '" + name + "': priority cpus must be distinct CPU numbers (0, 1, ...)");
+        if (spec.restart_on_crash && !spec.restart_backoff)
+            report.errors.push_back("box '" + name + "': on_crash: restart needs restart_backoff (how long to wait "
+                                    "before each restart)");
     }
     std::set<std::string> port_names_checked;
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         const auto& blk = g.blocks[b];
-        if (!ros_segment(blk.name))
+        if (blk.uri.empty() && !ros_segment(blk.name))  // plugin instances are named by their URI and stay in their box
             report.errors.push_back("block name '" + blk.name + "' is not a valid ROS name segment (letters, digits and _, starting with a letter)");
+        if (!blk.uri.empty() && m.desc[b]->check_source)  // a plugin's own check of its file (config:// decodes the YAML)
+            for (auto& e : m.desc[b]->check_source(*m.desc[b], blk.path, blk.fragment)) report.errors.push_back(std::move(e));
         if (!g.boxes.empty() && !g.boxes.count(m.box[b])) {
             report.errors.push_back("block '" + blk.name + "' is in box '" + m.box[b] + "', which is not declared" +
                                     (blk.box.empty() ? " (a block without a box is in the default box 'box')" : ""));
@@ -698,9 +754,8 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 if (!find_output(d, port))
                     report.errors.push_back("block '" + blk.name + "': topics binds '" + port + "', which is not a port of '" +
                                             d.name + "'");
-        } else if (d.kind == BlockKind::driver && (!blk.files.empty() || !blk.ros.empty() || !blk.params.empty())) {
-            report.errors.push_back("block '" + blk.name + "': file, topics and params apply to mcap drivers (other "
-                                    "drivers' params arrive with the filesystem layer, M4)");
+        } else if (d.kind == BlockKind::driver && (!blk.files.empty() || !blk.ros.empty())) {
+            report.errors.push_back("block '" + blk.name + "': file and topics apply to mcap drivers");
         }
         // on_error and input_timeout (§5)
         if (blk.on_error == OnError::restart) {
@@ -709,8 +764,8 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                                         "wait before each restart)");
             if (d.options.restart_process)
                 report.errors.push_back("block '" + blk.name + "': on_error: restart cannot rebuild a block that declares "
-                                        "RESTART_PROCESS in its process; use stop_box or report (fw_agent restarts the "
-                                        "process, M4)");
+                                        "RESTART_PROCESS in its process; use stop_box or report (a cleanup of its box restarts "
+                                        "the process)");
             if (d.kind != BlockKind::algorithm && d.kind != BlockKind::driver)
                 report.errors.push_back("block '" + blk.name + "': on_error: restart applies to algorithms and drivers; "
                                         "a ROS boundary block has nothing to rebuild (use stop_box or report)");
@@ -892,6 +947,28 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
     if (g.boxes.count("tap"))
         report.errors.push_back("box name 'tap' is reserved: tap topics are /fw/tap/<box>/<block>/<port> (§4.10)");
     for (const auto& t : g.taps) {
+        if (!t.resource.empty()) {  // a resource tap: its resource node
+            if (!t.output.empty()) {
+                report.errors.push_back("tap '" + t.output + "': a tap names an output or a resource, not both");
+                continue;
+            }
+            std::optional<std::size_t> b;
+            for (std::size_t k = 0; k < m.names.size(); ++k)
+                if (m.names[k] == t.resource && m.desc[k]->kind == BlockKind::resource) b = k;
+            if (!b) {
+                report.errors.push_back("tap on resource '" + t.resource + "': no resource of that name is used in the graph");
+                continue;
+            }
+            auto it = g.boxes.find(m.box[*b]);
+            const std::string dir = it == g.boxes.end() ? std::string() : it->second.tap_record;
+            if (auto why = resource_tap_problem(*m.desc[*b], t.resource, t.record, t.period, m.box[*b], dir); !why.empty())
+                report.errors.push_back("tap: " + why);
+            continue;
+        }
+        if (t.period) {
+            report.errors.push_back("tap '" + t.output + "': period applies to a resource tap; an output is tapped on every message");
+            continue;
+        }
         std::string blk, port;
         if (!split_port_ref(t.output, blk, port)) {
             report.errors.push_back("tap '" + t.output + "': outputs are written block.port");
@@ -905,7 +982,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             continue;
         }
         auto it = g.boxes.find(m.box[*b]);
-        const std::string dir = it == g.boxes.end() ? std::string() : it->second.tap_dir;
+        const std::string dir = it == g.boxes.end() ? std::string() : it->second.tap_record;
         if (auto why = tap_problem(*m.desc[*b], blk, port, t.record, m.box[*b], dir); !why.empty())
             report.errors.push_back("tap: " + why);
     }
@@ -947,17 +1024,6 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             if (in.trigger == Trigger::sync)
                 report.errors.push_back("block '" + name + "': sync input '" + in.name + "' is not supported until M5");
         }
-        for (const auto& h : d.handlers) {
-            const bool lifecycle = h.kind == HandlerKind::configure || h.kind == HandlerKind::activate ||
-                                   h.kind == HandlerKind::deactivate || h.kind == HandlerKind::cleanup;
-            if (!lifecycle) continue;
-            for (const auto& u : h.uses) {
-                report.errors.push_back("block '" + name + "': lifecycle callback '" + h.name + "' USES latest port '" +
-                                        d.inputs[u.input].name +
-                                        "', which must be fed by a filesystem source that guarantees an initial value "
-                                        "(§4.8); such sources arrive with M4");
-            }
-        }
     }
 
     // Unconnected inputs
@@ -974,8 +1040,18 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 report.warnings.push_back("ROS output '" + ref + "' is not connected; nothing is published");
                 continue;
             }
+            if (d.kind == BlockKind::fs_plugin && !in.params) continue;  // a plugin's write port: the graph writes into the ports it needs
             if (in.trigger != Trigger::latest) {
                 report.warnings.push_back("input '" + ref + "' is not connected; its handler is never triggered by it");
+                continue;
+            }
+            if (in.params) {  // a parameter port: its DEFAULTs, when every field has one (§4.8)
+                std::string missing;
+                for (const auto& f : in.params->fields)
+                    if (!f.default_text) missing += (missing.empty() ? "" : ", ") + f.key;
+                if (!missing.empty())
+                    report.errors.push_back("parameter port '" + ref + "' is not connected, and " + std::string(in.params->type) +
+                                            " has fields without DEFAULT (" + missing + "); connect a source (config://...)");
                 continue;
             }
             if (in.init) continue;
@@ -984,6 +1060,58 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                     if (u.input == i && !u.optional)
                         report.warnings.push_back("latest input '" + ref + "' is not connected and has no INIT; handler '" +
                                                   h.name + "' will never run");
+        }
+    }
+
+    // Lifecycle callbacks (§4.8): data has not flowed at configure / activate, and need not have reached every port
+    // by deactivate / cleanup; a latest port they use has a value only from a guaranteed source (or its DEFAULTs,
+    // INIT), else the parameter is fw::Optional
+    for (std::size_t b = 0; b < m.desc.size(); ++b) {
+        const auto& d = *m.desc[b];
+        for (const auto& h : d.handlers) {
+            const char* when = h.kind == HandlerKind::configure    ? "ON_CONFIGURE"
+                               : h.kind == HandlerKind::activate   ? "ON_ACTIVATE"
+                               : h.kind == HandlerKind::deactivate ? "ON_DEACTIVATE"
+                               : h.kind == HandlerKind::cleanup    ? "ON_CLEANUP"
+                                                                   : nullptr;
+            if (!when) continue;
+            for (const auto& u : h.uses) {
+                const auto& in = d.inputs[u.input];
+                if (u.optional || in.init) continue;
+                bool connected = false, guaranteed = false;
+                for (const auto& e : m.edges)
+                    if (e.to.block == b && e.to.port == u.input) {
+                        connected = true;
+                        const auto& src = *m.desc[e.from.block];
+                        guaranteed = src.kind == BlockKind::fs_plugin && src.outputs[e.from.port].guaranteed;
+                    }
+                if (guaranteed || (!connected && in.params)) continue;  // an unconnected parameter port: its DEFAULTs
+                report.errors.push_back(
+                    "block '" + g.blocks[b].name + "': " + when + " (" + h.name + ") uses latest input '" + in.name +
+                    "', which has no value then: " +
+                    (h.kind == HandlerKind::configure || h.kind == HandlerKind::activate
+                         ? "data does not flow yet"
+                         : "data may not have reached it") +
+                    "; connect it to a guaranteed source (config://... or a plugin output declared GUARANTEED), or take it "
+                    "as fw::Optional");
+            }
+        }
+    }
+
+    // Resource ports (§4.4): each is connected to a resource of its box
+    for (std::size_t b = 0; b < m.desc.size(); ++b) {
+        const auto& d = *m.desc[b];
+        if (d.kind == BlockKind::resource) continue;
+        for (std::size_t k = 0; k < d.resources.size(); ++k) {
+            if (m.resource_of[b][k]) continue;
+            std::string same;
+            if (auto it = g.boxes.find(m.box[b]); it != g.boxes.end())
+                for (const auto& [name, rs] : it->second.resources)
+                    if (rs.type == std::string(d.resources[k].type)) same += (same.empty() ? "" : ", ") + name;
+            report.errors.push_back("resource port '" + g.blocks[b].name + "." + d.resources[k].name + "' (" +
+                                    std::string(d.resources[k].type) + ") is not connected to a resource of box '" + m.box[b] +
+                                    "'" + (same.empty() ? " (it has none of this type: declare one under resources:)"
+                                                        : " (of this type: " + same + ")"));
         }
     }
 
@@ -1119,6 +1247,7 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
         m.targets.emplace_back(w.desc[b]->outputs.size());
         m.remote_of.emplace_back(w.desc[b]->outputs.size());
         m.call_target.emplace_back(w.call_target[b].size());
+        m.resource_of.emplace_back(w.resource_of[b].size());
         m.ros_in_of.emplace_back(w.desc[b]->outputs.size());
         m.ros_out_of.emplace_back(w.desc[b]->inputs.size());
         m.srv_of.emplace_back();
@@ -1129,6 +1258,8 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
         if (!local[b]) continue;
         for (std::size_t k = 0; k < w.call_target[b].size(); ++k)
             if (const auto& t = w.call_target[b][k]; t && local[t->block]) m.call_target[lb][k] = PortRef{*local[t->block], t->port};
+        for (std::size_t k = 0; k < w.resource_of[b].size(); ++k)  // resources stay within their box (checked)
+            if (const auto& r = w.resource_of[b][k]; r && local[*r]) m.resource_of[lb][k] = *local[*r];
         ++lb;
     }
 

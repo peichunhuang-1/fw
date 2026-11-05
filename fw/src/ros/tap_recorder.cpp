@@ -55,15 +55,6 @@ std::vector<std::string> field_types(const std::string& text, const std::string&
     return r;
 }
 
-std::string timestamp_name() {
-    const std::time_t t = std::time(nullptr);
-    std::tm tm{};
-    localtime_r(&t, &tm);
-    char b[32];
-    std::strftime(b, sizeof b, "%Y%m%d-%H%M%S", &tm);
-    return b;
-}
-
 }  // namespace
 
 std::string message_definition(const std::string& type) {
@@ -93,7 +84,7 @@ std::string message_definition(const std::string& type) {
 }
 
 struct TapRecorder::Impl {
-    std::string dir, box;
+    std::string box;
     std::function<void(const std::string&)> warn;
     std::string path;
     mcap::McapWriter writer;
@@ -105,14 +96,11 @@ struct TapRecorder::Impl {
 
     void ensure_open() {
         if (open) return;
-        std::filesystem::create_directories(dir);
-        const std::string base = dir + "/" + box + "-" + timestamp_name();
-        path = base + ".mcap";
-        for (int k = 2; std::filesystem::exists(path); ++k) path = base + "-" + std::to_string(k) + ".mcap";  // never overwrite
+        std::filesystem::create_directories(std::filesystem::path(path).parent_path());
         mcap::McapWriterOptions opts("ros2");
         opts.compression = mcap::Compression::Zstd;
-        const auto st = writer.open(path, opts);
-        if (!st.ok()) throw std::runtime_error("cannot create " + path + ": " + st.message);
+        const auto st = writer.open(path + ".partial", opts);
+        if (!st.ok()) throw std::runtime_error("cannot create " + path + ".partial: " + st.message);
         open = true;
     }
 
@@ -133,6 +121,7 @@ struct TapRecorder::Impl {
                                {"fw_block", ep.block}, {"fw_port", ep.port},
                                {"fw_type", std::string(ep.type)}};
         if (ep.view) meta["fw_view"] = "1";
+        if (ep.resource) meta["fw_resource"] = "1";  // a resource tap: sampled states (§4.10)
         mcap::Channel ch(ep.topic, "cdr", s->second, meta);
         writer.addChannel(ch);
         channels[tap] = ch.id;
@@ -140,9 +129,9 @@ struct TapRecorder::Impl {
     }
 };
 
-TapRecorder::TapRecorder(std::string dir, std::string box, std::function<void(const std::string&)> warn)
+TapRecorder::TapRecorder(std::string path, std::string box, std::function<void(const std::string&)> warn)
     : impl_(std::make_unique<Impl>()) {
-    impl_->dir = std::move(dir);
+    impl_->path = std::move(path);
     impl_->box = std::move(box);
     impl_->warn = std::move(warn);
 }
@@ -161,7 +150,7 @@ void TapRecorder::write(std::size_t tap, const TapEndpoint& ep, std::int64_t log
     m.data = reinterpret_cast<const std::byte*>(data);
     m.dataSize = size;
     const auto st = d.writer.write(m);
-    if (!st.ok()) throw std::runtime_error("cannot write " + d.path + ": " + st.message);
+    if (!st.ok()) throw std::runtime_error("cannot write " + d.path + ".partial: " + st.message);
     d.bytes += size;
 }
 
@@ -169,6 +158,8 @@ void TapRecorder::close() {
     if (!impl_ || !impl_->open) return;
     impl_->writer.close();
     impl_->open = false;
+    std::error_code ec;
+    std::filesystem::rename(impl_->path + ".partial", impl_->path, ec);  // complete: under its name (out:// rules)
 }
 
 std::string TapRecorder::path() const { return impl_->path; }

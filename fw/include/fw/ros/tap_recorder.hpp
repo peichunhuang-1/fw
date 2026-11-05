@@ -20,9 +20,10 @@ std::string message_definition(const std::string& type);
 
 class TapRecorder {
 public:
-    // dir: the box's tap_dir; the file is <dir>/<box>-<YYYYmmdd-HHMMSS>.mcap, created on the first write.
-    // warn reports a schema whose definition was not found (once per type).
-    TapRecorder(std::string dir, std::string box, std::function<void(const std::string&)> warn);
+    // path: the box's tap_record resolved (§4.10, out:// rules): written as <path>.partial from the first write,
+    // renamed to path when closed; a file of that name is replaced. warn reports a schema whose definition was not
+    // found (once per type). box: the fw_box channel metadata.
+    TapRecorder(std::string path, std::string box, std::function<void(const std::string&)> warn);
     ~TapRecorder();
     TapRecorder(const TapRecorder&) = delete;
     TapRecorder& operator=(const TapRecorder&) = delete;

@@ -133,7 +133,8 @@ fw::Container::Options options(Logs& logs, Sink& sink) {
 
 fw::GraphSpec chain() {
     fw::GraphSpec g;
-    g.box("b").tap_dir = "/tmp/fw-taps";
+    g.root = "/tmp/fw-taps";
+    g.box("b").tap_record = "out://b.mcap";
     g.add("r", "relay_w", "b").add("v", "relay_v", "b");
     g.connect("r.y", "v.x");
     return g;
@@ -276,7 +277,7 @@ TEST_CASE(tap_problems) {
         CHECK(has(e, "tap: output 'p.y' carries the in-process type 'fw/int32' (no .msg form); to tap it, declare a view: "
                      "FW_REGISTER_TYPE(<the type>, \"fw/int32\", VIEW(SomeMsg, &to_msg))"));
         CHECK(has(e, "tap: output 'n.y': block type 'relay_n' was built without ROS 2"));
-        CHECK(has(e, "tap: output 'r.y': recording needs a tap_dir, and box 'b' has none"));
+        CHECK(has(e, "tap: output 'r.y': recording needs a tap_record, and box 'b' has none"));
         CHECK(has(e, "tap 'q.y': unknown block 'q'"));
         CHECK(has(e, "tap 'bad': outputs are written block.port"));
     }
@@ -286,7 +287,7 @@ TEST_CASE(tap_problems) {
         g.add("r", "relay_w", "tap");
         CHECK(has(fw::Container(g, {nullptr, {}, "tap"}).validate().errors, "box name 'tap' is reserved"));
     }
-    {  // publish only needs no tap_dir; set_tap gives the same reasons
+    {  // publish only needs no tap_record; set_tap gives the same reasons
         fw::GraphSpec g;
         g.box("b");
         g.add("r", "relay_w", "b").add("p", "relay", "b");
@@ -294,7 +295,7 @@ TEST_CASE(tap_problems) {
         CHECK(errors(g).empty());
         fw::Container c(g, {nullptr, {}, "b"});
         CHECK(c.configure() == fw::Result::ok);
-        CHECK(has({c.set_tap("r.y", true, true)}, "recording needs a tap_dir"));
+        CHECK(has({c.set_tap("r.y", true, true)}, "recording needs a tap_record"));
         CHECK(has({c.set_tap("p.y", false, true)}, "carries the in-process type 'fw/int32'"));
         c.shutdown();
     }
@@ -374,4 +375,4 @@ TEST_CASE(sink_failures_and_driver_outputs) {
     c.shutdown();
 }
 
-int main() { return fwtest::run_all(); }
+int main() { fwtest::exit_leaving_threads(fwtest::run_all()); }

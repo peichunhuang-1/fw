@@ -228,7 +228,18 @@ struct Codec {
         }
     }
 
-    static inline const WireCodec value{&to_cdr, &from_cdr};
+    // Not named to_yaml: a member of that name would hide the generated function from argument-dependent lookup
+    static std::string yaml(const void* payload) {
+        if constexpr (std::is_same_v<T, W>) {
+            return to_yaml(*static_cast<const W*>(payload), false);  // the generated pkg::msg::to_yaml (ADL)
+        } else {
+            W w;
+            rclcpp::TypeAdapter<T, W>::convert_to_ros_message(*static_cast<const T*>(payload), w);
+            return to_yaml(w, false);
+        }
+    }
+
+    static inline const WireCodec value{&to_cdr, &from_cdr, &Codec::yaml};
 };
 #endif
 
@@ -246,7 +257,7 @@ struct ViewCodec {
     static std::shared_ptr<void> from_cdr(const std::uint8_t*, std::size_t, Time*) {
         throw std::logic_error("fw: a view of " + std::string(type_id<T>()) + " cannot be turned back into it");
     }
-    static inline const WireCodec value{&to_cdr, &from_cdr};
+    static inline const WireCodec value{&to_cdr, &from_cdr, nullptr};
 };
 #endif
 

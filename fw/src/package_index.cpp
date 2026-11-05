@@ -37,6 +37,7 @@ PackageIndex read_package_index(const std::string* prefixes) {
 
     std::set<std::string> seen_packages;
     std::map<std::string, std::string> block_owner;  // block -> package
+    std::map<std::string, std::string> prefix_owner; // filesystem plugin prefix -> package
     for (const auto& prefix : idx.prefixes) {
         const fs::path dir = fs::path(prefix) / "share" / "ament_index" / "resource_index" / "fw_blocks";
         std::error_code ec;
@@ -66,6 +67,17 @@ PackageIndex read_package_index(const std::string* prefixes) {
                                                  "' and '" + pkg + "'; block names must be unique");
                     }
                 }
+                if (m["blocks"] && m["blocks"].IsSequence())
+                    for (const auto& b : m["blocks"]) {
+                        if (!b["kind"] || b["kind"].as<std::string>() != "fs_plugin" || !b["prefix"] || !b["prefix"].IsScalar())
+                            continue;
+                        const std::string prefix = b["prefix"].as<std::string>(), name = b["name"].as<std::string>();
+                        if (auto lib = pm.blocks.find(name); lib != pm.blocks.end()) pm.plugins[prefix] = lib->second;
+                        auto [it, fresh] = prefix_owner.emplace(prefix, pkg);
+                        if (!fresh && it->second != pkg)
+                            idx.errors.push_back("filesystem plugin prefix " + prefix + ":// is declared by two packages, '" +
+                                                 it->second + "' and '" + pkg + "'");
+                    }
             } catch (const std::exception& e) {
                 idx.errors.push_back("package '" + pkg + "': cannot read its manifest " + pm.manifest_path + " (" +
                                      e.what() + "); rebuild the package");
@@ -93,6 +105,17 @@ std::vector<std::string> load_graph_libraries(const PackageIndex& index, const G
     std::map<std::string, std::vector<std::string>> by_library;  // library -> blocks the graph needs from it
     std::set<std::string> types;
     for (const auto& b : graph.blocks) types.insert(b.type);
+    // URI connections (§4.8): the library of each prefix's plugin; an unknown prefix is reported with the graph
+    const auto known = Registry::instance().prefixes();
+    for (const auto& e : graph.edges)
+        for (const std::string* end : {&e.from, &e.to}) {  // from: a source; to: a write (§4.8)
+            const auto sep = end->find("://");
+            if (sep == std::string::npos) continue;
+            const std::string prefix = end->substr(0, sep);
+            if (std::find(known.begin(), known.end(), prefix) != known.end()) continue;  // built in, or loaded
+            for (const auto& p : index.packages)
+                if (auto it = p.plugins.find(prefix); it != p.plugins.end()) by_library[it->second];
+        }
     for (const auto& type : types) {
         if (Registry::instance().find(type)) continue;  // linked in (built-in or already loaded)
         std::string lib;

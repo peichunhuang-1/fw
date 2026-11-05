@@ -256,7 +256,7 @@ FW_REGISTER_ALGORITHM(detect,
 - **跨行程框**：邊界轉為 ROS 2 pub/sub，接收端再進入框架排程器
   - topic 名稱 `/fw/<來源框>/<block>/<port>`，每個輸出埠一個 topic；同一輸出接到多個框時共用該 topic，各接收框各自訂閱（依用途最多兩個，見 QoS）
   - **跨框 topic 的型別為 fw 信封 `fw_msgs/msg/Envelope`**：信封時間戳記、序號、內容型別名稱、內容（原型別 `.msg` 形式的 CDR 序列化）。信封與內容各自完整保留，`header` 原樣傳遞，任何具 `.msg` 形式的型別都能跨框（不要求含 Header）。接收端核對內容型別名稱，不符（兩框的 block 版本不一致）時依 `type_mismatch` 計入統計並記錄
-  - **序號**：每個 publisher 從 1 起遞增；接收端看到缺口即計入「傳輸遺失」（best_effort 連線丟了多少筆因此可見）；序號變小表示送出端重啟，接收端重新起算，不計遺失；送往 latest 埠的 subscription 不計缺口（latest 只取最新一筆，略過的不算遺失，不論 QoS）
+  - **序號**：每個 publisher 從 1 起遞增；接收端看到缺口即計入「傳輸遺失」（best_effort 連線丟了多少筆因此可見）；每筆信封另帶送出端行程的 **run id**（M4 S8），run id 改變表示送出端行程重啟，接收端重新起算，不計遺失；送往 latest 埠的 subscription 不計缺口（latest 只取最新一筆，略過的不算遺失，不論 QoS）
   - `/fw/<box>/...` 跨框 topic 屬框架內部，外部 ROS 工具看到的是信封型別；要以原型別觀察或錄製內部資料用 tap，其 topic 為 `/fw/tap/<box>/<block>/<port>`，原型別（§4.10）。`tap` 因此不可作為行程框名稱。與外部節點互通的 topic（ROS 輸入、transport 對外）一律為原型別
   - 序列化在執行完處理函式的 worker 上進行（與框內送出同一時機，R4），每個跨框輸出的序列化時間計入統計；之後如有需要再改為每框一條送出執行緒
   - 圖描述整張圖（所有行程框），每個 `fw_container` 讀同一份圖、只執行自己的行程框
@@ -265,7 +265,7 @@ FW_REGISTER_ALGORITHM(detect,
     - 接收端依用途最多兩個 subscription：送往 latest 埠的用 transient_local，只送進 latest 埠，於 activate 時建立、deactivate 時釋放（每次啟用都重新取得上游最後一筆，停用期間被拒收的更新因此不會遺失）；送往 trigger / sync 埠的用 volatile，configure 時建立。同一輸出在同一接收框同時接了兩種埠時才會有兩個，避免重啟後過期的那一筆觸發處理函式；兩者各自追蹤序號，新建立時重新起算，不計遺失
     - 圖上把接 latest 埠的連線覆寫為 best_effort 時警示：DDS 不保證 best_effort 能把歷史送給後加入的訂閱者，後啟動的框可能拿不到值
     - 送出端每個輸出的 DDS writer 保留最近 depth 筆序列化內容（只接 latest 埠時為 1 筆），不隨接收框數增加；同一輸出也接了 `STREAM(n)` 或較深的佇列時，後啟動的 latest 訂閱者會一次收到這些歷史，latest 埠只留最後一筆，結果仍正確；兩框都重啟時，上游重新送出前下游仍沒有值
-    - 文件說明：大型狀態（地圖等）優先同框以 `Snapshot` / `fw::Shared` 零複製存取；需要跨框時送局部、降解析度的版本或變更事件，代價主要在每次的序列化與傳輸。跨框輸出統計每筆序列化大小（總量、最大值），可據此找出過大的輸出。activate 後上游的最後一筆要等 DDS 配對完成才會到達，第一次啟動時用到該 latest 埠的處理函式會受阻一小段時間，屬預期行為（受阻時間計入統計）
+    - 文件說明：大型狀態（地圖等）優先同框以快照 / `fw::Shared` 零複製存取；需要跨框時送局部、降解析度的版本或變更事件，代價主要在每次的序列化與傳輸。跨框輸出統計每筆序列化大小（總量、最大值），可據此找出過大的輸出。activate 後上游的最後一筆要等 DDS 配對完成才會到達，第一次啟動時用到該 latest 埠的處理函式會受阻一小段時間，屬預期行為（受阻時間計入統計）
     - 覆寫只存在於圖（程式碼宣告預設、圖覆寫，同佇列與 `MAX_WAIT` 的「圖 > 埠 > block」），不回寫程式碼，編輯器顯示實際生效的 QoS 與其來源。加強（best_effort → reliable、加大 depth）允許；削弱 `STREAM(n)` 的保證（改為 best_effort 或 depth 小於 n）為載入錯誤，要削弱須改程式碼（接 latest 埠的連線除外：latest 本來就只取最新一筆，見附錄 C）
 - 時鐘：統一走 ROS 2 時鐘（支援 `use_sim_time`），重播 mcap 時使用模擬時間。**原則**：與資料語意有關的時間（時間戳記、`PERIOD` / `ON_PERIOD`、`SYNC_TIMEOUT`、`input_timeout`）用 ROS 時鐘；防止卡死的逾時與效能量測（呼叫 `TIMEOUT`、`stop_timeout`、跨框 EOS 逾時 `eos_timeout`、阻塞偵測）用實際時間，因為模擬時間在 `lossless` 下會凍結
 
@@ -359,7 +359,7 @@ FW_REGISTER_ALGORITHM(detect,
   - driver：`ctx.eos()` 後再 `emit` 為錯誤（拋出例外），之後返回 `run()` 為正常結束。未呼叫 `ctx.eos()` 即結束（error）時視為「資料流帶錯誤結束」，照樣往下游送 EOS；設 `on_error: restart` 且仍會重啟時不送，放棄重啟時才送
   - `ON_EOS` 用到的 latest 沒有值而不呼叫、拋出例外、或 block 因重啟失敗沒有實例時：block 為 error，照樣結束並往下游送 EOS
   - deactivate 期間不再呼叫新的 `ON_EOS`（停止不是資料流結束），執行中的照常完成；再次 activate 時 EOS 狀態全部重設（driver 重新執行 `run()`，等於重新跑一輪）
-  - **跨框**：每個框以 `/fw/<box>/flow` 發布**目前狀態**（`fw_msgs/msg/Flow`：每個跨框輸出是否已結束及最後一筆的序號），reliable、transient_local、depth 1，狀態改變時與每次 activate 時重新發布（activate 時只重設「已結束」；序號跨輪累計不歸零，接收端拿它和信封序號比對）。只保留目前狀態而非事件歷史：transient_local 的歷史由送出端行程自己保存，晚加入的接收端收到的必為活著的送出端的最新狀態，不會收到上一輪的 EOS。接收端看到序號等於回報序號的那筆資料，且該筆已送進框內（或被拒收）之後，即視為該連線結束（EOS 不會超前最後一筆資料）（中間遺失的照常計入傳輸遺失）；最後一筆本身遺失時，於行程框設定 `eos_timeout`（實際時間，預設 5 s）後結束並記錄缺少的筆數。送出端開始新的一輪時，接收端已結束的 block 不會恢復，需重新 activate（文件說明）。**送出端行程重啟**（崩潰後重新啟動，序號從 1 開始）：結束時回報的序號小於接收端已見序號時，視為送出端已重啟，已見序號歸零，之後只在收到序號**剛好等於**回報值的那筆時結束（舊行程遲到的資料序號較大，不會誤判），否則等 `eos_timeout`。不需要新增欄位。只在 Flow 回報「已結束」時判斷：activate 時發出的「未結束」Flow 與資料是不同 topic，到達順序不保證，用它偵測重啟會在 Flow 晚到時誤把已見序號歸零。**剩下的缺口**（文件說明）：送出端在 EOS 前崩潰並重啟、新一輪結束時的序號剛好等於舊的已見序號、且 Flow 比資料先到時，仍會提早結束；M3 沒有自動重啟，極少發生，M4 在信封與 Flow 加上行程的 run id 後解決。job 模式下所有跨框連線為 reliable
+  - **跨框**：每個框以 `/fw/<box>/flow` 發布**目前狀態**（`fw_msgs/msg/Flow`：每個跨框輸出是否已結束及最後一筆的序號），reliable、transient_local、depth 1，狀態改變時與每次 activate 時重新發布（activate 時只重設「已結束」；序號跨輪累計不歸零，接收端拿它和信封序號比對）。只保留目前狀態而非事件歷史：transient_local 的歷史由送出端行程自己保存，晚加入的接收端收到的必為活著的送出端的最新狀態，不會收到上一輪的 EOS。接收端看到序號等於回報序號的那筆資料，且該筆已送進框內（或被拒收）之後，即視為該連線結束（EOS 不會超前最後一筆資料）（中間遺失的照常計入傳輸遺失）；最後一筆本身遺失時，於行程框設定 `eos_timeout`（實際時間，預設 5 s）後結束並記錄缺少的筆數。送出端開始新的一輪時，接收端已結束的 block 不會恢復，需重新 activate（文件說明）。**送出端行程重啟**（M4 S8 定案）：每個行程（`fw_container` 內層）啟動時產生 64-bit 隨機 run id，寫入每筆信封（`Envelope` 欄位順序 `stamp, seq, run, type, payload`，三個 8-byte 欄位在前）與 Flow 的每個輸出（回報 (run, 最後序號)）。接收端以 (run, 序號) 比對：只在收到 run 相同、序號等於回報值的那筆（已送進框內或被拒收）時結束，其他 run 的資料不影響 EOS 判斷；否則等 `eos_timeout`。M3 以「回報序號小於已見序號」推斷重啟的規則刪除，原本「新一輪結束序號剛好等於舊的已見序號」的缺口因此補上。mcap 中的舊格式信封 channel 依 schema 的訊息定義判斷（定義中沒有 `run` 即以舊排列解碼，run 視為 0）；新錄的檔一律為新格式job 模式下所有跨框連線為 reliable
   - **框結束**：所有 block 結束且框閒置。`mode: service` 留在 active；`mode: job` 由 `fw_container` 依序 deactivate、cleanup 後結束，結束碼 0（全部正常）或 4（任一 block 為 error）。job 模式的 launch 檔在任一框以非零結束碼結束時停止所有框
   - 之後加入時的約束：每個 block 的收尾與 deactivate 的排空共用同一組函式（M5 的 sync / `SYNC_TIMEOUT` 兩邊同時生效）；資源的等待關係加入同一張等待圖（M4）；編譯期融合須通過同一組 EOS 測試（M7）；`lossless` 重播的 `ON_EOS` 時間戳記為最後一筆資料的時間（M3 mcap driver）
 
@@ -381,9 +381,9 @@ FW_REGISTER_ALGORITHM(detect,
 
 ### 4.4 共享狀態
 
-大型、需多方存取的狀態（如 RAM 中的地圖）提供兩種正式 API；另有由 filesystem 層提供的檔案資源 `fw::File`（見本節末）：
+大型、需多方存取的狀態（如 RAM 中的地圖）提供兩種正式用法（快照與 `fw::Shared<T>`，共用同一套 copy-on-write 型別 `fw::TiledMap`）；另有由 filesystem 層提供的檔案資源 `fw::File`（見本節末）：
 
-| | `fw::Snapshot<T>` | `fw::Shared<T>` |
+| | 快照（COW 型別經輸出埠流動） | `fw::Shared<T>` |
 |---|---|---|
 | 模型 | 不可變快照，切塊 copy-on-write | 可原地修改的共享資源，讀寫鎖 |
 | 寫入者 | 單一 | 多個 |
@@ -391,17 +391,45 @@ FW_REGISTER_ALGORITHM(detect,
 | 範圍 | 僅限同一行程框（行程內型別）；跨框需由 block 另行輸出可序列化版本（§4.5） | 僅限同一行程框 |
 | 適用 | 讀多寫少、更新局部（建圖 → 定位／規劃） | 多寫入者、高頻原地更新（大型稠密 voxel 融合） |
 
-#### `fw::Snapshot<T>`：切塊不可變快照
+#### 快照：COW 型別經輸出埠流動
 
 ```
-Snapshot v1 ──► [tile0][tile1][tile2][tile3]     每個 tile = shared_ptr<const Tile>
-Snapshot v2 ──► [tile0][tile1'][tile2][tile3]    只複製被改的 tile，其餘共用
+v1 ──► [tile0][tile1][tile2][tile3]     每個 tile = shared_ptr<const Tile>
+v2 ──► [tile0][tile1'][tile2][tile3]    只複製被改的 tile，其餘共用
 ```
 
-- 寫入者每次更新只複製被改動的 tile，輸出新的 `Msg<const Snapshot<T>>`（傳遞成本為一個指標）
-- 讀取者以 `latest` 埠取用；持有中的舊版本在放開前不會被釋放，無需鎖
-- 圖層級規則：同一快照只能有一個寫入者，由編輯器檢查
-- 多個來源要更新同一快照時，建議模式為「各來源輸出編輯指令 → 單一 owner block 合併」；若無法如此拆分，改用 `fw::Shared<T>`
+- **沒有獨立的 `Snapshot` 型別**（M4 S5 定案）：輸出埠本來就以指標傳 `Msg<const T>`，快照即「COW 型別的值從輸出埠送出、讀取端以 `latest` 取用」。同一個型別（如 `VoxelGrid`）可作為資源、block 輸出、地圖 plugin 輸出，型別 ID 一致，下游不需區分來源
+- 寫入者（通常是 block 自己持有的成員）修改後以 `out = map_` 送出：複製只複製索引的根，tile 共用；之後再修改時才複製被改到的 tile
+- 讀取者持有中的舊版本在放開前不會被釋放，無需鎖
+- 單一寫入者由結構保證（一個輸出只屬於一個 block、fan-in 禁止），不另做檢查；下游收到後修改再送出是新的一條系譜
+- 多個來源要更新同一份狀態時，建議模式為「各來源輸出編輯指令 → 單一 owner block 合併」；若無法如此拆分，改用 `fw::Shared<T>`（可搭配 `versioned`）
+
+#### `fw::TiledMap<Key, Tile, Hash>` 與 COW 型別（M4 S5 定案）
+
+```cpp
+fw::TiledMap<Key, Tile, Hash = std::hash<Key>>
+const Tile* find(const Key&) const;     // 唯讀
+fw::TileRef<Tile> edit(const Key&);    // 需要時先複製 tile；不存在時預設建構；以 ->、[]、set() 使用
+bool erase(const Key&);
+std::size_t size() const;
+void for_each(fn(const Key&, const Tile&)) const;
+void for_each_changed(const TiledMap& older, fn) const;   // 共用的子樹直接跳過，成本與差異成正比
+
+struct VoxelGrid { double res; fw::TiledMap<Idx3, Block> tiles; };
+FW_COW_TYPE(VoxelGrid, res, tiles);     // 列出全部成員，依宣告順序
+```
+
+- **稀疏的 key → tile**：tile 大小由使用者的 `Tile` 型別決定（如 `std::array<Voxel, 16*16*16>`），座標換算成 key 由使用者處理，框架不提供網格 helper
+- **索引為持久化 hash trie（32 叉）**：複製整張 map 為 O(1)；寫入一個 tile 複製 O(log₃₂ n) 個索引節點加該 tile，成本與寫入範圍成正比、不隨地圖大小增加
+- **複製時兩邊換新 token**：每個 TiledMap 帶擁有者 token，tile 與索引節點記錄建立它們的 token；`edit()` 遇到同 token 的直接原地改，否則先複製再蓋上自己的 token（同一次修改中同一 tile 只複製一次）。複製時副本與來源都換新 token（atomic），因此使用者結構的預設複製建構即正確，同一份處理函式在 `writer_pref`（原地）與 `versioned`（改副本）下都能用，`fw::Write<T>` 型別不變
+- 文件說明：
+  - 不小心的複製（傳值給 helper、`auto m = map_;`）會讓來源之後每個改到的 tile 多複製一次（每個 tile 一次，不累積）
+- **`fw::TileRef<Tile>`**：`edit()` 不回傳 `Tile&`，回傳只有 `->`、`[]`、`set()` 的 TileRef（沒有 `*`，寫不出 `auto& t = *ref`）。每次使用都比對 map 的 epoch，失效後使用即拋例外（錯誤，於寫入前擋下，走處理函式的 `on_error`）。失效條件：map 被複製、指派、move、`erase`、銷毀；框架在資源寫入的處理函式返回時（`versioned` 發布前、`writer_pref` 放鎖時）使其失效，因此取自資源的 TileRef 只在該次呼叫內有效。`edit` 其他 key 不會使它失效（tile 各自配置，路徑複製只動索引節點）
+- API 不提供 tile 的 `shared_ptr`：要留住舊 tile 唯一的方式是複製 map
+- **`FW_COW_TYPE(T, 成員...)`**：宣告使用者結構為 COW 型別，須依宣告順序列出全部成員。編譯期檢查：每個成員只能是 `fw::TiledMap`、另一個 COW 型別或 trivially copyable 型別（純數值、`std::array` 等）；以成員位移與 `sizeof` 的排列比對漏列的成員。因此 `std::vector` 成員（每次寫入整份複製）、`vector<TiledMap>`（構造後才建立的 map）、自製的 `shared_ptr` 共用都在編譯期擋下。`fw::TiledMap` 本身即為 COW 型別
+  - 檢查不到的：漏列的成員剛好落在對齊空隙且小於 8 位元組（只可能是純數值，不留住資料）
+- registry 記錄型別是否為 COW 型別，manifest 的型別資訊一併列出
+- `fw::TfBuffer` 已是不可變值，維持現有實作與 API
 
 #### `fw::Shared<T>`：多寫入者共享資源
 
@@ -428,10 +456,10 @@ FW_REGISTER_ALGORITHM(fuse,
   | `writer_pref`（預設） | 最多等一次短的寫入 | 不會飢餓 | 寫入皆為短操作 |
   | `versioned` | 永不阻塞，取得最近一次發布的**完整版本**（可能稍舊） | 寫入者之間排隊；每次寫入複製被改的 tile 後發布新版本 | 讀取端重視即時、資料可切塊（voxel、格點地圖） |
 
-  `versioned` 要求型別支援 copy-on-write（如框架提供的 `fw::TiledMap<T>`）；寫入者經 `fw::Write<T>` 取得的是 copy-on-write 編輯器，而非原地修改
-  - **複製成本**：只複製單次寫入改到的 tile，未改動的 tile 新舊版本共用，舊版本在最後一個讀取者釋放後以參考計數回收；成本與單次寫入範圍成正比，不隨地圖大小或執行時間累積。同一次函式呼叫內的多次修改合併為一個版本，同一 tile 只複製一次；tile 大小由 `fw::TiledMap<T>` 設定
+  `versioned` 要求 COW 型別（`fw::TiledMap` 或 `FW_COW_TYPE`，不是則載入錯誤）；寫入者經 `fw::Write<T>` 取得的是最新版本的 COW 副本，而非原地修改
+  - **複製成本**：只複製單次寫入改到的 tile，未改動的 tile 新舊版本共用，舊版本在最後一個讀取者釋放後以參考計數回收；成本與單次寫入範圍成正比，不隨地圖大小或執行時間累積。同一次函式呼叫內的多次修改合併為一個版本，同一 tile 只複製一次；tile 大小由 `Tile` 型別決定
   - 文件說明：會一次改寫大範圍的資源（如迴路閉合後整張地圖修正）改用 `writer_pref`，或在演算法設計上避免大範圍改寫（如以子圖位姿表達修正，tile 內容不動）
-  - 框架統計各資源同時存活的版本數，超過門檻時警示（通常是讀取者長時間持有舊版本）
+  - 框架統計各資源被舊版本或副本留住的 tile 數，設了 `max_retained_tiles` 時超過即警示（見下方 S5 實作規則）
 
   另可於 block 註冊時宣告非阻塞讀取 `RESOURCES(("atlas", Atlas, read, NONBLOCKING))`：參數型別為 `fw::Optional<fw::Read<T>>`，寫入者持鎖時不等待、參數為空，由演算法自備替代方案。適用任何資料結構（如指標交錯的 Atlas），不需複製
 
@@ -441,6 +469,28 @@ FW_REGISTER_ALGORITHM(fuse,
     grid:  { type: VoxelGrid, policy: versioned }
   ```
 - 可選擇輸出「版本變更」事件埠，讓讀取者以 `trigger` 在資源更新後執行
+- **`versioned` 實作規則**（M4 S5 定案）：
+  - **讀取者**：永不等待、不進等待名單；處理函式開始時固定最新發布版本（`shared_ptr<const T>`），整次呼叫看到同一版，返回後放開；`fw::Read<T>` 型別不變。`NONBLOCKING` 讀取接到 `versioned` 資源允許、參數一定有值、不警示
+  - **寫入者**：沿用 FIFO 等待名單，只與其他寫入者互斥；取得最新版本的 COW 副本，返回後發布（替換目前版本）再送出 `.version`。全取或不取時，`versioned` 的讀不占任何鎖，寫占寫入者位置；生命週期回呼、重啟、寫入者先於讀取者結束照 S4 規則
+  - **例外**：`versioned` 不發布副本，整次寫入等於沒發生；`writer_pref` 會留下改了一半的內容（文件說明兩者差別）
+  - **生命週期回呼**：與資料處理函式一樣經全取或不取取鎖（轉換期間沒有資料流動，鎖一定可取）；`versioned` 的寫入同樣在成功時發布，但不送版本事件（同 S4：生命週期的寫入不送 `.version`）
+  - **留住的 tile 統計**（只用於統計與警示，不影響生命週期：tile 仍由參考計數回收）：每個 tile 建立時記到建立它的 map 的帳戶，只記一次；複製出的 map 拿新帳戶。框架依 `FW_COW_TYPE` 的成員清單，在構造資源後與每次發布前把資源的所有 map 綁到資源帳戶，發現某成員的 tile 屬外來帳戶（整張指派 / move / swap 進來）時整批改記到資源（O(n)）。歸屬跟著 map 走，與執行緒、範圍無關
+    - `current` = 目前版本的 tile 數（各成員 `size()` 加總）；`retained` = 記在資源帳戶、但不在目前版本中的 tile（被舊版或副本留住），兩者皆精確
+    - 位元組數 = tile 數 × `sizeof(Tile)`，標示為近似值（Tile 內部的 heap 不計）；索引節點不計
+    - 另列全框的 TiledMap tile 總數（block 自己送出的快照不歸給資源，總數仍精確）
+    - 警示：資源設了 `max_retained_tiles: N` 才發出，無預設值；只在剛超過時警示，回到門檻內後再超過才再警示
+- **實作規則**（M4 S4 定案）：
+  - **圖上的寫法**：資源宣告在行程框的 `resources:` 下（`atlas: { type: Atlas }`），以連線接到 block 的資源埠（`atlas -> tracking.atlas`）；讀或寫由 block 的 `RESOURCES` 決定。資源與 block 共用名稱空間。資源埠未接、型別不符、跨框、一個 block 的兩個資源埠接到同一資源為載入錯誤。S4 以 `T` 的預設建構產生初始內容；`store:` 見下方 `fw::File` 的實作規則（M4 S7）
+  - **參數**：`read` 對應 `fw::Read<T>`、`write` 對應 `fw::Write<T>`（不符為編譯期錯誤）；單一處理函式的簡寫依 INPUTS、RESOURCES、OUTPUTS 的順序；`NONBLOCKING`（只限 read）為 `fw::Optional<fw::Read<T>>`
+  - **取鎖**：處理函式執行前取得它 `USES` 的所有鎖，全部取得或一個都不拿（取到一半即放回），不會拿著部分鎖等其他鎖，因此不會死結；取不到時工作掛在該資源的等待名單上，worker 去做別的事，資源釋放時依名單順序重試。處理函式返回後先放鎖再送輸出。鎖為框架自己的計數器（需要試取與等待名單）
+  - **公平性**：等待名單依到達順序（FIFO）。比等待中的寫入者先到的讀取者先執行，後到的排在寫入者後面；讀寫雙方都不會被餓死
+  - **生命週期**：configure 時於所有 block 之前建立，cleanup 時於所有 block 之後銷毀；block 重啟時資源保留；生命週期回呼可 `USES` 資源並照樣取鎖
+  - **與 EOS、排空的互動**：等鎖算未完成的工作（框不會因此被判定為靜止）。處理函式內沒有會等待的操作（`ctx.call()` 為非同步、`fw::parallel_for` 不取鎖），例外時照樣放鎖，因此鎖一定會被放開；唯一的例外是處理函式卡住不返回，與資源無關，屬 watchdog（§8），deactivate 受 `stop_timeout` 限制
+  - **版本事件埠**：每個資源自帶輸出 `<資源>.version`（`fw::ResourceVersion`，遞增版本號），寫入的處理函式放鎖後送出，時間戳記沿用該次寫入的觸發時間戳記；可接到 trigger 埠。所有寫入者結束後才結束；寫入者 → 版本 → 寫入者算環上的邊
+  - **寫入者先於讀取者結束**：加入 R6 等待圖（讀取者的結束等待所有寫入者的結束），因此互相讀寫成環（A 寫 R1 讀 R2、B 寫 R2 讀 R1）、寫入者被自己資源的版本埠觸發，都在載入時報錯；寫入者永不結束時，讀取者的 `ON_EOS` 永遠不會被呼叫的警示同樣適用。互相讀寫的環若之後證明需要，再考慮讓資源埠選擇不參與 EOS 排序
+  - **統計**：每個資源的讀 / 寫取得次數、等鎖時間與持有時間（直方圖，含最大值）；不設持有太久的門檻（框架不猜），由編輯器顯示
+  - manifest 列出 block 的 `RESOURCES`（名稱、型別、讀寫、`NONBLOCKING`）
+  - 實作要點：同時鎖住涉及的所有資源的內部鎖（依位址固定順序）後一次決定「全取或排隊」，別人看不到短暫持有又放回的鎖，不會漏掉喚醒；喚醒在放開 block 鎖之後統一處理；排隊中的 block 若已不能執行（停止、重啟、資料被丟棄）即離開名單，不擋住後面的人；`ON_EOS` 與重啟時的生命週期回呼不經分派，於執行時依同一名單等待取鎖
 - 跨行程框存取由編輯器擋下；需跨行程共享時，由某個 block 定期匯出可序列化版本
 - 注意：鎖在整個函式呼叫期間持有；長時間持有會延後其他存取者，避免長時間持有資源是使用者的責任，框架不做阻擋，文件需說明
 
@@ -457,7 +507,7 @@ void Rtabmap::on_configure(const RtabParams& p, fw::File& db) { rtabmap_.init(p,
 ```
 ```yaml
 resources:
-  db: { plugin: "data://maps/site.db", create_if_missing: true, backup_on_open: true }
+  db: { plugin: "data://maps/site.db", create_if_missing: true, backup_on_open: true, keep: 5 }
   # 重播用的圖：db: { plugin: "data://maps/site.db", copy_on_open: true }   不會改到原檔
 ```
 
@@ -475,6 +525,20 @@ resources:
 - 函式庫內部的 IO 是否阻塞，框架無法控制，由 block 自行負責；能用寫入埠的情況（只在結束時存檔）優先使用寫入埠
 - 函式庫在檔案中另存參數時（如 RTAB-Map 可從資料庫載入上次的參數），block 包裝層必須關閉該行為，參數只來自 `config://`（見 §5 第三方函式庫整合原則）
 - 跨行程框：各行程框以各自的資源節點綁定同一 URI，獨占規則跨框一併檢查
+- **實作規則**（M4 S7 定案，F1–F13）：
+  - **宣告**（F1）：`read` 對應 `const fw::File&`、`read_write` 對應 `fw::File&`；`fw::File` 用 `write` / `NONBLOCKING`、`fw::Shared` 用 `read_write` 為編譯期錯誤。不上鎖、不進等待名單、沒有 `.version` 埠、不加入「寫入者先於讀取者結束」；任何處理函式皆可 `USES`。介面只有 `path()`、`uri()`
+  - **圖上寫法**（F2）：資源寫 `plugin:` 即為 `fw::File`，與 `type:` 同寫為錯誤；`plugin` 目前只接受 `data://`（自訂檔案 plugin 暫不提供）；`data://` 接到一般埠為錯誤
+  - **資料夾**（F3）：URI 以 `/` 結尾為資料夾，備份與複本為整個資料夾的遞迴複製
+  - **`fw::Mmap<T>`**（F4）：延後，有實際需求再做
+  - **狀態標記**（F5）：`<檔案>.backups/state.json`（`state: open / clean`、`box`、`pid`、`since`），未開備份也建立；configure 時寫 `open`，所有使用者 cleanup 完成後寫 `clean`；block 重啟不改標記。實作時決定：沒有 `state.json`（第一次由 fw 管理）視為 clean；任一使用者 cleanup 拋出例外，或 configure 中途失敗，都不寫 clean（下次依 `after_crash` 處理）；只有 `read` 使用者時不寫標記
+  - **開檔順序**（F6）：讀標記 → `backup_on_open` 時備份目前檔案（依標記標 clean / after_crash，崩潰時的檔案因此保留）→ after_crash 時依設定：`use_as_is` 照用並轉 degraded；`restore_last_clean` 改用最新一份 clean（且驗證通過）的備份，沒有可用備份則 configure 失敗並回報 error。備份檔名 `<YYYYmmdd-HHMMSS>-<clean|after_crash><副檔名>`，先寫 `.partial` 再改名
+  - **選項組合**（F7，皆為載入錯誤）：`restore_last_clean` 需要 `backup_on_open`；`copy_on_open` 不可與 `backup_on_open`、`after_crash`、`create_if_missing` 同用；只有 `read` 使用者的資源不可寫 `backup_on_open`、`after_crash`、`create_if_missing`
+  - **`keep`**（F8）：`backup_on_open` 時必填，框架不猜預設值
+  - **`copy_on_open`**（F9）：複本在 `<檔案>.backups/copy-<box>-<start>`，cleanup 時刪除，崩潰留下的複本於下次開檔時刪除；使用者拿到複本，可為 `read_write`；複本不計入原檔的單一寫入者檢查（原檔只被讀）
+  - **驗證函式**（F10）：`FW_REGISTER_FILE_VALIDATOR("sqlite", fn)`（`fn(path)` 回傳成功或錯誤字串）寫在 block 函式庫；圖上明寫 `validate: sqlite`，不依副檔名猜；名稱未註冊為載入錯誤；只用於挑選還原的備份；框架不內建 sqlite 驗證
+  - **跨框**（F11）：選項只寫在 `read_write` 那一框的綁定，`read` 框只能寫 `plugin:`；`read` 框開檔時檔案不存在為 configure 錯誤。已知限制：跨框沒有啟動順序，寫入框建立或還原檔案時，另一框的讀取者可能看到舊檔或不存在，文件說明、框架不處理
+  - **`fw data`**（F12）：`fw data backups <uri>`、`fw data restore <uri> --backup <n>` 經 `fw_agent` 執行，專案根同 `fw params`；每個容器連上時回報它持有的 `fw::File` 實際路徑，有連線中的容器持有即拒絕；還原前先把目前檔案備份一份（標示依 `state.json`）
+  - **資源的 `store:`**（F13）：`atlas: { type: Atlas, store: "data://maps/atlas.bin", keep: 3 }`。型別以 ADL 提供 `fw_save(const T&, const std::filesystem::path&)` / `fw_load(T&, const std::filesystem::path&)`，註冊資源埠時編譯期偵測（同 `cow_ops`），沒有卻寫 `store:` 為載入錯誤。configure 時載入（不存在時需 `create_if_missing` 才以預設建構，否則錯誤）；cleanup 時於所有使用者結束後儲存（`.partial` → fsync → 改名），`versioned` 存最後版本。整檔原子寫入，崩潰不會留下半寫的檔案，因此 `after_crash` 不適用（寫了為錯誤），`backup_on_open` / `keep` 照用。執行中定期或手動存檔暫不提供（需另設觸發埠）。實作時決定：configure 失敗或有使用者 cleanup 拋出例外時不儲存（警示），檔案維持上次的內容
 
 ### 4.5 型別系統與 IDL
 
@@ -495,7 +559,7 @@ ROS 2 topic 只能傳遞以 `.msg` 定義、有序列化程式碼的型別。以
   - 其餘型別以 `FW_REGISTER_TYPE(Atlas, "slam/Atlas")` 註冊；名稱不可含 `/msg/`、`/srv/`（避免與 `.msg` 撞名，編譯期檢查）
   - 有 `.msg` 形式的自訂型別以第三個參數宣告：`FW_REGISTER_TYPE(fw::Image, "fw/Image", sensor_msgs::msg::Image)`；轉換沿用 ROS 標準的 `rclcpp::TypeAdapter` 特化（REP 2007），未提供時編譯期錯誤
   - 行程內型別可改以第三個參數宣告**檢視**，供 tap 使用：`FW_REGISTER_TYPE(slam::Atlas, "slam/Atlas", VIEW(slam_msgs::msg::AtlasSummary, &atlas_summary))`，轉換函式為 `void atlas_summary(const slam::Atlas&, slam_msgs::msg::AtlasSummary&)`（同 TypeAdapter 的方向與參數順序）。檢視是單向、可有損的（如只取關鍵幀位姿、轉成 `visualization_msgs/MarkerArray` 給 RViz），型別仍是行程內型別：不可跨框、tap 錄下的內容不能重播回原型別。`.msg` 形式與檢視擇一宣告
-- **行程內型別**：沒有 `.msg` 形式（不是 `.msg` 型別、也未以 `FW_REGISTER_TYPE` 宣告 `.msg` 形式）的型別即為行程內型別，由框架自動判定，不需標記：`slam/Atlas`、`cv::Mat`、`Snapshot`、`Shared`、內建數值型別（`fw/int32` 等）皆是。行程內型別不可跨行程框；宣告了檢視才可 tap（錄製 / 發佈檢視內容）。需重播或跨行程時，由 block 另行輸出可序列化版本
+- **行程內型別**：沒有 `.msg` 形式（不是 `.msg` 型別、也未以 `FW_REGISTER_TYPE` 宣告 `.msg` 形式）的型別即為行程內型別，由框架自動判定，不需標記：`slam/Atlas`、`cv::Mat`、`fw::TiledMap` 與 COW 型別、內建數值型別（`fw/int32` 等）皆是。行程內型別不可跨行程框；宣告了檢視才可 tap（錄製 / 發佈檢視內容）。需重播或跨行程時，由 block 另行輸出可序列化版本
 - **跨框型別**：須具 `.msg` 形式（行程內型別不可跨框，載入時檢查）；信封時間戳記由 fw 信封另外攜帶，不要求型別含 Header（§4.3）。描述子仍記錄 `.msg` 形式最上層是否含 `std_msgs/Header header`（巢狀欄位中的 Header 不算），供 ROS 邊界 `stamp: envelope` 使用
 - 自訂 IDL 產生器（同時產生 C++ 結構、`.msg`、TypeAdapter、protobuf/JSON）延至 transport 階段，視需要再做
 
@@ -546,7 +610,7 @@ ROS 2 topic 只能傳遞以 `.msg` 定義、有序列化程式碼的型別。以
 - **TF 輸入**：拆成兩個 block，重播時以 mcap driver 的 TFMessage 埠取代 `tf_in`（埠一致可互相替換）
   - `tf_in`：ROS 輸入，輸出 `tf`、`tf_static`（`tf2_msgs/TFMessage`），QoS 同 tf2_ros 的 listener
   - `tf_buffer`：一般演算法 block，輸入 `tf`、`tf_static`，輸出行程內型別 `fw::TfBuffer`，演算法以 `latest` 讀取；行程內型別不可跨框，因此每個用到它的行程框各一份
-  - `fw::TfBuffer` 為不可變的值：每條 parent→child 邊的歷史切成小塊，更新時只複製最後一塊（Snapshot 做法），讀取的 block 拿到該時刻一致的 TF 樹。不使用 `tf2::BufferCore`（可變、無法便宜複製）；泛用的 `fw::Snapshot<T>` 完成後可改用，API 不變
+  - `fw::TfBuffer` 為不可變的值：每條 parent→child 邊的歷史切成小塊，更新時只複製最後一塊（快照做法），讀取的 block 拿到該時刻一致的 TF 樹。不使用 `tf2::BufferCore`（可變、無法便宜複製）；`fw::TiledMap` 完成後維持現有實作（M4 S5 決定，改寫沒有好處）
   - 查詢 `lookup(target, source, time)` 語意比照 tf2：`time = 0` 為兩者共同的最新時間，線性內插與 slerp；失敗回傳原因（未知 frame、不相連、超出時間範圍）。參數 `cache` 預設 10 s（tf2 預設）
   - 每筆 TFMessage 更新一次，信封時間戳記取該筆中最新的 transform 時間；只有 static 時取接收當下的 ROS 時鐘
   - 用於接入只以 TF 發布的資料（如只發 odom→base_link TF 的底盤）；框架內的感測器外參仍以 `calib://` 為準
@@ -606,7 +670,7 @@ ROS 2 topic 只能傳遞以 `.msg` 定義、有序列化程式碼的型別。以
   - **資料來源型**（參數、標定、地圖）：圖上為輸出埠，演算法當一般輸入使用
   - **輸入驅動型**（如依 pose 提供周邊地圖）：有輸入埠的資料來源，見下方 disk–RAM 共構
 - **請求 / 回應**：使用呼叫連線（§4.3）。定期執行、只需讀最新結果的請求者，也可用一般連線表達，其中一條須為 `latest`（否則違反 R1）
-- **執行期形式**：每個 (URI, 行程框) 一個框內節點，統計與健康狀態照一般 block 處理，名稱為 URI。只接 latest 埠的來源不是觸發源頭，不影響框的結束（§4.3）
+- **執行期形式**：每個 (URI, 行程框) 一個框內節點，統計與健康狀態照一般 block 處理，名稱為 URI（同一 URI 用在多個框時為 `URI@框名`）；輸出不計資料年齡（參數與檔案不是感測資料）。plugin 在所有 block configure 之前 configure、activate 之前 activate，deactivate / cleanup 在 block 之後。只接 latest 埠的來源不是觸發源頭，不影響框的結束（§4.3）
 - **plugin 的寫法**（M4 定案）：比照 algorithm 的 class 形式，生命週期回呼相同；`config://` 為框架內建
 
   ```cpp
@@ -620,34 +684,86 @@ ROS 2 topic 只能傳遞以 `.msg` 定義、有序列化程式碼的型別。以
 - **`config://` 的輸出型別由連線決定**：輸出埠為泛型，型別取自接到的參數埠的 `FW_PARAMS` 結構；同一 URI（含片段）接到不同結構的埠為載入錯誤（改用不同片段）
 - **前綴即資料夾名稱**（M4 定案）：`<prefix>://x` 一律對應 `<專案根目錄>/<prefix>/x`（`config://` → `config/`、`bags://` → `bags/`、`vocab://` → `vocab/`），plugin 只宣告前綴，不能另指資料夾；看到 URI 就知道檔案在哪。兩個 plugin 宣告同一前綴為載入錯誤；所有訊息附上解析後的實際路徑
 - **URI 片段**：`#/a/b` 為 JSON Pointer，指到 YAML 內的子樹，型別驗證針對片段進行
-- **參數的連線**：algorithm 與 driver 一律以連線接到參數埠（`config://orb.yaml -> orb_l.params`），圖上只有一種寫法。algorithm 的參數埠是 latest 輸入；driver 以 `PARAMS(T)` 宣告參數埠，程式以 `ctx.params<T>()` 取最新值（回傳 `Msg<const T>` 快照，持有期間不變，要新值再呼叫一次，不會在一次迴圈中途看到半套參數）。兩者都隨熱更新換新值。自動更新的 member 綁定暫不提供：會繞過 `USES`，且對 driver 與 `FW_REENTRANT` 不安全；需要時再加，不影響既有 APIblock 實例沒有 `params` 鍵（寫了即為未知鍵錯誤）
+- **多輸出的 plugin**：只有一個輸出時連線直接寫 URI；有多個時寫 `map://site.pbstream:snapshot -> loc.map`（`:` 後為埠名稱），沒寫埠名或埠名不存在為載入錯誤並列出可用的埠。URI 的路徑不可含 `:`
+- **plugin 的參數埠**（M4 S9，G9）：plugin 也可宣告 `PARAMS(T)`（latest 埠 `params`），以 `ctx.params<T>()` 取值，與 driver 相同；圖上為 URI 接 URI：`config://ws.yaml -> maps://site/:params`（終點不寫埠名時即 `params`）。終點 URI 在多個行程框各有實例時，每個實例各接一份（參數來源每框一份）。其他 URI 接 URI 的連線仍為錯誤
+- **背景執行緒送出**：回呼拿到的 `PluginContext&` 只在該次回呼內有效；plugin 自己的執行緒以 `ctx.keep()` 取得可跨執行緒使用的 `std::shared_ptr<PluginContext>`，有效到該 plugin 的 `ON_CLEANUP` 返回為止（plugin 須在此之前停止自己的執行緒）
+- **參數埠沒接連線**：`FW_PARAMS` 的每個欄位都有 `DEFAULT` 時取預設值（值完全來自程式碼明寫的 `DEFAULT`）；有欄位沒有 `DEFAULT` 時為載入錯誤，列出缺少的欄位
+- **參數的連線**：algorithm 與 driver 一律以連線接到參數埠（`config://orb.yaml -> orb_l.params`），圖上只有一種寫法。algorithm 的參數埠是 latest 輸入；driver 以 `PARAMS(T)` 宣告參數埠，程式以 `ctx.params<T>()` 取最新值（回傳 `Msg<T>` 快照（唯讀），持有期間不變，要新值再呼叫一次，不會在一次迴圈中途看到半套參數）。兩者都隨熱更新換新值。自動更新的 member 綁定暫不提供：會繞過 `USES`，且對 driver 與 `FW_REENTRANT` 不安全；需要時再加，不影響既有 APIblock 實例沒有 `params` 鍵（寫了即為未知鍵錯誤）
 - **參數來源每框一份**：參數類來源（`config://`、`calib://` 等）在每個用到它的行程框中各建一份實例，參數連線永遠在框內（`FW_PARAMS` 結構不是 `.msg`，無法跨框）；調參時由 `fw_agent` 送往所有持有該 URI 的行程框
+- **生命週期回呼的 latest 埠**：`ON_CONFIGURE` / `ON_ACTIVATE` 執行時資料還沒開始流動，`ON_DEACTIVATE` / `ON_CLEANUP` 時也不保證每個埠都收到過值。因此生命週期回呼 `USES` 的 latest 埠若不是接保證初值的來源，必須宣告為 `fw::Optional`（沒有值時為空），否則為載入錯誤並說明原因
 - **保證初值**：資料來源型 plugin 的型別宣告 configure 完成時是否必定有值（參數來源、`calib://`、`map://`、`vocab://` 等是；`state://` 與輸入驅動型不是）。接到這類來源的 latest 埠：R2 豁免（§4.3）、activate 時先於 driver 送出（§5）、可被 `ON_CONFIGURE` / `ON_ACTIVATE` 等生命週期回呼 `USES`（§4.1）。filesystem 資料來源先於 block configure
-- **大型資料 plugin 全系統一份**：地圖工作集、詞袋等大型資料 plugin 只能有一個實例，避免記憶體與 IO 加倍；其輸出為行程內型別，用到它的 block 必須與它同框，由編輯器檢查
+- **大型資料 plugin 全系統一份**：地圖工作集、詞袋等大型資料 plugin 只能有一個實例，避免記憶體與 IO 加倍；plugin 以 `ONE_INSTANCE` 宣告，同一實際路徑（解開 symlink）在整張圖（所有行程框、所有 URI 寫法）只能有一個實例，由編輯器與 `fw_container` 載入時檢查（M4 S9，G8）；其輸出為行程內型別，用到它的 block 必須與它同框（跨框的行程內型別規則已擋下）
 - **參數即資料**：參數不使用 ROS 參數機制。`config://` 節點讀取使用者格式的 YAML，以輸出埠送出，演算法以 `latest` 輸入接收，型別由 `FW_PARAMS` 宣告；使用者不需撰寫 `ros__parameters` 格式
 - **唯一真值**：參數值只來自 YAML 檔（與執行中的暫存層），圖描述檔與 launch 只綁定 URI，不能覆寫參數值
 - **「接到哪裡」在圖、「怎麼運作」在參數**：資料 URI、外部 topic 與 service 名稱描述 block 接到哪裡，屬於圖描述檔（與 `expose` 同類）；裝置設定、播放速率等行為才是參數。外部名稱改變等於改接線，需重啟行程框，不適用參數的熱更新與暫存層
 - **執行中熱更新**：plugin 監看檔案變更 → 送出新值 → 下游以 `latest` 取得
+- **熱更新的實作**（M4 S2 定案）：
+  - 每個行程框一條監看執行緒（一般排程，不影響即時性），從 configure 到 cleanup 都監看；inactive 時照常更新 latest 值（不觸發處理），activate 後 block 即拿到最新值
+  - **以「寫入已完成」的事件判斷，不靠等待時間**：Linux 監看檔案所在的資料夾（編輯器「寫暫存檔再改名」後原檔已不存在），只在 `IN_CLOSE_WRITE`（寫入者關檔）與 `IN_MOVED_TO`（改名完成）時讀檔，寫多久都不影響；檔案經 symlink 放在其他磁碟時，連結與實際檔案的資料夾都監看。讀檔前後各取一次大小與修改時間，不同即表示讀的期間被改了而重讀（相同不代表沒改）。**不以大小、修改時間、inode 判斷內容是否改變**：Linux 的檔案時間粗粒度，同一個 tick 內寫入相同大小的新內容，三者全都不變（M4 S5 發現並修正）。監看在 plugin 讀檔**之前**就開始，configure 結束前收到的事件先記下，configure 完成後補送，因此讀檔之後的變更不會漏掉。macOS（只用於開發）沒有關檔事件，輪詢 500 ms，連續兩次大小與修改時間不變才讀
+  - 剩下框架擋不住的情況（文件說明）：寫入工具分多次「開檔、寫、關檔」才寫完，而中間某次關檔時內容恰為合法但不完整的 YAML，中間值可能被套用；建議原子存檔，`fw params set` / commit 由 `fw_agent` 寫檔，一律原子寫入
+  - 同一檔案只解析一次（以檔案內容為快取鍵），各片段共用；每個 plugin 實例只比對自己的片段（標準文字比對，只改註解或排版不重送），有變才送
+  - 失敗（使用者直接改檔）：YAML 語法錯或驗證不過時保留舊值、該實例轉 degraded 並附所有錯誤（含行列號）；檔案被刪除時保留舊值、轉 degraded；改好或重新出現後恢復並送出新值。同一組錯誤只記一次日誌
+  - 新值以 latest 送出（時間戳記為當下 ROS 時鐘），處理函式下次被呼叫時才拿到，不會在執行中途改變；driver 下次呼叫 `ctx.params<T>()`。`ON_CONFIGURE` 不重跑：只在 configure 用到的參數（如模型路徑）熱更新不生效，需重新 configure（文件說明，框架無法得知哪些欄位只在 configure 用到）
+  - 使用者 plugin 以選用的 `ON_FILE_CHANGED(&Cls::fn)` 接收變更：有宣告的才監看其 `ctx.path()`，變更時呼叫（與該 plugin 的生命週期回呼互斥），plugin 自行重讀並 `ctx.emit`；沒宣告的（如只載入一次的詞袋）不監看
+  - 重算生效值集中在一處：S2 只有 YAML 的值，S3 再疊上暫存層，監看流程不變
 - **檔案與記憶體的同步**：生效值 = YAML 值疊上暫存層（暫存層優先）。任何變更（檔案被修改、線上修改進暫存層、commit、discard）都只做同一件事：重算生效值，與上次送出的比較，有變才送出。commit 寫回 YAML 後重算的值與記憶體相同，不重送；discard 後回到 YAML 的值並送出；重新啟動只讀 YAML
 - **線上修改只經官方 API**：編輯器與 CLI 不直接寫 YAML，而是送「URI#/路徑 = 值」給 `fw_agent`（`fw params set config://cam.yaml#/fx 612.5`；M6 編輯器經 WebSocket 用同一 API）。`fw_agent` 依 manifest 中的 `FW_PARAMS` schema 檢查型別、`RANGE`、群組，不合法當場拒絕並附原因，合法才進暫存層並熱更新；寫檔只發生在 commit，只替換該 key 的文字
 - **型別驗證**：演算法註冊時宣告參數結構，啟動時自動驗證 YAML，編輯器據此產生參數表單。configure 時驗證失敗為載入錯誤（列出檔名、行列號、欄位、期望與實際值）；熱更新時（使用者直接改檔）失敗則保留舊值、該來源轉 degraded 並附訊息，檔案改對後恢復，不送出半套參數
-- **大型資源**：plugin 統一作為「快照提供者」，輸出 `fw::Snapshot<T>`，與建圖演算法輸出相同型別，下游不需區分來源
+- **大型資源**：plugin 統一作為「快照提供者」，輸出 COW 型別（如含 `fw::TiledMap` 的地圖型別），與建圖演算法輸出相同型別，下游不需區分來源
 
 #### disk–RAM 共構（資料大於 RAM）
 
 採**推送式工作集**，演算法不自行從 disk 拉取：
 
 ```
-pose ──► [Map plugin] ──► Snapshot（只含已載入 RAM 的 tiles）──► 定位／規劃
+pose ──► [Map plugin] ──► 快照（只含已載入 RAM 的 tiles）──► 定位／規劃
             │  依 pose 預載周邊 tiles、LRU 淘汰
             ▼
-          disk（tile 檔 / mmap）
+          disk（tile 檔）
 ```
 
 - plugin 在背景執行緒做 IO 與預載，輸出的快照只含已在記憶體中的 tile；演算法不會因 disk IO 阻塞
 - 缺少的 tile 明確標示為「不在工作集」，由演算法決定處理方式
-- 淘汰：cache 以 `weak_ptr` 管理，仍被快照持有的 tile 不會被釋放
-- 寫回：tile 不可變，可於背景將變更過的 tile 寫回 disk（write-behind），存檔不需暫停系統
+- 淘汰：從工作集移除；仍被舊快照持有的 tile 由參考計數留住，放開後才釋放（API 不提供 tile 的 `shared_ptr`，§4.4）
+- 寫回：tile 不可變，變更過的 tile 於背景寫回 disk（write-behind），存檔不需暫停系統
+- **實作規則**（M4 S9 定案，G1–G9）：
+  - **形式**（G1）：框架不內建工作集 plugin，而是提供函式庫 helper `fw::WorkingSetLoader<Key, Tile, Hash>`，放在使用者 plugin 類別中當成員；helper 負責背景 IO 執行緒、預載、預算、淘汰、髒 tile 寫回、送出快照。tile 檔格式與「周邊」的定義由使用者提供（框架不猜）：
+    ```cpp
+    using MapWS = fw::WorkingSet<Idx2, Tile>;
+    FW_REGISTER_TYPE(MapWS, "app/MapWS");
+    struct WsParams { std::size_t max_tiles; };   // FW_PARAMS，max_tiles 無 DEFAULT
+    struct MapPlugin {
+        fw::WorkingSetLoader<Idx2, Tile> ws;
+        void on_configure(fw::PluginContext& ctx) {
+            fw::WorkingSetLoader<Idx2, Tile>::Options o;
+            o.max_tiles = ctx.params<WsParams>()->max_tiles;
+            o.file = [](const Idx2& k) { return std::to_string(k.x) + "_" + std::to_string(k.y) + ".tile"; };
+            o.read = &read_tile;     // Tile read_tile(std::istream&)
+            o.write = &write_tile;   // void write_tile(const Tile&, std::ostream&)
+            ws.start(ctx, "map", std::move(o));
+        }
+        void on_focus(fw::PluginContext&, const Pose& p) { ws.want(keys_around(p)); }   // 依優先順序排好的 key
+        void on_edits(fw::PluginContext&, const TileEdits& e) { for (auto& [k, t] : e.tiles) ws.apply(k, t); }
+        void on_eos(fw::PluginContext&) { ws.flush(); }
+        void on_cleanup(fw::PluginContext&) { ws.stop(); }
+    };
+    FW_REGISTER_FS_PLUGIN(MapPlugin, PREFIX("maps"), ONE_INSTANCE, PARAMS(WsParams),
+        ON(("focus", Pose, trigger, QUEUE(1, drop_oldest), COALESCE), &MapPlugin::on_focus),
+        ON(("edits", TileEdits, trigger, QUEUE(64, drop_newest)), &MapPlugin::on_edits),
+        ON_EOS(&MapPlugin::on_eos), OUTPUTS(("map", MapWS)),
+        ON_CONFIGURE(&MapPlugin::on_configure), ON_CLEANUP(&MapPlugin::on_cleanup));
+    ```
+  - **圖上的寫法**（G2）：`pose -> maps://site/:focus`、`maps://site/:map -> loc.map`（latest）、`config://ws.yaml -> maps://site/:params`。URI 以 `/` 結尾為資料夾，tile 檔在其中（`file(key)` 回傳相對路徑）。輸出不是 `GUARANTEED`
+  - **輸出型別**（G3）：`fw::WorkingSet<Key, Tile, Hash>` 本身即 COW 值（內含兩張 `fw::TiledMap`：tile 與狀態），沒有另外的快照型別。`find(key)` → `const Tile*`；`state(key)` → `loaded`（在 RAM）/ `loading`（要求了、還在讀）/ `absent`（disk 上沒有）/ `failed`（讀取失敗）/ `outside`（不在要求範圍）；`size()`、`for_each`、`for_each_changed`。使用者以 `FW_REGISTER_TYPE` 給它型別名稱（行程內型別，可宣告 `VIEW`）
+  - **送出時機**（G4）：一批載入（或套用的編輯、淘汰）完成後送出一次，同一批合併為一個版本；一批 = 載入佇列清空，或已累積 `batch` 個 tile（選項，預設 16）。時間戳記為當下 ROS 時鐘，不計資料年齡
+  - **預算**（G5）：`max_tiles` 必填（建議來自參數埠），框架不設預設值。超過時從不在目前要求範圍內的 tile 依 LRU 淘汰；要求範圍本身超過預算時只載入優先順序在前的 `max_tiles` 個，轉 degraded 並警示一次，回到預算內後恢復。讀取者持有的舊快照照樣留住 tile
+  - **寫回**（G6）：採「編輯指令 → 單一 owner」模式（§4.4）：建圖演算法輸出 tile 的變更，接到 plugin 的寫入埠，handler 以 `ws.apply(key, tile)` / `ws.erase(key)` 套用，語意為整個 tile 取代；被套用的 tile 標為髒，背景寫回。髒 tile 寫完才能淘汰；寫入失敗時轉 degraded、保留為髒，1 秒後重試，其他髒 tile 照常寫回（失敗的 tile 無法淘汰，期間可能超過 `max_tiles`，統計標示）。`flush()`（`ON_EOS`）與 `stop()`（cleanup）寫完所有髒 tile 並 fsync 後才返回，因此「寫完才結束」沿用 §4.8 的寫入埠
+  - **tile 檔的崩潰安全**（G7）：tile 檔由 helper 讀寫（使用者的 `read(std::istream&)` / `write(const Tile&, std::ostream&)` 只處理內容），每個 tile 先寫 `.partial`、fsync 再改名，單一 tile 不會寫到一半；`erase` 刪除該檔。文件說明：崩潰時 disk 上可能新舊 tile 並存（不做 journal）
+  - **全系統一份**（G8）：plugin 宣告 `ONE_INSTANCE`（見上方「大型資料 plugin 全系統一份」）
+  - **參數**（G9）：plugin 的 `PARAMS(T)` 與 `ctx.params<T>()`（見上方「plugin 的參數埠」）
+  - **執行緒**：每個 helper 一條 IO 執行緒，依序處理：擋住淘汰的髒 tile → 依優先順序載入 → 其餘髒 tile；`want()` 與 `apply()` 只登記並喚醒它，不做 IO，因此 plugin 的寫入執行緒不會被 disk 擋住。淘汰順序為一條串列（不在要求範圍內、在記憶體中的 tile，最久沒被要求或修改的在前），取淘汰對象、移動、移除皆為 O(1)；髒 tile 另存集合，載入以游標前進，`want()` 的成本只與新舊要求範圍的大小成正比，與工作集大小無關。讀取失敗轉 degraded，該 key 標為 `failed`，下次 `want()` 不再包含它之後重新要求才重試
+  - **統計**：`ws.stats()`（`loaded`、`loading`、`dirty`、`loads`、`writes`、`evictions`、`failures`、`over_budget`）；健康狀態經 `ctx.report`
+  - **決定於使用者之外**（實作時決定，見回報）：helper 與值型別分開命名（`WorkingSetLoader` / `WorkingSet`）；`failed` 狀態；`batch` 預設 16
 
 #### 參數結構
 
@@ -696,7 +812,11 @@ YAML 檔（真值）──載入──► 生效中的參數 ◄── 暫存層
 - 寫檔前備份舊版本至 `.fw/history/`，可退回
 - 演算法提出的值：filesystem plugin 可有「參數提案」輸入埠，提案同樣進入暫存層等待確認，生效時機見上方
   - 參數提案埠同樣是 EOS 的下游：收到 EOS 後，plugin 等 `fw_agent` 回報已寫入 `.fw/pending/` 才算收尾，`mode: job` 不會在提案送達前退出；連不上 `fw_agent` 時逾時，提案內容完整記入行程框日誌以免遺失
-- 寫回時只修改對應 key 的文字，保留使用者的註解與格式
+- 寫回時只修改對應 key 的文字，保留使用者的註解與格式（M4 S3 定案）：純量（任何引號風格）與單行 flow 清單原地替換；跨行的 block 清單改寫成單行 flow 清單（清單內的註解消失，commit 時明確告知）；YAML 中沒有的 key（原本用 `DEFAULT`）在所屬 map 最後加一行，縮排對齊同層。寫入前重新解析確認結果正好是預期的值，不符即放棄、檔案不動；原子寫入（暫存檔加改名），舊檔備份到 `.fw/history/`
+- **暫存層的存放與驗證**（M4 S3 定案）：存在 `<專案>/.fw/pending/<config 下的相對路徑>.yaml`，每筆為檔案層級的 key 路徑（如 `/left/kp`）、新值、建立暫存時 YAML 的原值。commit 時 YAML 的值已不等於原值（有人直接改了檔案）即為衝突：該群組拒絕 commit，`diff` 標示，須先 discard 或重新 set。`fw params set` 時 agent 把套用後的片段送給持有該 URI 的容器，以 block 自己的 `FW_PARAMS` 解碼器試解，全部接受才進暫存層並熱更新，否則回傳錯誤；因此 `set` 只能改執行中的框正在使用的 URI（沒有框在用時提示直接編輯檔案），`diff` / `commit` / `discard` 不需要容器。CLI：`fw params set <uri>#/路徑 <YAML 值>`、`diff`、`commit [--group g] [<uri>]`、`discard [--group g] [<uri>]`；`PERSIST(never)` 的群組只生效，`diff` 標示「不存檔」，`commit` 跳過。容器 configure 時，它讀的檔案有未審的暫存變更即提示
+- 演算法的參數提案埠是 plugin 的輸入埠，與 S6 的寫入埠同一套機制，隨 S6 實作
+- **參數提案埠的實作**（M4 S6）：同一 URI 有讀取端也有提案時為同一個實例（`config:<型別>+propose`，讀取端改用它）。框內以 `FW_PARAMS` 的 schema 把提案轉成各欄位的 YAML 值，與生效值比對，只把不同的 key 連同群組、persist、是否立即生效交給 `fw_agent`；agent 寫入 `.fw/pending/`（暫存項目多一個 `applied` 旗標：`false` 為等待 commit 的提案），立即生效的推給所有讀該檔的框，其餘 commit 寫回 YAML 後經熱更新生效；`fw params diff` 標示「proposed by an algorithm: takes effect when committed」。框內等 agent 回報最多 5 秒（框架內部的逾時，非使用者設定）
+- **參數提案埠的實作規則**（M4 S6 定案）：提案埠是 `config://` 自己的寫入埠：`calib.extrinsics -> config://cam.yaml#/extr`（進入 URI 的連線即接到提案埠，不影響「只有一個輸出時直接寫 URI」）。型別為送出端的 `FW_PARAMS` 結構，須與同一 URI 讀取端的結構相同（否則載入錯誤）。提案送出整個片段的值，`fw_agent` 與生效值比對，只把有變的 key 放進暫存層（同群組一起處理），生效時機依上方規則。EOS 時等 `fw_agent` 回報已寫入 `.fw/pending/` 才結束；連不上時逾時並把提案完整記入日誌。沒有 `fw_agent` 的 `Container`（測試）提案埠轉 degraded（「沒有 fw_agent」），不靜默丟棄。放在 `config://` 本身而非另開前綴：同一檔案只有一個入口，看到 URI 就知道提案落在哪裡
 
 #### 資料檔輸出（地圖、軌跡、狀態）
 
@@ -717,6 +837,29 @@ amcl ──每 2 s 輸出 Pose──► [state://amcl_last_pose] ──► disk 
 - **狀態不是參數**：`state://` 寫入即生效、不經暫存層、不需確認，下次啟動直接讀取；參數則維持暫存層與 commit 流程
   - 第一次執行時檔案不存在、沒有值，讀取端應宣告 `fw::Optional`（`state://` 不是「保證初值」來源，不適用 R2 豁免）
 - 同一資料檔只能有一個寫入者（寫入埠或 `read_write` 的 `fw::File`），由編輯器與 `fw_container` 載入時檢查；以**解析後的實際路徑**（解開 symlink）比對，不是 URI 字串：前綴即資料夾名稱，不同前綴只有經 symlink 才會指到同一個檔案（如把大型資料放到其他磁碟時），但仍須擋下
+- **寫入 plugin 的實作規則**（M4 S6 定案）：
+  - **寫法**：寫入埠以 `ON(("pose", Pose, trigger, QUEUE(256, drop_newest)), &Cls::on_pose)` 宣告，處理函式為 `void fn(fw::PluginContext&, const T&)` 或 `(fw::PluginContext&, fw::Msg<T>)`，沒有 `USES` / `EMITS`；可有 `ON_EOS(&Cls::fn)`（`void fn(fw::PluginContext&)`：flush、fsync、關檔）；寫入確認為 `SERVES(("save", fw::WriteFile<T>), &Cls::on_save)`（`void fn(fw::PluginContext&, const fw::WriteFile<T>::Request&, fw::Responder<fw::WriteFile<T>>)`）
+  - **執行**：每個有寫入埠或 `SERVES` 的 plugin 實例由框架配一條**寫入執行緒**執行這些處理函式（不占 worker），plugin 在其中同步寫檔；寫入埠的資料與 `SERVES` 的請求依到達順序處理，因此存檔請求反映它之前送出的所有資料。與該 plugin 的生命週期回呼、`ON_FILE_CHANGED` 互斥。佇列中未寫的資料算框內未完成的工作：deactivate 的排空等它們寫完（受 `stop_timeout` 限制）
+  - **佇列**：plugin 的寫入埠必須明寫 `QUEUE`（否則編譯期錯誤），框架不猜預設值；任何丟棄都使該 plugin 轉 degraded（附丟棄次數）；宣告 `COALESCE` 的埠（只關心最新值，配 `QUEUE(n, drop_oldest)`）被新值取代的資料計為「合併」（`coalesced`），不算丟棄、不轉 degraded（M4 S6 補充，避免與 `state://` 的合併語意矛盾；框架不猜，由宣告說明）。圖上可在進入 URI 的連線覆寫：`- { from: slam.traj, to: "out://traj.mcap", queue: 4096 }` 或 `queue: { depth, policy }`（同 block 的 `queue:`）；連線終點是 block 時寫 `queue` 為錯誤，改用該 block 的 `queue:`（每個埠只有一種設定方式）。fan-in 禁止，每個寫入埠只有一條連線，不會有歧義
+  - **連線**：進入 URI 的連線接到其寫入埠；寫入埠多於一個時以 `uri:port` 指定（同 S1 的 R1）。呼叫連線 `saver.save -> out://maps/site.yaml:save`
+  - **EOS**：寫入埠是 trigger 輸入，plugin 節點是 EOS 的下游（加入 R6 等待圖）；所有上游結束且佇列寫完後，於寫入執行緒呼叫 `ON_EOS`，返回後 plugin 才結束，job 模式等它
+  - **寫入失敗**（磁碟滿、權限）：plugin 以 `ctx.report` 轉 degraded / error；內建 plugin 轉 degraded 附 errno 訊息，該筆丟棄並計數，後續照寫
+  - **統計**：寫入筆數、位元組、丟棄筆數、佇列深度最大值、每筆寫入耗時（直方圖）、最後一次錯誤
+  - **單一寫入者**：寫入埠、`SERVES` 寫入（S7 起含 `read_write` 的 `fw::File`）依解開 symlink 後的實際路徑比對；同一寫入 URI 在兩個框各有實例亦為錯誤（建議從同一框寫入）；`state://` 的讀與寫是同一個實例，不算兩個寫入者
+- **`out://`**（M4 S6 定案）：格式由副檔名決定，只接 `.msg` 型別（其他格式或行程內型別為載入錯誤，提示自寫 plugin）
+  - `.mcap`：每筆附加，zstd 壓縮，channel 以來源埠命名（`slam.traj`），schema 同 tap 錄製；`ON_EOS` 或 cleanup 時寫入索引並關檔
+  - `.yaml`：每筆以原子寫入把整個檔案換成最新值（評估結果、最後一次輸出）
+  - 寫到 `<檔名>.partial`，關檔時改名（崩潰時留下 `.partial`）；同名舊檔被取代。URI 可用 `{start}`（configure 時的系統時間 `YYYYmmdd-HHMMSS`）與 `{box}`：`out://runs/traj-{start}.mcap`
+  - 預設佇列 `QUEUE(1024, drop_newest)`（保留連續的開頭），可於連線覆寫
+  - 寫入確認：`.yaml` 寫入並 fsync 後回應；`.mcap` 附加該筆並把 chunk flush 到磁碟後回應
+- **`state://`**（M4 S6 定案）：同一 URI 有寫入埠與輸出（`amcl.pose -> state://amcl_last_pose`、`state://amcl_last_pose -> amcl.init`）
+  - 輸出只送 configure 時讀到的值（上一次執行留下的），執行中的寫入不從輸出送出，語意單純、不會自己餵自己
+  - 只接 `.msg` 型別；檔案為 ROS 序列化（CDR）加記錄型別名稱的檔頭，每次寫入原子寫入並 fsync；檔案不存在時沒有值（讀取端用 `fw::Optional`），型別不符或損壞時轉 degraded 並附原因、不送值
+  - 預設佇列 `QUEUE(1, drop_oldest)` 加 `COALESCE`（寫得慢時合併為最新狀態，不轉 degraded），可於連線覆寫；提案埠同樣是 `COALESCE`
+- **`fw::WriteFile<T>`**：服務型別，回應 `{ std::string path }`（實際寫入的路徑）；plugin 寫入並 fsync 後 `reply()`，失敗 `fail()`。請求以 `fw::WriteFile<T>::Request{value}` 建立，寫入端以 `req.value()` 取得 `const T&`（M4 S6 實作時決定：請求內部存值的共享指標與其序列化方式，依型別在載入時建立的內建 writer 不知道 `T` 也能寫入）
+- **內建 writer 的實作**（M4 S6）：`out://`、`state://` 需要 rmw 序列化、mcap 與 `.msg` 定義，放在 ROS 函式庫（fw_ros），以 writer factory 依寫入的型別建立（每型別一份；`state://` 的來源 factory 與 writer factory 產生同一份）；純核心建置（macOS 開發）沒有這兩個前綴。`fw` CLI 在 ROS 建置中連結它們，`fw check` 看得到。寫入埠的序列化方式在執行時取自來源輸出（每個寫入埠只有一條連線）；`.yaml` 用 ROS 為訊息產生的 `to_yaml`
+- **`PluginContext` 的寫入用介面**（M4 S6）：`source(port)`（來源 `block.port` 與其輸出描述）、`now()`（框的 ROS 時鐘）、`wrote(bytes)`（統計）；`path()` 已代入 `{box}` / `{start}`。plugin 的寫入埠沒接連線不警示（內建 writer 同時有 `in` 與 `save`，只用其一是常態）
+- **資源的 `store:`**：M4 S7 與 `data://` 一起定案，見 §4.4 `fw::File` 的實作規則（F13）
 - `fw_agent` 只擁有參數與專案設定（YAML、`.fw/`、manifest），資料檔由容器內的 plugin 寫入，兩者的檔案範圍不重疊；唯一例外是行程框停止時的手動還原（`fw data restore`），此時沒有 plugin 持有該檔案
 
 ### 4.9 components：圖形化編輯器
@@ -755,8 +898,8 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 框內連線不是 ROS topic，`ros2 topic echo` 看不到。框架提供 **tap**：可選擇將內部資料同步發佈至 ROS 2 或錄製至 mcap，只在開啟時序列化。
 - **tap 的對象是輸出埠**（`block.port`）而不是連線：同一輸出接到多個輸入時資料相同，不重複錄製。driver、ROS 輸入的輸出也可 tap；跨框連線在來源框 tap；未接任何連線的輸出也可 tap
 - **設定**：圖上的 `taps`（`{ output, record, publish }`）為初始狀態，不可 tap 時為載入錯誤；執行中以 `Container::set_tap(output, {record, publish})` 切換（M6 的控制通道使用它），不可 tap 時拒絕並回傳原因，與載入檢查同一套
-- 可 tap 的輸出：型別具 `.msg` 形式（錄完整內容），或行程內型別宣告了檢視（錄檢視內容，§4.5）。`fw::Shared<T>` 是資源、不經輸出埠流動，不在 tap 範圍（觀測資源見 M4 TODO）
-- 不可 tap 時一律說明原因與改法：圖描述檔的 `taps` 於載入時報錯、控制通道的 tap 請求被拒並回傳原因、編輯器停用該輸出的 tap 開關並以相同訊息提示，例如 `output 'map.atlas' carries the in-process type 'slam/Atlas' (no .msg form); to tap it, declare a view: FW_REGISTER_TYPE(slam::Atlas, "slam/Atlas", VIEW(SomeMsg, &to_msg))`；另有「該 block 不含 ROS 編譯」「輸出不存在」「設了 `record` 但行程框沒有 `tap_dir`」
+- 可 tap 的輸出：型別具 `.msg` 形式（錄完整內容），或行程內型別宣告了檢視（錄檢視內容，§4.5）。`fw::Shared<T>` 是資源、不經輸出埠流動，以下方的資源 tap 觀測
+- 不可 tap 時一律說明原因與改法：圖描述檔的 `taps` 於載入時報錯、控制通道的 tap 請求被拒並回傳原因、編輯器停用該輸出的 tap 開關並以相同訊息提示，例如 `output 'map.atlas' carries the in-process type 'slam/Atlas' (no .msg form); to tap it, declare a view: FW_REGISTER_TYPE(slam::Atlas, "slam/Atlas", VIEW(SomeMsg, &to_msg))`；另有「該 block 不含 ROS 編譯」「輸出不存在」「設了 `record` 但行程框沒有 `tap_record`」
 - **名稱**：發佈的 topic 與錄製的 channel 皆為 `/fw/tap/<box>/<block>/<port>`（不用跨框的 `/fw/<box>/<block>/<port>`：同名掛兩種型別，DDS 會衝突），重播時名稱一致
 - **執行緒與佇列**：worker 在送出輸出時（block 仍占用，順序即執行順序）只檢查旗標並把訊息指標放入行程框的 tap 佇列（**無鎖**有界佇列，configure 時配好 `tap_queue` 格：送出端以原子操作取得一格寫入，不等待任何執行緒，tap 執行緒被中斷或優先權較低都不會擋住 worker，即時行程框因此沒有優先權反轉；只有佇列真的滿了才丟棄並計數。送出端取得一格後被中斷時，tap 執行緒等它寫完才往下處理，延後的只是錄製）；每框一條 tap 執行緒做檢視轉換、序列化（錄製與發佈共用一份）、寫 mcap、publish。tap 不反壓資料流
   - 佇列上限 `tap_queue`（行程框設定，預設 256 筆；存的是指標，但會占住影像等大物件），滿了丟棄並計入 `tap_dropped`、警示一次
@@ -765,13 +908,22 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
   - 文件說明：tap 佇列持有訊息參照，tap 開啟時取值參數的下游不再是唯一持有者，大型資料可能由移交改為複製（§4.2）；tap 統計標示此影響
 - 檢視轉換只在 tap 開啟時執行，於 tap 的背景執行緒進行（框內資料不可變，交出不需複製），不延後排程；轉換拋出的例外計入 tap 統計並記錄，不影響資料流
 - **mcap 錄製**：
-  - 行程框設定 `tap_dir`（相對路徑以專案根目錄為準，§5「專案結構」）：每次 configure 後第一筆錄製時建立 `<tap_dir>/<box>-<YYYYmmdd-HHMMSS>.mcap`（檔名用系統時間，模擬時間下仍有意義；同名時加序號，不覆寫、不追加），cleanup 時關閉並寫入索引；沒有錄製就不建檔。M4 起改由 `out://` 指定
+  - 行程框設定 `tap_record: out://taps/{box}-{start}.mcap`（M4 S6 起取代 `tap_dir`，舊鍵為未知鍵錯誤；須為 `out://` 的 `.mcap`，不可有片段或埠）：位置受「前綴即資料夾」與單一寫入者檢查管理，路徑規則同 `out://`（`{start}` 為 configure 時的系統時間，每次 configure 一個新檔；寫到 `.partial`，關檔時改名，同名舊檔被取代）；每次 configure 後第一筆錄製時建檔，cleanup 時關閉並寫入索引；沒有錄製就不建檔。錄製本身維持 tap 執行緒的實作
   - zstd chunk 壓縮；行程異常結束時已寫入的 chunk 可用 `mcap recover` 救回
   - schema 為 `ros2msg`：由 ament index 讀 `share/<pkg>/msg/*.msg`，遞迴展開依賴型別（與 rosbag2 相同的 `MSG: pkg/Type` 格式）；找不到定義時照常錄製並警示一次（Foxglove 無法解碼）
   - `log_time` 為寫入當下的 ROS 時鐘、`publish_time` 為信封時間戳記（為負時寫 0 並計入 `stamp_invalid`），`sequence` 每個 channel 遞增；channel metadata 標示 `fw_tap=1`、`fw_box`、`fw_block`、`fw_port`、`fw_type`（埠型別），檢視另標 `fw_view=1`（重播時據此以 `publish_time` 為信封時間戳記，並拒絕把檢視當原型別重播，§4.7）；訊息內容（含 `header`）原樣錄製，不覆寫
   - 多個行程框各自一個檔案，重播時以 `file: [a.mcap, b.mcap]` 合併（§4.7）；執行中新開的 tap 在已開啟的檔案新增 channel
 - **發佈至 ROS 2**：原型別（或檢視型別）、內容原樣，QoS reliable / volatile / depth 10（`ros2 topic echo`、RViz 預設以 reliable 訂閱，best_effort 的 publisher 會不相容），於 tap 執行緒 publish，供觀察
 - **統計**：每個 tap 的 `queued`、`recorded`、`published`、`dropped`、`failed`、`bytes`；行程框的 mcap 路徑與大小
+- **資源 tap**（M4 S9 定案，T1–T8）：
+  - **圖上的寫法**（T1）：`taps: [{ resource: atlas, period: 1s, record: true, publish: false }]`；`period` 必填（框架不猜），`output` 與 `resource` 只能擇一，`period` 只用於 `resource`。topic 與 channel 為 `/fw/tap/<box>/<資源>`（資源與 block 共用名稱空間，不會撞名），channel metadata 另標 `fw_resource`
+  - **可 tap 的條件**（T2）：同輸出 tap，資源型別需有 `.msg` 形式或宣告 `VIEW`，否則載入錯誤並附宣告 `VIEW` 的寫法；`fw::File` 不可 tap
+  - **取值**（T3）：在 tap 執行緒進行。`versioned` 固定最新發布版本，不擋任何人；`writer_pref` 經 FIFO 等待名單取讀鎖（與一般讀取者同樣排隊，計入資源的讀取與持有統計），COW 型別於鎖內 O(1) 複製後立即放鎖、在鎖外轉換，非 COW 型別在轉換與序列化期間持有讀鎖、會擋住寫入者（文件說明）；tap 持有讀鎖期間算未完成的工作（等它的 block 不會讓行程框被判定為靜止）
+  - **時鐘**（T4）：依行程框的 ROS 時鐘（同 PERIOD，重播時跟著模擬時間），錯過的取樣直接跳過，時鐘倒退時重新起算
+  - **沒變就不取樣**（T5）：以資源的變更計數判斷，自上次取樣後沒有寫入（含生命週期回呼的寫入）即跳過，計入 `unchanged`
+  - **時間戳記**（T6）：`publish_time` 為產生該版本的寫入的觸發時間戳記（同 `.version` 埠；生命週期回呼的寫入沒有觸發時間，為 0）；`log_time` 為寫入 tap 檔的當下
+  - **結束時取樣**（T7）：資源結束（所有寫入者結束）時，若自上次取樣後有變更，補取一次，因此 job 模式錄到最終狀態；這一筆計入 tap 佇列（閒置判定）
+  - **執行期開關**（T8）：`Container::set_tap` 也接受資源名稱與 `period`（`set_resource_tap(resource, record, publish, period)`）；只在 active 期間定期取樣；統計沿用 tap 統計，另加 `sampled`、`unchanged`
 
 ### 4.11 除錯控制介面與 fw_agent
 
@@ -784,7 +936,17 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 
 - 執行期由程式修改參數時，走 filesystem plugin 的「參數提案」輸入埠（§4.8），同樣進入暫存層
 - 其他程式要對圖內演算法下指令（結束建圖、全域定位等），經 `ros_service_in` 呼叫圖內 `SERVES` 的 block（§4.3、§4.7），屬資料流的一部分，不是控制介面
-- **`fw_agent`**：每台機器一個常駐程式；對內以 unix socket 與本機各 `fw_container` 溝通，對外提供 WebSocket；負責讀寫機器上的專案設定檔（YAML、`.fw/pending/`、`.fw/history/`、manifest，為唯一寫入者；資料檔由容器內的 plugin 寫入，見 §4.8）與啟動、停止行程框；包含於產生的 launch 檔中。目前只支援單機
+- **`fw_agent`**：每台機器一個常駐程式；對內以 unix socket 與本機各 `fw_container` 溝通，對外提供 WebSocket；負責讀寫機器上的專案設定檔（YAML、`.fw/pending/`、`.fw/history/`、manifest，為唯一寫入者；資料檔由容器內的 plugin 寫入，見 §4.8）與啟動、停止行程框。目前只支援單機
+- **`fw_agent` 的啟動與存活**（M4 S3 定案）：
+  - 不放進 launch 檔：每台機器只有一個，若是某個 launch 的子行程，該 launch 停止時會連帶停掉其他專案正在用的 agent
+  - **誰需要誰確保**：每個 `fw_container` 在 configure 時確保 agent 在跑（不存在就在背景啟動，保持連線）；`fw params`、編輯器亦同。崩潰記錄（S8）必須事先在場，因此不能只在有請求時才啟動。agent 掛掉時容器偵測到斷線即重新啟動並重連；單一實例以鎖檔保證；socket 為 `$XDG_RUNTIME_DIR/fw/agent.sock`，只有本人可讀寫
+  - 容器不依賴 agent 也能執行（重新啟動只讀 YAML），agent 只負責線上修改、存檔與崩潰記錄（重啟由 `fw_container` 外層執行，§5）
+  - **結束條件**：沒有任何連線、而且手上沒有待辦（進行中的檔案寫入），兩者同時成立持續 60 秒才結束；倒數中有人連線或出現新待辦即取消，條件再次成立時重新計時。結束時先關閉監聽 socket、釋放鎖檔再退出，此時來連線的一方連不上，自行啟動新的 agent
+  - **崩潰的判斷不靠時間**：正常結束前容器先告知 agent，沒告知就斷線即崩潰（作業系統在行程結束時關閉其 socket），agent 立即處理；卡住而未崩潰屬 watchdog（§8）
+  - 協定：unix socket 上一行一個 JSON 訊息（解析用 yaml-cpp）。容器連上後回報持有的 URI（路徑、片段、參數型別），agent 把暫存層的變動推給持有該 URI 的容器；多個客戶端時後寫覆蓋，每次變動推給所有連線中的客戶端
+  - 每個框只疊上它連線期間被 set 的暫存（框連上時回報已套用的值，agent 依此記錄、重啟後亦可重建）：後來才啟動的框不因別人 commit / discard 而套用它啟動時沒有的暫存，與「啟動只讀 YAML」一致
+  - agent 啟動後先關閉繼承來的所有檔案描述子（3 以上）：它由忙碌行程（如 `fw_container`）的執行緒啟動且長期存在，繼承到的 pipe / socket 會讓另一端一直等不到結束
+  - **與 `ros2 launch` 的分工**（M4 S8 定案）：行程的重啟不由 agent 執行，而由 `fw_container` 外層（§5「行程框監看」）執行：外層是 launch 的子行程，內層崩潰時 launch 看到的行程不變，Ctrl-C / SIGTERM 照常經外層轉送。agent 只觀察：內層斷線且未道別即記錄為崩潰（供 `fw status` / 編輯器查詢）；外層與重啟不依賴 agent
 - **權限**：預設只接受本機連線；遠端連線需 token
 - **圖一致性**：容器回報執行中的圖描述檔 hash，與編輯器開啟的版本不同時提示
 - **不支援執行中改圖**：新增、移除 block 或改連線需重啟該行程框；參數可熱更新
@@ -821,8 +983,8 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
     - 文件說明：保留的狀態可能已過時（如 ESKF 的上一筆時間、追蹤中的目標）；對時間敏感的演算法應宣告 `ON_ACTIVATE` 自行重置
   - **activate 順序**：filesystem 資料來源中已有初值者（「保證初值」的來源必定有，`state://` 有檔案時也有）先送出所有初值，再啟動 driver 執行緒與 `PERIOD` / `ON_PERIOD` 計時；block 第一次執行時這些值必定已到位
   - cleanup → configure（**乾淨重啟**）：框架銷毀所有 block 實例、共享資源、佇列與 `latest` 值，join 所有 driver 執行緒後重新建立，保證不殘留前一次的狀態
-  - 同一行程內無法保證乾淨的情況，改為重啟整個行程（由 `fw_agent` 重新啟動該行程框）：停止源頭（含等待進行中的外部送入）、driver join 與排空未在 `stop_timeout` 內完成（執行緒無法強制終止；這是唯一會丟失已進框資料的停止方式，屬異常。tap 未錄完而丟棄的是觀測紀錄，不算已進框資料，也不會因此重啟，§4.10），或 block 宣告 `OPTIONS(RESTART_PROCESS)`（使用了無法由框架清除的全域 / static 狀態）
-- **行程框崩潰**（段錯誤、被系統終止）：`fw_agent` 監看所有行程框，處理方式由圖描述檔逐框設定，預設只回報、不自動重啟；要自動重啟時，由使用者明確設計退避與上限：
+  - 同一行程內無法保證乾淨的情況，改為重啟整個行程（由 `fw_container` 外層重新啟動內層，見下方「行程框監看」）：停止源頭（含等待進行中的外部送入）、driver join 與排空未在 `stop_timeout` 內完成（執行緒無法強制終止；這是唯一會丟失已進框資料的停止方式，屬異常。tap 未錄完而丟棄的是觀測紀錄，不算已進框資料，也不會因此重啟，§4.10），或 block 宣告 `OPTIONS(RESTART_PROCESS)`（使用了無法由框架清除的全域 / static 狀態）
+- **行程框崩潰**（段錯誤、被系統終止）：`fw_container` 外層監看內層，處理方式由圖描述檔逐框設定，預設只回報、不自動重啟；要自動重啟時，由使用者明確設計退避與上限：
 
   ```yaml
   boxes:
@@ -833,6 +995,13 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
   - 重啟走乾淨啟動流程（configure → activate），不保留崩潰前的狀態；需要接續的狀態由演算法寫入 `state://`（§4.8）
   - 超過上限即停止重啟並回報 error；其他行程框不受影響，收到它資料的 trigger 埠若設了 `input_timeout`，逾時即轉為 degraded
   - `mode: job` 下任一行程框崩潰且不再重啟時，整個 job 以失敗結束（非零結束碼），不會無限等待它的 EOS
+  - **行程框監看**（M4 S8 定案，X1–X6）：
+    - `fw_container` 分兩層：外層不初始化 ROS，以 fork + exec 執行同一支程式的內層（`--child`），轉送 SIGINT / SIGTERM，依 `on_crash` 重啟內層，並以內層的結束碼結束。外層被 SIGKILL 時內層一併結束：兩者以 socketpair 相連，內層讀到斷線即照 SIGTERM 正常停止（實作時決定：兩平台同一機制，不用 Linux 的 `PR_SET_PDEATHSIG`）
+    - **崩潰**：內層被訊號終止，或以 0 / 1 / 3 / 4 以外的碼結束。結束碼 1（載入、啟動錯誤）不重啟（重啟也會再錯）
+    - `on_crash: restart`：每次重啟前等固定的 `restart_backoff`（必填，不做指數退避）；`restart_window` 內超過 `max_restarts` 次即停止重啟，外層以結束碼 5 結束（寫入 `FW_LAUNCH_STATUS`，`fw launch` 與 job 模式因此看得出失敗）。實作時決定：`on_crash: report` 的崩潰同樣以結束碼 5 結束；退避中收到停止訊號即不再重啟，結束碼 5
+    - 重啟後回到崩潰前最後一個穩定狀態（unconfigured / inactive / active，內層每次轉換後經 pipe 告知外層），由外層要求內層走到該狀態；`--autostart` 只影響第一次啟動
+    - 結束碼 3（`stop_timeout` 內停不下來）：整體停止（收到 SIGINT / SIGTERM）時不重啟、照常結束；外部經 Lifecycle 要求的 deactivate 時一律重啟並回到 inactive，不受 `on_crash` 與上限影響（屬 §5 生命週期語意，不是崩潰處理）。文件說明：此時 deactivate 原本保留的 block 狀態不會保留
+    - `RESTART_PROCESS`：含宣告它的 block 的框收到 cleanup 時內層以結束碼 3 結束，外層重啟後停在 unconfigured，外部再照常 configure。文件說明：重啟期間 Lifecycle service 短暫消失
 - **block 健康狀態**：每個 block 有 `ok / degraded / error` 狀態，來源為框架自動偵測（各來源見下方「依來源記錄」與「自動偵測」）與 block 主動回報（`ctx.report(degraded, "imu timeout")`）。框架不猜測，出錯時的處理由圖描述檔逐 block 設定：
 
   ```yaml
@@ -860,7 +1029,7 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
       - deactivate 時尚在退避的重啟立即執行（跳過剩餘退避，排空由新實例處理；退避是為了避免執行中反覆空轉，停止時不需要）。重啟失敗而沒有實例時資料不被領取，依排空的「其餘受阻資料」丟棄並計數
       - 等目前的處理函式超過 `stop_timeout` 仍未結束即放棄這次重啟、之後不再嘗試、維持 error，提示只能重啟整個行程（`fw_agent`，M4）；卡住的處理函式若最後返回，block 以舊實例繼續
       - 恢復時佇列中項目的可執行起點重設為恢復當下，跨處理函式阻塞偵測不會把重啟時間算成被其他處理函式阻擋（等待時間統計因此不含重啟時間，文件說明）；重啟時不做 configure 時的執行緒偵測（其他 block 同時在執行，差值無法歸屬），由執行中的整體檢查涵蓋
-      - 載入錯誤：宣告 `RESTART_PROCESS` 的 block（行程內重建不乾淨，改由 `fw_agent` 重啟行程，M4）與 ROS 邊界 block（沒有實例）設 `restart`
+      - 載入錯誤：宣告 `RESTART_PROCESS` 的 block（行程內重建不乾淨；cleanup 時整個行程重啟，見「行程框監看」）與 ROS 邊界 block（沒有實例）設 `restart`
 - **可觀測性**：內部資料經輸出埠的 tap 可錄製為 mcap，形成「錄製 → 重播 → 除錯」閉環（重現輸入資料，不保證確定性）
 - **執行統計**：計數器與直方圖以 atomic 更新（寫入在排程器既有的 block 鎖內，不另加鎖），讀取統計不取排程器的鎖，控制通道讀取不會延後排程；預設佇列會丟資料，統計讓丟棄不再無聲無息。內容：
   - 每個輸入埠：收到筆數、佇列溢出、排空丟棄；**等待時間**（可執行 → 開始執行，實際時間，即排程器造成的延遲）與**受阻時間**（到達 → 可執行，只計等過 latest 的資料），兩者分開
@@ -888,7 +1057,7 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
   - block 可來自其他 fw package（同 workspace 或 underlay），block 名稱須全域唯一
   - 部署：把專案資料夾放到機器上（如 git clone）→ 建置 → source → `fw launch`，不需修改任何路徑
 - **`fw` CLI**：單一 C++ 執行檔，功能為子命令（`manifest` 需 `dlopen` block，`launch` 與 `fw_container` 共用圖解析器與載入時檢查）。M3 實作 `manifest`、`check`、`launch`、`new`；`editor`、`params`、`data` 隨 M4 / M6
-- **`fw_container`**：`fw_container --graph <file> --box <name> [--autostart]`。讀圖並推出專案根目錄 → 依 ament index 與 manifest 載入全圖用到的 `.so` → 整張圖的載入時檢查（錯誤即以結束碼 1 離開）→ 建立 LifecycleNode（依 `use_sim_time`）→ MultiThreadedExecutor（每個 subscription / service 各一個 callback group；executor 的執行緒由 `fw_container` 自己建立（沿用 MultiThreadedExecutor 的 `run`），全部建好才 configure，建好的時點是確定的、不靠逾時或計數；否則同時建立的執行緒會被 configure 時偵測算到 block 頭上）。SIGINT / SIGTERM 時 deactivate → cleanup → shutdown，結束碼 0；deactivate 超過 `stop_timeout` 時結束碼 3（需重啟整個行程，§5 生命週期）
+- **`fw_container`**：`fw_container --graph <file> --box <name> [--autostart]`。讀圖並推出專案根目錄 → 依 ament index 與 manifest 載入全圖用到的 `.so` → 整張圖的載入時檢查（錯誤即以結束碼 1 離開）→ 建立 LifecycleNode（依 `use_sim_time`）→ MultiThreadedExecutor（每個 subscription / service 各一個 callback group；executor 的執行緒由 `fw_container` 自己建立（沿用 MultiThreadedExecutor 的 `run`），全部建好才 configure，建好的時點是確定的、不靠逾時或計數；否則同時建立的執行緒會被 configure 時偵測算到 block 頭上）。SIGINT / SIGTERM 時 deactivate → cleanup → shutdown，結束碼 0；deactivate 超過 `stop_timeout` 時結束碼 3（需重啟整個行程，§5 生命週期）。M4 S8 起分為外層（監看、重啟、轉送訊號）與內層（`--child`，實際的行程框），`on_crash` 停止重啟時結束碼 5（§5「行程框監看」）
 - **`fw manifest`**（不帶參數）：依 `AMENT_PREFIX_PATH` 合併所有登記 `fw_blocks` 的 package，輸出 `{"fw_manifest": 1, "packages": [...]}`；同名 block 出現在兩個 package 時結束碼 1
 - **`fw launch` 的停止**：`ros2 launch` 是 `fw launch` 的子行程（自己的行程群組），`fw launch` 收到 SIGINT / SIGTERM 時轉送給它；啟動它時把 SIGINT / SIGTERM 恢復為預設處理（shell 的背景工作、`nohup` 等繼承「忽略 SIGINT」，Python 的 `ros2 launch` 繼承後會忽略轉送的停止）
 - **`fw check <graph>`**：只做解析與整張圖的載入時檢查，不啟動；供 CI、編輯器存檔前與 `fw launch` 產生前使用
@@ -905,10 +1074,10 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
     - 記憶體配置：malloc 內部的鎖、大塊配置時的 mmap 會造成延遲抖動；`lock_memory` 只避免換頁，不避免配置本身（硬即時待辦，§8）
 - **`fw launch <graph> [-o <file>]`**：先做與 `fw check` 相同的檢查（有錯誤即停，不產生檔案），在圖旁產生 `<name>.launch.py`（`-o` 可指定位置），再以 `ros2 launch` 執行：作為子行程（在自己的行程群組，終端機的 Ctrl-C 由 `fw launch` 轉送一次），每個框結束時把結束碼寫入 `fw launch` 指定的檔案（`FW_LAUNCH_STATUS`），`fw launch` 以其中最大的結束碼結束（全部為 0 時為 0；`ros2 launch` 本身恆為 0，job 失敗時外層因此看得出來）。產生的檔案也可直接 `ros2 launch`（§4.9 正式部署）：各框的結束碼只見於 log，部署時的狀態由 `fw_agent` 掌握（M4）
   - 每個行程框一個 `ExecuteProcess`：`fw_container --graph <圖> --box <框> --autostart --graph-sha256 <雜湊>`。`fw_container` 由 PATH 找、圖以相對 launch 檔的路徑表示，不含絕對路徑，隨專案搬移仍可用
-  - 停止等待依各框 `stop_timeout` 加餘裕設定（`ros2 launch` 預設 5 s 後即送 SIGTERM，會打斷正常的排空）；不設 respawn（崩潰重啟由 `fw_agent`，M4）；一個框結束時其他框照常執行（job 模式的整體結束隨 EOS）
+  - 停止等待依各框 `stop_timeout` 加餘裕設定（`ros2 launch` 預設 5 s 後即送 SIGTERM，會打斷正常的排空）；不設 respawn（崩潰重啟由 `fw_container` 外層，§5）；一個框結束時其他框照常執行（job 模式的整體結束隨 EOS）
   - `fw_container` 比對 `--graph-sha256` 與目前的圖，不一致時結束碼 1 並提示重新執行 `fw launch`（避免改圖後沿用舊 launch 檔、新框沒有啟動卻無提示）；直接執行 `fw_container` 不帶此參數時不比對
   - 檔頭註明由哪個圖產生、不要手改、重新產生的指令
-- **M4 之前的啟動**：`fw_container --autostart` 啟動後自行 configure → activate，產生的 launch 檔預設開啟；M4 由 `fw_agent` 接手，`--autostart` 保留給單獨除錯一個行程框。外部程式仍可經 Lifecycle 標準 service 啟用 / 停用（§4.11）
+- **M4 之前的啟動**：`fw_container --autostart` 啟動後自行 configure → activate，產生的 launch 檔預設開啟；M4 S8 起 launch 檔仍沿用 `--autostart`（重啟後的狀態由外層恢復，§5「行程框監看」）；由 agent 經編輯器啟動整張圖另議。外部程式仍可經 Lifecycle 標準 service 啟用 / 停用（§4.11）
 - **ABI**：採**固定工具鏈**，綁定 ROS 2 發行版的官方平台（目前為 Humble → Ubuntu 22.04 + GCC 11，arm64 與 amd64 各自建置；ABI 版本號含架構），不做 C ABI 邊界。描述子帶 ABI 版本號，`fw_container` 載入時版本不符即拒絕並明確報錯
 - **第三方函式庫整合原則**：函式庫的行為違反框架設計（自帶參數儲存、自行決定檔案路徑、自開未宣告的執行緒、阻塞式等待外部資料等）且可以修改時（設定旗標、初始化參數、少量修改），**在 block 包裝層改掉**，不只靠文件提醒。例：RTAB-Map 以 `rtabmap_.init(params_, db.path(), /*loadDatabaseParameters=*/false)` 初始化。無法修改的才以文件說明，並在範本中示範
 - **行程切分原則**：大資料、緊密串接、共用 `Shared` 資源的放同行程；控制與安全相關獨立行程並提高優先權；實驗性演算法隔離
@@ -960,26 +1129,28 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 
 ### M4：filesystem 與共享狀態
 
-實作順序：S1 URI、plugin 介面、`config://` 參數來源、`FW_PARAMS` 與 schema 驗證、保證初值 → S2 熱更新 → S3 `fw_agent` 核心、暫存層、YAML 寫回、`fw params` → S4 `fw::Shared<T>` 與排程器取鎖 → S5 `versioned` / `fw::TiledMap<T>` / `fw::Snapshot<T>` → S6 寫入埠（`out://`、`state://`、`fw::WriteFile<T>`）→ S7 `fw::File` 與 `data://`、`fw data` → S8 `fw_agent` 重啟行程、run id → S9 disk–RAM 工作集、資源 tap（細節屆時討論）
+實作順序：S1 URI、plugin 介面、`config://` 參數來源、`FW_PARAMS` 與 schema 驗證、保證初值 → S2 熱更新 → S3 `fw_agent` 核心、暫存層、YAML 寫回、`fw params` → S4 `fw::Shared<T>` 與排程器取鎖 → S5 `versioned` / `fw::TiledMap` / COW 型別（快照） → S6 寫入埠（`out://`、`state://`、`fw::WriteFile<T>`）→ S7 `fw::File` 與 `data://`、`fw data` → S8 `fw_agent` 重啟行程、run id → S9 disk–RAM 工作集（G1–G9）、資源 tap（T1–T8）
 
-- [ ] URI 定址與 plugin 介面（註冊巨集 + manifest，不用 pluginlib）
-- [ ] 內建 YAML 參數 plugin（以輸出埠送出參數，每個行程框各一份實例）
-- [ ] `fw_agent` 核心：unix socket、專案檔案唯一寫入者；自本里程碑起納入產生的 launch 檔
-- [ ] 行程重啟（`RESTART_PROCESS`、driver 執行緒無法收回時）由 `fw_agent` 執行；行程框崩潰監看與 `on_crash: report / restart`（退避、上限）
-- [ ] 信封與 Flow 加上行程的 run id（跨框 EOS 以 (run id, 序號) 比對，補上送出端重啟後「新一輪結束序號剛好等於舊的已見序號」的缺口，§4.3）；mcap 中舊格式信封 channel 的相容讀取
-- [ ] 熱更新與參數 schema 驗證
-- [ ] `FW_PARAMS`：欄位、群組、`PERSIST` 策略
-- [ ] 參數暫存層、`.fw/pending/` 落地、批次 commit、衝突偵測、`.fw/history/` 備份
-- [ ] `fw params diff / commit / discard`
-- [ ] 保留註解與格式的 YAML 寫回
-- [ ] `fw::Snapshot<T>` 切塊快照
-- [ ] `fw::Shared<T>`：資源埠、排程器分派時取鎖（取不到即延後、不占 worker）、固定順序取鎖、版本事件
-- [ ] 鎖策略 `writer_pref` / `versioned`（`fw::TiledMap<T>`、存活版本數警示）、非阻塞讀取
-- [ ] 資源 tap（待提案）：定期取樣 `fw::Shared<T>`，經型別的 `VIEW` 錄製或發佈；`versioned` 讀取不阻塞，`writer_pref` 會短暫擋住寫入者，須明確設定取樣頻率；錄下的是取樣當下的狀態
-- [ ] disk–RAM 共構工作集 plugin
-- [ ] 資料檔寫入埠：通用 `out://`、`state://` plugin，背景寫入，EOS 時寫完才結束
-- [ ] `fw::File` 檔案資源與 `data://` plugin（`create_if_missing`、`backup_on_open` 保留 N 份與 clean / after_crash 標示、`after_crash`、驗證函式、`copy_on_open`）、靜態獨占檢查、生命週期回呼的資源參數；`fw data backups / restore`
-- [ ] 寫入 plugin 的 `SERVES` 寫入確認（`fw::WriteFile<T>`）
+- [x] URI 定址與 plugin 介面（註冊巨集 + manifest，不用 pluginlib）：`FW_REGISTER_FS_PLUGIN`、`PluginContext`、URI 連線展開為框內節點、`uri:port`、前綴即資料夾、manifest 與套件索引的前綴對應（S1）
+- [x] 內建 YAML 參數 plugin `config://`（以輸出埠送出參數，每個行程框各一份實例；片段、載入時解碼並列出所有錯誤）、driver 的 `PARAMS(T)` / `ctx.params<T>()`、參數埠未接時的 `DEFAULT`、生命週期回呼的保證初值檢查；mcap 播放參數改走參數埠（S1）
+- [x] `fw_agent` 核心：unix socket、專案檔案唯一寫入者；由需要它的程式確保在跑（容器、`fw params`），不放進 launch 檔；閒置結束、崩潰（未道別即斷線）記錄（S3）
+- [x] 行程重啟（`RESTART_PROCESS`、driver 執行緒無法收回時）由 `fw_container` 外層執行；行程框崩潰監看與 `on_crash: report / restart`（退避、上限、結束碼 5、回到崩潰前狀態）；agent 記錄崩潰（S8，X1–X6）
+- [x] 信封與 Flow 加上行程的 run id（跨框 EOS 以 (run id, 序號) 比對，補上送出端重啟後「新一輪結束序號剛好等於舊的已見序號」的缺口，§4.3）；mcap 中舊格式信封 channel 的相容讀取（S8，X7–X8）
+- [x] ROS 層 `fw_container` + `fw params` 端到端測試（S8，X9；`tests/check_fw_supervise.py`）
+- [x] 熱更新與參數 schema 驗證：每框一條監看執行緒（Linux inotify 監看資料夾、`IN_CLOSE_WRITE` / `IN_MOVED_TO`；macOS 輪詢），同檔案解析一次、只送自己片段的變更，失敗保留舊值並轉 degraded，使用者 plugin 的 `ON_FILE_CHANGED`（S2）
+- [x] `FW_PARAMS`：欄位、群組、`PERSIST` 宣告與 schema（manifest 的 `params`）；`PERSIST` 的存檔行為隨 S3 的暫存層（S1）
+- [x] 參數暫存層、`.fw/pending/` 落地、批次 commit、衝突偵測、`.fw/history/` 備份（S3；演算法提案埠隨 S6）
+- [x] `fw params set / diff / commit / discard`（S3）
+- [x] 保留註解與格式的 YAML 寫回（寫後重新解析比對，不符即不寫）（S3）
+- [x] 快照：`fw::TiledMap<Key, Tile, Hash>`（持久化 hash trie、token copy-on-write、`for_each_changed`）、`FW_COW_TYPE` 與成員編譯期檢查、registry / manifest 的 COW 標示（S5）
+- [x] `fw::Shared<T>`：資源埠、排程器分派時取鎖（取不到即延後、不占 worker）、全取或不取、FIFO 等待名單、版本事件埠、寫入者先於讀取者結束、統計（S4；`versioned` 隨 S5，`store:` 隨 S7）
+- [x] 鎖策略 `versioned`（讀取者固定版本不等待、寫入者 COW 副本與發布、例外不發布）、留住的 tile 統計與 `max_retained_tiles` 警示（S5）
+- [x] `writer_pref`、非阻塞讀取（S4）
+- [x] 資源 tap：`taps` 的 `resource` / `period`、tap 執行緒取樣（`versioned` 固定版本、`writer_pref` 經 FIFO 取讀鎖，COW 型別鎖內複製）、沒變不取樣、結束時補取、`set_resource_tap`（S9，T1–T8）
+- [x] disk–RAM 工作集：`fw::WorkingSet` / `fw::WorkingSetLoader`、plugin 的 `PARAMS(T)` 與 URI 接 URI 的參數連線、`ctx.keep()`、`ONE_INSTANCE`（S9，G1–G9）
+- [x] 資料檔寫入埠：plugin 寫入埠與寫入執行緒、連線上的 `queue` 覆寫、通用 `out://`（`.mcap` / `.yaml`、`.partial`、`{start}` / `{box}`）、`state://`（CDR）、EOS 時寫完才結束、單一寫入者（實際路徑）、統計、`tap_record` 取代 `tap_dir`、演算法參數提案埠（S6）
+- [x] `fw::File` 檔案資源與 `data://` plugin（`create_if_missing`、`backup_on_open` 保留 N 份與 clean / after_crash 標示、`after_crash`、驗證函式、`copy_on_open`、資料夾）、靜態獨占檢查、生命週期回呼的資源參數；`fw data backups / restore`；資源 `store:`（S7，F1–F13 定案；`fw::Mmap<T>` 延後）
+- [x] 寫入 plugin 的 `SERVES` 寫入確認（`fw::WriteFile<T>`）（S6）
 
 ### M5：內建演算法與同步
 - [ ] Gate / Switch / Select（泛型埠、型別擦除）、基本運算
@@ -1023,7 +1194,7 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 | 自有排程器需自行維護 | 開發與除錯成本增加 | M1 即以實測驗證；執行統計協助定位問題 |
 | 框內連線不可被 ROS 工具觀察 | 除錯不便 | tap 機制可選擇發佈至 ROS 2 或錄製 mcap |
 | 跨行程仍需序列化 | 大資料跨行程延遲高 | 行程切分原則；後期評估支援共享記憶體的 RMW（rmw_zenoh、iceoryx 系列） |
-| `fw::Shared<T>` 鎖爭用 | 長時間演算法拖慢其他存取者 | 屬使用者責任，框架不阻擋；區域鎖介面；`versioned` 或非阻塞讀取保護即時讀取端；優先使用 `Snapshot` |
+| `fw::Shared<T>` 鎖爭用 | 長時間演算法拖慢其他存取者 | 屬使用者責任，框架不阻擋；區域鎖介面；`versioned` 或非阻塞讀取保護即時讀取端；優先使用快照 |
 | 排程不保證確定性 | 重播結果可能不完全一致 | 非目標：實際運行本身就不是確定性的，重播用於重現輸入資料，不保證逐訊息一致 |
 | rclcpp 額外開銷 | 跨框的高頻連線不適合 | 高頻路徑放同一行程框，必要時用編譯期融合 |
 | Humble 於 2027-05 EOL | 之後無安全更新 | 遷移成本主要在 CMake、套件版本、少量 rclcpp / rosbag2 API；ROS 依賴集中在邊界層與 mcap driver，控制遷移範圍 |
@@ -1060,15 +1231,20 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 | `FW_REGISTER_ROS_INPUT(name, OUTPUTS(...))` / `FW_REGISTER_ROS_OUTPUT(name, INPUTS(...))` | 既有 ROS topic 固定埠模板（接收 / 送出） | §4.7 §4.12 |
 | `FW_REGISTER_TF_OUTPUT(name, INPUTS(...))` | TF 輸出固定埠模板 | §4.12 |
 | `FW_REGISTER_ROS_SERVICE_IN(name, SrvType [, &on_error])` / `FW_REGISTER_ROS_SERVICE_OUT(name, SrvType)` | ROS service 接入呼叫連線 | §4.7 |
+| `FW_COW_TYPE(T, 成員...)` | 宣告 COW 型別：依宣告順序列出全部成員，成員只能是 `fw::TiledMap`、COW 型別或 trivially copyable（編譯期檢查） | §4.4 |
 | `FW_REGISTER_TYPE(T, "pkg/Name" [, RosMsg \| VIEW(RosMsg, &fn)])` | 非 `.msg` 型別的穩定型別 ID；第三個參數宣告其 `.msg` 形式（需 `rclcpp::TypeAdapter<T, RosMsg>` 特化），或供 tap 使用的單向檢視 | §4.5 §4.10 |
-| `FW_PARAMS(T, GROUP(...), ...)` | 參數結構 | §4.8 |
+| `FW_PARAMS(T, GROUP(...), FIELD(...), ...)` | 參數結構（同時給型別 ID；用於全域命名空間） | §4.8 |
+| `FW_REGISTER_FS_PLUGIN(Cls, PREFIX("x"), OUTPUTS(...), ON_CONFIGURE(&Cls::fn), ...)` | filesystem plugin（`x://` → `<專案根目錄>/x/`）；回呼為 `void fn(fw::PluginContext&)` | §4.8 |
 
 **註冊巨集內的子句**
 
 | 子句 | 意義 | 章節 |
 |---|---|---|
 | `INPUTS((name, T, trigger / latest / sync, ...))` | 輸入埠 | §4.3 |
-| `OUTPUTS((name, T [, STREAM(n)]))` | 輸出埠；`STREAM(n)` 逐筆資料流 | §4.3 |
+| `OUTPUTS((name, T [, STREAM(n)] [, GUARANTEED]))` | 輸出埠；`STREAM(n)` 逐筆資料流；`GUARANTEED`（只限 plugin）configure 完成時必定有值 | §4.3 §4.8 |
+| `PARAMS(T)` | driver 的參數埠 `params`（latest，`T` 為 `FW_PARAMS` 結構）；algorithm 以型別為 `FW_PARAMS` 結構的 latest 輸入接收參數 | §4.7 §4.8 |
+| `PREFIX("x")` | plugin 的 URI 前綴（即資料夾名稱；小寫字母、數字、`_`，`bags` 為內建） | §4.8 |
+| `ONE_INSTANCE` / plugin 的 `PARAMS(T)` | plugin 全系統一份（依實際路徑）/ plugin 的參數埠 `params` | §4.8 |
 | `ON((name, T, trigger), &Cls::fn [, MAX_WAIT(t)] [, USES(...)] [, EMITS(...)])` | trigger 埠的處理函式 | §4.1 |
 | `ON_SYNC(((name, T), ...), &Cls::fn [, USES(...)] [, EMITS(...)])` | 一組 sync 埠的處理函式 | §4.1 §4.3 |
 | `USES(name, ...)` / `EMITS(name, ...)` | 處理函式用到的 latest 埠、資源、呼叫埠 / 可能送出的輸出 | §4.1 |
@@ -1080,7 +1256,7 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 | `RESOURCES((name, T, read / write [, NONBLOCKING]))` | 共享資源；`fw::File` 用 `read` / `read_write` | §4.4 |
 | 埠選項 `INIT(v)`、`QUEUE(n, drop_oldest / drop_newest)`、`MAX_WAIT(t / fw::unbounded)` | 初值、佇列、容許等待時間 | §4.3 |
 | `OPTIONS(FW_REENTRANT, THREADS(n), RESTART_PROCESS, SYNC_EXACT, MAX_WAIT(t))` | block 層級選項 | §4.1 §4.3 |
-| `GROUP(name, PERSIST(ask / never) [, APPLY(immediate)], FIELD(...))`、`FIELD(x, DEFAULT, RANGE, DESC)` | 參數群組與欄位 | §4.8 |
+| `GROUP(name, PERSIST(ask / never) [, APPLY(immediate)], FIELD(...))`、`FIELD(x [, DEFAULT(v)] [, RANGE(lo, hi)] [, DESC("...")] [, KEY("yaml_key")])` | 參數群組與欄位（`RANGE` 對清單逐元素檢查；不在 `GROUP` 內的欄位屬預設群組） | §4.8 |
 
 **執行期型別與介面**
 
@@ -1089,17 +1265,19 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 | `Msg<T>` | 信封（時間戳記 `stamp()`），持有 / 轉送零複製 | §4.2 §4.3 |
 | `fw::Optional<T>&`（輸出）、`fw::Optional<const T&>` / `fw::Optional<Msg<T>>`（latest 輸入） | 可選輸出、無值輸入 | §4.1 §4.3 |
 | `fw::Read<T>`、`fw::Write<T>`、`fw::Optional<fw::Read<T>>` | `fw::Shared<T>` 存取 | §4.4 |
-| `fw::Snapshot<T>`、`fw::TiledMap<T>` | 切塊快照、copy-on-write 容器 | §4.4 |
-| `fw::File`（`path()`）、`fw::Mmap<T>` | 檔案資源 | §4.4 |
+| `fw::TiledMap<Key, Tile, Hash>`（`find`、`edit` → `fw::TileRef<Tile>`、`erase`、`size`、`for_each`、`for_each_changed`） | copy-on-write 切塊容器，快照與 `versioned` 資源共用 | §4.4 |
+| `fw::File`（`path()`、`uri()`；`fw::Mmap<T>` 延後）、`FW_REGISTER_FILE_VALIDATOR(name, fn)`、`fw_save` / `fw_load`（`store:`） | 檔案資源 | §4.4 |
 | `fw::Reply<Srv>`（`ok()`、`status()`、`request()`、`response()`、`error()`）、`fw::Responder<Srv>`（`reply()`、`fail()`，可移動、不可複製）、`fw::WriteFile<T>` | 呼叫連線、寫入確認 | §4.3 §4.8 |
 | `fw::TfBuffer`（`lookup(target, source, time)`） | `tf_buffer` 的輸出 | §4.7 |
-| `fw::DriverContext`：`ok()`、`emit()`、`eos()`、`params()` | driver | §4.7 |
+| `fw::DriverContext`：`ok()`、`emit()`、`eos()`、`params<T>()`（回傳 `Msg<T>` 快照） | driver | §4.7 §4.8 |
+| `fw::PluginContext`：`uri()`、`path()`、`fragment()`、`target()`、`emit()`、`report()`、`params<T>()`、`keep()` | filesystem plugin 的回呼 | §4.8 |
+| `fw::WorkingSet<Key, Tile, Hash>`（`find`、`state`、`size`、`for_each`、`for_each_changed`）、`fw::WorkingSetLoader<Key, Tile, Hash>`（`start`、`want`、`apply`、`erase`、`flush`、`stop`、`stats`） | disk–RAM 工作集 | §4.8 |
 | `fw::Context& ctx`（處理函式的第一個參數，選用）：`call()`、`report()`、`threads()`；`fw::parallel_for` | block 執行期 | §4.1 §4.3 §5 |
-| 生命週期回呼（以 `ON_CONFIGURE` 等宣告，不依名稱偵測） | 可 `USES` 資源；`ON_EOS` 另可 `USES` latest 並 `EMITS` | §4.1 §5 |
+| 生命週期回呼（以 `ON_CONFIGURE` 等宣告，不依名稱偵測） | 可 `USES` 資源與 latest 埠（非保證初值來源須為 `fw::Optional`）；`ON_EOS` 另可 `EMITS` | §4.1 §4.8 §5 |
 
 ## 附錄 B：圖描述檔中已出現的鍵
 
-格式為 YAML（M3 定案）：頂層必填 `version`，版本不認得即載入錯誤；**不認得的鍵一律為載入錯誤**並標出行列號（打錯字的鍵不會被悄悄忽略）；尚無執行者的鍵（M4 的資源與 `params`）寫了即報錯並註明支援的里程碑；`on_crash: restart` 等由 `fw_agent` 執行的設定在 M4 前解析並檢查，但警示「需要 fw_agent，目前不會重啟」。以下為設計中已用到的內容：
+格式為 YAML（M3 定案）：頂層必填 `version`，版本不認得即載入錯誤；**不認得的鍵一律為載入錯誤**並標出行列號（打錯字的鍵不會被悄悄忽略）；尚無執行者的鍵（M4 的資源）寫了即報錯並註明支援的里程碑；`on_crash: restart` 由 `fw_container` 外層執行（M4 S8）。以下為設計中已用到的內容：
 
 寫法（M3 定案）：
 
@@ -1135,11 +1313,11 @@ taps:
 | 層級 | 鍵 | 章節 |
 |---|---|---|
 | 圖 | `version`、`ros_distro`、`use_sim_time`、`mode: service / job`、`cores`（目標機器核心數） | §4.3 §4.7 |
-| 行程框 | `blocks`、`workers`、`priority`（`nice` 或 `realtime` / `cpus` / `lock_memory`，§5）、`stop_timeout`、`eos_timeout`、`tap_dir`、`tap_queue`、`stats_window`、`detection_min_samples`、`on_crash: report / restart`、`restart_backoff`、`max_restarts`、`restart_window` | §4.3 §5 |
+| 行程框 | `blocks`、`workers`、`priority`（`nice` 或 `realtime` / `cpus` / `lock_memory`，§5）、`stop_timeout`、`eos_timeout`、`tap_record`（`out://` URI）、`tap_queue`、`stats_window`、`detection_min_samples`、`on_crash: report / restart`、`restart_backoff`、`max_restarts`、`restart_window` | §4.3 §5 |
 | block 實例 | 種類鍵 `algorithm` / `driver` / `ros`（ROS 邊界 block：ROS 輸入 / 輸出、`tf_in` / `tf_out`、`ros_service_in` / `out`）/ `transport`，須與註冊的種類一致、`topics` / `service`（外部名稱；ROS 邊界埠另有 `stamp`、`qos`、`static`（`tf_out`）；`ros_service_in` 的 `service` 另有 `timeout`（必填）、`max_inflight`）、`file`（mcap driver 的資料 URI）、`threads`、佇列深度、`MAX_WAIT`、`on_error: report / restart / stop_box`、`restart_backoff`、`max_restarts`、`restart_window`、`input_timeout`（逐埠） | §4.3 §5 |
-| 資源 | `type`、`policy: writer_pref / versioned`、`store`；`fw::File`：`plugin`（URI）、`create_if_missing`、`backup_on_open`、`keep`、`after_crash: use_as_is / restore_last_clean`、`copy_on_open` | §4.4 |
-| 連線 | 端點、URI 來源、跨框 QoS 覆寫 | §4.3 |
-| 其他 | `taps`（`output`、`record`、`publish`）、`expose`（transport 對外名稱） | §4.10 §4.12 |
+| 資源 | `type`、`policy: writer_pref / versioned`、`max_retained_tiles`（只限 `versioned`）、`store`；`fw::File`：`plugin`（`data://` URI，`/` 結尾為資料夾）、`create_if_missing`、`backup_on_open`、`keep`（`backup_on_open` 時必填）、`after_crash: use_as_is / restore_last_clean`、`copy_on_open`、`validate` | §4.4 |
+| 連線 | 端點、URI 來源與終點（URI 接 URI 只限參數來源接 plugin 的 `params`）、跨框 QoS 覆寫、`queue`（只限終點為 URI 寫入埠） | §4.3 §4.8 |
+| 其他 | `taps`（`output` 或 `resource`（須設 `period`）、`record`、`publish`）、`expose`（transport 對外名稱） | §4.10 §4.12 |
 
 ## 附錄 C：載入時檢查（編輯器與 `fw_container` 共用同一套）
 
@@ -1150,7 +1328,7 @@ taps:
 | block 指定的行程框不存在；行程框、block、埠名稱不能作為 ROS 名稱的一段（限英數字與底線、字母開頭） | 錯誤 | §4.3 |
 | 圖上的跨框 QoS 覆寫削弱 `STREAM(n)`（best_effort 或 depth 小於 n）；接 latest 埠的連線不檢查（latest 只保留最後一筆，沒有佇列，同框內的規則） | 錯誤 | §4.3 |
 | 圖上把接 latest 埠的跨框連線覆寫為 best_effort（後啟動的框可能拿不到值） | 警示 | §4.3 |
-| `taps` 指定的輸出不可 tap（行程內型別且未宣告檢視、不含 ROS 編譯、輸出不存在、`record` 但行程框無 `tap_dir`） | 錯誤，訊息附宣告 `VIEW` 的寫法 | §4.10 |
+| `taps` 指定的輸出不可 tap（行程內型別且未宣告檢視、不含 ROS 編譯、輸出不存在、`record` 但行程框無 `tap_record`） | 錯誤，訊息附宣告 `VIEW` 的寫法 | §4.10 |
 | 行程框命名為 `tap`（與 `/fw/tap/...` 混淆） | 錯誤 | §4.3 §4.10 |
 | R1 環上至少一條 `latest`；R2 環上 `latest` 有初值；R3 `sync` 不在環上（呼叫連線視為 trigger；以處理函式為單位分析） | 錯誤（R2 附修改提示） | §4.3 |
 | 多個 `trigger` 埠未以 `ON` 指定處理函式；一般函式形式同時有 `PERIOD` 與 trigger / sync 埠 | 編譯期 `static_assert` | §4.1 附錄 D |
@@ -1158,21 +1336,34 @@ taps:
 | 多個資料處理函式時 `INPUTS` 含 trigger / sync 埠；`USES` / `EMITS` 引用不存在或不允許的名稱；latest 埠無人 `USES`、輸出無人 `EMITS`；兩組以上 sync | 編譯期錯誤 | §4.1 |
 | 處理函式呼叫未 `USES` 的呼叫埠 | 執行期錯誤（依 block 例外處理） | §4.1 |
 | 輸入埠接兩條以上上游（fan-in） | 錯誤 | §4.3 |
-| 生命週期回呼 `USES` 的 latest 埠未接到「保證初值」來源 | 錯誤 | §4.1 §4.8 |
+| 生命週期回呼 `USES` 的 latest 埠未接到「保證初值」來源，且不是 `fw::Optional`（四個回呼皆同） | 錯誤 | §4.1 §4.8 |
+| URI 連線：前綴沒有對應的 plugin（列出已知前綴）；路徑為空、以 `/` 開頭、含 `..` 或 `:`；多輸出的 plugin 沒寫 `:port` 或埠名不存在；URI 是連線的終點；`bags://` 當成來源；圖沒有專案根目錄 | 錯誤 | §4.8 |
+| `config://` 接到非參數埠；同一 URI 接到不同 `FW_PARAMS` 結構的埠 | 錯誤 | §4.8 |
+| 參數檔：讀不到、片段不存在、YAML 語法錯誤、不認得的鍵（附 did you mean）、重複的鍵、缺少沒有 `DEFAULT` 的欄位、型別不符（加引號的數值也算）、超出 `RANGE`（全部列出，附檔名與行列號） | 錯誤 | §4.8 |
+| 參數埠沒接連線且有欄位沒有 `DEFAULT` | 錯誤 | §4.8 |
+| plugin 的 `GUARANTEED` 輸出在 `ON_CONFIGURE` 後沒有值 | configure 錯誤 | §4.8 |
+| 兩個 plugin 宣告同一前綴；前綴不是合法資料夾名稱或為內建前綴；`GUARANTEED` 用在 plugin 以外；`FW_PARAMS` 有重複的鍵或群組 | 拒絕載入（registry 錯誤） | §4.8 |
 | 多個資料處理函式的 block 宣告 `FW_REENTRANT` | 編譯期錯誤 | §4.1 |
 | `INIT` 寫在 trigger / sync 埠上 | 編譯期錯誤 | §4.3 |
 | 註冊巨集的子句、觸發策略、選項不是已知關鍵字（含埠型別有頂層逗號造成的錯位） | 編譯期錯誤，提示以 `using` 取別名 | 附錄 D |
-| `Snapshot` 單一寫入者；資料檔單一寫入者（依實際路徑）；`fw::File` 單一 `read_write` | 錯誤 | §4.4 §4.8 |
+| 資料檔單一寫入者（依實際路徑；同一寫入 URI 在兩個框）；`fw::File` 單一 `read_write` | 錯誤 | §4.4 §4.8 |
+| plugin 寫入埠沒寫 `QUEUE` | 編譯期錯誤 | §4.8 |
+| `ONE_INSTANCE` 的 plugin 同一實際路徑有兩個實例（兩個框、兩種 URI 寫法）；URI 接 URI 的終點不是 plugin 的參數埠 | 錯誤 | §4.8 |
+| 資源 tap：資源不存在或不在本框、型別無 `.msg` 形式且未宣告檢視、`fw::File`、沒設 `period`、`period` 不大於 0、`output` 與 `resource` 同寫、`period` 用在輸出 tap、`record` 但行程框無 `tap_record` | 錯誤 | §4.10 |
+| 連線的 `queue` 用在終點不是 URI 寫入埠；`out://` 的副檔名不支援或型別不是 `.msg`；`state://` 型別不是 `.msg`；提案埠型別與同 URI 讀取端不同 | 錯誤 | §4.8 |
+| 資源同寫 `type` 與 `plugin`；`plugin` 不是 `data://`；`data://` 接到一般埠；`restore_last_clean` 沒有 `backup_on_open`；`copy_on_open` 與 `backup_on_open` / `after_crash` / `create_if_missing` 同用；只有 `read` 使用者卻寫寫入選項；`backup_on_open` 沒寫 `keep`；`validate` 未註冊；跨框 `read` 綁定寫了 `plugin` 以外的鍵；`store:` 用在沒有 `fw_save` / `fw_load` 的型別或寫了 `after_crash` | 錯誤 | §4.4 |
+| `policy: versioned` 用在非 COW 型別；`policy` 值不合法；`max_retained_tiles` 用在 `writer_pref` | 錯誤 | §4.4 |
+| `FW_COW_TYPE` 漏列成員、順序不符、成員型別不是 `fw::TiledMap` / COW 型別 / trivially copyable | 編譯期錯誤 | §4.4 |
 | 呼叫連線：單一提供者、同框、不可呼叫自己 | 錯誤 | §4.3 |
 | 呼叫鏈逾時外層不大於內層 | 警示 | §4.3 |
 | ROS 邊界 block：埠未綁定 topic、綁定不存在的埠、非邊界 block 寫了綁定；埠型別無 `.msg` 形式或不含 ROS 編譯；`stamp` 與方向或型別不符（無 header 卻設 `header` / `envelope`）；QoS depth 為 0；ROS 輸出埠上的佇列或 `MAX_WAIT` | 錯誤（型別無 `.msg` 形式、ROS 輸出埠設 latest / sync 為編譯期錯誤） | §4.3 §4.7 §4.12 |
 | ROS 輸出埠未連線 | 警示 | §4.12 |
 | `ros_service_in` 未設 `timeout`；service 名稱未設；非 service block 寫了 service 綁定；`ros_service_out` 設了 `timeout` / `max_inflight`（屬呼叫者）；service block 不含 ROS 編譯 | 錯誤 | §4.7 |
 | `ros_service_in` 未提供 `on_error`（失敗時外部呼叫者收不到回應） | 警示 | §4.7 |
-| `on_error: restart` 未設 `restart_backoff`；設在宣告 `RESTART_PROCESS` 的 block 或 ROS 邊界 block；`input_timeout` 設在 trigger / sync 以外的埠 | 錯誤 | §5 |
+| `on_error: restart` 或 `on_crash: restart` 未設 `restart_backoff`；設在宣告 `RESTART_PROCESS` 的 block 或 ROS 邊界 block；`input_timeout` 設在 trigger / sync 以外的埠 | 錯誤 | §5 |
 | R6：EOS 等待圖有環（`ON_EOS` / `PERIOD` 送出的輸出經 trigger / sync 連線回到同一 block 等） | 錯誤 | §4.3 |
 | `mode: job` 接有永不結束的觸發源頭（ROS 輸入、`tf_in`、`ros_service_in`） | 警示 | §4.3 |
-| mcap driver：未設 `use_sim_time: true`；一張圖兩個以上；埠未綁定 topic；`file` 為空或非 `bags://`；`params` 非 `config://`；非 mcap driver 寫了 `file` / `topics` | 錯誤 | §4.7 |
+| mcap driver：未設 `use_sim_time: true`；一張圖兩個以上；埠未綁定 topic；`file` 為空或非 `bags://`；非 mcap driver 寫了 `file` / `topics`；播放參數照一般參數檢查 | 錯誤 | §4.7 |
 | `STREAM(n)` 接到明確設得更小的佇列；環上連線可能丟資料 | 警示 | §4.3 |
 | `mode: job` 接有永不結束的資料源頭 | 警示 | §4.3 |
 | worker 數 + Σ(`THREADS` − 1) 超過核心數（逐框與全部框合計）；圖上 `threads` 小於 1 為錯誤 | 警示 | §4.3 |

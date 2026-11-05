@@ -9,55 +9,18 @@
 #include <vector>
 
 #include <mcap/reader.hpp>
-#include <yaml-cpp/yaml.h>
 
 #include "fw/ros/envelope.hpp"
 
 namespace fw::ros {
 namespace {
 
-struct Settings {
-    double rate = 1.0;
-    bool lossless = false;
-};
-
-// The play settings (§4.7), until the parameter system (M4) provides them from the same YAML file
-Settings read_settings(const std::string& path) {
-    Settings st;
-    if (path.empty()) return st;
-    YAML::Node n;
-    try {
-        n = YAML::LoadFile(path);
-    } catch (const std::exception& e) {
-        throw std::runtime_error("cannot read the play settings " + path + ": " + e.what());
-    }
-    if (!n || n.IsNull()) return st;
-    if (!n.IsMap()) throw std::runtime_error(path + ": the play settings are a mapping (rate, lossless)");
-    for (const auto& kv : n) {
-        const std::string k = kv.first.Scalar();
-        try {
-            if (k == "rate") {
-                st.rate = kv.second.as<double>();
-                if (!(st.rate > 0)) throw std::runtime_error("must be greater than 0");
-            } else if (k == "lossless") {
-                st.lossless = kv.second.as<bool>();
-            } else {
-                throw std::runtime_error("unknown key (the mcap driver takes rate and lossless)");
-            }
-        } catch (const YAML::Exception& e) {
-            throw std::runtime_error(path + ": '" + k + "': " + e.what());
-        } catch (const std::runtime_error& e) {
-            throw std::runtime_error(path + ": '" + k + "': " + e.what());
-        }
-    }
-    return st;
-}
-
 enum class Mode { plain, tap, envelope };
 
 struct Route {
     std::size_t output;
     Mode mode;
+    EnvelopeLayout layout = EnvelopeLayout::current;
 };
 
 struct File {
@@ -97,6 +60,7 @@ std::vector<File> open_files(const BlockDescriptor& d, const ReplayBinding& b) {
             const std::string where = "topic " + ch->topic + " in " + path;
             if (ch->messageEncoding != "cdr") throw std::runtime_error(where + " is " + ch->messageEncoding + ", not cdr");
             Mode mode = Mode::plain;
+            EnvelopeLayout layout = EnvelopeLayout::current;
             if (meta(*ch, "fw_tap") == "1") {
                 mode = Mode::tap;
                 if (meta(*ch, "fw_view") == "1")
@@ -104,11 +68,18 @@ std::vector<File> open_files(const BlockDescriptor& d, const ReplayBinding& b) {
                                              type + "), which cannot be turned back into it");
             } else if (type == kEnvelopeType) {
                 mode = Mode::envelope;  // content types are checked per message
+                // Envelopes recorded before M4 have no run id (§4.3): told apart by the recorded definition
+                const auto l = envelope_layout_of(std::string_view(reinterpret_cast<const char*>(schema->data.data()),
+                                                                   schema->data.size()));
+                if (!l)
+                    throw std::runtime_error(where + " carries fw envelopes without a message definition, so their "
+                                             "layout (with or without a run id) cannot be told");
+                layout = *l;
             }
             if (mode != Mode::envelope && type != std::string(out.wire))
                 throw std::runtime_error(where + " carries " + type + ", but port '" + out.name + "' takes " +
                                          std::string(out.wire));
-            f.routes[id] = {p->second, mode};
+            f.routes[id] = {p->second, mode, layout};
             found.insert(ch->topic);
         }
         files.push_back(std::move(f));
@@ -127,7 +98,6 @@ std::vector<File> open_files(const BlockDescriptor& d, const ReplayBinding& b) {
 
 std::string check_mcap(const BlockDescriptor& d, const ReplayBinding& b) {
     try {
-        read_settings(b.params);
         open_files(d, b);
     } catch (const std::exception& e) {
         return e.what();
@@ -139,7 +109,7 @@ void play_mcap(DriverContext& ctx) {
     const auto& d = ctx.descriptor();
     const ReplayBinding* b = ctx.replay();
     if (!b) throw std::logic_error("fw: play_mcap runs only as an mcap driver");
-    const Settings st = read_settings(b->params);
+    const McapPlay st = *ctx.params<McapPlay>();  // a snapshot: the settings stay as they were at the start
     auto files = open_files(d, *b);
     ctx.set_lossless(st.lossless);
     for (auto& f : files) {
@@ -189,7 +159,7 @@ void play_mcap(DriverContext& ctx) {
             std::memcpy(sm.get_rcl_serialized_message().buffer, data, size);
             sm.get_rcl_serialized_message().buffer_length = size;
             EnvelopeView v;
-            if (!decode_envelope(sm, v))
+            if (!decode_envelope(sm, v, route.layout))
                 throw std::runtime_error(mv.channel->topic + ": a malformed fw envelope at log time " + std::to_string(m.logTime));
             if (v.type != out.wire)
                 throw std::runtime_error(mv.channel->topic + " carries " + std::string(v.type) + " in its envelopes, but port '" +

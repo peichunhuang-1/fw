@@ -523,6 +523,12 @@ TEST_CASE(on_error_load_checks) {
     CHECK(has(e, "block 'gl': on_error: restart cannot rebuild a block that declares RESTART_PROCESS"));
     CHECK(has(e, "block 'm': restart_backoff, max_restarts and restart_window apply with on_error: restart"));
     CHECK(has(e, "block 'm': input_timeout on 'y', which is not a trigger or sync input"));
+    fw::GraphSpec c;  // on_crash (§5): the box's backoff is the user's to choose, as for on_error
+    c.box("b").restart_on_crash = true;
+    c.add("w", "Worker", "b");
+    CHECK(has(errors(c), "box 'b': on_crash: restart needs restart_backoff"));
+    c.box("b").restart_backoff = 1s;
+    CHECK(errors(c).empty());
 }
 
-int main() { return fwtest::run_all(); }
+int main() { fwtest::exit_leaving_threads(fwtest::run_all()); }

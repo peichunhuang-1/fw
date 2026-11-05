@@ -51,11 +51,14 @@ void stamp_zero(const PoseStamped& in, PoseStamped& out) {
     out.header.stamp.nanosec = 0;
 }
 void to_pose2(const PoseStamped& in, test_tap::Pose2& out) { out = {in.pose.position.x, in.pose.position.y}; }
+void move_to(const PoseStamped& in, fw::Write<test_tap::Pose2> p) { *p = {in.pose.position.x, in.pose.position.y}; }
 
 }  // namespace
 
 FW_REGISTER_ALGORITHM(stamp_zero, INPUTS(("in", PoseStamped, trigger, QUEUE(8, drop_oldest))), OUTPUTS(("out", PoseStamped)));
 FW_REGISTER_ALGORITHM(to_pose2, INPUTS(("in", PoseStamped, trigger, QUEUE(8, drop_oldest))), OUTPUTS(("out", test_tap::Pose2)));
+FW_REGISTER_ALGORITHM(move_to, INPUTS(("in", PoseStamped, trigger, QUEUE(8, drop_oldest))),
+                      RESOURCES(("p", test_tap::Pose2, write)));
 
 namespace {
 
@@ -102,7 +105,8 @@ TEST_CASE(record_and_publish) {
     const std::string dir = "/tmp/fw_tap_test_" + std::to_string(getpid());
     std::filesystem::remove_all(dir);
     fw::GraphSpec g;
-    g.box("tb").tap_dir = dir;
+    g.root = dir;
+    g.box("tb").tap_record = "out://taps/{box}-{start}.mcap";
     g.add("z", "stamp_zero", "tb").add("p", "to_pose2", "tb");
     g.tap("z.out", true, true).tap("p.out", true, false);
     auto box = std::make_shared<fw::ros::BoxNode>(g, "tb", rclcpp::NodeOptions());
@@ -141,7 +145,7 @@ TEST_CASE(record_and_publish) {
     const auto st = box->box().stats();
     for (const auto& t : st.taps) CHECK(t.written == static_cast<std::uint64_t>(sent) && t.failed == 0 && t.dropped == 0);
     const std::string file = box->tap_file();
-    CHECK(file.rfind(dir + "/tb-", 0) == 0 && file.size() > 5 && file.substr(file.size() - 5) == ".mcap");
+    CHECK(file.rfind(dir + "/out/taps/tb-", 0) == 0 && file.size() > 5 && file.substr(file.size() - 5) == ".mcap");
     box->shutdown();  // cleanup closes the file
     exec.cancel();
     spin.join();
@@ -196,6 +200,58 @@ TEST_CASE(record_and_publish) {
             std::printf("  (ros2 bag info unavailable, skipped: %s)\n", out.substr(0, 200).c_str());
         }
     }
+    std::filesystem::remove_all(dir);
+}
+
+// A resource tap (§4.10, M4 S9): sampled states recorded through the view, marked fw_resource, stamped with the write
+TEST_CASE(resource_tap_records_sampled_states) {
+    const std::string dir = "/tmp/fw_rtap_test_" + std::to_string(getpid());
+    std::filesystem::remove_all(dir);
+    fw::GraphSpec g;
+    g.root = dir;
+    g.box("tb").tap_record = "out://taps/{box}.mcap";
+    g.box("tb").resources["pt"].type = "test/Pose2";
+    g.add("m", "move_to", "tb").connect("pt", "m.p");
+    g.tap_resource("pt", 20ms, true, false);
+    auto box = std::make_shared<fw::ros::BoxNode>(g, "tb", rclcpp::NodeOptions());
+    rclcpp::executors::MultiThreadedExecutor exec(rclcpp::ExecutorOptions(), 2);
+    exec.add_node(box->get_node_base_interface());
+    std::thread spin([&] { exec.spin(); });
+    CHECK(box->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+    CHECK(box->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
+    PoseStamped in;
+    for (int k = 1; k <= 3; ++k) {
+        in.pose.position.x = k;
+        box->box().push("m.in", fw::make_msg(in, fw::Time{7'000'000'000 + k}));
+        CHECK(wait_until([&] {
+            for (const auto& t : box->box().stats().taps)
+                if (t.block == "pt" && t.sampled == static_cast<std::uint64_t>(k)) return true;
+            return false;
+        }));
+    }
+    const std::string file = box->tap_file();
+    box->shutdown();
+    exec.cancel();
+    spin.join();
+
+    mcap::McapReader reader;
+    CHECK(reader.open(file).ok());
+    CHECK(reader.readSummary(mcap::ReadSummaryMethod::NoFallbackScan).ok());
+    CHECK(reader.channels().size() == 1);
+    for (const auto& [id, ch] : reader.channels()) {
+        CHECK(ch->topic == "/fw/tap/tb/pt" && ch->metadata.at("fw_resource") == "1" && ch->metadata.at("fw_view") == "1" &&
+              ch->metadata.at("fw_type") == "test/Pose2" && ch->metadata.at("fw_block") == "pt");
+        CHECK(reader.schema(ch->schemaId)->name == "geometry_msgs/msg/Point");
+    }
+    int n = 0;
+    for (const auto& view : reader.readMessages()) {
+        ++n;
+        const auto& m = view.message;
+        CHECK(decode<Point>(m.data, m.dataSize).x == static_cast<double>(n));  // each sample once: unchanged skipped
+        CHECK(m.publishTime == static_cast<std::uint64_t>(7'000'000'000 + n));     // the stamp of the write
+    }
+    CHECK(n == 3);
+    reader.close();
     std::filesystem::remove_all(dir);
 }
 

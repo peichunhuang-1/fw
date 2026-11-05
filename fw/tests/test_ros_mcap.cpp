@@ -25,6 +25,7 @@
 #include <std_msgs/msg/int32.hpp>
 
 #include "check.hpp"
+#include "fw/param_file.hpp"
 #include "fw/fw.hpp"
 #include "fw/ros/box_node.hpp"
 #include "fw/ros/envelope.hpp"
@@ -91,10 +92,11 @@ struct Bag {
         CHECK(w.open(path, o).ok());
     }
     ~Bag() { w.close(); }
-    mcap::ChannelId channel(const std::string& topic, const std::string& type, const mcap::KeyValueMap& meta = {}) {
+    mcap::ChannelId channel(const std::string& topic, const std::string& type, const mcap::KeyValueMap& meta = {},
+                            const std::string& definition = {}) {
         auto s = schemas.find(type);
         if (s == schemas.end()) {
-            mcap::Schema sc(type, "ros2msg", std::string());
+            mcap::Schema sc(type, "ros2msg", definition);
             w.addSchema(sc);
             s = schemas.emplace(type, sc.id).first;
         }
@@ -140,18 +142,20 @@ std::string dir() {
     fs::create_directories(d);
     return d;
 }
+// Play settings (fw::ros::McapPlay, §4.7): a config:// file of the test's project root, connected to bag.params
 std::string settings(const std::string& name, const std::string& yaml) {
-    const auto p = dir() + "/" + name + ".yaml";
-    std::ofstream(p) << yaml;
-    return p;
+    fs::create_directories(dir() + "/config");
+    std::ofstream(dir() + "/config/" + name + ".yaml") << yaml;
+    return "config://" + name + ".yaml";
 }
 
 fw::GraphSpec replay_graph(std::vector<std::string> files, const std::string& params) {
     fw::GraphSpec g;
     g.use_sim_time = true;
     g.add("bag", "test_bag").add("n", "num_sink").add("p", "pose_sink");
+    g.root = dir();
     g.block("bag").files = std::move(files);
-    g.block("bag").params = params;
+    if (!params.empty()) g.connect(params, "bag.params");
     g.block("bag").ros["num"].topic = "/num";
     g.block("bag").ros["pose"].topic = "/pose";
     g.connect("bag.num", "n.x").connect("bag.pose", "p.p");
@@ -249,6 +253,60 @@ TEST_CASE(two_files_merge_by_log_time) {
     r.c->shutdown();
 }
 
+namespace {
+// fw_msgs/msg/Envelope's definition as rosbag2 records it (comments kept), and the one before M4 (no run id)
+const std::string kEnvelopeDef =
+    "# A cross-box message\nint64 stamp      # envelope stamp\nuint64 seq\nuint64 run       # run id\nstring type\n"
+    "uint8[] payload\n";
+const std::string kLegacyEnvelopeDef = "int64 stamp\nuint64 seq\nstring type\nuint8[] payload\n";
+
+// The bytes of an envelope around an Int32; legacy drops the run id (8 bytes at body offset 16)
+std::vector<std::uint8_t> envelope(int value, std::int64_t stamp, bool legacy = false) {
+    rclcpp::SerializedMessage content;
+    const auto v = i32(value);
+    rclcpp::Serialization<Int32>().serialize_message(&v, &content);
+    rclcpp::SerializedMessage env;
+    fw::ros::encode_envelope(env, stamp, 77, "std_msgs/msg/Int32", content.get_rcl_serialized_message().buffer,
+                             content.get_rcl_serialized_message().buffer_length);
+    fw::ros::set_envelope_seq(env, 1);
+    const auto& m = env.get_rcl_serialized_message();
+    std::vector<std::uint8_t> out(m.buffer, m.buffer + m.buffer_length);
+    if (legacy) out.erase(out.begin() + 4 + 16, out.begin() + 4 + 24);
+    return out;
+}
+}  // namespace
+
+TEST_CASE(envelope_layout_from_definition) {
+    using fw::ros::EnvelopeLayout;
+    CHECK(fw::ros::envelope_layout_of(kEnvelopeDef) == EnvelopeLayout::current);
+    CHECK(fw::ros::envelope_layout_of(kLegacyEnvelopeDef) == EnvelopeLayout::legacy);
+    CHECK(fw::ros::envelope_layout_of("# only a comment\n\n") == std::nullopt);
+    CHECK(fw::ros::envelope_layout_of("") == std::nullopt);
+    // a nested definition's run field is not the envelope's
+    CHECK(fw::ros::envelope_layout_of(kLegacyEnvelopeDef + "================\nMSG: x/Y\nuint64 run\n") ==
+          EnvelopeLayout::legacy);
+}
+
+TEST_CASE(legacy_envelope_channel) {
+    clear();
+    const auto e = dir() + "/legacy.mcap";
+    {
+        Bag b(e);
+        const auto ch = b.channel("/fw/a/r/y", fw::ros::kEnvelopeType, {}, kLegacyEnvelopeDef);
+        const auto env = envelope(43, 654321, true);
+        b.raw(ch, env.data(), env.size(), 10 * S, 10 * S);
+        b.channel("/pose", "geometry_msgs/msg/PoseStamped");
+    }
+    auto g = replay_graph({e}, settings("lossless5", "lossless: true\n"));
+    g.block("bag").ros["num"].topic = "/fw/a/r/y";
+    Run r(g);
+    CHECK(r.c->configure() == fw::Result::ok && r.c->activate() == fw::Result::ok);
+    CHECK(r.done());
+    const auto x = all();
+    CHECK(x.size() == 1 && x[0].what == "num" && x[0].value == 43 && x[0].stamp == 654321);
+    r.c->shutdown();
+}
+
 TEST_CASE(tap_and_envelope_channels) {
     clear();
     const auto f = dir() + "/tap.mcap";
@@ -267,15 +325,9 @@ TEST_CASE(tap_and_envelope_channels) {
     {
         // A recorded fw envelope (ros2 bag record of /fw/...): unwrapped, its own stamp
         Bag b(e);
-        const auto ch = b.channel("/fw/a/r/y", fw::ros::kEnvelopeType);
-        rclcpp::SerializedMessage content;
-        const auto v = i32(42);
-        rclcpp::Serialization<Int32>().serialize_message(&v, &content);
-        rclcpp::SerializedMessage env;
-        fw::ros::encode_envelope(env, 123456, "std_msgs/msg/Int32", content.get_rcl_serialized_message().buffer,
-                                 content.get_rcl_serialized_message().buffer_length);
-        fw::ros::set_envelope_seq(env, 1);
-        b.raw(ch, env.get_rcl_serialized_message().buffer, env.get_rcl_serialized_message().buffer_length, 10 * S, 10 * S);
+        const auto ch = b.channel("/fw/a/r/y", fw::ros::kEnvelopeType, {}, kEnvelopeDef);
+        const auto env = envelope(42, 123456);
+        b.raw(ch, env.data(), env.size(), 10 * S, 10 * S);
     }
     auto g = replay_graph({f, e}, settings("lossless3", "lossless: true\n"));
     g.block("bag").ros["num"].topic = "/fw/a/r/y";
@@ -302,9 +354,10 @@ TEST_CASE(lossless_drops_nothing_and_stamps_on_eos) {
     }
     fw::GraphSpec g;
     g.use_sim_time = true;
+    g.root = dir();
     g.add("bag", "other_bag").add("s", "SlowSink").add("e", "EosStamp").add("t", "eos_stamp_sink");
     g.block("bag").files = {f};
-    g.block("bag").params = settings("lossless4", "lossless: true\nrate: 1.0\n");
+    g.connect(settings("lossless4", "lossless: true\nrate: 1.0\n"), "bag.params");
     g.block("bag").ros["num"].topic = "/num";
     g.connect("bag.num", "s.x").connect("bag.num", "e.x").connect("e.out", "t.x");
     Run r(g);
@@ -334,9 +387,10 @@ TEST_CASE(real_time_rate) {
         clear();
         fw::GraphSpec g;
         g.use_sim_time = true;
+        g.root = dir();
         g.add("bag", "other_bag").add("n", "num_sink");
         g.block("bag").files = {f};
-        g.block("bag").params = settings("rate" + rate, "rate: " + rate + "\n");
+        g.connect(settings("rate" + rate, "rate: " + rate + "\n"), "bag.params");
         g.block("bag").ros["num"].topic = "/num";
         g.connect("bag.num", "n.x");
         Run r(g);
@@ -376,10 +430,14 @@ TEST_CASE(configure_errors) {
     auto v = replay_graph({dir() + "/nofile.mcap"}, {});
     expect(v, "cannot open " + dir() + "/nofile.mcap");
     g.block("bag").ros["num"].topic = "/other";
-    g.block("bag").params = settings("bad", "rate: 2\nloop: true\n");
-    expect(g, "'loop': unknown key (the mcap driver takes rate and lossless)");
-    g.block("bag").params = settings("zero", "rate: 0\n");
-    expect(g, "'rate': must be greater than 0");
+    {  // the play settings are checked like any parameters (§4.8)
+        auto b = g;
+        b.connect(settings("bad", "rate: 2\nloop: true\n"), "bag.params");
+        expect(b, "unknown key 'loop' in fw::ros::McapPlay");
+        auto z = g;
+        z.connect(settings("zero", "rate: 0\n"), "bag.params");
+        expect(z, "/rate: 0 is outside RANGE(0.001, 1000)");
+    }
     // A tap recorded through its VIEW cannot be replayed into the type
     const auto t = dir() + "/view.mcap";
     {
@@ -390,6 +448,16 @@ TEST_CASE(configure_errors) {
     auto w = replay_graph({t}, {});
     w.block("bag").ros["pose"].topic = "/fw/tap/a/b/c";
     expect(w, "is a tap of x/Pose2 recorded through its VIEW (geometry_msgs/msg/PoseStamped), which cannot be turned back into it");
+    // Envelopes without a recorded definition: the layout cannot be told, so it is not guessed
+    const auto n = dir() + "/nodef.mcap";
+    {
+        Bag b(n);
+        b.channel("/fw/a/r/y", fw::ros::kEnvelopeType);
+        b.channel("/pose", "geometry_msgs/msg/PoseStamped");
+    }
+    auto u = replay_graph({n}, {});
+    u.block("bag").ros["num"].topic = "/fw/a/r/y";
+    expect(u, "carries fw envelopes without a message definition");
 }
 
 TEST_CASE(load_errors) {
@@ -424,10 +492,11 @@ TEST_CASE(clock_reaches_ros) {
     }
     fw::GraphSpec g;
     g.use_sim_time = true;
+    g.root = dir();
     g.box("rb");
     g.add("bag", "other_bag", "rb").add("n", "num_sink", "rb");
     g.block("bag").files = {f};
-    g.block("bag").params = settings("lossless5", "lossless: true\n");
+    g.connect(settings("lossless5", "lossless: true\n"), "bag.params");
     g.block("bag").ros["num"].topic = "/num";
     g.connect("bag.num", "n.x");
     rclcpp::NodeOptions o;
@@ -458,6 +527,7 @@ TEST_CASE(clock_reaches_ros) {
 
 int main(int argc, char** argv) {
     rclcpp::init(argc, argv);
+    fw::register_config_source();  // play settings are config:// connections in graphs built in code (§4.8)
     const int r = fwtest::run_all();
     rclcpp::shutdown();
     fs::remove_all(dir());

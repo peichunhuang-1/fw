@@ -35,6 +35,7 @@ struct Model {
     std::vector<std::vector<std::optional<MaxWait>>> max_wait;   // explicit MAX_WAIT per block input (graph > port > block)
     std::vector<std::vector<std::vector<PortRef>>> targets;      // per block output: connected inputs
     std::vector<std::vector<std::optional<PortRef>>> call_target; // per block call port: provider (block, serve port)
+    std::vector<std::vector<std::optional<std::size_t>>> resource_of; // per block resource port: its resource node (§4.4)
     std::vector<std::vector<std::size_t>> serve_depth;           // per block serve port: sum of callers' MAX_INFLIGHT
 
     // Set by restrict(): the box's cross-box connections (§4.3)
@@ -92,14 +93,30 @@ std::string box_of(const GraphSpec::Block& b);
 std::string choose_box(const GraphSpec& g, const std::string& requested, LoadReport& report);
 
 // Why output `port` of block `block` (type d) cannot be tapped (§4.10); empty when it can
+// Why a resource cannot be tapped (§4.10); d is its resource node
+std::string resource_tap_problem(const BlockDescriptor& d, const std::string& resource, bool record,
+                                 std::optional<Duration> period, const std::string& box, const std::string& tap_record);
 std::string tap_problem(const BlockDescriptor& d, const std::string& block, const std::string& port, bool record,
-                        const std::string& box, const std::string& tap_dir);
+                        const std::string& box, const std::string& tap_record);
 
 // Splits "block.port"; false when malformed
 bool split_port_ref(const std::string& ref, std::string& block, std::string& port);
 
 // Resolves names and edges; reports unknown blocks / ports, type mismatches and fan-in as errors.
 Model resolve(const GraphSpec& g, LoadReport& report);
+// URI connections -> filesystem plugin instances (§4.8), once when the container is created (sources.cpp)
+void expand_sources(GraphSpec& g, LoadReport& report);
+// A plugin path's placeholders (§4.8): {box}, {start}
+std::string fill_path(std::string path, const std::string& box, const std::string& start);
+// A box's tap_record (§4.10), an out:// URI: its file under the project root (placeholders kept)
+std::string out_path(const std::string& root, const std::string& uri);
+// Why a tap_record is not usable; empty when it is
+std::string tap_record_problem(const std::string& uri);
+
+// Box resources -> resource nodes, resource connections -> bindings (§4.4), once when the container is created
+void expand_resources(GraphSpec& g, LoadReport& report);
+// One writer per file (§4.4 §4.8): records who writes `path` (resolved) in g.written_files, an error for a second
+void one_file_writer(GraphSpec& g, LoadReport& report, const std::string& path, const std::string& who);
 
 // Appendix C checks on a resolved model (the whole graph): R1, R2, R5, STREAM depth, unconnected ports,
 // boxes and names, cross-box connections and QoS, M1 scope limits.

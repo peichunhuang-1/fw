@@ -35,8 +35,15 @@
 #include <string>
 #include <vector>
 
+#include <yaml-cpp/yaml.h>
+
+#ifdef FW_WITH_ROS_WRITERS
+#include "fw/ros/fs_writers.hpp"
+#endif
 #include "fw/container.hpp"
 #include "fw/graph_file.hpp"
+#include "fw/agent.hpp"
+#include "fw/data_file.hpp"
 #include "fw/launch_file.hpp"
 #include "fw/loader.hpp"
 #include "fw/manifest.hpp"
@@ -52,7 +59,12 @@ int usage() {
                  "       fw manifest\n"
                  "       fw check <graph>\n"
                  "       fw launch <graph> [-o <file>] [--no-run]\n"
-                 "       fw new <name> [--path <dir>]\n");
+                 "       fw new <name> [--path <dir>]\n"
+                 "       fw params set config://<file>#/<key> <value>   (YAML: 2.5, true, [1, 2], \"text\")\n"
+                 "       fw params diff|commit|discard [--group <g>] [config://<file>[#/<scope>]]\n"
+                 "       fw data backups data://<file>\n"
+                 "       fw data restore data://<file> --backup <n>   (n from fw data backups; the boxes using it are stopped)\n"
+                 "         (options: --root <project>; default: the package.xml above this folder)\n");
     return 2;
 }
 
@@ -368,7 +380,7 @@ int new_project(int argc, char** argv) {
         {"graphs/example.graph.yaml", kExampleGraph},
         {"graphs/example_job.graph.yaml", kExampleJobGraph},
     };
-    for (const char* d : {"drivers", "algorithms", "types", "params", "config", "bags", "graphs"}) fs::create_directories(root / d, ec);
+    for (const char* d : {"drivers", "algorithms", "types", "params", "config", "bags", "data", "graphs"}) fs::create_directories(root / d, ec);
     for (const char* d : {"types", "params", "config", "bags"}) std::ofstream(root / d / ".gitkeep");
     for (const auto& [rel, text] : files) {
         fs::create_directories((root / rel).parent_path(), ec);
@@ -437,14 +449,198 @@ int manifest(int argc, char** argv) {
     return 0;
 }
 
+// ---- fw params (§4.8): through fw_agent, the only writer of parameter files and the pending layer ----
+namespace fs = std::filesystem;
+
+std::string project_root_from(const fs::path& start) {
+    std::error_code ec;
+    for (fs::path d = fs::absolute(start, ec).lexically_normal();; d = d.parent_path()) {
+        if (fs::exists(d / "package.xml", ec)) return d.string();
+        if (d == d.root_path() || d.empty()) return {};
+    }
+}
+
+YAML::Node agent_request(const std::string& request, std::string& error) {
+    auto c = fw::AgentConnection::open(error);
+    if (!c) return {};
+    std::string line;
+    if (!c->send(request) || !c->receive(line, 15000)) {
+        error = "fw_agent did not answer";
+        return {};
+    }
+    try {
+        return YAML::Load(line);
+    } catch (const std::exception& e) {
+        error = std::string("fw_agent's answer is not JSON: ") + e.what();
+        return {};
+    }
+}
+
+std::string where_of(const YAML::Node& l) {
+    const std::string scope = l["scope"].as<std::string>(), group = l["group"].as<std::string>();
+    return "config/" + l["file"].as<std::string>() + (scope.empty() ? "" : "#" + scope) + " group '" +
+           (group.empty() ? "(default)" : group) + "'";
+}
+
+// ---- fw data (§4.4): backups of data:// files; restore goes through fw_agent, which knows the boxes using them ----
+int data(int argc, char** argv) {
+    if (argc < 1) return usage();
+    const std::string sub = argv[0];
+    std::string root, uri;
+    std::optional<long> backup;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--root" && i + 1 < argc) root = argv[++i];
+        else if (a == "--backup" && i + 1 < argc) backup = std::strtol(argv[++i], nullptr, 10);
+        else if (uri.empty()) uri = a;
+        else return usage();
+    }
+    if ((sub != "backups" && sub != "restore") || uri.empty() || (sub == "restore") != backup.has_value() ||
+        (backup && *backup < 0))
+        return usage();
+    if (uri.rfind("data://", 0) != 0 || uri.size() == 7) {
+        std::fprintf(stderr, "fw data: '%s' is not a data:// URI\n", uri.c_str());
+        return 1;
+    }
+    root = root.empty() ? project_root_from(fs::current_path()) : fs::absolute(root).lexically_normal().string();
+    if (root.empty()) {
+        std::fprintf(stderr, "fw data: no package.xml in this folder or above; run it in the project or give --root\n");
+        return 1;
+    }
+    const std::string path = fw::data::data_path(root, uri);
+    std::string error;
+    const YAML::Node r = agent_request(sub == "backups" ? "{\"op\":\"data_backups\",\"path\":" + fw::json_string(path) + "}"
+                                                        : "{\"op\":\"data_restore\",\"path\":" + fw::json_string(path) +
+                                                              ",\"backup\":" + std::to_string(*backup) + "}",
+                                       error);
+    if (!error.empty() || !r["ok"] || !r["ok"].as<bool>()) {
+        std::fprintf(stderr, "fw data %s: %s\n", sub.c_str(), error.empty() ? r["error"].as<std::string>().c_str() : error.c_str());
+        return 1;
+    }
+    if (sub == "restore") {
+        std::printf("%s\n", r["note"].as<std::string>().c_str());
+        return 0;
+    }
+    std::size_t n = 0;
+    for (const auto& b : r["backups"])  // newest first: the number restore takes
+        std::printf("%zu  %s  %s\n", n++, b["name"].as<std::string>().c_str(), b["clean"].as<bool>() ? "clean" : "after_crash");
+    if (n == 0) std::printf("no backups of %s\n", path.c_str());
+    return 0;
+}
+
+int params(int argc, char** argv) {
+    if (argc < 1) return usage();
+    const std::string sub = argv[0];
+    std::string root, group, uri, value;
+    std::vector<std::string> rest;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--root" && i + 1 < argc) root = argv[++i];
+        else if (a == "--group" && i + 1 < argc) group = argv[++i];
+        else rest.push_back(a);
+    }
+    if (root.empty()) root = project_root_from(fs::current_path());
+    else root = fs::absolute(root).lexically_normal().string();
+    if (root.empty()) {
+        std::fprintf(stderr, "fw params: no package.xml in this folder or above; run it in the project or give --root\n");
+        return 1;
+    }
+    std::string file, scope;  // config://<file>[#<scope>]
+    auto parse_uri = [&](const std::string& u) {
+        if (u.rfind("config://", 0) != 0) {
+            std::fprintf(stderr, "fw params: '%s' is not a config:// URI\n", u.c_str());
+            return false;
+        }
+        const std::string r = u.substr(9);
+        const auto h = r.find('#');
+        file = r.substr(0, h);
+        scope = h == std::string::npos ? "" : r.substr(h + 1);
+        return !file.empty();
+    };
+    const std::string base = "\"root\":" + fw::json_string(root);
+    std::string error;
+    if (sub == "set") {
+        if (rest.size() != 2 || !parse_uri(rest[0])) return usage();
+        if (scope.empty() || scope[0] != '/') {
+            std::fprintf(stderr, "fw params set: name the key with #/... (config://%s#/key)\n", file.c_str());
+            return 2;
+        }
+        const std::string path = (fs::path(root) / "config" / file).string();
+        const auto r = agent_request("{\"op\":\"set\"," + base + ",\"path\":" + fw::json_string(path) + ",\"key\":" +
+                                         fw::json_string(scope) + ",\"value\":" + fw::json_string(rest[1]) + "}",
+                                     error);
+        if (!r) {
+            std::fprintf(stderr, "fw params set: %s\n", error.c_str());
+            return 1;
+        }
+        if (!r["ok"].as<bool>()) {
+            if (r["error"]) std::fprintf(stderr, "fw params set: %s\n", r["error"].as<std::string>().c_str());
+            for (const auto& e : r["errors"]) std::fprintf(stderr, "fw params set: %s\n", e.as<std::string>().c_str());
+            return 1;
+        }
+        const std::string g = r["group"].as<std::string>();
+        std::printf("%s = %s: applied, pending (group '%s')%s\n", rest[0].c_str(), rest[1].c_str(), g.empty() ? "(default)" : g.c_str(),
+                    r["persist"].as<bool>() ? "; fw params commit writes it to the file" : "; PERSIST(never): never written to the file");
+        return 0;
+    }
+    if (sub != "diff" && sub != "commit" && sub != "discard") return usage();
+    if (rest.size() > 1 || (rest.size() == 1 && !parse_uri(rest[0]))) return usage();
+    const std::string req = "{\"op\":" + fw::json_string(sub) + "," + base + ",\"file\":" + fw::json_string(file) +
+                            ",\"scope\":" + fw::json_string(scope) + ",\"group\":" + fw::json_string(group) + "}";
+    const auto r = agent_request(req, error);
+    if (!r) {
+        std::fprintf(stderr, "fw params %s: %s\n", sub.c_str(), error.c_str());
+        return 1;
+    }
+    if (r["error"]) {
+        std::fprintf(stderr, "fw params %s: %s\n", sub.c_str(), r["error"].as<std::string>().c_str());
+        return 1;
+    }
+    if (sub == "diff") {
+        if (r["lines"].size() == 0) std::printf("no pending changes\n");
+        std::string last;
+        for (const auto& l : r["lines"]) {
+            const std::string w = where_of(l);
+            if (w != last) std::printf("%s\n", w.c_str());
+            last = w;
+            std::printf("  %s: %s -> %s", l["key"].as<std::string>().c_str(),
+                        l["now"].IsNull() ? "(not in the file)" : l["now"].as<std::string>().c_str(), l["value"].as<std::string>().c_str());
+            if (l["conflict"].as<bool>()) std::printf("   CONFLICT: the file changed since this was set");
+            if (!l["persist"].as<bool>()) std::printf("   (PERSIST(never): not saved)");
+            if (l["applied"] && !l["applied"].as<bool>()) std::printf("   (proposed by an algorithm: takes effect when committed)");
+            std::printf("\n");
+        }
+        return 0;
+    }
+    if (sub == "commit") {
+        for (const auto& l : r["written"])
+            std::printf("written: config/%s %s = %s\n", l["file"].as<std::string>().c_str(), l["key"].as<std::string>().c_str(),
+                        l["value"].as<std::string>().c_str());
+        for (const auto& n : r["notes"]) std::printf("note: %s\n", n.as<std::string>().c_str());
+        for (const auto& e : r["refused"]) std::fprintf(stderr, "not committed: %s\n", e.as<std::string>().c_str());
+        if (r["written"].size() == 0 && r["refused"].size() == 0) std::printf("nothing to commit\n");
+        return r["refused"].size() == 0 ? 0 : 1;
+    }
+    for (const auto& l : r["lines"])
+        std::printf("discarded: config/%s %s (%s)\n", l["file"].as<std::string>().c_str(), l["key"].as<std::string>().c_str(),
+                    l["value"].as<std::string>().c_str());
+    if (r["lines"].size() == 0) std::printf("nothing to discard\n");
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef FW_WITH_ROS_WRITERS
+    fw::ros::register_fs_writers();  // out://, state:// (§4.8)
+#endif
     if (argc < 2) return usage();
     if (std::strcmp(argv[1], "manifest") == 0) return argc == 2 ? merged() : manifest(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "check") == 0) return check(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "launch") == 0) return launch(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "new") == 0) return new_project(argc - 2, argv + 2);
+    if (std::strcmp(argv[1], "params") == 0) return params(argc - 2, argv + 2);
+    if (std::strcmp(argv[1], "data") == 0) return data(argc - 2, argv + 2);
     std::fprintf(stderr, "fw: unknown command '%s'\n", argv[1]);
     return usage();
 }

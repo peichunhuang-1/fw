@@ -83,6 +83,20 @@ FW_REGISTER_ALGORITHM(one_in, INPUTS(("a", int, trigger, INIT(0))), OUTPUTS(("o"
 #elif defined(CASE_driver_params)
 void drv(fw::DriverContext&) {}
 FW_REGISTER_DRIVER(drv, OUTPUTS(("o", int)), PARAMS(int));
+#elif defined(CASE_params_range_on_string)
+struct P { std::string name; };
+FW_PARAMS(P, FIELD(name, RANGE(0, 1)))
+static const auto& schema = fw::params_schema<P>();
+#elif defined(CASE_params_field_type)
+struct P { std::map<int, int> m; };
+FW_PARAMS(P, FIELD(m))
+static const auto& schema = fw::params_schema<P>();
+#elif defined(CASE_plugin_hook_signature)
+struct Pl { void on_configure() {} };
+FW_REGISTER_FS_PLUGIN(Pl, PREFIX("pl"), OUTPUTS(("o", int)), ON_CONFIGURE(&Pl::on_configure));
+#elif defined(CASE_plugin_no_prefix)
+struct Pl { void on_configure(fw::PluginContext&) {} };
+FW_REGISTER_FS_PLUGIN(Pl, OUTPUTS(("o", int)), ON_CONFIGURE(&Pl::on_configure));
 #endif
 #endif
 
@@ -115,4 +129,36 @@ FW_REGISTER_ALGORITHM_CLASS(CallBlock, ON(("a", int, trigger), &CallBlock::on_a,
 #if defined(CASE_reserved_type_name)
 struct Reserved {};
 FW_REGISTER_TYPE(Reserved, "pkg/msg/Reserved")
+#endif
+
+// ---- COW types (§4.4) ----
+#if defined(CASE_cow_member_missing) || defined(CASE_cow_member_order) || defined(CASE_cow_member_type)
+struct CowGrid {
+    double res;
+    fw::TiledMap<int, int> tiles;
+#if defined(CASE_cow_member_type)
+    std::vector<int> cells;
+#endif
+};
+#if defined(CASE_cow_member_missing)
+FW_COW_TYPE(CowGrid, tiles);
+#elif defined(CASE_cow_member_order)
+FW_COW_TYPE(CowGrid, tiles, res);
+#else
+FW_COW_TYPE(CowGrid, res, tiles, cells);
+#endif
+#endif
+
+// ---- file resources (§4.4, M4 S7) ----
+#if defined(CASE_file_write)
+void fwrite_(const int&, fw::File&) {}
+FW_REGISTER_ALGORITHM(fwrite_, INPUTS(("x", int, trigger)), RESOURCES(("db", fw::File, write)));
+#elif defined(CASE_shared_read_write)
+struct RwGrid {};
+FW_REGISTER_TYPE(RwGrid, "cf/RwGrid")
+void rw_(const int&, fw::Write<RwGrid>) {}
+FW_REGISTER_ALGORITHM(rw_, INPUTS(("x", int, trigger)), RESOURCES(("g", RwGrid, read_write)));
+#elif defined(CASE_file_param_type)
+void fparam_(const int&, const fw::File&) {}
+FW_REGISTER_ALGORITHM(fparam_, INPUTS(("x", int, trigger)), RESOURCES(("db", fw::File, read_write)));
 #endif

@@ -499,4 +499,4 @@ TEST_CASE(call_load_checks) {
     }
 }
 
-int main() { return fwtest::run_all(); }
+int main() { fwtest::exit_leaving_threads(fwtest::run_all()); }

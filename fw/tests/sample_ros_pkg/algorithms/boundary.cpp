@@ -5,6 +5,7 @@
 #include <std_srvs/srv/trigger.hpp>
 
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 
 #include "fw/fw.hpp"
@@ -19,8 +20,13 @@ inline void pose2_view(const Pose2& p, geometry_msgs::msg::Point& out) {
     out.x = p.x;
     out.y = p.y;
 }
+// fw params end to end (§4.8): a parameter changed through fw_agent reaches a running fw_container
+struct Offset {
+    double dz = 0;
+};
 }  // namespace sample
 
+FW_PARAMS(sample::Offset, FIELD(dz))
 FW_REGISTER_TYPE(sample::Pose2, "sample/Pose2", VIEW(geometry_msgs::msg::Point, &sample::pose2_view))
 
 namespace {
@@ -36,6 +42,22 @@ void slow_relay(const geometry_msgs::msg::PoseStamped& in, geometry_msgs::msg::P
     std::this_thread::sleep_for(std::chrono::milliseconds(1500));
     out = in;
 }
+// fw_container's outer process (§5): z = -1 crashes the process, z = -2 holds the handler for 30 s (a deactivate
+// cannot stop in stop_timeout); other poses are relayed with z + 1
+void pose_crash(const geometry_msgs::msg::PoseStamped& in, geometry_msgs::msg::PoseStamped& out) {
+    if (in.pose.position.z == -1) std::abort();
+    if (in.pose.position.z == -2) std::this_thread::sleep_for(std::chrono::seconds(30));
+    out = in;
+    out.pose.position.z += 1;
+}
+void pose_offset(const geometry_msgs::msg::PoseStamped& in, const sample::Offset& o, geometry_msgs::msg::PoseStamped& out) {
+    out = in;
+    out.pose.position.z += o.dz;
+}
+// Stands for a block with global state (§5 RESTART_PROCESS): a cleanup of its box restarts the process
+struct PoseGlobal {
+    void on_pose(const geometry_msgs::msg::PoseStamped&) {}
+};
 // mode: job (fw launch test): 20 poses, then EOS
 void pose_burst(fw::DriverContext& ctx) {
     for (int k = 1; k <= 20; ++k) {
@@ -63,6 +85,14 @@ FW_REGISTER_ALGORITHM(pose_relay, INPUTS(("pose", geometry_msgs::msg::PoseStampe
                       OUTPUTS(("out", geometry_msgs::msg::PoseStamped)));
 FW_REGISTER_ALGORITHM(slow_relay, INPUTS(("pose", geometry_msgs::msg::PoseStamped, trigger, QUEUE(4, drop_oldest))),
                       OUTPUTS(("out", geometry_msgs::msg::PoseStamped)));
+FW_REGISTER_ALGORITHM(pose_crash, INPUTS(("pose", geometry_msgs::msg::PoseStamped, trigger, QUEUE(8, drop_oldest))),
+                      OUTPUTS(("out", geometry_msgs::msg::PoseStamped)));
+FW_REGISTER_ALGORITHM(pose_offset, INPUTS(("pose", geometry_msgs::msg::PoseStamped, trigger, QUEUE(8, drop_oldest)),
+                                          ("offset", sample::Offset, latest)),
+                      OUTPUTS(("out", geometry_msgs::msg::PoseStamped)));
+FW_REGISTER_ALGORITHM_CLASS(PoseGlobal, ON(("pose", geometry_msgs::msg::PoseStamped, trigger, QUEUE(8, drop_oldest)),
+                                           &PoseGlobal::on_pose),
+                            OPTIONS(RESTART_PROCESS));
 FW_REGISTER_DRIVER(pose_burst, OUTPUTS(("pose", geometry_msgs::msg::PoseStamped)));
 FW_REGISTER_ALGORITHM_CLASS(PoseCount, INPUTS(("ref", geometry_msgs::msg::PoseStamped, latest)),
                             ON(("pose", geometry_msgs::msg::PoseStamped, trigger, QUEUE(32, drop_oldest)), &PoseCount::on_pose),

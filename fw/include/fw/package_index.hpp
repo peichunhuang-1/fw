@@ -18,6 +18,7 @@ struct PackageManifest {
     std::string manifest_path;
     std::string json;                           // the manifest as installed
     std::map<std::string, std::string> blocks;  // block -> absolute library path
+    std::map<std::string, std::string> plugins; // filesystem plugin prefix -> absolute library path (§4.8)
 };
 
 struct PackageIndex {
@@ -32,8 +33,9 @@ PackageIndex read_package_index(const std::string* prefixes = nullptr);
 // All packages' manifests as one JSON document: {"fw_manifest": 1, "packages": [...]}
 std::string merged_manifest(const PackageIndex& index);
 
-// Loads the libraries of every block type the graph uses (the whole graph: the load-time checks need them all) and
-// checks that each registered the blocks its manifest lists. Returns the errors.
+// Loads the libraries of every block type the graph uses, and of the filesystem plugins its URI connections name
+// (the whole graph: the load-time checks need them all), and checks that each registered the blocks its manifest
+// lists. Returns the errors.
 std::vector<std::string> load_graph_libraries(const PackageIndex& index, const GraphSpec& graph);
 
 }  // namespace fw

@@ -13,7 +13,12 @@
 //
 // A finite driver (a file, a dataset) calls ctx.eos() after its last emit and returns: the end of its data reaches
 // every block downstream (§4.3 EOS). Returning without it while the box is active is an error (§4.7).
-// PARAMS (bound to filesystem sources) arrives with M4.
+//
+// Parameters (§4.8): PARAMS(T) with a FW_PARAMS structure T gives the driver an input port "params", connected in
+// the graph like any other (config://drivers/cam.yaml -> cam.params). ctx.params<T>() returns the current value: a
+// snapshot that stays as it is while held; call it again for a newer one (hot reload).
+//
+//   FW_REGISTER_DRIVER(run, PARAMS(CamParams), OUTPUTS(("image", Image)));
 
 #include <stdexcept>
 #include <string>
@@ -64,8 +69,20 @@ public:
 
     virtual const BlockDescriptor& descriptor() const = 0;
 
+    // The current value of the PARAMS port (§4.8)
+    template <class T>
+    Msg<T> params() const {
+        const auto& in = descriptor().inputs;
+        if (in.empty() || in[0].type != type_id<T>())
+            throw std::invalid_argument("fw: driver '" + descriptor().name + "' declares " +
+                                        (in.empty() ? std::string("no PARAMS") : "PARAMS(" + std::string(in[0].type) + ")") +
+                                        ", not PARAMS(" + std::string(type_id<T>()) + ")");
+        return Msg<T>::from_any(params_any());
+    }
+
 protected:
     virtual void emit_any(std::size_t output, AnyMsg msg) = 0;
+    virtual AnyMsg params_any() const { return {}; }
 
 private:
     std::size_t output_index(std::string_view port, TypeId type) const {
@@ -86,12 +103,31 @@ private:
 
 namespace detail {
 
+// PARAMS(T): the driver's input "params", a latest port of the FW_PARAMS type T
+inline void add_params_port(BlockDescriptor&) {}
+template <class C, class... Rest>
+void add_params_port(BlockDescriptor& d, const C&, const Rest&... rest) {
+    if constexpr (is_inst<ParamsClause, C>::value) {
+        using T = typename params_of<C>::type;
+        static_assert(ParamsTraits<T>::declared, "fw: PARAMS(T) needs a structure declared with FW_PARAMS (§4.8)");
+        InputPortDesc p;
+        p.name = "params";
+        p.type = type_id<T>();
+        p.trigger = Trigger::latest;
+        p.params = &params_schema<T>();
+        d.inputs.push_back(p);
+    } else {
+        add_params_port(d, rest...);
+    }
+}
+
 template <auto Fn, class... Cs>
 BlockDescriptor build_driver(const char* name, const Cs&... cs) {
     static_assert(std::is_same_v<decltype(Fn), void (*)(DriverContext&)>,
                   "fw: a driver is a function void run(fw::DriverContext& ctx)");
-    static_assert(sizeof...(Cs) == count_inst<OutputsClause, Cs...> && count_inst<OutputsClause, Cs...> == 1,
-                  "fw: a driver takes exactly one OUTPUTS clause (PARAMS arrives with the filesystem layer, M4)");
+    static_assert(count_inst<OutputsClause, Cs...> == 1 && count_inst<ParamsClause, Cs...> <= 1 &&
+                      sizeof...(Cs) == count_inst<OutputsClause, Cs...> + count_inst<ParamsClause, Cs...>,
+                  "fw: a driver takes one OUTPUTS clause and at most one PARAMS clause");
     auto outs = get_clause<OutputsClause>(cs...);
     using OutputList = typename ports_of<decltype(outs)>::type;
     static_assert(names_unique<OutputList>::value, "fw: output port names must be unique within a block");
@@ -101,6 +137,7 @@ BlockDescriptor build_driver(const char* name, const Cs&... cs) {
     d.kind = BlockKind::driver;
     d.outputs = out_descs(outs.ports, std::make_index_sequence<tlen<OutputList>::value>{});
     d.run = Fn;
+    add_params_port(d, cs...);
     return d;
 }
 

@@ -17,8 +17,9 @@ namespace fw {
 
 // ---- ABI (§5) ----
 // Descriptors carry an ABI tag; fw_container compares it with its own at load time and rejects mismatches.
-inline constexpr std::uint32_t kAbiVersion = 4;  // 2: port type information; 3: ROS boundary blocks, header stamps (M2);
-                                                  // 4: source location (M3)
+inline constexpr std::uint32_t kAbiVersion = 6;  // 2: port type information; 3: ROS boundary blocks, header stamps (M2);
+                                                  // 4: source location (M3); 5: filesystem plugins, parameters (M4);
+                                                  // 6: plugin PARAMS / ONE_INSTANCE, resource serialization (M4 S9)
 
 #if defined(__aarch64__)
 #define FW_ABI_ARCH "arm64"
@@ -71,7 +72,11 @@ struct WireCodec {
     // A new payload of the port type from CDR bytes; throws on failure. header_stamp set (stamped types only):
     // receives the top-level header.stamp of the .msg form.
     std::shared_ptr<void> (*from_cdr)(const std::uint8_t* data, std::size_t size, Time* header_stamp);
+    // YAML of the payload's .msg form (block style, as ros2 topic echo); null for a view
+    std::string (*to_yaml)(const void* payload) = nullptr;
 };
+
+struct ParamsSchema;
 
 struct InputPortDesc {
     std::string name;
@@ -81,8 +86,10 @@ struct InputPortDesc {
     const WireCodec* codec = nullptr;
     Trigger trigger = Trigger::trigger;
     std::optional<QueueSpec> queue;  // unset: resolved at load time (default 1 / sync 10 / upstream STREAM(n))
+    bool coalesce = false;  // COALESCE: an item replaced in the queue is superseded, not lost (§4.8)
     std::optional<MaxWait> max_wait;
     std::optional<AnyMsg> init;      // INIT(v)
+    const ParamsSchema* params = nullptr;  // a FW_PARAMS type: the port takes parameters (§4.8)
 };
 
 struct OutputPortDesc {
@@ -94,6 +101,8 @@ struct OutputPortDesc {
     TypeId view;                         // ID of its view (VIEW): what a tap records for an in-process type
     const WireCodec* view_codec = nullptr;  // serializes the view (to_cdr only); null without a view or ROS 2
     std::optional<std::size_t> stream;  // STREAM(n)
+    bool guaranteed = false;  // filesystem plugins: GUARANTEED, a value is there once configure is done (§4.8)
+    const ParamsSchema* params = nullptr;  // a FW_PARAMS type: its structure (config://, proposals, §4.8)
 };
 
 // Call connections (§4.3)
@@ -104,6 +113,37 @@ struct CallPortDesc {
     std::size_t max_inflight = 1;  // MAX_INFLIGHT(n)
     Duration timeout = std::chrono::seconds(1);  // TIMEOUT(t), real time
     std::optional<MaxWait> max_wait;  // for its reply handler
+};
+
+// A resource port (§4.4): the block reads or writes a resource of the box, connected in the graph
+namespace detail {
+struct TileAccount;
+}
+
+// What the box does with a value of a COW type (§4.4: fw::TiledMap, FW_COW_TYPE), type-erased
+struct CowOps {
+    std::shared_ptr<void> (*copy)(const void*);   // a writer's copy (versioned); it keeps counting tiles where they were
+    void (*freeze)(void*);                        // every TileRef into it becomes invalid (the handler returned)
+    void (*bind)(void*, detail::TileAccount*);    // its maps count their tiles in this account, tiles made elsewhere too
+    void (*count)(const void*, std::int64_t& tiles, std::int64_t& bytes);  // its tiles now (bytes: sizeof(Tile) each)
+};
+
+struct ResourcePortDesc {
+    std::string name;
+    TypeId type;
+    bool write = false;
+    bool nonblocking = false;                 // read only: the handler does not wait for a writer
+    std::shared_ptr<void> (*create)() = nullptr;  // a new value of the type (the box makes its resources)
+    const CowOps* cow = nullptr;              // a COW type: it can be policy: versioned (§4.4)
+    bool file = false;                        // fw::File (§4.4): no lock; write means read_write
+    // store: (§4.4, M4 S7): the type's fw_save / fw_load, found by ADL; null when it has none
+    void (*save)(const void*, const std::string& path) = nullptr;
+    void (*load)(void*, const std::string& path) = nullptr;
+    // Serialization, for a resource tap (§4.10): the .msg form, or the view of an in-process type
+    TypeId wire;
+    const WireCodec* codec = nullptr;
+    TypeId view;
+    const WireCodec* view_codec = nullptr;
 };
 
 struct ServePortDesc {
@@ -181,6 +221,7 @@ struct HandlerDesc {
     std::vector<std::size_t> calls;          // call ports this handler may call (USES), indices into calls
     std::optional<std::size_t> call_port;    // kind == reply: its call port
     std::optional<std::size_t> serve_port;   // kind == serve: its serve port
+    std::vector<std::size_t> resources;      // resource ports it USES (the shorthand: all), indices into resources
 };
 
 struct BlockOptions {
@@ -196,13 +237,17 @@ struct BlockOptions {
 // only after the call returns (R4).
 struct BlockDescriptor;
 class Context;
+class PluginContext;
 
 struct Invocation {
     const BlockDescriptor* block = nullptr;
     Context* ctx = nullptr;
+    PluginContext* plugin_ctx = nullptr;  // a filesystem plugin's write handlers (§4.8)
     AnyMsg* trigger = nullptr;  // reply / serve handlers: the reply or request item
     Time stamp;                              // stamp of the triggering input (PERIOD: time of the tick)
     std::vector<AnyMsg*> inputs;             // one per input port; nullptr = no value (Optional parameters only)
+    std::vector<void*> resources;            // one per resource port, locked as declared; nullptr = not taken
+                                             // (NONBLOCKING, a writer held it)
     std::vector<std::optional<AnyMsg>> outputs;  // one per output port; empty = no message
 };
 
@@ -215,16 +260,30 @@ public:
 // ros_input / ros_output: ROS boundary blocks (§4.7, §4.12). They have ports only; the ROS layer subscribes and
 // publishes the topics bound to them in the graph. ros_service_in has one CALLS port and calls on behalf of
 // external ROS clients; ros_service_out has one SERVES port and forwards to an external ROS service (§4.7).
-enum class BlockKind { algorithm, driver, ros_input, ros_output, ros_service_in, ros_service_out };
+// fs_plugin: a filesystem plugin (§4.8): an instance per (URI, box), its outputs feed the blocks the graph connects
+// it to. Its callbacks get a PluginContext; it sends with ctx.emit (configure, or later from its own threads).
+// resource: a box's shared resource (§4.4), made from the graph's resources; its one output is the version port.
+enum class BlockKind { algorithm, driver, ros_input, ros_output, ros_service_in, ros_service_out, fs_plugin, resource };
 
 class DriverContext;
+class PluginContext;
 
-// An mcap driver's binding in the graph (§4.7): its files (absolute paths), port -> topic, and the YAML file of
-// its play settings (absolute; empty: the defaults)
+class PluginInstance {
+public:
+    virtual ~PluginInstance() = default;
+    // Its ON_CONFIGURE / ON_ACTIVATE / ON_DEACTIVATE / ON_CLEANUP; nothing when it has none
+    virtual void call(HandlerKind kind, PluginContext& ctx) = 0;
+    // ON_FILE_CHANGED (§4.8 hot reload): its file changed or was removed (descriptor watches_file)
+    virtual void file_changed(PluginContext&) {}
+    // Its write handlers (§4.8: ON write ports, ON_EOS, SERVES), as BlockDescriptor::handlers numbers them
+    virtual void invoke(std::size_t, Invocation&) {}
+};
+
+// An mcap driver's binding in the graph (§4.7): its files (absolute paths) and port -> topic. Its play settings are
+// parameters (fw::ros::McapPlay, its PARAMS port, §4.8).
 struct ReplayBinding {
     std::vector<std::string> files;
     std::map<std::string, std::string> topics;
-    std::string params;
 };
 
 struct BlockDescriptor {
@@ -238,6 +297,7 @@ struct BlockDescriptor {
     std::vector<OutputPortDesc> outputs;
     std::vector<CallPortDesc> calls;
     std::vector<ServePortDesc> serves;
+    std::vector<ResourcePortDesc> resources;
     std::vector<HandlerDesc> handlers;
     BlockOptions options;
     // ROS boundary blocks: per-port defaults of the graph's topic binding (built-in blocks such as tf_in)
@@ -248,11 +308,25 @@ struct BlockDescriptor {
     const void* ros_service = nullptr;
     bool service_error_reply = false;
     std::function<std::unique_ptr<BlockInstance>()> create;   // algorithms
+    std::shared_ptr<const void> thunks;  // the handlers' calls (a std::vector<detail::Thunk>), for filesystem plugins
     std::function<void(DriverContext&)> run;                  // drivers (§4.7)
     // mcap drivers (FW_REGISTER_MCAP_DRIVER, §4.7): checks the binding at configure (files, topics, types, play
     // settings); empty when it can play
     bool mcap_player = false;
     std::string (*check_replay)(const BlockDescriptor&, const ReplayBinding&) = nullptr;
+    // Filesystem plugins (§4.8): the URI prefix (x:// -> <project root>/x/), the instance, and a load-time check of
+    // one URI (path, fragment; e.g. config:// decodes the YAML): every problem, empty when it is usable
+    std::string prefix;
+    bool per_port_type = false;  // made by a source factory for one port type (Registry::add_source_factory)
+    bool watches_file = false;   // ON_FILE_CHANGED: the box watches its file (hot reload, §4.8)
+    bool one_instance = false;   // ONE_INSTANCE: one instance per file in the whole graph (§4.8)
+    std::function<std::unique_ptr<PluginInstance>()> create_plugin;
+    std::vector<std::string> (*check_source)(const BlockDescriptor&, const std::string& path, const std::string& fragment) =
+        nullptr;
+
+    // A filesystem plugin that only provides values (no write port): a source that never ends (§4.3). One with write
+    // ports ends like an algorithm, once its upstreams ended and its writes are done (§4.8)
+    bool source_plugin() const { return kind == BlockKind::fs_plugin && handlers.empty(); }
 
     // Number of data handlers (ON / ON_PERIOD / shorthand); lifecycle callbacks do not count
     std::size_t data_handlers() const {

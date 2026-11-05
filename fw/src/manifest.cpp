@@ -1,7 +1,10 @@
 #include "fw/manifest.hpp"
+#include "fw/params.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <functional>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -38,6 +41,9 @@ public:
     Json& val(long long n) { return scalar([&] { out_ += std::to_string(n); }); }
     Json& val(std::size_t n) { return val(static_cast<long long>(n)); }
     Json& val(int n) { return val(static_cast<long long>(n)); }
+    Json& val(double d) {  // JSON has no infinity or NaN: null
+        return std::isfinite(d) ? scalar([&] { out_ += detail::param_text(d); }) : null();
+    }
     Json& null() { return scalar([&] { out_ += "null"; }); }
     template <class T>
     Json& opt(const std::optional<T>& v) { return v ? val(*v) : null(); }
@@ -113,6 +119,8 @@ const char* kind_name(BlockKind k) {
         case BlockKind::ros_output: return "ros_output";
         case BlockKind::ros_service_in: return "ros_service_in";
         case BlockKind::ros_service_out: return "ros_service_out";
+        case BlockKind::fs_plugin: return "fs_plugin";
+        case BlockKind::resource: return "resource";
     }
     return "?";
 }
@@ -196,11 +204,15 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
             j.null();
         }
         max_wait(j, p.max_wait);
-        j.key("init").val(p.init.has_value()).end();
+        j.key("init").val(p.init.has_value());
+        j.key("params");  // a parameter port: its structure (the manifest's "params")
+        p.params ? j.val(tid(p.params->type)) : j.null();
+        j.end();
     }
     j.end();
     j.key("outputs").arr();
-    for (const auto& p : d.outputs) j.obj().key("name").val(p.name).key("type").val(tid(p.type)).key("stream").opt(p.stream).end();
+    for (const auto& p : d.outputs)
+        j.obj().key("name").val(p.name).key("type").val(tid(p.type)).key("stream").opt(p.stream).key("guaranteed").val(p.guaranteed).end();
     j.end();
     j.key("calls").arr();
     for (const auto& c : d.calls) {
@@ -209,6 +221,10 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
         max_wait(j, c.max_wait);
         j.end();
     }
+    j.end();
+    j.key("resources").arr();  // §4.4
+    for (const auto& r : d.resources)
+        j.obj().key("name").val(r.name).key("type").val(tid(r.type)).key("write").val(r.write).key("nonblocking").val(r.nonblocking).key("cow").val(r.cow != nullptr).key("file").val(r.file).key("store").val(r.save != nullptr).end();
     j.end();
     j.key("serves").arr();
     for (const auto& s : d.serves) {
@@ -231,7 +247,9 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
         j.key("uses").arr();
         for (const auto& u : h.uses) j.obj().key("port").val(in_name(u.input)).key("optional").val(u.optional).end();
         j.end();
-        j.key("emits").names(emits).key("calls").names(calls);
+        std::vector<std::string> res;
+        for (auto r : h.resources) res.push_back(d.resources.at(r).name);
+        j.key("emits").names(emits).key("calls").names(calls).key("resources").names(res);
         j.key("call_port");
         h.call_port ? j.val(d.calls.at(*h.call_port).name) : j.null();
         j.key("serve_port");
@@ -244,8 +262,12 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
     j.key("restart_process").val(d.options.restart_process).key("sync_exact").val(d.options.sync_exact);
     max_wait(j, d.options.max_wait);
     j.end();
+    j.key("prefix");  // filesystem plugins (§4.8): x:// -> <project root>/x/
+    d.kind == BlockKind::fs_plugin ? j.val(d.prefix) : j.null();
+    j.key("one_instance").val(d.one_instance);  // ONE_INSTANCE: one instance per file in the graph (§4.8)
     j.key("ros");
-    if (d.kind == BlockKind::algorithm || d.kind == BlockKind::driver) {
+    if (d.kind == BlockKind::algorithm || d.kind == BlockKind::driver || d.kind == BlockKind::fs_plugin ||
+        d.kind == BlockKind::resource) {
         j.null();
     } else {
         j.obj().key("defaults").obj();
@@ -297,6 +319,15 @@ std::string manifest_json(const ManifestInput& in, const Registry& registry) {
         }
     }
 
+    // Parameter structures of the ports (§4.8), nested ones too: the editor's forms
+    std::map<std::string, const ParamsSchema*> schemas;
+    std::function<void(const ParamsSchema*)> add_schema = [&](const ParamsSchema* s) {
+        if (!s || !schemas.emplace(tid(s->type), s).second) return;
+        for (const auto& f : s->fields) add_schema(f.nested);
+    };
+    for (const auto* d : blocks)
+        for (const auto& p : d->inputs) add_schema(p.params);
+
     Json j;
     j.obj();
     j.key("fw_manifest").val(kManifestVersion);
@@ -321,6 +352,25 @@ std::string manifest_json(const ManifestInput& in, const Registry& registry) {
     j.end();
     j.key("blocks").arr();
     for (const auto* d : blocks) write_block(j, *d, in.source_dir);
+    j.end();
+    j.key("params").arr();
+    for (const auto& [name, s] : schemas) {
+        j.obj().key("type").val(name).key("groups").arr();
+        for (const auto& g : s->groups)
+            j.obj().key("name").val(g.name).key("persist").val(g.persist == Persist::ask ? "ask" : "never")
+                .key("apply_immediate").val(g.apply_immediate).end();
+        j.end().key("fields").arr();
+        for (const auto& f : s->fields) {
+            j.obj().key("key").val(f.key).key("group").val(f.group).key("type").val(f.type).key("default");
+            f.default_text ? j.val(*f.default_text) : j.null();
+            j.key("min");
+            f.min ? j.val(*f.min) : j.null();
+            j.key("max");
+            f.max ? j.val(*f.max) : j.null();
+            j.key("desc").val(f.desc).end();
+        }
+        j.end().end();
+    }
     j.end();
     j.end();
     return j.str();

@@ -3,3 +3,4 @@
 string topic   # /fw/<box>/<block>/<port>
 bool ended
 uint64 sent
+uint64 run     # the sending process's run id, as in its envelopes

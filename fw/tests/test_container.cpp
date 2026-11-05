@@ -341,7 +341,8 @@ TEST_CASE(check_m1_scope) {
     g.add("p", "sync_pair").add("n", "NeedsParam");
     auto r = fw::Container(g).validate();
     CHECK(has(r.errors, "sync input 'a' is not supported until M5"));
-    CHECK(has(r.errors, "lifecycle callback 'on_configure' USES latest port 'p'"));
+    // Unconnected and not a parameter port: no value when it configures (§4.8)
+    CHECK(has(r.errors, "block 'n': ON_CONFIGURE (on_configure) uses latest input 'p', which has no value then"));
 }
 
 // ---------------- scheduling ----------------
@@ -892,4 +893,4 @@ TEST_CASE(health_written_while_read) {
     c.shutdown();
 }
 
-int main() { return fwtest::run_all(); }
+int main() { fwtest::exit_leaving_threads(fwtest::run_all()); }

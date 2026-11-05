@@ -29,6 +29,10 @@
 #include "fw/detail/wire_codec.hpp"
 #include "fw/detail/pp.hpp"
 #include "fw/detail/signature.hpp"
+#include "fw/params.hpp"
+#include "fw/file.hpp"
+#include "fw/resource.hpp"
+#include "fw/tiled_map.hpp"
 #include "fw/registry.hpp"
 
 namespace fw::detail {
@@ -125,6 +129,15 @@ struct MaxWaitOpt {
     MaxWaitOpt(Unbounded) : w{true, {}} {}
 };
 struct StreamOpt { std::size_t n; };
+struct GuaranteedOpt {};  // GUARANTEED: filesystem plugin outputs (§4.8)
+struct CoalesceOpt {};    // COALESCE: only the latest matters; an item replaced is superseded, not lost (§4.8)
+struct PrefixClause { const char* prefix; };  // PREFIX("x"): filesystem plugins (§4.8)
+struct OneInstanceClause {};  // ONE_INSTANCE: one instance of a file in the whole graph (§4.8)
+template <class T> struct ParamsClause {};      // PARAMS(T): a driver's parameter port (§4.8)
+template <class Fn> struct FileChangedClause { Fn fn; };  // ON_FILE_CHANGED: filesystem plugins (§4.8)
+template <class Fn> FileChangedClause<Fn> make_file_changed(Fn fn) { return {fn}; }
+template <class C> struct params_of;
+template <class T> struct params_of<ParamsClause<T>> { using type = T; };
 struct ReentrantOpt {};
 struct ThreadsOpt { std::size_t n; };
 struct RestartProcessOpt {};
@@ -133,11 +146,12 @@ struct SyncExactOpt {};
 struct BadKeyword {};
 
 // ---- Ports ----
-template <class T, class Pol, class Name>
+template <class T, class Pol, class Name, bool HasQueue = false>
 struct InPort {
     using type = T;
     using policy = Pol;
     using name = Name;
+    static constexpr bool has_queue = HasQueue;  // QUEUE(...) was given (a plugin's write port needs it, §4.8)
     InputPortDesc desc;
 };
 
@@ -159,16 +173,21 @@ void apply_in(InputPortDesc& d, InitOpt<V> o) {
     d.init = AnyMsg{type_id<T>(), Time{0}, nullptr, std::make_shared<T>(T(std::move(o.value)))};
 }
 template <class T> void apply_in(InputPortDesc&, BadKeyword) {}
+template <class T> void apply_in(InputPortDesc& d, CoalesceOpt) { d.coalesce = true; }
+template <class T>
+void apply_in(InputPortDesc&, GuaranteedOpt) {
+    static_assert(always_false<T>, "fw: GUARANTEED belongs to the outputs of a filesystem plugin (§4.8)");
+}
 template <class T, class O>
 void apply_in(InputPortDesc&, O) {
     static_assert(always_false<O>, "fw: option not valid on an input port (STREAM is for output ports)");
 }
 
 template <class T, class Name, class Pol, class... Opts>
-InPort<T, Pol, Name> in_port(Pol, Opts... opts) {
+InPort<T, Pol, Name, (std::is_same_v<Opts, QueueOpt> || ...)> in_port(Pol, Opts... opts) {
     static_assert(count_inst<InitOpt, Opts...> == 0 || std::is_same_v<Pol, latest_t>,
                   "fw: INIT applies to latest ports: it is the value a handler reads before the first message (§4.3)");
-    InPort<T, Pol, Name> p;
+    InPort<T, Pol, Name, (std::is_same_v<Opts, QueueOpt> || ...)> p;
     p.desc.name = std::string(Name::view);
     {
         const TypeInfo t = type_info<T>();
@@ -178,11 +197,13 @@ InPort<T, Pol, Name> in_port(Pol, Opts... opts) {
         p.desc.codec = detail::codec_for<T>();
     }
     p.desc.trigger = Pol::value;
+    if constexpr (ParamsTraits<T>::declared) p.desc.params = &params_schema<T>();
     (apply_in<T>(p.desc, std::move(opts)), ...);
     return p;
 }
 
 inline void apply_out(OutputPortDesc& d, StreamOpt o) { d.stream = o.n; }
+inline void apply_out(OutputPortDesc& d, GuaranteedOpt) { d.guaranteed = true; }
 inline void apply_out(OutputPortDesc&, BadKeyword) {}
 template <class O>
 void apply_out(OutputPortDesc&, O) {
@@ -202,9 +223,100 @@ OutPort<T, Name> out_port(Opts... opts) {
         p.desc.view = t.view;
         p.desc.view_codec = detail::view_codec_for<T>();
     }
+    if constexpr (ParamsTraits<T>::declared) p.desc.params = &params_schema<T>();  // a proposal (§4.8)
     (apply_out(p.desc, opts), ...);
     return p;
 }
+
+// ---- Resource ports (§4.4) ----
+template <class T>
+std::shared_ptr<void> cow_copy(const void* p) {
+    const T& from = *static_cast<const T*>(p);
+    auto c = std::make_shared<T>(from);
+    AdoptFn adopt;
+    cow_map_pairs(*c, from, adopt);
+    return c;
+}
+template <class T>
+void cow_freeze(void* p) {
+    FreezeFn f;
+    cow_maps(*static_cast<T*>(p), f);
+}
+template <class T>
+void cow_bind(void* p, TileAccount* a) {
+    BindFn f{a};
+    cow_maps(*static_cast<T*>(p), f);
+}
+template <class T>
+void cow_count(const void* p, std::int64_t& tiles, std::int64_t& bytes) {
+    CountFn f;
+    cow_maps(*static_cast<const T*>(p), f);
+    tiles = f.tiles;
+    bytes = f.bytes;
+}
+template <class T>
+inline const CowOps cow_ops{&cow_copy<T>, &cow_freeze<T>, &cow_bind<T>, &cow_count<T>};
+
+struct res_read_t { static constexpr bool write = false, read_write = false; };
+struct res_write_t { static constexpr bool write = true, read_write = false; };
+struct res_read_write_t { static constexpr bool write = true, read_write = true; };  // fw::File
+struct res_opt_NONBLOCKING {};
+
+// store: (§4.4): fw_save(const T&, const std::filesystem::path&) and fw_load(T&, const std::filesystem::path&), by ADL
+template <class T, class = void>
+struct has_store : std::false_type {};
+template <class T>
+struct has_store<T, std::void_t<decltype(fw_save(std::declval<const T&>(), std::declval<const std::filesystem::path&>())),
+                                decltype(fw_load(std::declval<T&>(), std::declval<const std::filesystem::path&>()))>>
+    : std::true_type {};
+template <class T>
+void store_save(const void* p, const std::string& path) { fw_save(*static_cast<const T*>(p), std::filesystem::path(path)); }
+template <class T>
+void store_load(void* p, const std::string& path) { fw_load(*static_cast<T*>(p), std::filesystem::path(path)); }
+
+template <class T, class Name, bool Write, bool NonBlocking>
+struct ResPort {
+    using type = T;
+    using name = Name;
+    static constexpr bool write = Write;
+    static constexpr bool nonblocking = NonBlocking;
+    ResourcePortDesc desc;
+};
+
+template <class T, class Name, class Mode, class... Opts>
+ResPort<T, Name, Mode::write, (std::is_same_v<Opts, res_opt_NONBLOCKING> || ...)> res_port(Mode, Opts...) {
+    constexpr bool nb = (std::is_same_v<Opts, res_opt_NONBLOCKING> || ...);
+    static_assert(!(nb && Mode::write), "fw: NONBLOCKING applies to read resources: a writer always waits for its turn (§4.4)");
+    static_assert(std::is_default_constructible_v<T>, "fw: a resource type is default constructible (the box makes it, §4.4)");
+    constexpr bool file = std::is_same_v<T, File>;
+    static_assert(!file || !(Mode::write && !Mode::read_write),
+                  "fw: a fw::File resource is read or read_write (the plugin owns the file; no lock is taken, §4.4)");
+    static_assert(file || !Mode::read_write, "fw: read_write is for fw::File; a shared resource is read or write (§4.4)");
+    static_assert(!(file && nb), "fw: NONBLOCKING does not apply to fw::File: it takes no lock (§4.4)");
+    ResPort<T, Name, Mode::write, nb> p;
+    p.desc.name = std::string(Name::view);
+    p.desc.type = type_id<T>();
+    p.desc.write = Mode::write;
+    p.desc.nonblocking = nb;
+    p.desc.create = []() -> std::shared_ptr<void> { return std::make_shared<T>(); };
+    if constexpr (CowTraits<T>::value) p.desc.cow = &cow_ops<T>;
+    {
+        const TypeInfo t = type_info<T>();
+        p.desc.wire = t.wire;
+        p.desc.codec = detail::codec_for<T>();
+        p.desc.view = t.view;
+        p.desc.view_codec = detail::view_codec_for<T>();
+    }
+    p.desc.file = file;
+    if constexpr (has_store<T>::value) {
+        p.desc.save = &store_save<T>;
+        p.desc.load = &store_load<T>;
+    }
+    return p;
+}
+
+template <class Ports, std::size_t... I>
+std::vector<ResourcePortDesc> res_descs(const Ports& ports, std::index_sequence<I...>) { return {std::get<I>(ports).desc...}; }
 
 // ---- Call and serve ports (§4.3) ----
 template <class Srv, class Name>
@@ -260,11 +372,13 @@ ServePort<Srv, Name> serve_port() {
 // ---- Block clauses ----
 template <class... Ps> struct InputsClause { std::tuple<Ps...> ports; };
 template <class... Ps> struct OutputsClause { std::tuple<Ps...> ports; };
+template <class... Ps> struct ResourcesClause { std::tuple<Ps...> ports; };  // RESOURCES (§4.4)
 template <class... Os> struct OptionsClause { BlockOptions opts; };
 template <class...> struct PeriodClause { PeriodSpec spec; };
 
 template <class... Ps> InputsClause<Ps...> make_inputs(Ps... ps) { return {{std::move(ps)...}}; }
 template <class... Ps> OutputsClause<Ps...> make_outputs(Ps... ps) { return {{std::move(ps)...}}; }
+template <class... Ps> ResourcesClause<Ps...> make_resources(Ps... ps) { return {{std::move(ps)...}}; }
 
 inline void apply_block(BlockOptions& b, ReentrantOpt) { b.reentrant = true; }
 inline void apply_block(BlockOptions& b, MaxWaitOpt o) { b.max_wait = o.w; }
@@ -447,6 +561,9 @@ template <class C> struct serve_port_list { using type = tlist<>; };
 template <class P, class F, class U, class E> struct serve_port_list<ServesClause<P, F, U, E>> { using type = tlist<P>; };
 template <class... Cs> struct serve_ports { using type = typename tconcat<tlist<>, typename serve_port_list<Cs>::type...>::type; };
 
+template <class ResList, class... Cs> struct all_resources_used;
+template <class... P, class... Cs>
+struct all_resources_used<tlist<P...>, Cs...> : std::bool_constant<(used_by_any<typename P::name, Cs...> && ...)> {};
 template <class CallList, class... Cs> struct all_calls_used;
 template <class... P, class... Cs>
 struct all_calls_used<tlist<P...>, Cs...> : std::bool_constant<(used_by_any<typename P::name, Cs...> && ...)> {};
@@ -454,6 +571,7 @@ struct all_calls_used<tlist<P...>, Cs...> : std::bool_constant<(used_by_any<type
 template <class C> struct ports_of;
 template <class... P> struct ports_of<InputsClause<P...>> { using type = tlist<P...>; };
 template <class... P> struct ports_of<OutputsClause<P...>> { using type = tlist<P...>; };
+template <class... P> struct ports_of<ResourcesClause<P...>> { using type = tlist<P...>; };
 
 template <class C> struct options_reentrant : std::false_type {};
 template <class... Os>
@@ -499,18 +617,36 @@ constexpr bool port_is_latest() {
 template <std::size_t I> struct in_src_if { using type = tlist<InSrc<I>>; };
 template <> struct in_src_if<npos> { using type = tlist<>; };
 
-// USES names latest input ports (bound to parameters) and call ports (authorisation only, no parameter)
-template <class InputList, class CallList, class U> struct resolve_uses;
-template <class InputList, class CallList, class... N>
-struct resolve_uses<InputList, CallList, Uses<N...>> {
-    static constexpr bool all_found =
-        (((find_name<N, InputList>::value != npos) || (find_name<N, CallList>::value != npos)) && ...);
+// A resource port as a parameter source: its index, and the port (type, read / write, NONBLOCKING)
+template <std::size_t R, class Port> struct RsrcSrc { static constexpr std::size_t index = R; using port = Port; };
+template <class ResList, std::size_t R> struct res_src_if { using type = tlist<RsrcSrc<R, typename tat<R, ResList>::type>>; };
+template <class ResList> struct res_src_if<ResList, npos> { using type = tlist<>; };
+
+// One USES name: a latest input or a resource (bound to a parameter, in USES order), or a call port (no parameter)
+template <class InputList, class ResList, class N>
+struct use_src {
+    using type = typename tconcat<typename in_src_if<find_name<N, InputList>::value>::type,
+                                  typename res_src_if<ResList, find_name<N, ResList>::value>::type>::type;
+};
+
+// USES names latest input ports and resources (bound to parameters) and call ports (authorisation only)
+template <class InputList, class CallList, class ResList, class U> struct resolve_uses;
+template <class InputList, class CallList, class ResList, class... N>
+struct resolve_uses<InputList, CallList, ResList, Uses<N...>> {
+    static constexpr bool all_found = (((find_name<N, InputList>::value != npos) || (find_name<N, CallList>::value != npos) ||
+                                        (find_name<N, ResList>::value != npos)) &&
+                                       ...);
     static constexpr bool all_latest = (port_is_latest<InputList, find_name<N, InputList>::value>() && ...);
     static constexpr bool has_calls = ((find_name<N, CallList>::value != npos) || ...);
-    using srcs = typename tconcat<tlist<>, typename in_src_if<find_name<N, InputList>::value>::type...>::type;
+    using srcs = typename tconcat<tlist<>, typename use_src<InputList, ResList, N>::type...>::type;
     static std::vector<std::size_t> calls() {
         std::vector<std::size_t> v;
         ((find_name<N, CallList>::value != npos ? v.push_back(find_name<N, CallList>::value) : void()), ...);
+        return v;
+    }
+    static std::vector<std::size_t> resources() {
+        std::vector<std::size_t> v;
+        ((find_name<N, ResList>::value != npos ? v.push_back(find_name<N, ResList>::value) : void()), ...);
         return v;
     }
 };
@@ -522,9 +658,28 @@ struct resolve_emits<OutputList, Emits<N...>> {
     using srcs = tlist<OutSrc<find_name<N, OutputList>::value>...>;
 };
 
+// The input / output indices among sources (resource sources are listed in HandlerDesc::resources instead)
+template <class S> struct is_res_src : std::false_type {};
+template <std::size_t R, class Port> struct is_res_src<RsrcSrc<R, Port>> : std::true_type {};
+// The latest inputs among USES sources, each with whether its parameter (at its place after `first`) is optional
+template <class L> struct use_list;
+template <class... S> struct use_list<tlist<S...>> {
+    template <class B>
+    static std::vector<UseDesc> get(std::size_t first) {
+        std::vector<UseDesc> v;
+        std::size_t k = 0;
+        ((is_res_src<S>::value ? void() : v.push_back({S::index, B::optional_at(first + k)}), ++k), ...);
+        return v;
+    }
+};
+
 template <class L> struct src_indices;
 template <class... S> struct src_indices<tlist<S...>> {
-    static std::vector<std::size_t> get() { return {S::index...}; }
+    static std::vector<std::size_t> get() {
+        std::vector<std::size_t> v;
+        ((is_res_src<S>::value ? void() : v.push_back(S::index)), ...);
+        return v;
+    }
 };
 
 template <class P, class S> struct ArgFor;
@@ -548,10 +703,26 @@ struct ArgFor<P, OutSrc<J>> {
     void collect(Invocation& inv) { inv.outputs[J] = a.collect(inv.stamp, inv.block->outputs[J].name.c_str()); }
 };
 
+// A resource: the framework locked it as declared before the call
+template <class P, std::size_t R, class Port>
+struct ArgFor<P, RsrcSrc<R, Port>> {
+    void* p;
+    explicit ArgFor(Invocation& inv) : p(R < inv.resources.size() ? inv.resources[R] : nullptr) {}
+    P get() {
+        using T = typename Port::type;
+        if constexpr (std::is_same_v<T, File>) return *static_cast<File*>(p);
+        else if constexpr (std::is_same_v<P, Read<T>>) return Read<T>(static_cast<const T*>(p));
+        else if constexpr (std::is_same_v<P, Write<T>>) return Write<T>(static_cast<T*>(p));
+        else return p ? P(Read<T>(static_cast<const T*>(p))) : P(std::nullopt);
+    }
+    void collect(Invocation&) {}
+};
+
 template <class Srv> struct ReplySrc {};
 template <class Srv> struct ReqSrc {};
 template <class Srv> struct ResSrc {};
 template <class S> struct is_special_src : std::false_type {};
+template <std::size_t R, class Port> struct is_special_src<RsrcSrc<R, Port>> : std::true_type {};
 template <class Srv> struct is_special_src<ReplySrc<Srv>> : std::true_type {};
 template <class Srv> struct is_special_src<ReqSrc<Srv>> : std::true_type {};
 template <class Srv> struct is_special_src<ResSrc<Srv>> : std::true_type {};
@@ -580,7 +751,19 @@ struct ArgFor<P, ResSrc<Srv>> {
 
 template <class P, class S>
 constexpr bool check_special_param() {
-    if constexpr (is_inst_srv<ReplySrc, S>::value) {
+    if constexpr (is_res_src<S>::value) {
+        using Port = typename S::port;
+        using T = typename Port::type;
+        if constexpr (std::is_same_v<T, File>) {
+            static_assert(std::is_same_v<P, std::conditional_t<Port::write, File&, const File&>>,
+                          "fw: a fw::File parameter is const fw::File& (read) or fw::File& (read_write) (§4.4)");
+        } else {
+        using Want = std::conditional_t<Port::write, Write<T>, std::conditional_t<Port::nonblocking, Optional<Read<T>>, Read<T>>>;
+        static_assert(std::is_same_v<P, Want>,
+                      "fw: a resource parameter is fw::Read<T> (read), fw::Write<T> (write) or fw::Optional<fw::Read<T>> "
+                      "(read, NONBLOCKING), by value, with the resource's type (§4.4)");
+        }
+    } else if constexpr (is_inst_srv<ReplySrc, S>::value) {
         using Srv = typename srv_of<S>::type;
         static_assert(std::is_same_v<P, const Reply<Srv>&>,
                       "fw: a CALLS reply handler takes const fw::Reply<Srv>& first (after an optional fw::Context&)");
@@ -690,29 +873,42 @@ constexpr bool check_handler_fn() {
     return true;
 }
 
-// A handler may declare fw::Context& as its first parameter (§4.1); it is bound to no port.
-template <class Params> struct strip_ctx { using type = Params; static constexpr bool has = false; };
-template <class... A> struct strip_ctx<std::tuple<Context&, A...>> { using type = std::tuple<A...>; static constexpr bool has = true; };
+// A handler may declare fw::Context& as its first parameter (§4.1); it is bound to no port. A filesystem plugin's
+// write handlers take fw::PluginContext& there instead (§4.8).
+template <class Params> struct strip_ctx { using type = Params; static constexpr bool has = false; static constexpr bool plugin = false; };
+template <class... A> struct strip_ctx<std::tuple<Context&, A...>> { using type = std::tuple<A...>; static constexpr bool has = true; static constexpr bool plugin = false; };
+template <class... A> struct strip_ctx<std::tuple<PluginContext&, A...>> { using type = std::tuple<A...>; static constexpr bool has = true; static constexpr bool plugin = true; };
+template <class C> C& ctx_of(Invocation& inv) {
+    if constexpr (std::is_same_v<C, PluginContext>) {
+        if (!inv.plugin_ctx)
+            throw std::logic_error("fw: fw::PluginContext& belongs to the write handlers of filesystem plugins (§4.8); "
+                                   "an algorithm's handler takes fw::Context&");
+        return *inv.plugin_ctx;
+    } else {
+        return *inv.ctx;
+    }
+}
 template <class Fn> using bound_params_t = typename strip_ctx<typename fn_sig<Fn>::params>::type;
 
 template <class InputList, class OutputList, class Srcs, class Fn>
 Thunk make_thunk(Fn fn) {
     using sig = fn_sig<Fn>;
     constexpr bool with_ctx = strip_ctx<typename sig::params>::has;
+    using C = std::conditional_t<strip_ctx<typename sig::params>::plugin, PluginContext, Context>;
     using B = Binder<InputList, OutputList, bound_params_t<Fn>, Srcs>;
     static_assert(B::check());
     if constexpr (!B::count_ok) {
         return Thunk{};  // already reported; avoids follow-up errors
     } else if constexpr (std::is_void_v<typename sig::cls>) {
         return [fn](void*, Invocation& inv) {
-            if constexpr (with_ctx) B::call([&](auto&&... a) { fn(*inv.ctx, std::forward<decltype(a)>(a)...); }, inv);
+            if constexpr (with_ctx) B::call([&](auto&&... a) { fn(ctx_of<C>(inv), std::forward<decltype(a)>(a)...); }, inv);
             else B::call(fn, inv);
         };
     } else {
         using Cls = typename sig::cls;
         return [fn](void* o, Invocation& inv) {
             if constexpr (with_ctx)
-                B::call([&](auto&&... a) { (static_cast<Cls*>(o)->*fn)(*inv.ctx, std::forward<decltype(a)>(a)...); }, inv);
+                B::call([&](auto&&... a) { (static_cast<Cls*>(o)->*fn)(ctx_of<C>(inv), std::forward<decltype(a)>(a)...); }, inv);
             else
                 B::call([&](auto&&... a) { (static_cast<Cls*>(o)->*fn)(std::forward<decltype(a)>(a)...); }, inv);
         };
@@ -720,9 +916,11 @@ Thunk make_thunk(Fn fn) {
 }
 
 // Positional sources for the single-handler shorthand: INPUTS in order, then OUTPUTS in order
-template <class IS, class OS> struct positional;
-template <std::size_t... I, std::size_t... J>
-struct positional<std::index_sequence<I...>, std::index_sequence<J...>> { using type = tlist<InSrc<I>..., OutSrc<J>...>; };
+template <class IS, class RS, class OS, class ResList> struct positional;
+template <std::size_t... I, std::size_t... R, std::size_t... J, class ResList>
+struct positional<std::index_sequence<I...>, std::index_sequence<R...>, std::index_sequence<J...>, ResList> {
+    using type = tlist<InSrc<I>..., RsrcSrc<R, typename tat<R, ResList>::type>..., OutSrc<J>...>;
+};
 
 template <class T>
 struct has_call_op {
@@ -758,7 +956,8 @@ template <class P, class F, class U, class E> struct srv_or_void<CallsClause<P, 
 template <class P, class F, class U, class E> struct srv_or_void<ServesClause<P, F, U, E>> { using type = typename P::srv; };
 
 // Adds one declared handler (ON / ON_PERIOD / ON_EOS / lifecycle / CALLS / SERVES); block clauses add nothing.
-template <class Cls, class InputList, class OutputList, class CallList, std::size_t NI, std::size_t I, class... Cs, class C>
+template <class Cls, class InputList, class OutputList, class CallList, class ResList, std::size_t NI, std::size_t I,
+          class... Cs, class C>
 void add_declared(BlockDescriptor& d, std::vector<Thunk>& thunks, const C& c) {
     if constexpr (is_on<C>::value || is_on_period<C>::value || is_on_eos<C>::value || is_lifecycle<C>::value ||
                   is_calls<C>::value || is_serves<C>::value) {
@@ -766,11 +965,11 @@ void add_declared(BlockDescriptor& d, std::vector<Thunk>& thunks, const C& c) {
                       "fw: ON, ON_PERIOD, ON_EOS, CALLS, SERVES and lifecycle callbacks need a class; use "
                       "FW_REGISTER_ALGORITHM_CLASS");
         static_assert(check_handler_fn<Cls, decltype(c.fn)>());
-        using RU = resolve_uses<InputList, CallList, typename uses_t<C>::type>;
+        using RU = resolve_uses<InputList, CallList, ResList, typename uses_t<C>::type>;
         using RE = resolve_emits<OutputList, typename emits_t<C>::type>;
         static_assert(RU::all_found, "fw: USES names a port that does not exist in this block");
         static_assert(RU::all_latest,
-                      "fw: USES may name only latest ports and call ports (and resources, M4); a trigger port "
+                      "fw: USES may name only latest ports, resources and call ports; a trigger port "
                       "of another handler is not re-sent as latest (§4.1)");
         static_assert(!(RU::has_calls && (is_on_eos<C>::value || is_lifecycle<C>::value)),
                       "fw: ON_EOS and lifecycle callbacks cannot USES call ports (§4.1)");
@@ -815,8 +1014,8 @@ void add_declared(BlockDescriptor& d, std::vector<Thunk>& thunks, const C& c) {
                 h.kind = lifecycle_kind_of<C>::value;
             }
             using B = Binder<InputList, OutputList, Params, Srcs>;
-            auto use_idx = src_indices<typename RU::srcs>::get();
-            for (std::size_t k = 0; k < use_idx.size(); ++k) h.uses.push_back({use_idx[k], B::optional_at(first_use + k)});
+            h.uses = use_list<typename RU::srcs>::template get<B>(first_use);
+            h.resources = RU::resources();
             h.emits = src_indices<typename RE::srcs>::get();
             thunks.push_back(make_thunk<InputList, OutputList, Srcs>(c.fn));
             d.handlers.push_back(std::move(h));
@@ -824,11 +1023,11 @@ void add_declared(BlockDescriptor& d, std::vector<Thunk>& thunks, const C& c) {
     }
 }
 
-template <class Cls, class InputList, class OutputList, class CallList, std::size_t NI, class Tuple, std::size_t... I,
-          class... Cs>
+template <class Cls, class InputList, class OutputList, class CallList, class ResList, std::size_t NI, class Tuple,
+          std::size_t... I, class... Cs>
 void add_all_declared(BlockDescriptor& d, std::vector<Thunk>& thunks, const Tuple& cs, std::index_sequence<I...>,
                       tlist<Cs...>) {
-    (add_declared<Cls, InputList, OutputList, CallList, NI, I, Cs...>(d, thunks, std::get<I>(cs)), ...);
+    (add_declared<Cls, InputList, OutputList, CallList, ResList, NI, I, Cs...>(d, thunks, std::get<I>(cs)), ...);
 }
 
 // Builds the descriptor shared by plain-function and class blocks.
@@ -836,13 +1035,22 @@ void add_all_declared(BlockDescriptor& d, std::vector<Thunk>& thunks, const Tupl
 template <class Cls, class ShortFn, class... Cs>
 BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs) {
     static_assert(count_inst<InputsClause, Cs...> <= 1 && count_inst<OutputsClause, Cs...> <= 1 &&
-                      count_inst<OptionsClause, Cs...> <= 1 && count_inst<PeriodClause, Cs...> <= 1,
-                  "fw: INPUTS, OUTPUTS, OPTIONS and PERIOD may each appear at most once");
+                      count_inst<OptionsClause, Cs...> <= 1 && count_inst<PeriodClause, Cs...> <= 1 &&
+                      count_inst<ResourcesClause, Cs...> <= 1,
+                  "fw: INPUTS, OUTPUTS, RESOURCES, OPTIONS and PERIOD may each appear at most once");
     static_assert(count_if<is_on_eos, Cs...> <= 1, "fw: ON_EOS may appear at most once");
+    static_assert(count_same<PrefixClause, Cs...> == 0 && count_inst<FileChangedClause, Cs...> == 0,
+                  "fw: PREFIX and ON_FILE_CHANGED belong to FW_REGISTER_FS_PLUGIN (§4.8)");
+    static_assert(count_inst<ParamsClause, Cs...> == 0,
+                  "fw: PARAMS is the drivers' parameter port; an algorithm takes parameters through a latest input of "
+                  "the FW_PARAMS type (§4.8)");
 
     auto ins = get_clause<InputsClause>(cs...);
     auto outs = get_clause<OutputsClause>(cs...);
     auto opts = get_clause<OptionsClause>(cs...);
+    auto res = get_clause<ResourcesClause>(cs...);
+    using ResList = typename ports_of<decltype(res)>::type;
+    constexpr std::size_t NR = tlen<ResList>::value;
     using DeclIns = typename ports_of<decltype(ins)>::type;
     using InputList = typename tconcat<DeclIns, typename on_ports<Cs...>::type>::type;
     using OutputList = typename ports_of<decltype(outs)>::type;
@@ -857,14 +1065,19 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
     constexpr bool has_period = count_inst<PeriodClause, Cs...> == 1;
     constexpr bool reentrant = options_reentrant<decltype(opts)>::value;
 
-    static_assert(names_unique<typename tconcat<InputList, OutputList, CallList, ServeList>::type>::value,
-                  "fw: port names (inputs, outputs, call and serve ports) must be unique within a block");
+    static_assert(names_unique<typename tconcat<InputList, OutputList, CallList, ServeList, ResList>::type>::value,
+                  "fw: port names (inputs, outputs, call, serve and resource ports) must be unique within a block");
 
     BlockDescriptor d;
     d.name = name;
     d.inputs = in_descs(ins.ports, std::make_index_sequence<NI>{});
     d.outputs = out_descs(outs.ports, std::make_index_sequence<NO>{});
+    d.resources = res_descs(res.ports, std::make_index_sequence<NR>{});
     d.options = opts.opts;
+    for (const auto& o : d.outputs)
+        if (o.guaranteed)
+            Registry::instance().add_error("block '" + std::string(name) + "': GUARANTEED on output '" + o.name +
+                                           "' belongs to filesystem plugins (§4.8)");
     auto thunks = std::make_shared<std::vector<Thunk>>();
 
     if constexpr (!multi) {
@@ -878,7 +1091,9 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
         static_assert(n_sources >= 1, "fw: block has no trigger source (trigger / sync port or PERIOD) and would never run");
         using sig = fn_sig<ShortFn>;
         static_assert(std::is_void_v<typename sig::ret>, "fw: algorithm functions must return void; results go through output parameters");
-        using Srcs = typename positional<std::make_index_sequence<NI>, std::make_index_sequence<NO>>::type;
+        // Parameters: INPUTS, RESOURCES, OUTPUTS, in their order (§4.4)
+        using Srcs = typename positional<std::make_index_sequence<NI>, std::make_index_sequence<NR>,
+                                         std::make_index_sequence<NO>, ResList>::type;
         using B = Binder<InputList, OutputList, bound_params_t<ShortFn>, Srcs>;
         thunks->push_back(make_thunk<InputList, OutputList, Srcs>(short_fn));
 
@@ -890,6 +1105,7 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
             else h.trigger_ports.push_back(i);
         }
         for (std::size_t j = 0; j < NO; ++j) h.emits.push_back(j);
+        for (std::size_t r = 0; r < NR; ++r) h.resources.push_back(r);
         if constexpr (has_period) h.period = get_clause<PeriodClause>(cs...).spec;
         d.handlers.push_back(std::move(h));
     } else {
@@ -907,12 +1123,15 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
                       "fw: an output is not emitted by any handler; add it to an EMITS or remove it");
         static_assert(all_calls_used<CallList, Cs...>::value,
                       "fw: a CALLS port is not used by any handler; add it to the USES of the handler that calls it");
+        static_assert(all_resources_used<ResList, Cs...>::value,
+                      "fw: a resource port is not used by any handler; add it to a USES or remove it");
     }
 
-    add_all_declared<Cls, InputList, OutputList, CallList, NI>(d, *thunks, std::forward_as_tuple(cs...),
+    add_all_declared<Cls, InputList, OutputList, CallList, ResList, NI>(d, *thunks, std::forward_as_tuple(cs...),
                                                      std::index_sequence_for<Cs...>{}, tlist<Cs...>{});
 
     std::shared_ptr<const std::vector<Thunk>> shared = thunks;
+    d.thunks = shared;  // a filesystem plugin calls them on its own object (§4.8)
     if constexpr (std::is_void_v<Cls>) {
         d.create = [shared] { return std::unique_ptr<BlockInstance>(new FunctionBlock(shared)); };
     } else {
@@ -974,10 +1193,15 @@ inline bool register_block(BlockDescriptor d, const char* file, int line) {
 #define FW_IS_CLAUSE_ON_CLEANUP(...) FW_PP_PROBE
 #define FW_IS_CLAUSE_CALLS(...) FW_PP_PROBE
 #define FW_IS_CLAUSE_SERVES(...) FW_PP_PROBE
+#define FW_IS_CLAUSE_PREFIX(...) FW_PP_PROBE
+#define FW_IS_CLAUSE_PARAMS(...) FW_PP_PROBE
+#define FW_IS_CLAUSE_ONE_INSTANCE FW_PP_PROBE
+#define FW_IS_CLAUSE_ON_FILE_CHANGED(...) FW_PP_PROBE
+#define FW_IS_CLAUSE_RESOURCES(...) FW_PP_PROBE
 #define FW_DETAIL_CLAUSE(c) FW_PP_IIF(FW_PP_CHECK(FW_IS_CLAUSE_##c))(FW_DETAIL_CLAUSE_OK, FW_DETAIL_CLAUSE_BAD)(c)
 #define FW_DETAIL_CLAUSE_OK(c) FW_CLAUSE_##c
 #define FW_DETAIL_CLAUSE_BAD(c) \
-    FW_PP_ERROR("fw: unknown clause; accepted are INPUTS, OUTPUTS, OPTIONS, PERIOD, ON, ON_PERIOD, ON_EOS, ON_CONFIGURE, ON_ACTIVATE, ON_DEACTIVATE, ON_CLEANUP, CALLS, SERVES (RESOURCES, ON_SYNC, SYNC_TIMEOUT and PARAMS arrive with M4 / M5)") \
+    FW_PP_ERROR("fw: unknown clause; accepted are INPUTS, OUTPUTS, OPTIONS, PERIOD, ON, ON_PERIOD, ON_EOS, ON_CONFIGURE, ON_ACTIVATE, ON_DEACTIVATE, ON_CLEANUP, CALLS, SERVES, RESOURCES, PARAMS (drivers, filesystem plugins), PREFIX, ONE_INSTANCE and ON_FILE_CHANGED (filesystem plugins) (ON_SYNC and SYNC_TIMEOUT arrive with M5)") \
     ::fw::detail::BadKeyword {}
 #define FW_DETAIL_CLAUSES(...) __VA_OPT__(, FW_PP1_MAP(FW_DETAIL_CLAUSE, __VA_ARGS__))
 
@@ -999,6 +1223,15 @@ inline bool register_block(BlockDescriptor d, const char* file, int line) {
 #define FW_CLAUSE_ON_CLEANUP(...) FW_DETAIL_LIFECYCLE(cleanup, __VA_ARGS__)
 #define FW_CLAUSE_CALLS(port, fn, ...) \
     ::fw::detail::make_calls(FW_DETAIL_CALL_PORT(port), fn, #fn __VA_OPT__(, FW_PP2_MAP(FW_DETAIL_HANDLER_OPT, __VA_ARGS__)))
+#define FW_CLAUSE_PREFIX(p) ::fw::detail::PrefixClause{p}
+#define FW_CLAUSE_PARAMS(T) ::fw::detail::ParamsClause<T>{}
+#define FW_CLAUSE_ONE_INSTANCE ::fw::detail::OneInstanceClause{}
+#define FW_CLAUSE_ON_FILE_CHANGED(fn) ::fw::detail::make_file_changed(fn)
+#define FW_CLAUSE_RESOURCES(...) ::fw::detail::make_resources(FW_PP2_MAP(FW_DETAIL_RES_PORT, __VA_ARGS__))
+// (name, T, read | write [, NONBLOCKING]); fw::File: (name, fw::File, read | read_write)
+#define FW_DETAIL_RES_PORT(p) FW_DETAIL_RES_PORT_I p
+#define FW_DETAIL_RES_PORT_I(name, T, mode, ...) \
+    ::fw::detail::res_port<T, FW_CSTR(name)>(::fw::detail::res_##mode##_t{} __VA_OPT__(, ::fw::detail::res_opt_##__VA_ARGS__{}))
 #define FW_CLAUSE_SERVES(port, fn, ...) \
     ::fw::detail::make_serves(FW_DETAIL_SERVE_PORT(port), fn, #fn __VA_OPT__(, FW_PP2_MAP(FW_DETAIL_HANDLER_OPT, __VA_ARGS__)))
 
@@ -1049,10 +1282,12 @@ inline bool register_block(BlockDescriptor d, const char* file, int line) {
 #define FW_IS_PORT_OPT_INIT(...) FW_PP_PROBE
 #define FW_IS_PORT_OPT_MAX_WAIT(...) FW_PP_PROBE
 #define FW_IS_PORT_OPT_STREAM(...) FW_PP_PROBE
+#define FW_IS_PORT_OPT_GUARANTEED FW_PP_PROBE
+#define FW_IS_PORT_OPT_COALESCE FW_PP_PROBE
 #define FW_DETAIL_IS_PORT_OPT(o) FW_PP_CHECK(FW_IS_PORT_OPT_##o)
 #define FW_DETAIL_CHECK_PORT_OPT(o) FW_PP_IIF(FW_DETAIL_IS_PORT_OPT(o))(FW_DETAIL_NOTHING, FW_DETAIL_CHECK_PORT_OPT_BAD)(o)
 #define FW_DETAIL_CHECK_PORT_OPT_BAD(o) \
-    FW_PP_ERROR("fw: unknown port option; expected QUEUE(n, drop_oldest / drop_newest), INIT(v), MAX_WAIT(t) or STREAM(n). If the port type contains a top-level comma (e.g. std::map<K, V>), declare an alias first: using MyMap = std::map<K, V>;")
+    FW_PP_ERROR("fw: unknown port option; expected QUEUE(n, drop_oldest / drop_newest), INIT(v), MAX_WAIT(t), STREAM(n), COALESCE or GUARANTEED (filesystem plugin outputs). If the port type contains a top-level comma (e.g. std::map<K, V>), declare an alias first: using MyMap = std::map<K, V>;")
 #define FW_DETAIL_PORT_OPT(o) FW_PP_IIF(FW_DETAIL_IS_PORT_OPT(o))(FW_DETAIL_PORT_OPT_OK, FW_DETAIL_PORT_OPT_BAD)(o)
 #define FW_DETAIL_PORT_OPT_OK(o) FW_PORT_OPT_##o
 #define FW_DETAIL_PORT_OPT_BAD(o) ::fw::detail::BadKeyword {}
@@ -1060,6 +1295,8 @@ inline bool register_block(BlockDescriptor d, const char* file, int line) {
 #define FW_PORT_OPT_INIT(...) ::fw::detail::make_init(__VA_ARGS__)
 #define FW_PORT_OPT_MAX_WAIT(t) ::fw::detail::MaxWaitOpt(t)
 #define FW_PORT_OPT_STREAM(n) ::fw::detail::StreamOpt{n}
+#define FW_PORT_OPT_GUARANTEED ::fw::detail::GuaranteedOpt{}
+#define FW_PORT_OPT_COALESCE ::fw::detail::CoalesceOpt{}
 
 // Handler options
 #define FW_IS_HOPT_USES(...) FW_PP_PROBE

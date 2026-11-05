@@ -1,4 +1,5 @@
 #include "fw/graph_file.hpp"
+#include "fw/param_file.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -52,6 +53,7 @@ public:
             return finish(std::move(gf));
         }
         gf.project_root = root_ = find_project_root();
+        gf.spec.root = root_;  // URIs name files under it (§4.8)
         if (gf.project_root.empty())
             result_.errors.push_back(path_ + ": no package.xml in this folder or above; a graph file lives in a "
                                      "project's graphs/ folder (§5 project structure)");
@@ -86,18 +88,13 @@ public:
             } else if (k == "taps") {
                 taps(v, gf.spec);
             } else if (k == "resources") {
-                error(v, "resources arrive with the filesystem layer (M4)");
+                error(v, "resources are declared in their box (boxes: <box>: resources:, §4.4)");
             }
         }
         if (!has_version) error(root, "version is required (version: 1)");
         if (!has_distro) error(root, "ros_distro is required (e.g. ros_distro: humble)");
         if (!has_boxes) error(root, "boxes is required: every block belongs to a declared box");
 
-        // tap_dir is relative to the project root
-        if (!gf.project_root.empty())
-            for (auto& [name, box] : gf.spec.boxes)
-                if (!box.tap_dir.empty() && fs::path(box.tap_dir).is_relative())
-                    box.tap_dir = (fs::path(gf.project_root) / box.tap_dir).lexically_normal().string();
         return finish(std::move(gf));
     }
 
@@ -226,7 +223,7 @@ private:
             const std::string what = "box '" + name + "'";
             for (const auto& [k, x] : entries(v, what,
                                               {"blocks", "workers", "priority", "stop_timeout", "eos_timeout", "stats_window",
-                                               "detection_min_samples", "tap_dir", "tap_queue", "on_crash",
+                                               "detection_min_samples", "tap_record", "tap_queue", "on_crash",
                                                "restart_backoff", "max_restarts", "restart_window", "resources"})) {
                 const std::string kw = what + " " + k;
                 if (k == "blocks") blocks(x, name, g);
@@ -236,15 +233,15 @@ private:
                 else if (k == "eos_timeout") { if (auto d = duration(x, kw)) box.eos_timeout = *d; }
                 else if (k == "stats_window") { if (auto d = duration(x, kw)) box.stats_window = *d; }
                 else if (k == "detection_min_samples") { if (auto i = integer(x, kw, 1)) box.detection_min_samples = static_cast<std::size_t>(*i); }
-                else if (k == "tap_dir") { if (auto s = scalar(x, kw)) box.tap_dir = *s; }
+                else if (k == "tap_record") { if (auto s = scalar(x, kw)) box.tap_record = *s; }
                 else if (k == "tap_queue") { if (auto i = integer(x, kw, 1)) box.tap_queue = static_cast<std::size_t>(*i); }
                 else if (k == "on_crash") {
-                    if (auto s = choice(x, kw, {"report", "restart"}); s && *s == "restart")
-                        warning(x, what + ": on_crash: restart is carried out by fw_agent (M4); until then a crashed box is not restarted");
+                    if (auto s = choice(x, kw, {"report", "restart"})) box.restart_on_crash = *s == "restart";
                 }
-                else if (k == "restart_backoff" || k == "restart_window") duration(x, kw);
-                else if (k == "max_restarts") integer(x, kw, 0);
-                else if (k == "resources") error(x, "resources arrive with the filesystem layer (M4)");
+                else if (k == "restart_backoff") { if (auto d = duration(x, kw)) box.restart_backoff = *d; }
+                else if (k == "restart_window") { if (auto d = duration(x, kw)) box.restart_window = *d; }
+                else if (k == "max_restarts") { if (auto i = integer(x, kw, 0)) box.max_restarts = static_cast<std::size_t>(*i); }
+                else if (k == "resources") resources(x, what, box);
             }
         }
     }
@@ -286,7 +283,7 @@ private:
             b.name = name;
             b.box = box;
             const auto items = entries(v, what, {"algorithm", "driver", "ros", "transport", "threads", "queue",
-                                                 "max_wait", "topics", "service", "params", "file", "on_error",
+                                                 "max_wait", "topics", "service", "file", "on_error",
                                                  "restart_backoff", "max_restarts", "restart_window", "input_timeout"});
             int kinds = 0;
             for (const auto& [k, x] : items) {
@@ -312,8 +309,8 @@ private:
                             b.max_wait[port] = MaxWait{false, *d};
                         }
                     }
-                } else if (k == "params" || k == "file") {
-                    continue;  // driver bindings: below, once the kind is known
+                } else if (k == "file") {
+                    continue;  // an mcap driver's binding: below, once the kind is known
                 } else if (k == "on_error") {
                     if (auto o = choice(x, what + " on_error", {"report", "restart", "stop_box"}))
                         b.on_error = *o == "report" ? OnError::report : *o == "restart" ? OnError::restart : OnError::stop_box;
@@ -333,15 +330,12 @@ private:
                 continue;
             }
             for (const auto& [k, x] : items) {
-                if (k == "file" || k == "params") {  // an mcap driver's data and play settings (§4.7)
+                if (k == "file") {  // an mcap driver's data (§4.7)
                     if (b.kind != "driver") {
-                        error(x, what + ": " + k + (k == "params" ? " arrive with the filesystem layer (M4)"
-                                                                    : " is the data of an mcap driver (driver: <type>)"));
+                        error(x, what + ": file is the data of an mcap driver (driver: <type>)");
                         continue;
                     }
-                    if (k == "params") {
-                        if (auto u = scalar(x, what + " params")) b.params = uri_path(x, *u, "cfg://", "config");
-                    } else if (x.IsSequence()) {
+                    if (x.IsSequence()) {
                         for (const auto& f : x)
                             if (auto u = scalar(f, what + " file")) b.files.push_back(uri_path(f, *u, "bags://", "bags"));
                     } else if (auto u = scalar(x, what + " file")) {
@@ -367,32 +361,35 @@ private:
     }
 
     void queue(const YAML::Node& n, const std::string& what, GraphSpec::Block& b) {
-        for (const auto& [port, q] : entries(n, what + " queue", all_keys(n))) {
-            const std::string qw = what + " queue '" + port + "'";
-            QueueOverride o;
-            if (q.IsScalar()) {
-                auto d = integer(q, qw, 1);
-                if (!d) continue;
-                o.depth = static_cast<std::size_t>(*d);
-            } else {
-                bool has_depth = false;
-                for (const auto& [k, x] : entries(q, qw, {"depth", "policy"})) {
-                    if (k == "depth") {
-                        if (auto d = integer(x, qw + " depth", 1)) {
-                            o.depth = static_cast<std::size_t>(*d);
-                            has_depth = true;
-                        }
-                    } else if (auto p = choice(x, qw + " policy", {"drop_oldest", "drop_newest"})) {
-                        o.policy = *p == "drop_oldest" ? QueuePolicy::drop_oldest : QueuePolicy::drop_newest;
-                    }
-                }
-                if (!has_depth) {
-                    error(q, qw + " needs a depth");
-                    continue;
-                }
-            }
-            b.queue[port] = o;
+        for (const auto& [port, q] : entries(n, what + " queue", all_keys(n)))
+            if (auto o = queue_value(q, what + " queue '" + port + "'")) b.queue[port] = *o;
+    }
+
+    // depth, or { depth, policy }
+    std::optional<QueueOverride> queue_value(const YAML::Node& q, const std::string& qw) {
+        QueueOverride o;
+        if (q.IsScalar()) {
+            auto d = integer(q, qw, 1);
+            if (!d) return std::nullopt;
+            o.depth = static_cast<std::size_t>(*d);
+            return o;
         }
+        bool has_depth = false;
+        for (const auto& [k, x] : entries(q, qw, {"depth", "policy"})) {
+            if (k == "depth") {
+                if (auto d = integer(x, qw + " depth", 1)) {
+                    o.depth = static_cast<std::size_t>(*d);
+                    has_depth = true;
+                }
+            } else if (auto p = choice(x, qw + " policy", {"drop_oldest", "drop_newest"})) {
+                o.policy = *p == "drop_oldest" ? QueuePolicy::drop_oldest : QueuePolicy::drop_newest;
+            }
+        }
+        if (!has_depth) {
+            error(q, qw + " needs a depth");
+            return std::nullopt;
+        }
+        return o;
     }
 
     void topics(const YAML::Node& n, const std::string& what, GraphSpec::Block& b) {
@@ -456,7 +453,7 @@ private:
     // A data URI as a path under the project root (§5 project structure): prefix:// -> <root>/<folder>/
     std::string uri_path(const YAML::Node& at, const std::string& uri, const std::string& prefix, const std::string& folder) {
         if (uri.rfind(prefix, 0) != 0) {
-            error(at, "'" + uri + "' is not a " + prefix + " URI (other data URIs arrive with the filesystem layer, M4)");
+            error(at, "'" + uri + "' is not a " + prefix + " URI");
             return {};
         }
         const std::string rel = uri.substr(prefix.size());
@@ -469,11 +466,63 @@ private:
     }
 
     // ---- edges ----
-    bool port_ref(const YAML::Node& at, const std::string& ref, const std::string& what) {
-        if (ref.find("://") != std::string::npos) {
-            error(at, what + ": connections from data sources (" + ref + ") arrive with the filesystem layer (M4)");
-            return false;
+    // A box's shared resources (§4.4): name -> { type, policy, max_retained_tiles, store, file options }, or a file
+    // { plugin: data://..., file options }; the combinations are checked with the graph (expand_resources)
+    void resources(const YAML::Node& n, const std::string& what, BoxSpec& box) {
+        for (const auto& [name, r] : entries(n, what + " resources", all_keys(n))) {
+            const std::string rw = what + " resource '" + name + "'";
+            ResourceSpec spec;
+            bool has_type = false;
+            std::optional<YAML::Node> max_retained;
+            for (const auto& [k, x] : entries(r, rw, {"type", "policy", "max_retained_tiles", "store", "plugin", "create_if_missing",
+                                                      "backup_on_open", "keep", "after_crash", "copy_on_open", "validate"})) {
+                if (k == "plugin") {
+                    if (auto s = scalar(x, rw + " plugin")) spec.plugin = *s;
+                } else if (k == "store") {
+                    if (auto s = scalar(x, rw + " store")) spec.store = *s;
+                } else if (k == "create_if_missing") {
+                    if (auto b = boolean(x, rw + " create_if_missing")) spec.create_if_missing = *b;
+                } else if (k == "backup_on_open") {
+                    if (auto b = boolean(x, rw + " backup_on_open")) spec.backup_on_open = *b;
+                } else if (k == "copy_on_open") {
+                    if (auto b = boolean(x, rw + " copy_on_open")) spec.copy_on_open = *b;
+                } else if (k == "keep") {
+                    if (auto i = integer(x, rw + " keep", 1)) spec.keep = static_cast<std::size_t>(*i);
+                } else if (k == "after_crash") {
+                    if (auto s = choice(x, rw + " after_crash", {"use_as_is", "restore_last_clean"}))
+                        spec.after_crash = *s == "use_as_is" ? ResourceSpec::AfterCrash::use_as_is : ResourceSpec::AfterCrash::restore_last_clean;
+                } else if (k == "validate") {
+                    if (auto s = scalar(x, rw + " validate")) spec.validate = *s;
+                } else if (k == "type") {
+                    if (auto s = scalar(x, rw + " type")) {
+                        spec.type = *s;
+                        has_type = true;
+                    }
+                } else if (k == "policy") {
+                    if (auto s = choice(x, rw + " policy", {"writer_pref", "versioned"})) spec.versioned = *s == "versioned";
+                } else if (k == "max_retained_tiles") {
+                    max_retained = x;
+                    if (auto i = integer(x, rw + " max_retained_tiles", 1)) spec.max_retained_tiles = static_cast<std::uint64_t>(*i);
+                }
+            }
+            if (!spec.plugin.empty()) {
+                if (has_type) error(r, rw + ": a file resource (plugin:) has no type: it is a fw::File (§4.4)");
+                spec.type = "fw/File";
+                has_type = true;
+            }
+            if (!has_type && r.IsMap()) error(r, rw + " needs a type (or plugin: data://... for a file)");
+            if (max_retained && !spec.versioned)
+                error(*max_retained, rw + ": max_retained_tiles applies to policy: versioned (a writer_pref resource "
+                                          "keeps no old versions)");
+            box.resources[name] = spec;
         }
+    }
+
+    // block.port; either end of a connection may also be a URI (§4.8: a plugin's output, or its write / serve port),
+    // checked once the plugins are loaded; a source may be a resource name (§4.4), checked with the boxes
+    bool port_ref(const YAML::Node& at, const std::string& ref, const std::string& what, bool source = false) {
+        if (ref.find("://") != std::string::npos) return true;
+        if (source && !ref.empty() && ref.find('.') == std::string::npos) return true;  // a resource
         const auto dot = ref.find('.');
         if (dot == std::string::npos || dot == 0 || dot + 1 == ref.size() || ref.find('.', dot + 1) != std::string::npos) {
             error(at, what + ": '" + ref + "' is not block.port");
@@ -498,6 +547,7 @@ private:
             std::string from;
             std::vector<std::string> to;
             std::optional<QosOverride> qos;
+            std::optional<QueueOverride> queue;
             if (e.IsScalar()) {
                 const std::string s = e.Scalar();
                 const auto arrow = s.find("->");
@@ -519,7 +569,7 @@ private:
                 }
             } else {
                 bool has_from = false, has_to = false;
-                for (const auto& [k, x] : entries(e, "an edge", {"from", "to", "qos"})) {
+                for (const auto& [k, x] : entries(e, "an edge", {"from", "to", "qos", "queue"})) {
                     if (k == "from") {
                         if (auto s = scalar(x, "edge from")) {
                             from = *s;
@@ -533,6 +583,8 @@ private:
                         } else if (auto s = scalar(x, "edge to")) {
                             to.push_back(*s);
                         }
+                    } else if (k == "queue") {
+                        queue = queue_value(x, "edge queue");
                     } else {
                         QosOverride q;
                         for (const auto& [qk, qx] : entries(x, "edge qos", {"reliability", "depth"})) {
@@ -551,22 +603,36 @@ private:
                     continue;
                 }
             }
-            if (!port_ref(e, from, "edge")) continue;
-            for (const auto& t : to)
-                if (port_ref(e, t, "edge")) g.connect(from, t, qos);
+            if (!port_ref(e, from, "edge", true)) continue;
+            for (const auto& t : to) {
+                if (!port_ref(e, t, "edge")) continue;
+                g.connect(from, t, qos);
+                if (queue && t.find("://") == std::string::npos)
+                    error(e, "edge '" + from + " -> " + t + "': queue applies to a connection into a URI (a plugin's "
+                             "write port); set a block's input queue in the block's queue:");
+                else
+                    g.edges.back().queue = queue;
+            }
         }
     }
 
     void taps(const YAML::Node& n, GraphSpec& g) {
         if (!n.IsSequence()) {
-            error(n, "taps is a list of { output, record, publish }");
+            error(n, "taps is a list of { output, record, publish } or { resource, period, record, publish }");
             return;
         }
         for (const auto& t : n) {
             TapSpec ts;
             bool has_output = false;
-            for (const auto& [k, x] : entries(t, "a tap", {"output", "record", "publish"})) {
-                if (k == "output") {
+            for (const auto& [k, x] : entries(t, "a tap", {"output", "resource", "period", "record", "publish"})) {
+                if (k == "resource") {
+                    if (auto s = scalar(x, "tap resource")) {
+                        ts.resource = *s;
+                        has_output = true;
+                    }
+                } else if (k == "period") {
+                    if (auto d = duration(x, "tap period")) ts.period = *d;
+                } else if (k == "output") {
                     if (auto s = scalar(x, "tap output"); s && port_ref(x, *s, "tap output")) {
                         ts.output = *s;
                         has_output = true;
@@ -578,7 +644,7 @@ private:
                 }
             }
             if (!has_output) {
-                if (t.IsMap()) error(t, "a tap needs an output (block.port)");
+                if (t.IsMap()) error(t, "a tap needs an output (block.port) or a resource");
                 continue;
             }
             g.taps.push_back(ts);
@@ -612,7 +678,10 @@ std::optional<Duration> parse_duration(const std::string& text) {
     return Duration(static_cast<std::int64_t>(std::llround(v * scale)));
 }
 
-GraphFileResult parse_graph_text(const std::string& text, const std::string& path) { return Parser(path).run(text); }
+GraphFileResult parse_graph_text(const std::string& text, const std::string& path) {
+    register_config_source();  // the graph's config:// connections (§4.8)
+    return Parser(path).run(text);
+}
 
 GraphFileResult parse_graph_file(const std::string& path) {
     std::ifstream f(path, std::ios::binary);

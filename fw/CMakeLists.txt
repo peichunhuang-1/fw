@@ -24,6 +24,12 @@ add_library(fw_core SHARED
   src/threads.cpp
   src/manifest.cpp
   src/priority.cpp
+  src/params.cpp
+  src/sources.cpp
+  src/file_watch.cpp
+  src/tiled_map.cpp
+  src/working_set.cpp
+  src/data_file.cpp
 )
 target_link_libraries(fw_core PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 target_include_directories(fw_core PUBLIC
@@ -47,12 +53,15 @@ if(TARGET yaml-cpp::yaml-cpp)
 else()
   set(FW_YAML_TARGET yaml-cpp)
 endif()
-add_library(fw_graph SHARED src/graph_file.cpp src/package_index.cpp src/launch_file.cpp src/sha256.cpp)
+add_library(fw_graph SHARED src/graph_file.cpp src/package_index.cpp src/launch_file.cpp src/sha256.cpp src/param_file.cpp src/config_plugin.cpp src/yaml_edit.cpp src/pending.cpp src/agent.cpp)
 target_link_libraries(fw_graph PUBLIC fw_core PRIVATE ${FW_YAML_TARGET})
 
 add_executable(fw tools/fw.cpp)
 add_executable(fw::fw ALIAS fw)
-target_link_libraries(fw PRIVATE fw_graph)
+target_link_libraries(fw PRIVATE fw_graph ${FW_YAML_TARGET})
+# fw_agent (§4.11): the parameter files' only writer; started by whoever needs it
+add_executable(fw_agent tools/fw_agent.cpp)
+target_link_libraries(fw_agent PRIVATE fw_graph ${FW_YAML_TARGET})
 if(DEFINED ENV{ROS_DISTRO})
   target_compile_definitions(fw PRIVATE FW_ROS_DISTRO="$ENV{ROS_DISTRO}")
 endif()
@@ -75,7 +84,8 @@ if(rclcpp_lifecycle_FOUND)
   # Tap recording (§4.10): the mcap library of mcap_vendor, .msg definitions from the ament index
   find_package(mcap_vendor REQUIRED)
   find_package(ament_index_cpp REQUIRED)
-  add_library(fw_ros SHARED src/ros/box_node.cpp src/ros/envelope.cpp src/ros/tap_recorder.cpp src/ros/mcap_player.cpp)
+  add_library(fw_ros SHARED src/ros/box_node.cpp src/ros/envelope.cpp src/ros/tap_recorder.cpp src/ros/mcap_player.cpp
+                     src/ros/fs_writers.cpp)
   target_include_directories(fw_ros PUBLIC ${rclcpp_INCLUDE_DIRS} ${rclcpp_lifecycle_INCLUDE_DIRS}
                              ${rosidl_typesupport_introspection_cpp_INCLUDE_DIRS} ${tf2_msgs_INCLUDE_DIRS}
                              ${geometry_msgs_INCLUDE_DIRS} ${diagnostic_msgs_INCLUDE_DIRS})
@@ -86,6 +96,9 @@ if(rclcpp_lifecycle_FOUND)
   add_library(fw_tf SHARED src/ros/tf.cpp)
   target_link_libraries(fw_tf PUBLIC fw_ros)
   add_library(fw::ros ALIAS fw_ros)
+  # fw check / fw launch see the built-in writers out:// and state:// (§4.8), which live with ROS 2
+  target_link_libraries(fw PRIVATE fw_ros)
+  target_compile_definitions(fw PRIVATE FW_WITH_ROS_WRITERS)
   add_library(fw::tf ALIAS fw_tf)
   set_target_properties(fw_ros PROPERTIES EXPORT_NAME ros)
   set_target_properties(fw_tf PROPERTIES EXPORT_NAME tf)
@@ -125,7 +138,7 @@ endif()
 # ---- Install (§5): /opt/fw is an ament prefix; find_package(fw) gives fw::core, fw::ros, fw::tf, fw::image, fw::fw
 # (the CLI) and fw_add_blocks() ----
 include(CMakePackageConfigHelpers)
-set(FW_INSTALL_TARGETS fw_core fw_graph fw)
+set(FW_INSTALL_TARGETS fw_core fw_graph fw fw_agent)
 foreach(t fw_ros fw_tf fw_image fw_container)
   if(TARGET ${t})
     list(APPEND FW_INSTALL_TARGETS ${t})
@@ -213,6 +226,44 @@ if(BUILD_TESTING)
   add_executable(test_graph_file tests/test_graph_file.cpp)
   target_link_libraries(test_graph_file PRIVATE fw_graph)
   add_test(NAME graph_file COMMAND test_graph_file)
+  add_executable(test_params tests/test_params.cpp)
+  target_link_libraries(test_params PRIVATE fw_graph)
+  add_test(NAME params COMMAND test_params)
+  add_executable(test_sources tests/test_sources.cpp)
+  target_link_libraries(test_sources PRIVATE fw_graph)
+  add_test(NAME sources COMMAND test_sources)
+  add_executable(test_reload tests/test_reload.cpp)
+  target_link_libraries(test_reload PRIVATE fw_graph)
+  add_test(NAME reload COMMAND test_reload)
+  add_executable(test_yaml_edit tests/test_yaml_edit.cpp)
+  target_link_libraries(test_yaml_edit PRIVATE fw_graph)
+  add_test(NAME yaml_edit COMMAND test_yaml_edit)
+  add_executable(test_pending tests/test_pending.cpp)
+  target_link_libraries(test_pending PRIVATE fw_graph)
+  add_test(NAME pending COMMAND test_pending)
+  add_executable(test_agent tests/test_agent.cpp)
+  target_link_libraries(test_agent PRIVATE fw_graph)
+  target_compile_definitions(test_agent PRIVATE FW_BIN_DIR="$<TARGET_FILE_DIR:fw>")
+  add_dependencies(test_agent fw fw_agent)
+  add_test(NAME agent COMMAND test_agent)
+  add_executable(test_plugin_writes tests/test_plugin_writes.cpp)
+  target_link_libraries(test_plugin_writes PRIVATE fw_core)
+  add_test(NAME plugin_writes COMMAND test_plugin_writes)
+  add_executable(test_tiled_map tests/test_tiled_map.cpp)
+  target_link_libraries(test_tiled_map PRIVATE fw_core)
+  add_test(NAME tiled_map COMMAND test_tiled_map)
+  add_executable(test_resources tests/test_resources.cpp)
+  target_link_libraries(test_resources PRIVATE fw_core)
+  add_test(NAME resources COMMAND test_resources)
+  add_executable(test_files tests/test_files.cpp)
+  target_link_libraries(test_files PRIVATE fw_core)
+  add_test(NAME files COMMAND test_files)
+  add_executable(test_working_set tests/test_working_set.cpp)
+  target_link_libraries(test_working_set PRIVATE fw_graph)
+  add_test(NAME working_set COMMAND test_working_set)
+  add_executable(test_resource_taps tests/test_resource_taps.cpp)
+  target_link_libraries(test_resource_taps PRIVATE fw_core)
+  add_test(NAME resource_taps COMMAND test_resource_taps)
 
   # Manifest and fw_add_blocks() (§4.9, §5): a sample user package and a library with another ABI
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -260,8 +311,18 @@ if(BUILD_TESTING)
   fw_compile_fail(serve_signature "count does not match|takes fw::Responder")
   fw_compile_fail(eos_uses_call "ON_EOS and lifecycle callbacks cannot USES call ports")
   fw_compile_fail(unknown_call_option "unknown call port option")
-  fw_compile_fail(driver_params "a driver takes exactly one OUTPUTS clause")
+  fw_compile_fail(driver_params "PARAMS\\(T\\) needs a structure declared with FW_PARAMS")
+  fw_compile_fail(params_range_on_string "RANGE applies to numbers")
+  fw_compile_fail(params_field_type "a FW_PARAMS field is a number, bool, std::string")
+  fw_compile_fail(plugin_hook_signature "a plugin's ON_CONFIGURE / ON_ACTIVATE / ON_DEACTIVATE / ON_CLEANUP is")
+  fw_compile_fail(plugin_no_prefix "a filesystem plugin declares its PREFIX")
   fw_compile_fail(reserved_type_name "may not contain /msg/ or /srv/")
+  fw_compile_fail(file_write "a fw::File resource is read or read_write")
+  fw_compile_fail(shared_read_write "read_write is for fw::File")
+  fw_compile_fail(file_param_type "a fw::File parameter is const fw::File& \\(read\\) or fw::File& \\(read_write\\)")
+  fw_compile_fail(cow_member_missing "FW_COW_TYPE must list every member of the type, in declaration order")
+  fw_compile_fail(cow_member_order "FW_COW_TYPE must list every member of the type, in declaration order")
+  fw_compile_fail(cow_member_type "FW_COW_TYPE members may only be fw::TiledMap, COW types or trivially copyable types")
 
   # .msg types (§4.5): built only with ROS 2
   if(rclcpp_lifecycle_FOUND)
@@ -327,9 +388,15 @@ if(BUILD_TESTING)
       add_test(NAME ros_tap COMMAND test_ros_tap)
       set_tests_properties(ros_tap PROPERTIES TIMEOUT 180)
 
+      add_executable(test_ros_writers tests/test_ros_writers.cpp)
+      target_include_directories(test_ros_writers PRIVATE ${geometry_msgs_INCLUDE_DIRS})
+      fw_link_unique(test_ros_writers PRIVATE fw_ros ${geometry_msgs_LIBRARIES} mcap_vendor::mcap)
+      add_test(NAME ros_writers COMMAND test_ros_writers)
+      set_tests_properties(ros_writers PROPERTIES TIMEOUT 120)
+
       add_executable(test_ros_mcap tests/test_ros_mcap.cpp)
       target_include_directories(test_ros_mcap PRIVATE ${FW_TEST_MSG_INCLUDES} ${geometry_msgs_INCLUDE_DIRS})
-      fw_link_unique(test_ros_mcap PRIVATE fw_ros ${FW_TEST_MSG_LIBS} ${geometry_msgs_LIBRARIES} mcap_vendor::mcap)
+      fw_link_unique(test_ros_mcap PRIVATE fw_ros fw_graph ${FW_TEST_MSG_LIBS} ${geometry_msgs_LIBRARIES} mcap_vendor::mcap)
       add_test(NAME ros_mcap COMMAND test_ros_mcap)
       set_tests_properties(ros_mcap PROPERTIES TIMEOUT 180)
 
@@ -350,6 +417,11 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_container.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_container_scratch)
       set_tests_properties(fw_container PROPERTIES TIMEOUT 180)
+      # fw_container's outer process: on_crash, signals, process restarts; fw params end to end (§5, §4.8)
+      add_test(NAME fw_supervise
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_supervise.py $<TARGET_FILE:fw>
+                $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_supervise_scratch)
+      set_tests_properties(fw_supervise PROPERTIES TIMEOUT 300)
       add_test(NAME fw_launch
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_launch.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_launch_scratch)
@@ -380,4 +452,15 @@ if(BUILD_TESTING)
     fw_ros_compile_fail(view_not_msg "VIEW\\(RosMsg, &fn\\) needs a .msg type")
     fw_ros_compile_fail(view_signature "a VIEW function is void fn")
   endif()
+endif()
+
+# Each test runs in its own DDS domain: ctest -j runs tests side by side, and topics such as /clock (an mcap replay
+# publishes it) would otherwise reach another test's boxes. Child processes (fw launch, the ros_boxes child) inherit it.
+if(BUILD_TESTING)
+  get_property(fw_all_tests DIRECTORY PROPERTY TESTS)
+  set(fw_domain 1)
+  foreach(t IN LISTS fw_all_tests)
+    set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT "ROS_DOMAIN_ID=${fw_domain}")
+    math(EXPR fw_domain "${fw_domain} % 101 + 1")  # 1..101: the range safe for DDS ports
+  endforeach()
 endif()

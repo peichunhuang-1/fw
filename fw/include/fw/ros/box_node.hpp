@@ -55,10 +55,14 @@ public:
     Container& box() { return box_; }
     // The current tap recording (§4.10); empty before the first recorded message
     std::string tap_file() const;
+    // RESTART_PROCESS (§5): once a box with such a block was cleaned up, this process cannot configure it cleanly
+    // again. True from then on; configure fails, and fw_container restarts the process
+    bool process_restart_needed() const { return restart_needed_; }
 
 private:
     struct Prepared {
         std::size_t groups;  // callback groups this box can need (created before the node joins an executor)
+        bool restart_process;  // a block of the box declares RESTART_PROCESS
         GraphSpec graph;
     };
     BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options);
@@ -76,14 +80,21 @@ private:
         rclcpp::CallbackGroup::SharedPtr group;  // its own (take_group): subscriptions run in parallel, each in order
         std::shared_ptr<rclcpp::GenericSubscription> sub;
         std::uint64_t last_seq = 0;  // callbacks of one subscription do not overlap (mutually exclusive group)
+        std::uint64_t last_run = 0;
         bool type_logged = false;
-        // EOS (§4.3): the sender's last sequence number once it ended; the input ends when it was seen, or at the
-        // deadline (eos_timeout). Guarded by flow_mu_; seen mirrors last_seq for the flow callback and the timer.
-        std::atomic<std::uint64_t> seen{0};
-        std::optional<std::uint64_t> eos_target;
-        // The target was below what was seen: the sender was restarted and numbers from 1 again. What was seen
-        // belongs to the earlier process (and late messages of it may still come), so only the target itself counts
-        bool eos_exact = false;
+        // EOS (§4.3): the sender's (run id, last sequence number) once it ended; the input ends when that message
+        // was seen, or at the deadline (eos_timeout). Guarded by flow_mu_. The highest number seen is kept for the
+        // two newest runs, so late messages of a restarted sender's earlier process do not hide the new one's
+        struct RunSeen {
+            std::uint64_t run = 0, seq = 0;
+        };
+        RunSeen seen[2];
+        struct Target {
+            std::uint64_t run = 0, seq = 0;
+        };
+        std::optional<Target> eos_target;
+        void note_seen(std::uint64_t run, std::uint64_t seq);
+        std::uint64_t seen_of(std::uint64_t run) const;
         std::chrono::steady_clock::time_point eos_deadline;
         bool eos_reported = false;
     };
@@ -168,6 +179,8 @@ private:
     rclcpp::TimerBase::SharedPtr diag_timer_;
     std::mutex stopper_mu_;
     std::thread stopper_;
+    const bool restart_process_;
+    std::atomic<bool> restart_needed_{false};
     Container box_;  // last: destroyed first, so no worker sends to a released publisher
 };
 

@@ -236,35 +236,38 @@ TEST_CASE(envelope_layout_matches_rosidl) {
     const std::vector<std::uint8_t> payload = {0x00, 0x01, 0x00, 0x00, 7, 0, 0, 0};
     for (const std::string type : {"std_msgs/msg/Int32", "a/msg/Bc", "abc/msg/Defg"}) {  // every padding
         rclcpp::SerializedMessage m;
-        fw::ros::encode_envelope(m, -123456789012345, type, payload.data(), payload.size());
+        fw::ros::encode_envelope(m, -123456789012345, 0x0123456789abcdefULL, type, payload.data(), payload.size());
         fw::ros::set_envelope_seq(m, 42);
         fw_msgs::msg::Envelope e;
         rclcpp::Serialization<fw_msgs::msg::Envelope>().deserialize_message(&m, &e);
-        CHECK(e.stamp == -123456789012345 && e.seq == 42 && e.type == type && e.payload == payload);
+        CHECK(e.stamp == -123456789012345 && e.seq == 42 && e.run == 0x0123456789abcdefULL && e.type == type &&
+              e.payload == payload);
         // and the other way: what the rosidl type support writes, we read
         rclcpp::SerializedMessage back;
         rclcpp::Serialization<fw_msgs::msg::Envelope>().serialize_message(&e, &back);
         fw::ros::EnvelopeView v;
         CHECK(fw::ros::decode_envelope(back, v));
-        CHECK(v.stamp == e.stamp && v.seq == 42 && v.type == type && v.size == payload.size() &&
+        CHECK(v.stamp == e.stamp && v.seq == 42 && v.run == e.run && v.type == type && v.size == payload.size() &&
               std::equal(payload.begin(), payload.end(), v.payload));
     }
 }
 
 TEST_CASE(flow_layout_matches_rosidl) {
-    std::vector<fw::ros::FlowOutputState> outs = {{"/fw/a/b/c", true, 5}, {"/fw/a/bb/cc", false, 0}, {"/x", true, 77}};
+    std::vector<fw::ros::FlowOutputState> outs = {{"/fw/a/b/c", true, 5, 9}, {"/fw/a/bb/cc", false, 0, 9}, {"/x", true, 77, 1}};
     rclcpp::SerializedMessage m;
     fw::ros::encode_flow(m, "box1", outs);
     fw_msgs::msg::Flow f;
     rclcpp::Serialization<fw_msgs::msg::Flow>().deserialize_message(&m, &f);
     CHECK(f.box == "box1" && f.outputs.size() == 3 && f.outputs[0].topic == "/fw/a/b/c" && f.outputs[0].ended &&
-          f.outputs[0].sent == 5 && !f.outputs[1].ended && f.outputs[2].sent == 77);
+          f.outputs[0].sent == 5 && f.outputs[0].run == 9 && !f.outputs[1].ended && f.outputs[2].sent == 77 &&
+          f.outputs[2].run == 1);
     rclcpp::SerializedMessage back;
     rclcpp::Serialization<fw_msgs::msg::Flow>().serialize_message(&f, &back);
     std::string box;
     std::vector<fw::ros::FlowOutputState> got;
     CHECK(fw::ros::decode_flow(back, box, got));
-    CHECK(box == "box1" && got.size() == 3 && got[1].topic == "/fw/a/bb/cc" && !got[1].ended && got[2].sent == 77);
+    CHECK(box == "box1" && got.size() == 3 && got[1].topic == "/fw/a/bb/cc" && !got[1].ended && got[2].sent == 77 &&
+          got[2].run == 1 && got[0].run == 9);
 }
 
 namespace {
@@ -345,8 +348,9 @@ TEST_CASE(eos_no_stale_state_from_an_earlier_round) {
 }
 
 TEST_CASE(eos_after_the_sender_restarted) {
-    // The sender's process restarted (its numbers start at 1 again) and reports its end before this round's data
-    // arrived: what was seen of the earlier process must not end the input (§4.3), nor its late messages
+    // The sender's process restarted (a new run id, numbers from 1 again) and reports its end before this round's
+    // data arrived, at exactly the number seen of the earlier process: that must not end the input (§4.3), nor the
+    // earlier process's late messages. Only the new run's last message does
     clear_got();
     fw::GraphSpec g;
     g.box("xa");
@@ -365,30 +369,32 @@ TEST_CASE(eos_after_the_sender_restarted) {
     CHECK(b->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
     CHECK(b->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
     CHECK(wait_until([&] { return pub->get_subscription_count() == 1 && flow->get_subscription_count() == 1; }));
-    auto send = [&](std::uint64_t seq) {
+    auto send = [&](std::uint64_t run, std::uint64_t seq) {
         rclcpp::SerializedMessage content;
         Int32 v = i32(int(seq));
         rclcpp::Serialization<Int32>().serialize_message(&v, &content);
         const auto& c = content.get_rcl_serialized_message();
         rclcpp::SerializedMessage m;
-        fw::ros::encode_envelope(m, 5, "std_msgs/msg/Int32", c.buffer, c.buffer_length);
+        fw::ros::encode_envelope(m, 5, run, "std_msgs/msg/Int32", c.buffer, c.buffer_length);
         fw::ros::set_envelope_seq(m, seq);
         pub->publish(m);
     };
-    for (std::uint64_t k = 1; k <= 8; ++k) send(k);  // the earlier process, which then crashed
-    CHECK(wait_until([&] { return got_of("eos_sink").size() == 8; }));
+    for (std::uint64_t k = 1; k <= 3; ++k) send(111, k);  // the earlier process, which then crashed
+    CHECK(wait_until([&] { return got_of("eos_sink").size() == 3; }));
     rclcpp::SerializedMessage f;
-    fw::ros::encode_flow(f, "xa", {{"/fw/xa/r/y", true, 3}});  // the new process: ended after 3
+    fw::ros::encode_flow(f, "xa", {{"/fw/xa/r/y", true, 3, 222}});  // the new process: ended after 3
     flow->publish(f);
     std::this_thread::sleep_for(300ms);
     CHECK(!b->box().eos_done());
-    send(9);  // a late message of the earlier process
+    send(111, 4);  // a late message of the earlier process
     std::this_thread::sleep_for(300ms);
     CHECK(!b->box().eos_done());
-    for (std::uint64_t k = 1; k <= 3; ++k) send(k);  // the new process's data
+    for (std::uint64_t k = 1; k <= 3; ++k) send(222, k);  // the new process's data
     CHECK(wait_until([&] { return b->box().eos_done(); }));
     const auto e = got_of("eos_sink_end");
-    CHECK(e.size() == 1 && e[0].value == 12);
+    CHECK(e.size() == 1 && e[0].value == 7);
+    const auto st = b->box().stats();
+    CHECK(!st.remote_in.empty() && st.remote_in[0].lost == 0);  // a new run counts afresh: no loss
     exec.cancel();
     th.join();
     b->shutdown();
@@ -710,7 +716,7 @@ TEST_CASE(sequence_gaps_types_and_garbage) {
         rclcpp::Serialization<Int32>().serialize_message(&v, &content);
         const auto& c = content.get_rcl_serialized_message();
         rclcpp::SerializedMessage m;
-        fw::ros::encode_envelope(m, 5, type, c.buffer, c.buffer_length);
+        fw::ros::encode_envelope(m, 5, 1, type, c.buffer, c.buffer_length);
         fw::ros::set_envelope_seq(m, seq);
         pub->publish(m);
     };

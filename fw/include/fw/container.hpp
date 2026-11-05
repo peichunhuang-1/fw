@@ -35,6 +35,24 @@ struct BoxPriority {
 };
 
 // Per-box settings (§4.3 §5)
+// A shared resource of a box (§4.4): its type (a registered type name); blocks connect to it by edges
+struct ResourceSpec {
+    std::string type;  // "fw/File" for a file resource (plugin:)
+    bool versioned = false;  // policy: versioned (a COW type); otherwise writer_pref
+    std::optional<std::uint64_t> max_retained_tiles;  // versioned: warn when old versions keep more tiles alive
+    // Files (§4.4, M4 S7): plugin: a fw::File's data:// URI (a trailing '/' names a folder); store: a typed
+    // resource's file, loaded at configure and saved at cleanup. The options below apply to either.
+    std::string plugin;
+    std::string store;
+    bool create_if_missing = false;
+    bool backup_on_open = false;
+    std::optional<std::size_t> keep;  // backups kept (required with backup_on_open); the newest clean one is extra
+    enum class AfterCrash { unset, use_as_is, restore_last_clean };
+    AfterCrash after_crash = AfterCrash::unset;  // unset: use_as_is
+    bool copy_on_open = false;  // the users get a copy; the file itself is only read
+    std::string validate;       // a validator registered with FW_REGISTER_FILE_VALIDATOR
+};
+
 struct BoxSpec {
     std::size_t workers = 2;
     Duration stop_timeout = 5s;  // driver join + drain on deactivate (§5)
@@ -42,14 +60,22 @@ struct BoxSpec {
     // Samples a port needs before it is judged with the default allowed wait (mean arrival interval);
     // fewer samples carry over to the next window. Ports with an explicit MAX_WAIT are judged on any sample.
     std::size_t detection_min_samples = 20;
-    // Taps (§4.10): where recordings go (<tap_dir>/<box>-<time>.mcap; empty: taps cannot record) and how many
-    // tapped messages may wait for the tap thread before new ones are dropped
-    std::string tap_dir;
+    // Taps (§4.10): where recordings go, an out:// URI (out://taps/{box}-{start}.mcap; empty: taps cannot record),
+    // and how many tapped messages may wait for the tap thread before new ones are dropped
+    std::string tap_record;
     std::size_t tap_queue = 256;
     BoxPriority priority;
     // EOS over a cross-box connection (§4.3): how long to wait for its last message once the sender reported it
     // ended (real time)
     Duration eos_timeout = 5s;
+    std::map<std::string, ResourceSpec> resources;  // shared resources (§4.4)
+    // A crashed process (§5, carried out by fw_container's outer process): report, or restart after
+    // restart_backoff (required), at most max_restarts times within restart_window (unset: no limit; window
+    // unset: all restarts count)
+    bool restart_on_crash = false;
+    std::optional<Duration> restart_backoff;
+    std::optional<std::size_t> max_restarts;
+    std::optional<Duration> restart_window;
 };
 
 // What a box does once every block has ended (§4.3 EOS)
@@ -85,11 +111,14 @@ enum class OnError {
     stop_box,  // the whole box stops normally (deactivate, drained) and stays inactive with box health error
 };
 
-// A tap on an output (§4.10): record to mcap and / or publish on /fw/tap/<box>/<block>/<port>
+// A tap on an output (§4.10): record to mcap and / or publish on /fw/tap/<box>/<block>/<port>; or on a resource,
+// sampled every `period` on the ROS clock: /fw/tap/<box>/<resource>
 struct TapSpec {
     std::string output;  // "block.port"
     bool record = false;
     bool publish = false;
+    std::string resource;            // a resource tap: the resource (output stays empty)
+    std::optional<Duration> period;  // a resource tap's sampling period (required there)
 };
 
 struct GraphSpec {
@@ -114,14 +143,22 @@ struct GraphSpec {
         std::optional<Duration> restart_window;
         // Per trigger / sync input: degraded when no data arrived for this long (ROS clock) since activate
         std::map<std::string, Duration> input_timeout;
-        // mcap drivers (§4.7): the files to play (absolute), and the YAML file of the play settings (absolute)
+        // mcap drivers (§4.7): the files to play (absolute)
         std::vector<std::string> files;
-        std::string params;
+        // Filesystem plugin instances (§4.8), made from the graph's URI connections when the container is created:
+        // the URI (without :port), the file it names (absolute) and its fragment (JSON Pointer, without #)
+        std::string uri, path, fragment;
+        // Shared resources (§4.4), from the graph's resource connections when the container is created: resource
+        // port -> the box's resource it uses
+        std::map<std::string, std::string> resources;
     };
     struct Edge {
-        std::string from;  // "block.output"
-        std::string to;    // "block.input"
+        // "block.output", a URI ("config://cam.yaml", "map://site.db:snapshot", §4.8), or a resource of the box
+        // ("atlas", to a resource port: atlas -> tracking.atlas, §4.4)
+        std::string from;
+        std::string to;    // "block.input", or a URI: a filesystem plugin's write port (§4.8)
         std::optional<QosOverride> qos;  // cross-box connections only
+        std::optional<QueueOverride> queue;  // into a URI only: the write port's queue (a block's is in its queue:)
     };
 
     // Declared boxes. Undeclared, the default box "box" has default settings; once any box is declared,
@@ -134,6 +171,11 @@ struct GraphSpec {
     bool use_sim_time = false;  // the graph's use_sim_time (an mcap driver requires it, §4.7)
     // Cores of the target machine, for the thread budget check (§4.3; the graph file's cores). Unset: this machine's
     std::optional<std::size_t> cores;
+    // The project root (§5): URIs name files under it (x://a.yaml -> <root>/x/a.yaml, §4.8). The graph file's
+    // folder upwards to the first package.xml; graphs built in code set it when they use URIs.
+    std::string root;
+    // Filled when the container is created (one writer per file, §4.8): resolved path -> who writes it
+    std::map<std::string, std::string> written_files;
 
     // Declares a box (if needed) and returns its settings: g.box("slam").workers = 4;
     BoxSpec& box(const std::string& name) { return boxes[name]; }
@@ -152,11 +194,20 @@ struct GraphSpec {
         throw std::out_of_range("fw: no block instance '" + name + "' in the graph");
     }
     GraphSpec& connect(std::string from, std::string to, std::optional<QosOverride> qos = {}) {
-        edges.push_back({std::move(from), std::move(to), qos});
+        edges.push_back({std::move(from), std::move(to), qos, std::nullopt});
         return *this;
     }
     GraphSpec& tap(std::string output, bool record, bool publish) {
         taps.push_back({std::move(output), record, publish});
+        return *this;
+    }
+    GraphSpec& tap_resource(std::string resource, Duration period, bool record, bool publish) {
+        TapSpec t;
+        t.resource = std::move(resource);
+        t.period = period;
+        t.record = record;
+        t.publish = publish;
+        taps.push_back(std::move(t));
         return *this;
     }
 };
@@ -202,6 +253,7 @@ struct PortStats {
     std::string port;
     std::uint64_t received = 0;
     std::uint64_t dropped = 0;    // queue overflow
+    std::uint64_t coalesced = 0;  // COALESCE ports: items replaced by a newer one (not counted as dropped)
     std::uint64_t discarded = 0;  // blocked items discarded when draining (§4.3)
     std::uint64_t expired = 0;    // SERVES ports: requests whose call ended (timeout) before the provider took them
     bool blocking_detection = false;   // cross-handler blocking detection applies to this port
@@ -324,6 +376,32 @@ struct RosServiceStats {
     std::uint64_t unavailable = 0;  // ros_service_out: the external service was not available
 };
 
+// Shared resources (§4.4)
+struct ResourceStats {
+    std::string name;
+    std::string type;
+    std::uint64_t reads = 0, writes = 0;  // locks taken
+    std::uint64_t version = 0;            // writes so far (its version port's last value)
+    LatencyStats wait;                    // waiting for the lock (handlers that had to wait)
+    LatencyStats hold;                    // holding it
+    // policy: versioned (§4.4): tiles of the current version, and tiles old versions or copies keep alive (bytes:
+    // sizeof(Tile) each, approximate)
+    bool versioned = false;
+    std::int64_t tiles = 0, bytes = 0, retained_tiles = 0, retained_bytes = 0;
+};
+
+// Filesystem plugins with write ports (§4.8). Writes and their time per handler are in HandlerStats, received and
+// dropped per port in PortStats; these are the totals.
+struct PluginWriteStats {
+    std::string block;               // the plugin instance (its URI)
+    std::uint64_t writes = 0;        // write handler calls (write ports and SERVES)
+    std::uint64_t bytes = 0;         // as the plugin reported them (PluginContext::wrote)
+    std::uint64_t dropped = 0;       // dropped at its write ports
+    std::size_t max_queued = 0;      // the most items waiting at once
+    LatencyStats write;              // time of each write handler call
+    std::string last_error;          // its health message while degraded or in error
+};
+
 // Taps (§4.10 §5)
 struct TapStats {
     std::string block;
@@ -337,6 +415,9 @@ struct TapStats {
     std::uint64_t failed = 0;         // the view conversion, serialization or the sink threw
     std::uint64_t stamp_invalid = 0;  // a negative envelope stamp (recorded with publish_time 0)
     std::uint64_t bytes = 0;
+    // A resource tap (block is the resource, port empty): samples taken, and those skipped as unchanged
+    std::uint64_t sampled = 0;
+    std::uint64_t unchanged = 0;
 };
 
 // Threads (§4.3 §5)
@@ -363,6 +444,9 @@ struct BoxStats {
     std::vector<RosOutStats> ros_out;
     std::vector<RosServiceStats> ros_services;
     std::vector<TapStats> taps;
+    std::vector<ResourceStats> resources;
+    std::vector<PluginWriteStats> plugin_writes;
+    std::int64_t tiles_total = 0, tile_bytes_total = 0;  // every fw::TiledMap tile in the process (§4.4)
     std::vector<BlockThreadStats> threads;
     ProcessThreadStats process_threads;
     std::vector<CallStats> calls;
@@ -447,6 +531,8 @@ struct TapEndpoint {
     bool view = false;
     bool record = false;
     bool publish = false;
+    bool resource = false;  // a resource tap (§4.10): block is the resource, port is empty
+    Duration period{};      // its sampling period
 };
 
 // Completes a call that crosses the ROS boundary
@@ -519,6 +605,10 @@ public:
 
     // Cross-box connections of this box, valid from configure to cleanup
     std::vector<RemoteEndpoint> remote_outputs() const;
+
+    // Filesystem plugins reading this file read it again (ON_FILE_CHANGED), as when it changed: e.g. the pending
+    // parameter layer changed (§4.8). From any thread.
+    void reload_file(const std::string& path);
     std::vector<RemoteEndpoint> remote_inputs() const;
     // Delivers a received cross-box message to every input it feeds in this box
     PushResult push_remote(std::size_t remote_in, AnyMsg msg);
@@ -527,6 +617,8 @@ public:
     void remote_input_ended(std::size_t remote_in);
     // Every block has ended since the box was activated (§4.3 EOS)
     bool eos_done() const;
+    // The tap recording of this configure (§4.10): tap_record resolved, {box} and {start} filled in; empty without one
+    std::string tap_record_path() const;
     // The ROS clock moved (simulated time: every /clock), so PERIOD is evaluated again (§4.3)
     void clock_changed();
     void note_remote(std::size_t remote_in, RemoteEvent e, std::uint64_t n = 1);
@@ -559,6 +651,8 @@ public:
     // Taps (§4.10). set_tap turns a tap on or off ("block.port"; both false: off) from configure to cleanup;
     // returns empty on success, else why the output cannot be tapped.
     std::string set_tap(const std::string& output, bool record, bool publish);
+    // A resource tap (§4.10): sampled every `period` on the ROS clock while active (both false: off)
+    std::string set_resource_tap(const std::string& resource, bool record, bool publish, Duration period);
     std::vector<TapEndpoint> taps() const;
 
     BoxStats stats() const;

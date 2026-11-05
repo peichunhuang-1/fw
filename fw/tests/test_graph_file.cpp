@@ -75,8 +75,12 @@ boxes:
     eos_timeout: 2s
     stats_window: 500ms
     detection_min_samples: 30
-    tap_dir: bags/taps
+    tap_record: out://taps/{box}-{start}.mcap
     tap_queue: 64
+    on_crash: restart
+    restart_backoff: 2s
+    max_restarts: 3
+    restart_window: 10m
     priority: { realtime: 80, cpus: [2, 3], lock_memory: true }
     blocks:
       src:  { driver: source }
@@ -100,6 +104,7 @@ edges:
 taps:
   - { output: r.y, record: true }
   - { output: r2.y, publish: true }
+  - { resource: atlas, period: 500ms, publish: true }
 )",
                                         p.graph());
     for (const auto& e : r.errors) std::printf("  %s\n", e.c_str());
@@ -111,13 +116,17 @@ taps:
           g.mode == fw::Mode::job && g.cores == 8u);
     CHECK(g.boxes.at("slam").eos_timeout == std::chrono::seconds(2) && g.boxes.at("io").eos_timeout == std::chrono::seconds(5));
     CHECK(gf.project_root == p.root.lexically_normal().string());
+    CHECK(gf.spec.root == gf.project_root);  // URIs resolve against it (§4.8)
     const auto& slam = g.boxes.at("slam");
     CHECK(slam.workers == 6 && slam.stop_timeout == std::chrono::seconds(60) &&
           slam.stats_window == std::chrono::milliseconds(500) && slam.detection_min_samples == 30 && slam.tap_queue == 64);
-    CHECK(slam.tap_dir == (p.root / "bags" / "taps").string());  // relative to the project root
+    CHECK(slam.tap_record == "out://taps/{box}-{start}.mcap");  // an out:// file (§4.10)
     CHECK(slam.priority.realtime == 80 && !slam.priority.nice && slam.priority.cpus == std::vector<int>({2, 3}) &&
           slam.priority.lock_memory);
     CHECK(g.boxes.at("io").priority.nice == -5 && g.boxes.at("io").workers == 2);
+    CHECK(slam.restart_on_crash && slam.restart_backoff == std::chrono::seconds(2) && slam.max_restarts == 3u &&
+          slam.restart_window == std::chrono::minutes(10));
+    CHECK(!g.boxes.at("io").restart_on_crash && !g.boxes.at("io").restart_backoff);
     CHECK(g.blocks.size() == 7);
     auto& gg = const_cast<fw::GraphSpec&>(g);
     const auto& src = gg.block("src");
@@ -144,8 +153,10 @@ taps:
     CHECK(g.edges[0].from == "src.out" && g.edges[0].to == "r.x" && !g.edges[0].qos);
     CHECK(g.edges[1].from == "r.y" && g.edges[1].to == "r2.x" && g.edges[2].to == "s.x");
     CHECK(g.edges[3].qos && g.edges[3].qos->reliability == fw::Reliability::reliable && g.edges[3].qos->depth == 10u);
-    CHECK(g.taps.size() == 2 && g.taps[0].output == "r.y" && g.taps[0].record && !g.taps[0].publish &&
+    CHECK(g.taps.size() == 3 && g.taps[0].output == "r.y" && g.taps[0].record && !g.taps[0].publish &&
           g.taps[1].publish && !g.taps[1].record);
+    CHECK(g.taps.size() == 3 && g.taps[2].resource == "atlas" && g.taps[2].output.empty() &&  // a resource tap (§4.10)
+          g.taps[2].period == std::chrono::milliseconds(500) && g.taps[2].publish);
 }
 
 TEST_CASE(errors_carry_file_line_col) {
@@ -161,7 +172,7 @@ boxes:
       y: { algorithm: relay, driver: source }
       z: { threads: 2 }
       t: { algorithm: relay, topics: { y: /y } }
-      u: { algorithm: relay, params: cfg://u.yaml }
+      u: { algorithm: relay, params: config://u.yaml }
       v: { algorithm: relay, on_error: reboot }
   b:
     priority: { nice: 5, realtime: 10 }
@@ -171,7 +182,7 @@ boxes:
       w: { transport: ws }
 edges:
   - x.y => y.x
-  - cfg://a.yaml -> x.x
+  - { from: x.y, to: y.x, queue: 4 }
   - x.y -> [y.x, zz]
   - { from: x.y }
 taps:
@@ -187,18 +198,17 @@ mode: jobs
     CHECK(has(r.errors, ":9:10: block 'y' names its kind once: algorithm: <type>, driver: <type> or ros: <type>"));
     CHECK(has(r.errors, ":10:10: block 'z' names its kind once"));
     CHECK(has(r.errors, ":11:38: block 't': topics binds the ports of ROS boundary blocks (ros: <type>)"));
-    CHECK(has(r.errors, "block 'u': params arrive with the filesystem layer (M4)"));
+    CHECK(has(r.errors, ":12:30: unknown key 'params' in block 'u'"));  // parameters are connections (§4.8)
     CHECK(has(r.errors, "block 'v' on_error is one of report, restart, stop_box, not 'reboot'"));
     CHECK(has(r.errors, "box 'b' priority sets both nice and realtime; choose one"));
     CHECK(has(r.errors, "block 'x' is declared twice; block names are unique in the whole graph"));
     CHECK(has(r.errors, "transport blocks arrive with M7"));
     CHECK(has(r.errors, ":21:5: edge 'x.y => y.x' is written 'a.out -> b.in'"));
-    CHECK(has(r.errors, "edge: connections from data sources (cfg://a.yaml) arrive with the filesystem layer (M4)"));
+    CHECK(has(r.errors, "edge 'x.y -> y.x': queue applies to a connection into a URI (a plugin's write port)"));
     CHECK(has(r.errors, "edge: 'zz' is not block.port"));
     CHECK(has(r.errors, "an edge needs from and to"));
     CHECK(has(r.errors, "a tap needs an output (block.port)"));
     CHECK(has(r.errors, ":27:7: mode is one of service, job, not 'jobs'"));
-    CHECK(has(r.warnings, "on_crash: restart is carried out by fw_agent (M4)"));
 }
 
 TEST_CASE(required_keys_and_version) {
@@ -219,6 +229,38 @@ TEST_CASE(required_keys_and_version) {
     const auto outside = (fs::temp_directory_path() / "fw_no_project" / "g.graph.yaml").string();
     r = fw::parse_graph_text("version: 1\nros_distro: humble\nboxes: { a: {} }\n", outside);
     CHECK(has(r.errors, "no package.xml in this folder or above"));
+}
+
+TEST_CASE(resource_policy) {  // §4.4 (M4 S5)
+    Project p;
+    auto r = fw::parse_graph_text(R"(version: 1
+ros_distro: humble
+boxes:
+  a:
+    resources:
+      grid: { type: test/VGrid, policy: versioned, max_retained_tiles: 5000 }
+      atlas: { type: test/Atlas }
+)",
+                                  p.graph());
+    CHECK(r.graph && r.errors.empty());
+    if (r.graph) {
+        const auto& res = r.graph->spec.boxes.at("a").resources;
+        CHECK(res.at("grid").versioned && res.at("grid").max_retained_tiles == std::uint64_t{5000});
+        CHECK(!res.at("atlas").versioned && !res.at("atlas").max_retained_tiles);
+    }
+    r = fw::parse_graph_text(R"(version: 1
+ros_distro: humble
+boxes:
+  a:
+    resources:
+      grid: { type: test/VGrid, max_retained_tiles: 10 }
+      map: { type: test/VGrid, policy: newest }
+      v: { type: test/VGrid, policy: versioned, max_retained_tiles: 0 }
+)",
+                             p.graph());
+    CHECK(has(r.errors, ":6:53: box 'a' resource 'grid': max_retained_tiles applies to policy: versioned"));
+    CHECK(has(r.errors, "box 'a' resource 'map' policy is one of writer_pref, versioned, not 'newest'"));
+    CHECK(has(r.errors, "box 'a' resource 'v' max_retained_tiles must be at least 1"));
 }
 
 TEST_CASE(kind_key_and_queue_policy_at_load) {

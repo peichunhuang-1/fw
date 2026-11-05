@@ -17,9 +17,33 @@ public:
     static Registry& instance();
 
     bool add(BlockDescriptor desc);
+    // A problem found while registering (e.g. a FW_PARAMS structure that names a key twice)
+    void add_error(std::string error);
 
     // nullptr when not found
     const BlockDescriptor* find(const std::string& name) const;
+
+    // Filesystem plugins (§4.8). A source factory makes a plugin for the port it feeds (built-in config://: its output
+    // has the parameter type of that port); its descriptors are kept here, one per port type.
+    using SourceFactory = BlockDescriptor (*)(const InputPortDesc& target, std::string& error);
+    void add_source_factory(const std::string& prefix, SourceFactory make);
+    // The plugin of a prefix for a port (null with `error` set: unknown prefix, or the factory refused the port)
+    const BlockDescriptor* plugin(const std::string& prefix, const InputPortDesc& target, std::string& error);
+    // A writer factory makes a plugin for the type written into it (built-in out:// and state://, §4.8): one per type,
+    // kept here. A prefix may have a source factory and a writer factory that make the same descriptor (state://).
+    // source: the output written from (null for a WriteFile<T> call); the factory refuses a type it cannot write. A
+    // variant names the descriptor apart from the source factory's (config:// with a proposal port: "config:<type>+propose")
+    using WriterFactory = BlockDescriptor (*)(TypeId type, const OutputPortDesc* source, std::string& error);
+    void add_writer_factory(const std::string& prefix, WriterFactory make, std::string variant = {});
+    // The plugin of a prefix that a connection writes `type` into (§4.8); null with `error` set when there is none
+    const BlockDescriptor* writer_plugin(const std::string& prefix, TypeId type, std::string& error,
+                                         const OutputPortDesc* source = nullptr);
+    bool writer_factory(const std::string& prefix) const;  // made per type
+    std::vector<std::string> prefixes() const;
+
+    // The node of a shared resource of this type (§4.4): its version output, and the value's type (from a resource
+    // port that uses it). One per type.
+    const BlockDescriptor* resource_block(const ResourcePortDesc& port);
     std::vector<std::string> names() const;
     std::vector<std::string> errors() const;
 
@@ -27,6 +51,13 @@ private:
     mutable std::mutex mu_;
     std::deque<BlockDescriptor> blocks_;  // deque: add() does not invalidate pointers returned by find()
     std::vector<std::string> errors_;
+    std::vector<std::pair<std::string, SourceFactory>> factories_;
+    struct Writer {
+        std::string prefix;
+        WriterFactory make;
+        std::string variant;
+    };
+    std::vector<Writer> writer_factories_;
 };
 
 // Whether a descriptor matches this framework's (libfw_core) ABI; on mismatch, why explains it

@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <ctime>
 #include <deque>
 #include <iostream>
 #include <map>
@@ -16,14 +17,32 @@
 #include <thread>
 
 #include "fw/driver.hpp"
+#include "fw/params.hpp"
+#include "fw/plugin.hpp"
+#include "fw/resource.hpp"
+#include "fw/tiled_map.hpp"
 #include "fw/priority.hpp"
 #include "fw/registry.hpp"
+#include "file_watch.hpp"
 #include "model.hpp"
 #include "stats.hpp"
 #include "tap_ring.hpp"
 #include "threads.hpp"
+#include "fw/data_file.hpp"
+
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
 
 namespace fw {
+namespace detail {
+struct FileAccess {
+    static void set(File& f, std::string path, std::string uri) {
+        f.path_ = std::move(path);
+        f.uri_ = std::move(uri);
+    }
+};
+}  // namespace detail
 
 Time SystemClock::now() const {
     using namespace std::chrono;
@@ -144,6 +163,8 @@ struct InputRt {
     std::string name;
     Trigger trigger = Trigger::trigger;
     QueueSpec queue{1, QueuePolicy::drop_oldest};
+    bool coalesce = false;  // COALESCE (§4.8)
+    internal::Counter coalesced;
     std::optional<MaxWait> max_wait;
     int handler = -1;  // trigger ports: the handler they trigger
     std::deque<Item> items;
@@ -187,7 +208,9 @@ struct HandlerRt {
     internal::MaxNs exec_max_ns;
 };
 
-// A tapped output (§4.10)
+struct ResourceRt;
+
+// A tapped output, or a tapped resource (§4.10)
 struct TapRt {
     std::size_t index = 0;
     TapEndpoint ep;                  // flags below are the current ones
@@ -195,6 +218,12 @@ struct TapRt {
     std::atomic<bool> record{false}, publish{false};
     internal::Counter queued, written, dropped, failed, stamp_invalid, bytes;
     std::atomic<bool> drop_logged{false}, fail_logged{false};
+    // A resource tap: sampled every period_ns on the ROS clock (next_ns: the next sample, 0: start again); a sample
+    // is skipped when the resource did not change since the last one (last_change, tap thread only)
+    ResourceRt* res = nullptr;
+    std::atomic<std::int64_t> period_ns{0}, next_ns{0};
+    std::uint64_t last_change = ~std::uint64_t{0};
+    internal::Counter sampled, unchanged;
 };
 
 struct OutputRt {
@@ -236,6 +265,54 @@ struct CallRt {
     internal::Counter sent, busy, unavailable, timeouts, abandoned, failed, ok, late, orphaned;
 };
 
+struct BlockRt;
+
+// A shared resource of the box (§4.4): its value, and the lock the scheduler takes for handlers. The lock is a count
+// with a FIFO wait list of blocks: a block takes it only when no one waits ahead of it (a reader also when only
+// readers wait ahead), so neither readers nor writers starve.
+struct ResourceRt {
+    std::string name;
+    TypeId type;
+    BlockRt* node = nullptr;              // its block: the version port, its EOS
+    std::vector<BlockRt*> writers;        // blocks writing it: it ends with them (§4.4)
+    std::shared_ptr<void> value;
+    std::mutex mu;                        // guards the fields below
+    int readers = 0;
+    bool writer = false;
+    struct Waiter {
+        BlockRt* b;
+        bool write;
+    };
+    std::deque<Waiter> queue;
+    std::uint64_t version = 0;
+    // Every write (lifecycle callbacks too) and the trigger stamp of the last one (0 for a lifecycle callback): a
+    // resource tap samples only what changed (§4.10)
+    std::uint64_t changes = 0;
+    Time change_stamp{};
+    std::atomic<TapRt*> tap{nullptr};
+    internal::Counter reads, writes;
+    internal::Histogram wait, hold;       // waiting for the lock; holding it
+    // COW types (§4.4): TileRefs end with each write. policy: versioned: `value` is the published version (read
+    // under mu); readers pin it and never wait, a writer works on a copy that is published when it returns
+    const CowOps* cow = nullptr;
+    bool versioned = false;
+    std::optional<std::uint64_t> max_retained;  // max_retained_tiles
+    detail::TileAccount* account = nullptr;     // versioned: where its tiles are counted
+    bool retained_over = false;                 // its warning fired (timer thread)
+    // Files (§4.4, M4 S7): a fw::File (no lock: its users get the value directly), or a store: of a shared
+    // resource. Opened at configure before the blocks, closed at cleanup after them.
+    bool file = false;
+    const ResourcePortDesc* port = nullptr;
+    ResourceSpec spec;
+    bool data_writer = false;  // a read_write user (a file)
+    bool data_open = false;
+    std::string data_path, data_copy;
+    ~ResourceRt() {
+        value.reset();
+        if (account) detail::release(account);
+    }
+};
+
 struct BlockRt {
     std::size_t index = 0;
     std::size_t n_in = 0;  // data inputs; reply queues follow, then request queues
@@ -243,6 +320,25 @@ struct BlockRt {
     std::string name;
     const BlockDescriptor* desc = nullptr;
     std::unique_ptr<BlockInstance> inst;
+    // Filesystem plugins (§4.8): the instance, its URI, file and fragment, and which outputs sent a value
+    std::unique_ptr<PluginInstance> plugin;
+    std::string uri, path, fragment;
+    std::string path_pattern;  // path as the graph wrote it: {box} and {start} are filled in at each configure
+    std::vector<std::atomic<bool>> plugin_sent;
+    std::mutex plugin_mu;  // its callbacks never overlap: lifecycle, ON_FILE_CHANGED, write handlers (§4.8)
+    std::unique_ptr<WorkerPool> writer;  // a plugin with write ports: its writer thread (§4.8), configure to cleanup
+    // An instance that runs handlers: an algorithm's, or a plugin with write ports (§4.8)
+    bool has_handlers() const { return inst || (plugin && writer); }
+    internal::Counter bytes_written;     // ... its statistics: bytes it reported, time per write, most items waiting
+    internal::Histogram write_time;
+    std::size_t max_queued = 0;          // guarded by mu
+    // Shared resources (§4.4): a resource node owns its resource; a block has one per resource port. Guarded by mu:
+    // the resource it waits for (in that resource's queue), since when
+    std::unique_ptr<ResourceRt> resource;
+    std::vector<ResourceRt*> res;
+    ResourceRt* waiting_on = nullptr;
+    SteadyTime wait_since;
+    bool lock_wait = false;  // the last claim stopped at a busy resource
     std::vector<InputRt> in;
     std::vector<HandlerRt> h;
     std::vector<OutputRt> out;
@@ -346,6 +442,16 @@ struct Work {
     AnyMsg trig;
     std::vector<std::optional<AnyMsg>> latest;
     Time stamp;
+    // Resources taken for it (§4.4): one pointer per resource port (null: not used, or NONBLOCKING not taken), the
+    // locks with their mode (versioned: the pinned version, or the writer's copy), and when they were taken
+    struct ResLock {
+        ResourceRt* r;
+        bool write;
+        std::shared_ptr<void> obj;
+    };
+    std::vector<void*> res;
+    std::vector<ResLock> locks;
+    SteadyTime locked_at;
 };
 
 }  // namespace
@@ -401,6 +507,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     LogSink log;
     std::string box_name;  // the box this container runs
     LoadReport box_report; // choosing the box failed: reported by validate / configure
+    std::unique_ptr<internal::FileWatcher> watcher;  // hot reload (§4.8): from configure to cleanup
     BoxSpec box;           // its settings
     std::function<std::size_t(std::size_t, const AnyMsg&)> egress;
     std::function<void(std::size_t, const AnyMsg&)> ros_egress;
@@ -560,12 +667,244 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     }
 
     std::optional<Work> claim(BlockRt& b) {
-        std::lock_guard<std::mutex> lk(b.mu);
-        if (!dispatch || !b.inst || b.restart != BlockRt::Restart::none || b.finishing || b.ended) return std::nullopt;
+        std::optional<Work> w;
+        {
+            std::lock_guard<std::mutex> lk(b.mu);
+            w = claim_inner(b);
+        }
+        drain_wakes();  // resources whose waiters may go on now (§4.4)
+        return w;
+    }
+
+    // b.mu held
+    std::optional<Work> claim_inner(BlockRt& b) {
+        if (!dispatch || !b.has_handlers() || b.restart != BlockRt::Restart::none || b.finishing || b.ended) {
+            leave_queue(b);  // it cannot run now: it gives up its place, so no one waits behind it
+            return std::nullopt;
+        }
         if (!b.reentrant && b.running > 0) return std::nullopt;
         for (;;) {
+            b.lock_wait = false;
             if (auto w = claim_locked(b)) return w;
-            if (!b.retry_claim) return std::nullopt;
+            if (!b.retry_claim) {
+                if (!b.lock_wait) leave_queue(b);  // nothing to run: no reason to wait for a resource
+                return std::nullopt;
+            }
+        }
+    }
+
+    // ---- shared resources (§4.4) ----
+    std::mutex wake_mu;
+    std::vector<ResourceRt*> to_wake;  // resources whose waiters try again (drain_wakes, without block locks)
+
+    void wake_later(ResourceRt* r) {
+        std::lock_guard<std::mutex> lk(wake_mu);
+        if (std::find(to_wake.begin(), to_wake.end(), r) == to_wake.end()) to_wake.push_back(r);
+    }
+
+    // Without block locks: the waiters of each resource to wake try again, in queue order
+    void drain_wakes() {
+        static thread_local bool draining = false;  // claims made here add to the list; this loop takes them
+        if (draining) return;
+        draining = true;
+        for (;;) {
+            ResourceRt* r = nullptr;
+            {
+                std::lock_guard<std::mutex> lk(wake_mu);
+                if (to_wake.empty()) break;
+                r = to_wake.front();
+                to_wake.erase(to_wake.begin());
+            }
+            std::vector<BlockRt*> waiters;
+            {
+                std::lock_guard<std::mutex> lk(r->mu);
+                for (const auto& q : r->queue) waiters.push_back(q.b);
+            }
+            for (BlockRt* wb : waiters)  // null: a resource tap's sample, which polls (resource_read)
+                if (wb)
+                    if (auto w = claim(*wb)) post(std::move(*w));
+        }
+        draining = false;
+    }
+
+    // b.mu held: b no longer waits for a resource
+    void leave_queue(BlockRt& b) {
+        ResourceRt* r = b.waiting_on;
+        if (!r) return;
+        b.waiting_on = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(r->mu);
+            r->queue.erase(std::remove_if(r->queue.begin(), r->queue.end(), [&](const auto& q) { return q.b == &b; }),
+                           r->queue.end());
+        }
+        wake_later(r);  // who waited behind it may go on
+    }
+
+    // b.mu held. Takes every resource handler h uses, or none: their locks are looked at together, in a fixed
+    // order, so no one ever sees a lock held for a moment and given back. A block takes a lock only when no one
+    // waits ahead of it (a reader: when only readers do), so the wait list is FIFO. False: b waits in the queue of
+    // the first one it could not take.
+    bool take_resources(BlockRt& b, std::size_t h, Work& w) {
+        const auto& ports = b.h[h].d->resources;
+        w.res.assign(b.res.size(), nullptr);
+        if (ports.empty()) return true;
+        std::vector<ResourceRt*> rs;
+        for (auto k : ports)
+            if (b.res[k] && !b.res[k]->file && std::find(rs.begin(), rs.end(), b.res[k]) == rs.end()) rs.push_back(b.res[k]);
+        std::sort(rs.begin(), rs.end());
+        std::vector<std::unique_lock<std::mutex>> held;
+        for (auto* r : rs) held.emplace_back(r->mu);
+        auto ahead_ok = [&](ResourceRt* r, bool write) {
+            for (const auto& q : r->queue) {
+                if (q.b == &b) return true;
+                if (write || q.write) return false;
+            }
+            return true;
+        };
+        auto erase_me = [&](ResourceRt* r) {
+            r->queue.erase(std::remove_if(r->queue.begin(), r->queue.end(), [&](const auto& q) { return q.b == &b; }),
+                           r->queue.end());
+        };
+        ResourceRt* busy = nullptr;
+        bool busy_write = false;
+        for (auto k : ports) {
+            ResourceRt* r = b.res[k];
+            const auto& pd = b.desc->resources[k];
+            if (!r || pd.nonblocking || r->file) continue;  // NONBLOCKING never waits (below); a fw::File takes no lock
+            if (r->versioned && !pd.write) continue;  // nor does a versioned read: it takes the published version
+            const bool free = pd.write ? (!r->writer && r->readers == 0) : !r->writer;
+            if (!free || !ahead_ok(r, pd.write)) {
+                busy = r;
+                busy_write = pd.write;
+                break;
+            }
+        }
+        ResourceRt* old = b.waiting_on;
+        const bool old_held = std::find(rs.begin(), rs.end(), old) != rs.end();
+        if (busy) {
+            if (old && old != busy && old_held) erase_me(old);
+            if (std::none_of(busy->queue.begin(), busy->queue.end(), [&](const auto& q) { return q.b == &b; })) {
+                busy->queue.push_back({&b, busy_write});
+                b.wait_since = Steady::now();
+            }
+            b.waiting_on = busy;
+            held.clear();
+            if (old && old != busy) {
+                if (!old_held) {
+                    std::lock_guard<std::mutex> lk(old->mu);
+                    erase_me(old);
+                }
+                wake_later(old);
+            }
+            return false;
+        }
+        const SteadyTime now = Steady::now();
+        for (auto k : ports) {
+            ResourceRt* r = b.res[k];
+            if (!r) continue;
+            if (r->file) {  // no lock (§4.4): one read_write user is a load-time check
+                w.res[k] = r->value.get();
+                continue;
+            }
+            const auto& pd = b.desc->resources[k];
+            if (r->versioned && !pd.write) {  // pins the published version for the whole call (§4.4)
+                r->reads.add();
+                w.locks.push_back({r, false, r->value});
+                w.res[k] = r->value.get();
+                continue;
+            }
+            if (pd.nonblocking) {
+                if (r->writer || !ahead_ok(r, false)) continue;  // a writer has it or waits: the handler gets none
+                ++r->readers;
+                r->reads.add();
+                w.locks.push_back({r, false, nullptr});
+            } else {
+                std::shared_ptr<void> copy;
+                if (pd.write) {
+                    r->writer = true;
+                    r->writes.add();
+                    if (r->versioned) copy = r->cow->copy(r->value.get());  // O(1): its tiles are shared
+                } else {
+                    ++r->readers;
+                    r->reads.add();
+                }
+                w.locks.push_back({r, pd.write, std::move(copy)});
+                if (old == r) r->wait.record(ns(now - b.wait_since));
+                erase_me(r);
+            }
+            w.res[k] = w.locks.back().obj ? w.locks.back().obj.get() : r->value.get();
+        }
+        w.locked_at = now;
+        b.waiting_on = nullptr;
+        held.clear();
+        if (old && !old_held) {  // it waited for another one (an earlier choice of handler)
+            {
+                std::lock_guard<std::mutex> lk(old->mu);
+                erase_me(old);
+            }
+            wake_later(old);
+        }
+        return true;
+    }
+
+    // The handler returned (§4.4): its locks go (before its outputs leave), each write sends the resource's version
+    // (`versions`: not for lifecycle callbacks, nor for work taken for nothing). A COW type's TileRefs end here; a
+    // versioned writer's copy is published when the handler succeeded (w.ok), otherwise it is dropped.
+    void release_resources(Work& w, bool versions = true) {
+        if (w.locks.empty()) return;
+        const SteadyTime now = Steady::now();
+        std::vector<std::pair<ResourceRt*, std::uint64_t>> written;
+        for (auto& l : w.locks) {
+            ResourceRt* r = l.r;
+            bool publish = false;
+            if (l.write && r->cow) {
+                r->cow->freeze(l.obj ? l.obj.get() : r->value.get());
+                if (l.obj && w.ok) {
+                    r->cow->bind(l.obj.get(), r->account);  // tiles assigned in from elsewhere count here now
+                    publish = true;
+                }
+            }
+            std::shared_ptr<void> old;  // the version it replaces goes outside the lock
+            {
+                std::lock_guard<std::mutex> lk(r->mu);
+                if (l.write) {
+                    r->writer = false;
+                    if (publish) {
+                        old = std::move(r->value);
+                        r->value = std::move(l.obj);
+                    }
+                    if (publish || !r->versioned) {
+                        ++r->changes;
+                        r->change_stamp = versions ? w.stamp : Time{0};
+                    }
+                    if (versions && (publish || !r->versioned)) written.push_back({r, ++r->version});
+                } else if (!r->versioned) {
+                    --r->readers;
+                }
+                if (!r->queue.empty()) wake_later(r);
+            }
+            r->hold.record(ns(now - w.locked_at));
+        }
+        w.locks.clear();
+        for (auto& [r, v] : written)
+            if (r->node && dispatch)
+                emit_source(*r->node, 0, AnyMsg{type_id<ResourceVersion>(), w.stamp, nullptr, std::make_shared<ResourceVersion>(ResourceVersion{v})});
+        drain_wakes();
+    }
+
+    // ON_EOS and a restart's lifecycle callbacks (outside the claim): wait for the resources in turn
+    void take_resources_waiting(BlockRt& b, std::size_t h, Work& w) {
+        if (b.h[h].d->resources.empty()) {
+            w.res.assign(b.res.size(), nullptr);
+            return;
+        }
+        for (;;) {
+            {
+                std::lock_guard<std::mutex> lk(b.mu);
+                if (take_resources(b, h, w)) return;
+            }
+            drain_wakes();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }
 
@@ -600,6 +939,12 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         const SteadyTime now = Steady::now();
         Work w;
         w.b = &b;
+        // Its resources first (§4.4): when one is busy, the work stays where it is and the block waits in that
+        // resource's queue (the worker does other work)
+        if (!take_resources(b, best_port ? static_cast<std::size_t>(b.in[*best_port].handler) : *best_tick, w)) {
+            b.lock_wait = true;
+            return std::nullopt;
+        }
         if (best_port) {
             auto& in = b.in[*best_port];
             Item it = std::move(in.items.front());
@@ -617,6 +962,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                     // The call timed out after the purge above: skip it and pick again
                     in.expired.add();
                     b.retry_claim = true;
+                    w.ok = false;
+                    release_resources(w, false);  // taken for nothing
                     return std::nullopt;
                 }
                 ++b.held[*best_port - b.n_in - b.calls.size()];  // the provider's EOS waits for it (§4.3)
@@ -709,7 +1056,14 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         inv.ctx = &ctx;
         std::string what;
         try {
-            b.inst->invoke(h, inv);
+            if (b.plugin) {  // a write handler (§4.8): on its writer thread, never during the plugin's other callbacks
+                PluginCtx pctx(shared_from_this(), &b);
+                inv.plugin_ctx = &pctx;
+                std::lock_guard<std::mutex> pl(b.plugin_mu);
+                b.plugin->invoke(h, inv);
+            } else {
+                b.inst->invoke(h, inv);
+            }
             return true;
         } catch (const std::exception& e) {
             what = e.what();
@@ -733,6 +1087,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         else if (w.port) inv.trigger = &w.trig;  // a reply or a request
         for (std::size_t i = 0; i < b.n_in; ++i)
             if (w.latest[i]) inv.inputs[i] = &*w.latest[i];
+        inv.resources = w.res;
+        inv.resources.resize(b.desc->resources.size(), nullptr);
 
         InvCtx ctx(*this, b, w.h, w.stamp);
         const SteadyTime t0 = Steady::now();
@@ -748,6 +1104,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             hr.calls.add();
             hr.exec_total_ns.add(static_cast<std::uint64_t>(ns(t1 - t0)));
             hr.exec_max_ns.update(ns(t1 - t0));
+            if (b.writer) b.write_time.record(ns(t1 - t0));
             // The block stays claimed (running) until its outputs are sent, see run(); only the busy time ends here
             if (!b.reentrant) b.busy_ns[w.h] += ns(t1 - b.run_start);
             if (b.running == 1) b.running_h = -1;
@@ -1036,7 +1393,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
 
     // A source that never ends but feeds only latest inputs (or nothing) does not keep the box from ending
     bool never_ends_quietly(const BlockRt& b) const {
-        if (b.desc->kind != BlockKind::ros_input && b.desc->kind != BlockKind::driver) return false;
+        if (b.desc->kind != BlockKind::ros_input && b.desc->kind != BlockKind::driver && !b.desc->source_plugin())
+            return false;
         return std::find(trigger_sources.begin(), trigger_sources.end(), &b) == trigger_sources.end();
     }
 
@@ -1137,7 +1495,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             std::lock_guard<std::mutex> lk(b.mu);
             b.finishing = true;
             if (he < b.h.size()) {
-                if (!b.inst) {
+                if (!b.has_handlers()) {
                     why = "ON_EOS not called: the block has no instance (its restart failed)";
                 } else if (!ready(b, he)) {
                     for (const auto& u : b.h[he].d->uses)
@@ -1184,7 +1542,16 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     // eos_mu held. One block: handlers that can no longer run, ended outputs, and its end. True when it changed.
     bool eval_block(BlockRt& b, bool global, EosNotes& n) {
         const auto kind = b.desc->kind;
-        if (b.ended || kind == BlockKind::driver || kind == BlockKind::ros_input || kind == BlockKind::ros_service_in)
+        if (kind == BlockKind::resource) {  // with its last writer (§4.4)
+            if (b.ended) return false;
+            for (const BlockRt* wr : b.resource->writers)
+                if (!wr->ended) return false;
+            end_block(b, n);
+            if (TapRt* t = b.resource->tap.load()) tap(*t, AnyMsg{});  // its final state (§4.10), unless unchanged
+            return true;
+        }
+        if (b.ended || kind == BlockKind::driver || kind == BlockKind::ros_input || kind == BlockKind::ros_service_in ||
+            b.desc->source_plugin())
             return false;
         auto callers_done = [&](std::size_t serve) {
             for (const auto& [cb, k] : callers[b.index][serve])
@@ -1276,6 +1643,9 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             return changed;
         }
         if (b.running > 0 || b.restart != BlockRt::Restart::none) return changed;
+        // A reader ends after the writers of what it reads: its ON_EOS sees their last writes (§4.4)
+        for (std::size_t k = 0; k < b.res.size(); ++k)
+            if (b.res[k] && !b.desc->resources[k].write && !b.res[k]->node->ended) return changed;
         bool blocked = false;
         for (std::size_t h = 0; h < b.h.size(); ++h)
             if (b.h[h].tick_pending) {
@@ -1391,7 +1761,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             // Trigger sources (§4.3): drivers and ROS inputs feeding trigger / sync inputs (in this box or another),
             // and ros_service_in. A source feeding only latest inputs does not count (R6)
             bool source = d.kind == BlockKind::ros_service_in;
-            if (d.kind == BlockKind::ros_input || d.kind == BlockKind::driver) {
+            if (d.kind == BlockKind::ros_input || d.kind == BlockKind::driver || d.source_plugin()) {
                 for (const auto& tl : b.targets)
                     for (const auto& t : tl)
                         if (blocks[t.block]->desc->inputs[t.port].trigger != Trigger::latest) source = true;
@@ -1567,9 +1937,27 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             inv.stamp = clock->now();
             inv.inputs.assign(b.desc->inputs.size(), nullptr);
             inv.outputs.resize(b.desc->outputs.size());
+            std::vector<AnyMsg> used(b.desc->inputs.size());  // latest ports it USES (§4.8)
+            {
+                std::lock_guard<std::mutex> bl(b.mu);
+                for (const auto& u : b.h[k].d->uses)
+                    if (u.input < b.in.size() && b.in[u.input].latest) {
+                        used[u.input] = *b.in[u.input].latest;
+                        inv.inputs[u.input] = &used[u.input];
+                    }
+            }
+            Work locks;  // a restart runs while the box is active: its resources are locked as usual (§4.4)
+            locks.b = &b;
+            locks.stamp = inv.stamp;
+            take_resources_waiting(b, k, locks);
+            inv.resources = locks.res;
+            inv.resources.resize(b.desc->resources.size(), nullptr);
             InvCtx ctx(*this, b, k, inv.stamp);
             std::string err;
-            if (!call(b, k, inv, ctx, &err)) {
+            const bool called = call(b, k, inv, ctx, &err);
+            locks.ok = called;
+            release_resources(locks);
+            if (!called) {
                 ok = false;
                 if (why && why->empty()) *why = b.h[k].d->name + " threw: " + err;
             }
@@ -1759,7 +2147,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             send_ros(t, ref.port, msg);
             return nullptr;
         }
-        std::lock_guard<std::mutex> lk(t.mu);
+        std::unique_lock<std::mutex> lk(t.mu);
         auto& in = t.in[ref.port];
         in.received.add();
         const SteadyTime now = Steady::now();
@@ -1782,9 +2170,18 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             in.last_arrival = now;
         }
         purge_expired(in);
+        bool write_drop = false;  // a plugin's write port: data missing from the file (§4.8)
         if (in.items.size() >= in.queue.depth) {
-            in.dropped.add();
-            if (in.queue.policy == QueuePolicy::drop_newest) return &t;
+            if (in.coalesce) {  // superseded by this one: not lost (§4.8)
+                in.coalesced.add();
+            } else {
+                in.dropped.add();
+                write_drop = t.writer != nullptr;
+            }
+            if (in.queue.policy == QueuePolicy::drop_newest) {
+                if (write_drop) write_dropped(t, ref.port, lk);
+                return &t;
+            }
             in.items.pop_front();
         }
         Item it{msg, seq++, now, std::nullopt, {}};
@@ -1793,12 +2190,27 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (in.track) it.busy_snapshot = busy_now(t, now);
         }
         in.items.push_back(std::move(it));
+        if (t.writer) {
+            std::size_t queued = 0;
+            for (std::size_t i = 0; i < t.n_in; ++i) queued += t.in[i].items.size();
+            t.max_queued = std::max(t.max_queued, queued);
+        }
+        if (write_drop) write_dropped(t, ref.port, lk);
         return &t;
+    }
+
+    // Any drop at a plugin's write port makes it degraded (§4.8); the count is in its input statistics
+    void write_dropped(BlockRt& t, std::size_t port, std::unique_lock<std::mutex>& lk) {
+        const std::string why = "write port '" + t.in[port].name + "' dropped data (its queue of " +
+                                std::to_string(t.in[port].queue.depth) + " was full); the file misses it";
+        lk.unlock();
+        set_health(t, HealthSource::input, Health::degraded, why);
     }
 
     void post(Work w) {
         auto self = shared_from_this();
-        pool.post([self, w = std::move(w)]() mutable { self->run(std::move(w)); });
+        WorkerPool& on = w.b->writer ? *w.b->writer : pool;  // a plugin's writes run on its writer thread (§4.8)
+        on.post([self, w = std::move(w)]() mutable { self->run(std::move(w)); });
     }
 
     // Runs a work item, then continues inline with the first runnable downstream block (§4.3); the rest go to
@@ -1806,7 +2218,9 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     void run(Work w) {
         for (;;) {
             BlockRt& b = *w.b;
+            if (w.eos_finish) take_resources_waiting(b, w.h, w);  // ON_EOS comes from EOS, not a claim (§4.4)
             auto outs = execute(w);
+            release_resources(w);  // before the outputs leave (§4.4)
             std::vector<BlockRt*> affected;
             for (std::size_t j = 0; j < outs.size(); ++j) {
                 if (!outs[j]) continue;
@@ -1843,6 +2257,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             finished_one();  // after the follow-up claims, so the box never looks quiescent in between
             if (next.empty()) return;
             for (std::size_t k = 1; k < next.size(); ++k) post(std::move(next[k]));
+            if (next.front().b->writer.get() != b.writer.get()) {  // another thread runs it (a plugin's writer, §4.8)
+                post(std::move(next.front()));
+                return;
+            }
             w = std::move(next.front());
         }
     }
@@ -1899,6 +2317,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         o.sent.add();
         if (TapRt* t = o.tap.load(std::memory_order_acquire)) tap(*t, msg);
         if (replay_lossless) return;  // §5: data age means nothing while a lossless replay waits for the box
+        if (b.desc->kind == BlockKind::fs_plugin) return;  // a parameter or a file is not sensor data: no age (§4.8)
         const std::int64_t age = clock->now().ns - msg.stamp.ns;
         if (age < 0) o.stamp_in_future.add();
         else o.age.record(age);
@@ -1966,6 +2385,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
 
     void write_tap(const TapItem& it) {
         TapRt& t = *it.tap;
+        if (t.res) return write_resource_tap(it);
         if (it.msg.stamp.ns < 0) t.stamp_invalid.add();
         try {
             std::vector<std::uint8_t> bytes;
@@ -1987,6 +2407,173 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 emit(Severity::error, "tap '" + t.ep.block + "." + t.ep.port + "' failed: " + e.what() +
                                           " (further failures are counted, not logged)");
         }
+    }
+
+    // ---- resource taps (§4.10) ----
+    // A sample, on the tap thread: versioned pins the published version; writer_pref takes a read lock through the
+    // FIFO wait list (a COW type is copied in O(1) and the lock goes at once; any other type stays locked while it is
+    // converted and serialized). Skipped when the resource did not change since the last sample.
+    void write_resource_tap(const TapItem& it) {
+        TapRt& t = *it.tap;
+        ResourceRt& r = *t.res;
+        std::shared_ptr<void> obj;
+        Time stamp;
+        std::uint64_t change = 0;
+        {
+            std::lock_guard<std::mutex> lk(r.mu);
+            if (r.changes == t.last_change) {
+                t.unchanged.add();
+                return;
+            }
+            if (r.versioned) {
+                obj = r.value;
+                change = r.changes;
+                stamp = r.change_stamp;
+                r.reads.add();
+            }
+        }
+        bool held = false;
+        SteadyTime locked_at{};
+        if (!obj) {
+            locked_at = resource_read(r);
+            {
+                std::lock_guard<std::mutex> lk(r.mu);
+                change = r.changes;
+                stamp = r.change_stamp;
+            }
+            if (r.cow) {
+                obj = r.cow->copy(r.value.get());
+                resource_unread(r, locked_at);
+            } else {
+                obj = r.value;
+                held = true;
+            }
+        }
+        if (stamp.ns < 0) t.stamp_invalid.add();
+        try {
+            std::vector<std::uint8_t> bytes;
+            t.codec->to_cdr(
+                obj.get(), nullptr,
+                [](void* c, const std::uint8_t* d, std::size_t n) { static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n); },
+                &bytes);
+            if (held) {  // the value is the resource itself: it goes back before the sink, which gets only the stamp
+                resource_unread(r, locked_at);
+                held = false;
+                obj.reset();
+            }
+            t.last_change = change;
+            t.sampled.add();
+            if (tap_sink) {
+                TapEndpoint ep = t.ep;
+                ep.record = it.record;
+                ep.publish = it.publish;
+                tap_sink(t.index, ep, AnyMsg{r.type, stamp, nullptr, obj}, bytes.data(), bytes.size());
+            }
+            t.written.add();
+            t.bytes.add(bytes.size());
+        } catch (const std::exception& e) {
+            if (held) resource_unread(r, locked_at);
+            t.failed.add();
+            if (!t.fail_logged.exchange(true))
+                emit(Severity::error, "tap on resource '" + r.name + "' failed: " + e.what() +
+                                          " (further failures are counted, not logged)");
+        }
+    }
+
+    // A read lock for a resource tap, in the FIFO wait list like any reader (its entry has no block: it polls). Held, it
+    // counts as unfinished work, as a block holding it would.
+    SteadyTime resource_read(ResourceRt& r) {
+        const SteadyTime since = Steady::now();
+        bool queued = false;
+        for (;;) {
+            {
+                std::lock_guard<std::mutex> lk(r.mu);
+                bool writer_ahead = false;
+                for (const auto& q : r.queue) {
+                    if (queued && !q.b) break;  // its own place
+                    writer_ahead = writer_ahead || q.write;
+                }
+                if (!r.writer && !writer_ahead) {
+                    ++r.readers;
+                    r.reads.add();
+                    outstanding.fetch_add(1);  // a block may wait for it: the box is not quiescent meanwhile
+                    if (queued) {
+                        r.queue.erase(std::find_if(r.queue.begin(), r.queue.end(), [](const auto& q) { return !q.b; }));
+                        r.wait.record(ns(Steady::now() - since));
+                    }
+                    return Steady::now();
+                }
+                if (!queued) {
+                    r.queue.push_back({nullptr, false});
+                    queued = true;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    void resource_unread(ResourceRt& r, SteadyTime locked_at) {
+        {
+            std::lock_guard<std::mutex> lk(r.mu);
+            --r.readers;
+            if (!r.queue.empty()) wake_later(&r);
+        }
+        r.hold.record(ns(Steady::now() - locked_at));
+        drain_wakes();  // who waited goes on (counted) before this read stops counting
+        finished_one();
+    }
+
+    // Due resource samples (timer thread): on the ROS clock while the sources run, missed ones skipped, started
+    // again when the clock went back. Returns when to look again on a real-time clock.
+    std::optional<SteadyTime> process_resource_taps(SteadyTime now) {
+        std::lock_guard<std::mutex> lk(tap_mu);
+        const std::int64_t now_ros = clock->now().ns;
+        std::optional<std::int64_t> next;
+        for (auto& tp : taps) {
+            TapRt& t = *tp;
+            if (!t.res) continue;
+            const std::int64_t p = t.period_ns.load();
+            if (!sources_on || now_ros <= 0 || p <= 0 || (!t.record && !t.publish)) {
+                t.next_ns = 0;
+                continue;
+            }
+            std::int64_t n = t.next_ns.load();
+            if (n == 0 || now_ros < n - p) {  // the first time, or the clock went back
+                n = now_ros + p;
+            } else if (now_ros >= n) {
+                tap(t, AnyMsg{});
+                n += p;
+                if (n <= now_ros) n = now_ros + p;  // missed samples are skipped
+            }
+            t.next_ns = n;
+            if (!next || n < *next) next = n;
+        }
+        if (!next || clock->simulated()) return std::nullopt;
+        return now + std::chrono::nanoseconds(std::max<std::int64_t>(*next - now_ros, 0));
+    }
+    static std::optional<SteadyTime> earliest(std::optional<SteadyTime> a, std::optional<SteadyTime> b) {
+        if (!a) return b;
+        if (!b) return a;
+        return std::min(*a, *b);
+    }
+
+    // Finds or creates the tap of a resource of this box; tap_mu held
+    TapRt& resource_tap_of(BlockRt& node) {
+        ResourceRt& r = *node.resource;
+        if (TapRt* t = r.tap.load()) return *t;
+        auto t = std::make_unique<TapRt>();
+        t->index = taps.size();
+        const auto& p = *r.port;
+        t->ep.block = r.name;
+        t->ep.topic = "/fw/tap/" + box_name + "/" + r.name;
+        t->ep.type = r.type;
+        t->ep.view = p.wire.empty();
+        t->ep.schema = t->ep.view ? p.view : p.wire;
+        t->ep.resource = true;
+        t->codec = t->ep.view ? p.view_codec : p.codec;
+        t->res = &r;
+        r.tap.store(t.get(), std::memory_order_release);
+        taps.push_back(std::move(t));
+        return *taps.back();
     }
 
     // Waits until the tap queue is empty and nothing is in progress
@@ -2117,6 +2704,42 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         }
     }
 
+    // A versioned resource's tiles (§4.4): the current version's, and those only old versions or copies keep alive
+    struct ResourceTiles {
+        std::int64_t tiles = 0, bytes = 0, retained_tiles = 0, retained_bytes = 0;
+    };
+    ResourceTiles tiles_of(ResourceRt& r) {
+        std::shared_ptr<void> v;
+        {
+            std::lock_guard<std::mutex> lk(r.mu);
+            v = r.value;
+        }
+        ResourceTiles t;
+        r.cow->count(v.get(), t.tiles, t.bytes);
+        t.retained_tiles = std::max<std::int64_t>(0, r.account->tiles.load(std::memory_order_relaxed) - t.tiles);
+        t.retained_bytes = std::max<std::int64_t>(0, r.account->bytes.load(std::memory_order_relaxed) - t.bytes);
+        return t;
+    }
+
+    // Once per stats window: versioned resources against their max_retained_tiles (§4.4); once each time it is
+    // crossed
+    void check_retained() {
+        for (auto& bp : blocks) {
+            if (!bp->resource || !bp->resource->versioned || !bp->resource->max_retained) continue;
+            ResourceRt& r = *bp->resource;
+            const auto t = tiles_of(r);
+            const bool over = static_cast<std::uint64_t>(t.retained_tiles) > *r.max_retained;
+            if (over && !r.retained_over)
+                emit(Severity::warning, "resource '" + r.name + "' (box '" + box_name + "'): old versions keep " +
+                                            std::to_string(t.retained_tiles) + " tile(s) alive (about " +
+                                            std::to_string(t.retained_bytes) + " bytes), more than max_retained_tiles " +
+                                            std::to_string(*r.max_retained) + "; the current version has " +
+                                            std::to_string(t.tiles) + ". Something holds old versions: a copy kept by a "
+                                            "reader, snapshots waiting in queues, or a reader that runs long");
+            r.retained_over = over;
+        }
+    }
+
     // Once per stats window: the process's threads against the box's budget (§4.3)
     void check_threads() {
         std::lock_guard<std::mutex> lk(thread_mu);
@@ -2168,7 +2791,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             return std::optional<SteadyTime>(std::min(*a, *b));
         };
         std::optional<SteadyTime> extra = health_due();
-        std::optional<SteadyTime> tick_due = process_ticks(Steady::now());
+        std::optional<SteadyTime> tick_due = earliest(process_ticks(Steady::now()), process_resource_taps(Steady::now()));
         std::unique_lock<std::mutex> lk(timer_mu);
         while (!timer_stop) {
             SteadyTime due = next_stats;
@@ -2185,10 +2808,11 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             const SteadyTime now = Steady::now();
             expire_calls(now);
             process_restarts(now);
-            tick_due = process_ticks(now);
+            tick_due = earliest(process_ticks(now), process_resource_taps(now));
             if (now >= next_stats) {
                 detect_blocking(now);
                 check_threads();
+                check_retained();
                 check_exceptions();
                 next_stats = now + box.stats_window;
             }
@@ -2370,6 +2994,70 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     }
 
     // ---- lifecycle callbacks ----
+    // Files (§4.4, M4 S7), at configure before the blocks: each fw::File is opened by data:// (backups, the clean
+    // mark, after_crash, copy_on_open), each store: is loaded. False (errors reported) when one cannot be.
+    bool open_files(const std::string& start) {
+        bool ok = true;
+        for (auto& bp : blocks) {
+            ResourceRt* r = bp->resource.get();
+            if (!r || (!r->file && r->spec.store.empty())) continue;
+            const bool store = !r->file;
+            const std::string uri = store ? r->spec.store : r->spec.plugin;
+            const std::string path = data::data_path(g.root, uri);
+            const std::string what = "resource '" + r->name + "' (" + uri + ")";
+            auto opened = data::open_data_file(path, r->spec, store || r->data_writer, store, box_name, start);
+            for (const auto& n : opened.notes) emit(Severity::info, what + ": " + n);
+            if (!opened.error.empty()) {
+                emit(Severity::error, what + ": " + opened.error);
+                ok = false;
+                continue;
+            }
+            r->data_open = true;
+            r->data_path = path;
+            r->data_copy = opened.copy;
+            if (!opened.degraded.empty()) set_health(*bp, HealthSource::report, Health::degraded, opened.degraded);
+            if (r->file) {
+                detail::FileAccess::set(*static_cast<File*>(r->value.get()), opened.path, uri);
+            } else if (!opened.fresh) {
+                try {
+                    r->port->load(r->value.get(), opened.path);
+                } catch (const std::exception& e) {
+                    emit(Severity::error, what + ": fw_load threw: " + e.what());
+                    ok = false;
+                }
+            }
+        }
+        return ok;
+    }
+
+    // At cleanup after all users (§4.4): a store: is saved (.partial, fsync, rename), a file is marked clean when
+    // every user cleaned up without an error (otherwise after_crash applies next time), copies are removed
+    void close_files(bool clean) {
+        for (auto& bp : blocks) {
+            ResourceRt* r = bp->resource.get();
+            if (!r || !r->data_open) continue;
+            r->data_open = false;
+            const bool store = !r->file;
+            const std::string what = "resource '" + r->name + "' (" + (store ? r->spec.store : r->spec.plugin) + ")";
+            if (store && clean) {
+                const std::string tmp = r->data_path + ".partial";
+                std::string why;
+                try {
+                    r->port->save(r->value.get(), tmp);  // versioned: `value` is the last published version
+                    why = data::fsync_path(tmp);
+                    if (why.empty() && std::rename(tmp.c_str(), r->data_path.c_str()) != 0)
+                        why = "cannot rename " + tmp + ": " + std::strerror(errno);
+                } catch (const std::exception& e) {
+                    why = std::string("fw_save threw: ") + e.what();
+                }
+                if (!why.empty()) emit(Severity::error, what + ": not saved: " + why);
+            } else if (store) {
+                emit(Severity::warning, what + ": not saved: the box did not clean up normally");
+            }
+            data::close_data_file(r->data_path, store || r->data_writer, store, clean, r->data_copy);
+        }
+    }
+
     bool run_lifecycle(HandlerKind kind) {
         bool ok = true;
         for (auto& bp : blocks) {
@@ -2382,6 +3070,24 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 inv.stamp = clock->now();
                 inv.inputs.assign(b.desc->inputs.size(), nullptr);
                 inv.outputs.resize(b.desc->outputs.size());
+                // Latest ports it USES (§4.8): guaranteed sources and DEFAULTs have a value; others are fw::Optional
+                std::vector<AnyMsg> used(b.desc->inputs.size());
+                {
+                    std::lock_guard<std::mutex> bl(b.mu);
+                    for (const auto& u : b.h[k].d->uses)
+                        if (u.input < b.in.size() && b.in[u.input].latest) {
+                            used[u.input] = *b.in[u.input].latest;
+                            inv.inputs[u.input] = &used[u.input];
+                        }
+                }
+                // Resources it USES (§4.4): no data flows during a transition, so the locks are free; taken as usual
+                // all the same, so a versioned write is published (no version is sent) and TileRefs end
+                Work locks;
+                locks.b = &b;
+                locks.stamp = inv.stamp;
+                take_resources_waiting(b, k, locks);
+                inv.resources = locks.res;
+                inv.resources.resize(b.desc->resources.size(), nullptr);
                 InvCtx ctx(*this, b, k, inv.stamp);
                 // Configure-time detection (§4.3): callbacks run one at a time, so the change is this block's;
                 // fw::parallel_for pools are the framework's and do not count
@@ -2389,6 +3095,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 const std::int64_t t0 = measure ? internal::process_threads() : 0, f0 = fw_threads;
                 std::string error;
                 const bool done = call(b, k, inv, ctx, &error);
+                locks.ok = done;
+                release_resources(locks, false);
                 ok = done && ok;
                 // Transitions that cannot be undone go on; the block reports error (§5). After cleanup the block
                 // is gone, so the box keeps it until it is activated again.
@@ -2477,6 +3185,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         void set_lossless(bool on) override { core_->replay_lossless = on; }
 
     protected:
+        AnyMsg params_any() const override {  // its PARAMS port (§4.8)
+            std::lock_guard<std::mutex> lk(b_->mu);
+            return b_->in.empty() || !b_->in[0].latest ? AnyMsg{} : *b_->in[0].latest;
+        }
         void emit_any(std::size_t output, AnyMsg msg) override {
             if (b_->eos_called)
                 throw std::logic_error("fw: driver '" + b_->name + "' emitted after ctx.eos()");
@@ -2489,6 +3201,153 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         std::shared_ptr<Core> core_;
         BlockRt* b_;
     };
+
+    // Filesystem plugins (§4.8): their callbacks get this context; they send from configure or their own threads
+    class PluginCtx final : public PluginContext {
+    public:
+        PluginCtx(std::shared_ptr<Core> core, BlockRt* b) : core_(std::move(core)), b_(b) {}
+        const std::string& uri() const override { return b_->uri; }
+        const std::string& path() const override { return b_->path; }
+        const std::string& fragment() const override { return b_->fragment; }
+        const BlockDescriptor& descriptor() const override { return *b_->desc; }
+        const InputPortDesc& target() const override {
+            for (const auto& tl : b_->targets)
+                for (const auto& t : tl) return core_->blocks[t.block]->desc->inputs[t.port];
+            throw std::logic_error("fw: plugin '" + b_->name + "' feeds no input");  // every instance comes from a connection
+        }
+        const std::string& root() const override { return core_->g.root; }
+        void report(Health h, std::string message) override {
+            core_->set_health(*b_, HealthSource::report, h, std::move(message));
+        }
+        void warn(const std::string& message) override {
+            core_->emit(Severity::warning, "plugin '" + b_->name + "': " + message);
+        }
+        void wrote(std::size_t bytes) override { b_->bytes_written.add(bytes); }
+        Source source(std::size_t input) const override {
+            for (const auto& e : core_->model.edges)
+                if (e.to.block == b_->index && e.to.port == input) {
+                    const BlockRt& from = *core_->blocks[e.from.block];
+                    return {from.name + "." + from.desc->outputs[e.from.port].name, &from.desc->outputs[e.from.port]};
+                }
+            return {};
+        }
+        Time now() const override { return core_->clock->now(); }
+        std::shared_ptr<PluginContext> keep() const override { return std::make_shared<PluginCtx>(core_, b_); }
+
+    protected:
+        AnyMsg params_any() const override {  // its PARAMS port (§4.8)
+            std::lock_guard<std::mutex> lk(b_->mu);
+            for (std::size_t i = 0; i < b_->desc->inputs.size() && i < b_->in.size(); ++i)
+                if (b_->desc->inputs[i].name == "params" && b_->in[i].latest) return *b_->in[i].latest;
+            return {};
+        }
+        void emit_any(std::size_t output, std::shared_ptr<const void> payload) override {
+            if (output >= b_->desc->outputs.size()) throw std::out_of_range("fw: plugin '" + b_->name + "': no such output");
+            b_->plugin_sent[output] = true;
+            core_->emit_source(*b_, output, AnyMsg{b_->desc->outputs[output].type, core_->clock->now(), nullptr, std::move(payload)});
+        }
+
+    private:
+        std::shared_ptr<Core> core_;
+        BlockRt* b_;
+    };
+
+    // Runs one lifecycle callback of every plugin (§4.8); at configure, each GUARANTEED output must have sent a value
+    bool run_plugins(HandlerKind kind) {
+        bool ok = true;
+        for (auto& bp : blocks) {
+            BlockRt& b = *bp;
+            if (b.desc->kind != BlockKind::fs_plugin || !b.plugin) continue;
+            PluginCtx ctx(shared_from_this(), &b);
+            std::string why;
+            try {
+                std::lock_guard<std::mutex> pl(b.plugin_mu);
+                b.plugin->call(kind, ctx);
+            } catch (const std::exception& e) {
+                why = e.what();
+            } catch (...) {
+                why = "a non-standard exception";
+            }
+            if (why.empty() && kind == HandlerKind::configure)
+                for (std::size_t j = 0; j < b.desc->outputs.size(); ++j)
+                    if (b.desc->outputs[j].guaranteed && !b.plugin_sent[j])
+                        why = "output '" + b.desc->outputs[j].name + "' is GUARANTEED but its ON_CONFIGURE sent no value";
+            if (why.empty()) continue;
+            ok = false;
+            const char* when = kind == HandlerKind::configure    ? "configure"
+                               : kind == HandlerKind::activate   ? "activate"
+                               : kind == HandlerKind::deactivate ? "deactivate"
+                                                                 : "cleanup";
+            emit(Severity::error, "plugin '" + b.name + "' (" + b.desc->name + "): " + when + ": " + why);
+            set_health(b, HealthSource::lifecycle, Health::error, std::string(when) + ": " + why);
+        }
+        return ok;
+    }
+
+    // Hot reload (§4.8): the files of plugins with ON_FILE_CHANGED, watched from configure to cleanup. The watch starts
+    // before the plugins read their files; changes seen until configure is done are held and replayed then, so a
+    // change written after a plugin's read is never missed. No file stamp is compared: Linux file times are coarse, and
+    // a same-size rewrite within one tick keeps size, mtime and inode.
+    std::vector<std::string> watched_paths() {
+        std::vector<std::string> paths;
+        for (auto& bp : blocks)
+            if (bp->desc->kind == BlockKind::fs_plugin && bp->desc->watches_file && bp->plugin) paths.push_back(bp->path);
+        return paths;
+    }
+    std::mutex tap_record_mu;
+    std::string tap_record_file;  // this configure's (§4.10)
+    std::string start_text;       // this configure's {start} (YYYYmmdd-HHMMSS)
+    std::mutex watch_mu;
+    bool watch_live = false;              // configure is done: changes go to the plugins at once
+    std::set<std::string> watch_early;    // changes seen before that
+    void start_watching() {
+        {
+            std::lock_guard<std::mutex> lk(watch_mu);
+            watch_live = false;
+            watch_early.clear();
+        }
+        auto paths = watched_paths();
+        if (paths.empty()) return;
+        std::weak_ptr<Core> weak = shared_from_this();
+        watcher = std::make_unique<internal::FileWatcher>(paths, [weak](const std::string& path) {
+            if (auto self = weak.lock()) self->watch_event(path);
+        });
+    }
+    void watch_event(const std::string& path) {
+        {
+            std::lock_guard<std::mutex> lk(watch_mu);
+            if (!watch_live) {
+                watch_early.insert(path);
+                return;
+            }
+        }
+        file_changed(path);
+    }
+    void watch_go_live() {  // configure is done: replay what changed meanwhile
+        std::set<std::string> early;
+        {
+            std::lock_guard<std::mutex> lk(watch_mu);
+            watch_live = true;
+            early.swap(watch_early);
+        }
+        for (const auto& p : early) file_changed(p);
+    }
+    void stop_watching() { watcher.reset(); }  // joins: no callback runs afterwards
+
+    void file_changed(const std::string& path) {
+        std::shared_lock<std::shared_timed_mutex> lk(blocks_mu);
+        for (auto& bp : blocks) {
+            BlockRt& b = *bp;
+            if (b.desc->kind != BlockKind::fs_plugin || !b.desc->watches_file || !b.plugin || b.path != path) continue;
+            PluginCtx ctx(shared_from_this(), &b);
+            try {
+                std::lock_guard<std::mutex> pl(b.plugin_mu);
+                b.plugin->file_changed(ctx);
+            } catch (const std::exception& e) {
+                set_health(b, HealthSource::lifecycle, Health::error, std::string("ON_FILE_CHANGED threw: ") + e.what());
+            }
+        }
+    }
 
     void start_drivers() {
         std::lock_guard<std::mutex> rl(driver_restart_mu);  // a driver that ends at once may be restarted meanwhile
@@ -2572,9 +3431,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             const GraphSpec::Block* spec = nullptr;
             for (const auto& gb : g.blocks)
                 if (gb.name == b->name) spec = &gb;
-            if (spec && b->desc->mcap_player) {  // its files, topics and play settings (§4.7)
+            if (spec && b->desc->mcap_player) {  // its files and topics (§4.7)
                 b->replay.files = spec->files;
-                b->replay.params = spec->params;
                 for (const auto& [port, rp] : spec->ros) b->replay.topics[port] = rp.topic;
             }
             if (spec) {  // on_error (§5)
@@ -2583,11 +3441,16 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 b->max_restarts = spec->max_restarts;
                 b->restart_window = spec->restart_window;
             }
-            if (b->desc->kind == BlockKind::algorithm) {
+            const bool writes = b->desc->kind == BlockKind::fs_plugin && !b->desc->handlers.empty();  // §4.8
+            if (b->desc->kind == BlockKind::algorithm || writes) {
                 const auto& d = *b->desc;
-                const std::int64_t t0 = configure_detection() ? internal::process_threads() : 0;
-                b->inst = d.create();
-                if (t0 > 0) b->configure_created += internal::process_threads() - t0;
+                if (!writes) {
+                    const std::int64_t t0 = configure_detection() ? internal::process_threads() : 0;
+                    b->inst = d.create();
+                    if (t0 > 0) b->configure_created += internal::process_threads() - t0;
+                } else {
+                    b->writer = std::make_unique<WorkerPool>();
+                }
                 b->reentrant = d.options.reentrant;
                 b->n_in = d.inputs.size();
                 b->in = std::vector<InputRt>(d.inputs.size() + d.calls.size() + d.serves.size());
@@ -2611,6 +3474,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                     in.name = d.inputs[i].name;
                     in.trigger = d.inputs[i].trigger;
                     in.queue = model.queue[bi][i];
+                    in.coalesce = d.inputs[i].coalesce;
                     in.max_wait = model.max_wait[bi][i];
                     if (d.inputs[i].init) in.latest = d.inputs[i].init;
                     if (spec)
@@ -2631,7 +3495,69 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                     in.track = detect && in.trigger != Trigger::latest && !(in.max_wait && in.max_wait->unbounded);
             }
             if (b->desc->kind == BlockKind::ros_service_in) b->calls = std::vector<CallRt>(b->desc->calls.size());
+            // A driver's PARAMS port, or a plugin's without write ports (§4.8): a latest input, no handler
+            if (b->desc->kind == BlockKind::driver || (b->desc->kind == BlockKind::fs_plugin && !writes)) {
+                b->n_in = b->desc->inputs.size();
+                b->in = std::vector<InputRt>(b->n_in);
+                for (std::size_t i = 0; i < b->n_in; ++i) {
+                    b->in[i].name = b->desc->inputs[i].name;
+                    b->in[i].trigger = Trigger::latest;
+                }
+            }
+            if (b->desc->kind == BlockKind::resource) {  // the box makes its resource (§4.4)
+                b->resource = std::make_unique<ResourceRt>();
+                b->resource->name = b->name;
+                b->resource->type = b->desc->resources[0].type;
+                b->resource->value = b->desc->resources[0].create();
+                b->resource->node = b.get();
+                b->resource->cow = b->desc->resources[0].cow;
+                b->resource->file = b->desc->resources[0].file;
+                b->resource->port = &b->desc->resources[0];
+                if (auto it = box.resources.find(b->name); it != box.resources.end()) b->resource->spec = it->second;
+                if (auto it = box.resources.find(b->name); it != box.resources.end() && it->second.versioned && b->resource->cow) {
+                    b->resource->versioned = true;
+                    b->resource->max_retained = it->second.max_retained_tiles;
+                    b->resource->account = detail::new_tile_account();
+                    b->resource->cow->bind(b->resource->value.get(), b->resource->account);
+                }
+            }
+            if (b->desc->kind == BlockKind::fs_plugin) {
+                b->plugin = b->desc->create_plugin();
+                b->plugin_sent = std::vector<std::atomic<bool>>(b->desc->outputs.size());
+                if (spec) {
+                    b->uri = spec->uri;
+                    b->path = spec->path;
+                    b->path_pattern = spec->path;
+                    b->fragment = spec->fragment;
+                }
+            }
+            // An unconnected parameter port takes its DEFAULTs (§4.8; check() made sure every field has one)
+            for (std::size_t i = 0; i < b->desc->inputs.size() && i < b->in.size(); ++i) {
+                const auto& in = b->desc->inputs[i];
+                if (!in.params) continue;
+                bool connected = false;
+                for (const auto& e : model.edges) connected = connected || (e.to.block == bi && e.to.port == i);
+                if (connected) continue;
+                ParamNode empty;
+                empty.kind = ParamNode::Kind::map;
+                ParamDecoder dec(b->name + "." + in.name + " (DEFAULTs)");
+                if (auto v = in.params->decode(empty, dec)) b->in[i].latest = AnyMsg{in.type, Time{0}, nullptr, std::move(v)};
+            }
             blocks.push_back(std::move(b));
+        }
+        for (std::size_t bi = 0; bi < blocks.size(); ++bi) {  // resource ports: the resources of this box (§4.4)
+            BlockRt& b = *blocks[bi];
+            b.res.assign(b.desc->resources.size(), nullptr);
+            if (b.desc->kind == BlockKind::resource) continue;
+            for (std::size_t k = 0; k < b.res.size(); ++k) {
+                const auto& r = model.resource_of[bi][k];
+                if (!r || !blocks[*r]->resource) continue;
+                b.res[k] = blocks[*r]->resource.get();
+                if (b.desc->resources[k].write) {
+                    b.res[k]->writers.push_back(&b);
+                    b.res[k]->data_writer = true;
+                }
+            }
         }
         build_eos();
         rout = std::vector<RemoteOutRt>(model.remote_out.size());
@@ -2642,6 +3568,16 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             std::lock_guard<std::mutex> lk(tap_mu);
             taps.clear();
             for (const auto& ts : g.taps) {
+                if (!ts.resource.empty()) {  // a resource tap (§4.10)
+                    for (auto& bp : blocks)
+                        if (bp->resource && bp->name == ts.resource && !bp->resource->file) {
+                            TapRt& t = resource_tap_of(*bp);
+                            t.record = ts.record;
+                            t.publish = ts.publish;
+                            t.period_ns = ts.period ? ts.period->count() : 0;
+                        }
+                    continue;
+                }
                 std::string blk, port;
                 if (!internal::split_port_ref(ts.output, blk, port)) continue;
                 for (auto& bp : blocks) {
@@ -2684,6 +3620,8 @@ Container::Container(GraphSpec graph, Options options) : core_(std::make_shared<
     core_->stop_request = std::move(options.stop_request);
     if (!core_->stop_request) core_->self_stop = [this] { deactivate(); };  // stop_box without a ROS boundary
     auto& c = *core_;
+    internal::expand_sources(c.g, c.box_report);  // URI connections -> plugin instances (§4.8)
+    internal::expand_resources(c.g, c.box_report);  // box resources -> resource nodes and bindings (§4.4)
     c.box_name = internal::choose_box(c.g, options.box, c.box_report);
     if (c.box_name.empty()) c.box_name = options.box.empty() ? std::string(kDefaultBox) : options.box;  // for messages
     if (auto it = c.g.boxes.find(c.box_name); it != c.g.boxes.end()) c.box = it->second;
@@ -2696,13 +3634,20 @@ Container::~Container() {
         // Threads that did not return still use the core; keep it alive until the process is restarted (§5).
         core_->pool.detach();
         if (core_->tap_thread.joinable()) core_->tap_thread.detach();
-        for (auto& bp : core_->blocks)
+        for (auto& bp : core_->blocks) {
             if (bp->driver.joinable()) bp->driver.detach();
+            if (bp->writer) bp->writer->detach();
+        }
         if (core_->stopper.joinable()) core_->stopper.detach();
         new std::shared_ptr<Core>(core_);  // intentional leak
         return;
     }
     shutdown();
+}
+
+std::string Container::tap_record_path() const {
+    std::lock_guard<std::mutex> lk(core_->tap_record_mu);
+    return core_->tap_record_file;
 }
 
 LoadReport Container::validate() const {
@@ -2746,7 +3691,7 @@ Result Container::configure() {
         if (internal::box_of(blk) != c.box_name) continue;
         const auto* d = Registry::instance().find(blk.type);
         if (!d || !d->mcap_player || !d->check_replay) continue;
-        ReplayBinding rb{blk.files, {}, blk.params};
+        ReplayBinding rb{blk.files, {}};
         for (const auto& [port, rp] : blk.ros) rb.topics[port] = rp.topic;
         if (auto why = d->check_replay(*d, rb); !why.empty()) {
             c.emit(Severity::error, "block '" + blk.name + "': " + why);
@@ -2771,9 +3716,30 @@ Result Container::configure() {
         c.emit(Severity::warning, "box '" + c.box_name + "' has taps but no tap sink; tapped messages are serialized "
                                   "and discarded (run the box through the ROS boundary)");
     c.pool.start(c.box.workers, [core = &c] { core->apply_box_priority("worker"); });  // the pool lives in core
+    for (auto& bp : c.blocks)  // plugins' writer threads (§4.8): joined when the blocks go (cleanup)
+        if (bp->writer) bp->writer->start(1, [core = &c] { core->apply_box_priority("plugin writer"); });
     c.start_taps();
     c.dispatch = false;
-    if (!c.run_lifecycle(HandlerKind::configure)) {
+    // Filesystem sources first (§4.8): their values are there when the blocks configure
+    {  // plugin paths (§4.8): {box}, and {start} as the system time of this configure
+        const std::time_t t = std::time(nullptr);
+        std::tm tm{};
+        localtime_r(&t, &tm);
+        char start[32];
+        std::strftime(start, sizeof start, "%Y%m%d-%H%M%S", &tm);
+        c.start_text = start;
+        for (auto& bp : c.blocks)
+            if (bp->plugin) bp->path = internal::fill_path(bp->path_pattern, c.box_name, start);
+        std::lock_guard<std::mutex> tl(c.tap_record_mu);  // the tap recording (§4.10), an out:// file
+        c.tap_record_file = c.box.tap_record.empty()
+                                ? std::string()
+                                : internal::fill_path(internal::out_path(c.g.root, c.box.tap_record), c.box_name, start);
+    }
+    c.start_watching();  // hot reload (§4.8), until cleanup: before the plugins read their files
+    const bool files_ok = c.open_files(c.start_text);  // fw::File and store: (§4.4), before the blocks
+    if (!files_ok || !c.run_plugins(HandlerKind::configure) || !c.run_lifecycle(HandlerKind::configure)) {
+        c.close_files(false);  // not clean: a user may have failed halfway
+        c.stop_watching();
         c.pool.stop();
         c.stop_taps();
         ++c.generation;
@@ -2784,6 +3750,7 @@ Result Container::configure() {
         c.inputs_by_name.clear();
         return Result::error;
     }
+    c.watch_go_live();
     c.state = LifecycleState::inactive;
     return Result::ok;
 }
@@ -2795,8 +3762,8 @@ Result Container::activate() {
         c.emit(Severity::error, "activate: the box is not inactive");
         return Result::error;
     }
-    if (!c.run_lifecycle(HandlerKind::activate)) return Result::error;
-    // M4: filesystem sources send their initial values here, before drivers and timers start (§5)
+    if (!c.run_plugins(HandlerKind::activate) || !c.run_lifecycle(HandlerKind::activate)) return Result::error;
+    // Filesystem sources sent their values at configure (§4.8); drivers and timers start below (§5)
     {
         const std::int64_t now_ros = c.clock->now().ns;  // input_timeout counts from activate (§5)
         for (auto& bp : c.blocks) {
@@ -2927,8 +3894,9 @@ Result Container::deactivate() {
     c.stop_timer();
     c.dispatch = false;
 
-    // 3. lifecycle callback
+    // 3. lifecycle callback, then the filesystem plugins' (they serve the blocks to the end)
     c.run_lifecycle(HandlerKind::deactivate);
+    c.run_plugins(HandlerKind::deactivate);
     c.state = LifecycleState::inactive;
     return Result::ok;
 }
@@ -2940,7 +3908,10 @@ Result Container::cleanup() {
         c.emit(Severity::error, "cleanup: the box is not inactive");
         return Result::error;
     }
-    c.run_lifecycle(HandlerKind::cleanup);
+    c.stop_watching();  // no reload while the plugins clean up
+    const bool users_clean = c.run_lifecycle(HandlerKind::cleanup);
+    c.run_plugins(HandlerKind::cleanup);
+    c.close_files(users_clean);  // after all users (§4.4): the clean mark, store: saved
     c.pool.stop();
     c.stop_taps();  // the queue is empty or was dropped by deactivate
     ++c.generation;  // replies to calls of this run are ignored from now on
@@ -3214,6 +4185,8 @@ void Container::remote_input_ended(std::size_t remote_in) {
 
 bool Container::eos_done() const { return core_->eos_complete; }
 
+void Container::reload_file(const std::string& path) { core_->file_changed(path); }
+
 void Container::clock_changed() { core_->kick_timer(); }
 
 bool Container::wait_quiescent(Duration timeout) {
@@ -3235,7 +4208,7 @@ std::string Container::set_tap(const std::string& output, bool record, bool publ
     if (c.blocks.empty()) return "box '" + c.box_name + "' is not configured";
     for (auto& bp : c.blocks) {
         if (bp->name != blk) continue;
-        if (auto why = internal::tap_problem(*bp->desc, blk, port, record, c.box_name, c.box.tap_dir); !why.empty())
+        if (auto why = internal::tap_problem(*bp->desc, blk, port, record, c.box_name, c.box.tap_record); !why.empty())
             return why;
         for (std::size_t j = 0; j < bp->desc->outputs.size(); ++j) {
             if (bp->desc->outputs[j].name != port) continue;
@@ -3249,6 +4222,31 @@ std::string Container::set_tap(const std::string& output, bool record, bool publ
     return "tap '" + output + "': block '" + blk + "' is not in box '" + c.box_name + "'";
 }
 
+std::string Container::set_resource_tap(const std::string& resource, bool record, bool publish, Duration period) {
+    auto& c = *core_;
+    std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
+    if (c.blocks.empty()) return "box '" + c.box_name + "' is not configured";
+    for (auto& bp : c.blocks) {
+        if (!bp->resource || bp->name != resource) continue;
+        const bool on = record || publish;
+        if (on)
+            if (auto why = internal::resource_tap_problem(*bp->desc, resource, record, period, c.box_name, c.box.tap_record);
+                !why.empty())
+                return why;
+        std::lock_guard<std::mutex> tl(c.tap_mu);
+        if (bp->resource->file) return "tap on resource '" + resource + "': it is a fw::File; a file is not tapped";
+        TapRt& t = c.resource_tap_of(*bp);
+        if (on) t.period_ns = period.count();
+        t.next_ns = 0;  // sampled from now on
+        t.record = record;
+        t.publish = publish;
+        lk.unlock();
+        c.kick_timer();
+        return {};
+    }
+    return "tap on resource '" + resource + "': box '" + c.box_name + "' has no resource of that name";
+}
+
 std::vector<TapEndpoint> Container::taps() const {
     auto& c = *core_;
     std::lock_guard<std::mutex> lk(c.tap_mu);
@@ -3257,6 +4255,7 @@ std::vector<TapEndpoint> Container::taps() const {
         TapEndpoint ep = t->ep;
         ep.record = t->record;
         ep.publish = t->publish;
+        ep.period = Duration{t->period_ns.load()};
         r.push_back(std::move(ep));
     }
     return r;
@@ -3301,7 +4300,7 @@ BoxStats Container::stats() const {
         if (bp->is_driver()) continue;
         for (std::size_t i = 0; i < bp->in.size(); ++i) {
             const auto& in = bp->in[i];
-            s.ports.push_back({bp->name, in.name, in.received.get(), in.dropped.get(), in.discarded.get(),
+            s.ports.push_back({bp->name, in.name, in.received.get(), in.dropped.get(), in.coalesced.get(), in.discarded.get(),
                                in.expired.get(), in.track, in.records.load(std::memory_order_relaxed), in.wait.snapshot(),
                                in.blocked.snapshot()});
         }
@@ -3309,6 +4308,21 @@ BoxStats Container::stats() const {
             const auto& cr = bp->calls[k];
             s.calls.push_back({bp->name, bp->desc->calls[k].name, cr.sent.get(), cr.ok.get(), cr.failed.get(), cr.timeouts.get(),
                                cr.unavailable.get(), cr.busy.get(), cr.abandoned.get(), cr.late.get(), cr.orphaned.get()});
+        }
+        if (bp->writer) {  // a plugin's writes (§4.8)
+            PluginWriteStats pw;
+            pw.block = bp->name;
+            for (const auto& hr : bp->h) pw.writes += hr.calls.get();
+            for (std::size_t i = 0; i < bp->n_in; ++i) pw.dropped += bp->in[i].dropped.get();
+            pw.bytes = bp->bytes_written.get();
+            pw.write = bp->write_time.snapshot();
+            {
+                std::lock_guard<std::mutex> bl(bp->mu);
+                pw.max_queued = bp->max_queued;
+            }
+            for (const auto& h : s.health)
+                if (h.block == bp->name && h.health != Health::ok) pw.last_error = h.message;
+            s.plugin_writes.push_back(std::move(pw));
         }
         for (std::size_t k = 0; k < bp->h.size(); ++k) {
             const auto& hr = bp->h[k];
@@ -3355,10 +4369,35 @@ BoxStats Container::stats() const {
         std::lock_guard<std::mutex> tl(c.tap_mu);
         for (const auto& t : c.taps)
             s.taps.push_back({t->ep.block, t->ep.port, t->ep.topic, t->record, t->publish, t->queued.get(), t->written.get(),
-                              t->dropped.get(), t->failed.get(), t->stamp_invalid.get(), t->bytes.get()});
+                              t->dropped.get(), t->failed.get(), t->stamp_invalid.get(), t->bytes.get(), t->sampled.get(),
+                              t->unchanged.get()});
     }
     for (auto& bp : c.blocks)
         s.threads.push_back({bp->name, bp->threads, bp->pool_size.load(), bp->configure_created});
+    for (auto& bp : c.blocks) {
+        if (!bp->resource) continue;
+        auto& r = *bp->resource;
+        std::uint64_t version;
+        {
+            std::lock_guard<std::mutex> rl(r.mu);
+            version = r.version;
+        }
+        ResourceStats rs{r.name, std::string(r.type), r.reads.get(), r.writes.get(), version, r.wait.snapshot(), r.hold.snapshot()};
+        if (r.versioned) {
+            const auto t = c.tiles_of(r);
+            rs.versioned = true;
+            rs.tiles = t.tiles;
+            rs.bytes = t.bytes;
+            rs.retained_tiles = t.retained_tiles;
+            rs.retained_bytes = t.retained_bytes;
+        }
+        s.resources.push_back(std::move(rs));
+    }
+    {
+        const auto t = detail::tile_totals();
+        s.tiles_total = t.tiles;
+        s.tile_bytes_total = t.bytes;
+    }
     {
         std::lock_guard<std::mutex> tl(c.thread_mu);
         s.process_threads = {c.thread_baseline >= 0 && internal::active_boxes() <= 1, c.thread_current, c.thread_baseline,
