@@ -24,7 +24,8 @@ struct EdgeRef {
 
 struct Model {
     std::vector<const BlockDescriptor*> desc;                    // per block instance
-    // Descriptors adjusted by the graph (a ros_service_in's TIMEOUT / MAX_INFLIGHT), owned here; desc points to them
+    // Descriptors adjusted by the graph (a ros_service_in's TIMEOUT / MAX_INFLIGHT, a built-in block's T, init: and
+    // STREAM), owned here; desc points to them
     std::vector<std::shared_ptr<const BlockDescriptor>> owned;
     std::vector<std::string> names;                              // per block instance
     std::vector<std::string> box;                                // per block instance: its process box
@@ -101,6 +102,19 @@ std::string tap_problem(const BlockDescriptor& d, const std::string& block, cons
 
 // Splits "block.port"; false when malformed
 bool split_port_ref(const std::string& ref, std::string& block, std::string& port);
+
+// What the type variable of a generic block instance resolved to (§4.6)
+struct ResolvedType {
+    TypeId type, wire;
+    bool stamped = false;
+    const WireCodec* codec = nullptr;
+    TypeId view;
+    const WireCodec* view_codec = nullptr;
+};
+// The type of each block's variable (empty: none, or nothing fixes it), from the connections between block ports.
+// desc: per g.blocks, null when unknown. report (optional) receives conflicts and variables left unresolved.
+std::vector<std::optional<ResolvedType>> resolve_type_vars(const GraphSpec& g, const std::vector<const BlockDescriptor*>& desc,
+                                                           LoadReport* report);
 
 // Resolves names and edges; reports unknown blocks / ports, type mismatches and fan-in as errors.
 Model resolve(const GraphSpec& g, LoadReport& report);

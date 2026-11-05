@@ -3,6 +3,7 @@
 #include <cctype>
 #include <functional>
 #include <map>
+#include <numeric>
 #include <set>
 #include <sstream>
 #include <thread>
@@ -481,6 +482,68 @@ std::vector<std::size_t> find_wait_cycle(const WaitGraph& w) {
     return {};
 }
 
+std::vector<std::optional<ResolvedType>> resolve_type_vars(const GraphSpec& g, const std::vector<const BlockDescriptor*>& desc,
+                                                           LoadReport* report) {
+    // A block instance has one variable. A connection between two generic ports makes their variables one (union-find);
+    // a connection to a concrete port gives the set a type. Nearly linear in blocks + connections.
+    std::map<std::string, std::size_t> index;
+    for (std::size_t b = 0; b < g.blocks.size(); ++b) index.emplace(g.blocks[b].name, b);
+    std::vector<std::size_t> parent(g.blocks.size());
+    std::iota(parent.begin(), parent.end(), std::size_t{0});
+    const auto root = [&](std::size_t x) {
+        while (parent[x] != x) x = parent[x] = parent[parent[x]];
+        return x;
+    };
+    struct Fixed {
+        std::size_t block;
+        ResolvedType type;
+        const GraphSpec::Edge* edge;
+    };
+    std::vector<Fixed> fixed;
+    for (const auto& e : g.edges) {
+        std::string fb, fp, tb, tp;
+        if (!split_ref(e.from, fb, fp) || !split_ref(e.to, tb, tp)) continue;
+        const auto fi = index.find(fb), ti = index.find(tb);
+        if (fi == index.end() || ti == index.end() || !desc[fi->second] || !desc[ti->second]) continue;
+        const auto out = find_output(*desc[fi->second], fp);
+        const auto in = find_input(*desc[ti->second], tp);
+        if (!out || !in) continue;
+        const auto& op = desc[fi->second]->outputs[*out];
+        const auto& ip = desc[ti->second]->inputs[*in];
+        if (op.generic && ip.generic) parent[root(fi->second)] = root(ti->second);
+        else if (op.generic) fixed.push_back({fi->second, {ip.type, ip.wire, ip.stamped, ip.codec, {}, nullptr}, &e});
+        else if (ip.generic) fixed.push_back({ti->second, {op.type, op.wire, op.stamped, op.codec, op.view, op.view_codec}, &e});
+    }
+    std::vector<std::optional<ResolvedType>> of_root(g.blocks.size());
+    std::vector<const GraphSpec::Edge*> first(g.blocks.size(), nullptr);
+    for (const auto& f : fixed) {
+        const auto r = root(f.block);
+        auto& t = of_root[r];
+        if (!t) {
+            t = f.type;
+            first[r] = f.edge;
+        } else if (t->type != f.type.type) {
+            if (report)
+                report->errors.push_back("block '" + g.blocks[f.block].name + "': its type T would be both " + std::string(t->type) +
+                                         " ('" + first[r]->from + " -> " + first[r]->to + "') and " + std::string(f.type.type) +
+                                         " ('" + f.edge->from + " -> " + f.edge->to + "') (§4.6)");
+        } else {  // an input port does not know the view; a block built without ROS 2 does not know the codec
+            if (!t->codec) t->codec = f.type.codec;
+            if (t->view.empty()) t->view = f.type.view;
+            if (!t->view_codec) t->view_codec = f.type.view_codec;
+        }
+    }
+    std::vector<std::optional<ResolvedType>> result(g.blocks.size());
+    for (std::size_t b = 0; b < g.blocks.size(); ++b) {
+        if (!desc[b] || !desc[b]->has_generic_ports()) continue;
+        result[b] = of_root[root(b)];
+        if (!result[b] && report)
+            report->errors.push_back("block '" + g.blocks[b].name + "' (" + desc[b]->name + "): its type T cannot be resolved; "
+                                     "connect it to a port of a concrete type (§4.6)");
+    }
+    return result;
+}
+
 Model resolve(const GraphSpec& g, LoadReport& report) {
     Model m;
     std::map<std::string, std::size_t> index;
@@ -511,6 +574,52 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
         m.box.push_back(box_of(blk));
     }
     if (!report.ok()) return m;
+
+    // Built-in blocks (§4.6): their T, init: and op: go into the instance's own descriptor, so cross-box connections,
+    // taps and the checks below see ordinary ports
+    std::vector<BlockDescriptor*> adjusted(m.desc.size(), nullptr);
+    {
+        const auto types = resolve_type_vars(g, m.desc, &report);
+        for (std::size_t b = 0; b < m.desc.size(); ++b) {
+            if (!m.desc[b]->builtin && g.blocks[b].init.empty() && g.blocks[b].op.empty()) continue;
+            auto own = std::make_shared<BlockDescriptor>(*m.desc[b]);
+            if (const auto& t = types[b]) {
+                for (auto& p : own->inputs)
+                    if (p.generic) {
+                        p.type = t->type;
+                        p.wire = t->wire;
+                        p.stamped = t->stamped;
+                        p.codec = t->codec;
+                    }
+                for (auto& p : own->outputs)
+                    if (p.generic) {
+                        p.type = t->type;
+                        p.wire = t->wire;
+                        p.stamped = t->stamped;
+                        p.codec = t->codec;
+                        p.view = t->view;
+                        p.view_codec = t->view_codec;
+                    }
+            }
+            for (const auto& [port, value] : g.blocks[b].init) {
+                const auto in = find_input(*own, port);
+                if (!in || !own->inputs[*in].graph_init) {
+                    report.errors.push_back("block '" + g.blocks[b].name + "': init: applies to the 'when' port of fw/Gate and "
+                                            "fw/Switch, not to '" + port + "' (a block's own initial value is INIT in its code, §4.6)");
+                    continue;
+                }
+                own->inputs[*in].init = AnyMsg{type_id<bool>(), Time{0}, nullptr, std::make_shared<bool>(value)};
+            }
+            if (!g.blocks[b].op.empty() && !own->graph_op)
+                report.errors.push_back("block '" + g.blocks[b].name + "': op: applies to fw/Compare, not to " + own->name + " (§4.6)");
+            if (own->specialize && (types[b] || !own->has_generic_ports()))
+                if (const auto why = own->specialize(*own, g.blocks[b].op); !why.empty())
+                    report.errors.push_back("block '" + g.blocks[b].name + "' (" + own->name + "): " + why + " (§4.6)");
+            adjusted[b] = own.get();
+            m.desc[b] = own.get();
+            m.owned.push_back(std::move(own));
+        }
+    }
 
     m.targets.resize(m.desc.size());
     m.queue.resize(m.desc.size());
@@ -595,13 +704,14 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
             continue;
         }
         if (fd->outputs[*out].type != td->inputs[*in].type) {
-            report.errors.push_back("edge '" + e.from + " -> " + e.to + "': type " + std::string(fd->outputs[*out].type) +
-                                    " does not match input type " + std::string(td->inputs[*in].type));
+            if (!fd->outputs[*out].generic && !td->inputs[*in].generic)  // otherwise: the conflict of its T, reported above
+                report.errors.push_back("edge '" + e.from + " -> " + e.to + "': type " + std::string(fd->outputs[*out].type) +
+                                        " does not match input type " + std::string(td->inputs[*in].type));
             continue;
         }
         if (++fan_in[ti->second][*in] == 2) {
             report.errors.push_back("input '" + e.to + "' has more than one upstream connection; fan-in is not supported, "
-                                    "add another input port or merge with Select (§4.3)");
+                                    "add another input port or merge with fw/Merge (§4.3)");
         }
         m.edges.push_back({{fi->second, *out}, {ti->second, *in}});
         m.edge_qos.push_back(e.qos);
@@ -609,6 +719,39 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
             report.warnings.push_back(what + "a QoS override applies to cross-box connections only; this one is inside box '" +
                                       m.box[fi->second] + "'");
         m.targets[fi->second][*out].push_back({ti->second, *in});
+    }
+
+    // STREAM(n) through built-in blocks (§4.6), or the input after one falls back to depth 1 and silently drops data.
+    // Each message on a trigger input can make one output message, so the outputs carry the sum over the trigger inputs,
+    // a trigger input without STREAM counting as its default depth 1. Upstream first; a built-in block on a trigger
+    // cycle is never reached, and R1 rejects that graph.
+    {
+        std::vector<std::vector<const EdgeRef*>> into(m.desc.size());
+        std::vector<std::size_t> pending(m.desc.size(), 0), ready;
+        for (const auto& e : m.edges)
+            if (adjusted[e.to.block] && m.desc[e.to.block]->inputs[e.to.port].trigger != Trigger::latest) {
+                into[e.to.block].push_back(&e);
+                if (adjusted[e.from.block]) ++pending[e.to.block];
+            }
+        for (std::size_t b = 0; b < m.desc.size(); ++b)
+            if (adjusted[b] && pending[b] == 0) ready.push_back(b);
+        while (!ready.empty()) {
+            const auto b = ready.back();
+            ready.pop_back();
+            std::size_t sum = 0;
+            bool any = false;
+            for (const auto* e : into[b]) {
+                const auto& s = m.desc[e->from.block]->outputs[e->from.port].stream;
+                sum += s ? *s : 1;
+                any = any || s;
+            }
+            for (std::size_t j = 0; j < adjusted[b]->outputs.size(); ++j) {
+                if (any) adjusted[b]->outputs[j].stream = sum;
+                for (const auto& t : m.targets[b][j])
+                    if (adjusted[t.block] && m.desc[t.block]->inputs[t.port].trigger != Trigger::latest && --pending[t.block] == 0)
+                        ready.push_back(t.block);
+            }
+        }
     }
 
     // Effective queues: graph override > registration > upstream STREAM(n) > default (§4.3)
@@ -1016,14 +1159,23 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         }
     }
 
-    // M1 scope and lifecycle USES
+    // Sync options without sync ports; a sync port without upstream never aligns (§4.3)
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         const auto& d = *m.desc[b];
         const auto& name = g.blocks[b].name;
-        for (const auto& in : d.inputs) {
-            if (in.trigger == Trigger::sync)
-                report.errors.push_back("block '" + name + "': sync input '" + in.name + "' is not supported until M5");
+        bool any_sync = false;
+        for (std::size_t i = 0; i < d.inputs.size(); ++i) {
+            if (d.inputs[i].trigger != Trigger::sync) continue;
+            any_sync = true;
+            bool connected = false;
+            for (const auto& e : m.edges)
+                if (e.to.block == b && e.to.port == i) connected = true;
+            if (!connected)
+                report.errors.push_back("block '" + name + "': sync input '" + d.inputs[i].name +
+                                        "' is not connected; its group could never align");
         }
+        if (!any_sync && (d.options.sync_exact || d.options.sync_slop))
+            report.errors.push_back("block '" + name + "': SYNC_EXACT / SYNC_SLOP need sync ports");
     }
 
     // Unconnected inputs
@@ -1151,6 +1303,31 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         for (std::size_t k = 0; k < cycle.size(); ++k) os << node_name(g, m, hg, cycle[k]) << " -> ";
         os << node_name(g, m, hg, cycle.front()) << "; make one connection on the cycle latest";
         report.errors.push_back(os.str());
+    }
+    // R3 (§4.3): no sync port on a cycle, whatever its connections (latest and call connections count)
+    {
+        std::vector<char> seen(hg.nodes.size());
+        std::vector<std::size_t> stack;
+        for (const auto& t : hg.triggers) {
+            if (m.desc[t.port.block]->inputs[t.port.port].trigger != Trigger::sync) continue;
+            std::fill(seen.begin(), seen.end(), 0);
+            stack.assign(1, t.to);
+            seen[t.to] = 1;
+            while (!stack.empty() && !seen[t.from]) {
+                const auto u = stack.back();
+                stack.pop_back();
+                for (auto v : hg.any_out[u])
+                    if (!seen[v]) {
+                        seen[v] = 1;
+                        stack.push_back(v);
+                    }
+            }
+            if (seen[t.from])
+                report.errors.push_back("R3: sync input '" + g.blocks[t.port.block].name + "." +
+                                        m.desc[t.port.block]->inputs[t.port.port].name + "' (from " +
+                                        node_name(g, m, hg, t.from) + ") is on a cycle and could never align; use a "
+                                        "latest input instead");
+        }
     }
     // R6 (§4.3 EOS): the wait graph must have no cycle. Data handlers' cycles are R1's; what is left are outputs of
     // ON_EOS / PERIOD, which end only with their block.

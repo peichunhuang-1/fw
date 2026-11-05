@@ -142,6 +142,11 @@ struct ReentrantOpt {};
 struct ThreadsOpt { std::size_t n; };
 struct RestartProcessOpt {};
 struct SyncExactOpt {};
+struct SyncSlopOpt {
+    Duration t;
+    template <class R, class P>
+    explicit SyncSlopOpt(std::chrono::duration<R, P> d) : t(std::chrono::duration_cast<Duration>(d)) {}
+};
 // Placeholder after a reported keyword error, so the user sees only the FW_PP_ERROR message
 struct BadKeyword {};
 
@@ -385,10 +390,13 @@ inline void apply_block(BlockOptions& b, MaxWaitOpt o) { b.max_wait = o.w; }
 inline void apply_block(BlockOptions& b, ThreadsOpt o) { b.threads = o.n; }
 inline void apply_block(BlockOptions& b, RestartProcessOpt) { b.restart_process = true; }
 inline void apply_block(BlockOptions& b, SyncExactOpt) { b.sync_exact = true; }
+inline void apply_block(BlockOptions& b, SyncSlopOpt o) { b.sync_slop = o.t; }
 inline void apply_block(BlockOptions&, BadKeyword) {}
 
 template <class... Opts>
 OptionsClause<Opts...> make_options(Opts... opts) {
+    static_assert(count_same<SyncExactOpt, Opts...> == 0 || count_same<SyncSlopOpt, Opts...> == 0,
+                  "fw: SYNC_SLOP applies to approximate matching; SYNC_EXACT has no slop (§4.3)");
     OptionsClause<Opts...> c;
     (apply_block(c.opts, opts), ...);
     return c;
@@ -418,6 +426,8 @@ template <class Fn, class U, class E> struct OnEosClause { Fn fn; const char* fn
 template <HandlerKind K, class Fn, class U> struct LifecycleClause { Fn fn; const char* fn_name; };
 template <class Port, class Fn, class U, class E> struct CallsClause { Port port; Fn fn; const char* fn_name; };
 template <class Port, class Fn, class U, class E> struct ServesClause { Port port; Fn fn; const char* fn_name; };
+template <class Ports, class Fn, class U, class E> struct OnSyncClause { Ports ports; Fn fn; const char* fn_name; };
+template <class Fn, class U, class E> struct SyncTimeoutClause { Duration timeout; Fn fn; const char* fn_name; };
 
 inline void apply_h(std::optional<MaxWait>& mw, bool&, MaxWaitOpt o) { mw = o.w; }
 inline void apply_h(std::optional<MaxWait>&, bool& c, catchup_t) { c = true; }
@@ -431,7 +441,7 @@ constexpr bool single_uses_emits() { return count_inst<Uses, Os...> <= 1 && coun
 template <class Port, class Fn, class... Os>
 auto make_on(Port port, Fn fn, const char* fn_name, Os... os) {
     static_assert(std::is_same_v<typename Port::policy, trigger_t>,
-                  "fw: ON takes one trigger port; a group of sync ports goes in ON_SYNC (M5)");
+                  "fw: ON takes one trigger port; a group of sync ports goes in ON_SYNC");
     static_assert(single_uses_emits<Os...>(), "fw: USES and EMITS may each appear at most once per handler");
     static_assert(count_same<catchup_t, Os...> == 0, "fw: catchup belongs to ON_PERIOD / PERIOD, not ON");
     std::optional<MaxWait> mw;
@@ -441,6 +451,31 @@ auto make_on(Port port, Fn fn, const char* fn_name, Os... os) {
     if (mw) port.desc.max_wait = mw;  // ON(..., MAX_WAIT(t)) applies to its trigger port
     return OnClause<Port, Fn, typename first_inst<Uses, Os...>::type, typename first_inst<Emits, Os...>::type>{
         std::move(port), fn, fn_name};
+}
+
+template <class... Ps> std::tuple<Ps...> make_sync_ports(Ps... ps) { return {std::move(ps)...}; }
+
+template <class... Ps, class Fn, class... Os>
+auto make_on_sync(std::tuple<Ps...> ports, Fn fn, const char* fn_name, Os... os) {
+    static_assert(sizeof...(Ps) >= 2, "fw: ON_SYNC aligns two or more ports; a single port goes in ON (§4.3)");
+    static_assert(single_uses_emits<Os...>(), "fw: USES and EMITS may each appear at most once per handler");
+    static_assert(count_same<catchup_t, Os...> == 0, "fw: catchup belongs to ON_PERIOD / PERIOD, not ON_SYNC");
+    std::optional<MaxWait> mw;
+    bool catchup = false;
+    (apply_h(mw, catchup, os), ...);
+    (void)catchup;
+    if (mw) std::get<0>(ports).desc.max_wait = mw;  // the group's detection is kept on its first port
+    return OnSyncClause<std::tuple<Ps...>, Fn, typename first_inst<Uses, Os...>::type,
+                        typename first_inst<Emits, Os...>::type>{std::move(ports), fn, fn_name};
+}
+
+template <class R, class P, class Fn, class... Os>
+auto make_sync_timeout(std::chrono::duration<R, P> t, Fn fn, const char* fn_name, Os...) {
+    static_assert(single_uses_emits<Os...>(), "fw: USES and EMITS may each appear at most once per handler");
+    static_assert(count_same<catchup_t, Os...> == 0 && count_same<MaxWaitOpt, Os...> == 0,
+                  "fw: SYNC_TIMEOUT takes only USES and EMITS");
+    return SyncTimeoutClause<Fn, typename first_inst<Uses, Os...>::type, typename first_inst<Emits, Os...>::type>{
+        std::chrono::duration_cast<Duration>(t), fn, fn_name};
 }
 
 template <class Port, class Fn, class... Os>
@@ -501,6 +536,10 @@ auto make_lifecycle(Fn fn, const char* fn_name, Os...) {
 // ---- Clause classification ----
 template <class T> struct is_on : std::false_type {};
 template <class P, class F, class U, class E> struct is_on<OnClause<P, F, U, E>> : std::true_type {};
+template <class T> struct is_on_sync : std::false_type {};
+template <class P, class F, class U, class E> struct is_on_sync<OnSyncClause<P, F, U, E>> : std::true_type {};
+template <class T> struct is_sync_timeout : std::false_type {};
+template <class F, class U, class E> struct is_sync_timeout<SyncTimeoutClause<F, U, E>> : std::true_type {};
 template <class T> struct is_on_period : std::false_type {};
 template <class F, class U, class E> struct is_on_period<OnPeriodClause<F, U, E>> : std::true_type {};
 template <class T> struct is_on_eos : std::false_type {};
@@ -526,7 +565,11 @@ template <class F, class U, class E> struct uses_t<OnEosClause<F, U, E>> { using
 template <HandlerKind K, class F, class U> struct uses_t<LifecycleClause<K, F, U>> { using type = U; };
 template <class P, class F, class U, class E> struct uses_t<CallsClause<P, F, U, E>> { using type = U; };
 template <class P, class F, class U, class E> struct uses_t<ServesClause<P, F, U, E>> { using type = U; };
+template <class P, class F, class U, class E> struct uses_t<OnSyncClause<P, F, U, E>> { using type = U; };
+template <class F, class U, class E> struct uses_t<SyncTimeoutClause<F, U, E>> { using type = U; };
 template <class C> struct emits_t { using type = Emits<>; };
+template <class P, class F, class U, class E> struct emits_t<OnSyncClause<P, F, U, E>> { using type = E; };
+template <class F, class U, class E> struct emits_t<SyncTimeoutClause<F, U, E>> { using type = E; };
 template <class P, class F, class U, class E> struct emits_t<OnClause<P, F, U, E>> { using type = E; };
 template <class F, class U, class E> struct emits_t<OnPeriodClause<F, U, E>> { using type = E; };
 template <class F, class U, class E> struct emits_t<OnEosClause<F, U, E>> { using type = E; };
@@ -551,6 +594,8 @@ struct all_outputs_emitted<tlist<P...>, Cs...> : std::bool_constant<(emitted_by_
 
 // Ports of the ON clauses, in declaration order (they follow the INPUTS ports)
 template <class C> struct on_port_list { using type = tlist<>; };
+template <class... Ps, class F, class U, class E>
+struct on_port_list<OnSyncClause<std::tuple<Ps...>, F, U, E>> { using type = tlist<Ps...>; };
 template <class P, class F, class U, class E> struct on_port_list<OnClause<P, F, U, E>> { using type = tlist<P>; };
 template <class... Cs> struct on_ports { using type = typename tconcat<tlist<>, typename on_port_list<Cs>::type...>::type; };
 
@@ -607,6 +652,11 @@ template <std::size_t I> struct InSrc { static constexpr std::size_t index = I; 
 template <std::size_t J> struct OutSrc { static constexpr std::size_t index = J; };
 template <class S> struct is_in_src : std::false_type {};
 template <std::size_t I> struct is_in_src<InSrc<I>> : std::true_type {};
+// A sync port as SYNC_TIMEOUT sees it: fw::Optional, empty when that port had nothing (§4.3)
+template <std::size_t I> struct SyncOptSrc { static constexpr std::size_t index = I; };
+template <std::size_t I> struct is_in_src<SyncOptSrc<I>> : std::true_type {};
+template <class S> struct is_sync_opt_src : std::false_type {};
+template <std::size_t I> struct is_sync_opt_src<SyncOptSrc<I>> : std::true_type {};
 
 template <class InputList, std::size_t I>
 constexpr bool port_is_latest() {
@@ -690,6 +740,13 @@ template <class S> struct srv_of;
 template <template <class> class T, class Srv> struct srv_of<T<Srv>> { using type = Srv; };
 template <class P, std::size_t I>
 struct ArgFor<P, InSrc<I>> {
+    Arg<P> a;
+    explicit ArgFor(Invocation& inv) : a(inv.inputs[I]) {}
+    P get() { return a.get(); }
+    void collect(Invocation&) {}
+};
+template <class P, std::size_t I>
+struct ArgFor<P, SyncOptSrc<I>> {
     Arg<P> a;
     explicit ArgFor(Invocation& inv) : a(inv.inputs[I]) {}
     P get() { return a.get(); }
@@ -794,8 +851,11 @@ constexpr bool check_param() {
                           "check the parameter order (§4.1)");
             static_assert(std::is_same_v<typename tr::value_type, typename Port::type>,
                           "fw: parameter type differs from the type of the input port it is bound to");
-            static_assert(!is_optional_input(tr::kind) || std::is_same_v<typename Port::policy, latest_t>,
+            static_assert(!is_optional_input(tr::kind) || std::is_same_v<typename Port::policy, latest_t> ||
+                              is_sync_opt_src<S>::value,
                           "fw: fw::Optional input parameters are only allowed on latest ports (§4.3)");
+            static_assert(is_optional_input(tr::kind) || !is_sync_opt_src<S>::value,
+                          "fw: SYNC_TIMEOUT takes each sync port as fw::Optional<const T&>: a port may have nothing (§4.3)");
         } else {
             using Port = typename tat<S::index, OutputList>::type;
             static_assert(is_output(tr::kind),
@@ -934,14 +994,31 @@ std::vector<InputPortDesc> in_descs(const Ports& ports, std::index_sequence<I...
 template <class Ports, std::size_t... I>
 std::vector<OutputPortDesc> out_descs(const Ports& ports, std::index_sequence<I...>) { return {std::get<I>(ports).desc...}; }
 
-// Number of ON clauses among the first I clauses (index of an ON port after the INPUTS ports)
+// Number of ports the ON / ON_SYNC clauses declare among the first I clauses (index of their first port after the
+// INPUTS ports)
 template <std::size_t I, class... Cs>
 constexpr std::size_t on_ordinal() {
-    constexpr bool on[] = {is_on<Cs>::value..., false};
+    constexpr std::size_t on[] = {tlen<typename on_port_list<Cs>::type>::value..., 0};
     std::size_t n = 0;
-    for (std::size_t k = 0; k < I; ++k) n += on[k] ? 1 : 0;
+    for (std::size_t k = 0; k < I; ++k) n += on[k];
     return n;
 }
+
+// The clause index of ON_SYNC (the end when there is none) and its number of ports
+template <class... Cs>
+constexpr std::size_t on_sync_index() {
+    constexpr bool m[] = {is_on_sync<Cs>::value..., false};
+    std::size_t k = 0;
+    while (k < sizeof...(Cs) && !m[k]) ++k;
+    return k;
+}
+template <class... Cs>
+inline constexpr std::size_t sync_port_count =
+    (std::size_t{0} + ... + (is_on_sync<Cs>::value ? tlen<typename on_port_list<Cs>::type>::value : 0));
+
+template <template <std::size_t> class Src, std::size_t Base, class IS> struct src_range;
+template <template <std::size_t> class Src, std::size_t Base, std::size_t... K>
+struct src_range<Src, Base, std::index_sequence<K...>> { using type = tlist<Src<Base + K>...>; };
 
 template <template <class> class Pred, std::size_t I, class... Cs>
 constexpr std::size_t ordinal_of() {
@@ -959,8 +1036,8 @@ template <class P, class F, class U, class E> struct srv_or_void<ServesClause<P,
 template <class Cls, class InputList, class OutputList, class CallList, class ResList, std::size_t NI, std::size_t I,
           class... Cs, class C>
 void add_declared(BlockDescriptor& d, std::vector<Thunk>& thunks, const C& c) {
-    if constexpr (is_on<C>::value || is_on_period<C>::value || is_on_eos<C>::value || is_lifecycle<C>::value ||
-                  is_calls<C>::value || is_serves<C>::value) {
+    if constexpr (is_on<C>::value || is_on_sync<C>::value || is_sync_timeout<C>::value || is_on_period<C>::value ||
+                  is_on_eos<C>::value || is_lifecycle<C>::value || is_calls<C>::value || is_serves<C>::value) {
         static_assert(!std::is_void_v<Cls>,
                       "fw: ON, ON_PERIOD, ON_EOS, CALLS, SERVES and lifecycle callbacks need a class; use "
                       "FW_REGISTER_ALGORITHM_CLASS");
@@ -981,15 +1058,23 @@ void add_declared(BlockDescriptor& d, std::vector<Thunk>& thunks, const C& c) {
             h.calls = RU::calls();
             std::size_t first_use = 0;
             using Rest = typename tconcat<typename RU::srcs, typename RE::srcs>::type;
+            constexpr std::size_t NS = sync_port_count<Cs...>;
+            constexpr std::size_t sync_base = NI + on_ordinal<on_sync_index<Cs...>(), Cs...>();
             using Srcs = std::conditional_t<
                 is_on<C>::value, typename tconcat<tlist<InSrc<NI + on_ordinal<I, Cs...>()>>, Rest>::type,
+                std::conditional_t<
+                is_on_sync<C>::value,
+                typename tconcat<typename src_range<InSrc, sync_base, std::make_index_sequence<NS>>::type, Rest>::type,
+                std::conditional_t<
+                is_sync_timeout<C>::value,
+                typename tconcat<typename src_range<SyncOptSrc, sync_base, std::make_index_sequence<NS>>::type, Rest>::type,
                 std::conditional_t<
                     is_calls<C>::value, typename tconcat<tlist<ReplySrc<typename srv_or_void<C>::type>>, Rest>::type,
                     std::conditional_t<is_serves<C>::value,
                                        typename tconcat<tlist<ReqSrc<typename srv_or_void<C>::type>,
                                                               ResSrc<typename srv_or_void<C>::type>>,
                                                         Rest>::type,
-                                       Rest>>>;
+                                       Rest>>>>>;
             if constexpr (is_calls<C>::value) {
                 h.kind = HandlerKind::reply;
                 h.call_port = ordinal_of<is_calls, I, Cs...>();
@@ -1005,6 +1090,16 @@ void add_declared(BlockDescriptor& d, std::vector<Thunk>& thunks, const C& c) {
                 h.trigger_ports.push_back(NI + on_ordinal<I, Cs...>());
                 d.inputs.push_back(c.port.desc);
                 first_use = 1;
+            } else if constexpr (is_on_sync<C>::value) {
+                h.kind = HandlerKind::data;
+                for (std::size_t k = 0; k < NS; ++k) h.trigger_ports.push_back(sync_base + k);
+                std::apply([&](const auto&... port) { (d.inputs.push_back(port.desc), ...); }, c.ports);
+                first_use = NS;
+            } else if constexpr (is_sync_timeout<C>::value) {
+                h.kind = HandlerKind::data;  // it waits for and ends with the same ports as ON_SYNC
+                for (std::size_t k = 0; k < NS; ++k) h.trigger_ports.push_back(sync_base + k);
+                h.sync_timeout = c.timeout;
+                first_use = NS;
             } else if constexpr (is_on_period<C>::value) {
                 h.kind = HandlerKind::period;
                 h.period = c.spec;
@@ -1039,6 +1134,9 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
                       count_inst<ResourcesClause, Cs...> <= 1,
                   "fw: INPUTS, OUTPUTS, RESOURCES, OPTIONS and PERIOD may each appear at most once");
     static_assert(count_if<is_on_eos, Cs...> <= 1, "fw: ON_EOS may appear at most once");
+    static_assert(count_if<is_on_sync, Cs...> <= 1, "fw: a block has at most one group of sync ports (§4.1)");
+    static_assert(count_if<is_sync_timeout, Cs...> <= count_if<is_on_sync, Cs...>,
+                  "fw: SYNC_TIMEOUT needs ON_SYNC, and appears at most once (§4.1)");
     static_assert(count_same<PrefixClause, Cs...> == 0 && count_inst<FileChangedClause, Cs...> == 0,
                   "fw: PREFIX and ON_FILE_CHANGED belong to FW_REGISTER_FS_PLUGIN (§4.8)");
     static_assert(count_inst<ParamsClause, Cs...> == 0,
@@ -1059,8 +1157,8 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
     constexpr std::size_t NI = tlen<DeclIns>::value;
     constexpr std::size_t NO = tlen<OutputList>::value;
 
-    constexpr bool multi = count_if<is_on, Cs...> + count_if<is_on_period, Cs...> + count_if<is_calls, Cs...> +
-                               count_if<is_serves, Cs...> >
+    constexpr bool multi = count_if<is_on, Cs...> + count_if<is_on_sync, Cs...> + count_if<is_on_period, Cs...> +
+                               count_if<is_calls, Cs...> + count_if<is_serves, Cs...> >
                            0;
     constexpr bool has_period = count_inst<PeriodClause, Cs...> == 1;
     constexpr bool reentrant = options_reentrant<decltype(opts)>::value;
@@ -1112,7 +1210,7 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
         static_assert(!std::is_void_v<Cls>, "fw: ON / ON_PERIOD need a class; use FW_REGISTER_ALGORITHM_CLASS");
         static_assert(count_policy<trigger_t, DeclIns>::value == 0 && count_policy<sync_t, DeclIns>::value == 0,
                       "fw: with two or more data handlers, INPUTS holds only latest ports; declare each trigger port "
-                      "with ON (and a sync group with ON_SYNC, M5) (§4.1)");
+                      "with ON and a sync group with ON_SYNC (§4.1)");
         static_assert(!has_period, "fw: with ON / ON_PERIOD handlers, declare the timer with ON_PERIOD instead of PERIOD (§4.1)");
         static_assert(!reentrant,
                       "fw: FW_REENTRANT is only allowed on blocks with a single data handler (§4.1); to run queries "
@@ -1151,8 +1249,8 @@ BlockDescriptor build_function(const char* name, const Cs&... cs) {
 template <class Cls, class... Cs>
 BlockDescriptor build_class(const char* name, const Cs&... cs) {
     static_assert(std::is_class_v<Cls>, "fw: FW_REGISTER_ALGORITHM_CLASS needs a class");
-    constexpr bool multi = count_if<is_on, Cs...> + count_if<is_on_period, Cs...> + count_if<is_calls, Cs...> +
-                               count_if<is_serves, Cs...> >
+    constexpr bool multi = count_if<is_on, Cs...> + count_if<is_on_sync, Cs...> + count_if<is_on_period, Cs...> +
+                               count_if<is_calls, Cs...> + count_if<is_serves, Cs...> >
                            0;
     if constexpr (multi) {
         return build_block<Cls>(name, nullptr, cs...);
@@ -1192,6 +1290,8 @@ inline bool register_block(BlockDescriptor d, const char* file, int line) {
 #define FW_IS_CLAUSE_ON_DEACTIVATE(...) FW_PP_PROBE
 #define FW_IS_CLAUSE_ON_CLEANUP(...) FW_PP_PROBE
 #define FW_IS_CLAUSE_CALLS(...) FW_PP_PROBE
+#define FW_IS_CLAUSE_ON_SYNC(...) FW_PP_PROBE
+#define FW_IS_CLAUSE_SYNC_TIMEOUT(...) FW_PP_PROBE
 #define FW_IS_CLAUSE_SERVES(...) FW_PP_PROBE
 #define FW_IS_CLAUSE_PREFIX(...) FW_PP_PROBE
 #define FW_IS_CLAUSE_PARAMS(...) FW_PP_PROBE
@@ -1201,7 +1301,7 @@ inline bool register_block(BlockDescriptor d, const char* file, int line) {
 #define FW_DETAIL_CLAUSE(c) FW_PP_IIF(FW_PP_CHECK(FW_IS_CLAUSE_##c))(FW_DETAIL_CLAUSE_OK, FW_DETAIL_CLAUSE_BAD)(c)
 #define FW_DETAIL_CLAUSE_OK(c) FW_CLAUSE_##c
 #define FW_DETAIL_CLAUSE_BAD(c) \
-    FW_PP_ERROR("fw: unknown clause; accepted are INPUTS, OUTPUTS, OPTIONS, PERIOD, ON, ON_PERIOD, ON_EOS, ON_CONFIGURE, ON_ACTIVATE, ON_DEACTIVATE, ON_CLEANUP, CALLS, SERVES, RESOURCES, PARAMS (drivers, filesystem plugins), PREFIX, ONE_INSTANCE and ON_FILE_CHANGED (filesystem plugins) (ON_SYNC and SYNC_TIMEOUT arrive with M5)") \
+    FW_PP_ERROR("fw: unknown clause; accepted are INPUTS, OUTPUTS, OPTIONS, PERIOD, ON, ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, ON_EOS, ON_CONFIGURE, ON_ACTIVATE, ON_DEACTIVATE, ON_CLEANUP, CALLS, SERVES, RESOURCES, PARAMS (drivers, filesystem plugins), PREFIX, ONE_INSTANCE and ON_FILE_CHANGED (filesystem plugins)") \
     ::fw::detail::BadKeyword {}
 #define FW_DETAIL_CLAUSES(...) __VA_OPT__(, FW_PP1_MAP(FW_DETAIL_CLAUSE, __VA_ARGS__))
 
@@ -1211,6 +1311,15 @@ inline bool register_block(BlockDescriptor d, const char* file, int line) {
 #define FW_CLAUSE_PERIOD(t, ...) ::fw::detail::make_period(t __VA_OPT__(, FW_PP2_MAP(FW_DETAIL_PERIOD_OPT, __VA_ARGS__)))
 #define FW_CLAUSE_ON(port, fn, ...) \
     ::fw::detail::make_on(FW_DETAIL_IN_PORT(port), fn, #fn __VA_OPT__(, FW_PP2_MAP(FW_DETAIL_HANDLER_OPT, __VA_ARGS__)))
+#define FW_CLAUSE_ON_SYNC(ports, fn, ...) \
+    ::fw::detail::make_on_sync(FW_DETAIL_SYNC_PORTS ports, fn, #fn __VA_OPT__(, FW_PP2_MAP(FW_DETAIL_HANDLER_OPT, __VA_ARGS__)))
+#define FW_DETAIL_SYNC_PORTS(...) ::fw::detail::make_sync_ports(FW_PP2_MAP(FW_DETAIL_SYNC_PORT, __VA_ARGS__))
+#define FW_DETAIL_SYNC_PORT(p) FW_DETAIL_SYNC_PORT_I p
+#define FW_DETAIL_SYNC_PORT_I(name, T, ...)                                                       \
+    __VA_OPT__(FW_PP3_SEQ(FW_DETAIL_CHECK_PORT_OPT, __VA_ARGS__))                                  \
+    ::fw::detail::in_port<T, FW_CSTR(name)>(::fw::detail::sync_t{} __VA_OPT__(, FW_PP3_MAP(FW_DETAIL_PORT_OPT, __VA_ARGS__)))
+#define FW_CLAUSE_SYNC_TIMEOUT(t, fn, ...) \
+    ::fw::detail::make_sync_timeout(t, fn, #fn __VA_OPT__(, FW_PP2_MAP(FW_DETAIL_HANDLER_OPT, __VA_ARGS__)))
 #define FW_CLAUSE_ON_PERIOD(t, fn, ...) \
     ::fw::detail::make_on_period(t, fn, #fn __VA_OPT__(, FW_PP2_MAP(FW_DETAIL_HANDLER_OPT, __VA_ARGS__)))
 #define FW_CLAUSE_ON_EOS(fn, ...) \
@@ -1319,16 +1428,18 @@ inline bool register_block(BlockDescriptor d, const char* file, int line) {
 #define FW_IS_BLOCK_OPT_THREADS(...) FW_PP_PROBE
 #define FW_IS_BLOCK_OPT_RESTART_PROCESS FW_PP_PROBE
 #define FW_IS_BLOCK_OPT_SYNC_EXACT FW_PP_PROBE
+#define FW_IS_BLOCK_OPT_SYNC_SLOP(...) FW_PP_PROBE
 #define FW_DETAIL_BLOCK_OPT(o) FW_PP_IIF(FW_PP_CHECK(FW_IS_BLOCK_OPT_##o))(FW_DETAIL_BLOCK_OPT_OK, FW_DETAIL_BLOCK_OPT_BAD)(o)
 #define FW_DETAIL_BLOCK_OPT_OK(o) FW_BLOCK_OPT_##o
 #define FW_DETAIL_BLOCK_OPT_BAD(o) \
-    FW_PP_ERROR("fw: unknown block option; expected FW_REENTRANT, MAX_WAIT(t), THREADS(n), RESTART_PROCESS or SYNC_EXACT") \
+    FW_PP_ERROR("fw: unknown block option; expected FW_REENTRANT, MAX_WAIT(t), THREADS(n), RESTART_PROCESS, SYNC_EXACT or SYNC_SLOP(t)") \
     ::fw::detail::BadKeyword {}
 #define FW_BLOCK_OPT_FW_REENTRANT ::fw::detail::ReentrantOpt{}
 #define FW_BLOCK_OPT_MAX_WAIT(t) ::fw::detail::MaxWaitOpt(t)
 #define FW_BLOCK_OPT_THREADS(n) ::fw::detail::ThreadsOpt{n}
 #define FW_BLOCK_OPT_RESTART_PROCESS ::fw::detail::RestartProcessOpt{}
 #define FW_BLOCK_OPT_SYNC_EXACT ::fw::detail::SyncExactOpt{}
+#define FW_BLOCK_OPT_SYNC_SLOP(t) ::fw::detail::SyncSlopOpt(t)
 
 // PERIOD options
 #define FW_IS_PERIOD_OPT_catchup FW_PP_PROBE

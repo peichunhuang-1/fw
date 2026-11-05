@@ -25,7 +25,7 @@ with open(manifest_path, "rb") as f:
 m = json.loads(raw)
 
 check(m["fw_manifest"] == 1 and m["package"] == "fw_sample", "header")
-check(m["abi"]["version"] == 6 and m["abi"]["arch"] in ("arm64", "amd64"), "abi")
+check(m["abi"]["version"] == 7 and m["abi"]["arch"] in ("arm64", "amd64"), "abi")
 lib_name = os.path.basename(lib)
 check(m["libraries"] == [{"path": "lib/fw_sample/" + lib_name, "blocks": ["Planner", "scale", "ticker"]}],
       "libraries: %s" % m["libraries"])
@@ -47,7 +47,7 @@ check(s["inputs"] == [
 check(s["outputs"] == [{"name": "y", "type": "fw/float64", "stream": 8, "guaranteed": False}], "scale outputs")
 check(s["prefix"] is None and s["one_instance"] is False and m["params"] == [], "no filesystem plugins, no parameter structures")
 check(s["resources"] == [] and s["handlers"][0]["resources"] == [], "no resources")
-check(s["options"] == {"reentrant": False, "threads": 2, "restart_process": False, "sync_exact": False,
+check(s["options"] == {"reentrant": False, "threads": 2, "restart_process": False, "sync_exact": False, "sync_slop_ns": None,
                        "max_wait_ns": "unbounded"}, "scale options: %s" % s["options"])
 check(s["ros"] is None and s["calls"] == [] and s["serves"] == [], "scale has no ROS / calls")
 check(len(s["handlers"]) == 1 and s["handlers"][0]["triggers"] == ["x"] and s["handlers"][0]["emits"] == ["y"]

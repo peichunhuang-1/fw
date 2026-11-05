@@ -11,6 +11,29 @@ void optional_in(fw::Optional<const int&>, int&) {}
 void map_in(const std::map<int, int>&, int&) {}
 void map_out(const int&, std::map<int, int>&) {}
 
+struct SyncCases {
+    void on_one(const int&) {}
+    void on_two(const int&, const int&) {}
+    void on_opt(fw::Optional<const int&>, fw::Optional<const int&>) {}
+    void on_plain(const int&, const int&) {}
+};
+
+#if defined(CASE_on_sync_one_port)
+FW_REGISTER_ALGORITHM_CLASS(SyncCases, ON_SYNC((("a", int)), &SyncCases::on_one));
+#elif defined(CASE_sync_timeout_alone)
+FW_REGISTER_ALGORITHM_CLASS(SyncCases, ON(("a", int, trigger), &SyncCases::on_one),
+                            SYNC_TIMEOUT(std::chrono::seconds(1), &SyncCases::on_one));
+#elif defined(CASE_sync_timeout_not_optional)
+FW_REGISTER_ALGORITHM_CLASS(SyncCases, ON_SYNC((("a", int), ("b", int)), &SyncCases::on_two),
+                            SYNC_TIMEOUT(std::chrono::seconds(1), &SyncCases::on_plain));
+#elif defined(CASE_slop_and_exact)
+FW_REGISTER_ALGORITHM_CLASS(SyncCases, ON_SYNC((("a", int), ("b", int)), &SyncCases::on_two),
+                            OPTIONS(SYNC_EXACT, SYNC_SLOP(std::chrono::seconds(1))));
+#elif defined(CASE_two_sync_groups)
+FW_REGISTER_ALGORITHM_CLASS(SyncCases, ON_SYNC((("a", int), ("b", int)), &SyncCases::on_two),
+                            ON_SYNC((("c", int), ("d", int)), &SyncCases::on_plain));
+#endif
+
 #if defined(CASE_two_triggers)
 FW_REGISTER_ALGORITHM(two_in, INPUTS(("a", int, trigger), ("b", int, trigger)), OUTPUTS(("o", int)));
 #elif defined(CASE_no_trigger)

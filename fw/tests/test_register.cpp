@@ -119,7 +119,9 @@ const T& value(const std::optional<fw::AnyMsg>& m) { return *static_cast<const T
 
 TEST_CASE(registry_has_all_blocks) {
     CHECK(fw::Registry::instance().errors().empty());
-    CHECK(fw::Registry::instance().names().size() == 10);
+    std::size_t own = 0;
+    for (const auto& n : fw::Registry::instance().names()) own += !fw::Registry::instance().find(n)->builtin;
+    CHECK(own == 10);
 }
 
 TEST_CASE(descriptor_ports_and_policies) {

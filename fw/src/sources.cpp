@@ -3,6 +3,7 @@
 // (a call into it). Done once when the container is created, so validation, configure and fw check
 // all see the same graph.
 #include <algorithm>
+#include <deque>
 #include <filesystem>
 #include <map>
 #include <set>
@@ -72,6 +73,12 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
     };
     std::vector<Use> uses;
     std::vector<std::size_t> dropped;
+    // A generic port (§4.6) connected to a URI: the plugin is made for the type the block's other connections give it
+    std::vector<const BlockDescriptor*> descs;
+    for (const auto& b : g.blocks) descs.push_back(Registry::instance().find(b.type));
+    const auto type_vars = resolve_type_vars(g, descs, nullptr);
+    std::deque<OutputPortDesc> resolved_out;
+    std::deque<InputPortDesc> resolved_in;
     std::vector<std::size_t> uri_to_uri;  // a parameter source into a plugin's PARAMS port
     for (auto& edge : g.edges)  // a queue belongs to a connection into a URI (a block's inputs: its queue:)
         if (edge.queue && edge.to.find("://") == std::string::npos) {
@@ -116,6 +123,21 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
             if (!out && !callp) {
                 report.errors.push_back(what + ": '" + edge.from + "' is not an output or call port of a block in the graph");
                 continue;
+            }
+            if (out && out->generic) {
+                const auto& t = type_vars[static_cast<std::size_t>(sb - g.blocks.data())];
+                if (!t) {
+                    report.errors.push_back(what + ": the type T of '" + sb->name + "' is not known; connect it to a port of a concrete type (§4.6)");
+                    continue;
+                }
+                auto& p = resolved_out.emplace_back(*out);
+                p.type = t->type;
+                p.wire = t->wire;
+                p.stamped = t->stamped;
+                p.codec = t->codec;
+                p.view = t->view;
+                p.view_codec = t->view_codec;
+                out = &p;
             }
             const bool is_call = callp != nullptr;
             // The type written: the output's, or a WriteFile<T> call's T (§4.8)
@@ -162,6 +184,19 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
         if (!target) {
             report.errors.push_back(what + ": '" + edge.to + "' is not an input of a block in the graph");
             continue;
+        }
+        if (target->generic) {
+            const auto& t = type_vars[static_cast<std::size_t>(tb - g.blocks.data())];
+            if (!t) {
+                report.errors.push_back(what + ": the type T of '" + tb->name + "' is not known; connect it to a port of a concrete type (§4.6)");
+                continue;
+            }
+            auto& p = resolved_in.emplace_back(*target);
+            p.type = t->type;
+            p.wire = t->wire;
+            p.stamped = t->stamped;
+            p.codec = t->codec;
+            target = &p;
         }
         std::string why;
         const BlockDescriptor* p = Registry::instance().plugin(u.prefix, *target, why);

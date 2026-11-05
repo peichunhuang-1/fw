@@ -17,9 +17,10 @@ namespace fw {
 
 // ---- ABI (§5) ----
 // Descriptors carry an ABI tag; fw_container compares it with its own at load time and rejects mismatches.
-inline constexpr std::uint32_t kAbiVersion = 6;  // 2: port type information; 3: ROS boundary blocks, header stamps (M2);
+inline constexpr std::uint32_t kAbiVersion = 7;  // 2: port type information; 3: ROS boundary blocks, header stamps (M2);
                                                   // 4: source location (M3); 5: filesystem plugins, parameters (M4);
-                                                  // 6: plugin PARAMS / ONE_INSTANCE, resource serialization (M4 S9)
+                                                  // 6: plugin PARAMS / ONE_INSTANCE, resource serialization (M4 S9);
+                                                  // 7: sync groups, generic ports (M5)
 
 #if defined(__aarch64__)
 #define FW_ABI_ARCH "arm64"
@@ -47,6 +48,9 @@ struct AbiTag {
 inline constexpr AbiTag kAbiTag{kAbiVersion, FW_ABI_ARCH, FW_ABI_COMPILER};
 
 // ---- Ports ----
+// The type of a generic port until the graph resolves it (built-in blocks only, §4.6)
+inline constexpr TypeId kTypeVar = "T";
+
 enum class Trigger { trigger, latest, sync };
 enum class QueuePolicy { drop_oldest, drop_newest };
 
@@ -90,6 +94,8 @@ struct InputPortDesc {
     std::optional<MaxWait> max_wait;
     std::optional<AnyMsg> init;      // INIT(v)
     const ParamsSchema* params = nullptr;  // a FW_PARAMS type: the port takes parameters (§4.8)
+    bool generic = false;     // the type is the block instance's variable T (§4.6)
+    bool graph_init = false;  // the graph may set INIT: init: { when: true } (built-in `when` ports, §4.6)
 };
 
 struct OutputPortDesc {
@@ -103,6 +109,7 @@ struct OutputPortDesc {
     std::optional<std::size_t> stream;  // STREAM(n)
     bool guaranteed = false;  // filesystem plugins: GUARANTEED, a value is there once configure is done (§4.8)
     const ParamsSchema* params = nullptr;  // a FW_PARAMS type: its structure (config://, proposals, §4.8)
+    bool generic = false;  // the type is the block instance's variable T (§4.6)
 };
 
 // Call connections (§4.3)
@@ -221,6 +228,7 @@ struct HandlerDesc {
     std::vector<std::size_t> calls;          // call ports this handler may call (USES), indices into calls
     std::optional<std::size_t> call_port;    // kind == reply: its call port
     std::optional<std::size_t> serve_port;   // kind == serve: its serve port
+    std::optional<Duration> sync_timeout;    // SYNC_TIMEOUT (kind == data, the same ports as ON_SYNC, §4.3)
     std::vector<std::size_t> resources;      // resource ports it USES (the shorthand: all), indices into resources
 };
 
@@ -230,6 +238,7 @@ struct BlockOptions {
     std::size_t threads = 1;
     bool restart_process = false;
     bool sync_exact = false;
+    std::optional<Duration> sync_slop;  // SYNC_SLOP(t): the largest span of an approximate group (§4.3)
 };
 
 // ---- Execution ----
@@ -290,6 +299,11 @@ struct BlockDescriptor {
     AbiTag abi = kAbiTag;
     std::string name;
     BlockKind kind = BlockKind::algorithm;
+    bool builtin = false;  // compiled into libfw_core (§4.6): `fw manifest` lists it apart from the packages
+    // Built-in blocks that read the data (§4.6): called at load on the instance's own descriptor, its T resolved, with
+    // the graph's op:. Sets `create`; returns what is wrong, empty when it is usable.
+    std::string (*specialize)(BlockDescriptor& own, const std::string& op) = nullptr;
+    bool graph_op = false;  // the graph writes op: (fw/Compare)
     // Where the block is registered (__FILE__ / __LINE__ of the registration macro), for the manifest (§4.9)
     std::string source_file;
     int source_line = 0;
@@ -327,6 +341,12 @@ struct BlockDescriptor {
     // A filesystem plugin that only provides values (no write port): a source that never ends (§4.3). One with write
     // ports ends like an algorithm, once its upstreams ended and its writes are done (§4.8)
     bool source_plugin() const { return kind == BlockKind::fs_plugin && handlers.empty(); }
+
+    bool has_generic_ports() const {
+        for (const auto& p : inputs) if (p.generic) return true;
+        for (const auto& p : outputs) if (p.generic) return true;
+        return false;
+    }
 
     // Number of data handlers (ON / ON_PERIOD / shorthand); lifecycle callbacks do not count
     std::size_t data_handlers() const {

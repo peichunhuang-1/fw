@@ -30,6 +30,7 @@ add_library(fw_core SHARED
   src/tiled_map.cpp
   src/working_set.cpp
   src/data_file.cpp
+  src/builtin_blocks.cpp
 )
 target_link_libraries(fw_core PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 target_include_directories(fw_core PUBLIC
@@ -255,6 +256,12 @@ if(BUILD_TESTING)
   add_executable(test_resources tests/test_resources.cpp)
   target_link_libraries(test_resources PRIVATE fw_core)
   add_test(NAME resources COMMAND test_resources)
+  add_executable(test_sync tests/test_sync.cpp)
+  target_link_libraries(test_sync PRIVATE fw_core)
+  add_test(NAME sync COMMAND test_sync)
+  add_executable(test_builtin tests/test_builtin.cpp)
+  target_link_libraries(test_builtin PRIVATE fw_graph)
+  add_test(NAME builtin COMMAND test_builtin)
   add_executable(test_files tests/test_files.cpp)
   target_link_libraries(test_files PRIVATE fw_core)
   add_test(NAME files COMMAND test_files)
@@ -291,6 +298,11 @@ if(BUILD_TESTING)
   fw_compile_fail(comma_in_output_type "unknown port option.*using MyMap = std::map<K, V>")
   fw_compile_fail(misspelled_option "unknown port option")
   fw_compile_fail(misspelled_policy "invalid trigger policy")
+  fw_compile_fail(on_sync_one_port "ON_SYNC aligns two or more ports")
+  fw_compile_fail(sync_timeout_alone "SYNC_TIMEOUT needs ON_SYNC")
+  fw_compile_fail(sync_timeout_not_optional "SYNC_TIMEOUT takes each sync port as fw::Optional")
+  fw_compile_fail(slop_and_exact "SYNC_SLOP applies to approximate matching")
+  fw_compile_fail(two_sync_groups "at most one group of sync ports")
   fw_compile_fail(unknown_clause "unknown clause")
   fw_compile_fail(unknown_block_option "unknown block option")
   fw_compile_fail(stream_on_input "option not valid on an input port")

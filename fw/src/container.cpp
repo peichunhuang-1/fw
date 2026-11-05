@@ -26,6 +26,7 @@
 #include "file_watch.hpp"
 #include "model.hpp"
 #include "stats.hpp"
+#include "sync_match.hpp"
 #include "tap_ring.hpp"
 #include "threads.hpp"
 #include "fw/data_file.hpp"
@@ -155,6 +156,15 @@ struct Item {
     SteadyTime arrived;
     std::optional<SteadyTime> runnable_since;  // unset while blocked (§4.3 data states)
     std::vector<std::int64_t> busy_snapshot;
+    std::int64_t arrived_ros = 0;  // sync ports with SYNC_TIMEOUT: arrival on the ROS clock
+};
+
+// A group taken out of the sync ports (§4.3), waiting to run. It.msg stays empty; msgs has one per sync port,
+// empty where an incomplete group has nothing.
+struct SyncGroup {
+    Item it;
+    std::vector<AnyMsg> msgs;
+    Time stamp;
 };
 
 struct InputRt {
@@ -191,6 +201,28 @@ struct InputRt {
     std::int64_t last_seen_ns = 0;  // ROS time of the last arrival (activate counts as one)
     bool timed_out = false;
     std::atomic<bool> upstream_ended{false};  // EOS reached this port (any trigger): input_timeout stops (§5)
+    // Sync ports (§4.3): their items wait here for a group and are never runnable themselves
+    internal::Counter sync_unmatched;
+    internal::Counter sync_out_of_order;
+    std::optional<std::int64_t> sync_last;  // the last stamp taken in
+    bool sync_warned = false;
+};
+
+// A block's group of sync ports (§4.3); guarded by BlockRt::mu
+struct SyncRt {
+    std::vector<std::size_t> ports;
+    std::size_t handler = 0;                     // ON_SYNC
+    std::optional<std::size_t> timeout_handler;  // SYNC_TIMEOUT
+    std::optional<std::int64_t> timeout_ns;
+    std::optional<std::int64_t> slop_ns;
+    bool exact = false;
+    std::size_t depth = 1;       // of each queue below: the smallest depth of the sync ports
+    std::deque<SyncGroup> ready;  // aligned, for ON_SYNC
+    std::deque<SyncGroup> timed;  // incomplete, for SYNC_TIMEOUT
+    internal::Counter groups;
+    internal::Counter timeouts;
+    internal::Counter ready_dropped;
+    internal::Histogram span;
 };
 
 struct HandlerRt {
@@ -316,6 +348,7 @@ struct ResourceRt {
 struct BlockRt {
     std::size_t index = 0;
     std::size_t n_in = 0;  // data inputs; reply queues follow, then request queues
+    std::unique_ptr<SyncRt> sync;  // it has sync ports
     bool retry_claim = false;  // claim_locked popped an expired request; pick again
     std::string name;
     const BlockDescriptor* desc = nullptr;
@@ -440,6 +473,7 @@ struct Work {
     std::string error;
     std::optional<std::size_t> port;
     AnyMsg trig;
+    std::vector<AnyMsg> group;  // a sync group: one per sync port, empty where it has nothing
     std::vector<std::optional<AnyMsg>> latest;
     Time stamp;
     // Resources taken for it (§4.4): one pointer per resource port (null: not used, or NONBLOCKING not taken), the
@@ -643,12 +677,26 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     }
 
     static void mark_runnable(BlockRt& b, std::size_t h, SteadyTime now) {
-        for (std::size_t p : b.h[h].d->trigger_ports)
+        for (std::size_t p : b.h[h].d->trigger_ports) {
+            if (b.in[p].trigger == Trigger::sync) continue;  // their items are not data to run; the groups are
             for (auto& it : b.in[p].items)
                 if (!it.runnable_since) {
                     it.runnable_since = now;
                     if (b.in[p].track) it.busy_snapshot = busy_now(b, now);
                 }
+        }
+        if (b.sync) {
+            const bool track = b.in[b.sync->ports[0]].track;
+            auto mark = [&](std::deque<SyncGroup>& q) {
+                for (auto& g : q)
+                    if (!g.it.runnable_since) {
+                        g.it.runnable_since = now;
+                        if (track) g.it.busy_snapshot = busy_now(b, now);
+                    }
+            };
+            if (h == b.sync->handler) mark(b.sync->ready);
+            else if (b.sync->timeout_handler == h) mark(b.sync->timed);
+        }
         if (b.h[h].tick_pending && !b.h[h].tick_runnable) b.h[h].tick_runnable = now;
     }
 
@@ -917,7 +965,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         std::optional<std::size_t> best_tick;
         for (std::size_t i = 0; i < b.in.size(); ++i) {
             auto& in = b.in[i];
-            if (in.trigger == Trigger::latest || in.items.empty()) continue;
+            if (in.trigger == Trigger::latest || in.trigger == Trigger::sync || in.items.empty()) continue;
             if (!ready(b, static_cast<std::size_t>(in.handler))) continue;
             if (in.items.front().seq < best) {
                 best = in.items.front().seq;
@@ -934,6 +982,20 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 best_port.reset();
             }
         }
+        std::deque<SyncGroup>* best_group = nullptr;
+        std::size_t group_h = 0;
+        if (b.sync) {
+            auto consider = [&](std::deque<SyncGroup>& q, std::size_t h) {
+                if (q.empty() || !ready(b, h) || q.front().it.seq >= best) return;
+                best = q.front().it.seq;
+                best_group = &q;
+                group_h = h;
+                best_port.reset();
+                best_tick.reset();
+            };
+            consider(b.sync->ready, b.sync->handler);
+            if (b.sync->timeout_handler) consider(b.sync->timed, *b.sync->timeout_handler);
+        }
         if (best == none) return std::nullopt;
 
         const SteadyTime now = Steady::now();
@@ -941,11 +1003,32 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         w.b = &b;
         // Its resources first (§4.4): when one is busy, the work stays where it is and the block waits in that
         // resource's queue (the worker does other work)
-        if (!take_resources(b, best_port ? static_cast<std::size_t>(b.in[*best_port].handler) : *best_tick, w)) {
+        if (!take_resources(b, best_group ? group_h
+                               : best_port ? static_cast<std::size_t>(b.in[*best_port].handler)
+                                           : *best_tick,
+                            w)) {
             b.lock_wait = true;
             return std::nullopt;
         }
-        if (best_port) {
+        if (best_group) {
+            SyncGroup g = std::move(best_group->front());
+            best_group->pop_front();
+            w.h = group_h;
+            w.stamp = g.stamp;
+            w.group = std::move(g.msgs);
+            auto& in = b.in[b.sync->ports[0]];  // a group's waits are kept on its first port
+            if (g.it.runnable_since) {
+                in.wait.record(ns(now - *g.it.runnable_since));
+                if (*g.it.runnable_since > g.it.arrived) in.blocked.record(ns(*g.it.runnable_since - g.it.arrived));
+            }
+            if (in.track && g.it.runnable_since) {
+                Sample s{now, ns(now - *g.it.runnable_since), busy_now(b, now)};
+                for (std::size_t k = 0; k < s.busy_ns.size(); ++k)
+                    s.busy_ns[k] = k == w.h ? 0 : s.busy_ns[k] - (k < g.it.busy_snapshot.size() ? g.it.busy_snapshot[k] : 0);
+                in.samples.push_back(std::move(s));
+                in.records = in.samples.size();
+            }
+        } else if (best_port) {
             auto& in = b.in[*best_port];
             Item it = std::move(in.items.front());
             in.items.pop_front();
@@ -1083,6 +1166,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         inv.stamp = w.stamp;
         inv.inputs.assign(b.desc->inputs.size(), nullptr);
         inv.outputs.resize(b.desc->outputs.size());
+        for (std::size_t k = 0; k < w.group.size(); ++k)
+            if (w.group[k]) inv.inputs[b.sync->ports[k]] = &w.group[k];
         if (w.port && *w.port < b.n_in) inv.inputs[*w.port] = &w.trig;
         else if (w.port) inv.trigger = &w.trig;  // a reply or a request
         for (std::size_t i = 0; i < b.n_in; ++i)
@@ -1342,6 +1427,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         std::vector<std::shared_ptr<detail::CallRecord>> abandon;   // blocked requests of ending blocks
         std::vector<std::pair<BlockRt*, std::string>> errors;       // ON_EOS not called
         std::vector<std::pair<BlockRt*, std::uint64_t>> discarded;  // blocked items dropped by ending blocks
+        std::vector<BlockRt*> kicks;                                // sync groups that EOS made ready
         bool done = false;                                          // every block ended
     };
 
@@ -1408,6 +1494,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         for (auto& r : n.abandon)
             finish_call(r, CallStatus::abandoned, {}, "the request was still blocked when the provider ended (EOS)");
         for (auto& w : n.posts) post(std::move(w));
+        for (auto* b : n.kicks)
+            if (auto w = claim(*b)) post(std::move(*w));
         if (n.done) {
             emit(Severity::info, "box '" + box_name + "': every block has ended (EOS)");
             if (eos_done_cb) eos_done_cb();
@@ -1435,8 +1523,15 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 if (!u.optional && !b.in[u.input].latest && !port_dead(u.input)) return false;
             return true;
         };
+        if (b.sync) {
+            for (const auto& g : b.sync->ready)
+                if (!g.it.runnable_since && !handler_dead(b.sync->handler)) return false;
+            for (const auto& g : b.sync->timed)
+                if (!g.it.runnable_since && !handler_dead(*b.sync->timeout_handler)) return false;
+        }
         for (std::size_t i = 0; i < b.in.size(); ++i) {
             const auto& in = b.in[i];
+            if (in.trigger == Trigger::sync) continue;  // what is left there can never align: nothing to wait for
             for (const auto& it : in.items) {
                 if (it.runnable_since) continue;
                 int h = in.handler;
@@ -1472,6 +1567,13 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             n += in.items.size();
             in.discarded.add(in.items.size());
             in.items.clear();
+        }
+        if (b.sync) {
+            const auto groups = b.sync->ready.size() + b.sync->timed.size();
+            n += groups;
+            b.in[b.sync->ports[0]].discarded.add(groups);
+            b.sync->ready.clear();
+            b.sync->timed.clear();
         }
         for (auto& hr : b.h) {
             if (hr.tick_pending) {
@@ -1577,6 +1679,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         bool changed = false;
         std::unique_lock<std::mutex> lk(b.mu);
         if (b.finishing) return false;
+        if (b.sync && sync_after_eos(b)) n.kicks.push_back(&b);
         auto runnable_in = [&](std::size_t i) {
             for (const auto& it : b.in[i].items)
                 if (it.runnable_since) return true;
@@ -1589,6 +1692,11 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (hd.kind == HandlerKind::data) {
                 for (auto p : hd.trigger_ports)
                     if (!b.in_ended[p] || runnable_in(p)) done = false;
+                if (b.sync && (h == b.sync->handler || b.sync->timeout_handler == h)) {
+                    const auto& q = h == b.sync->handler ? b.sync->ready : b.sync->timed;
+                    for (const auto& g : q)
+                        if (g.it.runnable_since) done = false;
+                }
             } else if (hd.kind == HandlerKind::reply) {
                 if (!b.call_done[*hd.call_port]) done = false;  // done with its port (below)
             } else {
@@ -1654,6 +1762,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             }
         for (const auto& in : b.in)
             if (!in.items.empty()) blocked = true;  // only blocked items are left (the handlers are done)
+        if (b.sync && (!b.sync->ready.empty() || !b.sync->timed.empty())) blocked = true;
         if (blocked) {
             if (!blocked_resolvable(b, global)) {
                 if (!global && trigger_sources_ended()) eos_quiescence = true;
@@ -2029,6 +2138,13 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                         it.runnable_since = now;
                         if (in.track) it.busy_snapshot = busy_now(b, now);
                     }
+            if (b.sync)
+                for (auto* q : {&b.sync->ready, &b.sync->timed})
+                    for (auto& g : *q)
+                        if (g.it.runnable_since) {
+                            g.it.runnable_since = now;
+                            if (b.in[b.sync->ports[0]].track) g.it.busy_snapshot = busy_now(b, now);
+                        }
             for (auto& hr : b.h)
                 if (hr.tick_runnable) hr.tick_runnable = now;
             b.restart = BlockRt::Restart::none;
@@ -2140,6 +2256,237 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         return next;
     }
 
+    // ---- sync groups (§4.3) ----
+    // Each of these holds b.mu.
+    void push_group(BlockRt& b, std::deque<SyncGroup>& q, std::size_t h, std::vector<AnyMsg> msgs, Time stamp, SteadyTime now) {
+        auto& s = *b.sync;
+        if (q.size() >= s.depth) {
+            q.pop_front();
+            s.ready_dropped.add();
+        }
+        SyncGroup g;
+        g.it = Item{{}, seq++, now, std::nullopt, {}};
+        if (ready(b, h)) {
+            g.it.runnable_since = now;
+            if (b.in[s.ports[0]].track) g.it.busy_snapshot = busy_now(b, now);
+        }
+        g.msgs = std::move(msgs);
+        g.stamp = stamp;
+        q.push_back(std::move(g));
+    }
+
+    // The heads of every port are a group for ON_SYNC
+    void emit_sync_group(BlockRt& b, SteadyTime now) {
+        auto& s = *b.sync;
+        std::vector<AnyMsg> msgs;
+        msgs.reserve(s.ports.size());
+        std::int64_t lo = 0, hi = 0;
+        for (std::size_t k = 0; k < s.ports.size(); ++k) {
+            auto& in = b.in[s.ports[k]];
+            const auto t = in.items.front().msg.stamp.ns;
+            lo = k == 0 ? t : std::min(lo, t);
+            hi = k == 0 ? t : std::max(hi, t);
+            msgs.push_back(std::move(in.items.front().msg));
+            in.items.pop_front();
+        }
+        s.groups.add();
+        s.span.record(hi - lo);
+        auto& first = b.in[s.ports[0]];
+        if (first.track) {
+            if (first.arrivals++ == 0) first.first_arrival = now;
+            first.last_arrival = now;
+        }
+        const Time stamp = msgs[0].stamp;  // the first declared port's (§4.3)
+        push_group(b, s.ready, s.handler, std::move(msgs), stamp, now);
+    }
+
+    // Forms what the queues allow. `arrived`: the stamp just taken in. `final`: no port gets more data.
+    void sync_match(BlockRt& b, std::optional<std::int64_t> arrived, bool final) {
+        auto& s = *b.sync;
+        auto count = [&](std::size_t p) { return b.in[s.ports[p]].items.size(); };
+        auto stamp = [&](std::size_t p, std::size_t i) { return b.in[s.ports[p]].items[i].msg.stamp.ns; };
+        const SteadyTime now = Steady::now();
+        if (s.exact) {
+            if (!arrived || !internal::exact_complete(s.ports.size(), *arrived, count, stamp)) return;
+            for (auto p : s.ports) {
+                auto& in = b.in[p];
+                while (in.items.front().msg.stamp.ns < *arrived) {
+                    in.items.pop_front();
+                    in.sync_unmatched.add();
+                }
+            }
+            emit_sync_group(b, now);
+            return;
+        }
+        auto ended = [&](std::size_t p) { return final || b.in[s.ports[p]].upstream_ended.load(); };
+        for (;;) {
+            const auto step = internal::approximate_step(s.ports.size(), s.slop_ns, count, stamp, ended);
+            if (step.kind == internal::SyncStep::wait) return;
+            if (step.kind == internal::SyncStep::emit) {
+                emit_sync_group(b, now);
+                continue;
+            }
+            auto& in = b.in[s.ports[step.port]];
+            in.items.pop_front();
+            in.sync_unmatched.add();
+        }
+    }
+
+    // Takes the group of the item that has waited longest (§4.3): SYNC_TIMEOUT's, or ON_SYNC's when complete
+    void take_anchor_group(BlockRt& b, SteadyTime now) {
+        auto& s = *b.sync;
+        const Item* anchor = nullptr;
+        for (auto p : s.ports)
+            if (!b.in[p].items.empty() && (!anchor || b.in[p].items.front().seq < anchor->seq)) anchor = &b.in[p].items.front();
+        const std::int64_t at = anchor->msg.stamp.ns;
+        auto count = [&](std::size_t p) { return b.in[s.ports[p]].items.size(); };
+        auto stamp = [&](std::size_t p, std::size_t i) { return b.in[s.ports[p]].items[i].msg.stamp.ns; };
+        std::vector<AnyMsg> msgs(s.ports.size());
+        bool complete = true;
+        std::optional<Time> first_stamp;
+        std::int64_t lo = at, hi = at;
+        for (std::size_t k = 0; k < s.ports.size(); ++k) {
+            auto& items = b.in[s.ports[k]].items;
+            std::size_t i = items.size();
+            if (s.exact) {
+                const auto pos = internal::stamp_position(k, at, count, stamp);
+                if (pos < items.size() && items[pos].msg.stamp.ns == at) i = pos;
+            } else if (!items.empty()) {
+                const auto t = items.front().msg.stamp.ns;
+                if (!s.slop_ns || std::abs(t - at) <= *s.slop_ns) i = 0;
+            }
+            if (i == items.size()) {
+                complete = false;
+                continue;
+            }
+            msgs[k] = std::move(items[i].msg);
+            items.erase(items.begin() + static_cast<std::ptrdiff_t>(i));
+            lo = std::min(lo, msgs[k].stamp.ns);
+            hi = std::max(hi, msgs[k].stamp.ns);
+            if (!first_stamp || msgs[k].stamp.ns < first_stamp->ns) first_stamp = msgs[k].stamp;
+        }
+        if (complete) {
+            s.groups.add();
+            s.span.record(hi - lo);
+            const Time stamp0 = msgs[0].stamp;
+            push_group(b, s.ready, s.handler, std::move(msgs), stamp0, now);
+            return;
+        }
+        s.timeouts.add();
+        push_group(b, s.timed, *s.timeout_handler, std::move(msgs), *first_stamp, now);
+    }
+
+    static bool sync_has_items(const BlockRt& b) {
+        for (auto p : b.sync->ports)
+            if (!b.in[p].items.empty()) return true;
+        return false;
+    }
+
+    static bool sync_runnable(const BlockRt& b) {
+        const auto& s = *b.sync;
+        return (!s.ready.empty() && s.ready.front().it.runnable_since) ||
+               (!s.timed.empty() && s.timed.front().it.runnable_since);
+    }
+
+    // No port gets more data (deactivate's drain, or every port ended): complete groups for ON_SYNC first, the rest
+    // for SYNC_TIMEOUT when it can run; what stays is step c's. Whether any group can run now.
+    bool sync_flush(BlockRt& b) {
+        auto& s = *b.sync;
+        sync_match(b, std::nullopt, true);
+        if (s.timeout_handler && ready(b, *s.timeout_handler))
+            while (sync_has_items(b)) take_anchor_group(b, Steady::now());
+        return sync_runnable(b);
+    }
+
+    // EOS reached some of the sync ports: an ended port has no next item, which settles groups early (§4.3)
+    bool sync_after_eos(BlockRt& b) {
+        bool any = false, all = true;
+        for (auto p : b.sync->ports) {
+            if (b.in[p].upstream_ended.load()) any = true;
+            else all = false;
+        }
+        if (!any) return false;
+        if (all) return sync_flush(b);
+        sync_match(b, std::nullopt, false);
+        return sync_runnable(b);
+    }
+
+    // The ROS clock went back, or a new round: stamps start over (§4.3)
+    static void sync_reset(BlockRt& b) {
+        for (auto p : b.sync->ports) {
+            auto& in = b.in[p];
+            in.sync_unmatched.add(in.items.size());
+            in.items.clear();
+            in.sync_last.reset();
+        }
+    }
+
+    BlockRt* deliver_sync(BlockRt& t, std::size_t port, const AnyMsg& msg, SteadyTime now, std::unique_lock<std::mutex>& lk) {
+        auto& in = t.in[port];
+        auto& s = *t.sync;
+        const std::int64_t stamp = msg.stamp.ns;
+        if (in.sync_last && stamp <= *in.sync_last) {
+            in.sync_out_of_order.add();
+            const bool warn = !in.sync_warned;
+            in.sync_warned = true;
+            const std::string why = "sync input '" + t.name + "." + in.name + "': a stamp did not increase (" +
+                                    std::to_string(stamp) + " after " + std::to_string(*in.sync_last) +
+                                    "); such items are dropped (warned once)";
+            lk.unlock();
+            if (warn) emit(Severity::warning, why);
+            return nullptr;
+        }
+        if (in.items.size() >= in.queue.depth) {
+            in.dropped.add();
+            if (in.queue.policy == QueuePolicy::drop_newest) return &t;
+            in.items.pop_front();
+        }
+        in.sync_last = stamp;
+        const bool was_empty = !sync_has_items(t);
+        Item it{msg, seq++, now, std::nullopt, {}};
+        if (s.timeout_ns) it.arrived_ros = clock->now().ns;
+        in.items.push_back(std::move(it));
+        sync_match(t, stamp, false);
+        if (s.timeout_ns && was_empty) kick_timer();
+        return &t;
+    }
+
+    // SYNC_TIMEOUT (§4.3): on the ROS clock, from each item's arrival. Timer thread only.
+    std::optional<SteadyTime> check_sync_timeouts() {
+        if (!sources_on) return std::nullopt;  // the drain hands over what is left
+        const std::int64_t now_ros = clock->now().ns;
+        if (now_ros <= 0) return std::nullopt;  // simulated time before the first /clock
+        const SteadyTime now = Steady::now();
+        std::optional<SteadyTime> next;
+        for (auto& bp : blocks) {
+            BlockRt& b = *bp;
+            if (!b.sync || !b.sync->timeout_ns) continue;
+            bool took = false;
+            {
+                std::lock_guard<std::mutex> lk(b.mu);
+                if (b.ended || b.finishing) continue;
+                for (;;) {
+                    const Item* anchor = nullptr;
+                    for (auto p : b.sync->ports)
+                        if (!b.in[p].items.empty() && (!anchor || b.in[p].items.front().seq < anchor->seq))
+                            anchor = &b.in[p].items.front();
+                    if (!anchor) break;
+                    const std::int64_t left = anchor->arrived_ros + *b.sync->timeout_ns - now_ros;
+                    if (left > 0) {  // the ROS clock may run at another rate: look again then, at least 1 ms later
+                        const SteadyTime t = now + std::max(std::chrono::nanoseconds(left), std::chrono::nanoseconds(1000000));
+                        if (!next || t < *next) next = t;
+                        break;
+                    }
+                    take_anchor_group(b, now);
+                    took = true;
+                }
+            }
+            if (took)
+                if (auto w = claim(b)) post(std::move(*w));
+        }
+        return next;
+    }
+
     // Delivers to one input; returns the block to try next (none for a ROS output, which publishes right here)
     BlockRt* deliver(const internal::PortRef& ref, const AnyMsg& msg) {
         BlockRt& t = *blocks[ref.block];
@@ -2165,6 +2512,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             }
             return &t;
         }
+        if (in.trigger == Trigger::sync) return deliver_sync(t, ref.port, msg, now, lk);
         if (in.track) {
             if (in.arrivals++ == 0) in.first_arrival = now;
             in.last_arrival = now;
@@ -2522,6 +2870,14 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         finished_one();
     }
 
+    // A resource tap's schedule starts when the sources start or the tap is set, not when the timer thread first
+    // looks: that may be after a simulated clock's last move. Before the first /clock (0) the timer starts it. tap_mu held
+    void start_resource_tap(TapRt& t) {
+        const std::int64_t now_ros = clock->now().ns;
+        const std::int64_t p = t.period_ns.load();
+        t.next_ns = now_ros > 0 && p > 0 ? now_ros + p : 0;
+    }
+
     // Due resource samples (timer thread): on the ROS clock while the sources run, missed ones skipped, started
     // again when the clock went back. Returns when to look again on a real-time clock.
     std::optional<SteadyTime> process_resource_taps(SteadyTime now) {
@@ -2786,9 +3142,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         auto health_due = [this] {
             auto a = next_restart_event();
             auto b = check_inputs();
-            if (!a) return b;
-            if (!b) return a;
-            return std::optional<SteadyTime>(std::min(*a, *b));
+            auto c = check_sync_timeouts();
+            return earliest(earliest(a, b), c);
         };
         std::optional<SteadyTime> extra = health_due();
         std::optional<SteadyTime> tick_due = earliest(process_ticks(Steady::now()), process_resource_taps(Steady::now()));
@@ -2833,6 +3188,12 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             emit(Severity::info, "box '" + box_name + "': the ROS clock jumped back by " +
                                      ms_text(static_cast<double>(last_ros_ns - now_ros)) +
                                      "; PERIOD starts again from the new time");
+        if (back)
+            for (auto& bp : blocks)
+                if (bp->sync) {
+                    std::lock_guard<std::mutex> lk(bp->mu);
+                    sync_reset(*bp);
+                }
         last_ros_ns = now_ros;
         std::optional<std::int64_t> next_ns;
         for (auto& bp : blocks) {
@@ -3484,7 +3845,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 b->h = std::vector<HandlerRt>(d.handlers.size());
                 for (std::size_t k = 0; k < d.handlers.size(); ++k) {
                     b->h[k].d = &d.handlers[k];
-                    for (std::size_t p : d.handlers[k].trigger_ports) b->in[p].handler = static_cast<int>(k);
+                    if (!d.handlers[k].sync_timeout)  // SYNC_TIMEOUT shares the ports of ON_SYNC
+                        for (std::size_t p : d.handlers[k].trigger_ports) b->in[p].handler = static_cast<int>(k);
                     if (d.handlers[k].call_port) b->in[b->n_in + *d.handlers[k].call_port].handler = static_cast<int>(k);
                     if (d.handlers[k].serve_port)
                         b->in[b->n_in + d.calls.size() + *d.handlers[k].serve_port].handler = static_cast<int>(k);
@@ -3493,6 +3855,27 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 const bool detect = !b->reentrant && d.data_handlers() >= 2;
                 for (auto& in : b->in)
                     in.track = detect && in.trigger != Trigger::latest && !(in.max_wait && in.max_wait->unbounded);
+                for (std::size_t k = 0; k < d.handlers.size(); ++k) {
+                    const auto& hd = d.handlers[k];
+                    if (hd.kind != HandlerKind::data || hd.trigger_ports.empty() ||
+                        d.inputs[hd.trigger_ports[0]].trigger != Trigger::sync)
+                        continue;
+                    if (!b->sync) b->sync = std::make_unique<SyncRt>();
+                    if (hd.sync_timeout) {
+                        b->sync->timeout_handler = k;
+                        b->sync->timeout_ns = hd.sync_timeout->count();
+                        continue;
+                    }
+                    b->sync->handler = k;
+                    b->sync->ports = hd.trigger_ports;
+                    b->sync->exact = d.options.sync_exact;
+                    if (d.options.sync_slop) b->sync->slop_ns = d.options.sync_slop->count();
+                    b->sync->depth = b->in[hd.trigger_ports[0]].queue.depth;
+                    for (auto p : hd.trigger_ports) {
+                        b->sync->depth = std::min(b->sync->depth, b->in[p].queue.depth);
+                        if (p != hd.trigger_ports[0]) b->in[p].track = false;  // detection is per group
+                    }
+                }
             }
             if (b->desc->kind == BlockKind::ros_service_in) b->calls = std::vector<CallRt>(b->desc->calls.size());
             // A driver's PARAMS port, or a plugin's without write ports (§4.8): a latest input, no handler
@@ -3772,6 +4155,7 @@ Result Container::activate() {
                 in.last_seen_ns = now_ros;
                 in.timed_out = false;
                 in.upstream_ended = false;  // a new round (§4.3 EOS)
+                in.sync_last.reset();
             }
         }
         for (auto& bp : c.blocks) c.set_health(*bp, HealthSource::input, Health::ok, {});
@@ -3784,6 +4168,11 @@ Result Container::activate() {
     c.replay_last_ns = 0;
     c.dispatch = true;
     c.sources_on = true;
+    {
+        std::lock_guard<std::mutex> lk(c.tap_mu);
+        for (auto& tp : c.taps)
+            if (tp->res) c.start_resource_tap(*tp);
+    }
     c.start_timer();
     c.start_drivers();
     internal::box_activated();
@@ -3834,7 +4223,7 @@ Result Container::deactivate() {
     }
 
     // 2. drain: process everything already in the box until it is quiescent (§4.3). Once quiescent, endings
-    // that can still produce data come first, each followed by another drain: (a) SYNC_TIMEOUT groups (with sync),
+    // that can still produce data come first, each followed by another drain: (a) sync groups: complete ones, then SYNC_TIMEOUT,
     // (b) blocked requests answered abandoned, whose reply handlers may emit what other blocked data waits for.
     // (c) Only when none is left, the remaining blocked data is discarded; that produces nothing, so it ends.
     std::map<std::pair<std::size_t, std::size_t>, std::size_t> abandon_rounds;  // caller (block, call port) -> rounds
@@ -3857,6 +4246,22 @@ Result Container::deactivate() {
             c.state = LifecycleState::needs_restart;
             return Result::restart_required;
         }
+        // (a) sync groups
+        bool sync_ran = false;
+        for (auto& bp : c.blocks) {
+            if (!bp->sync) continue;
+            bool runnable;
+            {
+                std::lock_guard<std::mutex> blk(bp->mu);
+                runnable = c.sync_flush(*bp);
+            }
+            if (!runnable) continue;
+            if (auto w = c.claim(*bp)) {  // a block that cannot run any more leaves them to step c
+                sync_ran = true;
+                c.post(std::move(*w));
+            }
+        }
+        if (sync_ran) continue;  // they may emit what other blocked data waits for: drain again
         // (b) blocked requests
         std::vector<std::shared_ptr<detail::CallRecord>> abandoned;
         for (auto& bp : c.blocks) {
@@ -4237,7 +4642,7 @@ std::string Container::set_resource_tap(const std::string& resource, bool record
         if (bp->resource->file) return "tap on resource '" + resource + "': it is a fw::File; a file is not tapped";
         TapRt& t = c.resource_tap_of(*bp);
         if (on) t.period_ns = period.count();
-        t.next_ns = 0;  // sampled from now on
+        c.start_resource_tap(t);  // sampled from now on
         t.record = record;
         t.publish = publish;
         lk.unlock();
@@ -4302,8 +4707,11 @@ BoxStats Container::stats() const {
             const auto& in = bp->in[i];
             s.ports.push_back({bp->name, in.name, in.received.get(), in.dropped.get(), in.coalesced.get(), in.discarded.get(),
                                in.expired.get(), in.track, in.records.load(std::memory_order_relaxed), in.wait.snapshot(),
-                               in.blocked.snapshot()});
+                               in.blocked.snapshot(), in.sync_unmatched.get(), in.sync_out_of_order.get()});
         }
+        if (bp->sync)
+            s.syncs.push_back({bp->name, bp->sync->groups.get(), bp->sync->timeouts.get(), bp->sync->ready_dropped.get(),
+                               bp->sync->span.snapshot()});
         for (std::size_t k = 0; k < bp->calls.size(); ++k) {
             const auto& cr = bp->calls[k];
             s.calls.push_back({bp->name, bp->desc->calls[k].name, cr.sent.get(), cr.ok.get(), cr.failed.get(), cr.timeouts.get(),

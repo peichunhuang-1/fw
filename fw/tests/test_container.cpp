@@ -340,7 +340,7 @@ TEST_CASE(check_m1_scope) {
     fw::GraphSpec g;
     g.add("p", "sync_pair").add("n", "NeedsParam");
     auto r = fw::Container(g).validate();
-    CHECK(has(r.errors, "sync input 'a' is not supported until M5"));
+    CHECK(has(r.errors, "sync input 'a' is not connected"));
     // Unconnected and not a parameter port: no value when it configures (§4.8)
     CHECK(has(r.errors, "block 'n': ON_CONFIGURE (on_configure) uses latest input 'p', which has no value then"));
 }

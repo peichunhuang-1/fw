@@ -241,6 +241,9 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
         for (auto i : h.emits) emits.push_back(out_name(i));
         for (auto i : h.calls) calls.push_back(d.calls.at(i).name);
         j.key("triggers").names(triggers);
+        j.key("sync_timeout_ns");
+        if (h.sync_timeout) j.val(ns(*h.sync_timeout));
+        else j.null();
         j.key("period");
         if (h.period) j.obj().key("period_ns").val(ns(h.period->period)).key("catchup").val(h.period->catchup).end();
         else j.null();
@@ -260,6 +263,9 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
     j.key("options").obj();
     j.key("reentrant").val(d.options.reentrant).key("threads").val(d.options.threads);
     j.key("restart_process").val(d.options.restart_process).key("sync_exact").val(d.options.sync_exact);
+    j.key("sync_slop_ns");
+    if (d.options.sync_slop) j.val(ns(*d.options.sync_slop));
+    else j.null();
     max_wait(j, d.options.max_wait);
     j.end();
     j.key("prefix");  // filesystem plugins (§4.8): x:// -> <project root>/x/
@@ -291,6 +297,17 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
 }
 
 }  // namespace
+
+std::string builtin_manifest_json(const Registry& registry) {
+    auto names = registry.names();
+    std::sort(names.begin(), names.end());
+    Json j;
+    j.arr();
+    for (const auto& name : names)
+        if (const auto* d = registry.find(name); d && d->builtin) write_block(j, *d, {});
+    j.end();
+    return j.str();
+}
 
 std::string manifest_json(const ManifestInput& in, const Registry& registry) {
     std::vector<const BlockDescriptor*> blocks;

@@ -143,6 +143,9 @@ struct GraphSpec {
         std::optional<Duration> restart_window;
         // Per trigger / sync input: degraded when no data arrived for this long (ROS clock) since activate
         std::map<std::string, Duration> input_timeout;
+        // Built-in `when` ports (§4.6): the port's INIT, set by the graph
+        std::map<std::string, bool> init;
+        std::string op;  // fw/Compare (§4.6): lt, le, gt, ge, eq or ne
         // mcap drivers (§4.7): the files to play (absolute)
         std::vector<std::string> files;
         // Filesystem plugin instances (§4.8), made from the graph's URI connections when the container is created:
@@ -260,6 +263,17 @@ struct PortStats {
     std::size_t detection_records = 0; // records held for that detection (bounded by one stats window)
     LatencyStats wait;     // runnable -> start of the handler (real time): the delay the scheduler adds
     LatencyStats blocked;  // arrival -> runnable, for items that waited for a latest input (real time)
+    std::uint64_t sync_unmatched = 0;     // sync ports: items no group took (§4.3)
+    std::uint64_t sync_out_of_order = 0;  // sync ports: items whose stamp did not increase
+};
+
+// A block's group of sync ports (§4.3). span is in ns of stamps, not a time waited.
+struct SyncStats {
+    std::string block;
+    std::uint64_t groups = 0;         // aligned groups
+    std::uint64_t timeouts = 0;       // incomplete groups given to SYNC_TIMEOUT
+    std::uint64_t ready_dropped = 0;  // groups dropped from a full queue while waiting for a latest input
+    LatencyStats span;                // newest minus oldest stamp of each aligned group
 };
 
 // Data age at each output: ROS clock when sent minus the envelope stamp. It includes everything before the
@@ -438,6 +452,7 @@ struct ProcessThreadStats {
 
 struct BoxStats {
     std::vector<PortStats> ports;
+    std::vector<SyncStats> syncs;
     std::vector<RemoteOutStats> remote_out;
     std::vector<RemoteInStats> remote_in;
     std::vector<RosInStats> ros_in;

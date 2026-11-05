@@ -10,6 +10,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include "fw/loader.hpp"
+#include "fw/manifest.hpp"
 #include "fw/registry.hpp"
 
 namespace fw {
@@ -96,7 +97,9 @@ std::string merged_manifest(const PackageIndex& index) {
         while (!j.empty() && (j.back() == '\n' || j.back() == ' ')) j.pop_back();
         out += (i ? ",\n" : "\n") + j;
     }
-    out += "\n  ]\n}\n";
+    std::string builtin = builtin_manifest_json();
+    while (!builtin.empty() && builtin.back() == '\n') builtin.pop_back();
+    out += "\n  ],\n  \"builtin\": " + builtin + "\n}\n";
     return out;
 }
 

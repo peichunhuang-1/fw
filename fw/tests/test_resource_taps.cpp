@@ -177,7 +177,7 @@ TEST_CASE(samples_on_the_ros_clock_skip_unchanged_and_carry_the_write_stamp) {
     CHECK(eps.size() == 1 && eps[0].topic == "/fw/tap/b/cnt" && eps[0].resource && eps[0].port.empty() &&
           eps[0].schema == "test_msgs/msg/Int" && eps[0].period == 10ms && eps[0].type == "test/Counter");
     CHECK(b.c->activate() == fw::Result::ok);
-    b.set(5 * kMs);  // the schedule starts: first sample at 15 ms
+    b.set(5 * kMs);  // the schedule started at activate (the clock at 1 ns): first sample at 10 ms
     b.c->push("u.x", fw::make_msg(2, fw::Time{111}));
     b.c->push("u.x", fw::make_msg(3, fw::Time{222}));
     CHECK(b.c->wait_quiescent(2s));
@@ -277,7 +277,7 @@ TEST_CASE(versioned_and_cow_samples_do_not_hold_writers_others_do) {
         else CHECK(took > 150ms);            // it waited for the read lock held through the conversion
         CHECK(wait_until([&] { return b.sink.values().size() == 1; }));
         slow_ms = 0;
-        CHECK(b.sink.values()[0] == 1);  // the state when sampled
+        CHECK(b.sink.values() == std::vector<int>{1});  // the state when sampled
         const auto s = b.c->stats();
         for (const auto& r : s.resources)
             if (r.name == res) CHECK(r.reads >= 1);  // counted as a reader

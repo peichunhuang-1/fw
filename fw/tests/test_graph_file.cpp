@@ -211,6 +211,34 @@ mode: jobs
     CHECK(has(r.errors, ":27:7: mode is one of service, job, not 'jobs'"));
 }
 
+TEST_CASE(init_of_a_builtin_when_port) {  // §4.6
+    Project p;
+    const auto text = [](const std::string& init) {
+        return "version: 1\nros_distro: humble\nboxes:\n  b:\n    blocks:\n      g: { algorithm: fw/Gate, init: " + init +
+               " }\n      r: { algorithm: relay }\n      s: { algorithm: sink }\n"
+               "edges:\n  - r.y -> g.in\n  - g.out -> s.x\n";
+    };
+    const auto r = fw::parse_graph_text(text("{ when: true }"), p.graph());
+    CHECK(r.errors.empty());
+    CHECK(r.graph && r.graph->spec.blocks[0].init.at("when"));
+    if (r.graph) CHECK(fw::Container(r.graph->spec).validate().ok());
+    const auto bad = fw::parse_graph_text(text("{ when: 3 }"), p.graph());
+    CHECK(!bad.errors.empty());
+}
+
+TEST_CASE(op_of_a_compare_block) {  // §4.6
+    Project p;
+    const auto r = fw::parse_graph_text(
+        "version: 1\nros_distro: humble\nboxes:\n  b:\n    blocks:\n      c: { algorithm: fw/Compare, op: lt }\n"
+        "edges: []\n", p.graph());
+    CHECK(r.errors.empty());
+    CHECK(r.graph && r.graph->spec.blocks[0].op == "lt");
+    const auto bad = fw::parse_graph_text(
+        "version: 1\nros_distro: humble\nboxes:\n  b:\n    blocks:\n      c: { algorithm: fw/Compare, op: [lt] }\n"
+        "edges: []\n", p.graph());
+    CHECK(!bad.errors.empty());
+}
+
 TEST_CASE(required_keys_and_version) {
     Project p;
     auto r = fw::parse_graph_text("edges: []\n", p.graph());

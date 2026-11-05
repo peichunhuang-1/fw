@@ -65,6 +65,8 @@ if r.returncode == 0:
     merged = json.loads(r.stdout)
     pkgs = {p["package"]: p for p in merged["packages"]}
     check(merged["fw_manifest"] == 1 and "fw_sample_ros" in pkgs, "merged packages: %s" % list(pkgs))
+    builtin = {b["name"]: b for b in merged["builtin"]}
+    check("fw/Gate" in builtin and builtin["fw/Gate"]["outputs"][0]["type"] == "T", "built-in blocks: %s" % list(builtin))
 
 # Two processes, data through both
 procs = [subprocess.Popen([fw_container, "--graph", graph, "--box", b, "--autostart"], env=env,

@@ -452,6 +452,29 @@ TEST_CASE(three_boxes_in_one_process) {
     down(nodes);
 }
 
+TEST_CASE(a_gate_crosses_boxes) {  // its T brings the wire form and the codec, its STREAM the reliable connection (§4.6)
+    clear_got();
+    fw::GraphSpec g;
+    g.box("a");
+    g.box("b");
+    g.add("r1", "relay", "a").add("g", "fw/Gate", "a").add("c", "collect", "b");
+    g.blocks[1].init["when"] = true;
+    g.connect("r1.y", "g.in").connect("g.out", "c.x");
+    auto a = std::make_shared<fw::ros::BoxNode>(g, "a");
+    auto b = std::make_shared<fw::ros::BoxNode>(g, "b");
+    const std::vector<Node> nodes{a, b};
+    Spinner spin(nodes);
+    CHECK(up(nodes));
+    CHECK(matched(nodes));
+    for (int i = 0; i < 50; ++i) CHECK(a->box().push("r1.x", msg(i32(i), 1000 + i)) == fw::PushResult::accepted);
+    CHECK(wait_until([] { return got_of("collect").size() == 50; }));
+    const auto s = got_of("collect");
+    bool ordered = s.size() == 50;
+    for (std::size_t i = 0; ordered && i < 50; ++i) ordered = s[i].value == int(i) + 1 && s[i].stamp == 1000 + int(i);
+    CHECK(ordered);
+    down(nodes);
+}
+
 TEST_CASE(header_is_content_not_the_envelope) {
     clear_got();
     fw::GraphSpec g;

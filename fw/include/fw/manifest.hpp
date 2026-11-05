@@ -30,5 +30,7 @@ struct ManifestInput {
 
 // The manifest of the given libraries' blocks, which must be in the registry
 std::string manifest_json(const ManifestInput& in, const Registry& registry = Registry::instance());
+// The built-in blocks (§4.6) as a JSON array; a generic port's type is the variable T
+std::string builtin_manifest_json(const Registry& registry = Registry::instance());
 
 }  // namespace fw

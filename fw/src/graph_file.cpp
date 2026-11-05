@@ -284,7 +284,7 @@ private:
             b.box = box;
             const auto items = entries(v, what, {"algorithm", "driver", "ros", "transport", "threads", "queue",
                                                  "max_wait", "topics", "service", "file", "on_error",
-                                                 "restart_backoff", "max_restarts", "restart_window", "input_timeout"});
+                                                 "restart_backoff", "max_restarts", "restart_window", "input_timeout", "init", "op"});
             int kinds = 0;
             for (const auto& [k, x] : items) {
                 if (k == "algorithm" || k == "driver" || k == "ros" || k == "transport") {
@@ -323,6 +323,11 @@ private:
                 } else if (k == "input_timeout") {
                     for (const auto& [port, t] : entries(x, what + " input_timeout", all_keys(x)))
                         if (auto d = duration(t, what + " input_timeout '" + port + "'")) b.input_timeout[port] = *d;
+                } else if (k == "init") {
+                    for (const auto& [port, i] : entries(x, what + " init", all_keys(x)))
+                        if (auto iv = boolean(i, what + " init '" + port + "'")) b.init[port] = *iv;
+                } else if (k == "op") {
+                    if (auto s = scalar(x, what + " op")) b.op = *s;
                 }
             }
             if (kinds != 1) {

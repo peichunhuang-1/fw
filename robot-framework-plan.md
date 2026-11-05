@@ -157,11 +157,11 @@ FW_REGISTER_ALGORITHM(detect,
 |---|---|
 | `trigger` | 有新資料即執行演算法 |
 | `latest` | 不觸發，執行時取最新值 |
-| `sync` | 多埠依時間戳對齊後觸發；預設 ApproximateTime，`OPTIONS(SYNC_EXACT)` 改為 ExactTime |
+| `sync` | 多埠依時間戳對齊後觸發；預設 Approximate（規則見下方「`sync` 的配對規則」），`OPTIONS(SYNC_EXACT)` 改為 Exact |
 
 - 單一 `trigger` 埠（或一組 `sync` 埠）有資料即執行，該處理函式 `USES` 的 latest 埠取最新值；多個資料處理函式時依宣告分派（§4.1）
 - **定時觸發**：block 可宣告 `PERIOD(10ms)`，依 ROS 2 時鐘週期執行（支援模擬時間），此時輸入埠通常皆為 `latest`；模擬時間跳躍（如快速重播）時預設只觸發一次並跳過錯過的週期，宣告 `PERIOD(1s, catchup)` 則逐一補發
-- **一個輸入埠只接一條上游連線**（不支援 fan-in）；多個上游時開多個輸入埠，或以內建 `Select` 合併。M3 後再次確認維持此定案：同源的多個輸入也各開一個埠；每個輸入埠的 EOS 即其唯一上游的結束（§4.3），埠的佇列、統計與 `input_timeout` 也都以單一來源為前提
+- **一個輸入埠只接一條上游連線**（不支援 fan-in）；多個上游時開多個輸入埠，或以內建 `Merge` 合併（§4.6）。M3 後再次確認維持此定案：同源的多個輸入也各開一個埠；每個輸入埠的 EOS 即其唯一上游的結束（§4.3），埠的佇列、統計與 `input_timeout` 也都以單一來源為前提
 - **佇列策略**：每個輸入埠可宣告佇列深度與滿時策略，如 `("window", LocalBaProblem, trigger, QUEUE(1, drop_oldest))`（`drop_oldest` / `drop_newest`）；預設深度 1、保留最新；`sync` 埠需暫存多筆才能配對，預設深度 10；圖描述檔可針對實例覆寫
   - **逐筆資料流**：每筆都不能丟的輸出（IMU、輪速計等積分型資料）於輸出埠宣告 `STREAM(n)`，例如 `OUTPUTS(("imu", ImuSample, STREAM(100)))`，`n` 為建議佇列深度：
     - 連到未指定深度的輸入埠時，該輸入自動採用深度 `n`
@@ -217,6 +217,18 @@ FW_REGISTER_ALGORITHM(detect,
     ```
 
     逾時以 ROS 時鐘計算（支援模擬時間）。未宣告 `SYNC_TIMEOUT` 時沒有逾時，未配對的資料依佇列策略淘汰並計入統計
+- **`sync` 的配對規則**（M5 定案）：
+  - **Approximate**（Y1）：任一埠每進一筆就重算，看各埠佇列頭組成的候選組，其時間差為最大與最小時間戳記之差。只有時間戳記最舊的那一埠往前才可能變近，因此比較它的下一筆：往前後時間差變小，跳過最舊的一筆（計入未配對）並繼續；變大（「時間變遠」），目前這組就是最好的，送出。時間差為 0 時立即送出；最舊那一埠還沒有下一筆時等待。每筆資料最多用一次，每筆到達的攤銷成本為 O(埠數)。兩埠時為全域最佳；三埠以上時間差不一定單峰，可能停在局部最小
+  - **Exact**：所有埠都有同一時間戳記時立即送出；有完整組送出時，比它舊的資料計入未配對
+  - **`SYNC_SLOP(t)`**（Y2，選用，無預設值，只用於 Approximate）：候選組時間差超過 t 時，最舊的一筆不可能再配對（其他埠之後的資料只會更晚），立即計入未配對。未宣告時沒有上限；組內時間差一律計入統計 `sync_span`
+  - **時間戳記不遞增**（Y4）：同一埠不大於前一筆的資料丟棄，計入 `sync_out_of_order` 並警示一次，不自動排序。activate 與 ROS 時鐘倒退時重設配對狀態，殘留資料計入未配對
+  - **配對成功但 latest 沒有值**（Y5）：這組移入 block 的就緒組佇列，狀態為受阻，到達順序以配對完成的時間為準；深度為各 sync 埠深度的最小值，滿時丟最舊的並計數
+  - **逾時的計時與組成**（Y6）：每筆以到達時的 ROS 時鐘起算；最早到達的資料為錨點，到時後組成一組：Exact 只取與錨點同時間戳記的資料；Approximate 取各埠的佇列頭，有 `SYNC_SLOP` 時超出範圍的留在佇列。每次逾時交出一組，其餘資料各自計時。組成的一組各埠都有值時（只差確認用的下一筆）交給 `ON_SYNC`，不算逾時
+  - **被跳過的資料不交給 `SYNC_TIMEOUT`**（Y7）：只計入未配對。速率不同時跳過是常態；`SYNC_TIMEOUT` 只由逾時與排空觸發
+  - **排空與 EOS**（Y8）：不會再有新資料時，配對器先把等待確認的完整組交給 `ON_SYNC`，其餘依逾時的組法逐組交給 `SYNC_TIMEOUT`，沒有宣告或不可執行時走排空第 c 步。某一埠已 EOS 即視為該埠沒有下一筆，可提前確定配對；block 結束仍要所有 sync 埠都 EOS
+  - **阻塞偵測**（Y9）：`ON_SYNC` 可宣告 `MAX_WAIT(t)`，以組為單位偵測
+  - **統計**：`PortStats` 的 `sync_unmatched`、`sync_out_of_order`；`BoxStats::syncs` 的組數、逾時次數、`ready_dropped`、`span`。組的等待時間記在第一個 sync 埠。佇列溢出沿用 `dropped`
+  - **實作**：配對規則為純函式（`src/sync_match.hpp`），sync 埠的資料本身不可執行，只有組才進排程；`SYNC_TIMEOUT` 在描述子中是 `kind == data`、與 `ON_SYNC` 同一組觸發埠，R1 / R6 與 EOS 判定因此不需另外處理
 - **呼叫連線（call）**：需要「發出請求、等回應再繼續」時使用，圖內 block 之間與外部 ROS service（§4.7）共用同一套 API：
 
   ```cpp
@@ -279,7 +291,7 @@ FW_REGISTER_ALGORITHM(detect,
   | 觸發來源 | 輸出的時間戳記 |
   |---|---|
   | trigger 埠 | 該筆輸入 |
-  | sync 組 | 對齊後的時間 |
+  | sync 組 | 第一個宣告的 sync 埠的時間戳記（Y3）；各埠自己的時間戳記以 `Msg<T>::stamp()` 讀取 |
   | `SYNC_TIMEOUT` | 已到資料中最早者 |
   | `CALLS` 回應 | 回應的時間戳記（即原請求的） |
   | `SERVES` 請求 | 請求的時間戳記 |
@@ -567,12 +579,32 @@ ROS 2 topic 只能傳遞以 `.msg` 定義、有序列化程式碼的型別。以
 
 | 名稱 | 語意 |
 |---|---|
-| `Gate` / `Switch` | 依條件路由至 A 或 B 輸出，未選中的路徑**不產生訊息**（下游不觸發） |
-| `Select` | 兩輸入擇一輸出，下游一定觸發 |
-| 基本運算 | 加減乘除、比較、邏輯運算等 |
+| `fw/Gate` | 輸入 `in`（trigger）、`when`（bool，latest）；輸出 `out`。`when` 為 true 才轉送，否則**不產生訊息** |
+| `fw/Switch` | 輸入同 `Gate`；輸出 `on_true`、`on_false`，依 `when` 擇一送出，未選中的路徑**不產生訊息** |
+| `fw/Select` | 輸入 `when`（bool，trigger）、`a`、`b`（latest）；輸出 `out`。`when` 每到一筆就輸出選中的值，下游一定觸發 |
+| `fw/Merge` | 輸入 `a`、`b`（trigger）；輸出 `out`。依到達順序轉送，用來合併多個上游（更多路時串接），全部 EOS 才結束 |
+| 算術 | `fw/Add`、`Sub`、`Mul`、`Div` |
+| 比較 | `fw/Eq`、`Ne`、`Lt`、`Le`、`Gt`、`Ge`，輸出 bool |
+| 邏輯 | `fw/And`、`Or`、`Not`（bool） |
+| `fw/Compare` | 與參數值比較：輸入 `a`（trigger）、`k`（參數埠，欄位 `value`，可熱更新）；輸出 `out`（bool）。比較方式由圖上的 `op: lt / le / gt / ge / eq / ne` 指定 |
 
 - **泛型埠**：框架內建 `.so` 編譯時使用者型別尚不存在，無法事先實例化 `Gate<OrbFeatures>`。`Gate` / `Switch` / `Select` 不讀資料內容，以型別擦除實作，只轉送指標；描述子的埠型別可為型別變數 `T`，載入與接線時依連線決定並檢查一致。型別檢查在載入時完成，執行期成本僅為指標複製
 - 基本運算需讀取數值，只支援框架內建的數值型別
+- **實作規則**（M5 定案）：
+  - 泛型埠只供框架內部使用（Z1），暫不開放使用者註冊泛型 block；內建 block 編入 `libfw_core`，不另做 `.so`，圖上寫 `algorithm: fw/Gate`
+  - 轉送時保留原信封與時間戳記（同 `Msg<T>` 轉送）
+  - `when` 沒有值時資料受阻（一般規則）。圖上可對實例宣告 `init: { when: true }`（Z3），效果同埠的 `INIT`，R2 視為已初始化；只能用於內建 block 的 `when` 埠
+  - **型別變數的解析**（Z4）：載入時沿連線傳遞直到沒有變化（內建 block 可相接）；衝突或解析不出來都是載入錯誤。解析後，具體埠的 `type`、`wire`、`codec`、`view` 複製到該實例調整後的描述子，跨框與 tap 不需特別處理。`STREAM(n)` 同樣穿過泛型 block 傳遞，否則下游會變成深度 1 而悄悄丟資料。`fw manifest` 顯示型別變數 `T`
+  - **實作**（M5 S3 定案）：每個實例一個型別變數；兩個泛型埠相連即併成一組（union-find），接到具體埠就決定該組的型別，近線性於 block 與連線數；解析出的型別連同 `init:` 寫入 `Model::owned` 中該實例自己的描述子，之後的檢查、跨框與 tap 看到的就是一般的埠。URI 連線（`gate.out -> out://x`、`state://x -> gate.in`）在建立 plugin 前用同一套解析，型別由該實例的其他連線決定，決定不了為載入錯誤
+  - **`STREAM(n)` 的傳遞**：輸出的 `n` 為各 **trigger 輸入**上游之和（一筆觸發輸入最多產生一筆輸出）；沒宣告 `STREAM` 的 trigger 輸入以預設深度 1 計，全部都沒宣告則不傳遞；latest 輸入不計（`Select` 的 `a` / `b` 不影響，只看 `when`）。依上游到下游的順序計算一次，線性；環上的 block 算不到，但全 trigger 的環本來就被 R1 擋下
+  - **`Select`**：`a`、`b` 都要有值才執行（一般規則），未選中的一路沒有值時同樣受阻；因此 `when` 一旦可執行就一定有輸出
+  - **`fw manifest`**：不帶參數的合併文件多一個頂層 `builtin` 陣列列出內建 block，埠型別顯示 `T`；各套件自己的 manifest 不變
+  - **基本運算**（Z5）：數值運算只接受 int32、int64、float32、float64；埠為 `a`（trigger）、`b`（latest），兩者型別相同，不做隱式轉換；`Not` 只有 `a`。型別集合封閉，載入時依解析出的型別選定函式
+  - **邊界行為**（Z6）：整數除以零不輸出並回報 degraded；整數溢位定義為環繞；浮點數依 IEEE 754
+  - **`fw/Compare`**（Z7）：`value` 為 float64，整數輸入與它的比較是精確的（不先轉成 float64）；`op` 在載入時檢查，不可熱更新
+  - **實作**（M5 S4 定案）：T 解析後，內建 block 依型別選定函式（描述子的 `specialize`），執行期沒有型別分派。輸出沿用 `a` 的時間戳記；`b` 沒有值時 `a` 依一般規則等待。比較運算與 `fw/Compare` 的 `out` 是具體的 `fw/bool`，`And`、`Or`、`Not` 全部是 `fw/bool`；這些 block 同樣傳遞 `STREAM(n)`
+  - **除以零**：degraded 維持到下一次除法成功，同一段連續的除以零只回報一次；最小值 / -1 環繞成最小值（硬體會當掉，不交給硬體）
+  - **`fw/Compare` 的 `k`**：`value` 沒有 `DEFAULT`（門檻值由圖提供），`k` 未接為載入錯誤。float32 輸入無損轉成 float64 後比較，因此 `0.1f` 與 `0.1` 不相等；`value` 為 NaN 時只有 `ne` 成立
 
 ### 4.7 drivers
 
@@ -919,7 +951,7 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
   - **圖上的寫法**（T1）：`taps: [{ resource: atlas, period: 1s, record: true, publish: false }]`；`period` 必填（框架不猜），`output` 與 `resource` 只能擇一，`period` 只用於 `resource`。topic 與 channel 為 `/fw/tap/<box>/<資源>`（資源與 block 共用名稱空間，不會撞名），channel metadata 另標 `fw_resource`
   - **可 tap 的條件**（T2）：同輸出 tap，資源型別需有 `.msg` 形式或宣告 `VIEW`，否則載入錯誤並附宣告 `VIEW` 的寫法；`fw::File` 不可 tap
   - **取值**（T3）：在 tap 執行緒進行。`versioned` 固定最新發布版本，不擋任何人；`writer_pref` 經 FIFO 等待名單取讀鎖（與一般讀取者同樣排隊，計入資源的讀取與持有統計），COW 型別於鎖內 O(1) 複製後立即放鎖、在鎖外轉換，非 COW 型別在轉換與序列化期間持有讀鎖、會擋住寫入者（文件說明）；tap 持有讀鎖期間算未完成的工作（等它的 block 不會讓行程框被判定為靜止）
-  - **時鐘**（T4）：依行程框的 ROS 時鐘（同 PERIOD，重播時跟著模擬時間），錯過的取樣直接跳過，時鐘倒退時重新起算
+  - **時鐘**（T4）：依行程框的 ROS 時鐘（同 PERIOD，重播時跟著模擬時間），錯過的取樣直接跳過，時鐘倒退時重新起算；排程從 activate（或 `set_resource_tap`）當下起算，第一筆在一個 `period` 之後，還沒收到第一筆 `/clock` 時從收到後起算
   - **沒變就不取樣**（T5）：以資源的變更計數判斷，自上次取樣後沒有寫入（含生命週期回呼的寫入）即跳過，計入 `unchanged`
   - **時間戳記**（T6）：`publish_time` 為產生該版本的寫入的觸發時間戳記（同 `.version` 埠；生命週期回呼的寫入沒有觸發時間，為 0）；`log_time` 為寫入 tap 檔的當下
   - **結束時取樣**（T7）：資源結束（所有寫入者結束）時，若自上次取樣後有變更，補取一次，因此 job 模式錄到最終狀態；這一筆計入 tap 佇列（閒置判定）
@@ -1153,8 +1185,11 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 - [x] 寫入 plugin 的 `SERVES` 寫入確認（`fw::WriteFile<T>`）（S6）
 
 ### M5：內建演算法與同步
-- [ ] Gate / Switch / Select（泛型埠、型別擦除）、基本運算
-- [ ] `sync` 觸發策略、`ON_SYNC`、`SYNC_TIMEOUT` 逾時處理函式；R3（sync 埠不可在環上，呼叫連線也算邊）的載入檢查；排空第 2 步 a（交給 `SYNC_TIMEOUT`）
+設計於 2026-11-05 定案（Y1–Y9、Z1–Z7），步驟：S1 配對與 `ON_SYNC`、R3 → S2 `SYNC_TIMEOUT` 與排空 / EOS → S3 泛型埠與路由 block → S4 基本運算、`fw/Compare`。
+- [x] S1：`sync` 觸發策略、配對器（Approximate、Exact、`SYNC_SLOP`）、`ON_SYNC`（含 `MAX_WAIT`）、就緒組佇列、統計；R3（sync 埠不可在環上，含 latest 連線與呼叫連線，`SYNC_TIMEOUT` 的 `EMITS` 也算邊）的載入檢查
+- [x] S2：`SYNC_TIMEOUT` 逾時處理函式；排空第 2 步 a（交給 `SYNC_TIMEOUT`）；EOS 收尾
+- [x] S3：`fw/Gate`、`Switch`、`Select`、`Merge`（泛型埠、型別擦除、`init:`）
+- [x] S4：基本運算、`fw/Compare`（`op:`）
 
 ### M6：圖形編輯器與 fw_agent（M3 圖描述檔格式定案後可與 M4、M5 並行）
 - [ ] `fw_agent` WebSocket 介面、遠端檔案讀寫、啟動 / 停止行程框、token 權限
@@ -1246,7 +1281,7 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 | `PREFIX("x")` | plugin 的 URI 前綴（即資料夾名稱；小寫字母、數字、`_`，`bags` 為內建） | §4.8 |
 | `ONE_INSTANCE` / plugin 的 `PARAMS(T)` | plugin 全系統一份（依實際路徑）/ plugin 的參數埠 `params` | §4.8 |
 | `ON((name, T, trigger), &Cls::fn [, MAX_WAIT(t)] [, USES(...)] [, EMITS(...)])` | trigger 埠的處理函式 | §4.1 |
-| `ON_SYNC(((name, T), ...), &Cls::fn [, USES(...)] [, EMITS(...)])` | 一組 sync 埠的處理函式 | §4.1 §4.3 |
+| `ON_SYNC(((name, T), ...), &Cls::fn [, MAX_WAIT(t)] [, USES(...)] [, EMITS(...)])` | 一組 sync 埠的處理函式 | §4.1 §4.3 |
 | `USES(name, ...)` / `EMITS(name, ...)` | 處理函式用到的 latest 埠、資源、呼叫埠 / 可能送出的輸出 | §4.1 |
 | `ON_EOS(&Cls::fn [, USES] [, EMITS])`、`ON_CONFIGURE` / `ON_ACTIVATE` / `ON_DEACTIVATE` / `ON_CLEANUP(&Cls::fn [, USES(資源)])` | 生命週期回呼 | §4.1 §5 |
 | `ON_PERIOD(t, &Cls::fn [, catchup] [, USES] [, EMITS])` / `PERIOD(t [, catchup])` | 定時處理函式 / 只有定時觸發的 block | §4.1 §4.3 |
@@ -1255,7 +1290,7 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 | `SERVES((name, Srv), &Cls::serve [, USES] [, EMITS])` | 提供者 | §4.3 |
 | `RESOURCES((name, T, read / write [, NONBLOCKING]))` | 共享資源；`fw::File` 用 `read` / `read_write` | §4.4 |
 | 埠選項 `INIT(v)`、`QUEUE(n, drop_oldest / drop_newest)`、`MAX_WAIT(t / fw::unbounded)` | 初值、佇列、容許等待時間 | §4.3 |
-| `OPTIONS(FW_REENTRANT, THREADS(n), RESTART_PROCESS, SYNC_EXACT, MAX_WAIT(t))` | block 層級選項 | §4.1 §4.3 |
+| `OPTIONS(FW_REENTRANT, THREADS(n), RESTART_PROCESS, SYNC_EXACT, SYNC_SLOP(t), MAX_WAIT(t))` | block 層級選項 | §4.1 §4.3 |
 | `GROUP(name, PERSIST(ask / never) [, APPLY(immediate)], FIELD(...))`、`FIELD(x [, DEFAULT(v)] [, RANGE(lo, hi)] [, DESC("...")] [, KEY("yaml_key")])` | 參數群組與欄位（`RANGE` 對清單逐元素檢查；不在 `GROUP` 內的欄位屬預設群組） | §4.8 |
 
 **執行期型別與介面**
@@ -1290,6 +1325,8 @@ boxes:                     # 必填，至少一個框
     stop_timeout: 60s
     blocks:                # block 實例名稱整張圖唯一
       cam:   { driver: stereo_camera }
+      gate:  { algorithm: fw/Gate, init: { when: true } }   # init: 只限內建 block 的 latest `when` 埠（§4.6）
+      near:  { algorithm: fw/Compare, op: lt }              # op: 只限 fw/Compare，lt / le / gt / ge / eq / ne（§4.6）
       orb_l: { algorithm: orb_extract, threads: 2,
                queue: { image: 1 },                      # 只改深度，策略沿用程式碼宣告（未宣告為 drop_oldest）
                max_wait: { image: 50ms } }
@@ -1314,7 +1351,7 @@ taps:
 |---|---|---|
 | 圖 | `version`、`ros_distro`、`use_sim_time`、`mode: service / job`、`cores`（目標機器核心數） | §4.3 §4.7 |
 | 行程框 | `blocks`、`workers`、`priority`（`nice` 或 `realtime` / `cpus` / `lock_memory`，§5）、`stop_timeout`、`eos_timeout`、`tap_record`（`out://` URI）、`tap_queue`、`stats_window`、`detection_min_samples`、`on_crash: report / restart`、`restart_backoff`、`max_restarts`、`restart_window` | §4.3 §5 |
-| block 實例 | 種類鍵 `algorithm` / `driver` / `ros`（ROS 邊界 block：ROS 輸入 / 輸出、`tf_in` / `tf_out`、`ros_service_in` / `out`）/ `transport`，須與註冊的種類一致、`topics` / `service`（外部名稱；ROS 邊界埠另有 `stamp`、`qos`、`static`（`tf_out`）；`ros_service_in` 的 `service` 另有 `timeout`（必填）、`max_inflight`）、`file`（mcap driver 的資料 URI）、`threads`、佇列深度、`MAX_WAIT`、`on_error: report / restart / stop_box`、`restart_backoff`、`max_restarts`、`restart_window`、`input_timeout`（逐埠） | §4.3 §5 |
+| block 實例 | 種類鍵 `algorithm` / `driver` / `ros`（ROS 邊界 block：ROS 輸入 / 輸出、`tf_in` / `tf_out`、`ros_service_in` / `out`）/ `transport`，須與註冊的種類一致、`topics` / `service`（外部名稱；ROS 邊界埠另有 `stamp`、`qos`、`static`（`tf_out`）；`ros_service_in` 的 `service` 另有 `timeout`（必填）、`max_inflight`）、`file`（mcap driver 的資料 URI）、`threads`、佇列深度、`MAX_WAIT`、`on_error: report / restart / stop_box`、`restart_backoff`、`max_restarts`、`restart_window`、`input_timeout`（逐埠）、`init`（內建 block 的 `when` 埠）、`op`（`fw/Compare`）| §4.3 §5 §4.6 |
 | 資源 | `type`、`policy: writer_pref / versioned`、`max_retained_tiles`（只限 `versioned`）、`store`；`fw::File`：`plugin`（`data://` URI，`/` 結尾為資料夾）、`create_if_missing`、`backup_on_open`、`keep`（`backup_on_open` 時必填）、`after_crash: use_as_is / restore_last_clean`、`copy_on_open`、`validate` | §4.4 |
 | 連線 | 端點、URI 來源與終點（URI 接 URI 只限參數來源接 plugin 的 `params`）、跨框 QoS 覆寫、`queue`（只限終點為 URI 寫入埠） | §4.3 §4.8 |
 | 其他 | `taps`（`output` 或 `resource`（須設 `period`）、`record`、`publish`）、`expose`（transport 對外名稱） | §4.10 §4.12 |
@@ -1330,7 +1367,7 @@ taps:
 | 圖上把接 latest 埠的跨框連線覆寫為 best_effort（後啟動的框可能拿不到值） | 警示 | §4.3 |
 | `taps` 指定的輸出不可 tap（行程內型別且未宣告檢視、不含 ROS 編譯、輸出不存在、`record` 但行程框無 `tap_record`） | 錯誤，訊息附宣告 `VIEW` 的寫法 | §4.10 |
 | 行程框命名為 `tap`（與 `/fw/tap/...` 混淆） | 錯誤 | §4.3 §4.10 |
-| R1 環上至少一條 `latest`；R2 環上 `latest` 有初值；R3 `sync` 不在環上（呼叫連線視為 trigger；以處理函式為單位分析） | 錯誤（R2 附修改提示） | §4.3 |
+| R1 環上至少一條 `latest`；R2 環上 `latest` 有初值；R3 `sync` 不在環上（含 latest 連線；呼叫連線視為 trigger；`SYNC_TIMEOUT` 的 `EMITS` 也算邊；以處理函式為單位分析） | 錯誤（R2 附修改提示） | §4.3 |
 | 多個 `trigger` 埠未以 `ON` 指定處理函式；一般函式形式同時有 `PERIOD` 與 trigger / sync 埠 | 編譯期 `static_assert` | §4.1 附錄 D |
 | 一般函式形式的 block 沒有任何觸發來源（trigger / sync 埠或 `PERIOD`） | 編譯期 `static_assert` | 附錄 D |
 | 多個資料處理函式時 `INPUTS` 含 trigger / sync 埠；`USES` / `EMITS` 引用不存在或不允許的名稱；latest 埠無人 `USES`、輸出無人 `EMITS`；兩組以上 sync | 編譯期錯誤 | §4.1 |
@@ -1361,6 +1398,9 @@ taps:
 | `ros_service_in` 未設 `timeout`；service 名稱未設；非 service block 寫了 service 綁定；`ros_service_out` 設了 `timeout` / `max_inflight`（屬呼叫者）；service block 不含 ROS 編譯 | 錯誤 | §4.7 |
 | `ros_service_in` 未提供 `on_error`（失敗時外部呼叫者收不到回應） | 警示 | §4.7 |
 | `on_error: restart` 或 `on_crash: restart` 未設 `restart_backoff`；設在宣告 `RESTART_PROCESS` 的 block 或 ROS 邊界 block；`input_timeout` 設在 trigger / sync 以外的埠 | 錯誤 | §5 |
+| `ON_SYNC` 少於 2 個埠；`SYNC_TIMEOUT` 搭配簡寫形式或沒有 `ON_SYNC`；`SYNC_SLOP` 與 `SYNC_EXACT` 並用 | 編譯期錯誤 | §4.3 |
+| sync 埠沒有接上游 | 錯誤 | §4.3 |
+| 內建 block 的型別變數衝突或解析不出來；數值運算接到非數值型別；`init:` 用在內建 block 的 `when` 埠以外；`fw/Compare` 的 `op:` 缺少或不合法、用在其他 block | 錯誤 | §4.6 |
 | R6：EOS 等待圖有環（`ON_EOS` / `PERIOD` 送出的輸出經 trigger / sync 連線回到同一 block 等） | 錯誤 | §4.3 |
 | `mode: job` 接有永不結束的觸發源頭（ROS 輸入、`tf_in`、`ros_service_in`） | 警示 | §4.3 |
 | mcap driver：未設 `use_sim_time: true`；一張圖兩個以上；埠未綁定 topic；`file` 為空或非 `bags://`；非 mcap driver 寫了 `file` / `topics`；播放參數照一般參數檢查 | 錯誤 | §4.7 |
