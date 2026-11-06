@@ -81,6 +81,7 @@ if(rclcpp_lifecycle_FOUND)
   # tf_out publishes TFMessage (§4.12)
   find_package(tf2_msgs REQUIRED)
   find_package(geometry_msgs REQUIRED)
+  find_package(std_msgs REQUIRED)
   # Block health on /diagnostics (§5)
   find_package(diagnostic_msgs REQUIRED)
   # Tap recording (§4.10): the mcap library of mcap_vendor, .msg definitions from the ament index

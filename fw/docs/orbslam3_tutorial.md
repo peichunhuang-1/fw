@@ -1676,7 +1676,9 @@ reset: { ros: reset_in, service: { name: /slam/reset, timeout: 2s } }
 | 外部呼叫圖內 | `FW_REGISTER_ROS_SERVICE_IN` | `service: { name, timeout }`（`timeout` 必填） |
 | 圖內呼叫外部 | `FW_REGISTER_ROS_SERVICE_OUT` | `service: { name }` |
 
-**時間戳記：** 有 `header` 的型別，預設把信封時間（相機曝光時間）寫進 `header.stamp`，所以 `/slam/pose` 的時間就是影像的時間，`Tracking` 不用自己填。
+**時間戳記：** handler 要讀訊息的信封時間時，參數寫成 `fw::Msg<T>`，再呼叫 `msg.stamp()`；例如 `fw::Msg<fw::Image> image` 可用 `image.stamp().ns` 取得奈秒時間。只收 `const T&` 的 handler 不會收到 envelope。ROS 輸入的 `fw::Image` 預設從 `sensor_msgs/Image.header.stamp` 取時間；有 `header` 的 ROS 輸出型別則預設把 envelope stamp 寫回 `header.stamp`。
+
+無資料事件可用 `fw::Empty`，並 `#include "fw/ros/empty.hpp"`，其 ROS topic 型別是官方 `std_msgs/msg/Empty`。`fw::Empty` 在 fw 內仍有 envelope timestamp，但 ROS `Empty` 本身沒有 header，外部發來時框架只能用接收當下的 ROS clock 時間；要把原始曝光時間跨 ROS topic 傳遞，請用帶 `Header` 的訊息，例如 `sensor_msgs/msg/Image`。
 
 **Service：** `reset_in` 有一個呼叫埠 `call`，接到提供者：`reset.call -> apply.reset`。`AtlasApply::on_reset` 用 `fw::Responder` 回應。呼叫連線必須同框，所以 `reset` 放在 `slam`，不是 `io`。第三個參數 `reset_failed` 是內部呼叫失敗時給外部呼叫者的回應，簽名是 `void(fw::CallStatus, const std::string&, Response&)`。
 

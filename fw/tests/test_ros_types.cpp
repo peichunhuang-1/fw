@@ -1,6 +1,7 @@
 // .msg type IDs and port type information (§4.5); built only with ROS 2.
 
 #include <sensor_msgs/msg/image.hpp>
+#include <std_msgs/msg/empty.hpp>
 #include <std_msgs/msg/int32.hpp>
 #include <std_srvs/srv/set_bool.hpp>
 #include <tf2_msgs/msg/tf_message.hpp>
@@ -10,6 +11,8 @@
 
 #include "fw/ros/image.hpp"
 #endif
+
+#include "fw/ros/empty.hpp"
 
 #include "check.hpp"
 #include "fw/fw.hpp"
@@ -25,6 +28,8 @@ void to_count(const sensor_msgs::msg::Image& img, std_msgs::msg::Int32& n, Atlas
     n.data = static_cast<int>(img.width);
     a.tiles = 1;
 }
+
+void on_event(const fw::Empty&) {}
 
 struct Toggler {
     void on_go(fw::Context& ctx, const std_msgs::msg::Int32& x) {
@@ -45,6 +50,7 @@ const fw::OutputPortDesc* output(const fw::BlockDescriptor& d, const std::string
 
 FW_REGISTER_ALGORITHM(to_count, INPUTS(("img", sensor_msgs::msg::Image, trigger)),
                       OUTPUTS(("n", std_msgs::msg::Int32), ("atlas", Atlas)));
+FW_REGISTER_ALGORITHM(on_event, INPUTS(("event", fw::Empty, trigger)));
 FW_REGISTER_ALGORITHM_CLASS(Toggler,
     ON(("go", std_msgs::msg::Int32, trigger), &Toggler::on_go, USES("set")),
     CALLS(("set", std_srvs::srv::SetBool), &Toggler::on_reply));
@@ -60,12 +66,26 @@ TEST_CASE(type_info_wire_and_stamped) {
     CHECK(img.wire == "sensor_msgs/msg/Image" && img.stamped);
     const auto n = fw::type_info<std_msgs::msg::Int32>();
     CHECK(n.wire == "std_msgs/msg/Int32" && !n.stamped);
+    const auto event = fw::type_info<fw::Empty>();
+    CHECK(event.id == "fw/Empty" && event.wire == "std_msgs/msg/Empty" && !event.stamped);
     const auto tf = fw::type_info<tf2_msgs::msg::TFMessage>();  // Headers only inside transforms[]: not stamped
     CHECK(tf.wire == "tf2_msgs/msg/TFMessage" && !tf.stamped);
     const auto atlas = fw::type_info<Atlas>();  // no .msg form: in-process
     CHECK(atlas.id == "test/Atlas" && atlas.wire.empty() && !atlas.stamped);
     const auto i = fw::type_info<int>();
     CHECK(i.id == "fw/int32" && i.wire.empty());
+}
+
+TEST_CASE(empty_adapter_and_ros_block) {
+    using A = rclcpp::TypeAdapter<fw::Empty, std_msgs::msg::Empty>;
+    fw::Empty event;
+    std_msgs::msg::Empty msg;
+    A::convert_to_ros_message(event, msg);
+    fw::Empty decoded;
+    A::convert_to_custom(msg, decoded);
+
+    const auto* d = fw::Registry::instance().find("on_event");
+    CHECK(d && d->inputs[0].type == "fw/Empty" && d->inputs[0].wire == "std_msgs/msg/Empty");
 }
 
 TEST_CASE(descriptors_carry_type_info) {
