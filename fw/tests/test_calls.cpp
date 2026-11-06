@@ -496,6 +496,12 @@ TEST_CASE(call_load_checks) {
         g.add("c", "Caller").add("m", "Middle").add("p", "Provider").connect("c.align", "m.in").connect("m.out", "p.align");
         auto r = fw::Container(g).validate();
         CHECK(r.ok() && has(r.warnings, "call timeout chain: 'c.align' (100 ms)"));
+        for (const auto& d : r.diagnostics) {  // What it marks on the graph (§4.9): both connections
+            if (d.where.rule != "call_chain") continue;
+            const std::vector<std::pair<std::string, std::string>> edges{{"c.align", "m.in"}, {"m.out", "p.align"}};
+            CHECK(d.where.edges == edges);
+            CHECK(d.where.blocks == (std::vector<std::string>{"c", "m"}));
+        }
     }
 }
 

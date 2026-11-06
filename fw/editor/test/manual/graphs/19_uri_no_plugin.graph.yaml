@@ -1,0 +1,11 @@
+# Expect: an error at each out:// edge's line (no plugin installed here). The URI node is still drawn, on the right
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      ticker: { driver: ticker }
+      scale: { algorithm: scale }
+edges:
+  - ticker.tick -> scale.x
+  - scale.y -> out://logs/y.mcap

@@ -1,0 +1,13 @@
+# Expect: no problems. A shared resource (dashed) wired to a block, and its version port to a Gate
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    resources:
+      counts: { type: sample/Counts }
+    blocks:
+      ticker: { driver: ticker }
+      tally: { algorithm: tally }
+edges:
+  - ticker.tick -> tally.x
+  - counts -> tally.counts

@@ -1,0 +1,16 @@
+# Expect: no problems. All the ways of writing an edge, plus a URI as the source
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      ticker: { driver: ticker }
+      scale: { algorithm: scale }
+      above: { algorithm: fw/Compare, op: gt }
+      a: { algorithm: fw/Add }
+      b: { algorithm: fw/Mul }
+edges:
+  - config://above.yaml -> above.k          # from a URI
+  - ticker.tick -> scale.x                  # arrow
+  - scale.y -> [a.a, a.b, b.a, above.a]     # arrow, several targets
+  - { from: scale.y, to: b.b }              # map

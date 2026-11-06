@@ -1,5 +1,6 @@
 #include "fw/agent.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -25,6 +26,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include "fw/config_source.hpp"
+#include "fw/container.hpp"
 #include "fw/data_file.hpp"
 
 extern char** environ;
@@ -189,9 +191,37 @@ bool AgentConnection::receive(std::string& line, int timeout_ms) {
 }
 
 // ---- the box side ----
+namespace {
+
+const char* state_name(LifecycleState s) {
+    switch (s) {
+        case LifecycleState::unconfigured: return "unconfigured";
+        case LifecycleState::inactive: return "inactive";
+        case LifecycleState::active: return "active";
+        case LifecycleState::needs_restart: return "needs_restart";
+        case LifecycleState::finalized: return "finalized";
+    }
+    return "";
+}
+
+// FW_LAUNCH_PID as JSON: null when this box was not started by fw launch
+std::string launch_pid_json() {
+    const char* e = std::getenv("FW_LAUNCH_PID");
+    if (!e || !*e) return "null";
+    char* end = nullptr;
+    const long pid = std::strtol(e, &end, 10);
+    return *end == '\0' && pid > 0 ? std::to_string(pid) : "null";
+}
+
+}  // namespace
+
 struct AgentLink::Impl {
     std::string box;
     std::function<void(const std::string&)> reload;
+    BoxControl control;
+    std::string launch_pid;     // JSON; read once, before the link thread starts
+    bool stats_wanted = false;  // of this connection; the link thread's
+    std::chrono::steady_clock::time_point next_stats;
     std::atomic<bool> stop{false};
     std::atomic<bool> files_dirty{true};
     std::thread thread;
@@ -283,6 +313,20 @@ struct AgentLink::Impl {
                 return;
             }
             reload(path);
+        } else if (op == "stats_on") {
+            stats_wanted = true;
+            next_stats = std::chrono::steady_clock::now();
+        } else if (op == "stats_off") {
+            stats_wanted = false;
+        } else if (op == "tap") {
+            std::string why;
+            const bool record = m["record"].as<bool>(), publish = m["publish"].as<bool>();
+            if (!control.container) why = "box '" + box + "' has no control channel";
+            else if (m["output"]) why = control.container->set_tap(m["output"].as<std::string>(), record, publish);
+            else why = control.container->set_resource_tap(m["resource"].as<std::string>(), record, publish,
+                                                           std::chrono::duration_cast<Duration>(std::chrono::duration<double>(
+                                                               m["period_s"] ? m["period_s"].as<double>() : 0.0)));
+            send(c, "{\"op\":\"tapped\",\"id\":" + m["id"].as<std::string>() + ",\"error\":" + json_string(why) + "}");
         } else if (op == "proposed") {
             std::lock_guard<std::mutex> lk(mu);
             answered[m["id"].as<long>()] = m["ok"].as<bool>() ? std::string() : m["error"].as<std::string>();
@@ -307,7 +351,10 @@ struct AgentLink::Impl {
             files_dirty = false;
             std::string sent_files = files_json();
             bool ok = send(*c, "{\"op\":\"hello\",\"role\":\"box\",\"box\":" + json_string(box) + ",\"pid\":" +
-                              std::to_string(::getpid()) + ",\"files\":" + sent_files + "}");
+                              std::to_string(::getpid()) + ",\"graph\":" + json_string(control.graph) +
+                              ",\"sha256\":" + json_string(control.sha256) + ",\"launch_pid\":" + launch_pid +
+                              ",\"files\":" + sent_files + "}");
+            stats_wanted = false;  // the agent says so after this hello
             {
                 std::lock_guard<std::mutex> lk(mu);
                 conn = std::move(c);
@@ -320,8 +367,20 @@ struct AgentLink::Impl {
                     ok = send(*conn, "{\"op\":\"files\",\"files\":" + now + "}");
                     sent_files = std::move(now);
                 }
+                if (stats_wanted && control.container && std::chrono::steady_clock::now() >= next_stats) {
+                    next_stats = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+                    // The agent forwards this line as it is, so it says whose it is; see its fast path
+                    ok = send(*conn, "{\"op\":\"stats\",\"box\":" + json_string(box) + ",\"pid\":" + std::to_string(::getpid()) +
+                                     ",\"state\":" + json_string(state_name(control.container->state())) +
+                                     ",\"stats\":" + stats_json(control.container->stats()) + "}");
+                }
+                int wait_ms = 200;
+                if (stats_wanted && control.container) {  // with nothing to send, next_stats stays behind: receive(0) reads nothing
+                    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(next_stats - std::chrono::steady_clock::now()).count();
+                    wait_ms = static_cast<int>(std::max<long long>(0, std::min<long long>(left, wait_ms)));
+                }
                 std::string line;
-                if (conn->receive(line, 200)) handle(*conn, line);
+                if (conn->receive(line, wait_ms)) handle(*conn, line);
                 else if (conn->closed()) ok = false;
             }
             std::lock_guard<std::mutex> lk(mu);
@@ -330,7 +389,9 @@ struct AgentLink::Impl {
     }
 };
 
-AgentLink::AgentLink(std::string box, std::function<void(const std::string&)> reload) : impl_(std::make_unique<Impl>()) {
+AgentLink::AgentLink(std::string box, std::function<void(const std::string&)> reload, BoxControl control) : impl_(std::make_unique<Impl>()) {
+    impl_->control = std::move(control);
+    impl_->launch_pid = launch_pid_json();
     impl_->box = std::move(box);
     impl_->reload = std::move(reload);
     Impl* i = impl_.get();

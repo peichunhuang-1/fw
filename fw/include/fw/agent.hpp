@@ -12,6 +12,9 @@
 
 namespace fw {
 
+class Container;
+struct BoxStats;
+
 std::string agent_dir();          // the folder of the socket, the lock and the log
 std::string agent_socket_path();
 
@@ -36,12 +39,24 @@ private:
 // JSON text of a string
 std::string json_string(const std::string& s);
 
+// A box's statistics as a JSON object (§4.11)
+std::string stats_json(const BoxStats& stats);
+
+// What a box tells about itself in its hello, and what the editor reaches through the agent (§4.11). FW_LAUNCH_PID is
+// read from the environment: only fw launch sets it, so the editor can stop the graph it started.
+struct BoxControl {
+    std::string graph;               // the graph file, absolute
+    std::string sha256;              // of its text when the box read it
+    Container* container = nullptr;  // statistics and taps; outlives the link
+};
+
 // The box side (fw_container): keeps a connection to fw_agent while boxes run, reconnecting (and starting it again)
-// when it goes away; answers its checks of `fw params set` and applies its pending overlays (§4.8)
+// when it goes away; answers its checks of `fw params set`, applies its pending overlays (§4.8), and serves the
+// editor's control channel (§4.11): statistics once a second while someone subscribes, tap switches
 class AgentLink {
 public:
     // reload(path): every container of this process re-reads that file (Container::reload_file)
-    AgentLink(std::string box, std::function<void(const std::string& path)> reload);
+    AgentLink(std::string box, std::function<void(const std::string& path)> reload, BoxControl control = {});
     ~AgentLink();  // says goodbye (a normal stop, not a crash) and stops
     void files_changed();  // after a configure: the files read by this process changed
     AgentLink(const AgentLink&) = delete;

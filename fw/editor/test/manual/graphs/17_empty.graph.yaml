@@ -1,0 +1,7 @@
+# Expect: an empty canvas and no problems: fw check accepts a graph with no blocks
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks: {}
+edges: []

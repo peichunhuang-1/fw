@@ -4,10 +4,13 @@ that outlasts launch's default 5 s (the box's stop_timeout governs), and a graph
 usage: check_fw_launch.py <fw> <fw_container> <build dir> <scratch dir>
 """
 
+import hashlib
+import json
 import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -97,6 +100,50 @@ while not out and time.time() < end and proc.poll() is None:
     k += 1
     rclpy.spin_once(node, timeout_sec=0.1)
 check(bool(out), "data through front and back")
+
+# The control channel (§4.11): what the extension host does, on the agent's socket
+runtime = os.environ.get("XDG_RUNTIME_DIR")
+sock_path = (runtime + "/fw" if runtime else "/tmp/fw-%d" % os.getuid()) + "/agent.sock"
+agent = socket.socket(socket.AF_UNIX)
+agent.connect(sock_path)
+agent.settimeout(10)
+agent_in = agent.makefile("r")
+
+
+def ask(request):
+    agent.sendall((json.dumps(request) + "\n").encode())
+    while True:
+        m = json.loads(agent_in.readline())
+        if "op" not in m:
+            return m
+
+
+def next_stats(pid, what):
+    end = time.time() + 15
+    while time.time() < end:
+        m = json.loads(agent_in.readline())
+        if m.get("op") == "stats" and m["pid"] == pid and what(m):
+            return m
+    return None
+
+
+listed = ask({"op": "subscribe"})["boxes"]
+mine = [b for b in listed if b["graph"] == os.path.realpath(graph)]
+check(sorted(b["box"] for b in mine) == ["back", "front"], "the boxes of this graph: %s" % listed)
+check(all(b["launch_pid"] == proc.pid for b in mine), "launch_pid is fw launch's: %d %s" % (proc.pid, mine))
+check(all(b["sha256"] == hashlib.sha256(graph_text.encode()).hexdigest() for b in mine), "sha256: %s" % mine)
+front = next((b["pid"] for b in mine if b["box"] == "front"), 0)
+m = next_stats(front, lambda m: m["state"] == "active")
+check(m and m["stats"]["box_health"] == "ok" and any(h["handler"] for h in m["stats"]["handlers"]), "stats: %s" % m)
+r = ask({"op": "tap", "pid": front, "output": "fast.out", "record": False, "publish": True})
+check(r.get("ok") is True, "tap: %s" % r)
+m = next_stats(front, lambda m: any(t["block"] == "fast" and t["publish"] for t in m["stats"]["taps"]))
+check(m is not None, "the tap shows in the statistics")
+r = ask({"op": "tap", "pid": front, "output": "fast.out", "record": True, "publish": False})
+check(r.get("ok") is False and "tap_record" in r.get("error", ""), "a refused tap says why: %s" % r)
+ask({"op": "tap", "pid": front, "output": "fast.out", "record": False, "publish": False})
+agent.close()
+
 for i in range(4):  # the slow relay's queue: about 6 s of work when the stop is asked
     send(1000 + i)
     rclpy.spin_once(node, timeout_sec=0.05)

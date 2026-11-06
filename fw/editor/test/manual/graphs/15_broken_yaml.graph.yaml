@@ -1,0 +1,8 @@
+# Expect: a parse-error banner and an empty canvas, with an error in Problems. Close the bracket on the last line and it draws
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      a: { algorithm: fw/Not }
+edges: [

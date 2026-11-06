@@ -1,0 +1,20 @@
+# Expect: passes. In file order the adds would cross; each one is placed level with its scale instead
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      ticker: { driver: ticker }
+      scale_3: { algorithm: scale }
+      scale_2: { algorithm: scale }
+      scale_1: { algorithm: scale }
+      add_1: { algorithm: fw/Add }
+      add_2: { algorithm: fw/Add }
+      add_3: { algorithm: fw/Add }
+edges:
+  - ticker.tick -> scale_1.x
+  - ticker.tick -> scale_2.x
+  - ticker.tick -> scale_3.x
+  - scale_1.y -> [add_1.a, add_1.b]
+  - scale_2.y -> [add_2.a, add_2.b]
+  - scale_3.y -> [add_3.a, add_3.b]

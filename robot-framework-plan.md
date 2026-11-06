@@ -1,12 +1,14 @@
 # 機器人開發框架計畫（以 ROS 2 為底層）
 
-> 狀態：設計定案，準備進入 M1 實作（2026-11-01）
+> 狀態：M1–M6 已實作，試用中（2026-11-06）；下一個里程碑 M7
 > 底層：ROS 2 Humble（Ubuntu 22.04，arm64 / amd64；之後可遷移至 Jazzy）
 > 主要語言：C++17（GCC 11）
 >
 > 相關文件：
 > - ORB-SLAM3 使用範本（資料夾結構、編輯器畫面、程式碼）：https://claude.ai/artifact/H5V3WaZkXoe23SvzBsxyfX
 > - 感測融合走查（16 個常見演算法對照本計畫的規則，58 項定案的來由）：https://claude.ai/artifact/MeXzHQHAUVKNZ2gke6Ku7j
+>
+> - 使用手冊（建專案、寫 block、除錯）：`fw/docs/usage.md`
 >
 > 規則以本文件為準；附錄 A–C 為實作時的速查表（API、圖描述檔的鍵、載入時檢查），附錄 D 為實作約定。
 
@@ -372,6 +374,7 @@ FW_REGISTER_ALGORITHM(detect,
   - `ON_EOS` 用到的 latest 沒有值而不呼叫、拋出例外、或 block 因重啟失敗沒有實例時：block 為 error，照樣結束並往下游送 EOS
   - deactivate 期間不再呼叫新的 `ON_EOS`（停止不是資料流結束），執行中的照常完成；再次 activate 時 EOS 狀態全部重設（driver 重新執行 `run()`，等於重新跑一輪）
   - **跨框**：每個框以 `/fw/<box>/flow` 發布**目前狀態**（`fw_msgs/msg/Flow`：每個跨框輸出是否已結束及最後一筆的序號），reliable、transient_local、depth 1，狀態改變時與每次 activate 時重新發布（activate 時只重設「已結束」；序號跨輪累計不歸零，接收端拿它和信封序號比對）。只保留目前狀態而非事件歷史：transient_local 的歷史由送出端行程自己保存，晚加入的接收端收到的必為活著的送出端的最新狀態，不會收到上一輪的 EOS。接收端看到序號等於回報序號的那筆資料，且該筆已送進框內（或被拒收）之後，即視為該連線結束（EOS 不會超前最後一筆資料）（中間遺失的照常計入傳輸遺失）；最後一筆本身遺失時，於行程框設定 `eos_timeout`（實際時間，預設 5 s）後結束並記錄缺少的筆數。送出端開始新的一輪時，接收端已結束的 block 不會恢復，需重新 activate（文件說明）。**送出端行程重啟**（M4 S8 定案）：每個行程（`fw_container` 內層）啟動時產生 64-bit 隨機 run id，寫入每筆信封（`Envelope` 欄位順序 `stamp, seq, run, type, payload`，三個 8-byte 欄位在前）與 Flow 的每個輸出（回報 (run, 最後序號)）。接收端以 (run, 序號) 比對：只在收到 run 相同、序號等於回報值的那筆（已送進框內或被拒收）時結束，其他 run 的資料不影響 EOS 判斷；否則等 `eos_timeout`。M3 以「回報序號小於已見序號」推斷重啟的規則刪除，原本「新一輪結束序號剛好等於舊的已見序號」的缺口因此補上。mcap 中的舊格式信封 channel 依 schema 的訊息定義判斷（定義中沒有 `run` 即以舊排列解碼，run 視為 0）；新錄的檔一律為新格式job 模式下所有跨框連線為 reliable
+  - **job 的跨框起跑**（M6 定案）：Flow 與資料的歷史都隨送出端行程消失，接收端若比送出端的結束還晚就緒，資料與 EOS 都收不到。因此 `mode: job` 的框在 activate 時依序：開始收資料但先不執行處理函式（跨框的 trigger / sync 訂閱也改在此時建立，所以「配對到」即代表對方能收資料）→ 等每個跨框 trigger / sync 輸出與 Flow 都配對到圖上所有接收框 → 才開始執行處理函式、啟動計時器與 driver。訂閱先於等待，框之間互相有連線也不會互等；中間框在等下游時收到的資料留在佇列。等待上限為行程框設定 `connect_timeout`（實際時間，預設 30 s），逾時則 activate 失敗（結束碼 1）並列出沒就緒的框；等待中收到停止訊號則正常結束。結束時，deactivate 後等已送出的資料與 Flow 都被確認收到（上限 `eos_timeout`，逾時記錄警告）才關閉。latest 連線不等：其訂閱本來就在 activate 之後才建立，互等會卡住；送出端若先結束，接收端的 latest 埠沒有值，依 `ON_EOS` 的既有規則報錯而不會卡住
   - **框結束**：所有 block 結束且框閒置。`mode: service` 留在 active；`mode: job` 由 `fw_container` 依序 deactivate、cleanup 後結束，結束碼 0（全部正常）或 4（任一 block 為 error）。job 模式的 launch 檔在任一框以非零結束碼結束時停止所有框
   - 之後加入時的約束：每個 block 的收尾與 deactivate 的排空共用同一組函式（M5 的 sync / `SYNC_TIMEOUT` 兩邊同時生效）；資源的等待關係加入同一張等待圖（M4）；編譯期融合須通過同一組 EOS 測試（M7）；`lossless` 重播的 `ON_EOS` 時間戳記為最後一筆資料的時間（M3 mcap driver）
 
@@ -739,7 +742,7 @@ ROS 2 topic 只能傳遞以 `.msg` 定義、有序列化程式碼的型別。以
   - 使用者 plugin 以選用的 `ON_FILE_CHANGED(&Cls::fn)` 接收變更：有宣告的才監看其 `ctx.path()`，變更時呼叫（與該 plugin 的生命週期回呼互斥），plugin 自行重讀並 `ctx.emit`；沒宣告的（如只載入一次的詞袋）不監看
   - 重算生效值集中在一處：S2 只有 YAML 的值，S3 再疊上暫存層，監看流程不變
 - **檔案與記憶體的同步**：生效值 = YAML 值疊上暫存層（暫存層優先）。任何變更（檔案被修改、線上修改進暫存層、commit、discard）都只做同一件事：重算生效值，與上次送出的比較，有變才送出。commit 寫回 YAML 後重算的值與記憶體相同，不重送；discard 後回到 YAML 的值並送出；重新啟動只讀 YAML
-- **線上修改只經官方 API**：編輯器與 CLI 不直接寫 YAML，而是送「URI#/路徑 = 值」給 `fw_agent`（`fw params set config://cam.yaml#/fx 612.5`；M6 編輯器經 WebSocket 用同一 API）。`fw_agent` 依 manifest 中的 `FW_PARAMS` schema 檢查型別、`RANGE`、群組，不合法當場拒絕並附原因，合法才進暫存層並熱更新；寫檔只發生在 commit，只替換該 key 的文字
+- **線上修改只經官方 API**：編輯器與 CLI 不直接寫 YAML，而是送「URI#/路徑 = 值」給 `fw_agent`（`fw params set config://cam.yaml#/fx 612.5`；M6 的 VS Code extension 經 unix socket 用同一 API）。`fw_agent` 依 manifest 中的 `FW_PARAMS` schema 檢查型別、`RANGE`、群組，不合法當場拒絕並附原因，合法才進暫存層並熱更新；寫檔只發生在 commit，只替換該 key 的文字
 - **型別驗證**：演算法註冊時宣告參數結構，啟動時自動驗證 YAML，編輯器據此產生參數表單。configure 時驗證失敗為載入錯誤（列出檔名、行列號、欄位、期望與實際值）；熱更新時（使用者直接改檔）失敗則保留舊值、該來源轉 degraded 並附訊息，檔案改對後恢復，不送出半套參數
 - **大型資源**：plugin 統一作為「快照提供者」，輸出 COW 型別（如含 `fw::TiledMap` 的地圖型別），與建圖演算法輸出相同型別，下游不需區分來源
 
@@ -839,7 +842,7 @@ YAML 檔（真值）──載入──► 生效中的參數 ◄── 暫存層
 - 批次確認：編輯器「未儲存的參數變更」面板依群組列出 `檔案 / key / 舊值 → 新值`，勾選後一次寫回；CLI 對應 `fw params diff`、`fw params commit --group <name>`、`fw params discard`
 - 暫存層落地於 `.fw/pending/`：機器人關機時無人可確認，下次開編輯器或 CLI 時再審，不在關機時要求互動
 - **重新啟動不套用暫存變更**：YAML 永遠是真值；啟動時若有未審的暫存變更，於編輯器與 CLI 提示
-- **檔案擁有者**：`fw_agent` 是 YAML、`.fw/pending/`、`.fw/history/` 的唯一寫入者；容器內的參數提案經 unix socket 交給 `fw_agent`，`fw params` CLI 亦經由 `fw_agent`
+- **檔案擁有者**：`fw_agent` 是參數 YAML、`.fw/pending/`、`.fw/history/` 的唯一寫入者（圖描述檔與版面檔由 VS Code 或使用者手動編輯，§4.9）；容器內的參數提案經 unix socket 交給 `fw_agent`，`fw params` CLI 亦經由 `fw_agent`
 - 衝突：暫存期間檔案被外部修改時，差異畫面標示衝突，不直接覆蓋
 - 寫檔前備份舊版本至 `.fw/history/`，可退回
 - 演算法提出的值：filesystem plugin 可有「參數提案」輸入埠，提案同樣進入暫存層等待確認，生效時機見上方
@@ -892,7 +895,7 @@ amcl ──每 2 s 輸出 Pose──► [state://amcl_last_pose] ──► disk 
 - **內建 writer 的實作**（M4 S6）：`out://`、`state://` 需要 rmw 序列化、mcap 與 `.msg` 定義，放在 ROS 函式庫（fw_ros），以 writer factory 依寫入的型別建立（每型別一份；`state://` 的來源 factory 與 writer factory 產生同一份）；純核心建置（macOS 開發）沒有這兩個前綴。`fw` CLI 在 ROS 建置中連結它們，`fw check` 看得到。寫入埠的序列化方式在執行時取自來源輸出（每個寫入埠只有一條連線）；`.yaml` 用 ROS 為訊息產生的 `to_yaml`
 - **`PluginContext` 的寫入用介面**（M4 S6）：`source(port)`（來源 `block.port` 與其輸出描述）、`now()`（框的 ROS 時鐘）、`wrote(bytes)`（統計）；`path()` 已代入 `{box}` / `{start}`。plugin 的寫入埠沒接連線不警示（內建 writer 同時有 `in` 與 `save`，只用其一是常態）
 - **資源的 `store:`**：M4 S7 與 `data://` 一起定案，見 §4.4 `fw::File` 的實作規則（F13）
-- `fw_agent` 只擁有參數與專案設定（YAML、`.fw/`、manifest），資料檔由容器內的 plugin 寫入，兩者的檔案範圍不重疊；唯一例外是行程框停止時的手動還原（`fw data restore`），此時沒有 plugin 持有該檔案
+- `fw_agent` 只擁有參數檔與 `.fw/`，資料檔由容器內的 plugin 寫入，兩者的檔案範圍不重疊；唯一例外是行程框停止時的手動還原（`fw data restore`），此時沒有 plugin 持有該檔案
 
 ### 4.9 components：圖形化編輯器
 
@@ -901,13 +904,94 @@ amcl ──每 2 s 輸出 Pose──► [state://amcl_last_pose] ──► disk 
 - **行程框**：同一框內的 block 由同一個 `fw_container` 執行（框架直接傳遞、零複製）；跨框連線標示為「會序列化」
 - 檢查規則以附錄 C 為準，`fw_container` 載入時做同一套檢查；編輯器另顯示各處理函式的 `USES` / `EMITS`
 - 指定哪些輸出要暴露給 transport 層
-- **產出**：圖描述檔 + ROS 2 launch 檔（每個行程框一個 `fw_container` 行程，另含 `fw_agent`；不含參數值），改圖不需重新編譯。正式部署直接以 `ros2 launch` 執行時，`fw_agent` 同樣會啟動
-- 可將行程框「凍結」為編譯期融合（§4.10 B）
+- **產出**：圖描述檔 + ROS 2 launch 檔（每個行程框一個 `fw_container` 行程；不含 `fw_agent`，由容器確保它在跑，§4.11；不含參數值），改圖不需重新編譯
+- 可將行程框「凍結」為編譯期融合（§4.10 B，M7）
 - **替換 block**：埠名稱與型別相容時一鍵替換（例如相機 driver ↔ mcap driver），live 與重播版各存一份圖描述檔，不做圖檔繼承
 - 「未儲存的參數變更」面板（§4.8）
-- 支援為尚未存在的 block 產生 `.cc` 骨架（含註冊巨集），使用者只填函式本體；既有檔案不覆蓋
+- 支援為尚未存在的 block 產生原始檔骨架（`.cpp`，含註冊巨集），使用者只填函式本體；既有檔案不覆蓋
 
-manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸出 registry 內容；建置時亦自動輸出 manifest JSON（由 `fw_add_blocks()` 安裝至 `share/<pkg>/fw_manifest.json`，見 §5「專案結構」）。只能在特定平台編譯的 block（如僅有 arm64 版 SDK 的 driver）不會出現在其他平台的建置中，編輯器可透過 `fw_agent` 讀取目標機器上的 manifest。
+manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸出 registry 內容；建置時亦自動輸出 manifest JSON（由 `fw_add_blocks()` 安裝至 `share/<pkg>/fw_manifest.json`，見 §5「專案結構」）。只能在特定平台編譯的 block（如僅有 arm64 版 SDK 的 driver）不會出現在其他平台的建置中，編輯器的 extension host 跑在目標機器上（見下），直接以 `fw manifest` 讀取該機器的 manifest。
+
+#### VS Code extension 架構（M6 定案）
+
+編輯器是 VS Code extension（`fw/editor/`，TypeScript + React Flow），不做獨立網頁版。遠端一律經 VS Code Remote（SSH / Dev Container），框架不開任何網路連接埠。
+
+```
+webview（React Flow，畫面）
+   ⇅ postMessage
+extension host（Node；extensionKind: workspace，跑在專案所在的機器或容器內）
+   ├ unix socket（§4.11 現有協定）⇄ fw_agent ⇄ fw_container
+   └ 子行程：fw check --json、fw manifest、fw launch
+```
+
+- **圖檔**：以 `CustomTextEditor` 開啟 `*.graph.yaml`，文件即真值；復原、未存標記、存檔、外部變更偵測由 VS Code 處理。改圖以 JS `yaml` 的 Document API 轉成文字編輯，保留註解與順序
+- **版面**：節點座標存於版面檔（`foo.graph.yaml` 對應 `foo.graph.layout.json`，內容為 `{ "version": 1, "nodes": { 名稱: {x, y} } }`，鍵排序、座標取整數，git diff 乾淨；建議納入版本控制），不進圖檔（hash 與未知鍵檢查不受影響）；版面檔遺失或對不上時自動排版，不是錯誤（S4 定案）
+  - 拖完節點就直接寫版面檔，與圖檔的存檔無關（不把內容沒變的圖檔標成未存）；代價是復原不了移動
+  - 沒有座標的節點才自動排版；另有「重新排版」按鈕。在畫布上做的第一個改動會把所有節點目前的位置一併寫入，否則新連線會讓自動排的節點跳動；只改文字時維持自動排版
+  - 名稱要等圖檔存檔才從版面檔移除，復原刪除或改名時節點回到原位
+- **改圖只動相關的行**（S4 定案）：以 Document API 找位置，再對那幾行做文字編輯，不重新輸出整份檔案（`String(doc)` 會破壞對齊），其他行逐字元不變。新連線一律加在 `edges` 尾端、寫成 `- a.out -> b.in`；刪除 `a.out -> [b.x, c.x]` 的其中一條時只移除該目標
+- **行程框**（S5 定案）：框的大小由成員（block、資源）的外框算出，不存座標，版面檔格式不變；URI 畫在框外（同一個 URI 可能接到多個框）。只有標題列可以拖動，拖了整框一起移；框內空白處穿透，照常平移畫布
+  - 移框：放開時游標落在另一個框裡，就把 block 或資源移到那個框（改圖檔、可復原、不另外確認），拖曳時目標框亮起；拖到空白處只移動位置。跟著 block 的資源不自動搬，違反規則由 `fw check` 報告。復原只放回原來的框，座標不變（移動復原不了）
+  - 工具列「New box」新增框，雙擊框名改名，選取標題列按 Delete 刪框及框內的 block、資源與它們的連線和 tap（可復原）。空框畫成佔位框，放在所有框下方；最後一個 block 移走後框仍保留（框上可能有設定）
+  - 框的設定（`workers`、`priority` 等）不做表單，以文字編輯
+  - 跨框連線畫成虛線，游標移上去顯示會序列化；只比較兩端所在的框，不重寫規則
+- **自動排版**（S5 定案）：整張圖由左到右分欄，每個框占一條橫帶（框不重疊），URI 在最上方的橫帶。只有個別節點沒座標時放在該框同一欄的最下面，不保證不重疊。欄內預設照檔案順序，換個順序能減少交叉時才換（依上下游埠的平均高度排序，只動沒座標的節點；有座標的不動，順序只在排版時決定，不存）
+- **連線高亮**：游標在節點、埠或連線上時，相關的線加粗顯示在節點之上，其他線變淡；沒有游標時改看選取的節點與連線；埠只帶出自己的線。只影響顯示。沒有相關的線時不變淡，拉新連線時暫停。線本身不避開節點（直角走線與繞線討論過，先不做）
+- **規則標示**（S5 定案）：`fw check` 的結果標到畫布，錯誤紅、警告黃：block、資源與框為外框加數量徽章，連線與埠改變顏色，游標移上去看完整訊息。畫布右上角的按鈕列出所有問題，點項目移到該位置並選取（Problems 面板點進來沒有行號，靠它定位）。經過 URI 的環，URI 那一段的連線在圖內是 plugin 實例的名稱，對不上檔案裡的寫法，不會標出
+- **CPU 預算**（S5 定案）：`fw check --json` 輸出 `budget`（`cores`、`cores_declared`、`total`、每框的 `workers` 與 `threads`），前端不重算；框標題顯示執行緒數，工具列顯示 `總數 / cores`，超過標紅，沒寫 `cores` 時註明是本機核心數；圖解析不過（如型別不符）時沒有 `budget`，工具列不顯示
+- **詳情面板**（S5 定案）：選取 block 時顯示每個處理函式的觸發埠、`USES`、`EMITS`、`CALLS`、資源，以及 `THREADS`、`reentrant`，資料來自 manifest
+- **面板**（S4 定案）：開圖時跑 `fw manifest`，依 package 與種類分組。setup script 或 install 下的 `fw_manifest.json` 變更時重讀 manifest 並重跑 `fw check`；`fw manifest` 失敗時以橫幅說明，畫布照常。`fw_manifest.json` 以每秒比對時間戳記的方式發現（`install/share/*/` 與 `install/*/share/*/`，只看 setup script 所在資料夾），不用 VS Code 的遞迴檔案監看：它在 Linux 容器內不觸發（S6a 發現）；連續兩次相同才算建置結束。manifest 的輸入與輸出埠帶 `generic`（型別為該實例的 `T`），前端據此放行
+  - 新 block 看放下的位置（S5）：放在框內進那個框；放在框外時，檔案沒有框就建立 `main`，已有框則詢問新框名稱，取消就不新增。名稱自動產生（`not_1`）；只寫種類鍵，必填項（如 `fw/Compare` 的 `op:`）不猜預設值，由 `fw check` 報告
+  - 資源從面板新增，寫入所選框的 `resources:`。URI 不進面板：在埠上按右鍵「連接 URI…」，輸入後寫成連線（URI 節點靠連線存在）
+- **埠**（S4 定案）：依 manifest 顯示全部的埠，游標移上去看型別。manifest 裡找不到的 block 只畫連線用到的埠並標示；manifest 沒有、但連線用到的埠照畫並標紅，連線不消失
+- **拉線**（S4 定案）：兩端都是具體型別且不同時拒絕並提示兩邊的型別；任一端為泛型即放行。其他規則（如 fan-in）交給 `fw check`
+- **刪除與改名**（S4 定案）：Delete 鍵刪除 block、資源或連線，雙擊名稱改名；`edges`、`taps` 與版面一併更新，刪 block 時也移除它的連線與 tap
+- **檢查**：`fw check --json` 由 extension host 以子行程執行，從 stdin 讀尚未存檔的內容（路徑仍需給定，用於找專案根目錄），debounce 約 300 ms。agent 不 `dlopen` 使用者的 `.so`，block 崩潰只影響該子行程。前端只在拉線當下比對型別是否相同，其他規則不重寫，以 `fw check` 為準
+- **診斷**：`LoadReport` 改為結構化的 `Diagnostic { severity, code, message, line, column, blocks, ports, edges, boxes, resources }`，原有文字訊息不變；`code` 只給編輯器要個別處理的規則（R1–R6、`type_mismatch`、`stream_depth`、`call_chain`、`file_writer` 等），其餘為空。環的規則（R1、R3、R6）列出環上的連線；埠層級的問題（R2、R5、`stream_depth`、`unconnected`）列出埠（`block.port`）及接到它的連線；`call_chain` 列出兩條呼叫連線，`file_writer` 列出兩個寫入端的連線（S5）。編輯器據此標示 block 與連線，並列入 VS Code 的 Problems 面板
+- **檢查沒跑成時**（S3 定案）：`fw check` 崩潰、逾時（30 s）、找不到 `fw`、輸出格式版本不符、setup script 不存在或失敗，都在畫布頂端的橫幅說明原因，並清掉先前的診斷（舊結果可能已不成立）；畫布照常顯示。setup script 出現或變更、`fw.setupScript` 改變時自動重新檢查。文字不是合法 YAML 時畫布保留上一張可解析的圖並以橫幅提示，行號由 `fw check` 放進 Problems。關閉該圖的最後一個分頁時清除其診斷
+- **畫布只讀圖檔的形狀，不做第二套解析**（S3 定案）：指到檔案裡沒有的 block 的連線不畫，由 `fw check` 報告。從 Problems 點進去會開在畫布（沒有行的概念），因此編輯器標題列提供「以文字開啟」（`fw.openAsText`）；問題標在 block 與連線上，並可從畫布的問題清單定位（S5）
+- **測試**（S3 定案）：`fw/editor` 的 `npm test` 含型別檢查、不需 VS Code 的單元測試，以及在真實 VS Code 內的整合測試（`@vscode/test-electron`，首次下載約 1 GB 到 `.vscode-test/`，對真實 `fw check`）。頁面只在 extension 的測試模式才回應探測訊息，正式版不含此路徑的行為
+- **子行程的環境**：`fw check`、`fw manifest`、`fw launch` 都需要專案的建置結果（`AMENT_PREFIX_PATH`），因此 extension host 以 VS Code 視窗的環境再 source `install/setup.bash` 取得環境，快取後於該檔變更時更新（`colcon build` 後不必重開視窗）。路徑為 VS Code 設定 `fw.setupScript`，預設相對工作區的 `install/setup.bash`；專案位於較大的 workspace 內時由使用者改設定。檔案不存在時提示先 build
+- **啟停（整張圖）**（S6 定案）：工具列 Run / Stop。extension host 以上述環境執行 `fw launch <圖>`（自己的 session），輸出寫到專案的 `.fw/launch/<圖>-<路徑 hash>.log`（每次 Run 清空，資料夾內有 `.gitignore`），由 Pseudoterminal 跟著檔案顯示在終端面板：不用 pipe，因為圖要活過視窗重載，pipe 關閉會影響還在寫的行程。在終端按 Ctrl-C 等同 Stop，關閉終端只關畫面、圖繼續跑；文件有未存變更時先問「存檔並啟動 / 取消」，不自動存檔。一個 extension host 共用一條 agent 連線：agent 不在就在背景啟動，斷線重連，連不上時以橫幅說明、畫布照常
+  - 狀態只看 agent（依 `graph` 比對這張圖）：未執行、啟動中、執行中、停止中；`fw launch` 在框出現前結束就回到未執行，輸出留在終端
+  - 停止時對 `launch_pid` 送 SIGINT（由 `fw launch` 轉送給 `ros2 launch`，沿用既有的排空與升級流程），停止中按鈕停用、不重複送訊號。`fw launch` 以環境變數 `FW_LAUNCH_PID` 傳給容器，容器於 `hello` 回報，視窗重載後可據此接回並停止，輸出也從檔案接回（`.pid` 檔與回報的值相同才接，別處啟動的 `fw launch` 沒有輸出可看）；送訊號前以 `ps` 確認該 PID 仍是 `fw launch`，不是就拒絕並說明（框可能比啟動者活得久，號碼可能已被別的行程使用）；直接以 `ros2 launch` 啟動的圖沒有此值，編輯器只顯示狀態、不提供停止
+  - 執行中圖的 sha256 與編輯中的文字不同時顯示黃色提示：執行中的不是這份，重啟才生效
+  - 單框啟用 / 停用沿用 Lifecycle service（§4.11），編輯器不提供按鈕；改圖後重啟整張圖
+- **即時統計**（S6 定案）：有開圖的分頁才訂閱。畫布只放少量資訊：框標題顯示 lifecycle 狀態，block 顯示健康狀態，有丟資料的連線變色、游標移上去看速率與丟棄數；詳細數字放詳情面板。速率由前端以前後兩次的差值計算。不做歷史曲線與 log 檢視器
+  - **實作規則**（S6b）：時間取 extension host 收到的時刻（頁面被擋住時計時不準）；只有一筆、換了 PID 或計數倒退（重新 configure）時速率未知，顯示 `–`。agent 斷線時數字全部收掉，不留舊值
+  - 連線的數字取接收埠（`PortStats`，跨框也是）；變色的條件是自行程啟動累計 `dropped` + `discarded` + 跨框的 `lost` 大於 0，不是「此刻正在丟」：丟過一次就留著，游標移上去看目前速率與各項數字。`coalesced` 不算丟棄（§4.8）。`lost` 是整個訂閱的數字，同框多個輸入接同一輸出時各自都顯示。連到 URI 的線對到該框的 plugin 實例（`uri` 或 `uri@box`），有寫 `uri:port` 就看該埠，沒寫就加總實例的所有埠（統計分不出寫入埠與 serve 埠）；資源連線沒有佇列，沒有數字
+- **tap 開關**（S6 定案）：在詳情面板的每個輸出上，只切換執行中的狀態、不改圖檔（要保留就寫進 `taps:`）；資源 tap 的 `period` 以輸入框詢問，不猜預設值。編輯器事先拿不到不可 tap 的原因，因此按下被拒後顯示原因，並停用該開關到下次啟動
+  - **實作規則**（S6b）：每個輸出有 `record`、`publish` 兩個開關，只在框為 active / inactive 時顯示。被拒只停用按下的那一個（`record` 可能只是框沒有 `tap_record`，`publish` 仍可用），「下次啟動」指該框換了 PID。開關先顯示要求的值，等統計一致才改看統計；agent 沒回覆成功就回到原值。選取資源時詳情面板顯示其統計與開關；`period` 統計裡沒有，因此同一行程內記住輸入過的值，開第二個開關不再問，由圖檔 `taps:` 開啟的則要問
+- **崩潰紀錄**（S6 定案）：agent 寫入 `agent_dir()/crashes.jsonl`（上限 50 筆，因為框崩潰後若沒有連線，agent 60 秒就結束，只存記憶體會遺失），訂閱回覆附上。工具列顯示這張圖的筆數與清單（框、pid、時間）。agent 只看得到斷線，沒有結束碼或原因，要看終端輸出
+  - **實作規則**（S6c）：每筆 `{box, pid, graph, time}`，`time` 為 agent 看到斷線的時刻（epoch 秒）。agent 自己因超過上限而斷開的框不算崩潰（`box_down.crashed` 為 false，日誌另外說明，框可能還在跑、會再連回來）；其他沒有 `bye` 就斷線的都算，包含被 `kill -9` 或停止升級流程殺掉的框。連上 agent 之前就崩潰的框（`AgentLink` 建立之前）不會留下紀錄。上限 50 筆是全部的圖合計，最舊的先丟。讀檔時略過讀不懂的行並重寫檔案，寫不進去只記日誌，不影響 agent。檔案在 `agent_dir()`，通常重開機就消失（`XDG_RUNTIME_DIR` 或 `/tmp`）。工具列只在有紀錄時顯示 `N crashes`，清單新的在前。清單內的 Clear 清除這張圖的紀錄（`clear_crashes {graph}`，不確認、不影響其他圖），agent 改寫檔案並推送 `crashes_cleared {graph}`，開著同一張圖的其他視窗一起更新
+- **未儲存的參數變更面板**（S6 定案）：在畫布工具列，依檔案與群組勾選，顯示舊值 → 新值與 `PERSIST(never)`、衝突等標記，批次 commit / discard，被拒的項目顯示原因。暫存是整個專案共用的，面板會列出其他圖的參數並註明。參數修改表單不在 M6（見 TODO），改值用 `fw params set`
+  - **實作規則**（S6d）：一個群組是（檔案、片段、群組名稱），面板以 `commit` / `discard {root, units: [{file, scope, group}]}` 精確指定；原本的 `file` / `scope` / `group` 欄位以空字串表示「全部」，無法單獨指定預設群組，CLI 仍用它們、行為不變。`units` 為空時什麼都不選。同一次請求內，同一檔案的多個群組只改一次檔、在 `.fw/history/` 留一份備份
+  - 暫存有變（`set`、提案、實際寫入或捨棄了內容的 commit / discard）時，agent 推送 `pending_changed {root}` 給訂閱者，`fw params` 在終端機的改動也會更新面板。編輯器收到後重新問 `diff`，最多每 250 ms 一次（演算法可能每幀提案）；另外在連上 agent、開啟分頁、打開面板、儲存 YAML 時也問一次。YAML 被編輯器以外的程式修改時 agent 不知道，衝突標記要到打開面板或 commit 被拒時才更新
+  - 預設不勾選任何群組（commit 改檔，discard 改變執行中的值）；檔案列的勾選框一次切換該檔所有群組。Commit 只送 `PERSIST(never)` 以外的群組，只勾到這類群組時按鈕停用；Discard 都可送。commit / discard 都不再跳確認。被拒的群組保持勾選並顯示原因；寫回的附註（如清單改為單行、註解消失）顯示到面板關閉為止
+  - 群組內有任一行衝突即標示整組（群組須一起存）；演算法提案（`applied: false`）標示於該行。「不屬於這張圖」的判斷：檔案不在這張圖的 `config://` URI 中，同時排在後面
+  - 已知限制：commit 寫入的是當下暫存的最新值，每幀提案的演算法可能在畫面更新與按下按鈕之間又改了值；實際寫入的值以回覆與 `.fw/history/` 為準
+- **替換 block**（S6 定案）：右鍵選單列出候選；目前有接線的埠新 block 都要有，且型別相同或為泛型，不相容的列出但不可選並附原因。只改種類那一行，名稱與其他設定不動，多出來的鍵由 `fw check` 報告
+  - **實作規則**（S6e）：入口是 block 的右鍵選單「Replace block...」，清單用 VS Code 的 QuickPick（可搜尋），相容的排前面。QuickPick 沒有停用的列，因此不相容的列標上圖示與原因，按 Enter 不關閉、不做事。比對時，埠本身有具體型別就用它；泛型或 manifest 沒有這個 block 時，改用連線另一端的型別（可能有多個，都要相符）；另一端是 URI 時沒有資訊，只比埠名。呼叫埠與 serve 埠比「request -> response」，資源比資源型別；輸入側的候選含 serve 與資源埠，輸出側含呼叫埠。沒接線的埠（含 `taps:` 用到的輸出）不算，由 `fw check` 報告。種類可以跨（driver 換 algorithm），鍵名隨候選改變；還原用編輯器的 undo
+- **匯出**（S6 定案）：指令執行 `fw launch --no-run`，在圖旁產生 launch 檔，未存變更的處理同 Run；圖描述檔本身就是檔案，不另外匯出
+  - **實作規則**（S6e）：指令 `fw: Export the launch file`，在命令面板與編輯器標題列的「…」選單。成功時以通知顯示路徑，失敗時在畫布上方的橫幅顯示原因（有多個錯誤時顯示第一個與其餘數量）。圖執行中也可匯出；`fw new` 的 `.gitignore` 忽略 `graphs/*.launch.py`，要納入版本控制須自行調整
+- **block 骨架**（S6 定案）：範本放在 `fw` CLI 的子命令（與 `fw new` 同樣只有一份），既有檔案不覆蓋。入口為面板的「New block…」與 manifest 找不到的 block 的右鍵選單；右鍵時埠名取自連線、型別取自另一端，不知道的型別寫成無法編譯的 TODO，不猜
+  - **實作規則**（S6e）：`fw scaffold <name> --kind algorithm|driver [--input 埠[=型別]]... [--output 埠[=型別]]... [--resource 埠[=型別]]... [--root 專案]`，檔案為 `algorithms/<name>/<name>.cpp` 或 `drivers/<name>/<name>.cpp`（`fw_add_blocks()` 自動收集，不改 CMake，重建後 manifest 輪詢會讓它出現在面板）。專案由目前資料夾往上找 `package.xml`
+  - 能確定 C++ 名稱的型別只有內建 `fw/bool`、`fw/int32`、`fw/int64`、`fw/float32`、`fw/float64`、`fw/string` 與 `<pkg>/msg/<Name>`（一併 include，並以註解說明 CMake 與 `package.xml` 要補的項目，不改這兩個檔）；其他寫成 `TODO_<型別>`，沒有型別時為 `TODO_type`，`FW_REGISTER_TYPE` 的 C++ 名稱與標頭無從得知，不猜
+  - 同樣不猜、寫成無法編譯的 TODO：兩個以上輸入各自的 `trigger` / `latest`（只有一個輸入時為 `trigger`）、資源的讀寫模式、沒有輸入時的 `PERIOD`。呼叫埠不產生 `CALLS` / `SERVES`，當成型別未知的一般埠，由使用者改寫
+  - 拒絕且不寫檔：名稱不是 C++ 識別字、同一 block 的埠同名（框架本來就禁止）、driver 有 `params` 以外的輸入或有資源、檔案已存在。右鍵選單只在 manifest 找不到該 block 時出現；`ros` 與 `transport` 沒有自己的原始檔，按下時說明。面板的「New block…」問種類與名稱，以 `in` / `out` 兩個 TODO 型別的埠示範寫法（driver 只有 `out`），名稱已在 manifest 就拒絕（block 名稱全域唯一）；成功後在旁邊開啟檔案
+- **端對端測試**（S6 定案）：macOS 建置沒有 ROS 與 `fw_container`，VS Code 整合測試以真的 `fw_agent` 配假的框與假的 `fw launch`；另有 `docker/Dockerfile.editor`（`fw-dev` 加 Node、xvfb 與 VS Code 需要的函式庫）與 `docker/test_editor.sh`，跑少量真實端對端測試（真的 `fw launch`、統計、tap、`kill -9` 留下崩潰紀錄、Stop），`--all` 另跑有替身的那套
+- **開發環境**：`fw new` 產生 `.devcontainer/`：薄 Dockerfile（`FROM` 基底映像）與 `devcontainer.json`，`runArgs` 預設 `--network=host --ipc=host --cap-add SYS_NICE --ulimit rtprio=99`，裝置由使用者自行加入。基底映像每個 fw 版本一份（ROS 2 + fw，arm64 / amd64）。本機沒有 fw 時，extension 以 `docker run <基底映像> fw new` 建立專案（`--user` 為本機使用者），範本只有一份
+  - devcontainer 是預設而非必要：Remote-SSH 連到原生安裝的機器同樣可用，找不到 `fw` 時明確報錯。macOS 的 Docker 在 VM 內，host network 碰不到實體感測器，只用於開發與重播；接硬體時 Remote-SSH 到機器人
+  - 正式部署仍為 `ros2 launch`，不依賴 VS Code
+  - **實作規則**（S7）：
+    - 基底映像 `fw-humble:<版本>`（`docker/Dockerfile.base`）由 `ros:humble-ros-base` 裝上 `.deb` 而成，並放入 `/usr/local/share/fw/fw-editor.vsix`。`docker/build_base.sh [arm64|amd64]` 依序產生 `.deb`、`.vsix`、映像，只建一種架構（同一台機器上兩種架構共用同一個標籤，後建的蓋過先建的）；`docker/accept_base.sh` 為驗收。entrypoint 載入 ROS 與 fw，互動 shell 由 `/etc/bash.bashrc` 載入
+    - 容器內的使用者為 `fw`（uid 1000，免密碼 sudo），`devcontainer.json` 以 `remoteUser` 指定，Linux 主機上 Dev Containers 會把 uid 調成與本機相同，專案檔案不會變成 root 的
+    - `fw new` 把自身版本寫進 `.devcontainer/Dockerfile` 的 `FROM`。extension 版本與 `project(fw VERSION)` 相同（單元測試與 `build_base.sh` 都檢查），`fw.baseImage` 可覆寫映像名稱
+    - extension 隨映像提供：`devcontainer.json` 的 `extensions` 指向映像內的 `.vsix`，不需要 marketplace。本機視窗要用「fw: New project」時則手動安裝同一個 `.vsix`
+    - 「fw: New project」問資料夾與名稱：`PATH` 上有 `fw` 就用它，否則 `docker run --user <本機使用者> <映像> fw new`，兩者都沒有時明確報錯；成功後開啟該資料夾，是否 Reopen in Container 由使用者決定
+    - 專案資料夾本身就是 colcon 的工作區（在其中 `colcon build`，`fw.setupScript` 預設的 `install/setup.bash` 即在此）。開啟容器時不自動建置
+    - 專案的 `.gitignore` 排除 `.fw/`（這台機器的暫存參數、歷史與執行輸出）與 `graphs/__pycache__/`。`runArgs` 不含 `SYS_PTRACE`，要用 gdb 時自行加入（`fw/docs/usage.md`）
+- **分發**：M6 為本地建置的基底映像與 `.vsix`。預計供內部團隊使用，registry 與 extension 上架方式待定（§8）
 
 ### 4.10 融合
 
@@ -963,12 +1047,15 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 
 | 使用者 | 操作 | 通道 |
 |---|---|---|
-| 工程師除錯（編輯器、CLI） | 執行統計、開關輸出的 tap、暫存參數 diff / commit、讀寫專案檔案、啟動與停止整張圖、健康狀態 | WebSocket（經 `fw_agent`） |
+| 工程師除錯（編輯器、CLI） | 執行統計、開關輸出的 tap、暫存參數 diff / commit、健康狀態 | unix socket（經 `fw_agent`；編輯器由 extension host 連線，§4.9） |
 | 機器人上的其他程式 | 執行期啟用 / 停用行程框 | ROS 2 Lifecycle 標準 service（行程框本身即 LifecycleNode，不另做自訂 service） |
 
 - 執行期由程式修改參數時，走 filesystem plugin 的「參數提案」輸入埠（§4.8），同樣進入暫存層
 - 其他程式要對圖內演算法下指令（結束建圖、全域定位等），經 `ros_service_in` 呼叫圖內 `SERVES` 的 block（§4.3、§4.7），屬資料流的一部分，不是控制介面
-- **`fw_agent`**：每台機器一個常駐程式；對內以 unix socket 與本機各 `fw_container` 溝通，對外提供 WebSocket；負責讀寫機器上的專案設定檔（YAML、`.fw/pending/`、`.fw/history/`、manifest，為唯一寫入者；資料檔由容器內的 plugin 寫入，見 §4.8）與啟動、停止行程框。目前只支援單機
+- **`fw_agent`**：每台機器一個常駐程式；以 unix socket 與本機各 `fw_container`、CLI、編輯器溝通；負責參數 YAML、`.fw/pending/`、`.fw/history/`（為唯一寫入者；圖描述檔由 VS Code 或手動編輯，資料檔由容器內的 plugin 寫入，見 §4.8）、崩潰紀錄，以及在編輯器與容器之間轉發統計與 tap 開關；不開啟行程（啟停見 §4.9，重啟見 §5）。目前只支援單機
+- **agent 的輸出不阻塞**（M6 定案）：agent 只有一條執行緒，每個客戶端有獨立的發送緩衝；未送出的資料超過 1 MiB 時略過統計（下一秒有新的），超過 16 MiB 即斷線，慢的客戶端不影響其他連線。等待容器回覆 `checked` 也不阻塞迴圈
+- **統計推送**（M6 定案）：容器只在有編輯器訂閱時才每秒推送；`hello` 帶 pid、圖檔路徑、圖的 sha256、`FW_LAUNCH_PID`，agent 重啟後依容器重新連線的 `hello` 重建狀態。tap 開關轉給 `set_tap` / `set_resource_tap`，被拒時原樣傳回原因
+  - **協定**（M6 S2 定案）：編輯器送 `subscribe`（回覆帶目前的框：`box`、`pid`、`graph`、`sha256`、`launch_pid`）/ `unsubscribe`、`tap {pid, output | resource, record, publish, period_s}`；框以 pid 指定（不同專案的框可能同名）。訂閱者另收到推送 `stats {box, pid, state, stats}`、`box_up {info}`、`box_down {box, pid, crashed, crash}`（`crash` 只在崩潰時附上，內容同崩潰紀錄）、`crashes_cleared {graph}`、`pending_changed {root}`（S6d）；訂閱回覆另帶 `crashes`（最舊的在前）；推送有 `op`、回覆沒有，回覆仍依請求順序。`stats` 含 `BoxStats` 全部欄位（健康狀態在內，時間以 ns 為單位、欄位名加 `_ns`），`state` 為 lifecycle 狀態；agent 不解析、原樣轉發。訂閱不分專案，由 extension 依 `graph` 篩選
 - **`fw_agent` 的啟動與存活**（M4 S3 定案）：
   - 不放進 launch 檔：每台機器只有一個，若是某個 launch 的子行程，該 launch 停止時會連帶停掉其他專案正在用的 agent
   - **誰需要誰確保**：每個 `fw_container` 在 configure 時確保 agent 在跑（不存在就在背景啟動，保持連線）；`fw params`、編輯器亦同。崩潰記錄（S8）必須事先在場，因此不能只在有請求時才啟動。agent 掛掉時容器偵測到斷線即重新啟動並重連；單一實例以鎖檔保證；socket 為 `$XDG_RUNTIME_DIR/fw/agent.sock`，只有本人可讀寫
@@ -979,10 +1066,10 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
   - 每個框只疊上它連線期間被 set 的暫存（框連上時回報已套用的值，agent 依此記錄、重啟後亦可重建）：後來才啟動的框不因別人 commit / discard 而套用它啟動時沒有的暫存，與「啟動只讀 YAML」一致
   - agent 啟動後先關閉繼承來的所有檔案描述子（3 以上）：它由忙碌行程（如 `fw_container`）的執行緒啟動且長期存在，繼承到的 pipe / socket 會讓另一端一直等不到結束
   - **與 `ros2 launch` 的分工**（M4 S8 定案）：行程的重啟不由 agent 執行，而由 `fw_container` 外層（§5「行程框監看」）執行：外層是 launch 的子行程，內層崩潰時 launch 看到的行程不變，Ctrl-C / SIGTERM 照常經外層轉送。agent 只觀察：內層斷線且未道別即記錄為崩潰（供 `fw status` / 編輯器查詢）；外層與重啟不依賴 agent
-- **權限**：預設只接受本機連線；遠端連線需 token
+- **權限**（M6 定案）：沒有網路連接埠，只有本人可讀寫的 unix socket；不需要 token。遠端經 VS Code Remote
 - **圖一致性**：容器回報執行中的圖描述檔 hash，與編輯器開啟的版本不同時提示
 - **不支援執行中改圖**：新增、移除 block 或改連線需重啟該行程框；參數可熱更新
-- **不影響即時性**：控制請求在容器內獨立的低優先執行緒處理；統計每秒推送一次
+- **不影響即時性**：控制請求在容器內獨立的低優先執行緒處理；統計在有編輯器訂閱時每秒推送一次
 - **多客戶端**：同時修改同一參數時後寫覆蓋，並通知其他已連線的客戶端
 
 ### 4.12 transport
@@ -1059,7 +1146,7 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
       - algorithm：block 不再領取新工作（資料照常排隊）→ 退避 → 等目前的處理函式與其輸出結束（R4）→ 在 worker 上依序呼叫舊實例 `ON_DEACTIVATE`、`ON_CLEANUP`（例外只記錄）、解構，建構新實例、`ON_CONFIGURE`、`ON_ACTIVATE`（失敗算一次失敗的重啟，退避後再試）→ 清除舊實例的 `report` / `exceptions` / `lifecycle` 來源、恢復領取。重啟期間與處理函式互斥（佔住 block）。從決定重啟到完成計入「進行中的工作」，排空與 `lossless` 會等它
       - 保留：輸入佇列、latest 值、統計（另計 `restarts` 與 `restart_time`）、`fw::parallel_for` 的池；尚未被取走的請求留給新實例。舊實例持有的 `Responder` 解構時為 abandoned；舊實例發出的呼叫以實例世代辨識，其回應照常結算狀態與 `MAX_INFLIGHT`，但不交給新實例，計入 `orphaned`（回應佇列中舊世代的項目一併清除並計入）
       - deactivate 時尚在退避的重啟立即執行（跳過剩餘退避，排空由新實例處理；退避是為了避免執行中反覆空轉，停止時不需要）。重啟失敗而沒有實例時資料不被領取，依排空的「其餘受阻資料」丟棄並計數
-      - 等目前的處理函式超過 `stop_timeout` 仍未結束即放棄這次重啟、之後不再嘗試、維持 error，提示只能重啟整個行程（`fw_agent`，M4）；卡住的處理函式若最後返回，block 以舊實例繼續
+      - 等目前的處理函式超過 `stop_timeout` 仍未結束即放棄這次重啟、之後不再嘗試、維持 error，提示只能重啟整個行程（`fw_container` 外層，§5）；卡住的處理函式若最後返回，block 以舊實例繼續
       - 恢復時佇列中項目的可執行起點重設為恢復當下，跨處理函式阻塞偵測不會把重啟時間算成被其他處理函式阻擋（等待時間統計因此不含重啟時間，文件說明）；重啟時不做 configure 時的執行緒偵測（其他 block 同時在執行，差值無法歸屬），由執行中的整體檢查涵蓋
       - 載入錯誤：宣告 `RESTART_PROCESS` 的 block（行程內重建不乾淨；cleanup 時整個行程重啟，見「行程框監看」）與 ROS 邊界 block（沒有實例）設 `restart`
 - **可觀測性**：內部資料經輸出埠的 tap 可錄製為 mcap，形成「錄製 → 重播 → 除錯」閉環（重現輸入資料，不保證確定性）
@@ -1078,7 +1165,7 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
   - **相依**：`ros-humble-ros-base` 與 `dpkg-shlibdeps` 由 ELF 推出的系統函式庫套件。以 `cmake --install` 安裝至暫存目錄後由 `dpkg-deb` 打包（`docker/package.sh`）；arm64 / amd64 各在該架構的 `fw-dev:humble` 中建置
   - **驗收**（`docker/accept.sh`）：乾淨的 `ros:humble-ros-base` 容器（無框架原始碼）→ `apt install` 套件 → `fw new demo` → colcon 建置 → `fw check` 兩張範例圖 → `fw launch` 服務範例（以背景工作啟動，SIGINT 被 shell 忽略的情況下送 SIGINT，30 秒內結束、結束碼 0）與 job 範例（自行結束，結束碼 0）→ `apt remove` 後 `/opt/fw` 不留執行檔
   - **連結**：ament 的 `<pkg>_LIBRARIES` 會重複列出同一批型別支援函式庫，GNU ld 因此連結數分鐘；框架與 `fw_add_blocks()` 連結前先去除重複（不影響執行效能）
-- **`fw new <name> [--path <dir>]`**：在 `<dir>/<name>`（預設目前資料夾）產生 ament_cmake package：`package.xml`（相依 `fw`）、`CMakeLists.txt`（`find_package(fw)` + `fw_add_blocks()`）、`.gitignore`、範例 driver `drivers/example_count/`（數到 20 後 `eos()`）與 `drivers/example_pulse/`（每 500 ms 一筆直到停止）、範例 algorithm `algorithms/example/`（`ExamplePrint`，`ON_EOS` 印出筆數）、`graphs/example.graph.yaml`（service）與 `graphs/example_job.graph.yaml`（job），以及空的 `types/`、`params/`、`config/`、`bags/`。名稱須為合法 ROS package 名稱；目標資料夾存在且不是空的時不寫入任何檔案（結束碼 1）
+- **`fw new <name> [--path <dir>]`**：在 `<dir>/<name>`（預設目前資料夾）產生 ament_cmake package：`package.xml`（相依 `fw`）、`CMakeLists.txt`（`find_package(fw)` + `fw_add_blocks()`）、`.gitignore`、範例 driver `drivers/example_count/`（數到 20 後 `eos()`）與 `drivers/example_pulse/`（每 500 ms 一筆直到停止）、範例 algorithm `algorithms/example/`（`ExamplePrint`，`ON_EOS` 印出筆數）、`graphs/example.graph.yaml`（service）與 `graphs/example_job.graph.yaml`（job），以及空的 `types/`、`params/`、`config/`、`bags/`；M6 起另有 `.devcontainer/`（§4.9）。名稱須為合法 ROS package 名稱；目標資料夾存在且不是空的時不寫入任何檔案（結束碼 1）
 - **專案結構**（使用者不指定任何路徑，只依下列規則放置；不另設專案設定檔）：
   - 專案是一個 ament_cmake package，由 `fw new <name>` 產生 `package.xml` 與 `CMakeLists.txt`（`find_package(fw)` + `fw_add_blocks()`）
   - 程式碼放在固定資料夾，`fw_add_blocks()` 不帶參數自動收集，新增檔案不需改 CMake；其他資料夾不收集：`drivers/<name>/`（資料夾名稱即 driver 名稱）、`algorithms/`（子資料夾自由，block 名稱來自註冊巨集）、`types/`、`params/`、`filesystem/plugins/`
@@ -1088,11 +1175,11 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
   - **block 函式庫的定位**：`fw_add_blocks()` 建出 `.so` 並安裝至 `lib/<pkg>/`、產生該 package 的 manifest（`share/<pkg>/fw_manifest.json`）、在 ament index 登記資源類型 `fw_blocks`。`fw_container` 從 ament index 找出所有登記的 package，依 manifest 只載入圖中用到的 block 所在的 `.so`（載入時檢查作用於整張圖）。找不到 block 時報錯並列出搜尋過的 package；同名 block 出現在兩個 package 時報錯；`dlopen` 後該 `.so` 未註冊 manifest 所列的 block（manifest 過期）時報錯並提示重新建置
   - block 可來自其他 fw package（同 workspace 或 underlay），block 名稱須全域唯一
   - 部署：把專案資料夾放到機器上（如 git clone）→ 建置 → source → `fw launch`，不需修改任何路徑
-- **`fw` CLI**：單一 C++ 執行檔，功能為子命令（`manifest` 需 `dlopen` block，`launch` 與 `fw_container` 共用圖解析器與載入時檢查）。M3 實作 `manifest`、`check`、`launch`、`new`；`editor`、`params`、`data` 隨 M4 / M6
+- **`fw` CLI**：單一 C++ 執行檔，功能為子命令（`manifest` 需 `dlopen` block，`launch` 與 `fw_container` 共用圖解析器與載入時檢查）。M3 實作 `manifest`、`check`、`launch`、`new`；`params`、`data` 隨 M4；`scaffold` 隨 M6（§4.9）；不提供 `fw editor`（編輯器是 VS Code extension，§4.9）
 - **`fw_container`**：`fw_container --graph <file> --box <name> [--autostart]`。讀圖並推出專案根目錄 → 依 ament index 與 manifest 載入全圖用到的 `.so` → 整張圖的載入時檢查（錯誤即以結束碼 1 離開）→ 建立 LifecycleNode（依 `use_sim_time`）→ MultiThreadedExecutor（每個 subscription / service 各一個 callback group；executor 的執行緒由 `fw_container` 自己建立（沿用 MultiThreadedExecutor 的 `run`），全部建好才 configure，建好的時點是確定的、不靠逾時或計數；否則同時建立的執行緒會被 configure 時偵測算到 block 頭上）。SIGINT / SIGTERM 時 deactivate → cleanup → shutdown，結束碼 0；deactivate 超過 `stop_timeout` 時結束碼 3（需重啟整個行程，§5 生命週期）。M4 S8 起分為外層（監看、重啟、轉送訊號）與內層（`--child`，實際的行程框），`on_crash` 停止重啟時結束碼 5（§5「行程框監看」）
 - **`fw manifest`**（不帶參數）：依 `AMENT_PREFIX_PATH` 合併所有登記 `fw_blocks` 的 package，輸出 `{"fw_manifest": 1, "packages": [...]}`；同名 block 出現在兩個 package 時結束碼 1
 - **`fw launch` 的停止**：`ros2 launch` 是 `fw launch` 的子行程（自己的行程群組），`fw launch` 收到 SIGINT / SIGTERM 時轉送給它；啟動它時把 SIGINT / SIGTERM 恢復為預設處理（shell 的背景工作、`nohup` 等繼承「忽略 SIGINT」，Python 的 `ros2 launch` 繼承後會忽略轉送的停止）
-- **`fw check <graph>`**：只做解析與整張圖的載入時檢查，不啟動；供 CI、編輯器存檔前與 `fw launch` 產生前使用
+- **`fw check <graph>`**：只做解析與整張圖的載入時檢查，不啟動；供 CI 與 `fw launch` 產生前使用。`fw check --json <graph>`（M6）輸出結構化診斷、可由 stdin 讀內容，供編輯器使用（§4.9）
 - **行程框優先權**（`priority`）：
   - `nice: n`（-20–19，負值需權限）：一般排程中多分 CPU，仍會被其他程式中斷
   - `realtime: n`（SCHED_FIFO，1–99）：執行緒可執行時立即搶占所有一般程式，只有更高優先權的即時執行緒與硬體中斷能插隊（軟即時）；與 `nice` 擇一。選填 `cpus: [..]`（綁定核心，搭配開機參數 `isolcpus`，系統設定由文件說明）、`lock_memory: true`（`mlockall`，避免換頁）
@@ -1109,7 +1196,7 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
   - 停止等待依各框 `stop_timeout` 加餘裕設定（`ros2 launch` 預設 5 s 後即送 SIGTERM，會打斷正常的排空）；不設 respawn（崩潰重啟由 `fw_container` 外層，§5）；一個框結束時其他框照常執行（job 模式的整體結束隨 EOS）
   - `fw_container` 比對 `--graph-sha256` 與目前的圖，不一致時結束碼 1 並提示重新執行 `fw launch`（避免改圖後沿用舊 launch 檔、新框沒有啟動卻無提示）；直接執行 `fw_container` 不帶此參數時不比對
   - 檔頭註明由哪個圖產生、不要手改、重新產生的指令
-- **M4 之前的啟動**：`fw_container --autostart` 啟動後自行 configure → activate，產生的 launch 檔預設開啟；M4 S8 起 launch 檔仍沿用 `--autostart`（重啟後的狀態由外層恢復，§5「行程框監看」）；由 agent 經編輯器啟動整張圖另議。外部程式仍可經 Lifecycle 標準 service 啟用 / 停用（§4.11）
+- **M4 之前的啟動**：`fw_container --autostart` 啟動後自行 configure → activate，產生的 launch 檔預設開啟；M4 S8 起 launch 檔仍沿用 `--autostart`（重啟後的狀態由外層恢復，§5「行程框監看」）；編輯器啟動整張圖見 §4.9。外部程式仍可經 Lifecycle 標準 service 啟用 / 停用（§4.11）
 - **ABI**：採**固定工具鏈**，綁定 ROS 2 發行版的官方平台（目前為 Humble → Ubuntu 22.04 + GCC 11，arm64 與 amd64 各自建置；ABI 版本號含架構），不做 C ABI 邊界。描述子帶 ABI 版本號，`fw_container` 載入時版本不符即拒絕並明確報錯
 - **第三方函式庫整合原則**：函式庫的行為違反框架設計（自帶參數儲存、自行決定檔案路徑、自開未宣告的執行緒、阻塞式等待外部資料等）且可以修改時（設定旗標、初始化參數、少量修改），**在 block 包裝層改掉**，不只靠文件提醒。例：RTAB-Map 以 `rtabmap_.init(params_, db.path(), /*loadDatabaseParameters=*/false)` 初始化。無法修改的才以文件說明，並在範本中示範
 - **行程切分原則**：大資料、緊密串接、共用 `Shared` 資源的放同行程；控制與安全相關獨立行程並提高優先權；實驗性演算法隔離
@@ -1191,15 +1278,25 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 - [x] S3：`fw/Gate`、`Switch`、`Select`、`Merge`（泛型埠、型別擦除、`init:`）
 - [x] S4：基本運算、`fw/Compare`（`op:`）
 
-### M6：圖形編輯器與 fw_agent（M3 圖描述檔格式定案後可與 M4、M5 並行）
-- [ ] `fw_agent` WebSocket 介面、遠端檔案讀寫、啟動 / 停止行程框、token 權限
-- [ ] 容器控制通道：統計推送、tap 開關、健康狀態、圖描述檔 hash
-- [ ] 讀 manifest、拖拉 block、拉線、型別檢查
-- [ ] 行程框、跨框成本標示、共享資源與行程內型別規則檢查
-- [ ] 環的規則檢查與標示、環上可能丟資料的連線警示、`STREAM` 輸出接到深度 1 的警示、呼叫連線規則與逾時鏈、資料檔單一寫入者、CPU 預算顯示
-- [ ] 匯出圖描述檔與 launch 檔、產生 block 骨架
-- [ ] 替換 block（埠相容檢查）
-- [ ] 未儲存的參數變更面板（依群組勾選、批次寫回）
+### M6：圖形編輯器與 fw_agent（已結案 2026-11-06；自動測試碰不到的項目在試用中確認，清單見 `fw/editor/test/manual/README.md`）
+實作順序：S1 agent 不阻塞輸出、結構化診斷、`fw check --json` → S2 容器控制通道 → S3 extension 骨架（先驗證 webview 內的 React Flow，再做 `CustomTextEditor`、Problems 面板）→ S4 block 面板、拖拉、拉線、版面 → S5 行程框與規則標示 → S6（S6a agent 連線與啟停 → S6b 即時統計與 tap → S6c 崩潰紀錄 → S6d 參數面板 → S6e 替換、匯出、骨架）→ S7 基底映像、`.devcontainer`、`.vsix`、驗收。
+
+- [x] `fw_agent` 不阻塞輸出（每客戶端發送緩衝、`checked` 非同步；S1）
+- [x] 結構化診斷（`Diagnostic`）、`fw check --json`（S1）
+- [x] job 的跨框起跑與結束時確認（`connect_timeout`，修正 `fw_job` 偶發卡住，§4.3）
+- [x] 容器控制通道：統計訂閱與推送、tap 開關、健康狀態、圖描述檔 hash、`FW_LAUNCH_PID`（S2）
+- [x] VS Code extension 骨架：React Flow 在 webview CSP 下可用（不需 `unsafe-inline`）、`CustomTextEditor`、Problems 面板（S3）
+- [x] 讀 manifest、面板、拖拉 block、拉線、型別比對、刪除與改名、資源與 URI、版面檔（S4）
+- [x] VS Code extension：整張圖啟停（S6a）
+- [x] 行程框、跨框成本標示、共享資源與行程內型別規則檢查（S5）
+- [x] 環的規則檢查與標示、環上可能丟資料的連線警示、`STREAM` 輸出接到深度 1 的警示、呼叫連線規則與逾時鏈、資料檔單一寫入者、CPU 預算顯示（S5）
+- [x] 匯出圖描述檔與 launch 檔、產生 block 骨架（S6e）
+- [x] 替換 block（埠相容檢查）（S6e）
+- [x] 未儲存的參數變更面板（依群組勾選、批次寫回）（S6d）
+- [x] 崩潰紀錄查詢（S6c）：agent 保留有上限的最近崩潰紀錄，訂閱回覆附上，視窗重載後仍查得到（目前只有即時的 `box_down`）
+- [x] 即時統計與 tap 開關（S6b）
+- [x] 真實端對端測試：Linux 映像內的 VS Code，真的 `fw launch`、統計、tap、崩潰、停止
+- [x] `.devcontainer` 範本與基底映像（`fw new`）、`.vsix` 打包與驗收（S7）
 
 ### M7：transport 與編譯期融合
 - [ ] 內部型別 IDL 與程式碼產生（視需要）
@@ -1209,11 +1306,14 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 ### TODO：effector（致動器）
 - [ ] 獨立的 effector 型別（馬達、機械手臂、雲台等），可接收命令輸入並回送回授；driver 維持只有輸出
 
+### TODO：編輯器的參數修改表單
+- [ ] 依 manifest 的 `FW_PARAMS` schema 在編輯器產生參數表單（§4.8）；M6 只有未儲存變更面板，改值用 `fw params set`
+
 ### TODO：GPU 資源預算
 - [ ] 比照 `THREADS`，block 可宣告 GPU 使用（裝置、記憶體上限、stream 數）；行程框載入時檢查總量，超出時警示
 
 ### TODO：多機
-- [ ] 行程框指定 `host:`，各機 `fw_agent` 分別啟動所屬行程框
+- [ ] 行程框指定 `host:`，各機分別啟動所屬行程框（M6 起 agent 不開行程，啟動方式隨多機設計再定）
 
 ### TODO：批次處理（事後加入成本低，不影響既有 API）
 - [ ] `fw::Stream<T>&` 輸出：一次呼叫輸出多筆，返回後依序送出，每筆繼承時間戳記
@@ -1244,7 +1344,8 @@ manifest 產生方式：提供 `fw manifest` 工具，載入所有 `.so` 後輸�
 - [ ] arm64 具體板子（Jetson / RK3588）與對應的壓力測試計畫
 - [ ] RMW 選擇（發行版已定為 Humble）
 - [x] 圖描述檔格式與版本管理：YAML，頂層必填 `version: 1`（M3 定案，附錄 B）
-- [ ] 編輯器技術選型（Web：React Flow / Rete.js；或桌面：Qt NodeEditor）
+- [x] 編輯器技術選型：VS Code extension + React Flow（M6 定案，§4.9）
+- [ ] 基底映像的 registry 與 extension 上架方式（預計供內部團隊使用，是否對外未定）
 - [ ] 後期是否自訂 IDL（自訂、FlatBuffers 或持續沿用 `.msg`）
 - [ ] `fw::Shared<T>` 區域鎖介面的設計
 - [ ] 錯誤處理後期項目：watchdog、deadline
@@ -1350,7 +1451,7 @@ taps:
 | 層級 | 鍵 | 章節 |
 |---|---|---|
 | 圖 | `version`、`ros_distro`、`use_sim_time`、`mode: service / job`、`cores`（目標機器核心數） | §4.3 §4.7 |
-| 行程框 | `blocks`、`workers`、`priority`（`nice` 或 `realtime` / `cpus` / `lock_memory`，§5）、`stop_timeout`、`eos_timeout`、`tap_record`（`out://` URI）、`tap_queue`、`stats_window`、`detection_min_samples`、`on_crash: report / restart`、`restart_backoff`、`max_restarts`、`restart_window` | §4.3 §5 |
+| 行程框 | `blocks`、`workers`、`priority`（`nice` 或 `realtime` / `cpus` / `lock_memory`，§5）、`stop_timeout`、`eos_timeout`、`connect_timeout`、`tap_record`（`out://` URI）、`tap_queue`、`stats_window`、`detection_min_samples`、`on_crash: report / restart`、`restart_backoff`、`max_restarts`、`restart_window` | §4.3 §5 |
 | block 實例 | 種類鍵 `algorithm` / `driver` / `ros`（ROS 邊界 block：ROS 輸入 / 輸出、`tf_in` / `tf_out`、`ros_service_in` / `out`）/ `transport`，須與註冊的種類一致、`topics` / `service`（外部名稱；ROS 邊界埠另有 `stamp`、`qos`、`static`（`tf_out`）；`ros_service_in` 的 `service` 另有 `timeout`（必填）、`max_inflight`）、`file`（mcap driver 的資料 URI）、`threads`、佇列深度、`MAX_WAIT`、`on_error: report / restart / stop_box`、`restart_backoff`、`max_restarts`、`restart_window`、`input_timeout`（逐埠）、`init`（內建 block 的 `when` 埠）、`op`（`fw/Compare`）| §4.3 §5 §4.6 |
 | 資源 | `type`、`policy: writer_pref / versioned`、`max_retained_tiles`（只限 `versioned`）、`store`；`fw::File`：`plugin`（`data://` URI，`/` 結尾為資料夾）、`create_if_missing`、`backup_on_open`、`keep`（`backup_on_open` 時必填）、`after_crash: use_as_is / restore_last_clean`、`copy_on_open`、`validate` | §4.4 |
 | 連線 | 端點、URI 來源與終點（URI 接 URI 只限參數來源接 plugin 的 `params`）、跨框 QoS 覆寫、`queue`（只限終點為 URI 寫入埠） | §4.3 §4.8 |
@@ -1440,7 +1541,7 @@ taps:
 | `PERIOD` 的時鐘（M3 定案） | 依 ROS 時鐘排程：實際時間時換算成實際時間的等待；模擬時間時由 BoxNode 訂閱 `/clock`，每則喚醒計時器（mcap driver 自行發布時在行程內直接喚醒）。前一次觸發尚未執行時，新的觸發合併並計入統計（`coalesced_ticks`）；向前跳躍或落後超過一個週期時只觸發一次並跳過錯過的週期；宣告 `catchup` 時逐一補發（前一次執行完才發下一次，時間戳記為原本排定的時間，不合併）。向後跳躍（bag 重播、循環、系統校時往回調）時從新的時間重新起算、不補發並記錄一次；模擬時間尚未收到 `/clock`（時間為 0）時不觸發；activate 後 5 s（實際時間）仍未收到 `/clock` 時警示一次。呼叫逾時、`stop_timeout`、統計視窗、重啟退避、`eos_timeout` 仍為實際時間 |
 | 跨處理函式阻塞偵測的視窗 | 每個 `stats_window`（預設 1 s）結束時評估一次；判定所需的樣本數規則見 §4.3。到達間隔只記筆數與首末時間，不保留每筆時間，記憶體固定 |
 | 未連線的輸入 | 載入時警示：trigger 埠未連線（永不觸發）、latest 埠未連線且無 `INIT` 又被非 Optional 參數使用（處理函式永不執行） |
-| 需要重啟行程時的容器 | `stop_timeout` 內未停止的執行緒無法收回；容器保留其內部狀態直到行程結束（不釋放，避免執行緒存取已釋放的記憶體），由 `fw_agent` 重啟（M4） |
+| 需要重啟行程時的容器 | `stop_timeout` 內未停止的執行緒無法收回；容器保留其內部狀態直到行程結束（不釋放，避免執行緒存取已釋放的記憶體），由 `fw_container` 外層重啟（M4 S8，§5） |
 | 外部送入資料 | `Container::push("block.input", Msg<T>)` 由行程框外送入資料，M2 的跨框接收端與測試使用。只收 `Msg<T>`（由 `fw::make_msg` 建立），確保資料本體不是 const 物件，取值參數移交所有權時才合法（§4.2）。與生命週期同步：只在 active 時接收，deactivate 一開始即停止接收，與 cleanup 互斥。停止接收以旗標實作，push 在取鎖前後各檢查一次，deactivate 只需等待已進行中的少數 push（不受讀寫鎖偏向讀取端影響），這段等待計入 `stop_timeout`。M2 起 push 回傳列舉（`accepted` / `not_active` / `no_such_port` / `type_mismatch`），跨框接收端在回傳 `not_active` 時以「deactivate 期間拒收」計入統計 |
 | 生命週期回呼拋出例外 | 可回復的轉換（`ON_CONFIGURE`、`ON_ACTIVATE`）失敗即中止轉換；無法回復的轉換（`ON_DEACTIVATE`、`ON_CLEANUP`，資料已排空、源頭已停）照常完成，例外記入日誌與該回呼的統計，交由健康狀態處理（M3） |
 | 阻塞偵測的紀錄範圍 | 只在偵測會生效的埠上記錄（不可重入、兩個以上資料處理函式的 block 的 trigger 埠，且非 `MAX_WAIT(fw::unbounded)`），紀錄量以一個統計視窗為上限 |

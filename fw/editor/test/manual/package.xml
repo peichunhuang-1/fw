@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>fw_manual_check</name>
+  <version>0.0.0</version>
+  <description>Graphs for checking the editor by hand</description>
+  <maintainer email="none@example.com">fw</maintainer>
+  <license>Apache-2.0</license>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

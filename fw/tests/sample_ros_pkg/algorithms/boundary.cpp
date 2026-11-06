@@ -5,6 +5,7 @@
 #include <std_srvs/srv/trigger.hpp>
 
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <thread>
 
@@ -74,6 +75,12 @@ struct PoseCount {
     void on_pose(const geometry_msgs::msg::PoseStamped&) { ++n; }
     void on_eos(const geometry_msgs::msg::PoseStamped&) {}
 };
+// Says how many poses reached it (fw launch test: a job loses nothing across boxes, §4.3)
+struct PoseTally {
+    int n = 0;
+    void on_pose(const geometry_msgs::msg::PoseStamped&) { ++n; }
+    void on_eos() { std::fprintf(stderr, "tallied %d poses\n", n); }
+};
 void fill_error(fw::CallStatus, const std::string& error, std_srvs::srv::Trigger::Response& r) {
     r.success = false;
     r.message = error;
@@ -97,6 +104,8 @@ FW_REGISTER_DRIVER(pose_burst, OUTPUTS(("pose", geometry_msgs::msg::PoseStamped)
 FW_REGISTER_ALGORITHM_CLASS(PoseCount, INPUTS(("ref", geometry_msgs::msg::PoseStamped, latest)),
                             ON(("pose", geometry_msgs::msg::PoseStamped, trigger, QUEUE(32, drop_oldest)), &PoseCount::on_pose),
                             ON_EOS(&PoseCount::on_eos, USES("ref")));
+FW_REGISTER_ALGORITHM_CLASS(PoseTally, ON(("pose", geometry_msgs::msg::PoseStamped, trigger, QUEUE(64, drop_oldest)), &PoseTally::on_pose),
+                            ON_EOS(&PoseTally::on_eos));
 FW_REGISTER_ROS_INPUT(pose_in, OUTPUTS(("pose", geometry_msgs::msg::PoseStamped)));
 FW_REGISTER_ROS_INPUT(scan_in, OUTPUTS(("scan", sensor_msgs::msg::LaserScan)));
 FW_REGISTER_ROS_OUTPUT(pose_out, INPUTS(("pose", geometry_msgs::msg::PoseStamped, trigger)));

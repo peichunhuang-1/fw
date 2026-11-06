@@ -438,6 +438,12 @@ TEST_CASE(load_checks) {
         g.box("b").resources["db2"] = file("data://site.db");
         g.add("u1", "DbUser", "a").add("u2", "DbUser", "b").connect("db1", "u1.db").connect("db2", "u2.db");
         CHECK(has(errors_in(g, "a"), "'resource db1' and 'resource db2' both write"));
+        fw::Container::Options opts;
+        opts.box = "a";
+        bool marked = false;
+        for (const auto& d : fw::Container(g, opts).validate().diagnostics)  // both, on the graph (§4.9)
+            if (d.where.rule == "file_writer") marked = d.where.resources == std::vector<std::string>{"db1", "db2"};
+        CHECK(marked);
         g.blocks[1].type = "dbread";  // a reader in the other box is fine
         const auto left = errors_in(g, "b");
         CHECK(left.empty());

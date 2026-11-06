@@ -1,0 +1,88 @@
+# Expect: passes. 41 blocks to fit, zoom and pan; a thread_budget warning appears on machines with few cores
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      ticker: { driver: ticker }
+      s0: { algorithm: scale }
+      c0_0: { algorithm: fw/Add }
+      c0_1: { algorithm: fw/Add }
+      c0_2: { algorithm: fw/Add }
+      c0_3: { algorithm: fw/Add }
+      s1: { algorithm: scale }
+      c1_0: { algorithm: fw/Add }
+      c1_1: { algorithm: fw/Add }
+      c1_2: { algorithm: fw/Add }
+      c1_3: { algorithm: fw/Add }
+      s2: { algorithm: scale }
+      c2_0: { algorithm: fw/Add }
+      c2_1: { algorithm: fw/Add }
+      c2_2: { algorithm: fw/Add }
+      c2_3: { algorithm: fw/Add }
+      s3: { algorithm: scale }
+      c3_0: { algorithm: fw/Add }
+      c3_1: { algorithm: fw/Add }
+      c3_2: { algorithm: fw/Add }
+      c3_3: { algorithm: fw/Add }
+      s4: { algorithm: scale }
+      c4_0: { algorithm: fw/Add }
+      c4_1: { algorithm: fw/Add }
+      c4_2: { algorithm: fw/Add }
+      c4_3: { algorithm: fw/Add }
+      s5: { algorithm: scale }
+      c5_0: { algorithm: fw/Add }
+      c5_1: { algorithm: fw/Add }
+      c5_2: { algorithm: fw/Add }
+      c5_3: { algorithm: fw/Add }
+      s6: { algorithm: scale }
+      c6_0: { algorithm: fw/Add }
+      c6_1: { algorithm: fw/Add }
+      c6_2: { algorithm: fw/Add }
+      c6_3: { algorithm: fw/Add }
+      s7: { algorithm: scale }
+      c7_0: { algorithm: fw/Add }
+      c7_1: { algorithm: fw/Add }
+      c7_2: { algorithm: fw/Add }
+      c7_3: { algorithm: fw/Add }
+edges:
+  - ticker.tick -> s0.x
+  - s0.y -> [c0_0.a, c0_0.b]
+  - c0_0.out -> [c0_1.a, c0_1.b]
+  - c0_1.out -> [c0_2.a, c0_2.b]
+  - c0_2.out -> [c0_3.a, c0_3.b]
+  - ticker.tick -> s1.x
+  - s1.y -> [c1_0.a, c1_0.b]
+  - c1_0.out -> [c1_1.a, c1_1.b]
+  - c1_1.out -> [c1_2.a, c1_2.b]
+  - c1_2.out -> [c1_3.a, c1_3.b]
+  - ticker.tick -> s2.x
+  - s2.y -> [c2_0.a, c2_0.b]
+  - c2_0.out -> [c2_1.a, c2_1.b]
+  - c2_1.out -> [c2_2.a, c2_2.b]
+  - c2_2.out -> [c2_3.a, c2_3.b]
+  - ticker.tick -> s3.x
+  - s3.y -> [c3_0.a, c3_0.b]
+  - c3_0.out -> [c3_1.a, c3_1.b]
+  - c3_1.out -> [c3_2.a, c3_2.b]
+  - c3_2.out -> [c3_3.a, c3_3.b]
+  - ticker.tick -> s4.x
+  - s4.y -> [c4_0.a, c4_0.b]
+  - c4_0.out -> [c4_1.a, c4_1.b]
+  - c4_1.out -> [c4_2.a, c4_2.b]
+  - c4_2.out -> [c4_3.a, c4_3.b]
+  - ticker.tick -> s5.x
+  - s5.y -> [c5_0.a, c5_0.b]
+  - c5_0.out -> [c5_1.a, c5_1.b]
+  - c5_1.out -> [c5_2.a, c5_2.b]
+  - c5_2.out -> [c5_3.a, c5_3.b]
+  - ticker.tick -> s6.x
+  - s6.y -> [c6_0.a, c6_0.b]
+  - c6_0.out -> [c6_1.a, c6_1.b]
+  - c6_1.out -> [c6_2.a, c6_2.b]
+  - c6_2.out -> [c6_3.a, c6_3.b]
+  - ticker.tick -> s7.x
+  - s7.y -> [c7_0.a, c7_0.b]
+  - c7_0.out -> [c7_1.a, c7_1.b]
+  - c7_1.out -> [c7_2.a, c7_2.b]
+  - c7_2.out -> [c7_3.a, c7_3.b]

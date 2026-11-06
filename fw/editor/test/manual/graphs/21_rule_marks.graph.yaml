@@ -1,0 +1,17 @@
+# Expect: two red dashed edges (their types cannot cross boxes), yellow unconnected ports, and the list at the top
+# right. Cycles stop at errors like these: 10_cycle shows R1 on its blocks and edges
+version: 1
+ros_distro: humble
+boxes:
+  sense:
+    blocks:
+      ticker: { driver: ticker }
+      flag: { algorithm: fw/Not }
+  act:
+    blocks:
+      a: { algorithm: fw/Not }
+      b: { algorithm: fw/Not }
+      scale: { algorithm: scale }
+edges:
+  - ticker.tick -> scale.x
+  - flag.out -> a.a

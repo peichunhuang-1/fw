@@ -1,0 +1,1384 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import * as vscode from "vscode";
+import type { ReplaceCandidate } from "../../src/block_ports";
+import type { GraphEditor, GraphSession } from "../../src/graph_editor";
+
+const HEAD = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n";
+const GOOD = HEAD + "      a: { algorithm: fw/Not }\n      b: { algorithm: fw/Not }\nedges:\n  - a.out -> b.a\n";
+const CYCLE = HEAD + "      a: { algorithm: fw/Not }\n      b: { algorithm: fw/Not }\nedges:\n  - a.out -> b.a\n  - b.out -> a.a\n";
+
+const RICH = HEAD + `      cam: { driver: stereo_camera }
+      gate: { algorithm: fw/Gate, init: { when: true } }
+      n1: { algorithm: fw/Not }
+      n2: { algorithm: fw/Not }
+      n3: { algorithm: fw/Not }
+edges:
+  - config://cam.yaml -> cam.params
+  - cam.left -> gate.in
+  - gate.out -> [n1.a, n3.b]
+  - n1.out -> n3.a
+  - n3.out -> out://logs/x.mcap
+  - n3.out -> ghost.in
+`;
+
+const TWO_BOXES = `version: 1
+ros_distro: humble
+boxes:
+  p:
+    blocks:
+      a: { algorithm: fw/Not }
+      b: { algorithm: fw/Not }
+  q:
+    blocks:
+      c: { algorithm: fw/Not }
+      d: { algorithm: fw/Not }
+edges:
+  - a.out -> b.a
+  - b.out -> c.a
+`;
+
+type Rect = { x: number; y: number; width: number; height: number };
+const NODES = ".react-flow__node:not(.react-flow__node-box)";
+const EDGES = ".react-flow__edge:not(.edge-lit)";  // not the copies of those in focus
+const EDGE_LINES = `${EDGES} .react-flow__edge-path`;
+const frame = (box: string) => `.box-frame[data-box="${box}"]`;
+
+const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
+const setupScript = path.join(root, "install/setup.bash");
+const extraPrefix = path.join(root, "install");
+let counter = 0;
+
+async function until<T>(what: string, get: () => T | Promise<T>, ok: (v: T) => boolean = Boolean, ms = 20_000): Promise<T> {
+  const end = Date.now() + ms;
+  let last = await get();
+  while (!ok(last)) {
+    if (Date.now() > end) assert.fail(`${what}: still ${JSON.stringify(last)}`);
+    await new Promise((r) => setTimeout(r, 50));
+    last = await get();
+  }
+  return last;
+}
+
+function writeSetup(script = setupScript, binDir = process.env.FW_BIN_DIR!) {
+  fs.mkdirSync(path.dirname(script), { recursive: true });
+  const prefixes = [process.env.FW_TEST_SAMPLE, extraPrefix].filter(Boolean).join(":");
+  fs.writeFileSync(script, `echo "a setup script may print" \nexport PATH="${binDir}:$PATH"\nexport AMENT_PREFIX_PATH="${prefixes}"\n`);
+}
+
+async function editorApi(): Promise<GraphEditor> {
+  const ext = vscode.extensions.all.find((e) => e.packageJSON.name === "fw-editor")!;
+  return (await ext.activate()) as GraphEditor;
+}
+
+async function open(text: string): Promise<{ uri: vscode.Uri; session: GraphSession }> {
+  const uri = vscode.Uri.file(path.join(root, "graphs", `t${++counter}.graph.yaml`));
+  fs.writeFileSync(uri.fsPath, text);
+  await vscode.commands.executeCommand("vscode.openWith", uri, "fw.graph");
+  const api = await editorApi();
+  const session = await until("the session", () => api.session(uri));
+  return { uri, session: session! };
+}
+
+const closeAll = () => vscode.commands.executeCommand("workbench.action.closeAllEditors");
+const count = (s: GraphSession, selector: string) => s.probe({ action: "count", selector }) as Promise<number>;
+const errorsOf = (uri: vscode.Uri) => vscode.languages.getDiagnostics(uri).filter((d) => d.severity === vscode.DiagnosticSeverity.Error);
+
+// A window the system has not given focus can ignore undo, and nothing here can give it focus (it happened in about
+// one run in six, and only then). The key itself was tried with real input, where the window always has focus.
+async function undoIfFocused(command = "undo"): Promise<boolean> {
+  if (!vscode.window.state.focused) {
+    console.log(`    (this window has no focus: ${command} not tested)`);
+    return false;
+  }
+  await vscode.commands.executeCommand(command);
+  return true;
+}
+
+async function replaceAll(doc: vscode.TextDocument, text: string) {
+  const edit = new vscode.WorkspaceEdit();
+  edit.replace(doc.uri, new vscode.Range(0, 0, doc.lineCount, 0), text);
+  assert.ok(await vscode.workspace.applyEdit(edit));
+}
+
+suite("graph editor", () => {
+  setup(() => writeSetup());
+  teardown(async () => {
+    await vscode.workspace.getConfiguration("fw").update("setupScript", undefined, vscode.ConfigurationTarget.Workspace);
+    await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor").then(undefined, () => {});
+    await closeAll();
+  });
+
+  test("React Flow draws under the webview's content security policy", async () => {
+    const { session } = await open(GOOD);
+    await until("two nodes", () => count(session, NODES), (n) => n === 2);
+    // An edge only appears once both nodes were measured, so the whole chain ran
+    await until("the edge", () => count(session, EDGE_LINES), (n) => n === 1);
+    assert.equal(await session.probe({ action: "style", selector: ".react-flow__node", property: "position" }), "absolute",
+      "the stylesheet applies");
+    assert.ok((await session.probe({ action: "width", selector: ".block" }) as number) > 0, "nodes have a size");
+    assert.equal(await session.probe({ action: "text", selector: ".block-type" }), "fw/Not");
+
+    // Zooming goes through d3-zoom and the viewport's transform
+    const transform = () => session.probe({ action: "style", selector: ".react-flow__viewport", property: "transform" });
+    await until("the first fit", transform, (t) => t !== "none" && t !== null);
+    const before = await transform();
+    assert.equal(await session.probe({ action: "click", selector: ".react-flow__controls-zoomout" }), true);
+    await until("the zoom", transform, (t) => t !== before);
+
+    assert.deepEqual(session.cspViolations, []);
+
+    // ... and that empty list means something: an inline style is refused and reported
+    await session.probe({ action: "breakPolicy" });
+    await until("the violation", () => session.cspViolations, (v) => v.length === 1);
+    assert.match(session.cspViolations[0], /^style-src-elem/);
+  });
+
+  test("URIs, several targets and an edge to nothing are all drawn as far as they make sense", async () => {
+    const { session } = await open(RICH);
+    await until("the nodes", () => count(session, NODES), (n) => n === 7);
+    await until("the edges", () => count(session, EDGE_LINES), (n) => n === 6);
+    assert.equal(await count(session, ".uri"), 2);
+    assert.equal(await session.probe({ action: "text", selector: ".uri" }), "config://cam.yaml");
+    assert.deepEqual(session.cspViolations, []);
+  });
+
+  test("edges stay through edits, and follow ports that come and go", async () => {
+    const { uri, session } = await open(GOOD);
+    await until("the edge", () => count(session, EDGE_LINES), (n) => n === 1);
+    const doc = await vscode.workspace.openTextDocument(uri);
+    // Same blocks, same sizes: the edge must survive it
+    await replaceAll(doc, GOOD + "# a comment\n");
+    await replaceAll(doc, CYCLE);
+    await until("the second edge, on ports that are new", () => count(session, EDGE_LINES), (n) => n === 2, 5_000);
+    await replaceAll(doc, GOOD);
+    await until("back to one", () => count(session, EDGE_LINES), (n) => n === 1, 5_000);
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(await count(session, EDGE_LINES), 1, "and it stays");
+  });
+
+  test("problems show on the right line, and unsaved text is what gets checked", async () => {
+    const { uri, session } = await open(CYCLE);
+    const found = await until("R1", () => errorsOf(uri).filter((d) => d.code === "R1"), (d) => d.length === 1);
+    assert.equal(found[0].source, "fw check");
+    assert.ok([8, 9].includes(found[0].range.start.line), `the line of an edge on the cycle, not ${found[0].range.start.line}`);
+    await until("both edges", () => count(session, EDGE_LINES), (n) => n === 2);
+
+    const doc = await vscode.workspace.openTextDocument(uri);
+    await replaceAll(doc, GOOD);
+    await until("R1 gone", () => errorsOf(uri), (d) => d.length === 0);
+    await until("one edge", () => count(session, EDGE_LINES), (n) => n === 1);
+    assert.equal(fs.readFileSync(uri.fsPath, "utf8"), CYCLE, "the file was not touched");
+    assert.ok(doc.isDirty);
+
+    // Undo is VS Code's, and the canvas follows
+    if (await undoIfFocused()) {
+      await until("R1 back", () => ({ errors: errorsOf(uri).length, undone: doc.getText() === CYCLE, dirty: doc.isDirty,
+                                      tab: vscode.window.tabGroups.activeTabGroup.activeTab?.label }),
+                  (s) => s.errors === 1);
+      await until("two edges", () => count(session, EDGE_LINES), (n) => n === 2);
+    }
+  });
+
+  test("text that does not parse keeps the last graph and says why", async () => {
+    const { uri, session } = await open(GOOD);
+    await until("two nodes", () => count(session, NODES), (n) => n === 2);
+    const doc = await vscode.workspace.openTextDocument(uri);
+    await replaceAll(doc, "boxes: [\n");
+    await until("the banner", () => count(session, "#parse-error"), (n) => n === 1);
+    assert.equal(await count(session, NODES), 2);
+    const errors = await until("the YAML error", () => errorsOf(uri), (d) => d.length > 0);
+    assert.ok(errors[0].range.start.line >= 0);
+    await replaceAll(doc, GOOD);
+    await until("the banner gone", () => count(session, "#parse-error"), (n) => n === 0);
+  });
+
+  test("a project not built yet says so, and recovers when the setup script appears", async () => {
+    fs.rmSync(setupScript);
+    const { uri, session } = await open(CYCLE);
+    await until("the hint", () => session.probe({ action: "text", selector: "#check-status" }),
+      (t) => typeof t === "string" && t.includes("colcon build"));
+    assert.equal(errorsOf(uri).length, 0);
+    await until("nodes anyway", () => count(session, NODES), (n) => n === 2);
+    writeSetup();
+    await until("the check ran", () => errorsOf(uri), (d) => d.length === 1);
+    await until("the hint gone", () => count(session, "#check-status"), (n) => n === 0);
+  });
+
+  test("a crashing check stays in its process and clears what an earlier run said", async () => {
+    const { uri, session } = await open(CYCLE);
+    await until("R1", () => errorsOf(uri), (d) => d.length === 1);
+
+    const fake = path.join(process.env.FW_TEST_SCRATCH!, "crash-bin");
+    fs.mkdirSync(fake, { recursive: true });
+    fs.writeFileSync(path.join(fake, "fw"), '#!/bin/sh\necho "boom in a block" >&2\nkill -SEGV $$\n', { mode: 0o755 });
+    const other = path.join(process.env.FW_TEST_SCRATCH!, "crash-setup.bash");
+    writeSetup(other, fake);
+    await vscode.workspace.getConfiguration("fw").update("setupScript", other, vscode.ConfigurationTarget.Workspace);
+    const message = await until("the crash", () => session.probe({ action: "text", selector: "#check-status" }),
+      (t) => typeof t === "string" && t.includes("SIGSEGV"));
+    assert.match(message as string, /boom in a block/);
+    assert.equal(errorsOf(uri).length, 0);
+
+    await vscode.workspace.getConfiguration("fw").update("setupScript", undefined, vscode.ConfigurationTarget.Workspace);
+    await until("R1 again", () => errorsOf(uri), (d) => d.length === 1);
+  });
+
+  test("a change from outside the editor reaches the canvas and the check", async () => {
+    const { uri, session } = await open(GOOD);
+    await until("one edge", () => count(session, EDGE_LINES), (n) => n === 1);
+    fs.writeFileSync(uri.fsPath, CYCLE);
+    await until("two edges", () => count(session, EDGE_LINES), (n) => n === 2);
+    await until("R1", () => errorsOf(uri), (d) => d.length === 1);
+  });
+
+  test("two tabs share one document; problems last until the last tab closes", async () => {
+    const { uri, session } = await open(CYCLE);
+    await until("R1", () => errorsOf(uri), (d) => d.length === 1);
+    await vscode.commands.executeCommand("workbench.action.splitEditorRight");
+    await until("the second tab", () => session.panelCount, (n) => n === 2);
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+    await until("one tab left", () => session.panelCount, (n) => n === 1);
+    assert.equal(errorsOf(uri).length, 1);
+    await closeAll();
+    await until("problems cleared", () => vscode.languages.getDiagnostics(uri), (d) => d.length === 0);
+    assert.equal((await editorApi()).session(uri), undefined);
+  });
+
+  test("a graph file opens on the canvas unless asked otherwise", async () => {
+    const uri = vscode.Uri.file(path.join(root, "graphs", `t${++counter}.graph.yaml`));
+    fs.writeFileSync(uri.fsPath, GOOD);
+    await vscode.commands.executeCommand("vscode.open", uri);
+    const input = await until("the tab", () => vscode.window.tabGroups.activeTabGroup.activeTab?.input);
+    assert.ok(input instanceof vscode.TabInputCustom, "a custom editor's tab");
+    assert.equal(input.viewType, "fw.graph");
+  });
+
+  // ---- Editing on the canvas ----
+
+  const node = (id: string) => `.react-flow__node[data-id="${id}"]`;
+  const handle = (port: string) => `[data-port="${port}"] .react-flow__handle`;
+  const textOf = async (uri: vscode.Uri) => (await vscode.workspace.openTextDocument(uri)).getText();
+  const layoutOf = (uri: vscode.Uri) => uri.fsPath.replace(/\.yaml$/, "") + ".layout.json";
+  const nodesReady = (s: GraphSession, n: number) => until("the nodes", () => count(s, NODES), (c) => c === n);
+  const paletteReady = (s: GraphSession) => until("the palette", () => count(s, ".palette-item"), (c) => c > 0);
+  const place = async (s: GraphSession, id: string) => {
+    const m = /matrix\(1, 0, 0, 1, (-?[\d.]+), (-?[\d.]+)\)/.exec(String(await s.probe({ action: "style", selector: node(id), property: "transform" })));
+    return m ? `${Math.round(Number(m[1]))},${Math.round(Number(m[2]))}` : null;
+  };
+  const editedTo = (uri: vscode.Uri, want: (t: string) => boolean) => until("the edit", () => textOf(uri), want, 5_000);
+  const settled = () => new Promise((r) => setTimeout(r, 300));  // React Flow finds handles by measuring, after they are drawn
+  // The canvas can be narrow, with what earlier tests left open beside it: nothing can be dragged from outside it
+  const intoView = async (s: GraphSession, ...ids: string[]) => {
+    await s.probe({ action: "click", selector: ".react-flow__controls-fitview" });
+    await settled();
+    for (const id of ids) await until(`${id} in view`, () => s.probe({ action: "onCanvas", selector: node(id) }), (v) => v === true, 3_000);
+  };
+
+  test("the palette has built-in and package blocks, and a drop writes one line", async () => {
+    const COMMENTED = HEAD + "      a:   { algorithm: fw/Not }   # aligned by hand\nedges: []\n";
+    const { uri, session } = await open(COMMENTED);
+    await paletteReady(session);
+    assert.ok((await session.probe({ action: "texts", selector: ".palette-item" }) as string[]).includes("fw/Not"));
+    assert.equal(await count(session, '.palette-item[data-item="ticker"]'), 1);
+    assert.equal(await count(session, '.palette-item[data-item="sample/Counts"]'), 1, "a resource type some block uses");
+    assert.equal(await session.probe({ action: "text", selector: "summary" }), "fw_sample");
+
+    await session.probe({ action: "paletteDropOn", item: '.palette-item[data-item="ticker"]', on: frame("main") });
+    const text = await editedTo(uri, (t) => t.includes("ticker_1"));
+    assert.equal(text, HEAD + "      a:   { algorithm: fw/Not }   # aligned by hand\n      ticker_1: { driver: ticker }\nedges: []\n");
+    await until("the new node", () => count(session, node("ticker_1")), (n) => n === 1);
+    await until("its ports", () => count(session, '[data-port="ticker_1.tick"]'), (n) => n === 1);
+    const saved = JSON.parse(fs.readFileSync(layoutOf(uri), "utf8"));
+    assert.equal(saved.version, 1);
+    assert.ok(saved.nodes.ticker_1 && saved.nodes.a, "what was placed automatically is fixed too");
+
+    // A required key is not guessed: fw check says it is missing
+    await session.probe({ action: "paletteDropOn", item: '.palette-item[data-item="fw/Compare"]', on: frame("main") });
+    await editedTo(uri, (t) => t.includes("compare_1: { algorithm: fw/Compare }"));
+    await until("what fw check says of it", () => errorsOf(uri).filter((d) => d.message.includes("compare_1")), (d) => d.length > 0);
+
+    if (await undoIfFocused()) {
+      await editedTo(uri, (t) => !t.includes("compare_1"));
+      if (await undoIfFocused()) await editedTo(uri, (t) => t === COMMENTED);
+    }
+  });
+
+  test("a drop goes in the box it lands in; outside of them it asks for a new box", async () => {
+    const TWO = "version: 1\nros_distro: humble\nboxes:\n  one:\n    blocks: {}\n  two:\n    blocks:\n      a: { algorithm: fw/Not }\n";
+    const { uri, session } = await open(TWO);
+    await paletteReady(session);
+    await until("the frames", () => count(session, ".box-frame"), (n) => n === 2);
+    await session.probe({ action: "paletteDropOn", item: '.palette-item[data-item="fw/Not"]', on: frame("two") });
+    await editedTo(uri, (t) => t.includes("      a: { algorithm: fw/Not }\n      not_1: { algorithm: fw/Not }\n"));
+    assert.ok((await textOf(uri)).includes("  one:\n    blocks: {}\n"), "the other box is as it was");
+
+    await session.probe({ action: "paletteDropOn", item: '.palette-item[data-item="fw/Not"]', on: frame("one") });
+    await editedTo(uri, (t) => t.includes("  one:\n    blocks:\n      not_2: { algorithm: fw/Not }\n"));
+
+    // Outside: nothing says which box, so it asks
+    const asked: string[] = [];
+    session.ask = async (prompt) => { asked.push(prompt); return undefined; };
+    await session.probe({ action: "paletteDrop", item: '.palette-item[data-item="fw/Not"]', dx: 5, dy: 5 });
+    await until("the question", () => asked.length, (n) => n === 1);
+    await settled();
+    assert.ok(!(await textOf(uri)).includes("not_3"), "cancelled: nothing added");
+    session.ask = async () => "three";
+    await session.probe({ action: "paletteDrop", item: '.palette-item[data-item="fw/Not"]', dx: 5, dy: 5 });
+    await editedTo(uri, (t) => t.includes("  three:\n    blocks:\n      not_3: { algorithm: fw/Not }\n"));
+    session.ask = async () => "two";
+    await session.addFromPalette({ group: "x", section: "algorithm", key: "algorithm", name: "fw/Not" }, null, 0, 0);
+    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /already/.test(String(t)));
+  });
+
+  test("frames hold their members and do not overlap; an edge between boxes is marked", async () => {
+    const { session } = await open(TWO_BOXES);
+    await until("the frames", () => count(session, ".box-frame"), (n) => n === 2);
+    const rect = (sel: string) => session.probe({ action: "rect", selector: sel }) as Promise<Rect>;
+    const p = await until("measured", () => rect(frame("p")), (r) => r.width > 100);
+    const q = await rect(frame("q"));
+    assert.ok(p.y + p.height <= q.y || q.y + q.height <= p.y, "bands");
+    const a = await rect(node("a"));
+    assert.ok(a.x > p.x && a.y > p.y && a.x + a.width < p.x + p.width && a.y + a.height < p.y + p.height, "a is inside p");
+    assert.equal(await count(session, ".react-flow__edge.edge-cross"), 1);
+    assert.equal(await count(session, EDGES), 2);
+    await session.probe({ action: "hover", selector: ".react-flow__edge.edge-cross" });
+    await until("what it costs", () => session.probe({ action: "text", selector: "#edge-hint" }), (t) => /serialized/.test(String(t)));
+  });
+
+  test("the edges of what the mouse is on come forward, the others dim, and they all come back", async () => {
+    const { session } = await open(TWO_BOXES);
+    await until("the edges", () => count(session, EDGE_LINES), (n) => n === 2);
+    const lit = () => count(session, ".react-flow__edge.edge-lit");
+    const dim = () => count(session, ".react-flow__edge.edge-dim");
+
+    await session.probe({ action: "hover", selector: '[data-port="c.a"]' });
+    await until("the port's edge", lit, (n) => n === 1);
+    assert.equal(await dim(), 1, "the other one");
+    assert.equal(await count(session, EDGE_LINES), 2, "the copy is not one more edge");
+    await session.probe({ action: "unhover", selector: '[data-port="c.a"]' });
+    await until("back", lit, (n) => n === 0);
+    assert.equal(await dim(), 0);
+
+    await session.probe({ action: "hover", selector: '.react-flow__node[data-id="b"]' });
+    await until("the node's two edges", lit, (n) => n === 2);
+    assert.equal(await dim(), 0, "nothing else to dim");
+    await session.probe({ action: "unhover", selector: '.react-flow__node[data-id="b"]' });
+    await until("back", lit, (n) => n === 0);
+
+    await session.probe({ action: "hover", selector: '.react-flow__node[data-id="d"]' });
+    await until("still", async () => [await lit(), await dim()], ([l, d]) => l === 0 && d === 0, 500).catch(() => assert.fail("a node with no edges changes nothing"));
+    await session.probe({ action: "unhover", selector: '.react-flow__node[data-id="d"]' });
+
+    await session.probe({ action: "click", selector: '.react-flow__node[data-id="a"]' });
+    await until("what is selected stays lit", lit, (n) => n === 1);
+    assert.equal(await dim(), 1);
+  });
+
+  // ---- Run and Stop: the real fw_agent, and a stand-in for fw launch and its boxes (this build has no ROS) ----
+
+  const fakeBin = path.join(root, "fake-bin");
+  const fakeBox = path.join(root, "fake_box.js");
+  function useFakeLaunch() {
+    fs.mkdirSync(fakeBin, { recursive: true });
+    // Node, as VS Code carries it. "fw launch" stays in its command line, which is what Stop looks for.
+    fs.writeFileSync(fakeBox, `
+const net = require("net"), fs = require("fs"), crypto = require("crypto");
+const graph = fs.realpathSync(process.argv[4]);
+const text = fs.readFileSync(graph, "utf8");
+console.log("launching " + graph);
+if (text.includes("# fake: fail")) { console.error("it cannot start"); process.exit(3); }
+const asked = process.env.FAKE_LAUNCH_PID ?? "self";
+const launchPid = asked === "self" ? process.pid : asked === "none" ? null : Number(asked);
+const dir = process.env.XDG_RUNTIME_DIR + "/fw";
+const s = net.createConnection(dir + "/agent.sock", () => {
+  s.write(JSON.stringify({ op: "hello", role: "box", box: "main", pid: process.pid, files: [], graph, sha256: crypto.createHash("sha256").update(text).digest("hex"), launch_pid: launchPid }) + "\\n");
+  console.log("box up");
+});
+s.on("error", () => {});
+// Statistics as a box sends them, faster; taps as Container::set_tap and set_resource_tap answer
+let received = 0, timer, lines = "";
+const taps = new Map();
+const send = (m) => s.write(JSON.stringify(m) + "\\n");
+const stats = () => ({
+  ports: [{ block: "b", port: "a", received: (received += 10), dropped: text.includes("# fake: drops") ? 3 : 0, coalesced: 0, discarded: 0 }],
+  remote_in: [], remote_out: [],
+  outputs: [{ block: "a", port: "out", sent: received, age: { count: 1, mean_ns: 1000, p95_ns: 2000000, max_ns: 3000 } }],
+  handlers: [{ block: "b", handler: "on_a", calls: received, exceptions: 0, exec_total_ns: received * 1000, exec_max_ns: 5000 }],
+  calls: [],
+  health: [{ block: "a", health: "ok", message: "", sources: [], restarts: 0 }, { block: "b", health: "degraded", message: "camera is late", sources: [{ source: "input", health: "degraded", message: "camera is late" }], restarts: 0 }],
+  taps: [...taps].map(([target, t]) => ({ block: target.split(".")[0], port: target.split(".")[1] ?? "", record: t.record, publish: t.publish })),
+  resources: [{ name: "r", reads: 7, writes: 2, version: 2, wait: { count: 0 }, hold: { count: 0 } }],
+});
+s.on("data", (d) => {
+  lines += d;
+  for (let end = lines.indexOf("\\n"); end >= 0; end = lines.indexOf("\\n")) {
+    const m = JSON.parse(lines.slice(0, end));
+    lines = lines.slice(end + 1);
+    if (m.op === "stats_on") timer = setInterval(() => send({ op: "stats", box: "main", pid: process.pid, state: "active", stats: stats() }), 200);
+    else if (m.op === "stats_off") clearInterval(timer);
+    else if (m.op === "tap") {
+      const target = m.output ?? m.resource;
+      let error = "";
+      if (m.record && m.output) error = "output '" + target + "': recording needs a tap_record, and box 'main' has none";
+      else if (m.resource && (m.record || m.publish) && !(m.period_s > 0)) error = "tap on resource: period must be greater than 0";
+      else taps.set(target, { record: m.record, publish: m.publish });
+      send({ op: "tapped", id: m.id, error });
+    }
+  }
+});
+process.on("SIGINT", () => {
+  console.log("draining");
+  setTimeout(() => {
+    s.write(JSON.stringify({ op: "bye" }) + "\\n", () => { s.end(); console.log("stopped"); setTimeout(() => process.exit(0), 100); });
+  }, 300);
+});
+`);
+    const fw = path.join(fakeBin, "fw");
+    fs.writeFileSync(fw, `#!/bin/bash
+if [ "$1" = launch ]; then ELECTRON_RUN_AS_NODE=1 exec "${process.execPath}" "${fakeBox}" fw launch "$2"; fi
+exec "${process.env.FW_BIN_DIR}/fw" "$@"
+`, { mode: 0o755 });
+    fs.writeFileSync(path.join(fakeBin, "fw_agent"), `#!/bin/bash\nexec "${process.env.FW_BIN_DIR}/fw_agent" "$@"\n`, { mode: 0o755 });
+    writeSetup(setupScript, fakeBin);
+  }
+  const startBoxOutside = (file: string, launchPid: string) =>
+    spawn(process.execPath, [fakeBox, "fw", "launch", file], { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", FAKE_LAUNCH_PID: launchPid }, stdio: "ignore" });
+  const runState = (s: GraphSession) => s.probe({ action: "text", selector: "#run-state" });
+  const clickWhenThere = async (s: GraphSession, id: string) => {
+    await until(id, () => count(s, `${id}:not(:disabled)`), (n) => n === 1);
+    await s.probe({ action: "click", selector: id });
+  };
+
+  test("Run starts it, its output reaches the terminal, and Stop drains it", async () => {
+    useFakeLaunch();
+    const { session } = await open(GOOD);
+    await clickWhenThere(session, "#run");
+    await until("running", () => runState(session), (t) => t === "Running");
+    assert.equal(await count(session, "#run-stale"), 0);
+    await until("the terminal", () => session.run.recent, (t) => /launching[^]*box up/.test(t));
+    await clickWhenThere(session, "#stop");
+    await until("stopping", () => runState(session), (t) => t === "Stopping…" || t === "");
+    await until("stopped", () => runState(session), (t) => t === "");
+    await until("Run again", () => count(session, "#run:not(:disabled)"), (n) => n === 1);
+    assert.equal(await count(session, "#run-exit"), 0, "a stop asked for is no failure");
+    await until("the end of it", () => session.run.recent, (t) => /draining[^]*\[fw launch ended/.test(t));
+  });
+
+  test("Ctrl-C in the terminal is Stop", async () => {
+    useFakeLaunch();
+    const { uri, session } = await open(GOOD);
+    await clickWhenThere(session, "#run");
+    await until("running", () => runState(session), (t) => t === "Running");
+    await until("the terminal", () => session.run.recent, (t) => /box up/.test(t));
+    const terminal = await until("the terminal", () => vscode.window.terminals.find((t) => t.name === `fw: ${path.basename(uri.fsPath)}`));
+    terminal!.sendText("\x03", false);
+    await until("stopped", () => session.run.childAlive, (a) => !a);
+    assert.equal(await count(session, "#run-exit"), 0);
+  });
+
+  test("Run asks before saving; no means nothing starts", async () => {
+    useFakeLaunch();
+    const { uri, session } = await open(GOOD);
+    const doc = await vscode.workspace.openTextDocument(uri);
+    await replaceAll(doc, GOOD + "# changed\n");
+    let asked = 0;
+    session.confirmSave = async () => (++asked, false);
+    await clickWhenThere(session, "#run");
+    await until("the question", () => asked, (n) => n === 1);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(session.run.childAlive, false);
+    assert.ok(doc.isDirty, "and it stays unsaved");
+
+    session.confirmSave = async () => true;
+    await clickWhenThere(session, "#run");
+    await until("running", () => runState(session), (t) => t === "Running");
+    assert.ok(!doc.isDirty);
+    assert.equal(await count(session, "#run-stale"), 0, "it runs what was just saved");
+
+    await replaceAll(doc, GOOD + "# changed again\n");
+    await until("what runs is not this", () => count(session, "#run-stale"), (n) => n === 1);
+    await replaceAll(doc, GOOD + "# changed\n");
+    await until("it is again", () => count(session, "#run-stale"), (n) => n === 0);
+    await clickWhenThere(session, "#stop");
+    await until("stopped", () => session.run.childAlive, (a) => !a);
+  });
+
+  test("a fw launch that fails says so, and Run comes back", async () => {
+    useFakeLaunch();
+    const { session } = await open(GOOD + "# fake: fail\n");
+    await clickWhenThere(session, "#run");
+    await until("why", () => session.probe({ action: "text", selector: "#run-exit" }), (t) => /exit code 3/.test(String(t)));
+    await until("Run again", () => count(session, "#run:not(:disabled)"), (n) => n === 1);
+    await until("the terminal", () => session.run.recent, (t) => /it cannot start/.test(t));
+  });
+
+  test("a graph started elsewhere: fw launch can be stopped, ros2 launch only shown, and a stale pid is left alone", async () => {
+    useFakeLaunch();
+    const { uri, session } = await open(GOOD);
+    await until("the setup", () => count(session, "#run:not(:disabled)"), (n) => n === 1);
+
+    const fromLaunch = startBoxOutside(uri.fsPath, "self");
+    await until("seen", () => runState(session), (t) => t === "Running");
+    assert.equal(await count(session, "#run"), 0);
+    await clickWhenThere(session, "#stop");
+    await until("gone", () => runState(session), (t) => t === "");
+    await until("really ended", () => fromLaunch.exitCode ?? fromLaunch.signalCode, (c) => c !== null);
+
+    const fromRos = startBoxOutside(uri.fsPath, "none");
+    await until("seen", () => runState(session), (t) => t === "Running");
+    assert.equal(await count(session, "#run-external"), 1);
+    assert.equal(await count(session, "#stop"), 0, "nothing tells how to stop it");
+    assert.equal(await count(session, "#run:not(:disabled)"), 0, "and it runs already");
+    fromRos.kill("SIGKILL");
+    await until("gone", () => runState(session), (t) => t === "");
+
+    // The number a box reports belongs to something else by now
+    const other = spawn("sleep", ["30"]);
+    const orphan = startBoxOutside(uri.fsPath, String(other.pid));
+    await until("seen", () => runState(session), (t) => t === "Running");
+    await clickWhenThere(session, "#stop");
+    await until("refused", () => session.probe({ action: "text", selector: "#run-failure" }), (t) => /not fw launch/.test(String(t)));
+    assert.equal(other.exitCode, null);
+    assert.equal(other.signalCode, null, "it got no signal");
+    other.kill("SIGKILL");
+    orphan.kill("SIGKILL");
+    await until("gone", () => runState(session), (t) => t === "");
+  });
+
+  // ---- What runs: the same stand-in; the real one is in test/e2e ----
+
+  const LIVE = HEAD + "      a: { algorithm: fw/Not }\n      b: { algorithm: fw/Not }\n    resources:\n      r: { type: fw/int }\nedges:\n  - a.out -> b.a\n";
+
+  test("a running graph shows the box's state, each block's health, and what an edge carries", async () => {
+    useFakeLaunch();
+    const { session } = await open(LIVE + "# fake: drops\n");
+    await paletteReady(session);
+    assert.equal(await count(session, ".box-state"), 0, "nothing runs yet");
+    await clickWhenThere(session, "#run");
+    await until("its state", () => session.probe({ action: "text", selector: ".box-state" }), (t) => t === "active");
+    await until("healthy", () => count(session, `${node("a")} [data-health="ok"]`), (n) => n === 1);
+    await until("not healthy", () => count(session, `${node("b")} [data-health="degraded"]`), (n) => n === 1);
+    assert.match(String(await session.probe({ action: "attr", selector: `${node("b")} .health`, name: "title" })), /camera is late/);
+    await until("the edge changes colour", () => count(session, ".react-flow__edge.edge-dropping"), (n) => n === 1);
+    await session.probe({ action: "hover", selector: ".react-flow__edge.edge-dropping" });
+    // 10 every 200 ms; a timer's second is not exact
+    await until("rate and drops", () => session.probe({ action: "text", selector: "#edge-hint" }), (t) => /^[1-9]\d* \/s · dropped 3/.test(String(t)));
+    await session.probe({ action: "unhover", selector: ".react-flow__edge.edge-dropping" });
+    await session.probe({ action: "click", selector: node("b") });
+    await until("the numbers in the details", () => session.probe({ action: "text", selector: "#details-live" }), (t) => /camera is late/.test(String(t)) && /dropped 3/.test(String(t)) && /on_a/.test(String(t)) && /max 5\.0 µs/.test(String(t)));
+
+    await clickWhenThere(session, "#stop");
+    await until("stopped", () => session.run.childAlive, (a) => !a);
+    await until("none of it stays", () => count(session, ".box-state, .health, .edge-dropping, #details-live"), (n) => n === 0);
+  });
+
+  test("a tap switch changes what runs, not the file; a refused one says why until the next start", async () => {
+    useFakeLaunch();
+    const { uri, session } = await open(LIVE);
+    const doc = await vscode.workspace.openTextDocument(uri);
+    await paletteReady(session);
+    await clickWhenThere(session, "#run");
+    await until("its state", () => count(session, ".box-state"), (n) => n === 1);
+    await session.probe({ action: "click", selector: node("a") });
+    const publish = '[data-tap="a.out/publish"]', record = '[data-tap="a.out/record"]';
+    await until("the switch", () => count(session, publish), (n) => n === 1);
+    await session.probe({ action: "click", selector: publish });
+    await until("on", () => count(session, `${publish}:checked`), (n) => n === 1);
+    // The switch shows what was asked for until the statistics agree, so it alone would prove nothing
+    await until("the box says so", () => session.liveBoxes[0]?.stats.taps.some((t) => t.block === "a" && t.publish), Boolean);
+    assert.equal(await count(session, `${publish}:checked`), 1);
+    assert.ok(!doc.isDirty);
+    assert.equal(doc.getText(), LIVE);
+
+    await session.probe({ action: "click", selector: record });
+    await until("refused", () => count(session, `${record}:disabled`), (n) => n === 1);
+    assert.match(String(await session.probe({ action: "text", selector: ".tap-refused" })), /recording needs a tap_record/);
+    assert.equal(await count(session, `${record}:checked`), 0);
+    assert.equal(await count(session, `${publish}:disabled`), 0, "the other still works");
+
+    await session.probe({ action: "click", selector: publish });
+    await until("off", () => count(session, `${publish}:checked`), (n) => n === 0);
+
+    await clickWhenThere(session, "#stop");
+    await until("stopped", () => session.run.childAlive, (a) => !a);
+    await clickWhenThere(session, "#run");
+    await until("the next start", () => count(session, `${record}:not(:disabled)`), (n) => n === 1);
+    assert.equal(await count(session, ".tap-refused"), 0);
+    await clickWhenThere(session, "#stop");
+    await until("stopped", () => session.run.childAlive, (a) => !a);
+  });
+
+  test("a resource tap asks how often, and only when it does not know", async () => {
+    useFakeLaunch();
+    const { session } = await open(LIVE);
+    await paletteReady(session);
+    await clickWhenThere(session, "#run");
+    await until("its state", () => count(session, ".box-state"), (n) => n === 1);
+    await session.probe({ action: "click", selector: node("r") });
+    const publish = '[data-tap="r/publish"]', record = '[data-tap="r/record"]';
+    await until("the switch", () => count(session, publish), (n) => n === 1);
+    assert.match(String(await session.probe({ action: "text", selector: "#details-live" })), /reads 7, writes 2/);
+
+    let asked = 0;
+    let answer: string | undefined;
+    session.ask = async () => (++asked, answer);
+    await session.probe({ action: "click", selector: publish });
+    await until("asked", () => asked, (n) => n === 1);
+    await until("no answer, no tap", () => count(session, `${publish}:checked`), (n) => n === 0);
+
+    answer = "soon";
+    await session.probe({ action: "click", selector: publish });
+    await until("not a number", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /not a period/.test(String(t)));
+    await until("still off", () => count(session, `${publish}:checked`), (n) => n === 0);
+    assert.equal(await count(session, `${publish}:disabled`), 0, "a slip of the hand is not a refusal");
+
+    answer = "0.5";
+    await session.probe({ action: "click", selector: publish });
+    await until("on", () => count(session, `${publish}:checked`), (n) => n === 1);
+    await until("the box says so", () => session.liveBoxes[0]?.stats.taps.some((t) => t.block === "r" && t.publish), Boolean);
+    assert.equal(await count(session, `${publish}:checked`), 1);
+    const before = asked;
+    await session.probe({ action: "click", selector: record });
+    await until("the other too", () => count(session, `${record}:checked`), (n) => n === 1);
+    assert.equal(asked, before, "the period it was given still holds");
+    await clickWhenThere(session, "#stop");
+    await until("stopped", () => session.run.childAlive, (a) => !a);
+  });
+
+  test("the params panel lists the project's changes by group and takes only what is ticked", async () => {
+    const config = path.join(root, "config");
+    const pending = path.join(root, ".fw", "pending");
+    fs.mkdirSync(config, { recursive: true });
+    fs.mkdirSync(pending, { recursive: true });
+    fs.writeFileSync(path.join(config, "pa.yaml"), "a: 1  # kept\nb: 2\nc: 3\nd: 4\n");
+    fs.writeFileSync(path.join(config, "pz.yaml"), "z: 1\n");
+    fs.writeFileSync(path.join(pending, "pa.yaml.yaml"),
+      "- {key: /a, value: '10', base: '1', scope: '', group: ''}\n" +
+      "- {key: /b, value: '20', base: '2', scope: '', group: gains}\n" +
+      "- {key: /c, value: '30', base: '3', scope: '', group: debug, persist: false}\n" +
+      "- {key: /d, value: '40', base: '99', scope: '', group: stale, applied: false}\n");
+    fs.writeFileSync(path.join(pending, "pz.yaml.yaml"), "- {key: /z, value: '9', base: '1', scope: '', group: ''}\n");
+    const fwParams = (...args: string[]) => execFileSync(path.join(process.env.FW_BIN_DIR!, "fw"), ["params", ...args], { cwd: root, encoding: "utf8" });
+    const graph = HEAD + "      a: { algorithm: fw/Not }\nedges:\n  - config://pa.yaml#/x -> a.a\n";
+    const { session } = await open(graph);
+    const text = (selector: string) => session.probe({ action: "text", selector });
+    await until("the count", () => text("#params-button"), (t) => t === "5 unsaved params");
+    await session.probe({ action: "click", selector: "#params-button" });
+    await until("the panel", () => count(session, ".params-group"), (n) => n === 5);
+
+    const row = (file: string, group: string) => `.params-group[data-group="${file}@${group}"]`;
+    const tick = (file: string, group: string) => session.probe({ action: "click", selector: `${row(file, group)} input` });
+    assert.match(String(await text(`${row("pa.yaml", "gains")} .params-line`)), /\/b\s*2\s*→\s*20/);
+    assert.ok(String(await text(row("pa.yaml", "debug"))).includes("not saved"));
+    assert.ok(String(await text(row("pa.yaml", "stale"))).includes("file changed"));
+    assert.ok(String(await text(row("pa.yaml", "stale"))).includes("proposal"));
+    assert.equal(await count(session, `.params-file[data-file="pa.yaml"] .params-elsewhere`), 0);
+    assert.equal(await count(session, `.params-file[data-file="pz.yaml"] .params-elsewhere`), 1);
+    assert.equal(await count(session, "#params-commit:not(:disabled)"), 0, "nothing is ticked by itself");
+    assert.equal(await count(session, "#params-discard:not(:disabled)"), 0);
+
+    // The default group alone, next to named ones
+    await tick("pa.yaml", "");
+    await clickWhenThere(session, "#params-commit");
+    await until("the result", () => text("#params-result"), (t) => t === "1 change written");
+    await until("gone from the list", () => count(session, ".params-group"), (n) => n === 4);
+    assert.equal(fs.readFileSync(path.join(config, "pa.yaml"), "utf8"), "a: 10  # kept\nb: 2\nc: 3\nd: 4\n");
+
+    // A conflict is refused with its reason, and what could be done is done
+    await tick("pa.yaml", "gains");
+    await tick("pa.yaml", "stale");
+    await clickWhenThere(session, "#params-commit");
+    const refused = String(await until("the refusal", () => text(".params-refused")));
+    assert.ok(refused.includes("stale") && refused.includes("the file was edited meanwhile"), refused);
+    await until("gains gone", () => count(session, row("pa.yaml", "gains")), (n) => n === 0);
+    assert.equal(fs.readFileSync(path.join(config, "pa.yaml"), "utf8"), "a: 10  # kept\nb: 20\nc: 3\nd: 4\n");
+    assert.equal(await count(session, `${row("pa.yaml", "stale")} input:checked`), 1, "a refused group stays ticked");
+
+    // Commit never takes a PERSIST(never) group: with only that ticked there is nothing to commit
+    await tick("pa.yaml", "stale");
+    await tick("pa.yaml", "debug");
+    assert.equal(await count(session, "#params-commit:not(:disabled)"), 0);
+    await tick("pa.yaml", "debug");
+
+    // Someone else's change reaches the panel without asking: fw params in a terminal
+    fwParams("discard", "--group", "stale", "config://pa.yaml");
+    await until("told", () => count(session, row("pa.yaml", "stale")), (n) => n === 0);
+    assert.ok(session.paramGroups.some((g) => g.group === "debug"));
+
+    // A file edited in the meantime: seen when the panel is opened again
+    fs.writeFileSync(path.join(config, "pz.yaml"), "z: 5\n");
+    await session.probe({ action: "click", selector: "#params-button" });
+    await session.probe({ action: "click", selector: "#params-button" });
+    await until("a conflict", () => text(row("pz.yaml", "")), (t) => String(t).includes("file changed"));
+
+    // The file's checkbox takes all its groups; discard is the rest
+    await session.probe({ action: "click", selector: `.params-file[data-file="pz.yaml"] .params-file-name input` });
+    await clickWhenThere(session, "#params-discard");
+    await until("pz gone", () => count(session, `.params-file[data-file="pz.yaml"]`), (n) => n === 0);
+    assert.equal(fs.readFileSync(path.join(config, "pz.yaml"), "utf8"), "z: 5\n");
+    await tick("pa.yaml", "debug");
+    await clickWhenThere(session, "#params-discard");
+    await until("the last one gone", () => count(session, ".params-group"), (n) => n === 0);
+    assert.equal(await text("#params-result"), "1 change discarded");
+    await session.probe({ action: "click", selector: "#params-button" });
+    await until("nothing left to show", () => count(session, "#params-button"), (n) => n === 0);
+  });
+
+  test("a pending file that cannot be read says so", async () => {
+    const pending = path.join(root, ".fw", "pending");
+    fs.mkdirSync(pending, { recursive: true });
+    const bad = path.join(pending, "broken.yaml.yaml");
+    fs.writeFileSync(bad, "- {key: [\n");
+    try {
+      const { session } = await open(GOOD);
+      await until("the mark", () => session.probe({ action: "text", selector: "#params-button" }), (t) => t === "Unsaved params?");
+      await session.probe({ action: "click", selector: "#params-button" });
+      assert.ok(String(await until("why", () => session.probe({ action: "text", selector: "#params-failure" }))).includes("broken.yaml"));
+    } finally {
+      fs.rmSync(bad);
+    }
+  });
+
+  test("a box that ends without goodbye is listed for its graph, and still after the agent has left", async () => {
+    useFakeLaunch();
+    const { uri, session } = await open(GOOD);
+    const box = startBoxOutside(uri.fsPath, "none");
+    await until("running", () => runState(session), (t) => t === "Running");
+    assert.equal(await count(session, "#crashes-button"), 0);
+    box.kill("SIGKILL");
+    await until("listed", () => session.probe({ action: "text", selector: "#crashes-button" }), (t) => t === "1 crash");
+    await session.probe({ action: "click", selector: "#crashes-button" });
+    const row = String(await until("the row", () => session.probe({ action: "text", selector: ".crash" })));
+    assert.ok(row.includes("main") && row.includes(`pid ${box.pid}`), row);
+
+    // A stop asked for says goodbye
+    await clickWhenThere(session, "#run");
+    await until("running", () => runState(session), (t) => t === "Running");
+    await clickWhenThere(session, "#stop");
+    await until("stopped", () => session.run.childAlive, (a) => !a);
+    assert.equal(await session.probe({ action: "text", selector: "#crashes-button" }), "1 crash");
+
+    const other = await open(GOOD);
+    await until("its toolbar", () => count(other.session, "#run"), (n) => n === 1);
+    assert.equal(await count(other.session, "#crashes-button"), 0, "another graph's");
+
+    // Nobody connected: the agent leaves, and one started later has it (§4.9)
+    await closeAll();
+    const socket = path.join(process.env.XDG_RUNTIME_DIR!, "fw", "agent.sock");
+    await until("the agent left", () => fs.existsSync(socket), (there) => !there);
+    await vscode.commands.executeCommand("vscode.openWith", uri, "fw.graph");
+    const api = await editorApi();
+    const again = (await until("the session", () => api.session(uri)))!;
+    await until("listed again", () => again.probe({ action: "text", selector: "#crashes-button" }), (t) => t === "1 crash");
+
+    // Cleared for good: another agent has none of it either
+    await again.probe({ action: "click", selector: "#crashes-button" });
+    await clickWhenThere(again, "#crashes-clear");
+    await until("cleared", () => count(again, "#crashes-button"), (n) => n === 0);
+    assert.deepEqual(api.crashesOf(uri.fsPath), []);
+    await closeAll();
+    await until("the agent left", () => fs.existsSync(socket), (there) => !there);
+    await vscode.commands.executeCommand("vscode.openWith", uri, "fw.graph");
+    const third = (await until("the session", () => api.session(uri)))!;
+    await until("its toolbar", () => count(third, "#run"), (n) => n === 1);
+    await until("connected", () => api.agent.connected);
+    await new Promise((r) => setTimeout(r, 500));  // time for a record to show, had one stayed
+    assert.equal(await count(third, "#crashes-button"), 0);
+  });
+
+  test("an agent that goes away is started again, and what runs is seen again", async () => {
+    useFakeLaunch();
+    const { uri, session } = await open(GOOD);
+    const api = await editorApi();
+    await until("connected", () => api.agent.connected);
+    // This suite's agent, by the log file only it holds: others may run on this machine
+    const pid = execFileSync("lsof", ["-t", path.join(process.env.XDG_RUNTIME_DIR!, "fw", "agent.log")], { encoding: "utf8" }).trim();
+    process.kill(Number(pid), "SIGKILL");
+    await until("gone", () => api.agent.connected, (c) => !c);
+    await until("back", () => api.agent.connected);
+    const box = startBoxOutside(uri.fsPath, "none");
+    await until("a box on the new one", () => runState(session), (t) => t === "Running");
+    box.kill("SIGKILL");
+    await until("gone", () => runState(session), (t) => t === "");
+  });
+
+  test("a block dragged into another box moves there; into nothing it only moves", async () => {
+    const { uri, session } = await open(TWO_BOXES);
+    await until("the frames", () => count(session, ".box-frame"), (n) => n === 2);
+    await until("measured", () => session.probe({ action: "rect", selector: frame("p") }) as Promise<Rect>, (r) => r.width > 100);
+    const before = await session.probe({ action: "rect", selector: frame("q") }) as Rect;
+
+    // Empty space: the text stays, the frame grows
+    await session.probe({ action: "dragBy", from: node("a"), dx: -120, dy: 0 });
+    await until("the layout", () => fs.existsSync(layoutOf(uri)));
+    await settled();
+    assert.equal(await textOf(uri), TWO_BOXES);
+
+    await session.probe({ action: "drag", from: node("c"), to: frame("p") });
+    await editedTo(uri, (t) => t.includes("      b: { algorithm: fw/Not }\n      c: { algorithm: fw/Not }\n"));
+    assert.ok((await textOf(uri)).includes("  q:\n    blocks:\n      d:"), "d stays");
+    await until("the edge is inside now", () => count(session, ".react-flow__edge.edge-cross"), (n) => n === 0);
+    assert.ok(before.height > 0);
+    if (await undoIfFocused()) await editedTo(uri, (t) => t === TWO_BOXES);
+  });
+
+  test("a frame's title moves all that is in it, and leaves the text alone", async () => {
+    const { uri, session } = await open(TWO_BOXES);
+    await until("the frames", () => count(session, ".box-frame"), (n) => n === 2);
+    await until("measured", () => session.probe({ action: "rect", selector: frame("p") }) as Promise<Rect>, (r) => r.width > 100);
+    const rect = (sel: string) => session.probe({ action: "rect", selector: sel }) as Promise<Rect>;
+    const [a0, b0, c0] = await Promise.all([rect(node("a")), rect(node("b")), rect(node("c"))]);
+    await session.probe({ action: "dragBy", from: `${frame("p")} .box-threads`, dx: 40, dy: -30 });
+    const a1 = await until("a moved", () => rect(node("a")), (r) => Math.abs(r.x - a0.x) > 5);
+    const b1 = await rect(node("b"));
+    assert.ok(Math.abs((a1.x - a0.x) - (b1.x - b0.x)) < 1 && Math.abs((a1.y - a0.y) - (b1.y - b0.y)) < 1, "together");
+    const c1 = await rect(node("c"));
+    assert.equal(c1.x, c0.x, "the other box stays");
+    await settled();
+    assert.equal(await textOf(uri), TWO_BOXES);
+    const saved = await until("the layout", () => fs.existsSync(layoutOf(uri)) && JSON.parse(fs.readFileSync(layoutOf(uri), "utf8")));
+    assert.ok(saved.nodes.a && saved.nodes.b);
+  });
+
+  test("a new box, its new name, and deleting it with all that is in it", async () => {
+    const { uri, session } = await open(TWO_BOXES);
+    await until("the frames", () => count(session, ".box-frame"), (n) => n === 2);
+    session.ask = async () => "plan";
+    await session.probe({ action: "click", selector: "#new-box" });
+    await editedTo(uri, (t) => t.includes("  plan:\n    blocks: {}\n"));
+    await until("its frame", () => count(session, frame("plan")), (n) => n === 1);
+    assert.equal(await count(session, `${frame("plan")} .box-empty`), 1);
+
+    await session.probe({ action: "dblclick", selector: `${frame("plan")} .box-name` });
+    await until("the field", () => count(session, `${frame("plan")} .name-input`), (n) => n === 1);
+    await session.probe({ action: "type", selector: `${frame("plan")} .name-input`, text: "planning", end: "Enter" });
+    await editedTo(uri, (t) => t.includes("  planning:\n    blocks: {}\n"));
+
+    await session.probe({ action: "click", selector: `${frame("q")} .box-threads` });
+    await until("selected", () => count(session, `.react-flow__node-box.selected ${frame("q")}`), (n) => n === 1);
+    await session.probe({ action: "key", key: "Delete" });
+    await editedTo(uri, (t) => !t.includes("  q:"));
+    const after = await textOf(uri);
+    assert.ok(!after.includes("c:") && !after.includes("d:") && !after.includes("b.out -> c.a"), after);
+    assert.ok(after.includes("a.out -> b.a"), after);
+    await until("its frame goes", () => count(session, frame("q")), (n) => n === 0);
+  });
+
+  test("what fw check says shows on the blocks and edges, in a list, and with the thread budget", async () => {
+    const { session } = await open(CYCLE);
+    await until("the marks", () => count(session, ".block.mark-error"), (n) => n === 2);
+    await until("the edges", () => count(session, ".react-flow__edge.mark-error"), (n) => n === 2);
+    assert.match(String(await session.probe({ action: "attr", selector: ".block.mark-error .badge", name: "title" })), /R1: cycle/);
+    await session.probe({ action: "hover", selector: ".react-flow__edge.mark-error" });
+    await until("the edge says why", () => session.probe({ action: "text", selector: "#edge-hint" }), (t) => /R1: cycle/.test(String(t)));
+
+    await until("the button", () => session.probe({ action: "text", selector: "#problems-button" }), (t) => /1 error/.test(String(t)));
+    await session.probe({ action: "click", selector: "#problems-button" });
+    await until("the list", () => count(session, "#problems-list .problem-error"), (n) => n === 1);
+    await session.probe({ action: "click", selector: "#problems-list .problem-error" });
+    await until("selected", () => count(session, ".react-flow__node.selected"), (n) => n === 2);
+    await until("its edges too", () => count(session, ".react-flow__edge.selected"), (n) => n === 2);
+
+    // A problem with one edge marks that edge only (fw/bool has no .msg form to cross boxes with), and the graph
+    // still says how many threads it needs
+    const fine = await open(TWO_BOXES);
+    await until("the budget", () => fine.session.probe({ action: "text", selector: "#budget" }), (t) => /\/ \d+ cores \(this machine\)/.test(String(t)));
+    await until("a box's threads", () => fine.session.probe({ action: "text", selector: `${frame("p")} .box-threads` }), (t) => /^\d+ threads?$/.test(String(t)));
+    await until("the edge", () => count(fine.session, ".react-flow__edge.mark-error"), (c) => c === 1);
+    assert.equal(await count(fine.session, ".block.mark-error"), 0);
+    const declared = await open(TWO_BOXES.replace("ros_distro: humble\n", "ros_distro: humble\ncores: 1\n"));
+    await until("over", () => count(declared.session, "#budget.budget-over"), (n) => n === 1);
+  });
+
+  test("a port with a problem is marked; a block selected shows its handlers", async () => {
+    const { session } = await open(TWO_BOXES);
+    await paletteReady(session);
+    await until("the unconnected port", () => count(session, '[data-port="a.a"].mark-warning'), (n) => n === 1);
+    assert.match(String(await session.probe({ action: "attr", selector: '[data-port="a.a"]', name: "title" })), /not connected/);
+    assert.equal(await count(session, "#details"), 0);
+    await session.probe({ action: "click", selector: node("a") });
+    await until("the details", () => session.probe({ action: "text", selector: "#details" }), (t) => /on_a/.test(String(t)) && /EMITS out/.test(String(t)));
+    const driver = await open(HEAD + "      t: { driver: ticker }\n");
+    await paletteReady(driver.session);
+    await until("the node", () => count(driver.session, node("t")), (n) => n === 1);
+    await driver.session.probe({ action: "click", selector: node("t") });
+    await until("a driver has none", () => driver.session.probe({ action: "text", selector: "#details" }), (t) => /A driver/.test(String(t)));
+  });
+
+  test("a file with no box gets one called main", async () => {
+    const { uri, session } = await open("version: 1\nros_distro: humble\n");
+    await paletteReady(session);
+    await session.probe({ action: "paletteDrop", item: '.palette-item[data-item="fw/Not"]', dx: 300, dy: 200 });
+    await editedTo(uri, (t) => t === "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n      not_1: { algorithm: fw/Not }\n");
+  });
+
+  test("ports come from the manifest, with their types; what it lacks is marked", async () => {
+    const { session } = await open(HEAD + `      g: { algorithm: fw/Gate }
+      p: { algorithm: Planner }
+      gone: { algorithm: not_built }
+edges:
+  - g.nope -> p.goal
+  - p.path -> gone.x
+`);
+    await nodesReady(session, 3);
+    await until("every port of Gate", () => count(session, `${node("g")} [data-port]`), (n) => n === 4);  // in, when, out and nope
+    assert.equal(await count(session, '[data-port="g.nope"].port-unknown'), 1);
+    assert.equal(await count(session, '[data-port="p.reset"].port-serve'), 1);
+    assert.equal(await count(session, '[data-port="p.plan"].port-call'), 1);
+    assert.match(await session.probe({ action: "attr", selector: '[data-port="p.path"]', name: "title" }) as string, /sample\/Path/);
+    assert.equal(await count(session, `${node("gone")} .block-missing`), 1);
+    assert.equal(await count(session, '[data-port="gone.x"].port-unknown'), 0, "a block not in the manifest has no list to compare with");
+    await until("the edges", () => count(session, EDGE_LINES), (n) => n === 2);
+  });
+
+  test("a wire writes an edge; types that differ are refused and say why", async () => {
+    const { uri, session } = await open(HEAD + `      t: { driver: ticker }
+      s: { algorithm: scale }
+      n: { algorithm: fw/Not }
+      g: { algorithm: fw/Gate }
+edges: []
+`);
+    await nodesReady(session, 4);
+    await until("the ports", () => count(session, handle("n.a")), (n) => n === 1);
+    await settled();
+    await intoView(session, "t", "s", "n", "g");
+
+    assert.ok(await session.probe({ action: "drag", from: handle("t.tick"), to: handle("s.x") }));
+    await editedTo(uri, (t) => t.includes("edges:\n  - t.tick -> s.x\n"));
+    await until("the edge", () => count(session, EDGE_LINES), (n) => n === 1);
+
+    // fw/float64 into fw/bool
+    const before = await textOf(uri);
+    assert.ok(await session.probe({ action: "drag", from: handle("s.y"), to: handle("n.a") }));
+    const hint = await until("the hint", () => session.probe({ action: "text", selector: "#wire-hint" }));
+    assert.match(hint as string, /s\.y is fw\/float64, n\.a is fw\/bool/);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(await textOf(uri), before);
+
+    // T takes anything
+    assert.ok(await session.probe({ action: "drag", from: handle("s.y"), to: handle("g.in") }));
+    await editedTo(uri, (t) => t.includes("  - s.y -> g.in\n"));
+
+    // Backwards is the same wire
+    assert.ok(await session.probe({ action: "drag", from: handle("g.when"), to: handle("n.out") }));
+    await editedTo(uri, (t) => t.includes("  - n.out -> g.when\n"));
+  });
+
+  test("Delete takes the edge or the block out of the text, and undo brings it back to its place", async () => {
+    const TEXT = HEAD + `      a: { algorithm: fw/Not }  # first
+      b: { algorithm: fw/Not }
+      c: { algorithm: fw/Not }
+edges:
+  - a.out -> [b.a, c.a]   # both
+  - b.out -> c.b
+taps:
+  - { output: a.out, record: true }
+  - { output: b.out, record: true }
+`;
+    const { uri, session } = await open(TEXT);
+    await until("the edges", () => count(session, EDGE_LINES), (n) => n === 3);
+
+    await session.probe({ action: "click", selector: '.react-flow__edge[data-id="a.out -> c.a"]' });
+    await until("selected", () => count(session, ".react-flow__edge.selected"), (n) => n === 1);
+    await session.probe({ action: "key", key: "Delete" });
+    await editedTo(uri, (t) => t.includes("  - a.out -> [b.a]   # both\n"));
+    await until("the edge gone", () => count(session, EDGE_LINES), (n) => n === 2);
+
+    assert.ok(await session.probe({ action: "dragBy", from: node("a"), dx: 40, dy: 60 }));
+    const movedTo = await until("the layout file", () => fs.existsSync(layoutOf(uri)) && JSON.parse(fs.readFileSync(layoutOf(uri), "utf8")).nodes.a);
+    await session.probe({ action: "click", selector: node("a") });
+    await until("selected", () => count(session, ".react-flow__node.selected"), (n) => n === 1);
+    await session.probe({ action: "key", key: "Backspace" });
+    await editedTo(uri, (t) => !t.includes("a: {"));
+    const left = await textOf(uri);
+    assert.ok(!left.includes("a.out"), left);
+    assert.ok(left.includes("      b: { algorithm: fw/Not }\n") && left.includes("  - b.out -> c.b\n") && left.includes("  - { output: b.out, record: true }\n"));
+    await until("the node gone", () => count(session, node("a")), (n) => n === 0);
+
+    if (await undoIfFocused()) {
+      await until("back", () => count(session, node("a")), (n) => n === 1);
+      await until("in its place", () => place(session, "a"), (p) => p === `${movedTo.x},${movedTo.y}`);
+      if (await undoIfFocused("redo")) await until("gone again", () => count(session, node("a")), (n) => n === 0);
+      else await session.probe({ action: "click", selector: node("a") }).then(() => session.probe({ action: "key", key: "Delete" }));
+    }
+
+    // Only saving takes a name out of the layout file
+    await until("gone", () => count(session, node("a")), (n) => n === 0);
+    assert.ok(JSON.parse(fs.readFileSync(layoutOf(uri), "utf8")).nodes.a);
+    await (await vscode.workspace.openTextDocument(uri)).save();
+    await until("pruned", () => JSON.parse(fs.readFileSync(layoutOf(uri), "utf8")).nodes.a === undefined);
+  });
+
+  test("renaming follows the edges and taps, keeps the place, and refuses what cannot be", async () => {
+    const { uri, session } = await open(HEAD + `      a: { algorithm: fw/Not }
+      aa: { algorithm: fw/Not }
+edges:
+  - a.out -> aa.a
+  - config://a.yaml -> a.b
+  - { from: aa.out, to: [a.a] }
+taps:
+  - { output: a.out, record: true }
+`);
+    await nodesReady(session, 3);
+    await until("the first place", () => place(session, "a"));
+    assert.ok(await session.probe({ action: "dragBy", from: node("a"), dx: 50, dy: 70 }));
+    const where = await until("the layout file", () => fs.existsSync(layoutOf(uri)) && JSON.parse(fs.readFileSync(layoutOf(uri), "utf8")).nodes.a);
+
+    const rename = async (text: string) => {
+      await session.probe({ action: "dblclick", selector: `${node("a")} .block-name` });
+      await until("the input", () => count(session, ".name-input"), (n) => n === 1);
+      await session.probe({ action: "type", selector: ".name-input", text, end: "Enter" });
+    };
+    await rename("aa");
+    await until("taken", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /'aa' is already/.test(String(t)));
+    await rename("1x");
+    await until("not a name", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /cannot be a name/.test(String(t)));
+
+    await session.probe({ action: "dblclick", selector: `${node("a")} .block-name` });
+    await until("the input", () => count(session, ".name-input"), (n) => n === 1);
+    await session.probe({ action: "type", selector: ".name-input", text: "ignored", end: "Escape" });
+    await until("the input gone", () => count(session, ".name-input"), (n) => n === 0);
+    assert.ok(!(await textOf(uri)).includes("ignored"));
+
+    await rename("first");
+    const text = await editedTo(uri, (t) => t.includes("first: {"));
+    assert.ok(text.includes("  - first.out -> aa.a\n"));
+    assert.ok(text.includes("  - config://a.yaml -> first.b\n"), "a URI is not the block");
+    assert.ok(text.includes("  - { from: aa.out, to: [first.a] }\n"));
+    assert.ok(text.includes("  - { output: first.out, record: true }\n"));
+    assert.ok(text.includes("      aa: {"));
+    await until("the new node", () => count(session, node("first")), (n) => n === 1);
+    await until("in its place", () => place(session, "first"), (p) => p === `${where.x},${where.y}`);
+    await until("no banner", () => count(session, "#edit-error"), (n) => n === 0);
+  });
+
+  test("a resource from the palette, wired to a block's resource port, passes the check", async () => {
+    const { uri, session } = await open(HEAD + "      t: { driver: ticker }\n      c: { algorithm: tally }\nedges:\n  - t.tick -> c.x\n");
+    await paletteReady(session);
+    await nodesReady(session, 2);
+    await until("the unconnected resource port", () => errorsOf(uri).filter((d) => d.message.includes("counts")), (d) => d.length > 0);
+    await session.probe({ action: "paletteDropOn", item: '.palette-item[data-item="sample/Counts"]', on: frame("main") });
+    await editedTo(uri, (t) => t.includes("    resources:\n      counts_1: { type: sample/Counts }\n"));
+    await until("the node", () => count(session, `${node("counts_1")} .resource`), (n) => n === 1);
+    await intoView(session, "counts_1", "c");
+    assert.ok(await session.probe({ action: "drag", from: `${node("counts_1")} .block-head .react-flow__handle`, to: handle("c.counts") }));
+    await editedTo(uri, (t) => t.includes("  - counts_1 -> c.counts\n"));
+    await until("the edge", () => count(session, EDGE_LINES), (n) => n === 2);
+    await until("the check is happy", () => errorsOf(uri), (d) => d.length === 0);
+  });
+
+  test("a resource of the wrong type is refused, and its version is a port", async () => {
+    const { uri, session } = await open(`version: 1
+ros_distro: humble
+boxes:
+  main:
+    resources:
+      other: { type: sample/Path }
+      counts: { type: sample/Counts }
+    blocks:
+      c: { algorithm: tally }
+      g: { algorithm: fw/Gate }
+edges:
+  - counts -> c.counts
+  - counts.version -> g.in
+`);
+    await nodesReady(session, 4);
+    await until("the edges", () => count(session, EDGE_LINES), (n) => n === 2);
+    const before = await textOf(uri);
+    assert.ok(await session.probe({ action: "drag", from: `${node("other")} .block-head .react-flow__handle`, to: handle("c.counts") }));
+    await until("the hint", () => session.probe({ action: "text", selector: "#wire-hint" }), (t) => /sample\/Path/.test(String(t)));
+    assert.equal(await textOf(uri), before);
+    await session.probe({ action: "click", selector: node("counts") });
+    await until("selected", () => count(session, ".react-flow__node.selected"), (n) => n === 1);
+    await session.probe({ action: "key", key: "Delete" });
+    const text = await editedTo(uri, (t) => !t.includes("counts:"));
+    assert.ok(!text.includes("counts ->") && !text.includes("counts.version"), text);
+    assert.ok(text.includes("      other: { type: sample/Path }\n"));
+  });
+
+  test("a file resource asks where the file is", async () => {
+    const { uri, session } = await open(GOOD);
+    await paletteReady(session);
+    session.ask = async () => "data://maps/site.db";
+    session.addFromPalette({ group: "x", section: "resource", key: "resource", name: "fw/File" }, "main", 10, 20);
+    const text = await editedTo(uri, (t) => t.includes("file_1"));
+    assert.ok(text.includes('      file_1: { plugin: "data://maps/site.db" }\n'), text);
+  });
+
+  test("a port's context menu connects a URI, which then has its node", async () => {
+    const { uri, session } = await open(HEAD + "      n: { algorithm: fw/Not }\nedges: []\n");
+    await nodesReady(session, 1);
+    assert.deepEqual(JSON.parse(await session.probe({ action: "attr", selector: '[data-port="n.a"]', name: "data-vscode-context" }) as string),
+      { webviewSection: "port", node: "n", port: "a", side: "in", preventDefaultContextMenuItems: true });
+    session.ask = async () => "config://n.yaml";
+    await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "a", side: "in" });
+    await editedTo(uri, (t) => t.includes("  - config://n.yaml -> n.a\n"));
+    await until("the URI node", () => count(session, ".uri"), (n) => n === 1);
+    session.ask = async () => "out://logs/n.mcap";
+    await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "out", side: "out" });
+    await editedTo(uri, (t) => t.includes("  - n.out -> out://logs/n.mcap\n"));
+    session.ask = async () => "not a uri";
+    await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "b", side: "in" });
+    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /not a URI/.test(String(t)));
+    await session.probe({ action: "click", selector: node("config://n.yaml") });
+    await until("selected", () => count(session, ".react-flow__node.selected"), (n) => n === 1);
+    await session.probe({ action: "key", key: "Delete" });
+    await editedTo(uri, (t) => !t.includes("config://"));
+  });
+
+  test("Replace lists what fits first and what does not with its reason, and changes only the block's type", async () => {
+    const { uri, session } = await open(HEAD + "      t: { driver: ticker }  # keep me\n      s: { algorithm: scale }\nedges:\n  - t.tick -> s.x\n");
+    await nodesReady(session, 2);
+    assert.deepEqual(JSON.parse(await session.probe({ action: "attr", selector: ".block", name: "data-vscode-context" }) as string),
+      { webviewSection: "block", node: "t", missing: false, preventDefaultContextMenuItems: true });
+    await until("the manifest's ports", () => count(session, '[data-port="s.gain"]'), (n) => n === 1);
+    let offered: ReplaceCandidate[] = [];
+    let title = "";
+    session.pickBlock = async (t, candidates) => {
+      title = t;
+      offered = candidates;
+      return undefined;  // Escape
+    };
+    const before = (await vscode.workspace.openTextDocument(uri)).getText();
+    await vscode.commands.executeCommand("fw.replaceBlock", { node: "s" });
+    assert.equal(title, "Replace s");
+    assert.equal(offered.find((c) => c.name === "scale"), undefined, "not itself");
+    assert.match(offered.find((c) => c.name === "ticker")!.why!, /no input 'x'/);
+    assert.equal(offered.find((c) => c.name === "tally")!.why, null, "tally takes the same x");
+    assert.equal(offered.some((c) => c.name === "sample/Counts"), false, "resource types are not blocks");
+    assert.equal((await vscode.workspace.openTextDocument(uri)).getText(), before, "Escape changes nothing");
+
+    session.pickBlock = async (_, candidates) => candidates.find((c) => c.name === "tally");
+    await vscode.commands.executeCommand("fw.replaceBlock", { node: "s" });
+    const after = await editedTo(uri, (t) => t.includes("      s: { algorithm: tally }\n"));
+    assert.ok(after.includes("      t: { driver: ticker }  # keep me\n") && after.includes("  - t.tick -> s.x\n"));
+
+    // One that does not fit changes nothing, whatever hands it over
+    session.pickBlock = async (_, candidates) => candidates.find((c) => c.name === "ticker");
+    await vscode.commands.executeCommand("fw.replaceBlock", { node: "s" });
+    assert.ok((await vscode.workspace.openTextDocument(uri)).getText().includes("algorithm: tally"));
+  });
+
+  test("the real list stays open on a row that does not fit, and takes one that does", async () => {
+    const { uri, session } = await open(HEAD + "      t: { driver: ticker }\n      s: { algorithm: scale }\nedges:\n  - t.tick -> s.x\n");
+    await nodesReady(session, 2);
+    await until("the manifest's ports", () => count(session, '[data-port="s.gain"]'), (n) => n === 1);
+    let finished = false;
+    const replacing = session.replaceNode("s").then(() => { finished = true; });
+    await new Promise((r) => setTimeout(r, 500));
+    await vscode.commands.executeCommand("workbench.action.quickOpenSelectPrevious");  // wraps to the last: one that does not fit
+    await new Promise((r) => setTimeout(r, 200));
+    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(finished, false, "still open");
+    assert.ok((await vscode.workspace.openTextDocument(uri)).getText().includes("algorithm: scale"));
+    await vscode.commands.executeCommand("workbench.action.quickOpenSelectNext");  // wraps to the first: one that fits
+    await new Promise((r) => setTimeout(r, 200));
+    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+    await until("the list closes", () => finished);
+    await replacing;
+    assert.ok(!(await vscode.workspace.openTextDocument(uri)).getText().includes("algorithm: scale"));
+  });
+
+  test("Export writes the launch file next to the graph, asks before saving, and says why when it cannot", async () => {
+    const { uri, session } = await open(GOOD);
+    const launch = uri.fsPath.replace(/\.graph\.yaml$/, ".launch.py");
+    const told: string[] = [];
+    session.tell = (m) => told.push(m);
+    await nodesReady(session, 2);
+    await vscode.commands.executeCommand("fw.exportLaunch");
+    await until("the message", () => told.length, (n) => n === 1);
+    assert.match(told[0], /^fw launch: wrote /);
+    assert.match(fs.readFileSync(launch, "utf8"), /fw_container/);
+    fs.rmSync(launch);
+
+    const doc = await vscode.workspace.openTextDocument(uri);
+    await replaceAll(doc, GOOD + "# changed\n");
+    let asked = "";
+    session.confirmSave = async (action) => { asked = action ?? ""; return false; };
+    await vscode.commands.executeCommand("fw.exportLaunch");
+    assert.equal(asked, "Save and export");
+    assert.equal(fs.existsSync(launch), false, "no means nothing is written");
+    assert.equal(doc.isDirty, true);
+    session.confirmSave = async () => true;
+    await vscode.commands.executeCommand("fw.exportLaunch");
+    await until("the second message", () => told.length, (n) => n === 2);
+    assert.equal(doc.isDirty, false);
+    assert.ok(fs.existsSync(launch));
+    fs.rmSync(launch);
+
+    await replaceAll(doc, CYCLE);
+    await doc.save();
+    await vscode.commands.executeCommand("fw.exportLaunch");
+    await until("why", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /The launch file was not written: .*cycle/i.test(String(t)));
+    assert.equal(fs.existsSync(launch), false);
+    assert.equal(told.length, 2);
+  });
+
+  test("New block writes a file that stops the build until it is filled in; an existing one stays", async () => {
+    const { session } = await open(GOOD);
+    await nodesReady(session, 2);
+    const opened: string[] = [];
+    session.openFile = async (f) => { opened.push(f); return undefined as never; };
+    session.pickKind = async () => "algorithm";
+    session.ask = async () => "my_filter";
+    assert.equal(await session.probe({ action: "click", selector: "#new-block" }), true);
+    const file = path.join(root, "algorithms", "my_filter", "my_filter.cpp");
+    await until("the file opens", () => opened.length, (n) => n === 1);
+    assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(file));
+    const text = fs.readFileSync(file, "utf8");
+    assert.match(text, /FW_REGISTER_ALGORITHM\(my_filter,/);
+    assert.match(text, /\("in", TODO_type, trigger\)/);
+    assert.match(text, /\("out", TODO_type\)/);
+
+    fs.writeFileSync(file, "mine\n");
+    await session.probe({ action: "click", selector: "#new-block" });
+    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /was not written: .*exists/.test(String(t)));
+    assert.equal(fs.readFileSync(file, "utf8"), "mine\n");
+    assert.equal(opened.length, 1);
+
+    session.ask = async () => "scale";  // in the manifest: a second one would stop the build
+    await until("the palette", () => count(session, '[data-item="scale"]'), (n) => n === 1);
+    await session.probe({ action: "click", selector: "#new-block" });
+    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /a block 'scale' already/.test(String(t)));
+    assert.equal(fs.existsSync(path.join(root, "algorithms", "scale")), false);
+
+    session.pickKind = async () => "driver";
+    session.ask = async () => "my_source";
+    await session.probe({ action: "click", selector: "#new-block" });
+    await until("the driver's file", () => opened.length, (n) => n === 2);
+    assert.match(fs.readFileSync(path.join(root, "drivers", "my_source", "my_source.cpp"), "utf8"), /FW_REGISTER_DRIVER\(my_source,\s+OUTPUTS\(\("out", TODO_type\)\)\)/);
+  });
+
+  test("a block not in the manifest gets its file from its connections", async () => {
+    const { session } = await open(HEAD + "      t: { driver: ticker }\n      m: { algorithm: wanted }\n      s: { algorithm: scale }\n      r: { ros: gone_ros }\nedges:\n  - t.tick -> m.x\n  - m.y -> s.x\n  - config://w.yaml -> m.k\n");
+    await nodesReady(session, 5);
+    await until("marked", () => count(session, ".block-missing"), (n) => n === 2);
+    assert.equal(JSON.parse(await session.probe({ action: "attr", selector: ".block-missing", name: "data-vscode-context" }) as string).missing, true);
+    const opened: string[] = [];
+    session.openFile = async (f) => { opened.push(f); return undefined as never; };
+    await vscode.commands.executeCommand("fw.scaffoldBlock", { node: "m" });
+    await until("the file opens", () => opened.length, (n) => n === 1);
+    const text = fs.readFileSync(path.join(root, "algorithms", "wanted", "wanted.cpp"), "utf8");
+    assert.match(text, /\("x", std::int32_t, TODO_trigger_or_latest\)/);
+    assert.match(text, /\("k", TODO_type, TODO_trigger_or_latest\)/);
+    assert.match(text, /\("y", std::int32_t\)/);
+    await vscode.commands.executeCommand("fw.scaffoldBlock", { node: "r" });
+    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /only an algorithm or a driver/.test(String(t)));
+  });
+
+  test("the layout file places the nodes; a bad one or a change from outside is no error", async () => {
+    const uri = vscode.Uri.file(path.join(root, "graphs", `t${++counter}.graph.yaml`));
+    fs.writeFileSync(layoutOf(uri), JSON.stringify({ version: 1, nodes: { a: { x: 700, y: 410 }, gone: { x: 1, y: 1 } } }));
+    fs.writeFileSync(uri.fsPath, GOOD);
+    await vscode.commands.executeCommand("vscode.openWith", uri, "fw.graph");
+    const api = await editorApi();
+    const session = (await until("the session", () => api.session(uri)))!;
+    await nodesReady(session, 2);
+    await until("from the file", () => place(session, "a"), (p) => p === "700,410");
+    assert.ok(await place(session, "b"), "the file does not place b: it is placed anyway");
+
+    fs.writeFileSync(layoutOf(uri), JSON.stringify({ version: 1, nodes: { a: { x: 30, y: 40 } } }));
+    await until("the outside change", () => place(session, "a"), (p) => p === "30,40");
+
+    fs.writeFileSync(layoutOf(uri), "{ not json");
+    await until("placed automatically", () => place(session, "a"), (p) => p === "0,0");
+    assert.equal(errorsOf(uri).length, 0);
+
+    fs.writeFileSync(layoutOf(uri), JSON.stringify({ version: 1, nodes: { a: { x: 500, y: 600 } } }));
+    await until("placed", () => place(session, "a"), (p) => p === "500,600");
+    await session.probe({ action: "click", selector: "#auto-layout" });
+    await until("laid out again", () => place(session, "a"), (p) => p === "0,0");
+    await until("and written", () => JSON.parse(fs.readFileSync(layoutOf(uri), "utf8")).nodes.a.x === 0);
+    assert.equal((await vscode.workspace.openTextDocument(uri)).isDirty, false, "moving nothing in the graph file");
+  });
+
+  test("a build is noticed without the setup script changing; a bad manifest says why", async () => {
+    const { session } = await open(GOOD);
+    await paletteReady(session);
+    assert.equal(await count(session, '.palette-item[data-item="fresh_block"]'), 0);
+    const share = path.join(extraPrefix, "share", "fresh_pkg");
+    fs.mkdirSync(share, { recursive: true });
+    const manifest = path.join(share, "fw_manifest.json");
+    const abi = JSON.parse(fs.readFileSync(path.join(process.env.FW_TEST_SAMPLE!, "share/fw_sample/fw_manifest.json"), "utf8")).abi;
+    const block = { name: "fresh_block", kind: "driver", source: null, inputs: [], outputs: [], calls: [], resources: [], serves: [], handlers: [],
+                    options: {}, prefix: null, one_instance: false, ros: null };
+    try {
+      const index = path.join(extraPrefix, "share", "ament_index", "resource_index", "fw_blocks");
+      fs.mkdirSync(index, { recursive: true });
+      fs.writeFileSync(path.join(index, "fresh_pkg"), "");
+      fs.writeFileSync(manifest, JSON.stringify({ fw_manifest: 1, package: "fresh_pkg", abi, libraries: [], types: [], blocks: [block], params: [] }));
+      await until("the new block", () => count(session, '.palette-item[data-item="fresh_block"]'), (n) => n === 1);
+      fs.writeFileSync(manifest, "{ broken");
+      await until("the reason", () => session.probe({ action: "text", selector: "#manifest-status" }), (t) => /fw manifest failed/.test(String(t)));
+      await until("nodes anyway", () => count(session, NODES), (n) => n === 2);
+      fs.writeFileSync(manifest, JSON.stringify({ fw_manifest: 1, package: "fresh_pkg", abi, libraries: [], types: [], blocks: [block], params: [] }));
+      await until("the reason gone", () => count(session, "#manifest-status"), (n) => n === 0);
+    } finally {
+      fs.rmSync(path.join(extraPrefix, "share"), { recursive: true, force: true });
+    }
+  });
+
+  test("wiring leaves the nodes where they are; a text edit places them again", async () => {
+    const { uri, session } = await open(HEAD + "      t: { driver: ticker }\n      s: { algorithm: scale }\nedges: []\n");
+    await nodesReady(session, 2);
+    await until("the ports", () => count(session, handle("s.x")), (n) => n === 1);
+    await settled();
+    const before = await place(session, "s");
+    await replaceAll(await vscode.workspace.openTextDocument(uri), HEAD + "      t: { driver: ticker }\n      s: { algorithm: scale }\nedges:\n  - t.tick -> s.x\n");
+    await until("moved by the text", () => place(session, "s"), (p) => p !== before);
+    assert.ok(!fs.existsSync(layoutOf(uri)));
+    await replaceAll(await vscode.workspace.openTextDocument(uri), HEAD + "      t: { driver: ticker }\n      s: { algorithm: scale }\nedges: []\n");
+    await until("back", () => place(session, "s"), (p) => p === before);
+    await settled();
+    assert.ok(await session.probe({ action: "drag", from: handle("t.tick"), to: handle("s.x") }));
+    await editedTo(uri, (t) => t.includes("t.tick -> s.x"));
+    await settled();
+    assert.equal(await place(session, "s"), before);
+    assert.equal(JSON.parse(fs.readFileSync(layoutOf(uri), "utf8")).nodes.s.x, 0);
+  });
+
+  test("New project asks where and how, creates it with fw and opens it", async () => {
+    const api = await editorApi();
+    const project = api.newProject!;
+    const parent = fs.mkdtempSync(path.join(process.env.FW_TEST_SCRATCH!, "new-"));
+    const opened: string[] = [];
+    const told: string[] = [];
+    project.pickParent = async () => parent;
+    project.askName = async () => "made_here";
+    project.openFolder = async (f) => void opened.push(f);
+    project.tell = (m) => void told.push(m);
+    const saved = process.env.PATH;
+    process.env.PATH = `${process.env.FW_BIN_DIR}:${saved}`;
+    try {
+      await vscode.commands.executeCommand("fw.newProject");
+      assert.deepEqual(told, []);
+      assert.deepEqual(opened, [path.join(parent, "made_here")]);
+      assert.match(fs.readFileSync(path.join(parent, "made_here", ".devcontainer", "Dockerfile"), "utf8"), /^FROM fw-humble:/m);
+
+      // The folder is taken now: nothing opens, and it says why
+      await vscode.commands.executeCommand("fw.newProject");
+      assert.equal(opened.length, 1);
+      assert.match(told[0], /New project: .*nothing was written/);
+
+      // Cancelling either question does nothing
+      project.askName = async () => undefined;
+      await vscode.commands.executeCommand("fw.newProject");
+      project.pickParent = async () => undefined;
+      await vscode.commands.executeCommand("fw.newProject");
+      assert.equal(told.length, 1);
+    } finally {
+      process.env.PATH = saved;
+    }
+  });
+
+  test("the graph opens as text from its canvas", async () => {
+    const { uri } = await open(GOOD);
+    await vscode.commands.executeCommand("fw.openAsText");
+    const text = await until("the text editor", () => vscode.window.activeTextEditor);
+    assert.equal(text!.document.uri.toString(), uri.toString());
+  });
+});

@@ -282,12 +282,30 @@ TEST_CASE(check_r1_trigger_cycle) {
     CHECK(has(r.errors, "R1: cycle without a latest connection"));
 }
 
+// What a rule marks on the graph (§4.9)
+static bool marks_edge(const fw::LoadReport& r, const std::string& rule, const std::string& from, const std::string& to) {
+    for (const auto& d : r.diagnostics)
+        if (d.where.rule == rule)
+            for (const auto& e : d.where.edges)
+                if (e.first == from && e.second == to) return true;
+    std::printf("  %s does not mark %s -> %s\n", rule.c_str(), from.c_str(), to.c_str());
+    return false;
+}
+static bool marks_port(const fw::LoadReport& r, const std::string& rule, const std::string& port) {
+    for (const auto& d : r.diagnostics)
+        if (d.where.rule == rule && std::find(d.where.ports.begin(), d.where.ports.end(), port) != d.where.ports.end()) return true;
+    std::printf("  %s does not mark %s\n", rule.c_str(), port.c_str());
+    return false;
+}
+
 TEST_CASE(check_r2_latest_cycle) {
     fw::GraphSpec g;
     g.add("src", "fwd").add("a", "fwd_latest").add("b", "fwd");
     g.connect("src.y", "a.x").connect("a.y", "b.x").connect("b.y", "a.fb");
     auto r = fw::Container(g).validate();
     CHECK(r.errors.size() == 1 && has(r.errors, "R2: latest input 'a.fb' is on a cycle"));
+    CHECK(marks_port(r, "R2", "a.fb"));
+    CHECK(marks_edge(r, "R2", "b.y", "a.fb"));
 
     fw::GraphSpec g2 = g;
     g2.blocks[1].type = "fwd_latest_init";
@@ -328,12 +346,16 @@ TEST_CASE(check_stream_and_r5_warnings) {
     g.add("s", "stream_src").add("k", "slow_sink").connect("s.y", "k.x");
     auto r = fw::Container(g).validate();
     CHECK(has(r.warnings, "upstream declares STREAM(100)"));
+    CHECK(marks_port(r, "stream_depth", "k.x"));
+    CHECK(marks_edge(r, "stream_depth", "s.y", "k.x"));
 
     fw::GraphSpec g2;
     g2.add("src", "fwd").add("a", "fwd_latest_init").add("b", "fwd");
     g2.connect("src.y", "a.x").connect("a.y", "b.x").connect("b.y", "a.fb");
     auto r2 = fw::Container(g2).validate();
     CHECK(r2.ok() && has(r2.warnings, "R5: trigger input 'b.x' is on a cycle"));
+    CHECK(marks_port(r2, "R5", "b.x"));
+    CHECK(marks_edge(r2, "R5", "a.y", "b.x"));
 }
 
 TEST_CASE(check_m1_scope) {

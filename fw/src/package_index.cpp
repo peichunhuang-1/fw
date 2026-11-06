@@ -103,8 +103,15 @@ std::string merged_manifest(const PackageIndex& index) {
     return out;
 }
 
-std::vector<std::string> load_graph_libraries(const PackageIndex& index, const GraphSpec& graph) {
-    std::vector<std::string> errors;
+std::vector<Diagnostic> load_graph_libraries_located(const PackageIndex& index, const GraphSpec& graph) {
+    std::vector<Diagnostic> errors;
+    auto error = [&](const std::string& message, const std::string& type = {}) {
+        Where where;
+        if (!type.empty())
+            for (const auto& b : graph.blocks)
+                if (b.type == type) where.blocks.push_back(b.name);
+        errors.push_back({Severity::error, message, std::move(where)});
+    };
     std::map<std::string, std::vector<std::string>> by_library;  // library -> blocks the graph needs from it
     std::set<std::string> types;
     for (const auto& b : graph.blocks) types.insert(b.type);
@@ -127,21 +134,27 @@ std::vector<std::string> load_graph_libraries(const PackageIndex& index, const G
         if (lib.empty()) {
             std::string searched;
             for (const auto& p : index.packages) searched += (searched.empty() ? "" : ", ") + p.package;
-            errors.push_back("block type '" + type + "' is in no package's manifest (searched: " +
-                             (searched.empty() ? "no fw packages; source install/setup.bash" : searched) + ")");
+            error("block type '" + type + "' is in no package's manifest (searched: " +
+                      (searched.empty() ? "no fw packages; source install/setup.bash" : searched) + ")", type);
             continue;
         }
         by_library[lib].push_back(type);
     }
     for (const auto& [lib, needed] : by_library) {
         const auto r = load_library(lib);
-        for (const auto& e : r.errors) errors.push_back(e);
+        for (const auto& e : r.errors) error(e);
         if (!r.ok) continue;
         for (const auto& type : needed)
             if (!Registry::instance().find(type))
-                errors.push_back("'" + lib + "' does not register block '" + type +
-                                 "' although its package's manifest lists it; the manifest is out of date, rebuild the package");
+                error("'" + lib + "' does not register block '" + type +
+                          "' although its package's manifest lists it; the manifest is out of date, rebuild the package", type);
     }
+    return errors;
+}
+
+std::vector<std::string> load_graph_libraries(const PackageIndex& index, const GraphSpec& graph) {
+    std::vector<std::string> errors;
+    for (const auto& d : load_graph_libraries_located(index, graph)) errors.push_back(d.message);
     return errors;
 }
 

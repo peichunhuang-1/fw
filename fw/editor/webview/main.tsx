@@ -1,0 +1,1082 @@
+import "@xyflow/react/dist/style.css";
+import "./style.css";
+
+import {
+  Background,
+  Controls,
+  Handle,
+  Panel,
+  Position,
+  ReactFlow,
+  ReactFlowProvider,
+  useConnection,
+  useEdgesState,
+  useNodesState,
+  useReactFlow,
+  useUpdateNodeInternals,
+} from "@xyflow/react";
+import type { Connection, Edge, Node, NodeChange, NodeProps, OnBeforeDelete } from "@xyflow/react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { DragEvent } from "react";
+import { createRoot } from "react-dom/client";
+import { edgesInFocus } from "../src/edge_focus";
+import type { EdgeFocus } from "../src/edge_focus";
+import type { FromWebview, GraphBlock, GraphPort, GraphResource, GraphUri, GraphView, PaletteItem, Problem, RunView, ThreadBudget, ToWebview } from "../src/protocol";
+import { addSample, blockLive, dropsOf, edgeLive, edgeText as liveEdgeText, formatNs, formatRate, healthOf, NO_LIVE, removeBox, resourceLive, settleAsked, tapOf } from "../src/live_stats";
+import type { CrashRecord } from "../src/agent_client";
+import type { Live, TapRefused, TapState, TapSwitch } from "../src/live_stats";
+import { unitKey } from "../src/pending_view";
+import type { ParamsResult, PendingGroup } from "../src/pending_view";
+import { answerProbe } from "./test_probe";
+
+declare function acquireVsCodeApi(): { postMessage(message: FromWebview): void };
+const host = acquireVsCodeApi();
+
+document.addEventListener("securitypolicyviolation", (e) =>
+  host.postMessage({ type: "csp", directive: e.effectiveDirective, blocked: e.blockedURI }));
+
+const PALETTE_DATA = "application/x-fw-palette";
+
+type BlockNode = Node<{ block: GraphBlock }, "block">;
+type ResourceNode = Node<{ resource: GraphResource }, "resource">;
+type UriNode = Node<{ uri: GraphUri }, "uri">;
+type AnyNode = BlockNode | ResourceNode | UriNode;
+type BoxFrame = { box: string; threads: number | null; empty: boolean; target: boolean };
+type BoxNode = Node<BoxFrame, "box">;
+type ShownNode = AnyNode | BoxNode;
+
+const BOX_ID = "box:";  // nothing else has a colon in its id but URIs, which have ://
+const isBoxId = (id: string) => id.startsWith(BOX_ID) && !id.includes("://");
+const MARGIN = 18;
+const TITLE = 30;
+const EMPTY_BOX = { width: 220, height: 90 };
+
+// ---- What fw check marks ----
+
+type Marks = { errors: number; warnings: number; messages: string[] };
+interface ProblemIndex {
+  blocks: Map<string, Marks>;  // blocks and resources share names
+  ports: Map<string, Marks>;
+  edges: Map<string, Marks>;
+  boxes: Map<string, Marks>;
+}
+
+const edgeKey = (from: string, to: string) => `${from}\0${to}`;
+
+function indexProblems(problems: Problem[]): ProblemIndex {
+  const index: ProblemIndex = { blocks: new Map(), ports: new Map(), edges: new Map(), boxes: new Map() };
+  const mark = (map: Map<string, Marks>, key: string, p: Problem) => {
+    const m = map.get(key) ?? { errors: 0, warnings: 0, messages: [] };
+    map.set(key, m);
+    if (p.severity === "error") m.errors++;
+    else m.warnings++;
+    m.messages.push(p.message);
+  };
+  for (const p of problems) {
+    for (const b of new Set([...p.blocks, ...p.resources])) mark(index.blocks, b, p);
+    for (const port of p.ports) mark(index.ports, port, p);
+    for (const e of p.edges) mark(index.edges, edgeKey(e.from, e.to), p);
+    for (const b of p.boxes) mark(index.boxes, b, p);
+  }
+  return index;
+}
+
+const NO_PROBLEMS = indexProblems([]);
+const ProblemContext = createContext<ProblemIndex>(NO_PROBLEMS);
+const OverPortContext = createContext<(port: EdgeFocus | null) => void>(() => {});
+const LiveContext = createContext<Live>(NO_LIVE);
+
+const markClass = (m: Marks | undefined) => (!m ? "" : m.errors > 0 ? " mark-error" : " mark-warning");
+
+function Badge({ marks }: { marks: Marks | undefined }) {
+  if (!marks) return null;
+  return <div className="badge" title={marks.messages.join("\n")}>{marks.errors + marks.warnings}</div>;
+}
+
+// Shown only while its box runs
+function HealthDot({ node }: { node: string }) {
+  const h = healthOf(useContext(LiveContext), node);
+  if (!h) return null;
+  return <div className={`health health-${h.health}`} data-health={h.health} title={h.message ? `${h.health}: ${h.message}` : h.health} />;
+}
+
+function Name({ id, label, className, rename }: { id: string; label: string; className: string; rename?: (from: string, to: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const ended = useRef(false);
+  if (!editing)
+    return <div className={className} title="Double-click to rename" onDoubleClick={() => { ended.current = false; setEditing(true); }}>{label}</div>;
+  // Enter ends it as much as leaving the field does; the field going away afterwards counts for nothing
+  const end = (value: string | null) => {
+    if (ended.current) return;
+    ended.current = true;
+    setEditing(false);
+    const to = value?.trim();
+    if (!to || to === label) return;
+    if (rename) rename(id, to);
+    else host.postMessage({ type: "rename", from: id, to });
+  };
+  return (
+    <input
+      className="name-input nodrag nopan"
+      defaultValue={label}
+      autoFocus
+      onFocus={(e) => e.target.select()}
+      onBlur={(e) => end(e.target.value)}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") end(e.currentTarget.value);
+        if (e.key === "Escape") end(null);
+      }}
+    />
+  );
+}
+
+const ROLE_WORDS: Record<GraphPort["role"], string> = { input: "input", output: "output", call: "calls", serve: "serves", resource: "resource" };
+
+function portTitle(p: GraphPort): string {
+  if (p.unknown) return `${p.name}: an edge uses this port, and the manifest says this block has none`;
+  return `${p.name} (${ROLE_WORDS[p.role]})${p.type ? `: ${p.type}` : ""}`;
+}
+
+// Only ports that carry data can come from or go to a URI
+function portContext(node: string, p: GraphPort): string | undefined {
+  if (p.role !== "input" && p.role !== "output") return undefined;
+  return JSON.stringify({ webviewSection: "port", node, port: p.name, side: p.role === "input" ? "in" : "out", preventDefaultContextMenuItems: true });
+}
+
+function PortCell({ node, port, side }: { node: string; port: GraphPort | undefined; side: "in" | "out" }) {
+  const marks = useContext(ProblemContext).ports.get(`${node}.${port?.name}`);
+  const setOverPort = useContext(OverPortContext);
+  if (!port) return <span className="port" />;
+  const handle = side === "in"
+    ? <Handle type="target" position={Position.Left} id={port.name} />
+    : <Handle type="source" position={Position.Right} id={port.name} />;
+  return (
+    <span
+      className={`port port-${side} port-${port.role}${port.unknown ? " port-unknown" : ""}${markClass(marks)}`}
+      title={[portTitle(port), ...(marks?.messages ?? [])].join("\n")}
+      data-port={`${node}.${port.name}`}
+      data-vscode-context={portContext(node, port)}
+      onMouseEnter={() => setOverPort({ kind: "port", node, port: port.name, side })}
+      onMouseLeave={() => setOverPort(null)}
+    >
+      {side === "in" && handle}
+      {port.name}
+      {side === "out" && handle}
+    </span>
+  );
+}
+
+function Block({ id, data: { block } }: NodeProps<BlockNode>) {
+  const rows = Math.max(block.inputs.length, block.outputs.length);
+  // Handles are only found by measuring; ports can change with the node's size staying the same
+  const update = useUpdateNodeInternals();
+  const ports = [...block.inputs, ...block.outputs].map((p) => p.name).join();
+  useEffect(() => update(id), [ports, id, update]);
+  const marks = useContext(ProblemContext).blocks.get(block.id);
+  return (
+    <div
+      className={`block${block.missing ? " block-missing" : ""}${markClass(marks)}`}
+      title={block.missing ? `${block.type} is not in the manifest: is it built?` : undefined}
+      data-vscode-context={JSON.stringify({ webviewSection: "block", node: block.id, missing: block.missing, preventDefaultContextMenuItems: true })}
+    >
+      <Badge marks={marks} />
+      <HealthDot node={block.id} />
+      <div className="block-head">
+        <Name id={block.id} label={block.label} className="block-name" />
+        <div className="block-type">{block.type || "?"}{block.missing && " · not in manifest"}</div>
+      </div>
+      {Array.from({ length: rows }, (_, i) => (
+        <div className="port-row" key={i}>
+          <PortCell node={block.id} port={block.inputs[i]} side="in" />
+          <PortCell node={block.id} port={block.outputs[i]} side="out" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Resource({ data: { resource } }: NodeProps<ResourceNode>) {
+  const marks = useContext(ProblemContext).blocks.get(resource.id);
+  return (
+    <div className={`block resource${markClass(marks)}`}>
+      <Badge marks={marks} />
+      <HealthDot node={resource.id} />
+      <div className="block-head">
+        <Name id={resource.id} label={resource.id} className="block-name" />
+        <div className="block-type">{resource.type || "?"}</div>
+        <Handle type="source" position={Position.Right} title={resource.type} />
+      </div>
+      {resource.version && (
+        <div className="port-row">
+          <span className="port" />
+          <span className="port port-out" title="version: the version number, sent after each write">
+            version
+            <Handle type="source" position={Position.Right} id="version" />
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Uri({ data: { uri } }: NodeProps<UriNode>) {
+  return (
+    <div className="uri">
+      <HealthDot node={uri.id} />
+      {uri.incoming && <Handle type="target" position={Position.Left} isConnectable={false} />}
+      {uri.id}
+      {uri.outgoing && <Handle type="source" position={Position.Right} isConnectable={false} />}
+    </div>
+  );
+}
+
+function Box({ data }: NodeProps<BoxNode>) {
+  const marks = useContext(ProblemContext).boxes.get(data.box);
+  const threads = data.threads === null ? "" : `${data.threads} thread${data.threads === 1 ? "" : "s"}`;
+  const state = useContext(LiveContext).get(data.box)?.now.state;
+  return (
+    <div className={`box-frame${data.target ? " box-target" : ""}${markClass(marks)}`} data-box={data.box}>
+      <div className="box-head">
+        <Name
+          id={data.box}
+          label={data.box}
+          className="box-name"
+          rename={(from, to) => host.postMessage({ type: "renameBox", from, to })}
+        />
+        {state && <span className={`box-state box-state-${state}`} title="Its lifecycle state">{state}</span>}
+        <span className="box-threads" title="workers + THREADS - 1 of its blocks">{threads}</span>
+        <Badge marks={marks} />
+      </div>
+      {data.empty && <div className="box-empty">Empty: drop blocks here</div>}
+    </div>
+  );
+}
+
+const nodeTypes = { block: Block, resource: Resource, uri: Uri, box: Box };
+
+function toNodes(graph: GraphView): AnyNode[] {
+  return [
+    ...graph.uris.map((u): UriNode => ({ id: u.id, type: "uri", position: { x: u.x, y: u.y }, data: { uri: u } })),
+    ...graph.resources.map((r): ResourceNode => ({ id: r.id, type: "resource", position: { x: r.x, y: r.y }, data: { resource: r } })),
+    ...graph.blocks.map((b): BlockNode => ({ id: b.id, type: "block", position: { x: b.x, y: b.y }, data: { block: b } })),
+  ];
+}
+
+function boxOfNode(graph: GraphView, id: string): string | null {
+  return graph.blocks.find((b) => b.id === id)?.box ?? graph.resources.find((r) => r.id === id)?.box ?? null;
+}
+
+type Rect = { x: number; y: number; width: number; height: number };
+
+// The frame of a box is what is in it, with a margin and its title; the file and the layout hold no place for it. A box
+// with nothing in it sits below the others.
+function boxRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = new Set()): Map<string, Rect | null> {
+  const out = new Map<string, Rect | null>();
+  for (const box of graph.boxes) {
+    const members = nodes.filter((n) => n.type !== "uri" && boxOfNode(graph, n.id) === box && !leaveOut.has(n.id));
+    if (members.length === 0) {
+      out.set(box, null);
+      continue;
+    }
+    const left = Math.min(...members.map((n) => n.position.x));
+    const top = Math.min(...members.map((n) => n.position.y));
+    const right = Math.max(...members.map((n) => n.position.x + (n.measured?.width ?? 180)));
+    const bottom = Math.max(...members.map((n) => n.position.y + (n.measured?.height ?? 80)));
+    out.set(box, { x: left - MARGIN, y: top - MARGIN - TITLE, width: right - left + 2 * MARGIN, height: bottom - top + 2 * MARGIN + TITLE });
+  }
+  return out;
+}
+
+function toFrames(graph: GraphView, nodes: AnyNode[], budget: ThreadBudget | null, target: string | null, selected: Set<string>): BoxNode[] {
+  const rects = boxRects(graph, nodes);
+  const placed = [...rects.values()].filter((r): r is Rect => r !== null);
+  const emptyY = placed.length > 0 ? Math.max(...placed.map((r) => r.y + r.height)) + MARGIN * 2 : 0;
+  let emptyX = placed.length > 0 ? Math.min(...placed.map((r) => r.x)) : 0;
+  const frames: BoxNode[] = [];
+  for (const [box, rect] of rects) {
+    const r = rect ?? { x: emptyX, y: emptyY, ...EMPTY_BOX };
+    if (!rect) emptyX += EMPTY_BOX.width + MARGIN;
+    const id = BOX_ID + box;
+    frames.push({
+      id,
+      type: "box",
+      position: { x: r.x, y: r.y },
+      width: r.width,
+      height: r.height,
+      zIndex: -1,
+      dragHandle: ".box-head",
+      connectable: false,
+      selected: selected.has(id),
+      data: { box, threads: budget?.boxes.find((b) => b.name === box)?.threads ?? null, empty: !rect, target: target === box },
+    });
+  }
+  return frames;
+}
+
+function boxAt(graph: GraphView, nodes: AnyNode[], at: { x: number; y: number }, leaveOut: Set<string> = new Set()): string | null {
+  const rects = boxRects(graph, nodes, leaveOut);
+  const frames = toFrames(graph, nodes, null, null, new Set());
+  for (const box of graph.boxes) {
+    // What is being dragged does not count, or its own frame would always be under the mouse; a box left empty
+    // by that has no frame to speak of
+    const r = rects.get(box);
+    const empty = frames.find((f) => f.data.box === box && f.data.empty);
+    const shape = r ?? (empty ? { ...empty.position, width: empty.width!, height: empty.height! } : null);
+    if (shape && at.x >= shape.x && at.x <= shape.x + shape.width && at.y >= shape.y && at.y <= shape.y + shape.height) return box;
+  }
+  return null;
+}
+
+// The edges in focus come forward as a copy above the nodes that takes no mouse, so that a line over a port never gets
+// in the way of connecting from it; the edge itself stays where it is, below the nodes, and is what takes the mouse.
+function withFocus(edges: Edge[], lit: Set<string>): Edge[] {
+  if (lit.size === 0) return edges;
+  const copies = edges.filter((e) => lit.has(e.id)).map((e): Edge => ({
+    ...e,
+    id: `lit:${e.id}`,
+    className: ["edge-lit", ...(e.className ?? "").split(" ").filter(Boolean).map((c) => `lit-${c}`)].join(" "),
+    selected: false,
+    selectable: false,
+    focusable: false,
+    deletable: false,
+    interactionWidth: 0,
+    zIndex: 2000,
+  }));
+  return [...edges.map((e) => (lit.has(e.id) ? e : { ...e, className: `${e.className ?? ""} edge-dim`.trim() })), ...copies];
+}
+
+function toEdges(graph: GraphView, problems: ProblemIndex, dropping: Set<string>): Edge[] {
+  return graph.edges.map((e) => ({
+    className: [e.crossesBoxes ? "edge-cross" : "", markClass(problems.edges.get(edgeKey(e.from, e.to))).trim(), dropping.has(e.id) ? "edge-dropping" : ""].filter(Boolean).join(" "),
+    id: e.id,
+    source: e.source,
+    sourceHandle: e.sourcePort,
+    target: e.target,
+    targetHandle: e.targetPort,
+    data: { from: e.from, to: e.to },
+  }));
+}
+
+// A new graph keeps what the canvas knows about the nodes it already has
+function keepState(previous: AnyNode[], next: AnyNode[]): AnyNode[] {
+  const before = new Map(previous.map((n) => [n.id, n]));
+  return next.map((n) => {
+    const old = before.get(n.id);
+    if (!old) return n;
+    return { ...n, selected: old.selected, measured: old.measured, dragging: old.dragging, position: old.dragging ? old.position : n.position } as AnyNode;
+  });
+}
+
+function outType(graph: GraphView, node: string, handle: string | null): GraphPort | null {
+  const b = graph.blocks.find((x) => x.id === node);
+  if (b) return b.outputs.find((p) => p.name === handle) ?? null;
+  const r = graph.resources.find((x) => x.id === node);
+  if (r && handle === null) return { name: r.id, role: "output", type: r.type || null, generic: false, unknown: false };
+  return null;
+}
+
+// Only that the two types differ; every other rule is fw check's (§4.9)
+function wireProblem(graph: GraphView, c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }): string | null {
+  if (!c.source || !c.target) return null;
+  const from = outType(graph, c.source, c.sourceHandle ?? null);
+  const to = graph.blocks.find((x) => x.id === c.target)?.inputs.find((p) => p.name === c.targetHandle);
+  if (!from?.type || !to?.type || from.generic || to.generic || from.type === to.type) return null;
+  const fromName = c.sourceHandle ? `${c.source}.${c.sourceHandle}` : c.source;
+  return `${fromName} is ${from.type}, ${c.target}.${c.targetHandle} is ${to.type}`;
+}
+
+function endpointText(node: string, handle: string | null | undefined): string {
+  return handle ? `${node}.${handle}` : node;
+}
+
+const GraphContext = createContext<GraphView | null>(null);
+const FIT = { maxZoom: 1 };
+
+// Live while the wire is over a port it does not fit
+function WireHint({ held }: { held: string | null }) {
+  const graph = useContext(GraphContext);
+  const c = useConnection();
+  let text = held;
+  if (c.inProgress && graph && c.toHandle) {
+    // Dragged from an input, the wire runs the other way
+    const [src, dst] = c.fromHandle?.type === "source" ? [c.fromHandle, c.toHandle] : [c.toHandle, c.fromHandle];
+    text = dst && src ? wireProblem(graph, { source: src.nodeId, sourceHandle: src.id, target: dst.nodeId, targetHandle: dst.id }) : null;
+  } else if (c.inProgress) {
+    text = null;
+  }
+  return text ? <Panel position="bottom-center"><div className="wire-hint" id="wire-hint">{text}</div></Panel> : null;
+}
+
+// What the whole of a problem points at, for its row in the list
+function problemItems(p: Problem): { nodes: string[]; edges: string[] } {
+  return {
+    nodes: [...p.blocks, ...p.resources, ...p.boxes.map((b) => BOX_ID + b), ...p.ports.map((x) => x.slice(0, x.indexOf(".")))],
+    edges: p.edges.map((e) => `${e.from} -> ${e.to}`),
+  };
+}
+
+function ProblemList({ problems, go, open, toggle }: { problems: Problem[]; go: (p: Problem) => void; open: boolean; toggle: () => void }) {
+  const shown = problems.filter((p) => p.severity !== "info");
+  if (shown.length === 0) return null;
+  const errors = shown.filter((p) => p.severity === "error").length;
+  const warnings = shown.length - errors;
+  const parts = [errors > 0 && `${errors} error${errors === 1 ? "" : "s"}`, warnings > 0 && `${warnings} warning${warnings === 1 ? "" : "s"}`].filter(Boolean);
+  return (
+    <>
+      <button id="problems-button" className={`tool${errors > 0 ? " tool-error" : " tool-warning"}`} onClick={toggle}>{parts.join(", ")}</button>
+      {open && (
+        <div id="problems-list" className="problem-list">
+          {shown.map((p, i) => (
+            <div key={i} className={`problem problem-${p.severity}`} onClick={() => go(p)}>{p.message}</div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function CrashList({ crashes, open, toggle }: { crashes: CrashRecord[]; open: boolean; toggle: () => void }) {
+  if (crashes.length === 0) return null;
+  return (
+    <>
+      <button id="crashes-button" className="tool tool-warning" onClick={toggle}>{crashes.length} crash{crashes.length === 1 ? "" : "es"}</button>
+      {open && (
+        <div id="crashes-list" className="problem-list crash-list">
+          {[...crashes].reverse().map((c) => (
+            <div key={`${c.pid}/${c.time}`} className="crash"><span className="crash-box">{c.box}</span><span>pid {c.pid}</span><span>{new Date(c.time * 1000).toLocaleString()}</span></div>
+          ))}
+          <div className="crash-note">The connection ended without goodbye: why is in the terminal's output.</div>
+          <div className="crash-actions"><button id="crashes-clear" className="tool" onClick={() => { host.postMessage({ type: "clearCrashes" }); toggle(); }}>Clear</button></div>
+        </div>
+      )}
+    </>
+  );
+}
+
+interface ParamsState {
+  groups: PendingGroup[];
+  failure: string | null;
+  result: ParamsResult | null;
+}
+const NO_PARAMS: ParamsState = { groups: [], failure: null, result: null };
+
+const groupName = (g: PendingGroup) => `${g.scope ? `#${g.scope} ` : ""}${g.group || "(default group)"}`;
+
+function ParamsResultView({ result }: { result: ParamsResult }) {
+  const verb = result.op === "commit" ? "written" : "discarded";
+  return (
+    <div id="params-result" className="params-result">
+      {result.error
+        ? <div className="problem problem-error">{result.error}</div>
+        : <div className="params-done">{result.done} change{result.done === 1 ? "" : "s"} {verb}</div>}
+      {result.refused.map((r) => <div key={r} className="problem problem-error params-refused">{r}</div>)}
+      {result.notes.map((n) => <div key={n} className="problem problem-warning params-note">{n}</div>)}
+    </div>
+  );
+}
+
+// Nothing is ticked by itself: a commit changes a file, a discard changes what runs
+function ParamsPanel({ state, open, toggle }: { state: ParamsState; open: boolean; toggle: () => void }) {
+  const { groups, failure, result } = state;
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const there = new Set(groups.map(unitKey));
+    setTicked((before) => ([...before].every((k) => there.has(k)) ? before : new Set([...before].filter((k) => there.has(k)))));
+  }, [groups]);
+  if (groups.length === 0 && !failure && !result) return null;
+
+  const tick = (keys: string[], on: boolean) => setTicked((before) => {
+    const next = new Set(before);
+    for (const k of keys) {
+      if (on) next.add(k);
+      else next.delete(k);
+    }
+    return next;
+  });
+  const keys = groups.reduce((n, g) => n + g.lines.length, 0);
+  const chosen = groups.filter((g) => ticked.has(unitKey(g)));
+  const saved = chosen.filter((g) => g.persist);
+  const units = (of: PendingGroup[]) => of.map(({ file, scope, group }) => ({ file, scope, group }));
+  const files = [...new Set(groups.map((g) => g.file))];
+  const warn = failure || groups.some((g) => g.conflict);
+  return (
+    <>
+      <button id="params-button" className={`tool${warn ? " tool-warning" : ""}`} title="Changes that apply now and are not in the YAML files" onClick={toggle}>
+        {failure ? "Unsaved params?" : `${keys} unsaved param${keys === 1 ? "" : "s"}`}
+      </button>
+      {open && (
+        <div id="params-list" className="problem-list params-list">
+          {failure && <div id="params-failure" className="problem problem-error">{failure}</div>}
+          {files.map((file) => {
+            const own = groups.filter((g) => g.file === file);
+            const ownKeys = own.map(unitKey);
+            const some = ownKeys.some((k) => ticked.has(k));
+            const all = ownKeys.every((k) => ticked.has(k));
+            return (
+              <div key={file} className="params-file" data-file={file}>
+                <label className="params-file-name">
+                  <input type="checkbox" checked={all} ref={(el) => { if (el) el.indeterminate = some && !all; }} onChange={(e) => tick(ownKeys, e.target.checked)} />
+                  config/{file}
+                  {own[0].elsewhere && <span className="params-tag params-elsewhere">not read by this graph</span>}
+                </label>
+                {own.map((g) => (
+                  <div key={unitKey(g)} className="params-group" data-group={`${file}${g.scope}@${g.group}`}>
+                    <label className="params-group-name">
+                      <input type="checkbox" checked={ticked.has(unitKey(g))} onChange={(e) => tick([unitKey(g)], e.target.checked)} />
+                      {groupName(g)}
+                      {!g.persist && <span className="params-tag params-never" title="PERSIST(never): applies while it runs, never written to the file">not saved</span>}
+                      {g.conflict && <span className="params-tag params-conflict" title="Discard it, or set it again">file changed</span>}
+                    </label>
+                    {g.lines.map((l) => (
+                      <div key={l.key} className="params-line">
+                        <span className="params-key">{l.key}</span>
+                        {l.now === null ? <span className="params-absent">(not in the file)</span> : <span className="params-old">{l.now}</span>}
+                        <span className="params-arrow">→</span>
+                        <span className="params-new">{l.value}</span>
+                        {l.proposal && <span className="params-tag params-proposal" title="Proposed by an algorithm: takes effect when committed">proposal</span>}
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+          {result && <ParamsResultView result={result} />}
+          {groups.length > 0 && (
+            <div className="crash-actions">
+              <button id="params-commit" className="tool" disabled={saved.length === 0} title="Write the ticked groups to their files" onClick={() => host.postMessage({ type: "commitParams", units: units(saved) })}>Commit</button>
+              <button id="params-discard" className="tool" disabled={chosen.length === 0} title="Drop the ticked groups: what runs goes back to the files' values" onClick={() => host.postMessage({ type: "discardParams", units: units(chosen) })}>Discard</button>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function BudgetView({ budget }: { budget: ThreadBudget | null }) {
+  if (!budget) return null;
+  const over = budget.cores > 0 && budget.total > budget.cores;
+  const title = budget.cores_declared ? "Threads of all boxes / cores: in the graph" : "Threads of all boxes / cores of this machine: the graph has no cores:";
+  return <span id="budget" className={`budget${over ? " budget-over" : ""}`} title={title}>{budget.total} / {budget.cores || "?"} cores{budget.cores_declared ? "" : " (this machine)"}</span>;
+}
+
+interface TapControl {
+  asked: ReadonlyMap<string, TapState>;
+  refused: TapRefused[];
+  press: (pid: number, kind: "output" | "resource", target: string, which: TapSwitch, next: TapState) => void;
+}
+const TapContext = createContext<TapControl>({ asked: new Map(), refused: [], press: () => {} });
+
+// Two switches, as a tap has: what runs changes, the file does not (write it in taps: to keep it)
+function TapSwitches({ pid, kind, target }: { pid: number; kind: "output" | "resource"; target: string }) {
+  const live = useContext(LiveContext);
+  const { asked, refused, press } = useContext(TapContext);
+  const state = asked.get(target) ?? tapOf(live, target);
+  const why = (which: TapSwitch) => refused.find((r) => r.target === target && r.which === which)?.why;
+  const one = (which: TapSwitch) => (
+    <label className="tap-switch" title={why(which) ?? `Only while it runs: to keep it, write it in taps:`}>
+      <input
+        type="checkbox"
+        data-tap={`${target}/${which}`}
+        checked={state[which]}
+        disabled={why(which) !== undefined}
+        onChange={(e) => press(pid, kind, target, which, { ...state, [which]: e.target.checked })}
+      />
+      {which}
+    </label>
+  );
+  const reasons = [...new Set([why("record"), why("publish")].filter((w): w is string => w !== undefined))];
+  return (
+    <>
+      <span className="tap-switches">{one("record")}{one("publish")}</span>
+      {reasons.map((r) => <div className="tap-refused" key={r}>{r}</div>)}
+    </>
+  );
+}
+
+function BlockNumbers({ block }: { block: GraphBlock }) {
+  const live = blockLive(useContext(LiveContext), block.id, block.box);
+  if (!live) return null;
+  const tappable = live.state === "active" || live.state === "inactive";
+  const declared = block.outputs.filter((o) => !o.unknown && o.role === "output").map((o) => o.name);
+  const outputs = [...declared, ...live.outputs.map((o) => o.port).filter((p) => !declared.includes(p))];
+  const row = (port: string) => live.outputs.find((o) => o.port === port);
+  return (
+    <div id="details-live" className="details-live">
+      {live.health && (
+        <div id="details-health" className={`details-health health-text-${live.health.health}`}>
+          {live.health.health}{live.health.message ? `: ${live.health.message}` : ""}{live.health.restarts > 0 ? ` (restarted ${live.health.restarts})` : ""}
+          {live.health.sources.map((s) => <div key={s} className="block-type">{s}</div>)}
+        </div>
+      )}
+      {live.inputs.map((p) => (
+        <div className="stat-row" data-stat={`in.${p.port}`} key={p.port}>
+          <span className="details-key">in</span> {p.port} <span className="stat">{formatRate(p.rate)} · {p.count}</span>
+          {p.note && <div className="stat-note">{p.note}</div>}
+        </div>
+      ))}
+      {outputs.map((port) => {
+        const o = row(port);
+        return (
+          <div className="stat-row" data-stat={`out.${port}`} key={port}>
+            <span className="details-key">out</span> {port} {o && <span className="stat">{formatRate(o.rate)} · {o.count}</span>}
+            {o?.note && <div className="stat-note">{o.note}</div>}
+            {tappable && <TapSwitches pid={live.pid} kind="output" target={`${block.id}.${port}`} />}
+          </div>
+        );
+      })}
+      {live.handlers.map((h) => (
+        <div className="stat-row" data-stat={`handler.${h.name}`} key={h.name}>
+          <span className="details-key">fn</span> {h.name} <span className="stat">{formatRate(h.rate)} · {h.calls}</span>
+          <div className="stat-note">mean {formatNs(h.meanNs)}, max {formatNs(h.maxNs)}{h.exceptions > 0 ? `, exceptions ${h.exceptions}` : ""}</div>
+        </div>
+      ))}
+      {live.calls.map((c) => (
+        <div className="stat-row" data-stat={`call.${c.port}`} key={c.port}>
+          <span className="details-key">call</span> {c.port} <span className="stat">{c.ok} / {c.sent} ok</span>
+          {c.failed + c.timeouts + c.unavailable > 0 && <div className="stat-note">failed {c.failed}, timeouts {c.timeouts}, unavailable {c.unavailable}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ResourceDetails({ resource }: { resource: GraphResource }) {
+  const r = resourceLive(useContext(LiveContext), resource.id);
+  return (
+    <div id="details" className="details">
+      <div className="details-title">{resource.id} <span className="block-type">{resource.type}</span></div>
+      {!r && <div className="block-type">Numbers show while its box runs</div>}
+      {r && (
+        <div id="details-live" className="details-live">
+          <div className="stat-row">reads {r.reads}, writes {r.writes}</div>
+          {r.wait.count > 0 && <div className="stat-note">lock wait: mean {formatNs(r.wait.mean_ns)}, max {formatNs(r.wait.max_ns)}</div>}
+          {r.hold.count > 0 && <div className="stat-note">held: mean {formatNs(r.hold.mean_ns)}, max {formatNs(r.hold.max_ns)}</div>}
+          <div className="stat-row"><span className="details-key">tap</span> <TapSwitches pid={r.pid} kind="resource" target={resource.id} /></div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Details({ block }: { block: GraphBlock }) {
+  const list = (label: string, items: string[]) => (items.length > 0 ? <div><span className="details-key">{label}</span> {items.join(", ")}</div> : null);
+  return (
+    <div id="details" className="details">
+      <div className="details-title">{block.label} <span className="block-type">{block.type}</span></div>
+      <div className="details-options">
+        {block.threads !== null && <span>THREADS {block.threads}</span>}
+        {block.reentrant && <span> · reentrant</span>}
+      </div>
+      <BlockNumbers block={block} />
+      {block.handlers.length === 0 && <div className="block-type">{block.kind === "driver" ? "A driver: it has no handlers, it sends from its own thread" : "No handlers known: is it in the manifest?"}</div>}
+      {block.handlers.map((h) => (
+        <div className="details-handler" key={h.name}>
+          <div className="details-name">{h.name} <span className="block-type">{h.kind}</span></div>
+          {list("triggers", h.triggers)}
+          {list("USES", h.uses.map((u) => (u.optional ? `${u.port} (optional)` : u.port)))}
+          {list("EMITS", h.emits)}
+          {list("CALLS", h.calls)}
+          {list("resources", h.resources)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const STATE_TEXT: Record<RunView["state"], string> = { idle: "", starting: "Starting…", running: "Running", stopping: "Stopping…" };
+
+function RunButtons({ run }: { run: RunView }) {
+  return (
+    <>
+      <span id="run-state" className={`run-state run-${run.state}`}>{STATE_TEXT[run.state]}</span>
+      {run.external && <span id="run-external" className="run-note" title="Started with ros2 launch, not fw launch: stop it the way it was started">not started here</span>}
+      {run.canStop
+        ? <button id="stop" className="tool" onClick={() => host.postMessage({ type: "stop" })}>Stop</button>
+        : <button id="run" className="tool" disabled={!run.canRun} onClick={() => host.postMessage({ type: "run" })}>Run</button>}
+    </>
+  );
+}
+
+function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetParamsResult }: { params: ParamsState; forgetParamsResult: () => void; graph: GraphView; problems: Problem[]; budget: ThreadBudget | null; fitNonce: number; run: RunView | null; live: Live }) {
+  const index = useMemo(() => indexProblems(problems), [problems]);
+  // As a string, so that the edges are only touched when one starts dropping, not with each second's numbers
+  const droppingKey = graph.edges.filter((e) => { const l = edgeLive(graph, e, live); return l !== null && dropsOf(l) > 0; }).map((e) => e.id).join("\n");
+  const dropping = useMemo(() => new Set(droppingKey ? droppingKey.split("\n") : []), [droppingKey]);
+  const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>(toNodes(graph));
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(toEdges(graph, index, dropping));
+  const [held, setHeld] = useState<string | null>(null);
+  const [selectedBoxes, setSelectedBoxes] = useState<Set<string>>(new Set());
+  const [dropBox, setDropBox] = useState<string | null>(null);
+  const [overEdge, setOverEdge] = useState<string | null>(null);
+  const [openList, setOpenList] = useState<"problems" | "crashes" | "params" | null>(null);  // one at a time: they take the same place
+  const [overNode, setOverNode] = useState<string | null>(null);
+  const [overPort, setOverPort] = useState<EdgeFocus | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const flow = useReactFlow();
+  const refit = useRef(false);
+  const graphRef = useRef(graph);
+  graphRef.current = graph;
+  const lastFit = useRef(fitNonce);
+  if (lastFit.current !== fitNonce) {
+    lastFit.current = fitNonce;
+    refit.current = true;
+  }
+
+  useEffect(() => {
+    setNodes((previous) => keepState(previous, toNodes(graph)));
+    setEdges((previous) => {
+      const selected = new Set(previous.filter((e) => e.selected).map((e) => e.id));
+      return toEdges(graph, index, dropping).map((e) => (selected.has(e.id) ? { ...e, selected: true } : e));
+    });
+    if (refit.current) {
+      refit.current = false;
+      requestAnimationFrame(() => void flow.fitView(FIT));
+    }
+  }, [graph, index, dropping, setNodes, setEdges, flow]);
+
+  useEffect(() => {
+    if (!held) return;
+    const timer = setTimeout(() => setHeld(null), 5000);
+    return () => clearTimeout(timer);
+  }, [held]);
+
+  const isValidConnection = useCallback((c: Edge | Connection) => wireProblem(graphRef.current, c) === null, []);
+
+  // The document changes, and the nodes and edges follow it; the canvas never removes anything by itself
+  const onBeforeDelete: OnBeforeDelete<ShownNode, Edge> = async ({ nodes: gone, edges: goneEdges }) => {
+    const nodeIds = new Set(gone.map((n) => n.id));
+    host.postMessage({
+      type: "remove",
+      nodes: [...nodeIds].filter((n) => !isBoxId(n)),
+      edges: goneEdges.flatMap((e) => (nodeIds.has(e.source) || nodeIds.has(e.target) ? [] : [e.data as { from: string; to: string }])),
+      boxes: [...nodeIds].filter(isBoxId).map((n) => n.slice(BOX_ID.length)),
+    });
+    return false;
+  };
+
+  const onDrop = (e: DragEvent) => {
+    const data = e.dataTransfer.getData(PALETTE_DATA);
+    if (!data) return;
+    e.preventDefault();
+    const at = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    host.postMessage({ type: "add", item: JSON.parse(data) as PaletteItem, box: boxAt(graph, nodes, at), x: at.x, y: at.y });
+  };
+
+  const frames = useMemo(() => toFrames(graph, nodes, budget, dropBox, selectedBoxes), [graph, nodes, budget, dropBox, selectedBoxes]);
+  const shown = useMemo<ShownNode[]>(() => [...frames, ...nodes], [frames, nodes]);
+
+  // The frames are worked out, not kept: what happens to one is what happens to the nodes in it
+  const onShownChange = (changes: NodeChange<ShownNode>[]) => {
+    const forFrames = changes.filter((c) => "id" in c && isBoxId(c.id));
+    const rest = changes.filter((c) => !("id" in c && isBoxId(c.id))) as NodeChange<AnyNode>[];
+    if (rest.length > 0) onNodesChange(rest);
+    const moving = new Set(rest.flatMap((c) => (c.type === "position" ? [c.id] : [])));
+    for (const c of forFrames) {
+      if (c.type === "select") {
+        setSelectedBoxes((old) => {
+          if (old.has(c.id) === c.selected) return old;
+          const next = new Set(old);
+          if (c.selected) next.add(c.id);
+          else next.delete(c.id);
+          return next;
+        });
+      } else if (c.type === "position" && c.position) {
+        const frame = frames.find((f) => f.id === c.id);
+        if (!frame) continue;
+        const dx = c.position.x - frame.position.x;
+        const dy = c.position.y - frame.position.y;
+        if (dx === 0 && dy === 0) continue;
+        const box = frame.data.box;
+        setNodes((old) => old.map((n) => (n.type !== "uri" && !moving.has(n.id) && boxOfNode(graph, n.id) === box
+          ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n)));
+      }
+    }
+  };
+
+  // Where the mouse is decides; a frame being dragged moves what is in it and nothing changes box
+  const dropTarget = (event: MouseEvent | TouchEvent, dragged: ShownNode[]): { box: string | null; ids: string[] } => {
+    const ids = dragged.map((n) => n.id);
+    if (ids.some(isBoxId) || !("clientX" in event)) return { box: null, ids };
+    const at = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+    const box = boxAt(graph, nodesRef.current, at, new Set(ids));
+    return { box, ids: ids.filter((id) => graph.blocks.some((b) => b.id === id) || graph.resources.some((r) => r.id === id)) };
+  };
+
+  // A problem's place: what it names, selected and in view
+  const go = (p: Problem) => {
+    const items = problemItems(p);
+    const nodeSet = new Set(items.nodes);
+    const edgeSet = new Set(items.edges);
+    const ends = graph.edges.filter((e) => edgeSet.has(e.id)).flatMap((e) => [e.source, e.target]);
+    setNodes((old) => old.map((n) => ({ ...n, selected: nodeSet.has(n.id) })));
+    setEdges((old) => old.map((e) => ({ ...e, selected: edgeSet.has(e.id) })));
+    setSelectedBoxes(new Set([...nodeSet].filter(isBoxId)));
+    const look = [...nodeSet, ...ends].map((id) => ({ id }));
+    if (look.length > 0) requestAnimationFrame(() => void flow.fitView({ ...FIT, nodes: look, duration: 200 }));
+  };
+
+  const onlyBlock = useMemo(() => {
+    const on = nodes.filter((n) => n.selected);
+    return on.length === 1 && on[0].type === "block" && selectedBoxes.size === 0 ? (on[0] as BlockNode).data.block : null;
+  }, [nodes, selectedBoxes]);
+  const onlyResource = useMemo(() => {
+    const on = nodes.filter((n) => n.selected);
+    return on.length === 1 && on[0].type === "resource" && selectedBoxes.size === 0 ? (on[0] as ResourceNode).data.resource : null;
+  }, [nodes, selectedBoxes]);
+
+  // What the mouse is on, or else what is selected. A node with no edges brings nothing forward and dims nothing.
+  const lit = useMemo(() => {
+    if (connecting) return new Set<string>();
+    const over: EdgeFocus | null = overPort ?? (overEdge ? { kind: "edge", id: overEdge } : overNode ? { kind: "node", id: overNode } : null);
+    const focus: EdgeFocus[] = over ? [over] : [
+      ...nodes.filter((n) => n.selected).map((n): EdgeFocus => ({ kind: "node", id: n.id })),
+      ...edges.filter((e) => e.selected).map((e): EdgeFocus => ({ kind: "edge", id: e.id })),
+    ];
+    return edgesInFocus(graph.edges, focus);
+  }, [graph, nodes, edges, overPort, overEdge, overNode, connecting]);
+  const shownEdges = useMemo(() => withFocus(edges, lit), [edges, lit]);
+
+  const edgeText = (() => {
+    const e = graph.edges.find((x) => x.id === overEdge);
+    if (!e) return null;
+    const numbers = edgeLive(graph, e, live);
+    const lines = [...(numbers ? [liveEdgeText(numbers)] : []), ...(e.crossesBoxes ? ["Crosses boxes: serialized"] : []), ...(index.edges.get(edgeKey(e.from, e.to))?.messages ?? [])];
+    return lines.length > 0 ? lines : null;
+  })();
+
+  return (
+    <GraphContext.Provider value={graph}>
+    <ProblemContext.Provider value={index}>
+    <OverPortContext.Provider value={setOverPort}>
+    <LiveContext.Provider value={live}>
+      <ReactFlow<ShownNode, Edge>
+        nodes={shown}
+        edges={shownEdges}
+        nodeTypes={nodeTypes}
+        onNodesChange={onShownChange}
+        onNodeMouseEnter={(_, n) => setOverNode(isBoxId(n.id) ? null : n.id)}
+        onNodeMouseLeave={() => setOverNode(null)}
+        onEdgeMouseEnter={(_, e) => setOverEdge(e.id)}
+        onEdgeMouseLeave={() => setOverEdge(null)}
+        onEdgesChange={onEdgesChange}
+        onBeforeDelete={onBeforeDelete}
+        deleteKeyCode={["Backspace", "Delete"]}
+        isValidConnection={isValidConnection}
+        onConnect={(c) => host.postMessage({
+          type: "connect",
+          from: endpointText(c.source, c.sourceHandle),
+          to: endpointText(c.target, c.targetHandle),
+        })}
+        onConnectStart={() => {
+          setHeld(null);
+          setConnecting(true);
+        }}
+        onConnectEnd={(_, state) => {
+          setConnecting(false);
+          if (state.isValid !== false || !state.toHandle || !state.fromHandle) return;
+          const [src, dst] = state.fromHandle.type === "source" ? [state.fromHandle, state.toHandle] : [state.toHandle, state.fromHandle];
+          setHeld(wireProblem(graphRef.current, { source: src.nodeId, sourceHandle: src.id, target: dst.nodeId, targetHandle: dst.id }));
+        }}
+        onNodeDrag={(event, _, dragged) => {
+          const t = dropTarget(event as unknown as MouseEvent, dragged);
+          const elsewhere = t.box !== null && t.ids.some((id) => boxOfNode(graph, id) !== t.box);
+          setDropBox(elsewhere ? t.box : null);
+        }}
+        onNodeDragStop={(event, _, dragged) => {
+          setDropBox(null);
+          const t = dropTarget(event as unknown as MouseEvent, dragged);
+          // A frame carries what is in it; what is dragged itself, and is not a frame, is where it says
+          const boxes = new Set(dragged.filter((n) => isBoxId(n.id)).map((n) => (n as BoxNode).data.box));
+          const positions = nodesRef.current.filter((n) => dragged.some((d) => d.id === n.id) || (n.type !== "uri" && boxes.has(boxOfNode(graph, n.id) ?? "")));
+          host.postMessage({ type: "moved", nodes: positions.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y })) });
+          if (t.box === null) return;
+          const going = t.ids.filter((id) => boxOfNode(graph, id) !== t.box);
+          if (going.length > 0) host.postMessage({ type: "moveToBox", nodes: going, box: t.box });
+        }}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }}
+        onDrop={onDrop}
+        zoomOnDoubleClick={false}
+        fitView
+        fitViewOptions={FIT}
+        minZoom={0.1}
+      >
+        <Background />
+        <Controls showInteractive={false} />
+        <Panel position="top-right" className="toolbar">
+          {run && <RunButtons run={run} />}
+          {run && <CrashList crashes={run.crashes} open={openList === "crashes"} toggle={() => setOpenList(openList === "crashes" ? null : "crashes")} />}
+          <ParamsPanel state={params} open={openList === "params"} toggle={() => {
+            forgetParamsResult();  // what the panel said about the last change ends with it
+            if (openList !== "params") host.postMessage({ type: "refreshParams" });  // a file can have changed unseen: a conflict
+            setOpenList(openList === "params" ? null : "params");
+          }} />
+          <BudgetView budget={budget} />
+          <ProblemList problems={problems} go={go} open={openList === "problems"} toggle={() => setOpenList(openList === "problems" ? null : "problems")} />
+          <button id="new-box" className="tool" onClick={() => host.postMessage({ type: "newBox" })}>New box</button>
+          <button id="auto-layout" className="tool" title="Place every node again, ignoring where it is now" onClick={() => {
+            refit.current = true;
+            host.postMessage({ type: "autoLayout" });
+          }}>Auto layout</button>
+        </Panel>
+        {onlyBlock && <Panel position="bottom-right"><Details block={onlyBlock} /></Panel>}
+        {onlyResource && <Panel position="bottom-right"><ResourceDetails resource={onlyResource} /></Panel>}
+        <WireHint held={held} />
+        {edgeText && <Panel position="top-center"><div id="edge-hint" className="edge-hint">{edgeText.map((l, i) => <div key={i}>{l}</div>)}</div></Panel>}
+      </ReactFlow>
+    </LiveContext.Provider>
+    </OverPortContext.Provider>
+    </ProblemContext.Provider>
+    </GraphContext.Provider>
+  );
+}
+
+function PaletteEntry({ item }: { item: PaletteItem }) {
+  return (
+    <div
+      className="palette-item"
+      draggable
+      data-item={item.name}
+      title={`Drag onto the canvas: ${item.section} ${item.name}`}
+      onDragStart={(e) => {
+        e.dataTransfer.setData(PALETTE_DATA, JSON.stringify(item));
+        e.dataTransfer.effectAllowed = "copy";
+      }}
+    >
+      {item.name}
+    </div>
+  );
+}
+
+function Palette({ items }: { items: PaletteItem[] }) {
+  const groups = useMemo(() => {
+    const out = new Map<string, Map<string, PaletteItem[]>>();
+    for (const item of items) {
+      const sections = out.get(item.group) ?? new Map<string, PaletteItem[]>();
+      out.set(item.group, sections);
+      sections.set(item.section, [...(sections.get(item.section) ?? []), item]);
+    }
+    return [...out];
+  }, [items]);
+  return (
+    <div className="palette" id="palette">
+      <button id="new-block" className="tool palette-new" title="Write a new block's source file: it shows here once it is built" onClick={() => host.postMessage({ type: "newBlock" })}>New block…</button>
+      {groups.map(([group, sections]) => (
+        <details key={group} open>
+          <summary>{group}</summary>
+          {[...sections].map(([section, list]) => (
+            <div key={section}>
+              <div className="palette-section">{section}</div>
+              {list.map((item) => <PaletteEntry key={item.name} item={item} />)}
+            </div>
+          ))}
+        </details>
+      ))}
+    </div>
+  );
+}
+
+function App() {
+  const [graph, setGraph] = useState<GraphView | null>(null);
+  const [parseError, setParseError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [palette, setPalette] = useState<{ items: PaletteItem[]; failure: string | null }>({ items: [], failure: null });
+  const [editError, setEditError] = useState<string | null>(null);
+  const [problems, setProblems] = useState<{ problems: Problem[]; budget: ThreadBudget | null }>({ problems: [], budget: null });
+  const [fitNonce, setFitNonce] = useState(0);
+  const [run, setRun] = useState<RunView | null>(null);
+  const [live, setLive] = useState<Live>(NO_LIVE);
+  const [asked, setAsked] = useState<ReadonlyMap<string, TapState>>(new Map());
+  const [refused, setRefused] = useState<TapRefused[]>([]);
+  const [params, setParams] = useState<ParamsState>(NO_PARAMS);
+  const manifestSeen = useRef(false);
+  useEffect(() => setAsked((old) => settleAsked(old, live)), [live]);
+  const tapControl = useMemo<TapControl>(() => ({
+    asked,
+    refused,
+    press: (pid, kind, target, which, next) => {
+      setAsked((old) => new Map(old).set(target, next));
+      host.postMessage({ type: "tap", pid, kind, target, which, ...next });
+    },
+  }), [asked, refused]);
+  useEffect(() => {
+    const probing = document.body.hasAttribute("data-probe");
+    const onMessage = ({ data }: MessageEvent<ToWebview>) => {
+      if (data.type === "graph") {
+        if (data.graph) setGraph(data.graph);
+        setParseError(data.parseError);
+      } else if (data.type === "status") {
+        setStatus(data.message);
+      } else if (data.type === "problems") {
+        setProblems({ problems: data.problems, budget: data.budget });
+      } else if (data.type === "palette") {
+        setPalette({ items: data.items, failure: data.failure });
+        // The first manifest gives the blocks all their ports: taller, so what fit before may not any more
+        if (data.items.length > 0 && !manifestSeen.current) {
+          manifestSeen.current = true;
+          setFitNonce((n) => n + 1);
+        }
+      } else if (data.type === "editResult") {
+        setEditError(data.error);
+      } else if (data.type === "run") {
+        setRun(data.run);
+      } else if (data.type === "live") {
+        setLive((old) => addSample(old, data.sample));
+      } else if (data.type === "params") {
+        setParams((before) => ({ ...before, groups: data.groups, failure: data.failure }));
+      } else if (data.type === "paramsResult") {
+        setParams((before) => ({ ...before, result: data.result }));
+      } else if (data.type === "liveGone") {
+        setLive((old) => removeBox(old, data.pid));
+      } else if (data.type === "taps") {
+        setRefused(data.refused);
+        if (data.failed !== null) {
+          const failed = data.failed;
+          setAsked((old) => {
+            const next = new Map(old);
+            next.delete(failed);
+            return next;
+          });
+        }
+      } else if (data.type === "probe" && probing) {
+        void answerProbe(data.probe).then((value) => host.postMessage({ type: "answer", id: data.id, value }));
+      }
+    };
+    window.addEventListener("message", onMessage);
+    host.postMessage({ type: "ready" });
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+  return (
+    <div className="page">
+      {parseError && <div className="banner banner-error" id="parse-error">This text is not a graph yet, so the last good one is shown: {parseError}</div>}
+      {status && <div className="banner" id="check-status">{status}</div>}
+      {palette.failure && <div className="banner" id="manifest-status">{palette.failure}</div>}
+      {editError && <div className="banner banner-error" id="edit-error">{editError}</div>}
+      {run?.agentFailure && <div className="banner" id="agent-status">{run.agentFailure}</div>}
+      {run?.failure && <div className="banner banner-error" id="run-failure">{run.failure}</div>}
+      {run?.exit && <div className="banner banner-error" id="run-exit">{run.exit}: see its terminal</div>}
+      {run?.stale && <div className="banner" id="run-stale">What is running is not this text: restart the graph to run it</div>}
+      <div className="workspace">
+        <Palette items={palette.items} />
+        <div className="canvas">
+          {graph && (
+            <ReactFlowProvider>
+              <TapContext.Provider value={tapControl}>
+                <Canvas graph={graph} problems={problems.problems} budget={problems.budget} fitNonce={fitNonce} run={run} live={live} params={params} forgetParamsResult={() => setParams((before) => ({ ...before, result: null }))} />
+              </TapContext.Provider>
+            </ReactFlowProvider>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<App />);

@@ -56,8 +56,9 @@ boxes:
   back:
     blocks:
       out:   { ros: pose_out, topics: { pose: /fwjob/out } }
+      tally: { algorithm: PoseTally }
 edges:
-  - burst.pose -> relay.pose
+  - burst.pose -> [relay.pose, tally.pose]
   - relay.out -> out.pose
 """)
 rc, log = launch(ok)
@@ -66,6 +67,27 @@ check(rc == 0, "the job ends by itself, exit 0:\n" + log[-3000:])
 check(re.search(r"fw_container_front-\d\]: process has finished cleanly", log) and
       re.search(r"fw_container_back-\d\]: process has finished cleanly", log), "both boxes exit 0:\n" + log[-3000:])
 check("every block has ended (EOS)" in log, "EOS reached:\n" + log[-3000:])
+check("tallied 20 poses" in log, "nothing is lost across boxes, however the boxes start (§4.3):\n" + log[-3000:])
+
+# A receiver that never comes: the job does not start, and says who is missing
+alone = graph("alone", """version: 1
+ros_distro: humble
+mode: job
+boxes:
+  front:
+    connect_timeout: 1s
+    blocks:
+      burst: { driver: pose_burst }
+  back:
+    blocks:
+      tally: { algorithm: PoseTally }
+edges:
+  - burst.pose -> tally.pose
+""")
+r = subprocess.run([fw_container, "--graph", alone, "--box", "front", "--autostart"], capture_output=True, text=True,
+                   env=env, timeout=60)
+check(r.returncode == 1 and "not ready within connect_timeout: back (/fw/front/burst/pose)" in r.stderr,
+      "a missing receiver: %d\n%s" % (r.returncode, r.stderr[-3000:]))
 
 # A block ends in error: its box exits 4, and the other box (a ROS input: it never ends) is stopped with it
 bad = graph("bad", """version: 1

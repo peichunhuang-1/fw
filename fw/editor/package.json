@@ -1,0 +1,160 @@
+{
+  "name": "fw-editor",
+  "displayName": "fw graph editor",
+  "description": "Edit fw graph files on a canvas",
+  "version": "0.1.0",
+  "publisher": "fw",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [],
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "fw.graph",
+        "displayName": "fw graph",
+        "selector": [
+          {
+            "filenamePattern": "*.graph.yaml"
+          }
+        ],
+        "priority": "default"
+      }
+    ],
+    "commands": [
+      {
+        "command": "fw.newProject",
+        "title": "New project",
+        "category": "fw"
+      },
+      {
+        "command": "fw.openAsText",
+        "title": "Open the graph as text",
+        "category": "fw",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "fw.connectUri",
+        "title": "Connect a URI...",
+        "category": "fw"
+      },
+      {
+        "command": "fw.replaceBlock",
+        "title": "Replace block...",
+        "category": "fw"
+      },
+      {
+        "command": "fw.scaffoldBlock",
+        "title": "Create this block's source file",
+        "category": "fw"
+      },
+      {
+        "command": "fw.exportLaunch",
+        "title": "Export the launch file",
+        "category": "fw"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "fw.openAsText",
+          "when": "activeCustomEditorId == fw.graph",
+          "group": "navigation"
+        },
+        {
+          "command": "fw.exportLaunch",
+          "when": "activeCustomEditorId == fw.graph",
+          "group": "1_fw"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "fw.connectUri",
+          "when": "webviewId == 'fw.graph' && webviewSection == 'port'"
+        },
+        {
+          "command": "fw.replaceBlock",
+          "when": "webviewId == 'fw.graph' && webviewSection == 'block'"
+        },
+        {
+          "command": "fw.scaffoldBlock",
+          "when": "webviewId == 'fw.graph' && webviewSection == 'block' && missing"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "fw.openAsText",
+          "when": "activeCustomEditorId == fw.graph"
+        },
+        {
+          "command": "fw.connectUri",
+          "when": "false"
+        },
+        {
+          "command": "fw.replaceBlock",
+          "when": "false"
+        },
+        {
+          "command": "fw.scaffoldBlock",
+          "when": "false"
+        },
+        {
+          "command": "fw.exportLaunch",
+          "when": "activeCustomEditorId == fw.graph"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "fw",
+      "properties": {
+        "fw.setupScript": {
+          "type": "string",
+          "scope": "resource",
+          "default": "install/setup.bash",
+          "description": "The script that gives fw its environment; relative paths start at the workspace folder."
+        },
+        "fw.baseImage": {
+          "type": "string",
+          "scope": "application",
+          "default": "",
+          "description": "The image that creates a project when fw is not installed here. Empty: fw-humble:<this extension's version>."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --skip-license -o dist/fw-editor.vsix",
+    "manual": "npm run build && code --extensionDevelopmentPath=\"$PWD\" \"$PWD/test/manual\"",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "npm run build && node dist/test/unit.js",
+    "test:vscode": "npm run build && node dist/test/run.js",
+    "test": "npm run typecheck && npm run test:unit && node dist/test/run.js"
+  },
+  "dependencies": {
+    "@xyflow/react": "12.12.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/mocha": "10.0.10",
+    "@types/node": "22.20.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@types/vscode": "1.90.0",
+    "@vscode/test-electron": "3.1.0",
+    "@vscode/vsce": "4.1.0",
+    "esbuild": "0.28.2",
+    "mocha": "^12.0.3",
+    "typescript": "5.9.3"
+  }
+}

@@ -32,6 +32,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <future>
 #include <string>
@@ -327,7 +328,10 @@ int main(int argc, char** argv) {
     }
 
     // fw_agent (§4.11): made sure to run, for online parameter changes (§4.8) and crash supervision (M4 S8)
-    auto agent = std::make_unique<fw::AgentLink>(box, [&node](const std::string& path) { node->box().reload_file(path); });
+    std::error_code absolute_error;
+    auto agent = std::make_unique<fw::AgentLink>(box, [&node](const std::string& path) { node->box().reload_file(path); },
+                                                 fw::BoxControl{std::filesystem::weakly_canonical(graph_path, absolute_error).string(),
+                                                                gf.sha256, &node->box()});
 
     // The executor's threads take the box priority (§5): they are started from a thread that applied it
     BoxExecutor exec;
@@ -346,13 +350,16 @@ int main(int argc, char** argv) {
         exec.spin_after([&] { executor_ready.set_value(); });
     });
     executor_ready.get_future().wait();  // all executor threads exist before the box configures
+    node->set_stop_check([] { return stop_requested.load(); });
 
     int code = 0;
     if (autostart) {
         if (node->configure().id() != State::PRIMARY_STATE_INACTIVE ||
             (activate && node->activate().id() != State::PRIMARY_STATE_ACTIVE)) {
-            std::fprintf(stderr, "error: box '%s' did not start (see the log above)\n", box.c_str());
-            code = 1;
+            if (!stop_requested) {  // asked to stop while a job waited for its receivers: not an error
+                std::fprintf(stderr, "error: box '%s' did not start (see the log above)\n", box.c_str());
+                code = 1;
+            }
             stop_requested = true;
         }
     }

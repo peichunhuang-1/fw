@@ -544,6 +544,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::unique_ptr<internal::FileWatcher> watcher;  // hot reload (§4.8): from configure to cleanup
     BoxSpec box;           // its settings
     std::function<std::size_t(std::size_t, const AnyMsg&)> egress;
+    std::function<bool()> before_start;
     std::function<void(std::size_t, const AnyMsg&)> ros_egress;
     std::function<std::function<void()>(std::size_t, const AnyMsg&, RosCallDone)> ros_call;
     std::function<void(std::size_t, const TapEndpoint&, const AnyMsg&, const std::uint8_t*, std::size_t)> tap_sink;
@@ -3993,6 +3994,7 @@ Container::Container(GraphSpec graph, Options options) : core_(std::make_shared<
     core_->clock = options.clock ? options.clock : std::make_shared<SystemClock>();
     core_->log = std::move(options.log);
     core_->egress = std::move(options.egress);
+    core_->before_start = std::move(options.before_start);
     core_->ros_egress = std::move(options.ros_egress);
     core_->ros_call = std::move(options.ros_call);
     core_->tap_sink = std::move(options.tap_sink);
@@ -4041,6 +4043,8 @@ LoadReport Container::validate() const {
 }
 
 const std::string& Container::box() const { return core_->box_name; }
+Mode Container::mode() const { return core_->g.mode; }
+
 const BoxSpec& Container::box_spec() const { return core_->box; }
 
 LifecycleState Container::state() const {
@@ -4166,19 +4170,28 @@ Result Container::activate() {
     c.eos_reset();  // a new round (§4.3)
     c.replay_lossless = false;
     c.replay_last_ns = 0;
-    c.dispatch = true;
+    c.dispatch = !c.before_start;
     c.sources_on = true;
     {
         std::lock_guard<std::mutex> lk(c.tap_mu);
         for (auto& tp : c.taps)
             if (tp->res) c.start_resource_tap(*tp);
     }
-    c.start_timer();
-    c.start_drivers();
+    bool start = true;
+    if (c.before_start) {
+        start = c.before_start();
+        c.dispatch = true;
+        for (auto& bp : c.blocks)  // what arrived meanwhile
+            if (auto w = c.claim(*bp)) c.post(std::move(*w));
+    }
+    if (start) {
+        c.start_timer();
+        c.start_drivers();
+    }
     internal::box_activated();
     c.thread_baseline_now();
     c.state = LifecycleState::active;
-    return Result::ok;
+    return start ? Result::ok : Result::error;
 }
 
 Result Container::deactivate() {

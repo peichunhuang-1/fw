@@ -54,9 +54,11 @@ public:
         }
         gf.project_root = root_ = find_project_root();
         gf.spec.root = root_;  // URIs name files under it (§4.8)
-        if (gf.project_root.empty())
+        if (gf.project_root.empty()) {
             result_.errors.push_back(path_ + ": no package.xml in this folder or above; a graph file lives in a "
                                      "project's graphs/ folder (§5 project structure)");
+            result_.diagnostics.push_back({Severity::error, result_.errors.back(), {}});
+        }
 
         bool has_version = false, has_distro = false, has_boxes = false;
         for (const auto& [k, v] : entries(root, "the graph",
@@ -103,8 +105,10 @@ private:
     GraphFileResult result_;
     std::set<std::string> block_names_;
     std::string root_;  // the project root, for data URIs
+    std::map<std::string, std::pair<int, int>> positions_;
 
     GraphFileResult finish(GraphFile gf) {
+        gf.positions = std::move(positions_);
         if (result_.errors.empty()) result_.graph = std::move(gf);
         return std::move(result_);
     }
@@ -113,9 +117,27 @@ private:
         if (m.line < 0) return path_;
         return path_ + ":" + std::to_string(m.line + 1) + ":" + std::to_string(m.column + 1);
     }
-    void error_at(const YAML::Mark& m, const std::string& msg) { result_.errors.push_back(where(m) + ": " + msg); }
+    void error_at(const YAML::Mark& m, const std::string& msg) {
+        result_.errors.push_back(where(m) + ": " + msg);
+        diagnose(Severity::error, m, result_.errors.back());
+    }
+    void diagnose(Severity severity, const YAML::Mark& m, const std::string& text) {
+        Diagnostic d;
+        d.severity = severity;
+        d.message = text;
+        d.line = m.line < 0 ? 0 : m.line + 1;
+        d.column = m.line < 0 ? 0 : m.column + 1;
+        result_.diagnostics.push_back(std::move(d));
+    }
+    void written_at(const std::string& item, const YAML::Node& n) {
+        const auto m = n.Mark();
+        if (m.line >= 0) positions_.emplace(item, std::make_pair(m.line + 1, m.column + 1));
+    }
     void error(const YAML::Node& n, const std::string& msg) { error_at(n.Mark(), msg); }
-    void warning(const YAML::Node& n, const std::string& msg) { result_.warnings.push_back(where(n.Mark()) + ": " + msg); }
+    void warning(const YAML::Node& n, const std::string& msg) {
+        result_.warnings.push_back(where(n.Mark()) + ": " + msg);
+        diagnose(Severity::warning, n.Mark(), result_.warnings.back());
+    }
 
     std::string find_project_root() const {
         std::error_code ec;
@@ -219,10 +241,11 @@ private:
             return;
         }
         for (const auto& [name, v] : entries(n, "boxes", all_keys(n))) {
+            written_at("box:" + name, v);
             BoxSpec& box = g.box(name);
             const std::string what = "box '" + name + "'";
             for (const auto& [k, x] : entries(v, what,
-                                              {"blocks", "workers", "priority", "stop_timeout", "eos_timeout", "stats_window",
+                                              {"blocks", "workers", "priority", "stop_timeout", "eos_timeout", "connect_timeout", "stats_window",
                                                "detection_min_samples", "tap_record", "tap_queue", "on_crash",
                                                "restart_backoff", "max_restarts", "restart_window", "resources"})) {
                 const std::string kw = what + " " + k;
@@ -231,6 +254,7 @@ private:
                 else if (k == "priority") priority(x, what, box.priority);
                 else if (k == "stop_timeout") { if (auto d = duration(x, kw)) box.stop_timeout = *d; }
                 else if (k == "eos_timeout") { if (auto d = duration(x, kw)) box.eos_timeout = *d; }
+                else if (k == "connect_timeout") { if (auto d = duration(x, kw)) box.connect_timeout = *d; }
                 else if (k == "stats_window") { if (auto d = duration(x, kw)) box.stats_window = *d; }
                 else if (k == "detection_min_samples") { if (auto i = integer(x, kw, 1)) box.detection_min_samples = static_cast<std::size_t>(*i); }
                 else if (k == "tap_record") { if (auto s = scalar(x, kw)) box.tap_record = *s; }
@@ -281,6 +305,7 @@ private:
             }
             GraphSpec::Block b;
             b.name = name;
+            written_at("block:" + name, v);
             b.box = box;
             const auto items = entries(v, what, {"algorithm", "driver", "ros", "transport", "threads", "queue",
                                                  "max_wait", "topics", "service", "file", "on_error",
@@ -520,6 +545,7 @@ private:
                 error(*max_retained, rw + ": max_retained_tiles applies to policy: versioned (a writer_pref resource "
                                           "keeps no old versions)");
             box.resources[name] = spec;
+            written_at("resource:" + name, r);
         }
     }
 
@@ -612,6 +638,7 @@ private:
             for (const auto& t : to) {
                 if (!port_ref(e, t, "edge")) continue;
                 g.connect(from, t, qos);
+                written_at("edge:" + from + " -> " + t, e);
                 if (queue && t.find("://") == std::string::npos)
                     error(e, "edge '" + from + " -> " + t + "': queue applies to a connection into a URI (a plugin's "
                              "write port); set a block's input queue in the block's queue:");
@@ -688,11 +715,25 @@ GraphFileResult parse_graph_text(const std::string& text, const std::string& pat
     return Parser(path).run(text);
 }
 
+void GraphFile::locate(Diagnostic& d) const {
+    auto at = [&](const std::string& item) {
+        const auto it = positions.find(item);
+        if (it == positions.end() || d.line) return;
+        d.line = it->second.first;
+        d.column = it->second.second;
+    };
+    for (const auto& [from, to] : d.where.edges) at("edge:" + from + " -> " + to);
+    for (const auto& b : d.where.blocks) at("block:" + b);
+    for (const auto& r : d.where.resources) at("resource:" + r);
+    for (const auto& b : d.where.boxes) at("box:" + b);
+}
+
 GraphFileResult parse_graph_file(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
     if (!f) {
         GraphFileResult r;
         r.errors.push_back(path + ": cannot read the graph file");
+        r.diagnostics.push_back({Severity::error, r.errors.back(), {}});
         return r;
     }
     std::stringstream ss;

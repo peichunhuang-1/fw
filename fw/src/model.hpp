@@ -91,6 +91,34 @@ std::vector<std::size_t> find_wait_never(const WaitGraph& w, std::size_t from);
 std::string box_of(const GraphSpec::Block& b);
 
 // The box a container runs: `requested`, or the graph's only box when empty. Reports an error otherwise.
+// Where a check points (LoadReport::error / warning)
+inline Where at_block(std::string a, std::string b = {}) {
+    Where w;
+    w.blocks.push_back(std::move(a));
+    if (!b.empty()) w.blocks.push_back(std::move(b));
+    return w;
+}
+inline Where at_port(const std::string& ref) {  // block.port
+    Where w = at_block(ref.substr(0, ref.find('.')));
+    w.ports.push_back(ref);
+    return w;
+}
+inline Where at_edge(std::string from, std::string to) {
+    Where w;
+    w.edges.emplace_back(std::move(from), std::move(to));
+    return w;
+}
+inline Where at_box(std::string box) {
+    Where w;
+    w.boxes.push_back(std::move(box));
+    return w;
+}
+inline Where at_resource(std::string resource) {
+    Where w;
+    w.resources.push_back(std::move(resource));
+    return w;
+}
+
 std::string choose_box(const GraphSpec& g, const std::string& requested, LoadReport& report);
 
 // Why output `port` of block `block` (type d) cannot be tapped (§4.10); empty when it can
@@ -130,7 +158,7 @@ std::string tap_record_problem(const std::string& uri);
 // Box resources -> resource nodes, resource connections -> bindings (§4.4), once when the container is created
 void expand_resources(GraphSpec& g, LoadReport& report);
 // One writer per file (§4.4 §4.8): records who writes `path` (resolved) in g.written_files, an error for a second
-void one_file_writer(GraphSpec& g, LoadReport& report, const std::string& path, const std::string& who);
+void one_file_writer(GraphSpec& g, LoadReport& report, const std::string& path, const std::string& who, Where where);
 
 // Appendix C checks on a resolved model (the whole graph): R1, R2, R5, STREAM depth, unconnected ports,
 // boxes and names, cross-box connections and QoS, M1 scope limits.

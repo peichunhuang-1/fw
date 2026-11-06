@@ -207,12 +207,13 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
         j.key("init").val(p.init.has_value());
         j.key("params");  // a parameter port: its structure (the manifest's "params")
         p.params ? j.val(tid(p.params->type)) : j.null();
+        j.key("generic").val(p.generic);  // the type is the block instance's T (§4.6): fits any type until connected
         j.end();
     }
     j.end();
     j.key("outputs").arr();
     for (const auto& p : d.outputs)
-        j.obj().key("name").val(p.name).key("type").val(tid(p.type)).key("stream").opt(p.stream).key("guaranteed").val(p.guaranteed).end();
+        j.obj().key("name").val(p.name).key("type").val(tid(p.type)).key("stream").opt(p.stream).key("guaranteed").val(p.guaranteed).key("generic").val(p.generic).end();
     j.end();
     j.key("calls").arr();
     for (const auto& c : d.calls) {

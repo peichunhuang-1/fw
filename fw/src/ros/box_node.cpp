@@ -1,8 +1,10 @@
 #include "fw/ros/box_node.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <map>
 #include <set>
+#include <thread>
 
 #include <lifecycle_msgs/msg/state.hpp>
 #include <rclcpp/serialization.hpp>
@@ -130,6 +132,7 @@ BoxNode::BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options
           auto o = options_for(*this);
           o.box = box;
           o.egress = [this](std::size_t i, const AnyMsg& m) { return send(i, m); };
+          o.before_start = [this] { return before_start(); };
           o.ros_egress = [this](std::size_t i, const AnyMsg& m) { send_ros(i, m); };
           o.ros_call = [this](std::size_t i, const AnyMsg& m, RosCallDone done) { return forward(i, m, std::move(done)); };
           o.tap_sink = [this](std::size_t i, const TapEndpoint& ep, const AnyMsg& m, const std::uint8_t* d, std::size_t n) {
@@ -180,6 +183,74 @@ void BoxNode::publish_clock(Time t) {
     m.clock = rclcpp::Time(t.ns);
     clock_pub_->publish(m);
     if (get_clock()->ros_time_is_active()) rcl_set_ros_time_override(get_clock()->get_clock_handle(), t.ns);
+}
+
+// ---- a job's start and end across boxes (§4.3) ----
+
+std::string BoxNode::receivers_missing() {
+    std::string missing;
+    auto check = [&](const auto& pub, const std::string& topic, const std::vector<std::string>& boxes, rclcpp::DurabilityPolicy durability) {
+        std::vector<rclcpp::TopicEndpointInfo> infos;
+        try {
+            infos = get_subscriptions_info_by_topic(topic);
+        } catch (const std::exception&) {  // the graph is being updated: asked again
+        }
+        std::size_t present = 0;
+        for (const auto& b : boxes) {
+            // By name, with the durability of a trigger / sync subscription: someone else's subscriber, or the box's
+            // latest one, does not mean this box takes the data
+            const bool there = std::any_of(infos.begin(), infos.end(), [&](const auto& i) {
+                return i.node_name() == b && i.qos_profile().durability() == durability;
+            });
+            if (there) ++present;
+            else missing += (missing.empty() ? "" : ", ") + b + " (" + topic + ")";
+        }
+        // The graph says it exists; the publisher must have matched it too, or what it sends now is lost
+        if (present == boxes.size() && pub->get_subscription_count() < boxes.size())
+            missing += (missing.empty() ? "" : ", ") + std::string("matching ") + topic;
+    };
+    std::vector<std::string> all;
+    for (const auto& o : outs_) {
+        check(o->pub, o->ep.topic, o->ep.receivers, rclcpp::DurabilityPolicy::Volatile);
+        for (const auto& b : o->ep.receivers)
+            if (std::find(all.begin(), all.end(), b) == all.end()) all.push_back(b);
+    }
+    if (flow_pub_) check(flow_pub_, "/fw/" + box_.box() + "/flow", all, rclcpp::DurabilityPolicy::TransientLocal);
+    return missing;
+}
+
+bool BoxNode::before_start() {
+    if (box_.mode() != Mode::job) return true;
+    for (auto& in : ins_)
+        if (!in->ep.latest) subscribe(in);  // before waiting: boxes sending to each other do not wait for each other
+    const auto deadline = std::chrono::steady_clock::now() + box_.box_spec().connect_timeout;
+    for (;;) {
+        const std::string missing = receivers_missing();
+        if (missing.empty()) return true;
+        if (stop_check_ && stop_check_()) return false;
+        if (std::chrono::steady_clock::now() >= deadline) {
+            RCLCPP_ERROR(get_logger(), "box '%s': mode: job does not start: not ready within connect_timeout: %s",
+                         box_.box().c_str(), missing.c_str());
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
+void BoxNode::wait_acknowledged() {
+    const auto deadline = std::chrono::steady_clock::now() + box_.box_spec().eos_timeout;
+    auto acked = [&](rclcpp::GenericPublisher& pub, const std::string& topic) {
+        try {
+            const auto left = std::chrono::duration_cast<std::chrono::nanoseconds>(deadline - std::chrono::steady_clock::now());
+            if (pub.wait_for_all_acked(std::max(left, std::chrono::nanoseconds(0)))) return;
+            RCLCPP_WARN(get_logger(), "%s: a receiver did not confirm what was sent within eos_timeout", topic.c_str());
+        } catch (const std::exception& e) {
+            RCLCPP_WARN(get_logger(), "%s: cannot wait for receivers: %s", topic.c_str(), e.what());
+        }
+    };
+    for (const auto& o : outs_)
+        if (!o->ep.receivers.empty()) acked(*o->pub, o->ep.topic);
+    if (flow_pub_) acked(*flow_pub_, "/fw/" + box_.box() + "/flow");
 }
 
 // ---- EOS across boxes (§4.3) ----
@@ -330,7 +401,7 @@ BoxNode::CallbackReturn BoxNode::result(Result r, const char* transition) {
         case Result::ok: return CallbackReturn::SUCCESS;
         case Result::error: return CallbackReturn::FAILURE;
         case Result::restart_required:
-            // Threads cannot be stopped in process; fw_agent restarts the box (§5, M4)
+            // Threads cannot be stopped in process; the outer fw_container restarts the box (§5, M4 S8)
             RCLCPP_FATAL(get_logger(), "%s: stop_timeout exceeded, the process must be restarted", transition);
             return CallbackReturn::ERROR;
     }
@@ -355,7 +426,8 @@ void BoxNode::open_remote() {
         auto in = std::make_shared<In>();
         in->ep = ins[i];
         in->index = i;
-        if (!in->ep.latest) subscribe(in);  // latest inputs subscribe while active (on_activate)
+        // Latest inputs subscribe while active (on_activate), a job's others as it starts (before_start)
+        if (!in->ep.latest && box_.mode() != Mode::job) subscribe(in);
         ins_.push_back(in);
     }
     std::set<std::string> sources;  // the senders of our trigger / sync inputs: their EOS state
@@ -665,6 +737,10 @@ BoxNode::CallbackReturn BoxNode::on_activate(const rclcpp_lifecycle::State&) {
         }
     }
     const auto r = box_.activate();
+    if (r != Result::ok && box_.state() == LifecycleState::active) {  // before_start said no: nothing started
+        on_deactivate(rclcpp_lifecycle::State{});
+        return CallbackReturn::FAILURE;
+    }
     if (r == Result::ok) {
         for (auto& in : ins_)
             if (in->ep.latest) subscribe(in);
@@ -680,9 +756,12 @@ BoxNode::CallbackReturn BoxNode::on_activate(const rclcpp_lifecycle::State&) {
 }
 
 BoxNode::CallbackReturn BoxNode::on_deactivate(const rclcpp_lifecycle::State&) {
+    const bool job = box_.mode() == Mode::job;
     for (auto& in : ins_)
-        if (in->ep.latest) in->sub.reset();
-    return result(box_.deactivate(), "deactivate");
+        if (in->ep.latest || job) in->sub.reset();
+    const auto r = box_.deactivate();
+    if (job && r == Result::ok) wait_acknowledged();
+    return result(r, "deactivate");
 }
 
 BoxNode::CallbackReturn BoxNode::on_cleanup(const rclcpp_lifecycle::State&) {

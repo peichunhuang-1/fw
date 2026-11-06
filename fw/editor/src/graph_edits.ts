@@ -1,0 +1,516 @@
+// Changes to a graph file from the canvas. The syntax tree only finds the place; the change is made to those lines of
+// text, because printing the tree again would touch every line that is aligned by hand (§4.9).
+import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
+import type { Node, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
+
+export type EditResult = { text: string } | { error: string };
+
+type Splice = [start: number, end: number, text: string];
+type Located = Node & { range: [number, number, number] };
+
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const BOX_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;  // a segment of a ROS name
+
+function apply(text: string, splices: Splice[]): string {
+  // Later ones first, so that the earlier offsets still hold; at one offset, in the order given
+  for (const [start, end, s] of [...splices].sort((a, b) => b[0] - a[0])) text = text.slice(0, start) + s + text.slice(end);
+  return text;
+}
+
+const lineStart = (text: string, at: number) => text.lastIndexOf("\n", at - 1) + 1;
+function nextLine(text: string, at: number): number {
+  const nl = text.indexOf("\n", at);
+  return nl < 0 ? text.length : nl + 1;
+}
+const eolOf = (text: string) => (text.includes("\r\n") ? "\r\n" : "\n");
+const startOf = (n: unknown) => (n as Located).range[0];
+
+// Where the node's own text ends. A block collection's range also takes in the comments after it.
+function contentEnd(n: unknown): number {
+  if ((isMap(n) || isSeq(n)) && !n.flow && n.items.length > 0) {
+    const last = n.items[n.items.length - 1] as Pair | Node;
+    return isMap(n) ? contentEnd((last as Pair).value ?? (last as Pair).key) : contentEnd(last);
+  }
+  return (n as Located).range[1];
+}
+
+function parse(text: string) {
+  const doc = parseDocument(text);
+  if (doc.errors.length > 0) return { error: `this text is not valid YAML yet: ${doc.errors[0].message}` };
+  if (doc.contents !== null && !isMap(doc.contents)) return { error: "the top of a graph file is a map" };
+  return { root: doc.contents as YAMLMap | null };
+}
+
+const keyOf = (p: Pair) => (isScalar(p.key) ? String(p.key.value) : "");
+const pairOf = (map: unknown, key: string) => (isMap(map) ? map.items.find((p) => keyOf(p) === key) : undefined);
+const isEmptyValue = (v: unknown) =>
+  v === null || v === undefined || (isScalar(v) && v.value === null) || ((isMap(v) || isSeq(v)) && v.items.length === 0);
+const colonAfter = (text: string, key: unknown) => text.indexOf(":", (key as Located).range[1]);
+
+// ---- Adding ----
+
+// `path` holds maps that may not exist yet; `entry` is the text that goes in the last one.
+type Entry = { path: string[]; line: string };  // for a sequence the line starts with "- "
+
+function nestedLines(e: Entry, column: number, eol: string): string {
+  // The entry itself may run over several lines, which keep their indentation relative to the first
+  const lines = [...e.path, e.line].flatMap((part, i, all) => (i < all.length - 1 ? part + ":" : part).split("\n").map((l) =>
+    (l === "" ? "" : " ".repeat(column + i * 2) + l)));
+  return lines.join(eol);
+}
+
+function nestedFlow(e: Entry): string {
+  const inner = e.line.startsWith("- ") ? `[${e.line.slice(2)}]` : `{ ${e.line} }`;
+  return e.path.reduceRight((acc, part) => `{ ${part}: ${acc} }`, inner);
+}
+
+function insertLine(text: string, after: number, line: string): Splice {
+  const eol = eolOf(text);
+  const at = nextLine(text, after);
+  const endsLine = at > 0 && text[at - 1] === "\n";
+  return [at, at, (endsLine || at === 0 ? "" : eol) + line + eol];
+}
+
+function insertInto(text: string, coll: YAMLMap | YAMLSeq, e: Entry): Splice {
+  if (coll.flow) {
+    const close = text.lastIndexOf(isMap(coll) ? "}" : "]", (coll as unknown as Located).range[1]);
+    let end = close;
+    while (/\s/.test(text[end - 1])) end--;
+    const trailingComma = text[end - 1] === ",";
+    const item = e.path.length === 0
+      ? e.line.replace(/^- /, "")
+      : `${e.path[0]}: ${nestedFlow({ path: e.path.slice(1), line: e.line })}`;
+    return [end, end, `${trailingComma ? " " : ", "}${item}`];
+  }
+  const at = contentEnd(coll);
+  const column = startOf(coll) - lineStart(text, startOf(coll));
+  return insertLine(text, at, nestedLines(e, column, eolOf(text)));
+}
+
+function fill(text: string, parent: YAMLMap, pair: Pair, e: Entry): Splice {
+  const colon = colonAfter(text, pair.key);
+  const v = pair.value as Located | null;
+  if (parent.flow) return [colon + 1, v ? v.range[1] : colon + 1, " " + nestedFlow(e)];
+  const column = startOf(pair.key) - lineStart(text, startOf(pair.key)) + 2;
+  const lines = nestedLines(e, column, eolOf(text));
+  // An empty {} or [] gives way to the block; a key with no value keeps whatever comment it has on its line
+  if (v && !isScalar(v)) return [colon + 1, v.range[1], eolOf(text) + lines];
+  if (isScalar(v) && v.source) return [colon + 1, v.range[1], eolOf(text) + lines];  // ~ or null
+  return insertLine(text, colon, lines);
+}
+
+function place(text: string, root: YAMLMap | null, path: string[], line: string): Splice | string {
+  if (!root || root.items.length === 0) {
+    const eol = eolOf(text);
+    const end = text.length;
+    const sep = end === 0 || text.endsWith("\n") ? "" : eol;
+    return [end, end, sep + nestedLines({ path, line }, 0, eol) + eol];
+  }
+  let map = root;
+  for (let i = 0; i < path.length; i++) {
+    const pair = pairOf(map, path[i]);
+    const rest: Entry = { path: path.slice(i + 1), line };
+    if (!pair) return insertInto(text, map, { path: path.slice(i), line });
+    if (isEmptyValue(pair.value)) return fill(text, map, pair, rest);
+    if (isSeq(pair.value) && rest.path.length === 0) return insertInto(text, pair.value, rest);
+    if (!isMap(pair.value)) return `'${path.slice(0, i + 1).join(".")}' is not the kind of value the canvas can add to`;
+    if (rest.path.length === 0) return insertInto(text, pair.value, rest);
+    map = pair.value;
+  }
+  return insertInto(text, map, { path: [], line });
+}
+
+function placed(text: string, root: YAMLMap | null, path: string[], line: string): EditResult {
+  const s = place(text, root, path, line);
+  return typeof s === "string" ? { error: s } : { text: apply(text, [s]) };
+}
+
+// What the names in the file are, wherever they are declared
+interface Declared {
+  pair: Pair;
+  owner: YAMLMap;
+  ownerKey: unknown;
+  section: string;
+  box: string | null;
+}
+function declared(root: YAMLMap | null): Declared[] {
+  const out: Declared[] = [];
+  const take = (section: Pair | undefined, name: string, box: string | null) => {
+    if (section && isMap(section.value)) for (const pair of section.value.items) out.push({ pair, owner: section.value, ownerKey: section.key, section: name, box });
+  };
+  const boxes = pairOf(root, "boxes")?.value;
+  if (isMap(boxes)) {
+    for (const box of boxes.items) {
+      take(pairOf(box.value, "blocks"), "blocks", keyOf(box));
+      take(pairOf(box.value, "resources"), "resources", keyOf(box));
+    }
+  }
+  take(pairOf(root, "resources"), "resources", null);
+  return out;
+}
+
+export function declaredNames(text: string): Set<string> {
+  const p = parse(text);
+  return new Set("error" in p ? [] : declared(p.root!).map((d) => keyOf(d.pair)));
+}
+
+// not_1, image_pub_2: the type's last part, with the first number nothing else has
+export function freshName(type: string, taken: Set<string>): string {
+  const last = type.split("/").pop() ?? "";
+  const snake = last.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().replace(/[^a-z0-9_]/g, "_");
+  const base = /^[a-z_]/.test(snake) ? snake : `b_${snake}`;
+  for (let i = 1; ; i++) if (!taken.has(`${base}_${i}`)) return `${base}_${i}`;
+}
+
+function boxToUse(root: YAMLMap | null, box: string | null): string | { error: string } {
+  const boxes = pairOf(root, "boxes")?.value;
+  if (box === null) {
+    if (isMap(boxes) && boxes.items.length > 0) return keyOf(boxes.items[0]);
+    return "main";
+  }
+  return pairOf(boxes, box) ? box : { error: `there is no box '${box}' in this file` };
+}
+
+function boxForNew(root: YAMLMap | null, box: string): string | { error: string } {
+  if (!BOX_NAME.test(box)) return { error: `'${box}' cannot be a box's name: letters, digits and _, starting with a letter` };
+  return pairOf(pairOf(root, "boxes")?.value, box) ? { error: `there is a box '${box}' already` } : box;
+}
+
+// newBox: `box` does not exist yet, and comes with the block
+export function addBlock(text: string, box: string | null, name: string, kind: string, type: string, newBox = false): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  if (declared(p.root!).some((d) => keyOf(d.pair) === name)) return { error: `'${name}' is already in this graph` };
+  const inBox = newBox ? boxForNew(p.root!, box!) : boxToUse(p.root!, box);
+  if (typeof inBox !== "string") return inBox;
+  return placed(text, p.root!, ["boxes", inBox, "blocks"], `${name}: { ${kind}: ${type} }`);
+}
+
+// `value` is the inside of the braces: "type: sample/Counts", or "plugin: data://x.db"
+export function addResource(text: string, box: string | null, name: string, value: string, newBox = false): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  if (declared(p.root!).some((d) => keyOf(d.pair) === name)) return { error: `'${name}' is already in this graph` };
+  const inBox = newBox ? boxForNew(p.root!, box!) : boxToUse(p.root!, box);
+  if (typeof inBox !== "string") return inBox;
+  return placed(text, p.root!, ["boxes", inBox, "resources"], `${name}: { ${value} }`);
+}
+
+// Written so that YAML reads it back as the same text, in a list on lines of its own or between [ ]
+function scalarText(s: string, inFlow: boolean): string {
+  const plain = !/^[\s"'&*!|>%@`{[#?-]|: |\s#|\s$/.test(s) && !(inFlow && /[,[\]{}]/.test(s));
+  return plain ? s : JSON.stringify(s);
+}
+
+export function addEdge(text: string, from: string, to: string): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const edges = pairOf(p.root, "edges")?.value;
+  if (isSeq(edges) && edges.items.some((item) => readEdge(item)?.from === from && readEdge(item)?.to.some((t) => t.text === to)))
+    return { text };  // already there
+  const inFlow = isSeq(edges) && edges.flow === true;
+  return placed(text, p.root!, ["edges"], `- ${scalarText(`${from} -> ${to}`, inFlow)}`);
+}
+
+// ---- Removing ----
+
+interface EdgeTarget {
+  text: string;
+  node: unknown;  // the scalar of a { from, to } edge; null when it is part of an 'a -> [b, c]'
+}
+interface EdgeRead {
+  from: string;
+  to: EdgeTarget[];
+  list: boolean;  // written with several targets, even if only one is there
+}
+
+function readEdge(item: unknown): EdgeRead | null {
+  if (isScalar(item) && typeof item.value === "string") {
+    const arrow = item.value.indexOf("->");
+    if (arrow < 0) return null;
+    const rhs = item.value.slice(arrow + 2).trim();
+    const list = rhs.startsWith("[") && rhs.endsWith("]");
+    const to = (list ? rhs.slice(1, -1).split(",") : [rhs]).map((t) => ({ text: t.trim(), node: null }));
+    return { from: item.value.slice(0, arrow).trim(), to, list };
+  }
+  if (!isMap(item)) return null;
+  const from = pairOf(item, "from")?.value;
+  const to = pairOf(item, "to")?.value;
+  if (!isScalar(from) || typeof from.value !== "string") return null;
+  if (isScalar(to) && typeof to.value === "string") return { from: from.value, to: [{ text: to.value, node: to }], list: false };
+  if (!isSeq(to)) return null;
+  const targets = to.items.filter((t): t is Scalar<string> => isScalar(t) && typeof t.value === "string");
+  return { from: from.value, to: targets.map((t) => ({ text: t.value, node: t })), list: true };
+}
+
+// A URI is one node; anything else is a block or resource, up to the first dot
+export function nodeOf(endpoint: string): string {
+  if (endpoint.includes("://")) return endpoint;
+  const dot = endpoint.indexOf(".");
+  return dot < 0 ? endpoint : endpoint.slice(0, dot);
+}
+
+// Takes items out of a collection, leaving every other line alone; when nothing stays it says so with [] or {}
+function dropItems(text: string, coll: YAMLMap | YAMLSeq, key: unknown, drop: (item: unknown) => boolean): Splice[] {
+  const items = coll.items as unknown[];
+  const kept = items.filter((i) => !drop(i));
+  if (kept.length === items.length) return [];
+  const startOfItem = (i: unknown) => (isMap(coll) ? startOf((i as Pair).key) : startOf(i));
+  const endOfItem = (i: unknown) => (isMap(coll) ? contentEnd((i as Pair).value ?? (i as Pair).key) : contentEnd(i));
+  if (coll.flow) {
+    const inner = kept.map((i) => text.slice(startOfItem(i), endOfItem(i))).join(", ");
+    const r = (coll as unknown as Located).range;
+    if (isMap(coll)) return [[r[0], r[1], kept.length > 0 ? `{ ${inner} }` : "{}"]];
+    return [[r[0], r[1], `[${inner}]`]];
+  }
+  const out: Splice[] = [];
+  for (const i of items) {
+    if (!drop(i)) continue;
+    out.push([lineStart(text, startOfItem(i)), nextLine(text, endOfItem(i)), ""]);
+  }
+  if (kept.length === 0) {
+    const colon = colonAfter(text, key);
+    out.push([colon + 1, colon + 1, isMap(coll) ? " {}" : " []"]);
+  }
+  return out;
+}
+
+// Which targets of an edge are left, as changes to its text
+function dropFromEdges(text: string, root: YAMLMap | null, goes: (from: string, to: string) => boolean): Splice[] {
+  const pair = pairOf(root, "edges");
+  if (!pair || !isSeq(pair.value)) return [];
+  const edges = pair.value;
+  const whole = new Set<unknown>();
+  const out: Splice[] = [];
+  for (const item of edges.items) {
+    const e = readEdge(item);
+    if (!e) continue;
+    const stay = e.to.filter((t) => !goes(e.from, t.text));
+    if (stay.length === e.to.length) continue;
+    if (stay.length === 0) {
+      whole.add(item);
+    } else if (isScalar(item)) {
+      const inner = `${e.from} -> [${stay.map((t) => t.text).join(", ")}]`;
+      const r = (item as unknown as Located).range;
+      out.push([r[0], r[1], item.type === "PLAIN" ? inner : JSON.stringify(inner)]);
+    } else {
+      const toPair = pairOf(item, "to")!;
+      out.push(...dropItems(text, toPair.value as YAMLSeq, toPair.key, (t) => isScalar(t) && goes(e.from, String(t.value))));
+    }
+  }
+  out.push(...dropItems(text, edges, pair.key, (i) => whole.has(i)));
+  return out;
+}
+
+export interface Removal {
+  nodes: string[];  // blocks, resources or URIs; their edges and taps go with them
+  edges: { from: string; to: string }[];
+  boxes?: string[];  // with all that is in them
+}
+
+export function remove(text: string, what: Removal): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const root = p.root!;
+  const goingBoxes = new Set(what.boxes ?? []);
+  const all = declared(root);
+  const nodes = new Set([...what.nodes, ...all.filter((d) => d.box !== null && goingBoxes.has(d.box)).map((d) => keyOf(d.pair))]);
+  const edges = new Set(what.edges.map((e) => `${e.from}\0${e.to}`));
+  const splices = dropFromEdges(text, root, (from, to) =>
+    edges.has(`${from}\0${to}`) || nodes.has(nodeOf(from)) || nodes.has(nodeOf(to)));
+
+  // Each map that loses names, once
+  const maps = new Map<YAMLMap, Pair>();
+  const boxes = pairOf(root, "boxes")?.value;
+  const sections: Pair[] = [];
+  if (isMap(boxes)) {
+    for (const box of boxes.items) {
+      if (goingBoxes.has(keyOf(box))) continue;  // goes as a whole, below
+      for (const section of ["blocks", "resources"]) {
+        const found = pairOf(box.value, section);
+        if (found) sections.push(found);
+      }
+    }
+    if (goingBoxes.size > 0) splices.push(...dropItems(text, boxes, pairOf(root, "boxes")!.key, (b) => goingBoxes.has(keyOf(b as Pair))));
+  }
+  const top = pairOf(root, "resources");
+  if (top) sections.push(top);
+  for (const section of sections) if (isMap(section.value)) maps.set(section.value, section);
+  for (const [map, section] of maps)
+    splices.push(...dropItems(text, map, section.key, (i) => nodes.has(keyOf(i as Pair))));
+
+  const taps = pairOf(root, "taps");
+  if (taps && isSeq(taps.value)) {
+    splices.push(...dropItems(text, taps.value, taps.key, (t) => {
+      const output = pairOf(t, "output")?.value;
+      const resource = pairOf(t, "resource")?.value;
+      if (isScalar(output) && nodes.has(nodeOf(String(output.value)))) return true;
+      return isScalar(resource) && nodes.has(String(resource.value));
+    }));
+  }
+  return { text: apply(text, splices) };
+}
+
+// ---- Boxes ----
+
+export function boxNames(text: string): string[] {
+  const p = parse(text);
+  if ("error" in p) return [];
+  const boxes = pairOf(p.root, "boxes")?.value;
+  return isMap(boxes) ? boxes.items.map(keyOf) : [];
+}
+
+export function addBox(text: string, name: string): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const inBox = boxForNew(p.root!, name);
+  if (typeof inBox !== "string") return inBox;
+  return placed(text, p.root!, ["boxes", name], "blocks: {}");
+}
+
+export function renameBox(text: string, from: string, to: string): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const own = pairOf(pairOf(p.root, "boxes")?.value, from);
+  if (!own) return { error: `there is no box '${from}' in this file` };
+  if (from === to) return { text };
+  const fresh = boxForNew(p.root!, to);
+  if (typeof fresh !== "string") return fresh;
+  const r = (own.key as Located).range;
+  return { text: apply(text, [[r[0], r[1], to]]) };
+}
+
+// Anything on the way to the new place written between { } means the entry has to fit on one line
+function endsInFlow(root: YAMLMap | null, path: string[]): boolean {
+  let map: unknown = root;
+  for (const part of path) {
+    if (!isMap(map)) return false;
+    if (map.flow) return true;
+    const pair = pairOf(map, part);
+    if (!pair) return false;
+    map = pair.value;
+  }
+  return (isMap(map) || isSeq(map)) && map.flow === true && map.items.length > 0;
+}
+
+function moveOne(text: string, name: string, box: string): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const root = p.root!;
+  const from = declared(root).find((d) => keyOf(d.pair) === name);
+  if (!from) return { error: `there is no '${name}' in this file` };
+  if (from.box === box) return { text };
+  if (!pairOf(pairOf(root, "boxes")?.value, box)) return { error: `there is no box '${box}' in this file` };
+
+  const start = startOf(from.pair.key);
+  const end = contentEnd(from.pair.value ?? from.pair.key);
+  const path = ["boxes", box, from.section];
+  let entry: string;
+  const value = from.pair.value;
+  if (endsInFlow(root, path)) {
+    const flowValue = (isMap(value) || isSeq(value)) && value.flow ? text.slice(startOf(value), end).replace(/\s*\r?\n\s*/g, " ")
+      : stringify((value as Node).toJSON(), { collectionStyle: "flow", lineWidth: 0 }).trim();
+    entry = `${name}: ${flowValue}`;
+  } else if (from.owner.flow) {
+    entry = text.slice(start, end).replace(/\s*\r?\n\s*/g, " ");
+  } else {
+    // Its lines as they are, a comment on them included, with the first at no indentation
+    const column = start - lineStart(text, start);
+    const stop = nextLine(text, end);
+    entry = text.slice(start, stop).replace(/\r?\n$/, "").split(/\r?\n/)
+      .map((l, i) => (i === 0 ? l : l.slice(Math.min(column, l.length - l.trimStart().length)))).join("\n");
+  }
+  const target = place(text, root, path, entry);
+  if (typeof target === "string") return { error: target };
+  // At the same offset the taking out comes first: it applies to the text as it is (see apply)
+  return { text: apply(text, [...dropItems(text, from.owner, from.ownerKey, (i) => i === from.pair), target]) };
+}
+
+export function moveToBox(text: string, names: string[], box: string): EditResult {
+  let now = text;
+  for (const name of names) {
+    const r = moveOne(now, name, box);
+    if ("error" in r) return r;
+    now = r.text;
+  }
+  return { text: now };
+}
+
+// ---- Replacing ----
+
+const BLOCK_KINDS = ["algorithm", "driver", "ros", "transport"];
+
+// The line's kind and type, nothing else: the name and the other keys stay, and fw check says which no longer fit (§4.9)
+export function replaceBlock(text: string, name: string, kind: string, type: string): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const own = declared(p.root!).find((d) => d.section === "blocks" && keyOf(d.pair) === name);
+  if (!own) return { error: `there is no block '${name}' in this file` };
+  const pair = BLOCK_KINDS.map((k) => pairOf(own.pair.value, k)).find((x) => x !== undefined);
+  if (!pair || !isScalar(pair.value)) return { error: `'${name}' does not say what kind of block it is` };
+  const key = (pair.key as Located).range;
+  const value = (pair.value as unknown as Located).range;
+  return { text: apply(text, [[key[0], key[1], kind], [value[0], value[1], scalarText(type, (own.pair.value as YAMLMap).flow === true)]]) };
+}
+
+// ---- Renaming ----
+
+export function rename(text: string, from: string, to: string): EditResult {
+  if (!NAME.test(to)) return { error: `'${to}' cannot be a name: letters, digits and _, not starting with a digit` };
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const root = p.root!;
+  const all = declared(root);
+  const own = all.filter((d) => keyOf(d.pair) === from);
+  if (own.length === 0) return { error: `there is no '${from}' in this file` };
+  if (from === to) return { text };
+  if (all.some((d) => keyOf(d.pair) === to)) return { error: `'${to}' is already in this graph` };
+
+  const splices: Splice[] = own.map((d) => {
+    const r = (d.pair.key as Located).range;
+    return [r[0], r[1], to];
+  });
+  // The name as a whole, at the start of an endpoint: not x.name, not config://name.yaml, not name_2
+  const esc = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const inEndpoint = new RegExp(`(?<![\\w/:.#-])${esc}(?![\\w/:#-])`, "g");
+  const inScalar = (n: unknown) => {
+    if (!isScalar(n) || typeof n.value !== "string") return;
+    const r = (n as unknown as Located).range;
+    const source = text.slice(r[0], r[1]);
+    const changed = source.replace(inEndpoint, to);
+    if (changed !== source) splices.push([r[0], r[1], changed]);
+  };
+
+  const edges = pairOf(root, "edges")?.value;
+  if (isSeq(edges)) {
+    for (const e of edges.items) {
+      if (isScalar(e)) {
+        inScalar(e);
+      } else if (isMap(e)) {
+        inScalar(pairOf(e, "from")?.value);
+        const t = pairOf(e, "to")?.value;
+        if (isSeq(t)) t.items.forEach(inScalar);
+        else inScalar(t);
+      }
+    }
+  }
+  const taps = pairOf(root, "taps")?.value;
+  if (isSeq(taps)) {
+    for (const t of taps.items) {
+      inScalar(pairOf(t, "output")?.value);
+      inScalar(pairOf(t, "resource")?.value);
+    }
+  }
+  return { text: apply(text, splices) };
+}
+
+// The smallest single change from one text to the other, so undo and the rest of the file stay as they were
+export function minimalChange(before: string, after: string): { start: number; end: number; text: string } | null {
+  if (before === after) return null;
+  let start = 0;
+  const shorter = Math.min(before.length, after.length);
+  while (start < shorter && before[start] === after[start]) start++;
+  let tail = 0;
+  while (tail < shorter - start && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  return { start, end: before.length - tail, text: after.slice(start, after.length - tail) };
+}

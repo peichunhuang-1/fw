@@ -578,6 +578,14 @@ TEST_CASE(r3_rejects_sync_on_a_cycle) {
     g.add("p", "CycleSync").add("r", "loop_back").add("rb", "relay_int");
     g.connect("p.out", "r.x").connect("r.y", "p.a").connect("rb.y", "p.b");
     CHECK(load_error(g, "R3: sync input 'p.a'"));
+    // What it marks on the graph (§4.9): the port and the cycle's connections, not the other input's
+    const auto report = fw::Container(g).validate();
+    for (const auto& d : report.diagnostics) {
+        if (d.where.rule != "R3") continue;
+        CHECK(d.where.ports == std::vector<std::string>{"p.a"});
+        const std::vector<std::pair<std::string, std::string>> cycle{{"r.y", "p.a"}, {"p.out", "r.x"}};
+        CHECK(d.where.edges == cycle);
+    }
 }
 
 TEST_CASE(r3_counts_latest_connections) {

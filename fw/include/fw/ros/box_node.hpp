@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 // A process box as a ROS 2 LifecycleNode (§4.10 A, §5): the standard lifecycle services drive the box,
 // and the box's clock is the node's ROS clock (use_sim_time supported).
 //
@@ -58,6 +60,8 @@ public:
     // RESTART_PROCESS (§5): once a box with such a block was cleaned up, this process cannot configure it cleanly
     // again. True from then on; configure fails, and fw_container restarts the process
     bool process_restart_needed() const { return restart_needed_; }
+    // A job waiting for its receivers (§4.3) gives up as soon as this says so; set before the first activate
+    void set_stop_check(std::function<bool()> stop) { stop_check_ = std::move(stop); }
 
 private:
     struct Prepared {
@@ -160,6 +164,11 @@ private:
     // EOS across boxes (§4.3): our outputs' state on /fw/<box>/flow, the senders' states we receive
     void publish_flow();
     void on_flow(const std::string& source, const rclcpp::SerializedMessage& m);
+    // mode: job (§4.3): subscribes, then waits for the boxes that receive from this one; false: do not start
+    bool before_start();
+    std::string receivers_missing();  // "box (topic), ..."; empty when every receiver is there
+    void wait_acknowledged();         // what was sent is received, before the publishers close
+    std::function<bool()> stop_check_;
     // flow_mu_ held; the inputs that ended are reported after it is released (that may end our outputs)
     void apply_flow(const std::string& source, std::vector<std::size_t>& ended);
     bool check_eos(In& in);

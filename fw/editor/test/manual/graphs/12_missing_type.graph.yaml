@@ -1,0 +1,10 @@
+# Expect: an error at the line of block b. fw check stops there, so nothing about the other block's edges is reported
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      a: { algorithm: fw/Not }
+      b: { algorithm: no_such_block }
+edges:
+  - a.out -> b.x

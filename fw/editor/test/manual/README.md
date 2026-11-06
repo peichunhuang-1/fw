@@ -1,0 +1,128 @@
+# 手動確認用的圖
+
+檢查 S3、S4 的編輯器（畫布、Problems 面板，以及最後一節的改圖）。block 來自 `tests/sample_pkg`（`ticker`、`scale`）與內建的 `fw/*`。
+`install/setup.bash` 代替 colcon 的腳本，讓 `fw` 指向 `fw/build`。
+
+## 啟動
+
+範例 block 只要裝一次（`build/` 重建後要再裝）。在 `fw/` 執行：
+
+```bash
+cmake --install build --component fw_sample --prefix build/manual_sample
+```
+
+在 `fw/editor` 裡的任何位置都可以開視窗，它會先重新 build：
+
+```bash
+npm run manual
+```
+
+路徑寫錯時 VS Code 仍會開出 `[Extension Development Host]` 視窗，只是沒有擴充功能；確認方式是分頁右鍵 →「Reopen Editor With...」裡有 `fw graph`。
+
+開 `graphs/` 裡的檔案，預設就是畫布；畫布右上角的按鈕可切換成文字。
+
+## 每張圖應該看到什麼
+
+節點數含 URI。診斷的「行」是點開文字後的行號。
+
+| 檔案 | 節點 / 連線 | 錯誤 / 警告 | 看什麼 |
+|---|---|---|---|
+| `22_tangled` | 7 / 9 | 0 / 0 | 照檔案順序線會交叉，自動排版會排開 |
+| `01_ok_pipeline` | 6 / 7 | 0 / 0 | 一般的圖，左側有一個 `config://` 節點 |
+| `02_edge_syntax` | 6 / 7 | 0 / 0 | 箭頭、多目標、map 三種寫法都畫出來 |
+| `03_two_boxes` | 6 / 6 | 0 / 0 | 兩個框的 block 畫在同一張畫布，各有框 |
+| `04_feedback_ok` | 4 / 5 | 0 / 0 | 有迴圈但合法，有一條線往回走 |
+| `05_large` | 41 / 72 | 0 / 1 | 縮放與平移；警告是 `thread_budget`，核心夠多就不會出現 |
+| `10_cycle` | 3 / 2 | 1 / 3 | R1 在第 8 行，加上 R5 與未連接的警告 |
+| `11_bad_port` | 2 / 1 | 1 / 0 | 第 10 行，沒有 `nope` 這個 port；畫布仍畫出連線 |
+| `12_missing_type` | 2 / 1 | 1 / 0 | 第 8 行，型別不存在；只報這一個 |
+| `13_edge_to_nothing` | 2 / 1 | 1 / 0 | 第 11 行，`ghost` 不存在；這條線不畫 |
+| `14_unknown_key` | 2 / 1 | 1 / 0 | 第 4 行，未知的 key；圖照畫 |
+| `15_broken_yaml` | 0 / 0 | 1 / 0 | 空畫布加解析錯誤橫幅；補上最後一行的 `]` 後出現圖 |
+| `16_warning_only` | 2 / 1 | 0 / 1 | 只有警告 |
+| `17_empty` | 0 / 0 | 0 / 0 | 空畫布，沒有崩潰 |
+| `18_cross_box_type` | 3 / 3 | 2 / 0 | 第 14 行，`fw/float64` 不能跨框 |
+| `19_uri_no_plugin` | 3 / 2 | 1 / 0 | 第 11 行，沒有 `out://` plugin；URI 節點畫在右側 |
+
+## 自動測試碰不到的，請手動試
+
+0. **block 的右鍵選單**（S6e）：在 block 空白處按右鍵應有「Replace block...」，只有標著 `not in manifest` 的 block 才多一項「Create this block's source file」；在埠上按右鍵只有「Connect a URI...」。
+1. **點 Problems 的項目**：預期會回到畫布、跳不到該行，用右上角按鈕開文字再看。
+2. **真實主題**：切換淺色與深色主題，看節點、連線、橫幅是否清楚。
+3. **切走再切回**：把視窗放到背景再切回，連線應該還在。
+4. **邊改邊看**：把圖開成文字放在旁邊，改 `10_cycle` 的最後一條線，畫布和 Problems 應在約半秒內更新；復原（Cmd+Z）會變回去。
+5. **未存檔不寫檔**：改完不存，磁碟上的檔案不變，分頁顯示未存檔。
+
+## 兩種「檢查沒跑成」
+
+在這個視窗的設定把 `fw.setupScript` 改成：
+
+- `install/nope.bash`：橫幅提示腳本不存在，舊診斷清掉；改回後恢復。
+- 內容是 `exit 1` 的腳本：橫幅提示 source 失敗。
+
+## S4：在畫布上改圖
+
+改完可用 `git checkout test/manual/graphs` 還原；版面檔（`*.layout.json`）已被 git 忽略，刪掉就回到自動排版。
+
+開 `01_ok_pipeline` 或 `17_empty`，逐項確認：
+
+1. **面板**：左側依 package 分組；拖一個到畫布，文字模式裡只多一行，名稱是 `not_1` 這種。
+2. **埠**：block 顯示全部的埠，游標停在埠上看型別。
+3. **拉線**：拉 `ticker.tick` 到 `scale.x`，`edges` 尾端多一行。拉 `scale.y` 到 `fw/Not` 的 `a`，埠變紅、下方顯示兩邊的型別，放開後文字不變。
+4. **刪除**：點連線或 block 按 Delete；Cmd+Z 復原，block 回到原位。
+5. **改名**：雙擊 block 名稱，Enter 確認，Esc 取消；`edges`、`taps` 跟著改。用已存在的名稱會出現紅色橫幅。
+6. **URI**：在輸入或輸出埠上按右鍵「Connect a URI...」，輸入 `config://above.yaml`。
+7. **資源**：開 `20_resources`，從面板拖 `sample/Counts` 再連到 `tally.counts`。
+8. **版面**：拖動節點後旁邊出現 `*.graph.layout.json`，圖檔沒有變成未存；重開位置不變；「Auto layout」重新排。
+9. **框**：見下一節 S5。
+
+## S5：行程框與規則標示
+
+開 `03_two_boxes`（兩個框）和 `21_rule_marks`（各種標示）：
+
+1. **框**：block 被框住，標題有名稱和執行緒數；工具列顯示 `總數 / cores`。
+2. **拖框**：拖標題列，框內的 block 一起移，另一個框不動；文字不變。
+3. **穿透平移**：在框內空白處按住拖，整張畫布平移，框不會動。
+4. **移框**：把 block 拖進另一個框，途中目標框亮起，放開後文字裡它移到那個框。按 Cmd+Z，它回到原來的框、位置不變（框會撐大）。自動測試的視窗常沒有焦點，這步請一定手動試。
+5. **拖到空白**：只移動位置，文字不變，框變大。
+6. **面板**：拖到框內進那個框；拖到框外會問新框名稱，取消就不新增。
+7. **框的增刪改名**：「New box」新增佔位框；雙擊框名改名；點標題列按 Delete 刪框連同裡面的 block，Cmd+Z 復原。
+8. **跨框連線**：虛線，游標移上去上方顯示 `Crosses boxes: serialized`。
+9. **規則標示**（`21_rule_marks`、`10_cycle`）：出問題的 block、連線、埠變紅或變黃，徽章數字移上去看訊息；右上角按鈕列出全部，點一項會移到該位置並選取。
+10. **詳情**：點一個 block，右下顯示處理函式的 triggers、USES、EMITS。
+11. **自動排版**：「Auto layout」後每個框一條橫帶，不重疊。
+
+## 連線高亮與欄內順序
+
+開 `22_tangled`：
+
+1. **高亮節點**：游標移到 block 上，它進出的線變粗、浮到節點之上，其他線變淡；移開恢復。
+2. **高亮埠**：游標移到一個埠上，只有那個埠的線變粗。
+3. **高亮連線**：游標移到一條線上，只有它變粗。
+4. **選取**：點一個 block 或一條線，游標移開後高亮還在；點空白處恢復。
+5. **不擋操作**：高亮時仍能從被線壓住的埠拉新連線，拉線途中其他線不變淡。
+6. **欄內順序**：開檔或按「Auto layout」後，`add_N` 排在 `scale_N` 的正右方，後段的線不交叉（`add` 在檔案裡的順序和 `scale` 相反）。
+
+## S6a：Run 與 Stop
+
+這台若沒有 ROS，真的 `fw launch` 會在終端說找不到 `ros2`；要在有 ROS 的機器或容器上試。開一張沒有錯誤的圖：
+
+1. **Run**：按工具列 Run，下方終端出現 `fw: <檔名>` 並顯示輸出，狀態變成 `Running`，按鈕變成 Stop。
+2. **Stop**：按 Stop，狀態 `Stopping…`，排空後回到 Run；不會出現錯誤橫幅。
+3. **Ctrl-C**：再 Run 一次，在該終端按 Ctrl-C，效果同 Stop。
+4. **未存**：改一下文字再按 Run，會問「Save and run」；取消就不啟動，也不存檔。
+5. **不一致**：執行中改文字，出現黃色提示「What is running is not this text」；改回去提示消失。
+6. **重載**：執行中執行 `Developer: Reload Window`，圖沒有停，重開後仍是 `Running`，終端接回輸出，Stop 能停。
+7. **關終端**：執行中關掉該終端，圖繼續跑，Stop 仍能停。
+8. **啟動失敗**：開 `10_cycle` 按 Run，終端有錯誤訊息，橫幅寫 `fw launch ended with exit code 1`，回到 Run。
+9. **外部啟動**：在一般終端用 `ros2 launch` 跑產生的 launch 檔，畫布顯示 `Running` 和 `not started here`，沒有 Stop。
+
+## S7：基底映像與 Dev Containers
+
+先在 `fw/` 執行 `docker/build_base.sh`，再用裝了 Dev Containers 的 VS Code：
+
+1. **新專案**：安裝 `editor/dist/fw-editor.vsix`，執行 `fw: New project`，選資料夾、輸入名稱；新視窗開啟該專案，右下角提示 Reopen in Container。
+2. **進容器**：按 Reopen，建置完成後左下角顯示 Dev Container，extension 已在容器內（Extensions 面板的 Dev Container 區）。
+3. **建置與畫布**：在 VS Code 的終端執行 `colcon build`，開 `graphs/example.graph.yaml`：畫布有 block，面板有 `example_*`。
+4. **Run 與 Stop**：按 Run，狀態變成 `Running`、數字在跳；按 Stop 回到 Run。這是容器內真的 `fw launch`。
+5. **檔案擁有者**：在主機上看專案與 `install/`，應屬於自己，不是 root。

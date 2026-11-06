@@ -16,7 +16,10 @@
 //       A new project (§5 project structure): an ament_cmake package with fw_add_blocks(), the fixed folders and
 //       a runnable example (graphs/example.graph.yaml, graphs/example_job.graph.yaml).
 //
-// Further subcommands (editor, params, data) arrive with their milestones.
+//   fw scaffold <name> --kind algorithm|driver [--input <port>[=<type>]]... [--output <port>[=<type>]]...
+//               [--resource <port>[=<type>]]... [--root <project>]
+//       A block's source file with its registration (§4.9), under algorithms/<name>/ or drivers/<name>/; a file that
+//       exists stays as it is. What it cannot know is written so that it does not compile.
 
 #include <spawn.h>
 #include <sys/wait.h>
@@ -31,6 +34,8 @@
 #include <cstring>
 #include <optional>
 #include <filesystem>
+#include <iostream>
+#include <sstream>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -57,9 +62,11 @@ int usage() {
     std::fprintf(stderr,
                  "usage: fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] -o <file> <lib.so>...\n"
                  "       fw manifest\n"
-                 "       fw check <graph>\n"
+                 "       fw check [--json [--stdin]] <graph>\n"
                  "       fw launch <graph> [-o <file>] [--no-run]\n"
                  "       fw new <name> [--path <dir>]\n"
+                 "       fw scaffold <name> --kind algorithm|driver [--input <port>[=<type>]]... [--output <port>[=<type>]]...\n"
+                 "                   [--resource <port>[=<type>]]... [--root <project>]\n"
                  "       fw params set config://<file>#/<key> <value>   (YAML: 2.5, true, [1, 2], \"text\")\n"
                  "       fw params diff|commit|discard [--group <g>] [config://<file>[#/<scope>]]\n"
                  "       fw data backups data://<file>\n"
@@ -97,6 +104,7 @@ int run_launch(const std::string& file) {
     }
     close(fd);
     setenv("FW_LAUNCH_STATUS", status_path, 1);
+    setenv("FW_LAUNCH_PID", std::to_string(getpid()).c_str(), 1);  // the boxes report it: the editor stops us by it (§4.9)
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
     // SIGINT / SIGTERM back to their defaults: a shell starts background jobs with SIGINT ignored, and ros2 launch
@@ -174,9 +182,115 @@ std::optional<fw::GraphFile> checked_graph(const std::string& path) {
     return parsed.graph;
 }
 
+// ---- fw check --json (§4.9): what the editor reads ----
+std::string strings_json(const std::vector<std::string>& v) {
+    std::string s = "[";
+    for (std::size_t i = 0; i < v.size(); ++i) s += (i ? "," : "") + fw::json_string(v[i]);
+    return s + "]";
+}
+
+std::string diagnostic_json(const fw::Diagnostic& d) {
+    std::string edges = "[";
+    for (std::size_t i = 0; i < d.where.edges.size(); ++i)
+        edges += (i ? ",{\"from\":" : "{\"from\":") + fw::json_string(d.where.edges[i].first) + ",\"to\":" +
+                 fw::json_string(d.where.edges[i].second) + "}";
+    return std::string("{\"severity\":\"") + (d.severity == fw::Severity::error ? "error" : "warning") +
+           "\",\"code\":" + fw::json_string(d.where.rule) + ",\"message\":" + fw::json_string(d.message) +
+           ",\"line\":" + std::to_string(d.line) + ",\"column\":" + std::to_string(d.column) +
+           ",\"blocks\":" + strings_json(d.where.blocks) + ",\"ports\":" + strings_json(d.where.ports) + ",\"edges\":" + edges + "]" +
+           ",\"boxes\":" + strings_json(d.where.boxes) + ",\"resources\":" + strings_json(d.where.resources) + "}";
+}
+
+std::string budget_json(const std::optional<fw::ThreadBudget>& b) {
+    if (!b) return "null";
+    std::string boxes;
+    for (const auto& box : b->boxes)
+        boxes += (boxes.empty() ? "" : ",") + ("{\"name\":" + fw::json_string(box.name)) + ",\"workers\":" + std::to_string(box.workers) +
+                 ",\"threads\":" + std::to_string(box.threads) + "}";
+    return "{\"cores\":" + std::to_string(b->cores) + ",\"cores_declared\":" + (b->cores_declared ? "true" : "false") +
+           ",\"total\":" + std::to_string(b->total) + ",\"boxes\":[" + boxes + "]}";
+}
+
+// The same checks as checked_graph, every message kept with its place. `text` is the editor's unsaved content; path
+// still names the file, for its project root. Blocks may print when loaded: stdout carries the JSON only.
+int check_json(const std::string& path, const std::optional<std::string>& text) {
+    std::fflush(stdout);
+    const int json_out = ::dup(1);
+    ::dup2(2, 1);
+    auto parsed = text ? fw::parse_graph_text(*text, path) : fw::parse_graph_file(path);
+    std::vector<fw::Diagnostic> all = parsed.diagnostics;
+    auto plain_errors = [&](const std::vector<std::string>& errors) {
+        for (const auto& e : errors) all.push_back({fw::Severity::error, e, {}});
+    };
+    std::string sha;
+    std::optional<fw::ThreadBudget> budget;
+    if (parsed.graph) {
+        const auto& gf = *parsed.graph;
+        sha = gf.sha256;
+        bool ready = true;
+#ifdef FW_ROS_DISTRO
+        if (gf.ros_distro != FW_ROS_DISTRO) {
+            plain_errors({path + ": ros_distro '" + gf.ros_distro + "', but this fw is built for '" + FW_ROS_DISTRO + "'"});
+            ready = false;
+        }
+#endif
+        if (ready) {
+            const auto idx = fw::read_package_index();
+            plain_errors(idx.errors);
+            auto load = fw::load_graph_libraries_located(idx, gf.spec);
+            ready = idx.errors.empty() && load.empty();
+            for (auto& d : load) {
+                gf.locate(d);
+                all.push_back(std::move(d));
+            }
+        }
+        if (ready) {
+            fw::Container::Options opts;
+            opts.box = gf.spec.boxes.begin()->first;
+            opts.log = [](fw::Severity, const std::string&) {};
+            auto report = fw::Container(gf.spec, opts).validate();
+            budget = report.budget;
+            for (auto& d : report.diagnostics) {
+                gf.locate(d);
+                all.push_back(std::move(d));
+            }
+        }
+    }
+    bool ok = true;
+    std::string out = "{\"fw_check\":1,\"sha256\":" + fw::json_string(sha) + ",\"diagnostics\":[";
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        ok = ok && all[i].severity != fw::Severity::error;
+        out += (i ? "," : "") + diagnostic_json(all[i]);
+    }
+    out += "],\"budget\":" + budget_json(budget) + ",\"ok\":" + std::string(ok ? "true" : "false") + "}\n";
+    for (std::size_t off = 0; off < out.size();) {
+        const ssize_t n = ::write(json_out, out.data() + off, out.size() - off);
+        if (n <= 0) return 1;
+        off += static_cast<std::size_t>(n);
+    }
+    return ok ? 0 : 1;
+}
+
 int check(int argc, char** argv) {
-    if (argc != 1) return usage();
-    const std::string path = argv[0];
+    bool json = false, from_stdin = false;
+    std::string path;
+    for (int i = 0; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--json") json = true;
+        else if (a == "--stdin") from_stdin = true;
+        else if (!a.empty() && a[0] != '-' && path.empty()) path = a;
+        else return usage();
+    }
+    if (path.empty() || (from_stdin && !json)) return usage();
+    if (json) {
+        std::optional<std::string> text;
+        if (from_stdin) {
+            std::stringstream ss;
+            ss << std::cin.rdbuf();
+            text = ss.str();
+        }
+        return check_json(path, text);
+    }
     const auto gf = checked_graph(path);
     if (!gf) return 1;
     std::printf("%s: ok (%zu box(es), %zu block(s))\n", path.c_str(), gf->spec.boxes.size(), gf->spec.blocks.size());
@@ -256,8 +370,31 @@ ament_package()
 const char* kGitignore = R"(build/
 install/
 log/
+# this machine's pending parameters, history and run output
+.fw/
 # written by fw launch from the graphs
 graphs/*.launch.py
+graphs/__pycache__/
+)";
+
+// The development container (§4.9): the shared base image of this fw version, and what a robot's process needs
+const char* kDevDockerfile = R"(# The base image holds ROS 2 Humble and fw @VERSION@. Add what this project needs on top.
+FROM fw-humble:@VERSION@
+)";
+
+const char* kDevContainerJson = R"({
+  "name": "@NAME@",
+  "build": { "dockerfile": "Dockerfile" },
+  "remoteUser": "fw",
+  "runArgs": [
+    // Add this robot's devices here, for example "--device=/dev/ttyUSB0"
+    "--network=host",
+    "--ipc=host",
+    "--cap-add=SYS_NICE",
+    "--ulimit=rtprio=99"
+  ],
+  "customizations": { "vscode": { "extensions": ["/usr/local/share/fw/fw-editor.vsix"] } }
+}
 )";
 
 const char* kExampleCount = R"(// An example finite driver (§4.7): counts to 20, then sends EOS (graphs/example_job.graph.yaml)
@@ -368,12 +505,15 @@ int new_project(int argc, char** argv) {
     }
     auto subst = [&](std::string t) {
         for (std::size_t p; (p = t.find("@NAME@")) != std::string::npos;) t.replace(p, 6, name);
+        for (std::size_t p; (p = t.find("@VERSION@")) != std::string::npos;) t.replace(p, 9, FW_VERSION);
         return t;
     };
     const std::vector<std::pair<std::string, std::string>> files = {
         {"package.xml", subst(kPackageXml)},
         {"CMakeLists.txt", subst(kCMakeLists)},
         {".gitignore", kGitignore},
+        {".devcontainer/Dockerfile", subst(kDevDockerfile)},
+        {".devcontainer/devcontainer.json", subst(kDevContainerJson)},
         {"drivers/example_count/example_count.cpp", kExampleCount},  // the folder is the driver's name (§4.7)
         {"drivers/example_pulse/example_pulse.cpp", kExamplePulse},
         {"algorithms/example/example_print.cpp", kExampleAlgorithm},
@@ -392,8 +532,8 @@ int new_project(int argc, char** argv) {
         }
     }
     std::printf("fw new: created %s\n"
-                "  build:  colcon build (in the workspace that holds it), then source install/setup.bash\n"
-                "  run:    fw launch %s/graphs/example.graph.yaml\n",
+                "  build:  cd %s && colcon build && source install/setup.bash\n"
+                "  run:    fw launch graphs/example.graph.yaml\n",
                 root.string().c_str(), root.string().c_str());
     return 0;
 }
@@ -480,6 +620,183 @@ std::string where_of(const YAML::Node& l) {
     const std::string scope = l["scope"].as<std::string>(), group = l["group"].as<std::string>();
     return "config/" + l["file"].as<std::string>() + (scope.empty() ? "" : "#" + scope) + " group '" +
            (group.empty() ? "(default)" : group) + "'";
+}
+
+// ---- fw scaffold (§4.9): a block's source file, with the one copy of its template here as fw new's is ----
+bool is_identifier(const std::string& s) {
+    if (s.empty() || std::isdigit(static_cast<unsigned char>(s[0]))) return false;
+    return std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isalnum(c) || c == '_'; });
+}
+
+struct ScaffoldPort {
+    std::string name, type;
+};
+
+// The file rosidl generates for a message: PoseStamped -> pose_stamped, TFMessage -> tf_message
+std::string message_header(const std::string& name) {
+    std::string out;
+    for (std::size_t i = 0; i < name.size(); ++i) {
+        const auto c = static_cast<unsigned char>(name[i]);
+        if (std::isupper(c) && i > 0) {
+            const auto before = static_cast<unsigned char>(name[i - 1]);
+            const bool word_ends = std::isupper(before) && i + 1 < name.size() && std::islower(static_cast<unsigned char>(name[i + 1]));
+            if (std::islower(before) || std::isdigit(before) || word_ends) out += '_';
+        }
+        out += static_cast<char>(std::tolower(c));
+    }
+    return out;
+}
+
+struct ScaffoldTypes {
+    std::vector<std::string> includes, ros_packages;
+
+    // Only a name that says what it is in C++; the rest would be a guess, so it does not compile
+    std::string cpp(const std::string& type) {
+        static const std::vector<std::pair<std::string, std::string>> builtin = {
+            {"fw/bool", "bool"}, {"fw/int32", "std::int32_t"}, {"fw/int64", "std::int64_t"},
+            {"fw/float32", "float"}, {"fw/float64", "double"}, {"fw/string", "std::string"}};
+        for (const auto& [id, name] : builtin)
+            if (id == type) return name;
+        const auto first = type.find('/'), last = type.rfind('/');
+        if (first != std::string::npos && last != first && type.substr(first + 1, last - first - 1) == "msg") {
+            const std::string pkg = type.substr(0, first), name = type.substr(last + 1);
+            if (is_identifier(pkg) && is_identifier(name)) {
+                const std::string header = "#include <" + pkg + "/msg/" + message_header(name) + ".hpp>";
+                if (std::find(includes.begin(), includes.end(), header) == includes.end()) includes.push_back(header);
+                if (std::find(ros_packages.begin(), ros_packages.end(), pkg) == ros_packages.end()) ros_packages.push_back(pkg);
+                return pkg + "::msg::" + name;
+            }
+        }
+        std::string todo = "TODO_";
+        for (const char c : type.empty() ? std::string("type") : type) todo += std::isalnum(static_cast<unsigned char>(c)) ? c : '_';
+        return todo;
+    }
+};
+
+std::string joined(const std::vector<std::string>& parts, const std::string& by) {
+    std::string out;
+    for (std::size_t i = 0; i < parts.size(); ++i) out += (i ? by : "") + parts[i];
+    return out;
+}
+
+std::string scaffold_text(const std::string& name, bool driver, const std::vector<ScaffoldPort>& inputs,
+                          const std::vector<ScaffoldPort>& outputs, const std::vector<ScaffoldPort>& resources) {
+    ScaffoldTypes types;
+    std::vector<std::string> clauses, outs;
+    for (const auto& i : inputs) types.cpp(i.type);  // the headers in the order of the ports, inputs first
+    for (const auto& o : outputs) outs.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + ")");
+    std::string body;
+    if (driver) {
+        if (!inputs.empty()) clauses.push_back("PARAMS(" + types.cpp(inputs[0].type) + ")");
+        clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
+        std::string params = inputs.empty() ? "" : "    // Its parameters: ctx.params<" + types.cpp(inputs[0].type) + ">()\n";
+        std::string send;
+        for (const auto& o : outputs) send += "    // ctx.emit(\"" + o.name + "\", value, stamp);\n";
+        body = "void " + name + "(fw::DriverContext& ctx) {\n" + params + send +
+               "    while (ctx.sleep_for(std::chrono::milliseconds(100))) {\n        // TODO: read the source and send what it gives\n    }\n}\n";
+    } else {
+        std::vector<std::string> args, ins, res;
+        // One input can only be what starts it; of several, which ones do is the block's design
+        const std::string role = inputs.size() == 1 ? "trigger" : "TODO_trigger_or_latest";
+        for (const auto& i : inputs) {
+            const std::string t = types.cpp(i.type);
+            args.push_back("const " + t + "& " + i.name);
+            ins.push_back("(\"" + i.name + "\", " + t + ", " + role + ")");
+        }
+        for (const auto& r : resources) {
+            const std::string t = types.cpp(r.type);
+            args.push_back("TODO_Read_or_Write<" + t + "> " + r.name);
+            res.push_back("(\"" + r.name + "\", " + t + ", TODO_read_or_write)");
+        }
+        for (const auto& o : outputs) args.push_back(types.cpp(o.type) + "& " + o.name);
+        if (inputs.empty()) clauses.push_back("PERIOD(TODO_period)");
+        else clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
+        if (!resources.empty()) clauses.push_back("RESOURCES(" + joined(res, ", ") + ")");
+        if (!outputs.empty()) clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
+        body = "void " + name + "(" + joined(args, ", ") + ") {\n    // TODO: the block's work\n}\n";
+    }
+    std::string out = "// " + name + ": written by fw scaffold. Each TODO_ name stops the build until it is replaced.\n";
+    if (!types.ros_packages.empty()) {
+        std::string vars;
+        for (const auto& p : types.ros_packages) vars += " ${" + p + "_LIBRARIES}";
+        out += "// CMakeLists.txt needs find_package() of " + joined(types.ros_packages, ", ") + " and fw_add_blocks(LIBRARIES fw::ros" + vars + ");\n"
+               "// package.xml needs its <depend>.\n";
+    }
+    if (driver) out += "#include <chrono>\n\n";
+    out += "#include \"fw/fw.hpp\"\n";
+    for (const auto& i : types.includes) out += i + "\n";
+    out += "\nnamespace {\n" + body + "}  // namespace\n\n";
+    out += std::string(driver ? "FW_REGISTER_DRIVER(" : "FW_REGISTER_ALGORITHM(") + name;
+    for (const auto& c : clauses) out += ",\n    " + c;
+    return out + ");\n";
+}
+
+int scaffold(int argc, char** argv) {
+    std::string name, kind, root;
+    std::vector<ScaffoldPort> inputs, outputs, resources;
+    for (int i = 0; i < argc; ++i) {
+        const std::string a = argv[i];
+        std::vector<ScaffoldPort>* ports = a == "--input" ? &inputs : a == "--output" ? &outputs : a == "--resource" ? &resources : nullptr;
+        if (ports && i + 1 < argc) {
+            const std::string v = argv[++i];
+            const auto eq = v.find('=');
+            ScaffoldPort port{v.substr(0, eq), eq == std::string::npos ? "" : v.substr(eq + 1)};
+            if (!is_identifier(port.name)) {
+                std::fprintf(stderr, "fw scaffold: '%s' cannot be a port's name: letters, digits and _, not starting with a digit\n", port.name.c_str());
+                return 1;
+            }
+            // Unique within the block, whatever their kind (register.hpp checks it too, in a harder message)
+            for (const auto* list : {&inputs, &outputs, &resources})
+                if (std::any_of(list->begin(), list->end(), [&](const ScaffoldPort& p) { return p.name == port.name; })) {
+                    std::fprintf(stderr, "fw scaffold: port '%s' is given twice: a block's ports have names of their own\n", port.name.c_str());
+                    return 1;
+                }
+            ports->push_back(std::move(port));
+        } else if (a == "--kind" && i + 1 < argc) {
+            kind = argv[++i];
+        } else if (a == "--root" && i + 1 < argc) {
+            root = argv[++i];
+        } else if (!a.empty() && a[0] != '-' && name.empty()) {
+            name = a;
+        } else {
+            return usage();
+        }
+    }
+    if (name.empty() || (kind != "algorithm" && kind != "driver")) return usage();
+    if (!is_identifier(name)) {
+        std::fprintf(stderr, "fw scaffold: '%s' cannot be a block's name: it is a C++ name (letters, digits and _, not starting with a digit)\n", name.c_str());
+        return 1;
+    }
+    const bool driver = kind == "driver";
+    if (driver && !resources.empty()) {
+        std::fprintf(stderr, "fw scaffold: a driver has no resources ('%s')\n", resources[0].name.c_str());
+        return 1;
+    }
+    if (driver && (inputs.size() > 1 || (inputs.size() == 1 && inputs[0].name != "params"))) {
+        const auto wrong = std::find_if(inputs.begin(), inputs.end(), [](const ScaffoldPort& p) { return p.name != "params"; });
+        std::fprintf(stderr, "fw scaffold: a driver's only input is 'params', not '%s'\n", wrong->name.c_str());
+        return 1;
+    }
+    root = root.empty() ? project_root_from(fs::current_path()) : project_root_from(root);
+    if (root.empty()) {
+        std::fprintf(stderr, "fw scaffold: no package.xml in this folder or above; run it in the project or give --root\n");
+        return 1;
+    }
+    const fs::path file = fs::path(root) / (driver ? "drivers" : "algorithms") / name / (name + ".cpp");
+    std::error_code ec;
+    if (fs::exists(file, ec)) {
+        std::fprintf(stderr, "fw scaffold: %s exists; nothing was written\n", file.string().c_str());
+        return 1;
+    }
+    fs::create_directories(file.parent_path(), ec);
+    std::ofstream f(file, std::ios::binary);
+    f << scaffold_text(name, driver, inputs, outputs, resources);
+    if (!f.flush()) {
+        std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
+        return 1;
+    }
+    std::printf("fw scaffold: wrote %s\n", file.string().c_str());
+    return 0;
 }
 
 // ---- fw data (§4.4): backups of data:// files; restore goes through fw_agent, which knows the boxes using them ----
@@ -639,6 +956,7 @@ int main(int argc, char** argv) {
     if (std::strcmp(argv[1], "check") == 0) return check(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "launch") == 0) return launch(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "new") == 0) return new_project(argc - 2, argv + 2);
+    if (std::strcmp(argv[1], "scaffold") == 0) return scaffold(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "params") == 0) return params(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "data") == 0) return data(argc - 2, argv + 2);
     std::fprintf(stderr, "fw: unknown command '%s'\n", argv[1]);

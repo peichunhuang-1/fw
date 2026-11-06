@@ -6,7 +6,9 @@
 // fw_agent is the only writer; fw params reads it through fw_agent.
 
 #include <optional>
+#include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace fw {
@@ -21,11 +23,16 @@ struct PendingEntry {
     bool applied = true;              // false: an algorithm's proposal waiting for commit to take effect (§4.8)
 };
 
+// What is committed or discarded whole: file, scope, group. "" is the file's root and the default group.
+using PendingUnit = std::tuple<std::string, std::string, std::string>;
+
 // A selection: empty fields select everything
 struct PendingFilter {
     std::string file;   // a path under config/ ("sub/cam.yaml")
     std::string scope;  // with file: one structure's fragment
     std::string group;
+    // Set: exactly these and nothing else, the fields above unused. An empty field cannot name the default group.
+    std::optional<std::set<PendingUnit>> only;
 };
 
 std::vector<PendingEntry> read_pending(const std::string& root, const std::string& file);  // throws on a bad file

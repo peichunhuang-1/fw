@@ -1,0 +1,36 @@
+// What the Run and Stop buttons show (§4.9). Separate from VS Code so that a test can run it. The agent tells what runs;
+// the process we started only covers the time before its boxes appear and after they are gone.
+import type { BoxInfo, CrashRecord } from "./agent_client";
+import type { RunView } from "./protocol";
+
+export function runView(input: {
+  childAlive: boolean;
+  stopping: boolean;
+  boxes: BoxInfo[];
+  textSha: string;
+  exit: string | null;
+  failure: string | null;
+  agentFailure: string | null;
+  crashes: CrashRecord[];
+}): RunView {
+  const { childAlive, stopping, boxes } = input;
+  const live = childAlive || boxes.length > 0;
+  const state = !live ? "idle" : stopping ? "stopping" : boxes.length > 0 ? "running" : "starting";
+  const stoppable = childAlive || boxes.some((b) => b.launch_pid !== null);
+  return {
+    state,
+    canRun: state === "idle",
+    canStop: live && !stopping && stoppable,
+    external: live && !stoppable,
+    stale: boxes.some((b) => b.sha256 !== input.textSha),
+    exit: state === "idle" ? input.exit : null,
+    failure: input.failure,
+    agentFailure: input.agentFailure,
+    crashes: input.crashes,
+  };
+}
+
+// Only a fw launch gets the signal: a box can outlive the one that started it, and the number can be someone else's by now
+export function isFwLaunch(command: string): boolean {
+  return /(^|[/\s])fw launch(\s|$)/.test(command);
+}

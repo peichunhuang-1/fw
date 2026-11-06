@@ -1,0 +1,35 @@
+#!/bin/bash
+# The inside of docker/accept_base.sh: what someone does in the development container, in a project folder.
+set -eo pipefail
+step() { echo "== $*"; }
+
+step "realtime and sudo"
+[ "$(ulimit -r)" = 99 ] || { echo "rtprio is $(ulimit -r)"; exit 1; }
+chrt -f 1 true
+sudo -n true
+
+step "colcon build, in the project's folder"
+colcon build > /tmp/colcon.log 2>&1 || { cat /tmp/colcon.log; exit 1; }
+source install/setup.bash
+
+step "a shell finds fw by itself"
+[ "$(bash -ic 'command -v fw' 2>/dev/null)" = /opt/fw/bin/fw ]
+
+step "fw check"
+fw check graphs/example.graph.yaml
+fw check graphs/example_job.graph.yaml
+
+step "fw launch (service)"
+fw launch graphs/example.graph.yaml > /tmp/run.log 2>&1 &
+pid=$!
+for _ in $(seq 1 60); do grep -q "example_print: 2 -> 4" /tmp/run.log && break; sleep 0.5; done
+grep -q "example_print: 2 -> 4" /tmp/run.log || { cat /tmp/run.log; exit 1; }
+kill -INT $pid
+for _ in $(seq 1 60); do kill -0 $pid 2>/dev/null || break; sleep 0.5; done
+kill -0 $pid 2>/dev/null && { echo "fw launch did not stop within 30 s of SIGINT"; cat /tmp/run.log; exit 1; }
+rc=0; wait $pid || rc=$?
+[ "$rc" = 0 ] || { echo "fw launch exited $rc"; cat /tmp/run.log; exit 1; }
+
+step "fw launch (job)"
+rc=0; timeout 120 fw launch graphs/example_job.graph.yaml > /tmp/job.log 2>&1 || rc=$?
+[ "$rc" = 0 ] && grep -q "example_print: done after 20 value(s)" /tmp/job.log || { echo "exit $rc"; cat /tmp/job.log; exit 1; }

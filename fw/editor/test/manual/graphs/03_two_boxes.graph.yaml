@@ -1,0 +1,19 @@
+# Expect: no problems. Two frames, one above the other; no edge crosses them, so drag a block across to see
+version: 1
+ros_distro: humble
+boxes:
+  sensing:
+    blocks:
+      ticker: { driver: ticker }
+      scale: { algorithm: scale }
+      add: { algorithm: fw/Add }
+  control:
+    blocks:
+      ticker2: { driver: ticker }
+      scale2: { algorithm: scale }
+      mul: { algorithm: fw/Mul }
+edges:
+  - ticker.tick -> scale.x
+  - scale.y -> [add.a, add.b]
+  - ticker2.tick -> scale2.x
+  - scale2.y -> [mul.a, mul.b]

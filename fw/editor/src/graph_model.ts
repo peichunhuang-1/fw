@@ -1,0 +1,313 @@
+// The graph file as the canvas shows it. This is not a second parser: anything fw check would reject is shown as
+// far as it makes sense or left out, and fw check says what is wrong (§4.9).
+import { parseDocument } from "yaml";
+import type { Positions } from "./layout";
+import { FILE_RESOURCE } from "./manifest";
+import type { Manifest, ManifestBlock } from "./manifest";
+import type { GraphBlock, GraphEdge, GraphPort, GraphResource, GraphUri, GraphView, PortRole } from "./protocol";
+
+const KINDS = ["algorithm", "driver", "ros", "transport"];
+const COLUMN = 300;
+const ROW_GAP = 40;
+const BAND_GAP = 110;  // enough for two frames' margins and a title
+const NODE_HEAD = 56;
+const PORT_ROW = 22;
+const ORDER_SWEEPS = 4;
+
+export type ParsedGraph = { graph: GraphView; error: null } | { graph: null; error: string };
+
+function isMap(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+// Both ways of writing an edge, as graph_file.cpp reads them
+function edgeEnds(e: unknown): { from: string; to: string[] } | null {
+  if (typeof e === "string") {
+    const arrow = e.indexOf("->");
+    if (arrow < 0) return null;
+    const rhs = e.slice(arrow + 2).trim();
+    const to = rhs.startsWith("[") && rhs.endsWith("]") ? rhs.slice(1, -1).split(",") : [rhs];
+    return { from: e.slice(0, arrow).trim(), to: to.map((t) => t.trim()) };
+  }
+  if (!isMap(e) || typeof e.from !== "string") return null;
+  const to = Array.isArray(e.to) ? e.to : [e.to];
+  return { from: e.from, to: to.filter((t): t is string => typeof t === "string") };
+}
+
+function endpoint(text: string): { node: string; port: string | null } | null {
+  if (text.includes("://")) return { node: text, port: null };
+  const dot = text.indexOf(".");
+  if (dot < 0) return text ? { node: text, port: null } : null;  // a resource, if the file has one by that name
+  return dot > 0 && dot < text.length - 1 ? { node: text.slice(0, dot), port: text.slice(dot + 1) } : null;
+}
+
+export function portsOf(block: ManifestBlock | undefined): { inputs: GraphPort[]; outputs: GraphPort[] } {
+  if (!block) return { inputs: [], outputs: [] };
+  const port = (name: string, role: PortRole, type: string, generic = false): GraphPort => ({ name, role, type, generic, unknown: false });
+  const call = (c: { request: string; response: string }) => `${c.request} -> ${c.response}`;
+  return {
+    inputs: [
+      ...block.inputs.map((p) => port(p.name, "input", p.type, p.generic === true)),
+      ...block.serves.map((s) => port(s.name, "serve", call(s))),
+      ...block.resources.map((r) => port(r.name, "resource", r.type)),
+    ],
+    outputs: [
+      ...block.outputs.map((p) => port(p.name, "output", p.type, p.generic === true)),
+      ...block.calls.map((c) => port(c.name, "call", call(c))),
+    ],
+  };
+}
+
+export function parseGraph(text: string, manifest: Manifest | null = null, layout: Positions = {}): ParsedGraph {
+  const doc = parseDocument(text);
+  if (doc.errors.length > 0) return { graph: null, error: doc.errors[0].message };
+  let root: unknown;
+  try {
+    root = doc.toJS();
+  } catch (e) {
+    return { graph: null, error: String(e) };
+  }
+  if (!isMap(root)) root = {};
+  const { boxes, edges: edgeList, resources: topResources } = root as Record<string, unknown>;
+
+  const blocks = new Map<string, GraphBlock>();
+  const resources = new Map<string, GraphResource>();
+  const readResources = (box: string | null, list: unknown) => {
+    for (const [name, r] of Object.entries(isMap(list) ? list : {})) {
+      if (resources.has(name)) continue;
+      const file = isMap(r) && typeof r.plugin === "string";
+      const type = file ? FILE_RESOURCE : isMap(r) && typeof r.type === "string" ? r.type : "";
+      resources.set(name, { id: name, box, type, version: !file, x: 0, y: 0 });
+    }
+  };
+  const boxNames = Object.keys(isMap(boxes) ? boxes : {});
+  for (const [box, spec] of Object.entries(isMap(boxes) ? boxes : {})) {
+    if (!isMap(spec)) continue;
+    readResources(box, spec.resources);
+    if (!isMap(spec.blocks)) continue;
+    for (const [name, b] of Object.entries(spec.blocks)) {
+      if (blocks.has(name)) continue;
+      const kind = isMap(b) ? KINDS.find((k) => typeof b[k] === "string") : undefined;
+      const type = kind && isMap(b) ? String(b[kind]) : "";
+      const inManifest = manifest?.blocks.get(type);
+      const set = isMap(b) && typeof b.threads === "number" ? b.threads : null;
+      blocks.set(name, {
+        id: name,
+        label: name,
+        box,
+        kind: kind ?? "",
+        type,
+        // Transports are not blocks a package registers, and with no manifest nothing can be said
+        missing: manifest !== null && kind !== undefined && kind !== "transport" && !inManifest,
+        ...portsOf(inManifest),
+        handlers: (inManifest?.handlers ?? []).map((h) => ({
+          name: h.name, kind: h.kind, triggers: h.triggers, uses: h.uses, emits: h.emits, calls: h.calls, resources: h.resources,
+        })),
+        threads: set ?? inManifest?.options?.threads ?? null,
+        reentrant: inManifest?.options?.reentrant === true,
+        x: 0,
+        y: 0,
+      });
+    }
+  }
+  readResources(null, topResources);
+
+  const uris = new Map<string, GraphUri>();
+  const edges: GraphEdge[] = [];
+  const seen = new Set<string>();
+  // An edge to a block that is not in the file has nothing to attach to; fw check reports it
+  const knownSource = (e: { node: string; port: string | null }) =>
+    e.node.includes("://") || (e.port !== null && blocks.has(e.node)) ||
+    (resources.has(e.node) && (e.port === null || (e.port === "version" && resources.get(e.node)!.version)));
+  const knownTarget = (e: { node: string; port: string | null }) => e.node.includes("://") || (e.port !== null && blocks.has(e.node));
+  for (const e of Array.isArray(edgeList) ? edgeList : []) {
+    const ends = edgeEnds(e);
+    if (!ends) continue;
+    const from = endpoint(ends.from);
+    for (const t of ends.to) {
+      const to = endpoint(t);
+      const id = ends.from + " -> " + t;
+      if (!from || !to || !knownSource(from) || !knownTarget(to) || seen.has(id)) continue;
+      seen.add(id);
+      for (const u of [from, to])
+        if (u.node.includes("://") && !uris.has(u.node)) uris.set(u.node, { id: u.node, incoming: false, outgoing: false, x: 0, y: 0 });
+      const fromBlock = blocks.get(from.node);
+      if (fromBlock && from.port !== null) addPort(fromBlock.outputs, from.port, "output", manifest !== null && fromBlock.kind !== "transport" && !fromBlock.missing);
+      if (uris.has(from.node)) uris.get(from.node)!.outgoing = true;
+      const toBlock = blocks.get(to.node);
+      if (toBlock && to.port !== null) addPort(toBlock.inputs, to.port, "input", manifest !== null && toBlock.kind !== "transport" && !toBlock.missing);
+      if (uris.has(to.node)) uris.get(to.node)!.incoming = true;
+      // A resource has one handle for the resource itself, and its version port by name
+      const boxOf = (n: string) => blocks.get(n)?.box ?? resources.get(n)?.box ?? null;
+      const [a, b] = [boxOf(from.node), boxOf(to.node)];
+      edges.push({ id, from: ends.from, to: t, source: from.node, sourcePort: from.port, target: to.node, targetPort: to.port, crossesBoxes: a !== null && b !== null && a !== b });
+    }
+  }
+
+  const graph: GraphView = { boxes: boxNames, blocks: [...blocks.values()], resources: [...resources.values()], uris: [...uris.values()], edges };
+  placeNodes(graph, layout);
+  return { graph, error: null };
+}
+
+export function positionsOf(graph: GraphView): Positions {
+  const out: Positions = {};
+  for (const n of [...graph.blocks, ...graph.resources, ...graph.uris]) out[n.id] = { x: n.x, y: n.y };
+  return out;
+}
+
+function addPort(ports: GraphPort[], name: string, role: PortRole, manifestKnowsBlock: boolean) {
+  if (!ports.some((p) => p.name === name)) ports.push({ name, role, type: null, generic: false, unknown: manifestKnowsBlock });
+}
+
+// Left to right by the longest path from a source for what the layout file does not place; below what it does. Edges
+// closing a cycle do not count. Each box has a band across the columns of its own, so that boxes do not overlap: first
+// the URIs, which are in no box, then the boxes in file order, then what is in none. Inside a column, file order,
+// unless another order crosses fewer edges.
+function placeNodes(graph: GraphView, layout: Positions) {
+  const nodes = [...graph.uris.map((u) => u.id), ...graph.resources.map((r) => r.id), ...graph.blocks.map((b) => b.id)];
+  const next = new Map<string, string[]>(nodes.map((n) => [n, []]));
+  for (const e of graph.edges) next.get(e.source)!.push(e.target);
+
+  const state = new Map<string, "open" | "done">();
+  const order: string[] = [];  // reverse post-order: every forward edge goes from earlier to later
+  const closing = new Set<string>();
+  const visit = (n: string) => {
+    state.set(n, "open");
+    for (const m of next.get(n)!) {
+      if (state.get(m) === "open") closing.add(n + "\0" + m);
+      else if (!state.has(m)) visit(m);
+    }
+    state.set(n, "done");
+    order.push(n);
+  };
+  const targets = new Set(graph.edges.map((e) => e.target));
+  for (const n of nodes) if (!targets.has(n) && !state.has(n)) visit(n);
+  for (const n of nodes) if (!state.has(n)) visit(n);
+  order.reverse();
+
+  const column = new Map<string, number>(nodes.map((n) => [n, 0]));
+  for (const n of order)
+    for (const m of next.get(n)!)
+      if (!closing.has(n + "\0" + m)) column.set(m, Math.max(column.get(m)!, column.get(n)! + 1));
+
+  const height = new Map<string, number>();
+  for (const b of graph.blocks) height.set(b.id, NODE_HEAD + PORT_ROW * Math.max(b.inputs.length, b.outputs.length));
+  for (const r of graph.resources) height.set(r.id, NODE_HEAD + (r.version ? PORT_ROW : 0));
+  const heightOf = (id: string) => height.get(id) ?? NODE_HEAD;
+
+  type Placed = { id: string; x: number; y: number };
+  const bands: Placed[][] = [
+    [...graph.uris],
+    ...graph.boxes.map((box) => [...graph.resources.filter((r) => r.box === box), ...graph.blocks.filter((b) => b.box === box)]),
+    graph.resources.filter((r) => r.box === null || !graph.boxes.includes(r.box)),
+  ];
+  const bottomOf = (n: Placed) => n.y + heightOf(n.id);
+  const fixed = bands.flat().filter((n) => layout[n.id]);
+  for (const n of fixed) {
+    n.x = layout[n.id].x;
+    n.y = layout[n.id].y;
+  }
+  // A band with nodes in place grows from them; one with none starts below everything so far
+  const place = () => {
+    let bottom: number | null = fixed.length > 0 ? Math.max(...fixed.map(bottomOf)) : null;
+    for (const band of bands) {
+      const here = band.filter((n) => layout[n.id]);
+      const rest = band.filter((n) => !layout[n.id]);
+      if (rest.length === 0) continue;
+      const top = here.length > 0 ? Math.min(...here.map((n) => n.y)) : bottom === null ? 0 : bottom + BAND_GAP;
+      const used = new Map<number, number>();
+      for (const n of here) {
+        const c = Math.round(n.x / COLUMN);
+        used.set(c, Math.max(used.get(c) ?? top, bottomOf(n) + ROW_GAP));
+      }
+      for (const n of rest) {
+        const c = column.get(n.id)!;
+        n.x = c * COLUMN;
+        n.y = used.get(c) ?? top;
+        used.set(c, bottomOf(n) + ROW_GAP);
+        bottom = Math.max(bottom ?? bottomOf(n), bottomOf(n));
+      }
+    }
+  };
+  place();
+  if (bands.some((band) => band.some((n) => !layout[n.id]))) {
+    const forward = graph.edges.filter((e) => !closing.has(e.source + "\0" + e.target));
+    orderColumns(graph, bands, forward, column, (n) => !layout[n.id], place);
+  }
+}
+
+// Where an edge's end is, below the top of its node
+function portOffset(graph: GraphView, node: string, port: string | null, side: "in" | "out"): number {
+  const block = graph.blocks.find((b) => b.id === node);
+  const row = block ? (side === "in" ? block.inputs : block.outputs).findIndex((p) => p.name === port) : port === "version" ? 0 : -1;
+  return row < 0 ? NODE_HEAD / 2 : NODE_HEAD + (row + 0.5) * PORT_ROW;
+}
+
+// Sorts each column by where the nodes' neighbors are, one column after the other, left to right and back, and keeps
+// the best order seen. An order only wins by crossing fewer edges, so a graph that is fine stays in file order.
+function orderColumns(
+  graph: GraphView,
+  bands: { id: string; y: number }[][],
+  edges: GraphEdge[],
+  column: Map<string, number>,
+  movable: (n: { id: string }) => boolean,
+  place: () => void,
+) {
+  const yOf = new Map(bands.flat().map((n) => [n.id, n]));
+  const ends = edges.map((e) => ({
+    edge: e,
+    from: column.get(e.source)!,
+    to: column.get(e.target)!,
+    out: portOffset(graph, e.source, e.sourcePort, "out"),
+    in: portOffset(graph, e.target, e.targetPort, "in"),
+  }));
+  const startY = (e: (typeof ends)[number]) => yOf.get(e.edge.source)!.y + e.out;
+  const endY = (e: (typeof ends)[number]) => yOf.get(e.edge.target)!.y + e.in;
+
+  // An edge over several columns counts as the straight line between its ends
+  const lastColumn = Math.max(0, ...column.values());
+  const crossings = () => {
+    let total = 0;
+    for (let gap = 0; gap < lastColumn; gap++) {
+      const here = ends.filter((e) => e.from <= gap && e.to > gap).map((e) => {
+        const at = (c: number) => startY(e) + ((endY(e) - startY(e)) * (c - e.from)) / (e.to - e.from);
+        return [at(gap), at(gap + 1)];
+      });
+      for (let i = 0; i < here.length; i++)
+        for (let j = i + 1; j < here.length; j++)
+          if ((here[i][0] - here[j][0]) * (here[i][1] - here[j][1]) < 0) total++;
+    }
+    return total;
+  };
+
+  const sortColumn = (c: number, towards: "left" | "right") => {
+    for (const band of bands) {
+      const slots = band.flatMap((n, i) => (column.get(n.id) === c && movable(n) ? [i] : []));
+      const key = new Map(slots.map((i) => {
+        const n = band[i];
+        const wanted = towards === "left"
+          ? ends.filter((e) => e.edge.target === n.id).map((e) => startY(e) - e.in)
+          : ends.filter((e) => e.edge.source === n.id).map((e) => endY(e) - e.out);
+        return [n.id, wanted.length > 0 ? wanted.reduce((a, b) => a + b) / wanted.length : n.y];
+      }));
+      const sorted = slots.map((i) => band[i]).sort((a, b) => key.get(a.id)! - key.get(b.id)!);
+      slots.forEach((slot, i) => { band[slot] = sorted[i]; });
+    }
+    place();
+  };
+
+  let best = bands.map((band) => [...band]);
+  let fewest = crossings();
+  for (let sweep = 0; sweep < ORDER_SWEEPS && fewest > 0; sweep++) {
+    for (const towards of ["left", "right"] as const) {
+      for (let i = 0; i <= lastColumn; i++) sortColumn(towards === "left" ? i : lastColumn - i, towards);
+      const now = crossings();
+      if (now < fewest) {
+        fewest = now;
+        best = bands.map((band) => [...band]);
+      }
+    }
+  }
+  best.forEach((band, i) => { bands[i] = band; });
+  place();
+}

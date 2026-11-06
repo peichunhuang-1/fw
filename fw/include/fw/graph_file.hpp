@@ -7,7 +7,9 @@
 // on_crash: restart parses but warns that fw_agent (M4) carries it out.
 
 #include <optional>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fw/container.hpp"
@@ -23,12 +25,18 @@ struct GraphFile {
     std::string ros_distro;
     bool use_sim_time = false;
     std::string mode = "service";
+    // Where the graph's items are written, for diagnostics: "block:<name>", "box:<name>", "resource:<name>",
+    // "edge:<from> -> <to>"; line and column are 1-based
+    std::map<std::string, std::pair<int, int>> positions;
+    // Fills the diagnostic's line and column from the first item it names that is written in the file
+    void locate(Diagnostic& d) const;
 };
 
 struct GraphFileResult {
     std::optional<GraphFile> graph;  // set when there are no errors
     std::vector<std::string> errors;
     std::vector<std::string> warnings;
+    std::vector<Diagnostic> diagnostics;  // the same, with their line and column
 };
 
 // Reads and parses a graph file; the project root is found from its location

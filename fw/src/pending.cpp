@@ -61,6 +61,7 @@ std::string stamp_now() {
 }
 
 bool selected(const std::string& file, const PendingEntry& e, const PendingFilter& f) {
+    if (f.only) return f.only->count({file, e.scope, e.group}) > 0;
     return (f.file.empty() || f.file == file) && (f.scope.empty() || f.scope == e.scope) && (f.group.empty() || f.group == e.group);
 }
 

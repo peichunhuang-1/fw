@@ -1,0 +1,16 @@
+# The base image of a fw version (§4.9): ROS 2 Humble, fw and the editor's .vsix. Every project's .devcontainer starts FROM it.
+# Built by docker/build_base.sh, which puts the .deb and the .vsix in the context.
+FROM ros:humble-ros-base
+ARG VERSION
+COPY fw-humble.deb /tmp/fw-humble.deb
+COPY fw-editor.vsix /usr/local/share/fw/fw-editor.vsix
+COPY base_entrypoint.sh /fw_entrypoint.sh
+RUN apt-get update && apt-get install -y --no-install-recommends /tmp/fw-humble.deb \
+    && rm -rf /var/lib/apt/lists/* /tmp/fw-humble.deb \
+    && test "$(dpkg-query -W -f='${Version}' fw-humble)" = "$VERSION" \
+    && printf 'source /opt/ros/humble/setup.bash\nsource /opt/fw/setup.bash\n' >> /etc/bash.bashrc \
+    && useradd --create-home --shell /bin/bash --uid 1000 fw \
+    && echo 'fw ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/fw \
+    && chmod 0440 /etc/sudoers.d/fw
+ENTRYPOINT ["/fw_entrypoint.sh"]
+CMD ["bash"]

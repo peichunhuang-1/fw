@@ -1,0 +1,11 @@
+# Expect: an error at the edge's line about ghost; the canvas shows only the two blocks and leaves that edge out
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      a: { algorithm: fw/Not }
+      b: { algorithm: fw/Not }
+edges:
+  - a.out -> b.a
+  - b.out -> ghost.in

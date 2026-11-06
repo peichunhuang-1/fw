@@ -1,0 +1,1081 @@
+// The parts that need no VS Code
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as net from "node:net";
+import * as os from "node:os";
+import * as path from "node:path";
+import test from "node:test";
+import { readCheckOutput, runCheck } from "../src/check";
+import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports";
+import { addBlock, addBox, addEdge, addResource, boxNames, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock } from "../src/graph_edits";
+import type { EditResult } from "../src/graph_edits";
+import { parseGraph } from "../src/graph_model";
+import { manifestStamp } from "../src/manifest";
+import { AgentClient, agentSocket } from "../src/agent_client";
+import type { BoxInfo } from "../src/agent_client";
+import { edgesInFocus } from "../src/edge_focus";
+import type { EdgeFocus } from "../src/edge_focus";
+import { addSample, blockLive, dropsOf, edgeLive, edgeText, healthOf, NO_LIVE, removeBox, settleAsked, tapOf } from "../src/live_stats";
+import type { BoxStatsJson, Live } from "../src/live_stats";
+import { baseImage, createProject, dockerNewArgs, packageNameProblem } from "../src/project_create";
+import { isFwLaunch, runView } from "../src/run_state";
+import { configFilesOf, pendingGroups, unitKey } from "../src/pending_view";
+import type { PendingLine } from "../src/pending_view";
+import { layoutPath, readLayoutText, writeLayoutText } from "../src/layout";
+import { readManifest } from "../src/manifest";
+import { ProjectEnv } from "../src/project_env";
+
+const HEAD = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n";
+const names = (ports: { name: string }[]) => ports.map((p) => p.name);
+
+function parse(text: string) {
+  const r = parseGraph(text);
+  assert.ok(r.graph, "should parse");
+  return r.graph!;
+}
+
+test("all three ways of writing an edge", () => {
+  const g = parse(HEAD + `      a: { driver: cam }
+      b: { algorithm: fw/Not }
+      c: { algorithm: fw/Not }
+edges:
+  - a.out -> b.x
+  - a.out -> [b.y, c.x]
+  - { from: b.out, to: c.y, qos: { depth: 1 } }
+  - { from: b.out, to: [c.z] }
+`);
+  assert.deepEqual(g.edges.map((e) => e.id), ["a.out -> b.x", "a.out -> b.y", "a.out -> c.x", "b.out -> c.y", "b.out -> c.z"]);
+  const b = g.blocks.find((x) => x.id === "b")!;
+  assert.deepEqual([b.kind, b.type, b.box], ["algorithm", "fw/Not", "main"]);
+  assert.deepEqual([names(b.inputs), names(b.outputs)], [["x", "y"], ["out"]]);
+});
+
+test("a URI is one node with no port, and its text stays whole", () => {
+  const g = parse(HEAD + `      a: { algorithm: fw/Not }
+edges:
+  - config://cam.yaml#/left.x -> a.params
+  - a.out -> out://logs/a.mcap
+`);
+  assert.deepEqual(g.uris.map((u) => u.id), ["config://cam.yaml#/left.x", "out://logs/a.mcap"]);
+  assert.equal(g.edges[0].source, "config://cam.yaml#/left.x");
+  assert.equal(g.edges[0].sourcePort, null);
+  assert.equal(g.edges[0].targetPort, "params");
+});
+
+test("an edge to something not in the file is left to fw check", () => {
+  const g = parse(HEAD + "      a: { algorithm: fw/Not }\nedges:\n  - a.out -> ghost.in\n  - no arrow\n  - { from: 1 }\n");
+  assert.deepEqual(g.edges, []);
+  assert.deepEqual(g.blocks[0].outputs, []);
+});
+
+test("text that is valid YAML but not yet a graph shows what there is", () => {
+  assert.deepEqual(parse("").blocks, []);
+  assert.deepEqual(parse("just text").blocks, []);
+  assert.deepEqual(parse("boxes: 3\nedges: {}\n").edges, []);
+  assert.equal(parse("boxes: { m: { blocks: { a: 1 } } }\n").blocks[0].kind, "");
+});
+
+test("a YAML error is an error, not an empty graph", () => {
+  const r = parseGraph("a: [\n");
+  assert.equal(r.graph, null);
+  assert.ok(r.error);
+});
+
+test("columns follow the flow, and a cycle still ends", () => {
+  const g = parse(HEAD + `      a: { algorithm: x }
+      b: { algorithm: x }
+      c: { algorithm: x }
+      d: { algorithm: x }
+edges:
+  - a.o -> b.i
+  - b.o -> c.i
+  - a.o -> c.j
+  - c.o -> b.j
+`);
+  const x = (id: string) => g.blocks.find((b) => b.id === id)!.x;
+  assert.equal(x("a"), 0);
+  assert.equal(x("d"), 0);
+  assert.ok(x("b") > x("a") && x("c") > x("b"));
+  const firstColumn = g.blocks.filter((b) => b.x === 0);
+  assert.notEqual(firstColumn[0].y, firstColumn[1].y);
+});
+
+test("a column changes order when that crosses fewer edges", () => {
+  const g = parse(HEAD + `      a: { algorithm: x }
+      b: { algorithm: x }
+      y: { algorithm: x }
+      z: { algorithm: x }
+edges:
+  - a.o -> z.i
+  - b.o -> y.i
+`);
+  const y = (id: string) => g.blocks.find((b) => b.id === id)!.y;
+  assert.ok(y("a") < y("b"), "the first column stays in file order");
+  assert.ok(y("z") < y("y"), "z goes up to a");
+});
+
+test("a column keeps file order when nothing crosses, even if another order would look as good", () => {
+  const g = parse(HEAD + `      a: { algorithm: x }
+      y: { algorithm: x }
+      z: { algorithm: x }
+edges:
+  - a.o -> y.i
+  - a.o -> z.i
+`);
+  const y = (id: string) => g.blocks.find((b) => b.id === id)!.y;
+  assert.ok(y("y") < y("z"));
+});
+
+test("a port's height counts when ordering, not only the node's", () => {
+  const g = parse(HEAD + `      a: { algorithm: x }
+      b: { algorithm: x }
+      y: { algorithm: x }
+      z: { algorithm: x }
+edges:
+  - a.o -> z.i
+  - b.o -> y.i
+  - a.p -> z.j
+`);
+  const y = (id: string) => g.blocks.find((b) => b.id === id)!.y;
+  assert.ok(y("z") < y("y"));
+});
+
+test("ordering leaves alone what the layout places, and a cycle does not stop it", () => {
+  const text = HEAD + `      a: { algorithm: x }
+      b: { algorithm: x }
+      y: { algorithm: x }
+      z: { algorithm: x }
+edges:
+  - a.o -> z.i
+  - b.o -> y.i
+  - z.o -> a.j
+`;
+  const placed = parseGraph(text, null, { y: { x: 300, y: 0 }, z: { x: 300, y: 200 } }).graph!;
+  const at = (id: string) => placed.blocks.find((b) => b.id === id)!;
+  assert.deepEqual([at("y").y, at("z").y], [0, 200], "as the layout says, crossing or not");
+  const free = parse(text);
+  assert.equal(new Set(free.blocks.map((b) => `${b.x},${b.y}`)).size, 4, "every node gets a place of its own");
+});
+
+test("only the columns inside a band change: bands stay in file order", () => {
+  const g = parse(`boxes:
+  p:
+    blocks:
+      a: { driver: d }
+      b: { driver: d }
+  q:
+    blocks:
+      y: { algorithm: e }
+      z: { algorithm: e }
+edges:
+  - a.o -> z.i
+  - b.o -> y.i
+`);
+  const y = (id: string) => g.blocks.find((b) => b.id === id)!.y;
+  assert.ok(y("z") < y("y"), "ordered");
+  assert.ok(Math.max(y("a"), y("b")) < Math.min(y("y"), y("z")), "still below the first band");
+});
+
+test("focus: a node, a port, an edge, and several at once", () => {
+  const edges = [
+    { id: "a.o -> b.i", from: "a.o", to: "b.i", source: "a", sourcePort: "o", target: "b", targetPort: "i", crossesBoxes: false },
+    { id: "a.p -> c.i", from: "a.p", to: "c.i", source: "a", sourcePort: "p", target: "c", targetPort: "i", crossesBoxes: false },
+    { id: "b.o -> c.j", from: "b.o", to: "c.j", source: "b", sourcePort: "o", target: "c", targetPort: "j", crossesBoxes: false },
+  ];
+  const ids = (focus: EdgeFocus[]) => [...edgesInFocus(edges, focus)].sort();
+  assert.deepEqual(ids([{ kind: "node", id: "a" }]), ["a.o -> b.i", "a.p -> c.i"], "out of it");
+  assert.deepEqual(ids([{ kind: "node", id: "b" }]), ["a.o -> b.i", "b.o -> c.j"], "in and out");
+  assert.deepEqual(ids([{ kind: "port", node: "a", port: "p", side: "out" }]), ["a.p -> c.i"]);
+  assert.deepEqual(ids([{ kind: "port", node: "c", port: "j", side: "in" }]), ["b.o -> c.j"]);
+  assert.deepEqual(ids([{ kind: "port", node: "b", port: "i", side: "out" }]), [], "the same name on the other side is another port");
+  assert.deepEqual(ids([{ kind: "edge", id: "a.p -> c.i" }]), ["a.p -> c.i"]);
+  assert.deepEqual(ids([{ kind: "edge", id: "a.p -> c.i" }, { kind: "node", id: "b" }]).length, 3);
+  assert.deepEqual(ids([]), []);
+  assert.deepEqual(ids([{ kind: "node", id: "gone" }]), [], "what is no longer there lights nothing");
+});
+
+test("what a build leaves is noticed, merged or not, and nothing else counts", () => {
+  const install = fs.mkdtempSync(path.join(os.tmpdir(), "fw-stamp-"));
+  const write = (rel: string, text = "{}") => {
+    fs.mkdirSync(path.dirname(path.join(install, rel)), { recursive: true });
+    fs.writeFileSync(path.join(install, rel), text);
+  };
+  try {
+    const empty = manifestStamp(install);
+    assert.equal(empty, "");
+    assert.equal(manifestStamp(path.join(install, "not_there")), "", "no install yet");
+    write("share/ament_index/resource_index/x");
+    write("setup.bash");
+    write("share/other/package.xml");
+    assert.equal(manifestStamp(install), "", "not a manifest");
+    write("share/merged/fw_manifest.json");
+    const merged = manifestStamp(install);
+    assert.ok(merged.includes("share/merged/fw_manifest.json"));
+    write("pkg/share/pkg/fw_manifest.json");
+    const both = manifestStamp(install);
+    assert.ok(both.includes("pkg/share/pkg/fw_manifest.json") && both.includes("share/merged"));
+    write("pkg/share/pkg/fw_manifest.json", "{ longer }");
+    assert.notEqual(manifestStamp(install), both, "rebuilt");
+    fs.rmSync(path.join(install, "pkg"), { recursive: true });
+    assert.equal(manifestStamp(install), merged, "removed");
+  } finally {
+    fs.rmSync(install, { recursive: true, force: true });
+  }
+});
+
+test("Run and Stop: what the agent says and what we started", () => {
+  const box = (launch_pid: number | null, sha256 = "s"): BoxInfo => ({ box: "b", pid: 1, graph: "/g", sha256, launch_pid });
+  const view = (over: Partial<Parameters<typeof runView>[0]>) =>
+    runView({ childAlive: false, stopping: false, boxes: [], textSha: "s", exit: null, failure: null, agentFailure: null, crashes: [], ...over });
+  assert.deepEqual([view({}).state, view({}).canRun, view({}).canStop], ["idle", true, false]);
+  const starting = view({ childAlive: true });
+  assert.deepEqual([starting.state, starting.canRun, starting.canStop], ["starting", false, true], "before its boxes appear it can still be stopped");
+  const running = view({ childAlive: true, boxes: [box(5)] });
+  assert.deepEqual([running.state, running.canStop, running.stale], ["running", true, false]);
+  assert.equal(view({ boxes: [box(5)] }).canStop, true, "after a reload, by the number it reported");
+  const outside = view({ boxes: [box(null)] });
+  assert.deepEqual([outside.state, outside.canRun, outside.canStop, outside.external], ["running", false, false, true]);
+  const stopping = view({ stopping: true, boxes: [box(5)] });
+  assert.deepEqual([stopping.state, stopping.canStop, stopping.canRun], ["stopping", false, false], "one signal only");
+  assert.equal(view({ stopping: true, childAlive: true }).state, "stopping", "its boxes are gone, it is not");
+  assert.equal(view({ stopping: true }).state, "idle");
+  assert.equal(view({ boxes: [box(5, "other")] }).stale, true);
+  assert.equal(view({ exit: "e", childAlive: true }).exit, null, "only once it is over");
+  assert.equal(view({ exit: "e" }).exit, "e");
+});
+
+test("only a fw launch gets the signal", () => {
+  assert.ok(isFwLaunch("/opt/fw/bin/fw launch /p/g.graph.yaml"));
+  assert.ok(isFwLaunch("fw launch g.yaml"));
+  assert.ok(isFwLaunch("node fake.js fw launch /g"));
+  assert.ok(!isFwLaunch(""));
+  assert.ok(!isFwLaunch("sleep 30"));
+  assert.ok(!isFwLaunch("/usr/bin/python3 ros2 launch g.launch.py"));
+  assert.ok(!isFwLaunch("/x/myfw launch g"));
+});
+
+test("the agent's socket: where fw_agent puts it", () => {
+  assert.equal(agentSocket({ XDG_RUNTIME_DIR: "/run/user/7" }, 7), "/run/user/7/fw/agent.sock");
+  assert.equal(agentSocket({}, 7), "/tmp/fw-7/agent.sock");
+  assert.equal(agentSocket({ XDG_RUNTIME_DIR: "" }, 7), "/tmp/fw-7/agent.sock");
+});
+
+test("the agent's connection: replies in order, pushes apart, and it comes back", async () => {
+  const dir = fs.mkdtempSync("/tmp/fw-ac-");
+  const file = path.join(dir, "fw", "agent.sock");
+  fs.mkdirSync(path.dirname(file));
+  const seen: string[] = [];
+  const sockets: net.Socket[] = [];
+  let boxesNow = [{ box: "a", pid: 1, graph: "/g", sha256: "s", launch_pid: null }];
+  const listen = () => net.createServer((s) => {
+    sockets.push(s);
+    s.setEncoding("utf8");
+    let buffer = "";
+    s.on("error", () => {});
+    s.on("data", (d: string) => {
+      buffer += d;
+      for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
+        const m = JSON.parse(buffer.slice(0, end));
+        buffer = buffer.slice(end + 1);
+        seen.push(m.op);
+        // A push in the middle must not be taken for the reply; lines may come apart too
+        if (m.op === "subscribe") s.write(JSON.stringify({ ok: true, boxes: boxesNow, crashes: [{ box: "old", pid: 7, graph: "/g", time: 1 }] }) + "\n");
+        else { s.write('{"op":"stats","box":"a"}\n{"ok"'); s.write(`:true,"said":${JSON.stringify(m.op)}}\n`); }
+      }
+    });
+  }).listen(file);
+  let server = listen();
+  await new Promise((r) => server.once("listening", r));
+  const pushes: unknown[] = [];
+  const client = new AgentClient(async () => ({ XDG_RUNTIME_DIR: dir }), () => {}, (m) => pushes.push(m.op));
+  const until = async (ok: () => boolean) => {
+    for (const end = Date.now() + 5000; !ok(); ) {
+      assert.ok(Date.now() < end, "in time");
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+  try {
+    client.open();
+    await until(() => client.boxes.length === 1);
+    assert.deepEqual(await Promise.all([client.request({ op: "one" }), client.request({ op: "two" })]).then((r) => r.map((x) => x.said)), ["one", "two"]);
+    assert.deepEqual(pushes, ["stats", "stats"]);
+    sockets[0].write(JSON.stringify({ op: "box_up", info: { box: "b", pid: 2, graph: "/g", sha256: "s", launch_pid: 9 } }) + "\n");
+    await until(() => client.boxes.length === 2);
+    assert.deepEqual(client.crashes.map((c) => c.box), ["old"], "from the reply");
+    sockets[0].write(JSON.stringify({ op: "box_down", box: "a", pid: 1, crashed: true, crash: { box: "a", pid: 1, graph: "/g", time: 2 } }) + "\n");
+    await until(() => client.boxes.length === 1);
+    assert.deepEqual(client.crashes.map((c) => c.box), ["old", "a"], "known before anyone is told that the boxes changed");
+    for (let pid = 10; pid < 60; ++pid) sockets[0].write(JSON.stringify({ op: "box_down", box: "c", pid, crashed: true, crash: { box: "c", pid, graph: "/g", time: 3 } }) + "\n");
+    await until(() => client.crashes.at(-1)?.pid === 59);
+    assert.deepEqual([client.crashes.length, client.crashes[0].pid], [50, 10], "as many as the agent keeps");
+    sockets[0].write(JSON.stringify({ op: "box_down", box: "d", pid: 60, crashed: true, crash: { box: "d", pid: 60, graph: "/other", time: 4 } }) + "\n");
+    await until(() => client.crashes.at(-1)?.pid === 60);
+    sockets[0].write(JSON.stringify({ op: "crashes_cleared", graph: "/g" }) + "\n");
+    await until(() => client.crashes.length === 1);
+    assert.equal(client.crashes[0].graph, "/other", "only that graph's");
+
+    // Gone: what is known stays until it is told otherwise, and a question fails at once
+    const waiting = client.request({ op: "lost" });
+    sockets[0].destroy();
+    server.close();
+    await waiting.catch(() => {});
+    await until(() => !client.connected);
+    assert.equal(client.boxes.length, 1);
+    await assert.rejects(client.request({ op: "x" }), /not connected/);
+
+    fs.rmSync(file, { force: true });
+    boxesNow = [];
+    server = listen();
+    await until(() => client.connected && client.boxes.length === 0);
+  } finally {
+    client.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a graph of only a cycle gets places too", () => {
+  const g = parse(HEAD + "      a: { algorithm: x }\n      b: { algorithm: x }\nedges:\n  - a.o -> b.i\n  - b.o -> a.i\n");
+  assert.notEqual(g.blocks[0].x, g.blocks[1].x);
+});
+
+function ok(r: EditResult): string {
+  assert.ok("text" in r, "error" in r ? r.error : "");
+  return r.text;
+}
+
+// Aligned, commented, in every form an edge can take
+const HAND = `version: 1 # keep
+ros_distro: humble
+boxes:
+  main:
+    workers: 2
+    blocks:
+      cam:   { driver: x }   # aligned
+      gate:  { algorithm: fw/Gate,
+               init: { when: true } }
+    # the end of the box
+edges:
+  - cam.a -> gate.in   # one
+  - gate.out -> [n.a, n.b, cam.q]
+  - from: cam.x
+    to:
+      - n.c
+      - gate.d
+    qos: { depth: 1 }
+  - { from: cam.y, to: [n.z, gate.y] }
+# after edges
+taps:
+  - { output: gate.out, record: true }
+  - { output: cam.a, record: true }
+`;
+
+// Everything else stays byte for byte: only these lines are gone, and only these are new
+function assertLines(before: string, after: string, gone: string[], added: string[]) {
+  const a = before.split("\n"), b = after.split("\n");
+  assert.deepEqual(a.filter((l) => !b.includes(l)), gone);
+  assert.deepEqual(b.filter((l) => !a.includes(l)), added);
+  assert.deepEqual(a.filter((l) => b.includes(l)), b.filter((l) => a.includes(l)), "the order stays");
+}
+
+test("adding touches one line, under what is there", () => {
+  assertLines(HAND, ok(addBlock(HAND, null, "n", "algorithm", "fw/Not")), [], ["      n: { algorithm: fw/Not }"]);
+  const block = ok(addBlock(HAND, "main", "n", "driver", "x"));
+  assert.ok(block.includes("init: { when: true } }\n      n: { driver: x }\n    # the end of the box\n"));
+  const edge = ok(addEdge(HAND, "n.out", "gate.when"));
+  assert.ok(edge.includes("to: [n.z, gate.y] }\n  - n.out -> gate.when\n# after edges\n"));
+  assertLines(HAND, ok(addResource(HAND, "main", "r", "type: a/B")), [], ["    resources:", "      r: { type: a/B }"]);
+  assert.equal(ok(addEdge(HAND, "cam.a", "gate.in")), HAND, "already there");
+  assert.equal(ok(addEdge(HAND, "gate.out", "n.b")), HAND, "already there, in a list");
+});
+
+test("adding to what is empty, missing or on one line", () => {
+  assert.equal(ok(addBlock("", null, "n", "driver", "x")), "boxes:\n  main:\n    blocks:\n      n: { driver: x }\n");
+  assert.equal(ok(addEdge("version: 1", "a.b", "c.d")), "version: 1\nedges:\n  - a.b -> c.d\n");
+  assert.equal(ok(addEdge("edges: []\n", "a.b", "c.d")), "edges:\n  - a.b -> c.d\n");
+  assert.equal(ok(addEdge("edges: # none\nx: 1\n", "a.b", "c.d")), "edges: # none\n  - a.b -> c.d\nx: 1\n");
+  assert.equal(ok(addEdge("edges:\n- a.b -> c.d\n", "e.f", "g.h")), "edges:\n- a.b -> c.d\n- e.f -> g.h\n");
+  assert.equal(ok(addEdge("edges: [a.b -> c.d]\n", "e.f", "g.h")), "edges: [a.b -> c.d, e.f -> g.h]\n");
+  assert.equal(ok(addEdge("edges: [a.b -> c.d]\n", "config://x,y", "g.h")), 'edges: [a.b -> c.d, "config://x,y -> g.h"]\n');
+  assert.equal(ok(addBlock("boxes: { m: { blocks: { a: { driver: x } } } }\n", null, "n", "driver", "y")),
+    "boxes: { m: { blocks: { a: { driver: x }, n: { driver: y } } } }\n");
+  assert.equal(ok(addBlock("boxes: { m: { workers: 1 } }\n", null, "n", "driver", "y")),
+    "boxes: { m: { workers: 1, blocks: { n: { driver: y } } } }\n");
+  assert.equal(ok(addBlock("boxes:\n  m:\n    blocks: {}  # none\n", "m", "n", "driver", "y")), "boxes:\n  m:\n    blocks:\n      n: { driver: y }  # none\n");
+  assert.equal(ok(addEdge("edges:\r\n  - a.b -> c.d\r\n", "e.f", "g.h")), "edges:\r\n  - a.b -> c.d\r\n  - e.f -> g.h\r\n");
+});
+
+test("what cannot be added says why", () => {
+  assert.match((addBlock(HAND, null, "cam", "driver", "x") as { error: string }).error, /already/);
+  assert.match((addBlock(HAND, "nope", "n", "driver", "x") as { error: string }).error, /no box 'nope'/);
+  assert.match((addBlock("a: [\n", null, "n", "driver", "x") as { error: string }).error, /not valid YAML/);
+  assert.match((addEdge("just text\n", "a.b", "c.d") as { error: string }).error, /top of a graph/);
+  assert.match((addEdge("edges: 3\n", "a.b", "c.d") as { error: string }).error, /'edges'/);
+});
+
+test("removing a block takes its edges and taps, and nothing else", () => {
+  const after = ok(remove(HAND, { nodes: ["gate"], edges: [] }));
+  assertLines(HAND, after,
+    ["      gate:  { algorithm: fw/Gate,", "               init: { when: true } }", "  - cam.a -> gate.in   # one", "  - gate.out -> [n.a, n.b, cam.q]",
+     "      - gate.d", "  - { from: cam.y, to: [n.z, gate.y] }", "  - { output: gate.out, record: true }"],
+    ["  - { from: cam.y, to: [n.z] }"]);
+});
+
+test("removing an edge written with others leaves the others", () => {
+  const after = ok(remove(HAND, { nodes: [], edges: [{ from: "gate.out", to: "n.b" }, { from: "cam.x", to: "n.c" }, { from: "cam.y", to: "n.z" }] }));
+  assertLines(HAND, after,
+    ["  - gate.out -> [n.a, n.b, cam.q]", "      - n.c", "  - { from: cam.y, to: [n.z, gate.y] }"],
+    ["  - gate.out -> [n.a, cam.q]", "  - { from: cam.y, to: [gate.y] }"]);
+  assert.equal(ok(remove("edges:\n  - a.b -> c.d\n  - e.f -> g.h # x\n", { nodes: [], edges: [{ from: "e.f", to: "g.h" }] })), "edges:\n  - a.b -> c.d\n");
+  assert.equal(ok(remove("edges:\n  - from: a.b\n    to: [c.d]\n    qos: { depth: 1 }\nx: 1\n", { nodes: [], edges: [{ from: "a.b", to: "c.d" }] })), "edges: []\nx: 1\n");
+  assert.equal(ok(remove("edges: [a.b -> c.d, e.f -> g.h]\n", { nodes: [], edges: [{ from: "a.b", to: "c.d" }] })), "edges: [e.f -> g.h]\n");
+});
+
+test("what is left empty is still the right kind for fw check", () => {
+  assert.equal(ok(remove("boxes:\n  m:\n    blocks:\n      a: { driver: x }\nedges:\n  - a.b -> c.d\ntaps:\n  - { output: a.b }\n", { nodes: ["a"], edges: [] })),
+    "boxes:\n  m:\n    blocks: {}\nedges: []\ntaps: []\n");
+  assert.equal(ok(remove("boxes: { m: { blocks: { a: { driver: x }, b: { driver: x } } } }\n", { nodes: ["a"], edges: [] })),
+    "boxes: { m: { blocks: { b: { driver: x } } } }\n");
+});
+
+test("removing a URI or a resource", () => {
+  const text = "boxes:\n  m:\n    resources:\n      r: { type: a/B }\n    blocks: {}\nresources:\n  q: { type: a/B }\nedges:\n  - config://a.yaml#/x -> b.p\n  - r -> b.q\n  - r.version -> b.v\n  - q -> b.w\ntaps:\n  - { resource: r, period: 1s }\n";
+  assert.ok(!ok(remove(text, { nodes: ["config://a.yaml#/x"], edges: [] })).includes("config://"));
+  const r = ok(remove(text, { nodes: ["r"], edges: [] }));
+  assert.equal(r, "boxes:\n  m:\n    resources: {}\n    blocks: {}\nresources:\n  q: { type: a/B }\nedges:\n  - config://a.yaml#/x -> b.p\n  - q -> b.w\ntaps: []\n");
+  assert.ok(ok(remove(text, { nodes: ["q"], edges: [] })).includes("resources: {}\nedges"));
+});
+
+test("renaming finds the name as a whole, wherever it is an endpoint", () => {
+  const text = "boxes:\n  m:\n    blocks:\n      a: { driver: x } # c\n      a_2: { driver: x }\n      b: { driver: x }\nedges:\n  - a.o -> [b.a, a_2.a]\n  - config://a.yaml#/a.x -> a.p\n  - { from: b.a, to: [a.q, x.a] }\n  - from: a.r\n    to: b.a\ntaps:\n  - { output: a.o }\n";
+  assert.equal(ok(rename(text, "a", "z")),
+    "boxes:\n  m:\n    blocks:\n      z: { driver: x } # c\n      a_2: { driver: x }\n      b: { driver: x }\nedges:\n  - z.o -> [b.a, a_2.a]\n  - config://a.yaml#/a.x -> z.p\n  - { from: b.a, to: [z.q, x.a] }\n  - from: z.r\n    to: b.a\ntaps:\n  - { output: z.o }\n");
+  assert.equal(ok(rename(text, "a", "a")), text);
+  assert.match((rename(text, "a", "b") as { error: string }).error, /already/);
+  assert.match((rename(text, "a", "1b") as { error: string }).error, /cannot be a name/);
+  assert.match((rename(text, "a", "b c") as { error: string }).error, /cannot be a name/);
+  assert.match((rename(text, "nope", "c") as { error: string }).error, /no 'nope'/);
+  const resource = "resources:\n  r: { type: a/B }\nedges:\n  - r -> b.q\n  - r.version -> b.r\ntaps:\n  - { resource: r, period: 1s }\n";
+  assert.equal(ok(rename(resource, "r", "s")), "resources:\n  s: { type: a/B }\nedges:\n  - s -> b.q\n  - s.version -> b.r\ntaps:\n  - { resource: s, period: 1s }\n");
+});
+
+test("a name for a new block", () => {
+  assert.equal(freshName("fw/Not", new Set()), "not_1");
+  assert.equal(freshName("fw/Not", new Set(["not_1", "not_3"])), "not_2");
+  assert.equal(freshName("ImagePub", new Set()), "image_pub_1");
+  assert.equal(freshName("3d-map", new Set()), "b_3d_map_1");
+});
+
+test("the smallest change between two texts", () => {
+  assert.equal(minimalChange("abc", "abc"), null);
+  assert.deepEqual(minimalChange("abXc", "abYZc"), { start: 2, end: 3, text: "YZ" });
+  assert.deepEqual(minimalChange("aaa", "aaaa"), { start: 3, end: 3, text: "a" });
+  assert.deepEqual(minimalChange("aaaa", "aaa"), { start: 3, end: 4, text: "" });
+});
+
+const BOXES = `version: 1
+boxes:
+  sense:   # the sensors
+    workers: 2
+    blocks:
+      cam:   { driver: stereo }   # left and right
+      gate:
+        algorithm: fw/Gate
+        # stays with it
+        init: { when: true }
+    resources:
+      map: { type: sample/Counts }
+  act:
+    blocks:
+      motor: { driver: motor }
+edges:
+  - cam.left -> gate.in
+  - gate.out -> motor.x
+  - map -> gate.counts
+taps:
+  - { output: gate.out, publish: true }
+`;
+
+test("a new box has its own lines, and says what it cannot be", () => {
+  assert.equal(ok(addBox(BOXES, "plan")), BOXES.replace("edges:", "  plan:\n    blocks: {}\nedges:"));
+  assert.equal(ok(addBox("version: 1\n", "main")), "version: 1\nboxes:\n  main:\n    blocks: {}\n");
+  assert.match((addBox(BOXES, "act") as { error: string }).error, /already/);
+  assert.match((addBox(BOXES, "2x") as { error: string }).error, /cannot be a box's name/);
+  assert.match((addBox(BOXES, "_x") as { error: string }).error, /cannot be a box's name/);
+  const one = addBlock(ok(addBox(BOXES, "plan")), "plan", "p", "algorithm", "fw/Not");
+  assert.ok(ok(one).includes("  plan:\n    blocks:\n      p: { algorithm: fw/Not }\n"));
+});
+
+test("a block from the palette may come with a new box, which must be new", () => {
+  assert.ok(ok(addBlock(BOXES, "plan", "p", "algorithm", "fw/Not", true)).includes("  plan:\n    blocks:\n      p: { algorithm: fw/Not }\n"));
+  assert.match((addBlock(BOXES, "act", "p", "algorithm", "fw/Not", true) as { error: string }).error, /already/);
+  assert.ok(ok(addResource(BOXES, "plan", "r", "type: x/Y", true)).includes("  plan:\n    resources:\n      r: { type: x/Y }\n"));
+});
+
+test("renaming a box changes its key only", () => {
+  assert.equal(ok(renameBox(BOXES, "act", "drive")), BOXES.replace("  act:", "  drive:"));
+  assert.match((renameBox(BOXES, "act", "sense") as { error: string }).error, /already/);
+  assert.match((renameBox(BOXES, "nope", "x") as { error: string }).error, /no box/);
+  assert.equal(ok(renameBox(BOXES, "act", "act")), BOXES);
+});
+
+test("removing a box takes what is in it, with their edges and taps", () => {
+  const after = ok(remove(BOXES, { nodes: [], edges: [], boxes: ["sense"] }));
+  assert.equal(after, `version: 1
+boxes:
+  act:
+    blocks:
+      motor: { driver: motor }
+edges: []
+taps: []
+`);
+  const last = ok(remove(after, { nodes: [], edges: [], boxes: ["act"] }));
+  assert.ok(last.includes("boxes: {}"));
+  assert.deepEqual(boxNames(last), []);
+});
+
+test("a move takes the entry's lines along, comments included, and nothing else changes", () => {
+  const a = ok(moveToBox(BOXES, ["cam"], "act"));
+  assert.ok(a.includes("      motor: { driver: motor }\n      cam:   { driver: stereo }   # left and right\n"));
+  assert.ok(!a.split("act:")[0].includes("cam:"));
+  const b = ok(moveToBox(BOXES, ["gate"], "act"));
+  assert.ok(b.includes("      motor: { driver: motor }\n      gate:\n        algorithm: fw/Gate\n        # stays with it\n        init: { when: true }\n"));
+  assert.equal(ok(moveToBox(b, ["gate"], "sense")).split("\n").length, BOXES.split("\n").length, "and back: no lines lost");
+  // A resource goes to the box's resources, which may not exist yet
+  const c = ok(moveToBox(BOXES, ["map"], "act"));
+  assert.ok(c.includes("      motor: { driver: motor }\n    resources:\n      map: { type: sample/Counts }\n"));
+  assert.ok(c.includes("    resources: {}\n"), c);
+  // The last one out leaves the section the right kind, and the box stays
+  const d = ok(moveToBox(BOXES, ["motor"], "sense"));
+  assert.ok(d.includes("  act:\n    blocks: {}\n"), d);
+  assert.deepEqual(boxNames(d), ["sense", "act"]);
+  assert.equal(parse(d).boxes.length, 2);
+  // Already there, or nowhere to go
+  assert.equal(ok(moveToBox(BOXES, ["cam"], "sense")), BOXES);
+  assert.match((moveToBox(BOXES, ["cam"], "nope") as { error: string }).error, /no box/);
+  assert.match((moveToBox(BOXES, ["nope"], "act") as { error: string }).error, /no 'nope'/);
+  // Several at once are one change
+  const e = parse(ok(moveToBox(BOXES, ["cam", "gate", "map"], "act")));
+  assert.deepEqual(e.blocks.map((x) => x.box), ["act", "act", "act"]);
+  assert.equal(e.resources[0].box, "act");
+});
+
+test("a move between boxes written on one line", () => {
+  const flow = "version: 1\nboxes: { a: { blocks: { x: { driver: d }, y: { driver: e } } }, b: { blocks: { z: { driver: f } } } }\n";
+  const g = parse(ok(moveToBox(flow, ["x"], "b")));
+  assert.deepEqual(g.blocks.map((b) => [b.id, b.box]), [["y", "a"], ["z", "b"], ["x", "b"]]);
+  // Lines into a { } become one line
+  const mixed = "boxes:\n  a:\n    blocks:\n      x:\n        driver: d\n  b:\n    blocks: { z: { driver: f } }\n";
+  const m = ok(moveToBox(mixed, ["x"], "b"));
+  assert.ok(m.includes("blocks: { z: { driver: f }, x: { driver: d } }"), m);
+  // One line into lines keeps to one line
+  const other = "boxes:\n  a:\n    blocks: { x: { driver: d }, y: { driver: e } }\n  b:\n    blocks:\n      z: { driver: f }\n";
+  assert.ok(ok(moveToBox(other, ["x"], "b")).includes("      z: { driver: f }\n      x: { driver: d }\n"));
+  // Boxes next to each other, the entry just above the new place
+  const near = "boxes:\n  a:\n    blocks:\n      x: { driver: d }\n      y: { driver: e }\n  b:\n    blocks:\n      z: { driver: f }\n";
+  assert.deepEqual(parse(ok(moveToBox(near, ["y"], "b"))).blocks.map((b) => [b.id, b.box]), [["x", "a"], ["z", "b"], ["y", "b"]]);
+  const near2 = "boxes:\n  a:\n    blocks:\n      x: { driver: d }\n  b:\n    blocks:\n      z: { driver: f }\n";
+  assert.deepEqual(parse(ok(moveToBox(near2, ["z"], "a"))).blocks.map((b) => [b.id, b.box]), [["x", "a"], ["z", "a"]]);
+});
+
+test("each box gets a band: frames do not overlap, the columns still follow the flow", () => {
+  const g = parse(`boxes:
+  p:
+    blocks:
+      a: { driver: d }
+      b: { algorithm: e }
+  q:
+    blocks:
+      c: { algorithm: f }
+      d: { algorithm: g }
+edges:
+  - a.o -> b.i
+  - b.o -> c.i
+  - c.o -> d.i
+  - config://x.yaml -> a.params
+`);
+  const at = (id: string) => [...g.blocks, ...g.uris].find((n) => n.id === id)!;
+  assert.ok(at("a").x < at("b").x && at("b").x < at("c").x && at("c").x < at("d").x, "columns");
+  assert.ok(at("config://x.yaml").y < at("a").y, "URIs on top");
+  assert.ok(at("c").y >= at("a").y + 100, "a band of its own");
+  assert.equal(at("c").y, at("d").y);
+  assert.deepEqual(g.edges.map((e) => e.crossesBoxes), [false, true, false, false]);
+});
+
+test("a new node stays in its box's band when the others are placed", () => {
+  const text = "boxes:\n  p:\n    blocks:\n      a: { driver: d }\n      n: { driver: e }\n  q:\n    blocks:\n      b: { driver: f }\n";
+  const r = parseGraph(text, null, { a: { x: 0, y: 0 }, b: { x: 0, y: 500 } });
+  const n = r.graph!.blocks.find((x) => x.id === "n")!;
+  assert.ok(n.y > 0 && n.y < 500, `below a, above b: ${n.y}`);
+});
+
+test("only blocks in two boxes count as crossing; a block's handlers come from the manifest", () => {
+  const m = readManifest(JSON.stringify({ fw_manifest: 1, builtin: [], packages: [{ package: "p", blocks: [{
+    name: "x", kind: "algorithm", inputs: [], outputs: [], calls: [], serves: [], resources: [],
+    handlers: [{ name: "on_a", kind: "data", triggers: ["a"], uses: [{ port: "b", optional: true }], emits: ["o"], calls: [], resources: [] }],
+    options: { reentrant: true, threads: 3 },
+  }] }] }));
+  assert.ok(typeof m !== "string");
+  const g = parseGraph("boxes:\n  p:\n    blocks:\n      a: { algorithm: x }\n      b: { algorithm: x, threads: 5 }\nedges:\n  - config://c.yaml -> a.i\n", m).graph!;
+  assert.equal(g.edges[0].crossesBoxes, false);
+  assert.equal(g.blocks[0].threads, 3);
+  assert.equal(g.blocks[1].threads, 5, "the graph's override");
+  assert.equal(g.blocks[0].reentrant, true);
+  assert.deepEqual(g.blocks[0].handlers[0].uses, [{ port: "b", optional: true }]);
+});
+
+const MANIFEST = JSON.stringify({
+  fw_manifest: 1,
+  packages: [{
+    package: "p",
+    blocks: [
+      { name: "Plan", kind: "algorithm", inputs: [{ name: "g", type: "a/G" }], outputs: [{ name: "o", type: "a/O" }, { name: "t", type: "T", generic: true }],
+        calls: [{ name: "c", request: "a/Q", response: "a/R" }], serves: [{ name: "s", request: "a/Q", response: "a/R" }],
+        resources: [{ name: "m", type: "a/M" }, { name: "f", type: "fw/File" }] },
+      { name: "cam", kind: "driver", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
+      { name: "in", kind: "ros_input", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
+      { name: "cfg", kind: "fs_plugin", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
+    ],
+  }],
+  builtin: [{ name: "fw/Not", kind: "algorithm", inputs: [], outputs: [], calls: [], serves: [], resources: [] }],
+});
+
+test("the manifest gives the palette: blocks by the key they are written with, and the resource types in use", () => {
+  const m = readManifest(MANIFEST);
+  assert.ok(typeof m !== "string");
+  const line = (i: { group: string; section: string; key: string; name: string }) => `${i.group} ${i.section} ${i.key} ${i.name}`;
+  assert.deepEqual(m.palette.map(line), [
+    "p algorithm algorithm Plan", "p driver driver cam", "p ros ros in", "built-in algorithm algorithm fw/Not",
+    "p resource resource a/M", "p resource resource fw/File",
+  ]);
+  assert.match(readManifest("nope") as string, /no result/);
+  assert.match(readManifest('{"fw_manifest":2,"packages":[],"builtin":[]}') as string, /format 1, fw gave 2/);
+});
+
+test("ports: the manifest's first, then what edges use; types and what is not known", () => {
+  const m = readManifest(MANIFEST);
+  assert.ok(typeof m !== "string");
+  const r = parseGraph(HEAD + `      p: { algorithm: Plan }
+      x: { algorithm: nope }
+      tr: { transport: dds }
+edges:
+  - p.o -> x.a
+  - p.ghost -> tr.b
+`, m);
+  const blocks = new Map(r.graph!.blocks.map((b) => [b.id, b]));
+  const p = blocks.get("p")!;
+  assert.deepEqual(p.inputs.map((i) => [i.name, i.role, i.type]), [["g", "input", "a/G"], ["s", "serve", "a/Q -> a/R"], ["m", "resource", "a/M"], ["f", "resource", "fw/File"]]);
+  assert.deepEqual(p.outputs.map((o) => [o.name, o.role, o.generic, o.unknown]), [["o", "output", false, false], ["t", "output", true, false], ["c", "call", false, false], ["ghost", "output", false, true]]);
+  assert.equal(blocks.get("x")!.missing, true);
+  assert.equal(blocks.get("x")!.inputs[0].unknown, false);
+  assert.equal(blocks.get("tr")!.missing, false, "transports are not in manifests");
+  assert.equal(blocks.get("tr")!.inputs[0].unknown, false);
+  assert.equal(parse(HEAD + "      x: { algorithm: nope }\n").blocks[0].missing, false, "no manifest, nothing to say");
+});
+
+test("resources are nodes, whichever box or none, and only what fits one is an edge to it", () => {
+  const g = parse(`boxes:
+  m:
+    resources:
+      r: { type: a/B }
+      f: { plugin: data://x.db }
+    blocks:
+      a: { algorithm: x }
+resources:
+  q: { type: a/C }
+edges:
+  - r -> a.p
+  - r.version -> a.v
+  - f -> a.f
+  - f.version -> a.nope
+  - r.other -> a.nope
+  - a.o -> r
+  - a -> a.nope
+`);
+  assert.deepEqual(g.resources.map((r) => [r.id, r.box, r.type, r.version]), [["r", "m", "a/B", true], ["f", "m", "fw/File", false], ["q", null, "a/C", true]]);
+  assert.deepEqual(g.edges.map((e) => e.id), ["r -> a.p", "r.version -> a.v", "f -> a.f"]);
+  assert.equal(g.edges[0].sourcePort, null);
+  assert.equal(g.edges[1].sourcePort, "version");
+  assert.deepEqual(g.boxes, ["m"]);
+});
+
+test("the layout places what it names, and the rest goes below it", () => {
+  const r = parseGraph(HEAD + "      a: { algorithm: x }\n      b: { algorithm: x }\n      c: { algorithm: x }\n", null, { a: { x: 0, y: 500 }, zzz: { x: 9, y: 9 } });
+  const pos = new Map(r.graph!.blocks.map((b) => [b.id, [b.x, b.y]]));
+  assert.deepEqual(pos.get("a"), [0, 500]);
+  assert.equal(pos.get("b")![0], 0);
+  assert.ok(pos.get("b")![1] > 500);
+  assert.ok(pos.get("c")![1] > pos.get("b")![1]);
+});
+
+test("the layout file: sorted whole numbers; anything else reads as nothing", () => {
+  assert.equal(layoutPath("/g/foo.graph.yaml"), "/g/foo.graph.layout.json");
+  const text = writeLayoutText({ b: { x: 1.4, y: 2.6 }, a: { x: -3, y: 0 } });
+  assert.equal(text, '{\n  "version": 1,\n  "nodes": {\n    "a": {\n      "x": -3,\n      "y": 0\n    },\n    "b": {\n      "x": 1,\n      "y": 3\n    }\n  }\n}\n');
+  assert.deepEqual(readLayoutText(text), { a: { x: -3, y: 0 }, b: { x: 1, y: 3 } });
+  for (const bad of ["", "nope", "null", "[]", '{"version":2,"nodes":{"a":{"x":1,"y":1}}}', '{"version":1}', '{"version":1,"nodes":3}'])
+    assert.deepEqual(readLayoutText(bad), {}, bad);
+  assert.deepEqual(readLayoutText('{"version":1,"nodes":{"a":{"x":"1","y":1},"b":null,"c":{"x":1,"y":2}}}'), { c: { x: 1, y: 2 } });
+});
+
+test("reading fw check's output", () => {
+  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null });
+  const budget = { cores: 4, cores_declared: true, total: 2, boxes: [{ name: "p", workers: 2, threads: 2 }] };
+  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget });
+  assert.match(readCheckOutput("nonsense") as string, /no result/);
+  assert.match(readCheckOutput('{"fw_check":2,"diagnostics":[]}') as string, /format 1, fw gave 2/);
+});
+
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "fw-editor-unit-"));
+process.on("exit", () => fs.rmSync(scratch, { recursive: true, force: true }));
+
+function fakeFw(script: string): NodeJS.ProcessEnv {
+  const bin = fs.mkdtempSync(path.join(scratch, "bin-"));
+  fs.writeFileSync(path.join(bin, "fw"), "#!/bin/sh\n" + script + "\n", { mode: 0o755 });
+  return { PATH: `${bin}:${process.env.PATH}` };
+}
+
+const check = (env: NodeJS.ProcessEnv, signal = new AbortController().signal, timeoutMs = 10_000) =>
+  runCheck(path.join(scratch, "a.graph.yaml"), "text", env, signal, timeoutMs);
+
+test("the check gets the unsaved text and the file's path", async () => {
+  const env = fakeFw(`read -r line; printf '{"fw_check":1,"diagnostics":[{"message":"%s %s"}]}' "$line" "$4"; exit 1`);
+  const r = await runCheck(path.join(scratch, "a.graph.yaml"), "unsaved\n", env, new AbortController().signal);
+  assert.equal(r.diagnostics?.[0].message, `unsaved ${path.join(scratch, "a.graph.yaml")}`);
+});
+
+test("a check that hangs ends at its time limit, holding its pipes or not", async () => {
+  const start = Date.now();
+  const r = await check(fakeFw("sleep 30 & wait"), undefined, 100);
+  assert.match(r.failure!, /did not finish within 0.1 s/);
+  assert.ok(Date.now() - start < 5000);
+});
+
+test("a check that is not fw says what it printed", async () => {
+  const r = await check(fakeFw("echo nope >&2; exit 3"));
+  assert.match(r.failure!, /exit code 3\): nope/);
+});
+
+test("no fw is a clear failure", async () => {
+  const r = await check({ PATH: scratch });
+  assert.match(r.failure!, /not on the PATH/);
+});
+
+test("a stale check can be stopped", async () => {
+  const abort = new AbortController();
+  const pending = check(fakeFw("exec sleep 30"), abort.signal);
+  abort.abort();
+  await pending;
+});
+
+test("the setup script's variables, without what it prints, read again when it changes", async () => {
+  const script = path.join(scratch, "setup.bash");
+  const env = new ProjectEnv();
+  fs.writeFileSync(script, 'echo FW_NOISE=printed\nexport FW_A="one\ntwo"\n');
+  const first = await env.get(script);
+  assert.equal(first.env?.FW_A, "one\ntwo");
+  assert.equal(first.env?.FW_NOISE, undefined);
+  assert.equal(await env.get(script), await env.get(script), "cached");
+  fs.writeFileSync(script, "export FW_A=three\n");
+  fs.utimesSync(script, new Date(), new Date(Date.now() + 5000));
+  assert.equal((await env.get(script)).env?.FW_A, "three");
+});
+
+test("a setup script that fails, or is not there, says so", async () => {
+  const script = path.join(scratch, "bad.bash");
+  fs.writeFileSync(script, "echo broken >&2\nfalse\n");
+  const bad = await new ProjectEnv().get(script);
+  assert.match(bad.failure!, /failed \(exit code 1\): broken/);
+  const none = await new ProjectEnv().get(path.join(scratch, "none.bash"));
+  assert.match(none.failure!, /colcon build/);
+});
+
+// ---- What runs ----
+
+const noLatency = { count: 0, mean_ns: 0, p95_ns: 0, max_ns: 0 };
+const statsOf = (over: Partial<BoxStatsJson>): BoxStatsJson => ({ ports: [], remote_in: [], remote_out: [], outputs: [], handlers: [], calls: [], health: [], taps: [], resources: [], ...over });
+const port = (block: string, name: string, received: number, dropped = 0) => ({ block, port: name, received, dropped, coalesced: 0, discarded: 0 });
+const sample = (box: string, pid: number, at: number, over: Partial<BoxStatsJson>) => ({ box, pid, state: "active", at, stats: statsOf(over) });
+
+const LIVE_GRAPH = parse(`version: 1
+boxes:
+  one:
+    blocks:
+      a: { algorithm: fw/Not }
+      b: { algorithm: fw/Not }
+    resources:
+      r: { type: fw/int }
+  two:
+    blocks:
+      c: { algorithm: fw/Not }
+edges:
+  - a.out -> b.a
+  - a.out -> c.a
+  - r -> b.b
+  - b.out -> out://x.mcap
+  - c.out -> out://x.mcap:save
+  - config://p.yaml#/k -> c.b
+`);
+const liveEdge = (from: string, to: string) => LIVE_GRAPH.edges.find((e) => e.from === from && e.to === to)!;
+
+test("a rate takes two samples of one process, and a counter going back is not a rate", () => {
+  const edge = liveEdge("a.out", "b.a");
+  let live: Live = addSample(NO_LIVE, sample("one", 1, 1000, { ports: [port("b", "a", 10)] }));
+  assert.equal(edgeLive(LIVE_GRAPH, edge, live)!.rate, null);
+  live = addSample(live, sample("one", 1, 3000, { ports: [port("b", "a", 30)] }));
+  assert.equal(edgeLive(LIVE_GRAPH, edge, live)!.rate, 10);
+  assert.equal(edgeLive(LIVE_GRAPH, edge, addSample(live, sample("one", 1, 4000, { ports: [port("b", "a", 5)] })))!.rate, null, "configured again");
+  assert.equal(edgeLive(LIVE_GRAPH, edge, addSample(live, sample("one", 2, 4000, { ports: [port("b", "a", 50)] })))!.rate, null, "a new process");
+  assert.equal(removeBox(live, 2), live, "not there: the same");
+  assert.equal(removeBox(live, 1).size, 0);
+});
+
+test("an edge's drops are the receiving port's, and between boxes also what its subscription lost", () => {
+  const live = addSample(addSample(NO_LIVE,
+    sample("one", 1, 1000, { ports: [port("b", "a", 1), port("b", "b", 1, 9)] })),
+    sample("two", 2, 1000, { ports: [port("c", "a", 4, 2)], remote_in: [{ topic: "/fw/one/a/out", received: 4, lost: 5 }, { topic: "/fw/one/other/out", received: 4, lost: 100 }] }));
+  const within = edgeLive(LIVE_GRAPH, liveEdge("a.out", "b.a"), live)!;
+  assert.equal(dropsOf(within), 0, "another port's do not count");
+  const across = edgeLive(LIVE_GRAPH, liveEdge("a.out", "c.a"), live)!;
+  assert.deepEqual([across.dropped, across.lost], [2, 5]);
+  assert.equal(edgeText(across), "– /s · dropped 2 (queue full) · lost 5 (between boxes)");
+  assert.equal(edgeLive(LIVE_GRAPH, liveEdge("a.out", "c.a"), addSample(NO_LIVE, sample("one", 1, 1000, {}))), null, "its box does not run");
+  assert.equal(edgeLive(LIVE_GRAPH, liveEdge("r", "b.b"), addSample(NO_LIVE, sample("one", 1, 1000, {}))), null, "a resource has no queue");
+});
+
+test("an edge into a URI finds the plugin's instance, with the box in its name when several boxes use it", () => {
+  const plain = addSample(NO_LIVE, sample("one", 1, 1000, { ports: [port("out://x.mcap", "in", 3, 1), port("out://x.mcap", "save", 0)] }));
+  assert.equal(edgeLive(LIVE_GRAPH, liveEdge("b.out", "out://x.mcap"), plain)!.dropped, 1);
+  const joined = addSample(NO_LIVE, sample("two", 2, 1000, { ports: [port("out://x.mcap@two", "in", 3, 4), port("out://x.mcap@two", "save", 1, 6)] }));
+  assert.equal(edgeLive(LIVE_GRAPH, liveEdge("c.out", "out://x.mcap:save"), joined)!.dropped, 6, "the port it names");
+  const reading = addSample(NO_LIVE, sample("two", 2, 1000, { ports: [port("c", "b", 1, 8)] }));
+  assert.equal(edgeLive(LIVE_GRAPH, liveEdge("config://p.yaml#/k", "c.b"), reading)!.dropped, 8, "out of a URI: the block's port");
+});
+
+test("health is the node's, and of a URI's instances the worst", () => {
+  const h = (block: string, health: string, message = "") => ({ block, health, message, sources: [], restarts: 0 });
+  const live = addSample(addSample(NO_LIVE, sample("one", 1, 0, { health: [h("a", "ok"), h("out://x.mcap@one", "degraded", "dropped 3")] })), sample("two", 2, 0, { health: [h("out://x.mcap@two", "ok")] }));
+  assert.equal(healthOf(live, "a")!.health, "ok");
+  assert.equal(healthOf(live, "c"), null);
+  assert.deepEqual(healthOf(live, "out://x.mcap"), { health: "degraded", message: "dropped 3" });
+  assert.equal(healthOf(live, "out://x.mcap:save")!.health, "degraded", "the same instance");
+});
+
+test("the details: numbers of that block only", () => {
+  const live = addSample(addSample(NO_LIVE,
+    sample("one", 1, 0, { outputs: [{ block: "a", port: "out", sent: 0, age: noLatency }] })),
+    sample("one", 1, 1000, {
+      outputs: [{ block: "a", port: "out", sent: 8, age: { ...noLatency, count: 1, p95_ns: 2_000_000 } }, { block: "z", port: "out", sent: 1, age: noLatency }],
+      remote_out: [{ block: "a", port: "out", sent: 8, failed: 2 }],
+      handlers: [{ block: "a", handler: "on_a", calls: 4, exceptions: 1, exec_total_ns: 4000, exec_max_ns: 9 }],
+    }));
+  const d = blockLive(live, "a", "one")!;
+  assert.deepEqual(d.outputs, [{ port: "out", rate: 8, count: 8, note: "age p95 2.0 ms, failed to send 2" }]);
+  assert.equal(d.handlers[0].meanNs, 1000);
+  assert.equal(blockLive(live, "a", "two"), null);
+});
+
+test("a tap shows what was asked for until the statistics say so", () => {
+  const off = addSample(NO_LIVE, sample("one", 1, 0, {}));
+  assert.deepEqual(tapOf(off, "a.out"), { record: false, publish: false });
+  const on = addSample(NO_LIVE, sample("one", 1, 0, { taps: [{ block: "a", port: "out", record: false, publish: true }, { block: "r", port: "", record: true, publish: false }] }));
+  assert.deepEqual(tapOf(on, "a.out"), { record: false, publish: true });
+  assert.deepEqual(tapOf(on, "r"), { record: true, publish: false });
+  const asked = new Map([["a.out", { record: false, publish: true }]]);
+  assert.equal(settleAsked(asked, off), asked, "not yet");
+  assert.equal(settleAsked(asked, on).size, 0);
+  assert.equal(settleAsked(asked, NO_LIVE).size, 0, "nothing runs");
+});
+
+test("the files a graph reads are named by its config URIs, without fragment or port", () => {
+  assert.deepEqual([...configFilesOf(["config://a.yaml", "config://sub/b.yaml#/left", "config://c.yaml:out", "maps://site/", "calib://a.yaml"])].sort(),
+    ["a.yaml", "c.yaml", "sub/b.yaml"]);
+});
+
+test("pending lines become groups: this graph's first, marks per group and per line", () => {
+  const line = (over: Partial<PendingLine>): PendingLine =>
+    ({ file: "a.yaml", key: "/k", value: "2", now: "1", scope: "", group: "", persist: true, applied: true, conflict: false, ...over });
+  const groups = pendingGroups([
+    line({ file: "z.yaml", key: "/z" }),
+    line({ file: "other.yaml", key: "/o" }),
+    line({ key: "/b", group: "gains" }),
+    line({ key: "/a" }),
+    line({ key: "/c", group: "gains", conflict: true, applied: false, now: null }),
+    line({ key: "/d", scope: "/left" }),
+    line({ key: "/n", group: "debug", persist: false }),
+  ], new Set(["a.yaml", "z.yaml"]));
+  assert.deepEqual(groups.map((g) => [g.file, g.scope, g.group, g.elsewhere]), [
+    ["a.yaml", "", "", false],
+    ["a.yaml", "", "debug", false],
+    ["a.yaml", "", "gains", false],
+    ["a.yaml", "/left", "", false],
+    ["z.yaml", "", "", false],
+    ["other.yaml", "", "", true],
+  ]);
+  const gains = groups[2];
+  assert.equal(gains.conflict, true, "one line in conflict: the group is, as it is committed whole");
+  assert.deepEqual(gains.lines.map((l) => [l.key, l.now, l.conflict, l.proposal]), [["/b", "1", false, false], ["/c", null, true, true]]);
+  assert.equal(groups[1].persist, false);
+  assert.equal(new Set(groups.map(unitKey)).size, groups.length, "the default group and the file's root are groups of their own");
+});
+
+// ---- Replacing and scaffolding a block ----
+
+const portsBlock = (name: string, kind: string, inputs: [string, string, boolean?][], outputs: [string, string, boolean?][], extra: Record<string, unknown> = {}) => ({
+  name, kind,
+  inputs: inputs.map(([n, type, generic]) => ({ name: n, type, generic })),
+  outputs: outputs.map(([n, type, generic]) => ({ name: n, type, generic })),
+  calls: [], serves: [], resources: [], ...extra,
+});
+const REPLACE_MANIFEST = readManifest(JSON.stringify({ fw_manifest: 1, builtin: [portsBlock("fw/Gate", "algorithm", [["in", "T", true]], [["out", "T", true]])], packages: [{ package: "p", blocks: [
+  portsBlock("cam_live", "driver", [], [["image", "x/Image"], ["info", "x/Info"]]),
+  portsBlock("cam_replay", "driver", [], [["image", "x/Image"]]),
+  portsBlock("cam_gray", "driver", [], [["image", "x/Gray"]]),
+  portsBlock("cam_other", "driver", [], [["frame", "x/Image"]]),
+  portsBlock("sink", "algorithm", [["image", "x/Image"]], []),
+  portsBlock("fuse", "algorithm", [["a", "x/Image"]], [], { resources: [{ name: "store", type: "x/Store" }] }),
+  portsBlock("fuse2", "algorithm", [["a", "x/Image"]], [], { resources: [{ name: "store", type: "x/Other" }] }),
+  portsBlock("ask", "algorithm", [], [], { calls: [{ name: "plan", request: "x/R", response: "x/S" }] }),
+  portsBlock("serve", "algorithm", [], [], { serves: [{ name: "plan", request: "x/R", response: "x/S" }] }),
+] }] }));
+
+function replaceGraph(text: string) {
+  const r = parseGraph(text, REPLACE_MANIFEST as Exclude<typeof REPLACE_MANIFEST, string>);
+  assert.ok(r.graph);
+  return r.graph!;
+}
+const whys = (graph: ReturnType<typeof replaceGraph>, id: string) =>
+  Object.fromEntries(replaceCandidates(graph, REPLACE_MANIFEST as Exclude<typeof REPLACE_MANIFEST, string>, id).map((c) => [c.name, c.why]));
+
+test("what can replace a block: every wired port there, of the same type or generic", () => {
+  const g = replaceGraph(HEAD + "      c: { driver: cam_live }\n      s: { algorithm: sink }\nedges:\n  - c.image -> s.image\n");
+  const w = whys(g, "c");
+  assert.equal(w.cam_live, undefined, "not itself");
+  assert.equal(w.cam_replay, null, "a port with no edge does not count");
+  assert.match(w.cam_gray!, /'image' is x\/Gray on it, and carries x\/Image here/);
+  assert.match(w.cam_other!, /no output 'image'/);
+  assert.equal(w["fw/Gate"], "it has no output 'image'");
+  const names = replaceCandidates(g, REPLACE_MANIFEST as Exclude<typeof REPLACE_MANIFEST, string>, "c");
+  assert.deepEqual(names.map((c) => c.why === null), [...names].sort((a, b) => Number(b.why === null) - Number(a.why === null)).map((c) => c.why === null), "what fits comes first");
+});
+
+test("a generic port takes anything, and a generic block's connections say what it carries", () => {
+  const g = replaceGraph(HEAD + "      c: { driver: cam_live }\n      g: { algorithm: fw/Gate }\n      s: { algorithm: sink }\nedges:\n  - c.image -> g.in\n  - g.out -> s.image\n");
+  assert.deepEqual(wiredPorts(g, "g"), [
+    { name: "in", side: "in", types: ["x/Image"], resource: false },
+    { name: "out", side: "out", types: ["x/Image"], resource: false },
+  ]);
+  const gate = replaceGraph(HEAD + "      c: { driver: cam_live }\n      s: { algorithm: fw/Gate }\nedges:\n  - c.image -> s.in\n");
+  assert.equal(whys(gate, "c").cam_replay, null);
+  const to = replaceGraph(HEAD + "      c: { algorithm: fw/Gate }\n      s: { algorithm: sink }\nedges:\n  - c.out -> s.image\n");
+  assert.match(whys(to, "s")["fw/Gate"]!, /no input 'image'/);
+});
+
+test("calls, serves and resources count by their kind of port", () => {
+  const g = replaceGraph(HEAD + "      a: { algorithm: ask }\n      b: { algorithm: serve }\n      f: { algorithm: fuse }\n    resources:\n      r: { type: x/Store }\nedges:\n  - a.plan -> b.plan\n  - r -> f.store\n");
+  assert.deepEqual(wiredPorts(g, "f"), [{ name: "store", side: "in", types: ["x/Store"], resource: true }]);
+  assert.equal(whys(g, "f").fuse2, "'store' is x/Other on it, and carries x/Store here");
+  assert.match(whys(g, "a").serve!, /no output 'plan'/);
+  assert.match(whys(g, "b").ask!, /no input 'plan'/);
+});
+
+test("a block not in the manifest is judged by what its edges carry, and a URI says nothing", () => {
+  const g = replaceGraph(HEAD + "      c: { driver: cam_live }\n      m: { algorithm: gone }\nedges:\n  - c.image -> m.image\n  - config://a.yaml -> m.k\n");
+  assert.deepEqual(wiredPorts(g, "m"), [
+    { name: "image", side: "in", types: ["x/Image"], resource: false },
+    { name: "k", side: "in", types: [], resource: false },
+  ]);
+  assert.match(whys(g, "m").sink!, /no input 'k'/);
+});
+
+test("the arguments for a missing block's file come from its connections, and only what is sure has a type", () => {
+  const g = replaceGraph(HEAD + `      c: { driver: cam_live }
+      m: { algorithm: gone }
+      g: { algorithm: fw/Gate }
+      s: { algorithm: sink }
+      f: { algorithm: fuse2 }
+      n: { algorithm: fuse }
+    resources:
+      r: { type: x/Store }
+edges:
+  - c.image -> m.image
+  - config://a.yaml -> m.k
+  - r -> m.store
+  - m.o -> s.image
+  - m.free -> g.in
+  - m.two -> [f.a, n.a]
+`);
+  const m = g.blocks.find((b) => b.id === "m")!;
+  assert.deepEqual(scaffoldArgs(g, m), ["scaffold", "gone", "--kind", "algorithm",
+    "--input", "image=x/Image", "--input", "k", "--resource", "store=x/Store", "--output", "o=x/Image", "--output", "free", "--output", "two=x/Image"]);
+  const call = replaceGraph(HEAD + "      a: { algorithm: ask }\n      m: { algorithm: gone }\nedges:\n  - a.plan -> m.plan\n");
+  assert.deepEqual(scaffoldArgs(call, call.blocks.find((b) => b.id === "m")!), ["scaffold", "gone", "--kind", "algorithm", "--input", "plan"]);
+  const clash = replaceGraph(HEAD + "      m: { algorithm: gone }\n      a: { algorithm: sink }\n      b: { algorithm: fuse }\n      c: { driver: cam_gray }\nedges:\n  - m.x -> a.image\n  - c.image -> m.y\n");
+  assert.deepEqual(wiredPorts(clash, "m").map((w) => w.types), [["x/Image"], ["x/Gray"]]);
+});
+
+test("replacing changes the kind and the type, and nothing else on the line", () => {
+  const text = HEAD + "      a: { driver: cam_live, threads: 2 }  # the camera\n      b:\n        algorithm: sink   # by hand\n        init: { x: 1 }\nedges:\n  - a.image -> b.image\n";
+  const one = replaceBlock(text, "a", "ros", "cam_replay") as { text: string };
+  assert.ok(one.text.includes("      a: { ros: cam_replay, threads: 2 }  # the camera\n"));
+  const two = replaceBlock(text, "b", "driver", "cam_replay") as { text: string };
+  assert.ok(two.text.includes("        driver: cam_replay   # by hand\n"));
+  assert.ok(two.text.includes("        init: { x: 1 }\n"));
+  assert.match((replaceBlock(text, "ghost", "driver", "x") as { error: string }).error, /no block 'ghost'/);
+  assert.match((replaceBlock(HEAD + "      a: {}\n", "a", "driver", "x") as { error: string }).error, /does not say what kind/);
+  assert.match((replaceBlock("a: [", "a", "driver", "x") as { error: string }).error, /not valid YAML/);
+});
+
+test("a project's name is a ROS package name, as fw new wants it", () => {
+  for (const good of ["a", "demo_2"]) assert.equal(packageNameProblem(good), null);
+  for (const bad of ["", "2a", "A", "a-b", "_a", "a b"]) assert.notEqual(packageNameProblem(bad), null);
+});
+
+test("the base image follows the extension's version unless a setting names one", () => {
+  assert.equal(baseImage("", "1.2.3"), "fw-humble:1.2.3");
+  assert.equal(baseImage("  ", "1.2.3"), "fw-humble:1.2.3");
+  assert.equal(baseImage("reg/x:1", "1.2.3"), "reg/x:1");
+});
+
+test("the extension and fw have one version, which names the image", () => {
+  const root = path.resolve(__dirname, "../..");
+  const cmake = fs.readFileSync(path.join(root, "../CMakeLists.txt"), "utf8").match(/^project\(fw VERSION ([0-9.]+)/m);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version, cmake?.[1]);
+});
+
+test("docker creates a project as this user, in the chosen folder", () => {
+  assert.deepEqual(dockerNewArgs("p", "/a b", "img", { uid: 5, gid: 6 }), ["run", "--rm", "--user", "5:6", "--volume", "/a b:/w", "--workdir", "/w", "img", "fw", "new", "p"]);
+  assert.deepEqual(dockerNewArgs("p", "/a", "img", null).slice(0, 3), ["run", "--rm", "--volume"]);
+});
+
+test("createProject uses fw if it is here, else docker, and says why not", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fw-new-"));
+  const bin = path.join(dir, "bin");
+  fs.mkdirSync(bin);
+  const parent = path.join(dir, "parent");
+  fs.mkdirSync(parent);
+  const tool = (name: string, body: string) => fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const saved = process.env.PATH;
+  // Only what is in bin counts: a fw or docker of this machine must not answer. The tools are sh scripts, with absolute paths for the rest.
+  process.env.PATH = bin;
+  try {
+    assert.deepEqual(await createProject("p", parent, "img"), { error: "neither fw nor docker was found on the PATH" });
+
+    tool("docker", 'echo "$@" > "${0%/*}/docker_args"; echo "Unable to find image" >&2; exit 125');
+    assert.deepEqual(await createProject("p", parent, "img"), { error: "docker run img: Unable to find image" });
+    assert.match(fs.readFileSync(path.join(bin, "docker_args"), "utf8").trim(), /^run --rm .*img fw new p$/);
+
+    tool("docker", "exit 0");
+    assert.deepEqual(await createProject("p", parent, "img"), { folder: path.join(parent, "p") });
+
+    tool("fw", 'echo "fw new: p exists" >&2; exit 1');
+    assert.deepEqual(await createProject("p", parent, "img"), { error: "fw new: p exists" });
+
+    tool("fw", 'echo "$@" > "${0%/*}/fw_args"');
+    assert.deepEqual(await createProject("p", parent, "img"), { folder: path.join(parent, "p") });
+    assert.equal(fs.readFileSync(path.join(bin, "fw_args"), "utf8").trim(), `new p --path ${parent}`);
+  } finally {
+    process.env.PATH = saved;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

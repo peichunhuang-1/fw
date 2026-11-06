@@ -1,0 +1,15 @@
+# Expect: no problems. A loop closed through scale's gain, a latest input with INIT, is allowed; the edge goes back left
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      ticker: { driver: ticker }
+      scale: { algorithm: scale }
+      offset: { algorithm: scale }
+      sum: { algorithm: fw/Add }
+edges:
+  - ticker.tick -> [scale.x, offset.x]
+  - scale.y -> sum.a
+  - offset.y -> sum.b
+  - sum.out -> scale.gain

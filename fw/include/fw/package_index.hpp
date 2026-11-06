@@ -37,5 +37,7 @@ std::string merged_manifest(const PackageIndex& index);
 // (the whole graph: the load-time checks need them all), and checks that each registered the blocks its manifest
 // lists. Returns the errors.
 std::vector<std::string> load_graph_libraries(const PackageIndex& index, const GraphSpec& graph);
+// The same errors, naming the blocks of a missing type (for fw check --json)
+std::vector<Diagnostic> load_graph_libraries_located(const PackageIndex& index, const GraphSpec& graph);
 
 }  // namespace fw

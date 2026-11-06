@@ -1,0 +1,18 @@
+# Expect: errors at the edge's line: fw/float64 has no .msg form, so it cannot cross boxes
+version: 1
+ros_distro: humble
+boxes:
+  sensing:
+    blocks:
+      ticker: { driver: ticker }
+      scale: { algorithm: scale }
+    resources: {}
+  control:
+    blocks:
+      add: { algorithm: fw/Add }
+  Planner:
+    blocks:
+      planner_1: { algorithm: Planner }
+edges:
+  - ticker.tick -> scale.x
+  - scale.y -> [add.a, add.b]

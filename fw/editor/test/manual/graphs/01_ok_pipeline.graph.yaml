@@ -1,0 +1,19 @@
+# Expect: no problems. ticker -> scale -> threshold -> gate -> add, with the threshold from a config file
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      ticker: { driver: ticker }
+      scale: { algorithm: scale }
+      above: { algorithm: fw/Compare, op: gt }
+      gate: { algorithm: fw/Gate }
+      double: { algorithm: fw/Add }
+edges:
+  - config://above.yaml -> above.k
+  - ticker.tick -> scale.x
+  - scale.y -> above.a
+  - scale.y -> gate.in
+  - above.out -> gate.when
+  - gate.out -> double.a
+  - scale.y -> double.b

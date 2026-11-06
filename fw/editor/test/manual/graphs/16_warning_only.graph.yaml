@@ -1,0 +1,10 @@
+# Expect: warnings only (no incoming data on a's input); the graph still passes
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      a: { algorithm: fw/Not }
+      b: { algorithm: fw/Not }
+edges:
+  - a.out -> b.a

@@ -54,12 +54,13 @@ if(TARGET yaml-cpp::yaml-cpp)
 else()
   set(FW_YAML_TARGET yaml-cpp)
 endif()
-add_library(fw_graph SHARED src/graph_file.cpp src/package_index.cpp src/launch_file.cpp src/sha256.cpp src/param_file.cpp src/config_plugin.cpp src/yaml_edit.cpp src/pending.cpp src/agent.cpp)
+add_library(fw_graph SHARED src/graph_file.cpp src/package_index.cpp src/launch_file.cpp src/sha256.cpp src/param_file.cpp src/config_plugin.cpp src/yaml_edit.cpp src/pending.cpp src/agent.cpp src/stats_json.cpp)
 target_link_libraries(fw_graph PUBLIC fw_core PRIVATE ${FW_YAML_TARGET})
 
 add_executable(fw tools/fw.cpp)
 add_executable(fw::fw ALIAS fw)
 target_link_libraries(fw PRIVATE fw_graph ${FW_YAML_TARGET})
+target_compile_definitions(fw PRIVATE FW_VERSION="${PROJECT_VERSION}")  # the base image fw new names (§4.9)
 # fw_agent (§4.11): the parameter files' only writer; started by whoever needs it
 add_executable(fw_agent tools/fw_agent.cpp)
 target_link_libraries(fw_agent PRIVATE fw_graph ${FW_YAML_TARGET})
@@ -243,7 +244,7 @@ if(BUILD_TESTING)
   target_link_libraries(test_pending PRIVATE fw_graph)
   add_test(NAME pending COMMAND test_pending)
   add_executable(test_agent tests/test_agent.cpp)
-  target_link_libraries(test_agent PRIVATE fw_graph)
+  target_link_libraries(test_agent PRIVATE fw_graph ${FW_YAML_TARGET})
   target_compile_definitions(test_agent PRIVATE FW_BIN_DIR="$<TARGET_FILE_DIR:fw>")
   add_dependencies(test_agent fw fw_agent)
   add_test(NAME agent COMMAND test_agent)
@@ -277,6 +278,18 @@ if(BUILD_TESTING)
   add_subdirectory(tests/sample_pkg)
   add_library(test_bad_abi_blocks MODULE tests/bad_abi_blocks.cpp)
   target_link_libraries(test_bad_abi_blocks PRIVATE fw_core)
+  add_test(NAME fw_check_json
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_check_json.py $<TARGET_FILE:fw>
+            ${CMAKE_CURRENT_BINARY_DIR}/fw_check_json_scratch)
+  set_tests_properties(fw_check_json PROPERTIES TIMEOUT 120)
+  add_test(NAME fw_new
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_new.py $<TARGET_FILE:fw>
+            ${CMAKE_CURRENT_BINARY_DIR}/fw_new_scratch ${PROJECT_VERSION})
+  set_tests_properties(fw_new PROPERTIES TIMEOUT 60)
+  add_test(NAME fw_scaffold
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_scaffold.py $<TARGET_FILE:fw>
+            ${CMAKE_CURRENT_BINARY_DIR}/fw_scaffold_scratch ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  set_tests_properties(fw_scaffold PROPERTIES TIMEOUT 300)
   add_test(NAME manifest
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_manifest.py $<TARGET_FILE:fw>
             $<TARGET_FILE:fw_sample_fw_blocks> ${CMAKE_CURRENT_BINARY_DIR}/tests/sample_pkg/fw_manifest.json

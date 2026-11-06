@@ -6,12 +6,20 @@
 // --detach: the first process returns at once, the agent runs on in its own session (nobody's child). It ends when
 // it has had no connection and nothing to do for --idle seconds (default 60, or FW_AGENT_IDLE): a new connection
 // stops the count. It closes its socket and lock before it exits, so one that cannot connect then starts a new one.
-// A box whose connection closes without "bye" ended abnormally (a crash); M4 S8 restarts it.
+// A box whose connection closes without "bye" ended abnormally (a crash); M4 S8 restarts it. The latest crashes stay in
+// crashes.jsonl next to the socket (§4.9): with nobody connected the agent leaves, and what it only held would be lost.
 //
 // Messages, one JSON object per line. From a box: hello {box, pid, files: [{path, root, overlay: [[key, value]]}]},
-// files {files}, checked {id, held, errors, scope, group, persist, base}, bye. To a box: check {id, path, key,
-// value}, overlay {path, entries}. Requests (fw params): set {root, path, key, value}, diff / commit / discard {root,
-// file, scope, group}; each gets one reply {ok, ...}.
+// files {files}, checked {id, held, errors, scope, group, persist, base}, stats {box, pid, state, stats}, tapped {id,
+// error}, bye; its hello also has graph, sha256, launch_pid. To a box: check {id, path, key, value}, overlay {path,
+// entries}, stats_on, stats_off, tap {id, output | resource, record, publish, period_s}. Requests (fw params, the
+// editor): set {root, path, key, value}, diff / commit / discard {root, file, scope, group} or {root, units: [{file,
+// scope, group}]} (exactly those groups; the other form takes an empty field as all), tap {pid, output |
+// resource, record, publish, period_s}, subscribe, unsubscribe, clear_crashes {graph}; each gets one reply {ok, ...}, in order; subscribe's
+// has boxes: [{box, pid, graph, sha256, launch_pid}] and crashes: [{box, pid, graph, time}], oldest first, time in
+// seconds since the epoch, when the agent saw it. Pushed to subscribers, and told from replies by their op: stats from
+// the boxes as they sent it, box_up {info}, box_down {box, pid, crashed, crash} (crash: only when crashed),
+// crashes_cleared {graph}, pending_changed {root} (what diff says is different now).
 
 #include <algorithm>
 #include <cerrno>
@@ -20,10 +28,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -61,33 +72,132 @@ std::string canon(const std::string& p) {
     return ec ? fs::path(p).lexically_normal().string() : c.string();
 }
 
+// One thread serves every client (§4.11): nothing here may wait for one of them. A client's unsent output waits in
+// its own buffer; one that stops reading is disconnected at this size, as is one sending a longer line.
+constexpr std::size_t kClientBufferLimit = 16 * 1024 * 1024;
+constexpr auto kCheckTimeout = std::chrono::seconds(3);
+// Statistics are the first to go (§4.11): a client this far behind skips them, the next ones say the same and more.
+// What it cannot do without counts toward the limit above.
+constexpr std::size_t kStatsBacklogLimit = 1024 * 1024;
+
 struct Client {
     int fd = -1;
     std::string buf;
+    std::string out;   // written as the socket takes it
+    bool busy = false;  // its `set` waits for the boxes: its next requests wait too, so answers keep their order
     std::string role;  // "box" after its hello; otherwise a request
     std::string box;
     long pid = 0;
+    std::string graph, sha256;
+    long launch_pid = 0;  // 0: not started by fw launch
+    bool subscribed = false;
     bool bye = false;
+    bool hung_up = false;  // the agent ended the connection, over a limit: the box may well still run
     std::map<std::string, std::string> roots;                           // canonical file -> project root
     std::map<std::string, std::map<std::string, std::string>> applied;  // canonical file -> key -> value it applied
     std::map<std::string, std::string> path_as_sent;                    // canonical file -> the box's own spelling
     std::set<std::string> data;                                         // data files it holds (§4.4), canonical
 };
 
+std::string crash_json(const std::string& box, long pid, const std::string& graph, long time) {
+    return "{\"box\":" + json_string(box) + ",\"pid\":" + std::to_string(pid) + ",\"graph\":" + json_string(graph) +
+           ",\"time\":" + std::to_string(time) + "}";
+}
+
+// The latest crashes of all graphs, one JSON object per line. Only the agent holding the lock writes it. A line that
+// cannot be read (it was killed writing, or someone edited the file) is left out rather than stopping anything, and a
+// file that cannot be written costs the record after this run, never the agent.
+class CrashLog {
+public:
+    explicit CrashLog(std::string path) : path_(std::move(path)) {
+        std::ifstream f(path_);
+        std::ostringstream all;
+        all << f.rdbuf();
+        const std::string text = all.str();
+        bool as_read = text.empty() || text.back() == '\n';  // or the next line would join a broken one
+        std::istringstream lines(text);
+        for (std::string line; std::getline(lines, line);) {
+            std::string read, graph;
+            try {
+                const YAML::Node m = YAML::Load(line);
+                graph = m["graph"].as<std::string>();
+                read = crash_json(m["box"].as<std::string>(), m["pid"].as<long>(), graph, m["time"].as<long>());
+            } catch (const std::exception&) {
+            }
+            as_read = as_read && read == line;
+            if (read.empty()) continue;
+            lines_.push_back({graph, read});
+            if (lines_.size() > kLimit) {
+                lines_.pop_front();
+                as_read = false;
+            }
+        }
+        if (!as_read) rewrite();
+    }
+
+    void add(const std::string& graph, const std::string& line) {
+        lines_.push_back({graph, line});
+        if (lines_.size() > kLimit) {
+            lines_.pop_front();
+            rewrite();
+            return;
+        }
+        std::ofstream f(path_, std::ios::app);
+        f << line << '\n';
+        f.flush();
+        if (!f) log("could not write " + path_ + ": this crash is not kept after this agent");
+    }
+
+    void clear(const std::string& graph) {
+        const auto end = std::remove_if(lines_.begin(), lines_.end(), [&](const Line& l) { return l.graph == graph; });
+        if (end == lines_.end()) return;
+        lines_.erase(end, lines_.end());
+        rewrite();
+    }
+
+    std::string json() const {
+        std::string all = "[";
+        for (const auto& l : lines_) all += (all.size() > 1 ? "," : "") + l.json;
+        return all + "]";
+    }
+
+private:
+    static constexpr std::size_t kLimit = 50;  // §4.9
+    struct Line {
+        std::string graph, json;
+    };
+
+    void rewrite() const {
+        const std::string partial = path_ + ".partial";
+        std::ofstream f(partial, std::ios::trunc);
+        for (const auto& l : lines_) f << l.json << '\n';
+        f.close();
+        if (!f || ::rename(partial.c_str(), path_.c_str()) != 0) log("could not write " + path_ + ": the crashes in it are not up to date");
+    }
+
+    std::string path_;
+    std::deque<Line> lines_;
+};
+
 class Agent {
 public:
-    explicit Agent(int listen_fd, double idle_s) : listen_(listen_fd), idle_s_(idle_s) {}
+    explicit Agent(int listen_fd, double idle_s) : listen_(listen_fd), idle_s_(idle_s), crashes_(fw::agent_dir() + "/crashes.jsonl") {}
 
     void run() {
         auto idle_since = std::chrono::steady_clock::now();
         for (;;) {
             std::vector<pollfd> fds{{listen_, POLLIN, 0}};
-            for (const auto& c : clients_) fds.push_back({c->fd, POLLIN, 0});
-            const int r = ::poll(fds.data(), fds.size(), 1000);
+            for (const auto& c : clients_)
+                fds.push_back({c->fd, static_cast<short>(POLLIN | (c->out.empty() ? 0 : POLLOUT)), 0});
+            const int r = ::poll(fds.data(), fds.size(), poll_timeout_ms());
             if (r < 0 && errno != EINTR) break;
             if (r > 0 && (fds[0].revents & POLLIN)) accept_one();
-            for (std::size_t i = 1; i < fds.size(); ++i)
-                if (fds[i].revents) read_from(fds[i].fd);
+            for (std::size_t i = 1; r > 0 && i < fds.size(); ++i) {
+                if (fds[i].revents & POLLOUT) flush_fd(fds[i].fd);
+                if (fds[i].revents & ~POLLOUT) read_from(fds[i].fd);
+            }
+            expire_sets();
+            run_waiting_requests();
             drop_closed();
             // Ends after idle_s with no connection and nothing to do; a connection stops the count
             if (!clients_.empty()) {
@@ -104,6 +214,7 @@ private:
         const int fd = ::accept(listen_, nullptr, nullptr);
         if (fd < 0) return;
         ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+        ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
         auto c = std::make_unique<Client>();
         c->fd = fd;
         clients_.push_back(std::move(c));
@@ -120,46 +231,125 @@ private:
         if (!c) return;
         char b[8192];
         const ssize_t n = ::read(fd, b, sizeof b);
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return;
         if (n <= 0) {
             close_client(*c);
             return;
         }
         c->buf.append(b, static_cast<std::size_t>(n));
-        for (std::size_t nl; c->fd >= 0 && (nl = c->buf.find('\n')) != std::string::npos;) {
-            const std::string line = c->buf.substr(0, nl);
-            c->buf.erase(0, nl + 1);
-            handle(*c, line);
+        handle_lines(*c);
+        if (c->fd >= 0 && c->buf.size() > kClientBufferLimit) {
+            log("a client sent more than " + std::to_string(kClientBufferLimit) + " bytes without taking its answers: disconnected");
+            c->hung_up = true;
+            close_client(*c);
+        }
+    }
+
+    void handle_lines(Client& c) {
+        for (std::size_t nl; c.fd >= 0 && !c.busy && (nl = c.buf.find('\n')) != std::string::npos;) {
+            const std::string line = c.buf.substr(0, nl);
+            c.buf.erase(0, nl + 1);
+            // Forwarded unread, as it is: a box's whole statistics each second are not worth parsing here
+            if (c.role == "box" && line.rfind("{\"op\":\"stats\",", 0) == 0) {
+                for (auto& s : clients_)
+                    if (s->subscribed && s->fd >= 0 && s->out.size() < kStatsBacklogLimit) send(*s, line);
+                continue;
+            }
+            handle(c, line);
         }
     }
 
     void close_client(Client& c) {
         if (c.fd < 0) return;
-        if (c.role == "box" && !c.bye)
+        const bool crashed = c.role == "box" && !c.bye && !c.hung_up;
+        if (crashed)
             log("box '" + c.box + "' (pid " + std::to_string(c.pid) + ") ended without saying so: it crashed or was killed");
+        else if (c.role == "box" && c.hung_up)
+            log("box '" + c.box + "' (pid " + std::to_string(c.pid) + ") was disconnected by the agent, which says nothing of how it runs");
         else if (c.role == "box")
             log("box '" + c.box + "' (pid " + std::to_string(c.pid) + ") stopped");
         ::close(c.fd);
         c.fd = -1;
+        c.out.clear();
+        client_gone(c);
+        update_stats_wanted();
+        if (c.role == "box") {
+            std::string down = "{\"op\":\"box_down\",\"box\":" + json_string(c.box) + ",\"pid\":" + std::to_string(c.pid) +
+                               ",\"crashed\":" + (crashed ? "true" : "false");
+            if (crashed) {
+                const std::string crash = crash_json(c.box, c.pid, c.graph, static_cast<long>(std::time(nullptr)));
+                crashes_.add(c.graph, crash);
+                down += ",\"crash\":" + crash;
+            }
+            push(down + "}");
+        }
+    }
+
+    void run_waiting_requests() {
+        while (!handle_later_.empty()) {
+            std::vector<Client*> now;
+            now.swap(handle_later_);
+            for (Client* c : now) handle_lines(*c);
+        }
     }
 
     void drop_closed() {
         clients_.erase(std::remove_if(clients_.begin(), clients_.end(), [](const auto& c) { return c->fd < 0; }), clients_.end());
     }
 
-    static bool send(Client& c, const std::string& line) {
-        const std::string out = line + "\n";
+    // Queues one message and writes what the socket takes now; never waits
+    void send(Client& c, const std::string& line) {
+        if (c.fd < 0) return;
+        c.out += line;
+        c.out += '\n';
+        flush(c);
+    }
+
+    void push(const std::string& line) {
+        for (auto& s : clients_)
+            if (s->subscribed && s->fd >= 0) send(*s, line);
+    }
+
+    static std::string box_json(const Client& b) {
+        return "{\"box\":" + json_string(b.box) + ",\"pid\":" + std::to_string(b.pid) + ",\"graph\":" + json_string(b.graph) +
+               ",\"sha256\":" + json_string(b.sha256) + ",\"launch_pid\":" + (b.launch_pid ? std::to_string(b.launch_pid) : "null") + "}";
+    }
+
+    // Boxes push statistics only while someone subscribes (§4.11)
+    void update_stats_wanted() {
+        const bool wanted = std::any_of(clients_.begin(), clients_.end(), [](const auto& s) { return s->subscribed && s->fd >= 0; });
+        if (wanted == stats_wanted_) return;
+        stats_wanted_ = wanted;
+        for (auto& b : clients_)
+            if (b->role == "box" && b->fd >= 0) send(*b, wanted ? "{\"op\":\"stats_on\"}" : "{\"op\":\"stats_off\"}");
+    }
+
+    void flush_fd(int fd) {
+        if (Client* c = find(fd)) flush(*c);
+    }
+
+    void flush(Client& c) {
         std::size_t off = 0;
-        while (off < out.size()) {
+        while (off < c.out.size()) {
 #ifdef MSG_NOSIGNAL
-            const ssize_t n = ::send(c.fd, out.data() + off, out.size() - off, MSG_NOSIGNAL);
+            const ssize_t n = ::send(c.fd, c.out.data() + off, c.out.size() - off, MSG_NOSIGNAL);
 #else
-            const ssize_t n = ::send(c.fd, out.data() + off, out.size() - off, 0);
+            const ssize_t n = ::send(c.fd, c.out.data() + off, c.out.size() - off, 0);
 #endif
             if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) return false;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+            if (n <= 0) {
+                close_client(c);
+                return;
+            }
             off += static_cast<std::size_t>(n);
         }
-        return true;
+        c.out.erase(0, off);
+        if (c.out.size() > kClientBufferLimit) {
+            log("a client did not read " + std::to_string(c.out.size()) + " bytes of answers: disconnected");
+            c.hung_up = true;
+            close_client(c);
+        }
     }
 
     // A box's files (and what it already applied: an agent started again learns it here)
@@ -212,38 +402,8 @@ private:
         send(box, "{\"op\":\"overlay\",\"path\":" + json_string(box.path_as_sent[file]) + ",\"entries\":" + entries + "}");
     }
 
-    // Waits for a box's answer to a check (other messages from it are handled meanwhile)
-    bool await_checked(Client& box, long id, YAML::Node& out) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-        while (box.fd >= 0) {
-            for (std::size_t nl; (nl = box.buf.find('\n')) != std::string::npos;) {
-                const std::string line = box.buf.substr(0, nl);
-                box.buf.erase(0, nl + 1);
-                YAML::Node m;
-                try {
-                    m = YAML::Load(line);
-                } catch (const std::exception&) {
-                    continue;
-                }
-                if (m["op"] && m["op"].as<std::string>() == "checked" && m["id"].as<long>() == id) {
-                    out = m;
-                    return true;
-                }
-                handle(box, line);
-            }
-            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-            if (left <= 0) return false;
-            pollfd p{box.fd, POLLIN, 0};
-            if (::poll(&p, 1, static_cast<int>(left)) <= 0) return false;
-            char b[8192];
-            const ssize_t n = ::read(box.fd, b, sizeof b);
-            if (n <= 0) {
-                close_client(box);
-                return false;
-            }
-            box.buf.append(b, static_cast<std::size_t>(n));
-        }
-        return false;
+    void pending_changed(const std::string& root) {
+        push("{\"op\":\"pending_changed\",\"root\":" + json_string(canon(root)) + "}");
     }
 
     static std::string file_under_config(const std::string& root, const std::string& path) {
@@ -256,6 +416,11 @@ private:
         if (m["file"]) f.file = m["file"].as<std::string>();
         if (m["scope"]) f.scope = m["scope"].as<std::string>();
         if (m["group"]) f.group = m["group"].as<std::string>();
+        if (m["units"]) {
+            f.only.emplace();
+            for (const auto& u : m["units"])
+                f.only->insert({u["file"].as<std::string>(), u["scope"].as<std::string>(), u["group"].as<std::string>()});
+        }
         return f;
     }
 
@@ -302,7 +467,14 @@ private:
                 c.pid = m["pid"] ? m["pid"].as<long>() : 0;
                 if (m["files"]) take_files(c, m["files"]);
                 if (m["data"]) take_data(c, m["data"]);
-                if (c.role == "box") log("box '" + c.box + "' (pid " + std::to_string(c.pid) + ") connected");
+                c.graph = m["graph"] ? m["graph"].as<std::string>() : "";
+                c.sha256 = m["sha256"] ? m["sha256"].as<std::string>() : "";
+                c.launch_pid = m["launch_pid"] && !m["launch_pid"].IsNull() ? m["launch_pid"].as<long>() : 0;
+                if (c.role == "box") {
+                    log("box '" + c.box + "' (pid " + std::to_string(c.pid) + ") connected");
+                    push("{\"op\":\"box_up\",\"info\":" + box_json(c) + "}");
+                    if (stats_wanted_) send(c, "{\"op\":\"stats_on\"}");
+                }
             } else if (op == "files") {
                 take_files(c, m["files"]);
                 if (m["data"]) take_data(c, m["data"]);
@@ -336,6 +508,7 @@ private:
                 for (std::size_t i = 0; i < r.written.size(); ++i) written += (i ? "," : "") + line_json(r.written[i]);
                 send(c, "{\"ok\":" + std::string(r.refused.empty() ? "true" : "false") + ",\"written\":" + written +
                             "],\"refused\":" + strings_json(r.refused) + ",\"notes\":" + strings_json(r.notes) + "}");
+                if (!r.written.empty()) pending_changed(root);
             } else if (op == "discard") {
                 const std::string root = m["root"].as<std::string>();
                 const auto gone = fw::discard_pending(root, filter_of(m));
@@ -343,8 +516,29 @@ private:
                 std::string lines = "[";
                 for (std::size_t i = 0; i < gone.size(); ++i) lines += (i ? "," : "") + line_json(gone[i]);
                 send(c, "{\"ok\":true,\"lines\":" + lines + "]}");
+                if (!gone.empty()) pending_changed(root);
             } else if (op == "checked") {
-                // a late answer: its request already gave up
+                checked(c, m);
+            } else if (op == "subscribe") {
+                c.subscribed = true;
+                std::string boxes = "[";
+                for (const auto& b : clients_)
+                    if (b->role == "box" && b->fd >= 0) boxes += (boxes.size() > 1 ? "," : "") + box_json(*b);
+                send(c, "{\"ok\":true,\"boxes\":" + boxes + "],\"crashes\":" + crashes_.json() + "}");
+                update_stats_wanted();
+            } else if (op == "clear_crashes") {
+                const std::string graph = m["graph"].as<std::string>();
+                crashes_.clear(graph);
+                push("{\"op\":\"crashes_cleared\",\"graph\":" + json_string(graph) + "}");  // every window showing them
+                send(c, "{\"ok\":true}");
+            } else if (op == "unsubscribe") {
+                c.subscribed = false;
+                send(c, "{\"ok\":true}");
+                update_stats_wanted();
+            } else if (op == "tap") {
+                tap(c, m);
+            } else if (op == "tapped") {
+                tapped(c, m);
             } else {
                 send(c, "{\"ok\":false,\"error\":" + json_string("unknown request '" + op + "'") + "}");
             }
@@ -390,74 +584,250 @@ private:
                         send_overlay(*b, file);
                     }
             send(c, "{\"op\":\"proposed\",\"id\":" + id + ",\"ok\":true}");
+            pending_changed(root);
         } catch (const std::exception& e) {
             send(c, "{\"op\":\"proposed\",\"id\":" + id + ",\"ok\":false,\"error\":" + json_string(e.what()) + "}");
         }
     }
 
-    // fw params set: the boxes reading the key check it with their own structures; all accept -> pending, applied
+    // fw params set: the boxes reading the key check it with their own structures; all accept -> pending, applied.
+    // They answer while the loop goes on serving everyone else; the set ends in finish_set.
+    struct SetRequest {
+        struct Holder {
+            Client* box;  // null once it left (its Client is freed)
+            std::string name;
+            long id;
+            bool answered = false;
+            bool gave_up = false;
+            YAML::Node answer;
+        };
+        Client* requester;  // null once it left: the change still goes through, as it would have had it stayed
+        std::string root, path, file, key, value;
+        std::vector<Holder> holders;
+        std::chrono::steady_clock::time_point deadline;
+    };
+
     void set(Client& c, const YAML::Node& m) {
-        const std::string root = m["root"].as<std::string>(), path = m["path"].as<std::string>();
-        const std::string key = m["key"].as<std::string>(), value = m["value"].as<std::string>();
-        const std::string file = canon(path);
-        std::vector<Client*> holders;
+        auto s = std::make_unique<SetRequest>();
+        s->requester = &c;
+        s->root = m["root"].as<std::string>();
+        s->path = m["path"].as<std::string>();
+        s->key = m["key"].as<std::string>();
+        s->value = m["value"].as<std::string>();
+        s->file = canon(s->path);
+        s->deadline = std::chrono::steady_clock::now() + kCheckTimeout;
         for (auto& b : clients_)
-            if (b->role == "box" && b->fd >= 0 && b->roots.count(file)) holders.push_back(b.get());
-        if (holders.empty()) {
-            send(c, "{\"ok\":false,\"error\":" + json_string("no running box reads " + path + "; edit the file") + "}");
+            if (b->role == "box" && b->fd >= 0 && b->roots.count(s->file)) s->holders.push_back({b.get(), b->box, ++next_id_});
+        if (s->holders.empty()) {
+            send(c, "{\"ok\":false,\"error\":" + json_string("no running box reads " + s->path + "; edit the file") + "}");
             return;
         }
-        std::vector<std::string> errors;
-        YAML::Node first;
-        bool held = false;
-        for (Client* b : holders) {
-            const long id = ++next_id_;
-            send(*b, "{\"op\":\"check\",\"id\":" + std::to_string(id) + ",\"path\":" + json_string(b->path_as_sent[file]) +
-                         ",\"key\":" + json_string(key) + ",\"value\":" + json_string(value) + "}");
-            YAML::Node r;
-            if (!await_checked(*b, id, r)) {
-                errors.push_back("box '" + b->box + "' did not answer");
-                continue;
+        c.busy = true;
+        SetRequest* const raw = s.get();
+        sets_.push_back(std::move(s));
+        // Registered first: a box whose send fails goes through client_gone, which finds its check here; the set
+        // cannot end before every check went out
+        finishing_ = true;
+        for (const auto& h : raw->holders)
+            if (h.box)
+                send(*h.box, "{\"op\":\"check\",\"id\":" + std::to_string(h.id) + ",\"path\":" +
+                                 json_string(h.box->path_as_sent[raw->file]) + ",\"key\":" + json_string(raw->key) +
+                                 ",\"value\":" + json_string(raw->value) + "}");
+        finishing_ = false;
+        finish_ready_sets();
+    }
+
+    // A box's answer; a late one finds no set: its request already gave up
+    void checked(Client& box, const YAML::Node& m) {
+        const long id = m["id"].as<long>();
+        for (auto& s : sets_)
+            for (auto& h : s->holders)
+                if (h.id == id && h.box == &box && !h.answered) {
+                    h.answered = true;
+                    h.answer = m;
+                    finish_ready_sets();
+                    return;
+                }
+    }
+
+    // A tap switch (§4.10), by the box's pid (box names repeat across projects). The box says yes or why not; the
+    // client's next requests wait, as behind a set.
+    struct TapRequest {
+        Client* requester;
+        Client* box;
+        long id;
+        std::chrono::steady_clock::time_point deadline;
+    };
+
+    void tap(Client& c, const YAML::Node& m) {
+        const long pid = m["pid"].as<long>();
+        const auto it = std::find_if(clients_.begin(), clients_.end(), [&](const auto& b) { return b->role == "box" && b->fd >= 0 && b->pid == pid; });
+        if (it == clients_.end()) {
+            send(c, "{\"ok\":false,\"error\":" + json_string("no running box has pid " + std::to_string(pid)) + "}");
+            return;
+        }
+        if (static_cast<bool>(m["output"]) == static_cast<bool>(m["resource"])) {
+            send(c, "{\"ok\":false,\"error\":\"a tap names an output or a resource\"}");
+            return;
+        }
+        const long id = ++next_id_;
+        std::string line = "{\"op\":\"tap\",\"id\":" + std::to_string(id) + ",\"record\":" + (m["record"].as<bool>() ? "true" : "false") +
+                           ",\"publish\":" + (m["publish"].as<bool>() ? "true" : "false");
+        if (m["output"]) line += ",\"output\":" + json_string(m["output"].as<std::string>());
+        else line += ",\"resource\":" + json_string(m["resource"].as<std::string>());
+        if (m["period_s"]) line += ",\"period_s\":" + std::to_string(m["period_s"].as<double>());
+        c.busy = true;
+        taps_.push_back({&c, it->get(), id, std::chrono::steady_clock::now() + kCheckTimeout});
+        send(**it, line + "}");  // registered first: a failed send finds it in client_gone
+    }
+
+    void tapped(Client& box, const YAML::Node& m) {
+        const long id = m["id"].as<long>();
+        const std::string why = m["error"].as<std::string>();
+        end_taps([&](const TapRequest& t) { return t.id == id && t.box == &box; },
+                 [&](const TapRequest&) { return why.empty() ? std::string("{\"ok\":true}") : "{\"ok\":false,\"error\":" + json_string(why) + "}"; });
+    }
+
+    // Answers the taps that match; taken out first: an answer can lose a client, which comes back here
+    template <typename Match, typename Answer>
+    void end_taps(Match match, Answer answer) {
+        std::vector<TapRequest> ended;
+        const auto keep = std::stable_partition(taps_.begin(), taps_.end(), [&](const TapRequest& t) { return !match(t); });
+        ended.assign(keep, taps_.end());
+        taps_.erase(keep, taps_.end());
+        for (const auto& t : ended) answer_waiting(t.requester, answer(t));
+    }
+
+    // The answer a busy client waited for; what it sent meanwhile runs after this
+    void answer_waiting(Client* c, const std::string& line) {
+        if (!c) return;
+        send(*c, line);
+        c->busy = false;
+        handle_later_.push_back(c);
+    }
+
+    void client_gone(Client& c) {
+        // Its switch still happens in the box; nobody is left to tell
+        taps_.erase(std::remove_if(taps_.begin(), taps_.end(), [&](const TapRequest& t) { return t.requester == &c; }), taps_.end());
+        end_taps([&](const TapRequest& t) { return t.box == &c; }, [&](const TapRequest&) {
+            return "{\"ok\":false,\"error\":" + json_string("box '" + c.box + "' ended before it answered") + "}";
+        });
+        for (auto& s : sets_) {
+            if (s->requester == &c) s->requester = nullptr;
+            for (auto& h : s->holders)
+                if (h.box == &c) {
+                    h.box = nullptr;
+                    if (!h.answered) h.gave_up = true;
+                    h.answered = true;
+                }
+        }
+        finish_ready_sets();
+    }
+
+    void expire_sets() {
+        const auto now = std::chrono::steady_clock::now();
+        end_taps([&](const TapRequest& t) { return now >= t.deadline; }, [](const TapRequest& t) {
+            return "{\"ok\":false,\"error\":" + json_string("box '" + t.box->box + "' did not answer; its statistics show the tap's state") + "}";
+        });
+        for (auto& s : sets_)
+            if (now >= s->deadline)
+                for (auto& h : s->holders)
+                    if (!h.answered) {
+                        h.answered = true;
+                        h.gave_up = true;
+                    }
+        finish_ready_sets();
+    }
+
+    int poll_timeout_ms() const {
+        auto left = std::chrono::milliseconds(1000);
+        const auto now = std::chrono::steady_clock::now();
+        for (const auto& s : sets_)
+            left = std::min(left, std::chrono::ceil<std::chrono::milliseconds>(s->deadline - now));
+        for (const auto& t : taps_)
+            left = std::min(left, std::chrono::ceil<std::chrono::milliseconds>(t.deadline - now));
+        return static_cast<int>(std::max<std::chrono::milliseconds::rep>(left.count(), 0));
+    }
+
+    void finish_ready_sets() {
+        if (finishing_) return;  // a send below lost a client: this loop sees it
+        finishing_ = true;
+        for (bool again = true; again;) {
+            again = false;
+            for (auto it = sets_.begin(); it != sets_.end(); ++it) {
+                const bool ready = std::all_of((*it)->holders.begin(), (*it)->holders.end(), [](const auto& h) { return h.answered; });
+                if (!ready) continue;
+                const auto s = std::move(*it);
+                sets_.erase(it);
+                finish_set(*s);
+                again = true;
+                break;
             }
-            if (!r["held"].as<bool>()) continue;
-            if (!held) first = r;
-            held = true;
-            for (const auto& e : r["errors"]) errors.push_back("box '" + b->box + "': " + e.as<std::string>());
         }
-        if (!held && errors.empty()) errors.push_back("no running box reads " + key + " of " + path);
-        if (!errors.empty()) {
-            send(c, "{\"ok\":false,\"errors\":" + strings_json(errors) + "}");
-            return;
+        finishing_ = false;
+    }
+
+    void finish_set(SetRequest& s) {
+        auto reply = [&](const std::string& line) { answer_waiting(s.requester, line); };
+        try {
+            std::vector<std::string> errors;
+            YAML::Node first;
+            bool held = false;
+            for (const auto& h : s.holders) {
+                if (h.gave_up) {
+                    errors.push_back("box '" + h.name + "' did not answer");
+                    continue;
+                }
+                if (!h.answer["held"].as<bool>()) continue;
+                if (!held) first = h.answer;
+                held = true;
+                for (const auto& e : h.answer["errors"]) errors.push_back("box '" + h.name + "': " + e.as<std::string>());
+            }
+            if (!held && errors.empty()) errors.push_back("no running box reads " + s.key + " of " + s.path);
+            if (!errors.empty()) {
+                reply("{\"ok\":false,\"errors\":" + strings_json(errors) + "}");
+                return;
+            }
+            // The pending layer: a key already there keeps the base it was first made against
+            const std::string rel = file_under_config(s.root, s.path);
+            auto entries = fw::read_pending(s.root, rel);
+            auto it = std::find_if(entries.begin(), entries.end(), [&](const auto& e) { return e.key == s.key; });
+            fw::PendingEntry e;
+            e.key = s.key;
+            e.value = s.value;
+            if (first["base"] && !first["base"].IsNull()) e.base = first["base"].as<std::string>();
+            e.scope = first["scope"].as<std::string>();
+            e.group = first["group"].as<std::string>();
+            e.persist = first["persist"].as<bool>();
+            if (it != entries.end()) {
+                e.base = it->base;
+                *it = e;
+            } else {
+                entries.push_back(e);
+            }
+            fw::write_pending(s.root, rel, entries);
+            for (const auto& h : s.holders) {
+                if (!h.box || h.box->fd < 0) continue;
+                h.box->applied[s.file][s.key] = s.value;
+                send_overlay(*h.box, s.file);
+            }
+            reply("{\"ok\":true,\"group\":" + json_string(e.group) + ",\"persist\":" + (e.persist ? "true" : "false") + "}");
+            pending_changed(s.root);
+        } catch (const std::exception& e) {
+            reply("{\"ok\":false,\"error\":" + json_string(e.what()) + "}");
         }
-        // The pending layer: a key already there keeps the base it was first made against
-        const std::string rel = file_under_config(root, path);
-        auto entries = fw::read_pending(root, rel);
-        auto it = std::find_if(entries.begin(), entries.end(), [&](const auto& e) { return e.key == key; });
-        fw::PendingEntry e;
-        e.key = key;
-        e.value = value;
-        if (first["base"] && !first["base"].IsNull()) e.base = first["base"].as<std::string>();
-        e.scope = first["scope"].as<std::string>();
-        e.group = first["group"].as<std::string>();
-        e.persist = first["persist"].as<bool>();
-        if (it != entries.end()) {
-            e.base = it->base;
-            *it = e;
-        } else {
-            entries.push_back(e);
-        }
-        fw::write_pending(root, rel, entries);
-        for (Client* b : holders) {
-            b->applied[file][key] = value;
-            send_overlay(*b, file);
-        }
-        send(c, "{\"ok\":true,\"group\":" + json_string(e.group) + ",\"persist\":" + (e.persist ? "true" : "false") + "}");
     }
 
     int listen_;
     double idle_s_;
+    CrashLog crashes_;
     long next_id_ = 0;
     std::vector<std::unique_ptr<Client>> clients_;
+    std::vector<std::unique_ptr<SetRequest>> sets_;
+    std::vector<TapRequest> taps_;
+    bool stats_wanted_ = false;
+    bool finishing_ = false;
+    std::vector<Client*> handle_later_;  // answered: the requests that waited behind its set
 };
 
 }  // namespace

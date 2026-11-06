@@ -68,6 +68,8 @@ struct BoxSpec {
     // EOS over a cross-box connection (§4.3): how long to wait for its last message once the sender reported it
     // ended (real time)
     Duration eos_timeout = 5s;
+    // mode: job (§4.3): how long activate waits for the boxes that receive this box's trigger / sync outputs (real time)
+    Duration connect_timeout = 30s;
     std::map<std::string, ResourceSpec> resources;  // shared resources (§4.4)
     // A crashed process (§5, carried out by fw_container's outer process): report, or restart after
     // restart_backoff (required), at most max_restarts times within restart_window (unset: no limit; window
@@ -119,6 +121,21 @@ struct TapSpec {
     bool publish = false;
     std::string resource;            // a resource tap: the resource (output stays empty)
     std::optional<Duration> period;  // a resource tap's sampling period (required there)
+};
+
+// What a check is about, for whoever marks it on the graph (the editor, §4.9). code names the rules the editor treats
+// on their own (R1..R6, type_mismatch, ...); empty for the rest, where the message says it all.
+struct Where {
+    std::vector<std::string> blocks;
+    std::vector<std::string> ports;  // block.port
+    std::vector<std::pair<std::string, std::string>> edges;  // from, to, as the graph writes them
+    std::vector<std::string> boxes;
+    std::vector<std::string> resources;
+    std::string rule;
+    Where& code(std::string c) {
+        rule = std::move(c);
+        return *this;
+    }
 };
 
 struct GraphSpec {
@@ -179,6 +196,7 @@ struct GraphSpec {
     std::string root;
     // Filled when the container is created (one writer per file, §4.8): resolved path -> who writes it
     std::map<std::string, std::string> written_files;
+    std::map<std::string, Where> written_at;  // ... and where the graph says so
 
     // Declares a box (if needed) and returns its settings: g.box("slam").workers = 4;
     BoxSpec& box(const std::string& name) { return boxes[name]; }
@@ -235,10 +253,41 @@ public:
 };
 
 // ---- Load-time checks (appendix C) ----
+struct Diagnostic {
+    Severity severity = Severity::error;
+    std::string message;  // the text of LoadReport::errors / warnings
+    Where where;
+    int line = 0;  // in the graph file, 1-based; 0: unknown
+    int column = 0;
+};
+
+// Threads against cores (§4.3), for whoever shows it (the editor, §4.9); the warnings are worked out from the same numbers
+struct ThreadBudget {
+    struct Box {
+        std::string name;
+        std::size_t workers = 0;
+        std::size_t threads = 0;  // workers + THREADS - 1 of its blocks
+    };
+    std::size_t cores = 0;  // 0: not known
+    bool cores_declared = false;  // false: this machine's
+    std::size_t total = 0;
+    std::vector<Box> boxes;
+};
+
 struct LoadReport {
     std::vector<std::string> errors;
     std::vector<std::string> warnings;
+    std::vector<Diagnostic> diagnostics;  // the same, in the order found
+    std::optional<ThreadBudget> budget;  // once the graph resolved
     bool ok() const { return errors.empty(); }
+    void error(Where where, std::string message) {
+        errors.push_back(message);
+        diagnostics.push_back({Severity::error, std::move(message), std::move(where)});
+    }
+    void warning(Where where, std::string message) {
+        warnings.push_back(message);
+        diagnostics.push_back({Severity::warning, std::move(message), std::move(where)});
+    }
 };
 
 // ---- Statistics (§5) ----
@@ -504,6 +553,8 @@ struct RemoteEndpoint {
     // RemoteOut only: a connection feeds a trigger / sync input. Only then is a never-ending source behind it a
     // trigger source of its box (§4.3 EOS), as for connections inside the box
     bool feeds_trigger = false;
+    // RemoteOut only: the boxes those trigger / sync connections go to
+    std::vector<std::string> receivers;
 };
 
 // Events the ROS boundary reports for a RemoteIn
@@ -586,6 +637,9 @@ public:
         // ended (the box may still be recording taps: wait_idle).
         std::function<void(std::size_t)> remote_output_ended{};
         std::function<void()> eos_done{};
+        // Called by activate before anything runs (§4.3 job): input is taken and queued; no handler, timer or driver
+        // has started. false: none of them start, activate returns error with the box active: deactivate it.
+        std::function<bool()> before_start{};
         // The time an mcap driver plays (§4.7): the ROS boundary publishes /clock and sets the node's clock
         std::function<void(Time)> clock_sink{};
     };
@@ -657,6 +711,7 @@ public:
     // The box this container runs, and its settings
     const std::string& box() const;
     const BoxSpec& box_spec() const;
+    Mode mode() const;
 
     // Waits until the box is quiescent (§4.3). Returns false on timeout.
     bool wait_quiescent(Duration timeout);

@@ -610,7 +610,14 @@ TEST_CASE(r6_wait_graph) {
     fw::GraphSpec g;
     g.add("d", "five").add("a", "EosLoop").add("b", "relay");
     g.connect("a.y", "b.x").connect("b.y", "a.z");
-    const auto e = fw::Container(g, {nullptr, {}}).validate().errors;
+    const auto report = fw::Container(g, {nullptr, {}}).validate();
+    const auto& e = report.errors;
+    for (const auto& d : report.diagnostics) {  // What it marks on the graph (§4.9)
+        if (d.where.rule != "R6") continue;
+        CHECK(d.where.blocks == (std::vector<std::string>{"a", "b"}));
+        const std::vector<std::pair<std::string, std::string>> edges{{"a.y", "b.x"}, {"b.y", "a.z"}};
+        CHECK(d.where.edges == edges);
+    }
     bool found = false;
     for (const auto& s : e)
         if (s.find("R6: EOS could never complete: ") != std::string::npos && s.find("a (ends)") != std::string::npos)

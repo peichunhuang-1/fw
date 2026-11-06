@@ -1,0 +1,12 @@
+# Expect: R1 at a block's line, plus warnings (R5, c.a unconnected); both edges drawn. Change the last edge to b.out -> c.a: R1 goes away
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      a: { algorithm: fw/Not }
+      b: { algorithm: fw/Not }
+      c: { algorithm: fw/Not }
+edges:
+  - a.out -> b.a
+  - b.out -> a.a

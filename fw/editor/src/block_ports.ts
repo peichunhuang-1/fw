@@ -1,0 +1,85 @@
+// A block's connections and what follows from them: what can replace it, and what a source file for it declares (§4.9)
+import type { Manifest } from "./manifest";
+import { portsOf } from "./graph_model";
+import type { GraphBlock, GraphPort, GraphView } from "./protocol";
+
+export interface WiredPort {
+  name: string;
+  side: "in" | "out";
+  types: string[];  // what it must carry as far as is known: its own type, or else what its edges' other ends have
+  resource: boolean;  // connected from a resource: a resource port, not an input
+}
+
+const concrete = (p: GraphPort | undefined): string[] => (p?.type && !p.generic ? [p.type] : []);
+
+export function wiredPorts(graph: GraphView, id: string): WiredPort[] {
+  const block = graph.blocks.find((b) => b.id === id);
+  const out = new Map<string, WiredPort & { own: string[] }>();
+  const entry = (name: string, side: "in" | "out", own: string[]) => {
+    const key = `${side}\0${name}`;
+    const found = out.get(key);
+    if (found) return found;
+    const fresh = { name, side, types: [], resource: false, own };
+    out.set(key, fresh);
+    return fresh;
+  };
+  const add = (w: { types: string[] }, types: string[]) => {
+    for (const t of types) if (!w.types.includes(t)) w.types.push(t);
+  };
+  for (const e of graph.edges) {
+    if (e.target === id && e.targetPort !== null) {
+      const w = entry(e.targetPort, "in", concrete(block?.inputs.find((p) => p.name === e.targetPort)));
+      const from = graph.blocks.find((b) => b.id === e.source);
+      const res = graph.resources.find((r) => r.id === e.source);
+      if (from) add(w, concrete(from.outputs.find((p) => p.name === e.sourcePort)));
+      if (res && e.sourcePort === null) {
+        w.resource = true;
+        if (res.type) add(w, [res.type]);
+      }
+    }
+    if (e.source === id && e.sourcePort !== null) {
+      const w = entry(e.sourcePort, "out", concrete(block?.outputs.find((p) => p.name === e.sourcePort)));
+      add(w, concrete(graph.blocks.find((b) => b.id === e.target)?.inputs.find((p) => p.name === e.targetPort)));
+    }
+  }
+  return [...out.values()].map(({ own, ...w }) => (own.length > 0 ? { ...w, types: own } : w));
+}
+
+export interface ReplaceCandidate {
+  name: string;
+  key: string;  // what goes in the file
+  group: string;
+  why: string | null;  // why it does not fit; null: it does
+}
+
+// Every port with an edge must be there, of the same type or generic. Ports with no edge, and keys of the block's line,
+// are fw check's to report.
+export function replaceCandidates(graph: GraphView, manifest: Manifest, id: string): ReplaceCandidate[] {
+  const current = graph.blocks.find((b) => b.id === id);
+  const wired = wiredPorts(graph, id);
+  const misfit = (name: string): string | null => {
+    const { inputs, outputs } = portsOf(manifest.blocks.get(name));
+    for (const w of wired) {
+      const port = (w.side === "in" ? inputs : outputs).find((p) => p.name === w.name);
+      if (!port) return `it has no ${w.side === "in" ? "input" : "output"} '${w.name}'`;
+      if (port.generic) continue;
+      const other = w.types.find((t) => t !== port.type);
+      if (other) return `'${w.name}' is ${port.type} on it, and carries ${other} here`;
+    }
+    return null;
+  };
+  const all = manifest.palette
+    .filter((item) => item.key !== "resource" && item.name !== current?.type)
+    .map((item) => ({ name: item.name, key: item.key, group: item.group, why: misfit(item.name) }));
+  return [...all.filter((c) => c.why === null), ...all.filter((c) => c.why !== null)];
+}
+
+// Only a type it can be sure of: a call's "request -> response" is not one port type
+export function scaffoldArgs(graph: GraphView, block: GraphBlock): string[] {
+  const args = ["scaffold", block.type, "--kind", block.kind];
+  for (const w of wiredPorts(graph, block.id)) {
+    const sure = w.types.length === 1 && !w.types[0].includes(" -> ");
+    args.push(w.resource ? "--resource" : w.side === "in" ? "--input" : "--output", sure ? `${w.name}=${w.types[0]}` : w.name);
+  }
+  return args;
+}

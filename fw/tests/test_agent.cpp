@@ -5,9 +5,11 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <signal.h>
 #include <sstream>
@@ -22,6 +24,8 @@
 #include "fw/fw.hpp"
 #include "fw/param_file.hpp"
 #include "fw/pending.hpp"
+
+#include <yaml-cpp/yaml.h>
 
 using namespace std::chrono_literals;
 
@@ -333,6 +337,501 @@ TEST_CASE(fw_data_through_the_agent) {
     CHECK(read(project / "data" / "site.db") == "one");
     o = run_fw("data restore data://site.db --backup 7");
     CHECK(o.code == 1 && has(o.text, "there is no backup 7"));
+}
+
+namespace {
+// A client that speaks the protocol by hand: what a stuck box or a stuck editor looks like to the agent
+std::unique_ptr<fw::AgentConnection> connected() {
+    std::string error;
+    auto c = fw::AgentConnection::open(error);
+    CHECK(c != nullptr);
+    return c;
+}
+std::string diff_request() { return "{\"op\":\"diff\",\"root\":" + fw::json_string(project.string()) + "}"; }
+std::string set_request(const std::string& path, const std::string& value) {
+    return "{\"op\":\"set\",\"root\":" + fw::json_string(project.string()) + ",\"path\":" + fw::json_string(path) +
+           ",\"key\":\"/k\",\"value\":" + fw::json_string(value) + "}";
+}
+// A box holding `path` that answers nothing by itself; the diff makes sure the agent has read its hello
+std::unique_ptr<fw::AgentConnection> mute_box(const std::string& name, const std::string& path) {
+    auto box = connected();
+    CHECK(box->send("{\"op\":\"hello\",\"role\":\"box\",\"box\":" + fw::json_string(name) + ",\"pid\":1,\"files\":[{\"path\":" +
+                    fw::json_string(path) + ",\"root\":" + fw::json_string(project.string()) + "}]}"));
+    CHECK(box->send(diff_request()));
+    std::string line;
+    CHECK(box->receive(line, 2000));
+    return box;
+}
+}  // namespace
+
+// §4.11: one thread serves everyone, so a box that does not answer holds up only the set that asked it
+TEST_CASE(a_box_that_does_not_answer_holds_up_nobody_else) {
+    const std::string path = (project / "config" / "mute.yaml").string();
+    std::ofstream(path) << "k: 1\n";
+    auto box = mute_box("mute", path);
+    auto asker = connected();
+    CHECK(asker->send(set_request(path, "2")));
+    CHECK(asker->send(diff_request()));  // behind the set: its answer comes second
+    std::string line;
+    CHECK(box->receive(line, 2000) && line.find("\"check\"") != std::string::npos);
+
+    const auto t0 = std::chrono::steady_clock::now();
+    auto other = connected();
+    CHECK(other->send(diff_request()));
+    CHECK(other->receive(line, 1000) && line.find("\"lines\"") != std::string::npos);
+    CHECK(std::chrono::steady_clock::now() - t0 < 1s);
+
+    CHECK(asker->receive(line, 5000) && line.find("did not answer") != std::string::npos);
+    CHECK(asker->receive(line, 2000) && line.find("\"lines\"") != std::string::npos);
+}
+
+TEST_CASE(a_set_ends_when_its_box_leaves_or_its_asker_leaves) {
+    const std::string path = (project / "config" / "gone.yaml").string();
+    std::ofstream(path) << "k: 1\n";
+    auto box = mute_box("gone", path);
+    auto asker = connected();
+    CHECK(asker->send(set_request(path, "2")));
+    std::string line;
+    CHECK(box->receive(line, 2000));
+    box.reset();  // not 3 s: nobody is left to answer
+    CHECK(asker->receive(line, 1000) && line.find("did not answer") != std::string::npos);
+
+    // Two boxes, one gone before the other's timeout, and the asker gone too: the agent stays well
+    auto a = mute_box("a", path), b = mute_box("b", path);
+    auto leaver = connected();
+    CHECK(leaver->send(set_request(path, "3")));
+    CHECK(a->receive(line, 2000) && b->receive(line, 2000));
+    leaver.reset();
+    a.reset();
+    std::this_thread::sleep_for(3500ms);
+    auto other = connected();
+    CHECK(other->send(diff_request()));
+    CHECK(other->receive(line, 1000) && line.find("\"lines\"") != std::string::npos);
+}
+
+TEST_CASE(a_client_that_stops_reading_is_disconnected_and_holds_up_nobody) {
+    auto slow = connected();
+    const std::string big(1024 * 1024, 'x');
+    auto other = connected();
+    std::string line;
+    for (int i = 0; i < 40; ++i) {  // up to 40 MiB of answers it does not read, over the 16 MiB limit
+        if (!slow->send("{\"op\":\"" + big + "\"}")) break;  // disconnected already
+        CHECK(other->send(diff_request()));
+        CHECK(other->receive(line, 2000) && line.find("\"lines\"") != std::string::npos);
+    }
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    while (!slow->closed() && std::chrono::steady_clock::now() < deadline) slow->receive(line, 200);
+    CHECK(slow->closed());
+}
+
+namespace {
+// A subscriber's next pushed message with this op, skipping the others; undefined when none comes in time
+YAML::Node next_push(fw::AgentConnection& c, const std::string& op, std::chrono::milliseconds limit = 5000ms) {
+    const auto end = std::chrono::steady_clock::now() + limit;
+    std::string line;
+    while (std::chrono::steady_clock::now() < end) {
+        if (!c.receive(line, 100)) continue;
+        YAML::Node m = YAML::Load(line);
+        if (m["op"] && m["op"].as<std::string>() == op) return m;
+    }
+    return YAML::Node(YAML::NodeType::Undefined);
+}
+YAML::Node reply_of(fw::AgentConnection& c, std::chrono::milliseconds limit = 5000ms) {
+    const auto end = std::chrono::steady_clock::now() + limit;
+    std::string line;
+    while (std::chrono::steady_clock::now() < end) {
+        if (!c.receive(line, 100)) continue;
+        YAML::Node m = YAML::Load(line);
+        if (!m["op"]) return m;  // pushes have an op, replies do not
+    }
+    return YAML::Node(YAML::NodeType::Undefined);
+}
+std::string tap_request(long pid, const std::string& what, bool publish) {
+    return "{\"op\":\"tap\",\"pid\":" + std::to_string(pid) + "," + what + ",\"record\":false,\"publish\":" + (publish ? "true" : "false") + "}";
+}
+// A box by hand, with a pid of the test's choosing
+std::unique_ptr<fw::AgentConnection> raw_box(const std::string& name, long pid, std::string* before_reply = nullptr, const std::string& graph = "") {
+    auto box = connected();
+    CHECK(box->send("{\"op\":\"hello\",\"role\":\"box\",\"box\":" + fw::json_string(name) + ",\"pid\":" + std::to_string(pid) +
+                    ",\"graph\":" + fw::json_string(graph) + "}"));
+    CHECK(box->send(diff_request()));
+    std::string line;
+    while (box->receive(line, 2000) && !has_quiet(line, "\"lines\""))
+        if (before_reply) *before_reply += line;
+    CHECK(has_quiet(line, "\"lines\""));
+    return box;
+}
+fw::GraphSpec gained() {
+    fw::GraphSpec g;
+    g.root = project.string();
+    g.add("r", "regain_wired");
+    return g;
+}
+void int_to_cdr(const void*, const fw::Time*, fw::WireCodec::Sink, void*) {}
+std::shared_ptr<void> no_from_cdr(const std::uint8_t*, std::size_t, fw::Time*) { return nullptr; }
+const fw::WireCodec fake_codec{&int_to_cdr, &no_from_cdr};
+}  // namespace
+
+// §4.11: who runs, their statistics while someone subscribes, and how they ended
+TEST_CASE(a_subscriber_sees_the_boxes_their_statistics_and_their_end) {
+    {
+        auto d = *fw::Registry::instance().find("regain");
+        d.name = "regain_wired";
+        d.outputs[0].wire = "test_msgs/msg/Gain";
+        d.outputs[0].codec = &fake_codec;
+        fw::Registry::instance().add(d);
+    }
+    fw::Container c(gained());
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    ::setenv("FW_LAUNCH_PID", "4242", 1);
+    auto link = std::make_unique<fw::AgentLink>("seen", [](const std::string&) {}, fw::BoxControl{"/g.graph.yaml", "abc123", &c});
+    ::unsetenv("FW_LAUNCH_PID");
+
+    auto sub = connected();
+    YAML::Node boxes;
+    CHECK(wait_until([&] {  // until the link said hello
+        CHECK(sub->send("{\"op\":\"subscribe\"}"));
+        boxes = reply_of(*sub);
+        return boxes["boxes"].size() == 1;
+    }));
+    CHECK(boxes["boxes"][0]["box"].as<std::string>() == "seen" && boxes["boxes"][0]["pid"].as<long>() == ::getpid());
+    CHECK(boxes["boxes"][0]["graph"].as<std::string>() == "/g.graph.yaml" && boxes["boxes"][0]["sha256"].as<std::string>() == "abc123");
+    CHECK(boxes["boxes"][0]["launch_pid"].as<long>() == 4242);
+
+    auto s = next_push(*sub, "stats");
+    CHECK(s.IsDefined() && s["box"].as<std::string>() == "seen" && s["pid"].as<long>() == ::getpid());
+    CHECK(s["state"].as<std::string>() == "active" && s["stats"]["box_health"].as<std::string>() == "ok");
+    CHECK(s["stats"]["outputs"][0]["block"].as<std::string>() == "r" && s["stats"]["outputs"][0]["age"]["mean_ns"].as<long>() == 0);
+    CHECK(s["stats"]["taps"].size() == 0);
+
+    // About once a second, and it says so through a lifecycle change
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK(next_push(*sub, "stats").IsDefined() && next_push(*sub, "stats").IsDefined());
+    const auto two = std::chrono::steady_clock::now() - t0;
+    CHECK(two > 800ms && two < 3500ms);
+    CHECK(c.deactivate() == fw::Result::ok && c.cleanup() == fw::Result::ok);
+    CHECK(wait_until([&] { return next_push(*sub, "stats")["state"].as<std::string>() == "unconfigured"; }));
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+
+    // Nobody listening: nothing is pushed
+    CHECK(sub->send("{\"op\":\"unsubscribe\"}"));
+    CHECK(reply_of(*sub)["ok"].as<bool>());
+    std::string line;
+    CHECK(!sub->receive(line, 1500));
+
+    // A box arriving while someone subscribes starts at once; its end says how it ended
+    CHECK(sub->send("{\"op\":\"subscribe\"}"));
+    CHECK(reply_of(*sub)["boxes"].size() == 1);
+    std::string told;
+    auto lost = raw_box("lost", 777, &told);
+    CHECK(has(told, "stats_on"));
+    auto up = next_push(*sub, "box_up");
+    CHECK(up.IsDefined() && up["info"]["box"].as<std::string>() == "lost" && up["info"]["launch_pid"].IsNull());
+    lost.reset();
+    auto down = next_push(*sub, "box_down");
+    CHECK(down.IsDefined() && down["pid"].as<long>() == 777 && down["crashed"].as<bool>());
+    link.reset();  // says goodbye
+    down = next_push(*sub, "box_down");
+    CHECK(down.IsDefined() && down["box"].as<std::string>() == "seen" && !down["crashed"].as<bool>());
+    c.deactivate();
+    c.cleanup();
+}
+
+// §4.10 §4.11: the switch reaches set_tap / set_resource_tap, and a refusal comes back word for word
+TEST_CASE(a_tap_switch_goes_through_and_a_refusal_comes_back_as_it_is) {
+    fw::Container c(gained());
+    CHECK(c.configure() == fw::Result::ok);
+    fw::AgentLink link("tapped", [](const std::string&) {}, fw::BoxControl{"/g.graph.yaml", "abc", &c});
+    auto ed = connected();
+    const long me = ::getpid();
+    YAML::Node r;
+    CHECK(wait_until([&] {
+        CHECK(ed->send("{\"op\":\"subscribe\"}"));
+        r = reply_of(*ed);
+        return r["boxes"].size() == 1;
+    }));
+
+    CHECK(ed->send(tap_request(me, "\"output\":\"r.g\"", true)));
+    r = reply_of(*ed);
+    CHECK(r["ok"].as<bool>());
+    const auto taps = c.stats().taps;
+    CHECK(taps.size() == 1 && taps[0].publish && !taps[0].record);
+    CHECK(wait_until([&] {
+        auto s = next_push(*ed, "stats");
+        return s["stats"]["taps"].size() == 1 && s["stats"]["taps"][0]["publish"].as<bool>();
+    }));
+    CHECK(ed->send(tap_request(me, "\"output\":\"r.g\"", false)));
+    CHECK(reply_of(*ed)["ok"].as<bool>());
+
+    const auto refused = c.set_tap("r.nope", false, true);
+    CHECK(!refused.empty());
+    CHECK(ed->send(tap_request(me, "\"output\":\"r.nope\"", true)));
+    r = reply_of(*ed);
+    CHECK(!r["ok"].as<bool>() && r["error"].as<std::string>() == refused);
+
+    const auto no_resource = c.set_resource_tap("nope", false, true, 1s);
+    CHECK(!no_resource.empty());
+    CHECK(ed->send(tap_request(me, "\"resource\":\"nope\",\"period_s\":1", true)));
+    r = reply_of(*ed);
+    CHECK(!r["ok"].as<bool>() && r["error"].as<std::string>() == no_resource);
+
+    CHECK(ed->send(tap_request(99999999, "\"output\":\"r.g\"", true)));
+    r = reply_of(*ed);
+    CHECK(!r["ok"].as<bool>() && has(r["error"].as<std::string>(), "no running box has pid 99999999"));
+    CHECK(ed->send(tap_request(me, "\"output\":\"r.g\",\"resource\":\"x\"", true)));
+    r = reply_of(*ed);
+    CHECK(!r["ok"].as<bool>() && has(r["error"].as<std::string>(), "an output or a resource"));
+    c.cleanup();
+}
+
+TEST_CASE(a_tap_on_a_box_that_does_not_answer_ends_and_keeps_replies_in_order) {
+    auto box = raw_box("mute", 888);
+    auto ed = connected();
+    CHECK(ed->send(tap_request(888, "\"output\":\"a.b\"", true)));
+    CHECK(ed->send(diff_request()));  // behind the tap
+    std::string line;
+    auto other = connected();
+    CHECK(other->send(diff_request()));
+    CHECK(other->receive(line, 1000) && has(line, "\"lines\""));  // nobody else waits
+    auto r = reply_of(*ed);
+    CHECK(!r["ok"].as<bool>() && has(r["error"].as<std::string>(), "'mute' did not answer"));
+    CHECK(ed->receive(line, 2000) && has(line, "\"lines\""));
+    CHECK(box->receive(line, 2000) && has(line, "\"tap\""));  // the first one, or the wait below would stop at it
+
+    CHECK(ed->send(tap_request(888, "\"output\":\"a.b\"", true)));
+    CHECK(wait_until([&] { std::string got; return box->receive(got, 100) && has_quiet(got, "\"tap\""); }));
+    box.reset();  // not 3 s: nobody is left to answer
+    r = reply_of(*ed, 1000ms);
+    CHECK(!r["ok"].as<bool>() && has(r["error"].as<std::string>(), "'mute' ended before it answered"));
+}
+
+// §4.11: statistics are the first to go, so they alone never cost a slow subscriber its connection
+TEST_CASE(a_subscriber_that_stops_reading_loses_statistics_not_its_connection) {
+    auto slow = connected();
+    CHECK(slow->send("{\"op\":\"subscribe\"}"));
+    std::string line;
+    CHECK(slow->receive(line, 2000) && has(line, "\"boxes\""));
+    auto box = raw_box("flood", 999);
+    const std::string stats = "{\"op\":\"stats\",\"box\":\"flood\",\"pid\":999,\"state\":\"active\",\"stats\":{\"pad\":\"" + std::string(100 * 1024, 'x') + "\"}}";
+    const int sent = 300;  // 30 MiB: over the disconnect limit, had they all been queued
+    for (int i = 0; i < sent; ++i) CHECK(box->send(stats));
+    CHECK(box->send(diff_request()));
+    CHECK(wait_until([&] { std::string got; return box->receive(got, 100) && has_quiet(got, "\"lines\""); }));  // all read
+    CHECK(slow->send(diff_request()));
+    int got = 0;
+    bool answered = false;
+    const auto end = std::chrono::steady_clock::now() + 10s;
+    while (!answered && std::chrono::steady_clock::now() < end)
+        if (slow->receive(line, 200)) {
+            if (line.rfind("{\"op\":\"stats\",", 0) == 0) ++got;
+            else if (has_quiet(line, "\"lines\"")) answered = true;
+        }
+    CHECK(answered && !slow->closed());
+    CHECK(got > 0 && got < sent);
+}
+
+namespace {
+fs::path crash_file() { return fs::path(fw::agent_dir()) / "crashes.jsonl"; }
+// The agent is killed and a new one found: what it knows now, it read from its files
+void a_new_agent() {
+    const long old = agent_pid();
+    CHECK(old > 0 && ::kill(static_cast<pid_t>(old), SIGKILL) == 0);
+    CHECK(wait_until([&] {
+        std::string error;
+        auto c = fw::AgentConnection::open(error);
+        return c != nullptr && agent_pid() != old;
+    }));
+}
+YAML::Node crashes_now() {
+    auto c = connected();
+    CHECK(c->send("{\"op\":\"subscribe\"}"));
+    return reply_of(*c)["crashes"];
+}
+bool lists_pid(const YAML::Node& crashes, long pid) {
+    for (const auto& c : crashes)
+        if (c["pid"].as<long>() == pid) return true;
+    return false;
+}
+}  // namespace
+
+// §4.9: an end without goodbye is told, kept, and still there for an agent started later; a goodbye is no crash, and
+// neither is a connection the agent itself ended, whose box may still run
+TEST_CASE(a_crash_is_told_and_kept_but_a_goodbye_or_a_hang_up_is_not_one) {
+    auto sub = connected();
+    CHECK(sub->send("{\"op\":\"subscribe\"}"));
+    CHECK(reply_of(*sub)["ok"].as<bool>());
+
+    const long before = static_cast<long>(std::time(nullptr));
+    auto gone = raw_box("gone", 31337, nullptr, "/g/a.graph.yaml");
+    gone.reset();
+    auto down = next_push(*sub, "box_down");
+    CHECK(down.IsDefined() && down["crashed"].as<bool>());
+    CHECK(down["crash"]["box"].as<std::string>() == "gone" && down["crash"]["pid"].as<long>() == 31337);
+    CHECK(down["crash"]["graph"].as<std::string>() == "/g/a.graph.yaml");
+    CHECK(down["crash"]["time"].as<long>() >= before && down["crash"]["time"].as<long>() <= before + 60);
+
+    {
+        fw::AgentLink polite("polite", [](const std::string&) {});
+        CHECK(next_push(*sub, "box_up").IsDefined());
+    }
+    down = next_push(*sub, "box_down");
+    CHECK(down.IsDefined() && !down["crashed"].as<bool>() && !down["crash"]);
+
+    auto flood = raw_box("flood", 31338);
+    flood->send(std::string(17 * 1024 * 1024, 'x'));  // longer than the agent takes: it may fail halfway, as it hangs up
+    down = next_push(*sub, "box_down");
+    CHECK(down.IsDefined() && down["pid"].as<long>() == 31338 && !down["crashed"].as<bool>() && !down["crash"]);
+    CHECK(has(read(fs::path(fw::agent_dir()) / "agent.log"), "box 'flood' (pid 31338) was disconnected by the agent"));
+
+    auto listed = crashes_now();
+    CHECK(lists_pid(listed, 31337) && !lists_pid(listed, 31338) && !has_quiet(read(crash_file()), "polite"));
+    sub.reset();
+    a_new_agent();
+    CHECK(lists_pid(crashes_now(), 31337));
+}
+
+// §4.9: clearing takes one graph's records, for good, and every window hears of it
+TEST_CASE(clearing_takes_only_that_graphs_crashes_and_tells_the_subscribers) {
+    raw_box("mine", 41001, nullptr, "/g/mine.graph.yaml").reset();
+    raw_box("theirs", 41002, nullptr, "/g/theirs.graph.yaml").reset();
+    CHECK(wait_until([&] { return has_quiet(read(crash_file()), "41002"); }));
+
+    auto window = connected();
+    CHECK(window->send("{\"op\":\"subscribe\"}"));
+    CHECK(reply_of(*window)["ok"].as<bool>());
+    auto asks = connected();
+    CHECK(asks->send("{\"op\":\"clear_crashes\",\"graph\":\"/g/mine.graph.yaml\"}"));
+    CHECK(reply_of(*asks)["ok"].as<bool>());
+    const auto told = next_push(*window, "crashes_cleared");
+    CHECK(told.IsDefined() && told["graph"].as<std::string>() == "/g/mine.graph.yaml");
+    auto listed = crashes_now();
+    CHECK(!lists_pid(listed, 41001) && lists_pid(listed, 41002));
+
+    CHECK(asks->send("{\"op\":\"clear_crashes\",\"graph\":\"/g/none.graph.yaml\"}"));
+    CHECK(reply_of(*asks)["ok"].as<bool>());
+    CHECK(asks->send("{\"op\":\"clear_crashes\"}"));  // which graph is never guessed
+    CHECK(!reply_of(*asks)["ok"].as<bool>());
+    CHECK(lists_pid(crashes_now(), 41002));
+
+    window.reset();
+    asks.reset();
+    a_new_agent();
+    listed = crashes_now();
+    CHECK(!lists_pid(listed, 41001) && lists_pid(listed, 41002));
+}
+
+// §4.9: the latest 50 of all graphs; what cannot be read is left out, and the file is whole again afterwards
+TEST_CASE(a_panel_takes_exactly_the_groups_it_names_and_every_change_is_told) {
+    std::ofstream(project / "config" / "u.yaml") << "a: 1\nb: 2\nc: 3\n";
+    fs::create_directories(project / ".fw" / "pending");
+    std::ofstream(project / ".fw" / "pending" / "u.yaml.yaml")
+        << "- {key: /a, value: '10', base: '1', scope: '', group: ''}\n"
+           "- {key: /b, value: '20', base: '2', scope: '', group: gains}\n"
+           "- {key: /c, value: '30', base: '3', scope: '', group: other}\n";
+    const std::string root = project.string();
+    const std::string head = "\"root\":\"" + root + "\",";
+    const auto unit = [](const std::string& group) {
+        return "{\"file\":\"u.yaml\",\"scope\":\"\",\"group\":\"" + group + "\"}";
+    };
+    const auto left = [&](fw::AgentConnection& c) {
+        CHECK(c.send("{\"op\":\"diff\"," + head.substr(0, head.size() - 1) + "}"));
+        std::string keys;
+        for (const auto& l : reply_of(c)["lines"]) keys += l["key"].as<std::string>();
+        return keys;
+    };
+    std::ofstream(project / "config" / "keep.yaml") << "k: 1\n";  // a box holds the agent up for the whole case
+    fw::GraphSpec g;
+    g.root = root;
+    g.add("s", "scaled").connect("config://keep.yaml", "s.gain");
+    fw::Container c(g);
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    fw::AgentLink link("box", [&](const std::string& path) { c.reload_file(path); });
+
+    auto window = connected();
+    CHECK(window->send("{\"op\":\"subscribe\"}"));
+    CHECK(reply_of(*window)["ok"].as<bool>());
+    auto asks = connected();
+
+    // The default group alone: an empty field in the older form would have taken all three
+    CHECK(asks->send("{\"op\":\"commit\"," + head + "\"units\":[" + unit("") + "]}"));
+    auto r = reply_of(*asks);
+    CHECK(r["ok"].as<bool>() && r["written"].size() == 1);
+    auto told = next_push(*window, "pending_changed");
+    CHECK(told.IsDefined() && told["root"].as<std::string>() == fs::weakly_canonical(project).string());
+    CHECK(has(read(project / "config" / "u.yaml"), "a: 10\nb: 2\nc: 3\n"));
+    CHECK(left(*asks) == "/b/c");
+
+    // No group named: none taken, and nothing to tell
+    CHECK(asks->send("{\"op\":\"commit\"," + head + "\"units\":[]}"));
+    CHECK(reply_of(*asks)["written"].size() == 0);
+    CHECK(asks->send("{\"op\":\"discard\"," + head + "\"units\":[]}"));
+    CHECK(reply_of(*asks)["lines"].size() == 0);
+    CHECK(left(*asks) == "/b/c");
+
+    CHECK(asks->send("{\"op\":\"discard\"," + head + "\"units\":[" + unit("gains") + "]}"));
+    CHECK(reply_of(*asks)["lines"].size() == 1);
+    CHECK(next_push(*window, "pending_changed").IsDefined());
+    CHECK(left(*asks) == "/c");
+
+    // Two groups of a file in one request: one change of the file, one copy of what it was
+    std::ofstream(project / ".fw" / "pending" / "u.yaml.yaml")
+        << "- {key: /b, value: '20', base: '2', scope: '', group: gains}\n"
+           "- {key: /c, value: '30', base: '3', scope: '', group: other}\n";
+    const auto copies = [&] {
+        int n = 0;
+        for (const auto& e : fs::directory_iterator(project / ".fw" / "history"))
+            if (e.path().filename().string().rfind("u.yaml.", 0) == 0) ++n;
+        return n;
+    };
+    const int before = copies();
+    CHECK(asks->send("{\"op\":\"commit\"," + head + "\"units\":[" + unit("gains") + "," + unit("other") + "]}"));
+    CHECK(reply_of(*asks)["written"].size() == 2);
+    CHECK(next_push(*window, "pending_changed").IsDefined());
+    CHECK(copies() == before + 1);
+    CHECK(has(read(project / "config" / "u.yaml"), "a: 10\nb: 20\nc: 30\n"));
+
+    // What a box changes is told too
+    CHECK(wait_until([&] { return params("set config://keep.yaml#/k 2.5").code == 0; }));  // also: a link without a container hears it while stats are on
+    CHECK(next_push(*window, "pending_changed").IsDefined());
+    CHECK(params("discard").code == 0);
+    CHECK(next_push(*window, "pending_changed").IsDefined());
+    CHECK(asks->send("{\"op\":\"propose\",\"id\":1," + head + "\"path\":\"" + (project / "config" / "keep.yaml").string() +
+                     "\",\"entries\":[{\"key\":\"/k\",\"value\":\"7\",\"base\":\"1\",\"scope\":\"\",\"group\":\"\",\"persist\":true,\"apply\":false}]}"));
+    CHECK(next_push(*asks, "proposed").IsDefined());
+    CHECK(next_push(*window, "pending_changed").IsDefined());
+    CHECK(params("discard").code == 0);
+    CHECK(c.deactivate() == fw::Result::ok && c.cleanup() == fw::Result::ok);
+}
+
+TEST_CASE(the_crash_file_keeps_the_latest_and_survives_lines_that_cannot_be_read) {
+    auto alive = connected();  // no new agent reads the file before the one below
+    {
+        std::ofstream f(crash_file(), std::ios::trunc);
+        for (int i = 1; i <= 60; ++i) {
+            f << "{\"box\":\"b\",\"pid\":" << i << ",\"graph\":\"/g\",\"time\":" << i << "}\n";
+            if (i == 55) f << "not json at all\n{\"box\":\"no pid\",\"graph\":\"/g\",\"time\":1}\n";
+        }
+        f << "{\"box\":\"killed while wri";
+    }
+    alive.reset();
+    a_new_agent();
+    auto listed = crashes_now();
+    CHECK(listed.size() == 50 && listed[0]["pid"].as<long>() == 11 && listed[49]["pid"].as<long>() == 60);
+    const auto lines_in_file = [] {
+        std::istringstream all(read(crash_file()));
+        std::size_t n = 0;
+        for (std::string line; std::getline(all, line); ++n) CHECK(!YAML::Load(line)["box"].as<std::string>().empty() && line.back() == '}');
+        return n;
+    };
+    CHECK(lines_in_file() == 50);
+
+    auto next = raw_box("next", 777001);
+    next.reset();
+    CHECK(wait_until([&] { return has_quiet(read(crash_file()), "777001"); }));
+    listed = crashes_now();
+    CHECK(listed.size() == 50 && listed[0]["pid"].as<long>() == 12 && listed[49]["pid"].as<long>() == 777001);
+    CHECK(lines_in_file() == 50);
+    fs::remove(crash_file());
 }
 
 int main() {

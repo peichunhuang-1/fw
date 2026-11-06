@@ -73,6 +73,7 @@ boxes:
     workers: 6
     stop_timeout: 60s
     eos_timeout: 2s
+    connect_timeout: 4s
     stats_window: 500ms
     detection_min_samples: 30
     tap_record: out://taps/{box}-{start}.mcap
@@ -115,6 +116,7 @@ taps:
     CHECK(gf.version == 1 && gf.ros_distro == "humble" && gf.use_sim_time && gf.mode == "job" &&
           g.mode == fw::Mode::job && g.cores == 8u);
     CHECK(g.boxes.at("slam").eos_timeout == std::chrono::seconds(2) && g.boxes.at("io").eos_timeout == std::chrono::seconds(5));
+    CHECK(g.boxes.at("slam").connect_timeout == std::chrono::seconds(4) && g.boxes.at("io").connect_timeout == std::chrono::seconds(30));
     CHECK(gf.project_root == p.root.lexically_normal().string());
     CHECK(gf.spec.root == gf.project_root);  // URIs resolve against it (§4.8)
     const auto& slam = g.boxes.at("slam");

@@ -1,0 +1,9 @@
+# The editor's end-to-end tests (§4.9): fw-dev with what a real VS Code needs. Kept apart so that fw-dev stays small.
+#   docker build -t fw-dev-editor:humble -f fw/docker/Dockerfile.editor fw/docker
+FROM fw-dev:humble
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        xvfb xauth procps lsof curl xz-utils ca-certificates \
+        libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libgtk-3-0 libgbm1 libasound2 libxkbfile1 libsecret-1-0 libxss1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && arch=$(dpkg --print-architecture | sed 's/amd64/x64/') \
+    && curl -fsSL "https://nodejs.org/dist/v22.11.0/node-v22.11.0-linux-$arch.tar.xz" | tar -xJ -C /usr/local --strip-components=1

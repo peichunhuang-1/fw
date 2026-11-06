@@ -1,0 +1,10 @@
+# Expect: an error at the edge's line about port 'nope'. The canvas draws the edge anyway: it takes ports from edges until S4
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      ticker: { driver: ticker }
+      scale: { algorithm: scale }
+edges:
+  - ticker.tick -> scale.nope

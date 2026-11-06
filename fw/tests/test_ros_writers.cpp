@@ -275,6 +275,14 @@ TEST_CASE(load_errors) {
         g.box("b");
         g.add("r", "to_point", "a").add("q", "to_point", "b").connect("r.y", "out://same.yaml").connect("q.y", "out://same.yaml");
         CHECK(has(errors(g), "both write " + (p.root / "out" / "same.yaml").string() + "; a file has one writer"));
+        g.root = p.root.string();
+        fw::Container::Options opts;
+        opts.box = "a";
+        bool marked = false;
+        for (const auto& d : fw::Container(g, opts).validate().diagnostics)  // the two connections, as the graph writes them (§4.9)
+            if (d.where.rule == "file_writer")
+                marked = d.where.edges == std::vector<std::pair<std::string, std::string>>{{"r.y", "out://same.yaml"}, {"q.y", "out://same.yaml"}};
+        CHECK(marked);
     }
     {  // {box} makes them two files
         fw::GraphSpec g;

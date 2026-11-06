@@ -27,10 +27,10 @@ m = json.loads(raw)
 check(m["fw_manifest"] == 1 and m["package"] == "fw_sample", "header")
 check(m["abi"]["version"] == 7 and m["abi"]["arch"] in ("arm64", "amd64"), "abi")
 lib_name = os.path.basename(lib)
-check(m["libraries"] == [{"path": "lib/fw_sample/" + lib_name, "blocks": ["Planner", "scale", "ticker"]}],
+check(m["libraries"] == [{"path": "lib/fw_sample/" + lib_name, "blocks": ["Planner", "scale", "tally", "ticker"]}],
       "libraries: %s" % m["libraries"])
 blocks = {b["name"]: b for b in m["blocks"]}
-check([b["name"] for b in m["blocks"]] == ["Planner", "scale", "ticker"], "blocks sorted by name")
+check([b["name"] for b in m["blocks"]] == ["Planner", "scale", "tally", "ticker"], "blocks sorted by name")
 
 # A plain function block
 s = blocks["scale"]
@@ -40,11 +40,11 @@ check(s["kind"] == "algorithm" and s["source"]["file"] == "algorithms/math/scale
       "scale source: %s" % s["source"])
 check(s["inputs"] == [
     {"name": "x", "type": "fw/int32", "trigger": "trigger", "queue": {"depth": 4, "policy": "drop_newest"},
-     "max_wait_ns": None, "init": False, "params": None},
+     "max_wait_ns": None, "init": False, "params": None, "generic": False},
     {"name": "gain", "type": "fw/float64", "trigger": "latest", "queue": None, "max_wait_ns": None, "init": True,
-     "params": None},
+     "params": None, "generic": False},
 ], "scale inputs: %s" % s["inputs"])
-check(s["outputs"] == [{"name": "y", "type": "fw/float64", "stream": 8, "guaranteed": False}], "scale outputs")
+check(s["outputs"] == [{"name": "y", "type": "fw/float64", "stream": 8, "guaranteed": False, "generic": False}], "scale outputs")
 check(s["prefix"] is None and s["one_instance"] is False and m["params"] == [], "no filesystem plugins, no parameter structures")
 check(s["resources"] == [] and s["handlers"][0]["resources"] == [], "no resources")
 check(s["options"] == {"reentrant": False, "threads": 2, "restart_process": False, "sync_exact": False, "sync_slop_ns": None,
@@ -78,7 +78,7 @@ check([i for i in p["inputs"] if i["name"] == "goal"][0]["max_wait_ns"] == 50000
 # A driver
 t = blocks["ticker"]
 check(t["kind"] == "driver" and t["inputs"] == [] and t["outputs"] == [{"name": "tick", "type": "fw/int32",
-                                                                          "stream": None, "guaranteed": False}], "ticker")
+                                                                          "stream": None, "guaranteed": False, "generic": False}], "ticker")
 
 # Port types
 types = {x["name"]: x for x in m["types"]}

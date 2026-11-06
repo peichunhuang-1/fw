@@ -82,7 +82,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
     std::vector<std::size_t> uri_to_uri;  // a parameter source into a plugin's PARAMS port
     for (auto& edge : g.edges)  // a queue belongs to a connection into a URI (a block's inputs: its queue:)
         if (edge.queue && edge.to.find("://") == std::string::npos) {
-            report.errors.push_back("connection '" + edge.from + " -> " + edge.to + "': queue applies to a connection into "
+            report.error(at_edge(edge.from, edge.to), "connection '" + edge.from + " -> " + edge.to + "': queue applies to a connection into "
                                     "a URI (a plugin's write port); set a block's input queue in the block's queue:");
             edge.queue.reset();
         }
@@ -99,11 +99,11 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
             }
             Uri u;
             if (auto why = parse_uri(edge.to, u); !why.empty()) {
-                report.errors.push_back(what + ": " + why);
+                report.error(at_edge(edge.from, edge.to), what + ": " + why);
                 continue;
             }
             if (g.root.empty()) {
-                report.errors.push_back(what + ": the graph has no project root to resolve " + u.prefix + ":// against");
+                report.error(at_edge(edge.from, edge.to), what + ": the graph has no project root to resolve " + u.prefix + ":// against");
                 continue;
             }
             const auto dot = edge.from.find('.');
@@ -121,13 +121,13 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
                     if (c.name == port) callp = &c;
             }
             if (!out && !callp) {
-                report.errors.push_back(what + ": '" + edge.from + "' is not an output or call port of a block in the graph");
+                report.error(at_edge(edge.from, edge.to), what + ": '" + edge.from + "' is not an output or call port of a block in the graph");
                 continue;
             }
             if (out && out->generic) {
                 const auto& t = type_vars[static_cast<std::size_t>(sb - g.blocks.data())];
                 if (!t) {
-                    report.errors.push_back(what + ": the type T of '" + sb->name + "' is not known; connect it to a port of a concrete type (§4.6)");
+                    report.error(at_edge(edge.from, edge.to), what + ": the type T of '" + sb->name + "' is not known; connect it to a port of a concrete type (§4.6)");
                     continue;
                 }
                 auto& p = resolved_out.emplace_back(*out);
@@ -145,13 +145,13 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
             const bool factory = Registry::instance().writer_factory(u.prefix);
             if (callp && callp->request.substr(0, 13) == "fw/WriteFile/") type = callp->request.substr(13);
             else if (callp && factory) {
-                report.errors.push_back(what + ": a call into " + u.prefix + ":// is fw::WriteFile<T> (write confirmation)");
+                report.error(at_edge(edge.from, edge.to), what + ": a call into " + u.prefix + ":// is fw::WriteFile<T> (write confirmation)");
                 continue;
             }
             std::string why;
             const BlockDescriptor* p = Registry::instance().writer_plugin(u.prefix, type, why, out);
             if (!p) {
-                report.errors.push_back(what + ": " + why);
+                report.error(at_edge(edge.from, edge.to), what + ": " + why);
                 continue;
             }
             Use use{e, u, box_of(*sb), p, nullptr};
@@ -163,15 +163,15 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
         }
         Uri u;
         if (auto why = parse_uri(edge.from, u); !why.empty()) {
-            report.errors.push_back(what + ": " + why);
+            report.error(at_edge(edge.from, edge.to), what + ": " + why);
             continue;
         }
         if (u.prefix == "bags") {
-            report.errors.push_back(what + ": bags:// is the data of an mcap driver (its file key), not a source to connect");
+            report.error(at_edge(edge.from, edge.to), what + ": bags:// is the data of an mcap driver (its file key), not a source to connect");
             continue;
         }
         if (g.root.empty()) {
-            report.errors.push_back(what + ": the graph has no project root to resolve " + u.prefix + ":// against");
+            report.error(at_edge(edge.from, edge.to), what + ": the graph has no project root to resolve " + u.prefix + ":// against");
             continue;
         }
         const auto dot = edge.to.find('.');
@@ -182,13 +182,13 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
         const BlockDescriptor* td = tb ? Registry::instance().find(tb->type) : nullptr;
         const InputPortDesc* target = td && dot != std::string::npos ? find_input(*td, edge.to.substr(dot + 1)) : nullptr;
         if (!target) {
-            report.errors.push_back(what + ": '" + edge.to + "' is not an input of a block in the graph");
+            report.error(at_edge(edge.from, edge.to), what + ": '" + edge.to + "' is not an input of a block in the graph");
             continue;
         }
         if (target->generic) {
             const auto& t = type_vars[static_cast<std::size_t>(tb - g.blocks.data())];
             if (!t) {
-                report.errors.push_back(what + ": the type T of '" + tb->name + "' is not known; connect it to a port of a concrete type (§4.6)");
+                report.error(at_edge(edge.from, edge.to), what + ": the type T of '" + tb->name + "' is not known; connect it to a port of a concrete type (§4.6)");
                 continue;
             }
             auto& p = resolved_in.emplace_back(*target);
@@ -201,7 +201,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
         std::string why;
         const BlockDescriptor* p = Registry::instance().plugin(u.prefix, *target, why);
         if (!p) {
-            report.errors.push_back(what + ": " + why);
+            report.error(at_edge(edge.from, edge.to), what + ": " + why);
             continue;
         }
         uses.push_back({e, u, box_of(*tb), p, target});
@@ -218,7 +218,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
         auto w = writer_use.find({u.uri.text(), u.box});
         if (w == writer_use.end() || w->second->plugin == u.plugin) continue;
         if (u.plugin->outputs.empty() || u.plugin->outputs[0].type != w->second->plugin->outputs[0].type) {
-            report.errors.push_back("connection '" + g.edges[w->second->edge].from + " -> " + g.edges[w->second->edge].to +
+            report.error(at_edge(g.edges[w->second->edge].from, g.edges[w->second->edge].to), "connection '" + g.edges[w->second->edge].from + " -> " + g.edges[w->second->edge].to +
                                     "': it writes " + std::string(w->second->plugin->outputs[0].type) + " into " +
                                     u.uri.text() + ", which '" + g.edges[u.edge].to + "' reads as " +
                                     std::string(u.target->type) + "; propose the structure that is read");
@@ -241,12 +241,12 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
         std::string why = parse_uri(edge.from, from);
         if (why.empty()) why = parse_uri(edge.to, to);
         if (!why.empty()) {
-            report.errors.push_back(what + ": " + why);
+            report.error(at_edge(edge.from, edge.to), what + ": " + why);
             continue;
         }
         if (to.port.empty()) to.port = "params";
         if (to.port != "params") {
-            report.errors.push_back(what + ": one URI feeds another only into its PARAMS port (" + to.text() +
+            report.error(at_edge(edge.from, edge.to), what + ": one URI feeds another only into its PARAMS port (" + to.text() +
                                     ":params); connect a block between two URIs otherwise");
             continue;
         }
@@ -256,20 +256,20 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
                 std::none_of(at.begin(), at.end(), [&](const auto& a) { return a.first == u.box; }))
                 at.emplace_back(u.box, u.plugin);
         if (at.empty()) {
-            report.errors.push_back(what + ": " + to.text() + " is connected to no block; a URI takes parameters only "
+            report.error(at_edge(edge.from, edge.to), what + ": " + to.text() + " is connected to no block; a URI takes parameters only "
                                     "where a block uses it");
             continue;
         }
         for (const auto& [box, plugin] : at) {
             const InputPortDesc* target = find_input(*plugin, to.port);
             if (!target || !target->params) {
-                report.errors.push_back(what + ": plugin '" + plugin->name + "' declares no PARAMS; one URI feeds another "
+                report.error(at_edge(edge.from, edge.to), what + ": plugin '" + plugin->name + "' declares no PARAMS; one URI feeds another "
                                         "only into its PARAMS port (connect a block between two URIs otherwise)");
                 break;
             }
             const BlockDescriptor* p = Registry::instance().plugin(from.prefix, *target, why);
             if (!p) {
-                report.errors.push_back(what + ": " + why);
+                report.error(at_edge(edge.from, edge.to), what + ": " + why);
                 break;
             }
             g.edges.push_back(edge);
@@ -285,6 +285,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
     for (const auto& u : uses) boxes_of[u.uri.text()].insert(u.box);
     std::map<std::pair<std::string, std::string>, std::size_t> instance;  // (uri, box) -> index in g.blocks
     std::set<std::size_t> written;  // instances a connection writes into (single writer per file, §4.8)
+    std::map<std::size_t, Where> written_by;  // ... the connections, as the graph writes them
     for (const auto& u : uses) {
         const std::string what = "connection '" + g.edges[u.edge].from + " -> " + g.edges[u.edge].to + "'";
         const auto key = std::make_pair(u.uri.text(), u.box);
@@ -313,23 +314,24 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
                 std::string list;
                 for (const auto& n : names) list += (list.empty() ? "" : ", ") + n;
                 const char* kind = u.call ? "serve port" : "write port";
-                report.errors.push_back(what + ": " +
+                report.error(at_edge(g.edges[u.edge].from, g.edges[u.edge].to), what + ": " +
                                         (names.empty() ? "plugin '" + u.plugin->name + "' has no " + kind
                                          : port.empty() ? "plugin '" + u.plugin->name + "' has several " + kind + "s; name one with uri:port (" + list + ")"
                                                         : "plugin '" + u.plugin->name + "' has no " + kind + " '" + port + "' (" + list + ")"));
                 dropped.push_back(u.edge);
                 continue;
             }
+            written_by[it->second].edges.emplace_back(g.edges[u.edge].from, g.edges[u.edge].to);
             g.edges[u.edge].to = b.name + "." + port;
             written.insert(it->second);
             if (auto& q = g.edges[u.edge].queue) {
-                if (u.call) report.errors.push_back(what + ": queue applies to a write port, not to a call");
+                if (u.call) report.error(at_edge(g.edges[u.edge].from, g.edges[u.edge].to), what + ": queue applies to a write port, not to a call");
                 else b.queue[port] = *q;
             }
             continue;
         }
         if (b.type != u.plugin->name) {  // a factory-made plugin (config://) has one parameter type per URI
-            report.errors.push_back(what + ": " + u.uri.text() + " already feeds " +
+            report.error(at_edge(g.edges[u.edge].from, g.edges[u.edge].to), what + ": " + u.uri.text() + " already feeds " +
                                     std::string(Registry::instance().find(b.type)->outputs[0].type) + ", and '" + g.edges[u.edge].to + "' takes " + std::string(u.target->type) +
                                     "; one URI is one value (use a fragment, #/part, for a part of the file)");
             dropped.push_back(u.edge);
@@ -343,7 +345,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
         if (!found) {
             std::string list;
             for (const auto& o : outs) list += (list.empty() ? "" : ", ") + o.name;
-            report.errors.push_back(what + ": " +
+            report.error(at_edge(g.edges[u.edge].from, g.edges[u.edge].to), what + ": " +
                                     (port.empty() ? "plugin '" + u.plugin->name + "' has several outputs; name one with uri:port"
                                                   : "plugin '" + u.plugin->name + "' has no output '" + port + "'") +
                                     " (outputs: " + list + ")");
@@ -367,27 +369,27 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
         const std::string at = ec ? fs::path(p).lexically_normal().string() : real.string();
         auto [w, fresh] = one_instance.emplace(at, b.name);
         if (!fresh)
-            report.errors.push_back("plugin '" + d->name + "' is ONE_INSTANCE, but '" + w->second + "' and '" + b.name +
+            report.error(at_block(w->second, b.name).code("one_instance"), "plugin '" + d->name + "' is ONE_INSTANCE, but '" + w->second + "' and '" + b.name +
                                     "' both open " + at + "; use it from one box, through one URI (its outputs are "
                                     "in-process: the blocks using it share its box)");
     }
     // One writer per file (§4.8), by the path it resolves to (symlinks followed): two instances of one URI in different
     // boxes, or two URIs reaching one file. {start} stays as written, so one pattern written twice is caught too.
-    auto one_writer = [&](const std::string& path, const std::string& box, const std::string& who) {
-        one_file_writer(g, report, fill_path(path, box, "{start}"), who);
+    auto one_writer = [&](const std::string& path, const std::string& box, const std::string& who, Where where) {
+        one_file_writer(g, report, fill_path(path, box, "{start}"), who, std::move(where));
     };
-    for (std::size_t i : written) one_writer(g.blocks[i].path, box_of(g.blocks[i]), g.blocks[i].name);
+    for (std::size_t i : written) one_writer(g.blocks[i].path, box_of(g.blocks[i]), g.blocks[i].name, written_by[i]);
     for (const auto& [name, box] : g.boxes) {  // tap recordings are out:// files too (§4.10)
         if (box.tap_record.empty()) continue;
         if (auto why = tap_record_problem(box.tap_record); !why.empty()) {
-            report.errors.push_back("box '" + name + "': " + why);
+            report.error(at_box(name), "box '" + name + "': " + why);
             continue;
         }
         if (g.root.empty()) {
-            report.errors.push_back("box '" + name + "': the graph has no project root to resolve tap_record against");
+            report.error(at_box(name), "box '" + name + "': the graph has no project root to resolve tap_record against");
             continue;
         }
-        one_writer(out_path(g.root, box.tap_record), name, "box '" + name + "' tap_record");
+        one_writer(out_path(g.root, box.tap_record), name, "box '" + name + "' tap_record", at_box(name));
     }
     // Connections that could not be resolved are reported above and left out, so resolve() adds no follow-up error
     std::sort(dropped.begin(), dropped.end());
@@ -413,23 +415,31 @@ std::string fill_path(std::string path, const std::string& box, const std::strin
 }
 
 // One writer per file (§4.4 §4.8), by the path it resolves to (symlinks followed)
-void one_file_writer(GraphSpec& g, LoadReport& report, const std::string& path, const std::string& who) {
+void one_file_writer(GraphSpec& g, LoadReport& report, const std::string& path, const std::string& who, Where where) {
     std::error_code ec;
     std::string p = path;
     if (p.size() > 1 && p.back() == '/') p.pop_back();
     auto real = fs::weakly_canonical(fs::path(p), ec);
     const std::string key = ec ? fs::path(p).lexically_normal().string() : real.string();
     auto [w, fresh] = g.written_files.emplace(key, who);
-    if (!fresh)
-        report.errors.push_back("'" + w->second + "' and '" + who + "' both write " + key +
+    if (fresh) {
+        g.written_at[key] = std::move(where);
+    } else {
+        // Both writers, on the canvas as in the message
+        const Where& first = g.written_at[key];
+        where.edges.insert(where.edges.begin(), first.edges.begin(), first.edges.end());
+        where.boxes.insert(where.boxes.begin(), first.boxes.begin(), first.boxes.end());
+        where.resources.insert(where.resources.begin(), first.resources.begin(), first.resources.end());
+        report.error(where.code("file_writer"), "'" + w->second + "' and '" + who + "' both write " + key +
                                 "; a file has one writer (write it from one box, through one URI)");
+    }
 }
 
 // A resource's file settings on their own (§4.4 fw::File, store:); those that depend on its users are checked with them
 static void check_file_spec(const std::string& name, ResourceSpec& s, const GraphSpec& g, LoadReport& report) {
     using AC = ResourceSpec::AfterCrash;
     const std::string what = "resource '" + name + "'";
-    auto err = [&](const std::string& m) { report.errors.push_back(what + ": " + m); };
+    auto err = [&](const std::string& m) { report.error(at_resource(name), what + ": " + m); };
     const bool file = !s.plugin.empty();
     if (file && s.type.empty()) s.type = "fw/File";
     if (file && s.type != "fw/File") err("a file resource (plugin:) has no type: it is a fw::File");
@@ -474,14 +484,14 @@ void expand_resources(GraphSpec& g, LoadReport& report) {
     for (const auto& [box, bs] : g.boxes)
         for (const auto& [name, rs] : bs.resources) {
             if (auto it = res.find(name); it != res.end()) {
-                report.errors.push_back("resource '" + name + "' is declared in boxes '" + it->second.first + "' and '" + box +
+                report.error(at_resource(name), "resource '" + name + "' is declared in boxes '" + it->second.first + "' and '" + box +
                                         "'; resource names are unique in the graph");
                 continue;
             }
             res[name] = {box, &rs};
         }
     for (const auto& b : g.blocks)
-        if (res.count(b.name)) report.errors.push_back("resource '" + b.name + "' has the name of a block; they share names");
+        if (res.count(b.name)) report.error(at_resource(b.name), "resource '" + b.name + "' has the name of a block; they share names");
     std::map<std::string, const ResourcePortDesc*> port_of;  // a port that uses each resource (its value's type)
     std::set<std::string> written;                           // resources a port writes (read_write for a file)
     std::vector<std::size_t> dropped;
@@ -494,7 +504,7 @@ void expand_resources(GraphSpec& g, LoadReport& report) {
         const std::string what = "connection '" + r + " -> " + edge.to + "'";
         auto rit = res.find(r);
         if (rit == res.end()) {
-            report.errors.push_back(what + ": '" + r + "' is neither block.port nor a resource of a box");
+            report.error(at_edge(r, edge.to), what + ": '" + r + "' is neither block.port nor a resource of a box");
             continue;
         }
         const auto dot = edge.to.find('.');
@@ -503,7 +513,7 @@ void expand_resources(GraphSpec& g, LoadReport& report) {
             if (dot != std::string::npos && b.name == edge.to.substr(0, dot)) tb = &b;
         const BlockDescriptor* td = tb ? Registry::instance().find(tb->type) : nullptr;
         if (!td) {
-            report.errors.push_back(what + ": '" + edge.to + "' is not a port of a block in the graph");
+            report.error(at_edge(r, edge.to), what + ": '" + edge.to + "' is not a port of a block in the graph");
             continue;
         }
         const std::string port = edge.to.substr(dot + 1);
@@ -514,32 +524,32 @@ void expand_resources(GraphSpec& g, LoadReport& report) {
             ports += (ports.empty() ? "" : ", ") + p.name;
         }
         if (!rp) {
-            report.errors.push_back(what + ": '" + port + "' is not a resource port of '" + td->name + "' (" +
+            report.error(at_edge(r, edge.to), what + ": '" + port + "' is not a resource port of '" + td->name + "' (" +
                                     (ports.empty() ? "it has none" : "its resource ports: " + ports) + ")");
             continue;
         }
         const auto& [rbox, spec] = rit->second;
         if (box_of(*tb) != rbox) {
-            report.errors.push_back(what + ": '" + tb->name + "' is in box '" + box_of(*tb) + "', resource '" + r + "' in '" +
+            report.error(at_edge(r, edge.to), what + ": '" + tb->name + "' is in box '" + box_of(*tb) + "', resource '" + r + "' in '" +
                                     rbox + "'; a resource is used in its own box only (§4.4)");
             continue;
         }
         if (spec->type != std::string(rp->type)) {
-            report.errors.push_back(what + ": resource '" + r + "' is " + spec->type + ", the port takes " + std::string(rp->type));
+            report.error(at_edge(r, edge.to), what + ": resource '" + r + "' is " + spec->type + ", the port takes " + std::string(rp->type));
             continue;
         }
         if (spec->versioned && !rp->cow && not_cow.insert(r).second)
-            report.errors.push_back("resource '" + r + "' is policy: versioned, but its type " + spec->type +
+            report.error(at_resource(r), "resource '" + r + "' is policy: versioned, but its type " + spec->type +
                                     " is not a COW type (fw::TiledMap, or a struct declared with FW_COW_TYPE, §4.4); "
                                     "use policy: writer_pref, or make the type a COW type");
         if (tb->resources.count(port)) {
-            report.errors.push_back(what + ": '" + edge.to + "' is connected to a resource already");
+            report.error(at_edge(r, edge.to), what + ": '" + edge.to + "' is connected to a resource already");
             continue;
         }
         bool twice = false;
         for (const auto& [p, other] : tb->resources) twice = twice || other == r;
         if (twice) {
-            report.errors.push_back(what + ": block '" + tb->name + "' has another port on resource '" + r +
+            report.error(at_edge(r, edge.to), what + ": block '" + tb->name + "' has another port on resource '" + r +
                                     "'; one block uses a resource through one port");
             continue;
         }
@@ -552,21 +562,21 @@ void expand_resources(GraphSpec& g, LoadReport& report) {
     for (const auto& [name, where] : res) {
         auto p = port_of.find(name);
         if (p == port_of.end()) {
-            report.warnings.push_back("resource '" + name + "' (box '" + where.first + "') is used by no block");
+            report.warning(at_resource(name), "resource '" + name + "' (box '" + where.first + "') is used by no block");
             continue;
         }
         const ResourceSpec& s = *where.second;
         const std::string what = "resource '" + name + "'";
         if (!s.plugin.empty() && !written.count(name) &&
             (s.create_if_missing || s.backup_on_open || s.after_crash != ResourceSpec::AfterCrash::unset))
-            report.errors.push_back(what + " is only read (no read_write user): create_if_missing, backup_on_open and "
+            report.error(at_resource(name), what + " is only read (no read_write user): create_if_missing, backup_on_open and "
                                            "after_crash belong where it is written (§4.4)");
         if (!s.store.empty() && !p->second->save)
-            report.errors.push_back(what + ": store: needs fw_save(const " + s.type + "&, const std::filesystem::path&) and "
+            report.error(at_resource(name), what + ": store: needs fw_save(const " + s.type + "&, const std::filesystem::path&) and "
                                            "fw_load(" + s.type + "&, const std::filesystem::path&), found by ADL (§4.4)");
         if (!g.root.empty() && !s.plugin.empty() && written.count(name) && !s.copy_on_open)
-            one_file_writer(g, report, data::data_path(g.root, s.plugin), "resource " + name);
-        if (!g.root.empty() && !s.store.empty()) one_file_writer(g, report, data::data_path(g.root, s.store), "resource " + name + " store:");
+            one_file_writer(g, report, data::data_path(g.root, s.plugin), "resource " + name, at_resource(name));
+        if (!g.root.empty() && !s.store.empty()) one_file_writer(g, report, data::data_path(g.root, s.store), "resource " + name + " store:", at_resource(name));
         GraphSpec::Block b;
         b.name = name;
         b.type = Registry::instance().resource_block(*p->second)->name;
