@@ -403,7 +403,7 @@ let received = 0, timer, lines = "";
 const taps = new Map();
 const send = (m) => s.write(JSON.stringify(m) + "\\n");
 const stats = () => ({
-  ports: [{ block: "b", port: "a", received: (received += 10), dropped: text.includes("# fake: drops") ? 3 : 0, coalesced: 0, discarded: 0 }],
+  ports: [{ block: "b", port: "a", received: (received += 10), dropped: text.includes("# fake: drops") ? 3 : 0, coalesced: 0, discarded: 0, sync_unmatched: 0 }],
   remote_in: [], remote_out: [],
   outputs: [{ block: "a", port: "out", sent: received, age: { count: 1, mean_ns: 1000, p95_ns: 2000000, max_ns: 3000 } }],
   handlers: [{ block: "b", handler: "on_a", calls: received, exceptions: 0, exec_total_ns: received * 1000, exec_max_ns: 5000 }],

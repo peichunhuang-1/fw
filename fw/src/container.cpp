@@ -210,6 +210,10 @@ struct InputRt {
 
 // A block's group of sync ports (§4.3); guarded by BlockRt::mu
 struct SyncRt {
+    // Items lost before the first group ever formed: warned once per activation (§4.3)
+    bool formed = false;
+    bool lost_unformed = false;
+    bool no_group_warned = false;
     std::vector<std::size_t> ports;
     std::size_t handler = 0;                     // ON_SYNC
     std::optional<std::size_t> timeout_handler;  // SYNC_TIMEOUT
@@ -1491,7 +1495,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         for (auto& [b, why] : n.errors) set_health(*b, HealthSource::lifecycle, Health::error, why);
         for (auto& [b, count] : n.discarded)
             emit(Severity::warning, "EOS: block '" + b->name + "' discarded " + std::to_string(count) +
-                                        " blocked item(s) whose latest inputs will never arrive");
+                                        " blocked item(s): sync items that never paired, or latest inputs that will never arrive");
         for (auto& r : n.abandon)
             finish_call(r, CallStatus::abandoned, {}, "the request was still blocked when the provider ended (EOS)");
         for (auto& w : n.posts) post(std::move(w));
@@ -2290,6 +2294,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             msgs.push_back(std::move(in.items.front().msg));
             in.items.pop_front();
         }
+        s.formed = true;
         s.groups.add();
         s.span.record(hi - lo);
         auto& first = b.in[s.ports[0]];
@@ -2314,6 +2319,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 while (in.items.front().msg.stamp.ns < *arrived) {
                     in.items.pop_front();
                     in.sync_unmatched.add();
+                    s.lost_unformed = s.lost_unformed || !s.formed;
                 }
             }
             emit_sync_group(b, now);
@@ -2330,6 +2336,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             auto& in = b.in[s.ports[step.port]];
             in.items.pop_front();
             in.sync_unmatched.add();
+            s.lost_unformed = s.lost_unformed || !s.formed;
         }
     }
 
@@ -2437,9 +2444,22 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (warn) emit(Severity::warning, why);
             return nullptr;
         }
+        // Skipped items are normal once groups form (different rates). Items lost before any group formed mean the
+        // ports may never pair, which nothing else would show. SYNC_TIMEOUT takes the unpaired itself. No group formed,
+        // so there is nothing to dispatch.
+        const auto finish = [&]() -> BlockRt* {
+            if (s.timeout_ns || s.formed || !s.lost_unformed || s.no_group_warned) return &t;
+            s.no_group_warned = true;
+            const std::string why = "sync block '" + t.name + "': items are being dropped and no group has formed yet; "
+                                    "check that the stamps of its ports line up (warned once)";
+            lk.unlock();
+            emit(Severity::warning, why);
+            return nullptr;
+        };
         if (in.items.size() >= in.queue.depth) {
             in.dropped.add();
-            if (in.queue.policy == QueuePolicy::drop_newest) return &t;
+            s.lost_unformed = s.lost_unformed || !s.formed;
+            if (in.queue.policy == QueuePolicy::drop_newest) return finish();
             in.items.pop_front();
         }
         in.sync_last = stamp;
@@ -2449,7 +2469,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         in.items.push_back(std::move(it));
         sync_match(t, stamp, false);
         if (s.timeout_ns && was_empty) kick_timer();
-        return &t;
+        return finish();
     }
 
     // SYNC_TIMEOUT (§4.3): on the ROS clock, from each item's arrival. Timer thread only.
@@ -4161,6 +4181,11 @@ Result Container::activate() {
                 in.upstream_ended = false;  // a new round (§4.3 EOS)
                 in.sync_last.reset();
             }
+            if (bp->sync) {
+                bp->sync->formed = false;
+                bp->sync->lost_unformed = false;
+                bp->sync->no_group_warned = false;
+            }
         }
         for (auto& bp : c.blocks) c.set_health(*bp, HealthSource::input, Health::ok, {});
         std::lock_guard<std::mutex> bl(c.box_health_mu);
@@ -4301,7 +4326,7 @@ Result Container::deactivate() {
         if (discarded) {
             c.discarded_blocked += discarded;
             c.emit(Severity::warning, "deactivate: discarded " + std::to_string(discarded) +
-                                          " blocked item(s) whose latest inputs never arrived");
+                                          " blocked item(s): sync items that never paired, or latest inputs that never arrived");
         }
         break;
     }

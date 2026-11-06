@@ -224,6 +224,7 @@ FW_REGISTER_ALGORITHM(detect,
   - **Exact**：所有埠都有同一時間戳記時立即送出；有完整組送出時，比它舊的資料計入未配對
   - **`SYNC_SLOP(t)`**（Y2，選用，無預設值，只用於 Approximate）：候選組時間差超過 t 時，最舊的一筆不可能再配對（其他埠之後的資料只會更晚），立即計入未配對。未宣告時沒有上限；組內時間差一律計入統計 `sync_span`
   - **時間戳記不遞增**（Y4）：同一埠不大於前一筆的資料丟棄，計入 `sync_out_of_order` 並警示一次，不自動排序。activate 與 ROS 時鐘倒退時重設配對狀態，殘留資料計入未配對
+  - **還沒配成過就丟資料**（2026-11-06 定案）：activate 後尚未形成任何一組，就有資料被丟棄（未配對或佇列溢出）時，警示一次，提示檢查各埠的時間戳記。配對不起來的 block 只是不被呼叫，沒有這條警示就完全看不出來。組形成之後的跳過是常態（Y7），不警示；中途才斷掉由 `input_timeout` 抓；宣告 `SYNC_TIMEOUT` 的 block 自行處理未配對的資料，不警示
   - **配對成功但 latest 沒有值**（Y5）：這組移入 block 的就緒組佇列，狀態為受阻，到達順序以配對完成的時間為準；深度為各 sync 埠深度的最小值，滿時丟最舊的並計數
   - **逾時的計時與組成**（Y6）：每筆以到達時的 ROS 時鐘起算；最早到達的資料為錨點，到時後組成一組：Exact 只取與錨點同時間戳記的資料；Approximate 取各埠的佇列頭，有 `SYNC_SLOP` 時超出範圍的留在佇列。每次逾時交出一組，其餘資料各自計時。組成的一組各埠都有值時（只差確認用的下一筆）交給 `ON_SYNC`，不算逾時
   - **被跳過的資料不交給 `SYNC_TIMEOUT`**（Y7）：只計入未配對。速率不同時跳過是常態；`SYNC_TIMEOUT` 只由逾時與排空觸發
@@ -553,7 +554,7 @@ resources:
   - **驗證函式**（F10）：`FW_REGISTER_FILE_VALIDATOR("sqlite", fn)`（`fn(path)` 回傳成功或錯誤字串）寫在 block 函式庫；圖上明寫 `validate: sqlite`，不依副檔名猜；名稱未註冊為載入錯誤；只用於挑選還原的備份；框架不內建 sqlite 驗證
   - **跨框**（F11）：選項只寫在 `read_write` 那一框的綁定，`read` 框只能寫 `plugin:`；`read` 框開檔時檔案不存在為 configure 錯誤。已知限制：跨框沒有啟動順序，寫入框建立或還原檔案時，另一框的讀取者可能看到舊檔或不存在，文件說明、框架不處理
   - **`fw data`**（F12）：`fw data backups <uri>`、`fw data restore <uri> --backup <n>` 經 `fw_agent` 執行，專案根同 `fw params`；每個容器連上時回報它持有的 `fw::File` 實際路徑，有連線中的容器持有即拒絕；還原前先把目前檔案備份一份（標示依 `state.json`）
-  - **資源的 `store:`**（F13）：`atlas: { type: Atlas, store: "data://maps/atlas.bin", keep: 3 }`。型別以 ADL 提供 `fw_save(const T&, const std::filesystem::path&)` / `fw_load(T&, const std::filesystem::path&)`，註冊資源埠時編譯期偵測（同 `cow_ops`），沒有卻寫 `store:` 為載入錯誤。configure 時載入（不存在時需 `create_if_missing` 才以預設建構，否則錯誤）；cleanup 時於所有使用者結束後儲存（`.partial` → fsync → 改名），`versioned` 存最後版本。整檔原子寫入，崩潰不會留下半寫的檔案，因此 `after_crash` 不適用（寫了為錯誤），`backup_on_open` / `keep` 照用。執行中定期或手動存檔暫不提供（需另設觸發埠）。實作時決定：configure 失敗或有使用者 cleanup 拋出例外時不儲存（警示），檔案維持上次的內容
+  - **資源的 `store:`**（F13）：`atlas: { type: Atlas, store: "data://maps/atlas.bin", backup_on_open: true, keep: 3 }`。型別以 ADL 提供 `fw_save(const T&, const std::filesystem::path&)` / `fw_load(T&, const std::filesystem::path&)`，註冊資源埠時編譯期偵測（同 `cow_ops`），沒有卻寫 `store:` 為載入錯誤。configure 時載入（不存在時需 `create_if_missing` 才以預設建構，否則錯誤）；cleanup 時於所有使用者結束後儲存（`.partial` → fsync → 改名），`versioned` 存最後版本。整檔原子寫入，崩潰不會留下半寫的檔案，因此 `after_crash` 不適用（寫了為錯誤），`backup_on_open` / `keep` 照用。執行中定期或手動存檔暫不提供（需另設觸發埠）。實作時決定：configure 失敗或有使用者 cleanup 拋出例外時不儲存（警示），檔案維持上次的內容
 
 ### 4.5 型別系統與 IDL
 
@@ -957,7 +958,7 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
   - 停止時對 `launch_pid` 送 SIGINT（由 `fw launch` 轉送給 `ros2 launch`，沿用既有的排空與升級流程），停止中按鈕停用、不重複送訊號。`fw launch` 以環境變數 `FW_LAUNCH_PID` 傳給容器，容器於 `hello` 回報，視窗重載後可據此接回並停止，輸出也從檔案接回（`.pid` 檔與回報的值相同才接，別處啟動的 `fw launch` 沒有輸出可看）；送訊號前以 `ps` 確認該 PID 仍是 `fw launch`，不是就拒絕並說明（框可能比啟動者活得久，號碼可能已被別的行程使用）；直接以 `ros2 launch` 啟動的圖沒有此值，編輯器只顯示狀態、不提供停止
   - 執行中圖的 sha256 與編輯中的文字不同時顯示黃色提示：執行中的不是這份，重啟才生效
   - 單框啟用 / 停用沿用 Lifecycle service（§4.11），編輯器不提供按鈕；改圖後重啟整張圖
-- **即時統計**（S6 定案）：有開圖的分頁才訂閱。畫布只放少量資訊：框標題顯示 lifecycle 狀態，block 顯示健康狀態，有丟資料的連線變色、游標移上去看速率與丟棄數；詳細數字放詳情面板。速率由前端以前後兩次的差值計算。不做歷史曲線與 log 檢視器
+- **即時統計**（S6 定案）：有開圖的分頁才訂閱。畫布只放少量資訊：框標題顯示 lifecycle 狀態，block 顯示健康狀態，有丟資料的連線變色、游標移上去看速率與丟棄數；詳細數字放詳情面板（含 sync 埠的未配對數 `unpaired`；跳過是常態，所以不讓連線變色）。速率由前端以前後兩次的差值計算。不做歷史曲線與 log 檢視器
   - **實作規則**（S6b）：時間取 extension host 收到的時刻（頁面被擋住時計時不準）；只有一筆、換了 PID 或計數倒退（重新 configure）時速率未知，顯示 `–`。agent 斷線時數字全部收掉，不留舊值
   - 連線的數字取接收埠（`PortStats`，跨框也是）；變色的條件是自行程啟動累計 `dropped` + `discarded` + 跨框的 `lost` 大於 0，不是「此刻正在丟」：丟過一次就留著，游標移上去看目前速率與各項數字。`coalesced` 不算丟棄（§4.8）。`lost` 是整個訂閱的數字，同框多個輸入接同一輸出時各自都顯示。連到 URI 的線對到該框的 plugin 實例（`uri` 或 `uri@box`），有寫 `uri:port` 就看該埠，沒寫就加總實例的所有埠（統計分不出寫入埠與 serve 埠）；資源連線沒有佇列，沒有數字
 - **tap 開關**（S6 定案）：在詳情面板的每個輸出上，只切換執行中的狀態、不改圖檔（要保留就寫進 `taps:`）；資源 tap 的 `period` 以輸入框詢問，不猜預設值。編輯器事先拿不到不可 tap 的原因，因此按下被拒後顯示原因，並停用該開關到下次啟動

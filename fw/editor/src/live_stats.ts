@@ -6,7 +6,7 @@ interface Latency { count: number; mean_ns: number; p95_ns: number; max_ns: numb
 
 // The fields of src/stats_json.cpp that the page uses
 export interface BoxStatsJson {
-  ports: { block: string; port: string; received: number; dropped: number; coalesced: number; discarded: number }[];
+  ports: { block: string; port: string; received: number; dropped: number; coalesced: number; discarded: number; sync_unmatched: number }[];
   remote_in: { topic: string; received: number; lost: number }[];
   remote_out: { block: string; port: string; sent: number; failed: number }[];
   outputs: { block: string; port: string; sent: number; age: Latency }[];
@@ -171,7 +171,7 @@ export function blockLive(live: Live, block: string, box: string): BlockLive | n
       port: p.port,
       rate: perSecond(s, (x) => x.ports.find((o) => o.block === block && o.port === p.port)?.received),
       count: p.received,
-      note: notes([["dropped", p.dropped], ["coalesced", p.coalesced], ["discarded", p.discarded]]),
+      note: notes([["dropped", p.dropped], ["coalesced", p.coalesced], ["discarded", p.discarded], ["unpaired", p.sync_unmatched]]),
     })),
     outputs: stats.outputs.filter((o) => o.block === block).map((o) => {
       const remote = stats.remote_out.find((r) => r.block === block && r.port === o.port);

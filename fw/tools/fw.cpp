@@ -352,16 +352,16 @@ const char* kPackageXml = R"(<?xml version="1.0"?>
 )";
 
 const char* kCMakeLists = R"(cmake_minimum_required(VERSION 3.16)
-project(@NAME@ LANGUAGES CXX)
+project(@NAME@ LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(ament_cmake REQUIRED)
 find_package(fw REQUIRED)
 
-# Builds every block under drivers/, algorithms/, types/ and params/ and writes the package's manifest.
-# Blocks using ROS 2 message types: fw_add_blocks(LIBRARIES fw::ros ${sensor_msgs_LIBRARIES}) after
-# find_package(sensor_msgs REQUIRED).
+# Builds every block under drivers/, algorithms/, types/, params/ and filesystem/plugins/ and writes the package's manifest.
+# Blocks using ROS 2 message types: fw_add_blocks(LIBRARIES fw::ros ${sensor_msgs_TARGETS}) after
+# find_package(sensor_msgs REQUIRED). _TARGETS brings the headers too; _LIBRARIES does not.
 fw_add_blocks()
 
 ament_package()
@@ -718,7 +718,7 @@ std::string scaffold_text(const std::string& name, bool driver, const std::vecto
     std::string out = "// " + name + ": written by fw scaffold. Each TODO_ name stops the build until it is replaced.\n";
     if (!types.ros_packages.empty()) {
         std::string vars;
-        for (const auto& p : types.ros_packages) vars += " ${" + p + "_LIBRARIES}";
+        for (const auto& p : types.ros_packages) vars += " ${" + p + "_TARGETS}";
         out += "// CMakeLists.txt needs find_package() of " + joined(types.ros_packages, ", ") + " and fw_add_blocks(LIBRARIES fw::ros" + vars + ");\n"
                "// package.xml needs its <depend>.\n";
     }

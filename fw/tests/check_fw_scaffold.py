@@ -80,7 +80,7 @@ run("imu", "--kind", "algorithm", "--input", "m=sensor_msgs/msg/PointCloud2", "-
 text = open(os.path.join(project, "algorithms", "imu", "imu.cpp")).read()
 check("#include <sensor_msgs/msg/point_cloud2.hpp>" in text and "#include <tf2_msgs/msg/tf_message.hpp>" in text, text)
 check("const sensor_msgs::msg::PointCloud2& m" in text and "tf2_msgs::msg::TFMessage& t" in text, text)
-check("find_package() of sensor_msgs, tf2_msgs" in text and "${tf2_msgs_LIBRARIES}" in text, text)
+check("find_package() of sensor_msgs, tf2_msgs" in text and "${tf2_msgs_TARGETS}" in text, text)
 # Not a message: an unknown type, whatever it looks like
 run("srv", "--kind", "algorithm", "--input", "m=a/srv/B_Request", "--root", project)
 check("TODO_a_srv_B_Request" in open(os.path.join(project, "algorithms", "srv", "srv.cpp")).read(), "a /srv/ type is not guessed")

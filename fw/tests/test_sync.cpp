@@ -348,6 +348,53 @@ TEST_CASE(exact_takes_equal_stamps_and_drops_older_ones) {
     b.c->shutdown();
 }
 
+TEST_CASE(losing_items_before_any_group_warns_once) {
+    constexpr const char* kWarning = "no group has formed yet";
+    {   // Exact: stamps that never meet overflow the queues
+        Box b(fed("Exact"));
+        CHECK(b.start());
+        for (int i = 1; i <= 15; ++i) {
+            b.in("a", 2 * i);
+            b.in("b", 2 * i + 1);
+        }
+        b.c->wait_quiescent(2s);
+        CHECK(b.logs.count(kWarning) == 1);
+        b.c->shutdown();
+    }
+    {   // SYNC_SLOP: items too far apart are unmatched at once
+        Box b(fed("Slop"));
+        CHECK(b.start());
+        b.in("a", 1000);
+        b.in("b", 2000);
+        b.in("a", 3000);
+        b.c->wait_quiescent(2s);
+        CHECK(b.logs.count(kWarning) == 1);
+        b.c->shutdown();
+    }
+    {   // Different rates: items are skipped, but groups form first
+        Box b(fed("Exact"));
+        CHECK(b.start());
+        b.in("a", 1);
+        b.in("b", 1);
+        for (int i = 2; i <= 15; ++i) b.in("a", i);
+        b.in("b", 15);
+        b.c->wait_quiescent(2s);
+        CHECK(b.logs.count(kWarning) == 0);
+        b.c->shutdown();
+    }
+    {   // SYNC_TIMEOUT takes what does not pair
+        Box b(fed("TimedExact"));
+        CHECK(b.start());
+        for (int i = 1; i <= 15; ++i) {
+            b.in("a", 2 * i);
+            b.in("b", 2 * i + 1);
+        }
+        b.c->wait_quiescent(2s);
+        CHECK(b.logs.count(kWarning) == 0);
+        b.c->shutdown();
+    }
+}
+
 TEST_CASE(stamps_that_do_not_increase_are_dropped) {
     Box b(fed("Pair"));
     CHECK(b.start());

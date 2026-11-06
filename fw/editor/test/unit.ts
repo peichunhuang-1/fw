@@ -794,7 +794,7 @@ test("a setup script that fails, or is not there, says so", async () => {
 
 const noLatency = { count: 0, mean_ns: 0, p95_ns: 0, max_ns: 0 };
 const statsOf = (over: Partial<BoxStatsJson>): BoxStatsJson => ({ ports: [], remote_in: [], remote_out: [], outputs: [], handlers: [], calls: [], health: [], taps: [], resources: [], ...over });
-const port = (block: string, name: string, received: number, dropped = 0) => ({ block, port: name, received, dropped, coalesced: 0, discarded: 0 });
+const port = (block: string, name: string, received: number, dropped = 0) => ({ block, port: name, received, dropped, coalesced: 0, discarded: 0, sync_unmatched: 0 });
 const sample = (box: string, pid: number, at: number, over: Partial<BoxStatsJson>) => ({ box, pid, state: "active", at, stats: statsOf(over) });
 
 const LIVE_GRAPH = parse(`version: 1
@@ -873,6 +873,8 @@ test("the details: numbers of that block only", () => {
   assert.deepEqual(d.outputs, [{ port: "out", rate: 8, count: 8, note: "age p95 2.0 ms, failed to send 2" }]);
   assert.equal(d.handlers[0].meanNs, 1000);
   assert.equal(blockLive(live, "a", "two"), null);
+  const paired = blockLive(addSample(NO_LIVE, sample("one", 1, 1000, { ports: [{ ...port("a", "left", 9), sync_unmatched: 4 }] })), "a", "one")!;
+  assert.equal(paired.inputs[0].note, "unpaired 4");
 });
 
 test("a tap shows what was asked for until the statistics say so", () => {

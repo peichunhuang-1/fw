@@ -6,6 +6,8 @@ fw 是建在 ROS 2 Humble 上的 C++17 機器人框架：把演算法寫成 bloc
 
 標示 **未實測** 的步驟，是目前沒有人完整走過的部分，最可能出問題。
 
+這份手冊講工具怎麼用。要學怎麼把一個真實系統拆成 block，並看完整的型別、參數、資源、跨框與重播寫法，請讀 [`orbslam3_tutorial.md`](orbslam3_tutorial.md)，裡面也有錯誤訊息對照表。
+
 ## 1. 名詞
 
 | 名詞 | 意思 |
@@ -175,7 +177,7 @@ fw params commit                            # 寫回 config/gain.yaml，保留�
 
 ```cmake
 cmake_minimum_required(VERSION 3.16)
-project(demo LANGUAGES CXX)
+project(demo LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -183,7 +185,7 @@ find_package(ament_cmake REQUIRED)
 find_package(fw REQUIRED)
 find_package(std_msgs REQUIRED)
 
-fw_add_blocks(LIBRARIES fw::ros ${std_msgs_LIBRARIES})
+fw_add_blocks(LIBRARIES fw::ros ${std_msgs_TARGETS})
 
 ament_package()
 ```
