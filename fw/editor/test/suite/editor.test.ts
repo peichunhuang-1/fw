@@ -5,6 +5,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import type { ReplaceCandidate } from "../../src/block_ports";
 import type { GraphEditor, GraphSession } from "../../src/graph_editor";
+import { projectRoot } from "../../src/graph_run";
 
 const HEAD = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n";
 const GOOD = HEAD + "      a: { algorithm: fw/Not }\n      b: { algorithm: fw/Not }\nedges:\n  - a.out -> b.a\n";
@@ -143,6 +144,16 @@ suite("graph editor", () => {
     assert.equal(await count(session, ".uri"), 2);
     assert.equal(await session.probe({ action: "text", selector: ".uri" }), "config://cam.yaml");
     assert.deepEqual(session.cspViolations, []);
+  });
+
+  test("double-clicking a config URI opens its file under the package config directory", async () => {
+    const { uri, session } = await open(RICH);
+    await until("the config URI", () => count(session, ".uri"), (n) => n === 2);
+    const opened: string[] = [];
+    session.openFile = async (file) => { opened.push(file); };
+    assert.equal(await session.probe({ action: "dblclick", selector: ".uri" }), true);
+    await until("the config file open request", () => opened.length, (n) => n === 1);
+    assert.equal(opened[0], path.join(projectRoot(uri.fsPath), "config", "cam.yaml"));
   });
 
   test("edges stay through edits, and follow ports that come and go", async () => {

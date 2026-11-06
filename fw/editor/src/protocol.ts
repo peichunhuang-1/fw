@@ -9,6 +9,7 @@ export interface GraphPort {
   name: string;
   role: PortRole;
   type: string | null;  // null: not known, so nothing can be said about it; a call or serve is "request -> response"
+  trigger: "trigger" | "latest" | "sync" | null;
   generic: boolean;  // fits anything until the graph settles its T; fw check decides
   unknown: boolean;  // an edge uses it, and the manifest says the block has no such port
 }
@@ -30,6 +31,7 @@ export interface GraphBlock {
   box: string;
   kind: string;  // algorithm, driver, ros, transport
   type: string;  // the name after the kind, e.g. fw/Gate
+  source?: { file: string; line: number; package?: string } | null;
   missing: boolean;  // the manifest was read and does not have this block
   inputs: GraphPort[];
   outputs: GraphPort[];
@@ -145,6 +147,7 @@ export type FromWebview =
   | { type: "add"; item: PaletteItem; box: string | null; x: number; y: number }
   | { type: "connect"; from: string; to: string }
   | { type: "remove"; nodes: string[]; edges: { from: string; to: string }[]; boxes: string[] }
+  | { type: "openNode"; node: string }
   | { type: "newBox" }
   | { type: "newBlock" }
   | { type: "renameBox"; from: string; to: string }

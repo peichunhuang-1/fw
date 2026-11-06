@@ -7,7 +7,7 @@ import * as path from "node:path";
 import test from "node:test";
 import { readCheckOutput, runCheck } from "../src/check";
 import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports";
-import { addBlock, addBox, addEdge, addResource, boxNames, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock } from "../src/graph_edits";
+import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock } from "../src/graph_edits";
 import type { EditResult } from "../src/graph_edits";
 import { parseGraph } from "../src/graph_model";
 import { manifestStamp } from "../src/manifest";
@@ -27,6 +27,13 @@ import { ProjectEnv } from "../src/project_env";
 
 const HEAD = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n";
 const names = (ports: { name: string }[]) => ports.map((p) => p.name);
+
+test("an empty graph has the required project and box structure", () => {
+  const graph = parse(emptyGraphText("jazzy"));
+  assert.deepEqual(graph.boxes, ["main"]);
+  assert.deepEqual(graph.blocks, []);
+  assert.deepEqual(graph.edges, []);
+});
 
 function parse(text: string) {
   const r = parseGraph(text);
@@ -629,7 +636,7 @@ const MANIFEST = JSON.stringify({
   packages: [{
     package: "p",
     blocks: [
-      { name: "Plan", kind: "algorithm", inputs: [{ name: "g", type: "a/G" }], outputs: [{ name: "o", type: "a/O" }, { name: "t", type: "T", generic: true }],
+      { name: "Plan", kind: "algorithm", source: { file: "src/plan.cpp", line: 42 }, inputs: [{ name: "g", type: "a/G", trigger: "latest" }], outputs: [{ name: "o", type: "a/O" }, { name: "t", type: "T", generic: true }],
         calls: [{ name: "c", request: "a/Q", response: "a/R" }], serves: [{ name: "s", request: "a/Q", response: "a/R" }],
         resources: [{ name: "m", type: "a/M" }, { name: "f", type: "fw/File" }] },
       { name: "cam", kind: "driver", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
@@ -665,6 +672,8 @@ edges:
   const blocks = new Map(r.graph!.blocks.map((b) => [b.id, b]));
   const p = blocks.get("p")!;
   assert.deepEqual(p.inputs.map((i) => [i.name, i.role, i.type]), [["g", "input", "a/G"], ["s", "serve", "a/Q -> a/R"], ["m", "resource", "a/M"], ["f", "resource", "fw/File"]]);
+  assert.equal(p.inputs[0].trigger, "latest");
+  assert.deepEqual(blocks.get("p")!.source, { file: "src/plan.cpp", line: 42, package: "p" });
   assert.deepEqual(p.outputs.map((o) => [o.name, o.role, o.generic, o.unknown]), [["o", "output", false, false], ["t", "output", true, false], ["c", "call", false, false], ["ghost", "output", false, true]]);
   assert.equal(blocks.get("x")!.missing, true);
   assert.equal(blocks.get("x")!.inputs[0].unknown, false);

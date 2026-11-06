@@ -5,6 +5,10 @@ import type { Node, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
 
 export type EditResult = { text: string } | { error: string };
 
+export function emptyGraphText(rosDistro: string): string {
+  return `version: 1\nros_distro: ${JSON.stringify(rosDistro)}\nboxes:\n  main:\n    blocks: {}\nedges: []\n`;
+}
+
 type Splice = [start: number, end: number, text: string];
 type Located = Node & { range: [number, number, number] };
 

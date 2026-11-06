@@ -11,7 +11,7 @@ import type { CheckDiagnostic } from "./check";
 import { replaceCandidates, scaffoldArgs } from "./block_ports";
 import type { ReplaceCandidate } from "./block_ports";
 import { lastLine, runFw } from "./fw_process";
-import { addBlock, addBox, addEdge, addResource, boxNames, declaredNames, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock } from "./graph_edits";
+import { addBlock, addBox, addEdge, addResource, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock } from "./graph_edits";
 import type { EditResult } from "./graph_edits";
 import { parseGraph, positionsOf } from "./graph_model";
 import { GraphRun, projectRoot } from "./graph_run";
@@ -94,7 +94,15 @@ export class GraphSession {
   pickBlock = (title: string, candidates: ReplaceCandidate[]) => pickCandidate(title, candidates);
   pickKind = () => vscode.window.showQuickPick(["algorithm", "driver"], { title: "What kind of block" });
   tell = (message: string): void => void vscode.window.showInformationMessage(message);
-  openFile = (file: string) => vscode.window.showTextDocument(vscode.Uri.file(file), { viewColumn: vscode.ViewColumn.Beside });
+  openFile = async (file: string, line?: number) => {
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+    const editor = await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside });
+    if (line && line > 0) {
+      const position = new vscode.Position(Math.min(line, doc.lineCount) - 1, 0);
+      editor.selection = new vscode.Selection(position, position);
+      editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
+    }
+  };
 
   constructor(readonly doc: vscode.TextDocument, private editor: GraphEditor) {
     this.layoutFile = layoutPath(doc.uri.fsPath);
@@ -159,6 +167,9 @@ export class GraphSession {
           break;
         case "remove":
           void this.edit((text) => remove(text, { nodes: m.nodes, edges: m.edges, boxes: m.boxes }));
+          break;
+        case "openNode":
+          void this.openNode(m.node);
           break;
         case "newBox":
           void this.newBox();
@@ -230,6 +241,27 @@ export class GraphSession {
     if (!uriText.includes("://")) return this.post({ type: "editResult", error: `'${uriText}' is not a URI: it is written scheme://path` });
     const ours = `${node}.${port}`;
     await this.edit((text) => (side === "in" ? addEdge(text, uriText, ours) : addEdge(text, ours, uriText)));
+  }
+
+  async openNode(node: string) {
+    const block = this.lastGraph?.blocks.find((candidate) => candidate.id === node);
+    if (block) {
+      const source = block.source;
+      if (!source?.file) return this.tell(`No source location is available for ${block.type}; build the package and refresh its manifest.`);
+      const file = await this.editor.sourceFile(this.doc.uri.fsPath, source.file, source.package);
+      if (!fs.existsSync(file)) return this.tell(`Source file not found in this workspace: ${file}`);
+      return this.openFile(file, source.line);
+    }
+    if (!node.startsWith("config://")) return;
+    const rel = node.slice("config://".length).split("#", 1)[0].split(":", 1)[0];
+    if (!rel) return;
+    const root = projectRoot(this.doc.uri.fsPath);
+    const config = path.resolve(root, "config");
+    const file = path.resolve(config, rel);
+    const relative = path.relative(config, file);
+    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
+      return this.tell(`The config URI '${node}' does not name a file under config/.`);
+    return this.openFile(file);
   }
 
   dispose() {
@@ -825,6 +857,28 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
     return this.agent.crashes.filter((c) => c.graph === real);
   }
 
+  async sourceFile(graph: string, file: string, packageName?: string): Promise<string> {
+    if (path.isAbsolute(file)) return file;
+    const local = path.resolve(projectRoot(graph), file);
+    if (!packageName || packageName === "built-in") return local;
+    const manifests = await vscode.workspace.findFiles("**/package.xml", "**/{build,install,log}/**");
+    let packageRoot: string | undefined;
+    for (const manifest of manifests) {
+      let xml: string;
+      try {
+        xml = fs.readFileSync(manifest.fsPath, "utf8");
+      } catch {
+        continue;
+      }
+      const name = /<name>\s*([^<]+?)\s*<\/name>/.exec(xml)?.[1]?.trim();
+      if (name !== packageName) continue;
+      packageRoot = path.dirname(manifest.fsPath);
+      const source = path.resolve(packageRoot, file);
+      if (fs.existsSync(source)) return source;
+    }
+    return packageRoot ? path.resolve(packageRoot, file) : local;
+  }
+
   private async agentEnv(): Promise<NodeJS.ProcessEnv | null> {
     const session = [...this.sessions.values()][0];
     const script = session ? this.setupScript(session.doc.uri) : null;
@@ -836,6 +890,35 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
     if (path.isAbsolute(setting)) return setting;
     const folder = vscode.workspace.getWorkspaceFolder(uri);
     return folder ? path.join(folder.uri.fsPath, setting) : null;
+  }
+
+  async newGraph() {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    if (folders.length === 0) {
+      void vscode.window.showWarningMessage("Open a ROS package folder before creating an fw graph.");
+      return;
+    }
+    const folder = folders.length === 1 ? folders[0] : await vscode.window.showWorkspaceFolderPick();
+    if (!folder) return;
+    const defaultUri = vscode.Uri.file(path.join(folder.uri.fsPath, "graphs", "untitled.graph.yaml"));
+    const setup = this.setupScript(defaultUri);
+    const configured = setup ? await this.env.get(setup) : null;
+    const distro = configured?.env?.ROS_DISTRO ?? process.env.ROS_DISTRO ??
+      await vscode.window.showInputBox({ prompt: "ROS distribution for this graph", placeHolder: "humble" });
+    if (!distro?.trim()) return;
+    const uri = await vscode.window.showSaveDialog({
+      defaultUri,
+      filters: { "fw graph": ["graph.yaml"] },
+    });
+    if (!uri) return;
+    const root = projectRoot(uri.fsPath);
+    if (!fs.existsSync(path.join(root, "package.xml"))) {
+      void vscode.window.showWarningMessage("Save the graph inside a ROS package containing package.xml.");
+      return;
+    }
+    await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(uri.fsPath)));
+    await vscode.workspace.fs.writeFile(uri, Buffer.from(emptyGraphText(distro.trim()), "utf8"));
+    await vscode.commands.executeCommand("vscode.openWith", uri, VIEW_TYPE);
   }
 
   resolveCustomTextEditor(doc: vscode.TextDocument, panel: vscode.WebviewPanel): void {

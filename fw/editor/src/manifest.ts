@@ -7,6 +7,7 @@ import type { PaletteItem } from "./protocol";
 interface ManifestPort {
   name: string;
   type: string;
+  trigger?: "trigger" | "latest" | "sync";
   generic?: boolean;
   params?: string | null;
 }
@@ -27,7 +28,9 @@ export interface ManifestHandler {
 export interface ManifestBlock {
   name: string;
   kind: string;
+  package?: string;
   inputs: ManifestPort[];
+  source?: { file: string; line: number } | null;
   outputs: ManifestPort[];
   calls: ManifestCall[];
   serves: ManifestCall[];
@@ -67,7 +70,7 @@ export function readManifest(stdout: string): Manifest | string {
   const resourceTypes = new Map<string, string>();  // a resource type is known from the blocks that use it
   const read = (group: string, list: ManifestBlock[]) => {
     for (const b of list) {
-      blocks.set(b.name, b);
+      blocks.set(b.name, { ...b, package: group });
       const key = GRAPH_KEY[b.kind];
       if (key) palette.push({ group, section: key, key, name: b.name });
       for (const r of b.resources) if (!resourceTypes.has(r.type)) resourceTypes.set(r.type, group);

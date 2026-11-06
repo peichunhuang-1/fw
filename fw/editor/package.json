@@ -36,6 +36,11 @@
         "category": "fw"
       },
       {
+        "command": "fw.newGraph",
+        "title": "New empty graph",
+        "category": "fw"
+      },
+      {
         "command": "fw.openAsText",
         "title": "Open the graph as text",
         "category": "fw",

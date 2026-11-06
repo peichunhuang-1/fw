@@ -43,11 +43,12 @@ function endpoint(text: string): { node: string; port: string | null } | null {
 
 export function portsOf(block: ManifestBlock | undefined): { inputs: GraphPort[]; outputs: GraphPort[] } {
   if (!block) return { inputs: [], outputs: [] };
-  const port = (name: string, role: PortRole, type: string, generic = false): GraphPort => ({ name, role, type, generic, unknown: false });
+  const port = (name: string, role: PortRole, type: string, generic = false, trigger: GraphPort["trigger"] = null): GraphPort =>
+    ({ name, role, type, trigger, generic, unknown: false });
   const call = (c: { request: string; response: string }) => `${c.request} -> ${c.response}`;
   return {
     inputs: [
-      ...block.inputs.map((p) => port(p.name, "input", p.type, p.generic === true)),
+      ...block.inputs.map((p) => port(p.name, "input", p.type, p.generic === true, p.trigger ?? null)),
       ...block.serves.map((s) => port(s.name, "serve", call(s))),
       ...block.resources.map((r) => port(r.name, "resource", r.type)),
     ],
@@ -97,6 +98,7 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
         box,
         kind: kind ?? "",
         type,
+        source: inManifest?.source ? { ...inManifest.source, package: inManifest.package } : null,
         // Transports are not blocks a package registers, and with no manifest nothing can be said
         missing: manifest !== null && kind !== undefined && kind !== "transport" && !inManifest,
         ...portsOf(inManifest),
@@ -156,7 +158,7 @@ export function positionsOf(graph: GraphView): Positions {
 }
 
 function addPort(ports: GraphPort[], name: string, role: PortRole, manifestKnowsBlock: boolean) {
-  if (!ports.some((p) => p.name === name)) ports.push({ name, role, type: null, generic: false, unknown: manifestKnowsBlock });
+  if (!ports.some((p) => p.name === name)) ports.push({ name, role, type: null, trigger: null, generic: false, unknown: manifestKnowsBlock });
 }
 
 // Left to right by the longest path from a source for what the layout file does not place; below what it does. Edges

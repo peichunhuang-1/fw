@@ -27,6 +27,7 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     vscode.commands.registerCommand("fw.replaceBlock", (context: { node: string }) => activeSession()?.replaceNode(context.node)),
     vscode.commands.registerCommand("fw.scaffoldBlock", (context: { node: string }) => activeSession()?.scaffoldNode(context.node)),
     vscode.commands.registerCommand("fw.exportLaunch", () => activeSession()?.exportLaunch()),
+    vscode.commands.registerCommand("fw.newGraph", () => editor.newGraph()),
     vscode.commands.registerCommand("fw.newProject", () => editor.newProject?.run()),
   );
   return context.extensionMode === vscode.ExtensionMode.Test ? editor : undefined;

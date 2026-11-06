@@ -104,7 +104,7 @@ function Name({ id, label, className, rename }: { id: string; label: string; cla
   const [editing, setEditing] = useState(false);
   const ended = useRef(false);
   if (!editing)
-    return <div className={className} title="Double-click to rename" onDoubleClick={() => { ended.current = false; setEditing(true); }}>{label}</div>;
+    return <div className={className} title="Double-click to rename" onDoubleClick={(e) => { e.stopPropagation(); ended.current = false; setEditing(true); }}>{label}</div>;
   // Enter ends it as much as leaving the field does; the field going away afterwards counts for nothing
   const end = (value: string | null) => {
     if (ended.current) return;
@@ -135,7 +135,7 @@ const ROLE_WORDS: Record<GraphPort["role"], string> = { input: "input", output: 
 
 function portTitle(p: GraphPort): string {
   if (p.unknown) return `${p.name}: an edge uses this port, and the manifest says this block has none`;
-  return `${p.name} (${ROLE_WORDS[p.role]})${p.type ? `: ${p.type}` : ""}`;
+  return `${p.name} (${ROLE_WORDS[p.role]})${p.type ? `: ${p.type}` : ""}${p.trigger ? `; policy: ${p.trigger}` : ""}`;
 }
 
 // Only ports that carry data can come from or go to a URI
@@ -177,8 +177,9 @@ function Block({ id, data: { block } }: NodeProps<BlockNode>) {
   return (
     <div
       className={`block${block.missing ? " block-missing" : ""}${markClass(marks)}`}
-      title={block.missing ? `${block.type} is not in the manifest: is it built?` : undefined}
+      title={block.missing ? `${block.type} is not in the manifest: is it built?` : block.source ? "Double-click to open source" : undefined}
       data-vscode-context={JSON.stringify({ webviewSection: "block", node: block.id, missing: block.missing, preventDefaultContextMenuItems: true })}
+      onDoubleClick={() => host.postMessage({ type: "openNode", node: block.id })}
     >
       <Badge marks={marks} />
       <HealthDot node={block.id} />
@@ -222,7 +223,8 @@ function Resource({ data: { resource } }: NodeProps<ResourceNode>) {
 
 function Uri({ data: { uri } }: NodeProps<UriNode>) {
   return (
-    <div className="uri">
+    <div className="uri" title={uri.id.startsWith("config://") ? "Double-click to open config file" : undefined}
+      onDoubleClick={() => host.postMessage({ type: "openNode", node: uri.id })}>
       <HealthDot node={uri.id} />
       {uri.incoming && <Handle type="target" position={Position.Left} isConnectable={false} />}
       {uri.id}
@@ -372,7 +374,7 @@ function outType(graph: GraphView, node: string, handle: string | null): GraphPo
   const b = graph.blocks.find((x) => x.id === node);
   if (b) return b.outputs.find((p) => p.name === handle) ?? null;
   const r = graph.resources.find((x) => x.id === node);
-  if (r && handle === null) return { name: r.id, role: "output", type: r.type || null, generic: false, unknown: false };
+  if (r && handle === null) return { name: r.id, role: "output", type: r.type || null, trigger: null, generic: false, unknown: false };
   return null;
 }
 
