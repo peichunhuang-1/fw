@@ -17,6 +17,7 @@
 #include <optional>
 #include <set>
 #include <sstream>
+#include <vector>
 
 #include "fw/file.hpp"
 
@@ -63,15 +64,62 @@ std::string json_text(const std::string& s) {
     return out + "\"";
 }
 
+std::string copy_bytes(int in, int out) {
+    std::vector<char> buffer(1 << 20);
+    while (true) {
+        const ssize_t got = ::read(in, buffer.data(), buffer.size());
+        if (got < 0 && errno == EINTR) continue;
+        if (got < 0) return std::string("read: ") + std::strerror(errno);
+        if (got == 0) return {};
+        for (ssize_t done = 0; done < got;) {
+            const ssize_t put = ::write(out, buffer.data() + done, static_cast<std::size_t>(got - done));
+            if (put < 0 && errno == EINTR) continue;
+            if (put < 0) return std::string("write: ") + std::strerror(errno);
+            done += put;
+        }
+    }
+}
+
+// A copy with the source's mode, which its owner can read (a copy is fsynced, validated and restored from). Not with
+// fs::copy_file: it creates the file 0200 and then fchmods it, and Docker Desktop's macOS bind mounts apply fchmod to
+// the host's mode but not to the one the container sees. The copy shows 0200, and the next copy of that one really is
+// 0200 and cannot be opened. The mode is given when the file is created, and set by path past the umask.
+std::string copy_tree(const fs::path& src, const fs::path& dst) {
+    std::error_code ec;
+    const fs::perms mode = fs::status(src, ec).permissions() | fs::perms::owner_read;
+    if (ec) return src.string() + ": " + ec.message();
+    if (fs::is_directory(src, ec)) {
+        fs::create_directory(dst, ec);
+        if (ec) return dst.string() + ": " + ec.message();
+        for (fs::directory_iterator it(src, ec), end; !ec && it != end; it.increment(ec))
+            if (auto why = copy_tree(it->path(), dst / it->path().filename()); !why.empty()) return why;
+        if (ec) return src.string() + ": " + ec.message();
+        fs::permissions(dst, mode | fs::perms::owner_exec, ec);  // last: a read-only folder has to be filled first
+    } else {
+        const int in = ::open(src.c_str(), O_RDONLY | O_CLOEXEC);
+        if (in < 0) return src.string() + ": " + std::strerror(errno);
+        const int out = ::open(dst.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, static_cast<mode_t>(mode));
+        if (out < 0) {
+            const int err = errno;
+            ::close(in);
+            return dst.string() + ": " + std::strerror(err);
+        }
+        const std::string why = copy_bytes(in, out);
+        ::close(in);
+        if (::close(out) != 0 && why.empty()) return dst.string() + ": " + std::strerror(errno);
+        if (!why.empty()) return dst.string() + ": " + why;
+        fs::permissions(dst, mode, ec);
+    }
+    return ec ? dst.string() + ": " + ec.message() : std::string();
+}
+
 // A file or folder copied to dst through dst.partial (a crash leaves only the .partial)
 std::string copy_into(const std::string& src, const std::string& dst) {
     std::error_code ec;
     const std::string tmp = dst + ".partial";
     fs::remove_all(tmp, ec);
     const bool folder = fs::is_directory(src, ec);
-    if (folder) fs::copy(src, tmp, fs::copy_options::recursive, ec);
-    else fs::copy_file(src, tmp, ec);
-    if (ec) return "cannot copy " + src + " to " + tmp + ": " + ec.message();
+    if (auto why = copy_tree(src, tmp); !why.empty()) return "cannot copy " + src + " to " + tmp + ": " + why;
     if (!folder)
         if (auto why = fsync_path(tmp); !why.empty()) return why;
     if (fs::is_directory(dst, ec)) fs::remove_all(dst, ec);

@@ -10,6 +10,8 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
 
@@ -401,6 +403,63 @@ TEST_CASE(fw_data_restore) {
     CHECK(!fw::data::restore_backup(path, 9, note).empty());
 }
 
+// A copy has the source's mode, set by path: Docker Desktop's macOS bind mounts accept fchmod(fd) without applying it.
+// Run this file with TMPDIR on such a mount to check it there.
+TEST_CASE(copies_keep_the_mode_and_the_owner_can_read_them) {
+    const auto mode = [](const std::string& p) { return fs::status(p).permissions() & fs::perms::mask; };
+    const auto rw_r = fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read;
+    const auto rw = fs::perms::owner_read | fs::perms::owner_write;
+    const auto root = fresh_root();
+    const std::string path = root + "/data/site.db";
+    write_file(path, "one");
+    fs::permissions(path, rw_r);
+    auto spec = file("data://site.db");
+    spec.backup_on_open = true;
+    spec.keep = 3;
+    {
+        fw::Container c(db_graph(root, spec));
+        CHECK(c.configure() == fw::Result::ok);
+        c.shutdown();
+    }
+    auto b = fw::data::list_backups(path);
+    CHECK(b.size() == 1 && mode(b[0].path) == rw_r);
+    // A backup made the way an older fw (fs::copy_file) made it: on a macOS bind mount it shows 0200 but can be read
+    std::string note;
+    fs::remove(b[0].path);
+    int fd = ::open(b[0].path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0200);
+    CHECK(fd >= 0 && ::fchmod(fd, 0644) == 0 && ::write(fd, "one", 3) == 3);
+    ::close(fd);
+    CHECK(fw::data::restore_backup(path, 0, note).empty());
+    CHECK(read_file(path) == "one" && (mode(path) & fs::perms::owner_read) != fs::perms::none);
+    // A write-only source that can still be opened (root on a plain disk) gives a copy its owner can read. Where it
+    // cannot be opened, restoring reports it (a real 0200 on a macOS bind mount, or another user).
+    b = fw::data::list_backups(path);
+    fs::permissions(b[0].path, fs::perms::owner_write);
+    fd = ::open(b[0].path.c_str(), O_RDONLY);
+    if (fd >= 0) {
+        ::close(fd);
+        CHECK(fw::data::restore_backup(path, 0, note).empty());
+        CHECK(mode(path) == rw);
+    } else {
+        CHECK(fw::data::restore_backup(path, 0, note).find("Permission denied") != std::string::npos);
+    }
+    // A folder: its files and subfolders too
+    const std::string dir = root + "/data/map";
+    fs::create_directories(dir + "/sub");
+    write_file(dir + "/sub/tile", "t");
+    fs::permissions(dir + "/sub/tile", rw_r);
+    auto folder = file("data://map/");
+    folder.backup_on_open = true;
+    folder.keep = 1;
+    {
+        fw::Container c(db_graph(root, folder));
+        CHECK(c.configure() == fw::Result::ok);
+        c.shutdown();
+    }
+    b = fw::data::list_backups(dir);
+    CHECK(b.size() == 1 && mode(b[0].path + "/sub/tile") == rw_r && read_file(b[0].path + "/sub/tile") == "t");
+}
+
 TEST_CASE(load_checks) {
     const auto root = fresh_root();
     using AC = fw::ResourceSpec::AfterCrash;
@@ -431,6 +490,22 @@ TEST_CASE(load_checks) {
               "validate: sqlite is not registered"));
     CHECK(has(e([](auto& s) { s.create_if_missing = true; }, "dbread"), "is only read (no read_write user)"));
     CHECK(e([](auto& s) { s.copy_on_open = true; }, "dbread").empty());
+    {  // one read_write user per file, in one box: the same resource, also on a copy
+        for (bool copy : {false, true}) {
+            fw::GraphSpec g;
+            g.root = root;
+            auto s = file("data://site.db");
+            s.copy_on_open = copy;
+            g.box("a").resources["db"] = s;
+            g.add("u1", "DbUser", "a").add("u2", "DbUser", "a").connect("db", "u1.db").connect("db", "u2.db");
+            CHECK(has(errors_in(g, "a"), "'u1' and 'u2' both use resource 'db' read_write"));
+        }
+        fw::GraphSpec g;  // one writer and a reader stay fine
+        g.root = root;
+        g.box("a").resources["db"] = file("data://site.db");
+        g.add("u1", "DbUser", "a").add("u2", "dbread", "a").connect("db", "u1.db").connect("db", "u2.db");
+        CHECK(errors_in(g, "a").empty());
+    }
     {  // one read_write user per file, across boxes
         fw::GraphSpec g;
         g.root = root;

@@ -493,7 +493,7 @@ void expand_resources(GraphSpec& g, LoadReport& report) {
     for (const auto& b : g.blocks)
         if (res.count(b.name)) report.error(at_resource(b.name), "resource '" + b.name + "' has the name of a block; they share names");
     std::map<std::string, const ResourcePortDesc*> port_of;  // a port that uses each resource (its value's type)
-    std::set<std::string> written;                           // resources a port writes (read_write for a file)
+    std::map<std::string, std::string> written;              // resources a port writes (read_write for a file), by the first such block
     std::vector<std::size_t> dropped;
     std::set<std::string> not_cow;  // versioned resources reported for their type
     for (std::size_t e = 0; e < g.edges.size(); ++e) {
@@ -555,7 +555,13 @@ void expand_resources(GraphSpec& g, LoadReport& report) {
         }
         tb->resources[port] = r;
         port_of.emplace(r, rp);
-        if (rp->write) written.insert(r);
+        if (rp->write) {
+            const auto [first, added] = written.emplace(r, tb->name);
+            // Also on a copy (copy_on_open): it is one file with two writers, there is no lock on a file (§4.4)
+            if (!added && !spec->plugin.empty())
+                report.error(at_edge(r, edge.to).code("file_writer"), "'" + first->second + "' and '" + tb->name + "' both use resource '" + r +
+                                    "' read_write; a file has one writer (make the others read)");
+        }
     }
     std::sort(dropped.begin(), dropped.end());
     for (auto it = dropped.rbegin(); it != dropped.rend(); ++it) g.edges.erase(g.edges.begin() + static_cast<long>(*it));
