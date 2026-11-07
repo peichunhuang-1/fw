@@ -261,6 +261,7 @@ export class GraphSession {
     const relative = path.relative(config, file);
     if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
       return this.tell(`The config URI '${node}' does not name a file under config/.`);
+    if (!fs.existsSync(file)) return this.tell(`Config file not found: ${file}`);
     return this.openFile(file);
   }
 

@@ -702,6 +702,8 @@ function RunButtons({ run }: { run: RunView }) {
   );
 }
 
+const CLICK_SLOP = 3;  // px
+
 function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetParamsResult }: { params: ParamsState; forgetParamsResult: () => void; graph: GraphView; problems: Problem[]; budget: ThreadBudget | null; fitNonce: number; run: RunView | null; live: Live }) {
   const index = useMemo(() => indexProblems(problems), [problems]);
   // As a string, so that the edges are only touched when one starts dropping, not with each second's numbers
@@ -905,6 +907,10 @@ function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetPa
           e.dataTransfer.dropEffect = "copy";
         }}
         onDrop={onDrop}
+        // Only a click selects, and so opens the details. A hand moves a little during a click: within this it is still one.
+        selectNodesOnDrag={false}
+        nodeClickDistance={CLICK_SLOP}
+        nodeDragThreshold={CLICK_SLOP}
         zoomOnDoubleClick={false}
         fitView
         fitViewOptions={FIT}

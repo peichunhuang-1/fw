@@ -3,3 +3,4 @@ build-tsan/
 .gitnexus/
 .claude/
 build-base/
+.DS_Store

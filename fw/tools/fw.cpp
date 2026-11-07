@@ -17,9 +17,10 @@
 //       a runnable example (graphs/example.graph.yaml, graphs/example_job.graph.yaml).
 //
 //   fw scaffold <name> --kind algorithm|driver [--input <port>[=<type>]]... [--output <port>[=<type>]]...
-//               [--resource <port>[=<type>]]... [--root <project>]
+//               [--resource <port>[=<type>]]... [--class] [--root <project>]
 //       A block's source file with its registration (§4.9), under algorithms/<name>/ or drivers/<name>/; a file that
-//       exists stays as it is. What it cannot know is written so that it does not compile.
+//       exists stays as it is. What it cannot know is written so that it does not compile. --class writes an algorithm
+//       as a class with one trigger handler per --input.
 
 #include <spawn.h>
 #include <sys/wait.h>
@@ -66,7 +67,7 @@ int usage() {
                  "       fw launch <graph> [-o <file>] [--no-run]\n"
                  "       fw new <name> [--path <dir>]\n"
                  "       fw scaffold <name> --kind algorithm|driver [--input <port>[=<type>]]... [--output <port>[=<type>]]...\n"
-                 "                   [--resource <port>[=<type>]]... [--root <project>]\n"
+                 "                   [--resource <port>[=<type>]]... [--class] [--root <project>]\n"
                  "       fw params set config://<file>#/<key> <value>   (YAML: 2.5, true, [1, 2], \"text\")\n"
                  "       fw params diff|commit|discard [--group <g>] [config://<file>[#/<scope>]]\n"
                  "       fw data backups data://<file>\n"
@@ -647,8 +648,43 @@ std::string message_header(const std::string& name) {
     return out;
 }
 
+// The port types of include/fw/ros/msgs. This tool does not link ROS, so it cannot ask them; check_fw_scaffold.py
+// compares this table with those headers.
+struct FwMessages {
+    std::string header, package;
+    std::vector<std::string> names;
+};
+const std::vector<FwMessages>& fw_messages() {
+    static const std::vector<FwMessages> table = {
+        {"std", "std_msgs",
+         {"Empty", "Header", "Bool", "Byte", "Char", "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64",
+          "Float32", "Float64", "String", "ColorRGBA", "MultiArrayDimension", "MultiArrayLayout", "ByteMultiArray",
+          "Int8MultiArray", "Int16MultiArray", "Int32MultiArray", "Int64MultiArray", "UInt8MultiArray", "UInt16MultiArray",
+          "UInt32MultiArray", "UInt64MultiArray", "Float32MultiArray", "Float64MultiArray"}},
+        {"geometry", "geometry_msgs",
+         {"Vector3", "Vector3Stamped", "Point", "Point32", "PointStamped", "Quaternion", "QuaternionStamped", "Polygon",
+          "PolygonStamped", "Pose", "Pose2D", "PoseArray", "PoseStamped", "PoseWithCovariance", "PoseWithCovarianceStamped",
+          "Transform", "TransformStamped", "Twist", "TwistStamped", "TwistWithCovariance", "TwistWithCovarianceStamped",
+          "Accel", "AccelStamped", "AccelWithCovariance", "AccelWithCovarianceStamped", "Wrench", "WrenchStamped", "Inertia",
+          "InertiaStamped"}},
+        {"sensor", "sensor_msgs",
+         {"BatteryState", "RegionOfInterest", "CameraInfo", "ChannelFloat32", "CompressedImage", "FluidPressure", "Illuminance",
+          "RelativeHumidity", "Temperature", "Imu", "JointState", "Joy", "JoyFeedback", "JoyFeedbackArray", "LaserEcho",
+          "LaserScan", "MagneticField", "MultiDOFJointState", "MultiEchoLaserScan", "NavSatStatus", "NavSatFix", "PointCloud",
+          "PointField", "PointCloud2", "Range", "TimeReference"}},
+        {"nav", "nav_msgs", {"GridCells", "MapMetaData", "OccupancyGrid", "Odometry", "Path"}},
+        {"image", "sensor_msgs", {"Image"}},
+    };
+    return table;
+}
+
 struct ScaffoldTypes {
     std::vector<std::string> includes, ros_packages;
+    bool image = false;  // fw::Image also links fw::image
+
+    void needs(std::vector<std::string>& list, const std::string& item) {
+        if (std::find(list.begin(), list.end(), item) == list.end()) list.push_back(item);
+    }
 
     // Only a name that says what it is in C++; the rest would be a guess, so it does not compile
     std::string cpp(const std::string& type) {
@@ -657,13 +693,22 @@ struct ScaffoldTypes {
             {"fw/float32", "float"}, {"fw/float64", "double"}, {"fw/string", "std::string"}};
         for (const auto& [id, name] : builtin)
             if (id == type) return name;
+        if (type.rfind("fw/", 0) == 0) {
+            const std::string message = type.substr(3);
+            for (const auto& group : fw_messages())
+                if (std::find(group.names.begin(), group.names.end(), message) != group.names.end()) {
+                    needs(includes, "#include \"fw/ros/msgs/" + group.header + ".hpp\"");
+                    needs(ros_packages, group.package);
+                    if (group.header == "image") image = true;
+                    return "fw::" + message;
+                }
+        }
         const auto first = type.find('/'), last = type.rfind('/');
         if (first != std::string::npos && last != first && type.substr(first + 1, last - first - 1) == "msg") {
             const std::string pkg = type.substr(0, first), name = type.substr(last + 1);
             if (is_identifier(pkg) && is_identifier(name)) {
-                const std::string header = "#include <" + pkg + "/msg/" + message_header(name) + ".hpp>";
-                if (std::find(includes.begin(), includes.end(), header) == includes.end()) includes.push_back(header);
-                if (std::find(ros_packages.begin(), ros_packages.end(), pkg) == ros_packages.end()) ros_packages.push_back(pkg);
+                needs(includes, "#include <" + pkg + "/msg/" + message_header(name) + ".hpp>");
+                needs(ros_packages, pkg);
                 return pkg + "::msg::" + name;
             }
         }
@@ -679,7 +724,7 @@ std::string joined(const std::vector<std::string>& parts, const std::string& by)
     return out;
 }
 
-std::string scaffold_text(const std::string& name, bool driver, const std::vector<ScaffoldPort>& inputs,
+std::string scaffold_text(const std::string& name, bool driver, bool as_class, const std::vector<ScaffoldPort>& inputs,
                           const std::vector<ScaffoldPort>& outputs, const std::vector<ScaffoldPort>& resources) {
     ScaffoldTypes types;
     std::vector<std::string> clauses, outs;
@@ -694,6 +739,36 @@ std::string scaffold_text(const std::string& name, bool driver, const std::vecto
         for (const auto& o : outputs) send += "    // ctx.emit(\"" + o.name + "\", value, stamp);\n";
         body = "void " + name + "(fw::DriverContext& ctx) {\n" + params + send +
                "    while (ctx.sleep_for(std::chrono::milliseconds(100))) {\n        // TODO: read the source and send what it gives\n    }\n}\n";
+    } else if (as_class) {
+        // Every input triggers its own handler. Which handler sends what is the block's design, so each may send every
+        // output, as an Optional: a handler left as it is sends nothing rather than a default-constructed value.
+        std::vector<std::string> shared_args, res, uses, emits;
+        for (const auto& i : inputs) types.cpp(i.type);
+        for (const auto& r : resources) {
+            const std::string t = types.cpp(r.type);
+            shared_args.push_back("TODO_Read_or_Write<" + t + "> " + r.name);
+            res.push_back("(\"" + r.name + "\", " + t + ", TODO_read_or_write)");
+            uses.push_back("\"" + r.name + "\"");
+        }
+        for (const auto& o : outputs) {
+            shared_args.push_back("fw::Optional<" + types.cpp(o.type) + ">& " + o.name);
+            emits.push_back("\"" + o.name + "\"");
+        }
+        if (!resources.empty()) clauses.push_back("RESOURCES(" + joined(res, ", ") + ")");
+        if (!outputs.empty()) clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
+        body = "class " + name + " {\n  public:\n"
+               "    // One handler of a block runs at a time, so members need no lock. Parameters: its trigger, then USES, then EMITS.\n"
+               "    // An Optional output sends nothing while it stays empty; a handler that never sends one drops it here and from EMITS.\n";
+        for (const auto& i : inputs) {
+            std::vector<std::string> args{"const " + types.cpp(i.type) + "& " + i.name};
+            args.insert(args.end(), shared_args.begin(), shared_args.end());
+            body += "    void on_" + i.name + "(" + joined(args, ", ") + ") {\n        // TODO: the handler's work\n    }\n";
+            std::string on = "ON((\"" + i.name + "\", " + types.cpp(i.type) + ", trigger), &" + name + "::on_" + i.name;
+            if (!uses.empty()) on += ", USES(" + joined(uses, ", ") + ")";
+            if (!emits.empty()) on += ", EMITS(" + joined(emits, ", ") + ")";
+            clauses.push_back(on + ")");
+        }
+        body += "};\n";
     } else {
         std::vector<std::string> args, ins, res;
         // One input can only be what starts it; of several, which ones do is the block's design
@@ -719,14 +794,14 @@ std::string scaffold_text(const std::string& name, bool driver, const std::vecto
     if (!types.ros_packages.empty()) {
         std::string vars;
         for (const auto& p : types.ros_packages) vars += " ${" + p + "_TARGETS}";
-        out += "// CMakeLists.txt needs find_package() of " + joined(types.ros_packages, ", ") + " and fw_add_blocks(LIBRARIES fw::ros" + vars + ");\n"
+        out += "// CMakeLists.txt needs find_package() of " + joined(types.ros_packages, ", ") + " and fw_add_blocks(LIBRARIES fw::ros" + (types.image ? " fw::image" : "") + vars + ");\n"
                "// package.xml needs its <depend>.\n";
     }
     if (driver) out += "#include <chrono>\n\n";
     out += "#include \"fw/fw.hpp\"\n";
     for (const auto& i : types.includes) out += i + "\n";
     out += "\nnamespace {\n" + body + "}  // namespace\n\n";
-    out += std::string(driver ? "FW_REGISTER_DRIVER(" : "FW_REGISTER_ALGORITHM(") + name;
+    out += std::string(driver ? "FW_REGISTER_DRIVER(" : as_class ? "FW_REGISTER_ALGORITHM_CLASS(" : "FW_REGISTER_ALGORITHM(") + name;
     for (const auto& c : clauses) out += ",\n    " + c;
     return out + ");\n";
 }
@@ -734,6 +809,7 @@ std::string scaffold_text(const std::string& name, bool driver, const std::vecto
 int scaffold(int argc, char** argv) {
     std::string name, kind, root;
     std::vector<ScaffoldPort> inputs, outputs, resources;
+    bool as_class = false;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
         std::vector<ScaffoldPort>* ports = a == "--input" ? &inputs : a == "--output" ? &outputs : a == "--resource" ? &resources : nullptr;
@@ -756,6 +832,8 @@ int scaffold(int argc, char** argv) {
             kind = argv[++i];
         } else if (a == "--root" && i + 1 < argc) {
             root = argv[++i];
+        } else if (a == "--class") {
+            as_class = true;
         } else if (!a.empty() && a[0] != '-' && name.empty()) {
             name = a;
         } else {
@@ -768,6 +846,14 @@ int scaffold(int argc, char** argv) {
         return 1;
     }
     const bool driver = kind == "driver";
+    if (driver && as_class) {
+        std::fprintf(stderr, "fw scaffold: a driver is a function; --class is for an algorithm\n");
+        return 1;
+    }
+    if (as_class && inputs.empty()) {
+        std::fprintf(stderr, "fw scaffold: --class gives each --input a handler, and there is none\n");
+        return 1;
+    }
     if (driver && !resources.empty()) {
         std::fprintf(stderr, "fw scaffold: a driver has no resources ('%s')\n", resources[0].name.c_str());
         return 1;
@@ -790,7 +876,7 @@ int scaffold(int argc, char** argv) {
     }
     fs::create_directories(file.parent_path(), ec);
     std::ofstream f(file, std::ios::binary);
-    f << scaffold_text(name, driver, inputs, outputs, resources);
+    f << scaffold_text(name, driver, as_class, inputs, outputs, resources);
     if (!f.flush()) {
         std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
         return 1;

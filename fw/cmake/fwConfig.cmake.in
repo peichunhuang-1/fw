@@ -3,7 +3,7 @@
 include(CMakeFindDependencyMacro)
 find_dependency(Threads)
 if(@FW_HAS_ROS@)
-  foreach(dep rclcpp rclcpp_lifecycle rosidl_typesupport_introspection_cpp tf2_msgs geometry_msgs diagnostic_msgs sensor_msgs std_msgs)
+  foreach(dep rclcpp rclcpp_lifecycle rosidl_typesupport_introspection_cpp builtin_interfaces tf2_msgs geometry_msgs diagnostic_msgs sensor_msgs std_msgs nav_msgs)
     find_dependency(${dep})
   endforeach()
 endif()

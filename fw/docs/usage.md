@@ -93,6 +93,16 @@ fw launch graphs/example.graph.yaml      # Ctrl-C 停止
 fw scaffold scale --kind algorithm --input x=fw/int32 --output y=fw/int32
 ```
 
+多個觸發來源要用 class，每個來源有自己的處理函式。加上 `--class`，每個 `--input` 都會產生一個 `ON` 和一個 `on_<埠名>`：
+
+```bash
+fw scaffold fusion --kind algorithm --class --input a=fw/int32 --input b=fw/float64 --output y=fw/float64
+```
+
+骨架裡每個處理函式都能送出所有輸出，型別是 `fw::Optional<T>&`，留空就不送。不送的輸出要同時從參數和 `EMITS` 拿掉。要改成 latest 的埠，手動移到 `INPUTS`，並列進用到它的處理函式的 `USES`。
+
+型別直接寫型別 ID。`fw/Imu` 會寫成 `fw::Imu` 並加上對應的 `fw/ros/msgs/*.hpp`，`sensor_msgs/msg/Imu` 則是 ROS 訊息本身，兩者是不同的埠型別。大小寫有差：`fw/int32` 是 `std::int32_t`，`fw/Int32` 是 `fw::Int32`。檔頭註解會列出 `CMakeLists.txt` 和 `package.xml` 要補的相依套件。
+
 把檔案改成下面這樣，多一個 latest 輸入接參數：
 
 **`algorithms/scale/scale.cpp`**
@@ -439,7 +449,7 @@ cat /tmp/fw-$(id -u)/crashes.jsonl
 
 ```text
 fw new <name> [--path <dir>]               建專案
-fw scaffold <name> --kind algorithm|driver [--input p=T] [--output p=T] [--resource p=T]
+fw scaffold <name> --kind algorithm|driver [--input p=T] [--output p=T] [--resource p=T] [--class]
 fw check [--json [--stdin]] <graph>        只檢查，不啟動
 fw launch <graph> [-o <file>] [--no-run]   產生 launch 檔並執行
 fw manifest                                列出所有 block（JSON）

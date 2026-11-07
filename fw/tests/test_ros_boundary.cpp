@@ -26,7 +26,7 @@
 #include <opencv2/core.hpp>
 #include <sensor_msgs/msg/image.hpp>
 
-#include "fw/ros/image.hpp"
+#include "fw/ros/msgs/image.hpp"
 #endif
 
 #include "check.hpp"

@@ -337,7 +337,7 @@ RUN apt-get update \
 
 ### 3.2 常見的誤區：把特徵硬接到 `sensor_msgs/Image`
 
-參考 `fw/ros/image.hpp` 寫自訂型別時，很容易照抄成這樣：
+參考 `fw/ros/msgs/image.hpp` 寫自訂型別時，很容易照抄成這樣：
 
 ```cpp
 // Do not do this
@@ -583,7 +583,7 @@ driver 是一個函式，框架給它專屬執行緒，它跑自己的迴圈。
 #include <chrono>
 
 #include "fw/fw.hpp"
-#include "fw/ros/image.hpp"
+#include "fw/ros/msgs/image.hpp"
 #include "params/slam_params.hpp"
 
 namespace {
@@ -692,7 +692,7 @@ sync block 'match': items are being dropped and no group has formed yet; check t
 
 ```cpp
 #include "fw/fw.hpp"
-#include "fw/ros/image.hpp"
+#include "fw/ros/msgs/image.hpp"
 #include "orbslam3_core/orb_extractor.hpp"
 #include "params/slam_params.hpp"
 #include "types/slam_types.hpp"
@@ -1678,7 +1678,11 @@ reset: { ros: reset_in, service: { name: /slam/reset, timeout: 2s } }
 
 **時間戳記：** handler 要讀訊息的信封時間時，參數寫成 `fw::Msg<T>`，再呼叫 `msg.stamp()`；例如 `fw::Msg<fw::Image> image` 可用 `image.stamp().ns` 取得奈秒時間。只收 `const T&` 的 handler 不會收到 envelope。ROS 輸入的 `fw::Image` 預設從 `sensor_msgs/Image.header.stamp` 取時間；有 `header` 的 ROS 輸出型別則預設把 envelope stamp 寫回 `header.stamp`。
 
-無資料事件可用 `fw::Empty`，並 `#include "fw/ros/empty.hpp"`，其 ROS topic 型別是官方 `std_msgs/msg/Empty`。`fw::Empty` 在 fw 內仍有 envelope timestamp，但 ROS `Empty` 本身沒有 header，外部發來時框架只能用接收當下的 ROS clock 時間；要把原始曝光時間跨 ROS topic 傳遞，請用帶 `Header` 的訊息，例如 `sensor_msgs/msg/Image`。
+無資料事件可用 `fw::Empty`，並 `#include "fw/ros/msgs/std.hpp"`，其 ROS topic 型別是官方 `std_msgs/msg/Empty`。`fw::Empty` 在 fw 內仍有 envelope timestamp，但 ROS `Empty` 本身沒有 header，外部發來時框架只能用接收當下的 ROS clock 時間；要把原始曝光時間跨 ROS topic 傳遞，請用帶 `Header` 的訊息，例如 `sensor_msgs/msg/Image`。
+
+fw 為 ROS 基礎訊息提供同名型別，跨框 wire type 仍是官方訊息，依 ROS 套件分檔：`fw/ros/msgs/std.hpp`（`std_msgs`）、`geometry.hpp`（`geometry_msgs`，含 `PoseWithCovarianceStamped` 等 covariance 型別）、`sensor.hpp`（`sensor_msgs`，例如 `fw::Imu`、`fw::LaserScan`）、`nav.hpp`（`nav_msgs`，例如 `fw::Odometry`）、`image.hpp`（`fw::Image`），`all.hpp` 則包含 Image 以外的全部型別。連結時要帶對應套件，例如 `fw_add_blocks(LIBRARIES fw::ros ${sensor_msgs_TARGETS})`。
+
+欄位與 ROS 同名，只有時間戳不同：ROS 訊息頂層的 `header` 在 fw 型別上只留 `frame_id`，時間一律用 `fw::Msg<T>` 的 `.stamp()` 讀取，送出時由框架寫入 `header.stamp`。同框與跨框因此讀到同一個時間。`fw::Header` 是例外：它本身的 `stamp` 是 payload 資料，例如 `fw::Path::StampedPose::header` 裡每個位姿各自的時間。
 
 **Service：** `reset_in` 有一個呼叫埠 `call`，接到提供者：`reset.call -> apply.reset`。`AtlasApply::on_reset` 用 `fw::Responder` 回應。呼叫連線必須同框，所以 `reset` 放在 `slam`，不是 `io`。第三個參數 `reset_failed` 是內部呼叫失敗時給外部呼叫者的回應，簽名是 `void(fw::CallStatus, const std::string&, Response&)`。
 
@@ -1822,14 +1826,13 @@ cp "$(ls -t out/taps/slam-*.mcap | head -1)" bags/corridor.mcap
 **`drivers/slam_bag/slam_bag.cpp`**
 
 ```cpp
-#include <sensor_msgs/msg/imu.hpp>
-
-#include "fw/ros/image.hpp"
+#include "fw/ros/msgs/image.hpp"
+#include "fw/ros/msgs/sensor.hpp"
 #include "fw/ros/mcap_driver.hpp"
 
 // The same port names and types as stereo_camera + imu: the rest of the graph does not change
 FW_REGISTER_MCAP_DRIVER(slam_bag,
-    OUTPUTS(("left", fw::Image), ("right", fw::Image), ("imu", sensor_msgs::msg::Imu)));
+  OUTPUTS(("left", fw::Image), ("right", fw::Image), ("imu", fw::Imu)));
 ```
 
 **`config/drivers/slam_bag.yaml`**

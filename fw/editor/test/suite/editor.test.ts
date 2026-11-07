@@ -151,9 +151,31 @@ suite("graph editor", () => {
     await until("the config URI", () => count(session, ".uri"), (n) => n === 2);
     const opened: string[] = [];
     session.openFile = async (file) => { opened.push(file); };
+    const file = path.join(projectRoot(uri.fsPath), "config", "cam.yaml");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "a: 1\n");
+    try {
+      assert.equal(await session.probe({ action: "dblclick", selector: ".uri" }), true);
+      await until("the config file open request", () => opened.length, (n) => n === 1);
+      assert.equal(opened[0], file);
+    } finally {
+      fs.rmSync(file);
+    }
+  });
+
+  test("double-clicking a config URI whose file is missing says so and opens nothing", async () => {
+    const { uri, session } = await open(RICH);
+    await until("the config URI", () => count(session, ".uri"), (n) => n === 2);
+    const opened: string[] = [];
+    const told: string[] = [];
+    session.openFile = async (file) => { opened.push(file); };
+    session.tell = (m) => void told.push(m);
+    const file = path.join(projectRoot(uri.fsPath), "config", "cam.yaml");
+    assert.ok(!fs.existsSync(file));
     assert.equal(await session.probe({ action: "dblclick", selector: ".uri" }), true);
-    await until("the config file open request", () => opened.length, (n) => n === 1);
-    assert.equal(opened[0], path.join(projectRoot(uri.fsPath), "config", "cam.yaml"));
+    await until("the notice", () => told.length, (n) => n === 1);
+    assert.equal(told[0], `Config file not found: ${file}`);
+    assert.deepEqual(opened, []);
   });
 
   test("edges stay through edits, and follow ports that come and go", async () => {
@@ -910,6 +932,11 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await until("the unconnected port", () => count(session, '[data-port="a.a"].mark-warning'), (n) => n === 1);
     assert.match(String(await session.probe({ action: "attr", selector: '[data-port="a.a"]', name: "title" })), /not connected/);
     assert.equal(await count(session, "#details"), 0);
+    await until("measured", () => session.probe({ action: "rect", selector: node("a") }) as Promise<Rect>, (r) => r.width > 0);
+    assert.ok(await session.probe({ action: "dragBy", from: node("a"), dx: 40, dy: 60 }));
+    await settled();
+    assert.equal(await count(session, ".react-flow__node.selected"), 0, "a drag selects nothing");
+    assert.equal(await count(session, "#details"), 0, "a drag opens no details");
     await session.probe({ action: "click", selector: node("a") });
     await until("the details", () => session.probe({ action: "text", selector: "#details" }), (t) => /on_a/.test(String(t)) && /EMITS out/.test(String(t)));
     const driver = await open(HEAD + "      t: { driver: ticker }\n");

@@ -1,4 +1,4 @@
-#include "fw/ros/image.hpp"
+#include "fw/ros/msgs/image.hpp"
 
 #include <stdexcept>
 
