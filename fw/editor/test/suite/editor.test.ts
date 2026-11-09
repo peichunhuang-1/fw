@@ -942,6 +942,12 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     const driver = await open(HEAD + "      t: { driver: ticker }\n");
     await paletteReady(driver.session);
     await until("the node", () => count(driver.session, node("t")), (n) => n === 1);
+    // A double-click opens the source: its first click selects, and opens no details
+    await driver.session.probe({ action: "click", selector: node("t") });
+    await driver.session.probe({ action: "dblclick", selector: node("t") });
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(await count(driver.session, ".react-flow__node.selected"), 1);
+    assert.equal(await count(driver.session, "#details"), 0, "a double-click opens no details");
     await driver.session.probe({ action: "click", selector: node("t") });
     await until("a driver has none", () => driver.session.probe({ action: "text", selector: "#details" }), (t) => /A driver/.test(String(t)));
   });
