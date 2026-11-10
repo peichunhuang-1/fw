@@ -1352,6 +1352,8 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
 - [ ] 錯誤處理後期項目：watchdog、deadline
 - [ ] 硬即時：PREEMPT_RT 核心實測（併入 arm64 板子的壓力測試）、處理路徑不配置記憶體、支援優先權繼承的鎖
 - [ ] 是否需要 Python 撰寫 algorithm 的支援
+- [ ] **（TODO，待討論後實作）編輯器內的資料可視化**：tap 已能錄製 / 發布（§4.10），但在 VS Code 內看不到內容。方向是結合 Foxglove，盡量重用其官方套件，在 extension 內另開一個 webview 顯示圖表或其他面板；原則是「能 tap 的就要能看」。待討論：重用哪些套件（授權、是否能脫離 Foxglove app 單獨嵌入）、資料來源（即時 `publish` 的 topic 或錄下的 `.mcap`）、webview 與 extension host 之間怎麼傳資料（沿用 §4.9 不開網路埠的原則）、型別解碼（`ros2msg` schema 已寫入 mcap）
+- [ ] **（TODO，待討論後實作）behavior block（行為樹子系統）**：內建 `fw/Gate`、`Switch` 等（§4.6）難以把狀態機拉到 block 層規劃。妥協方案：algorithm 定義不變，另有一種特殊的 behavior block，內部以行為樹方式把 algorithm 串成子系統；對外它是一般 block，有統一的輸入輸出，可放進流程圖，內部的行為樹可在編輯器中於 block 內編輯。待討論：節點種類（sequence / fallback / parallel / decorator / condition）、tick 來源與頻率、行為樹節點與 algorithm 處理函式的對應（輸入輸出、`fw::Optional` 不產生訊息時算成功或失敗、`RUNNING` 的語意）、子系統內資料怎麼流（blackboard 或內部連線）、對外埠如何宣告、與排程器 / sync / latest 的關係、載入檢查、統計與 tap 能否看到內部節點、檔案格式（嵌在圖檔或另檔）
 
 ---
 
