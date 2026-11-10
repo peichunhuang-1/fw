@@ -1826,14 +1826,17 @@ cp "$(ls -t out/taps/slam-*.mcap | head -1)" bags/corridor.mcap
 **`drivers/slam_bag/slam_bag.cpp`**
 
 ```cpp
+#include <sensor_msgs/msg/imu.hpp>
+
 #include "fw/ros/msgs/image.hpp"
-#include "fw/ros/msgs/sensor.hpp"
 #include "fw/ros/mcap_driver.hpp"
 
-// The same port names and types as stereo_camera + imu: the rest of the graph does not change
+// The same port names, types and STREAM as stereo_camera + imu: the rest of the graph does not change
 FW_REGISTER_MCAP_DRIVER(slam_bag,
-  OUTPUTS(("left", fw::Image), ("right", fw::Image), ("imu", fw::Imu)));
+  OUTPUTS(("left", fw::Image), ("right", fw::Image), ("imu", sensor_msgs::msg::Imu, STREAM(800))));
 ```
+
+型別要逐字相同：第 5 章的 `imu` 用的是 `sensor_msgs::msg::Imu`，這裡寫成 `fw::Imu` 的話，`bag.imu -> preint.imu` 會因為型別不同而接不起來（兩者是不同的埠型別，見第 11 章）。`STREAM(800)` 也要照抄，不然重播時 `preint.imu` 會用預設深度 1，IMU 資料就悄悄丟了。
 
 **`config/drivers/slam_bag.yaml`**
 

@@ -9,6 +9,7 @@
 > - 感測融合走查（16 個常見演算法對照本計畫的規則，58 項定案的來由）：https://claude.ai/artifact/MeXzHQHAUVKNZ2gke6Ku7j
 >
 > - 使用手冊（建專案、寫 block、除錯）：`fw/docs/usage.md`
+> - 流程：把 ORB-SLAM3 的 Atlas 改成 COW 型別（§4.13 範例的前提）：`fw/docs/orbslam3_atlas_cow.md`
 >
 > 規則以本文件為準；附錄 A–C 為實作時的速查表（API、圖描述檔的鍵、載入時檢查），附錄 D 為實作約定。
 
@@ -474,7 +475,7 @@ FW_REGISTER_ALGORITHM(fuse,
 
   `versioned` 要求 COW 型別（`fw::TiledMap` 或 `FW_COW_TYPE`，不是則載入錯誤）；寫入者經 `fw::Write<T>` 取得的是最新版本的 COW 副本，而非原地修改
   - **複製成本**：只複製單次寫入改到的 tile，未改動的 tile 新舊版本共用，舊版本在最後一個讀取者釋放後以參考計數回收；成本與單次寫入範圍成正比，不隨地圖大小或執行時間累積。同一次函式呼叫內的多次修改合併為一個版本，同一 tile 只複製一次；tile 大小由 `Tile` 型別決定
-  - 文件說明：會一次改寫大範圍的資源（如迴路閉合後整張地圖修正）改用 `writer_pref`，或在演算法設計上避免大範圍改寫（如以子圖位姿表達修正，tile 內容不動）
+  - 文件說明：會一次改寫大範圍的資源（如迴路閉合後整張地圖修正）改用 `writer_pref`，或在演算法設計上避免大範圍改寫（如以子圖位姿表達修正，tile 內容不動）；大範圍改寫很少發生時，也可以接受該次整份複製，換取讀取端永不等待（ORB-SLAM3 的評估見 `fw/docs/orbslam3_atlas_cow.md`）
   - 框架統計各資源被舊版本或副本留住的 tile 數，設了 `max_retained_tiles` 時超過即警示（見下方 S5 實作規則）
 
   另可於 block 註冊時宣告非阻塞讀取 `RESOURCES(("atlas", Atlas, read, NONBLOCKING))`：參數型別為 `fw::Optional<fw::Read<T>>`，寫入者持鎖時不等待、參數為空，由演算法自備替代方案。適用任何資料結構（如指標交錯的 Atlas），不需複製
@@ -1092,6 +1093,195 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
   - `/tf_static`：保留每個 child frame 最新的 static transform，每次重送完整集合（transient_local、depth 1，同 tf2_ros 的 StaticTransformBroadcaster），否則晚加入的訂閱者只收到最後一筆
   - `/tf`：reliable、depth 100（tf2 預設）；同一框內所有 `tf_out` 共用一個 `/tf` publisher
 
+### 4.13 behavior block（行為樹子系統）
+
+> 狀態：設計定案（2026-11-10），尚未實作。節點語意以 BehaviorTree.CPP v4 為準；本節引用的 v4 行為是憑記憶整理，實作前須對照其原始碼確認一次（§8）
+
+內建的 `fw/Gate`、`Switch`（§4.6）不適合把狀態機拉到 block 層。behavior block 是一種特殊 block：對外和一般 block 一樣有輸入輸出、可放進大圖；內部用行為樹把**專為行為樹註冊的 algorithm**（以下稱 BT algorithm）串成子系統。原則是盡量符合 BT.CPP 的語意，只在它與資料驅動模型衝突的地方另訂規則。
+
+#### 兩種 algorithm 在編譯期分開
+
+| 原版 | fw 寫法 | 處理函式被呼叫的時機 | 可回傳 |
+|---|---|---|---|
+| `SyncActionNode` | `FW_REGISTER_BT_ACTION(fn, ...)` / `FW_REGISTER_BT_ACTION_CLASS(Cls, ..., ON_TICK(&Cls::fn))` | 每次被 tick | SUCCESS、FAILURE |
+| `StatefulActionNode` | `FW_REGISTER_BT_ACTION_CLASS(Cls, ..., ON_START(&fn), ON_RUNNING(&fn), ON_HALTED(&fn))` | 從 IDLE 被 tick 時呼叫 start；RUNNING 中被 tick 時呼叫 running；被 halt 時呼叫 halted | SUCCESS、FAILURE、RUNNING（halted 回傳 `void`） |
+| `ConditionNode` | `FW_REGISTER_BT_CONDITION(fn, ...)` / `FW_REGISTER_BT_CONDITION_CLASS(Cls, ..., ON_TICK(&Cls::fn))` | 每次被 tick | SUCCESS、FAILURE |
+
+- 處理函式回傳 `fw::bt::Status`，不綁成員 enum。IDLE 與 SKIPPED 由框架設定，節點不能回傳；回傳不允許的狀態（如 Condition 回傳 RUNNING）視為 FAILURE 並計入錯誤統計
+- **輸入一律 `latest`**，寫成 `trigger` / `sync` 為編譯期錯誤。`USES`、`EMITS`、`RESOURCES`、參數埠、`fw::Context&` 照一般 algorithm 的寫法；`ON_HALTED` 可 `EMITS`（如送出停止指令）
+- BT algorithm 只能放進樹，一般 algorithm 只能放在大圖，兩者混用為載入錯誤；manifest 註明種類，palette 依此分開
+- **in-out 埠** `fw::InOut<T>`（對應 BT.CPP 的 `BidirectionalPort`，只限 BT algorithm）：讀改寫同一個 blackboard 鍵，直接在原處修改。該值仍被別人持有時（`Msg` 參考計數大於 1，例如已送出或被 tap），框架先複製一份再交給處理函式
+- 首版只做上面三種。`ThreadedAction` 先不做：長時間的計算放在大圖的資料流 block，樹用 StatefulAction 當 client（start 送出請求、running 檢查結果輸入是否到了、halted 送出取消），比照 Nav2 的 action client。BT action 宣告 `CALLS` 也先不做
+
+```cpp
+class MoveTo {
+ public:
+  fw::bt::Status start(const Pose& goal, const Pose& pose, Cmd& cmd);
+  fw::bt::Status running(const Pose& goal, const Pose& pose, fw::Optional<Cmd>& cmd);
+  void halted(Cmd& cmd);  // send a stop command
+};
+FW_REGISTER_BT_ACTION_CLASS(MoveTo,
+  INPUTS((goal, Pose, latest), (pose, Pose, latest)),
+  OUTPUTS((cmd, Cmd)),
+  ON_START(&MoveTo::start, USES(goal, pose), EMITS(cmd)),
+  ON_RUNNING(&MoveTo::running, USES(goal, pose), EMITS(cmd)),
+  ON_HALTED(&MoveTo::halted, EMITS(cmd)));
+```
+
+#### 沒有值的輸入
+
+- 宣告為 `fw::Optional` 的輸入由節點自己處理（同 BT.CPP 的 `getInput()` 回傳 `Expected`）
+- 宣告為 `const T&` 等於宣告「這個輸入一定要有」：tick 時該鍵沒有值，框架不呼叫處理函式、直接判 FAILURE，計入 `missing_input` 統計
+- `fw::Optional` 輸出沒設值：不寫入該鍵、不送出，不影響回傳的狀態
+
+#### 節點種類
+
+| 類別 | 首版內建 |
+|---|---|
+| Control | `Sequence`、`SequenceWithMemory`、`ReactiveSequence`、`Fallback`、`ReactiveFallback`、`Parallel`、`ParallelAll`、`IfThenElse`、`WhileDoElse`、`Switch2`～`Switch6` |
+| Decorator | `Inverter`、`ForceSuccess`、`ForceFailure`、`Repeat`、`RetryUntilSuccessful`、`KeepRunningUntilFailure`、`Timeout`、`Delay`、`RunOnce`、`Precondition`、`SkipUnlessUpdated`、`WaitValueUpdate`、`SubTree` |
+| Leaf | BT algorithm；內建 `AlwaysSuccess`、`AlwaysFailure`、`Sleep`、`SetBlackboard` |
+
+- 不做：`Script`、`ScriptCondition`、節點上的 pre / post condition（`_skipIf`、`_onSuccess` 等），因為它們是一套小語言，要另訂語法與型別檢查
+- halt 照原版：父節點不再需要 RUNNING 中的子節點時（reactive 節點的條件改變、`Timeout` 到期、`Parallel` 已有結果、整棵樹停止）遞迴 halt。被 halt 的 StatefulAction 不再呼叫 running，改呼叫一次 halted，然後回到 IDLE
+- **型別化的鍵與 enum**：`Switch` 的 case 與 `SetBlackboard` 的值是常值，載入時轉成鍵的型別。enum 以 `FW_ENUM(slam::TrackState, NOT_INITIALIZED, OK, RECENTLY_LOST, LOST)` 提供名稱對照表，case 寫的名稱不存在為載入錯誤
+
+#### 對外埠與 tick
+
+對外埠在樹檔的 `inputs:` / `outputs:` 宣告。**對外埠的名稱就是 blackboard 的鍵名**，不另外做對應。
+
+| 對外輸入 | 到達時 |
+|---|---|
+| `latest` | 只更新鍵，不 tick |
+| `trigger` | 更新鍵，然後 tick 一次；每筆一次 tick、依到達順序，不合併 |
+| `sync` 組 | 配對成功時一次更新整組的鍵，然後 tick 一次；未配對的資料照 §4.3 的規則略過 |
+
+- **tick 的來源**：trigger 埠、sync 組、選用的 `tick: { period: t }`（只用在本來就以時間為主的樹，如定期監控），以及框架計時器（`Delay`、`Sleep`、`Timeout` 到期時補一次 tick，對應 BT.CPP 的 `emitWakeUpSignal`）。完全沒有 tick 來源是載入錯誤
+- **沒有 `tickWhileRunning` 式的輪詢**：fw 是資料驅動，判斷「完成了沒」需要的資料應該接成 trigger，資料一來就 tick，running 自然被呼叫。root 停在 RUNNING、又沒有資料進來，和一般 block 等不到資料是同一回事，要逾時就照 BT 的做法套 `Timeout`。統計顯示 root 已 RUNNING 多久
+- 高頻 trigger（如 100 Hz 的 `pose`）會讓樹以同樣的頻率 tick，閒置時也一樣。任務式的樹要在樹裡自己擋住重跑（例如 root 下放 `SkipUnlessUpdated(goal)`），框架不替你判斷
+- **tick 一次只跑一個**：所有來源進同一個佇列依序執行，每次都從 root 開始。behavior block 對排程器而言是不可重入的 block，一次 tick 是一個工作；阻塞偵測以整個 tick 計時
+- **trigger 埠的佇列必須明寫**（`queue:`，同 plugin 寫入埠的規則，§4.8），沒寫是載入錯誤。溢出時每次 activate 警示一次並轉 degraded，附丟棄次數與提示：「tick 處理不及；只需要最新值時改用 latest 埠加 `tick: period`」。這條規則只用在 behavior block
+- **對外輸出**：leaf 寫入一個對應對外輸出的鍵時，在該 leaf 返回後立刻送出（同一般處理函式的 `EMITS`）
+- **時間戳記**（§4.3）：leaf 的輸出繼承觸發這次 tick 的那筆資料的時間戳記；sync 用第一個宣告的 sync 埠；`period` 與計時器觸發的 tick 用當下的 ROS 時鐘
+- **條件判斷用資料的時間，不用時鐘**：例如「遺失超過 5 秒」比較的是這一幀的 `Msg<T>::stamp()` 與記在鍵裡的時間。這樣重播與 `lossless` 下的行為才和現場一致
+- **root 完成之後**：照原版，root 回傳 SUCCESS 或 FAILURE 後整棵樹回到 IDLE，下次 tick 從頭開始，不另設 stop / hold 模式。內建對外輸出 `status`（`fw_msgs/msg/BtStatus`：結果與 tick 序號）只在 root 完成時送出一筆，RUNNING 不送；可以不接
+
+#### blackboard
+
+- 每個 behavior block 實例一份 blackboard。鍵只存最新值（`Msg<T>`，不複製），沒有佇列
+- **型別**：共用同一個鍵的 leaf 埠、對外埠必須同型別，載入時檢查（BT.CPP v4 建樹時也做同樣的檢查）
+- **內部鍵**：跨 tick 保留的狀態（如 `track_state`、`last_frame`）在樹檔的 `blackboard:` 段宣告型別與初值，例如 `track_state: { type: slam/TrackState, init: NOT_INITIALIZED }`。沒宣告的鍵由第一個寫入它的埠推出型別，初值是「沒有值」
+- **remap 與常值**：埠的值寫成 `"{key}"` 是接到鍵，其他寫法是常值（同原版），沿用 `init:` 的 YAML 轉換，載入時檢查型別，轉換失敗為載入錯誤
+- 宣告為 `const T&` 的輸入沒接鍵、沒填常值、也沒有 `INIT`：每次 tick 都一定 FAILURE，載入錯誤
+- 多個 leaf 寫入同一個鍵是允許的，後寫的覆蓋先寫的
+
+#### 共享資源
+
+樹檔在 `resources:` 宣告 behavior block 的資源埠（名稱與型別），大圖上照一般資源接線（§4.4）。leaf 的 `RESOURCES` 依名稱接到這些資源埠，讀或寫由 leaf 的宣告決定。
+
+| 策略 | 一個 tick 內 |
+|---|---|
+| `versioned` | **tick 開始時固定一個版本**：框架持有已發布版本的 `shared_ptr`，tick 結束才放開，tick 內所有讀它的 leaf 看到同一版。不複製任何資料，與單一處理函式現在的作法相同（§4.4「`versioned` 實作規則」），只是持有的時間從一次呼叫拉長到一次 tick；期間被新版本取代的 tile 由參考計數留到 tick 結束，計入 `retained` |
+| `versioned` 的寫入 | leaf 照一般寫入者取得最新版本的 COW 副本，返回時發布。**同一個 tick 讀得到自己的寫入**：發布後，這個 tick 固定的版本改成剛發布的那版，後面的 leaf 看得到修改（也會看到其他寫入者在這之前發布的內容） |
+| `writer_pref` | 排程器在分派 tick 時，依樹內所有 leaf 對該資源的存取（有任何寫入即為寫）一次取鎖，tick 結束才放。tick 中途不能等鎖（等鎖不占 worker 的規則，§4.4），所以不是逐 leaf 取鎖；代價是整個 tick 擋住寫入者，文件建議改用 `versioned` |
+
+#### 檔案與在大圖上的寫法
+
+- 樹檔放在 `graphs/trees/<name>.tree.yaml`，大圖上以 `tree:` 引入，和 `algorithm:` 一樣是一個 block：`nav: { tree: trees/nav.tree.yaml }`。同一個樹檔用兩次就是兩個實例，各有自己的 blackboard
+- 樹內所有 leaf 都在 behavior block 所在的行程框執行
+- 樹檔格式同圖檔：YAML、頂層 `version: 1`、不認得的鍵為載入錯誤並標出行列號，版面另存 `.layout.json`
+- 每個節點有實例名稱，樹內唯一（預設 `MoveTo`、`MoveTo_2`，可改名），統計與 tap 依此命名，匯入匯出時對應 XML 的 `name` 屬性
+- `SubTree` 引用另一個樹檔，埠來自該樹檔的對外介面；樹檔之間的引用有循環為載入錯誤
+
+```yaml
+version: 1
+inputs:
+  goal: { type: geometry_msgs/PoseStamped, mode: trigger, queue: { depth: 4, policy: drop_oldest } }
+  pose: { type: geometry_msgs/PoseStamped, mode: trigger, queue: { depth: 1, policy: drop_oldest } }
+outputs:
+  cmd:  { type: geometry_msgs/Twist }
+blackboard:
+  attempts: { type: fw/int32, init: 0 }
+tick: { period: 100ms }          # optional
+root:
+  Sequence:
+    - SkipUnlessUpdated: { entry: goal, child: { MoveTo: { goal: "{goal}", pose: "{pose}", cmd: "{cmd}" } } }
+```
+
+上例的鍵名是示意，正式寫法實作時定，並補進附錄 B。
+
+**與 BT.CPP XML 互通（盡量做到，不強求）**：
+
+| 項目 | 匯入（XML → fw） | 匯出（fw → XML） |
+|---|---|---|
+| 樹的結構、Control / Decorator 及其參數（如 `num_attempts`、`msec`） | 一對一 | 一對一 |
+| leaf 的 ID 與埠的 remap（`goal="{goal}"`） | ID 對到同名的 BT algorithm，埠名照用 | algorithm 名稱即 ID |
+| 常值（`distance="1.5"`） | 載入時依埠的型別轉換 | 原樣輸出 |
+| `SubTree` 及其 remap | 每個 `<BehaviorTree>` 存成一個樹檔 | 一個樹檔一個 `<BehaviorTree>` |
+| 找不到同名 algorithm 的 leaf | 保留成佔位節點並標示錯誤，可用 `fw scaffold` 產生骨架 | — |
+| `Script`、pre / post condition | 不支援，匯入時列出 | — |
+| 對外埠、`tick`、`queue`、`blackboard:` 的型別 | 需要使用者補上 | 丟棄，並列出沒有匯出的資訊 |
+
+#### 編輯器
+
+- 大圖上是一般 block 的外觀；雙擊打開 `graphs/trees/xxx.tree.yaml`，在新的 editor 分頁編輯，操作與大圖一致（palette 拖入、右鍵選單、undo）
+- **兩個分頁，同一份樹**：
+
+  | | 控制分頁 | 資料分頁 |
+  |---|---|---|
+  | 顯示 | 父子結構，自動排版（由上往下；子節點順序即畫面順序，只能拖動插入或調換，不能自由擺放） | leaf、blackboard 鍵、對外埠之間的資料流 |
+  | 編輯 | 新增或刪除節點、調換順序、Control / Decorator 的參數 | 埠的 remap（接線）、新增或改名鍵、常值 |
+  | 執行中 | 每個節點的狀態（SUCCESS / FAILURE / RUNNING / IDLE，類似 Groot） | 每個鍵的目前值與更新次數、leaf 的統計（沿用大圖的連線數字） |
+
+- 兩個分頁的選取與刪除同步，undo 共用一條歷史
+- **節點只在控制分頁新增**（leaf 一定要有父節點）；palette 只出現在控制分頁，只列 BT algorithm 與內建節點
+- **資料分頁裡鍵是節點**：接線是「寫入的埠 → 鍵 → 讀取的埠」，不是埠對埠，因為多個 leaf 可以寫同一個鍵，而且鍵本身會被 decorator 參考（如 `SkipUnlessUpdated(entry: goal)`）。對外埠是特殊標示的鍵。從埠拖到空白處會建立以該埠命名的鍵並接上；拖到既有的鍵上即接線，接上時檢查型別；沒接線的輸入埠在屬性面板填常值。版面照大圖的排版規則，存在 `.layout.json`
+- `SubTree` 在資料分頁裡像一個 leaf；在控制分頁雙擊它就打開那個樹檔
+
+#### 可觀測性與生命週期
+
+- 每個 leaf 有一般 block 的統計與 tap，名稱為 `<behavior block>/<節點實例名稱>`；blackboard 的鍵可以 tap，寫法同資源 tap（§4.10）
+- 行為樹特有的統計：每個節點的狀態與各狀態次數、`missing_input`、不允許的回傳狀態次數、root 目前 RUNNING 多久、trigger 佇列的丟棄次數
+- **activate**：整棵樹為 IDLE；blackboard 清空後套用 `INIT` 與 `blackboard:` 的 `init`
+- **deactivate**：對整棵樹 halt（RUNNING 中的節點收到 `ON_HALTED`），然後清空 blackboard。這和一般 block 在 deactivate 時保留 latest 值（§5）不同，重新 activate 等於重新初始化
+
+#### 範例：ORB-SLAM3 的 Tracking
+
+前提：Atlas 是 COW 型別（`FW_COW_TYPE`）、資源設為 `versioned`。改寫 Atlas 的評估與步驟見 `fw/docs/orbslam3_atlas_cow.md`。教學（`fw/docs/orbslam3_tutorial.md`）目前的 Atlas 仍是 `writer_pref`，等 behavior block 實作後再一起改。
+
+原版 `Tracking::Track()`（`src/Tracking.cc:1794` 起）以 `mState` 在 NOT_INITIALIZED / OK / RECENTLY_LOST / LOST 之間切換，整段持有 `mMutexMapUpdate`。stereo-inertial 模式下，RECENTLY_LOST 不做重新定位，只用 `PredictStateIMU()` 推估再試 `TrackLocalMap()`，最多 5 秒；LOST 時地圖少於 10 個 keyframe 就重置目前的地圖，否則在 Atlas 開新地圖。
+
+```text
+Sequence (root)                                      ← tick once per matched frame + preint pair
+├─ Fallback
+│  ├─ Inverter ─ Condition NeedsMapRestart           ← imu_bad, stamp going backwards, gap > 1 s
+│  └─ Action    RestartMap                           ← writes atlas: reset the active map or create a new one
+└─ Switch4 (variable: {track_state})
+   ├─ NOT_INITIALIZED → Action StereoInitialization  ← writes atlas: first keyframe; track_state = OK
+   ├─ OK →
+   │   Fallback
+   │   ├─ Sequence
+   │   │  ├─ Fallback
+   │   │  │  ├─ Sequence [Condition HasVelocity, Action TrackWithMotionModel]
+   │   │  │  └─ Action TrackReferenceKeyFrame
+   │   │  ├─ Action TrackLocalMap
+   │   │  └─ Action FinishFrame                       ← velocity, NeedNewKeyFrame → new_kf, last_frame, pose
+   │   └─ Action MarkLost                            ← > 10 KF: RECENTLY_LOST and lost_since, else LOST
+   ├─ RECENTLY_LOST →
+   │   Fallback
+   │   ├─ Sequence [Condition LostFor(< 5s), PredictStateIMU, TrackLocalMap, FinishFrame,
+   │   │            SetBlackboard(track_state = OK)]
+   │   └─ SetBlackboard(track_state = LOST)
+   └─ LOST → Action RestartMap
+```
+
+- **對外介面**：sync 組 `frame` + `preint`；latest 的 `vocab`、`cam`、`lm_done`、`imu_bad`；資源 `atlas`（versioned）。輸出 `pose`、`state`、`new_kf`。和教學的 `Tracking` block 埠相同，大圖上可直接替換
+- **內部鍵**：`track_state`（`FW_ENUM`，初值 NOT_INITIALIZED）、`last_frame`、`velocity`、`lost_since`、`ref_kf`；`current`（這一幀的位姿與配對）以 `fw::InOut` 在 `TrackWithMotionModel` → `TrackLocalMap` → `FinishFrame` 之間傳遞，不複製
+- **用到的規則**：每個 tick 固定一個 Atlas 版本，`TrackWithMotionModel` 找到的 map point 到 `TrackLocalMap` 時一定還在；`StereoInitialization`、`RestartMap` 直接寫 Atlas，同一個 tick 後面的 leaf 看得到；`LostFor` 比較 `frame` 的 stamp 與 `lost_since`
+- **效果**：「先試 motion model，不行再試 reference keyframe，再不行就判定遺失」成為看得見的 Fallback；每個 leaf 有自己的統計與 tap；之後加 localization-only 模式只要多一個 latest 輸入和一個 `IfThenElse` 分支
+- **限制**：`Track()` 本質上是跨幀的狀態機，BT 擅長的是同一幀內依序嘗試、失敗就退回。狀態轉移仍由 leaf 寫 `track_state`（如 `MarkLost`），`Switch` 只讓分派看得見
+- 同樣適合改成行為樹的還有 LocalMapping 的 IMU 初始化階段（約 2 s、5 s、15 s 的三次 visual-inertial BA）與 LoopClosing 的分支（同一張地圖的迴路 / 不同地圖的合併）。ORB 抽取、雙目匹配、預積分、local BA、`map_export` 是連續的資料流，留在大圖
+
 ---
 
 ## 5. 橫切關注點
@@ -1304,6 +1494,15 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
 - [ ] ROS 2 對外 adapter、gRPC、WebSocket adapter
 - [ ] `fw freeze` 編譯期融合
 
+### M8：behavior block（§4.13；設計定案 2026-11-10，未開始）
+- [ ] 對照 BehaviorTree.CPP v4 原始碼確認 §4.13 引用的節點語意（halt 的順序、`Switch` / `SkipUnlessUpdated` / `WaitValueUpdate` 的細節）
+- [ ] 註冊巨集（`FW_REGISTER_BT_*`、`ON_TICK` / `ON_START` / `ON_RUNNING` / `ON_HALTED`）、`fw::bt::Status`、`fw::InOut<T>`、`FW_ENUM`
+- [ ] 樹的執行器：內建節點、blackboard、tick 佇列與計時器、對外埠轉接、`status` 輸出、資源的每 tick 版本固定
+- [ ] 樹檔解析與載入時檢查（附錄 C）；大圖的 `tree:` block
+- [ ] 編輯器：控制 / 資料兩個分頁、節點狀態顯示
+- [ ] BT.CPP XML 匯入匯出
+- [ ] ORB-SLAM3 的 Tracking 改寫（需先完成 `fw/docs/orbslam3_atlas_cow.md`）
+
 ### TODO：effector（致動器）
 - [ ] 獨立的 effector 型別（馬達、機械手臂、雲台等），可接收命令輸入並回送回授；driver 維持只有輸出
 
@@ -1353,7 +1552,9 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
 - [ ] 硬即時：PREEMPT_RT 核心實測（併入 arm64 板子的壓力測試）、處理路徑不配置記憶體、支援優先權繼承的鎖
 - [ ] 是否需要 Python 撰寫 algorithm 的支援
 - [ ] **（TODO，待討論後實作）編輯器內的資料可視化**：tap 已能錄製 / 發布（§4.10），但在 VS Code 內看不到內容。方向是結合 Foxglove，盡量重用其官方套件，在 extension 內另開一個 webview 顯示圖表或其他面板；原則是「能 tap 的就要能看」。待討論：重用哪些套件（授權、是否能脫離 Foxglove app 單獨嵌入）、資料來源（即時 `publish` 的 topic 或錄下的 `.mcap`）、webview 與 extension host 之間怎麼傳資料（沿用 §4.9 不開網路埠的原則）、型別解碼（`ros2msg` schema 已寫入 mcap）
-- [ ] **（TODO，待討論後實作）behavior block（行為樹子系統）**：內建 `fw/Gate`、`Switch` 等（§4.6）難以把狀態機拉到 block 層規劃。妥協方案：algorithm 定義不變，另有一種特殊的 behavior block，內部以行為樹方式把 algorithm 串成子系統；對外它是一般 block，有統一的輸入輸出，可放進流程圖，內部的行為樹可在編輯器中於 block 內編輯。待討論：節點種類（sequence / fallback / parallel / decorator / condition）、tick 來源與頻率、行為樹節點與 algorithm 處理函式的對應（輸入輸出、`fw::Optional` 不產生訊息時算成功或失敗、`RUNNING` 的語意）、子系統內資料怎麼流（blackboard 或內部連線）、對外埠如何宣告、與排程器 / sync / latest 的關係、載入檢查、統計與 tap 能否看到內部節點、檔案格式（嵌在圖檔或另檔）
+- [x] behavior block（行為樹子系統）：設計定案於 §4.13（2026-11-10），實作排在 M8（§6）
+- [ ] behavior block 後續：`ThreadedAction`、BT action 宣告 `CALLS`、`Script` 系列是否要做
+- [x] Atlas 改成 COW 的風險 1（計算期間地圖已變）與風險 3（暫存欄位搬錯不易察覺）：對策定案於 `fw/docs/orbslam3_atlas_cow.md` 第 7 節（2026-11-10）
 
 ---
 
@@ -1374,6 +1575,9 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
 | `FW_REGISTER_TYPE(T, "pkg/Name" [, RosMsg \| VIEW(RosMsg, &fn)])` | 非 `.msg` 型別的穩定型別 ID；第三個參數宣告其 `.msg` 形式（需 `rclcpp::TypeAdapter<T, RosMsg>` 特化），或供 tap 使用的單向檢視 | §4.5 §4.10 |
 | `FW_PARAMS(T, GROUP(...), FIELD(...), ...)` | 參數結構（同時給型別 ID；用於全域命名空間） | §4.8 |
 | `FW_REGISTER_FS_PLUGIN(Cls, PREFIX("x"), OUTPUTS(...), ON_CONFIGURE(&Cls::fn), ...)` | filesystem plugin（`x://` → `<專案根目錄>/x/`）；回呼為 `void fn(fw::PluginContext&)` | §4.8 |
+| `FW_REGISTER_BT_ACTION(fn, ...)` / `FW_REGISTER_BT_ACTION_CLASS(Cls, ...)` | 行為樹的 action（SyncAction 用 `ON_TICK`；StatefulAction 用 `ON_START` / `ON_RUNNING` / `ON_HALTED`），只能放進樹（設計定案，未實作） | §4.13 |
+| `FW_REGISTER_BT_CONDITION(fn, ...)` / `FW_REGISTER_BT_CONDITION_CLASS(Cls, ...)` | 行為樹的 condition，只能回傳 SUCCESS / FAILURE（設計定案，未實作） | §4.13 |
+| `FW_ENUM(T, 名稱...)` | enum 的名稱對照表，供樹檔的 `Switch` case、`SetBlackboard` 與 `init` 以名稱寫常值（設計定案，未實作） | §4.13 |
 
 **註冊巨集內的子句**
 
@@ -1390,6 +1594,7 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
 | `ON_EOS(&Cls::fn [, USES] [, EMITS])`、`ON_CONFIGURE` / `ON_ACTIVATE` / `ON_DEACTIVATE` / `ON_CLEANUP(&Cls::fn [, USES(資源)])` | 生命週期回呼 | §4.1 §5 |
 | `ON_PERIOD(t, &Cls::fn [, catchup] [, USES] [, EMITS])` / `PERIOD(t [, catchup])` | 定時處理函式 / 只有定時觸發的 block | §4.1 §4.3 |
 | `SYNC_TIMEOUT(t, &Cls::fn [, USES] [, EMITS])` | `sync` 逾時處理函式 | §4.3 |
+| `ON_TICK(&Cls::fn [, USES] [, EMITS])`、`ON_START` / `ON_RUNNING(&Cls::fn [, USES] [, EMITS])`、`ON_HALTED(&Cls::fn [, EMITS])` | BT algorithm 的處理函式；輸入只能是 `latest`（未實作） | §4.13 |
 | `CALLS((name, Srv [, MAX_INFLIGHT(n)] [, TIMEOUT(t)]), &Cls::on_reply [, USES] [, EMITS])` | 呼叫者 | §4.3 |
 | `SERVES((name, Srv), &Cls::serve [, USES] [, EMITS])` | 提供者 | §4.3 |
 | `RESOURCES((name, T, read / write [, NONBLOCKING]))` | 共享資源；`fw::File` 用 `read` / `read_write` | §4.4 |
@@ -1412,6 +1617,7 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
 | `fw::PluginContext`：`uri()`、`path()`、`fragment()`、`target()`、`emit()`、`report()`、`params<T>()`、`keep()` | filesystem plugin 的回呼 | §4.8 |
 | `fw::WorkingSet<Key, Tile, Hash>`（`find`、`state`、`size`、`for_each`、`for_each_changed`）、`fw::WorkingSetLoader<Key, Tile, Hash>`（`start`、`want`、`apply`、`erase`、`flush`、`stop`、`stats`） | disk–RAM 工作集 | §4.8 |
 | `fw::Context& ctx`（處理函式的第一個參數，選用）：`call()`、`report()`、`threads()`；`fw::parallel_for` | block 執行期 | §4.1 §4.3 §5 |
+| `fw::bt::Status`（`SUCCESS`、`FAILURE`、`RUNNING`）、`fw::InOut<T>`（只限 BT algorithm 的讀改寫埠） | 行為樹（未實作） | §4.13 |
 | 生命週期回呼（以 `ON_CONFIGURE` 等宣告，不依名稱偵測） | 可 `USES` 資源與 latest 埠（非保證初值來源須為 `fw::Optional`）；`ON_EOS` 另可 `EMITS` | §4.1 §4.8 §5 |
 
 ## 附錄 B：圖描述檔中已出現的鍵
@@ -1455,10 +1661,11 @@ taps:
 |---|---|---|
 | 圖 | `version`、`ros_distro`、`use_sim_time`、`mode: service / job`、`cores`（目標機器核心數） | §4.3 §4.7 |
 | 行程框 | `blocks`、`workers`、`priority`（`nice` 或 `realtime` / `cpus` / `lock_memory`，§5）、`stop_timeout`、`eos_timeout`、`connect_timeout`、`tap_record`（`out://` URI）、`tap_queue`、`stats_window`、`detection_min_samples`、`on_crash: report / restart`、`restart_backoff`、`max_restarts`、`restart_window` | §4.3 §5 |
-| block 實例 | 種類鍵 `algorithm` / `driver` / `ros`（ROS 邊界 block：ROS 輸入 / 輸出、`tf_in` / `tf_out`、`ros_service_in` / `out`）/ `transport`，須與註冊的種類一致、`topics` / `service`（外部名稱；ROS 邊界埠另有 `stamp`、`qos`、`static`（`tf_out`）；`ros_service_in` 的 `service` 另有 `timeout`（必填）、`max_inflight`）、`file`（mcap driver 的資料 URI）、`threads`、佇列深度、`MAX_WAIT`、`on_error: report / restart / stop_box`、`restart_backoff`、`max_restarts`、`restart_window`、`input_timeout`（逐埠）、`init`（內建 block 的 `when` 埠）、`op`（`fw/Compare`）| §4.3 §5 §4.6 |
+| block 實例 | 種類鍵 `algorithm` / `driver` / `tree`（behavior block 的樹檔路徑，相對於 `graphs/`，§4.13）/ `ros`（ROS 邊界 block：ROS 輸入 / 輸出、`tf_in` / `tf_out`、`ros_service_in` / `out`）/ `transport`，須與註冊的種類一致、`topics` / `service`（外部名稱；ROS 邊界埠另有 `stamp`、`qos`、`static`（`tf_out`）；`ros_service_in` 的 `service` 另有 `timeout`（必填）、`max_inflight`）、`file`（mcap driver 的資料 URI）、`threads`、佇列深度、`MAX_WAIT`、`on_error: report / restart / stop_box`、`restart_backoff`、`max_restarts`、`restart_window`、`input_timeout`（逐埠）、`init`（內建 block 的 `when` 埠）、`op`（`fw/Compare`）| §4.3 §5 §4.6 |
 | 資源 | `type`、`policy: writer_pref / versioned`、`max_retained_tiles`（只限 `versioned`）、`store`；`fw::File`：`plugin`（`data://` URI，`/` 結尾為資料夾）、`create_if_missing`、`backup_on_open`、`keep`（`backup_on_open` 時必填）、`after_crash: use_as_is / restore_last_clean`、`copy_on_open`、`validate` | §4.4 |
 | 連線 | 端點、URI 來源與終點（URI 接 URI 只限參數來源接 plugin 的 `params`）、跨框 QoS 覆寫、`queue`（只限終點為 URI 寫入埠） | §4.3 §4.8 |
 | 其他 | `taps`（`output` 或 `resource`（須設 `period`）、`record`、`publish`）、`expose`（transport 對外名稱） | §4.10 §4.12 |
+| 樹檔（`graphs/trees/*.tree.yaml`，設計定案，鍵名實作時定） | `version`、`inputs`（`type`、`mode: trigger / latest / sync`、trigger 必填 `queue`、`init`）、`outputs`、`resources`、`blackboard`（`type`、`init`）、`tick`（`period`）、`root`；節點的實例名稱、remap（`"{key}"`）與常值 | §4.13 |
 
 ## 附錄 C：載入時檢查（編輯器與 `fw_container` 共用同一套）
 
@@ -1512,6 +1719,9 @@ taps:
 | `mode: job` 接有永不結束的資料源頭 | 警示 | §4.3 |
 | worker 數 + Σ(`THREADS` − 1) 超過核心數（逐框與全部框合計）；圖上 `threads` 小於 1 為錯誤 | 警示 | §4.3 |
 | 描述子 ABI 版本不符 | 拒絕載入 | §5 |
+| BT algorithm 的輸入不是 `latest`；Condition 宣告 `ON_START` 等 stateful 子句；`fw::InOut` 用在 BT algorithm 以外 | 編譯期錯誤 | §4.13 |
+| 行為樹（設計定案，未實作）：BT algorithm 放在大圖或一般 algorithm 放進樹；沒有任何 tick 來源；trigger 埠沒寫 `queue`；共用一個鍵的埠型別不一致；常值轉不成埠的型別；`Switch` case 不是 `FW_ENUM` 的名稱；`const T&` 輸入沒接鍵、沒填常值也沒有 `INIT`；節點實例名稱重複；`SubTree` 循環引用；leaf 的資源埠沒有對應的樹檔資源 | 錯誤 | §4.13 |
+| behavior block 的 trigger 埠溢出（每次 activate 一次，轉 degraded） | 執行期警示 | §4.13 |
 
 ## 附錄 D：實作約定（M1 起）
 
