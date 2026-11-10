@@ -703,7 +703,7 @@ function RunButtons({ run }: { run: RunView }) {
 }
 
 const CLICK_SLOP = 3;  // px
-const DOUBLE_CLICK_MS = 300;  // a second click within this makes a double-click, not a selection to show
+const DOUBLE_CLICK_MS = 200;  // a second click within this makes a double-click, not a selection to show
 
 function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetParamsResult }: { params: ParamsState; forgetParamsResult: () => void; graph: GraphView; problems: Problem[]; budget: ThreadBudget | null; fitNonce: number; run: RunView | null; live: Live }) {
   const index = useMemo(() => indexProblems(problems), [problems]);

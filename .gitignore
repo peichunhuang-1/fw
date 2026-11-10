@@ -4,3 +4,4 @@ build-tsan/
 .claude/
 build-base/
 .DS_Store
+out/
