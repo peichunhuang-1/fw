@@ -38,22 +38,58 @@ const SLOT_ID = "slot:";
 // names none, and goes to the node written last at or before its line.
 const ProblemContext = createContext<Map<string, Problem[]>>(new Map());
 
+function problemCards(p: Problem, tree: TreeView): string[] {
+  const names = (p.nodes ?? []).map((n) => n.split("/").pop()!);
+  const byName = tree.nodes.filter((n) => n.name !== null && names.includes(n.name));
+  if (byName.length > 0) return byName.map((n) => n.id);
+  if (names.length > 0 || p.line <= 0) return [];
+  let at: TreeNodeView | undefined;
+  for (const n of tree.nodes) if (n.line <= p.line && (!at || n.line >= at.line)) at = n;
+  return at ? [at.id] : [];
+}
+
 function indexProblems(problems: Problem[], tree: TreeView): Map<string, Problem[]> {
   const out = new Map<string, Problem[]>();
-  const add = (id: string, p: Problem) => out.set(id, [...(out.get(id) ?? []), p]);
-  for (const p of problems) {
-    const names = (p.nodes ?? []).map((n) => n.split("/").pop()!);
-    const byName = tree.nodes.filter((n) => n.name !== null && names.includes(n.name));
-    if (byName.length > 0) {
-      for (const n of byName) add(n.id, p);
-      continue;
-    }
-    if (names.length > 0 || p.line <= 0) continue;
-    let at: TreeNodeView | undefined;
-    for (const n of tree.nodes) if (n.line <= p.line && (!at || n.line >= at.line)) at = n;
-    if (at) add(at.id, p);
-  }
+  for (const p of problems) for (const id of problemCards(p, tree)) out.set(id, [...(out.get(id) ?? []), p]);
   return out;
+}
+
+// The key nodes of the data view a problem names
+const problemKeys = (p: Problem) => (p.keys ?? []).map((k) => `key:${k.split("/").pop()}`);
+
+// A row of the problem list was chosen: what it names is selected and brought into view. seq tells one choice from the
+// next, so choosing the same row again looks again
+type Focus = { ids: string[]; seq: number };
+
+function useFocus<N extends Node>(focus: Focus | null, setNodes: (f: (old: N[]) => N[]) => void) {
+  const flow = useReactFlow();
+  const seen = useRef(focus?.seq);  // a view opened after the choice does not look again
+  useEffect(() => {
+    if (!focus || focus.seq === seen.current) return;
+    seen.current = focus.seq;
+    const ids = new Set(focus.ids);
+    setNodes((old) => old.map((n) => (n.selected === ids.has(n.id) ? n : { ...n, selected: ids.has(n.id) })));
+    if (ids.size > 0) requestAnimationFrame(() => void flow.fitView({ nodes: [...ids].map((id) => ({ id })), maxZoom: 1, duration: 200 }));
+  }, [focus, setNodes, flow]);
+}
+
+function ProblemList({ problems, go }: { problems: Problem[]; go: (p: Problem) => void }) {
+  const [open, setOpen] = useState(false);
+  const shown = problems.filter((p) => p.severity !== "info");
+  if (shown.length === 0) return null;
+  const errors = shown.filter((p) => p.severity === "error").length;
+  const warnings = shown.length - errors;
+  const parts = [errors > 0 && `${errors} error${errors === 1 ? "" : "s"}`, warnings > 0 && `${warnings} warning${warnings === 1 ? "" : "s"}`].filter(Boolean);
+  return (
+    <span className="tree-problems">
+      <button id="tree-problems" className={`tool${errors > 0 ? " tool-error" : " tool-warning"}`} onClick={() => setOpen(!open)}>{parts.join(", ")}</button>
+      {open && (
+        <div id="tree-problems-list" className="problem-list">
+          {shown.map((p, i) => <div key={i} className={`problem problem-${p.severity}`} onClick={() => go(p)}>{p.message}</div>)}
+        </div>
+      )}
+    </span>
+  );
 }
 
 // ---- What runs (K11, S6d L3) ----
@@ -131,8 +167,8 @@ function merge(previous: AnyNode[], next: AnyNode[]): AnyNode[] {
 
 const pathOf = (id: string) => (id === "" ? [] : id.split(".").map(Number));
 
-function ControlView({ tree, problems, selected, setSelected }: {
-  tree: TreeView; problems: Problem[]; selected: ReadonlySet<string>; setSelected: (s: Set<string>) => void;
+function ControlView({ tree, problems, selected, setSelected, focus }: {
+  tree: TreeView; problems: Problem[]; selected: ReadonlySet<string>; setSelected: (s: Set<string>) => void; focus: Focus | null;
 }) {
   const flow = useReactFlow();
   const layout = useMemo(() => layoutTree(tree), [tree]);
@@ -144,6 +180,7 @@ function ControlView({ tree, problems, selected, setSelected }: {
   useEffect(() => setNodes((previous) => (previous.length === 0 ? toNodes(tree, layout, initial.current, dragging !== null, lit)
                                                                 : merge(previous, toNodes(tree, layout, new Set(), dragging !== null, lit)))),
             [tree, layout, dragging, lit, setNodes]);
+  useFocus(focus, setNodes);
   const edges = useMemo(() => toEdges(tree), [tree]);
   const index = useMemo(() => indexProblems(problems, tree), [problems, tree]);
   const fitted = useRef(false);
@@ -380,8 +417,8 @@ function wireProblem(d: DataModel, c: Connection | Edge): string | null {
   return connectProblem(d, w.card, w.port, w.name);
 }
 
-function DataView({ tree, problems, selected, setSelected }: {
-  tree: TreeView; problems: Problem[]; selected: ReadonlySet<string>; setSelected: (s: Set<string>) => void;
+function DataView({ tree, problems, selected, setSelected, focus }: {
+  tree: TreeView; problems: Problem[]; selected: ReadonlySet<string>; setSelected: (s: Set<string>) => void; focus: Focus | null;
 }) {
   const flow = useReactFlow();
   const initial = useRef(selected);
@@ -393,6 +430,7 @@ function DataView({ tree, problems, selected, setSelected }: {
   useEffect(() => setNodes((previous) => (previous.length === 0 ? toDataNodes(tree, initial.current)
                                                                 : keepDataState(previous, toDataNodes(tree, new Set())))),
             [tree, setNodes]);
+  useFocus(focus, setNodes);
   useEffect(() => setEdges((previous) => {
     const chosen = new Set(previous.filter((e) => e.selected).map((e) => e.id));
     return toDataEdges(tree.data).map((e) => ({ ...e, selected: chosen.has(e.id) }));
@@ -400,10 +438,7 @@ function DataView({ tree, problems, selected, setSelected }: {
   const cardIndex = useMemo(() => indexProblems(problems, tree), [problems, tree]);
   const keyIndex = useMemo(() => {
     const out = new Map<string, Problem[]>();
-    for (const p of problems) for (const k of p.keys ?? []) {
-      const id = `key:${k.split("/").pop()}`;
-      out.set(id, [...(out.get(id) ?? []), p]);
-    }
+    for (const p of problems) for (const id of problemKeys(p)) out.set(id, [...(out.get(id) ?? []), p]);
     return out;
   }, [problems]);
   const fitted = useRef(false);
@@ -724,6 +759,7 @@ function App() {
   const [palette, setPalette] = useState<{ items: TreePaletteItem[]; builtins: BuiltinView[]; failure: string | null }>({ items: [], builtins: [], failure: null });
   const [editError, setEditError] = useState<string | null>(null);
   const [view, setView] = useState<"control" | "data">("control");
+  const [focus, setFocus] = useState<Focus | null>(null);
   const [selected, setSelectedState] = useState<ReadonlySet<string>>(new Set());
   const setSelected = useCallback((s: Set<string>) => setSelectedState(s), []);
   const [binding, setBinding] = useState<{ options: BindingOption[]; current: number | null }>({ options: [], current: null });
@@ -786,8 +822,8 @@ function App() {
   const one = shown !== null ? tree?.nodes.find((n) => n.id === shown) : undefined;
   const oneKey = shown !== null ? tree?.data.keys.find((k) => k.id === shown) : undefined;
   const oneResource = shown !== null ? tree?.data.resources.find((r) => r.id === shown) : undefined;
-  const errors = problems.filter((p) => p.severity === "error").length;
-  const warnings = problems.filter((p) => p.severity === "warning").length;
+  // Keys are nodes only in the data view
+  const go = (p: Problem) => tree && setFocus((old) => ({ ids: [...problemCards(p, tree), ...(view === "data" ? problemKeys(p) : [])], seq: (old?.seq ?? 0) + 1 }));
   return (
     <div className="page">
       {parseError && <div className="banner banner-error" id="parse-error">This text is not a tree yet, so the last good one is shown: {parseError}</div>}
@@ -798,10 +834,7 @@ function App() {
       <div className="tree-toolbar">
         <button id="view-control" className={`tool${view === "control" ? " tool-on" : ""}`} onClick={() => setView("control")}>Control</button>
         <button id="view-data" className={`tool${view === "data" ? " tool-on" : ""}`} onClick={() => setView("data")}>Data</button>
-        <span className="tree-problems" id="tree-problems" title={problems.map((p) => p.message).join("\n")}>
-          {errors > 0 && <span className="tool-error">{errors} error{errors > 1 ? "s" : ""}</span>}
-          {warnings > 0 && <span className="tool-warning"> {warnings} warning{warnings > 1 ? "s" : ""}</span>}
-        </span>
+        <ProblemList problems={problems} go={go} />
         <select id="tree-binding" className="tree-binding" title="The instance of an open graph whose run this tab shows"
                 value={binding.current ?? -1}
                 onChange={(e) => {
@@ -819,13 +852,13 @@ function App() {
         <div className="canvas">
           {view === "control" && tree && (
             <ReactFlowProvider>
-              <ControlView tree={tree} problems={problems} selected={selected} setSelected={setSelected} />
+              <ControlView tree={tree} problems={problems} selected={selected} setSelected={setSelected} focus={focus} />
             </ReactFlowProvider>
           )}
           {view === "data" && tree && (
             <div className="data-view" id="data-view">
               <ReactFlowProvider>
-                <DataView tree={tree} problems={problems} selected={selected} setSelected={setSelected} />
+                <DataView tree={tree} problems={problems} selected={selected} setSelected={setSelected} focus={focus} />
               </ReactFlowProvider>
             </div>
           )}

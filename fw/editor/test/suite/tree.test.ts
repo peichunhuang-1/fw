@@ -201,6 +201,14 @@ suite("tree editor", () => {
     const { session } = await openTree(TREE.replace("      - AlwaysSuccess: {}\n", "      - Repeat: { child: { AlwaysSuccess: {} } }\n"));
     await until("the mark", () => count(session, ".tree-marked"), (n) => n >= 1);
     assert.match(String(await session.probe({ action: "text", selector: "#tree-problems" })), /error/);
+    // The list says each one; choosing a row selects the card it names
+    assert.equal(await count(session, "#tree-problems-list"), 0);
+    assert.equal(await session.probe({ action: "click", selector: "#tree-problems" }), true);
+    const rows = await count(session, "#tree-problems-list .problem");
+    assert.ok(rows >= 1, `rows: ${rows}`);
+    assert.equal(await count(session, ".react-flow__node.selected"), 0);
+    assert.equal(await session.probe({ action: "click", selector: "#tree-problems-list .problem" }), true);
+    await until("the named card selected", () => count(session, ".react-flow__node.selected .tree-marked"), (n) => n >= 1);
   });
 
   // ---- The data view (S6c) ----

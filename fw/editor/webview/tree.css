@@ -1,7 +1,7 @@
 /* The tree editor (§4.13): cards top to bottom, drop places while dragging */
 .tree-toolbar { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--vscode-editorWidget-border); }
 .tool-on { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
-.tree-problems { margin-left: auto; font-size: 12px; }
+.tree-problems { position: relative; margin-left: auto; font-size: 12px; }
 
 .tree-card {
   position: relative;

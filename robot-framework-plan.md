@@ -1545,6 +1545,7 @@ S3 只做執行器本身（不接 container），以假的 host 測試；S4 由 
   - **實測發現、待決**（已寫進 usage.md §12 與 api_guide 13.8）：(a) **已修（2026-11-11）**：BT.CPP 4.10 不接受 `<BehaviorTree>` / `<SubTree>` 的 ID 含 `/`（亦禁 `.`、`:` 等），W2 對子資料夾樹檔的 ID（`common/approach`）匯出後 BT.CPP 讀不進 → W2 改為 `/` 寫成 `__`（`common__approach`）。(b) **已修（2026-11-11）**：BT.CPP 在只有一棵樹時允許 `<BehaviorTree>` 不寫 ID，fw 匯入要求 ID，官方範例 4 份因此被拒 → W5
   - 文件：`api_guide.md` 新增第 13 章（行為樹，範例在 `fw-humble:0.1.0` 實際建置執行），原 13–16 章改為 14–17；usage.md §12 刪除「樹分頁尚未實作」、加 Groot2 註解未驗證與 (a)(b)；`editor/test/manual/README.md` 加「M8 S6：樹分頁」與 `23_tree` 圖
   - 驗證（審查修正之後）：macOS ctest 107/107、TSan 107/107、Linux fwdev 130/130（含 `bt_cpp_interop`）、`test_editor.sh` e2e 7/7、editor unit 100/100；基底映像與 `.vsix` 重建，`accept_base.sh` ACCEPTED；`fw-dev:humble` 以新的 Dockerfile 重建
+  - 結案後（2026-11-11）：(1) 實際 devcontainer 中樹分頁全黑：`editor/.vscodeignore` 是允許清單，漏了 `dist/tree.js` / `dist/tree.css`（VS Code 測試從原始碼跑，所以沒抓到）；已補，`docker/build_base.sh` 另檢查每個 `dist/*.js|css` 都在 `.vsix` 內。(2) 樹分頁工具列的 error / warning 數改為按鈕，展開逐條清單（同大圖，不列 info、不顯示行號）；點一列選取並聚焦它指到的卡片（歸屬與卡片上的標記相同），資料視圖另選取它指到的鍵。(3) 實機偶發的點擊延遲與拖曳黑屏列入 §8「可能的 bug」P1、P2
   - 收尾時發現、不屬 M8 的既有問題（待決）：(c) **已修（2026-11-11）**：用舊標頭建置的 plugin（ABI 7）被載入時 segfault，不是被 ABI 檢查拒絕：`Registry::add(BlockDescriptor)` 的符號名稱不隨 ABI 變，跨版面的結構以值傳入，比對 tag 前就已是未定義行為。修法：ABI 錨點符號（§5 ABI）。原提案為把 fw 型別放進 `inline namespace abi_v<N>`，實作時改用錨點：效果相同（版本不符的庫在 dlopen 即失敗，其程式碼一行都不執行），但只動 `descriptor.hpp` / `registry.cpp` / `loader.cpp`，不必改 99 個檔的命名空間，也不影響使用者自行前向宣告 fw 型別。限制：已建好的 ABI 8 以前的 plugin 沒有錨點引用，仍會在這次升級時當一次；之後每次升 ABI 都受保護。回歸測試：`test_loader` `older_abi_library_rejected_at_load`（引用 `fw_abi_v7` 的 plugin：載入失敗、未註冊、訊息含「built against fw ABI 7」）；(d) **已修（2026-11-11）**：`fw_container` 內層行程在 SIGINT 停止時偶發 SIGABRT / SIGSEGV（`check_fw_container.py` 在負載下約 1/10，舊程式碼亦同；core：`malloc_consolidate` 於 `~DomainParticipantFactory`，rmw listener thread 仍在 `__rmw_wait`）。根因是 `BoxNode::close_remote` 清掉 `ins_` / `ros_ins_` 前沒先放掉 subscription：callback 抓著自己的 In、In 握著 subscription，兩者互相留住，連帶 rmw node 與 DDS participant 活到行程結束，exit 時才由 Fast DDS 的靜態解構刪除，與仍在跑的 listener thread 相撞；被留下的 subscription 也仍在收訊息（cleanup 後再 configure 會多一份）。修法：`close_remote` 先 `in->sub.reset()`（正在跑的 callback 由 executor 持有 subscription，跑完才放）。另查到 rclcpp Humble 的 `GraphListener`（Context 的 sub-context）以 `GuardCondition` 反握 Context，Context 本身永不 fini，故「自建 Context」無效、未採用；participant 跟著最後一個 rmw node 刪除，不需 Context fini。回歸測試：`test_ros_boxes` `receiver_lifecycle`（cleanup 後 topic 無訂閱者）、`test_ros_boundary` `external_topics_end_to_end`（shutdown 後外部 publisher 無訂閱者），舊程式兩者皆失敗；負載下 `fw_container` 200/200。另：驗證時 `fw_launch` 偶發只列出一個框（未查明根因），測試改為自己的 `XDG_RUNTIME_DIR` + `FW_AGENT_BIN`（同 `fw_supervise` 的教訓），並在 15 s 內重新 subscribe 到兩個框都出現；`fw_job` 偶發卡住為 main 上既有的 EOS 競態，修法見 §4.3 job 的跨框起跑
 - **步驟**：S6a C++（K4、K5、K9 的 manifest）→ S6b 樹分頁與控制視圖（K1、K7）→ S6c 資料視圖（K8）→ S6d 執行中的顯示與 tap（K2、K3、K11、K12）→ S6e 大圖、palette、XML（K9、K10、K13）
 - **新增節點寫明名稱**（K6）：從 palette 新增的節點寫 `name: <種類>`，已被占用時取最小的未用編號（`MoveTo_2`、`MoveTo_3`…），之後不重新編號（同大圖寫入 `not_1`）；可雙擊改名。名稱若隱含，在前面插入同種類節點會讓後面的節點靜默改名，使 `taps:`、版面檔、統計對應與 XML 的 `name` 指錯節點。不用 UUID：名稱用在統計、log、tap topic 與 XML，須可讀；寫明的名稱已唯一（載入時檢查）且不隨位置改變。手寫樹檔省略 `name:` 時照舊依前序自動編號
@@ -1865,6 +1866,19 @@ Sequence (root)                                      ← tick once per matched f
 - [x] behavior block（行為樹子系統）：設計定案於 §4.13（2026-11-10），實作排在 M8（§6）
 - [ ] behavior block 後續：`ThreadedAction`、BT action 宣告 `CALLS`、`Script` 系列是否要做
 - [x] Atlas 改成 COW 的風險 1（計算期間地圖已變）與風險 3（暫存欄位搬錯不易察覺）：對策定案於 `fw/docs/orbslam3_atlas_cow.md` 第 7 節（2026-11-10）
+
+### 可能的 bug（偶發、未重現或根因未查明；2026-11-11 建立）
+
+看過一兩次、之後沒再出現，或修了測試但沒證實根因的問題。再出現時先保留輸出（`ctest --output-on-failure`，或重跑前先複製 `Testing/Temporary/LastTest.log`），不要當成雜訊略過。
+
+| # | 現象 | 出現條件 / 頻率 | 目前狀態與線索 |
+|---|---|---|---|
+| P1 | 樹分頁單擊節點，細節面板有時很晚才出現 | 使用者實機偶發（2026-11-11），未重現 | 未修改。懷疑 `editor/webview/click_wait.ts`：按下時 `detail >= 2` 就把細節壓到下一次按下；可能的修法是最多等 200 ms，且只在真的 dblclick 後才壓。待使用者記下卡片種類、前一個動作、延遲多久 |
+| P2 | 樹分頁從 palette 拖進節點時，所有卡片消失（黑屏），只剩放置標記 | 使用者實機偶發（2026-11-11），未在測試重現 | 已改：`tree.tsx` 的 `merge` / `keepDataState` 重新排版時保留 React Flow 量到的 `measured`（大圖 `main.tsx` 本來就這樣做）。沒有自動測試能證明，待實機確認不再出現 |
+| P3 | macOS 全套 `ctest -j4` 1/42 失敗，測試名稱遺失 | M3 S2（2026-11-03），背景同時在跑 Docker Linux 建置；之後 16 次未再出現 | 未查明，推測是負載下的計時型測試逾時 |
+| P4 | VS Code suite 的合成拉線沒寫入檔案，`until` 逾時（`a wire writes an edge...`、`a resource from the palette, wired...`） | 全套約 1/10，單跑 6/6 通過（2026-11-05 起） | 未查明；不知道真的滑鼠會不會遇到。單次失敗不要當成新的回歸 |
+| P5 | `threads` 測試失敗：macOS `process_check_catches_later_threads`（thread-budget log 計數）、Linux `threads_created_at_configure_are_named`（`configure_created == 2`） | 都只在 `ctest -j6` 全套時各一次（2026-11-11），單跑皆通過 | 未調查；計算行程執行緒數對負載敏感，再出現就看該測試的時序假設 |
+| P6 | `fw_launch` 只列出 `front` 一個框（資料其實已流經 front 與 back） | Linux 全套一次（2026-11-11），單跑 20/20 | 測試端已改（自己的 `XDG_RUNTIME_DIR` + `FW_AGENT_BIN`，15 s 內重新 subscribe 到兩框都出現），但根因未證實：可能是共用 agent，或 back 的 AgentLink hello 與 agent 啟動競速 |
 
 ---
 
