@@ -191,6 +191,8 @@ install(FILES docker/setup.bash DESTINATION . RENAME local_setup.bash)  # colcon
 
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(bench_fusion bench/bench_fusion.cpp)  # M7 S0, not a ctest: run in a Release build
+  target_link_libraries(bench_fusion PRIVATE fw_core)
   add_executable(test_register tests/test_register.cpp)
   target_link_libraries(test_register PRIVATE fw_core)
   add_test(NAME register COMMAND test_register)

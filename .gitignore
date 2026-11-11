@@ -5,3 +5,4 @@ build-tsan/
 build-base/
 .DS_Store
 out/
+build-release/

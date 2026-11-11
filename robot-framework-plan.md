@@ -1,6 +1,6 @@
 # 機器人開發框架計畫（以 ROS 2 為底層）
 
-> 狀態：M1–M6 已實作，試用中（2026-11-06）；下一個里程碑 M7
+> 狀態：M1–M8 已結案（M7、M8 皆 2026-11-11；M7 只做了量測，freeze 與 gRPC / WebSocket 移至 §8）
 > 底層：ROS 2 Humble（Ubuntu 22.04，arm64 / amd64；之後可遷移至 Jazzy）
 > 主要語言：C++17（GCC 11）
 >
@@ -1796,10 +1796,33 @@ Sequence (root)                                      ← tick once per matched f
 - [x] 真實端對端測試：Linux 映像內的 VS Code，真的 `fw launch`、統計、tap、崩潰、停止
 - [x] `.devcontainer` 範本與基底映像（`fw new`）、`.vsix` 打包與驗收（S7）
 
-### M7：transport 與編譯期融合
-- [ ] 內部型別 IDL 與程式碼產生（視需要）
-- [ ] ROS 2 對外 adapter、gRPC、WebSocket adapter
-- [ ] `fw freeze` 編譯期融合
+### M7：transport 與編譯期融合（2026-11-11 開始，同日結案）
+- 範圍（2026-11-11 定案）：ROS 2 對外送出已在 M2 完成（`ros` 種類的 `FW_REGISTER_ROS_OUTPUT` / `tf_out`）。gRPC、WebSocket adapter 與自訂 IDL 產生器不在 M7 做，等有具體的使用者，併入 §8「編輯器內的資料可視化」一起討論（外部網頁 / 工具可先經 rosbridge、foxglove_bridge 接 ROS 2 輸出，框架不開網路埠）。圖檔的 `transport` 種類與 `expose` 鍵保留（之後做 adapter 時要用），寫了仍為載入錯誤，訊息改為 `transport blocks (gRPC / WebSocket) are not implemented yet`
+- [x] S0 量測執行期融合的成本，決定 `fw freeze` 是否值得做（`bench/bench_fusion.cpp`，Release，不是 ctest）
+- [ ] ~~`fw freeze` 編譯期融合~~：依 S0 結果不做（2026-11-11），移至 §8，目標板實測後再評估
+- [ ] ~~內部型別 IDL 與程式碼產生~~、~~gRPC、WebSocket adapter~~：移至 §8（見上）
+
+#### S0 量測結果（2026-11-11）
+同一個 Container、無 ROS；`push` → N 個轉送 block → sink，一次一筆，取中位數對 N 做線性擬合（斜率 = 每條框內邊，截距 = `push` 交給 worker）。數字為 ns，p50 / p99。
+
+| 項目 | macOS（M 系列，8 核） | Linux（Docker Desktop VM，8 核） |
+|---|---|---|
+| 每條框內邊（同執行緒接續） | 323 | 754 |
+| `push` → 第一個 worker（喚醒） | 2 839 | 11 847 |
+| chain/32 端對端 | 13 250 / 26 458 | 35 875 / 47 417 |
+| fan-out 第二個下游（分派到 worker） | 4 000 / 14 500 | 29 542 / 52 041 |
+| 純 C++：函式指標 + 每跳一個 `shared_ptr`，32 跳 | 583 / 833 | 458 / 666 |
+| 純 C++：inline，32 跳 | ≤ 42（時鐘解析度） | ≤ 42 |
+| `PERIOD(1ms)` 抖動（\|相鄰間隔 − 1 ms\|） | 15 000 / 260 000–390 000 | 50 000 / 460 000–780 000 |
+| 同一抖動，裸 OS 迴圈（`condition_variable::wait_until`） | 8 000 / 250 000–360 000 | 30 000 / 290 000–490 000 |
+| 裸 OS 迴圈的晚到（實際喚醒 − 目標時間） | 210 000 / 320 000–400 000 | 610 000 / 860 000–930 000 |
+| `PERIOD(1ms)` → 4 個 block → sink | 9 500–11 300 / 27 000–31 000 | 10 700–11 200 / 27 000–30 000 |
+
+- 每條邊約 0.3–0.75 µs，是「函式指標 + 配置」的 20–40 倍；1 kHz 迴圈串 20 個 block 約 6–15 µs，占週期 0.6–1.5 %
+- 主要成本不在邊：執行緒交接 3–12 µs（閒置時核心降頻，`PERIOD` 鏈約 10 µs）。編譯期融合只能省掉邊的成本
+- **`PERIOD` 的抖動來自平台，不是框架**：裸 OS 迴圈用同一個等待原語，抖動與 `PERIOD` 相同量級；macOS 對一般執行緒的計時器有約 0.2 ms 的延後（timer coalescing），Docker Desktop VM 約 0.6 ms，且在 VM 內 `chrt -f 50`（SCHED_FIFO）也沒有改善（vCPU 由 hypervisor 排程）。框架另外多了約 20 µs 的中位數抖動（Linux VM；計時器執行緒 → worker 的第二次喚醒）。最初一版以「上一次 + 1 ms」算晚到、且 main 執行緒空轉，數字不正確，已改為量間隔
+- 限制：Linux 數字來自 Docker Desktop VM，不代表 arm64 目標板；目標板上的量測併入 §8 硬即時的壓力測試
+- 決定（2026-11-11）：不做 `fw freeze`（B1），移至 §8
 
 ### M8：behavior block（§4.13；設計定案 2026-11-10，實作規則定案 2026-11-10，已結案 2026-11-11；自動測試碰不到的項目見 `fw/editor/test/manual/README.md`）
 - [x] S0 對照 BehaviorTree.CPP v4 原始碼確認 §4.13 引用的節點語意（halt 的順序、`Switch` / `SkipUnlessUpdated` / `WaitValueUpdate` / `Parallel` 門檻、`Repeat` / `Retry` 遇 RUNNING），有出入即修 §4.13
@@ -1860,9 +1883,10 @@ Sequence (root)                                      ← tick once per matched f
 - [ ] 後期是否自訂 IDL（自訂、FlatBuffers 或持續沿用 `.msg`）
 - [ ] `fw::Shared<T>` 區域鎖介面的設計
 - [ ] 錯誤處理後期項目：watchdog、deadline
-- [ ] 硬即時：PREEMPT_RT 核心實測（併入 arm64 板子的壓力測試）、處理路徑不配置記憶體、支援優先權繼承的鎖
+- [ ] 硬即時：PREEMPT_RT 核心實測（併入 arm64 板子的壓力測試；在板子上以 `bench/bench_fusion` 重量 M7 S0 的項目，含 `realtime` 行程框下 `PERIOD` 的抖動與裸 OS 迴圈的比較）、處理路徑不配置記憶體、支援優先權繼承的鎖
+- [ ] `fw freeze` 編譯期融合（原 M7，2026-11-11 移來）：M7 S0 量得框內每條邊 0.3–0.75 µs，成本主要在執行緒交接與平台計時器，freeze 省不到；目標板實測後若邊的成本成為瓶頸再評估（設計待決：產生器如何取得處理函式的原始碼、凍結框支援的語意範圍、產物與載入方式、圖 hash 一致性）
 - [ ] 是否需要 Python 撰寫 algorithm 的支援
-- [ ] **（TODO，待討論後實作）編輯器內的資料可視化**：tap 已能錄製 / 發布（§4.10），但在 VS Code 內看不到內容。方向是結合 Foxglove，盡量重用其官方套件，在 extension 內另開一個 webview 顯示圖表或其他面板；原則是「能 tap 的就要能看」。待討論：重用哪些套件（授權、是否能脫離 Foxglove app 單獨嵌入）、資料來源（即時 `publish` 的 topic 或錄下的 `.mcap`）、webview 與 extension host 之間怎麼傳資料（沿用 §4.9 不開網路埠的原則）、型別解碼（`ros2msg` schema 已寫入 mcap）
+- [ ] **（TODO，待討論後實作）編輯器內的資料可視化**：tap 已能錄製 / 發布（§4.10），但在 VS Code 內看不到內容。方向是結合 Foxglove，盡量重用其官方套件，在 extension 內另開一個 webview 顯示圖表或其他面板；原則是「能 tap 的就要能看」。待討論：重用哪些套件（授權、是否能脫離 Foxglove app 單獨嵌入）、資料來源（即時 `publish` 的 topic 或錄下的 `.mcap`）、webview 與 extension host 之間怎麼傳資料（沿用 §4.9 不開網路埠的原則）、型別解碼（`ros2msg` schema 已寫入 mcap）。同時討論原 M7 的 gRPC / WebSocket adapter 與自訂 IDL 產生器（2026-11-11 移來）：WebSocket 與 Foxglove 的資料通道重疊，對外網路埠的綁定與認證、序列化方式（rosidl introspection 轉 JSON / protobuf 或 IDL 產生）、慢客戶端的佇列一併決定
 - [x] behavior block（行為樹子系統）：設計定案於 §4.13（2026-11-10），實作排在 M8（§6）
 - [ ] behavior block 後續：`ThreadedAction`、BT action 宣告 `CALLS`、`Script` 系列是否要做
 - [x] Atlas 改成 COW 的風險 1（計算期間地圖已變）與風險 3（暫存欄位搬錯不易察覺）：對策定案於 `fw/docs/orbslam3_atlas_cow.md` 第 7 節（2026-11-10）

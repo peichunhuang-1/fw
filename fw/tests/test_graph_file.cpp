@@ -204,7 +204,7 @@ mode: jobs
     CHECK(has(r.errors, "block 'v' on_error is one of report, restart, stop_box, not 'reboot'"));
     CHECK(has(r.errors, "box 'b' priority sets both nice and realtime; choose one"));
     CHECK(has(r.errors, "block 'x' is declared twice; block names are unique in the whole graph"));
-    CHECK(has(r.errors, "transport blocks arrive with M7"));
+    CHECK(has(r.errors, "transport blocks (gRPC / WebSocket) are not implemented yet"));
     CHECK(has(r.errors, ":21:5: edge 'x.y => y.x' is written 'a.out -> b.in'"));
     CHECK(has(r.errors, "edge 'x.y -> y.x': queue applies to a connection into a URI (a plugin's write port)"));
     CHECK(has(r.errors, "edge: 'zz' is not block.port"));

@@ -210,7 +210,7 @@ private:
                 if (k == "algorithm" || k == "driver" || k == "ros" || k == "tree" || k == "transport") {
                     ++kinds;
                     if (k == "transport") {
-                        error(x, "transport blocks arrive with M7");
+                        error(x, "transport blocks (gRPC / WebSocket) are not implemented yet");
                         continue;
                     }
                     if (k == "tree") {  // a behavior block (§4.13): its tree file, relative to graphs/
