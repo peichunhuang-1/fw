@@ -3500,17 +3500,14 @@ outputs:
 </root>
 ```
 
-- **對應**：`ID="nav"` 存成 `nav.tree.yaml`，`ID="common/park"` 存成 `common/park.tree.yaml`。`msec` / `delay_msec` 換成 `duration` / `delay`。
+- **對應**：樹的 ID 是樹檔在 `graphs/trees/` 底下的路徑，`/` 寫成 `__`：`graphs/trees/common/park.tree.yaml` 匯出成 `ID="common__park"`，匯入時 `ID="common__park"` 存成 `common/park.tree.yaml`（在給的資料夾底下）。要能還原，樹檔的資料夾與檔名不能含 `__`，`/` 旁邊也不能是 `_`（`a_/b` 和 `a/_b` 都會變成 `a___b`），否則匯出時報錯。只有一棵樹、沒寫 `ID` 的 `<BehaviorTree>` 用 XML 的檔名當 ID（附警告）；有好幾棵樹時一定要寫。`msec` / `delay_msec` 換成 `duration` / `delay`。
 - **已存在的檔案**：任何一個目標檔已存在就一個都不寫，加 `--force` 才覆寫。`--json` 輸出結構化報告。
 - **要自己補的**：BT.CPP 的樹沒有對外介面，匯入的根樹沒有 `inputs:`，`fw check` 會報「沒有 tick 來源」。報告列出「有節點讀、沒有節點寫」的鍵，當作補 `inputs:` 的參考。
 - **找不到的葉節點**：照原樣寫入，`fw check` 會報錯；報告附上 `fw scaffold` 指令（XML 有 TreeNodesModel 時，埠的方向和型別都填好）。
 - **不支援**：`Script`（留成佔位節點）、`Precondition` 等 script 類節點、pre / post condition、`@key`、內建參數接鍵、`BTCPP_format="3"`（先用 Groot2 轉成 4 版）。遇到 `Script` 以外的這些，整份都不寫，所有問題一次列出，附行號。
 - **來回**：fw 才有的段落以 `<!-- fw: ... -->` 註解放在每個 `<BehaviorTree>` 裡，再匯入時原樣還原。**Groot2 存檔時是否保留這段註解沒有驗證過**，不保留時這些段落要重補。
 
-匯出的 XML 實際用 BehaviorTree.CPP 4.10 建樹並 tick 過（Linux 自動測試 `bt_cpp_interop`，葉節點用假的實作），BT.CPP 4.10 `examples/` 裡的 XML 能匯入、再匯出、再被 BT.CPP 讀回。已知的兩個缺口：
-
-- **子資料夾裡的樹**：`graphs/trees/common/park.tree.yaml` 匯出的 ID 是 `common/park`，BT.CPP 4.10 不接受 ID 含 `/`（`Model name 'common/park' contains forbidden character '/'`）。要給 BT.CPP 用的樹，先放在 `graphs/trees/` 底下一層。
-- **沒有 ID 的 `<BehaviorTree>`**：BT.CPP 在只有一棵樹時允許不寫 `ID`，fw 要求寫（`<BehaviorTree> needs ID`），因為 ID 決定樹檔的檔名。匯入前自己補上 `ID="..."`。
+匯出的 XML 實際用 BehaviorTree.CPP 4.10 建樹並 tick 過（Linux 自動測試 `bt_cpp_interop`，葉節點用假的實作），BT.CPP 4.10 `examples/` 裡的 XML 能匯入（放進子資料夾）、再匯出、再被 BT.CPP 讀回。BT.CPP 不接受 ID 含 `" & ' * . / : < > ? \ |` 或空白，所以這些字元不能出現在要匯出的樹檔檔名裡（匯出時報錯）。
 
 ---
 

@@ -37,6 +37,10 @@ check(r.returncode == 0, "install: %s" % r.stderr)
 env = dict(os.environ)
 env["AMENT_PREFIX_PATH"] = prefix + ":" + env.get("AMENT_PREFIX_PATH", "")
 env["PATH"] = os.path.dirname(fw_container) + ":" + env["PATH"]  # the launch file finds fw_container on the PATH
+# This test's own fw_agent (the boxes start it): not one another test left running in the shared folder
+os.makedirs(os.path.join(scratch, "run"))
+env["XDG_RUNTIME_DIR"] = os.path.join(scratch, "run")
+env["FW_AGENT_BIN"] = os.path.join(build_dir, "fw_agent")
 
 project = os.path.join(scratch, "project")
 os.makedirs(os.path.join(project, "graphs"))
@@ -102,12 +106,14 @@ while not out and time.time() < end and proc.poll() is None:
 check(bool(out), "data through front and back")
 
 # The control channel (§4.11): what the extension host does, on the agent's socket
-runtime = os.environ.get("XDG_RUNTIME_DIR")
-sock_path = (runtime + "/fw" if runtime else "/tmp/fw-%d" % os.getuid()) + "/agent.sock"
-agent = socket.socket(socket.AF_UNIX)
-agent.connect(sock_path)
-agent.settimeout(10)
-agent_in = agent.makefile("r")
+sock_path = env["XDG_RUNTIME_DIR"] + "/fw/agent.sock"
+
+
+def connect():
+    s = socket.socket(socket.AF_UNIX)
+    s.connect(sock_path)
+    s.settimeout(10)
+    return s, s.makefile("r")
 
 
 def ask(request):
@@ -127,8 +133,23 @@ def next_stats(pid, what):
     return None
 
 
-listed = ask({"op": "subscribe"})["boxes"]
-mine = [b for b in listed if b["graph"] == os.path.realpath(graph)]
+# A box joins the agent on its own, after its data may already flow (a hello can wait for an agent that is still
+# starting, and this test's agent may not listen yet): asked again until both are there
+end = time.time() + 15
+while True:
+    try:
+        agent, agent_in = connect()
+    except OSError:
+        if time.time() > end:
+            raise
+        time.sleep(0.2)
+        continue
+    listed = ask({"op": "subscribe"})["boxes"]
+    mine = [b for b in listed if b["graph"] == os.path.realpath(graph)]
+    if len(mine) >= 2 or time.time() > end:
+        break
+    agent.close()
+    time.sleep(0.2)
 check(sorted(b["box"] for b in mine) == ["back", "front"], "the boxes of this graph: %s" % listed)
 check(all(b["launch_pid"] == proc.pid for b in mine), "launch_pid is fw launch's: %d %s" % (proc.pid, mine))
 check(all(b["sha256"] == hashlib.sha256(graph_text.encode()).hexdigest() for b in mine), "sha256: %s" % mine)
@@ -147,7 +168,7 @@ agent.close()
 for i in range(4):  # the slow relay's queue: about 6 s of work when the stop is asked
     send(1000 + i)
     rclpy.spin_once(node, timeout_sec=0.05)
-end = time.time() + 1.0
+end = time.time() + 0.3  # long enough to arrive; a longer wait eats into the 6 s (1 s left 4.98 s, too close to 5)
 while time.time() < end:
     rclpy.spin_once(node, timeout_sec=0.05)
 t0 = time.time()

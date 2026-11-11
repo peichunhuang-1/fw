@@ -347,7 +347,7 @@ fw bt import nav.xml graphs/trees          # BTCPP_format 4 的 XML → 每個 <
 fw bt export graphs/trees/nav.tree.yaml -o nav.xml   # 樹檔與它的 SubTree → 一份 XML（沒給 -o 時印到 stdout）
 ```
 
-- **對應**：`ID="nav"` 存成 `<資料夾>/nav.tree.yaml`，`ID="common/park"` 存成 `<資料夾>/common/park.tree.yaml`；匯出時 ID 是樹檔對 `graphs/trees/` 的路徑。BehaviorTree.CPP 4.10 不接受含 `/` 的 ID，要給它用的樹放在 `graphs/trees/` 底下一層（第 12 節）。`msec` / `delay_msec` 換成 `duration` / `delay`。目標檔已存在時一個都不寫，加 `--force` 才覆寫；`--json` 輸出結構化報告（`exist` 列出擋住的檔）
+- **對應**：樹的 ID 是樹檔在 `graphs/trees/` 底下的路徑，`/` 寫成 `__`（BehaviorTree.CPP 不接受 ID 含 `/`）：`graphs/trees/common/park.tree.yaml` 匯出成 `ID="common__park"`，匯入 `ID="common__park"` 存成 `<資料夾>/common/park.tree.yaml`。所以要匯出的樹檔路徑不能含 `__`，`/` 旁邊也不能是 `_`；檔名含 BT.CPP 不接受的字元（`.`、`:`、空白等）也不能匯出。只有一棵樹、沒寫 `ID` 的 `<BehaviorTree>` 用 XML 的檔名當 ID。`msec` / `delay_msec` 換成 `duration` / `delay`。目標檔已存在時一個都不寫，加 `--force` 才覆寫；`--json` 輸出結構化報告（`exist` 列出擋住的檔）
 - **要自己補的**：BT.CPP 的樹沒有對外介面，匯入的根樹沒有 `inputs:`，`fw check` 會報「沒有 tick 來源」。報告會列出「有節點讀、但沒有節點寫」的鍵，作為補 `inputs:`（含 `mode`、`queue`）的參考。子樹的介面依 `<SubTree>` 的 remap 與 TreeNodesModel 推出，推不出型別的寫成 `TODO_type`
 - **找不到的 leaf**：manifest 裡沒有同名 BT algorithm 的 leaf 照原樣寫入，`fw check` 會報錯；報告附上 `fw scaffold` 命令（XML 有 TreeNodesModel 時連埠的方向與型別都填好）
 - **不支援**：`Script`（留成佔位 leaf）、`Precondition` 等 script 類節點、pre / post condition（`_skipIf` 等）、`@key`、內建參數接到鍵（`num_cycles="{n}"`）、BTCPP_format 3（用 Groot2 轉成 4 版）。除了 `Script`，遇到這些就整份不寫，所有問題一次列出，各附行號
@@ -519,7 +519,6 @@ cat /tmp/fw-$(id -u)/crashes.jsonl
 - `fw new` 產生的 `.devcontainer` 寫死該版本的映像；fw 升版後舊專案要改 `FROM`。
 - 基底映像只在本機，還沒有 registry（plan §8），換機器要重建。
 - 尚未實作：transport 與編譯期融合（M7）、畫布上的參數表單、effector、多機。
-- 行為樹與 BT.CPP：放在 `graphs/trees/` 子資料夾的樹匯出的 ID 含 `/`（如 `common/park`），BehaviorTree.CPP 4.10 拒絕這種 ID；只有一棵樹、沒寫 `ID` 的 `<BehaviorTree>` BT.CPP 接受，`fw bt import` 不接受（ID 決定檔名）。
 - 行為樹的「匯出 → Groot2 編輯 → 再匯入」：Groot2 存檔時是否保留每個 `<BehaviorTree>` 裡的 `<!-- fw: ... -->` 註解沒有驗證過（§8）；不保留時樹檔的 `inputs`、`outputs`、`resources`、`blackboard`、`tick`、`sync` 要重補。
 - 硬即時沒有保證：`realtime` 是軟即時。
 - Linux 主機上 Dev Containers 調整 uid 讓檔案屬於本機使用者的行為只在規則上成立，實測只在 macOS 做過。

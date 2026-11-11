@@ -193,19 +193,19 @@ TEST_CASE(names_literals_and_unknown_leaves) {
 TEST_CASE(subtrees_interfaces_and_autoremap) {
     const auto xml = put("c.xml", std::string(kHead) + R"(
   <TreeNodesModel>
-    <SubTree ID="common/park"><input_port name="spot" type="fw/int32"/><output_port name="done" type="bool"/></SubTree>
+    <SubTree ID="common__park"><input_port name="spot" type="fw/int32"/><output_port name="done" type="bool"/></SubTree>
   </TreeNodesModel>
   <BehaviorTree ID="main">
     <Sequence>
       <SubTree ID="approach" goal="{target}" result="{r}" speed="0.5"/>
-      <SubTree ID="common/park" _autoremap="true"/>
-      <SubTree ID="common/park" spot="7" _autoremap="1"/>
+      <SubTree ID="common__park" _autoremap="true"/>
+      <SubTree ID="common__park" spot="7" _autoremap="1"/>
     </Sequence>
   </BehaviorTree>
   <BehaviorTree ID="approach">
     <MoveTo goal="{goal}" speed="{speed}" result="{result}"/>
   </BehaviorTree>
-  <BehaviorTree ID="common/park">
+  <BehaviorTree ID="common__park">
     <Count n="{spot}"/>
   </BehaviorTree>
 </root>)");
@@ -368,10 +368,10 @@ root:
     CHECK(ex.report.errors.empty());
     if (!ex.report.errors.empty()) std::fprintf(stderr, "%s", notes(ex.report.errors).c_str());
     const auto& x = ex.xml;
-    CHECK(has(x, "<root BTCPP_format=\"4\" main_tree_to_execute=\"x/nav\">"));
-    CHECK(has(x, "<BehaviorTree ID=\"x/nav\">") && has(x, "<BehaviorTree ID=\"x/sub\">"));
+    CHECK(has(x, "<root BTCPP_format=\"4\" main_tree_to_execute=\"x__nav\">"));  // W2: __ for /
+    CHECK(has(x, "<BehaviorTree ID=\"x__nav\">") && has(x, "<BehaviorTree ID=\"x__sub\">"));
     CHECK(has(x, "<Timeout name=\"Timeout\" msec=\"2000\">") && has(x, "<Delay name=\"Delay\" delay_msec=\"250\">"));
-    CHECK(has(x, "<SubTree ID=\"x/sub\" name=\"go\" goal=\"{goal}\" result=\"{r}\"/>"));
+    CHECK(has(x, "<SubTree ID=\"x__sub\" name=\"go\" goal=\"{goal}\" result=\"{r}\"/>"));
     CHECK(has(x, "<SkipUnlessUpdated name=\"SkipUnlessUpdated\" entry=\"{goal}\">"));
     CHECK(has(x, "<SetBlackboard name=\"SetBlackboard\" value=\"3\" output_key=\"tries\"/>"));
     CHECK(has(x, "variable=\"{tries}\" case_1=\"1\" case_2=\"2\"") && has(x, "<Sleep name=\"Sleep\" msec=\"0\"/>"));
@@ -379,7 +379,7 @@ root:
     // Y5: models of the leaves and the SubTree's interface
     CHECK(has(x, "<Action ID=\"MoveTo\">") && has(x, "<input_port name=\"goal\" type=\"geometry_msgs/msg/PoseStamped\"/>"));
     CHECK(has(x, "<Condition ID=\"IsNear\">") && has(x, "<inout_port name=\"n\" type=\"fw/int32\"/>"));
-    CHECK(has(x, "<SubTree ID=\"x/sub\">") && has(x, "<output_port name=\"result\" type=\"fw/int32\"/>"));
+    CHECK(has(x, "<SubTree ID=\"x__sub\">") && has(x, "<output_port name=\"result\" type=\"fw/int32\"/>"));
     // Y4: the fw sections as written
     CHECK(has(x, "fw: what only fw tree files have") && has(x, "tick: { period: 100ms }") &&
           has(x, "queue: { depth: 4, policy: drop_oldest }"));
@@ -390,7 +390,7 @@ root:
     CHECK(im.report.errors.empty() && im.report.candidates.empty());
     if (!im.report.errors.empty()) std::fprintf(stderr, "%s", notes(im.report.errors).c_str());
     CHECK(im.files.size() == 2);
-    // ID x/nav -> trees/y/x/nav.tree.yaml; SubTree paths follow
+    // ID x__nav -> trees/y/x/nav.tree.yaml; SubTree paths follow
     for (const auto& [path, text] : im.files) put("graphs/" + path, text);
     auto a = fw::parse_tree_file(graphs(), "trees/x/nav.tree.yaml");
     auto b = fw::parse_tree_file(graphs(), "trees/y/x/nav.tree.yaml");
@@ -418,7 +418,7 @@ root:
     // And once more: the XML is the same
     auto ex2 = fw::btxml::export_tree(graphs(), "trees/y/x/nav.tree.yaml", catalog());
     CHECK(ex2.report.errors.empty());
-    CHECK(has(ex2.xml, "<root BTCPP_format=\"4\" main_tree_to_execute=\"y/x/nav\">") && has(ex2.xml, "msec=\"2000\""));
+    CHECK(has(ex2.xml, "<root BTCPP_format=\"4\" main_tree_to_execute=\"y__x__nav\">") && has(ex2.xml, "msec=\"2000\""));
 }
 
 TEST_CASE(export_problems) {
@@ -440,10 +440,48 @@ root:
     put("graphs/trees/z.tree.yaml", "version: 1\nroot: { SubTree: { tree: z.tree.yaml } }\n");
     auto two = fw::btxml::export_tree(graphs(), "trees/z.tree.yaml", catalog());
     CHECK(any_note(two.report.errors, "both become BehaviorTree ID 'z'"));
+    // W2: what the ID cannot carry back, or BT.CPP cannot take
+    put("graphs/trees/a__b.tree.yaml", "version: 1\nroot: { AlwaysSuccess: {} }\n");
+    CHECK(any_note(fw::btxml::export_tree(graphs(), "trees/a__b.tree.yaml", catalog()).report.errors, "cannot hold __"));
+    put("graphs/trees/k_/m.tree.yaml", "version: 1\nroot: { AlwaysSuccess: {} }\n");
+    CHECK(any_note(fw::btxml::export_tree(graphs(), "trees/k_/m.tree.yaml", catalog()).report.errors, "'k___m'"));
+    put("graphs/trees/nav.v2.tree.yaml", "version: 1\nroot: { AlwaysSuccess: {} }\n");
+    auto dotted = fw::btxml::export_tree(graphs(), "trees/nav.v2.tree.yaml", catalog());
+    CHECK(any_note(dotted.report.errors, "BT.CPP does not take '.'") && dotted.xml.empty());
     // A tree file with errors is not exported
     put("graphs/trees/broken.tree.yaml", "version: 1\nroot: { Sequence: {} }\n");
     auto broken = fw::btxml::export_tree(graphs(), "trees/broken.tree.yaml", catalog());
     CHECK(!broken.report.errors.empty() && broken.report.errors[0].file == "trees/broken.tree.yaml" && broken.report.errors[0].line > 0);
+}
+
+// W2: __ in an ID is a folder; / and ___ are refused. W5: the only tree may go without ID
+TEST_CASE(ids_and_trees_without_id) {
+    const auto xml = put("f.xml", std::string(kHead) + R"(
+  <BehaviorTree ID="home"><SubTree ID="dock__station"/></BehaviorTree>
+  <BehaviorTree ID="dock__station"><AlwaysSuccess/></BehaviorTree>
+</root>)");
+    auto r = fw::btxml::import_xml(xml, "trees", catalog());
+    CHECK(r.report.errors.empty() && r.files.size() == 2);
+    CHECK(has(file_of(r, "trees/home.tree.yaml"), "tree: trees/dock/station.tree.yaml"));
+    const auto bad = put("f3.xml", std::string(kHead) + R"(
+  <BehaviorTree ID="a/b"><AlwaysSuccess/></BehaviorTree>
+  <BehaviorTree ID="c___d"><AlwaysSuccess/></BehaviorTree>
+  <BehaviorTree ID="e____f"><AlwaysSuccess/></BehaviorTree>
+  <BehaviorTree ID="__g"><AlwaysSuccess/></BehaviorTree>
+</root>)");
+    auto r3 = fw::btxml::import_xml(bad, "trees", catalog());
+    CHECK(any_note(r3.report.errors, "BehaviorTree ID 'a/b'") && any_note(r3.report.errors, "BehaviorTree ID 'c___d'") &&
+          any_note(r3.report.errors, "BehaviorTree ID 'e____f'") && any_note(r3.report.errors, "BehaviorTree ID '__g'"));
+    CHECK(r3.files.empty());
+    // W5
+    const auto lone = put("lone_tree.xml", std::string(kHead) + R"(<BehaviorTree><AlwaysSuccess/></BehaviorTree></root>)");
+    auto r4 = fw::btxml::import_xml(lone, "trees", catalog());
+    CHECK(r4.report.errors.empty() && r4.files.size() == 1 && r4.files[0].first == "trees/lone_tree.tree.yaml");
+    CHECK(any_note(r4.report.warnings, "takes the file's name, 'lone_tree'"));
+    const auto two = put("two.xml", std::string(kHead) + R"(<BehaviorTree><SubTree ID="t"/></BehaviorTree>
+  <BehaviorTree ID="t"><AlwaysSuccess/></BehaviorTree></root>)");
+    auto r5 = fw::btxml::import_xml(two, "trees", catalog());
+    CHECK(any_note(r5.report.errors, "<BehaviorTree> needs ID when there are several trees: add ID=") && r5.files.empty());
 }
 
 TEST_CASE(types_catalog_and_json) {

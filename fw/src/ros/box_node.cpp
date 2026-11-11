@@ -256,14 +256,15 @@ void BoxNode::wait_acknowledged() {
 // ---- EOS across boxes (§4.3) ----
 
 void BoxNode::publish_flow() {
+    // The state is taken and published under one lock: the topic keeps only the last message (KeepLast(1)), so a
+    // state taken earlier and published later would replace a newer one, and a receiver would wait for ever for an
+    // end it was told and then untold (§4.3). close_remote drops the publisher under the same lock
+    std::lock_guard<std::mutex> lk(flow_mu_);
     if (!flow_pub_) return;
     std::vector<FlowOutputState> outs;
-    {
-        std::lock_guard<std::mutex> lk(flow_mu_);
-        for (const auto& o : outs_) {
-            std::lock_guard<std::mutex> ol(o->mu);  // seq follows the publish order
-            outs.push_back({o->ep.topic, o->ended, o->seq, process_run_id()});
-        }
+    for (const auto& o : outs_) {
+        std::lock_guard<std::mutex> ol(o->mu);  // seq follows the publish order
+        outs.push_back({o->ep.topic, o->ended, o->seq, process_run_id()});
     }
     rclcpp::SerializedMessage m;
     encode_flow(m, box_.box(), outs);

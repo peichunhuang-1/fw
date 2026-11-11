@@ -177,6 +177,25 @@ struct Use {
     std::string type;
 };
 
+// W2: a tree ID is the tree file's path with __ for / (BT.CPP refuses / in IDs)
+const std::string kIdSep = "__";
+
+std::string replaced(std::string s, const std::string& from, const std::string& to) {
+    for (auto at = s.find(from); at != std::string::npos; at = s.find(from, at + to.size())) s.replace(at, from.size(), to);
+    return s;
+}
+
+// Why BT.CPP (4.10, probed) cannot take this as a tree ID; empty when it can
+std::string bt_id_problem(const std::string& id) {
+    for (char c : id) {
+        const auto u = static_cast<unsigned char>(c);
+        if (std::isspace(u) || u < 0x20 || std::string("\"&'*./:<>?\\|").find(c) != std::string::npos)
+            return std::string("BT.CPP does not take ") + (std::isspace(u) ? std::string("white space") : "'" + std::string(1, c) + "'") +
+                   " in a tree ID (it refuses \" & ' * . / : < > ? \\ | and white space)";
+    }
+    return {};
+}
+
 class Importer {
 public:
     Importer(const Catalog& c, std::string dir) : cat_(c), dir_(std::move(dir)) {}
@@ -252,6 +271,13 @@ private:
                       "; Groot2 converts a version 3 file to version 4");
             return;
         }
+        // W5: BT.CPP lets the only tree of a file go without ID; that tree takes the file's name
+        int trees_here = 0, includes_here = 0;
+        for (const XMLElement* e = root->FirstChildElement(); e; e = e->NextSiblingElement()) {
+            trees_here += std::string(e->Name()) == "BehaviorTree";
+            includes_here += std::string(e->Name()) == "include";
+        }
+        const bool lone = loading_.empty() && trees_here == 1 && includes_here == 0;
         loading_.push_back(canon);
         for (const XMLElement* e = root->FirstChildElement(); e; e = e->NextSiblingElement()) {
             const std::string tag = e->Name();
@@ -269,13 +295,21 @@ private:
                 const fs::path inc = fs::path(p).is_absolute() ? fs::path(p) : fs::path(file).parent_path() / p;
                 load(inc.lexically_normal().string(), file, e->GetLineNum());
             } else if (tag == "BehaviorTree") {
-                const char* id = e->Attribute("ID");
-                if (!id) {
-                    error(file, e->GetLineNum(), "<BehaviorTree> needs ID");
+                const char* written_id = e->Attribute("ID");
+                std::string named;
+                if (!written_id && lone) {
+                    named = fs::path(file).stem().string();
+                    warning(file, e->GetLineNum(), "<BehaviorTree> has no ID: it is the only tree, so it takes the "
+                                                   "file's name, '" + named + "'; give it ID=\"...\" to choose another");
+                } else if (!written_id) {
+                    error(file, e->GetLineNum(), "<BehaviorTree> needs ID when there are several trees: add ID=\"...\" "
+                                                 "(it names the tree file: nav -> nav.tree.yaml, common__nav -> "
+                                                 "common/nav.tree.yaml)");
                     continue;
                 }
+                const std::string id = written_id ? std::string(written_id) : named;
                 if (trees_.count(id)) {
-                    error(file, e->GetLineNum(), std::string("BehaviorTree '") + id + "' is defined twice (also in " +
+                    error(file, e->GetLineNum(), "BehaviorTree '" + id + "' is defined twice (also in " +
                                                      trees_[id].file + ":" + std::to_string(trees_[id].line) + ")");
                     continue;
                 }
@@ -284,7 +318,7 @@ private:
                 t.file = file;
                 t.line = e->GetLineNum();
                 if (auto why = id_problem(id); !why.empty()) error(file, t.line, "BehaviorTree ID '" + t.id + "': " + why);
-                t.path = (dir_.empty() ? "" : dir_ + "/") + t.id + ".tree.yaml";
+                t.path = path_of(t.id);
                 trees_[id] = std::move(t);
                 order_.push_back(id);
                 tree_el_[id] = e;
@@ -298,18 +332,23 @@ private:
         docs_.push_back(std::move(doc));
     }
 
-    // W2: the ID is the file's path under the folder, without .tree.yaml
+    // W2: the ID is the file's path under the folder, without .tree.yaml, __ for /
     static std::string id_problem(const std::string& id) {
         static const std::regex seg("[A-Za-z0-9_.\\-]+");
-        if (id.empty() || id.front() == '/' || id.back() == '/')
-            return "it names the tree file (nav -> nav.tree.yaml, common/approach -> common/approach.tree.yaml), so it "
-                   "cannot be empty or start or end with /";
-        std::stringstream ss(id);
+        const std::string how = "it names the tree file (nav -> nav.tree.yaml, common__approach -> "
+                                "common/approach.tree.yaml)";
+        if (id.find('/') != std::string::npos) return how + ", with __ for /; rename the tree in the XML";
+        if (id.find("___") != std::string::npos)
+            return how + ", and ___ cannot say where the / goes; rename the tree in the XML";
+        const std::string path = replaced(id, kIdSep, "/");
+        if (path.empty() || path.front() == '/' || path.back() == '/')
+            return how + ", so it cannot be empty or start or end with __";
+        std::stringstream ss(path);
         std::string s;
         while (std::getline(ss, s, '/')) {
             if (!std::regex_match(s, seg) || s.find("..") != std::string::npos || s == ".")
-                return "it names the tree file, so each part is letters, digits, _, - and . (no spaces, no ..); "
-                       "rename the tree in the XML";
+                return how + ", so each part is letters, digits, _, - and . (no spaces, no .., no empty part between "
+                             "__); rename the tree in the XML";
         }
         return {};
     }
@@ -646,7 +685,9 @@ private:
         for (const auto& c : n.children) mark_used(c, in);
     }
 
-    std::string path_of(const std::string& id) const { return (dir_.empty() ? "" : dir_ + "/") + id + ".tree.yaml"; }
+    std::string path_of(const std::string& id) const {
+        return (dir_.empty() ? "" : dir_ + "/") + replaced(id, kIdSep, "/") + ".tree.yaml";
+    }
 
     void calls(const INode& n, const std::string& id, std::vector<const INode*>& out) const {
         if (n.subtree && n.params.front().second == id) out.push_back(&n);
@@ -851,6 +892,7 @@ public:
         std::map<std::string, std::string> ids;
         for (const auto* t : trees_) {
             const std::string id = id_of(t->path);
+            if (auto why = id_path_problem(t->path); !why.empty()) rep_.errors.push_back({t->path, 0, why});
             if (auto it = ids.find(id); it != ids.end())
                 rep_.errors.push_back({t->path, 0, "the tree files " + it->second + " and " + t->path + " both become "
                                                    "BehaviorTree ID '" + id + "'; rename one"});
@@ -887,12 +929,28 @@ private:
     std::vector<std::shared_ptr<const TreeSpec>> keep_;
     std::vector<std::string> leaves_;     // BT algorithms used, in order
 
+    // W2: the path under trees/ (or graphs/), without .tree.yaml, __ for /
     static std::string id_of(const std::string& path) {
         std::string id = path;
         if (starts_with(id, "trees/")) id = id.substr(6);
         const std::string ext = ".tree.yaml";
         if (id.size() > ext.size() && id.compare(id.size() - ext.size(), ext.size(), ext) == 0) id.resize(id.size() - ext.size());
-        return id;
+        return replaced(id, "/", kIdSep);
+    }
+
+    // Why the tree file's ID would not come back as its path, or BT.CPP would not take it
+    static std::string id_path_problem(const std::string& path) {
+        const std::string id = id_of(path);
+        std::string bare = path;
+        if (starts_with(bare, "trees/")) bare = bare.substr(6);
+        if (bare.find(kIdSep) != std::string::npos)
+            return "its BehaviorTree ID writes / as __, so a tree file's folders and name cannot hold __; rename it";
+        if (id.find("___") != std::string::npos)
+            return "its BehaviorTree ID '" + id + "' writes / as __, and a _ next to a / makes ___, which cannot say "
+                   "where the / was; rename the folder or file";
+        if (auto why = bt_id_problem(id); !why.empty())
+            return "its BehaviorTree ID is '" + id + "': " + why + "; rename the tree file";
+        return {};
     }
 
     void collect(const std::shared_ptr<const TreeSpec>& t) {

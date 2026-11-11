@@ -673,6 +673,9 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::atomic<bool> eos_quiescence{false};   // a block waits for every source to end and the box to be quiescent
     std::atomic<bool> eos_task{false};         // that check is posted
     std::atomic<bool> eos_complete{false};     // every block ended
+    // Cross-box output ends noted (eos_mu) but not yet handed to remote_output_ended (outside it). eos_done waits for
+    // them: a process that stops once every block ended would otherwise close before the last Flow is sent (§4.3)
+    std::atomic<int> remote_ends_pending{0};
     std::vector<char> remote_ended;            // per model.remote_in
     // per block, per serve port: the (caller block, call port) pairs calling it
     std::vector<std::vector<std::vector<std::pair<std::size_t, std::size_t>>>> callers;
@@ -1927,7 +1930,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (t.port < tb.in_ended.size()) tb.in_ended[t.port] = 1;
             if (t.port < tb.in.size()) mark_upstream_ended(tb.in[t.port]);
         }
-        if (b.remote[j]) n.remote_outs.push_back(*b.remote[j]);
+        if (b.remote[j]) {
+            n.remote_outs.push_back(*b.remote[j]);
+            remote_ends_pending.fetch_add(1);  // before eos_complete can be set: eos_done waits for its dispatch
+        }
     }
 
     // input_timeout (§5) stops on a port EOS reached; a port already late is cleared on the timer
@@ -1958,8 +1964,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     }
 
     void eos_dispatch(EosNotes& n) {
-        for (auto r : n.remote_outs)
+        for (auto r : n.remote_outs) {
             if (remote_output_ended) remote_output_ended(r);
+            remote_ends_pending.fetch_sub(1);
+        }
         for (auto& [b, why] : n.errors) set_health(*b, HealthSource::lifecycle, Health::error, why);
         for (auto& [b, count] : n.discarded)
             emit(Severity::warning, "EOS: block '" + b->name + "' discarded " + std::to_string(count) +
@@ -5328,7 +5336,7 @@ void Container::remote_input_ended(std::size_t remote_in) {
     c.eos_eval();
 }
 
-bool Container::eos_done() const { return core_->eos_complete; }
+bool Container::eos_done() const { return core_->eos_complete && core_->remote_ends_pending == 0; }
 
 void Container::reload_file(const std::string& path) { core_->file_changed(path); }
 

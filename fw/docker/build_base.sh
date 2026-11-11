@@ -24,6 +24,13 @@ mv "$OUT/fw-humble_${VERSION}_$ARCH.deb" "$OUT/fw-humble.deb"
 echo "== .vsix"
 (cd "$FW/editor" && npm run --silent package) > "$OUT/vsix.log" 2>&1 || { tail -30 "$OUT/vsix.log"; exit 1; }
 cp "$FW/editor/dist/fw-editor.vsix" "$OUT/"
+# Every bundle esbuild wrote must be in the .vsix: .vscodeignore is an allow-list, and a missing page
+# bundle only shows as a blank webview (tests run from the source tree, so they cannot catch it)
+PACKED=$(unzip -Z1 "$OUT/fw-editor.vsix")
+for f in "$FW"/editor/dist/*.js "$FW"/editor/dist/*.css; do
+    grep -qx "extension/dist/$(basename "$f")" <<< "$PACKED" \
+        || { echo "dist/$(basename "$f") is not in the .vsix: add it to editor/.vscodeignore" >&2; exit 1; }
+done
 cp "$FW/docker/Dockerfile.base" "$FW/docker/base_entrypoint.sh" "$OUT/"
 chmod +x "$OUT/base_entrypoint.sh"
 

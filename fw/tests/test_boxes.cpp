@@ -36,6 +36,11 @@ void counter_drv(fw::DriverContext& ctx) {
     }
 }
 
+// Sends three and ends (EOS, §4.3)
+void ending_drv(fw::DriverContext& ctx) {
+    for (int i = 1; i <= 3 && ctx.ok(); ++i) ctx.emit("out", i, fw::Time{i * 1000});
+}
+
 struct Svc {
     struct Request {
         int x = 0;
@@ -65,6 +70,7 @@ FW_REGISTER_ALGORITHM(relay, INPUTS(("x", int, trigger)), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(relay_stream, INPUTS(("x", int, trigger)), OUTPUTS(("y", int, STREAM(4))));
 FW_REGISTER_ALGORITHM(collect, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))));
 FW_REGISTER_DRIVER(counter_drv, OUTPUTS(("out", int)));
+FW_REGISTER_DRIVER(ending_drv, OUTPUTS(("out", int)));
 FW_REGISTER_ALGORITHM_CLASS(Caller,
     ON(("go", int, trigger), &Caller::on_go, USES("svc")),
     CALLS(("svc", Svc), &Caller::on_reply));
@@ -107,6 +113,7 @@ struct Wired {
         register_wired("relay_stream");
         register_wired("collect");
         register_wired("counter_drv");
+        register_wired("ending_drv");
         register_wired("latest_sum");
         register_wired("relay", false);
     }
@@ -314,6 +321,36 @@ TEST_CASE(driver_outputs_cross_boxes) {
     CHECK(b.deactivate() == fw::Result::ok);
     std::lock_guard<std::mutex> lk(got_mu);
     CHECK((got_stamps == std::vector<std::int64_t>{1000, 2000, 3000}));
+}
+
+// eos_done only once every cross-box output's end was handed on (§4.3): a process that stops at eos_done would
+// otherwise close before the receiver is told the last output ended (fw_job hung so)
+TEST_CASE(eos_done_waits_for_the_cross_box_ends) {
+    Logs logs;
+    fw::GraphSpec g;
+    g.box("a");
+    g.box("b");
+    g.add("d", "ending_drv_w", "a").add("r", "relay_w", "a").add("s", "collect_w", "b");
+    g.connect("d.out", "r.x").connect("r.y", "s.x");
+    std::atomic<int> handed{0};
+    std::atomic<bool> early{false};
+    fw::Container* box = nullptr;
+    fw::Container::Options o{nullptr, logs.sink(), "a", [](std::size_t, const fw::AnyMsg&) -> std::size_t { return 0; }};
+    o.remote_output_ended = [&](std::size_t) {
+        std::this_thread::sleep_for(100ms);  // slow to hand on: eos_done polled meanwhile must still say no
+        if (box->eos_done()) early = true;
+        ++handed;
+    };
+    fw::Container a(g, o);
+    box = &a;
+    CHECK(a.configure() == fw::Result::ok && a.activate() == fw::Result::ok);
+    bool done = false, seen_early = false;
+    for (int i = 0; i < 1000 && !done; ++i) {
+        if ((done = a.eos_done())) seen_early = handed == 0;
+        else std::this_thread::sleep_for(2ms);
+    }
+    CHECK(done && !seen_early && !early && handed == 1);
+    a.shutdown();
 }
 
 TEST_CASE(cross_box_qos) {

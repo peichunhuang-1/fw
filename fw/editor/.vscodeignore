@@ -2,4 +2,6 @@
 !dist/extension.js
 !dist/webview.js
 !dist/webview.css
+!dist/tree.js
+!dist/tree.css
 !package.json
