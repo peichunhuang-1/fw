@@ -1026,7 +1026,7 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
   - 文件說明：tap 佇列持有訊息參照，tap 開啟時取值參數的下游不再是唯一持有者，大型資料可能由移交改為複製（§4.2）；tap 統計標示此影響
 - 檢視轉換只在 tap 開啟時執行，於 tap 的背景執行緒進行（框內資料不可變，交出不需複製），不延後排程；轉換拋出的例外計入 tap 統計並記錄，不影響資料流
 - **mcap 錄製**：
-  - 行程框設定 `tap_record: out://taps/{box}-{start}.mcap`（M4 S6 起取代 `tap_dir`，舊鍵為未知鍵錯誤；須為 `out://` 的 `.mcap`，不可有片段或埠）：位置受「前綴即資料夾」與單一寫入者檢查管理，路徑規則同 `out://`（`{start}` 為 configure 時的系統時間，每次 configure 一個新檔；寫到 `.partial`，關檔時改名，同名舊檔被取代）；每次 configure 後第一筆錄製時建檔，cleanup 時關閉並寫入索引；沒有錄製就不建檔。錄製本身維持 tap 執行緒的實作
+  - （M9 R2 定案改為 `tap_record: true`，固定寫到 `out://runs/<session>/<box>-<run>.mcap`，見 §6 M9；以下為 M4 S6 的現行實作）行程框設定 `tap_record: out://taps/{box}-{start}.mcap`（M4 S6 起取代 `tap_dir`，舊鍵為未知鍵錯誤；須為 `out://` 的 `.mcap`，不可有片段或埠）：位置受「前綴即資料夾」與單一寫入者檢查管理，路徑規則同 `out://`（`{start}` 為 configure 時的系統時間，每次 configure 一個新檔；寫到 `.partial`，關檔時改名，同名舊檔被取代）；每次 configure 後第一筆錄製時建檔，cleanup 時關閉並寫入索引；沒有錄製就不建檔。錄製本身維持 tap 執行緒的實作
   - zstd chunk 壓縮；行程異常結束時已寫入的 chunk 可用 `mcap recover` 救回
   - schema 為 `ros2msg`：由 ament index 讀 `share/<pkg>/msg/*.msg`，遞迴展開依賴型別（與 rosbag2 相同的 `MSG: pkg/Type` 格式）；找不到定義時照常錄製並警示一次（Foxglove 無法解碼）
   - `log_time` 為寫入當下的 ROS 時鐘、`publish_time` 為信封時間戳記（為負時寫 0 並計入 `stamp_invalid`），`sequence` 每個 channel 遞增；channel metadata 標示 `fw_tap=1`、`fw_box`、`fw_block`、`fw_port`、`fw_type`（埠型別），檢視另標 `fw_view=1`（重播時據此以 `publish_time` 為信封時間戳記，並拒絕把檢視當原型別重播，§4.7）；訊息內容（含 `header`）原樣錄製，不覆寫
@@ -1263,7 +1263,7 @@ root:
   - **同一份快照**（G1）：節點狀態、鍵的值與寫入次數放進該框的 `BoxStats`，與大圖統計同一筆推送（每秒一次）；大圖、樹分頁、子樹分頁永遠顯示同一刻
   - **分頁綁定實例**（G2）：從大圖雙擊 `nav` 開啟綁定實例 `nav`；從樹裡雙擊 SubTree 開啟綁定 `nav/approach`（分頁標題顯示實例路徑）；從檔案總管直接開啟則沒有執行資料，可從下拉選單選實例
   - **取樣看不到快速變化**（G3）：每個節點另推送「最後一次的結果」與「最後一次被 tick 的序號」；本輪 tick 跑到的節點以實色顯示、沒跑到的淡色（類似 Groot 的上一次 tick 路徑）
-  - **逐 tick 紀錄**（G4，S4）：執行器在節點狀態改變時記下（節點索引、新狀態），tick 結束時若 tap 開著送出一筆 `fw_msgs/msg/BtTrace`（tick 序號、時間戳記、變化清單），沒開 tap 只多一次判斷；大圖 `taps:` 加 `{ trace: <behavior block>, record, publish }`，沿用 tap 佇列、mcap 錄製與發布；每次 activate 另送一筆 `fw_msgs/msg/BtTreeInfo`（索引 → 實例路徑、種類、樹檔 sha256）。編輯器的回放（時間軸）暫緩，與 Foxglove 等整體可視化一起設計（見 TODO）
+  - **逐 tick 紀錄**（G4，S4）：執行器在節點狀態改變時記下（節點索引、新狀態），tick 結束時若 tap 開著送出一筆 `fw_msgs/msg/BtTrace`（tick 序號、時間戳記、變化清單），沒開 tap 只多一次判斷；大圖 `taps:` 加 `{ trace: <behavior block>, record, publish }`，沿用 tap 佇列、mcap 錄製與發布；每次 activate 另送一筆 `fw_msgs/msg/BtTreeInfo`（索引 → 實例路徑、種類、樹檔 sha256）。編輯器的回放（時間軸）見 §6 M9
 - **activate**：整棵樹為 IDLE；blackboard 清空後套用 `inputs:` 與 `blackboard:` 的 `init`（leaf 的 `INIT` 是該埠的後備值，不寫進鍵，S3 定案）
 - **deactivate**：對整棵樹 halt（RUNNING 中的節點收到 `ON_HALTED`），然後清空 blackboard。這和一般 block 在 deactivate 時保留 latest 值（§5）不同，重新 activate 等於重新初始化
 
@@ -1834,8 +1834,84 @@ Sequence (root)                                      ← tick once per matched f
 - [x] S6 編輯器（規則見 §4.13「編輯器（M8 S6 定案）」K1–K14，S6a–S6e）：控制 / 資料兩個視圖、palette、同步選取與 undo、節點狀態顯示（G1–G3：同一份快照、分頁綁定實例、最後結果與 tick 序號）（2026-11-11：`editor/src/tree_*.ts`（`tree_model`、`tree_files`、`tree_edits`、`tree_layout`、`tree_data`、`tree_live`、`tree_editor`、`tree_protocol`）、`editor/webview/tree.tsx` + `tree.css`、`editor/src/bt_xml.ts` + `bt_report.ts`，大圖的 `graph_model.ts`（tree block 的埠）、palette 與 Replace；C++ 端 `fw check --stdin-files` / `--tree` 與 `trees` JSON、`fw bt import --json` 的 `exist`、統計的 `aliases` / `files`、T2 閒置快照；`test/unit_tree.ts` + `test/unit.ts` 共 100 例、`test/suite/tree.test.ts` 16 例、`test_editor.sh` 的 e2e 7 例（含真的 `fw launch` 的 tree block）、`tests/test_behavior.cpp` 17 例；手動檢查清單在 `test/manual/README.md`）
 - ORB-SLAM3 的 Tracking 改寫不在 M8：使用者在另一個專案重構 ORB-SLAM3，發現問題再回來修正本框架
 
-### TODO：行為樹的回放與整體可視化
-- [ ] 編輯器依錄下的 `BtTrace` / `BtTreeInfo`（mcap）以時間軸回放樹的狀態（Groot 式）；與 Foxglove 等外部可視化的對接一起設計，再決定放在編輯器還是外部工具
+### M9：行為樹的回放與 tap 內容的檢視（設計定案 2026-11-11，實作從 S0 開始）
+
+原為 TODO「行為樹的回放與整體可視化」，並承接 §8「編輯器內的資料可視化」中 tap 檢視的部分。
+
+#### 評估（2026-11-11）
+
+- 已有：`BtTrace`（每 tick 一筆，只記狀態有變的節點）、`BtTreeInfo`（每次 activate 一筆：索引 → 實例路徑、種類、parent、樹檔 sha256），與 key tap 一同錄進 mcap（`ros2msg` + `cdr`，zstd）
+- 缺口：
+  1. 只記變化：任意時刻的狀態要從最近的 `BtTreeInfo`（全 IDLE）一路套上來；執行中才打開 trace tap、或 tap 佇列丟過資料時，變化鏈接不上
+  2. G3「本輪有被 tick」重現不了：被 tick 後仍回 RUNNING 的節點不在 trace 裡
+  3. trace 沒有即時通道：tap 只到 ROS topic 與 mcap，extension host（Node）收不到 topic，只連得到 agent
+  4. 鍵的值不在 trace 裡，只能從 key tap 的 channel 取
+  5. 大圖統計（`BoxStats`）沒有錄進 mcap，大圖無法回放
+- 外部工具：Foxglove 新版官方 binary 含閉源功能；開源的 v1 由 Lichtblick（MPL-2.0）延續。兩者都能直接開我們的 mcap、經使用者自行執行的 foxglove_bridge 看即時 topic（框架仍不開網路埠），但都沒有行為樹面板。TS 端讀 mcap 的 `@mcap/core`、`@mcap/browser`（MIT）、`@mcap/support`（壓縮）可用；rosmsg 解碼套件的授權待 S0 確認
+
+#### 定案（2026-11-11）
+
+1. **範圍**：只做行為樹回放與 tap 內容的檢視；gRPC / WebSocket adapter 與自訂 IDL 留在 §8
+2. **行為樹回放放在我們自己的 viewer**（不做 Foxglove 面板，之後需要再另做成 Foxglove extension）。另立開發標準「**錄製檔自足**」：只拿 mcap，不靠專案、不靠 extension 也能完整解讀（要記錄哪些內容見下方待決 D）
+3. **tap 檢視 = V1 + V2**：V1 文件說明用 Foxglove / Lichtblick 開 mcap、接 foxglove_bridge；V2 在 VS Code 內做少量面板：數值欄位曲線、訊息樹、影像，3D 只做基礎點雲。這部分盡量與既有專案隔離，自成獨立的一包（形式見待決 V）
+4. **資料來源**：先做錄下的 mcap（離線）；即時歷史經 agent 傳到編輯器（tap 的新目的地，見待決 L），同樣要有定期快照
+5. **跳轉靠記錄端的 checkpoint**（不在 viewer 端自己算關鍵幀）；設計見待決 C
+6. **`BtTrace` 新增 `uint32[] ticked`**（本 tick 被 tick 的節點），回放的實色與即時顯示（G3）同義。只新增欄位、不改既有欄位的意義；注意訊息型別的 hash 會變（新舊版本的 ROS 訂閱者不相容），舊 mcap 帶著自己的 schema，viewer 讀不到 `ticked` 時改以「本輪有變化」顯示並註明
+7. **樹檔對不上**：sha256 相同時在原本的樹分頁以唯讀的回放模式顯示（SubTree 照 G2 可開啟 `nav/approach`）；若待決 D1（樹檔存成 mcap attachment）定案，回放一律用錄製檔內的樹檔，不再有對不上的情況；不依名稱硬對
+8. **時間軸**：橫軸為 `BtTrace.stamp`（tick 的 ROS 時鐘，重播時即模擬時間）；逐 tick 前後步進、跳到選取節點的下一次變化、跳到下一次 root 完成（需錄了 `status` 輸出的 tap，否則該按鈕停用）、播放 / 暫停 / 速度；每次 activate 為一段，段落間標出斷點
+9. **多個 block、多個檔案**：一次回放可開多個 mcap（同 §4.7 `file: [a, b]`）；每個 behavior block 一條時間軸，所有回放面板共用一個時間游標（由 viewer 持有）
+10. **資料視圖的鍵**：有錄 key tap 就顯示當時的值，沒有則顯示「未錄製」；大圖統計不回放（限制，見待決 D5）
+11. **CLI**：`fw bt trace <mcap> [--block <名稱>] [--at <時間>]` 以文字輸出某時刻的狀態，供沒有編輯器時使用，並作為 TS 重建結果的對照
+12. **步驟**（待決項定案後再細分）：
+   - [ ] S0 授權確認；在 Node 讀我們錄的 mcap（zstd、cdr 解碼）；量一小時 trace 的檔案大小與索引時間
+   - [ ] S1 記錄端：checkpoint、`ticked`、key tap 補送、attachment / `fw_run` metadata、session 與固定錄製路徑（R1、R2、R4）
+   - [ ] S1b `fw bt trace`、`fw rec list|show|recover|rm|prune|note`（R5–R7、R9）
+   - [ ] S2 viewer：讀檔與時間軸
+   - [ ] S3 樹分頁的回放模式
+   - [ ] S4 曲線、訊息樹、影像、點雲面板
+   - [ ] S5 即時 stream
+   - [ ] S6 文件；測試（Linux e2e 產生 fixture mcap、TS 單元測試、VS Code suite）
+
+#### 定案（第二批，2026-11-11）
+
+- **C：checkpoint**
+  - C1 新訊息 `fw_msgs/msg/BtCheckpoint`，獨立 channel `/fw/tap/<box>/<block>/checkpoint`（不在 `BtTrace` 加旗標）：跳轉時對該 channel 的訊息索引二分搜尋，再從該時間讀 trace，套用 `tick_seq` 較大的變化
+  - C2 內容：每個節點的目前狀態、最後結果、最後被 tick 的序號（同 `BoxStats::trees`），與 root 自哪個 tick 起 RUNNING；不含鍵的值（見 D3）
+  - C3 checkpoint 是 trace tap 的一部分，只在該 trace tap 開著（record / publish / stream 任一）時送：activate、每個週期、tap / stream 剛打開、剛丟過資料後的下一個 tick。沒開 tap 時什麼都不送、不錄；tap 剛打開時的 checkpoint 取自執行中本來就維護的節點狀態（G1 / G3 的同一份資料）
+  - C4 週期寫在 trace tap 上：`taps: [{ trace: nav, record: true, checkpoint: 1s }]`，依 ROS 時鐘（同資源 tap 的 `period`）；不寫時預設 3s
+  - C5 `tick_seq` 不連續即斷鏈，viewer 標示缺資料並等下一個 checkpoint
+- **D：記錄內容（錄製檔自足）**
+  - D1 樹檔原文（含所有 SubTree 檔）存成 mcap attachment，以 sha256 去重：每個錄製檔各自帶當次執行的樹檔（執行中不能改圖，一個檔只有一版），不另存跨檔的版本歷史；`BtTreeInfo` 保留並寫明索引順序
+  - D2 圖用到的 block 的 manifest 片段存成 attachment（埠型別、`bt_kind`），範圍同 D1
+  - D3 鍵的值：viewer 取該 key tap channel 在該時刻之前的最後一筆（開檔時建每個 channel 的（時間, 位置）索引）；key tap 補送目前值：tap 剛打開時、activate 套用初值後各一次（S1 確認 activate 的初值寫入是否經過 `key_written`）
+  - D4 圖檔存成 attachment，加 metadata `fw_run`（run id、fw 版本、ABI、box、是否 sim time）
+  - D5 `BoxStats` 錄成 `/fw/stats/<box>`（mcap `json` 編碼），行程框設定 `stats_record: <週期>`，不寫不錄
+  - D6 生命週期事件 `/fw/events/<box>`（json）：configure、activate、崩潰重啟、參數 commit / 熱重載，作為時間軸的分段與標記
+  - D7 M9 做 D1–D4；D5、D6 寫進「錄製檔自足」標準，放 §8
+- **V：獨立的一包**
+  - V1 `fw/viewer/`：獨立 npm 套件與 VS Code extension，以唯讀 custom editor 開 `.mcap`，提供時間軸與曲線 / 訊息樹 / 影像 / 點雲（`PointCloud2` 的 xyz 與單一欄位著色）面板，不 import editor 的程式碼
+  - V2 viewer 以 extension API 匯出時間游標與 channel 讀取，fw editor 樹分頁的回放模式呼叫它；沒裝 viewer 就沒有回放，其他不受影響
+  - V3 rosmsg 解碼套件不是 MIT 系就自己寫 cdr 解碼（schema 都是 `ros2msg`，範圍有限）
+- **L：即時 stream**
+  - L1 tap 新增第三個目的地 `stream`，經 agent 到編輯器，適用所有 tap
+  - L2 agent 的 socket 加二進位 frame：內容為 CDR 原樣（與錄製同一份序列化結果，不另外序列化），schema 每個 channel 只送一次；JSON 行維持給控制與統計
+  - L3 一般 tap 照 agent 的略過規則丟；trace 依 C5 偵測斷鏈後經 agent 請求補 checkpoint，容器下一個 tick 送出
+
+- **R：錄製檔的管理**（2026-11-11 定案）
+  - R1 **session**：一次 launch 一個。session id 由產生出的 launch 檔在啟動時算一次，以環境變數傳給所有容器（直接 `ros2 launch` 也有）；外層重啟內層時 session 不變、run id 照舊換；單獨跑 `fw_container`（沒有該環境變數）時容器自己產生。格式 `YYYYmmdd-HHMMSS_<圖名>`，同一秒撞名加 `-2`
+  - R2 **固定路徑**：tap 錄製一律寫到 `out://runs/<session>/<box>-<run>.mcap`，`tap_record` 改為 `true` / `false`（取代 §4.10 M4 S6 的 URI 寫法，舊寫法為載入錯誤）；`<run>` 讓同一 session 內重啟的檔案不互相取代；放其他磁碟照舊以 symlink（`out/` 或 `out/runs/`）。其他 `out://` 寫入者可用 `{session}` 放進同一資料夾
+  - R3 **不另外維護索引檔**：清單讀每個 mcap 尾端的 summary（metadata 與 attachment 有索引）；`.partial` 沒有 summary，只讀檔頭與 metadata
+  - R4 `fw_run` 另加：專案的 git commit 與是否有未提交改動（不是 git repo 則留空）、session id；圖、樹檔、manifest 片段的 sha256；清單比對專案目前的檔案，標示「錄製後已改過」
+  - R5 CLI：`fw rec list [--graph <圖>] [--since <時間>] [--json]`（每個 session 的時間、圖、各框、長度、大小、git、狀態）、`fw rec show <session>`（檔案、各框的 run、樹的版本與和目前檔案的差異）
+  - R6 狀態：完成；錄製中（`.partial` 且寫入的行程還活著，經 agent 確認）；中斷（`.partial` 但行程不在，提示 `fw rec recover <session>`，呼叫 `mcap recover`）
+  - R7 清理：不自動刪除；`fw rec rm <session>`、`fw rec prune --older-than <時間> | --keep <N>`，拒絕錄製中的 session，先列出檔案與總大小，`--yes` 才執行
+  - R8 viewer 側邊欄列出 sessions，點選即開啟該 session 的所有檔案（第 9 項）；viewer 自己讀 mcap summary、不呼叫 `fw`（錄製檔自足：複製到沒裝 fw 的機器也能用）；刪除與 recover 只在 CLI
+  - 舊的錄製檔（沒有 `fw_run` 或不在 `runs/` 下）列為「無 session」，只顯示檔案時間
+
+- **L4：stream 積壓**（2026-11-11 定案）：每個 channel 依位元組預算，超過時丟該 channel 最舊的，丟棄數顯示在 viewer；trace 不丟（斷鏈由 C5 / L3 處理）；容器 → agent、agent → 編輯器兩段同一規則
+- **R9**（2026-11-11 定案）：`fw rec note <session> "<文字>"` 在 session 資料夾寫 `notes.md`，記下這次執行的目的（併入 S1b）
+
+設計討論結束（2026-11-11），下一步從 S0 開始實作。
 
 ### TODO：effector（致動器）
 - [ ] 獨立的 effector 型別（馬達、機械手臂、雲台等），可接收命令輸入並回送回授；driver 維持只有輸出
@@ -1886,7 +1962,7 @@ Sequence (root)                                      ← tick once per matched f
 - [ ] 硬即時：PREEMPT_RT 核心實測（併入 arm64 板子的壓力測試；在板子上以 `bench/bench_fusion` 重量 M7 S0 的項目，含 `realtime` 行程框下 `PERIOD` 的抖動與裸 OS 迴圈的比較）、處理路徑不配置記憶體、支援優先權繼承的鎖
 - [ ] `fw freeze` 編譯期融合（原 M7，2026-11-11 移來）：M7 S0 量得框內每條邊 0.3–0.75 µs，成本主要在執行緒交接與平台計時器，freeze 省不到；目標板實測後若邊的成本成為瓶頸再評估（設計待決：產生器如何取得處理函式的原始碼、凍結框支援的語意範圍、產物與載入方式、圖 hash 一致性）
 - [ ] 是否需要 Python 撰寫 algorithm 的支援
-- [ ] **（TODO，待討論後實作）編輯器內的資料可視化**：tap 已能錄製 / 發布（§4.10），但在 VS Code 內看不到內容。方向是結合 Foxglove，盡量重用其官方套件，在 extension 內另開一個 webview 顯示圖表或其他面板；原則是「能 tap 的就要能看」。待討論：重用哪些套件（授權、是否能脫離 Foxglove app 單獨嵌入）、資料來源（即時 `publish` 的 topic 或錄下的 `.mcap`）、webview 與 extension host 之間怎麼傳資料（沿用 §4.9 不開網路埠的原則）、型別解碼（`ros2msg` schema 已寫入 mcap）。同時討論原 M7 的 gRPC / WebSocket adapter 與自訂 IDL 產生器（2026-11-11 移來）：WebSocket 與 Foxglove 的資料通道重疊，對外網路埠的綁定與認證、序列化方式（rosidl introspection 轉 JSON / protobuf 或 IDL 產生）、慢客戶端的佇列一併決定
+- [ ] **（TODO，待討論後實作）編輯器內的資料可視化**（tap 內容的檢視與行為樹回放已移到 §6 M9，2026-11-11；以下 gRPC / WebSocket adapter 與 IDL 仍在此）：tap 已能錄製 / 發布（§4.10），但在 VS Code 內看不到內容。方向是結合 Foxglove，盡量重用其官方套件，在 extension 內另開一個 webview 顯示圖表或其他面板；原則是「能 tap 的就要能看」。待討論：重用哪些套件（授權、是否能脫離 Foxglove app 單獨嵌入）、資料來源（即時 `publish` 的 topic 或錄下的 `.mcap`）、webview 與 extension host 之間怎麼傳資料（沿用 §4.9 不開網路埠的原則）、型別解碼（`ros2msg` schema 已寫入 mcap）。同時討論原 M7 的 gRPC / WebSocket adapter 與自訂 IDL 產生器（2026-11-11 移來）：WebSocket 與 Foxglove 的資料通道重疊，對外網路埠的綁定與認證、序列化方式（rosidl introspection 轉 JSON / protobuf 或 IDL 產生）、慢客戶端的佇列一併決定
 - [x] behavior block（行為樹子系統）：設計定案於 §4.13（2026-11-10），實作排在 M8（§6）
 - [ ] behavior block 後續：`ThreadedAction`、BT action 宣告 `CALLS`、`Script` 系列是否要做
 - [x] Atlas 改成 COW 的風險 1（計算期間地圖已變）與風險 3（暫存欄位搬錯不易察覺）：對策定案於 `fw/docs/orbslam3_atlas_cow.md` 第 7 節（2026-11-10）
