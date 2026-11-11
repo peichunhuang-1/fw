@@ -67,6 +67,7 @@ demo/
 ├── filesystem/plugins/            自訂 URI plugin（資料夾要自己建）
 ├── config/  bags/  data/          config://、bags://、data:// 對應的資料夾
 ├── graphs/*.graph.yaml            圖
+├── graphs/trees/*.tree.yaml       行為樹的樹檔
 └── .fw/                           待確認的參數、歷史、執行輸出（不進 git）
 ```
 
@@ -368,7 +369,8 @@ fw bt export graphs/trees/nav.tree.yaml -o nav.xml   # 樹檔與它的 SubTree �
 | 接 URI | 埠上按右鍵 → `Connect a URI...` |
 | 替換 block | block 上按右鍵 → `Replace block...`；樹檔也是候選，tree block 也能換 |
 | 加行為樹 | 面板的「tree」一組拖到框內；雙擊 tree block 開樹分頁 |
-| 產生骨架 | 面板的 `New block…`，或在標著 `not in manifest` 的 block 上按右鍵 → `Create this block's source file` |
+| 產生骨架 | 面板的 `New block…`：algorithm、driver，或 tree（在 `graphs/trees/` 建空樹檔並開樹分頁）；或在標著 `not in manifest` 的 block 上按右鍵 → `Create this block's source file` |
+| 新 BT algorithm | 樹分頁面板的 `New block…`：選 action、stateful action 或 condition，產生沒有埠的骨架，build 後出現在面板 |
 | 看問題 | Problems 面板，或畫布右上角的問題清單 |
 | 啟停 | 工具列 Run / Stop，輸出在下方終端 |
 | 看數字、開 tap | 點 block，看右下詳情面板 |

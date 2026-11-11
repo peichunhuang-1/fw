@@ -158,8 +158,11 @@ suite("tree editor", () => {
       .replace("      - Repeat: { num_cycles: 2, child: { AlwaysSuccess: {} } }\n", "")
       .replace("    children:\n", "    children:\n      - Repeat: { num_cycles: 2, child: { AlwaysSuccess: {} } }\n      - AlwaysSuccess: {}\n"));
     await until("the moved card", () => session.probe({ action: "text", selector: `${card("0")} .tree-kind` }), (t) => t === "Repeat");
+    // A built-in opens nothing on a double-click: a click shows its details with no wait for one
+    const pressed = Date.now();
     assert.equal(await session.probe({ action: "click", selector: card("0") }), true);
     await until("its panel", () => count(session, "#field-num_cycles"), (n) => n === 1);
+    assert.ok(Date.now() - pressed < 150, `a built-in's details waited ${Date.now() - pressed} ms`);
     await session.probe({ action: "type", selector: "#field-num_cycles", text: "5", end: "Enter" });
     await editedTo(uri, (t) => t.includes("num_cycles: 5"));
   });
@@ -175,7 +178,12 @@ suite("tree editor", () => {
     session.tell = (m) => void told.push(m);
     await vscode.commands.executeCommand("vscode.openWith", uri, "fw.tree");  // back to it: a tab behind does not answer
     await until("the cards again", () => count(session, ".tree-card"), (n) => n === 5);
+    // A double-click opens the source: its first click selects, and opens no details
+    assert.equal(await session.probe({ action: "click", selector: card("1") }), true);
     assert.equal(await session.probe({ action: "dblclick", selector: card("1") }), true);
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(await count(session, `${card("1")}.selected`), 1);
+    assert.equal(await count(session, "#tree-details"), 0, "a double-click opens no details");
     // Its source, where the manifest says: here, outside this workspace, so it says so
     await until("the source", () => vscode.window.visibleTextEditors.some((e) => e.document.fileName.endsWith("positive.cpp")) ? "open" : told.join(),
                 (v) => v === "open" || v.includes(path.join("algorithms", "positive", "positive.cpp")));
@@ -483,6 +491,48 @@ root:
     await vscode.commands.executeCommand("fw.replaceBlock", { node: "s" });
     assert.equal(offered.some((c) => c.name === rel), false, "not itself");
     await editedTo(graph, (t) => t.includes("      s: { algorithm: tally }\n"));
+  });
+
+  test("the graph's New block makes an empty tree file and opens it; the tree's writes a BT algorithm", async () => {
+    const graph = vscode.Uri.file(path.join(root, "graphs", `g${++counter}.graph.yaml`));
+    fs.writeFileSync(graph.fsPath, "version: 1\nros_distro: humble\n");
+    await vscode.commands.executeCommand("vscode.openWith", graph, "fw.graph");
+    const a = await api();
+    const gs = (await until("the graph session", () => a.session(graph)))!;
+    await until("the button", () => gs.probe({ action: "count", selector: "#new-block" }), (n) => n === 1);
+    gs.pickKind = async () => "tree";
+    gs.ask = async () => "fresh";
+    assert.equal(await gs.probe({ action: "click", selector: "#new-block" }), true);
+    const file = vscode.Uri.file(path.join(root, "graphs", "trees", "fresh.tree.yaml"));
+    const ts = (await until("its tab", () => a.trees!.session(file)))!;
+    assert.equal(fs.readFileSync(file.fsPath, "utf8"), "version: 1\n");
+    await until("an empty tree", () => count(ts, "#tree-empty"), (n) => n === 1);
+    await vscode.commands.executeCommand("vscode.openWith", graph, "fw.graph");
+    await until("the graph again", () => gs.probe({ action: "count", selector: "#new-block" }), (n) => n === 1);
+    await gs.probe({ action: "click", selector: "#new-block" });
+    await until("refused", () => gs.probe({ action: "text", selector: "#edit-error" }), (t) => /was not written: it exists/.test(String(t)));
+    gs.ask = async () => "no/slash";
+    await gs.probe({ action: "click", selector: "#new-block" });
+    await until("refused", () => gs.probe({ action: "text", selector: "#edit-error" }), (t) => /cannot be a tree file's name/.test(String(t)));
+
+    const { session } = await openTree(TREE);
+    await paletteReady(session);
+    const opened: string[] = [];
+    session.openFile = async (f) => void opened.push(f);
+    session.pickLeafKind = async () => "bt_condition";
+    session.ask = async () => "is_clear";
+    assert.equal(await session.probe({ action: "click", selector: "#new-block" }), true);
+    const leaf = path.join(root, "algorithms", "is_clear", "is_clear.cpp");
+    await until("the file opens", () => opened.length, (n) => n === 1);
+    assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(leaf));
+    assert.match(fs.readFileSync(leaf, "utf8"), /FW_REGISTER_BT_CONDITION\(is_clear\);/);
+    await session.probe({ action: "click", selector: "#new-block" });
+    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /was not written: .*exists/.test(String(t)));
+    session.pickLeafKind = async () => "bt_action";
+    session.ask = async () => "positive";  // in the manifest: a second one would stop the build
+    await session.probe({ action: "click", selector: "#new-block" });
+    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /a block 'positive' already/.test(String(t)));
+    assert.equal(opened.length, 1);
   });
 
   test("Export as BehaviorTree.CPP XML saves first and writes the file; Import asks before it overwrites", async () => {

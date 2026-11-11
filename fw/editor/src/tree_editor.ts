@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { runTreeCheck } from "./check";
+import { fwRunProblem, runFw } from "./fw_process";
 import type { TreeInfo } from "./check";
 import { minimalChange } from "./graph_edits";
 import type { GraphEditor, GraphSession } from "./graph_editor";
@@ -37,6 +38,12 @@ export function treeRelative(file: string): string | null {
   return rel.split(path.sep).join("/");
 }
 
+const LEAF_KINDS: (vscode.QuickPickItem & { scaffold: string })[] = [
+  { label: "action", description: "returns SUCCESS or FAILURE on each tick", scaffold: "bt_action" },
+  { label: "stateful action", description: "start, then running until done; halted when no longer needed", scaffold: "bt_stateful" },
+  { label: "condition", description: "reads its inputs, writes nothing", scaffold: "bt_condition" },
+];
+
 export class TreeSession {
   readonly cspViolations: string[] = [];
   private panels = new Set<vscode.WebviewPanel>();
@@ -59,6 +66,8 @@ export class TreeSession {
   tell = (message: string): void => void vscode.window.showInformationMessage(message);
   confirm = async (message: string, action: string) => (await vscode.window.showWarningMessage(message, { modal: true }, action)) === action;
   ask = (prompt: string, value: string) => vscode.window.showInputBox({ prompt, value });
+  pickLeafKind = async () => (await vscode.window.showQuickPick(LEAF_KINDS, { title: "What kind of BT algorithm" }))?.scaffold;
+  openFile = async (file: string) => void await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(file)), { viewColumn: vscode.ViewColumn.Beside });
   // The data view's layout file (D9), as the graph editor keeps its own
   private layoutFile: string;
   private layout: Positions;
@@ -157,6 +166,9 @@ export class TreeSession {
           break;
         case "open":
           void this.open(m.path);
+          break;
+        case "newBlock":
+          void this.newBlock();
           break;
         case "bind":
           this.bind(m.to);
@@ -643,6 +655,25 @@ export class TreeSession {
   }
 
   // A double-click: a SubTree opens its tree file, a BT algorithm its source
+  // A BT algorithm of no ports, as the graph's New block… writes one (fw scaffold): it shows in the palette once built
+  private async newBlock() {
+    const kind = await this.pickLeafKind();
+    if (!kind) return;
+    const name = (await this.ask("The new BT algorithm's name", kind === "bt_condition" ? "is_ready" : "my_action"))?.trim();
+    if (!name) return;
+    const fail = (why: string) => this.post({ type: "editResult", error: `The block's file was not written: ${why}` });
+    if (this.manifest?.blocks.has(name)) return this.post({ type: "editResult", error: `There is a block '${name}' already` });
+    const env = await this.env();
+    if (typeof env === "string") return fail(env);
+    const args = ["scaffold", name, "--kind", kind];
+    const run = await runFw(args, { cwd: path.dirname(this.doc.uri.fsPath), env, signal: new AbortController().signal });
+    const why = fwRunProblem(args, run);
+    if (why !== null || run.kind !== "ended") return fail(why ?? "");
+    this.post({ type: "editResult", error: null });
+    const file = run.stdout.match(/^fw scaffold: wrote (.+)$/m)?.[1];
+    if (file) await this.openFile(file);
+  }
+
   async open(nodePath: number[]) {
     const node = this.last?.nodes.find((n) => n.id === nodePath.join("."));
     if (!node) return;

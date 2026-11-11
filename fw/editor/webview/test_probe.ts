@@ -14,6 +14,14 @@ function mouse(type: string, at: { x: number; y: number }, target: EventTarget, 
 
 const frame = () => new Promise((r) => requestAnimationFrame(r));
 
+// A press where it is: detail counts the clicks, as the system does (2 for a double-click's second press)
+function press(target: Element, detail: number) {
+  const at = middle(target);
+  const options = { bubbles: true, cancelable: true, view: window, clientX: at.x, clientY: at.y, button: 0, detail };
+  target.dispatchEvent(new MouseEvent("mousedown", { ...options, buttons: 1 }));
+  target.dispatchEvent(new MouseEvent("mouseup", { ...options, buttons: 0 }));
+}
+
 // What React Flow listens to: down on the element, moves and up where the mouse is
 async function drag(from: Element, to: { x: number; y: number }) {
   const start = middle(from);
@@ -115,11 +123,16 @@ export async function answerProbe(probe: Probe): Promise<unknown> {
       const r = first?.getBoundingClientRect();
       return !!pane && !!r && r.left >= pane.left && r.top >= pane.top && r.right <= pane.right && r.bottom <= pane.bottom;
     }
-    case "click":
-      first?.dispatchEvent(new MouseEvent("click", { bubbles: true, view: window }));  // an edge is SVG, with no click()
+    case "click":  // a press and its release come first, as a hand makes them: the details' wait counts from the press
+      if (first) press(first, 1);
+      first?.dispatchEvent(new MouseEvent("click", { bubbles: true, view: window, detail: 1 }));  // an edge is SVG, with no click()
       return first !== undefined;
-    case "dblclick":
-      first?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    case "dblclick":  // the second press of one, a frame before the double-click
+      if (first) press(first, 2);
+      await frame();
+      first?.dispatchEvent(new MouseEvent("click", { bubbles: true, view: window, detail: 2 }));
+      // After the answer: what a double-click opens may put this tab behind, and a tab behind answers nothing
+      setTimeout(() => first?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 })));
       return first !== undefined;
     case "type": {
       const input = first as HTMLInputElement | undefined;

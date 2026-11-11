@@ -10,7 +10,7 @@ import { runCheck, runGraphCheckFiles, runTreeCheck } from "./check";
 import type { CheckDiagnostic, TreeInfo } from "./check";
 import { replaceCandidates, scaffoldArgs } from "./block_ports";
 import type { ReplaceCandidate, TreeCandidate } from "./block_ports";
-import { lastLine, runFw } from "./fw_process";
+import { fwRunProblem, lastLine, runFw } from "./fw_process";
 import { addBlock, addBox, addEdge, addResource, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock } from "./graph_edits";
 import type { EditResult } from "./graph_edits";
 import { parseGraph, positionsOf } from "./graph_model";
@@ -32,7 +32,7 @@ import { treeRelative } from "./tree_editor";
 import { blockTrees, tapRequest, treeInstances } from "./tree_live";
 import type { TreeInstance } from "./tree_live";
 import { TREE_VIEW_TYPE } from "./tree_protocol";
-import { listTreeFiles, treeBlockName, treePaletteItems } from "./tree_files";
+import { TREE_SUFFIX, listTreeFiles, treeBlockName, treePaletteItems } from "./tree_files";
 import { parse as parseYaml } from "yaml";
 
 const CHECK_DEBOUNCE_MS = 300;
@@ -109,7 +109,7 @@ export class GraphSession {
   ask = (prompt: string, placeHolder: string) => vscode.window.showInputBox({ prompt, placeHolder });
   confirmSave = async (action = "Save and run") => (await vscode.window.showWarningMessage("This graph has unsaved changes, and fw launch reads the file.", { modal: true }, action)) === action;
   pickBlock = (title: string, candidates: ReplaceCandidate[]) => pickCandidate(title, candidates);
-  pickKind = () => vscode.window.showQuickPick(["algorithm", "driver"], { title: "What kind of block" });
+  pickKind = () => vscode.window.showQuickPick(["algorithm", "driver", "tree"], { title: "What kind of block" });
   tell = (message: string): void => void vscode.window.showInformationMessage(message);
   openFile = async (file: string, line?: number) => {
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
@@ -582,15 +582,8 @@ export class GraphSession {
     const env = await this.fwEnv();
     if (typeof env === "string") return fail(env);
     const run = await runFw(args, { cwd: path.dirname(this.doc.uri.fsPath), env, signal: new AbortController().signal });
-    switch (run.kind) {
-      case "timeout": return fail(`fw ${args[0]} did not finish in time`);
-      case "not_found": return fail("fw is not on the PATH after sourcing the setup script");
-      case "failed": return fail(run.message);
-    }
-    if (run.signal || run.code !== 0) {
-      const errors = run.stderr.split("\n").filter((l) => l.startsWith("error: ")).map((l) => l.slice(7));
-      return fail(errors.length === 0 ? lastLine(run.stderr) : errors.length === 1 ? errors[0] : `${errors[0]} (and ${errors.length - 1} more: see Problems)`);
-    }
+    const why = fwRunProblem(args, run);
+    if (why !== null || run.kind !== "ended") return fail(why ?? "");
     return run.stdout;
   }
 
@@ -649,11 +642,30 @@ export class GraphSession {
   private async newBlock() {
     const kind = await this.pickKind();
     if (!kind) return;
+    if (kind === "tree") return this.newTree();
     const name = (await this.ask(`The new ${kind}'s name`, kind === "driver" ? "my_camera" : "my_filter"))?.trim();
     if (!name) return;
     if (this.manifest?.blocks.has(name)) return this.post({ type: "editResult", error: `There is a block '${name}' already` });
     // Something to fill in, so that the file shows how a port is written
     await this.scaffold(["scaffold", name, "--kind", kind, ...(kind === "driver" ? [] : ["--input", "in"]), "--output", "out"]);
+  }
+
+  // A behavior block's tree (§4.13): an empty file under graphs/trees/, opened in the tree editor to be filled in
+  private async newTree() {
+    const name = (await this.ask("The new tree's name: its file is graphs/trees/<name>.tree.yaml", "my_tree"))?.trim();
+    if (!name) return;
+    if (!/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(name))
+      return this.post({ type: "editResult", error: `'${name}' cannot be a tree file's name: letters, digits, _ and -` });
+    const file = path.join(projectRoot(this.doc.uri.fsPath), "graphs", "trees", name + TREE_SUFFIX);
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, "version: 1\n", { flag: "wx" });  // its root comes from the palette
+    } catch (e) {
+      const why = (e as NodeJS.ErrnoException).code === "EEXIST" ? "it exists" : (e as Error).message;
+      return this.post({ type: "editResult", error: `The tree file ${file} was not written: ${why}` });
+    }
+    this.post({ type: "editResult", error: null });
+    await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), TREE_VIEW_TYPE);
   }
 
   private async scaffold(args: string[]) {

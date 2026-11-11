@@ -29,6 +29,7 @@ import type { Live, TapRefused, TapState, TapSwitch } from "../src/live_stats";
 import { unitKey } from "../src/pending_view";
 import type { ParamsResult, PendingGroup } from "../src/pending_view";
 import { answerProbe } from "./test_probe";
+import { CLICK_SLOP, useClickWait } from "./click_wait";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromWebview): void };
 const host = acquireVsCodeApi();
@@ -732,8 +733,6 @@ function RunButtons({ run }: { run: RunView }) {
   );
 }
 
-const CLICK_SLOP = 3;  // px
-const DOUBLE_CLICK_MS = 200;  // a second click within this makes a double-click, not a selection to show
 
 function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetParamsResult }: { params: ParamsState; forgetParamsResult: () => void; graph: GraphView; problems: Problem[]; budget: ThreadBudget | null; fitNonce: number; run: RunView | null; live: Live }) {
   const index = useMemo(() => indexProblems(problems), [problems]);
@@ -859,21 +858,12 @@ function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetPa
     const on = nodes.filter((n) => n.selected);
     return on.length === 1 && selectedBoxes.size === 0 ? on[0] : null;
   }, [nodes, selectedBoxes]);
-  // The details wait out a double-click: the first click of one selects, and opening a file is not asking for details
-  const onlyId = only?.id ?? null;
-  const [detailsFor, setDetailsFor] = useState<string | null>(null);
-  const [clicks, setClicks] = useState(0);  // a click on what is already selected, after a double-click on it, asks again
-  useEffect(() => {
-    setDetailsFor((d) => (d === onlyId ? d : null));  // what is already shown stays through another click on it
-    if (onlyId === null) return;
-    const timer = setTimeout(() => setDetailsFor(onlyId), DOUBLE_CLICK_MS);
-    const cancel = () => clearTimeout(timer);
-    window.addEventListener("dblclick", cancel, true);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener("dblclick", cancel, true);
-    };
-  }, [onlyId, clicks]);
+  // The details wait out a double-click: the first click of one selects, and opening a file is not asking for details.
+  // A block opens its tree or its source on one; a resource opens nothing, and waits for nothing.
+  const detailsFor = useClickWait(only?.id ?? null, (id) => {
+    const b = graph.blocks.find((x) => x.id === id);
+    return b !== undefined && (b.kind === "tree" || !!b.source);
+  });
   const onlyBlock = only !== null && only.id === detailsFor && only.type === "block" ? (only as BlockNode).data.block : null;
   const onlyResource = only !== null && only.id === detailsFor && only.type === "resource" ? (only as ResourceNode).data.resource : null;
 
@@ -952,7 +942,6 @@ function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetPa
         }}
         onDrop={onDrop}
         // Only a click selects, and so opens the details. A hand moves a little during a click: within this it is still one.
-        onNodeClick={() => setClicks((n) => n + 1)}
         selectNodesOnDrag={false}
         nodeClickDistance={CLICK_SLOP}
         nodeDragThreshold={CLICK_SLOP}

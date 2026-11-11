@@ -19,6 +19,7 @@ import { cardLines, layoutTree, nearestSlot } from "../src/tree_layout";
 import type { Slot, TreeLayout } from "../src/tree_layout";
 import type { BindingOption, BuiltinView, DataCard, DataKey, DataPort, DataResource, DataView as DataModel, FromTreeWebview, ToTreeWebview, TreeNodeView, TreePaletteItem, TreeView } from "../src/tree_protocol";
 import { answerProbe } from "./test_probe";
+import { CLICK_SLOP, useClickWait } from "./click_wait";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromTreeWebview): void; getState(): unknown; setState(state: unknown): void };
 const host = acquireVsCodeApi();
@@ -116,13 +117,15 @@ function toEdges(tree: TreeView): Edge[] {
   }));
 }
 
-// The cards from the layout, keeping what React Flow holds: the selection, and where a card being dragged is
+// The cards from the layout, keeping what React Flow holds: the selection, the size it measured, and where a card
+// being dragged is. Without its size a node is hidden until it is measured again, and a node whose element did not
+// change size may never be: a palette drag that moves the drop mark would leave only the marks showing.
 function merge(previous: AnyNode[], next: AnyNode[]): AnyNode[] {
   const old = new Map(previous.map((n) => [n.id, n]));
   return next.map((n) => {
     const o = old.get(n.id);
     if (!o) return n;
-    return { ...n, selected: o.selected, ...(o.dragging ? { position: o.position, dragging: true } : {}) } as AnyNode;
+    return { ...n, selected: o.selected, measured: o.measured, ...(o.dragging ? { position: o.position, dragging: true } : {}) } as AnyNode;
   });
 }
 
@@ -216,6 +219,10 @@ function ControlView({ tree, problems, selected, setSelected }: {
         }}
         onDrop={onDrop}
         minZoom={0.2}
+        // Only a click selects; a hand moves a little during one, and within this it is no drag
+        selectNodesOnDrag={false}
+        nodeClickDistance={CLICK_SLOP}
+        nodeDragThreshold={CLICK_SLOP}
         proOptions={{ hideAttribution: true }}
       >
         <Background />
@@ -344,7 +351,7 @@ function keepDataState(previous: DataNode[], next: DataNode[]): DataNode[] {
   return next.map((n) => {
     const o = old.get(n.id);
     if (!o) return n;
-    return { ...n, selected: o.selected, ...(o.dragging ? { position: o.position, dragging: true } : {}) } as DataNode;
+    return { ...n, selected: o.selected, measured: o.measured, ...(o.dragging ? { position: o.position, dragging: true } : {}) } as DataNode;
   });
 }
 
@@ -468,6 +475,9 @@ function DataView({ tree, problems, selected, setSelected }: {
           onNodeDoubleClick={(_, n) => n.type === "dcard" && host.postMessage({ type: "open", path: pathOf(n.id) })}
           onNodeDragStop={(_, __, dragged) => host.postMessage({ type: "moved", nodes: dragged.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y })) })}
           minZoom={0.2}
+          selectNodesOnDrag={false}
+          nodeClickDistance={CLICK_SLOP}
+          nodeDragThreshold={CLICK_SLOP}
           proOptions={{ hideAttribution: true }}
         >
           <Background />
@@ -631,6 +641,7 @@ function Palette({ items }: { items: TreePaletteItem[] }) {
   }, [items]);
   return (
     <div className="palette" id="palette">
+      <button id="new-block" className="tool palette-new" title="Write a new BT algorithm's source file: it shows here once it is built" onClick={() => host.postMessage({ type: "newBlock" })}>New block…</button>
       {groups.map(([group, sections]) => (
         <details key={group} open>
           <summary>{group}</summary>
@@ -766,9 +777,15 @@ function App() {
     if ([...selected].some((id) => !ids.has(id))) setSelectedState(new Set([...selected].filter((id) => ids.has(id))));
   }, [tree, selected]);
   const builtins = useMemo(() => new Map(palette.builtins.map((b) => [b.kind, b])), [palette.builtins]);
-  const one = selected.size === 1 ? tree?.nodes.find((n) => selected.has(n.id)) : undefined;
-  const oneKey = selected.size === 1 ? tree?.data.keys.find((k) => selected.has(k.id)) : undefined;
-  const oneResource = selected.size === 1 ? tree?.data.resources.find((r) => selected.has(r.id)) : undefined;
+  // The details wait out a double-click: the first click of one selects, and opening a file is not asking for details
+  // A SubTree opens its file on a double-click and a leaf its source; the rest, keys and resources open nothing
+  const shown = useClickWait(selected.size === 1 ? [...selected][0] : null, (id) => {
+    const n = tree?.nodes.find((x) => x.id === id);
+    return n !== undefined && (n.cls === "subtree" || n.source);
+  });
+  const one = shown !== null ? tree?.nodes.find((n) => n.id === shown) : undefined;
+  const oneKey = shown !== null ? tree?.data.keys.find((k) => k.id === shown) : undefined;
+  const oneResource = shown !== null ? tree?.data.resources.find((r) => r.id === shown) : undefined;
   const errors = problems.filter((p) => p.severity === "error").length;
   const warnings = problems.filter((p) => p.severity === "warning").length;
   return (

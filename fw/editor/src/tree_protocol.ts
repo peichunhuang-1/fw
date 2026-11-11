@@ -139,6 +139,7 @@ export type FromTreeWebview =
   | { type: "remove"; paths: number[][] }
   | { type: "set"; path: number[]; key: string; value: string | null }
   | { type: "open"; path: number[] }
+  | { type: "newBlock" }
   // The data view (S6c)
   | { type: "connect"; path: number[]; port: string; key: string }
   | { type: "disconnect"; path: number[]; port: string }

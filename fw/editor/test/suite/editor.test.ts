@@ -950,6 +950,12 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     assert.equal(await count(driver.session, "#details"), 0, "a double-click opens no details");
     await driver.session.probe({ action: "click", selector: node("t") });
     await until("a driver has none", () => driver.session.probe({ action: "text", selector: "#details" }), (t) => /A driver/.test(String(t)));
+    // Two quick presses the system does not count as one double-click are two clicks: the details show
+    await driver.session.probe({ action: "click", selector: ".react-flow__pane" });
+    await until("no details", () => count(driver.session, "#details"), (n) => n === 0);
+    await driver.session.probe({ action: "click", selector: node("t") });
+    await driver.session.probe({ action: "click", selector: node("t") });
+    await until("the details", () => count(driver.session, "#details"), (n) => n === 1);
   });
 
   test("a file with no box gets one called main", async () => {

@@ -11,6 +11,18 @@ export type FwRun =
 
 export const lastLine = (text: string) => text.trim().split("\n").pop() ?? "";
 
+// Why a run of fw failed, or null when it did not. An error of its own is all its "error:" lines.
+export function fwRunProblem(args: string[], run: FwRun): string | null {
+  switch (run.kind) {
+    case "timeout": return `fw ${args[0]} did not finish in time`;
+    case "not_found": return "fw is not on the PATH after sourcing the setup script";
+    case "failed": return run.message;
+  }
+  if (!run.signal && run.code === 0) return null;
+  const errors = run.stderr.split("\n").filter((l) => l.startsWith("error: ")).map((l) => l.slice(7));
+  return errors.length === 0 ? lastLine(run.stderr) : errors.length === 1 ? errors[0] : `${errors[0]} (and ${errors.length - 1} more: see Problems)`;
+}
+
 export function runFw(args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; stdin?: string; timeoutMs?: number; program?: string }): Promise<FwRun> {
   return new Promise((resolve) => {
     const child = spawn(options.program ?? "fw", args, {

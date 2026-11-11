@@ -21,7 +21,7 @@ made = new("demo")
 assert made.returncode == 0, made.stderr
 root = scratch / "demo"
 for rel in ["package.xml", "CMakeLists.txt", ".gitignore", "graphs/example.graph.yaml", "graphs/example_job.graph.yaml",
-            "drivers/example_count/example_count.cpp", "algorithms/example/example_print.cpp", "types/.gitkeep"]:
+            "drivers/example_count/example_count.cpp", "algorithms/example/example_print.cpp", "types/.gitkeep", "graphs/trees/.gitkeep"]:
     assert (root / rel).exists(), rel
 
 ignored = (root / ".gitignore").read_text().splitlines()
