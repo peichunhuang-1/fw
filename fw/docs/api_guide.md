@@ -30,9 +30,11 @@
 | 讀檔案當輸入、把結果寫到檔案、記住上次的狀態 | [第 10 節](#10-uri-與-filesystem-plugin) |
 | 接現有的 ROS topic、service、TF、重播 bag | [第 11 節](#11-和-ros-接起來) |
 | 用內建的開關、比較、合併 block | [第 12 節](#12-內建-block) |
-| 查圖檔裡某個鍵的意思和預設值 | [第 13 節](#13-圖檔的每一個鍵) |
-| 看到一則錯誤訊息，想知道怎麼改 | [第 14 節](#14-錯誤訊息對照表) |
-| 快速查語法 | [第 15 節](#15-速查) |
+| **流程、任務、狀態機：先檢查，不行就做別的、做到一半能停** | [第 13 節](#13-行為樹behavior-block) |
+| 匯入、匯出 BehaviorTree.CPP 的 XML | [第 13.8 節](#138-和-behaviortreecppgroot-互通) |
+| 查圖檔裡某個鍵的意思和預設值 | [第 14 節](#14-圖檔的每一個鍵) |
+| 看到一則錯誤訊息，想知道怎麼改 | [第 15 節](#15-錯誤訊息對照表) |
+| 快速查語法 | [第 16 節](#16-速查) |
 
 ---
 
@@ -697,9 +699,9 @@ FW_REGISTER_ALGORITHM(ctx_demo,
 [WARN] [main]: block 'b' reports degraded (exceptions): boom threw: boom at 2
 ```
 
-不會讓行程崩潰。但段錯誤（segfault）接不住，那會讓整個框崩潰，處理方式見[第 13.2 節](#132-框boxes名字)的 `on_crash`。
+不會讓行程崩潰。但段錯誤（segfault）接不住，那會讓整個框崩潰，處理方式見[第 14.2 節](#142-框boxes名字)的 `on_crash`。
 
-框架**不會**因為例外次數多就判定 block 壞掉。如果某種例外代表 block 真的壞了，請自己 `catch` 之後呼叫 `ctx.report(fw::Health::error, "原因")`，並在圖上設 `on_error`，見[第 13.3 節](#133-block-實例blocks名字)。
+框架**不會**因為例外次數多就判定 block 壞掉。如果某種例外代表 block 真的壞了，請自己 `catch` 之後呼叫 `ctx.report(fw::Health::error, "原因")`，並在圖上設 `on_error`，見[第 14.3 節](#143-block-實例blocks名字)。
 
 ---
 
@@ -3016,7 +3018,503 @@ edges:
 
 ---
 
-## 13. 圖檔的每一個鍵
+## 13. 行為樹：behavior block
+
+任務流程（先檢查、不行就去做某件事、做到一半要能停下來、逾時、重試）用一般 block 接很快就變成一團線。這種流程寫成**行為樹**：一個樹檔描述流程，樹裡的每個葉節點是一小段 C++，整棵樹在大圖上是**一個 block**，叫 behavior block。語意照 BehaviorTree.CPP 4（以下簡稱 BT.CPP），會 BT.CPP 的人可以直接套用。
+
+先分清楚兩種 algorithm：
+
+| | 一般 algorithm | BT algorithm |
+|---|---|---|
+| 註冊 | `FW_REGISTER_ALGORITHM...` | `FW_REGISTER_BT_ACTION...`、`FW_REGISTER_BT_CONDITION...` |
+| 放在哪 | 大圖 | 只能放在樹檔 |
+| 什麼時候被呼叫 | 資料到了 | 樹 tick 到它 |
+| 回傳 | `void` | `fw::bt::Status`（SUCCESS、FAILURE、RUNNING） |
+
+兩者放錯地方都是載入錯誤。
+
+### 13.1 完整例子：電量低就回去充電
+
+目標：driver 依序送出電量 50、30、15、10、60、12。電量夠就什麼都不做；不夠就記一次「低電量」，然後開始充電，直到電量回到 50 以上。
+
+```text
+             ┌──────────── charger（behavior block）────────────┐
+bat.level ──►│ Fallback                                          │──► cmd    ──► say
+             │ ├─ battery_ok（電量 >= 20？）                     │──► lows   ──► count
+             │ └─ Sequence                                       │──► status ──► result
+             │    ├─ count_low（lows 加一）                      │
+             │    └─ GoCharge（開始充電，充到 50 為止）          │
+             └───────────────────────────────────────────────────┘
+```
+
+**`drivers/battery/battery.cpp`**
+
+```cpp
+#include <chrono>
+
+#include "fw/fw.hpp"
+
+namespace {
+void battery(fw::DriverContext& ctx) {
+    const int levels[] = {50, 30, 15, 10, 60, 12};
+    for (int k = 0; k < 6; ++k) {
+        if (!ctx.sleep_for(std::chrono::milliseconds(50))) return;
+        ctx.emit("level", levels[k], fw::Time{(k + 1) * 1000000000LL});  // stamped 1 s, 2 s, ...
+    }
+    ctx.eos();
+}
+}  // namespace
+
+FW_REGISTER_DRIVER(battery, OUTPUTS(("level", int)));
+```
+
+**`algorithms/charge/charge.cpp`**：三個 BT algorithm，三種寫法各一個。
+
+```cpp
+#include <string>
+
+#include "fw/fw.hpp"
+
+namespace {
+// Condition: SUCCESS while the battery is at least min
+fw::bt::Status battery_ok(const int& level, const int& min) {
+    return level >= min ? fw::bt::Status::SUCCESS : fw::bt::Status::FAILURE;
+}
+
+// Action with an in-out port: how many times the battery ran low
+fw::bt::Status count_low(fw::InOut<int>& lows) {
+    if (!lows.has_value()) lows.emplace(0);
+    ++*lows;
+    return fw::bt::Status::SUCCESS;
+}
+
+// StatefulAction: start when ticked from IDLE, running while RUNNING, halted when stopped
+struct GoCharge {
+    fw::bt::Status start(const int& level, std::string& cmd) {
+        cmd = "go to dock (level " + std::to_string(level) + ")";
+        return fw::bt::Status::RUNNING;
+    }
+    fw::bt::Status running(const int& level, fw::Optional<std::string>& cmd) {
+        if (level < 50) return fw::bt::Status::RUNNING;  // still charging: cmd not written
+        cmd = "charged (level " + std::to_string(level) + ")";
+        return fw::bt::Status::SUCCESS;
+    }
+    void halted(fw::Optional<std::string>& cmd) { cmd = "stop"; }
+};
+}  // namespace
+
+FW_REGISTER_BT_CONDITION(battery_ok, INPUTS(("level", int, latest), ("min", int, latest)));
+FW_REGISTER_BT_ACTION(count_low, INPUTS(("lows", int, inout)));
+FW_REGISTER_BT_ACTION_CLASS(GoCharge,
+    INPUTS(("level", int, latest)),
+    OUTPUTS(("cmd", std::string)),
+    ON_START(&GoCharge::start, USES("level"), EMITS("cmd")),
+    ON_RUNNING(&GoCharge::running, USES("level"), EMITS("cmd")),
+    ON_HALTED(&GoCharge::halted, EMITS("cmd")));
+```
+
+**`algorithms/charge_print/charge_print.cpp`**：大圖上印結果的一般 algorithm。
+
+```cpp
+#include <cstdio>
+#include <string>
+
+#include "fw/fw.hpp"
+
+namespace {
+void print_cmd(const std::string& s) {
+    std::printf("cmd: %s\n", s.c_str());
+    std::fflush(stdout);
+}
+
+void print_lows(const int& n) {
+    std::printf("lows: %d\n", n);
+    std::fflush(stdout);
+}
+
+void print_status(const fw::Msg<fw::BtStatus>& s) {
+    std::printf("status: %s at tick %llu after %llu tick(s), stamp %.0f s\n",
+                s->result == fw::bt::Status::SUCCESS ? "SUCCESS" : "FAILURE",
+                static_cast<unsigned long long>(s->tick_seq), static_cast<unsigned long long>(s->root_ticks),
+                s.stamp().ns / 1e9);
+    std::fflush(stdout);
+}
+}  // namespace
+
+FW_REGISTER_ALGORITHM(print_cmd, INPUTS(("s", std::string, trigger, QUEUE(16, drop_oldest))));
+FW_REGISTER_ALGORITHM(print_lows, INPUTS(("n", int, trigger, QUEUE(16, drop_oldest))));
+FW_REGISTER_ALGORITHM(print_status, INPUTS(("s", fw::BtStatus, trigger, QUEUE(16, drop_oldest))));
+```
+
+**`graphs/trees/charge.tree.yaml`**：樹檔。
+
+```yaml
+version: 1
+inputs:
+  level: { type: fw/int32, mode: trigger, queue: { depth: 8, policy: drop_oldest } }
+outputs:
+  cmd:  { type: fw/string }
+  lows: { type: fw/int32 }
+root:
+  Fallback:
+    children:
+      - battery_ok: { level: "{level}", min: 20 }
+      - Sequence:
+          children:
+            - count_low: { lows: "{lows}" }
+            - GoCharge: { level: "{level}", cmd: "{cmd}" }
+```
+
+**`graphs/charge.graph.yaml`**：大圖。`charger` 和一般 block 一樣接線，埠來自樹檔的 `inputs` / `outputs`，另有內建輸出 `status`。
+
+```yaml
+version: 1
+ros_distro: humble
+mode: job
+boxes:
+  main:
+    blocks:
+      bat:     { driver: battery }
+      charger: { tree: trees/charge.tree.yaml }
+      say:     { algorithm: print_cmd }
+      count:   { algorithm: print_lows }
+      result:  { algorithm: print_status }
+edges:
+  - bat.level -> charger.level
+  - charger.cmd -> say.s
+  - charger.lows -> count.n
+  - charger.status -> result.s
+```
+
+建置並執行：
+
+```bash
+colcon build && source install/setup.bash
+fw check graphs/charge.graph.yaml
+fw launch graphs/charge.graph.yaml
+```
+
+實際輸出（不同 block 的印出順序可能交錯）：
+
+```text
+graphs/charge.graph.yaml: ok (1 box(es), 5 block(s))
+[fw_container_main-1] status: SUCCESS at tick 1 after 1 tick(s), stamp 1 s
+[fw_container_main-1] status: SUCCESS at tick 2 after 1 tick(s), stamp 2 s
+[fw_container_main-1] lows: 1
+[fw_container_main-1] cmd: go to dock (level 15)
+[fw_container_main-1] cmd: charged (level 60)
+[fw_container_main-1] status: SUCCESS at tick 5 after 3 tick(s), stamp 5 s
+[fw_container_main-1] cmd: go to dock (level 12)
+[fw_container_main-1] lows: 2
+[fw_container_main-1] cmd: stop
+[fw_container_main-1] [INFO] [...] [main]: box 'main': every block has ended (EOS)
+```
+
+逐筆看：
+
+| tick | 電量 | 發生什麼 | 送出 |
+|---|---|---|---|
+| 1 | 50 | `battery_ok` 成功，`Fallback` 成功，root 完成 | `status` SUCCESS |
+| 2 | 30 | 同上 | `status` SUCCESS |
+| 3 | 15 | `battery_ok` 失敗，換 `Sequence`：`count_low` 把 `lows` 加到 1，`GoCharge.start` 回 RUNNING | `lows` 1、`cmd` |
+| 4 | 10 | root 在 RUNNING，`Fallback` 和 `Sequence` 直接接續到 `GoCharge`，`running` 回 RUNNING，沒寫 `cmd` | 無 |
+| 5 | 60 | `running` 回 SUCCESS，整棵樹完成（這一輪共 3 個 tick） | `cmd`、`status` SUCCESS |
+| 6 | 12 | 和 tick 3 一樣開始充電，`lows` 變 2 | `lows` 2、`cmd` |
+| EOS | | 資料結束，框架 halt 整棵樹，RUNNING 的 `GoCharge` 收到 `halted` | `cmd: stop` |
+
+幾個重點：
+
+- **一筆資料 tick 一次**。`level` 是 `trigger`，每筆都從 root 開始 tick 一次。
+- **輸出在葉節點返回時就送出**，不等整棵樹跑完；時間戳記是觸發這次 tick 的那筆資料的（第 5 筆是 5 秒）。
+- **`status` 只在 root 完成時送一筆**，RUNNING 時不送。tick 4 沒有任何輸出就是這個原因。
+- **EOS 時一定 halt**，`halted` 送出的 `cmd` 照樣送到下游。
+
+### 13.2 三種 BT algorithm
+
+| BT.CPP | fw 巨集 | 被呼叫的時機 | 可以回傳 |
+|---|---|---|---|
+| `ConditionNode` | `FW_REGISTER_BT_CONDITION(fn, ...)` 或 `FW_REGISTER_BT_CONDITION_CLASS(Cls, ..., ON_TICK(&Cls::fn))` | 每次被 tick | SUCCESS、FAILURE |
+| `SyncActionNode` | `FW_REGISTER_BT_ACTION(fn, ...)` 或 `FW_REGISTER_BT_ACTION_CLASS(Cls, ..., ON_TICK(&Cls::fn))` | 每次被 tick | SUCCESS、FAILURE |
+| `StatefulActionNode` | `FW_REGISTER_BT_ACTION_CLASS(Cls, ..., ON_START(...), ON_RUNNING(...), ON_HALTED(...))` | 從 IDLE 被 tick 呼叫 start；RUNNING 中被 tick 呼叫 running；RUNNING 中被停下呼叫 halted | SUCCESS、FAILURE、RUNNING（halted 回傳 `void`） |
+
+規則：
+
+- **輸入一律是 `latest`**（或 `inout`，見 13.3）。BT algorithm 不是被資料觸發，是被樹 tick，所以寫 `trigger` / `sync` 是編譯錯誤。
+- **Condition 不能有輸出**、不能寫資源、不能有 `inout`，要寫東西就註冊成 Action。
+- StatefulAction 只有 class 寫法，`ON_START`、`ON_RUNNING`、`ON_HALTED` 三個都要寫，而且不能同時有 `ON_TICK`。
+- `ON_HALTED` 不管輸入有沒有值都會被呼叫，所以它 `USES` 的輸入要宣告成 `fw::Optional`（或 `fw::InOut`）。
+- 可以用的子句：`INPUTS`、`OUTPUTS`、`RESOURCES`、`OPTIONS(THREADS(n))`、`ON_CONFIGURE` / `ON_ACTIVATE` / `ON_DEACTIVATE` / `ON_CLEANUP`。`ON`、`ON_SYNC`、`ON_PERIOD`、`PERIOD`、`ON_EOS`、`CALLS`、`SERVES` 都不行。埠寫 `QUEUE`、`MAX_WAIT`、`STREAM` 是載入錯誤，因為鍵只存最新值。
+- 埠名不能叫 `name`、`child`、`children`，這三個是樹檔的保留字。
+- 回傳不允許的狀態（例如 Condition 回 RUNNING）算 FAILURE，並計入 `bad_status` 統計。IDLE、SKIPPED 由框架設定，節點不能回傳。
+- 樹裡每個葉節點各自一個物件（同一個 class 用兩次就是兩個物件），lifecycle 回呼依樹的前序呼叫。
+
+骨架可以用 `fw scaffold` 產生，`--kind` 是 `bt_action`、`bt_stateful`、`bt_condition`：
+
+```bash
+fw scaffold dock_free --kind bt_condition --input level=fw/int32
+```
+
+```cpp
+// dock_free: written by fw scaffold. Each TODO_ name stops the build until it is replaced.
+// A BT leaf: it runs in tree files only (graphs/trees/*.tree.yaml, §4.13).
+#include "fw/fw.hpp"
+
+namespace {
+fw::bt::Status dock_free(const std::int32_t& level) {
+    // TODO: the condition's work
+    return fw::bt::Status::SUCCESS;
+}
+}  // namespace
+
+FW_REGISTER_BT_CONDITION(dock_free,
+    INPUTS(("level", std::int32_t, latest)));
+```
+
+### 13.3 參數：輸入、輸出、`fw::InOut`
+
+每個埠在樹檔裡接到一個**鍵**（blackboard 上的一格，只存最新值）或填一個常值。
+
+| 參數 | 鍵沒有值時 |
+|---|---|
+| `const T&`、`Msg<T>` | **不呼叫**，直接判 FAILURE，計入 `missing_input` |
+| `fw::Optional<const T&>`、`fw::Optional<Msg<T>>` | 照樣呼叫，自己判斷 |
+| `T&`（輸出） | 返回時一定寫入鍵，不論回傳什麼（同 BT.CPP 的 `setOutput`） |
+| `fw::Optional<T>&`（輸出） | 沒設值就不寫、不送出 |
+| `fw::InOut<T>&` | 照樣呼叫，`has_value()` 為 false |
+
+- **丟出例外**：該節點判 FAILURE，計入 exceptions，**什麼都不寫**；block 轉 degraded。
+- **`fw::InOut<T>`**（BT.CPP 的 `BidirectionalPort`）：在 `INPUTS` 寫 `("lows", int, inout)`，參數是 `fw::InOut<int>&`。它讀改寫同一個鍵，有 `has_value()`、`*`、`->`、`emplace(...)`、`reset()`。返回時 `has_value()` 為 true 就寫回鍵，`reset()` 過就清掉鍵。這個值還被別人持有時（已經送出、被 tap），框架先複製一份給你，否則直接在原處修改。`T` 必須可複製，只有 BT algorithm 能用。
+- **注意**：鍵是唯一持有者時直接改原值，所以函式改到一半丟例外，已改的部分會留在鍵上。要「例外時完全不變」，先改本地副本，最後才寫入 `*io`。
+- 輸入的 `INIT` 照舊可用，它是「這個節點的後備值」，不會寫進鍵。`inout` 埠的初值寫在樹檔的 `blackboard:`。
+
+### 13.4 `FW_ENUM` 與常值
+
+樹檔裡能直接寫成常值的型別：`fw/bool`、`fw/int32`、`fw/int64`、`fw/float32`、`fw/float64`、`fw/string`、`FW_PARAMS` 型別（YAML map）和 `FW_ENUM` 型別（寫名稱）。其他型別寫常值是載入錯誤，要接到鍵。
+
+`FW_ENUM` 讓 `enum class` 有名字可寫，也替它註冊型別 ID（不用另寫 `FW_REGISTER_TYPE`）。下面是把模式寫成 enum、用 `Switch2` 分支的例子，和 13.1 放在同一個專案（沿用 `battery` 與 `print_cmd`）：
+
+**`algorithms/mode/mode.cpp`**
+
+```cpp
+#include <string>
+
+#include "fw/fw.hpp"
+
+namespace learn {
+enum class Mode { AUTO, MANUAL };
+}
+
+FW_ENUM(learn::Mode, "learn/Mode", AUTO, MANUAL)
+
+namespace {
+fw::bt::Status say(const std::string& text, std::string& out) {
+    out = text;
+    return fw::bt::Status::SUCCESS;
+}
+}  // namespace
+
+FW_REGISTER_BT_ACTION(say, INPUTS(("text", std::string, latest)), OUTPUTS(("out", std::string)));
+```
+
+**`graphs/trees/mode.tree.yaml`**
+
+```yaml
+version: 1
+inputs:
+  level: { type: fw/int32, mode: trigger, queue: { depth: 8, policy: drop_oldest } }
+  mode:  { type: learn/Mode, init: AUTO }       # latest: only updates the key
+outputs:
+  cmd: { type: fw/string }
+root:
+  Switch2:
+    variable: "{mode}"
+    case_1: AUTO
+    case_2: MANUAL
+    children:
+      - say: { text: "auto", out: "{cmd}" }
+      - say: { text: "manual", out: "{cmd}" }
+      - AlwaysFailure: {}
+```
+
+**`graphs/mode.graph.yaml`**
+
+```yaml
+version: 1
+ros_distro: humble
+mode: job
+boxes:
+  main:
+    blocks:
+      bat:  { driver: battery }
+      pick: { tree: trees/mode.tree.yaml }
+      say:  { algorithm: print_cmd }
+edges:
+  - bat.level -> pick.level
+  - pick.cmd -> say.s
+```
+
+`fw launch graphs/mode.graph.yaml` 印出六次 `cmd: auto`：`mode` 沒有接線，一直是 `init` 的 `AUTO`。大圖上接一條線到 `pick.mode`，就能從外面切換。
+
+- `FW_ENUM` 只能寫在全域範圍，只收 `enum class`，最多 24 個名稱。
+- enum 是行程內型別，不能跨框。
+- `SwitchN` 有 N+1 個子節點，最後一個是 default；`variable` 沒有值時走 default。case 的名稱不存在是載入錯誤，附 did you mean。
+- `Switch` 用精確相等比較，float 也一樣，所以建議用整數或 enum。
+
+### 13.5 樹檔的每一個鍵
+
+樹檔放在 `graphs/` 底下，檔名以 `.tree.yaml` 結尾（慣例放 `graphs/trees/`）。格式規則和圖檔一樣：不認得的鍵是錯誤，時間要帶單位。
+
+| 鍵 | 意思 |
+|---|---|
+| `version` | 固定 `1` |
+| `inputs.<名字>` | 對外輸入，**名字就是鍵名**。`type`（型別 ID）、`mode`（見下表，預設 `latest`）、`queue`（trigger / wake 必填）、`init`（只限 latest） |
+| `outputs.<名字>` | 對外輸出，名字就是鍵名。`type`。節點寫入這個鍵時送出 |
+| `resources.<名字>` | 資源埠，`type`。大圖照第 7 節接資源。葉節點的資源埠預設接同名的資源，可寫 `atlas: "{map}"` 改接 |
+| `blackboard.<名字>` | 內部鍵：`type`、`init`。跨 tick 保留的狀態放這裡 |
+| `tick` | `{ period: 100ms }`：定時 tick（給本來就以時間為主的樹，例如定期監控） |
+| `sync` | 有 sync 輸入時必填：`{ slop: 20ms }` 或 `{ exact: true }`，只能一組 |
+| `root` | 根節點 |
+
+`inputs` 的 `mode`：
+
+| mode | 資料到了 |
+|---|---|
+| `latest` | 只更新鍵，不 tick |
+| `trigger` | 更新鍵，tick 一次；每筆一次，不合併 |
+| `sync` | 配對成功時更新整組的鍵，tick 一次 |
+| `wake` | 同 trigger，但不算進環的規則與 EOS：用來收回饋（例如 action 的結果），樹的結束不等它 |
+
+**一棵根樹至少要有一個 tick 來源**：trigger、sync、wake 輸入或 `tick: period`。高頻的 trigger（例如 100 Hz 的位姿）會讓樹也 tick 100 次，任務型的樹要自己擋住重跑，例如 root 放 `SkipUnlessUpdated`。
+
+**節點的寫法**：`{ 種類: { ... } }`。Control 的子節點放 `children:`，Decorator 的子節點放 `child:`，葉節點的埠和節點參數放在同一層。每個節點可寫 `name:`（樹內唯一，英數字與底線），沒寫的依前序自動命名（`GoCharge`、`GoCharge_2`），統計與 tap 用這個名字。
+
+**埠的值**：整個字串恰為 `"{名字}"` 是接到鍵，其他都是常值，載入時依埠的型別轉換。
+
+**鍵的型別**：來自 `inputs` / `outputs`、`blackboard:`，或第一個寫入它的埠（前序）；用到同一個鍵的埠必須同型別。
+
+- 樹的 `inputs` 在整棵樹裡**唯讀**，節點寫入它是載入錯誤。
+- `const T&` 輸入沒接鍵、沒常值、也沒 `INIT`：每次都一定失敗，是載入錯誤。
+- 接到一個沒人寫也沒宣告的鍵：`const T&` 是錯誤，`fw::Optional` 是警告。
+
+**內建節點**（語意照 BT.CPP 4.11）：
+
+| 類別 | 節點與參數 |
+|---|---|
+| Control | `Sequence`、`SequenceWithMemory`、`ReactiveSequence`、`AsyncSequence`、`Fallback`、`ReactiveFallback`、`AsyncFallback`、`Parallel`（`success_count` 預設 -1 即全部、`failure_count` 預設 1）、`ParallelAll`（`max_failures` 預設 1）、`IfThenElse`、`WhileDoElse`（2 或 3 個子節點）、`Switch2`～`Switch6`（`variable: "{key}"`、`case_1`…） |
+| Decorator | `Inverter`、`ForceSuccess`、`ForceFailure`、`Repeat`（`num_cycles`）、`RetryUntilSuccessful`（`num_attempts`）、`KeepRunningUntilFailure`、`Timeout`（`duration`，`0` 為不設）、`Delay`（`delay`）、`RunOnce`（`then_skip`）、`SkipUnlessUpdated`、`WaitValueUpdate`（`entry: 鍵名`，不加大括號）、`SubTree` |
+| 葉節點 | BT algorithm；`AlwaysSuccess`、`AlwaysFailure`、`Sleep`（`duration`）、`SetBlackboard`（`value`：常值或 `"{key}"`；`output_key`：鍵名） |
+
+- 內建節點的參數只收常值，不能接鍵（`num_cycles: "{n}"` 是錯誤）。
+- 時間參數用 ROS 時鐘（支援 sim time）。到期時框架自己補一次 tick，所以 `Delay` 後面的節點不用等下一筆資料。
+- 不支援：`Script`、`Precondition` 等 script 類節點、節點上的 pre / post condition（`_skipIf` 等）。條件改用 Condition 加 `IfThenElse` / `Sequence`。
+- fw 沒有 BT.CPP 的 `tickWhileRunning` 輪詢。「做完了沒」要用的資料接成 trigger 或 wake，資料一來就 tick；root 停在 RUNNING 又沒資料進來，就和一般 block 等不到資料一樣，要逾時就包 `Timeout`。
+
+**`SubTree`**：引用另一個樹檔，該樹檔的 `inputs` / `outputs` 就是它的介面：
+
+```yaml
+- SubTree: { tree: trees/approach.tree.yaml, name: approach, goal: "{target}", speed: 0.5 }
+```
+
+- `tree`、`name` 以外的鍵是子樹的埠，`"{key}"` 是別名（同一格，不複製），輸入也可以填常值。沒寫的埠是這個子樹實例私有的鍵。
+- 子樹的內部鍵每個實例一份；子樹裡的節點名稱是 `approach/MoveTo`。
+- 當 SubTree 用時，樹檔的 `mode`、`queue`、`tick`、`sync` 沒有作用（tick 來自父樹），`fw check` 會給 note。
+- 樹檔之間循環引用是載入錯誤，訊息列出整條鏈。
+
+### 13.6 放到大圖上
+
+```yaml
+charger: { tree: trees/charge.tree.yaml }   # relative to graphs/
+```
+
+- 埠來自樹檔：`inputs` 是輸入、`outputs` 是輸出、`resources` 是資源埠，另有內建輸出 **`status`**（型別 `fw/BtStatus`，C++ `fw::BtStatus`：`result`、`tick_seq`、`root_ticks`），root 每完成一輪送一筆，可以不接。所以樹的對外埠、鍵、資源都不能叫 `status`（葉節點自己的埠可以）。
+- 佇列寫在樹檔，大圖上的 tree block 寫 `queue:` 是錯誤。
+- 同一個樹檔用兩次就是兩個實例，各有自己的 blackboard。整棵樹在 block 所在的框裡執行。
+- **一次只跑一個 tick**：所有 tick（資料、計時器、`period`）排進同一個佇列依序執行，對排程器來說它是不可重入的 block。
+- **activate**：整棵樹 IDLE，blackboard 清空後套用 `init`。**deactivate**：先 halt 整棵樹（RUNNING 的節點收到 `ON_HALTED`），再清空 blackboard。所以重新 activate 等於重新開始，和一般 block 保留 latest 值不同。
+- **EOS**：所有 trigger 與 sync 輸入都結束、而且沒有 `tick: period` 時才結束：跑完佇列裡的 tick → 取消沒到期的計時器 → halt 整棵樹 → 送 EOS。有 `period` 的樹不會結束。
+- `on_error` 作用在整個 behavior block；`restart` 會 halt、重建所有葉節點，再 configure、activate。
+- **資源**：每個 tick 取一次鎖。`writer_pref` 會讓整個 tick 都擋住其他寫入者，建議用 `versioned`：tick 開始時固定一個版本，寫入的節點返回時就發布，同一個 tick 後面的節點看得到。
+
+### 13.7 看執行狀況：統計與 tap
+
+- **統計**（`fw_agent` 推給編輯器）：每個節點的狀態、最後一次的結果、最後被 tick 的序號、各狀態次數、`missing_input`、`bad_status`、exceptions；每個鍵的值、寫入次數與時間戳記；root 已 RUNNING 多久。
+- **在 VS Code 裡**：`*.tree.yaml` 開成樹分頁（控制視圖與資料視圖），從大圖雙擊 tree block 開啟就綁定那個實例，執行中依狀態上色。操作見 [`usage.md` 第 8 節](usage.md#8-行為樹behavior-block)。
+- **tap**（寫在大圖的 `taps:`）：
+
+```yaml
+taps:
+  - { trace: charger, publish: true }      # every tick's status changes: /fw/tap/<box>/charger/_trace (BtTrace),
+                                           # plus /fw/tap/<box>/charger/_tree_info (BtTreeInfo) at each activate
+  - { key: nav/pose, publish: true }       # every write of a key: /fw/tap/<box>/nav/_key/pose
+```
+
+子樹裡的鍵寫 `nav/approach/target`。鍵的 tap 和輸出的 tap 一樣，型別要有 .msg 形式或 view（例如 `geometry_msgs/msg/PoseStamped`）。`fw/int32` 這類內建型別和行程內型別都不行，13.1 的 `charger/lows` 實際會得到：
+
+```text
+error: tap: tap on key 'charger/lows': it holds 'fw/int32', which has no .msg form or view (or was built without ROS 2), so it cannot be serialized for a tap
+```
+
+要看這種鍵，用統計（編輯器的資料視圖），或在樹裡寫到一個 ROS 型別的輸出。
+
+### 13.8 和 BehaviorTree.CPP、Groot 互通
+
+```bash
+fw bt export graphs/trees/charge.tree.yaml -o charge.xml   # without -o: to stdout
+fw bt import nav.xml graphs/trees                           # each <BehaviorTree> becomes a tree file
+```
+
+13.1 的樹匯出的結果：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<root BTCPP_format="4" main_tree_to_execute="charge">
+    <BehaviorTree ID="charge">
+        <!-- fw: what only fw tree files have; fw bt import restores it
+inputs:
+  level: { type: fw/int32, mode: trigger, queue: { depth: 8, policy: drop_oldest } }
+outputs:
+  cmd:  { type: fw/string }
+  lows: { type: fw/int32 }
+-->
+        <Fallback name="Fallback">
+            <battery_ok name="battery_ok" level="{level}" min="20"/>
+            <Sequence name="Sequence">
+                <count_low name="count_low" lows="{lows}"/>
+                <GoCharge name="GoCharge" level="{level}" cmd="{cmd}"/>
+            </Sequence>
+        </Fallback>
+    </BehaviorTree>
+    <TreeNodesModel>
+        <Condition ID="battery_ok">
+            <input_port name="level" type="fw/int32"/>
+            <input_port name="min" type="fw/int32"/>
+        </Condition>
+        <Action ID="count_low">
+            <inout_port name="lows" type="fw/int32"/>
+        </Action>
+        <Action ID="GoCharge">
+            <input_port name="level" type="fw/int32"/>
+            <output_port name="cmd" type="fw/string"/>
+        </Action>
+    </TreeNodesModel>
+</root>
+```
+
+- **對應**：`ID="nav"` 存成 `nav.tree.yaml`，`ID="common/park"` 存成 `common/park.tree.yaml`。`msec` / `delay_msec` 換成 `duration` / `delay`。
+- **已存在的檔案**：任何一個目標檔已存在就一個都不寫，加 `--force` 才覆寫。`--json` 輸出結構化報告。
+- **要自己補的**：BT.CPP 的樹沒有對外介面，匯入的根樹沒有 `inputs:`，`fw check` 會報「沒有 tick 來源」。報告列出「有節點讀、沒有節點寫」的鍵，當作補 `inputs:` 的參考。
+- **找不到的葉節點**：照原樣寫入，`fw check` 會報錯；報告附上 `fw scaffold` 指令（XML 有 TreeNodesModel 時，埠的方向和型別都填好）。
+- **不支援**：`Script`（留成佔位節點）、`Precondition` 等 script 類節點、pre / post condition、`@key`、內建參數接鍵、`BTCPP_format="3"`（先用 Groot2 轉成 4 版）。遇到 `Script` 以外的這些，整份都不寫，所有問題一次列出，附行號。
+- **來回**：fw 才有的段落以 `<!-- fw: ... -->` 註解放在每個 `<BehaviorTree>` 裡，再匯入時原樣還原。**Groot2 存檔時是否保留這段註解沒有驗證過**，不保留時這些段落要重補。
+
+匯出的 XML 實際用 BehaviorTree.CPP 4.10 建樹並 tick 過（Linux 自動測試 `bt_cpp_interop`，葉節點用假的實作），BT.CPP 4.10 `examples/` 裡的 XML 能匯入、再匯出、再被 BT.CPP 讀回。已知的兩個缺口：
+
+- **子資料夾裡的樹**：`graphs/trees/common/park.tree.yaml` 匯出的 ID 是 `common/park`，BT.CPP 4.10 不接受 ID 含 `/`（`Model name 'common/park' contains forbidden character '/'`）。要給 BT.CPP 用的樹，先放在 `graphs/trees/` 底下一層。
+- **沒有 ID 的 `<BehaviorTree>`**：BT.CPP 在只有一棵樹時允許不寫 `ID`，fw 要求寫（`<BehaviorTree> needs ID`），因為 ID 決定樹檔的檔名。匯入前自己補上 `ID="..."`。
+
+---
+
+## 14. 圖檔的每一個鍵
 
 **不認得的鍵一律是錯誤**，會附行列號和 did you mean，不會被默默忽略。時間一律要帶單位（`ns`、`us`、`ms`、`s`、`m`、`h`），只寫數字是錯誤：
 
@@ -3024,7 +3522,7 @@ edges:
 graphs/x.graph.yaml:6:19: box 'main' stop_timeout is a duration with a unit (ns, us, ms, s, m, h), e.g. 500ms, not '5'
 ```
 
-### 13.1 最外層
+### 14.1 最外層
 
 | 鍵 | 必填 | 意思 |
 |---|---|---|
@@ -3039,14 +3537,14 @@ graphs/x.graph.yaml:6:19: box 'main' stop_timeout is a duration with a unit (ns,
 
 `mode: job` 接了永遠不會結束的來源時會警告。
 
-### 13.2 框（`boxes.<名字>`）
+### 14.2 框（`boxes.<名字>`）
 
 框名只能英數字與底線，字母開頭，不能叫 `tap`。
 
 | 鍵 | 預設 | 意思 |
 |---|---|---|
-| `blocks` | | 第 13.3 節。實例名稱整張圖唯一 |
-| `resources` | | 第 13.4 節 |
+| `blocks` | | 第 14.3 節。實例名稱整張圖唯一 |
+| `resources` | | 第 14.4 節 |
 | `workers` | 2 | 執行 handler 的執行緒數 |
 | `stop_timeout` | 5s | 停止時最多等多久，超過結束碼 3 |
 | `eos_timeout` | 5s | 跨框資料結束後等最後一筆多久 |
@@ -3070,13 +3568,14 @@ priority: { realtime: 50, cpus: [2, 3], lock_memory: true }
 
 `nice`（-20 到 19）與 `realtime`（1 到 99，軟即時）擇一。權限不足時是載入錯誤，容器要加 `--cap-add=SYS_NICE --ulimit rtprio=99`。macOS 不支援 `realtime`、`cpus`、`lock_memory`。
 
-### 13.3 block 實例（`blocks.<名字>`）
+### 14.3 block 實例（`blocks.<名字>`）
 
-種類鍵三選一，要和註冊方式相同。寫錯會得到 `'numbers' is a driver; write 'driver: numbers'`。
+種類鍵（`algorithm`、`driver`、`ros`、`tree`）四選一，要和註冊方式相同。寫錯會得到 `'numbers' is a driver; write 'driver: numbers'`。
 
 | 鍵 | 適用 | 意思 |
 |---|---|---|
 | `algorithm` / `driver` / `ros` | 全部 | 註冊名稱 |
+| `tree` | behavior block | 樹檔，相對於 `graphs/`（第 13 節）。不能寫 `queue`、`max_wait`：佇列寫在樹檔 |
 | `threads` | algorithm | 覆寫 `THREADS` |
 | `queue` | 輸入埠 | `{ 埠: 深度 }` 或 `{ 埠: { depth: n, policy: drop_oldest } }` |
 | `max_wait` | 輸入埠 | `{ 埠: 50ms }` 或 `{ 埠: unbounded }` |
@@ -3103,7 +3602,7 @@ error: block 'o': on_error: restart needs restart_backoff (how long to wait befo
 
 ROS 邊界 block 和宣告 `RESTART_PROCESS` 的 block 不能設 `restart`。
 
-### 13.4 資源（`boxes.<名字>.resources.<名字>`）
+### 14.4 資源（`boxes.<名字>.resources.<名字>`）
 
 | 鍵 | 意思 |
 |---|---|
@@ -3115,7 +3614,7 @@ ROS 邊界 block 和宣告 `RESTART_PROCESS` 的 block 不能設 `restart`。
 | `create_if_missing`、`backup_on_open`、`keep` | 第 7.7 節、第 7.11 節 |
 | `after_crash`、`copy_on_open`、`validate` | 只限 `fw::File`，第 7.11 節 |
 
-### 13.5 連線（`edges`）
+### 14.5 連線（`edges`）
 
 ```yaml
 edges:
@@ -3137,7 +3636,7 @@ edges:
 
 跨框 QoS 預設是合理值，只有要覆寫時才需要字典寫法。
 
-### 13.6 結束碼
+### 14.6 結束碼
 
 | 碼 | 意思 |
 |---|---|
@@ -3152,11 +3651,11 @@ edges:
 
 ---
 
-## 14. 錯誤訊息對照表
+## 15. 錯誤訊息對照表
 
 **編譯錯誤很長，請往上找 `fw:` 開頭的那一行**，那才是真正的原因。
 
-### 14.1 編譯時
+### 15.1 編譯時
 
 | 訊息（`fw:` 之後） | 原因 | 改法 |
 |---|---|---|
@@ -3190,6 +3689,17 @@ edges:
 | `FW_COW_TYPE members may only be...` | 有 `vector` 等成員 | 第 7.8 節 |
 | `FW_COW_TYPE must list every member...` | 漏列或順序錯 | 全部列出，依宣告順序 |
 | `a plugin's write port declares its QUEUE` | plugin 寫入埠沒寫 `QUEUE` | 加上 |
+| `the inputs of a BT algorithm are latest or inout` | BT algorithm 的輸入寫了 `trigger` / `sync` | 改 `latest`（第 13.2 節） |
+| `ON, ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, PERIOD, ON_EOS, CALLS and SERVES are not for tree leaves` | BT algorithm 用了一般 block 的子句 | 移除 |
+| `a BT algorithm's function returns fw::bt::Status` | 函式回傳 `void` | 回傳 `fw::bt::Status` |
+| `ON_HALTED returns void` | `halted` 回傳了狀態 | 改 `void` |
+| `ON_HALTED is called whether its inputs have values or not` | `halted` 的輸入寫成 `const T&` | 改 `fw::Optional<const T&>` |
+| `declares ON_START, ON_RUNNING and ON_HALTED, all three` | StatefulAction 少寫一個，或又寫了 `ON_TICK` | 三個都寫，不寫 `ON_TICK` |
+| `a BT condition has no outputs` | Condition 有 `OUTPUTS` | 改註冊成 Action |
+| `name, child and children are reserved words` | 埠名用了樹檔的保留字 | 改名 |
+| `an inout port binds to an fw::InOut<T>& parameter` | `inout` 埠的參數不是 `fw::InOut<T>&` | 改參數 |
+| `inout ports (fw::InOut<T>) belong to BT algorithms` | 一般 algorithm 用了 `inout` | 只有 BT algorithm 能用 |
+| `FW_ENUM takes an enum class` | `FW_ENUM` 用在一般 `enum` | 改 `enum class` |
 
 **沒有 `fw:` 的訊息：**
 
@@ -3200,7 +3710,7 @@ edges:
 | `fw manifest: cannot load ...: undefined symbol: ...` | 有宣告但沒實作，或忘了在 `fw_add_blocks(LIBRARIES ...)` 列函式庫 |
 | `fw manifest: ...: duplicate block name: 'x'` | 兩個 block 註冊了同一個名字 |
 
-### 14.2 `fw check` 或啟動時
+### 15.2 `fw check` 或啟動時
 
 | 訊息 | 原因 |
 |---|---|
@@ -3216,6 +3726,14 @@ edges:
 | `R1: cycle without a latest connection` | 環上全是 trigger |
 | `R2: latest input ... is on a cycle` | 環上的 latest 沒初值 |
 | `... changed since its launch file was generated; regenerate it with fw launch` | 改圖之後用了舊的 launch 檔，重新 `fw launch` |
+| `block 'c': 'battery_ok' is a BT algorithm; it goes in a tree file (graphs/trees/*.tree.yaml), not in the graph` | BT algorithm 放在大圖上，要放進樹檔 |
+| `input 'level' is trigger, so it needs a queue (queue: { depth: 4, policy: drop_oldest })` | 樹檔的 trigger / wake 輸入沒寫 `queue` |
+| `the tree has no tick source: give it a trigger, sync or wake input, or tick: { period: <duration> }` | 樹的輸入都是 `latest`，或 `mode` 沒寫（預設 `latest`）；匯入的 XML 一定會遇到 |
+| `battery_ok.min is a const T& input with no INIT, and the tree neither connects it nor gives a value` | 葉節點的必要輸入沒接、沒常值 |
+| `count_low.lows writes 'level', an input of ...; a tree's inputs are read-only inside it` | 節點寫入樹的對外輸入 |
+| `key 'c' is fw/string (GoCharge.cmd), but battery_ok.level is fw/int32; a key has one type` | 同一個鍵接了不同型別的埠 |
+| `trees/x.tree.yaml: cannot read the tree file` | `tree:` 的路徑錯，它相對於 `graphs/`，不是相對於圖檔 |
+| `tap on key 'charger/lows': it holds 'fw/int32', which has no .msg form or view` | 鍵的型別不能 tap（第 13.7 節） |
 
 警告（不會阻止啟動，但通常代表寫錯）：
 
@@ -3226,7 +3744,7 @@ edges:
 | `R5: trigger input 'b.a' is on a cycle with queue depth 1; feedback events may be dropped` | 環上佇列太小 |
 | `input 'o.n' has queue depth 1 but its upstream declares STREAM(100)` | 下游佇列太小 |
 
-### 14.3 程式跑了但沒反應
+### 15.3 程式跑了但沒反應
 
 | 現象 | 先查 |
 |---|---|
@@ -3238,12 +3756,15 @@ edges:
 | job 永遠不結束 | 有 driver 沒呼叫 `ctx.eos()`，或接了 ROS 輸入 |
 | 改了 YAML 沒效果 | 該參數只在 `ON_CONFIGURE` 用；或 `fw params diff` 有暫存 |
 | 按 Ctrl-C 很久才停 | driver 卡在沒有逾時的 `read()` |
+| 樹一直沒有輸出 | 葉節點的必要輸入（`const T&`）一直沒值，每次都 FAILURE：看統計的 `missing_input` |
+| 樹的 root 停在 RUNNING | 沒有新資料進來，fw 不輪詢（第 13.5 節）。接 trigger / wake，或包 `Timeout` |
+| `status` 沒有送出 | root 還在 RUNNING，或回傳 SKIPPED；只有完成（SUCCESS / FAILURE）才送 |
 
 更多除錯方法請看 [`usage.md` 第 9 節](usage.md#9-除錯)。
 
 ---
 
-## 15. 速查
+## 16. 速查
 
 ### 哪個巨集接受哪些子句
 
@@ -3278,6 +3799,12 @@ FW_REGISTER_FILE_VALIDATOR("name", &fn)
 FW_REGISTER_TYPE(T, "pkg/Name" [, RosMsg | VIEW(RosMsg, &fn)])
 FW_PARAMS(T, GROUP("g", PERSIST(ask|never) [, APPLY(immediate)], FIELD(...)), FIELD(m, DEFAULT(v), RANGE(a, b), DESC("..."), KEY("k")))
 FW_COW_TYPE(T, member, member, ...);
+FW_REGISTER_BT_ACTION(fn, INPUTS(...), RESOURCES(...), OUTPUTS(...), OPTIONS(THREADS(n)));
+FW_REGISTER_BT_ACTION_CLASS(Cls, ..., ON_TICK(&Cls::fn, USES(...), EMITS(...)));
+FW_REGISTER_BT_ACTION_CLASS(Cls, ..., ON_START(...), ON_RUNNING(...), ON_HALTED(...));   // StatefulAction
+FW_REGISTER_BT_CONDITION(fn, INPUTS(...), RESOURCES((..., read)));
+FW_REGISTER_BT_CONDITION_CLASS(Cls, ..., ON_TICK(...));
+FW_ENUM(T, "pkg/Name", NAME, NAME, ...)
 ```
 
 ### 埠
@@ -3285,6 +3812,7 @@ FW_COW_TYPE(T, member, member, ...);
 ```cpp
 ("名字", T, trigger [, QUEUE(n, drop_oldest|drop_newest)] [, MAX_WAIT(t|fw::unbounded)])
 ("名字", T, latest  [, INIT(值)])
+("名字", T, inout)                              // BT algorithms: fw::InOut<T>&
 ("名字", T, sync    [, QUEUE(...)])
 ("名字", T [, STREAM(n)])                       // output
 ("名字", T [, GUARANTEED])                      // a plugin's output
@@ -3306,12 +3834,16 @@ FW_COW_TYPE(T, member, member, ...);
 | 資源 write | `fw::Write<T>` |
 | 資源 NONBLOCKING | `fw::Optional<fw::Read<T>>` |
 | `fw::File` | `const fw::File&`（read）、`fw::File&`（read_write） |
+| BT algorithm 的 `inout` | `fw::InOut<T>&`（handler 回傳 `fw::bt::Status`，`ON_HALTED` 回傳 `void`） |
 
 ### 指令
 
 ```text
 fw new <name>                                  new project
 fw scaffold <name> --kind algorithm|driver [--input p=T] [--output p=T] [--resource p=T] [--class]
+fw scaffold <name> --kind bt_action|bt_stateful|bt_condition [--input p=T] [--inout p=T] [--output p=T]
+fw bt import <xml> <dir under graphs/> [--force] [--json]
+fw bt export <tree.yaml> [-o <xml>] [--json]
 fw check <graph>                               check without running
 fw launch <graph>                              run
 fw manifest                                    list every block (JSON)
@@ -3325,7 +3857,7 @@ fw data restore data://<file> --backup <n>
 
 ---
 
-## 16. 已知問題與未實跑的部分
+## 17. 已知問題與未實跑的部分
 
 ### 從舊版留下來的備份
 
@@ -3344,5 +3876,8 @@ macOS 上用 Docker Desktop bind mount 時，舊版 fw 做的備份在容器內�
 | `fw::WorkingSet` | 沒有教，見 plan §4.8 |
 | `on_crash: restart` | [`usage.md` 第 9 節](usage.md#崩潰) 有實測輸出 |
 | `priority` | `tests/test_priority.cpp` |
+| 行為樹的 `taps:`（trace 與鍵）實際送出的內容；13.1 的 trace tap 只跑過 `fw check` | `tests/test_behavior.cpp`、`test_editor.sh` 的 e2e（經真的 `fw_agent` 開 trace 與鍵的 tap） |
+| 樹檔的 `resources:`、`sync:`、`tick: period`、`wake` 輸入 | `tests/test_behavior.cpp` |
+| Groot2 編輯後再匯入（`<!-- fw: -->` 註解是否保留） | 沒有驗證過 |
 
 規則的完整定義在 `robot-framework-plan.md`，附錄 A 是 API，附錄 B 是圖的鍵，附錄 C 是所有載入檢查。

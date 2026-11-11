@@ -1,8 +1,12 @@
 #pragma once
 
+#include "fw/bt.hpp"
+#include "fw/bt_msgs.hpp"
 #include "fw/container.hpp"
 #include "fw/descriptor.hpp"
 #include "fw/driver.hpp"
+#include "fw/enum.hpp"
+#include "fw/literal.hpp"
 #include "fw/msg.hpp"
 #include "fw/optional.hpp"
 #include "fw/params.hpp"

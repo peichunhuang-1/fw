@@ -17,13 +17,14 @@ def check(cond, what):
 
 m = json.load(open(sys.argv[1]))
 blocks = {b["name"]: b for b in m["blocks"]}
-check(sorted(blocks) == ["PoseCount", "PoseGlobal", "PoseTally", "flatten", "pose_burst", "pose_crash", "pose_in", "pose_offset",
-                         "pose_out", "pose_relay", "scan_in",
+check(sorted(blocks) == ["PoseCount", "PoseGlobal", "PoseTally", "StatusTally", "flatten", "pose_burst", "pose_crash", "pose_in",
+                         "pose_offset", "pose_ok", "pose_out", "pose_relay", "scan_in",
                          "slow_relay", "tf_pub", "trigger_in", "trigger_out"],
       "blocks: %s" % sorted(blocks))
+check(blocks["pose_ok"].get("bt_kind") == "condition", "a BT condition in the manifest: %s" % blocks["pose_ok"])
 types = {t["name"]: t for t in m["types"]}
 check(types["sample/Pose2"] == {"name": "sample/Pose2", "wire": None, "stamped": False,
-                                "view": "geometry_msgs/msg/Point"}, "view type: %s" % types.get("sample/Pose2"))
+                                "view": "geometry_msgs/msg/Point", "enum": None}, "view type: %s" % types.get("sample/Pose2"))
 check(types["geometry_msgs/msg/PoseStamped"]["wire"] == "geometry_msgs/msg/PoseStamped"
       and types["geometry_msgs/msg/PoseStamped"]["stamped"], "stamped .msg type")
 check(blocks["flatten"]["ros"] is None, "algorithm has no ros")

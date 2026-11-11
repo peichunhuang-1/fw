@@ -1,6 +1,7 @@
 // What the canvas shows of a running graph (§4.9). The agent forwards each box's statistics as they are; the numbers on
 // the page come from here, separate from the page so that a test can run it without one.
 import type { GraphEdge, GraphView } from "./protocol";
+import type { TreeStatsJson } from "./tree_live";
 
 interface Latency { count: number; mean_ns: number; p95_ns: number; max_ns: number }
 
@@ -15,6 +16,7 @@ export interface BoxStatsJson {
   health: { block: string; health: string; message: string; sources: { source: string; health: string; message: string }[]; restarts: number }[];
   taps: { block: string; port: string; record: boolean; publish: boolean }[];
   resources: { name: string; reads: number; writes: number; version: number; wait: Latency; hold: Latency }[];
+  trees?: TreeStatsJson[];  // behavior blocks (§4.13); none from an fw before M8
 }
 
 export interface LiveSample {

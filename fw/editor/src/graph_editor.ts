@@ -6,10 +6,10 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { AgentClient } from "./agent_client";
 import type { BoxInfo, CrashRecord } from "./agent_client";
-import { runCheck } from "./check";
-import type { CheckDiagnostic } from "./check";
+import { runCheck, runGraphCheckFiles, runTreeCheck } from "./check";
+import type { CheckDiagnostic, TreeInfo } from "./check";
 import { replaceCandidates, scaffoldArgs } from "./block_ports";
-import type { ReplaceCandidate } from "./block_ports";
+import type { ReplaceCandidate, TreeCandidate } from "./block_ports";
 import { lastLine, runFw } from "./fw_process";
 import { addBlock, addBox, addEdge, addResource, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock } from "./graph_edits";
 import type { EditResult } from "./graph_edits";
@@ -24,17 +24,29 @@ import { configFilesOf, pendingGroups } from "./pending_view";
 import type { ParamsResult, ParamsUnit, PendingGroup, PendingLine } from "./pending_view";
 import type { NewProject } from "./new_project";
 import { ProjectEnv } from "./project_env";
-import type { FromWebview, GraphView, PaletteItem, Probe, Problem, ThreadBudget, ToWebview } from "./protocol";
+import type { FromWebview, GraphView, PaletteItem, Probe, Problem, TapKind, ThreadBudget, ToWebview } from "./protocol";
 import { runView } from "./run_state";
+import type { BtXml } from "./bt_xml";
+import type { TreeEditor } from "./tree_editor";
+import { treeRelative } from "./tree_editor";
+import { blockTrees, tapRequest, treeInstances } from "./tree_live";
+import type { TreeInstance } from "./tree_live";
+import { TREE_VIEW_TYPE } from "./tree_protocol";
+import { listTreeFiles, treeBlockName, treePaletteItems } from "./tree_files";
+import { parse as parseYaml } from "yaml";
 
 const CHECK_DEBOUNCE_MS = 300;
 const MANIFEST_POLL_MS = 1000;
 const PARAMS_REFRESH_MS = 250;  // an algorithm can propose on every frame
+const TREE_CHECKS_AT_ONCE = 4;  // Replace reads every tree file's interface
 export const VIEW_TYPE = "fw.graph";
 
-export function toVscodeDiagnostic(d: CheckDiagnostic, doc: vscode.TextDocument): vscode.Diagnostic {
+// doc: the file the diagnostic is placed in, when it is open here (a tree file's may not be: the line is kept as is)
+export function toVscodeDiagnostic(d: CheckDiagnostic, doc: vscode.TextDocument | null): vscode.Diagnostic {
   let range = new vscode.Range(0, 0, 0, 0);
-  if (d.line > 0 && d.line <= doc.lineCount) {
+  if (!doc && d.line > 0) {
+    range = new vscode.Range(d.line - 1, Math.max(d.column - 1, 0), d.line - 1, Number.MAX_SAFE_INTEGER);
+  } else if (doc && d.line > 0 && d.line <= doc.lineCount) {
     const line = doc.lineAt(d.line - 1);
     const start = Math.min(Math.max(d.column - 1, line.firstNonWhitespaceCharacterIndex), line.range.end.character);
     range = new vscode.Range(d.line - 1, start, d.line - 1, line.range.end.character);
@@ -70,6 +82,11 @@ export class GraphSession {
   private running: AbortController | undefined;
   private watcher: vscode.FileSystemWatcher | undefined;
   private watching = "";
+  private treeUris = new Set<string>();  // tree files this graph's check placed diagnostics in (§4.13)
+  private checked: Problem[] | null = null;  // the last check's diagnostics; null: it has not run
+  private treeInfos: TreeInfo[] = [];        // and the tree files it read (K5)
+  private treeFiles: string[];                // every tree file of the project, for the palette (S6e E1)
+  private treeWatcher: vscode.FileSystemWatcher;
   private manifestTimer: NodeJS.Timeout | undefined;
   private probes = new Map<number, (value: unknown) => void>();
   private nextProbe = 1;
@@ -120,6 +137,17 @@ export class GraphSession {
     this.saved = vscode.workspace.onDidSaveTextDocument((d) => {
       if (d.uri.toString() === doc.uri.toString()) this.pruneLayout();
     });
+    const graphs = path.join(projectRoot(doc.uri.fsPath), "graphs");
+    this.treeFiles = listTreeFiles(graphs);
+    this.treeWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(graphs), "**/*.tree.yaml"));
+    const relist = () => {
+      const now = listTreeFiles(graphs);
+      if (now.join("\n") === this.treeFiles.join("\n")) return;
+      this.treeFiles = now;
+      this.post(this.paletteMessage());
+    };
+    this.treeWatcher.onDidCreate(relist);
+    this.treeWatcher.onDidDelete(relist);
     this.reparse();
     void this.loadProject();
     this.stopFollowing = editor.runChanged((run) => {
@@ -211,7 +239,9 @@ export class GraphSession {
           void this.clearCrashes();
           break;
         case "tap":
-          void this.tap(m);
+          void this.tap(m).then((r) => {
+            if (r.error) this.post({ type: "editResult", error: r.error });
+          });
           break;
       }
     });
@@ -224,8 +254,28 @@ export class GraphSession {
   documentChanged() {
     this.reparse();
     this.publishRun();
+    this.treeTextChanged();
+    this.editor.trees?.graphChanged(this);
+  }
+
+  // A tree file this graph may use changed (K4): its check reads the unsaved text
+  treeTextChanged() {
     clearTimeout(this.debounce);
     this.debounce = setTimeout(() => void this.check(), CHECK_DEBOUNCE_MS);
+  }
+
+  // The instances of behavior blocks in this graph, SubTrees included (S6d L1)
+  get treeInstances(): TreeInstance[] {
+    return treeInstances(blockTrees(this.doc.getText()), this.treeInfos);
+  }
+
+  // What the last check said of a tree file (relative to graphs/), load-time checks included; null: it has not run
+  treeProblems(rel: string): Problem[] | null {
+    return this.checked === null ? null : this.checked.filter((d) => d.file === rel);
+  }
+
+  get tapsRefused(): (TapRefused & { pid: number })[] {
+    return [...this.refused.values()];
   }
 
   setupChanged() {
@@ -243,7 +293,36 @@ export class GraphSession {
     await this.edit((text) => (side === "in" ? addEdge(text, uriText, ours) : addEdge(text, ours, uriText)));
   }
 
+  // Whether this graph's check put diagnostics in that tree file
+  placesDiagnosticsIn(uri: vscode.Uri): boolean {
+    return this.treeUris.has(uri.toString());
+  }
+
+  // A behavior block's tree file (relative to graphs/), as the graph text writes it (§4.13)
+  private treeOf(node: string): string | null {
+    let doc: unknown;
+    try {
+      doc = parseYaml(this.doc.getText());
+    } catch {
+      return null;
+    }
+    const obj = (v: unknown) => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+    for (const box of Object.values(obj(obj(doc).boxes))) {
+      const tree = obj(obj(obj(box).blocks)[node]).tree;
+      if (typeof tree === "string") return tree;
+    }
+    return null;
+  }
+
   async openNode(node: string) {
+    const tree = this.treeOf(node);
+    if (tree !== null) {  // a behavior block opens its tree file in the tree editor (K1)
+      const file = path.join(projectRoot(this.doc.uri.fsPath), "graphs", tree);
+      if (!fs.existsSync(file)) return this.tell(`Tree file not found: ${file}`);
+      await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), TREE_VIEW_TYPE);
+      this.editor.trees?.session(vscode.Uri.file(file))?.bind({ graph: this.doc.uri.fsPath, instance: node });  // K2
+      return;
+    }
     const block = this.lastGraph?.blocks.find((candidate) => candidate.id === node);
     if (block) {
       const source = block.source;
@@ -273,9 +352,11 @@ export class GraphSession {
     this.watcher?.dispose();
     clearInterval(this.manifestTimer);
     this.layoutWatcher.dispose();
+    this.treeWatcher.dispose();
     this.saved.dispose();
     this.stopFollowing.dispose();
     this.editor.diagnostics.delete(this.doc.uri);
+    for (const u of this.treeUris) this.editor.diagnostics.delete(vscode.Uri.parse(u));
   }
 
   // Tests look at the page through this; see webview/test_probe.ts. A page still loading misses the question: null.
@@ -301,7 +382,7 @@ export class GraphSession {
   }
 
   private reparse() {
-    const parsed = parseGraph(this.doc.getText(), this.manifest, this.layout);
+    const parsed = parseGraph(this.doc.getText(), this.manifest, this.layout, this.treeInfos);
     if (parsed.graph) this.lastGraph = parsed.graph;
     this.shown = { type: "graph", graph: parsed.graph, parseError: parsed.error };
     this.post(this.shown);
@@ -338,6 +419,7 @@ export class GraphSession {
   liveSample(sample: LiveSample) {
     this.live.set(sample.pid, sample);
     this.post({ type: "live", sample });
+    this.editor.trees?.liveSample(this, sample);
   }
 
   // Only what the agent says runs. With no agent the numbers would stay as they were, as if nothing changed.
@@ -347,6 +429,7 @@ export class GraphSession {
       if (running.has(pid)) continue;
       this.live.delete(pid);
       this.post({ type: "liveGone", pid });
+      this.editor.trees?.liveGone(this, pid);
     }
     let less = false;
     for (const [key, r] of this.refused) {
@@ -425,11 +508,13 @@ export class GraphSession {
     return { type: "taps", refused: [...this.refused.values()].map(({ target, which, why }) => ({ target, which, why })), failed };
   }
 
-  // Only what runs changes, not the file; a refused switch stays off until the box next starts (§4.9)
-  private async tap(m: { pid: number; kind: "output" | "resource"; target: string; which: TapSwitch; record: boolean; publish: boolean }) {
+  // Only what runs changes, not the file; a refused switch stays off until the box next starts (§4.9). A tree tab asks
+  // through here too (S6d L8), so the refusals are one list. ok: it was done; error: why it could not be asked.
+  async tap(m: { pid: number; kind: TapKind; target: string; which: TapSwitch; record: boolean; publish: boolean }): Promise<{ ok: boolean; error: string | null }> {
     const failed = (why: string | null) => {
-      if (why) this.post({ type: "editResult", error: why });
       this.post(this.tapsMessage(m.target));
+      this.editor.trees?.tapsChanged(this);
+      return { ok: false, error: why };
     };
     const periodKey = `${m.pid}\0${m.target}`;
     let period: number | undefined;
@@ -447,7 +532,7 @@ export class GraphSession {
       reply = await this.editor.agent.request({
         op: "tap",
         pid: m.pid,
-        [m.kind]: m.target,
+        ...tapRequest(m.kind, m.target),
         record: m.record,
         publish: m.publish,
         ...(period === undefined ? {} : { period_s: period }),
@@ -461,6 +546,8 @@ export class GraphSession {
     }
     if (period !== undefined) this.periods.set(periodKey, period);
     this.post(this.tapsMessage(null));
+    this.editor.trees?.tapsChanged(this);
+    return { ok: true, error: null };
   }
 
   // fw launch reads the file, so what it runs must be there; saving is asked, never done on the quiet
@@ -521,8 +608,33 @@ export class GraphSession {
     const graph = this.lastGraph;
     if (!this.manifest) return this.post({ type: "editResult", error: `There is nothing to replace it with: ${this.manifestFailure ?? "fw manifest has not run"}` });
     if (!graph) return;
-    const chosen = await this.pickBlock(`Replace ${node}`, replaceCandidates(graph, this.manifest, node));
+    const manifest = this.manifest;
+    const trees = await this.treeCandidates();
+    if (typeof trees === "string") return this.post({ type: "editResult", error: `The tree files were not read: ${trees}` });
+    const chosen = await this.pickBlock(`Replace ${node}`, replaceCandidates(graph, manifest, node, trees));
     if (chosen && chosen.why === null) await this.edit((text) => replaceBlock(text, node, chosen.key, chosen.name));
+  }
+
+  // Every tree file's interface, from fw check --tree with the unsaved text of the open ones (E2); or why not
+  private async treeCandidates(): Promise<TreeCandidate[] | string> {
+    if (this.treeFiles.length === 0) return [];
+    const env = await this.fwEnv();
+    if (typeof env === "string") return env;
+    const unsaved: Record<string, string> = {};
+    for (const t of this.editor.openTrees(this.doc.uri.fsPath)) unsaved[treeRelative(t.uri.fsPath)!] = t.getText();
+    const graphs = path.join(projectRoot(this.doc.uri.fsPath), "graphs");
+    const signal = new AbortController().signal;
+    const one = async (rel: string): Promise<TreeCandidate> => {
+      const outcome = await runTreeCheck(path.join(graphs, rel), unsaved, env, signal);
+      if (outcome.diagnostics === null) return { path: rel, info: null, failure: outcome.failure };
+      const info = outcome.trees.find((t) => t.path === rel) ?? null;
+      const error = outcome.diagnostics.find((d) => d.severity === "error" && (d.file ?? "") === rel)?.message;
+      return { path: rel, info, failure: info ? null : error ?? "it did not parse" };
+    };
+    const out: TreeCandidate[] = [];
+    for (let i = 0; i < this.treeFiles.length; i += TREE_CHECKS_AT_ONCE)
+      out.push(...await Promise.all(this.treeFiles.slice(i, i + TREE_CHECKS_AT_ONCE).map(one)));
+    return out;
   }
 
   // From what is around it. A block's name is global, so a second one would stop the build of its package.
@@ -551,7 +663,7 @@ export class GraphSession {
   }
 
   private paletteMessage(): ToWebview {
-    return { type: "palette", items: this.manifest?.palette ?? [], failure: this.manifestFailure };
+    return { type: "palette", items: [...(this.manifest?.palette ?? []), ...treePaletteItems(this.treeFiles)], failure: this.manifestFailure };
   }
 
   // The canvas asks; the document is what changes, and everything else follows from that as with any other edit
@@ -587,7 +699,9 @@ export class GraphSession {
       if (!box) return;
     }
     const taken = declaredNames(this.doc.getText());
-    const name = freshName(item.name, taken);
+    const name = item.key === "tree"
+      ? treeBlockName(item.name, taken) ?? freshName(path.posix.basename(item.name, ".tree.yaml"), taken)
+      : freshName(item.name, taken);
     if (item.key !== "resource") {
       this.placeNew(name, x, y);
       await this.edit((text) => addBlock(text, box, name, item.key, item.name, newBox));
@@ -726,6 +840,8 @@ export class GraphSession {
     const running = (this.running = new AbortController());
     const fail = (why: string) => {
       this.editor.diagnostics.delete(this.doc.uri);  // what an earlier run said may no longer hold
+      this.checked = null;
+      this.editor.trees?.graphChanged(this);
       this.setProblems([], null);
       this.setStatus(`fw check did not run: ${why}`);
     };
@@ -736,12 +852,41 @@ export class GraphSession {
     const env = await this.editor.env.get(script);
     if (running.signal.aborted) return;
     if (env.env === null) return fail(env.failure);
-    const outcome = await runCheck(this.doc.uri.fsPath, this.doc.getText(), env.env, running.signal);
+    // The open tree files of this project, saved or not (K4): fw reads those texts in place of the disk's
+    const unsaved: Record<string, string> = {};
+    const read: [vscode.TextDocument, number][] = [];
+    for (const t of this.editor.openTrees(this.doc.uri.fsPath)) {
+      unsaved[treeRelative(t.uri.fsPath)!] = t.getText();
+      read.push([t, t.version]);
+    }
+    const outcome = read.length === 0
+      ? await runCheck(this.doc.uri.fsPath, this.doc.getText(), env.env, running.signal)
+      : await runGraphCheckFiles(this.doc.uri.fsPath, this.doc.getText(), unsaved, env.env, running.signal);
     if (running.signal.aborted || version !== this.doc.version) return;
+    if (read.some(([t, v]) => t.version !== v)) return;  // a tree file changed meanwhile: that change runs it again
     if (outcome.diagnostics === null) return fail(outcome.failure);
-    this.editor.diagnostics.set(this.doc.uri, outcome.diagnostics.map((d) => toVscodeDiagnostic(d, this.doc)));
+    // A tree file's diagnostics (file: relative to graphs/) go to that file
+    const trees = new Map<string, vscode.Diagnostic[]>();
+    const graphs = path.join(projectRoot(this.doc.uri.fsPath), "graphs");
+    for (const d of outcome.diagnostics) {
+      if (!d.file) continue;
+      const uri = vscode.Uri.file(path.join(graphs, d.file));
+      const open = vscode.workspace.textDocuments.find((t) => t.uri.toString() === uri.toString()) ?? null;
+      const list = trees.get(uri.toString()) ?? [];
+      list.push(toVscodeDiagnostic(d, open));
+      trees.set(uri.toString(), list);
+    }
+    for (const u of this.treeUris) if (!trees.has(u)) this.editor.diagnostics.delete(vscode.Uri.parse(u));
+    for (const [u, list] of trees) this.editor.diagnostics.set(vscode.Uri.parse(u), list);
+    this.treeUris = new Set(trees.keys());
+    this.editor.diagnostics.set(this.doc.uri, outcome.diagnostics.filter((d) => !d.file).map((d) => toVscodeDiagnostic(d, this.doc)));
     this.setProblems(outcome.diagnostics, outcome.budget);
     this.setStatus(null);
+    this.checked = outcome.diagnostics;
+    const portsChanged = JSON.stringify(outcome.trees) !== JSON.stringify(this.treeInfos);
+    this.treeInfos = outcome.trees;
+    if (portsChanged) this.reparse();  // a behavior block's ports come from its tree file (K10)
+    this.editor.trees?.graphChanged(this);
   }
 }
 
@@ -778,6 +923,8 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
   readonly log = vscode.window.createOutputChannel("fw");
   readonly env = new ProjectEnv();
   newProject?: NewProject;  // here so that tests reach it
+  trees?: TreeEditor;  // the tree files' editor (§4.13), here so that tests reach it
+  btXml?: BtXml;  // BehaviorTree.CPP XML in and out (S6e E4 E5), here so that tests reach it
   readonly agent: AgentClient;
   private sessions = new Map<string, GraphSession>();
   private runs = new Map<string, GraphRun>();
@@ -814,7 +961,12 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
       this.runEvents,
       { dispose: () => this.agent.close() },
       { dispose: () => { for (const r of this.runs.values()) r.dispose(); } },
-      vscode.workspace.onDidChangeTextDocument((e) => this.sessions.get(e.document.uri.toString())?.documentChanged()),
+      vscode.workspace.onDidChangeTextDocument((e) => {
+        this.sessions.get(e.document.uri.toString())?.documentChanged();
+        if (!e.document.fileName.endsWith(".tree.yaml")) return;  // the graphs of its project check it again (K4)
+        const root = projectRoot(e.document.uri.fsPath);
+        for (const s of this.sessions.values()) if (projectRoot(s.doc.uri.fsPath) === root) s.treeTextChanged();
+      }),
       // A parameter file edited here can be a conflict now
       vscode.workspace.onDidSaveTextDocument((d) => {
         if (!/\.ya?ml$/.test(d.fileName)) return;
@@ -832,9 +984,15 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
     return this.sessions.get(uri.toString());
   }
 
+  // An open graph's check placed diagnostics in this tree file: its say, with the load-time checks, wins
+  treeClaimed(uri: vscode.Uri): boolean {
+    return [...this.sessions.values()].some((s) => s.placesDiagnosticsIn(uri));
+  }
+
   close(session: GraphSession) {
     this.sessions.delete(session.doc.uri.toString());
     session.dispose();
+    this.trees?.graphChanged(session);  // a tab bound to it shows nothing that runs any more
     if (this.sessions.size === 0) this.agent.close();
   }
 
@@ -846,6 +1004,18 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
       this.runs.set(file, run);
     }
     return run;
+  }
+
+  // The tree files open in this window, saved or not, under the graphs/ folder of this graph's project
+  openTrees(graph: string): vscode.TextDocument[] {
+    const root = projectRoot(graph);
+    return vscode.workspace.textDocuments.filter((t) =>
+      t.fileName.endsWith(".tree.yaml") && projectRoot(t.uri.fsPath) === root && treeRelative(t.uri.fsPath) !== null);
+  }
+
+  // The open graph sessions, for the tree tabs (S6d L1)
+  get graphSessions(): GraphSession[] {
+    return [...this.sessions.values()];
   }
 
   boxesOf(file: string): BoxInfo[] {

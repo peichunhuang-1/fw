@@ -1,0 +1,9 @@
+# The SubTree of 23_nav: double-click it there to open this file bound to nav/check
+version: 1
+inputs:
+  x: { type: fw/int32 }
+root:
+  Sequence:
+    children:
+      - positive: { x: "{x}" }
+      - AlwaysSuccess: {}

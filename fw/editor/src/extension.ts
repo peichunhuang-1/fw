@@ -1,16 +1,24 @@
 import * as vscode from "vscode";
+import { BtXml } from "./bt_xml";
 import { GraphEditor, VIEW_TYPE } from "./graph_editor";
 import { NewProject } from "./new_project";
+import { TreeEditor } from "./tree_editor";
+import { TREE_VIEW_TYPE } from "./tree_protocol";
 
 export function activate(context: vscode.ExtensionContext): GraphEditor | undefined {
   const editor = new GraphEditor(context);
   editor.newProject = new NewProject(context.extension.packageJSON.version);
+  editor.trees = new TreeEditor(context, editor);
+  editor.btXml = new BtXml(editor);
   const activeSession = () => {
     const tab = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
     return tab instanceof vscode.TabInputCustom ? editor.session(tab.uri) : undefined;
   };
   context.subscriptions.push(
     vscode.window.registerCustomEditorProvider(VIEW_TYPE, editor, {
+      supportsMultipleEditorsPerDocument: true,
+    }),
+    vscode.window.registerCustomEditorProvider(TREE_VIEW_TYPE, editor.trees, {
       supportsMultipleEditorsPerDocument: true,
     }),
     // Problems lands on the canvas, which has no lines; this is where the line of a problem can be read
@@ -27,6 +35,8 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     vscode.commands.registerCommand("fw.replaceBlock", (context: { node: string }) => activeSession()?.replaceNode(context.node)),
     vscode.commands.registerCommand("fw.scaffoldBlock", (context: { node: string }) => activeSession()?.scaffoldNode(context.node)),
     vscode.commands.registerCommand("fw.exportLaunch", () => activeSession()?.exportLaunch()),
+    vscode.commands.registerCommand("fw.importBtXml", () => editor.btXml?.importXml()),
+    vscode.commands.registerCommand("fw.exportBtXml", (uri?: vscode.Uri) => editor.btXml?.exportXml(uri instanceof vscode.Uri ? uri : undefined)),
     vscode.commands.registerCommand("fw.newGraph", () => editor.newGraph()),
     vscode.commands.registerCommand("fw.newProject", () => editor.newProject?.run()),
   );

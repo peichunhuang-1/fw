@@ -9,18 +9,34 @@
 #include <string>
 #include <vector>
 
+#include "fw/bt.hpp"
 #include "fw/msg.hpp"
 #include "fw/time.hpp"
 #include "fw/type_id.hpp"
+
+// ---- ABI anchor (§5) ----
+// libfw_core defines fw_abi_v<N> for its own ABI version only, and every translation unit that includes this header
+// refers to the one of the version it is compiled with. A library built against another version therefore fails at
+// dlopen with an undefined fw_abi_v<old> (the loader reports it as an ABI mismatch), before any of its code runs:
+// the descriptor's tag below is compared only after a descriptor has crossed, too late when its layout changed.
+#define FW_ABI_VERSION 8
+#define FW_ABI_CAT(a, b) FW_ABI_CAT_I(a, b)
+#define FW_ABI_CAT_I(a, b) a##b
+#define FW_ABI_ANCHOR FW_ABI_CAT(fw_abi_v, FW_ABI_VERSION)
+extern "C" const char FW_ABI_ANCHOR;
+namespace {
+// Kept by `used` even where nothing reads it: the relocation is what makes the loader need the anchor
+[[maybe_unused]] __attribute__((used)) const void* const fw_abi_anchor_ref = &FW_ABI_ANCHOR;
+}  // namespace
 
 namespace fw {
 
 // ---- ABI (§5) ----
 // Descriptors carry an ABI tag; fw_container compares it with its own at load time and rejects mismatches.
-inline constexpr std::uint32_t kAbiVersion = 7;  // 2: port type information; 3: ROS boundary blocks, header stamps (M2);
-                                                  // 4: source location (M3); 5: filesystem plugins, parameters (M4);
-                                                  // 6: plugin PARAMS / ONE_INSTANCE, resource serialization (M4 S9);
-                                                  // 7: sync groups, generic ports (M5)
+// Versions: 2: port type information; 3: ROS boundary blocks, header stamps (M2); 4: source location (M3);
+// 5: filesystem plugins, parameters (M4); 6: plugin PARAMS / ONE_INSTANCE, resource serialization (M4 S9);
+// 7: sync groups, generic ports (M5); 8: behavior tree leaves, enums (M8). Raise FW_ABI_VERSION above, not this
+inline constexpr std::uint32_t kAbiVersion = FW_ABI_VERSION;
 
 #if defined(__aarch64__)
 #define FW_ABI_ARCH "arm64"
@@ -96,6 +112,7 @@ struct InputPortDesc {
     const ParamsSchema* params = nullptr;  // a FW_PARAMS type: the port takes parameters (§4.8)
     bool generic = false;     // the type is the block instance's variable T (§4.6)
     bool graph_init = false;  // the graph may set INIT: init: { when: true } (built-in `when` ports, §4.6)
+    bool inout = false;       // BT algorithms: a read-modify-write port (fw::InOut<T>, §4.13); trigger is latest
 };
 
 struct OutputPortDesc {
@@ -208,6 +225,11 @@ enum class HandlerKind {
     cleanup,
     reply,       // CALLS: handles the reply of a call port
     serve,       // SERVES: handles requests on a serve port
+    // BT algorithms (§4.13): called by the tree, never by the scheduler. They set Invocation::status (halted: none).
+    bt_tick,     // ON_TICK / the function of FW_REGISTER_BT_ACTION / FW_REGISTER_BT_CONDITION
+    bt_start,    // ON_START: a stateful action ticked from IDLE
+    bt_running,  // ON_RUNNING: ticked while RUNNING
+    bt_halted,   // ON_HALTED: halted while RUNNING
 };
 
 // A latest port (or, from M4, a resource) a handler reads (§4.1 USES)
@@ -258,6 +280,14 @@ struct Invocation {
     std::vector<void*> resources;            // one per resource port, locked as declared; nullptr = not taken
                                              // (NONBLOCKING, a writer held it)
     std::vector<std::optional<AnyMsg>> outputs;  // one per output port; empty = no message
+    // BT algorithms (§4.13): what the handler returned (bt_tick / bt_start / bt_running), and its fw::InOut ports
+    // that write back to their keys, in parameter order. Both are set only when the handler returns.
+    bt::Status status = bt::Status::IDLE;
+    struct InOutWrite {
+        std::size_t input;
+        std::optional<AnyMsg> value;  // empty: reset(), the key is cleared
+    };
+    std::vector<InOutWrite> inout;
 };
 
 class BlockInstance {
@@ -272,7 +302,20 @@ public:
 // fs_plugin: a filesystem plugin (§4.8): an instance per (URI, box), its outputs feed the blocks the graph connects
 // it to. Its callbacks get a PluginContext; it sends with ctx.emit (configure, or later from its own threads).
 // resource: a box's shared resource (§4.4), made from the graph's resources; its one output is the version port.
-enum class BlockKind { algorithm, driver, ros_input, ros_output, ros_service_in, ros_service_out, fs_plugin, resource };
+// behavior: a behavior block (§4.13), its descriptor made at load time from its tree file's interface (never registered)
+enum class BlockKind { algorithm, driver, ros_input, ros_output, ros_service_in, ros_service_out, fs_plugin, resource, behavior };
+
+// BT algorithms (§4.13) are algorithms that only a tree uses: action (ON_TICK), stateful (ON_START / ON_RUNNING /
+// ON_HALTED), condition (ON_TICK, no outputs). none: an ordinary block, for the graph only.
+enum class BtKind { none, action, stateful, condition };
+
+// A FW_ENUM type (§4.13): the names a tree file writes for its values (literals, Switch cases)
+struct EnumDesc {
+    TypeId type;
+    std::vector<std::pair<std::string, std::int64_t>> values;  // in declaration order
+    std::shared_ptr<void> (*make)(std::int64_t) = nullptr;     // a new value of the type
+    std::int64_t (*value)(const void*) = nullptr;              // the value of one
+};
 
 class DriverContext;
 class PluginContext;
@@ -299,6 +342,7 @@ struct BlockDescriptor {
     AbiTag abi = kAbiTag;
     std::string name;
     BlockKind kind = BlockKind::algorithm;
+    BtKind bt_kind = BtKind::none;  // a BT algorithm (kind algorithm): tree files only (§4.13)
     bool builtin = false;  // compiled into libfw_core (§4.6): `fw manifest` lists it apart from the packages
     // Built-in blocks that read the data (§4.6): called at load on the instance's own descriptor, its T resolved, with
     // the graph's op:. Sets `create`; returns what is wrong, empty when it is usable.

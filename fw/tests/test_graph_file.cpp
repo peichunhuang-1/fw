@@ -197,7 +197,7 @@ mode: jobs
     CHECK(has(r.errors, f + ":5:5: unknown key 'worker' in box 'a' (did you mean 'workers'?)"));
     CHECK(has(r.errors, f + ":6:19: box 'a' stop_timeout is a duration with a unit (ns, us, ms, s, m, h), e.g. 500ms, not '5'"));
     CHECK(has(r.errors, ":8:42: block 'x' queue 'x' must be at least 1"));
-    CHECK(has(r.errors, ":9:10: block 'y' names its kind once: algorithm: <type>, driver: <type> or ros: <type>"));
+    CHECK(has(r.errors, ":9:10: block 'y' names its kind once: algorithm: <type>, driver: <type>, ros: <type> or tree: <file>"));
     CHECK(has(r.errors, ":10:10: block 'z' names its kind once"));
     CHECK(has(r.errors, ":11:38: block 't': topics binds the ports of ROS boundary blocks (ros: <type>)"));
     CHECK(has(r.errors, ":12:30: unknown key 'params' in block 'u'"));  // parameters are connections (§4.8)

@@ -27,6 +27,16 @@
           }
         ],
         "priority": "default"
+      },
+      {
+        "viewType": "fw.tree",
+        "displayName": "fw behavior tree",
+        "selector": [
+          {
+            "filenamePattern": "*.tree.yaml"
+          }
+        ],
+        "priority": "default"
       }
     ],
     "commands": [
@@ -65,18 +75,33 @@
         "command": "fw.exportLaunch",
         "title": "Export the launch file",
         "category": "fw"
+      },
+      {
+        "command": "fw.importBtXml",
+        "title": "Import BehaviorTree.CPP XML...",
+        "category": "fw"
+      },
+      {
+        "command": "fw.exportBtXml",
+        "title": "Export as BehaviorTree.CPP XML",
+        "category": "fw"
       }
     ],
     "menus": {
       "editor/title": [
         {
           "command": "fw.openAsText",
-          "when": "activeCustomEditorId == fw.graph",
+          "when": "activeCustomEditorId == fw.graph || activeCustomEditorId == fw.tree",
           "group": "navigation"
         },
         {
           "command": "fw.exportLaunch",
           "when": "activeCustomEditorId == fw.graph",
+          "group": "1_fw"
+        },
+        {
+          "command": "fw.exportBtXml",
+          "when": "activeCustomEditorId == fw.tree",
           "group": "1_fw"
         }
       ],
@@ -97,7 +122,7 @@
       "commandPalette": [
         {
           "command": "fw.openAsText",
-          "when": "activeCustomEditorId == fw.graph"
+          "when": "activeCustomEditorId == fw.graph || activeCustomEditorId == fw.tree"
         },
         {
           "command": "fw.connectUri",
@@ -114,6 +139,10 @@
         {
           "command": "fw.exportLaunch",
           "when": "activeCustomEditorId == fw.graph"
+        },
+        {
+          "command": "fw.exportBtXml",
+          "when": "activeCustomEditorId == fw.tree"
         }
       ]
     },
@@ -140,7 +169,7 @@
     "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --skip-license -o dist/fw-editor.vsix",
     "manual": "npm run build && code --extensionDevelopmentPath=\"$PWD\" \"$PWD/test/manual\"",
     "typecheck": "tsc --noEmit",
-    "test:unit": "npm run build && node dist/test/unit.js",
+    "test:unit": "npm run build && node --test dist/test/unit.js dist/test/unit_tree.js",
     "test:vscode": "npm run build && node dist/test/run.js",
     "test": "npm run typecheck && npm run test:unit && node dist/test/run.js"
   },

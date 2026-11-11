@@ -310,6 +310,34 @@ TEST_CASE(the_agent_is_started_again_and_leaves_when_idle) {
     CHECK(wait_until([&] { return !fs::exists(fw::agent_socket_path()); }, 10000ms));
 }
 
+// An agent that has ended (an orphan may stay a zombie where nothing reaps it, as under a container's sleep as pid 1)
+bool gone(long pid) {
+#ifdef __linux__
+    const std::string stat = read("/proc/" + std::to_string(pid) + "/stat");
+    return stat.empty() || stat.substr(stat.rfind(')') + 2, 1) == "Z";
+#else
+    return ::kill(static_cast<pid_t>(pid), 0) != 0;
+#endif
+}
+
+// The folder removed and made again under a running agent (a logout clears XDG_RUNTIME_DIR): a second agent starts
+// there, and the first one, leaving, does not take the second one's socket along
+TEST_CASE(an_agent_leaving_takes_only_its_own_socket) {
+    std::string error;
+    long old = 0;
+    {
+        auto first = fw::AgentConnection::open(error);
+        CHECK(first != nullptr);
+        old = agent_pid();
+    }  // the first agent leaves after FW_AGENT_IDLE (2 s here)
+    fs::remove_all(fw::agent_dir());
+    auto second = fw::AgentConnection::open(error);  // held: the second one stays
+    CHECK(second != nullptr && agent_pid() != old);
+    CHECK(old > 0 && wait_until([&] { return gone(old); }, 10000ms));
+    CHECK(fs::exists(fw::agent_socket_path()));
+    CHECK(fw::AgentConnection::open(error, false) != nullptr);
+}
+
 // fw data (§4.4, M4 S7): backups listed through the agent; restore refused while a box holds the file
 TEST_CASE(fw_data_through_the_agent) {
     fs::create_directories(project / "data");
@@ -580,7 +608,7 @@ TEST_CASE(a_tap_switch_goes_through_and_a_refusal_comes_back_as_it_is) {
     CHECK(!r["ok"].as<bool>() && has(r["error"].as<std::string>(), "no running box has pid 99999999"));
     CHECK(ed->send(tap_request(me, "\"output\":\"r.g\",\"resource\":\"x\"", true)));
     r = reply_of(*ed);
-    CHECK(!r["ok"].as<bool>() && has(r["error"].as<std::string>(), "an output or a resource"));
+    CHECK(!r["ok"].as<bool>() && has(r["error"].as<std::string>(), "an output, a resource, a trace or a key"));
     c.cleanup();
 }
 

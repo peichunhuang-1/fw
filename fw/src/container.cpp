@@ -16,13 +16,17 @@
 #include <sstream>
 #include <thread>
 
+#include "fw/bt_msgs.hpp"
 #include "fw/driver.hpp"
+#include "fw/literal.hpp"
+#include "fw/tree_file.hpp"
 #include "fw/params.hpp"
 #include "fw/plugin.hpp"
 #include "fw/resource.hpp"
 #include "fw/tiled_map.hpp"
 #include "fw/priority.hpp"
 #include "fw/registry.hpp"
+#include "bt_exec.hpp"
 #include "file_watch.hpp"
 #include "model.hpp"
 #include "stats.hpp"
@@ -349,6 +353,43 @@ struct ResourceRt {
     }
 };
 
+// A behavior block (§4.13 S4): its tree's executor, and what the box keeps for it
+struct BehaviorRt {
+    std::shared_ptr<const internal::TreePlan> plan;
+    std::shared_ptr<const TreeSpec> tree;
+    std::deque<HandlerDesc> extra;  // tick(wake:x) and tick(framework): handlers that are not in the descriptor
+    std::size_t fw_h = 0;           // the framework tick's handler
+    bool period = false;            // tick: period: the tree never ends (EOS)
+    std::unique_ptr<internal::TreeHost> host;
+    std::unique_ptr<internal::TreeExec> exec;  // null: its restart failed; changed only with set_exec
+    // Guarded by BlockRt::mu
+    std::vector<std::uint64_t> arrived, applied;  // per input: latest values that arrived / were written to keys
+    std::int64_t deadline_ns = 0;  // its earliest timer, ROS time (0: none)
+    bool clock_back = false;       // the ROS clock jumped back: its timers start over before the next tick
+    bool ending = false;           // EOS: every trigger unit is done; no tick is claimed any more (§4.13)
+    std::atomic<bool> overflow_warned{false}, bad_status_warned{false};  // per activation
+    // Taps (§4.13): made at most once per configure (like OutputRt::tap); on while record or publish
+    std::atomic<TapRt*> trace{nullptr}, info{nullptr};
+    std::vector<std::atomic<TapRt*>> key_taps;  // per slot
+    // Per slot: a port using it, for key taps and the statistics' value text
+    struct SlotPort {
+        TypeId wire, view;
+        const WireCodec* codec = nullptr;
+        const WireCodec* view_codec = nullptr;
+        const ParamsSchema* params = nullptr;
+    };
+    std::vector<SlotPort> slot_port;
+    // The statistics' snapshot (§4.13 T2): stats() asks, the worker makes it at the end of the next tick, or at once
+    // when the tree is idle (ask_snapshot)
+    struct Snapshot {
+        TreeStats stats;
+        std::optional<Time> since;  // the root RUNNING since
+    };
+    std::atomic<bool> want_snapshot{false};
+    std::mutex snap_mu;
+    std::shared_ptr<const Snapshot> snapshot;
+};
+
 struct BlockRt {
     std::size_t index = 0;
     std::size_t n_in = 0;  // data inputs; reply queues follow, then request queues
@@ -365,7 +406,8 @@ struct BlockRt {
     std::mutex plugin_mu;  // its callbacks never overlap: lifecycle, ON_FILE_CHANGED, write handlers (§4.8)
     std::unique_ptr<WorkerPool> writer;  // a plugin with write ports: its writer thread (§4.8), configure to cleanup
     // An instance that runs handlers: an algorithm's, or a plugin with write ports (§4.8)
-    bool has_handlers() const { return inst || (plugin && writer); }
+    bool has_handlers() const { return inst || (plugin && writer) || (bt && bt->exec); }
+    std::unique_ptr<BehaviorRt> bt;  // a behavior block (§4.13)
     internal::Counter bytes_written;     // ... its statistics: bytes it reported, time per write, most items waiting
     internal::Histogram write_time;
     std::size_t max_queued = 0;          // guarded by mu
@@ -472,7 +514,9 @@ struct BlockRt {
 struct Work {
     BlockRt* b = nullptr;
     std::size_t h = 0;
-    bool eos_finish = false;  // ON_EOS (§4.3): the block ends when it returns
+    bool eos_finish = false;  // ON_EOS (§4.3): the block ends when it returns; a behavior block halts its tree
+    bool halt_tree = false;   // a behavior block's halt when the box stops (§4.13)
+    bool snapshot_tree = false;  // only a behavior block's statistics snapshot, no tick (§4.13 T2)
     bool ok = true;           // set by execute
     std::string error;
     std::optional<std::size_t> port;
@@ -486,6 +530,7 @@ struct Work {
         ResourceRt* r;
         bool write;
         std::shared_ptr<void> obj;
+        bool per_leaf = false;  // a behavior block's versioned write: its leaves publish (§4.13), not the release
     };
     std::vector<void*> res;
     std::vector<ResLock> locks;
@@ -514,6 +559,7 @@ const char* to_string(HealthSource s) {
         case HealthSource::lifecycle: return "lifecycle";
         case HealthSource::input: return "input";
         case HealthSource::ros: return "ros";
+        case HealthSource::ticks: return "ticks";
     }
     return "unknown";
 }
@@ -731,7 +777,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
 
     // b.mu held
     std::optional<Work> claim_inner(BlockRt& b) {
-        if (!dispatch || !b.has_handlers() || b.restart != BlockRt::Restart::none || b.finishing || b.ended) {
+        if (!dispatch || !b.has_handlers() || b.restart != BlockRt::Restart::none || b.finishing || b.ended ||
+            (b.bt && b.bt->ending)) {
             leave_queue(b);  // it cannot run now: it gives up its place, so no one waits behind it
             return std::nullopt;
         }
@@ -873,15 +920,18 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 w.locks.push_back({r, false, nullptr});
             } else {
                 std::shared_ptr<void> copy;
+                // A behavior block's versioned write: the writer's place for the whole tick; each leaf writing
+                // takes its own copy and publishes it when it returns (§4.13)
+                const bool per_leaf = pd.write && r->versioned && b.bt;
                 if (pd.write) {
                     r->writer = true;
                     r->writes.add();
-                    if (r->versioned) copy = r->cow->copy(r->value.get());  // O(1): its tiles are shared
+                    if (r->versioned && !per_leaf) copy = r->cow->copy(r->value.get());  // O(1): its tiles are shared
                 } else {
                     ++r->readers;
                     r->reads.add();
                 }
-                w.locks.push_back({r, pd.write, std::move(copy)});
+                w.locks.push_back({r, pd.write, std::move(copy), per_leaf});
                 if (old == r) r->wait.record(ns(now - b.wait_since));
                 erase_me(r);
             }
@@ -910,7 +960,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         for (auto& l : w.locks) {
             ResourceRt* r = l.r;
             bool publish = false;
-            if (l.write && r->cow) {
+            if (l.write && r->cow && !l.per_leaf) {
                 r->cow->freeze(l.obj ? l.obj.get() : r->value.get());
                 if (l.obj && w.ok) {
                     r->cow->bind(l.obj.get(), r->account);  // tiles assigned in from elsewhere count here now
@@ -981,6 +1031,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         for (std::size_t k = 0; k < b.h.size(); ++k) {
             const auto& hr = b.h[k];
             if (!hr.tick_pending || !ready(b, k)) continue;
+            if (b.bt && k == b.bt->fw_h && !sources_on) continue;  // no framework tick once the sources stop (§4.13)
             if (hr.tick_seq < best) {
                 best = hr.tick_seq;
                 best_tick = k;
@@ -1075,6 +1126,11 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             w.h = *best_tick;
             w.stamp = hr.tick_stamp;
         }
+        if (b.bt) {  // any tick meets a pending framework tick (§4.13)
+            auto& f = b.h[b.bt->fw_h];
+            f.tick_pending = false;
+            f.tick_runnable.reset();
+        }
         w.latest.resize(b.in.size());
         for (const auto& u : b.h[w.h].d->uses)
             if (b.in[u.input].latest) w.latest[u.input] = b.in[u.input].latest;
@@ -1166,6 +1222,25 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
 
     std::vector<std::optional<AnyMsg>> execute(Work& w) {
         BlockRt& b = *w.b;
+        if (b.bt && w.snapshot_tree) {  // the statistics asked while the tree was idle (§4.13 T2)
+            if (b.bt->want_snapshot.exchange(false)) tree_snapshot(b);
+            std::lock_guard<std::mutex> lk(b.mu);
+            if (b.running == 1) b.running_h = -1;
+            return {};
+        }
+        if (b.bt) {  // a tick of a behavior block's tree (§4.13): its outputs left as its leaves returned
+            const SteadyTime t0 = Steady::now();
+            tree_run(w);
+            const SteadyTime t1 = Steady::now();
+            std::lock_guard<std::mutex> lk(b.mu);
+            auto& hr = b.h[w.h];
+            hr.calls.add();
+            hr.exec_total_ns.add(static_cast<std::uint64_t>(ns(t1 - t0)));
+            hr.exec_max_ns.update(ns(t1 - t0));
+            b.busy_ns[w.h] += ns(t1 - b.run_start);
+            if (b.running == 1) b.running_h = -1;
+            return {};
+        }
         Invocation inv;
         inv.block = b.desc;
         inv.stamp = w.stamp;
@@ -1206,6 +1281,399 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         for (auto& dr : ctx.replies) finish_call(dr.record, dr.status, std::move(dr.response), std::move(dr.error));
         if (!ok) return {};  // the execution is skipped: nothing is sent
         return std::move(inv.outputs);
+    }
+
+    // ---- behavior blocks (§4.13 S4) ----
+    // What a tree's executor asks of the box. Set up for one tick, halt or lifecycle pass at a time (the block is
+    // not reentrant), on the thread running it.
+    class TreeHostImpl final : public internal::TreeHost {
+    public:
+        TreeHostImpl(Core& c, BlockRt& b) : c_(c), b_(b) {}
+
+        void begin(Work& w, InvCtx& ctx, Time stamp, bool lifecycle) {
+            w_ = &w;
+            ctx_ = &ctx;
+            stamp_ = stamp;
+            lifecycle_ = lifecycle;
+            cur_.assign(b_.res.size(), nullptr);
+            open_.assign(b_.res.size(), nullptr);
+            for (std::size_t k = 0; k < b_.res.size(); ++k) {
+                ResourceRt* r = b_.res[k];
+                if (!r || !r->versioned) continue;
+                for (const auto& l : w.locks)  // the version pinned for this tick: read, or the writer's latest
+                    if (l.r == r) {
+                        if (!l.write) {
+                            cur_[k] = l.obj;
+                        } else {
+                            std::lock_guard<std::mutex> lk(r->mu);
+                            cur_[k] = r->value;
+                        }
+                    }
+            }
+        }
+        void end() {
+            cur_.clear();
+            open_.clear();
+            w_ = nullptr;
+            ctx_ = nullptr;
+        }
+
+        Time now() override { return c_.clock->now(); }
+        void emit(std::size_t j, const AnyMsg& m) override {  // a leaf returned: sent now (§4.13)
+            c_.record_output(b_, j, m);
+            c_.send_remote(b_, j, m);
+            c_.deliver_and_post(b_.targets[j], m);
+        }
+        void status(bt::Status result, std::uint64_t tick_seq, std::uint64_t root_ticks) override {
+            auto s = std::make_shared<BtStatus>(BtStatus{result, tick_seq, root_ticks});
+            emit(b_.desc->outputs.size() - 1, AnyMsg{type_id<BtStatus>(), stamp_, nullptr, std::move(s)});
+        }
+        void* resource(std::size_t k, bool write) override {
+            ResourceRt* r = k < b_.res.size() ? b_.res[k] : nullptr;
+            if (!r || !w_) return nullptr;
+            if (r->file) return r->value.get();
+            if (!r->versioned) return k < w_->res.size() ? w_->res[k] : nullptr;
+            if (!write) return cur_[k].get();
+            if (!open_[k]) open_[k] = r->cow->copy(cur_[k].get());  // this leaf's copy (§4.13)
+            return open_[k].get();
+        }
+        Context* context() override { return ctx_; }
+        bool tracing() override {
+            const TapRt* t = b_.bt->trace.load(std::memory_order_acquire);
+            return t && (t->record.load(std::memory_order_relaxed) || t->publish.load(std::memory_order_relaxed));
+        }
+        void leaf_error(std::size_t n, LeafError kind, const std::string& what) override {
+            const std::string msg = "leaf '" + b_.bt->plan->nodes[n].path + "' (" + b_.bt->plan->nodes[n].type + ") " + what;
+            switch (kind) {
+                case LeafError::exception:
+                    c_.emit(Severity::error, "block '" + b_.name + "' " + msg);
+                    if (w_ && w_->h < b_.h.size()) b_.h[w_->h].exceptions.add();
+                    c_.note_failure(b_, msg);
+                    break;
+                case LeafError::bad_status:
+                    if (!b_.bt->bad_status_warned.exchange(true))
+                        c_.emit(Severity::warning, "block '" + b_.name + "' " + msg +
+                                                       " (further ones are counted, not logged, until the next activate)");
+                    break;
+                case LeafError::lifecycle:
+                    c_.emit(Severity::error, "block '" + b_.name + "' " + msg);
+                    c_.set_health(b_, HealthSource::lifecycle, Health::error, msg);
+                    break;
+            }
+        }
+        // A versioned writer's copy is published when its leaf returns; the rest of the tick sees it (§4.13)
+        void leaf_done(std::size_t, bool ok) override {
+            for (std::size_t k = 0; k < open_.size(); ++k) {
+                if (!open_[k]) continue;
+                ResourceRt* r = b_.res[k];
+                auto copy = std::move(open_[k]);
+                r->cow->freeze(copy.get());
+                if (!ok) continue;  // dropped: a leaf that threw publishes nothing
+                r->cow->bind(copy.get(), r->account);
+                std::shared_ptr<void> old;
+                std::uint64_t v = 0;
+                {
+                    std::lock_guard<std::mutex> lk(r->mu);
+                    old = std::move(r->value);
+                    r->value = copy;
+                    ++r->changes;
+                    r->change_stamp = lifecycle_ ? Time{0} : stamp_;
+                    if (!lifecycle_) v = ++r->version;
+                }
+                cur_[k] = std::move(copy);
+                old.reset();
+                if (v && r->node && c_.dispatch)  // lifecycle writes send no version (§4.4)
+                    c_.emit_source(*r->node, 0, AnyMsg{type_id<ResourceVersion>(), stamp_, nullptr,
+                                                       std::make_shared<ResourceVersion>(ResourceVersion{v})});
+            }
+        }
+        void key_written(std::size_t slot, const AnyMsg& v) override {
+            if (!v || slot >= b_.bt->key_taps.size()) return;
+            if (TapRt* t = b_.bt->key_taps[slot].load(std::memory_order_acquire)) c_.tap(*t, v);
+        }
+
+    private:
+        Core& c_;
+        BlockRt& b_;
+        Work* w_ = nullptr;
+        InvCtx* ctx_ = nullptr;
+        Time stamp_;
+        bool lifecycle_ = false;
+        std::vector<std::shared_ptr<void>> cur_, open_;
+    };
+
+    // A leaf threw (§4.13 R5): the block's exceptions health, as a handler's
+    void note_failure(BlockRt& b, const std::string& what) {
+        b.exceptions_in_window.fetch_add(1);
+        {
+            std::lock_guard<std::mutex> lk(b.health_write_mu);
+            b.last_exception = what;
+        }
+        const auto snap = b.read_health();
+        if (snap.level[static_cast<std::size_t>(HealthSource::exceptions)] == Health::ok)
+            set_health(b, HealthSource::exceptions, Health::degraded, what);
+    }
+
+    // b.mu held: a framework tick is pending (§4.13 L3); the caller claims the block
+    void request_framework(BlockRt& b) {
+        auto& hr = b.h[b.bt->fw_h];
+        if (hr.tick_pending) return;
+        hr.tick_pending = true;
+        hr.tick_seq = seq++;
+        hr.tick_runnable = Steady::now();
+    }
+
+    // One tick of the tree, or its halt (EOS, the box stopping); on a worker, holding the block and its resources
+    void tree_run(Work& w) {
+        BlockRt& b = *w.b;
+        auto& bt = *b.bt;
+        auto& host = static_cast<TreeHostImpl&>(*bt.host);
+        std::vector<std::pair<std::size_t, AnyMsg>> latest;  // latest inputs that changed since the last tick
+        bool back = false;
+        {
+            std::lock_guard<std::mutex> lk(b.mu);
+            for (std::size_t i = 0; i < bt.arrived.size(); ++i)
+                if (bt.arrived[i] != bt.applied[i] && b.in[i].latest) {
+                    latest.push_back({i, *b.in[i].latest});
+                    bt.applied[i] = bt.arrived[i];
+                }
+            back = std::exchange(bt.clock_back, false);
+        }
+        const bool halt = w.eos_finish || w.halt_tree;
+        // Data ticks: the data's stamp; period: its tick time; the framework's ticks and halts: now (§4.13)
+        const Time stamp = halt || w.h == bt.fw_h ? clock->now() : w.stamp;
+        InvCtx ctx(*this, b, w.h, stamp);
+        host.begin(w, ctx, stamp, false);
+        try {
+            for (auto& [i, m] : latest) bt.exec->set_input(i, std::move(m));
+            if (halt) {
+                bt.exec->halt(stamp);
+            } else {
+                if (w.port && *w.port < b.n_in) bt.exec->set_input(*w.port, w.trig);
+                for (std::size_t k = 0; k < w.group.size(); ++k)
+                    if (w.group[k]) bt.exec->set_input(b.sync->ports[k], w.group[k]);
+                if (back) bt.exec->clock_reset(clock->now());
+                bt.exec->tick(stamp);
+            }
+        } catch (const std::exception& e) {  // the executor's own checks; leaves' exceptions are caught inside
+            w.ok = false;
+            w.error = e.what();
+            emit(Severity::error, "block '" + b.name + "': the tree failed: " + w.error);
+            note_failure(b, w.error);
+        }
+        host.end();
+        auto changes = bt.exec->take_trace();
+        if (TapRt* t = bt.trace.load(std::memory_order_acquire); t && (t->record || t->publish)) {
+            auto m = std::make_shared<BtTrace>();
+            m->tick_seq = bt.exec->tick_seq();
+            m->stamp = stamp;
+            for (const auto& [n, s] : changes) {
+                m->node.push_back(n);
+                m->status.push_back(s);
+            }
+            tap(*t, AnyMsg{type_id<BtTrace>(), stamp, nullptr, std::move(m)});
+        }
+        if (bt.want_snapshot.exchange(false)) tree_snapshot(b);
+        const auto next = bt.exec->next_deadline();
+        bool kick = false;
+        {
+            std::lock_guard<std::mutex> lk(b.mu);
+            const std::int64_t d = next ? std::max<std::int64_t>(next->ns, 1) : 0;
+            kick = d != 0 && d != bt.deadline_ns;
+            bt.deadline_ns = d;
+            if (!halt && bt.exec->wants_tick() && sources_on && !bt.ending) request_framework(b);  // run() claims it
+        }
+        if (kick) kick_timer();
+    }
+
+    // The statistics ask for a tree's snapshot (§4.13 T2). A tree that is running or held makes it at the end of its
+    // tick; an idle one gets a work item that only makes it, holding the block as a tick does, so a tree that stopped
+    // ticking (EOS, its inputs stopped) is not left with an old one. Counted before sources_on is read: deactivate
+    // turns that off and then waits for nothing to be outstanding, so the item never runs into its lifecycle.
+    void ask_snapshot(BlockRt& b) {
+        auto& bt = *b.bt;
+        bt.want_snapshot = true;
+        outstanding.fetch_add(1);
+        bool idle = false;
+        if (sources_on) {
+            std::lock_guard<std::mutex> lk(b.mu);
+            // Not while its EOS halt is posted or running (finishing until it ended); exec read under mu (set_exec)
+            if (b.running == 0 && b.restart == BlockRt::Restart::none && (!b.finishing || b.ended) && bt.exec) {
+                ++b.running;
+                b.running_h = -1;
+                b.run_start = Steady::now();
+                idle = true;
+            }
+        }
+        if (!idle) return finished_one();
+        Work x;
+        x.b = &b;
+        x.h = bt.fw_h;
+        x.snapshot_tree = true;
+        post(std::move(x));
+    }
+
+    // The statistics' snapshot (§4.13 T2), by the thread running the tree
+    void tree_snapshot(BlockRt& b) {
+        auto& bt = *b.bt;
+        if (!bt.exec) return;
+        const auto& plan = *bt.plan;
+        auto s = std::make_shared<BehaviorRt::Snapshot>();
+        auto& t = s->stats;
+        t.tick_seq = bt.exec->tick_seq();
+        t.snapshot_tick = t.tick_seq;
+        t.root = bt.exec->node_status(0);
+        s->since = bt.exec->root_running_since();
+        for (std::size_t n = 0; n < plan.nodes.size(); ++n) {
+            const auto& p = plan.nodes[n];
+            const auto& st = bt.exec->stats(n);
+            TreeNodeStats ns;
+            ns.path = p.path;
+            ns.kind = p.type;
+            ns.status = bt.exec->node_status(n);
+            ns.last_result = static_cast<bt::Status>(st.last_result.load(std::memory_order_relaxed));
+            ns.last_tick = st.last_tick.load(std::memory_order_relaxed);
+            ns.ticks = st.ticks.get();
+            ns.success = st.success.get();
+            ns.failure = st.failure.get();
+            ns.running = st.running.get();
+            ns.skipped = st.skipped.get();
+            ns.missing_input = st.missing_input.get();
+            ns.bad_status = st.bad_status.get();
+            ns.exceptions = st.exceptions.get();
+            ns.exec_total = Duration(static_cast<std::int64_t>(st.exec_total_ns.get()));
+            ns.exec_max = Duration(st.exec_max_ns.get());
+            t.nodes.push_back(std::move(ns));
+        }
+        for (std::size_t k = 0; k < plan.slots.size(); ++k) {
+            const auto& sl = plan.slots[k];
+            const auto& key = bt.exec->key(k);
+            TreeKeyStats ks;
+            ks.name = sl.name;
+            ks.aliases = sl.aliases;
+            ks.type = std::string(sl.type);
+            ks.writes = key.seq;
+            ks.has_value = static_cast<bool>(key.value);
+            if (key.value) {
+                ks.stamp = key.value.stamp;
+                const auto& sp = bt.slot_port[k];
+                try {
+                    if (literal_form(sl.type, sp.params).literal) {
+                        ks.value = literal_text(sl.type, sp.params, key.value.data.get());
+                    } else if (sp.codec && sp.codec->to_yaml) {
+                        ks.value = sp.codec->to_yaml(key.value.data.get());
+                        if (ks.value.size() > 256) ks.value = ks.value.substr(0, 256) + "...";
+                    }
+                } catch (const std::exception&) {
+                    ks.value.clear();
+                }
+            }
+            t.keys.push_back(std::move(ks));
+        }
+        std::lock_guard<std::mutex> lk(bt.snap_mu);
+        bt.snapshot = std::move(s);
+    }
+
+    // BtTreeInfo (§4.13 G4): when the trace tap is turned on, and at every activate
+    void send_tree_info(BlockRt& b) {
+        TapRt* t = b.bt->info.load(std::memory_order_acquire);
+        if (!t || !(t->record || t->publish)) return;
+        const auto& plan = *b.bt->plan;
+        auto m = std::make_shared<BtTreeInfo>();
+        m->block = b.name;
+        m->tree = b.bt->tree ? b.bt->tree->path : std::string();
+        m->sha256 = b.bt->tree ? b.bt->tree->sha256 : std::string();
+        m->parent.assign(plan.nodes.size(), -1);
+        for (std::size_t n = 0; n < plan.nodes.size(); ++n) {
+            m->path.push_back(plan.nodes[n].path);
+            m->kind.push_back(plan.nodes[n].type);
+            for (auto ch : plan.nodes[n].children) m->parent[ch] = static_cast<std::int32_t>(n);
+        }
+        tap(*t, AnyMsg{type_id<BtTreeInfo>(), clock->now(), nullptr, std::move(m)});
+    }
+
+    // A tree's lifecycle callbacks (§4.13 R1): every leaf, in preorder, holding the tree's resources. deactivate
+    // halts the tree first (its leaves' ON_HALTED outputs are sent), then clears the blackboard.
+    bool tree_lifecycle(BlockRt& b, HandlerKind kind, std::string* why) {
+        auto& bt = *b.bt;
+        if (!bt.exec) return false;  // its restart failed (§5)
+        Work locks;
+        locks.b = &b;
+        locks.h = bt.fw_h;
+        locks.stamp = clock->now();
+        take_resources_waiting(b, bt.fw_h, locks);
+        InvCtx ctx(*this, b, bt.fw_h, locks.stamp);
+        auto& host = static_cast<TreeHostImpl&>(*bt.host);
+        host.begin(locks, ctx, locks.stamp, true);
+        std::string error;
+        try {
+            switch (kind) {
+                case HandlerKind::configure: bt.exec->configure(); break;
+                case HandlerKind::activate: {
+                    bt.exec->activate();
+                    // Latest values the block holds (connected sources, DEFAULTs): the keys start with them, as a
+                    // block's latest inputs keep theirs (§4.13)
+                    std::vector<std::pair<std::size_t, AnyMsg>> held;
+                    {
+                        std::lock_guard<std::mutex> lk(b.mu);
+                        for (std::size_t i = 0; i < bt.arrived.size(); ++i) {
+                            bt.applied[i] = bt.arrived[i];
+                            if (b.in[i].trigger == Trigger::latest && b.in[i].latest &&
+                                (!b.desc->inputs[i].init || bt.arrived[i] > 0))
+                                held.push_back({i, *b.in[i].latest});
+                        }
+                    }
+                    for (auto& [i, m] : held) bt.exec->set_input(i, std::move(m));
+                    break;
+                }
+                case HandlerKind::deactivate: bt.exec->deactivate(); break;
+                case HandlerKind::cleanup: bt.exec->cleanup(); break;
+                default: break;
+            }
+        } catch (const std::exception& e) {
+            error = e.what();
+        }
+        host.end();
+        (void)bt.exec->take_trace();
+        locks.ok = error.empty();
+        release_resources(locks, false);
+        if (!error.empty()) {
+            emit(Severity::error, "block '" + b.name + "': " + error);
+            if (why && why->empty()) *why = error;
+        }
+        if (kind == HandlerKind::activate || kind == HandlerKind::deactivate) tree_snapshot(b);
+        if (kind == HandlerKind::activate && error.empty()) send_tree_info(b);
+        {
+            std::lock_guard<std::mutex> lk(b.mu);
+            bt.deadline_ns = 0;
+        }
+        return error.empty();
+    }
+
+    // Deactivate (§4.13 R2): a tree whose root is RUNNING halts on a worker, so its outputs reach downstream
+    // before the box stops. True when one was posted (the box drains again).
+    bool halt_running_trees() {
+        bool posted = false;
+        for (auto& bp : blocks) {
+            BlockRt& b = *bp;
+            if (!b.bt) continue;
+            Work x;
+            x.b = &b;
+            x.h = b.bt->fw_h;
+            x.halt_tree = true;
+            {
+                std::lock_guard<std::mutex> lk(b.mu);  // exec is read once nothing holds the block (set_exec)
+                if (b.running > 0 || b.restart != BlockRt::Restart::none || !b.bt->exec) continue;
+                if (static_cast<bt::Status>(b.bt->exec->stats(0).status.load()) != bt::Status::RUNNING) continue;
+                ++b.running;
+                b.running_h = -1;
+                b.run_start = Steady::now();
+            }
+            outstanding.fetch_add(1);
+            post(std::move(x));
+            posted = true;
+        }
+        return posted;
     }
 
     // ---- call connections (§4.3) ----
@@ -1601,7 +2069,16 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         {
             std::lock_guard<std::mutex> lk(b.mu);
             b.finishing = true;
-            if (he < b.h.size()) {
+            if (b.bt && b.bt->exec) {  // a behavior block halts its tree, then ends (§4.13 R3)
+                Work x;
+                x.b = &b;
+                x.h = b.bt->fw_h;
+                x.eos_finish = true;
+                ++b.running;
+                b.running_h = -1;
+                b.run_start = Steady::now();
+                w = std::move(x);
+            } else if (he < b.h.size()) {
                 if (!b.has_handlers()) {
                     why = "ON_EOS not called: the block has no instance (its restart failed)";
                 } else if (!ready(b, he)) {
@@ -1751,11 +2228,26 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             }
         }
         if (!all_units) return changed;
+        if (b.bt) {
+            if (b.bt->period) return changed;  // tick: period: it never ends (§4.13)
+            b.bt->ending = true;               // no tick is claimed any more: the running one finishes
+        }
         if (!b.eos_waits && !global) {  // the sources rule: once every source ended and the box is quiescent
             if (trigger_sources_ended()) eos_quiescence = true;
             return changed;
         }
         if (b.running > 0 || b.restart != BlockRt::Restart::none) return changed;
+        if (b.bt) {  // its framework tick, timers and wake data are cancelled (§4.13 R3)
+            auto& f = b.h[b.bt->fw_h];
+            f.tick_pending = false;
+            f.tick_runnable.reset();
+            b.bt->deadline_ns = 0;
+            for (const auto& hd : b.bt->extra)
+                for (auto p : hd.trigger_ports) {
+                    b.in[p].discarded.add(b.in[p].items.size());
+                    b.in[p].items.clear();
+                }
+        }
         // A reader ends after the writers of what it reads: its ON_EOS sees their last writes (§4.4)
         for (std::size_t k = 0; k < b.res.size(); ++k)
             if (b.res[k] && !b.desc->resources[k].write && !b.res[k]->node->ended) return changed;
@@ -1777,6 +2269,9 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             const auto count = discard_blocked(b);
             if (count) n.discarded.push_back({&b, count});
         }
+        // Set while running == 0 is still known: a claim or a tree's snapshot item (ask_snapshot) cannot take the
+        // block before begin_finish holds it
+        b.finishing = true;
         lk.unlock();
         begin_finish(b, n);
         return true;
@@ -1911,6 +2406,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             b.ended = false;
             b.finishing = false;
             b.eos_called = false;
+            if (b.bt) b.bt->ending = false;
         }
     }
 
@@ -2043,6 +2539,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     // Runs one block's lifecycle callbacks of a kind (restart); false and why when one threw
     bool lifecycle_one(BlockRt& b, HandlerKind kind, std::string* why) {
         bool ok = true;
+        if (b.bt) return tree_lifecycle(b, kind, why);
         if (!b.inst) return false;
         for (std::size_t k = 0; k < b.h.size(); ++k) {
             if (b.h[k].d->kind != kind) continue;
@@ -2081,6 +2578,13 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         return ok;
     }
 
+    // A tree's executor changes only while its block is held (a restart), and under mu too: the timer, claim and the
+    // statistics read it without holding the block. The old one is destroyed outside the lock.
+    void set_exec(BlockRt& b, std::unique_ptr<internal::TreeExec> e) {
+        std::lock_guard<std::mutex> lk(b.mu);
+        std::swap(b.bt->exec, e);
+    }
+
     // An algorithm's restart, on a worker, holding the block (running == 1): the old instance goes, a new one
     // comes; queues and latest values stay (§5)
     void restart_instance(BlockRt& b) {
@@ -2089,26 +2593,39 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             std::lock_guard<std::mutex> lk(b.mu);
             b.restart_times.push_back(t0);
         }
-        if (b.inst) {  // the old instance may be broken, but may hold devices or files: let it release them
-            lifecycle_one(b, HandlerKind::deactivate, nullptr);
-            lifecycle_one(b, HandlerKind::cleanup, nullptr);
-        }
-        b.inst_gen.fetch_add(1);  // replies to the old instance's calls are not delivered from now on
-        b.inst.reset();           // Responders it held end as abandoned
-        drop_orphaned_replies(b);
         std::string why;
-        try {
-            b.inst = b.desc->create();
-        } catch (const std::exception& e) {
-            why = std::string("the constructor threw: ") + e.what();
-        } catch (...) {
-            why = "the constructor threw a non-standard exception";
+        if (b.bt) {  // a behavior block (§4.13): halt (outputs sent), its leaves go, new ones from configure
+            if (b.bt->exec) {
+                lifecycle_one(b, HandlerKind::deactivate, nullptr);
+                lifecycle_one(b, HandlerKind::cleanup, nullptr);
+            }
+            b.inst_gen.fetch_add(1);
+            set_exec(b, std::make_unique<internal::TreeExec>(b.bt->plan, *b.bt->host));
+            b.bt->bad_status_warned = false;
+            if (!lifecycle_one(b, HandlerKind::configure, &why) || !lifecycle_one(b, HandlerKind::activate, &why))
+                set_exec(b, nullptr);
+        } else {
+            if (b.inst) {  // the old instance may be broken, but may hold devices or files: let it release them
+                lifecycle_one(b, HandlerKind::deactivate, nullptr);
+                lifecycle_one(b, HandlerKind::cleanup, nullptr);
+            }
+            b.inst_gen.fetch_add(1);  // replies to the old instance's calls are not delivered from now on
+            b.inst.reset();           // Responders it held end as abandoned
+            drop_orphaned_replies(b);
+            try {
+                b.inst = b.desc->create();
+            } catch (const std::exception& e) {
+                why = std::string("the constructor threw: ") + e.what();
+            } catch (...) {
+                why = "the constructor threw a non-standard exception";
+            }
+            if (why.empty() && !lifecycle_one(b, HandlerKind::configure, &why)) b.inst.reset();
+            if (why.empty() && !lifecycle_one(b, HandlerKind::activate, &why)) b.inst.reset();
         }
-        if (why.empty() && !lifecycle_one(b, HandlerKind::configure, &why)) b.inst.reset();
-        if (why.empty() && !lifecycle_one(b, HandlerKind::activate, &why)) b.inst.reset();
         b.restart_ns.add(static_cast<std::uint64_t>(ns(Steady::now() - t0)));
         if (!why.empty()) {  // a failed attempt: another after restart_backoff, unless max_restarts is reached
             b.inst.reset();
+            if (b.bt) set_exec(b, nullptr);
             bool gave_up = false;
             {
                 std::lock_guard<std::mutex> lk(b.mu);
@@ -2526,6 +3043,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         if (in.trigger == Trigger::latest) {
             const bool had = in.latest.has_value();
             in.latest = msg;
+            if (t.bt) ++t.bt->arrived[ref.port];  // written to its key at the next tick (§4.13)
             if (!had) {
                 for (std::size_t k = 0; k < t.h.size(); ++k)
                     for (const auto& u : t.h[k].d->uses)
@@ -2546,6 +3064,15 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             } else {
                 in.dropped.add();
                 write_drop = t.writer != nullptr;
+                if (t.bt && !t.bt->overflow_warned.exchange(true)) {  // once per activation (§4.13)
+                    const std::string why = "the tree does not keep up with its ticks: input '" + in.name +
+                                            "' dropped data (its queue of " + std::to_string(in.queue.depth) +
+                                            " was full); if only the latest value matters, make it a latest input "
+                                            "and give the tree tick: { period: ... }";
+                    lk.unlock();
+                    set_health(t, HealthSource::ticks, Health::degraded, why);
+                    lk.lock();
+                }
             }
             if (in.queue.policy == QueuePolicy::drop_newest) {
                 if (write_drop) write_dropped(t, ref.port, lk);
@@ -2587,7 +3114,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     void run(Work w) {
         for (;;) {
             BlockRt& b = *w.b;
-            if (w.eos_finish) take_resources_waiting(b, w.h, w);  // ON_EOS comes from EOS, not a claim (§4.4)
+            // ON_EOS and a tree's halt come from EOS / deactivate, not a claim (§4.4)
+            if (w.eos_finish || w.halt_tree) take_resources_waiting(b, w.h, w);
             auto outs = execute(w);
             release_resources(w);  // before the outputs leave (§4.4)
             std::vector<BlockRt*> affected;
@@ -2606,7 +3134,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             {
                 std::lock_guard<std::mutex> lk(b.mu);
                 --b.running;
-                if (!w.eos_finish && b.h_running[w.h] > 0) --b.h_running[w.h];
+                if (!w.eos_finish && !w.halt_tree && !w.snapshot_tree && b.h_running[w.h] > 0) --b.h_running[w.h];
                 if (b.running == 0) b.running_h = -1;
                 if (b.running == 0 && b.restart == BlockRt::Restart::idle) {  // a restart waited for this (§5)
                     b.restart = BlockRt::Restart::running;
@@ -2994,6 +3522,60 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         return *taps.back();
     }
 
+    // A behavior block's trace taps (§4.13 G4): BtTrace per tick and BtTreeInfo; tap_mu held
+    std::pair<TapRt*, TapRt*> trace_taps_of(BlockRt& b) {
+        if (TapRt* t = b.bt->trace.load()) return {t, b.bt->info.load()};
+        auto make = [&](const char* port, TypeId type, TypeId wire, const WireCodec* codec) {
+            auto t = std::make_unique<TapRt>();
+            t->index = taps.size();
+            t->ep.block = b.name;
+            t->ep.port = port;
+            t->ep.topic = "/fw/tap/" + box_name + "/" + b.name + "/" + port;
+            t->ep.type = type;
+            t->ep.schema = wire;
+            t->codec = codec;
+            taps.push_back(std::move(t));
+            return taps.back().get();
+        };
+        TapRt* info = make("_tree_info", type_id<BtTreeInfo>(), type_info<BtTreeInfo>().wire, detail::bt_tree_info_codec());
+        TapRt* tr = make("_trace", type_id<BtTrace>(), type_info<BtTrace>().wire, detail::bt_trace_codec());
+        b.bt->info.store(info, std::memory_order_release);
+        b.bt->trace.store(tr, std::memory_order_release);
+        return {tr, info};
+    }
+
+    // "block/key" (SubTree keys "block/approach/key") -> its slot in b, if b is that block
+    static std::optional<std::size_t> key_slot(const BlockRt& b, const std::string& ref) {
+        if (!b.bt || ref.size() <= b.name.size() + 1 || ref.compare(0, b.name.size(), b.name) != 0 || ref[b.name.size()] != '/')
+            return std::nullopt;
+        const std::string key = ref.substr(b.name.size() + 1);
+        const auto& slots = b.bt->plan->slots;
+        for (std::size_t k = 0; k < slots.size(); ++k)
+            if (slots[k].name == key) return k;
+        for (std::size_t k = 0; k < slots.size(); ++k)  // a SubTree's interface key remapped to the parent's (S6d L2)
+            if (std::find(slots[k].aliases.begin(), slots[k].aliases.end(), key) != slots[k].aliases.end()) return k;
+        return std::nullopt;
+    }
+
+    // A key tap (§4.13 U3); null when the key's type cannot be written out. tap_mu held
+    TapRt* key_tap_of(BlockRt& b, std::size_t slot) {
+        if (TapRt* t = b.bt->key_taps[slot].load()) return t;
+        const auto& sp = b.bt->slot_port[slot];
+        if (!sp.codec && !sp.view_codec) return nullptr;
+        auto t = std::make_unique<TapRt>();
+        t->index = taps.size();
+        t->ep.block = b.name;
+        t->ep.port = "_key/" + b.bt->plan->slots[slot].name;
+        t->ep.topic = "/fw/tap/" + box_name + "/" + b.name + "/" + t->ep.port;
+        t->ep.type = b.bt->plan->slots[slot].type;
+        t->ep.view = !sp.codec;
+        t->ep.schema = sp.codec ? sp.wire : sp.view;
+        t->codec = sp.codec ? sp.codec : sp.view_codec;
+        b.bt->key_taps[slot].store(t.get(), std::memory_order_release);
+        taps.push_back(std::move(t));
+        return taps.back().get();
+    }
+
     // ---- threads (§4.3) ----
     // A block's parallel_for pool counts against its own THREADS, like any thread it creates
     std::atomic<std::int64_t> fw_threads{0};  // threads of fw::parallel_for pools alive now
@@ -3223,6 +3805,20 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             {
                 std::lock_guard<std::mutex> blk(b.mu);
                 if (b.ended || b.finishing) continue;  // PERIOD stops with the block's end (§4.3)
+                if (b.bt && b.bt->exec && !b.bt->ending) {  // a tree's Delay / Sleep / Timeout (§4.13)
+                    auto& bt = *b.bt;
+                    if (back && bt.deadline_ns) {  // they start over from now, in the next tick
+                        bt.clock_back = true;
+                        bt.deadline_ns = 0;
+                        request_framework(b);
+                        ticked = true;
+                    } else if (bt.deadline_ns && now_ros >= bt.deadline_ns) {
+                        bt.deadline_ns = 0;
+                        request_framework(b);
+                        ticked = true;
+                    }
+                    if (bt.deadline_ns && (!next_ns || bt.deadline_ns < *next_ns)) next_ns = bt.deadline_ns;
+                }
                 for (std::size_t k = 0; k < b.h.size(); ++k) {
                     auto& hr = b.h[k];
                     if (hr.d->kind != HandlerKind::period) continue;
@@ -3444,6 +4040,12 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         bool ok = true;
         for (auto& bp : blocks) {
             BlockRt& b = *bp;
+            if (b.bt) {  // a behavior block: its leaves (§4.13)
+                std::string why;
+                const bool done = tree_lifecycle(b, kind, &why);
+                ok = done && ok;
+                continue;
+            }
             if (b.is_driver() || !b.inst) continue;  // no instance: its restart failed (§5)
             for (std::size_t k = 0; k < b.h.size(); ++k) {
                 if (b.h[k].d->kind != kind) continue;
@@ -3798,6 +4400,75 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     }
 
     // ---- building the runtime ----
+    // A behavior block's tree (§4.13 S4): its wake inputs tick it (queued, but not waited for by EOS) and its
+    // framework tick, as handlers of their own; the executor and the ports that tell how each key is written out
+    void build_tree(BlockRt& b, const GraphSpec::Block& spec) {
+        auto bt = std::make_unique<BehaviorRt>();
+        bt->plan = spec.plan;
+        bt->tree = spec.tree;
+        bt->period = spec.tree && spec.tree->tick_period.has_value();
+        const auto& d = *b.desc;
+        HandlerDesc proto;
+        proto.kind = HandlerKind::bt_tick;  // not a unit: EOS does not wait for it (§4.13)
+        for (std::size_t i = 0; i < d.inputs.size(); ++i)
+            if (d.inputs[i].trigger == Trigger::latest) proto.uses.push_back({i, true});
+        for (std::size_t r = 0; r < d.resources.size(); ++r) proto.resources.push_back(r);
+        if (spec.tree)
+            for (std::size_t i = 0; i < spec.tree->inputs.size() && i < b.in.size(); ++i) {
+                const auto& tp = spec.tree->inputs[i];
+                if (tp.mode != TreeInputMode::wake) continue;
+                auto& hd = bt->extra.emplace_back(proto);
+                hd.name = "tick(wake:" + tp.name + ")";
+                hd.trigger_ports = {i};
+                auto& in = b.in[i];
+                in.trigger = Trigger::trigger;
+                if (tp.queue) in.queue = *tp.queue;
+                in.latest.reset();
+                in.track = false;
+                in.handler = static_cast<int>(b.h.size() + bt->extra.size() - 1);
+            }
+        auto& fw = bt->extra.emplace_back(proto);
+        fw.name = "tick(framework)";
+        // It emits every output: they end with the block, after the halt at EOS (halted's EMITS, R6 / R3)
+        for (std::size_t o = 0; o < d.outputs.size(); ++o) fw.emits.push_back(o);
+        {  // HandlerRt holds atomics: a new vector, only `d` is set so far
+            std::vector<HandlerRt> h(b.h.size() + bt->extra.size());
+            for (std::size_t k = 0; k < b.h.size(); ++k) h[k].d = b.h[k].d;
+            for (std::size_t k = 0; k < bt->extra.size(); ++k) h[b.h.size() + k].d = &bt->extra[k];
+            b.h.swap(h);
+        }
+        bt->fw_h = b.h.size() - 1;
+        b.busy_ns.assign(b.h.size(), 0);
+        bt->arrived.assign(d.inputs.size(), 0);
+        bt->applied.assign(d.inputs.size(), 0);
+        const auto& plan = *bt->plan;
+        bt->key_taps = std::vector<std::atomic<TapRt*>>(plan.slots.size());
+        bt->slot_port.assign(plan.slots.size(), {});
+        auto note = [&](std::size_t slot, TypeId wire, TypeId view, const WireCodec* codec, const WireCodec* vc,
+                        const ParamsSchema* params) {
+            if (slot == internal::kNoSlot || slot >= bt->slot_port.size()) return;
+            auto& sp = bt->slot_port[slot];
+            if (!sp.codec && !sp.view_codec) sp = {wire, view, codec, vc, params};
+            if (!sp.params) sp.params = params;
+        };
+        for (std::size_t i = 0; i < d.inputs.size() && i < plan.input_slots.size(); ++i)
+            note(plan.input_slots[i], d.inputs[i].wire, {}, d.inputs[i].codec, nullptr, d.inputs[i].params);
+        for (std::size_t o = 0; o < plan.output_slots.size() && o < d.outputs.size(); ++o)
+            note(plan.output_slots[o], d.outputs[o].wire, d.outputs[o].view, d.outputs[o].codec, d.outputs[o].view_codec,
+                 d.outputs[o].params);
+        for (const auto& n : plan.nodes) {
+            if (!n.desc) continue;
+            for (std::size_t i = 0; i < n.in_slots.size() && i < n.desc->inputs.size(); ++i)
+                note(n.in_slots[i], n.desc->inputs[i].wire, {}, n.desc->inputs[i].codec, nullptr, n.desc->inputs[i].params);
+            for (std::size_t o = 0; o < n.out_slots.size() && o < n.desc->outputs.size(); ++o)
+                note(n.out_slots[o], n.desc->outputs[o].wire, n.desc->outputs[o].view, n.desc->outputs[o].codec,
+                     n.desc->outputs[o].view_codec, n.desc->outputs[o].params);
+        }
+        bt->host = std::make_unique<TreeHostImpl>(*this, b);
+        bt->exec = std::make_unique<internal::TreeExec>(bt->plan, *bt->host);
+        b.bt = std::move(bt);
+    }
+
     void build() {
         blocks.clear();
         for (std::size_t bi = 0; bi < model.desc.size(); ++bi) {
@@ -3824,9 +4495,12 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 b->restart_window = spec->restart_window;
             }
             const bool writes = b->desc->kind == BlockKind::fs_plugin && !b->desc->handlers.empty();  // §4.8
-            if (b->desc->kind == BlockKind::algorithm || writes) {
+            const bool behavior = b->desc->kind == BlockKind::behavior;  // §4.13: built as an algorithm, plus its tree
+            if (b->desc->kind == BlockKind::algorithm || writes || behavior) {
                 const auto& d = *b->desc;
-                if (!writes) {
+                if (behavior) {
+                    // its leaves are made at configure (TreeExec::configure)
+                } else if (!writes) {
                     const std::int64_t t0 = configure_detection() ? internal::process_threads() : 0;
                     b->inst = d.create();
                     if (t0 > 0) b->configure_created += internal::process_threads() - t0;
@@ -3898,6 +4572,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                     }
                 }
             }
+            if (behavior && spec && spec->plan) build_tree(*b, *spec);
             if (b->desc->kind == BlockKind::ros_service_in) b->calls = std::vector<CallRt>(b->desc->calls.size());
             // A driver's PARAMS port, or a plugin's without write ports (§4.8): a latest input, no handler
             if (b->desc->kind == BlockKind::driver || (b->desc->kind == BlockKind::fs_plugin && !writes)) {
@@ -3972,6 +4647,23 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             std::lock_guard<std::mutex> lk(tap_mu);
             taps.clear();
             for (const auto& ts : g.taps) {
+                if (!ts.trace.empty() || !ts.key.empty()) {  // a behavior block's trace or key (§4.13)
+                    for (auto& bp : blocks) {
+                        if (!bp->bt) continue;
+                        if (!ts.trace.empty() && bp->name == ts.trace) {
+                            auto [tr, info] = trace_taps_of(*bp);
+                            tr->record = info->record = ts.record;
+                            tr->publish = info->publish = ts.publish;
+                        }
+                        if (!ts.key.empty())
+                            if (auto slot = key_slot(*bp, ts.key))
+                                if (TapRt* t = key_tap_of(*bp, *slot)) {
+                                    t->record = ts.record;
+                                    t->publish = ts.publish;
+                                }
+                    }
+                    continue;
+                }
                 if (!ts.resource.empty()) {  // a resource tap (§4.10)
                     for (auto& bp : blocks)
                         if (bp->resource && bp->name == ts.resource && !bp->resource->file) {
@@ -4025,6 +4717,7 @@ Container::Container(GraphSpec graph, Options options) : core_(std::make_shared<
     core_->stop_request = std::move(options.stop_request);
     if (!core_->stop_request) core_->self_stop = [this] { deactivate(); };  // stop_box without a ROS boundary
     auto& c = *core_;
+    internal::expand_trees(c.g, c.box_report);    // tree files -> behavior block descriptors (§4.13)
     internal::expand_sources(c.g, c.box_report);  // URI connections -> plugin instances (§4.8)
     internal::expand_resources(c.g, c.box_report);  // box resources -> resource nodes and bindings (§4.4)
     c.box_name = internal::choose_box(c.g, options.box, c.box_report);
@@ -4096,7 +4789,7 @@ Result Container::configure() {
     bool replay_ok = true;
     for (const auto& blk : c.g.blocks) {
         if (internal::box_of(blk) != c.box_name) continue;
-        const auto* d = Registry::instance().find(blk.type);
+        const auto* d = internal::descriptor_of(blk);
         if (!d || !d->mcap_player || !d->check_replay) continue;
         ReplayBinding rb{blk.files, {}};
         for (const auto& [port, rp] : blk.ros) rb.topics[port] = rp.topic;
@@ -4187,7 +4880,14 @@ Result Container::activate() {
                 bp->sync->no_group_warned = false;
             }
         }
-        for (auto& bp : c.blocks) c.set_health(*bp, HealthSource::input, Health::ok, {});
+        for (auto& bp : c.blocks) {
+            c.set_health(*bp, HealthSource::input, Health::ok, {});
+            c.set_health(*bp, HealthSource::ticks, Health::ok, {});
+            if (bp->bt) {  // per activation (§4.13)
+                bp->bt->overflow_warned = false;
+                bp->bt->bad_status_warned = false;
+            }
+        }
         std::lock_guard<std::mutex> bl(c.box_health_mu);
         c.box_error.clear();  // a stop_box stop, or a cleanup failure, is over once the box runs again
     }
@@ -4317,6 +5017,8 @@ Result Container::deactivate() {
                 c.finish_call(r, CallStatus::abandoned, {}, "the request was still blocked when the box stopped");
             continue;  // the replies may make other blocked data runnable: drain again
         }
+        // Behavior blocks whose root is RUNNING halt, and their halted outputs drain like the rest (§4.13)
+        if (c.halt_running_trees()) continue;
         // (c) the rest of the blocked data
         std::uint64_t discarded = 0;
         for (auto& bp : c.blocks) {
@@ -4690,6 +5392,51 @@ std::string Container::set_resource_tap(const std::string& resource, bool record
     return "tap on resource '" + resource + "': box '" + c.box_name + "' has no resource of that name";
 }
 
+std::string Container::set_trace_tap(const std::string& block, bool record, bool publish) {
+    auto& c = *core_;
+    std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
+    if (c.blocks.empty()) return "box '" + c.box_name + "' is not configured";
+    if (record && c.box.tap_record.empty())
+        return "trace tap on '" + block + "': box '" + c.box_name + "' has no tap_record file to record to (§4.10)";
+    for (auto& bp : c.blocks) {
+        if (bp->name != block) continue;
+        if (!bp->bt) return "trace tap on '" + block + "': it is not a behavior block (§4.13)";
+        bool was;
+        {
+            std::lock_guard<std::mutex> tl(c.tap_mu);
+            auto [tr, info] = c.trace_taps_of(*bp);
+            was = tr->record || tr->publish;
+            tr->record = info->record = record;
+            tr->publish = info->publish = publish;
+        }
+        if (!was && (record || publish) && c.state == LifecycleState::active) c.send_tree_info(*bp);
+        return {};
+    }
+    return "trace tap on '" + block + "': block '" + block + "' is not in box '" + c.box_name + "'";
+}
+
+std::string Container::set_key_tap(const std::string& key, bool record, bool publish) {
+    auto& c = *core_;
+    std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
+    if (c.blocks.empty()) return "box '" + c.box_name + "' is not configured";
+    if (record && c.box.tap_record.empty())
+        return "tap on key '" + key + "': box '" + c.box_name + "' has no tap_record file to record to (§4.10)";
+    for (auto& bp : c.blocks) {
+        if (!bp->bt || key.compare(0, bp->name.size() + 1, bp->name + "/") != 0) continue;
+        const auto slot = Core::key_slot(*bp, key);
+        if (!slot) return "tap on key '" + key + "': behavior block '" + bp->name + "' has no such key";
+        std::lock_guard<std::mutex> tl(c.tap_mu);
+        TapRt* t = c.key_tap_of(*bp, *slot);
+        if (!t)
+            return "tap on key '" + key + "': its type " + std::string(bp->bt->plan->slots[*slot].type) +
+                   " is an in-process type without a view; it cannot be tapped (§4.10)";
+        t->record = record;
+        t->publish = publish;
+        return {};
+    }
+    return "tap on key '" + key + "': write it block/key, with a behavior block of box '" + c.box_name + "'";
+}
+
 std::vector<TapEndpoint> Container::taps() const {
     auto& c = *core_;
     std::lock_guard<std::mutex> lk(c.tap_mu);
@@ -4820,6 +5567,25 @@ BoxStats Container::stats() const {
     }
     for (auto& bp : c.blocks)
         s.threads.push_back({bp->name, bp->threads, bp->pool_size.load(), bp->configure_created});
+    for (auto& bp : c.blocks) {  // behavior blocks (§4.13 T1): the snapshot of the last tick asked for
+        if (!bp->bt) continue;
+        auto& bt = *bp->bt;
+        std::shared_ptr<const BehaviorRt::Snapshot> snap;
+        {
+            std::lock_guard<std::mutex> sl(bt.snap_mu);
+            snap = bt.snapshot;
+        }
+        c.ask_snapshot(*bp);  // the next tick makes a new one, or a work item if the tree is idle
+        TreeStats t = snap ? snap->stats : TreeStats{};
+        t.block = bp->name;
+        t.tree = bt.tree ? bt.tree->path : std::string();
+        t.sha256 = bt.tree ? bt.tree->sha256 : std::string();
+        t.files.clear();
+        if (bt.plan)
+            for (const auto& f : bt.plan->files) t.files.push_back({f.path, f.sha256});
+        if (snap && snap->since) t.root_running = Duration(std::max<std::int64_t>(c.clock->now().ns - snap->since->ns, 0));
+        s.trees.push_back(std::move(t));
+    }
     for (auto& bp : c.blocks) {
         if (!bp->resource) continue;
         auto& r = *bp->resource;

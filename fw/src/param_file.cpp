@@ -7,9 +7,9 @@
 #include <yaml-cpp/yaml.h>
 
 namespace fw {
-namespace {
 
-ParamNode convert(const YAML::Node& y) {
+namespace internal {
+ParamNode param_node(const YAML::Node& y) {
     ParamNode n;
     n.line = y.Mark().line + 1;
     n.column = y.Mark().column + 1;
@@ -21,13 +21,13 @@ ParamNode convert(const YAML::Node& y) {
             break;
         case YAML::NodeType::Sequence:
             n.kind = ParamNode::Kind::sequence;
-            for (const auto& x : y) n.items.push_back(convert(x));
+            for (const auto& x : y) n.items.push_back(param_node(x));
             break;
         case YAML::NodeType::Map:
             n.kind = ParamNode::Kind::map;
             for (const auto& kv : y) {
                 n.keys.push_back({kv.first.Scalar(), kv.first.Mark().line + 1, kv.first.Mark().column + 1});
-                n.items.push_back(convert(kv.second));
+                n.items.push_back(param_node(kv.second));
             }
             break;
         default:
@@ -35,6 +35,9 @@ ParamNode convert(const YAML::Node& y) {
     }
     return n;
 }
+}  // namespace internal
+
+namespace {
 
 void canonical(const ParamNode& n, std::string& out) {
     switch (n.kind) {
@@ -78,7 +81,7 @@ ParamNode parse_param_yaml(const std::string& text, const std::string& file) {
         throw std::runtime_error(file + ":" + std::to_string(e.mark.line + 1) + ":" + std::to_string(e.mark.column + 1) +
                                  ": " + e.msg);
     }
-    ParamNode n = convert(y);
+    ParamNode n = internal::param_node(y);
     if (n.kind == ParamNode::Kind::null) n.line = n.column = 0;
     return n;
 }

@@ -1,0 +1,12 @@
+# The tree of 23_tree: positive succeeds once x > 0, so after the first tick the AlwaysSuccess under Fallback is not reached
+version: 1
+inputs:
+  x: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }
+root:
+  Sequence:
+    children:
+      - Fallback:
+          children:
+            - positive: { x: "{x}" }
+            - AlwaysSuccess: {}
+      - SubTree: { tree: trees/23_check.tree.yaml, name: check, x: "{x}" }

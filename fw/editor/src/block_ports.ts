@@ -1,6 +1,7 @@
 // A block's connections and what follows from them: what can replace it, and what a source file for it declares (§4.9)
+import type { TreeInfo } from "./check";
 import type { Manifest } from "./manifest";
-import { portsOf } from "./graph_model";
+import { portsOf, treePortsOf } from "./graph_model";
 import type { GraphBlock, GraphPort, GraphView } from "./protocol";
 
 export interface WiredPort {
@@ -52,25 +53,39 @@ export interface ReplaceCandidate {
   why: string | null;  // why it does not fit; null: it does
 }
 
+// A tree file that could take its place (§4.13 S6e, E2): its interface as fw check --tree read it, or why there is none
+export interface TreeCandidate {
+  path: string;  // relative to graphs/
+  info: TreeInfo | null;
+  failure: string | null;  // when info is null
+}
+
 // Every port with an edge must be there, of the same type or generic. Ports with no edge, and keys of the block's line,
-// are fw check's to report.
-export function replaceCandidates(graph: GraphView, manifest: Manifest, id: string): ReplaceCandidate[] {
+// are fw check's to report. A tree's port whose type fw check could not tell takes anything, as a generic one.
+export function replaceCandidates(graph: GraphView, manifest: Manifest, id: string, trees: TreeCandidate[] = []): ReplaceCandidate[] {
   const current = graph.blocks.find((b) => b.id === id);
   const wired = wiredPorts(graph, id);
-  const misfit = (name: string): string | null => {
-    const { inputs, outputs } = portsOf(manifest.blocks.get(name));
+  const misfit = (ports: { inputs: GraphPort[]; outputs: GraphPort[] }): string | null => {
+    const { inputs, outputs } = ports;
     for (const w of wired) {
       const port = (w.side === "in" ? inputs : outputs).find((p) => p.name === w.name);
       if (!port) return `it has no ${w.side === "in" ? "input" : "output"} '${w.name}'`;
-      if (port.generic) continue;
+      if (port.generic || port.type === null) continue;
       const other = w.types.find((t) => t !== port.type);
       if (other) return `'${w.name}' is ${port.type} on it, and carries ${other} here`;
     }
     return null;
   };
-  const all = manifest.palette
-    .filter((item) => item.key !== "resource" && item.name !== current?.type)
-    .map((item) => ({ name: item.name, key: item.key, group: item.group, why: misfit(item.name) }));
+  const same = (key: string, name: string) => current?.kind === key && current.type === name;
+  const all = [
+    ...manifest.palette
+      .filter((item) => item.key !== "resource" && item.key !== "tree" && !same(item.key, item.name))
+      .map((item) => ({ name: item.name, key: item.key, group: item.group, why: misfit(portsOf(manifest.blocks.get(item.name))) })),
+    ...trees
+      .filter((t) => !same("tree", t.path))
+      .map((t) => ({ name: t.path, key: "tree", group: "tree",
+                     why: t.info ? misfit(treePortsOf(t.info)) : `fw check could not read it: ${t.failure ?? "no result"}` })),
+  ];
   return [...all.filter((c) => c.why === null), ...all.filter((c) => c.why !== null)];
 }
 

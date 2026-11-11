@@ -269,3 +269,20 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .tap-switch { margin-right: 10px; }
 .tap-switch input { vertical-align: middle; margin: 0 3px 0 0; }
 .tap-refused { color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
+
+/* A behavior block (§4.13 S6e E3): its mark, and its root's status as the tree tab shows it (S6d L3) */
+.block-title { display: flex; align-items: center; gap: 5px; }
+.tree-icon { flex: none; fill: none; stroke: var(--vscode-descriptionForeground); stroke-width: 1; }
+.block.block-live { border-width: 2px; }
+.block-live-running { border-color: var(--vscode-charts-orange, #d18616); }
+.block-live-success { border-color: var(--vscode-charts-green, #388a34); }
+.block-live-failure { border-color: var(--vscode-charts-red, #e51400); }
+.block-live-idle { border-color: var(--vscode-disabledForeground, #888); }
+.block-live-skipped { border-color: var(--vscode-charts-blue, #1a85ff); border-style: dashed; }
+.block-running { color: var(--vscode-charts-orange, #d18616); font-family: var(--vscode-editor-font-family); }
+.root-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; margin-left: auto; }
+.root-dot-running { background: var(--vscode-charts-orange, #d18616); }
+.root-dot-success { background: var(--vscode-charts-green, #388a34); }
+.root-dot-failure { background: var(--vscode-charts-red, #e51400); }
+.root-dot-idle { background: var(--vscode-disabledForeground, #888); }
+.root-dot-skipped { background: var(--vscode-charts-blue, #1a85ff); }

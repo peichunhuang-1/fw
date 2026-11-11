@@ -121,6 +121,7 @@ const char* kind_name(BlockKind k) {
         case BlockKind::ros_service_out: return "ros_service_out";
         case BlockKind::fs_plugin: return "fs_plugin";
         case BlockKind::resource: return "resource";
+        case BlockKind::behavior: return "behavior";
     }
     return "?";
 }
@@ -136,6 +137,20 @@ const char* handler_kind_name(HandlerKind k) {
         case HandlerKind::cleanup: return "cleanup";
         case HandlerKind::reply: return "reply";
         case HandlerKind::serve: return "serve";
+        case HandlerKind::bt_tick: return "bt_tick";
+        case HandlerKind::bt_start: return "bt_start";
+        case HandlerKind::bt_running: return "bt_running";
+        case HandlerKind::bt_halted: return "bt_halted";
+    }
+    return "?";
+}
+
+const char* bt_kind_name(BtKind k) {
+    switch (k) {
+        case BtKind::none: return "none";
+        case BtKind::action: return "action";
+        case BtKind::stateful: return "stateful";
+        case BtKind::condition: return "condition";
     }
     return "?";
 }
@@ -187,6 +202,7 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
     j.obj();
     j.key("name").val(d.name);
     j.key("kind").val(kind_name(d.kind));
+    j.key("bt_kind").val(bt_kind_name(d.bt_kind));  // a BT algorithm: tree files only (§4.13)
     j.key("source");
     if (d.source_file.empty()) {
         j.null();
@@ -196,6 +212,7 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
     j.key("inputs").arr();
     for (const auto& p : d.inputs) {
         j.obj().key("name").val(p.name).key("type").val(tid(p.type)).key("trigger").val(trigger_name(p.trigger));
+        j.key("inout").val(p.inout);  // BT algorithms: fw::InOut<T> (§4.13)
         j.key("queue");
         if (p.queue) {
             j.obj().key("depth").val(p.queue->depth);
@@ -365,6 +382,14 @@ std::string manifest_json(const ManifestInput& in, const Registry& registry) {
         type_or_null(j, t.wire);
         j.key("stamped").val(t.stamped).key("view");
         type_or_null(j, t.view);
+        j.key("enum");  // a FW_ENUM type: its names, in declaration order (§4.13)
+        if (const auto* e = registry.find_enum(name)) {
+            std::vector<std::string> names;
+            for (const auto& v : e->values) names.push_back(v.first);
+            j.names(names);
+        } else {
+            j.null();
+        }
         j.end();
     }
     j.end();

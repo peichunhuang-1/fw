@@ -81,6 +81,19 @@ struct PoseTally {
     void on_pose(const geometry_msgs::msg::PoseStamped&) { ++n; }
     void on_eos() { std::fprintf(stderr, "tallied %d poses\n", n); }
 };
+// A behavior block's leaf (§4.13): a pose with x > 0 succeeds; and the count of its tree's results, across boxes
+fw::bt::Status pose_ok(const geometry_msgs::msg::PoseStamped& p) {
+    return p.pose.position.x > 0 ? fw::bt::Status::SUCCESS : fw::bt::Status::FAILURE;
+}
+struct StatusTally {
+    int n = 0;
+    std::uint64_t last = 0;
+    void on_status(const fw::BtStatus& s) {
+        if (s.result == fw::bt::Status::SUCCESS) ++n;
+        last = s.tick_seq;
+    }
+    void on_eos() { std::fprintf(stderr, "tallied %d tree results, last tick %llu\n", n, static_cast<unsigned long long>(last)); }
+};
 void fill_error(fw::CallStatus, const std::string& error, std_srvs::srv::Trigger::Response& r) {
     r.success = false;
     r.message = error;
@@ -106,6 +119,9 @@ FW_REGISTER_ALGORITHM_CLASS(PoseCount, INPUTS(("ref", geometry_msgs::msg::PoseSt
                             ON_EOS(&PoseCount::on_eos, USES("ref")));
 FW_REGISTER_ALGORITHM_CLASS(PoseTally, ON(("pose", geometry_msgs::msg::PoseStamped, trigger, QUEUE(64, drop_oldest)), &PoseTally::on_pose),
                             ON_EOS(&PoseTally::on_eos));
+FW_REGISTER_BT_CONDITION(pose_ok, INPUTS(("pose", geometry_msgs::msg::PoseStamped, latest)));
+FW_REGISTER_ALGORITHM_CLASS(StatusTally, ON(("s", fw::BtStatus, trigger, QUEUE(64, drop_oldest)), &StatusTally::on_status),
+                            ON_EOS(&StatusTally::on_eos));
 FW_REGISTER_ROS_INPUT(pose_in, OUTPUTS(("pose", geometry_msgs::msg::PoseStamped)));
 FW_REGISTER_ROS_INPUT(scan_in, OUTPUTS(("scan", sensor_msgs::msg::LaserScan)));
 FW_REGISTER_ROS_OUTPUT(pose_out, INPUTS(("pose", geometry_msgs::msg::PoseStamped, trigger)));

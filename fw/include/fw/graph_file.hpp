@@ -8,6 +8,7 @@
 
 #include <optional>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,13 +38,18 @@ struct GraphFileResult {
     std::vector<std::string> errors;
     std::vector<std::string> warnings;
     std::vector<Diagnostic> diagnostics;  // the same, with their line and column
+    // The tree files the graph's blocks name (relative to graphs/) that parsed without errors, set even when the graph
+    // has errors (the editor shows a tree whatever the graph around it says, §4.13)
+    std::map<std::string, std::shared_ptr<const TreeSpec>> trees;
 };
 
 // Reads and parses a graph file; the project root is found from its location
 GraphFileResult parse_graph_file(const std::string& path);
 
-// Parses graph text as if it were the file at path (messages name it; the project root is found from it)
-GraphFileResult parse_graph_text(const std::string& text, const std::string& path);
+// Parses graph text as if it were the file at path (messages name it; the project root is found from it).
+// unsaved_trees: tree files' text by path relative to graphs/, read instead of those files
+GraphFileResult parse_graph_text(const std::string& text, const std::string& path,
+                                 const std::map<std::string, std::string>& unsaved_trees = {});
 
 // "60s", "500ms", "1.5m": a number with one of the units ns, us, ms, s, m, h. Empty without a valid unit.
 std::optional<Duration> parse_duration(const std::string& text);

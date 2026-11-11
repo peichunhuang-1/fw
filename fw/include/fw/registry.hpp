@@ -47,9 +47,15 @@ public:
     std::vector<std::string> names() const;
     std::vector<std::string> errors() const;
 
+    // FW_ENUM types (§4.13). The same type registered again (another .so) must list the same names and values.
+    void add_enum(EnumDesc desc);
+    const EnumDesc* find_enum(TypeId type) const;  // nullptr when the type is no FW_ENUM
+    std::vector<TypeId> enum_types() const;
+
 private:
     mutable std::mutex mu_;
     std::deque<BlockDescriptor> blocks_;  // deque: add() does not invalidate pointers returned by find()
+    std::deque<EnumDesc> enums_;
     std::vector<std::string> errors_;
     std::vector<std::pair<std::string, SourceFactory>> factories_;
     struct Writer {

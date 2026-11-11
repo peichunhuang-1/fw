@@ -576,7 +576,11 @@ void BoxNode::tap(std::size_t i, const TapEndpoint& ep, const AnyMsg& msg, const
     }
     if (ep.publish) {
         auto& pub = tap_pubs_[i];
-        if (!pub) pub = create_generic_publisher(ep.topic, std::string(ep.schema), rclcpp::QoS(10).reliable().durability_volatile());
+        if (!pub) {  // a behavior block's tree info: the last one stays for late subscribers (§4.13)
+            auto qos = ep.port == "_tree_info" ? rclcpp::QoS(1).reliable().transient_local()
+                                               : rclcpp::QoS(10).reliable().durability_volatile();
+            pub = create_generic_publisher(ep.topic, std::string(ep.schema), qos);
+        }
         rclcpp::SerializedMessage m;
         to_message(&m, data, size);
         pub->publish(m);
@@ -627,6 +631,11 @@ void BoxNode::close_remote() {
         std::lock_guard<std::mutex> lk(tf_static_mu_);
         tf_static_.clear();
     }
+    // A subscription's callback holds its In: drop the subscription first, or the two keep each other (and the node
+    // base, and the Context) alive for ever, still taking messages. A callback that is running keeps both until it
+    // returns: the executor holds the subscription meanwhile
+    for (auto& in : ros_ins_) in->sub.reset();
+    for (auto& in : ins_) in->sub.reset();
     ros_ins_.clear();
     ros_outs_.clear();
     ins_.clear();

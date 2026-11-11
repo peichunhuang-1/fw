@@ -11,6 +11,7 @@
 
 #include "fw/registry.hpp"
 #include "fw/params.hpp"
+#include "bt_plan.hpp"
 #include "model.hpp"
 
 namespace fw::internal {
@@ -404,6 +405,7 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
                 for (auto c : callers_of(b, 0)) endw.push_back(c);
                 continue;
             case BlockKind::algorithm:
+            case BlockKind::behavior:  // ends like an algorithm: its trigger / sync inputs (§4.13; wake is latest)
                 break;
         }
         // A call port is done when the handlers using it are, except its own reply handler: retrying from there
@@ -584,9 +586,18 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
     for (std::size_t b = 0; b < g.blocks.size(); ++b) {
         const auto& blk = g.blocks[b];
         if (!index.emplace(blk.name, b).second) report.error(at_block(blk.name), "duplicate block instance name '" + blk.name + "'");
-        const auto* d = Registry::instance().find(blk.type);
-        if (!d) report.error(at_block(blk.name), "block '" + blk.name + "': no registered block type '" + blk.type + "'");
-        if (d && !blk.kind.empty()) {  // the graph file's kind key (appendix B)
+        const auto* d = descriptor_of(blk);
+        if (!d && blk.kind == "tree" && !blk.tree)  // a graph built in code names the tree with add_tree
+            report.error(at_block(blk.name), "block '" + blk.name + "': tree '" + blk.type + "' was not parsed");
+        else if (!d && !blk.tree)
+            report.error(at_block(blk.name), "block '" + blk.name + "': no registered block type '" + blk.type + "'");
+        else if (!d)  // its tree has errors, reported by expand_trees
+            report.errors.push_back("block '" + blk.name + "': " + blk.type + " has errors");
+        if (d && d->bt_kind != BtKind::none)  // §4.13: tree leaves and graph blocks do not mix
+            report.error(at_block(blk.name), "block '" + blk.name + "': '" + blk.type +
+                                                 "' is a BT algorithm; it goes in a tree file (graphs/trees/*.tree.yaml), "
+                                                 "not in the graph (§4.13)");
+        if (d && !blk.kind.empty() && d->kind != BlockKind::behavior) {  // the graph file's kind key (appendix B)
             const char* actual = d->kind == BlockKind::algorithm ? "algorithm" : d->kind == BlockKind::driver ? "driver" : "ros";
             if (blk.kind != actual)
                 report.error(at_block(blk.name), "block '" + blk.name + "': '" + blk.type + "' is " +
@@ -856,6 +867,47 @@ std::string resource_tap_problem(const BlockDescriptor& d, const std::string& re
     return {};
 }
 
+std::string key_tap_problem(const GraphSpec::Block& b, const std::string& key, bool record, const std::string& box,
+                            const std::string& tap_record) {
+    const std::string ref = "tap on key '" + key + "'";
+    if (!b.plan || !b.behavior) return ref + ": '" + b.name + "' is not a behavior block (§4.13)";
+    const std::string name = key.substr(b.name.size() + 1);
+    const auto& plan = *b.plan;
+    std::size_t slot = internal::kNoSlot;
+    for (std::size_t k = 0; k < plan.slots.size(); ++k)
+        if (plan.slots[k].name == name) slot = k;
+    for (std::size_t k = 0; k < plan.slots.size() && slot == internal::kNoSlot; ++k)  // a SubTree's remapped key (S6d L2)
+        if (std::find(plan.slots[k].aliases.begin(), plan.slots[k].aliases.end(), name) != plan.slots[k].aliases.end()) slot = k;
+    if (slot == internal::kNoSlot) {
+        std::vector<std::string> names;
+        for (const auto& s : plan.slots) names.push_back(s.name);
+        std::string msg = ref + ": behavior block '" + b.name + "' has no key '" + name + "'";
+        if (auto c = detail::closest_name(name, names); !c.empty()) msg += "; did you mean '" + c + "'?";
+        return msg;
+    }
+    // Written out as a port using it writes it: the tree's ports, or a leaf's
+    bool wire = false;
+    auto port = [&](TypeId w, TypeId v, const WireCodec* c, const WireCodec* vc) { wire = wire || (!w.empty() && c) || (!v.empty() && vc); };
+    const auto& d = *b.behavior;
+    for (std::size_t i = 0; i < plan.input_slots.size() && i < d.inputs.size(); ++i)
+        if (plan.input_slots[i] == slot) port(d.inputs[i].wire, {}, d.inputs[i].codec, nullptr);
+    for (std::size_t o = 0; o < plan.output_slots.size() && o < d.outputs.size(); ++o)
+        if (plan.output_slots[o] == slot) port(d.outputs[o].wire, d.outputs[o].view, d.outputs[o].codec, d.outputs[o].view_codec);
+    for (const auto& n : plan.nodes) {
+        if (!n.desc) continue;
+        for (std::size_t i = 0; i < n.in_slots.size() && i < n.desc->inputs.size(); ++i)
+            if (n.in_slots[i] == slot) port(n.desc->inputs[i].wire, {}, n.desc->inputs[i].codec, nullptr);
+        for (std::size_t o = 0; o < n.out_slots.size() && o < n.desc->outputs.size(); ++o)
+            if (n.out_slots[o] == slot)
+                port(n.desc->outputs[o].wire, n.desc->outputs[o].view, n.desc->outputs[o].codec, n.desc->outputs[o].view_codec);
+    }
+    if (!wire)
+        return ref + ": it holds '" + std::string(plan.slots[slot].type) + "', which has no .msg form or view (or was "
+               "built without ROS 2), so it cannot be serialized for a tap";
+    if (record && tap_record.empty()) return ref + ": recording needs a tap_record, and box '" + box + "' has none";
+    return {};
+}
+
 std::string tap_problem(const BlockDescriptor& d, const std::string& block, const std::string& port, bool record,
                         const std::string& box, const std::string& tap_record) {
     const std::string ref = "output '" + block + "." + port + "'";
@@ -945,7 +997,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 report.error(at_block(blk.name), "block '" + blk.name + "': on_error: restart cannot rebuild a block that declares "
                                         "RESTART_PROCESS in its process; use stop_box or report (a cleanup of its box restarts "
                                         "the process)");
-            if (d.kind != BlockKind::algorithm && d.kind != BlockKind::driver)
+            if (d.kind != BlockKind::algorithm && d.kind != BlockKind::driver && d.kind != BlockKind::behavior)
                 report.error(at_block(blk.name), "block '" + blk.name + "': on_error: restart applies to algorithms and drivers; "
                                         "a ROS boundary block has nothing to rebuild (use stop_box or report)");
         } else if (blk.restart_backoff || blk.max_restarts || blk.restart_window) {
@@ -1134,6 +1186,35 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
     if (g.boxes.count("tap"))
         report.error(at_box("tap"), "box name 'tap' is reserved: tap topics are /fw/tap/<box>/<block>/<port> (§4.10)");
     for (const auto& t : g.taps) {
+        if (!t.trace.empty() || !t.key.empty()) {  // a behavior block's trace or key (§4.13)
+            const std::string& ref = t.trace.empty() ? t.key : t.trace;
+            const std::string blk = t.trace.empty() ? t.key.substr(0, t.key.find('/')) : t.trace;
+            const std::string what = t.trace.empty() ? "tap on key '" + t.key + "'" : "trace tap on '" + t.trace + "'";
+            if (t.period) {
+                report.error(at_block(blk), what + ": period applies to a resource tap");
+                continue;
+            }
+            std::optional<std::size_t> b;
+            for (std::size_t k = 0; k < m.names.size() && k < g.blocks.size(); ++k)
+                if (m.names[k] == blk) b = k;
+            if (!b) {
+                report.error(at_block(blk), what + ": unknown block '" + blk + "'");
+                continue;
+            }
+            auto it = g.boxes.find(m.box[*b]);
+            const std::string dir = it == g.boxes.end() ? std::string() : it->second.tap_record;
+            if (!t.trace.empty()) {
+                if (m.desc[*b]->kind != BlockKind::behavior)
+                    report.error(at_block(blk), what + ": '" + blk + "' is not a behavior block (§4.13)");
+                else if (t.record && dir.empty())
+                    report.error(at_block(blk), what + ": recording needs a tap_record, and box '" + m.box[*b] + "' has none");
+            } else if (t.key.find('/') == std::string::npos) {
+                report.error(at_block(blk), what + ": keys are written block/key");
+            } else if (auto why = key_tap_problem(g.blocks[*b], ref, t.record, m.box[*b], dir); !why.empty()) {
+                report.error(at_block(blk), "tap: " + why);
+            }
+            continue;
+        }
         if (!t.resource.empty()) {  // a resource tap: its resource node
             if (!t.output.empty()) {
                 report.error(at_port(t.output), "tap '" + t.output + "': a tap names an output or a resource, not both");

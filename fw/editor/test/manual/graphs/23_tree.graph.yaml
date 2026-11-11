@@ -1,0 +1,10 @@
+# Expect: no problems. ticker -> the tree block nav (M8 S6): its ports come from the tree file, plus status
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      ticker: { driver: ticker }
+      nav: { tree: trees/23_nav.tree.yaml }
+edges:
+  - ticker.tick -> nav.x

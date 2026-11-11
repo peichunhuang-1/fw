@@ -187,7 +187,7 @@ export function addBlock(text: string, box: string | null, name: string, kind: s
   if (declared(p.root!).some((d) => keyOf(d.pair) === name)) return { error: `'${name}' is already in this graph` };
   const inBox = newBox ? boxForNew(p.root!, box!) : boxToUse(p.root!, box);
   if (typeof inBox !== "string") return inBox;
-  return placed(text, p.root!, ["boxes", inBox, "blocks"], `${name}: { ${kind}: ${type} }`);
+  return placed(text, p.root!, ["boxes", inBox, "blocks"], `${name}: { ${kind}: ${scalarText(type, true)} }`);
 }
 
 // `value` is the inside of the braces: "type: sample/Counts", or "plugin: data://x.db"
@@ -442,7 +442,7 @@ export function moveToBox(text: string, names: string[], box: string): EditResul
 
 // ---- Replacing ----
 
-const BLOCK_KINDS = ["algorithm", "driver", "ros", "transport"];
+const BLOCK_KINDS = ["algorithm", "driver", "ros", "transport", "tree"];
 
 // The line's kind and type, nothing else: the name and the other keys stay, and fw check says which no longer fit (§4.9)
 export function replaceBlock(text: string, name: string, kind: string, type: string): EditResult {

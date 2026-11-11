@@ -123,6 +123,9 @@ std::string choose_box(const GraphSpec& g, const std::string& requested, LoadRep
 
 // Why output `port` of block `block` (type d) cannot be tapped (§4.10); empty when it can
 // Why a resource cannot be tapped (§4.10); d is its resource node
+// A behavior block's key tap (§4.13): "block/key"; empty when it can be tapped
+std::string key_tap_problem(const GraphSpec::Block& b, const std::string& key, bool record, const std::string& box,
+                            const std::string& tap_record);
 std::string resource_tap_problem(const BlockDescriptor& d, const std::string& resource, bool record,
                                  std::optional<Duration> period, const std::string& box, const std::string& tap_record);
 std::string tap_problem(const BlockDescriptor& d, const std::string& block, const std::string& port, bool record,
@@ -154,6 +157,12 @@ std::string fill_path(std::string path, const std::string& box, const std::strin
 std::string out_path(const std::string& root, const std::string& uri);
 // Why a tap_record is not usable; empty when it is
 std::string tap_record_problem(const std::string& uri);
+
+// Behavior blocks (§4.13): checks each tree against the registry and gives its block the descriptor made from the
+// tree's interface (Block::behavior), once when the container is created, before the URI and resource connections
+void expand_trees(GraphSpec& g, LoadReport& report);
+// The descriptor of a block instance: its behavior descriptor, or the registered one (null when there is none)
+const BlockDescriptor* descriptor_of(const GraphSpec::Block& b);
 
 // Box resources -> resource nodes, resource connections -> bindings (§4.4), once when the container is created
 void expand_resources(GraphSpec& g, LoadReport& report);

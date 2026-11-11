@@ -46,4 +46,17 @@ TEST_CASE(abi_mismatch_rejected) {
     CHECK(reported);
 }
 
+TEST_CASE(older_abi_library_rejected_at_load) {
+    // Its registration would pass a descriptor of another layout: it must not run at all
+    auto r = fw::load_library(FW_TEST_OLD_ABI_PLUGIN);
+    CHECK(!r.ok);
+    CHECK(r.blocks.empty());
+    CHECK(fw::Registry::instance().find("old") == nullptr);
+    CHECK(r.errors.size() == 1);
+    if (!r.errors.empty()) {
+        CHECK(r.errors[0].find("built against fw ABI 7, the framework is ABI " + std::to_string(fw::kAbiVersion) +
+                               "; rebuild it") != std::string::npos);
+    }
+}
+
 int main() { return fwtest::run_all(); }

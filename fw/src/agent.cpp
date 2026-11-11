@@ -323,6 +323,8 @@ struct AgentLink::Impl {
             const bool record = m["record"].as<bool>(), publish = m["publish"].as<bool>();
             if (!control.container) why = "box '" + box + "' has no control channel";
             else if (m["output"]) why = control.container->set_tap(m["output"].as<std::string>(), record, publish);
+            else if (m["trace"]) why = control.container->set_trace_tap(m["trace"].as<std::string>(), record, publish);
+            else if (m["key"]) why = control.container->set_key_tap(m["key"].as<std::string>(), record, publish);
             else why = control.container->set_resource_tap(m["resource"].as<std::string>(), record, publish,
                                                            std::chrono::duration_cast<Duration>(std::chrono::duration<double>(
                                                                m["period_s"] ? m["period_s"].as<double>() : 0.0)));

@@ -9,7 +9,11 @@ import { readCheckOutput, runCheck } from "../src/check";
 import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock } from "../src/graph_edits";
 import type { EditResult } from "../src/graph_edits";
-import { parseGraph } from "../src/graph_model";
+import { parseGraph, treePortsOf } from "../src/graph_model";
+import type { TreeInfo } from "../src/check";
+import { graphsFolders, readBtReport, reportLines } from "../src/bt_report";
+import { listTreeFiles, treeBlockName, treePaletteItems } from "../src/tree_files";
+import { treeRootLive } from "../src/tree_live";
 import { manifestStamp } from "../src/manifest";
 import { AgentClient, agentSocket } from "../src/agent_client";
 import type { BoxInfo } from "../src/agent_client";
@@ -728,9 +732,9 @@ test("the layout file: sorted whole numbers; anything else reads as nothing", ()
 });
 
 test("reading fw check's output", () => {
-  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null });
+  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null, trees: [] });
   const budget = { cores: 4, cores_declared: true, total: 2, boxes: [{ name: "p", workers: 2, threads: 2 }] };
-  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget });
+  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget, trees: [] });
   assert.match(readCheckOutput("nonsense") as string, /no result/);
   assert.match(readCheckOutput('{"fw_check":2,"diagnostics":[]}') as string, /format 1, fw gave 2/);
 });
@@ -1089,4 +1093,114 @@ test("createProject uses fw if it is here, else docker, and says why not", async
     process.env.PATH = saved;
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---- Behavior blocks on the graph (§4.13 S6e) ----
+
+const treeInfo = (p: string, over: Partial<TreeInfo> = {}): TreeInfo => ({
+  path: p, sha256: "", blackboard: [], nodes: [], keys: null,
+  inputs: [{ name: "goal", type: "geometry_msgs/msg/PoseStamped", mode: "trigger", line: 2, column: 9 }, { name: "speed", type: "", mode: "latest", line: 3, column: 10 }],
+  outputs: [{ name: "cmd", type: "x/Image", line: 4, column: 8 }],
+  resources: [{ name: "map", type: "x/Store", line: 5, column: 8 }],
+  ...over,
+});
+const TREE_GRAPH = HEAD + "      nav: { tree: trees/nav.tree.yaml }\n      s: { algorithm: sink }\nedges:\n  - nav.cmd -> s.image\n  - nav.extra -> s.image\n";
+
+test("a behavior block's ports come from what fw check read of its tree file, status last", () => {
+  const manifest = REPLACE_MANIFEST as Exclude<typeof REPLACE_MANIFEST, string>;
+  const g = parseGraph(TREE_GRAPH, manifest, {}, [treeInfo("trees/nav.tree.yaml")]).graph!;
+  const nav = g.blocks.find((b) => b.id === "nav")!;
+  assert.equal(nav.kind, "tree");
+  assert.equal(nav.type, "trees/nav.tree.yaml");
+  assert.equal(nav.missing, false, "a tree is no block of the manifest");
+  assert.deepEqual(nav.inputs.map((p) => [p.name, p.role, p.type, p.trigger]), [
+    ["goal", "input", "geometry_msgs/msg/PoseStamped", "trigger"], ["speed", "input", null, "latest"], ["map", "resource", "x/Store", null]]);
+  assert.deepEqual(nav.outputs.map((p) => [p.name, p.type, p.unknown]), [["cmd", "x/Image", false], ["status", "fw/BtStatus", false], ["extra", null, true]],
+                   "an edge to a port the interface does not have");
+  assert.deepEqual(treePortsOf(treeInfo("t", { inputs: [{ name: "w", type: "fw/int32", mode: "wake", line: 1, column: 1 }] })).inputs[0].trigger, "wake");
+});
+
+test("a behavior block whose tree file fw check did not read has no ports, and is not missing", () => {
+  const manifest = REPLACE_MANIFEST as Exclude<typeof REPLACE_MANIFEST, string>;
+  for (const trees of [[], [treeInfo("trees/other.tree.yaml")]]) {
+    const nav = parseGraph(TREE_GRAPH, manifest, {}, trees).graph!.blocks.find((b) => b.id === "nav")!;
+    assert.equal(nav.missing, false);
+    assert.deepEqual(nav.inputs, []);
+    assert.deepEqual(nav.outputs.map((p) => [p.name, p.unknown]), [["cmd", false], ["extra", false]], "only what edges use, nothing to say against them");
+  }
+});
+
+test("the palette's tree files: every one under graphs/, a SubTree's too, and the block's name from the file's", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fw-trees-"));
+  try {
+    for (const f of ["nav.tree.yaml", "trees/approach.tree.yaml", "trees/deep/x-y.tree.yaml", ".hidden/no.tree.yaml", "a.graph.yaml", "trees/notes.yaml"]) {
+      fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+      fs.writeFileSync(path.join(dir, f), "");
+    }
+    const files = listTreeFiles(dir);
+    assert.deepEqual(files, ["nav.tree.yaml", "trees/approach.tree.yaml", "trees/deep/x-y.tree.yaml"]);
+    assert.deepEqual(treePaletteItems(files)[1], { group: "tree", section: "tree", key: "tree", name: "trees/approach.tree.yaml" });
+    assert.deepEqual(graphsFolders(dir), ["graphs", "graphs/trees", "graphs/trees/deep"]);
+    assert.equal(treeBlockName("trees/approach.tree.yaml", new Set()), "approach");
+    assert.equal(treeBlockName("trees/approach.tree.yaml", new Set(["approach"])), null, "taken: freshName decides");
+    assert.equal(treeBlockName("trees/deep/x-y.tree.yaml", new Set()), null, "not a name");
+    assert.deepEqual(listTreeFiles(path.join(dir, "none")), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a dropped tree is written with its file, quoted only where YAML needs it", () => {
+  assert.match(ok(addBlock(HEAD, "main", "nav", "tree", "trees/nav.tree.yaml")), /nav: \{ tree: trees\/nav\.tree\.yaml \}/);
+  assert.match(ok(addBlock(HEAD, "main", "odd", "tree", "a, b.tree.yaml")), /odd: \{ tree: "a, b\.tree\.yaml" \}/);
+});
+
+test("Replace: tree files are candidates by their interface, and a tree can be replaced", () => {
+  const manifest = REPLACE_MANIFEST as Exclude<typeof REPLACE_MANIFEST, string>;
+  const trees = [
+    { path: "trees/nav.tree.yaml", info: treeInfo("trees/nav.tree.yaml"), failure: null },
+    { path: "trees/gray.tree.yaml", info: treeInfo("trees/gray.tree.yaml", { outputs: [{ name: "cmd", type: "x/Gray", line: 1, column: 1 }] }), failure: null },
+    { path: "trees/open.tree.yaml", info: treeInfo("trees/open.tree.yaml", { outputs: [{ name: "image", type: "", line: 1, column: 1 }] }), failure: null },
+    { path: "trees/broken.tree.yaml", info: null, failure: "trees/broken.tree.yaml:3: root: missing" },
+  ];
+  const g = parseGraph(HEAD + "      c: { driver: cam_live }\n      s: { algorithm: sink }\nedges:\n  - c.image -> s.image\n", manifest).graph!;
+  const w = Object.fromEntries(replaceCandidates(g, manifest, "c", trees).map((c) => [c.name, [c.key, c.why]]));
+  assert.deepEqual(w["trees/open.tree.yaml"], ["tree", null], "a type fw check could not tell takes anything");
+  assert.match(w["trees/nav.tree.yaml"][1]!, /no output 'image'/);
+  assert.match(w["trees/broken.tree.yaml"][1]!, /could not read it: .*root: missing/);
+  assert.deepEqual(w.cam_replay, ["driver", null]);
+
+  const tg = parseGraph(TREE_GRAPH.replace("  - nav.extra -> s.image\n", ""), manifest, {}, [treeInfo("trees/nav.tree.yaml")]).graph!;
+  const t = Object.fromEntries(replaceCandidates(tg, manifest, "nav", trees).map((c) => [c.name, c.why]));
+  assert.equal(t["trees/nav.tree.yaml"], undefined, "not itself");
+  assert.match(t["trees/gray.tree.yaml"]!, /'cmd' is x\/Gray on it, and carries x\/Image here/);
+  assert.equal(t.cam_replay, "it has no output 'cmd'", "a tree can become a block, and is compared the same way");
+  assert.equal(ok(replaceBlock(TREE_GRAPH, "nav", "algorithm", "planner")).includes("nav: { algorithm: planner }"), true);
+  assert.equal(ok(replaceBlock(HEAD + "      c: { driver: cam_live }\n", "c", "tree", "trees/cam.tree.yaml")).includes("c: { tree: trees/cam.tree.yaml }"), true);
+});
+
+test("a behavior block's root on the graph: its status, and while it runs for how long on the box's clock", () => {
+  const node = { path: "Sequence", kind: "Sequence", status: 0, last_result: 2, last_tick: 3 };
+  const tree = (root: number, nodes: unknown[] = [node]) => ({ block: "nav", tree: "nav.tree.yaml", sha256: "", tick_seq: 3, root, root_running_ns: 3_240_000_000, snapshot_tick: 3, nodes, keys: [] });
+  const live = (root: number, nodes?: unknown[]): Live => addSample(NO_LIVE, { box: "main", pid: 7, state: "active", at: 0, stats: { trees: [tree(root, nodes)] } as unknown as BoxStatsJson });
+  assert.deepEqual(treeRootLive(live(1), "nav", "main"), { status: "running", last: "success", running: "RUNNING 3.2 s" });
+  assert.deepEqual(treeRootLive(live(0), "nav", "main"), { status: "idle", last: "success", running: null }, "a round over: IDLE, and what it returned");
+  assert.deepEqual(treeRootLive(live(0, [{ ...node, last_tick: 0 }]), "nav", "main")?.last, null, "not ticked yet");
+  assert.equal(treeRootLive(live(1), "nav", "other"), null);
+  assert.equal(treeRootLive(live(1), "planner", "main"), null);
+});
+
+test("fw bt --json: what it says, the files in the way, and the lines for the Output channel", () => {
+  const r = readBtReport(JSON.stringify({ fw_bt: 1, ok: false, errors: [{ file: "", line: 0, message: "these tree files exist: a; nothing was written" }],
+    warnings: [{ file: "x.xml", line: 4, message: "w" }], dropped: [{ file: "x.xml", line: 0, message: "d" }], written: [],
+    scaffold: ["fw scaffold Go --kind bt_action"], candidates: [{ tree: "t.tree.yaml", keys: ["goal"] }], exist: ["a"] }));
+  assert.ok(typeof r !== "string");
+  assert.deepEqual(r.exist, ["a"]);
+  assert.deepEqual(reportLines(r), [
+    "error: these tree files exist: a; nothing was written", "warning: x.xml:4: w", "not carried over: x.xml: d",
+    "no block of this name is built; to write one: fw scaffold Go --kind bt_action", "t.tree.yaml: read and never written, candidates for its inputs: goal"]);
+  const old = readBtReport(JSON.stringify({ fw_bt: 1, ok: true, errors: [], written: ["t.tree.yaml"] }));
+  assert.ok(typeof old !== "string" && old.exist.length === 0, "an fw before S6e has no exist");
+  assert.match(readBtReport(JSON.stringify({ fw_bt: 2, errors: [] })) as string, /format 1/);
+  assert.equal(readBtReport("x"), "fw bt gave no result");
 });

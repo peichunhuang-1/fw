@@ -1,12 +1,14 @@
 // The graph file as the canvas shows it. This is not a second parser: anything fw check would reject is shown as
 // far as it makes sense or left out, and fw check says what is wrong (§4.9).
 import { parseDocument } from "yaml";
+import type { TreeInfo } from "./check";
 import type { Positions } from "./layout";
 import { FILE_RESOURCE } from "./manifest";
 import type { Manifest, ManifestBlock } from "./manifest";
 import type { GraphBlock, GraphEdge, GraphPort, GraphResource, GraphUri, GraphView, PortRole } from "./protocol";
 
-const KINDS = ["algorithm", "driver", "ros", "transport"];
+const KINDS = ["algorithm", "driver", "ros", "transport", "tree"];
+export const TREE_STATUS = "fw/BtStatus";  // what a behavior block's built-in status output carries (§4.13)
 const COLUMN = 300;
 const ROW_GAP = 40;
 const BAND_GAP = 110;  // enough for two frames' margins and a title
@@ -59,7 +61,23 @@ export function portsOf(block: ManifestBlock | undefined): { inputs: GraphPort[]
   };
 }
 
-export function parseGraph(text: string, manifest: Manifest | null = null, layout: Positions = {}): ParsedGraph {
+// A behavior block's ports, from its tree file's interface as fw check read it (§4.13, K10): a type it could not tell
+// ("") is not known, and the built-in status comes last, as the box has it
+export function treePortsOf(info: TreeInfo | undefined): { inputs: GraphPort[]; outputs: GraphPort[] } {
+  if (!info) return { inputs: [], outputs: [] };
+  const port = (name: string, role: PortRole, type: string, trigger: GraphPort["trigger"] = null): GraphPort =>
+    ({ name, role, type: type || null, trigger, generic: false, unknown: false });
+  return {
+    inputs: [
+      ...info.inputs.map((p) => port(p.name, "input", p.type, p.mode ?? null)),
+      ...info.resources.map((r) => port(r.name, "resource", r.type)),
+    ],
+    outputs: [...info.outputs.map((p) => port(p.name, "output", p.type)), port("status", "output", TREE_STATUS)],
+  };
+}
+
+// trees: the tree files fw check read (K5); a behavior block whose file is not among them has no ports yet
+export function parseGraph(text: string, manifest: Manifest | null = null, layout: Positions = {}, trees: TreeInfo[] = []): ParsedGraph {
   const doc = parseDocument(text);
   if (doc.errors.length > 0) return { graph: null, error: doc.errors[0].message };
   let root: unknown;
@@ -90,7 +108,8 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
       if (blocks.has(name)) continue;
       const kind = isMap(b) ? KINDS.find((k) => typeof b[k] === "string") : undefined;
       const type = kind && isMap(b) ? String(b[kind]) : "";
-      const inManifest = manifest?.blocks.get(type);
+      const tree = kind === "tree" ? trees.find((t) => t.path === type) : undefined;
+      const inManifest = kind === "tree" ? undefined : manifest?.blocks.get(type);
       const set = isMap(b) && typeof b.threads === "number" ? b.threads : null;
       blocks.set(name, {
         id: name,
@@ -99,9 +118,9 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
         kind: kind ?? "",
         type,
         source: inManifest?.source ? { ...inManifest.source, package: inManifest.package } : null,
-        // Transports are not blocks a package registers, and with no manifest nothing can be said
-        missing: manifest !== null && kind !== undefined && kind !== "transport" && !inManifest,
-        ...portsOf(inManifest),
+        // Transports and trees are not blocks a package registers, and with no manifest nothing can be said
+        missing: manifest !== null && kind !== undefined && kind !== "transport" && kind !== "tree" && !inManifest,
+        ...(kind === "tree" ? treePortsOf(tree) : portsOf(inManifest)),
         handlers: (inManifest?.handlers ?? []).map((h) => ({
           name: h.name, kind: h.kind, triggers: h.triggers, uses: h.uses, emits: h.emits, calls: h.calls, resources: h.resources,
         })),
@@ -134,10 +153,12 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
       for (const u of [from, to])
         if (u.node.includes("://") && !uris.has(u.node)) uris.set(u.node, { id: u.node, incoming: false, outgoing: false, x: 0, y: 0 });
       const fromBlock = blocks.get(from.node);
-      if (fromBlock && from.port !== null) addPort(fromBlock.outputs, from.port, "output", manifest !== null && fromBlock.kind !== "transport" && !fromBlock.missing);
+      // Whether something says what ports the block has: the manifest, or for a tree what fw check read of its file
+      const knows = (b: GraphBlock) => (b.kind === "tree" ? trees.some((t) => t.path === b.type) : manifest !== null && b.kind !== "transport" && !b.missing);
+      if (fromBlock && from.port !== null) addPort(fromBlock.outputs, from.port, "output", knows(fromBlock));
       if (uris.has(from.node)) uris.get(from.node)!.outgoing = true;
       const toBlock = blocks.get(to.node);
-      if (toBlock && to.port !== null) addPort(toBlock.inputs, to.port, "input", manifest !== null && toBlock.kind !== "transport" && !toBlock.missing);
+      if (toBlock && to.port !== null) addPort(toBlock.inputs, to.port, "input", knows(toBlock));
       if (uris.has(to.node)) uris.get(to.node)!.incoming = true;
       // A resource has one handle for the resource itself, and its version port by name
       const boxOf = (n: string) => blocks.get(n)?.box ?? resources.get(n)?.box ?? null;

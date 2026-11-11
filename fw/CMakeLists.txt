@@ -31,6 +31,11 @@ add_library(fw_core SHARED
   src/working_set.cpp
   src/data_file.cpp
   src/builtin_blocks.cpp
+  src/literal.cpp
+
+  src/tree_check.cpp
+  src/bt_exec.cpp
+  src/bt_msgs.cpp
 )
 target_link_libraries(fw_core PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 target_include_directories(fw_core PUBLIC
@@ -54,12 +59,24 @@ if(TARGET yaml-cpp::yaml-cpp)
 else()
   set(FW_YAML_TARGET yaml-cpp)
 endif()
-add_library(fw_graph SHARED src/graph_file.cpp src/package_index.cpp src/launch_file.cpp src/sha256.cpp src/param_file.cpp src/config_plugin.cpp src/yaml_edit.cpp src/pending.cpp src/agent.cpp src/stats_json.cpp)
+add_library(fw_graph SHARED src/graph_file.cpp src/tree_file.cpp src/package_index.cpp src/launch_file.cpp src/sha256.cpp src/param_file.cpp src/config_plugin.cpp src/yaml_edit.cpp src/pending.cpp src/agent.cpp src/stats_json.cpp)
 target_link_libraries(fw_graph PUBLIC fw_core PRIVATE ${FW_YAML_TARGET})
+
+# BT.CPP XML import / export (§4.13, M8 S5): tinyxml2 (Humble's tinyxml2_vendor depends on libtinyxml2-dev; macOS:
+# brew), only in the fw tool, so fw_graph, fw_container and block libraries do not need it
+find_path(FW_TINYXML2_INCLUDE_DIR tinyxml2.h)
+find_library(FW_TINYXML2_LIBRARY tinyxml2)
+if(NOT FW_TINYXML2_INCLUDE_DIR OR NOT FW_TINYXML2_LIBRARY)
+  message(FATAL_ERROR "fw needs tinyxml2 (fw bt import / export): apt install libtinyxml2-dev, or brew install tinyxml2")
+endif()
+add_library(fw_bt_xml STATIC src/bt_xml.cpp)
+target_include_directories(fw_bt_xml PRIVATE ${FW_TINYXML2_INCLUDE_DIR})
+target_link_libraries(fw_bt_xml PUBLIC fw_graph PRIVATE ${FW_YAML_TARGET} ${FW_TINYXML2_LIBRARY})
+target_compile_options(fw_bt_xml PRIVATE ${FW_WARNING_FLAGS})
 
 add_executable(fw tools/fw.cpp)
 add_executable(fw::fw ALIAS fw)
-target_link_libraries(fw PRIVATE fw_graph ${FW_YAML_TARGET})
+target_link_libraries(fw PRIVATE fw_graph fw_bt_xml ${FW_YAML_TARGET})
 target_compile_definitions(fw PRIVATE FW_VERSION="${PROJECT_VERSION}")  # the base image fw new names (§4.9)
 # fw_agent (§4.11): the parameter files' only writer; started by whoever needs it
 add_executable(fw_agent tools/fw_agent.cpp)
@@ -180,6 +197,21 @@ if(BUILD_TESTING)
   add_executable(test_class_register tests/test_class_register.cpp)
   target_link_libraries(test_class_register PRIVATE fw_core)
   add_test(NAME class_register COMMAND test_class_register)
+  add_executable(test_bt_register tests/test_bt_register.cpp)
+  target_link_libraries(test_bt_register PRIVATE fw_core)
+  add_test(NAME bt_register COMMAND test_bt_register)
+  add_executable(test_bt_tree tests/test_bt_tree.cpp)
+  target_link_libraries(test_bt_tree PRIVATE fw_graph)
+  add_test(NAME bt_tree COMMAND test_bt_tree)
+  add_executable(test_bt_exec tests/test_bt_exec.cpp)
+  target_link_libraries(test_bt_exec PRIVATE fw_graph)
+  add_test(NAME bt_exec COMMAND test_bt_exec)
+  add_executable(test_bt_xml tests/test_bt_xml.cpp)
+  target_link_libraries(test_bt_xml PRIVATE fw_bt_xml ${FW_YAML_TARGET})
+  add_test(NAME bt_xml COMMAND test_bt_xml)
+  add_executable(test_behavior tests/test_behavior.cpp)
+  target_link_libraries(test_behavior PRIVATE fw_graph)
+  add_test(NAME behavior COMMAND test_behavior)
   add_executable(test_container tests/test_container.cpp)
   target_link_libraries(test_container PRIVATE fw_core)
   add_test(NAME container COMMAND test_container)
@@ -205,8 +237,15 @@ if(BUILD_TESTING)
   target_link_libraries(test_plugin_blocks PRIVATE fw_core)
   add_executable(test_loader tests/test_loader.cpp)
   target_link_libraries(test_loader PRIVATE fw_core)
-  target_compile_definitions(test_loader PRIVATE FW_TEST_PLUGIN="$<TARGET_FILE:test_plugin_blocks>")
-  add_dependencies(test_loader test_plugin_blocks)
+  # A library built against an older ABI: its anchor stays undefined (macOS links it only when told undefined is fine)
+  add_library(test_old_abi_blocks MODULE tests/old_abi_blocks.cpp)
+  target_link_libraries(test_old_abi_blocks PRIVATE fw_core)
+  if(APPLE)
+    target_link_options(test_old_abi_blocks PRIVATE -Wl,-undefined,dynamic_lookup)
+  endif()
+  target_compile_definitions(test_loader PRIVATE FW_TEST_PLUGIN="$<TARGET_FILE:test_plugin_blocks>"
+                                                 FW_TEST_OLD_ABI_PLUGIN="$<TARGET_FILE:test_old_abi_blocks>")
+  add_dependencies(test_loader test_plugin_blocks test_old_abi_blocks)
   add_test(NAME loader COMMAND test_loader)
   add_executable(test_period tests/test_period.cpp)
   target_link_libraries(test_period PRIVATE fw_core)
@@ -293,6 +332,24 @@ if(BUILD_TESTING)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_scaffold.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_scaffold_scratch ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
   set_tests_properties(fw_scaffold PROPERTIES TIMEOUT 300)
+  add_test(NAME fw_bt
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_bt.py $<TARGET_FILE:fw>
+            ${CMAKE_CURRENT_BINARY_DIR}/fw_bt_scratch ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  set_tests_properties(fw_bt PROPERTIES TIMEOUT 300)
+  # BehaviorTree.CPP 4 itself reads fw bt export's XML, and fw bt import reads BT.CPP's examples (§4.13 Z2), when
+  # it is installed (Linux: ros-humble-behaviortree-cpp, in docker/Dockerfile)
+  find_package(behaviortree_cpp QUIET)
+  if(behaviortree_cpp_FOUND)
+    add_executable(bt_cpp_load tests/bt_cpp_load.cpp)
+    target_link_libraries(bt_cpp_load PRIVATE behaviortree_cpp::behaviortree_cpp)
+    add_test(NAME bt_cpp_interop
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_bt_cpp_interop.py $<TARGET_FILE:fw>
+              $<TARGET_FILE:bt_cpp_load> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/bt_cpp_interop_scratch
+              ${CMAKE_CURRENT_SOURCE_DIR}/tests/bt_cpp_examples)
+    set_tests_properties(bt_cpp_interop PROPERTIES TIMEOUT 300)
+  else()
+    message(STATUS "behaviortree_cpp not found: the BT.CPP interop test (bt_cpp_interop) is skipped")
+  endif()
   add_test(NAME manifest
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_manifest.py $<TARGET_FILE:fw>
             $<TARGET_FILE:fw_sample_fw_blocks> ${CMAKE_CURRENT_BINARY_DIR}/tests/sample_pkg/fw_manifest.json
@@ -351,6 +408,31 @@ if(BUILD_TESTING)
   fw_compile_fail(cow_member_missing "FW_COW_TYPE must list every member of the type, in declaration order")
   fw_compile_fail(cow_member_order "FW_COW_TYPE must list every member of the type, in declaration order")
   fw_compile_fail(cow_member_type "FW_COW_TYPE members may only be fw::TiledMap, COW types or trivially copyable types")
+  # BT algorithms (§4.13, M8 S1)
+  fw_compile_fail(bt_trigger_input "the inputs of a BT algorithm are latest or inout")
+  fw_compile_fail(bt_on_clause "ON, ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, PERIOD, ON_EOS, CALLS and SERVES are not for tree leaves")
+  fw_compile_fail(bt_period "ON, ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, PERIOD, ON_EOS, CALLS and SERVES are not for tree leaves")
+  fw_compile_fail(bt_reentrant "the OPTIONS of a BT algorithm hold only THREADS")
+  fw_compile_fail(bt_return_void "a BT algorithm's function returns fw::bt::Status")
+  fw_compile_fail(bt_tick_return_void "ON_TICK / ON_START / ON_RUNNING return fw::bt::Status")
+  fw_compile_fail(bt_halted_returns_status "ON_HALTED returns void")
+  fw_compile_fail(bt_halted_uses "ON_HALTED is called whether its inputs have values or not")
+  fw_compile_fail(bt_stateful_incomplete "declares ON_START, ON_RUNNING and ON_HALTED, all three")
+  fw_compile_fail(bt_tick_and_start "declares ON_START, ON_RUNNING and ON_HALTED, all three, and no ON_TICK")
+  fw_compile_fail(bt_class_no_handler "a BT class declares its handler")
+  fw_compile_fail(bt_condition_output "a BT condition has no outputs")
+  fw_compile_fail(bt_condition_write_resource "a BT condition does not write resources")
+  fw_compile_fail(bt_condition_inout "a BT condition has no inout ports")
+  fw_compile_fail(bt_condition_start "a BT condition has ON_TICK only")
+  fw_compile_fail(bt_reserved_name "name, child and children are reserved words")
+  fw_compile_fail(bt_inout_wrong_param "an inout port binds to an fw::InOut<T>& parameter")
+  fw_compile_fail(bt_inout_on_latest "an inout port binds to an fw::InOut<T>& parameter")
+  fw_compile_fail(bt_inout_not_copyable "an fw::InOut<T> port needs a copyable T")
+  fw_compile_fail(bt_lifecycle_inout "lifecycle callbacks cannot USES inout ports")
+  fw_compile_fail(bt_on_tick_in_algorithm "ON_TICK / ON_START / ON_RUNNING / ON_HALTED belong to BT algorithms")
+  fw_compile_fail(inout_in_algorithm "inout ports \\(fw::InOut<T>\\) belong to BT algorithms")
+  fw_compile_fail(bt_latest_unused "a latest port in INPUTS is not used by any handler")
+  fw_compile_fail(enum_not_scoped "FW_ENUM takes an enum class")
 
   # .msg types (§4.5): built only with ROS 2
   if(rclcpp_lifecycle_FOUND)

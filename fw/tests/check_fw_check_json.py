@@ -100,6 +100,108 @@ missing = [d for d in doc["diagnostics"] if "no_such_block" in d["message"]]
 check(code == 1 and len(missing) == 1 and missing[0]["blocks"] == ["b"] and missing[0]["line"] == 7,
       "a missing block type: %s" % doc["diagnostics"])
 
+# Behavior blocks (§4.13): a tree file's diagnostics name that file, with its line; the graph's block says so
+os.makedirs(os.path.join(project, "graphs", "trees"), exist_ok=True)
+TREE = "version: 1\ninputs:\n  x: { type: fw/bool, mode: trigger, queue: { depth: 1 } }\nroot:\n  Sequence:\n" \
+       "    children:\n      - AlwaysSuccess: {}\n"
+open(os.path.join(project, "graphs", "trees", "t.tree.yaml"), "w").write(TREE)
+WITH_TREE = HEAD + "      a: { algorithm: fw/Not }\n      nav: { tree: trees/t.tree.yaml }\nedges:\n  - a.out -> nav.x\n"
+code, doc = run("--stdin", text=WITH_TREE)
+errors = [d for d in doc["diagnostics"] if d["severity"] == "error"]
+check(code == 0 and not errors, "a graph with a tree checks: %s" % doc["diagnostics"])
+check(all(d["file"] == "" for d in doc["diagnostics"]), "the graph's own diagnostics have no file: %s" % doc["diagnostics"])
+open(os.path.join(project, "graphs", "trees", "t.tree.yaml"), "w").write(
+    TREE + "      - SetBlackboard: { value: 3, output_key: nokey }\n")
+code, doc = run("--stdin", text=WITH_TREE)
+typeless = [d for d in doc["diagnostics"] if "key 'nokey' has no type" in d["message"]]
+check(code == 1 and len(typeless) == 1, "a load-time error in the tree: %s" % doc["diagnostics"])
+if typeless:
+    d = typeless[0]
+    check(d["file"] == "trees/t.tree.yaml" and d["tree"] == "trees/t.tree.yaml" and d["line"] == 8 and d["column"] > 1,
+          "it is placed in the tree file: %s" % d)
+    check(d["blocks"] == ["nav"] and d["nodes"] == ["SetBlackboard"] and d["keys"] == ["nokey"], "and names it: %s" % d)
+open(os.path.join(project, "graphs", "trees", "t.tree.yaml"), "w").write(TREE + "      - Bogus: { children: [] }\n")
+code, doc = run("--stdin", text=WITH_TREE)
+parse_err = [d for d in doc["diagnostics"] if "a leaf has no children" in d["message"]]
+note = [d for d in doc["diagnostics"] if d["severity"] == "info" and "has errors" in d["message"]]
+check(code == 1 and parse_err and parse_err[0]["file"] == "trees/t.tree.yaml" and parse_err[0]["line"] == 8,
+      "a parse error in the tree: %s" % doc["diagnostics"])
+check(note and note[0]["file"] == "" and note[0]["line"] == 7, "the graph's block notes it (info): %s" % doc["diagnostics"])
+
+# The trees the graph reads (§4.13, K5): interface, nodes in preorder with the parser's names, keys' types
+trees_dir = os.path.join(project, "graphs", "trees")
+SUB = "version: 1\ninputs:\n  goal: { type: fw/bool }\nblackboard:\n  seen: { type: fw/int32, init: 0 }\n" \
+      "root:\n  SkipUnlessUpdated: { entry: goal, child: { AlwaysSuccess: {} } }\n"
+open(os.path.join(trees_dir, "sub.tree.yaml"), "w").write(SUB)
+TREE2 = TREE + "      - AlwaysSuccess: {}\n      - SubTree: { tree: trees/sub.tree.yaml, name: approach, goal: \"{x}\" }\n"
+open(os.path.join(trees_dir, "t.tree.yaml"), "w").write(TREE2)
+code, doc = run("--stdin", text=WITH_TREE)
+trees = {t["path"]: t for t in doc.get("trees", [])}
+check(code == 0 and sorted(trees) == ["trees/sub.tree.yaml", "trees/t.tree.yaml"], "trees, SubTrees included: %s" % doc)
+if len(trees) == 2:
+    t = trees["trees/t.tree.yaml"]
+    names = [(n["name"], n["class"], n["parent"]) for n in t["nodes"]]
+    check(names == [("Sequence", "control", -1), ("AlwaysSuccess", "leaf", 0), ("AlwaysSuccess_2", "leaf", 0),
+                    ("approach", "subtree", 0)], "nodes in preorder, named as the parser does: %s" % names)
+    check(t["nodes"][3]["tree"] == "trees/sub.tree.yaml" and t["nodes"][1]["line"] == 7, "with places: %s" % t["nodes"])
+    check([{k: v for k, v in i.items() if k != "column"} for i in t["inputs"]] ==
+          [{"name": "x", "type": "fw/bool", "mode": "trigger", "line": 3}],
+          "the interface: %s" % t["inputs"])
+    check(t["keys"] == {"x": "fw/bool"}, "the keys' types: %s" % t["keys"])
+    check(trees["trees/sub.tree.yaml"]["keys"] == {"goal": "fw/bool", "seen": "fw/int32"},
+          "a SubTree's keys: %s" % trees["trees/sub.tree.yaml"]["keys"])
+    check(len(t["sha256"]) == 64, "and its sha256")
+
+# --stdin-files (K4): unsaved tree text stands in for the file, SubTrees too
+open(os.path.join(trees_dir, "sub.tree.yaml"), "w").write(SUB + "bogus: 1\n")
+files = {"graph": WITH_TREE, "files": {"trees/sub.tree.yaml": SUB.replace("fw/int32", "fw/int64")}}
+code, doc = run("--stdin-files", text=json.dumps(files))
+trees = {t["path"]: t for t in doc.get("trees", [])}
+check(code == 0 and trees.get("trees/sub.tree.yaml", {}).get("keys", {}).get("seen") == "fw/int64",
+      "--stdin-files reads the unsaved SubTree: %s" % doc)
+code, doc = run("--stdin-files", text=json.dumps({"graph": WITH_TREE}))
+bad = [d for d in doc["diagnostics"] if d["file"] == "trees/sub.tree.yaml" and "bogus" in d["message"]]
+check(code == 1 and bad, "without it the file on disk is read: %s" % doc["diagnostics"])
+check(subprocess.run([fw, "check", "--json", "--stdin-files", graph], input="[1]", capture_output=True, text=True,
+                     timeout=60).returncode == 2, "--stdin-files needs an object")
+open(os.path.join(trees_dir, "sub.tree.yaml"), "w").write(SUB)
+
+# A graph with an error still gives its trees, without key types (the load-time checks did not run)
+code, doc = run("--stdin", text=WITH_TREE + "unknown_key: 1\n")
+check(code == 1 and [t["path"] for t in doc["trees"]] == ["trees/sub.tree.yaml", "trees/t.tree.yaml"] and
+      all(t["keys"] is None for t in doc["trees"]), "trees of a graph with errors: %s" % doc.get("trees"))
+
+# --tree (K4): a tree file alone, parsed only
+def run_tree(path, *args, text=None):
+    r = subprocess.run([fw, "check", "--json", *args, "--tree", path], input=text, capture_output=True, text=True,
+                       timeout=60)
+    return r.returncode, json.loads(r.stdout)
+code, doc = run_tree(os.path.join(trees_dir, "t.tree.yaml"))
+check(code == 0 and [t["path"] for t in doc["trees"]] == ["trees/sub.tree.yaml", "trees/t.tree.yaml"] and
+      doc["budget"] is None and all(t["keys"] is None for t in doc["trees"]), "--tree: %s" % doc)
+code, doc = run_tree(os.path.join(trees_dir, "t.tree.yaml"), "--stdin-files",
+                     text=json.dumps({"files": {"trees/t.tree.yaml": TREE + "      - Bogus: { children: [] }\n"}}))
+check(code == 1 and doc["trees"] == [] and doc["diagnostics"][0]["file"] == "trees/t.tree.yaml" and
+      doc["diagnostics"][0]["line"] == 8, "--tree with unsaved text: %s" % doc)
+open(os.path.join(project, "x.tree.yaml"), "w").write(TREE)
+code, doc = run_tree(os.path.join(project, "x.tree.yaml"))
+check(code == 1 and "graphs/" in doc["diagnostics"][0]["message"], "--tree outside graphs/: %s" % doc)
+check(subprocess.run([fw, "check", "--tree", graph], capture_output=True, timeout=60).returncode != 0,
+      "--tree needs --json")
+
+# fw manifest: the built-in tree nodes (K9)
+env = dict(os.environ, AMENT_PREFIX_PATH="")
+m = subprocess.run([fw, "manifest"], capture_output=True, text=True, timeout=60, env=env)
+builtins = {b["kind"]: b for b in json.loads(m.stdout).get("bt_builtins", [])} if m.returncode == 0 else {}
+check(builtins.get("Switch3", {}).get("children") == {"min": 4, "max": 4} and
+      builtins.get("Sequence", {}).get("children") == {"min": 1, "max": -1} and
+      builtins.get("Inverter", {}).get("class") == "decorator", "bt_builtins: %s" % m.stdout[-400:])
+par = {p["name"]: p for p in builtins.get("Parallel", {}).get("params", [])}
+check(par.get("success_count") == {"name": "success_count", "form": "count", "required": False, "default": "-1"},
+      "a parameter's form and default: %s" % par)
+check([p["form"] for p in builtins.get("Switch2", {}).get("params", [])] == ["key_ref", "literal", "literal"] and
+      builtins.get("SkipUnlessUpdated", {}).get("params", [{}])[0].get("form") == "key", "key parameters")
+
 # Without --json the command is as before
 open(graph, "w").write(GOOD)
 plain = subprocess.run([fw, "check", graph], capture_output=True, text=True, timeout=60)

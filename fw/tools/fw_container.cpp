@@ -422,10 +422,12 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "error: box '%s' did not stop within stop_timeout; the process must be restarted\n",
                          box.c_str());
         code = 3;
-    } else {
+    } else if (restart_to.empty()) {
         if (node->get_current_state().id() == State::PRIMARY_STATE_INACTIVE) node->cleanup();
         node->shutdown();
     }
+    // A process that restarts leaves its lifecycle state as it is: a shutdown would tell lifecycle clients
+    // "finalized" for the moment before it ends, while the box comes back in the next process
     agent.reset();  // goodbye: a normal stop
     exec.cancel();
     spin.join();

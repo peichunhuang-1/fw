@@ -12,30 +12,18 @@
 #include <yaml-cpp/yaml.h>
 
 #include "sha256.hpp"
+#include "fw/tree_file.hpp"
+#include "yaml_reader.hpp"
 
 namespace fw {
 namespace {
 
 namespace fs = std::filesystem;
 
-std::size_t edit_distance(const std::string& a, const std::string& b) {
-    std::vector<std::size_t> row(b.size() + 1);
-    for (std::size_t j = 0; j <= b.size(); ++j) row[j] = j;
-    for (std::size_t i = 1; i <= a.size(); ++i) {
-        std::size_t diag = row[0];
-        row[0] = i;
-        for (std::size_t j = 1; j <= b.size(); ++j) {
-            const std::size_t up = row[j];
-            row[j] = std::min({row[j] + 1, row[j - 1] + 1, diag + (a[i - 1] == b[j - 1] ? 0 : 1)});
-            diag = up;
-        }
-    }
-    return row[b.size()];
-}
 
-class Parser {
+class Parser : public internal::YamlReader {
 public:
-    explicit Parser(std::string path) : path_(std::move(path)) {}
+    Parser(std::string path, const TreeTexts& unsaved) : YamlReader(std::move(path)), unsaved_(unsaved) {}
 
     GraphFileResult run(const std::string& text) {
         GraphFile gf;
@@ -55,9 +43,9 @@ public:
         gf.project_root = root_ = find_project_root();
         gf.spec.root = root_;  // URIs name files under it (§4.8)
         if (gf.project_root.empty()) {
-            result_.errors.push_back(path_ + ": no package.xml in this folder or above; a graph file lives in a "
+            errors_.push_back(path_ + ": no package.xml in this folder or above; a graph file lives in a "
                                      "project's graphs/ folder (§5 project structure)");
-            result_.diagnostics.push_back({Severity::error, result_.errors.back(), {}});
+            diagnostics_.push_back({Severity::error, errors_.back(), {}});
         }
 
         bool has_version = false, has_distro = false, has_boxes = false;
@@ -101,42 +89,39 @@ public:
     }
 
 private:
-    std::string path_;
     GraphFileResult result_;
     std::set<std::string> block_names_;
     std::string root_;  // the project root, for data URIs
-    std::map<std::string, std::pair<int, int>> positions_;
+    std::map<std::string, TreeFileResult> trees_;  // tree files read, by path (relative to graphs/)
+    const TreeTexts& unsaved_;  // tree files' unsaved text
+
+    // A behavior block's tree (§4.13): read once per file; its errors are the graph's, each in its own file
+    std::shared_ptr<const TreeSpec> tree(const YAML::Node& at, const std::string& path, const std::string& block) {
+        if (root_.empty()) return nullptr;  // reported: no project root
+        auto it = trees_.find(path);
+        if (it == trees_.end()) {
+            it = trees_.emplace(path, parse_tree_file((fs::path(root_) / "graphs").string(), path, unsaved_)).first;
+            const auto& r = it->second;
+            errors_.insert(errors_.end(), r.errors.begin(), r.errors.end());
+            warnings_.insert(warnings_.end(), r.warnings.begin(), r.warnings.end());
+            for (auto d : r.diagnostics) {
+                if (d.where.tree.empty()) d.where.tree = d.file;
+                diagnostics_.push_back(std::move(d));
+            }
+        }
+        if (!it->second.tree) note(at, "block '" + block + "': " + path + " has errors; they are reported in that file");
+        return it->second.tree;
+    }
 
     GraphFileResult finish(GraphFile gf) {
         gf.positions = std::move(positions_);
+        result_.errors = std::move(errors_);
+        result_.warnings = std::move(warnings_);
+        result_.diagnostics = std::move(diagnostics_);
+        for (const auto& [p, r] : trees_)
+            if (r.tree) result_.trees[p] = r.tree;
         if (result_.errors.empty()) result_.graph = std::move(gf);
         return std::move(result_);
-    }
-
-    std::string where(const YAML::Mark& m) const {
-        if (m.line < 0) return path_;
-        return path_ + ":" + std::to_string(m.line + 1) + ":" + std::to_string(m.column + 1);
-    }
-    void error_at(const YAML::Mark& m, const std::string& msg) {
-        result_.errors.push_back(where(m) + ": " + msg);
-        diagnose(Severity::error, m, result_.errors.back());
-    }
-    void diagnose(Severity severity, const YAML::Mark& m, const std::string& text) {
-        Diagnostic d;
-        d.severity = severity;
-        d.message = text;
-        d.line = m.line < 0 ? 0 : m.line + 1;
-        d.column = m.line < 0 ? 0 : m.column + 1;
-        result_.diagnostics.push_back(std::move(d));
-    }
-    void written_at(const std::string& item, const YAML::Node& n) {
-        const auto m = n.Mark();
-        if (m.line >= 0) positions_.emplace(item, std::make_pair(m.line + 1, m.column + 1));
-    }
-    void error(const YAML::Node& n, const std::string& msg) { error_at(n.Mark(), msg); }
-    void warning(const YAML::Node& n, const std::string& msg) {
-        result_.warnings.push_back(where(n.Mark()) + ": " + msg);
-        diagnose(Severity::warning, n.Mark(), result_.warnings.back());
     }
 
     std::string find_project_root() const {
@@ -149,90 +134,6 @@ private:
         return {};
     }
 
-    // The entries of a mapping, in file order; unknown and repeated keys are reported and skipped
-    std::vector<std::pair<std::string, YAML::Node>> entries(const YAML::Node& map, const std::string& what,
-                                                            const std::vector<std::string>& known) {
-        std::vector<std::pair<std::string, YAML::Node>> r;
-        if (!map.IsMap()) {
-            error(map, what + " is a mapping");
-            return r;
-        }
-        std::set<std::string> seen;
-        for (const auto& kv : map) {
-            const std::string k = kv.first.Scalar();
-            if (std::find(known.begin(), known.end(), k) == known.end()) {
-                std::string hint;
-                std::size_t best = 3;
-                for (const auto& c : known)
-                    if (auto d = edit_distance(k, c); d < best) {
-                        best = d;
-                        hint = c;
-                    }
-                error(kv.first, "unknown key '" + k + "' in " + what + (hint.empty() ? "" : " (did you mean '" + hint + "'?)"));
-                continue;
-            }
-            if (!seen.insert(k).second) {
-                error(kv.first, "'" + k + "' appears twice in " + what);
-                continue;
-            }
-            r.emplace_back(k, kv.second);
-        }
-        return r;
-    }
-
-    std::optional<std::string> scalar(const YAML::Node& n, const std::string& what) {
-        if (!n.IsScalar()) {
-            error(n, what + " is a single value");
-            return std::nullopt;
-        }
-        return n.Scalar();
-    }
-    std::optional<long long> integer(const YAML::Node& n, const std::string& what, std::optional<long long> min = {},
-                                     std::optional<long long> max = {}) {
-        auto s = scalar(n, what);
-        if (!s) return std::nullopt;
-        long long v = 0;
-        std::size_t used = 0;
-        try {
-            v = std::stoll(*s, &used);
-        } catch (const std::exception&) {
-            used = 0;
-        }
-        if (used == 0 || used != s->size()) {
-            error(n, what + " is an integer, not '" + *s + "'");
-            return std::nullopt;
-        }
-        if ((min && v < *min) || (max && v > *max)) {
-            error(n, what + " must be " + (min && max ? std::to_string(*min) + " .. " + std::to_string(*max)
-                                           : min ? "at least " + std::to_string(*min) : "at most " + std::to_string(*max)));
-            return std::nullopt;
-        }
-        return v;
-    }
-    std::optional<bool> boolean(const YAML::Node& n, const std::string& what) {
-        auto s = scalar(n, what);
-        if (!s) return std::nullopt;
-        if (*s == "true") return true;
-        if (*s == "false") return false;
-        error(n, what + " is true or false, not '" + *s + "'");
-        return std::nullopt;
-    }
-    std::optional<std::string> choice(const YAML::Node& n, const std::string& what, const std::vector<std::string>& options) {
-        auto s = scalar(n, what);
-        if (!s) return std::nullopt;
-        if (std::find(options.begin(), options.end(), *s) != options.end()) return s;
-        std::string list;
-        for (const auto& o : options) list += (list.empty() ? "" : ", ") + o;
-        error(n, what + " is one of " + list + ", not '" + *s + "'");
-        return std::nullopt;
-    }
-    std::optional<Duration> duration(const YAML::Node& n, const std::string& what) {
-        auto s = scalar(n, what);
-        if (!s) return std::nullopt;
-        if (auto d = parse_duration(*s)) return d;
-        error(n, what + " is a duration with a unit (ns, us, ms, s, m, h), e.g. 500ms, not '" + *s + "'");
-        return std::nullopt;
-    }
 
     // ---- boxes ----
     void boxes(const YAML::Node& n, GraphSpec& g) {
@@ -270,12 +171,6 @@ private:
         }
     }
 
-    static std::vector<std::string> all_keys(const YAML::Node& map) {
-        std::vector<std::string> r;
-        if (map.IsMap())
-            for (const auto& kv : map) r.push_back(kv.first.Scalar());
-        return r;
-    }
 
     void priority(const YAML::Node& n, const std::string& what, BoxPriority& p) {
         const std::string pw = what + " priority";
@@ -307,15 +202,23 @@ private:
             b.name = name;
             written_at("block:" + name, v);
             b.box = box;
-            const auto items = entries(v, what, {"algorithm", "driver", "ros", "transport", "threads", "queue",
+            const auto items = entries(v, what, {"algorithm", "driver", "ros", "tree", "transport", "threads", "queue",
                                                  "max_wait", "topics", "service", "file", "on_error",
                                                  "restart_backoff", "max_restarts", "restart_window", "input_timeout", "init", "op"});
             int kinds = 0;
             for (const auto& [k, x] : items) {
-                if (k == "algorithm" || k == "driver" || k == "ros" || k == "transport") {
+                if (k == "algorithm" || k == "driver" || k == "ros" || k == "tree" || k == "transport") {
                     ++kinds;
                     if (k == "transport") {
                         error(x, "transport blocks arrive with M7");
+                        continue;
+                    }
+                    if (k == "tree") {  // a behavior block (§4.13): its tree file, relative to graphs/
+                        if (auto s = scalar(x, what + " tree")) {
+                            b.kind = k;
+                            b.type = *s;
+                            b.tree = tree(x, *s, name);
+                        }
                         continue;
                     }
                     if (auto s = scalar(x, what + " " + k)) {
@@ -356,9 +259,11 @@ private:
                 }
             }
             if (kinds != 1) {
-                error(v, what + " names its kind once: algorithm: <type>, driver: <type> or ros: <type>");
+                error(v, what + " names its kind once: algorithm: <type>, driver: <type>, ros: <type> or tree: <file>");
                 continue;
             }
+            if (b.kind == "tree" && v["queue"])
+                error(v["queue"], what + ": a behavior block's input queues are set in its tree file (inputs: <name>: queue:)");
             for (const auto& [k, x] : items) {
                 if (k == "file") {  // an mcap driver's data (§4.7)
                     if (b.kind != "driver") {
@@ -395,32 +300,6 @@ private:
             if (auto o = queue_value(q, what + " queue '" + port + "'")) b.queue[port] = *o;
     }
 
-    // depth, or { depth, policy }
-    std::optional<QueueOverride> queue_value(const YAML::Node& q, const std::string& qw) {
-        QueueOverride o;
-        if (q.IsScalar()) {
-            auto d = integer(q, qw, 1);
-            if (!d) return std::nullopt;
-            o.depth = static_cast<std::size_t>(*d);
-            return o;
-        }
-        bool has_depth = false;
-        for (const auto& [k, x] : entries(q, qw, {"depth", "policy"})) {
-            if (k == "depth") {
-                if (auto d = integer(x, qw + " depth", 1)) {
-                    o.depth = static_cast<std::size_t>(*d);
-                    has_depth = true;
-                }
-            } else if (auto p = choice(x, qw + " policy", {"drop_oldest", "drop_newest"})) {
-                o.policy = *p == "drop_oldest" ? QueuePolicy::drop_oldest : QueuePolicy::drop_newest;
-            }
-        }
-        if (!has_depth) {
-            error(q, qw + " needs a depth");
-            return std::nullopt;
-        }
-        return o;
-    }
 
     void topics(const YAML::Node& n, const std::string& what, GraphSpec::Block& b) {
         for (const auto& [port, t] : entries(n, what + " topics", all_keys(n))) {
@@ -650,14 +529,27 @@ private:
 
     void taps(const YAML::Node& n, GraphSpec& g) {
         if (!n.IsSequence()) {
-            error(n, "taps is a list of { output, record, publish } or { resource, period, record, publish }");
+            error(n, "taps is a list of { output, record, publish }, { resource, period, record, publish }, "
+                     "{ trace, record, publish } or { key, record, publish }");
             return;
         }
         for (const auto& t : n) {
             TapSpec ts;
             bool has_output = false;
-            for (const auto& [k, x] : entries(t, "a tap", {"output", "resource", "period", "record", "publish"})) {
-                if (k == "resource") {
+            int named = 0;  // output, resource, trace, key: exactly one
+            for (const auto& [k, x] : entries(t, "a tap", {"output", "resource", "trace", "key", "period", "record", "publish"})) {
+                if (k == "output" || k == "resource" || k == "trace" || k == "key") ++named;
+                if (k == "trace") {  // a behavior block's trace (§4.13)
+                    if (auto s = scalar(x, "tap trace")) {
+                        ts.trace = *s;
+                        has_output = true;
+                    }
+                } else if (k == "key") {  // a behavior block's key: block/key (§4.13)
+                    if (auto s = scalar(x, "tap key")) {
+                        ts.key = *s;
+                        has_output = true;
+                    }
+                } else if (k == "resource") {
                     if (auto s = scalar(x, "tap resource")) {
                         ts.resource = *s;
                         has_output = true;
@@ -676,7 +568,11 @@ private:
                 }
             }
             if (!has_output) {
-                if (t.IsMap()) error(t, "a tap needs an output (block.port) or a resource");
+                if (t.IsMap()) error(t, "a tap needs an output (block.port), a resource, a trace (behavior block) or a key");
+                continue;
+            }
+            if (named > 1) {
+                error(t, "a tap names one of output, resource, trace and key");
                 continue;
             }
             g.taps.push_back(ts);
@@ -710,12 +606,14 @@ std::optional<Duration> parse_duration(const std::string& text) {
     return Duration(static_cast<std::int64_t>(std::llround(v * scale)));
 }
 
-GraphFileResult parse_graph_text(const std::string& text, const std::string& path) {
+GraphFileResult parse_graph_text(const std::string& text, const std::string& path,
+                                 const std::map<std::string, std::string>& unsaved_trees) {
     register_config_source();  // the graph's config:// connections (§4.8)
-    return Parser(path).run(text);
+    return Parser(path, unsaved_trees).run(text);
 }
 
 void GraphFile::locate(Diagnostic& d) const {
+    if (!d.file.empty()) return;  // placed in a tree file (§4.13)
     auto at = [&](const std::string& item) {
         const auto it = positions.find(item);
         if (it == positions.end() || d.line) return;

@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { GraphEditor, GraphSession } from "../../src/graph_editor";
+import type { TreeSession } from "../../src/tree_editor";
 
 const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
 const setupScript = path.join(root, "install/setup.bash");
@@ -35,6 +36,25 @@ edges:
   - c.out -> pout.pose
   - config://e2e_offset.yaml -> c.offset
 `;
+// A behavior block (§4.13 S6e E6): the poses of pose_burst tick it, and its key is a type a tap can publish
+const BT_TREE = `version: 1
+inputs:
+  pose: { type: geometry_msgs/msg/PoseStamped, mode: trigger, queue: { depth: 32 } }
+root:
+  Sequence:
+    children:
+      - pose_ok: { pose: "{pose}" }
+`;
+const BT_GRAPH = `version: 1
+ros_distro: humble
+boxes:
+  bt:
+    blocks:
+      burst: { driver: pose_burst }
+      nav: { tree: trees/e2e_nav.tree.yaml }
+edges:
+  - burst.pose -> nav.pose
+`;
 let counter = 0;
 
 async function until<T>(what: string, get: () => T | Promise<T>, ok: (v: T) => boolean = Boolean, ms = 60_000): Promise<T> {
@@ -58,9 +78,10 @@ async function open(text = GRAPH): Promise<{ uri: vscode.Uri; session: GraphSess
   return { uri, session: session!, api };
 }
 
-const count = (s: GraphSession, selector: string) => s.probe({ action: "count", selector }) as Promise<number>;
+type Page = Pick<GraphSession | TreeSession, "probe">;
+const count = (s: Page, selector: string) => s.probe({ action: "count", selector }) as Promise<number>;
 const runState = (s: GraphSession) => s.probe({ action: "text", selector: "#run-state" });
-const clickWhenThere = async (s: GraphSession, id: string) => {
+const clickWhenThere = async (s: Page, id: string) => {
   await until(id, () => count(s, `${id}:not(:disabled)`), (n) => n === 1);
   await s.probe({ action: "click", selector: id });
 };
@@ -205,5 +226,44 @@ suite("the real fw launch", () => {
     await until("why", () => session.probe({ action: "text", selector: "#run-exit" }), (t) => /exit code/.test(String(t)));
     await until("the terminal", () => session.run.recent, (t) => /no_such_block/.test(t));
     await until("Run again", () => count(session, "#run:not(:disabled)"), (n) => n === 1);
+  });
+  test("a behavior block runs: its colours on both tabs, its key's value, and the trace and key taps through the agent", async () => {
+    const tree = path.join(root, "graphs", "trees", "e2e_nav.tree.yaml");
+    fs.mkdirSync(path.dirname(tree), { recursive: true });
+    fs.writeFileSync(tree, BT_TREE);
+    const { uri, session, api } = await open(BT_GRAPH);
+    await clickWhenThere(session, "#run");
+    await until(`active, with fw check saying ${JSON.stringify(vscode.languages.getDiagnostics(uri).map((d) => d.message))}`, () => count(session, ".box-state-active"), (n) => n === 1);
+    const nav = '.react-flow__node[data-id="nav"]';
+    await until("its ports, from the tree file", () => count(session, '[data-port="nav.status"]'), (n) => n === 1);
+    // The last pose has x = 20: the root succeeded, and is IDLE again until the next tick
+    const trees = () => JSON.stringify(session.liveBoxes.map((b) => b.stats.trees)).slice(0, 3000);
+    await until("its tree's numbers", () => trees(), (t) => t.includes("\"block\":\"nav\""));
+    await until(`the root's last result, with ${trees()}`, () => session.probe({ action: "attr", selector: `${nav} .root-dot`, name: "data-last" }), (v) => v === "success");
+    assert.equal(await session.probe({ action: "attr", selector: `${nav} .block`, name: "data-root" }), "idle");
+    const tapped = (port: string) => session.liveBoxes.some((b) => b.stats.taps.some((t) => t.block === "nav" && t.port === port && t.publish));
+
+    // The trace, from the graph's details panel
+    await until("the click", () => session.probe({ action: "click", selector: nav }), (v) => v !== null);
+    await clickWhenThere(session, '[data-tap="nav._trace/publish"]');
+    await until("the box says the trace is on", () => tapped("_trace"));
+
+    // The tree's tab, bound to the instance that runs
+    assert.equal(await session.probe({ action: "dblclick", selector: `${nav} .block` }), true);
+    const tab = (await until("the tree's tab", () => api.trees!.session(vscode.Uri.file(tree))))!;
+    await until("bound", () => tab.bound?.instance, (i) => i === "nav");
+    await until("its colours", () => tab.probe({ action: "attr", selector: '.react-flow__node-card[data-id=""] .tree-card', name: "data-status" }), (v) => v === "idle");
+    assert.ok(await count(tab, '.live-dot[data-last="success"]') >= 2, "the root and pose_ok returned success last");
+    await until("the key table", () => tab.probe({ action: "text", selector: '[data-key-row="pose"]' }), (t) => /20/.test(String(t)));
+    assert.equal(await count(tab, "#live-stale"), 0, "the file that runs");
+    assert.equal(await tab.probe({ action: "click", selector: "#view-data" }), true);
+    await until("the key's value", () => tab.probe({ action: "text", selector: '[data-key-live="pose"]' }), (t) => /20/.test(String(t)));
+    assert.equal(await tab.probe({ action: "click", selector: '.react-flow__node[data-id="key:pose"]' }), true);
+    await clickWhenThere(tab, '[data-tap="pose/publish"]');
+    await until("the box says the key's tap is on", () => tapped("_key/pose"));
+
+    await vscode.commands.executeCommand("vscode.openWith", uri, "fw.graph");
+    await clickWhenThere(session, "#stop");
+    await until("no process left", containers, (c) => c.length === 0);
   });
 });

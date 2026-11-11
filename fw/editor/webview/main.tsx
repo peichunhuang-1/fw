@@ -21,7 +21,8 @@ import type { DragEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { edgesInFocus } from "../src/edge_focus";
 import type { EdgeFocus } from "../src/edge_focus";
-import type { FromWebview, GraphBlock, GraphPort, GraphResource, GraphUri, GraphView, PaletteItem, Problem, RunView, ThreadBudget, ToWebview } from "../src/protocol";
+import type { FromWebview, GraphBlock, GraphPort, GraphResource, GraphUri, GraphView, PaletteItem, Problem, RunView, TapKind, ThreadBudget, ToWebview } from "../src/protocol";
+import { traceTapTarget, treeRootLive } from "../src/tree_live";
 import { addSample, blockLive, dropsOf, edgeLive, edgeText as liveEdgeText, formatNs, formatRate, healthOf, NO_LIVE, removeBox, resourceLive, settleAsked, tapOf } from "../src/live_stats";
 import type { CrashRecord } from "../src/agent_client";
 import type { Live, TapRefused, TapState, TapSwitch } from "../src/live_stats";
@@ -133,8 +134,8 @@ function Name({ id, label, className, rename }: { id: string; label: string; cla
 
 const ROLE_WORDS: Record<GraphPort["role"], string> = { input: "input", output: "output", call: "calls", serve: "serves", resource: "resource" };
 
-function portTitle(p: GraphPort): string {
-  if (p.unknown) return `${p.name}: an edge uses this port, and the manifest says this block has none`;
+function portTitle(p: GraphPort, tree = false): string {
+  if (p.unknown) return `${p.name}: an edge uses this port, and ${tree ? "the tree file says this tree has" : "the manifest says this block has"} none`;
   return `${p.name} (${ROLE_WORDS[p.role]})${p.type ? `: ${p.type}` : ""}${p.trigger ? `; policy: ${p.trigger}` : ""}`;
 }
 
@@ -144,7 +145,7 @@ function portContext(node: string, p: GraphPort): string | undefined {
   return JSON.stringify({ webviewSection: "port", node, port: p.name, side: p.role === "input" ? "in" : "out", preventDefaultContextMenuItems: true });
 }
 
-function PortCell({ node, port, side }: { node: string; port: GraphPort | undefined; side: "in" | "out" }) {
+function PortCell({ node, port, side, tree = false }: { node: string; port: GraphPort | undefined; side: "in" | "out"; tree?: boolean }) {
   const marks = useContext(ProblemContext).ports.get(`${node}.${port?.name}`);
   const setOverPort = useContext(OverPortContext);
   if (!port) return <span className="port" />;
@@ -154,7 +155,7 @@ function PortCell({ node, port, side }: { node: string; port: GraphPort | undefi
   return (
     <span
       className={`port port-${side} port-${port.role}${port.unknown ? " port-unknown" : ""}${markClass(marks)}`}
-      title={[portTitle(port), ...(marks?.messages ?? [])].join("\n")}
+      title={[portTitle(port, tree), ...(marks?.messages ?? [])].join("\n")}
       data-port={`${node}.${port.name}`}
       data-vscode-context={portContext(node, port)}
       onMouseEnter={() => setOverPort({ kind: "port", node, port: port.name, side })}
@@ -174,23 +175,32 @@ function Block({ id, data: { block } }: NodeProps<BlockNode>) {
   const ports = [...block.inputs, ...block.outputs].map((p) => p.name).join();
   useEffect(() => update(id), [ports, id, update]);
   const marks = useContext(ProblemContext).blocks.get(block.id);
+  const live = useContext(LiveContext);
+  const tree = block.kind === "tree";
+  const root = tree ? treeRootLive(live, block.id, block.box) : null;  // S6e E3
   return (
     <div
-      className={`block${block.missing ? " block-missing" : ""}${markClass(marks)}`}
-      title={block.missing ? `${block.type} is not in the manifest: is it built?` : block.source ? "Double-click to open source" : undefined}
+      className={`block${block.missing ? " block-missing" : ""}${tree ? " block-tree" : ""}${root ? ` block-live block-live-${root.status}` : ""}${markClass(marks)}`}
+      data-root={root?.status}
+      title={block.missing ? `${block.type} is not in the manifest: is it built?` : tree ? "Double-click to open the tree" : block.source ? "Double-click to open source" : undefined}
       data-vscode-context={JSON.stringify({ webviewSection: "block", node: block.id, missing: block.missing, preventDefaultContextMenuItems: true })}
       onDoubleClick={() => host.postMessage({ type: "openNode", node: block.id })}
     >
       <Badge marks={marks} />
       <HealthDot node={block.id} />
       <div className="block-head">
-        <Name id={block.id} label={block.label} className="block-name" />
+        <div className="block-title">
+          {tree && <TreeIcon />}
+          <Name id={block.id} label={block.label} className="block-name" />
+          {root?.last && <span className={`root-dot root-dot-${root.last}`} data-last={root.last} title={`last result: ${root.last}`} />}
+        </div>
         <div className="block-type">{block.type || "?"}{block.missing && " · not in manifest"}</div>
+        {root?.running && <div className="block-running" id={`running-${block.id}`}>{root.running}</div>}
       </div>
       {Array.from({ length: rows }, (_, i) => (
         <div className="port-row" key={i}>
-          <PortCell node={block.id} port={block.inputs[i]} side="in" />
-          <PortCell node={block.id} port={block.outputs[i]} side="out" />
+          <PortCell node={block.id} port={block.inputs[i]} side="in" tree={tree} />
+          <PortCell node={block.id} port={block.outputs[i]} side="out" tree={tree} />
         </div>
       ))}
     </div>
@@ -567,12 +577,24 @@ function BudgetView({ budget }: { budget: ThreadBudget | null }) {
 interface TapControl {
   asked: ReadonlyMap<string, TapState>;
   refused: TapRefused[];
-  press: (pid: number, kind: "output" | "resource", target: string, which: TapSwitch, next: TapState) => void;
+  press: (pid: number, kind: TapKind, target: string, which: TapSwitch, next: TapState) => void;
 }
 const TapContext = createContext<TapControl>({ asked: new Map(), refused: [], press: () => {} });
 
 // Two switches, as a tap has: what runs changes, the file does not (write it in taps: to keep it)
-function TapSwitches({ pid, kind, target }: { pid: number; kind: "output" | "resource"; target: string }) {
+// A behavior block's mark (§4.13 S6e E3): a root with two children
+function TreeIcon() {
+  return (
+    <svg className="tree-icon" width="12" height="12" viewBox="0 0 12 12" aria-label="behavior tree">
+      <rect x="4" y="0.5" width="4" height="3" rx="0.5" />
+      <rect x="0.5" y="8.5" width="4" height="3" rx="0.5" />
+      <rect x="7.5" y="8.5" width="4" height="3" rx="0.5" />
+      <path d="M6 3.5 V6 M2.5 8.5 V6 H9.5 V8.5" fill="none" />
+    </svg>
+  );
+}
+
+function TapSwitches({ pid, kind, target }: { pid: number; kind: TapKind; target: string }) {
   const live = useContext(LiveContext);
   const { asked, refused, press } = useContext(TapContext);
   const state = asked.get(target) ?? tapOf(live, target);
@@ -599,8 +621,10 @@ function TapSwitches({ pid, kind, target }: { pid: number; kind: "output" | "res
 }
 
 function BlockNumbers({ block }: { block: GraphBlock }) {
-  const live = blockLive(useContext(LiveContext), block.id, block.box);
+  const all = useContext(LiveContext);
+  const live = blockLive(all, block.id, block.box);
   if (!live) return null;
+  const tree = all.get(block.box)?.now.stats.trees?.some((t) => t.block === block.id) ?? false;  // a behavior block
   const tappable = live.state === "active" || live.state === "inactive";
   const declared = block.outputs.filter((o) => !o.unknown && o.role === "output").map((o) => o.name);
   const outputs = [...declared, ...live.outputs.map((o) => o.port).filter((p) => !declared.includes(p))];
@@ -611,6 +635,11 @@ function BlockNumbers({ block }: { block: GraphBlock }) {
         <div id="details-health" className={`details-health health-text-${live.health.health}`}>
           {live.health.health}{live.health.message ? `: ${live.health.message}` : ""}{live.health.restarts > 0 ? ` (restarted ${live.health.restarts})` : ""}
           {live.health.sources.map((s) => <div key={s} className="block-type">{s}</div>)}
+        </div>
+      )}
+      {tree && tappable && (
+        <div className="stat-row" data-stat="trace">
+          <span className="details-key">trace</span> <TapSwitches pid={live.pid} kind="trace" target={traceTapTarget(block.id)} />
         </div>
       )}
       {live.inputs.map((p) => (
@@ -673,7 +702,8 @@ function Details({ block }: { block: GraphBlock }) {
         {block.reentrant && <span> · reentrant</span>}
       </div>
       <BlockNumbers block={block} />
-      {block.handlers.length === 0 && <div className="block-type">{block.kind === "driver" ? "A driver: it has no handlers, it sends from its own thread" : "No handlers known: is it in the manifest?"}</div>}
+      {block.handlers.length === 0 && block.kind === "tree" && <div className="block-type">A behavior tree: double-click to open it</div>}
+      {block.handlers.length === 0 && block.kind !== "tree" && <div className="block-type">{block.kind === "driver" ? "A driver: it has no handlers, it sends from its own thread" : "No handlers known: is it in the manifest?"}</div>}
       {block.handlers.map((h) => (
         <div className="details-handler" key={h.name}>
           <div className="details-name">{h.name} <span className="block-type">{h.kind}</span></div>

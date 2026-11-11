@@ -16,9 +16,20 @@ await esbuild.build({
   minify: true,
   define: { "process.env.NODE_ENV": '"production"' },
 });
+await esbuild.build({  // the tree editor's page (§4.13): tree.js and tree.css
+  entryPoints: ["webview/tree.tsx"],
+  outfile: "dist/tree.js",
+  bundle: true,
+  platform: "browser",
+  format: "iife",
+  target: "es2022",
+  jsx: "automatic",
+  minify: true,
+  define: { "process.env.NODE_ENV": '"production"' },
+});
 await esbuild.build({
   ...node,
-  entryPoints: ["test/run.ts", "test/unit.ts", ...globSync("test/suite/*.ts"), ...globSync("test/e2e/*.ts")],
+  entryPoints: ["test/run.ts", "test/unit.ts", "test/unit_tree.ts", ...globSync("test/suite/*.ts"), ...globSync("test/e2e/*.ts")],
   outdir: "dist/test",
   outbase: "test",
 });

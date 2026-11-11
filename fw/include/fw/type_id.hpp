@@ -103,6 +103,12 @@ struct has_wire_type : std::false_type {};
 template <class T>
 struct has_wire_type<T, std::void_t<typename TypeName<T>::wire_type>> : std::true_type {};
 
+// fw's own messages (fw/bt_msgs.hpp): a .msg form fw encodes itself, without ROS
+template <class T, class = void>
+struct has_builtin_wire : std::false_type {};
+template <class T>
+struct has_builtin_wire<T, std::void_t<decltype(TypeName<T>::builtin_wire)>> : std::true_type {};
+
 // A top-level member named header of type std_msgs/Header; a Header nested deeper does not count
 template <class M>
 bool stamped() {
@@ -123,6 +129,8 @@ TypeInfo type_info() {
         using W = typename TypeName<T>::wire_type;
         t.wire = type_id<W>();
         t.stamped = detail::stamped<W>();
+    } else if constexpr (detail::has_builtin_wire<T>::value) {
+        t.wire = TypeName<T>::builtin_wire;
     }
     if constexpr (detail::has_view_type<T>::value) t.view = type_id<typename TypeName<T>::view_type>();
     return t;

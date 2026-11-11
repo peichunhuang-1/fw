@@ -128,6 +128,27 @@ std::string stats_json(const BoxStats& b) {
             .num("coalesced_ticks", h.coalesced_ticks).num("discarded_ticks", h.discarded_ticks)
             .num("blocking_warnings", h.blocking_warnings).ns("exec_total", h.exec_total).ns("exec_max", h.exec_max).done();
     }));
+    o.raw("trees", list(b.trees, [](const TreeStats& t) {  // behavior blocks (§4.13); status values as fw::bt::Status
+        return Obj().str("block", t.block).str("tree", t.tree).str("sha256", t.sha256)
+            .raw("files", list(t.files, [](const TreeFileStats& f) { return Obj().str("path", f.path).str("sha256", f.sha256).done(); }))
+            .num("tick_seq", t.tick_seq)
+            .num("root", static_cast<std::uint64_t>(t.root)).ns("root_running", t.root_running)
+            .num("snapshot_tick", t.snapshot_tick)
+            .raw("nodes", list(t.nodes, [](const TreeNodeStats& n) {
+                return Obj().str("path", n.path).str("kind", n.kind).num("status", static_cast<std::uint64_t>(n.status))
+                    .num("last_result", static_cast<std::uint64_t>(n.last_result)).num("last_tick", n.last_tick)
+                    .num("ticks", n.ticks).num("success", n.success).num("failure", n.failure).num("running", n.running)
+                    .num("skipped", n.skipped).num("missing_input", n.missing_input).num("bad_status", n.bad_status)
+                    .num("exceptions", n.exceptions).ns("exec_total", n.exec_total).ns("exec_max", n.exec_max).done();
+            }))
+            .raw("keys", list(t.keys, [](const TreeKeyStats& k) {
+                return Obj().str("name", k.name)
+                    .raw("aliases", list(k.aliases, [](const std::string& a) { return json_string(a); }))
+                    .str("type", k.type).num("writes", k.writes).flag("has_value", k.has_value)
+                    .snum("stamp", k.stamp.ns).str("value", k.value).done();
+            }))
+            .done();
+    }));
     o.num("discarded_blocked", b.discarded_blocked).str("box_health", to_string(b.box_health)).str("box_message", b.box_message);
     return o.done();
 }

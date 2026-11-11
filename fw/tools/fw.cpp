@@ -7,6 +7,8 @@
 //       All packages' manifests found through AMENT_PREFIX_PATH, as one document (the editor reads it).
 //   fw check <graph>
 //       Parses the graph file and runs the whole graph's load-time checks without starting anything.
+//       --json: the result for the editor; --stdin: the graph's text on stdin; --stdin-files: {"graph": text,
+//       "files": {path under graphs/: text}} on stdin; --tree <tree.yaml>: parse a tree file alone (§4.13)
 //   fw launch <graph> [-o <file>] [--no-run]
 //       Checks the graph as fw check does, writes its ROS 2 launch file (default: <name>.launch.py next to the
 //       graph) and runs it with ros2 launch (--no-run: only writes it). Exits with the worst exit code of the
@@ -16,11 +18,18 @@
 //       A new project (§5 project structure): an ament_cmake package with fw_add_blocks(), the fixed folders and
 //       a runnable example (graphs/example.graph.yaml, graphs/example_job.graph.yaml).
 //
-//   fw scaffold <name> --kind algorithm|driver [--input <port>[=<type>]]... [--output <port>[=<type>]]...
-//               [--resource <port>[=<type>]]... [--class] [--root <project>]
+//   fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition [--input <port>[=<type>]]...
+//               [--output <port>[=<type>]]... [--inout <port>[=<type>]]... [--resource <port>[=<type>]]... [--class]
+//               [--root <project>]
 //       A block's source file with its registration (§4.9), under algorithms/<name>/ or drivers/<name>/; a file that
 //       exists stays as it is. What it cannot know is written so that it does not compile. --class writes an algorithm
-//       as a class with one trigger handler per --input.
+//       as a class with one trigger handler per --input. The bt_ kinds are BT leaves (§4.13): --input is latest,
+//       --inout is fw::InOut; a stateful action is always a class.
+//
+//   fw bt import <file.xml> <dir> [--force] [--json]
+//   fw bt export <tree.yaml> [-o <file.xml>] [--json]
+//       BT.CPP XML (BTCPP_format 4) to tree files under <dir> (in the project's graphs/), and a tree file with its
+//       SubTrees to one XML document (§4.13, M8 S5).
 
 #include <spawn.h>
 #include <sys/wait.h>
@@ -38,6 +47,9 @@
 #include <iostream>
 #include <sstream>
 #include <fstream>
+#include <functional>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -54,6 +66,8 @@
 #include "fw/loader.hpp"
 #include "fw/manifest.hpp"
 #include "fw/package_index.hpp"
+#include "fw/tree_file.hpp"
+#include "../src/bt_xml.hpp"
 
 extern char** environ;
 
@@ -63,11 +77,15 @@ int usage() {
     std::fprintf(stderr,
                  "usage: fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] -o <file> <lib.so>...\n"
                  "       fw manifest\n"
-                 "       fw check [--json [--stdin]] <graph>\n"
+                 "       fw check [--json [--stdin | --stdin-files]] <graph>\n"
+                 "       fw check --json [--stdin-files] --tree <tree.yaml>\n"
                  "       fw launch <graph> [-o <file>] [--no-run]\n"
                  "       fw new <name> [--path <dir>]\n"
-                 "       fw scaffold <name> --kind algorithm|driver [--input <port>[=<type>]]... [--output <port>[=<type>]]...\n"
+                 "       fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition\n"
+                 "                   [--input <port>[=<type>]]... [--output <port>[=<type>]]... [--inout <port>[=<type>]]...\n"
                  "                   [--resource <port>[=<type>]]... [--class] [--root <project>]\n"
+                 "       fw bt import <file.xml> <dir under graphs/> [--force] [--json]\n"
+                 "       fw bt export <tree.yaml> [-o <file.xml>] [--json]\n"
                  "       fw params set config://<file>#/<key> <value>   (YAML: 2.5, true, [1, 2], \"text\")\n"
                  "       fw params diff|commit|discard [--group <g>] [config://<file>[#/<scope>]]\n"
                  "       fw data backups data://<file>\n"
@@ -154,6 +172,8 @@ std::optional<fw::GraphFile> checked_graph(const std::string& path) {
     auto parsed = fw::parse_graph_file(path);
     print_all("warning: ", parsed.warnings);
     print_all("error: ", parsed.errors);
+    for (const auto& d : parsed.diagnostics)
+        if (d.severity == fw::Severity::info) std::fprintf(stderr, "note: %s\n", d.message.c_str());
     if (!parsed.graph) return std::nullopt;
     const auto& gf = *parsed.graph;
 #ifdef FW_ROS_DISTRO
@@ -177,6 +197,7 @@ std::optional<fw::GraphFile> checked_graph(const std::string& path) {
     opts.box = gf.spec.boxes.begin()->first;
     opts.log = [](fw::Severity, const std::string&) {};
     const auto report = fw::Container(gf.spec, opts).validate();
+    print_all("note: ", report.notes);
     print_all("warning: ", report.warnings);
     print_all("error: ", report.errors);
     if (!report.ok()) return std::nullopt;
@@ -195,11 +216,14 @@ std::string diagnostic_json(const fw::Diagnostic& d) {
     for (std::size_t i = 0; i < d.where.edges.size(); ++i)
         edges += (i ? ",{\"from\":" : "{\"from\":") + fw::json_string(d.where.edges[i].first) + ",\"to\":" +
                  fw::json_string(d.where.edges[i].second) + "}";
-    return std::string("{\"severity\":\"") + (d.severity == fw::Severity::error ? "error" : "warning") +
+    const char* severity = d.severity == fw::Severity::error ? "error" : d.severity == fw::Severity::warning ? "warning" : "info";
+    return std::string("{\"severity\":\"") + severity +
            "\",\"code\":" + fw::json_string(d.where.rule) + ",\"message\":" + fw::json_string(d.message) +
            ",\"line\":" + std::to_string(d.line) + ",\"column\":" + std::to_string(d.column) +
            ",\"blocks\":" + strings_json(d.where.blocks) + ",\"ports\":" + strings_json(d.where.ports) + ",\"edges\":" + edges + "]" +
-           ",\"boxes\":" + strings_json(d.where.boxes) + ",\"resources\":" + strings_json(d.where.resources) + "}";
+           ",\"boxes\":" + strings_json(d.where.boxes) + ",\"resources\":" + strings_json(d.where.resources) +
+           ",\"file\":" + fw::json_string(d.file) + ",\"tree\":" + fw::json_string(d.where.tree) +
+           ",\"nodes\":" + strings_json(d.where.nodes) + ",\"keys\":" + strings_json(d.where.keys) + "}";
 }
 
 std::string budget_json(const std::optional<fw::ThreadBudget>& b) {
@@ -212,14 +236,122 @@ std::string budget_json(const std::optional<fw::ThreadBudget>& b) {
            ",\"total\":" + std::to_string(b->total) + ",\"boxes\":[" + boxes + "]}";
 }
 
-// The same checks as checked_graph, every message kept with its place. `text` is the editor's unsaved content; path
+std::string under_graphs(const std::filesystem::path& p, std::string& graphs, const char* what, const char* tool);
+
+const char* node_class_json(fw::TreeNodeClass c) {
+    switch (c) {
+        case fw::TreeNodeClass::control: return "control";
+        case fw::TreeNodeClass::decorator: return "decorator";
+        case fw::TreeNodeClass::subtree: return "subtree";
+        case fw::TreeNodeClass::leaf: break;
+    }
+    return "leaf";
+}
+
+// The tree files read, SubTrees included (§4.13, K5): each file's interface, its nodes in preorder (instance names as
+// the parser settled them, with their place) and, once the load-time checks ran, its keys' types. The editor draws a
+// tree from these and never derives a name or a type itself.
+std::string trees_json(const std::map<std::string, std::shared_ptr<const fw::TreeSpec>>& roots,
+                       const std::map<std::string, std::map<std::string, std::string>>* key_types) {
+    std::map<std::string, const fw::TreeSpec*> files;
+    std::function<void(const fw::TreeNode&)> sub = [&](const fw::TreeNode& n) {
+        if (n.subtree && files.emplace(n.subtree->path, n.subtree.get()).second) sub(n.subtree->root);
+        for (const auto& c : n.children) sub(c);
+    };
+    for (const auto& [p, t] : roots)
+        if (t && files.emplace(t->path, t.get()).second) sub(t->root);
+    auto ports = [](const std::vector<fw::TreePort>& v, bool modes) {
+        std::string s = "[";
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            const auto& p = v[i];
+            s += (i ? ",{\"name\":" : "{\"name\":") + fw::json_string(p.name) + ",\"type\":" + fw::json_string(p.type);
+            if (modes) {
+                const char* m = p.mode == fw::TreeInputMode::trigger ? "trigger" : p.mode == fw::TreeInputMode::sync ? "sync"
+                              : p.mode == fw::TreeInputMode::wake ? "wake" : "latest";
+                s += std::string(",\"mode\":\"") + m + "\"";
+            }
+            s += ",\"line\":" + std::to_string(p.line) + ",\"column\":" + std::to_string(p.column) + "}";
+        }
+        return s + "]";
+    };
+    std::string out = "[";
+    bool first = true;
+    for (const auto& [path, t] : files) {
+        std::string nodes;
+        int count = 0;
+        std::function<void(const fw::TreeNode&, int)> walk = [&](const fw::TreeNode& n, int parent) {
+            const int me = count++;
+            nodes += (me == 0 ? "{\"name\":" : ",{\"name\":") + fw::json_string(n.name) + ",\"kind\":" +
+                     fw::json_string(n.kind) + ",\"class\":\"" + node_class_json(n.cls) + "\",\"builtin\":" +
+                     (n.builtin ? "true" : "false") + ",\"parent\":" + std::to_string(parent) + ",\"line\":" +
+                     std::to_string(n.line) + ",\"column\":" + std::to_string(n.column) + ",\"tree\":" +
+                     fw::json_string(n.tree_path) + "}";
+            for (const auto& c : n.children) walk(c, me);
+        };
+        walk(t->root, -1);
+        std::string keys = "null";
+        if (key_types) {
+            keys = "{";
+            if (auto it = key_types->find(path); it != key_types->end())
+                for (const auto& [k, type] : it->second)
+                    keys += (keys.size() > 1 ? "," : "") + fw::json_string(k) + ":" + fw::json_string(type);
+            keys += "}";
+        }
+        out += (first ? "{\"path\":" : ",{\"path\":") + fw::json_string(path) + ",\"sha256\":" + fw::json_string(t->sha256) +
+               ",\"inputs\":" + ports(t->inputs, true) + ",\"outputs\":" + ports(t->outputs, false) +
+               ",\"resources\":" + ports(t->resources, false) + ",\"blackboard\":" + ports(t->blackboard, false) +
+               ",\"nodes\":[" + nodes + "],\"keys\":" + keys + "}";
+        first = false;
+    }
+    return out + "]";
+}
+
+// What fw check --json reads besides the file: the editor's unsaved text of the graph and of tree files (§4.13, K4)
+struct CheckInput {
+    std::optional<std::string> graph_text;
+    fw::TreeTexts tree_texts;  // by path relative to graphs/
+    bool tree_only = false;    // path is a tree file: parse it (and its SubTrees) only
+};
+
+// The same checks as checked_graph, every message kept with its place. Unsaved text stands in for the files; path
 // still names the file, for its project root. Blocks may print when loaded: stdout carries the JSON only.
-int check_json(const std::string& path, const std::optional<std::string>& text) {
+int check_json(const std::string& path, const CheckInput& in) {
     std::fflush(stdout);
     const int json_out = ::dup(1);
     ::dup2(2, 1);
-    auto parsed = text ? fw::parse_graph_text(*text, path) : fw::parse_graph_file(path);
+    auto emit = [&](const std::string& out) {
+        for (std::size_t off = 0; off < out.size();) {
+            const ssize_t n = ::write(json_out, out.data() + off, out.size() - off);
+            if (n <= 0) return false;
+            off += static_cast<std::size_t>(n);
+        }
+        return true;
+    };
+    auto finish = [&](const std::string& sha, const std::vector<fw::Diagnostic>& all, const std::string& budget,
+                      const std::string& trees) {
+        bool ok = true;
+        std::string out = "{\"fw_check\":1,\"sha256\":" + fw::json_string(sha) + ",\"diagnostics\":[";
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            ok = ok && all[i].severity != fw::Severity::error;
+            out += (i ? "," : "") + diagnostic_json(all[i]);
+        }
+        out += "],\"budget\":" + budget + ",\"trees\":" + trees + ",\"ok\":" + std::string(ok ? "true" : "false") + "}\n";
+        if (!emit(out)) return 1;
+        return ok ? 0 : 1;
+    };
+    if (in.tree_only) {  // no graph: syntax only, since a tree's load-time checks depend on whether it is a root (K4)
+        std::string graphs;
+        const std::string rel = under_graphs(path, graphs, "a tree file", "fw check");
+        if (rel.empty()) return finish({}, {{fw::Severity::error, path + ": not a tree file under a project's graphs/", {}}}, "null", "[]");
+        auto r = fw::parse_tree_file(graphs, rel, in.tree_texts);
+        std::map<std::string, std::shared_ptr<const fw::TreeSpec>> roots;
+        if (r.tree) roots[rel] = r.tree;
+        return finish(r.tree ? r.tree->sha256 : std::string(), r.diagnostics, "null", trees_json(roots, nullptr));
+    }
+    auto parsed = in.graph_text ? fw::parse_graph_text(*in.graph_text, path, in.tree_texts)
+                                : fw::parse_graph_file(path);
     std::vector<fw::Diagnostic> all = parsed.diagnostics;
+    std::optional<fw::LoadReport> checked;
     auto plain_errors = [&](const std::vector<std::string>& errors) {
         for (const auto& e : errors) all.push_back({fw::Severity::error, e, {}});
     };
@@ -255,42 +387,66 @@ int check_json(const std::string& path, const std::optional<std::string>& text) 
                 gf.locate(d);
                 all.push_back(std::move(d));
             }
+            checked = std::move(report);
         }
     }
-    bool ok = true;
-    std::string out = "{\"fw_check\":1,\"sha256\":" + fw::json_string(sha) + ",\"diagnostics\":[";
-    for (std::size_t i = 0; i < all.size(); ++i) {
-        ok = ok && all[i].severity != fw::Severity::error;
-        out += (i ? "," : "") + diagnostic_json(all[i]);
+    return finish(sha, all, budget_json(budget), trees_json(parsed.trees, checked ? &checked->tree_keys : nullptr));
+}
+
+// --stdin-files: {"graph": <text>, "files": {"trees/nav.tree.yaml": <text>, ...}}; graph is left out with --tree
+std::optional<std::string> read_stdin_files(CheckInput& in) {
+    std::stringstream ss;
+    ss << std::cin.rdbuf();
+    YAML::Node doc;
+    try {
+        doc = YAML::Load(ss.str());
+    } catch (const YAML::Exception& e) {
+        return std::string("--stdin-files: stdin is not JSON: ") + e.what();
     }
-    out += "],\"budget\":" + budget_json(budget) + ",\"ok\":" + std::string(ok ? "true" : "false") + "}\n";
-    for (std::size_t off = 0; off < out.size();) {
-        const ssize_t n = ::write(json_out, out.data() + off, out.size() - off);
-        if (n <= 0) return 1;
-        off += static_cast<std::size_t>(n);
+    if (!doc.IsMap()) return "--stdin-files: stdin is a JSON object {\"graph\": ..., \"files\": {...}}";
+    for (const auto& kv : doc) {
+        const std::string k = kv.first.Scalar();
+        if (k == "graph" && !in.tree_only && kv.second.IsScalar()) {
+            in.graph_text = kv.second.Scalar();
+        } else if (k == "files" && kv.second.IsMap()) {
+            for (const auto& f : kv.second) {
+                if (!f.second.IsScalar()) return "--stdin-files: files maps a path (relative to graphs/) to its text";
+                in.tree_texts[f.first.Scalar()] = f.second.Scalar();
+            }
+        } else {
+            return "--stdin-files: unexpected '" + k + "' (graph: the graph's text, without --tree; files: path -> text)";
+        }
     }
-    return ok ? 0 : 1;
+    return std::nullopt;
 }
 
 int check(int argc, char** argv) {
-    bool json = false, from_stdin = false;
+    bool json = false, from_stdin = false, stdin_files = false;
+    CheckInput in;
     std::string path;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--json") json = true;
         else if (a == "--stdin") from_stdin = true;
+        else if (a == "--stdin-files") stdin_files = true;
+        else if (a == "--tree") in.tree_only = true;
         else if (!a.empty() && a[0] != '-' && path.empty()) path = a;
         else return usage();
     }
-    if (path.empty() || (from_stdin && !json)) return usage();
+    if (path.empty() || ((from_stdin || stdin_files || in.tree_only) && !json) || (from_stdin && (stdin_files || in.tree_only)))
+        return usage();
     if (json) {
-        std::optional<std::string> text;
         if (from_stdin) {
             std::stringstream ss;
             ss << std::cin.rdbuf();
-            text = ss.str();
+            in.graph_text = ss.str();
+        } else if (stdin_files) {
+            if (auto why = read_stdin_files(in)) {
+                std::fprintf(stderr, "fw check: %s\n", why->c_str());
+                return 2;
+            }
         }
-        return check_json(path, text);
+        return check_json(path, in);
     }
     const auto gf = checked_graph(path);
     if (!gf) return 1;
@@ -601,19 +757,21 @@ std::string project_root_from(const fs::path& start) {
     }
 }
 
+// No answer: an undefined node (a default YAML::Node is a defined null, which !r would not catch), and error says why
 YAML::Node agent_request(const std::string& request, std::string& error) {
+    const YAML::Node none(YAML::NodeType::Undefined);
     auto c = fw::AgentConnection::open(error);
-    if (!c) return {};
+    if (!c) return none;
     std::string line;
     if (!c->send(request) || !c->receive(line, 15000)) {
         error = "fw_agent did not answer";
-        return {};
+        return none;
     }
     try {
         return YAML::Load(line);
     } catch (const std::exception& e) {
         error = std::string("fw_agent's answer is not JSON: ") + e.what();
-        return {};
+        return none;
     }
 }
 
@@ -806,13 +964,111 @@ std::string scaffold_text(const std::string& name, bool driver, bool as_class, c
     return out + ");\n";
 }
 
+// A BT leaf (§4.13, M8 S5): action, stateful action or condition. Latest inputs are const T& (FAILURE without a value),
+// inout ports fw::InOut<T>&; the stateful handlers send outputs as fw::Optional, so a handler that leaves one sends nothing.
+std::string bt_scaffold_text(const std::string& name, const std::string& kind, bool as_class,
+                             const std::vector<ScaffoldPort>& inputs, const std::vector<ScaffoldPort>& inouts,
+                             const std::vector<ScaffoldPort>& outputs, const std::vector<ScaffoldPort>& resources) {
+    ScaffoldTypes types;
+    std::vector<std::string> ins, res, outs, uses, emits;
+    std::vector<std::string> in_args, halted_args, res_args, out_args, opt_args;
+    for (const auto& i : inputs) {
+        const std::string t = types.cpp(i.type);
+        ins.push_back("(\"" + i.name + "\", " + t + ", latest)");
+        in_args.push_back("const " + t + "& " + i.name);
+        halted_args.push_back("fw::Optional<const " + t + "&> " + i.name);
+        uses.push_back("\"" + i.name + "\"");
+    }
+    for (const auto& i : inouts) {
+        const std::string t = types.cpp(i.type);
+        ins.push_back("(\"" + i.name + "\", " + t + ", inout)");
+        in_args.push_back("fw::InOut<" + t + ">& " + i.name);
+        halted_args.push_back("fw::InOut<" + t + ">& " + i.name);
+        uses.push_back("\"" + i.name + "\"");
+    }
+    std::vector<std::string> res_uses;
+    for (const auto& r : resources) {
+        const std::string t = types.cpp(r.type);
+        res.push_back("(\"" + r.name + "\", " + t + ", TODO_read_or_write)");
+        res_args.push_back("TODO_Read_or_Write<" + t + "> " + r.name);
+        res_uses.push_back("\"" + r.name + "\"");
+    }
+    for (const auto& o : outputs) {
+        const std::string t = types.cpp(o.type);
+        outs.push_back("(\"" + o.name + "\", " + t + ")");
+        out_args.push_back(t + "& " + o.name);
+        opt_args.push_back("fw::Optional<" + t + ">& " + o.name);
+        emits.push_back("\"" + o.name + "\"");
+    }
+    auto cat = [](std::vector<std::string> a, const std::vector<std::string>& b) {
+        a.insert(a.end(), b.begin(), b.end());
+        return a;
+    };
+    std::vector<std::string> clauses;
+    if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
+    if (!res.empty()) clauses.push_back("RESOURCES(" + joined(res, ", ") + ")");
+    if (!outs.empty()) clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
+    auto handler = [&](const std::string& clause, const std::string& fn, bool with_resources) {
+        std::string h = clause + "(&" + name + "::" + fn;
+        const auto u = with_resources ? cat(uses, res_uses) : uses;
+        if (!u.empty()) h += ", USES(" + joined(u, ", ") + ")";
+        if (!emits.empty()) h += ", EMITS(" + joined(emits, ", ") + ")";
+        return h + ")";
+    };
+    const bool condition = kind == "bt_condition";
+    const std::string what = condition ? "the condition" : "the action";
+    std::string body;
+    if (kind == "bt_stateful") {
+        const auto args = cat(cat(in_args, res_args), opt_args);
+        body = "class " + name + " {\n  public:\n"
+               "    // A stateful action (§4.13): start on the first tick, running on the next ones until it is done, halted\n"
+               "    // when its parent no longer needs it. One handler runs at a time, so members need no lock.\n"
+               "    fw::bt::Status start(" + joined(args, ", ") + ") {\n"
+               "        // TODO: begin the work\n        return fw::bt::Status::RUNNING;\n    }\n"
+               "    fw::bt::Status running(" + joined(args, ", ") + ") {\n"
+               "        // TODO: SUCCESS or FAILURE when done, RUNNING until then\n        return fw::bt::Status::SUCCESS;\n    }\n"
+               "    void halted(" + joined(cat(halted_args, opt_args), ", ") + ") {\n"
+               "        // TODO: stop the work (its inputs may have no value here)\n    }\n};\n";
+        clauses.push_back(handler("ON_START", "start", true));
+        clauses.push_back(handler("ON_RUNNING", "running", true));
+        clauses.push_back(handler("ON_HALTED", "halted", false));
+    } else if (as_class) {
+        body = "class " + name + " {\n  public:\n"
+               "    // One handler runs at a time, so members need no lock. Outputs are written whatever it returns.\n"
+               "    fw::bt::Status tick(" + joined(cat(cat(in_args, res_args), out_args), ", ") + ") {\n"
+               "        // TODO: " + what + "'s work\n        return fw::bt::Status::SUCCESS;\n    }\n};\n";
+        clauses.push_back(handler("ON_TICK", "tick", true));
+    } else {
+        body = "fw::bt::Status " + name + "(" + joined(cat(cat(in_args, res_args), out_args), ", ") + ") {\n"
+               "    // TODO: " + what + "'s work" + (outs.empty() ? "" : "; the outputs are written whatever it returns") +
+               "\n    return fw::bt::Status::SUCCESS;\n}\n";
+    }
+    std::string out = "// " + name + ": written by fw scaffold. Each TODO_ name stops the build until it is replaced.\n"
+                      "// A BT leaf: it runs in tree files only (graphs/trees/*.tree.yaml, §4.13).\n";
+    if (!types.ros_packages.empty()) {
+        std::string vars;
+        for (const auto& p : types.ros_packages) vars += " ${" + p + "_TARGETS}";
+        out += "// CMakeLists.txt needs find_package() of " + joined(types.ros_packages, ", ") + " and fw_add_blocks(LIBRARIES fw::ros" + (types.image ? " fw::image" : "") + vars + ");\n"
+               "// package.xml needs its <depend>.\n";
+    }
+    out += "#include \"fw/fw.hpp\"\n";
+    for (const auto& i : types.includes) out += i + "\n";
+    out += "\nnamespace {\n" + body + "}  // namespace\n\n";
+    const bool cls = as_class || kind == "bt_stateful";
+    out += std::string(condition ? (cls ? "FW_REGISTER_BT_CONDITION_CLASS(" : "FW_REGISTER_BT_CONDITION(")
+                                 : (cls ? "FW_REGISTER_BT_ACTION_CLASS(" : "FW_REGISTER_BT_ACTION(")) + name;
+    for (const auto& c : clauses) out += ",\n    " + c;
+    return out + ");\n";
+}
+
 int scaffold(int argc, char** argv) {
     std::string name, kind, root;
-    std::vector<ScaffoldPort> inputs, outputs, resources;
+    std::vector<ScaffoldPort> inputs, outputs, resources, inouts;
     bool as_class = false;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
-        std::vector<ScaffoldPort>* ports = a == "--input" ? &inputs : a == "--output" ? &outputs : a == "--resource" ? &resources : nullptr;
+        std::vector<ScaffoldPort>* ports = a == "--input" ? &inputs : a == "--output" ? &outputs : a == "--resource" ? &resources
+                                           : a == "--inout" ? &inouts : nullptr;
         if (ports && i + 1 < argc) {
             const std::string v = argv[++i];
             const auto eq = v.find('=');
@@ -822,7 +1078,7 @@ int scaffold(int argc, char** argv) {
                 return 1;
             }
             // Unique within the block, whatever their kind (register.hpp checks it too, in a harder message)
-            for (const auto* list : {&inputs, &outputs, &resources})
+            for (const auto* list : {&inputs, &outputs, &resources, &inouts})
                 if (std::any_of(list->begin(), list->end(), [&](const ScaffoldPort& p) { return p.name == port.name; })) {
                     std::fprintf(stderr, "fw scaffold: port '%s' is given twice: a block's ports have names of their own\n", port.name.c_str());
                     return 1;
@@ -840,17 +1096,33 @@ int scaffold(int argc, char** argv) {
             return usage();
         }
     }
-    if (name.empty() || (kind != "algorithm" && kind != "driver")) return usage();
+    const bool bt = kind == "bt_action" || kind == "bt_stateful" || kind == "bt_condition";
+    if (name.empty() || (kind != "algorithm" && kind != "driver" && !bt)) return usage();
     if (!is_identifier(name)) {
         std::fprintf(stderr, "fw scaffold: '%s' cannot be a block's name: it is a C++ name (letters, digits and _, not starting with a digit)\n", name.c_str());
         return 1;
     }
+    if (!bt && !inouts.empty()) {
+        std::fprintf(stderr, "fw scaffold: --inout is a BT leaf's port (fw::InOut, §4.13); --kind bt_action or bt_stateful\n");
+        return 1;
+    }
+    if (kind == "bt_condition" && (!outputs.empty() || !inouts.empty())) {
+        std::fprintf(stderr, "fw scaffold: a condition writes nothing ('%s'); a leaf that writes is a bt_action\n",
+                     (!outputs.empty() ? outputs : inouts)[0].name.c_str());
+        return 1;
+    }
+    for (const char* reserved : {"name", "child", "children"})
+        for (const auto* list : {&inputs, &outputs, &inouts})
+            if (bt && std::any_of(list->begin(), list->end(), [&](const ScaffoldPort& p) { return p.name == reserved; })) {
+                std::fprintf(stderr, "fw scaffold: '%s' is a reserved word of tree files and cannot be a BT leaf's port\n", reserved);
+                return 1;
+            }
     const bool driver = kind == "driver";
     if (driver && as_class) {
         std::fprintf(stderr, "fw scaffold: a driver is a function; --class is for an algorithm\n");
         return 1;
     }
-    if (as_class && inputs.empty()) {
+    if (as_class && inputs.empty() && !bt) {
         std::fprintf(stderr, "fw scaffold: --class gives each --input a handler, and there is none\n");
         return 1;
     }
@@ -876,13 +1148,119 @@ int scaffold(int argc, char** argv) {
     }
     fs::create_directories(file.parent_path(), ec);
     std::ofstream f(file, std::ios::binary);
-    f << scaffold_text(name, driver, as_class, inputs, outputs, resources);
+    f << (bt ? bt_scaffold_text(name, kind, as_class, inputs, inouts, outputs, resources)
+             : scaffold_text(name, driver, as_class, inputs, outputs, resources));
     if (!f.flush()) {
         std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
         return 1;
     }
     std::printf("fw scaffold: wrote %s\n", file.string().c_str());
     return 0;
+}
+
+// ---- fw bt (§4.13, M8 S5): BT.CPP XML <-> tree files ----
+fw::btxml::Catalog bt_catalog() {
+    std::vector<std::string> manifests;
+    for (const auto& p : fw::read_package_index().packages) manifests.push_back(p.json);
+    return fw::btxml::catalog_from_manifests(manifests);
+}
+
+void print_notes(const char* prefix, const std::vector<fw::btxml::Note>& v) {
+    for (const auto& n : v) {
+        std::string where = n.file;
+        if (!where.empty() && n.line > 0) where += ":" + std::to_string(n.line);
+        std::fprintf(stderr, "%s%s%s\n", prefix, where.empty() ? "" : (where + ": ").c_str(), n.message.c_str());
+    }
+}
+
+void print_report(const fw::btxml::Report& r) {
+    print_notes("error: ", r.errors);
+    print_notes("warning: ", r.warnings);
+    print_notes("not carried over: ", r.dropped);
+    for (const auto& [tree, keys] : r.candidates)
+        std::fprintf(stderr, "note: %s has no inputs: (BT.CPP trees have no interface); keys read and never written, which "
+                             "may be its inputs (with mode and queue): %s\n", tree.c_str(), joined(keys, ", ").c_str());
+    if (!r.scaffold.empty()) {
+        std::fprintf(stderr, "note: BT algorithms to write, e.g. with:\n");
+        for (const auto& c : r.scaffold) std::fprintf(stderr, "  %s\n", c.c_str());
+    }
+}
+
+// The path of `p` relative to the project's graphs/ folder; empty (and a message) when it is not inside it
+std::string under_graphs(const fs::path& p, std::string& graphs, const char* what, const char* tool) {
+    std::error_code ec;
+    const fs::path abs = fs::absolute(p, ec).lexically_normal();
+    const std::string root = project_root_from(abs);
+    if (root.empty()) {
+        std::fprintf(stderr, "%s: no package.xml above %s; %s is in a project's graphs/ folder\n", tool, abs.string().c_str(), what);
+        return {};
+    }
+    graphs = (fs::path(root) / "graphs").string();
+    std::string rel = abs.lexically_relative(fs::path(graphs)).generic_string();
+    if (rel.empty() || rel == ".." || rel.rfind("../", 0) == 0) {
+        std::fprintf(stderr, "%s: %s is not under %s; %s is in the project's graphs/ folder\n", tool, abs.string().c_str(),
+                     graphs.c_str(), what);
+        return {};
+    }
+    return rel;
+}
+
+int bt(int argc, char** argv) {
+    if (argc < 1) return usage();
+    const std::string sub = argv[0];
+    std::vector<std::string> args;
+    bool force = false, json = false;
+    std::string out;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--force" && sub == "import") force = true;
+        else if (a == "--json") json = true;
+        else if (a == "-o" && sub == "export" && i + 1 < argc) out = argv[++i];
+        else if (!a.empty() && a[0] != '-') args.push_back(a);
+        else return usage();
+    }
+    if (sub == "import") {
+        if (args.size() != 2) return usage();
+        std::string graphs;
+        std::string dir = under_graphs(args[1], graphs, "the folder for the tree files", "fw bt");
+        if (dir.empty() && graphs.empty()) return 1;
+        if (dir.empty()) {
+            std::error_code ec;
+            if (fs::absolute(args[1], ec).lexically_normal() != fs::path(graphs).lexically_normal()) return 1;
+        }
+        if (dir == ".") dir.clear();
+        auto r = fw::btxml::import_xml(args[0], dir, bt_catalog());
+        const auto written = fw::btxml::write_import(r, graphs, force);
+        if (json) std::printf("%s\n", fw::btxml::report_json(r.report, written, nullptr).c_str());
+        else {
+            print_report(r.report);
+            for (const auto& w : written) std::printf("fw bt import: wrote %s\n", (fs::path(graphs) / w).string().c_str());
+        }
+        return r.report.errors.empty() ? 0 : 1;
+    }
+    if (sub == "export") {
+        if (args.size() != 1) return usage();
+        std::string graphs;
+        const std::string tree = under_graphs(args[0], graphs, "a tree file", "fw bt");
+        if (tree.empty()) return 1;
+        auto r = fw::btxml::export_tree(graphs, tree, bt_catalog());
+        std::vector<std::string> written;
+        if (r.report.errors.empty() && !out.empty()) {
+            std::ofstream f(out, std::ios::binary | std::ios::trunc);
+            f << r.xml;
+            if (!f.flush()) r.report.errors.push_back({"", 0, "cannot write " + out});
+            else written.push_back(out);
+        }
+        if (json) {
+            std::printf("%s\n", fw::btxml::report_json(r.report, written, out.empty() ? &r.xml : nullptr).c_str());
+        } else {
+            print_report(r.report);
+            if (r.report.errors.empty() && out.empty()) std::fputs(r.xml.c_str(), stdout);
+            for (const auto& w : written) std::fprintf(stderr, "fw bt export: wrote %s\n", w.c_str());
+        }
+        return r.report.errors.empty() ? 0 : 1;
+    }
+    return usage();
 }
 
 // ---- fw data (§4.4): backups of data:// files; restore goes through fw_agent, which knows the boxes using them ----
@@ -1045,6 +1423,7 @@ int main(int argc, char** argv) {
     if (std::strcmp(argv[1], "scaffold") == 0) return scaffold(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "params") == 0) return params(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "data") == 0) return data(argc - 2, argv + 2);
+    if (std::strcmp(argv[1], "bt") == 0) return bt(argc - 2, argv + 2);
     std::fprintf(stderr, "fw: unknown command '%s'\n", argv[1]);
     return usage();
 }

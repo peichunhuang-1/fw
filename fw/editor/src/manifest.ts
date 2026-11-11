@@ -10,6 +10,7 @@ interface ManifestPort {
   trigger?: "trigger" | "latest" | "sync";
   generic?: boolean;
   params?: string | null;
+  inout?: boolean;  // a BT algorithm's fw::InOut<T> (§4.13)
 }
 interface ManifestCall {
   name: string;
@@ -28,6 +29,7 @@ export interface ManifestHandler {
 export interface ManifestBlock {
   name: string;
   kind: string;
+  bt_kind?: string;  // none, or action / stateful / condition: a BT algorithm, which only goes in a tree (§4.13)
   package?: string;
   inputs: ManifestPort[];
   source?: { file: string; line: number } | null;
@@ -38,10 +40,22 @@ export interface ManifestBlock {
   handlers?: ManifestHandler[];
   options?: { reentrant?: boolean; threads?: number };
 }
+// A built-in tree node (fw manifest's bt_builtins, §4.13 K9)
+export interface BtBuiltin {
+  kind: string;
+  class: "control" | "decorator" | "leaf" | "subtree";
+  children: { min: number; max: number };  // max -1: no limit
+  params: { name: string; form: string; required: boolean; default: string }[];
+}
+
 export interface Manifest {
   blocks: Map<string, ManifestBlock>;
-  palette: PaletteItem[];
+  palette: PaletteItem[];  // the graph's: BT algorithms only go in trees
+  btBuiltins: BtBuiltin[];
+  btBlocks: ManifestBlock[];  // BT algorithms, with their package
 }
+
+export const isBtBlock = (b: ManifestBlock) => b.bt_kind !== undefined && b.bt_kind !== "none";
 
 // The key a block of this kind is written with in a graph file; the others do not go in `blocks:`
 const GRAPH_KEY: Record<string, string> = {
@@ -56,7 +70,7 @@ const GRAPH_KEY: Record<string, string> = {
 export const FILE_RESOURCE = "fw/File";
 
 export function readManifest(stdout: string): Manifest | string {
-  let doc: { fw_manifest?: unknown; packages?: { package: string; blocks: ManifestBlock[] }[]; builtin?: ManifestBlock[] };
+  let doc: { fw_manifest?: unknown; packages?: { package: string; blocks: ManifestBlock[] }[]; builtin?: ManifestBlock[]; bt_builtins?: BtBuiltin[] };
   try {
     doc = JSON.parse(stdout);
   } catch {
@@ -67,19 +81,21 @@ export function readManifest(stdout: string): Manifest | string {
 
   const blocks = new Map<string, ManifestBlock>();
   const palette: PaletteItem[] = [];
+  const btBlocks: ManifestBlock[] = [];
   const resourceTypes = new Map<string, string>();  // a resource type is known from the blocks that use it
   const read = (group: string, list: ManifestBlock[]) => {
     for (const b of list) {
       blocks.set(b.name, { ...b, package: group });
+      if (isBtBlock(b)) btBlocks.push({ ...b, package: group });
       const key = GRAPH_KEY[b.kind];
-      if (key) palette.push({ group, section: key, key, name: b.name });
+      if (key && !isBtBlock(b)) palette.push({ group, section: key, key, name: b.name });
       for (const r of b.resources) if (!resourceTypes.has(r.type)) resourceTypes.set(r.type, group);
     }
   };
   for (const p of doc.packages) read(p.package, p.blocks);
   read("built-in", doc.builtin);
   for (const [type, group] of resourceTypes) palette.push({ group, section: "resource", key: "resource", name: type });
-  return { blocks, palette };
+  return { blocks, palette, btBuiltins: Array.isArray(doc.bt_builtins) ? doc.bt_builtins : [], btBlocks };
 }
 
 export type ManifestOutcome = { manifest: Manifest; failure: null } | { manifest: null; failure: string };

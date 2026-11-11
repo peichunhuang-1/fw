@@ -214,7 +214,7 @@ void to_msg(const std::int32_t& x, std_msgs::msg::Int32& out) { out.data = x; }
 FW_REGISTER_ALGORITHM(to_msg, INPUTS(("x", std::int32_t, trigger, QUEUE(16, drop_oldest))), OUTPUTS(("out", std_msgs::msg::Int32)));
 ```
 
-下面這個 block 收到 15 以上就故意崩潰，第 9 節會用到：
+下面這個 block 收到 15 以上就故意崩潰，第 10 節會用到：
 
 **`algorithms/crash_at/crash_at.cpp`**
 
@@ -281,7 +281,82 @@ ros2 topic echo --once /diagnostics            # 每個框與 block 的健康狀
 
 要接現有的 ROS topic，用 `FW_REGISTER_ROS_INPUT` / `FW_REGISTER_ROS_OUTPUT`，圖上寫 `{ ros: scan_in, topics: { scan: /scan } }`，見 plan §4.7。
 
-## 8. 用 VS Code 編輯器
+## 8. 行為樹（behavior block）
+
+狀態機類的流程（任務、重試、逾時、模式切換）用行為樹寫成一個 behavior block。它在大圖上和一般 block 一樣有輸入輸出；裡面是專為行為樹註冊的 BT algorithm，依 BehaviorTree.CPP 4.11 的語意執行。完整規則見 plan §4.13。
+
+**BT algorithm**：處理函式回傳 `fw::bt::Status`，輸入一律 `latest`。
+
+```cpp
+#include "fw/fw.hpp"
+
+namespace {
+fw::bt::Status near(const double& dist) { return dist < 0.5 ? fw::bt::Status::SUCCESS : fw::bt::Status::FAILURE; }
+
+struct Move {  // StatefulAction: start / running / halted
+    fw::bt::Status start(const double& dist, double& cmd) { cmd = dist; return fw::bt::Status::RUNNING; }
+    fw::bt::Status running(fw::Optional<const bool&> done) {
+        return done && *done ? fw::bt::Status::SUCCESS : fw::bt::Status::RUNNING;
+    }
+    void halted(fw::Optional<double>& cmd) { cmd = 0.0; }  // stop
+};
+}  // namespace
+
+FW_REGISTER_BT_CONDITION(near, INPUTS(("dist", double, latest)));
+FW_REGISTER_BT_ACTION_CLASS(Move, INPUTS(("dist", double, latest), ("done", bool, latest)), OUTPUTS(("cmd", double)),
+                            ON_START(&Move::start, USES("dist"), EMITS("cmd")), ON_RUNNING(&Move::running, USES("done")),
+                            ON_HALTED(&Move::halted, EMITS("cmd")));
+```
+
+**樹檔** `graphs/trees/go.tree.yaml`：
+
+```yaml
+version: 1
+inputs:
+  dist: { type: fw/float64, mode: trigger, queue: { depth: 4, policy: drop_oldest } }
+  done: { type: fw/bool, mode: wake, queue: { depth: 4, policy: drop_oldest } }
+outputs:
+  cmd: { type: fw/float64 }
+root:
+  Fallback:
+    children:
+      - near: { dist: "{dist}" }
+      - Timeout: { duration: 10s, child: { Move: { dist: "{dist}", done: "{done}", cmd: "{cmd}" } } }
+```
+
+大圖上寫 `go: { tree: trees/go.tree.yaml }`，照一般 block 接線；另有內建輸出 `go.status`（`fw::BtStatus`，root 每完成一輪送一筆）。
+
+- **什麼時候 tick**：`trigger` 每筆一次、`sync` 每組一次、`wake` 每筆一次（用來收回饋，EOS 不等它）、`tick: { period: 100ms }`，以及 `Delay` / `Sleep` / `Timeout` 到期與 `AsyncSequence`、`Repeat` 等節點要求的框架 tick。`latest` 只更新鍵、不 tick。trigger / wake 一定要寫 `queue:`；處理不及而丟資料時 block 轉 degraded
+- **輸出**：leaf 返回後立刻送出，時間戳記是觸發這次 tick 的資料的時間（計時器與 period 的 tick 用當下的 ROS 時鐘）
+- **資源**：樹檔的 `resources:` 宣告，大圖照一般資源接線。每個 tick 一次取鎖：`writer_pref` 整個 tick 都擋住其他寫入者，建議用 `versioned`（每個寫入的 leaf 返回時發布，同一 tick 後面的 leaf 看得到）
+- **停止**：deactivate 時 RUNNING 中的節點收到 `ON_HALTED`（它的輸出照送），然後清空 blackboard；EOS 時先跑完佇列中的 tick，再 halt 整棵樹。未到期的 `Delay` / `Timeout` 直接取消。有 `tick: period` 的樹不會因 EOS 結束
+- **看執行狀況**：統計（`fw_agent` 推給編輯器）有每個節點的狀態與次數、每個鍵的值與寫入次數。tap 寫在大圖：
+
+```yaml
+taps:
+  - { trace: go, publish: true }        # 每個 tick 的狀態變化：/fw/tap/<框>/go/_trace（BtTrace），另有 _tree_info
+  - { key: go/cmd, publish: true }      # 一個鍵的每次寫入：/fw/tap/<框>/go/_key/cmd
+```
+
+**leaf 骨架**：`fw scaffold <名稱> --kind bt_action|bt_stateful|bt_condition`，埠用 `--input`（latest）、`--inout`（`fw::InOut`）、`--output`，寫出 `algorithms/<名稱>/<名稱>.cpp`；`bt_stateful` 一定是 class（start / running / halted），condition 不能有輸出。
+
+### 與 BT.CPP / Groot 互通
+
+```bash
+fw bt import nav.xml graphs/trees          # BTCPP_format 4 的 XML → 每個 <BehaviorTree> 一個樹檔
+fw bt export graphs/trees/nav.tree.yaml -o nav.xml   # 樹檔與它的 SubTree → 一份 XML（沒給 -o 時印到 stdout）
+```
+
+- **對應**：`ID="nav"` 存成 `<資料夾>/nav.tree.yaml`，`ID="common/park"` 存成 `<資料夾>/common/park.tree.yaml`；匯出時 ID 是樹檔對 `graphs/trees/` 的路徑。BehaviorTree.CPP 4.10 不接受含 `/` 的 ID，要給它用的樹放在 `graphs/trees/` 底下一層（第 12 節）。`msec` / `delay_msec` 換成 `duration` / `delay`。目標檔已存在時一個都不寫，加 `--force` 才覆寫；`--json` 輸出結構化報告（`exist` 列出擋住的檔）
+- **要自己補的**：BT.CPP 的樹沒有對外介面，匯入的根樹沒有 `inputs:`，`fw check` 會報「沒有 tick 來源」。報告會列出「有節點讀、但沒有節點寫」的鍵，作為補 `inputs:`（含 `mode`、`queue`）的參考。子樹的介面依 `<SubTree>` 的 remap 與 TreeNodesModel 推出，推不出型別的寫成 `TODO_type`
+- **找不到的 leaf**：manifest 裡沒有同名 BT algorithm 的 leaf 照原樣寫入，`fw check` 會報錯；報告附上 `fw scaffold` 命令（XML 有 TreeNodesModel 時連埠的方向與型別都填好）
+- **不支援**：`Script`（留成佔位 leaf）、`Precondition` 等 script 類節點、pre / post condition（`_skipIf` 等）、`@key`、內建參數接到鍵（`num_cycles="{n}"`）、BTCPP_format 3（用 Groot2 轉成 4 版）。除了 `Script`，遇到這些就整份不寫，所有問題一次列出，各附行號
+- **來回**：匯出時 fw 才有的段落（`inputs`、`outputs`、`resources`、`blackboard`、`tick`、`sync`）以 `<!-- fw: ... -->` 註解放在每個 `<BehaviorTree>` 裡，再匯入時原樣還原，所以「匯出 → Groot 改結構 → `fw bt import --force`」不會丟掉 fw 的設定。**未實測**：Groot2 存檔是否保留這段註解沒有驗證過；不保留時這些段落要重補
+- 匯出另附 TreeNodesModel（BT algorithm 的埠，`type` 寫 fw 的型別 ID），Groot 靠它顯示埠
+
+**在編輯器裡**：`*.tree.yaml` 開成樹分頁，有控制視圖（節點由上往下排、從面板拖入、拖動調換）與資料視圖（鍵與埠的接線），兩者共用選取與 undo。大圖的面板有「tree」一組，列出 `graphs/` 下所有樹檔，拖入即寫 `{ tree: ... }`；tree block 的埠取自樹檔的介面加上 `status`，雙擊開樹分頁。執行中兩邊都依狀態上色，tree block 標題顯示 `RUNNING 3.2 s`。XML 用命令面板的 `fw: Import BehaviorTree.CPP XML...` 與樹分頁「…」選單的 `fw: Export as BehaviorTree.CPP XML`，細節寫在 Output 的「fw」頻道。**未實測**：上面的完整範例沒有人照著走過，框架的自動測試涵蓋了同樣的機制；實際建置、執行過的完整例子見 [`api_guide.md` 第 13 節](api_guide.md#13-行為樹behavior-block)。
+
+## 9. 用 VS Code 編輯器
 
 在容器內開 `*.graph.yaml` 預設就是畫布，右上角按鈕切換文字。還沒 `colcon build` 時畫布會提示先建置。
 
@@ -291,19 +366,21 @@ ros2 topic echo --once /diagnostics            # 每個框與 block 的健康狀
 | 連線 | 從埠拉到埠；具體型別不同會當場拒絕 |
 | 刪除、改名 | 選取後按 Delete；雙擊名稱改名，連線跟著改 |
 | 接 URI | 埠上按右鍵 → `Connect a URI...` |
-| 替換 block | block 上按右鍵 → `Replace block...` |
+| 替換 block | block 上按右鍵 → `Replace block...`；樹檔也是候選，tree block 也能換 |
+| 加行為樹 | 面板的「tree」一組拖到框內；雙擊 tree block 開樹分頁 |
 | 產生骨架 | 面板的 `New block…`，或在標著 `not in manifest` 的 block 上按右鍵 → `Create this block's source file` |
 | 看問題 | Problems 面板，或畫布右上角的問題清單 |
 | 啟停 | 工具列 Run / Stop，輸出在下方終端 |
 | 看數字、開 tap | 點 block，看右下詳情面板 |
 | 改參數、看崩潰 | 工具列的參數面板、崩潰清單 |
 | 匯出 | 命令面板 `fw: Export the launch file` |
+| BT.CPP XML | 命令面板 `fw: Import BehaviorTree.CPP XML...`；樹分頁「…」→ `fw: Export as BehaviorTree.CPP XML` |
 
 執行中改圖不會生效，畫布會提示「What is running is not this text」，要重新 Run。版面存在 `<圖>.layout.json`，建議進 git。
 
 **未實測：** 在 Dev Container 裡實際看畫布與按 Run（只確認過擴充功能啟動與 `fw_agent` 在跑）；右鍵選單（`fw/editor/test/manual/README.md` 第 0 項）。逐項確認清單就在那份 README。
 
-## 9. 除錯
+## 10. 除錯
 
 ### 先看哪裡
 
@@ -395,7 +472,7 @@ cat /tmp/fw-$(id -u)/crashes.jsonl
 
 不要用 gdb 直接啟動 `fw_container`：外層會 fork 內層，gdb 結束後內層還留著。基底映像裡的 fw 本身是 Release 建置，框架內部只看得到函式名，沒有行號。
 
-## 10. 修改框架後怎麼驗證
+## 11. 修改框架後怎麼驗證
 
 | 改了什麼 | 要做什麼 |
 |---|---|
@@ -436,21 +513,27 @@ cat /tmp/fw-$(id -u)/crashes.jsonl
 - 編輯器問題：Output 面板 `fw` 與 Developer Tools Console 的內容、截圖
 - 環境：`docker image inspect fw-humble:0.1.0 --format '{{.Architecture}} {{.Created}}'`、macOS 或 Linux
 
-## 11. 已知限制
+## 12. 已知限制
 
 - macOS 的 Docker 在 VM 內，host network 碰不到實體感測器，只適合開發與重播；接硬體請 Remote-SSH 到機器人。
 - `fw new` 產生的 `.devcontainer` 寫死該版本的映像；fw 升版後舊專案要改 `FROM`。
 - 基底映像只在本機，還沒有 registry（plan §8），換機器要重建。
 - 尚未實作：transport 與編譯期融合（M7）、畫布上的參數表單、effector、多機。
+- 行為樹與 BT.CPP：放在 `graphs/trees/` 子資料夾的樹匯出的 ID 含 `/`（如 `common/park`），BehaviorTree.CPP 4.10 拒絕這種 ID；只有一棵樹、沒寫 `ID` 的 `<BehaviorTree>` BT.CPP 接受，`fw bt import` 不接受（ID 決定檔名）。
+- 行為樹的「匯出 → Groot2 編輯 → 再匯入」：Groot2 存檔時是否保留每個 `<BehaviorTree>` 裡的 `<!-- fw: ... -->` 註解沒有驗證過（§8）；不保留時樹檔的 `inputs`、`outputs`、`resources`、`blackboard`、`tick`、`sync` 要重補。
 - 硬即時沒有保證：`realtime` 是軟即時。
 - Linux 主機上 Dev Containers 調整 uid 讓檔案屬於本機使用者的行為只在規則上成立，實測只在 macOS 做過。
 
-## 12. 指令速查
+## 13. 指令速查
 
 ```text
 fw new <name> [--path <dir>]               建專案
-fw scaffold <name> --kind algorithm|driver [--input p=T] [--output p=T] [--resource p=T] [--class]
-fw check [--json [--stdin]] <graph>        只檢查，不啟動
+fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition
+            [--input p=T] [--output p=T] [--inout p=T] [--resource p=T] [--class]
+fw bt import <file.xml> <dir under graphs/> [--force] [--json]   BT.CPP XML → 樹檔
+fw bt export <tree.yaml> [-o <file.xml>] [--json]               樹檔 → BT.CPP XML
+fw check [--json [--stdin | --stdin-files]] <graph>   只檢查，不啟動（--json 等為編輯器用）
+fw check --json [--stdin-files] --tree <tree.yaml>     只解析一個樹檔
 fw launch <graph> [-o <file>] [--no-run]   產生 launch 檔並執行
 fw manifest                                列出所有 block（JSON）
 fw params set config://<file>#/<key> <value>

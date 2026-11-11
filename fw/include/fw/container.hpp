@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "fw/bt.hpp"
 #include "fw/call.hpp"
 #include "fw/descriptor.hpp"
 #include "fw/time.hpp"
@@ -121,6 +122,8 @@ struct TapSpec {
     bool publish = false;
     std::string resource;            // a resource tap: the resource (output stays empty)
     std::optional<Duration> period;  // a resource tap's sampling period (required there)
+    std::string trace;               // a behavior block's trace (§4.13): BtTrace per tick, BtTreeInfo per activate
+    std::string key;                 // a behavior block's key (§4.13): "block/key", "block/subtree/key"; every write
 };
 
 // What a check is about, for whoever marks it on the graph (the editor, §4.9). code names the rules the editor treats
@@ -131,12 +134,21 @@ struct Where {
     std::vector<std::pair<std::string, std::string>> edges;  // from, to, as the graph writes them
     std::vector<std::string> boxes;
     std::vector<std::string> resources;
+    // Behavior blocks (§4.13): the tree file (relative to graphs/), its node instance names and blackboard keys
+    std::string tree;
+    std::vector<std::string> nodes;
+    std::vector<std::string> keys;
     std::string rule;
     Where& code(std::string c) {
         rule = std::move(c);
         return *this;
     }
 };
+
+struct TreeSpec;  // tree_file.hpp
+namespace internal {
+struct TreePlan;  // src/bt_plan.hpp
+}  // namespace internal
 
 struct GraphSpec {
     struct Block {
@@ -171,6 +183,12 @@ struct GraphSpec {
         // Shared resources (§4.4), from the graph's resource connections when the container is created: resource
         // port -> the box's resource it uses
         std::map<std::string, std::string> resources;
+        // Behavior blocks (§4.13): kind "tree", type its tree file (relative to graphs/), the parsed tree with its
+        // SubTrees; and the block's descriptor, made from the tree's interface when the container is created, with
+        // the compiled tree its executor runs
+        std::shared_ptr<const TreeSpec> tree;
+        std::shared_ptr<const BlockDescriptor> behavior;
+        std::shared_ptr<const internal::TreePlan> plan;
     };
     struct Edge {
         // "block.output", a URI ("config://cam.yaml", "map://site.db:snapshot", §4.8), or a resource of the box
@@ -208,6 +226,8 @@ struct GraphSpec {
         blocks.push_back(std::move(b));
         return *this;
     }
+    // A behavior block (§4.13) running a parsed tree (parse_tree_file / parse_tree_text)
+    GraphSpec& add_tree(std::string name, std::shared_ptr<const TreeSpec> tree, std::string box = {});
     // A block instance by name; throws std::out_of_range
     Block& block(const std::string& name) {
         for (auto& b : blocks)
@@ -257,8 +277,9 @@ struct Diagnostic {
     Severity severity = Severity::error;
     std::string message;  // the text of LoadReport::errors / warnings
     Where where;
-    int line = 0;  // in the graph file, 1-based; 0: unknown
+    int line = 0;  // in the graph file (or `file`), 1-based; 0: unknown
     int column = 0;
+    std::string file = {};  // empty: the graph file; a tree file: its path relative to graphs/ (§4.13)
 };
 
 // Threads against cores (§4.3), for whoever shows it (the editor, §4.9); the warnings are worked out from the same numbers
@@ -279,6 +300,9 @@ struct LoadReport {
     std::vector<std::string> warnings;
     std::vector<Diagnostic> diagnostics;  // the same, in the order found
     std::optional<ThreadBudget> budget;  // once the graph resolved
+    // Behavior blocks' tree files (relative to graphs/): each key's type ID as the checks settled it, empty when not
+    // known (fw check --json gives them to the editor, §4.13)
+    std::map<std::string, std::map<std::string, std::string>> tree_keys;
     bool ok() const { return errors.empty(); }
     void error(Where where, std::string message) {
         errors.push_back(message);
@@ -288,6 +312,12 @@ struct LoadReport {
         warnings.push_back(message);
         diagnostics.push_back({Severity::warning, std::move(message), std::move(where)});
     }
+    // Reports a diagnostic placed in a file of its own (a tree file, §4.13); info goes to notes
+    void add(Diagnostic d) {
+        (d.severity == Severity::error ? errors : d.severity == Severity::warning ? warnings : notes).push_back(d.message);
+        diagnostics.push_back(std::move(d));
+    }
+    std::vector<std::string> notes;  // Severity::info: what fw check prints as note:
 };
 
 // ---- Statistics (§5) ----
@@ -366,8 +396,9 @@ enum class HealthSource {
     lifecycle,   // ON_DEACTIVATE / ON_CLEANUP threw, or a restart failed
     input,       // input_timeout
     ros,         // ROS boundary: incompatible QoS, zero stamps, an unavailable external service
+    ticks,       // a behavior block's trigger / wake queue overflowed (§4.13); cleared at activate
 };
-inline constexpr std::size_t kHealthSources = 6;
+inline constexpr std::size_t kHealthSources = 7;
 const char* to_string(HealthSource s);
 const char* to_string(Health h);
 
@@ -499,6 +530,46 @@ struct ProcessThreadStats {
     std::int64_t allowed = 0;    // declared threads not yet created at the baseline
 };
 
+// A behavior block (§4.13): its nodes and keys as of the end of one tick (the snapshot the last stats() asked for)
+struct TreeNodeStats {
+    std::string path;  // instance path (approach/MoveTo)
+    std::string kind;  // as the tree file writes it (Sequence, MoveTo)
+    bt::Status status = bt::Status::IDLE;
+    bt::Status last_result = bt::Status::IDLE;  // the last status it returned
+    std::uint64_t last_tick = 0;  // the tick that last ticked it (0: never)
+    std::uint64_t ticks = 0, success = 0, failure = 0, running = 0, skipped = 0;
+    std::uint64_t missing_input = 0, bad_status = 0, exceptions = 0;
+    Duration exec_total{}, exec_max{};  // leaves: time in their handlers
+};
+
+struct TreeKeyStats {
+    std::string name;  // SubTree keys prefixed (approach/target)
+    std::vector<std::string> aliases;  // a SubTree's interface keys remapped to this one (approach/target for "{goal}")
+    std::string type;
+    std::uint64_t writes = 0;  // since activate (an init counts as one)
+    bool has_value = false;
+    Time stamp;
+    std::string value;  // literal types as YAML; .msg types as YAML, cut at 256 characters; in-process types: empty
+};
+
+struct TreeFileStats {
+    std::string path;  // relative to graphs/
+    std::string sha256;
+};
+
+struct TreeStats {
+    std::string block;
+    std::string tree;    // relative to graphs/
+    std::string sha256;
+    std::vector<TreeFileStats> files;  // the tree file, then each SubTree file once (what runs, for the editor)
+    std::uint64_t tick_seq = 0;  // ticks since activate
+    bt::Status root = bt::Status::IDLE;
+    Duration root_running{};     // how long the root has been RUNNING (0 otherwise)
+    std::uint64_t snapshot_tick = 0;  // the tick the nodes and keys below are from
+    std::vector<TreeNodeStats> nodes;  // by node index (BtTrace)
+    std::vector<TreeKeyStats> keys;
+};
+
 struct BoxStats {
     std::vector<PortStats> ports;
     std::vector<SyncStats> syncs;
@@ -517,6 +588,7 @@ struct BoxStats {
     std::vector<BlockHealth> health;
     std::vector<OutputStats> outputs;
     std::vector<HandlerStats> handlers;
+    std::vector<TreeStats> trees;  // behavior blocks (§4.13)
     std::uint64_t discarded_blocked = 0;  // blocked data discarded when draining (§4.3)
     // The box: error while stopped by a block's on_error: stop_box (until it is activated again) or after a
     // lifecycle callback threw at cleanup; otherwise the worst of its blocks
@@ -723,6 +795,11 @@ public:
     std::string set_tap(const std::string& output, bool record, bool publish);
     // A resource tap (§4.10): sampled every `period` on the ROS clock while active (both false: off)
     std::string set_resource_tap(const std::string& resource, bool record, bool publish, Duration period);
+    // A behavior block's trace (§4.13): /fw/tap/<box>/<block>/_trace and _tree_info; the tree info is sent when
+    // it is turned on and at every activate
+    std::string set_trace_tap(const std::string& block, bool record, bool publish);
+    // A behavior block's key ("block/key", SubTree keys "block/approach/key"): every write
+    std::string set_key_tap(const std::string& key, bool record, bool publish);
     std::vector<TapEndpoint> taps() const;
 
     BoxStats stats() const;

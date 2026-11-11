@@ -1,0 +1,828 @@
+// The tree editor's page (§4.13, K1): a control view (the tree, top to bottom) and a data view in one tab, sharing the
+// selection; the text document holds the undo history for both
+import "@xyflow/react/dist/style.css";
+import "./style.css";
+import "./tree.css";
+
+import { Background, Controls, Handle, Panel, Position, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow } from "@xyflow/react";
+import type { Connection, Edge, Node, NodeProps } from "@xyflow/react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { DragEvent } from "react";
+import { createRoot } from "react-dom/client";
+import { formatNs, formatRate } from "../src/live_stats";
+import type { TapState, TapSwitch } from "../src/live_stats";
+import type { Problem } from "../src/protocol";
+import { stampText } from "../src/tree_live";
+import type { KeyLive, NodeLive, TreeLive } from "../src/tree_live";
+import { KEY_IN, KEY_OUT, RESOURCE_IN, cardRows, connectProblem, inHandle, outHandle, resHandle } from "../src/tree_data";
+import { cardLines, layoutTree, nearestSlot } from "../src/tree_layout";
+import type { Slot, TreeLayout } from "../src/tree_layout";
+import type { BindingOption, BuiltinView, DataCard, DataKey, DataPort, DataResource, DataView as DataModel, FromTreeWebview, ToTreeWebview, TreeNodeView, TreePaletteItem, TreeView } from "../src/tree_protocol";
+import { answerProbe } from "./test_probe";
+
+declare function acquireVsCodeApi(): { postMessage(message: FromTreeWebview): void; getState(): unknown; setState(state: unknown): void };
+const host = acquireVsCodeApi();
+
+document.addEventListener("securitypolicyviolation", (e) =>
+  host.postMessage({ type: "csp", directive: e.effectiveDirective, blocked: e.blockedURI }));
+
+const PALETTE_DATA = "application/x-fw-tree-palette";
+
+type CardNode = Node<{ node: TreeNodeView }, "card">;
+type SlotNode = Node<{ slot: Slot; lit: boolean }, "slot">;
+type AnyNode = CardNode | SlotNode;
+const SLOT_ID = "slot:";
+
+// Problems by card id. A problem names its nodes with the SubTree path before them (nav/approach/x); one from parsing
+// names none, and goes to the node written last at or before its line.
+const ProblemContext = createContext<Map<string, Problem[]>>(new Map());
+
+function indexProblems(problems: Problem[], tree: TreeView): Map<string, Problem[]> {
+  const out = new Map<string, Problem[]>();
+  const add = (id: string, p: Problem) => out.set(id, [...(out.get(id) ?? []), p]);
+  for (const p of problems) {
+    const names = (p.nodes ?? []).map((n) => n.split("/").pop()!);
+    const byName = tree.nodes.filter((n) => n.name !== null && names.includes(n.name));
+    if (byName.length > 0) {
+      for (const n of byName) add(n.id, p);
+      continue;
+    }
+    if (names.length > 0 || p.line <= 0) continue;
+    let at: TreeNodeView | undefined;
+    for (const n of tree.nodes) if (n.line <= p.line && (!at || n.line >= at.line)) at = n;
+    if (at) add(at.id, p);
+  }
+  return out;
+}
+
+// ---- What runs (K11, S6d L3) ----
+
+// The bound instance's numbers; null when nothing that runs is shown
+const LiveContext = createContext<TreeLive | null>(null);
+
+function nodeLive(live: TreeLive | null, node: TreeNodeView | undefined): NodeLive | null {
+  return live && node?.name ? live.nodes[node.name] ?? null : null;
+}
+
+// The card's colour by its status, faded when the snapshot's tick did not reach it
+const liveClass = (n: NodeLive | null) => (n ? ` live live-${n.status}${n.current ? "" : " live-faded"}` : "");
+
+function LiveDot({ n }: { n: NodeLive | null }) {
+  if (!n?.last) return null;
+  return <span className={`live-dot live-dot-${n.last}`} data-last={n.last} title={`last returned ${n.last.toUpperCase()}`} />;
+}
+
+function Card({ data: { node } }: NodeProps<CardNode>) {
+  const problems = useContext(ProblemContext).get(node.id) ?? [];
+  const worst = problems.some((p) => p.severity === "error") ? "error" : problems.some((p) => p.severity === "warning") ? "warning" : null;
+  const n = nodeLive(useContext(LiveContext), node);
+  return (
+    <div className={`tree-card tree-${node.cls}${worst ? ` mark-${worst} tree-marked` : ""}${liveClass(n)}`} data-node={node.id}
+         data-status={n?.status} title={problems.map((p) => p.message).join("\n") || undefined}>
+      <Handle type="target" position={Position.Top} isConnectable={false} />
+      <LiveDot n={n} />
+      <div className="tree-head">
+        <span className="tree-kind">{node.kind}</span>
+        <span className="tree-name">{node.name ?? "…"}</span>
+        {worst && <span className="badge">{problems.length}</span>}
+      </div>
+      {cardLines(node).map((l, i) => <div key={i} className="tree-line">{l}</div>)}
+      <Handle type="source" position={Position.Bottom} isConnectable={false} />
+    </div>
+  );
+}
+
+function SlotMark({ data: { lit } }: NodeProps<SlotNode>) {
+  return <div className={`tree-slot${lit ? " tree-slot-lit" : ""}`} />;
+}
+
+const nodeTypes = { card: Card, slot: SlotMark };
+
+function toNodes(tree: TreeView, layout: TreeLayout, selected: ReadonlySet<string>, slotsOn: boolean, lit: Slot | null): AnyNode[] {
+  const cards: AnyNode[] = tree.nodes.map((n) => {
+    const b = layout.boxes.get(n.id)!;
+    return { id: n.id, type: "card", position: { x: b.x, y: b.y }, data: { node: n }, selected: selected.has(n.id), connectable: false };
+  });
+  if (!slotsOn) return cards;
+  return [...cards, ...layout.slots.map((s, i) => ({
+    id: `${SLOT_ID}${i}`, type: "slot" as const, position: { x: s.x - 4, y: s.y }, data: { slot: s, lit: s === lit },
+    draggable: false, selectable: false, connectable: false, style: { height: s.height },
+  }))];
+}
+
+function toEdges(tree: TreeView): Edge[] {
+  return tree.nodes.filter((n) => n.parent !== null).map((n) => ({
+    id: `${n.parent}->${n.id}`, source: n.parent!, target: n.id, type: "smoothstep", selectable: false, focusable: false,
+  }));
+}
+
+// The cards from the layout, keeping what React Flow holds: the selection, and where a card being dragged is
+function merge(previous: AnyNode[], next: AnyNode[]): AnyNode[] {
+  const old = new Map(previous.map((n) => [n.id, n]));
+  return next.map((n) => {
+    const o = old.get(n.id);
+    if (!o) return n;
+    return { ...n, selected: o.selected, ...(o.dragging ? { position: o.position, dragging: true } : {}) } as AnyNode;
+  });
+}
+
+const pathOf = (id: string) => (id === "" ? [] : id.split(".").map(Number));
+
+function ControlView({ tree, problems, selected, setSelected }: {
+  tree: TreeView; problems: Problem[]; selected: ReadonlySet<string>; setSelected: (s: Set<string>) => void;
+}) {
+  const flow = useReactFlow();
+  const layout = useMemo(() => layoutTree(tree), [tree]);
+  const [dragging, setDragging] = useState<string | null>(null);  // a node's id, or "palette"
+  const [lit, setLit] = useState<Slot | null>(null);
+  // The selection starts from the page's (shared with the data view) and is React Flow's from then on
+  const initial = useRef(selected);
+  const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>([]);
+  useEffect(() => setNodes((previous) => (previous.length === 0 ? toNodes(tree, layout, initial.current, dragging !== null, lit)
+                                                                : merge(previous, toNodes(tree, layout, new Set(), dragging !== null, lit)))),
+            [tree, layout, dragging, lit, setNodes]);
+  const edges = useMemo(() => toEdges(tree), [tree]);
+  const index = useMemo(() => indexProblems(problems, tree), [problems, tree]);
+  const fitted = useRef(false);
+  useEffect(() => {
+    if (fitted.current || tree.nodes.length === 0) return;
+    fitted.current = true;
+    requestAnimationFrame(() => void flow.fitView({ maxZoom: 1 }));
+  }, [tree, flow]);
+  const at = (e: { clientX: number; clientY: number }) => flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+  const onDragOver = (e: DragEvent) => {
+    if (!e.dataTransfer.types.includes(PALETTE_DATA)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    setDragging("palette");
+    setLit(nearestSlot(layout, at(e), null));
+  };
+  const onDrop = (e: DragEvent) => {
+    const raw = e.dataTransfer.getData(PALETTE_DATA);
+    setDragging(null);
+    setLit(null);
+    if (!raw) return;
+    e.preventDefault();
+    const item = JSON.parse(raw) as TreePaletteItem;
+    const slot = nearestSlot(layout, at(e), null);
+    if (!slot) return;
+    host.postMessage({ type: "add", kind: item.kind, parent: slot.parent, index: slot.index });
+  };
+  // Delete removes the selected nodes with their children
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+      if (selected.size === 0) return;
+      host.postMessage({ type: "remove", paths: [...selected].map(pathOf) });
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [selected]);
+  return (
+    <ProblemContext.Provider value={index}>
+      <ReactFlow<AnyNode, Edge>
+        nodes={nodes}
+        edges={edges}
+        nodeTypes={nodeTypes}
+        onNodesChange={onNodesChange}
+        nodesConnectable={false}
+        deleteKeyCode={null}
+        onSelectionChange={({ nodes: chosen }) => {
+          const ids = new Set(chosen.filter((n) => n.type === "card").map((n) => n.id));
+          if (ids.size !== selected.size || [...ids].some((id) => !selected.has(id))) setSelected(ids);
+        }}
+        onNodeDoubleClick={(_, n) => n.type === "card" && host.postMessage({ type: "open", path: pathOf(n.id) })}
+        onNodeDragStart={(_, n) => n.type === "card" && setDragging(n.id)}
+        onNodeDrag={(e, n) => {
+          if (n.type !== "card") return;
+          setLit(nearestSlot(layout, at(e as unknown as MouseEvent), pathOf(n.id)));
+        }}
+        onNodeDragStop={(e, n) => {
+          const slot = n.type === "card" ? nearestSlot(layout, at(e as unknown as MouseEvent), pathOf(n.id)) : null;
+          setDragging(null);
+          setLit(null);
+          // Back to its place until the text says otherwise
+          setNodes((previous) => merge(previous.map((p) => ({ ...p, dragging: false })) as AnyNode[], toNodes(tree, layout, new Set(), false, null)));
+          if (slot && slot.parent) host.postMessage({ type: "move", from: pathOf(n.id), parent: slot.parent, index: slot.index });
+        }}
+        onDragOver={onDragOver}
+        onDragLeave={() => {
+          if (dragging === "palette") {
+            setDragging(null);
+            setLit(null);
+          }
+        }}
+        onDrop={onDrop}
+        minZoom={0.2}
+        proOptions={{ hideAttribution: true }}
+      >
+        <Background />
+        <Controls showInteractive={false} />
+        {!tree.hasRoot && <Panel position="top-center"><div className="tree-empty" id="tree-empty">Drag a node from the palette here: it becomes the root</div></Panel>}
+      </ReactFlow>
+    </ProblemContext.Provider>
+  );
+}
+
+
+// ---- The data view (K8, S6c) ----
+
+type DCardNode = Node<{ card: DataCard; node: TreeNodeView | undefined }, "dcard">;
+type DKeyNode = Node<{ key: DataKey }, "dkey">;
+type DResourceNode = Node<{ resource: DataResource }, "dresource">;
+type DataNode = DCardNode | DKeyNode | DResourceNode;
+
+// Problems naming keys, by the key's node id
+const KeyProblemContext = createContext<Map<string, Problem[]>>(new Map());
+
+function marksOf(problems: Problem[]) {
+  return problems.some((p) => p.severity === "error") ? "error" : problems.some((p) => p.severity === "warning") ? "warning" : null;
+}
+
+function portLabel(p: DataPort): string {
+  if (p.key !== null || p.dir !== "in") return p.name;
+  return p.literal !== null ? `${p.name} = ${p.literal}` : p.name;
+}
+
+function DCard({ data: { card, node } }: NodeProps<DCardNode>) {
+  const problems = useContext(ProblemContext).get(card.id) ?? [];
+  const worst = marksOf(problems);
+  const { left, right, bottom } = cardRows(card);
+  const rows = Math.max(left.length, right.length);
+  const n = nodeLive(useContext(LiveContext), node);
+  return (
+    <div className={`tree-card data-card tree-${node?.cls ?? "leaf"}${worst ? ` mark-${worst} tree-marked` : ""}${liveClass(n)}`} data-node={card.id}
+         data-status={n?.status} title={problems.map((p) => p.message).join("\n") || undefined}>
+      <LiveDot n={n} />
+      <div className="tree-head">
+        <span className="tree-kind">{card.kind}</span>
+        <span className="tree-name">{node?.name ?? "…"}</span>
+        {worst && <span className="badge">{problems.length}</span>}
+      </div>
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="data-row">
+          <span className="data-port data-port-in" data-port={left[i]?.name}>
+            {left[i] && <Handle type="target" position={Position.Left} id={inHandle(left[i].name)} className="data-handle" />}
+            {left[i] && <span title={left[i].type ?? undefined}>{portLabel(left[i])}</span>}
+          </span>
+          <span className="data-port data-port-out" data-port={right[i]?.name}>
+            {right[i] && <span title={right[i].type ?? undefined}>{right[i].name}</span>}
+            {right[i] && <Handle type="source" position={Position.Right} id={outHandle(right[i].name)} className="data-handle" />}
+          </span>
+        </div>
+      ))}
+      {bottom.map((p) => (
+        <div key={p.name} className="data-row data-row-resource">
+          <span className="data-port data-port-out" data-port={p.name} title={p.type ?? undefined}>◇ {p.name}</span>
+          <Handle type="source" position={Position.Right} id={resHandle(p.name)} className="data-handle data-handle-resource" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// A key's value as a line: cut short, all of it on hover (L6)
+function valueText(k: KeyLive): string {
+  if (!k.hasValue) return "(no value)";
+  return k.value === "" ? "(in-process type)" : k.value;
+}
+
+function DKey({ id, data: { key } }: NodeProps<DKeyNode>) {
+  const problems = useContext(KeyProblemContext).get(id) ?? [];
+  const worst = marksOf(problems);
+  const k = useContext(LiveContext)?.keys[key.name];
+  return (
+    <div className={`data-key data-key-${key.origin}${worst ? ` mark-${worst} tree-marked` : ""}`} data-key={key.name}
+         title={problems.map((p) => p.message).join("\n") || undefined}>
+      <Handle type="target" position={Position.Left} id={KEY_IN} className="data-handle" />
+      <div className="data-key-name">{key.origin === "inputs" ? "▶ " : key.origin === "outputs" ? "◀ " : ""}{key.name}</div>
+      <div className="data-key-type">{key.type ?? "type not known"}{key.inferred ? " (inferred)" : ""}</div>
+      {worst && <span className="badge">{problems.length}</span>}
+      <Handle type="source" position={Position.Right} id={KEY_OUT} className="data-handle" />
+      {k && (
+        <div className="data-key-live" data-key-live={key.name} title={`${valueText(k)}\nwrites ${k.writes}, stamp ${stampText(k.stamp)}`}>
+          {valueText(k)} · {k.writes}× · {stampText(k.stamp)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DResource({ data: { resource } }: NodeProps<DResourceNode>) {
+  return (
+    <div className="data-resource" data-resource={resource.name}>
+      <Handle type="target" position={Position.Left} id={RESOURCE_IN} className="data-handle" />
+      <div className="data-key-name">◇ {resource.name}</div>
+      <div className="data-key-type">{resource.type}</div>
+    </div>
+  );
+}
+
+const dataNodeTypes = { dcard: DCard, dkey: DKey, dresource: DResource };
+
+function toDataNodes(tree: TreeView, selected: ReadonlySet<string>): DataNode[] {
+  const d = tree.data;
+  const byId = new Map(tree.nodes.map((n) => [n.id, n]));
+  return [
+    ...d.cards.map((c): DCardNode => ({ id: c.id, type: "dcard", position: { x: c.x, y: c.y }, data: { card: c, node: byId.get(c.id) }, selected: selected.has(c.id) })),
+    ...d.keys.map((k): DKeyNode => ({ id: k.id, type: "dkey", position: { x: k.x, y: k.y }, data: { key: k }, selected: selected.has(k.id) })),
+    ...d.resources.map((r): DResourceNode => ({ id: r.id, type: "dresource", position: { x: r.x, y: r.y }, data: { resource: r }, selected: selected.has(r.id) })),
+  ];
+}
+
+function toDataEdges(d: DataModel): Edge[] {
+  return d.edges.map((e) => ({
+    id: e.id, source: e.source, sourceHandle: e.sourceHandle, target: e.target, targetHandle: e.targetHandle,
+    className: e.implied ? "data-edge-implied" : undefined, data: { card: e.card, port: e.port, implied: e.implied },
+  }));
+}
+
+function keepDataState(previous: DataNode[], next: DataNode[]): DataNode[] {
+  const old = new Map(previous.map((n) => [n.id, n]));
+  return next.map((n) => {
+    const o = old.get(n.id);
+    if (!o) return n;
+    return { ...n, selected: o.selected, ...(o.dragging ? { position: o.position, dragging: true } : {}) } as DataNode;
+  });
+}
+
+// A connection as the file writes it: which card's port, and the key or resource it names
+type Wire = { card: string; port: string; name: string; resource: boolean };
+function wireOf(c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }): Wire | null {
+  const { source, target, sourceHandle, targetHandle } = c;
+  if (!source || !target) return null;
+  if (target.startsWith("key:") && sourceHandle?.startsWith("out:") && !source.includes(":"))
+    return { card: source, port: sourceHandle.slice(4), name: target.slice(4), resource: false };
+  if (source.startsWith("key:") && targetHandle?.startsWith("in:") && !target.includes(":"))
+    return { card: target, port: targetHandle.slice(3), name: source.slice(4), resource: false };
+  if (target.startsWith("resource:") && sourceHandle?.startsWith("res:") && !source.includes(":"))
+    return { card: source, port: sourceHandle.slice(4), name: target.slice(9), resource: true };
+  return null;
+}
+
+function wireProblem(d: DataModel, c: Connection | Edge): string | null {
+  const w = wireOf(c);
+  if (!w) return "a port connects to a key (or a resource port to a resource), not to another port";
+  if (w.resource) {
+    const port = d.cards.find((x) => x.id === w.card)?.ports.find((p) => p.name === w.port);
+    const r = d.resources.find((x) => x.name === w.name);
+    return port?.type && r?.type && port.type !== r.type ? `${w.port} is ${port.type}, resource '${w.name}' is ${r.type}` : null;
+  }
+  return connectProblem(d, w.card, w.port, w.name);
+}
+
+function DataView({ tree, problems, selected, setSelected }: {
+  tree: TreeView; problems: Problem[]; selected: ReadonlySet<string>; setSelected: (s: Set<string>) => void;
+}) {
+  const flow = useReactFlow();
+  const initial = useRef(selected);
+  const [nodes, setNodes, onNodesChange] = useNodesState<DataNode>([]);
+  const [edges, setEdges] = useState<Edge[]>([]);
+  const [hint, setHint] = useState<string | null>(null);
+  const dataRef = useRef(tree.data);
+  dataRef.current = tree.data;
+  useEffect(() => setNodes((previous) => (previous.length === 0 ? toDataNodes(tree, initial.current)
+                                                                : keepDataState(previous, toDataNodes(tree, new Set())))),
+            [tree, setNodes]);
+  useEffect(() => setEdges((previous) => {
+    const chosen = new Set(previous.filter((e) => e.selected).map((e) => e.id));
+    return toDataEdges(tree.data).map((e) => ({ ...e, selected: chosen.has(e.id) }));
+  }), [tree]);
+  const cardIndex = useMemo(() => indexProblems(problems, tree), [problems, tree]);
+  const keyIndex = useMemo(() => {
+    const out = new Map<string, Problem[]>();
+    for (const p of problems) for (const k of p.keys ?? []) {
+      const id = `key:${k.split("/").pop()}`;
+      out.set(id, [...(out.get(id) ?? []), p]);
+    }
+    return out;
+  }, [problems]);
+  const fitted = useRef(false);
+  useEffect(() => {
+    if (fitted.current) return;
+    fitted.current = true;
+    requestAnimationFrame(() => void flow.fitView({ maxZoom: 1 }));
+  }, [flow]);
+  const isValidConnection = useCallback((c: Connection | Edge) => wireProblem(dataRef.current, c) === null, []);
+  // Delete: the selected wires come off their ports; keys, resources and cards go
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
+      const pathOfCard = (id: string) => pathOf(id);
+      for (const edge of edges.filter((x) => x.selected)) {
+        const d = edge.data as { card: string; port: string; implied: boolean };
+        if (!d.implied) host.postMessage({ type: "disconnect", path: pathOfCard(d.card), port: d.port });
+      }
+      const ids = [...selected];
+      for (const id of ids.filter((x) => x.startsWith("key:"))) host.postMessage({ type: "removeKey", name: id.slice(4) });
+      for (const id of ids.filter((x) => x.startsWith("resource:"))) host.postMessage({ type: "removeResource", name: id.slice(9) });
+      const cards = ids.filter((x) => !x.includes(":"));
+      if (cards.length > 0) host.postMessage({ type: "remove", paths: cards.map(pathOfCard) });
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [selected, edges]);
+  return (
+    <ProblemContext.Provider value={cardIndex}>
+      <KeyProblemContext.Provider value={keyIndex}>
+        <ReactFlow<DataNode, Edge>
+          id="data-flow"
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={dataNodeTypes}
+          onNodesChange={onNodesChange}
+          onEdgesChange={(changes) => setEdges((previous) => previous.map((e) => {
+            const c = changes.find((x) => x.type === "select" && x.id === e.id);
+            return c && c.type === "select" ? { ...e, selected: c.selected } : e;
+          }))}
+          deleteKeyCode={null}
+          isValidConnection={isValidConnection}
+          onConnectStart={() => setHint(null)}
+          onConnect={(c) => {
+            const w = wireOf(c);
+            if (w) host.postMessage({ type: "connect", path: pathOf(w.card), port: w.port, key: w.name });
+          }}
+          onConnectEnd={(event, state) => {
+            if (state.isValid) return;
+            const from = state.fromHandle;
+            if (state.toHandle && from) {
+              const [src, dst] = from.type === "source" ? [from, state.toHandle] : [state.toHandle, from];
+              setHint(wireProblem(dataRef.current, { source: src.nodeId, sourceHandle: src.id ?? null, target: dst.nodeId, targetHandle: dst.id ?? null }));
+              return;
+            }
+            // Let go over empty space, from a card's port: a new key of its name (D4)
+            if (state.toNode || !from || from.nodeId.includes(":") || !from.id) return;
+            const port = from.id.slice(from.id.indexOf(":") + 1);
+            const e = "changedTouches" in event ? event.changedTouches[0] : event;
+            const at = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+            host.postMessage({ type: "newKey", path: pathOf(from.nodeId), port, x: at.x, y: at.y });
+          }}
+          onSelectionChange={({ nodes: chosen }) => {
+            const ids = new Set(chosen.map((n) => n.id));
+            if (ids.size !== selected.size || [...ids].some((id) => !selected.has(id))) setSelected(ids);
+          }}
+          onNodeDoubleClick={(_, n) => n.type === "dcard" && host.postMessage({ type: "open", path: pathOf(n.id) })}
+          onNodeDragStop={(_, __, dragged) => host.postMessage({ type: "moved", nodes: dragged.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y })) })}
+          minZoom={0.2}
+          proOptions={{ hideAttribution: true }}
+        >
+          <Background />
+          <Controls showInteractive={false} />
+          {hint && <Panel position="bottom-center"><div className="wire-hint" id="wire-hint">{hint}</div></Panel>}
+        </ReactFlow>
+      </KeyProblemContext.Provider>
+    </ProblemContext.Provider>
+  );
+}
+
+// Key taps asked for and not yet in the statistics (as on the graph, §4.9): the switch shows what was asked meanwhile
+const TapContext = createContext<{ asked: ReadonlyMap<string, TapState>; press: (slot: string, which: TapSwitch, next: TapState) => void }>(
+  { asked: new Map(), press: () => {} });
+
+// A key's tap switches (L8): only what runs changes; to keep it, it is written in the graph's taps:
+function KeyTap({ k }: { k: KeyLive }) {
+  const live = useContext(LiveContext)!;
+  const { asked, press } = useContext(TapContext);
+  const state = asked.get(k.slot) ?? k.tap;
+  const why = (which: TapSwitch) => live.refused.find((r) => r.slot === k.slot && r.which === which)?.why;
+  const one = (which: TapSwitch) => (
+    <label className="tap-switch" title={why(which) ?? "Only while it runs: to keep it, write it in the graph's taps:"}>
+      <input type="checkbox" data-tap={`${k.slot}/${which}`} checked={state[which]} disabled={why(which) !== undefined}
+             onChange={(e) => press(k.slot, which, { ...state, [which]: e.target.checked })} />
+      {which}
+    </label>
+  );
+  const reasons = [...new Set([why("record"), why("publish")].filter((w): w is string => w !== undefined))];
+  return (
+    <div className="stat-row" id="key-tap">
+      <span className="details-key">tap</span> <span className="tap-switches">{one("record")}{one("publish")}</span>
+      {reasons.map((r) => <div className="tap-refused" key={r}>{r}</div>)}
+    </div>
+  );
+}
+
+function KeyNumbers({ name }: { name: string }) {
+  const live = useContext(LiveContext);
+  const k = live?.keys[name];
+  if (!live || !k) return null;
+  const tappable = live.state === "active" || live.state === "inactive";
+  return (
+    <div className="details-live" id="key-live">
+      <div className="tree-line key-value" id="key-value">{valueText(k)}</div>
+      <div className="stat-note">{k.type} · writes {k.writes} · stamp {stampText(k.stamp)}{k.slot !== name ? ` · runs as ${k.slot}` : ""}</div>
+      {tappable && <KeyTap k={k} />}
+    </div>
+  );
+}
+
+// A node's numbers (L6), as the graph's details give a block's
+function NodeNumbers({ node }: { node: TreeNodeView }) {
+  const n = nodeLive(useContext(LiveContext), node);
+  if (!n) return null;
+  const notes = ([["missing input", n.missingInput], ["bad status", n.badStatus], ["exceptions", n.exceptions]] as [string, number][])
+    .filter(([, v]) => v > 0).map(([w, v]) => `${w} ${v}`).join(", ");
+  return (
+    <div className="details-live" id="node-live">
+      <div className="stat-row"><span className="details-key">{n.status}</span> ticks <span className="stat">{formatRate(n.rate)} · {n.ticks}</span></div>
+      <div className="stat-note">success {n.success}, failure {n.failure}, running {n.running}, skipped {n.skipped}</div>
+      {notes && <div className="stat-note">{notes}</div>}
+      {node.cls === "leaf" && n.ticks > 0 && <div className="stat-note">mean {formatNs(n.meanNs)}, max {formatNs(n.maxNs)}</div>}
+    </div>
+  );
+}
+
+// The control view's key table (L5): this file's keys and what they hold now
+function KeyTable({ keys }: { keys: DataKey[] }) {
+  const live = useContext(LiveContext);
+  const [open, setOpen] = useState(() => (host.getState() as { keyTable?: boolean } | null)?.keyTable ?? true);
+  if (!live) return null;
+  const toggle = () => {
+    setOpen(!open);
+    host.setState({ ...(host.getState() as object | null ?? {}), keyTable: !open });
+  };
+  return (
+    <div className="key-table" id="key-table">
+      <button className="tool" id="key-table-toggle" onClick={toggle}>{open ? "Keys ▸" : "◂ Keys"}</button>
+      {open && (
+        <table>
+          <thead><tr><th>key</th><th>value</th><th>writes</th></tr></thead>
+          <tbody>
+            {keys.map((key) => {
+              const k = live.keys[key.name];
+              return (
+                <tr key={key.id} data-key-row={key.name}>
+                  <td>{key.name}</td>
+                  <td className="key-table-value" title={k ? valueText(k) : undefined}>{k ? valueText(k) : "–"}</td>
+                  <td>{k?.writes ?? "–"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+function KeyDetails({ dataKey: key, data }: { dataKey: DataKey; data: DataModel }) {
+  const users = data.edges.filter((e) => e.source === key.id || e.target === key.id);
+  const label = (cardId: string, port: string) => `${data.cards.find((c) => c.id === cardId)?.kind ?? cardId}.${port}`;
+  return (
+    <div className="details tree-details" id="key-details">
+      <div className="tree-details-kind">key <span className="tree-details-class">{key.origin}</span></div>
+      <Field id="field-key-name" label="name" value={key.name} onSet={(v) => v && host.postMessage({ type: "renameKey", from: key.name, to: v.trim() })} />
+      {key.origin === "blackboard" ? (
+        <>
+          <Field id="field-key-type" label="type" value={key.type ?? ""} onSet={(v) => host.postMessage({ type: "setKey", name: key.name, field: "type", value: v })} />
+          <Field id="field-key-init" label="init" value={key.init ?? ""} placeholder="none" onSet={(v) => host.postMessage({ type: "setKey", name: key.name, field: "init", value: v })} />
+        </>
+      ) : (
+        <div className="tree-line">type: {key.type ?? "not known"}{key.inferred ? " (inferred)" : ""}</div>
+      )}
+      {key.origin === "implicit" && (
+        <button className="tool" id="declare-key" onClick={() => host.postMessage({ type: "declareKey", name: key.name })}>Declare in blackboard</button>
+      )}
+      {(key.origin === "inputs" || key.origin === "outputs") && <div className="tree-line">its type, mode and queue are changed in the text</div>}
+      <KeyNumbers name={key.name} />
+      <div className="tree-ports">
+        <div className="palette-section">written by</div>
+        {users.filter((e) => e.target === key.id).map((e) => <div key={e.id} className="tree-line">{label(e.card, e.port)}</div>)}
+        <div className="palette-section">read by</div>
+        {users.filter((e) => e.source === key.id).map((e) => <div key={e.id} className="tree-line">{label(e.card, e.port)}</div>)}
+      </div>
+    </div>
+  );
+}
+
+function ResourceDetails({ resource }: { resource: DataResource }) {
+  return (
+    <div className="details tree-details" id="resource-details">
+      <div className="tree-details-kind">resource <span className="tree-details-class">{resource.type}</span></div>
+      <div className="tree-line">{resource.name}</div>
+    </div>
+  );
+}
+
+function PaletteEntry({ item }: { item: TreePaletteItem }) {
+  return (
+    <div className="palette-item" draggable data-item={item.kind} title={`Drag into the tree: ${item.section} ${item.kind}`}
+         onDragStart={(e) => {
+           e.dataTransfer.setData(PALETTE_DATA, JSON.stringify(item));
+           e.dataTransfer.effectAllowed = "copy";
+         }}>
+      {item.kind}
+    </div>
+  );
+}
+
+function Palette({ items }: { items: TreePaletteItem[] }) {
+  const groups = useMemo(() => {
+    const out = new Map<string, Map<string, TreePaletteItem[]>>();
+    for (const item of items) {
+      const sections = out.get(item.group) ?? new Map<string, TreePaletteItem[]>();
+      out.set(item.group, sections);
+      sections.set(item.section, [...(sections.get(item.section) ?? []), item]);
+    }
+    return [...out];
+  }, [items]);
+  return (
+    <div className="palette" id="palette">
+      {groups.map(([group, sections]) => (
+        <details key={group} open>
+          <summary>{group}</summary>
+          {[...sections].map(([section, list]) => (
+            <div key={section}>
+              <div className="palette-section">{section}</div>
+              {list.map((item) => <PaletteEntry key={item.kind} item={item} />)}
+            </div>
+          ))}
+        </details>
+      ))}
+    </div>
+  );
+}
+
+// A setting typed in: sent when the field is left or Enter pressed, and only when it changed. Empty removes it.
+function Field({ id, label, value, placeholder, onSet }: { id: string; label: string; value: string; placeholder?: string; onSet: (v: string | null) => void }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  // What the field holds now (read from it: a value set from outside reaches no onChange)
+  const send = (now: string) => {
+    if (now.trim() === value.trim()) return;
+    onSet(now.trim() === "" ? null : now);
+  };
+  return (
+    <label className="tree-field">
+      <span className="tree-field-label">{label}</span>
+      <input className="tree-field-input" id={id} value={text} placeholder={placeholder}
+             onChange={(e) => setText(e.target.value)} onBlur={(e) => send(e.currentTarget.value)}
+             onKeyDown={(e) => {
+               if (e.key === "Enter") send(e.currentTarget.value);
+               if (e.key === "Escape") setText(value);
+             }} />
+    </label>
+  );
+}
+
+// Why a port takes no value (D8)
+const PORT_NOTE = {
+  out: "an output writes a key: connect it in the data view",
+  inout: "an inout port reads and writes a key: connect it in the data view",
+  resource: "a resource port names one of the tree's resources: connect it in the data view",
+  in: "",
+} as const;
+
+const unquote = (t: string) => (/^"(.*)"$/.test(t) ? JSON.parse(t) as string : t);
+
+function Details({ node, builtins }: { node: TreeNodeView; builtins: Map<string, BuiltinView> }) {
+  const set = (key: string, value: string | null) => host.postMessage({ type: "set", path: node.path, key, value });
+  const written = new Map(node.settings.map((s) => [s.key, s.text]));
+  const b = builtins.get(node.kind);
+  return (
+    <div className="details tree-details" id="tree-details">
+      <div className="tree-details-kind">{node.kind} <span className="tree-details-class">{node.cls}</span></div>
+      <Field id="field-name" label="name" value={node.nameWritten ? node.name ?? "" : ""} placeholder={node.name ?? ""} onSet={(v) => set("name", v)} />
+      <NodeNumbers node={node} />
+      {b?.params.map((p) => (
+        <Field key={p.name} id={`field-${p.name}`} label={p.required ? p.name : `${p.name} (default ${p.default})`}
+               value={unquote(written.get(p.name) ?? "")} placeholder={p.form} onSet={(v) => set(p.name, v)} />
+      ))}
+      {node.ports.length > 0 && (
+        <div className="tree-ports">
+          <div className="palette-section">ports: a value, or {"{key}"} to connect</div>
+          {node.ports.map((p) => p.dir === "in"
+            ? <Field key={p.name} id={`field-port-${p.name}`} label={`${p.name}: ${p.type}`} value={unquote(p.value ?? "")} placeholder="not connected"
+                     onSet={(v) => set(p.name, v)} />
+            : <div key={p.name} className="tree-line" title={PORT_NOTE[p.dir]}>{p.dir} {p.name}: {p.type} {p.value ? `→ ${p.value}` : ""}</div>)}
+        </div>
+      )}
+      {!b && node.ports.length === 0 && node.settings.map((s) => <div key={s.key} className="tree-line">{s.key}: {s.text}</div>)}
+    </div>
+  );
+}
+
+function App() {
+  const [tree, setTree] = useState<TreeView | null>(null);
+  const [parseError, setParseError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [problems, setProblems] = useState<Problem[]>([]);
+  const [palette, setPalette] = useState<{ items: TreePaletteItem[]; builtins: BuiltinView[]; failure: string | null }>({ items: [], builtins: [], failure: null });
+  const [editError, setEditError] = useState<string | null>(null);
+  const [view, setView] = useState<"control" | "data">("control");
+  const [selected, setSelectedState] = useState<ReadonlySet<string>>(new Set());
+  const setSelected = useCallback((s: Set<string>) => setSelectedState(s), []);
+  const [binding, setBinding] = useState<{ options: BindingOption[]; current: number | null }>({ options: [], current: null });
+  const [live, setLive] = useState<TreeLive | null>(null);
+  const [asked, setAsked] = useState<ReadonlyMap<string, TapState>>(new Map());
+  // What was asked shows until the statistics say the same; with nothing running there is nothing to wait for
+  useEffect(() => setAsked((old) => {
+    if (old.size === 0) return old;
+    const keys = live ? Object.values(live.keys) : [];
+    const next = new Map([...old].filter(([slot, want]) => {
+      const k = keys.find((x) => x.slot === slot);
+      return k !== undefined && (k.tap.record !== want.record || k.tap.publish !== want.publish);
+    }));
+    return next.size === old.size ? old : next;
+  }), [live]);
+  const tapControl = useMemo(() => ({
+    asked,
+    press: (slot: string, which: TapSwitch, next: TapState) => {
+      setAsked((old) => new Map(old).set(slot, next));
+      host.postMessage({ type: "tap", slot, which, ...next });
+    },
+  }), [asked]);
+  useEffect(() => {
+    const probing = document.body.hasAttribute("data-probe");
+    const onMessage = ({ data }: MessageEvent<ToTreeWebview>) => {
+      if (data.type === "tree") {
+        if (data.tree) setTree(data.tree);
+        setParseError(data.parseError);
+      } else if (data.type === "status") setStatus(data.message);
+      else if (data.type === "problems") setProblems(data.problems);
+      else if (data.type === "palette") setPalette({ items: data.items, builtins: data.builtins, failure: data.failure });
+      else if (data.type === "editResult") setEditError(data.error);
+      else if (data.type === "binding") setBinding({ options: data.options, current: data.current });
+      else if (data.type === "live") setLive(data.live);
+      else if (data.type === "tapDone" && !data.ok) setAsked((old) => {
+        const next = new Map(old);
+        next.delete(data.slot);
+        return next;
+      });
+      else if (data.type === "probe" && probing)
+        void answerProbe(data.probe).then((value) => host.postMessage({ type: "answer", id: data.id, value }));
+    };
+    window.addEventListener("message", onMessage);
+    host.postMessage({ type: "ready" });
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+  // A selection the text no longer has goes
+  useEffect(() => {
+    if (!tree) return;
+    const ids = new Set([...tree.nodes.map((n) => n.id), ...tree.data.keys.map((k) => k.id), ...tree.data.resources.map((r) => r.id)]);
+    if ([...selected].some((id) => !ids.has(id))) setSelectedState(new Set([...selected].filter((id) => ids.has(id))));
+  }, [tree, selected]);
+  const builtins = useMemo(() => new Map(palette.builtins.map((b) => [b.kind, b])), [palette.builtins]);
+  const one = selected.size === 1 ? tree?.nodes.find((n) => selected.has(n.id)) : undefined;
+  const oneKey = selected.size === 1 ? tree?.data.keys.find((k) => selected.has(k.id)) : undefined;
+  const oneResource = selected.size === 1 ? tree?.data.resources.find((r) => selected.has(r.id)) : undefined;
+  const errors = problems.filter((p) => p.severity === "error").length;
+  const warnings = problems.filter((p) => p.severity === "warning").length;
+  return (
+    <div className="page">
+      {parseError && <div className="banner banner-error" id="parse-error">This text is not a tree yet, so the last good one is shown: {parseError}</div>}
+      {status && <div className="banner" id="check-status">{status}</div>}
+      {palette.failure && <div className="banner" id="manifest-status">{palette.failure}</div>}
+      {editError && <div className="banner banner-error" id="edit-error">{editError}</div>}
+      {live?.stale && <div className="banner" id="live-stale">What runs is another version of this tree file: the numbers are matched by name</div>}
+      <div className="tree-toolbar">
+        <button id="view-control" className={`tool${view === "control" ? " tool-on" : ""}`} onClick={() => setView("control")}>Control</button>
+        <button id="view-data" className={`tool${view === "data" ? " tool-on" : ""}`} onClick={() => setView("data")}>Data</button>
+        <span className="tree-problems" id="tree-problems" title={problems.map((p) => p.message).join("\n")}>
+          {errors > 0 && <span className="tool-error">{errors} error{errors > 1 ? "s" : ""}</span>}
+          {warnings > 0 && <span className="tool-warning"> {warnings} warning{warnings > 1 ? "s" : ""}</span>}
+        </span>
+        <select id="tree-binding" className="tree-binding" title="The instance of an open graph whose run this tab shows"
+                value={binding.current ?? -1}
+                onChange={(e) => {
+                  const o = binding.options[Number(e.target.value)];
+                  host.postMessage({ type: "bind", to: o ? { graph: o.graph, instance: o.instance } : null });
+                }}>
+          <option value={-1}>{binding.options.length === 0 ? "No open graph runs this tree" : "Not bound to an instance"}</option>
+          {binding.options.map((o, i) => <option key={`${o.graph}\0${o.instance}`} value={i}>{o.label}</option>)}
+        </select>
+      </div>
+      <LiveContext.Provider value={live}>
+      <TapContext.Provider value={tapControl}>
+      <div className="workspace">
+        {view === "control" && <Palette items={palette.items} />}
+        <div className="canvas">
+          {view === "control" && tree && (
+            <ReactFlowProvider>
+              <ControlView tree={tree} problems={problems} selected={selected} setSelected={setSelected} />
+            </ReactFlowProvider>
+          )}
+          {view === "data" && tree && (
+            <div className="data-view" id="data-view">
+              <ReactFlowProvider>
+                <DataView tree={tree} problems={problems} selected={selected} setSelected={setSelected} />
+              </ReactFlowProvider>
+            </div>
+          )}
+        </div>
+        {one && <Details node={one} builtins={builtins} />}
+        {oneKey && tree && <KeyDetails dataKey={oneKey} data={tree.data} />}
+        {oneResource && <ResourceDetails resource={oneResource} />}
+        {view === "control" && tree && <KeyTable keys={tree.data.keys} />}
+      </div>
+      </TapContext.Provider>
+      </LiveContext.Provider>
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<App />);
+

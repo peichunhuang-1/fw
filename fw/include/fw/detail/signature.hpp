@@ -3,11 +3,13 @@
 // Deduce port types and ownership from the function signature (§4.1, §4.2).
 
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
 
+#include "fw/bt.hpp"
 #include "fw/msg.hpp"
 #include "fw/optional.hpp"
 
@@ -23,6 +25,7 @@ enum class ParamKind {
     out_opt,      // Optional<T>&              no message when left empty
     out_msg,      // Msg<T>&                   forward / explicit timestamp
     out_opt_msg,  // Optional<Msg<T>>&
+    inout,        // InOut<T>&                 BT algorithms: read-modify-write a key (§4.13)
     invalid,
 };
 
@@ -35,9 +38,11 @@ template <class T> struct is_msg : std::false_type {};
 template <class T> struct is_msg<Msg<T>> : std::true_type {};
 template <class T> struct is_optional : std::false_type {};
 template <class T> struct is_optional<Optional<T>> : std::true_type {};
+template <class T> struct is_inout : std::false_type {};
+template <class T> struct is_inout<InOut<T>> : std::true_type {};
 
 template <class T>
-inline constexpr bool is_plain = !is_msg<T>::value && !is_optional<T>::value;
+inline constexpr bool is_plain = !is_msg<T>::value && !is_optional<T>::value && !is_inout<T>::value;
 
 // ---- Parameter classification ----
 template <class P, class = void>
@@ -102,6 +107,13 @@ struct param_traits<Optional<Msg<T>>&> {
 template <class T>
 struct param_traits<Optional<T>&, std::enable_if_t<is_plain<T>>> {
     static constexpr ParamKind kind = ParamKind::out_opt;
+    using value_type = T;
+};
+
+// InOut<T>&
+template <class T>
+struct param_traits<InOut<T>&> {
+    static constexpr ParamKind kind = ParamKind::inout;
     using value_type = T;
 };
 
@@ -204,6 +216,36 @@ struct Arg<P, ParamKind::out_msg> {
                                      "if it may be left empty");
         }
         return std::move(v).any();
+    }
+};
+
+struct InOutAccess {
+    template <class T> static std::shared_ptr<T>& ptr(InOut<T>& v) { return v.p_; }
+    template <class T> static bool& had(InOut<T>& v) { return v.had_; }
+};
+
+// The key's value, in place when the key is its only holder (§4.13), else a copy
+template <class P>
+struct Arg<P, ParamKind::inout> {
+    using T = typename param_traits<P>::value_type;
+    static_assert(std::is_copy_constructible_v<T>, "fw: an fw::InOut<T> port needs a copyable T (§4.13)");
+    InOut<T> v;
+    explicit Arg(AnyMsg* a) {
+        if (!a || !a->data) return;
+        auto& p = InOutAccess::ptr(v);
+        if (a->data.use_count() == 1)  // created non-const by the framework (make_shared<T>)
+            p = std::const_pointer_cast<T>(std::static_pointer_cast<const T>(a->data));
+        else
+            p = std::make_shared<T>(*static_cast<const T*>(a->data.get()));
+        InOutAccess::had(v) = true;
+    }
+    P get() { return v; }
+    // What goes back to the key: unset when nothing does (no value before, none after); an empty value clears it
+    std::optional<std::optional<AnyMsg>> collect(Time stamp) {
+        auto& p = InOutAccess::ptr(v);
+        if (p) return std::optional<AnyMsg>(AnyMsg{type_id<T>(), stamp, nullptr, std::move(p)});
+        if (InOutAccess::had(v)) return std::optional<AnyMsg>{};
+        return std::nullopt;
     }
 };
 

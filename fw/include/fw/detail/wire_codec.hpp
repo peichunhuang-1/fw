@@ -271,6 +271,7 @@ const WireCodec* view_codec_for() {
 
 template <class T>
 const WireCodec* codec_for() {
+    if constexpr (has_builtin_wire<T>::value) return TypeName<T>::codec();
 #ifdef FW_HAS_WIRE_CODEC
     if constexpr (has_wire_type<T>::value) return &Codec<T>::value;
 #endif

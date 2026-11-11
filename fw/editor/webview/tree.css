@@ -1,0 +1,106 @@
+/* The tree editor (§4.13): cards top to bottom, drop places while dragging */
+.tree-toolbar { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--vscode-editorWidget-border); }
+.tool-on { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.tree-problems { margin-left: auto; font-size: 12px; }
+
+.tree-card {
+  position: relative;
+  width: 200px;
+  box-sizing: border-box;
+  color: var(--vscode-editor-foreground);
+  background: var(--vscode-editorWidget-background);
+  border: 1px solid var(--vscode-editorWidget-border);
+  border-radius: 4px;
+  font-size: 12px;
+}
+.tree-control { border-top: 3px solid var(--vscode-charts-blue); }
+.tree-decorator { border-top: 3px solid var(--vscode-charts-purple); }
+.tree-subtree { border-top: 3px solid var(--vscode-charts-green); border-style: solid solid dashed solid; }
+.tree-leaf { border-top: 3px solid var(--vscode-descriptionForeground); }
+.tree-marked { border-color: var(--mark); }
+.react-flow__node.selected .tree-card { outline: 2px solid var(--vscode-focusBorder); }
+.tree-head { position: relative; display: flex; flex-direction: column; height: 44px; justify-content: center; padding: 0 8px; box-sizing: border-box; }
+.tree-kind { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-name { color: var(--vscode-descriptionForeground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-line { height: 18px; line-height: 18px; padding: 0 8px; font-family: var(--vscode-editor-font-family); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-card .react-flow__handle { opacity: 0; pointer-events: none; }
+
+.tree-slot { width: 8px; height: 100%; border-radius: 4px; background: var(--vscode-focusBorder); opacity: 0.25; }
+.tree-slot-lit { opacity: 1; }
+.tree-empty { padding: 10px 14px; color: var(--vscode-descriptionForeground); border: 1px dashed var(--vscode-editorWidget-border); border-radius: 4px; }
+
+.tree-details { margin: 8px; height: fit-content; max-height: none; }
+.tree-details-kind { font-weight: 600; margin-bottom: 6px; }
+.tree-details-class { font-weight: 400; color: var(--vscode-descriptionForeground); }
+.tree-field { display: flex; flex-direction: column; margin-bottom: 6px; }
+.tree-field-label { color: var(--vscode-descriptionForeground); }
+.tree-field-input {
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent);
+  padding: 2px 4px;
+  font-family: var(--vscode-editor-font-family);
+}
+.tree-ports { margin-top: 6px; }
+
+/* The data view (K8): cards with ports on their sides, keys and resources between them */
+.data-view { width: 100%; height: 100%; }
+.data-card { width: 240px; }
+.data-row { display: flex; justify-content: space-between; height: 20px; line-height: 20px; font-family: var(--vscode-editor-font-family); }
+.data-port { position: relative; display: flex; align-items: center; padding: 0 10px; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.data-port-out { margin-left: auto; }
+.data-row-resource .data-port { max-width: 100%; color: var(--vscode-descriptionForeground); }
+.tree-card .react-flow__handle.data-handle, .data-handle { opacity: 1; pointer-events: all; width: 8px; height: 8px; background: var(--vscode-focusBorder); }
+.data-handle-resource { border-radius: 1px; transform: translate(50%, -50%) rotate(45deg); }
+.data-key, .data-resource {
+  position: relative;
+  min-width: 120px;
+  height: 44px;
+  box-sizing: border-box;
+  padding: 4px 12px;
+  color: var(--vscode-editor-foreground);
+  background: var(--vscode-editorWidget-background);
+  border: 1px solid var(--vscode-editorWidget-border);
+  border-radius: 22px;
+  font-size: 12px;
+}
+.data-resource { border-radius: 4px; border-style: dashed; }
+.data-key-inputs { border-left: 4px solid var(--vscode-charts-green); }
+.data-key-outputs { border-right: 4px solid var(--vscode-charts-orange); }
+.data-key-implicit { border-style: dotted; }
+.data-key-name { font-weight: 600; white-space: nowrap; }
+.data-key-type { color: var(--vscode-descriptionForeground); white-space: nowrap; font-family: var(--vscode-editor-font-family); }
+.react-flow__node.selected .data-key, .react-flow__node.selected .data-resource { outline: 2px solid var(--vscode-focusBorder); }
+.data-edge-implied path { stroke-dasharray: 4 3; }
+
+/* What runs (K11, S6d L3): the outline by status, faded where the snapshot's tick did not reach, a dot for what it
+   returned last */
+.tree-card.live { border-width: 2px; }
+.live-running { border-color: var(--vscode-charts-orange, #d18616); }
+.live-success { border-color: var(--vscode-charts-green, #388a34); }
+.live-failure { border-color: var(--vscode-charts-red, #e51400); }
+.live-idle { border-color: var(--vscode-disabledForeground, #888); }
+.live-skipped { border-color: var(--vscode-charts-blue, #1a85ff); border-style: dashed; opacity: 0.8; }
+.live-faded { opacity: 0.45; }
+.live-dot { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; z-index: 1; }
+.live-dot-running { background: var(--vscode-charts-orange, #d18616); }
+.live-dot-success { background: var(--vscode-charts-green, #388a34); }
+.live-dot-failure { background: var(--vscode-charts-red, #e51400); }
+.live-dot-idle { background: var(--vscode-disabledForeground, #888); }
+.live-dot-skipped { background: var(--vscode-charts-blue, #1a85ff); }
+.tree-card .badge { margin-right: 10px; }
+
+/* A key's value under it, in the gap to the next one (L6) */
+.data-key-live {
+  position: absolute; top: 100%; left: 0; max-width: 240px; margin-top: 2px;
+  font-size: 11px; font-family: var(--vscode-editor-font-family); color: var(--vscode-descriptionForeground);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.key-value { white-space: pre-wrap; height: auto; max-height: 160px; overflow-y: auto; }
+
+/* The control view's key table (L5) */
+.key-table { margin: 8px; font-size: 12px; max-width: 320px; overflow: auto; }
+.key-table table { border-collapse: collapse; width: 100%; margin-top: 4px; }
+.key-table th, .key-table td { text-align: left; padding: 2px 6px; border-bottom: 1px solid var(--vscode-editorWidget-border); }
+.key-table-value { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--vscode-editor-font-family); }
+.tree-binding { margin-left: 8px; max-width: 320px; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border); }

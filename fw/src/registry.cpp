@@ -8,6 +8,10 @@
 #include <mutex>
 #include <string>
 
+// The anchor of this framework's ABI version (fw/descriptor.hpp): only this one exists, so a library that refers to
+// another version's cannot be loaded
+extern "C" const char FW_ABI_ANCHOR = 0;
+
 namespace fw {
 
 Registry& Registry::instance() {
@@ -57,6 +61,43 @@ bool Registry::add(BlockDescriptor desc) {
 void Registry::add_error(std::string error) {
     std::lock_guard<std::mutex> lock(mu_);
     errors_.push_back(std::move(error));
+}
+
+void Registry::add_enum(EnumDesc desc) {
+    std::lock_guard<std::mutex> lock(mu_);
+    for (std::size_t i = 0; i < desc.values.size(); ++i)
+        for (std::size_t k = i + 1; k < desc.values.size(); ++k)
+            if (desc.values[i].first == desc.values[k].first) {
+                errors_.push_back("FW_ENUM(" + std::string(desc.type) + "): the name '" + desc.values[i].first +
+                                  "' is listed twice");
+                return;
+            } else if (desc.values[i].second == desc.values[k].second) {
+                errors_.push_back("FW_ENUM(" + std::string(desc.type) + "): '" + desc.values[i].first + "' and '" +
+                                  desc.values[k].first + "' have the same value; a name maps to one value and back");
+                return;
+            }
+    for (const auto& e : enums_) {
+        if (e.type != desc.type) continue;
+        if (e.values != desc.values)
+            errors_.push_back("FW_ENUM(" + std::string(desc.type) +
+                              ") is registered twice with different names or values (two libraries disagree)");
+        return;  // the same enum from another library: the first one is kept
+    }
+    enums_.push_back(std::move(desc));
+}
+
+const EnumDesc* Registry::find_enum(TypeId type) const {
+    std::lock_guard<std::mutex> lock(mu_);
+    for (const auto& e : enums_)
+        if (e.type == type) return &e;
+    return nullptr;
+}
+
+std::vector<TypeId> Registry::enum_types() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    std::vector<TypeId> v;
+    for (const auto& e : enums_) v.push_back(e.type);
+    return v;
 }
 
 void Registry::add_source_factory(const std::string& prefix, SourceFactory make) {

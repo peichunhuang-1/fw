@@ -36,6 +36,18 @@ r = subprocess.run(["cmake", "--install", build_dir, "--component", "fw_sample_r
 check(r.returncode == 0, "install: %s" % r.stderr)
 env = dict(os.environ)
 env["AMENT_PREFIX_PATH"] = prefix + ":" + env.get("AMENT_PREFIX_PATH", "")
+# This test's own fw_agent (the boxes and fw params start it): not one another test left running in the shared folder
+os.makedirs(os.path.join(scratch, "run"))
+env["XDG_RUNTIME_DIR"] = os.path.join(scratch, "run")
+env["FW_AGENT_BIN"] = os.path.join(build_dir, "fw_agent")
+
+# No fw_agent to start: fw params says so (it used to abort on the missing answer)
+nowhere = dict(env, XDG_RUNTIME_DIR=os.path.join(scratch, "run_none"), FW_AGENT_BIN=os.path.join(scratch, "no_agent"))
+os.makedirs(nowhere["XDG_RUNTIME_DIR"])
+os.makedirs(os.path.join(scratch, "noagent", "graphs"))
+open(os.path.join(scratch, "noagent", "package.xml"), "w").write("<package/>")
+r = subprocess.run([fw, "params", "diff"], cwd=os.path.join(scratch, "noagent"), env=nowhere, capture_output=True, text=True)
+check(r.returncode == 1 and "cannot start" in r.stderr, "params without fw_agent: %d %s" % (r.returncode, r.stderr))
 
 project = os.path.join(scratch, "project")
 os.makedirs(os.path.join(project, "graphs"))
@@ -241,7 +253,16 @@ g = graph("glb", [], ["pin: { ros: pose_in, topics: { pose: /glb/in } }", "gl:  
           ["pin.pose -> gl.pose"])
 b = Box(g, "glb")
 check(state_becomes("glb", ACTIVE), "global: active")
-check(lifecycle("glb", DEACTIVATE) == INACTIVE and lifecycle("glb", CLEANUP) == UNCONFIGURED, "global: cleaned up")
+check(lifecycle("glb", DEACTIVATE) == INACTIVE, "global: deactivated")
+# The cleanup's own answer: right after it the process restarts, and its services are gone for a moment
+cli = node.create_client(ChangeState, "/glb/change_state")
+req = ChangeState.Request()
+req.transition.id = CLEANUP
+fut = cli.call_async(req) if cli.wait_for_service(timeout_sec=20) else None
+if fut:
+    rclpy.spin_until_future_complete(node, fut, timeout_sec=20)
+node.destroy_client(cli)
+check(fut is not None and fut.done() and fut.result().success, "global: cleaned up")
 check(b.wait_for("restarting the process (it comes back unconfigured"), "global: restarted")
 check(state_becomes("glb", UNCONFIGURED), "global: unconfigured after the restart")
 check(lifecycle("glb", CONFIGURE) == INACTIVE, "global: configures in the new process")

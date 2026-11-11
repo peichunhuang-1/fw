@@ -185,3 +185,90 @@ FW_REGISTER_ALGORITHM(rw_, INPUTS(("x", int, trigger)), RESOURCES(("g", RwGrid, 
 void fparam_(const int&, const fw::File&) {}
 FW_REGISTER_ALGORITHM(fparam_, INPUTS(("x", int, trigger)), RESOURCES(("db", fw::File, read_write)));
 #endif
+
+// ---- BT algorithms (§4.13, M8 S1) ----
+fw::bt::Status bt_one(const int&, int&) { return fw::bt::Status::SUCCESS; }
+fw::bt::Status bt_cond(const int&) { return fw::bt::Status::SUCCESS; }
+void bt_void(const int&, int&) {}
+struct BtNoCopy {
+    BtNoCopy() = default;
+    BtNoCopy(const BtNoCopy&) = delete;
+};
+FW_REGISTER_TYPE(BtNoCopy, "cf/BtNoCopy")
+struct BtRes {};
+FW_REGISTER_TYPE(BtRes, "cf/BtRes")
+struct BtC {
+    fw::bt::Status tick(const int&) { return fw::bt::Status::SUCCESS; }
+    fw::bt::Status tick_out(int&) { return fw::bt::Status::SUCCESS; }
+    void tick_void(const int&) {}
+    fw::bt::Status start(const int&) { return fw::bt::Status::RUNNING; }
+    fw::bt::Status running(const int&) { return fw::bt::Status::RUNNING; }
+    void halted() {}
+    fw::bt::Status halted_status() { return fw::bt::Status::SUCCESS; }
+    void halted_uses(const int&) {}
+    fw::bt::Status tick_inout(fw::InOut<int>&) { return fw::bt::Status::SUCCESS; }
+    fw::bt::Status tick_ref(int&) { return fw::bt::Status::SUCCESS; }
+    fw::bt::Status tick_nocopy(fw::InOut<BtNoCopy>&) { return fw::bt::Status::SUCCESS; }
+    fw::bt::Status tick_wres(fw::Write<BtRes>) { return fw::bt::Status::SUCCESS; }
+    fw::bt::Status tick_opt(fw::Optional<const int&>) { return fw::bt::Status::SUCCESS; }
+    void cfg_inout(fw::InOut<int>&) {}
+    void on_a(const int&) {}
+};
+#if defined(CASE_bt_trigger_input)
+FW_REGISTER_BT_ACTION(bt_one, INPUTS(("a", int, trigger)), OUTPUTS(("o", int)));
+#elif defined(CASE_bt_on_clause)
+FW_REGISTER_BT_ACTION_CLASS(BtC, ON(("a", int, trigger), &BtC::on_a), ON_TICK(&BtC::tick, USES("a")));
+#elif defined(CASE_bt_period)
+FW_REGISTER_BT_ACTION(bt_one, INPUTS(("a", int, latest)), OUTPUTS(("o", int)), PERIOD(std::chrono::seconds(1)));
+#elif defined(CASE_bt_reentrant)
+FW_REGISTER_BT_ACTION(bt_one, INPUTS(("a", int, latest)), OUTPUTS(("o", int)), OPTIONS(FW_REENTRANT));
+#elif defined(CASE_bt_return_void)
+FW_REGISTER_BT_ACTION(bt_void, INPUTS(("a", int, latest)), OUTPUTS(("o", int)));
+#elif defined(CASE_bt_tick_return_void)
+FW_REGISTER_BT_ACTION_CLASS(BtC, INPUTS(("a", int, latest)), ON_TICK(&BtC::tick_void, USES("a")));
+#elif defined(CASE_bt_halted_returns_status)
+FW_REGISTER_BT_ACTION_CLASS(BtC, INPUTS(("a", int, latest)), ON_START(&BtC::start, USES("a")),
+                            ON_RUNNING(&BtC::running, USES("a")), ON_HALTED(&BtC::halted_status));
+#elif defined(CASE_bt_halted_uses)
+FW_REGISTER_BT_ACTION_CLASS(BtC, INPUTS(("a", int, latest)), ON_START(&BtC::start, USES("a")),
+                            ON_RUNNING(&BtC::running, USES("a")), ON_HALTED(&BtC::halted_uses, USES("a")));
+#elif defined(CASE_bt_stateful_incomplete)
+FW_REGISTER_BT_ACTION_CLASS(BtC, INPUTS(("a", int, latest)), ON_START(&BtC::start, USES("a")),
+                            ON_RUNNING(&BtC::running, USES("a")));
+#elif defined(CASE_bt_tick_and_start)
+FW_REGISTER_BT_ACTION_CLASS(BtC, INPUTS(("a", int, latest)), ON_TICK(&BtC::tick, USES("a")),
+                            ON_START(&BtC::start, USES("a")), ON_RUNNING(&BtC::running, USES("a")),
+                            ON_HALTED(&BtC::halted));
+#elif defined(CASE_bt_class_no_handler)
+FW_REGISTER_BT_ACTION_CLASS(BtC, INPUTS(("a", int, latest)));
+#elif defined(CASE_bt_condition_output)
+FW_REGISTER_BT_CONDITION(bt_one, INPUTS(("a", int, latest)), OUTPUTS(("o", int)));
+#elif defined(CASE_bt_condition_write_resource)
+FW_REGISTER_BT_CONDITION_CLASS(BtC, RESOURCES(("r", BtRes, write)), ON_TICK(&BtC::tick_wres, USES("r")));
+#elif defined(CASE_bt_condition_inout)
+FW_REGISTER_BT_CONDITION_CLASS(BtC, INPUTS(("a", int, inout)), ON_TICK(&BtC::tick_inout, USES("a")));
+#elif defined(CASE_bt_condition_start)
+FW_REGISTER_BT_CONDITION_CLASS(BtC, INPUTS(("a", int, latest)), ON_START(&BtC::start, USES("a")),
+                               ON_RUNNING(&BtC::running, USES("a")), ON_HALTED(&BtC::halted));
+#elif defined(CASE_bt_reserved_name)
+FW_REGISTER_BT_CONDITION(bt_cond, INPUTS(("name", int, latest)));
+#elif defined(CASE_bt_inout_wrong_param)
+FW_REGISTER_BT_ACTION_CLASS(BtC, INPUTS(("a", int, inout)), ON_TICK(&BtC::tick_ref, USES("a")));
+#elif defined(CASE_bt_inout_on_latest)
+FW_REGISTER_BT_ACTION_CLASS(BtC, INPUTS(("a", int, latest)), ON_TICK(&BtC::tick_inout, USES("a")));
+#elif defined(CASE_bt_inout_not_copyable)
+FW_REGISTER_BT_ACTION_CLASS(BtC, INPUTS(("a", BtNoCopy, inout)), ON_TICK(&BtC::tick_nocopy, USES("a")));
+#elif defined(CASE_bt_lifecycle_inout)
+FW_REGISTER_BT_ACTION_CLASS(BtC, INPUTS(("a", int, inout)), ON_TICK(&BtC::tick_inout, USES("a")),
+                            ON_CONFIGURE(&BtC::cfg_inout, USES("a")));
+#elif defined(CASE_bt_on_tick_in_algorithm)
+FW_REGISTER_ALGORITHM_CLASS(BtC, ON(("a", int, trigger), &BtC::on_a), ON_TICK(&BtC::tick, USES("a")));
+#elif defined(CASE_inout_in_algorithm)
+void alg_inout(const int&, fw::InOut<int>&) {}
+FW_REGISTER_ALGORITHM(alg_inout, INPUTS(("t", int, trigger), ("a", int, inout)));
+#elif defined(CASE_bt_latest_unused)
+FW_REGISTER_BT_ACTION_CLASS(BtC, INPUTS(("a", int, latest), ("b", int, latest)), ON_TICK(&BtC::tick, USES("a")));
+#elif defined(CASE_enum_not_scoped)
+enum PlainEnum { PA, PB };
+FW_ENUM(PlainEnum, "cf/PlainEnum", PA, PB)
+#endif

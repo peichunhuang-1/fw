@@ -17,6 +17,9 @@
 #include <vector>
 
 #include <fw_msgs/msg/envelope.hpp>
+#include <fw_msgs/msg/bt_status.hpp>
+#include <fw_msgs/msg/bt_trace.hpp>
+#include <fw_msgs/msg/bt_tree_info.hpp>
 #include <fw_msgs/msg/flow.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <lifecycle_msgs/msg/state.hpp>
@@ -268,6 +271,55 @@ TEST_CASE(flow_layout_matches_rosidl) {
     CHECK(fw::ros::decode_flow(back, box, got));
     CHECK(box == "box1" && got.size() == 3 && got[1].topic == "/fw/a/bb/cc" && !got[1].ended && got[2].sent == 77 &&
           got[2].run == 1 && got[0].run == 9);
+}
+
+// fw's own CDR of the behavior messages (§4.13) is what rmw writes and reads
+namespace {
+template <class Fw, class Ros>
+bool same_bytes(const Fw& value, const fw::WireCodec* codec, Ros& ros) {
+    std::vector<std::uint8_t> ours;
+    codec->to_cdr(&value, nullptr, [](void* c, const std::uint8_t* d, std::size_t n) {
+        static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n); }, &ours);
+    rclcpp::SerializedMessage m(ours.size());
+    std::memcpy(m.get_rcl_serialized_message().buffer, ours.data(), ours.size());
+    m.get_rcl_serialized_message().buffer_length = ours.size();
+    rclcpp::Serialization<Ros>().deserialize_message(&m, &ros);
+    rclcpp::SerializedMessage back;
+    rclcpp::Serialization<Ros>().serialize_message(&ros, &back);
+    const auto& b = back.get_rcl_serialized_message();
+    const bool same = b.buffer_length == ours.size() && std::equal(ours.begin(), ours.end(), b.buffer);
+    if (!same) std::printf("    %zu bytes from fw, %zu from rmw\n", ours.size(), b.buffer_length);
+    return same;
+}
+}  // namespace
+
+TEST_CASE(behavior_messages_match_rosidl) {
+    fw_msgs::msg::BtStatus s;
+    CHECK(same_bytes(fw::BtStatus{fw::bt::Status::FAILURE, 7, 3}, fw::detail::bt_status_codec(), s));
+    CHECK(s.result == fw_msgs::msg::BtStatus::FAILURE && s.tick_seq == 7 && s.root_ticks == 3);
+    fw::BtTrace t;
+    t.tick_seq = 9;
+    t.stamp = fw::Time{-5};
+    t.node = {0, 4, 2};
+    t.status = {fw::bt::Status::RUNNING, fw::bt::Status::SKIPPED, fw::bt::Status::IDLE};
+    fw_msgs::msg::BtTrace rt;
+    CHECK(same_bytes(t, fw::detail::bt_trace_codec(), rt));
+    CHECK(rt.tick_seq == 9 && rt.stamp == -5 && (rt.node == std::vector<std::uint32_t>{0, 4, 2}) &&
+          (rt.status == std::vector<std::uint8_t>{1, 4, 0}));
+    fw::BtTrace empty;
+    fw_msgs::msg::BtTrace re;
+    CHECK(same_bytes(empty, fw::detail::bt_trace_codec(), re));
+    fw::BtTreeInfo i;
+    i.block = "nav";
+    i.tree = "trees/a.tree.yaml";
+    i.sha256 = std::string(64, 'f');
+    i.path = {"main", "approach/MoveTo", "x"};
+    i.kind = {"Sequence", "MoveTo", "AlwaysSuccess"};
+    i.parent = {-1, 0, 0};
+    fw_msgs::msg::BtTreeInfo ri;
+    CHECK(same_bytes(i, fw::detail::bt_tree_info_codec(), ri));
+    CHECK(ri.block == "nav" && ri.path.size() == 3 && ri.path[1] == "approach/MoveTo" && ri.kind[2] == "AlwaysSuccess" &&
+          (ri.parent == std::vector<std::int32_t>{-1, 0, 0}));
 }
 
 namespace {
@@ -613,6 +665,8 @@ TEST_CASE(receiver_lifecycle) {
 
     b->deactivate();  // cleanup and configure again: the subscription is rebuilt
     b->cleanup();
+    // cleanup drops the subscription: none is left on the topic (one its own callback held lived on, taking messages)
+    CHECK(wait_until([&] { return a->count_subscribers(a->box().remote_outputs().at(0).topic) == 0; }));
     CHECK(b->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
     b->activate();
     // The new subscription matches the publisher asynchronously; until then messages are not delivered

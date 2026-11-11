@@ -1,9 +1,11 @@
 #include "fw/package_index.hpp"
+#include "fw/tree_file.hpp"
 
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <set>
 #include <sstream>
 
@@ -12,6 +14,7 @@
 #include "fw/loader.hpp"
 #include "fw/manifest.hpp"
 #include "fw/registry.hpp"
+#include "tree_nodes.hpp"
 
 namespace fw {
 namespace {
@@ -90,6 +93,32 @@ PackageIndex read_package_index(const std::string* prefixes) {
     return idx;
 }
 
+namespace {
+
+// The built-in tree nodes (§4.13), for the tree editor's palette and property panel. Names are identifiers: no
+// escaping needed.
+std::string bt_builtins_json() {
+    std::string out = "[";
+    bool first = true;
+    for (const auto& b : internal::builtins()) {
+        const auto lim = internal::child_limits(b);
+        out += std::string(first ? "\n    " : ",\n    ") + "{\"kind\": \"" + b.kind + "\", \"class\": \"" +
+               internal::node_class_name(b.cls) + "\", \"children\": {\"min\": " + std::to_string(lim.min) +
+               ", \"max\": " + std::to_string(lim.max) + "}, \"params\": [";
+        first = false;
+        for (std::size_t i = 0; i < b.params.size(); ++i) {
+            const auto info = internal::param_info(b.params[i]);
+            out += std::string(i ? ", " : "") + "{\"name\": \"" + b.params[i] + "\", \"form\": \"" +
+                   internal::param_form_name(info.form) + "\", \"required\": " + (info.required ? "true" : "false") +
+                   ", \"default\": \"" + info.def + "\"}";
+        }
+        out += "]}";
+    }
+    return out + "\n  ]";
+}
+
+}  // namespace
+
 std::string merged_manifest(const PackageIndex& index) {
     std::string out = "{\n  \"fw_manifest\": 1,\n  \"packages\": [";
     for (std::size_t i = 0; i < index.packages.size(); ++i) {
@@ -99,22 +128,38 @@ std::string merged_manifest(const PackageIndex& index) {
     }
     std::string builtin = builtin_manifest_json();
     while (!builtin.empty() && builtin.back() == '\n') builtin.pop_back();
-    out += "\n  ],\n  \"builtin\": " + builtin + "\n}\n";
+    out += "\n  ],\n  \"builtin\": " + builtin + ",\n  \"bt_builtins\": " + bt_builtins_json() + "\n}\n";
     return out;
 }
 
 std::vector<Diagnostic> load_graph_libraries_located(const PackageIndex& index, const GraphSpec& graph) {
     std::vector<Diagnostic> errors;
+    std::function<bool(const TreeNode&, const std::string&)> has_leaf = [&](const TreeNode& n, const std::string& type) {
+        if (!n.builtin && n.kind == type) return true;
+        if (n.subtree && has_leaf(n.subtree->root, type)) return true;
+        for (const auto& c : n.children)
+            if (has_leaf(c, type)) return true;
+        return false;
+    };
     auto error = [&](const std::string& message, const std::string& type = {}) {
         Where where;
         if (!type.empty())
             for (const auto& b : graph.blocks)
-                if (b.type == type) where.blocks.push_back(b.name);
+                if (b.tree ? has_leaf(b.tree->root, type) : b.type == type) where.blocks.push_back(b.name);
         errors.push_back({Severity::error, message, std::move(where)});
     };
     std::map<std::string, std::vector<std::string>> by_library;  // library -> blocks the graph needs from it
     std::set<std::string> types;
-    for (const auto& b : graph.blocks) types.insert(b.type);
+    // Behavior blocks (§4.13): the BT algorithms of their trees and SubTrees, not the tree file itself
+    std::function<void(const TreeNode&)> leaves = [&](const TreeNode& n) {
+        if (!n.builtin && !n.kind.empty()) types.insert(n.kind);
+        if (n.subtree) leaves(n.subtree->root);
+        for (const auto& c : n.children) leaves(c);
+    };
+    for (const auto& b : graph.blocks) {
+        if (b.tree) leaves(b.tree->root);
+        else if (b.kind != "tree") types.insert(b.type);
+    }
     // URI connections (§4.8): the library of each prefix's plugin; an unknown prefix is reported with the graph
     const auto known = Registry::instance().prefixes();
     for (const auto& e : graph.edges)

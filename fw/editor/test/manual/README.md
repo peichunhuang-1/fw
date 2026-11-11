@@ -43,10 +43,13 @@ npm run manual
 | `17_empty` | 0 / 0 | 0 / 0 | 空畫布，沒有崩潰 |
 | `18_cross_box_type` | 3 / 3 | 2 / 0 | 第 14 行，`fw/float64` 不能跨框 |
 | `19_uri_no_plugin` | 3 / 2 | 1 / 0 | 第 11 行，沒有 `out://` plugin；URI 節點畫在右側 |
+| `23_tree` | 2 / 1 | 0 / 0 | tree block `nav` 有輸入 `x`、輸出 `status`；雙擊開 `trees/23_nav.tree.yaml`（M8 S6） |
 
 ## 自動測試碰不到的，請手動試
 
 0. **block 的右鍵選單**（S6e）：在 block 空白處按右鍵應有「Replace block...」，只有標著 `not in manifest` 的 block 才多一項「Create this block's source file」；在埠上按右鍵只有「Connect a URI...」。
+   tree block 上的右鍵選單同樣有「Replace block...」，清單裡樹檔也是候選（M8 S6e）。
+   樹分頁標題列的「…」選單應有「Export as BehaviorTree.CPP XML」，大圖分頁沒有（M8 S6e）。
 1. **點 Problems 的項目**：預期會回到畫布、跳不到該行，用右上角按鈕開文字再看。
 2. **真實主題**：切換淺色與深色主題，看節點、連線、橫幅是否清楚。
 3. **切走再切回**：把視窗放到背景再切回，連線應該還在。
@@ -116,6 +119,18 @@ npm run manual
 7. **關終端**：執行中關掉該終端，圖繼續跑，Stop 仍能停。
 8. **啟動失敗**：開 `10_cycle` 按 Run，終端有錯誤訊息，橫幅寫 `fw launch ended with exit code 1`，回到 Run。
 9. **外部啟動**：在一般終端用 `ros2 launch` 跑產生的 launch 檔，畫布顯示 `Running` 和 `not started here`，沒有 Stop。
+
+## M8 S6：樹分頁
+
+用 `23_tree`。`graphs/trees/` 下的檔案預設開成樹分頁，工具列切換 `Control`（控制視圖）與 `Data`（資料視圖）。自動測試以合成事件拖動、拉線，以下要用真的滑鼠：
+
+1. **從面板插入**（S6b）：把面板的 `positive` 拖到 `Sequence` 的兩個子節點之間，出現插入位置的提示，放開後插在那裡；leaf 卡片底下不是放置位置（leaf 沒有子節點）。
+2. **拖動調換**（S6b）：在 `Sequence` 底下把 `SubTree` 拖到 `Fallback` 前面，順序對調、文字跟著改；Cmd+Z 一次回到原樣，兩個視圖的選取一起跟著動。
+3. **資料視圖拉線**（S6c）：切到 `Data`，從鍵 `x` 拉線到第 1 步新插入的 `positive` 的 `x` 埠，文字寫成 `x: "{x}"`；在它的面板把 `x` 改成 `{y}`，出現隱含的鍵 `y`，選取後按「Declare in blackboard」，`y` 寫進 `blackboard:`。
+4. **主題**（S6b–S6d）：切換淺色與深色主題，卡片、狀態色、淡色、選取框、連線都要看得清楚。
+5. **真實執行時兩個分頁的顏色**（S6d、S6e）：在有 ROS 的機器上開 `23_tree` 按 Run，雙擊 `nav` 開樹分頁（分頁標題 `23_nav.tree.yaml — nav`，工具列的實例選單選中它）。節點依狀態上色；`positive` 成功後 `Fallback` 底下的 `AlwaysSuccess` 沒被 tick 到，顯示淡色；大圖上 `nav` 的外框是根的狀態，名稱右邊的小點是根的上一個結果。資料視圖選鍵 `x` 時面板有值、寫入次數與框時鐘的秒數。
+6. **雙擊 SubTree 綁定子實例**（S6d）：在上一步的樹分頁雙擊 `SubTree`，開 `23_check.tree.yaml`，標題是 `— nav/check`，顏色是子樹那一份；從檔案總管直接開同一檔則不綁定（實例選單顯示 `Not bound to an instance`）。
+7. **停止**（S6d）：按 Stop，兩個樹分頁的顏色與數字收掉，不留舊值。
 
 ## S7：基底映像與 Dev Containers
 

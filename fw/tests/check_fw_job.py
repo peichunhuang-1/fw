@@ -120,6 +120,34 @@ check("ON_EOS not called: latest input 'ref' has no value" in log, "the reason i
 check(re.search(r"fw_container_waiter-\d\]: process has finished cleanly", log),
       "the other box is stopped (normally) with it:\n" + log[-3000:])
 
+# A behavior block (§4.13): its tree ticks per pose, its status crosses boxes (fw_msgs/msg/BtStatus), EOS ends it
+os.makedirs(os.path.join(project, "graphs", "trees"), exist_ok=True)
+open(os.path.join(project, "graphs", "trees", "check.tree.yaml"), "w").write("""version: 1
+inputs:
+  pose: { type: geometry_msgs/msg/PoseStamped, mode: trigger, queue: { depth: 32, policy: drop_oldest } }
+root:
+  pose_ok: { pose: "{pose}" }
+""")
+tree = graph("tree", """version: 1
+ros_distro: humble
+mode: job
+boxes:
+  front:
+    blocks:
+      burst: { driver: pose_burst }
+      nav:   { tree: trees/check.tree.yaml }
+  back:
+    blocks:
+      st: { algorithm: StatusTally }
+edges:
+  - burst.pose -> nav.pose
+  - nav.status -> st.s
+""")
+rc, log = launch(tree)
+print("tree job: fw launch exit %d" % rc, flush=True)
+check(rc == 0, "the tree's job ends by itself, exit 0:\n" + log[-3000:])
+check("tallied 20 tree results, last tick 20" in log, "every tick's status crossed boxes:\n" + log[-3000:])
+
 shutil.rmtree(scratch, ignore_errors=True)
 print("%d failure(s)" % len(failures))
 sys.exit(1 if failures else 0)

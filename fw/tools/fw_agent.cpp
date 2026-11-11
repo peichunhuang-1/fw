@@ -666,15 +666,16 @@ private:
             send(c, "{\"ok\":false,\"error\":" + json_string("no running box has pid " + std::to_string(pid)) + "}");
             return;
         }
-        if (static_cast<bool>(m["output"]) == static_cast<bool>(m["resource"])) {
-            send(c, "{\"ok\":false,\"error\":\"a tap names an output or a resource\"}");
+        if (static_cast<int>(static_cast<bool>(m["output"])) + static_cast<bool>(m["resource"]) + static_cast<bool>(m["trace"]) +
+                static_cast<bool>(m["key"]) != 1) {
+            send(c, "{\"ok\":false,\"error\":\"a tap names one of an output, a resource, a trace or a key\"}");
             return;
         }
         const long id = ++next_id_;
         std::string line = "{\"op\":\"tap\",\"id\":" + std::to_string(id) + ",\"record\":" + (m["record"].as<bool>() ? "true" : "false") +
                            ",\"publish\":" + (m["publish"].as<bool>() ? "true" : "false");
-        if (m["output"]) line += ",\"output\":" + json_string(m["output"].as<std::string>());
-        else line += ",\"resource\":" + json_string(m["resource"].as<std::string>());
+        for (const char* k : {"output", "resource", "trace", "key"})
+            if (m[k]) line += std::string(",\"") + k + "\":" + json_string(m[k].as<std::string>());
         if (m["period_s"]) line += ",\"period_s\":" + std::to_string(m["period_s"].as<double>());
         c.busy = true;
         taps_.push_back({&c, it->get(), id, std::chrono::steady_clock::now() + kCheckTimeout});
@@ -877,11 +878,15 @@ int main(int argc, char** argv) {
         log(std::string("cannot listen on ") + path + ": " + std::strerror(errno));
         return 1;
     }
+    struct stat mine {};
+    ::stat(path.c_str(), &mine);
     log("fw_agent (pid " + std::to_string(::getpid()) + ") listens on " + path);
     Agent(fd, idle).run();
-    // Socket and lock go first: whoever cannot connect from now on starts a new agent
+    // Socket and lock go first: whoever cannot connect from now on starts a new agent. Only our own socket: when the
+    // folder was removed and made again (a logout clears XDG_RUNTIME_DIR), the path may be a newer agent's
     ::close(fd);
-    ::unlink(path.c_str());
+    struct stat now {};
+    if (::stat(path.c_str(), &now) == 0 && now.st_dev == mine.st_dev && now.st_ino == mine.st_ino) ::unlink(path.c_str());
     ::close(lock);
     return 0;
 }

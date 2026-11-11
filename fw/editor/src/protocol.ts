@@ -3,13 +3,15 @@ import type { CrashRecord } from "./agent_client";
 import type { LiveSample, TapRefused, TapSwitch } from "./live_stats";
 import type { ParamsResult, ParamsUnit, PendingGroup } from "./pending_view";
 
+export type TapKind = "output" | "resource" | "trace" | "key";
+
 export type PortRole = "input" | "output" | "call" | "serve" | "resource";
 
 export interface GraphPort {
   name: string;
   role: PortRole;
   type: string | null;  // null: not known, so nothing can be said about it; a call or serve is "request -> response"
-  trigger: "trigger" | "latest" | "sync" | null;
+  trigger: "trigger" | "latest" | "sync" | "wake" | null;  // wake: a tree's input that ticks it (§4.13)
   generic: boolean;  // fits anything until the graph settles its T; fw check decides
   unknown: boolean;  // an edge uses it, and the manifest says the block has no such port
 }
@@ -29,8 +31,8 @@ export interface GraphBlock {
   id: string;
   label: string;
   box: string;
-  kind: string;  // algorithm, driver, ros, transport
-  type: string;  // the name after the kind, e.g. fw/Gate
+  kind: string;  // algorithm, driver, ros, transport, tree
+  type: string;  // the name after the kind, e.g. fw/Gate; a tree's file, relative to graphs/
   source?: { file: string; line: number; package?: string } | null;
   missing: boolean;  // the manifest was read and does not have this block
   inputs: GraphPort[];
@@ -82,6 +84,12 @@ export interface Problem {
   edges: { from: string; to: string }[];
   boxes: string[];
   resources: string[];
+  // Behavior blocks (§4.13): the file it is placed in (empty: the graph; a tree file, relative to graphs/), and where
+  // in the tree. Optional: older fw check output has none
+  file?: string;
+  tree?: string;
+  nodes?: string[];
+  keys?: string[];
 }
 
 export interface ThreadBudget {
@@ -100,10 +108,10 @@ export interface GraphView {
 }
 
 export interface PaletteItem {
-  group: string;  // a package, or built-in
-  section: string;  // algorithm, driver, ros, resource
-  key: string;  // what goes in the file: algorithm, driver, ros, or resource
-  name: string;
+  group: string;  // a package, built-in, or tree
+  section: string;  // algorithm, driver, ros, resource, tree
+  key: string;  // what goes in the file: algorithm, driver, ros, resource, or tree
+  name: string;  // a tree's file, relative to graphs/
 }
 
 // What the Run and Stop buttons show (§4.9)
@@ -161,7 +169,8 @@ export type FromWebview =
   | { type: "refreshParams" }
   | { type: "commitParams"; units: ParamsUnit[] }
   | { type: "discardParams"; units: ParamsUnit[] }
-  | { type: "tap"; pid: number; kind: "output" | "resource"; target: string; which: TapSwitch; record: boolean; publish: boolean }
+  // target as the statistics' taps name it: block.port, a resource, block._trace, block._key/<key> (S6d L8)
+  | { type: "tap"; pid: number; kind: TapKind; target: string; which: TapSwitch; record: boolean; publish: boolean }
   | { type: "answer"; id: number; value: unknown };  // tests only
 
 export type Probe =

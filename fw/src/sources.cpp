@@ -75,7 +75,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
     std::vector<std::size_t> dropped;
     // A generic port (§4.6) connected to a URI: the plugin is made for the type the block's other connections give it
     std::vector<const BlockDescriptor*> descs;
-    for (const auto& b : g.blocks) descs.push_back(Registry::instance().find(b.type));
+    for (const auto& b : g.blocks) descs.push_back(descriptor_of(b));
     const auto type_vars = resolve_type_vars(g, descs, nullptr);
     std::deque<OutputPortDesc> resolved_out;
     std::deque<InputPortDesc> resolved_in;
@@ -110,7 +110,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
             const GraphSpec::Block* sb = nullptr;
             for (const auto& b : g.blocks)
                 if (dot != std::string::npos && b.name == edge.from.substr(0, dot)) sb = &b;
-            const BlockDescriptor* sd = sb ? Registry::instance().find(sb->type) : nullptr;
+            const BlockDescriptor* sd = sb ? descriptor_of(*sb) : nullptr;
             const std::string port = dot == std::string::npos ? "" : edge.from.substr(dot + 1);
             const OutputPortDesc* out = nullptr;
             const CallPortDesc* callp = nullptr;
@@ -179,7 +179,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
         const GraphSpec::Block* tb = nullptr;
         for (const auto& b : g.blocks)
             if (b.name == to_block) tb = &b;
-        const BlockDescriptor* td = tb ? Registry::instance().find(tb->type) : nullptr;
+        const BlockDescriptor* td = tb ? descriptor_of(*tb) : nullptr;
         const InputPortDesc* target = td && dot != std::string::npos ? find_input(*td, edge.to.substr(dot + 1)) : nullptr;
         if (!target) {
             report.error(at_edge(edge.from, edge.to), what + ": '" + edge.to + "' is not an input of a block in the graph");
@@ -332,7 +332,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
         }
         if (b.type != u.plugin->name) {  // a factory-made plugin (config://) has one parameter type per URI
             report.error(at_edge(g.edges[u.edge].from, g.edges[u.edge].to), what + ": " + u.uri.text() + " already feeds " +
-                                    std::string(Registry::instance().find(b.type)->outputs[0].type) + ", and '" + g.edges[u.edge].to + "' takes " + std::string(u.target->type) +
+                                    std::string(descriptor_of(b)->outputs[0].type) + ", and '" + g.edges[u.edge].to + "' takes " + std::string(u.target->type) +
                                     "; one URI is one value (use a fragment, #/part, for a part of the file)");
             dropped.push_back(u.edge);
             continue;
@@ -360,7 +360,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
     std::map<std::string, std::string> one_instance;  // real path -> instance
     for (const auto& [key, i] : instance) {
         const auto& b = g.blocks[i];
-        const BlockDescriptor* d = Registry::instance().find(b.type);
+        const BlockDescriptor* d = descriptor_of(b);
         if (!d || !d->one_instance) continue;
         std::error_code ec;
         std::string p = b.path;
@@ -511,7 +511,7 @@ void expand_resources(GraphSpec& g, LoadReport& report) {
         GraphSpec::Block* tb = nullptr;
         for (auto& b : g.blocks)
             if (dot != std::string::npos && b.name == edge.to.substr(0, dot)) tb = &b;
-        const BlockDescriptor* td = tb ? Registry::instance().find(tb->type) : nullptr;
+        const BlockDescriptor* td = tb ? descriptor_of(*tb) : nullptr;
         if (!td) {
             report.error(at_edge(r, edge.to), what + ": '" + edge.to + "' is not a port of a block in the graph");
             continue;

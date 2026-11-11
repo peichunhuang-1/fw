@@ -6,14 +6,44 @@ import type { Problem, ThreadBudget } from "./protocol";
 // line: from 1; 0 when it has no place in the file
 export type CheckDiagnostic = Problem;
 
+// A tree file as fw check read it (§4.13, K5): the editor takes names and key types from here, never derives them
+export interface TreePortInfo {
+  name: string;
+  type: string;
+  mode?: "latest" | "trigger" | "sync" | "wake";  // inputs
+  line: number;
+  column: number;
+}
+export interface TreeNodeInfo {
+  name: string;
+  kind: string;
+  class: "control" | "decorator" | "leaf" | "subtree";
+  builtin: boolean;
+  parent: number;  // its index in nodes (preorder); -1 for the root
+  line: number;
+  column: number;
+  tree: string;  // a SubTree's file, relative to graphs/
+}
+export interface TreeInfo {
+  path: string;  // relative to graphs/
+  sha256: string;
+  inputs: TreePortInfo[];
+  outputs: TreePortInfo[];
+  resources: TreePortInfo[];
+  blackboard: TreePortInfo[];
+  nodes: TreeNodeInfo[];
+  keys: Record<string, string> | null;  // null: the load-time checks did not run
+}
+
 export interface CheckResult {
   diagnostics: CheckDiagnostic[];
   budget: ThreadBudget | null;  // none when the graph does not resolve
+  trees: TreeInfo[];  // the tree files read that parse; none from an fw before M8 S6
 }
-export type CheckOutcome = (CheckResult & { failure: null }) | { diagnostics: null; budget: null; failure: string };
+export type CheckOutcome = (CheckResult & { failure: null }) | { diagnostics: null; budget: null; trees: null; failure: string };
 
 export function readCheckOutput(stdout: string): CheckResult | string {
-  let doc: { fw_check?: unknown; diagnostics?: CheckDiagnostic[]; budget?: ThreadBudget | null };
+  let doc: { fw_check?: unknown; diagnostics?: CheckDiagnostic[]; budget?: ThreadBudget | null; trees?: TreeInfo[] };
   try {
     doc = JSON.parse(stdout);
   } catch {
@@ -21,13 +51,33 @@ export function readCheckOutput(stdout: string): CheckResult | string {
   }
   if (doc.fw_check !== 1 || !Array.isArray(doc.diagnostics))
     return `this editor reads fw check format 1, fw gave ${JSON.stringify(doc.fw_check)}; update the extension or fw`;
-  return { diagnostics: doc.diagnostics, budget: doc.budget ?? null };
+  return { diagnostics: doc.diagnostics, budget: doc.budget ?? null, trees: Array.isArray(doc.trees) ? doc.trees : [] };
 }
 
 export async function runCheck(file: string, text: string, env: NodeJS.ProcessEnv, signal: AbortSignal,
                                timeoutMs = FW_TIMEOUT_MS): Promise<CheckOutcome> {
-  const run = await runFw(["check", "--json", "--stdin", file], { cwd: path.dirname(file), env, signal, stdin: text, timeoutMs });
-  const fail = (failure: string): CheckOutcome => ({ diagnostics: null, budget: null, failure });
+  return runCheckWith(["check", "--json", "--stdin", file], file, text, env, signal, timeoutMs);
+}
+
+// A graph with the unsaved text of tree files it may use (§4.13, K4; paths relative to graphs/): what fw reads of those
+// files comes from here, not the disk
+export async function runGraphCheckFiles(file: string, text: string, trees: Record<string, string>, env: NodeJS.ProcessEnv,
+                                         signal: AbortSignal, timeoutMs = FW_TIMEOUT_MS): Promise<CheckOutcome> {
+  return runCheckWith(["check", "--json", "--stdin-files", file], file, JSON.stringify({ graph: text, files: trees }), env,
+                      signal, timeoutMs);
+}
+
+// A tree file alone (§4.13, K4): parsed only, with the unsaved text of tree files (paths relative to graphs/)
+export async function runTreeCheck(file: string, unsaved: Record<string, string>, env: NodeJS.ProcessEnv,
+                                   signal: AbortSignal, timeoutMs = FW_TIMEOUT_MS): Promise<CheckOutcome> {
+  return runCheckWith(["check", "--json", "--stdin-files", "--tree", file], file, JSON.stringify({ files: unsaved }), env,
+                      signal, timeoutMs);
+}
+
+async function runCheckWith(args: string[], file: string, stdin: string, env: NodeJS.ProcessEnv, signal: AbortSignal,
+                            timeoutMs: number): Promise<CheckOutcome> {
+  const run = await runFw(args, { cwd: path.dirname(file), env, signal, stdin, timeoutMs });
+  const fail = (failure: string): CheckOutcome => ({ diagnostics: null, budget: null, trees: null, failure });
   switch (run.kind) {
     case "timeout": return fail(`fw check did not finish within ${timeoutMs / 1000} s`);
     case "not_found": return fail("fw is not on the PATH after sourcing the setup script");

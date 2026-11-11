@@ -286,6 +286,9 @@ TEST_CASE(external_topics_end_to_end) {
     for (const auto& o : s.ros_out) sent += o.sent;
     CHECK(sent == 3);
     box->shutdown();
+    // Its ROS subscriptions go with it (one its own callback held lived on: with it the rmw node and the DDS
+    // participant, whose teardown at exit then crashed)
+    CHECK(wait_until([&] { return pub->get_subscription_count() == 0 && ipub->get_subscription_count() == 0; }));
 }
 
 TEST_CASE(qos_mismatch_is_reported) {
