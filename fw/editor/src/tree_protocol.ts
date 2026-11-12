@@ -111,13 +111,36 @@ export interface BuiltinView {
   params: { name: string; form: string; required: boolean; default: string }[];
 }
 
-// An instance of an open graph that runs this file (S6d L1)
+// An instance of an open graph that runs this file (S6d L1), or a block of a replay in the fw viewer (§6 M9 S3-1)
 export interface BindingOption {
-  graph: string;     // the graph file
+  graph: string;     // the graph file; "" for a replay
   instance: string;  // nav, nav/approach
   label: string;
   missing: boolean;  // the bound instance, no longer in that graph (or the graph closed)
+  replay?: string;   // the replay's id, and the block's in it (box/block, #2 ...)
+  block?: string;
+  disabled?: string;  // why it cannot be chosen (S3-3)
 }
+
+export type BindTarget = { graph: string; instance: string; replay?: string; block?: string };
+
+// A replay's controls on the tab (S3-8), and why the recording's tree is not shown here (S3-3)
+export interface ReplayBar {
+  label: string;
+  time: string;  // from the start of the replay
+  playing: boolean;
+  speed: number;
+  rootOff: string | null;  // why there are no root completions to go to
+  note: string | null;
+  mismatch: { message: string; canOpen: boolean } | null;
+}
+
+export type ReplayOp =
+  | { op: "step" | "root"; dir: 1 | -1 }
+  | { op: "change"; dir: 1 | -1; node: string }  // the node's id
+  | { op: "play"; speed: number }
+  | { op: "pause" }
+  | { op: "openRecorded" };
 
 export type ToTreeWebview =
   | { type: "tree"; tree: TreeView | null; parseError: string | null; file: string }
@@ -129,6 +152,8 @@ export type ToTreeWebview =
   | { type: "binding"; options: BindingOption[]; current: number | null }
   | { type: "live"; live: TreeLive | null }
   | { type: "tapDone"; slot: string; ok: boolean }
+  // A replay bound (S3), and whether the tab takes edits (S3-4)
+  | { type: "replay"; bar: ReplayBar | null; readOnly: boolean }
   | { type: "probe"; id: number; probe: Probe };  // tests only
 
 export type FromTreeWebview =
@@ -151,6 +176,7 @@ export type FromTreeWebview =
   | { type: "setKey"; name: string; field: "type" | "init"; value: string | null }
   | { type: "moved"; nodes: { id: string; x: number; y: number }[] }
   // What runs (S6d)
-  | { type: "bind"; to: { graph: string; instance: string } | null }
+  | { type: "bind"; to: BindTarget | null }
+  | { type: "replayOp"; op: ReplayOp }
   | { type: "tap"; slot: string; which: TapSwitch; record: boolean; publish: boolean }
   | { type: "answer"; id: number; value: unknown };  // tests only

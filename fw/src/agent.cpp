@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <map>
 #include <mutex>
+#include <set>
 #include <stdexcept>
 #include <thread>
 
@@ -28,6 +29,7 @@
 #include "fw/config_source.hpp"
 #include "fw/container.hpp"
 #include "fw/data_file.hpp"
+#include "fw/detail/stream_queue.hpp"
 
 extern char** environ;
 
@@ -138,8 +140,9 @@ std::unique_ptr<AgentConnection> AgentConnection::open(std::string& error, bool 
 
 AgentConnection::~AgentConnection() { ::close(fd_); }
 
-bool AgentConnection::send(const std::string& line) {
-    std::string out = line + "\n";
+bool AgentConnection::send(const std::string& line) { return send_raw(line + "\n"); }
+
+bool AgentConnection::send_raw(const std::string& out) {
     std::size_t off = 0;
     while (off < out.size()) {
 #ifdef MSG_NOSIGNAL
@@ -227,10 +230,112 @@ struct AgentLink::Impl {
     std::thread thread;
     std::mutex mu;
     std::condition_variable cv;
-    std::unique_ptr<AgentConnection> conn;  // guarded by mu (the destructor says goodbye on it)
+    std::shared_ptr<AgentConnection> conn;  // guarded by mu (the destructor says goodbye on it)
     std::mutex send_mu;                     // one message at a time: the link thread and proposals both send
     long next_id = 0;                       // proposals waiting for their answer, guarded by mu
     std::map<long, std::string> answered;   // id -> why it failed, empty when it is in the pending layer
+    // Streams (§6 M9 S5-8): the tap thread queues, the streamer thread writes; reset with each connection
+    std::mutex sq_mu;
+    std::condition_variable sq_cv;
+    detail::StreamQueue sq;
+    bool streaming = false;               // connected: streamed messages are queued
+    std::set<std::size_t> announced;      // taps whose channel line went out on this connection
+    std::set<std::string> resync;         // trace streams that lost messages: a checkpoint is asked for
+    std::thread streamer;
+    std::string tappable_sent;            // what the agent was last told the box can stream (link thread)
+
+    static const char* kind_name(Container::StreamKind k) {
+        switch (k) {
+            case Container::StreamKind::output: return "output";
+            case Container::StreamKind::trace: return "trace";
+            case Container::StreamKind::key: return "key";
+            case Container::StreamKind::resource: return "resource";
+        }
+        return "";
+    }
+    static bool kind_of(const std::string& s, Container::StreamKind& k) {
+        for (auto x : {Container::StreamKind::output, Container::StreamKind::trace, Container::StreamKind::key,
+                       Container::StreamKind::resource})
+            if (s == kind_name(x)) {
+                k = x;
+                return true;
+            }
+        return false;
+    }
+
+    // On the tap thread (Container::set_stream_sink): only queues
+    void streamed(const Container::StreamItem& it) {
+        std::string schema;
+        const bool first = [&] {
+            std::lock_guard<std::mutex> lk(sq_mu);
+            return streaming && !announced.count(it.tap);
+        }();
+        if (first && control.schema) schema = control.schema(std::string(it.ep->schema));  // outside the lock: it reads files
+        std::lock_guard<std::mutex> lk(sq_mu);
+        if (!streaming) return;
+        if (announced.insert(it.tap).second)
+            sq.push("c" + std::to_string(it.tap), false,
+                    "{\"op\":\"channel\",\"tap\":" + std::to_string(it.tap) + ",\"kind\":\"" + kind_name(it.kind) +
+                        "\",\"name\":" + json_string(*it.name) + ",\"trace\":" + (it.trace ? "true" : "false") +
+                        ",\"block\":" + json_string(it.ep->block) + ",\"port\":" + json_string(it.ep->port) +
+                        ",\"topic\":" + json_string(it.ep->topic) + ",\"type\":" + json_string(std::string(it.ep->schema)) +
+                        ",\"schema\":" + json_string(schema) + ",\"encoding\":\"cdr\"}\n");
+        const std::string group = it.trace ? "t" + *it.name : "o" + std::to_string(it.tap);
+        if (sq.push(group, it.trace, detail::stream_frame(static_cast<std::uint32_t>(it.tap), it.log_time, it.data, it.size)))
+            resync.insert(*it.name);
+        sq_cv.notify_one();
+    }
+
+    // A new connection, or none: what was queued for the old one is gone, and so are its watchers
+    void restart_streams(bool connected) {
+        {
+            std::lock_guard<std::mutex> lk(sq_mu);
+            sq.clear();
+            announced.clear();
+            resync.clear();
+            streaming = connected;
+        }
+        if (control.container) control.container->clear_streams();
+        tappable_sent.clear();
+    }
+
+    void stream_loop() {
+        for (;;) {
+            std::string bytes;
+            std::set<std::string> again;
+            {
+                std::unique_lock<std::mutex> lk(sq_mu);
+                sq_cv.wait(lk, [this] { return stop.load() || !sq.empty() || !resync.empty(); });
+                if (stop) return;
+                again.swap(resync);
+                sq.pop(bytes);
+            }
+            for (const auto& b : again)  // without sq_mu: it takes the container's locks
+                if (control.container) control.container->stream_resend(Container::StreamKind::trace, b);
+            if (bytes.empty()) continue;
+            std::shared_ptr<AgentConnection> c;
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                c = conn;
+            }
+            if (c) {
+                std::lock_guard<std::mutex> lk(send_mu);
+                c->send_raw(bytes);
+            }
+        }
+    }
+
+    std::string tappable_json() {
+        std::string out = "[";
+        bool first = true;
+        for (const auto& t : control.container->tappables()) {
+            out += std::string(first ? "" : ",") + "{\"kind\":\"" + kind_name(t.kind) + "\",\"name\":" + json_string(t.name) +
+                   ",\"topic\":" + json_string(t.topic) + ",\"type\":" + json_string(t.schema) +
+                   (t.kind == Container::StreamKind::resource ? std::string(",\"period\":") + (t.period ? "true" : "false") : "") + "}";
+            first = false;
+        }
+        return out + "]";
+    }
 
     bool send(AgentConnection& c, const std::string& line) {
         std::lock_guard<std::mutex> lk(send_mu);
@@ -329,6 +434,16 @@ struct AgentLink::Impl {
                                                            std::chrono::duration_cast<Duration>(std::chrono::duration<double>(
                                                                m["period_s"] ? m["period_s"].as<double>() : 0.0)));
             send(c, "{\"op\":\"tapped\",\"id\":" + m["id"].as<std::string>() + ",\"error\":" + json_string(why) + "}");
+        } else if (op == "stream") {  // a viewer watches it, or nobody does any more (§6 M9 S5-3)
+            std::string why;
+            Container::StreamKind k;
+            if (!control.container) why = "box '" + box + "' has no control channel";
+            else if (!kind_of(m["kind"].as<std::string>(), k)) why = "unknown stream kind '" + m["kind"].as<std::string>() + "'";
+            else why = control.container->set_stream(k, m["name"].as<std::string>(), m["on"].as<bool>());
+            send(c, "{\"op\":\"tapped\",\"id\":" + m["id"].as<std::string>() + ",\"error\":" + json_string(why) + "}");
+        } else if (op == "resend") {  // a new watcher, or one whose trace lost messages (S5-6)
+            Container::StreamKind k;
+            if (control.container && kind_of(m["kind"].as<std::string>(), k)) control.container->stream_resend(k, m["name"].as<std::string>());
         } else if (op == "proposed") {
             std::lock_guard<std::mutex> lk(mu);
             answered[m["id"].as<long>()] = m["ok"].as<bool>() ? std::string() : m["error"].as<std::string>();
@@ -361,6 +476,7 @@ struct AgentLink::Impl {
                 std::lock_guard<std::mutex> lk(mu);
                 conn = std::move(c);
             }
+            restart_streams(true);  // after conn: the streamer finds where to write
             cv.notify_all();  // proposals waiting for a connection
             while (ok && !stop) {
                 // The files this process reads change when its boxes configure or clean up: told as they change
@@ -369,6 +485,12 @@ struct AgentLink::Impl {
                     ok = send(*conn, "{\"op\":\"files\",\"files\":" + now + "}");
                     sent_files = std::move(now);
                 }
+                // What it can stream changes as its boxes configure (§6 M9 S5-4)
+                if (control.container)
+                    if (std::string now = tappable_json(); ok && now != tappable_sent) {
+                        ok = send(*conn, "{\"op\":\"tappable\",\"items\":" + now + "}");
+                        tappable_sent = std::move(now);
+                    }
                 if (stats_wanted && control.container && std::chrono::steady_clock::now() >= next_stats) {
                     next_stats = std::chrono::steady_clock::now() + std::chrono::seconds(1);
                     // The agent forwards this line as it is, so it says whose it is; see its fast path
@@ -385,6 +507,7 @@ struct AgentLink::Impl {
                 if (conn->receive(line, wait_ms)) handle(*conn, line);
                 else if (conn->closed()) ok = false;
             }
+            restart_streams(false);
             std::lock_guard<std::mutex> lk(mu);
             if (!stop) conn.reset();  // gone: start it again
         }
@@ -398,6 +521,8 @@ AgentLink::AgentLink(std::string box, std::function<void(const std::string&)> re
     impl_->reload = std::move(reload);
     Impl* i = impl_.get();
     impl_->thread = std::thread([i] { i->run(); });
+    impl_->streamer = std::thread([i] { i->stream_loop(); });
+    if (i->control.container) i->control.container->set_stream_sink([i](const Container::StreamItem& it) { i->streamed(it); });
     config_set_proposer([i](const std::string& root, const std::string& path, const std::vector<ProposalEntry>& e) {
         return i->propose(root, path, e);
     });
@@ -405,8 +530,14 @@ AgentLink::AgentLink(std::string box, std::function<void(const std::string&)> re
 
 AgentLink::~AgentLink() {
     config_set_proposer(nullptr);
+    if (impl_->control.container) impl_->control.container->set_stream_sink(nullptr);  // waits for a running one
     impl_->stop = true;
     impl_->cv.notify_all();
+    {
+        std::lock_guard<std::mutex> lk(impl_->sq_mu);
+        impl_->sq_cv.notify_all();
+    }
+    if (impl_->streamer.joinable()) impl_->streamer.join();
     if (impl_->thread.joinable()) impl_->thread.join();
     std::lock_guard<std::mutex> lk(impl_->mu);
     if (impl_->conn) impl_->send(*impl_->conn, "{\"op\":\"bye\"}");  // a normal stop, not a crash

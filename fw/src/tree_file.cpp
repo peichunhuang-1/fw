@@ -68,6 +68,7 @@ public:
         t->path = rel_;
         t->file = (fs::path(sh_.graphs_dir) / rel_).lexically_normal().string();
         t->sha256 = internal::sha256_hex(text);
+        t->text = text;
         YAML::Node root;
         try {
             root = YAML::Load(text);

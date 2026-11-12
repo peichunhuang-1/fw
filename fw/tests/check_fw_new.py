@@ -42,7 +42,7 @@ assert config["name"] == "demo"
 assert config["build"]["dockerfile"] == "Dockerfile"
 assert config["remoteUser"] == "fw"
 assert config["runArgs"] == ["--network=host", "--ipc=host", "--cap-add=SYS_NICE", "--ulimit=rtprio=99"], config["runArgs"]
-assert config["customizations"]["vscode"]["extensions"] == ["/usr/local/share/fw/fw-editor.vsix"]
+assert config["customizations"]["vscode"]["extensions"] == ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix"]
 
 # A folder with something in it stays as it is
 again = new("demo")

@@ -61,9 +61,9 @@ struct BoxSpec {
     // Samples a port needs before it is judged with the default allowed wait (mean arrival interval);
     // fewer samples carry over to the next window. Ports with an explicit MAX_WAIT are judged on any sample.
     std::size_t detection_min_samples = 20;
-    // Taps (§4.10): where recordings go, an out:// URI (out://taps/{box}-{start}.mcap; empty: taps cannot record),
-    // and how many tapped messages may wait for the tap thread before new ones are dropped
-    std::string tap_record;
+    // Taps (§4.10, §6 M9 R2): whether taps may record (to out://runs/<session>/<box>-<run>.mcap), and how many
+    // tapped messages may wait for the tap thread before new ones are dropped
+    bool tap_record = false;
     std::size_t tap_queue = 256;
     BoxPriority priority;
     // EOS over a cross-box connection (§4.3): how long to wait for its last message once the sender reported it
@@ -124,6 +124,7 @@ struct TapSpec {
     std::optional<Duration> period;  // a resource tap's sampling period (required there)
     std::string trace;               // a behavior block's trace (§4.13): BtTrace per tick, BtTreeInfo per activate
     std::string key;                 // a behavior block's key (§4.13): "block/key", "block/subtree/key"; every write
+    std::optional<Duration> checkpoint;  // a trace tap's checkpoint period, ROS clock (§6 M9 C4; unset: 3s)
 };
 
 // What a check is about, for whoever marks it on the graph (the editor, §4.9). code names the rules the editor treats
@@ -212,6 +213,9 @@ struct GraphSpec {
     // The project root (§5): URIs name files under it (x://a.yaml -> <root>/x/a.yaml, §4.8). The graph file's
     // folder upwards to the first package.xml; graphs built in code set it when they use URIs.
     std::string root;
+    // The graph file it was read from (absolute) and its text and sha256, for recordings (§6 M9 D4); empty for
+    // graphs built in code
+    std::string file, file_text, file_sha256;
     // Filled when the container is created (one writer per file, §4.8): resolved path -> who writes it
     std::map<std::string, std::string> written_files;
     std::map<std::string, Where> written_at;  // ... and where the graph says so
@@ -503,6 +507,7 @@ struct TapStats {
     std::string topic;
     bool record = false;
     bool publish = false;
+    bool stream = false;
     std::uint64_t queued = 0;
     std::uint64_t written = 0;        // handed to the recorder / publisher
     std::uint64_t dropped = 0;        // the tap queue was full, or left over when deactivate ran out of time
@@ -669,12 +674,27 @@ struct TapEndpoint {
     bool view = false;
     bool record = false;
     bool publish = false;
+    bool stream = false;    // to fw_agent, for the viewer (§6 M9 L1, S5-3)
     bool resource = false;  // a resource tap (§4.10): block is the resource, port is empty
     Duration period{};      // its sampling period
 };
 
 // Completes a call that crosses the ROS boundary
 using RosCallDone = std::function<void(CallStatus, AnyMsg response, std::string error)>;
+
+// This process's run id (§4.3): random, drawn once per process, never 0; recordings are named by it (§6 M9 R2)
+std::uint64_t process_run_id();
+
+// A box's tap recording for one configure (§6 M9 R2, D1, D2, D4, R4): its file, and what makes it self-describing
+struct TapRecording {
+    std::string path;     // <root>/out/runs/<session>/<box>-<run>.mcap
+    std::string session;  // the session id
+    std::map<std::string, std::string> run;  // the fw_run metadata
+    struct Attachment {
+        std::string name, media_type, data;
+    };
+    std::vector<Attachment> attachments;  // the graph file, the trees, the manifest fragment
+};
 
 class Container {
 public:
@@ -758,8 +778,11 @@ public:
     void remote_input_ended(std::size_t remote_in);
     // Every block has ended since the box was activated (§4.3 EOS)
     bool eos_done() const;
-    // The tap recording of this configure (§4.10): tap_record resolved, {box} and {start} filled in; empty without one
+    // The tap recording of this configure (§6 M9 R2): its file; empty when the box does not record (or its session
+    // is unusable, which configure reported)
     std::string tap_record_path() const;
+    // ... and what the file carries about the run; null when there is none
+    std::shared_ptr<const TapRecording> tap_recording() const;
     // The ROS clock moved (simulated time: every /clock), so PERIOD is evaluated again (§4.3)
     void clock_changed();
     void note_remote(std::size_t remote_in, RemoteEvent e, std::uint64_t n = 1);
@@ -801,6 +824,40 @@ public:
     // A behavior block's key ("block/key", SubTree keys "block/approach/key"): every write
     std::string set_key_tap(const std::string& key, bool record, bool publish);
     std::vector<TapEndpoint> taps() const;
+
+    // Streams (§6 M9 L1, S5-3): a tap's third destination, to fw_agent and the viewer, on while somebody watches.
+    // kind: output ("block.port"), trace (a behavior block), key ("block/key"), resource (its tap's period: a
+    // resource is streamed only while a tap with a period is on, or was turned on, since period is not guessed).
+    // Returns empty on success, else why it cannot be streamed.
+    enum class StreamKind { output, trace, key, resource };
+    std::string set_stream(StreamKind kind, const std::string& name, bool on);
+    // Turns every stream off (the agent went away: nobody watches any more)
+    void clear_streams();
+    // What a new watcher needs to begin with: a behavior block's tree info and a checkpoint (after its stream lost
+    // messages too), a key's current value, a resource's next sample even when unchanged; nothing for an output
+    void stream_resend(StreamKind kind, const std::string& name);
+    // One streamed message, serialized, on the box's tap thread; the sink must only queue it. log_time: the box's
+    // clock when written (what a recording's log time is). Unset (nullptr): streams go nowhere.
+    struct StreamItem {
+        std::size_t tap;          // index into taps()
+        const TapEndpoint* ep;    // as it is
+        StreamKind kind;          // what turned it on, and its name
+        const std::string* name;
+        bool trace;               // one of a behavior block's trace taps (_trace, _tree_info, _checkpoint)
+        std::int64_t log_time;
+        const std::uint8_t* data;
+        std::size_t size;
+    };
+    void set_stream_sink(std::function<void(const StreamItem&)> sink);
+    // Everything this box can tap or stream, from configure to cleanup (§6 M9 S5-4)
+    struct Tappable {
+        StreamKind kind;
+        std::string name;    // as set_stream takes it
+        std::string topic;   // a trace: its _trace topic
+        std::string schema;  // the .msg type, or the view's
+        bool period = false; // a resource: whether it has a period, so it can stream
+    };
+    std::vector<Tappable> tappables() const;
 
     BoxStats stats() const;
 

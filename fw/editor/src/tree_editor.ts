@@ -25,7 +25,11 @@ import { builtinViews, parseTree, takenNames, treeClasses, treePalette } from ".
 import { TREE_VIEW_TYPE } from "./tree_protocol";
 import { keyTapTarget, treeLive } from "./tree_live";
 import type { TreeLive } from "./tree_live";
-import type { BindingOption, DataPort, DataView, FromTreeWebview, ToTreeWebview, TreeView } from "./tree_protocol";
+import type { BindTarget, BindingOption, DataPort, DataView, FromTreeWebview, ReplayBar, ReplayOp, ToTreeWebview, TreeNodeView, TreeView } from "./tree_protocol";
+import { keySlot, keyTopic, nodeIndex, replayLive } from "./tree_replay";
+import type { ReplayKeyValue } from "./tree_replay";
+import { RecordedTrees, REPLAY_SCHEME, ViewerLink, replayLabel, replayName, sha256 } from "./viewer_link";
+import type { ReplayHandle } from "./viewer_link";
 
 const CHECK_DEBOUNCE_MS = 300;
 const MANIFEST_POLL_MS = 1000;
@@ -36,6 +40,17 @@ export function treeRelative(file: string): string | null {
   const rel = path.relative(graphs, file);
   if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) return null;
   return rel.split(path.sep).join("/");
+}
+
+// What a tab bound to a replay does not take (§6 M9 S3-4)
+const EDITS = new Set<FromTreeWebview["type"]>(["add", "move", "remove", "set", "connect", "disconnect", "newKey", "renameKey",
+  "removeKey", "removeResource", "declareKey", "setKey", "moved", "newBlock", "tap"]);
+const READ_ONLY = "This tab shows a replay: it takes no edits (choose another binding to edit)";
+
+export interface ReplayContext {
+  link: ViewerLink;
+  recorded: RecordedTrees;
+  open: (h: ReplayHandle, block: string, instance: string, rel: string, aliases: Record<string, string>, from: string, recorded: boolean) => Promise<void>;
 }
 
 const LEAF_KINDS: (vscode.QuickPickItem & { scaffold: string })[] = [
@@ -79,8 +94,12 @@ export class TreeSession {
   private binding: { graph: string; instance: string } | null = null;
   private liveNow: LiveSample | null = null;
   private liveBefore: LiveSample | null = null;
+  // A replay of the fw viewer, bound instead of an instance that runs (§6 M9 S3), and what it shows at its cursor
+  private replay: { handle: ReplayHandle; block: string; instance: string; aliases: Record<string, string>; subs: vscode.Disposable[] } | null = null;
+  private replayShown: TreeLive | null = null;
+  private replaySeq = 0;
 
-  constructor(readonly doc: vscode.TextDocument, private editor: GraphEditor) {
+  constructor(readonly doc: vscode.TextDocument, private editor: GraphEditor, private replays?: ReplayContext) {
     this.layoutFile = layoutPath(doc.uri.fsPath);
     const read = readLayoutFile(this.layoutFile);
     this.layout = read.nodes;
@@ -108,6 +127,10 @@ export class TreeSession {
     this.panels.add(panel);
     panel.title = this.title;
     panel.webview.onDidReceiveMessage((m: FromTreeWebview) => {
+      if (this.readOnly && EDITS.has(m.type)) {
+        if (m.type !== "moved" && m.type !== "tap") this.refuse(READ_ONLY);
+        return;
+      }
       switch (m.type) {
         case "ready":
           void panel.webview.postMessage(this.shown);
@@ -116,6 +139,7 @@ export class TreeSession {
           void panel.webview.postMessage(this.paletteMessage());
           void panel.webview.postMessage(this.bindingMessage());
           void panel.webview.postMessage({ type: "live", live: this.liveView() } satisfies ToTreeWebview);
+          void panel.webview.postMessage(this.replayMessage());
           break;
         case "csp":
           this.cspViolations.push(`${m.directive}: ${m.blocked}`);
@@ -176,6 +200,9 @@ export class TreeSession {
         case "tap":
           void this.tap(m.slot, m.which, m.record, m.publish);
           break;
+        case "replayOp":
+          void this.replayOp(m.op);
+          break;
       }
     });
     panel.onDidDispose(() => {
@@ -191,6 +218,7 @@ export class TreeSession {
   documentChanged() {
     this.reparse();
     this.postLive();  // whether what runs is this text
+    if (this.replay) void this.refreshReplay();  // whether the recording ran this text
     clearTimeout(this.debounce);
     this.debounce = setTimeout(() => void this.check(), CHECK_DEBOUNCE_MS);
   }
@@ -204,6 +232,7 @@ export class TreeSession {
     this.running?.abort();
     this.loading?.abort();
     clearInterval(this.manifestTimer);
+    this.unbindReplay();
     this.layoutWatcher.dispose();
     this.saved.dispose();
     if (!this.editor.treeClaimed(this.doc.uri)) this.editor.diagnostics.delete(this.doc.uri);
@@ -313,7 +342,7 @@ export class TreeSession {
     this.problems = outcome.diagnostics.filter((d) => d.file === rel || d.file === "");
     this.post(this.problemsMessage());
     // A graph that uses this tree says more (load-time checks); its diagnostics win
-    if (!this.editor.treeClaimed(this.doc.uri))
+    if (!this.editor.treeClaimed(this.doc.uri) && !this.isRecorded)
       this.editor.diagnostics.set(this.doc.uri, this.problems.map((d) => toVscodeDiagnostic(d, this.doc)));
     this.setStatus(null);
     this.reparse();
@@ -548,7 +577,8 @@ export class TreeSession {
 
   // The tab's title names the instance it shows
   private get title(): string {
-    const file = path.basename(this.doc.uri.fsPath);
+    const file = path.basename(this.doc.uri.fsPath) + (this.isRecorded ? " (recorded)" : "");
+    if (this.replay) return `${file} — replay ${this.replay.instance}`;
     return this.binding ? `${file} — ${this.binding.instance}` : file;
   }
 
@@ -567,13 +597,15 @@ export class TreeSession {
     const b = this.binding;
     if (b && !out.some((o) => o.graph === b.graph && o.instance === b.instance))
       out.push({ graph: b.graph, instance: b.instance, label: `${path.basename(b.graph)} · ${b.instance} (no longer in the graph)`, missing: true });
-    return out;
+    return [...out, ...this.replayOptions()];
   }
 
   private bindingMessage(): ToTreeWebview {
     const options = this.bindingOptions();
     const b = this.binding;
-    const at = b ? options.findIndex((o) => o.graph === b.graph && o.instance === b.instance) : -1;
+    const r = this.replay;
+    const at = r ? options.findIndex((o) => o.replay === r.handle.id && o.block === r.block && o.instance === r.instance)
+      : b ? options.findIndex((o) => !o.replay && o.graph === b.graph && o.instance === b.instance) : -1;
     return { type: "binding", options, current: at < 0 ? null : at };
   }
 
@@ -588,7 +620,24 @@ export class TreeSession {
     return { type: "problems", problems: graph ?? this.problems };
   }
 
-  bind(to: { graph: string; instance: string } | null) {
+  bind(to: BindTarget | null) {
+    if (to?.replay && to.block) {
+      const h = this.replays?.link.replay(to.replay);
+      if (h) this.bindReplay(h, to.block, to.instance, {});
+      return;
+    }
+    if (this.replay) {
+      this.unbindReplay();
+      if (!to) {
+        for (const p of this.panels) p.title = this.title;
+        this.post(this.bindingMessage());
+        this.post(this.problemsMessage());
+        this.postLive();
+        this.post(this.replayMessage());
+        return;
+      }
+      this.post(this.replayMessage());
+    }
     const same = to && this.binding && to.graph === this.binding.graph && to.instance === this.binding.instance;
     if (same || (!to && !this.binding)) return;
     this.binding = to;
@@ -633,6 +682,7 @@ export class TreeSession {
   }
 
   liveView(): TreeLive | null {
+    if (this.replay) return this.replayShown;
     const rel = this.rel;
     const graph = this.boundGraph();
     if (!this.binding || !this.liveNow || !graph || rel === null || this.bindingMissing) return null;
@@ -652,6 +702,186 @@ export class TreeSession {
     const r = await graph.tap({ pid: live.pid, kind: "key", target: keyTapTarget(live.block, slot), which, record, publish });
     if (r.error) this.refuse(r.error);
     this.post({ type: "tapDone", slot, ok: r.ok });
+  }
+
+  // ---- A replay (§6 M9 S3) ----
+
+  get isRecorded(): boolean {
+    return this.doc.uri.scheme === REPLAY_SCHEME;
+  }
+
+  get readOnly(): boolean {
+    return this.replay !== null || this.isRecorded;
+  }
+
+  get replayBound(): { replay: string; block: string; instance: string } | null {
+    const r = this.replay;
+    return r ? { replay: r.handle.id, block: r.block, instance: r.instance } : null;
+  }
+
+  // The replays' blocks that ran this file (S3-1); one that cannot be matched to this text is listed, not chosen (S3-3)
+  private replayOptions(): BindingOption[] {
+    const rel = this.rel;
+    const link = this.replays?.link;
+    if (!link || rel === null) return [];
+    const out: BindingOption[] = [];
+    for (const h of link.replays())
+      for (const b of h.blocks())
+        if (b.tree === rel) {
+          const why = this.unmatched(h, b.id, rel);
+          out.push({ graph: "", instance: b.block, replay: h.id, block: b.id, label: `${replayLabel(h)} · ${b.id}`, missing: false,
+                     disabled: why && why !== "pending" && !why.canOpen ? why.message : undefined });
+        }
+    const r = this.replay;
+    if (r && !out.some((o) => o.replay === r.handle.id && o.block === r.block && o.instance === r.instance))
+      out.push({ graph: "", instance: r.instance, replay: r.handle.id, block: r.block, label: `${replayLabel(r.handle)} · ${r.block} · ${r.instance}`, missing: false });
+    return out;
+  }
+
+  // Why the recording's tree is not this text (S3-3): null when it is; "pending" while the recording's files are read
+  private unmatched(h: ReplayHandle, block: string, rel: string): { message: string; canOpen: boolean } | "pending" | null {
+    if (this.isRecorded) return null;
+    const recorded = this.replays!.link.recordedTree(h, rel);
+    if (recorded === undefined) return "pending";
+    const mine = sha256(this.doc.getText());
+    if (recorded !== null)
+      return sha256(recorded) === mine ? null : { message: "The tree file recorded differs from this one, so the replay is not shown on it", canOpen: true };
+    const b = h.blocks().find((x) => x.id === block);
+    if (b && b.tree === rel && b.tree_sha256 === mine) return null;
+    return { message: "The recording does not hold this tree file, and this file is not the one it ran: nothing is matched by name", canOpen: false };
+  }
+
+  bindReplay(h: ReplayHandle, block: string, instance: string, aliases: Record<string, string>) {
+    this.unbindReplay();
+    this.binding = null;
+    this.liveNow = this.liveBefore = null;
+    const subs = [
+      h.onCursor(() => void this.refreshReplay()),
+      h.onPlaying(() => this.post(this.replayMessage())),
+      h.onDidClose(() => {
+        if (this.replay?.handle === h) this.bind(null);
+      }),
+    ];
+    this.replay = { handle: h, block, instance, aliases, subs };
+    for (const p of this.panels) p.title = this.title;
+    this.post(this.bindingMessage());
+    this.post(this.problemsMessage());
+    this.post(this.replayMessage());
+    void this.refreshReplay();
+  }
+
+  private unbindReplay() {
+    for (const d of this.replay?.subs ?? []) d.dispose();
+    this.replay = null;
+    this.replayShown = null;
+  }
+
+  // The viewer's replays changed: a closed one goes (its onDidClose too), and the list is another
+  replaysChanged() {
+    const r = this.replay;
+    if (r && !this.replays?.link.replay(r.handle.id)) return this.bind(null);
+    this.post(this.bindingMessage());
+    if (r) void this.refreshReplay();
+  }
+
+  // The state at the cursor and the keys' last recorded values (S3-6, S3-7)
+  private async refreshReplay() {
+    const r = this.replay;
+    const rel = this.rel;
+    if (!r || rel === null) return;
+    const seq = ++this.replaySeq;
+    const b = r.handle.blocks().find((x) => x.id === r.block);
+    const state = r.handle.treeState(r.block);
+    let shown: TreeLive | null = null;
+    if (b && state && this.unmatched(r.handle, r.block, rel) === null) {
+      const topics = new Set(r.handle.topics());
+      const keys: Record<string, ReplayKeyValue & { slot: string; type: string }> = {};
+      await Promise.all((this.last?.data.keys ?? []).map(async (k) => {
+        const slot = keySlot(r.instance, k.name, r.aliases);
+        const topic = keyTopic(b.box, b.block, slot);
+        if (!topics.has(topic)) {
+          keys[k.name] = { recorded: false, slot, type: k.type ?? "" };
+          return;
+        }
+        const m = await r.handle.readChannel(topic).catch(() => undefined);
+        keys[k.name] = { recorded: true, stamp: m?.logTime, value: m?.value, slot, type: k.type ?? "" };
+      }));
+      shown = replayLive(state, r.instance, b.hasTicked, keys);
+    }
+    if (seq !== this.replaySeq || this.replay !== r) return;
+    this.replayShown = shown;
+    this.postLive();
+    this.post(this.replayMessage());
+  }
+
+  private replayMessage(): ToTreeWebview {
+    const r = this.replay;
+    const rel = this.rel;
+    if (!r || rel === null) return { type: "replay", bar: null, readOnly: this.readOnly };
+    const h = r.handle;
+    const b = h.blocks().find((x) => x.id === r.block);
+    const st = this.replayShown?.replay;
+    const why = this.unmatched(h, r.block, rel);
+    const play = h.playing();
+    const parts = [`+${(Number(h.cursor() - h.start) / 1e9).toFixed(3)} s`];
+    if (st) parts.push(`tick ${st.tick}`, `activate ${st.segment} of ${st.segments}`);
+    if (st?.rootSince) parts.push(`root RUNNING since tick ${st.rootSince}`);
+    const bar: ReplayBar = {
+      label: `${replayName(h)} · ${r.block}`,
+      time: parts.join(" · "),
+      playing: play.playing,
+      speed: play.speed,
+      rootOff: b?.completions === "none" ? "No root completions recorded: the traces have no ticked and the block's status output was not tapped" : null,
+      note: b && !b.hasTicked ? "This recording's traces do not say which nodes each tick ticked: what each tick changed is shown instead" : null,
+      mismatch: why === "pending" ? null : why,
+    };
+    return { type: "replay", bar, readOnly: this.readOnly };
+  }
+
+  private async replayOp(op: ReplayOp) {
+    const r = this.replay;
+    if (!r) return;
+    const h = r.handle;
+    switch (op.op) {
+      case "step":
+        h.step(r.block, op.dir);
+        break;
+      case "root":
+        h.nextCompletion(r.block, op.dir);
+        break;
+      case "change": {
+        const name = this.nameOf(op.node);
+        const state = h.treeState(r.block);
+        const i = name && state ? nodeIndex(state, r.instance, name) : -1;
+        const t = i >= 0 ? h.nextChange(r.block, i, undefined, op.dir) : undefined;
+        if (t !== undefined) h.setCursor(t);
+        break;
+      }
+      case "play":
+        h.play(op.speed);
+        break;
+      case "pause":
+        h.pause();
+        break;
+      case "openRecorded": {
+        const rel = this.rel;
+        if (rel !== null && this.replays)
+          await this.replays.open(h, r.block, r.instance, rel, r.aliases, this.doc.uri.fsPath, true);
+        break;
+      }
+    }
+  }
+
+  // A SubTree's interface keys are the parent's keys they are remapped to (x: "{goal}"), in what runs (M8 SubTree
+  // aliases): as the file writes them, so without waiting for fw check
+  private subtreeAliases(node: TreeNodeView): Record<string, string> {
+    const r = this.replay!;
+    const out: Record<string, string> = {};
+    for (const { key, text } of node.settings) {
+      const m = /^(["']?)\{\s*([^{}\s]+)\s*\}\1$/.exec(text.trim());
+      if (m) out[key] = keySlot(r.instance, m[2], r.aliases);
+    }
+    return out;
   }
 
   // A double-click: a SubTree opens its tree file, a BT algorithm its source
@@ -679,6 +909,12 @@ export class TreeSession {
     if (!node) return;
     if (node.cls === "subtree") {
       if (!node.tree) return this.tell("This SubTree names no tree file (tree: <file>).");
+      // Bound to a replay, so is the SubTree's tab (S3-10)
+      const r = this.replay;
+      if (r && this.replays) {
+        if (!node.name) return this.tell("fw check has not named this SubTree yet; try again in a moment.");
+        return this.replays.open(r.handle, r.block, `${r.instance}/${node.name}`, node.tree, this.subtreeAliases(node), this.doc.uri.fsPath, false);
+      }
       const file = path.join(projectRoot(this.doc.uri.fsPath), "graphs", node.tree);
       if (!fs.existsSync(file)) return this.tell(`Tree file not found: ${file}`);
       await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), TREE_VIEW_TYPE);
@@ -703,9 +939,29 @@ export class TreeSession {
 
 export class TreeEditor implements vscode.CustomTextEditorProvider {
   private sessions = new Map<string, TreeSession>();
+  // The fw viewer's replays (§6 M9 S3), and the recorded tree files shown read-only
+  readonly viewer: ViewerLink;
+  private recorded = new RecordedTrees();
+  private replays: ReplayContext;
+  tell = (message: string): void => void vscode.window.showInformationMessage(message);
 
   constructor(private context: vscode.ExtensionContext, private editor: GraphEditor) {
+    this.viewer = new ViewerLink((m) => editor.log.appendLine(m));
+    this.replays = { link: this.viewer, recorded: this.recorded, open: (...a) => this.openReplayTree(...a) };
     context.subscriptions.push(
+      this.viewer,
+      this.viewer.onDidChange(() => {
+        for (const s of this.sessions.values()) s.replaysChanged();
+      }),
+      vscode.workspace.registerTextDocumentContentProvider(REPLAY_SCHEME, this.recorded),
+      // From the viewer's panel (S3-1): a block's tree, following that replay
+      vscode.commands.registerCommand("fw.tree.openReplay", async (args?: { replay?: string; block?: string }) => {
+        const h = args?.replay ? this.viewer.replay(args.replay) : undefined;
+        const b = h?.blocks().find((x) => x.id === args?.block);
+        if (!h || !b) return this.tell("That replay is no longer open.");
+        if (!b.tree) return this.tell(`${b.id} recorded no tree file name.`);
+        await this.openReplayTree(h, b.id, b.block, b.tree, {}, h.live ? h.graph ?? "" : h.files[0], false);
+      }),
       vscode.workspace.onDidChangeTextDocument((e) => this.sessions.get(e.document.uri.toString())?.documentChanged()),
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (e.affectsConfiguration("fw.setupScript")) for (const s of this.sessions.values()) s.setupChanged();
@@ -716,6 +972,26 @@ export class TreeEditor implements vscode.CustomTextEditorProvider {
 
   session(uri: vscode.Uri): TreeSession | undefined {
     return this.sessions.get(uri.toString());
+  }
+
+  sessionsNow(): TreeSession[] {
+    return [...this.sessions.values()];
+  }
+
+  // A tree file bound to a replay (S3-1, S3-3, S3-10): the project's file (from: a file in the project, whose project it
+  // is), or the recorded one read-only when asked for or when the project has none
+  private async openReplayTree(h: ReplayHandle, block: string, instance: string, rel: string, aliases: Record<string, string>,
+                               from: string, recorded: boolean) {
+    const file = path.join(projectRoot(from), "graphs", rel);
+    let uri = vscode.Uri.file(file);
+    if (recorded || !fs.existsSync(file)) {
+      const text = (await this.viewer.recordedTrees(h)).get(rel);
+      if (text === undefined) return this.tell(`${rel} is neither in this project nor in the recording.`);
+      uri = this.recorded.uri(file, h.id);
+      this.recorded.put(uri, text);
+    }
+    await vscode.commands.executeCommand("vscode.openWith", uri, TREE_VIEW_TYPE);
+    this.session(uri)?.bindReplay(h, block, instance, aliases);
   }
 
   // From the graphs' sessions (S6d)
@@ -741,7 +1017,7 @@ export class TreeEditor implements vscode.CustomTextEditorProvider {
     const key = doc.uri.toString();
     let session = this.sessions.get(key);
     if (!session) {
-      session = new TreeSession(doc, this.editor);
+      session = new TreeSession(doc, this.editor, this.replays);
       this.sessions.set(key, session);
     }
     const s = session;

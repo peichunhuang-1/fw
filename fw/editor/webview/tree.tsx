@@ -17,7 +17,7 @@ import type { KeyLive, NodeLive, TreeLive } from "../src/tree_live";
 import { KEY_IN, KEY_OUT, RESOURCE_IN, cardRows, connectProblem, inHandle, outHandle, resHandle } from "../src/tree_data";
 import { cardLines, layoutTree, nearestSlot } from "../src/tree_layout";
 import type { Slot, TreeLayout } from "../src/tree_layout";
-import type { BindingOption, BuiltinView, DataCard, DataKey, DataPort, DataResource, DataView as DataModel, FromTreeWebview, ToTreeWebview, TreeNodeView, TreePaletteItem, TreeView } from "../src/tree_protocol";
+import type { BindTarget, BindingOption, BuiltinView, ReplayBar, ReplayOp, DataCard, DataKey, DataPort, DataResource, DataView as DataModel, FromTreeWebview, ToTreeWebview, TreeNodeView, TreePaletteItem, TreeView } from "../src/tree_protocol";
 import { answerProbe } from "./test_probe";
 import { CLICK_SLOP, useClickWait } from "./click_wait";
 
@@ -96,6 +96,8 @@ function ProblemList({ problems, go }: { problems: Problem[]; go: (p: Problem) =
 
 // The bound instance's numbers; null when nothing that runs is shown
 const LiveContext = createContext<TreeLive | null>(null);
+// A replay is shown (§6 M9 S3-4): nothing is edited
+const ReadOnlyContext = createContext(false);
 
 function nodeLive(live: TreeLive | null, node: TreeNodeView | undefined): NodeLive | null {
   return live && node?.name ? live.nodes[node.name] ?? null : null;
@@ -171,6 +173,7 @@ function ControlView({ tree, problems, selected, setSelected, focus }: {
   tree: TreeView; problems: Problem[]; selected: ReadonlySet<string>; setSelected: (s: Set<string>) => void; focus: Focus | null;
 }) {
   const flow = useReactFlow();
+  const readOnly = useContext(ReadOnlyContext);
   const layout = useMemo(() => layoutTree(tree), [tree]);
   const [dragging, setDragging] = useState<string | null>(null);  // a node's id, or "palette"
   const [lit, setLit] = useState<Slot | null>(null);
@@ -191,7 +194,7 @@ function ControlView({ tree, problems, selected, setSelected, focus }: {
   }, [tree, flow]);
   const at = (e: { clientX: number; clientY: number }) => flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
   const onDragOver = (e: DragEvent) => {
-    if (!e.dataTransfer.types.includes(PALETTE_DATA)) return;
+    if (readOnly || !e.dataTransfer.types.includes(PALETTE_DATA)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "copy";
     setDragging("palette");
@@ -211,7 +214,7 @@ function ControlView({ tree, problems, selected, setSelected, focus }: {
   // Delete removes the selected nodes with their children
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      if (readOnly || (e.key !== "Delete" && e.key !== "Backspace")) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
       if (selected.size === 0) return;
@@ -219,7 +222,7 @@ function ControlView({ tree, problems, selected, setSelected, focus }: {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [selected]);
+  }, [selected, readOnly]);
   return (
     <ProblemContext.Provider value={index}>
       <ReactFlow<AnyNode, Edge>
@@ -259,7 +262,8 @@ function ControlView({ tree, problems, selected, setSelected, focus }: {
         // Only a click selects; a hand moves a little during one, and within this it is no drag
         selectNodesOnDrag={false}
         nodeClickDistance={CLICK_SLOP}
-        nodeDragThreshold={CLICK_SLOP}
+        // Read-only (S3-4): no drag ever starts. Not nodesDraggable={false}, which loses the double-click that opens a SubTree
+        nodeDragThreshold={readOnly ? Number.MAX_SAFE_INTEGER : CLICK_SLOP}
         proOptions={{ hideAttribution: true }}
       >
         <Background />
@@ -329,6 +333,7 @@ function DCard({ data: { card, node } }: NodeProps<DCardNode>) {
 
 // A key's value as a line: cut short, all of it on hover (L6)
 function valueText(k: KeyLive): string {
+  if (k.recorded === false) return "(not recorded)";
   if (!k.hasValue) return "(no value)";
   return k.value === "" ? "(in-process type)" : k.value;
 }
@@ -347,7 +352,7 @@ function DKey({ id, data: { key } }: NodeProps<DKeyNode>) {
       <Handle type="source" position={Position.Right} id={KEY_OUT} className="data-handle" />
       {k && (
         <div className="data-key-live" data-key-live={key.name} title={`${valueText(k)}\nwrites ${k.writes}, stamp ${stampText(k.stamp)}`}>
-          {valueText(k)} · {k.writes}× · {stampText(k.stamp)}
+          {k.recorded === undefined ? `${valueText(k)} · ${k.writes}× · ${stampText(k.stamp)}` : k.hasValue ? `${valueText(k)} · ${stampText(k.stamp)}` : valueText(k)}
         </div>
       )}
     </div>
@@ -421,6 +426,7 @@ function DataView({ tree, problems, selected, setSelected, focus }: {
   tree: TreeView; problems: Problem[]; selected: ReadonlySet<string>; setSelected: (s: Set<string>) => void; focus: Focus | null;
 }) {
   const flow = useReactFlow();
+  const readOnly = useContext(ReadOnlyContext);
   const initial = useRef(selected);
   const [nodes, setNodes, onNodesChange] = useNodesState<DataNode>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
@@ -451,7 +457,7 @@ function DataView({ tree, problems, selected, setSelected, focus }: {
   // Delete: the selected wires come off their ports; keys, resources and cards go
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      if (readOnly || (e.key !== "Delete" && e.key !== "Backspace")) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
       const pathOfCard = (id: string) => pathOf(id);
@@ -467,7 +473,7 @@ function DataView({ tree, problems, selected, setSelected, focus }: {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [selected, edges]);
+  }, [selected, edges, readOnly]);
   return (
     <ProblemContext.Provider value={cardIndex}>
       <KeyProblemContext.Provider value={keyIndex}>
@@ -482,6 +488,7 @@ function DataView({ tree, problems, selected, setSelected, focus }: {
             return c && c.type === "select" ? { ...e, selected: c.selected } : e;
           }))}
           deleteKeyCode={null}
+          nodesConnectable={!readOnly}
           isValidConnection={isValidConnection}
           onConnectStart={() => setHint(null)}
           onConnect={(c) => {
@@ -512,7 +519,8 @@ function DataView({ tree, problems, selected, setSelected, focus }: {
           minZoom={0.2}
           selectNodesOnDrag={false}
           nodeClickDistance={CLICK_SLOP}
-          nodeDragThreshold={CLICK_SLOP}
+          // Read-only (S3-4): no drag ever starts. Not nodesDraggable={false}, which loses the double-click that opens a SubTree
+          nodeDragThreshold={readOnly ? Number.MAX_SAFE_INTEGER : CLICK_SLOP}
           proOptions={{ hideAttribution: true }}
         >
           <Background />
@@ -554,6 +562,13 @@ function KeyNumbers({ name }: { name: string }) {
   const live = useContext(LiveContext);
   const k = live?.keys[name];
   if (!live || !k) return null;
+  if (live.replay)
+    return (
+      <div className="details-live" id="key-live">
+        <div className="tree-line key-value" id="key-value">{valueText(k)}</div>
+        <div className="stat-note">{k.type}{k.hasValue ? ` · recorded at ${stampText(k.stamp)}` : ""} · tap {k.slot}</div>
+      </div>
+    );
   const tappable = live.state === "active" || live.state === "inactive";
   return (
     <div className="details-live" id="key-live">
@@ -566,8 +581,16 @@ function KeyNumbers({ name }: { name: string }) {
 
 // A node's numbers (L6), as the graph's details give a block's
 function NodeNumbers({ node }: { node: TreeNodeView }) {
-  const n = nodeLive(useContext(LiveContext), node);
+  const live = useContext(LiveContext);
+  const n = nodeLive(live, node);
   if (!n) return null;
+  if (live?.replay)
+    return (
+      <div className="details-live" id="node-live">
+        <div className="stat-row"><span className="details-key">{n.status}</span> last {n.last ?? "—"} · last ticked {n.lastTick ? `tick ${n.lastTick}` : "—"}</div>
+        <div className="stat-note">counts and times: — (not recorded)</div>
+      </div>
+    );
   const notes = ([["missing input", n.missingInput], ["bad status", n.badStatus], ["exceptions", n.exceptions]] as [string, number][])
     .filter(([, v]) => v > 0).map(([w, v]) => `${w} ${v}`).join(", ");
   return (
@@ -602,7 +625,7 @@ function KeyTable({ keys }: { keys: DataKey[] }) {
                 <tr key={key.id} data-key-row={key.name}>
                   <td>{key.name}</td>
                   <td className="key-table-value" title={k ? valueText(k) : undefined}>{k ? valueText(k) : "–"}</td>
-                  <td>{k?.writes ?? "–"}</td>
+                  <td>{live.replay ? "–" : k?.writes ?? "–"}</td>
                 </tr>
               );
             })}
@@ -614,6 +637,7 @@ function KeyTable({ keys }: { keys: DataKey[] }) {
 }
 
 function KeyDetails({ dataKey: key, data }: { dataKey: DataKey; data: DataModel }) {
+  const readOnly = useContext(ReadOnlyContext);
   const users = data.edges.filter((e) => e.source === key.id || e.target === key.id);
   const label = (cardId: string, port: string) => `${data.cards.find((c) => c.id === cardId)?.kind ?? cardId}.${port}`;
   return (
@@ -628,7 +652,7 @@ function KeyDetails({ dataKey: key, data }: { dataKey: DataKey; data: DataModel 
       ) : (
         <div className="tree-line">type: {key.type ?? "not known"}{key.inferred ? " (inferred)" : ""}</div>
       )}
-      {key.origin === "implicit" && (
+      {key.origin === "implicit" && !readOnly && (
         <button className="tool" id="declare-key" onClick={() => host.postMessage({ type: "declareKey", name: key.name })}>Declare in blackboard</button>
       )}
       {(key.origin === "inputs" || key.origin === "outputs") && <div className="tree-line">its type, mode and queue are changed in the text</div>}
@@ -694,6 +718,7 @@ function Palette({ items }: { items: TreePaletteItem[] }) {
 
 // A setting typed in: sent when the field is left or Enter pressed, and only when it changed. Empty removes it.
 function Field({ id, label, value, placeholder, onSet }: { id: string; label: string; value: string; placeholder?: string; onSet: (v: string | null) => void }) {
+  const readOnly = useContext(ReadOnlyContext);
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   // What the field holds now (read from it: a value set from outside reaches no onChange)
@@ -704,7 +729,7 @@ function Field({ id, label, value, placeholder, onSet }: { id: string; label: st
   return (
     <label className="tree-field">
       <span className="tree-field-label">{label}</span>
-      <input className="tree-field-input" id={id} value={text} placeholder={placeholder}
+      <input className="tree-field-input" id={id} value={text} placeholder={placeholder} readOnly={readOnly}
              onChange={(e) => setText(e.target.value)} onBlur={(e) => send(e.currentTarget.value)}
              onKeyDown={(e) => {
                if (e.key === "Enter") send(e.currentTarget.value);
@@ -751,6 +776,42 @@ function Details({ node, builtins }: { node: TreeNodeView; builtins: Map<string,
   );
 }
 
+const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
+
+// A replay's controls (§6 M9 S3-8): the viewer's one cursor, which every view of that replay follows
+function ReplayControls({ bar, node }: { bar: ReplayBar; node: string | null }) {
+  const op = (o: ReplayOp) => host.postMessage({ type: "replayOp", op: o });
+  const [speed, setSpeed] = useState(bar.speed);
+  useEffect(() => setSpeed(bar.speed), [bar.speed]);
+  const rootOff = bar.rootOff ?? undefined;
+  const changeOff = node === null ? "Select one node to go to its changes" : undefined;
+  return (
+    <div className="replay-bar" id="replay-bar">
+      <span className="replay-label" title="The fw viewer's replay this tab follows">{bar.label}</span>
+      <button className="tool" data-act="root-prev" disabled={!!rootOff} title={rootOff ?? "Previous root completion"} onClick={() => op({ op: "root", dir: -1 })}>⇤ root</button>
+      <button className="tool" data-act="change-prev" disabled={!!changeOff} title={changeOff ?? "The selected node's previous change"}
+              onClick={() => node !== null && op({ op: "change", dir: -1, node })}>◀ change</button>
+      <button className="tool" data-act="prev" title="Previous tick" onClick={() => op({ op: "step", dir: -1 })}>◀ tick</button>
+      <button className="tool" data-act="play" title="Play / pause" onClick={() => op(bar.playing ? { op: "pause" } : { op: "play", speed })}>
+        {bar.playing ? "❚❚" : "▶"}
+      </button>
+      <button className="tool" data-act="next" title="Next tick" onClick={() => op({ op: "step", dir: 1 })}>tick ▶</button>
+      <button className="tool" data-act="change-next" disabled={!!changeOff} title={changeOff ?? "The selected node's next change"}
+              onClick={() => node !== null && op({ op: "change", dir: 1, node })}>change ▶</button>
+      <button className="tool" data-act="root-next" disabled={!!rootOff} title={rootOff ?? "Next root completion"} onClick={() => op({ op: "root", dir: 1 })}>root ⇥</button>
+      <select id="replay-speed" value={speed} title="Playback speed"
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setSpeed(v);
+                if (bar.playing) op({ op: "play", speed: v });
+              }}>
+        {SPEEDS.map((v) => <option key={v} value={v}>{v}×</option>)}
+      </select>
+      <span className="replay-time" id="replay-time">{bar.time}</span>
+    </div>
+  );
+}
+
 function App() {
   const [tree, setTree] = useState<TreeView | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
@@ -764,6 +825,7 @@ function App() {
   const setSelected = useCallback((s: Set<string>) => setSelectedState(s), []);
   const [binding, setBinding] = useState<{ options: BindingOption[]; current: number | null }>({ options: [], current: null });
   const [live, setLive] = useState<TreeLive | null>(null);
+  const [replay, setReplay] = useState<{ bar: ReplayBar | null; readOnly: boolean }>({ bar: null, readOnly: false });
   const [asked, setAsked] = useState<ReadonlyMap<string, TapState>>(new Map());
   // What was asked shows until the statistics say the same; with nothing running there is nothing to wait for
   useEffect(() => setAsked((old) => {
@@ -794,6 +856,7 @@ function App() {
       else if (data.type === "editResult") setEditError(data.error);
       else if (data.type === "binding") setBinding({ options: data.options, current: data.current });
       else if (data.type === "live") setLive(data.live);
+      else if (data.type === "replay") setReplay({ bar: data.bar, readOnly: data.readOnly });
       else if (data.type === "tapDone" && !data.ok) setAsked((old) => {
         const next = new Map(old);
         next.delete(data.slot);
@@ -831,6 +894,18 @@ function App() {
       {palette.failure && <div className="banner" id="manifest-status">{palette.failure}</div>}
       {editError && <div className="banner banner-error" id="edit-error">{editError}</div>}
       {live?.stale && <div className="banner" id="live-stale">What runs is another version of this tree file: the numbers are matched by name</div>}
+      {replay.bar?.mismatch && (
+        <div className="banner" id="replay-mismatch">
+          {replay.bar.mismatch.message}
+          {replay.bar.mismatch.canOpen && <button className="tool" id="open-recorded" onClick={() => host.postMessage({ type: "replayOp", op: { op: "openRecorded" } })}>Open the recorded version</button>}
+        </div>
+      )}
+      {live?.replay && !live.replay.known && (
+        <div className="banner" id="replay-gap">
+          {live.replay.gapAfter ? `Data missing after tick ${live.replay.gapAfter}: the state is unknown until the next checkpoint` : "The state is not known here: no checkpoint yet"}
+        </div>
+      )}
+      {replay.bar?.note && <div className="banner" id="replay-note">{replay.bar.note}</div>}
       <div className="tree-toolbar">
         <button id="view-control" className={`tool${view === "control" ? " tool-on" : ""}`} onClick={() => setView("control")}>Control</button>
         <button id="view-data" className={`tool${view === "data" ? " tool-on" : ""}`} onClick={() => setView("data")}>Data</button>
@@ -839,17 +914,24 @@ function App() {
                 value={binding.current ?? -1}
                 onChange={(e) => {
                   const o = binding.options[Number(e.target.value)];
-                  host.postMessage({ type: "bind", to: o ? { graph: o.graph, instance: o.instance } : null });
+                  const to: BindTarget | null = o ? { graph: o.graph, instance: o.instance, ...(o.replay ? { replay: o.replay, block: o.block } : {}) } : null;
+                  host.postMessage({ type: "bind", to });
                 }}>
           <option value={-1}>{binding.options.length === 0 ? "No open graph runs this tree" : "Not bound to an instance"}</option>
-          {binding.options.map((o, i) => <option key={`${o.graph}\0${o.instance}`} value={i}>{o.label}</option>)}
+          {binding.options.map((o, i) => (
+            <option key={`${o.graph}\0${o.replay ?? ""}\0${o.block ?? ""}\0${o.instance}`} value={i} disabled={!!o.disabled} title={o.disabled}>
+              {o.label}{o.disabled ? " (cannot be shown)" : ""}
+            </option>
+          ))}
         </select>
       </div>
+      {replay.bar && <ReplayControls bar={replay.bar} node={selected.size === 1 && !([...selected][0]).includes(":") ? [...selected][0] : null} />}
+      <ReadOnlyContext.Provider value={replay.readOnly}>
       <LiveContext.Provider value={live}>
       <TapContext.Provider value={tapControl}>
       <div className="workspace">
-        {view === "control" && <Palette items={palette.items} />}
-        <div className="canvas">
+        {view === "control" && !replay.readOnly && <Palette items={palette.items} />}
+        <div className={`canvas${live?.replay && !live.replay.known ? " replay-unknown" : ""}`}>
           {view === "control" && tree && (
             <ReactFlowProvider>
               <ControlView tree={tree} problems={problems} selected={selected} setSelected={setSelected} focus={focus} />
@@ -870,6 +952,7 @@ function App() {
       </div>
       </TapContext.Provider>
       </LiveContext.Provider>
+      </ReadOnlyContext.Provider>
     </div>
   );
 }

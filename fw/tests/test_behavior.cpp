@@ -11,9 +11,11 @@
 #include <fstream>
 #include <unistd.h>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <condition_variable>
 #include <thread>
 #include <vector>
 
@@ -21,6 +23,10 @@
 #include "fw/fw.hpp"
 #include "fw/graph_file.hpp"
 #include "fw/tree_file.hpp"
+
+#include <mcap/writer.hpp>
+
+#include "../src/rec.hpp"
 
 using namespace std::chrono_literals;
 using fw::bt::Status;
@@ -564,8 +570,8 @@ TEST_CASE(statistics_trace_and_key_taps) {
                   "Sequence: { name: main, children: [ { nonzero: { x: \"{a}\" } }, { twice: { x: \"{a}\", y: \"{y}\" } }, "
                   "{ mkstat: { x: \"{a}\", s: \"{s}\" } } ] }");
     auto g = graph(t);
-    g.taps.push_back({"", false, true, "", std::nullopt, "nav", ""});
-    g.taps.push_back({"", false, true, "", std::nullopt, "", "nav/s"});  // fw::BtStatus: encoded in any build
+    g.taps.push_back({"", false, true, "", std::nullopt, "nav", "", std::nullopt});
+    g.taps.push_back({"", false, true, "", std::nullopt, "", "nav/s", std::nullopt});  // fw::BtStatus: encoded in any build
     std::mutex tm;
     std::vector<std::pair<std::string, std::vector<std::uint8_t>>> tapped;
     fw::Container::Options o;
@@ -576,8 +582,9 @@ TEST_CASE(statistics_trace_and_key_taps) {
     Box b(std::move(g), o);
     CHECK(b.idle());
     {
-        std::lock_guard<std::mutex> lk(tm);  // BtTreeInfo at activate
-        CHECK(tapped.size() == 1 && tapped[0].first == "/fw/tap/box/nav/_tree_info");
+        std::lock_guard<std::mutex> lk(tm);  // BtTreeInfo and a checkpoint at activate (§6 M9 C3)
+        CHECK(tapped.size() == 2 && tapped[0].first == "/fw/tap/box/nav/_tree_info" &&
+              tapped[1].first == "/fw/tap/box/nav/_checkpoint");
         if (!tapped.empty()) {
             auto info = std::static_pointer_cast<fw::BtTreeInfo>(
                 fw::detail::bt_tree_info_codec()->from_cdr(tapped[0].second.data(), tapped[0].second.size(), nullptr));
@@ -618,6 +625,10 @@ TEST_CASE(statistics_trace_and_key_taps) {
             CHECK((tr->node == std::vector<std::uint32_t>{0, 1, 2, 3, 1, 2, 3, 0, 0}));
             CHECK((tr->status == std::vector<Status>{Status::RUNNING, Status::SUCCESS, Status::SUCCESS, Status::SUCCESS,
                                                      Status::IDLE, Status::IDLE, Status::IDLE, Status::SUCCESS, Status::IDLE}));
+            CHECK((tr->ticked == std::vector<std::uint32_t>{0, 1, 2, 3}));  // §6 M9 S1-1
+            auto tr2 = std::static_pointer_cast<fw::BtTrace>(
+                fw::detail::bt_trace_codec()->from_cdr(tapped[2].second.data(), tapped[2].second.size(), nullptr));
+            CHECK((tr2->ticked == std::vector<std::uint32_t>{0, 1}));  // nonzero failed: the Sequence stopped
         }
     }
     (void)b.c->stats();
@@ -629,6 +640,308 @@ TEST_CASE(statistics_trace_and_key_taps) {
     CHECK(b.c->set_key_tap("nav/zz", false, true).find("no such key") != std::string::npos);
     CHECK(b.c->set_trace_tap("k", false, true).find("not a behavior block") != std::string::npos);
     CHECK(b.c->set_trace_tap("nav", false, false).empty());
+}
+
+// §6 M9 S1: checkpoints at activate, by period (the clock going back starts it over), when the trace tap turns on and
+// after dropped data; key taps resend their value when turned on, stamped with the tick that wrote them
+TEST_CASE(checkpoints_and_key_resends) {
+    auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
+                  "Sequence: { name: main, children: [ { nonzero: { x: \"{a}\" } }, { twice: { x: \"{a}\", y: \"{y}\" } }, "
+                  "{ mkstat: { x: \"{a}\", s: \"{s}\" } } ] }");
+    auto g = graph(t);
+    g.box("box").tap_queue = 2;
+    g.taps.push_back({"", false, true, "", std::nullopt, "nav", "", std::chrono::nanoseconds(5)});
+    struct Item {
+        std::string port;
+        std::int64_t stamp;
+        std::vector<std::uint8_t> bytes;
+    };
+    std::mutex tm;
+    std::condition_variable gate_cv;
+    bool gate = true;  // false: the tap thread waits in the sink, so the queue fills
+    std::vector<Item> tapped;
+    fw::Container::Options o;
+    o.tap_sink = [&](std::size_t, const fw::TapEndpoint& ep, const fw::AnyMsg& m, const std::uint8_t* d, std::size_t n) {
+        std::unique_lock<std::mutex> lk(tm);
+        gate_cv.wait(lk, [&] { return gate; });
+        tapped.push_back({ep.port, m.stamp.ns, std::vector<std::uint8_t>(d, d + n)});
+    };
+    auto checkpoint = [](const Item& i) {
+        return std::static_pointer_cast<fw::BtCheckpoint>(
+            fw::detail::bt_checkpoint_codec()->from_cdr(i.bytes.data(), i.bytes.size(), nullptr));
+    };
+    auto take = [&] {
+        std::lock_guard<std::mutex> lk(tm);
+        return std::exchange(tapped, {});
+    };
+    auto ports = [](const std::vector<Item>& v) {
+        std::vector<std::string> r;
+        for (const auto& i : v) r.push_back(i.port);
+        return r;
+    };
+    using Reason = fw::BtCheckpoint::Reason;
+    Box b(std::move(g), o);
+    CHECK(b.idle());
+    auto v = take();
+    CHECK((ports(v) == std::vector<std::string>{"_tree_info", "_checkpoint"}));
+    if (v.size() == 2) {
+        auto cp = checkpoint(v[1]);
+        CHECK(cp->reason == Reason::activate && cp->tick_seq == 0 && cp->status.size() == 4 && cp->root_since == 0);
+        CHECK(cp->status[0] == Status::IDLE && cp->last_tick[0] == 0 && cp->result[0] == Status::IDLE);
+    }
+    // The data stamps are before activate's (system clock): the first tick starts the period over, the next is due
+    b.push("nav.a", 3, 10);
+    CHECK(b.idle());
+    CHECK((ports(take()) == std::vector<std::string>{"_trace"}));
+    b.push("nav.a", 3, 20);
+    CHECK(b.idle());
+    v = take();
+    CHECK((ports(v) == std::vector<std::string>{"_trace", "_checkpoint"}));
+    if (v.size() == 2) {
+        auto cp = checkpoint(v[1]);
+        CHECK(cp->reason == Reason::period && cp->tick_seq == 2 && cp->stamp.ns == 20 && v[1].stamp == 20);
+        CHECK(cp->last_tick[2] == 2 && cp->result[2] == Status::SUCCESS && cp->status[0] == Status::IDLE);
+    }
+    b.push("nav.a", 3, 22);  // within the period
+    CHECK(b.idle());
+    CHECK((ports(take()) == std::vector<std::string>{"_trace"}));
+    // Turned off and on: tree info and a checkpoint from the idle tree, without a tick
+    CHECK(b.c->set_trace_tap("nav", false, false).empty());
+    CHECK(b.c->set_trace_tap("nav", false, true).empty());
+    CHECK(b.idle());
+    v = take();
+    CHECK((ports(v) == std::vector<std::string>{"_tree_info", "_checkpoint"}));
+    if (v.size() == 2) CHECK(checkpoint(v[1])->reason == Reason::tap_on && checkpoint(v[1])->tick_seq == 3);
+    // A key tap turned on sends the key's current value, stamped with when it was sent; writes with the tick's stamp
+    CHECK(b.c->set_key_tap("nav/s", false, true).empty());
+    CHECK(b.idle());
+    v = take();
+    CHECK(v.size() == 1 && v[0].port == "_key/s" && v[0].stamp > 22);
+    b.push("nav.a", 4, 30);
+    CHECK(b.idle());
+    v = take();
+    // (the tap-on checkpoint had the system clock's stamp: this one is earlier, so the period starts over)
+    CHECK((ports(v) == std::vector<std::string>{"_key/s", "_trace"}) && v[0].stamp == 30);
+    // Dropped trace data: the next tick sends a checkpoint (RESYNC)
+    {
+        std::lock_guard<std::mutex> lk(tm);
+        gate = false;
+    }
+    auto dropped = [&] {
+        for (const auto& ts : b.c->stats().taps)
+            if (ts.port == "_trace" && ts.dropped > 0) return true;
+        return false;
+    };
+    bool any = false;
+    for (int k = 0; k < 500 && !any; ++k) {  // the queue of 2 overflows
+        b.push("nav.a", 5, 31 + k);
+        std::this_thread::sleep_for(2ms);
+        any = dropped();
+    }
+    CHECK(any);
+    {
+        std::lock_guard<std::mutex> lk(tm);
+        gate = true;
+    }
+    gate_cv.notify_all();
+    CHECK(b.idle());
+    // The next ticks owe a checkpoint until one is queued (with a queue of 2 even a tick's own items can fill it)
+    bool resync = false;
+    for (int k = 0; k < 50 && !resync; ++k) {
+        b.push("nav.a", 5, 1000 + k);
+        CHECK(b.idle());
+        std::this_thread::sleep_for(5ms);
+        for (const auto& i : take())
+            if (i.port == "_checkpoint" && checkpoint(i)->reason == Reason::resync) resync = true;
+    }
+    CHECK(resync);
+}
+
+// §6 M9 S5-3, S5-8: a stream is a tap's third destination: it goes only to the stream sink, begins with tree info
+// and a checkpoint (or a key's value), and a watcher that needs a new beginning gets one
+TEST_CASE(streams_begin_whole_and_reach_only_the_stream_sink) {
+    auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
+                  "Sequence: { name: main, children: [ { nonzero: { x: \"{a}\" } }, { twice: { x: \"{a}\", y: \"{y}\" } }, "
+                  "{ mkstat: { x: \"{a}\", s: \"{s}\" } } ] }");
+    struct Item {
+        std::string port, name;
+        fw::Container::StreamKind kind;
+        bool trace;
+        std::int64_t log_time;
+        std::vector<std::uint8_t> bytes;
+    };
+    std::mutex tm;
+    std::vector<Item> streamed;
+    int tapped = 0;
+    fw::Container::Options o;
+    o.tap_sink = [&](std::size_t, const fw::TapEndpoint&, const fw::AnyMsg&, const std::uint8_t*, std::size_t) {
+        std::lock_guard<std::mutex> lk(tm);
+        ++tapped;
+    };
+    Box b(graph(t), o);
+    CHECK(b.idle());
+    b.c->set_stream_sink([&](const fw::Container::StreamItem& it) {
+        std::lock_guard<std::mutex> lk(tm);
+        CHECK(it.ep->stream && !it.ep->record && !it.ep->publish);
+        streamed.push_back({it.ep->port, *it.name, it.kind, it.trace, it.log_time, std::vector<std::uint8_t>(it.data, it.data + it.size)});
+    });
+    auto take = [&] {
+        std::lock_guard<std::mutex> lk(tm);
+        return std::exchange(streamed, {});
+    };
+    auto ports = [](const std::vector<Item>& v) {
+        std::vector<std::string> r;
+        for (const auto& i : v) r.push_back(i.port);
+        return r;
+    };
+    auto reason = [](const Item& i) {
+        return std::static_pointer_cast<fw::BtCheckpoint>(
+                   fw::detail::bt_checkpoint_codec()->from_cdr(i.bytes.data(), i.bytes.size(), nullptr))->reason;
+    };
+    using K = fw::Container::StreamKind;
+    using Reason = fw::BtCheckpoint::Reason;
+
+    // What can be streamed: the trace and the keys whose type can be written (fw::BtStatus in any build)
+    bool trace = false, key = false;
+    for (const auto& x : b.c->tappables()) {
+        trace = trace || (x.kind == K::trace && x.name == "nav" && x.topic == "/fw/tap/box/nav/_trace");
+        key = key || (x.kind == K::key && x.name == "nav/s" && x.topic == "/fw/tap/box/nav/_key/s");
+    }
+    CHECK(trace && key);
+
+    CHECK(b.c->set_stream(K::trace, "nav", true).empty());
+    CHECK(b.idle());
+    auto v = take();
+    CHECK((ports(v) == std::vector<std::string>{"_tree_info", "_checkpoint"}));
+    if (v.size() == 2) CHECK(reason(v[1]) == Reason::tap_on && v[1].trace && v[1].kind == K::trace && v[1].name == "nav" && v[1].log_time > 0);
+    b.push("nav.a", 3, 10);
+    CHECK(b.idle());
+    CHECK((ports(take()) == std::vector<std::string>{"_trace"}));
+    // A new watcher (or a trace that lost messages on the way): tree info and a RESYNC checkpoint, from the idle tree
+    b.c->stream_resend(K::trace, "nav");
+    CHECK(b.idle());
+    v = take();
+    CHECK((ports(v) == std::vector<std::string>{"_tree_info", "_checkpoint"}));
+    if (v.size() == 2) CHECK(reason(v[1]) == Reason::resync);
+    CHECK(b.c->set_stream(K::key, "nav/s", true).empty());
+    CHECK(b.idle());
+    v = take();
+    CHECK(v.size() == 1 && v[0].port == "_key/s" && !v[0].trace && v[0].kind == K::key && v[0].name == "nav/s");
+    bool flagged = false;
+    for (const auto& ts : b.c->stats().taps) flagged = flagged || (ts.port == "_trace" && ts.stream && !ts.publish);
+    CHECK(flagged);
+    {
+        std::lock_guard<std::mutex> lk(tm);
+        CHECK(tapped == 0);  // nothing was recorded or published
+    }
+    CHECK(b.c->set_stream(K::trace, "zz", true).find("not in box") != std::string::npos);
+    CHECK(b.c->set_stream(K::key, "nav/zz", true).find("no such key") != std::string::npos);
+    CHECK(b.c->set_stream(K::output, "nav", true).find("block.port") != std::string::npos);
+    // Nobody watches any more: nothing is sent
+    b.c->clear_streams();
+    b.push("nav.a", 3, 20);
+    CHECK(b.idle());
+    CHECK(take().empty());
+    b.c->set_stream_sink(nullptr);
+}
+
+// fw bt trace rebuilds what the executor kept (§6 M9 S1b-2): recorded as the recorder does, with a checkpoint
+// after every tick, the state rebuilt from the traces equals each checkpoint; two activates are two segments
+TEST_CASE(replay_matches_the_checkpoints) {
+    auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ +
+                      " }\n  done: { type: fw/bool }\noutputs:\n  cmd: { type: fw/int32 }\n",
+                  "Fallback: { name: main, children: [ { ReactiveSequence: { children: [ { nonzero: { x: \"{a}\" } }, "
+                  "{ Inverter: { child: { AlwaysFailure: {} } } }, { Hold: { done: \"{done}\", cmd: \"{cmd}\" } } ] } }, "
+                  "{ Repeat: { num_cycles: 2, child: { see: { a: \"{a}\" } } } } ] }");
+    auto g = graph(t, false, true);
+    g.taps.push_back({"", false, true, "", std::nullopt, "nav", "", std::chrono::nanoseconds(5)});
+    const std::string path = (std::filesystem::temp_directory_path() / ("fw_replay_" + std::to_string(::getpid()) + ".mcap")).string();
+    std::mutex wm;
+    mcap::McapWriter w;
+    mcap::McapWriterOptions wo("ros2");
+    wo.chunkSize = 512;  // many chunks, as an hour of recording has
+    CHECK(w.open(path, wo).ok());
+    std::map<std::string, mcap::ChannelId> chans;
+    std::uint32_t seq = 0;
+    std::vector<std::int64_t> stamps;  // of the data ticks
+    fw::Container::Options o;
+    o.tap_sink = [&](std::size_t, const fw::TapEndpoint& ep, const fw::AnyMsg& m, const std::uint8_t* d, std::size_t n) {
+        std::lock_guard<std::mutex> lk(wm);
+        auto c = chans.find(ep.topic);
+        if (c == chans.end()) {
+            mcap::Schema sc(std::string(ep.schema), "ros2msg", "");
+            w.addSchema(sc);
+            mcap::Channel ch(ep.topic, "cdr", sc.id, {{"fw_box", "box"}, {"fw_block", ep.block}, {"fw_port", ep.port}});
+            w.addChannel(ch);
+            c = chans.emplace(ep.topic, ch.id).first;
+        }
+        mcap::Message msg;
+        msg.channelId = c->second;
+        msg.sequence = ++seq;
+        msg.logTime = static_cast<mcap::Timestamp>(m.stamp.ns);
+        msg.publishTime = static_cast<mcap::Timestamp>(m.stamp.ns);
+        msg.data = reinterpret_cast<const std::byte*>(d);
+        msg.dataSize = n;
+        CHECK(w.write(msg).ok());
+    };
+    {
+        Box b(std::move(g), o);
+        // a, done: RUNNING, halted by the condition, the fallback's Repeat, completed by done
+        // Stamped with the system clock, as the framework ticks the Repeat asks for are
+        const std::vector<std::pair<int, int>> steps{{1, 0}, {1, 0}, {0, 0}, {2, 0}, {2, 1}, {3, 0}, {3, 1}, {0, 1}};
+        auto now = [] {
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        };
+        for (int round = 0; round < 2; ++round) {
+            for (const auto& [a, done] : steps) {
+                const std::int64_t stamp = now();
+                stamps.push_back(stamp);
+                b.push_bool("nav.done", done != 0, stamp);
+                b.push("nav.a", a, stamp);
+                CHECK(b.idle());
+            }
+            if (round == 0) {
+                const std::int64_t stamp = now();
+                stamps.push_back(stamp);
+                b.push_bool("nav.done", false, stamp);
+                b.push("nav.a", 1, stamp);  // RUNNING when deactivated: the halt is traced
+                CHECK(b.idle());
+                CHECK(b.c->deactivate() == fw::Result::ok);
+                CHECK(b.c->activate() == fw::Result::ok);
+                CHECK(b.idle());
+            }
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lk(wm);
+        w.close();
+    }
+    std::string err;
+    auto end = fw::rec::trace_at(path, "", std::nullopt, &err);
+    CHECK(err.empty() && end.size() == 1);
+    if (end.size() == 1) {
+        const auto& s = end[0];
+        CHECK(s.block == "nav" && s.segments == 2 && s.segment == 2 && s.known && s.mismatched == 0);
+        CHECK(s.checked >= 8);
+        if (s.mismatched || s.checked < 8)
+            std::printf("    checked %llu, mismatched %llu\n", static_cast<unsigned long long>(s.checked),
+                        static_cast<unsigned long long>(s.mismatched));
+        CHECK(s.path.size() == s.status.size() && !s.path.empty() && s.parent[0] == -1);
+    }
+    auto at = [&](std::size_t k) { return (stamps[k] - stamps[0] + 0.5) / 1e9; };  // the k-th data tick
+    // In the first segment: its third data tick (a = 0: the condition fails, the Repeat starts)
+    auto mid = fw::rec::trace_at(path, "nav", at(2), &err);
+    CHECK(mid.size() == 1 && mid[0].segment == 1 && mid[0].tick_seq == 3 && mid[0].known && mid[0].root_since == 1);
+    // Its last data tick, before the halt: every checkpoint of the segment checked
+    auto first = fw::rec::trace_at(path, "nav", at(8), &err);
+    CHECK(first.size() == 1 && first[0].segment == 1 && first[0].mismatched == 0 && first[0].checked >= 8);
+    if (first.size() == 1 && (first[0].mismatched || first[0].checked < 8))
+        std::printf("    first segment: checked %llu, mismatched %llu\n", static_cast<unsigned long long>(first[0].checked),
+                    static_cast<unsigned long long>(first[0].mismatched));
+    // The second segment's first data tick
+    auto second = fw::rec::trace_at(path, "nav", at(9), &err);
+    CHECK(second.size() == 1 && second[0].segment == 2 && second[0].tick_seq == 1);
+    std::filesystem::remove(path);
 }
 
 // T2: a tree that stopped ticking still gets a new snapshot (S6e, found by the editor's e2e); one in a tick makes it
@@ -695,7 +1008,7 @@ TEST_CASE(subtree_keys_have_aliases) {
     }
     {
         auto g = graph(r.tree);
-        g.taps.push_back({"", false, true, "", std::nullopt, "", "nav/s/x"});
+        g.taps.push_back({"", false, true, "", std::nullopt, "", "nav/s/x", std::nullopt});
         // Found by its alias; fw/int32 can be tapped only in a build with ROS 2
         for (const auto& e : fw::Container(g).validate().errors) {
             std::printf("    validate: %s\n", e.c_str());
@@ -779,11 +1092,15 @@ TEST_CASE(trace_and_key_taps_are_checked) {
         for (const auto& s : v) std::printf("    have: %s\n", s.c_str());
         return false;
     };
-    CHECK(errors({"", false, true, "", std::nullopt, "nav", ""}).empty());
-    CHECK(has(errors({"", false, true, "", std::nullopt, "k", ""}), "'k' is not a behavior block"));
-    CHECK(has(errors({"", false, true, "", std::nullopt, "", "nav/yy"}), "has no key 'yy'; did you mean 'y'?"));
-    CHECK(has(errors({"", true, false, "", std::nullopt, "nav", ""}), "recording needs a tap_record"));
-    CHECK(has(errors({"", false, true, "", 1s, "nav", ""}), "period applies to a resource tap"));
+    CHECK(errors({"", false, true, "", std::nullopt, "nav", "", std::nullopt}).empty());
+    CHECK(has(errors({"", false, true, "", std::nullopt, "k", "", std::nullopt}), "'k' is not a behavior block"));
+    CHECK(has(errors({"", false, true, "", std::nullopt, "", "nav/yy", std::nullopt}), "has no key 'yy'; did you mean 'y'?"));
+    CHECK(has(errors({"", true, false, "", std::nullopt, "nav", "", std::nullopt}), "recording needs tap_record: true"));
+    CHECK(has(errors({"", false, true, "", 1s, "nav", "", std::nullopt}), "period applies to a resource tap"));
+    CHECK(errors({"", false, true, "", std::nullopt, "nav", "", 1s}).empty());  // §6 M9 C4
+    CHECK(has(errors({"", false, true, "", std::nullopt, "", "nav/s", 1s}), "checkpoint applies to a trace tap"));
+    CHECK(has(errors({"", false, true, "", std::nullopt, "nav", "", 0s}), "checkpoint must be greater than 0"));
+    CHECK(has(errors({"nav.y", false, true, "", std::nullopt, "", "", 1s}), "checkpoint applies to a trace tap"));
 }
 
 int main() { return fwtest::run_all(); }

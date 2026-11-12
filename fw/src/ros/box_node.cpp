@@ -568,8 +568,9 @@ void BoxNode::tap(std::size_t i, const TapEndpoint& ep, const AnyMsg& msg, const
     if (ep.record) {
         if (!recorder_) {
             auto logger = get_logger();
-            recorder_ = std::make_unique<TapRecorder>(box_.tap_record_path(), box_.box(),
-                                                      [logger](const std::string& m) { RCLCPP_WARN(logger, "%s", m.c_str()); });
+            auto rec = box_.tap_recording();
+            recorder_ = std::make_unique<TapRecorder>(rec ? rec->path : std::string(), box_.box(),
+                                                      [logger](const std::string& m) { RCLCPP_WARN(logger, "%s", m.c_str()); }, rec);
         }
         recorder_->write(i, ep, get_clock()->now().nanoseconds(), msg.stamp.ns, data, size);
         std::lock_guard<std::mutex> lk(tap_file_mu_);
@@ -577,8 +578,8 @@ void BoxNode::tap(std::size_t i, const TapEndpoint& ep, const AnyMsg& msg, const
     }
     if (ep.publish) {
         auto& pub = tap_pubs_[i];
-        if (!pub) {  // a behavior block's tree info: the last one stays for late subscribers (§4.13)
-            auto qos = ep.port == "_tree_info" ? rclcpp::QoS(1).reliable().transient_local()
+        if (!pub) {  // a behavior block's tree info and checkpoint: the last one stays for late subscribers (§4.13, M9)
+            auto qos = ep.port == "_tree_info" || ep.port == "_checkpoint" ? rclcpp::QoS(1).reliable().transient_local()
                                                : rclcpp::QoS(10).reliable().durability_volatile();
             pub = create_generic_publisher(ep.topic, std::string(ep.schema), qos);
         }

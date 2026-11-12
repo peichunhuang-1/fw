@@ -851,7 +851,7 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
 bool split_port_ref(const std::string& ref, std::string& block, std::string& port) { return split_ref(ref, block, port); }
 
 std::string resource_tap_problem(const BlockDescriptor& d, const std::string& resource, bool record,
-                                 std::optional<Duration> period, const std::string& box, const std::string& tap_record) {
+                                 std::optional<Duration> period, const std::string& box, bool tap_record) {
     const std::string ref = "tap on resource '" + resource + "'";
     if (d.kind != BlockKind::resource || d.resources.empty()) return ref + ": '" + resource + "' is not a resource";
     const auto& r = d.resources[0];
@@ -863,12 +863,12 @@ std::string resource_tap_problem(const BlockDescriptor& d, const std::string& re
                "view: FW_REGISTER_TYPE(<the type>, \"" + std::string(r.type) + "\", VIEW(SomeMsg, &to_msg))";
     if (!(r.wire.empty() ? r.view_codec : r.codec))
         return ref + ": its type was built without ROS 2, so it cannot be serialized for a tap";
-    if (record && tap_record.empty()) return ref + ": recording needs a tap_record, and box '" + box + "' has none";
+    if (record && !tap_record) return ref + ": recording needs tap_record: true, and box '" + box + "' does not set it";
     return {};
 }
 
 std::string key_tap_problem(const GraphSpec::Block& b, const std::string& key, bool record, const std::string& box,
-                            const std::string& tap_record) {
+                            bool tap_record) {
     const std::string ref = "tap on key '" + key + "'";
     if (!b.plan || !b.behavior) return ref + ": '" + b.name + "' is not a behavior block (§4.13)";
     const std::string name = key.substr(b.name.size() + 1);
@@ -904,12 +904,12 @@ std::string key_tap_problem(const GraphSpec::Block& b, const std::string& key, b
     if (!wire)
         return ref + ": it holds '" + std::string(plan.slots[slot].type) + "', which has no .msg form or view (or was "
                "built without ROS 2), so it cannot be serialized for a tap";
-    if (record && tap_record.empty()) return ref + ": recording needs a tap_record, and box '" + box + "' has none";
+    if (record && !tap_record) return ref + ": recording needs tap_record: true, and box '" + box + "' does not set it";
     return {};
 }
 
 std::string tap_problem(const BlockDescriptor& d, const std::string& block, const std::string& port, bool record,
-                        const std::string& box, const std::string& tap_record) {
+                        const std::string& box, bool tap_record) {
     const std::string ref = "output '" + block + "." + port + "'";
     auto out = find_output(d, port);
     if (!out) return ref + " does not exist (block type '" + d.name + "' has no output '" + port + "')";
@@ -919,7 +919,7 @@ std::string tap_problem(const BlockDescriptor& d, const std::string& block, cons
                "view: FW_REGISTER_TYPE(<the type>, \"" + std::string(p.type) + "\", VIEW(SomeMsg, &to_msg))";
     if (!(p.wire.empty() ? p.view_codec : p.codec))
         return ref + ": block type '" + d.name + "' was built without ROS 2, so the output cannot be serialized for a tap";
-    if (record && tap_record.empty()) return ref + ": recording needs a tap_record, and box '" + box + "' has none";
+    if (record && !tap_record) return ref + ": recording needs tap_record: true, and box '" + box + "' does not set it";
     return {};
 }
 
@@ -1194,6 +1194,14 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 report.error(at_block(blk), what + ": period applies to a resource tap");
                 continue;
             }
+            if (t.checkpoint && t.trace.empty()) {
+                report.error(at_block(blk), what + ": checkpoint applies to a trace tap");
+                continue;
+            }
+            if (t.checkpoint && t.checkpoint->count() <= 0) {
+                report.error(at_block(blk), what + ": checkpoint must be greater than 0");
+                continue;
+            }
             std::optional<std::size_t> b;
             for (std::size_t k = 0; k < m.names.size() && k < g.blocks.size(); ++k)
                 if (m.names[k] == blk) b = k;
@@ -1202,17 +1210,23 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 continue;
             }
             auto it = g.boxes.find(m.box[*b]);
-            const std::string dir = it == g.boxes.end() ? std::string() : it->second.tap_record;
+            const bool dir = it != g.boxes.end() && it->second.tap_record;
             if (!t.trace.empty()) {
                 if (m.desc[*b]->kind != BlockKind::behavior)
                     report.error(at_block(blk), what + ": '" + blk + "' is not a behavior block (§4.13)");
-                else if (t.record && dir.empty())
-                    report.error(at_block(blk), what + ": recording needs a tap_record, and box '" + m.box[*b] + "' has none");
+                else if (t.record && !dir)
+                    report.error(at_block(blk), what + ": recording needs tap_record: true, and box '" + m.box[*b] + "' does not set it");
             } else if (t.key.find('/') == std::string::npos) {
                 report.error(at_block(blk), what + ": keys are written block/key");
             } else if (auto why = key_tap_problem(g.blocks[*b], ref, t.record, m.box[*b], dir); !why.empty()) {
                 report.error(at_block(blk), "tap: " + why);
             }
+            continue;
+        }
+        if (t.checkpoint) {
+            const std::string ref = t.resource.empty() ? "tap '" + t.output + "'" : "tap on resource '" + t.resource + "'";
+            report.error(t.resource.empty() ? at_port(t.output) : at_resource(t.resource),
+                         ref + ": checkpoint applies to a trace tap (§6 M9 C4)");
             continue;
         }
         if (!t.resource.empty()) {  // a resource tap: its resource node
@@ -1228,7 +1242,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 continue;
             }
             auto it = g.boxes.find(m.box[*b]);
-            const std::string dir = it == g.boxes.end() ? std::string() : it->second.tap_record;
+            const bool dir = it != g.boxes.end() && it->second.tap_record;
             if (auto why = resource_tap_problem(*m.desc[*b], t.resource, t.record, t.period, m.box[*b], dir); !why.empty())
                 report.error(at_resource(t.resource), "tap: " + why);
             continue;
@@ -1250,7 +1264,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             continue;
         }
         auto it = g.boxes.find(m.box[*b]);
-        const std::string dir = it == g.boxes.end() ? std::string() : it->second.tap_record;
+        const bool dir = it != g.boxes.end() && it->second.tap_record;
         if (auto why = tap_problem(*m.desc[*b], blk, port, t.record, m.box[*b], dir); !why.empty())
             report.error(at_port(t.output), "tap: " + why);
     }

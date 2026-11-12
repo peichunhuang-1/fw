@@ -36,8 +36,11 @@ add_library(fw_core SHARED
   src/tree_check.cpp
   src/bt_exec.cpp
   src/bt_msgs.cpp
+  src/sha256.cpp
+  src/recording.cpp
 )
 target_link_libraries(fw_core PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+target_compile_definitions(fw_core PRIVATE FW_VERSION="${PROJECT_VERSION}")  # recordings' fw_run (§6 M9 R4)
 target_include_directories(fw_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
@@ -59,7 +62,7 @@ if(TARGET yaml-cpp::yaml-cpp)
 else()
   set(FW_YAML_TARGET yaml-cpp)
 endif()
-add_library(fw_graph SHARED src/graph_file.cpp src/tree_file.cpp src/package_index.cpp src/launch_file.cpp src/sha256.cpp src/param_file.cpp src/config_plugin.cpp src/yaml_edit.cpp src/pending.cpp src/agent.cpp src/stats_json.cpp)
+add_library(fw_graph SHARED src/graph_file.cpp src/tree_file.cpp src/package_index.cpp src/launch_file.cpp src/param_file.cpp src/config_plugin.cpp src/yaml_edit.cpp src/pending.cpp src/agent.cpp src/stats_json.cpp)
 target_link_libraries(fw_graph PUBLIC fw_core PRIVATE ${FW_YAML_TARGET})
 
 # BT.CPP XML import / export (§4.13, M8 S5): tinyxml2 (Humble's tinyxml2_vendor depends on libtinyxml2-dev; macOS:
@@ -74,9 +77,33 @@ target_include_directories(fw_bt_xml PRIVATE ${FW_TINYXML2_INCLUDE_DIR})
 target_link_libraries(fw_bt_xml PUBLIC fw_graph PRIVATE ${FW_YAML_TARGET} ${FW_TINYXML2_LIBRARY})
 target_compile_options(fw_bt_xml PRIVATE ${FW_WARNING_FLAGS})
 
+# Recordings (§6 M9 S1b-1): fw rec and fw bt trace read mcap files; with ROS 2 through mcap_vendor, without it
+# through the same upstream version in third_party/mcap (zstd and lz4 from the system)
+find_package(mcap_vendor QUIET)
+if(mcap_vendor_FOUND)
+  set(FW_MCAP_TARGET mcap_vendor::mcap)
+else()
+  find_path(FW_ZSTD_INCLUDE_DIR zstd.h)
+  find_library(FW_ZSTD_LIBRARY zstd)
+  find_path(FW_LZ4_INCLUDE_DIR lz4frame.h)
+  find_library(FW_LZ4_LIBRARY lz4)
+  if(NOT FW_ZSTD_INCLUDE_DIR OR NOT FW_ZSTD_LIBRARY OR NOT FW_LZ4_INCLUDE_DIR OR NOT FW_LZ4_LIBRARY)
+    message(FATAL_ERROR "fw needs zstd and lz4 (fw rec, fw bt trace): apt install libzstd-dev liblz4-dev, or brew install zstd lz4")
+  endif()
+  add_library(fw_mcap STATIC third_party/mcap/mcap.cpp)
+  set_target_properties(fw_mcap PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  target_include_directories(fw_mcap SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mcap/include
+                             ${FW_ZSTD_INCLUDE_DIR} ${FW_LZ4_INCLUDE_DIR})
+  target_link_libraries(fw_mcap PUBLIC ${FW_ZSTD_LIBRARY} ${FW_LZ4_LIBRARY})
+  set(FW_MCAP_TARGET fw_mcap)
+endif()
+add_library(fw_rec STATIC src/rec.cpp)
+set_target_properties(fw_rec PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(fw_rec PUBLIC fw_core PRIVATE ${FW_MCAP_TARGET})
+
 add_executable(fw tools/fw.cpp)
 add_executable(fw::fw ALIAS fw)
-target_link_libraries(fw PRIVATE fw_graph fw_bt_xml ${FW_YAML_TARGET})
+target_link_libraries(fw PRIVATE fw_graph fw_bt_xml fw_rec ${FW_YAML_TARGET})
 target_compile_definitions(fw PRIVATE FW_VERSION="${PROJECT_VERSION}")  # the base image fw new names (§4.9)
 # fw_agent (§4.11): the parameter files' only writer; started by whoever needs it
 add_executable(fw_agent tools/fw_agent.cpp)
@@ -212,8 +239,17 @@ if(BUILD_TESTING)
   target_link_libraries(test_bt_xml PRIVATE fw_bt_xml ${FW_YAML_TARGET})
   add_test(NAME bt_xml COMMAND test_bt_xml)
   add_executable(test_behavior tests/test_behavior.cpp)
-  target_link_libraries(test_behavior PRIVATE fw_graph)
+  target_link_libraries(test_behavior PRIVATE fw_graph fw_rec ${FW_MCAP_TARGET})
   add_test(NAME behavior COMMAND test_behavior)
+  add_executable(test_rec tests/test_rec.cpp)  # §6 M9 S1b
+  target_link_libraries(test_rec PRIVATE fw_rec ${FW_MCAP_TARGET})
+  add_test(NAME rec COMMAND test_rec)
+  # The viewer's fixture (§6 M9 S2-11): gen_viewer_fixture <msg dir> <out dir> rewrites it; the test checks that the
+  # committed expected.json is still what fw bt trace says of the committed recording
+  add_executable(gen_viewer_fixture tests/gen_viewer_fixture.cpp)
+  target_link_libraries(gen_viewer_fixture PRIVATE fw_rec ${FW_MCAP_TARGET})
+  add_test(NAME viewer_fixture COMMAND gen_viewer_fixture --check ${CMAKE_CURRENT_SOURCE_DIR}/fw_msgs/msg
+                                       ${CMAKE_CURRENT_SOURCE_DIR}/viewer/test/fixtures)
   add_executable(test_container tests/test_container.cpp)
   target_link_libraries(test_container PRIVATE fw_core)
   add_test(NAME container COMMAND test_container)

@@ -1,0 +1,8 @@
+version: 1
+inputs:
+  x: { type: fw/int32 }
+root:
+  Sequence:
+    name: inner
+    children:
+      - AlwaysFailure: { name: no }

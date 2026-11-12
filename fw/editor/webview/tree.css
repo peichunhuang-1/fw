@@ -104,3 +104,25 @@
 .key-table th, .key-table td { text-align: left; padding: 2px 6px; border-bottom: 1px solid var(--vscode-editorWidget-border); }
 .key-table-value { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--vscode-editor-font-family); }
 .tree-binding { margin-left: 8px; max-width: 320px; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border); }
+
+/* A replay (§6 M9 S3-8) */
+.replay-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  flex-wrap: wrap;
+}
+.replay-label {
+  font-weight: 600;
+  margin-right: 6px;
+}
+.replay-time {
+  margin-left: 8px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+.canvas.replay-unknown .tree-card {
+  opacity: 0.45;
+}

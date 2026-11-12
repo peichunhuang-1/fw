@@ -16,11 +16,13 @@
 #include <string>
 #include <sys/wait.h>
 #include <thread>
+#include <poll.h>
 #include <unistd.h>
 #include <vector>
 
 #include "check.hpp"
 #include "fw/agent.hpp"
+#include "fw/detail/stream_queue.hpp"
 #include "fw/fw.hpp"
 #include "fw/param_file.hpp"
 #include "fw/pending.hpp"
@@ -610,6 +612,183 @@ TEST_CASE(a_tap_switch_goes_through_and_a_refusal_comes_back_as_it_is) {
     r = reply_of(*ed);
     CHECK(!r["ok"].as<bool>() && has(r["error"].as<std::string>(), "an output, a resource, a trace or a key"));
     c.cleanup();
+}
+
+namespace {
+void gain_to_cdr(const void* g, const fw::Time*, fw::WireCodec::Sink sink, void* ctx) {
+    const double k = static_cast<const Gain*>(g)->k;
+    sink(ctx, reinterpret_cast<const std::uint8_t*>(&k), sizeof k);
+}
+const fw::WireCodec gain_codec{&gain_to_cdr, &no_from_cdr};
+
+// A viewer (§6 M9 S5-1): JSON lines and binary frames on one socket, read by hand
+struct Viewer {
+    std::unique_ptr<fw::AgentConnection> c = connected();
+    std::string buf;
+    std::vector<YAML::Node> lines;
+    std::vector<fw::detail::StreamMessage> frames;
+    bool send(const std::string& l) { return c->send(l); }
+    // Reads until f holds, or the time is up
+    bool until(const std::function<bool()>& f, std::chrono::milliseconds limit = 5000ms) {
+        const auto end = std::chrono::steady_clock::now() + limit;
+        for (;;) {
+            fw::detail::StreamMessage m;
+            while (fw::detail::take_message(buf, m)) {
+                if (m.frame) frames.push_back(m);
+                else lines.push_back(YAML::Load(m.line));
+            }
+            if (f()) return true;
+            if (std::chrono::steady_clock::now() >= end) return false;
+            pollfd p{c->fd(), POLLIN, 0};
+            if (::poll(&p, 1, 50) > 0) {
+                char b[65536];
+                const ssize_t n = ::read(c->fd(), b, sizeof b);
+                if (n <= 0) return f();
+                buf.append(b, static_cast<std::size_t>(n));
+            }
+        }
+    }
+    YAML::Node reply() {
+        YAML::Node r;
+        until([&] {
+            for (auto it = lines.begin(); it != lines.end(); ++it)
+                if (!(*it)["op"]) {
+                    r = *it;
+                    lines.erase(it);
+                    return true;
+                }
+            return false;
+        });
+        return r;
+    }
+    YAML::Node line_with(const std::string& op) {
+        for (const auto& l : lines)
+            if (l["op"] && l["op"].as<std::string>() == op) return l;
+        return YAML::Node(YAML::NodeType::Undefined);
+    }
+};
+std::string stream_request(long pid, const std::string& kind, const std::string& name, bool on) {
+    return "{\"op\":\"stream\",\"pid\":" + std::to_string(pid) + ",\"kind\":" + fw::json_string(kind) + ",\"name\":" +
+           fw::json_string(name) + ",\"on\":" + (on ? "true" : "false") + "}";
+}
+double payload(const fw::detail::StreamMessage& m) {
+    double k = 0;
+    if (m.raw.size() == m.payload + sizeof k) std::memcpy(&k, m.raw.data() + m.payload, sizeof k);
+    return k;
+}
+bool streams(fw::Container& c, const std::string& port) {
+    for (const auto& t : c.stats().taps)
+        if (t.port == port && t.stream) return true;
+    return false;
+}
+}  // namespace
+
+// §6 M9 S5: a viewer watches an output through the agent: the box tells what it can stream, streams while anybody
+// watches, each watcher gets the channel once and the frames renumbered for it
+TEST_CASE(a_viewer_watches_a_stream_while_anybody_watches) {
+    {
+        auto d = *fw::Registry::instance().find("regain");
+        d.name = "regain_streamed";
+        d.outputs[0].wire = "test_msgs/msg/Gain";
+        d.outputs[0].codec = &gain_codec;
+        fw::Registry::instance().add(d);
+    }
+    fw::GraphSpec g;
+    g.root = project.string();
+    g.add("r", "regain_streamed");
+    fw::Container c(g);
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    const long me = ::getpid();
+    fw::BoxControl control{"/s.graph.yaml", "abc", &c, [](const std::string& type) { return type == "test_msgs/msg/Gain" ? "float64 k\n" : ""; }};
+    auto link = std::make_unique<fw::AgentLink>("streamy", [](const std::string&) {}, control);
+
+    Viewer v;
+    CHECK(wait_until([&] {  // its hello, then what it can stream
+        CHECK(v.send("{\"op\":\"subscribe\"}"));
+        const auto r = v.reply();
+        return r["boxes"].size() == 1 && r["boxes"][0]["tappable"].size() == 1;
+    }));
+    v.lines.clear();
+    CHECK(v.send(stream_request(me, "output", "r.g", true)));
+    CHECK(v.reply()["ok"].as<bool>());
+    CHECK(streams(c, "g"));
+    c.push("r.x", fw::make_msg(7, fw::Time{1}));
+    CHECK(v.until([&] { return v.frames.size() == 1; }));
+    const auto ch = v.line_with("channel");
+    CHECK(ch.IsDefined() && ch["id"].as<int>() == 1 && ch["box"].as<std::string>() == "streamy" && ch["pid"].as<long>() == me);
+    CHECK(ch["topic"].as<std::string>() == "/fw/tap/box/r/g" && ch["type"].as<std::string>() == "test_msgs/msg/Gain");
+    CHECK(ch["schema"].as<std::string>() == "float64 k\n" && ch["kind"].as<std::string>() == "output" && ch["name"].as<std::string>() == "r.g");
+    CHECK(!ch["trace"].as<bool>() && ch["encoding"].as<std::string>() == "cdr");
+    if (v.frames.size() == 1) CHECK(v.frames[0].channel == 1 && payload(v.frames[0]) == 7 && v.frames[0].log_time > 0);
+
+    // A second watcher: its own channel line; one stops, the other still gets them; both gone: the box stops
+    auto w = std::make_unique<Viewer>();
+    CHECK(w->send(stream_request(me, "output", "r.g", true)));
+    CHECK(w->reply()["ok"].as<bool>());
+    c.push("r.x", fw::make_msg(8, fw::Time{2}));
+    CHECK(v.until([&] { return v.frames.size() == 2; }) && w->until([&] { return w->frames.size() == 1; }));
+    CHECK(w->line_with("channel").IsDefined() && payload(w->frames[0]) == 8 && payload(v.frames[1]) == 8);
+    CHECK(v.send(stream_request(me, "output", "r.g", false)));
+    CHECK(v.reply()["ok"].as<bool>());
+    c.push("r.x", fw::make_msg(9, fw::Time{3}));
+    CHECK(w->until([&] { return w->frames.size() == 2; }));
+    CHECK(!v.until([&] { return v.frames.size() > 2; }, 300ms));
+    CHECK(streams(c, "g"));
+    w.reset();  // gone without a word
+    CHECK(wait_until([&] { return !streams(c, "g"); }));
+
+    // Refusals come back as the box says them; a box that is not there
+    CHECK(v.send(stream_request(me, "output", "r.nope", true)));
+    auto r = v.reply();
+    CHECK(!r["ok"].as<bool>() && r["error"].as<std::string>() == c.set_stream(fw::Container::StreamKind::output, "r.nope", true));
+    CHECK(v.send(stream_request(me, "nonsense", "r.g", true)));
+    CHECK(has(v.reply()["error"].as<std::string>(), "unknown stream kind"));
+    CHECK(v.send(stream_request(99999999, "output", "r.g", true)));
+    CHECK(has(v.reply()["error"].as<std::string>(), "no running box has pid"));
+
+    // The link going away and coming back: nobody watches the new connection
+    CHECK(v.send(stream_request(me, "output", "r.g", true)));
+    CHECK(v.reply()["ok"].as<bool>());
+    link.reset();
+    CHECK(v.until([&] { return v.line_with("box_down").IsDefined(); }));
+    link = std::make_unique<fw::AgentLink>("streamy", [](const std::string&) {}, control);
+    CHECK(wait_until([&] { return !streams(c, "g"); }));
+    link.reset();
+    c.deactivate();
+    c.cleanup();
+}
+
+// §6 M9 L4, S5-6: the order frames came in, each group within its budget: an ordinary one loses its oldest, a trace
+// all it has queued (said, so that a checkpoint is asked for)
+TEST_CASE(a_stream_queue_keeps_order_and_budgets) {
+    fw::detail::StreamQueue q(10);
+    CHECK(!q.push("a", false, "a1234"));
+    CHECK(!q.push("t", true, "t12"));
+    CHECK(!q.push("a", false, "a5678"));  // a is at 10
+    CHECK(!q.push("a", false, "a9"));     // a1234 goes
+    CHECK(q.dropped("a") == 1 && q.bytes() == 5 + 3 + 2);
+    CHECK(!q.push("t", true, "t4567"));   // t at 8
+    CHECK(q.push("t", true, "t89"));      // over: t12 and t4567 go, t89 stays
+    CHECK(q.dropped("t") == 2);
+    CHECK(q.push("u", true, std::string(11, 'x')) && q.dropped("u") == 1);  // alone over the budget
+    std::vector<std::string> got;
+    for (std::string b; q.pop(b);) got.push_back(b);
+    CHECK((got == std::vector<std::string>{"a5678", "a9", "t89"}));
+    CHECK(q.empty() && q.bytes() == 0);
+    CHECK(!q.push("a", false, "x"));
+    q.forget("a");
+    std::string b;
+    CHECK(!q.pop(b) && q.empty());
+    // Frames through the parser, between lines
+    std::string wire = "{\"op\":\"x\"}\n" + fw::detail::stream_frame(5, -3, reinterpret_cast<const std::uint8_t*>("ab"), 2) + "{\"op\":\"y\"}\n";
+    fw::detail::StreamMessage m;
+    std::string part = wire.substr(0, 15);
+    CHECK(fw::detail::take_message(part, m) && !m.frame && m.line == "{\"op\":\"x\"}");
+    CHECK(!fw::detail::take_message(part, m));  // half a frame
+    part += wire.substr(15);
+    CHECK(fw::detail::take_message(part, m) && m.frame && m.channel == 5 && m.log_time == -3 && m.raw.substr(m.payload) == "ab");
+    CHECK(fw::detail::with_channel(m.raw, 9).substr(5, 4) == std::string("\x09\0\0\0", 4));
+    CHECK(fw::detail::take_message(part, m) && m.line == "{\"op\":\"y\"}" && part.empty());
 }
 
 TEST_CASE(a_tap_on_a_box_that_does_not_answer_ends_and_keeps_replies_in_order) {

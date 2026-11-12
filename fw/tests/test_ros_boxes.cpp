@@ -18,6 +18,7 @@
 
 #include <fw_msgs/msg/envelope.hpp>
 #include <fw_msgs/msg/bt_status.hpp>
+#include <fw_msgs/msg/bt_checkpoint.hpp>
 #include <fw_msgs/msg/bt_trace.hpp>
 #include <fw_msgs/msg/bt_tree_info.hpp>
 #include <fw_msgs/msg/flow.hpp>
@@ -287,8 +288,19 @@ bool same_bytes(const Fw& value, const fw::WireCodec* codec, Ros& ros) {
     rclcpp::SerializedMessage back;
     rclcpp::Serialization<Ros>().serialize_message(&ros, &back);
     const auto& b = back.get_rcl_serialized_message();
-    const bool same = b.buffer_length == ours.size() && std::equal(ours.begin(), ours.end(), b.buffer);
-    if (!same) std::printf("    %zu bytes from fw, %zu from rmw\n", ours.size(), b.buffer_length);
+    // rmw leaves alignment padding uninitialized: compare what fw reads back from rmw's bytes, encoded again
+    std::vector<std::uint8_t> again;
+    if (b.buffer_length == ours.size()) {
+        auto v = codec->from_cdr(b.buffer, b.buffer_length, nullptr);
+        codec->to_cdr(v.get(), nullptr, [](void* c, const std::uint8_t* d, std::size_t n) {
+            static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n); }, &again);
+    }
+    const bool same = again == ours;
+    if (!same) {
+        std::printf("    %zu bytes from fw, %zu from rmw\n", ours.size(), b.buffer_length);
+        for (std::size_t i = 0; i < ours.size() && i < b.buffer_length; ++i)
+            if (i < again.size() && ours[i] != again[i]) std::printf("    byte %zu: fw %u, read back %u\n", i, unsigned{ours[i]}, unsigned{again[i]});
+    }
     return same;
 }
 }  // namespace
@@ -302,10 +314,27 @@ TEST_CASE(behavior_messages_match_rosidl) {
     t.stamp = fw::Time{-5};
     t.node = {0, 4, 2};
     t.status = {fw::bt::Status::RUNNING, fw::bt::Status::SKIPPED, fw::bt::Status::IDLE};
+    t.ticked = {0, 4};
     fw_msgs::msg::BtTrace rt;
     CHECK(same_bytes(t, fw::detail::bt_trace_codec(), rt));
     CHECK(rt.tick_seq == 9 && rt.stamp == -5 && (rt.node == std::vector<std::uint32_t>{0, 4, 2}) &&
-          (rt.status == std::vector<std::uint8_t>{1, 4, 0}));
+          (rt.status == std::vector<std::uint8_t>{1, 4, 0}) && (rt.ticked == std::vector<std::uint32_t>{0, 4}));
+    fw::BtCheckpoint cp;  // §6 M9 C2
+    cp.tick_seq = 12;
+    cp.stamp = fw::Time{77};
+    cp.reason = fw::BtCheckpoint::Reason::resync;
+    cp.status = {fw::bt::Status::RUNNING, fw::bt::Status::IDLE, fw::bt::Status::SUCCESS};
+    cp.result = {fw::bt::Status::RUNNING, fw::bt::Status::FAILURE, fw::bt::Status::SUCCESS};
+    cp.last_tick = {12, 3, 12};
+    cp.root_since = 10;
+    fw_msgs::msg::BtCheckpoint rc;
+    CHECK(same_bytes(cp, fw::detail::bt_checkpoint_codec(), rc));
+    CHECK(rc.tick_seq == 12 && rc.stamp == 77 && rc.reason == fw_msgs::msg::BtCheckpoint::RESYNC &&
+          (rc.status == std::vector<std::uint8_t>{1, 0, 2}) && (rc.result == std::vector<std::uint8_t>{1, 3, 2}) &&
+          (rc.last_tick == std::vector<std::uint64_t>{12, 3, 12}) && rc.root_since == 10);
+    fw::BtCheckpoint cp0;
+    fw_msgs::msg::BtCheckpoint rc0;
+    CHECK(same_bytes(cp0, fw::detail::bt_checkpoint_codec(), rc0));
     fw::BtTrace empty;
     fw_msgs::msg::BtTrace re;
     CHECK(same_bytes(empty, fw::detail::bt_trace_codec(), re));

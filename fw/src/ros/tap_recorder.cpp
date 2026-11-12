@@ -1,7 +1,13 @@
 #include "fw/ros/tap_recorder.hpp"
 
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -89,19 +95,49 @@ struct TapRecorder::Impl {
     std::string path;
     mcap::McapWriter writer;
     bool open = false;
+    int lock_fd = -1;  // flock on the .partial while it is written
     std::map<std::string, mcap::SchemaId> schemas;  // by type
     std::map<std::size_t, mcap::ChannelId> channels;  // by tap index
     std::map<std::size_t, std::uint32_t> sequence;
     std::uint64_t bytes = 0;
+    std::shared_ptr<const TapRecording> run;
 
     void ensure_open() {
         if (open) return;
         std::filesystem::create_directories(std::filesystem::path(path).parent_path());
+        // Held until the file has its final name: fw rec tells a recording from a cut-off one by it (§6 M9 S1b-5).
+        // Taken before the writer opens the file, so no moment shows an unlocked .partial of a live writer.
+        lock_fd = ::open((path + ".partial").c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0666);
+        if (lock_fd < 0) throw std::runtime_error("cannot create " + path + ".partial: " + std::strerror(errno));
+        if (::flock(lock_fd, LOCK_EX | LOCK_NB) != 0) {
+            ::close(lock_fd);
+            lock_fd = -1;
+            throw std::runtime_error(path + ".partial is being written by another process");
+        }
         mcap::McapWriterOptions opts("ros2");
         opts.compression = mcap::Compression::Zstd;
         const auto st = writer.open(path + ".partial", opts);
-        if (!st.ok()) throw std::runtime_error("cannot create " + path + ".partial: " + st.message);
+        if (!st.ok()) {
+            ::close(lock_fd);
+            lock_fd = -1;
+            throw std::runtime_error("cannot create " + path + ".partial: " + st.message);
+        }
         open = true;
+        if (!run) return;
+        // Self-describing (§6 M9 D1, D2, D4, R4): read back from the summary, no project needed
+        mcap::Metadata meta;
+        meta.name = "fw_run";
+        for (const auto& [k, v] : run->run) meta.metadata[k] = v;
+        if (const auto ms = writer.write(meta); !ms.ok()) throw std::runtime_error("cannot write " + path + ".partial: " + ms.message);
+        for (const auto& a : run->attachments) {
+            mcap::Attachment at;
+            at.name = a.name;
+            at.mediaType = a.media_type;
+            at.data = reinterpret_cast<const std::byte*>(a.data.data());
+            at.dataSize = a.data.size();
+            if (const auto as = writer.write(at); !as.ok())
+                throw std::runtime_error("cannot write " + path + ".partial: " + as.message);
+        }
     }
 
     mcap::ChannelId channel(std::size_t tap, const TapEndpoint& ep) {
@@ -129,8 +165,10 @@ struct TapRecorder::Impl {
     }
 };
 
-TapRecorder::TapRecorder(std::string path, std::string box, std::function<void(const std::string&)> warn)
+TapRecorder::TapRecorder(std::string path, std::string box, std::function<void(const std::string&)> warn,
+                         std::shared_ptr<const TapRecording> run)
     : impl_(std::make_unique<Impl>()) {
+    impl_->run = std::move(run);
     impl_->path = std::move(path);
     impl_->box = std::move(box);
     impl_->warn = std::move(warn);
@@ -160,6 +198,8 @@ void TapRecorder::close() {
     impl_->open = false;
     std::error_code ec;
     std::filesystem::rename(impl_->path + ".partial", impl_->path, ec);  // complete: under its name (out:// rules)
+    if (impl_->lock_fd >= 0) ::close(impl_->lock_fd);  // after the rename: never an unlocked .partial of a live writer
+    impl_->lock_fd = -1;
 }
 
 std::string TapRecorder::path() const { return impl_->path; }

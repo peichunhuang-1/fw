@@ -73,6 +73,7 @@ struct TreeSpec {
     std::string path;    // relative to graphs/ (trees/nav.tree.yaml)
     std::string file;    // the file read
     std::string sha256;  // of its bytes
+    std::string text;    // its bytes, for recordings (§6 M9 D1)
     std::vector<TreePort> inputs, outputs, resources, blackboard;
     std::optional<Duration> tick_period;
     bool has_sync = false;  // sync: written

@@ -93,7 +93,10 @@ public:
     const BtNodeStats& stats(std::size_t node) const { return stats_[node]; }
     std::uint64_t tick_seq() const { return tick_seq_; }
     std::optional<Time> root_running_since() const { return root_since_; }
+    std::uint64_t root_running_since_tick() const { return root_since_tick_; }  // 0: the root is not RUNNING
     std::vector<std::pair<std::uint32_t, bt::Status>> take_trace() { return std::exchange(trace_, {}); }
+    // While tracing: the nodes ticked in the last tick, each once, in the order first ticked (§6 M9 S1-1)
+    std::vector<std::uint32_t> take_ticked() { return std::exchange(ticked_, {}); }
 
 private:
     struct State {
@@ -124,8 +127,10 @@ private:
     Time stamp_{}, now_{};
     std::uint64_t tick_seq_ = 0, root_ticks_ = 0;
     std::optional<Time> root_since_;
+    std::uint64_t root_since_tick_ = 0;
     bool wake_ = false, tracing_ = false;
     std::vector<std::pair<std::uint32_t, bt::Status>> trace_;
+    std::vector<std::uint32_t> ticked_;
 
     bt::Status exec(std::size_t n);  // BT.CPP's executeTick
     bt::Status tick_node(std::size_t n);

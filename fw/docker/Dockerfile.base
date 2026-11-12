@@ -1,9 +1,9 @@
-# The base image of a fw version (§4.9): ROS 2 Humble, fw and the editor's .vsix. Every project's .devcontainer starts FROM it.
-# Built by docker/build_base.sh, which puts the .deb and the .vsix in the context.
+# The base image of a fw version (§4.9): ROS 2 Humble, fw, the editor's and the viewer's .vsix (§6 M9 S6-5). Every project's .devcontainer starts FROM it.
+# Built by docker/build_base.sh, which puts the .deb and both .vsix in the context.
 FROM ros:humble-ros-base
 ARG VERSION
 COPY fw-humble.deb /tmp/fw-humble.deb
-COPY fw-editor.vsix /usr/local/share/fw/fw-editor.vsix
+COPY fw-editor.vsix fw-viewer.vsix /usr/local/share/fw/
 COPY base_entrypoint.sh /fw_entrypoint.sh
 RUN apt-get update && apt-get install -y --no-install-recommends /tmp/fw-humble.deb \
     && rm -rf /var/lib/apt/lists/* /tmp/fw-humble.deb \

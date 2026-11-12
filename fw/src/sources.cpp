@@ -379,18 +379,10 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
         one_file_writer(g, report, fill_path(path, box, "{start}"), who, std::move(where));
     };
     for (std::size_t i : written) one_writer(g.blocks[i].path, box_of(g.blocks[i]), g.blocks[i].name, written_by[i]);
-    for (const auto& [name, box] : g.boxes) {  // tap recordings are out:// files too (§4.10)
-        if (box.tap_record.empty()) continue;
-        if (auto why = tap_record_problem(box.tap_record); !why.empty()) {
-            report.error(at_box(name), "box '" + name + "': " + why);
-            continue;
-        }
-        if (g.root.empty()) {
-            report.error(at_box(name), "box '" + name + "': the graph has no project root to resolve tap_record against");
-            continue;
-        }
-        one_writer(out_path(g.root, box.tap_record), name, "box '" + name + "' tap_record", at_box(name));
-    }
+    // Tap recordings go to out://runs/<session>/<box>-<run>.mcap (§6 M9 R2): one name per box, process and configure
+    for (const auto& [name, box] : g.boxes)
+        if (box.tap_record && g.root.empty())
+            report.error(at_box(name), "box '" + name + "': the graph has no project root to record taps under (out/runs/)");
     // Connections that could not be resolved are reported above and left out, so resolve() adds no follow-up error
     std::sort(dropped.begin(), dropped.end());
     for (auto it = dropped.rbegin(); it != dropped.rend(); ++it) g.edges.erase(g.edges.begin() + static_cast<long>(*it));
@@ -398,17 +390,9 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
 
 std::string out_path(const std::string& root, const std::string& uri) { return root + "/out/" + uri.substr(6); }
 
-std::string tap_record_problem(const std::string& uri) {
-    Uri u;
-    if (uri.rfind("out://", 0) != 0) return "tap_record is an out:// URI (out://taps/{box}-{start}.mcap), not '" + uri + "'";
-    if (auto why = parse_uri(uri, u); !why.empty()) return "tap_record '" + uri + "': " + why;
-    if (!u.port.empty() || !u.fragment.empty()) return "tap_record '" + uri + "' names a file: no #fragment or :port";
-    if (u.path.size() < 5 || u.path.substr(u.path.size() - 5) != ".mcap") return "tap_record '" + uri + "' is a .mcap file";
-    return {};
-}
-
-std::string fill_path(std::string path, const std::string& box, const std::string& start) {
-    for (const auto& [key, value] : {std::make_pair(std::string("{box}"), box), std::make_pair(std::string("{start}"), start)})
+std::string fill_path(std::string path, const std::string& box, const std::string& start, const std::string& session) {
+    for (const auto& [key, value] : {std::make_pair(std::string("{box}"), box), std::make_pair(std::string("{start}"), start),
+                                     std::make_pair(std::string("{session}"), session)})
         for (auto at = path.find(key); at != std::string::npos; at = path.find(key, at + value.size()))
             path.replace(at, key.size(), value);
     return path;

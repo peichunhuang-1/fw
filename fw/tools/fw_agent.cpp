@@ -20,6 +20,13 @@
 // seconds since the epoch, when the agent saw it. Pushed to subscribers, and told from replies by their op: stats from
 // the boxes as they sent it, box_up {info}, box_down {box, pid, crashed, crash} (crash: only when crashed),
 // crashes_cleared {graph}, pending_changed {root} (what diff says is different now).
+//
+// Streams (§6 M9 S5): a box tells what it can stream, tappable {items: [{kind, name, topic, type, period?}]} (also
+// in box_json, pushed as tappable {box, pid, items}). A viewer asks stream {pid, kind, name, on}; the box streams
+// while anybody watches (to it: stream {id, kind, name, on}, answered tapped {id, error}; resend {kind, name} for a
+// new watcher, or a trace that lost frames). The box announces channel {tap, kind, name, trace, block, port, topic,
+// type, schema, encoding} and sends binary frames (fw/detail/stream_queue.hpp); each watcher gets channel {id, box,
+// pid, ...} once and the frames renumbered, through a queue with a budget per channel (L4, S5-6).
 
 #include <algorithm>
 #include <cerrno>
@@ -52,6 +59,7 @@
 #include "fw/agent.hpp"
 #include "fw/data_file.hpp"
 #include "fw/pending.hpp"
+#include "fw/detail/stream_queue.hpp"
 
 namespace {
 
@@ -97,6 +105,20 @@ struct Client {
     std::map<std::string, std::map<std::string, std::string>> applied;  // canonical file -> key -> value it applied
     std::map<std::string, std::string> path_as_sent;                    // canonical file -> the box's own spelling
     std::set<std::string> data;                                         // data files it holds (§4.4), canonical
+    // Streams (§6 M9 S5). A box: what it can stream, and the channels it announced (by its tap index). A viewer:
+    // what it watches (box pid, kind, name), its channel ids, and its frames, each channel within its budget (L4)
+    struct Channel {
+        std::string kind, name, line;  // line: the box's announcement
+        bool trace = false;
+        std::string block, port, topic, type, schema, encoding;
+    };
+    std::string tappable = "[]";
+    std::map<std::uint32_t, Channel> channels;
+    std::set<std::tuple<long, std::string, std::string>> watching;
+    std::map<std::pair<long, std::uint32_t>, std::uint32_t> channel_ids;  // (box pid, box channel) -> this client's
+    std::uint32_t next_channel = 0;
+    fw::detail::StreamQueue frames;
+    std::string writing;  // the frame being written: whole frames only, between the lines
 };
 
 std::string crash_json(const std::string& box, long pid, const std::string& graph, long time) {
@@ -188,7 +210,7 @@ public:
         for (;;) {
             std::vector<pollfd> fds{{listen_, POLLIN, 0}};
             for (const auto& c : clients_)
-                fds.push_back({c->fd, static_cast<short>(POLLIN | (c->out.empty() ? 0 : POLLOUT)), 0});
+                fds.push_back({c->fd, static_cast<short>(POLLIN | (c->out.empty() && c->writing.empty() && c->frames.empty() ? 0 : POLLOUT)), 0});
             const int r = ::poll(fds.data(), fds.size(), poll_timeout_ms());
             if (r < 0 && errno != EINTR) break;
             if (r > 0 && (fds[0].revents & POLLIN)) accept_one();
@@ -229,7 +251,7 @@ private:
     void read_from(int fd) {
         Client* c = find(fd);
         if (!c) return;
-        char b[8192];
+        char b[65536];
         const ssize_t n = ::read(fd, b, sizeof b);
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return;
         if (n <= 0) {
@@ -238,7 +260,11 @@ private:
         }
         c->buf.append(b, static_cast<std::size_t>(n));
         handle_lines(*c);
-        if (c->fd >= 0 && c->buf.size() > kClientBufferLimit) {
+        // A box's stream frame is whole only once read, up to its budget (§6 M9 L4)
+        const std::size_t limit = c->role == "box" && !c->buf.empty() && c->buf[0] == '\0'
+                                      ? kClientBufferLimit + fw::detail::kStreamBudget + fw::detail::kStreamHeader
+                                      : kClientBufferLimit;
+        if (c->fd >= 0 && c->buf.size() > limit) {
             log("a client sent more than " + std::to_string(kClientBufferLimit) + " bytes without taking its answers: disconnected");
             c->hung_up = true;
             close_client(*c);
@@ -246,9 +272,13 @@ private:
     }
 
     void handle_lines(Client& c) {
-        for (std::size_t nl; c.fd >= 0 && !c.busy && (nl = c.buf.find('\n')) != std::string::npos;) {
-            const std::string line = c.buf.substr(0, nl);
-            c.buf.erase(0, nl + 1);
+        fw::detail::StreamMessage msg;
+        while (c.fd >= 0 && !c.busy && fw::detail::take_message(c.buf, msg)) {
+            if (msg.frame) {
+                if (c.role == "box") stream_frame(c, msg);
+                continue;
+            }
+            const std::string& line = msg.line;
             // Forwarded unread, as it is: a box's whole statistics each second are not worth parsing here
             if (c.role == "box" && line.rfind("{\"op\":\"stats\",", 0) == 0) {
                 for (auto& s : clients_)
@@ -271,6 +301,16 @@ private:
         ::close(c.fd);
         c.fd = -1;
         c.out.clear();
+        c.writing.clear();
+        c.frames.clear();
+        stop_watching(c);
+        if (c.role == "box")  // its watchers forget its channels
+            for (auto& s : clients_) {
+                for (auto it = s->watching.begin(); it != s->watching.end();)
+                    it = std::get<0>(*it) == c.pid ? s->watching.erase(it) : std::next(it);
+                for (auto it = s->channel_ids.begin(); it != s->channel_ids.end();)
+                    it = it->first.first == c.pid ? s->channel_ids.erase(it) : std::next(it);
+            }
         client_gone(c);
         update_stats_wanted();
         if (c.role == "box") {
@@ -312,7 +352,103 @@ private:
 
     static std::string box_json(const Client& b) {
         return "{\"box\":" + json_string(b.box) + ",\"pid\":" + std::to_string(b.pid) + ",\"graph\":" + json_string(b.graph) +
-               ",\"sha256\":" + json_string(b.sha256) + ",\"launch_pid\":" + (b.launch_pid ? std::to_string(b.launch_pid) : "null") + "}";
+               ",\"sha256\":" + json_string(b.sha256) + ",\"launch_pid\":" + (b.launch_pid ? std::to_string(b.launch_pid) : "null") +
+               ",\"tappable\":" + b.tappable + "}";
+    }
+
+    // ---- streams (§6 M9 S5) ----
+    using StreamKey = std::tuple<long, std::string, std::string>;  // box pid, kind, name
+
+    Client* box_of(long pid) {
+        for (auto& b : clients_)
+            if (b->role == "box" && b->fd >= 0 && b->pid == pid) return b.get();
+        return nullptr;
+    }
+
+    bool watched_by_others(const StreamKey& k, const Client* but) const {
+        return std::any_of(clients_.begin(), clients_.end(), [&](const auto& s) { return s.get() != but && s->fd >= 0 && s->watching.count(k); });
+    }
+
+    static std::string stream_line(const char* op, const StreamKey& k, long id, bool on) {
+        return std::string("{\"op\":\"") + op + "\",\"id\":" + std::to_string(id) + ",\"kind\":" + json_string(std::get<1>(k)) +
+               ",\"name\":" + json_string(std::get<2>(k)) + ",\"on\":" + (on ? "true" : "false") + "}";
+    }
+
+    // stream {pid, kind, name, on}: a viewer starts or stops watching; the box streams while anybody watches
+    void stream(Client& c, const YAML::Node& m) {
+        const StreamKey k{m["pid"].as<long>(), m["kind"].as<std::string>(), m["name"].as<std::string>()};
+        Client* b = box_of(std::get<0>(k));
+        if (!m["on"].as<bool>()) {
+            c.watching.erase(k);
+            if (b && !watched_by_others(k, &c)) send(*b, stream_line("stream", k, 0, false));
+            send(c, "{\"ok\":true}");
+            return;
+        }
+        if (!b) {
+            send(c, "{\"ok\":false,\"error\":" + json_string("no running box has pid " + std::to_string(std::get<0>(k))) + "}");
+            return;
+        }
+        if (c.watching.count(k)) {
+            send(c, "{\"ok\":true}");
+            return;
+        }
+        if (watched_by_others(k, &c)) {  // already streams: this watcher needs a beginning of its own
+            c.watching.insert(k);
+            send(*b, stream_line("resend", k, 0, true));
+            send(c, "{\"ok\":true}");
+            return;
+        }
+        const long id = ++next_id_;
+        c.busy = true;
+        taps_.push_back({&c, b, id, std::chrono::steady_clock::now() + kCheckTimeout, true, k});
+        send(*b, stream_line("stream", k, id, true));
+    }
+
+    // A box announced a channel of its streams
+    static void take_channel(Client& box, const YAML::Node& m) {
+        Client::Channel ch;
+        ch.kind = m["kind"].as<std::string>();
+        ch.name = m["name"].as<std::string>();
+        ch.trace = m["trace"].as<bool>();
+        for (auto [f, v] : {std::pair{"block", &ch.block}, {"port", &ch.port}, {"topic", &ch.topic}, {"type", &ch.type},
+                            {"schema", &ch.schema}, {"encoding", &ch.encoding}})
+            *v = m[f] ? m[f].as<std::string>() : "";
+        box.channels[m["tap"].as<std::uint32_t>()] = std::move(ch);
+    }
+
+    // A box's streamed message to everyone watching it, renumbered per client; announced to each the first time
+    void stream_frame(Client& box, const fw::detail::StreamMessage& msg) {
+        const auto ch = box.channels.find(msg.channel);
+        if (ch == box.channels.end()) return;
+        const StreamKey k{box.pid, ch->second.kind, ch->second.name};
+        bool resend = false;
+        for (auto& s : clients_) {
+            if (s->fd < 0 || !s->watching.count(k)) continue;
+            auto [it, fresh] = s->channel_ids.try_emplace({box.pid, msg.channel}, 0);
+            if (fresh) {
+                it->second = ++s->next_channel;
+                const auto& c = ch->second;
+                send(*s, "{\"op\":\"channel\",\"id\":" + std::to_string(it->second) + ",\"box\":" + json_string(box.box) +
+                             ",\"pid\":" + std::to_string(box.pid) + ",\"kind\":" + json_string(c.kind) + ",\"name\":" +
+                             json_string(c.name) + ",\"trace\":" + (c.trace ? "true" : "false") + ",\"block\":" + json_string(c.block) +
+                             ",\"port\":" + json_string(c.port) + ",\"topic\":" + json_string(c.topic) + ",\"type\":" +
+                             json_string(c.type) + ",\"schema\":" + json_string(c.schema) + ",\"encoding\":" + json_string(c.encoding) + "}");
+                if (s->fd < 0) continue;
+            }
+            const std::string group = ch->second.trace ? "t" + ch->second.name + "@" + std::to_string(box.pid) : "c" + std::to_string(it->second);
+            if (s->frames.push(group, ch->second.trace, fw::detail::with_channel(msg.raw, it->second))) resend = true;
+            flush(*s);
+        }
+        // A trace that lost frames on the way to a viewer goes on from a new checkpoint (S5-6)
+        if (resend && box.fd >= 0) send(box, stream_line("resend", k, 0, true));
+    }
+
+    // Nobody watches what a gone client watched: the box stops streaming it
+    void stop_watching(Client& c) {
+        const auto was = std::move(c.watching);
+        c.watching.clear();
+        for (const auto& k : was)
+            if (Client* b = box_of(std::get<0>(k)); b && !watched_by_others(k, &c)) send(*b, stream_line("stream", k, 0, false));
     }
 
     // Boxes push statistics only while someone subscribes (§4.11)
@@ -329,6 +465,42 @@ private:
     }
 
     void flush(Client& c) {
+        for (;;) {  // a frame being written goes first, then the lines, then the next frame: each whole
+            if (c.fd < 0) return;
+            if (!c.writing.empty()) {
+                if (!write_some(c, c.writing)) return;
+                if (!c.writing.empty()) return;  // the socket is full
+            }
+            if (!c.out.empty()) {
+                flush_lines(c);
+                if (c.fd < 0 || !c.out.empty()) return;
+            }
+            if (!c.frames.pop(c.writing)) return;
+        }
+    }
+
+    // Writes what the socket takes now; false: the client was closed
+    bool write_some(Client& c, std::string& bytes) {
+        std::size_t off = 0;
+        while (off < bytes.size()) {
+#ifdef MSG_NOSIGNAL
+            const ssize_t n = ::send(c.fd, bytes.data() + off, bytes.size() - off, MSG_NOSIGNAL);
+#else
+            const ssize_t n = ::send(c.fd, bytes.data() + off, bytes.size() - off, 0);
+#endif
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+            if (n <= 0) {
+                close_client(c);
+                return false;
+            }
+            off += static_cast<std::size_t>(n);
+        }
+        bytes.erase(0, off);
+        return true;
+    }
+
+    void flush_lines(Client& c) {
         std::size_t off = 0;
         while (off < c.out.size()) {
 #ifdef MSG_NOSIGNAL
@@ -537,6 +709,14 @@ private:
                 update_stats_wanted();
             } else if (op == "tap") {
                 tap(c, m);
+            } else if (op == "stream") {
+                stream(c, m);
+            } else if (op == "channel" && c.role == "box") {
+                take_channel(c, m);
+            } else if (op == "tappable" && c.role == "box") {
+                c.tappable = tappable_json(m["items"]);
+                push("{\"op\":\"tappable\",\"box\":" + json_string(c.box) + ",\"pid\":" + std::to_string(c.pid) +
+                     ",\"items\":" + c.tappable + "}");
             } else if (op == "tapped") {
                 tapped(c, m);
             } else {
@@ -657,7 +837,22 @@ private:
         Client* box;
         long id;
         std::chrono::steady_clock::time_point deadline;
+        bool stream = false;  // a stream switch: watched once the box says yes
+        std::tuple<long, std::string, std::string> key{};
     };
+
+    // A box's tappable list as JSON again (its own text is not forwarded unread: it is a request's payload)
+    static std::string tappable_json(const YAML::Node& items) {
+        std::string out = "[";
+        for (const auto& t : items) {
+            out += std::string(out.size() > 1 ? "," : "") + "{\"kind\":" + json_string(t["kind"].as<std::string>()) +
+                   ",\"name\":" + json_string(t["name"].as<std::string>()) + ",\"topic\":" + json_string(t["topic"].as<std::string>()) +
+                   ",\"type\":" + json_string(t["type"].as<std::string>());
+            if (t["period"]) out += std::string(",\"period\":") + (t["period"].as<bool>() ? "true" : "false");
+            out += "}";
+        }
+        return out + "]";
+    }
 
     void tap(Client& c, const YAML::Node& m) {
         const long pid = m["pid"].as<long>();
@@ -685,8 +880,15 @@ private:
     void tapped(Client& box, const YAML::Node& m) {
         const long id = m["id"].as<long>();
         const std::string why = m["error"].as<std::string>();
-        end_taps([&](const TapRequest& t) { return t.id == id && t.box == &box; },
-                 [&](const TapRequest&) { return why.empty() ? std::string("{\"ok\":true}") : "{\"ok\":false,\"error\":" + json_string(why) + "}"; });
+        end_taps([&](const TapRequest& t) { return t.id == id && t.box == &box; }, [&](const TapRequest& t) {
+            if (t.stream && why.empty() && t.requester) {
+                // Another viewer that started watching meanwhile has had the box's beginning already: it gets one too
+                const bool others = watched_by_others(t.key, t.requester);
+                t.requester->watching.insert(t.key);
+                if (others) send(box, stream_line("resend", t.key, 0, true));
+            }
+            return why.empty() ? std::string("{\"ok\":true}") : "{\"ok\":false,\"error\":" + json_string(why) + "}";
+        });
     }
 
     // Answers the taps that match; taken out first: an answer can lose a client, which comes back here

@@ -125,11 +125,11 @@ std::string choose_box(const GraphSpec& g, const std::string& requested, LoadRep
 // Why a resource cannot be tapped (§4.10); d is its resource node
 // A behavior block's key tap (§4.13): "block/key"; empty when it can be tapped
 std::string key_tap_problem(const GraphSpec::Block& b, const std::string& key, bool record, const std::string& box,
-                            const std::string& tap_record);
+                            bool tap_record);
 std::string resource_tap_problem(const BlockDescriptor& d, const std::string& resource, bool record,
-                                 std::optional<Duration> period, const std::string& box, const std::string& tap_record);
+                                 std::optional<Duration> period, const std::string& box, bool tap_record);
 std::string tap_problem(const BlockDescriptor& d, const std::string& block, const std::string& port, bool record,
-                        const std::string& box, const std::string& tap_record);
+                        const std::string& box, bool tap_record);
 
 // Splits "block.port"; false when malformed
 bool split_port_ref(const std::string& ref, std::string& block, std::string& port);
@@ -151,12 +151,11 @@ std::vector<std::optional<ResolvedType>> resolve_type_vars(const GraphSpec& g, c
 Model resolve(const GraphSpec& g, LoadReport& report);
 // URI connections -> filesystem plugin instances (§4.8), once when the container is created (sources.cpp)
 void expand_sources(GraphSpec& g, LoadReport& report);
-// A plugin path's placeholders (§4.8): {box}, {start}
-std::string fill_path(std::string path, const std::string& box, const std::string& start);
-// A box's tap_record (§4.10), an out:// URI: its file under the project root (placeholders kept)
+// A plugin path's placeholders (§4.8): {box}, {start}, {session} (§6 M9 R2; kept as written when not given)
+std::string fill_path(std::string path, const std::string& box, const std::string& start,
+                      const std::string& session = "{session}");
+// An out:// URI's file under the project root
 std::string out_path(const std::string& root, const std::string& uri);
-// Why a tap_record is not usable; empty when it is
-std::string tap_record_problem(const std::string& uri);
 
 // Behavior blocks (§4.13): checks each tree against the registry and gives its block the descriptor made from the
 // tree's interface (Block::behavior), once when the container is created, before the URI and resource connections

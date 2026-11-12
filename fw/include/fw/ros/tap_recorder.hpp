@@ -20,10 +20,12 @@ std::string message_definition(const std::string& type);
 
 class TapRecorder {
 public:
-    // path: the box's tap_record resolved (§4.10, out:// rules): written as <path>.partial from the first write,
-    // renamed to path when closed; a file of that name is replaced. warn reports a schema whose definition was not
-    // found (once per type). box: the fw_box channel metadata.
-    TapRecorder(std::string path, std::string box, std::function<void(const std::string&)> warn);
+    // path: the recording's file (§6 M9 R2): written as <path>.partial from the first write, renamed to path when
+    // closed; a file of that name is replaced. warn reports a schema whose definition was not found (once per type).
+    // box: the fw_box channel metadata. run: written when the file is created, as metadata fw_run and attachments
+    // (the graph, trees, manifest fragment; §6 M9 D1, D2, D4)
+    TapRecorder(std::string path, std::string box, std::function<void(const std::string&)> warn,
+                std::shared_ptr<const TapRecording> run = nullptr);
     ~TapRecorder();
     TapRecorder(const TapRecorder&) = delete;
     TapRecorder& operator=(const TapRecorder&) = delete;

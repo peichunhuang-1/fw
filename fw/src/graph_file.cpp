@@ -42,6 +42,9 @@ public:
         }
         gf.project_root = root_ = find_project_root();
         gf.spec.root = root_;  // URIs name files under it (§4.8)
+        gf.spec.file = fs::absolute(path_).lexically_normal().string();  // recordings carry it (§6 M9 D4)
+        gf.spec.file_text = text;
+        gf.spec.file_sha256 = gf.sha256;
         if (gf.project_root.empty()) {
             errors_.push_back(path_ + ": no package.xml in this folder or above; a graph file lives in a "
                                      "project's graphs/ folder (§5 project structure)");
@@ -158,7 +161,12 @@ private:
                 else if (k == "connect_timeout") { if (auto d = duration(x, kw)) box.connect_timeout = *d; }
                 else if (k == "stats_window") { if (auto d = duration(x, kw)) box.stats_window = *d; }
                 else if (k == "detection_min_samples") { if (auto i = integer(x, kw, 1)) box.detection_min_samples = static_cast<std::size_t>(*i); }
-                else if (k == "tap_record") { if (auto s = scalar(x, kw)) box.tap_record = *s; }
+                else if (k == "tap_record") {  // true / false (§6 M9 R2); the M4 out:// form is gone
+                    if (auto s = scalar(x, kw); s && s->rfind("out://", 0) == 0)
+                        error(x, kw + " is true or false: recordings go to out://runs/<session>/<box>-<run>.mcap "
+                                      "(§6 M9 R2); write tap_record: true instead of '" + *s + "'");
+                    else if (auto b = boolean(x, kw)) box.tap_record = *b;
+                }
                 else if (k == "tap_queue") { if (auto i = integer(x, kw, 1)) box.tap_queue = static_cast<std::size_t>(*i); }
                 else if (k == "on_crash") {
                     if (auto s = choice(x, kw, {"report", "restart"})) box.restart_on_crash = *s == "restart";
@@ -537,7 +545,7 @@ private:
             TapSpec ts;
             bool has_output = false;
             int named = 0;  // output, resource, trace, key: exactly one
-            for (const auto& [k, x] : entries(t, "a tap", {"output", "resource", "trace", "key", "period", "record", "publish"})) {
+            for (const auto& [k, x] : entries(t, "a tap", {"output", "resource", "trace", "key", "period", "checkpoint", "record", "publish"})) {
                 if (k == "output" || k == "resource" || k == "trace" || k == "key") ++named;
                 if (k == "trace") {  // a behavior block's trace (§4.13)
                     if (auto s = scalar(x, "tap trace")) {
@@ -556,6 +564,8 @@ private:
                     }
                 } else if (k == "period") {
                     if (auto d = duration(x, "tap period")) ts.period = *d;
+                } else if (k == "checkpoint") {  // a trace tap's checkpoint period (§6 M9 C4)
+                    if (auto d = duration(x, "tap checkpoint")) ts.checkpoint = *d;
                 } else if (k == "output") {
                     if (auto s = scalar(x, "tap output"); s && port_ref(x, *s, "tap output")) {
                         ts.output = *s;

@@ -4,6 +4,7 @@ error (exit 4) and stops the other box with it, and fw check's warning about a s
 usage: check_fw_job.py <fw> <fw_container> <build dir> <scratch dir>
 """
 
+import json
 import os
 import re
 import shutil
@@ -133,6 +134,7 @@ ros_distro: humble
 mode: job
 boxes:
   front:
+    tap_record: true
     blocks:
       burst: { driver: pose_burst }
       nav:   { tree: trees/check.tree.yaml }
@@ -142,11 +144,175 @@ boxes:
 edges:
   - burst.pose -> nav.pose
   - nav.status -> st.s
+taps:
+  - { trace: nav, record: true, checkpoint: 5s }
 """)
 rc, log = launch(tree)
 print("tree job: fw launch exit %d" % rc, flush=True)
 check(rc == 0, "the tree's job ends by itself, exit 0:\n" + log[-3000:])
 check("tallied 20 tree results, last tick 20" in log, "every tick's status crossed boxes:\n" + log[-3000:])
+
+# Its recording (§6 M9 S1b): one session of this launch, read back by fw rec and fw bt trace
+runs = os.path.join(project, "out", "runs")
+sessions = sorted(os.listdir(runs)) if os.path.isdir(runs) else []
+check(len(sessions) == 1 and sessions[0].endswith("_tree"), "one session, the others were empty: %s" % sessions)
+sid = sessions[0] if sessions else "none"
+files = os.listdir(os.path.join(runs, sid)) if sessions else []
+check(len(files) == 1 and re.fullmatch(r"front-[0-9a-f]{8}\.mcap", files[0]), "the front box's recording: %s" % files)
+
+
+def fw_run(*args):
+    return subprocess.run([fw, *args], capture_output=True, text=True, env=env, timeout=60, cwd=project)
+
+
+r = fw_run("rec", "list", "--json")
+listed = json.loads(r.stdout) if r.returncode == 0 else {}
+s0 = (listed.get("sessions") or [{}])[0]
+check(s0.get("session") == sid and s0.get("boxes") == {"front": 1} and s0.get("state") == "done" and
+      s0.get("graph") == "tree" and s0.get("changed") is False, "fw rec list: %s %s" % (r.stdout, r.stderr))
+r = fw_run("rec", "show", sid[:15])
+check(r.returncode == 0 and "graph/tree.graph.yaml" in r.stdout and "trees/trees/check.tree.yaml" in r.stdout and
+      "changed" not in r.stdout and "/fw/tap/front/nav/_checkpoint" in r.stdout, "fw rec show:\n" + r.stdout + r.stderr)
+mcap = os.path.join(runs, sid, files[0]) if files else "none"
+r = fw_run("bt", "trace", mcap, "--json")
+t = (json.loads(r.stdout) if r.returncode == 0 else [{}])[0]
+check(t.get("block") == "nav" and t.get("box") == "front" and t.get("tick_seq") == 20 and t.get("known") is True and
+      t.get("checked", 0) >= 3 and t.get("mismatched") == 0 and t.get("tree") == "trees/check.tree.yaml" and
+      [n["kind"] for n in t.get("nodes", [])] == ["pose_ok"], "fw bt trace: %s %s" % (r.stdout, r.stderr))
+r = fw_run("bt", "trace", mcap, "--at", "4.5")
+check(r.returncode == 0 and "front/nav  tick 5 " in r.stdout and "pose_ok" in r.stdout, "fw bt trace --at:\n" + r.stdout + r.stderr)
+check(fw_run("rec", "note", sid, "the tree job").returncode == 0 and
+      "the tree job" in fw_run("rec", "list").stdout, "fw rec note")
+r = fw_run("rec", "prune", "--keep", "0")
+check(r.returncode == 0 and "would remove" in r.stdout and os.path.isdir(os.path.join(runs, sid)), "prune without --yes: " + r.stdout)
+r = fw_run("rec", "rm", sid, "--yes")
+check(r.returncode == 0 and not os.path.exists(os.path.join(runs, sid)), "fw rec rm: " + r.stdout + r.stderr)
+
+# Streamed live (§6 M9 S5-11): while a graph runs, a client of fw_agent (as the viewer is) watches the tree's trace
+# and a ROS-typed output; each comes as its channel line, then binary frames of CDR
+import socket
+import struct
+import time
+
+drip = graph("drip", """version: 1
+ros_distro: humble
+mode: job
+boxes:
+  front:
+    blocks:
+      drip: { driver: pose_drip }
+      nav:  { tree: trees/check.tree.yaml }
+edges:
+  - drip.pose -> nav.pose
+""")
+
+
+def agent_socket():
+    d = os.path.join(env["XDG_RUNTIME_DIR"], "fw") if env.get("XDG_RUNTIME_DIR") else "/tmp/fw-%d" % os.getuid()
+    return os.path.join(d, "agent.sock")
+
+
+class Watcher:
+    def __init__(self):
+        self.s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.s.connect(agent_socket())
+        self.s.settimeout(0.2)
+        self.buf = b""
+        self.lines, self.frames = [], []
+
+    def send(self, m):
+        self.s.sendall((json.dumps(m) + "\n").encode())
+
+    def read(self, until, limit=10.0):
+        end = time.time() + limit
+        while time.time() < end:
+            while self.buf:
+                if self.buf[0] == 0:
+                    if len(self.buf) < 5:
+                        break
+                    n = struct.unpack_from("<I", self.buf, 1)[0]
+                    if len(self.buf) < 5 + n:
+                        break
+                    ch, t = struct.unpack_from("<Iq", self.buf, 5)
+                    self.frames.append((ch, t, self.buf[17:5 + n]))
+                    self.buf = self.buf[5 + n:]
+                else:
+                    nl = self.buf.find(b"\n")
+                    if nl < 0:
+                        break
+                    self.lines.append(json.loads(self.buf[:nl]))
+                    self.buf = self.buf[nl + 1:]
+            if until():
+                return True
+            try:
+                d = self.s.recv(65536)
+                if not d:
+                    return until()
+                self.buf += d
+            except socket.timeout:
+                pass
+        return until()
+
+    def reply(self):
+        self.read(lambda: any("op" not in l for l in self.lines))
+        for i, l in enumerate(self.lines):
+            if "op" not in l:
+                return self.lines.pop(i)
+        return {}
+
+
+p = subprocess.Popen([fw, "launch", drip], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+box = None
+w = None
+end = time.time() + 30
+while time.time() < end and box is None:
+    try:
+        w = w or Watcher()
+        w.send({"op": "subscribe"})
+        r = w.reply()
+        for b in r.get("boxes", []):
+            if b["graph"].endswith("drip.graph.yaml") and any(t["kind"] == "trace" for t in b.get("tappable", [])):
+                box = b
+    except OSError:
+        w = None
+    if box is None:
+        time.sleep(0.2)
+check(box is not None, "the drip graph's box is listed with what it can stream")
+if box:
+    kinds = {(t["kind"], t["name"]) for t in box["tappable"]}
+    check(("trace", "nav") in kinds and ("output", "drip.pose") in kinds, "tappable: %s" % box["tappable"])
+    for kind, name in [("trace", "nav"), ("output", "drip.pose")]:
+        w.send({"op": "stream", "pid": box["pid"], "kind": kind, "name": name, "on": True})
+        r = w.reply()
+        check(r.get("ok") is True, "stream %s %s: %s" % (kind, name, r))
+    chans = lambda: {l["id"]: l for l in w.lines if l.get("op") == "channel"}
+    by = lambda topic: [f for f in w.frames if chans().get(f[0], {}).get("topic") == topic]
+    w.read(lambda: len(by("/fw/tap/front/nav/_trace")) >= 5 and len(by("/fw/tap/front/drip/pose")) >= 5)
+    c = {l["topic"]: l for l in chans().values()}
+    check(set(c) >= {"/fw/tap/front/nav/_trace", "/fw/tap/front/nav/_checkpoint", "/fw/tap/front/nav/_tree_info",
+                     "/fw/tap/front/drip/pose"}, "the channels: %s" % sorted(c))
+    pose = c.get("/fw/tap/front/drip/pose", {})
+    check(pose.get("type") == "geometry_msgs/msg/PoseStamped" and "Header header" in pose.get("schema", "") and
+          "MSG: std_msgs/Header" in pose.get("schema", "") and pose.get("encoding") == "cdr",
+          "the pose channel says its type and its .msg definition: %s" % pose)
+    check(c.get("/fw/tap/front/nav/_trace", {}).get("trace") is True, "the trace's channel is a trace")
+    check(len(by("/fw/tap/front/nav/_checkpoint")) >= 1 and len(by("/fw/tap/front/nav/_tree_info")) >= 1,
+          "the trace begins with tree info and a checkpoint")
+    poses = by("/fw/tap/front/drip/pose")
+    # CDR: 4-byte encapsulation, header stamp sec int32, nanosec uint32, frame_id string, then the pose's doubles
+    check(len(poses) >= 5 and all(f[2][:2] == b"\x00\x01" and f[1] > 0 for f in poses), "the pose frames are CDR (little-endian)")
+    secs = [struct.unpack_from("<i", f[2], 4)[0] for f in poses]
+    check(secs == sorted(secs) and len(set(secs)) == len(secs), "the poses in order: %s" % secs)
+    w.send({"op": "stream", "pid": box["pid"], "kind": "output", "name": "drip.pose", "on": False})
+    check(w.reply().get("ok") is True, "stream off")
+if w:
+    w.s.close()
+try:
+    out, _ = p.communicate(timeout=60)
+except subprocess.TimeoutExpired:
+    p.kill()
+    out, _ = p.communicate()
+check(p.returncode == 0, "the drip job ends by itself:\n" + out[-3000:])
 
 shutil.rmtree(scratch, ignore_errors=True)
 print("%d failure(s)" % len(failures))

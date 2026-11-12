@@ -53,6 +53,7 @@
 #include "fw/package_index.hpp"
 #include "fw/priority.hpp"
 #include "fw/ros/box_node.hpp"
+#include "fw/ros/tap_recorder.hpp"
 
 namespace {
 
@@ -331,7 +332,7 @@ int main(int argc, char** argv) {
     std::error_code absolute_error;
     auto agent = std::make_unique<fw::AgentLink>(box, [&node](const std::string& path) { node->box().reload_file(path); },
                                                  fw::BoxControl{std::filesystem::weakly_canonical(graph_path, absolute_error).string(),
-                                                                gf.sha256, &node->box()});
+                                                                gf.sha256, &node->box(), &fw::ros::message_definition});
 
     // The executor's threads take the box priority (§5): they are started from a thread that applied it
     BoxExecutor exec;

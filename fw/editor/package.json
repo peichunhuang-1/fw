@@ -85,6 +85,11 @@
         "command": "fw.exportBtXml",
         "title": "Export as BehaviorTree.CPP XML",
         "category": "fw"
+      },
+      {
+        "command": "fw.tree.openReplay",
+        "title": "Show a replay's tree",
+        "category": "fw"
       }
     ],
     "menus": {
@@ -143,6 +148,10 @@
         {
           "command": "fw.exportBtXml",
           "when": "activeCustomEditorId == fw.tree"
+        },
+        {
+          "command": "fw.tree.openReplay",
+          "when": "false"
         }
       ]
     },

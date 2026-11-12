@@ -2899,7 +2899,7 @@ version: 1
 ros_distro: humble
 boxes:
   main:
-    tap_record: out://taps/{box}-{start}.mcap
+    tap_record: true
     blocks:
       thermo: { driver: thermometer }
       conv:   { algorithm: to_msg }
@@ -2922,9 +2922,28 @@ ros2 topic echo --once /fw/tap/main/st/out
 | `output: 實例.埠` | 要看的輸出 |
 | `resource: 名字` + `period: 2s` | 看資源（型別要有 `VIEW` 或 `.msg` 形式）。**`period` 必填** |
 | `publish: true` | 發佈到 `/fw/tap/<框>/<block>/<埠>` |
-| `record: true` | 錄進框的 `tap_record` 檔案 |
+| `record: true` | 錄進框的錄製檔（框要設 `tap_record: true`，檔案為 `out/runs/<session>/<box>-<run>.mcap`） |
+| `trace: <behavior block>` + `checkpoint: 1s` | 行為樹每個 tick 的狀態；`checkpoint` 是跳轉點的間隔，預設 3s（13.7） |
+| `key: <block>/<鍵>` | 行為樹的鍵，每次寫入一筆；tap 打開時與 activate 後各補送一次目前的值（13.7） |
+
+tap 還有第三個目的地 **stream**：經 `fw_agent` 送到 fw viewer 的即時面板（[`usage.md` 第 10 章](usage.md#10-回放與即時檢視fw-viewer)）。它由 viewer 在執行中開關，有人看才送，圖檔裡不能寫；任何能 tap 的輸出、trace、鍵都能 stream，不必先寫在 `taps:`，資源則要已經有帶 `period` 的 tap。錄製檔也能用 Foxglove / Lichtblick 直接開，`publish` 的 tap 則可經使用者自己跑的 foxglove_bridge 看（同一章）。
 
 錄製檔要正常收尾才會改名成 `.mcap`。實測被 `timeout` 強制結束時，留下的是 `.mcap.partial`。
+
+**錄製檔的管理**：一次 launch 是一個 session（`out/runs/<時間>_<圖名>/`），每個錄製檔都帶著圖檔、樹檔、manifest 片段與 `fw_run`（git commit 等），只拿 mcap 就能解讀。session 可以用完整名稱或唯一的前綴指定：
+
+```bash
+fw rec list                       # every session: time, graph, boxes, length, size, git, state, the first note
+fw rec list --since 2d --graph nav --json
+fw rec show 20261111-1403         # its files and channels; the graph and trees against the project now
+fw rec note 20261111-1403 "tuned the gains"   # appended to the session's notes.md
+fw rec recover 20261111-1403      # a cut-off .mcap.partial -> .mcap (the damaged tail is dropped)
+fw rec rm 20261111-1403 --yes     # without --yes: only lists what would go
+fw rec prune --keep 20 --yes      # or --older-than 7d; a session still recording is never removed
+fw bt trace out/runs/<session>/front-1a2b3c4d.mcap --block nav --at 12.5   # the tree 12.5 s after its first tick
+```
+
+狀態有三種：`done`、`recording`（還在寫）、`interrupted`（行程沒收尾，用 `fw rec recover`）。`changed` 表示錄製之後圖檔或樹檔改過。`fw bt trace` 從錄製檔重建某一時刻每個節點的狀態、最後結果與最後被 tick 的序號，`--json` 給程式用；遇到缺資料會標示，等下一個 checkpoint 再接上。
 
 tap 的 topic `/fw/tap/...` 和跨框連線的 topic `/fw/<框>/<block>/<埠>` 不一樣。行程內型別沒有 `VIEW` 時：
 
@@ -3443,9 +3462,13 @@ charger: { tree: trees/charge.tree.yaml }   # relative to graphs/
 
 ```yaml
 taps:
-  - { trace: charger, publish: true }      # every tick's status changes: /fw/tap/<box>/charger/_trace (BtTrace),
-                                           # plus /fw/tap/<box>/charger/_tree_info (BtTreeInfo) at each activate
-  - { key: nav/pose, publish: true }       # every write of a key: /fw/tap/<box>/nav/_key/pose
+  - { trace: charger, publish: true, checkpoint: 1s }
+      # every tick: /fw/tap/<box>/charger/_trace (BtTrace: status changes and the nodes ticked),
+      # /fw/tap/<box>/charger/_tree_info (BtTreeInfo) and /fw/tap/<box>/charger/_checkpoint (BtCheckpoint: the whole
+      # state) at each activate and when the tap turns on; a checkpoint every `checkpoint` (default 3s) and after
+      # dropped tap data, so a replay can seek
+  - { key: nav/pose, publish: true }       # every write of a key: /fw/tap/<box>/nav/_key/pose; its current value
+                                           # when the tap turns on and after activate; stamped with the writing tick
 ```
 
 子樹裡的鍵寫 `nav/approach/target`。鍵的 tap 和輸出的 tap 一樣，型別要有 .msg 形式或 view（例如 `geometry_msgs/msg/PoseStamped`）。`fw/int32` 這類內建型別和行程內型別都不行，13.1 的 `charger/lows` 實際會得到：
@@ -3455,6 +3478,8 @@ error: tap: tap on key 'charger/lows': it holds 'fw/int32', which has no .msg fo
 ```
 
 要看這種鍵，用統計（編輯器的資料視圖），或在樹裡寫到一個 ROS 型別的輸出。
+
+- **回放與即時檢視**（fw viewer，[`usage.md` 第 10 章](usage.md#10-回放與即時檢視fw-viewer)）：錄下 trace（`record: true`，框設 `tap_record: true`）後，在 VS Code 開 `.mcap`，每個 behavior block 一條時間軸，可逐 tick 步進、跳到下一次 root 完成；樹分頁的實例下拉選單選「replay …」就在樹上依當時的狀態著色，資料分頁顯示錄了 key tap 的鍵在當時的值。執行中從「fw recordings」的 Live 開即時面板，不必先寫 `taps:`。沒有編輯器時用 `fw bt trace <mcap> --block charger --at 12.5` 印出某一時刻的樹。
 
 ### 13.8 和 BehaviorTree.CPP、Groot 互通
 
@@ -3548,7 +3573,7 @@ graphs/x.graph.yaml:6:19: box 'main' stop_timeout is a duration with a unit (ns,
 | `connect_timeout` | 30s | job 模式等其他框連上多久 |
 | `stats_window` | 1s | 統計視窗 |
 | `detection_min_samples` | 20 | 阻塞偵測最少樣本數 |
-| `tap_record` | | tap 錄製的 `out://` 路徑 |
+| `tap_record` | `false` | `true`：tap 可錄製，寫到 `out/runs/<session>/<box>-<run>.mcap`（一次 launch 一個 session） |
 | `tap_queue` | 256 | tap 佇列深度 |
 | `on_crash` | `report` | `report`：只回報；`restart`：重啟 |
 | `restart_backoff` | | `restart` 時**必填**，重啟前等多久 |
@@ -3757,7 +3782,7 @@ edges:
 | 樹的 root 停在 RUNNING | 沒有新資料進來，fw 不輪詢（第 13.5 節）。接 trigger / wake，或包 `Timeout` |
 | `status` 沒有送出 | root 還在 RUNNING，或回傳 SKIPPED；只有完成（SUCCESS / FAILURE）才送 |
 
-更多除錯方法請看 [`usage.md` 第 9 節](usage.md#9-除錯)。
+更多除錯方法請看 [`usage.md` 第 11 節](usage.md#11-除錯)。
 
 ---
 
@@ -3841,6 +3866,8 @@ fw scaffold <name> --kind algorithm|driver [--input p=T] [--output p=T] [--resou
 fw scaffold <name> --kind bt_action|bt_stateful|bt_condition [--input p=T] [--inout p=T] [--output p=T]
 fw bt import <xml> <dir under graphs/> [--force] [--json]
 fw bt export <tree.yaml> [-o <xml>] [--json]
+fw bt trace <file.mcap> [--block <name>] [--at <seconds>] [--json]
+fw rec list | show | note | recover | rm | prune      recordings (out/runs/)
 fw check <graph>                               check without running
 fw launch <graph>                              run
 fw manifest                                    list every block (JSON)
@@ -3871,10 +3898,11 @@ macOS 上用 Docker Desktop bind mount 時，舊版 fw 做的備份在容器內�
 | `fw::WriteFile<T>` | `tests/test_plugin_writes.cpp` |
 | `ON_PERIOD` 的 `catchup`、`PARAMS` 用在 plugin、`ONE_INSTANCE`、資源 tap 的正常流程 | 對應的 `tests/test_*.cpp` |
 | `fw::WorkingSet` | 沒有教，見 plan §4.8 |
-| `on_crash: restart` | [`usage.md` 第 9 節](usage.md#崩潰) 有實測輸出 |
+| `on_crash: restart` | [`usage.md` 第 11 節](usage.md#崩潰) 有實測輸出 |
 | `priority` | `tests/test_priority.cpp` |
 | 行為樹的 `taps:`（trace 與鍵）實際送出的內容；13.1 的 trace tap 只跑過 `fw check` | `tests/test_behavior.cpp`、`test_editor.sh` 的 e2e（經真的 `fw_agent` 開 trace 與鍵的 tap） |
 | 樹檔的 `resources:`、`sync:`、`tick: period`、`wake` 輸入 | `tests/test_behavior.cpp` |
 | Groot2 編輯後再匯入（`<!-- fw: -->` 註解是否保留） | 沒有驗證過 |
+| tap 的 `stream`、fw viewer 的回放與即時面板 | `tests/test_agent.cpp`、`check_fw_job.py`（真的 `fw launch` 經 `fw_agent` 收 stream）、`test_editor.sh` 的 viewer e2e；Dev Container 裡的實際操作未走過 |
 
 規則的完整定義在 `robot-framework-plan.md`，附錄 A 是 API，附錄 B 是圖的鍵，附錄 C 是所有載入檢查。

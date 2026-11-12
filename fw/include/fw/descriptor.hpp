@@ -19,7 +19,7 @@
 // refers to the one of the version it is compiled with. A library built against another version therefore fails at
 // dlopen with an undefined fw_abi_v<old> (the loader reports it as an ABI mismatch), before any of its code runs:
 // the descriptor's tag below is compared only after a descriptor has crossed, too late when its layout changed.
-#define FW_ABI_VERSION 8
+#define FW_ABI_VERSION 9
 #define FW_ABI_CAT(a, b) FW_ABI_CAT_I(a, b)
 #define FW_ABI_CAT_I(a, b) a##b
 #define FW_ABI_ANCHOR FW_ABI_CAT(fw_abi_v, FW_ABI_VERSION)
@@ -35,7 +35,7 @@ namespace fw {
 // Descriptors carry an ABI tag; fw_container compares it with its own at load time and rejects mismatches.
 // Versions: 2: port type information; 3: ROS boundary blocks, header stamps (M2); 4: source location (M3);
 // 5: filesystem plugins, parameters (M4); 6: plugin PARAMS / ONE_INSTANCE, resource serialization (M4 S9);
-// 7: sync groups, generic ports (M5); 8: behavior tree leaves, enums (M8). Raise FW_ABI_VERSION above, not this
+// 7: sync groups, generic ports (M5); 8: behavior tree leaves, enums (M8); 9: BtTrace.ticked (M9). Raise FW_ABI_VERSION above, not this
 inline constexpr std::uint32_t kAbiVersion = FW_ABI_VERSION;
 
 #if defined(__aarch64__)

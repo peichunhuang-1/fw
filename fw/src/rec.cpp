@@ -1,0 +1,1200 @@
+// fw rec and fw bt trace (§6 M9 R3, R5–R7, R9, S1b): recordings read from the mcap files alone (self-describing)
+
+#include "rec.hpp"
+
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <unordered_map>
+
+#include <mcap/internal.hpp>
+#include <mcap/mcap.hpp>
+
+#include "fw/bt_msgs.hpp"
+#include "fw/descriptor.hpp"
+#include "sha256.hpp"
+
+namespace fw::rec {
+namespace fs = std::filesystem;
+using bt::Status;
+
+namespace {
+
+bool ends_with(const std::string& s, const std::string& suffix) {
+    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+std::string json_str(const std::string& s) {
+    std::string o = "\"";
+    for (unsigned char c : s) {
+        if (c == '"' || c == '\\') o += '\\', o += static_cast<char>(c);
+        else if (c == '\n') o += "\\n";
+        else if (c == '\t') o += "\\t";
+        else if (c < 0x20) {
+            char b[8];
+            std::snprintf(b, sizeof b, "\\u%04x", c);
+            o += b;
+        } else o += static_cast<char>(c);
+    }
+    return o + "\"";
+}
+
+std::string read_text(const fs::path& p, bool* ok = nullptr) {
+    std::ifstream f(p, std::ios::binary);
+    if (ok) *ok = static_cast<bool>(f);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+struct FileCloser {
+    void operator()(std::FILE* f) const {
+        if (f) std::fclose(f);
+    }
+};
+
+std::string attachment_data(const mcap::Attachment& a) {
+    return std::string(reinterpret_cast<const char*>(a.data), a.dataSize);
+}
+
+}  // namespace
+
+// ---- one file (R3) ----
+
+FileInfo read_file(const std::string& path, bool with_attachments) {
+    FileInfo fi;
+    fi.path = path;
+    fi.partial = ends_with(path, ".partial");
+    std::error_code ec;
+    fi.size = fs::file_size(path, ec);
+    if (fi.partial) fi.recording = locked(path);
+    std::unique_ptr<std::FILE, FileCloser> f(std::fopen(path.c_str(), "rb"));
+    if (!f) {
+        fi.error = std::string("cannot open: ") + std::strerror(errno);
+        return fi;
+    }
+    mcap::FileReader r(f.get());
+    auto take_metadata = [&](const mcap::Record& rec) {
+        mcap::Metadata m;
+        if (mcap::McapReader::ParseMetadata(rec, &m).ok() && m.name == "fw_run")
+            for (const auto& [k, v] : m.metadata) fi.run[k] = v;
+    };
+    auto take_attachment = [&](const mcap::Record& rec) {
+        mcap::Attachment a;
+        if (!mcap::McapReader::ParseAttachment(rec, &a).ok()) return;
+        fi.attachments.push_back({a.name, with_attachments ? attachment_data(a) : std::string()});
+    };
+    mcap::Footer footer;
+    const std::uint64_t size = r.size();
+    if (!fi.partial && size >= mcap::internal::MinHeaderLength + mcap::internal::FooterLength &&
+        mcap::McapReader::ReadFooter(r, size - mcap::internal::FooterLength, &footer).ok() && footer.summaryStart) {
+        const std::uint64_t end = footer.summaryOffsetStart ? footer.summaryOffsetStart : size - mcap::internal::FooterLength;
+        std::unordered_map<mcap::ChannelId, std::string> topics;
+        std::optional<mcap::Statistics> stats;
+        std::vector<mcap::MetadataIndex> metas;
+        std::vector<mcap::AttachmentIndex> atts;
+        for (std::uint64_t off = footer.summaryStart; off < end;) {
+            mcap::Record rec;
+            if (!mcap::McapReader::ReadRecord(r, off, &rec).ok()) break;
+            switch (rec.opcode) {
+                case mcap::OpCode::Channel: {
+                    mcap::Channel c;
+                    if (mcap::McapReader::ParseChannel(rec, &c).ok()) topics[c.id] = c.topic;
+                    break;
+                }
+                case mcap::OpCode::Statistics: {
+                    mcap::Statistics s;
+                    if (mcap::McapReader::ParseStatistics(rec, &s).ok()) stats = s;
+                    break;
+                }
+                case mcap::OpCode::MetadataIndex: {
+                    mcap::MetadataIndex m;
+                    if (mcap::McapReader::ParseMetadataIndex(rec, &m).ok()) metas.push_back(m);
+                    break;
+                }
+                case mcap::OpCode::AttachmentIndex: {
+                    mcap::AttachmentIndex a;
+                    if (mcap::McapReader::ParseAttachmentIndex(rec, &a).ok()) atts.push_back(a);
+                    break;
+                }
+                default: break;
+            }
+            off += rec.recordSize();
+        }
+        for (const auto& m : metas) {
+            mcap::Record rec;
+            if (m.name == "fw_run" && mcap::McapReader::ReadRecord(r, m.offset, &rec).ok()) take_metadata(rec);
+        }
+        for (const auto& a : atts) {
+            if (!with_attachments) {
+                fi.attachments.push_back({a.name, {}});
+                continue;
+            }
+            mcap::Record rec;
+            if (mcap::McapReader::ReadRecord(r, a.offset, &rec).ok()) take_attachment(rec);
+        }
+        if (stats) {
+            fi.summary = true;
+            fi.start_ns = stats->messageStartTime;
+            fi.end_ns = stats->messageEndTime;
+            fi.messages = stats->messageCount;
+            for (const auto& [id, n] : stats->channelMessageCounts) {
+                auto t = topics.find(id);
+                fi.channels[t == topics.end() ? "#" + std::to_string(id) : t->second] += n;
+            }
+        }
+        return fi;
+    }
+    // No summary (a .partial, or a file cut short): the header, then the metadata and attachments the recorder writes
+    // before any message (§4.10)
+    for (std::uint64_t off = sizeof(mcap::Magic); off < size;) {
+        mcap::Record rec;
+        if (!mcap::McapReader::ReadRecord(r, off, &rec).ok()) break;
+        if (rec.opcode == mcap::OpCode::Metadata) take_metadata(rec);
+        else if (rec.opcode == mcap::OpCode::Attachment) take_attachment(rec);
+        else if (rec.opcode != mcap::OpCode::Header) break;
+        off += rec.recordSize();
+    }
+    return fi;
+}
+
+bool locked(const std::string& path) {
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    const bool held = ::flock(fd, LOCK_SH | LOCK_NB) != 0 && errno == EWOULDBLOCK;
+    ::close(fd);
+    return held;
+}
+
+// ---- recover (S1b-6) ----
+
+Recovered recover(const std::string& partial) {
+    Recovered res;
+    if (!ends_with(partial, ".partial")) {
+        res.error = partial + " is not a .partial file";
+        return res;
+    }
+    res.out = partial.substr(0, partial.size() - std::string(".partial").size());
+    std::error_code ec;
+    if (fs::exists(res.out, ec)) {
+        res.error = res.out + " already exists";
+        return res;
+    }
+    // Held for the whole recovery: no writer is still at it, and no second recover runs alongside
+    const int fd = ::open(partial.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        res.error = "cannot open " + partial + ": " + std::strerror(errno);
+        return res;
+    }
+    struct Fd {
+        int fd;
+        ~Fd() { ::close(fd); }
+    } hold{fd};
+    if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        res.error = partial + " is still being recorded";
+        return res;
+    }
+    std::unique_ptr<std::FILE, FileCloser> f(std::fopen(partial.c_str(), "rb"));
+    if (!f) {
+        res.error = "cannot open " + partial + ": " + std::strerror(errno);
+        return res;
+    }
+    mcap::FileReader r(f.get());
+    const std::string tmp = res.out + ".recovering";
+    mcap::McapWriter w;
+    mcap::McapWriterOptions opts("ros2");
+    opts.compression = mcap::Compression::Zstd;
+    if (const auto st = w.open(tmp, opts); !st.ok()) {
+        res.error = "cannot create " + tmp + ": " + st.message;
+        return res;
+    }
+    std::unordered_map<mcap::SchemaId, mcap::SchemaId> schemas{{0, 0}};
+    std::unordered_map<mcap::ChannelId, mcap::ChannelId> channels;
+    std::string werr;
+    auto check = [&](const mcap::Status& st) {
+        if (!st.ok() && werr.empty()) werr = st.message;
+    };
+    mcap::TypedRecordReader tr(r, sizeof(mcap::Magic));
+    tr.onSchema = [&](const mcap::SchemaPtr s, mcap::ByteOffset, std::optional<mcap::ByteOffset>) {
+        if (schemas.count(s->id)) return;  // every chunk repeats the ones it uses
+        mcap::Schema n(s->name, s->encoding, s->data);
+        w.addSchema(n);
+        schemas[s->id] = n.id;
+    };
+    tr.onChannel = [&](const mcap::ChannelPtr c, mcap::ByteOffset, std::optional<mcap::ByteOffset>) {
+        if (channels.count(c->id)) return;
+        auto s = schemas.find(c->schemaId);
+        mcap::Channel n(c->topic, c->messageEncoding, s == schemas.end() ? 0 : s->second, c->metadata);
+        w.addChannel(n);
+        channels[c->id] = n.id;
+    };
+    tr.onMessage = [&](const mcap::Message& m, mcap::ByteOffset, std::optional<mcap::ByteOffset>) {
+        auto c = channels.find(m.channelId);
+        if (c == channels.end()) return;
+        mcap::Message n = m;
+        n.channelId = c->second;
+        check(w.write(n));
+        ++res.messages;
+    };
+    tr.onMetadata = [&](const mcap::Metadata& m, mcap::ByteOffset) {
+        mcap::Metadata n = m;
+        check(w.write(n));
+    };
+    tr.onAttachment = [&](const mcap::Attachment& a, mcap::ByteOffset) {
+        mcap::Attachment n = a;
+        check(w.write(n));
+    };
+    std::uint64_t good = sizeof(mcap::Magic);
+    while (tr.next()) {
+        if (!tr.status().ok()) break;
+        good = tr.offset();
+    }
+    w.close();
+    if (!werr.empty()) {
+        fs::remove(tmp, ec);
+        res.error = "cannot write " + tmp + ": " + werr;
+        return res;
+    }
+    res.dropped_bytes = r.size() > good ? r.size() - good : 0;
+    fs::rename(tmp, res.out, ec);
+    if (ec) {
+        fs::remove(tmp, ec);
+        res.error = "cannot rename to " + res.out;
+        return res;
+    }
+    fs::remove(partial, ec);
+    return res;
+}
+
+// ---- fw bt trace (S1b-2, S1b-3) ----
+
+namespace {
+
+struct Event {
+    enum Kind { info, trace, checkpoint } kind = info;
+    std::int64_t stamp = 0;
+    std::shared_ptr<void> msg;
+};
+
+template <class T>
+const T& as(const Event& e) {
+    return *static_cast<const T*>(e.msg.get());
+}
+
+bool same_state(const TreeState& s, const BtCheckpoint& c) {
+    return s.status == c.status && s.result == c.result && s.last_tick == c.last_tick && s.root_since == c.root_since;
+}
+
+void apply(TreeState& s, const BtCheckpoint& c) {
+    // Sent at the end of the tick just applied: what that tick ticked stays shown
+    if (!s.known || c.tick_seq != s.tick_seq || s.ticked.size() != c.status.size()) s.ticked.assign(c.status.size(), false);
+    s.tick_seq = c.tick_seq;
+    s.stamp_ns = c.stamp.ns;
+    s.status = c.status;
+    s.result = c.result;
+    s.last_tick = c.last_tick;
+    s.root_since = c.root_since;
+    s.known = true;
+    s.gap_after = 0;
+}
+
+// The executor's rules (bt_exec.cpp): a ticked node returned the last non-IDLE status it was set to in the tick;
+// without one it returned the status it had (RUNNING again, say) or, still IDLE, SKIPPED (which sets no status)
+bool apply(TreeState& s, const BtTrace& t) {
+    const std::size_t n = s.status.size();
+    for (auto i : t.node)
+        if (i >= n) return false;
+    for (auto i : t.ticked)
+        if (i >= n) return false;
+    if (t.node.size() != t.status.size()) return false;
+    const std::vector<Status> before = s.status;
+    std::unordered_map<std::uint32_t, Status> set;
+    for (std::size_t k = 0; k < t.node.size(); ++k) {
+        s.status[t.node[k]] = t.status[k];
+        if (t.status[k] != Status::IDLE) set[t.node[k]] = t.status[k];
+    }
+    s.ticked.assign(n, false);
+    for (auto i : t.ticked) {
+        s.ticked[i] = true;
+        s.last_tick[i] = t.tick_seq;
+        auto it = set.find(i);
+        s.result[i] = it != set.end() ? it->second : before[i] != Status::IDLE ? before[i] : Status::SKIPPED;
+    }
+    if (n && s.status[0] == Status::RUNNING) {
+        if (!s.root_since) s.root_since = t.tick_seq;
+    } else {
+        s.root_since = 0;
+    }
+    s.tick_seq = t.tick_seq;
+    s.stamp_ns = t.stamp.ns;
+    return true;
+}
+
+TreeState replay(const std::vector<Event>& ev, std::optional<double> at) {
+    TreeState s;
+    bool origin = false;
+    for (const auto& e : ev)
+        if (e.kind == Event::trace) {
+            s.origin_ns = e.stamp;
+            origin = true;
+            break;
+        }
+    if (!origin)
+        for (const auto& e : ev)
+            if (e.kind == Event::checkpoint) {
+                s.origin_ns = e.stamp;
+                break;
+            }
+    // Segments: each activate starts one; what came before the first (a tap opened while running) is one too
+    std::vector<std::size_t> starts;
+    for (std::size_t i = 0; i < ev.size(); ++i)
+        if (ev[i].kind == Event::checkpoint && as<BtCheckpoint>(ev[i]).reason == BtCheckpoint::Reason::activate)
+            starts.push_back(i);
+    if (starts.empty() || starts[0] != 0) {
+        bool before = false;  // anything but tree info before the first activate
+        for (std::size_t i = 0; i < (starts.empty() ? ev.size() : starts[0]); ++i)
+            if (ev[i].kind != Event::info) before = true;
+        if (before || starts.empty()) starts.insert(starts.begin(), 0);
+    }
+    s.segments = static_cast<int>(starts.size());
+    auto first_stamp = [&](std::size_t k) {
+        const std::size_t end = k + 1 < starts.size() ? starts[k + 1] : ev.size();
+        for (std::size_t i = starts[k]; i < end; ++i)
+            if (ev[i].kind == Event::trace) return ev[i].stamp;
+        for (std::size_t i = starts[k]; i < end; ++i)
+            if (ev[i].kind == Event::checkpoint) return ev[i].stamp;
+        return ev[starts[k]].stamp;
+    };
+    const std::int64_t target = at ? s.origin_ns + static_cast<std::int64_t>(*at * 1e9) : INT64_MAX;
+    std::size_t seg = 0;
+    for (std::size_t k = 0; k < starts.size(); ++k)
+        if (!at || first_stamp(k) <= target) seg = k;
+    s.segment = static_cast<int>(seg) + 1;
+    const std::size_t begin = starts.empty() ? 0 : starts[seg];
+    const std::size_t end = seg + 1 < starts.size() ? starts[seg + 1] : ev.size();
+    std::size_t stop = end;
+    for (std::size_t i = begin; i < end; ++i) {
+        const auto& e = ev[i];
+        if (e.kind == Event::checkpoint) {
+            const auto& c = as<BtCheckpoint>(e);
+            if (s.known && c.reason != BtCheckpoint::Reason::activate && c.tick_seq == s.tick_seq) {
+                ++s.checked;
+                if (!same_state(s, c)) ++s.mismatched;
+            }
+            apply(s, c);
+        } else if (e.kind == Event::trace) {
+            const auto& t = as<BtTrace>(e);
+            if (t.stamp.ns > target) {
+                stop = i;
+                break;
+            }
+            if (s.known && t.tick_seq != s.tick_seq && t.tick_seq != s.tick_seq + 1) {
+                s.known = false;  // a trace is missing: wait for the next checkpoint (C5)
+                s.gap_after = s.tick_seq;
+            }
+            if (!s.known || !apply(s, t)) {
+                if (s.known) s.gap_after = s.tick_seq;
+                s.known = false;
+                s.tick_seq = t.tick_seq;
+                s.stamp_ns = t.stamp.ns;
+            }
+        }
+    }
+    // The tree: the last _tree_info before where the replay stopped (or the first, recorded later)
+    const Event* info = nullptr;
+    for (std::size_t i = 0; i < ev.size(); ++i)
+        if (ev[i].kind == Event::info && (i < stop || !info)) info = &ev[i];
+    if (info) {
+        const auto& ti = as<BtTreeInfo>(*info);
+        s.tree = ti.tree;
+        s.tree_sha256 = ti.sha256;
+        s.path = ti.path;
+        s.kind = ti.kind;
+        s.parent = ti.parent;
+    }
+    return s;
+}
+
+}  // namespace
+
+std::vector<TreeState> trace_at(const std::string& path, const std::string& block, std::optional<double> at,
+                                std::string* error) {
+    std::unique_ptr<std::FILE, FileCloser> f(std::fopen(path.c_str(), "rb"));
+    if (!f) {
+        if (error) *error = "cannot open " + path + ": " + std::strerror(errno);
+        return {};
+    }
+    mcap::FileReader r(f.get());
+    struct Ch {
+        std::string key, box, block;
+        Event::Kind kind;
+        const WireCodec* codec;
+    };
+    std::unordered_map<mcap::ChannelId, Ch> chans;
+    std::map<std::string, std::vector<Event>> events;  // by box/block
+    std::map<std::string, std::pair<std::string, std::string>> names;
+    std::string err;
+    mcap::TypedRecordReader tr(r, sizeof(mcap::Magic));
+    tr.onChannel = [&](const mcap::ChannelPtr c, mcap::ByteOffset, std::optional<mcap::ByteOffset>) {
+        if (chans.count(c->id)) return;
+        auto meta = [&](const char* k) {
+            auto it = c->metadata.find(k);
+            return it == c->metadata.end() ? std::string() : it->second;
+        };
+        Ch ch;
+        if (ends_with(c->topic, "/_trace")) ch.kind = Event::trace, ch.codec = detail::bt_trace_codec();
+        else if (ends_with(c->topic, "/_checkpoint")) ch.kind = Event::checkpoint, ch.codec = detail::bt_checkpoint_codec();
+        else if (ends_with(c->topic, "/_tree_info")) ch.kind = Event::info, ch.codec = detail::bt_tree_info_codec();
+        else return;
+        ch.box = meta("fw_box");
+        ch.block = meta("fw_block");
+        if (ch.block.empty()) {  // /fw/tap/<box>/<block>/_x
+            const auto slash = c->topic.rfind('/');
+            const auto prev = c->topic.rfind('/', slash - 1);
+            ch.block = c->topic.substr(prev + 1, slash - prev - 1);
+        }
+        if (!block.empty() && ch.block != block) return;
+        ch.key = ch.box + "/" + ch.block;
+        names[ch.key] = {ch.box, ch.block};
+        chans[c->id] = ch;
+    };
+    tr.onMessage = [&](const mcap::Message& m, mcap::ByteOffset, std::optional<mcap::ByteOffset>) {
+        auto c = chans.find(m.channelId);
+        if (c == chans.end()) return;
+        Event e;
+        e.kind = c->second.kind;
+        try {
+            e.msg = c->second.codec->from_cdr(reinterpret_cast<const std::uint8_t*>(m.data), m.dataSize, nullptr);
+        } catch (const std::exception& x) {
+            if (err.empty()) err = "cannot decode a message on " + c->second.key + ": " + x.what();
+            return;
+        }
+        if (e.kind == Event::trace) e.stamp = as<BtTrace>(e).stamp.ns;
+        else if (e.kind == Event::checkpoint) e.stamp = as<BtCheckpoint>(e).stamp.ns;
+        else e.stamp = static_cast<std::int64_t>(m.publishTime);
+        events[c->second.key].push_back(std::move(e));
+    };
+    while (tr.next())
+        if (!tr.status().ok()) break;  // a cut-off tail: what came before it
+    std::vector<TreeState> out;
+    for (const auto& [key, ev] : events) {
+        if (std::none_of(ev.begin(), ev.end(), [](const Event& e) { return e.kind != Event::info; })) continue;
+        TreeState s = replay(ev, at);
+        s.box = names[key].first;
+        s.block = names[key].second;
+        out.push_back(std::move(s));
+    }
+    if (error) {
+        if (!err.empty()) *error = err;
+        else if (out.empty())
+            *error = block.empty() ? "no behavior tree trace in " + path +
+                                         " (record one with taps: [{ trace: <block>, record: true }])"
+                                   : "no trace of block '" + block + "' in " + path;
+    }
+    return out;
+}
+
+// ---- the commands ----
+
+namespace {
+
+const char* status_name(Status s) { return bt::to_string(s); }
+
+std::string fmt_stamp(std::int64_t ns) {
+    char b[48];
+    const bool neg = ns < 0;
+    const std::uint64_t a = neg ? static_cast<std::uint64_t>(-(ns + 1)) + 1 : static_cast<std::uint64_t>(ns);
+    std::snprintf(b, sizeof b, "%s%llu.%09llu", neg ? "-" : "", static_cast<unsigned long long>(a / 1000000000ULL),
+                  static_cast<unsigned long long>(a % 1000000000ULL));
+    return b;
+}
+
+std::string fmt_size(std::uint64_t n) {
+    char b[32];
+    if (n < 1000) std::snprintf(b, sizeof b, "%llu B", static_cast<unsigned long long>(n));
+    else if (n < 1000000) std::snprintf(b, sizeof b, "%.1f KB", n / 1e3);
+    else if (n < 1000000000) std::snprintf(b, sizeof b, "%.1f MB", n / 1e6);
+    else std::snprintf(b, sizeof b, "%.2f GB", n / 1e9);
+    return b;
+}
+
+std::string fmt_length(double s) {
+    char b[32];
+    if (s < 60) std::snprintf(b, sizeof b, "%.1fs", s);
+    else if (s < 3600) std::snprintf(b, sizeof b, "%dm%02ds", static_cast<int>(s) / 60, static_cast<int>(s) % 60);
+    else std::snprintf(b, sizeof b, "%dh%02dm", static_cast<int>(s) / 3600, static_cast<int>(s) / 60 % 60);
+    return b;
+}
+
+std::string fmt_time(std::int64_t epoch, bool seconds = false) {
+    const std::time_t t = static_cast<std::time_t>(epoch);
+    std::tm tm{};
+    localtime_r(&t, &tm);
+    char b[32];
+    std::strftime(b, sizeof b, seconds ? "%Y-%m-%d %H:%M:%S" : "%Y-%m-%d %H:%M", &tm);
+    return b;
+}
+
+std::string iso_time(std::int64_t epoch) {
+    const std::time_t t = static_cast<std::time_t>(epoch);
+    std::tm tm{};
+    localtime_r(&t, &tm);
+    char b[40];
+    std::strftime(b, sizeof b, "%Y-%m-%dT%H:%M:%S%z", &tm);
+    return b;
+}
+
+std::size_t width(const std::string& s) {  // code points (for ×)
+    std::size_t n = 0;
+    for (unsigned char c : s)
+        if ((c & 0xC0) != 0x80) ++n;
+    return n;
+}
+
+std::string pad(const std::string& s, std::size_t w) { return s + std::string(w > width(s) ? w - width(s) : 0, ' '); }
+
+void print_table(const std::vector<std::vector<std::string>>& rows) {
+    std::vector<std::size_t> w;
+    for (const auto& r : rows)
+        for (std::size_t i = 0; i < r.size(); ++i) {
+            if (w.size() <= i) w.push_back(0);
+            w[i] = std::max(w[i], width(r[i]));
+        }
+    for (const auto& r : rows) {
+        std::string line;
+        for (std::size_t i = 0; i < r.size(); ++i) line += i + 1 < r.size() ? pad(r[i], w[i] + 2) : r[i];
+        while (!line.empty() && line.back() == ' ') line.pop_back();
+        std::printf("%s\n", line.c_str());
+    }
+}
+
+// A time: 2026-11-10, 2026-11-10T08:00[:SS] (local), or a duration back from now: 30m, 2h, 3d, 1w
+std::optional<std::int64_t> parse_when(const std::string& s) {
+    if (!s.empty() && std::isdigit(static_cast<unsigned char>(s[0]))) {
+        std::size_t n = 0;
+        while (n < s.size() && std::isdigit(static_cast<unsigned char>(s[n]))) ++n;
+        if (n + 1 == s.size()) {
+            const long long v = std::stoll(s.substr(0, n));
+            const char u = s[n];
+            const long long mul = u == 's' ? 1 : u == 'm' ? 60 : u == 'h' ? 3600 : u == 'd' ? 86400 : u == 'w' ? 604800 : 0;
+            if (mul) return static_cast<std::int64_t>(std::time(nullptr)) - v * mul;
+        }
+    }
+    std::tm tm{};
+    int y, mo, d, h = 0, mi = 0, se = 0;
+    char tail = 0;
+    const int k = std::sscanf(s.c_str(), "%d-%d-%d%c%d:%d:%d", &y, &mo, &d, &tail, &h, &mi, &se);
+    if (k == 3 || ((k == 6 || k == 7) && tail == 'T')) {
+        tm.tm_year = y - 1900;
+        tm.tm_mon = mo - 1;
+        tm.tm_mday = d;
+        tm.tm_hour = h;
+        tm.tm_min = mi;
+        tm.tm_sec = se;
+        tm.tm_isdst = -1;
+        const std::time_t t = std::mktime(&tm);
+        if (t != static_cast<std::time_t>(-1)) return static_cast<std::int64_t>(t);
+    }
+    return std::nullopt;
+}
+
+std::string graph_name(const std::string& file) {
+    fs::path p = fs::path(file).filename();
+    while (p.has_extension() && (p.extension() == ".yaml" || p.extension() == ".yml" || p.extension() == ".graph"))
+        p = p.stem();
+    return p.string();
+}
+
+struct Session {
+    std::string id, dir;
+    std::int64_t start = 0;  // epoch seconds
+    std::string graph, graph_file;
+    std::vector<FileInfo> files;  // the recordings with fw_run
+    std::uint64_t size = 0;      // every file in the folder
+    std::string notes;
+    bool recording = false, interrupted = false, changed = false;
+};
+
+struct Project {
+    std::string root;
+    fs::path graphs() const { return fs::path(root) / "graphs"; }
+    fs::path runs() const { return fs::path(root) / "out" / "runs"; }
+};
+
+// The project's current copy of a recorded graph file (graph/<file name>): graphs/<file>, else the first of that
+// name under graphs/
+fs::path current_graph(const Project& p, const std::string& file) {
+    std::error_code ec;
+    fs::path direct = p.graphs() / file;
+    if (fs::is_regular_file(direct, ec)) return direct;
+    for (fs::recursive_directory_iterator it(p.graphs(), ec), e; !ec && it != e; it.increment(ec))
+        if (it->is_regular_file(ec) && it->path().filename() == file) return it->path();
+    return {};
+}
+
+// same / changed / missing for one attachment against the project (R4)
+std::string compare(const Project& p, const FileInfo::Attachment& a) {
+    fs::path cur;
+    if (a.name.rfind("graph/", 0) == 0) cur = current_graph(p, a.name.substr(6));
+    else if (a.name.rfind("trees/", 0) == 0) cur = p.graphs() / a.name.substr(6);
+    else return {};
+    bool ok = false;
+    const std::string text = cur.empty() ? std::string() : read_text(cur, &ok);
+    if (!ok) return "missing";
+    return internal::sha256_hex(text) == internal::sha256_hex(a.data) ? "same" : "changed";
+}
+
+std::int64_t mtime(const fs::path& p) {
+    struct stat st{};
+    return ::stat(p.c_str(), &st) == 0 ? static_cast<std::int64_t>(st.st_mtime) : 0;
+}
+
+std::int64_t session_time(const std::string& id, const fs::path& dir) {
+    std::tm tm{};
+    int y, mo, d, h, mi, s;
+    if (id.size() >= 15 && std::sscanf(id.c_str(), "%4d%2d%2d-%2d%2d%2d", &y, &mo, &d, &h, &mi, &s) == 6) {
+        tm.tm_year = y - 1900;
+        tm.tm_mon = mo - 1;
+        tm.tm_mday = d;
+        tm.tm_hour = h;
+        tm.tm_min = mi;
+        tm.tm_sec = s;
+        tm.tm_isdst = -1;
+        const std::time_t t = std::mktime(&tm);
+        if (t != static_cast<std::time_t>(-1)) return t;
+    }
+    return mtime(dir);
+}
+
+bool is_mcap(const fs::path& p) {
+    const std::string n = p.filename().string();
+    return ends_with(n, ".mcap") || ends_with(n, ".mcap.partial");
+}
+
+Session load_session(const Project& p, const fs::path& dir, std::vector<FileInfo>* unsessioned) {
+    Session s;
+    s.id = dir.filename().string();
+    s.dir = dir.string();
+    s.start = session_time(s.id, dir);
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(dir, ec), e; !ec && it != e; it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        s.size += it->file_size(ec);
+        if (it->path().parent_path() != dir || !is_mcap(it->path())) continue;
+        FileInfo fi = read_file(it->path().string(), true);
+        if (fi.run.empty()) {
+            if (unsessioned) unsessioned->push_back(std::move(fi));
+            continue;
+        }
+        for (const auto& a : fi.attachments) {
+            if (a.name.rfind("graph/", 0) == 0 && s.graph_file.empty()) s.graph_file = a.name.substr(6);
+            const std::string c = compare(p, a);
+            if (c == "changed" || c == "missing") s.changed = true;
+        }
+        if (fi.recording) s.recording = true;
+        else if (fi.partial) s.interrupted = true;
+        s.files.push_back(std::move(fi));
+    }
+    std::sort(s.files.begin(), s.files.end(), [](const FileInfo& a, const FileInfo& b) { return a.path < b.path; });
+    s.notes = read_text(dir / "notes.md");
+    if (!s.graph_file.empty()) s.graph = graph_name(s.graph_file);
+    else {  // YYYYmmdd-HHMMSS_<graph>[-n]
+        const auto u = s.id.find('_');
+        s.graph = u == std::string::npos ? std::string() : s.id.substr(u + 1);
+    }
+    return s;
+}
+
+std::vector<Session> sessions(const Project& p, std::vector<FileInfo>* unsessioned) {
+    std::vector<Session> out;
+    std::error_code ec;
+    for (fs::directory_iterator it(p.runs(), ec), e; !ec && it != e; it.increment(ec)) {
+        if (!it->is_directory(ec)) {
+            if (unsessioned && is_mcap(it->path())) unsessioned->push_back(read_file(it->path().string(), false));
+            continue;
+        }
+        if (fs::is_empty(it->path(), ec)) continue;  // a launch that recorded nothing (S1-10)
+        out.push_back(load_session(p, it->path(), unsessioned));
+    }
+    std::sort(out.begin(), out.end(), [](const Session& a, const Session& b) {
+        return a.start != b.start ? a.start > b.start : a.id > b.id;
+    });
+    if (unsessioned) {  // out/ outside runs/
+        const fs::path outdir = fs::path(p.root) / "out";
+        for (fs::recursive_directory_iterator it(outdir, ec), e; !ec && it != e; it.increment(ec)) {
+            if (it->path() == p.runs()) {
+                it.disable_recursion_pending();
+                continue;
+            }
+            if (it->is_regular_file(ec) && is_mcap(it->path())) unsessioned->push_back(read_file(it->path().string(), false));
+        }
+    }
+    return out;
+}
+
+std::string state_of(const Session& s) { return s.recording ? "recording" : s.interrupted ? "interrupted" : "done"; }
+std::string state_of(const FileInfo& f) { return f.recording ? "recording" : f.partial ? "interrupted" : "done"; }
+
+std::string first_line(const std::string& notes) {
+    std::istringstream in(notes);
+    std::string l;
+    while (std::getline(in, l)) {
+        if (l.rfind("- ", 0) == 0) {
+            // - YYYY-mm-dd HH:MM <text>
+            l = l.size() > 19 ? l.substr(19) : l.substr(2);
+        }
+        if (!l.empty()) return l;
+    }
+    return {};
+}
+
+std::string git_of(const Session& s) {
+    for (const auto& f : s.files) {
+        auto c = f.run.find("git_commit");
+        if (c == f.run.end() || c->second.empty()) continue;
+        auto d = f.run.find("git_dirty");
+        return c->second.substr(0, 8) + (d != f.run.end() && d->second == "true" ? "*" : "");
+    }
+    return {};
+}
+
+std::map<std::string, int> boxes_of(const Session& s) {
+    std::map<std::string, int> b;
+    for (const auto& f : s.files) ++b[f.run.count("box") ? f.run.at("box") : "?"];
+    return b;
+}
+
+std::pair<std::uint64_t, std::uint64_t> span_of(const Session& s) {
+    std::uint64_t a = 0, b = 0;
+    for (const auto& f : s.files)
+        if (f.summary && f.messages) {
+            if (!a || f.start_ns < a) a = f.start_ns;
+            b = std::max<std::uint64_t>(b, f.end_ns);
+        }
+    return {a, b};
+}
+
+// A session by its full name or a unique prefix (S1b-8)
+std::optional<Session> find_session(const Project& p, const std::string& arg) {
+    std::error_code ec;
+    std::vector<std::string> hits;
+    for (fs::directory_iterator it(p.runs(), ec), e; !ec && it != e; it.increment(ec)) {
+        if (!it->is_directory(ec) || fs::is_empty(it->path(), ec)) continue;  // as fw rec list (S1-10)
+        const std::string n = it->path().filename().string();
+        if (n == arg) {
+            hits = {n};
+            break;
+        }
+        if (n.rfind(arg, 0) == 0) hits.push_back(n);
+    }
+    if (hits.empty()) {
+        std::fprintf(stderr, "fw rec: no session '%s' under %s\n", arg.c_str(), p.runs().c_str());
+        return std::nullopt;
+    }
+    if (hits.size() > 1) {
+        std::sort(hits.begin(), hits.end());
+        std::fprintf(stderr, "fw rec: '%s' matches %zu sessions; give more of the name:\n", arg.c_str(), hits.size());
+        for (const auto& h : hits) std::fprintf(stderr, "  %s\n", h.c_str());
+        return std::nullopt;
+    }
+    return load_session(p, p.runs() / hits[0], nullptr);
+}
+
+int rec_list(const Project& p, const std::string& graph, std::optional<std::int64_t> since, bool json) {
+    std::vector<FileInfo> loose;
+    auto all = sessions(p, &loose);
+    std::vector<const Session*> shown;
+    for (const auto& s : all)
+        if ((graph.empty() || s.graph == graph) && (!since || s.start >= *since)) shown.push_back(&s);
+    if (json) {
+        std::string o = "{\"sessions\":[";
+        for (std::size_t i = 0; i < shown.size(); ++i) {
+            const Session& s = *shown[i];
+            const auto [a, b] = span_of(s);
+            o += i ? "," : "";
+            o += "{\"session\":" + json_str(s.id) + ",\"dir\":" + json_str(s.dir) + ",\"start\":" + json_str(iso_time(s.start)) +
+                 ",\"graph\":" + json_str(s.graph) + ",\"boxes\":{";
+            bool first = true;
+            for (const auto& [box, n] : boxes_of(s)) {
+                o += (first ? "" : ",") + json_str(box) + ":" + std::to_string(n);
+                first = false;
+            }
+            o += "},\"length_s\":" + std::to_string(b > a ? (b - a) / 1e9 : 0.0) + ",\"size\":" + std::to_string(s.size) +
+                 ",\"git\":" + json_str(git_of(s)) + ",\"state\":" + json_str(state_of(s)) +
+                 ",\"changed\":" + (s.changed ? "true" : "false") + ",\"note\":" + json_str(first_line(s.notes)) + "}";
+        }
+        o += "],\"unsessioned\":[";
+        for (std::size_t i = 0; i < loose.size(); ++i)
+            o += std::string(i ? "," : "") + "{\"path\":" + json_str(loose[i].path) +
+                 ",\"time\":" + json_str(iso_time(mtime(loose[i].path))) + ",\"size\":" + std::to_string(loose[i].size) + "}";
+        std::printf("%s]}\n", o.c_str());
+        return 0;
+    }
+    if (shown.empty() && loose.empty()) {
+        std::printf("no recordings under %s\n", p.runs().c_str());
+        return 0;
+    }
+    std::vector<std::vector<std::string>> rows{{"SESSION", "START", "GRAPH", "BOXES", "LENGTH", "SIZE", "GIT", "STATE", "NOTE"}};
+    for (const Session* s : shown) {
+        const auto [a, b] = span_of(*s);
+        std::string boxes;
+        for (const auto& [box, n] : boxes_of(*s)) boxes += (boxes.empty() ? "" : ",") + box + (n > 1 ? "×" + std::to_string(n) : "");
+        std::string state = state_of(*s);
+        if (s->changed) state += ",changed";
+        rows.push_back({s->id, fmt_time(s->start), s->graph, boxes.empty() ? "-" : boxes, b > a ? fmt_length((b - a) / 1e9) : "-",
+                        fmt_size(s->size), git_of(*s).empty() ? "-" : git_of(*s), state, first_line(s->notes)});
+    }
+    print_table(rows);
+    for (const Session* s : shown)
+        if (s->interrupted && !s->recording)
+            std::printf("  %s was cut off: fw rec recover %s\n", s->id.c_str(), s->id.c_str());
+    if (!loose.empty()) {
+        std::printf("\nwithout a session:\n");
+        std::error_code ec;
+        for (const auto& f : loose)
+            std::printf("  %s  %s  %s\n", fmt_time(mtime(f.path)).c_str(),
+                        fs::relative(f.path, p.root, ec).string().c_str(), fmt_size(f.size).c_str());
+    }
+    return 0;
+}
+
+int rec_show(const Project& p, const std::string& arg, bool json) {
+    auto s = find_session(p, arg);
+    if (!s) return 1;
+    const FileInfo* any = s->files.empty() ? nullptr : &s->files[0];
+    auto run = [&](const char* k) {
+        if (!any) return std::string();
+        auto it = any->run.find(k);
+        return it == any->run.end() ? std::string() : it->second;
+    };
+    // The graph and trees, once each (every box of the session carries them)
+    std::map<std::string, std::string> recorded;  // attachment name -> same / changed / missing
+    for (const auto& f : s->files)
+        for (const auto& a : f.attachments)
+            if (!recorded.count(a.name) && (a.name.rfind("graph/", 0) == 0 || a.name.rfind("trees/", 0) == 0))
+                recorded[a.name] = compare(p, a);
+    if (json) {
+        std::string o = "{\"session\":" + json_str(s->id) + ",\"dir\":" + json_str(s->dir) + ",\"start\":" +
+                        json_str(iso_time(s->start)) + ",\"graph\":" + json_str(s->graph) + ",\"state\":" + json_str(state_of(*s)) +
+                        ",\"git_commit\":" + json_str(run("git_commit")) + ",\"git_dirty\":" + json_str(run("git_dirty")) +
+                        ",\"fw_version\":" + json_str(run("fw_version")) + ",\"abi\":" + json_str(run("abi")) + ",\"files\":[";
+        for (std::size_t i = 0; i < s->files.size(); ++i) {
+            const auto& f = s->files[i];
+            o += std::string(i ? "," : "") + "{\"path\":" + json_str(f.path) + ",\"box\":" + json_str(f.run.count("box") ? f.run.at("box") : "") +
+                 ",\"run_id\":" + json_str(f.run.count("run_id") ? f.run.at("run_id") : "") + ",\"size\":" + std::to_string(f.size) +
+                 ",\"state\":" + json_str(state_of(f)) + ",\"start_ns\":" + std::to_string(f.start_ns) +
+                 ",\"end_ns\":" + std::to_string(f.end_ns) + ",\"channels\":{";
+            bool first = true;
+            for (const auto& [t, n] : f.channels) {
+                o += (first ? "" : ",") + json_str(t) + ":" + std::to_string(n);
+                first = false;
+            }
+            o += "}}";
+        }
+        o += "],\"sources\":{";
+        bool first = true;
+        for (const auto& [n, c] : recorded) {
+            o += (first ? "" : ",") + json_str(n) + ":" + json_str(c);
+            first = false;
+        }
+        std::printf("%s},\"notes\":%s}\n", o.c_str(), json_str(s->notes).c_str());
+        return 0;
+    }
+    std::printf("session  %s\n", s->id.c_str());
+    std::printf("started  %s\n", fmt_time(s->start, true).c_str());
+    std::printf("graph    %s\n", s->graph.c_str());
+    std::printf("state    %s\n", state_of(*s).c_str());
+    if (!run("git_commit").empty())
+        std::printf("git      %s%s\n", run("git_commit").c_str(), run("git_dirty") == "true" ? " (with uncommitted changes)" : "");
+    if (any) std::printf("fw       %s, ABI %s%s\n", run("fw_version").c_str(), run("abi").c_str(), run("sim_time") == "true" ? ", sim time" : "");
+    std::printf("size     %s\n", fmt_size(s->size).c_str());
+    std::printf("\nrecordings:\n");
+    if (s->files.empty()) std::printf("  (none)\n");
+    for (const auto& f : s->files) {
+        std::string len = f.summary && f.end_ns > f.start_ns ? fmt_length((f.end_ns - f.start_ns) / 1e9) : "-";
+        std::printf("  %s  box %s  run %s  %s  %s  %s\n", fs::path(f.path).filename().c_str(),
+                    f.run.count("box") ? f.run.at("box").c_str() : "?", f.run.count("run_id") ? f.run.at("run_id").c_str() : "?",
+                    fmt_size(f.size).c_str(), len.c_str(), state_of(f).c_str());
+        for (const auto& [t, n] : f.channels) std::printf("      %-48s %llu\n", t.c_str(), static_cast<unsigned long long>(n));
+        if (f.partial && !f.recording) std::printf("      cut off: fw rec recover %s\n", s->id.c_str());
+    }
+    if (!recorded.empty()) {
+        std::printf("\ngraph and trees (against the project now):\n");
+        for (const auto& [n, c] : recorded) std::printf("  %-48s %s\n", n.c_str(), c.c_str());
+    }
+    if (!s->notes.empty()) std::printf("\nnotes:\n%s%s", s->notes.c_str(), s->notes.back() == '\n' ? "" : "\n");
+    return 0;
+}
+
+// Lists what removing these sessions frees; with yes, removes them (S1b-9)
+int remove_sessions(const std::vector<Session>& gone, bool yes) {
+    std::uint64_t total = 0;
+    int skipped = 0;
+    for (const auto& s : gone) {
+        if (s.recording) {
+            std::printf("skip %s: still recording\n", s.id.c_str());
+            ++skipped;
+            continue;
+        }
+        std::printf("%s %s  (%s)\n", yes ? "remove" : "would remove", s.dir.c_str(), fmt_size(s.size).c_str());
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(s.dir, ec), e; !ec && it != e; it.increment(ec))
+            if (it->is_regular_file(ec)) std::printf("  %s\n", fs::relative(it->path(), s.dir, ec).c_str());
+        total += s.size;
+    }
+    if (gone.size() == static_cast<std::size_t>(skipped)) {
+        if (gone.empty()) std::printf("nothing to remove\n");
+        return skipped ? 1 : 0;
+    }
+    if (!yes) {
+        std::printf("%s in all; nothing removed: add --yes to remove\n", fmt_size(total).c_str());
+        return 0;
+    }
+    int failed = 0;
+    for (const auto& s : gone) {
+        if (s.recording) continue;
+        std::error_code ec;
+        fs::remove_all(s.dir, ec);
+        if (ec) {
+            std::fprintf(stderr, "fw rec: cannot remove %s: %s\n", s.dir.c_str(), ec.message().c_str());
+            ++failed;
+        }
+    }
+    std::printf("removed %s\n", fmt_size(total).c_str());
+    return failed || skipped ? 1 : 0;
+}
+
+int rec_prune(const Project& p, std::optional<std::int64_t> older, std::optional<long> keep, const std::string& graph, bool yes) {
+    auto all = sessions(p, nullptr);  // newest first
+    std::vector<Session> gone;
+    long kept = 0;
+    for (auto& s : all) {
+        if (!graph.empty() && s.graph != graph) continue;
+        bool drop = false;
+        if (keep) drop = kept++ >= *keep;
+        if (older && s.start < *older) drop = true;
+        if (drop) gone.push_back(std::move(s));
+    }
+    return remove_sessions(gone, yes);
+}
+
+int rec_recover(const Project& p, const std::string& arg) {
+    auto s = find_session(p, arg);
+    if (!s) return 1;
+    int failed = 0, done = 0;
+    for (const auto& f : s->files) {
+        if (!f.partial) continue;
+        if (f.recording) {
+            std::fprintf(stderr, "fw rec: %s is still being recorded\n", f.path.c_str());
+            ++failed;
+            continue;
+        }
+        const auto r = recover(f.path);
+        if (!r.error.empty()) {
+            std::fprintf(stderr, "fw rec: %s\n", r.error.c_str());
+            ++failed;
+            continue;
+        }
+        ++done;
+        std::printf("recovered %s: %llu messages, %llu bytes of the cut-off tail dropped\n", r.out.c_str(),
+                    static_cast<unsigned long long>(r.messages), static_cast<unsigned long long>(r.dropped_bytes));
+    }
+    if (!done && !failed) std::printf("nothing to recover in %s\n", s->id.c_str());
+    return failed ? 1 : 0;
+}
+
+int rec_note(const Project& p, const std::string& arg, const std::string& text) {
+    auto s = find_session(p, arg);
+    if (!s) return 1;
+    const std::time_t t = std::time(nullptr);
+    std::tm tm{};
+    localtime_r(&t, &tm);
+    char stamp[32];
+    std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M", &tm);
+    std::string one = text;
+    std::replace(one.begin(), one.end(), '\n', ' ');
+    std::ofstream f(fs::path(s->dir) / "notes.md", std::ios::app | std::ios::binary);
+    f << "- " << stamp << " " << one << "\n";
+    if (!f.flush()) {
+        std::fprintf(stderr, "fw rec: cannot write %s/notes.md\n", s->dir.c_str());
+        return 1;
+    }
+    return 0;
+}
+
+int rec_usage() {
+    std::fprintf(stderr,
+                 "usage: fw rec list [--graph <name>] [--since <time>] [--json]\n"
+                 "       fw rec show <session> [--json]\n"
+                 "       fw rec note <session> <text>\n"
+                 "       fw rec recover <session>\n"
+                 "       fw rec rm <session> [--yes]\n"
+                 "       fw rec prune (--older-than <time> | --keep <n>) [--graph <name>] [--yes]\n"
+                 "         (time: 2026-11-10, 2026-11-10T08:00, or back from now: 30m, 2h, 3d, 1w;\n"
+                 "          session: its name or a unique prefix; options: --root <project>)\n");
+    return 2;
+}
+
+}  // namespace
+
+int rec_command(int argc, char** argv, const std::string& default_root) {
+    if (argc < 1) return rec_usage();
+    const std::string sub = argv[0];
+    std::vector<std::string> args;
+    std::string root = default_root, graph;
+    bool json = false, yes = false;
+    std::optional<std::int64_t> since, older;
+    std::optional<long> keep;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        auto value = [&]() -> const char* { return i + 1 < argc ? argv[++i] : nullptr; };
+        const char* v = nullptr;
+        if (a == "--json") json = true;
+        else if (a == "--yes") yes = true;
+        else if (a == "--root" && (v = value())) root = v;
+        else if (a == "--graph" && (v = value())) graph = v;
+        else if ((a == "--since" || a == "--older-than") && (v = value())) {
+            auto t = parse_when(v);
+            if (!t) {
+                std::fprintf(stderr, "fw rec: cannot read the time '%s' (2026-11-10, 2026-11-10T08:00, 2h, 3d)\n", v);
+                return 2;
+            }
+            (a == "--since" ? since : older) = t;
+        } else if (a == "--keep" && (v = value())) {
+            char* end = nullptr;
+            const long n = std::strtol(v, &end, 10);
+            if (!*v || *end || n < 0) return rec_usage();
+            keep = n;
+        } else if (a.empty() || a[0] != '-' || sub == "note") args.push_back(a);
+        else return rec_usage();
+    }
+    if (root.empty()) {
+        std::fprintf(stderr, "fw rec: no package.xml above this folder; give the project with --root\n");
+        return 2;
+    }
+    Project p{root};
+    if (sub == "list" && args.empty()) return rec_list(p, graph, since, json);
+    if (sub == "show" && args.size() == 1) return rec_show(p, args[0], json);
+    if (sub == "note" && args.size() >= 2) {
+        std::string text;
+        for (std::size_t i = 1; i < args.size(); ++i) text += (i > 1 ? " " : "") + args[i];
+        return rec_note(p, args[0], text);
+    }
+    if (sub == "recover" && args.size() == 1) return rec_recover(p, args[0]);
+    if (sub == "rm" && args.size() == 1) {
+        auto s = find_session(p, args[0]);
+        if (!s) return 1;
+        return remove_sessions({*s}, yes);
+    }
+    if (sub == "prune" && args.empty() && (older || keep)) return rec_prune(p, older, keep, graph, yes);
+    return rec_usage();
+}
+
+int bt_trace_command(int argc, char** argv) {
+    std::string file, block;
+    std::optional<double> at;
+    bool json = false;
+    for (int i = 0; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--json") json = true;
+        else if (a == "--block" && i + 1 < argc) block = argv[++i];
+        else if (a == "--at" && i + 1 < argc) {
+            char* end = nullptr;
+            const double v = std::strtod(argv[++i], &end);
+            if (end == argv[i] || *end) {
+                std::fprintf(stderr, "fw bt trace: --at takes seconds from the block's first trace, e.g. 12.5\n");
+                return 2;
+            }
+            at = v;
+        } else if (file.empty() && !a.empty() && a[0] != '-') file = a;
+        else {
+            std::fprintf(stderr, "usage: fw bt trace <file.mcap> [--block <name>] [--at <seconds>] [--json]\n");
+            return 2;
+        }
+    }
+    if (file.empty()) {
+        std::fprintf(stderr, "usage: fw bt trace <file.mcap> [--block <name>] [--at <seconds>] [--json]\n");
+        return 2;
+    }
+    std::string error;
+    const auto trees = trace_at(file, block, at, &error);
+    if (trees.empty()) {
+        std::fprintf(stderr, "fw bt trace: %s\n", error.c_str());
+        return 1;
+    }
+    if (!error.empty()) std::fprintf(stderr, "fw bt trace: %s\n", error.c_str());
+    if (json) {
+        std::string o = "[";
+        for (std::size_t k = 0; k < trees.size(); ++k) {
+            const auto& t = trees[k];
+            o += std::string(k ? "," : "") + "{\"box\":" + json_str(t.box) + ",\"block\":" + json_str(t.block) +
+                 ",\"tree\":" + json_str(t.tree) + ",\"tree_sha256\":" + json_str(t.tree_sha256) +
+                 ",\"tick_seq\":" + std::to_string(t.tick_seq) + ",\"stamp\":" + fmt_stamp(t.stamp_ns) +
+                 ",\"at\":" + fmt_stamp(t.stamp_ns - t.origin_ns) + ",\"segment\":" + std::to_string(t.segment) +
+                 ",\"segments\":" + std::to_string(t.segments) + ",\"known\":" + (t.known ? "true" : "false") +
+                 ",\"gap_after\":" + std::to_string(t.gap_after) + ",\"root_since\":" + std::to_string(t.root_since) +
+                 ",\"checked\":" + std::to_string(t.checked) + ",\"mismatched\":" + std::to_string(t.mismatched) + ",\"nodes\":[";
+            for (std::size_t n = 0; n < t.status.size(); ++n) {
+                o += std::string(n ? "," : "") + "{\"path\":" + json_str(n < t.path.size() ? t.path[n] : "") +
+                     ",\"kind\":" + json_str(n < t.kind.size() ? t.kind[n] : "") +
+                     ",\"parent\":" + std::to_string(n < t.parent.size() ? t.parent[n] : -1) +
+                     ",\"status\":" + json_str(status_name(t.status[n])) + ",\"result\":" + json_str(status_name(t.result[n])) +
+                     ",\"last_tick\":" + std::to_string(t.last_tick[n]) + ",\"ticked\":" + (t.ticked[n] ? "true" : "false") + "}";
+            }
+            o += "]}";
+        }
+        std::printf("%s]\n", o.c_str());
+        return 0;
+    }
+    for (std::size_t k = 0; k < trees.size(); ++k) {
+        const auto& t = trees[k];
+        if (k) std::printf("\n");
+        std::printf("%s/%s  tick %llu  stamp %s (+%s s)  activate %d of %d", t.box.c_str(), t.block.c_str(),
+                    static_cast<unsigned long long>(t.tick_seq), fmt_stamp(t.stamp_ns).c_str(),
+                    fmt_stamp(t.stamp_ns - t.origin_ns).c_str(), t.segment, t.segments);
+        if (t.root_since) std::printf("  root RUNNING since tick %llu", static_cast<unsigned long long>(t.root_since));
+        std::printf("\n");
+        if (!t.tree.empty()) std::printf("tree %s\n", t.tree.c_str());
+        if (!t.known) {
+            if (t.gap_after) std::printf("data missing after tick %llu: the state is unknown until the next checkpoint\n",
+                                         static_cast<unsigned long long>(t.gap_after));
+            else std::printf("no checkpoint yet at this time: the state is unknown\n");
+            if (t.status.empty()) continue;
+            std::printf("(the last known state follows)\n");
+        }
+        if (t.mismatched)
+            std::printf("warning: %llu of %llu checkpoints differ from the state rebuilt from the traces\n",
+                        static_cast<unsigned long long>(t.mismatched), static_cast<unsigned long long>(t.checked));
+        std::vector<std::vector<std::string>> rows{{"NODE", "KIND", "STATUS", "RESULT", "LAST TICK", ""}};
+        for (std::size_t n = 0; n < t.status.size(); ++n) {
+            int depth = 0;
+            for (std::int32_t q = n < t.parent.size() ? t.parent[n] : -1; q >= 0 && depth < 64;
+                 q = static_cast<std::size_t>(q) < t.parent.size() ? t.parent[q] : -1)
+                ++depth;
+            std::string name = n < t.path.size() ? t.path[n] : "#" + std::to_string(n);
+            const auto slash = name.rfind('/');
+            if (slash != std::string::npos && slash + 1 < name.size()) name = name.substr(slash + 1);
+            rows.push_back({std::string(2 * depth, ' ') + name, n < t.kind.size() ? t.kind[n] : "",
+                            status_name(t.status[n]), t.last_tick[n] ? status_name(t.result[n]) : "-",
+                            t.last_tick[n] ? std::to_string(t.last_tick[n]) : "-", t.ticked[n] ? "*" : ""});
+        }
+        print_table(rows);
+    }
+    return 0;
+}
+
+}  // namespace fw::rec

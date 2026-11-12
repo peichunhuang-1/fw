@@ -1,0 +1,7 @@
+**
+!dist/extension.js
+!dist/webview.js
+!dist/webview.css
+!dist/wasm-zstd.wasm
+!dist/wasm-lz4.wasm
+!package.json

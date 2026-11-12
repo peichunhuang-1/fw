@@ -1595,7 +1595,7 @@ resources:
 | 想看什麼 | 方法 |
 |---|---|
 | `.msg` 型別的輸出 | tap：`{ output: tracking.state, publish: true }` → `/fw/tap/<框>/<block>/<埠>` |
-| 錄成 mcap | tap 加 `record: true`，框要設 `tap_record: out://taps/{box}-{start}.mcap` |
+| 錄成 mcap | tap 加 `record: true`，框要設 `tap_record: true`（寫到 `out/runs/<session>/<box>-<run>.mcap`） |
 | 行程內型別的輸出 | 在型別註冊加 `VIEW`，用法同上 |
 | 資源 | `{ resource: atlas, period: 5s, publish: true }`，型別要有 `VIEW`。沒有寫入的週期會跳過 |
 | 每個 block 的速率、丟棄 | 編輯器點 block 看詳情面板（`usage.md` 第 8 節） |
@@ -1699,7 +1699,7 @@ boxes:
   slam:
     workers: 4
     stop_timeout: 60s
-    tap_record: out://taps/{box}-{start}.mcap
+    tap_record: true
     blocks:
       cam:      { driver: stereo_camera }
       imu:      { driver: imu }
@@ -1857,7 +1857,7 @@ boxes:
   slam:
     workers: 4
     stop_timeout: 60s
-    tap_record: out://taps/{box}-{start}.mcap
+    tap_record: true
     blocks:
       bag:      { driver: slam_bag, file: bags://corridor.mcap,
                   topics: { left: /fw/tap/slam/cam/left, right: /fw/tap/slam/cam/right, imu: /fw/tap/slam/imu/imu } }
@@ -1944,7 +1944,7 @@ boxes:
   slam:
     workers: 4
     stop_timeout: 60s
-    tap_record: out://taps/{box}-{start}.mcap
+    tap_record: true
     blocks:
       bag:      { driver: slam_bag, file: bags://corridor.mcap,
                   topics: { left: /fw/tap/slam/cam/left, right: /fw/tap/slam/cam/right, imu: /fw/tap/slam/imu/imu } }

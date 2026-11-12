@@ -1,0 +1,9 @@
+version: 1
+blackboard:
+  goal: { type: fw/int32, init: 0 }
+root:
+  Sequence:
+    name: main
+    children:
+      - AlwaysSuccess: { name: ok }
+      - SubTree: { tree: trees/replay_sub.tree.yaml, name: s, x: "{goal}" }

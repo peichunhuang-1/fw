@@ -76,7 +76,7 @@ boxes:
     connect_timeout: 4s
     stats_window: 500ms
     detection_min_samples: 30
-    tap_record: out://taps/{box}-{start}.mcap
+    tap_record: true
     tap_queue: 64
     on_crash: restart
     restart_backoff: 2s
@@ -122,7 +122,7 @@ taps:
     const auto& slam = g.boxes.at("slam");
     CHECK(slam.workers == 6 && slam.stop_timeout == std::chrono::seconds(60) &&
           slam.stats_window == std::chrono::milliseconds(500) && slam.detection_min_samples == 30 && slam.tap_queue == 64);
-    CHECK(slam.tap_record == "out://taps/{box}-{start}.mcap");  // an out:// file (§4.10)
+    CHECK(slam.tap_record);  // true / false (§6 M9 R2)
     CHECK(slam.priority.realtime == 80 && !slam.priority.nice && slam.priority.cpus == std::vector<int>({2, 3}) &&
           slam.priority.lock_memory);
     CHECK(g.boxes.at("io").priority.nice == -5 && g.boxes.at("io").workers == 2);
@@ -261,6 +261,19 @@ TEST_CASE(required_keys_and_version) {
     CHECK(has(r.errors, "no package.xml in this folder or above"));
 }
 
+TEST_CASE(tap_record_and_checkpoint_keys) {  // §6 M9 R2, C4
+    Project p;
+    auto r = fw::parse_graph_text("version: 1\nros_distro: humble\nboxes: { a: { tap_record: 'out://taps/{box}.mcap' } }\n", p.graph());
+    CHECK(has(r.errors, "tap_record is true or false") && has(r.errors, "write tap_record: true instead of 'out://taps/{box}.mcap'"));
+    r = fw::parse_graph_text("version: 1\nros_distro: humble\nboxes: { a: { tap_record: maybe } }\n", p.graph());
+    CHECK(!r.errors.empty());
+    r = fw::parse_graph_text("version: 1\nros_distro: humble\nboxes: { a: { tap_record: true } }\n"
+                             "taps:\n  - { trace: nav, record: true, checkpoint: 1s }\n", p.graph());
+    CHECK(r.graph && r.graph->spec.taps.size() == 1 && r.graph->spec.taps[0].checkpoint == std::chrono::seconds(1) &&
+          r.graph->spec.boxes.at("a").tap_record);
+    if (r.graph) CHECK(r.graph->spec.file_sha256 == r.graph->sha256 && !r.graph->spec.file_text.empty());
+}
+
 TEST_CASE(resource_policy) {  // §4.4 (M4 S5)
     Project p;
     auto r = fw::parse_graph_text(R"(version: 1
@@ -353,7 +366,11 @@ TEST_CASE(launch_file_text) {
     };
     CHECK(has_text("GRAPH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'live.graph.yaml')"));
     CHECK(has_text("GRAPH_SHA256 = '" + r.graph->sha256 + "'"));
-    CHECK(has_text("_box('io', '10.0'),\n        _box('slam', '65.0'),"));  // stop_timeout + 5 s; default 5 s
+    CHECK(has_text("_box('io', '10.0', session),\n        _box('slam', '65.0', session),"));  // stop_timeout + 5 s
+    // Sessions (§6 M9 R1, S1-10): out/runs relative to the launch file, made with an atomic mkdir
+    CHECK(has_text("RUNS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../out/runs')"));
+    CHECK(has_text("GRAPH_NAME = 'live'") && has_text("os.mkdir(os.path.join(RUNS, name))") &&
+          has_text("additional_env={'FW_SESSION': session}") && has_text("atexit.register(_remove_if_empty"));
     CHECK(has_text("JOB = False") && has_text("FW_LAUNCH_STATUS"));  // exit codes recorded in both modes
     CHECK(has_text("FindExecutable(name='fw_container')"));
     CHECK(launch.find(p.root.string()) == std::string::npos);  // no absolute path

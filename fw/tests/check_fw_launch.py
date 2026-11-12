@@ -78,7 +78,7 @@ check(r.returncode == 1 and "unknown key 'worker'" in r.stderr and not os.path.e
 r = subprocess.run([fw, "launch", graph, "--no-run"], capture_output=True, text=True, env=env)
 check(r.returncode == 0 and os.path.isfile(launch), "fw launch --no-run: %d %s %s" % (r.returncode, r.stdout, r.stderr))
 text = open(launch).read() if os.path.isfile(launch) else ""
-check("_box('back', '10.0')" in text and "_box('front', '20.0')" in text, "stop seconds:\n" + text)
+check("_box('back', '10.0', session)" in text and "_box('front', '20.0', session)" in text, "stop seconds:\n" + text)
 check(scratch not in text and "'e2e.graph.yaml'" in text, "no absolute path:\n" + text)
 
 # A run: fw launch hands over to ros2 launch
@@ -189,6 +189,11 @@ check("created 1 thread" not in log and "thread(s) in its constructor" not in lo
       "no thread warning from the executor's own threads:\n" + log[-3000:])
 node.destroy_node()
 rclpy.shutdown()
+
+# Sessions (§6 M9 R1, S1-10): the launch made out/runs/<session> and, as nothing was recorded, removed it at exit
+runs = os.path.join(project, "out", "runs")
+check(os.path.isdir(runs) and os.listdir(runs) == [], "an empty session folder is removed: %s" %
+      (os.listdir(runs) if os.path.isdir(runs) else "no out/runs"))
 
 # The graph changed after the launch file was written: the boxes refuse to start
 open(graph, "w").write(graph_text + "# changed\n")

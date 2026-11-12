@@ -134,7 +134,7 @@ fw::Container::Options options(Logs& logs, Sink& sink) {
 fw::GraphSpec chain() {
     fw::GraphSpec g;
     g.root = "/tmp/fw-taps";
-    g.box("b").tap_record = "out://b.mcap";
+    g.box("b").tap_record = true;
     g.add("r", "relay_w", "b").add("v", "relay_v", "b");
     g.connect("r.y", "v.x");
     return g;
@@ -277,7 +277,7 @@ TEST_CASE(tap_problems) {
         CHECK(has(e, "tap: output 'p.y' carries the in-process type 'fw/int32' (no .msg form); to tap it, declare a view: "
                      "FW_REGISTER_TYPE(<the type>, \"fw/int32\", VIEW(SomeMsg, &to_msg))"));
         CHECK(has(e, "tap: output 'n.y': block type 'relay_n' was built without ROS 2"));
-        CHECK(has(e, "tap: output 'r.y': recording needs a tap_record, and box 'b' has none"));
+        CHECK(has(e, "tap: output 'r.y': recording needs tap_record: true, and box 'b' does not set it"));
         CHECK(has(e, "tap 'q.y': unknown block 'q'"));
         CHECK(has(e, "tap 'bad': outputs are written block.port"));
     }
@@ -295,7 +295,7 @@ TEST_CASE(tap_problems) {
         CHECK(errors(g).empty());
         fw::Container c(g, {nullptr, {}, "b"});
         CHECK(c.configure() == fw::Result::ok);
-        CHECK(has({c.set_tap("r.y", true, true)}, "recording needs a tap_record"));
+        CHECK(has({c.set_tap("r.y", true, true)}, "recording needs tap_record: true"));
         CHECK(has({c.set_tap("p.y", false, true)}, "carries the in-process type 'fw/int32'"));
         c.shutdown();
     }

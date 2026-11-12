@@ -114,6 +114,7 @@ export interface NodeLive {
   exceptions: number;
   meanNs: number;  // leaves: time in their handlers per tick
   maxNs: number;
+  lastTick?: number;  // a replay's (§6 M9 S3-6): the tick seq it was last ticked by
 }
 
 export interface KeyLive {
@@ -124,6 +125,7 @@ export interface KeyLive {
   stamp: number;
   value: string;  // empty: an in-process type (no text)
   tap: TapState;
+  recorded?: boolean;  // a replay's: false when its key tap is not in the recording (S3-7)
 }
 
 export interface TreeLive {
@@ -136,6 +138,8 @@ export interface TreeLive {
   nodes: Record<string, NodeLive>;  // by instance name within this file
   keys: Record<string, KeyLive>;    // by key name within this file
   refused: { slot: string; which: TapRefused["which"]; why: string }[];  // key taps refused until the box next starts
+  // A recording at the fw viewer's cursor (§6 M9 S3), not what runs: no counts, times, taps
+  replay?: { known: boolean; gapAfter: number; tick: number; segment: number; segments: number; rootSince: number; hasTicked: boolean };
 }
 
 export const keyTapTarget = (block: string, slot: string) => `${block}._key/${slot}`;

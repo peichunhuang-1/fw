@@ -9,7 +9,7 @@ STAGE=/stage
 VERSION=$(sed -n 's/^project(fw VERSION \([0-9.]*\).*/\1/p' /src/CMakeLists.txt)
 ARCH=$(dpkg --print-architecture)
 rm -rf /w "$STAGE" && mkdir -p /w "$STAGE"
-tar -C /src --exclude=./build --exclude=./build-tsan --exclude=./build-base --exclude=./editor -cf - . | tar -C /w -xf -
+tar -C /src --exclude=./build --exclude=./build-tsan --exclude=./build-base --exclude=./editor --exclude=./viewer -cf - . | tar -C /w -xf -
 
 # fw_msgs (the cross-box envelope and EOS state), into the same prefix
 cmake -S /w/fw_msgs -B /w/b_msgs -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PREFIX -DBUILD_TESTING=OFF > /w/msgs.log 2>&1 \

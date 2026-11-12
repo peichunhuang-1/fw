@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <ctime>
 #include <deque>
+#include <filesystem>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -31,6 +32,8 @@
 #include "model.hpp"
 #include "stats.hpp"
 #include "sync_match.hpp"
+#include "recording.hpp"
+#include "sha256.hpp"
 #include "tap_ring.hpp"
 #include "threads.hpp"
 #include "fw/data_file.hpp"
@@ -249,13 +252,24 @@ struct HandlerRt {
 };
 
 struct ResourceRt;
+struct BehaviorRt;
 
 // A tapped output, or a tapped resource (§4.10)
 struct TapRt {
     std::size_t index = 0;
+    // A behavior block's trace, tree info or checkpoint tap (§6 M9 S1-4): a drop asks for a checkpoint
+    BehaviorRt* bt = nullptr;
+    bool bt_info = false;
     TapEndpoint ep;                  // flags below are the current ones
     const WireCodec* codec = nullptr;
     std::atomic<bool> record{false}, publish{false};
+    std::atomic<bool> stream{false};  // to fw_agent (§6 M9 L1)
+    Container::StreamKind skind = Container::StreamKind::output;  // what streams it, by what name (set_stream)
+    std::string sname;
+    bool on() const {
+        return record.load(std::memory_order_relaxed) || publish.load(std::memory_order_relaxed) ||
+               stream.load(std::memory_order_relaxed);
+    }
     internal::Counter queued, written, dropped, failed, stamp_invalid, bytes;
     std::atomic<bool> drop_logged{false}, fail_logged{false};
     // A resource tap: sampled every period_ns on the ROS clock (next_ns: the next sample, 0: start again); a sample
@@ -264,6 +278,7 @@ struct TapRt {
     std::atomic<std::int64_t> period_ns{0}, next_ns{0};
     std::uint64_t last_change = ~std::uint64_t{0};
     internal::Counter sampled, unchanged;
+    std::atomic<bool> resample{false};  // the next sample is taken even when unchanged (a new stream watcher)
 };
 
 struct OutputRt {
@@ -371,6 +386,15 @@ struct BehaviorRt {
     // Taps (§4.13): made at most once per configure (like OutputRt::tap); on while record or publish
     std::atomic<TapRt*> trace{nullptr}, info{nullptr};
     std::vector<std::atomic<TapRt*>> key_taps;  // per slot
+    std::atomic<TapRt*> checkpoint{nullptr};    // with trace and info (§6 M9 C1)
+    std::atomic<std::int64_t> checkpoint_ns{3'000'000'000};  // the checkpoint period, ROS clock (C4; default 3s)
+    // Asked of the tree's thread (S1-3, S1-4, S1-7): the trace tap turned on, key taps turned on (key_resend per
+    // slot), tapped trace data was dropped (resend_info: the tree info was)
+    std::atomic<bool> want_tap_on{false}, want_keys{false}, resync{false}, resend_info{false};
+    std::vector<std::atomic<bool>> key_resend;
+    // The tree's thread only
+    std::int64_t last_checkpoint_ns = 0;  // the stamp of the last checkpoint
+    bool mute_keys = false;               // activate: its key writes are sent once afterwards (S1-7)
     // Per slot: a port using it, for key taps and the statistics' value text
     struct SlotPort {
         TypeId wire, view;
@@ -598,6 +622,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::function<void(std::size_t, const AnyMsg&)> ros_egress;
     std::function<std::function<void()>(std::size_t, const AnyMsg&, RosCallDone)> ros_call;
     std::function<void(std::size_t, const TapEndpoint&, const AnyMsg&, const std::uint8_t*, std::size_t)> tap_sink;
+    std::mutex stream_mu;  // held while stream_sink runs
+    std::function<void(const Container::StreamItem&)> stream_sink;
 
     // Taps (§4.10): entries live from configure to cleanup (pointers stay valid); one tap thread per box
     std::mutex tap_mu;
@@ -605,7 +631,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     struct TapItem {
         TapRt* tap = nullptr;
         AnyMsg msg;
-        bool record = false, publish = false;
+        bool record = false, publish = false, stream = false;
     };
     // The tap queue is lock-free for senders (§4.10): a worker never waits for the tap thread, whatever its
     // priority. tq_mu and the condition variables are only for the tap thread and for waiting on it.
@@ -1226,6 +1252,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::vector<std::optional<AnyMsg>> execute(Work& w) {
         BlockRt& b = *w.b;
         if (b.bt && w.snapshot_tree) {  // the statistics asked while the tree was idle (§4.13 T2)
+            tree_taps(b, clock->now(), false);
             if (b.bt->want_snapshot.exchange(false)) tree_snapshot(b);
             std::lock_guard<std::mutex> lk(b.mu);
             if (b.running == 1) b.running_h = -1;
@@ -1343,7 +1370,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         Context* context() override { return ctx_; }
         bool tracing() override {
             const TapRt* t = b_.bt->trace.load(std::memory_order_acquire);
-            return t && (t->record.load(std::memory_order_relaxed) || t->publish.load(std::memory_order_relaxed));
+            return t && t->on();
         }
         void leaf_error(std::size_t n, LeafError kind, const std::string& what) override {
             const std::string msg = "leaf '" + b_.bt->plan->nodes[n].path + "' (" + b_.bt->plan->nodes[n].type + ") " + what;
@@ -1391,8 +1418,12 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             }
         }
         void key_written(std::size_t slot, const AnyMsg& v) override {
-            if (!v || slot >= b_.bt->key_taps.size()) return;
-            if (TapRt* t = b_.bt->key_taps[slot].load(std::memory_order_acquire)) c_.tap(*t, v);
+            if (!v || slot >= b_.bt->key_taps.size() || b_.bt->mute_keys) return;
+            if (TapRt* t = b_.bt->key_taps[slot].load(std::memory_order_acquire)) {
+                AnyMsg m = v;
+                m.stamp = stamp_;  // when it became the key's value: the tick's stamp (§6 M9 S1-8)
+                c_.tap(*t, m);
+            }
         }
 
     private:
@@ -1466,7 +1497,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         }
         host.end();
         auto changes = bt.exec->take_trace();
-        if (TapRt* t = bt.trace.load(std::memory_order_acquire); t && (t->record || t->publish)) {
+        auto ticked = bt.exec->take_ticked();
+        if (TapRt* t = bt.trace.load(std::memory_order_acquire); t && t->on()) {
             auto m = std::make_shared<BtTrace>();
             m->tick_seq = bt.exec->tick_seq();
             m->stamp = stamp;
@@ -1474,8 +1506,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 m->node.push_back(n);
                 m->status.push_back(s);
             }
+            m->ticked = std::move(ticked);
             tap(*t, AnyMsg{type_id<BtTrace>(), stamp, nullptr, std::move(m)});
         }
+        tree_taps(b, stamp, !halt);
         if (bt.want_snapshot.exchange(false)) tree_snapshot(b);
         const auto next = bt.exec->next_deadline();
         bool kick = false;
@@ -1494,8 +1528,14 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     // ticking (EOS, its inputs stopped) is not left with an old one. Counted before sources_on is read: deactivate
     // turns that off and then waits for nothing to be outstanding, so the item never runs into its lifecycle.
     void ask_snapshot(BlockRt& b) {
+        b.bt->want_snapshot = true;
+        ask_tree(b);
+    }
+
+    // The tree's thread is asked for something (a snapshot, a checkpoint, key values): a running tree does it at the
+    // end of its tick, an idle one gets a work item that only does that (as ask_snapshot, §4.13 T2)
+    void ask_tree(BlockRt& b) {
         auto& bt = *b.bt;
-        bt.want_snapshot = true;
         outstanding.fetch_add(1);
         bool idle = false;
         if (sources_on) {
@@ -1577,10 +1617,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         bt.snapshot = std::move(s);
     }
 
-    // BtTreeInfo (§4.13 G4): when the trace tap is turned on, and at every activate
-    void send_tree_info(BlockRt& b) {
+    // BtTreeInfo (§4.13 G4): when the trace tap is turned on, and at every activate; on the tree's thread (S1-3)
+    void send_tree_info(BlockRt& b, Time stamp) {
         TapRt* t = b.bt->info.load(std::memory_order_acquire);
-        if (!t || !(t->record || t->publish)) return;
+        if (!t || !t->on()) return;
         const auto& plan = *b.bt->plan;
         auto m = std::make_shared<BtTreeInfo>();
         m->block = b.name;
@@ -1592,7 +1632,74 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             m->kind.push_back(plan.nodes[n].type);
             for (auto ch : plan.nodes[n].children) m->parent[ch] = static_cast<std::int32_t>(n);
         }
-        tap(*t, AnyMsg{type_id<BtTreeInfo>(), clock->now(), nullptr, std::move(m)});
+        tap(*t, AnyMsg{type_id<BtTreeInfo>(), stamp, nullptr, std::move(m)});
+    }
+
+    static bool tap_on(const TapRt* t) { return t && t->on(); }
+
+    // The tree's whole state after its last tick (§6 M9 C2), on the tree's thread
+    void send_checkpoint(BlockRt& b, BtCheckpoint::Reason reason, Time stamp) {
+        auto& bt = *b.bt;
+        TapRt* t = bt.checkpoint.load(std::memory_order_acquire);
+        if (!tap_on(t) || !bt.exec) return;
+        auto m = std::make_shared<BtCheckpoint>();
+        m->tick_seq = bt.exec->tick_seq();
+        m->stamp = stamp;
+        m->reason = reason;
+        const std::size_t n = bt.plan->nodes.size();
+        m->status.reserve(n);
+        m->result.reserve(n);
+        m->last_tick.reserve(n);
+        for (std::size_t k = 0; k < n; ++k) {
+            const auto& st = bt.exec->stats(k);
+            m->status.push_back(bt.exec->node_status(k));
+            m->result.push_back(static_cast<bt::Status>(st.last_result.load(std::memory_order_relaxed)));
+            m->last_tick.push_back(st.last_tick.load(std::memory_order_relaxed));
+        }
+        m->root_since = bt.exec->root_running_since_tick();
+        bt.last_checkpoint_ns = stamp.ns;
+        tap(*t, AnyMsg{type_id<BtCheckpoint>(), stamp, nullptr, std::move(m)});
+    }
+
+    // Key taps (§6 M9 D3, S1-7, S1-8): the keys' current values, stamped with when they are sent; all: every tapped
+    // key (activate), otherwise the ones that were just turned on
+    void send_keys(BlockRt& b, Time stamp, bool all) {
+        auto& bt = *b.bt;
+        if (!bt.exec) return;
+        for (std::size_t k = 0; k < bt.key_taps.size(); ++k) {
+            const bool asked = bt.key_resend[k].exchange(false);
+            TapRt* t = bt.key_taps[k].load(std::memory_order_acquire);
+            if (!(all || asked) || !tap_on(t)) continue;
+            const auto& key = bt.exec->key(k);
+            if (!key.value) continue;
+            AnyMsg m = key.value;
+            m.stamp = stamp;
+            tap(*t, m);
+        }
+    }
+
+    // After a tick or halt (ticked: a tick), or on an idle tree when asked: what the trace taps owe (§6 M9 C3)
+    void tree_taps(BlockRt& b, Time stamp, bool ticked) {
+        auto& bt = *b.bt;
+        if (!bt.exec) {  // its restart failed: nothing to send, and nothing is asked again
+            bt.want_tap_on = bt.want_keys = false;
+            return;
+        }
+        const bool on = tap_on(bt.trace.load(std::memory_order_acquire));
+        if (bt.want_tap_on.exchange(false) && on) {
+            bt.resync = false;
+            bt.resend_info = false;
+            send_tree_info(b, stamp);
+            send_checkpoint(b, BtCheckpoint::Reason::tap_on, stamp);
+        } else if (on && bt.resync.exchange(false)) {
+            if (bt.resend_info.exchange(false)) send_tree_info(b, stamp);
+            send_checkpoint(b, BtCheckpoint::Reason::resync, stamp);
+        } else if (on && ticked) {
+            const std::int64_t p = bt.checkpoint_ns.load(std::memory_order_relaxed);
+            if (stamp.ns < bt.last_checkpoint_ns) bt.last_checkpoint_ns = stamp.ns;  // the clock went back: start over
+            else if (stamp.ns - bt.last_checkpoint_ns >= p) send_checkpoint(b, BtCheckpoint::Reason::period, stamp);
+        }
+        if (bt.want_keys.exchange(false)) send_keys(b, stamp, false);
     }
 
     // A tree's lifecycle callbacks (§4.13 R1): every leaf, in preorder, holding the tree's resources. deactivate
@@ -1613,6 +1720,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             switch (kind) {
                 case HandlerKind::configure: bt.exec->configure(); break;
                 case HandlerKind::activate: {
+                    bt.mute_keys = true;  // its key writes are sent together below (S1-7)
                     bt.exec->activate();
                     // Latest values the block holds (connected sources, DEFAULTs): the keys start with them, as a
                     // block's latest inputs keep theirs (§4.13)
@@ -1637,7 +1745,9 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             error = e.what();
         }
         host.end();
+        bt.mute_keys = false;
         (void)bt.exec->take_trace();
+        (void)bt.exec->take_ticked();
         locks.ok = error.empty();
         release_resources(locks, false);
         if (!error.empty()) {
@@ -1645,7 +1755,15 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (why && why->empty()) *why = error;
         }
         if (kind == HandlerKind::activate || kind == HandlerKind::deactivate) tree_snapshot(b);
-        if (kind == HandlerKind::activate && error.empty()) send_tree_info(b);
+        if (kind == HandlerKind::activate && error.empty()) {  // a new segment of the trace (§6 M9 C3)
+            bt.want_tap_on = false;
+            bt.resync = false;
+            bt.resend_info = false;
+            bt.last_checkpoint_ns = locks.stamp.ns;
+            send_tree_info(b, locks.stamp);
+            send_checkpoint(b, BtCheckpoint::Reason::activate, locks.stamp);
+            send_keys(b, locks.stamp, true);
+        }
         {
             std::lock_guard<std::mutex> lk(b.mu);
             bt.deadline_ns = 0;
@@ -3138,7 +3256,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             }
             // Release the block only now: a non-reentrant block's next execution cannot overtake these outputs,
             // so downstream (and the cross-box sequence) sees them in execution order
-            bool restart_now = false;
+            bool restart_now = false, ask_again = false;
             {
                 std::lock_guard<std::mutex> lk(b.mu);
                 --b.running;
@@ -3149,8 +3267,11 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                     ++b.running;
                     restart_now = true;
                 }
+                // Asked while this tick was past its end (ask_tree found it running): the tree is idle now
+                ask_again = !restart_now && b.bt && b.running == 0 && (b.bt->want_tap_on || b.bt->want_keys);
             }
             if (restart_now) post_restart(b);
+            if (ask_again) ask_tree(b);
             std::vector<Work> next;
             for (BlockRt* t : affected)
                 if (auto nw = claim(*t)) next.push_back(std::move(*nw));
@@ -3235,19 +3356,113 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             emit(Severity::error, "box '" + box_name + "': " + thread + " thread: " + why);
     }
 
+    // ---- the tap recording's run information (§6 M9 D1, D2, D4, R4, S1-11), once per configure ----
+    static std::string yq(const std::string& v) {  // a YAML single-quoted scalar
+        std::string r = "'";
+        for (char ch : v) r += ch == '\'' ? std::string("''") : std::string(1, ch);
+        return r + "'";
+    }
+    template <class Ports>
+    static void yaml_ports(std::ostringstream& o, const char* what, const Ports& ports) {
+        o << "    " << what << ":";
+        if (ports.empty()) o << " []";
+        o << "\n";
+        for (const auto& p : ports) o << "      - {name: " << yq(p.name) << ", type: " << yq(std::string(p.type)) << "}\n";
+    }
+    // This box's blocks and its trees' leaf types: port names and types, bt_kind (D2)
+    std::string manifest_fragment() {
+        std::ostringstream o;
+        o << "box: " << yq(box_name) << "\nblocks:\n";
+        std::map<std::string, const BlockDescriptor*> leaves;
+        for (const auto& bp : blocks) {
+            const auto& d = *bp->desc;
+            o << "  - name: " << yq(bp->name) << "\n    type: " << yq(d.name) << "\n";
+            yaml_ports(o, "inputs", d.inputs);
+            yaml_ports(o, "outputs", d.outputs);
+            if (bp->bt)
+                for (const auto& n : bp->bt->plan->nodes)
+                    if (n.desc) leaves.emplace(n.desc->name, n.desc);
+        }
+        o << "leaves:";
+        if (leaves.empty()) o << " []";
+        o << "\n";
+        for (const auto& [name, d] : leaves) {
+            static const char* kinds[] = {"none", "action", "stateful", "condition"};
+            o << "  - type: " << yq(name) << "\n    bt_kind: " << kinds[static_cast<int>(d->bt_kind)] << "\n";
+            yaml_ports(o, "inputs", d->inputs);
+            yaml_ports(o, "outputs", d->outputs);
+        }
+        return o.str();
+    }
+    static void tree_files(const TreeSpec& t, std::vector<const TreeSpec*>& out) {
+        if (std::find(out.begin(), out.end(), &t) != out.end()) return;
+        out.push_back(&t);
+        std::vector<const TreeNode*> stack{&t.root};
+        while (!stack.empty()) {
+            const TreeNode* n = stack.back();
+            stack.pop_back();
+            if (n->subtree) tree_files(*n->subtree, out);
+            for (const auto& ch : n->children) stack.push_back(&ch);
+        }
+    }
+    std::shared_ptr<const TapRecording> make_recording(const std::string& session) {
+        namespace fs = std::filesystem;
+        auto r = std::make_shared<TapRecording>();
+        r->session = session;
+        r->path = (fs::path(internal::session_dir(g.root, session)) / internal::next_recording_name(box_name)).string();
+        char run[17];
+        std::snprintf(run, sizeof run, "%016llx", static_cast<unsigned long long>(process_run_id()));
+        bool dirty = false;
+        const std::string commit = internal::git_commit(g.root, &dirty);
+        auto& m = r->run;
+        m["run_id"] = run;
+        m["session"] = session;
+        m["box"] = box_name;
+#ifdef FW_VERSION
+        m["fw_version"] = FW_VERSION;
+#endif
+        m["abi"] = std::to_string(kAbiVersion) + "/" + FW_ABI_ARCH;
+        m["sim_time"] = g.use_sim_time ? "true" : "false";
+        m["git_commit"] = commit;
+        m["git_dirty"] = commit.empty() ? "" : dirty ? "true" : "false";
+        m["graph_sha256"] = g.file_sha256;
+        if (!g.file.empty())
+            r->attachments.push_back({"graph/" + fs::path(g.file).filename().string(), "application/yaml", g.file_text});
+        std::vector<const TreeSpec*> trees;
+        for (const auto& bp : blocks)
+            if (bp->bt && bp->bt->tree) tree_files(*bp->bt->tree, trees);
+        std::set<std::string> shas;
+        std::string tree_sha;
+        for (const TreeSpec* t : trees) {
+            if (!shas.insert(t->sha256).second) continue;  // one copy per content (D1)
+            tree_sha += (tree_sha.empty() ? "" : ",") + t->sha256;
+            r->attachments.push_back({"trees/" + t->path, "application/yaml", t->text});
+        }
+        m["tree_sha256"] = tree_sha;
+        std::string manifest = manifest_fragment();
+        m["manifest_sha256"] = internal::sha256_hex(manifest);
+        r->attachments.push_back({"manifest/" + box_name + ".yaml", "application/yaml", std::move(manifest)});
+        return r;
+    }
+
     // ---- taps (§4.10) ----
     // On the sending thread: a flag check and a pointer into the queue; a full queue drops (never back-pressure)
     void tap(TapRt& t, const AnyMsg& msg) {
-        const bool rec = t.record.load(std::memory_order_relaxed), pub = t.publish.load(std::memory_order_relaxed);
-        if (!rec && !pub) return;
+        const bool rec = t.record.load(std::memory_order_relaxed), pub = t.publish.load(std::memory_order_relaxed),
+                   str = t.stream.load(std::memory_order_relaxed);
+        if (!rec && !pub && !str) return;
         tq_pending.fetch_add(1);  // before the item is visible: idle never misses it
-        if (tq.push({&t, msg, rec, pub})) {
+        if (tq.push({&t, msg, rec, pub, str})) {
             t.queued.add();
             tq_cv.notify_one();  // without tq_mu: the tap thread also wakes on a short timeout
             return;
         }
         finish_tap_item();
         t.dropped.add();
+        if (t.bt) {  // the next tick sends a checkpoint, so a replay is whole again (§6 M9 S1-4)
+            if (t.bt_info) t.bt->resend_info = true;
+            t.bt->resync = true;
+        }
         if (!t.drop_logged.exchange(true))
             emit(Severity::warning, "tap '" + t.ep.block + "." + t.ep.port + "': the tap queue (tap_queue " +
                                         std::to_string(box.tap_queue) + ") is full, tapped messages are dropped "
@@ -3288,6 +3503,19 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         }
     }
 
+    // A serialized tapped message to its destinations: the recorder / publisher (tap_sink), and the stream (§6 M9 S5-8)
+    void sink(const TapRt& t, const TapItem& it, const AnyMsg& msg, const std::vector<std::uint8_t>& bytes) {
+        TapEndpoint ep = t.ep;
+        ep.record = it.record && recording_on.load(std::memory_order_relaxed);  // no session: publish only
+        ep.publish = it.publish;
+        ep.stream = it.stream;
+        if (tap_sink && (ep.record || ep.publish)) tap_sink(t.index, ep, msg, bytes.data(), bytes.size());
+        if (!it.stream) return;
+        std::lock_guard<std::mutex> lk(stream_mu);  // held while it runs: set_stream_sink waits for it
+        if (stream_sink)
+            stream_sink({t.index, &ep, t.skind, &t.sname, t.bt != nullptr, clock->now().ns, bytes.data(), bytes.size()});
+    }
+
     void write_tap(const TapItem& it) {
         TapRt& t = *it.tap;
         if (t.res) return write_resource_tap(it);
@@ -3298,12 +3526,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 it.msg.data.get(), nullptr,
                 [](void* c, const std::uint8_t* d, std::size_t n) { static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n); },
                 &bytes);
-            if (tap_sink) {
-                TapEndpoint ep = t.ep;
-                ep.record = it.record;
-                ep.publish = it.publish;
-                tap_sink(t.index, ep, it.msg, bytes.data(), bytes.size());
-            }
+            sink(t, it, it.msg, bytes);
             t.written.add();
             t.bytes.add(bytes.size());
         } catch (const std::exception& e) {
@@ -3326,7 +3549,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         std::uint64_t change = 0;
         {
             std::lock_guard<std::mutex> lk(r.mu);
-            if (r.changes == t.last_change) {
+            if (!t.resample.exchange(false) && r.changes == t.last_change) {
                 t.unchanged.add();
                 return;
             }
@@ -3368,12 +3591,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             }
             t.last_change = change;
             t.sampled.add();
-            if (tap_sink) {
-                TapEndpoint ep = t.ep;
-                ep.record = it.record;
-                ep.publish = it.publish;
-                tap_sink(t.index, ep, AnyMsg{r.type, stamp, nullptr, obj}, bytes.data(), bytes.size());
-            }
+            sink(t, it, AnyMsg{r.type, stamp, nullptr, obj}, bytes);
             t.written.add();
             t.bytes.add(bytes.size());
         } catch (const std::exception& e) {
@@ -3445,7 +3663,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             TapRt& t = *tp;
             if (!t.res) continue;
             const std::int64_t p = t.period_ns.load();
-            if (!sources_on || now_ros <= 0 || p <= 0 || (!t.record && !t.publish)) {
+            if (!sources_on || now_ros <= 0 || p <= 0 || !t.on()) {
                 t.next_ns = 0;
                 continue;
             }
@@ -3484,6 +3702,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         t->ep.resource = true;
         t->codec = t->ep.view ? p.view_codec : p.codec;
         t->res = &r;
+        t->skind = Container::StreamKind::resource;
+        t->sname = r.name;
         r.tap.store(t.get(), std::memory_order_release);
         taps.push_back(std::move(t));
         return *taps.back();
@@ -3525,31 +3745,49 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         t->ep.view = p.wire.empty();
         t->ep.schema = t->ep.view ? p.view : p.wire;
         t->codec = t->ep.view ? p.view_codec : p.codec;
+        t->sname = b.name + "." + p.name;
         b.out[j].tap.store(t.get(), std::memory_order_release);
         taps.push_back(std::move(t));
         return *taps.back();
     }
 
-    // A behavior block's trace taps (§4.13 G4): BtTrace per tick and BtTreeInfo; tap_mu held
-    std::pair<TapRt*, TapRt*> trace_taps_of(BlockRt& b) {
-        if (TapRt* t = b.bt->trace.load()) return {t, b.bt->info.load()};
-        auto make = [&](const char* port, TypeId type, TypeId wire, const WireCodec* codec) {
-            auto t = std::make_unique<TapRt>();
-            t->index = taps.size();
-            t->ep.block = b.name;
-            t->ep.port = port;
-            t->ep.topic = "/fw/tap/" + box_name + "/" + b.name + "/" + port;
-            t->ep.type = type;
-            t->ep.schema = wire;
-            t->codec = codec;
-            taps.push_back(std::move(t));
-            return taps.back().get();
-        };
-        TapRt* info = make("_tree_info", type_id<BtTreeInfo>(), type_info<BtTreeInfo>().wire, detail::bt_tree_info_codec());
-        TapRt* tr = make("_trace", type_id<BtTrace>(), type_info<BtTrace>().wire, detail::bt_trace_codec());
-        b.bt->info.store(info, std::memory_order_release);
-        b.bt->trace.store(tr, std::memory_order_release);
-        return {tr, info};
+    // A behavior block's trace taps (§4.13 G4, §6 M9 C1): BtTrace per tick, BtTreeInfo, BtCheckpoint; all three are
+    // on together; tap_mu held
+    void set_trace_taps(BlockRt& b, bool record, bool publish) {
+        for (TapRt* t : trace_taps_of(b)) {
+            t->record = record;
+            t->publish = publish;
+        }
+    }
+
+    // A behavior block's three trace taps, made the first time; tap_mu held
+    std::array<TapRt*, 3> trace_taps_of(BlockRt& b) {
+        TapRt* tr = b.bt->trace.load();
+        if (!tr) {
+            auto make = [&](const char* port, TypeId type, TypeId wire, const WireCodec* codec) {
+                auto t = std::make_unique<TapRt>();
+                t->index = taps.size();
+                t->bt = b.bt.get();
+                t->ep.block = b.name;
+                t->ep.port = port;
+                t->ep.topic = "/fw/tap/" + box_name + "/" + b.name + "/" + port;
+                t->ep.type = type;
+                t->ep.schema = wire;
+                t->codec = codec;
+                t->skind = Container::StreamKind::trace;
+                t->sname = b.name;
+                taps.push_back(std::move(t));
+                return taps.back().get();
+            };
+            TapRt* info = make("_tree_info", type_id<BtTreeInfo>(), type_info<BtTreeInfo>().wire, detail::bt_tree_info_codec());
+            info->bt_info = true;
+            TapRt* cp = make("_checkpoint", type_id<BtCheckpoint>(), type_info<BtCheckpoint>().wire, detail::bt_checkpoint_codec());
+            tr = make("_trace", type_id<BtTrace>(), type_info<BtTrace>().wire, detail::bt_trace_codec());
+            b.bt->info.store(info, std::memory_order_release);
+            b.bt->checkpoint.store(cp, std::memory_order_release);
+            b.bt->trace.store(tr, std::memory_order_release);
+        }
+        return {b.bt->info.load(), b.bt->checkpoint.load(), tr};
     }
 
     // "block/key" (SubTree keys "block/approach/key") -> its slot in b, if b is that block
@@ -3579,6 +3817,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         t->ep.view = !sp.codec;
         t->ep.schema = sp.codec ? sp.wire : sp.view;
         t->codec = sp.codec ? sp.codec : sp.view_codec;
+        t->skind = Container::StreamKind::key;
+        t->sname = b.name + "/" + b.bt->plan->slots[slot].name;
         b.bt->key_taps[slot].store(t.get(), std::memory_order_release);
         taps.push_back(std::move(t));
         return taps.back().get();
@@ -4287,7 +4527,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         return paths;
     }
     std::mutex tap_record_mu;
-    std::string tap_record_file;  // this configure's (§4.10)
+    std::shared_ptr<const TapRecording> recording;  // this configure's (§6 M9 R2); null: not recording
+    std::atomic<bool> recording_on{false};
     std::string start_text;       // this configure's {start} (YYYYmmdd-HHMMSS)
     std::mutex watch_mu;
     bool watch_live = false;              // configure is done: changes go to the plugins at once
@@ -4451,6 +4692,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         bt->applied.assign(d.inputs.size(), 0);
         const auto& plan = *bt->plan;
         bt->key_taps = std::vector<std::atomic<TapRt*>>(plan.slots.size());
+        bt->key_resend = std::vector<std::atomic<bool>>(plan.slots.size());
         bt->slot_port.assign(plan.slots.size(), {});
         auto note = [&](std::size_t slot, TypeId wire, TypeId view, const WireCodec* codec, const WireCodec* vc,
                         const ParamsSchema* params) {
@@ -4659,9 +4901,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                     for (auto& bp : blocks) {
                         if (!bp->bt) continue;
                         if (!ts.trace.empty() && bp->name == ts.trace) {
-                            auto [tr, info] = trace_taps_of(*bp);
-                            tr->record = info->record = ts.record;
-                            tr->publish = info->publish = ts.publish;
+                            set_trace_taps(*bp, ts.record, ts.publish);
+                            if (ts.checkpoint) bp->bt->checkpoint_ns = ts.checkpoint->count();  // C4
                         }
                         if (!ts.key.empty())
                             if (auto slot = key_slot(*bp, ts.key))
@@ -4753,7 +4994,12 @@ Container::~Container() {
 
 std::string Container::tap_record_path() const {
     std::lock_guard<std::mutex> lk(core_->tap_record_mu);
-    return core_->tap_record_file;
+    return core_->recording ? core_->recording->path : std::string();
+}
+
+std::shared_ptr<const TapRecording> Container::tap_recording() const {
+    std::lock_guard<std::mutex> lk(core_->tap_record_mu);
+    return core_->recording;
 }
 
 LoadReport Container::validate() const {
@@ -4836,12 +5082,26 @@ Result Container::configure() {
         char start[32];
         std::strftime(start, sizeof start, "%Y%m%d-%H%M%S", &tm);
         c.start_text = start;
+        std::string session;  // {session} (§6 M9 R2): reserved only when something uses it
+        auto need_session = [&] {
+            if (!session.empty()) return true;
+            std::string why;
+            session = internal::session(c.g.root, c.g.file, &why);
+            if (session.empty()) c.emit(Severity::error, "box '" + c.box_name + "': no session: " + why);
+            return !session.empty();
+        };
         for (auto& bp : c.blocks)
-            if (bp->plugin) bp->path = internal::fill_path(bp->path_pattern, c.box_name, start);
-        std::lock_guard<std::mutex> tl(c.tap_record_mu);  // the tap recording (§4.10), an out:// file
-        c.tap_record_file = c.box.tap_record.empty()
-                                ? std::string()
-                                : internal::fill_path(internal::out_path(c.g.root, c.box.tap_record), c.box_name, start);
+            if (bp->plugin) {
+                const bool uses = bp->path_pattern.find("{session}") != std::string::npos;
+                bp->path = internal::fill_path(bp->path_pattern, c.box_name, start,
+                                               uses && need_session() ? session : std::string("{session}"));
+            }
+        std::shared_ptr<const TapRecording> rec;
+        if (c.box.tap_record && !c.g.root.empty() && need_session()) rec = c.make_recording(session);
+        else if (c.box.tap_record) c.emit(Severity::error, "box '" + c.box_name + "': taps are not recorded this run (see above); they are still published");
+        std::lock_guard<std::mutex> tl(c.tap_record_mu);
+        c.recording = rec;
+        c.recording_on = static_cast<bool>(rec);
     }
     c.start_watching();  // hot reload (§4.8), until cleanup: before the plugins read their files
     const bool files_ok = c.open_files(c.start_text);  // fw::File and store: (§4.4), before the blocks
@@ -5404,20 +5664,22 @@ std::string Container::set_trace_tap(const std::string& block, bool record, bool
     auto& c = *core_;
     std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
     if (c.blocks.empty()) return "box '" + c.box_name + "' is not configured";
-    if (record && c.box.tap_record.empty())
-        return "trace tap on '" + block + "': box '" + c.box_name + "' has no tap_record file to record to (§4.10)";
+    if (record && !c.box.tap_record)
+        return "trace tap on '" + block + "': recording needs tap_record: true, and box '" + c.box_name + "' does not set it";
     for (auto& bp : c.blocks) {
         if (bp->name != block) continue;
         if (!bp->bt) return "trace tap on '" + block + "': it is not a behavior block (§4.13)";
         bool was;
         {
             std::lock_guard<std::mutex> tl(c.tap_mu);
-            auto [tr, info] = c.trace_taps_of(*bp);
-            was = tr->record || tr->publish;
-            tr->record = info->record = record;
-            tr->publish = info->publish = publish;
+            was = Core::tap_on(bp->bt->trace.load());
+            c.set_trace_taps(*bp, record, publish);
         }
-        if (!was && (record || publish) && c.state == LifecycleState::active) c.send_tree_info(*bp);
+        // Tree info and a checkpoint, sent by the tree's thread (§6 M9 S1-3); activate sends them otherwise
+        if (!was && (record || publish) && c.state == LifecycleState::active) {
+            bp->bt->want_tap_on = true;
+            c.ask_tree(*bp);
+        }
         return {};
     }
     return "trace tap on '" + block + "': block '" + block + "' is not in box '" + c.box_name + "'";
@@ -5427,8 +5689,8 @@ std::string Container::set_key_tap(const std::string& key, bool record, bool pub
     auto& c = *core_;
     std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
     if (c.blocks.empty()) return "box '" + c.box_name + "' is not configured";
-    if (record && c.box.tap_record.empty())
-        return "tap on key '" + key + "': box '" + c.box_name + "' has no tap_record file to record to (§4.10)";
+    if (record && !c.box.tap_record)
+        return "tap on key '" + key + "': recording needs tap_record: true, and box '" + c.box_name + "' does not set it";
     for (auto& bp : c.blocks) {
         if (!bp->bt || key.compare(0, bp->name.size() + 1, bp->name + "/") != 0) continue;
         const auto slot = Core::key_slot(*bp, key);
@@ -5438,11 +5700,174 @@ std::string Container::set_key_tap(const std::string& key, bool record, bool pub
         if (!t)
             return "tap on key '" + key + "': its type " + std::string(bp->bt->plan->slots[*slot].type) +
                    " is an in-process type without a view; it cannot be tapped (§4.10)";
+        const bool was = Core::tap_on(t);
         t->record = record;
         t->publish = publish;
+        // Its current value, sent by the tree's thread (§6 M9 D3); activate sends it otherwise
+        if (!was && (record || publish) && c.state == LifecycleState::active) {
+            bp->bt->key_resend[*slot] = true;
+            bp->bt->want_keys = true;
+            c.ask_tree(*bp);
+        }
         return {};
     }
     return "tap on key '" + key + "': write it block/key, with a behavior block of box '" + c.box_name + "'";
+}
+
+std::string Container::set_stream(StreamKind kind, const std::string& name, bool on) {
+    auto& c = *core_;
+    std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
+    if (c.blocks.empty()) return "box '" + c.box_name + "' is not configured";
+    const bool active = c.state == LifecycleState::active;
+    switch (kind) {
+        case StreamKind::output: {
+            std::string blk, port;
+            if (!internal::split_port_ref(name, blk, port)) return "stream '" + name + "': outputs are written block.port";
+            for (auto& bp : c.blocks) {
+                if (bp->name != blk) continue;
+                if (auto why = internal::tap_problem(*bp->desc, blk, port, false, c.box_name, c.box.tap_record); !why.empty())
+                    return why;
+                for (std::size_t j = 0; j < bp->desc->outputs.size(); ++j)
+                    if (bp->desc->outputs[j].name == port) {
+                        std::lock_guard<std::mutex> tl(c.tap_mu);
+                        c.tap_of(*bp, j).stream = on;
+                    }
+                return {};
+            }
+            return "stream '" + name + "': block '" + blk + "' is not in box '" + c.box_name + "'";
+        }
+        case StreamKind::trace:
+            for (auto& bp : c.blocks) {
+                if (bp->name != name) continue;
+                if (!bp->bt) return "stream of the trace of '" + name + "': it is not a behavior block (§4.13)";
+                bool was;
+                {
+                    std::lock_guard<std::mutex> tl(c.tap_mu);
+                    auto ts = c.trace_taps_of(*bp);
+                    was = ts[2]->stream;
+                    for (TapRt* t : ts) t->stream = on;
+                }
+                // The watcher starts from tree info and a checkpoint (§6 M9 C3), sent by the tree's thread
+                if (on && !was && active) {
+                    bp->bt->want_tap_on = true;
+                    c.ask_tree(*bp);
+                }
+                return {};
+            }
+            return "stream of the trace of '" + name + "': block '" + name + "' is not in box '" + c.box_name + "'";
+        case StreamKind::key:
+            for (auto& bp : c.blocks) {
+                if (!bp->bt || name.compare(0, bp->name.size() + 1, bp->name + "/") != 0) continue;
+                const auto slot = Core::key_slot(*bp, name);
+                if (!slot) return "stream of key '" + name + "': behavior block '" + bp->name + "' has no such key";
+                bool was;
+                {
+                    std::lock_guard<std::mutex> tl(c.tap_mu);
+                    TapRt* t = c.key_tap_of(*bp, *slot);
+                    if (!t)
+                        return "stream of key '" + name + "': its type " + std::string(bp->bt->plan->slots[*slot].type) +
+                               " is an in-process type without a view; it cannot be tapped (§4.10)";
+                    was = t->stream;
+                    t->stream = on;
+                }
+                if (on && !was && active) {  // its current value (§6 M9 D3)
+                    bp->bt->key_resend[*slot] = true;
+                    bp->bt->want_keys = true;
+                    c.ask_tree(*bp);
+                }
+                return {};
+            }
+            return "stream of key '" + name + "': write it block/key, with a behavior block of box '" + c.box_name + "'";
+        case StreamKind::resource:
+            for (auto& bp : c.blocks) {
+                if (!bp->resource || bp->name != name) continue;
+                if (bp->resource->file) return "stream of resource '" + name + "': it is a fw::File; a file is not tapped";
+                if (auto why = internal::resource_tap_problem(*bp->desc, name, false, Duration{1}, c.box_name, c.box.tap_record); !why.empty()) return why;
+                std::lock_guard<std::mutex> tl(c.tap_mu);
+                TapRt& t = c.resource_tap_of(*bp);
+                if (on && t.period_ns.load() <= 0)
+                    return "stream of resource '" + name + "': a resource tap needs a period, and none was given; turn its "
+                           "tap on with a period first (taps: in the graph, or the editor), then stream it";
+                const bool was = t.on();
+                t.stream = on;
+                if (on) t.resample = true;
+                if (on && !was) c.start_resource_tap(t);
+                lk.unlock();
+                c.kick_timer();
+                return {};
+            }
+            return "stream of resource '" + name + "': box '" + c.box_name + "' has no resource of that name";
+    }
+    return "unknown stream kind";
+}
+
+void Container::clear_streams() {
+    auto& c = *core_;
+    std::lock_guard<std::mutex> tl(c.tap_mu);
+    for (auto& t : c.taps) t->stream = false;
+}
+
+void Container::stream_resend(StreamKind kind, const std::string& name) {
+    auto& c = *core_;
+    std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
+    if (c.state != LifecycleState::active) return;  // activate sends them anyway
+    for (auto& bp : c.blocks) {
+        if (kind == StreamKind::trace && bp->name == name && bp->bt) {
+            bp->bt->resend_info = true;
+            bp->bt->resync = true;  // a RESYNC checkpoint (S1-4), also after the stream dropped some (S5-6)
+            c.ask_tree(*bp);
+            return;
+        }
+        if (kind == StreamKind::key && bp->bt && name.compare(0, bp->name.size() + 1, bp->name + "/") == 0) {
+            if (const auto slot = Core::key_slot(*bp, name)) {
+                bp->bt->key_resend[*slot] = true;
+                bp->bt->want_keys = true;
+                c.ask_tree(*bp);
+            }
+            return;
+        }
+        if (kind == StreamKind::resource && bp->resource && bp->name == name) {
+            if (TapRt* t = bp->resource->tap.load()) t->resample = true;
+            return;
+        }
+    }
+}
+
+void Container::set_stream_sink(std::function<void(const StreamItem&)> sink) {
+    auto& c = *core_;
+    std::lock_guard<std::mutex> lk(c.stream_mu);
+    c.stream_sink = std::move(sink);
+}
+
+std::vector<Container::Tappable> Container::tappables() const {
+    auto& c = *core_;
+    std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
+    std::vector<Tappable> r;
+    const std::string pre = "/fw/tap/" + c.box_name + "/";
+    for (auto& bp : c.blocks) {
+        if (bp->resource) {
+            if (bp->resource->file || !internal::resource_tap_problem(*bp->desc, bp->name, false, Duration{1}, c.box_name, c.box.tap_record).empty()) continue;
+            const auto& p = *bp->resource->port;
+            const TapRt* t = bp->resource->tap.load();
+            r.push_back({StreamKind::resource, bp->name, pre + bp->name, std::string(p.wire.empty() ? p.view : p.wire),
+                         t && t->period_ns.load() > 0});
+            continue;
+        }
+        for (const auto& p : bp->desc->outputs)
+            if (internal::tap_problem(*bp->desc, bp->name, p.name, false, c.box_name, c.box.tap_record).empty())
+                r.push_back({StreamKind::output, bp->name + "." + p.name, pre + bp->name + "/" + p.name,
+                             std::string(p.wire.empty() ? p.view : p.wire), false});
+        if (!bp->bt) continue;
+        r.push_back({StreamKind::trace, bp->name, pre + bp->name + "/_trace", std::string(type_info<BtTrace>().wire), false});
+        const auto& slots = bp->bt->plan->slots;
+        for (std::size_t k = 0; k < slots.size(); ++k) {
+            const auto& sp = bp->bt->slot_port[k];
+            if (!sp.codec && !sp.view_codec) continue;
+            r.push_back({StreamKind::key, bp->name + "/" + slots[k].name, pre + bp->name + "/_key/" + slots[k].name,
+                         std::string(sp.codec ? sp.wire : sp.view), false});
+        }
+    }
+    return r;
 }
 
 std::vector<TapEndpoint> Container::taps() const {
@@ -5453,6 +5878,7 @@ std::vector<TapEndpoint> Container::taps() const {
         TapEndpoint ep = t->ep;
         ep.record = t->record;
         ep.publish = t->publish;
+        ep.stream = t->stream;
         ep.period = Duration{t->period_ns.load()};
         r.push_back(std::move(ep));
     }
@@ -5569,7 +5995,7 @@ BoxStats Container::stats() const {
     {
         std::lock_guard<std::mutex> tl(c.tap_mu);
         for (const auto& t : c.taps)
-            s.taps.push_back({t->ep.block, t->ep.port, t->ep.topic, t->record, t->publish, t->queued.get(), t->written.get(),
+            s.taps.push_back({t->ep.block, t->ep.port, t->ep.topic, t->record, t->publish, t->stream, t->queued.get(), t->written.get(),
                               t->dropped.get(), t->failed.get(), t->stamp_invalid.get(), t->bytes.get(), t->sampled.get(),
                               t->unchanged.get()});
     }

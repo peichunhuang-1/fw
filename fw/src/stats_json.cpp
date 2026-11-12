@@ -86,7 +86,7 @@ std::string stats_json(const BoxStats& b) {
     }));
     o.raw("taps", list(b.taps, [](const TapStats& t) {
         return Obj().str("block", t.block).str("port", t.port).str("topic", t.topic).flag("record", t.record)
-            .flag("publish", t.publish).num("queued", t.queued).num("written", t.written).num("dropped", t.dropped)
+            .flag("publish", t.publish).flag("stream", t.stream).num("queued", t.queued).num("written", t.written).num("dropped", t.dropped)
             .num("failed", t.failed).num("stamp_invalid", t.stamp_invalid).num("bytes", t.bytes).num("sampled", t.sampled)
             .num("unchanged", t.unchanged).done();
     }));

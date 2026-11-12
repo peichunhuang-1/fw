@@ -27,17 +27,37 @@ fw 是建在 ROS 2 Humble 上的 C++17 機器人框架：把演算法寫成 bloc
 
 ```bash
 docker build -t fw-dev:humble fw/docker
-(cd fw/editor && npm ci)
+(cd fw/editor && npm ci) && (cd fw/viewer && npm ci)
 fw/docker/build_base.sh
 ```
 
-最後一行會建出映像 `fw-humble:0.1.0` 和擴充功能 `fw/editor/dist/fw-editor.vsix`。想確認環境正常，可再跑 `fw/docker/accept_base.sh`，最後印出 `ACCEPTED` 即通過。
+最後一行會建出映像 `fw-humble:0.1.0` 和兩個擴充功能：編輯器 `fw/editor/dist/fw-editor.vsix`、回放與即時檢視的 viewer `fw/viewer/dist/fw-viewer.vsix`（第 10 章）。新專案的 Dev Container 兩個都會裝。想確認環境正常，可再跑 `fw/docker/accept_base.sh`，最後印出 `ACCEPTED` 即通過。
+
+### 安裝擴充功能
+
+| 擴充功能 | ID | 用途 | 需要 |
+|---|---|---|---|
+| fw graph editor | `fw.fw-editor` | 畫布編輯圖與行為樹、Run / Stop、改參數（第 9 章） | 專案、`fw`；要 Run 得在容器裡 |
+| fw recording viewer | `fw.fw-viewer` | 回放 `.mcap`、即時檢視（第 10 章） | 只回放時什麼都不用（不需 Docker、ROS 或 editor）；即時檢視要在跑圖的容器裡 |
+
+| 情況 | 做法 |
+|---|---|
+| 新專案的 Dev Container | 不用做事：映像的 `/usr/local/share/fw/` 有兩個 `.vsix`，`fw new` 產生的 `devcontainer.json` 會把兩個都裝上 |
+| 容器外（本機開專案、看錄製檔） | `code --install-extension fw/editor/dist/fw-editor.vsix`、`code --install-extension fw/viewer/dist/fw-viewer.vsix`；只看錄製檔就只裝後者 |
+| 只重新打包、不重建映像 | `cd fw/editor && npm run package`、`cd fw/viewer && npm run package`，產出同樣在 `dist/` |
+| 更新到新建的版本 | 版本號沒變時要加 `--force`：`code --install-extension <檔> --force`，再執行 `Developer: Reload Window`；容器內改走 `Dev Containers: Rebuild Container`（第 12 章） |
+| 確認裝上了 | `code --list-extensions --show-versions \| grep '^fw\.'`，應有 `fw.fw-editor@0.1.0`、`fw.fw-viewer@0.1.0` |
+| 移除 | `code --uninstall-extension fw.fw-editor`、`code --uninstall-extension fw.fw-viewer` |
+
+裝了 viewer 之後，檔案總管點 `.mcap` 就以它開啟；兩個都裝時，樹分頁可以跟著回放的游標顯示節點狀態（第 10 章）。
+
+**未實測：** `--force` 覆蓋同版本後 Reload 即生效（自動測試都從原始碼或解開的 `.vsix` 載入，沒有走 `code --install-extension`）。
 
 ## 3. 建立專案
 
 **方法 A：VS Code（未實測對話框與 docker 分支）**
 
-1. 安裝擴充功能：`code --install-extension fw/editor/dist/fw-editor.vsix`
+1. 在本機裝編輯器：`code --install-extension fw/editor/dist/fw-editor.vsix`（要在容器外看錄製檔，再裝 viewer；見第 2 章「安裝擴充功能」）
 2. 命令面板執行 `fw: New project`，選資料夾、輸入名稱（小寫字母、數字、底線）。
 3. 在新視窗按 **Reopen in Container**。
 
@@ -382,7 +402,72 @@ fw bt export graphs/trees/nav.tree.yaml -o nav.xml   # 樹檔與它的 SubTree �
 
 **未實測：** 在 Dev Container 裡實際看畫布與按 Run（只確認過擴充功能啟動與 `fw_agent` 在跑）；右鍵選單（`fw/editor/test/manual/README.md` 第 0 項）。逐項確認清單就在那份 README。
 
-## 10. 除錯
+## 10. 回放與即時檢視（fw viewer）
+
+fw viewer 是另一個擴充功能，用來看錄下的 `.mcap` 和執行中的圖：行為樹每個 tick 的狀態，以及任何 tap 的內容（曲線、訊息樹、影像、點雲）。它只讀、不改圖，沒裝它時編輯器照常。新專案的 Dev Container 已經裝好；容器外要自己裝 `fw/viewer/dist/fw-viewer.vsix`（第 2 章「安裝擴充功能」）。
+
+### 先錄下來
+
+圖上的框加 `tap_record: true`，要看的東西寫在 `taps:`，`record: true`：
+
+```yaml
+boxes:
+  front:
+    tap_record: true
+    blocks:
+      drip: { driver: pose_drip }
+      nav:  { tree: trees/nav.tree.yaml }
+edges:
+  - drip.pose -> nav.pose
+taps:
+  - { trace: nav, record: true, checkpoint: 1s }   # the tree, tick by tick
+  - { output: drip.pose, record: true }
+```
+
+每次 `fw launch` 是一個 session，錄製檔在 `out/runs/<時間>_<圖名>/<框>-<run>.mcap`。檔案自己帶著圖檔、樹檔與 manifest 片段，拿到別台電腦也能完整回放。`checkpoint` 是行為樹的跳轉點間隔（預設 3s），越短跳轉越快、檔案越大。管理 session 用 `fw rec`（第 14 章速查）。
+
+### 開錄製檔
+
+| 想做的事 | 操作 |
+|---|---|
+| 開一個檔 | 在檔案總管點 `.mcap` 或 `.mcap.partial`，就以 viewer 開啟（唯讀） |
+| 開整個 session | 檔案總管下方的「fw recordings」列出 `out/runs/` 的 session，點 session 會把它的所有檔放進同一個回放 |
+| 換時間 | 拖時間軸；`◀ tick` / `tick ▶` 前後一個 tick，`⇤ root` / `root ⇥` 上 / 下一次 root 完成，播放速度 0.25×–8×；鍵盤 ← / → 步進、空白鍵播放 |
+| 看樹 | 每個 behavior block 一條 lane；標題列的 `Open tree` 在編輯器開該樹檔並綁到這個回放（要裝 fw editor） |
+| 看資料 | 「Panels」列選 topic 加面板：訊息樹、影像（`Image`、`CompressedImage`）、3D（`PointCloud2`）；在訊息樹的數值欄位按 `plot` 畫曲線，可加到已開的圖 |
+| 留版面 | 版面平常記在這台電腦；按「Save layout」寫進 `graphs/<圖名>.viewer.json`，可進 git，別人開同一張圖的錄製檔就用它 |
+
+時間軸上的段落是一次 activate；標出的缺資料區表示 trace 斷了（tap 執行中才打開、佇列丟過資料），等到下一個 checkpoint 接上。`.mcap.partial` 是還在錄、或行程沒收尾的檔，用 `fw rec show` 確認，沒收尾的用 `fw rec recover` 修好。
+
+**在樹分頁回放**：開著回放時，編輯器樹分頁的實例下拉選單會多一項「replay <session> · front/nav」。選了之後分頁變唯讀，依游標著色，上方有自己的時間列；資料分頁的鍵顯示當時的值（要錄 key tap，否則顯示「not recorded」）。錄製時的樹檔和專案現在的不同時，分頁會提示，按 `Open the recorded version` 開錄製檔裡的那一版。
+
+### 即時檢視
+
+圖執行中（`fw launch` 或編輯器的 Run），展開「fw recordings」的 **Live**，會列出執行中的圖，點一張圖開它的即時面板。即時面板和回放一樣，資料來自框經 `fw_agent` 傳來的 stream：
+
+- 一開就 stream 這張圖所有行為樹的 trace；其他項目在上方列的「N of M streamed」清單勾選，或開某個 topic 的面板時自動開。不必先寫進 `taps:`，也不改圖檔。
+- 游標預設跟著最新的資料。拖動、步進或播放就停止跟隨，按 `back to live` 回去。
+- 面板只保留最近一段：每個 channel 16 MB、合計 256 MB，超過丟最舊（設定 `fw.viewer.live.channelBudgetMB`、`fw.viewer.live.totalBudgetMB`）。要留下來請用 `tap_record`，即時面板不能存檔。
+- 資源要已經有帶 `period` 的 tap（圖檔 `taps:` 或編輯器開過）才能 stream，否則勾選框停用並說明原因。
+- 關掉面板、也收合 Live 之後，viewer 就和 `fw_agent` 斷線，沒有人看的 stream 會關掉。
+- 編輯器樹分頁的下拉選單也會出現「live history <圖> · front/nav」，可以往回拖看最近的歷史。
+
+### 用 Foxglove 或 Lichtblick
+
+錄製檔是標準的 mcap（`ros2msg` schema、CDR），[Foxglove](https://foxglove.dev) 和它的開源延續 [Lichtblick](https://github.com/lichtblick-suite/lichtblick)（MPL-2.0）都能直接開，適合 viewer 沒有的面板（地圖、TF、自訂版面）。它們沒有行為樹面板，樹的回放請用 fw viewer。
+
+即時資料：fw 不開網路埠，要看就自己在容器裡跑 [foxglove_bridge](https://github.com/foxglove/ros-foxglove-bridge)，tap 要 `publish: true`（topic 為 `/fw/tap/<框>/<block>/<埠>`）：
+
+```bash
+sudo apt-get install ros-humble-foxglove-bridge
+ros2 launch foxglove_bridge foxglove_bridge_launch.xml port:=8765
+```
+
+再從 Foxglove / Lichtblick 連 `ws://<機器>:8765`。埠是 bridge 開的，不是 fw；放在機器人上時要自己決定誰連得到。**未實測**：本節的 bridge 用法沒有在 fw 的容器裡走過。
+
+**未實測：** 在 Dev Container 裡實際操作 viewer（自動測試在 VS Code 中驅動它，Linux 上也以真的 `fw launch` 跑過即時面板與回放）。
+
+## 11. 除錯
 
 ### 先看哪裡
 
@@ -474,7 +559,7 @@ cat /tmp/fw-$(id -u)/crashes.jsonl
 
 不要用 gdb 直接啟動 `fw_container`：外層會 fork 內層，gdb 結束後內層還留著。基底映像裡的 fw 本身是 Release 建置，框架內部只看得到函式名，沒有行號。
 
-## 11. 修改框架後怎麼驗證
+## 12. 修改框架後怎麼驗證
 
 | 改了什麼 | 要做什麼 |
 |---|---|
@@ -482,10 +567,11 @@ cat /tmp/fw-$(id -u)/crashes.jsonl
 | 只想快速跑框架測試 | Linux：`docker run --rm --cap-add SYS_NICE --ulimit rtprio=99 -v "$PWD/fw:/src:ro" fw-dev:humble bash /src/docker/test.sh [ctest 參數，如 -R fw_launch]` |
 | macOS 上的快速測試（不含 ROS） | `cd fw/build && PATH=/opt/homebrew/bin:$PATH cmake --build . && PATH=/opt/homebrew/bin:$PATH ctest` |
 | 擴充功能，試畫面 | 先照 `fw/editor/test/manual/README.md` 開頭裝範例 block，再 `cd fw/editor && npm run manual`；要真的 Run 還是得在有 ROS 的環境 |
-| 擴充功能，測試 | `cd fw/editor && npm test`；Linux 真實端對端用 `docker/test_editor.sh`（用法在檔案開頭） |
+| 兩個擴充功能一起試（含回放） | 兩邊各 `npm run build`，再 `code --extensionDevelopmentPath="$PWD/fw/editor" --extensionDevelopmentPath="$PWD/fw/viewer" <專案資料夾>`；錄製檔可拿 `fw/viewer/test/fixtures/` 的 `front.mcap`、`replay.mcap`、`sensors.mcap`，放成 `out/runs/<session>/<box>-<8 位 hex>.mcap` 就會列在側欄的「fw recordings」；`replay.mcap` 配 `replay_root.tree.yaml`、`replay_sub.tree.yaml`（放 `graphs/trees/`）可試樹分頁回放。改了程式碼重 build 後在視窗按 Cmd+R |
+| 擴充功能，測試 | `cd fw/editor && npm test`、`cd fw/viewer && npm test`；Linux 真實端對端用 `docker/test_editor.sh`（用法在檔案開頭，兩個擴充功能都跑） |
 | 擴充功能，放進容器 | `npm run package`，在容器視窗用 `Extensions: Install from VSIX...`；或走第一列重建映像 |
 
-版本號固定在 `fw/CMakeLists.txt` 與 `fw/editor/package.json`，兩邊必須相同，`build_base.sh` 會檢查。同一個標籤只放一種架構，重建會覆蓋舊映像。
+版本號固定在 `fw/CMakeLists.txt`、`fw/editor/package.json` 與 `fw/viewer/package.json`，三者必須相同，`build_base.sh` 會檢查。同一個標籤只放一種架構，重建會覆蓋舊映像。
 
 **未實測：** Rebuild Container 之後確實換上新建的擴充功能（版本號相同）。若行為看起來沒變，先看 `/usr/local/share/fw/fw-editor.vsix` 的時間，再用上表最後一列手動裝。
 
@@ -515,7 +601,7 @@ cat /tmp/fw-$(id -u)/crashes.jsonl
 - 編輯器問題：Output 面板 `fw` 與 Developer Tools Console 的內容、截圖
 - 環境：`docker image inspect fw-humble:0.1.0 --format '{{.Architecture}} {{.Created}}'`、macOS 或 Linux
 
-## 12. 已知限制
+## 13. 已知限制
 
 - macOS 的 Docker 在 VM 內，host network 碰不到實體感測器，只適合開發與重播；接硬體請 Remote-SSH 到機器人。
 - `fw new` 產生的 `.devcontainer` 寫死該版本的映像；fw 升版後舊專案要改 `FROM`。
@@ -523,9 +609,12 @@ cat /tmp/fw-$(id -u)/crashes.jsonl
 - 尚未實作：transport 與編譯期融合（M7）、畫布上的參數表單、effector、多機。
 - 行為樹的「匯出 → Groot2 編輯 → 再匯入」：Groot2 存檔時是否保留每個 `<BehaviorTree>` 裡的 `<!-- fw: ... -->` 註解沒有驗證過（§8）；不保留時樹檔的 `inputs`、`outputs`、`resources`、`blackboard`、`tick`、`sync` 要重補。
 - 硬即時沒有保證：`realtime` 是軟即時。
+- 回放只有行為樹與 tap 的內容：大圖的統計（丟資料、延遲、健康狀態）與生命週期事件沒有錄進錄製檔（plan §8「錄製檔自足」）。
+- 加入 `ticked` 之前錄的檔，viewer 以「這個 tick 有變化」代替「這個 tick 有被 tick」，並在畫面上註明。
+- 即時 stream 在框端每個 channel 固定 16 MB 的佇列，不能調；viewer 跟不上時一般 channel 丟最舊，行為樹改補 checkpoint 並標出缺資料。
 - Linux 主機上 Dev Containers 調整 uid 讓檔案屬於本機使用者的行為只在規則上成立，實測只在 macOS 做過。
 
-## 13. 指令速查
+## 14. 指令速查
 
 ```text
 fw new <name> [--path <dir>]               建專案
@@ -533,6 +622,9 @@ fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition
             [--input p=T] [--output p=T] [--inout p=T] [--resource p=T] [--class]
 fw bt import <file.xml> <dir under graphs/> [--force] [--json]   BT.CPP XML → 樹檔
 fw bt export <tree.yaml> [-o <file.xml>] [--json]               樹檔 → BT.CPP XML
+fw bt trace <file.mcap> [--block <b>] [--at <秒>] [--json]     錄製檔裡某一時刻的樹
+fw rec list [--graph <g>] [--since <時間>] [--json]            列出錄製的 session
+fw rec show|note|recover|rm <session> ...   fw rec prune --keep <n> | --older-than <時間>
 fw check [--json [--stdin | --stdin-files]] <graph>   只檢查，不啟動（--json 等為編輯器用）
 fw check --json [--stdin-files] --tree <tree.yaml>     只解析一個樹檔
 fw launch <graph> [-o <file>] [--no-run]   產生 launch 檔並執行

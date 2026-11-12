@@ -1,0 +1,288 @@
+// A replay shown in a webview (§6 M9 S2-5, S2-10): the custom editor of one .mcap, or a panel of a session's files
+import * as path from "node:path";
+import * as vscode from "vscode";
+import type { LiveSession } from "./core/live";
+import { Replay } from "./core/replay";
+import { PanelHost } from "./panels";
+import type { FromPage, StateView, ToPage } from "./protocol";
+import { initView, stateViews } from "./views";
+
+const SHOW_PROGRESS_MS = 300;
+const LIVE_REFRESH_MS = 500;  // a live window is read again at most this often (S5-5)
+let panels = 0;
+
+export class ReplayPanel {
+  readonly id = `replay-${++panels}`;
+  readonly paths: string[];
+  replay: Replay | undefined;
+  rendered: { blocks: number; channels: number } | undefined;  // what the page last drew (tests)
+  readonly ready: Promise<Replay | undefined>;
+  #webview: vscode.Webview;
+  #disposables: vscode.Disposable[] = [];
+  #playing = false;
+  #speed = 1;
+  #timer: NodeJS.Timeout | undefined;
+  #last = 0;
+  #pageReady = false;
+  #sent = false;
+  #onDispose: () => void;
+  readonly #playListeners = new Set<(p: { playing: boolean; speed: number }) => void>();
+  readonly #closed = new vscode.EventEmitter<void>();
+  readonly onDidClose = this.#closed.event;
+  canOpenTree = false;  // the fw editor is there to show a block's tree (S3-1)
+  layoutStore: vscode.Memento | undefined;  // this machine's layouts (S4-10)
+  panels: PanelHost | undefined;
+  #panel: vscode.WebviewPanel;
+  readonly live: LiveSession | undefined;  // a running graph's window (S5-2), else recordings
+  follow = true;  // live: the cursor stays at the newest
+  #dirty = false;
+  #liveTimer: NodeJS.Timeout | undefined;
+  readonly #blocksChanged = new vscode.EventEmitter<void>();
+  readonly onDidChangeBlocks = this.#blocksChanged.event;  // live: blocks came or went
+
+  constructor(panel: vscode.WebviewPanel, extensionUri: vscode.Uri, paths: string[], onDispose: () => void, live?: LiveSession) {
+    this.live = live;
+    this.paths = paths;
+    this.#onDispose = onDispose;
+    this.#webview = panel.webview;
+    this.#panel = panel;
+    panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, "dist")] };
+    panel.webview.html = html(panel.webview, extensionUri);
+    this.#disposables.push(
+      panel.webview.onDidReceiveMessage((m: FromPage) => this.receive(m)),
+      panel.onDidDispose(() => this.dispose()),
+    );
+    this.ready = this.#open();
+  }
+
+  async #open(): Promise<Replay | undefined> {
+    if (this.live) return this.#openLive(this.live);
+    const started = Date.now();
+    try {
+      this.replay = await Replay.open(this.paths, (p, done, total) => {
+        if (Date.now() - started > SHOW_PROGRESS_MS && total > 0)
+          this.#post({ op: "loading", text: `${path.basename(p)}: ${Math.floor((100 * done) / total)}%` });
+      });
+    } catch (e) {
+      void vscode.window.showErrorMessage(`fw viewer: ${(e as Error).message}`);
+      return undefined;
+    }
+    this.panels = new PanelHost(this.replay, this.paths, (m) => this.#sent && this.#post(m), this.layoutStore);
+    await this.panels.load().catch((e) => console.error(`fw viewer: the layout: ${(e as Error).message}`));
+    this.#disposables.push(this.replay.onCursor(() => {
+      this.#sendCursor();
+      this.panels?.cursor();
+    }));
+    this.#sendInit();
+    return this.replay;
+  }
+
+  async #openLive(live: LiveSession): Promise<Replay> {
+    const r = (this.replay = await Replay.fromFiles([live.file]));
+    const watch = (topic: string) => void live.watchTopic(topic);
+    this.panels = new PanelHost(r, this.paths, (m) => this.#sent && this.#post(m), this.layoutStore, { graph: live.graph, watch });
+    await this.panels.load().catch((e) => console.error(`fw viewer: the layout: ${(e as Error).message}`));
+    this.#disposables.push(r.onCursor(() => {
+      this.#sendCursor();
+      this.panels?.cursor();
+    }));
+    const sub = live.onChange((what) => {
+      if (what === "data") this.#dirty = true;
+      else this.#sendLive();
+    });
+    this.#disposables.push({ dispose: () => sub.dispose() });
+    this.#dirty = true;  // what came while this was being made
+    this.#liveTimer = setInterval(() => void this.#refreshLive(), LIVE_REFRESH_MS);
+    this.#sendInit();
+    return r;
+  }
+
+  // The window again: the page's init, the cursor at the newest while following, the panels
+  async #refreshLive() {
+    const r = this.replay;
+    if (!r || !this.#dirty) return;
+    this.#dirty = false;
+    const blocks = r.blocks.map((b) => b.id).join("\n");
+    await r.refresh();
+    if (this.follow) r.setCursor(r.end);
+    if (this.#sent) {
+      this.#sent = false;
+      this.#sendInit();
+    }
+    this.panels?.refreshed();
+    if (r.blocks.map((b) => b.id).join("\n") !== blocks) this.#blocksChanged.fire();
+  }
+
+  liveView(): Extract<ToPage, { op: "live" }>["live"] | undefined {
+    const l = this.live;
+    if (!l) return undefined;
+    return { connected: l.connected, graph: l.graph, boxes: l.boxes().map((b) => ({ box: b.box, pid: b.pid })), tappables: l.tappables(),
+             follow: this.follow, dropped: l.file.dropped, bytes: l.file.size };
+  }
+
+  #sendLive() {
+    const live = this.liveView();
+    if (live && this.#sent) this.#post({ op: "live", live });
+  }
+
+  setFollow(on: boolean) {
+    if (!this.live || this.follow === on) return;
+    this.follow = on;
+    if (on && this.replay) this.replay.setCursor(this.replay.end);
+    this.#sendLive();
+  }
+
+  #post(m: ToPage) {
+    void this.#webview.postMessage(m);
+  }
+
+  #sendInit() {
+    const r = this.replay;
+    if (!r || !this.#pageReady || this.#sent) return;
+    this.#sent = true;
+    const init = initView(r, this.paths);
+    if (this.live) init.title = `live · ${path.basename(this.live.graph)}`;
+    this.#post({ ...init, canOpenTree: this.canOpenTree });
+    this.#sendCursor();
+    this.#sendLive();
+    this.panels?.sendAll();
+  }
+
+  reveal() {
+    this.#panel.reveal(undefined, true);
+  }
+
+  states(): StateView[] {
+    return this.replay ? stateViews(this.replay) : [];
+  }
+
+  #sendCursor() {
+    const r = this.replay;
+    if (!r || !this.#sent) return;
+    this.#post({ op: "cursor", t: Number(r.cursor - r.start), playing: this.#playing, speed: this.#speed, states: this.states() });
+  }
+
+  // A message from the page (the tests send them too)
+  receive(m: FromPage) {
+    const r = this.replay;
+    switch (m.op) {
+      case "ready":
+        this.#pageReady = true;
+        this.#sent = false;  // a page reloaded (hidden and shown again) needs everything again
+        this.#sendInit();
+        return;
+      case "rendered":
+        this.rendered = { blocks: m.blocks, channels: m.channels };
+        return;
+    }
+    if (!r || this.panels?.receive(m)) return;
+    // Moved by hand: a live window stops following (S5-2)
+    if (["seek", "step", "root", "play"].includes(m.op)) this.setFollow(false);
+    switch (m.op) {
+      case "watch":
+        void this.live?.watch(m.pid, m.kind as never, m.name, m.on);
+        break;
+      case "follow":
+        this.setFollow(m.on);
+        break;
+      case "seek":
+        r.setCursor(r.start + BigInt(Math.round(m.t)));
+        break;
+      case "step": {
+        const t = r.stepFrom(m.block, m.dir);
+        if (t !== undefined) r.setCursor(t);
+        break;
+      }
+      case "root": {
+        const t = r.completionFrom(m.block, m.dir);
+        if (t !== undefined) r.setCursor(t);
+        break;
+      }
+      case "openTree":
+        void vscode.commands.executeCommand("fw.tree.openReplay", { replay: this.id, block: m.block });
+        break;
+      case "play":
+        this.play(m.speed);
+        break;
+      case "pause":
+        this.pause();
+        break;
+    }
+  }
+
+  // Real time by the stamps (S2-7), from the cursor; at the end it stops
+  play(speed: number) {
+    const r = this.replay;
+    if (!r) return;
+    this.#speed = Math.min(8, Math.max(0.25, speed));
+    if (r.cursor >= r.end) r.setCursor(r.start);
+    if (!this.#playing) {
+      this.#playing = true;
+      this.#last = Date.now();
+      this.#timer = setInterval(() => {
+        const now = Date.now();
+        const dt = BigInt(Math.round((now - this.#last) * 1e6 * this.#speed));
+        this.#last = now;
+        r.setCursor(r.cursor + dt);
+        if (r.cursor >= r.end) this.pause();
+      }, 40);
+    }
+    this.#sendCursor();
+    this.#playChanged();
+  }
+
+  get playState(): { playing: boolean; speed: number } {
+    return { playing: this.#playing, speed: this.#speed };
+  }
+
+  onPlaying(listener: (p: { playing: boolean; speed: number }) => void): vscode.Disposable {
+    this.#playListeners.add(listener);
+    return { dispose: () => this.#playListeners.delete(listener) };
+  }
+
+  #playChanged() {
+    for (const l of this.#playListeners) l(this.playState);
+  }
+
+  pause() {
+    if (this.#timer) clearInterval(this.#timer);
+    this.#timer = undefined;
+    const was = this.#playing;
+    this.#playing = false;
+    this.#sendCursor();
+    if (was) this.#playChanged();
+  }
+
+  dispose() {
+    this.pause();
+    if (this.#liveTimer) clearInterval(this.#liveTimer);
+    this.live?.dispose();
+    this.#blocksChanged.dispose();
+    for (const d of this.#disposables) d.dispose();
+    this.#disposables = [];
+    void this.replay?.close();
+    this.#onDispose();
+    this.#closed.fire();
+    this.#closed.dispose();
+  }
+}
+
+function html(webview: vscode.Webview, extensionUri: vscode.Uri): string {
+  const nonce = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  const js = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "dist", "webview.js"));
+  const css = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "dist", "webview.css"));
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="${css}">
+<title>fw replay</title>
+</head>
+<body>
+<div id="root"></div>
+<script nonce="${nonce}" src="${js}"></script>
+</body>
+</html>`;
+}

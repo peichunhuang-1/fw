@@ -25,6 +25,7 @@ public:
     static std::unique_ptr<AgentConnection> open(std::string& error, bool start = true);
     ~AgentConnection();
     bool send(const std::string& line);   // one JSON message
+    bool send_raw(const std::string& bytes);  // as it is (a stream frame, §6 M9 S5-7)
     bool receive(std::string& line, int timeout_ms = -1);  // false: closed, or no message within the timeout
     bool closed() const { return closed_; }
     int fd() const { return fd_; }
@@ -48,11 +49,14 @@ struct BoxControl {
     std::string graph;               // the graph file, absolute
     std::string sha256;              // of its text when the box read it
     Container* container = nullptr;  // statistics and taps; outlives the link
+    // A streamed type's ros2msg definition (§6 M9 S5-8), for its watchers; unset or empty: they use their own
+    std::function<std::string(const std::string& type)> schema;
 };
 
 // The box side (fw_container): keeps a connection to fw_agent while boxes run, reconnecting (and starting it again)
 // when it goes away; answers its checks of `fw params set`, applies its pending overlays (§4.8), and serves the
-// editor's control channel (§4.11): statistics once a second while someone subscribes, tap switches
+// editor's control channel (§4.11): statistics once a second while someone subscribes, tap switches, and the
+// viewer's streams (§6 M9 S5): what the box can stream, and the streamed messages as binary frames
 class AgentLink {
 public:
     // reload(path): every container of this process re-reads that file (Container::reload_file)

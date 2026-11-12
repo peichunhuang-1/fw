@@ -70,11 +70,16 @@ void TreeExec::activate() {
     for (std::size_t n = 0; n < st_.size(); ++n) {
         st_[n] = State{};
         stats_[n].status.store(static_cast<std::uint8_t>(Status::IDLE), std::memory_order_relaxed);
+        // tick_seq starts over: so do the ticks that refer to it (G3, §6 M9 C2)
+        stats_[n].last_tick.store(0, std::memory_order_relaxed);
+        stats_[n].last_result.store(static_cast<std::uint8_t>(Status::IDLE), std::memory_order_relaxed);
     }
     tick_seq_ = root_ticks_ = 0;
     root_since_.reset();
+    root_since_tick_ = 0;
     wake_ = false;
     trace_.clear();
+    ticked_.clear();
     lifecycle(HandlerKind::activate, true);
 }
 
@@ -158,12 +163,14 @@ Status TreeExec::tick(Time stamp) {
     const Status r = exec(0);
     if (r == Status::RUNNING) {
         if (!root_since_) root_since_ = now_;
+        if (!root_since_tick_) root_since_tick_ = tick_seq_;
         return r;
     }
     // Completed, or SKIPPED: the round is over (SKIPPED sends no status, §4.13)
     if (completed(r)) host_.status(r, tick_seq_, root_ticks_);
     reset(0);
     root_since_.reset();
+    root_since_tick_ = 0;
     root_ticks_ = 0;
     return r;
 }
@@ -175,6 +182,7 @@ void TreeExec::halt(Time stamp) {
     halt_child(0);
     for (auto& s : st_) s.deadline.reset();
     root_since_.reset();
+    root_since_tick_ = 0;
     root_ticks_ = 0;
 }
 
@@ -201,6 +209,8 @@ void TreeExec::set(std::size_t n, Status s) {
 Status TreeExec::exec(std::size_t n) {
     auto& s = stats_[n];
     s.ticks.add();
+    // Once per tick, in the order first ticked (a Repeat or Retry may tick it again within the tick)
+    if (tracing_ && s.last_tick.load(std::memory_order_relaxed) != tick_seq_) ticked_.push_back(static_cast<std::uint32_t>(n));
     s.last_tick.store(tick_seq_, std::memory_order_relaxed);
     const Status r = tick_node(n);
     switch (r) {

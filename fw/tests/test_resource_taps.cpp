@@ -155,7 +155,7 @@ constexpr std::int64_t kMs = 1000000;
 
 fw::GraphSpec counter_graph(bool versioned_grid = false) {
     fw::GraphSpec g;
-    g.box("b").tap_record = "out://b.mcap";
+    g.box("b").tap_record = true;
     g.root = "/tmp/fw-resource-taps";
     g.box("b").resources["cnt"].type = "test/Counter";
     g.box("b").resources["grid"].type = "test/Grid";
@@ -327,9 +327,9 @@ TEST_CASE(set_resource_tap_and_problems) {
     }
     {
         auto g = counter_graph();
-        g.box("b").tap_record.clear();
+        g.box("b").tap_record = false;
         g.tap_resource("cnt", 1s, true, false);
-        CHECK(has(errors(g), "recording needs a tap_record, and box 'b' has none"));
+        CHECK(has(errors(g), "recording needs tap_record: true, and box 'b' does not set it"));
     }
     {
         auto g = counter_graph();

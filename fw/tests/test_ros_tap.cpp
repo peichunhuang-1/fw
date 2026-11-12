@@ -106,7 +106,7 @@ TEST_CASE(record_and_publish) {
     std::filesystem::remove_all(dir);
     fw::GraphSpec g;
     g.root = dir;
-    g.box("tb").tap_record = "out://taps/{box}-{start}.mcap";
+    g.box("tb").tap_record = true;
     g.add("z", "stamp_zero", "tb").add("p", "to_pose2", "tb");
     g.tap("z.out", true, true).tap("p.out", true, false);
     auto box = std::make_shared<fw::ros::BoxNode>(g, "tb", rclcpp::NodeOptions());
@@ -145,7 +145,12 @@ TEST_CASE(record_and_publish) {
     const auto st = box->box().stats();
     for (const auto& t : st.taps) CHECK(t.written == static_cast<std::uint64_t>(sent) && t.failed == 0 && t.dropped == 0);
     const std::string file = box->tap_file();
-    CHECK(file.rfind(dir + "/out/taps/tb-", 0) == 0 && file.size() > 5 && file.substr(file.size() - 5) == ".mcap");
+    // out/runs/<session>/<box>-<run>.mcap (§6 M9 R2, S1-9): this process reserved the session
+    char run_hex[17];
+    std::snprintf(run_hex, sizeof run_hex, "%016llx", static_cast<unsigned long long>(fw::process_run_id()));
+    const auto fp = std::filesystem::path(file);
+    CHECK(fp.parent_path().parent_path() == std::filesystem::path(dir) / "out" / "runs" &&
+          fp.filename().string().rfind("tb-" + std::string(run_hex, 8), 0) == 0 && fp.extension() == ".mcap");
     box->shutdown();  // cleanup closes the file
     exec.cancel();
     spin.join();
@@ -169,6 +174,27 @@ TEST_CASE(record_and_publish) {
         }
     }
     CHECK(topic_of.size() == 2);
+    // Self-describing (§6 M9 D2, D4, R4): fw_run and the manifest fragment (a graph built in code has no file or trees)
+    {  // every record, the summary's indexes included (R3 reads them)
+        std::map<std::string, std::string> run;
+        std::vector<std::string> attachments;
+        int metadata_index = 0, attachment_index = 0;
+        mcap::TypedRecordReader rr(*reader.dataSource(), sizeof(mcap::Magic));
+        rr.onMetadata = [&](const mcap::Metadata& m, mcap::ByteOffset) {
+            if (m.name == "fw_run") run.insert(m.metadata.begin(), m.metadata.end());
+        };
+        rr.onAttachment = [&](const mcap::Attachment& a, mcap::ByteOffset) { attachments.push_back(a.name); };
+        rr.onMetadataIndex = [&](const mcap::MetadataIndex& i, mcap::ByteOffset) { metadata_index += i.name == "fw_run"; };
+        rr.onAttachmentIndex = [&](const mcap::AttachmentIndex&, mcap::ByteOffset) { ++attachment_index; };
+        while (rr.next()) {
+        }
+        CHECK(metadata_index == 1 && attachment_index == 1);
+        CHECK((attachments == std::vector<std::string>{"manifest/tb.yaml"}));
+        CHECK(run.count("box") && run.at("box") == "tb" && run.at("run_id") == std::string(run_hex) &&
+              run.at("session") == fp.parent_path().filename().string() && run.at("sim_time") == "false" &&
+              run.at("abi").rfind(std::to_string(fw::kAbiVersion) + "/", 0) == 0 && run.count("git_commit") &&
+              run.at("manifest_sha256").size() == 64);
+    }
     int z = 0, p = 0;
     for (const auto& view : reader.readMessages()) {
         const auto& m = view.message;
@@ -209,7 +235,7 @@ TEST_CASE(resource_tap_records_sampled_states) {
     std::filesystem::remove_all(dir);
     fw::GraphSpec g;
     g.root = dir;
-    g.box("tb").tap_record = "out://taps/{box}.mcap";
+    g.box("tb").tap_record = true;
     g.box("tb").resources["pt"].type = "test/Pose2";
     g.add("m", "move_to", "tb").connect("pt", "m.p");
     g.tap_resource("pt", 20ms, true, false);

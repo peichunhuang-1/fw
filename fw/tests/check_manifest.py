@@ -25,7 +25,7 @@ with open(manifest_path, "rb") as f:
 m = json.loads(raw)
 
 check(m["fw_manifest"] == 1 and m["package"] == "fw_sample", "header")
-check(m["abi"]["version"] == 8 and m["abi"]["arch"] in ("arm64", "amd64"), "abi")
+check(m["abi"]["version"] == 9 and m["abi"]["arch"] in ("arm64", "amd64"), "abi")
 lib_name = os.path.basename(lib)
 check(m["libraries"] == [{"path": "lib/fw_sample/" + lib_name, "blocks": ["Planner", "positive", "scale", "tally", "ticker"]}],
       "libraries: %s" % m["libraries"])

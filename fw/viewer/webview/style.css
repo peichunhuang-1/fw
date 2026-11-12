@@ -1,0 +1,412 @@
+body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+  color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+}
+.app {
+  padding: 8px 12px 24px;
+}
+.loading {
+  padding: 16px;
+  opacity: 0.7;
+}
+header {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  margin-bottom: 6px;
+}
+.title {
+  font-weight: 600;
+}
+.time {
+  font-family: var(--vscode-editor-font-family);
+}
+.abs {
+  opacity: 0.6;
+  margin-left: 8px;
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 6px 0 8px;
+}
+button,
+select {
+  font: inherit;
+  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+  background: var(--vscode-button-secondaryBackground, transparent);
+  border: 1px solid var(--vscode-button-border, var(--vscode-panel-border));
+  border-radius: 2px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+select {
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+}
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.timeline {
+  width: 100%;
+  overflow: hidden;
+  border-top: 1px solid var(--vscode-panel-border);
+  border-bottom: 1px solid var(--vscode-panel-border);
+  user-select: none;
+}
+.timeline svg {
+  display: block;
+  cursor: crosshair;
+}
+.lane-label {
+  fill: var(--vscode-foreground);
+  font-size: 12px;
+}
+.lane-label.channel {
+  opacity: 0.75;
+}
+.segment {
+  fill: var(--vscode-charts-blue, #3794ff);
+}
+.segment.s1 {
+  opacity: 0.22;
+}
+.segment.s0 {
+  opacity: 0.32;
+}
+.break {
+  stroke: var(--vscode-foreground);
+  stroke-width: 2;
+  stroke-dasharray: 2 2;
+}
+.tick {
+  fill: var(--vscode-charts-blue, #3794ff);
+}
+.msg {
+  fill: var(--vscode-charts-purple, #b180d7);
+  opacity: 0.8;
+}
+.gap {
+  fill: var(--vscode-charts-red, #f14c4c);
+  opacity: 0.35;
+}
+.clock-back {
+  stroke: var(--vscode-charts-orange, #d18616);
+  stroke-width: 2;
+}
+.done-ok {
+  fill: var(--vscode-charts-green, #89d185);
+}
+.done-fail {
+  fill: var(--vscode-charts-red, #f14c4c);
+}
+.cursor {
+  stroke: var(--vscode-editorCursor-foreground, var(--vscode-foreground));
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+.axis {
+  fill: var(--vscode-descriptionForeground);
+  font-size: 11px;
+}
+.states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-top: 10px;
+}
+.state-head {
+  margin-bottom: 4px;
+}
+.note {
+  opacity: 0.75;
+  margin: 4px 0;
+}
+.warn {
+  color: var(--vscode-editorWarning-foreground, #cca700);
+  margin: 4px 0;
+}
+table {
+  border-collapse: collapse;
+  font-family: var(--vscode-editor-font-family);
+  font-size: 12px;
+}
+th {
+  text-align: left;
+  font-weight: normal;
+  opacity: 0.6;
+  padding: 1px 6px;
+}
+td {
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+tr.stale td {
+  opacity: 0.5;
+}
+.st.RUNNING {
+  color: var(--vscode-charts-yellow, #cca700);
+}
+.st.SUCCESS {
+  color: var(--vscode-charts-green, #89d185);
+}
+.st.FAILURE {
+  color: var(--vscode-charts-red, #f14c4c);
+}
+.st.SKIPPED {
+  opacity: 0.6;
+}
+.files {
+  margin-top: 16px;
+}
+.files summary {
+  cursor: pointer;
+  opacity: 0.85;
+}
+.file {
+  margin: 8px 0 12px;
+}
+.run {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  opacity: 0.75;
+  font-size: 12px;
+  margin: 2px 0 4px;
+}
+
+.open-tree {
+  margin-left: 8px;
+  font-size: 11px;
+  padding: 0 6px;
+}
+
+/* The panels (§6 M9 S4-1): one column, two when wide */
+.panel-area {
+  margin: 10px 0;
+}
+.panel-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.panel-bar .grow {
+  flex: 1;
+}
+.layout-source {
+  opacity: 0.7;
+}
+.add-buttons {
+  display: inline-flex;
+  gap: 3px;
+}
+.add-buttons button {
+  padding: 0 6px;
+}
+.panels {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+@media (min-width: 1100px) {
+  .panels {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.panel-slot {
+  min-width: 0;
+}
+.panel {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 3px;
+  overflow: hidden;
+  position: relative;
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  background: var(--vscode-sideBarSectionHeader-background, rgba(128, 128, 128, 0.12));
+  cursor: grab;
+}
+.panel-head .kind {
+  font-size: 0.85em;
+  opacity: 0.7;
+  text-transform: uppercase;
+}
+.panel-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.close {
+  border: none;
+  background: transparent;
+  padding: 0 4px;
+}
+.panel-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.panel-body > div {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.resize {
+  height: 6px;
+  cursor: ns-resize;
+}
+.resize:hover {
+  background: var(--vscode-focusBorder);
+}
+.caption {
+  padding: 2px 6px;
+  opacity: 0.8;
+  font-size: 0.92em;
+}
+.when {
+  font-family: var(--vscode-editor-font-family);
+}
+.dim {
+  opacity: 0.6;
+}
+.message .tree {
+  overflow: auto;
+  flex: 1;
+  font-family: var(--vscode-editor-font-family);
+  padding: 2px 6px;
+}
+.node .row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  white-space: nowrap;
+}
+.node .twist {
+  width: 14px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  display: inline-block;
+}
+.node .key {
+  color: var(--vscode-symbolIcon-fieldForeground, var(--vscode-foreground));
+}
+.node .val {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.plot-btn,
+.plot-menu button {
+  padding: 0 5px;
+  font-size: 0.85em;
+  opacity: 0.7;
+}
+.node .row:hover .plot-btn {
+  opacity: 1;
+}
+.plot-menu {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.plot .legend {
+  padding: 2px 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.plot .series i {
+  display: inline-block;
+  width: 10px;
+  height: 3px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.plot .err {
+  color: var(--vscode-errorForeground);
+}
+.plot-box {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.image-box {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  overflow: hidden;
+}
+.image-box canvas {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+}
+.cloud-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 2px 6px;
+}
+.cloud-tools input[type="number"] {
+  width: 70px;
+}
+.cloud-box {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* A live window (§6 M9 S5) */
+.live {
+  margin: 4px 0 8px;
+}
+.liveline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.live .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--vscode-disabledForeground);
+}
+.live .dot.on {
+  background: var(--vscode-testing-iconPassed, #3a3);
+}
+.live .streams table {
+  border-collapse: collapse;
+}
+.live .streams td {
+  padding: 1px 8px 1px 0;
+}
+.live .err {
+  color: var(--vscode-errorForeground);
+}

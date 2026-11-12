@@ -1,5 +1,5 @@
 // Behavior block messages (§4.13): CDR (XCDR1, little endian, as ROS 2's rmw writes) of fw_msgs/msg/BtStatus,
-// BtTrace and BtTreeInfo, by hand so that the core needs no ROS. test_ros_types compares them with rmw's bytes.
+// BtTrace, BtTreeInfo and BtCheckpoint, by hand so that the core needs no ROS. test_ros_types compares them with rmw's bytes.
 
 #include "fw/bt_msgs.hpp"
 
@@ -139,7 +139,7 @@ std::string status_yaml(const void* p) {
     return s.str();
 }
 
-// ---- BtTrace: uint64 tick_seq, int64 stamp, uint32[] node, uint8[] status ----
+// ---- BtTrace: uint64 tick_seq, int64 stamp, uint32[] node, uint8[] status, uint32[] ticked ----
 void trace_to(const void* p, const Time*, WireCodec::Sink sink, void* ctx) {
     check_host();
     const auto& m = *static_cast<const BtTrace*>(p);
@@ -149,6 +149,7 @@ void trace_to(const void* p, const Time*, WireCodec::Sink sink, void* ctx) {
     o.seq(m.node);
     o.put(static_cast<std::uint32_t>(m.status.size()));
     for (auto s : m.status) o.put(status_byte(s));
+    o.seq(m.ticked);
     o.send(sink, ctx);
 }
 
@@ -160,6 +161,7 @@ std::shared_ptr<void> trace_from(const std::uint8_t* d, std::size_t n, Time*) {
     m->stamp = Time{in.get<std::int64_t>()};
     m->node = in.seq<std::uint32_t>();
     for (auto v : in.seq<std::uint8_t>()) m->status.push_back(status_of(v));
+    m->ticked = in.seq<std::uint32_t>();
     return m;
 }
 
@@ -179,6 +181,58 @@ std::string trace_yaml(const void* p) {
     std::vector<int> st;
     for (auto x : m.status) st.push_back(status_byte(x));
     yaml_list(s, "status", st);
+    yaml_list(s, "ticked", m.ticked);
+    return s.str();
+}
+
+// ---- BtCheckpoint: uint64 tick_seq, int64 stamp, uint8 reason, uint8[] status, uint8[] result, uint64[] last_tick,
+// uint64 root_since ----
+void put_statuses(CdrOut& o, const std::vector<bt::Status>& v) {
+    o.put(static_cast<std::uint32_t>(v.size()));
+    for (auto s : v) o.put(status_byte(s));
+}
+
+void checkpoint_to(const void* p, const Time*, WireCodec::Sink sink, void* ctx) {
+    check_host();
+    const auto& m = *static_cast<const BtCheckpoint*>(p);
+    CdrOut o;
+    o.put(m.tick_seq);
+    o.put(m.stamp.ns);
+    o.put(static_cast<std::uint8_t>(m.reason));
+    put_statuses(o, m.status);
+    put_statuses(o, m.result);
+    o.seq(m.last_tick);
+    o.put(m.root_since);
+    o.send(sink, ctx);
+}
+
+std::shared_ptr<void> checkpoint_from(const std::uint8_t* d, std::size_t n, Time*) {
+    check_host();
+    CdrIn in(d, n);
+    auto m = std::make_shared<BtCheckpoint>();
+    m->tick_seq = in.get<std::uint64_t>();
+    m->stamp = Time{in.get<std::int64_t>()};
+    const auto r = in.get<std::uint8_t>();
+    if (r > 3) throw std::runtime_error("BtCheckpoint: reason " + std::to_string(r) + " is not 0..3");
+    m->reason = static_cast<BtCheckpoint::Reason>(r);
+    for (auto v : in.seq<std::uint8_t>()) m->status.push_back(status_of(v));
+    for (auto v : in.seq<std::uint8_t>()) m->result.push_back(status_of(v));
+    m->last_tick = in.seq<std::uint64_t>();
+    m->root_since = in.get<std::uint64_t>();
+    return m;
+}
+
+std::string checkpoint_yaml(const void* p) {
+    const auto& m = *static_cast<const BtCheckpoint*>(p);
+    std::ostringstream s;
+    s << "tick_seq: " << m.tick_seq << "\nstamp: " << m.stamp.ns << "\nreason: " << static_cast<int>(m.reason) << "\n";
+    std::vector<int> st, re;
+    for (auto x : m.status) st.push_back(status_byte(x));
+    for (auto x : m.result) re.push_back(status_byte(x));
+    yaml_list(s, "status", st);
+    yaml_list(s, "result", re);
+    yaml_list(s, "last_tick", m.last_tick);
+    s << "root_since: " << m.root_since << "\n";
     return s.str();
 }
 
@@ -227,11 +281,13 @@ std::string info_yaml(const void* p) {
 const WireCodec kStatus{&status_to, &status_from, &status_yaml};
 const WireCodec kTrace{&trace_to, &trace_from, &trace_yaml};
 const WireCodec kInfo{&info_to, &info_from, &info_yaml};
+const WireCodec kCheckpoint{&checkpoint_to, &checkpoint_from, &checkpoint_yaml};
 
 }  // namespace
 
 const WireCodec* bt_status_codec() { return &kStatus; }
 const WireCodec* bt_trace_codec() { return &kTrace; }
 const WireCodec* bt_tree_info_codec() { return &kInfo; }
+const WireCodec* bt_checkpoint_codec() { return &kCheckpoint; }
 
 }  // namespace fw::detail

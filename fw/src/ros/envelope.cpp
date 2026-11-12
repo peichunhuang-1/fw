@@ -1,5 +1,7 @@
 #include "fw/ros/envelope.hpp"
 
+#include "fw/container.hpp"
+
 #include <cstring>
 #include <random>
 #include <sstream>
@@ -31,15 +33,7 @@ T get(const std::uint8_t* p) {
 
 }  // namespace
 
-std::uint64_t process_run_id() {
-    static const std::uint64_t id = [] {
-        std::random_device rd;
-        std::uint64_t v = 0;
-        while (v == 0) v = (std::uint64_t{rd()} << 32) ^ rd();  // 0 is the legacy layout's run
-        return v;
-    }();
-    return id;
-}
+std::uint64_t process_run_id() { return fw::process_run_id(); }  // the core's: recordings name it too (§6 M9)
 
 void encode_envelope(rclcpp::SerializedMessage& out, std::int64_t stamp, std::uint64_t run, std::string_view type,
                      const std::uint8_t* payload, std::size_t size) {

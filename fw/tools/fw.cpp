@@ -68,6 +68,7 @@
 #include "fw/package_index.hpp"
 #include "fw/tree_file.hpp"
 #include "../src/bt_xml.hpp"
+#include "../src/rec.hpp"
 
 extern char** environ;
 
@@ -86,6 +87,8 @@ int usage() {
                  "                   [--resource <port>[=<type>]]... [--class] [--root <project>]\n"
                  "       fw bt import <file.xml> <dir under graphs/> [--force] [--json]\n"
                  "       fw bt export <tree.yaml> [-o <file.xml>] [--json]\n"
+                 "       fw bt trace <file.mcap> [--block <name>] [--at <seconds>] [--json]\n"
+                 "       fw rec list|show|note|recover|rm|prune ...   (fw rec for its usage)\n"
                  "       fw params set config://<file>#/<key> <value>   (YAML: 2.5, true, [1, 2], \"text\")\n"
                  "       fw params diff|commit|discard [--group <g>] [config://<file>[#/<scope>]]\n"
                  "       fw data backups data://<file>\n"
@@ -550,7 +553,7 @@ const char* kDevContainerJson = R"({
     "--cap-add=SYS_NICE",
     "--ulimit=rtprio=99"
   ],
-  "customizations": { "vscode": { "extensions": ["/usr/local/share/fw/fw-editor.vsix"] } }
+  "customizations": { "vscode": { "extensions": ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix"] } }
 }
 )";
 
@@ -1208,6 +1211,7 @@ std::string under_graphs(const fs::path& p, std::string& graphs, const char* wha
 int bt(int argc, char** argv) {
     if (argc < 1) return usage();
     const std::string sub = argv[0];
+    if (sub == "trace") return fw::rec::bt_trace_command(argc - 1, argv + 1);  // §6 M9 S1b-3
     std::vector<std::string> args;
     bool force = false, json = false;
     std::string out;
@@ -1424,6 +1428,7 @@ int main(int argc, char** argv) {
     if (std::strcmp(argv[1], "params") == 0) return params(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "data") == 0) return data(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "bt") == 0) return bt(argc - 2, argv + 2);
+    if (std::strcmp(argv[1], "rec") == 0) return fw::rec::rec_command(argc - 2, argv + 2, project_root_from(fs::current_path()));
     std::fprintf(stderr, "fw: unknown command '%s'\n", argv[1]);
     return usage();
 }

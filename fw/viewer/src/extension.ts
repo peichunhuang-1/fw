@@ -1,0 +1,199 @@
+// fw recording viewer (§6 M9 V1, S2): a read-only editor of .mcap files, the "fw recordings" view, and the API that
+// other extensions replay through (V2)
+import * as fs from "node:fs";
+import * as path from "node:path";
+import * as vscode from "vscode";
+import { API_VERSION, type ReplayHandle, type ViewerApi } from "./api";
+import { AgentStream } from "./core/agent_stream";
+import { LiveSession, MB } from "./core/live";
+import { ReplayPanel } from "./panel";
+import { RecordingsView } from "./recordings_view";
+
+const panels = new Set<ReplayPanel>();
+const changed = new vscode.EventEmitter<void>();
+
+function handle(p: ReplayPanel): ReplayHandle | undefined {
+  const r = p.replay;
+  if (!r) return undefined;
+  const block = (id: string) => r.block(id);
+  const go = (t: bigint | undefined) => {
+    if (t === undefined) return false;
+    r.setCursor(t);
+    return true;
+  };
+  return {
+    id: p.id,
+    files: p.paths,
+    get start() {
+      return r.start;
+    },
+    get end() {
+      return r.end;
+    },
+    live: !!p.live,
+    graph: p.live?.graph,
+    cursor: () => r.cursor,
+    setCursor: (t) => r.setCursor(t),
+    onCursor: (l) => r.onCursor(l),
+    blocks: () =>
+      r.blocks.map((b) => {
+        const s = b.bt.stateAt(undefined);
+        return { id: b.id, box: b.bt.box, block: b.bt.block, file: b.file.path, tree: s.tree, tree_sha256: s.tree_sha256,
+                 hasTicked: b.bt.hasTicked, completions: b.completionSource };
+      }),
+    treeState: (id, t) => block(id)?.bt.stateAt(t ?? r.cursor),
+    nextChange: (id, node, t, dir) => block(id)?.bt.nextChange(node, t ?? r.cursor, dir ?? 1),
+    step: (id, dir) => go(r.stepFrom(id, dir)),
+    nextCompletion: (id, dir) => go(r.completionFrom(id, dir)),
+    play: (speed) => p.play(speed),
+    pause: () => p.pause(),
+    playing: () => p.playState,
+    onPlaying: (l) => p.onPlaying(l),
+    topics: () => [...new Set(r.channels().map((c) => c.info.topic))],
+    onDidClose: p.onDidClose,
+    readChannel: (topic, t) => r.readChannel(topic, t ?? r.cursor),
+    openPanel: (kind, topic, field) => {
+      const id = p.panels?.add(kind, topic, field);
+      if (id) p.reveal();
+      return id;
+    },
+    attachments: async () => {
+      const out = [];
+      for (const f of r.files)
+        for (const a of f.attachments) {
+          const data = await f.attachment(a.name);
+          if (data) out.push({ file: f.path, name: a.name, mediaType: a.mediaType, data });
+        }
+      return out;
+    },
+  };
+}
+
+// The fw editor shows a block's tree (S3-1), by its command fw.tree.openReplay; nothing of it is imported here
+const editorThere = () => vscode.extensions.getExtension("fw.fw-editor") !== undefined;
+
+function track(p: ReplayPanel, context: vscode.ExtensionContext) {
+  p.canOpenTree = editorThere();
+  p.layoutStore = context.workspaceState;
+  panels.add(p);
+  p.onDidChangeBlocks(() => changed.fire());
+  void p.ready.then(() => changed.fire());
+}
+
+function untrack(p: ReplayPanel) {
+  if (panels.delete(p)) changed.fire();
+}
+
+function openPanel(context: vscode.ExtensionContext, files: string[], title: string): ReplayPanel {
+  const panel = vscode.window.createWebviewPanel("fw.replay", title, vscode.ViewColumn.Active, { retainContextWhenHidden: true });
+  const p: ReplayPanel = new ReplayPanel(panel, context.extensionUri, files, () => untrack(p));
+  track(p, context);
+  return p;
+}
+
+// The recordings of a session folder: its .mcap and .mcap.partial files, by name
+function sessionFiles(dir: string): string[] {
+  return fs
+    .readdirSync(dir)
+    .filter((n) => n.endsWith(".mcap") || n.endsWith(".mcap.partial"))
+    .sort()
+    .map((n) => path.join(dir, n));
+}
+
+class McapEditor implements vscode.CustomReadonlyEditorProvider {
+  constructor(private readonly context: vscode.ExtensionContext) {}
+  openCustomDocument(uri: vscode.Uri): vscode.CustomDocument {
+    return { uri, dispose: () => {} };
+  }
+  resolveCustomEditor(document: vscode.CustomDocument, panel: vscode.WebviewPanel): void {
+    const p: ReplayPanel = new ReplayPanel(panel, this.context.extensionUri, [document.uri.fsPath], () => untrack(p));
+    track(p, this.context);
+  }
+}
+
+// A running graph's live window (S5-2): one per graph, shown again when asked again
+function openLive(context: vscode.ExtensionContext, stream: AgentStream, graph: string): ReplayPanel {
+  const had = [...panels].find((p) => p.live?.graph === graph);
+  if (had) {
+    had.reveal();
+    return had;
+  }
+  const cfg = vscode.workspace.getConfiguration("fw.viewer.live");
+  const budgets = { channel: Math.max(1, cfg.get<number>("channelBudgetMB", 16)) * MB, total: Math.max(1, cfg.get<number>("totalBudgetMB", 256)) * MB };
+  const panel = vscode.window.createWebviewPanel("fw.replay", `live · ${path.basename(graph)}`, vscode.ViewColumn.Active, { retainContextWhenHidden: true });
+  const session = new LiveSession(stream, graph, budgets);
+  const p: ReplayPanel = new ReplayPanel(panel, context.extensionUri, [session.file.path], () => untrack(p), session);
+  track(p, context);
+  return p;
+}
+
+export interface TestHooks {
+  panels(): ReplayPanel[];
+  recordings: RecordingsView;
+  stream: AgentStream;
+}
+
+export function activate(context: vscode.ExtensionContext): ViewerApi & { __test: TestHooks } {
+  const stream = new AgentStream();
+  context.subscriptions.push({ dispose: () => stream.close() });
+  const view = new RecordingsView(stream);
+  const tree = vscode.window.createTreeView("fw.recordings", { treeDataProvider: view });
+  context.subscriptions.push(
+    vscode.window.registerCustomEditorProvider("fw.mcap", new McapEditor(context), {
+      webviewOptions: { retainContextWhenHidden: true },
+      supportsMultipleEditorsPerDocument: true,
+    }),
+    tree,
+    tree.onDidCollapseElement((e) => e.element.kind === "live" && view.liveCollapsed()),
+    tree.onDidChangeVisibility((e) => !e.visible && view.liveCollapsed()),
+    vscode.commands.registerCommand("fw.viewer.refreshRecordings", () => view.refresh()),
+    vscode.commands.registerCommand("fw.viewer.openLive", async (graph?: string) => {
+      if (graph === undefined) {
+        stream.want("command", true);  // a moment to hear of the running graphs
+        await new Promise((r) => setTimeout(r, stream.connected ? 0 : 500));
+        const g = view.liveGraphs();
+        stream.want("command", false);
+        if (!g.length) return void vscode.window.showInformationMessage("fw viewer: no graph is running (or fw_agent is not)");
+        const pick = g.length === 1 ? g[0] : await vscode.window.showQuickPick(g.map((x) => ({ label: path.basename(x.graph), description: x.graph, x })));
+        if (!pick) return;
+        graph = "x" in pick ? pick.x.graph : pick.graph;
+      }
+      const p = openLive(context, stream, graph);
+      await p.ready;
+      return p.id;
+    }),
+    vscode.commands.registerCommand("fw.viewer.openSession", (dir?: string | vscode.Uri) => {
+      const d = typeof dir === "string" ? dir : dir?.fsPath;
+      if (!d) return;
+      const files = sessionFiles(d);
+      if (!files.length) {
+        void vscode.window.showInformationMessage(`fw viewer: no recordings in ${d}`);
+        return;
+      }
+      openPanel(context, files, path.basename(d));
+    }),
+  );
+  // The view follows out/: a launch adds a session, fw rec rm removes one
+  const watcher = vscode.workspace.createFileSystemWatcher("**/out/**/*.{mcap,partial}");
+  let pending: NodeJS.Timeout | undefined;
+  const later = () => {
+    if (pending) clearTimeout(pending);
+    pending = setTimeout(() => view.refresh(), 500);
+  };
+  context.subscriptions.push(watcher, watcher.onDidCreate(later), watcher.onDidDelete(later), watcher.onDidChange(later));
+  return {
+    apiVersion: API_VERSION,
+    openReplay: async (files) => {
+      const p = openPanel(context, files, files.length === 1 ? path.basename(files[0]) : path.basename(path.dirname(files[0])));
+      await p.ready;
+      return handle(p);
+    },
+    replays: () => [...panels].map(handle).filter((h): h is ReplayHandle => !!h),
+    onDidChangeReplays: changed.event,
+    __test: { panels: () => [...panels], recordings: view, stream },
+  };
+}
+
+export function deactivate() {
+  for (const p of panels) p.dispose();
+}

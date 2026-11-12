@@ -69,6 +69,17 @@ void pose_burst(fw::DriverContext& ctx) {
     }
     ctx.eos();
 }
+// A live stream to watch (§6 M9 S5-11): 80 poses 50 ms apart, then EOS
+void pose_drip(fw::DriverContext& ctx) {
+    for (int k = 1; k <= 80 && ctx.ok(); ++k) {
+        geometry_msgs::msg::PoseStamped m;
+        m.header.stamp.sec = k;
+        m.pose.position.x = k;
+        ctx.emit("pose", m, fw::Time{std::int64_t{k} * 1000000000});
+        if (!ctx.sleep_for(std::chrono::milliseconds(50))) return;
+    }
+    ctx.eos();
+}
 // Counts poses; its ON_EOS needs a latest value that never comes: the job ends in error (exit code 4)
 struct PoseCount {
     int n = 0;
@@ -114,6 +125,7 @@ FW_REGISTER_ALGORITHM_CLASS(PoseGlobal, ON(("pose", geometry_msgs::msg::PoseStam
                                            &PoseGlobal::on_pose),
                             OPTIONS(RESTART_PROCESS));
 FW_REGISTER_DRIVER(pose_burst, OUTPUTS(("pose", geometry_msgs::msg::PoseStamped)));
+FW_REGISTER_DRIVER(pose_drip, OUTPUTS(("pose", geometry_msgs::msg::PoseStamped)));
 FW_REGISTER_ALGORITHM_CLASS(PoseCount, INPUTS(("ref", geometry_msgs::msg::PoseStamped, latest)),
                             ON(("pose", geometry_msgs::msg::PoseStamped, trigger, QUEUE(32, drop_oldest)), &PoseCount::on_pose),
                             ON_EOS(&PoseCount::on_eos, USES("ref")));
