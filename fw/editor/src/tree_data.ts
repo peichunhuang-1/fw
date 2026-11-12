@@ -4,7 +4,8 @@
 import { isMap, isScalar, parseDocument } from "yaml";
 import type { Pair, YAMLMap } from "yaml";
 import type { Positions } from "./layout";
-import type { BuiltinView, DataCard, DataEdge, DataKey, DataPort, DataResource, DataView, KeyOrigin, TreeNodeView } from "./tree_protocol";
+import type { BuiltinView, DataCard, DataEdge, DataKey, DataPort, DataResource, DataView, KeyOrigin, QueueText, TreeNodeView,
+              TreeSettings } from "./tree_protocol";
 
 type R = [number, number, number];
 const keyOf = (p: Pair) => (isScalar(p.key) ? String(p.key.value) : "");
@@ -50,6 +51,8 @@ export interface HeaderEntry {
   name: string;
   type: string | null;
   init: string | null;
+  mode: string | null;  // an input's, as written (none: latest)
+  queue: QueueText | null;
   line: number;
 }
 export interface Header {
@@ -57,26 +60,51 @@ export interface Header {
   outputs: HeaderEntry[];
   blackboard: HeaderEntry[];
   resources: HeaderEntry[];
+  settings: TreeSettings;
+}
+
+// The text of a map's field (as written), the field's value node
+function fieldOf(map: unknown, k: string, text: string): string | null {
+  const f = isMap(map) ? map.items.find((p) => keyOf(p) === k) : undefined;
+  const r = (f?.value as { range?: R } | null)?.range;
+  return r ? text.slice(r[0], r[1]).trim() : null;
 }
 
 export function readHeader(root: YAMLMap | null, text: string): Header {
-  const out: Header = { inputs: [], outputs: [], blackboard: [], resources: [] };
   const lineAt = (at: number) => text.slice(0, at).split("\n").length;
+  const top = (k: string) => root?.items.find((p) => keyOf(p) === k);
+  const out: Header = { inputs: [], outputs: [], blackboard: [], resources: [],
+                        settings: { tickPeriod: null, tickLine: 0, syncSlop: null, syncExact: null, syncLine: 0 } };
   for (const section of ["inputs", "outputs", "blackboard", "resources"] as const) {
-    const pair = root?.items.find((p) => keyOf(p) === section);
+    const pair = top(section);
     if (!pair || !isMap(pair.value)) continue;
     for (const e of pair.value.items) {
       const name = keyOf(e);
       if (!name) continue;
-      const field = (k: string) => {
-        const f = isMap(e.value) ? e.value.items.find((p) => keyOf(p) === k) : undefined;
-        const r = (f?.value as { range?: R } | null)?.range;
-        return r ? text.slice(r[0], r[1]).trim() : null;
-      };
+      const field = (k: string) => fieldOf(e.value, k, text);
       const type = field("type");
+      const mode = field("mode");
+      // queue: a depth, or { depth, policy }
+      const q = isMap(e.value) ? e.value.items.find((p) => keyOf(p) === "queue")?.value : undefined;
+      const queue: QueueText | null = q === undefined || q === null ? null
+        : isMap(q) ? { depth: fieldOf(q, "depth", text), policy: fieldOf(q, "policy", text) }
+        : { depth: fieldOf(e.value, "queue", text), policy: null };
       out[section].push({ name, type: type === null ? null : unquoted(type), init: field("init"),
-                          line: lineAt((e.key as { range: R }).range[0]) });
+                          mode: mode === null ? null : unquoted(mode), queue, line: lineAt((e.key as { range: R }).range[0]) });
     }
+  }
+  const tick = top("tick");
+  if (tick) {
+    const period = fieldOf(tick.value, "period", text);
+    out.settings.tickPeriod = period === null ? null : unquoted(period);
+    out.settings.tickLine = lineAt((tick.key as { range: R }).range[0]);
+  }
+  const sync = top("sync");
+  if (sync) {
+    const slop = fieldOf(sync.value, "slop", text);
+    out.settings.syncSlop = slop === null ? null : unquoted(slop);
+    out.settings.syncExact = fieldOf(sync.value, "exact", text);
+    out.settings.syncLine = lineAt((sync.key as { range: R }).range[0]);
   }
   return out;
 }
@@ -128,7 +156,7 @@ export function dataModel(nodes: TreeNodeView[], header: Header, inferred: Recor
     if (keys.has(e.name)) return;  // declared twice: fw check says so
     const fromCheck = inferred?.[e.name] || null;
     keys.set(e.name, { id: keyId(e.name), name: e.name, origin, type: e.type ?? fromCheck, inferred: e.type === null && fromCheck !== null,
-                       init: e.init, line: e.line });
+                       init: e.init, line: e.line, ...(origin === "inputs" ? { mode: e.mode, queue: e.queue } : {}) });
   };
   for (const e of header.inputs) declare(e, "inputs");
   for (const e of header.outputs) declare(e, "outputs");

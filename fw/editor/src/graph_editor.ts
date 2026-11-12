@@ -11,6 +11,10 @@ import type { CheckDiagnostic, TreeInfo } from "./check";
 import { replaceCandidates, scaffoldArgs } from "./block_ports";
 import type { ReplaceCandidate, TreeCandidate } from "./block_ports";
 import { fwRunProblem, lastLine, runFw } from "./fw_process";
+import type { FwRun } from "./fw_process";
+import { BUILD_TIMEOUT_MS, offerBuild, pickTypeRow, waitFor } from "./block_ui";
+import { askNewBlock, readTypes } from "./new_block";
+import type { Choice, GraphKind, TypeRow } from "./new_block";
 import { addBlock, addBox, addEdge, addResource, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock } from "./graph_edits";
 import type { EditResult } from "./graph_edits";
 import { parseGraph, positionsOf } from "./graph_model";
@@ -106,7 +110,14 @@ export class GraphSession {
   private refused = new Map<string, TapRefused & { pid: number }>();
   private periods = new Map<string, number>();  // a resource tap's, by pid and name: the statistics do not say it
   // Tests answer in place of the input box
-  ask = (prompt: string, placeHolder: string) => vscode.window.showInputBox({ prompt, placeHolder });
+  ask = (prompt: string, placeHolder: string, problem?: (value: string) => string | null) =>
+    vscode.window.showInputBox({ prompt, placeHolder, validateInput: problem ? (v) => problem(v) ?? undefined : undefined });
+  pick = async <T extends string>(title: string, choices: Choice<T>[]): Promise<T | undefined> =>
+    (await vscode.window.showQuickPick(choices.map((c) => ({ ...c })), { title }))?.value;
+  pickType = (title: string, types: TypeRow[]) => pickTypeRow(title, types);
+  confirmBuild = async (message: string, actions: string[]) => vscode.window.showInformationMessage(message, ...actions);
+  build = (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<FwRun> =>
+    runFw(["build", "--packages-select", pkg], { cwd: workspace, env, signal, program: "colcon", timeoutMs: BUILD_TIMEOUT_MS });
   confirmSave = async (action = "Save and run") => (await vscode.window.showWarningMessage("This graph has unsaved changes, and fw launch reads the file.", { modal: true }, action)) === action;
   pickBlock = (title: string, candidates: ReplaceCandidate[]) => pickCandidate(title, candidates);
   pickKind = () => vscode.window.showQuickPick(["algorithm", "driver", "tree"], { title: "What kind of block" });
@@ -203,7 +214,7 @@ export class GraphSession {
           void this.newBox();
           break;
         case "newBlock":
-          void this.newBlock();
+          void this.newBlock(m.at ?? null);
           break;
         case "renameBox":
           void this.edit((text) => renameBox(text, m.from, m.to));
@@ -639,15 +650,49 @@ export class GraphSession {
     await this.scaffold(scaffoldArgs(this.lastGraph!, block));
   }
 
-  private async newBlock() {
+  // M6 / M8 supplement B1-B3: the ports by questions, a file that builds as it is, then the build and the block placed
+  // where the canvas was when New block was pressed
+  private async newBlock(at: { x: number; y: number; box: string | null } | null) {
     const kind = await this.pickKind();
     if (!kind) return;
     if (kind === "tree") return this.newTree();
-    const name = (await this.ask(`The new ${kind}'s name`, kind === "driver" ? "my_camera" : "my_filter"))?.trim();
+    const name = (await this.ask(`The new ${kind}'s name`, kind === "driver" ? "my_camera" : "my_filter",
+      (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.trim()) ? null : "a C++ name: letters, digits and _, not starting with a digit")))?.trim();
     if (!name) return;
     if (this.manifest?.blocks.has(name)) return this.post({ type: "editResult", error: `There is a block '${name}' already` });
-    // Something to fill in, so that the file shows how a port is written
-    await this.scaffold(["scaffold", name, "--kind", kind, ...(kind === "driver" ? [] : ["--input", "in"]), "--output", "out"]);
+    const listed = await this.runFwHere(["types", "--json"], "The port types were not listed");
+    if (listed === null) return;
+    const types = readTypes(listed);
+    if (typeof types === "string") return this.post({ type: "editResult", error: `The port types were not listed: ${types}` });
+    const args = await askNewBlock(kind as GraphKind, name, {
+      pick: (title, choices) => this.pick(title, choices),
+      ask: async (prompt, placeHolder, problem) => this.ask(prompt, placeHolder, problem),
+      pickType: (title) => this.pickType(title, types),
+    });
+    if (!args) return;
+    const file = await this.scaffold(args);
+    if (file) await this.offerBuild(name, kind as GraphKind, file, at);
+  }
+
+  // B2, B3: built when asked, then placed once the manifest has it
+  private async offerBuild(name: string, kind: GraphKind, file: string, at: { x: number; y: number; box: string | null } | null) {
+    const built = await offerBuild(name, file, {
+      root: projectRoot(this.doc.uri.fsPath),
+      setupScript: this.editor.setupScript(this.doc.uri),
+      env: () => this.fwEnv(),
+      output: this.editor.buildOutput,
+      confirmBuild: (m, actions) => this.confirmBuild(m, actions),
+      build: (w, pkg, env, signal) => this.build(w, pkg, env, signal),
+      tell: (m) => this.tell(m),
+      openFile: (f) => this.openFile(f),
+      fail: (error) => this.post({ type: "editResult", error }),
+    });
+    if (!built) return;
+    void this.loadProject();
+    await waitFor(() => this.manifest?.blocks.has(name) ?? false);
+    const item = this.manifest?.palette.find((i) => i.name === name && i.key === kind);
+    if (!item) return this.tell(`${name}'s package is built, but its manifest has no ${name}: see Output (fw build).`);
+    if (at) await this.addFromPalette(item, at.box, at.x, at.y);
   }
 
   // A behavior block's tree (§4.13): an empty file under graphs/trees/, opened in the tree editor to be filled in
@@ -668,10 +713,11 @@ export class GraphSession {
     await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), TREE_VIEW_TYPE);
   }
 
-  private async scaffold(args: string[]) {
+  private async scaffold(args: string[]): Promise<string | null> {
     const out = await this.runFwHere(args, "The block's file was not written");
     const file = out?.match(/^fw scaffold: wrote (.+)$/m)?.[1];
     if (file) await this.openFile(file);
+    return file ?? null;
   }
 
   private paletteMessage(): ToWebview {
@@ -933,6 +979,10 @@ function pickCandidate(title: string, candidates: ReplaceCandidate[]): Promise<R
 export class GraphEditor implements vscode.CustomTextEditorProvider {
   readonly diagnostics = vscode.languages.createDiagnosticCollection("fw");
   readonly log = vscode.window.createOutputChannel("fw");
+  private buildChannel: vscode.OutputChannel | undefined;
+  get buildOutput(): vscode.OutputChannel {
+    return (this.buildChannel ??= vscode.window.createOutputChannel("fw build"));
+  }
   readonly env = new ProjectEnv();
   newProject?: NewProject;  // here so that tests reach it
   trees?: TreeEditor;  // the tree files' editor (§4.13), here so that tests reach it
@@ -972,6 +1022,7 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
       this.log,
       this.runEvents,
       { dispose: () => this.agent.close() },
+      { dispose: () => this.buildChannel?.dispose() },
       { dispose: () => { for (const r of this.runs.values()) r.dispose(); } },
       vscode.workspace.onDidChangeTextDocument((e) => {
         this.sessions.get(e.document.uri.toString())?.documentChanged();

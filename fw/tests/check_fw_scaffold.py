@@ -23,8 +23,9 @@ def run(*args, cwd=None):
     return subprocess.run([fw, "scaffold", *args], cwd=cwd, capture_output=True, text=True, timeout=30)
 
 
-def compiles(path):
-    r = subprocess.run([cxx, "-std=c++17", "-fsyntax-only", "-I", include, path], capture_output=True, text=True, timeout=120)
+def compiles(path, *more):
+    r = subprocess.run([cxx, "-std=c++17", "-fsyntax-only", "-I", include, *["-I" + m for m in more], path],
+                       capture_output=True, text=True, timeout=120)
     return r.returncode == 0, r.stderr
 
 
@@ -160,6 +161,82 @@ open(path, "w").write(text.replace("TODO_Read_or_Write", "fw::Read").replace("TO
 ok, err = compiles(path)
 check(ok, "a class with its resource decided compiles: " + err)
 
+# Every role given (M6 / M8 supplement B1): no TODO_ is left, and it compiles as it is
+def written(name, *args, folder="algorithms"):
+    r = run(name, *args, "--root", project)
+    path = os.path.join(project, folder, name, name + ".cpp")
+    check(r.returncode == 0, "%s is written: %s" % (name, r.stderr))
+    text = open(path).read() if os.path.exists(path) else ""
+    check("TODO_" not in text and "stops the build" not in text, "%s: nothing is left to decide\n%s" % (name, text))
+    ok, err = compiles(path)
+    check(ok, "%s compiles as it is: %s\n%s" % (name, err, text))
+    return text
+
+
+text = written("roles", "--kind", "algorithm", "--input", "a=fw/int32:trigger", "--input", "g=fw/float64:latest",
+               "--resource", "r=fw/int32:read", "--resource", "w=fw/float64:write", "--output", "y=fw/int32")
+check('INPUTS(("a", std::int32_t, trigger), ("g", double, latest))' in text and
+      'RESOURCES(("r", std::int32_t, read), ("w", double, write))' in text, text)
+check("void roles(const std::int32_t& a, const double& g, fw::Read<std::int32_t> r, fw::Write<double> w, std::int32_t& y)" in text, text)
+text = written("paired", "--kind", "algorithm", "--input", "a=fw/int32:sync", "--input", "b=fw/float64:sync",
+               "--input", "k=fw/bool:latest", "--output", "y=fw/int32")
+check('("a", std::int32_t, sync), ("b", double, sync), ("k", bool, latest)' in text, text)
+text = written("polled", "--kind", "algorithm", "--input", "k=fw/bool:latest", "--period", "50ms", "--output", "y=fw/int32")
+check('INPUTS(("k", bool, latest)),\n    PERIOD(std::chrono::milliseconds(50))' in text and "#include <chrono>" in text, text)
+text = written("clock", "--kind", "algorithm", "--period", "2s", "--output", "y=fw/int32")
+check("PERIOD(std::chrono::seconds(2))" in text and "void clock(std::int32_t& y)" in text, text)
+text = written("tick", "--kind", "driver", "--period", "250us", "--output", "n=fw/int32", folder="drivers")
+check("ctx.sleep_for(std::chrono::microseconds(250))" in text, text)
+# A class: a handler per trigger, one for the sync group and one for the timer, each with every latest and resource
+text = written("hub", "--kind", "algorithm", "--class", "--input", "a=fw/int32", "--input", "b=fw/float64:trigger",
+               "--input", "s=fw/int32:sync", "--input", "t=fw/int32:sync", "--input", "k=fw/bool:latest",
+               "--resource", "r=fw/int32:read", "--resource", "w=fw/int32:write", "--period", "20ms", "--output", "y=fw/int32")
+shared = "const bool& k, fw::Read<std::int32_t> r, fw::Write<std::int32_t> w, fw::Optional<std::int32_t>& y"
+check("void on_a(const std::int32_t& a, %s)" % shared in text and "void on_b(const double& b, %s)" % shared in text, text)
+check("void on_synced(const std::int32_t& s, const std::int32_t& t, %s)" % shared in text and "void on_period(%s)" % shared in text, text)
+tail = 'USES("k", "r", "w"), EMITS("y"))'
+check('ON_SYNC((("s", std::int32_t), ("t", std::int32_t)), &hub::on_synced, ' + tail in text and
+      'ON_PERIOD(std::chrono::milliseconds(20), &hub::on_period, ' + tail in text and
+      'ON(("a", std::int32_t, trigger), &hub::on_a, ' + tail in text and 'INPUTS(("k", bool, latest))' in text, text)
+written("timer", "--kind", "algorithm", "--class", "--input", "k=fw/bool:latest", "--period", "1s")
+# BT leaves: resources read or write
+text = written("bt_rw", "--kind", "bt_action", "--input", "x=fw/int32:latest", "--resource", "m=fw/int32:write",
+               "--resource", "n=fw/int32:read", "--output", "o=fw/int32")
+check("fw::Write<std::int32_t> m, fw::Read<std::int32_t> n" in text, text)
+written("bt_look", "--kind", "bt_condition", "--input", "x=fw/int32", "--resource", "m=fw/int32:read")
+written("bt_long", "--kind", "bt_stateful", "--input", "x=fw/int32", "--resource", "m=fw/int32:write", "--output", "o=fw/int32")
+written("bt_cls", "--kind", "bt_action", "--class", "--resource", "m=fw/int32:read", "--inout", "c=fw/int32")
+# What the tree editor's New block questions give (B4): every input :latest, every resource read or write
+written("bt_q_cond", "--kind", "bt_condition", "--input", "x=fw/float64:latest", "--resource", "m=fw/int32:read", "--class")
+written("bt_q_long", "--kind", "bt_stateful", "--input", "g=fw/int32:latest", "--output", "o=fw/bool", "--inout", "c=fw/int32",
+        "--resource", "m=fw/int32:read")
+written("bt_q_none", "--kind", "bt_action")
+# A type of this project's own: the header that declares it (fw types); one registered in a .cpp is not guessed
+own = os.path.join(scratch, "own")
+os.makedirs(os.path.join(own, "types"))
+open(os.path.join(own, "package.xml"), "w").write("<package format=\"3\"><name>demo</name></package>\n")
+open(os.path.join(own, "types", "grid.hpp"), "w").write(
+    '#pragma once\n#include "fw/fw.hpp"\nnamespace demo {\nstruct Grid {\n    int n = 0;\n};\n}  // namespace demo\n'
+    'FW_REGISTER_TYPE(demo::Grid, "demo/Grid")\n')
+prefix = os.path.join(scratch, "prefix")
+os.makedirs(os.path.join(prefix, "share", "ament_index", "resource_index", "fw_blocks"))
+open(os.path.join(prefix, "share", "ament_index", "resource_index", "fw_blocks", "demo"), "w").close()
+os.makedirs(os.path.join(prefix, "share", "demo"))
+json_types = [{"name": "demo/Grid", "wire": None, "cpp": "demo::Grid", "file": "types/grid.hpp", "enum": None},
+              {"name": "demo/Tally", "wire": None, "cpp": "demo::Tally", "file": "algorithms/t/t.cpp", "enum": None}]
+import json
+open(os.path.join(prefix, "share", "demo", "fw_manifest.json"), "w").write(json.dumps({"libraries": [], "types": json_types}))
+env = dict(os.environ, AMENT_PREFIX_PATH=prefix)
+r = subprocess.run([fw, "scaffold", "mapper", "--kind", "algorithm", "--input", "g=demo/Grid:trigger", "--input", "t=demo/Tally:latest",
+                    "--output", "o=demo/Grid", "--root", own], capture_output=True, text=True, timeout=30, env=env)
+path = os.path.join(own, "algorithms", "mapper", "mapper.cpp")
+text = open(path).read() if r.returncode == 0 else r.stderr
+check(text.count('#include "types/grid.hpp"') == 1 and "const demo::Grid& g" in text and "demo::Grid& o" in text, text)
+check("const TODO_demo_Tally& t" in text and "stops the build" in text, "a type registered in a .cpp: no header\n" + text)
+open(path, "w").write(text.replace("TODO_demo_Tally", "int"))
+ok, err = compiles(path, own)
+check(ok, "the project's own header is on the include path: " + err)
+
 # What cannot be
 before = sorted(os.listdir(os.path.join(project, "algorithms")))
 for args, why in [
@@ -172,6 +249,24 @@ for args, why in [
     (["a", "--kind", "driver", "--resource", "r"], "no resources"),
     (["a", "--kind", "driver", "--class", "--output", "y"], "--class is for an algorithm"),
     (["a", "--kind", "algorithm", "--class", "--output", "y"], "--class gives each --input a handler"),
+    (["a", "--kind", "algorithm", "--class", "--input", "k:latest"], "--class gives each --input a handler"),
+    (["a", "--kind", "algorithm", "--input", "x=fw/int32:push"], "an input is trigger, latest or sync"),
+    (["a", "--kind", "algorithm", "--resource", "r=fw/int32:rw"], "a resource is read or write"),
+    (["a", "--kind", "algorithm", "--input", "x", "--output", "y:latest"], "only an input or a resource"),
+    (["a", "--kind", "algorithm", "--input", "x:sync", "--input", "y:latest"], "give two or more"),
+    (["a", "--kind", "algorithm", "--input", "x:trigger", "--input", "y:trigger"], "2 things start it"),
+    (["a", "--kind", "algorithm", "--input", "x:sync", "--input", "y:sync", "--period", "1s"], "2 things start it"),
+    (["a", "--kind", "algorithm", "--input", "x", "--period", "1s"], "2 things start it"),
+    (["a", "--kind", "algorithm", "--input", "x", "--input", "y", "--period", "1s"], "give its inputs :latest"),
+    (["a", "--kind", "algorithm", "--class", "--input", "period", "--period", "1s"], "on_period is the timer's"),
+    (["a", "--kind", "algorithm", "--class", "--input", "synced", "--input", "p:sync", "--input", "q:sync"], "on_synced is the sync group's"),
+    (["a", "--kind", "algorithm", "--period", "100"], "a whole number above 0"),
+    (["a", "--kind", "algorithm", "--period", "0ms"], "a whole number above 0"),
+    (["a", "--kind", "algorithm", "--period", "1.5s"], "a whole number above 0"),
+    (["a", "--kind", "driver", "--input", "params:latest"], "reads them when it wants"),
+    (["a", "--kind", "bt_action", "--input", "x:trigger"], "a BT leaf's inputs are latest"),
+    (["a", "--kind", "bt_action", "--period", "1s"], "ticked by its tree"),
+    (["a", "--kind", "bt_condition", "--resource", "m:write"], "a condition writes nothing"),
 ]:
     r = run(*args, "--root", project)
     check(r.returncode == 1 and why in r.stderr, "%s: %s" % (args, r.stderr))

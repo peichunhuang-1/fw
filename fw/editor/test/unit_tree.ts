@@ -463,3 +463,68 @@ test("a replay's keys: the tap's topic, a SubTree's interface key as the parent'
   assert.equal(live.keys.other.recorded, false);
   assert.equal(live.keys.early.hasValue, false);
 });
+
+// ---- The tree's interface (§6 M6 / M8 supplement C1–C5) ----
+
+import { chain, dropStaleSync, moveEntry, setEntryText, setTreeSetting } from "../src/tree_edits";
+import { readHeader } from "../src/tree_data";
+import { parseDocument } from "yaml";
+import type { YAMLMap } from "yaml";
+
+const HEADER = `version: 1
+inputs:
+  goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }
+  a: { type: fw/float64, mode: sync }
+  b: { type: fw/float64, mode: sync }
+blackboard:
+  n: { type: fw/int32, init: 0 }
+sync: { slop: 10ms }
+root:
+  AlwaysSuccess: {}
+`;
+
+test("the header as written: an input's mode and queue, the tree's tick and sync", () => {
+  const h = readHeader(parseDocument(HEADER).contents as YAMLMap, HEADER);
+  assert.deepEqual(h.inputs.map((e) => [e.name, e.mode, e.queue]),
+                   [["goal", "trigger", { depth: "4", policy: "drop_oldest" }], ["a", "sync", null], ["b", "sync", null]]);
+  assert.deepEqual(h.settings, { tickPeriod: null, tickLine: 0, syncSlop: "10ms", syncExact: null, syncLine: 8 });
+  const q = "version: 1\ninputs:\n  x: { type: fw/int32, mode: wake, queue: 2 }\ntick:\n  period: 1s\nroot:\n  AlwaysSuccess: {}\n";
+  const h2 = readHeader(parseDocument(q).contents as YAMLMap, q);
+  assert.deepEqual(h2.inputs[0].queue, { depth: "2", policy: null }, "queue: 2 is a depth");
+  assert.equal(h2.settings.tickPeriod, "1s");
+  assert.equal(h2.settings.tickLine, 4);
+});
+
+test("the tree's settings: added before root, changed in place, a field and then the setting removed", () => {
+  const plain = "version: 1\nroot:\n  AlwaysSuccess: {}\n";
+  const ticked = ok(setTreeSetting(plain, "tick", "period", "100ms"));
+  assert.equal(ticked, "version: 1\ntick: { period: 100ms }\nroot:\n  AlwaysSuccess: {}\n");
+  assert.equal(ok(setTreeSetting(ticked, "tick", "period", "1s")), ticked.replace("100ms", "1s"));
+  assert.equal(ok(setTreeSetting(ticked, "tick", "period", null)), plain);
+  assert.equal(ok(setTreeSetting(plain, "tick", "period", null)), plain, "nothing to remove");
+  // slop and exact: one or the other
+  const exact = ok(chain(HEADER, [(t) => setTreeSetting(t, "sync", "exact", "true"), (t) => setTreeSetting(t, "sync", "slop", null)]));
+  assert.ok(exact.includes("sync: { exact: true }\n"), exact);
+  // Written over lines: a field set in place
+  const block = HEADER.replace("sync: { slop: 10ms }\n", "sync:\n  slop: 10ms  # how close\n");
+  assert.equal(ok(setTreeSetting(block, "sync", "slop", "5ms")), block.replace("10ms", "5ms"), "the comment stays");
+  assert.equal(ok(setTreeSetting(block, "sync", null, null)), block.replace("sync:\n  slop: 10ms  # how close\n", ""));
+});
+
+test("an input's fields written as they are; a key moved between sections; sync goes with the last sync input", () => {
+  assert.equal(ok(setEntryText(HEADER, "inputs", "goal", "queue", "{ depth: 8 }")), HEADER.replace("{ depth: 4, policy: drop_oldest }", "{ depth: 8 }"));
+  assert.equal(ok(setEntryText(HEADER, "inputs", "goal", "mode", "latest")), HEADER.replace("mode: trigger", "mode: latest"));
+  assert.match(err(setEntryText(HEADER, "inputs", "nope", "mode", "latest")), /no 'nope'/);
+  // blackboard -> inputs, its fields anew
+  const moved = ok(moveEntry(HEADER, "n", "blackboard", "inputs", "{ type: fw/int32, mode: latest, init: 0 }"));
+  assert.ok(moved.includes("  b: { type: fw/float64, mode: sync }\n  n: { type: fw/int32, mode: latest, init: 0 }\n"), moved);
+  assert.ok(moved.includes("blackboard: {}"), "the last key leaves an empty map");
+  // To an implicit key: the declaration goes, nothing else
+  assert.equal(ok(moveEntry(HEADER, "n", "blackboard", null, "")), HEADER.replace("  n: { type: fw/int32, init: 0 }\n", "").replace("blackboard:\n", "blackboard: {}\n"));
+  // From an implicit key: declared
+  assert.ok(ok(moveEntry(HEADER, "k", null, "outputs", "{ type: fw/bool }")).includes("outputs:\n  k: { type: fw/bool }\nroot:"));
+  // sync: while an input is sync
+  assert.equal(ok(dropStaleSync(HEADER)), HEADER);
+  const noSync = ok(chain(HEADER, [(t) => setEntryText(t, "inputs", "a", "mode", "latest"), (t) => setEntryText(t, "inputs", "b", "mode", "trigger"), dropStaleSync]));
+  assert.ok(!noSync.includes("sync:"), noSync);
+});

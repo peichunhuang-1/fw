@@ -499,6 +499,8 @@ const ParamsSchema& params_schema() {
     struct TypeName<T, void> {                                                                         \
         static constexpr bool registered = true;                                                       \
         static constexpr ::fw::TypeId id() { return #T; }                                              \
+        static constexpr ::fw::TypeId cpp() { return #T; }                                             \
+        static constexpr ::fw::TypeId file() { return __FILE__; }                                      \
     };                                                                                                 \
     template <>                                                                                        \
     struct ParamsTraits<T> {                                                                           \

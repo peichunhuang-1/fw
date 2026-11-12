@@ -108,21 +108,29 @@ fw launch graphs/example.graph.yaml      # Ctrl-C 停止
 
 ## 5. 寫自己的 block，加上參數
 
-先產生骨架。骨架裡無法判斷的地方會寫成 `TODO_` 名稱，不改就編不過，這是故意的。
+先產生骨架。骨架裡無法判斷的地方會寫成 `TODO_` 名稱，不改就編不過，這是故意的；把型別與角色都寫清楚時，產生的檔案可以直接建置，只剩 `// TODO:` 註解（處理函式的內容）。在編輯器裡用 `New block…` 回答問題，產生的就是同一個命令（第 9 節）。
 
 ```bash
 fw scaffold scale --kind algorithm --input x=fw/int32 --output y=fw/int32
 ```
 
-多個觸發來源要用 class，每個來源有自己的處理函式。加上 `--class`，每個 `--input` 都會產生一個 `ON` 和一個 `on_<埠名>`：
+埠的寫法是 `<埠>=<型別>[:<角色>]`：`--input` 的角色是 `trigger`、`latest` 或 `sync`，`--resource` 是 `read` 或 `write`。沒寫角色時，唯一的輸入（或 `--class` 的輸入）是 trigger；函式形式有多個沒寫角色的輸入、或 resource 沒寫讀寫時，照樣寫成 `TODO_`。`--period 100ms`（整數加 `ns`、`us`、`ms`、`s`）是沒有輸入觸發的 algorithm 的 `PERIOD`、class 的 `ON_PERIOD`，或 driver 的迴圈週期：
+
+```bash
+fw scaffold smooth --kind algorithm --input pose=fw/Pose:trigger --input gain=fw/float64:latest \
+    --resource map=fw/int32:read --output out=fw/Pose
+fw scaffold beat --kind algorithm --period 100ms --output n=fw/int32
+```
+
+函式形式只能有一個觸發來源（一個 trigger、一組 sync，或 `--period`），不合時 scaffold 不寫檔並提示改用 `--class`。多個觸發來源要用 class，每個來源有自己的處理函式：每個 trigger 輸入一個 `on_<埠名>`，sync 一組 `on_synced`，`--period` 一個 `on_period`：
 
 ```bash
 fw scaffold fusion --kind algorithm --class --input a=fw/int32 --input b=fw/float64 --output y=fw/float64
 ```
 
-骨架裡每個處理函式都能送出所有輸出，型別是 `fw::Optional<T>&`，留空就不送。不送的輸出要同時從參數和 `EMITS` 拿掉。要改成 latest 的埠，手動移到 `INPUTS`，並列進用到它的處理函式的 `USES`。
+骨架裡每個處理函式都 `USES` 所有 latest 輸入與 resource，也都能送出所有輸出，型別是 `fw::Optional<T>&`，留空就不送。不送的輸出要同時從參數和 `EMITS` 拿掉。
 
-型別直接寫型別 ID。`fw/Imu` 會寫成 `fw::Imu` 並加上對應的 `fw/ros/msgs/*.hpp`，`sensor_msgs/msg/Imu` 則是 ROS 訊息本身，兩者是不同的埠型別。大小寫有差：`fw/int32` 是 `std::int32_t`，`fw/Int32` 是 `fw::Int32`。檔頭註解會列出 `CMakeLists.txt` 和 `package.xml` 要補的相依套件。
+型別直接寫型別 ID，可用的型別列在 `fw types`（`--json` 給編輯器用）。本專案註冊在標頭檔的自訂型別（`FW_REGISTER_TYPE`），scaffold 會寫上 `#include` 與 C++ 名稱；註冊在 `.cpp`、或屬於其他 package 的，仍寫 `TODO_`。**`fw types` 只列已建置、且有 block 的埠或 resource 用到的自訂型別**：剛寫好、還沒有任何 block 用到的型別不在清單內，第一次用時直接寫型別 ID（編輯器的型別選擇器選「Other…」手打），由 `fw check` 驗證。`fw/Imu` 會寫成 `fw::Imu` 並加上對應的 `fw/ros/msgs/*.hpp`，`sensor_msgs/msg/Imu` 則是 ROS 訊息本身，兩者是不同的埠型別。大小寫有差：`fw/int32` 是 `std::int32_t`，`fw/Int32` 是 `fw::Int32`。檔頭註解會列出 `CMakeLists.txt` 和 `package.xml` 要補的相依套件。
 
 把檔案改成下面這樣，多一個 latest 輸入接參數：
 
@@ -390,7 +398,8 @@ fw bt export graphs/trees/nav.tree.yaml -o nav.xml   # 樹檔與它的 SubTree �
 | 替換 block | block 上按右鍵 → `Replace block...`；樹檔也是候選，tree block 也能換 |
 | 加行為樹 | 面板的「tree」一組拖到框內；雙擊 tree block 開樹分頁 |
 | 產生骨架 | 面板的 `New block…`：algorithm、driver，或 tree（在 `graphs/trees/` 建空樹檔並開樹分頁）；或在標著 `not in manifest` 的 block 上按右鍵 → `Create this block's source file` |
-| 新 BT algorithm | 樹分頁面板的 `New block…`：選 action、stateful action 或 condition，產生沒有埠的骨架，build 後出現在面板 |
+| 新 BT algorithm | 樹分頁面板的 `New block…`：選 action、stateful action 或 condition，同樣一問一答加埠，build 後出現在面板，再拖進樹 |
+| 樹的輸入輸出 | 樹分頁工具列的「+ input」「+ output」；點鍵在詳情面板改型別、mode、queue、init、角色；不選任何東西時面板是 `tick` 與 `sync` |
 | 看問題 | Problems 面板，或畫布右上角的問題清單 |
 | 啟停 | 工具列 Run / Stop，輸出在下方終端 |
 | 看數字、開 tap | 點 block，看右下詳情面板 |
@@ -400,7 +409,28 @@ fw bt export graphs/trees/nav.tree.yaml -o nav.xml   # 樹檔與它的 SubTree �
 
 執行中改圖不會生效，畫布會提示「What is running is not this text」，要重新 Run。版面存在 `<圖>.layout.json`，建議進 git。
 
-**未實測：** 在 Dev Container 裡實際看畫布與按 Run（只確認過擴充功能啟動與 `fw_agent` 在跑）；右鍵選單（`fw/editor/test/manual/README.md` 第 0 項）。逐項確認清單就在那份 README。
+### 只用 UI 定介面
+
+block 的輸入輸出、樹的介面都能只靠問答產生，不用開文字模式；block 裡面怎麼做才到程式碼去寫。同樣的回答得到同樣的檔案。任何一題按 Esc 都是取消，什麼都不寫。
+
+**`New block…`（大圖）**：kind → 名字 → 重複「加輸入 / 加輸出 / 加 resource / 完成」，每個埠問名字與型別。型別選擇器依來源分組（fw 原生、fw messages、已建置的 package、ROS `.msg`），可用 C++ 名稱搜尋，標著「in this box only」的不能跨框；清單裡沒有的選最後一項「Other…」手打型別 ID（見第 5 節：還沒被任何 block 用到的自訂型別不在清單裡）。兩個以上輸入時逐一選 trigger / latest / sync（sync 至少兩個），resource 選讀或寫，driver 或沒有輸入的 algorithm 填 period（driver 留空為 100ms），只有一個觸發來源時再選函式或 class。最後執行 `fw scaffold`，打開產生的檔案。
+
+- **建置**：檔案裡沒有 `TODO_` 時問「Build now」，在 setup script 的上一層跑 `colcon build --packages-select <package>`（輸出在 Output 的「fw build」，可取消）。成功後 block 出現在面板，並自動放在按 `New block…` 時畫布可見範圍的中心。用到 ROS 訊息時，提示 `CMakeLists.txt` 要補的那一行（不自動改 `CMakeLists.txt`、`package.xml`）
+- **已存在的 block 不能在 UI 加埠**：改埠就是改 C++ 原始碼，直接編輯 `.cpp` 後重新建置
+
+**`New block…`（樹分頁）**：action、stateful action 或 condition，同樣加 input / output / inout / resource 與型別。input 一律 latest，不問角色與 period；condition 沒有 output，resource 一律唯讀；stateful 一定是 class。建置後不自動放進樹，從面板拖到想要的父節點底下。
+
+**樹的介面**（樹分頁，控制與資料視圖都有）：
+
+- **加輸入輸出**：「+ input」「+ output」問名字、型別；input 再選 `mode`：`trigger` / `wake` 接著問 queue 的 depth 與 policy，`latest` 問 init（可空），`sync` 不問。檔案裡的 `mode` 一律寫出。第一個 sync 輸入出現而還沒有 `sync:` 時，接著問 slop 或 exact；最後一個 sync 輸入沒了（改 mode、改角色、刪除），`sync:` 跟著拿掉
+- **改鍵**：資料視圖選鍵，詳情面板改 `type`、`mode`、queue、`init`。mode 改成 trigger / wake 時補問 queue，改成其他時拿掉不再適用的 queue 或 init
+- **角色**：同一個面板的角色選單：implicit（樹內的區域鍵，不宣告）/ blackboard / tree input / tree output。沒有任何連線的鍵不能變 implicit（會直接消失），要刪就按 Delete
+- **確認**：改型別、轉入或轉出 input / output、刪除 input / output 會先確認，因為上層的樹與大圖不會跟著改，改完由 `fw check` 標出不合的接線；mode、queue、init 只影響樹內，不確認
+- **tick 與 sync**：不選任何東西時詳情面板顯示 `tick.period`（選填）與 `sync`（有 sync 輸入時必填，slop 與 exact 二選一）。Problems 裡關於 sync / tick 的錯誤點下去，會跳到這裡並標亮該欄位
+- **拉到空白處**：從 leaf 的埠拉到空白處要建新鍵時，先選種類：樹內的鍵、blackboard、樹輸入（input 埠才有）、樹輸出（output 埠才有）
+- 開著用到這棵樹的大圖時，tree block 的埠隨樹檔的介面更新，不必先存檔
+
+**未實測：** 在 Dev Container 裡實際看畫布與按 Run（只確認過擴充功能啟動與 `fw_agent` 在跑）；右鍵選單（`fw/editor/test/manual/README.md` 第 0 項）；`New block…` 的「Build now」在容器內真的建置並放上畫布（自動測試以假的建置代替；問答產生的每種參數組合在 Linux 上實際編譯過）。逐項確認清單就在那份 README。
 
 ## 10. 回放與即時檢視（fw viewer）
 
@@ -619,7 +649,9 @@ cat /tmp/fw-$(id -u)/crashes.jsonl
 ```text
 fw new <name> [--path <dir>]               建專案
 fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition
-            [--input p=T] [--output p=T] [--inout p=T] [--resource p=T] [--class]
+            [--input p=T[:trigger|latest|sync]] [--output p=T] [--inout p=T]
+            [--resource p=T[:read|write]] [--period <n>ns|us|ms|s] [--class]
+fw types [--json]                          埠可用的型別（編輯器的型別選擇器用）
 fw bt import <file.xml> <dir under graphs/> [--force] [--json]   BT.CPP XML → 樹檔
 fw bt export <tree.yaml> [-o <file.xml>] [--json]               樹檔 → BT.CPP XML
 fw bt trace <file.mcap> [--block <b>] [--at <秒>] [--json]     錄製檔裡某一時刻的樹

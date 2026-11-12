@@ -89,10 +89,11 @@ export function parseTree(text: string, info: TreeInfo | null, others: TreeInfo[
     n.ports = portsOf(n, manifest, others);
   }
   const builtins = new Map(builtinViews(manifest).map((b) => [b.kind, b]));
-  const model = dataModel(nodes, readHeader(root, text), info?.keys ?? null, builtins);
+  const header = readHeader(root, text);
+  const model = dataModel(nodes, header, info?.keys ?? null, builtins);
   const names = new Map(nodes.map((n) => [n.id, n.name]));
   const data = layoutData(model, layout, (id) => names.get(id) ?? null);
-  return { tree: { nodes, hasRoot: !!rootPair && nodes.length > 0, data }, error: null };
+  return { tree: { nodes, hasRoot: !!rootPair && nodes.length > 0, data, settings: header.settings }, error: null };
 }
 
 function lineOf(text: string, at: number): number {

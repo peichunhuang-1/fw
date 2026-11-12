@@ -431,7 +431,7 @@ export function renameKey(text: string, from: string, to: string, params: KeyPar
 }
 
 // Removes an entry of a header section; the last one leaves the section an empty map, which fw check reads
-function removeEntry(text: string, section: Section, name: string): EditResult {
+export function removeEntry(text: string, section: Section, name: string): EditResult {
   const parsed = parse(text);
   if ("error" in parsed) return parsed;
   const e = entryOf(parsed.root, section, name);
@@ -517,4 +517,67 @@ export function setEntryField(text: string, section: Section, name: string, fiel
   const e = entryOf(parsed.root, section, name);
   if (!e) return { error: `${section} has no '${name}'` };
   return setInBody(text, e.entry.value, e.entry, field, value === null ? null : valueText(value));
+}
+
+// Sets or removes (null) a field of a header entry, the text written as it is (a queue's { depth: 4, policy: ... })
+export function setEntryText(text: string, section: Section, name: string, field: string, v: string | null): EditResult {
+  const parsed = parse(text);
+  if ("error" in parsed) return parsed;
+  const e = entryOf(parsed.root, section, name);
+  if (!e) return { error: `${section} has no '${name}'` };
+  return setInBody(text, e.entry.value, e.entry, field, v);
+}
+
+// A key moved from one header section to another (C3), its fields written anew; from null: an implicit key, to null:
+// the key stays only as what names it. What names it is not changed: the key's name stays.
+export function moveEntry(text: string, name: string, from: Section | null, to: Section | null, fields: string): EditResult {
+  if (from === to) return { text };
+  const removed = from === null ? { text } : removeEntry(text, from, name);
+  if ("error" in removed || to === null) return removed;
+  return addEntry(removed.text, to, name, fields);
+}
+
+// Sets or removes (null) a field of the tree's tick: or sync: (C5), the text written as it is. A setting left with no
+// field goes; a new one goes before root:. field null: the setting goes, with all its fields.
+export function setTreeSetting(text: string, setting: "tick" | "sync", field: string | null, v: string | null): EditResult {
+  if (field === null && v !== null) return { error: "a setting is written field by field" };
+  const parsed = parse(text);
+  if ("error" in parsed) return parsed;
+  const pair = pairOf(parsed.root, setting);
+  if (!pair) {
+    if (v === null) return { text };
+    const line = `${setting}: { ${field!}: ${v} }`;
+    const rootPair = pairOf(parsed.root, "root");
+    if (!rootPair) return { text: addLines(text, contentEnd(parsed.root), line) };
+    const at = lineStart(text, range(rootPair.key)[0]);
+    return { text: apply(text, at, at, line + eolOf(text)) };
+  }
+  const others = isMap(pair.value) && field !== null ? pair.value.items.filter((p) => keyOf(p) !== field) : [];
+  if (v === null && others.length === 0)
+    return { text: apply(text, lineStart(text, range(pair.key)[0]), nextLine(text, pairEnd(text, pair)), "") };
+  if (!isMap(pair.value)) {
+    const colon = text.indexOf(":", range(pair.key)[1]) + 1;
+    return v === null ? { text } : { text: apply(text, colon, pairEnd(text, pair), ` { ${field!}: ${v} }`) };
+  }
+  return setInBody(text, pair.value, pair, field!, v);
+}
+
+// Once no input is sync, sync: goes too (fw check: sync applies to a tree with sync inputs)
+export function dropStaleSync(text: string): EditResult {
+  const parsed = parse(text);
+  if ("error" in parsed) return parsed;
+  if (!pairOf(parsed.root, "sync")) return { text };
+  const inputs = pairOf(parsed.root, "inputs")?.value;
+  const anySync = isMap(inputs) && inputs.items.some((e) => scalarString(pairOf(e.value, "mode")?.value) === "sync");
+  return anySync ? { text } : setTreeSetting(text, "sync", null, null);
+}
+
+// Edits one after another, each on the text the one before left; the first refusal stops them
+export function chain(text: string, steps: ((text: string) => EditResult)[]): EditResult {
+  for (const step of steps) {
+    const r = step(text);
+    if ("error" in r) return r;
+    text = r.text;
+  }
+  return { text };
 }

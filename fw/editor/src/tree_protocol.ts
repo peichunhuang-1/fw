@@ -36,11 +36,14 @@ export interface TreeView {
   nodes: TreeNodeView[];  // preorder; nodes[0] is the root, if any
   hasRoot: boolean;
   data: DataView;  // the data view (K8)
+  settings: TreeSettings;
 }
 
 // ---- The data view (K8, S6c D1) ----
 
 export type KeyOrigin = "inputs" | "outputs" | "blackboard" | "implicit";
+// What the panel of a tree input or output sets
+export type PortField = "type" | "mode" | "depth" | "policy" | "init";
 
 // A blackboard key: declared in the file's header, or named only by what is connected to it
 export interface DataKey {
@@ -49,8 +52,25 @@ export interface DataKey {
   origin: KeyOrigin;
   type: string | null;  // declared, else what fw check inferred (K5); null: not known
   inferred: boolean;
-  init: string | null;  // as written (blackboard keys)
+  init: string | null;  // as written (blackboard keys, latest inputs)
   line: number;          // its declaration; 0 for an implicit key
+  mode?: string | null;  // an input's, as written (null: not written, which is latest)
+  queue?: QueueText | null;
+}
+
+// A trigger or wake input's queue as written (queue: 4 is a depth)
+export interface QueueText {
+  depth: string | null;
+  policy: string | null;  // null: not written (drop_oldest)
+}
+
+// The tree's own settings in its header (§6 M6/M8 supplement C5), as written; null: not written
+export interface TreeSettings {
+  tickPeriod: string | null;
+  tickLine: number;
+  syncSlop: string | null;
+  syncExact: string | null;
+  syncLine: number;
 }
 
 export interface DataResource {
@@ -174,6 +194,11 @@ export type FromTreeWebview =
   | { type: "removeResource"; name: string }
   | { type: "declareKey"; name: string }
   | { type: "setKey"; name: string; field: "type" | "init"; value: string | null }
+  // The tree's interface (§6 M6 / M8 supplement C1–C5)
+  | { type: "addPort"; section: "inputs" | "outputs" }
+  | { type: "setPort"; name: string; field: PortField; value: string | null }
+  | { type: "changeRole"; name: string; to: KeyOrigin }
+  | { type: "setTree"; field: "tick" | "slop" | "exact"; value: string | null }
   | { type: "moved"; nodes: { id: string; x: number; y: number }[] }
   // What runs (S6d)
   | { type: "bind"; to: BindTarget | null }

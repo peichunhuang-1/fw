@@ -1268,39 +1268,98 @@ edges:
     assert.equal(told.length, 2);
   });
 
-  test("New block writes a file that stops the build until it is filled in; an existing one stays", async () => {
-    const { session } = await open(GOOD);
+  test("New block asks for the ports, writes a file that builds, builds it when asked and places it", async () => {
+    const { uri, session } = await open(GOOD);
     await nodesReady(session, 2);
+    await paletteReady(session);
     const opened: string[] = [];
     session.openFile = async (f) => { opened.push(f); return undefined as never; };
+    const told: string[] = [];
+    session.tell = (m) => void told.push(m);
+    const answer = (names: string[], picks: string[], types: string[]) => {
+      session.ask = async () => names.shift();
+      session.pick = async () => picks.shift() as never;
+      session.pickType = async (_title, rows) => {
+        assert.ok(rows.some((r) => r.id === "fw/int32") && rows.some((r) => r.id === "fw/Imu"), "the types are fw types'");
+        return types.shift();
+      };
+    };
     session.pickKind = async () => "algorithm";
-    session.ask = async () => "my_filter";
-    assert.equal(await session.probe({ action: "click", selector: "#new-block" }), true);
-    const file = path.join(root, "algorithms", "my_filter", "my_filter.cpp");
-    await until("the file opens", () => opened.length, (n) => n === 1);
-    assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(file));
-    const text = fs.readFileSync(file, "utf8");
-    assert.match(text, /FW_REGISTER_ALGORITHM\(my_filter,/);
-    assert.match(text, /\("in", TODO_type, trigger\)/);
-    assert.match(text, /\("out", TODO_type\)/);
+    const offered: string[] = [];
+    session.confirmBuild = async (m) => { offered.push(m); return "Build now"; };
+    const xml = path.join(root, "package.xml");
+    const xmlBefore = fs.readFileSync(xml, "utf8");
+    fs.writeFileSync(xml, "<package><name>fresh_pkg</name></package>\n");
+    const abi = JSON.parse(fs.readFileSync(path.join(process.env.FW_TEST_SAMPLE!, "share/fw_sample/fw_manifest.json"), "utf8")).abi;
+    const built: string[][] = [];
+    let buildFails = false;
+    session.build = async (workspace, pkg) => {
+      built.push([workspace, pkg]);
+      if (buildFails) return { kind: "ended", code: 2, signal: null, stdout: "", stderr: "Failed   <<< fresh_pkg" };
+      const block = { name: "my_filter", kind: "algorithm", source: null, inputs: [], outputs: [], calls: [], resources: [], serves: [],
+                      handlers: [], options: {}, prefix: null, one_instance: false, ros: null };
+      const index = path.join(extraPrefix, "share", "ament_index", "resource_index", "fw_blocks");
+      fs.mkdirSync(index, { recursive: true });
+      fs.writeFileSync(path.join(index, "fresh_pkg"), "");
+      fs.mkdirSync(path.join(extraPrefix, "share", "fresh_pkg"), { recursive: true });
+      fs.writeFileSync(path.join(extraPrefix, "share", "fresh_pkg", "fw_manifest.json"),
+        JSON.stringify({ fw_manifest: 1, package: "fresh_pkg", abi, libraries: [], types: [], blocks: [block], params: [] }));
+      return { kind: "ended", code: 0, signal: null, stdout: "Summary: 1 package finished\n", stderr: "" };
+    };
+    try {
+      // B1: every answer given, so nothing is left to fill in; B2: built when asked; B3: placed on the canvas
+      answer(["my_filter", "x", "y", "side"], ["input", "output", "done", "function"], ["fw/int32", "fw/float64"]);
+      assert.equal(await session.probe({ action: "click", selector: "#new-block" }), true);
+      const file = path.join(root, "algorithms", "my_filter", "my_filter.cpp");
+      await until("the file opens", () => opened.length, (n) => n === 1);
+      assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(file));
+      const text = fs.readFileSync(file, "utf8");
+      assert.match(text, /INPUTS\(\("x", std::int32_t, trigger\)\),\s+OUTPUTS\(\("y", double\)\)/);
+      assert.doesNotMatch(text, /TODO_/);
+      await editedTo(uri, (t) => /my_filter_1: \{ algorithm: my_filter \}/.test(t));
+      assert.deepEqual(built, [[root, "fresh_pkg"]]);
+      assert.match(offered[0], /my_filter is written\. Build fresh_pkg now\?/);
+      await until("on the canvas", () => session.probe({ action: "onCanvas", selector: node("my_filter_1") }), (v) => v === true);
 
-    fs.writeFileSync(file, "mine\n");
-    await session.probe({ action: "click", selector: "#new-block" });
-    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /was not written: .*exists/.test(String(t)));
-    assert.equal(fs.readFileSync(file, "utf8"), "mine\n");
-    assert.equal(opened.length, 1);
+      // A type it cannot name leaves a TODO_: no build is offered
+      answer(["my_other", "x"], ["input", "done", "class"], ["demo/Unknown"]);
+      await session.probe({ action: "click", selector: "#new-block" });
+      await until("told", () => told.length, (n) => n === 1);
+      assert.match(told[0], /my_other: fill in its TODO_ names/);
+      assert.match(fs.readFileSync(path.join(root, "algorithms", "my_other", "my_other.cpp"), "utf8"), /TODO_demo_Unknown/);
+      assert.equal(offered.length, 1);
 
-    session.ask = async () => "scale";  // in the manifest: a second one would stop the build
-    await until("the palette", () => count(session, '[data-item="scale"]'), (n) => n === 1);
-    await session.probe({ action: "click", selector: "#new-block" });
-    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /a block 'scale' already/.test(String(t)));
-    assert.equal(fs.existsSync(path.join(root, "algorithms", "scale")), false);
+      // A file that exists stays; a name in the manifest is refused before any question
+      const before = fs.readFileSync(file, "utf8");
+      answer(["my_filter2"], ["done"], []);
+      fs.mkdirSync(path.join(root, "algorithms", "my_filter2"), { recursive: true });
+      fs.writeFileSync(path.join(root, "algorithms", "my_filter2", "my_filter2.cpp"), "mine\n");
+      session.ask = async (prompt) => (prompt.includes("name") ? "my_filter2" : "1s");
+      session.pick = (async (title: string) => (title.endsWith("its ports") ? "done" : "function")) as never;
+      await session.probe({ action: "click", selector: "#new-block" });
+      await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /was not written: .*exists/.test(String(t)));
+      assert.equal(fs.readFileSync(path.join(root, "algorithms", "my_filter2", "my_filter2.cpp"), "utf8"), "mine\n");
+      assert.equal(fs.readFileSync(file, "utf8"), before);
+      session.ask = async () => "scale";
+      await session.probe({ action: "click", selector: "#new-block" });
+      await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /a block 'scale' already/.test(String(t)));
+      assert.equal(fs.existsSync(path.join(root, "algorithms", "scale")), false);
 
-    session.pickKind = async () => "driver";
-    session.ask = async () => "my_source";
-    await session.probe({ action: "click", selector: "#new-block" });
-    await until("the driver's file", () => opened.length, (n) => n === 2);
-    assert.match(fs.readFileSync(path.join(root, "drivers", "my_source", "my_source.cpp"), "utf8"), /FW_REGISTER_DRIVER\(my_source,\s+OUTPUTS\(\("out", TODO_type\)\)\)/);
+      // A driver: parameters and outputs, its loop's period; a build that fails says so
+      session.pickKind = async () => "driver";
+      buildFails = true;
+      answer(["my_source", "n", "250us"], ["output", "done"], ["fw/int32"]);
+      await session.probe({ action: "click", selector: "#new-block" });
+      await until("the build's failure", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /fresh_pkg did not build: .*Failed/.test(String(t)));
+      assert.match(fs.readFileSync(path.join(root, "drivers", "my_source", "my_source.cpp"), "utf8"),
+        /ctx\.sleep_for\(std::chrono::microseconds\(250\)\)[\s\S]*FW_REGISTER_DRIVER\(my_source,\s+OUTPUTS\(\("n", std::int32_t\)\)\)/);
+      assert.equal(built.length, 2);
+    } finally {
+      fs.writeFileSync(xml, xmlBefore);
+      fs.rmSync(path.join(extraPrefix, "share"), { recursive: true, force: true });
+      for (const d of ["algorithms/my_filter", "algorithms/my_other", "algorithms/my_filter2", "drivers/my_source"])
+        fs.rmSync(path.join(root, d), { recursive: true, force: true });
+    }
   });
 
   test("a block not in the manifest gets its file from its connections", async () => {

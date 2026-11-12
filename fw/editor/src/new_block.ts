@@ -1,0 +1,210 @@
+// New block's questions (§6 M6 / M8 supplement B1, B4): what the block's ports are, as the graph or the tree needs them,
+// and nothing of what it does inside. The same answers give the same fw scaffold arguments, and so the same file. No VS Code here.
+
+// One row of fw types --json (A1)
+export type TypeRow = {
+  id: string;
+  source: string;
+  group: string;
+  wire: string | null;     // null: it cannot cross boxes
+  cpp: string | null;
+  header: string | null;
+  enum: string[] | null;
+};
+
+export function readTypes(stdout: string): TypeRow[] | string {
+  let doc: { fw_types?: number; types?: TypeRow[] };
+  try {
+    doc = JSON.parse(stdout);
+  } catch {
+    return "fw types gave no result";
+  }
+  if (doc.fw_types !== 1 || !Array.isArray(doc.types)) return "fw types speaks another format than 1: update the editor or fw";
+  return doc.types;
+}
+
+// What the picker shows of a type: its group says where it comes from, and what is in the box only says so
+export function typeLabel(t: TypeRow): { label: string; description: string } {
+  const where = t.wire === null ? "in this box only" : t.wire === t.id ? "" : t.wire;
+  return { label: t.id, description: [t.cpp ?? "", where].filter(Boolean).join(" · ") };
+}
+
+export type GraphKind = "algorithm" | "driver";
+export type LeafKind = "bt_action" | "bt_stateful" | "bt_condition";  // a BT leaf: it runs in tree files only
+export type BlockKind = GraphKind | LeafKind;
+export const isLeafKind = (k: BlockKind): k is LeafKind => k.startsWith("bt_");
+export type InputRole = "trigger" | "latest" | "sync";
+export type Access = "read" | "write";
+export type NewPort = { name: string; type: string };
+
+export type Choice<T extends string> = { value: T; label: string; description?: string };
+
+// How the questions are asked: undefined is a cancel, and cancelling any of them writes nothing
+export interface Asker {
+  pick<T extends string>(title: string, choices: Choice<T>[]): Promise<T | undefined>;
+  ask(prompt: string, placeHolder: string, problem: (value: string) => string | null): Promise<string | undefined>;
+  pickType(title: string): Promise<string | undefined>;
+}
+
+const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const TREE_WORDS = ["name", "child", "children"];  // a tree file's own keys: no BT leaf's port is called so
+
+// The same rule as fw scaffold's --period: a whole number above 0 and its unit
+export function periodProblem(v: string): string | null {
+  const m = /^(\d+)(ns|us|ms|s)$/.exec(v.trim());
+  return m && Number(m[1]) > 0 ? null : "a whole number above 0 and ns, us, ms or s, as 100ms";
+}
+
+type Answers = {
+  inputs: (NewPort & { role: InputRole })[];
+  outputs: NewPort[];
+  inouts: NewPort[];
+  resources: (NewPort & { access: Access })[];
+  period: string | null;
+  asClass: boolean;
+};
+
+export function scaffoldArgsOf(kind: BlockKind, name: string, a: Answers): string[] {
+  const args = ["scaffold", name, "--kind", kind];
+  for (const i of a.inputs) args.push("--input", kind === "driver" ? `${i.name}=${i.type}` : `${i.name}=${i.type}:${i.role}`);
+  for (const o of a.outputs) args.push("--output", `${o.name}=${o.type}`);
+  for (const o of a.inouts) args.push("--inout", `${o.name}=${o.type}`);
+  for (const r of a.resources) args.push("--resource", `${r.name}=${r.type}:${r.access}`);
+  if (a.period !== null) args.push("--period", a.period.trim());
+  if (a.asClass) args.push("--class");
+  return args;
+}
+
+const ROLES: Choice<InputRole>[] = [
+  { value: "trigger", label: "trigger", description: "runs it when a value comes" },
+  { value: "latest", label: "latest", description: "the newest value, read when something else runs it" },
+  { value: "sync", label: "sync", description: "runs it when the sync inputs have values of the same time" },
+];
+
+// The fw scaffold arguments of the answers, or null when a question was cancelled
+export async function askNewBlock(kind: BlockKind, name: string, asker: Asker): Promise<string[] | null> {
+  const a: Answers = { inputs: [], outputs: [], inouts: [], resources: [], period: null, asClass: false };
+  const leaf = isLeafKind(kind);
+  const taken = () => [...a.inputs, ...a.outputs, ...a.inouts, ...a.resources].map((p) => p.name);
+  const nameProblem = (v: string) => {
+    const n = v.trim();
+    if (!IDENTIFIER.test(n)) return "letters, digits and _, not starting with a digit";
+    if (leaf && TREE_WORDS.includes(n)) return `'${n}' is a tree file's own key: a BT leaf's port is called otherwise`;
+    return taken().includes(n) ? `'${n}' is taken: a block's ports have names of their own` : null;
+  };
+  const portName = (what: string, hint: string) => asker.ask(`The ${what}'s name`, hint, nameProblem);
+  const valid = (n: string | undefined) => (n !== undefined && nameProblem(n) === null ? n.trim() : undefined);
+
+  type Step = "input" | "output" | "inout" | "resource" | "params" | "done";
+  for (;;) {
+    const resource: Choice<Step> = { value: "resource", label: "Add a resource", description: "shared state: a map, a file" };
+    const steps: Choice<Step>[] = kind === "driver"
+      ? [...(a.inputs.length === 0 ? [{ value: "params" as const, label: "Add parameters", description: "the params input: a config:// file's values" }] : []),
+         { value: "output", label: "Add an output" }]
+      : kind === "bt_condition"
+      ? [{ value: "input", label: "Add an input", description: "a key it reads" }, resource]  // a condition writes nothing
+      : leaf
+      ? [{ value: "input", label: "Add an input", description: "a key it reads" },
+         { value: "output", label: "Add an output", description: "a key it writes" },
+         { value: "inout", label: "Add an inout", description: "a key it reads and changes in place" }, resource]
+      : [{ value: "input", label: "Add an input" }, { value: "output", label: "Add an output" }, resource];
+    const ports = taken();
+    steps.push({ value: "done", label: "Done", description: ports.length === 0 ? "no ports" : ports.join(", ") });
+    const step = await asker.pick(`${name}: its ports`, steps);
+    if (step === undefined) return null;
+    if (step === "done") break;
+    if (step === "params") {
+      const type = await asker.pickType("The parameters' type (FW_PARAMS)");
+      if (type === undefined) return null;
+      a.inputs.push({ name: "params", type, role: "latest" });
+      continue;
+    }
+    const hint = { input: "pose", output: "cmd", inout: "path", resource: "map" }[step];
+    const n = valid(await portName(step, hint));
+    if (n === undefined) return null;
+    const type = await asker.pickType(`The type of ${n}`);
+    if (type === undefined) return null;
+    // A BT leaf's inputs are latest: its tree ticks it, not its data
+    if (step === "input") a.inputs.push({ name: n, type, role: leaf ? "latest" : "trigger" });
+    else if (step === "output") a.outputs.push({ name: n, type });
+    else if (step === "inout") a.inouts.push({ name: n, type });
+    else a.resources.push({ name: n, type, access: "read" });
+  }
+
+  if (leaf) {
+    // A condition only reads; a stateful action is a class of three handlers, so neither is asked
+    if (kind !== "bt_condition" && !(await askAccess(a, asker))) return null;
+    if (kind === "bt_stateful") return scaffoldArgsOf(kind, name, a);
+    const form = await askForm(name, asker);
+    if (form === undefined) return null;
+    a.asClass = form === "class";
+    return scaffoldArgsOf(kind, name, a);
+  }
+
+  if (kind === "algorithm") {
+    // One input starts it; of several, each says. A sync input is paired with another, so one alone is asked again.
+    if (a.inputs.length >= 2) {
+      for (;;) {
+        for (const i of a.inputs) {
+          const role = await asker.pick(`How ${i.name} is used`, ROLES);
+          if (role === undefined) return null;
+          i.role = role;
+        }
+        if (a.inputs.filter((i) => i.role === "sync").length !== 1) break;
+        const again = await asker.pick("A sync input is paired with another by time stamp: one alone cannot be", [
+          { value: "again", label: "Choose again" }]);
+        if (again === undefined) return null;
+      }
+    }
+    if (!(await askAccess(a, asker))) return null;
+  }
+
+  const triggers = a.inputs.filter((i) => i.role === "trigger").length;
+  const synced = a.inputs.some((i) => i.role === "sync");
+  if (kind === "driver" || (triggers === 0 && !synced)) {
+    // Nothing else starts it: a period. A driver's loop has one of its own when none is given.
+    const period = await asker.ask(kind === "driver" ? "How often its loop runs (empty: 100ms)" : "Nothing starts it but a timer: how often it runs",
+      "100ms", (v) => (kind === "driver" && v.trim() === "" ? null : periodProblem(v)));
+    if (period === undefined) return null;
+    if (periodProblem(period) === null) a.period = period.trim();
+    else if (kind === "algorithm" || period.trim() !== "") return null;
+  }
+
+  if (kind === "algorithm") {
+    const sources = triggers + (synced ? 1 : 0) + (a.period !== null ? 1 : 0);
+    if (sources > 1) {
+      a.asClass = true;  // a function has one thing that runs it; a class gives each its own handler
+    } else {
+      const form = await askForm(name, asker);
+      if (form === undefined) return null;
+      a.asClass = form === "class";
+    }
+  }
+  return scaffoldArgsOf(kind, name, a);
+}
+
+async function askAccess(a: Answers, asker: Asker): Promise<boolean> {
+  for (const r of a.resources) {
+    const access = await asker.pick(`How ${r.name} is used`, [
+      { value: "read" as const, label: "read", description: "with others that read it" },
+      { value: "write" as const, label: "write", description: "alone, changing it in place" }]);
+    if (access === undefined) return false;
+    r.access = access;
+  }
+  return true;
+}
+
+const askForm = (name: string, asker: Asker) => asker.pick(`${name} as`, [
+  { value: "function" as const, label: "a function", description: "no state between runs" },
+  { value: "class" as const, label: "a class", description: "members keep state between runs" }]);
+
+// What the written file still needs before it builds: TODO_ names to fill in, and the CMake / package.xml lines
+export function buildNeeds(text: string): { todo: boolean; cmake: string | null } {
+  const cmake = /^\/\/ (CMakeLists\.txt needs .*)$/m.exec(text)?.[1] ?? null;
+  return { todo: /\bTODO_/.test(text), cmake };
+}
+
+// <name> of package.xml
+export function packageName(xml: string): string | null {
+  return /<name>\s*([^<\s]+)\s*<\/name>/.exec(xml)?.[1] ?? null;
+}

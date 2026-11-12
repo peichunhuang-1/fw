@@ -17,7 +17,8 @@ import type { KeyLive, NodeLive, TreeLive } from "../src/tree_live";
 import { KEY_IN, KEY_OUT, RESOURCE_IN, cardRows, connectProblem, inHandle, outHandle, resHandle } from "../src/tree_data";
 import { cardLines, layoutTree, nearestSlot } from "../src/tree_layout";
 import type { Slot, TreeLayout } from "../src/tree_layout";
-import type { BindTarget, BindingOption, BuiltinView, ReplayBar, ReplayOp, DataCard, DataKey, DataPort, DataResource, DataView as DataModel, FromTreeWebview, ToTreeWebview, TreeNodeView, TreePaletteItem, TreeView } from "../src/tree_protocol";
+import type { BindTarget, BindingOption, BuiltinView, ReplayBar, ReplayOp, DataCard, DataKey, DataPort, DataResource, DataView as DataModel, FromTreeWebview, KeyOrigin, PortField, ToTreeWebview, TreeNodeView, TreePaletteItem, TreeSettings, TreeView } from "../src/tree_protocol";
+import { INPUT_MODES, POLICIES, queued } from "../src/tree_header";
 import { answerProbe } from "./test_probe";
 import { CLICK_SLOP, useClickWait } from "./click_wait";
 
@@ -603,6 +604,18 @@ function NodeNumbers({ node }: { node: TreeNodeView }) {
   );
 }
 
+// C1: the tree's new input or output, by questions; on the toolbar and the key table
+function AddPorts() {
+  const readOnly = useContext(ReadOnlyContext);
+  if (readOnly) return null;
+  return (
+    <span className="add-ports">
+      <button className="tool add-input" title="A new input of this tree: its key, type and mode" onClick={() => host.postMessage({ type: "addPort", section: "inputs" })}>+ input</button>
+      <button className="tool add-output" title="A new output of this tree: its key and type" onClick={() => host.postMessage({ type: "addPort", section: "outputs" })}>+ output</button>
+    </span>
+  );
+}
+
 // The control view's key table (L5): this file's keys and what they hold now
 function KeyTable({ keys }: { keys: DataKey[] }) {
   const live = useContext(LiveContext);
@@ -615,6 +628,7 @@ function KeyTable({ keys }: { keys: DataKey[] }) {
   return (
     <div className="key-table" id="key-table">
       <button className="tool" id="key-table-toggle" onClick={toggle}>{open ? "Keys ▸" : "◂ Keys"}</button>
+      {open && <AddPorts />}
       {open && (
         <table>
           <thead><tr><th>key</th><th>value</th><th>writes</th></tr></thead>
@@ -636,26 +650,46 @@ function KeyTable({ keys }: { keys: DataKey[] }) {
   );
 }
 
+// A key's role (C3): a change to or from the tree's interface is asked first
+const ROLES: [KeyOrigin, string][] = [
+  ["implicit", "a key of this tree (implicit)"], ["blackboard", "blackboard"], ["inputs", "tree input"], ["outputs", "tree output"],
+];
+
 function KeyDetails({ dataKey: key, data }: { dataKey: DataKey; data: DataModel }) {
-  const readOnly = useContext(ReadOnlyContext);
   const users = data.edges.filter((e) => e.source === key.id || e.target === key.id);
   const label = (cardId: string, port: string) => `${data.cards.find((c) => c.id === cardId)?.kind ?? cardId}.${port}`;
+  const setPort = (field: PortField) => (v: string | null) => host.postMessage({ type: "setPort", name: key.name, field, value: v });
+  const mode = key.mode ?? "latest";
   return (
     <div className="details tree-details" id="key-details">
       <div className="tree-details-kind">key <span className="tree-details-class">{key.origin}</span></div>
       <Field id="field-key-name" label="name" value={key.name} onSet={(v) => v && host.postMessage({ type: "renameKey", from: key.name, to: v.trim() })} />
-      {key.origin === "blackboard" ? (
+      <Choose id="field-key-role" label="role" value={key.origin} options={ROLES}
+              onSet={(v) => host.postMessage({ type: "changeRole", name: key.name, to: v as KeyOrigin })} />
+      {key.origin === "blackboard" && (
         <>
           <Field id="field-key-type" label="type" value={key.type ?? ""} onSet={(v) => host.postMessage({ type: "setKey", name: key.name, field: "type", value: v })} />
           <Field id="field-key-init" label="init" value={key.init ?? ""} placeholder="none" onSet={(v) => host.postMessage({ type: "setKey", name: key.name, field: "init", value: v })} />
         </>
-      ) : (
-        <div className="tree-line">type: {key.type ?? "not known"}{key.inferred ? " (inferred)" : ""}</div>
       )}
-      {key.origin === "implicit" && !readOnly && (
-        <button className="tool" id="declare-key" onClick={() => host.postMessage({ type: "declareKey", name: key.name })}>Declare in blackboard</button>
+      {(key.origin === "inputs" || key.origin === "outputs") && (
+        <Field id="field-key-type" label="type" value={key.type ?? ""} placeholder="required" onSet={setPort("type")} />
       )}
-      {(key.origin === "inputs" || key.origin === "outputs") && <div className="tree-line">its type, mode and queue are changed in the text</div>}
+      {key.origin === "inputs" && (
+        <>
+          <Choose id="field-key-mode" label="mode" value={mode} options={INPUT_MODES.map((m) => [m.value, `${m.label}: ${m.description}`])}
+                  onSet={setPort("mode")} />
+          {queued(mode) && (
+            <>
+              <Field id="field-key-depth" label="queue depth" value={key.queue?.depth ?? ""} placeholder="required" onSet={setPort("depth")} />
+              <Choose id="field-key-policy" label="when the queue is full" value={key.queue?.policy ?? "drop_oldest"}
+                      options={POLICIES.map((p) => [p.value, p.label])} onSet={setPort("policy")} />
+            </>
+          )}
+          {mode === "latest" && <Field id="field-key-init" label="init" value={key.init ?? ""} placeholder="none" onSet={setPort("init")} />}
+        </>
+      )}
+      {key.origin === "implicit" && <div className="tree-line">type: {key.type ?? "not known"}{key.inferred ? " (inferred)" : ""}</div>}
       <KeyNumbers name={key.name} />
       <div className="tree-ports">
         <div className="palette-section">written by</div>
@@ -665,6 +699,49 @@ function KeyDetails({ dataKey: key, data }: { dataKey: DataKey; data: DataModel 
       </div>
     </div>
   );
+}
+
+// With nothing selected (C5): the tree's own tick: and sync:, the latter while there are sync inputs or it is written
+function TreeSettingsPanel({ settings, keys, lit }: { settings: TreeSettings; keys: DataKey[]; lit: { which: "tick" | "sync"; seq: number } | null }) {
+  const readOnly = useContext(ReadOnlyContext);
+  const syncInputs = keys.filter((k) => k.origin === "inputs" && k.mode === "sync").length;
+  const set = (field: "tick" | "slop" | "exact") => (v: string | null) => host.postMessage({ type: "setTree", field, value: v });
+  const exact = settings.syncExact === "true";
+  useEffect(() => {
+    if (!lit) return;
+    const field = document.getElementById(lit.which === "tick" ? "field-tick-period" : exact ? "field-sync-exact" : "field-sync-slop");
+    field?.focus();
+  }, [lit, exact]);
+  return (
+    <div className="details tree-details" id="tree-settings">
+      <div className="tree-details-kind">tree <span className="tree-details-class">tick and sync</span></div>
+      <div className={lit?.which === "tick" ? "tree-setting-lit" : undefined} data-lit={lit?.which === "tick" ? lit.seq : undefined}>
+        <Field id="field-tick-period" label="tick period (optional)" value={settings.tickPeriod ?? ""} placeholder="none: ticks come from the inputs"
+               onSet={set("tick")} />
+      </div>
+      {(syncInputs > 0 || settings.syncLine > 0) && (
+        <div className={lit?.which === "sync" ? "tree-setting-lit" : undefined} data-lit={lit?.which === "sync" ? lit.seq : undefined}>
+          <Field id="field-sync-slop" label="sync slop" value={settings.syncSlop ?? ""} placeholder={exact ? "exact stamps" : "required, e.g. 10ms"}
+                 onSet={set("slop")} />
+          <label className="tree-field tree-field-check">
+            <input type="checkbox" id="field-sync-exact" checked={exact} disabled={readOnly}
+                   onChange={(e) => set("exact")(e.target.checked ? "true" : null)} />
+            <span className="tree-field-label">exact stamps only</span>
+          </label>
+          {syncInputs > 0 && settings.syncLine === 0 && <div className="tree-line" id="sync-needed">the tree has sync inputs: it needs a slop or exact stamps</div>}
+          {syncInputs === 0 && <div className="tree-line">no input is sync: sync applies to none</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// What a problem of the tree's own settings is about (C5): fw check names no node or key for those
+function settingOf(p: Problem): "tick" | "sync" | null {
+  if ((p.nodes ?? []).length > 0 || (p.keys ?? []).length > 0) return null;
+  if (/the tree has sync inputs|sync: applies to|\bsync (needs|sets|slop|exact)\b/.test(p.message)) return "sync";
+  if (/\btick (needs|period)\b/.test(p.message)) return "tick";
+  return null;
 }
 
 function ResourceDetails({ resource }: { resource: DataResource }) {
@@ -735,6 +812,20 @@ function Field({ id, label, value, placeholder, onSet }: { id: string; label: st
                if (e.key === "Enter") send(e.currentTarget.value);
                if (e.key === "Escape") setText(value);
              }} />
+    </label>
+  );
+}
+
+// A choice made in the panel: sent as it is made
+function Choose({ id, label, value, options, onSet }: { id: string; label: string; value: string; options: [string, string][]; onSet: (v: string) => void }) {
+  const readOnly = useContext(ReadOnlyContext);
+  return (
+    <label className="tree-field">
+      <span className="tree-field-label">{label}</span>
+      <select className="tree-field-input" id={id} value={value} disabled={readOnly}
+              onChange={(e) => e.target.value !== value && onSet(e.target.value)}>
+        {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+      </select>
     </label>
   );
 }
@@ -821,6 +912,7 @@ function App() {
   const [editError, setEditError] = useState<string | null>(null);
   const [view, setView] = useState<"control" | "data">("control");
   const [focus, setFocus] = useState<Focus | null>(null);
+  const [settingLit, setSettingLit] = useState<{ which: "tick" | "sync"; seq: number } | null>(null);
   const [selected, setSelectedState] = useState<ReadonlySet<string>>(new Set());
   const setSelected = useCallback((s: Set<string>) => setSelectedState(s), []);
   const [binding, setBinding] = useState<{ options: BindingOption[]; current: number | null }>({ options: [], current: null });
@@ -886,7 +978,16 @@ function App() {
   const oneKey = shown !== null ? tree?.data.keys.find((k) => k.id === shown) : undefined;
   const oneResource = shown !== null ? tree?.data.resources.find((r) => r.id === shown) : undefined;
   // Keys are nodes only in the data view
-  const go = (p: Problem) => tree && setFocus((old) => ({ ids: [...problemCards(p, tree), ...(view === "data" ? problemKeys(p) : [])], seq: (old?.seq ?? 0) + 1 }));
+  const go = (p: Problem) => {
+    if (!tree) return;
+    const setting = settingOf(p);
+    if (setting) {  // C5: the tree's settings show with nothing selected
+      setSelected(new Set());
+      setSettingLit((old) => ({ which: setting, seq: (old?.seq ?? 0) + 1 }));
+      return;
+    }
+    setFocus((old) => ({ ids: [...problemCards(p, tree), ...(view === "data" ? problemKeys(p) : [])], seq: (old?.seq ?? 0) + 1 }));
+  };
   return (
     <div className="page">
       {parseError && <div className="banner banner-error" id="parse-error">This text is not a tree yet, so the last good one is shown: {parseError}</div>}
@@ -909,6 +1010,7 @@ function App() {
       <div className="tree-toolbar">
         <button id="view-control" className={`tool${view === "control" ? " tool-on" : ""}`} onClick={() => setView("control")}>Control</button>
         <button id="view-data" className={`tool${view === "data" ? " tool-on" : ""}`} onClick={() => setView("data")}>Data</button>
+        <ReadOnlyContext.Provider value={replay.readOnly}><AddPorts /></ReadOnlyContext.Provider>
         <ProblemList problems={problems} go={go} />
         <select id="tree-binding" className="tree-binding" title="The instance of an open graph whose run this tab shows"
                 value={binding.current ?? -1}
@@ -948,6 +1050,7 @@ function App() {
         {one && <Details node={one} builtins={builtins} />}
         {oneKey && tree && <KeyDetails dataKey={oneKey} data={tree.data} />}
         {oneResource && <ResourceDetails resource={oneResource} />}
+        {tree && selected.size === 0 && <TreeSettingsPanel settings={tree.settings} keys={tree.data.keys} lit={settingLit} />}
         {view === "control" && tree && <KeyTable keys={tree.data.keys} />}
       </div>
       </TapContext.Provider>

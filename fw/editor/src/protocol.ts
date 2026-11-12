@@ -157,7 +157,8 @@ export type FromWebview =
   | { type: "remove"; nodes: string[]; edges: { from: string; to: string }[]; boxes: string[] }
   | { type: "openNode"; node: string }
   | { type: "newBox" }
-  | { type: "newBlock" }
+  // at: the middle of the canvas when it was pressed, where the block goes once built (M6 / M8 supplement B3)
+  | { type: "newBlock"; at?: { x: number; y: number; box: string | null } | null }
   | { type: "renameBox"; from: string; to: string }
   | { type: "moveToBox"; nodes: string[]; box: string }
   | { type: "rename"; from: string; to: string }

@@ -25,7 +25,7 @@ with open(manifest_path, "rb") as f:
 m = json.loads(raw)
 
 check(m["fw_manifest"] == 1 and m["package"] == "fw_sample", "header")
-check(m["abi"]["version"] == 9 and m["abi"]["arch"] in ("arm64", "amd64"), "abi")
+check(m["abi"]["version"] == 10 and m["abi"]["arch"] in ("arm64", "amd64"), "abi")
 lib_name = os.path.basename(lib)
 check(m["libraries"] == [{"path": "lib/fw_sample/" + lib_name, "blocks": ["Planner", "positive", "scale", "tally", "ticker"]}],
       "libraries: %s" % m["libraries"])
@@ -83,7 +83,13 @@ check(t["kind"] == "driver" and t["inputs"] == [] and t["outputs"] == [{"name": 
 # Port types
 types = {x["name"]: x for x in m["types"]}
 check(list(types) == sorted(types), "types sorted")
-check(types["sample/Path"] == {"name": "sample/Path", "wire": None, "stamped": False, "view": None, "enum": None}, "Path type")
+# The C++ name and registration file (M6 / M8 supplement A2): relative to the package when it is in it
+check(types["sample/Path"] == {"name": "sample/Path", "wire": None, "stamped": False, "view": None, "cpp": "sample::Path",
+                               "file": "types/plan.hpp", "enum": None}, "Path type: %s" % types.get("sample/Path"))
+check(types["sample/Counts"]["cpp"] == "sample::Counts" and types["sample/Counts"]["file"] == "algorithms/tally/tally.cpp",
+      "a type registered in a .cpp: %s" % types.get("sample/Counts"))
+check(types["fw/int32"]["cpp"] == "std::int32_t" and types["fw/int32"]["file"].endswith("fw/type_id.hpp")
+      and os.path.isabs(types["fw/int32"]["file"]), "a type registered outside the package: as is")
 check("sample/Plan_Request" not in types, "call types stay on their ports")
 
 # Deterministic: the same library gives the same bytes
@@ -116,6 +122,50 @@ installed = os.path.join(prefix, "share", "fw_sample", "fw_manifest.json")
 check(os.path.isfile(installed) and open(installed, "rb").read() == raw, "installed manifest")
 marker = os.path.join(prefix, "share", "ament_index", "resource_index", "fw_blocks", "fw_sample")
 check(os.path.isfile(marker) and os.path.getsize(marker) == 0, "ament index marker")
+
+# fw types (M6 / M8 supplement A1): the installed package, fw's types and the ROS environment's .msg
+msg_dir = os.path.join(scratch, "ros", "share", "fake_msgs", "msg")
+os.makedirs(msg_dir, exist_ok=True)
+open(os.path.join(msg_dir, "PoseTF2D.msg"), "w").write("float64 x\n")
+open(os.path.join(msg_dir, "notes.txt"), "w").write("not a message\n")
+project = os.path.join(scratch, "project")
+os.makedirs(os.path.join(project, "algorithms"), exist_ok=True)
+open(os.path.join(project, "package.xml"), "w").write("<package format=\"3\">\n  <name> fw_sample </name>\n</package>\n")
+env = dict(os.environ, AMENT_PREFIX_PATH=prefix + ":" + os.path.join(scratch, "ros"))
+
+
+def fw_types(cwd, *args):
+    r = subprocess.run([fw, "types", "--json", *args], capture_output=True, text=True, cwd=cwd, env=env)
+    check(r.returncode == 0, "fw types: %s" % r.stderr)
+    return json.loads(r.stdout) if r.returncode == 0 else {"types": [], "errors": []}
+
+
+t = fw_types(os.path.join(project, "algorithms"))  # the project is the package.xml above
+check(t["fw_types"] == 1 and t["errors"] == [], "fw types header: %s" % t.get("errors"))
+ids = [x["id"] for x in t["types"]]
+check(len(ids) == len(set(ids)), "each type once")
+ty = {x["id"]: x for x in t["types"]}
+check(ty.get("fw/bool") == {"id": "fw/bool", "source": "fw", "group": "fw", "wire": None, "cpp": "bool", "header": None,
+                            "enum": None}, "fw/bool: %s" % ty.get("fw/bool"))
+check(ty.get("fw/Imu", {}).get("wire") == "sensor_msgs/msg/Imu" and ty["fw/Imu"]["cpp"] == "fw::Imu"
+      and ty["fw/Imu"]["header"] == "fw/ros/msgs/sensor.hpp", "fw/Imu: %s" % ty.get("fw/Imu"))
+check(ty.get("sample/Path") == {"id": "sample/Path", "source": "package", "group": "fw_sample", "wire": None,
+                                "cpp": "sample::Path", "header": "types/plan.hpp", "enum": None},
+      "the project's own type: %s" % ty.get("sample/Path"))
+check(ty.get("sample/Counts", {}).get("header") is None and ty["sample/Counts"]["cpp"] == "sample::Counts",
+      "registered in a .cpp: no header: %s" % ty.get("sample/Counts"))
+check(ty.get("fake_msgs/msg/PoseTF2D") == {"id": "fake_msgs/msg/PoseTF2D", "source": "ros", "group": "fake_msgs",
+                                           "wire": "fake_msgs/msg/PoseTF2D", "cpp": "fake_msgs::msg::PoseTF2D",
+                                           "header": "fake_msgs/msg/pose_tf2_d.hpp", "enum": None},
+      "a .msg of the environment: %s" % ty.get("fake_msgs/msg/PoseTF2D"))
+check(not any(i.startswith("fake_msgs/msg/notes") for i in ids), "only .msg files")
+other = os.path.join(scratch, "other")
+os.makedirs(other, exist_ok=True)
+open(os.path.join(other, "package.xml"), "w").write("<package><name>other</name></package>\n")
+ty = {x["id"]: x for x in fw_types(scratch, "--root", other)["types"]}
+check(ty.get("sample/Path", {}).get("header") is None, "another package's type: no header (its include path is unknown)")
+r = subprocess.run([fw, "types", "--bogus"], capture_output=True, text=True, env=env)
+check(r.returncode == 2 and "fw types" in r.stderr, "fw types usage")
 
 shutil.rmtree(scratch, ignore_errors=True)
 print("%d failure(s)" % len(failures))

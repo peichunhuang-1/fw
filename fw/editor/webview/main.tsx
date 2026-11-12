@@ -33,6 +33,9 @@ import { CLICK_SLOP, useClickWait } from "./click_wait";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromWebview): void };
 const host = acquireVsCodeApi();
+// The middle of what the canvas shows, in its coordinates, and the box there: where New block's block goes once built.
+// The canvas sets it; the palette, outside the canvas, asks it.
+let canvasMiddle: () => { x: number; y: number; box: string | null } | null = () => null;
 
 document.addEventListener("securitypolicyviolation", (e) =>
   host.postMessage({ type: "csp", directive: e.effectiveDirective, blocked: e.blockedURI }));
@@ -774,6 +777,18 @@ function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetPa
   }, [graph, index, dropping, setNodes, setEdges, flow]);
 
   useEffect(() => {
+    canvasMiddle = () => {
+      const pane = document.querySelector(".react-flow")?.getBoundingClientRect();
+      if (!pane || pane.width === 0) return null;
+      const at = flow.screenToFlowPosition({ x: pane.left + pane.width / 2, y: pane.top + pane.height / 2 });
+      return { x: at.x, y: at.y, box: boxAt(graphRef.current, nodesRef.current, at) };
+    };
+    return () => {
+      canvasMiddle = () => null;
+    };
+  }, [flow]);
+
+  useEffect(() => {
     if (!held) return;
     const timer = setTimeout(() => setHeld(null), 5000);
     return () => clearTimeout(timer);
@@ -1009,7 +1024,7 @@ function Palette({ items }: { items: PaletteItem[] }) {
   }, [items]);
   return (
     <div className="palette" id="palette">
-      <button id="new-block" className="tool palette-new" title="Write a new block's source file: it shows here once it is built" onClick={() => host.postMessage({ type: "newBlock" })}>New block…</button>
+      <button id="new-block" className="tool palette-new" title="Write a new block's source file: it shows here once it is built" onClick={() => host.postMessage({ type: "newBlock", at: canvasMiddle() })}>New block…</button>
       {groups.map(([group, sections]) => (
         <details key={group} open>
           <summary>{group}</summary>

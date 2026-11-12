@@ -126,3 +126,7 @@
 .canvas.replay-unknown .tree-card {
   opacity: 0.45;
 }
+.add-ports { display: inline-flex; gap: 4px; }
+.key-table .add-ports { margin: 4px 0; }
+.tree-field-check { flex-direction: row; align-items: center; gap: 6px; }
+.tree-setting-lit { outline: 2px solid var(--vscode-focusBorder); border-radius: 2px; }

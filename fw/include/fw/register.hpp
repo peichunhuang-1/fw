@@ -202,6 +202,8 @@ InPort<T, Pol, Name, (std::is_same_v<Opts, QueueOpt> || ...)> in_port(Pol, Opts.
         p.desc.wire = t.wire;
         p.desc.stamped = t.stamped;
         p.desc.codec = detail::codec_for<T>();
+        p.desc.type_cpp = t.cpp;
+        p.desc.type_file = t.file;
     }
     p.desc.trigger = Pol::value;
     p.desc.inout = std::is_same_v<Pol, inout_t>;
@@ -228,6 +230,8 @@ OutPort<T, Name> out_port(Opts... opts) {
         p.desc.wire = t.wire;
         p.desc.stamped = t.stamped;
         p.desc.codec = detail::codec_for<T>();
+        p.desc.type_cpp = t.cpp;
+        p.desc.type_file = t.file;
         p.desc.view = t.view;
         p.desc.view_codec = detail::view_codec_for<T>();
     }
@@ -312,6 +316,8 @@ ResPort<T, Name, Mode::write, (std::is_same_v<Opts, res_opt_NONBLOCKING> || ...)
         const TypeInfo t = type_info<T>();
         p.desc.wire = t.wire;
         p.desc.codec = detail::codec_for<T>();
+        p.desc.type_cpp = t.cpp;
+        p.desc.type_file = t.file;
         p.desc.view = t.view;
         p.desc.view_codec = detail::view_codec_for<T>();
     }

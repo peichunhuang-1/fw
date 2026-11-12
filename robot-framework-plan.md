@@ -1834,6 +1834,78 @@ Sequence (root)                                      ← tick once per matched f
 - [x] S6 編輯器（規則見 §4.13「編輯器（M8 S6 定案）」K1–K14，S6a–S6e）：控制 / 資料兩個視圖、palette、同步選取與 undo、節點狀態顯示（G1–G3：同一份快照、分頁綁定實例、最後結果與 tick 序號）（2026-11-11：`editor/src/tree_*.ts`（`tree_model`、`tree_files`、`tree_edits`、`tree_layout`、`tree_data`、`tree_live`、`tree_editor`、`tree_protocol`）、`editor/webview/tree.tsx` + `tree.css`、`editor/src/bt_xml.ts` + `bt_report.ts`，大圖的 `graph_model.ts`（tree block 的埠）、palette 與 Replace；C++ 端 `fw check --stdin-files` / `--tree` 與 `trees` JSON、`fw bt import --json` 的 `exist`、統計的 `aliases` / `files`、T2 閒置快照；`test/unit_tree.ts` + `test/unit.ts` 共 100 例、`test/suite/tree.test.ts` 16 例、`test_editor.sh` 的 e2e 7 例（含真的 `fw launch` 的 tree block）、`tests/test_behavior.cpp` 17 例；手動檢查清單在 `test/manual/README.md`）
 - ORB-SLAM3 的 Tracking 改寫不在 M8：使用者在另一個專案重構 ORB-SLAM3，發現問題再回來修正本框架
 
+#### M6 / M8 補充：介面先在圖上定（2026-11-12 提出並定案，S0–S4 完成 2026-11-13）
+
+原則：**圖定框架，code 定細節**。block 的輸入輸出、樹的資料流與介面，都能只用編輯器的 UI 產生，不必打開文字模式，也不必靠 LLM 產生程式碼；block 內部怎麼實作才到程式碼編輯器去寫。產生的方式是確定性的：同樣的回答，得到同樣的檔案。
+
+現況（2026-11-12 查證）：
+- 大圖的 `+ New block`（`graph_editor.ts` `newBlock`）：algorithm / driver 只問名字，固定寫 `--input in --output out`；tree 寫出只有 `version: 1` 的空檔
+- 樹編輯器的 New block：沒有埠的 BT leaf
+- `fw scaffold` 已有 `--input/--output/--inout/--resource <port>=<type>`，但只認得 fw 原生型別、fw messages 表與 `pkg/msg/Name` 的 C++ 寫法；兩個以上輸入的角色、resource 讀寫、沒有輸入時的 `PERIOD`、不認得的型別都寫成 `TODO_`，產生的檔案一定編不過，所以進不了 palette（palette 只來自建置後的 manifest）
+- 編輯器的 `manifest.ts` 不讀 manifest 的 `types`，UI 沒有型別來源
+- 樹的資料視圖：`inputs` / `outputs` 只能看（「changed in the text」），只有 blackboard 的 `type` / `init` 能改，implicit 鍵只能宣告到 blackboard，不能新增樹的輸入輸出，沒有 `tick` / `sync` 的設定
+
+**A. 型別清單（B、C 共用）**
+- A1 `fw types --json` 是型別的唯一來源，編輯器不自己拼：fw 原生型別（`fw/bool` 等，標「不能跨框」）、fw messages 表、已建置 package 的 manifest `types`（含專案自訂的 `FW_REGISTER_TYPE`、`FW_ENUM`）、ROS 環境內的 `.msg`（掃 `AMENT_PREFIX_PATH` 下 `share/<pkg>/msg/*.msg`）。每項：型別 ID、來源分組、能否跨框、知道時附 C++ 寫法與 header
+- A2 `FW_REGISTER_TYPE` 另記 `#T`（C++ 寫法）與註冊所在檔（`__FILE__`），manifest 輸出這兩項，scaffold 據以寫 include；註冊在 `.cpp` 時沒有可 include 的 header，仍寫 `TODO_`（框架不猜）。ABI 升版（2026-11-12 使用者同意）。實作時查證：registry 是否只收被 block 用到的型別（若是，尚未被任何 block 用到的自訂型別不在清單內，寫進文件）
+- A3 型別選擇器：QuickPick，依 A1 的來源分組、可搜尋；最後一項「Other…」手打，由 `fw check` 驗證
+
+**B. New block 的問答**
+- B1 流程：kind → 名字 → 重複「加輸入 / 加輸出 / 加 resource / 完成」→ 埠名 → 型別（A3）→ 有兩個以上輸入時逐一選 trigger / latest / sync → resource 選讀或寫 → driver 或沒有輸入的 algorithm 填 period → algorithm 選函式或 class → `fw scaffold`。目標：問答消掉所有 `TODO_` 名字，**產生的檔案能直接編譯**，只留 `// TODO:` 註解（實作細節）。`fw scaffold` 為此加參數（如 `--input pose=T:latest`、`--resource map=T:read`、`--period 100ms`，確切寫法實作時定）
+- B2 scaffold 完詢問「現在建置？」→ `colcon build --packages-select <package>` → 重新整理 manifest → 進 palette（2026-11-12 使用者選 a；不做未建置的暫存 palette 項目，palette 只有一個真相來源：建置後的 manifest）
+- B3 建置完成後把新 block 放在按 New block 時的畫布位置（方便用，非必要）
+- B4 樹編輯器的 New block（BT leaf）同一套問答：input / output / inout 與型別；condition 不提供 output（scaffold 既有的規則）
+- B5 已存在的 block 不提供 UI 加埠：改埠宣告就是改 C++ 原始碼，屬於 code 的事（2026-11-12 使用者同意；列於 §8）
+
+**C. 樹的資料視圖**
+- C1 工具列與 Keys 表加「+ input」「+ output」：名字 → 型別（A3）→ input 選 `mode`（trigger / latest / sync / wake）→ trigger / wake 必填 `queue`（depth、policy）、選填 `init` → 寫入樹檔 header，畫布上出現 ▶ / ◀ 鍵卡片可直接拉線
+- C2 鍵的細節面板可編輯 inputs / outputs 的 `type`、`mode`、`queue`、`init`，拿掉「changed in the text」
+- C3 角色轉換：implicit / blackboard ↔ input / output；改到樹介面的操作沿用改名時的確認對話框（上層的樹與圖不跟著改，由 `fw check` 標出不合之處）
+- C4 刪除 input / output 同樣要確認；實作時查證 `removeKey` 已處理這兩個 section
+- C5 沒有選取時，細節面板顯示樹層級的 `tick.period` 與 `sync`（有 sync 埠時必填，對應的 `fw check` 錯誤可點過去）
+- C6 從 leaf 的埠拉到空白處時，先選鍵的種類：區域鍵（implicit）/ blackboard / 樹輸入 / 樹輸出（目前一律 implicit）
+- C7 樹檔 header 改變後，開著的大圖上該 tree block 的埠跟著更新（查證既有機制，補測試）
+
+步驟：
+- [x] S0 A1、A2：`fw types --json`、manifest 型別的 C++ 寫法與 header、ABI 升版（2026-11-12：`fw/type_id.hpp`、`fw/params.hpp`、`fw/descriptor.hpp`、`fw/register.hpp`、`src/manifest.cpp`、`tools/fw.cpp`；測試 `check_manifest.py`、`check_manifest_ros.py`、`test_bt_register`）
+  - 查證結果：registry 沒有獨立的型別表，manifest `types` 只收已建置 block 的埠與 resource 用到的型別；尚未被任何 block 用到的自訂型別不在 `fw types` 清單內（S4 寫進文件；要用時先在選擇器選「Other…」手打）
+  - 實作時補定：
+    1. `FW_REGISTER_TYPE`、`FW_PARAMS` 的 `TypeName` 多 `cpp()`（`#T`）與 `file()`（`__FILE__`）；`TypeInfo` 與 input / output / resource 的描述子多 `type_cpp`、`type_file`；ABI 10。`.msg` 型別兩者皆空（C++ 名稱與 header 由 ID 推得）
+    2. manifest `types` 每項多 `cpp`、`file`；`file` 在 package 內時為相對 package 根目錄的路徑（同 block 的 `source`），在外（如 fw 自己的標頭）照編譯時的路徑；`types` 另收 resource 埠的型別（原本只收 input / output）；manifest 格式版本仍為 1（只新增欄位）
+    3. `fw types [--json] [--root <project>]`：`{"fw_types": 1, "types": [{id, source, group, wire, cpp, header, enum}], "errors": [...]}`。`source` 為 `fw`（原生數值型別）/ `fw_messages`（`fw/ros/msgs`）/ `package`（已建置 package，`group` 為 package 名稱）/ `ros`（`AMENT_PREFIX_PATH` 下 `share/<pkg>/msg/*.msg`，前面的 prefix 優先，只掃 `.msg`）；`wire` 為 null 即不能跨框。同一 ID 只出現一次，依上列順序先到者為準。package 的 manifest 讀不到時列進 `errors`，其餘照常輸出（exit 0）
+    4. header 只在確定時給（框架不猜）：本專案 package（`--root` 的 `package.xml`）的型別、`file` 為相對路徑且是標頭檔（`.h` / `.hh` / `.hpp` / `.hxx`）時，`header` = `file`（`fw_add_blocks` 把 package 根目錄放進 include path）；註冊在 `.cpp`、或屬於其他 package（不知其 include path）時為 null，S1 的 scaffold 對這種型別照樣寫 `TODO_`
+- [x] S1 `fw scaffold` 新參數；大圖的問答與建置（B1–B3）（2026-11-12：`tools/fw.cpp`；editor `src/new_block.ts`、`graph_editor.ts`、`protocol.ts`、`webview/main.tsx`；測試 `check_fw_scaffold.py`、`test/unit.ts`、`test/suite/editor.test.ts`）
+  - 實作時補定：
+    1. 寫法：`--input <埠>[=<型別>][:trigger|latest|sync]`、`--resource <埠>[=<型別>][:read|write]`、`--period <整數>ns|us|ms|s`（寫成 `std::chrono::milliseconds(100)` 等）；型別裡的 `::`（C++ 名稱）不算角色。`read_write` 不提供（只有 `fw::File` 用）。BT leaf 的 `--input` 只接受 `:latest`，不接受 `--period`，condition 不接受 `:write` 的 resource
+    2. 沒寫角色時照舊：唯一的輸入、或 `--class` 的輸入是 trigger；函式形式有多個未寫角色的輸入仍寫 `TODO_trigger_or_latest`；resource 沒寫仍是 `TODO_read_or_write`
+    3. 寫檔前依註冊規則（§4.1）擋下：函式形式恰好一個觸發來源（一個 trigger、一組 sync、或 `--period`），否則提示用 `--class`；sync 至少兩個；函式形式的 `--period` 只在所有輸入都是 latest（或沒有輸入）時；`--class` 至少要有一個來源
+    4. `--class`：每個 trigger 輸入一個 `on_<埠>`、sync 一組 `on_synced`（`ON_SYNC`）、`--period` 一個 `on_period`（`ON_PERIOD`）；每個處理函式都 `USES` 所有 latest 輸入與 resource、`EMITS` 所有輸出（`fw::Optional`）。觸發輸入名為 `period` / `synced` 而與之撞名時為錯誤
+    5. 本專案自訂型別：scaffold 取 `fw types` 中本 package 有 header 的型別，寫 `#include "<header>"` 與其 C++ 名稱（該 package 須已建置過一次）；註冊在 `.cpp` 的照樣 `TODO_`
+    6. 檔頭「Each TODO_ name stops the build」只在檔內還有 `TODO_` 時寫
+    7. 問答（B1）：唯一的輸入不問角色（trigger）；兩個以上逐一問，只選了一個 sync 時重問；resource 的讀寫在加埠結束後問；driver 的加埠選單為「Add parameters」（`params`，一次）與「Add an output」，period 可空（空：100ms）；algorithm 只有一個來源時才問函式或 class，多個時直接用 class。名稱與埠名在輸入框即驗證（C++ 名稱、不重複）
+    8. 型別選擇器（A3）：依 `group` 分隔、可用 C++ 名稱搜尋、「in this box only」標不能跨框；「Other…」手打型別 ID（不可有空白與 `:`）
+    9. 建置（B2）：檔內沒有 `TODO_` 才問「Build now」；需要 ROS 相依時訊息列出 `CMakeLists.txt` 該補的那行並多一個「Open CMakeLists.txt」（不自動改 `CMakeLists.txt` / `package.xml`）。`colcon build --packages-select <package.xml 的名稱>`，工作目錄為 setup script 所在資料夾的上一層，環境為 source 過 setup script 的；可取消、上限 30 分鐘，輸出到 Output「fw build」，失敗時顯示在 edit error
+    10. 放置（B3）：按下 New block 時畫布可見範圍的中心（及該處的框）；建置後等 manifest 出現該 block（最多 20 秒）再照 palette 拖放的規則加入（名稱依 `freshName`，如 `my_filter_1`；中心不在任何框內時同拖放一樣問框名）
+- [x] S2 BT leaf 的問答（B4）（2026-11-12：editor `src/new_block.ts`（BT leaf 的 kind）、新檔 `src/block_ui.ts`（型別選擇器與建置，自 `graph_editor.ts` 移出、兩個編輯器共用）、`tree_editor.ts`；測試 `test/unit.ts`、`test/suite/tree.test.ts`、`check_fw_scaffold.py` 加問答產生的三種參數組合）
+  - 實作時補定：
+    1. 加埠選單：action / stateful 為 input / output / inout / resource，condition 只有 input / resource（不寫入）；input 一律 `:latest`，不問角色、不問 period
+    2. resource：action / stateful 問讀或寫，condition 一律 `:read` 不問
+    3. 形式：action、condition 問函式或 class；stateful 本來就是 class（start / running / halted），不問
+    4. 埠名另擋樹檔保留字 `name` / `child` / `children`（同 scaffold 的檢查），在輸入框即提示
+    5. 建置同大圖（B2，同一段程式碼）；建好後**不放進樹**：樹的節點要有父節點，放哪裡由 palette 拖放決定，只提示「drag it from the palette into the tree」
+- [x] S3 樹 header 的編輯（C1–C7）（2026-11-12：editor 新檔 `src/tree_header.ts`（問答，不依賴 vscode）；`tree_edits.ts` 加 `setEntryText`、`moveEntry`、`setTreeSetting`、`dropStaleSync`、`chain`；`tree_data.ts` 的 header 多讀 mode / queue / tick / sync（`TreeView.settings`）；`tree_editor.ts`、`tree_protocol.ts`、`webview/tree.tsx`；測試 `test/unit.ts`、`test/unit_tree.ts`、`test/suite/tree.test.ts`）
+  - 實作時補定：
+    1. C1 按鈕在工具列（兩個視圖都有）與 Keys 表（綁定執行中時才顯示）；回放唯讀時不顯示。問答：名字（輸入框即驗證：鍵名規則、不與既有鍵同名、不是 `status`）→ 型別（A3）→ input 的 mode → trigger / wake 問 queue 的 depth 與 policy（兩者都寫出）→ latest 問 init（可空）；sync 不問 queue / init。mode 一律寫出（含 latest）
+    2. 第一個 sync 輸入出現而檔內還沒有 `sync:` 時，接著問 slop 或 exact 並一起寫入；最後一個 sync 輸入沒了（改 mode、改角色、刪除）時 `sync:` 一併拿掉（否則 fw check 報「sync applies to a tree with sync inputs」）
+    3. C2：改 type 先確認（改到介面，同改名）；mode / queue / init 不確認（只影響樹內，上層接線不變）。mode 改成 trigger / wake 且原本沒有 queue 時問 queue；改成 latest / sync 時拿掉 queue；改成非 latest 時拿掉 init
+    4. C3 角色選單：implicit / blackboard / tree input / tree output；轉入或轉出 input / output 先確認。變成 input 時問 mode 等（型別沿用；原有 init 且選 latest 時沿用）；變成 blackboard 時沿用型別與 init；變成 implicit 只拿掉宣告，沒有任何連線的鍵不能變 implicit（會消失，提示用 Delete）。原本的「Declare in blackboard」按鈕由角色選單取代
+    5. C4 查證：`removeKey` 已涵蓋 inputs / outputs / blackboard 三段。刪 input / output 加確認，多選刪除時每個介面鍵各問一次
+    6. C5：沒有選取時細節面板（兩個視圖）顯示 tick period（選填）；sync 區只在有 sync 輸入或檔內已有 `sync:` 時顯示，slop 與 exact 互斥（設一個即拿掉另一個）；duration 送出時驗證（同 fw：ns / us / ms / s / m / h，大於 0）。Problems 中 fw check 沒指名節點或鍵、訊息關於 sync / tick 的錯誤，點了清掉選取並標亮、聚焦對應欄位（以訊息文字判斷）
+    7. C6：只在要建立新鍵時問（同名且型別相符的既有鍵照舊直接接上）；選項依埠方向：input 埠不列樹輸出、output 埠不列樹輸入、inout 四種都列；型別取埠的，不知道時以 A3 選；blackboard 不問 init（面板可填）
+    8. C7 查證：既有機制已滿足（K4：大圖的 check 讀開著的樹檔未存檔文字，`outcome.trees` 變了即 reparse），未改碼，補 VS Code 測試
+- [x] S4 `fw/docs/usage.md`、`fw/editor/test/manual/README.md`（2026-11-13：usage 第 5 節 scaffold 的角色 / `--period` / `fw types` 與「未被 block 用到的自訂型別不在清單」、第 9 節新增「只用 UI 定介面」、第 14 節速查；manual README 新增「M6 / M8 補充」14 項、S6c 第 3 項改用角色選單；另順手更新 `api_guide.md` 第 16 節的 scaffold 指令與說明）
+- 測試：editor unit / VS Code、macOS build/ + build-tsan/、fwdev；`check_fw_scaffold.py` 在 fwdev 把問答的每種組合都實際編譯（保證「產生出來就能建置」）
+
 ### M9：行為樹的回放與 tap 內容的檢視（設計定案 2026-11-11，S0、S1、S1b、S2、S3、S4 完成 2026-11-11，S5、S6 完成 2026-11-12）
 
 原為 TODO「行為樹的回放與整體可視化」，並承接 §8「編輯器內的資料可視化」中 tap 檢視的部分。
@@ -2202,6 +2274,7 @@ S6 實作時另定（2026-11-12，待確認）：
 - [ ] **（TODO，待討論後實作）編輯器內的資料可視化**（tap 內容的檢視與行為樹回放已移到 §6 M9，2026-11-11；以下 gRPC / WebSocket adapter 與 IDL 仍在此）：tap 已能錄製 / 發布（§4.10），但在 VS Code 內看不到內容。方向是結合 Foxglove，盡量重用其官方套件，在 extension 內另開一個 webview 顯示圖表或其他面板；原則是「能 tap 的就要能看」。待討論：重用哪些套件（授權、是否能脫離 Foxglove app 單獨嵌入）、資料來源（即時 `publish` 的 topic 或錄下的 `.mcap`）、webview 與 extension host 之間怎麼傳資料（沿用 §4.9 不開網路埠的原則）、型別解碼（`ros2msg` schema 已寫入 mcap）。同時討論原 M7 的 gRPC / WebSocket adapter 與自訂 IDL 產生器（2026-11-11 移來）：WebSocket 與 Foxglove 的資料通道重疊，對外網路埠的綁定與認證、序列化方式（rosidl introspection 轉 JSON / protobuf 或 IDL 產生）、慢客戶端的佇列一併決定
 - [x] behavior block（行為樹子系統）：設計定案於 §4.13（2026-11-10），實作排在 M8（§6）
 - [ ] behavior block 後續：`ThreadedAction`、BT action 宣告 `CALLS`、`Script` 系列是否要做
+- [ ] 已存在 block 的介面修改（用 UI 加埠、改埠型別）：改的是 C++ 原始碼的埠宣告，屬於 code 的事，M6 / M8 補充 B5 決定不做（2026-11-12）；有需要再討論
 - [x] Atlas 改成 COW 的風險 1（計算期間地圖已變）與風險 3（暫存欄位搬錯不易察覺）：對策定案於 `fw/docs/orbslam3_atlas_cow.md` 第 7 節（2026-11-10）
 
 ### 可能的 bug（偶發、未重現或根因未查明；2026-11-11 建立）

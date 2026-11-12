@@ -194,6 +194,7 @@ struct TypeEntry {
     std::string wire;
     bool stamped = false;
     std::string view;
+    std::string cpp, file;  // FW_REGISTER_TYPE / FW_PARAMS: C++ spelling, registration file (M6 / M8 supplement A2)
 };
 
 void write_block(Json& j, const BlockDescriptor& d, const std::string& source_dir) {
@@ -338,19 +339,33 @@ std::string manifest_json(const ManifestInput& in, const Registry& registry) {
     }
     std::sort(blocks.begin(), blocks.end(), [](auto* a, auto* b) { return a->name < b->name; });
 
-    // Port types (call and serve ports name their request / response types in place)
+    // Port and resource types (call and serve ports name their request / response types in place). The file is
+    // relative to the package when the registration is in it, like a block's source.
     std::map<std::string, TypeEntry> types;
+    auto site = [&](TypeEntry& t, TypeId cpp, TypeId file) {
+        if (cpp.empty()) return;
+        t.cpp = tid(cpp);
+        t.file = relative_source(tid(file), in.source_dir);
+    };
     for (const auto* d : blocks) {
         for (const auto& p : d->inputs) {
             auto& t = types[tid(p.type)];
             t.wire = tid(p.wire);
             t.stamped = p.stamped;
+            site(t, p.type_cpp, p.type_file);
         }
         for (const auto& p : d->outputs) {
             auto& t = types[tid(p.type)];
             t.wire = tid(p.wire);
             t.stamped = p.stamped;
             if (!p.view.empty()) t.view = tid(p.view);
+            site(t, p.type_cpp, p.type_file);
+        }
+        for (const auto& p : d->resources) {
+            auto& t = types[tid(p.type)];
+            t.wire = tid(p.wire);
+            if (!p.view.empty()) t.view = tid(p.view);
+            site(t, p.type_cpp, p.type_file);
         }
     }
 
@@ -382,6 +397,10 @@ std::string manifest_json(const ManifestInput& in, const Registry& registry) {
         type_or_null(j, t.wire);
         j.key("stamped").val(t.stamped).key("view");
         type_or_null(j, t.view);
+        j.key("cpp");
+        type_or_null(j, t.cpp);
+        j.key("file");
+        type_or_null(j, t.file);
         j.key("enum");  // a FW_ENUM type: its names, in declaration order (§4.13)
         if (const auto* e = registry.find_enum(name)) {
             std::vector<std::string> names;

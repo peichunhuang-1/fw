@@ -19,7 +19,7 @@
 // refers to the one of the version it is compiled with. A library built against another version therefore fails at
 // dlopen with an undefined fw_abi_v<old> (the loader reports it as an ABI mismatch), before any of its code runs:
 // the descriptor's tag below is compared only after a descriptor has crossed, too late when its layout changed.
-#define FW_ABI_VERSION 9
+#define FW_ABI_VERSION 10
 #define FW_ABI_CAT(a, b) FW_ABI_CAT_I(a, b)
 #define FW_ABI_CAT_I(a, b) a##b
 #define FW_ABI_ANCHOR FW_ABI_CAT(fw_abi_v, FW_ABI_VERSION)
@@ -35,7 +35,8 @@ namespace fw {
 // Descriptors carry an ABI tag; fw_container compares it with its own at load time and rejects mismatches.
 // Versions: 2: port type information; 3: ROS boundary blocks, header stamps (M2); 4: source location (M3);
 // 5: filesystem plugins, parameters (M4); 6: plugin PARAMS / ONE_INSTANCE, resource serialization (M4 S9);
-// 7: sync groups, generic ports (M5); 8: behavior tree leaves, enums (M8); 9: BtTrace.ticked (M9). Raise FW_ABI_VERSION above, not this
+// 7: sync groups, generic ports (M5); 8: behavior tree leaves, enums (M8); 9: BtTrace.ticked (M9);
+// 10: the C++ spelling and file of registered port types (M6 / M8 supplement). Raise FW_ABI_VERSION above, not this
 inline constexpr std::uint32_t kAbiVersion = FW_ABI_VERSION;
 
 #if defined(__aarch64__)
@@ -104,6 +105,8 @@ struct InputPortDesc {
     TypeId wire;           // ID of the .msg form; empty for an in-process type (§4.5)
     bool stamped = false;  // the .msg form has a top-level std_msgs/Header
     const WireCodec* codec = nullptr;
+    TypeId type_cpp;   // FW_REGISTER_TYPE / FW_PARAMS: the type's C++ spelling and the file it is registered in,
+    TypeId type_file;  // for fw scaffold (fw manifest `types`); empty for .msg types
     Trigger trigger = Trigger::trigger;
     std::optional<QueueSpec> queue;  // unset: resolved at load time (default 1 / sync 10 / upstream STREAM(n))
     bool coalesce = false;  // COALESCE: an item replaced in the queue is superseded, not lost (§4.8)
@@ -121,6 +124,8 @@ struct OutputPortDesc {
     TypeId wire;           // ID of the .msg form; empty for an in-process type (§4.5)
     bool stamped = false;  // the .msg form has a top-level std_msgs/Header
     const WireCodec* codec = nullptr;
+    TypeId type_cpp;   // as on InputPortDesc
+    TypeId type_file;
     TypeId view;                         // ID of its view (VIEW): what a tap records for an in-process type
     const WireCodec* view_codec = nullptr;  // serializes the view (to_cdr only); null without a view or ROS 2
     std::optional<std::size_t> stream;  // STREAM(n)
@@ -168,6 +173,8 @@ struct ResourcePortDesc {
     const WireCodec* codec = nullptr;
     TypeId view;
     const WireCodec* view_codec = nullptr;
+    TypeId type_cpp;   // as on InputPortDesc
+    TypeId type_file;
 };
 
 struct ServePortDesc {

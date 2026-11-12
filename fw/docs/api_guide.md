@@ -3862,8 +3862,10 @@ FW_ENUM(T, "pkg/Name", NAME, NAME, ...)
 
 ```text
 fw new <name>                                  new project
-fw scaffold <name> --kind algorithm|driver [--input p=T] [--output p=T] [--resource p=T] [--class]
+fw scaffold <name> --kind algorithm|driver [--input p=T[:trigger|latest|sync]] [--output p=T]
+            [--resource p=T[:read|write]] [--period <n>ns|us|ms|s] [--class]
 fw scaffold <name> --kind bt_action|bt_stateful|bt_condition [--input p=T] [--inout p=T] [--output p=T]
+fw types [--json]                              the types a port can have
 fw bt import <xml> <dir under graphs/> [--force] [--json]
 fw bt export <tree.yaml> [-o <xml>] [--json]
 fw bt trace <file.mcap> [--block <name>] [--at <seconds>] [--json]
@@ -3877,7 +3879,7 @@ fw data backups data://<file>
 fw data restore data://<file> --backup <n>
 ```
 
-`fw scaffold` 會產生骨架，看不懂的地方寫成 `TODO_` 開頭的名字，不改就編不過。例如自訂型別會變成 `TODO_learn_Reading`，資源的存取方式會變成 `TODO_Read_or_Write`。這是故意的，把它們換成真正的名字就好，`#include` 要自己補。
+`fw scaffold` 會產生骨架，看不懂的地方寫成 `TODO_` 開頭的名字，不改就編不過。例如註冊在 `.cpp` 或其他 package 的自訂型別會變成 `TODO_learn_Reading`，沒寫 `:read` / `:write` 的資源會變成 `TODO_Read_or_Write`。這是故意的，把它們換成真正的名字就好，`#include` 要自己補。型別與角色都寫清楚時（本專案註冊在標頭檔的型別會自動 include），產生的檔案可以直接建置；寫法見 [`usage.md` 第 5 節](usage.md#5-寫自己的-block加上參數)。
 
 ---
 

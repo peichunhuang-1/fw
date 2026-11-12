@@ -253,6 +253,7 @@ root:
   test("a port let go over empty space gets a key of its name; one of another type is refused", async () => {
     const { uri, session } = await dataView(DATA_TREE.replace("inputs:\n  x: { type: fw/int32, mode: trigger, queue: { depth: 1 } }\n", "")
       .replace('positive: { x: "{x}" }', "positive: {}"));
+    const kinds = answer(session, ["implicit"]);
     // A wire to a key of another type does not take
     assert.equal(await session.probe({ action: "drag", from: handle("0", "in:x"), to: handle("key:flag", "r") }), true);
     await settled();
@@ -263,6 +264,142 @@ root:
     await until("the new key", () => count(session, node("key:x")), (n) => n === 1);
     const layout = path.join(path.dirname(uri.fsPath), path.basename(uri.fsPath).replace(/\.yaml$/, ".layout.json"));
     await until("the layout file", () => (fs.existsSync(layout) ? JSON.parse(fs.readFileSync(layout, "utf8")).nodes["key:x"] ?? null : null));
+    assert.deepEqual(kinds, ["The new key 'x' for x"], "what kind of key: asked once (C6)");
+  });
+
+  // ---- The tree's interface (§6 M6 / M8 supplement C1–C7) ----
+
+  // Answers the tab's questions in order, input boxes and pickers alike; what was asked is kept
+  function answer(s: TreeSession, answers: (string | undefined)[]): string[] {
+    const asked: string[] = [];
+    const next = async (q: string) => (asked.push(q), answers.shift());
+    s.askChecked = (prompt) => next(prompt);
+    s.pick = ((title: string) => next(title)) as TreeSession["pick"];
+    s.pickType = (title) => next(title);
+    return asked;
+  }
+
+  test("+ input and + output write the header by questions (C1); an input's panel sets its mode, queue and init (C2)", async () => {
+    const { uri, session } = await dataView(DATA_TREE);
+    answer(session, ["goal", "fw/int32", "trigger", "4", "drop_oldest"]);
+    assert.equal(await session.probe({ action: "click", selector: ".tree-toolbar .add-input" }), true);
+    await editedTo(uri, (t) => t.includes("  x: { type: fw/int32, mode: trigger, queue: { depth: 1 } }\n" +
+                                          "  goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }\n"));
+    await until("its key card", () => session.probe({ action: "text", selector: node("key:goal") }), (t) => /▶ goal/.test(String(t)));
+    answer(session, ["cmd", "fw/bool"]);
+    assert.equal(await session.probe({ action: "click", selector: ".tree-toolbar .add-output" }), true);
+    await editedTo(uri, (t) => t.includes("outputs:\n  cmd: { type: fw/bool }\nroot:"));
+    await until("its key card", () => session.probe({ action: "text", selector: node("key:cmd") }), (t) => /◀ cmd/.test(String(t)));
+    // A name taken is refused in the input box; a cancel writes nothing
+    const before = await textOf(uri);
+    answer(session, [undefined]);
+    assert.equal(await session.probe({ action: "click", selector: ".tree-toolbar .add-input" }), true);
+    await settled();
+    assert.equal(await textOf(uri), before);
+    // The panel: latest takes the queue away, init is then set; wake asks for its queue and takes init away
+    assert.equal(await session.probe({ action: "click", selector: node("key:x") }), true);
+    await until("its panel", () => count(session, "#field-key-mode"), (n) => n === 1);
+    assert.equal(await count(session, "#field-key-depth"), 1, "a trigger input shows its queue");
+    await session.probe({ action: "select", selector: "#field-key-mode", value: "latest" });
+    await editedTo(uri, (t) => t.includes("  x: { type: fw/int32, mode: latest }\n"));
+    await until("init in the panel", () => count(session, "#field-key-init"), (n) => n === 1);
+    await session.probe({ action: "type", selector: "#field-key-init", text: "5", end: "Enter" });
+    await editedTo(uri, (t) => t.includes("  x: { type: fw/int32, mode: latest, init: 5 }\n"));
+    const asked = answer(session, ["2", "drop_newest"]);
+    await session.probe({ action: "select", selector: "#field-key-mode", value: "wake" });
+    await editedTo(uri, (t) => t.includes("  x: { type: fw/int32, mode: wake, queue: { depth: 2, policy: drop_newest } }\n"));
+    assert.equal(asked.length, 2, "the queue's depth and policy");
+    await until("the queue in the panel", () => count(session, "#field-key-depth"), (n) => n === 1);
+    await session.probe({ action: "type", selector: "#field-key-depth", text: "3", end: "Enter" });
+    await editedTo(uri, (t) => t.includes("queue: { depth: 3, policy: drop_newest }"));
+    await session.probe({ action: "type", selector: "#field-key-depth", text: "0", end: "Enter" });
+    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /1 or more/.test(String(t)));
+    // Its type is the tree's interface: asked first
+    const confirmed: string[] = [];
+    session.confirm = async (m) => (confirmed.push(m), true);
+    await session.probe({ action: "type", selector: "#field-key-type", text: "fw/int64", end: "Enter" });
+    await editedTo(uri, (t) => t.includes("  x: { type: fw/int64, mode: wake"));
+    assert.match(confirmed.join(), /interface/);
+    assert.deepEqual(session.cspViolations, []);
+  });
+
+  test("a key's role: blackboard to output and input to blackboard, asked first (C3); removing an output asks too (C4)", async () => {
+    const { uri, session } = await dataView(DATA_TREE);
+    const confirmed: string[] = [];
+    let yes = true;
+    session.confirm = async (m) => (confirmed.push(m), yes);
+    answer(session, []);
+    assert.equal(await session.probe({ action: "click", selector: node("key:flag") }), true);
+    await until("its panel", () => count(session, "#field-key-role"), (n) => n === 1);
+    await session.probe({ action: "select", selector: "#field-key-role", value: "outputs" });
+    await editedTo(uri, (t) => t.includes("outputs:\n  flag: { type: fw/bool }\nroot:") && t.includes("blackboard: {}"));
+    assert.match(confirmed.pop()!, /becomes one of this tree's outputs/);
+    assert.equal(await session.probe({ action: "click", selector: node("key:x") }), true);
+    await until("its panel", () => session.probe({ action: "text", selector: "#key-details .tree-details-class" }), (t) => t === "inputs");
+    await session.probe({ action: "select", selector: "#field-key-role", value: "blackboard" });
+    await editedTo(uri, (t) => t.includes("inputs: {}") && t.includes("blackboard:\n  x: { type: fw/int32 }\n"));
+    assert.match(confirmed.pop()!, /is one of this tree's inputs/);
+    // Removing an output: asked; a no keeps it
+    await until("the output", () => count(session, node("key:flag")), (n) => n === 1);
+    assert.equal(await session.probe({ action: "click", selector: node("key:flag") }), true);
+    await settled();
+    yes = false;
+    await session.probe({ action: "key", key: "Delete" });
+    await until("asked", () => confirmed.length, (n) => n === 1);
+    await settled();
+    assert.ok((await textOf(uri)).includes("  flag: { type: fw/bool }"));
+    yes = true;
+    await session.probe({ action: "key", key: "Delete" });
+    await editedTo(uri, (t) => !t.includes("flag"));
+    assert.match(confirmed.join(), /removing it changes the tree's interface/);
+  });
+
+  test("a port let go over empty space can be a tree input: its questions, and sync: with the first sync input (C6, C5)", async () => {
+    const { uri, session } = await dataView(DATA_TREE.replace("inputs:\n  x: { type: fw/int32, mode: trigger, queue: { depth: 1 } }\n", "")
+      .replace('positive: { x: "{x}" }', "positive: {}"));
+    const asked = answer(session, ["inputs", "sync", "slop", "10ms"]);
+    assert.equal(await session.probe({ action: "dragBy", from: handle("0", "in:x"), dx: -260, dy: 0 }), true);
+    await editedTo(uri, (t) => t.includes("inputs:\n  x: { type: fw/int32, mode: sync }\n") && t.includes('positive: { x: "{x}" }') &&
+                               t.includes("sync: { slop: 10ms }\nroot:"));
+    assert.equal(asked.length, 4, "the port's type is not asked");
+    await until("an input's key card", () => session.probe({ action: "text", selector: node("key:x") }), (t) => /▶ x/.test(String(t)));
+  });
+
+  test("with nothing selected the panel shows the tree's tick and sync (C5); fw check's sync error goes there", async () => {
+    const { uri, session } = await openTree(`version: 1
+inputs:
+  a: { type: fw/int32, mode: sync }
+  b: { type: fw/int32, mode: sync }
+root:
+  AlwaysSuccess: {}
+`);
+    await until("the settings", () => count(session, "#tree-settings"), (n) => n === 1);
+    assert.equal(await count(session, "#sync-needed"), 1);
+    await until("fw check's error", () => count(session, "#tree-problems"), (n) => n === 1);
+    assert.equal(await session.probe({ action: "click", selector: "#tree-problems" }), true);
+    await until("the list", () => count(session, "#tree-problems-list .problem"), (n) => n > 0);
+    assert.equal(await session.probe({ action: "click", selector: "#tree-problems-list .problem" }), true);
+    await until("the setting lit", () => count(session, "#tree-settings .tree-setting-lit #field-sync-slop"), (n) => n === 1);
+    await session.probe({ action: "type", selector: "#field-sync-slop", text: "10ms", end: "Enter" });
+    await editedTo(uri, (t) => t.includes("sync: { slop: 10ms }\nroot:"));
+    await until("no error", () => count(session, "#tree-problems"), (n) => n === 0);
+    assert.equal(await session.probe({ action: "click", selector: "#field-sync-exact" }), true);
+    await editedTo(uri, (t) => t.includes("sync: { exact: true }\n"));
+    await session.probe({ action: "type", selector: "#field-tick-period", text: "100", end: "Enter" });
+    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /tick period: a duration/.test(String(t)));
+    await session.probe({ action: "type", selector: "#field-tick-period", text: "100ms", end: "Enter" });
+    await editedTo(uri, (t) => t.includes("tick: { period: 100ms }\nroot:"));
+    // The last sync input made latest: sync: goes with it
+    await until("the key", () => session.probe({ action: "click", selector: "#view-data" }));
+    await until("the data view", () => count(session, node("key:a")), (n) => n === 1);
+    for (const k of ["a", "b"]) {
+      assert.equal(await session.probe({ action: "click", selector: node(`key:${k}`) }), true);
+      await until("its panel", () => count(session, "#field-key-mode"), (n) => n === 1);
+      answer(session, [""]);
+      await session.probe({ action: "select", selector: "#field-key-mode", value: "latest" });
+      await editedTo(uri, (t) => t.includes(`  ${k}: { type: fw/int32, mode: latest }`));
+    }
+    await editedTo(uri, (t) => !t.includes("sync:"));
   });
 
   test("a key's panel renames it everywhere; Delete takes a key with its wires", async () => {
@@ -471,6 +608,26 @@ root:
     await until("and gone", () => graphCount(gs, `.palette-item[data-item="trees/late${n}.tree.yaml"]`), (c) => c === 0);
   });
 
+  test("an input added in the tree's tab is a port of its behavior block on the open graph, unsaved (C7)", async () => {
+    const n = ++counter;
+    const rel = `trees/iface${n}.tree.yaml`;
+    const uri = treeFile(TREE, `iface${n}`);
+    const { gs, a } = await openGraph(GRAPH_HEAD + `      t: { driver: ticker }\n      nav: { tree: ${rel} }\n`);
+    await until("its ports", () => graphCount(gs, '[data-port="nav.x"]'), (c) => c === 1);
+    assert.equal(await graphCount(gs, '[data-port="nav.y"]'), 0);
+    await vscode.commands.executeCommand("vscode.openWith", uri, "fw.tree", vscode.ViewColumn.Beside);
+    const session = (await until("the tree's session", () => a.trees!.session(uri)))!;
+    await paletteReady(session);
+    answer(session, ["y", "fw/int32", "latest", ""]);
+    assert.equal(await session.probe({ action: "click", selector: ".tree-toolbar .add-input" }), true);
+    await editedTo(uri, (t) => t.includes("  y: { type: fw/int32, mode: latest }\n"));
+    await until("the new port on the graph", () => graphCount(gs, '[data-port="nav.y"]'), (c) => c === 1);
+    answer(session, ["out", "fw/bool"]);
+    assert.equal(await session.probe({ action: "click", selector: ".tree-toolbar .add-output" }), true);
+    await until("and the output", () => graphCount(gs, '[data-port="nav.out"]'), (c) => c === 1);
+    assert.ok((await vscode.workspace.openTextDocument(uri)).isDirty, "not saved: the graph reads the tab's text (K4)");
+  });
+
   test("Replace offers the tree files by their interface, and a behavior block can be replaced", async () => {
     const n = ++counter;
     const rel = `trees/rep${n}.tree.yaml`;
@@ -523,24 +680,82 @@ root:
     await gs.probe({ action: "click", selector: "#new-block" });
     await until("refused", () => gs.probe({ action: "text", selector: "#edit-error" }), (t) => /cannot be a tree file's name/.test(String(t)));
 
+    // B4: a BT leaf by the same questions, built when asked; it is then in the palette (where it goes is a drop's)
     const { session } = await openTree(TREE);
     await paletteReady(session);
     const opened: string[] = [];
     session.openFile = async (f) => void opened.push(f);
-    session.pickLeafKind = async () => "bt_condition";
-    session.ask = async () => "is_clear";
-    assert.equal(await session.probe({ action: "click", selector: "#new-block" }), true);
+    const told: string[] = [];
+    session.tell = (m) => void told.push(m);
+    const answer = (names: string[], picks: string[], types: string[]) => {
+      session.askChecked = async () => names.shift();
+      session.pick = async () => picks.shift() as never;
+      session.pickType = async (_title, rows) => {
+        assert.ok(rows.some((r) => r.id === "fw/int32"), "the types are fw types'");
+        return types.shift();
+      };
+    };
+    const offered: string[] = [];
+    session.confirmBuild = async (m) => { offered.push(m); return "Build now"; };
+    const xml = path.join(root, "package.xml");
+    const xmlBefore = fs.readFileSync(xml, "utf8");
+    fs.writeFileSync(xml, "<package><name>leaf_pkg</name></package>\n");
+    const prefix = path.join(root, "install");
+    const abi = JSON.parse(fs.readFileSync(path.join(process.env.FW_TEST_SAMPLE!, "share/fw_sample/fw_manifest.json"), "utf8")).abi;
+    const built: string[][] = [];
+    session.build = async (workspace, pkg) => {
+      built.push([workspace, pkg]);
+      const block = { name: "is_clear", kind: "algorithm", bt_kind: "condition", source: null, inputs: [], outputs: [], calls: [],
+                      resources: [], serves: [], handlers: [], options: {}, prefix: null, one_instance: false, ros: null };
+      const index = path.join(prefix, "share", "ament_index", "resource_index", "fw_blocks");
+      fs.mkdirSync(index, { recursive: true });
+      fs.writeFileSync(path.join(index, "leaf_pkg"), "");
+      fs.mkdirSync(path.join(prefix, "share", "leaf_pkg"), { recursive: true });
+      fs.writeFileSync(path.join(prefix, "share", "leaf_pkg", "fw_manifest.json"),
+        JSON.stringify({ fw_manifest: 1, package: "leaf_pkg", abi, libraries: [], types: [], blocks: [block], params: [] }));
+      return { kind: "ended", code: 0, signal: null, stdout: "", stderr: "" };
+    };
     const leaf = path.join(root, "algorithms", "is_clear", "is_clear.cpp");
-    await until("the file opens", () => opened.length, (n) => n === 1);
-    assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(leaf));
-    assert.match(fs.readFileSync(leaf, "utf8"), /FW_REGISTER_BT_CONDITION\(is_clear\);/);
-    await session.probe({ action: "click", selector: "#new-block" });
-    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /was not written: .*exists/.test(String(t)));
-    session.pickLeafKind = async () => "bt_action";
-    session.ask = async () => "positive";  // in the manifest: a second one would stop the build
-    await session.probe({ action: "click", selector: "#new-block" });
-    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /a block 'positive' already/.test(String(t)));
-    assert.equal(opened.length, 1);
+    try {
+      session.pickLeafKind = async () => "bt_condition";
+      answer(["is_clear", "range"], ["input", "done", "function"], ["fw/float64"]);
+      assert.equal(await session.probe({ action: "click", selector: "#new-block" }), true);
+      await until("the file opens", () => opened.length, (n) => n === 1);
+      assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(leaf));
+      const text = fs.readFileSync(leaf, "utf8");
+      assert.match(text, /FW_REGISTER_BT_CONDITION\(is_clear,\s+INPUTS\(\("range", double, latest\)\)\);/);
+      assert.doesNotMatch(text, /TODO_/);
+      await until("built and told", () => told.length, (n) => n === 1);
+      assert.deepEqual(built, [[root, "leaf_pkg"]]);
+      assert.match(offered[0], /is_clear is written\. Build leaf_pkg now\?/);
+      assert.match(told[0], /is_clear is built: drag it from the palette/);
+      await until("in the palette", () => session.probe({ action: "count", selector: '[data-item="is_clear"]' }), (n) => Number(n) >= 1);
+
+      // An action with an inout, as a class: written as asked, not built when not asked; the file exists the second time
+      session.pickLeafKind = async () => "bt_action";
+      session.confirmBuild = async (m) => { offered.push(m); return undefined; };
+      answer(["follow", "path"], ["inout", "done", "class"], ["fw/int32"]);
+      await session.probe({ action: "click", selector: "#new-block" });
+      await until("the file opens", () => opened.length, (n) => n === 2);
+      assert.match(fs.readFileSync(path.join(root, "algorithms", "follow", "follow.cpp"), "utf8"),
+        /fw::InOut<std::int32_t>& path[\s\S]*FW_REGISTER_BT_ACTION_CLASS\(follow,\s+INPUTS\(\("path", std::int32_t, inout\)\)/);
+      answer(["follow"], ["done", "function"], []);
+      await session.probe({ action: "click", selector: "#new-block" });
+      await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /was not written: .*exists/.test(String(t)));
+
+      // In the manifest: a second one would stop the build, so no question is asked
+      answer(["positive"], [], []);
+      await session.probe({ action: "click", selector: "#new-block" });
+      await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /a block 'positive' already/.test(String(t)));
+      assert.equal(opened.length, 2);
+      assert.equal(offered.length, 2);
+      assert.equal(built.length, 1, "follow was not built: not asked to");
+    } finally {
+      fs.writeFileSync(xml, xmlBefore);
+      fs.rmSync(path.join(prefix, "share", "leaf_pkg"), { recursive: true, force: true });
+      fs.rmSync(path.join(prefix, "share", "ament_index", "resource_index", "fw_blocks", "leaf_pkg"), { force: true });
+      for (const d of ["algorithms/is_clear", "algorithms/follow"]) fs.rmSync(path.join(root, d), { recursive: true, force: true });
+    }
   });
 
   test("Export as BehaviorTree.CPP XML saves first and writes the file; Import asks before it overwrites", async () => {

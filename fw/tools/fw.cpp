@@ -18,13 +18,24 @@
 //       A new project (§5 project structure): an ament_cmake package with fw_add_blocks(), the fixed folders and
 //       a runnable example (graphs/example.graph.yaml, graphs/example_job.graph.yaml).
 //
-//   fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition [--input <port>[=<type>]]...
-//               [--output <port>[=<type>]]... [--inout <port>[=<type>]]... [--resource <port>[=<type>]]... [--class]
-//               [--root <project>]
+//   fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition
+//               [--input <port>[=<type>][:trigger|latest|sync]]... [--output <port>[=<type>]]... [--inout <port>[=<type>]]...
+//               [--resource <port>[=<type>][:read|write]]... [--period <n>ns|us|ms|s] [--class] [--root <project>]
 //       A block's source file with its registration (§4.9), under algorithms/<name>/ or drivers/<name>/; a file that
-//       exists stays as it is. What it cannot know is written so that it does not compile. --class writes an algorithm
-//       as a class with one trigger handler per --input. The bt_ kinds are BT leaves (§4.13): --input is latest,
-//       --inout is fw::InOut; a stateful action is always a class.
+//       exists stays as it is. What it cannot know is written so that it does not compile; with every type known (fw
+//       types: a header of this project's own types) and every role given, it compiles as it is (M6 / M8 supplement
+//       B1). An input not given its role triggers when it is the only one or in a class. --period is an algorithm's
+//       PERIOD when no input starts it, a class's ON_PERIOD, or a driver's loop. --class writes an algorithm as a
+//       class: a handler per trigger input, one for the sync group and one for --period, each using every latest
+//       input and resource. The bt_ kinds are BT leaves (§4.13): --input is latest, --inout is fw::InOut; a stateful
+//       action is always a class.
+//
+//   fw types [--json] [--root <project>]
+//       Every type a port can have, for the editor's type picker (§6 M6 / M8 supplement A1): fw's built-in types,
+//       the fw types of the common .msg, the types the blocks of built packages use, and the .msg types of the ROS
+//       environment (share/<pkg>/msg under AMENT_PREFIX_PATH). Each with its group, its .msg form (none: it cannot
+//       cross boxes), and its C++ name and header when known; a type of this project's package has its header only
+//       when it is registered in a header file.
 //
 //   fw bt import <file.xml> <dir> [--force] [--json]
 //   fw bt export <tree.yaml> [-o <file.xml>] [--json]
@@ -49,6 +60,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 #include <vector>
@@ -83,8 +95,10 @@ int usage() {
                  "       fw launch <graph> [-o <file>] [--no-run]\n"
                  "       fw new <name> [--path <dir>]\n"
                  "       fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition\n"
-                 "                   [--input <port>[=<type>]]... [--output <port>[=<type>]]... [--inout <port>[=<type>]]...\n"
-                 "                   [--resource <port>[=<type>]]... [--class] [--root <project>]\n"
+                 "                   [--input <port>[=<type>][:trigger|latest|sync]]... [--output <port>[=<type>]]...\n"
+                 "                   [--inout <port>[=<type>]]... [--resource <port>[=<type>][:read|write]]... [--period <n>ns|us|ms|s]\n"
+                 "                   [--class] [--root <project>]\n"
+                 "       fw types [--json] [--root <project>]\n"
                  "       fw bt import <file.xml> <dir under graphs/> [--force] [--json]\n"
                  "       fw bt export <tree.yaml> [-o <file.xml>] [--json]\n"
                  "       fw bt trace <file.mcap> [--block <name>] [--at <seconds>] [--json]\n"
@@ -792,6 +806,7 @@ bool is_identifier(const std::string& s) {
 
 struct ScaffoldPort {
     std::string name, type;
+    std::string role;  // an input's trigger / latest / sync, a resource's read / write; empty: not given
 };
 
 // The file rosidl generates for a message: PoseStamped -> pose_stamped, TFMessage -> tf_message
@@ -842,6 +857,8 @@ const std::vector<FwMessages>& fw_messages() {
 struct ScaffoldTypes {
     std::vector<std::string> includes, ros_packages;
     bool image = false;  // fw::Image also links fw::image
+    // This project's types that a header of it declares (fw types: its C++ name and header), by type ID
+    std::map<std::string, std::pair<std::string, std::string>> own;
 
     void needs(std::vector<std::string>& list, const std::string& item) {
         if (std::find(list.begin(), list.end(), item) == list.end()) list.push_back(item);
@@ -864,6 +881,10 @@ struct ScaffoldTypes {
                     return "fw::" + message;
                 }
         }
+        if (const auto it = own.find(type); it != own.end()) {
+            needs(includes, "#include \"" + it->second.second + "\"");
+            return it->second.first;
+        }
         const auto first = type.find('/'), last = type.rfind('/');
         if (first != std::string::npos && last != first && type.substr(first + 1, last - first - 1) == "msg") {
             const std::string pkg = type.substr(0, first), name = type.substr(last + 1);
@@ -879,100 +900,293 @@ struct ScaffoldTypes {
     }
 };
 
+// ---- fw types (§6 M6 / M8 supplement A1): every type a port can have, for the editor's type picker ----
+struct TypeRow {
+    std::string id, source, group, wire, cpp, header;  // empty wire: in-process (cannot cross boxes)
+    std::vector<std::string> enum_names;
+    bool is_enum = false;
+};
+
+// The package's name in <root>/package.xml; empty when there is none
+std::string package_name(const std::string& root) {
+    if (root.empty()) return {};
+    std::ifstream f(fs::path(root) / "package.xml");
+    std::stringstream ss;
+    ss << f.rdbuf();
+    const std::string xml = ss.str();
+    const auto b = xml.find("<name>"), e = xml.find("</name>");
+    if (b == std::string::npos || e == std::string::npos || e < b) return {};
+    std::string n = xml.substr(b + 6, e - b - 6);
+    n.erase(0, n.find_first_not_of(" \t\r\n"));
+    n.erase(n.find_last_not_of(" \t\r\n") + 1);
+    return n;
+}
+
+bool is_header_file(const std::string& file) {
+    const auto ext = fs::path(file).extension().string();
+    return ext == ".h" || ext == ".hh" || ext == ".hpp" || ext == ".hxx";
+}
+
+// .msg types of the ROS environment: share/<pkg>/msg/*.msg under each AMENT_PREFIX_PATH prefix; the first wins
+void ros_message_types(std::vector<TypeRow>& rows, std::set<std::string>& seen) {
+    const char* env = std::getenv("AMENT_PREFIX_PATH");
+    std::stringstream prefixes(env ? env : "");
+    std::vector<TypeRow> found;
+    for (std::string prefix; std::getline(prefixes, prefix, ':');) {
+        std::error_code ec;
+        const fs::path share = fs::path(prefix) / "share";
+        if (prefix.empty() || !fs::is_directory(share, ec)) continue;
+        for (const auto& pkg : fs::directory_iterator(share, ec)) {
+            const fs::path msg = pkg.path() / "msg";
+            if (!fs::is_directory(msg, ec)) continue;
+            const std::string p = pkg.path().filename().string();
+            for (const auto& f : fs::directory_iterator(msg, ec)) {
+                if (f.path().extension() != ".msg") continue;
+                const std::string name = f.path().stem().string();
+                if (!is_identifier(p) || !is_identifier(name)) continue;
+                const std::string id = p + "/msg/" + name;
+                if (!seen.insert(id).second) continue;
+                found.push_back({id, "ros", p, id, p + "::msg::" + name, p + "/msg/" + message_header(name) + ".hpp", {}, false});
+            }
+        }
+    }
+    std::sort(found.begin(), found.end(), [](const TypeRow& a, const TypeRow& b) { return a.id < b.id; });
+    rows.insert(rows.end(), found.begin(), found.end());
+}
+
+std::string types_json(const std::vector<TypeRow>& rows, const std::vector<std::string>& errors) {
+    auto opt = [](const std::string& s) { return s.empty() ? std::string("null") : fw::json_string(s); };
+    std::string out = "{\"fw_types\":1,\"types\":[";
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const auto& r = rows[i];
+        out += std::string(i ? ",\n" : "\n") + "{\"id\":" + fw::json_string(r.id) + ",\"source\":" + fw::json_string(r.source) +
+               ",\"group\":" + fw::json_string(r.group) + ",\"wire\":" + opt(r.wire) + ",\"cpp\":" + opt(r.cpp) +
+               ",\"header\":" + opt(r.header) + ",\"enum\":" + (r.is_enum ? strings_json(r.enum_names) : std::string("null")) + "}";
+    }
+    return out + "\n],\"errors\":" + strings_json(errors) + "}\n";
+}
+
+// Every row of fw types for the project at root (empty: none), in its order; what could not be read goes to errors
+std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::string>& errors) {
+    const std::string own = package_name(root);
+    std::vector<TypeRow> rows;
+    std::set<std::string> seen;
+    auto add = [&](TypeRow r) {
+        if (seen.insert(r.id).second) rows.push_back(std::move(r));
+    };
+    // fw's own: the built-in numeric types (in-process), then the fw types of the common .msg (fw/ros/msgs)
+    for (const auto& [id, cpp] : std::vector<std::pair<std::string, std::string>>{
+             {"fw/bool", "bool"}, {"fw/int32", "std::int32_t"}, {"fw/int64", "std::int64_t"},
+             {"fw/float32", "float"}, {"fw/float64", "double"}, {"fw/string", "std::string"}})
+        add({id, "fw", "fw", "", cpp, "", {}, false});
+    for (const auto& group : fw_messages())
+        for (const auto& n : group.names)
+            add({"fw/" + n, "fw_messages", "fw " + group.header, group.package + "/msg/" + n, "fw::" + n,
+                 "fw/ros/msgs/" + group.header + ".hpp", {}, false});
+
+    // Built packages: the types their blocks use. A header is given only for this project's package, where the
+    // registration's file is relative to the package root, which is on the include path (fw_add_blocks)
+    const auto idx = fw::read_package_index();
+    errors.insert(errors.end(), idx.errors.begin(), idx.errors.end());
+    std::vector<std::pair<std::string, YAML::Node>> later;  // .msg types: after the ROS scan
+    for (const auto& p : idx.packages) {
+        YAML::Node m;
+        try {
+            m = YAML::Load(p.json);
+        } catch (const std::exception& e) {
+            errors.push_back(p.manifest_path + ": " + e.what());
+            continue;
+        }
+        for (const auto& t : m["types"]) {
+            const std::string id = t["name"].as<std::string>("");
+            if (id.empty()) continue;
+            if (id.find("/msg/") != std::string::npos || id.find("/srv/") != std::string::npos) {
+                later.emplace_back(p.package, t);
+                continue;
+            }
+            auto str = [&](const char* k) { return t[k] && !t[k].IsNull() ? t[k].as<std::string>() : std::string(); };
+            TypeRow r{id, "package", p.package, str("wire"), str("cpp"), "", {}, false};
+            const std::string file = str("file");
+            if (p.package == own && !file.empty() && !fs::path(file).is_absolute() && is_header_file(file)) r.header = file;
+            if (t["enum"] && t["enum"].IsSequence()) {
+                r.is_enum = true;
+                for (const auto& v : t["enum"]) r.enum_names.push_back(v.as<std::string>());
+            }
+            add(std::move(r));
+        }
+    }
+    ros_message_types(rows, seen);
+    for (const auto& [pkg, t] : later) {  // a .msg type no prefix has (the environment changed since the build)
+        const std::string id = t["name"].as<std::string>();
+        const auto first = id.find('/'), last = id.rfind('/');
+        const std::string p = id.substr(0, first), name = id.substr(last + 1);
+        add({id, "ros", p, id, p + "::msg::" + name, p + "/msg/" + message_header(name) + ".hpp", {}, false});
+    }
+    return rows;
+}
+
+int types(int argc, char** argv) {
+    bool json = false;
+    std::string root;
+    for (int i = 0; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--json") json = true;
+        else if (a == "--root" && i + 1 < argc) root = argv[++i];
+        else return usage();
+    }
+    if (root.empty()) root = project_root_from(fs::current_path());
+    std::vector<std::string> errors;
+    const auto rows = collect_types(root, errors);
+    if (json) {
+        std::fputs(types_json(rows, errors).c_str(), stdout);
+        return 0;
+    }
+    print_all("fw types: ", errors);
+    for (const auto& r : rows)
+        std::printf("%-40s %-24s %s\n", r.id.c_str(), r.group.c_str(), r.wire.empty() ? "in-process" : r.wire.c_str());
+    return 0;
+}
+
 std::string joined(const std::vector<std::string>& parts, const std::string& by) {
     std::string out;
     for (std::size_t i = 0; i < parts.size(); ++i) out += (i ? by : "") + parts[i];
     return out;
 }
 
+// A resource's parameter and how it is used, as given (M6 / M8 supplement B1); not given, they do not compile
+std::string resource_param(const ScaffoldPort& r, const std::string& t) {
+    return (r.role == "read" ? "fw::Read<" : r.role == "write" ? "fw::Write<" : "TODO_Read_or_Write<") + t + "> " + r.name;
+}
+std::string resource_use(const ScaffoldPort& r) { return r.role.empty() ? "TODO_read_or_write" : r.role; }
+
+// The file's first lines: it says that it stops the build only when it does
+std::string scaffold_heading(const std::string& name, const std::string& rest) {
+    return "// " + name + ": written by fw scaffold." +
+           (rest.find("TODO_") != std::string::npos ? " Each TODO_ name stops the build until it is replaced." : "") + "\n";
+}
+
+std::string ros_needs(const ScaffoldTypes& types) {
+    if (types.ros_packages.empty()) return {};
+    std::string vars;
+    for (const auto& p : types.ros_packages) vars += " ${" + p + "_TARGETS}";
+    return "// CMakeLists.txt needs find_package() of " + joined(types.ros_packages, ", ") + " and fw_add_blocks(LIBRARIES fw::ros" +
+           (types.image ? " fw::image" : "") + vars + ");\n// package.xml needs its <depend>.\n";
+}
+
+// period: a std::chrono expression (--period), empty when not given
 std::string scaffold_text(const std::string& name, bool driver, bool as_class, const std::vector<ScaffoldPort>& inputs,
-                          const std::vector<ScaffoldPort>& outputs, const std::vector<ScaffoldPort>& resources) {
-    ScaffoldTypes types;
+                          const std::vector<ScaffoldPort>& outputs, const std::vector<ScaffoldPort>& resources,
+                          const std::string& period, ScaffoldTypes types) {
     std::vector<std::string> clauses, outs;
     for (const auto& i : inputs) types.cpp(i.type);  // the headers in the order of the ports, inputs first
     for (const auto& o : outputs) outs.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + ")");
     std::string body;
+    bool chrono = driver || !period.empty();
     if (driver) {
         if (!inputs.empty()) clauses.push_back("PARAMS(" + types.cpp(inputs[0].type) + ")");
         clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
         std::string params = inputs.empty() ? "" : "    // Its parameters: ctx.params<" + types.cpp(inputs[0].type) + ">()\n";
         std::string send;
         for (const auto& o : outputs) send += "    // ctx.emit(\"" + o.name + "\", value, stamp);\n";
-        body = "void " + name + "(fw::DriverContext& ctx) {\n" + params + send +
-               "    while (ctx.sleep_for(std::chrono::milliseconds(100))) {\n        // TODO: read the source and send what it gives\n    }\n}\n";
+        body = "void " + name + "(fw::DriverContext& ctx) {\n" + params + send + "    while (ctx.sleep_for(" +
+               (period.empty() ? "std::chrono::milliseconds(100)" : period) +
+               ")) {\n        // TODO: read the source and send what it gives\n    }\n}\n";
     } else if (as_class) {
-        // Every input triggers its own handler. Which handler sends what is the block's design, so each may send every
-        // output, as an Optional: a handler left as it is sends nothing rather than a default-constructed value.
-        std::vector<std::string> shared_args, res, uses, emits;
-        for (const auto& i : inputs) types.cpp(i.type);
+        // Every trigger input has its own handler, a sync group one, --period one. Which handler sends what is the
+        // block's design, so each may send every output, as an Optional: a handler left as it is sends nothing rather
+        // than a default-constructed value. Latest inputs and resources are used by every handler.
+        std::vector<std::string> shared_args, ins, res, uses, emits, synced, synced_args;
+        std::vector<const ScaffoldPort*> triggers;
+        for (const auto& i : inputs) {
+            const std::string t = types.cpp(i.type);
+            if (i.role == "latest") {
+                ins.push_back("(\"" + i.name + "\", " + t + ", latest)");
+                shared_args.push_back("const " + t + "& " + i.name);
+                uses.push_back("\"" + i.name + "\"");
+            } else if (i.role == "sync") {
+                synced.push_back("(\"" + i.name + "\", " + t + ")");
+                synced_args.push_back("const " + t + "& " + i.name);
+            } else {
+                triggers.push_back(&i);
+            }
+        }
         for (const auto& r : resources) {
             const std::string t = types.cpp(r.type);
-            shared_args.push_back("TODO_Read_or_Write<" + t + "> " + r.name);
-            res.push_back("(\"" + r.name + "\", " + t + ", TODO_read_or_write)");
+            shared_args.push_back(resource_param(r, t));
+            res.push_back("(\"" + r.name + "\", " + t + ", " + resource_use(r) + ")");
             uses.push_back("\"" + r.name + "\"");
         }
         for (const auto& o : outputs) {
             shared_args.push_back("fw::Optional<" + types.cpp(o.type) + ">& " + o.name);
             emits.push_back("\"" + o.name + "\"");
         }
+        if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
         if (!resources.empty()) clauses.push_back("RESOURCES(" + joined(res, ", ") + ")");
         if (!outputs.empty()) clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
+        std::string tail;
+        if (!uses.empty()) tail += ", USES(" + joined(uses, ", ") + ")";
+        if (!emits.empty()) tail += ", EMITS(" + joined(emits, ", ") + ")";
+        auto handler = [&](const std::string& fn, std::vector<std::string> args) {
+            args.insert(args.end(), shared_args.begin(), shared_args.end());
+            body += "    void " + fn + "(" + joined(args, ", ") + ") {\n        // TODO: the handler's work\n    }\n";
+        };
         body = "class " + name + " {\n  public:\n"
                "    // One handler of a block runs at a time, so members need no lock. Parameters: its trigger, then USES, then EMITS.\n"
                "    // An Optional output sends nothing while it stays empty; a handler that never sends one drops it here and from EMITS.\n";
-        for (const auto& i : inputs) {
-            std::vector<std::string> args{"const " + types.cpp(i.type) + "& " + i.name};
-            args.insert(args.end(), shared_args.begin(), shared_args.end());
-            body += "    void on_" + i.name + "(" + joined(args, ", ") + ") {\n        // TODO: the handler's work\n    }\n";
-            std::string on = "ON((\"" + i.name + "\", " + types.cpp(i.type) + ", trigger), &" + name + "::on_" + i.name;
-            if (!uses.empty()) on += ", USES(" + joined(uses, ", ") + ")";
-            if (!emits.empty()) on += ", EMITS(" + joined(emits, ", ") + ")";
-            clauses.push_back(on + ")");
+        for (const auto* i : triggers) {
+            const std::string t = types.cpp(i->type);
+            handler("on_" + i->name, {"const " + t + "& " + i->name});
+            clauses.push_back("ON((\"" + i->name + "\", " + t + ", trigger), &" + name + "::on_" + i->name + tail + ")");
+        }
+        if (!synced.empty()) {
+            handler("on_synced", synced_args);
+            clauses.push_back("ON_SYNC((" + joined(synced, ", ") + "), &" + name + "::on_synced" + tail + ")");
+        }
+        if (!period.empty()) {
+            handler("on_period", {});
+            clauses.push_back("ON_PERIOD(" + period + ", &" + name + "::on_period" + tail + ")");
         }
         body += "};\n";
     } else {
         std::vector<std::string> args, ins, res;
-        // One input can only be what starts it; of several, which ones do is the block's design
-        const std::string role = inputs.size() == 1 ? "trigger" : "TODO_trigger_or_latest";
+        bool started = false;  // by an input; none (all latest, or no input) is a PERIOD
         for (const auto& i : inputs) {
+            // One input can only be what starts it; of several, which ones do is the block's design unless given
+            const std::string role = !i.role.empty() ? i.role : inputs.size() == 1 ? "trigger" : "TODO_trigger_or_latest";
+            if (role != "latest") started = true;
             const std::string t = types.cpp(i.type);
             args.push_back("const " + t + "& " + i.name);
             ins.push_back("(\"" + i.name + "\", " + t + ", " + role + ")");
         }
         for (const auto& r : resources) {
             const std::string t = types.cpp(r.type);
-            args.push_back("TODO_Read_or_Write<" + t + "> " + r.name);
-            res.push_back("(\"" + r.name + "\", " + t + ", TODO_read_or_write)");
+            args.push_back(resource_param(r, t));
+            res.push_back("(\"" + r.name + "\", " + t + ", " + resource_use(r) + ")");
         }
         for (const auto& o : outputs) args.push_back(types.cpp(o.type) + "& " + o.name);
-        if (inputs.empty()) clauses.push_back("PERIOD(TODO_period)");
-        else clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
+        if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
+        if (!started) clauses.push_back("PERIOD(" + (period.empty() ? std::string("TODO_period") : period) + ")");
         if (!resources.empty()) clauses.push_back("RESOURCES(" + joined(res, ", ") + ")");
         if (!outputs.empty()) clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
         body = "void " + name + "(" + joined(args, ", ") + ") {\n    // TODO: the block's work\n}\n";
     }
-    std::string out = "// " + name + ": written by fw scaffold. Each TODO_ name stops the build until it is replaced.\n";
-    if (!types.ros_packages.empty()) {
-        std::string vars;
-        for (const auto& p : types.ros_packages) vars += " ${" + p + "_TARGETS}";
-        out += "// CMakeLists.txt needs find_package() of " + joined(types.ros_packages, ", ") + " and fw_add_blocks(LIBRARIES fw::ros" + (types.image ? " fw::image" : "") + vars + ");\n"
-               "// package.xml needs its <depend>.\n";
-    }
-    if (driver) out += "#include <chrono>\n\n";
+    std::string out = ros_needs(types);
+    if (chrono) out += "#include <chrono>\n\n";
     out += "#include \"fw/fw.hpp\"\n";
     for (const auto& i : types.includes) out += i + "\n";
     out += "\nnamespace {\n" + body + "}  // namespace\n\n";
     out += std::string(driver ? "FW_REGISTER_DRIVER(" : as_class ? "FW_REGISTER_ALGORITHM_CLASS(" : "FW_REGISTER_ALGORITHM(") + name;
     for (const auto& c : clauses) out += ",\n    " + c;
-    return out + ");\n";
+    out += ");\n";
+    return scaffold_heading(name, out) + out;
 }
 
 // A BT leaf (§4.13, M8 S5): action, stateful action or condition. Latest inputs are const T& (FAILURE without a value),
 // inout ports fw::InOut<T>&; the stateful handlers send outputs as fw::Optional, so a handler that leaves one sends nothing.
 std::string bt_scaffold_text(const std::string& name, const std::string& kind, bool as_class,
                              const std::vector<ScaffoldPort>& inputs, const std::vector<ScaffoldPort>& inouts,
-                             const std::vector<ScaffoldPort>& outputs, const std::vector<ScaffoldPort>& resources) {
-    ScaffoldTypes types;
+                             const std::vector<ScaffoldPort>& outputs, const std::vector<ScaffoldPort>& resources,
+                             ScaffoldTypes types) {
     std::vector<std::string> ins, res, outs, uses, emits;
     std::vector<std::string> in_args, halted_args, res_args, out_args, opt_args;
     for (const auto& i : inputs) {
@@ -992,8 +1206,8 @@ std::string bt_scaffold_text(const std::string& name, const std::string& kind, b
     std::vector<std::string> res_uses;
     for (const auto& r : resources) {
         const std::string t = types.cpp(r.type);
-        res.push_back("(\"" + r.name + "\", " + t + ", TODO_read_or_write)");
-        res_args.push_back("TODO_Read_or_Write<" + t + "> " + r.name);
+        res.push_back("(\"" + r.name + "\", " + t + ", " + resource_use(r) + ")");
+        res_args.push_back(resource_param(r, t));
         res_uses.push_back("\"" + r.name + "\"");
     }
     for (const auto& o : outputs) {
@@ -1046,14 +1260,7 @@ std::string bt_scaffold_text(const std::string& name, const std::string& kind, b
                "    // TODO: " + what + "'s work" + (outs.empty() ? "" : "; the outputs are written whatever it returns") +
                "\n    return fw::bt::Status::SUCCESS;\n}\n";
     }
-    std::string out = "// " + name + ": written by fw scaffold. Each TODO_ name stops the build until it is replaced.\n"
-                      "// A BT leaf: it runs in tree files only (graphs/trees/*.tree.yaml, §4.13).\n";
-    if (!types.ros_packages.empty()) {
-        std::string vars;
-        for (const auto& p : types.ros_packages) vars += " ${" + p + "_TARGETS}";
-        out += "// CMakeLists.txt needs find_package() of " + joined(types.ros_packages, ", ") + " and fw_add_blocks(LIBRARIES fw::ros" + (types.image ? " fw::image" : "") + vars + ");\n"
-               "// package.xml needs its <depend>.\n";
-    }
+    std::string out = "// A BT leaf: it runs in tree files only (graphs/trees/*.tree.yaml, §4.13).\n" + ros_needs(types);
     out += "#include \"fw/fw.hpp\"\n";
     for (const auto& i : types.includes) out += i + "\n";
     out += "\nnamespace {\n" + body + "}  // namespace\n\n";
@@ -1061,11 +1268,26 @@ std::string bt_scaffold_text(const std::string& name, const std::string& kind, b
     out += std::string(condition ? (cls ? "FW_REGISTER_BT_CONDITION_CLASS(" : "FW_REGISTER_BT_CONDITION(")
                                  : (cls ? "FW_REGISTER_BT_ACTION_CLASS(" : "FW_REGISTER_BT_ACTION(")) + name;
     for (const auto& c : clauses) out += ",\n    " + c;
-    return out + ");\n";
+    out += ");\n";
+    return scaffold_heading(name, out) + out;
+}
+
+// --period: a whole number and its unit, as a std::chrono expression; empty when it is not one
+std::string chrono_period(const std::string& v) {
+    static const std::vector<std::pair<std::string, std::string>> units = {
+        {"ns", "nanoseconds"}, {"us", "microseconds"}, {"ms", "milliseconds"}, {"s", "seconds"}};
+    for (const auto& [unit, name] : units) {
+        if (v.size() <= unit.size() || v.compare(v.size() - unit.size(), unit.size(), unit) != 0) continue;
+        const std::string n = v.substr(0, v.size() - unit.size());
+        if (!std::all_of(n.begin(), n.end(), [](unsigned char c) { return std::isdigit(c); })) continue;
+        if (n.size() > 12 || std::stoll(n) == 0) return {};
+        return "std::chrono::" + name + "(" + std::to_string(std::stoll(n)) + ")";
+    }
+    return {};
 }
 
 int scaffold(int argc, char** argv) {
-    std::string name, kind, root;
+    std::string name, kind, root, period_arg;
     std::vector<ScaffoldPort> inputs, outputs, resources, inouts;
     bool as_class = false;
     for (int i = 0; i < argc; ++i) {
@@ -1073,11 +1295,26 @@ int scaffold(int argc, char** argv) {
         std::vector<ScaffoldPort>* ports = a == "--input" ? &inputs : a == "--output" ? &outputs : a == "--resource" ? &resources
                                            : a == "--inout" ? &inouts : nullptr;
         if (ports && i + 1 < argc) {
+            // <port>[=<type>][:<role>]: neither a port's name nor a type ID has a ':'; a C++ name's '::' is not a role
             const std::string v = argv[++i];
-            const auto eq = v.find('=');
-            ScaffoldPort port{v.substr(0, eq), eq == std::string::npos ? "" : v.substr(eq + 1)};
+            auto colon = v.rfind(':');
+            if (colon != std::string::npos && colon > 0 && v[colon - 1] == ':') colon = std::string::npos;
+            const std::string head = v.substr(0, colon);
+            const auto eq = head.find('=');
+            ScaffoldPort port{head.substr(0, eq), eq == std::string::npos ? "" : head.substr(eq + 1),
+                              colon == std::string::npos ? "" : v.substr(colon + 1)};
             if (!is_identifier(port.name)) {
                 std::fprintf(stderr, "fw scaffold: '%s' cannot be a port's name: letters, digits and _, not starting with a digit\n", port.name.c_str());
+                return 1;
+            }
+            const bool role_ok = colon == std::string::npos ||
+                                 (ports == &inputs && (port.role == "trigger" || port.role == "latest" || port.role == "sync")) ||
+                                 (ports == &resources && (port.role == "read" || port.role == "write"));
+            if (!role_ok) {
+                std::fprintf(stderr, "fw scaffold: '%s' of %s: %s\n", port.role.c_str(), port.name.c_str(),
+                             ports == &inputs      ? "an input is trigger, latest or sync"
+                             : ports == &resources ? "a resource is read or write"
+                                                   : "only an input or a resource says how it is used");
                 return 1;
             }
             // Unique within the block, whatever their kind (register.hpp checks it too, in a harder message)
@@ -1091,6 +1328,8 @@ int scaffold(int argc, char** argv) {
             kind = argv[++i];
         } else if (a == "--root" && i + 1 < argc) {
             root = argv[++i];
+        } else if (a == "--period" && i + 1 < argc) {
+            period_arg = argv[++i];
         } else if (a == "--class") {
             as_class = true;
         } else if (!a.empty() && a[0] != '-' && name.empty()) {
@@ -1105,6 +1344,11 @@ int scaffold(int argc, char** argv) {
         std::fprintf(stderr, "fw scaffold: '%s' cannot be a block's name: it is a C++ name (letters, digits and _, not starting with a digit)\n", name.c_str());
         return 1;
     }
+    const std::string period = period_arg.empty() ? "" : chrono_period(period_arg);
+    if (!period_arg.empty() && period.empty()) {
+        std::fprintf(stderr, "fw scaffold: --period %s: a whole number above 0 and ns, us, ms or s, as 100ms\n", period_arg.c_str());
+        return 1;
+    }
     if (!bt && !inouts.empty()) {
         std::fprintf(stderr, "fw scaffold: --inout is a BT leaf's port (fw::InOut, §4.13); --kind bt_action or bt_stateful\n");
         return 1;
@@ -1113,6 +1357,22 @@ int scaffold(int argc, char** argv) {
         std::fprintf(stderr, "fw scaffold: a condition writes nothing ('%s'); a leaf that writes is a bt_action\n",
                      (!outputs.empty() ? outputs : inouts)[0].name.c_str());
         return 1;
+    }
+    if (bt) {
+        if (const auto w = std::find_if(inputs.begin(), inputs.end(), [](const ScaffoldPort& p) { return !p.role.empty() && p.role != "latest"; });
+            w != inputs.end()) {
+            std::fprintf(stderr, "fw scaffold: %s:%s: a BT leaf's inputs are latest; its tree ticks it, not its data (§4.13)\n", w->name.c_str(), w->role.c_str());
+            return 1;
+        }
+        if (!period.empty()) {
+            std::fprintf(stderr, "fw scaffold: --period: a BT leaf is ticked by its tree (§4.13)\n");
+            return 1;
+        }
+        if (const auto w = std::find_if(resources.begin(), resources.end(), [](const ScaffoldPort& p) { return p.role == "write"; });
+            kind == "bt_condition" && w != resources.end()) {
+            std::fprintf(stderr, "fw scaffold: a condition writes nothing ('%s'); a leaf that writes is a bt_action\n", w->name.c_str());
+            return 1;
+        }
     }
     for (const char* reserved : {"name", "child", "children"})
         for (const auto* list : {&inputs, &outputs, &inouts})
@@ -1125,10 +1385,6 @@ int scaffold(int argc, char** argv) {
         std::fprintf(stderr, "fw scaffold: a driver is a function; --class is for an algorithm\n");
         return 1;
     }
-    if (as_class && inputs.empty() && !bt) {
-        std::fprintf(stderr, "fw scaffold: --class gives each --input a handler, and there is none\n");
-        return 1;
-    }
     if (driver && !resources.empty()) {
         std::fprintf(stderr, "fw scaffold: a driver has no resources ('%s')\n", resources[0].name.c_str());
         return 1;
@@ -1138,11 +1394,58 @@ int scaffold(int argc, char** argv) {
         std::fprintf(stderr, "fw scaffold: a driver's only input is 'params', not '%s'\n", wrong->name.c_str());
         return 1;
     }
+    if (driver && !inputs.empty() && !inputs[0].role.empty()) {
+        std::fprintf(stderr, "fw scaffold: a driver's params are not trigger, latest or sync: it reads them when it wants\n");
+        return 1;
+    }
+    if (kind == "algorithm") {
+        // What starts it (§4.1): the registration's rules, said before a file is written
+        auto count = [&](const char* role) {
+            return std::count_if(inputs.begin(), inputs.end(), [&](const ScaffoldPort& p) { return p.role == role; });
+        };
+        const auto syncs = count("sync"), unset = count("");
+        if (syncs == 1) {
+            std::fprintf(stderr, "fw scaffold: a sync input is paired with another by time stamp: give two or more, or make it trigger\n");
+            return 1;
+        }
+        // Not given: the only input triggers it; in a class each input does
+        const auto triggers = count("trigger") + (as_class || inputs.size() == 1 ? unset : 0);
+        const auto sources = triggers + (syncs > 0 ? 1 : 0) + (period.empty() ? 0 : 1);
+        if (as_class && sources == 0) {
+            std::fprintf(stderr, "fw scaffold: --class gives each --input a handler, and there is none to start it: a trigger or sync input, or --period\n");
+            return 1;
+        }
+        if (!as_class && sources > 1) {
+            std::fprintf(stderr, "fw scaffold: %ld things start it (trigger inputs, a sync group, --period): a function has one; --class gives each a handler\n",
+                         static_cast<long>(sources));
+            return 1;
+        }
+        if (!as_class && !period.empty() && unset > 0) {
+            std::fprintf(stderr, "fw scaffold: --period starts an algorithm that no input starts: give its inputs :latest\n");
+            return 1;
+        }
+        if (as_class) {
+            for (const auto& [fn, taken] : {std::pair<const char*, bool>{"synced", syncs > 0}, {"period", !period.empty()}})
+                if (const auto w = std::find_if(inputs.begin(), inputs.end(), [&](const ScaffoldPort& p) {
+                        return p.name == fn && (p.role.empty() || p.role == "trigger"); });
+                    taken && w != inputs.end()) {
+                    std::fprintf(stderr, "fw scaffold: the handler on_%s is the %s's; the input '%s' needs another name\n", fn,
+                                 syncs > 0 && std::string(fn) == "synced" ? "sync group" : "timer", w->name.c_str());
+                    return 1;
+                }
+        }
+    }
     root = root.empty() ? project_root_from(fs::current_path()) : project_root_from(root);
     if (root.empty()) {
         std::fprintf(stderr, "fw scaffold: no package.xml in this folder or above; run it in the project or give --root\n");
         return 1;
     }
+    // This project's own types (fw types): the header that declares one is included. What could not be read leaves
+    // those types unknown, which does not compile, so it is not an error here.
+    ScaffoldTypes types;
+    std::vector<std::string> unread;
+    for (const auto& r : collect_types(root, unread))
+        if (r.source == "package" && !r.header.empty() && !r.cpp.empty()) types.own[r.id] = {r.cpp, r.header};
     const fs::path file = fs::path(root) / (driver ? "drivers" : "algorithms") / name / (name + ".cpp");
     std::error_code ec;
     if (fs::exists(file, ec)) {
@@ -1151,8 +1454,8 @@ int scaffold(int argc, char** argv) {
     }
     fs::create_directories(file.parent_path(), ec);
     std::ofstream f(file, std::ios::binary);
-    f << (bt ? bt_scaffold_text(name, kind, as_class, inputs, inouts, outputs, resources)
-             : scaffold_text(name, driver, as_class, inputs, outputs, resources));
+    f << (bt ? bt_scaffold_text(name, kind, as_class, inputs, inouts, outputs, resources, types)
+             : scaffold_text(name, driver, as_class, inputs, outputs, resources, period, types));
     if (!f.flush()) {
         std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
         return 1;
@@ -1425,6 +1728,7 @@ int main(int argc, char** argv) {
     if (std::strcmp(argv[1], "launch") == 0) return launch(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "new") == 0) return new_project(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "scaffold") == 0) return scaffold(argc - 2, argv + 2);
+    if (std::strcmp(argv[1], "types") == 0) return types(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "params") == 0) return params(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "data") == 0) return data(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "bt") == 0) return bt(argc - 2, argv + 2);

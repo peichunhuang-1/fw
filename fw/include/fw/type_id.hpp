@@ -42,6 +42,10 @@ struct TypeInfo {
     TypeId wire;           // ID of its .msg form; empty for an in-process type
     bool stamped = false;  // the .msg form has a top-level `std_msgs/Header header` (carries the envelope stamp)
     TypeId view;           // ID of its view (VIEW), for taps; empty without one
+    // Where FW_REGISTER_TYPE named it, for fw scaffold (§6 M6 / M8 supplement A2); empty for .msg types, whose
+    // C++ name and header follow from the ID
+    TypeId cpp;   // its C++ spelling at global scope, as written in the registration
+    TypeId file;  // the file the registration is in (__FILE__)
 };
 
 namespace detail {
@@ -109,6 +113,12 @@ struct has_builtin_wire : std::false_type {};
 template <class T>
 struct has_builtin_wire<T, std::void_t<decltype(TypeName<T>::builtin_wire)>> : std::true_type {};
 
+// Registered with FW_REGISTER_TYPE (not a .msg type): it knows its C++ spelling and file
+template <class T, class = void>
+struct has_registration_site : std::false_type {};
+template <class T>
+struct has_registration_site<T, std::void_t<decltype(TypeName<T>::cpp())>> : std::true_type {};
+
 // A top-level member named header of type std_msgs/Header; a Header nested deeper does not count
 template <class M>
 bool stamped() {
@@ -133,6 +143,10 @@ TypeInfo type_info() {
         t.wire = TypeName<T>::builtin_wire;
     }
     if constexpr (detail::has_view_type<T>::value) t.view = type_id<typename TypeName<T>::view_type>();
+    if constexpr (detail::has_registration_site<T>::value) {
+        t.cpp = TypeName<T>::cpp();
+        t.file = TypeName<T>::file();
+    }
     return t;
 }
 
@@ -161,6 +175,8 @@ TypeInfo type_info() {
                       "fw: FW_REGISTER_TYPE names may not contain /msg/ or /srv/, which are reserved for .msg types"); \
         static constexpr bool registered = true;                                                              \
         static constexpr ::fw::TypeId id() { return name; }                                                   \
+        static constexpr ::fw::TypeId cpp() { return #T; }                                                    \
+        static constexpr ::fw::TypeId file() { return __FILE__; }                                             \
         __VA_OPT__(FW_DETAIL_REGISTER_WIRE(T, __VA_ARGS__))                                                  \
     };                                                                                                        \
     }

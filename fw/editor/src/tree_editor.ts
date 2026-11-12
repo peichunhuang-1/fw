@@ -6,6 +6,11 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { runTreeCheck } from "./check";
 import { fwRunProblem, runFw } from "./fw_process";
+import type { FwRun } from "./fw_process";
+import { BUILD_TIMEOUT_MS, offerBuild, pickTypeRow, waitFor } from "./block_ui";
+import { askNewBlock, readTypes } from "./new_block";
+import type { Asker, Choice, LeafKind, TypeRow } from "./new_block";
+import { askPortFields, askQueue, askSync, depthProblem, durationProblem, isInputMode, keyKinds, queued, queueText } from "./tree_header";
 import type { TreeInfo } from "./check";
 import { minimalChange } from "./graph_edits";
 import type { GraphEditor, GraphSession } from "./graph_editor";
@@ -17,15 +22,16 @@ import { manifestStamp, runManifest } from "./manifest";
 import type { Manifest } from "./manifest";
 import type { LiveSample, TapSwitch } from "./live_stats";
 import type { Probe, Problem } from "./protocol";
-import { addEntry, connectPort, freeName, insertNode, moveNode, newNodeText, removeKey, removeNodes, removeResource, renameKey,
-         setEntryField, setNodeKey } from "./tree_edits";
+import { addEntry, chain, connectPort, dropStaleSync, freeName, insertNode, moveEntry, moveNode, newNodeText, removeKey, removeNodes,
+         removeResource, renameKey, setEntryField, setEntryText, setNodeKey, setTreeSetting } from "./tree_edits";
 import type { EditResult, KeyParams, PortRef } from "./tree_edits";
 import { connectProblem, keyNameProblem, layoutIdOf, newKeyFor } from "./tree_data";
 import { builtinViews, parseTree, takenNames, treeClasses, treePalette } from "./tree_model";
 import { TREE_VIEW_TYPE } from "./tree_protocol";
 import { keyTapTarget, treeLive } from "./tree_live";
 import type { TreeLive } from "./tree_live";
-import type { BindTarget, BindingOption, DataPort, DataView, FromTreeWebview, ReplayBar, ReplayOp, ToTreeWebview, TreeNodeView, TreeView } from "./tree_protocol";
+import type { BindTarget, BindingOption, DataPort, DataView, FromTreeWebview, KeyOrigin, PortField, ReplayBar, ReplayOp, ToTreeWebview,
+              TreeNodeView, TreeView } from "./tree_protocol";
 import { keySlot, keyTopic, nodeIndex, replayLive } from "./tree_replay";
 import type { ReplayKeyValue } from "./tree_replay";
 import { RecordedTrees, REPLAY_SCHEME, ViewerLink, replayLabel, replayName, sha256 } from "./viewer_link";
@@ -44,8 +50,10 @@ export function treeRelative(file: string): string | null {
 
 // What a tab bound to a replay does not take (§6 M9 S3-4)
 const EDITS = new Set<FromTreeWebview["type"]>(["add", "move", "remove", "set", "connect", "disconnect", "newKey", "renameKey",
-  "removeKey", "removeResource", "declareKey", "setKey", "moved", "newBlock", "tap"]);
+  "removeKey", "removeResource", "declareKey", "setKey", "moved", "newBlock", "tap", "addPort", "setPort", "changeRole", "setTree"]);
 const READ_ONLY = "This tab shows a replay: it takes no edits (choose another binding to edit)";
+// What a change to the tree's interface does not change (C3)
+const NOT_FOLLOWED = "The trees and graphs that connect to it are not changed; fw check will show where they no longer fit.";
 
 export interface ReplayContext {
   link: ViewerLink;
@@ -53,7 +61,7 @@ export interface ReplayContext {
   open: (h: ReplayHandle, block: string, instance: string, rel: string, aliases: Record<string, string>, from: string, recorded: boolean) => Promise<void>;
 }
 
-const LEAF_KINDS: (vscode.QuickPickItem & { scaffold: string })[] = [
+const LEAF_KINDS: (vscode.QuickPickItem & { scaffold: LeafKind })[] = [
   { label: "action", description: "returns SUCCESS or FAILURE on each tick", scaffold: "bt_action" },
   { label: "stateful action", description: "start, then running until done; halted when no longer needed", scaffold: "bt_stateful" },
   { label: "condition", description: "reads its inputs, writes nothing", scaffold: "bt_condition" },
@@ -82,6 +90,15 @@ export class TreeSession {
   confirm = async (message: string, action: string) => (await vscode.window.showWarningMessage(message, { modal: true }, action)) === action;
   ask = (prompt: string, value: string) => vscode.window.showInputBox({ prompt, value });
   pickLeafKind = async () => (await vscode.window.showQuickPick(LEAF_KINDS, { title: "What kind of BT algorithm" }))?.scaffold;
+  // New block's questions (B4), as the graph editor asks them
+  askChecked = (prompt: string, placeHolder: string, problem: (value: string) => string | null) =>
+    vscode.window.showInputBox({ prompt, placeHolder, validateInput: (v) => problem(v) ?? undefined });
+  pick = async <T extends string>(title: string, choices: Choice<T>[]): Promise<T | undefined> =>
+    (await vscode.window.showQuickPick(choices.map((c) => ({ ...c })), { title }))?.value;
+  pickType = (title: string, types: TypeRow[]) => pickTypeRow(title, types);
+  confirmBuild = async (message: string, actions: string[]) => vscode.window.showInformationMessage(message, ...actions);
+  build = (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<FwRun> =>
+    runFw(["build", "--packages-select", pkg], { cwd: workspace, env, signal, program: "colcon", timeoutMs: BUILD_TIMEOUT_MS });
   openFile = async (file: string) => void await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(file)), { viewColumn: vscode.ViewColumn.Beside });
   // The data view's layout file (D9), as the graph editor keeps its own
   private layoutFile: string;
@@ -174,7 +191,7 @@ export class TreeSession {
           void this.renameKey(m.from, m.to);
           break;
         case "removeKey":
-          void this.edit((text) => removeKey(text, m.name, this.keyParams(), this.resourcePorts()));
+          void this.removeKey(m.name);
           break;
         case "removeResource":
           void this.edit((text) => removeResource(text, m.name, this.portsOn(m.name)));
@@ -184,6 +201,18 @@ export class TreeSession {
           break;
         case "setKey":
           void this.setKey(m.name, m.field, m.value);
+          break;
+        case "addPort":
+          void this.addPort(m.section);
+          break;
+        case "setPort":
+          void this.setPort(m.name, m.field, m.value);
+          break;
+        case "changeRole":
+          void this.changeRole(m.name, m.to);
+          break;
+        case "setTree":
+          void this.setTree(m.field, m.value);
           break;
         case "moved":
           this.moved(m.nodes);
@@ -445,8 +474,199 @@ export class TreeSession {
       });
     }
     const choice = newKeyFor(p, data.keys);
-    if (!choice.exists) this.placeNew(`key:${choice.name}`, x, y);
-    await this.edit((text) => connectPort(text, nodePath, port, choice.name, p.form));
+    if (choice.exists) return void this.edit((text) => connectPort(text, nodePath, port, choice.name, p.form));
+    // C6: what kind of key it is
+    const kind = await this.pick(`The new key '${choice.name}' for ${port}`, keyKinds(p.dir));
+    if (!kind) return;
+    const asker = this.asker();
+    let fields = "";
+    let sync: [string, string] | null = null;
+    if (kind === "inputs" || kind === "outputs") {
+      const got = await askPortFields(kind, choice.name, p.type, asker);
+      if (!got) return;
+      fields = got.fields;
+      if (got.mode === "sync" && !this.hasSync()) {
+        const s = await askSync(asker);
+        if (!s) return;
+        sync = s;
+      }
+    } else if (kind === "blackboard") {
+      const type = p.type ?? (await asker.pickType(`The type of key '${choice.name}'`));
+      if (!type) return;
+      fields = `{ type: ${type} }`;
+    }
+    this.placeNew(`key:${choice.name}`, x, y);
+    await this.edit((text) => chain(text, [
+      (t) => (kind === "implicit" ? { text: t } : addEntry(t, kind, choice.name, fields)),
+      (t) => connectPort(t, nodePath, port, choice.name, p.form),
+      (t) => (sync ? setTreeSetting(t, "sync", sync[0], sync[1]) : { text: t }),
+    ]));
+  }
+
+  // How the interface's questions are asked (as New block's, B1); fw types is read when a type is first asked for
+  private asker(): Asker {
+    let types: TypeRow[] | null = null;
+    return {
+      pick: (title, choices) => this.pick(title, choices),
+      ask: async (prompt, placeHolder, problem) => this.askChecked(prompt, placeHolder, problem),
+      pickType: async (title) => {
+        types ??= await this.types();
+        return types ? this.pickType(title, types) : undefined;
+      },
+    };
+  }
+
+  private async types(): Promise<TypeRow[] | null> {
+    const fail = (why: string) => (this.refuse(`The port types were not listed: ${why}`), null);
+    const env = await this.env();
+    if (typeof env === "string") return fail(env);
+    const args = ["types", "--json"];
+    const run = await runFw(args, { cwd: path.dirname(this.doc.uri.fsPath), env, signal: new AbortController().signal });
+    const why = fwRunProblem(args, run);
+    if (why !== null || run.kind !== "ended") return fail(why ?? "");
+    const types = readTypes(run.stdout);
+    return typeof types === "string" ? fail(types) : types;
+  }
+
+  private hasSync(): boolean {
+    return (this.last?.settings.syncLine ?? 0) > 0;
+  }
+
+  private headerKey(name: string) {
+    return this.data?.keys.find((k) => k.name === name) ?? null;
+  }
+
+  // C1: a tree input or output, by its questions
+  private async addPort(section: "inputs" | "outputs") {
+    const data = this.data;
+    if (!data) return this.refuse("this text is not a tree yet");
+    const name = (await this.askChecked(`The tree's new ${section === "inputs" ? "input" : "output"}: its name is its key's`,
+      section === "inputs" ? "goal" : "cmd", (v) => keyNameProblem(v.trim(), data.keys, null)))?.trim();
+    if (!name) return;
+    const asker = this.asker();
+    const got = await askPortFields(section, name, null, asker);
+    if (!got) return;
+    const sync = got.mode === "sync" && !this.hasSync() ? await askSync(asker) : null;
+    if (sync === undefined) return;
+    await this.edit((text) => chain(text, [
+      (t) => addEntry(t, section, name, got.fields),
+      (t) => (sync ? setTreeSetting(t, "sync", sync[0], sync[1]) : { text: t }),
+    ]));
+  }
+
+  // C2: an input's or output's fields from its panel. Its type is the tree's interface: asked first, as a rename is
+  private async setPort(name: string, field: PortField, value: string | null) {
+    const key = this.headerKey(name);
+    if (!key || (key.origin !== "inputs" && key.origin !== "outputs"))
+      return this.refuse(`'${name}' is no longer one of the tree's inputs or outputs`);
+    const section = key.origin;
+    if (field === "type") {
+      if (value === null) return this.refuse(`${name} needs a type`);
+      const ok = await this.confirm(`'${name}' is one of this tree's ${section}: changing its type changes the tree's interface. ${NOT_FOLLOWED}`, "Change");
+      if (ok) await this.edit((text) => setEntryField(text, section, name, "type", value));
+      return;
+    }
+    if (section !== "inputs") return this.refuse(`an output has a type only`);
+    const mode = key.mode ?? "latest";
+    if (field === "mode") {
+      const to = value ?? "latest";
+      if (!isInputMode(to)) return this.refuse(`'${to}' is not an input's mode: trigger, latest, sync or wake`);
+      if (to === mode) return;
+      const asker = this.asker();
+      const queue = queued(to) && !key.queue ? await askQueue(name, asker) : null;
+      if (queue === undefined) return;
+      const sync = to === "sync" && !this.hasSync() ? await askSync(asker) : null;
+      if (sync === undefined) return;
+      await this.edit((text) => chain(text, [
+        (t) => setEntryText(t, "inputs", name, "mode", to),
+        (t) => (queued(to) ? (queue ? setEntryText(t, "inputs", name, "queue", queue) : { text: t }) : setEntryText(t, "inputs", name, "queue", null)),
+        (t) => (to === "latest" ? { text: t } : setEntryText(t, "inputs", name, "init", null)),
+        (t) => (sync ? setTreeSetting(t, "sync", sync[0], sync[1]) : dropStaleSync(t)),
+      ]));
+      return;
+    }
+    if (field === "init") {
+      if (mode !== "latest") return this.refuse(`init applies to latest inputs; ${name} is ${mode}`);
+      await this.edit((text) => setEntryField(text, "inputs", name, "init", value));
+      return;
+    }
+    if (!queued(mode)) return this.refuse(`a queue applies to trigger and wake inputs; ${name} is ${mode}`);
+    const depth = field === "depth" ? value : key.queue?.depth ?? null;
+    const policy = field === "policy" ? value : key.queue?.policy ?? null;
+    if (depth === null) return this.refuse(`${name} is ${mode}, so it needs a queue depth`);
+    const problem = depthProblem(depth);
+    if (problem) return this.refuse(`queue depth: ${problem}`);
+    if (policy !== null && policy !== "drop_oldest" && policy !== "drop_newest")
+      return this.refuse(`'${policy}' is not a queue policy: drop_oldest or drop_newest`);
+    await this.edit((text) => setEntryText(text, "inputs", name, "queue", queueText(depth, policy)));
+  }
+
+  // C3: a key's role. A change to or from the tree's interface is asked first; the new section's fields by questions.
+  private async changeRole(name: string, to: KeyOrigin) {
+    const key = this.headerKey(name);
+    if (!key) return this.refuse(`there is no key '${name}' any more`);
+    const from = key.origin;
+    if (from === to) return;
+    const data = this.data!;
+    if (to === "implicit" && !data.edges.some((e) => e.source === key.id || e.target === key.id))
+      return this.refuse(`nothing connects to '${name}': as a key of this tree only, it would be gone (Delete removes it)`);
+    const iface = (o: KeyOrigin) => o === "inputs" || o === "outputs";
+    if (iface(from) || iface(to)) {
+      const ok = await this.confirm(`'${name}' ${iface(from) ? `is one of this tree's ${from}` : `becomes one of this tree's ${to}`}: ` +
+        `this changes the tree's interface. ${NOT_FOLLOWED}`, "Change");
+      if (!ok) return;
+    }
+    const asker = this.asker();
+    let fields = "";
+    let sync: [string, string] | null = null;
+    if (to === "inputs" || to === "outputs") {
+      const got = await askPortFields(to, name, key.type, asker, key.init);
+      if (!got) return;
+      fields = got.fields;
+      if (got.mode === "sync" && !this.hasSync()) {
+        const s = await askSync(asker);
+        if (!s) return;
+        sync = s;
+      }
+    } else if (to === "blackboard") {
+      const type = key.type ?? (await asker.pickType(`The type of key '${name}'`));
+      if (!type) return;
+      fields = `{ type: ${type}${key.init !== null ? `, init: ${key.init}` : ""} }`;
+    }
+    await this.edit((text) => chain(text, [
+      (t) => moveEntry(t, name, from === "implicit" ? null : from, to === "implicit" ? null : to, fields),
+      (t) => (sync ? setTreeSetting(t, "sync", sync[0], sync[1]) : dropStaleSync(t)),
+    ]));
+  }
+
+  // C4: an input or output goes when asked, as a rename is; sync: with the last sync input
+  private async removeKey(name: string) {
+    const key = this.headerKey(name);
+    if (key && (key.origin === "inputs" || key.origin === "outputs")) {
+      const ok = await this.confirm(`'${name}' is one of this tree's ${key.origin}: removing it changes the tree's interface. ${NOT_FOLLOWED}`, "Remove");
+      if (!ok) return;
+    }
+    await this.edit((text) => chain(text, [(t) => removeKey(t, name, this.keyParams(), this.resourcePorts()), dropStaleSync]));
+  }
+
+  // C5: the tree's tick: and sync:
+  private async setTree(field: "tick" | "slop" | "exact", value: string | null) {
+    const v = value?.trim() ?? null;
+    if (field === "exact") {
+      if (v !== null && v !== "true") return this.refuse("sync exact is true or not written");
+      await this.edit((text) => chain(text, [
+        (t) => setTreeSetting(t, "sync", "exact", v),
+        (t) => (v === null ? { text: t } : setTreeSetting(t, "sync", "slop", null)),
+      ]));
+      return;
+    }
+    const problem = v === null ? null : durationProblem(v);
+    if (problem) return this.refuse(`${field === "tick" ? "tick period" : "sync slop"}: ${problem}`);
+    if (field === "tick") return void this.edit((text) => setTreeSetting(text, "tick", "period", v));
+    await this.edit((text) => chain(text, [
+      (t) => setTreeSetting(t, "sync", "slop", v),
+      (t) => (v === null ? { text: t } : setTreeSetting(t, "sync", "exact", null)),
+    ]));
   }
 
   private async renameKey(from: string, to: string) {
@@ -885,23 +1105,59 @@ export class TreeSession {
   }
 
   // A double-click: a SubTree opens its tree file, a BT algorithm its source
-  // A BT algorithm of no ports, as the graph's New block… writes one (fw scaffold): it shows in the palette once built
+  // B4: a BT algorithm by the graph's New block questions (fw scaffold), built when asked: it shows in the palette then.
+  // Not placed: where it goes in the tree is a parent's, which the palette's drop says.
   private async newBlock() {
     const kind = await this.pickLeafKind();
     if (!kind) return;
-    const name = (await this.ask("The new BT algorithm's name", kind === "bt_condition" ? "is_ready" : "my_action"))?.trim();
+    const name = (await this.askChecked("The new BT algorithm's name", kind === "bt_condition" ? "is_ready" : "my_action",
+      (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.trim()) ? null : "a C++ name: letters, digits and _, not starting with a digit")))?.trim();
     if (!name) return;
     const fail = (why: string) => this.post({ type: "editResult", error: `The block's file was not written: ${why}` });
     if (this.manifest?.blocks.has(name)) return this.post({ type: "editResult", error: `There is a block '${name}' already` });
     const env = await this.env();
     if (typeof env === "string") return fail(env);
-    const args = ["scaffold", name, "--kind", kind];
-    const run = await runFw(args, { cwd: path.dirname(this.doc.uri.fsPath), env, signal: new AbortController().signal });
-    const why = fwRunProblem(args, run);
-    if (why !== null || run.kind !== "ended") return fail(why ?? "");
+    const cwd = path.dirname(this.doc.uri.fsPath);
+    const fw = async (args: string[], what: string): Promise<string | null> => {
+      const run = await runFw(args, { cwd, env, signal: new AbortController().signal });
+      const why = fwRunProblem(args, run);
+      if (why !== null || run.kind !== "ended") {
+        this.post({ type: "editResult", error: `${what}: ${why ?? ""}` });
+        return null;
+      }
+      return run.stdout;
+    };
+    const listed = await fw(["types", "--json"], "The port types were not listed");
+    if (listed === null) return;
+    const types = readTypes(listed);
+    if (typeof types === "string") return this.post({ type: "editResult", error: `The port types were not listed: ${types}` });
+    const args = await askNewBlock(kind, name, {
+      pick: (title, choices) => this.pick(title, choices),
+      ask: async (prompt, placeHolder, problem) => this.askChecked(prompt, placeHolder, problem),
+      pickType: (title) => this.pickType(title, types),
+    });
+    if (!args) return;
+    const out = await fw(args, "The block's file was not written");
+    if (out === null) return;
     this.post({ type: "editResult", error: null });
-    const file = run.stdout.match(/^fw scaffold: wrote (.+)$/m)?.[1];
-    if (file) await this.openFile(file);
+    const file = out.match(/^fw scaffold: wrote (.+)$/m)?.[1];
+    if (!file) return;
+    await this.openFile(file);
+    const built = await offerBuild(name, file, {
+      root: projectRoot(this.doc.uri.fsPath),
+      setupScript: this.editor.setupScript(this.doc.uri),
+      env: () => this.env(),
+      output: this.editor.buildOutput,
+      confirmBuild: (m, actions) => this.confirmBuild(m, actions),
+      build: (w, pkg, e, signal) => this.build(w, pkg, e, signal),
+      tell: (m) => this.tell(m),
+      openFile: (f) => this.openFile(f),
+      fail: (error) => this.post({ type: "editResult", error }),
+    });
+    if (!built) return;
+    void this.loadProject();
+    if (await waitFor(() => this.manifest?.blocks.has(name) ?? false)) this.tell(`${name} is built: drag it from the palette into the tree.`);
+    else this.tell(`${name}'s package is built, but its manifest has no ${name}: see Output (fw build).`);
   }
 
   async open(nodePath: number[]) {

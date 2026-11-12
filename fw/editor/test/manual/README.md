@@ -1,6 +1,6 @@
 # 手動確認用的圖
 
-檢查 S3、S4 的編輯器（畫布、Problems 面板，以及最後一節的改圖）。block 來自 `tests/sample_pkg`（`ticker`、`scale`）與內建的 `fw/*`。
+檢查 S3、S4 的編輯器（畫布、Problems 面板，以及後面各節的改圖、樹分頁、只用 UI 定介面）。block 來自 `tests/sample_pkg`（`ticker`、`scale`）與內建的 `fw/*`。
 `install/setup.bash` 代替 colcon 的腳本，讓 `fw` 指向 `fw/build`。
 
 ## 啟動
@@ -126,11 +126,38 @@ npm run manual
 
 1. **從面板插入**（S6b）：把面板的 `positive` 拖到 `Sequence` 的兩個子節點之間，出現插入位置的提示，放開後插在那裡；leaf 卡片底下不是放置位置（leaf 沒有子節點）。
 2. **拖動調換**（S6b）：在 `Sequence` 底下把 `SubTree` 拖到 `Fallback` 前面，順序對調、文字跟著改；Cmd+Z 一次回到原樣，兩個視圖的選取一起跟著動。
-3. **資料視圖拉線**（S6c）：切到 `Data`，從鍵 `x` 拉線到第 1 步新插入的 `positive` 的 `x` 埠，文字寫成 `x: "{x}"`；在它的面板把 `x` 改成 `{y}`，出現隱含的鍵 `y`，選取後按「Declare in blackboard」，`y` 寫進 `blackboard:`。
+3. **資料視圖拉線**（S6c）：切到 `Data`，從鍵 `x` 拉線到第 1 步新插入的 `positive` 的 `x` 埠，文字寫成 `x: "{x}"`；在它的面板把 `x` 改成 `{y}`，出現隱含的鍵 `y`，選取後在面板的角色選單選 `blackboard`，`y` 寫進 `blackboard:`。
 4. **主題**（S6b–S6d）：切換淺色與深色主題，卡片、狀態色、淡色、選取框、連線都要看得清楚。
 5. **真實執行時兩個分頁的顏色**（S6d、S6e）：在有 ROS 的機器上開 `23_tree` 按 Run，雙擊 `nav` 開樹分頁（分頁標題 `23_nav.tree.yaml — nav`，工具列的實例選單選中它）。節點依狀態上色；`positive` 成功後 `Fallback` 底下的 `AlwaysSuccess` 沒被 tick 到，顯示淡色；大圖上 `nav` 的外框是根的狀態，名稱右邊的小點是根的上一個結果。資料視圖選鍵 `x` 時面板有值、寫入次數與框時鐘的秒數。
 6. **雙擊 SubTree 綁定子實例**（S6d）：在上一步的樹分頁雙擊 `SubTree`，開 `23_check.tree.yaml`，標題是 `— nav/check`，顏色是子樹那一份；從檔案總管直接開同一檔則不綁定（實例選單顯示 `Not bound to an instance`）。
 7. **停止**（S6d）：按 Stop，兩個樹分頁的顏色與數字收掉，不留舊值。
+
+## M6 / M8 補充：只用 UI 定介面
+
+自動測試以假的回答代替 QuickPick 與輸入框，也沒有真的 `colcon build`；以下要手動看。問答的任一題按 Esc 都應該什麼都不寫。
+
+**大圖的 `New block…`**（用 `17_empty`；建置那幾步要在有 ROS 的機器或容器裡，見 S7）：
+
+1. **型別選擇器**：加一個輸入時，清單依來源分組（fw、fw messages、package、ROS），打 `std::int32_t` 這種 C++ 名稱也找得到；`fw/float64` 等標著 `in this box only`；最後一項「Other…」可手打，打含空白或 `:` 的會被擋。
+2. **即時驗證**：名字或埠名打 `1abc`、與已有的埠同名時，輸入框下方立刻提示，Enter 不會過。
+3. **角色**：加兩個輸入，逐一選角色；只選一個 sync 時會重問。只有一個觸發來源時才問函式或 class。
+4. **建置**：產生的檔案沒有 `TODO_` 時跳出「Build now」；按下後 Output 的「fw build」有 colcon 的輸出，可取消。成功後面板出現新 block，並放在按 `New block…` 時畫布可見範圍的中心（中心不在框內時問框名）。用到 `fw/Pose` 等 ROS 型別時，訊息列出 `CMakeLists.txt` 要補的那行並有「Open CMakeLists.txt」。
+5. **有 `TODO_` 時**：用「Other…」手打一個不存在的型別，產生的檔案開在旁邊，不問建置。
+
+**樹分頁的 `New block…`**（用 `23_tree`）：
+
+6. 選 condition 時加埠選單沒有 output、resource 不問讀寫；選 stateful 不問函式或 class。建置後提示從面板拖進樹，樹不會自己多出節點。
+
+**樹的介面**（用 `23_tree` 開 `trees/23_nav.tree.yaml`）：
+
+7. **+ input / + output**：工具列在兩個視圖都有。加一個 `trigger` 輸入，問 depth 與 policy；文字裡多一行 `{ type: ..., mode: trigger, queue: { depth: ..., policy: ... } }`，資料視圖出現 ▶ 鍵卡片，可直接拉線到 leaf 的埠。
+8. **sync**：加第一個 `sync` 輸入時接著問 slop 或 exact，加第二個不再問（只有一個 sync 輸入時 `fw check` 會報錯，屬正常）；把兩個的 mode 都改成 `latest` 後，文字裡的 `sync:` 消失。
+9. **詳情面板**：點 ▶ 鍵，改 type 會先確認；改 mode、depth、policy、init 不確認，文字只動那一行。角色選單改成 `blackboard`、再改回 `tree input` 時會確認並重問 mode。
+10. **沒有選取時**：點畫布空白處，右側是 tick 與 sync 面板。tick 打 `abc` 被擋；打 `100ms` 寫進 `tick: { period: 100ms }`，清空後拿掉。
+11. **Problems 跳轉**：再加兩個 sync 輸入，然後在文字裡刪掉 `sync:` 那一行，點 Problems 裡關於 sync 的那一項：回到畫布、取消選取、sync 欄位標亮並取得焦點。
+12. **拉到空白處**：從 leaf 的輸入埠拉到資料視圖的空白處放開，選單沒有「a tree output」；選「a tree input」後照第 7 步的問答，鍵直接接上。
+13. **大圖跟著變**：同時開 `23_tree` 的大圖，在樹分頁加一個輸出（不存檔），大圖上 `nav` 多一個埠。
+14. **主題**：淺色與深色主題下，「+ input」「+ output」按鈕、tick / sync 面板、標亮的欄位都要看得清楚。
 
 ## S7：基底映像與 Dev Containers
 

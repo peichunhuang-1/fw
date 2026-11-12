@@ -1,0 +1,106 @@
+// What the graph's and the tree's New block share once the questions are answered (§6 M6 / M8 supplement A3, B2, B4):
+// the type picker, and the build that brings the new block into the palette.
+import * as fs from "node:fs";
+import * as path from "node:path";
+import * as vscode from "vscode";
+import { fwRunProblem } from "./fw_process";
+import type { FwRun } from "./fw_process";
+import { buildNeeds, packageName, typeLabel } from "./new_block";
+import type { TypeRow } from "./new_block";
+
+export const BUILD_TIMEOUT_MS = 30 * 60_000;
+export const BUILT_WAIT_MS = 20_000;  // after a build, for its manifest to show the new block
+
+// A3: fw types' rows by where they come from, searchable by C++ name too; the last row takes a type ID it does not list,
+// which fw check then judges
+const OTHER_TYPE = "Other…";
+export async function pickTypeRow(title: string, types: TypeRow[]): Promise<string | undefined> {
+  const items: vscode.QuickPickItem[] = [];
+  let group: string | null = null;
+  for (const t of types) {
+    if (t.group !== group) items.push({ label: (group = t.group), kind: vscode.QuickPickItemKind.Separator });
+    items.push(typeLabel(t));
+  }
+  items.push({ label: "", kind: vscode.QuickPickItemKind.Separator },
+             { label: OTHER_TYPE, description: "a type ID not listed: one no built block uses yet, say" });
+  const chosen = await vscode.window.showQuickPick(items, { title, matchOnDescription: true });
+  if (chosen?.label !== OTHER_TYPE) return chosen?.label;
+  const typed = await vscode.window.showInputBox({ title, prompt: "The type ID", placeHolder: "my_pkg/Grid",
+    validateInput: (v) => (/^[^\s:]+$/.test(v.trim()) ? undefined : "a type ID: no spaces, no ':'") });
+  return typed?.trim() || undefined;
+}
+
+export interface BuildSteps {
+  root: string;                   // the project: its package.xml names the package
+  setupScript: string | null;     // <workspace>/install/setup.bash: colcon runs in <workspace>
+  env: () => Promise<NodeJS.ProcessEnv | string>;
+  output: vscode.OutputChannel;
+  confirmBuild: (message: string, actions: string[]) => Thenable<string | undefined>;
+  build: (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal) => Promise<FwRun>;
+  tell: (message: string) => void;
+  openFile: (file: string) => Promise<void>;
+  fail: (error: string) => void;  // shown as the edit error
+}
+
+// B2: only a file with nothing left to fill in, and only when asked: a build takes a while. True once it built.
+export async function offerBuild(name: string, file: string, s: BuildSteps): Promise<boolean> {
+  let text = "";
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    return false;
+  }
+  const needs = buildNeeds(text);
+  if (needs.todo) {
+    s.tell(`${name}: fill in its TODO_ names, then build its package: it shows in the palette once built.`);
+    return false;
+  }
+  let pkg: string | null = null;
+  try {
+    pkg = packageName(fs.readFileSync(path.join(s.root, "package.xml"), "utf8"));
+  } catch {
+    pkg = null;
+  }
+  if (!pkg) {
+    s.tell(`${name} is written; ${s.root}/package.xml names no package to build.`);
+    return false;
+  }
+  const BUILD = "Build now", CMAKE = "Open CMakeLists.txt";
+  const answer = needs.cmake
+    ? await s.confirmBuild(`${name} is written. ${needs.cmake}; package.xml needs its <depend>.`, [BUILD, CMAKE])
+    : await s.confirmBuild(`${name} is written. Build ${pkg} now?`, [BUILD]);
+  if (answer === CMAKE) {
+    await s.openFile(path.join(s.root, "CMakeLists.txt"));
+    return false;
+  }
+  if (answer !== BUILD) return false;
+  const env = await s.env();
+  if (s.setupScript === null || typeof env === "string") {
+    s.fail(`${pkg} was not built: ${typeof env === "string" ? env : "no setup script"}`);
+    return false;
+  }
+  const workspace = path.dirname(path.dirname(s.setupScript));  // <workspace>/install/setup.bash
+  s.output.appendLine(`$ cd ${workspace} && colcon build --packages-select ${pkg}`);
+  const run = await vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title: `Building ${pkg}`, cancellable: true },
+    (_progress, token) => {
+      const stop = new AbortController();
+      token.onCancellationRequested(() => stop.abort());
+      return s.build(workspace, pkg!, env, stop.signal);
+    });
+  if (run.kind === "ended") s.output.append(run.stdout + run.stderr);
+  const why = run.kind === "not_found" ? "colcon is not on the PATH after sourcing the setup script" : fwRunProblem(["build"], run);
+  if (why !== null) {
+    s.output.show(true);
+    s.fail(`${pkg} did not build: ${why} (Output: fw build)`);
+    return false;
+  }
+  return true;
+}
+
+// After a build: until the manifest has the block (the build is noticed by polling too; this does not wait for that)
+export async function waitFor(has: () => boolean, ms = BUILT_WAIT_MS): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (!has() && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
+  return has();
+}
