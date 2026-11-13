@@ -100,6 +100,11 @@ void late_drv(fw::DriverContext& ctx) {  // 100 once go_late is set, then EOS
 void forever(fw::DriverContext& ctx) {  // never ends
     for (int k = 0; ctx.sleep_for(5ms); ++k) ctx.emit("out", k, fw::Time{k});
 }
+std::atomic<bool> stop_stream{false};  // stream ends once it is set
+void stream(fw::DriverContext& ctx) {     // every 2 ms until stop_stream, then EOS
+    for (int k = 1000; !stop_stream && ctx.sleep_for(2ms); ++k) ctx.emit("out", k, fw::Time{k});
+    if (ctx.ok()) ctx.eos();
+}
 void silent_end(fw::DriverContext& ctx) { ctx.eos(); }  // EOS without any data
 void bad_end(fw::DriverContext& ctx) { ctx.emit("out", 1, fw::Time{1}); }  // returns without EOS: an error
 void emit_after(fw::DriverContext& ctx) {
@@ -132,6 +137,8 @@ struct Mid {  // a relay with an ON_EOS
     void on_eos() { ev("M.eos"); }
 };
 void sink(const int& x) { ev("S:" + std::to_string(x)); }
+std::atomic<int> quiet_n{0};
+void quiet(const int&) { ++quiet_n; }  // a sink that only counts
 void sink2(const int& x) { ev("T:" + std::to_string(x)); }
 
 struct Two {  // two trigger ports
@@ -181,6 +188,15 @@ void correct(const int& pose, int& corr) { corr = pose * 10; }
 struct EosLoop {
     void on_z(const int&) {}
     void on_eos(int& y) { y = 1; }
+};
+
+// Fails on the last item of five: after its restart nothing is queued
+struct FlakyLast {
+    void on_x(fw::Context& ctx, const int& x, int& y) {
+        if (x == 5) ctx.report(fw::Health::error, "glitch");
+        y = x;
+    }
+    void on_eos() { ev("FlakyLast.eos"); }
 };
 
 // Calls
@@ -238,6 +254,87 @@ struct Flaky {
     void on_eos() { ev("Flaky.eos"); }
 };
 
+// Blocked data with an output: what it emits once its latest value comes must reach the downstream before its EOS
+struct NeedsLOut {
+    void on_x(const int& x, const int& l, int& y) { y = x + l; }
+    void on_eos() { ev("NO.eos"); }
+};
+// The same for a reply, a request and a sync group that wait for a latest value
+struct QuickProvider {
+    void serve(const Svc::Request& q, fw::Responder<Svc> res) { res.reply({q.x}); }
+};
+struct LateReply {
+    void on_x(fw::Context& ctx, const int& x) { ctx.call("svc", Svc::Request{x}); }
+    void on_reply(const fw::Reply<Svc>& r, const int& l, int& y) { y = (r.ok() ? r.response().y : -1000) + l; }
+    void on_eos() { ev("LateReply.eos"); }
+};
+struct GatedProvider {
+    void serve(const Svc::Request& q, fw::Responder<Svc> res, const int& gate) { res.reply({q.x + gate}); }
+    void on_eos() { ev("GatedProvider.eos"); }
+};
+struct LatePair {
+    void on_pair(const int& a, const int& b, const int& k, int& out) { out = a + b + k; }
+    void on_eos() { ev("LatePair.eos"); }
+};
+// Reports an error on 1; no second instance can be made, so its restart fails
+std::atomic<int> once_made{0};
+struct Once {
+    Once() {
+        if (once_made++ > 0) throw std::runtime_error("no second instance");
+    }
+    void on_x(fw::Context& ctx, const int& x, int& y) {
+        if (x == 1) ctx.report(fw::Health::error, "glitch");
+        y = x;
+    }
+    void on_eos() { ev("Once.eos"); }
+};
+// A provider like Once: after its failed restart the requests queued for it can never be answered
+struct OnceProvider {
+    OnceProvider() {
+        if (once_made++ > 0) throw std::runtime_error("no second instance");
+    }
+    void serve(fw::Context& ctx, const Svc::Request& q, fw::Responder<Svc> res) {
+        if (q.x == 1) ctx.report(fw::Health::error, "glitch");
+        res.reply({q.x});
+    }
+    void on_eos() { ev("OnceProvider.eos"); }
+};
+// A resource held for a while; a provider that needs it; a caller that does not wait that long
+struct EosMap {
+    int n = 0;
+};
+std::atomic<bool> holding{false};
+void after_hold(fw::DriverContext& ctx) {  // one item once Holder has the resource, then EOS
+    while (!holding && ctx.ok()) std::this_thread::sleep_for(1ms);
+    if (!ctx.ok()) return;
+    ctx.emit("out", 1, fw::Time{1});
+    ctx.eos();
+}
+void one(fw::DriverContext& ctx) {
+    ctx.emit("out", 1, fw::Time{1});
+    ctx.eos();
+}
+struct Holder {
+    void on_x(const int&, fw::Write<EosMap> m) {
+        holding = true;
+        std::this_thread::sleep_for(200ms);
+        ++m->n;
+    }
+    void on_eos() { ev("Holder.eos"); }
+};
+struct MapProvider {
+    void serve(const Svc::Request& q, fw::Responder<Svc> res, fw::Write<EosMap> m) {
+        ev("MapProvider.serve");
+        res.reply({q.x + m->n});
+    }
+    void on_eos() { ev("MapProvider.eos"); }
+};
+struct Impatient {
+    void on_x(fw::Context& ctx, const int& x) { ctx.call("svc", Svc::Request{x}); }
+    void on_reply(const fw::Reply<Svc>& r) { ev("impatient:" + std::string(fw::to_string(r.status()))); }
+    void on_eos() { ev("Impatient.eos"); }
+};
+
 }  // namespace
 
 FW_REGISTER_TYPE(Svc::Request, "test/EosSvc_Request")
@@ -246,6 +343,7 @@ FW_REGISTER_DRIVER(five, OUTPUTS(("out", int)));
 FW_REGISTER_DRIVER(three, OUTPUTS(("out", int)));
 FW_REGISTER_DRIVER(late_drv, OUTPUTS(("out", int)));
 FW_REGISTER_DRIVER(forever, OUTPUTS(("out", int)));
+FW_REGISTER_DRIVER(stream, OUTPUTS(("out", int)));
 FW_REGISTER_DRIVER(silent_end, OUTPUTS(("out", int)));
 FW_REGISTER_DRIVER(bad_end, OUTPUTS(("out", int)));
 FW_REGISTER_DRIVER(emit_after, OUTPUTS(("out", int)));
@@ -256,6 +354,7 @@ FW_REGISTER_ALGORITHM_CLASS(Counter, ON(("x", int, trigger, QUEUE(32, drop_oldes
 FW_REGISTER_ALGORITHM_CLASS(Mid, ON(("x", int, trigger, QUEUE(32, drop_oldest)), &Mid::on_x, EMITS("y")),
                             ON_EOS(&Mid::on_eos), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(sink, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))));
+FW_REGISTER_ALGORITHM(quiet, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))));
 FW_REGISTER_ALGORITHM(sink2, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))));
 FW_REGISTER_ALGORITHM_CLASS(Two, ON(("a", int, trigger, QUEUE(32, drop_oldest)), &Two::on_a),
                             ON(("b", int, trigger, QUEUE(32, drop_oldest)), &Two::on_b), ON_EOS(&Two::on_eos));
@@ -283,8 +382,34 @@ FW_REGISTER_ALGORITHM_CLASS(HoldProvider, SERVES(("svc", Svc), &HoldProvider::se
 FW_REGISTER_ALGORITHM_CLASS(Retrier, ON(("x", int, trigger, QUEUE(8, drop_oldest)), &Retrier::on_x, USES("svc")),
                             CALLS(("svc", Svc, MAX_INFLIGHT(8), TIMEOUT(30ms)), &Retrier::on_reply, USES("svc")), ON_EOS(&Retrier::on_eos));
 FW_REGISTER_ALGORITHM_CLASS(Never, SERVES(("svc", Svc), &Never::serve));
+FW_REGISTER_ALGORITHM_CLASS(FlakyLast, ON(("x", int, trigger, QUEUE(32, drop_oldest)), &FlakyLast::on_x, EMITS("y")),
+                            ON_EOS(&FlakyLast::on_eos), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM_CLASS(Flaky, ON(("x", int, trigger, QUEUE(32, drop_oldest)), &Flaky::on_x, EMITS("y")),
                             ON_EOS(&Flaky::on_eos), OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM_CLASS(NeedsLOut, INPUTS(("l", int, latest)),
+                            ON(("x", int, trigger, QUEUE(32, drop_oldest)), &NeedsLOut::on_x, USES("l"), EMITS("y")),
+                            ON_EOS(&NeedsLOut::on_eos), OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM_CLASS(Once, ON(("x", int, trigger, QUEUE(32, drop_oldest)), &Once::on_x, EMITS("y")), ON_EOS(&Once::on_eos),
+                            OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM_CLASS(QuickProvider, SERVES(("svc", Svc), &QuickProvider::serve));
+FW_REGISTER_ALGORITHM_CLASS(LateReply, INPUTS(("l", int, latest)),
+                            ON(("x", int, trigger, QUEUE(32, drop_oldest)), &LateReply::on_x, USES("svc")),
+                            CALLS(("svc", Svc, MAX_INFLIGHT(8), TIMEOUT(2s)), &LateReply::on_reply, USES("l"), EMITS("y")),
+                            ON_EOS(&LateReply::on_eos), OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM_CLASS(GatedProvider, INPUTS(("gate", int, latest)), SERVES(("svc", Svc), &GatedProvider::serve, USES("gate")),
+                            ON_EOS(&GatedProvider::on_eos));
+FW_REGISTER_ALGORITHM_CLASS(LatePair, INPUTS(("k", int, latest)), OUTPUTS(("out", int)),
+                            ON_SYNC((("a", int), ("b", int)), &LatePair::on_pair, USES("k"), EMITS("out")), ON_EOS(&LatePair::on_eos));
+FW_REGISTER_ALGORITHM_CLASS(OnceProvider, SERVES(("svc", Svc), &OnceProvider::serve), ON_EOS(&OnceProvider::on_eos));
+FW_REGISTER_TYPE(EosMap, "test/EosMap")
+FW_REGISTER_DRIVER(after_hold, OUTPUTS(("out", int)));
+FW_REGISTER_DRIVER(one, OUTPUTS(("out", int)));
+FW_REGISTER_ALGORITHM_CLASS(Holder, RESOURCES(("m", EosMap, write)),
+                            ON(("x", int, trigger, QUEUE(32, drop_oldest)), &Holder::on_x, USES("m")), ON_EOS(&Holder::on_eos));
+FW_REGISTER_ALGORITHM_CLASS(MapProvider, RESOURCES(("m", EosMap, write)), SERVES(("svc", Svc), &MapProvider::serve, USES("m")),
+                            ON_EOS(&MapProvider::on_eos));
+FW_REGISTER_ALGORITHM_CLASS(Impatient, ON(("x", int, trigger, QUEUE(32, drop_oldest)), &Impatient::on_x, USES("svc")),
+                            CALLS(("svc", Svc, MAX_INFLIGHT(8), TIMEOUT(40ms)), &Impatient::on_reply), ON_EOS(&Impatient::on_eos));
 
 namespace {
 
@@ -301,6 +426,16 @@ struct Run {
     bool start() { return c->configure() == fw::Result::ok && c->activate() == fw::Result::ok; }
     bool finish(std::chrono::milliseconds t = 5000ms) { return wait_until([&] { return c->eos_done(); }, t) && c->wait_idle(2s); }
 };
+
+// A chain that never ends (forever -> relay -> quiet) beside the part under test: the box stays busy, so EOS is
+// evaluated after a partial end while other handlers keep finishing (§4.3; review E9)
+void add_live_chain(fw::GraphSpec& g) {
+    g.add("lv", "forever").add("lr", "relay").add("lq", "quiet");
+    g.connect("lv.out", "lr.x").connect("lr.y", "lq.x");
+}
+bool seen(const std::string& e, std::chrono::milliseconds t = 5000ms) {
+    return wait_until([&] { return count(e) > 0; }, t);
+}
 
 }  // namespace
 
@@ -600,6 +735,250 @@ TEST_CASE(stats_and_service_mode_stay_active) {
     CHECK(r.start());
     CHECK(r.finish());
     CHECK(r.c->state() == fw::LifecycleState::active);  // mode: service
+    r.c->shutdown();
+}
+
+// ---- a partial end while the box keeps running (review E9) ----
+
+TEST_CASE(partial_end_while_others_run) {
+    // One chain ends; the live chain keeps the box from ending and keeps running
+    reset();
+    fw::GraphSpec g;
+    g.add("d", "five").add("m", "Mid").add("c", "Counter").add("s", "sink");
+    g.connect("d.out", "m.x").connect("m.y", "c.x").connect("c.n", "s.x");
+    add_live_chain(g);
+    Run r(g);
+    CHECK(r.start());
+    CHECK(seen("S:5"));  // C's ON_EOS emitted its count
+    CHECK(count("M.eos") == 1 && count("C.eos") == 1 && at("C.eos") > at("C:5"));
+    const int before = quiet_n;
+    CHECK(wait_until([&] { return quiet_n > before + 5; }));
+    CHECK(!r.c->eos_done());
+    r.c->shutdown();
+}
+
+TEST_CASE(fusion_with_one_input_ended) {
+    // a ends first; Two keeps taking b and ends only after b's source ended
+    reset();
+    stop_stream = false;
+    fw::GraphSpec g;
+    g.add("d", "five").add("st", "stream").add("t", "Two");
+    g.connect("d.out", "t.a").connect("st.out", "t.b");
+    add_live_chain(g);
+    Run r(g);
+    CHECK(r.start());
+    CHECK(seen("A:5"));
+    const auto b_count = [] {
+        int n = 0;
+        for (const auto& e : all()) n += e.rfind("B:", 0) == 0;
+        return n;
+    };
+    const int b0 = b_count();
+    CHECK(wait_until([&] { return b_count() > b0 + 5; }));
+    CHECK(count("Two.eos") == 0);
+    stop_stream = true;
+    CHECK(seen("Two.eos"));
+    int last_b = -1;
+    const auto v = all();
+    for (std::size_t i = 0; i < v.size(); ++i)
+        if (v[i].rfind("B:", 0) == 0) last_b = static_cast<int>(i);
+    CHECK(at("Two.eos") > last_b);
+    CHECK(!r.c->eos_done());  // the live chain
+    r.c->shutdown();
+}
+
+TEST_CASE(restart_on_the_last_item_still_ends) {
+    // The restart finishes with nothing queued: no handler of the block runs after it, the block still ends
+    for (bool live : {false, true}) {
+        reset();
+        fw::GraphSpec g;
+        g.add("d", "five").add("f", "FlakyLast").add("c", "Counter");
+        g.connect("d.out", "f.x").connect("f.y", "c.x");
+        g.block("f").on_error = fw::OnError::restart;
+        g.block("f").restart_backoff = 10ms;
+        if (live) add_live_chain(g);
+        Run r(g);
+        CHECK(r.start());
+        if (!seen("FlakyLast.eos")) {  // diagnostics
+            std::printf("  live=%d:", live);
+            for (const auto& e : all()) std::printf(" %s", e.c_str());
+            std::printf("\n");
+        }
+        CHECK(count("FlakyLast.eos") == 1 && count("C.eos") == 1 && count("C:5") == 1);
+        CHECK(wait_until([&] { return health(r.c->stats(), "f")->restarts == 1; }));
+        if (!live) CHECK(r.finish());
+        r.c->shutdown();
+    }
+}
+
+TEST_CASE(calls_end_while_others_run) {
+    reset();
+    fw::GraphSpec g;
+    g.add("d", "five").add("c", "Caller").add("p", "SlowProvider").add("s", "sink");
+    g.connect("d.out", "c.x").connect("c.svc", "p.svc").connect("c.y", "s.x");
+    add_live_chain(g);
+    Run r(g);
+    CHECK(r.start());
+    CHECK(seen("P.eos"));
+    CHECK(count("reply:ok") == 5 && count("Caller.eos") == 1);
+    r.c->shutdown();
+}
+
+TEST_CASE(held_requests_end_while_others_run) {
+    reset();
+    go_late = false;
+    fw::GraphSpec g;
+    g.add("d", "five").add("c", "Caller").add("h", "HoldProvider").add("rel", "late_drv");
+    g.connect("d.out", "c.x").connect("c.svc", "h.svc").connect("rel.out", "h.release");
+    add_live_chain(g);
+    Run r(g);
+    CHECK(r.start());
+    std::this_thread::sleep_for(50ms);
+    CHECK(count("Caller.eos") == 0);
+    go_late = true;
+    CHECK(seen("H.eos:0") && seen("Caller.eos"));
+    CHECK(count("reply:ok") == 5);
+    r.c->shutdown();
+}
+
+TEST_CASE(blocked_latest_ends_while_others_run) {
+    // N's items wait for l; l's source ends without sending: discarded, then ON_EOS, with the box still running
+    reset();
+    fw::GraphSpec g;
+    g.add("d", "five").add("e", "silent_end").add("n", "NeedsL");
+    g.connect("d.out", "n.x").connect("e.out", "n.l");
+    add_live_chain(g);
+    Run r(g);
+    CHECK(r.start());
+    CHECK(seen("N.eos"));
+    CHECK(r.logs.has("EOS: block 'n' discarded"));
+    r.c->shutdown();
+}
+
+// ---- ends that no finished handler brings about (EOS audit of 2026-11-13) ----
+
+TEST_CASE(blocked_data_reaches_downstream_before_its_end) {
+    // N's items are blocked until l comes, x has ended meanwhile: what N emits then still comes before C's end
+    reset();
+    go_late = false;
+    fw::GraphSpec g;
+    g.add("d", "five").add("lt", "late_drv").add("n", "NeedsLOut").add("c", "Counter");
+    g.connect("d.out", "n.x").connect("lt.out", "n.l").connect("n.y", "c.x");
+    Run r(g);
+    CHECK(r.start());
+    std::this_thread::sleep_for(50ms);
+    CHECK(count("NO.eos") == 0 && count("C.eos") == 0);  // waiting for l
+    go_late = true;
+    CHECK(r.finish());
+    CHECK(count("C:101") == 1 && count("C:105") == 1 && count("C.eos") == 1 && at("C.eos") > at("C:105"));
+    CHECK(count("NO.eos") == 1);
+    if (fwtest::failures()) {  // diagnostics
+        std::printf("  events:");
+        for (const auto& e : all()) std::printf(" %s", e.c_str());
+        std::printf("\n");
+    }
+    r.c->shutdown();
+}
+
+TEST_CASE(blocked_replies_requests_and_groups_reach_downstream) {
+    // The same wait for a latest value, at a reply handler, at a provider and at a sync handler: the trigger data
+    // has ended, and what is emitted once the value comes is still before the downstream's end
+    struct Case {
+        const char* what;
+        const char* first;  // what the downstream gets first and last
+        const char* last;
+    };
+    for (const Case& k : {Case{"reply", "C:101", "C:105"}, Case{"request", "C:101", "C:105"}, Case{"group", "C:102", "C:110"}}) {
+        reset();
+        go_late = false;
+        const std::string what = k.what;
+        fw::GraphSpec g;
+        g.add("d", "five").add("lt", "late_drv").add("c", "Counter");
+        if (what == "reply") {
+            g.add("a", "LateReply").add("p", "QuickProvider");
+            g.connect("d.out", "a.x").connect("a.svc", "p.svc").connect("lt.out", "a.l").connect("a.y", "c.x");
+        } else if (what == "request") {
+            g.add("a", "Caller").add("p", "GatedProvider");
+            g.connect("d.out", "a.x").connect("a.svc", "p.svc").connect("lt.out", "p.gate").connect("a.y", "c.x");
+        } else {
+            g.add("d2", "five").add("a", "LatePair");
+            g.connect("d.out", "a.a").connect("d2.out", "a.b").connect("lt.out", "a.k").connect("a.out", "c.x");
+        }
+        Run r(g);
+        CHECK(r.start());
+        std::this_thread::sleep_for(50ms);
+        CHECK(count("C.eos") == 0);  // waiting for the latest value
+        go_late = true;
+        CHECK(r.finish());
+        CHECK(count(k.first) == 1 && count(k.last) == 1 && count("C.eos") == 1 && at("C.eos") > at(k.last));
+        if (fwtest::failures()) {  // diagnostics
+            std::printf("  %s:", k.what);
+            for (const auto& e : all()) std::printf(" %s", e.c_str());
+            std::printf("\n");
+        }
+        r.c->shutdown();
+    }
+}
+
+TEST_CASE(restart_given_up_with_data_queued_still_ends) {
+    // The restart fails and max_restarts is reached: no instance is left for the queued items, and the block ends
+    // without its ON_EOS; the box is not left waiting (§4.3, §5)
+    reset();
+    once_made = 0;
+    fw::GraphSpec g;
+    g.add("d", "five").add("f", "Once").add("c", "Counter");
+    g.connect("d.out", "f.x").connect("f.y", "c.x");
+    g.block("f").on_error = fw::OnError::restart;
+    g.block("f").restart_backoff = 10ms;
+    g.block("f").max_restarts = 1;
+    Run r(g);
+    CHECK(r.start());
+    CHECK(r.finish());
+    CHECK(count("Once.eos") == 0 && count("C.eos") == 1);
+    CHECK(r.logs.has("ON_EOS not called: the block has no instance"));
+    r.c->shutdown();
+}
+
+TEST_CASE(provider_without_an_instance_gives_its_requests_back) {
+    // As above for a provider: the requests queued for it are answered abandoned at once, not at the callers'
+    // timeout (2 s here), and everything ends
+    reset();
+    once_made = 0;
+    fw::GraphSpec g;
+    g.add("d", "five").add("c", "Caller").add("p", "OnceProvider").add("s", "sink");
+    g.connect("d.out", "c.x").connect("c.svc", "p.svc").connect("c.y", "s.x");
+    g.block("p").on_error = fw::OnError::restart;
+    g.block("p").restart_backoff = 10ms;
+    g.block("p").max_restarts = 1;
+    Run r(g);
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK(r.start());
+    CHECK(r.finish());
+    CHECK(std::chrono::steady_clock::now() - t0 < 1500ms);
+    CHECK(count("reply:ok") == 1 && count("reply:abandoned") == 4 && count("Caller.eos") == 1 && count("OnceProvider.eos") == 0);
+    if (fwtest::failures()) {  // diagnostics
+        std::printf("  events:");
+        for (const auto& e : all()) std::printf(" %s", e.c_str());
+        std::printf("\n");
+    }
+    r.c->shutdown();
+}
+
+TEST_CASE(expired_request_behind_a_resource_still_ends) {
+    // The request waits in the provider's queue while the provider waits for a resource; the call times out. Once
+    // the resource is free the provider finds only the expired request: nothing runs, and everything still ends
+    reset();
+    holding = false;
+    fw::GraphSpec g;
+    g.box("box").resources["m"].type = "test/EosMap";
+    g.add("d", "one").add("h", "Holder").add("d2", "after_hold").add("i", "Impatient").add("p", "MapProvider");
+    g.connect("d.out", "h.x").connect("m", "h.m").connect("m", "p.m");
+    g.connect("d2.out", "i.x").connect("i.svc", "p.svc");
+    Run r(g);
+    CHECK(r.start());
+    CHECK(r.finish());
+    CHECK(count("impatient:timeout") == 1 && count("MapProvider.serve") == 0);
+    CHECK(count("Impatient.eos") == 1 && count("MapProvider.eos") == 1 && count("Holder.eos") == 1);
     r.c->shutdown();
 }
 

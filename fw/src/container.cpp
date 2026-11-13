@@ -40,6 +40,7 @@
 
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace fw {
@@ -525,6 +526,12 @@ struct BlockRt {
     std::vector<char> call_done;        // per call port: no handler can call it any more
     std::vector<char> out_ended;        // per output
     bool eos_waits = false;             // a handler waits for an upstream or a caller; else the sources rule (fixed)
+    // Whether one of its handlers finishing may move EOS on (review E9): a block whose trigger inputs all still
+    // have a running upstream cannot be done, so its handlers finishing skip the box-wide evaluation. eos_always
+    // (fixed at build): calls, serves, resources, sync, a behavior tree, no data handler, not an algorithm.
+    // eos_touched (set under eos_mu, read without it): an input of it ended, or has no upstream.
+    bool eos_always = false;
+    std::atomic<bool> eos_touched{false};
     std::atomic<bool> ended{false};     // claim reads it under mu
     bool finishing = false;             // guarded by mu: ON_EOS posted or running; claim refuses
     std::vector<int> h_running;         // guarded by mu: running executions per handler
@@ -705,6 +712,48 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     // Cross-box output ends noted (eos_mu) but not yet handed to remote_output_ended (outside it). eos_done waits for
     // them: a process that stops once every block ended would otherwise close before the last Flow is sent (§4.3)
     std::atomic<int> remote_ends_pending{0};
+    // FW_EOS_CHECK (tests): wherever an evaluation is skipped, and whenever the box turns idle, evaluating the whole
+    // box must find nothing to do; if it does, something changed without an evaluation after it, and the process
+    // aborts naming the blocks. eos_flux counts the threads between a change and the evaluation that follows it: a
+    // check that overlaps one cannot tell and does not count. Set to a path, the counts are appended there at exit.
+    const bool eos_check = std::getenv("FW_EOS_CHECK") != nullptr;
+    std::atomic<int> eos_flux{0};
+    std::atomic<std::uint64_t> eos_flux_seq{0};
+    struct EosFlux {
+        Core& c;
+        bool on;
+        explicit EosFlux(Core& core) : c(core), on(core.eos_check) {
+            if (!on) return;
+            c.eos_flux_seq.fetch_add(1);
+            c.eos_flux.fetch_add(1);
+        }
+        void end() {
+            if (on) c.eos_flux.fetch_sub(1);
+            on = false;
+        }
+        ~EosFlux() { end(); }
+        EosFlux(const EosFlux&) = delete;
+        EosFlux& operator=(const EosFlux&) = delete;
+    };
+    struct EosCheckStats {
+        std::atomic<std::uint64_t> checked{0}, skipped{0};
+        static void append(const std::string& line) {
+            const char* path = std::getenv("FW_EOS_CHECK");
+            if (!path || !std::strchr(path, '/')) return;
+            if (std::FILE* f = std::fopen(path, "a")) {
+                std::fputs(line.c_str(), f);
+                std::fclose(f);
+            }
+        }
+        ~EosCheckStats() {
+            if (checked.load() || skipped.load())
+                append("checked " + std::to_string(checked.load()) + " skipped " + std::to_string(skipped.load()) + "\n");
+        }
+    };
+    static EosCheckStats& eos_check_stats() {
+        static EosCheckStats s;
+        return s;
+    }
     std::vector<char> remote_ended;            // per model.remote_in
     // per block, per serve port: the (caller block, call port) pairs calling it
     std::vector<std::vector<std::vector<std::pair<std::size_t, std::size_t>>>> callers;
@@ -846,7 +895,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
 
     // b.mu held
     std::optional<Work> claim_inner(BlockRt& b) {
-        if (!dispatch || !b.has_handlers() || b.restart != BlockRt::Restart::none || b.finishing || b.ended ||
+        // restart before has_handlers: a restart changes the instance without mu, while restart says so
+        if (!dispatch || b.restart != BlockRt::Restart::none || !b.has_handlers() || b.finishing || b.ended ||
             (b.bt && b.bt->ending)) {
             leave_queue(b);  // it cannot run now: it gives up its place, so no one waits behind it
             return std::nullopt;
@@ -1215,6 +1265,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     void finished_one() {
         if (outstanding.fetch_sub(1) == 1) {
             idle_cv.notify_all();
+            if (eos_check) eos_check_now("the box turned idle", nullptr, 0);
+            // Nothing is expected to be due here: every change is followed by its own evaluation. Should one ever be
+            // missed, the end comes late instead of never (FW_EOS_CHECK aborts on it above)
+            if (eos_any && !eos_complete) eos_eval();
             if (eos_quiescence) post_eos_quiescent();  // a block's EOS waits for this (§4.3)
         }
     }
@@ -1979,6 +2033,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             case CallStatus::abandoned: cr.abandoned.add(); break;
             default: break;
         }
+        EosFlux flux(*this);
         {
             std::lock_guard<std::mutex> blk(b.mu);
             --cr.inflight;
@@ -1999,14 +2054,16 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             std::lock_guard<std::mutex> blk(b.mu);
             --cr.in_transit;
         }
-        if (was == detail::CallRecord::held) {
-            if (r->provider_block < blocks.size()) {
-                BlockRt& p = *blocks[r->provider_block];
-                std::lock_guard<std::mutex> plk(p.mu);
-                if (r->serve_port < p.held.size() && p.held[r->serve_port] > 0) --p.held[r->serve_port];
-            }
+        BlockRt* provider = r->provider_block < blocks.size() ? blocks[r->provider_block].get() : nullptr;
+        if (was == detail::CallRecord::held && provider) {
+            std::lock_guard<std::mutex> plk(provider->mu);
+            if (r->serve_port < provider->held.size() && provider->held[r->serve_port] > 0) --provider->held[r->serve_port];
         }
-        if (eos_any) eos_eval();  // the caller's and the provider's EOS may wait for this call (§4.3)
+        // The caller's and the provider's EOS may wait for this call (§4.3)
+        if (provider) eos_eval_at({&b, provider});
+        else eos_eval_at({&b});
+        if (eos_check) eos_check_now("a call ended", &b, 1);
+        flux.end();
         if (was == detail::CallRecord::held) finished_one();  // releases the provider's hold, after the reply was claimed
     }
 
@@ -2061,6 +2118,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         std::vector<std::shared_ptr<detail::CallRecord>> abandon;   // blocked requests of ending blocks
         std::vector<std::pair<BlockRt*, std::string>> errors;       // ON_EOS not called
         std::vector<std::pair<BlockRt*, std::uint64_t>> discarded;  // blocked items dropped by ending blocks
+        std::vector<std::pair<BlockRt*, std::uint64_t>> unrun;      // items of ending blocks that have no instance
         std::vector<BlockRt*> kicks;                                // sync groups that EOS made ready
         bool done = false;                                          // every block ended
     };
@@ -2086,6 +2144,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         for (const auto& t : b.targets[j]) {
             BlockRt& tb = *blocks[t.block];
             if (t.port < tb.in_ended.size()) tb.in_ended[t.port] = 1;
+            tb.eos_touched = true;  // latest ones too: blocked items may now be given up
             if (t.port < tb.in.size()) mark_upstream_ended(tb.in[t.port]);
         }
         if (b.remote[j]) {
@@ -2130,6 +2189,9 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         for (auto& [b, count] : n.discarded)
             emit(Severity::warning, "EOS: block '" + b->name + "' discarded " + std::to_string(count) +
                                         " blocked item(s): sync items that never paired, or latest inputs that will never arrive");
+        for (auto& [b, count] : n.unrun)
+            emit(Severity::warning, "EOS: block '" + b->name + "' has no instance (its restart failed): " + std::to_string(count) +
+                                        " queued item(s) discarded");
         for (auto& r : n.abandon)
             finish_call(r, CallStatus::abandoned, {}, "the request was still blocked when the provider ended (EOS)");
         for (auto& w : n.posts) post(std::move(w));
@@ -2142,12 +2204,9 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         if (eos_quiescence && outstanding.load() == 0) post_eos_quiescent();
     }
 
-    // Whether every blocked item of the block waits for latest values that can no longer come: the port has no
-    // upstream, its in-box upstream output ended, or that upstream is a ROS input (it never ends: a value that did
-    // not come by now is not waited for once the box is otherwise done). A cross-box latest is unknown: only
-    // `global` (every trigger source ended, the box quiescent) gives up on it. A block still running upstream, a
-    // driver feeding only latest inputs included, may still send. b.mu held.
-    bool blocked_resolvable(const BlockRt& b, bool global) const {
+    // Whether a handler that is not ready never will be: a latest value it needs can no longer come (the cases are
+    // listed below). b.mu held.
+    bool latest_never_comes(const BlockRt& b, std::size_t h, bool global) const {
         auto port_dead = [&](std::size_t input) {
             if (input >= b.in_upstream.size()) return false;
             if (!b.in_connected[input]) return true;
@@ -2157,11 +2216,18 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (ub.out_ended[up->port]) return true;
             return global && ub.desc->kind == BlockKind::ros_input;
         };
-        auto handler_dead = [&](std::size_t h) {
-            for (const auto& u : b.h[h].d->uses)
-                if (!u.optional && !b.in[u.input].latest && !port_dead(u.input)) return false;
-            return true;
-        };
+        for (const auto& u : b.h[h].d->uses)
+            if (!u.optional && !b.in[u.input].latest && !port_dead(u.input)) return false;
+        return true;
+    }
+
+    // Whether every blocked item of the block waits for latest values that can no longer come: the port has no
+    // upstream, its in-box upstream output ended, or that upstream is a ROS input (it never ends: a value that did
+    // not come by now is not waited for once the box is otherwise done). A cross-box latest is unknown: only
+    // `global` (every trigger source ended, the box quiescent) gives up on it. A block still running upstream, a
+    // driver feeding only latest inputs included, may still send. b.mu held.
+    bool blocked_resolvable(const BlockRt& b, bool global) const {
+        auto handler_dead = [&](std::size_t h) { return latest_never_comes(b, h, global); };
         if (b.sync) {
             for (const auto& g : b.sync->ready)
                 if (!g.it.runnable_since && !handler_dead(b.sync->handler)) return false;
@@ -2328,28 +2394,53 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         std::unique_lock<std::mutex> lk(b.mu);
         if (b.finishing) return false;
         if (b.sync && sync_after_eos(b)) n.kicks.push_back(&b);
-        auto runnable_in = [&](std::size_t i) {
-            for (const auto& it : b.in[i].items)
-                if (it.runnable_since) return true;
-            return false;
+        for (auto& in : b.in) purge_expired(in);  // a request whose call ended is not waited for
+        // No instance and none to come (the restart failed for good, §5): what is queued can never run. inst is
+        // read only once the restart is over.
+        const bool no_instance = b.restart == BlockRt::Restart::none && b.restart_off && !b.has_handlers();
+        if (no_instance) take_blocked_requests(b, n.abandon);  // its callers are told now, not at their timeout
+        // Whether handler h still has work in what is queued: something it can run now, or something blocked whose
+        // latest value may still come. Its outputs stay open for that: what it emits then is before their end (§4.3)
+        bool waits_for_latest = false;
+        auto pending = [&](bool any, bool runnable, std::size_t h) {
+            if (!any || no_instance) return false;
+            // ready: replies and requests that were blocked are not marked runnable when their latest value comes
+            if (runnable || ready(b, h)) return true;
+            if (latest_never_comes(b, h, global)) return false;  // discarded at the block's end
+            waits_for_latest = true;
+            return true;
+        };
+        auto pending_in = [&](std::size_t i, std::size_t h) {
+            bool runnable = false;
+            for (const auto& it : b.in[i].items) runnable = runnable || it.runnable_since.has_value();
+            return pending(!b.in[i].items.empty(), runnable, h);
+        };
+        auto reply_handler = [&](std::size_t k) {
+            for (std::size_t h = 0; h < b.h.size(); ++h)
+                if (b.h[h].d->kind == HandlerKind::reply && b.h[h].d->call_port == k) return h;
+            return b.h.size();
         };
         for (std::size_t h = 0; h < b.h.size(); ++h) {
             const auto& hd = *b.h[h].d;
             if (b.h_done[h] || !is_unit(hd)) continue;
             bool done = b.h_running[h] == 0;
             if (hd.kind == HandlerKind::data) {
-                for (auto p : hd.trigger_ports)
-                    if (!b.in_ended[p] || runnable_in(p)) done = false;
+                for (auto p : hd.trigger_ports) {
+                    if (!b.in_ended[p]) done = false;
+                    // what is left on a sync port can never align; its groups are below
+                    else if (b.in[p].trigger != Trigger::sync && pending_in(p, h)) done = false;
+                }
                 if (b.sync && (h == b.sync->handler || b.sync->timeout_handler == h)) {
                     const auto& q = h == b.sync->handler ? b.sync->ready : b.sync->timed;
-                    for (const auto& g : q)
-                        if (g.it.runnable_since) done = false;
+                    bool runnable = false;
+                    for (const auto& g : q) runnable = runnable || g.it.runnable_since.has_value();
+                    if (pending(!q.empty(), runnable, h)) done = false;
                 }
             } else if (hd.kind == HandlerKind::reply) {
                 if (!b.call_done[*hd.call_port]) done = false;  // done with its port (below)
             } else {
                 const auto m = *hd.serve_port;
-                if (!callers_done(m) || b.held[m] > 0 || runnable_in(b.n_in + b.calls.size() + m)) done = false;
+                if (!callers_done(m) || b.held[m] > 0 || pending_in(b.n_in + b.calls.size() + m, h)) done = false;
             }
             if (done) {
                 b.h_done[h] = 1;
@@ -2361,8 +2452,9 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         // handler is then done with it (retrying from there ended with the last reply).
         for (std::size_t k = 0; k < b.call_done.size(); ++k) {
             if (b.call_done[k]) continue;
+            const std::size_t rh = reply_handler(k);
             bool done = b.calls[k].inflight == 0 && b.calls[k].in_transit == 0 &&
-                        !runnable_in(b.n_in + k);  // blocked replies: at the block's end
+                        !(rh < b.h.size() && pending_in(b.n_in + k, rh));  // replies it can still take
             for (std::size_t h = 0; h < b.h.size() && done; ++h) {
                 const auto& hd = *b.h[h].d;
                 const bool own_reply = hd.kind == HandlerKind::reply && hd.call_port == k;
@@ -2393,7 +2485,12 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 changed = true;
             }
         }
-        if (!all_units) return changed;
+        if (!all_units) {
+            // A latest value from another box or a ROS input is given up only once every source ended and the box is
+            // quiescent (latest_never_comes)
+            if (waits_for_latest && !global && trigger_sources_ended()) eos_quiescence = true;
+            return changed;
+        }
         if (b.bt) {
             if (b.bt->period) return changed;  // tick: period: it never ends (§4.13)
             b.bt->ending = true;               // no tick is claimed any more: the running one finishes
@@ -2427,13 +2524,13 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (!in.items.empty()) blocked = true;  // only blocked items are left (the handlers are done)
         if (b.sync && (!b.sync->ready.empty() || !b.sync->timed.empty())) blocked = true;
         if (blocked) {
-            if (!blocked_resolvable(b, global)) {
+            if (!no_instance && !blocked_resolvable(b, global)) {
                 if (!global && trigger_sources_ended()) eos_quiescence = true;
                 return changed;
             }
             take_blocked_requests(b, n.abandon);
             const auto count = discard_blocked(b);
-            if (count) n.discarded.push_back({&b, count});
+            if (count) (no_instance ? n.unrun : n.discarded).push_back({&b, count});
         }
         // Set while running == 0 is still known: a claim or a tree's snapshot item (ask_snapshot) cannot take the
         // block before begin_finish holds it
@@ -2449,11 +2546,64 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         EosNotes n;
         {
             std::lock_guard<std::mutex> lk(eos_mu);
-            for (bool changed = true; changed;) {
-                changed = false;
-                for (auto& bp : blocks) changed = eval_block(*bp, global, n) || changed;
+            eval_all(global, n);
+        }
+        eos_dispatch(n);
+    }
+
+    // After a change that only these blocks can see (a handler of theirs finished, a call of theirs ended): what
+    // another block's evaluation reads of them is under eos_mu and changes only in an evaluation, so the rest of
+    // the box is evaluated only when one of them moved (review E9)
+    void eos_eval_at(std::initializer_list<BlockRt*> at) {
+        if (!sources_on || !eos_any) return;
+        EosNotes n;
+        {
+            std::lock_guard<std::mutex> lk(eos_mu);
+            bool changed = false;
+            for (BlockRt* b : at) changed = eval_block(*b, false, n) || changed;
+            if (changed) eval_all(false, n);
+        }
+        eos_dispatch(n);
+    }
+
+    // eos_mu held: every block, until nothing changes. moved: the blocks that changed (FW_EOS_CHECK)
+    void eval_all(bool global, EosNotes& n, std::vector<std::string>* moved = nullptr) {
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (auto& bp : blocks) {
+                if (!eval_block(*bp, global, n)) continue;
+                changed = true;
+                if (moved && std::find(moved->begin(), moved->end(), bp->name) == moved->end()) moved->push_back(bp->name);
             }
         }
+    }
+
+    // FW_EOS_CHECK: nothing is expected to be due here. own: the caller's own EosFlux, 0 or 1.
+    void eos_check_now(const char* where, const BlockRt* at, int own) {
+        if (!eos_check || !sources_on || !eos_any) return;
+        const auto seq = eos_flux_seq.load();
+        if (eos_flux.load() != own) {
+            eos_check_stats().skipped.fetch_add(1);
+            return;
+        }
+        EosNotes n;
+        std::vector<std::string> moved;
+        {
+            std::lock_guard<std::mutex> lk(eos_mu);
+            eval_all(false, n, &moved);
+        }
+        const bool alone = eos_flux.load() == own && eos_flux_seq.load() == seq;
+        if (!moved.empty() && alone) {
+            std::string what = "FW_EOS_CHECK: box '" + box_name + "': an evaluation was due when " + where;
+            if (at) what += " (block '" + at->name + "')";
+            what += "; it moved:";
+            for (const auto& m : moved) what += " " + m;
+            what += "\n";
+            std::fputs(what.c_str(), stderr);
+            EosCheckStats::append(what);
+            std::abort();
+        }
+        (moved.empty() ? eos_check_stats().checked : eos_check_stats().skipped).fetch_add(1);
         eos_dispatch(n);
     }
 
@@ -2477,6 +2627,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     }
 
     void driver_ended(BlockRt& b) {
+        EosFlux flux(*this);
         EosNotes n;
         {
             std::lock_guard<std::mutex> lk(eos_mu);
@@ -2552,8 +2703,17 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                         if (b.in_connected[p]) b.eos_waits = true;
                 if (h.kind == HandlerKind::serve && !callers[b.index][*h.serve_port].empty()) b.eos_waits = true;
             }
+            bool has_data = false;
+            for (const auto& h : d.handlers) has_data = has_data || h.kind == HandlerKind::data;
+            bool has_res = false;
+            for (const auto* r : b.res) has_res = has_res || r;
+            b.eos_always = d.kind != BlockKind::algorithm || !has_data || !d.calls.empty() || !d.serves.empty() ||
+                           has_res || b.sync || b.bt;
         }
     }
+
+    // A handler of b finished: whether EOS may have moved on (review E9)
+    bool eos_may_move(const BlockRt& b) const { return eos_any && (b.eos_always || b.eos_touched); }
 
     // At activate: a new round (§4.3)
     void eos_reset() {
@@ -2565,7 +2725,12 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         for (auto& bp : blocks) {
             BlockRt& b = *bp;
             std::lock_guard<std::mutex> bl(b.mu);
-            for (std::size_t i = 0; i < b.in_ended.size(); ++i) b.in_ended[i] = b.in_connected[i] ? 0 : 1;
+            bool touched = false;
+            for (std::size_t i = 0; i < b.in_ended.size(); ++i) {
+                b.in_ended[i] = b.in_connected[i] ? 0 : 1;
+                touched = touched || b.in_ended[i];
+            }
+            b.eos_touched = touched;
             std::fill(b.h_done.begin(), b.h_done.end(), 0);
             std::fill(b.call_done.begin(), b.call_done.end(), 0);
             std::fill(b.out_ended.begin(), b.out_ended.end(), 0);
@@ -2754,6 +2919,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     // An algorithm's restart, on a worker, holding the block (running == 1): the old instance goes, a new one
     // comes; queues and latest values stay (§5)
     void restart_instance(BlockRt& b) {
+        EosFlux flux(*this);
         const SteadyTime t0 = Steady::now();
         {
             std::lock_guard<std::mutex> lk(b.mu);
@@ -2807,8 +2973,13 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             }
             set_health(b, HealthSource::lifecycle, Health::error,
                        "restart failed: " + why + (gave_up ? "; max_restarts reached, not restarted again" : ""));
-            if (gave_up) finished_one();  // no instance: its data stays queued (discarded when draining)
-            else kick_timer();
+            if (gave_up) {
+                if (eos_any) eos_eval();  // no handler may run after it: its EOS may be due now (§4.3)
+                flux.end();
+                finished_one();           // no instance: its data stays queued (discarded at its EOS, or when draining)
+            } else {
+                kick_timer();
+            }
             return;
         }
         b.restarts.add();
@@ -2839,6 +3010,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             --b.running;
         }
         if (auto w = claim(b)) post(std::move(*w));
+        if (eos_any) eos_eval();  // with nothing queued no handler runs after it: its EOS may be due now (§4.3)
+        flux.end();
         finished_one();  // after the claim, so the box never looks quiescent in between
     }
 
@@ -3297,6 +3470,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             // Release the block only now: a non-reentrant block's next execution cannot overtake these outputs,
             // so downstream (and the cross-box sequence) sees them in execution order
             bool restart_now = false, ask_again = false;
+            EosFlux flux(*this);
             {
                 std::lock_guard<std::mutex> lk(b.mu);
                 --b.running;
@@ -3319,7 +3493,9 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (!w.eos_finish && b.h[w.h].d->kind == HandlerKind::period && b.h[w.h].d->period->catchup)
                 kick_timer();  // catchup (§4.3): the next missed tick, if any, now that this one ran
             if (w.eos_finish) eos_block_done(b, w.ok, w.error);
-            else if (eos_any) eos_eval();  // a handler may be done now (§4.3); before finished_one, like the claims
+            else if (eos_may_move(b)) eos_eval_at({&b});  // a handler may be done now (§4.3); before finished_one, like the claims
+            if (eos_check && !w.eos_finish) eos_check_now("a handler finished", &b, 1);
+            flux.end();
             finished_one();  // after the follow-up claims, so the box never looks quiescent in between
             if (next.empty()) return;
             for (std::size_t k = 1; k < next.size(); ++k) post(std::move(next[k]));
@@ -5671,6 +5847,7 @@ void Container::remote_input_ended(std::size_t remote_in) {
     auto& c = *core_;
     std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
     if (remote_in >= c.remote_ended.size() || !c.sources_on) return;
+    Core::EosFlux flux(c);
     Core::EosNotes n;
     {
         std::lock_guard<std::mutex> el(c.eos_mu);
@@ -5680,6 +5857,7 @@ void Container::remote_input_ended(std::size_t remote_in) {
         for (const auto& t : c.model.remote_in_targets[remote_in]) {
             auto& tb = *c.blocks[t.block];
             if (t.port < tb.in_ended.size() && tb.desc->inputs[t.port].trigger != Trigger::latest) tb.in_ended[t.port] = 1;
+            tb.eos_touched = true;
             if (t.port < tb.in.size()) c.mark_upstream_ended(tb.in[t.port]);
         }
     }
