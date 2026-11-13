@@ -125,7 +125,12 @@ TEST_CASE(simulated_time_runs_and_pauses) {
     b.settle();
     const auto p = got(plain);
     CHECK(p.size() == 10);  // a 10 ms PERIOD
-    for (std::size_t i = 0; i < p.size(); ++i) CHECK(p[i] == t0 + static_cast<std::int64_t>(i + 1) * 10 * ms_ns);
+    // A tick's stamp is the clock when the timer thread looks (§4.3): the step that made it due, or a later one
+    // of its period when the clock went on before the thread ran (it is not waited for here)
+    for (std::size_t i = 0; i < p.size(); ++i) {
+        const std::int64_t due = t0 + static_cast<std::int64_t>(i + 1) * 10 * ms_ns;
+        CHECK(p[i] >= due && p[i] < due + 10 * ms_ns);
+    }
     CHECK(got(caught).size() == 1 && got(caught)[0] == t0 + 100 * ms_ns);
     // Paused: no ticks however long it stays
     std::this_thread::sleep_for(200ms);

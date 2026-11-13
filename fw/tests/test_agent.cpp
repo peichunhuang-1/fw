@@ -5,7 +5,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -14,6 +16,8 @@
 #include <signal.h>
 #include <sstream>
 #include <string>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <thread>
 #include <poll.h>
@@ -340,6 +344,34 @@ TEST_CASE(an_agent_leaving_takes_only_its_own_socket) {
     CHECK(fw::AgentConnection::open(error, false) != nullptr);
 }
 
+// review P10: an agent leaving idle closes its socket with a connection still in the backlog, unread. Played here by
+// a socket that listens and never accepts: fw connects, sends, reads the close, and asks again (a real agent starts)
+TEST_CASE(fw_asks_again_when_the_agent_leaves_with_its_connection_unread) {
+    const std::string run = ::getenv("XDG_RUNTIME_DIR");
+    ::setenv("XDG_RUNTIME_DIR", (tmp / "run_p10").c_str(), 1);  // no agent here yet
+    fs::create_directories(fw::agent_dir());
+    const std::string path = fw::agent_socket_path();
+    const int l = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    ::fcntl(l, F_SETFD, FD_CLOEXEC);  // fw, run by popen, must not hold it open
+    sockaddr_un a{};
+    a.sun_family = AF_UNIX;
+    std::strncpy(a.sun_path, path.c_str(), sizeof a.sun_path - 1);
+    CHECK(::bind(l, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 && ::listen(l, 4) == 0);
+    Out o{-1, {}};
+    std::thread t([&] { o = params("diff"); });
+    pollfd p{l, POLLIN, 0};
+    CHECK(::poll(&p, 1, 10000) == 1);         // fw is in the backlog
+    std::this_thread::sleep_for(200ms);       // and has sent its request
+    ::close(l);                               // what the leaving agent does
+    ::unlink(path.c_str());
+    t.join();
+    CHECK(o.code == 0 && !has_quiet(o.text, "did not answer"));
+    if (o.code != 0) std::printf("  fw params diff: %s\n", o.text.c_str());
+    CHECK(agent_pid() > 0);  // the one fw started on its second try
+    if (const long pid = agent_pid()) ::kill(static_cast<pid_t>(pid), SIGTERM);
+    ::setenv("XDG_RUNTIME_DIR", run.c_str(), 1);
+}
+
 // fw data (§4.4, M4 S7): backups listed through the agent; restore refused while a box holds the file
 TEST_CASE(fw_data_through_the_agent) {
     fs::create_directories(project / "data");
@@ -627,7 +659,12 @@ struct Viewer {
     std::string buf;
     std::vector<YAML::Node> lines;
     std::vector<fw::detail::StreamMessage> frames;
+    bool closed = false;  // the agent's end of the connection
     bool send(const std::string& l) { return c->send(l); }
+    static std::string log_end() {
+        const std::string log = read(fs::path(fw::agent_dir()) / "agent.log");
+        return log.size() > 600 ? log.substr(log.size() - 600) : log;
+    }
     // Reads until f holds, or the time is up
     bool until(const std::function<bool()>& f, std::chrono::milliseconds limit = 5000ms) {
         const auto end = std::chrono::steady_clock::now() + limit;
@@ -643,22 +680,34 @@ struct Viewer {
             if (::poll(&p, 1, 50) > 0) {
                 char b[65536];
                 const ssize_t n = ::read(c->fd(), b, sizeof b);
-                if (n <= 0) return f();
+                if (n <= 0) {
+                    closed = true;
+                    return f();
+                }
                 buf.append(b, static_cast<std::size_t>(n));
             }
         }
     }
+    // The next answer; without one, what happened is printed
     YAML::Node reply() {
         YAML::Node r;
-        until([&] {
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool got = until([&] {
             for (auto it = lines.begin(); it != lines.end(); ++it)
                 if (!(*it)["op"]) {
-                    r = *it;
+                    // A copy: a YAML::Node is a reference, and erase assigns the next line over this one, which
+                    // would make r that next line (a push arriving right behind the answer)
+                    r = YAML::Clone(*it);
                     lines.erase(it);
                     return true;
                 }
             return false;
         });
+        if (!got)
+            std::printf("  no answer after %.2f s: %s\n  agent.log ends with: %s\n",
+                        std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
+                        closed ? "the agent closed the connection" : "the connection is open", log_end().c_str());
+        if (!got) std::fflush(stdout);
         return r;
     }
     YAML::Node line_with(const std::string& op) {

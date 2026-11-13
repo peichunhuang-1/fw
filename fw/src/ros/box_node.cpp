@@ -18,6 +18,11 @@
 namespace fw::ros {
 namespace {
 
+// A recording's open chunk is written when it is this old, full or not (TapRecorder::flush_older): what a box
+// that ends abnormally can lose of a recording with little data
+constexpr std::chrono::seconds kRecordingChunkAge{1};
+
+
 class RosClock final : public Clock {
 public:
     explicit RosClock(rclcpp::Clock::SharedPtr clock) : clock_(std::move(clock)) {}
@@ -137,6 +142,9 @@ BoxNode::BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options
           o.ros_call = [this](std::size_t i, const AnyMsg& m, RosCallDone done) { return forward(i, m, std::move(done)); };
           o.tap_sink = [this](std::size_t i, const TapEndpoint& ep, const AnyMsg& m, const std::uint8_t* d, std::size_t n) {
               tap(i, ep, m, d, n);
+          };
+          o.tap_tick = [this] {  // the tap thread, as tap(): the only user of recorder_ while the box runs
+              if (recorder_) recorder_->flush_older(kRecordingChunkAge);
           };
           o.health_changed = [this] { publish_diagnostics(); };
           o.clock_sink = [this](Time t) { publish_clock(t); };

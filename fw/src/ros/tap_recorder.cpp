@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -89,7 +90,61 @@ std::string message_definition(const std::string& type) {
     return out;
 }
 
+namespace {
+
+// The recording's bytes, on the .partial's own descriptor (the one that holds its lock): kept until there are
+// kSinkBuffer of them or flush() is asked, so that what the writer finished can be brought to the file at any time
+// (mcap's own file sink keeps them in a FILE buffer it does not let us flush)
+class PartialSink final : public mcap::IWritable {
+public:
+    void attach(int fd, std::string path) {
+        fd_ = fd;
+        path_ = std::move(path);
+        size_ = 0;
+        buf_.clear();
+    }
+    void end() override { flush(); }
+    uint64_t size() const override { return size_; }
+    bool pending() const { return !buf_.empty(); }
+    void flush() {
+        std::size_t off = 0;
+        while (off < buf_.size()) {
+            const ssize_t n = ::write(fd_, buf_.data() + off, buf_.size() - off);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) {
+                const std::string why = std::strerror(errno);
+                buf_.erase(buf_.begin(), buf_.begin() + static_cast<std::ptrdiff_t>(off));
+                throw std::runtime_error("cannot write " + path_ + ": " + why);
+            }
+            off += static_cast<std::size_t>(n);
+        }
+        buf_.clear();
+    }
+
+protected:
+    void handleWrite(const std::byte* data, uint64_t size) override {
+        buf_.insert(buf_.end(), data, data + size);
+        size_ += size;
+        if (buf_.size() >= kSinkBuffer) flush();
+    }
+
+private:
+    static constexpr std::size_t kSinkBuffer = 256 * 1024;
+    int fd_ = -1;
+    std::string path_;
+    uint64_t size_ = 0;
+    std::vector<std::byte> buf_;
+};
+
+}  // namespace
+
 struct TapRecorder::Impl {
+    PartialSink sink;
+    // The open chunk (flush_older): when it began, and the message bytes it took. A chunk the writer closed by
+    // itself (full) is seen by those bytes passing the chunk size.
+    std::chrono::steady_clock::time_point chunk_since{};
+    std::uint64_t chunk_bytes = 0;
+    bool chunk_open = false;
     std::string box;
     std::function<void(const std::string&)> warn;
     std::string path;
@@ -114,15 +169,19 @@ struct TapRecorder::Impl {
             lock_fd = -1;
             throw std::runtime_error(path + ".partial is being written by another process");
         }
-        mcap::McapWriterOptions opts("ros2");
-        opts.compression = mcap::Compression::Zstd;
-        const auto st = writer.open(path + ".partial", opts);
-        if (!st.ok()) {
+        if (::ftruncate(lock_fd, 0) != 0) {  // a file of that name is replaced; only now that the lock is ours
+            const std::string why = std::strerror(errno);
             ::close(lock_fd);
             lock_fd = -1;
-            throw std::runtime_error("cannot create " + path + ".partial: " + st.message);
+            throw std::runtime_error("cannot create " + path + ".partial: " + why);
         }
+        mcap::McapWriterOptions opts("ros2");
+        opts.compression = mcap::Compression::Zstd;
+        sink.attach(lock_fd, path + ".partial");
+        writer.open(sink, opts);
         open = true;
+        chunk_open = false;
+        chunk_bytes = 0;
         if (!run) return;
         // Self-describing (§6 M9 D1, D2, D4, R4): read back from the summary, no project needed
         mcap::Metadata meta;
@@ -190,6 +249,29 @@ void TapRecorder::write(std::size_t tap, const TapEndpoint& ep, std::int64_t log
     const auto st = d.writer.write(m);
     if (!st.ok()) throw std::runtime_error("cannot write " + d.path + ".partial: " + st.message);
     d.bytes += size;
+    if (!d.chunk_open) {
+        d.chunk_open = true;
+        d.chunk_since = std::chrono::steady_clock::now();
+        d.chunk_bytes = 0;
+    }
+    d.chunk_bytes += size;
+    if (d.chunk_bytes >= mcap::DefaultChunkSize) {  // the writer closed that chunk: the next one begins about now
+        d.chunk_since = std::chrono::steady_clock::now();
+        d.chunk_bytes = 0;
+    }
+}
+
+void TapRecorder::flush_older(std::chrono::nanoseconds max_age) {
+    auto& d = *impl_;
+    if (!d.open) return;
+    if (d.chunk_open && std::chrono::steady_clock::now() - d.chunk_since >= max_age) {
+        d.writer.closeLastChunk();
+        d.chunk_open = false;
+        d.chunk_bytes = 0;
+        d.sink.flush();
+    } else if (!d.chunk_open && d.sink.pending()) {
+        d.sink.flush();
+    }
 }
 
 void TapRecorder::close() {

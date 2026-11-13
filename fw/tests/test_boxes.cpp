@@ -59,6 +59,13 @@ struct Provider {
 };
 
 void bad_name(const int&, int&) {}
+
+// Holds the box's only worker until opened, so what arrives meanwhile queues up (and is dropped when full)
+std::atomic<bool> gate_entered{false}, gate_open{false};
+void gate(const int&) {
+    gate_entered = true;
+    while (!gate_open) std::this_thread::sleep_for(1ms);
+}
 void latest_sum(const int& tick, const int& fb, int& y) { y = tick + fb; }
 
 }  // namespace
@@ -76,6 +83,7 @@ FW_REGISTER_ALGORITHM_CLASS(Caller,
     CALLS(("svc", Svc), &Caller::on_reply));
 FW_REGISTER_ALGORITHM_CLASS(Provider, SERVES(("svc", Svc), &Provider::serve));
 FW_REGISTER_ALGORITHM(latest_sum, INPUTS(("tick", int, trigger), ("fb", int, latest, INIT(0))), OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM(gate, INPUTS(("x", int, trigger, QUEUE(1, drop_oldest))));
 FW_REGISTER_ALGORITHM(bad_name, INPUTS(("in-x", int, trigger)), OUTPUTS(("y", int)));
 
 namespace {
@@ -115,6 +123,7 @@ struct Wired {
         register_wired("counter_drv");
         register_wired("ending_drv");
         register_wired("latest_sum");
+        register_wired("gate");
         register_wired("relay", false);
     }
 };
@@ -247,6 +256,57 @@ TEST_CASE(remote_input_rejections_are_counted) {
         CHECK(r.not_active == 2 && r.type_mismatch == 1 && r.lost == 3 && r.malformed == 1 && r.received == 0);
     }
     b.shutdown();
+}
+
+// B3 (§4.7): a cross-box input that ends says what of it the receiving box lost, by cause, once; lossless replay
+// waits for the driver's own box only, so this is where a loss across boxes shows. Nothing lost: nothing said.
+TEST_CASE(an_ended_remote_input_says_what_it_lost) {
+    fw::GraphSpec g;
+    g.box("a");
+    g.box("b").workers = 1;
+    g.add("r1", "relay_w", "a").add("g", "gate_w", "b");
+    g.connect("r1.y", "g.x");
+    Logs logs;
+    fw::Container b(g, {nullptr, logs.sink(), "b"});
+    CHECK(b.configure() == fw::Result::ok);
+    fw::AnyMsg m{"fw/int32", fw::Time{1}, nullptr, std::make_shared<int>(1)};
+    CHECK(b.push_remote(0, m) == fw::PushResult::not_active);  // turned away: 1
+    CHECK(b.activate() == fw::Result::ok);
+    gate_entered = false;
+    gate_open = false;
+    CHECK(b.push_remote(0, m) == fw::PushResult::accepted);
+    for (int i = 0; i < 2000 && !gate_entered; ++i) std::this_thread::sleep_for(1ms);
+    CHECK(gate_entered.load());
+    for (int i = 0; i < 3; ++i) CHECK(b.push_remote(0, m) == fw::PushResult::accepted);  // queue of 1: 2 dropped
+    b.note_remote(0, fw::RemoteEvent::lost, 3);  // sequence gaps: 3
+    gate_open = true;
+    CHECK(b.wait_quiescent(2s));
+    CHECK(!logs.contains("ended; box"));
+    b.remote_input_ended(0);
+    b.remote_input_ended(0);  // once
+    int said = 0;
+    {
+        std::lock_guard<std::mutex> lk(logs.mu);
+        for (const auto& l : logs.lines) {
+            if (l.find("ended; box") == std::string::npos) continue;
+            ++said;
+            CHECK(l.find("input /fw/a/r1/y ended; box 'b' lost 6 of its message(s) (received 4): ") != std::string::npos);
+            CHECK(l.find("3 lost on the way") != std::string::npos);
+            CHECK(l.find("1 turned away") != std::string::npos);
+            CHECK(l.find("2 dropped by full input queues (g.x 2)") != std::string::npos);
+        }
+    }
+    CHECK(said == 1);
+    b.shutdown();
+
+    Logs quiet;
+    fw::Container c(g, {nullptr, quiet.sink(), "b"});
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    CHECK(c.push_remote(0, m) == fw::PushResult::accepted);
+    CHECK(c.wait_quiescent(2s));
+    c.remote_input_ended(0);
+    CHECK(!quiet.contains("ended; box"));
+    c.shutdown();
 }
 
 TEST_CASE(egress_failures_are_counted_and_logged_once) {

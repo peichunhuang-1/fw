@@ -42,7 +42,11 @@
 //       BT.CPP XML (BTCPP_format 4) to tree files under <dir> (in the project's graphs/), and a tree file with its
 //       SubTrees to one XML document (§4.13, M8 S5).
 
+#include <fcntl.h>
 #include <spawn.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -127,8 +131,10 @@ int merged() {
 // writes its exit code to FW_LAUNCH_STATUS; we exit with the worst (ros2 launch itself exits 0, §5 fw launch).
 pid_t launch_child = 0;
 
-void forward_signal(int sig) {
-    if (launch_child > 0) kill(launch_child, sig);
+// Every stop reaches ros2 launch as SIGINT: SIGTERM, and SIGHUP (the terminal closed, an ssh session lost) too.
+// ros2 launch stops its processes in order only on SIGINT; on SIGTERM it ends at once and leaves them running.
+void forward_signal(int) {
+    if (launch_child > 0) kill(launch_child, SIGINT);
 }
 
 int run_launch(const std::string& file) {
@@ -141,10 +147,49 @@ int run_launch(const std::string& file) {
     close(fd);
     setenv("FW_LAUNCH_STATUS", status_path, 1);
     setenv("FW_LAUNCH_PID", std::to_string(getpid()).c_str(), 1);  // the boxes report it: the editor stops us by it (§4.9)
+    const char* args[] = {"ros2", "launch", file.c_str(), nullptr};
+    // The child gets SIGINT / SIGTERM back at their defaults (a shell starts background jobs with SIGINT ignored,
+    // and ros2 launch (Python) would then ignore the forwarded stop) and its own process group.
+    int e = 0;
+#ifdef __linux__
+    // fork, not posix_spawn: the child asks for SIGINT when we die, so a SIGKILLed fw launch (which forwards
+    // nothing) does not leave the graph running. Only async-signal-safe calls before the exec.
+    const pid_t parent = getpid();
+    int report[2] = {-1, -1};  // the exec's errno, when it failed; closed by a successful exec
+    if (pipe2(report, O_CLOEXEC) != 0) e = errno;
+    if (e == 0) {
+        launch_child = fork();
+        if (launch_child < 0) {
+            e = errno;
+            launch_child = 0;
+        } else if (launch_child == 0) {
+            setpgid(0, 0);
+            std::signal(SIGINT, SIG_DFL);
+            std::signal(SIGTERM, SIG_DFL);
+            prctl(PR_SET_PDEATHSIG, SIGINT);
+            if (getppid() != parent) _exit(0);  // we died before the request took effect
+            execvp("ros2", const_cast<char* const*>(args));
+            const int err = errno;
+            (void)!write(report[1], &err, sizeof err);
+            _exit(127);
+        } else {
+            close(report[1]);
+            int err = 0;
+            ssize_t n;
+            while ((n = read(report[0], &err, sizeof err)) < 0 && errno == EINTR) {
+            }
+            close(report[0]);
+            if (n == static_cast<ssize_t>(sizeof err)) {
+                e = err;
+                while (waitpid(launch_child, nullptr, 0) < 0 && errno == EINTR) {
+                }
+                launch_child = 0;
+            }
+        }
+    }
+#else
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
-    // SIGINT / SIGTERM back to their defaults: a shell starts background jobs with SIGINT ignored, and ros2 launch
-    // (Python) would then ignore the forwarded stop
     sigset_t defaults;
     sigemptyset(&defaults);
     sigaddset(&defaults, SIGINT);
@@ -152,9 +197,9 @@ int run_launch(const std::string& file) {
     posix_spawnattr_setsigdefault(&attr, &defaults);
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF);
     posix_spawnattr_setpgroup(&attr, 0);
-    const char* args[] = {"ros2", "launch", file.c_str(), nullptr};
-    const int e = posix_spawnp(&launch_child, "ros2", nullptr, &attr, const_cast<char* const*>(args), environ);
+    e = posix_spawnp(&launch_child, "ros2", nullptr, &attr, const_cast<char* const*>(args), environ);
     posix_spawnattr_destroy(&attr);
+#endif
     if (e != 0) {
         std::remove(status_path);
         std::fprintf(stderr, "fw launch: cannot run ros2 launch (%s); source the ROS 2 setup, or run the file with "
@@ -163,6 +208,8 @@ int run_launch(const std::string& file) {
     }
     std::signal(SIGINT, forward_signal);
     std::signal(SIGTERM, forward_signal);
+    // Started with SIGHUP ignored (nohup): it stays ignored, the graph is meant to outlive the terminal
+    if (std::signal(SIGHUP, forward_signal) == SIG_IGN) std::signal(SIGHUP, SIG_IGN);
     int st = 0;
     while (waitpid(launch_child, &st, 0) < 0 && errno == EINTR) {
     }
@@ -777,12 +824,17 @@ std::string project_root_from(const fs::path& start) {
 // No answer: an undefined node (a default YAML::Node is a defined null, which !r would not catch), and error says why
 YAML::Node agent_request(const std::string& request, std::string& error) {
     const YAML::Node none(YAML::NodeType::Undefined);
-    auto c = fw::AgentConnection::open(error);
-    if (!c) return none;
     std::string line;
-    if (!c->send(request) || !c->receive(line, 15000)) {
-        error = "fw_agent did not answer";
-        return none;
+    // Twice at most: an agent exiting idle may have taken the connection into its backlog and closed it unread
+    // (review P10). Only a closed connection is tried again, not one that stays silent.
+    for (int attempt = 0;; ++attempt) {
+        auto c = fw::AgentConnection::open(error);
+        if (!c) return none;
+        if (c->send(request) && c->receive(line, 15000)) break;
+        if (!c->closed() || attempt == 1) {
+            error = "fw_agent did not answer";
+            return none;
+        }
     }
     try {
         return YAML::Load(line);

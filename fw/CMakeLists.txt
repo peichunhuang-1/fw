@@ -220,6 +220,8 @@ include(CTest)
 if(BUILD_TESTING)
   add_executable(bench_fusion bench/bench_fusion.cpp)  # M7 S0, not a ctest: run in a Release build
   target_link_libraries(bench_fusion PRIVATE fw_core)
+  add_executable(bench_hot bench/bench_hot.cpp)  # review 2026-11-13 E7, E9, E10; not a ctest: run in a Release build
+  target_link_libraries(bench_hot PRIVATE fw_core)
   add_executable(test_register tests/test_register.cpp)
   target_link_libraries(test_register PRIVATE fw_core)
   add_test(NAME register COMMAND test_register)
@@ -512,6 +514,8 @@ if(BUILD_TESTING)
     # ROS boundary blocks against external nodes (§4.7 §4.12): also needs the test-only fw_test_msgs
     find_package(fw_test_msgs QUIET)
     if(fw_msgs_FOUND AND geometry_msgs_FOUND AND fw_test_msgs_FOUND)
+      add_executable(bench_send bench/bench_send.cpp)  # review 2026-11-13 E8; not a ctest: run in a Release build
+      fw_link_unique(bench_send PRIVATE fw_ros)
       add_executable(test_ros_boundary tests/test_ros_boundary.cpp)
       target_include_directories(test_ros_boundary PRIVATE ${FW_TEST_MSG_INCLUDES} ${geometry_msgs_INCLUDE_DIRS}
                                  ${fw_test_msgs_INCLUDE_DIRS} ${diagnostic_msgs_INCLUDE_DIRS})
@@ -544,7 +548,7 @@ if(BUILD_TESTING)
 
       add_executable(test_ros_mcap tests/test_ros_mcap.cpp)
       target_include_directories(test_ros_mcap PRIVATE ${FW_TEST_MSG_INCLUDES} ${geometry_msgs_INCLUDE_DIRS})
-      fw_link_unique(test_ros_mcap PRIVATE fw_ros fw_graph ${FW_TEST_MSG_LIBS} ${geometry_msgs_LIBRARIES} mcap_vendor::mcap)
+      fw_link_unique(test_ros_mcap PRIVATE fw_ros fw_graph fw_rec ${FW_TEST_MSG_LIBS} ${geometry_msgs_LIBRARIES} mcap_vendor::mcap)
       add_test(NAME ros_mcap COMMAND test_ros_mcap)
       set_tests_properties(ros_mcap PROPERTIES TIMEOUT 180)
 

@@ -717,6 +717,9 @@ public:
         // Records / publishes one tapped message (index into taps(); the endpoint as it was when the message was
         // queued), serialized, on the box's tap thread. It may throw; the failure is counted and logged once.
         std::function<void(std::size_t, const TapEndpoint&, const AnyMsg&, const std::uint8_t*, std::size_t)> tap_sink{};
+        // On the box's tap thread, about every 100 ms while the box is configured, between messages: the recorder
+        // brings what it holds to the file (§4.10), so a process that ends abnormally loses little. It may throw.
+        std::function<void()> tap_tick{};
         // A block's health changed (§5), from any thread; read stats() for the details (the ROS boundary
         // publishes /diagnostics). It must only hand the event on.
         std::function<void()> health_changed{};

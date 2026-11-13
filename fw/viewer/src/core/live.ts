@@ -1,6 +1,7 @@
 // A running graph's live window (§6 M9 S5-2, S5-5): what was streamed to this window, kept in memory within a byte
 // budget per channel and in all, read as one recording by the replay. No VS Code here.
 import type { AgentStream, LiveBox, StreamChannel, StreamFrame, StreamKind, Tappable } from "./agent_stream";
+import type { BtEvent, BtEventStore } from "./bt";
 import type { ChannelInfo, Message } from "./mcap";
 import type { ChannelIndexLike, RecordingSource } from "./replay";
 import { decoderFor } from "./ros";
@@ -58,11 +59,63 @@ class LiveChannel implements ChannelIndexLike {
 
 const EMPTY = new Uint8Array(0);
 
+const BT_KIND: Record<string, BtEvent["kind"]> = { _trace: "trace", _checkpoint: "checkpoint", _tree_info: "info" };
+
+// A behavior block's trace as it came, its three channels in one order: what its timeline is kept up from without
+// reading the window again at every refresh (BtBlock.sync)
+class TraceEvents implements BtEventStore {
+  #events: BtEvent[] = [];
+  #seqs: number[] = [];
+  #head = 0;
+  #base = 0;  // the number of #events[0]
+  nonInfo = 0;  // how many are a trace or a checkpoint
+  bad = false;  // a message could not be decoded, or one left out of order: the window is to be read instead
+  get first(): number {
+    return this.#base + this.#head;
+  }
+  get end(): number {
+    return this.#base + this.#events.length;
+  }
+  at(n: number): BtEvent {
+    return this.#events[n - this.#base];
+  }
+  push(e: BtEvent, seq: number) {
+    this.#events.push(e);
+    this.#seqs.push(seq);
+    if (e.kind !== "info") this.nonInfo++;
+  }
+  // The message of this sequence number left the window: the oldest, or the one after a _tree_info that stays
+  // (the block's last one, LiveFile's #oldest), which then stands before what is left
+  drop(seq: number) {
+    const h = this.#head;
+    if (this.#seqs[h] !== seq) {
+      if (this.#seqs[h + 1] !== seq || this.#events[h].kind !== "info") {
+        this.bad = true;
+        return;
+      }
+      if (this.#events[h + 1].kind !== "info") this.nonInfo--;
+      this.#events[h + 1] = this.#events[h];
+      this.#seqs[h + 1] = this.#seqs[h];
+    } else if (this.#events[h].kind !== "info") {
+      this.nonInfo--;
+    }
+    this.#events[h] = undefined as never;
+    this.#head++;
+    if (this.#head > 4096 && this.#head * 2 > this.#events.length) {
+      this.#events.splice(0, this.#head);
+      this.#seqs.splice(0, this.#head);
+      this.#base += this.#head;
+      this.#head = 0;
+    }
+  }
+}
+
 interface Group {
   key: string;
   trace: boolean;
   channels: LiveChannel[];
   bytes: number;
+  events?: TraceEvents;  // a trace's
 }
 
 // The window as a recording (RecordingSource), all boxes of the graph in one
@@ -100,7 +153,7 @@ export class LiveFile implements RecordingSource {
     if (had) return had;
     const gkey = c.trace ? `trace:${c.box}/${c.block}` : `topic:${c.topic}`;
     let g = this.#groups.get(gkey);
-    if (!g) this.#groups.set(gkey, (g = { key: gkey, trace: c.trace, channels: [], bytes: 0 }));
+    if (!g) this.#groups.set(gkey, (g = { key: gkey, trace: c.trace, channels: [], bytes: 0, ...(c.trace ? { events: new TraceEvents() } : {}) }));
     const info: ChannelInfo = {
       id: ++this.#ids, topic: c.topic, messageEncoding: c.encoding || "cdr",
       metadata: { fw_box: c.box, fw_block: c.block, fw_port: c.port, fw_stream: c.kind },
@@ -128,6 +181,12 @@ export class LiveFile implements RecordingSource {
       }
     }
     ch.values.push(value);
+    const kind = BT_KIND[ch.port];
+    if (ch.group.events && kind) {
+      const stamp = kind === "info" ? f.logTime : (value as { stamp?: bigint } | undefined)?.stamp;
+      if (value === undefined || stamp === undefined) ch.group.events.bad = true;
+      else ch.group.events.push({ kind, stamp, msg: value } as BtEvent, this.#seq);
+    }
     ch.info.count = ch.length;
     if (ch.info.start === undefined) ch.info.start = f.logTime;
     ch.info.end = f.logTime;
@@ -180,6 +239,7 @@ export class LiveFile implements RecordingSource {
   }
 
   #drop(c: LiveChannel) {
+    if (c.group.events && BT_KIND[c.port]) c.group.events.drop(c.seqs[c.head]);
     const n = c.dropOldest();
     c.group.bytes -= n;
     this.size -= n;
@@ -191,6 +251,12 @@ export class LiveFile implements RecordingSource {
     const c = this.#byId.get(channel)!;
     const i = c.head + position;
     return { channel, sequence: c.seqs[i], logTime: c.times[i], publishTime: c.times[i], data: c.datas[i] };
+  }
+
+  // A behavior block's trace in the order it came, kept up as the window moves; none: read it from the channels
+  btEvents(box: string, block: string): (BtEventStore & { nonInfo: number }) | undefined {
+    const e = this.#groups.get(`trace:${box}/${block}`)?.events;
+    return e && !e.bad ? e : undefined;
   }
 
   value(channel: number, position: number): unknown {

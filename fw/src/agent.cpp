@@ -299,6 +299,8 @@ struct AgentLink::Impl {
         tappable_sent.clear();
     }
 
+    static constexpr std::size_t kStreamBatch = 64 * 1024;
+
     void stream_loop() {
         for (;;) {
             std::string bytes;
@@ -309,6 +311,9 @@ struct AgentLink::Impl {
                 if (stop) return;
                 again.swap(resync);
                 sq.pop(bytes);
+                // What else is queued goes in the same write, up to kStreamBatch: one send for many small frames
+                std::string more;
+                while (bytes.size() < kStreamBatch && sq.pop(more)) bytes += more;
             }
             for (const auto& b : again)  // without sq_mu: it takes the container's locks
                 if (control.container) control.container->stream_resend(Container::StreamKind::trace, b);

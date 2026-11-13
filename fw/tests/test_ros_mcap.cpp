@@ -31,6 +31,7 @@
 #include "fw/ros/envelope.hpp"
 #include "fw/ros/mcap_driver.hpp"
 #include "fw/ros/tap_recorder.hpp"
+#include "../src/rec.hpp"
 
 using namespace std::chrono_literals;
 using Int32 = std_msgs::msg::Int32;
@@ -523,6 +524,40 @@ TEST_CASE(clock_reaches_ros) {
     box->shutdown();
     exec.cancel();
     th.join();
+}
+
+// §4.10: a recording's open chunk is written once it is older than the age asked (BoxNode: 1 s), so a box that ends
+// abnormally keeps what it recorded until then; without it a recording with little data is lost whole (an mcap
+// chunk is written when 768 KB are in it)
+TEST_CASE(a_cut_off_recording_keeps_what_was_brought_to_the_file) {
+    const auto path = dir() + "/cut.mcap";
+    fw::ros::TapRecorder tr(path, "tb", {});
+    fw::TapEndpoint ep{"z", "out", "/fw/tap/tb/z/out", "geometry_msgs/msg/PoseStamped", "geometry_msgs/msg/PoseStamped"};
+    auto write = [&](int k) {
+        rclcpp::SerializedMessage s;
+        const auto p = pose(k, 0);
+        rclcpp::Serialization<PoseStamped>().serialize_message(&p, &s);
+        tr.write(0, ep, k * S, k * S, s.get_rcl_serialized_message().buffer, s.get_rcl_serialized_message().buffer_length);
+    };
+    // The file as it would be left if the process ended now, recovered as fw rec recover does
+    int n = 0;
+    auto left = [&] {
+        const auto copy = dir() + "/cut-" + std::to_string(++n) + ".mcap.partial";
+        fs::copy_file(path + ".partial", copy);
+        return fw::rec::recover(copy).messages;  // (nothing of it in the file yet: an error, and no message)
+    };
+    for (int k = 1; k <= 3; ++k) write(k);
+    tr.flush_older(std::chrono::hours(1));  // not that old yet: the chunk stays open
+    CHECK(left() == 0);
+    tr.flush_older(std::chrono::nanoseconds(0));
+    CHECK(left() == 3);
+    tr.flush_older(std::chrono::nanoseconds(0));  // nothing new: nothing happens
+    for (int k = 4; k <= 5; ++k) write(k);
+    CHECK(left() == 3);
+    tr.flush_older(std::chrono::nanoseconds(0));
+    CHECK(left() == 5);
+    tr.close();
+    CHECK(fs::exists(path) && !fs::exists(path + ".partial"));
 }
 
 int main(int argc, char** argv) {

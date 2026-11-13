@@ -164,7 +164,7 @@ export interface Segment {
   end: bigint;  // its last trace or checkpoint
 }
 export interface Tick {
-  event: number;  // index in events
+  event: number;  // which of the events (its number in the store; the index in events while nothing was dropped)
   tick_seq: bigint;
   stamp: bigint;
   segment: number;
@@ -182,102 +182,281 @@ export interface Completion {
   result: number;  // SUCCESS or FAILURE
 }
 
+// What a block is built from: its _tree_info, _trace and _checkpoint messages in file order. Each has a number that
+// stays its own while older ones leave at the front and new ones come at the end (a live window, §6 M9 S5-5); when
+// what is before the first checkpoint left goes, a _tree_info kept from there takes the place just before it.
+export interface BtEventStore {
+  readonly first: number;
+  readonly end: number;  // one past the last
+  at(n: number): BtEvent;
+}
+
+interface Snapshot {
+  event: number;
+  state: TreeState;
+}
+
+// Where the walk of the last segment is, to go on from when more comes
+interface Walk {
+  s: TreeState;
+  lastTrace?: bigint;
+  max?: bigint;  // the largest trace stamp so far
+  gap?: Gap;  // open
+  start: 0 | 1 | 2;  // what the segment's start is from: nothing yet, a checkpoint, a trace
+}
+
+// The first position of a sorted array whose key is not below n
+function lowerBound<T>(a: T[], n: number, key: (x: T) => number): number {
+  let lo = 0, hi = a.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (key(a[mid]) < n) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+const self = (x: number) => x;
+
 export class BtBlock {
   readonly box: string;
   readonly block: string;
-  readonly events: BtEvent[];
-  readonly origin: bigint;
   readonly segments: Segment[] = [];
   readonly ticks: Tick[] = [];
   readonly gaps: Gap[] = [];
   readonly completions: Completion[] = [];  // from the traces' ticked (S2-7); see completionsFrom
   readonly hasTicked: boolean;
+  #store: BtEventStore;
+  #first: number;  // what of the store is walked: [#first, #end)
+  #end: number;
+  #origin = 0n;
   #starts: number[] = [];
-  #snapshots: { event: number; state: TreeState }[][] = [];  // per segment, after each checkpoint
-  #traceEvent: number[][] = [];  // per segment: its traces' event indexes
+  #snapshots: Snapshot[][] = [];  // per segment, after each checkpoint
+  #traceEvent: number[][] = [];  // per segment: its traces' events
   #traceMax: bigint[][] = [];  // per segment: the largest trace stamp up to each of them
+  // Per segment: what its kept states' counts of compared checkpoints start from (not 0 once its beginning left)
+  #counted: { checked: number; mismatched: number }[] = [];
+  #infos: number[] = [];  // the _tree_info messages' events, in file order
+  #gapAt: number[] = [];  // per gap: the trace that opened it
+  #doneAt: number[] = [];  // per completion: its trace
+  #tail?: Walk;  // of the last segment
+  #onlyInfo = false;  // nothing but _tree_info yet: one segment stands for it, made again when more comes
 
   // events: the block's _tree_info, _trace and _checkpoint messages in file order
-  constructor(box: string, block: string, events: BtEvent[], hasTicked: boolean) {
+  constructor(box: string, block: string, events: BtEvent[] | BtEventStore, hasTicked: boolean) {
     this.box = box;
     this.block = block;
-    this.events = events;
     this.hasTicked = hasTicked;
-    const ev = events;
-    this.origin = ev.find((e) => e.kind === "trace")?.stamp ?? ev.find((e) => e.kind === "checkpoint")?.stamp ?? 0n;
-    // Segments: each activate starts one; what came before the first (a tap opened while running) is one too
-    const starts: number[] = [];
-    ev.forEach((e, i) => {
-      if (e.kind === "checkpoint" && e.msg.reason === ACTIVATE) starts.push(i);
-    });
-    if (starts.length === 0 || starts[0] !== 0) {
-      let before = false;
-      for (let i = 0; i < (starts.length ? starts[0] : ev.length); i++) if (ev[i].kind !== "info") before = true;
-      if (before || starts.length === 0) starts.unshift(0);
+    this.#store = Array.isArray(events) ? { first: 0, end: events.length, at: (n) => events[n] } : events;
+    this.#first = this.#end = this.#store.first;
+    this.#append();
+  }
+
+  get events(): BtEvent[] {
+    const out: BtEvent[] = [];
+    for (let i = this.#first; i < this.#end; i++) out.push(this.#store.at(i));
+    return out;
+  }
+
+  // The block's first trace (else checkpoint)
+  get origin(): bigint {
+    return this.#origin;
+  }
+
+  // What its store dropped at the front and got at the end since it was last read, without walking the rest again:
+  // the block is then what a new one made of the store would be. false: this cannot be done (another store, more
+  // dropped than was walked, or what is left starts at a trace), and a new one is to be made.
+  sync(store: BtEventStore): boolean {
+    if (store !== this.#store || store.first < this.#first || store.end < this.#end) return false;
+    if (store.first > this.#first && (store.first >= this.#end || !this.#dropTo(store.first))) return false;
+    this.#append();
+    return true;
+  }
+
+  #segEnd(k: number): number {
+    return k + 1 < this.#starts.length ? this.#starts[k + 1] : this.#end;
+  }
+
+  #setOrigin() {
+    const at = (n: number) => this.#store.at(n).stamp;
+    for (const te of this.#traceEvent)
+      if (te.length) {
+        this.#origin = at(te[0]);
+        return;
+      }
+    for (const sn of this.#snapshots)
+      if (sn.length) {
+        this.#origin = at(sn[0].event);
+        return;
+      }
+    this.#origin = 0n;
+  }
+
+  // A segment begins at an event: each activate starts one; what came before the first (a tap opened while
+  // running) is one too, from the first event on
+  #open(start: number) {
+    const k = this.#starts.length;
+    this.#starts.push(start);
+    this.#snapshots.push([]);
+    this.#traceEvent.push([]);
+    this.#traceMax.push([]);
+    this.#counted.push({ checked: 0, mismatched: 0 });
+    this.segments.push({ index: k + 1, start: this.#store.at(start).stamp, end: 0n });
+    this.#tail = { s: fresh(this.box, this.block, 0n, k + 1, k + 1), start: 0 };
+  }
+
+  // The events from #end on, each once: the states after the checkpoints, and what the timeline shows
+  #append() {
+    const st = this.#store, end = st.end;
+    if (this.#onlyInfo) {  // again from the first: the segment that stood for the _tree_info alone is not one
+      this.#onlyInfo = false;
+      this.#end = this.#first;
+      this.#starts.length = this.#snapshots.length = this.#traceEvent.length = this.#traceMax.length = 0;
+      this.#counted.length = this.#infos.length = this.segments.length = 0;
+      this.#tail = undefined;
     }
-    this.#starts = starts;
-    for (let k = 0; k < starts.length; k++) this.#walkSegment(k);
-  }
-
-  #end(k: number): number {
-    return k + 1 < this.#starts.length ? this.#starts[k + 1] : this.events.length;
-  }
-
-  #firstStamp(k: number): bigint {
-    const ev = this.events;
-    const end = this.#end(k);
-    for (let i = this.#starts[k]; i < end; i++) if (ev[i].kind === "trace") return ev[i].stamp;
-    for (let i = this.#starts[k]; i < end; i++) if (ev[i].kind === "checkpoint") return ev[i].stamp;
-    return ev[this.#starts[k]].stamp;
-  }
-
-  // The whole segment once: the states after its checkpoints, and what the timeline shows
-  #walkSegment(k: number) {
-    const ev = this.events;
-    const s = fresh(this.box, this.block, this.origin, k + 1, this.#starts.length);
-    const snaps: { event: number; state: TreeState }[] = [];
-    const traceEvent: number[] = [], traceMax: bigint[] = [];
-    let last = 0n, lastTrace: bigint | undefined, max: bigint | undefined;
-    let gap: Gap | undefined;
-    const end = this.#end(k);
-    for (let i = this.#starts[k]; i < end; i++) {
-      const e = ev[i];
+    for (let i = this.#end; i < end; i++) {
+      const e = st.at(i);
+      if (e.kind === "info") {
+        this.#infos.push(i);
+        continue;
+      }
+      if (e.kind === "checkpoint" && e.msg.reason === ACTIVATE) this.#open(i);
+      else if (!this.#tail) this.#open(this.#first);
+      const w = this.#tail!, s = w.s;
+      const k = this.#starts.length - 1, seg = this.segments[k];
       const wasKnown = s.known;
       step(s, e, undefined);
-      if (e.kind !== "info") last = e.stamp;
+      seg.end = e.stamp;
       if (e.kind === "checkpoint") {
-        snaps.push({ event: i, state: clone(s) });
-        if (gap) {
-          gap.to = e.stamp;
-          gap = undefined;
+        if (w.start < 1) {
+          seg.start = e.stamp;
+          w.start = 1;
         }
-      } else if (e.kind === "trace") {
-        max = max === undefined || e.stamp > max ? e.stamp : max;
-        traceEvent.push(i);
-        traceMax.push(max);
+        this.#snapshots[k].push({ event: i, state: clone(s) });
+        if (w.gap) {
+          w.gap.to = e.stamp;
+          w.gap = undefined;
+        }
+      } else {
+        if (w.start < 2) {
+          seg.start = e.stamp;
+          w.start = 2;
+        }
+        w.max = w.max === undefined || e.stamp > w.max ? e.stamp : w.max;
+        this.#traceEvent[k].push(i);
+        this.#traceMax[k].push(w.max);
         this.ticks.push({ event: i, tick_seq: e.msg.tick_seq, stamp: e.stamp, segment: k + 1, known: s.known,
-                          clockBack: lastTrace !== undefined && e.stamp < lastTrace });
-        lastTrace = e.stamp;
+                          clockBack: w.lastTrace !== undefined && e.stamp < w.lastTrace });
+        w.lastTrace = e.stamp;
         if (wasKnown && !s.known) {
-          gap = { after: s.gap_after, from: e.stamp };
-          this.gaps.push(gap);
+          w.gap = { after: s.gap_after, from: e.stamp };
+          this.gaps.push(w.gap);
+          this.#gapAt.push(i);
         }
         const r = s.result[0];
-        if (this.hasTicked && s.known && s.ticked[0] && (r === SUCCESS || r === FAILURE))
+        if (this.hasTicked && s.known && s.ticked[0] && (r === SUCCESS || r === FAILURE)) {
           this.completions.push({ stamp: e.stamp, tick_seq: e.msg.tick_seq, result: r });
+          this.#doneAt.push(i);
+        }
       }
     }
-    this.segments.push({ index: k + 1, start: this.#firstStamp(k), end: last });
-    this.#snapshots.push(snaps);
-    this.#traceEvent.push(traceEvent);
-    this.#traceMax.push(traceMax);
+    this.#end = end;
+    if (!this.#starts.length && end > this.#first) {
+      this.#onlyInfo = true;
+      this.#open(this.#first);
+      this.#tail = undefined;
+    }
+    this.#setOrigin();
+  }
+
+  // The events before `first` left. The segments wholly before it go; the one it cuts goes on from its first
+  // checkpoint left, which a walk from there reaches unknowing: the states kept after it are those of such a walk,
+  // but for the counts of compared checkpoints (kept as they were, #counted taken off when read) and for what
+  // the last tick ticked, which a walk from there does not know until the next trace or checkpoint that sets it.
+  #dropTo(first: number): boolean {
+    if (this.#onlyInfo) return false;
+    const st = this.#store;
+    // A _tree_info there may be the kept one, in the place of what left: nothing known of that place stays
+    const cut = st.at(first).kind === "info" ? first + 1 : first;
+    let j = -1;  // the last segment that starts before it
+    while (j + 1 < this.#starts.length && this.#starts[j + 1] < cut) j++;
+    let gone = j + 1, p = 0, q = 0;
+    if (j >= 0) {
+      const te = this.#traceEvent[j], sn = this.#snapshots[j];
+      p = lowerBound(te, cut, self);
+      q = lowerBound(sn, cut, (x) => x.event);
+      const t0 = p < te.length ? te[p] : Infinity, c0 = q < sn.length ? sn[q].event : Infinity;
+      if (t0 < c0) return false;  // starts at a trace: unknown up to the next checkpoint, unlike before
+      if (c0 !== Infinity) gone = j;  // something of it is left
+    }
+    this.ticks.splice(0, lowerBound(this.ticks, cut, (t) => t.event));
+    const g = lowerBound(this.#gapAt, cut, self);
+    this.gaps.splice(0, g);
+    this.#gapAt.splice(0, g);
+    const d = lowerBound(this.#doneAt, cut, self);
+    this.completions.splice(0, d);
+    this.#doneAt.splice(0, d);
+    if (gone) {
+      for (const a of [this.#starts, this.#snapshots, this.#traceEvent, this.#traceMax, this.#counted, this.segments] as unknown[][])
+        a.splice(0, gone);
+      this.segments.forEach((s, k) => (s.index = k + 1));
+      for (const t of this.ticks) t.segment -= gone;
+      if (!this.#starts.length) this.#tail = undefined;
+    }
+    if (gone === j) {  // segment 0 is now what is left of the one cut
+      const te = this.#traceEvent[0], mx = this.#traceMax[0], sn = this.#snapshots[0];
+      te.splice(0, p);
+      mx.splice(0, p);
+      sn.splice(0, q);
+      let m: bigint | undefined;  // the largest stamp counts from here: the same again from where it is the same
+      for (let i = 0; i < te.length; i++) {
+        const stamp = st.at(te[i]).stamp;
+        m = m === undefined || stamp > m ? stamp : m;
+        if (mx[i] === m) break;
+        mx[i] = m;
+      }
+      this.#starts[0] = first;
+      const head = sn[0], n = head.state.status.length;
+      this.#counted[0] = { checked: head.state.checked, mismatched: head.state.mismatched };
+      head.state.ticked = new Array(n).fill(false);
+      head.state.changed = new Array(n).fill(false);
+      // On from it until what the last tick ticked is set anew (a trace applied, a checkpoint met unknowing)
+      const w = clone(head.state);
+      const end = this.#segEnd(0);
+      let same = false;
+      for (let i = head.event + 1, k = 1; i < end && !same; i++) {
+        const e = st.at(i);
+        const was = w.known;
+        step(w, e, undefined);
+        if (e.kind === "checkpoint") {
+          sn[k++].state = clone(w);
+          same = !was;
+        } else if (e.kind === "trace") {
+          same = was && w.known;
+        }
+      }
+      if (te.length) this.ticks[0].clockBack = false;
+      this.segments[0].start = st.at(te.length ? te[0] : head.event).stamp;
+      if (this.#starts.length === 1) {
+        const t = this.#tail!;
+        if (!same) t.s = w;
+        t.max = mx.length ? mx[mx.length - 1] : undefined;
+        t.lastTrace = te.length ? st.at(te[te.length - 1]).stamp : undefined;
+        t.start = te.length ? 2 : 1;
+      }
+    }
+    this.#infos.splice(0, lowerBound(this.#infos, first, self));
+    if (st.at(first).kind === "info" && this.#infos[0] !== first) this.#infos.unshift(first);
+    this.#first = first;
+    return true;
   }
 
   // The segment a time falls in (0-based) and the event where the walk to it stops
   #locate(target: bigint | undefined): { seg: number; stop: number } {
     let seg = 0;
-    for (let k = 0; k < this.#starts.length; k++) if (target === undefined || this.#firstStamp(k) <= target) seg = k;
-    let stop = this.#end(seg);
+    // (segments[k].start is the segment's first stamp, kept by its walk)
+    for (let k = 0; k < this.#starts.length; k++) if (target === undefined || this.segments[k].start <= target) seg = k;
+    let stop = this.#segEnd(seg);
     if (target !== undefined) {
       // The first trace stamped after the target, in file order: the first whose running maximum passes it
       const mx = this.#traceMax[seg];
@@ -294,23 +473,34 @@ export class BtBlock {
 
   // The state at an absolute time (ns); none: the end of the recording
   stateAt(target?: bigint): TreeState {
+    if (!this.#starts.length) return fresh(this.box, this.block, 0n, 1, 1);
     const { seg, stop } = this.#locate(target);
     const snaps = this.#snapshots[seg];
-    let lo = 0, hi = snaps.length;
+    let lo = lowerBound(snaps, stop, (x) => x.event), hi = 0;
+    const snap = lo > 0 ? snaps[lo - 1] : undefined;
+    const counted = this.#counted[seg];
+    const s = snap ? clone(snap.state) : fresh(this.box, this.block, this.#origin, seg + 1, this.#starts.length);
+    if (!snap) {
+      s.checked = counted.checked;
+      s.mismatched = counted.mismatched;
+    }
+    for (let i = snap ? snap.event + 1 : this.#starts[seg]; i < stop; i++) step(s, this.#store.at(i), target);
+    s.checked -= counted.checked;
+    s.mismatched -= counted.mismatched;
+    s.origin = this.#origin;
+    s.segment = seg + 1;
+    s.segments = this.#starts.length;
+    // The tree: the last _tree_info before where the walk stopped (or the first, recorded later)
+    const infos = this.#infos;
+    lo = 0;
+    hi = infos.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (snaps[mid].event < stop) lo = mid + 1;
+      if (infos[mid] < stop) lo = mid + 1;
       else hi = mid;
     }
-    const snap = lo > 0 ? snaps[lo - 1] : undefined;
-    const s = snap ? clone(snap.state) : fresh(this.box, this.block, this.origin, seg + 1, this.#starts.length);
-    for (let i = snap ? snap.event + 1 : this.#starts[seg]; i < stop; i++) step(s, this.events[i], target);
-    // The tree: the last _tree_info before where the walk stopped (or the first, recorded later)
-    let info: TreeInfoMsg | undefined;
-    for (let i = 0; i < this.events.length; i++) {
-      const e = this.events[i];
-      if (e.kind === "info" && (i < stop || !info)) info = e.msg;
-    }
+    const at = infos.length ? this.#store.at(infos[lo > 0 ? lo - 1 : 0]) : undefined;
+    const info: TreeInfoMsg | undefined = at?.kind === "info" ? at.msg : undefined;
     if (info) {
       s.tree = info.tree;
       s.tree_sha256 = info.sha256;
@@ -352,7 +542,7 @@ export class BtBlock {
   // The next (+1) or previous (-1) trace from a time that changes a node's status
   nextChange(node: number, t: bigint, dir: 1 | -1 = 1): bigint | undefined {
     const changes = (k: number) => {
-      const e = this.events[this.ticks[k].event];
+      const e = this.#store.at(this.ticks[k].event);
       return e.kind === "trace" && Array.prototype.includes.call(e.msg.node, node);
     };
     if (dir > 0) {

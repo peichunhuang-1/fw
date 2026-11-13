@@ -4,6 +4,7 @@
 // definitions from the ament index, dependencies expanded as rosbag2 does), messages cdr, so ros2 bag and
 // Foxglove read the files; channels carry fw_tap metadata, publish_time is the envelope stamp.
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -33,6 +34,11 @@ public:
     // Throws on failure (the file cannot be created or written)
     void write(std::size_t tap, const TapEndpoint& ep, std::int64_t log_time, std::int64_t publish_time,
                const std::uint8_t* data, std::size_t size);
+    // Brings what was written to the file when the open chunk is older than max_age (§4.10): an mcap chunk is
+    // written when it is full (768 KB), which a box with little data reaches after minutes, and a process that
+    // ends abnormally loses the open chunk. A box with much data fills its chunks sooner and is left as it is.
+    // Throws on failure.
+    void flush_older(std::chrono::nanoseconds max_age);
     void close();
 
     std::string path() const;

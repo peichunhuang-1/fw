@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
-import { stateJson, SUCCESS, FAILURE } from "../src/core/bt";
+import { BtBlock, stateJson, SUCCESS, FAILURE, type BtEvent, type BtEventStore } from "../src/core/bt";
 import { decompressReady } from "../src/core/decompress";
 import { McapFile, readSummary } from "../src/core/mcap";
 import { Replay } from "../src/core/replay";
@@ -336,6 +336,20 @@ test("lines and frames apart, however the socket cuts them", () => {
   }
 });
 
+test("a message that comes in many pieces is whole once, with what follows it", () => {
+  const big = new Uint8Array(5000).map((_, i) => i % 251);
+  const wire = Buffer.concat([frameBytes(7, 9n, big), Buffer.from('{"op":"long ' + "x".repeat(300) + '"}\n'),
+                              frameBytes(8, 10n, new Uint8Array([4])), Buffer.from('{"op":"end"}\n')]);
+  for (const step of [1, 3, 64, 4999, 5017]) {
+    const p = new FrameParser();
+    const got: string[] = [];
+    for (let off = 0; off < wire.length; off += step)
+      p.push(Buffer.from(wire.subarray(off, off + step)), (l) => got.push(l.length > 20 ? `line ${l.length}` : l),
+             (f) => got.push(`frame ${f.channel} ${f.logTime} ${f.data.length} ${f.data[f.data.length - 1]}`));
+    assert.deepEqual(got, ["frame 7 9 5000 230", "line 314", "frame 8 10 1 4", '{"op":"end"}'], `pieces of ${step}`);
+  }
+});
+
 // A recording's channels streamed as the box would: in file order
 async function streamed(file: string, budgets = { channel: 1 << 30, total: 1 << 30 }): Promise<LiveFile> {
   const f = await McapFile.open(file);
@@ -407,4 +421,165 @@ test("a live window within its budgets: the oldest go, a trace from its next che
   assert.ok(trimmed > 0);
   const tiny = await streamed(full, { channel: 1 << 30, total: 300 });
   assert.ok(tiny.size <= 300 || tiny.messages <= [...tiny.channels.values()].length * 2);
+});
+
+// Two blocks say the same of everything asked of them
+function sameBlock(a: BtBlock, x: BtBlock, at: string) {
+  assert.deepEqual(a.events.map((e) => [e.kind, e.stamp]), x.events.map((e) => [e.kind, e.stamp]), at);
+  assert.ok(a.events.every((e, i) => e.msg === x.events[i].msg), at);
+  assert.equal(a.origin, x.origin, at);
+  assert.deepEqual(a.segments, x.segments, at);
+  assert.deepEqual(a.gaps, x.gaps, at);
+  assert.deepEqual(a.completions, x.completions, at);
+  const shown = (t: { tick_seq: bigint; stamp: bigint; segment: number; known: boolean; clockBack: boolean }) => [t.tick_seq, t.stamp, t.segment, t.known, t.clockBack];
+  assert.deepEqual(a.ticks.map(shown), x.ticks.map(shown), at);
+  const times = new Set<bigint | undefined>([undefined, a.origin - 1n]);
+  for (const t of a.ticks) times.add(t.stamp).add(t.stamp + 1n);
+  for (const s of a.segments) times.add(s.start).add(s.end).add(s.start - 1n);
+  for (const t of times) {
+    assert.deepEqual(a.stateAt(t), x.stateAt(t), `${at} at ${t}`);
+    if (t === undefined) continue;
+    assert.equal(a.tickAt(t), x.tickAt(t), `${at} at ${t}`);
+    assert.deepEqual([a.stepFrom(t, 1), a.stepFrom(t, -1)], [x.stepFrom(t, 1), x.stepFrom(t, -1)], `${at} at ${t}`);
+    assert.deepEqual([a.nextChange(0, t, 1), a.nextChange(0, t, -1)], [x.nextChange(0, t, 1), x.nextChange(0, t, -1)], `${at} at ${t}`);
+  }
+}
+
+// Made-up traces of a 3-node tree, as a window that drops them as LiveFile does: gaps, checkpoints that agree or
+// not, activates, a clock that goes back, tree infos, traces that cannot be applied
+test("a block kept up while its events come and go is the block made of what is left", () => {
+  let seed = 12345;
+  const rnd = (n: number) => {  // mulberry32
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
+  };
+  let kept = 0, made = 0, drops = 0;
+  for (let run = 0; run < 60; run++) {
+    const cur: BtEvent[] = [];  // what is in the window
+    const slots: BtEvent[] = [];  // by number
+    let first = 0, seq = 0n, stamp = 1000n;
+    const store: BtEventStore = { get first() { return first; }, get end() { return slots.length; }, at: (n) => slots[n] };
+    const status = () => [rnd(4), rnd(4), rnd(4)];
+    const add = () => {
+      const k = rnd(20);
+      stamp += k === 0 ? -BigInt(rnd(30)) : BigInt(1 + rnd(10));
+      let e: BtEvent;
+      if (k === 1) {
+        e = { kind: "info", stamp, msg: { block: "b", tree: `t${rnd(3)}`, sha256: "", path: ["a", "b", "c"], kind: ["x", "y", "z"], parent: [-1, 0, 0] } };
+      } else if (k < 6) {
+        const activate = rnd(12) === 0;
+        if (activate) seq = 0n;
+        const same = rnd(3) > 0;  // agrees with nothing in particular: compared and counted either way
+        e = { kind: "checkpoint", stamp, msg: { tick_seq: same ? seq : seq + 1n, stamp, reason: activate ? 0 : 1 + rnd(2), status: status(),
+                                                result: status(), last_tick: [seq, 0n, seq], root_since: BigInt(rnd(2)) } };
+      } else {
+        seq += rnd(15) === 0 ? 2n : rnd(15) === 0 ? 0n : 1n;  // a trace lost, one said twice
+        const node = rnd(25) === 0 ? [7] : [0, 1, 2].filter(() => rnd(2));
+        e = { kind: "trace", stamp, msg: { tick_seq: seq, stamp, node, status: node.map(() => rnd(4)), ticked: [0, 1, 2].filter(() => rnd(3) > 0) } };
+      }
+      cur.push(e);
+      slots.push(e);
+    };
+    // The oldest goes, then what is before the next checkpoint; the only tree info left stays (LiveFile's #dropFrom)
+    const dropOne = (): BtEvent | undefined => {
+      const only = cur[0]?.kind === "info" && cur.filter((e) => e.kind === "info").length === 1;
+      if (only && cur.length < 2) return undefined;
+      const [gone] = cur.splice(only ? 1 : 0, 1);
+      if (only) slots[first + 1] = slots[first];
+      first++;
+      return gone;
+    };
+    const oldest = () => (cur[0]?.kind === "info" && cur.filter((e) => e.kind === "info").length === 1 ? cur[1] : cur[0]);
+    const drop = () => {
+      if (!dropOne()) return;
+      while (oldest() && oldest().kind !== "checkpoint") dropOne();
+    };
+    let bt: BtBlock | undefined;
+    for (let stepNo = 0; stepNo < 80; stepNo++) {
+      for (let k = rnd(6); k > 0; k--) add();
+      if (cur.length > 25) for (let k = rnd(3); k > 0; k--, drops++) drop();
+      if (rnd(8) === 0)  // nearly all of it at once: what is left begins at its last checkpoints
+        for (let n = cur.length + 1; cur.length > 2 + rnd(3) && cur.length < n; drops++) {
+          n = cur.length;
+          drop();
+        }
+      if (!cur.length) continue;
+      if (bt?.sync(store)) kept++;
+      else {
+        bt = new BtBlock("x", "b", store, true);
+        made++;
+      }
+      sameBlock(bt, new BtBlock("x", "b", [...cur], true), `run ${run}, step ${stepNo}`);
+    }
+  }
+  assert.ok(kept > made * 5 && drops > 500, `${kept} kept, ${made} made, ${drops} drops`);
+});
+
+// The window read with nothing kept: every block made anew from its channels
+function unkept(live: LiveFile): LiveFile {
+  return new Proxy(live, {
+    get: (t, k) => {
+      if (k === "btEvents") return undefined;
+      const v = Reflect.get(t, k, t);
+      return typeof v === "function" ? v.bind(t) : v;
+    },
+  });
+}
+
+test("a live window's blocks kept up as it moves are what reading it again gives", async () => {
+  const f = await McapFile.open(full);
+  const all: { order: [number, number]; c: number; p: number }[] = [];
+  for (const c of f.channels.values()) {
+    const n = f.index.get(c.id)?.length ?? 0;
+    for (let p = 0; p < n; p++) all.push({ order: f.fileOrder(c.id, p), c: c.id, p });
+  }
+  all.sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1]);
+  const msgs: { c: number; logTime: bigint; data: Uint8Array }[] = [];
+  for (const x of all) {
+    const m = await f.message(x.c, x.p);
+    msgs.push({ c: x.c, logTime: m.logTime, data: m.data });
+  }
+  let kept = 0, compared = 0, dropped = 0;
+  for (const channel of [300, 700, 2000, 1 << 30])
+    for (const every of [1, 3, 7]) {
+      const live = new LiveFile("live:test", { channel, total: 1 << 30 });
+      const chans = new Map<number, ReturnType<LiveFile["addChannel"]>>();
+      let r: Replay | undefined;
+      let before = new Map<string, unknown>();
+      let n = 0;
+      for (let round = 0; round < 3; round++)  // the recording three times over: its activates again, its clock back
+        for (const m of msgs) {
+          let ch = chans.get(m.c);
+          if (!ch) {
+            const info = f.channels.get(m.c)!;
+            const parts = info.topic.split("/");
+            const port = parts[parts.length - 1];
+            const sc: StreamChannel = { id: m.c, box: parts[3], pid: 1, kind: "output", name: info.topic, trace: /^_(trace|checkpoint|tree_info)$/.test(port),
+                                        block: parts[parts.length - 2], port, topic: info.topic, type: info.schemaName, schema: info.schemaData, encoding: "cdr" };
+            chans.set(m.c, (ch = live.addChannel(sc)));
+          }
+          live.append(ch, { channel: m.c, logTime: m.logTime, data: m.data });
+          if (++n % every) continue;
+          if (!r) r = await Replay.fromFiles([live]);
+          else await r.refresh();
+          const ref = await Replay.fromFiles([unkept(live)]);
+          const where = `budget ${channel}, every ${every}, message ${n}`;
+          assert.deepEqual(r.blocks.map((b) => b.id), ref.blocks.map((b) => b.id), where);
+          assert.deepEqual([r.start, r.end], [ref.start, ref.end], where);
+          for (const b of r.blocks) {
+            const a = b.bt, x = ref.block(b.id)!.bt;
+            if (before.get(b.id) === a) kept++;
+            sameBlock(a, x, `${where}, ${b.id}`);
+            assert.deepEqual(b.completions, ref.block(b.id)!.completions, where);
+            compared++;
+          }
+          before = new Map(r.blocks.map((b) => [b.id, b.bt]));
+        }
+      dropped += live.dropped;
+    }
+  await f.close();
+  // It was kept up (not made again each time), also while the window dropped
+  assert.ok(compared > 100 && kept > compared / 2 && dropped > 0, `${kept} of ${compared}, ${dropped} dropped`);
 });

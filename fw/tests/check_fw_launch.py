@@ -195,6 +195,32 @@ runs = os.path.join(project, "out", "runs")
 check(os.path.isdir(runs) and os.listdir(runs) == [], "an empty session folder is removed: %s" %
       (os.listdir(runs) if os.path.isdir(runs) else "no out/runs"))
 
+# fw launch itself ended from outside (§5 fw launch): SIGTERM, the terminal closed (SIGHUP), or it was killed (SIGKILL,
+# which it cannot forward: the child asks for SIGINT at its parent's death, Linux only). The graph stops with it:
+# ros2 launch gets SIGINT each time, since on SIGTERM it leaves its processes running.
+def boxes_running():
+    r = subprocess.run(["pgrep", "-f", "fw_container.*" + re.escape(project)], capture_output=True, text=True)
+    return len(r.stdout.split())
+
+
+for sig in [signal.SIGTERM, signal.SIGHUP] + ([signal.SIGKILL] if sys.platform.startswith("linux") else []):
+    p2 = subprocess.Popen([fw, "launch", graph], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    end = time.time() + 30
+    while time.time() < end and boxes_running() < 2:
+        time.sleep(0.2)
+    check(boxes_running() >= 2, "the graph runs again before %s" % sig.name)
+    time.sleep(1.0)
+    p2.send_signal(sig)
+    end = time.time() + 40
+    while time.time() < end and (p2.poll() is None or boxes_running() > 0):
+        time.sleep(0.2)
+    left = boxes_running()
+    check(p2.poll() is not None and left == 0, "%s to fw launch stops the graph (%d box process(es) left)" % (sig.name, left))
+    if p2.poll() is None:
+        p2.kill()
+    subprocess.run(["pkill", "-KILL", "-f", "fw_container.*" + re.escape(project)])
+    time.sleep(0.5)
+
 # The graph changed after the launch file was written: the boxes refuse to start
 open(graph, "w").write(graph_text + "# changed\n")
 r = subprocess.run(["ros2", "launch", launch], capture_output=True, text=True, env=env, timeout=60)

@@ -379,6 +379,7 @@ FW_REGISTER_ALGORITHM(detect,
   - **job 的跨框起跑**（M6 定案）：Flow 與資料的歷史都隨送出端行程消失，接收端若比送出端的結束還晚就緒，資料與 EOS 都收不到。因此 `mode: job` 的框在 activate 時依序：開始收資料但先不執行處理函式（跨框的 trigger / sync 訂閱也改在此時建立，所以「配對到」即代表對方能收資料）→ 等每個跨框 trigger / sync 輸出與 Flow 都配對到圖上所有接收框 → 才開始執行處理函式、啟動計時器與 driver。訂閱先於等待，框之間互相有連線也不會互等；中間框在等下游時收到的資料留在佇列。等待上限為行程框設定 `connect_timeout`（實際時間，預設 30 s），逾時則 activate 失敗（結束碼 1）並列出沒就緒的框；等待中收到停止訊號則正常結束。結束時，deactivate 後等已送出的資料與 Flow 都被確認收到（上限 `eos_timeout`，逾時記錄警告）才關閉。「每個 block 都結束」（`eos_done()`）要等所有跨框輸出的結束都已交給 Flow 才成立：結束先在 EOS 鎖內記下、鎖外才送出，若行程在兩者之間就看到全部結束而關閉，最後那筆 Flow 會因 publisher 已關而沒送出，接收端永遠等不到該輸出的 EOS（2026-11-11 修，`fw_job` 偶發卡住，main 上既有）。Flow 的狀態取得與送出在同一把鎖內依序進行：Flow 只留最後一筆（KeepLast(1)），兩個執行緒各自送出時，先取得、後送出的舊狀態會蓋掉新的（例：`relay.out` 已結束，最後一筆卻說未結束），接收端同樣永遠等下去（同日修，同一個偶發卡住的另一個原因）。latest 連線不等：其訂閱本來就在 activate 之後才建立，互等會卡住；送出端若先結束，接收端的 latest 埠沒有值，依 `ON_EOS` 的既有規則報錯而不會卡住
   - **框結束**：所有 block 結束且框閒置。`mode: service` 留在 active；`mode: job` 由 `fw_container` 依序 deactivate、cleanup 後結束，結束碼 0（全部正常）或 4（任一 block 為 error）。job 模式的 launch 檔在任一框以非零結束碼結束時停止所有框
   - 之後加入時的約束：每個 block 的收尾與 deactivate 的排空共用同一組函式（M5 的 sync / `SYNC_TIMEOUT` 兩邊同時生效）；資源的等待關係加入同一張等待圖（M4）；編譯期融合須通過同一組 EOS 測試（M7）；`lossless` 重播的 `ON_EOS` 時間戳記為最後一筆資料的時間（M3 mcap driver）
+  - 已知成本（2026-11-13 review E9，暫緩處理）：任一來源結束後（`eos_any`），每個 handler 跑完都會取全框的 `eos_mu`、把所有 block 掃到不再變化（`eos_eval`），等於所有 worker 在這裡排成一列。job 模式只影響收尾；service 模式下只要一個來源先結束（bag 播完、driver 只送有限筆），狀態會持續到停止。實測（`bench_hot eos`：4 條鏈、每條 5 個 block、4 個 worker）一個無關的 driver 結束後吞吐量剩 28%（Linux）到 36%（macOS）。可能的做法：先只在「這個 block 有上游已結束」時才呼叫，再改成只重算受影響的 block。動之前要先補齊各種結束情況的測試（`ON_EOS`、等全框靜止才結束的 block、跨框輸出），確認結束時機不變
 
 #### block 內部執行緒
 
@@ -688,6 +689,8 @@ ROS 2 topic 只能傳遞以 `.msg` 定義、有序列化程式碼的型別。以
     - 「沒有待處理工作」即 §4.3 的閒置（靜止且 tap 佇列已清空，錄製因此不會在 `lossless` 下丟資料；重播速度受錄製速度限制）：受阻資料不計入（它等的可能正是下一筆輸入，計入的話 driver 會永遠等下去）；進行中的呼叫計入（含經 `ros_service_out` 的外部呼叫）
     - 實作約束：上游送出 latest 時，排程器先更新下游處理函式是否可執行，再把上游的工作標記為完成，避免 driver 在兩者之間誤判靜止
     - `lossless` 只保證該 driver 所在行程框不丟資料；下游若在其他行程框仍可能丟棄，job 圖建議使用單一行程框
+      - 2026-11-13 補定：driver 開啟 `lossless` 時，若它有輸出跨框，執行期印一則警告（列出哪些輸出、哪個 topic，並建議放進同一框）。跨框背壓（接收框處理完才放行）是另一個案子。2026-11-13 決定：暫時只警告。跨框背壓（需要接收框回報進度的通道與在途上限，還要決定接收框沒起來時等多久）不做，修正成本太高；要不丟就把 driver 和它餵的 block 放在同一框
+      - 2026-11-13 補：接收框在跨框輸入結束（EOS）時報告丟了幾筆，一條輸入只報一次，沒丟就不報。分三類列出：路上遺失（信封序號的缺口，以及 `eos_timeout` 內沒到的）、被拒收（框未啟用、型別不符、格式錯誤）、輸入佇列滿而丟棄（列出各 block.port 的筆數）。數字是最終值：輸入結束後不會再有資料，且輸入沒有 fan-in。`latest` 輸入只留最新一筆，不算丟失。發送端的啟動警告改為指向這則報告
     - `lossless` 強制使用模擬時間：真實時間下 `PERIOD` 會持續產生工作，行程框永遠不會靜止
     - 文件說明：`lossless` 重播時各 block 都跑完才送下一筆，執行時序與現場不同（現場會丟資料、會有處理延遲），適合驗證演算法結果，不適合評估即時效能
   - **送出順序**：多個 topic 依 **bag 記錄時間**（接收時間）排序送出，重現現場的到達順序與延遲（如 GNSS 晚到的量測）；送出的 `Msg<T>` 信封時間戳記仍依上方「時間戳記來源」規則
@@ -1028,6 +1031,7 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
 - **mcap 錄製**：
   - 行程框設定 `tap_record: true` / `false`（M9 S1 起；M4 S6 的 `out://` URI 寫法為載入錯誤，訊息指出改法）：錄製檔固定為 `out/runs/<session>/<box>-<run>.mcap`（session、檔名規則見 §6 M9 R1、R2、S1-9、S1-10；放其他磁碟以 symlink）；寫到 `.partial`，關檔時改名；每次 configure 後第一筆錄製時建檔，建檔時寫入 metadata `fw_run` 與 attachment（圖檔、樹檔、manifest 片段，S1-11），cleanup 時關閉並寫入索引；沒有錄製就不建檔。session 不可用（`FW_SESSION` 的資料夾不存在）時報錯、不錄製，publish 照常。錄製本身維持 tap 執行緒的實作；plugin 路徑可用 `{session}`
   - zstd chunk 壓縮；行程異常結束時已寫入的 chunk 可用 `mcap recover` 救回
+    - 2026-11-13 補定（長測發現：跑 30 秒後 SIGKILL，低流量的框救回 0 筆）：chunk 的收尾條件是「寫滿 768 KB」或「開啟超過 1 秒」先到者為準。流量大的框先寫滿，檔案與原本相同；流量小的框每秒收尾一次，異常結束最多丟最後約 1 秒。由 tap 執行緒約每 100 ms 檢查（`Container::Options::tap_tick` → `TapRecorder::flush_older`）；錄製檔改由自己的 sink 直接寫 `.partial` 的 fd（mcap 內建的檔案 sink 無法要求 flush）。只做到寫入核心（行程崩潰不丟），沒有 fsync（整機斷電仍可能丟）。1 秒目前是常數 `kRecordingChunkAge`，是否開放成圖檔的鍵待定
   - schema 為 `ros2msg`：由 ament index 讀 `share/<pkg>/msg/*.msg`，遞迴展開依賴型別（與 rosbag2 相同的 `MSG: pkg/Type` 格式）；找不到定義時照常錄製並警示一次（Foxglove 無法解碼）
   - `log_time` 為寫入當下的 ROS 時鐘、`publish_time` 為信封時間戳記（為負時寫 0 並計入 `stamp_invalid`），`sequence` 每個 channel 遞增；channel metadata 標示 `fw_tap=1`、`fw_box`、`fw_block`、`fw_port`、`fw_type`（埠型別），檢視另標 `fw_view=1`（重播時據此以 `publish_time` 為信封時間戳記，並拒絕把檢視當原型別重播，§4.7）；訊息內容（含 `header`）原樣錄製，不覆寫
   - 多個行程框各自一個檔案，重播時以 `file: [a.mcap, b.mcap]` 合併（§4.7）；執行中新開的 tap 在已開啟的檔案新增 channel
@@ -1063,6 +1067,7 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
   - **誰需要誰確保**：每個 `fw_container` 在 configure 時確保 agent 在跑（不存在就在背景啟動，保持連線）；`fw params`、編輯器亦同。崩潰記錄（S8）必須事先在場，因此不能只在有請求時才啟動。agent 掛掉時容器偵測到斷線即重新啟動並重連；單一實例以鎖檔保證；socket 為 `$XDG_RUNTIME_DIR/fw/agent.sock`，只有本人可讀寫
   - 容器不依賴 agent 也能執行（重新啟動只讀 YAML），agent 只負責線上修改、存檔與崩潰記錄（重啟由 `fw_container` 外層執行，§5）
   - **結束條件**：沒有任何連線、而且手上沒有待辦（進行中的檔案寫入），兩者同時成立持續 60 秒才結束；倒數中有人連線或出現新待辦即取消，條件再次成立時重新計時。結束時先關閉監聽 socket、釋放鎖檔再退出，此時來連線的一方連不上，自行啟動新的 agent
+    - 2026-11-13 補定（review P10）：判定到期後、真的離開前，再以不等待的 `poll` 看一次監聽 socket；有連線在等（在最後一次 `poll` 之後連進來、還在 backlog 裡）就接下來並取消離開，否則關閉 socket 時它會被丟掉，客戶端看到的是「連上了，卻讀到 EOF」，也不會去啟動新的 agent。這只把空窗從最多 1 秒縮到幾微秒，所以一次性的客戶端還要自己補一次：`fw` 的 agent 請求（`fw params`、`fw data`）在讀到第一個回覆前連線被關掉時，重新連線（必要時啟動新的 agent）再送一次，只重試一次；連線還開著但沒有回覆（逾時）不重試。框的 `AgentLink` 本來就會重連。editor、viewer 沒有改（它們長時間連著，打開時剛好撞上的機率很低）
   - **崩潰的判斷不靠時間**：正常結束前容器先告知 agent，沒告知就斷線即崩潰（作業系統在行程結束時關閉其 socket），agent 立即處理；卡住而未崩潰屬 watchdog（§8）
   - 協定：unix socket 上一行一個 JSON 訊息（解析用 yaml-cpp）。容器連上後回報持有的 URI（路徑、片段、參數型別），agent 把暫存層的變動推給持有該 URI 的容器；多個客戶端時後寫覆蓋，每次變動推給所有連線中的客戶端
   - 每個框只疊上它連線期間被 set 的暫存（框連上時回報已套用的值，agent 依此記錄、重啟後亦可重建）：後來才啟動的框不因別人 commit / discard 而套用它啟動時沒有的暫存，與「啟動只讀 YAML」一致
@@ -1676,6 +1681,7 @@ Sequence (root)                                      ← tick once per matched f
 - **`fw_container`**：`fw_container --graph <file> --box <name> [--autostart]`。讀圖並推出專案根目錄 → 依 ament index 與 manifest 載入全圖用到的 `.so` → 整張圖的載入時檢查（錯誤即以結束碼 1 離開）→ 建立 LifecycleNode（依 `use_sim_time`）→ MultiThreadedExecutor（每個 subscription / service 各一個 callback group；executor 的執行緒由 `fw_container` 自己建立（沿用 MultiThreadedExecutor 的 `run`），全部建好才 configure，建好的時點是確定的、不靠逾時或計數；否則同時建立的執行緒會被 configure 時偵測算到 block 頭上）。SIGINT / SIGTERM 時 deactivate → cleanup → shutdown，結束碼 0；deactivate 超過 `stop_timeout` 時結束碼 3（需重啟整個行程，§5 生命週期）。M4 S8 起分為外層（監看、重啟、轉送訊號）與內層（`--child`，實際的行程框），`on_crash` 停止重啟時結束碼 5（§5「行程框監看」）
 - **`fw manifest`**（不帶參數）：依 `AMENT_PREFIX_PATH` 合併所有登記 `fw_blocks` 的 package，輸出 `{"fw_manifest": 1, "packages": [...]}`；同名 block 出現在兩個 package 時結束碼 1
 - **`fw launch` 的停止**：`ros2 launch` 是 `fw launch` 的子行程（自己的行程群組），`fw launch` 收到 SIGINT / SIGTERM 時轉送給它；啟動它時把 SIGINT / SIGTERM 恢復為預設處理（shell 的背景工作、`nohup` 等繼承「忽略 SIGINT」，Python 的 `ros2 launch` 繼承後會忽略轉送的停止）
+  - 2026-11-13 補定（長測發現）：`fw launch` 收到 SIGINT、SIGTERM、SIGHUP（終端機關閉、SSH 斷線）一律以 **SIGINT** 送給 `ros2 launch`：Humble 的 `ros2 launch` 只有 SIGINT 會依序停止子行程，收到 SIGTERM 會直接結束並留下所有框。啟動時 SIGHUP 已被忽略（`nohup`）則維持忽略。Linux 上以 fork + `prctl(PR_SET_PDEATHSIG, SIGINT)` + exec 啟動 `ros2 launch`，`fw launch` 被 SIGKILL 時圖也會停；macOS 無此機制，維持 `posix_spawn`。`fw_launch` 測試涵蓋 SIGTERM、SIGHUP、SIGKILL
 - **`fw bt import <xml> <dir>` / `fw bt export <tree.yaml>`**（M8 S5）：BT.CPP XML 與樹檔互轉，規則見 §4.13「BT.CPP XML 互通」
 - **`fw check <graph>`**：只做解析與整張圖的載入時檢查，不啟動；供 CI 與 `fw launch` 產生前使用。`fw check --json <graph>`（M6）輸出結構化診斷、可由 stdin 讀內容，供編輯器使用（§4.9）
 - **行程框優先權**（`priority`）：
@@ -2183,6 +2189,7 @@ S5 實作時另定（2026-11-12，待確認）：
 - **框端預算**：每 channel 16 MB 固定（不開放設定）；VS Code 設定只管 viewer 視窗（`fw.viewer.live.channelBudgetMB` 16、`fw.viewer.live.totalBudgetMB` 256）。agent 讀 socket 的緩衝改為 64 KB；收到一半的 frame 時，box 連線的緩衝上限放寬到 16 MB + 一個 frame
 - **視窗**：
   - 每 500 ms 有新資料才重建一次（BT 重建走過整個視窗；trace 解碼一次就留著），重送頁面的 init，曲線重算
+    - 2026-11-13 補定（review E6）：BT 的時間軸改為跟著視窗更新，不再每次走過整個視窗。`LiveFile` 為每個行為 block 保留一份依到達順序排列的事件（`btEvents`），`BtBlock.sync` 只處理新到的事件與從前端丟掉的事件；丟掉前段後，留下的那一段從它的第一個 checkpoint 接續，結果與整個重建相同（單元測試以隨機事件與 fixture 逐項比對）。無法接續時（剩下的部分從 trace 開始、有訊息解不開）整個重建。實測 16 MB 的視窗（約 18 萬筆事件）每次更新由約 137 ms 降到約 2 ms。重送頁面的 init 與曲線重算不變
   - 一張圖一個即時面板；同一個 topic 在重連或框重啟後接在原本的 channel 後面
   - trace 修剪時保留最新的 tree info，丟到下一個 checkpoint 為止
 - **跟隨**：seek、步進、跳 root、播放都會停止跟隨；「back to live」回到最新
@@ -2289,8 +2296,10 @@ S6 實作時另定（2026-11-12，待確認）：
 | P4 | VS Code suite 的合成拉線沒寫入檔案，`until` 逾時（`a wire writes an edge...`、`a resource from the palette, wired...`） | 全套約 1/10，單跑 6/6 通過（2026-11-05 起） | 未查明；不知道真的滑鼠會不會遇到。單次失敗不要當成新的回歸 |
 | P5 | `threads` 測試失敗：macOS `process_check_catches_later_threads`（thread-budget log 計數）、Linux `threads_created_at_configure_are_named`（`configure_created == 2`） | 都只在 `ctest -j6` 全套時各一次（2026-11-11），單跑皆通過 | 未調查；計算行程執行緒數對負載敏感，再出現就看該測試的時序假設 |
 | P6 | `fw_launch` 只列出 `front` 一個框（資料其實已流經 front 與 back） | Linux 全套一次（2026-11-11），單跑 20/20 | 測試端已改（自己的 `XDG_RUNTIME_DIR` + `FW_AGENT_BIN`，15 s 內重新 subscribe 到兩框都出現），但根因未證實：可能是共用 agent，或 back 的 AgentLink hello 與 agent 啟動競速 |
-| P7 | `behavior` 的 `checkpoints_and_key_resends` 在 `test_behavior.cpp:757` `CHECK(resync)` 失敗：佇列滿丟資料後，50 個 tick 內沒收到 RESYNC checkpoint | Linux 全套一次（M9 S3，2026-11-11）；fwdev 單跑 2/20、再 1/≤30 失敗；macOS 全套通過 | 未查明。三個 trace tap 都有 `t->bt`，丟掉時會設 `resync`，補送的 checkpoint 被丟也會再設（S1-4）。測試的 checkpoint 週期是 5 ns，所以每個 tick 都有 period checkpoint；疑點是丟資料迴圈結束時輸入佇列裡還有 tick、`idle()` 的時序，或 `resync` 在 RESYNC checkpoint 推進佇列前就被另一條路徑清掉（`tree_taps` 的 tap_on 分支、activate） |
-| P8 | `period` 的 `simulated_time_runs_and_pauses` 在 `test_period.cpp:128` 失敗：模擬時鐘以 1 ms 步進推 100 ms 時，10 ms `PERIOD` 的 10 筆都有，但 stamp 不是 10 ms 的整數倍 | macOS `ctest -j8` 全套一次（M9 S6，2026-11-12）；單跑 5/5、隨後全套 109/109 皆過 | 未查明。與 S6 的改動無關（S6 不改 C++ 執行時）。疑點：負載下 `b.set()` 每 1 ms 推一次，tick 排程讀到的是推進到一半的時刻（觸發判斷與 stamp 取值不是同一次讀時鐘） |
+| P7 | `behavior` 的 `checkpoints_and_key_resends` 在 `test_behavior.cpp:757` `CHECK(resync)` 失敗：佇列滿丟資料後，50 個 tick 內沒收到 RESYNC checkpoint | Linux 全套一次（M9 S3，2026-11-11）；fwdev 單跑 2/20、再 1/≤30 失敗；macOS 全套通過 | **已查明，測試本身的問題（2026-11-13）**：`tap_queue` 是 2，丟資料後每個 tick 送 3 筆（`_key/s`、`_trace`、補送的 checkpoint），checkpoint 只在 tap 執行緒恰好於其間取走一筆時才進得去；旗標保留、下個 tick 再試（符合 S1-4），測試只給 50 個 tick。fwdev 插樁實測 150 次：平均 15.3 個 tick 才成功，失敗 6 次（4%）。執行期不用改。測試已改：補送階段先關掉 `nav/s` 的 key tap，每個 tick 只剩 2 筆；修改後 fwdev 連跑 100/100 通過 |
+| P8 | `period` 的 `simulated_time_runs_and_pauses` 在 `test_period.cpp:128` 失敗：模擬時鐘以 1 ms 步進推 100 ms 時，10 ms `PERIOD` 的 10 筆都有，但 stamp 不是 10 ms 的整數倍 | macOS `ctest -j8` 全套一次（M9 S6，2026-11-12）；單跑 5/5、隨後全套 109/109 皆過 | **推定為測試與計時器執行緒的競速（2026-11-13，未以實驗重現）**：非 `catchup` 的 tick 以計時器執行緒當下讀到的 ROS 時間為 stamp（§4.3），測試每 1 ms 推一次時鐘且不等該執行緒，負載高時讀到的是後面幾步。測試已改為斷言 stamp 落在該週期內。另一個選項（未採用，待決）：沒有漏拍時 stamp 用排定時間，讓模擬時間下的 `PERIOD` 可重現 |
+| P9 | `agent` 測試中止（Subprocess aborted）：`a_viewer_watches_a_stream_while_anybody_watches` 一開始丟出未攔截的 `YAML::InvalidNode: first invalid key: "boxes"` | macOS 與 Linux 都有，機器忙時較常見：負載下新版 5/51、長測結束時的 Linux 全套 1 次（舊版程式） | **已查明並修正，測試輔助程式的問題（2026-11-13）**：`Viewer::reply()` 以 `r = *it` 取出回覆後 `lines.erase(it)`；`YAML::Node` 是參考語意，`erase` 把下一行指定到被刪的位置時連 `r` 一起改掉，所以 agent 的推送（`box_up`、`tappable`）剛好緊跟在回覆後面時，回傳的是那則推送。診斷輸出 4 次都印出帶 `op` 的推送，連線未關。改為 `YAML::Clone(*it)`，沒有回覆時印出原因；修改後負載下 60/60、fwdev 全套 132/132 通過。執行期不用改 |
+| P10 | `fw_agent` 閒置到期離開的瞬間連進來的客戶端：連線成功，但沒有任何回覆（讀到 EOF） | 小實驗（2026-11-13）：閒置 1 秒的 agent，在到期前後 10 ms 內連線，舊版 7/80、新版 5/200 | **已修（2026-11-13）**：原因是 `Agent::run` 在最後一次 `poll` 回來後判定閒置就返回，之後才關監聽 socket，這段時間進到 backlog 的連線被丟掉。修法見 §4.11「結束條件」：agent 離開前再看一次 backlog，`fw` 的 agent 請求在第一個回覆前被關掉時重連一次。驗證：同一個小實驗 macOS 與 Linux 各 0/200；新測試 `fw_asks_again_when_the_agent_leaves_with_its_connection_unread`（假的 agent 只 listen 不 accept，等 `fw params diff` 進 backlog 後關掉），舊的客戶端失敗、新的通過。editor、viewer 沒有改 |
 
 ---
 

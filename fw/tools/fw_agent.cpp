@@ -91,6 +91,7 @@ constexpr std::size_t kStatsBacklogLimit = 1024 * 1024;
 struct Client {
     int fd = -1;
     std::string buf;
+    std::size_t buf_off = 0;  // read so far by handle_lines, erased when it returns
     std::string out;   // written as the socket takes it
     bool busy = false;  // its `set` waits for the boxes: its next requests wait too, so answers keep their order
     std::string role;  // "box" after its hello; otherwise a request
@@ -225,6 +226,17 @@ public:
             if (!clients_.empty()) {
                 idle_since = std::chrono::steady_clock::now();
             } else if (std::chrono::duration<double>(std::chrono::steady_clock::now() - idle_since).count() >= idle_s_) {
+                // One that connected since the poll waits in the backlog, and would be dropped when the socket
+                // closes: it is taken and served instead (review P10). What connects after this check, until
+                // main closes the socket, is still lost: its client tries again (fw's agent_request).
+                pollfd l{listen_, POLLIN, 0};
+                if (::poll(&l, 1, 0) > 0 && (l.revents & POLLIN)) {
+                    accept_one();
+                    if (!clients_.empty()) {
+                        idle_since = std::chrono::steady_clock::now();
+                        continue;
+                    }
+                }
                 log("no connection for " + std::to_string(static_cast<int>(idle_s_)) + " s and nothing to do: exiting");
                 return;
             }
@@ -273,7 +285,16 @@ private:
 
     void handle_lines(Client& c) {
         fw::detail::StreamMessage msg;
-        while (c.fd >= 0 && !c.busy && fw::detail::take_message(c.buf, msg)) {
+        // What is read stays in c.buf until the loop ends (one erase for all of it). c.buf_off is the client's, not
+        // a local: a request handled here may come back to this client's lines (run_waiting_requests).
+        struct Consumed {
+            Client& c;
+            ~Consumed() {
+                c.buf.erase(0, c.buf_off);
+                c.buf_off = 0;
+            }
+        } consumed{c};
+        while (c.fd >= 0 && !c.busy && fw::detail::take_message(c.buf, c.buf_off, msg)) {
             if (msg.frame) {
                 if (c.role == "box") stream_frame(c, msg);
                 continue;

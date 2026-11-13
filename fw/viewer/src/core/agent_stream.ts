@@ -56,17 +56,32 @@ type Reply = Record<string, unknown> & { ok?: boolean; error?: string };
 
 // Splits what came into lines and frames (fw/include/fw/detail/stream_queue.hpp)
 export class FrameParser {
-  #buf: Buffer = Buffer.alloc(0);
+  // What came without making a whole message, in pieces: they are joined once the message can be whole (joining
+  // on every piece copies a large frame once per piece)
+  #parts: Buffer[] = [];
+  #size = 0;
+  #need = 0;      // bytes the pending frame takes in all; 0: not known yet, or a line
+  #line = false;  // the pending bytes are a line without its end
   push(chunk: Buffer, line: (text: string) => void, frame: (f: StreamFrame) => void) {
-    this.#buf = this.#buf.length ? Buffer.concat([this.#buf, chunk]) : chunk;
+    let b = chunk;
+    if (this.#size) {
+      this.#parts.push(chunk);
+      this.#size += chunk.length;
+      if (this.#need ? this.#size < this.#need : this.#line && chunk.indexOf(10) < 0) return;
+      b = Buffer.concat(this.#parts, this.#size);
+    }
     let off = 0;
-    const b = this.#buf;
+    this.#need = 0;
+    this.#line = false;
     for (;;) {
       if (off >= b.length) break;
       if (b[off] === 0) {
         if (b.length - off < 5) break;
         const len = b.readUInt32LE(off + 1);
-        if (b.length - off < 5 + len) break;
+        if (b.length - off < 5 + len) {
+          this.#need = 5 + len;
+          break;
+        }
         const channel = b.readUInt32LE(off + 5);
         const logTime = b.readBigInt64LE(off + 9);
         // A copy: the frame outlives this buffer
@@ -75,12 +90,17 @@ export class FrameParser {
         off += 5 + len;
       } else {
         const nl = b.indexOf(10, off);
-        if (nl < 0) break;
+        if (nl < 0) {
+          this.#line = true;
+          break;
+        }
         line(b.toString("utf8", off, nl));
         off = nl + 1;
       }
     }
-    this.#buf = off ? b.subarray(off) : b;
+    const rest = off ? b.subarray(off) : b;
+    this.#parts = rest.length ? [rest] : [];
+    this.#size = rest.length;
   }
 }
 

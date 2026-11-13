@@ -55,26 +55,37 @@ struct StreamMessage {
     std::size_t payload = 0;    // offset of the payload in raw
 };
 
-// Takes the next whole message off buf; false: none yet
-inline bool take_message(std::string& buf, StreamMessage& m) {
-    if (buf.empty()) return false;
-    if (buf[0] == '\0') {
-        if (buf.size() < 5) return false;
-        const std::size_t len = get_le(buf.data() + 1, 4);
-        if (len < 12 || buf.size() < 5 + len) return false;
+// Reads the next whole message of buf at off and moves off past it; false: none yet. Nothing is removed from buf:
+// a caller taking many messages erases what it read once, at the end (erasing per message is quadratic in the
+// number of buffered messages).
+inline bool take_message(const std::string& buf, std::size_t& off, StreamMessage& m) {
+    if (off >= buf.size()) return false;
+    const std::size_t left = buf.size() - off;
+    if (buf[off] == '\0') {
+        if (left < 5) return false;
+        const std::size_t len = get_le(buf.data() + off + 1, 4);
+        if (len < 12 || left < 5 + len) return false;
         m.frame = true;
-        m.raw.assign(buf, 0, 5 + len);
-        m.channel = static_cast<std::uint32_t>(get_le(buf.data() + 5, 4));
-        m.log_time = static_cast<std::int64_t>(get_le(buf.data() + 9, 8));
+        m.raw.assign(buf, off, 5 + len);
+        m.channel = static_cast<std::uint32_t>(get_le(buf.data() + off + 5, 4));
+        m.log_time = static_cast<std::int64_t>(get_le(buf.data() + off + 9, 8));
         m.payload = kStreamHeader;
-        buf.erase(0, 5 + len);
+        off += 5 + len;
         return true;
     }
-    const auto nl = buf.find('\n');
+    const auto nl = buf.find('\n', off);
     if (nl == std::string::npos) return false;
     m.frame = false;
-    m.line.assign(buf, 0, nl);
-    buf.erase(0, nl + 1);
+    m.line.assign(buf, off, nl - off);
+    off = nl + 1;
+    return true;
+}
+
+// Takes the next whole message off buf; false: none yet
+inline bool take_message(std::string& buf, StreamMessage& m) {
+    std::size_t off = 0;
+    if (!take_message(buf, off, m)) return false;
+    buf.erase(0, off);
     return true;
 }
 

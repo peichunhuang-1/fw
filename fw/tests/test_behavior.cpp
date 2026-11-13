@@ -745,7 +745,12 @@ TEST_CASE(checkpoints_and_key_resends) {
     }
     gate_cv.notify_all();
     CHECK(b.idle());
-    // The next ticks owe a checkpoint until one is queued (with a queue of 2 even a tick's own items can fill it)
+    // The key tap goes off: a tick then sends its trace and the checkpoint it owes, which fit the queue of 2. With
+    // the key's value as a third item the checkpoint was queued only when the tap thread took one in between, and
+    // 50 ticks were sometimes not enough (plan §8 P7).
+    CHECK(b.c->set_key_tap("nav/s", false, false).empty());
+    CHECK(b.idle());
+    // The next ticks owe a checkpoint until one is queued
     bool resync = false;
     for (int k = 0; k < 50 && !resync; ++k) {
         b.push("nav.a", 5, 1000 + k);

@@ -261,6 +261,8 @@ struct TapRt {
     BehaviorRt* bt = nullptr;
     bool bt_info = false;
     TapEndpoint ep;                  // flags below are the current ones
+    mutable TapEndpoint sink_ep;     // ep with one item's destinations, as the sinks get it (tap thread only)
+    mutable bool sink_ep_set = false;
     const WireCodec* codec = nullptr;
     std::atomic<bool> record{false}, publish{false};
     std::atomic<bool> stream{false};  // to fw_agent (§6 M9 L1)
@@ -622,6 +624,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::function<void(std::size_t, const AnyMsg&)> ros_egress;
     std::function<std::function<void()>(std::size_t, const AnyMsg&, RosCallDone)> ros_call;
     std::function<void(std::size_t, const TapEndpoint&, const AnyMsg&, const std::uint8_t*, std::size_t)> tap_sink;
+    std::function<void()> tap_tick;
     std::mutex stream_mu;  // held while stream_sink runs
     std::function<void(const Container::StreamItem&)> stream_sink;
 
@@ -741,6 +744,43 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         }
         const char* tag = s == Severity::error ? "error" : s == Severity::warning ? "warn" : "info";
         std::cerr << "[fw:" << box_name << "] [" << tag << "] " << msg << "\n";
+    }
+
+    // A cross-box input ended (EOS): what of it this box lost, said once, so a replay that lost data across boxes
+    // says how much (§4.7 lossless covers the driver's own box only). The counts are final: nothing more comes on
+    // that input, and an input has no other source (no fan-in). A latest input keeps only the newest: not loss.
+    // Caller holds blocks_mu.
+    void warn_remote_loss(std::size_t remote_in) const {
+        if (remote_in >= model.remote_in.size() || model.remote_in[remote_in].latest) return;
+        auto rin = std::atomic_load(&this->rin);
+        std::uint64_t way = 0, away = 0, queues = 0;
+        if (remote_in < rin->size()) {
+            const auto& r = (*rin)[remote_in];
+            way = r.lost.get();
+            away = r.not_active.get() + r.type_mismatch.get() + r.malformed.get();
+        }
+        std::string where;
+        for (const auto& t : model.remote_in_targets[remote_in]) {
+            const auto& tb = *blocks[t.block];
+            if (t.port >= tb.in.size()) continue;
+            const auto d = tb.in[t.port].dropped.get();
+            if (d == 0) continue;
+            queues += d;
+            where += std::string(where.empty() ? "" : ", ") + tb.name + "." + tb.in[t.port].name + " " + std::to_string(d);
+        }
+        const auto total = way + away + queues;
+        if (total == 0) return;
+        std::string parts;
+        auto part = [&parts](std::uint64_t n, const std::string& what) {
+            if (n) parts += std::string(parts.empty() ? "" : "; ") + std::to_string(n) + " " + what;
+        };
+        part(way, "lost on the way (sequence gaps, or not arrived within eos_timeout)");
+        part(away, "turned away (box not active, wrong type or malformed)");
+        part(queues, "dropped by full input queues (" + where + ")");
+        emit(Severity::warning, "input " + model.remote_in[remote_in].topic + " ended; box '" + box_name + "' lost " +
+                                    std::to_string(total) + " of its message(s) (received " +
+                                    std::to_string(remote_in < rin->size() ? (*rin)[remote_in].received.get() : 0) +
+                                    "): " + parts);
     }
 
     // ---- scheduling (§4.3) ----
@@ -3478,7 +3518,22 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         TapItem it;
         std::uint64_t pos = 0;
         std::uint64_t discarded = 0;
+        SteadyTime next_tick = Steady::now();
+        bool tick_logged = false;
         for (;;) {
+            if (tap_tick) {  // between messages, also while none come (the wait below is short)
+                const SteadyTime now = Steady::now();
+                if (now >= next_tick) {
+                    next_tick = now + std::chrono::milliseconds(100);
+                    try {
+                        tap_tick();
+                    } catch (const std::exception& e) {
+                        if (!std::exchange(tick_logged, true))
+                            emit(Severity::error, std::string("the recording could not be brought to its file: ") +
+                                                      e.what() + " (further failures are not logged)");
+                    }
+                }
+            }
             if (tq.pop(it, pos)) {
                 const bool drop = pos < tq_discard.load(std::memory_order_acquire);  // deactivate gave up on it
                 if (drop) {
@@ -3505,7 +3560,12 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
 
     // A serialized tapped message to its destinations: the recorder / publisher (tap_sink), and the stream (§6 M9 S5-8)
     void sink(const TapRt& t, const TapItem& it, const AnyMsg& msg, const std::vector<std::uint8_t>& bytes) {
-        TapEndpoint ep = t.ep;
+        // ep is fixed once the tap exists: its strings are copied once, not for every message
+        if (!t.sink_ep_set) {
+            t.sink_ep = t.ep;
+            t.sink_ep_set = true;
+        }
+        TapEndpoint& ep = t.sink_ep;
         ep.record = it.record && recording_on.load(std::memory_order_relaxed);  // no session: publish only
         ep.publish = it.publish;
         ep.stream = it.stream;
@@ -3516,12 +3576,25 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             stream_sink({t.index, &ep, t.skind, &t.sname, t.bt != nullptr, clock->now().ns, bytes.data(), bytes.size()});
     }
 
+    // The serialized message of the tap thread: one buffer for all of them. A large one (a map, a point cloud) is
+    // given back afterwards, so the thread never keeps more than kTapBytesKept between messages.
+    static constexpr std::size_t kTapBytesKept = 1 << 20;
+    std::vector<std::uint8_t> tap_bytes;
+    struct TapBytes {
+        explicit TapBytes(std::vector<std::uint8_t>& b) : bytes(b) {}
+        ~TapBytes() {
+            if (bytes.capacity() > kTapBytesKept) std::vector<std::uint8_t>().swap(bytes);
+        }
+        std::vector<std::uint8_t>& bytes;
+    };
+
     void write_tap(const TapItem& it) {
         TapRt& t = *it.tap;
         if (t.res) return write_resource_tap(it);
         if (it.msg.stamp.ns < 0) t.stamp_invalid.add();
         try {
-            std::vector<std::uint8_t> bytes;
+            TapBytes scratch(tap_bytes);  // the tap thread's buffer, used again for the next message
+            std::vector<std::uint8_t>& bytes = scratch.bytes;
             t.codec->to_cdr(
                 it.msg.data.get(), nullptr,
                 [](void* c, const std::uint8_t* d, std::size_t n) { static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n); },
@@ -3579,7 +3652,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         }
         if (stamp.ns < 0) t.stamp_invalid.add();
         try {
-            std::vector<std::uint8_t> bytes;
+            TapBytes scratch(tap_bytes);  // the tap thread's buffer, used again for the next message
+            std::vector<std::uint8_t>& bytes = scratch.bytes;
             t.codec->to_cdr(
                 obj.get(), nullptr,
                 [](void* c, const std::uint8_t* d, std::size_t n) { static_cast<std::vector<std::uint8_t>*>(c)->assign(d, d + n); },
@@ -4414,7 +4488,23 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (core_->clock_sink) core_->clock_sink(t);
             core_->kick_timer();  // in this box at once (PERIOD, input_timeout)
         }
-        void set_lossless(bool on) override { core_->replay_lossless = on; }
+        void set_lossless(bool on) override {
+            core_->replay_lossless = on;
+            if (!on) return;
+            // lossless waits for this box only (§4.7): what goes to another box is sent as fast as this one is
+            // done, and the other box's queues drop what it cannot take. Said here, since nothing else shows it.
+            std::string outs;
+            for (std::size_t j = 0; j < b_->remote.size(); ++j)
+                if (b_->remote[j])
+                    outs += std::string(outs.empty() ? "" : ", ") + "'" + b_->desc->outputs[j].name + "' (" +
+                            core_->model.remote_out[*b_->remote[j]].topic + ")";
+            if (!outs.empty())
+                core_->emit(Severity::warning,
+                            "driver '" + b_->name + "' replays lossless, but its output " + outs + " goes to another box: "
+                            "lossless waits only for box '" + core_->box_name + "', so the other box may drop data (it says "
+                            "how much when that input ends; see also its input statistics). For a replay that loses nothing, put the driver and the blocks "
+                            "it feeds in one box");
+        }
 
     protected:
         AnyMsg params_any() const override {  // its PARAMS port (§4.8)
@@ -4959,6 +5049,7 @@ Container::Container(GraphSpec graph, Options options) : core_(std::make_shared<
     core_->ros_egress = std::move(options.ros_egress);
     core_->ros_call = std::move(options.ros_call);
     core_->tap_sink = std::move(options.tap_sink);
+    core_->tap_tick = std::move(options.tap_tick);
     core_->health_changed = std::move(options.health_changed);
     core_->remote_output_ended = std::move(options.remote_output_ended);
     core_->eos_done_cb = std::move(options.eos_done);
@@ -5592,6 +5683,7 @@ void Container::remote_input_ended(std::size_t remote_in) {
             if (t.port < tb.in.size()) c.mark_upstream_ended(tb.in[t.port]);
         }
     }
+    c.warn_remote_loss(remote_in);
     c.eos_dispatch(n);
     c.eos_eval();
 }
