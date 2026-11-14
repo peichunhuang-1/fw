@@ -74,6 +74,9 @@ struct WaitGraph {
     std::vector<std::vector<std::size_t>> waits;
     std::vector<char> never;             // nodes that are never done: a ROS input's, a ros_service_in's
     std::vector<std::size_t> block_end;  // per block: its end node
+    // Per block: it ends by the sources rule (no handler of it waits for an upstream or a caller), in a box that
+    // has trigger sources: once they ended and the box is quiescent
+    std::vector<char> by_sources;
     std::size_t add(std::string name) {
         names.push_back(std::move(name));
         waits.emplace_back();

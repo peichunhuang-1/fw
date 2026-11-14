@@ -215,6 +215,11 @@ Status ft_flaky(fw::Context& ctx, fw::Msg<int> x, int& y) {
     y = *x;
     return Status::SUCCESS;
 }
+std::atomic<int> until_calls{0};
+Status ft_until(fw::Msg<int> x, int& y) {  // fails every fifth time: what stops a loop around it
+    y = *x;
+    return ++until_calls % 5 == 0 ? Status::FAILURE : Status::SUCCESS;
+}
 struct FtHold {  // RUNNING for ever: the block's end halts it, and the halt sends cmd
     Status start() { return Status::RUNNING; }
     Status running() { return Status::RUNNING; }
@@ -286,6 +291,7 @@ FW_REGISTER_BT_ACTION(ft_fwd, INPUTS(("x", int, latest)), OUTPUTS(("y", int)));
 FW_REGISTER_BT_ACTION(ft_see, INPUTS(("x", int, latest), ("c", int, latest)), OUTPUTS(("y", int)));
 FW_REGISTER_BT_ACTION(ft_wr, RESOURCES(("map", Map, write)));
 FW_REGISTER_BT_ACTION(ft_flaky, INPUTS(("x", int, latest)), OUTPUTS(("y", int)));
+FW_REGISTER_BT_ACTION(ft_until, INPUTS(("x", int, latest)), OUTPUTS(("y", int)));
 FW_REGISTER_BT_ACTION_CLASS(FtHold, OUTPUTS(("cmd", int)), ON_START(&FtHold::start), ON_RUNNING(&FtHold::running),
                             ON_HALTED(&FtHold::halted, EMITS("cmd")));
 #define FUZZ_WQ QUEUE(8192, drop_newest)
@@ -607,13 +613,14 @@ TEST_CASE(random_graphs_end_and_lose_nothing) {
 namespace {
 
 // A fixed graph with one worker: whether its box ends in time, and what its Sink blocks got
-bool ends(fw::GraphSpec& g, int items, int* got) {
+bool ends(fw::GraphSpec& g, int items, int* got, int gap_us = 0, std::vector<std::string>* warnings = nullptr) {
     static Project project;
     g.root = project.root.string();
     g.box("box").workers = 1;
     g.box("box").resources["m"].type = "test/FuzzMap";
     drv_count[0] = items;
-    drv_delay_us[0] = drv_gap_us[0] = 0;
+    drv_delay_us[0] = 0;
+    drv_gap_us[0] = gap_us;
     ++fuzz_round;
     sink_got = 0;
     fw::Container::Options o;
@@ -621,6 +628,8 @@ bool ends(fw::GraphSpec& g, int items, int* got) {
     fw::Container c(g, o);
     const auto report = c.validate();
     for (const auto& e : report.errors) std::printf("    validate: %s\n", e.c_str());
+    if (warnings) *warnings = report.warnings;
+    if (warnings && items == 0) return report.ok();  // only validated
     if (!report.ok() || c.configure() != fw::Result::ok || c.activate() != fw::Result::ok) return false;
     const auto end = std::chrono::steady_clock::now() + 10s;
     while (!c.eos_done() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(1ms);
@@ -667,6 +676,44 @@ TEST_CASE(a_block_that_always_has_more_to_run_leaves_the_worker_to_the_others) {
         CHECK(got == 30);
         if (!done) break;
     }
+}
+
+TEST_CASE(a_loop_without_a_limit_behind_a_period_block) {
+    // k has only a PERIOD: it ends once the driver ended and the box is quiescent. A loop that asks for its next
+    // tick for ever keeps the box busy, so k never ends and never stops the loop (§4.3). Loops that stop by
+    // themselves or wait in between end; which one a loop is cannot be told from the tree, hence a warning
+    const std::string fwd = "{ ft_fwd: { x: \"{a}\", y: \"{y}\" } }", until = "{ ft_until: { x: \"{a}\", y: \"{y}\" } }";
+    struct Case {
+        std::string root;
+        bool warned, run;
+    };
+    const std::vector<Case> cases = {
+        {"Repeat: { num_cycles: -1, child: " + fwd + " }", true, false},  // never ends: only validated
+        {"KeepRunningUntilFailure: { child: " + fwd + " }", true, false},
+        {"Repeat: { num_cycles: -1, child: " + until + " }", true, true},
+        {"RetryUntilSuccessful: { num_attempts: -1, child: { Inverter: { child: " + until + " } } }", true, true},
+        {"KeepRunningUntilFailure: { child: " + until + " }", true, true},
+        {"Repeat: { num_cycles: 3, child: " + fwd + " }", false, true},
+        {"Repeat: { num_cycles: -1, child: { Sequence: { children: [ " + fwd + ", { Sleep: { duration: 5ms } } ] } } }", false, true},
+        {"Repeat: { num_cycles: -1, child: { Sequence: { children: [ " + fwd + ", { FtHold: { cmd: \"{cmd}\" } } ] } } }", false, true},
+    };
+    for (const bool behind : {true, false})  // behind the period block, or behind the driver (its end stops the loop)
+        for (const auto& k : cases) {
+            fw::GraphSpec g;
+            g.add("d", "drv0").add("s", "Sink").add("k", "Ticker").add("l", "Loose").add("l2", "Loose");
+            g.add_tree("t", tree("outputs:\n  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n", k.root));
+            g.connect("d.out", "s.x").connect(behind ? "k.out" : "d.out", "t.a").connect("t.y", "l.x");
+            if (!behind) g.connect("k.out", "l2.x");
+            int got = 0;
+            std::vector<std::string> w;
+            const bool run = k.run || !behind;
+            const bool done = ends(g, run ? 40 : 0, &got, 500, &w);
+            const auto n = std::count_if(w.begin(), w.end(), [](const std::string& s) { return s.find("repeats without a limit") != std::string::npos; });
+            if (!done || n != (behind && k.warned ? 1 : 0)) std::printf("    %s %s: done %d, warnings %d\n", behind ? "behind k" : "behind d", k.root.c_str(), done, static_cast<int>(n));
+            CHECK(done);
+            CHECK(n == (behind && k.warned ? 1 : 0));
+            if (n) CHECK(std::any_of(w.begin(), w.end(), [](const std::string& s) { return s.find("it ends after 'k' (Ticker)") != std::string::npos; }));
+        }
 }
 
 int main() { return fwtest::run_all(); }

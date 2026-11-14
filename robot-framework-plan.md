@@ -363,6 +363,7 @@ FW_REGISTER_ALGORITHM(detect,
 - 所有 block 完成 `ON_EOS` 且行程框閒置（tap 已錄完）後，行程框結束；圖描述檔可設定 `mode: job`（全部結束即退出行程）或 `mode: service`（預設，常駐）
 - 用途：離線批次處理（如 HBA）、mcap 重播結束時輸出軌跡與評估結果
 - **源頭是否會結束**：只有呼叫 `ctx.eos()` 的 driver（mcap、資料集）會結束；即時感測器 driver、ROS 輸入、`tf_in`、`ros_service_in`、filesystem 資料來源永不送出 EOS。`mode: job` 卻接有永不結束的觸發源頭時，編輯器與載入時警示
+- **不停的迴圈接在依來源規則結束的 block 之後**（2026-11-14）：沒有需等待的處理函式的 block（例如只有 `PERIOD`）要等框內來源都結束且框靜止才結束；樹裡每次 tick 都再要求 tick 的迴圈讓框一直不靜止，而迴圈要等上游結束才被 halt，兩邊互等，框不結束。迴圈會不會自己停（子節點失敗或成功）從樹檔看不出來，自己會停的迴圈是合理用法且實測會正常結束，所以載入時只警示（任何模式，code `endless_loop`），不報錯。條件：樹沒有 `tick: period`；有 `num_cycles: -1` 的 `Repeat`、`num_attempts: -1` 的 `RetryUntilSuccessful` 或 `KeepRunningUntilFailure`，且其子樹內沒有會等待的節點（`Sleep`、`Delay`、`WaitValueUpdate`、stateful 的 leaf；等待期間框是靜止的）；樹的結束經等待圖接到一個依來源規則結束、且其來源會結束的 block（含樹本身沒有接任何 trigger 的情況）。訊息指出迴圈節點與那個 block，建議給迴圈上限、加會等待的子節點，或給那個 block 一個 trigger 輸入。測試：`eos_fuzz` 的 `a_loop_without_a_limit_behind_a_period_block`（會停的、會等的實際跑到結束；不會停的只驗證警示）
 - **永遠不會被呼叫的 `ON_EOS`**：等待鏈（R6 的等待圖；沒有需等待的處理函式的 block，其結束節點等待同框所有觸發源頭與跨框的 trigger 輸入，框內沒有任何觸發源頭時永不結束）接到 ROS 輸入、`ros_service_in` 或沒有觸發源頭的框的 block，其 `ON_EOS` 永遠不會被呼叫（例如提供 `/finish_trajectory` 的 `SERVES` 處理函式要等所有呼叫者做完，而 `ros_service_in` 永不結束）。任何模式都於載入時警示，訊息列出整條等待鏈；框架不替使用者結束它們。文件說明：要在資料結束時存檔或做最終優化，另存一份不含這些源頭的 job 圖，或把收尾放進 `ON_DEACTIVATE`（停止時一定會呼叫）
 - **`PERIOD` 隨 block 結束而停止**：block 結束時先停止 `PERIOD` 再呼叫 `ON_EOS`，結束後不再觸發。只在 `ON` 緩衝、在 `ON_PERIOD` 才處理的 block（如 robot_localization 的濾波更新、LIO-SAM `loop_closure` 的最後一次搜尋），最後一段資料要在 `ON_EOS` 裡處理完（文件說明）
 - **實作規則（M3 定案）**：
@@ -385,7 +386,7 @@ FW_REGISTER_ALGORITHM(detect,
     - 2026-11-13 已做第一步：handler 完成後只在該 block 可能讓 EOS 前進時才評估（`eos_may_move`：有輸入已結束或沒有上游，或有 call、serve、資源、sync、行為樹、沒有資料 handler、不是 algorithm）。`bench_hot eos` 一個 driver 結束後回到 100%。重啟完成（成功，或到 `max_restarts` 放棄）也會自己評估一次，不再依賴其他 handler 的完成。融合型 block 仍整框評估；「只重算受影響的 block」等有實際案例再做
     - 2026-11-13 第二步：handler 完成後只評估該 block，call 結束後只評估呼叫端和提供者（`eos_eval_at`），有變化才評估整框。依據是：別的 block 的評估從它讀到的東西都在 `eos_mu` 下、只在評估時改變。`bench_hot eos` 中間換成融合 block、帶資源的 block、會 call 服務的 block，有來源結束後分別是 94–98%、97–98%、84–90%（只做第一步時 33–51%）；結束的輸入或來源變多、同一個框反覆啟用停用，都不會更慢。框閒置而 EOS 尚未完成時另外整框評估一次：漏掉的評估只會讓結束變晚，不會卡住
     - 同時修正的結束規則：handler 的佇列裡還有能執行的資料、或被擋住但 latest 值還可能來的資料（含 reply、request、sync 組）時不算完成，它的輸出不結束；確定等不到的才算完成，照舊在 block 結束時丟棄並警告。ROS 輸入的 latest 要等所有來源結束且框靜止才放棄。跨框的 latest（2026-11-14）：接收框也訂閱該送出框的 Flow，對方回報那個輸出已結束、且回報的最後一筆已送進框內（或一筆都沒送過，或等到 `eos_timeout`）時，就視為這個值不會再來，等它的資料照「確定等不到」處理；latest 訂閱在每次 activate 重新建立並重新收到對方的最後一筆，所以「已看到的序號」每次 activate 歸零。對方一直沒回報結束時（行程已不在、或是舊版）仍照原規則，等本框所有來源結束且框靜止才放棄。latest 訂閱略過的筆數不算遺失，`eos_timeout` 到期也只記一則警告、不計入遺失。原本只有後者這條規則，框與框互相有資料往來時會互等：框 B 等框 A 一個已結束、從沒送過值的輸出，B 的另一個來源在 A，而 A 在等 B。重啟失敗到 `max_restarts` 而沒有 instance 的 block，佇列裡的資料在 EOS 時丟棄並警告，block 結束（`ON_EOS` 不呼叫，記為 error）；它若是提供者，佇列裡的 request 立刻回 `abandoned`，不等呼叫端逾時
-    - 驗證工具：環境變數 `FW_EOS_CHECK`（測試用）讓框在每個跳過整框評估的地方、以及每次變成閒置時實際評估整框，若還能前進就印出 block 並中止；設成檔案路徑時把檢查次數寫進去。`eos_fuzz` 以固定種子產生隨機圖（鏈、融合、等 latest、call、資源、sync、PERIOD、途中重啟的 block；driver 在不同時間結束；部分圖停用後再啟用跑第二輪），檢查框一定結束、每個 `ON_EOS` 剛好一次且之後沒有 handler、資料筆數不少（PERIOD 與兩個不同來源的 sync 之後筆數無法預知，只檢查結束）（`FW_FUZZ_N`、`FW_FUZZ_SEED`）；行為樹（每筆 tick 一次、停在 RUNNING 的葉節點由結束 halt、`Repeat(-1)`、`AsyncSequence`、帶資源、途中重啟）與檔案系統 plugin（寫入埠當終點、保證初值當 latest 來源）也在其中。跨框另有 `ros_eos_fuzz`（需 ROS）：2 到 3 個框，job 與 service 各半，檢查每個框都結束、`ON_EOS` 剛好一次、框與框之間沒有遺失、筆數不少。半數的圖讓框排成一直線，另一半讓框與框互相有資料往來。一個已知會互等、產生器因此避開的組合：靠來源規則結束的 block（只有 PERIOD）下游接 `Repeat(-1)` 樹，前者等框靜止，後者在輸入結束前不停 tick。注意來源規則要等框靜止：PERIOD 比它的下游處理得快時框永遠不靜止，靠來源規則結束的 block 就不會結束
+    - 驗證工具：環境變數 `FW_EOS_CHECK`（測試用）讓框在每個跳過整框評估的地方、以及每次變成閒置時實際評估整框，若還能前進就印出 block 並中止；設成檔案路徑時把檢查次數寫進去。`eos_fuzz` 以固定種子產生隨機圖（鏈、融合、等 latest、call、資源、sync、PERIOD、途中重啟的 block；driver 在不同時間結束；部分圖停用後再啟用跑第二輪），檢查框一定結束、每個 `ON_EOS` 剛好一次且之後沒有 handler、資料筆數不少（PERIOD 與兩個不同來源的 sync 之後筆數無法預知，只檢查結束）（`FW_FUZZ_N`、`FW_FUZZ_SEED`）；行為樹（每筆 tick 一次、停在 RUNNING 的葉節點由結束 halt、`Repeat(-1)`、`AsyncSequence`、帶資源、途中重啟）與檔案系統 plugin（寫入埠當終點、保證初值當 latest 來源）也在其中。跨框另有 `ros_eos_fuzz`（需 ROS）：2 到 3 個框，job 與 service 各半，檢查每個框都結束、`ON_EOS` 剛好一次、框與框之間沒有遺失、筆數不少。半數的圖讓框排成一直線，另一半讓框與框互相有資料往來。一個已知會互等、產生器因此避開的組合：靠來源規則結束的 block（只有 PERIOD）下游接 `Repeat(-1)` 樹，前者等框靜止，後者在輸入結束前不停 tick；載入時警示（上面「不停的迴圈」一條）。注意來源規則要等框靜止：PERIOD 比它的下游處理得快時框永遠不靜止，靠來源規則結束的 block 就不會結束
 
 #### block 內部執行緒
 
@@ -2471,6 +2472,7 @@ taps:
 | mcap driver：未設 `use_sim_time: true`；一張圖兩個以上；埠未綁定 topic；`file` 為空或非 `bags://`；非 mcap driver 寫了 `file` / `topics`；播放參數照一般參數檢查 | 錯誤 | §4.7 |
 | `STREAM(n)` 接到明確設得更小的佇列；環上連線可能丟資料 | 警示 | §4.3 |
 | `mode: job` 接有永不結束的資料源頭 | 警示 | §4.3 |
+| 行為樹裡沒有次數上限、也不等待的迴圈（`Repeat` / `RetryUntilSuccessful` 的 -1、`KeepRunningUntilFailure`），而樹的結束要等一個依來源規則結束的 block（code `endless_loop`） | 警示 | §4.3 |
 | worker 數 + Σ(`THREADS` − 1) 超過核心數（逐框與全部框合計）；圖上 `threads` 小於 1 為錯誤 | 警示 | §4.3 |
 | 描述子 ABI 版本不符 | 拒絕載入 | §5 |
 | BT algorithm 的輸入不是 `latest`；Condition 宣告 `ON_START` 等 stateful 子句；`fw::InOut` 用在 BT algorithm 以外 | 編譯期錯誤 | §4.13 |

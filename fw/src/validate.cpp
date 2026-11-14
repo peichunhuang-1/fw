@@ -11,6 +11,7 @@
 
 #include "fw/registry.hpp"
 #include "fw/params.hpp"
+#include "fw/tree_file.hpp"
 #include "bt_plan.hpp"
 #include "model.hpp"
 
@@ -329,6 +330,7 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
     const std::size_t none = static_cast<std::size_t>(-1);
     std::vector<std::vector<std::size_t>> handler(m.desc.size()), call(m.desc.size()), output(m.desc.size());
     std::vector<std::size_t> end(m.desc.size(), none);
+    w.by_sources.assign(m.desc.size(), 0);
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         const auto& d = *m.desc[b];
         const std::string& n = g.blocks[b].name;
@@ -454,6 +456,7 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
                 w.waits[end[b]].push_back(it->second);
             } else {
                 for (auto x : src) w.waits[end[b]].push_back(x);
+                w.by_sources[b] = 1;
             }
         }
         for (std::size_t j = 0; j < d.outputs.size(); ++j) {  // an output waits for its emitters
@@ -1523,6 +1526,55 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             os << wg.names[path.back()] << ", which never ends. To finish at the end of the data, run a graph without "
                   "it (mode: job), or do the work in ON_DEACTIVATE";
             report.warning(at_block(g.blocks[b].name), os.str());
+        }
+        // A tree whose loop asks for its next tick again and again keeps the box from being quiescent, and a block
+        // that ends by the sources rule waits for exactly that. Behind such a block the tree's input never ends,
+        // so the loop is never stopped: neither ends, nor does the box (§4.3). Whether the loop stops by itself
+        // (its child fails, or succeeds) is not known here, so this is a warning; a loop that waits (a stateful
+        // leaf, Sleep, Delay, WaitValueUpdate) leaves the box quiescent meanwhile and is not reported.
+        std::vector<std::size_t> ender(wg.waits.size(), static_cast<std::size_t>(-1));  // end node -> its block
+        for (std::size_t b = 0; b < m.desc.size(); ++b)
+            if (wg.by_sources[b] && find_wait_never(wg, wg.block_end[b]).empty()) ender[wg.block_end[b]] = b;
+        for (std::size_t b = 0; b < m.desc.size() && wc.empty(); ++b) {
+            const auto& blk = g.blocks[b];
+            if (!blk.plan || (blk.tree && blk.tree->tick_period)) continue;  // tick: period never ends anyway
+            const auto& nodes = blk.plan->nodes;
+            std::function<bool(std::size_t)> waits = [&](std::size_t n) {
+                const auto& nd = nodes[n];
+                if (nd.kind == BtNode::sleep || nd.kind == BtNode::delay || nd.kind == BtNode::wait_value_update) return true;
+                if (nd.kind == BtNode::leaf && nd.desc && nd.desc->bt_kind == BtKind::stateful) return true;
+                return std::any_of(nd.children.begin(), nd.children.end(), waits);
+            };
+            const BtPlanNode* loop = nullptr;
+            for (std::size_t n = 0; n < nodes.size() && !loop; ++n) {
+                const auto& nd = nodes[n];
+                const bool endless = ((nd.kind == BtNode::repeat || nd.kind == BtNode::retry) && nd.count < 0) ||
+                                     nd.kind == BtNode::keep_running;
+                if (endless && !waits(n)) loop = &nd;
+            }
+            if (!loop) continue;
+            std::size_t behind = static_cast<std::size_t>(-1);  // the nearest block ending by the sources rule
+            std::vector<char> seen(wg.waits.size());
+            std::deque<std::size_t> q{wg.block_end[b]};
+            seen[wg.block_end[b]] = 1;
+            while (!q.empty() && behind == static_cast<std::size_t>(-1)) {
+                const auto u = q.front();
+                q.pop_front();
+                if (ender[u] != static_cast<std::size_t>(-1)) behind = ender[u];
+                for (auto v : wg.waits[u])
+                    if (!seen[v]) {
+                        seen[v] = 1;
+                        q.push_back(v);
+                    }
+            }
+            if (behind == static_cast<std::size_t>(-1)) continue;
+            const std::string after = behind == b ? "it ends" : "it ends after '" + g.blocks[behind].name + "' (" + m.desc[behind]->name + "), which ends";
+            report.warning(at_block(blk.name).code("endless_loop"),
+                           "'" + blk.name + "': " + loop->type + " '" + loop->path + "' repeats without a limit and never waits, and " +
+                               after + " only once the box's sources ended and nothing is left to run: while the loop goes on the "
+                               "box never ends. Fine when the loop stops by itself (its child fails, or succeeds); otherwise "
+                               "give it a limit or a child that waits (Sleep, a stateful action)" +
+                               (behind == b ? "" : ", or give '" + g.blocks[behind].name + "' a trigger input"));
         }
     }
     // One mcap driver per graph (§4.7): several files go to the same one
