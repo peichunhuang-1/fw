@@ -1,0 +1,63 @@
+version: 1
+mode: job
+ros_distro: humble
+cores: 8
+use_sim_time: true
+boxes:
+  est:
+    workers: 3
+    stop_timeout: 60s
+    tap_record: true
+    blocks:
+      bag: { driver: sense_bag, file: bags://drive.mcap,
+             topics: { imu: /fw/tap/sense/imu/imu, odom: /fw/tap/sense/wheel/odom, fix: /fw/tap/sense/gps/fix, cloud: /fw/tap/sense/lidar/cloud } }
+      ekf:    { algorithm: Ekf }
+      deskew: { algorithm: scan_deskew }
+      match:  { algorithm: scan_match }
+      paint:  { algorithm: grid_update }
+      kfr:    { algorithm: Keyframer }
+      pg:     { algorithm: PoseGraphBlock }
+      opt:    { algorithm: optimize }
+      export: { algorithm: map_export }
+      tfm:    { algorithm: tf_maker }
+    resources:
+      grid:  { type: nav/Grid, policy: versioned, max_retained_tiles: 100000 }
+      graph: { type: nav/PoseGraph, store: "data://graph/eval.txt", create_if_missing: true }
+  mission:
+    workers: 2
+    tap_record: true
+    blocks:
+      bat:     { algorithm: Battery }
+      mission: { tree: trees/mission.tree.yaml }
+  io:
+    workers: 1
+    blocks:
+      ros: { ros: nav_ros_out, topics: { pose: /nav/pose, status: /nav/status, map: /nav/map, cmd: /nav/cmd_vel } }
+      tf:  { ros: nav_tf }
+edges:
+  - config://play_eval.yaml     -> bag.params
+  - config://ekf.yaml           -> ekf.params
+  - config://keyframe.yaml      -> [kfr.params, pg.params]
+  - config://mission.yaml       -> bat.params
+  - bag.imu       -> ekf.imu
+  - bag.odom      -> ekf.odom
+  - bag.fix       -> ekf.gps
+  - bag.cloud     -> deskew.cloud
+  - ekf.state     -> [deskew.pose, kfr.state, tfm.state]
+  - ekf.pose      -> [ros.pose, mission.pose, out://traj/eval-{start}.mcap]
+  - ekf.status    -> ros.status
+  - deskew.scan   -> [match.scan, paint.scan]
+  - match.corr    -> ekf.corr
+  - grid          -> [match.grid, paint.grid, export.grid]
+  - graph         -> pg.graph
+  - kfr.kf        -> pg.kf
+  - pg.problem    -> opt.problem
+  - opt.result    -> pg.result
+  - export.map    -> ros.map
+  - tfm.tf        -> tf.base
+  - bat.level     -> mission.battery
+  - mission.charging -> bat.charging
+  - mission.cmd   -> ros.cmd
+taps:
+  - { output: ekf.status, record: true }
+  - { trace: mission, record: true, checkpoint: 2s }

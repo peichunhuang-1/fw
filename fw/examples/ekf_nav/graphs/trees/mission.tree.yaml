@@ -1,0 +1,15 @@
+version: 1
+inputs:
+  pose: { type: geometry_msgs/msg/PoseWithCovarianceStamped, mode: trigger, queue: { depth: 4, policy: drop_oldest } }
+  battery: { type: fw/float64, mode: latest, init: 100 }
+outputs:
+  cmd: { type: geometry_msgs/msg/Twist }
+  charging: { type: fw/bool }
+root:
+  Fallback:
+    children:
+      - ReactiveSequence:
+          children:
+            - battery_ok: { level: "{battery}", min: 20 }
+            - SubTree: { tree: trees/patrol.tree.yaml, name: patrol, pose: "{pose}", cmd: "{cmd}" }
+      - SubTree: { tree: trees/dock.tree.yaml, name: dock, level: "{battery}", charging: "{charging}" }

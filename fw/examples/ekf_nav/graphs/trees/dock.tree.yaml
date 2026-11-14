@@ -1,0 +1,10 @@
+version: 1
+inputs:
+  level: { type: fw/float64 }
+outputs:
+  charging: { type: fw/bool }
+root:
+  Sequence:
+    children:
+      - Sleep: { duration: 1s }
+      - Charge: { level: "{level}", charging: "{charging}" }

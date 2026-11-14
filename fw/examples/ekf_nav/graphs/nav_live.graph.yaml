@@ -1,0 +1,84 @@
+version: 1
+ros_distro: humble
+cores: 8
+boxes:
+  sense:
+    workers: 1
+    tap_record: true
+    blocks:
+      imu:   { driver: imu_sim }
+      wheel: { driver: wheel_sim }
+      gps:   { driver: gps_sim }
+      lidar: { driver: lidar_sim }
+  est:
+    workers: 3
+    stop_timeout: 20s
+    tap_record: true
+    blocks:
+      ekf:    { algorithm: Ekf, input_timeout: { gps: 2s } }
+      deskew: { algorithm: scan_deskew }
+      match:  { algorithm: scan_match }
+      paint:  { algorithm: grid_update }
+      kfr:    { algorithm: Keyframer }
+      pg:     { algorithm: PoseGraphBlock }
+      opt:    { algorithm: optimize }
+      export: { algorithm: map_export }
+      tfm:    { algorithm: tf_maker }
+      reset:  { ros: nav_reset_in, service: { name: /nav/reset, timeout: 2s } }
+    resources:
+      grid:  { type: nav/Grid, policy: versioned, max_retained_tiles: 100000 }
+      graph: { type: nav/PoseGraph, store: "data://graph/graph.txt", create_if_missing: true, backup_on_open: true, keep: 3 }
+  mission:
+    workers: 2
+    on_crash: restart
+    restart_backoff: 2s
+    tap_record: true
+    blocks:
+      bat:     { algorithm: Battery }
+      mission: { tree: trees/mission.tree.yaml }
+      chaos:   { algorithm: Chaos }
+  io:
+    workers: 1
+    priority: { nice: 10 }
+    blocks:
+      ros: { ros: nav_ros_out, topics: { pose: /nav/pose, status: /nav/status, map: /nav/map, cmd: /nav/cmd_vel } }
+      tf:  { ros: nav_tf }
+edges:
+  - config://sensors/imu.yaml   -> imu.params
+  - config://sensors/wheel.yaml -> wheel.params
+  - config://sensors/gps.yaml   -> gps.params
+  - config://sensors/lidar.yaml -> lidar.params
+  - config://ekf.yaml           -> ekf.params
+  - config://keyframe.yaml      -> [kfr.params, pg.params]
+  - config://mission.yaml       -> bat.params
+  - config://chaos.yaml         -> chaos.params
+  - state://last_pose           -> ekf.last
+  - imu.imu       -> ekf.imu
+  - wheel.odom    -> ekf.odom
+  - gps.fix       -> ekf.gps
+  - lidar.cloud   -> deskew.cloud
+  - ekf.state     -> [deskew.pose, kfr.state, tfm.state]
+  - ekf.pose      -> [ros.pose, mission.pose, state://last_pose, out://traj/live-{start}.mcap]
+  - ekf.status    -> ros.status
+  - deskew.scan   -> [match.scan, paint.scan]
+  - match.corr    -> ekf.corr
+  - grid          -> [match.grid, paint.grid, export.grid]
+  - graph         -> pg.graph
+  - kfr.kf        -> pg.kf
+  - pg.problem    -> opt.problem
+  - opt.result    -> pg.result
+  - export.map    -> ros.map
+  - tfm.tf        -> tf.base
+  - reset.call    -> ekf.reset
+  - bat.level     -> mission.battery
+  - mission.charging -> bat.charging
+  - mission.cmd   -> ros.cmd
+taps:
+  - { output: imu.imu, record: true }
+  - { output: wheel.odom, record: true }
+  - { output: gps.fix, record: true }
+  - { output: lidar.cloud, record: true }
+  - { output: ekf.status, record: true, publish: true }
+  - { resource: grid, period: 5s, record: true }
+  - { trace: mission, record: true, checkpoint: 2s }
+  - { key: mission/cmd, record: true }

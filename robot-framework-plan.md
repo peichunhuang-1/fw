@@ -1,17 +1,135 @@
 # 機器人開發框架計畫（以 ROS 2 為底層）
 
-> 狀態：M1–M8 已結案（M7、M8 皆 2026-11-11；M7 只做了量測，freeze 與 gRPC / WebSocket 移至 §8）
+> 狀態：M1–M9 與 2026-11-13 的審視修正皆已結案，程式碼於 `fw/`（詳見 §0.1）
 > 底層：ROS 2 Humble（Ubuntu 22.04，arm64 / amd64；之後可遷移至 Jazzy）
 > 主要語言：C++17（GCC 11）
->
-> 相關文件：
-> - ORB-SLAM3 使用範本（資料夾結構、編輯器畫面、程式碼）：https://claude.ai/artifact/H5V3WaZkXoe23SvzBsxyfX
-> - 感測融合走查（16 個常見演算法對照本計畫的規則，58 項定案的來由）：https://claude.ai/artifact/MeXzHQHAUVKNZ2gke6Ku7j
->
-> - 使用手冊（建專案、寫 block、除錯）：`fw/docs/usage.md`
-> - 流程：把 ORB-SLAM3 的 Atlas 改成 COW 型別（§4.13 範例的前提）：`fw/docs/orbslam3_atlas_cow.md`
->
-> 規則以本文件為準；附錄 A–C 為實作時的速查表（API、圖描述檔的鍵、載入時檢查），附錄 D 為實作約定。
+> 最後整理：2026-11-14
+
+本文件是 fw 的設計規格、開發紀錄與交接文件，三者合一。規則以本文件為準；與程式或教學不一致時，先視為本文件或程式的錯誤來處理，不要默默擇一。
+
+---
+
+## 0. 交接摘要
+
+### 0.1 現況（2026-11-14）
+
+| 項目 | 狀態 |
+|---|---|
+| M1–M6、M8、M9、「M6 / M8 補充」 | 已結案，已在 `main` |
+| M7 | 已結案，但只做了量測；`fw freeze`、gRPC / WebSocket adapter、自訂 IDL 移至 §8 |
+| 2026-11-13 審視與長測的修正 | 已結案，已在 `main`（§6「審視與長測」） |
+| 使用文件 | 2026-11-14 合併為單一教學 `fw/docs/tutorial.md`，範例專案 `fw/examples/ekf_nav/` |
+| 尚未開始的功能 | effector、編輯器的參數表單、GPU 資源預算、多機、批次處理（§6 末的 TODO）。動工前先討論設計 |
+| 未結事項 | §8：待決事項、審視留下的小項、「可能的 bug」表 |
+
+### 0.2 文件與章節
+
+| 文件 | 內容 | 讀者 |
+|---|---|---|
+| 本文件 | 設計規則、里程碑紀錄、待決事項 | 開發與維護框架的人 |
+| `fw/docs/tutorial.md` | 使用教學，以 `ekf_nav` 專案貫穿；第 3 章以介面操作為主線，圖片在 `fw/docs/img/`，重做截圖的腳本在 `fw/docs/tours/` | 使用框架的人 |
+| `fw-ui-improvement-plan.md` | 介面改進計畫：2026-11-14 以使用者角度操作編輯器與 viewer 時記下的缺口與建議，尚未排入里程碑 | 開發框架的人 |
+| `fw/examples/ekf_nav/` | 教學的範例專案，也是 2026-11-13 長測所用的專案 | 兩者 |
+| `fw/editor/test/manual/README.md` | 編輯器與 viewer 中自動測試碰不到、需手動確認的項目 | 開發框架的人 |
+
+本文件的章節：
+
+| 章 | 內容 |
+|---|---|
+| §1–§3 | 目標、架構分層、底層選型 |
+| §4 | 各層的設計規則（4.1–4.13） |
+| §5 | 橫切關注點：生命週期、健康狀態、統計、發布形式、CLI、優先權、ABI |
+| §6 | 里程碑：各步驟的範圍、實作時補定的規則、量測結果 |
+| §7 | 風險與對策 |
+| §8 | 待決事項、審視留下的小項、可能的 bug |
+| 附錄 A–D | 註冊 API、圖描述檔的鍵、載入時檢查、實作約定 |
+| 附錄 E | ORB-SLAM3 移植筆記（另一個專案的工作，使用者自行進行中） |
+
+§4 與 §5 中帶日期的「補定」是該日加入的規則，效力與其他規則相同。§4.13 的實作規則與 §6 的里程碑是當時的紀錄，其中提到的 `usage.md`、`api_guide.md`、`orbslam3_tutorial.md` 已於 2026-11-14 合併為 `fw/docs/tutorial.md`，舊檔可由 git 歷史取回（最後存在於 commit `880163e`）。
+
+相關的線上文件（皆早於 M8，內容未再更新）：
+
+- ORB-SLAM3 使用範本（資料夾結構、編輯器畫面、程式碼）：https://claude.ai/artifact/H5V3WaZkXoe23SvzBsxyfX
+- 感測融合走查（16 個常見演算法對照本計畫的規則，58 項定案的來由）：https://claude.ai/artifact/MeXzHQHAUVKNZ2gke6Ku7j
+
+### 0.3 程式碼位置
+
+| 內容 | 位置 |
+|---|---|
+| 排程、佇列、EOS、資源、tap | `fw/src/container.cpp` |
+| 載入時檢查（R1–R6 等，附錄 C） | `fw/src/validate.cpp` |
+| 圖描述檔的解析 | `fw/src/graph_file.cpp` |
+| URI 與 plugin 的展開 | `fw/src/sources.cpp` |
+| 行為樹：樹檔、執行器、BT.CPP XML | `fw/src/tree_file.*`、`fw/src/tree_check.cpp`、`fw/src/bt_exec.*`、`fw/src/bt_xml.*` |
+| 跨框、ROS 邊界、Lifecycle | `fw/src/ros/box_node.cpp` |
+| 錄製與 session | `fw/src/ros/tap_recorder.cpp`、`fw/src/rec.cpp` |
+| 行程框的監看與重啟 | `fw/tools/fw_container.cpp` |
+| 參數暫存、崩潰紀錄、控制通道 | `fw/tools/fw_agent.cpp`、`fw/src/agent.cpp`、`fw/src/pending.cpp` |
+| CLI、`fw new`、`fw scaffold` | `fw/tools/fw.cpp` |
+| 註冊巨集與公開標頭 | `fw/include/fw/` |
+| 專案的建置（`fw_add_blocks`） | `fw/cmake/FwBlocks.cmake` |
+| 跨框信封等訊息 | `fw/fw_msgs/` |
+| 打包、映像、驗收 | `fw/docker/` |
+| 編輯器 | `fw/editor/`（主體 `src/graph_editor.ts`、`graph_run.ts`；畫布 `webview/main.tsx`、樹分頁 `webview/tree.tsx`） |
+| viewer | `fw/viewer/`（`src/core/` 下的 `replay.ts`、`live.ts`、`bt.ts`、`mcap.ts`、`agent_stream.ts`） |
+| 測試 | `fw/tests/`（`test_*.cpp` 為 ctest；`check_*.py` 為端對端） |
+| 量測程式（Release，不是 ctest） | `fw/bench/`（`bench_fusion`、`bench_hot`、`bench_send`） |
+
+### 0.4 建置與驗證
+
+每次修改框架後，三個環境都要通過：macOS 一般建置、macOS TSan、Linux（含 ROS）。
+
+| 環境 | 做法 |
+|---|---|
+| macOS（不含 ROS） | `cd fw/build && PATH=/opt/homebrew/bin:$PATH cmake --build . && PATH=/opt/homebrew/bin:$PATH ctest --timeout 300` |
+| macOS TSan | 同上，建置目錄為 `fw/build-tsan` |
+| Linux，一次性 | `docker run --rm --cap-add SYS_NICE --ulimit rtprio=99 -v "$PWD/fw:/src:ro" fw-dev:humble bash /src/docker/test.sh [ctest 參數]` |
+| Linux，反覆使用 | 常駐容器 `fwdev`（映像 `fw-dev:humble`，`fw/` 唯讀掛在 `/src`，`fw_msgs` 先建在 `/ws`）。容器內的腳本把 `/src` 複製到 `/w/src`、以 Ninja 建在 `/w/b`，再執行 `ctest --timeout 300 -j6`。容器不在時依此重建 |
+| editor、viewer 單元與 VS Code 測試 | `cd fw/editor && npm test`、`cd fw/viewer && npm test`；VS Code suite 執行前要 `unset ELECTRON_RUN_AS_NODE` |
+| editor、viewer 的 Linux 端對端 | `docker run --rm --shm-size=1g -v fw-editor-cache:/cache -v "$PWD":/src:ro fw-dev-editor:humble bash /src/docker/test_editor.sh --all`（在 `fw/` 下執行） |
+| 手動看畫面 | 依 `fw/editor/test/manual/README.md`；兩個擴充功能一起試時 `code --extensionDevelopmentPath="$PWD/fw/editor" --extensionDevelopmentPath="$PWD/fw/viewer" <專案>` |
+| 基底映像 `fw-humble:0.1.0` | `fw/docker/build_base.sh`（含 `.deb`、兩個 `.vsix`），`fw/docker/accept_base.sh` 驗收。改了框架或擴充功能後要重建，既有專案再 `Dev Containers: Rebuild Container` 並清掉 `build install log` |
+| `.deb` 打包與驗收 | `fw/docker/package.sh`、`fw/docker/accept.sh`（在乾淨的 `ros:humble-ros-base` 內；執行時一律指定 `--platform`） |
+| 教學的範例 | 在 `fw-humble:0.1.0` 內對 `fw/examples/ekf_nav` 執行 `colcon build`、四張圖的 `fw check`，並照教學第 14 章錄製、重播、評估一次 |
+
+要注意的事：
+
+- 測試與 ctest 一律加逾時，步驟以 `&&` 串接；macOS 沒有 `timeout` 指令。
+- 版本號寫在 `fw/CMakeLists.txt`、`fw/editor/package.json`、`fw/viewer/package.json`，三者必須相同，`build_base.sh` 會檢查。
+- 測試失敗一次、重跑就通過時，先保留 `Testing/Temporary/LastTest.log`，再記入 §8「可能的 bug」，不要當成雜訊。
+- 長時間測試的做法見 §6「審視與長測」：以 `ekf_nav` 反覆執行「建置 → 現場執行並錄製 → 改參數 → 重播評估 → 強制終止 → 修復錄製檔」的循環，並監看各框的記憶體、執行緒與 fd。
+
+### 0.5 工作方式
+
+每一步都依同一個流程：提出帶編號的項目與建議 → 逐點確認 → 把定案寫進本文件 → 實作 → 三個環境的測試 → 回報（指出哪些是實作時自行決定的）。尚未定義或互相矛盾的地方先提出來討論，不在實作中自行繞過。
+
+設計上一貫的原則：
+
+- **框架不猜。** 預設值保守；門檻與策略由使用者決定，框架提供覆寫的方式（例如 `MAX_WAIT(fw::unbounded)`），不替使用者設寬限值或自動降級。
+- **使用者是工程師。** 清楚的警示加上「去改程式」是可以接受的答案。
+- **第三方函式庫的不當行為在 block 的包裝層改掉**，不只靠文件提醒（§5）。
+- **分層要乾淨。** 例如 `fw::File` 是資源，不是各演算法各自處理的檔案邏輯。
+- **一開始就用對的資料結構。** 可避免的低效率不算「設計決定」。
+
+程式碼的註解、錯誤訊息與警示一律使用英文，設計文件使用中文（附錄 D）。
+
+### 0.6 實作時容易踩到的地方
+
+| 情況 | 說明 |
+|---|---|
+| GCC 11 | 捕捉變數的巢狀泛型 lambda 會造成編譯器內部錯誤；改用多載的函式樣板 |
+| Linux 的 `--as-needed` | 沒有任何符號被引用的函式庫會被丟掉（`fw_graph` 曾因此消失），所以有 `fw::register_config_source()` |
+| Humble 的 callback group | 要在節點加入 executor 之前建立，節點 spin 期間不可銷毀 |
+| `FW_DETAIL_REGISTER` | 樣板引數含逗號時要多包一層括號 |
+| 升 ABI 版本 | plugin 與手動測試用的範例（`build/manual_sample`）要重建並重新安裝，否則 `fw check` 失敗 |
+| 修改 `fw_msgs` 的 `.msg` | `fwdev` 內要重新複製 `/ws/src/fw_msgs` 並以 colcon 重建 |
+| editor、viewer 的 `.vscodeignore` | 是允許清單；`dist/` 下新增的檔案要加進去（`build_base.sh` 會檢查） |
+| React Flow | 選取交給 React Flow 管理（受控的 `selected` 會無限迴圈）；重新排版時保留 `measured`；`nodesDraggable={false}` 會吃掉雙擊 |
+| mcap 的位元組 | Linux 與 macOS 的 zstd 版本不同，壓縮後不相同；比對解壓後的內容。Attachment 要設定 `logTime` / `createTime` |
+| 框架的 tick 時間 | 以系統時鐘標記；測試中供 `--at` 使用的資料時間戳記也要用系統時鐘 |
+| 新增範例 block | `fw/tests/check_manifest_ros.py` 的清單要一併更新 |
+| Humble 的 `ros2 launch` | 只有 SIGINT 會依序停止子行程；SIGTERM 會留下所有框（§5「`fw launch` 的停止」） |
+| GitNexus | `fw/tools/fw.cpp` 的多數符號 impact 分析回報 UNKNOWN，要再以文字搜尋確認 |
 
 ---
 
@@ -37,7 +155,7 @@
 | **drivers** | 讀取感測器、mcap 檔或既有 ROS topic，以輸出埠送給演算法；只有輸出埠 | 是（放在 `$project_root/drivers/`） |
 | **algorithms** | 純函式 in/out，可在 class 內暫存狀態；輸入來源為 driver、filesystem、其他 algorithm 的輸出，或共享資源（§4.4） | 是；框架內建 if/gate、基本運算等 |
 | **components** | 決定 block 間連線、行程配置（行程框）與對外暴露內容 | 否，以圖形編輯器完成 |
-| **transport** | 將內部型別翻譯為外部訊息（預設提供 ROS 2，另有 protobuf、JSON 等） | 視需求撰寫轉換規則 |
+| **transport** | 將內部型別翻譯為外部訊息（目前只提供 ROS 2；protobuf、JSON 等未實作，§8） | 視需求撰寫轉換規則 |
 
 **ROS 2 的角色**：行程框**內部**由框架自行排程與傳遞資料（§4.3、§4.10）；ROS 2 負責行程框**之間**的通訊、driver 生態、生命週期、時鐘、rosbag2/mcap 與工具鏈。
 
@@ -81,7 +199,7 @@ FW_REGISTER_ALGORITHM(detect,
 | 後端 | 用途 |
 |---|---|
 | **執行期融合**（預設） | `fw_container` 依圖檔把行程框內的 block 直接串接（§4.10 A） |
-| **編譯期融合**（選用） | 產生器把行程框子圖產生為單一 `.cc`，供編譯器 inline（§4.10 B） |
+| **編譯期融合**（選用；未實作，§8） | 產生器把行程框子圖產生為單一 `.cc`，供編譯器 inline（§4.10 B） |
 
 不提供單一 block 的 ROS component 後端：要單獨執行某個 block 時，放進只有它的行程框，所有埠接到 ROS 邊界即可。
 
@@ -917,7 +1035,7 @@ amcl ──每 2 s 輸出 Pose──► [state://amcl_last_pose] ──► disk 
 - 檢查規則以附錄 C 為準，`fw_container` 載入時做同一套檢查；編輯器另顯示各處理函式的 `USES` / `EMITS`
 - 指定哪些輸出要暴露給 transport 層
 - **產出**：圖描述檔 + ROS 2 launch 檔（每個行程框一個 `fw_container` 行程；不含 `fw_agent`，由容器確保它在跑，§4.11；不含參數值），改圖不需重新編譯
-- 可將行程框「凍結」為編譯期融合（§4.10 B，M7）
+- 可將行程框「凍結」為編譯期融合（§4.10 B；未實作，§8）
 - **替換 block**：埠名稱與型別相容時一鍵替換（例如相機 driver ↔ mcap driver），live 與重播版各存一份圖描述檔，不做圖檔繼承
 - 「未儲存的參數變更」面板（§4.8）
 - 支援為尚未存在的 block 產生原始檔骨架（`.cpp`，含註冊巨集），使用者只填函式本體；既有檔案不覆蓋
@@ -1015,7 +1133,9 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
 - 每個行程框為一個 LifecycleNode，框內 block 經描述子取得 configure / activate 等回呼
 - 保留「改圖不需重新編譯」；每條邊的成本為一次間接呼叫
 
-#### B. 編譯期融合（選用）
+#### B. 編譯期融合（選用；未實作）
+
+> 現況：M7 只做了量測（§6），結論是目前不值得做；`fw freeze` 列在 §8。以下是當初的設計方向。
 
 - `fw freeze graph.yaml --box=<name>`：將行程框子圖產生為單一 `.cc`，以框架模板串成直接呼叫，讓編譯器 inline
 - 適用 kHz 等級控制迴圈；代價為該框改圖需重新編譯
@@ -1087,6 +1207,8 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
 - **多客戶端**：同時修改同一參數時後寫覆蓋，並通知其他已連線的客戶端
 
 ### 4.12 transport
+
+> 現況：只有 ROS 2 的對外送出（M2 完成）。gRPC / WebSocket adapter 與自訂 IDL 產生器未實作，列在 §8。
 
 - 每個外部協定一個 adapter（ROS 2 msg、gRPC/protobuf、WebSocket/JSON），方向為對外送出；接收既有 ROS topic 見 §4.7 的 ROS 輸入模板
 - ROS 2 對外送出：`FW_REGISTER_ROS_OUTPUT(name, INPUTS(("odom", Odometry, trigger)))`（埠照一般輸入埠寫出 `trigger`），topic、`stamp`、QoS 逐埠在圖上設定（同 ROS 輸入；durability 可設 transient_local，如 `/map`）。送出路徑同跨框：在遞送該訊息的執行緒上序列化並 publish（上游處理函式返回後的 worker，或跨框 / ROS 接收的執行緒），本身沒有佇列，埠上設定佇列或 `MAX_WAIT` 為載入錯誤
@@ -1564,7 +1686,7 @@ S3 只做執行器本身（不接 container），以假的 host 測試；S4 由 
 
 #### 範例：ORB-SLAM3 的 Tracking
 
-前提：Atlas 是 COW 型別（`FW_COW_TYPE`）、資源設為 `versioned`。改寫 Atlas 的評估與步驟見 `fw/docs/orbslam3_atlas_cow.md`。教學（`fw/docs/orbslam3_tutorial.md`）目前的 Atlas 仍是 `writer_pref`，等 behavior block 實作後再一起改。
+前提：Atlas 是 COW 型別（`FW_COW_TYPE`）、資源設為 `versioned`。改寫 Atlas 的評估與步驟見附錄 E。
 
 原版 `Tracking::Track()`（`src/Tracking.cc:1794` 起）以 `mState` 在 NOT_INITIALIZED / OK / RECENTLY_LOST / LOST 之間切換，整段持有 `mMutexMapUpdate`。stereo-inertial 模式下，RECENTLY_LOST 不做重新定位，只用 `PredictStateIMU()` 推估再試 `TrackLocalMap()`，最多 5 秒；LOST 時地圖少於 10 個 keyframe 就重置目前的地圖，否則在 Atlas 開新地圖。
 
@@ -1716,7 +1838,10 @@ Sequence (root)                                      ← tick once per matched f
 
 ## 6. 里程碑
 
-### M1：描述子與執行期融合容器（已結案 2026-11-02，程式碼於 `fw/`；含審查後的修正：阻塞偵測記憶體固定、`push` 與生命週期同步、延遲統計）
+### M1：描述子與執行期融合容器（已結案 2026-11-02）
+
+含審查後的修正：阻塞偵測記憶體固定、`push` 與生命週期同步、延遲統計。
+
 - [x] `FW_REGISTER_ALGORITHM` 巨集，從函式簽名推導埠型別，產生描述子並寫入 registry
 - [x] `fw_container`：依子圖描述串接 block，框架排程器實作 `trigger` / `latest` / `PERIOD`
 - [x] 輸入埠佇列策略、`STREAM(n)` 輸出埠與自動深度、跨埠到達順序 FIFO、預設不重入（範圍為所有處理函式，`FW_REENTRANT` 例外）、`fw::Optional<T>` 輸出
@@ -1733,7 +1858,7 @@ Sequence (root)                                      ← tick once per matched f
 - [x] 行程框 LifecycleNode 與 block 生命週期回呼；deactivate 排空、cleanup 與乾淨重啟（含 `stop_timeout` 逾時處理）
 - [x] 範例：假 driver → 兩個 algorithm，於單一容器內執行
 
-### M2：型別與 ROS 2 邊界
+### M2：型別與 ROS 2 邊界（已結案）
 - [x] `.msg` 作為 IDL（型別 ID 自動取得）；`fw::Image` 的 TypeAdapter（`cv_bridge`）；點雲以 `sensor_msgs/PointCloud2` 為主要型別，不需轉接
 - [x] 跨行程框連線轉為 ROS 2 pub/sub，兩個 `fw_container` 互通；QoS 由連線宣告推導
 - [x] `Container::push` 改回傳列舉（`accepted` / `not_active` / `no_such_port` / `type_mismatch`），跨框接收端依原因計入統計（`not_active` 即「deactivate 期間拒收」）
@@ -1744,7 +1869,7 @@ Sequence (root)                                      ← tick once per matched f
 - [x] 呼叫連線（`CALLS` / `SERVES`、`fw::Reply`、`fw::Responder`、逾時與 `MAX_INFLIGHT`、排空時的處理）與處理函式的 `fw::Context&`（`call` / `report` / `threads`）；EOS 規則隨 M3
 - [x] ROS 邊界 block：`FW_REGISTER_ROS_INPUT` / `FW_REGISTER_ROS_OUTPUT`（`stamp` 設定、QoS 與不相容警示）、`tf_in` / `tf_buffer` / `tf_out`、`ros_service_in` / `ros_service_out`
 
-### M3：manifest、圖描述檔與 launch
+### M3：manifest、圖描述檔與 launch（已結案）
 
 實作順序：S1 manifest → S2 圖描述檔解析與 `fw_container` 主程式 → S3 launch 產生器 → S4 健康狀態與 `on_error` → S5 EOS 與 job 模式 → S6 模擬時間的 `PERIOD` → S7 mcap driver → S8 打包與 `fw new`
 
@@ -1757,7 +1882,7 @@ Sequence (root)                                      ← tick once per matched f
 - [x] block 健康狀態（依來源記錄、例外、driver 結束、生命週期例外、`input_timeout`、`/diagnostics`）與 `on_error: report / restart / stop_box`（driver 與 algorithm 的重啟）
 - [x] installed package 打包（`.deb`，arm64 / amd64，`docker/package.sh`）與 `fw new` 專案骨架；乾淨環境驗收（`docker/accept.sh`，兩種架構皆通過）
 
-### M4：filesystem 與共享狀態
+### M4：filesystem 與共享狀態（已結案）
 
 實作順序：S1 URI、plugin 介面、`config://` 參數來源、`FW_PARAMS` 與 schema 驗證、保證初值 → S2 熱更新 → S3 `fw_agent` 核心、暫存層、YAML 寫回、`fw params` → S4 `fw::Shared<T>` 與排程器取鎖 → S5 `versioned` / `fw::TiledMap` / COW 型別（快照） → S6 寫入埠（`out://`、`state://`、`fw::WriteFile<T>`）→ S7 `fw::File` 與 `data://`、`fw data` → S8 `fw_agent` 重啟行程、run id → S9 disk–RAM 工作集（G1–G9）、資源 tap（T1–T8）
 
@@ -1782,14 +1907,17 @@ Sequence (root)                                      ← tick once per matched f
 - [x] `fw::File` 檔案資源與 `data://` plugin（`create_if_missing`、`backup_on_open` 保留 N 份與 clean / after_crash 標示、`after_crash`、驗證函式、`copy_on_open`、資料夾）、靜態獨占檢查、生命週期回呼的資源參數；`fw data backups / restore`；資源 `store:`（S7，F1–F13 定案；`fw::Mmap<T>` 延後）
 - [x] 寫入 plugin 的 `SERVES` 寫入確認（`fw::WriteFile<T>`）（S6）
 
-### M5：內建演算法與同步
+### M5：內建演算法與同步（已結案）
 設計於 2026-11-05 定案（Y1–Y9、Z1–Z7），步驟：S1 配對與 `ON_SYNC`、R3 → S2 `SYNC_TIMEOUT` 與排空 / EOS → S3 泛型埠與路由 block → S4 基本運算、`fw/Compare`。
 - [x] S1：`sync` 觸發策略、配對器（Approximate、Exact、`SYNC_SLOP`）、`ON_SYNC`（含 `MAX_WAIT`）、就緒組佇列、統計；R3（sync 埠不可在環上，含 latest 連線與呼叫連線，`SYNC_TIMEOUT` 的 `EMITS` 也算邊）的載入檢查
 - [x] S2：`SYNC_TIMEOUT` 逾時處理函式；排空第 2 步 a（交給 `SYNC_TIMEOUT`）；EOS 收尾
 - [x] S3：`fw/Gate`、`Switch`、`Select`、`Merge`（泛型埠、型別擦除、`init:`）
 - [x] S4：基本運算、`fw/Compare`（`op:`）
 
-### M6：圖形編輯器與 fw_agent（已結案 2026-11-06；自動測試碰不到的項目在試用中確認，清單見 `fw/editor/test/manual/README.md`）
+### M6：圖形編輯器與 fw_agent（已結案 2026-11-06）
+
+自動測試碰不到的項目在試用中確認，清單見 `fw/editor/test/manual/README.md`。
+
 實作順序：S1 agent 不阻塞輸出、結構化診斷、`fw check --json` → S2 容器控制通道 → S3 extension 骨架（先驗證 webview 內的 React Flow，再做 `CustomTextEditor`、Problems 面板）→ S4 block 面板、拖拉、拉線、版面 → S5 行程框與規則標示 → S6（S6a agent 連線與啟停 → S6b 即時統計與 tap → S6c 崩潰紀錄 → S6d 參數面板 → S6e 替換、匯出、骨架）→ S7 基底映像、`.devcontainer`、`.vsix`、驗收。
 
 - [x] `fw_agent` 不阻塞輸出（每客戶端發送緩衝、`checked` 非同步；S1）
@@ -1809,7 +1937,7 @@ Sequence (root)                                      ← tick once per matched f
 - [x] 真實端對端測試：Linux 映像內的 VS Code，真的 `fw launch`、統計、tap、崩潰、停止
 - [x] `.devcontainer` 範本與基底映像（`fw new`）、`.vsix` 打包與驗收（S7）
 
-### M7：transport 與編譯期融合（2026-11-11 開始，同日結案）
+### M7：transport 與編譯期融合（已結案 2026-11-11，只做量測）
 - 範圍（2026-11-11 定案）：ROS 2 對外送出已在 M2 完成（`ros` 種類的 `FW_REGISTER_ROS_OUTPUT` / `tf_out`）。gRPC、WebSocket adapter 與自訂 IDL 產生器不在 M7 做，等有具體的使用者，併入 §8「編輯器內的資料可視化」一起討論（外部網頁 / 工具可先經 rosbridge、foxglove_bridge 接 ROS 2 輸出，框架不開網路埠）。圖檔的 `transport` 種類與 `expose` 鍵保留（之後做 adapter 時要用），寫了仍為載入錯誤，訊息改為 `transport blocks (gRPC / WebSocket) are not implemented yet`
 - [x] S0 量測執行期融合的成本，決定 `fw freeze` 是否值得做（`bench/bench_fusion.cpp`，Release，不是 ctest）
 - [ ] ~~`fw freeze` 編譯期融合~~：依 S0 結果不做（2026-11-11），移至 §8，目標板實測後再評估
@@ -1837,7 +1965,10 @@ Sequence (root)                                      ← tick once per matched f
 - 限制：Linux 數字來自 Docker Desktop VM，不代表 arm64 目標板；目標板上的量測併入 §8 硬即時的壓力測試
 - 決定（2026-11-11）：不做 `fw freeze`（B1），移至 §8
 
-### M8：behavior block（§4.13；設計定案 2026-11-10，實作規則定案 2026-11-10，已結案 2026-11-11；自動測試碰不到的項目見 `fw/editor/test/manual/README.md`）
+### M8：behavior block（已結案 2026-11-11）
+
+規則見 §4.13；設計與實作規則皆於 2026-11-10 定案。自動測試碰不到的項目見 `fw/editor/test/manual/README.md`。
+
 - [x] S0 對照 BehaviorTree.CPP v4 原始碼確認 §4.13 引用的節點語意（halt 的順序、`Switch` / `SkipUnlessUpdated` / `WaitValueUpdate` / `Parallel` 門檻、`Repeat` / `Retry` 遇 RUNNING），有出入即修 §4.13
 - [x] S1 註冊巨集（`FW_REGISTER_BT_*`、`ON_TICK` / `ON_START` / `ON_RUNNING` / `ON_HALTED`）、`fw::bt::Status`、`fw::InOut<T>`、`FW_ENUM`、manifest `bt_kind`、ABI（2026-11-10：`fw/bt.hpp`、`fw/enum.hpp`、`fw/literal.hpp` + `src/literal.cpp`；`tests/test_bt_register.cpp`、compile_fail 24 例；BT algorithm 放在大圖已是載入錯誤）
 - [x] S2 樹檔解析與載入時檢查（附錄 C）、大圖的 `tree:` block、SubTree 別名與循環、`fw check --json` 位置（2026-11-10：`fw/tree_file.hpp` + `src/tree_file.cpp`（解析，fw_graph）、`src/tree_check.cpp`（`expand_trees`、合成描述子，fw_core）、`src/yaml_reader.hpp`（圖檔與樹檔共用）；`tests/test_bt_tree.cpp`、`check_fw_check_json.py` 加樹檔案例）
@@ -1847,7 +1978,9 @@ Sequence (root)                                      ← tick once per matched f
 - [x] S6 編輯器（規則見 §4.13「編輯器（M8 S6 定案）」K1–K14，S6a–S6e）：控制 / 資料兩個視圖、palette、同步選取與 undo、節點狀態顯示（G1–G3：同一份快照、分頁綁定實例、最後結果與 tick 序號）（2026-11-11：`editor/src/tree_*.ts`（`tree_model`、`tree_files`、`tree_edits`、`tree_layout`、`tree_data`、`tree_live`、`tree_editor`、`tree_protocol`）、`editor/webview/tree.tsx` + `tree.css`、`editor/src/bt_xml.ts` + `bt_report.ts`，大圖的 `graph_model.ts`（tree block 的埠）、palette 與 Replace；C++ 端 `fw check --stdin-files` / `--tree` 與 `trees` JSON、`fw bt import --json` 的 `exist`、統計的 `aliases` / `files`、T2 閒置快照；`test/unit_tree.ts` + `test/unit.ts` 共 100 例、`test/suite/tree.test.ts` 16 例、`test_editor.sh` 的 e2e 7 例（含真的 `fw launch` 的 tree block）、`tests/test_behavior.cpp` 17 例；手動檢查清單在 `test/manual/README.md`）
 - ORB-SLAM3 的 Tracking 改寫不在 M8：使用者在另一個專案重構 ORB-SLAM3，發現問題再回來修正本框架
 
-#### M6 / M8 補充：介面先在圖上定（2026-11-12 提出並定案，S0–S4 完成 2026-11-13）
+#### M6 / M8 補充：介面先在圖上定（已結案 2026-11-13）
+
+2026-11-12 提出並定案。
 
 原則：**圖定框架，code 定細節**。block 的輸入輸出、樹的資料流與介面，都能只用編輯器的 UI 產生，不必打開文字模式，也不必靠 LLM 產生程式碼；block 內部怎麼實作才到程式碼編輯器去寫。產生的方式是確定性的：同樣的回答，得到同樣的檔案。
 
@@ -1919,7 +2052,9 @@ Sequence (root)                                      ← tick once per matched f
 - [x] S4 `fw/docs/usage.md`、`fw/editor/test/manual/README.md`（2026-11-13：usage 第 5 節 scaffold 的角色 / `--period` / `fw types` 與「未被 block 用到的自訂型別不在清單」、第 9 節新增「只用 UI 定介面」、第 14 節速查；manual README 新增「M6 / M8 補充」14 項、S6c 第 3 項改用角色選單；另順手更新 `api_guide.md` 第 16 節的 scaffold 指令與說明）
 - 測試：editor unit / VS Code、macOS build/ + build-tsan/、fwdev；`check_fw_scaffold.py` 在 fwdev 把問答的每種組合都實際編譯（保證「產生出來就能建置」）
 
-### M9：行為樹的回放與 tap 內容的檢視（設計定案 2026-11-11，S0、S1、S1b、S2、S3、S4 完成 2026-11-11，S5、S6 完成 2026-11-12）
+### M9：行為樹的回放與 tap 內容的檢視（已結案 2026-11-12）
+
+設計定案 2026-11-11；S0–S4 完成於同日，S5、S6 完成於 2026-11-12。
 
 原為 TODO「行為樹的回放與整體可視化」，並承接 §8「編輯器內的資料可視化」中 tap 檢視的部分。
 
@@ -2026,7 +2161,7 @@ Sequence (root)                                      ← tick once per matched f
 - S1-8 behavior block 的 key tap：mcap publishTime 為寫入該值的 tick 的 stamp（activate 時為當時時間），viewer 以 publishTime 對齊 `BtTrace.stamp`；值本身的時間若重要，應為訊息自己的欄位（如 `header.stamp`），框架不另存
 - S1-9 錄製檔名 `<box>-<run id 前 8 個 hex>.mcap`，同一行程第二次起的 configure 加 `-2`、`-3`；完整 run id 在 `fw_run`
 - S1-10 session：環境變數 `FW_SESSION`；產生的 launch 檔啟動時以 `os.mkdir`（原子，已存在即失敗）建立 `out/runs/<session>`，撞名依序試 `-2`、`-3`，因此不會撞名；`out/runs` 以相對 launch 檔的路徑寫入（同 `GRAPH`）；launch 結束時 `os.rmdir`（只刪得掉空資料夾）；`fw rec list` 不列空資料夾。容器拿到 `FW_SESSION` 但資料夾不存在為錯誤：不錄製、報 error，publish 照常。單獨跑 `fw_container` 時自己以同樣的 mkdir 規則建立
-- S1-11 configure 時讀入、固定，建檔時寫入：attachment `graph/<圖檔名>`（圖檔原文）、`trees/<專案內相對路徑>`（本框 behavior block 用到的樹檔含 SubTree，sha256 去重）、`manifest/<box>.yaml`（本框 block 與樹葉節點的型別：埠名、埠型別、`bt_kind`）；metadata `fw_run`：`run_id, session, box, fw_version, abi（如 9/arm64）, sim_time, git_commit, git_dirty, graph_sha256, tree_sha256（逗號分隔）, manifest_sha256`；git 資訊以 `git -C <root> rev-parse HEAD` 與 `git status --porcelain` 取得，非 git repo 或沒有 git 時留空、不報錯
+- S1-11 configure 時讀入、固定，建檔時寫入：attachment `graph/<圖檔名>`（圖檔原文）、`trees/<相對 `graphs/` 的路徑>`（本框 behavior block 用到的樹檔含 SubTree，sha256 去重；2026-11-14 更正，原寫「專案內相對路徑」，與實作及 S3 的紀錄不符）、`manifest/<box>.yaml`（本框 block 與樹葉節點的型別：埠名、埠型別、`bt_kind`）；metadata `fw_run`：`run_id, session, box, fw_version, abi（如 9/arm64）, sim_time, git_commit, git_dirty, graph_sha256, tree_sha256（逗號分隔）, manifest_sha256`；git 資訊以 `git -C <root> rev-parse HEAD` 與 `git status --porcelain` 取得，非 git repo 或沒有 git 時留空、不報錯
 - S1-12 `fw::BtTrace` 加欄位改變 layout：`FW_ABI_VERSION` 8 → 9
 - 實作時另定（2026-11-11，待使用者確認）：
   - activate 時一併歸零每個節點的 `last_tick` 與 `last_result`：`tick_seq` 從 1 重新起算，舊值會讓 G3 在重新 activate 後誤標「本輪有被 tick」，也讓 checkpoint 的內容與 `tick_seq` 對不上
@@ -2236,6 +2371,81 @@ S6 實作時另定（2026-11-12，待確認）：
   - Foxglove / Lichtblick 一節的 foxglove_bridge 指令沒有在 fw 容器內實跑，標「未實測」
   - 介面上的字照實際的英文按鈕寫（`Save layout`、`back to live`、`Open tree`、`◀ tick`）
 
+### 審視與長測（2026-11-13 進行，已結案 2026-11-14）
+
+M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 block，現為 `fw/examples/ekf_nav/`）做長時間測試。原本分開的審視計畫與長測報告整理於此；由此產生的規則已寫入 §4.3、§4.7、§4.10、§4.11、§5，下面只記範圍、結果與量測數字。尚未處理的項目列在 §8「審視留下的小項」。
+
+#### 範圍
+
+- 靜態閱讀：`container.cpp` 的排程、資源、EOS、tap、計時器；`agent.cpp`、`fw_agent.cpp`、`stream_queue.hpp`、`tap_recorder.cpp`、`fw.cpp`、`fw_container.cpp`、`file_watch.cpp`、`data_file.cpp`；viewer 的 `agent_stream.ts`、`live.ts`、`replay.ts`、`bt.ts`、`mcap.ts`
+- 沒有深入看的：editor 的 webview（`main.tsx`、`tree.tsx`）；`validate.cpp`、`bt_exec.cpp`、`bt_xml.cpp`、`tf.cpp`、`rec.cpp` 的 prune 只看了相關片段
+- 長測：4 小時 38 分，869 項檢查。受測的是修正前的程式，Linux 容器
+  - 模擬使用者：`fw new`、建 block、六種故意的錯誤（打錯字、參數鍵錯、參數沒接、簽名錯、tap 型別錯、跨框接錯）、線上改參數、對 `fw launch` 送 SIGHUP 與 SIGKILL
+  - 22 輪循環，每輪：重編、`nav_live` 執行 5 分鐘並錄製、線上改參數與復原、熱重載 GPS 設定、呼叫 reset 服務、正常停止、兩次 `lossless` 重播評估並比對、一般重播、匯出行為樹追蹤、執行 30 秒後整組 SIGKILL、`fw rec recover`、再啟動一次
+  - 90 分鐘連續執行，每 15 分鐘讓 `mission` 框 abort 一次
+
+#### 修正的問題
+
+| 編號 | 問題 | 處置 |
+|---|---|---|
+| B1 | `fw launch` 收到 SIGHUP 或被 SIGKILL 後，整張圖留在背景繼續執行 | SIGINT、SIGTERM、SIGHUP 一律轉成 SIGINT；Linux 上 `fw launch` 被 SIGKILL 時圖也會停（§5「`fw launch` 的停止」）。`fw_launch` 測試涵蓋三種訊號 |
+| B2 | 行程異常結束時，低流量框的錄製檔最後一段全部遺失（mcap 的 chunk 未寫滿就不落盤） | chunk 寫滿 768 KB 或開啟超過 1 秒即收尾（§4.10）。SIGKILL 後救回的筆數：`est` 0 → 約 1445、`mission` 0 → 約 2895（30 秒的資料幾乎全部）；檔案大 1.5%–8% |
+| B3 | `lossless` 重播的資料跨框時靜默遺失 | 定案為警告：`lossless` 的 driver 有輸出跨框時於執行期警告；接收框在跨框輸入結束時回報遺失筆數（§4.7）。跨框背壓不做，成本太高 |
+| P7–P10 | 四個偶發的測試失敗 | P7、P8、P9 是測試的問題，P10 是 `fw_agent` 閒置離開時的競速，皆已修（§8「可能的 bug」） |
+| E1–E6 | agent、viewer、tap 路徑上的效能：緩衝區的 O(k²) 處理、每塊資料重新串接、時間軸的線性搜尋與整個重建、每筆訊息多餘的複製與配置、逐 frame 的 `send()` | 完成，對外行為不變。E1：100 B 的 frame 由 207 MB/s 到 14 GB/s；E2：5 MB 的 frame 由 13 ms 到 0.35 ms；E6：16 MB 的視窗每次更新由約 137 ms 到約 1.7 ms |
+| E9 | 任一來源結束後，每個處理函式完成都整框評估 EOS，吞吐量剩 28%–36% | 分兩步改為只評估可能受影響的 block（§4.3「已知成本」）。有來源結束後的吞吐量：串接鏈 98%–99%、融合 block 94%–98%、帶資源 97%–98%、會 call 服務 84%–90% |
+| (a)–(e) | E9 過程中發現的五個既有 EOS bug：重啟後不再評估 EOS；資料還在等 latest 時處理函式被當成已完成；重啟失敗而無實例時不結束；受阻的 reply / request 沒有標成可執行；`claim_inner` 與重啟之間的 data race | 已修，規則見 §4.3 |
+| (f)–(h) | 把行為樹、plugin、跨框加入隨機圖測試後發現的三個既有問題：worker 等資源時全框鎖死；每次都還有下一筆的 block 佔住 worker；框與框互相有資料往來時跨框 latest 互等 | 已修，各有固定的回歸測試（§4.3） |
+| — | 只有 `PERIOD` 的 block 下游接不停也不等待的迴圈（`Repeat(-1)` 等）時互等 | 規則本身的組合，不修；載入時警示 `endless_loop`（§4.3） |
+
+#### 只量測、沒有修改的
+
+| 編號 | 量測結果 | 結論 |
+|---|---|---|
+| E7 | 每次呼叫處理函式配置 6 次（寫入資源時 13 次），耗時 0.4–1.1 µs | 不做：1 kHz 的 block 每秒約 1 ms |
+| E8 | 跨框送出時信封多一次複製：1 KB 0.1 µs、64 KB 1.6 µs、1 MB 24 µs、8 MB 398 µs | 有 MB 等級的跨框資料時再做 |
+| E10 | 閒置的框每秒醒約 130 次（Linux），CPU 約 0.4% 核 | 不急；電池供電的機器上才需要處理 |
+
+量測以 `bench_hot`（`allocs`、`eos`、`idle`）與 `bench_send` 在 Release 建置下進行。E8 不含 codec 序列化的時間。
+
+#### 長測結果
+
+| 項目 | 次數 | 結果 |
+|---|---|---|
+| 位姿輸出頻率 `/nav/pose` | 83 | 全部約 50 Hz |
+| SIGKILL 之後再啟動 | 22 | 全部正常，49.90–50.14 Hz |
+| 地圖輸出頻率 | 22 | 全部 0.500 Hz |
+| reset 服務、線上改參數與 discard、熱重載 GPS 頻率 | 各 22–23 | 全部成功 |
+| 正常停止（結束碼 0、無殘留行程、log 無錯誤） | 22 | 全部通過 |
+| `lossless` 重播評估 | 44 | 全部完成，無遺失；每輪的兩次結果完全相同（更新次數、GPS 次數、最後位置到小數第 9 位） |
+| 錄製檔狀態、備份輪替、store 檔完整 | 各 22 | 全部通過 |
+| 六種故意的錯誤 | 各 1 | 都被擋下並給出訊息 |
+| `fw launch` 收到 SIGHUP、SIGKILL | 各 1 | 失敗（B1，修正前的程式） |
+| SIGKILL 後 `fw rec recover` | 22 | 成功，但低流量的框救回 0 筆（B2，修正前的程式） |
+
+- 90 分鐘連續執行：`mission` 框 abort 6 次，每次都在 2 秒後重啟並回到 active；結束時 `fw launch` 的結束碼為 5，符合預期
+- 資源（90 分鐘，開始 → 結束）：
+
+  | 框 | RSS | 斜率 | 執行緒 | fd |
+  |---|---|---|---|---|
+  | `est` | 34.8 → 38.1 MB | +0.5 MB/h | 29 → 30 | 36 → 36 |
+  | `io` | 32.6 → 29.9 MB | +0.2 MB/h | 24 → 24 | 31 → 31 |
+  | `mission` | 31.6 → 35.5 MB | +5.2 MB/h | 26 → 26 | 35 → 35 |
+  | `sense` | 31.8 → 28.8 MB | +0.3 MB/h | 29 → 29 | 33 → 33 |
+
+  沒有看到洩漏。`mission` 的斜率包含 6 次重啟後各自的暖機，要確認它本身沒有成長需要一次不注入崩潰的長跑（§8）。`fw_agent` 全程 4.3 MB、1 條執行緒
+- 11:37–13:28（循環 6–17）測試主機另有約 6.5 核的負載，檢查仍全數通過，但這段時間的時序數字不能視為正常條件下的結果
+- 原始資料存於當時的暫存目錄，未納入版本控制
+
+#### 修正後的驗證
+
+| 套件 | 結果 |
+|---|---|
+| macOS 全套 ctest、TSan 全套 | 109/109、109/109 |
+| Linux（fwdev）全套 ctest | 132/132 |
+| viewer：型別檢查、單元測試、VS Code suite | 通過 |
+| 隨機圖測試 `eos_fuzz`、`ros_eos_fuzz`，搭配 `FW_EOS_CHECK` | 通過（§4.3「驗證工具」） |
+
 ### TODO：effector（致動器）
 - [ ] 獨立的 effector 型別（馬達、機械手臂、雲台等），可接收命令輸入並回送回授；driver 維持只有輸出
 
@@ -2289,7 +2499,23 @@ S6 實作時另定（2026-11-12，待確認）：
 - [x] behavior block（行為樹子系統）：設計定案於 §4.13（2026-11-10），實作排在 M8（§6）
 - [ ] behavior block 後續：`ThreadedAction`、BT action 宣告 `CALLS`、`Script` 系列是否要做
 - [ ] 已存在 block 的介面修改（用 UI 加埠、改埠型別）：改的是 C++ 原始碼的埠宣告，屬於 code 的事，M6 / M8 補充 B5 決定不做（2026-11-12）；有需要再討論
-- [x] Atlas 改成 COW 的風險 1（計算期間地圖已變）與風險 3（暫存欄位搬錯不易察覺）：對策定案於 `fw/docs/orbslam3_atlas_cow.md` 第 7 節（2026-11-10）
+- [x] Atlas 改成 COW 的風險 1（計算期間地圖已變）與風險 3（暫存欄位搬錯不易察覺）：對策定案於附錄 E.7（2026-11-10）
+
+### 審視留下的小項（2026-11-13 提出，尚未處理）
+
+介面（編輯器與 viewer）的缺口另記於 `fw-ui-improvement-plan.md`（2026-11-14），其中 B14、B15 即下表的 U1、U2。
+
+| 編號 | 內容 | 狀態 |
+|---|---|---|
+| U1 | 載入警示洗版：每個框各印一次整張圖的警示，stderr 與 ROS log 各一次（4 個框的 `nav_live` 啟動時約一半的輸出是 `ON_EOS is never called`）。建議每個框只印屬於自己 block 的、只走一個管道；`ON_EOS is never called` 在 service 模式是否降為 `fw check --verbose` 才顯示，待決定 | 未做（2026-11-14 以 `fw-humble:0.1.0` 確認仍如此） |
+| U2 | `fw launch` 啟動與結束時都不顯示錄到哪個 session。建議啟動時印 `recording to out/runs/<session>`，結束時印各檔大小與 `fw rec show` 的提示 | 未做 |
+| U3 | `fw rec show` 把樹檔顯示成 `trees/trees/mission.tree.yaml`：attachment 名稱是 `trees/` 加上相對 `graphs/` 的路徑（M9 S1-11），而樹檔慣例放在 `graphs/trees/`。建議檔內名稱不動，顯示時還原成專案內的路徑 `graphs/trees/...` | 未做 |
+| U4 | 處理函式參數順序寫錯時，一個錯誤觸發 4 個 `static_assert` 與一長串樣板訊息。建議第一個斷言失敗後讓後續的實例化短路 | 未做，優先度低 |
+| E7、E8、E10 | 處理函式每次呼叫的小配置、跨框信封的多一次複製、閒置喚醒 | 已量測，暫不處理（§6「審視與長測」） |
+| — | `PERIOD` 的時間戳記：沒有漏拍時是否改用排定的時間，讓模擬時間下的結果可重現（P8 的另一個選項，會改 §4.3 的時間戳記表） | 待決 |
+| — | box 端 `AgentLink` 的 `send_mu` 是阻塞送出；`fw_agent` 卡住（例如被 SIGSTOP）時，從處理函式送參數提案的 worker 可能跟著卡住 | 讀程式時的疑點，未驗證，需要一個測試確認 |
+| — | `mission` 框的記憶體在不注入崩潰的情況下是否成長 | 需要一次不注入崩潰的長跑 |
+| — | 跨框背壓 | 決定暫時不做（§4.7）；`lossless` 的保證只及於 driver 所在的框 |
 
 ### 可能的 bug（偶發、未重現或根因未查明；2026-11-11 建立）
 
@@ -2515,3 +2741,355 @@ taps:
 | 外部送入資料 | `Container::push("block.input", Msg<T>)` 由行程框外送入資料，M2 的跨框接收端與測試使用。只收 `Msg<T>`（由 `fw::make_msg` 建立），確保資料本體不是 const 物件，取值參數移交所有權時才合法（§4.2）。與生命週期同步：只在 active 時接收，deactivate 一開始即停止接收，與 cleanup 互斥。停止接收以旗標實作，push 在取鎖前後各檢查一次，deactivate 只需等待已進行中的少數 push（不受讀寫鎖偏向讀取端影響），這段等待計入 `stop_timeout`。M2 起 push 回傳列舉（`accepted` / `not_active` / `no_such_port` / `type_mismatch`），跨框接收端在回傳 `not_active` 時以「deactivate 期間拒收」計入統計 |
 | 生命週期回呼拋出例外 | 可回復的轉換（`ON_CONFIGURE`、`ON_ACTIVATE`）失敗即中止轉換；無法回復的轉換（`ON_DEACTIVATE`、`ON_CLEANUP`，資料已排空、源頭已停）照常完成，例外記入日誌與該回呼的統計，交由健康狀態處理（M3） |
 | 阻塞偵測的紀錄範圍 | 只在偵測會生效的埠上記錄（不可重入、兩個以上資料處理函式的 block 的 trigger 埠，且非 `MAX_WAIT(fw::unbounded)`），紀錄量以一個統計視窗為上限 |
+
+---
+
+## 附錄 E：ORB-SLAM3 移植筆記
+
+這個附錄屬於另一個專案：把 ORB-SLAM3 改寫為 fw 專案（原始碼在 fw 之外，由使用者自行進行）。它留在這裡是因為 §4.13 的範例以它為前提，而且移植時遇到的框架問題會回到本文件。E.0–E.7 是「把 Atlas 改成 COW 型別」的流程（原 `fw/docs/orbslam3_atlas_cow.md`）；E.8 是移植演算法本體的筆記（原 `fw/docs/orbslam3_tutorial.md` 第 14 章，文中的章節編號指那份舊教學，block 的骨架也在其中，可由 git 歷史取回，最後存在於 commit `880163e`）。
+
+### E.0 流程：把 ORB-SLAM3 的 Atlas 改成 COW 型別
+
+> 狀態：評估完成，風險對策已定案，尚未開始（2026-11-10）
+> 前提：§4.13 的 Tracking 範例假設 Atlas 是 COW 型別、資源設為 `versioned`
+> 原始碼：`~/Desktop/ORB_SLAM3`（以下行號皆指這份）。成本數字是依資料結構推算的量級，**沒有實測**
+
+原 ORB-SLAM3 教學（已併入 `fw/docs/tutorial.md`，舊檔見 git 歷史）第 8 章的 Atlas 是普通 struct 加 `writer_pref`。這份文件說明怎麼把它改成 `FW_COW_TYPE`，好讓資源可以設成 `versioned`（§4.4）。內容依序是：為什麼要改、現況、目標結構、四個階段的步驟與驗收條件、成本、風險。
+
+---
+
+### E.1 為什麼要改
+
+| | `writer_pref`（教學現況） | `versioned`（改完） |
+|---|---|---|
+| tracking 讀地圖 | local BA 寫回、迴路修正期間要等鎖 | 永不等待，讀最近一次發布的版本 |
+| behavior block 的 Tracking 樹（§4.13） | 整個 tick 持有讀鎖，寫入者要等這一幀做完 | 每個 tick 固定一個版本，不持有鎖 |
+| tracking 寫地圖（初始化、開新地圖） | 要拿寫鎖，會擋住其他讀取者，所以教學改成交給 `lm` | 直接寫，只與其他寫入者排隊 |
+| BA 的輸入 | 要手動複製 local window 與姿態圖（教學第 9 章的兩個 TODO） | `problem.atlas = *atlas`，O(1)，GBA 跑幾秒都拿著同一個一致的快照 |
+| 原版的同步機制 | 每個物件 3～4 把 mutex，加上 `mMutexMapUpdate`、`RequestStop` | 全部不需要 |
+
+這件事和教學第 14 章「把 TODO 換成真的演算法」本來就要做的事（拿掉執行緒與 mutex）高度重疊，只是多了「指標改成 id」這一層。
+
+---
+
+### E.2 現況：一張指標網，而且讀取時也在寫
+
+#### 2.1 指標互相引用
+
+| 物件 | 指標欄位 | 位置 |
+|---|---|---|
+| `Atlas` | `mspMaps`、`mpCurrentMap`、`mvpCameras`、`mpKeyFrameDB`、`mpORBVocabulary` | `include/Atlas.h:144–160` |
+| `Map` | `mspKeyFrames`、`mspMapPoints`、`mvpReferenceMapPoints`、`mpKFinitial`、`mpKFlowerID`、`mpFirstRegionKF`、`mvpKeyFrameOrigins` | `include/Map.h:140–175` |
+| `KeyFrame` | `mvpMapPoints`、`mConnectedKeyFrameWeights`（`map<KeyFrame*,int>`，共視圖）、`mvpOrderedConnectedKeyFrames`、`mpParent` / `mspChildrens`（spanning tree）、`mspLoopEdges`、`mspMergeEdges`、`mPrevKF` / `mNextKF`、`mvpLoopCandKFs`、`mvpMergeCandKFs`、`mpMap`、`mpImuPreintegrated` | `include/KeyFrame.h:409–485` |
+| `MapPoint` | `mObservations`（`map<KeyFrame*, tuple<int,int>>`）、`mpRefKF`、`mpReplaced`、`mpHostKF`、`mpMap` | `include/MapPoint.h:204–245` |
+| `KeyFrameDatabase` | `mvInvertedFile`（詞 → `list<KeyFrame*>`） | `include/KeyFrameDatabase.h:91` |
+
+**已經存在的 id 版本：** save/load 時，ORB-SLAM3 會把指標轉成 id 再轉回來（`PreSave` / `PostLoad`），對應的欄位是 `mvBackupMapPointsId`、`mBackupConnectedKeyFrameIdWeights`、`mvBackupChildrensId`、`mvBackupLoopEdgesId`、`mBackupObservationsId1/2`、`mBackupRefKFId`、`mvBackupInvertedFileId`。換句話說，id 版的結構定義已經有了，可以照抄。g2o 的頂點本來也是用 `mnId`。
+
+#### 2.2 物件上的暫存欄位
+
+各個演算法把這些欄位當成「這一輪的標記或暫存」，所以**讀取的過程中也在寫地圖**。COW 下，每一次寫都會觸發 tile 複製。
+
+**`KeyFrame`（`include/KeyFrame.h:324–369`）**
+
+| 用途 | 欄位 | 寫入者 |
+|---|---|---|
+| tracking 的去重標記 | `mnTrackReferenceForFrame` | Tracking（`UpdateLocalKeyFrames`） |
+| 融合的去重標記 | `mnFuseTargetForKF` | LocalMapping（`SearchInNeighbors`） |
+| local BA 的範圍標記 | `mnBALocalForKF`、`mnBAFixedForKF`、`mnBALocalForMerge`、`mnNumberOfOpt` | Optimizer |
+| 位置辨識的查詢暫存 | `mnLoopQuery` / `mnLoopWords` / `mLoopScore`、`mnRelocQuery` / `mnRelocWords` / `mRelocScore`、`mnMergeQuery` / `mnMergeWords` / `mMergeScore`、`mnPlaceRecognitionQuery` / `mnPlaceRecognitionWords` / `mPlaceRecognitionScore`、`mbCurrentPlaceRecognition` | KeyFrameDatabase |
+| GBA 的結果暫存 | `mTcwGBA`、`mTcwBefGBA`、`mVwbGBA`、`mVwbBefGBA`、`mBiasGBA`、`mnBAGlobalForKF` | Optimizer、LoopClosing |
+| 地圖合併的暫存 | `mTcwMerge`、`mTcwBefMerge`、`mTwcBefMerge`、`mVwbMerge`、`mVwbBefMerge`、`mBiasMerge`、`mnMergeCorrectedForKF`、`mnMergeForKF`、`mfScaleMerge` | LoopClosing |
+
+**`MapPoint`（`include/MapPoint.h:171–197`）**
+
+| 用途 | 欄位 | 寫入者 |
+|---|---|---|
+| tracking 的投影暫存（每幀） | `mTrackProjX/Y`、`mTrackDepth`、`mTrackDepthR`、`mTrackProjXR/YR`、`mbTrackInView`、`mbTrackInViewR`、`mnTrackScaleLevel(R)`、`mTrackViewCos(R)` | Tracking（`SearchLocalPoints`、`Frame::isInFrustum`） |
+| tracking 的去重標記（每幀） | `mnTrackReferenceForFrame`、`mnLastFrameSeen` | Tracking |
+| BA、融合、迴路的標記 | `mnBALocalForKF`、`mnFuseCandidateForKF`、`mnLoopPointForKF`、`mnCorrectedByKF`、`mnCorrectedReference`、`mnBAGlobalForKF`、`mnBALocalForMerge` | LocalMapping、LoopClosing、Optimizer |
+| GBA、合併的結果暫存 | `mPosGBA`、`mPosMerge`、`mNormalVectorMerge` | Optimizer、LoopClosing |
+
+#### 2.3 Tracking 每一幀都寫地圖
+
+- 計數：`IncreaseVisible` / `IncreaseFound`（`src/Tracking.cc:2093, 3013, 3357, 3379`）
+- 暫存欄位：`src/Tracking.cc:2761–2767, 3444–3596`
+
+這兩項不處理，COW 就沒有意義：tracking 每幀會複製幾千個點的 tile。
+
+---
+
+### E.3 目標結構
+
+```text
+Atlas (FW_COW_TYPE)
+├─ maps:      TiledMap<MapId, MapInfo>          IMU initialized flags, BA1/BA2, origin KF, change index,
+│                                               big-change index, merged_into (no member id sets: see the tile rules)
+├─ map_kfs:   TiledMap<pair<MapId, KfId>, Empty>   which keyframes belong to which map, one entry per tile
+├─ map_mps:   TiledMap<pair<MapId, MpId>, Empty>   same for map points
+├─ keyframes: TiledMap<KfId, KeyFrameTile>      mutable part only, about 12 KB: pose, velocity, bias, map point ids,
+│                                               connection weights, spanning tree, loop/merge edges, map_id
+│             KeyFrameTile::features = Msg<const KeyFrameFeatures>   keypoints, descriptors, BoW, grid: about 150 KB,
+│                                                                    never changes after creation, shared, never copied
+├─ points:    TiledMap<MpId, MapPointTile>      one point per tile: position, normal, descriptor, observations,
+│                                               ref KF, bad / replaced, visible / found counters, map_id
+├─ kfdb:      TiledMap<pair<WordId, Chunk>, Postings>   BoW inverted index, each postings chunk holds at most B
+│                                                       keyframes (e.g. 64); appends touch only the last chunk
+└─ current_map, next_kf_id, next_mp_id, version (trivially copyable)
+```
+
+```cpp
+struct Atlas {
+    fw::TiledMap<MapId, MapInfo> maps;
+    fw::TiledMap<MapKf, Empty, MapKfHash> map_kfs;          // MapKf = pair<MapId, KfId>
+    fw::TiledMap<MapMp, Empty, MapMpHash> map_mps;
+    fw::TiledMap<KfId, KeyFrameTile> keyframes;
+    fw::TiledMap<MpId, MapPointTile> points;
+    fw::TiledMap<WordChunk, Postings, WordChunkHash> kfdb;  // WordChunk = pair<WordId, Chunk>
+    MapId current_map = 0;
+    std::uint64_t next_kf_id = 0, next_mp_id = 0, version = 0;
+};
+FW_COW_TYPE(slam::Atlas, maps, map_kfs, map_mps, keyframes, points, kfdb, current_map, next_kf_id, next_mp_id, version)
+```
+
+**最關鍵的一刀：KeyFrame 拆成「不會變的特徵」和「會變的狀態」。** 不拆的話，每次更新共視圖都要複製鄰居 KF 的整份特徵（約 20 × 150 KB）。原版 `KeyFrame.h:377–397` 那些 `const` 成員（`mvKeys`、`mvKeysUn`、`mvuRight`、`mvDepth`、`mDescriptors`、尺度表、相機內參）本來就不會變，加上建立後只算一次的 `mBowVec`、`mFeatVec`、`mGrid`，正好是切開的位置。
+
+**tile 內容的規則（寫進型別的註解）：**
+- **tile 的大小必須有上限，不能隨地圖變大而增長。** 第一次 `edit()` 一個 tile 時要整個複製它；tile 裡若有隨地圖增長的容器（例如「這張地圖所有 KF 的 id」、常見詞的整串 postings），每次寫入就是 O(n)，整段運行累計 O(n²)，比原版差一個量級。會增長的集合一律拆成「一筆一個 tile」（`map_kfs`）或固定大小的塊（`kfdb`）。KF 的共視邊、點的觀測數有自然上限，可以留在 tile 裡
+- tile 必須是值語意：複製一份後，改副本不影響原本。可以有 `std::vector`、`std::map` 等容器，複製 tile 時會整份複製
+- 指向不可變資料的 `Msg<const T>`（`shared_ptr<const T>`）可以放，例如 `features`
+- **`cv::Mat` 是淺拷貝**：複製 tile 時，新舊版本共用同一塊像素或描述子資料。tile 裡的 Mat 只能整個替換（`desc = other.clone()`），不能改內容。原版 `MapPoint::ComputeDistinctiveDescriptors` 就是整個替換，但每個寫 Mat 的地方都要檢查
+- 不可以有可變的裸指標或 `shared_ptr<T>`（非 const）
+- 相機（`GeometricCamera*`，多型）與詞彙表不放進 Atlas：詞彙表已是 latest 輸入 `vocab`（教學第 8 章），相機改成 latest 輸入 `cam`，或放在 `MapInfo` 裡用值存參數
+
+**big O：** 照上面的結構，每個操作的複雜度與原版相同，差的只有常數：
+- 用 id 查 tile 是 O(log₃₂ n)，原版解指標是 O(1)。32⁴ 約 100 萬，實際最多 4～5 層，等同常數；熱迴圈用下面的快取指標就回到 O(1)
+- 寫入一個物件：原版改一個欄位 O(1)；這裡是同一次寫入中第一次 `edit()` 時複製索引節點與整個 tile，O(log n + tile 大小)，之後同一次寫入再改它是原地改
+- 迴路修正改寫整張圖：兩者都是 O(n)，這裡多一次複製，短時間內同時存在兩份地圖
+- `KeyFrameDatabase::erase` 原版本來就是線性掃描 postings，分塊後不變；要更快可以在 KF 的 tile 記下它在每個詞的哪一塊
+
+**讀取的成本與做法：** 用 id 查 tile，要走 32 叉 trie 3～4 層，每次約 50～100 ns，比解指標慢。`TrackLocalMap` 每幀要查幾千到上萬次，約多出 1 ms（幀預算 30～50 ms）。在同一個版本內，`find()` 回傳的 `const Tile*` 一直有效（版本被持有期間 tile 不會被釋放），所以熱迴圈前先查一次、存成指標重複用，效果等同原版的指標。
+
+---
+
+### E.4 步驟
+
+每一步都要能單獨驗證，下一步才開始。驗收指標一律是 EuRoC 上的 ATE（絕對軌跡誤差），比較對象是第 0 步記下的基準。
+
+#### 第 0 步：基準
+
+1. 原版 ORB-SLAM3 跑 EuRoC 的 stereo-inertial（至少 MH_01、MH_03、MH_05、V1_02、V2_02，難易各半），每個序列跑 5 次
+2. 記下每個序列 ATE 的中位數與範圍、keyframe 數、map point 數、迴路次數、每幀 tracking 時間的中位數與 p99
+3. 存成 `bench/baseline.csv`，之後每一步都用同一個腳本產生同一種表
+
+原版本身是非確定性的（多執行緒），所以比較的是「範圍有沒有重疊」，不是逐位相同。
+
+4. **確定性 harness**（風險 3 的主要對策，見第 7 節）：讓原版依序執行，每次跑出逐位元相同的結果
+   - 每幀呼叫 Tracking；產生新 KF 時同步跑一輪 LocalMapping（把 `LocalMapping::Run()` 迴圈的一輪抽成函式）；LoopClosing 同步跑，或先關掉
+   - 固定亂數種子：原版只有 `TwoViewReconstruction.cc:81` 設過，PnP、Sim3 的 RANSAC 要補
+   - 每幀輸出 state、inlier 數、位姿（原始 bit）、新增的 KF 與點的數量；每個 KF 輸出 local BA 的結果與剔除的點數
+   - 跑兩次確認逐位元相同，存成 `bench/trace_baseline/`。約改 200～300 行原版程式
+
+#### 第 1 步：暫存欄位搬出地圖（仍用指標）
+
+逐一處理第 2.2 節表格的每一列，改成演算法自己的區域狀態：
+
+| 原本的寫法 | 改成 |
+|---|---|
+| 去重標記：`pKF->mnTrackReferenceForFrame = mCurrentFrame.mnId` | 保留原版的幀號技巧，但陣列由演算法持有：`std::vector<FrameId> seen` 以 id 為索引（第 3 步前用 `mnId`），不用清空、O(1)，複雜度與原版相同 |
+| BA 範圍標記：`mnBALocalForKF`、`mnBAFixedForKF` | Optimizer 內的 local / fixed 集合（`Map` 已有 `msOptKFs`、`msFixedKFs` 可參考） |
+| 查詢暫存：`mnLoopQuery`、`mLoopScore` 等 | `KeyFrameDatabase::Detect*` 內的 `unordered_map<KeyFrame*, Score>` |
+| 投影暫存：`mTrackProjX` 等 | Tracking 內以 map point 為鍵的 `unordered_map`，或與 `mvpLocalMapPoints` 平行的 vector |
+| GBA / 合併的結果暫存：`mTcwGBA`、`mPosGBA` 等 | GBA 的結果結構（教學第 9 章的 `GlobalBaResult`），由 `apply` 一次寫回 |
+
+**欄位依「誰寫、誰讀」分三類，搬法不同：**
+
+| 類別 | 例子 | 搬法 |
+|---|---|---|
+| A. 一個函式內用完 | `mnFuseTargetForKF`（LocalMapping）、`mnLoopQuery` / `mnRelocQuery`（KeyFrameDatabase） | 演算法自己的區域狀態 |
+| B. 同一輪、跨函式（其實是藏起來的參數或回傳值） | `mbTrackInView`、`mTrackProjX`：`Frame::isInFrustum` 寫，`ORBmatcher::SearchByProjection` 讀；`mnCorrectedByKF`：`LoopClosing` 寫，`Optimizer` 讀 | 一個「這一輪的 context」結構，當參數傳下去 |
+| C. 跨模組（算與套用分開） | `mnBAGlobalForKF`、`mTcwGBA`、`mPosGBA`：`Optimizer` 算，`LoopClosing` / `LocalMapping` 套用並沿 spanning tree 傳播 | GBA 的結果結構（第 7 節風險 1 的「傳播」規則） |
+
+死欄位直接刪掉：`mnLoopPointForKF`（只在 `MapPoint.cc` 初始化）、`mnNumberOfOpt`（只在 `KeyFrame.cc`）。
+
+**迭代順序不能變：** 搬出來的集合只用來判斷「是否在裡面」，迭代仍走原本的 vector。改用 `unordered_set` 迭代會改變浮點運算的順序，harness 就無法逐位元比對。
+
+**計數（第 2.3 節）：** `mnVisible` / `mnFound` 只給 `LocalMapping::MapPointCulling` 算 found / visible 比例用。改成 tracking 在本地累加，隨 `new_kf` 一起送出，由 `lm` 寫回地圖。行為差異是計數晚幾幀才反映到地圖上（下一個 keyframe 之前）。
+
+**驗收：**
+- harness 的輸出與 `bench/trace_baseline/` **逐位元相同**（計數延後寫回那一組除外：它會改變 `MapPointCulling` 的時機，所以放在最後單獨做，只用 ATE 驗收）
+- ATE 範圍和基準重疊
+- `grep` 確認第 2.2 節的欄位已全部從 `KeyFrame.h` / `MapPoint.h` 移除（不是只停止使用）
+- 每幀 tracking 時間沒有明顯變慢
+
+這一步最容易改出錯：搬錯通常不會崩潰，只會讓追蹤品質下降（例如去重用的狀態沒有每幀失效，或 `SearchLocalPoints` 兩段迴圈拿到不同份的「已配對」狀態）。所以每搬一組欄位就跑一次 harness，第一個不一致的幀就指出是哪一組搬錯。
+
+#### 第 2 步：拆開 KeyFrame 的不可變部分（仍用指標）
+
+1. 新增 `KeyFrameFeatures`，把第 3 節列的不可變成員搬進去；`KeyFrame` 持有 `std::shared_ptr<const KeyFrameFeatures>`
+2. `Frame` → `KeyFrame` 的建構改成先建 `KeyFrameFeatures`
+3. 存檔格式：`KeyFrameFeatures` 單獨序列化
+
+**驗收：** harness 輸出與第 1 步逐位元相同；記憶體用量不增加。
+
+#### 第 2.5 步：指標集合改成依 id 排序（仍用指標）
+
+原版的 `std::set<KeyFrame*>`、`std::set<MapPoint*>`（`mspKeyFrames`、`mspChildrens`、`mspLoopEdges` 等）依位址排序，第 3 步換成 id 後順序一定會變。先在這一步把比較函式改成依 `mnId`，順序的改變集中在這裡。
+
+**驗收：** ATE 範圍和基準重疊（順序變了，不能逐位元比對）；之後重新產生 harness 的基準 `bench/trace_ordered/`。
+
+#### 第 3 步：指標改成 id，換成 COW 結構
+
+1. 定義 `KfId`、`MpId`、`MapId`、`WordId`（強型別，不用裸的 `unsigned long`）
+2. 依第 3 節建立 `Atlas`、`KeyFrameTile`、`MapPointTile`、`MapInfo`、`Postings`，欄位照抄第 2.1 節的 `mvBackup*` 結構
+3. 改寫用到指標的模組（約 1.5～2 萬行，大多是機械式改寫：`pKF->GetPose()` → `atlas.keyframes.find(id)->pose`）：
+   - `Tracking`、`LocalMapping`、`LoopClosing`
+   - `Optimizer`、`G2oTypes`
+   - `ORBmatcher`、`KeyFrameDatabase`、`Frame`
+   - `MapPoint` / `KeyFrame` 的成員函式（多數改成以 `Atlas&` 為參數的自由函式）
+4. 刪掉所有 mutex、`mMutexMapUpdate`、`RequestStop` / `Release` 協調
+5. `PreSave` / `PostLoad` 不再需要；`fw_save` / `fw_load` 直接序列化 id 結構
+
+**驗收：**
+- harness 輸出與 `bench/trace_ordered/` 逐位元相同
+- ATE 範圍和基準重疊
+- `FW_COW_TYPE(slam::Atlas, ...)` 編譯通過（成員檢查由框架做）
+- 規模測試：地圖從 100 個 KF 長到 1000 個時，每次插入 KF 的時間不隨之線性增加（抓「tile 隨地圖增長」的錯誤）
+- 單元測試：複製 Atlas 後修改副本，原本的內容不變（每種 tile 各一個測試，特別是含 `cv::Mat` 的 `MapPointTile`）
+- 每幀 tracking 時間增加不超過 2 ms（第 3 節的估計是約 1 ms）
+
+#### 第 4 步：接上 fw
+
+1. 圖上的資源改成 `atlas: { type: slam::Atlas, policy: versioned }`，先設 `max_retained_tiles` 觀察
+2. 教學第 8、9 章的 TODO 換掉：tracking 直接寫（初始化、開新地圖）、BA 輸入改成整份 `*atlas`
+3. Tracking 換成 behavior block（§4.13 的範例）
+
+**驗收：**
+- 在 fw 上跑同一組 EuRoC（mcap 重播，`lossless`），ATE 範圍和基準重疊
+- 資源統計：`retained` 平時有上限，迴路修正後回落
+- tracking 在資源統計裡的等鎖時間（`wait`）為 0
+
+---
+
+### E.5 寫入成本（推估）
+
+| 寫入 | 頻率 | 改到的範圍 | 每次大約複製 |
+|---|---|---|---|
+| lm 插入 KF（建點、融合、剔除） | 每個 KF，約 2～3 Hz | 共視的約 20 個 KF、數千個點 | 1～2 MB（含索引節點） |
+| Local BA 寫回 | 每個 KF | window 約 20 個 KF、約 3000 個點 | 約 1 MB |
+| IMU 初始化與尺度修正 | 前 15 秒約 3 次 | 整張地圖（地圖還小） | 小 |
+| 迴路修正、GBA、地圖合併 | 很少 | 幾乎整張地圖 | 1000 KF + 10 萬點約 30 MB，每次一份 |
+| tracking 初始化、重置、開新地圖 | 很少 | 少量 | 小 |
+| lm 寫回計數（第 1 步的做法） | 每個 KF | 上一段時間被看到的點 | 和插入 KF 重疊，幾乎不增加 |
+
+平時的配置量約每秒幾 MB，只有迴路修正時尖峰一次。§4.4 對「一次改寫大範圍」的建議是改用 `writer_pref`；這裡的判斷是迴路修正很少發生，一次整份複製可以接受，換來 tracking 永不等鎖。這個判斷要在 arm64 板子上實測確認（§8 的壓力測試）。
+
+舊版本由讀取者持有期間不會釋放：GBA 跑幾秒，這段時間舊版本整份留著，最壞情況是兩份地圖的記憶體。
+
+---
+
+### E.6 不在這份流程內
+
+- 地圖大於 RAM（§4.8 的 disk–RAM 工作集）：ORB-SLAM3 的 Atlas 一般都放得進 RAM，之後真的需要再說
+- 跨框讀 Atlas：照教學，由 `map_export` 定期匯出摘要
+- localization-only 模式：結構上不影響，之後加在 Tracking 樹的分支
+
+---
+
+### E.7 風險與對策（2026-11-10 定案）
+
+#### 風險 1：計算期間地圖已經變了
+
+原版靠停住其他執行緒避免這個問題：`CorrectLoop` 先 `RequestStop` LocalMapping、`EmptyQueue()` 把佇列裡的 KF 先插入，並持有 `mMutexMapUpdate` 擋住 tracking；local BA 遇到迴路修正就設 `mbAbortBA` 中止。COW 下沒有人會被停住，改成寫回時處理。
+
+**範圍：** 寫入者拿到的 COW 副本一定來自最新版本，所以在寫入函式裡算的東西不會過期。`lm` 的建點、融合、剔除都在寫入函式內，不受影響。會過期的只有在舊版本上算好、之後才寫回的結果。
+
+**原則：** 在舊版本上算的結果都帶基準的 change index（放在 `MapInfo`），能用相對量就用相對量；寫回端依結果的種類，明確選「套用、重新錨定、丟棄」其中一種：
+
+| 結果 | 寫回前可能發生的事 | 規則 | 原版的對應 |
+|---|---|---|---|
+| tracking 的 `new_kf` → `lm` | 迴路修正把 KF 移位；點被剔除或取代 | **重新錨定**：`new_kf` 帶相對 reference KF 的位姿，`lm` 用最新版本中 ref KF 的位姿換算世界座標；點 id 不存在或 bad 就跳過，被取代就改用取代它的點 | `EmptyQueue()`；`isBad()` / `GetReplaced()` |
+| local BA 結果 → `apply` | 迴路修正或地圖合併 | **丟棄**：結果的 change index 比最新版本的舊就丟掉，計入統計；否則照常寫回，中途被刪的 KF 或點跳過 | `mbAbortBA` |
+| 迴路修正 → `apply` | `lm` 又插入了 KF 和點 | **傳播**：快照之後才插入的 KF 沿 spanning tree 從父節點套用同一個修正，點跟著 reference KF | GBA 結束時的傳播（`LoopClosing.cc:2351`，與 `LocalMapping.cc:1330` 共用） |
+| GBA 結果 → `apply` | 同上 | 照原版的傳播 | 同上 |
+| tracking 的上一幀、速度 | 修正發生在兩個 tick 之間 | **照原版**：每個 tick 比較固定版本中的 change index 與上次看到的值，變了就設 `map_updated`，從上一個 KF 預測（`Tracking.cc:1746, 1890`），上一幀用 `mlRelativeFramePoses` 重新錨定（`:2781`） | 同左 |
+| 地圖合併 | 地圖 id 改了 | `MapInfo` 加 `merged_into`，帶舊地圖 id 的結果沿著它找到新地圖 | 停住 LocalMapping、擋住 tracking |
+
+真正新寫的只有第一列的重新錨定，其餘原版都有可參照的程式。
+
+#### 風險 2：重構量大，數值不一定和原版一樣
+
+第 4 節每一步的驗收（harness 逐位元比對，加上 ATE）。
+
+#### 風險 3：暫存欄位搬錯，症狀不明顯
+
+這些欄位實際上是函式之間借放在地圖物件上的參數與回傳值（第 1 步的 A / B / C 分類）。從類別刪掉欄位後，漏改的地方會編譯失敗，所以不會漏；風險是改得能編譯、能跑，但行為悄悄變了，只表現為 ATE 小幅變差，容易被原版本身的浮動蓋過。
+
+**對策：** 第 0 步的確定性 harness 加上逐位元比對。第 1、2、3 步不改數學，輸出必須和基準完全相同，第一個不一致的幀直接指出搬錯的那一組。配合兩條規則：搬出來的集合不改變迭代順序；會改變順序的修改集中在第 2.5 步，單獨用 ATE 驗收。
+
+### E.8 移植 ORB-SLAM3：把骨架換成真的演算法
+
+> **這一章未實測。** 到第 13 章為止都跑過，但下面是讀 ORB-SLAM3 原始碼整理的改寫方向，沒有人真的做完過。做的過程中如果遇到框架不夠用的地方，請回報，不要繞過去。
+
+#### 整理核心
+
+把 `src/`、`include/`、`Thirdparty/` 放進 `libs/orbslam3_core/`，然後：
+
+- **移除：** `System`、`Viewer`、`FrameDrawer`、`MapDrawer`，以及 `find_package(Pangolin)`。
+- **移除：** 所有 `std::thread`、`Run()` 迴圈、`Settings` 讀檔（改成第 4 章的參數）。
+- **注意編譯選項：** 上游的 `CMakeLists.txt` 在 Release 下用 `-march=native` 與 C++11。fw 用 C++17。**所有傳遞 Eigen 型別的程式碼（核心、Thirdparty、blocks）必須用相同的選項**，否則 Eigen 的對齊假設不一致，會在執行時莫名崩潰。在 `add_subdirectory` 與 `fw_add_blocks` 之前統一設定。
+- **Thirdparty：** 上游把 DBoW2、g2o 編成 `.so`。用 `add_subdirectory` 加進來，靜態或動態的做法見第 2.4 節。
+
+#### 跨執行緒呼叫怎麼改
+
+這張表是工作量的核心。所有名稱都查過上游原始碼：
+
+| 原版 | fw 中 |
+|---|---|
+| `mpLocalMapper->InsertKeyFrame()`（Tracking） | `tracking.new_kf` 輸出 |
+| `mpLoopCloser->InsertKeyFrame()`（LocalMapping） | `lm.to_loop` 輸出 |
+| `mpLocalMapper->AcceptKeyFrames()`、`KeyframesInQueue()` | `lm.done → tracking.lm_done` 回饋 |
+| `mpLocalMapper->IsInitializing()` | 再加一條回饋，或放進 Atlas 由 `Read` 取得 |
+| `mpLocalMapper->RequestStop()`、`isStopped()`、`Release()`、`EmptyQueue()`、`SetNotStop()` | **刪除**。原本要停下 LocalMapping 才能改地圖，現在 `apply` 的寫鎖本身就排除了 `lm` |
+| `mMutexMapUpdate` | `fw::Write<Atlas>` |
+| `mbAbortBA` | `lba` 佇列深度 1（差異見下） |
+| `mbStopGBA`、GBA 執行緒 | `global_ba` block |
+| `mpTracker->UpdateFrameIMU()`（LocalMapping、LoopClosing 呼叫） | **改別人的私有狀態，不能照搬。** 開一條 `latest` 回饋到 Tracking，由 Tracking 自己套用，以時間戳記判斷是不是新值 |
+| `mpTracker->mState`、`mCurrentFrame`、`mLastFrame`、`GetLastKeyFrame()`、`GetMatchesInliers()` | **讀別人的私有狀態。** 需要的值放進 `KeyFrame` 訊息或 Atlas |
+| `Map::GetLastBigChangeIdx()` | `apply.version → tracking.map_version` |
+| Tracking 寫 Atlas：`StereoInitialization`（`AddKeyFrame`、`AddMapPoint`）、`CreateNewKeyFrame`（`new MapPoint`） | 新點放進 `KeyFrame` 訊息，由 `lm` 寫入 |
+| `LocalMapping::InitializeIMU` | 長計算，同樣三段式：另開 `imu_init` block，`apply` 多一個 `ON` 寫回，並回饋給 Tracking |
+
+#### 要拆開的函式
+
+`Optimizer::LocalBundleAdjustment`、`LocalInertialBA`、`GlobalBundleAdjustemnt` 目前是一個函式做完三件事：從地圖建問題、最佳化、寫回。**要拆成三段**，這是最花工的部分：
+
+| 階段 | 放在 | 鎖 |
+|---|---|---|
+| 從 Atlas 建 g2o 問題需要的資料（複製值，不留指標） | `lm`、`loop` | 持有 |
+| 建 g2o graph 並最佳化 | `lba`、`gba` | 無 |
+| 依 id 寫回，略過已刪除的物件 | `apply` | 持有 |
+
+#### 和原版行為不同的地方
+
+- **BA 不會被中止。** 原版 `mbAbortBA` 能讓執行中的 g2o 提早結束；這裡佇列深度 1 只丟「還沒開始」的 window，執行中的會跑完。需要的話限制迭代次數。
+- **新迴路不會打斷 GBA。** 原版會中止舊 GBA 重來，這裡排隊。
+- **物件層級的 mutex 要留著。** `KeyFrame::mMutexPose`、`MapPoint::mMutexFeatures` 等不要拿掉：Tracking 在**讀鎖**內呼叫 `IncreaseVisible()`、`IncreaseFound()`，這些會寫入物件，多個讀取者可能同時進行。
+- **讀鎖持有時間。** Tracking 整次呼叫都持有讀鎖。寫入者會排隊等它，新的讀取者又排在寫入者後面（`writer_pref`）。如果發現 tracking 被拖慢，在編輯器看資源的等待統計，把寫入者的鎖內工作再拆小。
+
+#### 每個 TODO 對應的上游位置
+
+| block | 上游函式 |
+|---|---|
+| `orb_extract` | `ORBextractor::operator()`（`src/ORBextractor.cc`） |
+| `stereo_match` | `Frame::ComputeStereoMatches`（`src/Frame.cc`） |
+| `ImuPreintegrate` | `Tracking::PreintegrateIMU`、`IMU::Preintegrated`（`src/ImuTypes.cc`） |
+| `Tracking` | `Tracking::Track`、`TrackWithMotionModel`、`TrackReferenceKeyFrame`、`TrackLocalMap`、`Relocalization`、`NeedNewKeyFrame`（`src/Tracking.cc`） |
+| `local_mapping` | `LocalMapping::ProcessNewKeyFrame`、`MapPointCulling`、`CreateNewMapPoints`、`SearchInNeighbors`、`KeyFrameCulling`（`src/LocalMapping.cc`） |
+| `local_ba` | `Optimizer::LocalBundleAdjustment`、`LocalInertialBA`（`src/Optimizer.cc`） |
+| `loop_detect` | `LoopClosing::NewDetectCommonRegions`（`src/LoopClosing.cc`） |
+| `global_ba` | `Optimizer::GlobalBundleAdjustemnt`、`FullInertialBA`（`src/Optimizer.cc`） |
+| `AtlasApply` | `LoopClosing::CorrectLoop`、`MergeLocal`、`RunGlobalBundleAdjustment` 的寫回部分 |
+| `fw_save`、`fw_load` | `System::SaveAtlas`、`LoadAtlas`（`src/System.cc`） |
+
+**建議順序：** `orb_extract` → `stereo_match` → `ImuPreintegrate`（用第 12 章的重播固定輸入，每步都能比對上游的中間結果）→ `Tracking` + `local_mapping`（先不做 BA 與迴路，只驗證能持續追蹤）→ `local_ba` + `AtlasApply` → `loop_detect` + `global_ba`。每一步都有可以跑的圖，這正是骨架的價值。

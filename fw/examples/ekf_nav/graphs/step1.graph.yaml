@@ -1,0 +1,26 @@
+version: 1
+ros_distro: humble
+boxes:
+  sense:
+    blocks:
+      imu:   { driver: imu_sim }
+      wheel: { driver: wheel_sim }
+      gps:   { driver: gps_sim }
+  est:
+    blocks:
+      ekf:   { algorithm: Ekf }
+      reset: { ros: nav_reset_in, service: { name: /nav/reset, timeout: 2s } }
+  io:
+    blocks:
+      ros: { ros: nav_ros_out, topics: { pose: /nav/pose, status: /nav/status, map: /nav/map, cmd: /nav/cmd_vel } }
+edges:
+  - config://sensors/imu.yaml   -> imu.params
+  - config://sensors/wheel.yaml -> wheel.params
+  - config://sensors/gps.yaml   -> gps.params
+  - config://ekf.yaml           -> ekf.params
+  - imu.imu    -> ekf.imu
+  - wheel.odom -> ekf.odom
+  - gps.fix    -> ekf.gps
+  - ekf.pose   -> ros.pose
+  - ekf.status -> ros.status
+  - reset.call -> ekf.reset

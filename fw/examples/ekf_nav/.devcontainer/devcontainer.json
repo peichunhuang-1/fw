@@ -1,0 +1,13 @@
+{
+  "name": "ekf_nav",
+  "build": { "dockerfile": "Dockerfile" },
+  "remoteUser": "fw",
+  "runArgs": [
+    // Add this robot's devices here, for example "--device=/dev/ttyUSB0"
+    "--network=host",
+    "--ipc=host",
+    "--cap-add=SYS_NICE",
+    "--ulimit=rtprio=99"
+  ],
+  "customizations": { "vscode": { "extensions": ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix"] } }
+}

@@ -1,0 +1,6 @@
+# EKF noise
+q_pos: 0.01
+q_yaw: 0.001
+r_odom: 0.05
+r_gps: 1.0
+corr_gain: 0.2

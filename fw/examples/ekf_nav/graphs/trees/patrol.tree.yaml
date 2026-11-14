@@ -1,0 +1,17 @@
+version: 1
+inputs:
+  pose: { type: geometry_msgs/msg/PoseWithCovarianceStamped }
+outputs:
+  cmd: { type: geometry_msgs/msg/Twist }
+blackboard:
+  wp: { type: fw/int32, init: 0 }
+root:
+  Sequence:
+    children:
+      - next_goal: { index: "{wp}", goal: "{goal}" }
+      - RetryUntilSuccessful:
+          num_attempts: 3
+          child:
+            Timeout:
+              duration: 40s
+              child: { GoTo: { pose: "{pose}", goal: "{goal}", cmd: "{cmd}" } }
