@@ -3,21 +3,26 @@
 // that are restarted on the way; some graphs run a second round (deactivate, activate). Whatever the graph and the
 // timing, the box ends, every ON_EOS runs exactly once and after the block's last handler, and no data is lost on the
 // way (where the count can be known: not behind a PERIOD or a sync of two different sources).
-// Not here: behavior trees, plugins and several boxes, which have their own EOS tests.
+// Behavior blocks (trees that end at once, wait in a leaf, repeat, hold a resource, are restarted) and filesystem
+// plugins (write ports as sinks, a value as a latest source) take part. Several boxes: test_ros_eos_fuzz.
 //
 // FW_FUZZ_N=<count> graphs (default 150), FW_FUZZ_SEED=<seed> one graph. A failure prints the seed and the graph.
 
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <mutex>
 #include <random>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include <unistd.h>
+
 #include "check.hpp"
 #include "fw/fw.hpp"
+#include "fw/tree_file.hpp"
 
 using namespace std::chrono_literals;
 
@@ -190,6 +195,57 @@ struct Flaky : Inst {  // reports an error now and then: restarted (a new instan
     void on_eos() { end(); }
 };
 
+// ---- leaves of behavior blocks ----
+using fw::bt::Status;
+std::atomic<int> halts{0};
+Status ft_fwd(fw::Msg<int> x, int& y) {
+    y = *x;
+    return Status::SUCCESS;
+}
+Status ft_see(fw::Optional<const int&> x, fw::Optional<const int&> c, int& y) {
+    y = (x ? *x : 0) + (c ? *c : 0);
+    return Status::SUCCESS;
+}
+Status ft_wr(fw::Write<Map> m) {
+    ++m->n;
+    return Status::SUCCESS;
+}
+Status ft_flaky(fw::Context& ctx, fw::Msg<int> x, int& y) {
+    if (*x % 16 == 7) ctx.report(fw::Health::error, "glitch");
+    y = *x;
+    return Status::SUCCESS;
+}
+struct FtHold {  // RUNNING for ever: the block's end halts it, and the halt sends cmd
+    Status start() { return Status::RUNNING; }
+    Status running() { return Status::RUNNING; }
+    void halted(fw::Optional<int>& cmd) {
+        ++halts;
+        cmd = -1;
+    }
+};
+
+// ---- filesystem plugins ----
+std::atomic<int> write_us{0};
+struct FzRec : Inst {  // x and z are counted, l and m are behind something whose count is not known
+    void got(bool counted) {
+        use();
+        if (const int us = write_us.load()) {  // busy, not a sleep: see Slow
+            const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(us);
+            while (std::chrono::steady_clock::now() < until) {
+            }
+        }
+        if (counted) ++sink_got;
+    }
+    void on_x(fw::PluginContext&, const int&) { got(true); }
+    void on_z(fw::PluginContext&, const int&) { got(true); }
+    void on_l(fw::PluginContext&, const int&) { got(false); }
+    void on_m(fw::PluginContext&, const int&) { got(false); }
+    void on_eos(fw::PluginContext&) { end(); }
+};
+struct FzSrc {  // a value from its configure on: a latest source that never ends
+    void on_configure(fw::PluginContext& ctx) { ctx.emit("v", 1); }
+};
+
 }  // namespace
 
 #define FUZZ_Q QUEUE(8192, drop_oldest)
@@ -226,25 +282,59 @@ FW_REGISTER_ALGORITHM_CLASS(Tick, ON(("x", int, trigger, FUZZ_Q), &Tick::on_x, E
 FW_REGISTER_ALGORITHM_CLASS(Ticker, ON_PERIOD(1ms, &Ticker::on_tick, EMITS("out")), ON_EOS(&Ticker::on_eos), OUTPUTS(("out", int)));
 FW_REGISTER_ALGORITHM_CLASS(Flaky, ON(("x", int, trigger, FUZZ_Q), &Flaky::on_x, EMITS("y")), ON_EOS(&Flaky::on_eos),
                             OUTPUTS(("y", int)));
+FW_REGISTER_BT_ACTION(ft_fwd, INPUTS(("x", int, latest)), OUTPUTS(("y", int)));
+FW_REGISTER_BT_ACTION(ft_see, INPUTS(("x", int, latest), ("c", int, latest)), OUTPUTS(("y", int)));
+FW_REGISTER_BT_ACTION(ft_wr, RESOURCES(("map", Map, write)));
+FW_REGISTER_BT_ACTION(ft_flaky, INPUTS(("x", int, latest)), OUTPUTS(("y", int)));
+FW_REGISTER_BT_ACTION_CLASS(FtHold, OUTPUTS(("cmd", int)), ON_START(&FtHold::start), ON_RUNNING(&FtHold::running),
+                            ON_HALTED(&FtHold::halted, EMITS("cmd")));
+#define FUZZ_WQ QUEUE(8192, drop_newest)
+FW_REGISTER_FS_PLUGIN(FzRec, PREFIX("fzrec"), ON(("x", int, trigger, FUZZ_WQ), &FzRec::on_x),
+                      ON(("z", int, trigger, FUZZ_WQ), &FzRec::on_z), ON(("l", int, trigger, FUZZ_WQ), &FzRec::on_l),
+                      ON(("m", int, trigger, FUZZ_WQ), &FzRec::on_m), ON_EOS(&FzRec::on_eos));
+FW_REGISTER_FS_PLUGIN(FzSrc, PREFIX("fzsrc"), OUTPUTS(("v", int, GUARANTEED)), ON_CONFIGURE(&FzSrc::on_configure));
 
 namespace {
+
+struct Project {  // the plugins' root
+    std::filesystem::path root = std::filesystem::temp_directory_path() / ("fw_eos_fuzz_" + std::to_string(getpid()));
+    Project() { std::filesystem::create_directories(root); }
+    ~Project() { std::filesystem::remove_all(root); }
+};
+
+// A behavior block's tree: a trigger input a (and what `head` adds), outputs y and cmd
+std::shared_ptr<const fw::TreeSpec> tree(const std::string& head, const std::string& root) {
+    const std::string text = "version: 1\ninputs:\n  a: { type: fw/int32, mode: trigger, queue: { depth: 8192, policy: drop_oldest } }\n" +
+                             head + "root:\n  " + root + "\n";
+    auto r = fw::parse_tree_text(text, "/nonexistent", "trees/t.tree.yaml");
+    for (const auto& e : r.errors) std::printf("    tree: %s\n", e.c_str());
+    return r.tree;
+}
 
 struct Out {
     std::string port;  // "block.port"
     int count;         // items it sends in all, when exact
     bool exact;        // the count is known
     bool mono;         // its stamps increase (what a sync port needs)
+    bool idle = false; // it ends only once the box is quiescent: behind a block that ends by the sources rule
 };
 
 // One random graph; false when something was wrong (printed with the seed)
 bool one(std::uint32_t seed, bool verbose) {
     std::mt19937 gen(seed);
     const auto rnd = [&](int n) { return static_cast<int>(gen() % static_cast<std::uint32_t>(n)); };
+    static Project project;
     fw::GraphSpec g;
+    g.root = project.root.string();
     std::string text;
     std::vector<Out> outs;
-    int on_eos_blocks = 0, expected = 0;
-    bool resource = false;
+    int on_eos_blocks = 0, expected = 0, expected_halts = 0;
+    bool resource = false, halts_exact = true;
+    const std::string y_out = "outputs:\n  y: { type: fw/int32 }\n";
+    const auto add_tree = [&](const std::string& name, const std::string& what, const std::string& head, const std::string& root) {
+        g.add_tree(name, tree(head, root));
+        text += "  " + name + ": tree (" + what + ")\n";
+    };
     const auto add = [&](const std::string& name, const std::string& type) {
         g.add(name, type);
         text += "  " + name + ": " + type + "\n";
@@ -273,8 +363,14 @@ bool one(std::uint32_t seed, bool verbose) {
         // The first block takes the first driver's data as a trigger: a box without a trigger source never ends
         const Out a = i == 0 ? outs.front() : pick();
         Out y{name + ".y", a.count, a.exact, a.mono};
-        int kind = rnd(13);
+        int kind = rnd(20);
         if (i == 0 && kind == 9) kind = 12;
+        bool has_eos = true;  // a behavior block has no ON_EOS
+        bool idle = a.idle;
+        const std::size_t outs_before = outs.size();
+        // A tree that asks for ticks for ever keeps the box busy until its input ends: behind a block that ends
+        // only once the box is quiescent, neither would end (the sources rule, §4.3)
+        if (kind == 15 && a.idle) kind = 13;
         switch (kind) {
             case 0:
                 add(name, "Slow");
@@ -282,6 +378,7 @@ bool one(std::uint32_t seed, bool verbose) {
                 break;
             case 1: {
                 const Out b = pick();
+                idle = idle || b.idle;
                 add(name, "Fuse");
                 connect(a.port, name + ".a");
                 connect(b.port, name + ".b");
@@ -289,9 +386,14 @@ bool one(std::uint32_t seed, bool verbose) {
                 break;
             }
             case 2: {
-                const Out l = pick();
                 add(name, "WithLatest");
                 connect(a.port, name + ".x");
+                if (rnd(4) == 0) {  // a plugin's value: there from the start
+                    connect("fzsrc://v" + std::to_string(i) + ".txt", name + ".l");
+                    break;
+                }
+                const Out l = pick();
+                idle = idle || l.idle;  // its last items wait for l's end
                 connect(l.port, name + ".l");
                 y.count = l.count > 0 ? a.count : 0;  // without any l its items are discarded at its end
                 y.exact = a.exact && l.exact;
@@ -325,6 +427,7 @@ bool one(std::uint32_t seed, bool verbose) {
                 break;
             case 7: {
                 const Out b = pick();
+                idle = idle || b.idle;
                 add(name, "PairAny");
                 connect(a.port, name + ".a");
                 connect(b.port, name + ".b");
@@ -339,6 +442,7 @@ bool one(std::uint32_t seed, bool verbose) {
             case 9:
                 add(name, "Ticker");
                 y = {name + ".out", 0, false, false};
+                idle = true;
                 break;
             case 10:
                 add(name, "Flaky");
@@ -346,14 +450,69 @@ bool one(std::uint32_t seed, bool verbose) {
                 g.block(name).on_error = fw::OnError::restart;
                 g.block(name).restart_backoff = 1ms;
                 break;
+            case 13:  // a tick for each item
+                add_tree(name, "fwd", y_out, "ft_fwd: { x: \"{a}\", y: \"{y}\" }");
+                connect(a.port, name + ".a");
+                has_eos = false;
+                break;
+            case 14: {  // the first tick stays in FtHold; the later ones resume it, the block's end halts it
+                add_tree(name, "hold", "outputs:\n  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n",
+                         "Sequence: { children: [ { ft_fwd: { x: \"{a}\", y: \"{y}\" } }, { FtHold: { cmd: \"{cmd}\" } } ] }");
+                connect(a.port, name + ".a");
+                const int once = a.count > 0 ? 1 : 0;
+                y.count = once;
+                y.mono = false;
+                outs.push_back({name + ".cmd", once, a.exact, false});
+                if (a.exact) expected_halts += once;
+                else halts_exact = false;
+                has_eos = false;
+                break;
+            }
+            case 15:  // asks for framework ticks for ever: the block's end stops it
+                add_tree(name, "repeat", y_out, "Repeat: { num_cycles: -1, child: { ft_fwd: { x: \"{a}\", y: \"{y}\" } } }");
+                connect(a.port, name + ".a");
+                y = {name + ".y", 0, false, false};
+                has_eos = false;
+                break;
+            case 16:  // a resource for the whole tick
+                add_tree(name, "resource", "resources:\n  map: { type: test/FuzzMap }\n" + y_out,
+                         "Sequence: { children: [ { ft_wr: {} }, { ft_fwd: { x: \"{a}\", y: \"{y}\" } } ] }");
+                connect(a.port, name + ".a");
+                connect("m", name + ".map");
+                resource = true;
+                has_eos = false;
+                break;
+            case 17: {  // a latest input beside the trigger: it never ticks the tree
+                const Out l = pick();
+                add_tree(name, "latest", "  c: { type: fw/int32 }\n" + y_out, "ft_see: { x: \"{a}\", c: \"{c}\", y: \"{y}\" }");
+                connect(a.port, name + ".a");
+                connect(l.port, name + ".c");
+                has_eos = false;
+                break;
+            }
+            case 18:  // gives the flow back between its children: a framework tick ends each round
+                add_tree(name, "async", y_out,
+                         "AsyncSequence: { children: [ { ft_fwd: { x: \"{a}\", y: \"{y}\" } }, { ft_fwd: { name: again, x: \"{a}\", y: \"{y}\" } } ] }");
+                connect(a.port, name + ".a");
+                y = {name + ".y", 0, false, false};
+                has_eos = false;
+                break;
+            case 19:  // restarted now and then: new leaves, its queue stays
+                add_tree(name, "flaky", y_out, "ft_flaky: { x: \"{a}\", y: \"{y}\" }");
+                connect(a.port, name + ".a");
+                g.block(name).on_error = fw::OnError::restart;
+                g.block(name).restart_backoff = 1ms;
+                has_eos = false;
+                break;
             default:
                 add(name, "Pass");
                 connect(a.port, name + ".x");
                 break;
         }
-        ++on_eos_blocks;
+        if (has_eos) ++on_eos_blocks;
         if (y.count > 4000) y.count = -1;  // too many for the queues: not this graph
         outs.push_back(y);
+        for (std::size_t k = outs_before; k < outs.size(); ++k) outs[k].idle = idle;
     }
     for (const auto& o : outs)
         if (o.count < 0) return true;
@@ -362,11 +521,24 @@ bool one(std::uint32_t seed, bool verbose) {
     for (int i = 0; i < sinks; ++i) {
         const Out a = i == 0 ? outs.back() : pick();  // the last block is always looked at
         const std::string name = "s" + std::to_string(i);
-        add(name, a.exact ? "Sink" : "Loose");
-        connect(a.port, name + ".x");
-        if (a.exact) expected += a.count;
+        if (rnd(3) == 0) {  // a plugin's write ports: its writer thread, not a worker
+            const std::string uri = "fzrec://" + name + ".txt:";
+            connect(a.port, uri + (a.exact ? "x" : "l"));
+            if (a.exact) expected += a.count;
+            if (rnd(2) == 0) {
+                const Out b = pick();
+                connect(b.port, uri + (b.exact ? "z" : "m"));
+                if (b.exact) expected += b.count;
+            }
+        } else {
+            add(name, a.exact ? "Sink" : "Loose");
+            connect(a.port, name + ".x");
+            if (a.exact) expected += a.count;
+        }
         ++on_eos_blocks;
     }
+    write_us = rnd(3) == 0 ? rnd(200) : 0;
+    text += "  a write takes " + std::to_string(write_us.load()) + " us\n";
     const int rounds = rnd(4) == 0 ? 2 : 1;
     text += "  rounds: " + std::to_string(rounds) + "\n";
 
@@ -388,7 +560,7 @@ bool one(std::uint32_t seed, bool verbose) {
         else if (c.configure() != fw::Result::ok) why = "it does not configure";
         for (int r = 1; r <= rounds && why.empty(); ++r) {
             ++fuzz_round;
-            eos_calls = double_eos = after_eos = sink_got = bad_reply = 0;
+            eos_calls = double_eos = after_eos = sink_got = bad_reply = halts = 0;
             const std::string in = " (round " + std::to_string(r) + ")";
             if (c.activate() != fw::Result::ok) {
                 why = "it does not start" + in;
@@ -404,6 +576,8 @@ bool one(std::uint32_t seed, bool verbose) {
             expect(after_eos == 0, "a handler ran after its block's ON_EOS (" + std::to_string(after_eos) + " times)" + in);
             expect(bad_reply == 0, "a call did not succeed" + in);
             expect(sink_got == expected, "the sinks got " + std::to_string(sink_got) + " items, expected " + std::to_string(expected) + in);
+            if (halts_exact)
+                expect(halts == expected_halts, "the trees were halted " + std::to_string(halts) + " times, expected " + std::to_string(expected_halts) + in);
             if (r < rounds) expect(c.deactivate() == fw::Result::ok, "it does not deactivate" + in);
         }
         c.shutdown();
@@ -428,6 +602,71 @@ TEST_CASE(random_graphs_end_and_lose_nothing) {
     for (int i = 0; i < count && failed < 5; ++i)  // a few are enough to look at
         if (!one(static_cast<std::uint32_t>(1000 + i), false)) ++failed;
     CHECK(failed == 0);
+}
+
+namespace {
+
+// A fixed graph with one worker: whether its box ends in time, and what its Sink blocks got
+bool ends(fw::GraphSpec& g, int items, int* got) {
+    static Project project;
+    g.root = project.root.string();
+    g.box("box").workers = 1;
+    g.box("box").resources["m"].type = "test/FuzzMap";
+    drv_count[0] = items;
+    drv_delay_us[0] = drv_gap_us[0] = 0;
+    ++fuzz_round;
+    sink_got = 0;
+    fw::Container::Options o;
+    o.log = [](fw::Severity, const std::string&) {};
+    fw::Container c(g, o);
+    const auto report = c.validate();
+    for (const auto& e : report.errors) std::printf("    validate: %s\n", e.c_str());
+    if (!report.ok() || c.configure() != fw::Result::ok || c.activate() != fw::Result::ok) return false;
+    const auto end = std::chrono::steady_clock::now() + 10s;
+    while (!c.eos_done() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(1ms);
+    const bool done = c.eos_done();
+    *got = sink_got;
+    c.shutdown();
+    return done;
+}
+
+}  // namespace
+
+TEST_CASE(waiting_for_a_resource_at_the_end_leaves_the_worker_to_its_holder) {
+    // A tree is halted at its end holding its resources, and waits for them on a worker. Another block's claim
+    // holds the resource from the moment it is made, while its work waits for a worker: with the only worker
+    // asleep in that wait, the box never ended (found by the random graphs with trees, 2026-11-13)
+    for (int i = 0; i < 20; ++i) {
+        fw::GraphSpec g;
+        g.add("d", "drv0").add("w1", "Wr").add("w2", "Wr").add("s1", "Sink").add("s2", "Sink").add("s3", "Sink");
+        g.add_tree("t", tree("resources:\n  map: { type: test/FuzzMap }\noutputs:\n  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n",
+                             "Sequence: { children: [ { ft_wr: {} }, { ft_fwd: { x: \"{a}\", y: \"{y}\" } }, { FtHold: { cmd: \"{cmd}\" } } ] }"));
+        g.connect("d.out", "t.a").connect("m", "t.map").connect("t.y", "s1.x");
+        g.connect("d.out", "w1.x").connect("m", "w1.m").connect("w1.y", "w2.x").connect("m", "w2.m").connect("w2.y", "s2.x");
+        g.connect("t.cmd", "s3.x");
+        int got = 0;
+        const bool done = ends(g, 40, &got);
+        CHECK(done);
+        CHECK(got == 1 + 40 + 1);  // the tree's first tick, the chain's items, the halt
+        if (!done) break;
+    }
+}
+
+TEST_CASE(a_block_that_always_has_more_to_run_leaves_the_worker_to_the_others) {
+    // Repeat(-1) asks for its next tick in every tick: the worker went on with the same block each time, and
+    // what waited in the pool (the other chain here, and so the tree's own end) never ran
+    for (int i = 0; i < 20; ++i) {
+        fw::GraphSpec g;
+        g.add("d", "drv0").add("p1", "Pass").add("p2", "Pass").add("l", "Loose").add("s", "Sink");
+        g.add_tree("t", tree("outputs:\n  y: { type: fw/int32 }\n", "Repeat: { num_cycles: -1, child: { ft_fwd: { x: \"{a}\", y: \"{y}\" } } }"));
+        g.connect("d.out", "p1.x").connect("p1.y", "t.a").connect("t.y", "l.x");
+        g.connect("d.out", "p2.x").connect("p2.y", "s.x");
+        int got = 0;
+        const bool done = ends(g, 30, &got);
+        CHECK(done);
+        CHECK(got == 30);
+        if (!done) break;
+    }
 }
 
 int main() { return fwtest::run_all(); }

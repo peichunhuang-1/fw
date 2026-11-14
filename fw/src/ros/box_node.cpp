@@ -301,7 +301,9 @@ void BoxNode::apply_flow(const std::string& source, std::vector<std::size_t>& en
     for (const auto& st : it->second) {
         if (!st.ended) continue;  // a new round of the sender does not revive an ended input (§4.3)
         for (auto& in : ins_) {
-            if (in->ep.latest || in->ep.topic != st.topic || in->eos_reported) continue;
+            // A latest input as well: its subscription (from activate on) gets the sender's last message, the
+            // one the state names, or there is none
+            if (in->ep.topic != st.topic || in->eos_reported) continue;
             if (!in->eos_target) {
                 in->eos_target = In::Target{st.run, st.sent};  // only messages of that run count (§4.3)
                 in->eos_deadline = std::chrono::steady_clock::now() +
@@ -350,8 +352,13 @@ void BoxNode::check_eos_deadlines() {
             if (now < in->eos_deadline) continue;
             const auto seen = in->seen_of(in->eos_target->run);
             const auto missing = in->eos_target->seq > seen ? in->eos_target->seq - seen : 0;
-            box_.note_remote(in->index, RemoteEvent::lost, missing);
             in->eos_reported = true;
+            if (in->ep.latest) {  // only its last message matters, and what a latest input skips is not loss
+                late.push_back({in->index, in->ep.topic + ": its last message did not arrive within eos_timeout; "
+                                                          "the latest input ends with the value it has"});
+                continue;
+            }
+            box_.note_remote(in->index, RemoteEvent::lost, missing);
             late.push_back({in->index, in->ep.topic + ": the last " + std::to_string(missing) +
                                            " message(s) did not arrive within eos_timeout; it ends without them"});
         }
@@ -439,13 +446,14 @@ void BoxNode::open_remote() {
         if (!in->ep.latest && box_.mode() != Mode::job) subscribe(in);
         ins_.push_back(in);
     }
-    std::set<std::string> sources;  // the senders of our trigger / sync inputs: their EOS state
-    for (const auto& in : ins_)
-        if (!in->ep.latest) {
-            const auto& t = in->ep.topic;  // /fw/<box>/<block>/<port>
-            const auto a = t.find('/', 1), b = a == std::string::npos ? a : t.find('/', a + 1);
-            if (b != std::string::npos) sources.insert(t.substr(a + 1, b - a - 1));
-        }
+    // The senders of our inputs: their EOS state. Of latest inputs too: a value that was never sent is not waited
+    // for once its output ended (§4.3)
+    std::set<std::string> sources;
+    for (const auto& in : ins_) {
+        const auto& t = in->ep.topic;  // /fw/<box>/<block>/<port>
+        const auto a = t.find('/', 1), b = a == std::string::npos ? a : t.find('/', a + 1);
+        if (b != std::string::npos) sources.insert(t.substr(a + 1, b - a - 1));
+    }
     for (const auto& src : sources) {
         rclcpp::QoS q{rclcpp::KeepLast(1)};
         q.reliable().transient_local();
@@ -693,7 +701,6 @@ void BoxNode::receive(In& in, const rclcpp::SerializedMessage& m) {
         In& in;
         std::uint64_t run, seq;
         ~Seen() {
-            if (in.ep.latest) return;
             bool ended;
             {
                 std::lock_guard<std::mutex> lk(node.flow_mu_);
@@ -753,6 +760,9 @@ BoxNode::CallbackReturn BoxNode::on_activate(const rclcpp_lifecycle::State&) {
         for (auto& in : ins_) {
             in->eos_target.reset();
             in->eos_reported = false;
+            // A latest input subscribes anew below and gets the sender's last message again: its end waits for
+            // that, not for what an earlier subscription saw
+            if (in->ep.latest) in->seen[0] = in->seen[1] = {};
         }
     }
     const auto r = box_.activate();

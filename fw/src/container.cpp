@@ -95,15 +95,58 @@ public:
     ~WorkerPool() {
         if (!threads_.empty()) stop();
     }
-    // init runs first on each worker (the box priority, §5)
-    void start(std::size_t n, std::function<void()> init = {}) {
+    // init runs first on each worker (the box priority, §5). stand_ins: a worker that has to wait for something
+    // another task holds gets a stand-in (below); not for a pool whose tasks must stay on one thread.
+    void start(std::size_t n, std::function<void()> init = {}, bool stand_ins = false) {
         std::lock_guard<std::mutex> lk(mu_);
         stop_ = false;
+        init_ = init;
+        stand_ins_ = stand_ins;
         for (std::size_t i = 0; i < std::max<std::size_t>(n, 1); ++i)
             threads_.emplace_back([this, init] {
                 if (init) init();
                 loop();
             });
+    }
+    bool waiting() {
+        std::lock_guard<std::mutex> lk(mu_);
+        return !tasks_.empty();
+    }
+    // A worker of a pool is about to sleep until another task gives something up (a resource, §4.4). That task
+    // may be waiting in this pool, and with every worker asleep like this it would never run: for as long as the
+    // returned object lives, another thread takes the worker's place. Null when the caller is not such a worker.
+    struct StandIn {
+        WorkerPool& pool;
+        // Shared with the stand-in's thread, which never holds this object: its destructor takes the pool's lock,
+        // and the thread looks at the flag with that lock held
+        std::shared_ptr<std::atomic<bool>> over = std::make_shared<std::atomic<bool>>(false);
+        explicit StandIn(WorkerPool& p) : pool(p) {}
+        ~StandIn() {
+            std::lock_guard<std::mutex> lk(pool.mu_);  // with the lock: the stand-in is waiting or has not looked yet
+            *over = true;
+            pool.cv_.notify_all();
+        }
+    };
+    static std::shared_ptr<StandIn> stand_in() {
+        WorkerPool* p = current();
+        if (!p) return nullptr;
+        auto s = std::make_shared<StandIn>(*p);
+        std::lock_guard<std::mutex> lk(p->mu_);
+        if (!p->stand_ins_ || p->stop_) return nullptr;
+        for (auto it = p->stand_in_threads_.begin(); it != p->stand_in_threads_.end();)  // those that are over
+            if (it->second->load()) {
+                it->first.join();
+                it = p->stand_in_threads_.erase(it);
+            } else {
+                ++it;
+            }
+        auto gone = std::make_shared<std::atomic<bool>>(false);
+        p->stand_in_threads_.emplace_back(std::thread([p, over = s->over, gone, init = p->init_] {
+            if (init) init();
+            p->loop([&] { return over->load(); });
+            *gone = true;
+        }), gone);
+        return s;
     }
     void post(std::function<void()> task) {
         {
@@ -120,19 +163,30 @@ public:
         cv_.notify_all();
         for (auto& t : threads_) t.join();
         threads_.clear();
+        for (auto& t : stand_in_threads_) t.first.join();
+        stand_in_threads_.clear();
     }
     void detach() {
         for (auto& t : threads_) t.detach();
         threads_.clear();
+        for (auto& t : stand_in_threads_) t.first.detach();
+        stand_in_threads_.clear();
     }
 
 private:
-    void loop() {
+    static WorkerPool*& current() {
+        thread_local WorkerPool* p = nullptr;
+        return p;
+    }
+    // over: a stand-in leaves once the worker it stands in for is back (after the task it is running)
+    void loop(const std::function<bool()>& over = {}) {
+        current() = this;
         for (;;) {
             std::function<void()> task;
             {
                 std::unique_lock<std::mutex> lk(mu_);
-                cv_.wait(lk, [this] { return stop_ || !tasks_.empty(); });
+                cv_.wait(lk, [&] { return stop_ || !tasks_.empty() || (over && over()); });
+                if (over && over()) return;
                 if (tasks_.empty()) return;
                 task = std::move(tasks_.front());
                 tasks_.pop_front();
@@ -145,6 +199,9 @@ private:
     std::condition_variable cv_;
     std::deque<std::function<void()>> tasks_;
     std::vector<std::thread> threads_;
+    std::vector<std::pair<std::thread, std::shared_ptr<std::atomic<bool>>>> stand_in_threads_;
+    std::function<void()> init_;
+    bool stand_ins_ = false;
     bool stop_ = false;
 };
 
@@ -1114,18 +1171,22 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         drain_wakes();
     }
 
-    // ON_EOS and a restart's lifecycle callbacks (outside the claim): wait for the resources in turn
+    // ON_EOS and a restart's lifecycle callbacks (outside the claim): wait for the resources in turn. A claim holds
+    // its resources from the moment it is made, while its work may still wait for a worker: a worker that sleeps
+    // here has a stand-in, or with every worker here (always, with one) that work would never run.
     void take_resources_waiting(BlockRt& b, std::size_t h, Work& w) {
         if (b.h[h].d->resources.empty()) {
             w.res.assign(b.res.size(), nullptr);
             return;
         }
+        std::shared_ptr<WorkerPool::StandIn> stand_in;
         for (;;) {
             {
                 std::lock_guard<std::mutex> lk(b.mu);
                 if (take_resources(b, h, w)) return;
             }
             drain_wakes();
+            if (!stand_in) stand_in = WorkerPool::stand_in();
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }
@@ -2211,7 +2272,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (input >= b.in_upstream.size()) return false;
             if (!b.in_connected[input]) return true;
             const auto& up = b.in_upstream[input];
-            if (!up) return global;  // cross-box
+            // Cross-box: its sender reported the output ended and its last message is in (remote_input_ended)
+            if (!up) return global || (input < b.in.size() && b.in[input].upstream_ended.load());
             const BlockRt& ub = *blocks[up->block];
             if (ub.out_ended[up->port]) return true;
             return global && ub.desc->kind == BlockKind::ros_input;
@@ -2223,9 +2285,11 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
 
     // Whether every blocked item of the block waits for latest values that can no longer come: the port has no
     // upstream, its in-box upstream output ended, or that upstream is a ROS input (it never ends: a value that did
-    // not come by now is not waited for once the box is otherwise done). A cross-box latest is unknown: only
-    // `global` (every trigger source ended, the box quiescent) gives up on it. A block still running upstream, a
-    // driver feeding only latest inputs included, may still send. b.mu held.
+    // not come by now is not waited for once the box is otherwise done). A cross-box latest is given up once its
+    // sender reported the output ended (and its last message arrived, or eos_timeout passed); a sender that never
+    // says so (it is gone, or runs an older version) is given up by `global` (every trigger source ended, the box
+    // quiescent). A block still running upstream, a driver feeding only latest inputs included, may still send.
+    // b.mu held.
     bool blocked_resolvable(const BlockRt& b, bool global) const {
         auto handler_dead = [&](std::size_t h) { return latest_never_comes(b, h, global); };
         if (b.sync) {
@@ -3451,6 +3515,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     // Runs a work item, then continues inline with the first runnable downstream block (§4.3); the rest go to
     // the pool. Outputs are sent only after the handler returned (R4).
     void run(Work w) {
+        // A block whose every execution leaves it something to run (a tree asking for its next tick, an input that
+        // fills as fast as it empties) would keep this worker for good, and what waits in the pool would never run
+        constexpr int max_self_runs = 16;
+        int self_runs = 0;
         for (;;) {
             BlockRt& b = *w.b;
             // ON_EOS and a tree's halt come from EOS / deactivate, not a claim (§4.4)
@@ -3500,6 +3568,11 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (next.empty()) return;
             for (std::size_t k = 1; k < next.size(); ++k) post(std::move(next[k]));
             if (next.front().b->writer.get() != b.writer.get()) {  // another thread runs it (a plugin's writer, §4.8)
+                post(std::move(next.front()));
+                return;
+            }
+            self_runs = next.front().b == &b ? self_runs + 1 : 0;
+            if (self_runs >= max_self_runs && (b.writer ? *b.writer : pool).waiting()) {  // the others' turn
                 post(std::move(next.front()));
                 return;
             }
@@ -5336,7 +5409,7 @@ Result Container::configure() {
     if (!c.taps.empty() && !c.tap_sink)
         c.emit(Severity::warning, "box '" + c.box_name + "' has taps but no tap sink; tapped messages are serialized "
                                   "and discarded (run the box through the ROS boundary)");
-    c.pool.start(c.box.workers, [core = &c] { core->apply_box_priority("worker"); });  // the pool lives in core
+    c.pool.start(c.box.workers, [core = &c] { core->apply_box_priority("worker"); }, true);  // the pool lives in core
     for (auto& bp : c.blocks)  // plugins' writer threads (§4.8): joined when the blocks go (cleanup)
         if (bp->writer) bp->writer->start(1, [core = &c] { core->apply_box_priority("plugin writer"); });
     c.start_taps();
