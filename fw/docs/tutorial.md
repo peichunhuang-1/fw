@@ -412,7 +412,7 @@ cmd_limit is written (CMakeLists.txt: added find_package(geometry_msgs REQUIRED)
 
 畫布的中心不在任何框內時，建置完成後會列出既有的框與「New box…」讓你選擇 block 要放進哪一個。之後修改了 C++，按畫布工具列的 **Build** 即可重新建置這個專案的 package，不必回到終端機；輸出同樣在「fw build」頻道。
 
-型別不在清單裡時（例如宣告在 `params/`、`types/` 以外的資料夾，而且還沒有已建置的 block 使用它），選清單最後一列的「Other…」並輸入型別 ID。這一列不受過濾欄位影響、永遠顯示；已經輸入的過濾文字會帶進輸入框。介面不知道這種型別的 C++ 名稱與標頭，骨架因此留下以 `TODO_` 開頭的名稱（例如輸入 `nav/Thing` 得到 `TODO_nav_Thing`），檔案開頭的註解也會註明。它讓建置停在該處：把它改成實際的 C++ 型別並加上 `#include` 之後才能建置，這時通知不提供 **Build now**。
+型別不在清單裡時（例如宣告在 `params/`、`types/` 以外的資料夾，而且還沒有已建置的 block 使用它），選清單最後一列的「Other…」並輸入型別 ID（不能有空白；`:` 只能是 C++ 名稱裡的 `::`，例如參數結構的 `nav::SimParams`）。這一列不受過濾欄位影響、永遠顯示；已經輸入的過濾文字會帶進輸入框。介面不知道這種型別的 C++ 名稱與標頭，骨架因此留下以 `TODO_` 開頭的名稱（例如輸入 `nav/Thing` 得到 `TODO_nav_Thing`），檔案開頭的註解也會註明。它讓建置停在該處：把它改成實際的 C++ 型別並加上 `#include` 之後才能建置，這時通知不提供 **Build now**。
 
 種類選 `parameters` 或 `type` 時，產生的不是 block，而是 block 會用到的結構：
 
@@ -423,7 +423,7 @@ cmd_limit is written (CMakeLists.txt: added find_package(geometry_msgs REQUIRED)
 
 問答反覆詢問欄位的名稱、型別（`double`、`int`、`bool`、`string`）與預設值，直到選擇 `Done`。參數的欄位不給預設值時，設定檔就必須提供它。結構放在以 package 為名的命名空間，產生後不需修改即可編譯。`RANGE`、`DESC`、分組，以及其他型別的欄位（陣列、巢狀結構）請直接在檔案裡補上。對應的命令是 `fw scaffold <名稱> --kind params|type --field <欄位>:<型別>[=<預設值>]`。
 
-這兩種檔案是標頭檔，不需要建置。寫完後，型別清單的「`<package>` (not built)」一組就會列出它，下一個 block 的埠或參數可以直接選用。這一組是從 `params/` 與 `types/` 下的標頭檔讀出來的：只認得寫在行首的 `FW_PARAMS(` 與 `FW_REGISTER_TYPE(`，寫在其他資料夾的型別仍要用 `Other…` 輸入。
+這兩種檔案是標頭檔，不需要建置。寫完後，型別清單的「`<package>` (not built)」一組就會列出它，下一個 block 的埠或參數可以直接選用。這一組是從 `params/` 與 `types/` 下的標頭檔讀出來的：只認得寫在行首的 `FW_PARAMS(` 與 `FW_REGISTER_TYPE(`，寫在其他資料夾的型別仍要用 `Other…` 輸入。`FW_REGISTER_TYPE` 的第三個引數是 `.msg` 型別時，清單會顯示它（可以跨框）；沒有第三個引數或是 `VIEW(...)` 時標示 `in this box only`。
 
 algorithm 的問答多兩個步驟。有兩個以上的輸入時，逐一詢問每個輸入的角色：`trigger`（資料到達時執行處理函式）、`latest`（其他輸入觸發時讀取最新值）或 `sync`（與其他 sync 輸入依時間戳記配對）。只有一個觸發來源時，再詢問要寫成函式或 class；有多個觸發來源時一律是 class，每個來源各有一個處理函式。參數以「Add parameters」加入，它固定是名為 `params` 的 `latest` 輸入，不會再問角色。以 `Ekf` 為例，加入參數（`nav::EkfParams`）、輸入 `imu`、`odom`、`gps` 與輸出 `pose`、`status`，三個輸入的角色都選 `trigger`，得到：
 
@@ -2857,7 +2857,7 @@ fw scaffold dock_free --kind bt_condition --input level=fw/float64
 | 內容 | 位置 |
 |---|---|
 | 從畫布 Run 的輸出 | `<專案>/.fw/launch/<圖>-<hash>.log` |
-| 執行時產生的 launch 檔 | `<專案>/.fw/launch/<圖>.launch.py`（`fw launch --no-run` 與「Export the launch file」產生的則在圖檔旁） |
+| 執行時產生的 launch 檔 | `<專案>/.fw/launch/<圖在專案內的資料夾>/<圖>.launch.py`，例如 `.fw/launch/graphs/nav_live.launch.py`（`fw launch --no-run` 與「Export the launch file」產生的則在圖檔旁） |
 | ROS launch 的紀錄 | `~/.ros/log/` |
 | `fw_agent` 的紀錄 | `/tmp/fw-$(id -u)/agent.log`（設有 `XDG_RUNTIME_DIR` 時在 `$XDG_RUNTIME_DIR/fw/`） |
 | 崩潰紀錄（最近 50 筆） | 同一資料夾的 `crashes.jsonl` |

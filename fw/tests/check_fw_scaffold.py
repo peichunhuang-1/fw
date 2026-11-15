@@ -421,10 +421,17 @@ check(rows.get("deps::EkfParams", {}).get("header") == "params/ekf_params.hpp" a
 check(rows.get("deps/Goal", {}).get("cpp") == "deps::Goal" and rows["deps/Goal"]["wire"] is None, str(rows.get("deps/Goal")))
 open(os.path.join(root, "types", "by_hand.hpp"), "w").write(
     '#pragma once\n// FW_REGISTER_TYPE(deps::Old, "deps/Old")\n  FW_REGISTER_TYPE(deps::Indented, "deps/Indented")\n'
-    'FW_REGISTER_TYPE(deps::Hand, "deps/Hand", VIEW(x, y))\nFW_REGISTER_TYPE(deps::Broken\n')
+    'FW_REGISTER_TYPE(deps::Hand, "deps/Hand", VIEW(x, y))\nFW_REGISTER_TYPE(deps::Broken\n'
+    'FW_REGISTER_TYPE(deps::Wired, "deps/Wired", nav_msgs::msg::OccupancyGrid)\n'
+    'FW_REGISTER_TYPE(deps::Folded, "deps/Folded",\n                 ::std_msgs::msg::Header)\n'
+    'FW_REGISTER_TYPE(deps::Alias, "deps/Alias", GridMsg)\nFW_REGISTER_TYPE(deps::After, "deps/After")\n')
 listed = json.loads(subprocess.run([fw, "types", "--json", "--root", root], capture_output=True, text=True, timeout=30).stdout)["types"]
 ids = [t["id"] for t in listed]
 check("deps/Hand" in ids and "deps/Old" not in ids and "deps/Indented" not in ids, "only a declaration that starts its line: " + str([i for i in ids if i.startswith("deps")]))
+# What a declared type crosses boxes as is its third argument: a VIEW is not one, and one that is not a .msg name is as written
+rows = {t["id"]: t["wire"] for t in listed}
+check([rows.get("deps/" + n, "-") for n in ("Hand", "Wired", "Folded", "Alias", "After")] ==
+      [None, "nav_msgs/msg/OccupancyGrid", "std_msgs/msg/Header", "GridMsg", None], "the wire of a declared type: " + str(rows))
 os.remove(os.path.join(root, "types", "by_hand.hpp"))
 r = run("user", "--kind", "algorithm", "--input", "goal=deps/Goal:trigger", "--input", "params=deps::EkfParams:latest", "--root", root)
 path = os.path.join(root, "algorithms", "user", "user.cpp")

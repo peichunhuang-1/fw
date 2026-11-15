@@ -2092,6 +2092,10 @@ Sequence (root)                                      ← tick once per matched f
 - 決定先不做：D5（無行為樹的步進）、U2（停止後連到 session）
 - 程式：`tools/fw.cpp`（`scaffold_struct`、`field_literal`、`declared_types`、`launch`）；editor `src/new_block.ts`（`askNewStruct`、`fieldDefaultProblem`）、`graph_editor.ts`（`newStruct`、`askRosBinding`、`firstBuildEnv`）、`manifest.ts`（`rosNeeds`）、`graph_edits.ts`（`addBlock` 的 `bind`）、`block_ui.ts`（`firstEnv`）
 - 測試：`check_fw_scaffold.py`（兩種樣板的內容與可編譯、拒絕的情況、`fw types` 的列出、用到新結構的 block 可編譯）、`check_fw_launch.py`（執行時的 launch 檔位置）；editor `test/unit.ts`（欄位問答、`rosNeeds`、`addBlock` 的綁定）、`test/suite/editor.test.ts`（兩種新種類、放下 ROS 邊界、第一次建置）
+- 2026-11-15 補修（commit 之後，實作時記下的三點）：
+  1. **launch 檔的位置（改上面第 6 條）**：執行時的 launch 檔改寫到 `<專案>/.fw/launch/<圖在專案內的資料夾>/<name>.launch.py`（例如 `.fw/launch/graphs/nav_live.launch.py`），不同子資料夾中同名的圖不再共用檔名；`.gitignore` 仍在 `.fw/launch/`
+  2. **「Other…」的型別 ID**：原本不接受 `:`，因此打不了參數結構的 ID（即 C++ 名稱，如 `nav::SimParams`）。改為 `:` 只能成對出現（`::`）；單獨的 `:` 仍擋下，因為 `fw scaffold` 把 `<埠>=<型別>:<角色>` 的最後一個單獨的 `:` 讀成角色（`new_block.ts` 的 `typeIdProblem`）
+  3. **`(not built)` 型別的 wire**：`fw types` 讀 `FW_REGISTER_TYPE` 的第三個引數（可以折到下一行）：寫成 `<pkg>::msg::<Name>` 時 wire 為 `<pkg>/msg/<Name>`；`VIEW(...)` 或沒有第三個引數時為空（VIEW 只供 tap，本來就不能跨框，建置後 manifest 也是如此）；其他寫法（別名）照原文給出，不解析
 - 順帶修正（樹編輯器，`webview/tree.tsx` 的 `TreeSettingsPanel`）：設定面板的焦點原本在 `exact` 改變時也會重新移動，此時 slop 欄位還顯示舊文字，失焦把舊值送回而蓋掉剛寫的 `exact: true`；改為只在點選問題時移動焦點。既有測試「with nothing selected the panel shows the tree's tick and sync」在本機因此必定失敗，修正後通過
 
 ### M9：行為樹的回放與 tap 內容的檢視（已結案 2026-11-12）

@@ -29,6 +29,12 @@ export function typeLabel(t: TypeRow): { label: string; description: string } {
   return { label: t.id, description: [t.cpp ?? "", where].filter(Boolean).join(" · ") };
 }
 
+// A type ID typed by hand: fw scaffold reads <port>=<type>:<role>, so a ':' is a C++ name's '::' only (the ID of
+// parameters is their C++ name)
+export function typeIdProblem(v: string): string | null {
+  return /^(?:[^\s:]|::)+$/.test(v) ? null : "a type ID: no spaces, and ':' only as '::'";
+}
+
 export type GraphKind = "algorithm" | "driver";
 export type LeafKind = "bt_action" | "bt_stateful" | "bt_condition";  // a BT leaf: it runs in tree files only
 export type BlockKind = GraphKind | LeafKind;

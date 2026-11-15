@@ -5,7 +5,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { fwRunProblem } from "./fw_process";
 import type { FwRun } from "./fw_process";
-import { buildNeeds, packageName, typeLabel } from "./new_block";
+import { buildNeeds, packageName, typeIdProblem, typeLabel } from "./new_block";
 import type { TypeRow } from "./new_block";
 
 export const BUILD_TIMEOUT_MS = 30 * 60_000;
@@ -42,8 +42,8 @@ export async function pickTypeRow(title: string, types: TypeRow[]): Promise<stri
     pick.show();
   });
   if (label !== OTHER_TYPE) return label;
-  const typed = await vscode.window.showInputBox({ title, prompt: "The type ID", placeHolder: "my_pkg/Grid", value: filter.trim() === OTHER_TYPE ? "" : filter.trim(),
-    validateInput: (v) => (/^[^\s:]+$/.test(v.trim()) ? undefined : "a type ID: no spaces, no ':'") });
+  const typed = await vscode.window.showInputBox({ title, prompt: "The type ID", placeHolder: "my_pkg/Grid, or my_pkg::Params", value: filter.trim() === OTHER_TYPE ? "" : filter.trim(),
+    validateInput: (v) => typeIdProblem(v.trim()) ?? undefined });
   return typed?.trim() || undefined;
 }
 

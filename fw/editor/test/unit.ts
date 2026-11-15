@@ -28,7 +28,7 @@ import type { PendingLine } from "../src/pending_view";
 import { layoutPath, readLayoutText, writeLayoutText } from "../src/layout";
 import { readManifest, rosNeeds } from "../src/manifest";
 import { ProjectEnv } from "../src/project_env";
-import { askNewBlock, askNewStruct, buildNeeds, fieldDefaultProblem, packageName, periodProblem, readTypes, scaffoldAdded, typeLabel } from "../src/new_block";
+import { askNewBlock, askNewStruct, buildNeeds, fieldDefaultProblem, packageName, periodProblem, readTypes, scaffoldAdded, typeIdProblem, typeLabel } from "../src/new_block";
 import type { Asker } from "../src/new_block";
 
 const HEAD = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n";
@@ -1341,6 +1341,9 @@ test("periods, the fw types rows, and what a written file still needs", () => {
     { label: "fw/bool", description: "bool · in this box only" },
     { label: "fw/Imu", description: "fw::Imu · sensor_msgs/msg/Imu" },
     { label: "std_msgs/msg/Bool", description: "std_msgs::msg::Bool" }]);
+  // Typed by hand: parameters are named as in C++, and a lone ':' would be read as a port's role
+  for (const ok of ["my_pkg/Grid", "nav::SimParams", "a::b::C"]) assert.equal(typeIdProblem(ok), null, ok);
+  for (const bad of ["", "my pkg/Grid", "nav:SimParams", "nav/Grid:latest", "a:::b"]) assert.match(typeIdProblem(bad) ?? "", /only as '::'/, bad);
   assert.match(readTypes(JSON.stringify({ fw_types: 2, types: [] })) as string, /format than 1/);
   assert.equal(readTypes("nope"), "fw types gave no result");
   assert.deepEqual(buildNeeds("// x: written by fw scaffold.\nvoid x() {}\n"), { todo: false, cmake: null });

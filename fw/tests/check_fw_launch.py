@@ -192,8 +192,9 @@ rclpy.shutdown()
 
 # A run's launch file is under .fw/launch/, not among the graphs; the one beside the graph is --no-run's above
 ran = os.path.join(project, ".fw", "launch")
-check(os.path.isfile(os.path.join(ran, "e2e.launch.py")) and open(os.path.join(ran, ".gitignore")).read() == "*\n",
-      "the run's launch file: %s" % (os.listdir(ran) if os.path.isdir(ran) else "no .fw/launch"))
+# Under it the graph's folder in the project, so that graphs of one name in two folders do not share a file
+check(os.path.isfile(os.path.join(ran, "graphs", "e2e.launch.py")) and open(os.path.join(ran, ".gitignore")).read() == "*\n",
+      "the run's launch file: %s" % ([os.path.join(d, f) for d, _, fs in os.walk(ran) for f in fs] if os.path.isdir(ran) else "no .fw/launch"))
 check(not os.path.exists(os.path.join(project, "graphs", "__pycache__")), "nothing of the run is left among the graphs")
 
 # Sessions (§6 M9 R1, S1-10): the launch made out/runs/<session> and, as nothing was recorded, removed it at exit

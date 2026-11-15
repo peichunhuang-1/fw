@@ -11,8 +11,8 @@
 //       "files": {path under graphs/: text}} on stdin; --tree <tree.yaml>: parse a tree file alone (§4.13)
 //   fw launch <graph> [-o <file>] [--no-run]
 //       Checks the graph as fw check does, writes its ROS 2 launch file and runs it with ros2 launch (--no-run: only
-//       writes it). Without -o a run's file is .fw/launch/<name>.launch.py of the project; with --no-run, or outside
-//       a project, it is <name>.launch.py next to the graph. Exits with the worst exit code of the boxes (0 when all
+//       writes it). Without -o a run's file is .fw/launch/<the graph's folder in the project>/<name>.launch.py of
+//       the project; with --no-run, or outside a project, it is <name>.launch.py next to the graph. Exits with the worst exit code of the boxes (0 when all
 //       are 0).
 //
 //   fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]]... [--root <project>]
@@ -551,11 +551,15 @@ int launch(int argc, char** argv) {
         // leaves beside it (__pycache__). The file that was asked for (--no-run) is next to the graph.
         namespace fs = std::filesystem;
         std::error_code ec;
-        const std::string root = run ? project_root_from(fs::absolute(graph, ec).parent_path()) : std::string();
-        const fs::path dir = root.empty() ? fs::path(graph).parent_path() : fs::path(root) / ".fw" / "launch";
+        // Under it the graph's folder as it is in the project: graphs of one name in two folders keep their own files.
+        const fs::path folder = fs::absolute(graph, ec).parent_path().lexically_normal();
+        const std::string root = run ? project_root_from(folder) : std::string();
+        fs::path dir = fs::path(graph).parent_path();
         if (!root.empty()) {
+            const fs::path top = fs::path(root) / ".fw" / "launch";
+            dir = top / folder.lexically_relative(root);
             fs::create_directories(dir, ec);
-            if (!fs::exists(dir / ".gitignore", ec)) std::ofstream(dir / ".gitignore") << "*\n";
+            if (!fs::exists(top / ".gitignore", ec)) std::ofstream(top / ".gitignore") << "*\n";
         }
         out = (dir / (stem + ".launch.py")).string();
     }
@@ -1062,14 +1066,31 @@ void declared_types(const std::string& root, const std::string& own, Add&& add) 
                     return v;
                 };
                 const std::string cpp = trimmed(line.substr(open + 1, end - open - 1));
-                std::string id = cpp;  // FW_PARAMS: the C++ name is the ID
+                std::string id = cpp, wire;  // FW_PARAMS: the C++ name is the ID
                 if (!params) {
                     const auto q1 = line.find('"', end), q2 = q1 == std::string::npos ? q1 : line.find('"', q1 + 1);
                     if (line[end] != ',' || q2 == std::string::npos) continue;
                     id = line.substr(q1 + 1, q2 - q1 - 1);
+                    // The third argument, which may be on the lines after: a .msg type is what it crosses boxes as,
+                    // a VIEW is only for a tap. One that is not written as <pkg>::msg::<Name> is given as written.
+                    std::string rest = line.substr(q2 + 1), third;
+                    for (int depth = 1;;) {
+                        std::size_t i = 0;
+                        for (; i < rest.size() && depth > 0; ++i) depth += rest[i] == '(' ? 1 : rest[i] == ')' ? -1 : 0;
+                        third += rest.substr(0, depth > 0 ? i : i - 1);
+                        if (depth == 0 || !std::getline(in, rest)) break;
+                    }
+                    third = trimmed(third);
+                    if (!third.empty() && third[0] == ',') third = trimmed(third.substr(1));
+                    if (third.rfind("VIEW", 0) != 0) {
+                        if (third.rfind("::", 0) == 0) third.erase(0, 2);
+                        const auto a = third.find("::msg::");
+                        const bool msg = a != std::string::npos && is_identifier(third.substr(0, a)) && is_identifier(third.substr(a + 7));
+                        wire = msg ? third.substr(0, a) + "/msg/" + third.substr(a + 7) : third;
+                    }
                 }
                 if (cpp.empty() || id.empty() || id.find_first_of(" \t") != std::string::npos) continue;
-                add(TypeRow{id, "package", own + " (not built)", "", cpp, std::string(dir) + "/" + file.filename().string(), {}, false});
+                add(TypeRow{id, "package", own + " (not built)", wire, cpp, std::string(dir) + "/" + file.filename().string(), {}, false});
             }
         }
     }
