@@ -71,6 +71,13 @@ button:disabled {
 }
 .lane-label.channel {
   opacity: 0.75;
+  cursor: pointer;
+}
+.lane-label.channel:hover {
+  opacity: 1;
+}
+.to-first {
+  margin-left: 8px;
 }
 .segment {
   fill: var(--vscode-charts-blue, #3794ff);

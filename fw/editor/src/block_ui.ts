@@ -22,10 +22,27 @@ export async function pickTypeRow(title: string, types: TypeRow[]): Promise<stri
     items.push(typeLabel(t));
   }
   items.push({ label: "", kind: vscode.QuickPickItemKind.Separator },
-             { label: OTHER_TYPE, description: "a type ID not listed: one no built block uses yet, say" });
-  const chosen = await vscode.window.showQuickPick(items, { title, matchOnDescription: true });
-  if (chosen?.label !== OTHER_TYPE) return chosen?.label;
-  const typed = await vscode.window.showInputBox({ title, prompt: "The type ID", placeHolder: "my_pkg/Grid",
+             { label: OTHER_TYPE, description: "a type ID not listed: one no built block uses yet, say", alwaysShow: true });
+  // What was typed and matched no row is kept for the last one: it is always shown, and starts from that text
+  const { label, typed: filter } = await new Promise<{ label: string | undefined; typed: string }>((resolve) => {
+    const pick = vscode.window.createQuickPick();
+    pick.title = title;
+    pick.matchOnDescription = true;
+    pick.items = items;
+    let chosen: string | undefined;
+    pick.onDidAccept(() => {
+      chosen = pick.selectedItems[0]?.label;
+      if (chosen !== undefined) pick.hide();
+    });
+    pick.onDidHide(() => {
+      const typed = pick.value;
+      pick.dispose();
+      resolve({ label: chosen, typed });
+    });
+    pick.show();
+  });
+  if (label !== OTHER_TYPE) return label;
+  const typed = await vscode.window.showInputBox({ title, prompt: "The type ID", placeHolder: "my_pkg/Grid", value: filter.trim() === OTHER_TYPE ? "" : filter.trim(),
     validateInput: (v) => (/^[^\s:]+$/.test(v.trim()) ? undefined : "a type ID: no spaces, no ':'") });
   return typed?.trim() || undefined;
 }
@@ -34,6 +51,7 @@ export interface BuildSteps {
   root: string;                   // the project: its package.xml names the package
   setupScript: string | null;     // <workspace>/install/setup.bash: colcon runs in <workspace>
   env: () => Promise<NodeJS.ProcessEnv | string>;
+  firstEnv?: () => Promise<NodeJS.ProcessEnv | string>;  // of a project never built: there is no setup script yet
   output: vscode.OutputChannel;
   confirmBuild: (message: string, actions: string[]) => Thenable<string | undefined>;
   build: (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal) => Promise<FwRun>;
@@ -43,7 +61,8 @@ export interface BuildSteps {
 }
 
 // B2: only a file with nothing left to fill in, and only when asked: a build takes a while. True once it built.
-export async function offerBuild(name: string, file: string, s: BuildSteps): Promise<boolean> {
+// added: what fw scaffold put in CMakeLists.txt and package.xml for it, said with the question
+export async function offerBuild(name: string, file: string, s: BuildSteps, added: string[] = []): Promise<boolean> {
   let text = "";
   try {
     text = fs.readFileSync(file, "utf8");
@@ -55,12 +74,7 @@ export async function offerBuild(name: string, file: string, s: BuildSteps): Pro
     s.tell(`${name}: fill in its TODO_ names, then build its package: it shows in the palette once built.`);
     return false;
   }
-  let pkg: string | null = null;
-  try {
-    pkg = packageName(fs.readFileSync(path.join(s.root, "package.xml"), "utf8"));
-  } catch {
-    pkg = null;
-  }
+  const pkg = packageOf(s.root);
   if (!pkg) {
     s.tell(`${name} is written; ${s.root}/package.xml names no package to build.`);
     return false;
@@ -68,13 +82,38 @@ export async function offerBuild(name: string, file: string, s: BuildSteps): Pro
   const BUILD = "Build now", CMAKE = "Open CMakeLists.txt";
   const answer = needs.cmake
     ? await s.confirmBuild(`${name} is written. ${needs.cmake}; package.xml needs its <depend>.`, [BUILD, CMAKE])
-    : await s.confirmBuild(`${name} is written. Build ${pkg} now?`, [BUILD]);
+    : await s.confirmBuild(`${name} is written${added.length > 0 ? ` (${added.join("; ")})` : ""}. Build ${pkg} now?`, [BUILD]);
   if (answer === CMAKE) {
     await s.openFile(path.join(s.root, "CMakeLists.txt"));
     return false;
   }
   if (answer !== BUILD) return false;
-  const env = await s.env();
+  return buildPackage(pkg, s);
+}
+
+function packageOf(root: string): string | null {
+  try {
+    return packageName(fs.readFileSync(path.join(root, "package.xml"), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+// The toolbar's Build: the project's package, as New block's build does it. True once it built.
+export async function buildProject(s: BuildSteps): Promise<boolean> {
+  const pkg = packageOf(s.root);
+  if (!pkg) {
+    s.fail(`Nothing was built: ${s.root}/package.xml names no package`);
+    return false;
+  }
+  return buildPackage(pkg, s);
+}
+
+// colcon build of one package in the setup script's workspace, its output in "fw build"; true once it built
+async function buildPackage(pkg: string, s: BuildSteps): Promise<boolean> {
+  // The first build makes the setup script, so it cannot start from it: ROS's own, when the window says which
+  const first = s.setupScript !== null && s.firstEnv !== undefined && !fs.existsSync(s.setupScript);
+  const env = first ? await s.firstEnv!() : await s.env();
   if (s.setupScript === null || typeof env === "string") {
     s.fail(`${pkg} was not built: ${typeof env === "string" ? env : "no setup script"}`);
     return false;
@@ -86,7 +125,7 @@ export async function offerBuild(name: string, file: string, s: BuildSteps): Pro
     (_progress, token) => {
       const stop = new AbortController();
       token.onCancellationRequested(() => stop.abort());
-      return s.build(workspace, pkg!, env, stop.signal);
+      return s.build(workspace, pkg, env, stop.signal);
     });
   if (run.kind === "ended") s.output.append(run.stdout + run.stderr);
   const why = run.kind === "not_found" ? "colcon is not on the PATH after sourcing the setup script" : fwRunProblem(["build"], run);

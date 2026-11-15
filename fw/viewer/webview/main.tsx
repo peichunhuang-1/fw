@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { BlockView, ChannelView, FromPage, LayoutView, LiveView, PanelFrame, StateView, ToPage } from "../src/protocol";
+import { kindsFor } from "../src/core/kinds";
 import { AddButtons, Env, PanelArea } from "./panels";
 import "./style.css";
 
@@ -18,6 +19,20 @@ const LANE = 26;
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 
 const seconds = (ns: number) => (ns / 1e9).toFixed(3);
+// A time from the start with its sign: a stamp can be before the first message
+const offset = (ns: number) => {
+  const s = seconds(ns);
+  return Number(s) < 0 ? s : `+${s.replace(/^-/, "")}`;
+};
+// The files read up to where they were cut off, as one line: a session still recording has one for each of its files
+const CUT_OFF = /^(.*): read up to where it is cut off \((.*)\)$/;
+function shownErrors(errors: string[]): string[] {
+  const cut = errors.map((e) => CUT_OFF.exec(e)).filter((m): m is RegExpExecArray => m !== null);
+  if (cut.length < 2) return errors;
+  const reasons = [...new Set(cut.map((m) => m[2]))].join("; ");
+  return [...errors.filter((e) => !CUT_OFF.test(e)),
+          `${cut.length} files are read up to where they are cut off (${reasons}): ${cut.map((m) => fileName(m[1])).join(", ")}`];
+}
 const fileName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
 function size(n: number): string {
@@ -69,7 +84,7 @@ function Timeline({ init, cursor }: { init: Init; cursor: Cursor | undefined }) 
     const y = k * LANE;
     return (
       <g key={b.id} data-lane={b.id}>
-        <text className="lane-label" x={4} y={y + LANE / 2 + 4}>{b.id}</text>
+        <text className="lane-label" x={4} y={y + LANE / 2 + 4} clipPath="url(#lane-names)">{b.id}<title>{b.id}</title></text>
         {b.segments.map((s) => (
           <rect key={s.index} className={`segment s${s.index % 2}`} x={x(s.start)} y={y + 3} width={Math.max(2, x(s.end) - x(s.start))} height={LANE - 6}>
             <title>activate {s.index} of {b.segments.length}</title>
@@ -99,10 +114,11 @@ function Timeline({ init, cursor }: { init: Init; cursor: Cursor | undefined }) 
     const y = k * LANE;
     return (
       <g key={`${c.file}:${c.topic}`}>
-        <text className="lane-label channel" x={4} y={y + LANE / 2 + 4}>
+        <text className="lane-label channel" x={4} y={y + LANE / 2 + 4} clipPath="url(#lane-names)" data-open={c.topic}
+              onClick={() => kindsFor(c.type)[0] && post({ op: "addPanel", kind: kindsFor(c.type)[0], topic: c.topic })}>
           {c.topic.replace(/^\/fw\/tap\//, "")}
           {init.files.length > 1 ? ` · ${fileName(init.files[c.file].path)}` : ""}
-          <title>{`${c.topic} (${c.type}, ${c.count} messages) in ${init.files[c.file].path}`}</title>
+          <title>{`${c.topic} (${c.type}, ${c.count} messages) in ${init.files[c.file].path}\nClick to open a panel of it`}</title>
         </text>
         {bars(c.density, y, "msg")}
       </g>
@@ -114,6 +130,7 @@ function Timeline({ init, cursor }: { init: Init; cursor: Cursor | undefined }) 
         width={width}
         height={height}
         onPointerDown={(e) => {
+          if (e.clientX - e.currentTarget.getBoundingClientRect().left < LABEL) return;  // a lane's name: not a time
           dragging.current = true;
           (e.target as Element).setPointerCapture?.(e.pointerId);
           seek(e);
@@ -121,6 +138,8 @@ function Timeline({ init, cursor }: { init: Init; cursor: Cursor | undefined }) 
         onPointerMove={(e) => dragging.current && seek(e)}
         onPointerUp={() => (dragging.current = false)}
       >
+        {/* a long name ends where the plot starts; its title has all of it */}
+        <clipPath id="lane-names"><rect x={0} y={0} width={LABEL - 6} height={height} /></clipPath>
         {init.blocks.map(blockLane)}
         {others.map((c, k) => channelLane(c, init.blocks.length + k))}
         <text className="axis" x={LABEL} y={height - 4}>+0 s</text>
@@ -140,7 +159,7 @@ function StateTable({ s, canOpenTree }: { s: StateView; canOpenTree: boolean }) 
   return (
     <section className="state" data-block={s.id}>
       <div className="state-head">
-        <b>{s.id}</b> tick {s.tick_seq} · +{seconds(s.stamp)} s · activate {s.segment} of {s.segments}
+        <b>{s.id}</b> tick {s.tick_seq} · {offset(s.stamp)} s · activate {s.segment} of {s.segments}
         {s.root_since ? ` · root RUNNING since tick ${s.root_since}` : ""}
         {s.tree ? ` · ${s.tree}` : ""}
         {canOpenTree && s.tree && (
@@ -304,6 +323,12 @@ function App() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [block, cursor?.playing, speed]);
+  // When each topic's first message is, for a panel that has nothing by the cursor yet
+  const firstAt = useMemo(() => {
+    const out = new Map<string, number>();
+    for (const c of init?.channels ?? []) if (c.start !== null && c.start < (out.get(c.topic) ?? Infinity)) out.set(c.topic, c.start);
+    return out;
+  }, [init]);
   if (!init) return <div className="loading">{loading}</div>;
   const rootOff = !block || block.completionSource === "none";
   return (
@@ -316,7 +341,7 @@ function App() {
           </span>
         )}
       </header>
-      {init.errors.map((e, i) => <div key={i} className="warn">{e}</div>)}
+      {shownErrors(init.errors).map((e, i) => <div key={i} className="warn">{e}</div>)}
       {live && <LiveBar live={live} />}
       <div className="controls">
         {init.blocks.length > 0 && (
@@ -341,7 +366,7 @@ function App() {
         </select>
       </div>
       <Timeline init={init} cursor={cursor} />
-      <Env.Provider value={{ post, cursor: cursor?.t ?? 0, end: init.end, plots: layout?.panels.filter((p) => p.kind === "plot") ?? [], xRange, setXRange }}>
+      <Env.Provider value={{ post, cursor: cursor?.t ?? 0, end: init.end, firstAt, plots: layout?.panels.filter((p) => p.kind === "plot") ?? [], xRange, setXRange }}>
         <PanelArea layout={layout} frames={frames} channels={init.channels} />
       {init.blocks.length === 0 && <div className="note">{live ? "No behavior tree trace streamed yet." : "No behavior tree trace in these files."}</div>}
       <div className="states">{cursor?.states.map((s) => <StateTable key={s.id} s={s} canOpenTree={!!init.canOpenTree} />)}</div>

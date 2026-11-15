@@ -13,6 +13,7 @@ export interface PanelEnv {
   post: (m: FromPage) => void;
   cursor: number;  // ns from the start
   end: number;
+  firstAt: Map<string, number>;  // a topic's first message, ns from the start
   plots: PanelSpec[];
   xRange: [number, number] | null;  // the plots' shared x range, s; null: the whole replay
   setXRange: (r: [number, number] | null) => void;
@@ -67,6 +68,9 @@ export function PanelArea({ layout, frames, channels }: { layout: LayoutView | u
         <button id="restore-layout" disabled={!layout.projectExists} onClick={() => post({ op: "restoreProject" })}
                 title={layout.projectExists ? `Back to ${layout.project}` : "The project has no saved layout"}>Restore project layout</button>
       </div>
+      {layout.panels.length === 0 && topics.length > 0 && (
+        <div className="note" id="no-panels">No panel is open: choose a topic above, or click a channel's name on the timeline.</div>
+      )}
       <div className="panels">
         {layout.panels.map((p, i) => (
           <div key={p.id} className="panel-slot" onDragOver={(e) => dragged.current && e.preventDefault()}
@@ -129,9 +133,20 @@ function useDrawn(spec: PanelSpec, entry: { seq: number } | undefined, info: () 
   }, deps);
 }
 
-function When({ at, stamp }: { at: number | null; stamp?: number | null }) {
-  const { cursor } = useContext(Env);
-  if (at === null) return <span className="when">nothing recorded by the cursor</span>;
+// topic: with nothing by the cursor, where its first message is, one click away
+function When({ at, stamp, topic }: { at: number | null; stamp?: number | null; topic?: string }) {
+  const { cursor, firstAt, post } = useContext(Env);
+  const first = topic === undefined ? undefined : firstAt.get(topic);
+  if (at === null)
+    return (
+      <span className="when">
+        nothing recorded by the cursor
+        {first !== undefined && first > cursor && (
+          <button className="to-first" data-act="to-first" title="Move the cursor to this topic's first message"
+                  onClick={() => post({ op: "seek", t: first })}>go to its first message (+{secs(first)} s)</button>
+        )}
+      </span>
+    );
   return (
     <span className="when">
       logTime +{secs(at)} s ({secs(cursor - at)} s before the cursor){stamp !== undefined && stamp !== null ? ` · stamp +${secs(stamp)} s` : ""}
@@ -162,7 +177,7 @@ function MessagePanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; 
   if (!f) return <div className="note">Reading…</div>;
   return (
     <div className="message">
-      <div className="caption">{f.type} · <When at={f.at} /></div>
+      <div className="caption">{f.type} · <When at={f.at} topic={spec.topic} /></div>
       {f.error && <div className="warn">{f.error}</div>}
       {f.at !== null && <div className="tree"><Node name="" value={f.value} parts={[]} topic={spec.topic} depth={0} /></div>}
     </div>
@@ -382,7 +397,7 @@ function ImagePanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fr
         {size ? `${size[0]}×${size[1]} · ` : ""}
         {img?.kind === "rgba" ? img.encoding : img?.kind === "compressed" ? img.format : ""}
         {img?.kind === "rgba" && img.range ? ` · shown ${img.range[0]} … ${img.range[1]} as black … white` : ""}
-        {f?.frameId ? ` · ${f.frameId}` : ""} · {f ? <When at={f.at} stamp={f.stamp} /> : "Reading…"}
+        {f?.frameId ? ` · ${f.frameId}` : ""} · {f ? <When at={f.at} stamp={f.stamp} topic={spec.topic} /> : "Reading…"}
       </div>
       {(f?.error || img?.kind === "error") && <div className="warn">{f?.error ?? (img as { error: string }).error}</div>}
       <div className="image-box"><canvas ref={canvas} style={{ display: size ? "block" : "none" }} /></div>
@@ -495,7 +510,7 @@ function CloudPanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fr
     <div className="cloud">
       <div className="caption">
         {cloud ? `${cloud.count}${cloud.count < cloud.total ? ` of ${cloud.total} points (sampled evenly)` : " points"}` : ""}
-        {f?.frameId ? ` · in ${f.frameId} (no TF)` : ""} · {f ? <When at={f.at} stamp={f.stamp} /> : "Reading…"}
+        {f?.frameId ? ` · in ${f.frameId} (no TF)` : ""} · {f ? <When at={f.at} stamp={f.stamp} topic={spec.topic} /> : "Reading…"}
       </div>
       <div className="cloud-tools">
         <label>colour <select value={cloud?.colorField ?? o.colorField ?? ""} onChange={(e) => setOption({ colorField: e.target.value })}>

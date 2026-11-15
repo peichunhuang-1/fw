@@ -326,6 +326,8 @@ fw check did not run: /workspaces/ekf_nav/install/setup.bash does not exist: bui
 colcon build && source install/setup.bash
 ```
 
+也可以直接按畫布工具列的 **Build**。專案還沒有 `install/setup.bash` 時，它改用 `/opt/ros/$ROS_DISTRO/setup.bash` 的環境建置第一次；VS Code 的環境裡沒有 `ROS_DISTRO` 時會顯示原因，這時仍須在終端機建置。
+
 > **限制** 介面沒有建置的按鈕。第一次建置，以及之後每次修改 C++ 之後的建置，都在終端機進行；只有 `New block…` 問答結束時會詢問一次是否建置（3.4 節）。
 
 建置完成後橫幅消失，左側的面板列出專案、`fw` 與內建的 block。按工具列的 **Run**：下方開出名為 `fw: example.graph.yaml` 的終端機顯示輸出，工具列顯示 `Running`，框的標題顯示 `active`，每個 block 右上角的圓點表示它的健康狀態。點選一個 block，右側的詳情面板列出每個埠與每個處理函式的頻率、累計次數與執行時間：
@@ -340,11 +342,11 @@ colcon build && source install/setup.bash
 
 `ekf_nav` 的型別在 `types/nav_types.hpp`（`nav::EkfState`、`nav::Scan`、`nav::Grid` 等，寫法見第 8 章），參數結構在 `params/nav_params.hpp`（`nav::SimParams`、`nav::EkfParams` 等，寫法見第 5 章），另有兩個自訂的 ROS 訊息在 `msg/`。請由 [`fw/examples/ekf_nav/`](../examples/ekf_nav/) 複製 `types/`、`params/`、`msg/`、`CMakeLists.txt` 與 `package.xml` 到專案，再建置一次。
 
-> **限制** 介面無法產生型別或參數結構，也不會產生對應的 `config/*.yaml`；這些檔案要手寫。此外，尚未被任何已建置的 block 使用的型別（包括所有 `FW_PARAMS` 結構）不會出現在型別清單中，建立第一個使用它的 block 時要以「Other…」手動輸入型別 ID（3.4 節）。
+> **限制** 介面產生的型別與參數結構只有簡單欄位（`double`、`int`、`bool`、`string`）；陣列、巢狀結構、`RANGE`、分組要在檔案裡補。型別清單會列出 `params/` 與 `types/` 下標頭檔宣告的型別，即使還沒有 block 使用它；寫在其他資料夾的型別則要等到有已建置的 block 使用，在那之前以「Other…」手動輸入型別 ID（3.4 節）。
 
 ### 3.4 以問答建立 block
 
-開啟任何一張圖，按左側面板上方的 **New block…**。問答依序詢問種類（`algorithm`、`driver` 或 `tree`）與名稱，接著反覆詢問要加入的埠，直到選擇 `Done`。下面的動畫是建立 `Ekf` 的完整過程（4 倍速）：
+開啟任何一張圖，按左側面板上方的 **New block…**。問答依序詢問種類（`algorithm`、`driver`、`tree`、`parameters` 或 `type`）與名稱，接著反覆詢問要加入的埠，直到選擇 `Done`。下面的動畫是建立 `Ekf` 的完整過程（4 倍速）：
 
 ![以問答建立 Ekf：加入四個輸入與兩個輸出，再選每個輸入的角色](img/ui-wizard.gif)
 
@@ -370,14 +372,12 @@ colcon build && source install/setup.bash
 | imu_sim: its ports | `Done` |
 | How often its loop runs (empty: 100ms) | `10ms` |
 
-> **注意** 型別清單的「Other…」只在過濾欄位是空的，或輸入 `Other` 時才看得到。直接輸入一個不在清單中的型別 ID 會得到「0 Results」，此時按 Enter 沒有作用；請清空欄位後選「Other…」。
+型別不在清單裡時，選清單最後一列的「Other…」。它不受過濾欄位影響、永遠顯示；已經輸入的文字會帶進下一步的輸入框。
 
 問答結束後，介面執行 `fw scaffold` 並在旁邊開啟產生的檔案 `drivers/imu_sim/imu_sim.cpp`：
 
 ```cpp
 // imu_sim: written by fw scaffold. Each TODO_ name stops the build until it is replaced.
-// CMakeLists.txt needs find_package() of sensor_msgs and fw_add_blocks(LIBRARIES fw::ros ${sensor_msgs_TARGETS});
-// package.xml needs its <depend>.
 #include <chrono>
 
 #include "fw/fw.hpp"
@@ -398,18 +398,35 @@ FW_REGISTER_DRIVER(imu_sim,
     OUTPUTS(("imu", sensor_msgs::msg::Imu)));
 ```
 
-埠、型別與迴圈的週期已經依回答寫好。以「Other…」輸入的型別，介面不知道它的 C++ 名稱與標頭，因此留下 `TODO_nav_SimParams`；把它改成 `nav::SimParams` 並加上 `#include "params/nav_params.hpp"`，骨架即可建置。檔案中沒有 `TODO_` 時，問答結束後右下角的通知會提供 **Build now**。例如建立一個輸入與輸出都是 `geometry_msgs/msg/Twist` 的 algorithm `cmd_limit`，通知的內容是：
+埠、型別與迴圈的週期已經依回答寫好。這個檔案用到 `sensor_msgs` 的訊息型別，所以 `fw scaffold` 同時在 `CMakeLists.txt` 補上 `find_package(sensor_msgs REQUIRED)`，在 `fw_add_blocks(LIBRARIES ...)` 補上 `fw::ros` 與 `${sensor_msgs_TARGETS}`，並在 `package.xml` 補上 `<depend>sensor_msgs</depend>`。它只加缺少的項目，已經有的不動。
+
+> **注意** `CMakeLists.txt` 裡找不到單一的 `fw_add_blocks(...)`（例如被包進自己的巨集），或型別是專案自己的 `.msg` 而尚未設定 `rosidl_generate_interfaces` 時，`fw scaffold` 不會修改它，而是在產生的檔案開頭以註解寫出要補的內容（`// CMakeLists.txt needs find_package() of ...`），通知上也多一個 **Open CMakeLists.txt**。
+
+這個例子刻意走「Other…」，以說明骨架留下 `TODO_` 時該怎麼處理。`nav::SimParams` 寫在 `params/nav_params.hpp`，所以它其實也列在型別清單的「ekf_nav (not built)」一組；從清單選它，骨架會直接寫出 `nav::SimParams` 與它的 `#include`，不留 `TODO_`。
+
+以「Other…」輸入的型別，介面不知道它的 C++ 名稱與標頭，因此留下 `TODO_nav_SimParams`；把它改成 `nav::SimParams` 並加上 `#include "params/nav_params.hpp"`，骨架即可建置。檔案中沒有 `TODO_` 時，問答結束後右下角的通知會提供 **Build now**。例如建立一個輸入與輸出都是 `geometry_msgs/msg/Twist` 的 algorithm `cmd_limit`，通知的內容是：
 
 ```text
-cmd_limit is written. CMakeLists.txt needs find_package() of geometry_msgs and fw_add_blocks(LIBRARIES fw::ros ${geometry_msgs_TARGETS});; package.xml needs its <depend>.
-[Build now] [Open CMakeLists.txt]
+cmd_limit is written (CMakeLists.txt: added find_package(geometry_msgs REQUIRED); CMakeLists.txt: added ${geometry_msgs_TARGETS} to fw_add_blocks(LIBRARIES); package.xml: added <depend>geometry_msgs</depend>). Build ekf_nav now?
+[Build now]
 ```
 
 按下 **Build now**，介面在背景執行 `colcon build --packages-select <package>`，輸出在 Output 面板的「fw build」頻道，可以取消。建置成功後新的 block 出現在面板，並放到按下 `New block…` 時畫布可見範圍的中心。
 
-> **注意** 畫布的中心不在任何框內時，建置完成後會詢問「新框的名稱」。這裡只能輸入新的名稱；輸入既有的框名會得到 `there is a box 'io' already`，block 不會放上畫布，要自己從面板拖進去。修改既有的 C++ 之後沒有對應的按鈕，仍然要在終端機執行 `colcon build`。
+畫布的中心不在任何框內時，建置完成後會列出既有的框與「New box…」讓你選擇 block 要放進哪一個。之後修改了 C++，按畫布工具列的 **Build** 即可重新建置這個專案的 package，不必回到終端機；輸出同樣在「fw build」頻道。
 
-algorithm 的問答多兩個步驟。有兩個以上的輸入時，逐一詢問每個輸入的角色：`trigger`（資料到達時執行處理函式）、`latest`（其他輸入觸發時讀取最新值）或 `sync`（與其他 sync 輸入依時間戳記配對）。只有一個觸發來源時，再詢問要寫成函式或 class；有多個觸發來源時一律是 class，每個來源各有一個處理函式。以 `Ekf` 為例，加入輸入 `params`（`Other…` → `nav/EkfParams`）、`imu`、`odom`、`gps` 與輸出 `pose`、`status`，角色依序選 `latest`、`trigger`、`trigger`、`trigger`，得到：
+種類選 `parameters` 或 `type` 時，產生的不是 block，而是 block 會用到的結構：
+
+| 種類 | 產生的檔案 | 內容 |
+|---|---|---|
+| `parameters` | `params/<名稱>.hpp` | 參數結構與它的 `FW_PARAMS` |
+| `type` | `types/<名稱>.hpp` | 資料結構與它的 `FW_REGISTER_TYPE`，型別 ID 是 `<package>/<名稱>` |
+
+問答反覆詢問欄位的名稱、型別（`double`、`int`、`bool`、`string`）與預設值，直到選擇 `Done`。參數的欄位不給預設值時，設定檔就必須提供它。結構放在以 package 為名的命名空間，產生後不需修改即可編譯。`RANGE`、`DESC`、分組，以及其他型別的欄位（陣列、巢狀結構）請直接在檔案裡補上。對應的命令是 `fw scaffold <名稱> --kind params|type --field <欄位>:<型別>[=<預設值>]`。
+
+這兩種檔案是標頭檔，不需要建置。寫完後，型別清單的「`<package>` (not built)」一組就會列出它，下一個 block 的埠或參數可以直接選用。這一組是從 `params/` 與 `types/` 下的標頭檔讀出來的：只認得寫在行首的 `FW_PARAMS(` 與 `FW_REGISTER_TYPE(`，寫在其他資料夾的型別仍要用 `Other…` 輸入。
+
+algorithm 的問答多兩個步驟。有兩個以上的輸入時，逐一詢問每個輸入的角色：`trigger`（資料到達時執行處理函式）、`latest`（其他輸入觸發時讀取最新值）或 `sync`（與其他 sync 輸入依時間戳記配對）。只有一個觸發來源時，再詢問要寫成函式或 class；有多個觸發來源時一律是 class，每個來源各有一個處理函式。參數以「Add parameters」加入，它固定是名為 `params` 的 `latest` 輸入，不會再問角色。以 `Ekf` 為例，加入參數（`Other…` → `nav/EkfParams`）、輸入 `imu`、`odom`、`gps` 與輸出 `pose`、`status`，三個輸入的角色都選 `trigger`，得到：
 
 ```cpp
 namespace {
@@ -445,13 +462,13 @@ FW_REGISTER_ALGORITHM_CLASS(Ekf,
 
 ### 3.5 在畫布上組出圖
 
-**建立圖檔。** 執行命令面板的 `fw: New empty graph`，在存檔對話框輸入 `/workspaces/ekf_nav/graphs/nav`。
-
-> **注意** 在容器內，這個對話框會自行在檔名後面加上 `.graph.yaml`。預設內容是 `untitled.graph.yaml` 並選取了 `untitled.graph`；若只把選取的部分改成 `nav`，得到的檔案會是 `nav.yaml.graph.yaml`。請清空整個欄位，輸入不含副檔名的完整路徑。
+**建立圖檔。** 執行命令面板的 `fw: New empty graph`，輸入名稱 `nav`。檔案固定建立在專案的 `graphs/nav.graph.yaml`，副檔名不必輸入。
 
 新的圖有一個名為 `main` 的空框。以下的操作都直接寫入圖檔，隨時可以用畫布右上角的按鈕切換到文字模式查看。
 
-**框與 block。** 雙擊框的名稱，把 `main` 改成 `sense`。從左側面板把 `imu_sim` 拖進框內，畫布上出現名為 `imu_sim_1` 的 block；雙擊名稱改成 `imu`。同樣加入 `wheel_sim`（改名 `wheel`）與 `gps_sim`（`gps`）。把 `Ekf` 拖到框外的空白處，介面詢問新框的名稱，輸入 `est`；ROS 邊界的 block `nav_reset_in` 與 `nav_ros_out` 也在面板的 `ros` 一組，分別拖進 `est` 與新的框 `io`。block 放錯框時，把它拖進另一個框即可。下面的動畫是第一階段的操作（4 倍速）：
+**框與 block。** 雙擊框的名稱，把 `main` 改成 `sense`。從左側面板把 `imu_sim` 拖進框內，畫布上出現名為 `imu_sim_1` 的 block，名稱已經在編輯狀態：直接輸入 `imu` 後按 Enter（按 Enter 或 Esc 而不輸入則保留預設的名稱；之後要改名，雙擊名稱）。同樣加入 `wheel_sim`（改名 `wheel`）與 `gps_sim`（`gps`）。把 `Ekf` 拖到框外的空白處，介面列出既有的框與「New box…」；選「New box…」並輸入 `est`；ROS 邊界的 block `nav_reset_in` 與 `nav_ros_out` 也在面板的 `ros` 一組，分別拖進 `est` 與新的框 `io`。block 放錯框時，把它拖進另一個框即可。下面的動畫是第一階段的操作（4 倍速）：
+
+放下 ROS 邊界的 block（面板的 `ros` 一組）時，介面會先詢問它對外的名稱，再把答案寫進同一行。topic 類的 block 逐一詢問每個埠的 topic，輸入框預先填入 `/<埠名>`，按 Enter 即接受；型別本身已有預設 topic 的埠與 TF 輸出不問。service 類的 block 詢問 service 名稱（預先填入 `/<block 名>`），接收外部請求的一方還會詢問 `timeout`，這一題沒有預設值。任何一題按 Esc，block 就不會加入。
 
 ![在畫布上加入 block、接上參數檔並拉線](img/ui-canvas.gif)
 
@@ -461,7 +478,9 @@ FW_REGISTER_ALGORITHM_CLASS(Ekf,
 parameter port 'imu.params' is not connected, and nav::SimParams has fields without DEFAULT (rate); connect a source (config://...)
 ```
 
-在埠上按右鍵，選 **Connect a URI...**，輸入 `config://sensors/imu.yaml`。畫布左側出現一個 URI 節點並連到這個埠。其餘的參數埠與 `state://`、`out://` 的檔案（第 12 章）以相同方式連接；同一個 URI 要接到第二個埠（例如 `config://keyframe.yaml` 同時給 `kfr` 與 `pg`）時，在第二個埠上再做一次 **Connect a URI...** 並輸入相同的 URI，連線會接到畫布上既有的那個節點。URI 節點上的端點只用來顯示連線，不能從它拉線。
+在埠上按右鍵，選 **Connect a URI...**，輸入 `config://sensors/imu.yaml`。畫布左側出現一個 URI 節點並連到這個埠。其餘的參數埠與 `state://`、`out://` 的檔案（第 12 章）以相同方式連接。圖上已經有同方向的 URI 時，**Connect a URI...** 會先列出它們與「New URI…」：同一個 URI 要接到第二個埠（例如 `config://keyframe.yaml` 同時給 `kfr` 與 `pg`）時，在第二個埠上選清單裡的那一個，連線會接到畫布上既有的節點。URI 節點上的端點只用來顯示連線，不能從它拉線。
+
+參數檔還不存在時，雙擊 `config://` 的 URI 節點，介面會詢問是否以參數結構的預設值建立它（`config/sensors/imu.yaml is not there yet. Write it with the defaults of nav::SimParams?`）。按 **Create** 後得到的檔案每個欄位一行，型別、範圍與說明寫在行尾的註解；沒有 `DEFAULT` 的欄位留空並標 `required`，填上值之後圖才能通過檢查。
 
 **連線。** 從輸出埠拉到輸入埠。兩端的型別不同時，埠變成紅色並顯示兩邊的型別，放開後不會建立連線。跨越行程框的連線以虛線表示，資料在此處序列化後經由 ROS 2 傳遞（第 13 章）。完成第一階段後按 **Auto layout**：
 
@@ -557,7 +576,7 @@ taps:                                      # 第 15 章
 
 存檔後畫布與 Problems 面板在半秒內更新，錯誤消失。完成的圖與範例專案的 `graphs/nav_live.graph.yaml` 等價，只有鍵的順序不同。
 
-> **限制** topic 與 service 的名稱、`input_timeout`、框的 `workers`、`tap_record`、`on_crash`、資源的 `policy` 與 `store`、`cores` 以及 `taps:` 都沒有對應的介面。ROS 邊界的 block 一放上畫布就會帶來錯誤，必須切到文字模式才能消除。
+> **限制** topic 與 service 的名稱、`input_timeout`、框的 `workers`、`tap_record`、`on_crash`、資源的 `policy` 與 `store`、`cores` 以及 `taps:` 都沒有對應的介面。ROS 邊界的 block 放上畫布時會詢問它的 topic 或 service（見下），之後要修改這些名稱仍須切到文字模式。
 
 ### 3.7 執行與觀察
 
@@ -629,7 +648,7 @@ taps:                                      # 第 15 章
 
 ![訊息面板與曲線面板：ekf 狀態的 x 與 y，紅線是游標的位置。這個 session 是上一節讓 mission 框反覆崩潰的那次執行，所以 mission 有五條軌道](img/ui-viewer-plot.png)
 
-游標在錄製的起點時，還沒有任何訊息，訊息面板是空的，也就沒有 `plot` 可按；先按幾次 `tick ▶` 把游標往後移。**Save layout** 把面板的配置存進專案。
+游標在錄製的起點時，這個 topic 可能還沒有任何訊息，面板顯示 `nothing recorded by the cursor` 與一個 **go to its first message** 按鈕，按下後游標移到它的第一筆。時間軸左側每條 channel 軌道的名稱也可以點，點了就開啟該 topic 的面板。**Save layout** 把面板的配置存進專案。
 
 行為樹狀態列上的 **Open tree** 以 fw editor 的樹分頁開啟同一棵樹，並綁定到這次回放（分頁標題 `mission.tree.yaml — replay mission`）。樹分頁上方多一列回放的控制，與 viewer 的游標同步；此時分頁是唯讀的，面板與 `+ input` / `+ output` 不顯示：
 
@@ -2839,6 +2858,7 @@ fw scaffold dock_free --kind bt_condition --input level=fw/float64
 | 內容 | 位置 |
 |---|---|
 | 從畫布 Run 的輸出 | `<專案>/.fw/launch/<圖>-<hash>.log` |
+| 執行時產生的 launch 檔 | `<專案>/.fw/launch/<圖>.launch.py`（`fw launch --no-run` 與「Export the launch file」產生的則在圖檔旁） |
 | ROS launch 的紀錄 | `~/.ros/log/` |
 | `fw_agent` 的紀錄 | `/tmp/fw-$(id -u)/agent.log`（設有 `XDG_RUNTIME_DIR` 時在 `$XDG_RUNTIME_DIR/fw/`） |
 | 崩潰紀錄（最近 50 筆） | 同一資料夾的 `crashes.jsonl` |

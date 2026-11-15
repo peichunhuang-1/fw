@@ -8,13 +8,13 @@ import { runTreeCheck } from "./check";
 import { fwRunProblem, runFw } from "./fw_process";
 import type { FwRun } from "./fw_process";
 import { BUILD_TIMEOUT_MS, offerBuild, pickTypeRow, waitFor } from "./block_ui";
-import { askNewBlock, readTypes } from "./new_block";
+import { askNewBlock, readTypes, scaffoldAdded } from "./new_block";
 import type { Asker, Choice, LeafKind, TypeRow } from "./new_block";
 import { askPortFields, askQueue, askSync, depthProblem, durationProblem, isInputMode, keyKinds, queued, queueText } from "./tree_header";
 import type { TreeInfo } from "./check";
 import { minimalChange } from "./graph_edits";
 import type { GraphEditor, GraphSession } from "./graph_editor";
-import { toVscodeDiagnostic } from "./graph_editor";
+import { besideOf, toVscodeDiagnostic } from "./graph_editor";
 import { projectRoot } from "./graph_run";
 import { LayoutWriter, layoutPath, readLayoutFile, writeLayoutText } from "./layout";
 import type { Positions } from "./layout";
@@ -99,7 +99,8 @@ export class TreeSession {
   confirmBuild = async (message: string, actions: string[]) => vscode.window.showInformationMessage(message, ...actions);
   build = (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<FwRun> =>
     runFw(["build", "--packages-select", pkg], { cwd: workspace, env, signal, program: "colcon", timeoutMs: BUILD_TIMEOUT_MS });
-  openFile = async (file: string) => void await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(file)), { viewColumn: vscode.ViewColumn.Beside });
+  openFile = async (file: string) => void await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(file)),
+    { viewColumn: besideOf(vscode.window.tabGroups.activeTabGroup.viewColumn, vscode.window.tabGroups.all.map((g) => g.viewColumn)) });
   // The data view's layout file (D9), as the graph editor keeps its own
   private layoutFile: string;
   private layout: Positions;
@@ -1153,7 +1154,7 @@ export class TreeSession {
       tell: (m) => this.tell(m),
       openFile: (f) => this.openFile(f),
       fail: (error) => this.post({ type: "editResult", error }),
-    });
+    }, scaffoldAdded(out));
     if (!built) return;
     void this.loadProject();
     if (await waitFor(() => this.manifest?.blocks.has(name) ?? false)) this.tell(`${name} is built: drag it from the palette into the tree.`);
@@ -1184,7 +1185,8 @@ export class TreeSession {
     const file = await this.editor.sourceFile(this.doc.uri.fsPath, block.source.file, block.package);
     if (!fs.existsSync(file)) return this.tell(`Source file not found in this workspace: ${file}`);
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
-    const shown = await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside });
+    const shown = await vscode.window.showTextDocument(doc,
+      { viewColumn: besideOf(vscode.window.tabGroups.activeTabGroup.viewColumn, vscode.window.tabGroups.all.map((g) => g.viewColumn)) });
     if (block.source.line > 0) {
       const at = new vscode.Position(Math.min(block.source.line, doc.lineCount) - 1, 0);
       shown.selection = new vscode.Selection(at, at);

@@ -90,6 +90,8 @@ const NO_PROBLEMS = indexProblems([]);
 const ProblemContext = createContext<ProblemIndex>(NO_PROBLEMS);
 const OverPortContext = createContext<(port: EdgeFocus | null) => void>(() => {});
 const LiveContext = createContext<Live>(NO_LIVE);
+// The node whose name is to be edited now (one just placed), and that this was done
+const RenameContext = createContext<{ node: string | null; taken: () => void }>({ node: null, taken: () => {} });
 
 const markClass = (m: Marks | undefined) => (!m ? "" : m.errors > 0 ? " mark-error" : " mark-warning");
 
@@ -108,6 +110,13 @@ function HealthDot({ node }: { node: string }) {
 function Name({ id, label, className, rename }: { id: string; label: string; className: string; rename?: (from: string, to: string) => void }) {
   const [editing, setEditing] = useState(false);
   const ended = useRef(false);
+  const asked = useContext(RenameContext);
+  useEffect(() => {
+    if (asked.node !== id || rename) return;  // a box's name is not asked this way
+    ended.current = false;
+    setEditing(true);
+    asked.taken();
+  }, [asked, id, rename]);
   if (!editing)
     return <div className={className} title="Double-click to rename" onDoubleClick={(e) => { e.stopPropagation(); ended.current = false; setEditing(true); }}>{label}</div>;
   // Enter ends it as much as leaving the field does; the field going away afterwards counts for nothing
@@ -561,8 +570,8 @@ function ParamsPanel({ state, open, toggle }: { state: ParamsState; open: boolea
           {result && <ParamsResultView result={result} />}
           {groups.length > 0 && (
             <div className="crash-actions">
-              <button id="params-commit" className="tool" disabled={saved.length === 0} title="Write the ticked groups to their files" onClick={() => host.postMessage({ type: "commitParams", units: units(saved) })}>Commit</button>
-              <button id="params-discard" className="tool" disabled={chosen.length === 0} title="Drop the ticked groups: what runs goes back to the files' values" onClick={() => host.postMessage({ type: "discardParams", units: units(chosen) })}>Discard</button>
+              <button id="params-commit" className="tool" disabled={saved.length === 0} title={saved.length === 0 ? "Tick the groups to write first" : "Write the ticked groups to their files"} onClick={() => host.postMessage({ type: "commitParams", units: units(saved) })}>Commit</button>
+              <button id="params-discard" className="tool" disabled={chosen.length === 0} title={chosen.length === 0 ? "Tick the groups to drop first" : "Drop the ticked groups: what runs goes back to the files' values"} onClick={() => host.postMessage({ type: "discardParams", units: units(chosen) })}>Discard</button>
             </div>
           )}
         </div>
@@ -729,6 +738,10 @@ function RunButtons({ run }: { run: RunView }) {
     <>
       <span id="run-state" className={`run-state run-${run.state}`}>{STATE_TEXT[run.state]}</span>
       {run.external && <span id="run-external" className="run-note" title="Started with ros2 launch, not fw launch: stop it the way it was started">not started here</span>}
+      {run.state === "running" && (
+        <button id="open-live" className="tool" title="Watch this run in the fw viewer: its trees and taps as they come"
+                onClick={() => host.postMessage({ type: "openLive" })}>Live</button>
+      )}
       {run.canStop
         ? <button id="stop" className="tool" onClick={() => host.postMessage({ type: "stop" })}>Stop</button>
         : <button id="run" className="tool" disabled={!run.canRun} onClick={() => host.postMessage({ type: "run" })}>Run</button>}
@@ -967,7 +980,8 @@ function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetPa
       >
         <Background />
         <Controls showInteractive={false} />
-        <Panel position="top-right" className="toolbar">
+        <Panel position="top-right" className="side">
+          <div className="toolbar">
           {run && <RunButtons run={run} />}
           {run && <CrashList crashes={run.crashes} open={openList === "crashes"} toggle={() => setOpenList(openList === "crashes" ? null : "crashes")} />}
           <ParamsPanel state={params} open={openList === "params"} toggle={() => {
@@ -977,14 +991,17 @@ function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetPa
           }} />
           <BudgetView budget={budget} />
           <ProblemList problems={problems} go={go} open={openList === "problems"} toggle={() => setOpenList(openList === "problems" ? null : "problems")} />
+          <button id="build" className="tool" title="Build this project's package (colcon build): its output is in Output, fw build"
+                  onClick={() => host.postMessage({ type: "build" })}>Build</button>
           <button id="new-box" className="tool" onClick={() => host.postMessage({ type: "newBox" })}>New box</button>
           <button id="auto-layout" className="tool" title="Place every node again, ignoring where it is now" onClick={() => {
             refit.current = true;
             host.postMessage({ type: "autoLayout" });
           }}>Auto layout</button>
+          </div>
+          {onlyBlock && <Details block={onlyBlock} />}
+          {onlyResource && <ResourceDetails resource={onlyResource} />}
         </Panel>
-        {onlyBlock && <Panel position="bottom-right"><Details block={onlyBlock} /></Panel>}
-        {onlyResource && <Panel position="bottom-right"><ResourceDetails resource={onlyResource} /></Panel>}
         <WireHint held={held} />
         {edgeText && <Panel position="top-center"><div id="edge-hint" className="edge-hint">{edgeText.map((l, i) => <div key={i}>{l}</div>)}</div></Panel>}
       </ReactFlow>
@@ -1053,6 +1070,8 @@ function App() {
   const [asked, setAsked] = useState<ReadonlyMap<string, TapState>>(new Map());
   const [refused, setRefused] = useState<TapRefused[]>([]);
   const [params, setParams] = useState<ParamsState>(NO_PARAMS);
+  const [renameNow, setRenameNow] = useState<string | null>(null);
+  const renaming = useMemo(() => ({ node: renameNow, taken: () => setRenameNow(null) }), [renameNow]);
   const manifestSeen = useRef(false);
   useEffect(() => setAsked((old) => settleAsked(old, live)), [live]);
   const tapControl = useMemo<TapControl>(() => ({
@@ -1090,6 +1109,8 @@ function App() {
         setParams((before) => ({ ...before, groups: data.groups, failure: data.failure }));
       } else if (data.type === "paramsResult") {
         setParams((before) => ({ ...before, result: data.result }));
+      } else if (data.type === "renameNow") {
+        setRenameNow(data.node);
       } else if (data.type === "liveGone") {
         setLive((old) => removeBox(old, data.pid));
       } else if (data.type === "taps") {
@@ -1126,7 +1147,9 @@ function App() {
           {graph && (
             <ReactFlowProvider>
               <TapContext.Provider value={tapControl}>
+              <RenameContext.Provider value={renaming}>
                 <Canvas graph={graph} problems={problems.problems} budget={problems.budget} fitNonce={fitNonce} run={run} live={live} params={params} forgetParamsResult={() => setParams((before) => ({ ...before, result: null }))} />
+              </RenameContext.Provider>
               </TapContext.Provider>
             </ReactFlowProvider>
           )}

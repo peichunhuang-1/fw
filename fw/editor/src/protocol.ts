@@ -147,6 +147,8 @@ export type ToWebview =
   // The project's unsaved parameter changes; failure: the agent could not read them
   | { type: "params"; groups: PendingGroup[]; failure: string | null }
   | { type: "paramsResult"; result: ParamsResult }
+  // A node just placed from the palette: its name is edited where it is, Enter keeps the one it was given
+  | { type: "renameNow"; node: string }
   | { type: "probe"; id: number; probe: Probe };  // tests only
 
 export type FromWebview =
@@ -157,6 +159,8 @@ export type FromWebview =
   | { type: "remove"; nodes: string[]; edges: { from: string; to: string }[]; boxes: string[] }
   | { type: "openNode"; node: string }
   | { type: "newBox" }
+  | { type: "build" }  // colcon build of this project's package
+  | { type: "openLive" }  // the fw viewer's live window of this graph, while it runs
   // at: the middle of the canvas when it was pressed, where the block goes once built (M6 / M8 supplement B3)
   | { type: "newBlock"; at?: { x: number; y: number; box: string | null } | null }
   | { type: "renameBox"; from: string; to: string }

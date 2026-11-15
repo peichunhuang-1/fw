@@ -19,6 +19,8 @@
 | M7 | 已結案，但只做了量測；`fw freeze`、gRPC / WebSocket adapter、自訂 IDL 移至 §8 |
 | 2026-11-13 審視與長測的修正 | 已結案，已在 `main`（§6「審視與長測」） |
 | 使用文件 | 2026-11-14 合併為單一教學 `fw/docs/tutorial.md`，範例專案 `fw/examples/ekf_nav/` |
+| 介面改進第一批 | 2026-11-14 實作（§6「介面改進第一批」），已 commit 2026-11-15；教學的截圖尚未重截 |
+| 介面改進第二批 | 2026-11-15 實作（§6「介面改進第二批」），已 commit 2026-11-15；教學的截圖尚未重截 |
 | 尚未開始的功能 | effector、編輯器的參數表單、GPU 資源預算、多機、批次處理（§6 末的 TODO）。動工前先討論設計 |
 | 未結事項 | §8：待決事項、審視留下的小項、「可能的 bug」表 |
 
@@ -2051,6 +2053,46 @@ Sequence (root)                                      ← tick once per matched f
     8. C7 查證：既有機制已滿足（K4：大圖的 check 讀開著的樹檔未存檔文字，`outcome.trees` 變了即 reparse），未改碼，補 VS Code 測試
 - [x] S4 `fw/docs/usage.md`、`fw/editor/test/manual/README.md`（2026-11-13：usage 第 5 節 scaffold 的角色 / `--period` / `fw types` 與「未被 block 用到的自訂型別不在清單」、第 9 節新增「只用 UI 定介面」、第 14 節速查；manual README 新增「M6 / M8 補充」14 項、S6c 第 3 項改用角色選單；另順手更新 `api_guide.md` 第 16 節的 scaffold 指令與說明）
 - 測試：editor unit / VS Code、macOS build/ + build-tsan/、fwdev；`check_fw_scaffold.py` 在 fwdev 把問答的每種組合都實際編譯（保證「產生出來就能建置」）
+
+#### 介面改進第一批（2026-11-14 定案並實作）
+
+來源與逐項的現象見 `fw-ui-improvement-plan.md`（括號內是該文件的編號）。只改既有流程中會擋路的地方，不加新的畫面或狀態。
+
+- 規則（取代上面「實作時補定」中相衝突的條目）：
+  1. **建置檔的同步（D6，取代 S1 第 9 條的「不自動改」）**：`fw scaffold` 寫完原始檔後，把它用到的 ROS 套件補進 `CMakeLists.txt`（`find_package(<pkg> REQUIRED)` 加在 `fw_add_blocks()` 之前最後一個 `find_package` 之後；`fw_add_blocks` 的 `LIBRARIES` 補 `fw::ros`、`fw::image`、`${<pkg>_TARGETS}`，沒有 `LIBRARIES` 時加上，原本分行寫的維持分行）與 `package.xml`（`<depend>`，加在最後一個相依之後；任何一種 `*depend` 已有該套件就不加）。只加缺的，重跑不變；每加一項印一行 `fw scaffold: <檔>: added ...`。**不猜**：`CMakeLists.txt` 沒有恰好一個未註解的 `fw_add_blocks(...)`、或它之前沒有 `find_package` 時整個檔不動；專案自己的 `.msg` 型別不加任何東西（沒有 `rosidl_generate_interfaces` 時說明）。有任何一項沒做到，原始檔開頭照舊留下 `// CMakeLists.txt needs ...` 的註解，編輯器的通知也照舊多一個「Open CMakeLists.txt」；全部做到則沒有註解，通知改為列出加了什麼
+  2. **放在框外（B16，取代 S1 第 10 條的「同拖放一樣問框名」與 §4.9 的拖放規則）**：圖上已有框時列出它們與「New box…」，選既有的框就放進去，選「New box…」才問名稱；圖上沒有框時仍是 `main`
+  3. **Connect a URI（B8）**：圖上已有同方向的 URI（接輸入埠時列有連出的，接輸出埠時列有連入的）時先列出它們與「New URI…」；沒有時直接問。URI 節點的端點仍不可拉線
+  4. **新節點的名稱（B7）**：從面板放下的 block 或資源，名稱直接進入編輯狀態（Enter / Esc 保留 `freshName` 給的名稱）。框的名稱不適用
+  5. **型別選擇器（B1，補 S1 第 8 條）**：「Other…」永遠顯示（不受過濾影響），已輸入的過濾文字帶進型別 ID 的輸入框
+  6. **New empty graph（B3）**：只問名稱（字母、數字、`_`、`-`；已存在則拒絕），檔案固定為 `<專案>/graphs/<名稱>.graph.yaml`；專案取自目前編輯中的檔案所在的 package，否則是工作區資料夾
+  7. **旁邊的群組（B5）**：從畫布或樹分頁開啟的檔案放進已經存在的另一個編輯群組，沒有時才開新的
+  8. **工具列與詳情（B11、D1）**：兩者在畫布右上同一欄由上往下排，詳情不會蓋住工具列；問題、崩潰、參數清單從工具列的下緣展開
+  9. **algorithm 的參數（B4，補 S1 第 7 條）**：algorithm 的加埠選單也有「Add parameters」（一次），寫成名為 `params` 的 `latest` 輸入，不問角色
+  10. **Build（A3）**：工具列的 Build 建置這個專案的 package，與 Build now 同一段程式（同樣的工作目錄、環境、輸出與上限），一次一個。它需要 source 得到的 setup script，所以**還沒建置過的新專案仍要先在終端機建置一次**（用哪個環境建第一次尚未定）
+  11. **參數檔樣板（D2）**：雙擊 `config://` 的 URI 節點而檔案不存在時，若接它的埠有參數結構（manifest 的 `params`），詢問後以結構寫出檔案：每個欄位一行 `key: <DEFAULT>  # 型別, 範圍: 說明`，沒有 DEFAULT 的欄位不給值並標 `required`；巢狀結構縮排展開；URI 的 scope（`#/a/b`）成為上層的鍵；同一 scope 有多個結構時鍵取聯集、先出現的為準。檔案已存在時不覆寫
+  12. **Live（B15 的一部分）**：執行中工具列多一個 Live，以這張圖呼叫 viewer 的 `fw.viewer.openLive`；viewer 沒有安裝時顯示在 edit error
+  13. **viewer**：訊息、影像、3D 面板在游標之前沒有資料而該 topic 之後有資料時，提供「go to its first message」（B19）；時間軸上 channel 軌道的名稱可點，開啟該型別的第一種面板，名稱欄內的點擊不再移動游標（D4）；沒有面板時顯示一行提示；名稱超出欄寬時截斷（C1）；兩個以上「讀到被截斷處」的檔案合併成一行並列出檔名（C2，不稱為「錄製中」：只有 `fw rec show` 分得出來）；樹狀態列的時間帶正負號（C3）
+  14. 其他：參數面板的 Commit / Discard 停用時 tooltip 說明要先勾選（B17′）；樹分頁綁定到執行中的實例時再 Fit 一次（B12）
+- 程式：`tools/fw.cpp`（`add_build_needs`、`cmake_with`、`package_xml_with`）；editor `src/graph_editor.ts`、`block_ui.ts`、`new_block.ts`、`manifest.ts`、`protocol.ts`、`tree_editor.ts`、新檔 `src/params_template.ts`、`webview/main.tsx`、`style.css`、`tree.tsx`；viewer `webview/main.tsx`、`panels.tsx`、`style.css`
+- 測試：`check_fw_scaffold.py`（新專案的樣子、重跑不變、分行的 LIBRARIES、認不得的 CMake、自己的訊息）；editor `test/unit.ts`（參數檔樣板、Add parameters、`scaffoldAdded`）、`test/suite/editor.test.ts`（框的選單、URI 的選單、放下即改名、工具列 Build）
+- 未做（原因見 `fw-ui-improvement-plan.md` §7）：A4、A5（`fw scaffold --kind params / type` 的命令形式未定）、B2、D3、D5、C5、B10、B13，以及待確認的 B9、B20、C6
+
+#### 介面改進第二批（2026-11-15 定案並實作）
+
+承第一批的未定項。編號同 `fw-ui-improvement-plan.md`。
+
+- 規則：
+  1. **結構的樣板（A4、A5）**：`fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]]...`。`params` 寫 `params/<snake>.hpp`（struct 與 `FW_PARAMS`；有預設值的欄位寫 `DEFAULT`，沒有的欄位在設定檔必填），`type` 寫 `types/<snake>.hpp`（struct 與 `FW_REGISTER_TYPE(<pkg>::<Name>, "<pkg>/<Name>")`）。命名空間是 package 名（不是合法的 C++ 名稱時拒絕）；檔名的轉換同 rosidl（`EkfParams` → `ekf_params`）。產生的檔案沒有 `TODO_`，直接可編譯。不產生的東西：`RANGE`、`DESC`、`GROUP`、四種以外的欄位型別、`FW_COW_TYPE`、`fw_save` / `fw_load`。預設值的格式在寫檔前檢查（`int` 至多 9 位數；`double` 只收十進位小數，不收指數；`string` 不含控制字元），double 一律寫成帶小數點的字面值。同名的檔案或已有同 ID / 同 C++ 名稱的型別時拒絕，不寫任何東西。標頭檔不需要 CMake 或 package.xml 的變更
+  2. **不問「是否作為資源」（A5，與原提案不同）**：已註冊的型別本身就能當資源，沒有另外的宣告
+  3. **編輯器（A4、A5）**：`New block…` 的種類加 `parameters` 與 `type`；問名稱後反覆「Add a field」（名稱、型別、預設值）直到 Done；寫完開啟檔案並以通知說明它的型別 ID，不提供 Build now（沒有東西要建置）。樹編輯器的 `New block…` 不變
+  4. **型別清單（B2）**：`fw types` 在已建置的 package 之後、ROS 訊息之前，加列專案 `params/`、`types/` 下標頭檔宣告的型別，group 為 `<package> (not built)`，`source` 仍是 `package`（因此 `fw scaffold` 會引入它的標頭檔）。判定方式是文字：一行以 `FW_PARAMS(` 或 `FW_REGISTER_TYPE(` 開頭（前面沒有空白），取第一個引數為 C++ 名稱；`FW_PARAMS` 的 ID 即 C++ 名稱，`FW_REGISTER_TYPE` 的 ID 取其後第一個字串。manifest 已有的 ID 以 manifest 為準。寫在別處、縮排、或包在其他巨集裡的宣告不會被列出，仍走「Other…」
+  5. **ROS 邊界的必填項（D3）**：從面板放下 `ros:` block 時先問再寫：`ros_input` / `ros_output` 逐埠問 topic，輸入框預填 `/<埠名>`；manifest 的 `ros.defaults` 已給 topic 的埠與 `tf_output` 的型別不問。`ros_service_in` / `ros_service_out` 問 service 名稱（預填 `/<block 名>`），`ros_service_in` 另問 `timeout`（必填、無預填：框架不替外部 client 選，§4.7）。答案寫在同一行（`topics: { ... }`、`service: { name, timeout }`）。任何一題取消就不加入。名稱只檢查非空且不含空白。之後要改這些名稱仍在文字模式
+  6. **launch 檔的位置（C5）**：`fw launch <graph>` 執行時，未給 `-o` 的 launch 檔寫到 `<專案>/.fw/launch/<name>.launch.py`（資料夾沒有 `.gitignore` 時寫入 `*`），`ros2 launch` 的 `__pycache__` 也因此不在 `graphs/`。`--no-run`（含編輯器的 Export the launch file）與不在專案內的圖，仍寫在圖旁。不同子資料夾中同名的圖共用同一個檔名（執行時每次重寫，不影響已啟動的 launch）
+  7. **第一次建置（A3 的另一半，取代第一批第 10 條的粗體字）**：setup script 不存在時，Build 與 Build now 改以 `/opt/ros/$ROS_DISTRO/setup.bash` 的環境建置（`ROS_DISTRO` 取自 VS Code 視窗的環境）；沒有 `ROS_DISTRO` 或該檔不存在時顯示原因，不另外尋找。樹編輯器的 Build now 不變
+- 決定先不做：D5（無行為樹的步進）、U2（停止後連到 session）
+- 程式：`tools/fw.cpp`（`scaffold_struct`、`field_literal`、`declared_types`、`launch`）；editor `src/new_block.ts`（`askNewStruct`、`fieldDefaultProblem`）、`graph_editor.ts`（`newStruct`、`askRosBinding`、`firstBuildEnv`）、`manifest.ts`（`rosNeeds`）、`graph_edits.ts`（`addBlock` 的 `bind`）、`block_ui.ts`（`firstEnv`）
+- 測試：`check_fw_scaffold.py`（兩種樣板的內容與可編譯、拒絕的情況、`fw types` 的列出、用到新結構的 block 可編譯）、`check_fw_launch.py`（執行時的 launch 檔位置）；editor `test/unit.ts`（欄位問答、`rosNeeds`、`addBlock` 的綁定）、`test/suite/editor.test.ts`（兩種新種類、放下 ROS 邊界、第一次建置）
+- 順帶修正（樹編輯器，`webview/tree.tsx` 的 `TreeSettingsPanel`）：設定面板的焦點原本在 `exact` 改變時也會重新移動，此時 slop 欄位還顯示舊文字，失焦把舊值送回而蓋掉剛寫的 `exact: true`；改為只在點選問題時移動焦點。既有測試「with nothing selected the panel shows the tree's tick and sync」在本機因此必定失敗，修正後通過
 
 ### M9：行為樹的回放與 tap 內容的檢視（已結案 2026-11-12）
 

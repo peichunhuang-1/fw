@@ -277,4 +277,160 @@ os.makedirs(outside)
 r = run("a", "--kind", "algorithm", cwd=outside)
 check(r.returncode == 1 and "package.xml" in r.stderr, "no project: %s" % r.stderr)
 
+# ---- What the file needs of the build is added to CMakeLists.txt and package.xml ----
+NEW_CMAKE = """cmake_minimum_required(VERSION 3.16)
+project(deps LANGUAGES C CXX)
+
+find_package(ament_cmake REQUIRED)
+find_package(fw REQUIRED)
+
+# fw_add_blocks(LIBRARIES fw::ros ${sensor_msgs_TARGETS}) after find_package(sensor_msgs REQUIRED)
+fw_add_blocks()
+
+ament_package()
+"""
+NEW_XML = """<?xml version="1.0"?>
+<package format="3">
+  <name>deps</name>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
+"""
+
+
+def deps_project(cmake=NEW_CMAKE, xml=NEW_XML):
+    root = os.path.join(scratch, "deps")
+    shutil.rmtree(root, ignore_errors=True)
+    os.makedirs(root)
+    open(os.path.join(root, "CMakeLists.txt"), "w").write(cmake)
+    open(os.path.join(root, "package.xml"), "w").write(xml)
+    return root
+
+
+def both(root):
+    return open(os.path.join(root, "CMakeLists.txt")).read(), open(os.path.join(root, "package.xml")).read()
+
+
+# As fw new writes them: found, linked and depended on, and the file no longer says what it needs
+root = deps_project()
+r = run("limit", "--kind", "algorithm", "--input", "cmd=fw/Twist", "--output", "out=fw/Twist", "--root", root)
+cmake, xml = both(root)
+check("find_package(fw REQUIRED)\nfind_package(geometry_msgs REQUIRED)\n" in cmake, cmake)
+check("\nfw_add_blocks(LIBRARIES fw::ros ${geometry_msgs_TARGETS})\n" in cmake, cmake)
+check("# fw_add_blocks(LIBRARIES fw::ros ${sensor_msgs_TARGETS}) after" in cmake, "a comment is not the call: " + cmake)
+check("  <buildtool_depend>ament_cmake</buildtool_depend>\n  <depend>geometry_msgs</depend>\n" in xml, xml)
+check("fw scaffold: CMakeLists.txt: added find_package(geometry_msgs REQUIRED)" in r.stdout
+      and "fw scaffold: CMakeLists.txt: added ${geometry_msgs_TARGETS} to fw_add_blocks(LIBRARIES)" in r.stdout
+      and "fw scaffold: package.xml: added <depend>geometry_msgs</depend>" in r.stdout, r.stdout)
+text = open(os.path.join(root, "algorithms", "limit", "limit.cpp")).read()
+check("CMakeLists.txt needs" not in text and "package.xml needs" not in text, text)
+check(text.startswith("// limit: written by fw scaffold.\n"), text)
+
+# A second block of the same packages changes nothing; one of another adds only that
+before = both(root)
+r = run("limit2", "--kind", "algorithm", "--input", "cmd=fw/Twist", "--root", root)
+check(both(root) == before and "added" not in r.stdout, "nothing is added twice: " + r.stdout)
+r = run("scan", "--kind", "algorithm", "--input", "img=fw/Image", "--input", "s=nav_msgs/msg/Odometry:latest", "--root", root)
+cmake, xml = both(root)
+check("find_package(geometry_msgs REQUIRED)\nfind_package(sensor_msgs REQUIRED)\nfind_package(nav_msgs REQUIRED)\n" in cmake, cmake)
+check("fw_add_blocks(LIBRARIES fw::ros ${geometry_msgs_TARGETS} fw::image ${sensor_msgs_TARGETS} ${nav_msgs_TARGETS})" in cmake, cmake)
+check("  <depend>geometry_msgs</depend>\n  <depend>sensor_msgs</depend>\n  <depend>nav_msgs</depend>\n" in xml, xml)
+check(cmake.count("fw::ros") == 2 and cmake.count("find_package(geometry_msgs") == 1, cmake)  # once in the comment
+
+# Libraries on lines of their own stay so, with the other arguments where they were
+root = deps_project(NEW_CMAKE.replace("fw_add_blocks()", "fw_add_blocks(\n  LIBRARIES\n    fw::ros\n    ${std_msgs_TARGETS}\n  PACKAGE deps)")
+                    .replace("find_package(fw REQUIRED)", "find_package(fw REQUIRED)\nfind_package(std_msgs REQUIRED)"),
+                    NEW_XML.replace("  <export>", "  <depend>fw</depend>\n  <build_depend>std_msgs</build_depend>\n\n  <export>"))
+r = run("lines", "--kind", "algorithm", "--input", "a=fw/Imu", "--input", "b=fw/String:latest", "--root", root)
+cmake, xml = both(root)
+check("fw_add_blocks(\n  LIBRARIES\n    fw::ros\n    ${std_msgs_TARGETS}\n    ${sensor_msgs_TARGETS}\n  PACKAGE deps)" in cmake, cmake)
+check("find_package(std_msgs REQUIRED)\nfind_package(sensor_msgs REQUIRED)\n" in cmake and cmake.count("find_package(std_msgs") == 1, cmake)
+check("  <build_depend>std_msgs</build_depend>\n  <depend>sensor_msgs</depend>\n" in xml and xml.count("std_msgs") == 1, xml)
+
+# A CMakeLists.txt it does not know its way in is left as it is, and the file says what it needs as before
+ODD = NEW_CMAKE.replace("fw_add_blocks()", "my_blocks()")
+root = deps_project(ODD)
+r = run("odd", "--kind", "algorithm", "--input", "cmd=fw/Twist", "--root", root)
+cmake, xml = both(root)
+check(cmake == ODD and "CMakeLists.txt was not changed: it has no fw_add_blocks() call" in r.stdout, r.stdout + cmake)
+check("<depend>geometry_msgs</depend>" in xml, "package.xml is changed all the same: " + xml)
+text = open(os.path.join(root, "algorithms", "odd", "odd.cpp")).read()
+check("CMakeLists.txt needs find_package() of geometry_msgs" in text, text)
+
+# The package's own messages are more than a line to add: said, when nothing generates them
+root = deps_project()
+r = run("mine", "--kind", "algorithm", "--input", "g=deps/msg/Grid", "--root", root)
+check(both(root) == (NEW_CMAKE, NEW_XML), "nothing is added for its own messages")
+check("for deps's own messages: it has no rosidl_generate_interfaces()" in r.stdout, r.stdout)
+check("CMakeLists.txt needs" in open(os.path.join(root, "algorithms", "mine", "mine.cpp")).read(), "and the file says so")
+
+# ---- --kind params / type: a struct of the project with what declares it; fw types lists it before any build ----
+root = deps_project()
+r = run("EkfParams", "--kind", "params", "--field", "q_pos:double=0.01", "--field", "loop_every:int=40", "--field", "frame:string=a \"b\"",
+        "--field", "draw:bool=false", "--field", "gain:double", "--field", "whole:double=3", "--root", root)
+path = os.path.join(root, "params", "ekf_params.hpp")
+check(r.returncode == 0 and "wrote " + path in r.stdout and "its type is deps::EkfParams" in r.stdout, r.stdout + r.stderr)
+text = open(path).read() if os.path.exists(path) else ""
+check("namespace deps {" in text and "    double q_pos = 0.01;\n    int loop_every = 40;\n    std::string frame = \"a \\\"b\\\"\";\n"
+      "    bool draw = false;\n    double gain = 0;  // no DEFAULT: the file must give it\n    double whole = 3.0;\n" in text, text)
+check("FW_PARAMS(deps::EkfParams,\n          FIELD(q_pos, DEFAULT(0.01)),\n          FIELD(loop_every, DEFAULT(40)),\n"
+      "          FIELD(frame, DEFAULT(\"a \\\"b\\\"\")),\n          FIELD(draw, DEFAULT(false)),\n          FIELD(gain),\n"
+      "          FIELD(whole, DEFAULT(3.0)))\n" in text, text)
+ok, err = compiles(path)
+check(ok, "the params header compiles as it is: " + err)
+check(both(root) == (NEW_CMAKE, NEW_XML), "a header needs nothing of the build's files")
+
+r = run("Goal", "--kind", "type", "--field", "x:double=0", "--field", "label:string", "--root", root)
+path = os.path.join(root, "types", "goal.hpp")
+text = open(path).read() if os.path.exists(path) else ""
+check(r.returncode == 0 and "its type is deps/Goal" in r.stdout, r.stdout + r.stderr)
+check("struct Goal {\n    double x = 0.0;\n    std::string label;\n};" in text and 'FW_REGISTER_TYPE(deps::Goal, "deps/Goal")' in text, text)
+ok, err = compiles(path)
+check(ok, "the type header compiles as it is: " + err)
+r = run("Empty", "--kind", "type", "--root", root)
+ok, err = compiles(os.path.join(root, "types", "empty.hpp"))
+check(r.returncode == 0 and ok, "a struct with no field yet compiles: " + r.stderr + err)
+r = run("NoFields", "--kind", "params", "--root", root)
+ok, err = compiles(os.path.join(root, "params", "no_fields.hpp"))
+check(r.returncode == 0 and ok, "parameters with no field yet compile: " + r.stderr + err)
+
+# What is there stays, by its file or by its type
+r = run("Goal", "--kind", "type", "--root", root)
+check(r.returncode == 1 and "there is a deps/Goal already (types/goal.hpp)" in r.stderr, r.stderr)
+r = run("EkfParams", "--kind", "params", "--root", root)
+check(r.returncode == 1 and "there is a deps::EkfParams already" in r.stderr, r.stderr)
+for args, said in [(["--field", "x:float=1"], "its type is bool, int, double or string"),
+                   (["--field", "x"], "its type is bool, int, double or string"),
+                   (["--field", "9x:int"], "cannot be a field's name"),
+                   (["--field", "x:int=1.5"], "an int is a whole number"),
+                   (["--field", "x:double=1e3"], "a double is a decimal number"),
+                   (["--field", "x:bool=yes"], "a bool is true or false"),
+                   (["--field", "x:int", "--field", "x:int"], "is given twice"),
+                   (["--input", "a=fw/Imu"], "--input is a block's; --kind params takes --field")]:
+    r = run("Bad", "--kind", "params", *args, "--root", root)
+    check(r.returncode == 1 and said in r.stderr and not os.path.exists(os.path.join(root, "params", "bad.hpp")), "%s: %s" % (args, r.stderr))
+
+# fw types has them before anything is built, and so a block's scaffold includes their headers and compiles
+listed = json.loads(subprocess.run([fw, "types", "--json", "--root", root], capture_output=True, text=True, timeout=30).stdout)["types"]
+rows = {t["id"]: t for t in listed}
+check(rows.get("deps::EkfParams", {}).get("header") == "params/ekf_params.hpp" and rows["deps::EkfParams"]["group"] == "deps (not built)", str(rows.get("deps::EkfParams")))
+check(rows.get("deps/Goal", {}).get("cpp") == "deps::Goal" and rows["deps/Goal"]["wire"] is None, str(rows.get("deps/Goal")))
+open(os.path.join(root, "types", "by_hand.hpp"), "w").write(
+    '#pragma once\n// FW_REGISTER_TYPE(deps::Old, "deps/Old")\n  FW_REGISTER_TYPE(deps::Indented, "deps/Indented")\n'
+    'FW_REGISTER_TYPE(deps::Hand, "deps/Hand", VIEW(x, y))\nFW_REGISTER_TYPE(deps::Broken\n')
+listed = json.loads(subprocess.run([fw, "types", "--json", "--root", root], capture_output=True, text=True, timeout=30).stdout)["types"]
+ids = [t["id"] for t in listed]
+check("deps/Hand" in ids and "deps/Old" not in ids and "deps/Indented" not in ids, "only a declaration that starts its line: " + str([i for i in ids if i.startswith("deps")]))
+os.remove(os.path.join(root, "types", "by_hand.hpp"))
+r = run("user", "--kind", "algorithm", "--input", "goal=deps/Goal:trigger", "--input", "params=deps::EkfParams:latest", "--root", root)
+path = os.path.join(root, "algorithms", "user", "user.cpp")
+text = open(path).read() if os.path.exists(path) else ""
+check(r.returncode == 0 and '#include "types/goal.hpp"' in text and '#include "params/ekf_params.hpp"' in text and "TODO_" not in text, r.stderr + text)
+ok, err = compiles(path, root)
+check(ok, "a block of the new struct and parameters compiles as it is: " + err + text)
+
 sys.exit(1 if failures else 0)

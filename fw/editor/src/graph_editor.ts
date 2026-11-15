@@ -12,8 +12,9 @@ import { replaceCandidates, scaffoldArgs } from "./block_ports";
 import type { ReplaceCandidate, TreeCandidate } from "./block_ports";
 import { fwRunProblem, lastLine, runFw } from "./fw_process";
 import type { FwRun } from "./fw_process";
-import { BUILD_TIMEOUT_MS, offerBuild, pickTypeRow, waitFor } from "./block_ui";
-import { askNewBlock, readTypes } from "./new_block";
+import { BUILD_TIMEOUT_MS, buildProject, offerBuild, pickTypeRow, waitFor } from "./block_ui";
+import type { BuildSteps } from "./block_ui";
+import { askNewBlock, askNewStruct, periodProblem, readTypes, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind, TypeRow } from "./new_block";
 import { addBlock, addBox, addEdge, addResource, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock } from "./graph_edits";
 import type { EditResult } from "./graph_edits";
@@ -21,12 +22,15 @@ import { parseGraph, positionsOf } from "./graph_model";
 import { GraphRun, projectRoot } from "./graph_run";
 import { LayoutWriter, layoutPath, readLayoutFile, writeLayoutText } from "./layout";
 import type { Positions } from "./layout";
-import { FILE_RESOURCE, manifestStamp, runManifest } from "./manifest";
+import { FILE_RESOURCE, manifestStamp, rosNeeds, runManifest } from "./manifest";
+import type { RosBinding } from "./manifest";
 import type { Manifest } from "./manifest";
 import type { LiveSample, TapRefused, TapSwitch } from "./live_stats";
 import { configFilesOf, pendingGroups } from "./pending_view";
 import type { ParamsResult, ParamsUnit, PendingGroup, PendingLine } from "./pending_view";
 import type { NewProject } from "./new_project";
+import { configTarget, paramsFileText } from "./params_template";
+import type { ParamsUse } from "./params_template";
 import { ProjectEnv } from "./project_env";
 import type { FromWebview, GraphView, PaletteItem, Probe, Problem, TapKind, ThreadBudget, ToWebview } from "./protocol";
 import { runView } from "./run_state";
@@ -110,8 +114,8 @@ export class GraphSession {
   private refused = new Map<string, TapRefused & { pid: number }>();
   private periods = new Map<string, number>();  // a resource tap's, by pid and name: the statistics do not say it
   // Tests answer in place of the input box
-  ask = (prompt: string, placeHolder: string, problem?: (value: string) => string | null) =>
-    vscode.window.showInputBox({ prompt, placeHolder, validateInput: problem ? (v) => problem(v) ?? undefined : undefined });
+  ask = (prompt: string, placeHolder: string, problem?: (value: string) => string | null, value?: string) =>
+    vscode.window.showInputBox({ prompt, placeHolder, value, validateInput: problem ? (v) => problem(v) ?? undefined : undefined });
   pick = async <T extends string>(title: string, choices: Choice<T>[]): Promise<T | undefined> =>
     (await vscode.window.showQuickPick(choices.map((c) => ({ ...c })), { title }))?.value;
   pickType = (title: string, types: TypeRow[]) => pickTypeRow(title, types);
@@ -120,17 +124,28 @@ export class GraphSession {
     runFw(["build", "--packages-select", pkg], { cwd: workspace, env, signal, program: "colcon", timeoutMs: BUILD_TIMEOUT_MS });
   confirmSave = async (action = "Save and run") => (await vscode.window.showWarningMessage("This graph has unsaved changes, and fw launch reads the file.", { modal: true }, action)) === action;
   pickBlock = (title: string, candidates: ReplaceCandidate[]) => pickCandidate(title, candidates);
-  pickKind = () => vscode.window.showQuickPick(["algorithm", "driver", "tree"], { title: "What kind of block" });
+  // undefined: cancelled; NEW_ONE: not one of these
+  pickBox = (boxes: string[]) => pickOrNew("Dropped outside the boxes: the box for it", boxes, "New box…");
+  pickUri = (title: string, uris: string[]) => pickOrNew(title, uris, "New URI…");
+  confirmCreate = async (message: string, action: string) => (await vscode.window.showInformationMessage(message, action)) === action;
+  pickKind = () => vscode.window.showQuickPick(["algorithm", "driver", "tree", "parameters", "type"], { title: "What kind of block" });
   tell = (message: string): void => void vscode.window.showInformationMessage(message);
   openFile = async (file: string, line?: number) => {
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
-    const editor = await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside });
+    const editor = await vscode.window.showTextDocument(doc, { viewColumn: this.besideColumn() });
     if (line && line > 0) {
       const position = new vscode.Position(Math.min(line, doc.lineCount) - 1, 0);
       editor.selection = new vscode.Selection(position, position);
       editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
     }
   };
+
+  // Where a file opened from the canvas goes: the group already beside it, so that a second file does not open a third
+  // group and narrow the canvas again
+  private besideColumn(): vscode.ViewColumn {
+    const own = ([...this.panels].find((p) => p.active) ?? [...this.panels][0])?.viewColumn;
+    return besideOf(own, vscode.window.tabGroups.all.map((g) => g.viewColumn));
+  }
 
   constructor(readonly doc: vscode.TextDocument, private editor: GraphEditor) {
     this.layoutFile = layoutPath(doc.uri.fsPath);
@@ -212,6 +227,12 @@ export class GraphSession {
           break;
         case "newBox":
           void this.newBox();
+          break;
+        case "build":
+          void this.buildNow();
+          break;
+        case "openLive":
+          void this.openLive();
           break;
         case "newBlock":
           void this.newBlock(m.at ?? null);
@@ -296,7 +317,12 @@ export class GraphSession {
 
   // A right click on a port. The URI's node exists through the edge, so there is nothing else to add.
   async connectUri(node: string, port: string, side: "in" | "out") {
-    const uri = await this.ask(`The URI to connect to ${node}.${port}`, side === "in" ? "config://cam.yaml" : "out://logs/run.mcap");
+    // A URI's node takes no wire, so one already in the graph is chosen here: it reads into inputs, or is written by outputs
+    const title = `The URI to connect to ${node}.${port}`;
+    const there = (this.lastGraph?.uris ?? []).filter((u) => (side === "in" ? u.outgoing : u.incoming)).map((u) => u.id);
+    const chosen = there.length > 0 ? await this.pickUri(title, there) : NEW_ONE;
+    if (chosen === undefined) return;
+    const uri = chosen === NEW_ONE ? await this.ask(title, side === "in" ? "config://cam.yaml" : "out://logs/run.mcap") : chosen;
     if (!uri) return;
     const uriText = uri.trim();
     if (!uriText.includes("://")) return this.post({ type: "editResult", error: `'${uriText}' is not a URI: it is written scheme://path` });
@@ -351,8 +377,36 @@ export class GraphSession {
     const relative = path.relative(config, file);
     if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
       return this.tell(`The config URI '${node}' does not name a file under config/.`);
-    if (!fs.existsSync(file)) return this.tell(`Config file not found: ${file}`);
+    if (!fs.existsSync(file) && !(await this.createConfig(rel, file))) return;
     return this.openFile(file);
+  }
+
+  // A parameter file that is not there yet: written from the structures of the ports that read it, when it is asked
+  // for. True once the file is there.
+  private async createConfig(rel: string, file: string): Promise<boolean> {
+    const uses: ParamsUse[] = [];
+    for (const e of this.lastGraph?.edges ?? []) {
+      const from = configTarget(e.source);
+      if (!from || from.file !== rel || e.targetPort === null) continue;
+      const block = this.lastGraph!.blocks.find((b) => b.id === e.target);
+      const type = this.manifest?.blocks.get(block?.type ?? "")?.inputs.find((p) => p.name === e.targetPort)?.params;
+      if (type) uses.push({ scope: from.scope, type });
+    }
+    const text = paramsFileText(uses, this.manifest?.params ?? new Map());
+    if (text === null) {
+      this.tell(`Config file not found: ${file}`);
+      return false;
+    }
+    const types = [...new Set(uses.map((u) => u.type))].join(", ");
+    if (!(await this.confirmCreate(`config/${rel} is not there yet. Write it with the defaults of ${types}?`, "Create"))) return false;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text, { flag: "wx" });
+    } catch (e) {
+      this.post({ type: "editResult", error: `config/${rel} was not written: ${(e as Error).message}` });
+      return false;
+    }
+    return true;
   }
 
   dispose() {
@@ -656,6 +710,7 @@ export class GraphSession {
     const kind = await this.pickKind();
     if (!kind) return;
     if (kind === "tree") return this.newTree();
+    if (kind === "parameters" || kind === "type") return this.newStruct(kind === "type" ? "type" : "params");
     const name = (await this.ask(`The new ${kind}'s name`, kind === "driver" ? "my_camera" : "my_filter",
       (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.trim()) ? null : "a C++ name: letters, digits and _, not starting with a digit")))?.trim();
     if (!name) return;
@@ -670,23 +725,83 @@ export class GraphSession {
       pickType: (title) => this.pickType(title, types),
     });
     if (!args) return;
-    const file = await this.scaffold(args);
-    if (file) await this.offerBuild(name, kind as GraphKind, file, at);
+    const written = await this.scaffold(args);
+    if (written) await this.offerBuild(name, kind as GraphKind, written.file, at, written.added);
   }
 
-  // B2, B3: built when asked, then placed once the manifest has it
-  private async offerBuild(name: string, kind: GraphKind, file: string, at: { x: number; y: number; box: string | null } | null) {
-    const built = await offerBuild(name, file, {
+  // A struct that blocks use, not a block: parameters or a type, by questions. It is a header, so nothing is built; fw
+  // types lists it from the file, and the next New block can choose it.
+  private async newStruct(kind: "params" | "type") {
+    const name = (await this.ask(kind === "params" ? "The new parameters' C++ name" : "The new type's C++ name", kind === "params" ? "FilterParams" : "Goal",
+      (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.trim()) ? null : "a C++ name: letters, digits and _, not starting with a digit")))?.trim();
+    if (!name) return;
+    const args = await askNewStruct(kind, name, {
+      pick: (title, choices) => this.pick(title, choices),
+      ask: async (prompt, placeHolder, problem) => this.ask(prompt, placeHolder, problem),
+    });
+    if (!args) return;
+    const out = await this.runFwHere(args, kind === "params" ? "The parameters were not written" : "The type was not written");
+    const file = out?.match(/^fw scaffold: wrote (.+)$/m)?.[1];
+    if (!file) return;
+    await this.openFile(file);
+    const id = out!.match(/^fw scaffold: its type is (.+)$/m)?.[1] ?? name;
+    this.tell(kind === "params" ? `${id} is written. New block… → Add parameters lists it.` : `${id} is written. New block… lists it among the port types.`);
+  }
+
+  // What runs, in the fw viewer: its trees and taps as they come. The viewer is another extension, and may not be there.
+  runCommand = (command: string, ...args: unknown[]): Thenable<unknown> => vscode.commands.executeCommand(command, ...args);
+  async openLive() {
+    try {
+      await this.runCommand("fw.viewer.openLive", realPath(this.doc.uri.fsPath));
+      this.post({ type: "editResult", error: null });
+    } catch (e) {
+      this.post({ type: "editResult", error: `The live window did not open: is the fw viewer installed? (${(e as Error).message})` });
+    }
+  }
+
+  // A project never built has no install/setup.bash to start from: ROS's own, of the distro this window was started
+  // in. Nothing is looked for elsewhere: without ROS_DISTRO the first build is a terminal's.
+  rosSetupScript = (): string | null => (process.env.ROS_DISTRO ? `/opt/ros/${process.env.ROS_DISTRO}/setup.bash` : null);
+  private async firstBuildEnv(): Promise<NodeJS.ProcessEnv | string> {
+    const script = this.rosSetupScript();
+    if (script === null)
+      return "the project was never built, and this window has no ROS_DISTRO to find ROS by: run colcon build once in a terminal where ROS is sourced";
+    const env = await this.editor.env.get(script);
+    return env.env ?? `the project was never built, and ${env.failure}`;
+  }
+
+  private buildSteps(): BuildSteps {
+    return {
       root: projectRoot(this.doc.uri.fsPath),
       setupScript: this.editor.setupScript(this.doc.uri),
       env: () => this.fwEnv(),
+      firstEnv: () => this.firstBuildEnv(),
       output: this.editor.buildOutput,
       confirmBuild: (m, actions) => this.confirmBuild(m, actions),
       build: (w, pkg, env, signal) => this.build(w, pkg, env, signal),
       tell: (m) => this.tell(m),
       openFile: (f) => this.openFile(f),
       fail: (error) => this.post({ type: "editResult", error }),
-    });
+    };
+  }
+
+  // The toolbar's Build: this project's package, after its C++ changed. One at a time; the palette and the ports follow
+  // the manifest it leaves, as after any build.
+  private building = false;
+  async buildNow(): Promise<boolean> {
+    if (this.building) return false;
+    this.building = true;
+    this.post({ type: "editResult", error: null });
+    try {
+      return await buildProject(this.buildSteps());
+    } finally {
+      this.building = false;
+    }
+  }
+
+  // B2, B3: built when asked, then placed once the manifest has it
+  private async offerBuild(name: string, kind: GraphKind, file: string, at: { x: number; y: number; box: string | null } | null, added: string[]) {
+    const built = await offerBuild(name, file, this.buildSteps(), added);
     if (!built) return;
     void this.loadProject();
     await waitFor(() => this.manifest?.blocks.has(name) ?? false);
@@ -713,11 +828,12 @@ export class GraphSession {
     await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), TREE_VIEW_TYPE);
   }
 
-  private async scaffold(args: string[]): Promise<string | null> {
+  private async scaffold(args: string[]): Promise<{ file: string; added: string[] } | null> {
     const out = await this.runFwHere(args, "The block's file was not written");
     const file = out?.match(/^fw scaffold: wrote (.+)$/m)?.[1];
-    if (file) await this.openFile(file);
-    return file ?? null;
+    if (!file) return null;
+    await this.openFile(file);
+    return { file, added: scaffoldAdded(out!) };
   }
 
   private paletteMessage(): ToWebview {
@@ -751,18 +867,24 @@ export class GraphSession {
   // otherwise whatever it is called
   async addFromPalette(item: PaletteItem, dropped: string | null, x: number, y: number) {
     let box = dropped;
-    const newBox = box === null;
+    let newBox = box === null;
     if (box === null) {
-      box = boxNames(this.doc.getText()).length === 0 ? "main" : (await this.ask("Dropped outside the boxes: the name of a new box for it", "sensing"))?.trim() ?? "";
+      const boxes = boxNames(this.doc.getText());
+      const chosen = boxes.length === 0 ? "main" : await this.pickBox(boxes);
+      if (chosen === undefined) return;
+      box = chosen === NEW_ONE ? (await this.ask("Dropped outside the boxes: the name of a new box for it", "sensing"))?.trim() ?? "" : chosen;
       if (!box) return;
+      newBox = boxes.length === 0 || chosen === NEW_ONE;
     }
     const taken = declaredNames(this.doc.getText());
     const name = item.key === "tree"
       ? treeBlockName(item.name, taken) ?? freshName(path.posix.basename(item.name, ".tree.yaml"), taken)
       : freshName(item.name, taken);
     if (item.key !== "resource") {
+      const bind = item.key === "ros" ? await this.askRosBinding(item.name, name) : null;
+      if (bind === undefined) return;
       this.placeNew(name, x, y);
-      await this.edit((text) => addBlock(text, box, name, item.key, item.name, newBox));
+      if (await this.edit((text) => addBlock(text, box, name, item.key, item.name, newBox, bind))) this.post({ type: "renameNow", node: name });
       return;
     }
     let value = `type: ${item.name}`;
@@ -772,7 +894,31 @@ export class GraphSession {
       value = `plugin: ${JSON.stringify(uri.trim())}`;
     }
     this.placeNew(name, x, y);
-    await this.edit((text) => addResource(text, box, name, value, newBox));
+    if (await this.edit((text) => addResource(text, box, name, value, newBox))) this.post({ type: "renameNow", node: name });
+  }
+
+  // A ROS boundary block is nothing until it is bound: asked as it is dropped, like a file resource's URI, so that it
+  // is not an error from the start. A topic starts as /<port>, which is the caller's to accept; undefined is a cancel.
+  private async askRosBinding(type: string, name: string): Promise<RosBinding | undefined> {
+    const needs = rosNeeds(this.manifest?.blocks.get(type));
+    const rosName = (v: string) => (/^\S+$/.test(v.trim()) ? null : "a ROS name, without spaces");
+    const bind: RosBinding = { topics: [], service: null };
+    if (needs.service) {
+      const service = (await this.ask(`The ROS service of ${name}`, "/nav/reset", rosName, `/${name}`))?.trim();
+      if (!service || rosName(service)) return undefined;
+      bind.service = { name: service, timeout: null };
+      if (needs.service === "in") {  // the framework chooses no timeout for external clients (§4.7)
+        const timeout = (await this.ask(`How long a call of ${service} may take (service.timeout)`, "2s", periodProblem))?.trim();
+        if (!timeout || periodProblem(timeout)) return undefined;
+        bind.service.timeout = timeout;
+      }
+    }
+    for (const port of needs.topics) {
+      const topic = (await this.ask(`The ROS topic of ${name}.${port}`, "/scan", rosName, `/${port}`))?.trim();
+      if (!topic || rosName(topic)) return undefined;
+      bind.topics.push([port, topic]);
+    }
+    return bind;
   }
 
   private async renameNode(from: string, to: string) {
@@ -948,6 +1094,18 @@ export class GraphSession {
   }
 }
 
+// One of these, or the last row: something that is not there yet
+export const NEW_ONE = "\0new";
+async function pickOrNew(title: string, items: string[], other: string): Promise<string | undefined> {
+  const chosen = await vscode.window.showQuickPick([...items.map((label) => ({ label })), { label: other, alwaysShow: true }], { title });
+  return chosen === undefined ? undefined : chosen.label === other ? NEW_ONE : chosen.label;
+}
+
+// The first group that is not `own`; with none, a new one beside it
+export function besideOf(own: vscode.ViewColumn | undefined, groups: readonly (vscode.ViewColumn | undefined)[]): vscode.ViewColumn {
+  return groups.find((g) => g !== undefined && g !== own) ?? vscode.ViewColumn.Beside;
+}
+
 // A row that cannot be taken stays in the list with its reason; Enter on it does nothing (a quick pick has no disabled row)
 function pickCandidate(title: string, candidates: ReplaceCandidate[]): Promise<ReplaceCandidate | undefined> {
   return new Promise((resolve) => {
@@ -974,6 +1132,13 @@ function pickCandidate(title: string, candidates: ReplaceCandidate[]): Promise<R
     });
     pick.show();
   });
+}
+
+// A graph file's name without its ending, and not one that is there
+export function graphNameProblem(root: string, value: string): string | null {
+  const name = value.trim();
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(name)) return "letters, digits, _ and -: the ending .graph.yaml is added";
+  return fs.existsSync(path.join(root, "graphs", name + ".graph.yaml")) ? `graphs/${name}.graph.yaml exists` : null;
 }
 
 export class GraphEditor implements vscode.CustomTextEditorProvider {
@@ -1126,6 +1291,9 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
     return folder ? path.join(folder.uri.fsPath, setting) : null;
   }
 
+  askGraphName = (problem: (value: string) => string | null) => vscode.window.showInputBox({
+    prompt: "The new graph's name: its file is graphs/<name>.graph.yaml", placeHolder: "nav", validateInput: (v) => problem(v) ?? undefined });
+
   async newGraph() {
     const folders = vscode.workspace.workspaceFolders ?? [];
     if (folders.length === 0) {
@@ -1140,16 +1308,17 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
     const distro = configured?.env?.ROS_DISTRO ?? process.env.ROS_DISTRO ??
       await vscode.window.showInputBox({ prompt: "ROS distribution for this graph", placeHolder: "humble" });
     if (!distro?.trim()) return;
-    const uri = await vscode.window.showSaveDialog({
-      defaultUri,
-      filters: { "fw graph": ["graph.yaml"] },
-    });
-    if (!uri) return;
-    const root = projectRoot(uri.fsPath);
+    // Only its name is asked, as a new tree's is: a save dialog adds the two-part ending a second time
+    const active = vscode.window.activeTextEditor?.document.uri;
+    const from = active?.scheme === "file" && vscode.workspace.getWorkspaceFolder(active) === folder ? active.fsPath : defaultUri.fsPath;
+    const root = fs.existsSync(path.join(projectRoot(from), "package.xml")) ? projectRoot(from) : folder.uri.fsPath;
     if (!fs.existsSync(path.join(root, "package.xml"))) {
-      void vscode.window.showWarningMessage("Save the graph inside a ROS package containing package.xml.");
+      void vscode.window.showWarningMessage("A graph is in a ROS package: this folder has no package.xml.");
       return;
     }
+    const name = (await this.askGraphName((v) => graphNameProblem(root, v)))?.trim();
+    if (!name) return;
+    const uri = vscode.Uri.file(path.join(root, "graphs", name + ".graph.yaml"));
     await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(uri.fsPath)));
     await vscode.workspace.fs.writeFile(uri, Buffer.from(emptyGraphText(distro.trim()), "utf8"));
     await vscode.commands.executeCommand("vscode.openWith", uri, VIEW_TYPE);

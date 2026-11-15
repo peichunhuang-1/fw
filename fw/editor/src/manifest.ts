@@ -2,6 +2,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { lastLine, runFw } from "./fw_process";
+import type { ParamsSchema } from "./params_template";
 import type { PaletteItem } from "./protocol";
 
 interface ManifestPort {
@@ -39,6 +40,18 @@ export interface ManifestBlock {
   resources: { name: string; type: string; file?: boolean }[];
   handlers?: ManifestHandler[];
   options?: { reentrant?: boolean; threads?: number };
+  ros?: { defaults?: Record<string, { topic?: string }>; tf_output?: boolean } | null;  // a ROS boundary block's own bindings
+}
+
+// What a ROS boundary block must be given in the graph before fw check takes it (§4.7): a topic for each port its type
+// gives none, or its service (one that serves external clients also needs a timeout: the framework chooses none)
+export type RosNeeds = { topics: string[]; service: "in" | "out" | null };
+export function rosNeeds(b: ManifestBlock | undefined): RosNeeds {
+  if (!b) return { topics: [], service: null };
+  if (b.kind === "ros_service_in" || b.kind === "ros_service_out") return { topics: [], service: b.kind === "ros_service_in" ? "in" : "out" };
+  if ((b.kind !== "ros_input" && b.kind !== "ros_output") || b.ros?.tf_output) return { topics: [], service: null };
+  const ports = b.kind === "ros_input" ? b.outputs : b.inputs;
+  return { topics: ports.map((p) => p.name).filter((p) => !b.ros?.defaults?.[p]?.topic), service: null };
 }
 // A built-in tree node (fw manifest's bt_builtins, §4.13 K9)
 export interface BtBuiltin {
@@ -53,6 +66,7 @@ export interface Manifest {
   palette: PaletteItem[];  // the graph's: BT algorithms only go in trees
   btBuiltins: BtBuiltin[];
   btBlocks: ManifestBlock[];  // BT algorithms, with their package
+  params: Map<string, ParamsSchema>;  // the parameter structures of the ports, nested ones too, by name
 }
 
 export const isBtBlock = (b: ManifestBlock) => b.bt_kind !== undefined && b.bt_kind !== "none";
@@ -68,9 +82,10 @@ const GRAPH_KEY: Record<string, string> = {
 };
 
 export const FILE_RESOURCE = "fw/File";
+export type RosBinding = { topics: [string, string][]; service: { name: string; timeout: string | null } | null };
 
 export function readManifest(stdout: string): Manifest | string {
-  let doc: { fw_manifest?: unknown; packages?: { package: string; blocks: ManifestBlock[] }[]; builtin?: ManifestBlock[]; bt_builtins?: BtBuiltin[] };
+  let doc: { fw_manifest?: unknown; packages?: { package: string; blocks: ManifestBlock[]; params?: ParamsSchema[] }[]; builtin?: ManifestBlock[]; bt_builtins?: BtBuiltin[] };
   try {
     doc = JSON.parse(stdout);
   } catch {
@@ -92,10 +107,14 @@ export function readManifest(stdout: string): Manifest | string {
       for (const r of b.resources) if (!resourceTypes.has(r.type)) resourceTypes.set(r.type, group);
     }
   };
-  for (const p of doc.packages) read(p.package, p.blocks);
+  const params = new Map<string, ParamsSchema>();
+  for (const p of doc.packages) {
+    read(p.package, p.blocks);
+    for (const s of Array.isArray(p.params) ? p.params : []) if (!params.has(s.type)) params.set(s.type, s);
+  }
   read("built-in", doc.builtin);
   for (const [type, group] of resourceTypes) palette.push({ group, section: "resource", key: "resource", name: type });
-  return { blocks, palette, btBuiltins: Array.isArray(doc.bt_builtins) ? doc.bt_builtins : [], btBlocks };
+  return { blocks, palette, btBuiltins: Array.isArray(doc.bt_builtins) ? doc.bt_builtins : [], btBlocks, params };
 }
 
 export type ManifestOutcome = { manifest: Manifest; failure: null } | { manifest: null; failure: string };

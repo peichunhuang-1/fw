@@ -2,6 +2,7 @@
 // text, because printing the tree again would touch every line that is aligned by hand (§4.9).
 import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
 import type { Node, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
+import type { RosBinding } from "./manifest";
 
 export type EditResult = { text: string } | { error: string };
 
@@ -181,13 +182,17 @@ function boxForNew(root: YAMLMap | null, box: string): string | { error: string 
 }
 
 // newBox: `box` does not exist yet, and comes with the block
-export function addBlock(text: string, box: string | null, name: string, kind: string, type: string, newBox = false): EditResult {
+// `bind`: a ROS boundary block's topics or service, written on the same line
+export function addBlock(text: string, box: string | null, name: string, kind: string, type: string, newBox = false, bind: RosBinding | null = null): EditResult {
   const p = parse(text);
   if ("error" in p) return { error: p.error! };
   if (declared(p.root!).some((d) => keyOf(d.pair) === name)) return { error: `'${name}' is already in this graph` };
   const inBox = newBox ? boxForNew(p.root!, box!) : boxToUse(p.root!, box);
   if (typeof inBox !== "string") return inBox;
-  return placed(text, p.root!, ["boxes", inBox, "blocks"], `${name}: { ${kind}: ${scalarText(type, true)} }`);
+  let more = "";
+  if (bind?.topics.length) more += `, topics: { ${bind.topics.map(([port, topic]) => `${port}: ${scalarText(topic, true)}`).join(", ")} }`;
+  if (bind?.service) more += `, service: { name: ${scalarText(bind.service.name, true)}${bind.service.timeout ? `, timeout: ${bind.service.timeout}` : ""} }`;
+  return placed(text, p.root!, ["boxes", inBox, "blocks"], `${name}: { ${kind}: ${scalarText(type, true)}${more} }`);
 }
 
 // `value` is the inside of the braces: "type: sample/Counts", or "plugin: data://x.db"

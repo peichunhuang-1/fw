@@ -133,6 +133,7 @@ const MANIFEST: Manifest = {
     { kind: "AlwaysFailure", class: "leaf", children: { min: 0, max: 0 }, params: [] },
   ],
   btBlocks: [],
+  params: new Map(),
 };
 const info = (names: [string, string][]): TreeInfo => ({
   path: "trees/t.tree.yaml", sha256: "", inputs: [], outputs: [], resources: [], blackboard: [], keys: null,

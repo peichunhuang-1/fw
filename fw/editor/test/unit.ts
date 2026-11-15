@@ -26,9 +26,9 @@ import { isFwLaunch, runView } from "../src/run_state";
 import { configFilesOf, pendingGroups, unitKey } from "../src/pending_view";
 import type { PendingLine } from "../src/pending_view";
 import { layoutPath, readLayoutText, writeLayoutText } from "../src/layout";
-import { readManifest } from "../src/manifest";
+import { readManifest, rosNeeds } from "../src/manifest";
 import { ProjectEnv } from "../src/project_env";
-import { askNewBlock, buildNeeds, packageName, periodProblem, readTypes, typeLabel } from "../src/new_block";
+import { askNewBlock, askNewStruct, buildNeeds, fieldDefaultProblem, packageName, periodProblem, readTypes, scaffoldAdded, typeLabel } from "../src/new_block";
 import type { Asker } from "../src/new_block";
 
 const HEAD = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n";
@@ -1238,9 +1238,9 @@ test("New block's questions: the ports, how each input and resource is used, and
   assert.deepEqual(await askNewBlock("algorithm", "follow", a),
     ["scaffold", "follow", "--kind", "algorithm", "--input", "pose=fw/Imu:trigger", "--output", "cmd=fw/Twist"]);
   assert.deepEqual(a.asked, [
-    "pick follow: its ports: input|output|resource|done", "ask The input's name", "type The type of pose",
-    "pick follow: its ports: input|output|resource|done", "ask The output's name", "type The type of cmd",
-    "pick follow: its ports: input|output|resource|done", "pick follow as: function|class"]);
+    "pick follow: its ports: input|output|resource|params|done", "ask The input's name", "type The type of pose",
+    "pick follow: its ports: input|output|resource|params|done", "ask The output's name", "type The type of cmd",
+    "pick follow: its ports: input|output|resource|params|done", "pick follow as: function|class"]);
   assert.equal(a.problems[1]("speed"), null);
   assert.match(a.problems[1]("pose")!, /taken/, "a name already given");
   assert.match(a.problems[0]("1x")!, /letters/);
@@ -1264,6 +1264,17 @@ test("New block's questions: the ports, how each input and resource is used, and
   a = scripted(["output", "y", "fw/float64", "done", "1s", "function"]);
   assert.deepEqual(await askNewBlock("algorithm", "clock", a),
     ["scaffold", "clock", "--kind", "algorithm", "--output", "y=fw/float64", "--period", "1s"]);
+
+  // An algorithm's parameters: a latest input called params, offered once and never asked how it is used
+  a = scripted(["input", "scan", "fw/LaserScan", "params", "demo/Limits", "done", "trigger", "function"]);
+  assert.deepEqual(await askNewBlock("algorithm", "limit", a),
+    ["scaffold", "limit", "--kind", "algorithm", "--input", "scan=fw/LaserScan:trigger", "--input", "params=demo/Limits:latest"]);
+  assert.equal(a.asked.at(-3), "pick limit: its ports: input|output|resource|done", "parameters only once");
+  assert.ok(!a.asked.some((q) => q.startsWith("pick How params is used")), a.asked.join("\n"));
+  // With nothing but its parameters, a timer runs it
+  a = scripted(["params", "demo/Limits", "done", "1s", "function"]);
+  assert.deepEqual(await askNewBlock("algorithm", "tick", a),
+    ["scaffold", "tick", "--kind", "algorithm", "--input", "params=demo/Limits:latest", "--period", "1s"]);
 
   // A driver: parameters once, outputs, its loop's period (empty: its own 100ms)
   a = scripted(["params", "demo/CamParams", "output", "image", "fw/Image", "done", ""]);
@@ -1338,6 +1349,11 @@ test("periods, the fw types rows, and what a written file still needs", () => {
     { todo: false, cmake: "CMakeLists.txt needs find_package() of std_msgs and fw_add_blocks(LIBRARIES fw::ros ${std_msgs_TARGETS});" });
   assert.equal(packageName('<package format="3">\n  <name> demo </name>\n</package>'), "demo");
   assert.equal(packageName("<package/>"), null);
+  // What fw scaffold added to the build's files; what it left is not one of them
+  assert.deepEqual(scaffoldAdded("fw scaffold: wrote /p/algorithms/x/x.cpp\nfw scaffold: CMakeLists.txt: added find_package(std_msgs REQUIRED)\n" +
+    "fw scaffold: package.xml: added <depend>std_msgs</depend>\nfw scaffold: CMakeLists.txt was not changed: it has no fw_add_blocks() call\n"),
+    ["CMakeLists.txt: added find_package(std_msgs REQUIRED)", "package.xml: added <depend>std_msgs</depend>"]);
+  assert.deepEqual(scaffoldAdded("fw scaffold: wrote /p/x.cpp\n"), []);
 });
 
 import { askPortFields, askSync, durationProblem, keyKinds } from "../src/tree_header";
@@ -1382,4 +1398,88 @@ test("a tree input's or output's questions (C1): type, mode, a queue for trigger
   assert.deepEqual(keyKinds("in").map((c) => c.value), ["implicit", "blackboard", "inputs"]);
   assert.deepEqual(keyKinds("out").map((c) => c.value), ["implicit", "blackboard", "outputs"]);
   assert.deepEqual(keyKinds("inout").map((c) => c.value), ["implicit", "blackboard", "inputs", "outputs"]);
+});
+
+import { configTarget, paramsFileText } from "../src/params_template";
+import type { ParamsSchema } from "../src/params_template";
+
+test("a parameter file's first text: each field with its default, what it is in a comment, under the URI's scope", () => {
+  const field = (key: string, type: string, def: string | null, min: number | null = null, max: number | null = null, desc = "") =>
+    ({ key, group: "", type, default: def, min, max, desc });
+  const schemas = new Map<string, ParamsSchema>([
+    ["nav::Ekf", { type: "nav::Ekf", fields: [field("q_pos", "float64", null, 0, 10), field("gain", "float64", "0.2", 0, 1, "how much of a correction is taken"),
+                                              field("frame", "string", "\"map\""), field("noise", "nav::Noise", null, null, null, "per sensor")] }],
+    ["nav::Noise", { type: "nav::Noise", fields: [field("gps", "float64", "1", 0.0001, null)] }],
+    ["nav::Other", { type: "nav::Other", fields: [field("gain", "int32", "3"), field("extra", "bool", "false")] }],
+  ]);
+  assert.equal(paramsFileText([{ scope: "", type: "nav::Ekf" }], schemas),
+    "# nav::Ekf: its fields and their defaults\n" +
+    "q_pos:  # required: float64, 0 .. 10\n" +
+    "gain: 0.2  # float64, 0 .. 1: how much of a correction is taken\n" +
+    "frame: \"map\"  # string\n" +
+    "noise:  # per sensor\n" +
+    "  gps: 1  # float64, from 0.0001\n");
+  // A scope is the keys above it; two structures at one scope share its keys, the first to name one saying what it is
+  assert.equal(paramsFileText([{ scope: "left/cam", type: "nav::Noise" }, { scope: "", type: "nav::Noise" }, { scope: "", type: "nav::Other" },
+                               { scope: "", type: "nav::Noise" }, { scope: "", type: "not::Known" }], schemas),
+    "# nav::Noise, nav::Other: its fields and their defaults\n" +
+    "gps: 1  # float64, from 0.0001\n" +
+    "gain: 3  # int32\n" +
+    "extra: false  # bool\n" +
+    "left:\n  cam:\n" +
+    "    # nav::Noise: its fields and their defaults\n" +
+    "    gps: 1  # float64, from 0.0001\n");
+  assert.equal(paramsFileText([{ scope: "", type: "not::Known" }], schemas), null);
+  assert.equal(paramsFileText([], schemas), null);
+  assert.deepEqual(configTarget("config://sensors/imu.yaml"), { file: "sensors/imu.yaml", scope: "" });
+  assert.deepEqual(configTarget("config://a.yaml#/left/cam:tuning"), { file: "a.yaml", scope: "left/cam" });
+  assert.equal(configTarget("out://a.mcap"), null);
+  assert.equal(configTarget("config://"), null);
+  const m = readManifest(JSON.stringify({ fw_manifest: 1, builtin: [], packages: [
+    { package: "nav", blocks: [], params: [schemas.get("nav::Noise")] }, { package: "old", blocks: [] }] }));
+  assert.ok(typeof m !== "string" && m.params.get("nav::Noise")?.fields[0].key === "gps");
+});
+
+test("New parameters / New type: the fields by questions, as fw scaffold --field takes them", async () => {
+  let a = scripted(["field", "gain", "double", "0.5", "field", "name", "string", " a b ", "field", "must", "int", "", "done"]);
+  assert.deepEqual(await askNewStruct("params", "FilterParams", a),
+    ["scaffold", "FilterParams", "--kind", "params", "--field", "gain:double=0.5", "--field", "name:string= a b ", "--field", "must:int"]);
+  assert.equal(a.asked[0], "pick FilterParams: its fields: field|done");
+  assert.equal(a.asked[3], "ask The default of gain (empty: the config file must give it)");
+  assert.equal(a.problems[0]("9x"), "letters, digits and _, not starting with a digit");
+  assert.equal(a.problems[2]("gain"), "'gain' is taken");
+  assert.equal(a.problems[1]("1e3"), "a decimal number, as 0.5 or -3");
+  a = scripted(["done"]);
+  assert.deepEqual(await askNewStruct("type", "Goal", a), ["scaffold", "Goal", "--kind", "type"]);
+  a = scripted(["field", "x", "bool", "yes"]);
+  assert.equal(await askNewStruct("type", "Goal", a), null, "an answer the rule refuses writes nothing");
+  assert.equal(a.asked[3], "ask The default of x (empty: none)");
+  assert.equal(await askNewStruct("type", "Goal", scripted(["field", "x", undefined])), null);
+  assert.equal(await askNewStruct("type", "Goal", scripted([undefined])), null);
+  assert.equal(fieldDefaultProblem("int", "-12"), null);
+  assert.equal(fieldDefaultProblem("int", "1.5"), "a whole number of at most 9 digits");
+  assert.equal(fieldDefaultProblem("bool", "true"), null);
+  assert.equal(fieldDefaultProblem("double", "-3"), null);
+  assert.equal(fieldDefaultProblem("string", "a\tb"), "one line of text");
+});
+
+test("a ROS boundary block's needs: a topic for each port its type gives none, or its service", () => {
+  const port = (name: string) => ({ name, type: "fw/Imu" }) as never;
+  const block = (kind: string, more: object = {}) => ({ name: "b", kind, inputs: [], outputs: [], calls: [], serves: [], resources: [], ...more });
+  assert.deepEqual(rosNeeds(block("ros_input", { outputs: [port("scan"), port("imu")] })), { topics: ["scan", "imu"], service: null });
+  assert.deepEqual(rosNeeds(block("ros_output", { inputs: [port("pose"), port("map")], ros: { defaults: { map: { topic: "/map" }, pose: { topic: "" } } } })),
+    { topics: ["pose"], service: null });
+  assert.deepEqual(rosNeeds(block("ros_output", { inputs: [port("tf")], ros: { defaults: {}, tf_output: true } })), { topics: [], service: null });
+  assert.deepEqual(rosNeeds(block("ros_service_in")), { topics: [], service: "in" });
+  assert.deepEqual(rosNeeds(block("ros_service_out")), { topics: [], service: "out" });
+  assert.deepEqual(rosNeeds(block("algorithm", { inputs: [port("a")] })), { topics: [], service: null });
+  assert.deepEqual(rosNeeds(undefined), { topics: [], service: null });
+
+  const HEAD = "boxes:\n  main:\n    blocks:\n";
+  const added = (bind: Parameters<typeof addBlock>[6]) => (addBlock("", null, "n", "ros", "scan_in", false, bind) as { text: string }).text;
+  assert.equal(added({ topics: [["scan", "/scan"], ["imu", "/imu,raw"]], service: null }),
+    HEAD + '      n: { ros: scan_in, topics: { scan: /scan, imu: "/imu,raw" } }\n');
+  assert.equal(added({ topics: [], service: { name: "/nav/reset", timeout: "2s" } }), HEAD + "      n: { ros: scan_in, service: { name: /nav/reset, timeout: 2s } }\n");
+  assert.equal(added({ topics: [], service: { name: "/nav/go", timeout: null } }), HEAD + "      n: { ros: scan_in, service: { name: /nav/go } }\n");
+  assert.equal(added({ topics: [], service: null }), HEAD + "      n: { ros: scan_in }\n");
 });

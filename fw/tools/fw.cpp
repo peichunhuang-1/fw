@@ -10,9 +10,15 @@
 //       --json: the result for the editor; --stdin: the graph's text on stdin; --stdin-files: {"graph": text,
 //       "files": {path under graphs/: text}} on stdin; --tree <tree.yaml>: parse a tree file alone (§4.13)
 //   fw launch <graph> [-o <file>] [--no-run]
-//       Checks the graph as fw check does, writes its ROS 2 launch file (default: <name>.launch.py next to the
-//       graph) and runs it with ros2 launch (--no-run: only writes it). Exits with the worst exit code of the
-//       boxes (0 when all are 0).
+//       Checks the graph as fw check does, writes its ROS 2 launch file and runs it with ros2 launch (--no-run: only
+//       writes it). Without -o a run's file is .fw/launch/<name>.launch.py of the project; with --no-run, or outside
+//       a project, it is <name>.launch.py next to the graph. Exits with the worst exit code of the boxes (0 when all
+//       are 0).
+//
+//   fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]]... [--root <project>]
+//       A struct of the project with what declares it: params/<name>.hpp with its FW_PARAMS (a field without a default
+//       must be in the YAML), or types/<name>.hpp with its FW_REGISTER_TYPE as <package>/<Name>. It is in the
+//       package's namespace and compiles as it is; RANGE, DESC, groups and fields of other types are added by hand.
 //
 //   fw new <name> [--path <dir>]
 //       A new project (§5 project structure): an ament_cmake package with fw_add_blocks(), the fixed folders and
@@ -102,6 +108,7 @@ int usage() {
                  "                   [--input <port>[=<type>][:trigger|latest|sync]]... [--output <port>[=<type>]]...\n"
                  "                   [--inout <port>[=<type>]]... [--resource <port>[=<type>][:read|write]]... [--period <n>ns|us|ms|s]\n"
                  "                   [--class] [--root <project>]\n"
+                 "       fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]]... [--root <project>]\n"
                  "       fw types [--json] [--root <project>]\n"
                  "       fw bt import <file.xml> <dir under graphs/> [--force] [--json]\n"
                  "       fw bt export <tree.yaml> [-o <file.xml>] [--json]\n"
@@ -518,6 +525,8 @@ int check(int argc, char** argv) {
     return 0;
 }
 
+std::string project_root_from(const std::filesystem::path& start);
+
 int launch(int argc, char** argv) {
     std::string graph, out;
     bool run = true;
@@ -538,7 +547,17 @@ int launch(int argc, char** argv) {
                 stem.resize(stem.size() - std::strlen(ext));
                 break;
             }
-        out = (std::filesystem::path(graph).parent_path() / (stem + ".launch.py")).string();
+        // A run's file is this machine's, like its log: under .fw/launch/ of the project, with what ros2 launch
+        // leaves beside it (__pycache__). The file that was asked for (--no-run) is next to the graph.
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const std::string root = run ? project_root_from(fs::absolute(graph, ec).parent_path()) : std::string();
+        const fs::path dir = root.empty() ? fs::path(graph).parent_path() : fs::path(root) / ".fw" / "launch";
+        if (!root.empty()) {
+            fs::create_directories(dir, ec);
+            if (!fs::exists(dir / ".gitignore", ec)) std::ofstream(dir / ".gitignore") << "*\n";
+        }
+        out = (dir / (stem + ".launch.py")).string();
     }
     {
         std::ofstream f(out, std::ios::binary | std::ios::trunc);
@@ -1018,6 +1037,44 @@ std::string types_json(const std::vector<TypeRow>& rows, const std::vector<std::
     return out + "\n],\"errors\":" + strings_json(errors) + "}\n";
 }
 
+// What the headers under params/ and types/ declare and no built block uses yet (so no manifest has it): the first
+// argument of a FW_PARAMS or FW_REGISTER_TYPE that starts a line, as it is written. Read from the text: one declared
+// elsewhere, or through a macro of the project's own, is not seen and is typed by hand as before.
+template <typename Add>
+void declared_types(const std::string& root, const std::string& own, Add&& add) {
+    if (root.empty()) return;
+    std::error_code ec;
+    for (const char* dir : {"params", "types"}) {
+        std::vector<fs::path> files;
+        for (const auto& f : fs::directory_iterator(fs::path(root) / dir, ec))
+            if (f.is_regular_file(ec) && is_header_file(f.path().string())) files.push_back(f.path());
+        std::sort(files.begin(), files.end());
+        for (const auto& file : files) {
+            std::ifstream in(file);
+            for (std::string line; std::getline(in, line);) {
+                const bool params = line.rfind("FW_PARAMS(", 0) == 0;
+                if (!params && line.rfind("FW_REGISTER_TYPE(", 0) != 0) continue;
+                const auto open = line.find('('), end = line.find_first_of(",)", open);
+                if (end == std::string::npos) continue;
+                auto trimmed = [](std::string v) {
+                    v.erase(0, v.find_first_not_of(" \t"));
+                    v.erase(v.find_last_not_of(" \t") + 1);
+                    return v;
+                };
+                const std::string cpp = trimmed(line.substr(open + 1, end - open - 1));
+                std::string id = cpp;  // FW_PARAMS: the C++ name is the ID
+                if (!params) {
+                    const auto q1 = line.find('"', end), q2 = q1 == std::string::npos ? q1 : line.find('"', q1 + 1);
+                    if (line[end] != ',' || q2 == std::string::npos) continue;
+                    id = line.substr(q1 + 1, q2 - q1 - 1);
+                }
+                if (cpp.empty() || id.empty() || id.find_first_of(" \t") != std::string::npos) continue;
+                add(TypeRow{id, "package", own + " (not built)", "", cpp, std::string(dir) + "/" + file.filename().string(), {}, false});
+            }
+        }
+    }
+}
+
 // Every row of fw types for the project at root (empty: none), in its order; what could not be read goes to errors
 std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::string>& errors) {
     const std::string own = package_name(root);
@@ -1067,6 +1124,7 @@ std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::str
             add(std::move(r));
         }
     }
+    declared_types(root, own, add);
     ros_message_types(rows, seen);
     for (const auto& [pkg, t] : later) {  // a .msg type no prefix has (the environment changed since the build)
         const std::string id = t["name"].as<std::string>();
@@ -1128,7 +1186,7 @@ std::string ros_needs(const ScaffoldTypes& types) {
 // period: a std::chrono expression (--period), empty when not given
 std::string scaffold_text(const std::string& name, bool driver, bool as_class, const std::vector<ScaffoldPort>& inputs,
                           const std::vector<ScaffoldPort>& outputs, const std::vector<ScaffoldPort>& resources,
-                          const std::string& period, ScaffoldTypes types) {
+                          const std::string& period, ScaffoldTypes& types) {
     std::vector<std::string> clauses, outs;
     for (const auto& i : inputs) types.cpp(i.type);  // the headers in the order of the ports, inputs first
     for (const auto& o : outputs) outs.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + ")");
@@ -1238,7 +1296,7 @@ std::string scaffold_text(const std::string& name, bool driver, bool as_class, c
 std::string bt_scaffold_text(const std::string& name, const std::string& kind, bool as_class,
                              const std::vector<ScaffoldPort>& inputs, const std::vector<ScaffoldPort>& inouts,
                              const std::vector<ScaffoldPort>& outputs, const std::vector<ScaffoldPort>& resources,
-                             ScaffoldTypes types) {
+                             ScaffoldTypes& types) {
     std::vector<std::string> ins, res, outs, uses, emits;
     std::vector<std::string> in_args, halted_args, res_args, out_args, opt_args;
     for (const auto& i : inputs) {
@@ -1338,7 +1396,364 @@ std::string chrono_period(const std::string& v) {
     return {};
 }
 
+// ---- What a scaffolded file needs of the build: added to CMakeLists.txt and package.xml ----
+// The file would not build until its packages are found and linked, so they are added where the two files say such
+// things already. Only what is missing is added, so a second run changes nothing; a file whose form is not the one
+// fw new writes is left as it is, and what it needs is said instead.
+struct BuildNeeds {
+    std::vector<std::string> added;  // "CMakeLists.txt: added find_package(sensor_msgs REQUIRED)"
+    std::vector<std::string> left;   // what was not added, and why
+};
+
+struct CMakeCall {
+    std::size_t at = 0, inner = 0, close = 0;  // the command's name, the first character after "(", and the ")"
+};
+
+// The uncommented calls of a command. Its arguments here have no ")" of their own (${x_TARGETS}, names).
+std::vector<CMakeCall> cmake_calls(const std::string& text, const std::string& name) {
+    std::vector<CMakeCall> out;
+    for (std::size_t at = text.find(name); at != std::string::npos; at = text.find(name, at + 1)) {
+        if (at > 0 && (std::isalnum(static_cast<unsigned char>(text[at - 1])) || text[at - 1] == '_')) continue;
+        std::size_t open = at + name.size();
+        while (open < text.size() && (text[open] == ' ' || text[open] == '\t')) ++open;
+        if (open >= text.size() || text[open] != '(') continue;
+        const auto line = text.rfind('\n', at);
+        const auto hash = text.find('#', line == std::string::npos ? 0 : line + 1);
+        if (hash != std::string::npos && hash < at) continue;
+        const auto close = text.find(')', open);
+        if (close == std::string::npos) continue;
+        out.push_back({at, open + 1, close});
+    }
+    return out;
+}
+
+struct Token {
+    std::string text;
+    std::size_t at = 0;
+};
+
+std::vector<Token> tokens_of(const std::string& text, std::size_t from, std::size_t to) {
+    std::vector<Token> out;
+    for (std::size_t i = from; i < to;) {
+        if (std::isspace(static_cast<unsigned char>(text[i]))) {
+            ++i;
+            continue;
+        }
+        std::size_t e = i;
+        while (e < to && !std::isspace(static_cast<unsigned char>(text[e]))) ++e;
+        out.push_back({text.substr(i, e - i), i});
+        i = e;
+    }
+    return out;
+}
+
+// CMakeLists.txt with the packages found and linked; as it was, with the reason in `needs.left`, when it has not one
+// fw_add_blocks() to add them to or no find_package() to put theirs after
+std::string cmake_with(const std::string& before, const std::vector<std::string>& packages, bool image, BuildNeeds& needs) {
+    std::string text = before;
+    std::vector<std::string> found, linked;  // what was added, in the file's order
+    const auto leave = [&](const std::string& why) {
+        needs.left.push_back("CMakeLists.txt was not changed: " + why);
+        return before;
+    };
+    const auto calls = cmake_calls(text, "fw_add_blocks");
+    if (calls.size() != 1) return leave(calls.empty() ? "it has no fw_add_blocks() call" : "it has more than one fw_add_blocks() call");
+    const CMakeCall call = calls[0];
+
+    std::vector<std::string> libraries = {"fw::ros"};
+    if (image) libraries.push_back("fw::image");
+    for (const auto& p : packages) libraries.push_back("${" + p + "_TARGETS}");
+    const auto tokens = tokens_of(text, call.inner, call.close);
+    static const std::set<std::string> keywords = {"PACKAGE", "SOURCE_DIR", "INSTALL_COMPONENT", "LIBRARIES"};
+    std::size_t first = tokens.size(), last = tokens.size();  // the LIBRARIES keyword, and the last of its values
+    for (std::size_t i = 0; i < tokens.size(); ++i)
+        if (tokens[i].text == "LIBRARIES") {
+            first = last = i;
+            while (last + 1 < tokens.size() && !keywords.count(tokens[last + 1].text)) ++last;
+            break;
+        }
+    std::vector<std::string> missing;
+    for (const auto& l : libraries) {
+        bool there = false;
+        for (std::size_t i = first + 1; i <= last && i < tokens.size(); ++i) there = there || tokens[i].text == l;
+        if (!there) missing.push_back(l);
+    }
+    if (!missing.empty()) {
+        std::string insert;
+        std::size_t at;
+        if (first == tokens.size()) {  // no LIBRARIES yet: at the end of the arguments
+            at = tokens.empty() ? call.inner : tokens.back().at + tokens.back().text.size();
+            insert = std::string(tokens.empty() ? "" : " ") + "LIBRARIES";
+            for (const auto& l : missing) insert += " " + l;
+        } else {  // after the last one, on a line of its own when they are
+            at = tokens[last].at + tokens[last].text.size();
+            const auto line = text.rfind('\n', tokens[last].at);
+            const bool own_line = last > first && line != std::string::npos && line > call.inner &&
+                                  text.find_first_not_of(" \t", line + 1) == tokens[last].at;
+            const std::string sep = own_line ? "\n" + text.substr(line + 1, tokens[last].at - line - 1) : " ";
+            for (const auto& l : missing) insert += sep + l;
+        }
+        text.insert(at, insert);
+        for (const auto& l : missing) linked.push_back("CMakeLists.txt: added " + l + " to fw_add_blocks(LIBRARIES)");
+    }
+
+    // find_package(): after the last one before fw_add_blocks(), which is above the insertion just made
+    const auto finds = cmake_calls(text, "find_package");
+    std::size_t after = std::string::npos;
+    std::vector<std::string> unfound;
+    for (const auto& p : packages) {
+        bool there = false;
+        for (const auto& f : finds) {
+            const auto t = tokens_of(text, f.inner, f.close);
+            there = there || (!t.empty() && t[0].text == p);
+        }
+        if (!there) unfound.push_back(p);
+    }
+    for (const auto& f : finds)
+        if (f.at < call.at) after = f.close;
+    if (!unfound.empty()) {
+        if (after == std::string::npos) return leave("it has no find_package() before fw_add_blocks() to put the others after");
+        auto eol = text.find('\n', after);
+        if (eol == std::string::npos) eol = text.size();
+        std::string insert;
+        for (const auto& p : unfound) {
+            insert += "\nfind_package(" + p + " REQUIRED)";
+            found.push_back("CMakeLists.txt: added find_package(" + p + " REQUIRED)");
+        }
+        text.insert(eol, insert);
+    }
+    needs.added.insert(needs.added.end(), found.begin(), found.end());
+    needs.added.insert(needs.added.end(), linked.begin(), linked.end());
+    return text;
+}
+
+// package.xml with a <depend> for each package it has none for (of any kind: depend, build_depend, exec_depend)
+std::string package_xml_with(const std::string& before, const std::vector<std::string>& packages, BuildNeeds& needs) {
+    std::string text = before;
+    std::vector<std::string> missing;
+    for (const auto& p : packages) {
+        bool there = false;
+        for (std::size_t at = text.find(">" + p + "</"); at != std::string::npos && !there; at = text.find(">" + p + "</", at + 1)) {
+            const auto open = text.rfind('<', at);
+            there = open != std::string::npos && at >= 6 && text.compare(at - 6, 6, "depend") == 0 && text.compare(open, 2, "</") != 0;
+        }
+        if (!there) missing.push_back(p);
+    }
+    if (missing.empty()) return text;
+    // After the last dependency there is; with none, before <export>, or else before the end
+    std::size_t at = std::string::npos;
+    for (const char* tag : {"</depend>", "</build_depend>", "</exec_depend>", "</buildtool_depend>"}) {
+        const auto last = text.rfind(tag);
+        if (last != std::string::npos && (at == std::string::npos || last > at)) at = last;
+    }
+    std::string indent = "  ", insert;
+    if (at != std::string::npos) {
+        const auto line = text.rfind('\n', at);
+        const auto start = line == std::string::npos ? 0 : line + 1;
+        indent = text.substr(start, text.find('<', start) - start);
+        at = text.find('\n', at);
+        if (at == std::string::npos) at = text.size();
+        for (const auto& p : missing) insert += "\n" + indent + "<depend>" + p + "</depend>";
+    } else {
+        for (const char* tag : {"<export>", "</package>"})
+            if (at == std::string::npos && text.find(tag) != std::string::npos) at = text.find(tag);
+        if (at == std::string::npos) {
+            needs.left.push_back("package.xml was not changed: it has no <package> to put a <depend> in");
+            return before;
+        }
+        const auto line = text.rfind('\n', at);
+        at = line == std::string::npos ? 0 : line + 1;  // the start of that tag's line
+        for (const auto& p : missing) insert += indent + "<depend>" + p + "</depend>\n";
+    }
+    text.insert(at, insert);
+    for (const auto& p : missing) needs.added.push_back("package.xml: added <depend>" + p + "</depend>");
+    return text;
+}
+
+bool read_text(const fs::path& file, std::string& out) {
+    std::ifstream f(file, std::ios::binary);
+    if (!f) return false;
+    std::stringstream ss;
+    ss << f.rdbuf();
+    out = ss.str();
+    return true;
+}
+
+// Both files, for what the scaffolded file uses. This package's own messages are generated in it, which is more than a
+// line to add: they are left to be said.
+BuildNeeds add_build_needs(const std::string& root, const ScaffoldTypes& types) {
+    BuildNeeds needs;
+    const std::string own = package_name(root);
+    std::vector<std::string> packages;
+    for (const auto& p : types.ros_packages)
+        if (p != own) packages.push_back(p);
+    const fs::path cmake = fs::path(root) / "CMakeLists.txt", xml = fs::path(root) / "package.xml";
+    std::string cmake_text, xml_text;
+    if (!read_text(cmake, cmake_text)) {
+        needs.left.push_back("CMakeLists.txt was not changed: it cannot be read");
+    } else {
+        if (packages.size() != types.ros_packages.size() && cmake_calls(cmake_text, "rosidl_generate_interfaces").empty())
+            needs.left.push_back("CMakeLists.txt was not changed for " + own + "'s own messages: it has no rosidl_generate_interfaces()");
+        const std::string now = packages.empty() ? cmake_text : cmake_with(cmake_text, packages, types.image, needs);
+        if (now != cmake_text && !(std::ofstream(cmake, std::ios::binary | std::ios::trunc) << now).flush())
+            needs.left.push_back("CMakeLists.txt was not changed: it cannot be written");
+    }
+    if (packages.empty()) return needs;
+    if (!read_text(xml, xml_text)) {
+        needs.left.push_back("package.xml was not changed: it cannot be read");
+    } else {
+        const std::string now = package_xml_with(xml_text, packages, needs);
+        if (now != xml_text && !(std::ofstream(xml, std::ios::binary | std::ios::trunc) << now).flush())
+            needs.left.push_back("package.xml was not changed: it cannot be written");
+    }
+    return needs;
+}
+
+// ---- fw scaffold --kind params|type: a struct of the project and what declares it ----
+struct ScaffoldField {
+    std::string name, type, value;  // value: a C++ literal; empty when no default was given
+};
+
+// The C++ literal of a field's default, or empty and why it cannot be one
+std::string field_literal(const std::string& type, const std::string& v, std::string& why) {
+    if (type == "bool") {
+        if (v == "true" || v == "false") return v;
+        why = "a bool is true or false";
+    } else if (type == "int") {
+        const std::size_t digits = !v.empty() && v[0] == '-' ? 1 : 0;
+        if (v.size() > digits && v.size() <= digits + 9 && std::all_of(v.begin() + digits, v.end(), [](unsigned char c) { return std::isdigit(c); })) return v;
+        why = "an int is a whole number of at most 9 digits";
+    } else if (type == "double") {
+        // A plain decimal number, so that the YAML and the C++ read the same
+        std::size_t i = !v.empty() && v[0] == '-' ? 1 : 0, whole = 0, part = 0;
+        while (i < v.size() && std::isdigit(static_cast<unsigned char>(v[i]))) ++i, ++whole;
+        const bool dot = i < v.size() && v[i] == '.';
+        if (dot) ++i;
+        while (i < v.size() && std::isdigit(static_cast<unsigned char>(v[i]))) ++i, ++part;
+        if (i == v.size() && whole > 0 && (!dot || part > 0)) return dot ? v : v + ".0";
+        why = "a double is a decimal number, as 0.5 or -3";
+    } else {
+        std::string out = "\"";
+        for (const char c : v) {
+            if (static_cast<unsigned char>(c) < 0x20) {
+                why = "a string's default is one line of text";
+                return {};
+            }
+            if (c == '"' || c == '\\') out += '\\';
+            out += c;
+        }
+        return out + "\"";
+    }
+    return {};
+}
+
+int scaffold_struct(int argc, char** argv) {
+    std::string name, kind, root;
+    std::vector<ScaffoldField> fields;
+    for (int i = 0; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--kind" && i + 1 < argc) {
+            kind = argv[++i];
+        } else if (a == "--root" && i + 1 < argc) {
+            root = argv[++i];
+        } else if (a == "--field" && i + 1 < argc) {
+            // <name>:<type>[=<default>]: the default is everything after the first '='
+            const std::string v = argv[++i];
+            const auto colon = v.find(':'), eq = v.find('=', colon == std::string::npos ? 0 : colon);
+            ScaffoldField f{v.substr(0, colon), colon == std::string::npos ? "" : v.substr(colon + 1, eq == std::string::npos ? eq : eq - colon - 1), ""};
+            if (!is_identifier(f.name)) {
+                std::fprintf(stderr, "fw scaffold: '%s' cannot be a field's name: letters, digits and _, not starting with a digit\n", f.name.c_str());
+                return 1;
+            }
+            if (f.type != "bool" && f.type != "int" && f.type != "double" && f.type != "string") {
+                std::fprintf(stderr, "fw scaffold: --field %s: its type is bool, int, double or string, as %s:double=0.5; another type is written by hand\n",
+                             v.c_str(), f.name.c_str());
+                return 1;
+            }
+            if (std::any_of(fields.begin(), fields.end(), [&](const ScaffoldField& o) { return o.name == f.name; })) {
+                std::fprintf(stderr, "fw scaffold: field '%s' is given twice\n", f.name.c_str());
+                return 1;
+            }
+            if (eq != std::string::npos) {
+                std::string why;
+                f.value = field_literal(f.type, v.substr(eq + 1), why);
+                if (f.value.empty()) {
+                    std::fprintf(stderr, "fw scaffold: --field %s: %s\n", v.c_str(), why.c_str());
+                    return 1;
+                }
+            }
+            fields.push_back(std::move(f));
+        } else if (!a.empty() && a[0] != '-' && name.empty()) {
+            name = a;
+        } else if (a == "--input" || a == "--output" || a == "--inout" || a == "--resource" || a == "--period" || a == "--class") {
+            std::fprintf(stderr, "fw scaffold: %s is a block's; --kind %s takes --field\n", a.c_str(), kind.empty() ? "params or type" : kind.c_str());
+            return 1;
+        } else {
+            return usage();
+        }
+    }
+    const bool params = kind == "params";
+    if (name.empty()) return usage();
+    if (!is_identifier(name)) {
+        std::fprintf(stderr, "fw scaffold: '%s' cannot be a struct's name: it is a C++ name (letters, digits and _, not starting with a digit)\n", name.c_str());
+        return 1;
+    }
+    root = root.empty() ? project_root_from(fs::current_path()) : project_root_from(root);
+    if (root.empty()) {
+        std::fprintf(stderr, "fw scaffold: no package.xml in this folder or above; run it in the project or give --root\n");
+        return 1;
+    }
+    const std::string pkg = package_name(root);
+    if (!is_identifier(pkg)) {
+        std::fprintf(stderr, "fw scaffold: the package's name '%s' (package.xml) cannot be the struct's namespace\n", pkg.c_str());
+        return 1;
+    }
+    const std::string cpp = pkg + "::" + name, id = params ? cpp : pkg + "/" + name;
+    std::vector<std::string> unread;
+    for (const auto& r : collect_types(root, unread))
+        if (r.id == id || r.cpp == cpp) {
+            std::fprintf(stderr, "fw scaffold: there is a %s already%s; nothing was written\n", r.id.c_str(),
+                         r.header.empty() ? "" : (" (" + r.header + ")").c_str());
+            return 1;
+        }
+    const fs::path file = fs::path(root) / (params ? "params" : "types") / (message_header(name) + ".hpp");
+    std::error_code ec;
+    if (fs::exists(file, ec)) {
+        std::fprintf(stderr, "fw scaffold: %s exists; nothing was written\n", file.string().c_str());
+        return 1;
+    }
+    const bool strings = std::any_of(fields.begin(), fields.end(), [](const ScaffoldField& f) { return f.type == "string"; });
+    std::string text = "#pragma once\n// " + name + ": written by fw scaffold." +
+                       (params ? " RANGE(lo, hi), DESC(\"text\") and GROUP are added to its FW_PARAMS by hand (fw/params.hpp).\n"
+                               : " It is a port's or a resource's type as " + id + ".\n") +
+                       "\n" + (strings ? "#include <string>\n\n" : "") + "#include \"fw/fw.hpp\"\n\nnamespace " + pkg + " {\n\nstruct " + name + " {\n";
+    std::string declared;
+    for (const auto& f : fields) {
+        const std::string zero = f.type == "bool" ? " = false" : f.type == "string" ? "" : " = 0";
+        text += "    " + (f.type == "string" ? std::string("std::string") : f.type) + " " + f.name +
+                (f.value.empty() ? zero : " = " + f.value) + ";" +
+                (params && f.value.empty() ? "  // no DEFAULT: the file must give it" : "") + "\n";
+        declared += ",\n          FIELD(" + f.name + (f.value.empty() ? "" : ", DEFAULT(" + f.value + ")") + ")";
+    }
+    if (fields.empty()) text += "    // its fields\n";
+    text += "};\n\n}  // namespace " + pkg + "\n\n";
+    text += params ? "FW_PARAMS(" + cpp + declared + ")\n" : "FW_REGISTER_TYPE(" + cpp + ", \"" + id + "\")\n";
+    fs::create_directories(file.parent_path(), ec);
+    std::ofstream f(file, std::ios::binary);
+    f << text;
+    if (!f.flush()) {
+        std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
+        return 1;
+    }
+    std::printf("fw scaffold: wrote %s\n", file.string().c_str());
+    std::printf("fw scaffold: its type is %s\n", id.c_str());
+    return 0;
+}
+
 int scaffold(int argc, char** argv) {
+    for (int i = 0; i + 1 < argc; ++i)
+        if (std::strcmp(argv[i], "--kind") == 0 && (std::strcmp(argv[i + 1], "params") == 0 || std::strcmp(argv[i + 1], "type") == 0))
+            return scaffold_struct(argc, argv);
     std::string name, kind, root, period_arg;
     std::vector<ScaffoldPort> inputs, outputs, resources, inouts;
     bool as_class = false;
@@ -1505,14 +1920,27 @@ int scaffold(int argc, char** argv) {
         return 1;
     }
     fs::create_directories(file.parent_path(), ec);
+    std::string text = bt ? bt_scaffold_text(name, kind, as_class, inputs, inouts, outputs, resources, types)
+                          : scaffold_text(name, driver, as_class, inputs, outputs, resources, period, types);
+    // The packages its types come from: added to the build's two files; the file says what it needs only when they
+    // could not be
+    BuildNeeds needs;
+    if (!types.ros_packages.empty()) {
+        needs = add_build_needs(root, types);
+        if (needs.left.empty()) {
+            const std::string said = ros_needs(types);
+            if (const auto at = text.find(said); at != std::string::npos) text.erase(at, said.size());
+        }
+    }
     std::ofstream f(file, std::ios::binary);
-    f << (bt ? bt_scaffold_text(name, kind, as_class, inputs, inouts, outputs, resources, types)
-             : scaffold_text(name, driver, as_class, inputs, outputs, resources, period, types));
+    f << text;
     if (!f.flush()) {
         std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
         return 1;
     }
     std::printf("fw scaffold: wrote %s\n", file.string().c_str());
+    for (const auto& a : needs.added) std::printf("fw scaffold: %s\n", a.c_str());
+    for (const auto& l : needs.left) std::printf("fw scaffold: %s\n", l.c_str());
     return 0;
 }
 

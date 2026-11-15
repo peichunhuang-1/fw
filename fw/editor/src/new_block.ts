@@ -56,7 +56,7 @@ export function periodProblem(v: string): string | null {
 }
 
 type Answers = {
-  inputs: (NewPort & { role: InputRole })[];
+  inputs: (NewPort & { role: InputRole; fixed?: boolean })[];  // fixed: its role is not asked (the parameters are latest)
   outputs: NewPort[];
   inouts: NewPort[];
   resources: (NewPort & { access: Access })[];
@@ -107,7 +107,8 @@ export async function askNewBlock(kind: BlockKind, name: string, asker: Asker): 
       ? [{ value: "input", label: "Add an input", description: "a key it reads" },
          { value: "output", label: "Add an output", description: "a key it writes" },
          { value: "inout", label: "Add an inout", description: "a key it reads and changes in place" }, resource]
-      : [{ value: "input", label: "Add an input" }, { value: "output", label: "Add an output" }, resource];
+      : [{ value: "input", label: "Add an input" }, { value: "output", label: "Add an output" }, resource,
+         ...(taken().includes("params") ? [] : [{ value: "params" as const, label: "Add parameters", description: "the params input: a config:// file's values, read when it runs" }])];
     const ports = taken();
     steps.push({ value: "done", label: "Done", description: ports.length === 0 ? "no ports" : ports.join(", ") });
     const step = await asker.pick(`${name}: its ports`, steps);
@@ -116,7 +117,7 @@ export async function askNewBlock(kind: BlockKind, name: string, asker: Asker): 
     if (step === "params") {
       const type = await asker.pickType("The parameters' type (FW_PARAMS)");
       if (type === undefined) return null;
-      a.inputs.push({ name: "params", type, role: "latest" });
+      a.inputs.push({ name: "params", type, role: "latest", fixed: true });
       continue;
     }
     const hint = { input: "pose", output: "cmd", inout: "path", resource: "map" }[step];
@@ -146,6 +147,7 @@ export async function askNewBlock(kind: BlockKind, name: string, asker: Asker): 
     if (a.inputs.length >= 2) {
       for (;;) {
         for (const i of a.inputs) {
+          if (i.fixed) continue;
           const role = await asker.pick(`How ${i.name} is used`, ROLES);
           if (role === undefined) return null;
           i.role = role;
@@ -194,6 +196,47 @@ async function askAccess(a: Answers, asker: Asker): Promise<boolean> {
   return true;
 }
 
+// A struct of the project by questions: parameters (params/, FW_PARAMS) or a type (types/, FW_REGISTER_TYPE). The same
+// rules as fw scaffold's --field, said while it is typed.
+export type StructKind = "params" | "type";
+export type FieldType = "bool" | "int" | "double" | "string";
+export function fieldDefaultProblem(type: FieldType, v: string): string | null {
+  if (v === "") return null;
+  if (type === "bool") return v === "true" || v === "false" ? null : "true or false";
+  if (type === "int") return /^-?\d{1,9}$/.test(v) ? null : "a whole number of at most 9 digits";
+  if (type === "double") return /^-?\d+(\.\d+)?$/.test(v) ? null : "a decimal number, as 0.5 or -3";
+  return /[\x00-\x1f]/.test(v) ? "one line of text" : null;
+}
+
+export async function askNewStruct(kind: StructKind, name: string, asker: Pick<Asker, "pick" | "ask">): Promise<string[] | null> {
+  const args = ["scaffold", name, "--kind", kind];
+  const names: string[] = [];
+  for (;;) {
+    const step = await asker.pick(`${name}: its fields`, [
+      { value: "field" as const, label: "Add a field", description: "a bool, an int, a double or a string; other types are written in the file" },
+      { value: "done" as const, label: "Done", description: names.length === 0 ? "no fields" : names.join(", ") }]);
+    if (step === undefined) return null;
+    if (step === "done") return args;
+    const n = (await asker.ask("The field's name", "gain", (v) => {
+      const t = v.trim();
+      if (!IDENTIFIER.test(t)) return "letters, digits and _, not starting with a digit";
+      return names.includes(t) ? `'${t}' is taken` : null;
+    }))?.trim();
+    if (!n || !IDENTIFIER.test(n) || names.includes(n)) return null;
+    const type = await asker.pick<FieldType>(`The type of ${n}`, [
+      { value: "double", label: "double" }, { value: "int", label: "int" }, { value: "bool", label: "bool" }, { value: "string", label: "string" }]);
+    if (type === undefined) return null;
+    const hint = { double: "0.5", int: "10", bool: "false", string: "text" }[type];
+    const value = await asker.ask(kind === "params" ? `The default of ${n} (empty: the config file must give it)` : `The default of ${n} (empty: none)`,
+      hint, (v) => fieldDefaultProblem(type, type === "string" ? v : v.trim()));
+    if (value === undefined) return null;
+    const v = type === "string" ? value : value.trim();
+    if (fieldDefaultProblem(type, v) !== null) return null;
+    names.push(n);
+    args.push("--field", v === "" ? `${n}:${type}` : `${n}:${type}=${v}`);
+  }
+}
+
 const askForm = (name: string, asker: Asker) => asker.pick(`${name} as`, [
   { value: "function" as const, label: "a function", description: "no state between runs" },
   { value: "class" as const, label: "a class", description: "members keep state between runs" }]);
@@ -202,6 +245,11 @@ const askForm = (name: string, asker: Asker) => asker.pick(`${name} as`, [
 export function buildNeeds(text: string): { todo: boolean; cmake: string | null } {
   const cmake = /^\/\/ (CMakeLists\.txt needs .*)$/m.exec(text)?.[1] ?? null;
   return { todo: /\bTODO_/.test(text), cmake };
+}
+
+// What fw scaffold added to CMakeLists.txt and package.xml for the file's packages, as it printed it
+export function scaffoldAdded(stdout: string): string[] {
+  return [...stdout.matchAll(/^fw scaffold: ((?:CMakeLists\.txt|package\.xml): added .+)$/gm)].map((m) => m[1]);
 }
 
 // <name> of package.xml

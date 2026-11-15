@@ -3,8 +3,11 @@ import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { buildProject } from "../../src/block_ui";
+import type { BuildSteps } from "../../src/block_ui";
 import type { ReplaceCandidate } from "../../src/block_ports";
 import type { GraphEditor, GraphSession } from "../../src/graph_editor";
+import { NEW_ONE } from "../../src/graph_editor";
 import { projectRoot } from "../../src/graph_run";
 
 const HEAD = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n";
@@ -351,19 +354,63 @@ suite("graph editor", () => {
     await session.probe({ action: "paletteDropOn", item: '.palette-item[data-item="fw/Not"]', on: frame("one") });
     await editedTo(uri, (t) => t.includes("  one:\n    blocks:\n      not_2: { algorithm: fw/Not }\n"));
 
-    // Outside: nothing says which box, so it asks
+    // Outside: nothing says which box, so it asks: one of the boxes there are, or a new one by its name
     const asked: string[] = [];
+    const offered: string[][] = [];
+    session.pickBox = async (boxes) => { offered.push(boxes); return NEW_ONE; };
     session.ask = async (prompt) => { asked.push(prompt); return undefined; };
     await session.probe({ action: "paletteDrop", item: '.palette-item[data-item="fw/Not"]', dx: 5, dy: 5 });
     await until("the question", () => asked.length, (n) => n === 1);
     await settled();
+    assert.deepEqual(offered, [["one", "two"]]);
     assert.ok(!(await textOf(uri)).includes("not_3"), "cancelled: nothing added");
     session.ask = async () => "three";
     await session.probe({ action: "paletteDrop", item: '.palette-item[data-item="fw/Not"]', dx: 5, dy: 5 });
     await editedTo(uri, (t) => t.includes("  three:\n    blocks:\n      not_3: { algorithm: fw/Not }\n"));
+    // Placed from the palette, its name is edited where it is; Escape keeps the one it was given
+    await until("the name is being edited", () => count(session, ".name-input"), (n) => n >= 1);
+    for (let i = 0; i < 4 && (await count(session, ".name-input")) > 0; i++) await session.probe({ action: "type", selector: ".name-input", text: "", end: "Escape" });
+    await until("the name is kept", () => count(session, ".name-input"), (n) => n === 0);
+    assert.ok((await textOf(uri)).includes("not_3: { algorithm: fw/Not }"));
     session.ask = async () => "two";
     await session.addFromPalette({ group: "x", section: "algorithm", key: "algorithm", name: "fw/Not" }, null, 0, 0);
     await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /already/.test(String(t)));
+    // A box there is: it goes in it, and nothing more is asked
+    session.pickBox = async () => "one";
+    session.ask = async () => { throw new Error("a box that exists needs no name"); };
+    await session.addFromPalette({ group: "x", section: "algorithm", key: "algorithm", name: "fw/Not" }, null, 0, 0);
+    await editedTo(uri, (t) => /  one:\n    blocks:\n(      not_\d: \{ algorithm: fw\/Not \}\n)+/.test(t) && t.includes("not_4: { algorithm: fw/Not }"));
+    session.pickBox = async () => undefined;
+    await session.addFromPalette({ group: "x", section: "algorithm", key: "algorithm", name: "fw/Not" }, null, 0, 0);
+    assert.ok(!(await textOf(uri)).includes("not_5"), "cancelled: nothing added");
+  });
+
+  test("a ROS boundary block is bound as it is dropped: a topic for each port, a service and its timeout", async () => {
+    const { uri, session } = await open("version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks: {}\n");
+    await paletteReady(session);
+    const blocks = (session as unknown as { manifest: { blocks: Map<string, object> } }).manifest.blocks;
+    const port = (name: string) => ({ name, type: "fw/Imu" });
+    const none = { calls: [], serves: [], resources: [] };
+    blocks.set("scan_in", { name: "scan_in", kind: "ros_input", inputs: [], outputs: [port("scan"), port("imu")], ...none, ros: { defaults: { imu: { topic: "/imu" } } } });
+    blocks.set("reset_in", { name: "reset_in", kind: "ros_service_in", inputs: [], outputs: [], ...none });
+    const item = (name: string) => ({ group: "x", section: "ros", key: "ros", name });
+    const asked: [string, string | undefined][] = [];
+    let answers: (string | undefined)[] = ["/front/scan"];
+    session.ask = async (prompt, _hint, _problem, value) => { asked.push([prompt, value]); return answers.shift(); };
+    await session.addFromPalette(item("scan_in"), "main", 0, 0);
+    await editedTo(uri, (t) => t.includes("      scan_in_1: { ros: scan_in, topics: { scan: /front/scan } }\n"));
+    assert.deepEqual(asked, [["The ROS topic of scan_in_1.scan", "/scan"]], "only the port its type gives no topic, starting from its name");
+
+    asked.length = 0;
+    answers = ["/nav/reset", "2s"];
+    await session.addFromPalette(item("reset_in"), "main", 0, 0);
+    await editedTo(uri, (t) => t.includes("      reset_in_1: { ros: reset_in, service: { name: /nav/reset, timeout: 2s } }\n"));
+    assert.deepEqual(asked, [["The ROS service of reset_in_1", "/reset_in_1"], ["How long a call of /nav/reset may take (service.timeout)", undefined]]);
+
+    answers = ["/nav/reset", undefined];
+    await session.addFromPalette(item("reset_in"), "main", 0, 0);
+    await settled();
+    assert.ok(!(await textOf(uri)).includes("reset_in_2"), "cancelled: nothing added");
   });
 
   test("frames hold their members and do not overlap; an edge between boxes is marked", async () => {
@@ -1170,9 +1217,18 @@ edges:
     session.ask = async () => "out://logs/n.mcap";
     await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "out", side: "out" });
     await editedTo(uri, (t) => t.includes("  - n.out -> out://logs/n.mcap\n"));
+    // A URI the graph already reads from is offered to a second input; one that is written is not
+    const offered: string[][] = [];
+    session.pickUri = async (_title, uris) => { offered.push(uris); return NEW_ONE; };
     session.ask = async () => "not a uri";
     await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "b", side: "in" });
     await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /not a URI/.test(String(t)));
+    assert.deepEqual(offered, [["config://n.yaml"]]);
+    session.pickUri = async (_title, uris) => uris[0];
+    session.ask = async () => { throw new Error("a URI that is there is not typed again"); };
+    await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "b", side: "in" });
+    await editedTo(uri, (t) => t.includes("  - config://n.yaml -> n.b\n"));
+    await until("still one node for it", () => count(session, ".uri"), (n) => n === 2);
     await session.probe({ action: "click", selector: node("config://n.yaml") });
     await until("selected", () => count(session, ".react-flow__node.selected"), (n) => n === 1);
     await session.probe({ action: "key", key: "Delete" });
@@ -1268,6 +1324,60 @@ edges:
     assert.equal(told.length, 2);
   });
 
+  test("New block of the kind parameters or type writes a header by questions, and the next block can choose it", async () => {
+    const { session } = await open(GOOD);
+    await nodesReady(session, 2);
+    const opened: string[] = [];
+    session.openFile = async (f) => { opened.push(f); return undefined as never; };
+    const told: string[] = [];
+    session.tell = (m) => void told.push(m);
+    session.confirmBuild = async () => { throw new Error("a header is not built"); };
+    const xml = path.join(root, "package.xml");
+    const xmlBefore = fs.readFileSync(xml, "utf8");
+    fs.writeFileSync(xml, "<package><name>fresh_pkg</name></package>\n");
+    const params = path.join(root, "params", "filter_params.hpp"), type = path.join(root, "types", "goal.hpp");
+    try {
+      let names = ["FilterParams", "gain", "0.5"], picks = ["field", "double", "done"];
+      session.pickKind = async () => "parameters";
+      session.ask = async () => names.shift();
+      session.pick = async () => picks.shift() as never;
+      await session.probe({ action: "click", selector: "#new-block" });
+      await until("the file opens", () => opened.length, (n) => n === 1);
+      assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(params));
+      assert.match(fs.readFileSync(params, "utf8"), /struct FilterParams \{\n    double gain = 0\.5;\n\};[^]*FW_PARAMS\(fresh_pkg::FilterParams,\n          FIELD\(gain, DEFAULT\(0\.5\)\)\)/);
+      await until("told", () => told.length, (n) => n === 1);
+      assert.match(told[0], /fresh_pkg::FilterParams is written/);
+
+      names = ["Goal"], picks = ["done"];
+      session.pickKind = async () => "type";
+      await session.probe({ action: "click", selector: "#new-block" });
+      await until("the file opens", () => opened.length, (n) => n === 2);
+      assert.match(fs.readFileSync(type, "utf8"), /FW_REGISTER_TYPE\(fresh_pkg::Goal, "fresh_pkg\/Goal"\)/);
+
+      // Nothing is built, and they are among the types of the next block
+      let listed: string[] = [];
+      session.pickKind = async () => "algorithm";
+      session.ask = async () => "uses_them";
+      session.pick = async () => "params" as never;
+      session.pickType = async (_title, rows) => { listed = rows.map((r) => `${r.id} | ${r.group}`); return undefined; };
+      await session.probe({ action: "click", selector: "#new-block" });
+      await until("the types are listed", () => listed.length, (n) => n > 0);
+      assert.ok(listed.includes("fresh_pkg::FilterParams | fresh_pkg (not built)") && listed.includes("fresh_pkg/Goal | fresh_pkg (not built)"), listed.filter((l) => l.includes("fresh")).join(", "));
+
+      // One there is stays as it is
+      names = ["Goal"], picks = ["done"];
+      session.pickKind = async () => "type";
+      session.ask = async () => names.shift();
+      session.pick = async () => picks.shift() as never;
+      await session.probe({ action: "click", selector: "#new-block" });
+      await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /was not written: .*there is a fresh_pkg\/Goal already/.test(String(t)));
+    } finally {
+      fs.writeFileSync(xml, xmlBefore);
+      fs.rmSync(params, { force: true });
+      fs.rmSync(type, { force: true });
+    }
+  });
+
   test("New block asks for the ports, writes a file that builds, builds it when asked and places it", async () => {
     const { uri, session } = await open(GOOD);
     await nodesReady(session, 2);
@@ -1354,6 +1464,36 @@ edges:
       assert.match(fs.readFileSync(path.join(root, "drivers", "my_source", "my_source.cpp"), "utf8"),
         /ctx\.sleep_for\(std::chrono::microseconds\(250\)\)[\s\S]*FW_REGISTER_DRIVER\(my_source,\s+OUTPUTS\(\("n", std::int32_t\)\)\)/);
       assert.equal(built.length, 2);
+
+      // The toolbar's Build is the same build, of the project's package, with nothing asked first
+      const asked = offered.length;
+      await session.probe({ action: "click", selector: "#build" });
+      await until("it failing too", () => built.length, (n) => n === 3);
+      await until("the build's failure", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /fresh_pkg did not build/.test(String(t)));
+      buildFails = false;
+      assert.equal(await session.buildNow(), true);
+      assert.deepEqual(built.slice(2).map((b) => b[1]), ["fresh_pkg", "fresh_pkg"]);
+      assert.equal(await count(session, "#edit-error"), 0, "a build that worked takes the failure away");
+      assert.equal(offered.length, asked);
+
+      // A project never built has no setup script yet: its first build starts from ROS's own, or says why it cannot
+      const ran: (string | undefined)[][] = [];
+      const fails: string[] = [];
+      const steps: BuildSteps = {
+        root, setupScript: path.join(root, "never", "install", "setup.bash"),
+        env: async () => "the setup script does not exist",
+        firstEnv: async () => ({ ROS_DISTRO: "humble" }),
+        output: { appendLine() {}, append() {}, show() {} } as never,
+        confirmBuild: async () => undefined,
+        build: async (workspace, pkg, env) => { ran.push([workspace, pkg, env.ROS_DISTRO]); return { kind: "ended", code: 0, signal: null, stdout: "", stderr: "" }; },
+        tell() {}, openFile: async () => {}, fail: (e) => void fails.push(e),
+      };
+      assert.equal(await buildProject(steps), true);
+      assert.deepEqual(ran, [[path.join(root, "never"), "fresh_pkg", "humble"]]);
+      steps.firstEnv = async () => "the project was never built, and this window has no ROS_DISTRO";
+      assert.equal(await buildProject(steps), false);
+      assert.match(fails[0], /fresh_pkg was not built: the project was never built, and this window has no ROS_DISTRO/);
+      assert.equal(ran.length, 1);
     } finally {
       fs.writeFileSync(xml, xmlBefore);
       fs.rmSync(path.join(extraPrefix, "share"), { recursive: true, force: true });

@@ -193,6 +193,11 @@ function ControlView({ tree, problems, selected, setSelected, focus }: {
     fitted.current = true;
     requestAnimationFrame(() => void flow.fitView({ maxZoom: 1 }));
   }, [tree, flow]);
+  // Bound to something that runs, the key table and the numbers take room from the canvas: the tree is fitted to what is left
+  const bound = useContext(LiveContext) !== null;
+  useEffect(() => {
+    if (fitted.current) requestAnimationFrame(() => void flow.fitView({ maxZoom: 1 }));
+  }, [bound, flow]);
   const at = (e: { clientX: number; clientY: number }) => flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
   const onDragOver = (e: DragEvent) => {
     if (readOnly || !e.dataTransfer.types.includes(PALETTE_DATA)) return;
@@ -707,11 +712,12 @@ function TreeSettingsPanel({ settings, keys, lit }: { settings: TreeSettings; ke
   const syncInputs = keys.filter((k) => k.origin === "inputs" && k.mode === "sync").length;
   const set = (field: "tick" | "slop" | "exact") => (v: string | null) => host.postMessage({ type: "setTree", field, value: v });
   const exact = settings.syncExact === "true";
+  // Only as a problem is pressed: moving the focus after an edit would blur a field that still shows the text of before it
   useEffect(() => {
     if (!lit) return;
     const field = document.getElementById(lit.which === "tick" ? "field-tick-period" : exact ? "field-sync-exact" : "field-sync-slop");
     field?.focus();
-  }, [lit, exact]);
+  }, [lit]);
   return (
     <div className="details tree-details" id="tree-settings">
       <div className="tree-details-kind">tree <span className="tree-details-class">tick and sync</span></div>

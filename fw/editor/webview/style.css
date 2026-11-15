@@ -180,14 +180,18 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
   border-radius: 3px;
 }
 
-.toolbar { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; max-width: 60%; }
+/* The toolbar and, under it, the details of what is selected: one column, so that neither is over the other however
+   short the canvas is. Only the two take the mouse. */
+.side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: calc(100% - 30px); max-height: calc(100% - 30px); pointer-events: none; }
+.side > * { pointer-events: all; }
+.toolbar { position: relative; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; max-width: 60%; }
 .budget { color: var(--vscode-descriptionForeground); font-size: 12px; white-space: nowrap; }
 .budget-over { color: var(--vscode-errorForeground); font-weight: 600; }
 .tool-error { color: var(--vscode-errorForeground); }
 .tool-warning { color: var(--vscode-editorWarning-foreground); }
 .problem-list {
   position: absolute;
-  top: 30px;
+  top: calc(100% + 4px);  /* under the toolbar's last row, however many it has */
   right: 0;
   width: 480px;
   max-height: 300px;
@@ -228,6 +232,7 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .details {
   width: 300px;
   max-height: 420px;
+  min-height: 0;
   overflow-y: auto;
   padding: 8px;
   color: var(--vscode-editorWidget-foreground);
