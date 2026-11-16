@@ -26,8 +26,8 @@ boxes:
       tfm:    { algorithm: tf_maker }
       reset:  { ros: nav_reset_in, service: { name: /nav/reset, timeout: 2s } }
     resources:
-      grid:  { type: nav/Grid, policy: versioned, max_retained_tiles: 100000 }
-      graph: { type: nav/PoseGraph, store: "data://graph/graph.txt", create_if_missing: true, backup_on_open: true, keep: 3 }
+      grid:  { type: ekf_nav/Grid, policy: versioned, max_retained_tiles: 100000 }
+      graph: { type: ekf_nav/PoseGraph, store: "data://graph/graph.txt", create_if_missing: true, backup_on_open: true, keep: 3 }
   mission:
     workers: 2
     on_crash: restart

@@ -99,8 +99,14 @@ export class TreeSession {
   confirmBuild = async (message: string, actions: string[]) => vscode.window.showInformationMessage(message, ...actions);
   build = (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<FwRun> =>
     runFw(["build", "--packages-select", pkg], { cwd: workspace, env, signal, program: "colcon", timeoutMs: BUILD_TIMEOUT_MS });
+  // Where a file opened from this tab goes: a group beside the tab's own, as the graph tab does it. Not beside the
+  // active group: after a first file took the focus that is this tab's group, and the second file would cover the tab.
+  private besideColumn(): vscode.ViewColumn {
+    const own = ([...this.panels].find((p) => p.active) ?? [...this.panels][0])?.viewColumn;
+    return besideOf(own, vscode.window.tabGroups.all.map((g) => g.viewColumn));
+  }
   openFile = async (file: string) => void await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(file)),
-    { viewColumn: besideOf(vscode.window.tabGroups.activeTabGroup.viewColumn, vscode.window.tabGroups.all.map((g) => g.viewColumn)) });
+    { viewColumn: this.besideColumn() });
   // The data view's layout file (D9), as the graph editor keeps its own
   private layoutFile: string;
   private layout: Positions;
@@ -1185,8 +1191,7 @@ export class TreeSession {
     const file = await this.editor.sourceFile(this.doc.uri.fsPath, block.source.file, block.package);
     if (!fs.existsSync(file)) return this.tell(`Source file not found in this workspace: ${file}`);
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
-    const shown = await vscode.window.showTextDocument(doc,
-      { viewColumn: besideOf(vscode.window.tabGroups.activeTabGroup.viewColumn, vscode.window.tabGroups.all.map((g) => g.viewColumn)) });
+    const shown = await vscode.window.showTextDocument(doc, { viewColumn: this.besideColumn() });
     if (block.source.line > 0) {
       const at = new vscode.Position(Math.min(block.source.line, doc.lineCount) - 1, 0);
       shown.selection = new vscode.Selection(at, at);

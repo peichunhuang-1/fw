@@ -117,6 +117,21 @@ function Name({ id, label, className, rename }: { id: string; label: string; cla
     setEditing(true);
     asked.taken();
   }, [asked, id, rename]);
+  // autoFocus is not enough: a node just dropped is hidden until React Flow has measured it, and a hidden field takes no
+  // focus, so what is typed next would go nowhere. Asked again each frame until the field has it.
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!editing) return;
+    let frame = 0, tries = 0;
+    const focus = () => {
+      const el = field.current;
+      if (!el || document.activeElement === el) return;
+      el.focus();
+      if (document.activeElement !== el && ++tries < 120) frame = requestAnimationFrame(focus);
+    };
+    focus();
+    return () => cancelAnimationFrame(frame);
+  }, [editing]);
   if (!editing)
     return <div className={className} title="Double-click to rename" onDoubleClick={(e) => { e.stopPropagation(); ended.current = false; setEditing(true); }}>{label}</div>;
   // Enter ends it as much as leaving the field does; the field going away afterwards counts for nothing
@@ -131,6 +146,7 @@ function Name({ id, label, className, rename }: { id: string; label: string; cla
   };
   return (
     <input
+      ref={field}
       className="name-input nodrag nopan"
       defaultValue={label}
       autoFocus

@@ -184,6 +184,7 @@ test("the layout goes top to bottom in file order, with drop places around child
   assert.equal(nearestSlot(layout, { x: mid.x + 2000, y: mid.y }, null), null, "out of reach");
   const empty = layoutTree(parseTree("version: 1\n", null, [], MANIFEST).tree!);
   assert.deepEqual(empty.slots.map((s) => s.parent), [null]);
+  assert.equal(nearestSlot(empty, { x: 5000, y: 3000 }, null), empty.slots[0], "an empty tree takes its root wherever it is dropped");
 });
 
 // ---- The data view (S6c) ----

@@ -68,8 +68,10 @@
 .data-key-inputs { border-left: 4px solid var(--vscode-charts-green); }
 .data-key-outputs { border-right: 4px solid var(--vscode-charts-orange); }
 .data-key-implicit { border-style: dotted; }
-.data-key-name { font-weight: 600; white-space: nowrap; }
-.data-key-type { color: var(--vscode-descriptionForeground); white-space: nowrap; font-family: var(--vscode-editor-font-family); }
+/* Narrower than a column (DATA_COLUMN, 300): a long type name is cut, not laid over the card in the next column */
+.data-key, .data-resource { max-width: 260px; }
+.data-key-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.data-key-type { color: var(--vscode-descriptionForeground); white-space: nowrap; font-family: var(--vscode-editor-font-family); overflow: hidden; text-overflow: ellipsis; }
 .react-flow__node.selected .data-key, .react-flow__node.selected .data-resource { outline: 2px solid var(--vscode-focusBorder); }
 .data-edge-implied path { stroke-dasharray: 4 3; }
 

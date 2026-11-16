@@ -1,9 +1,9 @@
-#include "types/nav_types.hpp"
+#include "types/pose_graph.hpp"
 
 #include <fstream>
 #include <stdexcept>
 
-namespace nav {
+namespace ekf_nav {
 
 void fw_save(const PoseGraph& g, const std::filesystem::path& file) {
     std::ofstream out(file);
@@ -17,14 +17,4 @@ void fw_load(PoseGraph& g, const std::filesystem::path& file) {
     // Only the count is restored: the poses of an earlier run are in another map frame
 }
 
-void grid_summary(const Grid& g, ekf_nav::msg::GridSummary& out) {
-    out.tiles = g.tiles.size();
-    out.version = g.version;
-    std::uint64_t hits = 0;
-    g.tiles.for_each([&](const std::int64_t&, const Tile& t) {
-        for (auto c : t) hits += c;
-    });
-    out.cells_hit = hits;
-}
-
-}  // namespace nav
+}  // namespace ekf_nav

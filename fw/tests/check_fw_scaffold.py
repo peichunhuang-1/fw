@@ -186,7 +186,7 @@ check('INPUTS(("k", bool, latest)),\n    PERIOD(std::chrono::milliseconds(50))' 
 text = written("clock", "--kind", "algorithm", "--period", "2s", "--output", "y=fw/int32")
 check("PERIOD(std::chrono::seconds(2))" in text and "void clock(std::int32_t& y)" in text, text)
 text = written("tick", "--kind", "driver", "--period", "250us", "--output", "n=fw/int32", folder="drivers")
-check("ctx.sleep_for(std::chrono::microseconds(250))" in text, text)
+check("ctx.sleep_period(std::chrono::microseconds(250))" in text, text)
 # A class: a handler per trigger, one for the sync group and one for the timer, each with every latest and resource
 text = written("hub", "--kind", "algorithm", "--class", "--input", "a=fw/int32", "--input", "b=fw/float64:trigger",
                "--input", "s=fw/int32:sync", "--input", "t=fw/int32:sync", "--input", "k=fw/bool:latest",
@@ -223,7 +223,13 @@ os.makedirs(os.path.join(prefix, "share", "ament_index", "resource_index", "fw_b
 open(os.path.join(prefix, "share", "ament_index", "resource_index", "fw_blocks", "demo"), "w").close()
 os.makedirs(os.path.join(prefix, "share", "demo"))
 json_types = [{"name": "demo/Grid", "wire": None, "cpp": "demo::Grid", "file": "types/grid.hpp", "enum": None},
-              {"name": "demo/Tally", "wire": None, "cpp": "demo::Tally", "file": "algorithms/t/t.cpp", "enum": None}]
+              {"name": "demo/Tally", "wire": None, "cpp": "demo::Tally", "file": "algorithms/t/t.cpp", "enum": None},
+              {"name": "demo::Gains", "wire": None, "cpp": None, "file": None, "enum": None}]
+# Parameters a built block uses: the manifest names no header for them, so the one that declares them is taken
+os.makedirs(os.path.join(own, "params"))
+open(os.path.join(own, "params", "gains.hpp"), "w").write(
+    '#pragma once\n#include "fw/fw.hpp"\nnamespace demo {\nstruct Gains {\n    double k = 1.0;\n};\n}  // namespace demo\n'
+    'FW_PARAMS(demo::Gains,\n          FIELD(k, DEFAULT(1.0)))\n')
 import json
 open(os.path.join(prefix, "share", "demo", "fw_manifest.json"), "w").write(json.dumps({"libraries": [], "types": json_types}))
 env = dict(os.environ, AMENT_PREFIX_PATH=prefix)
@@ -236,6 +242,16 @@ check("const TODO_demo_Tally& t" in text and "stops the build" in text, "a type 
 open(path, "w").write(text.replace("TODO_demo_Tally", "int"))
 ok, err = compiles(path, own)
 check(ok, "the project's own header is on the include path: " + err)
+listed = json.loads(subprocess.run([fw, "types", "--json", "--root", own], capture_output=True, text=True, timeout=30, env=env).stdout)["types"]
+gains = [t for t in listed if t["id"] == "demo::Gains"]
+check(len(gains) == 1 and gains[0]["group"] == "demo" and gains[0]["cpp"] == "demo::Gains" and gains[0]["header"] == "params/gains.hpp", str(gains))
+r = subprocess.run([fw, "scaffold", "tuned", "--kind", "driver", "--input", "params=demo::Gains", "--root", own],
+                   capture_output=True, text=True, timeout=30, env=env)
+path = os.path.join(own, "drivers", "tuned", "tuned.cpp")
+text = open(path).read() if r.returncode == 0 else r.stderr
+check('#include "params/gains.hpp"' in text and "PARAMS(demo::Gains)" in text and "TODO_" not in text, "built parameters keep their header:\n" + text)
+ok, err = compiles(path, own)
+check(ok, "a driver of built parameters compiles: " + err)
 
 # What cannot be
 before = sorted(os.listdir(os.path.join(project, "algorithms")))

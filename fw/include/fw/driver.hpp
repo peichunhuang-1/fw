@@ -41,6 +41,11 @@ public:
     // Sleeps up to d, waking early when the driver is asked to stop. Returns ok() afterwards.
     virtual bool sleep_for(Duration d) = 0;
 
+    // For a loop at a fixed rate: sleeps until one period after the previous call was due (the first call: after
+    // now), so the work of an iteration and a late wake-up do not add to the period. More than one period late, it
+    // starts over from now instead of catching up. Wakes early and returns as sleep_for does.
+    virtual bool sleep_period(Duration period) = 0;
+
     // The end of this driver's data (§4.3): nothing may be emitted afterwards (emit throws); return from run() next
     virtual void eos() = 0;
 

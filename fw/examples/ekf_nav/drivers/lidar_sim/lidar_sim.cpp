@@ -4,22 +4,22 @@
 #include <sensor_msgs/msg/point_cloud2.hpp>
 
 #include "fw/fw.hpp"
-#include "params/nav_params.hpp"
-#include "params/truth.hpp"
+#include "params/sim_params.hpp"
+#include "drivers/truth.hpp"
 
 namespace {
 // A room of 4 walls around the circle, seen from the true pose (body frame)
 void lidar_sim(fw::DriverContext& ctx) {
-    const auto p = ctx.params<nav::SimParams>();
+    const auto p = ctx.params<ekf_nav::SimParams>();
     fw::SystemClock clock;
     std::mt19937 rng(4);
     std::normal_distribution<double> n(0, p->noise);
     const auto period = std::chrono::duration_cast<fw::Duration>(std::chrono::duration<double>(1.0 / p->rate));
     const std::int64_t t0 = clock.now().ns;
     const double wall = p->radius + 5;
-    while (ctx.sleep_for(period)) {
+    while (ctx.sleep_period(period)) {
         const fw::Time stamp = clock.now();
-        const auto tr = nav::truth_at(nav::now_s(stamp.ns - t0), p->radius, p->speed);
+        const auto tr = ekf_nav::truth_at(ekf_nav::now_s(stamp.ns - t0), p->radius, p->speed);
         sensor_msgs::msg::PointCloud2 c;
         c.header.frame_id = "lidar";
         c.height = 1;
@@ -56,4 +56,4 @@ void lidar_sim(fw::DriverContext& ctx) {
 }
 }  // namespace
 
-FW_REGISTER_DRIVER(lidar_sim, PARAMS(nav::SimParams), OUTPUTS(("cloud", sensor_msgs::msg::PointCloud2)));
+FW_REGISTER_DRIVER(lidar_sim, PARAMS(ekf_nav::SimParams), OUTPUTS(("cloud", sensor_msgs::msg::PointCloud2)));

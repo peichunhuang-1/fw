@@ -65,7 +65,10 @@ function(fw_add_blocks)
     add_dependencies(${lib} fw)  # fw's own build: the CLI first
   endif()
   add_custom_command(TARGET ${lib} POST_BUILD
-    COMMAND $<TARGET_FILE:fw::fw> manifest --package ${FW_PACKAGE} --source-dir ${FW_SOURCE_DIR}
+    # The libraries of this build first: a sourced install/ has the older ones of the same names (the package's own
+    # messages), and LD_LIBRARY_PATH is searched before the library's RUNPATH
+    COMMAND sh -c "d=\"$1\"; shift; LD_LIBRARY_PATH=\"$d:$LD_LIBRARY_PATH\" exec \"$@\"" fw_manifest ${CMAKE_CURRENT_BINARY_DIR}
+            $<TARGET_FILE:fw::fw> manifest --package ${FW_PACKAGE} --source-dir ${FW_SOURCE_DIR}
             -o ${manifest} $<TARGET_FILE:${lib}>
     BYPRODUCTS ${manifest}
     COMMENT "fw: manifest of ${FW_PACKAGE}"

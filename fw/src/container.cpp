@@ -4330,7 +4330,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 std::lock_guard<std::mutex> clk(calls_mu);
                 if (!pending.empty()) due = std::min(due, pending.begin()->first);
             }
-            timer_cv.wait_until(lk, due, [this] { return timer_stop || timer_kick; });
+            // Not waited for when already due: a wait with a deadline in the past may still take a timer tick
+            if (due > Steady::now()) timer_cv.wait_until(lk, due, [this] { return timer_stop || timer_kick; });
             if (timer_stop) break;
             timer_kick = false;  // a kick (a new call, a restart, the clock moved) re-evaluates everything below
             lk.unlock();
@@ -4719,6 +4720,18 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             core_->stop_cv.wait_for(lk, d, [this] { return !core_->sources_on.load(); });
             return ok();
         }
+        bool sleep_period(Duration period) override {
+            const SteadyTime now = Steady::now();
+            if (!due_set_) due_ = now, due_set_ = true;
+            due_ += period;
+            if (due_ + period < now) due_ = now;  // more than a period late: from now, nothing is caught up
+            // Not waited for when already due: a wait with a deadline in the past may still take a timer tick
+            if (due_ > now) {
+                std::unique_lock<std::mutex> lk(core_->stop_mu);
+                core_->stop_cv.wait_until(lk, due_, [this] { return !core_->sources_on.load(); });
+            }
+            return ok();
+        }
         const BlockDescriptor& descriptor() const override { return *b_->desc; }
         void eos() override {
             if (b_->eos_called.exchange(true)) return;
@@ -4771,6 +4784,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     private:
         std::shared_ptr<Core> core_;
         BlockRt* b_;
+        SteadyTime due_{};  // sleep_period: when the current period ends
+        bool due_set_ = false;
     };
 
     // Filesystem plugins (§4.8): their callbacks get this context; they send from configure or their own threads

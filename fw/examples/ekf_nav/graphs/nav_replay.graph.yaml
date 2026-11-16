@@ -5,7 +5,7 @@ use_sim_time: true
 boxes:
   est:
     workers: 3
-    stop_timeout: 60s
+    stop_timeout: 20s
     tap_record: true
     blocks:
       bag: { driver: sense_bag, file: bags://drive.mcap,
@@ -20,8 +20,8 @@ boxes:
       export: { algorithm: map_export }
       tfm:    { algorithm: tf_maker }
     resources:
-      grid:  { type: nav/Grid, policy: versioned, max_retained_tiles: 100000 }
-      graph: { type: nav/PoseGraph, store: "data://graph/replay.txt", create_if_missing: true }
+      grid:  { type: ekf_nav/Grid, policy: versioned, max_retained_tiles: 100000 }
+      graph: { type: ekf_nav/PoseGraph, store: "data://graph/replay.txt", create_if_missing: true, backup_on_open: true, keep: 3 }
   mission:
     workers: 2
     tap_record: true
@@ -30,6 +30,7 @@ boxes:
       mission: { tree: trees/mission.tree.yaml }
   io:
     workers: 1
+    priority: { nice: 10 }
     blocks:
       ros: { ros: nav_ros_out, topics: { pose: /nav/pose, status: /nav/status, map: /nav/map, cmd: /nav/cmd_vel } }
       tf:  { ros: nav_tf }
@@ -58,5 +59,5 @@ edges:
   - mission.charging -> bat.charging
   - mission.cmd   -> ros.cmd
 taps:
-  - { output: ekf.status, record: true }
+  - { output: ekf.status, record: true, publish: true }
   - { trace: mission, record: true, checkpoint: 2s }

@@ -228,6 +228,49 @@ for sig in [signal.SIGTERM, signal.SIGHUP] + ([signal.SIGKILL] if sys.platform.s
     subprocess.run(["pkill", "-KILL", "-f", "fw_container.*" + re.escape(project)])
     time.sleep(0.5)
 
+# Ctrl-C at a terminal: the terminal signals its foreground group, which ros2 launch and the boxes are not in. ros2
+# launch must pass on the SIGINT fw launch forwards, not take it as delivered and wait for its timeout to end them.
+import pty
+import select
+
+pid, tty = pty.fork()
+if pid == 0:
+    os.execve(fw, [fw, "launch", graph], env)
+seen = b""
+
+
+def read_tty(seconds):
+    global seen
+    end = time.time() + seconds
+    while time.time() < end:
+        if select.select([tty], [], [], 0.2)[0]:
+            try:
+                seen += os.read(tty, 65536)
+            except OSError:  # the terminal's other side closed: fw launch ended
+                return False
+    return True
+
+
+end = time.time() + 30
+while time.time() < end and boxes_running() < 2:
+    read_tty(0.2)
+check(boxes_running() >= 2, "the graph runs at a terminal")
+read_tty(1.0)
+os.write(tty, b"\x03")
+end = time.time() + 40
+while time.time() < end and read_tty(0.2):
+    pass
+try:
+    os.waitpid(pid, os.WNOHANG)
+except ChildProcessError:
+    pass
+left = boxes_running()
+text = seen.decode(errors="replace")
+check(left == 0 and "escalating" not in text and text.count("process has finished cleanly") == 2,
+      "Ctrl-C at a terminal stops the boxes by SIGINT (%d left):\n%s" % (left, text[-2500:]))
+subprocess.run(["pkill", "-KILL", "-f", "fw_container.*" + re.escape(project)])
+time.sleep(0.5)
+
 # The graph changed after the launch file was written: the boxes refuse to start
 open(graph, "w").write(graph_text + "# changed\n")
 r = subprocess.run(["ros2", "launch", launch], capture_output=True, text=True, env=env, timeout=60)

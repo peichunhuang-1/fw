@@ -68,8 +68,30 @@ void clear() {
 
 constexpr std::int64_t ms_ns = 1000000;
 
+
+// Wall time: what a 200 Hz loop really gives
+std::atomic<int> rate_n{0}, wall_n{0};
+std::atomic<std::int64_t> after_stall_ns{0};
+void rate_drv(fw::DriverContext& ctx) {
+    while (ctx.sleep_period(5ms)) ++rate_n;
+}
+void stall_drv(fw::DriverContext& ctx) {  // 10 ms periods; one iteration takes three of them
+    if (!ctx.sleep_period(10ms)) return;
+    std::this_thread::sleep_for(35ms);
+    const auto a = std::chrono::steady_clock::now();
+    for (int k = 0; k < 3; ++k)
+        if (!ctx.sleep_period(10ms)) return;
+    after_stall_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - a).count();
+    while (ctx.sleep_for(5ms)) {
+    }
+}
+void wall_tick() { ++wall_n; }
+
 }  // namespace
 
+FW_REGISTER_DRIVER(rate_drv, OUTPUTS(("out", int)));
+FW_REGISTER_DRIVER(stall_drv, OUTPUTS(("out", int)));
+FW_REGISTER_ALGORITHM(wall_tick, PERIOD(5ms));
 FW_REGISTER_ALGORITHM(plain_tick, OUTPUTS(("out", int)), PERIOD(10ms));
 FW_REGISTER_ALGORITHM_CLASS(Catch, OUTPUTS(("out", int)), ON_PERIOD(100ms, &Catch::on_tick, catchup, EMITS("out")));
 FW_REGISTER_ALGORITHM(stamp_sink, INPUTS(("x", int, trigger, QUEUE(256, drop_oldest))));
@@ -211,6 +233,40 @@ TEST_CASE(warns_without_clock) {
     std::this_thread::sleep_for(1200ms);
     CHECK(b.logs.count("use_sim_time is on but /clock has not been received") == 1);  // once
     b.c->shutdown();
+}
+
+TEST_CASE(a_fixed_rate_holds_in_wall_time) {
+    // sleep_period and PERIOD wait for a time, not for a duration: a late wake-up (1-2 ms each in a VM without
+    // high-resolution timers) does not lower the rate. Waiting 5 ms each time gives about 150 /s there
+    fw::GraphSpec g;
+    g.add("d", "rate_drv").add("w", "wall_tick");
+    Logs logs;
+    fw::Container c(g, fw::Container::Options{nullptr, logs.sink()});
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    std::this_thread::sleep_for(200ms);  // started
+    const int d0 = rate_n, w0 = wall_n;
+    const auto a = std::chrono::steady_clock::now();
+    std::this_thread::sleep_for(1000ms);
+    const int d = rate_n - d0, w = wall_n - w0;
+    const double want = std::chrono::duration<double>(std::chrono::steady_clock::now() - a).count() * 200;
+    std::printf("  200 Hz for %.0f periods: sleep_period %d, PERIOD %d\n", want, d, w);
+    CHECK(d >= want * 0.95 && d <= want + 2);
+    CHECK(w >= want * 0.90 && w <= want + 2);  // PERIOD skips a tick that is a whole period late
+    c.shutdown();
+}
+
+TEST_CASE(sleep_period_does_not_catch_up) {
+    // 35 ms into a 10 ms period: the next call starts over from now and returns, the two after wait a period each
+    fw::GraphSpec g;
+    g.add("d", "stall_drv");
+    Logs logs;
+    fw::Container c(g, fw::Container::Options{nullptr, logs.sink()});
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    for (int k = 0; k < 100 && !after_stall_ns; ++k) std::this_thread::sleep_for(10ms);
+    const double ms = static_cast<double>(after_stall_ns) / 1e6;
+    std::printf("  three periods after the stall: %.1f ms\n", ms);
+    CHECK(ms >= 18 && ms < 40);  // caught up, it would be about 5 ms
+    c.shutdown();
 }
 
 int main() { return fwtest::run_all(); }

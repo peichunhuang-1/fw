@@ -109,6 +109,9 @@ const within = (path: number[], of: number[]) => path.length >= of.length && of.
 // The nearest place to drop at (flow coordinates), within reach; for a node being moved, none inside it and none that
 // leaves it where it is
 export function nearestSlot(layout: TreeLayout, at: { x: number; y: number }, moving: number[] | null, reach = 160): Slot | null {
+  // A tree with no root has one place, and whatever is dropped becomes the root wherever it is let go: the canvas says
+  // "drag a node here" in its middle, and the place itself is at the origin, which need not be in view
+  if (!moving && layout.slots.length === 1 && layout.slots[0].parent === null) return layout.slots[0];
   let best: Slot | null = null;
   let bestDistance = reach;
   for (const s of layout.slots) {

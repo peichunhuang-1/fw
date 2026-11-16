@@ -18,7 +18,7 @@ namespace {
 
 void fake_imu(fw::DriverContext& ctx) {
     fw::SystemClock clock;
-    while (ctx.sleep_for(std::chrono::milliseconds(5))) {  // 200 Hz until deactivate
+    while (ctx.sleep_period(std::chrono::milliseconds(5))) {  // 200 Hz until deactivate
         ctx.emit("imu", ImuSample{1.0}, clock.now());     // constant 1 m/s^2
     }
 }

@@ -154,7 +154,10 @@ int run_launch(const std::string& file) {
     close(fd);
     setenv("FW_LAUNCH_STATUS", status_path, 1);
     setenv("FW_LAUNCH_PID", std::to_string(getpid()).c_str(), 1);  // the boxes report it: the editor stops us by it (§4.9)
-    const char* args[] = {"ros2", "launch", file.c_str(), nullptr};
+    // --noninteractive: at a terminal, ros2 launch takes a Ctrl-C as already delivered to its processes by the
+    // terminal and sends them nothing until its timeout. Here they are in its group, not the terminal's, and the
+    // SIGINT is the one we forward, so it has to pass it on.
+    const char* args[] = {"ros2", "launch", "--noninteractive", file.c_str(), nullptr};
     // The child gets SIGINT / SIGTERM back at their defaults (a shell starts background jobs with SIGINT ignored,
     // and ros2 launch (Python) would then ignore the forwarded stop) and its own process group.
     int e = 0;
@@ -649,7 +652,7 @@ const char* kExampleCount = R"(// An example finite driver (§4.7): counts to 20
 namespace {
 void example_count(fw::DriverContext& ctx) {
     for (int k = 1; k <= 20; ++k) {
-        if (!ctx.sleep_for(std::chrono::milliseconds(100))) return;  // stopped: not the end of the data
+        if (!ctx.sleep_period(std::chrono::milliseconds(100))) return;  // stopped: not the end of the data
         ctx.emit("n", k, fw::Time{static_cast<std::int64_t>(k) * 100000000});
     }
     ctx.eos();  // a finite driver ends with EOS
@@ -666,7 +669,7 @@ const char* kExamplePulse = R"(// An example driver (§4.7): a value every 500 m
 
 namespace {
 void example_pulse(fw::DriverContext& ctx) {
-    for (int k = 1; ctx.sleep_for(std::chrono::milliseconds(500)); ++k)
+    for (int k = 1; ctx.sleep_period(std::chrono::milliseconds(500)); ++k)
         ctx.emit("n", k, fw::Time{static_cast<std::int64_t>(k) * 500000000});
 }
 }  // namespace
@@ -1145,7 +1148,20 @@ std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::str
             add(std::move(r));
         }
     }
-    declared_types(root, own, add);
+    // A built type of this project whose manifest row names no header (FW_PARAMS records none) takes what its
+    // declaration gives, so a block scaffolded after the build includes it as one scaffolded before does
+    std::map<std::string, std::size_t> headerless;
+    for (std::size_t i = 0; i < rows.size(); ++i)
+        if (rows[i].source == "package" && rows[i].group == own && rows[i].header.empty()) headerless[rows[i].id] = i;
+    declared_types(root, own, [&](TypeRow r) {
+        if (const auto it = headerless.find(r.id); it != headerless.end()) {
+            TypeRow& built = rows[it->second];
+            if (built.cpp.empty()) built.cpp = r.cpp;
+            built.header = r.header;
+        } else {
+            add(std::move(r));
+        }
+    });
     ros_message_types(rows, seen);
     for (const auto& [pkg, t] : later) {  // a .msg type no prefix has (the environment changed since the build)
         const std::string id = t["name"].as<std::string>();
@@ -1219,7 +1235,7 @@ std::string scaffold_text(const std::string& name, bool driver, bool as_class, c
         std::string params = inputs.empty() ? "" : "    // Its parameters: ctx.params<" + types.cpp(inputs[0].type) + ">()\n";
         std::string send;
         for (const auto& o : outputs) send += "    // ctx.emit(\"" + o.name + "\", value, stamp);\n";
-        body = "void " + name + "(fw::DriverContext& ctx) {\n" + params + send + "    while (ctx.sleep_for(" +
+        body = "void " + name + "(fw::DriverContext& ctx) {\n" + params + send + "    while (ctx.sleep_period(" +
                (period.empty() ? "std::chrono::milliseconds(100)" : period) +
                ")) {\n        // TODO: read the source and send what it gives\n    }\n}\n";
     } else if (as_class) {

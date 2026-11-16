@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <random>
 
-namespace nav {
+namespace ekf_nav {
 struct Truth {
     double x, y, yaw, v, w;
 };
@@ -14,4 +14,4 @@ inline Truth truth_at(double t, double radius, double speed) {
     return {radius * std::cos(a), radius * std::sin(a), a + M_PI / 2, speed, w};
 }
 inline double now_s(std::int64_t ns) { return static_cast<double>(ns) * 1e-9; }
-}  // namespace nav
+}  // namespace ekf_nav
