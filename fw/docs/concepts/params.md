@@ -52,7 +52,7 @@ FW_PARAMS(ekf_nav::EkfParams,
 | `DESC("...")` | 說明文字，顯示於編輯器 |
 | `KEY("name")` | YAML 中的鍵名與成員名稱不同時使用 |
 
-有兩點需要留意。第一，struct 成員的初始值（如 `rate = 100`）**不算預設值**；沒有 `DEFAULT` 的欄位在 YAML 中必須提供，否則載入失敗。上例的 `rate` 即是如此，所以每個感測器的參數檔都要寫出取樣率。第二，`FW_PARAMS` 必須寫在全域範圍，struct 本身則可以位於 namespace 之內，此時以完整名稱引用。若把 `FW_PARAMS` 寫進 namespace，編譯器會報出 `explicit specialization of non-template '...::fw::TypeName'`。
+有兩點需要留意。第一，struct 成員的初始值（如 `rate = 0`）**不算預設值**；沒有 `DEFAULT` 的欄位在 YAML 中必須提供，否則載入失敗。上例的 `rate` 即是如此，所以每個感測器的參數檔都要寫出取樣率。第二，`FW_PARAMS` 必須寫在全域範圍，struct 本身則可以位於 namespace 之內，此時以完整名稱引用。若把 `FW_PARAMS` 寫進 namespace，編譯器會報出 `explicit specialization of non-template '...::fw::TypeName'`。
 
 欄位可以是數值、`bool`、`std::string`、`std::array<T, N>`、`std::vector<T>`，或另一個 `FW_PARAMS` 結構（在 YAML 中寫成巢狀的 map）。
 

@@ -44,7 +44,7 @@
 | `input_timeout` | `trigger`、`sync` 埠 | `{ 埠: 2s }`；超過此時間沒有資料時轉為 degraded，資料恢復後回到 ok |
 | `on_error` | | 見下 |
 | `restart_backoff`、`max_restarts`、`restart_window` | `on_error: restart` | 意義同框的設定；`restart_backoff` 必填 |
-| `topics` | ROS 邊界、mcap driver | 第 12.3、[重播](../concepts/recording.md#重播) |
+| `topics` | ROS 邊界、mcap driver | [ROS topic](../concepts/boxes-ros.md#ros-topic)、[重播](../concepts/recording.md#重播) |
 | `service` | ROS service | [ROS service 與 TF](../concepts/boxes-ros.md#ros-service-與-tf) |
 | `file` | mcap driver | `bags://x.mcap` 或清單 |
 | `init`、`op` | 內建 block | [內建 block](../concepts/builtin-blocks.md) |
@@ -77,7 +77,7 @@ ROS 邊界 block 與宣告了 `RESTART_PROCESS` 的 block 不可設定 `restart`
 | `max_retained_tiles` | 限 `versioned`（[versioned 與 copy-on-write 型別](../concepts/resources.md#versioned-與-copy-on-write-型別)） |
 | `store` | `data://` 路徑（[存檔與載入](../concepts/resources.md#存檔與載入)） |
 | `plugin` | `data://` 路徑；有此鍵即為 `fw::File`（[fw::File](../concepts/resources.md#fwfile)） |
-| `create_if_missing`、`backup_on_open`、`keep` | 第 8.6、[fw::File](../concepts/resources.md#fwfile) |
+| `create_if_missing`、`backup_on_open`、`keep` | [存檔與載入](../concepts/resources.md#存檔與載入)、[fw::File](../concepts/resources.md#fwfile) |
 | `after_crash`、`copy_on_open`、`validate` | 限 `fw::File` |
 
 **連線（`edges`）**

@@ -1,9 +1,9 @@
 # 機器人開發框架計畫（以 ROS 2 為底層）
 
-> 狀態：M1–M9 與 2026-11-13 的審視修正皆已結案，程式碼於 `fw/`（詳見 §0.1）
+> 狀態：M1–M9、2026-11-13 的審視修正與 2026-11-16 的程式碼審視皆已結案，程式碼於 `fw/`（詳見 §0.1）
 > 底層：ROS 2 Humble（Ubuntu 22.04，arm64 / amd64；之後可遷移至 Jazzy）
 > 主要語言：C++17（GCC 11）
-> 最後整理：2026-11-14
+> 最後整理：2026-11-16
 
 本文件是 fw 的設計規格、開發紀錄與交接文件，三者合一。規則以本文件為準；與程式或教學不一致時，先視為本文件或程式的錯誤來處理，不要默默擇一。
 
@@ -11,7 +11,7 @@
 
 ## 0. 交接摘要
 
-### 0.1 現況（2026-11-14）
+### 0.1 現況（2026-11-16）
 
 | 項目 | 狀態 |
 |---|---|
@@ -21,6 +21,7 @@
 | 使用文件 | 2026-11-15 拆成 `fw/docs/` 下的範例教學（依序）、概念與參考，入口 `fw/docs/README.md`；範例專案 `fw/examples/ekf_nav/` |
 | 介面改進第一批 | 2026-11-14 實作（§6「介面改進第一批」），已 commit 2026-11-15；教學的截圖尚未重截 |
 | 介面改進第二批 | 2026-11-15 實作（§6「介面改進第二批」），已 commit 2026-11-15；教學的截圖尚未重截 |
+| 2026-11-16 程式碼審視 | 已結案（§6「程式碼審視」）：風格、重複程式、`fw_agent` 連線上的幾個缺陷；功能與架構沒有變動 |
 | 尚未開始的功能 | effector、編輯器的參數表單、GPU 資源預算、多機、批次處理（§6 末的 TODO）。動工前先討論設計 |
 | 未結事項 | §8：待決事項、審視留下的小項、「可能的 bug」表 |
 
@@ -47,7 +48,7 @@
 | 附錄 A–D | 註冊 API、圖描述檔的鍵、載入時檢查、實作約定 |
 | 附錄 E | ORB-SLAM3 移植筆記（另一個專案的工作，使用者自行進行中） |
 
-§4 與 §5 中帶日期的「補定」是該日加入的規則，效力與其他規則相同。§4.13 的實作規則與 §6 的里程碑是當時的紀錄，其中提到的 `usage.md`、`api_guide.md`、`orbslam3_tutorial.md` 已於 2026-11-14 合併為 `fw/docs/tutorial.md`，舊檔可由 git 歷史取回（最後存在於 commit `880163e`）。
+§4 與 §5 中帶日期的「補定」是該日加入的規則，效力與其他規則相同。§4.13 的實作規則與 §6 的里程碑是當時的紀錄，其中提到的 `usage.md`、`api_guide.md`、`orbslam3_tutorial.md` 已於 2026-11-14 合併為 `fw/docs/tutorial.md`（舊檔最後存在於 commit `880163e`），`tutorial.md` 又於 2026-11-15 拆成 `fw/docs/` 下的 `example/`、`concepts/`、`reference/`（commit `e6a87c4`）；紀錄中的章節編號指的是當時的檔案，可由 git 歷史取回。
 
 相關的線上文件（皆早於 M8，內容未再更新）：
 
@@ -67,6 +68,9 @@
 | 錄製與 session | `fw/src/ros/tap_recorder.cpp`、`fw/src/rec.cpp` |
 | 行程框的監看與重啟 | `fw/tools/fw_container.cpp` |
 | 參數暫存、崩潰紀錄、控制通道 | `fw/tools/fw_agent.cpp`、`fw/src/agent.cpp`、`fw/src/pending.cpp` |
+| 檔案的原子寫入、資料檔的備份與還原 | `fw/src/data_file.cpp`（`data::atomic_write` 是唯一的實作，`pending.cpp` 與 `ros/fs_writers.cpp` 都呼叫它） |
+| 參數檔與 plugin 檔案的監看 | `fw/src/file_watch.cpp` |
+| 各函式庫與工具共用的文字輔助（讀檔、JSON 字串） | `fw/src/text.hpp`（只有標頭，`fw::internal`） |
 | CLI、`fw new`、`fw scaffold` | `fw/tools/fw.cpp` |
 | 註冊巨集與公開標頭 | `fw/include/fw/` |
 | 專案的建置（`fw_add_blocks`） | `fw/cmake/FwBlocks.cmake` |
@@ -74,7 +78,7 @@
 | 打包、映像、驗收 | `fw/docker/` |
 | 編輯器 | `fw/editor/`（主體 `src/graph_editor.ts`、`graph_run.ts`；畫布 `webview/main.tsx`、樹分頁 `webview/tree.tsx`） |
 | viewer | `fw/viewer/`（`src/core/` 下的 `replay.ts`、`live.ts`、`bt.ts`、`mcap.ts`、`agent_stream.ts`） |
-| 測試 | `fw/tests/`（`test_*.cpp` 為 ctest；`check_*.py` 為端對端） |
+| 測試 | `fw/tests/`（`test_*.cpp` 為 ctest；`check_*.py` 為端對端；`fixtures/agent_messages.json` 是 `fw_agent` 送給 editor、viewer 的訊息欄位，三邊的測試都與它比對） |
 | 量測程式（Release，不是 ctest） | `fw/bench/`（`bench_fusion`、`bench_hot`、`bench_send`） |
 
 ### 0.4 建置與驗證
@@ -92,13 +96,14 @@
 | 手動看畫面 | 依 `fw/editor/test/manual/README.md`；兩個擴充功能一起試時 `code --extensionDevelopmentPath="$PWD/fw/editor" --extensionDevelopmentPath="$PWD/fw/viewer" <專案>` |
 | 基底映像 `fw-humble:0.1.0` | `fw/docker/build_base.sh`（含 `.deb`、兩個 `.vsix`），`fw/docker/accept_base.sh` 驗收。改了框架或擴充功能後要重建，既有專案再 `Dev Containers: Rebuild Container` 並清掉 `build install log` |
 | `.deb` 打包與驗收 | `fw/docker/package.sh`、`fw/docker/accept.sh`（在乾淨的 `ros:humble-ros-base` 內；執行時一律指定 `--platform`） |
-| 教學的範例 | 在 `fw-humble:0.1.0` 內對 `fw/examples/ekf_nav` 執行 `colcon build`、四張圖的 `fw check`，並照教學第 14 章錄製、重播、評估一次 |
+| 教學的範例 | 在 `fw-humble:0.1.0` 內對 `fw/examples/ekf_nav` 執行 `colcon build`、四張圖的 `fw check`，並照範例教學的最後一步（`fw/docs/example/10-replay.md`）錄製、重播、評估一次 |
 
 要注意的事：
 
 - 測試與 ctest 一律加逾時，步驟以 `&&` 串接；macOS 沒有 `timeout` 指令。
 - 版本號寫在 `fw/CMakeLists.txt`、`fw/editor/package.json`、`fw/viewer/package.json`，三者必須相同，`build_base.sh` 會檢查。
 - 測試失敗一次、重跑就通過時，先保留 `Testing/Temporary/LastTest.log`，再記入 §8「可能的 bug」，不要當成雜訊。
+- 改了 `fw_agent` 送給 editor、viewer 的訊息欄位（`fw/tools/fw_agent.cpp`、`Container::stats_json`）時，`agent` 測試會指出與 `fw/tests/fixtures/agent_messages.json` 不同；確認是有意的修改後以 `FW_WRITE_AGENT_FIXTURE=1 ./test_agent` 重寫它，再讓 `fw/editor`、`fw/viewer` 的 `npm run test:unit` 指出 TypeScript 型別（`agent_client.ts`、`agent_stream.ts`）要跟著改的欄位。fixture 沒有涵蓋的部分：`remote_in`、`remote_out`、`calls`、`taps`、`resources`、`trees` 的元素，`Tappable.period`，框與 agent 之間的訊息，以及 TypeScript 送往 C++ 的請求。
 - 長時間測試的做法見 §6「審視與長測」：以 `ekf_nav` 反覆執行「建置 → 現場執行並錄製 → 改參數 → 重播評估 → 強制終止 → 修復錄製檔」的循環，並監看各框的記憶體、執行緒與 fd。
 
 ### 0.5 工作方式
@@ -142,7 +147,8 @@
 | 框架的 tick 時間 | 以系統時鐘標記；測試中供 `--at` 使用的資料時間戳記也要用系統時鐘 |
 | 新增範例 block | `fw/tests/check_manifest_ros.py` 的清單要一併更新 |
 | Humble 的 `ros2 launch` | 只有 SIGINT 會依序停止子行程；SIGTERM 會留下所有框（§5「`fw launch` 的停止」） |
-| GitNexus | `fw/tools/fw.cpp` 的多數符號 impact 分析回報 UNKNOWN，要再以文字搜尋確認 |
+| GitNexus | `fw/tools/fw.cpp` 的多數符號 impact 分析回報 UNKNOWN，要再以文字搜尋確認。標頭只索引 `.hpp` / `.hh` / `.hxx`，`.inl` 不在索引內，所以 `container.cpp` 沒有拆成 `.inl` |
+| macOS 的檔案系統不分大小寫 | 只改大小寫的改名（`ekf/` → `Ekf/`）git 不會察覺，索引留著舊名；Linux 上取出的就是舊名。改名要用 `git mv` 分兩步，或 `git rm --cached` 後重新 `git add` |
 
 ---
 
@@ -878,6 +884,7 @@ ROS 2 topic 只能傳遞以 `.msg` 定義、有序列化程式碼的型別。以
 - **熱更新的實作**（M4 S2 定案）：
   - 每個行程框一條監看執行緒（一般排程，不影響即時性），從 configure 到 cleanup 都監看；inactive 時照常更新 latest 值（不觸發處理），activate 後 block 即拿到最新值
   - **以「寫入已完成」的事件判斷，不靠等待時間**：Linux 監看檔案所在的資料夾（編輯器「寫暫存檔再改名」後原檔已不存在），只在 `IN_CLOSE_WRITE`（寫入者關檔）與 `IN_MOVED_TO`（改名完成）時讀檔，寫多久都不影響；檔案經 symlink 放在其他磁碟時，連結與實際檔案的資料夾都監看。讀檔前後各取一次大小與修改時間，不同即表示讀的期間被改了而重讀（相同不代表沒改）。**不以大小、修改時間、inode 判斷內容是否改變**：Linux 的檔案時間粗粒度，同一個 tick 內寫入相同大小的新內容，三者全都不變（M4 S5 發現並修正）。監看在 plugin 讀檔**之前**就開始，configure 結束前收到的事件先記下，configure 完成後補送，因此讀檔之後的變更不會漏掉。macOS（只用於開發）沒有關檔事件，輪詢 500 ms，連續兩次大小與修改時間不變才讀
+    - 2026-11-16 補定（程式碼審視 B2）：資料夾加不進 inotify 時（資料夾還不存在，或使用者的 watch 用完，後者 `errno` 為 `ENOSPC`），不再無聲地失去熱更新：stderr 印出 `fw: <路徑> is checked for changes every 500 ms instead of being watched: <原因>`（`ENOSPC` 時附上調高 `fs.inotify.max_user_watches` 的提示），該路徑改為每 500 ms 輪詢，大小與修改時間連續兩次相同才視為寫完（與 macOS 的做法相同）。其餘路徑照常走 inotify。測試：`reload` 的 `a_file_whose_folder_cannot_be_watched_is_polled`
   - 剩下框架擋不住的情況（文件說明）：寫入工具分多次「開檔、寫、關檔」才寫完，而中間某次關檔時內容恰為合法但不完整的 YAML，中間值可能被套用；建議原子存檔，`fw params set` / commit 由 `fw_agent` 寫檔，一律原子寫入
   - 同一檔案只解析一次（以檔案內容為快取鍵），各片段共用；每個 plugin 實例只比對自己的片段（標準文字比對，只改註解或排版不重送），有變才送
   - 失敗（使用者直接改檔）：YAML 語法錯或驗證不過時保留舊值、該實例轉 degraded 並附所有錯誤（含行列號）；檔案被刪除時保留舊值、轉 degraded；改好或重新出現後恢復並送出新值。同一組錯誤只記一次日誌
@@ -1133,7 +1140,7 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
     - extension 隨映像提供：`devcontainer.json` 的 `extensions` 指向映像內的 `.vsix`，不需要 marketplace。本機視窗要用「fw: New project」時則手動安裝同一個 `.vsix`
     - 「fw: New project」問資料夾與名稱：`PATH` 上有 `fw` 就用它，否則 `docker run --user <本機使用者> <映像> fw new`，兩者都沒有時明確報錯；成功後開啟該資料夾，是否 Reopen in Container 由使用者決定
     - 專案資料夾本身就是 colcon 的工作區（在其中 `colcon build`，`fw.setupScript` 預設的 `install/setup.bash` 即在此）。開啟容器時不自動建置
-    - 專案的 `.gitignore` 排除 `.fw/`（這台機器的暫存參數、歷史與執行輸出）與 `graphs/__pycache__/`。`runArgs` 不含 `SYS_PTRACE`，要用 gdb 時自行加入（`fw/docs/usage.md`）
+    - 專案的 `.gitignore` 排除 `.fw/`（這台機器的暫存參數、歷史與執行輸出）與 `graphs/__pycache__/`。`runArgs` 不含 `SYS_PTRACE`，要用 gdb 時自行加入（`fw/docs/reference/debugging.md`）
 - **分發**：M6 為本地建置的基底映像與 `.vsix`。預計供內部團隊使用，registry 與 extension 上架方式待定（§8）
 
 ### 4.10 融合
@@ -1200,6 +1207,8 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
 - 其他程式要對圖內演算法下指令（結束建圖、全域定位等），經 `ros_service_in` 呼叫圖內 `SERVES` 的 block（§4.3、§4.7），屬資料流的一部分，不是控制介面
 - **`fw_agent`**：每台機器一個常駐程式；以 unix socket 與本機各 `fw_container`、CLI、編輯器溝通；負責參數 YAML、`.fw/pending/`、`.fw/history/`（為唯一寫入者；圖描述檔由 VS Code 或手動編輯，資料檔由容器內的 plugin 寫入，見 §4.8）、崩潰紀錄，以及在編輯器與容器之間轉發統計與 tap 開關；不開啟行程（啟停見 §4.9，重啟見 §5）。目前只支援單機
 - **agent 的輸出不阻塞**（M6 定案）：agent 只有一條執行緒，每個客戶端有獨立的發送緩衝；未送出的資料超過 1 MiB 時略過統計（下一秒有新的），超過 16 MiB 即斷線，慢的客戶端不影響其他連線。等待容器回覆 `checked` 也不阻塞迴圈
+  - 2026-11-16 補定（程式碼審視 B4）：二進位 frame 的長度欄位要檢查。長度小於 12（frame 的固定欄位）或內容超過 16 MiB（`kStreamBudget`，框端每個 channel 的預算，不會有更大的 frame）時，`take_message` 把訊息標為 `broken`，`fw_agent` 關閉該連線；viewer 的 `FrameParser.push` 同樣以 16 MiB 為上限，超過時回傳 `false`，`AgentStream` 關閉 socket 後照一般斷線處理。在此之前，一個壞的長度會讓接收端一直等資料並無限累積緩衝
+  - 2026-11-16 補定（程式碼審視，最先修正的幾項）：框端 `AgentLink` 的連線執行緒把一則訊息的整個處理包在 `try` 內（yaml-cpp 與 `std::sto*` 只能丟例外），格式不對的訊息只記到 stderr 並略過；先前例外會穿出執行緒，讓整個行程框結束。`propose()` 送出期間持有連線的 `shared_ptr`，重連不會讓它寫到已關閉的 fd。editor 的 `AgentClient.close()` 會讓還在等回覆的請求以錯誤結束，不再懸著
 - **統計推送**（M6 定案）：容器只在有編輯器訂閱時才每秒推送；`hello` 帶 pid、圖檔路徑、圖的 sha256、`FW_LAUNCH_PID`，agent 重啟後依容器重新連線的 `hello` 重建狀態。tap 開關轉給 `set_tap` / `set_resource_tap`，被拒時原樣傳回原因
   - **協定**（M6 S2 定案）：編輯器送 `subscribe`（回覆帶目前的框：`box`、`pid`、`graph`、`sha256`、`launch_pid`）/ `unsubscribe`、`tap {pid, output | resource, record, publish, period_s}`；框以 pid 指定（不同專案的框可能同名）。訂閱者另收到推送 `stats {box, pid, state, stats}`、`box_up {info}`、`box_down {box, pid, crashed, crash}`（`crash` 只在崩潰時附上，內容同崩潰紀錄）、`crashes_cleared {graph}`、`pending_changed {root}`（S6d）；訂閱回覆另帶 `crashes`（最舊的在前）；推送有 `op`、回覆沒有，回覆仍依請求順序。`stats` 含 `BoxStats` 全部欄位（健康狀態在內，時間以 ns 為單位、欄位名加 `_ns`），`state` 為 lifecycle 狀態；agent 不解析、原樣轉發。訂閱不分專案，由 extension 依 `graph` 篩選
 - **`fw_agent` 的啟動與存活**（M4 S3 定案）：
@@ -2515,6 +2524,38 @@ M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 bloc
 | viewer：型別檢查、單元測試、VS Code suite | 通過 |
 | 隨機圖測試 `eos_fuzz`、`ros_eos_fuzz`，搭配 `FW_EOS_CHECK` | 通過（§4.3「驗證工具」） |
 
+### 程式碼審視（2026-11-16）
+
+對整個專案做了一次程式碼審視，順序為風格一致性、品質、潛在的 bug、可維護性、可擴充性、可讀性。前提是功能與架構不動，除非有嚴重問題；結果沒有任何規則或對外行為的改變，由此補上的規則在 §0.5（錯誤回報的慣例）、§4.8（inotify 加不進時改輪詢）、§4.11（frame 長度的檢查、連線執行緒接住例外）。
+
+| 編號 | 內容 | 結果 |
+|---|---|---|
+| — | 框端 `AgentLink`：解析訊息的例外穿出連線執行緒，行程框因此結束；`propose()` 解鎖後以裸指標送出，與重連競速；解構時 `stop` 沒有在鎖內設定，關閉可能多等 1 秒 | 已修（§4.11） |
+| — | editor 的 `AgentClient.close()` 沒有清掉等待中的請求，重開後回覆錯位一格，`subscribe` 等不到 | 已修：關閉時以錯誤結束 |
+| — | `GraphSpec::tap` 的初始化在每個編譯單元觸發 `-Wmissing-field-initializers`；5 個檔缺 namespace 結尾的註解；幾個沒用到的變數與 `Channel::line` | 已修 |
+| S1 | 沒有任何格式化工具的設定 | 新增 `fw/.editorconfig`（縮排、換行、檔尾）；不加 `.clang-format`：試過的設定都會改動 212 個檔中的 133 個 |
+| S2 | `#include` 的順序 | 33 個檔改為「標準函式庫依字母 → `check.hpp` → `fw/...` → 同資料夾」 |
+| S3 | CLI 錯誤訊息的前綴有好幾種 | 不改：是兩類刻意不同的寫法（`error:` / `warning:` / `note:` 是對使用者內容的診斷，`fw <子指令>:` 是指令本身失敗：用法、I/O） |
+| S4 | editor 用 `private`、viewer 用 `#field` | 不改：viewer 的私有欄位與公開的存取函式同名，改了會衝突 |
+| S5 | 5 處沒有 `class` 的 `enum` | 4 處改為 `enum class`（`SyncStep::Kind`、`Event::Kind`、`XmlParam::Kind`、`CallRecord::State`）；`sensor.hpp` 的那個是位元旗標，維持原狀 |
+| S6 | `bt::Status` 的列舉值是大寫 | 不改：跟隨 BT.CPP |
+| Q1 | 重複而且行為不同的輔助函式：`read_text` 4 份、原子寫檔 3 份、JSON 字串跳脫 2 份、`joined` 3 份等 | 文字類的移到 `fw/src/text.hpp`（共取代 13 處）；原子寫檔合併為 `data::atomic_write`（建立資料夾、寫 `<路徑>.partial`、fsync、改名、失敗時刪掉暫存檔、fsync 資料夾），`pending.cpp` 與 `ros/fs_writers.cpp` 的 `write_atomic` 只是呼叫它並把原因轉成例外 |
+| Q2 | `files_dirty` 與 `AgentLink::files_changed()` 只寫不讀 | 移除 |
+| Q3 | 錯誤回報的寫法有三種 | 定出 §0.5 的慣例；`abi_compatible(tag, &why)` 改為 `abi_mismatch(tag)`、`recording` 的 `session()` 改為回傳原因 |
+| B1 | `fw params commit` 寫參數檔時不 fsync，斷電可能留下空檔 | 已修：改走 `data::atomic_write`（Q1） |
+| B2 | inotify 加不進資料夾時，該檔案無聲地失去熱更新 | 已修（§4.8）。原先擔心的「不含資料夾的相對路徑」不會發生：呼叫端一律傳 `<專案根目錄>/...` |
+| B3 | 沒有 `XDG_RUNTIME_DIR` 時用的 `/tmp/fw-<uid>` 不檢查擁有者 | 決定先不改（多人共用的機器才有風險） |
+| B4 | 長度欄位不合理的 frame 會讓連線卡住，緩衝累積到 16 MiB 才斷線 | 已修（§4.11） |
+| B5 | `std::sto*` 遇到過長的數字會丟例外（`fw rec` 的時間參數、備份檔名等 5 處） | 決定不改：要刻意的輸入才會發生 |
+| B6 | `fw launch` 的子行程 pid 由訊號處理函式讀取，卻不是 atomic | 改為 `std::atomic<pid_t>`，與 `fw_container` 一致 |
+| M1 | `container.cpp` 約 6400 行 | 不拆：拆成 `.inl` 會讓約 200 個成員函式離開 GitNexus 的索引（§0.6） |
+| M2 | `fw_agent` 的訊息欄位在 C++、editor、viewer 三處各寫一次，改一邊時另外兩邊不會報錯 | 不改原始碼的結構，改以測試檢查：`fw/tests/fixtures/agent_messages.json` 記下實際送出的欄位，C++ 的 `agent` 測試與 editor、viewer 的單元測試各自與它比對（§0.4）。`fw_agent` 的 `handle()` 另改為查表分派（19 個 op） |
+| M3 | Python 測試腳本只有一支有 shebang；`docs/tours/` 有 4 支 `.sh` 沒有 `set -e` | 拿掉那一個 shebang（都以 `python3 <檔>` 執行）；4 支補上 `set -e` |
+
+驗證：macOS 110/110、macOS TSan 110/110、Linux（fwdev）134/134；editor 單元 114/114、VS Code suite 80/80；viewer 單元 19/19、VS Code suite 8/8；Linux 端對端（`test_editor.sh --all`）通過。editor 的 VS Code suite 有一個案例在審視之前就會失敗（期待骨架裡的 `ctx.sleep_for`，而 `e7763bb` 之後骨架寫的是 `ctx.sleep_period`），一併改了測試的期望值。
+
+留下沒有處理的：`-Wmissing-field-initializers` 的警告；框端 `agent.cpp` 的 `handle()` 仍是一串 `if`；範例專案中 `algorithms/Ekf/`、`algorithms/Chaos/` 在 git 索引裡原本是小寫（macOS 上察覺不到，Linux 上取出後與教學及 `fw/docs/tours/code.py` 的路徑不符），已於同日更正。
+
 ### TODO：effector（致動器）
 - [ ] 獨立的 effector 型別（馬達、機械手臂、雲台等），可接收命令輸入並回送回授；driver 維持只有輸出
 
@@ -2596,12 +2637,13 @@ M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 bloc
 | P2 | 樹分頁從 palette 拖進節點時，所有卡片消失（黑屏），只剩放置標記 | 使用者實機偶發（2026-11-11），未在測試重現 | 已改：`tree.tsx` 的 `merge` / `keepDataState` 重新排版時保留 React Flow 量到的 `measured`（大圖 `main.tsx` 本來就這樣做）。沒有自動測試能證明，待實機確認不再出現 |
 | P3 | macOS 全套 `ctest -j4` 1/42 失敗，測試名稱遺失 | M3 S2（2026-11-03），背景同時在跑 Docker Linux 建置；之後 16 次未再出現 | 未查明，推測是負載下的計時型測試逾時 |
 | P4 | VS Code suite 的合成拉線沒寫入檔案，`until` 逾時（`a wire writes an edge...`、`a resource from the palette, wired...`） | 全套約 1/10，單跑 6/6 通過（2026-11-05 起） | 未查明；不知道真的滑鼠會不會遇到。單次失敗不要當成新的回歸 |
-| P5 | `threads` 測試失敗：macOS `process_check_catches_later_threads`（thread-budget log 計數）、Linux `threads_created_at_configure_are_named`（`configure_created == 2`） | 都只在 `ctest -j6` 全套時各一次（2026-11-11），單跑皆通過 | 未調查；計算行程執行緒數對負載敏感，再出現就看該測試的時序假設 |
-| P6 | `fw_launch` 只列出 `front` 一個框（資料其實已流經 front 與 back） | Linux 全套一次（2026-11-11），單跑 20/20 | 測試端已改（自己的 `XDG_RUNTIME_DIR` + `FW_AGENT_BIN`，15 s 內重新 subscribe 到兩框都出現），但根因未證實：可能是共用 agent，或 back 的 AgentLink hello 與 agent 啟動競速 |
+| P5 | `threads` 測試失敗：macOS `process_check_catches_later_threads`（thread-budget log 計數）、Linux `threads_created_at_configure_are_named`（`configure_created == 2`） | 都只在 `ctest -j6` 全套時各一次（2026-11-11），單跑皆通過。2026-11-16 在每個核心都有一個忙碌迴圈的情況下以 `--repeat until-fail:20` 重現：Linux 是 `process_check_catches_later_threads`（預期的 `3 thread(s) more` 沒有出現，`current - baseline` 也不是 3），macOS 是 `threads_created_at_configure_are_named`（`configure_created` 不是 2）；同樣條件下 Linux 另一次 20/20 通過，沒有額外負載時全套連跑（macOS 6 輪、Linux 5 輪）都通過 | **推定為量測方式對負載敏感（2026-11-16，讀程式得出，未以實驗證實）**：兩處都是「前後各讀一次整個行程的執行緒數再相減」（`configure_created`、`thread_baseline`），而同一個測試行程裡前一個案例的執行緒在 `join` 之後，核心端還要一小段時間才從計數中消失；負載高時這段時間落進量測區間，差值就少算。執行期的影響限於這兩項診斷訊息在啟動當下少算或沒印，不影響排程。沒有改程式也沒有改測試；要修的話，測試可以在每個案例開始前等執行緒數穩定 |
+| P6 | `fw_launch` 只列出 `front` 一個框（資料其實已流經 front 與 back） | Linux 全套一次（2026-11-11），單跑 20/20 | 測試端已改（自己的 `XDG_RUNTIME_DIR` + `FW_AGENT_BIN`，15 s 內重新 subscribe 到兩框都出現），但根因未證實：可能是共用 agent，或 back 的 AgentLink hello 與 agent 啟動競速。2026-11-16：CPU 全滿下 `fw_launch` 20/20 通過，沒有再出現 |
 | P7 | `behavior` 的 `checkpoints_and_key_resends` 在 `test_behavior.cpp:757` `CHECK(resync)` 失敗：佇列滿丟資料後，50 個 tick 內沒收到 RESYNC checkpoint | Linux 全套一次（M9 S3，2026-11-11）；fwdev 單跑 2/20、再 1/≤30 失敗；macOS 全套通過 | **已查明，測試本身的問題（2026-11-13）**：`tap_queue` 是 2，丟資料後每個 tick 送 3 筆（`_key/s`、`_trace`、補送的 checkpoint），checkpoint 只在 tap 執行緒恰好於其間取走一筆時才進得去；旗標保留、下個 tick 再試（符合 S1-4），測試只給 50 個 tick。fwdev 插樁實測 150 次：平均 15.3 個 tick 才成功，失敗 6 次（4%）。執行期不用改。測試已改：補送階段先關掉 `nav/s` 的 key tap，每個 tick 只剩 2 筆；修改後 fwdev 連跑 100/100 通過 |
 | P8 | `period` 的 `simulated_time_runs_and_pauses` 在 `test_period.cpp:128` 失敗：模擬時鐘以 1 ms 步進推 100 ms 時，10 ms `PERIOD` 的 10 筆都有，但 stamp 不是 10 ms 的整數倍 | macOS `ctest -j8` 全套一次（M9 S6，2026-11-12）；單跑 5/5、隨後全套 109/109 皆過 | **推定為測試與計時器執行緒的競速（2026-11-13，未以實驗重現）**：非 `catchup` 的 tick 以計時器執行緒當下讀到的 ROS 時間為 stamp（§4.3），測試每 1 ms 推一次時鐘且不等該執行緒，負載高時讀到的是後面幾步。測試已改為斷言 stamp 落在該週期內。另一個選項（未採用，待決）：沒有漏拍時 stamp 用排定時間，讓模擬時間下的 `PERIOD` 可重現 |
 | P9 | `agent` 測試中止（Subprocess aborted）：`a_viewer_watches_a_stream_while_anybody_watches` 一開始丟出未攔截的 `YAML::InvalidNode: first invalid key: "boxes"` | macOS 與 Linux 都有，機器忙時較常見：負載下新版 5/51、長測結束時的 Linux 全套 1 次（舊版程式） | **已查明並修正，測試輔助程式的問題（2026-11-13）**：`Viewer::reply()` 以 `r = *it` 取出回覆後 `lines.erase(it)`；`YAML::Node` 是參考語意，`erase` 把下一行指定到被刪的位置時連 `r` 一起改掉，所以 agent 的推送（`box_up`、`tappable`）剛好緊跟在回覆後面時，回傳的是那則推送。診斷輸出 4 次都印出帶 `op` 的推送，連線未關。改為 `YAML::Clone(*it)`，沒有回覆時印出原因；修改後負載下 60/60、fwdev 全套 132/132 通過。執行期不用改 |
 | P10 | `fw_agent` 閒置到期離開的瞬間連進來的客戶端：連線成功，但沒有任何回覆（讀到 EOF） | 小實驗（2026-11-13）：閒置 1 秒的 agent，在到期前後 10 ms 內連線，舊版 7/80、新版 5/200 | **已修（2026-11-13）**：原因是 `Agent::run` 在最後一次 `poll` 回來後判定閒置就返回，之後才關監聽 socket，這段時間進到 backlog 的連線被丟掉。修法見 §4.11「結束條件」：agent 離開前再看一次 backlog，`fw` 的 agent 請求在第一個回覆前被關掉時重連一次。驗證：同一個小實驗 macOS 與 Linux 各 0/200；新測試 `fw_asks_again_when_the_agent_leaves_with_its_connection_unread`（假的 agent 只 listen 不 accept，等 `fw params diff` 進 backlog 後關掉），舊的客戶端失敗、新的通過。editor、viewer 沒有改 |
+| P11 | `period` 的 `a_fixed_rate_holds_in_wall_time`（`test_period.cpp:253–254`）：200 Hz 跑 1 秒，`PERIOD` 只觸發 170–179 次（下限是 90%），macOS 上 `sleep_period` 也只有 184 次（下限 95%） | 2026-11-16，只在每個核心都有一個忙碌迴圈、同時 `ctest -j6` 時出現：macOS 1 次、Linux 2 次（都在 20 輪之內）；沒有額外負載時全套連跑（macOS 6 輪、Linux 5 輪）都通過 | **測試的門檻在 CPU 全滿時不成立，執行期照規則運作**：`PERIOD` 落後一整個週期（5 ms）就跳過那一拍（§4.3），CPU 被占滿時晚醒超過 5 ms 的次數超過一成；`sleep_period` 在 Linux 仍有 197–199 次。沒有改。這個測試是 `e7763bb` 加入的，門檻以一般負載為準；在很忙的機器上單次失敗不要當成回歸 |
 
 ---
 
@@ -2660,8 +2702,8 @@ M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 bloc
 | `fw::File`（`path()`、`uri()`；`fw::Mmap<T>` 延後）、`FW_REGISTER_FILE_VALIDATOR(name, fn)`、`fw_save` / `fw_load`（`store:`） | 檔案資源 | §4.4 |
 | `fw::Reply<Srv>`（`ok()`、`status()`、`request()`、`response()`、`error()`）、`fw::Responder<Srv>`（`reply()`、`fail()`，可移動、不可複製）、`fw::WriteFile<T>` | 呼叫連線、寫入確認 | §4.3 §4.8 |
 | `fw::TfBuffer`（`lookup(target, source, time)`） | `tf_buffer` 的輸出 | §4.7 |
-| `fw::DriverContext`：`ok()`、`emit()`、`eos()`、`params<T>()`（回傳 `Msg<T>` 快照） | driver | §4.7 §4.8 |
-| `fw::PluginContext`：`uri()`、`path()`、`fragment()`、`target()`、`emit()`、`report()`、`params<T>()`、`keep()` | filesystem plugin 的回呼 | §4.8 |
+| `fw::DriverContext`：`ok()`、`sleep_for(d)`、`sleep_period(period)`（固定頻率的迴圈）、`emit()`、`eos()`、`params<T>()`（回傳 `Msg<T>` 快照） | driver | §4.7 §4.8 |
+| `fw::PluginContext`：`uri()`、`path()`、`fragment()`、`root()`、`target()`、`emit()`、`report()`、`warn()`、`wrote()`、`now()`、`params<T>()`、`keep()` | filesystem plugin 的回呼 | §4.8 |
 | `fw::WorkingSet<Key, Tile, Hash>`（`find`、`state`、`size`、`for_each`、`for_each_changed`）、`fw::WorkingSetLoader<Key, Tile, Hash>`（`start`、`want`、`apply`、`erase`、`flush`、`stop`、`stats`） | disk–RAM 工作集 | §4.8 |
 | `fw::Context& ctx`（處理函式的第一個參數，選用）：`call()`、`report()`、`threads()`；`fw::parallel_for` | block 執行期 | §4.1 §4.3 §5 |
 | `fw::bt::Status`（`SUCCESS`、`FAILURE`、`RUNNING`）、`fw::InOut<T>`（只限 BT algorithm 的讀改寫埠） | 行為樹（M8 S1） | §4.13 |
@@ -2712,7 +2754,7 @@ taps:
 | block 實例 | 種類鍵 `algorithm` / `driver` / `tree`（behavior block 的樹檔路徑，相對於 `graphs/`，§4.13）/ `ros`（ROS 邊界 block：ROS 輸入 / 輸出、`tf_in` / `tf_out`、`ros_service_in` / `out`）/ `transport`，須與註冊的種類一致、`topics` / `service`（外部名稱；ROS 邊界埠另有 `stamp`、`qos`、`static`（`tf_out`）；`ros_service_in` 的 `service` 另有 `timeout`（必填）、`max_inflight`）、`file`（mcap driver 的資料 URI）、`threads`、佇列深度、`MAX_WAIT`、`on_error: report / restart / stop_box`、`restart_backoff`、`max_restarts`、`restart_window`、`input_timeout`（逐埠）、`init`（內建 block 的 `when` 埠）、`op`（`fw/Compare`）| §4.3 §5 §4.6 |
 | 資源 | `type`、`policy: writer_pref / versioned`、`max_retained_tiles`（只限 `versioned`）、`store`；`fw::File`：`plugin`（`data://` URI，`/` 結尾為資料夾）、`create_if_missing`、`backup_on_open`、`keep`（`backup_on_open` 時必填）、`after_crash: use_as_is / restore_last_clean`、`copy_on_open`、`validate` | §4.4 |
 | 連線 | 端點、URI 來源與終點（URI 接 URI 只限參數來源接 plugin 的 `params`）、跨框 QoS 覆寫、`queue`（只限終點為 URI 寫入埠） | §4.3 §4.8 |
-| 其他 | `taps`（`output`、`resource`（須設 `period`）、`trace`（behavior block）或 `key`（`block/鍵`）擇一，`record`、`publish`）、`expose`（transport 對外名稱） | §4.10 §4.12 §4.13 |
+| 其他 | `taps`（`output`、`resource`（須設 `period`）、`trace`（behavior block，可設 `checkpoint`，預設 3 s）或 `key`（`block/鍵`）擇一，`record`、`publish`）；`expose`（transport 對外名稱）屬於未實作的 transport（§8），解析器不認得它，block 的 `transport` 鍵則回報 `not implemented yet`；最上層寫 `resources` 是錯誤，訊息指出資源宣告在框內 | §4.10 §4.12 §4.13 |
 | 樹檔（`graphs/trees/*.tree.yaml`，鍵名 M8 定案，M8 S2 解析） | `version`、`inputs`（`type`、`mode: trigger / latest / sync / wake`、trigger / wake 必填 `queue`、`init`）、`outputs`、`resources`、`blackboard`（`type`、`init`）、`tick`（`period`）、`sync`（`slop` 或 `exact`，有 sync 埠時必填）、`root`；`SubTree` 節點另有 `tree`（相對於 `graphs/`）；節點寫成 `{ 種類: { ... } }`，保留字 `name`（實例名稱）、`children`（Control）、`child`（Decorator），其餘為埠的 remap（`"{key}"`）、常值與節點參數；當 SubTree 時 `mode` / `queue` / `tick` 不起作用 | §4.13 |
 
 ## 附錄 C：載入時檢查（編輯器與 `fw_container` 共用同一套）
@@ -2823,7 +2865,7 @@ taps:
 > 前提：§4.13 的 Tracking 範例假設 Atlas 是 COW 型別、資源設為 `versioned`
 > 原始碼：`~/Desktop/ORB_SLAM3`（以下行號皆指這份）。成本數字是依資料結構推算的量級，**沒有實測**
 
-原 ORB-SLAM3 教學（已併入 `fw/docs/tutorial.md`，舊檔見 git 歷史）第 8 章的 Atlas 是普通 struct 加 `writer_pref`。這份文件說明怎麼把它改成 `FW_COW_TYPE`，好讓資源可以設成 `versioned`（§4.4）。內容依序是：為什麼要改、現況、目標結構、四個階段的步驟與驗收條件、成本、風險。
+原 ORB-SLAM3 教學（`orbslam3_tutorial.md`，2026-11-14 併入 `fw/docs/tutorial.md`，後者於 2026-11-15 拆分時這部分沒有留下；兩者都可由 git 歷史取回，見 §0.2）第 8 章的 Atlas 是普通 struct 加 `writer_pref`。這份文件說明怎麼把它改成 `FW_COW_TYPE`，好讓資源可以設成 `versioned`（§4.4）。內容依序是：為什麼要改、現況、目標結構、四個階段的步驟與驗收條件、成本、風險。
 
 ---
 
