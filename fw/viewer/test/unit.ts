@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
+import type { LiveBox, Tappable } from "../src/core/agent_stream";
 import { BtBlock, stateJson, SUCCESS, FAILURE, type BtEvent, type BtEventStore } from "../src/core/bt";
 import { decompressReady } from "../src/core/decompress";
 import { McapFile, readSummary } from "../src/core/mcap";
@@ -336,6 +337,19 @@ test("lines and frames apart, however the socket cuts them", () => {
   }
 });
 
+test("a frame whose length cannot be is said, not waited for", () => {
+  const none = () => assert.fail("nothing can be read of it");
+  const short = Buffer.from([0, 3, 0, 0, 0, 1, 2, 3]);  // less than a frame's own header
+  const huge = Buffer.from([0, 0xff, 0xff, 0xff, 0xff]);
+  assert.equal(new FrameParser().push(short, none, none), false);
+  assert.equal(new FrameParser().push(huge, none, none), false);
+  const p = new FrameParser();  // also when it comes behind something whole, in pieces
+  const lines: string[] = [];
+  assert.equal(p.push(Buffer.from('{"op":"a"}\n\0'), (l) => lines.push(l), none), true);
+  assert.equal(p.push(short.subarray(1), (l) => lines.push(l), none), false);
+  assert.deepEqual(lines, ['{"op":"a"}']);
+});
+
 test("a message that comes in many pieces is whole once, with what follows it", () => {
   const big = new Uint8Array(5000).map((_, i) => i % 251);
   const wire = Buffer.concat([frameBytes(7, 9n, big), Buffer.from('{"op":"long ' + "x".repeat(300) + '"}\n'),
@@ -582,4 +596,35 @@ test("a live window's blocks kept up as it moves are what reading it again gives
   await f.close();
   // It was kept up (not made again each time), also while the window dropped
   assert.ok(compared > 100 && kept > compared / 2 && dropped > 0, `${kept} of ${compared}, ${dropped} dropped`);
+});
+
+// §4.11: what fw_agent and a box really send (fw/tests/fixtures/agent_messages.json, written by fw/tests/test_agent.cpp)
+// against the types written here by hand. Record<keyof T, ...> makes each list below the type's own fields: a field
+// added to a type must be added here (npm run typecheck says so), and then be in what C++ sends.
+type Shape = string | Shape[] | { [key: string]: Shape };
+const agentMessages = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../tests/fixtures/agent_messages.json"), "utf8")) as Record<string, Shape>;
+const kindOf = (s: Shape | undefined) => (s === undefined ? "missing" : typeof s === "string" ? s : Array.isArray(s) ? "array" : "object");
+function at(where: string): Shape {
+  let s: Shape | undefined = agentMessages;
+  for (const step of where.split("/")) s = step === "[]" ? (s as Shape[] | undefined)?.[0] : (s as { [key: string]: Shape } | undefined)?.[step];
+  assert.ok(s !== undefined, `${where}: not in agent_messages.json (an empty list there has no item to compare: fw/tests/test_agent.cpp makes the messages)`);
+  return s;
+}
+function sentAs(type: string, declared: Record<string, string>, where: string) {
+  const sent = at(where) as { [key: string]: Shape };
+  for (const [field, kind] of Object.entries(declared))
+    assert.equal(kindOf(sent[field]), kind, `${type}.${field} is ${kind} here, but ${where} of what fw_agent sends has it as ${kindOf(sent[field])}: ` +
+      "one of the two changed (C++: fw/tools/fw_agent.cpp, fw/src/agent.cpp, fw/src/stats_json.cpp)");
+}
+
+test("the agent's messages are what the viewer's types say", () => {
+  // period: only a resource has it, and the fixture's graph has none
+  const tappable: Record<Exclude<keyof Tappable, "period">, string> = { kind: "string", name: "string", topic: "string", type: "string" };
+  sentAs("Tappable", tappable, "tappable/items/[]");
+  sentAs("Tappable", tappable, "subscribe (reply)/boxes/[]/tappable/[]");
+  const box: Record<keyof LiveBox, string> = { box: "string", pid: "number", graph: "string", sha256: "string", launch_pid: "number", tappable: "array" };
+  sentAs("LiveBox", box, "box_up/info");
+  sentAs("LiveBox", box, "subscribe (reply)/boxes/[]");
+  const channel: Record<keyof StreamChannel, string> = { id: "number", box: "string", pid: "number", kind: "string", name: "string", trace: "boolean", block: "string", port: "string", topic: "string", type: "string", schema: "string", encoding: "string" };
+  sentAs("StreamChannel", channel, "channel");
 });

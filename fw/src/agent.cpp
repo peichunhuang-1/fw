@@ -30,6 +30,7 @@
 #include "fw/container.hpp"
 #include "fw/data_file.hpp"
 #include "fw/detail/stream_queue.hpp"
+#include "text.hpp"
 
 extern char** environ;
 
@@ -46,27 +47,7 @@ std::string agent_dir() {
 
 std::string agent_socket_path() { return agent_dir() + "/agent.sock"; }
 
-std::string json_string(const std::string& s) {
-    std::string q = "\"";
-    for (const unsigned char c : s) {
-        switch (c) {
-            case '"': q += "\\\""; break;
-            case '\\': q += "\\\\"; break;
-            case '\n': q += "\\n"; break;
-            case '\t': q += "\\t"; break;
-            case '\r': q += "\\r"; break;
-            default:
-                if (c < 0x20) {
-                    char b[8];
-                    std::snprintf(b, sizeof b, "\\u%04x", c);
-                    q += b;
-                } else {
-                    q += static_cast<char>(c);
-                }
-        }
-    }
-    return q + "\"";
-}
+std::string json_string(const std::string& s) { return internal::json_string(s); }
 
 namespace {
 
@@ -226,7 +207,6 @@ struct AgentLink::Impl {
     bool stats_wanted = false;  // of this connection; the link thread's
     std::chrono::steady_clock::time_point next_stats;
     std::atomic<bool> stop{false};
-    std::atomic<bool> files_dirty{true};
     std::thread thread;
     std::mutex mu;
     std::condition_variable cv;
@@ -362,7 +342,7 @@ struct AgentLink::Impl {
         msg += "],\"id\":" + std::to_string(id) + "}";
         if (!cv.wait_for(lk, std::chrono::seconds(5), [this] { return conn != nullptr || stop.load(); }) || !conn)
             return "fw_agent is not connected";
-        AgentConnection* c = conn.get();
+        const std::shared_ptr<AgentConnection> c = conn;  // kept: the link thread drops conn when it closes
         lk.unlock();
         if (!send(*c, msg)) return "the connection to fw_agent closed";
         lk.lock();
@@ -396,13 +376,17 @@ struct AgentLink::Impl {
         return out + "]";
     }
 
+    // A message that cannot be read (not JSON, or a field missing or of another type: an fw_agent of another
+    // version) is left out and said: an exception leaving the link thread would end the process
     void handle(AgentConnection& c, const std::string& line) {
-        YAML::Node m;
         try {
-            m = YAML::Load(line);
-        } catch (const std::exception&) {
-            return;
+            handle_message(c, YAML::Load(line));
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "fw: a message from fw_agent was not understood (%s): %.200s\n", e.what(), line.c_str());
         }
+    }
+
+    void handle_message(AgentConnection& c, const YAML::Node& m) {
         const std::string op = m["op"] ? m["op"].as<std::string>() : "";
         if (op == "check") {
             const auto r = config_check_set(m["path"].as<std::string>(), m["key"].as<std::string>(), m["value"].as<std::string>());
@@ -470,7 +454,6 @@ struct AgentLink::Impl {
             }
             if (reported) std::fprintf(stderr, "fw: connected to fw_agent\n");
             reported = false;
-            files_dirty = false;
             std::string sent_files = files_json();
             bool ok = send(*c, "{\"op\":\"hello\",\"role\":\"box\",\"box\":" + json_string(box) + ",\"pid\":" +
                               std::to_string(::getpid()) + ",\"graph\":" + json_string(control.graph) +
@@ -485,7 +468,6 @@ struct AgentLink::Impl {
             cv.notify_all();  // proposals waiting for a connection
             while (ok && !stop) {
                 // The files this process reads change when its boxes configure or clean up: told as they change
-                files_dirty = false;
                 if (std::string now = files_json(); now != sent_files) {
                     ok = send(*conn, "{\"op\":\"files\",\"files\":" + now + "}");
                     sent_files = std::move(now);
@@ -536,7 +518,10 @@ AgentLink::AgentLink(std::string box, std::function<void(const std::string&)> re
 AgentLink::~AgentLink() {
     config_set_proposer(nullptr);
     if (impl_->control.container) impl_->control.container->set_stream_sink(nullptr);  // waits for a running one
-    impl_->stop = true;
+    {
+        std::lock_guard<std::mutex> lk(impl_->mu);  // with the lock: a waiter has seen stop or is waiting
+        impl_->stop = true;
+    }
     impl_->cv.notify_all();
     {
         std::lock_guard<std::mutex> lk(impl_->sq_mu);
@@ -547,7 +532,5 @@ AgentLink::~AgentLink() {
     std::lock_guard<std::mutex> lk(impl_->mu);
     if (impl_->conn) impl_->send(*impl_->conn, "{\"op\":\"bye\"}");  // a normal stop, not a crash
 }
-
-void AgentLink::files_changed() { impl_->files_dirty = true; }
 
 }  // namespace fw

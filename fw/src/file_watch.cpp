@@ -1,9 +1,12 @@
 #include "file_watch.hpp"
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <map>
 #include <mutex>
@@ -66,12 +69,17 @@ struct FileWatcher::Impl {
 
     std::map<int, std::string> dir_of;                  // Linux: watch descriptor -> folder
     std::map<std::string, std::set<std::string>> named;  // Linux: folder/name -> paths as given
+    std::vector<std::string> polled;                     // the paths polled: all of them, or on Linux those inotify refused
     std::map<std::string, Stamp> seen;                   // polling: the version last reported
+    std::map<std::string, Stamp> unsettled;              // polling: a change not yet still for two polls
 
     void watch_linux();
     void run_linux();
     void run_poll();
+    void poll_once();
 };
+
+constexpr auto kPollEvery = std::chrono::milliseconds(500);
 
 #ifdef __linux__
 // In the constructor, so the files are watched once it returns
@@ -82,21 +90,37 @@ void FileWatcher::Impl::watch_linux() {
         std::vector<fs::path> where{fs::path(p).lexically_normal()};
         const auto real = fs::weakly_canonical(fs::path(p), ec);
         if (!ec && real != where[0]) where.push_back(real);
+        std::string refused;  // why a folder of it is not watched
         for (const auto& f : where) {
             const std::string dir = f.parent_path().string();
             const int wd = inotify_add_watch(inotify, dir.c_str(), IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE | IN_MOVED_FROM);
             if (wd >= 0) dir_of[wd] = dir;
-            named[dir + "/" + f.filename().string()].insert(p);
+            else if (refused.empty())
+                refused = dir + ": " + std::strerror(errno) +
+                          (errno == ENOSPC ? " (the user's inotify watches are used up: raise fs.inotify.max_user_watches)" : "");
         }
+        if (!refused.empty()) {  // not left unwatched without a word: polled instead, as where there is no inotify
+            std::fprintf(stderr, "fw: %s is checked for changes every %d ms instead of being watched: %s\n", p.c_str(),
+                         static_cast<int>(kPollEvery.count()), refused.c_str());
+            polled.push_back(p);
+            continue;
+        }
+        for (const auto& f : where) named[f.parent_path().string() + "/" + f.filename().string()].insert(p);
     }
 }
 
 void FileWatcher::Impl::run_linux() {
     alignas(inotify_event) char buf[16384];
     pollfd fds[2] = {{inotify, POLLIN, 0}, {wake, POLLIN, 0}};
+    auto next_poll = std::chrono::steady_clock::now() + kPollEvery;
     while (!stop) {
-        if (::poll(fds, 2, -1) <= 0) continue;
+        const int got = ::poll(fds, 2, polled.empty() ? -1 : static_cast<int>(kPollEvery.count()));
         if (fds[1].revents) break;
+        if (!polled.empty() && std::chrono::steady_clock::now() >= next_poll) {
+            poll_once();
+            next_poll = std::chrono::steady_clock::now() + kPollEvery;
+        }
+        if (got <= 0 || !fds[0].revents) continue;
         const ssize_t n = ::read(inotify, buf, sizeof buf);
         std::set<std::string> hit;  // one call per path per batch of events
         for (ssize_t off = 0; off < n;) {
@@ -114,27 +138,32 @@ void FileWatcher::Impl::run_linux() {
 }
 #endif
 
-void FileWatcher::Impl::run_poll() {
-    std::map<std::string, Stamp> pending;  // a change not yet still for two polls
-    std::unique_lock<std::mutex> lk(mu);
-    while (!cv.wait_for(lk, std::chrono::milliseconds(500), [this] { return stop.load(); })) {
-        for (const auto& p : paths) {
-            const Stamp now = stamp_of(p);
-            if (now == seen[p]) {
-                pending.erase(p);
-                continue;
-            }
-            auto it = pending.find(p);
-            if (it == pending.end() || it->second != now) {  // still changing: wait for it to hold still
-                pending[p] = now;
-                continue;
-            }
-            pending.erase(it);
-            seen[p] = now;
-            lk.unlock();
-            changed(p);
-            lk.lock();
+// On the watcher thread, without mu: seen and unsettled are its own
+void FileWatcher::Impl::poll_once() {
+    for (const auto& p : polled) {
+        if (stop) return;
+        const Stamp now = stamp_of(p);
+        if (now == seen[p]) {
+            unsettled.erase(p);
+            continue;
         }
+        auto it = unsettled.find(p);
+        if (it == unsettled.end() || it->second != now) {  // still changing: wait for it to hold still
+            unsettled[p] = now;
+            continue;
+        }
+        unsettled.erase(it);
+        seen[p] = now;
+        changed(p);
+    }
+}
+
+void FileWatcher::Impl::run_poll() {
+    std::unique_lock<std::mutex> lk(mu);
+    while (!cv.wait_for(lk, kPollEvery, [this] { return stop.load(); })) {
+        lk.unlock();
+        poll_once();
+        lk.lock();
     }
 }
 
@@ -148,11 +177,13 @@ FileWatcher::FileWatcher(std::vector<std::string> paths, std::function<void(cons
     i->wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (i->inotify >= 0 && i->wake >= 0) {
         i->watch_linux();
+        for (const auto& p : i->polled) i->seen[p] = stamp_of(p);  // the baseline, before the constructor returns
         i->thread = std::thread([i] { i->run_linux(); });
         return;
     }
 #endif
-    for (const auto& p : i->paths) i->seen[p] = stamp_of(p);  // the baseline, before the constructor returns
+    i->polled = i->paths;
+    for (const auto& p : i->polled) i->seen[p] = stamp_of(p);  // the baseline, before the constructor returns
     i->thread = std::thread([i] { i->run_poll(); });
 }
 

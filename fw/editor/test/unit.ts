@@ -16,11 +16,11 @@ import { listTreeFiles, treeBlockName, treePaletteItems } from "../src/tree_file
 import { treeRootLive } from "../src/tree_live";
 import { manifestStamp } from "../src/manifest";
 import { AgentClient, agentSocket } from "../src/agent_client";
-import type { BoxInfo } from "../src/agent_client";
+import type { BoxInfo, CrashRecord } from "../src/agent_client";
 import { edgesInFocus } from "../src/edge_focus";
 import type { EdgeFocus } from "../src/edge_focus";
 import { addSample, blockLive, dropsOf, edgeLive, edgeText, healthOf, NO_LIVE, removeBox, settleAsked, tapOf } from "../src/live_stats";
-import type { BoxStatsJson, Live } from "../src/live_stats";
+import type { BoxStatsJson, Live, LiveSample } from "../src/live_stats";
 import { baseImage, createProject, dockerNewArgs, packageNameProblem } from "../src/project_create";
 import { isFwLaunch, runView } from "../src/run_state";
 import { configFilesOf, pendingGroups, unitKey } from "../src/pending_view";
@@ -1485,4 +1485,51 @@ test("a ROS boundary block's needs: a topic for each port its type gives none, o
   assert.equal(added({ topics: [], service: { name: "/nav/reset", timeout: "2s" } }), HEAD + "      n: { ros: scan_in, service: { name: /nav/reset, timeout: 2s } }\n");
   assert.equal(added({ topics: [], service: { name: "/nav/go", timeout: null } }), HEAD + "      n: { ros: scan_in, service: { name: /nav/go } }\n");
   assert.equal(added({ topics: [], service: null }), HEAD + "      n: { ros: scan_in }\n");
+});
+
+// §4.11: what fw_agent and a box really send (fw/tests/fixtures/agent_messages.json, written by fw/tests/test_agent.cpp)
+// against the types written here by hand. Record<keyof T, ...> makes each list below the type's own fields: a field
+// added to a type must be added here (npm run typecheck says so), and then be in what C++ sends.
+type Shape = string | Shape[] | { [key: string]: Shape };
+const agentMessages = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../../tests/fixtures/agent_messages.json"), "utf8")) as Record<string, Shape>;
+const kindOf = (s: Shape | undefined) => (s === undefined ? "missing" : typeof s === "string" ? s : Array.isArray(s) ? "array" : "object");
+function at(where: string): Shape {
+  let s: Shape | undefined = agentMessages;
+  for (const step of where.split("/")) s = step === "[]" ? (s as Shape[] | undefined)?.[0] : (s as { [key: string]: Shape } | undefined)?.[step];
+  assert.ok(s !== undefined, `${where}: not in agent_messages.json (an empty list there has no item to compare: fw/tests/test_agent.cpp makes the messages)`);
+  return s;
+}
+function sentAs(type: string, declared: Record<string, string>, where: string) {
+  const sent = at(where) as { [key: string]: Shape };
+  for (const [field, kind] of Object.entries(declared))
+    assert.equal(kindOf(sent[field]), kind, `${type}.${field} is ${kind} here, but ${where} of what fw_agent sends has it as ${kindOf(sent[field])}: ` +
+      "one of the two changed (C++: fw/tools/fw_agent.cpp, fw/src/agent.cpp, fw/src/stats_json.cpp)");
+}
+
+test("the agent's messages are what the editor's types say", () => {
+  const boxInfo: Record<keyof BoxInfo, string> = { box: "string", pid: "number", graph: "string", sha256: "string", launch_pid: "number" };
+  sentAs("BoxInfo", boxInfo, "box_up/info");
+  sentAs("BoxInfo", boxInfo, "subscribe (reply)/boxes/[]");
+  const crash: Record<keyof CrashRecord, string> = { box: "string", pid: "number", graph: "string", time: "number" };
+  sentAs("CrashRecord", crash, "box_down/crash");
+  sentAs("CrashRecord", crash, "subscribe (reply)/crashes/[]");
+  const line: Record<keyof PendingLine, string> = { file: "string", key: "string", value: "string", now: "string", scope: "string", group: "string", persist: "boolean", applied: "boolean", conflict: "boolean" };
+  sentAs("PendingLine", line, "diff (reply)/lines/[]");
+  sentAs("PendingLine", line, "discard (reply)/lines/[]");
+
+  const sample: Record<Exclude<keyof LiveSample, "at">, string> = { box: "string", pid: "number", state: "string", stats: "object" };
+  sentAs("LiveSample", sample, "stats");
+  const stats: Record<keyof BoxStatsJson, string> = { ports: "array", remote_in: "array", remote_out: "array", outputs: "array", handlers: "array", calls: "array", health: "array", taps: "array", resources: "array", trees: "array" };
+  sentAs("BoxStatsJson", stats, "stats/stats");
+  // The lists with an item in the fixture's graph; remote_in, remote_out, calls, taps, resources and trees have none
+  const port: Record<keyof BoxStatsJson["ports"][number], string> = { block: "string", port: "string", received: "number", dropped: "number", coalesced: "number", discarded: "number", sync_unmatched: "number" };
+  sentAs("BoxStatsJson.ports", port, "stats/stats/ports/[]");
+  const output: Record<keyof BoxStatsJson["outputs"][number], string> = { block: "string", port: "string", sent: "number", age: "object" };
+  sentAs("BoxStatsJson.outputs", output, "stats/stats/outputs/[]");
+  const latency: Record<keyof BoxStatsJson["outputs"][number]["age"], string> = { count: "number", mean_ns: "number", p95_ns: "number", max_ns: "number" };
+  sentAs("Latency", latency, "stats/stats/outputs/[]/age");
+  const handler: Record<keyof BoxStatsJson["handlers"][number], string> = { block: "string", handler: "string", calls: "number", exceptions: "number", exec_total_ns: "number", exec_max_ns: "number" };
+  sentAs("BoxStatsJson.handlers", handler, "stats/stats/handlers/[]");
+  const health: Record<keyof BoxStatsJson["health"][number], string> = { block: "string", health: "string", message: "string", sources: "array", restarts: "number" };
+  sentAs("BoxStatsJson.health", health, "stats/stats/health/[]");
 });

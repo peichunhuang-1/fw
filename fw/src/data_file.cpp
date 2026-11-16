@@ -17,9 +17,11 @@
 #include <optional>
 #include <set>
 #include <sstream>
+#include <utility>
 #include <vector>
 
 #include "fw/file.hpp"
+#include "text.hpp"
 
 namespace fs = std::filesystem;
 
@@ -53,15 +55,6 @@ std::string time_text(const char* format) {
     char buf[32];
     std::strftime(buf, sizeof buf, format, &tm);
     return buf;
-}
-
-std::string json_text(const std::string& s) {
-    std::string out = "\"";
-    for (char c : s) {
-        if (c == '"' || c == '\\') out += '\\';
-        out += c;
-    }
-    return out + "\"";
 }
 
 std::string copy_bytes(int in, int out) {
@@ -139,9 +132,9 @@ std::string read_state(const std::string& sidecar) {
 }
 
 std::string write_state(const std::string& sidecar, const std::string& state, const std::string& box) {
-    return atomic_write(sidecar + "/state.json", "{\"state\":" + json_text(state) + ",\"box\":" + json_text(box) +
+    return atomic_write(sidecar + "/state.json", "{\"state\":" + internal::json_string(state) + ",\"box\":" + internal::json_string(box) +
                                                      ",\"pid\":" + std::to_string(::getpid()) + ",\"since\":" +
-                                                     json_text(time_text("%Y-%m-%dT%H:%M:%S")) + "}\n");
+                                                     internal::json_string(time_text("%Y-%m-%dT%H:%M:%S")) + "}\n");
 }
 
 // <YYYYmmdd-HHMMSS>-<clean|after_crash>[-n]<ext>
@@ -418,18 +411,37 @@ std::string fsync_path(const std::string& path) {
     return rc == 0 ? std::string() : "fsync " + path + ": " + std::strerror(err);
 }
 
-std::string atomic_write(const std::string& path, const std::string& content) {
-    const std::string tmp = path + ".partial";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out << content;
-        if (!out.flush()) return "cannot write " + tmp;
-    }
-    if (auto why = fsync_path(tmp); !why.empty()) return why;
+std::string atomic_write(const std::string& path, const std::string& head, const void* data, std::size_t size) {
+    const fs::path folder = fs::path(path).parent_path();
     std::error_code ec;
-    fs::rename(tmp, path, ec);
-    if (ec) return "cannot rename " + tmp + " to " + path + ": " + ec.message();
+    if (!folder.empty()) fs::create_directories(folder, ec);  // not made: the open below says why
+    const std::string tmp = path + ".partial";
+    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+    if (fd < 0) return "cannot create " + tmp + ": " + std::strerror(errno);
+    std::string why;
+    for (const auto& [bytes, count] : {std::pair<const void*, std::size_t>{head.data(), head.size()}, {data, size}}) {
+        const char* p = static_cast<const char*>(bytes);
+        for (std::size_t left = count; left > 0 && why.empty();) {
+            const ssize_t n = ::write(fd, p, left);
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0) why = "cannot write " + tmp + ": " + std::strerror(errno);
+            else p += n, left -= static_cast<std::size_t>(n);
+        }
+    }
+    if (why.empty() && ::fsync(fd) != 0) why = "cannot sync " + tmp + ": " + std::strerror(errno);
+    ::close(fd);
+    if (why.empty() && ::rename(tmp.c_str(), path.c_str()) != 0)
+        why = "cannot rename " + tmp + " to " + path + ": " + std::strerror(errno);
+    if (!why.empty()) {
+        ::unlink(tmp.c_str());
+        return why;
+    }
+    if (!folder.empty()) (void)fsync_path(folder.string());  // the new name itself; the file is whole either way
     return {};
+}
+
+std::string atomic_write(const std::string& path, const std::string& content) {
+    return atomic_write(path, {}, content.data(), content.size());
 }
 
 }  // namespace fw::data

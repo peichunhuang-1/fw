@@ -147,7 +147,7 @@ struct CallPortDesc {
 // A resource port (§4.4): the block reads or writes a resource of the box, connected in the graph
 namespace detail {
 struct TileAccount;
-}
+}  // namespace detail
 
 // What the box does with a value of a COW type (§4.4: fw::TiledMap, FW_COW_TYPE), type-erased
 struct CowOps {

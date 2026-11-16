@@ -19,6 +19,7 @@
 #include "fw/pending.hpp"
 #include "fw/plugin.hpp"
 #include "fw/registry.hpp"
+#include "text.hpp"
 
 namespace fw {
 namespace {
@@ -54,20 +55,11 @@ struct Parsed {
 std::mutex cache_mu;
 std::map<std::string, Parsed> cache;
 
-bool read_text(const std::string& path, std::string& text) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) return false;
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    text = ss.str();
-    return true;
-}
-
 Parsed parse_file(const std::string& path) {
     for (int attempt = 0;; ++attempt) {
         const Stamp before = stamp_of(path);
         Parsed p;
-        p.readable = read_text(path, p.text);
+        p.readable = internal::read_text(path, p.text);
         if (!(stamp_of(path) == before) && attempt < 5) continue;  // changed while read: read it again
         std::lock_guard<std::mutex> lk(cache_mu);
         if (auto it = cache.find(path); it != cache.end() && it->second.readable == p.readable && it->second.text == p.text)
@@ -138,12 +130,6 @@ std::shared_ptr<void> read(const ParamsSchema& schema, const std::string& path, 
     return v;
 }
 
-std::string joined(const std::vector<std::string>& errors) {
-    std::string all;
-    for (const auto& e : errors) all += (all.empty() ? "" : "; ") + e;
-    return all;
-}
-
 bool under(const std::string& key, const std::string& fragment) {
     return fragment.empty() || key == fragment || key.rfind(fragment + "/", 0) == 0;
 }
@@ -159,7 +145,7 @@ public:
         if (kind != HandlerKind::configure) return;
         std::vector<std::string> errors;
         auto v = read(*ctx.descriptor().outputs[0].params, ctx.path(), ctx.fragment(), errors, &sent_);
-        if (!v) throw std::runtime_error(joined(errors));
+        if (!v) throw std::runtime_error(internal::joined(errors, "; "));
         ctx.emit_payload(0, std::move(v));
         me_ = Held{ctx.path(), ctx.fragment(), ctx.root(), ctx.descriptor().outputs[0].params};
         {
@@ -175,7 +161,7 @@ public:
         std::string text;
         auto v = read(*ctx.descriptor().outputs[0].params, ctx.path(), ctx.fragment(), errors, &text);
         if (!v) {
-            ctx.report(Health::degraded, joined(errors) + "; keeping the last value");
+            ctx.report(Health::degraded, internal::joined(errors, "; ") + "; keeping the last value");
             return;
         }
         ctx.report(Health::ok, {});

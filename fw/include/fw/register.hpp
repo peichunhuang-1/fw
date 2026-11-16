@@ -27,14 +27,14 @@
 
 #include "fw/call.hpp"
 #include "fw/descriptor.hpp"
-#include "fw/detail/wire_codec.hpp"
 #include "fw/detail/pp.hpp"
 #include "fw/detail/signature.hpp"
-#include "fw/params.hpp"
+#include "fw/detail/wire_codec.hpp"
 #include "fw/file.hpp"
+#include "fw/params.hpp"
+#include "fw/registry.hpp"
 #include "fw/resource.hpp"
 #include "fw/tiled_map.hpp"
-#include "fw/registry.hpp"
 
 namespace fw::detail {
 

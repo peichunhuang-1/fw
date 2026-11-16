@@ -27,15 +27,18 @@
 #include <mcap/writer.hpp>
 
 #include "fw/call.hpp"
+#include "fw/data_file.hpp"
 #include "fw/plugin.hpp"
 #include "fw/registry.hpp"
 #include "fw/ros/tap_recorder.hpp"
 #include "fw/write_file.hpp"
+#include "../text.hpp"
 
 namespace fw::ros {
 namespace {
 
 namespace fs = std::filesystem;
+using internal::ends_with;
 
 // Their handlers, by number (they are made at run time, not by a registration macro)
 constexpr std::size_t kWrite = 0, kSave = 1, kEos = 2;
@@ -70,29 +73,9 @@ void fsync_dir(const std::string& path) {
     ::close(d);
 }
 
-// The whole file replaced at once: a temporary file, fsync, renamed over the old one, the folder fsync'ed
+// The whole file replaced at once
 void write_atomic(const std::string& path, const std::string& head, const void* data, std::size_t size) {
-    std::error_code ec;
-    fs::create_directories(fs::path(path).parent_path(), ec);
-    const std::string tmp = path + ".tmp~";
-    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) throw std::runtime_error(errno_text("cannot create", tmp));
-    try {
-        write_all(fd, head.data(), head.size(), tmp);
-        write_all(fd, data, size, tmp);
-        if (::fsync(fd) != 0) throw std::runtime_error(errno_text("cannot sync", tmp));
-    } catch (...) {
-        ::close(fd);
-        ::unlink(tmp.c_str());
-        throw;
-    }
-    ::close(fd);
-    if (::rename(tmp.c_str(), path.c_str()) != 0) {
-        const std::string e = errno_text("cannot rename to", path);
-        ::unlink(tmp.c_str());
-        throw std::runtime_error(e);
-    }
-    fsync_dir(path);
+    if (const std::string why = data::atomic_write(path, head, data, size); !why.empty()) throw std::runtime_error(why);
 }
 
 std::vector<std::uint8_t> to_cdr(const WireCodec& codec, const void* payload) {
@@ -102,10 +85,6 @@ std::vector<std::uint8_t> to_cdr(const WireCodec& codec, const void* payload) {
         [](void* ctx, const std::uint8_t* d, std::size_t n) { static_cast<std::vector<std::uint8_t>*>(ctx)->assign(d, d + n); },
         &out);
     return out;
-}
-
-bool ends_with(const std::string& s, const std::string& tail) {
-    return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
 }
 
 // An mcap sink on a file descriptor, so a write confirmation can fsync it

@@ -3,8 +3,8 @@
 #include <sensor_msgs/msg/nav_sat_fix.hpp>
 
 #include "fw/fw.hpp"
-#include "params/sim_params.hpp"
 #include "drivers/truth.hpp"
+#include "params/sim_params.hpp"
 
 namespace {
 // Local metric coordinates carried in latitude / longitude (a simulator shortcut)

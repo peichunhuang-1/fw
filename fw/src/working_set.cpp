@@ -8,22 +8,12 @@
 #include <fstream>
 #include <sstream>
 
+#include "fw/data_file.hpp"
 #include "fw/working_set.hpp"
 
 namespace fw::detail {
 
 namespace fs = std::filesystem;
-
-namespace {
-std::string fsync_path(const std::string& path, bool folder) {
-    const int fd = ::open(path.c_str(), folder ? O_RDONLY : O_WRONLY);
-    if (fd < 0) return std::strerror(errno);
-    const int r = ::fsync(fd);
-    const int err = errno;
-    ::close(fd);
-    return r == 0 ? std::string() : std::strerror(err);
-}
-}  // namespace
 
 std::string write_tile_file(const std::string& path, const std::function<void(std::ostream&)>& write) {
     std::error_code ec;
@@ -48,7 +38,7 @@ std::string write_tile_file(const std::string& path, const std::function<void(st
             return "writing " + partial + " failed";
         }
     }
-    if (auto why = fsync_path(partial, false); !why.empty()) return "fsync " + partial + ": " + why;
+    if (auto why = data::fsync_path(partial); !why.empty()) return why;
     fs::rename(partial, p, ec);
     if (ec) return "rename " + partial + ": " + ec.message();
     return {};
@@ -63,7 +53,7 @@ std::string remove_tile_file(const std::string& path) {
 std::string sync_folder(const std::string& folder) {
     std::error_code ec;
     if (folder.empty() || !fs::is_directory(folder, ec)) return {};  // nothing written yet
-    return fsync_path(folder, true);
+    return data::fsync_path(folder);
 }
 
 bool read_tile_file(const std::string& path, const std::function<void(std::istream&)>& read) {

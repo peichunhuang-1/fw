@@ -14,14 +14,14 @@
 #include <utility>
 #include <vector>
 
-#include "bt_plan.hpp"
 #include "fw/bt.hpp"
 #include "fw/descriptor.hpp"
+#include "bt_plan.hpp"
 #include "stats.hpp"
 
 namespace fw {
 class Context;
-}
+}  // namespace fw
 
 namespace fw::internal {
 

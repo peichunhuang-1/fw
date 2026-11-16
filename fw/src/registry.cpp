@@ -19,22 +19,19 @@ Registry& Registry::instance() {
     return r;
 }
 
-bool abi_compatible(const AbiTag& tag, std::string* why) {
+std::string abi_mismatch(const AbiTag& tag) {
     // kAbiTag here is fixed when libfw_core is compiled, so it represents the framework itself
-    const bool ok = tag.version == kAbiTag.version && std::strcmp(tag.arch, kAbiTag.arch) == 0 &&
-                    std::strcmp(tag.compiler, kAbiTag.compiler) == 0;
-    if (!ok && why) {
-        *why = "descriptor ABI " + std::to_string(tag.version) + "/" + tag.arch + "/" + tag.compiler +
-               ", framework ABI " + std::to_string(kAbiTag.version) + "/" + kAbiTag.arch + "/" +
-               kAbiTag.compiler + "; rebuild with the same framework version and toolchain";
-    }
-    return ok;
+    if (tag.version == kAbiTag.version && std::strcmp(tag.arch, kAbiTag.arch) == 0 &&
+        std::strcmp(tag.compiler, kAbiTag.compiler) == 0)
+        return {};
+    return "descriptor ABI " + std::to_string(tag.version) + "/" + tag.arch + "/" + tag.compiler +
+           ", framework ABI " + std::to_string(kAbiTag.version) + "/" + kAbiTag.arch + "/" + kAbiTag.compiler +
+           "; rebuild with the same framework version and toolchain";
 }
 
 bool Registry::add(BlockDescriptor desc) {
     std::lock_guard<std::mutex> lock(mu_);
-    std::string why;
-    if (!abi_compatible(desc.abi, &why)) {
+    if (const std::string why = abi_mismatch(desc.abi); !why.empty()) {
         errors_.push_back("block '" + desc.name + "' rejected: " + why);
         return false;
     }

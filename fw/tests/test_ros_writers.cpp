@@ -181,7 +181,7 @@ TEST_CASE(yaml_keeps_the_latest) {
     run_job(job(p, "out://last.yaml"));
     const std::string text = read_file(p.root / "out" / "last.yaml");
     CHECK(text.find("x: 5") != std::string::npos && text.find("x: 4") == std::string::npos);
-    CHECK(!fs::exists(p.root / "out" / "last.yaml.tmp~"));
+    CHECK(!fs::exists(p.root / "out" / "last.yaml.partial"));
 }
 
 TEST_CASE(state_is_the_last_runs_value) {

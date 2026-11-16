@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -15,10 +16,11 @@
 #include <unistd.h>
 
 #include "check.hpp"
-#include "fw/fw.hpp"
 #include "fw/config_source.hpp"
+#include "fw/fw.hpp"
 #include "fw/param_file.hpp"
 #include "fw/pending.hpp"
+#include "../src/file_watch.hpp"
 
 using namespace std::chrono_literals;
 
@@ -341,6 +343,36 @@ TEST_CASE(a_start_says_pending_changes_wait) {
     }
     CHECK(told);
     c.shutdown();
+}
+
+// §4.8: a file whose folder cannot be watched (here: it is not there yet) is not left without a word: it is polled, as
+// where there is no inotify, while the others are watched as ever
+TEST_CASE(a_file_whose_folder_cannot_be_watched_is_polled) {
+    const fs::path dir = fs::temp_directory_path() / ("fw_watch_test_" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "here");
+    const std::string late = (dir / "later" / "a.yaml").string(), there = (dir / "here" / "b.yaml").string();
+    std::ofstream(there) << "k: 1\n";
+    std::mutex mu;
+    std::map<std::string, int> told;
+    const auto count = [&](const std::string& path) {
+        std::lock_guard<std::mutex> lk(mu);
+        return told[path];
+    };
+    {
+        fw::internal::FileWatcher w({late, there}, [&](const std::string& path) {
+            std::lock_guard<std::mutex> lk(mu);
+            ++told[path];
+        });
+        fs::create_directories(dir / "later");
+        std::ofstream(late) << "k: 1\n";
+        CHECK(wait_until([&] { return count(late) == 1; }));
+        std::ofstream(there) << "k: 22\n";
+        CHECK(wait_until([&] { return count(there) >= 1; }));
+        std::ofstream(late) << "k: 333\n";
+        CHECK(wait_until([&] { return count(late) == 2; }));
+    }
+    fs::remove_all(dir);
 }
 
 int main() {

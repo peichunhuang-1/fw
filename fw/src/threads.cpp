@@ -12,7 +12,7 @@ namespace fw::internal {
 namespace {
 std::atomic<int> active{0};
 std::atomic<int> alive{0};
-}
+}  // namespace
 
 std::int64_t process_threads() {
 #if defined(__linux__)

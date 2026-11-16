@@ -14,10 +14,10 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <mutex>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -50,7 +50,6 @@ void sink_b(const int&) {
 // Written only by their handlers (a block runs one call at a time); read after deactivate
 std::vector<std::int64_t> tick_at;  // when the Ticker's handler ran
 std::vector<std::int64_t> tick_e2e;  // Ticker handler -> sink_p, through 4 blocks
-std::int64_t tick_sent = 0;
 struct Ticker {
     void operator()(std::int64_t& out) {
         const auto t = now_ns();

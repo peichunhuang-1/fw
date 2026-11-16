@@ -103,6 +103,10 @@ export class AgentClient {
     clearTimeout(this.timer);
     this.socket?.destroy();
     this.socket = null;
+    // Its close event no longer finds this socket: what waits for a reply ends here, or the next connection's
+    // replies would go to these requests
+    const gone = new Error("fw_agent is not connected");
+    for (const p of this.pending.splice(0)) p.reject(gone);
     this.known.clear();
     this.crashList = [];
   }

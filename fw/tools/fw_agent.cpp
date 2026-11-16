@@ -58,13 +58,15 @@
 
 #include "fw/agent.hpp"
 #include "fw/data_file.hpp"
-#include "fw/pending.hpp"
 #include "fw/detail/stream_queue.hpp"
+#include "fw/pending.hpp"
+#include "../src/text.hpp"
 
 namespace {
 
 namespace fs = std::filesystem;
 using fw::json_string;
+using fw::internal::strings_json;
 
 void log(const std::string& m) {
     const std::time_t t = std::time(nullptr);
@@ -109,7 +111,7 @@ struct Client {
     // Streams (§6 M9 S5). A box: what it can stream, and the channels it announced (by its tap index). A viewer:
     // what it watches (box pid, kind, name), its channel ids, and its frames, each channel within its budget (L4)
     struct Channel {
-        std::string kind, name, line;  // line: the box's announcement
+        std::string kind, name;
         bool trace = false;
         std::string block, port, topic, type, schema, encoding;
     };
@@ -308,6 +310,12 @@ private:
             }
             handle(c, line);
         }
+        if (msg.broken && c.fd >= 0) {
+            log((c.role == "box" ? "box '" + c.box + "' (pid " + std::to_string(c.pid) + ")" : std::string("a client")) +
+                " sent a frame of a length that cannot be: disconnected");
+            c.hung_up = true;
+            close_client(c);
+        }
     }
 
     void close_client(Client& c) {
@@ -426,7 +434,7 @@ private:
     }
 
     // A box announced a channel of its streams
-    static void take_channel(Client& box, const YAML::Node& m) {
+    void take_channel(Client& box, const YAML::Node& m) {
         Client::Channel ch;
         ch.kind = m["kind"].as<std::string>();
         ch.name = m["name"].as<std::string>();
@@ -522,22 +530,7 @@ private:
     }
 
     void flush_lines(Client& c) {
-        std::size_t off = 0;
-        while (off < c.out.size()) {
-#ifdef MSG_NOSIGNAL
-            const ssize_t n = ::send(c.fd, c.out.data() + off, c.out.size() - off, MSG_NOSIGNAL);
-#else
-            const ssize_t n = ::send(c.fd, c.out.data() + off, c.out.size() - off, 0);
-#endif
-            if (n < 0 && errno == EINTR) continue;
-            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
-            if (n <= 0) {
-                close_client(c);
-                return;
-            }
-            off += static_cast<std::size_t>(n);
-        }
-        c.out.erase(0, off);
+        if (!write_some(c, c.out)) return;
         if (c.out.size() > kClientBufferLimit) {
             log("a client did not read " + std::to_string(c.out.size()) + " bytes of answers: disconnected");
             c.hung_up = true;
@@ -624,11 +617,6 @@ private:
                ",\"applied\":" + (l.entry.applied ? "true" : "false") +
                ",\"conflict\":" + (l.conflict ? "true" : "false") + "}";
     }
-    static std::string strings_json(const std::vector<std::string>& v) {
-        std::string s = "[";
-        for (std::size_t i = 0; i < v.size(); ++i) s += (i ? "," : "") + json_string(v[i]);
-        return s + "]";
-    }
 
     // Entries left the pending layer (committed or discarded): the boxes that applied them drop them
     void unapply(const std::string& root, const std::vector<fw::PendingLine>& gone) {
@@ -653,99 +641,136 @@ private:
             return;
         }
         const std::string op = m["op"] ? m["op"].as<std::string>() : "";
+        const auto it = ops().find(op);
+        if (it == ops().end() || (it->second.box_only && c.role != "box")) {
+            send(c, "{\"ok\":false,\"error\":" + json_string("unknown request '" + op + "'") + "}");
+            return;
+        }
         try {
-            if (op == "hello") {
-                c.role = m["role"] ? m["role"].as<std::string>() : "";
-                c.box = m["box"] ? m["box"].as<std::string>() : "";
-                c.pid = m["pid"] ? m["pid"].as<long>() : 0;
-                if (m["files"]) take_files(c, m["files"]);
-                if (m["data"]) take_data(c, m["data"]);
-                c.graph = m["graph"] ? m["graph"].as<std::string>() : "";
-                c.sha256 = m["sha256"] ? m["sha256"].as<std::string>() : "";
-                c.launch_pid = m["launch_pid"] && !m["launch_pid"].IsNull() ? m["launch_pid"].as<long>() : 0;
-                if (c.role == "box") {
-                    log("box '" + c.box + "' (pid " + std::to_string(c.pid) + ") connected");
-                    push("{\"op\":\"box_up\",\"info\":" + box_json(c) + "}");
-                    if (stats_wanted_) send(c, "{\"op\":\"stats_on\"}");
-                }
-            } else if (op == "files") {
-                take_files(c, m["files"]);
-                if (m["data"]) take_data(c, m["data"]);
-            } else if (op == "data_backups") {
-                std::string list = "[";
-                for (const auto& b : fw::data::list_backups(m["path"].as<std::string>()))
-                    list += std::string(list.size() > 1 ? "," : "") + "{\"name\":" + json_string(b.name) +
-                            ",\"clean\":" + (b.clean ? "true" : "false") + "}";
-                send(c, "{\"ok\":true,\"backups\":" + list + "]}");
-            } else if (op == "data_restore") {
-                data_restore(c, m);
-            } else if (op == "bye") {
-                c.bye = true;
-            } else if (op == "set") {
-                set(c, m);
-            } else if (op == "propose") {
-                propose(c, m);
-            } else if (op == "diff") {
-                std::string lines = "[";
-                bool first = true;
-                for (const auto& l : fw::diff_pending(m["root"].as<std::string>(), filter_of(m))) {
-                    lines += std::string(first ? "" : ",") + line_json(l);
-                    first = false;
-                }
-                send(c, "{\"ok\":true,\"lines\":" + lines + "]}");
-            } else if (op == "commit") {
-                const std::string root = m["root"].as<std::string>();
-                const auto r = fw::commit_pending(root, filter_of(m));
-                unapply(root, r.written);  // the file has these values now: nothing changes in the boxes
-                std::string written = "[";
-                for (std::size_t i = 0; i < r.written.size(); ++i) written += (i ? "," : "") + line_json(r.written[i]);
-                send(c, "{\"ok\":" + std::string(r.refused.empty() ? "true" : "false") + ",\"written\":" + written +
-                            "],\"refused\":" + strings_json(r.refused) + ",\"notes\":" + strings_json(r.notes) + "}");
-                if (!r.written.empty()) pending_changed(root);
-            } else if (op == "discard") {
-                const std::string root = m["root"].as<std::string>();
-                const auto gone = fw::discard_pending(root, filter_of(m));
-                unapply(root, gone);  // back to the file's values
-                std::string lines = "[";
-                for (std::size_t i = 0; i < gone.size(); ++i) lines += (i ? "," : "") + line_json(gone[i]);
-                send(c, "{\"ok\":true,\"lines\":" + lines + "]}");
-                if (!gone.empty()) pending_changed(root);
-            } else if (op == "checked") {
-                checked(c, m);
-            } else if (op == "subscribe") {
-                c.subscribed = true;
-                std::string boxes = "[";
-                for (const auto& b : clients_)
-                    if (b->role == "box" && b->fd >= 0) boxes += (boxes.size() > 1 ? "," : "") + box_json(*b);
-                send(c, "{\"ok\":true,\"boxes\":" + boxes + "],\"crashes\":" + crashes_.json() + "}");
-                update_stats_wanted();
-            } else if (op == "clear_crashes") {
-                const std::string graph = m["graph"].as<std::string>();
-                crashes_.clear(graph);
-                push("{\"op\":\"crashes_cleared\",\"graph\":" + json_string(graph) + "}");  // every window showing them
-                send(c, "{\"ok\":true}");
-            } else if (op == "unsubscribe") {
-                c.subscribed = false;
-                send(c, "{\"ok\":true}");
-                update_stats_wanted();
-            } else if (op == "tap") {
-                tap(c, m);
-            } else if (op == "stream") {
-                stream(c, m);
-            } else if (op == "channel" && c.role == "box") {
-                take_channel(c, m);
-            } else if (op == "tappable" && c.role == "box") {
-                c.tappable = tappable_json(m["items"]);
-                push("{\"op\":\"tappable\",\"box\":" + json_string(c.box) + ",\"pid\":" + std::to_string(c.pid) +
-                     ",\"items\":" + c.tappable + "}");
-            } else if (op == "tapped") {
-                tapped(c, m);
-            } else {
-                send(c, "{\"ok\":false,\"error\":" + json_string("unknown request '" + op + "'") + "}");
-            }
+            (this->*it->second.run)(c, m);
         } catch (const std::exception& e) {
             send(c, "{\"ok\":false,\"error\":" + json_string(e.what()) + "}");
         }
+    }
+
+    // Every request and what a box says, by its op: the protocol's one list on this side (§4.11)
+    struct Op {
+        void (Agent::*run)(Client&, const YAML::Node&);
+        bool box_only = false;  // from anything else it is an unknown request
+    };
+    static const std::map<std::string, Op>& ops() {
+        static const std::map<std::string, Op> t = {
+            {"hello", {&Agent::hello}},
+            {"files", {&Agent::files}},
+            {"bye", {&Agent::bye}},
+            {"data_backups", {&Agent::data_backups}},
+            {"data_restore", {&Agent::data_restore}},
+            {"set", {&Agent::set}},
+            {"propose", {&Agent::propose}},
+            {"checked", {&Agent::checked}},
+            {"diff", {&Agent::diff}},
+            {"commit", {&Agent::commit}},
+            {"discard", {&Agent::discard}},
+            {"subscribe", {&Agent::subscribe}},
+            {"unsubscribe", {&Agent::unsubscribe}},
+            {"clear_crashes", {&Agent::clear_crashes}},
+            {"tap", {&Agent::tap}},
+            {"tapped", {&Agent::tapped}},
+            {"stream", {&Agent::stream}},
+            {"channel", {&Agent::take_channel, true}},
+            {"tappable", {&Agent::tappable, true}},
+        };
+        return t;
+    }
+
+    void hello(Client& c, const YAML::Node& m) {
+        c.role = m["role"] ? m["role"].as<std::string>() : "";
+        c.box = m["box"] ? m["box"].as<std::string>() : "";
+        c.pid = m["pid"] ? m["pid"].as<long>() : 0;
+        if (m["files"]) take_files(c, m["files"]);
+        if (m["data"]) take_data(c, m["data"]);
+        c.graph = m["graph"] ? m["graph"].as<std::string>() : "";
+        c.sha256 = m["sha256"] ? m["sha256"].as<std::string>() : "";
+        c.launch_pid = m["launch_pid"] && !m["launch_pid"].IsNull() ? m["launch_pid"].as<long>() : 0;
+        if (c.role == "box") {
+            log("box '" + c.box + "' (pid " + std::to_string(c.pid) + ") connected");
+            push("{\"op\":\"box_up\",\"info\":" + box_json(c) + "}");
+            if (stats_wanted_) send(c, "{\"op\":\"stats_on\"}");
+        }
+    }
+
+    void files(Client& c, const YAML::Node& m) {
+        take_files(c, m["files"]);
+        if (m["data"]) take_data(c, m["data"]);
+    }
+
+    void bye(Client& c, const YAML::Node&) { c.bye = true; }
+
+    void data_backups(Client& c, const YAML::Node& m) {
+        std::string list = "[";
+        for (const auto& b : fw::data::list_backups(m["path"].as<std::string>()))
+            list += std::string(list.size() > 1 ? "," : "") + "{\"name\":" + json_string(b.name) +
+                    ",\"clean\":" + (b.clean ? "true" : "false") + "}";
+        send(c, "{\"ok\":true,\"backups\":" + list + "]}");
+    }
+
+    void diff(Client& c, const YAML::Node& m) {
+        std::string lines = "[";
+        bool first = true;
+        for (const auto& l : fw::diff_pending(m["root"].as<std::string>(), filter_of(m))) {
+            lines += std::string(first ? "" : ",") + line_json(l);
+            first = false;
+        }
+        send(c, "{\"ok\":true,\"lines\":" + lines + "]}");
+    }
+
+    void commit(Client& c, const YAML::Node& m) {
+        const std::string root = m["root"].as<std::string>();
+        const auto r = fw::commit_pending(root, filter_of(m));
+        unapply(root, r.written);  // the file has these values now: nothing changes in the boxes
+        std::string written = "[";
+        for (std::size_t i = 0; i < r.written.size(); ++i) written += (i ? "," : "") + line_json(r.written[i]);
+        send(c, "{\"ok\":" + std::string(r.refused.empty() ? "true" : "false") + ",\"written\":" + written +
+                    "],\"refused\":" + strings_json(r.refused) + ",\"notes\":" + strings_json(r.notes) + "}");
+        if (!r.written.empty()) pending_changed(root);
+    }
+
+    void discard(Client& c, const YAML::Node& m) {
+        const std::string root = m["root"].as<std::string>();
+        const auto gone = fw::discard_pending(root, filter_of(m));
+        unapply(root, gone);  // back to the file's values
+        std::string lines = "[";
+        for (std::size_t i = 0; i < gone.size(); ++i) lines += (i ? "," : "") + line_json(gone[i]);
+        send(c, "{\"ok\":true,\"lines\":" + lines + "]}");
+        if (!gone.empty()) pending_changed(root);
+    }
+
+    void subscribe(Client& c, const YAML::Node&) {
+        c.subscribed = true;
+        std::string boxes = "[";
+        for (const auto& b : clients_)
+            if (b->role == "box" && b->fd >= 0) boxes += (boxes.size() > 1 ? "," : "") + box_json(*b);
+        send(c, "{\"ok\":true,\"boxes\":" + boxes + "],\"crashes\":" + crashes_.json() + "}");
+        update_stats_wanted();
+    }
+
+    void unsubscribe(Client& c, const YAML::Node&) {
+        c.subscribed = false;
+        send(c, "{\"ok\":true}");
+        update_stats_wanted();
+    }
+
+    void clear_crashes(Client& c, const YAML::Node& m) {
+        const std::string graph = m["graph"].as<std::string>();
+        crashes_.clear(graph);
+        push("{\"op\":\"crashes_cleared\",\"graph\":" + json_string(graph) + "}");  // every window showing them
+        send(c, "{\"ok\":true}");
+    }
+
+    void tappable(Client& c, const YAML::Node& m) {
+        c.tappable = tappable_json(m["items"]);
+        push("{\"op\":\"tappable\",\"box\":" + json_string(c.box) + ",\"pid\":" + std::to_string(c.pid) +
+             ",\"items\":" + c.tappable + "}");
     }
 
     // An algorithm's proposal (§4.8), from a box: its keys go to the pending layer; those that apply now (APPLY(immediate),

@@ -10,9 +10,9 @@
 #include <string>
 #include <utility>
 
-#include "model.hpp"
-#include "fw/registry.hpp"
 #include "fw/data_file.hpp"
+#include "fw/registry.hpp"
+#include "model.hpp"
 
 namespace fw::internal {
 

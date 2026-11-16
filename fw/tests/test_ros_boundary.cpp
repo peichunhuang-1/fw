@@ -12,13 +12,13 @@
 #include <thread>
 #include <vector>
 
+#include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <fw_test_msgs/msg/fixed_header.hpp>
 #include <fw_test_msgs/msg/late_header.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <lifecycle_msgs/msg/state.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp/serialization.hpp>
-#include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <rosgraph_msgs/msg/clock.hpp>
 #include <std_msgs/msg/int32.hpp>
 

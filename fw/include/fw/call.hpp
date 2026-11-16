@@ -18,8 +18,8 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
-#include <mutex>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -51,8 +51,8 @@ struct CallRecord {
     std::weak_ptr<CallSink> sink;
     // queued -> held (the provider took the request: in progress, §4.3) -> done. One atomic, so a timeout and
     // the provider taking the request at the same moment agree on who releases the quiescence hold.
-    enum State : int { queued = 0, held = 1, done = 2 };
-    std::atomic<int> state{queued};
+    enum class State { queued, held, done };
+    std::atomic<State> state{State::queued};
     std::size_t caller_block = 0;
     std::size_t call_port = 0;
     std::uint64_t caller_gen = 0;  // the calling block's instance (§5 restart): a later instance does not get the reply

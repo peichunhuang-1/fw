@@ -27,6 +27,7 @@
 #include "fw/bt_msgs.hpp"
 #include "fw/descriptor.hpp"
 #include "sha256.hpp"
+#include "text.hpp"
 
 namespace fw::rec {
 namespace fs = std::filesystem;
@@ -34,32 +35,9 @@ using bt::Status;
 
 namespace {
 
-bool ends_with(const std::string& s, const std::string& suffix) {
-    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
-}
-
-std::string json_str(const std::string& s) {
-    std::string o = "\"";
-    for (unsigned char c : s) {
-        if (c == '"' || c == '\\') o += '\\', o += static_cast<char>(c);
-        else if (c == '\n') o += "\\n";
-        else if (c == '\t') o += "\\t";
-        else if (c < 0x20) {
-            char b[8];
-            std::snprintf(b, sizeof b, "\\u%04x", c);
-            o += b;
-        } else o += static_cast<char>(c);
-    }
-    return o + "\"";
-}
-
-std::string read_text(const fs::path& p, bool* ok = nullptr) {
-    std::ifstream f(p, std::ios::binary);
-    if (ok) *ok = static_cast<bool>(f);
-    std::stringstream ss;
-    ss << f.rdbuf();
-    return ss.str();
-}
+using internal::ends_with;
+using internal::json_string;
+using internal::read_text;
 
 struct FileCloser {
     void operator()(std::FILE* f) const {
@@ -285,7 +263,7 @@ Recovered recover(const std::string& partial) {
 namespace {
 
 struct Event {
-    enum Kind { info, trace, checkpoint } kind = info;
+    enum class Kind { info, trace, checkpoint } kind = Kind::info;
     std::int64_t stamp = 0;
     std::shared_ptr<void> msg;
 };
@@ -348,35 +326,35 @@ TreeState replay(const std::vector<Event>& ev, std::optional<double> at) {
     TreeState s;
     bool origin = false;
     for (const auto& e : ev)
-        if (e.kind == Event::trace) {
+        if (e.kind == Event::Kind::trace) {
             s.origin_ns = e.stamp;
             origin = true;
             break;
         }
     if (!origin)
         for (const auto& e : ev)
-            if (e.kind == Event::checkpoint) {
+            if (e.kind == Event::Kind::checkpoint) {
                 s.origin_ns = e.stamp;
                 break;
             }
     // Segments: each activate starts one; what came before the first (a tap opened while running) is one too
     std::vector<std::size_t> starts;
     for (std::size_t i = 0; i < ev.size(); ++i)
-        if (ev[i].kind == Event::checkpoint && as<BtCheckpoint>(ev[i]).reason == BtCheckpoint::Reason::activate)
+        if (ev[i].kind == Event::Kind::checkpoint && as<BtCheckpoint>(ev[i]).reason == BtCheckpoint::Reason::activate)
             starts.push_back(i);
     if (starts.empty() || starts[0] != 0) {
         bool before = false;  // anything but tree info before the first activate
         for (std::size_t i = 0; i < (starts.empty() ? ev.size() : starts[0]); ++i)
-            if (ev[i].kind != Event::info) before = true;
+            if (ev[i].kind != Event::Kind::info) before = true;
         if (before || starts.empty()) starts.insert(starts.begin(), 0);
     }
     s.segments = static_cast<int>(starts.size());
     auto first_stamp = [&](std::size_t k) {
         const std::size_t end = k + 1 < starts.size() ? starts[k + 1] : ev.size();
         for (std::size_t i = starts[k]; i < end; ++i)
-            if (ev[i].kind == Event::trace) return ev[i].stamp;
+            if (ev[i].kind == Event::Kind::trace) return ev[i].stamp;
         for (std::size_t i = starts[k]; i < end; ++i)
-            if (ev[i].kind == Event::checkpoint) return ev[i].stamp;
+            if (ev[i].kind == Event::Kind::checkpoint) return ev[i].stamp;
         return ev[starts[k]].stamp;
     };
     const std::int64_t target = at ? s.origin_ns + static_cast<std::int64_t>(*at * 1e9) : INT64_MAX;
@@ -389,14 +367,14 @@ TreeState replay(const std::vector<Event>& ev, std::optional<double> at) {
     std::size_t stop = end;
     for (std::size_t i = begin; i < end; ++i) {
         const auto& e = ev[i];
-        if (e.kind == Event::checkpoint) {
+        if (e.kind == Event::Kind::checkpoint) {
             const auto& c = as<BtCheckpoint>(e);
             if (s.known && c.reason != BtCheckpoint::Reason::activate && c.tick_seq == s.tick_seq) {
                 ++s.checked;
                 if (!same_state(s, c)) ++s.mismatched;
             }
             apply(s, c);
-        } else if (e.kind == Event::trace) {
+        } else if (e.kind == Event::Kind::trace) {
             const auto& t = as<BtTrace>(e);
             if (t.stamp.ns > target) {
                 stop = i;
@@ -417,7 +395,7 @@ TreeState replay(const std::vector<Event>& ev, std::optional<double> at) {
     // The tree: the last _tree_info before where the replay stopped (or the first, recorded later)
     const Event* info = nullptr;
     for (std::size_t i = 0; i < ev.size(); ++i)
-        if (ev[i].kind == Event::info && (i < stop || !info)) info = &ev[i];
+        if (ev[i].kind == Event::Kind::info && (i < stop || !info)) info = &ev[i];
     if (info) {
         const auto& ti = as<BtTreeInfo>(*info);
         s.tree = ti.tree;
@@ -456,9 +434,9 @@ std::vector<TreeState> trace_at(const std::string& path, const std::string& bloc
             return it == c->metadata.end() ? std::string() : it->second;
         };
         Ch ch;
-        if (ends_with(c->topic, "/_trace")) ch.kind = Event::trace, ch.codec = detail::bt_trace_codec();
-        else if (ends_with(c->topic, "/_checkpoint")) ch.kind = Event::checkpoint, ch.codec = detail::bt_checkpoint_codec();
-        else if (ends_with(c->topic, "/_tree_info")) ch.kind = Event::info, ch.codec = detail::bt_tree_info_codec();
+        if (ends_with(c->topic, "/_trace")) ch.kind = Event::Kind::trace, ch.codec = detail::bt_trace_codec();
+        else if (ends_with(c->topic, "/_checkpoint")) ch.kind = Event::Kind::checkpoint, ch.codec = detail::bt_checkpoint_codec();
+        else if (ends_with(c->topic, "/_tree_info")) ch.kind = Event::Kind::info, ch.codec = detail::bt_tree_info_codec();
         else return;
         ch.box = meta("fw_box");
         ch.block = meta("fw_block");
@@ -483,8 +461,8 @@ std::vector<TreeState> trace_at(const std::string& path, const std::string& bloc
             if (err.empty()) err = "cannot decode a message on " + c->second.key + ": " + x.what();
             return;
         }
-        if (e.kind == Event::trace) e.stamp = as<BtTrace>(e).stamp.ns;
-        else if (e.kind == Event::checkpoint) e.stamp = as<BtCheckpoint>(e).stamp.ns;
+        if (e.kind == Event::Kind::trace) e.stamp = as<BtTrace>(e).stamp.ns;
+        else if (e.kind == Event::Kind::checkpoint) e.stamp = as<BtCheckpoint>(e).stamp.ns;
         else e.stamp = static_cast<std::int64_t>(m.publishTime);
         events[c->second.key].push_back(std::move(e));
     };
@@ -492,7 +470,7 @@ std::vector<TreeState> trace_at(const std::string& path, const std::string& bloc
         if (!tr.status().ok()) break;  // a cut-off tail: what came before it
     std::vector<TreeState> out;
     for (const auto& [key, ev] : events) {
-        if (std::none_of(ev.begin(), ev.end(), [](const Event& e) { return e.kind != Event::info; })) continue;
+        if (std::none_of(ev.begin(), ev.end(), [](const Event& e) { return e.kind != Event::Kind::info; })) continue;
         TreeState s = replay(ev, at);
         s.box = names[key].first;
         s.block = names[key].second;
@@ -652,9 +630,8 @@ std::string compare(const Project& p, const FileInfo::Attachment& a) {
     if (a.name.rfind("graph/", 0) == 0) cur = current_graph(p, a.name.substr(6));
     else if (a.name.rfind("trees/", 0) == 0) cur = p.graphs() / a.name.substr(6);
     else return {};
-    bool ok = false;
-    const std::string text = cur.empty() ? std::string() : read_text(cur, &ok);
-    if (!ok) return "missing";
+    std::string text;
+    if (cur.empty() || !read_text(cur, text)) return "missing";
     return internal::sha256_hex(text) == internal::sha256_hex(a.data) ? "same" : "changed";
 }
 
@@ -710,7 +687,7 @@ Session load_session(const Project& p, const fs::path& dir, std::vector<FileInfo
         s.files.push_back(std::move(fi));
     }
     std::sort(s.files.begin(), s.files.end(), [](const FileInfo& a, const FileInfo& b) { return a.path < b.path; });
-    s.notes = read_text(dir / "notes.md");
+    read_text(dir / "notes.md", s.notes);  // none: no notes
     if (!s.graph_file.empty()) s.graph = graph_name(s.graph_file);
     else {  // YYYYmmdd-HHMMSS_<graph>[-n]
         const auto u = s.id.find('_');
@@ -826,21 +803,21 @@ int rec_list(const Project& p, const std::string& graph, std::optional<std::int6
             const Session& s = *shown[i];
             const auto [a, b] = span_of(s);
             o += i ? "," : "";
-            o += "{\"session\":" + json_str(s.id) + ",\"dir\":" + json_str(s.dir) + ",\"start\":" + json_str(iso_time(s.start)) +
-                 ",\"graph\":" + json_str(s.graph) + ",\"boxes\":{";
+            o += "{\"session\":" + json_string(s.id) + ",\"dir\":" + json_string(s.dir) + ",\"start\":" + json_string(iso_time(s.start)) +
+                 ",\"graph\":" + json_string(s.graph) + ",\"boxes\":{";
             bool first = true;
             for (const auto& [box, n] : boxes_of(s)) {
-                o += (first ? "" : ",") + json_str(box) + ":" + std::to_string(n);
+                o += (first ? "" : ",") + json_string(box) + ":" + std::to_string(n);
                 first = false;
             }
             o += "},\"length_s\":" + std::to_string(b > a ? (b - a) / 1e9 : 0.0) + ",\"size\":" + std::to_string(s.size) +
-                 ",\"git\":" + json_str(git_of(s)) + ",\"state\":" + json_str(state_of(s)) +
-                 ",\"changed\":" + (s.changed ? "true" : "false") + ",\"note\":" + json_str(first_line(s.notes)) + "}";
+                 ",\"git\":" + json_string(git_of(s)) + ",\"state\":" + json_string(state_of(s)) +
+                 ",\"changed\":" + (s.changed ? "true" : "false") + ",\"note\":" + json_string(first_line(s.notes)) + "}";
         }
         o += "],\"unsessioned\":[";
         for (std::size_t i = 0; i < loose.size(); ++i)
-            o += std::string(i ? "," : "") + "{\"path\":" + json_str(loose[i].path) +
-                 ",\"time\":" + json_str(iso_time(mtime(loose[i].path))) + ",\"size\":" + std::to_string(loose[i].size) + "}";
+            o += std::string(i ? "," : "") + "{\"path\":" + json_string(loose[i].path) +
+                 ",\"time\":" + json_string(iso_time(mtime(loose[i].path))) + ",\"size\":" + std::to_string(loose[i].size) + "}";
         std::printf("%s]}\n", o.c_str());
         return 0;
     }
@@ -888,19 +865,19 @@ int rec_show(const Project& p, const std::string& arg, bool json) {
             if (!recorded.count(a.name) && (a.name.rfind("graph/", 0) == 0 || a.name.rfind("trees/", 0) == 0))
                 recorded[a.name] = compare(p, a);
     if (json) {
-        std::string o = "{\"session\":" + json_str(s->id) + ",\"dir\":" + json_str(s->dir) + ",\"start\":" +
-                        json_str(iso_time(s->start)) + ",\"graph\":" + json_str(s->graph) + ",\"state\":" + json_str(state_of(*s)) +
-                        ",\"git_commit\":" + json_str(run("git_commit")) + ",\"git_dirty\":" + json_str(run("git_dirty")) +
-                        ",\"fw_version\":" + json_str(run("fw_version")) + ",\"abi\":" + json_str(run("abi")) + ",\"files\":[";
+        std::string o = "{\"session\":" + json_string(s->id) + ",\"dir\":" + json_string(s->dir) + ",\"start\":" +
+                        json_string(iso_time(s->start)) + ",\"graph\":" + json_string(s->graph) + ",\"state\":" + json_string(state_of(*s)) +
+                        ",\"git_commit\":" + json_string(run("git_commit")) + ",\"git_dirty\":" + json_string(run("git_dirty")) +
+                        ",\"fw_version\":" + json_string(run("fw_version")) + ",\"abi\":" + json_string(run("abi")) + ",\"files\":[";
         for (std::size_t i = 0; i < s->files.size(); ++i) {
             const auto& f = s->files[i];
-            o += std::string(i ? "," : "") + "{\"path\":" + json_str(f.path) + ",\"box\":" + json_str(f.run.count("box") ? f.run.at("box") : "") +
-                 ",\"run_id\":" + json_str(f.run.count("run_id") ? f.run.at("run_id") : "") + ",\"size\":" + std::to_string(f.size) +
-                 ",\"state\":" + json_str(state_of(f)) + ",\"start_ns\":" + std::to_string(f.start_ns) +
+            o += std::string(i ? "," : "") + "{\"path\":" + json_string(f.path) + ",\"box\":" + json_string(f.run.count("box") ? f.run.at("box") : "") +
+                 ",\"run_id\":" + json_string(f.run.count("run_id") ? f.run.at("run_id") : "") + ",\"size\":" + std::to_string(f.size) +
+                 ",\"state\":" + json_string(state_of(f)) + ",\"start_ns\":" + std::to_string(f.start_ns) +
                  ",\"end_ns\":" + std::to_string(f.end_ns) + ",\"channels\":{";
             bool first = true;
             for (const auto& [t, n] : f.channels) {
-                o += (first ? "" : ",") + json_str(t) + ":" + std::to_string(n);
+                o += (first ? "" : ",") + json_string(t) + ":" + std::to_string(n);
                 first = false;
             }
             o += "}}";
@@ -908,10 +885,10 @@ int rec_show(const Project& p, const std::string& arg, bool json) {
         o += "],\"sources\":{";
         bool first = true;
         for (const auto& [n, c] : recorded) {
-            o += (first ? "" : ",") + json_str(n) + ":" + json_str(c);
+            o += (first ? "" : ",") + json_string(n) + ":" + json_string(c);
             first = false;
         }
-        std::printf("%s},\"notes\":%s}\n", o.c_str(), json_str(s->notes).c_str());
+        std::printf("%s},\"notes\":%s}\n", o.c_str(), json_string(s->notes).c_str());
         return 0;
     }
     std::printf("session  %s\n", s->id.c_str());
@@ -1141,18 +1118,18 @@ int bt_trace_command(int argc, char** argv) {
         std::string o = "[";
         for (std::size_t k = 0; k < trees.size(); ++k) {
             const auto& t = trees[k];
-            o += std::string(k ? "," : "") + "{\"box\":" + json_str(t.box) + ",\"block\":" + json_str(t.block) +
-                 ",\"tree\":" + json_str(t.tree) + ",\"tree_sha256\":" + json_str(t.tree_sha256) +
+            o += std::string(k ? "," : "") + "{\"box\":" + json_string(t.box) + ",\"block\":" + json_string(t.block) +
+                 ",\"tree\":" + json_string(t.tree) + ",\"tree_sha256\":" + json_string(t.tree_sha256) +
                  ",\"tick_seq\":" + std::to_string(t.tick_seq) + ",\"stamp\":" + fmt_stamp(t.stamp_ns) +
                  ",\"at\":" + fmt_stamp(t.stamp_ns - t.origin_ns) + ",\"segment\":" + std::to_string(t.segment) +
                  ",\"segments\":" + std::to_string(t.segments) + ",\"known\":" + (t.known ? "true" : "false") +
                  ",\"gap_after\":" + std::to_string(t.gap_after) + ",\"root_since\":" + std::to_string(t.root_since) +
                  ",\"checked\":" + std::to_string(t.checked) + ",\"mismatched\":" + std::to_string(t.mismatched) + ",\"nodes\":[";
             for (std::size_t n = 0; n < t.status.size(); ++n) {
-                o += std::string(n ? "," : "") + "{\"path\":" + json_str(n < t.path.size() ? t.path[n] : "") +
-                     ",\"kind\":" + json_str(n < t.kind.size() ? t.kind[n] : "") +
+                o += std::string(n ? "," : "") + "{\"path\":" + json_string(n < t.path.size() ? t.path[n] : "") +
+                     ",\"kind\":" + json_string(n < t.kind.size() ? t.kind[n] : "") +
                      ",\"parent\":" + std::to_string(n < t.parent.size() ? t.parent[n] : -1) +
-                     ",\"status\":" + json_str(status_name(t.status[n])) + ",\"result\":" + json_str(status_name(t.result[n])) +
+                     ",\"status\":" + json_string(status_name(t.status[n])) + ",\"result\":" + json_string(status_name(t.result[n])) +
                      ",\"last_tick\":" + std::to_string(t.last_tick[n]) + ",\"ticked\":" + (t.ticked[n] ? "true" : "false") + "}";
             }
             o += "]}";

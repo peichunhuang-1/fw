@@ -247,21 +247,21 @@ fw::internal::SyncStep step(const std::vector<std::vector<std::int64_t>>& q, std
 
 TEST_CASE(the_distance_growing_settles_the_group) {
     using S = fw::internal::SyncStep;
-    CHECK(step({{}, {}}).kind == S::wait);
-    CHECK(step({{5}, {}}).kind == S::wait);
-    CHECK(step({{99}, {100}}).kind == S::wait);                                   // no next item on the oldest port
-    CHECK(step({{99, 132}, {100}}).kind == S::emit);                              // farther: this is the best
+    CHECK(step({{}, {}}).kind == S::Kind::wait);
+    CHECK(step({{5}, {}}).kind == S::Kind::wait);
+    CHECK(step({{99}, {100}}).kind == S::Kind::wait);                                   // no next item on the oldest port
+    CHECK(step({{99, 132}, {100}}).kind == S::Kind::emit);                              // farther: this is the best
     auto s = step({{66, 99}, {100}});                                             // closer: skip the oldest
-    CHECK(s.kind == S::skip && s.port == 0);
+    CHECK(s.kind == S::Kind::skip && s.port == 0);
     s = step({{100}, {66, 99}});
-    CHECK(s.kind == S::skip && s.port == 1);
-    CHECK(step({{7}, {7}}).kind == S::emit);                                      // no span: nothing can be better
-    CHECK(step({{99}, {100}}, {}, {true, false}).kind == S::emit);                // an ended port has no next item
-    CHECK(step({{99}, {100}}, {}, {false, true}).kind == S::wait);                // only the oldest port's next matters
-    CHECK(step({{0}, {100}}, 50).kind == S::skip);                                // beyond the slop
-    CHECK(step({{0}, {}, {100}}, 50).kind == S::skip);                            // even with a port still empty
-    CHECK(step({{0, 40}, {30}}, 50).kind == S::skip);                             // 30 -> 10
-    CHECK(step({{10, 40}, {11}}, 50).kind == S::emit);
+    CHECK(s.kind == S::Kind::skip && s.port == 1);
+    CHECK(step({{7}, {7}}).kind == S::Kind::emit);                                      // no span: nothing can be better
+    CHECK(step({{99}, {100}}, {}, {true, false}).kind == S::Kind::emit);                // an ended port has no next item
+    CHECK(step({{99}, {100}}, {}, {false, true}).kind == S::Kind::wait);                // only the oldest port's next matters
+    CHECK(step({{0}, {100}}, 50).kind == S::Kind::skip);                                // beyond the slop
+    CHECK(step({{0}, {}, {100}}, 50).kind == S::Kind::skip);                            // even with a port still empty
+    CHECK(step({{0, 40}, {30}}, 50).kind == S::Kind::skip);                             // 30 -> 10
+    CHECK(step({{10, 40}, {11}}, 50).kind == S::Kind::emit);
 }
 
 // ---- in the box ----

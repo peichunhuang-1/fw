@@ -62,7 +62,6 @@ public:
     // reload(path): every container of this process re-reads that file (Container::reload_file)
     AgentLink(std::string box, std::function<void(const std::string& path)> reload, BoxControl control = {});
     ~AgentLink();  // says goodbye (a normal stop, not a crash) and stops
-    void files_changed();  // after a configure: the files read by this process changed
     AgentLink(const AgentLink&) = delete;
     AgentLink& operator=(const AgentLink&) = delete;
 

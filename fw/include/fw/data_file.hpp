@@ -46,8 +46,11 @@ bool file_validator_known(const std::string& name);
 void hold_data_file(const std::string& path, bool held);
 std::vector<std::string> data_held_files();
 
-// Write a whole file: <path>.partial, fsync, rename. Empty when done, else why not.
+// Write a whole file, replaced at once: its folder made when it is not there, <path>.partial, fsync, renamed over the
+// old one (a failure leaves no .partial), the folder fsync'ed. Empty when done, else why not. The one way files are
+// written whole here: the pending layer and config files (§4.8), out:// and state:// (fs_writers), state.json.
 std::string atomic_write(const std::string& path, const std::string& content);
+std::string atomic_write(const std::string& path, const std::string& head, const void* data, std::size_t size);  // head, then data
 std::string fsync_path(const std::string& path);
 
 }  // namespace fw::data

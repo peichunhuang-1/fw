@@ -16,11 +16,11 @@
 #include <thread>
 #include <vector>
 
-#include <fw_msgs/msg/envelope.hpp>
-#include <fw_msgs/msg/bt_status.hpp>
 #include <fw_msgs/msg/bt_checkpoint.hpp>
+#include <fw_msgs/msg/bt_status.hpp>
 #include <fw_msgs/msg/bt_trace.hpp>
 #include <fw_msgs/msg/bt_tree_info.hpp>
+#include <fw_msgs/msg/envelope.hpp>
 #include <fw_msgs/msg/flow.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <lifecycle_msgs/msg/state.hpp>

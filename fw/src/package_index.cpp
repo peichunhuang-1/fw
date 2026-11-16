@@ -14,19 +14,13 @@
 #include "fw/loader.hpp"
 #include "fw/manifest.hpp"
 #include "fw/registry.hpp"
+#include "text.hpp"
 #include "tree_nodes.hpp"
 
 namespace fw {
 namespace {
 
 namespace fs = std::filesystem;
-
-std::string read_file(const fs::path& p) {
-    std::ifstream f(p, std::ios::binary);
-    std::stringstream ss;
-    ss << f.rdbuf();
-    return ss.str();
-}
 
 }  // namespace
 
@@ -55,7 +49,7 @@ PackageIndex read_package_index(const std::string* prefixes) {
             pm.package = pkg;
             pm.prefix = prefix;
             pm.manifest_path = (fs::path(prefix) / "share" / pkg / "fw_manifest.json").string();
-            pm.json = read_file(pm.manifest_path);
+            internal::read_text(pm.manifest_path, pm.json);  // not there: empty, an error below
             try {
                 const YAML::Node m = YAML::Load(pm.json);
                 if (!m.IsMap() || !m["libraries"] || !m["libraries"].IsSequence())

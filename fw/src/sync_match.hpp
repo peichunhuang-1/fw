@@ -9,7 +9,7 @@
 namespace fw::internal {
 
 struct SyncStep {
-    enum Kind { wait, emit, skip } kind = wait;
+    enum class Kind { wait, emit, skip } kind = Kind::wait;
     std::size_t port = 0;  // skip: the port whose oldest item cannot be in a better group
 };
 
@@ -37,16 +37,16 @@ SyncStep approximate_step(std::size_t ports, std::optional<std::int64_t> slop, c
     }
     if (!any) return {};
     // Later items of the other ports are only later: an oldest item beyond the slop can never be in a group
-    if (slop && hi - lo > *slop) return {SyncStep::skip, oldest};
+    if (slop && hi - lo > *slop) return {SyncStep::Kind::skip, oldest};
     if (!complete) return {};
-    if (hi == lo) return {SyncStep::emit, 0};
-    if (count(oldest) < 2) return ended(oldest) ? SyncStep{SyncStep::emit, 0} : SyncStep{};
+    if (hi == lo) return {SyncStep::Kind::emit, 0};
+    if (count(oldest) < 2) return ended(oldest) ? SyncStep{SyncStep::Kind::emit, 0} : SyncStep{};
     const std::int64_t next = stamp(oldest, 1);
     std::int64_t new_lo = next, new_hi = std::max(hi, next);
     for (std::size_t p = 0; p < ports; ++p)
         if (p != oldest) new_lo = std::min(new_lo, stamp(p, 0));
-    if (new_hi - new_lo < hi - lo) return {SyncStep::skip, oldest};
-    return {SyncStep::emit, 0};
+    if (new_hi - new_lo < hi - lo) return {SyncStep::Kind::skip, oldest};
+    return {SyncStep::Kind::emit, 0};
 }
 
 // The position of the first stamp not below t in a port

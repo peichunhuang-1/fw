@@ -85,25 +85,24 @@ std::string session_dir(const std::string& root, const std::string& session) {
     return (fs::path(root) / "out" / "runs" / session).string();
 }
 
-std::string session(const std::string& root, const std::string& graph_file, std::string* error) {
+std::string session(const std::string& root, const std::string& graph_file, std::string& session_id) {
     auto& s = the_session();
     std::lock_guard<std::mutex> lk(s.mu);
-    if (!s.id.empty()) return s.id;
+    if (!s.id.empty()) {
+        session_id = s.id;
+        return {};
+    }
     if (const char* env = std::getenv("FW_SESSION"); env && *env) {
         const std::string id = env;
-        if (!usable_id(id)) {
-            if (error) *error = "FW_SESSION '" + id + "' is not a folder name";
-            return {};
-        }
+        if (!usable_id(id)) return "FW_SESSION '" + id + "' is not a folder name";
         const std::string dir = session_dir(root, id);
         std::error_code ec;
-        if (!fs::is_directory(dir, ec)) {  // the launch file makes it (S1-10): a wrong FW_SESSION is not guessed at
-            if (error) *error = "FW_SESSION is '" + id + "' but " + dir + " does not exist (the generated launch file makes it)";
-            return {};
-        }
+        if (!fs::is_directory(dir, ec))  // the launch file makes it (S1-10): a wrong FW_SESSION is not guessed at
+            return "FW_SESSION is '" + id + "' but " + dir + " does not exist (the generated launch file makes it)";
         s.id = id;
         s.dir = dir;
-        return s.id;
+        session_id = s.id;
+        return {};
     }
     const std::time_t t = std::time(nullptr);
     std::tm tm{};
@@ -120,15 +119,12 @@ std::string session(const std::string& root, const std::string& graph_file, std:
             s.id = id;
             s.dir = dir;
             s.reserved = true;
-            return s.id;
-        }
-        if (errno != EEXIST) {
-            if (error) *error = "cannot create " + dir + ": " + std::strerror(errno);
+            session_id = s.id;
             return {};
         }
+        if (errno != EEXIST) return "cannot create " + dir + ": " + std::strerror(errno);
     }
-    if (error) *error = "no free session name for " + base + " under " + session_dir(root, "");
-    return {};
+    return "no free session name for " + base + " under " + session_dir(root, "");
 }
 
 std::string next_recording_name(const std::string& box) {

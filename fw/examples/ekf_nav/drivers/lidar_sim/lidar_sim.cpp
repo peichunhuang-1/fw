@@ -4,8 +4,8 @@
 #include <sensor_msgs/msg/point_cloud2.hpp>
 
 #include "fw/fw.hpp"
-#include "params/sim_params.hpp"
 #include "drivers/truth.hpp"
+#include "params/sim_params.hpp"
 
 namespace {
 // A room of 4 walls around the circle, seen from the true pose (body frame)

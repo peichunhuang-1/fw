@@ -1,0 +1,202 @@
+{
+  "box_up": {
+    "info": {
+      "box": "string",
+      "graph": "string",
+      "launch_pid": "number",
+      "pid": "number",
+      "sha256": "string",
+      "tappable": []
+    },
+    "op": "string"
+  },
+  "tappable": {
+    "box": "string",
+    "items": [{
+      "kind": "string",
+      "name": "string",
+      "topic": "string",
+      "type": "string"
+    }],
+    "op": "string",
+    "pid": "number"
+  },
+  "stats": {
+    "box": "string",
+    "op": "string",
+    "pid": "number",
+    "state": "string",
+    "stats": {
+      "box_health": "string",
+      "box_message": "string",
+      "calls": [],
+      "discarded_blocked": "number",
+      "handlers": [{
+        "block": "string",
+        "blocking_warnings": "number",
+        "calls": "number",
+        "coalesced_ticks": "number",
+        "discarded_ticks": "number",
+        "exceptions": "number",
+        "exec_max_ns": "number",
+        "exec_total_ns": "number",
+        "handler": "string"
+      }],
+      "health": [{
+        "block": "string",
+        "health": "string",
+        "message": "string",
+        "restart_time_ns": "number",
+        "restarts": "number",
+        "sources": []
+      }],
+      "outputs": [{
+        "age": {
+          "count": "number",
+          "max_ns": "number",
+          "mean_ns": "number",
+          "p95_ns": "number"
+        },
+        "block": "string",
+        "port": "string",
+        "sent": "number",
+        "stamp_in_future": "number"
+      }],
+      "plugin_writes": [],
+      "ports": [{
+        "block": "string",
+        "blocked": {
+          "count": "number",
+          "max_ns": "number",
+          "mean_ns": "number",
+          "p95_ns": "number"
+        },
+        "blocking_detection": "boolean",
+        "coalesced": "number",
+        "detection_records": "number",
+        "discarded": "number",
+        "dropped": "number",
+        "expired": "number",
+        "port": "string",
+        "received": "number",
+        "sync_out_of_order": "number",
+        "sync_unmatched": "number",
+        "wait": {
+          "count": "number",
+          "max_ns": "number",
+          "mean_ns": "number",
+          "p95_ns": "number"
+        }
+      }],
+      "process_threads": {
+        "allowed": "number",
+        "baseline": "number",
+        "checked": "boolean",
+        "current": "number",
+        "framework": "number"
+      },
+      "remote_in": [],
+      "remote_out": [],
+      "resources": [],
+      "ros_in": [],
+      "ros_out": [],
+      "ros_services": [],
+      "syncs": [],
+      "taps": [],
+      "threads": [{
+        "block": "string",
+        "configure_created": "number",
+        "pool": "number",
+        "threads": "number"
+      }],
+      "tile_bytes_total": "number",
+      "tiles_total": "number",
+      "trees": []
+    }
+  },
+  "channel": {
+    "block": "string",
+    "box": "string",
+    "encoding": "string",
+    "id": "number",
+    "kind": "string",
+    "name": "string",
+    "op": "string",
+    "pid": "number",
+    "port": "string",
+    "schema": "string",
+    "topic": "string",
+    "trace": "boolean",
+    "type": "string"
+  },
+  "box_down": {
+    "box": "string",
+    "crash": {
+      "box": "string",
+      "graph": "string",
+      "pid": "number",
+      "time": "number"
+    },
+    "crashed": "boolean",
+    "op": "string",
+    "pid": "number"
+  },
+  "subscribe (reply)": {
+    "boxes": [{
+      "box": "string",
+      "graph": "string",
+      "launch_pid": "number",
+      "pid": "number",
+      "sha256": "string",
+      "tappable": [{
+        "kind": "string",
+        "name": "string",
+        "topic": "string",
+        "type": "string"
+      }]
+    }],
+    "crashes": [{
+      "box": "string",
+      "graph": "string",
+      "pid": "number",
+      "time": "number"
+    }],
+    "ok": "boolean"
+  },
+  "diff (reply)": {
+    "lines": [{
+      "applied": "boolean",
+      "conflict": "boolean",
+      "file": "string",
+      "group": "string",
+      "key": "string",
+      "now": "string",
+      "persist": "boolean",
+      "scope": "string",
+      "value": "string"
+    }],
+    "ok": "boolean"
+  },
+  "discard (reply)": {
+    "lines": [{
+      "applied": "boolean",
+      "conflict": "boolean",
+      "file": "string",
+      "group": "string",
+      "key": "string",
+      "now": "string",
+      "persist": "boolean",
+      "scope": "string",
+      "value": "string"
+    }],
+    "ok": "boolean"
+  },
+  "pending_changed": {
+    "op": "string",
+    "root": "string"
+  },
+  "crashes_cleared": {
+    "graph": "string",
+    "op": "string"
+  }
+}

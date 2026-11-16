@@ -3,8 +3,8 @@
 #include <sensor_msgs/msg/imu.hpp>
 
 #include "fw/fw.hpp"
-#include "params/sim_params.hpp"
 #include "drivers/truth.hpp"
+#include "params/sim_params.hpp"
 
 namespace {
 void imu_sim(fw::DriverContext& ctx) {

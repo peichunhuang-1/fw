@@ -3,8 +3,8 @@
 #include <nav_msgs/msg/odometry.hpp>
 
 #include "fw/fw.hpp"
-#include "params/sim_params.hpp"
 #include "drivers/truth.hpp"
+#include "params/sim_params.hpp"
 
 namespace {
 void wheel_sim(fw::DriverContext& ctx) {

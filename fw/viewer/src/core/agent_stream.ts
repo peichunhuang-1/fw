@@ -52,6 +52,8 @@ export interface StreamFrame {
   data: Uint8Array;
 }
 
+const FRAME_PAYLOAD_LIMIT = 16 * 1024 * 1024;  // kStreamBudget in fw/include/fw/detail/stream_queue.hpp
+
 type Reply = Record<string, unknown> & { ok?: boolean; error?: string };
 
 // Splits what came into lines and frames (fw/include/fw/detail/stream_queue.hpp)
@@ -62,12 +64,13 @@ export class FrameParser {
   #size = 0;
   #need = 0;      // bytes the pending frame takes in all; 0: not known yet, or a line
   #line = false;  // the pending bytes are a line without its end
-  push(chunk: Buffer, line: (text: string) => void, frame: (f: StreamFrame) => void) {
+  // False: a frame's length cannot be, so nothing after it can be read (the connection is of no use any more)
+  push(chunk: Buffer, line: (text: string) => void, frame: (f: StreamFrame) => void): boolean {
     let b = chunk;
     if (this.#size) {
       this.#parts.push(chunk);
       this.#size += chunk.length;
-      if (this.#need ? this.#size < this.#need : this.#line && chunk.indexOf(10) < 0) return;
+      if (this.#need ? this.#size < this.#need : this.#line && chunk.indexOf(10) < 0) return true;
       b = Buffer.concat(this.#parts, this.#size);
     }
     let off = 0;
@@ -78,6 +81,7 @@ export class FrameParser {
       if (b[off] === 0) {
         if (b.length - off < 5) break;
         const len = b.readUInt32LE(off + 1);
+        if (len < 12 || len - 12 > FRAME_PAYLOAD_LIMIT) return false;
         if (b.length - off < 5 + len) {
           this.#need = 5 + len;
           break;
@@ -101,6 +105,7 @@ export class FrameParser {
     const rest = off ? b.subarray(off) : b;
     this.#parts = rest.length ? [rest] : [];
     this.#size = rest.length;
+    return true;
   }
 }
 
@@ -165,7 +170,9 @@ export class AgentStream extends EventEmitter<AgentStreamEvents> {
     }
     this.#socket = s;
     const parser = new FrameParser();
-    s.on("data", (chunk: Buffer) => parser.push(chunk, (l) => this.#line(l), (f) => this.emit("frame", f)));
+    s.on("data", (chunk: Buffer) => {
+      if (!parser.push(chunk, (l) => this.#line(l), (f) => this.emit("frame", f))) s.destroy();  // close follows: connected again
+    });
     s.on("error", () => s.destroy());
     s.on("close", () => {
       if (this.#socket !== s) return;

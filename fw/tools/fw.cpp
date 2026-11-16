@@ -57,21 +57,21 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
-#include <csignal>
-
 #include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
-#include <optional>
 #include <filesystem>
-#include <iostream>
-#include <sstream>
 #include <fstream>
 #include <functional>
+#include <iostream>
 #include <map>
-#include <set>
 #include <memory>
+#include <optional>
+#include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -80,10 +80,10 @@
 #ifdef FW_WITH_ROS_WRITERS
 #include "fw/ros/fs_writers.hpp"
 #endif
-#include "fw/container.hpp"
-#include "fw/graph_file.hpp"
 #include "fw/agent.hpp"
+#include "fw/container.hpp"
 #include "fw/data_file.hpp"
+#include "fw/graph_file.hpp"
 #include "fw/launch_file.hpp"
 #include "fw/loader.hpp"
 #include "fw/manifest.hpp"
@@ -91,10 +91,15 @@
 #include "fw/tree_file.hpp"
 #include "../src/bt_xml.hpp"
 #include "../src/rec.hpp"
+#include "../src/text.hpp"
 
 extern char** environ;
 
 namespace {
+
+using fw::internal::joined;
+using fw::internal::read_text;
+using fw::internal::strings_json;
 
 int usage() {
     std::fprintf(stderr,
@@ -136,7 +141,7 @@ int merged() {
 
 // ros2 launch as a child (its own process group: a terminal's Ctrl-C reaches it once, through us). Every box
 // writes its exit code to FW_LAUNCH_STATUS; we exit with the worst (ros2 launch itself exits 0, §5 fw launch).
-pid_t launch_child = 0;
+std::atomic<pid_t> launch_child{0};  // read by the signal handler
 
 // Every stop reaches ros2 launch as SIGINT: SIGTERM, and SIGHUP (the terminal closed, an ssh session lost) too.
 // ros2 launch stops its processes in order only on SIGINT; on SIGTERM it ends at once and leaves them running.
@@ -207,7 +212,9 @@ int run_launch(const std::string& file) {
     posix_spawnattr_setsigdefault(&attr, &defaults);
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF);
     posix_spawnattr_setpgroup(&attr, 0);
-    e = posix_spawnp(&launch_child, "ros2", nullptr, &attr, const_cast<char* const*>(args), environ);
+    pid_t spawned = 0;
+    e = posix_spawnp(&spawned, "ros2", nullptr, &attr, const_cast<char* const*>(args), environ);
+    if (e == 0) launch_child = spawned;
     posix_spawnattr_destroy(&attr);
 #endif
     if (e != 0) {
@@ -279,12 +286,6 @@ std::optional<fw::GraphFile> checked_graph(const std::string& path) {
 }
 
 // ---- fw check --json (§4.9): what the editor reads ----
-std::string strings_json(const std::vector<std::string>& v) {
-    std::string s = "[";
-    for (std::size_t i = 0; i < v.size(); ++i) s += (i ? "," : "") + fw::json_string(v[i]);
-    return s + "]";
-}
-
 std::string diagnostic_json(const fw::Diagnostic& d) {
     std::string edges = "[";
     for (std::size_t i = 0; i < d.where.edges.size(); ++i)
@@ -1194,12 +1195,6 @@ int types(int argc, char** argv) {
     return 0;
 }
 
-std::string joined(const std::vector<std::string>& parts, const std::string& by) {
-    std::string out;
-    for (std::size_t i = 0; i < parts.size(); ++i) out += (i ? by : "") + parts[i];
-    return out;
-}
-
 // A resource's parameter and how it is used, as given (M6 / M8 supplement B1); not given, they do not compile
 std::string resource_param(const ScaffoldPort& r, const std::string& t) {
     return (r.role == "read" ? "fw::Read<" : r.role == "write" ? "fw::Write<" : "TODO_Read_or_Write<") + t + "> " + r.name;
@@ -1605,15 +1600,6 @@ std::string package_xml_with(const std::string& before, const std::vector<std::s
     text.insert(at, insert);
     for (const auto& p : missing) needs.added.push_back("package.xml: added <depend>" + p + "</depend>");
     return text;
-}
-
-bool read_text(const fs::path& file, std::string& out) {
-    std::ifstream f(file, std::ios::binary);
-    if (!f) return false;
-    std::stringstream ss;
-    ss << f.rdbuf();
-    out = ss.str();
-    return true;
 }
 
 // Both files, for what the scaffolded file uses. This package's own messages are generated in it, which is more than a
@@ -2136,7 +2122,7 @@ int data(int argc, char** argv) {
 int params(int argc, char** argv) {
     if (argc < 1) return usage();
     const std::string sub = argv[0];
-    std::string root, group, uri, value;
+    std::string root, group;
     std::vector<std::string> rest;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];

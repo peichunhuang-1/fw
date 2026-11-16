@@ -23,15 +23,15 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <rclcpp/generic_publisher.hpp>
 #include <rclcpp/generic_subscription.hpp>
 #include <rclcpp_lifecycle/lifecycle_node.hpp>
-#include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <rosgraph_msgs/msg/clock.hpp>
 #include <tf2_msgs/msg/tf_message.hpp>
-#include <thread>
 
 #include "fw/container.hpp"
 #include "fw/ros/envelope.hpp"

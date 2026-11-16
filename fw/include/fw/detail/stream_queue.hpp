@@ -53,18 +53,25 @@ struct StreamMessage {
     std::uint32_t channel = 0;
     std::int64_t log_time = 0;
     std::size_t payload = 0;    // offset of the payload in raw
+    bool broken = false;        // no message: a frame whose length cannot be, so nothing after it can be read
 };
 
-// Reads the next whole message of buf at off and moves off past it; false: none yet. Nothing is removed from buf:
+// Reads the next whole message of buf at off and moves off past it; false: none yet, or (m.broken) there never will
+// be one: the connection is of no use any more. Nothing is removed from buf:
 // a caller taking many messages erases what it read once, at the end (erasing per message is quadratic in the
 // number of buffered messages).
 inline bool take_message(const std::string& buf, std::size_t& off, StreamMessage& m) {
+    m.broken = false;
     if (off >= buf.size()) return false;
     const std::size_t left = buf.size() - off;
     if (buf[off] == '\0') {
         if (left < 5) return false;
         const std::size_t len = get_le(buf.data() + off + 1, 4);
-        if (len < 12 || left < 5 + len) return false;
+        if (len < 12 || len - 12 > kStreamBudget) {  // less than its own header, or more than is ever sent (L4)
+            m.broken = true;
+            return false;
+        }
+        if (left < 5 + len) return false;
         m.frame = true;
         m.raw.assign(buf, off, 5 + len);
         m.channel = static_cast<std::uint32_t>(get_le(buf.data() + off + 5, 4));

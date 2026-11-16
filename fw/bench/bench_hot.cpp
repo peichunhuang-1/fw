@@ -29,7 +29,7 @@ using Clock = std::chrono::steady_clock;
 
 namespace {
 std::atomic<std::uint64_t> allocations{0};
-}
+}  // namespace
 
 void* operator new(std::size_t n) {
     allocations.fetch_add(1, std::memory_order_relaxed);

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # fw new (§5, §4.9): the project's files, the development container, and what it refuses.
 #   check_fw_new.py <fw> <scratch dir> <fw version>
 import json

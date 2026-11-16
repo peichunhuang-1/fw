@@ -1462,7 +1462,7 @@ edges:
       await session.probe({ action: "click", selector: "#new-block" });
       await until("the build's failure", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /fresh_pkg did not build: .*Failed/.test(String(t)));
       assert.match(fs.readFileSync(path.join(root, "drivers", "my_source", "my_source.cpp"), "utf8"),
-        /ctx\.sleep_for\(std::chrono::microseconds\(250\)\)[\s\S]*FW_REGISTER_DRIVER\(my_source,\s+OUTPUTS\(\("n", std::int32_t\)\)\)/);
+        /ctx\.sleep_period\(std::chrono::microseconds\(250\)\)[\s\S]*FW_REGISTER_DRIVER\(my_source,\s+OUTPUTS\(\("n", std::int32_t\)\)\)/);
       assert.equal(built.length, 2);
 
       // The toolbar's Build is the same build, of the project's package, with nothing asked first

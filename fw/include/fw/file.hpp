@@ -21,7 +21,7 @@ namespace fw {
 
 namespace detail {
 struct FileAccess;
-}
+}  // namespace detail
 
 class File {
 public:

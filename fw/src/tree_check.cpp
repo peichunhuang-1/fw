@@ -9,12 +9,12 @@
 #include <set>
 #include <tuple>
 
+#include "fw/bt_msgs.hpp"
+#include "fw/detail/wire_codec.hpp"
 #include "fw/literal.hpp"
 #include "fw/registry.hpp"
 #include "fw/tree_file.hpp"
 #include "bt_plan.hpp"
-#include "fw/bt_msgs.hpp"
-#include "fw/detail/wire_codec.hpp"
 #include "model.hpp"
 #include "tree_nodes.hpp"
 

@@ -16,12 +16,14 @@
 
 #include "fw/agent.hpp"
 #include "fw/tree_file.hpp"
+#include "text.hpp"
 #include "tree_nodes.hpp"
 
 namespace fw::btxml {
 namespace {
 
 namespace fs = std::filesystem;
+using internal::joined;
 using tinyxml2::XMLDocument;
 using tinyxml2::XMLElement;
 
@@ -37,12 +39,6 @@ std::string trim(const std::string& s) {
     if (b == std::string::npos) return {};
     const auto e = s.find_last_not_of(" \t\r\n");
     return s.substr(b, e - b + 1);
-}
-
-std::string joined(const std::vector<std::string>& v, const std::string& by) {
-    std::string s;
-    for (std::size_t i = 0; i < v.size(); ++i) s += (i ? by : "") + v[i];
-    return s;
 }
 
 const std::regex& integer_re() {
@@ -65,23 +61,23 @@ struct XmlParam {
     const char* kind;
     const char* xml;
     const char* fw;
-    enum Kind { integer, duration, boolean, key, key_braced, value, case_ } what;
+    enum class Kind { integer, duration, boolean, key, key_braced, value, case_ } what;
 };
 const std::vector<XmlParam>& xml_params() {
     static const std::vector<XmlParam> t = {
-        {"Parallel", "success_count", "success_count", XmlParam::integer},
-        {"Parallel", "failure_count", "failure_count", XmlParam::integer},
-        {"ParallelAll", "max_failures", "max_failures", XmlParam::integer},
-        {"Repeat", "num_cycles", "num_cycles", XmlParam::integer},
-        {"RetryUntilSuccessful", "num_attempts", "num_attempts", XmlParam::integer},
-        {"Timeout", "msec", "duration", XmlParam::duration},
-        {"Delay", "delay_msec", "delay", XmlParam::duration},
-        {"Sleep", "msec", "duration", XmlParam::duration},
-        {"RunOnce", "then_skip", "then_skip", XmlParam::boolean},
-        {"SkipUnlessUpdated", "entry", "entry", XmlParam::key},
-        {"WaitValueUpdate", "entry", "entry", XmlParam::key},
-        {"SetBlackboard", "output_key", "output_key", XmlParam::key},
-        {"SetBlackboard", "value", "value", XmlParam::value},
+        {"Parallel", "success_count", "success_count", XmlParam::Kind::integer},
+        {"Parallel", "failure_count", "failure_count", XmlParam::Kind::integer},
+        {"ParallelAll", "max_failures", "max_failures", XmlParam::Kind::integer},
+        {"Repeat", "num_cycles", "num_cycles", XmlParam::Kind::integer},
+        {"RetryUntilSuccessful", "num_attempts", "num_attempts", XmlParam::Kind::integer},
+        {"Timeout", "msec", "duration", XmlParam::Kind::duration},
+        {"Delay", "delay_msec", "delay", XmlParam::Kind::duration},
+        {"Sleep", "msec", "duration", XmlParam::Kind::duration},
+        {"RunOnce", "then_skip", "then_skip", XmlParam::Kind::boolean},
+        {"SkipUnlessUpdated", "entry", "entry", XmlParam::Kind::key},
+        {"WaitValueUpdate", "entry", "entry", XmlParam::Kind::key},
+        {"SetBlackboard", "output_key", "output_key", XmlParam::Kind::key},
+        {"SetBlackboard", "value", "value", XmlParam::Kind::value},
     };
     return t;
 }
@@ -121,7 +117,7 @@ std::string literal_yaml(const std::string& raw, const std::string& type) {
     if (raw.empty() || type == "fw/string") return quoted(raw);
     if (!type.empty()) {
         const bool special = raw == "null" || raw == "Null" || raw == "NULL" || (raw.front() == '-' && !number);
-        return !raw.empty() && std::regex_match(raw, plain_safe) && !special ? raw : quoted(raw);
+        return std::regex_match(raw, plain_safe) && !special ? raw : quoted(raw);
     }
     return number || boolean ? raw : quoted(raw);
 }
@@ -604,33 +600,33 @@ private:
         for (const auto& p : xml_params()) {
             if (n.kind != p.kind || an != p.xml) continue;
             const std::string pw = what + " " + an;
-            if (braced && (p.what == XmlParam::integer || p.what == XmlParam::duration || p.what == XmlParam::boolean)) {
+            if (braced && (p.what == XmlParam::Kind::integer || p.what == XmlParam::Kind::duration || p.what == XmlParam::Kind::boolean)) {
                 error(file, n.line, pw + " is a constant in fw tree files, not a key ('" + av + "')");
                 return;
             }
             switch (p.what) {
-                case XmlParam::integer:
+                case XmlParam::Kind::integer:
                     if (!std::regex_match(av, integer_re())) error(file, n.line, pw + " is an integer, not '" + av + "'");
                     else n.params.emplace_back(p.fw, av.front() == '+' ? av.substr(1) : av);
                     return;
-                case XmlParam::duration:
+                case XmlParam::Kind::duration:
                     if (!std::regex_match(av, std::regex("[0-9]+")))
                         error(file, n.line, pw + " is a number of milliseconds, not '" + av + "'");
                     else
                         n.params.emplace_back(p.fw, std::stoll(av) == 0 ? "0" : std::to_string(std::stoll(av)) + "ms");
                     return;
-                case XmlParam::boolean:
+                case XmlParam::Kind::boolean:
                     if (av == "true" || av == "1") n.params.emplace_back(p.fw, "true");
                     else if (av == "false" || av == "0") n.params.emplace_back(p.fw, "false");
                     else error(file, n.line, pw + " is true or false, not '" + av + "'");
                     return;
-                case XmlParam::key: {
+                case XmlParam::Kind::key: {
                     Value v = value(braced ? av : "{" + av + "}", an, file, n.line, pw);
                     if (n.kind == "SetBlackboard") n.key_written = v.text;
                     else n.keys_read.emplace_back(p.fw, v.text);
                     return;
                 }
-                case XmlParam::value: {
+                case XmlParam::Kind::value: {
                     Value v = value(av, an, file, n.line, pw);
                     if (v.key) {
                         n.keys_read.emplace_back("value", v.text);

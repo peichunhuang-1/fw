@@ -12,8 +12,10 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include "fw/data_file.hpp"
 #include "fw/param_file.hpp"
 #include "fw/yaml_edit.hpp"
+#include "text.hpp"
 
 namespace fw {
 namespace {
@@ -25,26 +27,9 @@ fs::path pending_path(const std::string& root, const std::string& file) {
 }
 fs::path config_path(const std::string& root, const std::string& file) { return fs::path(root) / "config" / file; }
 
-std::string read_text(const fs::path& p) {
-    std::ifstream f(p, std::ios::binary);
-    if (!f) throw std::runtime_error(p.string() + ": cannot be read");
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    return ss.str();
-}
-
-// Atomic: a new file in the same folder, renamed over the old one
+// A power cut leaves the old file or the new one, never an empty one
 void write_atomic(const fs::path& p, const std::string& text) {
-    fs::create_directories(p.parent_path());
-    const fs::path tmp = p.string() + ".fw-tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) throw std::runtime_error(tmp.string() + ": cannot be written");
-        f << text;
-        f.flush();
-        if (!f) throw std::runtime_error(tmp.string() + ": cannot be written");
-    }
-    fs::rename(tmp, p);
+    if (const std::string why = data::atomic_write(p.string(), text); !why.empty()) throw std::runtime_error(why);
 }
 
 std::string stamp_now() {
@@ -206,7 +191,8 @@ CommitResult commit_pending(const std::string& root, const PendingFilter& filter
         if (taking.empty()) continue;
         const fs::path cfg = config_path(root, file);
         try {
-            const std::string text = read_text(cfg);
+            std::string text;
+            if (!internal::read_text(cfg, text)) throw std::runtime_error(cfg.string() + ": cannot be read");
             const std::string out = edit_yaml(text, edits, cfg.string(), &r.notes);
             write_atomic(fs::path(root) / ".fw" / "history" / (file + "." + stamp_now()), text);  // the old file
             write_atomic(cfg, out);

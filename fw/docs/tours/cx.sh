@@ -1,5 +1,6 @@
 #!/bin/bash
 # Runs a command in the tour project's dev container, as a terminal of the project would: cx.sh '<command>'
+set -e
 C=$(docker ps -a --filter "label=devcontainer.local_folder=${FW_TOUR_WORK:-$(cd "$(dirname "$0")" && pwd)/work}/ui/ws/ekf_nav" --format '{{.Names}}' | head -1)
 [ -n "$C" ] || { echo "no dev container of the tour project" >&2; exit 1; }
 docker start "$C" > /dev/null

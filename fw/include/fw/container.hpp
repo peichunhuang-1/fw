@@ -243,7 +243,11 @@ struct GraphSpec {
         return *this;
     }
     GraphSpec& tap(std::string output, bool record, bool publish) {
-        taps.push_back({std::move(output), record, publish});
+        TapSpec t;
+        t.output = std::move(output);
+        t.record = record;
+        t.publish = publish;
+        taps.push_back(std::move(t));
         return *this;
     }
     GraphSpec& tap_resource(std::string resource, Duration period, bool record, bool publish) {

@@ -5,11 +5,11 @@
 // end with the handler, retained-tile statistics and their warning.
 #include <algorithm>
 #include <array>
-#include <optional>
 #include <atomic>
 #include <chrono>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>

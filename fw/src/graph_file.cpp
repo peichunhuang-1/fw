@@ -11,8 +11,8 @@
 
 #include <yaml-cpp/yaml.h>
 
-#include "sha256.hpp"
 #include "fw/tree_file.hpp"
+#include "sha256.hpp"
 #include "yaml_reader.hpp"
 
 namespace fw {

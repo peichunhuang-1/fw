@@ -2,6 +2,7 @@
 // rotation (the newest clean one kept besides), after_crash (use_as_is: degraded; restore_last_clean with a
 // validator), copy_on_open, folders, read users, a resource's store:, fw data restore, load-time checks.
 #include <chrono>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -9,9 +10,8 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
-#include <thread>
-#include <fcntl.h>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 

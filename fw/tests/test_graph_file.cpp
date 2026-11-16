@@ -11,8 +11,8 @@
 #include "fw/fw.hpp"
 #include "fw/graph_file.hpp"
 #include "fw/launch_file.hpp"
-#include "../src/sha256.hpp"
 #include "../src/model.hpp"
+#include "../src/sha256.hpp"
 
 namespace {
 

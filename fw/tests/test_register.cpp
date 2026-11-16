@@ -135,8 +135,7 @@ TEST_CASE(descriptor_ports_and_policies) {
     CHECK(d->outputs[0].type == "fw/int32");
     CHECK(d->handlers.size() == 1 && d->handlers[0].trigger_ports == std::vector<std::size_t>{0});
     CHECK(!d->handlers[0].period);
-    std::string why;
-    CHECK(fw::abi_compatible(d->abi, &why));
+    CHECK(fw::abi_mismatch(d->abi).empty());
 }
 
 TEST_CASE(descriptor_options) {

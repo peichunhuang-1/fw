@@ -3,45 +3,44 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <deque>
 #include <filesystem>
 #include <iostream>
 #include <map>
 #include <mutex>
-#include <shared_mutex>
 #include <optional>
 #include <set>
+#include <shared_mutex>
 #include <sstream>
 #include <thread>
 
 #include "fw/bt_msgs.hpp"
+#include "fw/data_file.hpp"
 #include "fw/driver.hpp"
 #include "fw/literal.hpp"
-#include "fw/tree_file.hpp"
 #include "fw/params.hpp"
 #include "fw/plugin.hpp"
-#include "fw/resource.hpp"
-#include "fw/tiled_map.hpp"
 #include "fw/priority.hpp"
 #include "fw/registry.hpp"
+#include "fw/resource.hpp"
+#include "fw/tiled_map.hpp"
+#include "fw/tree_file.hpp"
 #include "bt_exec.hpp"
 #include "file_watch.hpp"
 #include "model.hpp"
-#include "stats.hpp"
-#include "sync_match.hpp"
 #include "recording.hpp"
 #include "sha256.hpp"
+#include "stats.hpp"
+#include "sync_match.hpp"
 #include "tap_ring.hpp"
 #include "threads.hpp"
-#include "fw/data_file.hpp"
-
-#include <cerrno>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
 
 namespace fw {
 namespace detail {
@@ -934,7 +933,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         in.items.erase(std::remove_if(in.items.begin(), in.items.end(),
                                       [](const Item& it) {
                                           return static_cast<const detail::RequestAny*>(it.msg.data.get())
-                                                     ->record->state.load() == detail::CallRecord::done;
+                                                     ->record->state.load() == detail::CallRecord::State::done;
                                       }),
                        in.items.end());
         in.expired.add(n - in.items.size());
@@ -1276,8 +1275,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 // The provider takes the request: from now until it answers, the call is in progress and keeps
                 // the box from being quiescent. A request still blocked in the queue is blocked data (§4.3).
                 auto& rec = static_cast<const detail::RequestAny*>(w.trig.data.get())->record;
-                int expected = detail::CallRecord::queued;
-                if (!rec->state.compare_exchange_strong(expected, detail::CallRecord::held)) {
+                detail::CallRecord::State expected = detail::CallRecord::State::queued;
+                if (!rec->state.compare_exchange_strong(expected, detail::CallRecord::State::held)) {
                     // The call timed out after the purge above: skip it and pick again
                     in.expired.add();
                     b.retry_claim = true;
@@ -2023,7 +2022,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     // A call to a ros_service_out (§4.7): the external service holds it from now on, like a provider that took the
     // request, so the box is not quiescent until it ends
     void forward_call(BlockRt& p, const std::shared_ptr<detail::CallRecord>& r) {
-        r->state = detail::CallRecord::held;
+        r->state = detail::CallRecord::State::held;
         {
             std::lock_guard<std::mutex> lk(p.mu);
             ++p.held[0];
@@ -2060,7 +2059,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         {
             // finish_call takes the cancel after marking the call done: whoever comes second calls it
             std::lock_guard<std::mutex> lk(r->cancel_mu);
-            ended = r->state.load() == detail::CallRecord::done;
+            ended = r->state.load() == detail::CallRecord::State::done;
             if (!ended) r->cancel = std::move(cancel);
         }
         if (ended && cancel) cancel();
@@ -2073,8 +2072,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         if (r->generation != generation) return;
         BlockRt& b = *blocks[r->caller_block];
         CallRt& cr = b.calls[r->call_port];
-        const int was = r->state.exchange(detail::CallRecord::done);
-        if (was == detail::CallRecord::done) {
+        const detail::CallRecord::State was = r->state.exchange(detail::CallRecord::State::done);
+        if (was == detail::CallRecord::State::done) {
             if (s != CallStatus::timeout) cr.late.add();
             return;
         }
@@ -2116,7 +2115,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             --cr.in_transit;
         }
         BlockRt* provider = r->provider_block < blocks.size() ? blocks[r->provider_block].get() : nullptr;
-        if (was == detail::CallRecord::held && provider) {
+        if (was == detail::CallRecord::State::held && provider) {
             std::lock_guard<std::mutex> plk(provider->mu);
             if (r->serve_port < provider->held.size() && provider->held[r->serve_port] > 0) --provider->held[r->serve_port];
         }
@@ -2125,7 +2124,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         else eos_eval_at({&b});
         if (eos_check) eos_check_now("a call ended", &b, 1);
         flux.end();
-        if (was == detail::CallRecord::held) finished_one();  // releases the provider's hold, after the reply was claimed
+        if (was == detail::CallRecord::State::held) finished_one();  // releases the provider's hold, after the reply was claimed
     }
 
     void expire_calls(SteadyTime now) {
@@ -3248,8 +3247,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         auto ended = [&](std::size_t p) { return final || b.in[s.ports[p]].upstream_ended.load(); };
         for (;;) {
             const auto step = internal::approximate_step(s.ports.size(), s.slop_ns, count, stamp, ended);
-            if (step.kind == internal::SyncStep::wait) return;
-            if (step.kind == internal::SyncStep::emit) {
+            if (step.kind == internal::SyncStep::Kind::wait) return;
+            if (step.kind == internal::SyncStep::Kind::emit) {
                 emit_sync_group(b, now);
                 continue;
             }
@@ -5440,10 +5439,9 @@ Result Container::configure() {
         std::string session;  // {session} (§6 M9 R2): reserved only when something uses it
         auto need_session = [&] {
             if (!session.empty()) return true;
-            std::string why;
-            session = internal::session(c.g.root, c.g.file, &why);
-            if (session.empty()) c.emit(Severity::error, "box '" + c.box_name + "': no session: " + why);
-            return !session.empty();
+            const std::string why = internal::session(c.g.root, c.g.file, session);
+            if (!why.empty()) c.emit(Severity::error, "box '" + c.box_name + "': no session: " + why);
+            return why.empty();
         };
         for (auto& bp : c.blocks)
             if (bp->plugin) {

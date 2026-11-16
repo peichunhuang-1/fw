@@ -66,7 +66,7 @@ private:
     std::vector<Writer> writer_factories_;
 };
 
-// Whether a descriptor matches this framework's (libfw_core) ABI; on mismatch, why explains it
-bool abi_compatible(const AbiTag& tag, std::string* why = nullptr);
+// Empty when a descriptor matches this framework's (libfw_core) ABI, else how it differs
+std::string abi_mismatch(const AbiTag& tag);
 
 }  // namespace fw

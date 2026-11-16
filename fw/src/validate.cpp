@@ -1,6 +1,6 @@
 #include <algorithm>
-#include <deque>
 #include <cctype>
+#include <deque>
 #include <functional>
 #include <map>
 #include <numeric>
@@ -9,8 +9,8 @@
 #include <thread>
 #include <tuple>
 
-#include "fw/registry.hpp"
 #include "fw/params.hpp"
+#include "fw/registry.hpp"
 #include "fw/tree_file.hpp"
 #include "bt_plan.hpp"
 #include "model.hpp"

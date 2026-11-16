@@ -108,19 +108,21 @@ void TreeExec::lifecycle(HandlerKind kind, bool stop_on_throw) {
             try {
                 inst_[n]->invoke(k, inv);
             } catch (const std::exception& e) {
-                if (stop_on_throw) host_.leaf_done(n, false);
-                if (stop_on_throw)
+                if (stop_on_throw) {
+                    host_.leaf_done(n, false);
                     throw std::runtime_error("node '" + p.path + "' (" + p.type + "): " + kind_name(kind) + " threw: " +
                                              e.what());
+                }
                 stats_[n].exceptions.add();
                 host_.leaf_done(n, false);
                 host_.leaf_error(n, TreeHost::LeafError::lifecycle, std::string(kind_name(kind)) + " threw: " + e.what());
                 continue;
             } catch (...) {
-                if (stop_on_throw) host_.leaf_done(n, false);
-                if (stop_on_throw)
+                if (stop_on_throw) {
+                    host_.leaf_done(n, false);
                     throw std::runtime_error("node '" + p.path + "' (" + p.type + "): " + kind_name(kind) +
                                              " threw a non-standard exception");
+                }
                 stats_[n].exceptions.add();
                 host_.leaf_done(n, false);
                 host_.leaf_error(n, TreeHost::LeafError::lifecycle,

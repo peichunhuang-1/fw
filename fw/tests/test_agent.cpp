@@ -1,6 +1,7 @@
 // fw_agent and fw params end to end (§4.8, §4.11, M4 S3): a box keeps a link; set is checked by the box's own
 // structure, applied at once and kept pending; diff, commit (comments kept), discard, a conflict; the agent started
 // again by the box when it went away; a box ending without goodbye; the agent leaving when idle
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -13,6 +14,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <poll.h>
 #include <signal.h>
 #include <sstream>
 #include <string>
@@ -20,7 +22,6 @@
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <thread>
-#include <poll.h>
 #include <unistd.h>
 #include <vector>
 
@@ -837,7 +838,24 @@ TEST_CASE(a_stream_queue_keeps_order_and_budgets) {
     part += wire.substr(15);
     CHECK(fw::detail::take_message(part, m) && m.frame && m.channel == 5 && m.log_time == -3 && m.raw.substr(m.payload) == "ab");
     CHECK(fw::detail::with_channel(m.raw, 9).substr(5, 4) == std::string("\x09\0\0\0", 4));
-    CHECK(fw::detail::take_message(part, m) && m.line == "{\"op\":\"y\"}" && part.empty());
+    CHECK(fw::detail::take_message(part, m) && m.line == "{\"op\":\"y\"}" && part.empty() && !m.broken);
+    // A length that cannot be: said, not waited for
+    for (const std::string bad : {std::string("\0\x03\0\0\0abc", 8), std::string("\0\xff\xff\xff\xff", 5)}) {
+        part = bad;
+        CHECK(!fw::detail::take_message(part, m) && m.broken);
+    }
+    part = wire.substr(0, 15);  // half a frame is only not there yet
+    CHECK(fw::detail::take_message(part, m) && !fw::detail::take_message(part, m) && !m.broken);
+
+    // The agent ends such a connection (the box may well run on: no crash), and serves the others
+    auto sub = connected();
+    CHECK(sub->send("{\"op\":\"subscribe\"}"));
+    CHECK(reply_of(*sub)["ok"].as<bool>());
+    auto odd = raw_box("odd", 5150);
+    CHECK(odd->send(std::string("\0\x03\0\0\0abc", 8)));  // send adds a line end, which is never reached
+    const auto down = next_push(*sub, "box_down");
+    CHECK(down.IsDefined() && down["pid"].as<long>() == 5150 && !down["crashed"].as<bool>());
+    CHECK(has(read(fs::path(fw::agent_dir()) / "agent.log"), "box 'odd' (pid 5150) sent a frame of a length that cannot be"));
 }
 
 TEST_CASE(a_tap_on_a_box_that_does_not_answer_ends_and_keeps_replies_in_order) {
@@ -1088,6 +1106,111 @@ TEST_CASE(the_crash_file_keeps_the_latest_and_survives_lines_that_cannot_be_read
     CHECK(listed.size() == 50 && listed[0]["pid"].as<long>() == 12 && listed[49]["pid"].as<long>() == 777001);
     CHECK(lines_in_file() == 50);
     fs::remove(crash_file());
+}
+
+namespace {
+// A message's fields and their JSON kinds, names sorted; an array is the shape of its first item
+std::string shape_of(const YAML::Node& n, const std::string& indent) {
+    if (n.IsMap()) {
+        std::vector<std::string> keys;
+        for (const auto& kv : n) keys.push_back(kv.first.as<std::string>());
+        std::sort(keys.begin(), keys.end());
+        std::string out = "{";
+        for (std::size_t i = 0; i < keys.size(); ++i)
+            out += std::string(i ? "," : "") + "\n" + indent + "  " + fw::json_string(keys[i]) + ": " + shape_of(n[keys[i]], indent + "  ");
+        return out + (keys.empty() ? "}" : "\n" + indent + "}");
+    }
+    if (n.IsSequence()) return n.size() == 0 ? "[]" : "[" + shape_of(n[0], indent) + "]";
+    if (n.IsNull()) return "\"null\"";
+    const std::string text = n.Scalar();
+    if (n.Tag() == "!") return "\"string\"";  // quoted
+    if (text == "true" || text == "false") return "\"boolean\"";
+    char* end = nullptr;
+    std::strtod(text.c_str(), &end);
+    return !text.empty() && *end == 0 ? "\"number\"" : "\"string\"";
+}
+}  // namespace
+
+// §4.11: the extensions' types of these messages are written by hand (editor/src/agent_client.ts, pending_view.ts,
+// live_stats.ts; viewer/src/core/agent_stream.ts). What fw_agent and a box really send is kept as a fixture, which
+// the extensions' unit tests hold their types against: a field renamed here fails this case, and the fixture written
+// again fails theirs until the types follow.
+TEST_CASE(the_messages_the_extensions_read_are_as_their_fixture_says) {
+    {
+        auto d = *fw::Registry::instance().find("regain");
+        d.name = "regain_shaped";
+        d.outputs[0].wire = "test_msgs/msg/Gain";
+        d.outputs[0].codec = &gain_codec;
+        fw::Registry::instance().add(d);
+    }
+    std::ofstream(project / "config" / "shape.yaml") << "a: 1\n";
+    fs::create_directories(project / ".fw" / "pending");
+    std::ofstream(project / ".fw" / "pending" / "shape.yaml.yaml") << "- {key: /a, value: '10', base: '1', scope: '', group: ''}\n";
+    fw::GraphSpec g;
+    g.root = project.string();
+    g.add("r", "regain_shaped");
+    fw::Container c(g);
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    const long me = ::getpid();
+
+    std::vector<std::pair<std::string, YAML::Node>> seen;
+    Viewer v;
+    CHECK(v.send("{\"op\":\"subscribe\"}"));
+    CHECK(v.reply()["ok"].as<bool>());
+    const auto pushed = [&](const std::string& op) {
+        CHECK(v.until([&] { return v.line_with(op).IsDefined(); }));
+        seen.emplace_back(op, YAML::Clone(v.line_with(op)));
+    };
+
+    ::setenv("FW_LAUNCH_PID", "4242", 1);
+    fw::BoxControl control{"/shape.graph.yaml", "abc", &c, [](const std::string&) { return "float64 k\n"; }};
+    auto link = std::make_unique<fw::AgentLink>("shaped", [](const std::string&) {}, control);
+    ::unsetenv("FW_LAUNCH_PID");
+    c.push("r.x", fw::make_msg(1, fw::Time{1}));  // a port, a handler and an output with counts
+    pushed("box_up");
+    pushed("tappable");
+    pushed("stats");
+    CHECK(v.send(stream_request(me, "output", "r.g", true)));
+    CHECK(v.reply()["ok"].as<bool>());
+    c.push("r.x", fw::make_msg(2, fw::Time{2}));  // the channel is told with its first frame
+    pushed("channel");
+    raw_box("shape_lost", 424242, nullptr, "/shape.graph.yaml").reset();  // without goodbye: a crash
+    CHECK(v.until([&] {
+        for (const auto& l : v.lines)
+            if (l["op"] && l["op"].as<std::string>() == "box_down" && l["crash"]) return seen.emplace_back("box_down", YAML::Clone(l)), true;
+        return false;
+    }));
+    CHECK(v.send("{\"op\":\"subscribe\"}"));
+    seen.emplace_back("subscribe (reply)", v.reply());
+    CHECK(v.send("{\"op\":\"diff\",\"root\":" + fw::json_string(project.string()) + "}"));
+    seen.emplace_back("diff (reply)", v.reply());
+    CHECK(v.send("{\"op\":\"discard\",\"root\":" + fw::json_string(project.string()) + "}"));
+    seen.emplace_back("discard (reply)", v.reply());
+    pushed("pending_changed");
+    CHECK(v.send("{\"op\":\"clear_crashes\",\"graph\":\"/shape.graph.yaml\"}"));
+    CHECK(v.reply()["ok"].as<bool>());
+    pushed("crashes_cleared");
+    link.reset();
+    CHECK(c.deactivate() == fw::Result::ok && c.cleanup() == fw::Result::ok);
+    fs::remove(project / "config" / "shape.yaml");
+
+    std::string now = "{";
+    for (std::size_t i = 0; i < seen.size(); ++i)
+        now += std::string(i ? "," : "") + "\n  " + fw::json_string(seen[i].first) + ": " + shape_of(seen[i].second, "  ");
+    now += "\n}\n";
+    const fs::path fixture = FW_AGENT_FIXTURE;
+    if (std::getenv("FW_WRITE_AGENT_FIXTURE")) std::ofstream(fixture) << now;
+    const bool same = read(fixture) == now;
+    if (!same)
+        std::printf("  The messages fw_agent and a box send are not what %s says. If that is meant:\n"
+                    "    1. write it again: FW_WRITE_AGENT_FIXTURE=1 ./test_agent (in the build folder)\n"
+                    "    2. make the extensions' types follow, which their unit tests then ask for (npm run test:unit in\n"
+                    "       editor and in viewer): editor/src/agent_client.ts (BoxInfo, CrashRecord), pending_view.ts\n"
+                    "       (PendingLine), live_stats.ts (BoxStatsJson); viewer/src/core/agent_stream.ts (LiveBox, Tappable,\n"
+                    "       StreamChannel)\n"
+                    "  They are now:\n%s",
+                    fixture.c_str(), now.c_str());
+    CHECK(same);
 }
 
 int main() {
