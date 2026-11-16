@@ -1,0 +1,95 @@
+# fw 教學
+
+fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者把演算法寫成一個個 **block**，再以一份**圖檔**描述 block 之間如何連接；框架負責排程、資料傳遞、參數、錄製與行程管理。同一個行程內的 block 以指標傳遞資料，不複製也不序列化；只有跨行程時才經由 ROS 2。
+
+框架由下列幾個部分組成：
+
+- **註冊 API**（`fw/fw.hpp`）：一組巨集，把函式或 class 宣告成 block，並宣告它的埠、參數與資源。
+- **圖檔**（`graphs/*.graph.yaml`）：列出行程框、block 實例與連線。
+- **`fw` 命令列工具**：建立專案、產生骨架、檢查與執行圖、調整參數、管理錄製檔。
+- **`fw_container`**：執行一個行程框的程式，由 `fw launch` 啟動，一般不需直接使用。
+- **`fw_agent`**：執行中的圖與工具之間的控制通道，需要時自動啟動。
+- **ROS 邊界**（`fw/ros/*.hpp`）：與既有 topic、service、TF 及 mcap 檔相接的 block。
+- **行為樹**：以樹檔描述任務流程，語意比照 BehaviorTree.CPP 4。
+- **VS Code 擴充功能**：圖形編輯器 fw editor，以及回放與即時檢視用的 fw viewer。
+
+閱讀本教學需要熟悉 C++，並對 ROS 2 的 topic、service 與 `colcon` 有基本認識；不需要事先了解 fw 的設計。框架內部的設計規則與開發紀錄不在本教學的範圍內，請參閱專案根目錄的 `robot-framework-plan.md`。
+
+## 怎麼讀
+
+教學分成三個部分，各自獨立成檔，彼此以連結相通：
+
+| 部分 | 讀法 | 內容 |
+|---|---|---|
+| [範例教學](example/README.md) | **依序**，一步接一步 | 從空資料夾做出完整的專案 `ekf_nav`；每一步都能建置、執行、確認結果 |
+| [概念](#概念) | 跳著讀，需要時查閱 | 每個機制的完整規則與理由；可以先讀[基本概念](concepts/basics.md)取得全貌 |
+| [參考](#參考) | 查表 | 圖檔的鍵、註冊巨集、指令、錯誤訊息 |
+
+第一次接觸 fw 時，建議先讀[基本概念](concepts/basics.md)（約十分鐘），再從[範例教學](example/README.md)的第 1 步做起。範例教學的每一步都會連到它用到的概念。
+
+## 範例教學
+
+1. [準備環境](example/01-setup.md)
+2. [建立專案與第一次執行](example/02-project.md)
+3. [第一個 driver：模擬 IMU](example/03-first-driver.md)
+4. [定位：輪速、GPS 與 EKF](example/04-ekf.md)
+5. [接上 ROS：topic 與 service](example/05-ros.md)
+6. [光達與地圖：共享資源](example/06-mapping.md)
+7. [位姿圖：鎖外計算、存檔與檔案](example/07-pose-graph.md)
+8. [任務：行為樹](example/08-mission.md)
+9. [選項、tap 與執行時的觀察](example/09-options.md)
+10. [錄製、回放與重播](example/10-replay.md)
+
+完成後的專案在 [`fw/examples/ekf_nav/`](../examples/ekf_nav/)。
+
+## 概念
+
+| 主題 | 內容 | 小節 |
+|---|---|---|
+| [基本概念](concepts/basics.md) | block、埠、圖、行程框、觸發、時間戳記、執行緒、錯誤、生命週期。其他各篇都以它為基礎 | [block、埠與圖](concepts/basics.md#block埠與圖)、[行程框](concepts/basics.md#行程框)、[資料的所有權與零複製](concepts/basics.md#資料的所有權與零複製)、[觸發](concepts/basics.md#觸發)、[時間戳記](concepts/basics.md#時間戳記)、[執行緒與重入](concepts/basics.md#執行緒與重入)、[錯誤處理](concepts/basics.md#錯誤處理)、[生命週期](concepts/basics.md#生命週期) |
+| [專案的結構與建置](concepts/project.md) | 資料夾的用途、`fw_add_blocks()`、建置與執行的循環 | [專案的結構](concepts/project.md#專案的結構)、[建置與執行](concepts/project.md#建置與執行) |
+| [Driver](concepts/driver.md) | 主動讀取感測器的 block | [第一個 driver](concepts/driver.md#第一個-driver)、[DriverContext](concepts/driver.md#drivercontext)、[每筆都不能遺失的資料](concepts/driver.md#每筆都不能遺失的資料)、[資料的結束](concepts/driver.md#資料的結束) |
+| [參數](concepts/params.md) | 參數結構、參數檔、熱更新、執行中調整 | [宣告參數結構](concepts/params.md#宣告參數結構)、[把參數接到 block](concepts/params.md#把參數接到-block)、[熱更新](concepts/params.md#熱更新)、[執行中調整參數](concepts/params.md#執行中調整參數)、[分組與持久化](concepts/params.md#分組與持久化)、[由演算法提出參數](concepts/params.md#由演算法提出參數) |
+| [Algorithm：函式形式](concepts/algorithm-function.md) | 一個觸發來源的 block：註冊、參數形式、`latest`、佇列、定時、`sync`、平行運算 | [註冊](concepts/algorithm-function.md#註冊)、[參數的順序與形式](concepts/algorithm-function.md#參數的順序與形式)、[latest 埠](concepts/algorithm-function.md#latest-埠)、[佇列](concepts/algorithm-function.md#佇列)、[定時執行](concepts/algorithm-function.md#定時執行)、[sync](concepts/algorithm-function.md#sync)、[Context 與平行運算](concepts/algorithm-function.md#context-與平行運算)、[其他選項](concepts/algorithm-function.md#其他選項) |
+| [Algorithm：class 形式](concepts/algorithm-class.md) | 多個觸發來源或需要狀態的 block：`ON`、`ON_PERIOD`、生命週期回呼 | [單一處理函式](concepts/algorithm-class.md#單一處理函式)、[多個處理函式](concepts/algorithm-class.md#多個處理函式)、[處理函式的參數順序](concepts/algorithm-class.md#處理函式的參數順序)、[ON_PERIOD](concepts/algorithm-class.md#on_period)、[等待時間的偵測](concepts/algorithm-class.md#等待時間的偵測)、[生命週期回呼與資料結束](concepts/algorithm-class.md#生命週期回呼與資料結束)、[ON_SYNC 與 SYNC_TIMEOUT](concepts/algorithm-class.md#on_sync-與-sync_timeout) |
+| [資料型別](concepts/types.md) | 行程內型別、ROS 訊息、自訂訊息、`VIEW`、`TypeAdapter` | [行程內型別](concepts/types.md#行程內型別)、[ROS 訊息](concepts/types.md#ros-訊息)、[自訂訊息](concepts/types.md#自訂訊息)、[VIEW](concepts/types.md#view)、[TypeAdapter](concepts/types.md#typeadapter) |
+| [共享資源](concepts/resources.md) | 多個 block 讀寫的狀態：鎖、鎖外計算、copy-on-write、存檔 | [宣告與使用](concepts/resources.md#宣告與使用)、[鎖](concepts/resources.md#鎖)、[長時間運算：鎖外計算](concepts/resources.md#長時間運算鎖外計算)、[版本事件](concepts/resources.md#版本事件)、[versioned 與 copy-on-write 型別](concepts/resources.md#versioned-與-copy-on-write-型別)、[存檔與載入](concepts/resources.md#存檔與載入)、[快照](concepts/resources.md#快照)、[fw::File](concepts/resources.md#fwfile) |
+| [環與回饋](concepts/feedback.md) | 圖上的環要符合的規則 |  |
+| [呼叫連線](concepts/calls.md) | block 之間的請求與回應：`SERVES` 與 `CALLS` |  |
+| [檔案與 URI](concepts/files.md) | `config://`、`out://`、`state://`、`data://`、`bags://` 與檔案 plugin | [內建的前綴](concepts/files.md#內建的前綴)、[out://](concepts/files.md#out)、[state://](concepts/files.md#state)、[讀取檔案的 plugin](concepts/files.md#讀取檔案的-plugin)、[寫入檔案的 plugin](concepts/files.md#寫入檔案的-plugin) |
+| [行程框與 ROS 邊界](concepts/boxes-ros.md) | 分框的規則與代價、跨框連線、ROS topic、service、TF、優先權與崩潰 | [分框](concepts/boxes-ros.md#分框)、[跨框連線](concepts/boxes-ros.md#跨框連線)、[ROS topic](concepts/boxes-ros.md#ros-topic)、[ROS service 與 TF](concepts/boxes-ros.md#ros-service-與-tf)、[優先權與崩潰處理](concepts/boxes-ros.md#優先權與崩潰處理) |
+| [行為樹](concepts/behavior-tree.md) | 樹檔、BT algorithm、鍵與埠、與 BehaviorTree.CPP 互通 | [任務的樹](concepts/behavior-tree.md#任務的樹)、[BT algorithm](concepts/behavior-tree.md#bt-algorithm)、[鍵與埠](concepts/behavior-tree.md#鍵與埠)、[樹檔](concepts/behavior-tree.md#樹檔)、[behavior block 的行為](concepts/behavior-tree.md#behavior-block-的行為)、[與 BehaviorTree.CPP、Groot 互通](concepts/behavior-tree.md#與-behaviortreecppgroot-互通) |
+| [錄製、回放與重播](concepts/recording.md) | tap、錄製檔、fw viewer、重播、離線評估 | [tap](concepts/recording.md#tap)、[錄製檔](concepts/recording.md#錄製檔)、[fw viewer](concepts/recording.md#fw-viewer)、[重播](concepts/recording.md#重播)、[離線評估與 job 模式](concepts/recording.md#離線評估與-job-模式) |
+| [內建 block](concepts/builtin-blocks.md) | `fw/Merge` 等內建的 block |  |
+
+## 參考
+
+| 主題 | 內容 |
+|---|---|
+| [圖檔](reference/graph-file.md) | 圖檔的所有鍵 |
+| [註冊巨集](reference/macros.md) | 註冊巨集一覽 |
+| [埠的宣告與參數形式](reference/ports.md) | 埠的宣告與處理函式的參數形式 |
+| [指令](reference/commands.md) | `fw` 的所有指令 |
+| [錯誤訊息](reference/errors.md) | 常見的錯誤訊息與處理方式 |
+| [開發工具](reference/tools.md) | `fw scaffold` 與 fw editor 的操作對照表 |
+| [除錯](reference/debugging.md) | 從哪裡著手、紀錄檔、gdb |
+| [已知限制](reference/limits.md) | 目前做不到的事 |
+
+## 我想要……
+
+| 目的 | 看這裡 |
+|---|---|
+| 建立一個新的 block | [範例第 3 步](example/03-first-driver.md)（driver）、[第 4 步](example/04-ekf.md)（algorithm）；指令見 [fw scaffold](reference/tools.md#fw-scaffold) |
+| 為既有的 block 加一個埠 | [範例第 6 步「讓 Ekf 接受修正」](example/06-mapping.md#64-讓-ekf-接受修正) |
+| 定義參數並在執行中調整 | [參數](concepts/params.md)、[範例第 9 步](example/09-options.md#93-執行中調整參數) |
+| 定義自己的資料型別或訊息 | [資料型別](concepts/types.md)、[範例第 4 步](example/04-ekf.md#42-狀態型別-ekfstate) |
+| 讓多個 block 共用一份狀態 | [共享資源](concepts/resources.md)、[範例第 6 步](example/06-mapping.md) |
+| 做一件很花時間的運算而不卡住別人 | [長時間運算：鎖外計算](concepts/resources.md#長時間運算鎖外計算)、[Context 與平行運算](concepts/algorithm-function.md#context-與平行運算) |
+| 與既有的 ROS 節點往來 | [範例第 5 步](example/05-ros.md)、[行程框與 ROS 邊界](concepts/boxes-ros.md) |
+| 把 block 分到不同的行程 | [分框](concepts/boxes-ros.md#分框) |
+| 寫任務流程 | [範例第 8 步](example/08-mission.md)、[行為樹](concepts/behavior-tree.md) |
+| 讀寫檔案、跨執行保留資料 | [檔案與 URI](concepts/files.md)、[範例第 7 步](example/07-pose-graph.md) |
+| 觀察圖內的資料 | [tap](concepts/recording.md#tap)、[範例第 4 步的確認](example/04-ekf.md#確認) |
+| 錄製、回放、以錄製檔重播 | [範例第 10 步](example/10-replay.md)、[錄製、回放與重播](concepts/recording.md) |
+| 程式沒有反應、建置或檢查出錯 | [除錯](reference/debugging.md)、[錯誤訊息](reference/errors.md) |
+| 查圖檔某個鍵的意思 | [圖檔](reference/graph-file.md) |

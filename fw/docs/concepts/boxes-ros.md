@@ -1,0 +1,154 @@
+[fw 教學](../README.md) › 概念
+
+# 行程框與 ROS 邊界
+
+## 分框
+
+`ekf_nav` 的現場圖把 19 個 block 分在四個框中：
+
+```yaml
+boxes:
+  sense:
+    workers: 1
+    tap_record: true
+    blocks: { ... }            # the four sensor drivers
+  est:
+    workers: 3
+    stop_timeout: 20s
+    tap_record: true
+    blocks: { ... }            # ekf, scan, map, pose graph
+    resources: { ... }
+  mission:
+    workers: 2
+    on_crash: restart
+    restart_backoff: 2s
+    tap_record: true
+    blocks: { ... }            # battery, the mission tree
+  io:
+    workers: 1
+    priority: { nice: 10 }
+    blocks: { ... }            # the ROS topics and TF
+```
+
+分框時受兩條規則約束，都由載入檢查把關：
+
+- 使用同一個資源的 block 必須位於同一個框。`grid` 與 `graph` 的使用者因此都在 `est`。
+- 跨框連線的型別必須有 `.msg` 形式。`ekf_nav::Scan`、`ekf_nav::KeyPose` 之類的行程內型別所連接的 block 也就必須留在同一個框。
+
+除此之外，如何分框是設計上的選擇。分框換來崩潰隔離與獨立的優先權，代價是邊界上的序列化。`ekf_nav` 的考量是：感測器與估測分開，之後才能以錄製檔取代整個 `sense` 框；任務邏輯獨立一框並設定自動重啟，它出錯時不影響定位；對外的 ROS 通訊放在低優先權的 `io` 框，外部節點的狀況不會拖累核心運算。
+
+需要注意的是，高頻且每筆都不能遺失的資料跨框時，仍要承擔序列化的成本，接收框處理不及也可能遺失資料。離線評估時應把資料來源與處理它的 block 放在同一個框（[離線評估與 job 模式](recording.md#離線評估與-job-模式)）。
+
+## 跨框連線
+
+跨框的連線在圖上與框內的連線寫法相同，不需要任何程式。框架為每個跨框的輸出建立一個 topic，名稱為 `/fw/<框>/<block>/<埠>`，內容是框架的信封型別，其中保有原訊息與信封上的時間戳記。這些 topic 屬於框架內部；要以原本的型別觀察資料，應使用 tap，或接到 ROS 輸出。
+
+QoS 由連線兩端的宣告推導：
+
+| 連線 | QoS |
+|---|---|
+| 接到 `latest` 埠 | reliable、transient_local、深度 1。較晚啟動或重啟的框仍能取得上游的最後一筆 |
+| 上游宣告 `STREAM(n)` | reliable、深度 `n` |
+| 其他 | best_effort，深度同接收端的佇列 |
+| `mode: job` 的圖 | 一律 reliable |
+
+需要時可以逐條連線覆寫。加強（改為 reliable、加大深度）一律允許；削弱 `STREAM(n)` 的保證則是載入錯誤，要削弱必須修改程式中的宣告：
+
+```yaml
+edges:
+  - { from: ekf.pose, to: ros.pose, qos: { reliability: reliable, depth: 10 } }
+```
+
+把行程內型別接到另一個框是載入錯誤，訊息會建議把兩個 block 放進同一個框，或讓上游輸出一個 `.msg` 版本。
+
+## ROS topic
+
+與圖外的 ROS 節點交換資料要經過 ROS 邊界 block。邊界 block 只宣告埠與型別，不需要處理函式；topic 的名稱寫在圖上：
+
+**`algorithms/io/nav_ros.cpp`**（節錄）
+
+```cpp
+FW_REGISTER_ROS_OUTPUT(nav_ros_out,
+    INPUTS(("pose", geometry_msgs::msg::PoseWithCovarianceStamped, trigger),
+           ("status", ekf_nav::msg::EkfStatus, trigger),
+           ("map", nav_msgs::msg::OccupancyGrid, trigger),
+           ("cmd", geometry_msgs::msg::Twist, trigger)));
+```
+
+```yaml
+ros: { ros: nav_ros_out, topics: { pose: /nav/pose, status: /nav/status, map: /nav/map, cmd: /nav/cmd_vel } }
+```
+
+訂閱外部 topic 則使用 `FW_REGISTER_ROS_INPUT(name, OUTPUTS((埠, 型別)))`。圖上的種類鍵是 `ros:`。`topics:` 中每個埠可以只寫 topic 名稱，或寫成帶有選項的 map：
+
+```yaml
+sub: { ros: scan_in, topics: { scan: { topic: /scan, qos: { reliability: best_effort, depth: 5 }, stamp: header_or_receive } } }
+```
+
+`stamp` 決定信封上的時間戳記與 `header.stamp` 之間如何轉換：
+
+| 方向 | 值 | 行為 |
+|---|---|---|
+| 輸入 | `header` | 取 `header.stamp`；為 0 時丟棄該筆並回報 degraded。含 header 的型別的預設值 |
+| 輸入 | `header_or_receive` | 取 `header.stamp`；為 0 時改用接收時間 |
+| 輸入 | `receive` | 取接收時間。不含 header 的型別只能使用它 |
+| 輸出 | `envelope` | 把信封的時間戳記寫入 `header.stamp`。含 header 的型別的預設值 |
+| 輸出 | `message` | 保留處理函式寫入的 `header.stamp` |
+
+輸入的 `header.stamp` 為 0 時，框架不會自行改用接收時間，因為那等於替使用者決定混用兩種時鐘。遇到這種來源時，明確設定 `stamp: header_or_receive`。
+
+## ROS service 與 TF
+
+| 巨集 | 方向 | 圖上的連線 |
+|---|---|---|
+| `FW_REGISTER_ROS_SERVICE_IN(name, Srv [, &on_error])` | 外部的請求進入圖內，交給某個 `SERVES` | `reset.call -> ekf.reset` |
+| `FW_REGISTER_ROS_SERVICE_OUT(name, Srv)` | 圖內的 `CALLS` 轉給外部的 service | `caller.x -> out.serve` |
+
+```cpp
+#include "fw/ros/service.hpp"
+
+void reset_failed(fw::CallStatus, const std::string& error, std_srvs::srv::Trigger::Response& r) {
+    r.success = false;
+    r.message = error;
+}
+FW_REGISTER_ROS_SERVICE_IN(nav_reset_in, std_srvs::srv::Trigger, &reset_failed);
+```
+
+```yaml
+reset: { ros: nav_reset_in, service: { name: /nav/reset, timeout: 2s } }
+```
+
+ROS service 沒有錯誤的通道，所以 `ROS_SERVICE_IN` 可以附帶一個函式，在圖內的呼叫未以 `ok` 結束時填寫回應；沒有這個函式時外部的呼叫者收不到回應，`fw check` 會警告。`service:` 的 `timeout` 對 `ROS_SERVICE_IN` 是必填的；`ROS_SERVICE_OUT` 的逾時與並行數屬於呼叫者的 `CALLS`，不寫在這裡。
+
+TF 的發布使用 `FW_REGISTER_TF_OUTPUT`，輸入為 `geometry_msgs::msg::TransformStamped`；圖上寫 `topics: { 埠: { static: true } }` 時發布到 `/tf_static`。
+
+```cpp
+#include "fw/ros/tf.hpp"
+FW_REGISTER_TF_OUTPUT(nav_tf, INPUTS(("base", geometry_msgs::msg::TransformStamped, trigger)));
+```
+
+讀取 TF 則使用內建的 `tf_in`（ROS 邊界，輸出 `tf` 與 `tf_static`）與 `tf_buffer`（algorithm，輸出型別為 `fw::TfBuffer` 的 `buffer`）。需要查詢座標轉換的 block 以 `latest` 埠接收 buffer，再呼叫 `tf.lookup("map", "base_link", time)`；回傳值在失敗時帶有 `error`。
+
+## 優先權與崩潰處理
+
+框的 `priority` 設定其行程的排程優先權，`nice`（-20 至 19）與 `realtime`（1 至 99）擇一：
+
+```yaml
+priority: { nice: 10 }
+priority: { realtime: 50, cpus: [2, 3], lock_memory: true }
+```
+
+`realtime` 是軟即時，不提供硬即時的保證。權限不足時為載入錯誤；容器需要 `--cap-add=SYS_NICE --ulimit rtprio=99`，`fw new` 產生的開發容器已經包含。
+
+`on_crash` 決定框崩潰之後的處置：
+
+| 鍵 | 意義 |
+|---|---|
+| `on_crash: report` | 預設。只回報，不重啟 |
+| `on_crash: restart` | 重啟該框，其他框不受影響 |
+| `restart_backoff` | 重啟前等待的時間；`restart` 時必填 |
+| `max_restarts`、`restart_window` | 時間視窗內重啟次數的上限，超過即放棄。預設不設上限 |
+
+`ekf_nav` 的 `mission` 框設定為自動重啟。專案附有一個故障注入用的 block `Chaos`，把 `config/chaos.yaml` 的 `crash_after_s` 設為正值（例如 20），`mission` 框就會在啟動若干秒後呼叫 `abort()`。此時 `fw launch` 印出框崩潰與重啟的訊息，兩秒後 `mission` 回到執行狀態，其他三個框持續運作。有框崩潰過的那次執行，`fw launch` 最後的結束碼為 5。
+
+崩潰的紀錄（最近 50 筆）存於 `/tmp/fw-$(id -u)/crashes.jsonl`；設有 `XDG_RUNTIME_DIR` 時在 `$XDG_RUNTIME_DIR/fw/`。

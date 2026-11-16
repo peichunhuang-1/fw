@@ -1,0 +1,178 @@
+[fw 教學](../README.md) › 概念
+
+# 參數
+
+fw 不使用 ROS 的參數機制。參數是 `config/` 之下的 YAML 檔，經由一條普通的連線送到 block 的埠上。這樣做的結果是參數與其他資料走同一套機制：圖上看得到來源，型別在載入時檢查，檔案修改後自動重新載入。
+
+## 宣告參數結構
+
+參數是一個以 `FW_PARAMS` 描述的 struct。`ekf_nav` 的每個參數結構各有一個標頭檔，例如模擬感測器共用的 `SimParams`：
+
+**`params/sim_params.hpp`、`params/ekf_params.hpp`**（節錄）
+
+```cpp
+namespace ekf_nav {
+struct SimParams {
+    double rate = 0;           // no DEFAULT: the file must give it
+    double radius = 10;        // the robot drives a circle of this radius
+    double speed = 1;          // m/s
+    double noise = 0.01;
+    int points = 0;            // lidar only
+    double dropout_every = 0;  // gps only: seconds between 3 s outages (0: never)
+};
+
+struct EkfParams {
+    double q_pos = 0;  // no DEFAULT: the file must give it
+    double q_yaw = 0;
+    double r_odom = 0;
+    double r_gps = 0;
+    double corr_gain = 0.2;
+};
+}  // namespace ekf_nav
+
+FW_PARAMS(ekf_nav::SimParams,
+          FIELD(rate, RANGE(0.1, 2000), DESC("samples per second")),
+          FIELD(radius, DEFAULT(10.0), RANGE(1, 1000)),
+          FIELD(speed, DEFAULT(1.0), RANGE(0, 10)),
+          FIELD(noise, DEFAULT(0.01), RANGE(0, 1)),
+          FIELD(points, DEFAULT(0), RANGE(0, 200000)),
+          FIELD(dropout_every, DEFAULT(0.0), RANGE(0, 100000)))
+FW_PARAMS(ekf_nav::EkfParams,
+          FIELD(q_pos, RANGE(0, 10)), FIELD(q_yaw, RANGE(0, 10)),
+          FIELD(r_odom, RANGE(0.0001, 100)), FIELD(r_gps, RANGE(0.0001, 1000)),
+          FIELD(corr_gain, DEFAULT(0.2), RANGE(0, 1)))
+```
+
+每個 `FIELD` 可以附帶下列選項：
+
+| 選項 | 意義 |
+|---|---|
+| `DEFAULT(v)` | YAML 中可以省略此欄位，省略時取 `v` |
+| `RANGE(a, b)` | 數值必須落在範圍內；用於陣列時逐一檢查每個元素 |
+| `DESC("...")` | 說明文字，顯示於編輯器 |
+| `KEY("name")` | YAML 中的鍵名與成員名稱不同時使用 |
+
+有兩點需要留意。第一，struct 成員的初始值（如 `rate = 100`）**不算預設值**；沒有 `DEFAULT` 的欄位在 YAML 中必須提供，否則載入失敗。上例的 `rate` 即是如此，所以每個感測器的參數檔都要寫出取樣率。第二，`FW_PARAMS` 必須寫在全域範圍，struct 本身則可以位於 namespace 之內，此時以完整名稱引用。若把 `FW_PARAMS` 寫進 namespace，編譯器會報出 `explicit specialization of non-template '...::fw::TypeName'`。
+
+欄位可以是數值、`bool`、`std::string`、`std::array<T, N>`、`std::vector<T>`，或另一個 `FW_PARAMS` 結構（在 YAML 中寫成巢狀的 map）。
+
+對應的參數檔如下：
+
+**`config/sensors/wheel.yaml`**
+
+```yaml
+rate: 50
+```
+
+**`config/ekf.yaml`**
+
+```yaml
+# EKF noise
+q_pos: 0.01
+q_yaw: 0.001
+r_odom: 0.05
+r_gps: 1.0
+corr_gain: 0.2
+```
+
+## 把參數接到 block
+
+driver 以 `PARAMS(T)` 宣告參數，埠名固定為 `params`，在函式內以 `ctx.params<T>()` 取值。
+
+algorithm 的參數埠就是一個型別為參數結構的 `latest` 輸入埠，名稱自訂。下面是 EKF 處理輪速的函式，參數以一般的輸入參數傳入：
+
+```cpp
+void on_odom(const nav_msgs::msg::Odometry& o, const ekf_nav::EkfParams& p) {
+    const double k = s_.cov[0] / (s_.cov[0] + p.r_odom);
+    s_.v += k * (o.twist.twist.linear.x - s_.v);
+    ++s_.updates;
+}
+```
+
+圖上以 `config://` 開頭的 URI 作為連線的來源，路徑相對於專案的 `config/` 資料夾：
+
+```yaml
+edges:
+  - config://sensors/wheel.yaml -> wheel.params
+  - config://ekf.yaml           -> ekf.params
+  - config://keyframe.yaml      -> [kfr.params, pg.params]    # 一個檔案給多個 block
+```
+
+URI 後面可以加上 `#/路徑` 只取檔案的一部分，例如 `config://robot.yaml#/ekf -> ekf.params`；此時埠的型別對應該片段的結構。同一個 URI（含片段）只能對應一種型別。
+
+參數結構的所有欄位都有 `DEFAULT` 時，參數埠可以不接線，全部取預設值；只要有一個欄位沒有 `DEFAULT`，未接線就是載入錯誤。
+
+## 熱更新
+
+參數檔存檔後立即重新載入，新的值從處理函式的**下一次**呼叫開始生效；一次呼叫的過程中參數不會改變。檔案內容有誤時保留原值，並把該來源標為 degraded，修正後自動恢復。
+
+driver 則在下一次呼叫 `ctx.params<T>()` 時取得新值。`ekf_nav` 的 GPS 在迴圈內每次重新讀取參數，因此取樣率可以在執行中調整；輪速計只在開頭讀一次，修改它的參數檔要到下次啟動才有作用：
+
+```cpp
+for (;;) {
+    const auto p = ctx.params<ekf_nav::SimParams>();  // re-read every sample: hot reload
+    // ...
+}
+```
+
+同樣的道理也適用於 algorithm：只在 `ON_CONFIGURE` 使用的參數（模型路徑、裝置名稱之類）要重新啟動才會生效，因為 `ON_CONFIGURE` 不會重新執行。
+
+## 執行中調整參數
+
+除了直接編輯檔案，也可以用 `fw params` 先試用新值，滿意後才寫回檔案。在圖執行時另開一個終端（同樣先 `source install/setup.bash`）：
+
+```bash
+fw params set 'config://ekf.yaml#/r_gps' 2.5    # 立即生效，檔案尚未變動
+fw params diff                                  # 列出與檔案的差異
+fw params commit                                # 寫回檔案；或 fw params discard 放棄
+```
+
+各指令的輸出如下。超出 `RANGE` 的值會被拒絕，不會生效：
+
+```text
+$ fw params set 'config://ekf.yaml#/r_gps' 2.5
+config://ekf.yaml#/r_gps = 2.5: applied, pending (group '(default)'); fw params commit writes it to the file
+$ fw params set 'config://ekf.yaml#/r_gps' 5000
+fw params set: box 'est': /workspaces/ekf_nav/config/ekf.yaml:1:1: /r_gps: 5000 is outside RANGE(0.0001, 1000)
+$ fw params diff
+config/ekf.yaml group '(default)'
+  /r_gps: 1.0 -> 2.5
+$ fw params discard
+discarded: config/ekf.yaml /r_gps (2.5)
+```
+
+URI 要以單引號包住，因為 `#` 在 shell 中有特殊意義。寫回檔案時保留原有的註解；寫回前的舊檔存於 `.fw/history/`，尚未確認的修改存於 `.fw/pending/`。重新啟動時只讀取 YAML 檔，暫存的修改不會自動套用。
+
+## 分組與持久化
+
+`GROUP` 把欄位分組，一組是寫回檔案的最小單位，必須一起寫回或一起放棄。例如外參的旋轉與平移應放在同一組，以免只存了一半：
+
+```cpp
+FW_PARAMS(ControllerParams,
+    GROUP("motion", PERSIST(ask),
+          FIELD(mode, DESC("slow or fast")),
+          FIELD(max_speed, RANGE(0, 500))),
+    GROUP("debug", PERSIST(never),
+          FIELD(verbose, DEFAULT(false))),
+    FIELD(scale, DEFAULT(1.0)))
+```
+
+| 設定 | 意義 |
+|---|---|
+| `PERSIST(ask)` | 執行中的修改經確認後才寫回檔案。未分組的欄位屬於預設群組，行為相同 |
+| `PERSIST(never)` | 只在本次執行有效，永不寫回，適合除錯開關 |
+| `APPLY(immediate)` | 演算法提出的新值不經確認即生效（見下） |
+
+`fw params commit --group motion` 只寫回指定的群組。
+
+## 由演算法提出參數
+
+線上標定之類的演算法會算出新的參數值。把它的輸出接到 `config://`，就成為一項**提案**：
+
+```yaml
+edges:
+  - config://gain.yaml -> tune.gain
+  - tune.proposal -> config://gain.yaml
+```
+
+提案不會立即生效，而是和 `fw params set` 的修改一樣列在 `fw params diff` 中，標示為 `proposed by an algorithm`，經 `fw params commit` 確認後才寫入檔案並生效。只有所屬群組宣告了 `APPLY(immediate)` 時才略過確認。

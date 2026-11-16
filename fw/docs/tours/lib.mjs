@@ -154,6 +154,9 @@ export async function connectUri(D, f, port, uri) {
   if (!(await item.count())) { console.log(`!! no context menu on ${port}`); await D.key('Escape'); return; }
   await D.click(item);
   await D.wait(0.8);
+  // With URIs on the canvas already, a list of them comes first: one of them, or New URI… and then the text
+  const rows = await D.page.locator('.quick-input-widget:visible .monaco-list-row').allInnerTexts();
+  if (rows.length > 0 && !rows.includes(uri)) await answer(D, 'New URI');
   await answer(D, uri);
 }
 export const blocksOf = (f) => f.locator('.react-flow__node-block').evaluateAll((ns) => ns.map((n) => n.dataset.id));
@@ -206,3 +209,132 @@ export async function moveTo(D, f, node, box) {
   await D.wait(1);
 }
 export const boxOf = (f) => f.locator('.react-flow__node').evaluateAll((ns) => ns.map((n) => `${n.dataset.id}@${n.dataset.parentid ?? ''}`));
+
+// ---- New block…, as the example tutorial answers it ----
+// kind: algorithm | driver | tree | parameters | type (the graph tab); f is the tab's frame
+export async function newBlock(D, f, kind, name) {
+  await D.click(f.locator('#new-block'));
+  await D.wait(1.5);
+  await answer(D, kind);
+  await answer(D, name);
+  await D.wait(1.2);
+}
+// fields: [name, type, default] with '' for no default
+export async function newStruct(D, f, kind, name, fields) {
+  await newBlock(D, f, kind, name);
+  for (const [n, type, value] of fields) {
+    await answer(D, 'Add a field');
+    await answer(D, n);
+    await answer(D, type);
+    await answer(D, value);
+  }
+  await answer(D, 'Done');
+  await D.wait(2.5);
+}
+// A type from the list: what the first row is once the ID is typed, so a wrong pick shows in the log
+export async function pickType(D, type, other = false) {
+  if (other) { await answer(D, 'Other'); await answer(D, type); return; }
+  await D.type(type);
+  await D.wait(0.8);
+  const first = await D.page.locator('.quick-input-widget:visible .monaco-list-row').first().innerText().catch(() => '');
+  if (!first.replace(/\n/g, ' ').startsWith(type)) console.log(`!! type ${type}: the first row is "${first.replace(/\n/g, ' | ')}"`);
+  await D.key('Enter');
+  await D.wait(1.2);
+}
+export async function port(D, step, name, type, other = false) {
+  await answer(D, step);
+  await answer(D, name);
+  await pickType(D, type, other);
+}
+export async function params(D, type) {
+  await answer(D, 'Add parameters');
+  await pickType(D, type);
+}
+export const toasts = (D) => D.page.locator('.notification-toast').allInnerTexts();
+export async function clearToasts(D) {
+  await palette(D, 'Notifications: Clear All Notifications');
+  await D.wait(0.6);
+}
+// The toolbar's Build, until its progress notification is gone; the banners say whether it built
+export async function build(D, f) {
+  await D.click(f.locator('#build'));
+  await D.wait(3);
+  await D.skip(async () => {
+    for (let i = 0; i < 900; i++) {
+      if (!(await toasts(D)).join(' ').includes('Building')) break;
+      await D.page.waitForTimeout(1000);
+    }
+  });
+  await D.wait(4);
+  const banners = await f.locator('.banner').allInnerTexts();
+  if (banners.length) console.log('!! after Build:', banners);
+  return banners.length === 0;
+}
+export const paletteItems = (f) => f.locator('.palette-item').evaluateAll((ns) => ns.map((n) => n.dataset.item));
+export async function openGraph(D, name = 'nav.graph.yaml') {
+  await quickOpen(D, name);
+  await D.wait(5);
+  return canvas(D);
+}
+
+// The hand-written part between two UI passages (code.py): what the tutorial tells the reader to type
+import { execFileSync } from 'node:child_process';
+export function code(stage) {
+  console.log(execFileSync('python3', [new URL('./code.py', import.meta.url).pathname, stage, PROJECT], { encoding: 'utf8' }).trim());
+}
+// Selects a block and says how long its details took to show
+export async function details(D, f, block) {
+  const t0 = Date.now();
+  await f.locator(`.react-flow__node[data-id="${block}"] .block-type`).click();
+  await f.locator('#details').waitFor({ timeout: 30000 });
+  const ms = Date.now() - t0;
+  if (ms > 1500) console.log(`!! the details of ${block} took ${ms} ms`);
+  await D.wait(1.5);
+  return (await f.locator('#details').innerText()).replace(/\n/g, ' | ');
+}
+
+// A palette item dropped into a box, or on empty canvas for a box that is not there yet (New box… and its name), then
+// what a ROS boundary block asks (asks), then the name typed into the field the new block opens with
+export async function drop(D, f, item, box, name, { asks = [], spot = null } = {}) {
+  const src = f.locator(`.palette-item[data-item="${item}"]`);
+  await src.scrollIntoViewIfNeeded();
+  const before = await f.locator('.react-flow__node').evaluateAll((ns) => ns.map((n) => n.dataset.id));
+  const target = f.locator(`[data-box="${box}"]`);
+  if (await target.count()) await D.drag(src, target.locator('.box-head'));
+  else {
+    await D.drag(src, spot ?? await emptySpot(f));
+    await D.wait(1);
+    await answer(D, 'New box');
+    await answer(D, box);
+  }
+  await D.wait(1);
+  for (const a of asks) { console.log(`  ${item} asks: ${(await quickTitle(D)).slice(0, 90)}`); await answer(D, a); }
+  await D.wait(0.8);
+  if (name) { await D.type(name); await D.key('Enter'); }
+  await D.wait(1.2);
+  const after = await f.locator('.react-flow__node').evaluateAll((ns) => ns.map((n) => n.dataset.id));
+  const made = after.filter((id) => !before.includes(id) && !id.startsWith('box:'));
+  if (made.length !== 1 || (name && made[0] !== name)) console.log(`!! ${item} into ${box} as ${name}: new nodes ${JSON.stringify(made)}`);
+}
+// A command in the project's container, as in a terminal of the project
+export function cx(command) {
+  try {
+    return execFileSync(new URL('./cx.sh', import.meta.url).pathname, [command], { encoding: 'utf8', timeout: 60000 }).trim();
+  } catch (e) { return `FAILED: ${e.stdout ?? ''}${e.stderr ?? e.message}`; }
+}
+export async function save(D) {
+  await D.key('Meta+S');
+  await D.wait(1.5);
+}
+
+// A point of the canvas that is in no box and on no node, away from the edges (a drop near one pans the view)
+export async function emptySpot(f) {
+  const pane = await f.locator('.react-flow__pane').boundingBox();
+  const taken = await f.locator('.react-flow__node, .react-flow__panel, .details').evaluateAll((ns) => ns.map((n) => { const r = n.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }));
+  const frame = await (await f.frameElement()).boundingBox();
+  const free = (x, y) => taken.every(([l, t, r, b]) => x < l + frame.x - 30 || x > r + frame.x + 30 || y < t + frame.y - 30 || y > b + frame.y + 30);
+  for (let y = pane.y + pane.height - 70; y > pane.y + 90; y -= 40)
+    for (let x = pane.x + pane.width - 90; x > pane.x + 90; x -= 40)
+      if (free(x, y)) return [x, y];
+  throw new Error('no empty spot on the canvas: zoom out first');
+}

@@ -18,7 +18,7 @@
 | M1–M6、M8、M9、「M6 / M8 補充」 | 已結案，已在 `main` |
 | M7 | 已結案，但只做了量測；`fw freeze`、gRPC / WebSocket adapter、自訂 IDL 移至 §8 |
 | 2026-11-13 審視與長測的修正 | 已結案，已在 `main`（§6「審視與長測」） |
-| 使用文件 | 2026-11-14 合併為單一教學 `fw/docs/tutorial.md`，範例專案 `fw/examples/ekf_nav/` |
+| 使用文件 | 2026-11-15 拆成 `fw/docs/` 下的範例教學（依序）、概念與參考，入口 `fw/docs/README.md`；範例專案 `fw/examples/ekf_nav/` |
 | 介面改進第一批 | 2026-11-14 實作（§6「介面改進第一批」），已 commit 2026-11-15；教學的截圖尚未重截 |
 | 介面改進第二批 | 2026-11-15 實作（§6「介面改進第二批」），已 commit 2026-11-15；教學的截圖尚未重截 |
 | 尚未開始的功能 | effector、編輯器的參數表單、GPU 資源預算、多機、批次處理（§6 末的 TODO）。動工前先討論設計 |
@@ -29,7 +29,7 @@
 | 文件 | 內容 | 讀者 |
 |---|---|---|
 | 本文件 | 設計規則、里程碑紀錄、待決事項 | 開發與維護框架的人 |
-| `fw/docs/tutorial.md` | 使用教學，以 `ekf_nav` 專案貫穿；第 3 章以介面操作為主線，圖片在 `fw/docs/img/`，重做截圖的腳本在 `fw/docs/tours/` | 使用框架的人 |
+| `fw/docs/README.md` | 使用教學的入口：`example/`（從空資料夾依序做出 `ekf_nav`）、`concepts/`、`reference/`；範例教學以介面操作為主線，圖片在 `fw/docs/img/`，重做截圖的腳本在 `fw/docs/tours/` | 使用框架的人 |
 | `fw-ui-improvement-plan.md` | 介面改進計畫：2026-11-14 以使用者角度操作編輯器與 viewer 時記下的缺口與建議，尚未排入里程碑 | 開發框架的人 |
 | `fw/examples/ekf_nav/` | 教學的範例專案，也是 2026-11-13 長測所用的專案 | 兩者 |
 | `fw/editor/test/manual/README.md` | 編輯器與 viewer 中自動測試碰不到、需手動確認的項目 | 開發框架的人 |
@@ -2096,6 +2096,18 @@ Sequence (root)                                      ← tick once per matched f
   1. **launch 檔的位置（改上面第 6 條）**：執行時的 launch 檔改寫到 `<專案>/.fw/launch/<圖在專案內的資料夾>/<name>.launch.py`（例如 `.fw/launch/graphs/nav_live.launch.py`），不同子資料夾中同名的圖不再共用檔名；`.gitignore` 仍在 `.fw/launch/`
   2. **「Other…」的型別 ID**：原本不接受 `:`，因此打不了參數結構的 ID（即 C++ 名稱，如 `nav::SimParams`）。改為 `:` 只能成對出現（`::`）；單獨的 `:` 仍擋下，因為 `fw scaffold` 把 `<埠>=<型別>:<角色>` 的最後一個單獨的 `:` 讀成角色（`new_block.ts` 的 `typeIdProblem`）
   3. **`(not built)` 型別的 wire**：`fw types` 讀 `FW_REGISTER_TYPE` 的第三個引數（可以折到下一行）：寫成 `<pkg>::msg::<Name>` 時 wire 為 `<pkg>/msg/<Name>`；`VIEW(...)` 或沒有第三個引數時為空（VIEW 只供 tap，本來就不能跨框，建置後 manifest 也是如此）；其他寫法（別名）照原文給出，不解析
+- 2026-11-15 教學改為依序的範例教學（從空資料夾以 `fw-humble:0.1.0` 實際做一遍 `ekf_nav`，每一步建置、檢查、執行）時找到並修正的兩點：
+- 2026-11-15（續）範例教學第 2–10 步在 VS Code 裡實際操作一遍（`fw/docs/tours/` 的 `s02a`–`s10a`，手寫的部分由 `code.py` 從教學的文字取出），截圖全部重拍，兩張動畫改為靜態圖。途中找到並修正：
+  - `fw launch`：在終端機按 Ctrl-C 要等滿 `stop_timeout` 才被 SIGTERM 結束。`ros2 launch` 在終端機下把 Ctrl-C 視為已由終端機送給子行程而不再轉送，但它們在它自己的行程群組裡；改以 `--noninteractive` 啟動（`tools/fw.cpp`，`check_fw_launch.py` 加上經 pty 的情況）。
+  - 範例的四個模擬 driver 每輪 `sleep_for(period)`，頻率低於設定值（Docker Desktop 上 200 Hz 只有約 150 Hz）；原因是每輪睡一個完整週期，工作時間與晚醒都加在週期上。`DriverContext` 加上 `sleep_period(period)`（語意同 `rclcpp::Rate`：等到上一次應醒的時刻加一個週期；落後超過一個週期就從現在重新起算，不補送），骨架、範例與文件改用它；`sleep_for` 語意不變。實測 200 Hz 得 199–202 /s、1000 Hz 得約 980–1000 /s。
+  - Docker Desktop 的核心（linuxkit）沒有 `CONFIG_HIGH_RES_TIMERS`：每次睡眠晚醒 0.5–2 ms，期限已過的 `condition_variable::wait_until` 仍要等 1 ms。前者只有忙等能消除（1000 Hz 佔滿一顆核心），決定不做；同一個容器裡 ROS 2 的 `create_wall_timer` 與 `WallRate` 量到相同的頻率與間隔分佈（200 Hz：p1 3.4 ms、p99 7.1–7.4 ms；1000 Hz：p1 0.8 ms、p99 1.1–1.3 ms）；後者在 `sleep_period` 與框的計時器迴圈裡改為期限已過就不等。`PERIOD` 原本就以絕對時刻排程，頻率正確（1000 Hz 得約 970–994 /s，晚一整個週期的 tick 依設計略過）。
+  - 編輯器：拖入 block 後名稱欄位沒有取得焦點（節點量測前是隱藏的，`autoFocus` 無效）；點擊的容許位移 3 px → 8 px（超過即成為拖動，不選取，詳情不出現）；改名的雙擊不再讓詳情一直關著；樹分頁開啟的檔案改開在分頁自己旁邊（原本以作用中的群組為準，第二個檔案會蓋住樹分頁）；空的樹拖入的第一個節點放在任何位置都成為根（原本只有畫布原點附近有效）；資料視圖的鍵限制寬度（長型別名稱會蓋到卡片）；Control 視圖綁定執行中的實例時不顯示 tick/sync 設定面板（連同 Keys 表會把畫布擠成一條）。
+  - 教學：專案自己的 `.msg` 建置後就在型別清單裡，不必用 Other…；圖上已有 URI 時 **Connect a URI...** 先列出它們與「New URI…」；`record` 開關在框沒有 `tap_record` 時的訊息；第 7、8 步會先看到的 warning；第 10 步的片段縮排；重播與評估的圖改成教學五點修改的結果（範例專案同步）。
+  - 未解決：資料視圖在一棵從空白畫起的樹上，節點全部排在同一欄，連線後不會重排；此時從輸出埠拉到輸出鍵，操作腳本沒有拉成（輸入方向可以）。雙擊開啟原始碼後回到圖上，詳情要再點一次才出現（「雙擊不開詳情」是原設計，見 §8 P1）。
+  1. **已建置的參數型別沒有標頭**：`FW_PARAMS` 的型別被已建置的 block 使用後，manifest 的那一列沒有 `cpp` 與 `file`，而且蓋過了從 `params/` 標頭讀到的宣告；專案建置過之後再以同一個參數結構建立 block，骨架就得到 `TODO_<名稱>`。`collect_types` 改為：本專案已建置而沒有標頭的型別，取用宣告所在的標頭與 C++ 名稱（`check_fw_scaffold.py` 有對應的檢查）。
+  2. **加入第二個自訂 `.msg` 後建置失敗**：`fw_add_blocks` 的 manifest 步驟載入剛建好的函式庫時，`LD_LIBRARY_PATH`（已 source 的 `install/`）先於函式庫的 RUNPATH，載到舊的 typesupport 函式庫而缺符號，建置失敗後 `install/` 又無法更新。`FwBlocks.cmake` 的這一步改為把本次建置的資料夾放在 `LD_LIBRARY_PATH` 最前面。
+  3. **範例專案改成工具實際產生的形式**：命名空間與型別 ID 由 `nav` 改為 package 名 `ekf_nav`（`ekf_nav::SimParams`、`ekf_nav/Grid`）；每個參數結構、每個 block 各一個檔案（`params/sim_params.hpp`、`algorithms/Ekf/Ekf.cpp`）；型別拆成 `types/ekf_state.hpp`、`correction.hpp`、`goal.hpp`（可由介面產生）與手寫的 `scan.hpp`、`grid.hpp/.cpp`、`pose_graph.hpp/.cpp`。行為不變。
+  - 尚未做：範例教學的截圖與 `fw/docs/tours/` 的腳本仍是舊專案的名稱（`nav::`）；畫布上的滑鼠操作這一輪沒有重新逐步操作。
 - 順帶修正（樹編輯器，`webview/tree.tsx` 的 `TreeSettingsPanel`）：設定面板的焦點原本在 `exact` 改變時也會重新移動，此時 slop 欄位還顯示舊文字，失焦把舊值送回而蓋掉剛寫的 `exact: true`；改為只在點選問題時移動焦點。既有測試「with nothing selected the panel shows the tree's tick and sync」在本機因此必定失敗，修正後通過
 
 ### M9：行為樹的回放與 tap 內容的檢視（已結案 2026-11-12）
@@ -2569,7 +2581,7 @@ M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 bloc
 
 | # | 現象 | 出現條件 / 頻率 | 目前狀態與線索 |
 |---|---|---|---|
-| P1 | 樹分頁單擊節點，細節面板有時很晚才出現 | 使用者實機偶發（2026-11-11），未重現 | 未修改。懷疑 `editor/webview/click_wait.ts`：按下時 `detail >= 2` 就把細節壓到下一次按下；可能的修法是最多等 200 ms，且只在真的 dblclick 後才壓。待使用者記下卡片種類、前一個動作、延遲多久 |
+| P1 | 樹分頁單擊節點，細節面板有時很晚才出現（大圖亦同，2026-11-15） | 使用者實機偶發（2026-11-11）；2026-11-15 以腳本重現兩種：點擊時位移超過 3 px 被當成拖動；雙擊（含改名）的第二下把詳情壓到下一次按下 | 2026-11-15 已改：容許位移 8 px、改名的雙擊不壓。雙擊開檔後仍壓到下一次按下（原設計）。先前的紀錄：未修改。懷疑 `editor/webview/click_wait.ts`：按下時 `detail >= 2` 就把細節壓到下一次按下；可能的修法是最多等 200 ms，且只在真的 dblclick 後才壓。待使用者記下卡片種類、前一個動作、延遲多久 |
 | P2 | 樹分頁從 palette 拖進節點時，所有卡片消失（黑屏），只剩放置標記 | 使用者實機偶發（2026-11-11），未在測試重現 | 已改：`tree.tsx` 的 `merge` / `keepDataState` 重新排版時保留 React Flow 量到的 `measured`（大圖 `main.tsx` 本來就這樣做）。沒有自動測試能證明，待實機確認不再出現 |
 | P3 | macOS 全套 `ctest -j4` 1/42 失敗，測試名稱遺失 | M3 S2（2026-11-03），背景同時在跑 Docker Linux 建置；之後 16 次未再出現 | 未查明，推測是負載下的計時型測試逾時 |
 | P4 | VS Code suite 的合成拉線沒寫入檔案，`until` 逾時（`a wire writes an edge...`、`a resource from the palette, wired...`） | 全套約 1/10，單跑 6/6 通過（2026-11-05 起） | 未查明；不知道真的滑鼠會不會遇到。單次失敗不要當成新的回歸 |

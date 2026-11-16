@@ -1,15 +1,14 @@
-# 教學截圖的操作腳本
+# 教學的操作腳本
 
-`fw/docs/tutorial.md` 第 3 章的截圖與動畫，是這裡的腳本操作 VS Code 時截下、錄下的。介面改動後用它們重做一次。
+[範例教學](../example/README.md)的每一步，都由這裡的腳本在 VS Code 裡實際操作一遍：問答、畫布上的拖放與拉線、Build、Run 與各個面板。教學的截圖是操作途中截下的。介面或教學改動後，用它們重做一次，就知道教學是否還走得通。
 
-這些是撰寫教學時實際使用的腳本，保留了當時用來觀察介面的輸出（`console.log`），不是整理過的測試。它們依賴畫布上的座標與等待時間，介面改動後多半要跟著調整。自動測試在 `fw/editor/test/` 與 `fw/viewer/test/`，不在這裡。
+這些腳本依賴等待時間與畫面上的位置，偶爾會因為時序失敗（例如輸入框還沒出現就開始打字）；失敗時在 `work/ui/shots/` 留下 `<腳本>-FAIL.png`，通常重跑一次即可。自動測試在 `fw/editor/test/` 與 `fw/viewer/test/`，不在這裡。
 
 ## 需要的東西
 
-- macOS 與 VS Code（`code` 在 PATH 上）、Docker、基底映像 `fw-humble:0.1.0`（教學 2.1 節）。
-- 兩個擴充功能的安裝檔：在 `fw/editor` 與 `fw/viewer` 各執行 `npm run package`。
-- Node.js 18 以上。
-- 要錄影時：螢幕錄製與輔助使用的權限（`npx devmotion record --check` 會檢查），而且螢幕不能鎖定。
+- macOS 與 VS Code（`code` 在 PATH 上）、Docker、基底映像 `fw-humble:0.1.0`（`fw/docker/build_base.sh`）。
+- 兩個擴充功能的安裝檔：`build_base.sh` 會一併產生；只改了擴充功能時，在 `fw/editor` 或 `fw/viewer` 執行 `npm run package`。
+- Node.js 18 以上、Python 3。
 
 ## 準備
 
@@ -17,59 +16,69 @@
 ./setup.sh
 ```
 
-它安裝 DevMotion，建立一個獨立的 VS Code profile（預設 `/tmp/fw-tour-vsc`，不影響平常使用的 VS Code），並裝上 Dev Containers 與兩個 fw 擴充功能。
+它安裝 Playwright 與 DevMotion，建立一個獨立的 VS Code profile（預設 `/tmp/fw-tour-vsc`，不影響平常使用的 VS Code），並裝上 Dev Containers 與兩個 fw 擴充功能。
 
 | 環境變數 | 預設 | 用途 |
 |---|---|---|
-| `FW_TOUR_WORK` | `./work` | 工作目錄：`ui/ws/` 是腳本建立的專案，`ui/shots/` 是截圖 |
+| `FW_TOUR_WORK` | `./work` | 工作目錄：`ui/ws/ekf_nav` 是腳本建立的專案，`ui/shots/` 是截圖 |
 | `FW_TOUR_PROFILE` | `/tmp/fw-tour-vsc` | VS Code 的 profile。路徑要短，否則遠端擴充功能的 socket 路徑會過長 |
 | `FW_TOUR_CODE` | `/Applications/Visual Studio Code.app/Contents/MacOS/Code` | VS Code 的執行檔 |
 
 ## 執行
 
 ```bash
-./run.sh t07.tour.mjs      # 以 DevMotion 錄影並截圖；影片在 recordings/
-./runpw.sh t14.tour.mjs    # 只截圖，不錄影；螢幕鎖定時也能執行
+./runpw.sh s03a-params.tour.mjs    # 經 Playwright 操作並截圖；螢幕鎖定時也能執行
+./run.sh s03a-params.tour.mjs      # 同一份腳本，另以 DevMotion 錄影（影片在 recordings/）；螢幕不能鎖定
 ```
 
-兩種方式執行的是同一份腳本。`runpw.sh` 以 `pw.mjs` 提供同名的動作（`D.click`、`D.drag`、`D.type`……），直接經 Playwright 驅動。
+腳本要依檔名的順序執行，從空的 `work/` 開始；每一個都假設前面的已經完成。`s02b` 之後的腳本直接開啟容器內的專案。
 
-腳本要依編號執行，後面的假設前面的已經完成。`t03` 之後的腳本直接開啟容器內的專案；容器在視窗關閉時停止，下一個腳本開啟時會再啟動。
+| 腳本 | 教學的章節 | 內容 | 截圖 |
+|---|---|---|---|
+| `s02a`–`s02c` | 2 | `fw: New project`、Reopen in Container、**Build**、Run 範例圖 | `ui-new-project`、`ui-first-run` |
+| `s03a`–`s03c` | 3 | `SimParams` 與 `imu_sim` 的問答、新的圖、框、參數檔的 **Create**、Run | `ui-wizard-ports`、`ui-wizard-type` |
+| `s04a`–`s04c` | 4 | 兩個 driver、型別、參數與 `Ekf` 的問答；畫布上的新框、URI、拉線；tap | `s04b-b-ports`、`s04b-c-role`、`s04c-b-wired`（裁切後是 `ui-wizard-ekf-ports`、`ui-wizard-role`、`ui-canvas-stage4`） |
+| `s05` | 5 | ROS 邊界的 block 與它們詢問的名稱 | — |
+| `s06a`–`s06b` | 6 | 帶資源的問答、共享資源拖入與接線 | — |
+| `s07a`–`s07b` | 7 | 四個 algorithm、同一個 URI 接第二個埠、`state://` 與 `out://` | — |
+| `s08a`–`s08d` | 8 | 樹檔、葉節點的問答、在樹分頁畫出 `dock`、behavior block、`Chaos`、綁定執行中的樹 | `ui-tree-control`、`ui-tree-data`、`ui-tree-live` |
+| `s09` | 9 | 選項、詳情面板、參數面板、崩潰清單 | `ui-canvas-full`、`ui-run-details`、`ui-params-panel`、`ui-crash-list` |
+| `s10a` | 10 | viewer 的回放、曲線、**Open tree**、即時面板 | `ui-viewer-replay`、`ui-viewer-plot`、`ui-tree-replay`、`ui-viewer-live` |
 
-| 腳本 | 內容 | 教學用到的圖 |
-|---|---|---|
-| `t01`–`t02` | `fw: New project` | `ui-new-project.png` |
-| `t03`–`t05` | Reopen in Container、終端機建置、執行範例圖 | `ui-first-run.png` |
-| `t06` | `fw: New empty graph`；以問答建立 driver `imu_sim` | `ui-wizard-ports.png`、`ui-wizard-type.png` |
-| `t07` | 以問答建立 algorithm `Ekf` | `ui-wizard.gif` |
-| `t08`–`t09` | 第一階段的圖：框、block、URI、連線 | `ui-canvas-stage1.png`、`ui-canvas.gif` |
-| `t10`–`t11` | 其餘的 block、共享資源、behavior block | `ui-canvas-full.png` |
-| `t12` | Run、詳情面板、fw recordings | `ui-run-details.png`、`ui-viewer-replay.png`、`ui-run.gif` |
-| `t13` | 樹分頁的兩個視圖、綁定執行中的實例、Live | `ui-tree-control.png`、`ui-tree-data.png`、`ui-tree-live.png`、`ui-viewer-live.png` |
-| `t14` | 既有的 URI 接第二個埠、`Replace block...`、`Build now` | `ui-replace-block.png` |
-| `t15`–`t16` | 參數面板、崩潰清單 | `ui-params-panel.png`、`ui-crash-list.png` |
-| `t17`–`t19` | 樹分頁的編輯：面板插入、調換順序、`+ input` / `+ output`、Data 視圖拉線 | — |
-| `t20`–`t21` | viewer 的 Panels、曲線、`Open tree` | `ui-viewer-plot.png`、`ui-tree-replay.png` |
+截圖在 `work/ui/shots/`；`ui-` 開頭的直接複製到 `fw/docs/img/`。
 
-腳本之間有幾步是在腳本之外做的，重做時要自己補上：
+## 腳本之間手寫的部分
 
-- `t05` 之後、`t06` 之前：把範例專案（`fw/examples/ekf_nav`）的 `types/`、`params/`、`msg/`、`config/`、`graphs/trees/` 與各 block 的函式本體複製進 `work/ui/ws/ekf_nav`，並在容器內 `colcon build`。教學 3.3 節與 3.4 節說明這些是手寫的部分。
-- `t11` 之後、`t12` 之前：依教學 3.6 節在文字模式補上選項。
-- `t14` 之前：從圖檔刪去 `config://keyframe.yaml -> pg.params` 那一條連線，讓腳本在畫布上接回去。
-- `t15` 之前：把 `config/chaos.yaml` 的 `crash_after_s` 設為 12；之後改回 0。
-- `t17` 之前：把 `graphs/trees/patrol.tree.yaml` 複製成 `lab.tree.yaml`。
+教學裡「介面做不到、要自己寫」的部分由 `code.py` 代勞，腳本在對應的位置呼叫它（`code('s4a')`）：
 
-## 產生教學的圖
+- 教學印出完整程式碼的檔案，直接從教學的 Markdown 取出；所以教學裡的程式碼建置不過，腳本就會失敗。
+- 教學只給連結的檔案，從 `fw/examples/ekf_nav` 複製。
+- 教學以片段說明的修改（`Ekf.cpp`、`nav_ros.cpp`、`CMakeLists.txt`、圖檔的文字選項），依說明套用；最後比對結果與範例專案內容相同。
 
-截圖在 `work/ui/shots/`。靜態圖直接複製或裁切後放進 `fw/docs/img/`。動畫由影片轉出，例如：
+第 10 步的重播與離線評估不經過介面：
 
 ```bash
-ffmpeg -i recordings/t07.mp4 -vf "setpts=PTS/4,fps=5,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=64:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" ../img/ui-wizard.gif
+python3 code.py s10a && python3 code.py s10b && python3 code.py s10c
+./runpw.sh s02c-first-run.tour.mjs      # 或任何一個會按 Build 的腳本；也可以在容器內 colcon build
+./cx.sh 'cp out/runs/<session>/sense-*.mcap bags/drive.mcap'
+./cx.sh 'timeout -s INT 25 fw launch graphs/nav_replay.graph.yaml; fw launch graphs/nav_eval.graph.yaml'
 ```
+
+## 其他工具
+
+| 檔案 | 用途 |
+|---|---|
+| `lib.mjs` | 腳本共用的動作：問答的回答、拖入 block、拉線、**Connect a URI...**、Build、截圖 |
+| `pw.mjs` | `runpw.sh` 用的執行器：以 Playwright 提供與 DevMotion 同名的動作 |
+| `cx.sh '<指令>'` | 在專案的容器內執行一行指令，環境與專案的終端機相同 |
+| `put-ext.sh [editor] [viewer]` | 把剛 `npm run package` 的擴充功能放進專案的容器，不必重建映像。`fw` 本身的修改仍要重建映像（或把執行檔 `docker cp` 進 `/opt/fw/bin/`） |
 
 ## 已知的陷阱
 
-- 從 VS Code 的終端機（或其中的工具）啟動時，要先清掉 `ELECTRON_RUN_AS_NODE` 與 `VSCODE_*`，否則出現「Process failed to launch」。`run.sh` 已經處理。
+- 從 VS Code 的終端機（或其中的工具）啟動時，要先清掉 `ELECTRON_RUN_AS_NODE` 與 `VSCODE_*`，否則出現「Process failed to launch」。`run.sh` 已經處理；`runpw.sh` 由 `pw.mjs` 處理。
 - 設定 `window.menuStyle: custom`（在 `settings.json`）讓右鍵選單成為 DOM，腳本才點得到。
-- 每次執行前刪除 profile 的 `workspaceStorage` 與 `Backups`，否則上次留下的分割視窗會把畫布擠窄，拖放的落點跟著跑掉。
-- 滑鼠是腳本送出的事件。拖到畫布邊緣會觸發自動平移；落點要選在畫布內。
+- 每次執行前會刪除 profile 的 `workspaceStorage` 與 `Backups`，否則上次留下的分割視窗會把畫布擠窄。問答會把新檔案開在旁邊一欄；之後要操作畫布時先用 `only()` 收回單欄。
+- 拖到畫布邊緣會觸發自動平移；要放在框外時用 `emptySpot()` 找一個空位。
+- 容器在視窗關閉後不久停止，正在執行的 `cx.sh` 會被中斷（結束碼 137）；隔幾秒再執行。
+- 專案的資料夾由主機掛進容器。從主機端寫入的檔案，容器內的檔案監看不一定收得到通知；要觸發參數的熱更新時，用 `cx.sh` 在容器內寫。
+- 為了不干擾同一台機器上其他的 ROS 2 程式，可以在專案的 `.devcontainer/devcontainer.json` 加上 `"containerEnv": { "ROS_DOMAIN_ID": "43" }`（在 `s02a` 之後、`s02b` 之前）。

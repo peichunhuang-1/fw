@@ -1,0 +1,54 @@
+[fw 教學](../README.md) › 概念
+
+# 專案的結構與建置
+
+## 專案的結構
+
+一個 fw 專案就是一個 `ament_cmake` package，專案資料夾本身即 colcon 工作區。各資料夾的用途是固定的，不需要另外的設定檔：
+
+```text
+demo/
+├── package.xml, CMakeLists.txt
+├── .devcontainer/                 開發容器的設定；硬體裝置加在 runArgs
+├── drivers/<name>/                driver
+├── algorithms/                    algorithm，子資料夾可自由安排
+├── types/, params/                自訂型別、參數結構
+├── filesystem/plugins/            自訂的檔案 plugin
+├── config/  bags/  data/          config://、bags://、data:// 對應的資料夾
+├── graphs/*.graph.yaml            圖檔
+├── graphs/trees/*.tree.yaml       行為樹的樹檔
+└── .fw/                           待確認的參數、歷史紀錄與執行輸出（不進版本控制）
+```
+
+`CMakeLists.txt` 裡的 `fw_add_blocks()` 會自動收集 `drivers/`、`algorithms/`、`types/`、`params/`、`filesystem/plugins/` 之下所有的 `.cpp`，編成一個動態函式庫。因此：
+
+- 新增 `.cpp` 不需要修改 CMake。
+- 所有檔案編進同一個函式庫，處理函式應放在匿名 `namespace` 內，以免不同檔案的同名函式互相衝突。
+- block 的註冊名稱在整個專案內必須唯一。重複時建置的最後一步會失敗，訊息為 `duplicate block name`。
+- `#include` 的路徑從專案根目錄起算，例如 `#include "types/ekf_state.hpp"`。
+- 放在其他資料夾（慣例為 `libs/`）的程式碼不會被收集，需要自行撰寫 CMake，再以 `fw_add_blocks(LIBRARIES ...)` 連結。建議把與 fw 無關的演算法核心放在這裡，block 只作為薄薄的一層轉接；這樣核心可以單獨測試，也容易跟隨上游更新。靜態函式庫要設定 `POSITION_INDEPENDENT_CODE ON`，否則連結時會出現 `recompile with -fPIC`。
+
+## 建置與執行
+
+`fw new` 產生的專案附有一張可以執行的範例圖。在容器內的專案資料夾執行：
+
+```bash
+colcon build
+source install/setup.bash
+fw check graphs/example.graph.yaml
+fw launch graphs/example.graph.yaml      # Ctrl-C 停止
+```
+
+畫面上每 500 ms 出現一行 `example_print: 1 -> 2`。另一張圖 `example_job.graph.yaml` 會自行結束：數到 20 之後印出 `done after 20 value(s)`，結束碼為 0。
+
+開發時反覆進行的就是這四個步驟。三種檔案各自對應不同的動作：
+
+| 修改的內容 | 所在位置 | 修改後 |
+|---|---|---|
+| block 的埠與計算 | `.cpp` | 重新 `colcon build` |
+| 連線、分框、執行緒數 | `graphs/*.graph.yaml` | 重新 `fw launch` |
+| 參數的值 | `config/*.yaml` | 存檔即生效，不需重啟 |
+
+`fw check` 只檢查不執行，會指出圖檔中的錯誤與可疑之處；`fw launch` 啟動前也會做同一套檢查。圖檔與參數檔中不認得的鍵一律視為錯誤，並附上行列號與相近的名稱，不會被默默忽略。
+
+`colcon build` 偶爾顯示 `1 package had stderr output`，內容若只有 `GLOB mismatch!`，表示偵測到新增的檔案，可以忽略。

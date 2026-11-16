@@ -1,0 +1,101 @@
+[fw 教學](../README.md) › 參考
+
+# 圖檔
+
+不認得的鍵一律是錯誤。時間必須帶有單位（`ns`、`us`、`ms`、`s`、`m`、`h`），只寫數字是錯誤。
+
+**最外層**
+
+| 鍵 | 必填 | 意義 |
+|---|---|---|
+| `version` | 是 | 固定為 `1` |
+| `ros_distro` | 是 | `humble` |
+| `boxes` | 是 | 至少一個框 |
+| `edges` | | 連線 |
+| `taps` | | [tap](../concepts/recording.md#tap) |
+| `mode` | | `service`（預設，常駐）或 `job`（資料結束即結束） |
+| `use_sim_time` | | 使用模擬時間；使用 mcap driver 時必須開啟 |
+| `cores` | | 目標機器的核心數，用於執行緒預算的檢查；未設定時取本機 |
+
+**框（`boxes.<名稱>`）**。名稱限英數字與底線、以字母開頭，不可為 `tap`。
+
+| 鍵 | 預設 | 意義 |
+|---|---|---|
+| `blocks` | | block 實例；名稱在整張圖中唯一 |
+| `resources` | | 共享資源 |
+| `workers` | 2 | 執行處理函式的執行緒數 |
+| `stop_timeout` | 5s | 停止時等待的上限，超過時結束碼為 3 |
+| `eos_timeout` | 5s | 跨框的資料結束後，等待最後一筆的上限 |
+| `connect_timeout` | 30s | job 模式下等待其他框連上的上限 |
+| `stats_window` | 1s | 統計視窗 |
+| `detection_min_samples` | 20 | 等待時間偵測所需的最少樣本數 |
+| `tap_record` | `false` | 是否寫錄製檔 |
+| `tap_queue` | 256 | tap 佇列的深度 |
+| `on_crash`、`restart_backoff`、`max_restarts`、`restart_window` | `report` | [優先權與崩潰處理](../concepts/boxes-ros.md#優先權與崩潰處理) |
+| `priority` | | [優先權與崩潰處理](../concepts/boxes-ros.md#優先權與崩潰處理) |
+
+**block 實例（`blocks.<名稱>`）**。種類鍵 `algorithm`、`driver`、`ros`、`tree` 四者擇一，須與註冊的方式相符。
+
+| 鍵 | 適用 | 意義 |
+|---|---|---|
+| `threads` | algorithm | 覆寫 `THREADS` |
+| `queue` | 輸入埠 | `{ 埠: 深度 }` 或 `{ 埠: { depth: n, policy: drop_oldest } }` |
+| `max_wait` | 輸入埠 | `{ 埠: 50ms }` 或 `{ 埠: unbounded }` |
+| `input_timeout` | `trigger`、`sync` 埠 | `{ 埠: 2s }`；超過此時間沒有資料時轉為 degraded，資料恢復後回到 ok |
+| `on_error` | | 見下 |
+| `restart_backoff`、`max_restarts`、`restart_window` | `on_error: restart` | 意義同框的設定；`restart_backoff` 必填 |
+| `topics` | ROS 邊界、mcap driver | 第 12.3、[重播](../concepts/recording.md#重播) |
+| `service` | ROS service | [ROS service 與 TF](../concepts/boxes-ros.md#ros-service-與-tf) |
+| `file` | mcap driver | `bags://x.mcap` 或清單 |
+| `init`、`op` | 內建 block | [內建 block](../concepts/builtin-blocks.md) |
+
+behavior block（`tree:`）不可寫 `queue` 與 `max_wait`，佇列寫在樹檔中。
+
+`on_error` 指定 block 進入 **error** 狀態時的處置。處理函式拋出例外只算 degraded；下列情況才是 error：呼叫 `ctx.report(fw::Health::error, ...)`、driver 未呼叫 `ctx.eos()` 即返回或拋出例外、`ON_DEACTIVATE` 或 `ON_CLEANUP` 拋出例外。
+
+| 值 | 行為 |
+|---|---|
+| `report` | 預設。只回報 |
+| `stop_box` | 停止整個框；job 模式下以非零的結束碼結束 |
+| `restart` | 重建該 block（driver 重新執行其函式）。佇列與 `latest` 的值保留，成員變數重新開始 |
+
+ROS 邊界 block 與宣告了 `RESTART_PROCESS` 的 block 不可設定 `restart`。
+
+`input_timeout` 用於監看應該持續到達的輸入。`ekf_nav` 的現場圖為 EKF 的 GPS 輸入設定了 2 秒；模擬的 GPS 每兩分鐘中斷 3 秒，中斷時與恢復後分別記錄：
+
+```text
+[WARN] [est]: block 'ekf' reports degraded (input): no data on 'gps' for more than 2000.0 ms
+[INFO] [est]: block 'ekf' reports ok (input)
+```
+
+**資源（`boxes.<名稱>.resources.<名稱>`）**
+
+| 鍵 | 意義 |
+|---|---|
+| `type` | 型別 ID；一般資源必填 |
+| `policy` | `writer_pref`（預設）或 `versioned` |
+| `max_retained_tiles` | 限 `versioned`（[versioned 與 copy-on-write 型別](../concepts/resources.md#versioned-與-copy-on-write-型別)） |
+| `store` | `data://` 路徑（[存檔與載入](../concepts/resources.md#存檔與載入)） |
+| `plugin` | `data://` 路徑；有此鍵即為 `fw::File`（[fw::File](../concepts/resources.md#fwfile)） |
+| `create_if_missing`、`backup_on_open`、`keep` | 第 8.6、[fw::File](../concepts/resources.md#fwfile) |
+| `after_crash`、`copy_on_open`、`validate` | 限 `fw::File` |
+
+**連線（`edges`）**
+
+```yaml
+edges:
+  - a.out -> b.in                       # 一般連線
+  - a.out -> [b.in, c.in]               # 一個輸出接多個輸入
+  - config://x.yaml -> b.params         # 參數
+  - config://x.yaml#/part -> b.params   # 檔案的一部分
+  - vocab://w.txt -> b.words            # plugin 的輸出
+  - map://s.bin:snapshot -> b.map       # 多輸出的 plugin
+  - a.out -> out://x.mcap               # 寫入檔案
+  - a.proposal -> config://x.yaml       # 參數提案
+  - grid -> [a.grid, b.grid]            # 資源
+  - grid.version -> c.v                 # 資源的版本事件
+  - ask.add -> add.add                  # 呼叫：呼叫者 -> 提供者
+  - config://w.yaml -> maps://s/:params # plugin 的參數
+  - { from: a.out, to: b.in, qos: { reliability: reliable, depth: 10 } }   # 跨框的 QoS
+  - { from: a.out, to: out://x.mcap, queue: 4096 }                         # 寫入的佇列
+```
