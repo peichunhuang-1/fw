@@ -78,6 +78,15 @@ struct Saver {
     }
 };
 
+
+// Only PERIOD, in a box without a trigger source: never ends; with and without ON_EOS
+struct PeriodPoint {
+    void on_tick(Point& p) { p.x = 1; }
+};
+struct PeriodPointEos {
+    void on_tick(Point& p) { p.x = 1; }
+    void on_eos() {}
+};
 }  // namespace
 
 FW_REGISTER_TYPE(Local, "test/Local")
@@ -85,6 +94,9 @@ FW_REGISTER_DRIVER(five, OUTPUTS(("n", int)));
 FW_REGISTER_ALGORITHM(to_point, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), OUTPUTS(("y", Point)));
 FW_REGISTER_ALGORITHM(to_local, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), OUTPUTS(("y", Local)));
 FW_REGISTER_ALGORITHM_CLASS(Resume, INPUTS(("last", Point, latest)), ON(("x", int, trigger), &Resume::on_x, USES("last")));
+FW_REGISTER_ALGORITHM_CLASS(PeriodPoint, OUTPUTS(("y", Point)), ON_PERIOD(1s, &PeriodPoint::on_tick, EMITS("y")));
+FW_REGISTER_ALGORITHM_CLASS(PeriodPointEos, OUTPUTS(("y", Point)), ON_PERIOD(1s, &PeriodPointEos::on_tick, EMITS("y")),
+                            ON_EOS(&PeriodPointEos::on_eos));
 FW_REGISTER_ALGORITHM_CLASS(Saver, ON(("x", int, trigger), &Saver::on_x, USES("save")),
                             CALLS(("save", fw::WriteFile<Point>, TIMEOUT(5s)), &Saver::on_saved));
 
@@ -244,6 +256,38 @@ TEST_CASE(write_confirmation) {
     CHECK(notes()[0] == "saved " + (p.root / "out" / "saved.yaml").string() + " exists");  // on disk when answered
     CHECK(read_file(p.root / "out" / "saved.yaml").find("x: 7") != std::string::npos);
     c.shutdown();
+}
+
+// A writer's "ON_EOS is never called" only when no block on its chain is reported already (§4.3)
+TEST_CASE(writer_on_eos_warning) {
+    Project p;
+    auto warnings = [](const fw::GraphSpec& g) {
+        const auto r = fw::Container(g).validate();
+        for (const auto& e : r.errors) std::printf("  error: %s\n", e.c_str());
+        CHECK(r.ok());
+        std::vector<std::string> w;
+        for (const auto& s : r.warnings)
+            if (s.find("ON_EOS is never called") != std::string::npos) w.push_back(s);
+        return w;
+    };
+    {  // alone: the writers are the only sign that the job never ends
+        fw::GraphSpec g;
+        g.root = p.root.string();
+        g.mode = fw::Mode::job;
+        g.add("t", "PeriodPoint").connect("t.y", "out://a.mcap").connect("t.y", "state://s");
+        const auto w = warnings(g);
+        CHECK(w.size() == 2);
+        CHECK(has(w, "'out://a.mcap' (out:geometry_msgs/msg/Point): ON_EOS is never called: out://a.mcap (ends) waits for "));
+        CHECK(has(w, "'state://s' (state:geometry_msgs/msg/Point): ON_EOS is never called: "));
+    }
+    {  // behind a block reported already: only that block
+        fw::GraphSpec g;
+        g.root = p.root.string();
+        g.add("t", "PeriodPointEos").connect("t.y", "out://a.mcap").connect("t.y", "state://s");
+        const auto w = warnings(g);
+        CHECK(w.size() == 1);
+        CHECK(has(w, "'t' (PeriodPointEos): ON_EOS is never called: t (ends) waits for box 'box' (it has no trigger source)"));
+    }
 }
 
 TEST_CASE(load_errors) {

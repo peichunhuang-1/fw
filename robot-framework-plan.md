@@ -408,6 +408,8 @@ FW_REGISTER_ALGORITHM(detect,
   - 若該下游已有更早到達的可執行資料（處理順序規則），或取不到其宣告的資源鎖（§4.4），同樣不接續，改為排入佇列
   - 沒有下游可接續而 block 自己還有下一筆可執行時，同一執行緒接著跑它；連續 16 次後若 pool 裡有工作在等，改為排到 pool 尾端（2026-11-13）。否則每次執行完都還有下一筆的 block（每次 tick 都再要求 tick 的 `Repeat(-1)` 樹、進來的速度不低於處理速度的輸入）會一直佔住該 worker，已排進 pool 的其他工作永遠輪不到；`workers: 1` 時整個框停住
   - **在 worker 上等資源**（2026-11-13）：`ON_EOS`、行為樹結束時的 halt、重啟時的生命週期回呼不經由 claim，而是在 worker 上等到資源為止。claim 一成立就持有資源，但它的工作可能還在 pool 裡排隊；所有 worker 都在這樣等時（`workers: 1` 時只要一個）那份工作永遠不會執行，框鎖死。因此 worker 進入等待時 pool 補一條替身執行緒（套用同樣的框優先權）接手 pool 裡的工作，原 worker 拿到資源後替身做完手上那件就離開。只用於框的 worker pool；plugin 的寫入執行緒不補（它的回呼必須留在同一條執行緒上）
+    - 2026-11-16 補定：替身是框架自己的執行緒，行程執行緒數的檢查（下方「執行緒預算」的執行期檢查）要扣掉執行中的替身。原本沒扣：兩個以上的 worker 同時在等資源、而且等過一個 `stats_window` 時，框會印出 `exceeds its thread budget`，把人引向 OpenMP 之類不相干的方向（讀程式發現，以 `threads` 的 `a_stand_in_is_not_a_thread_over_the_budget` 重現：修正前 3/3 失敗）。統計中的 `process_threads.current` 也因此不含替身。替身離開時先減計數、執行緒才真的結束，中間有極短的時間多算一條
+    - 較乾淨的做法（未做，下次改到這一帶時再評估）：讓 `ON_EOS`、halt、重啟的回呼也成為 claim 處理的待執行工作（如同 `tick_pending`），和一般工作排同一個 FIFO 等待名單、不占 worker，替身與 1 ms 的輪詢就都不需要。要動到 EOS 與重啟的時序
 - **跨行程框**：邊界轉為 ROS 2 pub/sub，接收端再進入框架排程器
   - topic 名稱 `/fw/<來源框>/<block>/<port>`，每個輸出埠一個 topic；同一輸出接到多個框時共用該 topic，各接收框各自訂閱（依用途最多兩個，見 QoS）
   - **跨框 topic 的型別為 fw 信封 `fw_msgs/msg/Envelope`**：信封時間戳記、序號、內容型別名稱、內容（原型別 `.msg` 形式的 CDR 序列化）。信封與內容各自完整保留，`header` 原樣傳遞，任何具 `.msg` 形式的型別都能跨框（不要求含 Header）。接收端核對內容型別名稱，不符（兩框的 block 版本不一致）時依 `type_mismatch` 計入統計並記錄
@@ -501,7 +503,7 @@ FW_REGISTER_ALGORITHM(detect,
 - 用途：離線批次處理（如 HBA）、mcap 重播結束時輸出軌跡與評估結果
 - **源頭是否會結束**：只有呼叫 `ctx.eos()` 的 driver（mcap、資料集）會結束；即時感測器 driver、ROS 輸入、`tf_in`、`ros_service_in`、filesystem 資料來源永不送出 EOS。`mode: job` 卻接有永不結束的觸發源頭時，編輯器與載入時警示
 - **不停的迴圈接在依來源規則結束的 block 之後**（2026-11-14）：沒有需等待的處理函式的 block（例如只有 `PERIOD`）要等框內來源都結束且框靜止才結束；樹裡每次 tick 都再要求 tick 的迴圈讓框一直不靜止，而迴圈要等上游結束才被 halt，兩邊互等，框不結束。迴圈會不會自己停（子節點失敗或成功）從樹檔看不出來，自己會停的迴圈是合理用法且實測會正常結束，所以載入時只警示（任何模式，code `endless_loop`），不報錯。條件：樹沒有 `tick: period`；有 `num_cycles: -1` 的 `Repeat`、`num_attempts: -1` 的 `RetryUntilSuccessful` 或 `KeepRunningUntilFailure`，且其子樹內沒有會等待的節點（`Sleep`、`Delay`、`WaitValueUpdate`、stateful 的 leaf；等待期間框是靜止的）；樹的結束經等待圖接到一個依來源規則結束、且其來源會結束的 block（含樹本身沒有接任何 trigger 的情況）。訊息指出迴圈節點與那個 block，建議給迴圈上限、加會等待的子節點，或給那個 block 一個 trigger 輸入。測試：`eos_fuzz` 的 `a_loop_without_a_limit_behind_a_period_block`（會停的、會等的實際跑到結束；不會停的只驗證警示）
-- **永遠不會被呼叫的 `ON_EOS`**：等待鏈（R6 的等待圖；沒有需等待的處理函式的 block，其結束節點等待同框所有觸發源頭與跨框的 trigger 輸入，框內沒有任何觸發源頭時永不結束）接到 ROS 輸入、`ros_service_in` 或沒有觸發源頭的框的 block，其 `ON_EOS` 永遠不會被呼叫（例如提供 `/finish_trajectory` 的 `SERVES` 處理函式要等所有呼叫者做完，而 `ros_service_in` 永不結束）。任何模式都於載入時警示，訊息列出整條等待鏈；框架不替使用者結束它們。文件說明：要在資料結束時存檔或做最終優化，另存一份不含這些源頭的 job 圖，或把收尾放進 `ON_DEACTIVATE`（停止時一定會呼叫）
+- **永遠不會被呼叫的 `ON_EOS`**：等待鏈（R6 的等待圖；沒有需等待的處理函式的 block，其結束節點等待同框所有觸發源頭與跨框的 trigger 輸入，框內沒有任何觸發源頭時永不結束）接到 ROS 輸入、`ros_service_in` 或沒有觸發源頭的框的 block，其 `ON_EOS` 永遠不會被呼叫（例如提供 `/finish_trajectory` 的 `SERVES` 處理函式要等所有呼叫者做完，而 `ros_service_in` 永不結束）。任何模式都於載入時警示，訊息列出整條等待鏈；框架不替使用者結束它們。內建的寫入器（`out://`、`state://`）也有 `ON_EOS`，但只在等待鏈上沒有已被警示的 block 時才警示（2026-11-16）：接在已警示的 block 後面時，原因已經說過了，而且它在 cleanup 時一樣會關檔；單獨出現時，它是資料永不結束（job 不會自己結束）的唯一訊號。測試 `ros_writers` 的 `writer_on_eos_warning`。文件說明：要在資料結束時存檔或做最終優化，另存一份不含這些源頭的 job 圖，或把收尾放進 `ON_DEACTIVATE`（停止時一定會呼叫）
 - **`PERIOD` 隨 block 結束而停止**：block 結束時先停止 `PERIOD` 再呼叫 `ON_EOS`，結束後不再觸發。只在 `ON` 緩衝、在 `ON_PERIOD` 才處理的 block（如 robot_localization 的濾波更新、LIO-SAM `loop_closure` 的最後一次搜尋），最後一段資料要在 `ON_EOS` 裡處理完（文件說明）
 - **實作規則（M3 定案）**：
   - **以輸出埠為單位判定**（與 R1 同為處理函式層級；以 block 為單位時，R1 允許的「修正回饋送到另一個處理函式」會讓兩個 block 互等）。一個輸出在所有可能 `EMITS` 它的處理函式都做完時結束：
@@ -1254,6 +1256,8 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
 > 狀態：設計定案（2026-11-10），實作規則定案（2026-11-10，見「實作規則」），M8 已結案（2026-11-11）。節點語意以 BehaviorTree.CPP v4 為準，已對照 4.11.0 原始碼確認（M8 S0，見「節點語意（對照 BT.CPP 4.11.0）」）
 
 內建的 `fw/Gate`、`Switch`（§4.6）不適合把狀態機拉到 block 層。behavior block 是一種特殊 block：對外和一般 block 一樣有輸入輸出、可放進大圖；內部用行為樹把**專為行為樹註冊的 algorithm**（以下稱 BT algorithm）串成子系統。原則是盡量符合 BT.CPP 的語意，只在它與資料驅動模型衝突的地方另訂規則。
+
+**為什麼不直接嵌入 BehaviorTree.CPP 的執行器**（2026-11-16 補記；理由原本散在本節各處）：(1) fw 的 leaf 永遠不會被並行呼叫，而 BT.CPP 的 `Timeout` 等節點會在計時器執行緒上直接 halt 子節點；(2) tick 由資料（trigger、sync、wake）與框架計時器驅動，要與框的排程器、EOS、生命週期用同一套規則，BT.CPP 的 tick 迴圈與 `wake_up` 自成一套；(3) leaf 是 fw 的 block：有型別的埠（載入時檢查）、資源鎖與 `versioned` 資源、統計與 tap，blackboard 的值是 `Msg<T>`（零複製、帶時間戳記），BT.CPP 的 blackboard 與埠模型對不上。所以執行器自己實作（`fw/src/bt_exec.*`），語意逐節點對照 BT.CPP 4.11 的原始碼，並以 XML 匯入匯出和它互通。
 
 #### 兩種 algorithm 在編譯期分開
 
@@ -2554,6 +2558,8 @@ M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 bloc
 
 驗證：macOS 110/110、macOS TSan 110/110、Linux（fwdev）134/134；editor 單元 114/114、VS Code suite 80/80；viewer 單元 19/19、VS Code suite 8/8；Linux 端對端（`test_editor.sh --all`）通過。editor 的 VS Code suite 有一個案例在審視之前就會失敗（期待骨架裡的 `ctx.sleep_for`，而 `e7763bb` 之後骨架寫的是 `ctx.sleep_period`），一併改了測試的期望值。
 
+同日的第二輪審視（只讀程式碼、之後才對照本文件，看哪些寫法沒有說明就看不懂）：資源在 claim 時取鎖、健康狀態的不可變快照、2 ms 的短逾時、增量的 EOS 評估、plugin 與資源都展開成 block、跨框信封、自己實作的行為樹執行器、每框兩個行程、常駐的 `fw_agent`、編輯器的輪詢與以檔案追讀輸出，在本文件都有理由而且成立。由此改了三處：替身執行緒不計入執行緒預算的檢查（§4.3）、由 `fw launch` 啟動的框只印自己的警示（§8 U1）、§4.13 補上不嵌入 BT.CPP 的理由。沒有逐行讀的：`validate.cpp`、`bt_exec.cpp`、`tree_check.cpp`、`bt_xml.cpp`、`rec.cpp` 與兩個 webview。另外看到而沒有處理的：driver 的執行緒結束後行程執行緒數少一，之後某個 block 多開一條未宣告的執行緒不會被執行期檢查發現。
+
 留下沒有處理的：`-Wmissing-field-initializers` 的警告；框端 `agent.cpp` 的 `handle()` 仍是一串 `if`；範例專案中 `algorithms/Ekf/`、`algorithms/Chaos/` 在 git 索引裡原本是小寫（macOS 上察覺不到，Linux 上取出後與教學及 `fw/docs/tours/code.py` 的路徑不符），已於同日更正。
 
 ### TODO：effector（致動器）
@@ -2617,7 +2623,7 @@ M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 bloc
 
 | 編號 | 內容 | 狀態 |
 |---|---|---|
-| U1 | 載入警示洗版：每個框各印一次整張圖的警示，stderr 與 ROS log 各一次（4 個框的 `nav_live` 啟動時約一半的輸出是 `ON_EOS is never called`）。建議每個框只印屬於自己 block 的、只走一個管道；`ON_EOS is never called` 在 service 模式是否降為 `fw check --verbose` 才顯示，待決定 | 未做（2026-11-14 以 `fw-humble:0.1.0` 確認仍如此） |
+| U1 | 載入警示洗版：每個框各印一次整張圖的警示，stderr 與 ROS log 各一次（4 個框的 `nav_live` 啟動時約一半的輸出是 `ON_EOS is never called`）。建議每個框只印屬於自己 block 的、只走一個管道；`ON_EOS is never called` 在 service 模式是否降為 `fw check --verbose` 才顯示，待決定 | 部分完成（2026-11-16）：由 `fw launch` 啟動的框（環境變數 `FW_LAUNCH_PID` 存在）只印與自己有關的警示，因為 `fw launch` 啟動前已印過整張圖的；單獨執行 `fw_container` 時照舊全印，錯誤一律全印。判斷依診斷的 `Where`：提到本框的 block（含埠、連線的任一端）、本框、本框的資源，或本框有行為樹時的樹檔診斷；什麼都沒指到的算整張圖的，只由 `fw launch` 印；分不清的 URI 算自己的（寧可多印）。跨框連線兩端的框各印一次、指到所有框的（執行緒總數）每框都印。測試 `boxes` 的 `a_launched_box_repeats_only_its_own_warnings`。**尚未做**：stderr 與 ROS log 各印一次、`ON_EOS is never called` 是否降級 |
 | U2 | `fw launch` 啟動與結束時都不顯示錄到哪個 session。建議啟動時印 `recording to out/runs/<session>`，結束時印各檔大小與 `fw rec show` 的提示 | 未做 |
 | U3 | `fw rec show` 把樹檔顯示成 `trees/trees/mission.tree.yaml`：attachment 名稱是 `trees/` 加上相對 `graphs/` 的路徑（M9 S1-11），而樹檔慣例放在 `graphs/trees/`。建議檔內名稱不動，顯示時還原成專案內的路徑 `graphs/trees/...` | 未做 |
 | U4 | 處理函式參數順序寫錯時，一個錯誤觸發 4 個 `static_assert` 與一長串樣板訊息。建議第一個斷言失敗後讓後續的實例化短路 | 未做，優先度低 |
@@ -2643,7 +2649,7 @@ M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 bloc
 | P8 | `period` 的 `simulated_time_runs_and_pauses` 在 `test_period.cpp:128` 失敗：模擬時鐘以 1 ms 步進推 100 ms 時，10 ms `PERIOD` 的 10 筆都有，但 stamp 不是 10 ms 的整數倍 | macOS `ctest -j8` 全套一次（M9 S6，2026-11-12）；單跑 5/5、隨後全套 109/109 皆過 | **推定為測試與計時器執行緒的競速（2026-11-13，未以實驗重現）**：非 `catchup` 的 tick 以計時器執行緒當下讀到的 ROS 時間為 stamp（§4.3），測試每 1 ms 推一次時鐘且不等該執行緒，負載高時讀到的是後面幾步。測試已改為斷言 stamp 落在該週期內。另一個選項（未採用，待決）：沒有漏拍時 stamp 用排定時間，讓模擬時間下的 `PERIOD` 可重現 |
 | P9 | `agent` 測試中止（Subprocess aborted）：`a_viewer_watches_a_stream_while_anybody_watches` 一開始丟出未攔截的 `YAML::InvalidNode: first invalid key: "boxes"` | macOS 與 Linux 都有，機器忙時較常見：負載下新版 5/51、長測結束時的 Linux 全套 1 次（舊版程式） | **已查明並修正，測試輔助程式的問題（2026-11-13）**：`Viewer::reply()` 以 `r = *it` 取出回覆後 `lines.erase(it)`；`YAML::Node` 是參考語意，`erase` 把下一行指定到被刪的位置時連 `r` 一起改掉，所以 agent 的推送（`box_up`、`tappable`）剛好緊跟在回覆後面時，回傳的是那則推送。診斷輸出 4 次都印出帶 `op` 的推送，連線未關。改為 `YAML::Clone(*it)`，沒有回覆時印出原因；修改後負載下 60/60、fwdev 全套 132/132 通過。執行期不用改 |
 | P10 | `fw_agent` 閒置到期離開的瞬間連進來的客戶端：連線成功，但沒有任何回覆（讀到 EOF） | 小實驗（2026-11-13）：閒置 1 秒的 agent，在到期前後 10 ms 內連線，舊版 7/80、新版 5/200 | **已修（2026-11-13）**：原因是 `Agent::run` 在最後一次 `poll` 回來後判定閒置就返回，之後才關監聽 socket，這段時間進到 backlog 的連線被丟掉。修法見 §4.11「結束條件」：agent 離開前再看一次 backlog，`fw` 的 agent 請求在第一個回覆前被關掉時重連一次。驗證：同一個小實驗 macOS 與 Linux 各 0/200；新測試 `fw_asks_again_when_the_agent_leaves_with_its_connection_unread`（假的 agent 只 listen 不 accept，等 `fw params diff` 進 backlog 後關掉），舊的客戶端失敗、新的通過。editor、viewer 沒有改 |
-| P11 | `period` 的 `a_fixed_rate_holds_in_wall_time`（`test_period.cpp:253–254`）：200 Hz 跑 1 秒，`PERIOD` 只觸發 170–179 次（下限是 90%），macOS 上 `sleep_period` 也只有 184 次（下限 95%） | 2026-11-16，只在每個核心都有一個忙碌迴圈、同時 `ctest -j6` 時出現：macOS 1 次、Linux 2 次（都在 20 輪之內）；沒有額外負載時全套連跑（macOS 6 輪、Linux 5 輪）都通過 | **測試的門檻在 CPU 全滿時不成立，執行期照規則運作**：`PERIOD` 落後一整個週期（5 ms）就跳過那一拍（§4.3），CPU 被占滿時晚醒超過 5 ms 的次數超過一成；`sleep_period` 在 Linux 仍有 197–199 次。沒有改。這個測試是 `e7763bb` 加入的，門檻以一般負載為準；在很忙的機器上單次失敗不要當成回歸 |
+| P11 | `period` 的 `a_fixed_rate_holds_in_wall_time`（`test_period.cpp:253–254`）：200 Hz 跑 1 秒，`PERIOD` 只觸發 170–179 次（下限是 90%），macOS 上 `sleep_period` 也只有 184 次（下限 95%） | 2026-11-16，只在每個核心都有一個忙碌迴圈、同時 `ctest -j6` 時出現：macOS 1 次、Linux 2 次（都在 20 輪之內）；沒有額外負載時全套連跑（macOS 6 輪、Linux 5 輪）都通過。同日再一次：macOS TSan 全套與 Linux 的建置同時進行時（`sleep_period` 190、`PERIOD` 137），沒有 race 警告，之後單獨連跑 3 次通過 | **測試的門檻在 CPU 全滿時不成立，執行期照規則運作**：`PERIOD` 落後一整個週期（5 ms）就跳過那一拍（§4.3），CPU 被占滿時晚醒超過 5 ms 的次數超過一成；`sleep_period` 在 Linux 仍有 197–199 次。沒有改。這個測試是 `e7763bb` 加入的，門檻以一般負載為準；在很忙的機器上單次失敗不要當成回歸 |
 
 ---
 

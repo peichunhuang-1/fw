@@ -86,6 +86,28 @@ struct Spawner {
 using Eager2 = Spawner<2, false>;
 using Lazy3 = Spawner<3, true>;
 
+// A reader that holds a resource for a while, and a writer whose ON_EOS has to wait for it (on a worker, with a
+// stand-in in its place)
+struct Pad {
+    int n = 0;
+};
+std::atomic<bool> slow_reading{false};
+struct SlowRead {
+    void on_x(const int&, fw::Read<Pad>) {
+        slow_reading = true;
+        std::this_thread::sleep_for(300ms);
+    }
+};
+struct LastWrite {
+    void on_x(const int&) {}
+    void on_eos(fw::Write<Pad> pad) { ++pad->n; }
+};
+void one(fw::DriverContext& ctx) {
+    ctx.emit("n", 1, fw::Time{1});
+    while (!slow_reading && ctx.ok()) std::this_thread::sleep_for(1ms);  // the reader has the resource
+    ctx.eos();
+}
+
 }  // namespace
 
 FW_REGISTER_TYPE(NoSvc::Request, "test/NoSvc_Request")
@@ -95,6 +117,11 @@ FW_REGISTER_ALGORITHM_CLASS(ParCall, ON(("x", int, trigger), &ParCall::on_x, USE
                             CALLS(("svc", NoSvc), &ParCall::on_reply), OPTIONS(THREADS(2)));
 FW_REGISTER_ALGORITHM_CLASS(Eager2, ON(("x", int, trigger), &Eager2::on_x));
 FW_REGISTER_ALGORITHM_CLASS(Lazy3, ON(("x", int, trigger), &Lazy3::on_x), OPTIONS(THREADS(2)));
+FW_REGISTER_TYPE(Pad, "test/Pad")
+FW_REGISTER_ALGORITHM_CLASS(SlowRead, RESOURCES(("pad", Pad, read)), ON(("x", int, trigger), &SlowRead::on_x, USES("pad")));
+FW_REGISTER_ALGORITHM_CLASS(LastWrite, RESOURCES(("pad", Pad, write)), ON(("x", int, trigger), &LastWrite::on_x),
+                            ON_EOS(&LastWrite::on_eos, USES("pad")));
+FW_REGISTER_DRIVER(one, OUTPUTS(("n", int)));
 
 namespace {
 
@@ -249,6 +276,27 @@ TEST_CASE(process_check_catches_later_threads) {
     const auto s = c.stats();
     CHECK(s.process_threads.checked && s.process_threads.allowed == 1 &&
           s.process_threads.current - s.process_threads.baseline == 3);
+    c.shutdown();
+}
+
+TEST_CASE(a_stand_in_is_not_a_thread_over_the_budget) {
+    // A worker waiting for a resource (ON_EOS) has a stand-in: the framework's own thread, for as long as the wait
+    Logs logs;
+    fw::GraphSpec g;
+    g.box("box").stats_window = 30ms;
+    g.box("box").resources["pad"].type = "test/Pad";
+    // Two writers wait, so two stand-ins: the driver's thread, gone with its EOS, makes up for one of them
+    g.add("d", "one").add("r", "SlowRead").add("w", "LastWrite").add("v", "LastWrite");
+    g.connect("d.n", "r.x").connect("d.n", "w.x").connect("d.n", "v.x");
+    g.connect("pad", "r.pad").connect("pad", "w.pad").connect("pad", "v.pad");
+    slow_reading = false;
+    fw::Container c(g, {nullptr, logs.sink()});
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    for (int k = 0; k < 300 && !c.eos_done(); ++k) std::this_thread::sleep_for(10ms);
+    CHECK(c.eos_done());
+    const auto s = c.stats();
+    CHECK(s.resources.size() == 1 && s.resources[0].writes == 2);
+    CHECK(logs.count("exceeds its thread budget") == 0);
     c.shutdown();
 }
 

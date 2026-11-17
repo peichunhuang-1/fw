@@ -3,6 +3,7 @@
 // and codec of an int port are faked by copying registered descriptors.
 
 #include <algorithm>
+#include <cstdlib>
 #include <atomic>
 #include <cstring>
 #include <mutex>
@@ -233,6 +234,29 @@ TEST_CASE(each_box_runs_its_part) {
     CHECK(sb.remote_in.size() == 1 && sb.remote_in[0].received == 1);
     a.shutdown();
     b.shutdown();
+}
+
+TEST_CASE(a_launched_box_repeats_only_its_own_warnings) {
+    // fw launch printed the whole graph's warnings before it started the boxes (it sets FW_LAUNCH_PID)
+    const std::string mine = "input 'r1.x' is not connected";  // r1 is in box a
+    {
+        Logs la, lb;
+        fw::Container a(two_boxes(), {nullptr, la.sink(), "a"});
+        fw::Container b(two_boxes(), {nullptr, lb.sink(), "b"});
+        CHECK(a.configure() == fw::Result::ok && b.configure() == fw::Result::ok);
+        CHECK(la.contains(mine) && lb.contains(mine));  // started alone: each says them all
+        CHECK(has(b.validate().warnings, mine));
+    }
+    setenv("FW_LAUNCH_PID", "1", 1);
+    {
+        Logs la, lb;
+        fw::Container a(two_boxes(), {nullptr, la.sink(), "a"});
+        fw::Container b(two_boxes(), {nullptr, lb.sink(), "b"});
+        CHECK(a.configure() == fw::Result::ok && b.configure() == fw::Result::ok);
+        CHECK(la.contains(mine) && !lb.contains(mine));
+        CHECK(has(b.validate().warnings, mine));  // the report itself is whole
+    }
+    unsetenv("FW_LAUNCH_PID");
 }
 
 TEST_CASE(remote_input_rejections_are_counted) {

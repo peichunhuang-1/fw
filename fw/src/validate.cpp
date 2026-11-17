@@ -1514,12 +1514,21 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             report.error(where.code("R6"), os.str());
         }
         // ON_EOS that waits, through the chain, for a ROS input or ros_service_in is never called, in any mode: the
-        // framework does not end them for the user (§4.3)
+        // framework does not end them for the user (§4.3). A built-in writer (out://, state://) is reported only
+        // when its chain passes no block already reported: behind one, it says nothing new, and it closes its file
+        // at cleanup anyway; alone, it is the only sign the data never ends (a job that never finishes)
+        std::set<std::size_t> reported_ends;
+        for (int pass = 0; pass < 2; ++pass)
         for (std::size_t b = 0; b < m.desc.size() && wc.empty(); ++b) {
+            const bool writer = m.desc[b]->kind == BlockKind::fs_plugin;
+            if (writer != (pass == 1)) continue;
             const auto& hs = m.desc[b]->handlers;
             if (std::none_of(hs.begin(), hs.end(), [](const HandlerDesc& h) { return h.kind == HandlerKind::eos; })) continue;
             const auto path = find_wait_never(wg, wg.block_end[b]);
             if (path.empty()) continue;
+            if (writer && std::any_of(path.begin() + 1, path.end(), [&](std::size_t n) { return reported_ends.count(n) > 0; }))
+                continue;
+            reported_ends.insert(wg.block_end[b]);
             std::ostringstream os;
             os << "'" << g.blocks[b].name << "' (" << m.desc[b]->name << "): ON_EOS is never called: ";
             for (std::size_t k = 0; k + 1 < path.size(); ++k) os << wg.names[path[k]] << " waits for ";

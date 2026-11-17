@@ -100,7 +100,7 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         stop_ = false;
         init_ = init;
-        stand_ins_ = stand_ins;
+        stand_ins_allowed_ = stand_ins;
         for (std::size_t i = 0; i < std::max<std::size_t>(n, 1); ++i)
             threads_.emplace_back([this, init] {
                 if (init) init();
@@ -131,7 +131,7 @@ public:
         if (!p) return nullptr;
         auto s = std::make_shared<StandIn>(*p);
         std::lock_guard<std::mutex> lk(p->mu_);
-        if (!p->stand_ins_ || p->stop_) return nullptr;
+        if (!p->stand_ins_allowed_ || p->stop_) return nullptr;
         for (auto it = p->stand_in_threads_.begin(); it != p->stand_in_threads_.end();)  // those that are over
             if (it->second->load()) {
                 it->first.join();
@@ -140,13 +140,18 @@ public:
                 ++it;
             }
         auto gone = std::make_shared<std::atomic<bool>>(false);
+        ++p->stand_ins_;
         p->stand_in_threads_.emplace_back(std::thread([p, over = s->over, gone, init = p->init_] {
             if (init) init();
             p->loop([&] { return over->load(); });
+            --p->stand_ins_;
             *gone = true;
         }), gone);
         return s;
     }
+    // Stand-in threads running now: the framework's own, not a block's (the thread budget check, §4.3). One that is
+    // leaving is no longer counted a moment before its thread is gone.
+    std::int64_t stand_ins() const { return stand_ins_.load(); }
     void post(std::function<void()> task) {
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -200,7 +205,8 @@ private:
     std::vector<std::thread> threads_;
     std::vector<std::pair<std::thread, std::shared_ptr<std::atomic<bool>>>> stand_in_threads_;
     std::function<void()> init_;
-    bool stand_ins_ = false;
+    bool stand_ins_allowed_ = false;
+    std::atomic<std::int64_t> stand_ins_{0};
     bool stop_ = false;
 };
 
@@ -849,6 +855,45 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         }
         const char* tag = s == Severity::error ? "error" : s == Severity::warning ? "warn" : "info";
         std::cerr << "[fw:" << box_name << "] [" << tag << "] " << msg << "\n";
+    }
+
+    // Whether a check's finding names something of this box: a block of it (by itself, a port or an end of an edge),
+    // the box, one of its resources, or a tree when the box runs one. What names nothing is about the graph as a whole.
+    // When in doubt (a URI that is no block's name) it counts as this box's: a warning is rather said twice than not.
+    bool about_this_box(const Where& w) const {
+        auto block_here = [&](const std::string& name) {
+            for (const auto& b : g.blocks)
+                if (b.name == name) return internal::box_of(b) == box_name;
+            return false;
+        };
+        auto here = [&](const std::string& ref) {
+            if (block_here(ref) || box.resources.count(ref)) return true;
+            const auto dot = ref.rfind('.');
+            if (dot != std::string::npos && (block_here(ref.substr(0, dot)) || box.resources.count(ref.substr(0, dot)))) return true;
+            const auto colon = ref.rfind(':');  // a plugin's port: map://site.bin:snapshot
+            if (colon != std::string::npos && colon > 0 && ref[colon - 1] != ':' && block_here(ref.substr(0, colon))) return true;
+            if (ref.find("://") == std::string::npos) return false;
+            bool elsewhere = false;  // a URI: here unless it is only another box's plugin instance
+            for (const auto& b : g.blocks) {
+                if (b.name != ref && b.uri != ref) continue;
+                if (internal::box_of(b) == box_name) return true;
+                elsewhere = true;
+            }
+            return !elsewhere;
+        };
+        if (std::find(w.boxes.begin(), w.boxes.end(), box_name) != w.boxes.end()) return true;
+        for (const auto& b : w.blocks)
+            if (here(b)) return true;
+        for (const auto& p : w.ports)
+            if (here(p)) return true;
+        for (const auto& [from, to] : w.edges)
+            if (here(from) || here(to)) return true;
+        for (const auto& res : w.resources)
+            if (box.resources.count(res)) return true;
+        if (!w.tree.empty() || !w.nodes.empty() || !w.keys.empty())
+            for (const auto& b : g.blocks)
+                if (b.tree && internal::box_of(b) == box_name) return true;
+        return false;
     }
 
     // A cross-box input ended (EOS): what of it this box lost, said once, so a replay that lost data across boxes
@@ -4281,7 +4326,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             }
             return;
         }
-        const std::int64_t now = internal::process_threads();
+        // Without the pool's stand-ins: they take the place of workers that wait for a resource, and go with the wait
+        const std::int64_t now = internal::process_threads() - pool.stand_ins();
         if (now <= 0) return;
         thread_current = now;
         const std::int64_t added = now - thread_baseline;
@@ -5384,7 +5430,11 @@ Result Container::configure() {
     LoadReport r = c.box_report;
     const auto whole = internal::resolve(c.g, r);
     if (r.ok()) internal::check(c.g, whole, r);
-    for (const auto& w : r.warnings) c.emit(Severity::warning, w);
+    // Started by fw launch (it sets FW_LAUNCH_PID), which printed the whole graph's warnings before it started any
+    // box: this box repeats only those about itself. Started alone, it says them all. Errors are always all said.
+    const bool launched = std::getenv("FW_LAUNCH_PID") != nullptr;
+    for (const auto& d : r.diagnostics)
+        if (d.severity == Severity::warning && (!launched || c.about_this_box(d.where))) c.emit(Severity::warning, d.message);
     for (const auto& e : r.errors) c.emit(Severity::error, e);
     if (!r.ok()) return Result::error;
     // Box priority (§5): checked before anything is built (platform, permission); a priority that cannot be applied
