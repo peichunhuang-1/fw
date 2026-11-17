@@ -41,6 +41,7 @@
 #include <vector>
 
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -59,7 +60,25 @@ namespace {
 
 std::atomic<bool> stop_requested{false};
 
-void on_signal(int) { stop_requested = true; }
+// The main thread waits on this pipe between its looks at the box: a stop (signal, outer process gone) writes a
+// byte, so it is seen at once (write is async-signal-safe)
+int stop_pipe[2] = {-1, -1};
+void request_stop() {
+    const int saved = errno;
+    stop_requested = true;
+    if (stop_pipe[1] >= 0) (void)!::write(stop_pipe[1], "s", 1);
+    errno = saved;
+}
+void on_signal(int) { request_stop(); }
+// Until a stop or `ms` passed
+void wait_stop(int ms) {
+    pollfd p{stop_pipe[0], POLLIN, 0};
+    if (::poll(&p, 1, ms) > 0) {
+        char b[64];
+        while (::read(stop_pipe[0], b, sizeof b) > 0) {
+        }
+    }
+}
 
 // ---- The outer process: runs the box in a child process and restarts it (§5) ----
 
@@ -292,11 +311,19 @@ int main(int argc, char** argv) {
     if (!child) return supervise(argc, argv, graph_path, box, autostart);
     fcntl(outer_fd, F_SETFD, FD_CLOEXEC);  // not inherited by what this process starts (fw_agent, ros2 tools)
     std::signal(SIGPIPE, SIG_IGN);         // a write to a gone outer process fails instead
+    if (::pipe(stop_pipe) != 0) {
+        std::fprintf(stderr, "error: fw_container: pipe: %s\n", std::strerror(errno));
+        return 1;
+    }
+    for (int fd : stop_pipe) {
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    }
     std::thread([] {  // the outer process is gone (even SIGKILLed): stop in order, as on SIGTERM
         char c;
         while (read(outer_fd, &c, 1) != 0 && errno == EINTR) {
         }
-        stop_requested = true;
+        request_stop();
     }).detach();
     autostart = child_target == "active" || child_target == "inactive";
     const bool activate = child_target == "active";
@@ -385,8 +412,10 @@ int main(int argc, char** argv) {
     bool job_done = false;
     std::uint8_t told = 0;
     std::string restart_to;  // the process restarts into this state (§5)
+    // A stop is seen at once; the rest is looked at every 250 ms (what the outer process is told, a restart),
+    // a job's end every 50 ms
     while (!stop_requested && rclcpp::ok() && !priority_failed) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        wait_stop(job ? 50 : 250);
         if (const auto id = node->get_current_state().id(); id != told) {  // a lifecycle client may have changed it
             if (const char* s = state_name(id)) tell_outer(std::string("state ") + s);
             told = id;

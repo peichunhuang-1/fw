@@ -5,6 +5,7 @@
 // elsewhere codec_for<T>() is null and the port cannot cross boxes (a load-time error says so).
 
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <cstdint>
 #include <cstring>
@@ -54,6 +55,98 @@ struct SerializedBuffer {
     SerializedBuffer(const SerializedBuffer&) = delete;
     SerializedBuffer& operator=(const SerializedBuffer&) = delete;
 };
+
+// The serialization buffer of this thread, reused message after message: a small message costs no allocation.
+// One that grew it past kScratchKeep gives the memory back afterwards (Release), so a thread that once sent a
+// large message does not hold it; a nested use (a sink that serializes again) gets a buffer of its own.
+class ScratchBuffer {
+public:
+    static constexpr std::size_t kScratchKeep = 64 * 1024;
+    ScratchBuffer() {
+        if (!state().busy) {
+            state().busy = true;
+            b_ = &state().buffer;
+        } else {
+            own_ = std::make_unique<SerializedBuffer>();
+            b_ = own_.get();
+        }
+    }
+    ~ScratchBuffer() {
+        if (own_) return;
+        auto& m = state().buffer.m;
+        if (m.buffer_capacity > kScratchKeep) {  // given back; an empty one again (no throw in a destructor)
+            (void)rmw_serialized_message_fini(&m);
+            rcutils_allocator_t alloc = rcutils_get_default_allocator();
+            m = rmw_get_zero_initialized_serialized_message();
+            if (rmw_serialized_message_init(&m, 0, &alloc) != RMW_RET_OK) rmw_reset_error();
+        }
+        m.buffer_length = 0;
+        state().busy = false;
+    }
+    ScratchBuffer(const ScratchBuffer&) = delete;
+    ScratchBuffer& operator=(const ScratchBuffer&) = delete;
+    SerializedBuffer& get() { return *b_; }
+
+private:
+    struct State {
+        SerializedBuffer buffer;
+        bool busy = false;
+    };
+    static State& state() {
+        thread_local State s;
+        return s;
+    }
+    SerializedBuffer* b_ = nullptr;
+    std::unique_ptr<SerializedBuffer> own_;
+};
+
+// The RMW's own type support of W, looked up once (§8 ROS 邊界的執行緒). rmw_serialize / rmw_deserialize take the
+// rosidl_typesupport_cpp handle and ask it for the RMW's type support on every call; that handle answers by
+// looking the symbol up in the type support library (dlsym, string formatting) each time, which costs about as
+// much as serializing a small message. The handle returned here answers the same questions from a cache: the
+// first answer for an identifier is kept (it does not change while the process runs), so it works with any RMW.
+// "None" is kept too: an RMW asks for the C type support first and falls back to the C++ one, and a miss costs
+// an error string each time; it sets its own error when it finds neither.
+struct CachedTypeSupport {
+    rosidl_message_type_support_t ts;  // first member: the RMW hands &ts back to func
+    const rosidl_message_type_support_t* orig = nullptr;
+    std::mutex mu;  // inserts only
+    std::atomic<int> n{0};
+    static constexpr int kMax = 4;
+    char ids[kMax][128] = {};
+    const rosidl_message_type_support_t* found[kMax] = {};
+
+    static const rosidl_message_type_support_t* lookup(const rosidl_message_type_support_t* h, const char* id) {
+        auto* c = reinterpret_cast<CachedTypeSupport*>(const_cast<rosidl_message_type_support_t*>(h));
+        const int n = c->n.load(std::memory_order_acquire);
+        for (int i = 0; i < n; ++i)
+            if (std::strcmp(c->ids[i], id) == 0) return c->found[i];
+        const auto* r = c->orig->func(c->orig, id);
+        if (!r) rcutils_reset_error();  // the miss's error: the RMW reports its own if it finds none
+        std::lock_guard<std::mutex> lk(c->mu);
+        const int m = c->n.load(std::memory_order_relaxed);
+        for (int i = n; i < m; ++i)  // another thread kept it meanwhile
+            if (std::strcmp(c->ids[i], id) == 0) return r;
+        if (m < kMax && std::strlen(id) < sizeof c->ids[0]) {
+            std::strcpy(c->ids[m], id);
+            c->found[m] = r;
+            c->n.store(m + 1, std::memory_order_release);
+        }
+        return r;
+    }
+};
+
+template <class W>
+const rosidl_message_type_support_t* wire_type_support() {
+    static CachedTypeSupport* const c = [] {
+        auto* c = new CachedTypeSupport;  // never freed: RMW entities may use it until the process ends
+        c->orig = rosidl_typesupport_cpp::get_message_type_support_handle<W>();
+        c->ts = *c->orig;
+        c->ts.func = &CachedTypeSupport::lookup;
+        return c;
+    }();
+    return &c->ts;
+}
 
 template <class M, class = void>
 struct has_header_stamp : std::false_type {};
@@ -119,13 +212,14 @@ struct Codec {
     using W = typename TypeName<T>::wire_type;
 
     static void serialize_into(const W& w, SerializedBuffer& b) {
-        const auto* ts = rosidl_typesupport_cpp::get_message_type_support_handle<W>();
+        const auto* ts = wire_type_support<W>();
         if (rmw_serialize(&w, ts, &b.m) != RMW_RET_OK) throw std::runtime_error(rmw_error("serialize", type_id<W>()));
         rmw_reset_error();  // the RMW may leave the error of a type support it tried first; it succeeded
     }
 
     static void serialize(const W& w, WireCodec::Sink sink, void* ctx) {
-        SerializedBuffer b;
+        ScratchBuffer s;
+        auto& b = s.get();
         serialize_into(w, b);
         sink(ctx, b.m.buffer, b.m.buffer_length);
     }
@@ -180,7 +274,8 @@ struct Codec {
             serialize(c, sink, ctx);
             return;
         }
-        SerializedBuffer b;
+        ScratchBuffer s;
+        auto& b = s.get();
         serialize_into(w, b);
         if (layout.offset + 8 > b.m.buffer_length)
             throw std::runtime_error("fw: header.stamp lies outside the serialized form of " + std::string(type_id<W>()));
@@ -213,7 +308,7 @@ struct Codec {
         m.buffer_capacity = size;
         m.allocator = rcutils_get_default_allocator();
         auto w = std::make_shared<W>();
-        const auto* ts = rosidl_typesupport_cpp::get_message_type_support_handle<W>();
+        const auto* ts = wire_type_support<W>();
         if (rmw_deserialize(&m, ts, w.get()) != RMW_RET_OK) throw std::runtime_error(rmw_error("deserialize", type_id<W>()));
         rmw_reset_error();
         if constexpr (has_header_stamp<W>::value) {

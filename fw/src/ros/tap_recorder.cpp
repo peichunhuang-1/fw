@@ -261,9 +261,9 @@ void TapRecorder::write(std::size_t tap, const TapEndpoint& ep, std::int64_t log
     }
 }
 
-void TapRecorder::flush_older(std::chrono::nanoseconds max_age) {
+bool TapRecorder::flush_older(std::chrono::nanoseconds max_age) {
     auto& d = *impl_;
-    if (!d.open) return;
+    if (!d.open) return false;
     if (d.chunk_open && std::chrono::steady_clock::now() - d.chunk_since >= max_age) {
         d.writer.closeLastChunk();
         d.chunk_open = false;
@@ -272,6 +272,7 @@ void TapRecorder::flush_older(std::chrono::nanoseconds max_age) {
     } else if (!d.chunk_open && d.sink.pending()) {
         d.sink.flush();
     }
+    return d.chunk_open || d.sink.pending();
 }
 
 void TapRecorder::close() {

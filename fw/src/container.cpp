@@ -694,7 +694,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::function<void(std::size_t, const AnyMsg&)> ros_egress;
     std::function<std::function<void()>(std::size_t, const AnyMsg&, RosCallDone)> ros_call;
     std::function<void(std::size_t, const TapEndpoint&, const AnyMsg&, const std::uint8_t*, std::size_t)> tap_sink;
-    std::function<void()> tap_tick;
+    std::function<bool()> tap_tick;
     std::mutex stream_mu;  // held while stream_sink runs
     std::function<void(const Container::StreamItem&)> stream_sink;
 
@@ -3815,14 +3815,15 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         std::uint64_t pos = 0;
         std::uint64_t discarded = 0;
         SteadyTime next_tick = Steady::now();
+        bool ticking = false;  // from a tapped message on, while tap_tick says it holds something
         bool tick_logged = false;
         for (;;) {
-            if (tap_tick) {  // between messages, also while none come (the wait below ends at next_tick)
+            if (ticking) {  // between messages, also while none come (the wait below ends at next_tick)
                 const SteadyTime now = Steady::now();
                 if (now >= next_tick) {
                     next_tick = now + std::chrono::milliseconds(100);
                     try {
-                        tap_tick();
+                        ticking = tap_tick();
                     } catch (const std::exception& e) {
                         if (!std::exchange(tick_logged, true))
                             emit(Severity::error, std::string("the recording could not be brought to its file: ") +
@@ -3843,6 +3844,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                     discarded = 0;
                 }
                 if (!drop) write_tap(it);
+                if (tap_tick && !ticking) {
+                    ticking = true;
+                    next_tick = Steady::now() + std::chrono::milliseconds(100);
+                }
                 it = {};  // release the message before reporting idle
                 finish_tap_item();
                 continue;
@@ -3853,7 +3858,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             }
             // Asleep until an item, the stop or the next tick: no polling (a sender's wake is never lost, wake.hpp)
             std::optional<SteadyTime> until;
-            if (tap_tick) until = next_tick;
+            if (ticking) until = next_tick;
             tq_wake.wait([this] {
                 if (tq.ready()) return true;
                 std::lock_guard<std::mutex> lk(tq_mu);

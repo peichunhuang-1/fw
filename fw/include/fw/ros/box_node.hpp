@@ -65,7 +65,6 @@ public:
 
 private:
     struct Prepared {
-        std::size_t groups;  // callback groups this box can need (created before the node joins an executor)
         bool restart_process;  // a block of the box declares RESTART_PROCESS
         GraphSpec graph;
     };
@@ -81,7 +80,6 @@ private:
     struct In {
         RemoteEndpoint ep;
         std::size_t index = 0;
-        rclcpp::CallbackGroup::SharedPtr group;  // its own (take_group)
         std::shared_ptr<rclcpp::GenericSubscription> sub;
         // Deserialized and delivered on the box's workers, in order (§8 ROS 邊界的執行緒)
         std::shared_ptr<IngressLane> lane;
@@ -112,7 +110,6 @@ private:
     struct RosIn {
         RosEndpoint ep;
         std::size_t index = 0;
-        rclcpp::CallbackGroup::SharedPtr group;  // its own (take_group)
         std::shared_ptr<rclcpp::GenericSubscription> sub;
         // Deserialized on the box's workers, in order: a large message does not hold up other topics (§8)
         std::shared_ptr<IngressLane> lane;
@@ -148,13 +145,12 @@ private:
     // tf_out ports (§4.12): one /tf and one /tf_static publisher per box; /tf_static resends the full set
     void send_tf(const RosOut& o, const AnyMsg& msg);
     rclcpp::Publisher<tf2_msgs::msg::TFMessage>::SharedPtr tf_pub_, tf_static_pub_;
-    // Callback groups, one per subscription / service / client (appendix D). All are created in the constructor,
-    // before the node joins an executor: Humble's executor does not reliably pick up groups created while it
-    // spins, and keeps raw pointers to their guard conditions, so a group destroyed while it spins is a use after
-    // free. cleanup returns them (next_group_ = 0) and the next configure reuses them.
-    rclcpp::CallbackGroup::SharedPtr take_group();
-    std::vector<rclcpp::CallbackGroup::SharedPtr> groups_;
-    std::size_t next_group_ = 0;
+    // The data executor's one callback group (§8 ROS 邊界的執行緒): subscriptions, services, clients, the flow
+    // and the timers. That executor has one thread, so groups of their own would run nothing in parallel and only
+    // make every wait longer. Created in the constructor, before the node joins an executor, and kept while the
+    // node lives: Humble's executor does not reliably pick up groups created while it spins, and keeps raw
+    // pointers to their guard conditions, so a group destroyed while it spins is a use after free.
+    rclcpp::CallbackGroup::SharedPtr data_group_;
 
     std::mutex tf_static_mu_;
     std::map<std::string, geometry_msgs::msg::TransformStamped> tf_static_;  // by child frame
@@ -185,14 +181,15 @@ private:
     std::shared_ptr<rclcpp::GenericPublisher> flow_pub_;
     std::vector<std::shared_ptr<rclcpp::GenericSubscription>> flow_subs_;
     std::map<std::string, std::vector<FlowOutputState>> flows_;  // by source box: its latest state
-    rclcpp::CallbackGroup::SharedPtr flow_group_;
+    // EOS deadlines (eos_timeout): looked at every 50 ms while an input waits for its sender's last message, and
+    // cancelled otherwise; arm_eos_timer() (flow_mu_ held) starts it when a target is set
     rclcpp::TimerBase::SharedPtr flow_timer_;
+    void arm_eos_timer();
     rclcpp::JumpHandler::SharedPtr clock_jump_;  // simulated time: PERIOD follows /clock (§4.3)
     void publish_clock(Time t);                  // an mcap driver's time (§4.7)
     std::mutex clock_mu_;
     std::shared_ptr<rclcpp::Publisher<rosgraph_msgs::msg::Clock>> clock_pub_;
     rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diag_pub_;
-    rclcpp::CallbackGroup::SharedPtr diag_group_;
     rclcpp::TimerBase::SharedPtr diag_timer_;
     std::mutex stopper_mu_;
     std::thread stopper_;

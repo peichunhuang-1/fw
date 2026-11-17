@@ -547,14 +547,14 @@ TEST_CASE(a_cut_off_recording_keeps_what_was_brought_to_the_file) {
         return fw::rec::recover(copy).messages;  // (nothing of it in the file yet: an error, and no message)
     };
     for (int k = 1; k <= 3; ++k) write(k);
-    tr.flush_older(std::chrono::hours(1));  // not that old yet: the chunk stays open
+    CHECK(tr.flush_older(std::chrono::hours(1)));  // not that old yet: the chunk stays open, still to be written
     CHECK(left() == 0);
-    tr.flush_older(std::chrono::nanoseconds(0));
+    CHECK(!tr.flush_older(std::chrono::nanoseconds(0)));  // written: nothing held (the tap thread stops ticking)
     CHECK(left() == 3);
-    tr.flush_older(std::chrono::nanoseconds(0));  // nothing new: nothing happens
+    CHECK(!tr.flush_older(std::chrono::nanoseconds(0)));  // nothing new: nothing happens
     for (int k = 4; k <= 5; ++k) write(k);
     CHECK(left() == 3);
-    tr.flush_older(std::chrono::nanoseconds(0));
+    CHECK(!tr.flush_older(std::chrono::nanoseconds(0)));
     CHECK(left() == 5);
     tr.close();
     CHECK(fs::exists(path) && !fs::exists(path + ".partial"));

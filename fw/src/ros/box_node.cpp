@@ -96,28 +96,6 @@ void to_message(void* ctx, const std::uint8_t* data, std::size_t size) {
 
 }  // namespace
 
-// An upper bound of the callback groups the box needs: two per cross-box connection into it (a latest and a
-// trigger / sync subscription at most), one per ROS input port and one per ROS service block
-std::size_t groups_needed(const GraphSpec& g, const std::string& box) {
-    const std::string me = node_name(g, box);
-    std::map<std::string, std::string> box_of;
-    for (const auto& b : g.blocks) box_of[b.name] = b.box.empty() ? std::string(kDefaultBox) : b.box;
-    auto block_of = [](const std::string& ref) { return ref.substr(0, ref.find('.')); };
-    std::size_t n = 0;
-    for (const auto& e : g.edges) {
-        const auto from = box_of.find(block_of(e.from)), to = box_of.find(block_of(e.to));
-        if (from != box_of.end() && to != box_of.end() && to->second == me && from->second != me) n += 3;  // + its flow
-    }
-    for (const auto& b : g.blocks) {
-        if (box_of[b.name] != me) continue;
-        const auto* d = Registry::instance().find(b.type);
-        if (!d) continue;
-        if (d->kind == BlockKind::ros_input) n += d->outputs.size();
-        if (d->kind == BlockKind::ros_service_in || d->kind == BlockKind::ros_service_out) n += 1;
-    }
-    return n;
-}
-
 bool declares_restart_process(const GraphSpec& g, const std::string& box) {
     const std::string me = node_name(g, box);
     for (const auto& b : g.blocks) {
@@ -129,7 +107,7 @@ bool declares_restart_process(const GraphSpec& g, const std::string& box) {
 }
 
 BoxNode::BoxNode(GraphSpec graph, std::string box, const rclcpp::NodeOptions& options)
-    : BoxNode(Prepared{groups_needed(graph, box), declares_restart_process(graph, box), std::move(graph)}, std::move(box),
+    : BoxNode(Prepared{declares_restart_process(graph, box), std::move(graph)}, std::move(box),
               options) {}
 
 BoxNode::BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options)
@@ -144,7 +122,7 @@ BoxNode::BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options
               tap(i, ep, m, d, n);
           };
           o.tap_tick = [this] {  // the tap thread, as tap(): the only user of recorder_ while the box runs
-              if (recorder_) recorder_->flush_older(kRecordingChunkAge);
+              return recorder_ && recorder_->flush_older(kRecordingChunkAge);
           };
           o.health_changed = [this] { publish_diagnostics(); };
           o.clock_sink = [this](Time t) { publish_clock(t); };
@@ -166,11 +144,9 @@ BoxNode::BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options
           return o;
       }()),
       restart_process_(p.restart_process) {
-    for (std::size_t i = 0; i < p.groups; ++i)
-        groups_.push_back(create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive));
-    diag_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+    data_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
     diag_pub_ = rclcpp::create_publisher<diagnostic_msgs::msg::DiagnosticArray>(*this, "/diagnostics", rclcpp::QoS(10));
-    diag_timer_ = create_wall_timer(std::chrono::seconds(1), [this] { publish_diagnostics(); }, diag_group_);
+    diag_timer_ = create_wall_timer(std::chrono::seconds(1), [this] { publish_diagnostics(); }, data_group_);
     // Simulated time (§4.3): every /clock update reaches PERIOD. A jump callback runs after the node's clock took
     // the new time (a /clock subscription of our own might run before it); any change counts as a jump here.
     rcl_jump_threshold_t any;
@@ -178,8 +154,8 @@ BoxNode::BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options
     any.min_forward.nanoseconds = 1;
     any.min_backward.nanoseconds = -1;
     clock_jump_ = get_clock()->create_jump_callback(nullptr, [this](const rcl_time_jump_t&) { box_.clock_changed(); }, any);
-    flow_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
-    flow_timer_ = create_wall_timer(std::chrono::milliseconds(50), [this] { check_eos_deadlines(); }, flow_group_);
+    flow_timer_ = create_wall_timer(std::chrono::milliseconds(50), [this] { check_eos_deadlines(); }, data_group_);
+    flow_timer_->cancel();  // until an input waits for its sender's end (arm_eos_timer)
 }
 
 // The time an mcap driver plays (§4.7): /clock for the other boxes, and this node's clock at once (a ROS time
@@ -308,6 +284,7 @@ void BoxNode::apply_flow(const std::string& source, std::vector<std::size_t>& en
                 in->eos_target = In::Target{st.run, st.sent};  // only messages of that run count (§4.3)
                 in->eos_deadline = std::chrono::steady_clock::now() +
                                    std::chrono::duration_cast<std::chrono::steady_clock::duration>(box_.box_spec().eos_timeout);
+                arm_eos_timer();
             }
             if (check_eos(*in)) ended.push_back(in->index);
         }
@@ -338,10 +315,19 @@ bool BoxNode::check_eos(In& in) {
     return true;
 }
 
+void BoxNode::arm_eos_timer() {
+    if (!flow_timer_->is_canceled()) return;
+    flow_timer_->reset();
+    // From on_activate this runs on the control thread while the data executor may wait without a deadline:
+    // woken, it takes the timer into its next wait
+    get_node_base_interface()->get_notify_guard_condition().trigger();
+}
+
 void BoxNode::check_eos_deadlines() {
     std::vector<std::pair<std::size_t, std::string>> late;
     {
         std::lock_guard<std::mutex> lk(flow_mu_);
+        bool waiting = false;  // an input still waits for its sender's last message: looked at again
         const auto now = std::chrono::steady_clock::now();
         for (auto& in : ins_) {
             if (in->eos_reported || !in->eos_target) continue;
@@ -349,7 +335,10 @@ void BoxNode::check_eos_deadlines() {
                 late.push_back({in->index, {}});
                 continue;
             }
-            if (now < in->eos_deadline) continue;
+            if (now < in->eos_deadline) {
+                waiting = true;
+                continue;
+            }
             const auto seen = in->seen_of(in->eos_target->run);
             const auto missing = in->eos_target->seq > seen ? in->eos_target->seq - seen : 0;
             in->eos_reported = true;
@@ -362,6 +351,7 @@ void BoxNode::check_eos_deadlines() {
             late.push_back({in->index, in->ep.topic + ": the last " + std::to_string(missing) +
                                            " message(s) did not arrive within eos_timeout; it ends without them"});
         }
+        if (!waiting) flow_timer_->cancel();  // under flow_mu_: a target set from now on arms it again
     }
     for (auto& [index, why] : late) {
         if (!why.empty()) RCLCPP_WARN(get_logger(), "EOS on %s", why.c_str());
@@ -458,7 +448,7 @@ void BoxNode::open_remote() {
         rclcpp::QoS q{rclcpp::KeepLast(1)};
         q.reliable().transient_local();
         rclcpp::SubscriptionOptions so;
-        so.callback_group = take_group();
+        so.callback_group = data_group_;
         flow_subs_.push_back(create_generic_subscription(
             "/fw/" + src + "/flow", kFlowType, q,
             [this, src](std::shared_ptr<rclcpp::SerializedMessage> m) { on_flow(src, *m); }, so));
@@ -478,10 +468,10 @@ void BoxNode::open_remote() {
                 }  // no on_error: no response (counted by the core)
             });
         };
-        srv_ins_.push_back({sins[i], ops->serve(*this, sins[i].service, take_group(), on_request)});
+        srv_ins_.push_back({sins[i], ops->serve(*this, sins[i].service, data_group_, on_request)});
     }
     for (const auto& ep : box_.ros_services_out())
-        srv_outs_.push_back({ep, static_cast<const ServiceOps*>(ep.ops)->client(*this, ep.service, take_group())});
+        srv_outs_.push_back({ep, static_cast<const ServiceOps*>(ep.ops)->client(*this, ep.service, data_group_)});
 
     // ROS boundary ports (§4.7 §4.12): the port's own .msg type
     const auto routs = box_.ros_outputs();
@@ -509,8 +499,7 @@ void BoxNode::open_remote() {
         in->ep = rins[i];
         in->index = i;
         rclcpp::SubscriptionOptions so;
-        in->group = take_group();
-        so.callback_group = in->group;
+        so.callback_group = data_group_;
         so.event_callbacks.incompatible_qos_callback = [this, i, topic = in->ep.topic](rclcpp::QOSRequestedIncompatibleQoSInfo& e) {
             const std::string p = policy_name(e.last_policy_kind);
             RCLCPP_WARN(get_logger(), "ROS input %s: a publisher offers incompatible %s", topic.c_str(), p.c_str());
@@ -623,22 +612,12 @@ void BoxNode::subscribe(const std::shared_ptr<In>& in) {
     in->last_seq = 0;  // a new subscription: the sequence starts over, no loss is counted
     in->last_run = 0;
     // The callback holds the In, so a callback still running while the box is cleaned up stays valid
-    if (!in->group) in->group = take_group();  // kept by the In: a latest input resubscribes in the same group
     if (!in->lane) in->lane = box_.ingress_lane(in->ep.depth);
     rclcpp::SubscriptionOptions so;
-    so.callback_group = in->group;
+    so.callback_group = data_group_;
     in->sub = create_generic_subscription(in->ep.topic, kEnvelopeType, qos_of(in->ep),
                                           [this, in](std::shared_ptr<rclcpp::SerializedMessage> m) { receive(in, std::move(m)); },
                                           so);
-}
-
-rclcpp::CallbackGroup::SharedPtr BoxNode::take_group() {
-    if (next_group_ == groups_.size()) {  // groups_needed undercounted: a framework bug, reported, still served
-        RCLCPP_ERROR(get_logger(), "fw: more callback groups needed than created at construction (%zu); please report",
-                     groups_.size());
-        groups_.push_back(create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive));
-    }
-    return groups_[next_group_++];
 }
 
 void BoxNode::close_remote() {
@@ -668,7 +647,6 @@ void BoxNode::close_remote() {
     ros_outs_.clear();
     ins_.clear();
     outs_.clear();
-    next_group_ = 0;  // the groups stay with the node; the next configure reuses them
 }
 
 std::size_t BoxNode::send(std::size_t i, const AnyMsg& msg) {

@@ -38,7 +38,8 @@ public:
     // written when it is full (768 KB), which a box with little data reaches after minutes, and a process that
     // ends abnormally loses the open chunk. A box with much data fills its chunks sooner and is left as it is.
     // Throws on failure.
-    void flush_older(std::chrono::nanoseconds max_age);
+    // True: it still holds something (an open chunk, unwritten bytes) to bring to the file later
+    bool flush_older(std::chrono::nanoseconds max_age);
     void close();
 
     std::string path() const;

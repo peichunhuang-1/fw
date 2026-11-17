@@ -485,7 +485,10 @@ struct AgentLink::Impl {
                                      ",\"state\":" + json_string(state_name(control.container->state())) +
                                      ",\"stats\":" + stats_json(control.container->stats()) + "}");
                 }
-                int wait_ms = 200;
+                // What the box tells above is looked at again after every message from the agent (the next round
+                // starts at once) and otherwise once a second: it changes as boxes configure or clean up, files are
+                // reloaded or overlays applied, and a tap period is set; a wake for each would be easy to miss one
+                int wait_ms = 1000;
                 if (stats_wanted && control.container) {  // with nothing to send, next_stats stays behind: receive(0) reads nothing
                     const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(next_stats - std::chrono::steady_clock::now()).count();
                     wait_ms = static_cast<int>(std::max<long long>(0, std::min<long long>(left, wait_ms)));
