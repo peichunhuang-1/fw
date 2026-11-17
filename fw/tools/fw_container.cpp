@@ -8,10 +8,11 @@
 // Two processes (§5 行程框監看). The outer one (what launch files start) does not initialize ROS: it runs the same
 // program as the inner one (--child), forwards SIGINT / SIGTERM to it, restarts it by the box's on_crash, and exits
 // with its code. The inner one reads the graph and finds the project root, loads the block libraries the graph uses
-// (ament index + manifests), runs the whole graph's load-time checks, then spins the node on a
-// MultiThreadedExecutor. --autostart configures and activates it; otherwise the standard lifecycle services drive
-// it. The inner process tells the outer one each stable lifecycle state on a socket, so a restarted process goes
-// back to where the crashed one was; it ends when that socket closes (the outer process is gone).
+// (ament index + manifests), runs the whole graph's load-time checks, then spins the node on the box's two
+// executor threads (BoxExecutors). --autostart configures and activates it; otherwise the standard lifecycle
+// services drive it. The inner process tells the outer one each stable lifecycle state on a socket, so a
+// restarted process goes back to where the crashed one was; it ends when that socket closes (the outer process is
+// gone).
 //
 // Exit codes: 0 stopped cleanly (SIGINT / SIGTERM: deactivate, cleanup, shutdown), or a job that ended well;
 // 1 graph, library or configure error; 2 usage; 3 deactivate exceeded stop_timeout (the process must be
@@ -46,7 +47,6 @@
 
 #include <lifecycle_msgs/msg/state.hpp>
 #include <rclcpp/rclcpp.hpp>
-#include <rcpputils/scope_exit.hpp>
 
 #include "fw/agent.hpp"
 #include "fw/graph_file.hpp"
@@ -232,24 +232,42 @@ void print_all(const char* prefix, const std::vector<std::string>& lines) {
 
 using State = lifecycle_msgs::msg::State;
 
-// A MultiThreadedExecutor whose threads we start ourselves (as its spin() does), so the caller knows when all of
-// them exist: they must be there before the box configures, or the configure-time detection (§4.3) would take
+// The box's two executor threads (§8 ROS 邊界的執行緒), each a SingleThreadedExecutor. Control: the node's default
+// callback group (lifecycle and parameter services), where a deactivate may wait up to stop_timeout; data: every
+// other group (cross-box and ROS inputs, which only hand the bytes to the box's workers, services, flow,
+// diagnostics), so a block waiting on a reply still gets it meanwhile. One thread each: a MultiThreadedExecutor
+// hands its wait set from thread to thread for every message. We start the threads ourselves, so the caller knows
+// when both exist: they must be there before the box configures, or the configure-time detection (§4.3) would take
 // them for threads a block created. No timeout and no thread counting, so load or other threads cannot fool it.
-class BoxExecutor : public rclcpp::executors::MultiThreadedExecutor {
+class BoxExecutors {
 public:
-    using MultiThreadedExecutor::MultiThreadedExecutor;
-
-    // Starts the executor's other threads, calls ready(), then runs on the calling thread until cancelled
-    void spin_after(const std::function<void()>& ready) {
-        if (spinning.exchange(true)) throw std::runtime_error("spin_after() called while already spinning");
-        RCPPUTILS_SCOPE_EXIT(this->spinning.store(false););
-        std::vector<std::thread> threads;
-        const std::size_t n = get_number_of_threads();
-        for (std::size_t i = 0; i + 1 < n; ++i) threads.emplace_back([this, i] { run(i); });  // inherit our priority
-        ready();
-        run(n - 1);
-        for (auto& t : threads) t.join();
+    explicit BoxExecutors(rclcpp::node_interfaces::NodeBaseInterface::SharedPtr node)
+        : node_(std::move(node)), control_group_(node_->get_default_callback_group()) {
+        control_.add_callback_group(control_group_, node_);
+        data_.add_node(node_);  // every group of the node but the default one, which is the control executor's
     }
+
+    // Starts the control thread, calls ready(), then runs the data executor on the calling thread until cancelled
+    void spin_after(const std::function<void()>& ready) {
+        std::thread control([this] { control_.spin(); });  // inherits our priority
+        ready();
+        data_.spin();
+        control.join();
+    }
+    void cancel() {
+        data_.cancel();
+        control_.cancel();
+    }
+    // After spin_after returned
+    void remove() {
+        data_.remove_node(node_);
+        control_.remove_callback_group(control_group_);
+    }
+
+private:
+    rclcpp::node_interfaces::NodeBaseInterface::SharedPtr node_;
+    rclcpp::CallbackGroup::SharedPtr control_group_;
+    rclcpp::executors::SingleThreadedExecutor control_, data_;
 };
 
 }  // namespace
@@ -335,8 +353,7 @@ int main(int argc, char** argv) {
                                                                 gf.sha256, &node->box(), &fw::ros::message_definition});
 
     // The executor's threads take the box priority (§5): they are started from a thread that applied it
-    BoxExecutor exec;
-    exec.add_node(node->get_node_base_interface());
+    BoxExecutors exec(node->get_node_base_interface());
     std::promise<void> executor_ready;
     const auto& priority = gf.spec.boxes.at(box).priority;
     std::string priority_error;  // written before priority_failed is set
@@ -432,7 +449,7 @@ int main(int argc, char** argv) {
     agent.reset();  // goodbye: a normal stop
     exec.cancel();
     spin.join();
-    exec.remove_node(node->get_node_base_interface());
+    exec.remove();
     if (code == 3) {
         std::fflush(nullptr);
         std::_Exit(3);  // threads left behind cannot be joined (§5): leave without running destructors

@@ -97,6 +97,10 @@ sub: { ros: scan_in, topics: { scan: { topic: /scan, qos: { reliability: best_ef
 
 輸入的 `header.stamp` 為 0 時，框架不會自行改用接收時間，因為那等於替使用者決定混用兩種時鐘。遇到這種來源時，明確設定 `stamp: header_or_receive`。
 
+### 接收的執行緒
+
+每個框有兩條 ROS 的執行緒：一條處理生命週期與參數服務，另一條接收跨框輸入、ROS 輸入與 service。接收的執行緒只取出訊息的位元組，反序列化與投遞在框的 worker 上進行：同一個輸入的訊息依到達順序處理，不同輸入可以同時在不同的 worker 上處理，所以一張大影像不會延誤其他 topic。反序列化因此占用 `workers`；接有大型或高頻輸入的框，`workers` 要算進這部分。等待 worker 的訊息最多保留該輸入的 QoS 深度，超過時捨棄最舊的一筆，計入統計的 `dropped`，輸入結束時也列在遺失的警示中。`stamp: receive` 的接收時間是訊息到達時的時間，不含等待 worker 的時間。
+
 ## ROS service 與 TF
 
 | 巨集 | 方向 | 圖上的連線 |

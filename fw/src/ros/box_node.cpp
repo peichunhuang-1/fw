@@ -516,8 +516,9 @@ void BoxNode::open_remote() {
             RCLCPP_WARN(get_logger(), "ROS input %s: a publisher offers incompatible %s", topic.c_str(), p.c_str());
             box_.note_ros_in(i, RosEvent::qos_incompatible, p);
         };
+        in->lane = box_.ingress_lane(in->ep.depth);
         in->sub = create_generic_subscription(in->ep.topic, std::string(in->ep.wire), qos_of(in->ep),
-                                              [this, in](std::shared_ptr<rclcpp::SerializedMessage> m) { receive_ros(*in, *m); },
+                                              [this, in](std::shared_ptr<rclcpp::SerializedMessage> m) { receive_ros(in, std::move(m)); },
                                               so);
         ros_ins_.push_back(in);
     }
@@ -553,7 +554,15 @@ void BoxNode::send_ros(std::size_t i, const AnyMsg& msg) {
     o.pub->publish(out);
 }
 
-void BoxNode::receive_ros(RosIn& in, const rclcpp::SerializedMessage& m) {
+// The data executor thread: the bytes go to the input's lane (§8 ROS 邊界的執行緒); stamp: receive is taken here
+void BoxNode::receive_ros(const std::shared_ptr<RosIn>& in, std::shared_ptr<rclcpp::SerializedMessage> m) {
+    const Time received = box_.now();
+    auto work = [this, in, m, received] { deliver_ros(*in, *m, received); };
+    auto dropped = [this, in] { box_.note_ros_in(in->index, RosEvent::dropped); };
+    if (!box_.post_ingress(*in->lane, std::move(work), std::move(dropped))) deliver_ros(*in, *m, received);  // counted
+}
+
+void BoxNode::deliver_ros(RosIn& in, const rclcpp::SerializedMessage& m, Time received) {
     const auto& raw = m.get_rcl_serialized_message();
     const bool want_header = in.ep.stamp != RosStamp::receive;
     Time header{};
@@ -564,7 +573,7 @@ void BoxNode::receive_ros(RosIn& in, const rclcpp::SerializedMessage& m) {
         box_.note_ros_in(in.index, RosEvent::malformed);
         return;
     }
-    box_.push_ros(in.index, std::move(payload), want_header ? std::optional<Time>(header) : std::nullopt);
+    box_.push_ros(in.index, std::move(payload), want_header ? std::optional<Time>(header) : std::nullopt, received);
 }
 
 std::function<void()> BoxNode::forward(std::size_t i, const AnyMsg& request, RosCallDone done) {
@@ -615,10 +624,11 @@ void BoxNode::subscribe(const std::shared_ptr<In>& in) {
     in->last_run = 0;
     // The callback holds the In, so a callback still running while the box is cleaned up stays valid
     if (!in->group) in->group = take_group();  // kept by the In: a latest input resubscribes in the same group
+    if (!in->lane) in->lane = box_.ingress_lane(in->ep.depth);
     rclcpp::SubscriptionOptions so;
     so.callback_group = in->group;
     in->sub = create_generic_subscription(in->ep.topic, kEnvelopeType, qos_of(in->ep),
-                                          [this, in](std::shared_ptr<rclcpp::SerializedMessage> m) { receive(*in, *m); },
+                                          [this, in](std::shared_ptr<rclcpp::SerializedMessage> m) { receive(in, std::move(m)); },
                                           so);
 }
 
@@ -682,18 +692,29 @@ std::size_t BoxNode::send(std::size_t i, const AnyMsg& msg) {
     return out.size();
 }
 
-void BoxNode::receive(In& in, const rclcpp::SerializedMessage& m) {
+// The data executor thread: the envelope's header and loss here, the rest on the input's lane (§8 ROS 邊界的執行緒)
+void BoxNode::receive(const std::shared_ptr<In>& in, std::shared_ptr<rclcpp::SerializedMessage> m) {
     EnvelopeView v;
-    if (!decode_envelope(m, v)) {
-        box_.note_remote(in.index, RemoteEvent::malformed);
+    if (!decode_envelope(*m, v)) {
+        box_.note_remote(in->index, RemoteEvent::malformed);
         return;
     }
     // Sequence: a gap is loss on the way; a new run id means the sender was restarted and counts afresh (§4.3). A
     // latest subscription keeps only the newest message, so what it skips is not loss
-    if (!in.ep.latest && in.last_seq && in.last_run == v.run && v.seq > in.last_seq + 1)
-        box_.note_remote(in.index, RemoteEvent::lost, v.seq - in.last_seq - 1);
-    in.last_seq = v.seq;
-    in.last_run = v.run;
+    if (!in->ep.latest && in->last_seq && in->last_run == v.run && v.seq > in->last_seq + 1)
+        box_.note_remote(in->index, RemoteEvent::lost, v.seq - in->last_seq - 1);
+    in->last_seq = v.seq;
+    in->last_run = v.run;
+    auto work = [this, in, m] { deliver(*in, *m); };
+    // Given up for a newer one of the same input: that one is noted seen after it is delivered (the highest number
+    // counts), so the end still waits for it
+    auto dropped = [this, in] { box_.note_remote(in->index, RemoteEvent::dropped); };
+    if (!box_.post_ingress(*in->lane, std::move(work), std::move(dropped))) deliver(*in, *m);  // not active: counted
+}
+
+void BoxNode::deliver(In& in, const rclcpp::SerializedMessage& m) {
+    EnvelopeView v;
+    if (!decode_envelope(m, v)) return;  // decoded once already by receive()
     // EOS (§4.3): only once this message is in the box (or turned away) does it count as seen, so the end never
     // overtakes it, from here or from the flow callback and the timer
     struct Seen {

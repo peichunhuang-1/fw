@@ -81,9 +81,11 @@ private:
     struct In {
         RemoteEndpoint ep;
         std::size_t index = 0;
-        rclcpp::CallbackGroup::SharedPtr group;  // its own (take_group): subscriptions run in parallel, each in order
+        rclcpp::CallbackGroup::SharedPtr group;  // its own (take_group)
         std::shared_ptr<rclcpp::GenericSubscription> sub;
-        std::uint64_t last_seq = 0;  // callbacks of one subscription do not overlap (mutually exclusive group)
+        // Deserialized and delivered on the box's workers, in order (§8 ROS 邊界的執行緒)
+        std::shared_ptr<IngressLane> lane;
+        std::uint64_t last_seq = 0;  // the subscription's callback only (one data executor thread)
         std::uint64_t last_run = 0;
         bool type_logged = false;
         // EOS (§4.3): the sender's (run id, last sequence number) once it ended; the input ends when that message
@@ -110,8 +112,10 @@ private:
     struct RosIn {
         RosEndpoint ep;
         std::size_t index = 0;
-        rclcpp::CallbackGroup::SharedPtr group;  // its own (take_group): a large message does not hold up other topics
+        rclcpp::CallbackGroup::SharedPtr group;  // its own (take_group)
         std::shared_ptr<rclcpp::GenericSubscription> sub;
+        // Deserialized on the box's workers, in order: a large message does not hold up other topics (§8)
+        std::shared_ptr<IngressLane> lane;
     };
 
     struct SrvIn {
@@ -129,9 +133,13 @@ private:
     void close_remote();
     std::size_t send(std::size_t i, const AnyMsg& msg);
     void subscribe(const std::shared_ptr<In>& in);
-    void receive(In& in, const rclcpp::SerializedMessage& m);
+    // On the data executor thread: the envelope's header and loss; the rest goes to the input's lane
+    void receive(const std::shared_ptr<In>& in, std::shared_ptr<rclcpp::SerializedMessage> m);
+    // On a worker (or inline when the box is not active): deserialize, deliver, note it seen (EOS)
+    void deliver(In& in, const rclcpp::SerializedMessage& m);
     void send_ros(std::size_t i, const AnyMsg& msg);
-    void receive_ros(RosIn& in, const rclcpp::SerializedMessage& m);
+    void receive_ros(const std::shared_ptr<RosIn>& in, std::shared_ptr<rclcpp::SerializedMessage> m);
+    void deliver_ros(RosIn& in, const rclcpp::SerializedMessage& m, Time received);
 
     std::vector<std::unique_ptr<Out>> outs_;
     std::vector<std::shared_ptr<In>> ins_;

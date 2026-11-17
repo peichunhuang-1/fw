@@ -69,12 +69,12 @@ std::string stats_json(const BoxStats& b) {
     }));
     o.raw("remote_in", list(b.remote_in, [](const RemoteInStats& r) {
         return Obj().str("topic", r.topic).flag("latest", r.latest).num("received", r.received).num("lost", r.lost)
-            .num("not_active", r.not_active).num("type_mismatch", r.type_mismatch).num("malformed", r.malformed).done();
+            .num("not_active", r.not_active).num("type_mismatch", r.type_mismatch).num("malformed", r.malformed).num("dropped", r.dropped).done();
     }));
     o.raw("ros_in", list(b.ros_in, [](const RosInStats& r) {
         return Obj().str("block", r.block).str("port", r.port).str("topic", r.topic).num("received", r.received)
             .num("zero_stamp", r.zero_stamp).num("not_active", r.not_active).num("malformed", r.malformed)
-            .num("qos_incompatible", r.qos_incompatible).done();
+            .num("qos_incompatible", r.qos_incompatible).num("dropped", r.dropped).done();
     }));
     o.raw("ros_out", list(b.ros_out, [](const RosOutStats& r) {
         return Obj().str("block", r.block).str("port", r.port).str("topic", r.topic).num("sent", r.sent).num("failed", r.failed)

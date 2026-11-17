@@ -51,6 +51,39 @@ void pose_zero(const PoseStamped& p, PoseStamped& out) {
 
 }  // namespace
 
+// A message slow to deserialize, as a large image is: its TypeAdapter takes 1.5 s
+struct SlowInt {
+    int v = 0;
+};
+namespace {
+std::atomic<bool> slow_converting{false}, slow_done{false};
+std::atomic<int> fast_got{0}, fast_before_slow{0};
+}  // namespace
+template <>
+struct rclcpp::TypeAdapter<SlowInt, std_msgs::msg::Int32> {
+    using is_specialized = std::true_type;
+    using custom_type = SlowInt;
+    using ros_message_type = std_msgs::msg::Int32;
+    static void convert_to_ros_message(const custom_type& s, ros_message_type& d) { d.data = s.v; }
+    static void convert_to_custom(const ros_message_type& s, custom_type& d) {
+        slow_converting = true;
+        std::this_thread::sleep_for(1500ms);
+        d.v = s.data;
+        slow_done = true;
+    }
+};
+FW_REGISTER_TYPE(SlowInt, "test/SlowInt", std_msgs::msg::Int32)
+namespace {
+void slow_sink(const SlowInt&) {}
+void fast_sink(const Int32&) {
+    if (!slow_done) fast_before_slow.fetch_add(1);
+    fast_got.fetch_add(1);
+}
+}  // namespace
+FW_REGISTER_ROS_INPUT(slow_in, OUTPUTS(("slow", SlowInt), ("fast", Int32)));
+FW_REGISTER_ALGORITHM(slow_sink, INPUTS(("x", SlowInt, trigger)));
+FW_REGISTER_ALGORITHM(fast_sink, INPUTS(("x", Int32, trigger, QUEUE(16, drop_oldest))));
+
 FW_REGISTER_ROS_INPUT(pose_in, OUTPUTS(("pose", PoseStamped), ("plain", Int32)));
 FW_REGISTER_ROS_OUTPUT(pose_out, INPUTS(("env", PoseStamped, trigger), ("msg", PoseStamped, trigger), ("plain", Int32, trigger)));
 FW_REGISTER_ALGORITHM(pose_zero, INPUTS(("p", PoseStamped, trigger, QUEUE(8, drop_oldest))), OUTPUTS(("out", PoseStamped)));
@@ -289,6 +322,41 @@ TEST_CASE(external_topics_end_to_end) {
     // Its ROS subscriptions go with it (one its own callback held lived on: with it the rmw node and the DDS
     // participant, whose teardown at exit then crashed)
     CHECK(wait_until([&] { return pub->get_subscription_count() == 0 && ipub->get_subscription_count() == 0; }));
+}
+
+// The ROS boundary's ingress (§8 ROS 邊界的執行緒): with one executor thread, as fw_container's data thread, a
+// message slow to deserialize does not hold up another topic of the box: the callback hands the bytes to a worker
+TEST_CASE(a_slow_message_does_not_hold_up_other_topics) {
+    fw::GraphSpec g;
+    g.add("in", "slow_in").add("s", "slow_sink").add("f", "fast_sink");  // 2 workers
+    bind(g, "in", "slow", "/ingress/slow");
+    bind(g, "in", "fast", "/ingress/fast");
+    g.connect("in.slow", "s.x").connect("in.fast", "f.x");
+    auto box = std::make_shared<fw::ros::BoxNode>(g, "", rclcpp::NodeOptions());
+    External ext("ingress_ext");
+    auto slow = ext.node->create_publisher<Int32>("/ingress/slow", 10);
+    auto fast = ext.node->create_publisher<Int32>("/ingress/fast", 10);
+    rclcpp::executors::SingleThreadedExecutor exec;
+    exec.add_node(box->get_node_base_interface());
+    exec.add_node(ext.node);
+    std::thread th([&] { exec.spin(); });
+    CHECK(up({box}));
+    CHECK(wait_until([&] { return slow->get_subscription_count() == 1 && fast->get_subscription_count() == 1; }));
+    Int32 m;
+    m.data = 1;
+    slow->publish(m);
+    CHECK(wait_until([&] { return slow_converting.load(); }, 5000ms));
+    for (int i = 0; i < 5; ++i) fast->publish(m);
+    CHECK(wait_until([&] { return fast_got.load() == 5 || slow_done.load(); }, 5000ms));
+    if (fast_before_slow != 5)
+        std::printf("  fast delivered %d, %d of them before the slow one was deserialized\n", fast_got.load(),
+                    fast_before_slow.load());
+    CHECK(fast_before_slow == 5);  // all of them while the slow one was still being deserialized
+    CHECK(wait_until([&] { return slow_done.load(); }, 5000ms));
+    CHECK(box->box().wait_quiescent(5s));
+    box->shutdown();
+    exec.cancel();
+    th.join();
 }
 
 TEST_CASE(qos_mismatch_is_reported) {

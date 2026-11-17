@@ -23,7 +23,7 @@
 |---|---|---|
 | `blocks` | | block 實例；名稱在整張圖中唯一 |
 | `resources` | | 共享資源 |
-| `workers` | 2 | 執行處理函式的執行緒數 |
+| `workers` | 2 | 執行處理函式的執行緒數；跨框與 ROS 輸入的反序列化也在這些執行緒上（[接收的執行緒](../concepts/boxes-ros.md#接收的執行緒)） |
 | `stop_timeout` | 5s | 停止時等待的上限，超過時結束碼為 3 |
 | `eos_timeout` | 5s | 跨框的資料結束後，等待最後一筆的上限 |
 | `connect_timeout` | 30s | job 模式下等待其他框連上的上限 |

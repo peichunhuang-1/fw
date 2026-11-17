@@ -327,6 +327,110 @@ TEST_CASE(ros_input_header_or_receive) {
     c.shutdown();
 }
 
+// The ROS boundary's ingress (§8 ROS 邊界的執行緒): a lane runs its items in order, one at a time; lanes run in
+// parallel on the box's workers; queued items keep the box from being quiescent; refused while not active
+TEST_CASE(ingress_lanes_keep_order_and_run_in_parallel) {
+    fw::Container c(input_graph(), {std::make_shared<FakeClock>(), {}});  // 2 workers
+    CHECK(c.configure() == fw::Result::ok);
+    auto a = c.ingress_lane(1000), b = c.ingress_lane(1000);
+    CHECK(!c.post_ingress(*a, [] {}, [] {}));  // inactive: nothing queued
+    CHECK(c.activate() == fw::Result::ok);
+
+    std::mutex mu;
+    std::vector<int> ran;
+    std::atomic<bool> release{false}, a_done{false};
+    std::atomic<int> in_b{0}, b_overlap{0};
+    // b's first item holds its worker until a's items all ran: that needs the other worker
+    CHECK(c.post_ingress(*b, [&] {
+        if (in_b.fetch_add(1) != 0) b_overlap.fetch_add(1);
+        wait_for([&] { return release.load(); }, 5000ms);
+        in_b.fetch_sub(1);
+    }, [] {}));
+    for (int i = 0; i < 200; ++i)
+        CHECK(c.post_ingress(*a, [&, i] {
+            std::lock_guard<std::mutex> lk(mu);
+            ran.push_back(i);
+            if (i == 199) a_done = true;
+        }, [] {}));
+    for (int i = 0; i < 50; ++i)  // behind the held one, in order, never two at a time
+        CHECK(c.post_ingress(*b, [&, i] {
+            if (in_b.fetch_add(1) != 0) b_overlap.fetch_add(1);
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                ran.push_back(1000 + i);
+            }
+            in_b.fetch_sub(1);
+        }, [] {}));
+    CHECK(wait_for([&] { return a_done.load(); }));  // ran while b's worker was held
+    CHECK(!c.wait_quiescent(50ms));                    // b's items are unfinished work
+    release = true;
+    CHECK(c.wait_quiescent(2s));
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        std::vector<int> ra, rb;
+        for (int v : ran) (v < 1000 ? ra : rb).push_back(v);
+        CHECK(ra.size() == 200 && std::is_sorted(ra.begin(), ra.end()));
+        CHECK(rb.size() == 50 && std::is_sorted(rb.begin(), rb.end()));
+    }
+    CHECK(b_overlap == 0);
+    CHECK(c.deactivate() == fw::Result::ok);
+    CHECK(!c.post_ingress(*a, [] {}, [] {}));
+    c.shutdown();
+}
+
+// Over its depth a lane gives up the oldest waiting item (its dropped runs instead); the running one is not
+// counted, so depth items wait behind it
+TEST_CASE(ingress_lane_drops_the_oldest_over_its_depth) {
+    fw::Container c(input_graph(), {std::make_shared<FakeClock>(), {}});
+    CHECK(c.configure() == fw::Result::ok);
+    CHECK(c.activate() == fw::Result::ok);
+    auto l = c.ingress_lane(2);
+    std::mutex mu;
+    std::vector<int> ran, dropped;
+    std::atomic<bool> started{false}, release{false};
+    CHECK(c.post_ingress(*l, [&] {
+        started = true;
+        wait_for([&] { return release.load(); }, 5000ms);
+    }, [] {}));
+    CHECK(wait_for([&] { return started.load(); }));
+    for (int i = 1; i <= 4; ++i)
+        CHECK(c.post_ingress(*l, [&, i] {
+            std::lock_guard<std::mutex> lk(mu);
+            ran.push_back(i);
+        }, [&, i] {
+            std::lock_guard<std::mutex> lk(mu);
+            dropped.push_back(i);
+        }));
+    release = true;
+    CHECK(c.wait_quiescent(2s));
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK((ran == std::vector<int>{3, 4}));
+        CHECK((dropped == std::vector<int>{1, 2}));
+    }
+    c.shutdown();
+}
+
+// stamp: receive takes the time the ROS layer passes (taken when it arrived, before it waited for a worker)
+TEST_CASE(ros_input_receive_time_given) {
+    got.clear();
+    auto clock = std::make_shared<FakeClock>();
+    clock->t = 9000;
+    fw::Container c(input_graph(), {clock, {}});
+    CHECK(c.configure() == fw::Result::ok);
+    CHECK(c.activate() == fw::Result::ok);
+    CHECK(c.push_ros(1, payload(5), std::nullopt, fw::Time{4242}) == fw::PushResult::accepted);
+    CHECK(c.push_ros(1, payload(6), std::nullopt) == fw::PushResult::accepted);
+    CHECK(c.wait_quiescent(1s));
+    {
+        std::lock_guard<std::mutex> lk(got_mu);
+        std::sort(got.begin(), got.end());
+        CHECK((got == std::vector<std::pair<int, std::int64_t>>{{5, 4242}, {6, 9000}}));
+    }
+    CHECK(c.now().ns == 9000);
+    c.shutdown();
+}
+
 TEST_CASE(ros_outputs_publish_where_delivered) {
     // inc.y -> out.s on the worker after the handler; cam.u -> out.u directly (a relay on the receiving thread)
     fw::GraphSpec g;

@@ -445,6 +445,7 @@ struct RemoteInStats {
     std::uint64_t not_active = 0;    // arrived while the box was not active (deactivate)
     std::uint64_t type_mismatch = 0; // the content type differs from the expected one (block versions differ)
     std::uint64_t malformed = 0;     // envelope or content could not be deserialized
+    std::uint64_t dropped = 0;       // given up while waiting for a worker: the ingress lane was full (§8)
 };
 
 // ROS boundary topics (§4.7 §4.12 §5)
@@ -457,6 +458,7 @@ struct RosInStats {
     std::uint64_t not_active = 0;        // arrived while the box was not active
     std::uint64_t malformed = 0;         // could not be deserialized
     std::uint64_t qos_incompatible = 0;  // a publisher's QoS is incompatible with the subscription
+    std::uint64_t dropped = 0;           // given up while waiting for a worker: the ingress lane was full (§8)
 };
 
 struct RosOutStats {
@@ -639,7 +641,8 @@ struct RemoteEndpoint {
 };
 
 // Events the ROS boundary reports for a RemoteIn
-enum class RemoteEvent { lost, type_mismatch, malformed };
+// dropped: the ingress lane was full (post_ingress), the oldest waiting message was given up
+enum class RemoteEvent { lost, type_mismatch, malformed, dropped };
 
 // A ROS boundary port of this box (§4.7 §4.12): a ROS input block's output, subscribed, or a ROS output block's
 // input, published. Indices are stable from configure to cleanup.
@@ -657,7 +660,7 @@ struct RosEndpoint {
     bool tf = false;  // a tf_out port: published inside a TFMessage on /tf or /tf_static (topic), shared per box
 };
 
-enum class RosEvent { malformed, qos_incompatible };
+enum class RosEvent { malformed, qos_incompatible, dropped };
 
 // A ROS service block of this box (§4.7); indices are stable from configure to cleanup
 struct RosServiceEndpoint {
@@ -699,6 +702,9 @@ struct TapRecording {
     };
     std::vector<Attachment> attachments;  // the graph file, the trees, the manifest fragment
 };
+
+// The ROS boundary's ingress (§8 ROS 邊界的執行緒): one per subscription, made by Container::ingress_lane
+class IngressLane;
 
 class Container {
 public:
@@ -798,7 +804,19 @@ public:
     std::vector<RosEndpoint> ros_outputs() const;
     // Delivers a message received on a ROS input. header_stamp: the message's header.stamp (types with a header);
     // the envelope stamp follows the port's RosStamp setting (§4.3).
-    PushResult push_ros(std::size_t ros_in, std::shared_ptr<void> payload, std::optional<Time> header_stamp);
+    // received: when it arrived (stamp: receive / header_or_receive); none: now.
+    PushResult push_ros(std::size_t ros_in, std::shared_ptr<void> payload, std::optional<Time> header_stamp,
+                        std::optional<Time> received = std::nullopt);
+    // The box's ROS clock (Options::clock)
+    Time now() const;
+    // The ROS boundary's ingress (§8 ROS 邊界的執行緒): what a subscription received (deserialize, then push_remote
+    // or push_ros) runs on the box's workers, in the order posted, one item at a time per lane; different lanes
+    // run in parallel. A lane is made per subscription at configure and used until cleanup.
+    std::shared_ptr<IngressLane> ingress_lane(std::size_t depth);
+    // Queues work behind the lane's earlier items. It counts as unfinished work (§4.3 quiescent) until it ran.
+    // false when the box is not active: nothing was queued. With depth items waiting, the oldest is given up: its
+    // `dropped` runs instead of its work, on the calling thread.
+    bool post_ingress(IngressLane& lane, std::function<void()> work, std::function<void()> dropped);
     // qos_incompatible also reports the boundary block degraded, with detail (the offending QoS policy)
     void note_ros_in(std::size_t ros_in, RosEvent e, const std::string& detail = {});
     void note_ros_out(std::size_t ros_out, RosEvent e, const std::string& detail = {});

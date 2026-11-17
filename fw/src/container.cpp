@@ -41,6 +41,7 @@
 #include "sync_match.hpp"
 #include "tap_ring.hpp"
 #include "threads.hpp"
+#include "wake.hpp"
 
 namespace fw {
 namespace detail {
@@ -362,12 +363,12 @@ struct RemoteOutRt {
 };
 
 struct RemoteInRt {
-    internal::Counter received, lost, not_active, type_mismatch, malformed;
+    internal::Counter received, lost, not_active, type_mismatch, malformed, dropped;
 };
 
 // ROS boundary ports (§4.7 §4.12)
 struct RosInRt {
-    internal::Counter received, zero_stamp, not_active, malformed, qos_incompatible;
+    internal::Counter received, zero_stamp, not_active, malformed, qos_incompatible, dropped;
     std::atomic<bool> zero_logged{false};
 };
 
@@ -711,7 +712,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::atomic<std::size_t> tq_pending{0};      // queued or being written: unfinished work (§4.3 idle)
     std::atomic<std::uint64_t> tq_discard{0};    // items queued before this position are dropped (deactivate)
     std::mutex tq_mu;
-    std::condition_variable tq_cv;    // items, stop
+    internal::Wake tq_wake;           // items, stop: senders wake the tap thread without a lock (wake.hpp)
     std::mutex tq_idle_mu;            // waiters for tq_idle only (the tap thread never holds it)
     std::condition_variable tq_idle;  // nothing queued or being written
     bool tq_stop = false;
@@ -903,11 +904,12 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     void warn_remote_loss(std::size_t remote_in) const {
         if (remote_in >= model.remote_in.size() || model.remote_in[remote_in].latest) return;
         auto rin = std::atomic_load(&this->rin);
-        std::uint64_t way = 0, away = 0, queues = 0;
+        std::uint64_t way = 0, away = 0, queues = 0, ingress = 0;
         if (remote_in < rin->size()) {
             const auto& r = (*rin)[remote_in];
             way = r.lost.get();
             away = r.not_active.get() + r.type_mismatch.get() + r.malformed.get();
+            ingress = r.dropped.get();
         }
         std::string where;
         for (const auto& t : model.remote_in_targets[remote_in]) {
@@ -918,7 +920,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             queues += d;
             where += std::string(where.empty() ? "" : ", ") + tb.name + "." + tb.in[t.port].name + " " + std::to_string(d);
         }
-        const auto total = way + away + queues;
+        const auto total = way + away + ingress + queues;
         if (total == 0) return;
         std::string parts;
         auto part = [&parts](std::uint64_t n, const std::string& what) {
@@ -926,6 +928,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         };
         part(way, "lost on the way (sequence gaps, or not arrived within eos_timeout)");
         part(away, "turned away (box not active, wrong type or malformed)");
+        part(ingress, "dropped at the ROS boundary (waiting for a worker; more workers would take them)");
         part(queues, "dropped by full input queues (" + where + ")");
         emit(Severity::warning, "input " + model.remote_in[remote_in].topic + " ended; box '" + box_name + "' lost " +
                                     std::to_string(total) + " of its message(s) (received " +
@@ -3787,7 +3790,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         tq_pending.fetch_add(1);  // before the item is visible: idle never misses it
         if (tq.push({&t, msg, rec, pub, str})) {
             t.queued.add();
-            tq_cv.notify_one();  // without tq_mu: the tap thread also wakes on a short timeout
+            tq_wake.notify();  // without tq_mu, never waits
             return;
         }
         finish_tap_item();
@@ -3814,7 +3817,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         SteadyTime next_tick = Steady::now();
         bool tick_logged = false;
         for (;;) {
-            if (tap_tick) {  // between messages, also while none come (the wait below is short)
+            if (tap_tick) {  // between messages, also while none come (the wait below ends at next_tick)
                 const SteadyTime now = Steady::now();
                 if (now >= next_tick) {
                     next_tick = now + std::chrono::milliseconds(100);
@@ -3844,10 +3847,18 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 finish_tap_item();
                 continue;
             }
-            std::unique_lock<std::mutex> lk(tq_mu);
-            if (tq_stop && tq_pending.load(std::memory_order_acquire) == 0) return;  // stopping and drained
-            // A sender's notify can come between this check and the wait: the timeout bounds that delay
-            tq_cv.wait_for(lk, std::chrono::milliseconds(5), [this] { return tq_stop || tq.ready(); });
+            {
+                std::lock_guard<std::mutex> lk(tq_mu);
+                if (tq_stop && tq_pending.load(std::memory_order_acquire) == 0) return;  // stopping and drained
+            }
+            // Asleep until an item, the stop or the next tick: no polling (a sender's wake is never lost, wake.hpp)
+            std::optional<SteadyTime> until;
+            if (tap_tick) until = next_tick;
+            tq_wake.wait([this] {
+                if (tq.ready()) return true;
+                std::lock_guard<std::mutex> lk(tq_mu);
+                return tq_stop;
+            }, until);
         }
     }
 
@@ -4095,7 +4106,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             std::lock_guard<std::mutex> lk(tq_mu);
             tq_stop = true;
         }
-        tq_cv.notify_all();
+        tq_wake.post();
         if (tap_thread.joinable()) tap_thread.join();
     }
 
@@ -5801,6 +5812,82 @@ PushResult Container::push_remote(std::size_t remote_in, AnyMsg msg) {
     return PushResult::accepted;
 }
 
+// ---- the ROS boundary's ingress (§8 ROS 邊界的執行緒) ----
+// One lane per subscription: items run on the box's workers in the order posted, one at a time, at most
+// kIngressRun in a row before the lane goes to the back of the pool (as a block that keeps finding work, §4.3)
+class IngressLane : public std::enable_shared_from_this<IngressLane> {
+public:
+    IngressLane(std::shared_ptr<Container::Core> core, std::size_t depth) : core_(std::move(core)), depth_(std::max<std::size_t>(depth, 1)) {}
+
+    bool post(std::function<void()> work, std::function<void()> dropped) {
+        auto& c = *core_;
+        if (!c.sources_on) return false;
+        std::function<void()> gone;
+        bool start = false;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (q_.size() >= depth_) {  // the newest takes the oldest one's place (and its unfinished count)
+                gone = std::move(q_.front().dropped);
+                q_.pop_front();
+            } else {
+                c.outstanding.fetch_add(1);  // before it is visible: quiescence never misses it
+            }
+            q_.push_back({std::move(work), std::move(dropped)});
+            if (!running_) running_ = start = true;
+        }
+        if (gone) gone();
+        if (start) c.pool.post([self = shared_from_this()] { self->run(); });
+        return true;
+    }
+
+private:
+    static constexpr int kIngressRun = 16;
+    struct Item {
+        std::function<void()> work, dropped;
+    };
+
+    void run() {
+        auto& c = *core_;
+        for (int n = 0;; ++n) {
+            Item it;
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                if (q_.empty()) {
+                    running_ = false;
+                    return;
+                }
+                if (n == kIngressRun) {
+                    c.pool.post([self = shared_from_this()] { self->run(); });
+                    return;
+                }
+                it = std::move(q_.front());
+                q_.pop_front();
+            }
+            try {
+                it.work();
+            } catch (...) {  // the ROS layer's work reports its own failures; nothing may escape a worker
+            }
+            c.finished_one();
+        }
+    }
+
+    std::shared_ptr<Container::Core> core_;
+    const std::size_t depth_;
+    std::mutex mu_;
+    std::deque<Item> q_;
+    bool running_ = false;  // a task of this lane is in the pool or running
+};
+
+std::shared_ptr<IngressLane> Container::ingress_lane(std::size_t depth) {
+    return std::make_shared<IngressLane>(core_, depth);
+}
+
+bool Container::post_ingress(IngressLane& lane, std::function<void()> work, std::function<void()> dropped) {
+    return lane.post(std::move(work), std::move(dropped));
+}
+
+Time Container::now() const { return core_->clock->now(); }
+
 void Container::note_remote(std::size_t remote_in, RemoteEvent e, std::uint64_t n) {
     auto rin = std::atomic_load(&core_->rin);
     if (remote_in >= rin->size()) return;
@@ -5809,10 +5896,12 @@ void Container::note_remote(std::size_t remote_in, RemoteEvent e, std::uint64_t 
         case RemoteEvent::lost: r.lost.add(n); break;
         case RemoteEvent::type_mismatch: r.type_mismatch.add(n); break;
         case RemoteEvent::malformed: r.malformed.add(n); break;
+        case RemoteEvent::dropped: r.dropped.add(n); break;
     }
 }
 
-PushResult Container::push_ros(std::size_t ros_in, std::shared_ptr<void> payload, std::optional<Time> header_stamp) {
+PushResult Container::push_ros(std::size_t ros_in, std::shared_ptr<void> payload, std::optional<Time> header_stamp,
+                               std::optional<Time> received) {
     auto& c = *core_;
     auto stats = std::atomic_load(&c.rosin);
     auto count = [&](internal::Counter RosInRt::*field) {
@@ -5848,8 +5937,8 @@ PushResult Container::push_ros(std::size_t ros_in, std::shared_ptr<void> payload
             }
             stamp = *header_stamp;
             break;
-        case RosStamp::header_or_receive: stamp = zero ? c.clock->now() : *header_stamp; break;
-        default: stamp = c.clock->now(); break;
+        case RosStamp::header_or_receive: stamp = zero ? (received ? *received : c.clock->now()) : *header_stamp; break;
+        default: stamp = received ? *received : c.clock->now(); break;
     }
     rs.received.add();
     const auto& ref = c.model.ros_in_ref[ros_in];
@@ -5864,6 +5953,10 @@ void Container::note_ros_in(std::size_t ros_in, RosEvent e, const std::string& d
     auto& r = (*s)[ros_in];
     if (e == RosEvent::malformed) {
         r.malformed.add();
+        return;
+    }
+    if (e == RosEvent::dropped) {
+        r.dropped.add();
         return;
     }
     r.qos_incompatible.add();
@@ -6371,7 +6464,7 @@ BoxStats Container::stats() const {
         for (std::size_t i = 0; i < rin->size() && i < c.model.remote_in.size(); ++i) {
             const auto& r = (*rin)[i];
             s.remote_in.push_back({c.model.remote_in[i].topic, c.model.remote_in[i].latest, r.received.get(), r.lost.get(), r.not_active.get(),
-                                   r.type_mismatch.get(), r.malformed.get()});
+                                   r.type_mismatch.get(), r.malformed.get(), r.dropped.get()});
         }
     }
     {
@@ -6380,7 +6473,7 @@ BoxStats Container::stats() const {
             const auto& r = (*ri)[i];
             const auto& ep = c.model.ros_in[i];
             s.ros_in.push_back({ep.block, ep.port, ep.topic, r.received.get(), r.zero_stamp.get(), r.not_active.get(),
-                                r.malformed.get(), r.qos_incompatible.get()});
+                                r.malformed.get(), r.qos_incompatible.get(), r.dropped.get()});
         }
         auto ro = std::atomic_load(&c.rosout);
         for (std::size_t i = 0; i < ro->size() && i < c.model.ros_out.size(); ++i) {
