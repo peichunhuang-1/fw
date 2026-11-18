@@ -193,7 +193,11 @@ std::string run_boxes(const fw::GraphSpec& g, const std::vector<std::string>& na
     go = false;
     {
         std::vector<Node> nodes;
-        for (const auto& name : names) nodes.push_back(std::make_shared<fw::ros::BoxNode>(g, name));
+        // FW_TEST_PROFILE=prod: over the shared memory link (§4.3 同機快速連線; ctest ros_eos_fuzz_shm)
+        const char* profile = std::getenv("FW_TEST_PROFILE");
+        auto spec = g;
+        spec.profile = profile && std::string(profile) == "prod" ? fw::Profile::prod : fw::Profile::dev;
+        for (const auto& name : names) nodes.push_back(std::make_shared<fw::ros::BoxNode>(spec, name));
         Spinner spin(nodes);
         for (const auto& n : nodes)
             expect(n->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE, "a box does not configure");
@@ -212,10 +216,11 @@ std::string run_boxes(const fw::GraphSpec& g, const std::vector<std::string>& na
             // A service does not wait: the data starts once every topic has its publisher and subscriptions
             expect(wait_until([&] {
                        for (const auto& n : nodes) {
+                           if (!n->links_attached()) return false;
                            for (const auto& o : n->box().remote_outputs())
-                               if (n->count_subscribers(o.topic) == 0) return false;
+                               if (o.over_ros && n->count_subscribers(o.topic) == 0) return false;
                            for (const auto& i : n->box().remote_inputs())
-                               if (n->count_publishers(i.topic) == 0) return false;
+                               if (i.link == fw::Link::ros && n->count_publishers(i.topic) == 0) return false;
                        }
                        return true;
                    }, 10s),

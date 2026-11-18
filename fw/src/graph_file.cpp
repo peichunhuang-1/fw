@@ -466,6 +466,7 @@ private:
             std::vector<std::string> to;
             std::optional<QosOverride> qos;
             std::optional<QueueOverride> queue;
+            std::optional<Link> link;
             if (e.IsScalar()) {
                 const std::string s = e.Scalar();
                 const auto arrow = s.find("->");
@@ -487,7 +488,7 @@ private:
                 }
             } else {
                 bool has_from = false, has_to = false;
-                for (const auto& [k, x] : entries(e, "an edge", {"from", "to", "qos", "queue"})) {
+                for (const auto& [k, x] : entries(e, "an edge", {"from", "to", "qos", "queue", "link"})) {
                     if (k == "from") {
                         if (auto s = scalar(x, "edge from")) {
                             from = *s;
@@ -503,6 +504,8 @@ private:
                         }
                     } else if (k == "queue") {
                         queue = queue_value(x, "edge queue");
+                    } else if (k == "link") {  // §4.3 同機快速連線
+                        if (auto l = choice(x, "edge link", {"shm", "ros"})) link = *l == "shm" ? Link::shm : Link::ros;
                     } else {
                         QosOverride q;
                         for (const auto& [qk, qx] : entries(x, "edge qos", {"reliability", "depth"})) {
@@ -531,6 +534,11 @@ private:
                              "write port); set a block's input queue in the block's queue:");
                 else
                     g.edges.back().queue = queue;
+                if (link && (from.find("://") != std::string::npos || t.find("://") != std::string::npos))
+                    error(e, "edge '" + from + " -> " + t + "': link applies to connections between boxes, not to a "
+                             "URI (§4.3)");
+                else
+                    g.edges.back().link = link;
             }
         }
     }

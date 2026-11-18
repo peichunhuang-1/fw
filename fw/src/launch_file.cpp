@@ -37,7 +37,7 @@ double launch_stop_seconds(const BoxSpec& box) {
     return std::chrono::duration<double>(box.stop_timeout).count() + 5.0;
 }
 
-std::string launch_file(const GraphFile& graph, const std::string& launch_path) {
+std::string launch_file(const GraphFile& graph, const std::string& launch_path, Profile profile) {
     namespace fs = std::filesystem;
     const fs::path graph_abs = fs::absolute(graph.path).lexically_normal();
     const fs::path launch_dir = fs::absolute(launch_path).lexically_normal().parent_path();
@@ -57,13 +57,15 @@ std::string launch_file(const GraphFile& graph, const std::string& launch_path) 
       << "# One fw_container per process box; fw_container refuses to start if the graph no longer matches.\n"
       << "import atexit\nimport os\nimport time\n\n"
       << "from launch import LaunchDescription\n"
-      << "from launch.actions import EmitEvent, ExecuteProcess, RegisterEventHandler\n"
+      << "from launch.actions import DeclareLaunchArgument, EmitEvent, ExecuteProcess, RegisterEventHandler\n"
       << "from launch.event_handlers import OnProcessExit\n"
       << "from launch.events import Shutdown\n"
-      << "from launch.substitutions import FindExecutable\n\n"
+      << "from launch.substitutions import FindExecutable, LaunchConfiguration\n\n"
       << "GRAPH = os.path.join(os.path.dirname(os.path.abspath(__file__)), " << py(rel) << ")\n"
       << "GRAPH_SHA256 = " << py(graph.sha256) << "\n"
       << "JOB = " << (job ? "True" : "False") << "  # mode: " << (job ? "job" : "service") << "\n"
+      << "# fw launch --profile; ros2 launch <this file> profile:=dev|prod overrides it (fw §4.3 同機快速連線)\n"
+      << "PROFILE = " << py(to_string(profile)) << "\n"
       << "RUNS = os.path.join(os.path.dirname(os.path.abspath(__file__)), " << py(runs) << ")\n"
       << "GRAPH_NAME = " << py(stem.string().empty() ? std::string("graph") : stem.string()) << "\n\n\n"
       << "def _session():\n"
@@ -89,7 +91,7 @@ std::string launch_file(const GraphFile& graph, const std::string& launch_path) 
       << "    # SIGINT asks the box to stop; it drains within its stop_timeout before launch escalates to SIGTERM\n"
       << "    return ExecuteProcess(\n"
       << "        cmd=[FindExecutable(name='fw_container'), '--graph', GRAPH, '--box', name, '--autostart',\n"
-      << "             '--graph-sha256', GRAPH_SHA256],\n"
+      << "             '--graph-sha256', GRAPH_SHA256, '--profile', LaunchConfiguration('profile')],\n"
       << "        name='fw_container_' + name, output='screen', additional_env={'FW_SESSION': session},\n"
       << "        sigterm_timeout=stop_seconds, sigkill_timeout='5.0')\n\n\n"
       << "def _exited(event, context):\n"
@@ -108,8 +110,11 @@ std::string launch_file(const GraphFile& graph, const std::string& launch_path) 
     for (const auto& [box, spec] : graph.spec.boxes)
         o << "        _box(" << py(box) << ", " << py(seconds(launch_stop_seconds(spec))) << ", session),\n";
     o << "    ]\n"
-      << "    return LaunchDescription(boxes + [RegisterEventHandler(OnProcessExit(target_action=b, on_exit=_exited))\n"
-      << "                                      for b in boxes])\n";
+      << "    profile = DeclareLaunchArgument('profile', default_value=PROFILE, choices=['dev', 'prod'],\n"
+      << "                                    description='cross-box connections without a link: dev over DDS, prod over '\n"
+      << "                                                'shared memory')\n"
+      << "    return LaunchDescription([profile] + boxes +\n"
+      << "                             [RegisterEventHandler(OnProcessExit(target_action=b, on_exit=_exited)) for b in boxes])\n";
     return o.str();
 }
 

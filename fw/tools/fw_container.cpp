@@ -1,6 +1,9 @@
 // fw_container (§5): runs one process box of a graph file as a ROS 2 LifecycleNode.
 //
-//   fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>]
+//   fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [--profile dev|prod]
+//
+// --profile (§4.3 同機快速連線): how the box's cross-box connections without a link of their own travel, dev
+// (default) over DDS, prod over the shared memory link; every box of a run takes the same one.
 //
 // --graph-sha256 (from a launch file written by fw launch): the graph must still be the one the launch file was
 // made from; otherwise the box does not start (a box added since would silently not run).
@@ -177,6 +180,7 @@ int supervise(int argc, char** argv, const std::string& graph_path, const std::s
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
         }
         child_pid = 0;
+        fw::ros::remove_shm_segments(box, pid);  // its shared memory links (§4.3), however it ended
         reader.join();  // the socket closes with the child (anything it started closes inherited descriptors)
         close(sv[0]);
 
@@ -241,7 +245,8 @@ const char* state_name(std::uint8_t id) {
 }
 
 int usage() {
-    std::fprintf(stderr, "usage: fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>]\n");
+    std::fprintf(stderr, "usage: fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] "
+                         "[--profile dev|prod]\n");
     return 2;
 }
 
@@ -294,6 +299,7 @@ private:
 int main(int argc, char** argv) {
     std::string graph_path, box, expected_sha, child_target;
     bool autostart = false, child = false;
+    fw::Profile profile = fw::Profile::dev;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--child" && i + 1 < argc) {  // internal: the inner process, with the outer process's socket
@@ -304,7 +310,14 @@ int main(int argc, char** argv) {
         else if (a == "--box" && i + 1 < argc) box = argv[++i];
         else if (a == "--autostart") autostart = true;
         else if (a == "--graph-sha256" && i + 1 < argc) expected_sha = argv[++i];
-        else if (a == "--ros-args") break;  // ROS arguments follow (remapping, log level)
+        else if (a == "--profile" && i + 1 < argc) {
+            const std::string p = argv[++i];
+            if (p != "dev" && p != "prod") {
+                std::fprintf(stderr, "error: fw_container: --profile is dev or prod, not '%s'\n", p.c_str());
+                return usage();
+            }
+            profile = p == "prod" ? fw::Profile::prod : fw::Profile::dev;
+        } else if (a == "--ros-args") break;  // ROS arguments follow (remapping, log level)
         else return usage();
     }
     if (graph_path.empty() || box.empty()) return usage();
@@ -361,7 +374,9 @@ int main(int argc, char** argv) {
 
     rclcpp::NodeOptions options;
     options.parameter_overrides({rclcpp::Parameter("use_sim_time", gf.use_sim_time)});
-    auto node = std::make_shared<fw::ros::BoxNode>(gf.spec, box, options);
+    auto spec = gf.spec;
+    spec.profile = profile;
+    auto node = std::make_shared<fw::ros::BoxNode>(std::move(spec), box, options);
     {
         const auto report = node->box().validate();  // the whole graph (appendix C)
         print_all("warning: ", report.warnings);

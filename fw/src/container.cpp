@@ -660,6 +660,9 @@ const char* to_string(HealthSource s) {
     return "unknown";
 }
 
+const char* to_string(Link l) { return l == Link::shm ? "shm" : "ros"; }
+const char* to_string(Profile p) { return p == Profile::prod ? "prod" : "dev"; }
+
 const char* to_string(Health h) {
     switch (h) {
         case Health::ok: return "ok";
@@ -727,7 +730,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::shared_ptr<std::vector<RosInRt>> rosin = std::make_shared<std::vector<RosInRt>>();
     std::shared_ptr<std::vector<RosOutRt>> rosout = std::make_shared<std::vector<RosOutRt>>();
     std::vector<std::unique_ptr<BlockRt>> blocks;
-    LifecycleState state = LifecycleState::unconfigured;
+    // Changed under lifecycle_mu; atomic so that state_now() can read it while a transition runs
+    std::atomic<LifecycleState> state{LifecycleState::unconfigured};
     std::mutex lifecycle_mu;
 
     WorkerPool pool;
@@ -5435,6 +5439,8 @@ LifecycleState Container::state() const {
     return core_->state;
 }
 
+LifecycleState Container::state_now() const { return core_->state.load(); }
+
 Result Container::configure() {
     auto& c = *core_;
     std::lock_guard<std::mutex> lk(c.lifecycle_mu);
@@ -5903,6 +5909,15 @@ void Container::note_remote(std::size_t remote_in, RemoteEvent e, std::uint64_t 
         case RemoteEvent::malformed: r.malformed.add(n); break;
         case RemoteEvent::dropped: r.dropped.add(n); break;
     }
+}
+
+void Container::remote_link_state(std::size_t remote_in, bool ok, const std::string& message) {
+    auto& c = *core_;
+    std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
+    if (remote_in >= c.model.remote_in_targets.size()) return;
+    for (const auto& t : c.model.remote_in_targets[remote_in])
+        if (t.block < c.blocks.size())
+            c.set_health(*c.blocks[t.block], HealthSource::ros, ok ? Health::ok : Health::error, ok ? std::string() : message);
 }
 
 PushResult Container::push_ros(std::size_t ros_in, std::shared_ptr<void> payload, std::optional<Time> header_stamp,

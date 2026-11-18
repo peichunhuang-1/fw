@@ -17,6 +17,8 @@ from geometry_msgs.msg import PoseStamped
 from rclpy.qos import QoSProfile
 
 fw, fw_container, build_dir, scratch = sys.argv[1:5]
+# FW_TEST_PROFILE=prod (ctest <name>_shm): the boxes run over the shared memory link (§4.3 同機快速連線)
+PROFILE = ["--profile", os.environ["FW_TEST_PROFILE"]] if os.environ.get("FW_TEST_PROFILE") else []
 failures = []
 
 
@@ -69,7 +71,7 @@ if r.returncode == 0:
     check("fw/Gate" in builtin and builtin["fw/Gate"]["outputs"][0]["type"] == "T", "built-in blocks: %s" % list(builtin))
 
 # Two processes, data through both
-procs = [subprocess.Popen([fw_container, "--graph", graph, "--box", b, "--autostart"], env=env,
+procs = [subprocess.Popen([fw_container] + PROFILE + ["--graph", graph, "--box", b, "--autostart"], env=env,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for b in ("front", "back")]
 rclpy.init()
 node = rclpy.create_node("fw_container_test")
@@ -106,7 +108,7 @@ for p, b in zip(procs, ("front", "back")):
 # Errors: graph (with line:col), unknown block type, unknown box, duplicate block names across packages
 bad = os.path.join(project, "graphs", "bad.graph.yaml")
 open(bad, "w").write("version: 1\nros_distro: humble\nboxes:\n  front:\n    worker: 2\n")
-r = subprocess.run([fw_container, "--graph", bad, "--box", "front"], capture_output=True, text=True, env=env)
+r = subprocess.run([fw_container] + PROFILE + ["--graph", bad, "--box", "front"], capture_output=True, text=True, env=env)
 check(r.returncode == 1 and "bad.graph.yaml:5:5: unknown key 'worker' in box 'front' (did you mean 'workers'?)" in r.stderr,
       "bad graph: %d %s" % (r.returncode, r.stderr))
 missing = os.path.join(project, "graphs", "missing.graph.yaml")
@@ -114,9 +116,9 @@ open(missing, "w").write("version: 1\nros_distro: humble\nboxes:\n  a:\n    bloc
 r = subprocess.run([fw, "check", missing], capture_output=True, text=True, env=env)
 check(r.returncode == 1 and "block type 'no_such_block' is in no package's manifest (searched: " in r.stderr
       and "fw_sample_ros" in r.stderr, "missing block: %s" % r.stderr)
-r = subprocess.run([fw_container, "--graph", graph, "--box", "nope"], capture_output=True, text=True, env=env)
+r = subprocess.run([fw_container] + PROFILE + ["--graph", graph, "--box", "nope"], capture_output=True, text=True, env=env)
 check(r.returncode == 1 and "no box 'nope'" in r.stderr, "unknown box: %s" % r.stderr)
-r = subprocess.run([fw_container, "--graph", graph], capture_output=True, text=True, env=env)
+r = subprocess.run([fw_container] + PROFILE + ["--graph", graph], capture_output=True, text=True, env=env)
 check(r.returncode == 2 and "usage" in r.stderr, "usage")
 
 dup = os.path.join(scratch, "dup")

@@ -386,6 +386,35 @@ TEST_CASE(launch_file_text) {
               job.find("RegisterEventHandler(OnProcessExit(target_action=b, on_exit=_exited))") != std::string::npos &&
               job.find("Shutdown(reason=") != std::string::npos);
     }
+    // The profile (§4.3 同機快速連線): a launch argument for every box, its default the one fw launch was given
+    CHECK(has_text("PROFILE = 'dev'") && has_text("'--profile', LaunchConfiguration('profile')") &&
+          has_text("DeclareLaunchArgument('profile', default_value=PROFILE, choices=['dev', 'prod']"));
+    const auto prod = fw::launch_file(*r.graph, (p.root / "graphs" / "live.launch.py").string(), fw::Profile::prod);
+    CHECK(prod.find("PROFILE = 'prod'") != std::string::npos);
+}
+
+TEST_CASE(edge_link) {  // §4.3 同機快速連線
+    Project p;
+    const std::string head = "version: 1\nros_distro: humble\nboxes:\n  a: {}\n  b: {}\nedges:\n";
+    {
+        const auto r = fw::parse_graph_text(head + "  - { from: x.y, to: z.w, link: shm }\n  - { from: x.y, to: z.v, link: ros }\n"
+                                                   "  - { from: x.y, to: z.u }\n  - x.y -> z.t\n",
+                                            p.graph("link.graph.yaml"));
+        CHECK(r.graph);
+        if (r.graph) {
+            const auto& e = r.graph->spec.edges;
+            CHECK(e.size() == 4 && e[0].link == fw::Link::shm && e[1].link == fw::Link::ros && !e[2].link && !e[3].link);
+            CHECK(r.graph->spec.profile == fw::Profile::dev);  // not the graph file's: fw_container --profile
+        }
+    }
+    {
+        const auto r = fw::parse_graph_text(head + "  - { from: x.y, to: z.w, link: fast }\n", p.graph("bad.graph.yaml"));
+        CHECK(!r.graph && !r.errors.empty() && r.errors[0].find("link") != std::string::npos);
+    }
+    {
+        const auto r = fw::parse_graph_text(head + "  - { from: config://x.yaml, to: z.params, link: shm }\n", p.graph("uri.graph.yaml"));
+        CHECK(!r.graph && !r.errors.empty() && r.errors[0].find("not to a URI") != std::string::npos);
+    }
 }
 
 int main() { return fwtest::run_all(); }

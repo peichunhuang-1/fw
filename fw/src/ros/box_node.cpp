@@ -14,6 +14,7 @@
 #include "fw/ros/envelope.hpp"
 #include "fw/ros/service.hpp"
 #include "fw/ros/tap_recorder.hpp"
+#include "shm_ring.hpp"
 
 namespace fw::ros {
 namespace {
@@ -94,6 +95,20 @@ void to_message(void* ctx, const std::uint8_t* data, std::size_t size) {
     raw.buffer_length = size;
 }
 
+// The ring reader of an input: one per subscription the box would have (§4.3 同機快速連線)
+std::string reader_key(const std::string& box, bool latest) { return box + (latest ? "#latest" : "#stream"); }
+
+// The source box of a cross-box topic /fw/<box>/<block>/<port>
+std::string source_box(const std::string& topic) {
+    const auto a = topic.find('/', 1), b = a == std::string::npos ? a : topic.find('/', a + 1);
+    return b == std::string::npos ? std::string() : topic.substr(a + 1, b - a - 1);
+}
+
+// A shared memory link that cannot be made: configure fails with the reason, without the fw_msgs hint
+struct ShmError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
 }  // namespace
 
 bool declares_restart_process(const GraphSpec& g, const std::string& box) {
@@ -105,6 +120,8 @@ bool declares_restart_process(const GraphSpec& g, const std::string& box) {
     }
     return false;
 }
+
+void remove_shm_segments(const std::string& box, int pid) { shm::remove_segments_of(box, static_cast<pid_t>(pid)); }
 
 BoxNode::BoxNode(GraphSpec graph, std::string box, const rclcpp::NodeOptions& options)
     : BoxNode(Prepared{declares_restart_process(graph, box), std::move(graph)}, std::move(box),
@@ -174,6 +191,7 @@ void BoxNode::publish_clock(Time t) {
 std::string BoxNode::receivers_missing() {
     std::string missing;
     auto check = [&](const auto& pub, const std::string& topic, const std::vector<std::string>& boxes, rclcpp::DurabilityPolicy durability) {
+        if (boxes.empty()) return;
         std::vector<rclcpp::TopicEndpointInfo> infos;
         try {
             infos = get_subscriptions_info_by_topic(topic);
@@ -195,7 +213,15 @@ std::string BoxNode::receivers_missing() {
     };
     std::vector<std::string> all;
     for (const auto& o : outs_) {
-        check(o->pub, o->ep.topic, o->ep.receivers, rclcpp::DurabilityPolicy::Volatile);
+        // Over the shared memory link a receiver is ready once it attached to the ring (§4.3 同機快速連線)
+        std::vector<std::string> over_dds;
+        for (const auto& b : o->ep.receivers) {
+            const auto key = reader_key(b, false);
+            const bool shm = std::find(o->ep.shm_readers.begin(), o->ep.shm_readers.end(), key) != o->ep.shm_readers.end();
+            if (!shm) over_dds.push_back(b);
+            else if (!o->ring->attached(key)) missing += (missing.empty() ? "" : ", ") + b + " (" + o->ep.topic + ", shared memory)";
+        }
+        if (o->pub) check(o->pub, o->ep.topic, over_dds, rclcpp::DurabilityPolicy::Volatile);
         for (const auto& b : o->ep.receivers)
             if (std::find(all.begin(), all.end(), b) == all.end()) all.push_back(b);
     }
@@ -233,7 +259,15 @@ void BoxNode::wait_acknowledged() {
         }
     };
     for (const auto& o : outs_)
-        if (!o->ep.receivers.empty()) acked(*o->pub, o->ep.topic);
+        if (o->pub && !o->ep.receivers.empty()) acked(*o->pub, o->ep.topic);
+    for (const auto& o : outs_) {  // the shared memory link: each attached reader took everything (§4.3)
+        if (!o->ring) continue;
+        while (!o->ring->all_taken() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (!o->ring->all_taken())
+            RCLCPP_WARN(get_logger(), "%s: a receiver did not take what was sent within eos_timeout (shared memory)",
+                        o->ep.topic.c_str());
+    }
     if (flow_pub_) acked(*flow_pub_, "/fw/" + box_.box() + "/flow");
 }
 
@@ -248,7 +282,8 @@ void BoxNode::publish_flow() {
     std::vector<FlowOutputState> outs;
     for (const auto& o : outs_) {
         std::lock_guard<std::mutex> ol(o->mu);  // seq follows the publish order
-        outs.push_back({o->ep.topic, o->ended, o->seq, process_run_id()});
+        outs.push_back({o->ep.topic, o->ended, o->seq, process_run_id(), o->pub != nullptr,
+                        o->ring ? o->ring->name() : std::string()});
     }
     rclcpp::SerializedMessage m;
     encode_flow(m, box_.box(), outs);
@@ -269,11 +304,141 @@ void BoxNode::on_flow(const std::string& source, const rclcpp::SerializedMessage
         apply_flow(source, ended);
     }
     for (auto i : ended) box_.remote_input_ended(i);  // without flow_mu_: it may end our outputs (publish_flow)
+    check_links(source);
+    std::vector<std::shared_ptr<In>> shm_ins;  // the sender may name a new ring (it restarted)
+    {
+        std::lock_guard<std::mutex> lk(flow_mu_);
+        for (const auto& in : ins_)
+            if (in->ep.link == Link::shm && source_box(in->ep.topic) == source) shm_ins.push_back(in);
+    }
+    for (const auto& in : shm_ins) attach_shm(in);
+}
+
+// The data executor thread: does the sender send each of our inputs from it the way this box takes it? Boxes run
+// with different profiles otherwise (§4.3 同機快速連線); the blocks it feeds are in error until it does
+void BoxNode::check_links(const std::string& source) {
+    std::vector<std::pair<std::shared_ptr<In>, std::string>> verdicts;  // input, why not (empty: it does)
+    {
+        std::lock_guard<std::mutex> lk(flow_mu_);
+        const auto it = flows_.find(source);
+        if (it == flows_.end()) return;
+        for (const auto& in : ins_) {
+            if (source_box(in->ep.topic) != source) continue;
+            for (const auto& st : it->second) {
+                if (st.topic != in->ep.topic) continue;
+                const bool ok = in->ep.link == Link::shm ? !st.ring.empty() : st.over_ros;
+                verdicts.push_back({in, ok ? std::string() : std::string("box '") + source + "' sends " + st.topic +
+                                                                 (st.over_ros ? " over DDS" : " over the shared memory link") +
+                                                                 ", but box '" + box_.box() + "' takes it " +
+                                                                 (in->ep.link == Link::shm ? "over the shared memory link"
+                                                                                           : "over DDS") +
+                                                                 ": the boxes run with different profiles (fw_container "
+                                                                 "--profile, §4.3); nothing arrives"});
+            }
+        }
+    }
+    for (auto& [in, why] : verdicts) {
+        if (!why.empty() && !in->link_bad) {
+            in->link_bad = true;
+            RCLCPP_ERROR(get_logger(), "%s", why.c_str());
+            box_.remote_link_state(in->index, false, why);
+        } else if (why.empty() && in->link_bad) {
+            in->link_bad = false;
+            box_.remote_link_state(in->index, true);
+        }
+    }
+}
+
+// Attaches the input to the ring its sender named last, when it wants one and is not on it (a new sender process
+// names a new ring). Not under flow_mu_: the ring is looked up first
+void BoxNode::attach_shm(const std::shared_ptr<In>& in) {
+    std::string ring;
+    {
+        std::lock_guard<std::mutex> lk(flow_mu_);
+        const auto it = flows_.find(source_box(in->ep.topic));
+        if (it == flows_.end()) return;
+        for (const auto& st : it->second)
+            if (st.topic == in->ep.topic) ring = st.ring;
+    }
+    if (ring.empty() || !bell_) return;
+    {
+        std::lock_guard<std::mutex> lk(shm_mu_);
+        if (!in->shm_wanted || (in->reader && in->reader->ring() == ring)) return;
+        try {
+            in->reader = std::make_shared<shm::Reader>(ring, reader_key(box_.box(), in->ep.latest), *bell_, in->ep.latest);
+            ++in->shm_gen;
+            in->ring_failed.clear();
+        } catch (const std::exception& e) {
+            in->reader.reset();
+            if (in->ring_failed != ring) {  // a sender that restarted names its new ring in its next flow state
+                in->ring_failed = ring;
+                RCLCPP_WARN(get_logger(), "%s: %s", in->ep.topic.c_str(), e.what());
+            }
+            return;
+        }
+    }
+    bell_->ring();  // what was written before it attached
+}
+
+// The box's shm thread (§4.3 同機快速連線): every ring's new messages, then asleep until a sender rings
+void BoxNode::shm_loop() {
+    struct Taking {
+        std::shared_ptr<In> in;
+        std::shared_ptr<shm::Reader> reader;
+        std::uint64_t gen;
+    };
+    std::vector<Taking> rings;
+    while (!shm_stop_.load()) {
+        const auto seen = bell_->seen();
+        rings.clear();
+        {
+            std::lock_guard<std::mutex> lk(shm_mu_);
+            for (const auto& in : ins_)
+                if (in->reader) rings.push_back({in, in->reader, in->shm_gen});
+        }
+        bool any = false;
+        for (auto& t : rings) {
+            if (t.in->taken_gen != t.gen) {  // a new attachment: its sequence starts over, as a new subscription's
+                t.in->taken_gen = t.gen;
+                t.in->last_seq = 0;
+                t.in->last_run = 0;
+            }
+            for (int n = 0; n < 64; ++n) {  // then the next ring, so that none waits behind a busy one
+                auto m = std::make_shared<rclcpp::SerializedMessage>();
+                const bool took = t.reader->take([&m](std::size_t size) {
+                    m->reserve(size);
+                    m->get_rcl_serialized_message().buffer_length = size;
+                    return m->get_rcl_serialized_message().buffer;
+                });
+                if (!took) break;
+                any = true;
+                receive(t.in, std::move(m));
+            }
+        }
+        if (!any) bell_->sleep_unless_rung_since(seen);
+    }
+}
+
+bool BoxNode::links_attached() {
+    std::lock_guard<std::mutex> lk(shm_mu_);
+    for (const auto& in : ins_)
+        if (in->ep.link == Link::shm && in->shm_wanted && !in->reader) return false;
+    return true;
+}
+
+void BoxNode::stop_shm() {
+    if (!shm_thread_.joinable()) return;
+    shm_stop_ = true;
+    bell_->ring();
+    shm_thread_.join();
+    shm_stop_ = false;
 }
 
 void BoxNode::apply_flow(const std::string& source, std::vector<std::size_t>& ended) {
     const auto it = flows_.find(source);
-    if (it == flows_.end() || box_.state() != LifecycleState::active) return;
+    // Not state(): it waits while the box activates, and a job's activate waits for receivers that attach from
+    // flow states (§4.3 同機快速連線); on_activate applies what came meanwhile
+    if (it == flows_.end() || box_.state_now() != LifecycleState::active) return;
     for (const auto& st : it->second) {
         if (!st.ended) continue;  // a new round of the sender does not revive an ended input (§4.3)
         for (auto& in : ins_) {
@@ -360,6 +525,7 @@ void BoxNode::check_eos_deadlines() {
 }
 
 BoxNode::~BoxNode() {
+    stop_shm();
     clock_jump_.reset();  // before box_ goes
     std::lock_guard<std::mutex> lk(stopper_mu_);
     if (stopper_.joinable()) stopper_.join();
@@ -416,10 +582,22 @@ BoxNode::CallbackReturn BoxNode::result(Result r, const char* transition) {
 
 void BoxNode::open_remote() {
     const auto outs = box_.remote_outputs();
+    const auto ins = box_.remote_inputs();
+    // The shared memory link (§4.3 同機快速連線): what a crashed process of this box left goes first
+    const bool shm_out = std::any_of(outs.begin(), outs.end(), [](const auto& ep) { return !ep.shm_readers.empty(); });
+    const bool shm_in = std::any_of(ins.begin(), ins.end(), [](const auto& ep) { return ep.link == Link::shm; });
+    if (shm_out || shm_in) shm::remove_stale_segments(box_.box());
     for (const auto& ep : outs) {
         auto o = std::make_unique<Out>();
         o->ep = ep;
-        o->pub = create_generic_publisher(ep.topic, kEnvelopeType, qos_of(ep));
+        if (ep.over_ros || ep.shm_readers.empty()) o->pub = create_generic_publisher(ep.topic, kEnvelopeType, qos_of(ep));
+        if (!ep.shm_readers.empty()) {
+            try {
+                o->ring = std::make_shared<shm::Writer>(box_.box(), ep.depth, ep.shm_readers);
+            } catch (const std::exception& e) {
+                throw ShmError(ep.topic + ": the shared memory link: " + e.what());
+            }
+        }
         outs_.push_back(std::move(o));
     }
     if (!outs.empty()) {  // our EOS state (§4.3): the current one only, for receivers that start later
@@ -427,23 +605,29 @@ void BoxNode::open_remote() {
         q.reliable().transient_local();
         flow_pub_ = create_generic_publisher("/fw/" + box_.box() + "/flow", kFlowType, q);
     }
-    const auto ins = box_.remote_inputs();
+    if (shm_in) {
+        try {
+            bell_ = std::make_shared<shm::Doorbell>(box_.box());
+        } catch (const std::exception& e) {
+            throw ShmError(std::string("the shared memory link: ") + e.what());
+        }
+    }
     for (std::size_t i = 0; i < ins.size(); ++i) {
         auto in = std::make_shared<In>();
         in->ep = ins[i];
         in->index = i;
-        // Latest inputs subscribe while active (on_activate), a job's others as it starts (before_start)
-        if (!in->ep.latest && box_.mode() != Mode::job) subscribe(in);
         ins_.push_back(in);
     }
+    // The shm thread runs from here to cleanup, a thread of the framework like the tap thread (§4.3)
+    if (bell_) shm_thread_ = std::thread([this] { shm_loop(); });
+    // Latest inputs subscribe while active (on_activate), a job's others as it starts (before_start)
+    for (const auto& in : ins_)
+        if (!in->ep.latest && box_.mode() != Mode::job) subscribe(in);
     // The senders of our inputs: their EOS state. Of latest inputs too: a value that was never sent is not waited
     // for once its output ended (§4.3)
     std::set<std::string> sources;
-    for (const auto& in : ins_) {
-        const auto& t = in->ep.topic;  // /fw/<box>/<block>/<port>
-        const auto a = t.find('/', 1), b = a == std::string::npos ? a : t.find('/', a + 1);
-        if (b != std::string::npos) sources.insert(t.substr(a + 1, b - a - 1));
-    }
+    for (const auto& in : ins_)
+        if (const auto src = source_box(in->ep.topic); !src.empty()) sources.insert(src);
     for (const auto& src : sources) {
         rclcpp::QoS q{rclcpp::KeepLast(1)};
         q.reliable().transient_local();
@@ -609,10 +793,18 @@ std::string BoxNode::tap_file() const {
 }
 
 void BoxNode::subscribe(const std::shared_ptr<In>& in) {
-    in->last_seq = 0;  // a new subscription: the sequence starts over, no loss is counted
-    in->last_run = 0;
     // The callback holds the In, so a callback still running while the box is cleaned up stays valid
     if (!in->lane) in->lane = box_.ingress_lane(in->ep.depth);
+    if (in->ep.link == Link::shm) {  // its ring, once its sender named it (the shm thread starts the sequence over)
+        {
+            std::lock_guard<std::mutex> lk(shm_mu_);
+            in->shm_wanted = true;
+        }
+        attach_shm(in);
+        return;
+    }
+    in->last_seq = 0;  // a new subscription: the sequence starts over, no loss is counted
+    in->last_run = 0;
     rclcpp::SubscriptionOptions so;
     so.callback_group = data_group_;
     in->sub = create_generic_subscription(in->ep.topic, kEnvelopeType, qos_of(in->ep),
@@ -620,7 +812,15 @@ void BoxNode::subscribe(const std::shared_ptr<In>& in) {
                                           so);
 }
 
+void BoxNode::unsubscribe(In& in) {
+    in.sub.reset();
+    std::lock_guard<std::mutex> lk(shm_mu_);
+    in.shm_wanted = false;
+    in.reader.reset();  // detaches; the shm thread may finish a message it took
+}
+
 void BoxNode::close_remote() {
+    stop_shm();
     {
         std::lock_guard<std::mutex> lk(flow_mu_);
         flow_subs_.clear();
@@ -642,7 +842,8 @@ void BoxNode::close_remote() {
     // base, and the Context) alive for ever, still taking messages. A callback that is running keeps both until it
     // returns: the executor holds the subscription meanwhile
     for (auto& in : ros_ins_) in->sub.reset();
-    for (auto& in : ins_) in->sub.reset();
+    for (auto& in : ins_) unsubscribe(*in);
+    bell_.reset();
     ros_ins_.clear();
     ros_outs_.clear();
     ins_.clear();
@@ -666,7 +867,16 @@ std::size_t BoxNode::send(std::size_t i, const AnyMsg& msg) {
         &ctx);
     std::lock_guard<std::mutex> lk(o.mu);
     set_envelope_seq(out, ++o.seq);
-    o.pub->publish(out);
+    if (o.pub) o.pub->publish(out);
+    if (o.ring) {  // the same envelope (§4.3 同機快速連線)
+        const auto& m = out.get_rcl_serialized_message();
+        std::string why;
+        if (!o.ring->write(m.buffer, m.buffer_length, why) && !o.ring_failed) {
+            o.ring_failed = true;  // the receivers count the gap as loss
+            RCLCPP_ERROR(get_logger(), "%s: a message did not fit the shared memory link and is lost: %s "
+                         "(further ones are not logged)", o.ep.topic.c_str(), why.c_str());
+        }
+    }
     return out.size();
 }
 
@@ -740,6 +950,13 @@ BoxNode::CallbackReturn BoxNode::on_configure(const rclcpp_lifecycle::State&) {
     if (r != Result::ok) return result(r, "configure");
     try {
         open_remote();
+        // Receivers attach to our rings from our flow state: before activate, so a job's receivers can be ready
+        if (std::any_of(outs_.begin(), outs_.end(), [](const auto& o) { return o->ring != nullptr; })) publish_flow();
+    } catch (const ShmError& e) {
+        RCLCPP_ERROR(get_logger(), "configure: %s", e.what());
+        close_remote();
+        box_.cleanup();
+        return CallbackReturn::FAILURE;
     } catch (const std::exception& e) {
         RCLCPP_ERROR(get_logger(), "configure: cannot create the box's topics: %s (cross-box topics need fw_msgs "
                      "installed and sourced; ROS boundary topics need their message packages)", e.what());
@@ -786,7 +1003,7 @@ BoxNode::CallbackReturn BoxNode::on_activate(const rclcpp_lifecycle::State&) {
 BoxNode::CallbackReturn BoxNode::on_deactivate(const rclcpp_lifecycle::State&) {
     const bool job = box_.mode() == Mode::job;
     for (auto& in : ins_)
-        if (in->ep.latest || job) in->sub.reset();
+        if (in->ep.latest || job) unsubscribe(*in);
     const auto r = box_.deactivate();
     if (job && r == Result::ok) wait_acknowledged();
     return result(r, "deactivate");

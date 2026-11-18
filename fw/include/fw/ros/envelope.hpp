@@ -51,6 +51,9 @@ struct FlowOutputState {
     bool ended = false;
     std::uint64_t sent = 0;
     std::uint64_t run = 0;
+    // How it travels (§4.3 同機快速連線): over DDS on its topic, and/or its shared memory ring (empty: none)
+    bool over_ros = true;
+    std::string ring;
 };
 
 void encode_flow(rclcpp::SerializedMessage& out, const std::string& box, const std::vector<FlowOutputState>& outputs);

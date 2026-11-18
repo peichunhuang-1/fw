@@ -32,6 +32,7 @@ struct Model {
     std::vector<std::size_t> threads;                            // per block instance: THREADS after the graph's override
     std::vector<EdgeRef> edges;
     std::vector<std::optional<QosOverride>> edge_qos;            // per edge
+    std::vector<std::optional<Link>> edge_link;                  // per edge: the graph's link (§4.3 同機快速連線)
     std::vector<std::vector<QueueSpec>> queue;                   // effective queue per block input
     std::vector<std::vector<std::optional<MaxWait>>> max_wait;   // explicit MAX_WAIT per block input (graph > port > block)
     std::vector<std::vector<std::vector<PortRef>>> targets;      // per block output: connected inputs

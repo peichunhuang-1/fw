@@ -732,6 +732,9 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
             }
             m.call_target[fi->second][*call] = PortRef{ti->second, *serve};
             m.serve_depth[ti->second][*serve] += c.max_inflight;
+            if (e.link)
+                report.error(at_edge(e.from, e.to), what + "link applies to connections between boxes; a call connection "
+                                                           "stays within one box (§4.3)");
             continue;
         }
         if (find_serve(*td, tp)) {
@@ -763,6 +766,10 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
         }
         m.edges.push_back({{fi->second, *out}, {ti->second, *in}});
         m.edge_qos.push_back(e.qos);
+        m.edge_link.push_back(e.link);
+        if (e.link && m.box[fi->second] == m.box[ti->second])
+            report.error(at_edge(e.from, e.to), what + "link applies to connections between boxes; this one is inside box '" +
+                                                    m.box[fi->second] + "' (§4.3)");
         if (e.qos && m.box[fi->second] == m.box[ti->second])
             report.warning(at_edge(e.from, e.to), what + "a QoS override applies to cross-box connections only; this one is inside box '" +
                                       m.box[fi->second] + "'");
@@ -1028,6 +1035,8 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
     }
 
     // Cross-box connections (§4.3 §4.5)
+    // (source output, receiving box, into latest inputs) -> its first connection: those share one subscription
+    std::map<std::tuple<std::size_t, std::size_t, std::string, bool>, std::size_t> one_subscription;
     for (std::size_t e = 0; e < m.edges.size(); ++e) {
         const auto& edge = m.edges[e];
         if (m.box[edge.from.block] == m.box[edge.to.block]) continue;
@@ -1036,6 +1045,21 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         const std::string ref = "connection '" + m.names[edge.from.block] + "." + out.name + " -> " +
                                 m.names[edge.to.block] + "." + in.name + "' (box '" + m.box[edge.from.block] +
                                 "' -> '" + m.box[edge.to.block] + "')";
+        {  // one subscription, one transport (§4.3 同機快速連線): the same link, or none, on each of them
+            const auto [it, fresh] = one_subscription.emplace(
+                std::make_tuple(edge.from.block, edge.from.port, m.box[edge.to.block], in.trigger == Trigger::latest), e);
+            if (!fresh && m.edge_link[it->second] != m.edge_link[e]) {
+                const auto& first = m.edges[it->second];
+                const auto link = [&](std::size_t x) {
+                    return m.edge_link[x] ? std::string("link: ") + to_string(*m.edge_link[x]) : std::string("no link");
+                };
+                report.error(at_edge(m.names[edge.from.block] + "." + out.name, m.names[edge.to.block] + "." + in.name),
+                             ref + " has " + link(e) + ", but '" + m.names[first.from.block] + "." + out.name + " -> " +
+                                 m.names[first.to.block] + "." + m.desc[first.to.block]->inputs[first.to.port].name +
+                                 "' has " + link(it->second) + ": both come into box '" + m.box[edge.to.block] +
+                                 "' through one subscription, so they travel alike; write the same link on both (§4.3)");
+            }
+        }
         if (out.wire.empty()) {
             report.error(at_edge(m.names[edge.from.block] + "." + out.name, m.names[edge.to.block] + "." + in.name), ref + " carries the in-process type '" + std::string(out.type) +
                                     "' (no .msg form), which cannot cross boxes; place both blocks in one box, or have "
@@ -1682,9 +1706,12 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
         const auto& out = w.desc[edge.from.block]->outputs[edge.from.port];
         const std::string topic = "/fw/" + w.box[edge.from.block] + "/" + w.names[edge.from.block] + "/" + out.name;
         const auto q = connection_qos(w, e, g.mode);
+        // The graph's link, else the run's profile (§4.3 同機快速連線)
+        const Link link = w.edge_link[e] ? *w.edge_link[e] : g.profile == Profile::prod ? Link::shm : Link::ros;
         if (from && to) {
             m.edges.push_back({{*from, edge.from.port}, {*to, edge.to.port}});
             m.edge_qos.push_back(w.edge_qos[e]);
+            m.edge_link.push_back(w.edge_link[e]);
             m.targets[*from][edge.from.port].push_back({*to, edge.to.port});
         } else if (from) {
             // One publisher per output: reliable if any connection needs it, depth the largest (§4.3)
@@ -1708,9 +1735,16 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
                 if (q.durability == Durability::transient_local) r.durability = Durability::transient_local;
                 r.depth = std::max(r.depth, q.depth);
             }
-            auto& receivers = m.remote_out[*slot].receivers;
-            if (!q.latest && std::find(receivers.begin(), receivers.end(), w.box[edge.to.block]) == receivers.end())
-                receivers.push_back(w.box[edge.to.block]);
+            auto& r = m.remote_out[*slot];
+            if (!q.latest && std::find(r.receivers.begin(), r.receivers.end(), w.box[edge.to.block]) == r.receivers.end())
+                r.receivers.push_back(w.box[edge.to.block]);
+            if (link == Link::ros) {
+                r.over_ros = true;
+            } else {  // one reader per subscription the receiving box would have (§4.3)
+                const std::string reader = w.box[edge.to.block] + (q.latest ? "#latest" : "#stream");
+                if (std::find(r.shm_readers.begin(), r.shm_readers.end(), reader) == r.shm_readers.end())
+                    r.shm_readers.push_back(reader);
+            }
         } else {
             const auto& in = w.desc[edge.to.block]->inputs[edge.to.port];
             auto [it, fresh] = in_of.emplace(std::make_tuple(edge.from.block, edge.from.port, q.latest), m.remote_in.size());
@@ -1724,6 +1758,7 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
                 r.depth = q.depth;
                 r.durability = q.durability;
                 r.latest = q.latest;
+                r.link = link;  // the same on every connection of this subscription (checked)
                 m.remote_in.push_back(r);
                 m.remote_in_targets.emplace_back();
             } else {

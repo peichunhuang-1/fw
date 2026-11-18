@@ -98,6 +98,13 @@ struct QosOverride {
     std::optional<std::size_t> depth;
 };
 
+// How a cross-box connection travels (§4.3 同機快速連線): over DDS, or a shared memory ring on this machine
+enum class Link { ros, shm };
+// The run's profile (§4.3 同機快速連線): the transport of cross-box connections without a link of their own
+enum class Profile { dev, prod };
+const char* to_string(Link l);
+const char* to_string(Profile p);
+
 inline constexpr const char* kDefaultBox = "box";
 
 // The external ROS service of a ros_service_in / ros_service_out block (§4.7)
@@ -198,6 +205,7 @@ struct GraphSpec {
         std::string to;    // "block.input", or a URI: a filesystem plugin's write port (§4.8)
         std::optional<QosOverride> qos;  // cross-box connections only
         std::optional<QueueOverride> queue;  // into a URI only: the write port's queue (a block's is in its queue:)
+        std::optional<Link> link;            // cross-box connections only; unset: the run's profile decides
     };
 
     // Declared boxes. Undeclared, the default box "box" has default settings; once any box is declared,
@@ -208,6 +216,8 @@ struct GraphSpec {
     std::vector<TapSpec> taps;  // initial taps; Container::set_tap changes them while running
     Mode mode = Mode::service;
     bool use_sim_time = false;  // the graph's use_sim_time (an mcap driver requires it, §4.7)
+    // The run's profile (fw_container --profile, §4.3 同機快速連線); not part of the graph file
+    Profile profile = Profile::dev;
     // Cores of the target machine, for the thread budget check (§4.3; the graph file's cores). Unset: this machine's
     std::optional<std::size_t> cores;
     // The project root (§5): URIs name files under it (x://a.yaml -> <root>/x/a.yaml, §4.8). The graph file's
@@ -638,6 +648,12 @@ struct RemoteEndpoint {
     bool feeds_trigger = false;
     // RemoteOut only: the boxes those trigger / sync connections go to
     std::vector<std::string> receivers;
+    // RemoteIn: how this subscription's messages come. RemoteOut: ros when some connection goes over DDS (a
+    // publisher), shm_readers the ring's readers ("<box>#latest" / "<box>#stream", one per subscription a box
+    // would have, §4.3); an output can have both
+    Link link = Link::ros;
+    bool over_ros = false;
+    std::vector<std::string> shm_readers;
 };
 
 // Events the ROS boundary reports for a RemoteIn
@@ -767,6 +783,9 @@ public:
     Result cleanup();
     Result shutdown();
     LifecycleState state() const;
+    // The same without waiting for a transition in progress (it may be about to change): for callers that must not
+    // block while the box activates, e.g. a callback a job's activate waits on (§4.3)
+    LifecycleState state_now() const;
 
     // Delivers a message to an input port from outside the box ("block.input"), as the ROS boundary does.
     // Thread-safe against lifecycle transitions; only accepted while active (deactivate stops external input
@@ -801,6 +820,9 @@ public:
     // The ROS clock moved (simulated time: every /clock), so PERIOD is evaluated again (§4.3)
     void clock_changed();
     void note_remote(std::size_t remote_in, RemoteEvent e, std::uint64_t n = 1);
+    // The sender of a cross-box input uses another transport than this box (§4.3 同機快速連線: the boxes run
+    // different profiles): the blocks it feeds are in error with source ros (message: why); ok clears it
+    void remote_link_state(std::size_t remote_in, bool ok, const std::string& message = {});
     // ROS boundary ports of this box, valid from configure to cleanup
     std::vector<RosEndpoint> ros_inputs() const;
     std::vector<RosEndpoint> ros_outputs() const;

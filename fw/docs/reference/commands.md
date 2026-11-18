@@ -10,8 +10,8 @@ fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition
 fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]]
 fw types [--json]                               埠可用的型別
 fw manifest                                     列出所有 block（JSON）
-fw check [--json] <graph>                       只檢查，不執行
-fw launch <graph> [-o <file>] [--no-run]        產生 launch 檔並執行
+fw check [--json] [--profile dev|prod] <graph>  只檢查，不執行
+fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod]   產生 launch 檔並執行
 fw params set 'config://<file>#/<key>' <value>
 fw params diff | commit | discard [--group <g>] [config://<file>]
 fw data backups data://<file>
@@ -25,7 +25,9 @@ fw rec prune --keep <n> | --older-than <t> [--graph <g>] [--yes]
 fw bt import <file.xml> <dir under graphs/> [--force] [--json]
 fw bt export <tree.yaml> [-o <file.xml>] [--json]
 fw bt trace <file.mcap> [--block <b>] [--at <seconds>] [--json]
-fw_container --graph <file> --box <name> [--autostart]      單獨執行一個框
+fw_container --graph <file> --box <name> [--autostart] [--profile dev|prod]   單獨執行一個框
 ```
+
+`--profile` 決定沒有寫 `link` 的跨框連線怎麼傳：`dev`（預設）經 DDS，`prod` 經共享記憶體（[同機快速連線](../concepts/boxes-ros.md#同機快速連線)）。`fw launch` 把它寫成 launch 檔的參數 `profile` 的預設值，以 `ros2 launch <file> profile:=dev` 可以改；`fw check --profile` 另外列出每條跨框連線在該 profile 下的傳輸方式。
 
 `fw scaffold`、`fw types`、`fw params`、`fw data` 與 `fw rec` 都接受 `--root <project>`，指定專案的根目錄；未指定時取目前資料夾往上第一個含有 `package.xml` 的資料夾。`fw params diff | commit | discard` 的 URI 可以加上 `#/<路徑>` 只處理檔案的一部分。不帶參數執行 `fw` 或 `fw rec` 會列出完整的用法。

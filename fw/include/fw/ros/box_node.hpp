@@ -7,7 +7,9 @@
 //
 // Cross-box connections (§4.3) become ROS 2 topics /fw/<source box>/<block>/<port> of type
 // fw_msgs/msg/Envelope: one publisher per output that feeds other boxes, one subscription per (source
-// output, this box; latest inputs get their own transient_local one while active). ROS boundary blocks (§4.7 §4.12) get a subscription per ROS input port and a publisher per
+// output, this box; latest inputs get their own transient_local one while active). A connection over the shared
+// memory link (§4.3 同機快速連線) carries the same envelopes in the output's ring instead; the receiving box
+// attaches to the ring its sender names in its flow state, and one thread of the box takes from its rings. ROS boundary blocks (§4.7 §4.12) get a subscription per ROS input port and a publisher per
 // ROS output port, of the port's .msg type; tf_out ports share /tf and /tf_static. ROS service blocks get a
 // service server (ros_service_in) or client (ros_service_out). All are created at configure and released at
 // cleanup.
@@ -39,6 +41,16 @@
 
 namespace fw::ros {
 
+namespace shm {
+class Doorbell;
+class Reader;
+class Writer;
+}  // namespace shm
+
+// The shared memory segments (§4.3 同機快速連線) the process pid made for box; fw_container's outer process calls
+// it once its inner process ended
+void remove_shm_segments(const std::string& box, int pid);
+
 class BoxNode : public rclcpp_lifecycle::LifecycleNode {
 public:
     using CallbackReturn = rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn;
@@ -62,6 +74,9 @@ public:
     bool process_restart_needed() const { return restart_needed_; }
     // A job waiting for its receivers (§4.3) gives up as soon as this says so; set before the first activate
     void set_stop_check(std::function<bool()> stop) { stop_check_ = std::move(stop); }
+    // Every cross-box input that takes messages over the shared memory link now (§4.3 同機快速連線) is attached
+    // to its sender's ring: what the sender writes from here on arrives (DDS connections: see count_publishers)
+    bool links_attached();
 
 private:
     struct Prepared {
@@ -72,7 +87,9 @@ private:
 
     struct Out {
         RemoteEndpoint ep;
-        std::shared_ptr<rclcpp::GenericPublisher> pub;
+        std::shared_ptr<rclcpp::GenericPublisher> pub;  // none when no connection of it goes over DDS
+        std::shared_ptr<shm::Writer> ring;              // none when none goes over the shared memory link
+        bool ring_failed = false;                       // a write failed (logged once), under mu
         std::mutex mu;  // seq and publish together, so the sequence follows the publish order
         std::uint64_t seq = 0;
         bool ended = false;  // EOS (§4.3), guarded by flow_mu_
@@ -86,6 +103,13 @@ private:
         std::uint64_t last_seq = 0;  // the subscription's callback only (one data executor thread)
         std::uint64_t last_run = 0;
         bool type_logged = false;
+        // The shared memory link (§4.3 同機快速連線): wanted while a DDS subscription would exist; the ring it reads
+        // (shm_mu_, gen counts attachments); taken_gen: the shm thread's, so the sequence starts over per attachment
+        bool shm_wanted = false;
+        std::shared_ptr<shm::Reader> reader;
+        std::uint64_t shm_gen = 0, taken_gen = 0;
+        std::string ring_failed;  // the ring an attachment failed for (logged once), under shm_mu_
+        bool link_bad = false;    // its sender uses another transport (the data executor thread only)
         // EOS (§4.3): the sender's (run id, last sequence number) once it ended; the input ends when that message
         // was seen, or at the deadline (eos_timeout). Guarded by flow_mu_. The highest number seen is kept for the
         // two newest runs, so late messages of a restarted sender's earlier process do not hide the new one's
@@ -130,6 +154,17 @@ private:
     void close_remote();
     std::size_t send(std::size_t i, const AnyMsg& msg);
     void subscribe(const std::shared_ptr<In>& in);
+    void unsubscribe(In& in);
+    // The shared memory link (§4.3 同機快速連線): an input attaches to the ring its sender's flow names; the box's
+    // shm thread takes every ring's messages into receive(), as the data executor does for a subscription
+    void attach_shm(const std::shared_ptr<In>& in);
+    void check_links(const std::string& source);
+    void shm_loop();
+    std::shared_ptr<shm::Doorbell> bell_;
+    std::thread shm_thread_;
+    std::atomic<bool> shm_stop_{false};
+    std::mutex shm_mu_;
+    void stop_shm();
     // On the data executor thread: the envelope's header and loss; the rest goes to the input's lane
     void receive(const std::shared_ptr<In>& in, std::shared_ptr<rclcpp::SerializedMessage> m);
     // On a worker (or inline when the box is not active): deserialize, deliver, note it seen (EOS)

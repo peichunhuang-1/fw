@@ -9,9 +9,11 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -158,6 +160,21 @@ FW_REGISTER_ALGORITHM(img_sink, INPUTS(("img", fw::Image, trigger, QUEUE(2, drop
 
 namespace {
 
+// FW_TEST_PROFILE=prod runs every case over the shared memory link (§4.3 同機快速連線; ctest ros_boxes_shm), except
+// those whose sender is a raw DDS publisher of the test (dds_box)
+fw::Profile test_profile() {
+    const char* p = std::getenv("FW_TEST_PROFILE");
+    return p && std::string(p) == "prod" ? fw::Profile::prod : fw::Profile::dev;
+}
+std::shared_ptr<fw::ros::BoxNode> make_box(fw::GraphSpec g, const std::string& box) {
+    g.profile = test_profile();
+    return std::make_shared<fw::ros::BoxNode>(std::move(g), box);
+}
+std::shared_ptr<fw::ros::BoxNode> dds_box(fw::GraphSpec g, const std::string& box) {
+    g.profile = fw::Profile::dev;
+    return std::make_shared<fw::ros::BoxNode>(std::move(g), box);
+}
+
 template <class T>
 fw::Msg<T> msg(T v, std::int64_t stamp = 0) { return fw::make_msg(std::move(v), fw::Time{stamp}); }
 
@@ -204,14 +221,15 @@ void down(const std::vector<Node>& nodes) {
     for (const auto& n : nodes) n->shutdown();
 }
 
-// Waits until every cross-box topic of the nodes has its publisher and subscriptions matched
+// Waits until every cross-box topic of the nodes has its publisher and subscriptions matched (or its ring attached)
 bool matched(const std::vector<Node>& nodes) {
     return wait_until([&] {
         for (const auto& n : nodes) {
+            if (!n->links_attached()) return false;  // the shared memory link
             for (const auto& o : n->box().remote_outputs())
-                if (n->count_subscribers(o.topic) == 0) return false;
+                if (o.over_ros && n->count_subscribers(o.topic) == 0) return false;
             for (const auto& i : n->box().remote_inputs())
-                if (n->count_publishers(i.topic) == 0) return false;
+                if (i.link == fw::Link::ros && n->count_publishers(i.topic) == 0) return false;
         }
         return true;
     });
@@ -366,8 +384,8 @@ TEST_CASE(eos_crosses_boxes) {
     clear_got();
     eos_gate = true;
     const auto g = eos_graph("ea", "eb");
-    auto a = std::make_shared<fw::ros::BoxNode>(g, "ea");
-    auto b = std::make_shared<fw::ros::BoxNode>(g, "eb");
+    auto a = make_box(g, "ea");
+    auto b = make_box(g, "eb");
     Spinner spin({a, b});
     eos_gate = false;  // b first, then the data
     CHECK(up({b}) && up({a}));
@@ -385,11 +403,11 @@ TEST_CASE(eos_late_receiver_gets_the_current_state) {
     clear_got();
     eos_gate = true;
     const auto g = eos_graph("la2", "lb2");
-    auto a = std::make_shared<fw::ros::BoxNode>(g, "la2");
+    auto a = make_box(g, "la2");
     Spinner spin_a({a});
     CHECK(up({a}));
     CHECK(wait_until([&] { return a->box().eos_done(); }));
-    auto b = std::make_shared<fw::ros::BoxNode>(g, "lb2");
+    auto b = make_box(g, "lb2");
     Spinner spin_b({b});
     CHECK(up({b}));
     CHECK(wait_until([&] { return b->box().eos_done(); }, 3000ms));
@@ -406,14 +424,14 @@ TEST_CASE(eos_no_stale_state_from_an_earlier_round) {
     clear_got();
     eos_gate = true;
     const auto g = eos_graph("sa", "sb");
-    auto a = std::make_shared<fw::ros::BoxNode>(g, "sa");
+    auto a = make_box(g, "sa");
     Spinner spin_a({a});
     CHECK(up({a}));
     CHECK(wait_until([&] { return a->box().eos_done(); }));
     eos_gate = false;
     CHECK(a->deactivate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
     CHECK(a->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);  // a new round, held back
-    auto b = std::make_shared<fw::ros::BoxNode>(g, "sb");
+    auto b = make_box(g, "sb");
     Spinner spin_b({b});
     CHECK(up({b}));
     CHECK(matched({a, b}));
@@ -437,7 +455,7 @@ TEST_CASE(eos_after_the_sender_restarted) {
     g.box("xa");
     g.box("xb").eos_timeout = 3s;
     g.add("r", "relay", "xa").add("k", "EosSink", "xb").connect("r.y", "k.x");
-    auto b = std::make_shared<fw::ros::BoxNode>(g, "xb");
+    auto b = dds_box(g, "xb");  // its sender is a raw DDS publisher
     auto raw = rclcpp::Node::make_shared("restarted_sender");
     auto pub = raw->create_generic_publisher("/fw/xa/r/y", fw::ros::kEnvelopeType, rclcpp::QoS(64).reliable());
     rclcpp::QoS fq{rclcpp::KeepLast(1)};
@@ -499,7 +517,7 @@ TEST_CASE(eos_source_into_another_box_latest_only) {
         CHECK(r.ok());
         for (const auto& w : r.warnings) CHECK(w.find("ON_EOS is never called") == std::string::npos);
     }
-    auto a = std::make_shared<fw::ros::BoxNode>(g, "la");
+    auto a = make_box(g, "la");
     Spinner spin({a});
     CHECK(up({a}));
     CHECK(wait_until([&] { return a->box().eos_done(); }));
@@ -511,9 +529,9 @@ TEST_CASE(eos_source_into_another_box_latest_only) {
 
 TEST_CASE(three_boxes_in_one_process) {
     clear_got();
-    auto a = std::make_shared<fw::ros::BoxNode>(chain_graph(), "a");
-    auto b = std::make_shared<fw::ros::BoxNode>(chain_graph(), "b");
-    auto c = std::make_shared<fw::ros::BoxNode>(chain_graph(), "c");
+    auto a = make_box(chain_graph(), "a");
+    auto b = make_box(chain_graph(), "b");
+    auto c = make_box(chain_graph(), "c");
     const std::vector<Node> nodes{a, b, c};
     Spinner spin(nodes);
     CHECK(up(nodes));
@@ -541,8 +559,8 @@ TEST_CASE(a_gate_crosses_boxes) {  // its T brings the wire form and the codec, 
     g.add("r1", "relay", "a").add("g", "fw/Gate", "a").add("c", "collect", "b");
     g.blocks[1].init["when"] = true;
     g.connect("r1.y", "g.in").connect("g.out", "c.x");
-    auto a = std::make_shared<fw::ros::BoxNode>(g, "a");
-    auto b = std::make_shared<fw::ros::BoxNode>(g, "b");
+    auto a = make_box(g, "a");
+    auto b = make_box(g, "b");
     const std::vector<Node> nodes{a, b};
     Spinner spin(nodes);
     CHECK(up(nodes));
@@ -562,8 +580,8 @@ TEST_CASE(header_is_content_not_the_envelope) {
     g.box("a");
     g.box("b");
     g.add("f", "pose_fwd", "a").add("p", "pose_sink", "b").connect("f.out", "p.p");
-    auto a = std::make_shared<fw::ros::BoxNode>(g, "a");
-    auto b = std::make_shared<fw::ros::BoxNode>(g, "b");
+    auto a = make_box(g, "a");
+    auto b = make_box(g, "b");
     const std::vector<Node> nodes{a, b};
     Spinner spin(nodes);
     CHECK(up(nodes));
@@ -588,8 +606,8 @@ TEST_CASE(large_messages_stream_without_loss) {
     g.box("a");
     g.box("b");
     g.add("f", "big_fwd", "a").add("s", "big_sink", "b").connect("f.out", "s.img");
-    auto a = std::make_shared<fw::ros::BoxNode>(g, "a");
-    auto b = std::make_shared<fw::ros::BoxNode>(g, "b");
+    auto a = make_box(g, "a");
+    auto b = make_box(g, "b");
     const std::vector<Node> nodes{a, b};
     Spinner spin(nodes);
     CHECK(up(nodes));
@@ -621,8 +639,8 @@ TEST_CASE(cross_box_cycle_through_latest) {
     g.box("b");
     g.add("ping", "ping", "a").add("ps", "ping_sink", "a").add("pong", "pong", "b");
     g.connect("ping.out", "pong.x").connect("pong.y", "ping.fb").connect("ping.out", "ps.x");
-    auto a = std::make_shared<fw::ros::BoxNode>(g, "a");
-    auto b = std::make_shared<fw::ros::BoxNode>(g, "b");
+    auto a = make_box(g, "a");
+    auto b = make_box(g, "b");
     const std::vector<Node> nodes{a, b};
     Spinner spin(nodes);
     CHECK(a->box().validate().ok());
@@ -647,8 +665,8 @@ TEST_CASE(type_adapter_crosses_boxes) {
     g.box("a");
     g.box("b");
     g.add("f", "img_fwd", "a").add("s", "img_sink", "b").connect("f.out", "s.img");
-    auto a = std::make_shared<fw::ros::BoxNode>(g, "a");
-    auto b = std::make_shared<fw::ros::BoxNode>(g, "b");
+    auto a = make_box(g, "a");
+    auto b = make_box(g, "b");
     const std::vector<Node> nodes{a, b};
     Spinner spin(nodes);
     CHECK(up(nodes));
@@ -673,8 +691,8 @@ TEST_CASE(receiver_lifecycle) {
     g.box("la");
     g.box("lb");
     g.add("r", "relay", "la").add("s", "collect", "lb").connect("r.y", "s.x");
-    auto a = std::make_shared<fw::ros::BoxNode>(g, "la");
-    auto b = std::make_shared<fw::ros::BoxNode>(g, "lb");
+    auto a = make_box(g, "la");
+    auto b = make_box(g, "lb");
     const std::vector<Node> nodes{a, b};
     Spinner spin(nodes);
     CHECK(up(nodes));
@@ -721,8 +739,8 @@ TEST_CASE(latest_reaches_late_receivers) {
     g.box("xb");
     g.add("r", "relay", "xa").add("p", "ping", "xb").add("s", "ping_sink", "xb").add("c", "collect", "xb");
     g.connect("r.y", "p.fb").connect("r.y", "c.x").connect("p.out", "s.x");
-    auto a = std::make_shared<fw::ros::BoxNode>(g, "xa");
-    auto b = std::make_shared<fw::ros::BoxNode>(g, "xb");
+    auto a = make_box(g, "xa");
+    auto b = make_box(g, "xb");
     Spinner spin({a, b});
     CHECK(up({a}));
     a->box().push("r.x", msg(i32(6)));  // r.y = 7, sent before box xb exists
@@ -765,8 +783,8 @@ TEST_CASE(latest_skips_are_not_loss) {
     g.box("yb");
     g.add("r", "relay", "ya").add("p", "ping", "yb").add("s", "ping_sink", "yb");
     g.connect("r.y", "p.fb").connect("p.out", "s.x");
-    auto a = std::make_shared<fw::ros::BoxNode>(g, "ya");
-    auto b = std::make_shared<fw::ros::BoxNode>(g, "yb");
+    auto a = make_box(g, "ya");
+    auto b = make_box(g, "yb");
     Spinner spin_a({a});
     auto ping_until = [&](int want) {
         return wait_until([&] {
@@ -805,7 +823,7 @@ TEST_CASE(sequence_gaps_types_and_garbage) {
     g.box("qa");
     g.box("qb");
     g.add("q", "relay", "qa").add("s", "collect", "qb").connect("q.y", "s.x");
-    auto b = std::make_shared<fw::ros::BoxNode>(g, "qb");
+    auto b = dds_box(g, "qb");  // its sender is a raw DDS publisher
     auto raw = rclcpp::Node::make_shared("raw_sender");
     auto pub = raw->create_generic_publisher("/fw/qa/q/y", fw::ros::kEnvelopeType, rclcpp::QoS(16).reliable());
     rclcpp::executors::MultiThreadedExecutor exec;
@@ -858,7 +876,7 @@ fw::GraphSpec process_graph() {
 }
 
 int run_child() {
-    auto b = std::make_shared<fw::ros::BoxNode>(process_graph(), "pb");
+    auto b = make_box(process_graph(), "pb");
     b->configure();
     b->activate();
     rclcpp::executors::SingleThreadedExecutor exec;
@@ -871,13 +889,69 @@ int run_child() {
 
 char** g_argv = nullptr;
 
+// §4.3 同機快速連線: prod sends over the shared memory ring only (no DDS publisher), a link: ros connection stays
+// on DDS, and boxes of different profiles put the receiving block in error instead of silently getting nothing
+std::shared_ptr<fw::ros::BoxNode> box_in(fw::GraphSpec g, const std::string& box, fw::Profile profile) {
+    g.profile = profile;
+    return std::make_shared<fw::ros::BoxNode>(std::move(g), box);
+}
+
+fw::GraphSpec link_graph(const std::string& a, const std::string& b, std::optional<fw::Link> link = {}) {
+    fw::GraphSpec g;
+    g.box(a);
+    g.box(b);
+    g.add("r", "relay", a).add("s", "collect", b).connect("r.y", "s.x");
+    g.edges.back().link = link;
+    return g;
+}
+
+TEST_CASE(prod_sends_over_the_ring_only) {
+    for (const auto pinned : {false, true}) {
+        clear_got();
+        const auto g = link_graph("ma", "mb", pinned ? std::optional<fw::Link>(fw::Link::ros) : std::nullopt);
+        auto a = box_in(g, "ma", fw::Profile::prod);
+        auto b = box_in(g, "mb", fw::Profile::prod);
+        const std::vector<Node> nodes{a, b};
+        Spinner spin(nodes);
+        CHECK(up(nodes));
+        CHECK(matched(nodes));
+        for (int i = 0; i < 20; ++i) CHECK(a->box().push("r.x", msg(i32(i), 100 + i)) == fw::PushResult::accepted);
+        CHECK(wait_until([] { return got_of("collect").size() == 20; }));
+        const auto r = got_of("collect");
+        CHECK(r.size() == 20 && r.front().value == 1 && r.front().stamp == 100 && r.back().value == 20);
+        // The data topic has a DDS publisher only when the connection is pinned to ros
+        CHECK((b->count_publishers("/fw/ma/r/y") > 0) == pinned);
+        const auto st = b->box().stats();
+        CHECK(st.remote_in.size() == 1 && st.remote_in[0].lost == 0 && st.remote_in[0].received == 20);
+        down(nodes);
+    }
+}
+
+TEST_CASE(boxes_of_different_profiles_are_an_error) {
+    for (const auto sender_prod : {true, false}) {
+        const auto g = link_graph(sender_prod ? "pa1" : "pa2", sender_prod ? "pb1" : "pb2");
+        auto a = box_in(g, sender_prod ? "pa1" : "pa2", sender_prod ? fw::Profile::prod : fw::Profile::dev);
+        auto b = box_in(g, sender_prod ? "pb1" : "pb2", sender_prod ? fw::Profile::dev : fw::Profile::prod);
+        const std::vector<Node> nodes{a, b};
+        Spinner spin(nodes);
+        CHECK(up(nodes));
+        CHECK(wait_until([&] {
+            for (const auto& h : b->box().stats().health)
+                if (h.block == "s" && h.health == fw::Health::error && h.message.find("different profiles") != std::string::npos)
+                    return true;
+            return false;
+        }));
+        down(nodes);
+    }
+}
+
 TEST_CASE(two_processes) {
     clear_got();
     pid_t child = 0;
     char* args[] = {g_argv[0], const_cast<char*>("--child"), nullptr};
     CHECK(posix_spawn(&child, "/proc/self/exe", nullptr, nullptr, args, environ) == 0);
-    auto a = std::make_shared<fw::ros::BoxNode>(process_graph(), "pa");
-    auto c = std::make_shared<fw::ros::BoxNode>(process_graph(), "pc");
+    auto a = make_box(process_graph(), "pa");
+    auto c = make_box(process_graph(), "pc");
     const std::vector<Node> nodes{a, c};
     Spinner spin(nodes);
     CHECK(up(nodes));

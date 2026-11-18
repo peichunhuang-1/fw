@@ -603,4 +603,67 @@ TEST_CASE(box_load_checks) {
     }
 }
 
+// §4.3 同機快速連線: the profile decides the transport of connections without a link; one output can have both
+TEST_CASE(cross_box_link) {
+    const auto quiet = [](fw::Severity, const std::string&) {};
+    auto graph = [](fw::Profile profile) {
+        fw::GraphSpec g;
+        g.profile = profile;
+        g.box("a");
+        g.box("b");
+        g.box("c");
+        g.add("p", "relay_w", "a").add("s", "collect_w", "b").add("l", "latest_sum_w", "b").add("q", "relay_w", "a");
+        g.add("t", "collect_w", "c");
+        g.connect("p.y", "s.x").connect("p.y", "l.fb").connect("q.y", "l.tick").connect("q.y", "t.x");
+        g.edges.back().link = fw::Link::ros;  // q.y -> t.x stays on DDS in either profile
+        return g;
+    };
+    for (const auto profile : {fw::Profile::dev, fw::Profile::prod}) {
+        const bool prod = profile == fw::Profile::prod;
+        const auto g = graph(profile);
+        fw::Container a(g, {nullptr, quiet, "a"});
+        CHECK(a.validate().ok());
+        CHECK(a.configure() == fw::Result::ok);
+        for (const auto& o : a.remote_outputs()) {
+            if (o.topic == "/fw/a/p/y") {  // to b twice: a trigger input and a latest one, two readers
+                CHECK(o.over_ros == !prod);
+                CHECK(prod ? (o.shm_readers == std::vector<std::string>{"b#stream", "b#latest"}) : o.shm_readers.empty());
+            }
+            if (o.topic == "/fw/a/q/y") {  // to b (the profile's) and to c (link: ros)
+                CHECK(o.over_ros);
+                CHECK(prod ? (o.shm_readers == std::vector<std::string>{"b#stream"}) : o.shm_readers.empty());
+            }
+        }
+        fw::Container b(g, {nullptr, quiet, "b"});
+        CHECK(b.configure() == fw::Result::ok);
+        CHECK(b.remote_inputs().size() == 3);
+        for (const auto& i : b.remote_inputs()) CHECK(i.link == (prod ? fw::Link::shm : fw::Link::ros));
+        fw::Container c(g, {nullptr, quiet, "c"});
+        CHECK(c.configure() == fw::Result::ok);
+        CHECK(c.remote_inputs().size() == 1 && c.remote_inputs()[0].link == fw::Link::ros);
+    }
+    // A link inside a box, and two links for one subscription, are load errors
+    auto two_boxes = [] {
+        fw::GraphSpec g;
+        g.box("a");
+        g.box("b");
+        g.add("p", "relay_w", "a").add("r", "relay_w", "a").add("s1", "collect_w", "b").add("s2", "collect_w", "b");
+        g.connect("p.y", "r.x").connect("p.y", "s1.x").connect("p.y", "s2.x");
+        return g;
+    };
+    {
+        auto g = two_boxes();
+        g.edges[0].link = fw::Link::shm;
+        CHECK(has(fw::Container(g, {nullptr, {}, "a"}).validate().errors,
+                  "link applies to connections between boxes; this one is inside box 'a'"));
+    }
+    {
+        auto g = two_boxes();
+        g.edges[2].link = fw::Link::ros;  // s1.x has none: one subscription of box b, two ways to travel
+        CHECK(has(fw::Container(g, {nullptr, {}, "a"}).validate().errors, "through one subscription, so they travel alike"));
+        g.edges[1].link = fw::Link::ros;
+        CHECK(fw::Container(g, {nullptr, {}, "a"}).validate().ok());
+    }
+}
+
 int main() { return fwtest::run_all(); }

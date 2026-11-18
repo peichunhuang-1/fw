@@ -5,11 +5,13 @@
 //       error (ABI mismatch, duplicate block names, dlopen failure), so the build fails.
 //   fw manifest
 //       All packages' manifests found through AMENT_PREFIX_PATH, as one document (the editor reads it).
-//   fw check <graph>
-//       Parses the graph file and runs the whole graph's load-time checks without starting anything.
+//   fw check <graph> [--profile dev|prod]
+//       Parses the graph file and runs the whole graph's load-time checks without starting anything. --profile:
+//       also lists each cross-box connection's transport under that profile (§4.3 同機快速連線).
 //       --json: the result for the editor; --stdin: the graph's text on stdin; --stdin-files: {"graph": text,
 //       "files": {path under graphs/: text}} on stdin; --tree <tree.yaml>: parse a tree file alone (§4.13)
-//   fw launch <graph> [-o <file>] [--no-run]
+//   fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod]
+//       --profile (default dev, §4.3 同機快速連線) is the launch file's default for its launch argument profile.
 //       Checks the graph as fw check does, writes its ROS 2 launch file and runs it with ros2 launch (--no-run: only
 //       writes it). Without -o a run's file is .fw/launch/<the graph's folder in the project>/<name>.launch.py of
 //       the project; with --no-run, or outside a project, it is <name>.launch.py next to the graph. Exits with the worst exit code of the boxes (0 when all
@@ -105,9 +107,9 @@ int usage() {
     std::fprintf(stderr,
                  "usage: fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] -o <file> <lib.so>...\n"
                  "       fw manifest\n"
-                 "       fw check [--json [--stdin | --stdin-files]] <graph>\n"
+                 "       fw check [--json [--stdin | --stdin-files]] [--profile dev|prod] <graph>\n"
                  "       fw check --json [--stdin-files] --tree <tree.yaml>\n"
-                 "       fw launch <graph> [-o <file>] [--no-run]\n"
+                 "       fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod]\n"
                  "       fw new <name> [--path <dir>]\n"
                  "       fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition\n"
                  "                   [--input <port>[=<type>][:trigger|latest|sync]]... [--output <port>[=<type>]]...\n"
@@ -495,13 +497,52 @@ std::optional<std::string> read_stdin_files(CheckInput& in) {
     return std::nullopt;
 }
 
+// --profile dev|prod (§4.3 同機快速連線); false on another value
+bool profile_arg(const char* v, fw::Profile& p) {
+    const std::string s = v;
+    if (s != "dev" && s != "prod") {
+        std::fprintf(stderr, "fw: --profile is dev or prod, not '%s'\n", v);
+        return false;
+    }
+    p = s == "prod" ? fw::Profile::prod : fw::Profile::dev;
+    return true;
+}
+
+// Each cross-box connection of the graph and how it travels under profile (§4.3 同機快速連線)
+void print_links(const fw::GraphFile& gf, fw::Profile profile) {
+    std::map<std::string, std::string> box_of;
+    for (const auto& b : gf.spec.blocks) box_of[b.name] = b.box.empty() ? std::string(fw::kDefaultBox) : b.box;
+    auto box = [&](const std::string& ref) -> std::string {
+        if (ref.find("://") != std::string::npos) return {};
+        const auto dot = ref.find('.');
+        const auto it = box_of.find(ref.substr(0, dot));
+        return it == box_of.end() || dot == std::string::npos ? std::string() : it->second;
+    };
+    std::printf("cross-box connections (profile %s):\n", fw::to_string(profile));
+    std::size_t n = 0;
+    for (const auto& e : gf.spec.edges) {
+        const auto from = box(e.from), to = box(e.to);
+        if (from.empty() || to.empty() || from == to) continue;
+        const auto link = e.link ? *e.link : profile == fw::Profile::prod ? fw::Link::shm : fw::Link::ros;
+        std::printf("  %s -> %s (%s -> %s): %s%s\n", e.from.c_str(), e.to.c_str(), from.c_str(), to.c_str(),
+                    link == fw::Link::shm ? "shared memory" : "DDS", e.link ? " (link: in the graph)" : "");
+        ++n;
+    }
+    if (!n) std::printf("  none\n");
+}
+
 int check(int argc, char** argv) {
     bool json = false, from_stdin = false, stdin_files = false;
     CheckInput in;
     std::string path;
+    std::optional<fw::Profile> profile;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--json") json = true;
+        if (a == "--profile" && i + 1 < argc) {
+            fw::Profile p;
+            if (!profile_arg(argv[++i], p)) return 2;
+            profile = p;
+        } else if (a == "--json") json = true;
         else if (a == "--stdin") from_stdin = true;
         else if (a == "--stdin-files") stdin_files = true;
         else if (a == "--tree") in.tree_only = true;
@@ -526,6 +567,7 @@ int check(int argc, char** argv) {
     const auto gf = checked_graph(path);
     if (!gf) return 1;
     std::printf("%s: ok (%zu box(es), %zu block(s))\n", path.c_str(), gf->spec.boxes.size(), gf->spec.blocks.size());
+    if (profile) print_links(*gf, *profile);
     return 0;
 }
 
@@ -534,9 +576,12 @@ std::string project_root_from(const std::filesystem::path& start);
 int launch(int argc, char** argv) {
     std::string graph, out;
     bool run = true;
+    fw::Profile profile = fw::Profile::dev;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "-o" && i + 1 < argc) out = argv[++i];
+        if (a == "--profile" && i + 1 < argc) {
+            if (!profile_arg(argv[++i], profile)) return 2;
+        } else if (a == "-o" && i + 1 < argc) out = argv[++i];
         else if (a == "--no-run") run = false;
         else if (!a.empty() && a[0] != '-' && graph.empty()) graph = a;
         else return usage();
@@ -569,7 +614,7 @@ int launch(int argc, char** argv) {
     }
     {
         std::ofstream f(out, std::ios::binary | std::ios::trunc);
-        f << fw::launch_file(*gf, out);
+        f << fw::launch_file(*gf, out, profile);
         if (!f) {
             std::fprintf(stderr, "fw launch: cannot write '%s'\n", out.c_str());
             return 1;

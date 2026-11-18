@@ -97,5 +97,6 @@ edges:
   - ask.add -> add.add                  # 呼叫：呼叫者 -> 提供者
   - config://w.yaml -> maps://s/:params # plugin 的參數
   - { from: a.out, to: b.in, qos: { reliability: reliable, depth: 10 } }   # 跨框的 QoS
+  - { from: a.out, to: b.in, link: shm }                                   # 跨框的傳輸：shm 或 ros
   - { from: a.out, to: out://x.mcap, queue: 4096 }                         # 寫入的佇列
 ```

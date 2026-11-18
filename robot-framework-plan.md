@@ -22,6 +22,7 @@
 | 介面改進第一批 | 2026-11-14 實作（§6「介面改進第一批」），已 commit 2026-11-15；教學的截圖尚未重截 |
 | 介面改進第二批 | 2026-11-15 實作（§6「介面改進第二批」），已 commit 2026-11-15；教學的截圖尚未重截 |
 | 2026-11-16 程式碼審視 | 已結案（§6「程式碼審視」）：風格、重複程式、`fw_agent` 連線上的幾個缺陷；功能與架構沒有變動 |
+| 同機快速連線（`link: shm`、profile） | 2026-11-18 起於 branch `perf/shm-link` 實作（§6「同機快速連線」），驗證後併回 `perf/ros-ingress-on-workers` |
 | 尚未開始的功能 | effector、編輯器的參數表單、GPU 資源預算、多機、批次處理（§6 末的 TODO）。動工前先討論設計 |
 | 未結事項 | §8：待決事項、審視留下的小項、「可能的 bug」表 |
 
@@ -176,7 +177,7 @@
 | **components** | 決定 block 間連線、行程配置（行程框）與對外暴露內容 | 否，以圖形編輯器完成 |
 | **transport** | 將內部型別翻譯為外部訊息（目前只提供 ROS 2；protobuf、JSON 等未實作，§8） | 視需求撰寫轉換規則 |
 
-**ROS 2 的角色**：行程框**內部**由框架自行排程與傳遞資料（§4.3、§4.10）；ROS 2 負責行程框**之間**的通訊、driver 生態、生命週期、時鐘、rosbag2/mcap 與工具鏈。
+**ROS 2 的角色**：行程框**內部**由框架自行排程與傳遞資料（§4.3、§4.10）；ROS 2 負責行程框**之間**的通訊（同一台機器上的框之間可改走框架自己的共享記憶體連線，§4.3「同機快速連線」）、driver 生態、生命週期、時鐘、rosbag2/mcap 與工具鏈。
 
 ---
 
@@ -424,6 +425,20 @@ FW_REGISTER_ALGORITHM(detect,
     - 送出端每個輸出的 DDS writer 保留最近 depth 筆序列化內容（只接 latest 埠時為 1 筆），不隨接收框數增加；同一輸出也接了 `STREAM(n)` 或較深的佇列時，後啟動的 latest 訂閱者會一次收到這些歷史，latest 埠只留最後一筆，結果仍正確；兩框都重啟時，上游重新送出前下游仍沒有值
     - 文件說明：大型狀態（地圖等）優先同框以快照 / `fw::Shared` 零複製存取；需要跨框時送局部、降解析度的版本或變更事件，代價主要在每次的序列化與傳輸。跨框輸出統計每筆序列化大小（總量、最大值），可據此找出過大的輸出。activate 後上游的最後一筆要等 DDS 配對完成才會到達，第一次啟動時用到該 latest 埠的處理函式會受阻一小段時間，屬預期行為（受阻時間計入統計）
     - 覆寫只存在於圖（程式碼宣告預設、圖覆寫，同佇列與 `MAX_WAIT` 的「圖 > 埠 > block」），不回寫程式碼，編輯器顯示實際生效的 QoS 與其來源。加強（best_effort → reliable、加大 depth）允許；削弱 `STREAM(n)` 的保證（改為 best_effort 或 depth 小於 n）為載入錯誤，要削弱須改程式碼（接 latest 埠的連線除外：latest 本來就只取最新一筆，見附錄 C）
+- **同機快速連線 `link: shm`**（2026-11-18 定案，§6「同機快速連線」）：跨框連線可改走框架自己的共享記憶體 ring，不經 DDS。仍是兩個行程，框的隔離（崩潰、優先權、生命週期、函式庫、單框重啟）不變。動機：`ekf_nav` 的感測器資料（265 筆/秒）一筆的傳輸成本，Mac VM 上 rclcpp / Fast DDS 約 209 µs、ring 約 51 µs，延遲 p50 205 µs → 79 µs；ring 剩下的幾乎只有跨行程的那一次喚醒
+  - **宣告**：連線長格式的 `link: shm | ros`。沒寫的跨框連線依這次執行的 **profile**：`dev`（預設）走 ros、`prod` 走 shm；寫了就固定，不隨 profile。profile 是執行的設定，不寫在圖裡：`fw launch --profile dev|prod`；產生的 launch 檔有 launch 參數 `profile`，預設為產生時給的值（`ros2 launch <file> profile:=dev` 可臨時切換），由它傳給每個 `fw_container --profile`。編輯器的 Run 一律 dev。profile 只決定這一件事；要讓 prod 改變其他行為須另外定案並寫在這裡
+  - **只限同一台機器**：跨機台之後由 transport 層交握（§4.12），不經此路徑
+  - `link` 只能寫在兩個框之間的連線上，寫在框內連線、URI 或 ROS 邊界上為載入錯誤。`fw check --profile` 印出每條跨框連線實際用的傳輸
+  - **兩種傳輸的語意相同，只換傳輸**：ring 的每一格存的就是信封的位元組（時間戳記、序號、run id、型別名稱、內容），接收端走同一段程式（序號與遺失、run id、型別核對、EOS、統計、經 IngressLane 在 worker 上反序列化）。flow（EOS 狀態）照舊走 DDS
+  - **ring**：送出端擁有，每個輸出一條（接到多個框也只寫一次）；每個接收端（框 × 用途，同上方 subscription 的規則）在 ring 上有自己的登記與讀取位置。寫滿覆寫最舊的，送出端從不等接收端，卡住或崩潰的接收端不影響送出端。深度為連線推導的 depth，等同 DDS 的 keep_last(depth)；同機沒有傳輸遺失，reliable 與 best_effort 結果相同。被覆寫而沒讀到的，以序號缺口計入傳輸遺失
+  - **沒有大小上限**：訊息超過格子大小時，送出端換一段新的資料區，格子至少加倍、且不小於該訊息（以 4 KB 為單位），並在舊資料區標記它的結尾，接收端讀完即換過去；兩種 profile 因此都沒有大小限制。一個輸出占用「深度 × 最大訊息大小」的 `/dev/shm`，pages 在建立時就保留（`posix_fallocate`），`/dev/shm` 不夠時是一個錯誤（記錄、該筆遺失），不是之後寫入時的 SIGBUS。容器內 `/dev/shm` 預設 64 MB：1080p 影像 `STREAM(8)` 約 50 MB（2026-11-18 實作補定：原本格子一律以 2 的次方加倍，同一個測試要 64 MB，fwdev 的 `/dev/shm` 放不下）
+  - **latest（transient_local）**：接收端 activate 時從 ring 的最後一筆開始讀；非 latest 從登記當下的位置開始，不收登記之前的資料（同 volatile）
+  - **交握**（2026-11-18 實作補定：改由 flow 帶，不另開 `/fw/<box>/links`）：每個輸出在 `fw_msgs/msg/FlowOutput` 多兩個欄位，`over_ros`（是否在 DDS 上送）與 `ring`（ring 的名稱，沒有時為空）。接收框本來就訂閱每個送出框的 flow（reliable、transient_local、depth 1），不必多一個 topic 與它的 entity。有 ring 的框在 configure 時就發一次 flow（原本只在 activate 與 EOS 時），job 的接收框才能在 activate 前接上。接收端自己的 doorbell 名稱寫在 ring 上它那一格，送出端看到就開啟。送出端行程重啟時 ring 名稱改變（新的 flow），接收端換過去，序號依 run id 重新起算（同 DDS）。接收端比對每個輸入：自己走 shm 而對方沒有 ring，或自己走 DDS 而對方 `over_ros` 為否，即兩邊的 profile 不同：記錄錯誤，收到這條連線的 block health 為 error（source `ros`），不會悄悄收不到；兩個方向都由接收端發現。`/dev/shm` 不可用時 configure 失敗並說明，不退回 DDS（框架不猜）
+  - **喚醒**：每個接收框一個 doorbell（共享記憶體中的 futex 字）；送出端寫完一筆，接收端正在睡時才喚醒它。有 shm 輸入的框多一條 shm 收件執行緒：醒來後取出各 ring 的新資料，交給該輸入的 IngressLane（同 DDS 從資料執行緒進來）。這條執行緒屬框架（同 tap 執行緒），不計入執行緒預算
+  - **job 模式**：「等接收框都就緒」看接收端在 ring 上的登記；結束前「等已送出的被收到」看各接收端的讀取位置，上限同為 `eos_timeout`
+  - **清理**（2026-11-18 實作補定：名稱帶 pid 與 ROS domain，不帶 run id）：segment 名稱為 `/fw.<uid>.d<ROS_DOMAIN_ID>.<box>.<pid>.<n>.<ring|data|bell>`。外層行程知道內層的 pid（run id 是內層自己抽的），內層結束後即刪除該 pid 的 segment；新的內層 configure 時刪除同一框、其行程已不存在的 segment。domain 在名稱裡：ctest 平行跑的測試各在自己的 domain，同名的框不會互刪。物件（ring、doorbell）釋放時刪除自己的 segment
+  - **job 的 activate 與 flow**（2026-11-18 實作時發現）：`Container::activate` 持有 lifecycle 鎖呼叫 `before_start`（等接收框就緒），而資料執行緒的 flow callback 在 `apply_flow` 裡讀 `state()` 要同一把鎖，於是 activate 期間到達的 flow 卡住資料執行緒。走 DDS 時 `before_start` 不靠 flow，看不出來；shm 的接收端要從 flow 取得 ring 才接得上，兩框互相送資料的 job 會互等到 `connect_timeout`（`ros_eos_fuzz_shm` 的 seed 1025）。`apply_flow` 改讀不等待的 `state_now()`（核心的狀態改為 atomic）：activate 期間到達的 EOS 狀態由 `on_activate` 結束時再套用一次（原本就有）
+  - 不做（之後另議）：接收端在被喚醒的執行緒上直接執行處理函式，再少一次交接
 - 時鐘：統一走 ROS 2 時鐘（支援 `use_sim_time`），重播 mcap 時使用模擬時間。**原則**：與資料語意有關的時間（時間戳記、`PERIOD` / `ON_PERIOD`、`SYNC_TIMEOUT`、`input_timeout`）用 ROS 時鐘；防止卡死的逾時與效能量測（呼叫 `TIMEOUT`、`stop_timeout`、跨框 EOS 逾時 `eos_timeout`、阻塞偵測）用實際時間，因為模擬時間在 `lossless` 下會凍結
 
 #### 時間戳記
@@ -1151,7 +1166,7 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
 
 - `fw_container` 載入各 `.so`，從 registry 取得描述子，依圖描述檔中該行程框的子圖，在記憶體內直接串接
 - 框內連線直接傳遞 `shared_ptr<const T>`；trigger、latest、sync、Gate 等語意由框架排程器實作
-- 只有跨框連線建立 ROS 2 pub/sub
+- 只有跨框連線建立 ROS 2 pub/sub（`link: shm` 的連線改為共享記憶體 ring，§4.3「同機快速連線」）
 - 每個行程框為一個 LifecycleNode，框內 block 經描述子取得 configure / activate 等回呼
 - 保留「改圖不需重新編譯」；每條邊的成本為一次間接呼叫
 
@@ -1834,7 +1849,7 @@ Sequence (root)                                      ← tick once per matched f
   - block 可來自其他 fw package（同 workspace 或 underlay），block 名稱須全域唯一
   - 部署：把專案資料夾放到機器上（如 git clone）→ 建置 → source → `fw launch`，不需修改任何路徑
 - **`fw` CLI**：單一 C++ 執行檔，功能為子命令（`manifest` 需 `dlopen` block，`launch` 與 `fw_container` 共用圖解析器與載入時檢查）。M3 實作 `manifest`、`check`、`launch`、`new`；`params`、`data` 隨 M4；`scaffold` 隨 M6（§4.9）；不提供 `fw editor`（編輯器是 VS Code extension，§4.9）
-- **`fw_container`**：`fw_container --graph <file> --box <name> [--autostart]`。讀圖並推出專案根目錄 → 依 ament index 與 manifest 載入全圖用到的 `.so` → 整張圖的載入時檢查（錯誤即以結束碼 1 離開）→ 建立 LifecycleNode（依 `use_sim_time`）→ 兩個 SingleThreadedExecutor，各一條執行緒（2026-11-17 起，見 §8「ROS 邊界的執行緒」）：控制執行緒跑節點的預設 callback group（生命週期與參數服務），資料執行緒跑其餘的 entity（共用一個 group）。兩條都由 `fw_container` 自己建立，全部建好才 configure，建好的時點是確定的、不靠逾時或計數；否則同時建立的執行緒會被 configure 時偵測算到 block 頭上。SIGINT / SIGTERM 時 deactivate → cleanup → shutdown，結束碼 0；deactivate 超過 `stop_timeout` 時結束碼 3（需重啟整個行程，§5 生命週期）。M4 S8 起分為外層（監看、重啟、轉送訊號）與內層（`--child`，實際的行程框），`on_crash` 停止重啟時結束碼 5（§5「行程框監看」）
+- **`fw_container`**：`fw_container --graph <file> --box <name> [--autostart] [--profile dev|prod]`（profile 見 §4.3「同機快速連線」，預設 dev）。讀圖並推出專案根目錄 → 依 ament index 與 manifest 載入全圖用到的 `.so` → 整張圖的載入時檢查（錯誤即以結束碼 1 離開）→ 建立 LifecycleNode（依 `use_sim_time`）→ 兩個 SingleThreadedExecutor，各一條執行緒（2026-11-17 起，見 §8「ROS 邊界的執行緒」）：控制執行緒跑節點的預設 callback group（生命週期與參數服務），資料執行緒跑其餘的 entity（共用一個 group）。兩條都由 `fw_container` 自己建立，全部建好才 configure，建好的時點是確定的、不靠逾時或計數；否則同時建立的執行緒會被 configure 時偵測算到 block 頭上。SIGINT / SIGTERM 時 deactivate → cleanup → shutdown，結束碼 0；deactivate 超過 `stop_timeout` 時結束碼 3（需重啟整個行程，§5 生命週期）。M4 S8 起分為外層（監看、重啟、轉送訊號）與內層（`--child`，實際的行程框），`on_crash` 停止重啟時結束碼 5（§5「行程框監看」）
 - **`fw manifest`**（不帶參數）：依 `AMENT_PREFIX_PATH` 合併所有登記 `fw_blocks` 的 package，輸出 `{"fw_manifest": 1, "packages": [...]}`；同名 block 出現在兩個 package 時結束碼 1
 - **`fw launch` 的停止**：`ros2 launch` 是 `fw launch` 的子行程（自己的行程群組），`fw launch` 收到 SIGINT / SIGTERM 時轉送給它；啟動它時把 SIGINT / SIGTERM 恢復為預設處理（shell 的背景工作、`nohup` 等繼承「忽略 SIGINT」，Python 的 `ros2 launch` 繼承後會忽略轉送的停止）
   - 2026-11-13 補定（長測發現）：`fw launch` 收到 SIGINT、SIGTERM、SIGHUP（終端機關閉、SSH 斷線）一律以 **SIGINT** 送給 `ros2 launch`：Humble 的 `ros2 launch` 只有 SIGINT 會依序停止子行程，收到 SIGTERM 會直接結束並留下所有框。啟動時 SIGHUP 已被忽略（`nohup`）則維持忽略。Linux 上以 fork + `prctl(PR_SET_PDEATHSIG, SIGINT)` + exec 啟動 `ros2 launch`，`fw launch` 被 SIGKILL 時圖也會停；macOS 無此機制，維持 `posix_spawn`。`fw_launch` 測試涵蓋 SIGTERM、SIGHUP、SIGKILL
@@ -1851,7 +1866,7 @@ Sequence (root)                                      ← tick once per matched f
     - DDS：即時 worker 送出（跨框、ROS 輸出）時與 DDS 內部執行緒（一般排程）共用 DDS 的鎖，送出可能延遲。即時執行緒占滿 CPU 時，同一行程的 DDS 接收、tap、控制通道執行緒拿不到 CPU：外部輸入晚到，best_effort 連線可能丟資料（計入傳輸遺失），tap 佇列滿而丟棄（計數），統計推送延遲。建議以 `cpus` 把框綁在部分核心、留核心給其他執行緒；即時處理函式不可忙等。Linux 預設保留 5% CPU 給一般執行緒（RT throttling），關閉它時忙等的即時執行緒可能卡住整台機器。DDS 執行緒的優先權依 RMW 設定（Cyclone DDS 可設定；Humble 的 Fast DDS 2.6 不支援）
     - 日誌：寫日誌取 rcutils 的鎖並寫到 stdout。框架的警示同一件事只寫一次、之後計數；使用者在即時處理函式中頻繁寫日誌會造成延遲
     - 記憶體配置：malloc 內部的鎖、大塊配置時的 mmap 會造成延遲抖動；`lock_memory` 只避免換頁，不避免配置本身（硬即時待辦，§8）
-- **`fw launch <graph> [-o <file>]`**：先做與 `fw check` 相同的檢查（有錯誤即停，不產生檔案），在圖旁產生 `<name>.launch.py`（`-o` 可指定位置），再以 `ros2 launch` 執行：作為子行程（在自己的行程群組，終端機的 Ctrl-C 由 `fw launch` 轉送一次），每個框結束時把結束碼寫入 `fw launch` 指定的檔案（`FW_LAUNCH_STATUS`），`fw launch` 以其中最大的結束碼結束（全部為 0 時為 0；`ros2 launch` 本身恆為 0，job 失敗時外層因此看得出來）。產生的檔案也可直接 `ros2 launch`（§4.9 正式部署）：各框的結束碼只見於 log，部署時的狀態由 `fw_agent` 掌握（M4）
+- **`fw launch <graph> [-o <file>] [--profile dev|prod]`**：profile 預設 dev，寫入產生的 launch 檔作為 launch 參數 `profile` 的預設值（§4.3「同機快速連線」）。先做與 `fw check` 相同的檢查（有錯誤即停，不產生檔案），在圖旁產生 `<name>.launch.py`（`-o` 可指定位置），再以 `ros2 launch` 執行：作為子行程（在自己的行程群組，終端機的 Ctrl-C 由 `fw launch` 轉送一次），每個框結束時把結束碼寫入 `fw launch` 指定的檔案（`FW_LAUNCH_STATUS`），`fw launch` 以其中最大的結束碼結束（全部為 0 時為 0；`ros2 launch` 本身恆為 0，job 失敗時外層因此看得出來）。產生的檔案也可直接 `ros2 launch`（§4.9 正式部署）：各框的結束碼只見於 log，部署時的狀態由 `fw_agent` 掌握（M4）
   - 每個行程框一個 `ExecuteProcess`：`fw_container --graph <圖> --box <框> --autostart --graph-sha256 <雜湊>`。`fw_container` 由 PATH 找、圖以相對 launch 檔的路徑表示，不含絕對路徑，隨專案搬移仍可用
   - 停止等待依各框 `stop_timeout` 加餘裕設定（`ros2 launch` 預設 5 s 後即送 SIGTERM，會打斷正常的排空）；不設 respawn（崩潰重啟由 `fw_container` 外層，§5）；一個框結束時其他框照常執行（job 模式的整體結束隨 EOS）
   - `fw_container` 比對 `--graph-sha256` 與目前的圖，不一致時結束碼 1 並提示重新執行 `fw launch`（避免改圖後沿用舊 launch 檔、新框沒有啟動卻無提示）；直接執行 `fw_container` 不帶此參數時不比對
@@ -2563,6 +2578,16 @@ M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 bloc
 
 留下沒有處理的：`-Wmissing-field-initializers` 的警告；框端 `agent.cpp` 的 `handle()` 仍是一串 `if`；範例專案中 `algorithms/Ekf/`、`algorithms/Chaos/` 在 git 索引裡原本是小寫（macOS 上察覺不到，Linux 上取出後與教學及 `fw/docs/tours/code.py` 的路徑不符），已於同日更正。
 
+### 同機快速連線（2026-11-18 起，branch `perf/shm-link`）
+
+設計見 §4.3「同機快速連線」。緣由：2026-11-17 與不用框架的對照實作比 CPU，fw 四框比四行程多約 24%，全部放進一個框（對照實作也改成 component 同一行程、開 intra-process）則 fw 少約 25%（Mac VM：fw 7.75%、對照 10.3%）。差在跨框訊息本身，一筆的成本是框內連線的上百倍；只把 sense 併進 est 就省 31%，但會失去框的隔離。兩行程的 microbenchmark（ring + futex 對 rclcpp / Fast DDS）證實同機 ring 一筆約為 DDS 的 1/4。
+
+- S1（完成）：`src/ros/shm_ring.{hpp,cpp}`，Linux 限定。`tests/test_shm_ring.cpp`（`shm_ring`，13 個 case）：順序、寫滿留最新、latest 與 volatile 的起點、搬到較大格子（含連搬兩次而接收端落後）、兩個讀取端、拆離、陌生的讀取端、doorbell 不漏喚醒（2 萬筆）、讀到一半被覆寫、另一個行程寫、清理
+- S2（完成）：BoxNode（flow 帶 ring、shm 收件執行緒、latest 與 job 的對應、profile 不一致的 health、`links_attached()`）；`link` 與 `--profile` 經圖、`fw launch`、launch 檔、`fw_container`、`fw check`；`fw_container` 外層清理；載入時檢查（框內 / 呼叫 / URI 上的 `link`，共用一個訂閱的連線 `link` 不同）
+- S3（完成）：`docs/concepts/boxes-ros.md`「同機快速連線」，參考的圖描述檔、指令、錯誤、已知限制
+- S4：測試完成。ctest 的 `ros_boxes_shm`、`ros_eos_fuzz_shm`、`fw_container_shm`、`fw_supervise_shm`、`fw_launch_shm`、`fw_job_shm` 以 `FW_TEST_PROFILE=prod` 跑同一套（測試自己的原始 DDS 送出端的兩個 case 固定 dev）；新增 `cross_box_link`（boxes）、`edge_link`（graph_file）、`prod_sends_over_the_ring_only` 與 `boxes_of_different_profiles_are_an_error`（ros_boxes）。Linux fwdev 141/141、macOS 110/110、TSan 110/110；`ros_eos_fuzz` 兩種 profile 各 400 張圖、`ros_boxes_shm` 重複 3 次皆過，`/dev/shm` 無殘留。`ekf_nav`（四框不變，Mac VM，兩輪交替，各 60 s，單核 %）：無 tap 的 dev 17.4 / 17.1、prod 11.1 / 11.4（−35%）；有 tap（`nav_live`）dev 19.1 / 18.6、prod 13.4 / 13.4（−29%）；對照實作（四行程）14.2 / 13.7。prod 的四框比不用框架的四行程少約 19%，dev 與改動前（17.6 / 17.2）相同
+- 驗證後併回 `perf/ros-ingress-on-workers`
+
 ### TODO：effector（致動器）
 - [ ] 獨立的 effector 型別（馬達、機械手臂、雲台等），可接收命令輸入並回送回授；driver 維持只有輸出
 
@@ -2760,7 +2785,7 @@ taps:
 | 行程框 | `blocks`、`workers`、`priority`（`nice` 或 `realtime` / `cpus` / `lock_memory`，§5）、`stop_timeout`、`eos_timeout`、`connect_timeout`、`tap_record`（`true` / `false`，§6 M9 R2）、`tap_queue`、`stats_window`、`detection_min_samples`、`on_crash: report / restart`、`restart_backoff`、`max_restarts`、`restart_window` | §4.3 §5 |
 | block 實例 | 種類鍵 `algorithm` / `driver` / `tree`（behavior block 的樹檔路徑，相對於 `graphs/`，§4.13）/ `ros`（ROS 邊界 block：ROS 輸入 / 輸出、`tf_in` / `tf_out`、`ros_service_in` / `out`）/ `transport`，須與註冊的種類一致、`topics` / `service`（外部名稱；ROS 邊界埠另有 `stamp`、`qos`、`static`（`tf_out`）；`ros_service_in` 的 `service` 另有 `timeout`（必填）、`max_inflight`）、`file`（mcap driver 的資料 URI）、`threads`、佇列深度、`MAX_WAIT`、`on_error: report / restart / stop_box`、`restart_backoff`、`max_restarts`、`restart_window`、`input_timeout`（逐埠）、`init`（內建 block 的 `when` 埠）、`op`（`fw/Compare`）| §4.3 §5 §4.6 |
 | 資源 | `type`、`policy: writer_pref / versioned`、`max_retained_tiles`（只限 `versioned`）、`store`；`fw::File`：`plugin`（`data://` URI，`/` 結尾為資料夾）、`create_if_missing`、`backup_on_open`、`keep`（`backup_on_open` 時必填）、`after_crash: use_as_is / restore_last_clean`、`copy_on_open`、`validate` | §4.4 |
-| 連線 | 端點、URI 來源與終點（URI 接 URI 只限參數來源接 plugin 的 `params`）、跨框 QoS 覆寫、`queue`（只限終點為 URI 寫入埠） | §4.3 §4.8 |
+| 連線 | 端點、URI 來源與終點（URI 接 URI 只限參數來源接 plugin 的 `params`）、跨框 QoS 覆寫、`link: shm / ros`（只限跨框連線）、`queue`（只限終點為 URI 寫入埠） | §4.3 §4.8 |
 | 其他 | `taps`（`output`、`resource`（須設 `period`）、`trace`（behavior block，可設 `checkpoint`，預設 3 s）或 `key`（`block/鍵`）擇一，`record`、`publish`）；`expose`（transport 對外名稱）屬於未實作的 transport（§8），解析器不認得它，block 的 `transport` 鍵則回報 `not implemented yet`；最上層寫 `resources` 是錯誤，訊息指出資源宣告在框內 | §4.10 §4.12 §4.13 |
 | 樹檔（`graphs/trees/*.tree.yaml`，鍵名 M8 定案，M8 S2 解析） | `version`、`inputs`（`type`、`mode: trigger / latest / sync / wake`、trigger / wake 必填 `queue`、`init`）、`outputs`、`resources`、`blackboard`（`type`、`init`）、`tick`（`period`）、`sync`（`slop` 或 `exact`，有 sync 埠時必填）、`root`；`SubTree` 節點另有 `tree`（相對於 `graphs/`）；節點寫成 `{ 種類: { ... } }`，保留字 `name`（實例名稱）、`children`（Control）、`child`（Decorator），其餘為埠的 remap（`"{key}"`）、常值與節點參數；當 SubTree 時 `mode` / `queue` / `tick` 不起作用 | §4.13 |
 
@@ -2773,6 +2798,7 @@ taps:
 | block 指定的行程框不存在；行程框、block、埠名稱不能作為 ROS 名稱的一段（限英數字與底線、字母開頭） | 錯誤 | §4.3 |
 | 圖上的跨框 QoS 覆寫削弱 `STREAM(n)`（best_effort 或 depth 小於 n）；接 latest 埠的連線不檢查（latest 只保留最後一筆，沒有佇列，同框內的規則） | 錯誤 | §4.3 |
 | 圖上把接 latest 埠的跨框連線覆寫為 best_effort（後啟動的框可能拿不到值） | 警示 | §4.3 |
+| `link` 寫在不是跨框的連線上（框內、URI、ROS 邊界） | 錯誤 | §4.3 |
 | `taps` 指定的輸出不可 tap（行程內型別且未宣告檢視、不含 ROS 編譯、輸出不存在、`record` 但行程框無 `tap_record`） | 錯誤，訊息附宣告 `VIEW` 的寫法 | §4.10 |
 | 行程框命名為 `tap`（與 `/fw/tap/...` 混淆） | 錯誤 | §4.3 §4.10 |
 | R1 環上至少一條 `latest`；R2 環上 `latest` 有初值；R3 `sync` 不在環上（含 latest 連線；呼叫連線視為 trigger；`SYNC_TIMEOUT` 的 `EMITS` 也算邊；以處理函式為單位分析） | 錯誤（R2 附修改提示） | §4.3 |

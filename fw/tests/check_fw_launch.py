@@ -20,6 +20,8 @@ from geometry_msgs.msg import PoseStamped
 from rclpy.qos import QoSProfile
 
 fw, fw_container, build_dir, scratch = sys.argv[1:5]
+# FW_TEST_PROFILE=prod (ctest <name>_shm): the boxes run over the shared memory link (§4.3 同機快速連線)
+PROFILE = ["--profile", os.environ["FW_TEST_PROFILE"]] if os.environ.get("FW_TEST_PROFILE") else []
 failures = []
 
 
@@ -70,19 +72,19 @@ launch = os.path.join(project, "graphs", "e2e.launch.py")
 # A graph with an error: nothing is written
 bad = os.path.join(project, "graphs", "bad.graph.yaml")
 open(bad, "w").write("version: 1\nros_distro: humble\nboxes:\n  a:\n    worker: 2\n")
-r = subprocess.run([fw, "launch", bad, "--no-run"], capture_output=True, text=True, env=env)
+r = subprocess.run([fw, "launch"] + PROFILE + [bad, "--no-run"], capture_output=True, text=True, env=env)
 check(r.returncode == 1 and "unknown key 'worker'" in r.stderr and not os.path.exists(
     os.path.join(project, "graphs", "bad.launch.py")), "bad graph: %d %s" % (r.returncode, r.stderr))
 
 # The launch file
-r = subprocess.run([fw, "launch", graph, "--no-run"], capture_output=True, text=True, env=env)
+r = subprocess.run([fw, "launch"] + PROFILE + [graph, "--no-run"], capture_output=True, text=True, env=env)
 check(r.returncode == 0 and os.path.isfile(launch), "fw launch --no-run: %d %s %s" % (r.returncode, r.stdout, r.stderr))
 text = open(launch).read() if os.path.isfile(launch) else ""
 check("_box('back', '10.0', session)" in text and "_box('front', '20.0', session)" in text, "stop seconds:\n" + text)
 check(scratch not in text and "'e2e.graph.yaml'" in text, "no absolute path:\n" + text)
 
 # A run: fw launch hands over to ros2 launch
-proc = subprocess.Popen([fw, "launch", graph], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+proc = subprocess.Popen([fw, "launch"] + PROFILE + [graph], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 rclpy.init()
 node = rclpy.create_node("fw_launch_test")
 out, slow = [], []
@@ -211,7 +213,7 @@ def boxes_running():
 
 
 for sig in [signal.SIGTERM, signal.SIGHUP] + ([signal.SIGKILL] if sys.platform.startswith("linux") else []):
-    p2 = subprocess.Popen([fw, "launch", graph], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    p2 = subprocess.Popen([fw, "launch"] + PROFILE + [graph], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     end = time.time() + 30
     while time.time() < end and boxes_running() < 2:
         time.sleep(0.2)
@@ -235,7 +237,7 @@ import select
 
 pid, tty = pty.fork()
 if pid == 0:
-    os.execve(fw, [fw, "launch", graph], env)
+    os.execve(fw, [fw, "launch"] + PROFILE + [graph], env)
 seen = b""
 
 

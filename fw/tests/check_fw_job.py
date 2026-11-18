@@ -12,6 +12,8 @@ import subprocess
 import sys
 
 fw, fw_container, build_dir, scratch = sys.argv[1:5]
+# FW_TEST_PROFILE=prod (ctest <name>_shm): the boxes run over the shared memory link (§4.3 同機快速連線)
+PROFILE = ["--profile", os.environ["FW_TEST_PROFILE"]] if os.environ.get("FW_TEST_PROFILE") else []
 failures = []
 
 
@@ -41,7 +43,7 @@ def graph(name, text):
 
 
 def launch(path):
-    p = subprocess.run([fw, "launch", path], capture_output=True, text=True, env=env, timeout=120)
+    p = subprocess.run([fw, "launch"] + PROFILE + [path], capture_output=True, text=True, env=env, timeout=120)
     return p.returncode, p.stdout + p.stderr
 
 
@@ -85,9 +87,10 @@ boxes:
 edges:
   - burst.pose -> tally.pose
 """)
-r = subprocess.run([fw_container, "--graph", alone, "--box", "front", "--autostart"], capture_output=True, text=True,
+r = subprocess.run([fw_container] + PROFILE + ["--graph", alone, "--box", "front", "--autostart"], capture_output=True, text=True,
                    env=env, timeout=60)
-check(r.returncode == 1 and "not ready within connect_timeout: back (/fw/front/burst/pose)" in r.stderr,
+# Under prod the line goes on with ", shared memory)"
+check(r.returncode == 1 and "not ready within connect_timeout: back (/fw/front/burst/pose" in r.stderr,
       "a missing receiver: %d\n%s" % (r.returncode, r.stderr[-3000:]))
 
 # A block ends in error: its box exits 4, and the other box (a ROS input: it never ends) is stopped with it
@@ -261,7 +264,7 @@ class Watcher:
         return {}
 
 
-p = subprocess.Popen([fw, "launch", drip], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+p = subprocess.Popen([fw, "launch"] + PROFILE + [drip], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
 box = None
 w = None
 end = time.time() + 30

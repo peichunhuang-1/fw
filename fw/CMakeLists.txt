@@ -134,7 +134,7 @@ if(rclcpp_lifecycle_FOUND)
   find_package(mcap_vendor REQUIRED)
   find_package(ament_index_cpp REQUIRED)
   add_library(fw_ros SHARED src/ros/box_node.cpp src/ros/envelope.cpp src/ros/tap_recorder.cpp src/ros/mcap_player.cpp
-                     src/ros/fs_writers.cpp)
+                     src/ros/fs_writers.cpp src/ros/shm_ring.cpp)
   target_include_directories(fw_ros PUBLIC ${rclcpp_INCLUDE_DIRS} ${rclcpp_lifecycle_INCLUDE_DIRS}
                              ${rosidl_typesupport_introspection_cpp_INCLUDE_DIRS} ${tf2_msgs_INCLUDE_DIRS}
                              ${geometry_msgs_INCLUDE_DIRS} ${diagnostic_msgs_INCLUDE_DIRS})
@@ -496,6 +496,12 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME ros_types COMMAND test_ros_types)
 
+    # The shared memory link between boxes (§4.3 同機快速連線)
+    add_executable(test_shm_ring tests/test_shm_ring.cpp)
+    target_link_libraries(test_shm_ring PRIVATE fw_ros)
+    add_test(NAME shm_ring COMMAND test_shm_ring)
+    set_tests_properties(shm_ring PROPERTIES TIMEOUT 60)
+
     # Cross-box connections over DDS (§4.3): needs fw_msgs built and sourced (fw/docker/test.sh does both)
     find_package(fw_msgs QUIET)
     find_package(geometry_msgs QUIET)
@@ -511,11 +517,16 @@ if(BUILD_TESTING)
       endif()
       add_test(NAME ros_boxes COMMAND test_ros_boxes)
       set_tests_properties(ros_boxes PROPERTIES TIMEOUT 180)
+      # The same cases over the shared memory link (§4.3 同機快速連線)
+      add_test(NAME ros_boxes_shm COMMAND test_ros_boxes)
+      set_tests_properties(ros_boxes_shm PROPERTIES TIMEOUT 180 ENVIRONMENT "FW_TEST_PROFILE=prod")
       add_executable(test_ros_eos_fuzz tests/test_ros_eos_fuzz.cpp)  # random graphs over several boxes
       target_include_directories(test_ros_eos_fuzz PRIVATE ${FW_TEST_MSG_INCLUDES})
       fw_link_unique(test_ros_eos_fuzz PRIVATE fw_ros ${FW_TEST_MSG_LIBS})
       add_test(NAME ros_eos_fuzz COMMAND test_ros_eos_fuzz)
       set_tests_properties(ros_eos_fuzz PROPERTIES TIMEOUT 300)
+      add_test(NAME ros_eos_fuzz_shm COMMAND test_ros_eos_fuzz)
+      set_tests_properties(ros_eos_fuzz_shm PROPERTIES TIMEOUT 300 ENVIRONMENT "FW_TEST_PROFILE=prod")
     else()
       message(STATUS "fw: fw_msgs not found, skipping test_ros_boxes (build and source fw/fw_msgs)")
     endif()
@@ -591,6 +602,14 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_job.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_job_scratch)
       set_tests_properties(fw_job PROPERTIES TIMEOUT 300)
+      # The same over the shared memory link (§4.3 同機快速連線): boxes in processes of their own, restarts, cleanup
+      foreach(t fw_container fw_supervise fw_launch fw_job)
+        add_test(NAME ${t}_shm
+          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_${t}.py $<TARGET_FILE:fw>
+                  $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/${t}_shm_scratch)
+        get_test_property(${t} TIMEOUT fw_t_timeout)
+        set_tests_properties(${t}_shm PROPERTIES TIMEOUT ${fw_t_timeout} ENVIRONMENT "FW_TEST_PROFILE=prod")
+      endforeach()
     else()
       message(STATUS "fw: fw_test_msgs not found, skipping test_ros_boundary (fw/docker/test.sh builds it)")
     endif()

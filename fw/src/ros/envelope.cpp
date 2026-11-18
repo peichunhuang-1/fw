@@ -162,6 +162,8 @@ void encode_flow(rclcpp::SerializedMessage& out, const std::string& box, const s
         c.num<std::uint8_t>(o.ended ? 1 : 0);
         c.num<std::uint64_t>(o.sent);
         c.num<std::uint64_t>(o.run);
+        c.num<std::uint8_t>(o.over_ros ? 1 : 0);
+        c.str(o.ring);
     }
     const std::size_t total = kEncap + c.body.size();
     out.reserve(total);
@@ -185,6 +187,8 @@ bool decode_flow(const rclcpp::SerializedMessage& in, std::string& box, std::vec
         o.ended = c.num<std::uint8_t>() != 0;
         o.sent = c.num<std::uint64_t>();
         o.run = c.num<std::uint64_t>();
+        o.over_ros = c.num<std::uint8_t>() != 0;
+        o.ring = c.str();
         outputs.push_back(std::move(o));
     }
     return c.ok;

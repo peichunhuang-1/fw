@@ -20,6 +20,8 @@ from lifecycle_msgs.srv import ChangeState, GetState
 from rclpy.qos import QoSProfile
 
 fw, fw_container, build_dir, scratch = [os.path.abspath(a) for a in sys.argv[1:5]]
+# FW_TEST_PROFILE=prod (ctest <name>_shm): the boxes run over the shared memory link (§4.3 同機快速連線)
+PROFILE = ["--profile", os.environ["FW_TEST_PROFILE"]] if os.environ.get("FW_TEST_PROFILE") else []
 failures = []
 
 
@@ -77,7 +79,7 @@ class Box:
     """One fw_container (the outer process), its output collected as it comes"""
 
     def __init__(self, graph_path, box, autostart=True):
-        cmd = [fw_container, "--graph", graph_path, "--box", box] + (["--autostart"] if autostart else [])
+        cmd = [fw_container] + PROFILE + ["--graph", graph_path, "--box", box] + (["--autostart"] if autostart else [])
         self.p = subprocess.Popen(cmd, env=env, cwd=project, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                   text=True)
         self.lines = []

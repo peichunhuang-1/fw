@@ -61,6 +61,37 @@ edges:
 
 把行程內型別接到另一個框是載入錯誤，訊息會建議把兩個 block 放進同一個框，或讓上游輸出一個 `.msg` 版本。
 
+### 同機快速連線
+
+同一台機器上的框之間，跨框連線可以不經 DDS，改走框架自己的共享記憶體 ring。兩個框仍是兩個行程，崩潰、優先權、生命週期與重啟都和原本一樣各自獨立；省下的是 DDS 的傳輸與它的執行緒交接。`ekf_nav` 的感測器資料（每秒 265 筆）一筆的傳輸成本約為 DDS 的四分之一，延遲約為一半。
+
+走哪一種由執行時的 **profile** 決定，不寫在圖裡：
+
+| profile | 沒有寫 `link` 的跨框連線 |
+|---|---|
+| `dev`（預設） | 經 DDS，與原本相同 |
+| `prod` | 經共享記憶體 |
+
+```bash
+fw launch graphs/nav_live.graph.yaml --profile prod
+fw launch graphs/nav_live.graph.yaml --no-run --profile prod   # 部署用的 launch 檔，預設為 prod
+ros2 launch nav_live.launch.py profile:=dev                     # 臨時改回 dev
+```
+
+一條連線要固定走某一種時，在圖上寫 `link`，它不隨 profile 改變：
+
+```yaml
+edges:
+  - { from: ekf.pose, to: mission.pose, link: ros }
+```
+
+兩種方式的行為相同：每一格存的就是 DDS 上傳的同一個信封，接收端的序號、遺失統計、EOS、型別核對與 QoS 的深度都一樣。寫滿時覆蓋最舊的一筆（等同 DDS 的 keep_last），被覆蓋而沒讀到的計入傳輸遺失；送出端從不等接收端，卡住或崩潰的接收端不會拖住送出端。不同的地方：
+
+- 只限同一台機器。框架不會改走 DDS：接收端找不到送出端的 ring 時，該輸入收不到資料並記錄原因。
+- 用 `prod` 時 `/fw/<框>/...` 上沒有資料，`ros2 topic echo` 看不到；觀察資料一律用 tap。
+- 每個輸出的 ring 預先占用「深度 × 最大訊息大小」的共享記憶體（`/dev/shm`）。訊息比格子大時 ring 自動換成較大的格子，沒有大小上限；但在容器中執行時，`/dev/shm` 預設只有 64 MB，傳影像等大訊息時要以 `--shm-size` 加大，或把該連線寫成 `link: ros`。
+- 同一次執行的所有框要用同一個 profile。不一致時，收到這條連線的 block 健康狀態為 error，訊息指出兩邊的 profile 不同。
+
 ## ROS topic
 
 與圖外的 ROS 節點交換資料要經過 ROS 邊界 block。邊界 block 只宣告埠與型別，不需要處理函式；topic 的名稱寫在圖上：
