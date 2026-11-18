@@ -59,7 +59,7 @@
 | `link applies to connections between boxes` | `link` 寫在框內的連線、呼叫連線或 URI 上 |
 | `... through one subscription, so they travel alike; write the same link on both` | 同一個輸出接到同一個框的幾個輸入時共用一個訂閱，`link` 要寫成一樣（或都不寫） |
 | `the boxes run with different profiles (fw_container --profile)` | 同一次執行的框用了不同的 profile；接收的 block 為 error |
-| `the shared memory link: no room for ... bytes of shared memory` | `/dev/shm` 不夠；容器內以 `--shm-size` 加大，或把該連線寫成 `link: ros` |
+| `the shared memory link: no room for ... bytes of shared memory` | `/dev/shm` 不夠；容器加上 `--ipc=host`（`fw new` 的開發容器已有）或 `--shm-size`，或把該連線寫成 `link: ros` |
 | `unknown key 'x' in block 'y' (did you mean 'z'?)` | 鍵名拼錯 |
 | `no filesystem plugin for x://` | 前綴錯誤、plugin 未編入，或 URI 被加了引號 |
 | `carries the in-process type ... which cannot cross boxes` | 行程內型別跨框 |

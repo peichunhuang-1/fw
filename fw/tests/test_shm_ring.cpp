@@ -197,13 +197,14 @@ TEST_CASE(an_unknown_reader_is_refused) {
     CHECK(threw);
 }
 
-// The doorbell loses no wakeup: a reader that sleeps between messages takes every one of them
+// The doorbell loses no wakeup: a reader that sleeps between messages takes every one of them. The ring holds
+// them all (a lapped reader would skip some by design, and wait for ever for them under load)
 TEST_CASE(the_doorbell_wakes_a_sleeping_reader) {
     const auto b = box("bell");
     shm::Doorbell bell(b);
-    shm::Writer w(b, 1024, {"rx#stream"});
-    shm::Reader r(w.name(), "rx#stream", bell, false);
     constexpr int kCount = 20000;
+    shm::Writer w(b, kCount, {"rx#stream"});
+    shm::Reader r(w.name(), "rx#stream", bell, false);
     std::atomic<int> got{0};
     std::atomic<bool> in_order{true};
     std::thread reader([&] {
@@ -224,7 +225,7 @@ TEST_CASE(the_doorbell_wakes_a_sleeping_reader) {
         write(w, static_cast<std::uint64_t>(k));
         if (k % 97 == 0) std::this_thread::sleep_for(50us);  // let the reader fall asleep now and then
     }
-    for (int i = 0; i < 500 && got < kCount; ++i) std::this_thread::sleep_for(10ms);
+    for (int i = 0; i < 2000 && got < kCount; ++i) std::this_thread::sleep_for(10ms);
     if (got < kCount) bell.ring();  // a lost wakeup: let the test end, and fail
     const int seen_before_ring = got;
     reader.join();
@@ -265,7 +266,7 @@ TEST_CASE(a_writer_in_another_process) {
     shm::Doorbell bell(b);
     int pipefd[2];
     CHECK(pipe(pipefd) == 0);
-    shm::Writer* w = new shm::Writer(b, 64, {"rx#stream"});
+    shm::Writer* w = new shm::Writer(b, 1024, {"rx#stream"});  // holds them all: none is skipped, however late
     const std::string name = w->name();
     const pid_t child = fork();
     if (child == 0) {
@@ -281,12 +282,20 @@ TEST_CASE(a_writer_in_another_process) {
     }
     shm::Reader r(name, "rx#stream", bell, false);
     CHECK(write(pipefd[1], "x", 1) == 1);
+    // Once the child ended, one more ring: a reader asleep then would otherwise wait for ever (and the test hang)
+    std::atomic<bool> ended{false};
+    int status = 0;
+    std::thread reaper([&] {
+        waitpid(child, &status, 0);
+        ended = true;
+        bell.ring();
+    });
     int got = 0;
     long long last = -1;
     bool in_order = true;
-    const auto end = std::chrono::steady_clock::now() + 10s;
-    while (got < 1000 && std::chrono::steady_clock::now() < end) {
+    for (;;) {
         const auto seen = bell.seen();
+        const bool done = ended;
         bool any = false;
         for (Took t; (t = take(r)).k >= 0;) {
             in_order = in_order && t.k == last + 1;
@@ -294,17 +303,10 @@ TEST_CASE(a_writer_in_another_process) {
             ++got;
             any = true;
         }
-        if (!any && got < 1000) {
-            int status = 0;
-            if (waitpid(child, &status, WNOHANG) == child) {  // it ended: what is left is in the ring already
-                while (take(r).k >= 0) ++got;
-                break;
-            }
-            bell.sleep_unless_rung_since(seen);
-        }
+        if (got == 1000 || done) break;  // done: the child wrote all it will
+        if (!any) bell.sleep_unless_rung_since(seen);
     }
-    int status = 0;
-    waitpid(child, &status, 0);
+    reaper.join();
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     CHECK(got == 1000 && in_order);
     delete w;
