@@ -6,11 +6,9 @@
 
 行為樹在 fw 裡是一個 block（**behavior block**）：樹檔宣告的輸入與輸出就是它在大圖上的埠。樹的葉節點是以 C++ 寫的 **BT algorithm**，樹的結構寫在樹檔裡，語意比照 BehaviorTree.CPP 4。
 
-```text
-ekf.pose ─► mission（行為樹）─ cmd ─► /nav/cmd_vel
-              ▲ battery   │ charging
-             bat ◄────────┘
-```
+![第 8 步新增的部分：行程框 mission 裡的行為樹 mission 與 bat，以及它們連到的 ekf 與 ros](../img/ui-canvas-stage8.png)
+
+圖是編輯器的畫布，只畫這一步新增的 block 與它們連到的 `ekf`、`ros`。`ekf.pose` 是樹的輸入 `pose`；`bat` 與 `mission` 之間有兩條方向相反的連線（`bat.level` → `mission.battery`、`mission.charging` → `bat.charging`），畫成交叉的兩條線；`mission.cmd` 經 `ros` 發布為 `/nav/cmd_vel`。
 
 ## 8.1 電池
 

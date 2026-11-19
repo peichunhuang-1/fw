@@ -58,4 +58,4 @@ code --uninstall-extension fw.fw-viewer
 
 ---
 
-下一步：[2. 建立專案](02-project.md)
+上一步：[0. 設計與數學](00-math-and-architecture.md)（只有說明，可以略過）　下一步：[2. 建立專案](02-project.md)

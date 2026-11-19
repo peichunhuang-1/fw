@@ -29,6 +29,7 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 
 ## 範例教學
 
+0. [設計與數學](example/00-math-and-architecture.md)（只有說明：資料流與資料結構的設計理由、範例演算法的數學）
 1. [準備環境](example/01-setup.md)
 2. [建立專案與第一次執行](example/02-project.md)
 3. [第一個 driver：模擬 IMU](example/03-first-driver.md)

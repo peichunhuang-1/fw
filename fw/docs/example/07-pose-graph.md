@@ -4,12 +4,9 @@
 
 這一步完成後，圖上多了關鍵幀、位姿圖與它的最佳化，以及 TF 的發布；位姿圖在兩次執行之間存檔，EKF 的最後位置也會保留到下一次執行，軌跡另外寫成一個 mcap 檔。
 
-```text
-ekf ─ state ─┬► kfr ─ kf ─► pg ─ problem ─► opt
-             │              ▲ └──── result ◄─┘
-             │           資源 graph（存到 data://）
-             └► tfm ─ tf ─► /tf
-```
+![第 7 步新增的部分：kfr、pg、opt、tfm、tf 與共享資源 graph，以及它們連到的 ekf](../img/ui-canvas-stage7.png)
+
+圖是編輯器的畫布，只畫這一步新增的 block 與它們連到的 `ekf`；`ekf.last` 與 `state://`、`out://` 的連線在 [7.5](#75-放上圖) 才加，圖中省略。`ekf.state` 同時送給 `kfr` 與 `tfm`。`pg` 與 `opt` 之間有兩條方向相反的連線（`pg.problem` → `opt.problem`、`opt.result` → `pg.result`），畫成圖中交叉的兩條線，這就是環。`graph` 是共享資源，在 7.5 設定存到 `data://`；`tfm.tf` 經 `tf` 發布為 `/tf`。
 
 ## 7.1 型別與參數
 

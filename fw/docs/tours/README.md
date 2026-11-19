@@ -47,6 +47,18 @@
 
 截圖在 `work/ui/shots/`；`ui-` 開頭的直接複製到 `fw/docs/img/`。
 
+## 畫布的圖
+
+第 6、7、8 步開頭與[範例教學的 README](../example/README.md)的資料流圖不是經過 VS Code 截的，由 `canvas.sh` 產生，直接寫到 `fw/docs/img/`（`ui-canvas-stage6`、`ui-canvas-stage7`、`ui-canvas-stage8`、`ui-canvas-flow`）：
+
+```bash
+./canvas.sh              # 四張全部；也可以只做一張：./canvas.sh 07-pose-graph
+```
+
+它在一次性的容器裡建置 `fw/examples/ekf_nav` 的副本，取得 `fw manifest` 與 `fw check`（畫布顯示埠與樹的介面所需），再由 `canvas.mjs` 把 `fw/editor/webview` 的真正頁面載入無介面的 Chromium，以擴充功能傳給它的同樣訊息餵入圖，截下畫布。字型與顏色是 VS Code 預設的 Light Modern；沒有 VS Code，也不需要先跑完前面的腳本。
+
+每一張只畫該步新增的 block 與它們連到的 `ekf`、`ros`（`flow` 是完成後的整張圖，不含 `chaos`），並省略參數檔的連線；各 block 的位置寫在 `canvas.mjs` 的 `STAGES`，就是畫布存在 `<圖>.layout.json` 的那種座標。編輯器的畫布或範例專案改動後重跑一次；各步結束時 `Ekf`、`nav_ros_out` 已有的埠也在 `STAGES` 的 `hide` 裡，教學改變埠時要一起改。
+
 ## 腳本之間手寫的部分
 
 教學裡「介面做不到、要自己寫」的部分由 `code.py` 代勞，腳本在對應的位置呼叫它（`code('s4a')`）：

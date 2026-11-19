@@ -6,12 +6,9 @@
 
 這一步第一次用到**共享資源**。經由埠流動的資料是唯讀的；需要由多個 block 修改的狀態（這裡是地圖）宣告為資源，由框架管理它的鎖。
 
-```text
-lidar ─ cloud ─► deskew ─ scan ─┬► match ─ corr ─► ekf
-                   ▲ pose        └► paint
-                  ekf.state          │ 寫            讀
-                              資源 grid ─────────────► match、export ─ map ─► /nav/map
-```
+![第 6 步新增的部分：lidar、deskew、match、paint、export 與共享資源 grid，以及它們連到的 ekf 與 ros](../img/ui-canvas-stage6.png)
+
+圖是編輯器的畫布，只畫這一步新增的 block 與它們連到的 `ekf`、`ros`；各 block 的 `params` 所接的參數檔省略。實線是同一個框內的連線，虛線跨框。`paint` 寫入 `grid`，`match` 與 `export` 讀取它，畫布上都是從 `grid` 出發的線（讀或寫由 block 的宣告決定）。`match.corr` 回到 `ekf.corr` 的連線是往左繞回的那條斜線，穿過 `ekf` 的後面。`export.map` 經 `ros` 發布為 `/nav/map`。
 
 ## 6.1 光達
 
