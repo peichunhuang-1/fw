@@ -107,6 +107,50 @@
 - 改了 `fw_agent` 送給 editor、viewer 的訊息欄位（`fw/tools/fw_agent.cpp`、`Container::stats_json`）時，`agent` 測試會指出與 `fw/tests/fixtures/agent_messages.json` 不同；確認是有意的修改後以 `FW_WRITE_AGENT_FIXTURE=1 ./test_agent` 重寫它，再讓 `fw/editor`、`fw/viewer` 的 `npm run test:unit` 指出 TypeScript 型別（`agent_client.ts`、`agent_stream.ts`）要跟著改的欄位。fixture 沒有涵蓋的部分：`remote_in`、`remote_out`、`calls`、`taps`、`resources`、`trees` 的元素，`Tappable.period`，框與 agent 之間的訊息，以及 TypeScript 送往 C++ 的請求。
 - 長時間測試的做法見 §6「審視與長測」：以 `ekf_nav` 反覆執行「建置 → 現場執行並錄製 → 改參數 → 重播評估 → 強制終止 → 修復錄製檔」的循環，並監看各框的記憶體、執行緒與 fd。
 
+#### 發佈
+
+基底映像推到 Docker Hub，兩個擴充功能推到 VS Code Marketplace。兩邊都用同一次 `build_base.sh` 的產物，映像裡的 `.vsix` 與 Marketplace 上的才會是同一份。以下指令在 `fw/` 的上一層執行；`NS` 是 Docker Hub 的帳號或組織，`V` 是 `fw/CMakeLists.txt` 的版本。
+
+```bash
+NS=<docker hub 帳號>; V=0.1.0
+docker login
+
+# build_base.sh 用的建置映像（本機沒有才要建）；擴充功能的相依套件
+docker build -t fw-dev:humble fw/docker
+docker build --platform linux/amd64 -t fw-dev:humble-amd64 fw/docker
+(cd fw/editor && npm ci) && (cd fw/viewer && npm ci)
+
+# 每個架構建置、驗收、加上架構後綴推上去。build_base.sh 兩次都標成 fw-humble:$V，第二次會蓋掉第一次，所以每次建完立刻改名推送
+fw/docker/build_base.sh arm64 && fw/docker/accept_base.sh \
+  && docker tag fw-humble:$V $NS/fw-humble:$V-arm64 && docker push $NS/fw-humble:$V-arm64
+fw/docker/build_base.sh amd64 && fw/docker/accept_base.sh \
+  && docker tag fw-humble:$V $NS/fw-humble:$V-amd64 && docker push $NS/fw-humble:$V-amd64
+
+# 合成一個多架構的標籤，docker pull 時依主機架構取用
+docker buildx imagetools create -t $NS/fw-humble:$V $NS/fw-humble:$V-arm64 $NS/fw-humble:$V-amd64
+docker buildx imagetools inspect $NS/fw-humble:$V        # 要列出 linux/arm64 與 linux/amd64
+
+# 本機的 fw-humble:$V 現在是 amd64，換回本機架構的那份
+docker pull $NS/fw-humble:$V && docker tag $NS/fw-humble:$V fw-humble:$V
+```
+
+- amd64 需要 `fw-dev:humble-amd64`。在 Apple Silicon 上是模擬執行，建置與驗收都慢很多。
+- 使用者拉下來之後要 `docker tag $NS/fw-humble:$V fw-humble:$V`。原因是 `fw new` 產生的 `.devcontainer/Dockerfile` 固定寫 `FROM fw-humble:<版本>`（`fw/tools/fw.cpp` 的 `kDevDockerfile`），而 `fw.baseImage` 設定只決定由哪個映像執行 `fw new`。
+
+```bash
+# Marketplace。.vsix 與 CPU 架構無關，用 arm64 那次的產物即可
+cd fw/editor
+npx vsce login <publisher>                 # 貼上 Azure DevOps 的 PAT（Organization: All accessible organizations，Scope: Marketplace › Manage）
+npx vsce publish --packagePath ../build-base/arm64/fw-editor.vsix
+npx vsce publish --packagePath ../build-base/arm64/fw-viewer.vsix
+npx vsce show <publisher>.fw-editor        # 確認版本
+```
+
+- 第一次發佈前，要先在 https://marketplace.visualstudio.com/manage 建立 publisher。`package.json` 的 `publisher` 必須是這個 ID；目前寫的是 `fw`，多半已被占用，改了之後擴充功能的 ID 就不再是 `fw.fw-editor`，文件裡的 ID 要一起改。
+- `vsce login` 之外，也可以用環境變數 `VSCE_PAT`，或加 `-p <PAT>`。
+- 同一個版本號只能發佈一次。要重發，就把三處版本號一起加一，重跑 `build_base.sh`，映像也要重推。
+- 目前兩個擴充功能都沒有 README，Marketplace 頁面會是空的。打包時用了 `--allow-missing-repository --skip-license`，所以也沒有 repository 與 LICENSE。
+
 ### 0.5 工作方式
 
 每一步都依同一個流程：提出帶編號的項目與建議 → 逐點確認 → 把定案寫進本文件 → 實作 → 三個環境的測試 → 回報（指出哪些是實作時自行決定的）。尚未定義或互相矛盾的地方先提出來討論，不在實作中自行繞過。
