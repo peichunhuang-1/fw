@@ -17,6 +17,7 @@
 #include "fw/tree_file.hpp"
 #include "../src/bt_exec.hpp"
 #include "../src/model.hpp"
+#include "../src/tree_eos.hpp"
 
 namespace {
 
@@ -82,6 +83,11 @@ Status bump_seen(const int& before, fw::InOut<int>& n) {  // the same key twice:
     g_seen = before;
     return Status::SUCCESS;
 }
+struct Turn {  // halted writes its InOut port
+    Status start() { return Status::RUNNING; }
+    Status running() { return Status::RUNNING; }
+    void halted(fw::InOut<int>& n) { n.emplace(-1); }
+};
 struct Life {
     void configure(const std::string& id) {
         g_log.push_back(id + ".configure");
@@ -100,6 +106,8 @@ FW_REGISTER_BT_CONDITION(cond, INPUTS(("id", std::string, latest)));
 FW_REGISTER_BT_ACTION_CLASS(Job, INPUTS(("id", std::string, latest)), OUTPUTS(("out", int)),
                             ON_START(&Job::start, USES("id")), ON_RUNNING(&Job::running, USES("id")),
                             ON_HALTED(&Job::halted, USES("id"), EMITS("out")));
+FW_REGISTER_BT_ACTION_CLASS(Turn, INPUTS(("n", int, inout)), ON_START(&Turn::start), ON_RUNNING(&Turn::running),
+                            ON_HALTED(&Turn::halted, USES("n")));
 FW_REGISTER_BT_CONDITION(running_cond);
 FW_REGISTER_BT_ACTION(boom, OUTPUTS(("y", int)));
 FW_REGISTER_BT_ACTION(inc, INPUTS(("x", int, latest)), OUTPUTS(("y", int)));
@@ -603,6 +611,39 @@ TEST_CASE(halt_deactivate_and_activate) {
         what = e.what();
     }
     CHECK(what.find("node 'dev' (Life): ON_CONFIGURE threw: no device") != std::string::npos);
+}
+
+// T5: which outputs a halt can send (tree_eos.hpp): ON_HALTED's EMITS and InOut ports, through their keys, when the
+// key is a root output; never status
+TEST_CASE(tree_halt_outputs_follow_the_halted_handlers) {
+    auto h = [](const Run& r) {
+        return fw::internal::tree_halt_outputs(*r.plan, r.plan->output_slots.size() + 1);  // + status
+    };
+    const std::string outs = "outputs:\n  o: { type: fw/int32 }\n  p: { type: fw/int32 }\n";
+    {  // EMITS("out") to the root's output o; p is written by an action only
+        Run t("Sequence: { children: [ inc: { x: 1, y: \"{p}\" }, Job: { id: j, out: \"{o}\" } ] }", "", outs);
+        if (!t) return;
+        CHECK((h(t) == std::vector<char>{1, 0, 0}));
+    }
+    {  // out not connected (kNoSlot), or to a key that is not an output
+        Run t("Job: { id: j }", "", outs);
+        if (!t) return;
+        CHECK((h(t) == std::vector<char>{0, 0, 0}));
+        Run k("Job: { id: j, out: \"{private}\" }", "", outs + "blackboard:\n  private: { type: fw/int32 }\n");
+        if (!k) return;
+        CHECK((h(k) == std::vector<char>{0, 0, 0}));
+    }
+    {  // an InOut port its halted handler USES
+        Run t("Turn: { n: \"{p}\" }", "", outs);
+        if (!t) return;
+        CHECK((h(t) == std::vector<char>{0, 1, 0}));
+    }
+    {  // inside a SubTree: through the alias to the parent's output
+        const std::string sub = "version: 1\noutputs:\n  y: { type: fw/int32 }\nroot:\n  Job: { id: j, out: \"{y}\" }\n";
+        Run t("SubTree: { tree: trees/sub.tree.yaml, name: s, y: \"{p}\" }", "", outs, {{"trees/sub.tree.yaml", sub}});
+        if (!t) return;
+        CHECK((h(t) == std::vector<char>{0, 1, 0}));
+    }
 }
 
 TEST_CASE(subtree_aliases_and_private_keys) {
