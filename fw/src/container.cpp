@@ -1564,6 +1564,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
 
         Time now() override { return c_.clock->now(); }
         void emit(std::size_t j, const AnyMsg& m) override {  // a leaf returned: sent now (§4.13)
+            c_.check_not_ended(b_, j);
             c_.record_output(b_, j, m);
             c_.send_remote(b_, j, m);
             c_.deliver_and_post(b_.targets[j], m);
@@ -2740,6 +2741,24 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     }
 
     // FW_EOS_CHECK: nothing is expected to be due here. own: the caller's own EosFlux, 0 or 1.
+    // FW_EOS_CHECK: an output is ended only once nothing can send on it any more (§4.3, §4.13 "After EOS"), so a
+    // send after its end is a wrong end, never a race. eos_mu is not held where blocks send; while the box is not
+    // running (lifecycle callbacks) out_ended is the last round's and is not checked.
+    void check_not_ended(const BlockRt& b, std::size_t j) {
+        if (!eos_check || !sources_on) return;
+        bool ended = false;
+        {
+            std::lock_guard<std::mutex> lk(eos_mu);
+            ended = j < b.out_ended.size() && b.out_ended[j];
+        }
+        if (!ended) return;
+        const std::string what = "FW_EOS_CHECK: box '" + box_name + "': block '" + b.name + "' sent '" +
+                                 b.desc->outputs[j].name + "' after its end\n";
+        std::fputs(what.c_str(), stderr);
+        EosCheckStats::append(what);
+        std::abort();
+    }
+
     void eos_check_now(const char* where, const BlockRt* at, int own) {
         if (!eos_check || !sources_on || !eos_any) return;
         const auto seq = eos_flux_seq.load();
@@ -3628,6 +3647,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             std::vector<BlockRt*> affected;
             for (std::size_t j = 0; j < outs.size(); ++j) {
                 if (!outs[j]) continue;
+                check_not_ended(b, j);
                 record_output(b, j, *outs[j]);
                 send_remote(b, j, *outs[j]);
                 for (const auto& ref : b.targets[j]) {
