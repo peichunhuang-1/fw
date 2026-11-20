@@ -207,7 +207,7 @@ ros_distro: humble
 use_sim_time: true
 ```
 
-資料的結束是逐步傳遞的。mcap driver 讀完檔案後呼叫 `eos()`；每個 block 在它所有的 `trigger` 與 `sync` 上游都結束、並處理完佇列中剩餘的資料之後，呼叫自己的 `ON_EOS`，再把結束訊號傳給下游。`latest` 連線不參與這項判定。使用資源時，寫入者的 `ON_EOS` 先於讀取者，所以讀取者在 `ON_EOS` 中看到的是最終的內容。所有 block 都結束後，`job` 模式的框依序 deactivate、cleanup 並結束行程。
+資料的結束是逐步傳遞的。mcap driver 讀完檔案後呼叫 `eos()`；每個 block 在它所有的 `trigger` 與 `sync` 上游都結束、並處理完佇列中剩餘的資料之後，呼叫自己的 `ON_EOS`，再把結束訊號傳給下游。`latest` 連線不參與這項判定。使用資源時，寫入者的 `ON_EOS` 先於讀取者，所以讀取者在 `ON_EOS` 中看到的是最終的內容。behavior block 也是如此，但它的輸出在等待資源之前就已結束，所以讀取資源的樹經由 `trigger` 連線送資料給同一資源的寫入者時仍能結束，見[行為樹](behavior-tree.md#eos-之後)。所有 block 都結束後，`job` 模式的框依序 deactivate、cleanup 並結束行程。
 
 `nav_eval.graph.yaml` 中沒有 `reset` 這個 ROS service 的入口。這是刻意的：ROS 輸入與 service 入口永遠不會結束，接到它們的 block 也就等不到結束。`mode: job` 的圖含有永不結束的觸發來源時，`fw check` 會提出警告。
 

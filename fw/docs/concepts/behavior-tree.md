@@ -215,10 +215,23 @@ FW_ENUM(learn::Mode, "learn/Mode", AUTO, MANUAL)
 - **佇列**：寫在樹檔中。圖上的 behavior block 不可再寫 `queue:`。
 - **一次一個 tick**：所有來源的 tick 排入同一個佇列依序執行。
 - **啟動與停止**：activate 時整棵樹回到 IDLE，blackboard 清空後套用 `init`。deactivate 時先中止整棵樹（RUNNING 的節點收到 `ON_HALTED`，其輸出照常送出），再清空 blackboard。
-- **資料結束**：所有 `trigger` 與 `sync` 輸入都結束、且沒有 `tick: period` 時，樹先執行完佇列中的 tick，取消尚未到期的計時器，中止整棵樹，然後結束。
+- **資料結束**：所有 `trigger` 與 `sync` 輸入都結束、且沒有 `tick: period` 時，樹依[EOS 之後](#eos-之後)的順序結束。
 - **資源**：每個 tick 取一次鎖。`writer_pref` 的資源會在整個 tick 期間擋住其他寫入者，建議搭配 `versioned`。
 
 新的葉節點可以用 `fw scaffold <名稱> --kind bt_action|bt_stateful|bt_condition` 產生骨架。
+
+## EOS 之後
+
+沒有 `tick: period` 的樹在資料結束後依序經過下列階段：
+
+1. **Draining**：所有 `trigger` 與 `sync` 輸入都結束、佇列中的 tick 都執行完之後，不再接受新的 tick。正在執行的 tick 照常執行完，包括 wake 輸入與計時器引發的 tick。接著取消尚未到期的計時器，丟棄 wake 輸入上還沒處理的資料。
+2. **Halting**：根節點不是 RUNNING 時，所有輸出（包括 `status`）立即結束，直接進入 Closed。根節點是 RUNNING 時，`ON_HALTED` 送不出的輸出（包括 `status`）先結束，再中止整棵樹。
+3. **Closed**：中止完成後，`ON_HALTED` 可能送出的輸出才結束。這些輸出是 stateful 葉節點的 `ON_HALTED` 以 `EMITS` 列出的輸出，以及它 `USES` 的 `InOut` 埠，經由鍵對應到的樹輸出。
+4. **Ended**：樹讀取的資源都結束之後（資源隨最後一個寫入者結束），block 才結束。
+
+中止不等樹讀取的資源結束，所以 `ON_HALTED` 看到的不一定是資源的最終內容；等待資源的只有 block 的結束。因此，讀取資源 R 的樹即使經由 `trigger` 連線送資料給 R 的寫入者，在 `mode: job` 下也能正常結束，葉節點不必為此把 R 宣告為 write。
+
+`fw check` 的 R6 檢查使用同一份規則：等待鏈中以 `<block> (halts)` 表示這次中止。
 
 ## 與 BehaviorTree.CPP、Groot 互通
 
