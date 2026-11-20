@@ -1,7 +1,7 @@
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **architecture** (7956 symbols, 20811 relationships, 372 execution flows).
+This project is indexed by GitNexus as **fw** (15852 symbols, 43131 relationships, 563 execution flows).
 
 > Index stale? Run `node .gitnexus/run.cjs analyze --index-only` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? Bootstrap with `npx`, `bunx`, or `pnpm dlx` — e.g. `bunx gitnexus@latest analyze` (npm 11 npx crash; #1939).
 
@@ -25,10 +25,10 @@ This project is indexed by GitNexus as **architecture** (7956 symbols, 20811 rel
 
 | Resource | Use for |
 | --- | --- |
-| `gitnexus://repo/architecture/context` | Codebase overview, check index freshness |
-| `gitnexus://repo/architecture/clusters` | All functional areas |
-| `gitnexus://repo/architecture/processes` | All execution flows |
-| `gitnexus://repo/architecture/process/{name}` | Step-by-step execution trace |
+| `gitnexus://repo/fw/context` | Codebase overview, check index freshness |
+| `gitnexus://repo/fw/clusters` | All functional areas |
+| `gitnexus://repo/fw/processes` | All execution flows |
+| `gitnexus://repo/fw/process/{name}` | Step-by-step execution trace |
 
 ## CLI
 
