@@ -216,7 +216,8 @@ FW_ENUM(learn::Mode, "learn/Mode", AUTO, MANUAL)
 - **一次一個 tick**：所有來源的 tick 排入同一個佇列依序執行。
 - **啟動與停止**：activate 時整棵樹回到 IDLE，blackboard 清空後套用 `init`。deactivate 時先中止整棵樹（RUNNING 的節點收到 `ON_HALTED`，其輸出照常送出），再清空 blackboard。
 - **資料結束**：所有 `trigger` 與 `sync` 輸入都結束、且沒有 `tick: period` 時，樹依[EOS 之後](#eos-之後)的順序結束。
-- **資源**：每個 tick 取一次鎖。`writer_pref` 的資源會在整個 tick 期間擋住其他寫入者，建議搭配 `versioned`。
+- **資源**：每個 tick 取一次鎖，持有到 tick 結束。寫入 `writer_pref` 的資源時，整個 tick 期間讀取者與其他寫入者都要等待；讀取者不能等待時，建議改用 `versioned`。
+- **`versioned` 的發布**：每個宣告 write 的葉節點各取得一份副本，並在處理函式返回時發布，不等整個 tick 結束。同一個 tick 中後面的葉節點接著前一個葉節點的結果寫，有幾個寫入的葉節點就產生幾個版本與版本事件。葉節點拋出例外時，它的副本作廢；返回 FAILURE 仍會發布。只讀的葉節點應宣告 read，以免產生沒有變更的版本。寫入鎖仍持有整個 tick：讀取者不受影響，但其他寫入者要等到 tick 結束。讀取者在一個 tick 內看到的都是 tick 開始時的同一個版本。
 
 新的葉節點可以用 `fw scaffold <名稱> --kind bt_action|bt_stateful|bt_condition` 產生骨架。
 
