@@ -30,6 +30,7 @@ import { unitKey } from "../src/pending_view";
 import type { ParamsResult, PendingGroup } from "../src/pending_view";
 import { answerProbe } from "./test_probe";
 import { CLICK_SLOP, useClickWait } from "./click_wait";
+import { withFocus } from "./edge_lift";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromWebview): void };
 const host = acquireVsCodeApi();
@@ -236,7 +237,9 @@ function Block({ id, data: { block } }: NodeProps<BlockNode>) {
   );
 }
 
-function Resource({ data: { resource } }: NodeProps<ResourceNode>) {
+function Resource({ id, data: { resource } }: NodeProps<ResourceNode>) {
+  const update = useUpdateNodeInternals();  // its version end comes and goes with the setting
+  useEffect(() => update(id), [resource.version, id, update]);
   const marks = useContext(ProblemContext).blocks.get(resource.id);
   return (
     <div className={`block resource${markClass(marks)}`}>
@@ -260,7 +263,10 @@ function Resource({ data: { resource } }: NodeProps<ResourceNode>) {
   );
 }
 
-function Uri({ data: { uri } }: NodeProps<UriNode>) {
+function Uri({ id, data: { uri } }: NodeProps<UriNode>) {
+  // A URI's ends come and go as it is connected: an end drawn but never measured has no line to it
+  const update = useUpdateNodeInternals();
+  useEffect(() => update(id), [uri.incoming, uri.outgoing, id, update]);
   return (
     <div className="uri" title={uri.id.startsWith("config://") ? "Double-click to open config file" : undefined}
       onDoubleClick={() => host.postMessage({ type: "openNode", node: uri.id })}>
@@ -367,24 +373,6 @@ function boxAt(graph: GraphView, nodes: AnyNode[], at: { x: number; y: number },
     if (shape && at.x >= shape.x && at.x <= shape.x + shape.width && at.y >= shape.y && at.y <= shape.y + shape.height) return box;
   }
   return null;
-}
-
-// The edges in focus come forward as a copy above the nodes that takes no mouse, so that a line over a port never gets
-// in the way of connecting from it; the edge itself stays where it is, below the nodes, and is what takes the mouse.
-function withFocus(edges: Edge[], lit: Set<string>): Edge[] {
-  if (lit.size === 0) return edges;
-  const copies = edges.filter((e) => lit.has(e.id)).map((e): Edge => ({
-    ...e,
-    id: `lit:${e.id}`,
-    className: ["edge-lit", ...(e.className ?? "").split(" ").filter(Boolean).map((c) => `lit-${c}`)].join(" "),
-    selected: false,
-    selectable: false,
-    focusable: false,
-    deletable: false,
-    interactionWidth: 0,
-    zIndex: 2000,
-  }));
-  return [...edges.map((e) => (lit.has(e.id) ? e : { ...e, className: `${e.className ?? ""} edge-dim`.trim() })), ...copies];
 }
 
 function toEdges(graph: GraphView, problems: ProblemIndex, dropping: Set<string>): Edge[] {

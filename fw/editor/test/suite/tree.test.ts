@@ -244,7 +244,8 @@ root:
     assert.equal(await session.probe({ action: "click", selector: "#view-data" }), true);
     await until("the data view", () => count(session, "#data-view .data-card"), (n) => n === 2);
     assert.deepEqual(await session.probe({ action: "texts", selector: ".data-key-name" }), ["▶ x", "flag"]);
-    assert.equal(await count(session, "#data-view .react-flow__edge"), 1, "x is read by the first positive");
+    assert.equal(await count(session, "#data-view .react-flow__edge:not(.edge-lit):not(.edge-raised)"), 1, "x is read by the first positive");
+    assert.equal(await count(session, "#data-view .react-flow__edge.edge-lit"), 1, "the selected card's wire comes forward");
     assert.equal(await count(session, `${node("0")}.selected`), 1, "selected in the control view, selected here");
     assert.equal(await count(session, "#tree-details"), 1);
     assert.deepEqual(session.cspViolations, []);

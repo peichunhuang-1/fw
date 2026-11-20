@@ -4,7 +4,7 @@ import "@xyflow/react/dist/style.css";
 import "./style.css";
 import "./tree.css";
 
-import { Background, Controls, Handle, Panel, Position, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow } from "@xyflow/react";
+import { Background, Controls, Handle, Panel, Position, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow, useUpdateNodeInternals } from "@xyflow/react";
 import type { Connection, Edge, Node, NodeProps } from "@xyflow/react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
@@ -21,6 +21,7 @@ import type { BindTarget, BindingOption, BuiltinView, ReplayBar, ReplayOp, DataC
 import { INPUT_MODES, POLICIES, queued } from "../src/tree_header";
 import { answerProbe } from "./test_probe";
 import { CLICK_SLOP, useClickWait } from "./click_wait";
+import { withFocus } from "./edge_lift";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromTreeWebview): void; getState(): unknown; setState(state: unknown): void };
 const host = acquireVsCodeApi();
@@ -300,7 +301,11 @@ function portLabel(p: DataPort): string {
   return p.literal !== null ? `${p.name} = ${p.literal}` : p.name;
 }
 
-function DCard({ data: { card, node } }: NodeProps<DCardNode>) {
+function DCard({ id, data: { card, node } }: NodeProps<DCardNode>) {
+  // Handles are only found by measuring; ports can change with the card's size staying the same
+  const update = useUpdateNodeInternals();
+  const ports = card.ports.map((p) => `${p.dir}:${p.name}`).join();
+  useEffect(() => update(id), [ports, id, update]);
   const problems = useContext(ProblemContext).get(card.id) ?? [];
   const worst = marksOf(problems);
   const { left, right, bottom } = cardRows(card);
@@ -459,6 +464,22 @@ function DataView({ tree, problems, selected, setSelected, focus }: {
     fitted.current = true;
     requestAnimationFrame(() => void flow.fitView({ maxZoom: 1 }));
   }, [flow]);
+  // What the mouse is on, or else what is selected (a box of them too), comes forward lit, as on the graph. A line
+  // that runs back, to what is not to the right of where it starts (an inout's write, a key moved by hand), would go
+  // under the cards it passes: it is drawn above them.
+  const [over, setOver] = useState<{ kind: "node" | "edge"; id: string } | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const lit = useMemo(() => {
+    if (connecting) return new Set<string>();
+    const nodeIds = new Set(over ? (over.kind === "node" ? [over.id] : []) : nodes.filter((n) => n.selected).map((n) => n.id));
+    const edgeIds = new Set(over ? (over.kind === "edge" ? [over.id] : []) : edges.filter((e) => e.selected).map((e) => e.id));
+    return new Set(edges.filter((e) => edgeIds.has(e.id) || nodeIds.has(e.source) || nodeIds.has(e.target)).map((e) => e.id));
+  }, [nodes, edges, over, connecting]);
+  const raised = useMemo(() => {
+    const x = new Map(nodes.map((n) => [n.id, n.position.x]));
+    return new Set(edges.filter((e) => (x.get(e.target) ?? Infinity) <= (x.get(e.source) ?? -Infinity)).map((e) => e.id));
+  }, [nodes, edges]);
+  const shownEdges = useMemo(() => withFocus(edges, lit, raised), [edges, lit, raised]);
   const isValidConnection = useCallback((c: Connection | Edge) => wireProblem(dataRef.current, c) === null, []);
   // Delete: the selected wires come off their ports; keys, resources and cards go
   useEffect(() => {
@@ -486,9 +507,13 @@ function DataView({ tree, problems, selected, setSelected, focus }: {
         <ReactFlow<DataNode, Edge>
           id="data-flow"
           nodes={nodes}
-          edges={edges}
+          edges={shownEdges}
           nodeTypes={dataNodeTypes}
           onNodesChange={onNodesChange}
+          onNodeMouseEnter={(_, n) => setOver({ kind: "node", id: n.id })}
+          onNodeMouseLeave={() => setOver(null)}
+          onEdgeMouseEnter={(_, e) => setOver({ kind: "edge", id: e.id })}
+          onEdgeMouseLeave={() => setOver(null)}
           onEdgesChange={(changes) => setEdges((previous) => previous.map((e) => {
             const c = changes.find((x) => x.type === "select" && x.id === e.id);
             return c && c.type === "select" ? { ...e, selected: c.selected } : e;
@@ -496,12 +521,16 @@ function DataView({ tree, problems, selected, setSelected, focus }: {
           deleteKeyCode={null}
           nodesConnectable={!readOnly}
           isValidConnection={isValidConnection}
-          onConnectStart={() => setHint(null)}
+          onConnectStart={() => {
+            setHint(null);
+            setConnecting(true);
+          }}
           onConnect={(c) => {
             const w = wireOf(c);
             if (w) host.postMessage({ type: "connect", path: pathOf(w.card), port: w.port, key: w.name });
           }}
           onConnectEnd={(event, state) => {
+            setConnecting(false);
             if (state.isValid) return;
             const from = state.fromHandle;
             if (state.toHandle && from) {

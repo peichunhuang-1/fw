@@ -428,6 +428,16 @@ suite("graph editor", () => {
     await until("what it costs", () => session.probe({ action: "text", selector: "#edge-hint" }), (t) => /serialized/.test(String(t)));
   });
 
+  test("a URI connected at its other end later gets that line too", async () => {
+    const one = HEAD + "      a: { algorithm: fw/Not }\n      b: { algorithm: fw/Not }\nedges:\n  - a.out -> state://flag\n";
+    const { uri, session } = await open(one);
+    await until("the first line", () => count(session, EDGES), (n) => n === 1);
+    await until("measured", () => count(session, '.react-flow__node[data-id="state://flag"] .react-flow__handle-left'), (n) => n === 1);
+    // Its end on the right is new: drawn, and measured, or the line to b has nowhere to start
+    await replaceAll(await vscode.workspace.openTextDocument(uri), one + "  - state://flag -> b.a\n");
+    await until("both lines", () => count(session, EDGES), (n) => n === 2);
+  });
+
   test("the edges of what the mouse is on come forward, the others dim, and they all come back", async () => {
     const { session } = await open(TWO_BOXES);
     await until("the edges", () => count(session, EDGE_LINES), (n) => n === 2);

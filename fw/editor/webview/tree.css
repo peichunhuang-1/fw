@@ -84,7 +84,7 @@
 .data-key-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .data-key-type { color: var(--vscode-descriptionForeground); white-space: nowrap; font-family: var(--vscode-editor-font-family); overflow: hidden; text-overflow: ellipsis; }
 .react-flow__node.selected .data-key, .react-flow__node.selected .data-resource { outline: 2px solid var(--vscode-focusBorder); }
-.data-edge-implied path { stroke-dasharray: 4 3; }
+.data-edge-implied path, .lit-data-edge-implied path { stroke-dasharray: 4 3; }
 
 /* What runs (K11, S6d L3): the outline by status, faded where the snapshot's tick did not reach, a dot for what it
    returned last */
