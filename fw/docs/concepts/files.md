@@ -97,7 +97,7 @@ edges:
 
 plugin 的回呼都以 `fw::PluginContext&` 為參數，它提供 `path()`（實際的檔案路徑）、`uri()`、`fragment()`、`root()`、`emit()`、`report()`、`warn()` 與 `params<T>()`。plugin 有多個輸出時，連線要指明埠：`map://site.bin:snapshot -> loc.map`。
 
-資料量大於記憶體、需要依位置載入局部的情況，框架另有 `fw::WorkingSet`，用法見 `fw/include/fw/working_set.hpp` 開頭的說明。
+資料量大於記憶體、需要依位置載入局部的情況，框架另有 `fw::WorkingSet`，用法見[大於記憶體：fw::WorkingSet](tiled-map.md#大於記憶體fwworkingset)。
 
 ## 寫入檔案的 plugin
 

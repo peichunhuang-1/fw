@@ -152,7 +152,7 @@ edges:
 | 型別的要求 | 任意 | 必須是 copy-on-write（COW）型別 |
 | 適用 | 寫入很短，或每次修改的範圍很大 | 每次只修改一小部分 |
 
-COW 型別以 `fw::TiledMap` 存放資料，並用 `FW_COW_TYPE` 依宣告順序列出**全部**成員：
+COW 型別以 `fw::TiledMap` 存放資料，並用 `FW_COW_TYPE` 依宣告順序列出**全部**成員。tile 與鍵的設計、`TileRef` 的有效期間、`for_each_changed` 的用法與大於記憶體的地圖，見[分塊地圖：fw::TiledMap](tiled-map.md)。
 
 ```cpp
 namespace ekf_nav {

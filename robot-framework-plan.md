@@ -3017,6 +3017,7 @@ Atlas (FW_COW_TYPE)
 ├─ map_mps:   TiledMap<pair<MapId, MpId>, Empty>   same for map points
 ├─ keyframes: TiledMap<KfId, KeyFrameTile>      mutable part only, about 12 KB: pose, velocity, bias, map point ids,
 │                                               connection weights, spanning tree, loop/merge edges, map_id
+│             KeyFrameTile::preint = shared_ptr<const IMU::Preintegrated>   replaced (not changed) when the bias changes
 │             KeyFrameTile::features = Msg<const KeyFrameFeatures>   keypoints, descriptors, BoW, grid: about 150 KB,
 │                                                                    never changes after creation, shared, never copied
 ├─ points:    TiledMap<MpId, MapPointTile>      one point per tile: position, normal, descriptor, observations,
@@ -3047,7 +3048,7 @@ FW_COW_TYPE(slam::Atlas, maps, map_kfs, map_mps, keyframes, points, kfdb, curren
 - tile 必須是值語意：複製一份後，改副本不影響原本。可以有 `std::vector`、`std::map` 等容器，複製 tile 時會整份複製
 - 指向不可變資料的 `Msg<const T>`（`shared_ptr<const T>`）可以放，例如 `features`
 - **`cv::Mat` 是淺拷貝**：複製 tile 時，新舊版本共用同一塊像素或描述子資料。tile 裡的 Mat 只能整個替換（`desc = other.clone()`），不能改內容。原版 `MapPoint::ComputeDistinctiveDescriptors` 就是整個替換，但每個寫 Mat 的地方都要檢查
-- 不可以有可變的裸指標或 `shared_ptr<T>`（非 const）
+- 不可以有可變的裸指標或 `shared_ptr<T>`（非 const）。最容易踩到的是 `mpImuPreintegrated`：原版 `KeyFrame::SetNewBias` 會呼叫 `mpImuPreintegrated->SetNewBias(b)` 原地修改，`LocalMapping::InitializeIMU` 與 `Optimizer` 的慣性 BA 也是。照搬成 `shared_ptr<Preintegrated>` 的話，`edit()` 複製 tile 時只複製了指標，舊版本會跟著被改，而且不會有任何錯誤。正確的寫法是存成 `shared_ptr<const Preintegrated>`，換 bias 時複製一份、在副本上 `SetNewBias`、再整個換掉（教學[分塊地圖](fw/docs/concepts/tiled-map.md#tile-裡的指標)）
 - 相機（`GeometricCamera*`，多型）與詞彙表不放進 Atlas：詞彙表已是 latest 輸入 `vocab`（教學第 8 章），相機改成 latest 輸入 `cam`，或放在 `MapInfo` 裡用值存參數
 
 **big O：** 照上面的結構，每個操作的複雜度與原版相同，差的只有常數：

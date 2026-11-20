@@ -227,6 +227,7 @@ edges:
 ## 延伸閱讀
 
 - [共享資源](../concepts/resources.md)：何時該用資源、鎖、`policy`
+- [分塊地圖：fw::TiledMap](../concepts/tiled-map.md)：tile 與鍵的設計、COW 型別、`for_each_changed`、大於記憶體的地圖
 - [Algorithm：函式形式](../concepts/algorithm-function.md)
 - [環與回饋](../concepts/feedback.md)
 

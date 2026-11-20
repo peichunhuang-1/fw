@@ -55,6 +55,7 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 | [Algorithm：class 形式](concepts/algorithm-class.md) | 多個觸發來源或需要狀態的 block：`ON`、`ON_PERIOD`、生命週期回呼 | [單一處理函式](concepts/algorithm-class.md#單一處理函式)、[多個處理函式](concepts/algorithm-class.md#多個處理函式)、[處理函式的參數順序](concepts/algorithm-class.md#處理函式的參數順序)、[ON_PERIOD](concepts/algorithm-class.md#on_period)、[等待時間的偵測](concepts/algorithm-class.md#等待時間的偵測)、[生命週期回呼與資料結束](concepts/algorithm-class.md#生命週期回呼與資料結束)、[ON_SYNC 與 SYNC_TIMEOUT](concepts/algorithm-class.md#on_sync-與-sync_timeout) |
 | [資料型別](concepts/types.md) | 行程內型別、ROS 訊息、自訂訊息、`VIEW`、`TypeAdapter` | [行程內型別](concepts/types.md#行程內型別)、[ROS 訊息](concepts/types.md#ros-訊息)、[自訂訊息](concepts/types.md#自訂訊息)、[VIEW](concepts/types.md#view)、[TypeAdapter](concepts/types.md#typeadapter) |
 | [共享資源](concepts/resources.md) | 多個 block 讀寫的狀態：鎖、鎖外計算、copy-on-write、存檔 | [宣告與使用](concepts/resources.md#宣告與使用)、[鎖](concepts/resources.md#鎖)、[長時間運算：鎖外計算](concepts/resources.md#長時間運算鎖外計算)、[版本事件](concepts/resources.md#版本事件)、[versioned 與 copy-on-write 型別](concepts/resources.md#versioned-與-copy-on-write-型別)、[存檔與載入](concepts/resources.md#存檔與載入)、[快照](concepts/resources.md#快照)、[fw::File](concepts/resources.md#fwfile) |
+| [分塊地圖：fw::TiledMap](concepts/tiled-map.md) | 地圖這類大而局部更新的資料：tile 與鍵的設計、COW 型別、快照與 versioned 資源、差異、大於記憶體的工作集 | [設計 tile 與鍵](concepts/tiled-map.md#設計-tile-與鍵)、[基本操作](concepts/tiled-map.md#基本操作)、[COW 型別](concepts/tiled-map.md#cow-型別)、[以快照送出](concepts/tiled-map.md#以快照送出)、[作為 versioned 資源](concepts/tiled-map.md#作為-versioned-資源)、[只處理變動的部分](concepts/tiled-map.md#只處理變動的部分)、[記憶體](concepts/tiled-map.md#記憶體)、[大於記憶體：fw::WorkingSet](concepts/tiled-map.md#大於記憶體fwworkingset) |
 | [環與回饋](concepts/feedback.md) | 圖上的環要符合的規則 |  |
 | [呼叫連線](concepts/calls.md) | block 之間的請求與回應：`SERVES` 與 `CALLS` |  |
 | [檔案與 URI](concepts/files.md) | `config://`、`out://`、`state://`、`data://`、`bags://` 與檔案 plugin | [內建的前綴](concepts/files.md#內建的前綴)、[out://](concepts/files.md#out)、[state://](concepts/files.md#state)、[讀取檔案的 plugin](concepts/files.md#讀取檔案的-plugin)、[寫入檔案的 plugin](concepts/files.md#寫入檔案的-plugin) |
@@ -85,6 +86,7 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 | 定義參數並在執行中調整 | [參數](concepts/params.md)、[範例第 9 步](example/09-options.md#93-執行中調整參數) |
 | 定義自己的資料型別或訊息 | [資料型別](concepts/types.md)、[範例第 4 步](example/04-ekf.md#42-狀態型別-ekfstate) |
 | 讓多個 block 共用一份狀態 | [共享資源](concepts/resources.md)、[範例第 6 步](example/06-mapping.md) |
+| 存放地圖或其他分塊的大型資料 | [分塊地圖：fw::TiledMap](concepts/tiled-map.md)、[範例第 6 步](example/06-mapping.md) |
 | 做一件很花時間的運算而不卡住別人 | [長時間運算：鎖外計算](concepts/resources.md#長時間運算鎖外計算)、[Context 與平行運算](concepts/algorithm-function.md#context-與平行運算) |
 | 與既有的 ROS 節點往來 | [範例第 5 步](example/05-ros.md)、[行程框與 ROS 邊界](concepts/boxes-ros.md) |
 | 把 block 分到不同的行程 | [分框](concepts/boxes-ros.md#分框) |

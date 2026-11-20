@@ -21,7 +21,7 @@
 | `FW_REGISTER_ROS_SERVICE_OUT` | `fw/tests/test_ros_services.cpp` |
 | `tf_in`、`tf_buffer` | `fw/include/fw/ros/tf.hpp`、`fw/tests/test_ros_tf.cpp` |
 | `fw::WriteFile<T>` | `fw/include/fw/write_file.hpp`、`fw/tests/test_plugin_writes.cpp` |
-| `fw::WorkingSet` | `fw/include/fw/working_set.hpp` |
+| `fw::WorkingSet`（[分塊地圖](../concepts/tiled-map.md#大於記憶體fwworkingset)） | `fw/include/fw/working_set.hpp`、`fw/tests/test_working_set.cpp` |
 | plugin 的 `PARAMS`、`ONE_INSTANCE`；`PERIOD` 的 `catchup` | 對應的 `fw/tests/test_*.cpp` |
 | 樹檔的 `resources:`、`sync:`、`tick: period`、`wake` 輸入 | `fw/tests/test_behavior.cpp` |
 | fw editor 與 fw viewer 中[範例教學](../example/README.md)沒有操作到的部分：viewer 的影像面板、面板的拖動排序與 **Restore project layout**、樹分頁的 `New block…`（BT leaf）、`Create this block's source file`、`Export as BehaviorTree.CPP XML` | `fw/editor/test/manual/README.md` 的手動確認清單 |
