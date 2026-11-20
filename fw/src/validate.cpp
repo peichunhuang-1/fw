@@ -14,6 +14,7 @@
 #include "fw/tree_file.hpp"
 #include "bt_plan.hpp"
 #include "model.hpp"
+#include "tree_eos.hpp"
 
 namespace fw::internal {
 namespace {
@@ -330,6 +331,10 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
     const std::size_t none = static_cast<std::size_t>(-1);
     std::vector<std::vector<std::size_t>> handler(m.desc.size()), call(m.desc.size()), output(m.desc.size());
     std::vector<std::size_t> end(m.desc.size(), none);
+    // A behavior block's halt at EOS (§4.13 "After EOS"): after its draining (its data handlers), not after what it
+    // reads; the outputs a halt can send (tree_halt_outputs, as the container reads them) and its end wait for it
+    std::vector<std::size_t> halts(m.desc.size(), none);
+    std::vector<std::vector<char>> halt_out(m.desc.size());
     w.by_sources.assign(m.desc.size(), 0);
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         const auto& d = *m.desc[b];
@@ -347,6 +352,11 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
             const auto k = d.handlers[h].kind;
             if (k == HandlerKind::data || k == HandlerKind::reply || k == HandlerKind::serve)
                 handler[b][h] = w.add(n + "." + d.handlers[h].name);
+        }
+        const auto& blk = g.blocks[b];
+        if (d.kind == BlockKind::behavior && blk.plan && !(blk.tree && blk.tree->tick_period)) {
+            halts[b] = w.add(n + " (halts)");
+            halt_out[b] = tree_halt_outputs(*blk.plan, d.outputs.size());
         }
     }
     auto upstream = [&](std::size_t b, std::size_t port) {  // the output feeding a trigger / sync input
@@ -429,7 +439,9 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
             if (hd.kind == HandlerKind::serve)
                 for (auto c : callers_of(b, *hd.serve_port)) hw.push_back(c);
             endw.push_back(handler[b][h]);
+            if (halts[b] != none && hd.kind == HandlerKind::data) w.waits[halts[b]].push_back(handler[b][h]);
         }
+        if (halts[b] != none) endw.push_back(halts[b]);
         // A reader ends after the writers of what it reads (§4.4): its end waits for the resource's
         for (std::size_t k = 0; k < m.resource_of[b].size(); ++k)
             if (m.resource_of[b][k] && !d.resources[k].write && !d.resources[k].file)  // fw::File: no order
@@ -466,6 +478,7 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
                 if (handler[b][h] != none) w.waits[output[b][j]].push_back(handler[b][h]);
                 else w.waits[output[b][j]].push_back(end[b]);  // PERIOD / ON_PERIOD / ON_EOS: at the block's end
             }
+            if (halts[b] != none && halt_out[b][j]) w.waits[output[b][j]].push_back(halts[b]);
         }
     }
     w.block_end = end;

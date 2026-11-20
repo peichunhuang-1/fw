@@ -711,6 +711,50 @@ TEST_CASE(eos_halts_a_running_tree) {
     }
 }
 
+namespace {
+struct ELoop {  // ON_EOS sends y: it ends only with the block
+    void on_z(const int&) {}
+    void on_eos(int& y) { y = 1; }
+};
+}  // namespace
+FW_REGISTER_ALGORITHM_CLASS(ELoop, ON(("z", int, trigger, QUEUE(16, drop_oldest)), &ELoop::on_z),
+                            ON_EOS(&ELoop::on_eos, EMITS("y")), OUTPUTS(("y", int)));
+
+// T6: R6 reads the same summary. The issue's graph passes `fw check` with nothing to say; a real cycle through a
+// tree's halted output is still an error
+TEST_CASE(r6_models_the_tree_halt) {
+    {
+        auto t = tree(std::string("resources:\n  map: { type: bhv/PMap }\ninputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ +
+                          " }\noutputs:\n  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n",
+                      "Sequence: { children: [ { fwd_p: { x: \"{a}\", y: \"{y}\" } }, { Hold: { cmd: \"{cmd}\" } } ] }");
+        fw::GraphSpec g;
+        g.box("box").resources["grid"].type = "bhv/PMap";
+        g.add_tree("nav", t);
+        g.add("src", "three").connect("src.out", "nav.a");
+        g.add("w", "pacc").connect("nav.y", "w.x");
+        g.add("w2", "pacc").connect("nav.cmd", "w2.x");
+        g.connect("grid", "nav.map").connect("grid", "w.map").connect("grid", "w2.map");
+        const auto r = fw::Container(g).validate();
+        for (const auto& e : r.errors) std::printf("    error: %s\n", e.c_str());
+        for (const auto& e : r.warnings) std::printf("    warning: %s\n", e.c_str());
+        CHECK(r.errors.empty() && r.warnings.empty());
+    }
+    {  // halted's cmd -> a block whose ON_EOS output is the tree's trigger: each waits for the other
+        auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  cmd: { type: fw/int32 }\n",
+                      "Hold: { cmd: \"{cmd}\" }");
+        fw::GraphSpec g;
+        g.add_tree("nav", t);
+        g.add("e", "ELoop").connect("nav.cmd", "e.z").connect("e.y", "nav.a");
+        const auto r = fw::Container(g).validate();
+        bool found = false;
+        for (const auto& e : r.errors)
+            if (e.find("R6: EOS could never complete: ") != std::string::npos && e.find("nav") != std::string::npos) found = true;
+        if (!found)
+            for (const auto& e : r.errors) std::printf("    error: %s\n", e.c_str());
+        CHECK(found);
+    }
+}
+
 TEST_CASE(leaf_exceptions_and_restart) {
     {
         auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\n",
