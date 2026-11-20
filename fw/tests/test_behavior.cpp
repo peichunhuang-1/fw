@@ -518,6 +518,199 @@ TEST_CASE(eos_runs_queued_ticks_then_halts) {
     }
 }
 
+namespace {
+// A leaf that reads the resource and forwards its input; algorithms that write it (issue_report.md)
+Status fwd_p(const int& x, fw::Read<PMap> m, int& y) {
+    (void)m->writes;
+    y = x;
+    return Status::SUCCESS;
+}
+Status fwd_v(const int& x, fw::Read<VMap> m, int& y) {
+    (void)m->writes;
+    y = x;
+    return Status::SUCCESS;
+}
+void vacc(const int&, fw::Write<VMap> m) {
+    ++m->writes;
+    ev("outside");
+}
+void pacc(const int&, fw::Write<PMap> m) {
+    ++m->writes;
+    ev("outside");
+}
+}  // namespace
+FW_REGISTER_BT_ACTION(fwd_p, INPUTS(("x", int, latest)), RESOURCES(("map", PMap, read)), OUTPUTS(("y", int)));
+FW_REGISTER_BT_ACTION(fwd_v, INPUTS(("x", int, latest)), RESOURCES(("map", VMap, read)), OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM(vacc, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), RESOURCES(("map", VMap, write)));
+FW_REGISTER_ALGORITHM(pacc, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), RESOURCES(("map", PMap, write)));
+
+// T1: a tree reads R and feeds R's writer through a trigger: the job still ends (issue_report.md), the leaf still
+// declares read, writer_pref and versioned alike
+TEST_CASE(eos_tree_reads_writer_downstream) {
+    for (const bool versioned : {false, true}) {
+        auto t = tree(std::string("resources:\n  map: { type: ") + (versioned ? "bhv/VMap" : "bhv/PMap") +
+                          " }\ninputs:\n  a: { type: fw/int32, mode: trigger, " + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
+                      std::string(versioned ? "fwd_v" : "fwd_p") + ": { x: \"{a}\", y: \"{y}\" }");
+        fw::GraphSpec g;
+        g.box("box").workers = 4;
+        g.box("box").resources["grid"].type = versioned ? "bhv/VMap" : "bhv/PMap";
+        g.box("box").resources["grid"].versioned = versioned;
+        g.add_tree("nav", t);
+        g.add("st", "ssink").connect("nav.status", "st.s");
+        g.add("src", "three").connect("src.out", "nav.a");
+        g.add("w", versioned ? "vacc" : "pacc").connect("nav.y", "w.x");
+        g.connect("grid", "nav.map");
+        g.connect("grid", "w.map");
+        std::atomic<bool> done{false};
+        fw::Container::Options o;
+        o.eos_done = [&] { done = true; };
+        Box b(std::move(g), o);
+        CHECK(wait_until([&] { return done.load(); }, 2000ms));
+        CHECK(count("outside") == 3);
+        if (!done.load()) std::printf("    versioned=%d: no EOS\n", versioned ? 1 : 0);
+    }
+}
+
+namespace {
+Status fwd_w(const int& x, fw::Write<PMap> m, int& y) {
+    (void)m->writes;
+    y = x;
+    return Status::SUCCESS;
+}
+void rd(const int& x, fw::Read<PMap> m, int& y) {
+    (void)m->writes;
+    y = x;
+}
+Status slowy(fw::Optional<const int&> x, fw::Optional<const int&> w, int& y) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(slow_ms.load()));
+    ev("slowy " + opt(x) + "," + opt(w));
+    y = x ? *x : -2;
+    return Status::SUCCESS;
+}
+void lag(const int& x, int& y) {
+    std::this_thread::sleep_for(30ms);
+    y = x;
+}
+struct Quick {  // RUNNING once for x == 1; halted sends cmd = -1
+    Status start(const int& x) { return x == 1 ? Status::RUNNING : Status::SUCCESS; }
+    Status running() { return Status::SUCCESS; }
+    void halted(fw::Optional<int>& cmd) {
+        ev("halted");
+        cmd = -1;
+    }
+};
+}  // namespace
+FW_REGISTER_BT_ACTION(fwd_w, INPUTS(("x", int, latest)), RESOURCES(("map", PMap, write)), OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM(rd, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), RESOURCES(("map", PMap, read)), OUTPUTS(("y", int)));
+FW_REGISTER_BT_ACTION(slowy, INPUTS(("x", int, latest), ("w", int, latest)), OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM(lag, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), OUTPUTS(("y", int)));
+FW_REGISTER_BT_ACTION_CLASS(Quick, INPUTS(("x", int, latest)), OUTPUTS(("cmd", int)), ON_START(&Quick::start, USES("x")),
+                            ON_RUNNING(&Quick::running), ON_HALTED(&Quick::halted, EMITS("cmd")));
+
+// T2: the issue's controls end as before: the leaf declaring write, an algorithm as the reader
+TEST_CASE(eos_tree_reader_controls) {
+    for (const bool algorithm : {false, true}) {
+        fw::GraphSpec g;
+        g.box("box").workers = 4;
+        g.box("box").resources["grid"].type = "bhv/PMap";
+        g.add("src", "three");
+        if (algorithm) {
+            g.add("nav", "rd");
+            g.connect("src.out", "nav.x");
+        } else {
+            auto t = tree(std::string("resources:\n  map: { type: bhv/PMap }\ninputs:\n  a: { type: fw/int32, mode: trigger, ") +
+                              kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
+                          "fwd_w: { x: \"{a}\", y: \"{y}\" }");
+            g.add_tree("nav", t);
+            g.connect("src.out", "nav.a");
+        }
+        g.add("w", "pacc").connect("nav.y", "w.x");
+        g.connect("grid", "nav.map");
+        g.connect("grid", "w.map");
+        std::atomic<bool> done{false};
+        fw::Container::Options o;
+        o.eos_done = [&] { done = true; };
+        Box b(std::move(g), o);
+        CHECK(wait_until([&] { return done.load(); }, 2000ms));
+        CHECK(count("outside") == 3);
+    }
+}
+
+// T3: a wake tick still runs when the trigger input ends: the output ends after it, so what it sent is before its end
+TEST_CASE(eos_waits_for_a_running_wake_tick) {
+    auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\n  wk: { type: fw/int32, mode: wake, " +
+                      kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
+                  "slowy: { x: \"{a}\", w: \"{wk}\", y: \"{y}\" }");
+    auto g = graph(t);
+    g.add("src", "three").connect("src.out", "nav.a");
+    g.add("lg", "lag").connect("lg.y", "nav.wk");
+    g.connect("src.out", "lg.x");
+    slow_ms = 40;
+    std::atomic<bool> done{false};
+    std::atomic<std::size_t> ticks_at_end{0}, sinks_at_end{0};
+    fw::Container::Options o;
+    o.eos_done = [&] {
+        ticks_at_end = count("slowy");
+        sinks_at_end = count("sink");
+        done = true;
+    };
+    Box b(std::move(g), o);
+    CHECK(wait_until([&] { return done.load(); }, 3000ms));
+    slow_ms = 0;
+    CHECK(ticks_at_end.load() >= 3 && sinks_at_end.load() == ticks_at_end.load());  // every tick's y, before the end
+    CHECK(count("slowy") == ticks_at_end.load());                                    // and nothing after it
+}
+
+// T4: the tree RUNNING at EOS halts; its halted output ends after the halt, without waiting for what the tree reads
+TEST_CASE(eos_halts_a_running_tree) {
+    {  // (a) halted's cmd to a sink: it gets the value; the other outputs ended before
+        auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n"
+                      "  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n",
+                      "Sequence: { children: [ { twice: { x: \"{a}\", y: \"{y}\" } }, { Hold: { cmd: \"{cmd}\" } } ] }");
+        auto g = graph(t, true, true);
+        g.add("src", "three").connect("src.out", "nav.a");
+        std::atomic<bool> done{false};
+        fw::Container::Options o;
+        o.eos_done = [&] { done = true; };
+        Box b(std::move(g), o);
+        CHECK(wait_until([&] { return done.load(); }, 2000ms));
+        CHECK(is("halted", "halted"));
+        CHECK(count("sink -1@") == 1);
+    }
+    {  // (b) cmd to the writer of a resource the tree reads: the halt does not wait for it, so all of it ends
+        auto t = tree(std::string("resources:\n  map: { type: bhv/PMap }\ninputs:\n  a: { type: fw/int32, mode: trigger, ") +
+                          kQ + " }\noutputs:\n  y: { type: fw/int32 }\n  cmd: { type: fw/int32 }\n",
+                      "Sequence: { children: [ { fwd_p: { x: \"{a}\", y: \"{y}\" } }, { Hold: { cmd: \"{cmd}\" } } ] }");
+        fw::GraphSpec g;
+        g.box("box").workers = 4;
+        g.box("box").resources["grid"].type = "bhv/PMap";
+        g.add_tree("nav", t);
+        g.add("src", "three").connect("src.out", "nav.a");
+        g.add("w", "outside").connect("nav.cmd", "w.x");
+        g.connect("grid", "nav.map");
+        g.connect("grid", "w.map");
+        std::atomic<bool> done{false};
+        fw::Container::Options o;
+        o.eos_done = [&] { done = true; };
+        Box b(std::move(g), o);
+        CHECK(wait_until([&] { return done.load(); }, 2000ms));
+        CHECK(is("halted", "halted"));
+        CHECK(count("outside") == 1);  // the halted value, written before R ended
+    }
+    {  // (c) not RUNNING at EOS: no halt; every output ends with the draining, cmd too
+        auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  cmd: { type: fw/int32 }\n",
+                      "Quick: { x: \"{a}\", cmd: \"{cmd}\" }");
+        auto g = graph(t, false, true);
+        g.add("src", "three").connect("src.out", "nav.a");
+        std::atomic<bool> done{false};
+        fw::Container::Options o;
+        o.eos_done = [&] { done = true; };
+        Box b(std::move(g), o);
+        CHECK(wait_until([&] { return done.load(); }, 2000ms));
+        CHECK(count("halted") == 0 && count("sink") == 0);
+    }
+}
+
 TEST_CASE(leaf_exceptions_and_restart) {
     {
         auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\n",

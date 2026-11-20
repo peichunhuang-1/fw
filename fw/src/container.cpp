@@ -41,6 +41,7 @@
 #include "sync_match.hpp"
 #include "tap_ring.hpp"
 #include "threads.hpp"
+#include "tree_eos.hpp"
 #include "wake.hpp"
 
 namespace fw {
@@ -448,6 +449,12 @@ struct BehaviorRt {
     std::int64_t deadline_ns = 0;  // its earliest timer, ROS time (0: none)
     bool clock_back = false;       // the ROS clock jumped back: its timers start over before the next tick
     bool ending = false;           // EOS: every trigger unit is done; no tick is claimed any more (§4.13)
+    // Its EOS (§4.13 "After EOS"), guarded by Core::eos_mu: draining (no tick is claimed, the running ones finish),
+    // halting (the tree was RUNNING: its halt is posted or running), closed (what a halt can send has ended; the
+    // block ends once what it reads has). Ended is BlockRt::ended.
+    enum class Eos : std::uint8_t { active, draining, halting, closed };
+    Eos eos = Eos::active;
+    std::vector<char> halt_out;    // per output: a halt can send it (tree_eos.hpp); fixed at build
     std::atomic<bool> overflow_warned{false}, bad_status_warned{false};  // per activation
     // Taps (§4.13): made at most once per configure (like OutputRt::tap); on while record or publish
     std::atomic<TapRt*> trace{nullptr}, info{nullptr};
@@ -610,8 +617,9 @@ struct BlockRt {
 struct Work {
     BlockRt* b = nullptr;
     std::size_t h = 0;
-    bool eos_finish = false;  // ON_EOS (§4.3): the block ends when it returns; a behavior block halts its tree
+    bool eos_finish = false;  // ON_EOS (§4.3): the block ends when it returns
     bool halt_tree = false;   // a behavior block's halt when the box stops (§4.13)
+    bool tree_eos_halt = false;  // a behavior block's halt at EOS (§4.13 "After EOS"): its halted outputs end after it
     bool snapshot_tree = false;  // only a behavior block's statistics snapshot, no tick (§4.13 T2)
     bool ok = true;           // set by execute
     std::string error;
@@ -1679,7 +1687,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 }
             back = std::exchange(bt.clock_back, false);
         }
-        const bool halt = w.eos_finish || w.halt_tree;
+        const bool halt = w.eos_finish || w.halt_tree || w.tree_eos_halt;
         // Data ticks: the data's stamp; period: its tick time; the framework's ticks and halts: now (§4.13)
         const Time stamp = halt || w.h == bt.fw_h ? clock->now() : w.stamp;
         InvCtx ctx(*this, b, w.h, stamp);
@@ -2416,16 +2424,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         {
             std::lock_guard<std::mutex> lk(b.mu);
             b.finishing = true;
-            if (b.bt && b.bt->exec) {  // a behavior block halts its tree, then ends (§4.13 R3)
-                Work x;
-                x.b = &b;
-                x.h = b.bt->fw_h;
-                x.eos_finish = true;
-                ++b.running;
-                b.running_h = -1;
-                b.run_start = Steady::now();
-                w = std::move(x);
-            } else if (he < b.h.size()) {
+            if (he < b.h.size()) {  // a behavior block has none: it halted before (eval_block)
                 if (!b.has_handlers()) {
                     why = "ON_EOS not called: the block has no instance (its restart failed)";
                 } else if (!ready(b, he)) {
@@ -2465,6 +2464,34 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         {
             std::lock_guard<std::mutex> lk(eos_mu);
             end_block(b, n);
+        }
+        eos_dispatch(n);
+        eos_eval();
+    }
+
+    // eos_mu and b.mu held: a behavior block whose tree is RUNNING once its draining is done halts it (§4.13 "After
+    // EOS"), holding the block as a tick does. It does not wait for what the tree reads (its halted handlers may see
+    // old values): only the block's end does.
+    void begin_tree_halt(BlockRt& b, EosNotes& n) {
+        Work x;
+        x.b = &b;
+        x.h = b.bt->fw_h;
+        x.tree_eos_halt = true;
+        ++b.running;
+        b.running_h = -1;
+        b.run_start = Steady::now();
+        outstanding.fetch_add(1);
+        n.posts.push_back(std::move(x));
+    }
+
+    // After that halt (run(), what it sent delivered): the outputs it could send end; the block ends once what it
+    // reads has (eval_block). A halt that failed was reported by tree_run; the tree still moves on.
+    void tree_halt_done(BlockRt& b) {
+        EosNotes n;
+        {
+            std::lock_guard<std::mutex> lk(eos_mu);
+            b.bt->eos = BehaviorRt::Eos::closed;
+            for (std::size_t j = 0; j < b.out_ended.size(); ++j) end_output(b, j, n);
         }
         eos_dispatch(n);
         eos_eval();
@@ -2587,7 +2614,9 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         bool all_units = true;
         for (std::size_t h = 0; h < b.h.size(); ++h)
             if (is_unit(*b.h[h].d) && !b.h_done[h]) all_units = false;
-        for (std::size_t j = 0; j < b.out_ended.size(); ++j) {  // outputs whose emitters can no longer run
+        // Outputs whose emitters can no longer run. A behavior block's end at its draining's (below): a wake or
+        // framework tick may still run after its trigger units are done.
+        for (std::size_t j = 0; !b.bt && j < b.out_ended.size(); ++j) {
             if (b.out_ended[j]) continue;
             bool done = true;
             for (std::size_t h = 0; h < b.h.size(); ++h) {
@@ -2608,6 +2637,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         }
         if (b.bt) {
             if (b.bt->period) return changed;  // tick: period: it never ends (§4.13)
+            if (b.bt->eos == BehaviorRt::Eos::active) b.bt->eos = BehaviorRt::Eos::draining;
             b.bt->ending = true;               // no tick is claimed any more: the running one finishes
         }
         if (!b.eos_waits && !global) {  // the sources rule: once every source ended and the box is quiescent
@@ -2625,6 +2655,22 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                     b.in[p].discarded.add(b.in[p].items.size());
                     b.in[p].items.clear();
                 }
+        }
+        if (b.bt && b.bt->eos != BehaviorRt::Eos::closed) {
+            if (b.bt->eos == BehaviorRt::Eos::halting) return changed;  // its halt is posted or running
+            // Its draining is done: no tick runs or can be claimed, and exec is not in use (running == 0, b.mu held).
+            // What a halt cannot send ends now, status too; a RUNNING tree halts first, before what it reads ended,
+            // and the outputs its halted handlers send end after that (tree_halt_done).
+            const bool halts = b.bt->exec && b.bt->exec->node_status(0) == bt::Status::RUNNING;
+            for (std::size_t j = 0; j < b.out_ended.size(); ++j)
+                if (!(halts && b.bt->halt_out[j])) end_output(b, j, n);
+            if (halts) {
+                b.bt->eos = BehaviorRt::Eos::halting;
+                begin_tree_halt(b, n);
+                return true;
+            }
+            b.bt->eos = BehaviorRt::Eos::closed;
+            changed = true;
         }
         // A reader ends after the writers of what it reads: its ON_EOS sees their last writes (§4.4)
         for (std::size_t k = 0; k < b.res.size(); ++k)
@@ -2852,7 +2898,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             b.ended = false;
             b.finishing = false;
             b.eos_called = false;
-            if (b.bt) b.bt->ending = false;
+            if (b.bt) {
+                b.bt->ending = false;
+                b.bt->eos = BehaviorRt::Eos::active;
+            }
         }
     }
 
@@ -3573,7 +3622,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         for (;;) {
             BlockRt& b = *w.b;
             // ON_EOS and a tree's halt come from EOS / deactivate, not a claim (§4.4)
-            if (w.eos_finish || w.halt_tree) take_resources_waiting(b, w.h, w);
+            if (w.eos_finish || w.halt_tree || w.tree_eos_halt) take_resources_waiting(b, w.h, w);
             auto outs = execute(w);
             release_resources(w);  // before the outputs leave (§4.4)
             std::vector<BlockRt*> affected;
@@ -3593,7 +3642,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             {
                 std::lock_guard<std::mutex> lk(b.mu);
                 --b.running;
-                if (!w.eos_finish && !w.halt_tree && !w.snapshot_tree && b.h_running[w.h] > 0) --b.h_running[w.h];
+                if (!w.eos_finish && !w.halt_tree && !w.tree_eos_halt && !w.snapshot_tree && b.h_running[w.h] > 0)
+                    --b.h_running[w.h];
                 if (b.running == 0) b.running_h = -1;
                 if (b.running == 0 && b.restart == BlockRt::Restart::idle) {  // a restart waited for this (§5)
                     b.restart = BlockRt::Restart::running;
@@ -3612,6 +3662,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (!w.eos_finish && b.h[w.h].d->kind == HandlerKind::period && b.h[w.h].d->period->catchup)
                 kick_timer();  // catchup (§4.3): the next missed tick, if any, now that this one ran
             if (w.eos_finish) eos_block_done(b, w.ok, w.error);
+            else if (w.tree_eos_halt) tree_halt_done(b);
             else if (eos_may_move(b)) eos_eval_at({&b});  // a handler may be done now (§4.3); before finished_one, like the claims
             if (eos_check && !w.eos_finish) eos_check_now("a handler finished", &b, 1);
             flux.end();
@@ -5097,8 +5148,11 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             }
         auto& fw = bt->extra.emplace_back(proto);
         fw.name = "tick(framework)";
-        // It emits every output: they end with the block, after the halt at EOS (halted's EMITS, R6 / R3)
-        for (std::size_t o = 0; o < d.outputs.size(); ++o) fw.emits.push_back(o);
+        // It emits what a halt can send (halted's EMITS and InOut ports, tree_eos.hpp): the same summary R6 reads.
+        // The tree's outputs end at its EOS (eval_block), those after its halt.
+        bt->halt_out = internal::tree_halt_outputs(*spec.plan, d.outputs.size());
+        for (std::size_t o = 0; o < d.outputs.size(); ++o)
+            if (bt->halt_out[o]) fw.emits.push_back(o);
         {  // HandlerRt holds atomics: a new vector, only `d` is set so far
             std::vector<HandlerRt> h(b.h.size() + bt->extra.size());
             for (std::size_t k = 0; k < b.h.size(); ++k) h[k].d = b.h[k].d;
