@@ -51,29 +51,31 @@ inline void cell_of(const Grid& g, float x, float y, std::int32_t& tx, std::int3
 
 ### tile 裡的指標
 
-`edit` 複製 tile 時用的是 tile 的複製建構。`std::vector`、`std::map` 這類成員會整份複製，沒有問題；**指標只複製指標本身**，新舊版本指向同一個物件。透過這個指標原地修改，等於同時修改所有版本，快照與 `versioned` 資源的保證就此失效，而且不會有任何錯誤或例外。
+`edit` 複製 tile 時用的是 tile 的複製建構。`std::vector`、`std::map` 這類成員會整份複製，沒有問題；**指標只複製指標本身**，新舊版本指向同一個物件。透過這個指標原地修改，等於同時修改所有版本，快照與 `versioned` 資源的保證就此失效，執行時也不會有任何錯誤或例外。因此框架在編譯時檢查 tile 型別：`fw::TiledMap<Key, Tile>` 實例化時，`Tile` 必須是 tile 型別，否則編譯失敗。
 
-例如關鍵影格的 tile 帶著 IMU 預積分，更新 bias 時要重算它：
+例如關鍵影格的 tile 帶著 IMU 預積分，更新 bias 時要重算它。下面的寫法編譯不過：
 
 ```cpp
-// Wrong: every version of this keyframe shares one Preintegrated
+namespace slam {
 struct KeyFrameTile {
     ImuBias bias;
-    std::shared_ptr<Preintegrated> preint;
+    std::shared_ptr<Preintegrated> preint;   // every version would share one Preintegrated
 };
-
-auto kf = atlas.keyframes.edit(id);   // copies the tile: the copy's preint points to the same object
-kf->bias = b;
-kf->preint->set_new_bias(b);          // changes the object in place: older versions see the new bias too
+FW_TILE_TYPE(KeyFrameTile, bias, preint);
+// error: fw: FW_TILE_TYPE: member `preint` is not a tile type (§4.4): ...
+}  // namespace slam
 ```
 
-改法是把指標宣告為指向 `const`，要改的時候換一份新的：
+若照這樣寫，`atlas.keyframes.edit(id)` 複製 tile 時，副本的 `preint` 仍指向同一個物件，`kf->preint->set_new_bias(b)` 會讓舊版本也看到新的 bias。改法是把指標宣告為指向 `const`，要改的時候換一份新的：
 
 ```cpp
+namespace slam {
 struct KeyFrameTile {
     ImuBias bias;
     std::shared_ptr<const Preintegrated> preint;   // immutable once shared
 };
+FW_TILE_TYPE(KeyFrameTile, bias, preint);
+}  // namespace slam
 
 auto kf = atlas.keyframes.edit(id);
 auto p = std::make_shared<Preintegrated>(*kf->preint);   // a copy of its own
@@ -84,16 +86,50 @@ kf->preint = std::move(p);   // older versions keep the old Preintegrated
 
 `shared_ptr<const T>` 讓錯誤的寫法編譯不過：`kf->preint->set_new_bias(b)` 在 `const` 物件上呼叫非 `const` 成員函式。換一份新的物件，成本是複製一次被指向的物件。上例中只有更新 bias 時才需要複製，次數不多。若某個被指向的物件很大，又經常只改其中一小部分，就應該把它拆成另一個 `TiledMap`，不要放在指標後面。
 
-規則整理如下：
+### tile 型別
 
-| tile 的成員 | 可以嗎 |
+下列型別是 tile 型別，可以當 tile，也可以當 tile 的成員：
+
+| 型別 | 說明 |
 |---|---|
-| 數值、`std::array`、`std::vector`、`std::map`、`std::string` | 可以；複製 tile 時整份複製，所以 tile 的大小要有上限 |
-| `std::shared_ptr<const T>`、`fw::Msg<T>` | 可以；只能整個換掉，不能改內容 |
-| `std::shared_ptr<T>`（非 `const`）、可變的裸指標、參考 | **不可以** |
-| `cv::Mat` 與其他淺拷貝的型別 | 只能整個換掉（`desc = other.clone()`），不能改內容；容易出錯，最好改用 `std::array` 或 `std::vector` |
+| 數值、enum、`fw::Time`、`std::chrono` 的時間長度與時間點、`std::bitset`、`std::complex` | 值 |
+| `std::array`、C 陣列、`std::vector`、`deque`、`list`、`basic_string`、`set`、`map`（含 `multi`、`unordered`）、`pair`、`tuple`、`optional`、`variant` | 元素也必須是 tile 型別。複製 tile 時整份複製，所以 tile 的大小要有上限 |
+| `std::shared_ptr<const T>`、`std::weak_ptr<const T>`、`fw::Msg<T>` | 指向不可變的資料：只能整個換掉，不能改內容 |
+| `fw::TiledMap`、COW 型別 | |
+| 以 `FW_TILE_TYPE` 宣告的 struct | 見下方 |
+| 以 `FW_TILE_UNCHECKED` 宣告的型別 | 由撰寫者擔保，框架不檢查 |
 
-`FW_COW_TYPE` 只檢查 COW 型別本身的成員，不會檢查 tile 裡面有什麼，所以這些規則要靠撰寫者自己遵守。建議寫成 tile 型別的註解，讓每個修改 tile 的人都看得到。
+其餘的一律拒絕：指向資料的裸指標、參考、指向非 `const` 的 `shared_ptr` 與 `weak_ptr`、`std::unique_ptr`、`std::function`（可能捕捉指標），以及沒有宣告的 class。可以用 `fw::is_tile_v<T>` 在自己的程式裡檢查。
+
+**自訂的 struct** 以 `FW_TILE_TYPE(T, 成員...)` 宣告，寫在 **T 所在的 namespace** 裡，緊接在 struct 之後、第一次用它當 tile 之前。規則與 `FW_COW_TYPE` 相同：依宣告順序列出**全部**成員，每個成員都必須是 tile 型別。錯誤訊息會指出是哪一個成員不合格：
+
+```cpp
+namespace ekf_nav {
+struct Cell {
+    float occupancy;
+    std::uint16_t hits;
+};
+FW_TILE_TYPE(Cell, occupancy, hits);
+
+using CellTile = std::array<Cell, 64>;   // a tile type: an array of a declared struct
+}  // namespace ekf_nav
+```
+
+| 錯誤訊息 | 原因 |
+|---|---|
+| `a tile must have value semantics` | `TiledMap` 的 `Tile` 不是 tile 型別：通常是 struct 沒有以 `FW_TILE_TYPE` 宣告，或 `Tile` 本身是指標 |
+| ``FW_TILE_TYPE: member `x` is not a tile type`` | 成員 `x` 不合格：改成 `shared_ptr<const T>`，或為它的型別補上 `FW_TILE_TYPE` |
+| `FW_TILE_TYPE must list every member of the type, in declaration order` | 漏列成員，或順序與宣告不同 |
+
+**無法檢查的型別** 以 `FW_TILE_UNCHECKED(T)` 放行，同樣寫在 T 的 namespace 裡。用於成員是 private 的 class，以及淺拷貝的第三方型別，例如 `cv::Mat`。放行之後，撰寫者要自己保證不會原地修改共用的內容。以 `cv::Mat` 為例，只能整個換掉（`desc = other.clone()`），不能改它的像素；這很容易出錯，能改用 `std::array` 或 `std::vector` 時就不要用它。
+
+```cpp
+namespace cv {
+FW_TILE_UNCHECKED(Mat);   // only ever replaced whole: desc = other.clone()
+}
+```
+
+檢查只在編譯時進行，沒有執行成本。它擋不住刻意繞過的寫法：`mutable` 成員、`const_cast`，以及以 `FW_TILE_UNCHECKED` 放行之後仍然原地修改。`shared_ptr<const T>` 也只保證一層：`T` 本身若含有指向可變資料的指標，框架看不到。
 
 ### Hash
 
@@ -195,7 +231,7 @@ FW_REGISTER_TYPE(ekf_nav::Grid, "ekf_nav/Grid")
 | 規則 | 違反時 |
 |---|---|
 | 列出**全部**成員，依宣告的順序 | `FW_COW_TYPE must list every member of the type, in declaration order` |
-| 成員只能是 `fw::TiledMap`、另一個 COW 型別，或可以逐位元複製的型別（數值、`std::array`、只含這些的 struct） | `FW_COW_TYPE members may only be fw::TiledMap, COW types or trivially copyable types` |
+| 成員只能是 `fw::TiledMap`、另一個 COW 型別，或可以逐位元複製、不含指標的型別（數值、`std::array`，或以 `FW_TILE_TYPE` 宣告、只含這些的 struct） | `FW_COW_TYPE members may only be fw::TiledMap, COW types or trivially copyable types without pointers` |
 
 `std::vector`、`std::string`、`std::map` 之類的成員被拒絕，因為每次 `versioned` 寫入都得把它們整份複製。可變長度的資料改放進另一個 `TiledMap`，以索引為鍵。COW 型別可以巢狀：
 

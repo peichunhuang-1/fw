@@ -1,14 +1,21 @@
 // fw::TiledMap and COW types (§4.4, M4 S5): copy-on-write sharing, owner tokens, TileRef invalidation, the trie
-// under many keys and hash collisions, for_each_changed, tile accounting, FW_COW_TYPE
+// under many keys and hash collisions, for_each_changed, tile accounting, FW_COW_TYPE, tile types (is_tile_v)
 #include <array>
+#include <chrono>
+#include <functional>
 #include <map>
+#include <memory>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "check.hpp"
+#include "fw/msg.hpp"
 #include "fw/tiled_map.hpp"
+#include "fw/time.hpp"
 
 namespace {
 
@@ -63,6 +70,41 @@ FW_COW_TYPE(Nested, grid, extra);
 
 static_assert(fw::CowTraits<Map>::value && fw::CowTraits<Grid>::value && fw::CowTraits<Nested>::value);
 static_assert(!fw::CowTraits<std::vector<int>>::value);
+
+// Tile types (§4.4): value semantics, so a copied tile never shares what it can change
+namespace tiles {
+struct Pre {
+    double bias = 0;
+};
+struct Cell {
+    float occ;
+    std::int32_t hits;
+};
+FW_TILE_TYPE(Cell, occ, hits);
+struct KfTile {
+    double bias[3];
+    std::vector<Cell> cells;
+    std::map<int, std::string> names;
+    std::shared_ptr<const Pre> preint;
+    std::optional<std::array<Cell, 4>> best;
+    std::variant<int, std::pair<double, Cell>> pick;
+    fw::Time stamp;
+};
+FW_TILE_TYPE(KfTile, bias, cells, names, preint, best, pick, stamp);
+class Opaque {
+public:
+    int get() const { return x_; }
+private:
+    int x_ = 0;
+};
+FW_TILE_UNCHECKED(Opaque);
+}  // namespace tiles
+static_assert(fw::is_tile_v<int> && fw::is_tile_v<std::array<std::uint16_t, 64>> && fw::is_tile_v<tiles::KfTile>);
+static_assert(fw::is_tile_v<tiles::Opaque> && fw::is_tile_v<std::shared_ptr<const tiles::Pre>> && fw::is_tile_v<fw::Msg<int>>);
+static_assert(fw::is_tile_v<std::chrono::nanoseconds> && fw::is_tile_v<Map>);
+static_assert(!fw::is_tile_v<int*> && !fw::is_tile_v<int&> && !fw::is_tile_v<std::shared_ptr<tiles::Pre>>);
+static_assert(!fw::is_tile_v<std::weak_ptr<tiles::Pre>> && !fw::is_tile_v<std::unique_ptr<const int>>);
+static_assert(!fw::is_tile_v<std::function<void()>> && !fw::is_tile_v<tiles::Pre> && !fw::is_tile_v<std::vector<int*>>);
 
 TEST_CASE(find_edit_erase) {
     Map m;

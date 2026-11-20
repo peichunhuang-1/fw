@@ -29,6 +29,7 @@
 | `a driver is a function void run(fw::DriverContext& ctx)` | driver 的簽名錯誤 |
 | `PARAMS is the drivers' parameter port; ...` | algorithm 的參數應為 `latest` 輸入埠 |
 | `FW_COW_TYPE members may only be ...` / `must list every member ...` | COW 型別的成員不合規定，或漏列、順序錯誤 |
+| `a tile must have value semantics` / ``FW_TILE_TYPE: member `x` is not a tile type`` / `FW_TILE_TYPE must list every member ...` | tile 型別含有指向可變資料的指標、沒有宣告，或漏列成員（[tile 型別](../concepts/tiled-map.md#tile-型別)） |
 | `a plugin's write port declares its QUEUE` | plugin 的寫入埠缺少 `QUEUE` |
 | `the inputs of a BT algorithm are latest or inout` | BT algorithm 的輸入宣告了 `trigger` 或 `sync` |
 | `ON, ON_SYNC, ... are not for tree leaves` | BT algorithm 使用了一般 block 的子句 |

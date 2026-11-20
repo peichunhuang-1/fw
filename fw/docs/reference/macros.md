@@ -22,6 +22,8 @@ FW_REGISTER_TYPE(T, "pkg/Name" [, RosMsg | VIEW(RosMsg, &fn)])
 FW_REGISTER_FILE_VALIDATOR("name", &fn)
 FW_PARAMS(T, GROUP("g", PERSIST(ask|never) [, APPLY(immediate)], FIELD(...)), FIELD(m, DEFAULT(v), RANGE(a, b), DESC("..."), KEY("k")))
 FW_COW_TYPE(T, member, member, ...);
+FW_TILE_TYPE(T, member, member, ...);   // in T's namespace
+FW_TILE_UNCHECKED(T);                   // in T's namespace
 FW_ENUM(T, "pkg/Name", NAME, NAME, ...)
 ```
 

@@ -17,21 +17,51 @@
 //   struct VoxelGrid { double res; fw::TiledMap<Idx3, Block> tiles; };
 //   FW_COW_TYPE(VoxelGrid, res, tiles)
 //
-// Its members may only be fw::TiledMap, COW types, or trivially copyable types: anything else would be copied
-// whole on every versioned write, or shared behind the framework's back.
+// Its members may only be fw::TiledMap, COW types, or trivially copyable types without pointers: anything else
+// would be copied whole on every versioned write, or shared behind the framework's back.
+//
+// A tile must have value semantics: changing a copy never changes the original, since edit() copies a shared tile
+// with its copy constructor and a pointer copied that way still points at what every older version sees. Checked
+// when the map is instantiated (fw::is_tile_v<T>):
+//
+//   numbers, enums, fw::Time, std::chrono durations and time points, std::bitset, std::complex
+//   std::array, C arrays, std::vector, deque, list, basic_string, (unordered_)(multi)set and map, pair, tuple,
+//       optional, variant: of tiles
+//   std::shared_ptr<const T>, std::weak_ptr<const T>, fw::Msg<T>: immutable data, replaced whole, never changed
+//   fw::TiledMap and COW types
+//   a struct declared with FW_TILE_TYPE(T, members...) in T's own namespace: every member, in declaration order,
+//       each a tile type (the error names the member that is not)
+//   a type declared with FW_TILE_UNCHECKED(T): its author vouches for it (cv::Mat: only ever replaced whole)
+//
+// Rejected: T* to data, references, std::shared_ptr<T> / std::weak_ptr<T> to mutable T, std::unique_ptr,
+// std::function, and any other class.
 //
 // Sharing works by owner tokens: a map changes in place only the nodes and tiles it made since it was last copied;
 // copying it gives both sides new tokens, so neither changes what the other still sees. Tile accounting (which
 // account each tile is counted in) is for statistics only; tiles are freed by reference counting.
 
+#include <array>
 #include <atomic>
+#include <bitset>
+#include <chrono>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
+#include <list>
+#include <map>
 #include <memory>
+#include <optional>
+#include <set>
 #include <stdexcept>
+#include <string>
+#include <tuple>
 #include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "fw/detail/pp.hpp"
@@ -65,7 +95,15 @@ struct MapEpoch {
 
 struct CowAccess;
 
+// TileOk<T>::value: T can be a tile or a member of one (defined with the COW types below)
+template <class T, class = void>
+struct TileOk;
+
 }  // namespace detail
+
+template <class T>
+class Msg;
+struct Time;
 
 template <class K, class Tile, class Hash>
 class TiledMap;
@@ -109,6 +147,11 @@ class TiledMap {
 public:
     using key_type = Key;
     using tile_type = Tile;
+    static_assert(detail::TileOk<std::remove_cv_t<Tile>>::value,
+                  "fw: a tile must have value semantics (§4.4): numbers, enums, std containers, std::array, pair, "
+                  "tuple, optional or variant of tiles, std::shared_ptr<const T>, fw::Msg<T>, or a struct declared "
+                  "with FW_TILE_TYPE (FW_TILE_UNCHECKED to vouch for a type). No T*, references or "
+                  "std::shared_ptr<T> to mutable data: a copied pointer still points at what older versions see");
 
     TiledMap() : token_(detail::new_cow_token()) {}
     TiledMap(const TiledMap& o) : root_(o.root_), size_(o.size_), token_(detail::new_cow_token()) { o.shared_out(); }
@@ -453,9 +496,83 @@ struct is_tiled_map : std::false_type {};
 template <class K, class Tile, class H>
 struct is_tiled_map<TiledMap<K, Tile, H>> : std::true_type {};
 
+// ---- tile types ----
+
+// A struct declared with FW_TILE_TYPE or FW_TILE_UNCHECKED (found by ADL in its namespace)
+template <class T, class = void>
+struct tile_declared : std::false_type {};
+template <class T>
+struct tile_declared<T, std::void_t<decltype(fw_tile_type_declared(static_cast<const T*>(nullptr)))>> : std::true_type {};
+
+template <class T, class>
+struct TileOk
+    : std::bool_constant<std::is_arithmetic_v<T> || std::is_enum_v<T> || std::is_null_pointer_v<T> ||
+                         std::is_member_pointer_v<T> ||
+                         (std::is_pointer_v<T> && std::is_function_v<std::remove_pointer_t<T>>) ||
+                         is_tiled_map<T>::value || CowTraits<T>::value || tile_declared<T>::value> {};
+
+template <class... Ts>
+struct TilesOk : std::bool_constant<(TileOk<std::remove_cv_t<Ts>>::value && ...)> {};
+
+template <class E, std::size_t N>
+struct TileOk<E[N]> : TilesOk<E> {};
+template <class E, std::size_t N>
+struct TileOk<std::array<E, N>> : TilesOk<E> {};
+template <class E, class A>
+struct TileOk<std::vector<E, A>> : TilesOk<E> {};
+template <class E, class A>
+struct TileOk<std::deque<E, A>> : TilesOk<E> {};
+template <class E, class A>
+struct TileOk<std::list<E, A>> : TilesOk<E> {};
+template <class C, class Tr, class A>
+struct TileOk<std::basic_string<C, Tr, A>> : TilesOk<C> {};
+template <class K, class C, class A>
+struct TileOk<std::set<K, C, A>> : TilesOk<K> {};
+template <class K, class C, class A>
+struct TileOk<std::multiset<K, C, A>> : TilesOk<K> {};
+template <class K, class H, class E, class A>
+struct TileOk<std::unordered_set<K, H, E, A>> : TilesOk<K> {};
+template <class K, class H, class E, class A>
+struct TileOk<std::unordered_multiset<K, H, E, A>> : TilesOk<K> {};
+template <class K, class V, class C, class A>
+struct TileOk<std::map<K, V, C, A>> : TilesOk<K, V> {};
+template <class K, class V, class C, class A>
+struct TileOk<std::multimap<K, V, C, A>> : TilesOk<K, V> {};
+template <class K, class V, class H, class E, class A>
+struct TileOk<std::unordered_map<K, V, H, E, A>> : TilesOk<K, V> {};
+template <class K, class V, class H, class E, class A>
+struct TileOk<std::unordered_multimap<K, V, H, E, A>> : TilesOk<K, V> {};
+template <class A, class B>
+struct TileOk<std::pair<A, B>> : TilesOk<A, B> {};
+template <class... Ts>
+struct TileOk<std::tuple<Ts...>> : TilesOk<Ts...> {};
+template <class E>
+struct TileOk<std::optional<E>> : TilesOk<E> {};
+template <class... Ts>
+struct TileOk<std::variant<Ts...>> : TilesOk<Ts...> {};
+// Shared, so immutable: replaced whole, never changed (what it points to is its own author's business)
+template <class E>
+struct TileOk<std::shared_ptr<E>> : std::bool_constant<std::is_const_v<E>> {};
+template <class E>
+struct TileOk<std::weak_ptr<E>> : std::bool_constant<std::is_const_v<E>> {};
+template <class E>
+struct TileOk<Msg<E>> : std::true_type {};
+// Values with a class type of their own
+template <>
+struct TileOk<Time> : std::true_type {};
+template <class R, class P>
+struct TileOk<std::chrono::duration<R, P>> : std::true_type {};
+template <class C, class D>
+struct TileOk<std::chrono::time_point<C, D>> : std::true_type {};
+template <std::size_t N>
+struct TileOk<std::bitset<N>> : std::true_type {};
+template <class E>
+struct TileOk<std::complex<E>> : std::true_type {};
+
 template <class M>
 constexpr bool cow_member_ok() {
-    return is_tiled_map<M>::value || CowTraits<M>::value || std::is_trivially_copyable_v<M>;
+    return is_tiled_map<M>::value || CowTraits<M>::value ||
+           (std::is_trivially_copyable_v<M> && TileOk<M>::value);
 }
 
 // The members listed, laid out in order with their natural alignment, give exactly T's offsets and size: a member
@@ -544,6 +661,10 @@ struct CountFn {
 
 }  // namespace detail
 
+// T can be a tile (§4.4): see the top of this file
+template <class T>
+inline constexpr bool is_tile_v = detail::TileOk<std::remove_cv_t<T>>::value;
+
 }  // namespace fw
 
 // FW_COW_TYPE(T, members...) at global scope: every member of T, in declaration order (§4.4)
@@ -582,7 +703,40 @@ struct CountFn {
         }                                                                                                              \
     };                                                                                                                 \
     static_assert(fw::CowTraits<T>::members_ok(),                                                                      \
-                  "fw: FW_COW_TYPE members may only be fw::TiledMap, COW types or trivially copyable types (§4.4): "  \
-                  "anything else is copied whole on every versioned write, or shared behind the framework's back");    \
+                  "fw: FW_COW_TYPE members may only be fw::TiledMap, COW types or trivially copyable types without "  \
+                  "pointers (§4.4): anything else is copied whole on every versioned write, or shared behind the "     \
+                  "framework's back. A struct member is declared with FW_TILE_TYPE");                                \
     static_assert(fw::CowTraits<T>::layout_ok(),                                                                       \
                   "fw: FW_COW_TYPE must list every member of the type, in declaration order (§4.4)")
+
+// FW_TILE_TYPE(T, members...) in T's own namespace: T can be a tile, or a member of one (§4.4). Lists every member
+// of T, in declaration order, and checks each is a tile type: the error names the one that is not
+#define FW_DETAIL_TILE_MEMBER(m)                                                                                      \
+    (void)[] {                                                                                                         \
+        static_assert(::fw::is_tile_v<decltype(fw_tile_self::m)>,                                                    \
+                      "fw: FW_TILE_TYPE: member `" #m "` is not a tile type (§4.4): a T*, a reference or a "         \
+                      "std::shared_ptr<T> to mutable data still points at what older versions see after the tile "   \
+                      "is copied (use std::shared_ptr<const T>, replaced whole), and a struct needs FW_TILE_TYPE");  \
+    }
+#define FW_DETAIL_TILE_SIZE(m) sizeof(decltype(fw_tile_self::m))
+#define FW_DETAIL_TILE_ALIGN(m) alignof(decltype(fw_tile_self::m))
+#define FW_DETAIL_TILE_OFFSET(m) offsetof(fw_tile_self, m)
+#define FW_TILE_TYPE(T, ...)                                                                                           \
+    [[maybe_unused]] inline void fw_tile_type_declared(const T*) {                                                     \
+        using fw_tile_self = T;                                                                                        \
+        (FW_PP1_MAP(FW_DETAIL_TILE_MEMBER, __VA_ARGS__));                                                              \
+        _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \"-Winvalid-offsetof\"")                        \
+        constexpr std::size_t size[] = {FW_PP1_MAP(FW_DETAIL_TILE_SIZE, __VA_ARGS__)};                                 \
+        constexpr std::size_t align[] = {FW_PP1_MAP(FW_DETAIL_TILE_ALIGN, __VA_ARGS__)};                               \
+        constexpr std::size_t offset[] = {FW_PP1_MAP(FW_DETAIL_TILE_OFFSET, __VA_ARGS__)};                             \
+        _Pragma("GCC diagnostic pop")                                                                                  \
+        static_assert(::fw::detail::cow_layout_ok<T>(size, align, offset),                                             \
+                      "fw: FW_TILE_TYPE must list every member of the type, in declaration order (§4.4)");            \
+    }                                                                                                                  \
+    static_assert(true)
+
+// FW_TILE_UNCHECKED(T) in T's own namespace: T can be a tile, on its author's word (e.g. cv::Mat, only ever
+// replaced whole; a class with private members)
+#define FW_TILE_UNCHECKED(T)                                                                                           \
+    [[maybe_unused]] inline void fw_tile_type_declared(const T*) {}                                                   \
+    static_assert(true)

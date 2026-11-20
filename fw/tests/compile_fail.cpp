@@ -171,6 +171,45 @@ FW_COW_TYPE(CowGrid, tiles, res);
 FW_COW_TYPE(CowGrid, res, tiles, cells);
 #endif
 #endif
+#if defined(CASE_cow_member_pointer)
+struct PtrGrid {
+    double res;
+    double* scratch;  // trivially copyable, but every version would share what it points to
+    fw::TiledMap<int, int> tiles;
+};
+FW_COW_TYPE(PtrGrid, res, scratch, tiles);
+#endif
+
+// ---- tile types (§4.4) ----
+#if defined(CASE_tile_mutable_shared_ptr) || defined(CASE_tile_undeclared) || defined(CASE_tile_member_missing)
+struct Preintegrated {
+    double bias = 0;
+    void set_new_bias(double b) { bias = b; }
+};
+#endif
+#if defined(CASE_tile_mutable_shared_ptr)
+namespace slam {
+struct KeyFrameTile {
+    double bias;
+    std::shared_ptr<Preintegrated> preint;  // set_new_bias through it would change every older version
+};
+FW_TILE_TYPE(KeyFrameTile, bias, preint);
+}  // namespace slam
+#elif defined(CASE_tile_undeclared)
+struct KeyFrameTile {
+    double bias;
+    std::shared_ptr<const Preintegrated> preint;
+};
+fw::TiledMap<int, KeyFrameTile> keyframes;
+#elif defined(CASE_tile_member_missing)
+struct KeyFrameTile {
+    double bias;
+    std::shared_ptr<const Preintegrated> preint;
+};
+FW_TILE_TYPE(KeyFrameTile, bias);
+#elif defined(CASE_tile_raw_pointer)
+fw::TiledMap<int, int*> pointers;
+#endif
 
 // ---- file resources (§4.4, M4 S7) ----
 #if defined(CASE_file_write)
