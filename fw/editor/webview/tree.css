@@ -29,7 +29,18 @@
 .tree-slot-lit { opacity: 1; }
 .tree-empty { padding: 10px 14px; color: var(--vscode-descriptionForeground); border: 1px dashed var(--vscode-editorWidget-border); border-radius: 4px; }
 
-.tree-details { margin: 8px; height: fit-content; max-height: none; }
+/* The details, the tree's settings and the key table float over the canvas's right side, each as tall as it is
+   (scrolled once the canvas is shorter): the canvas keeps its whole width and nothing is drawn under them. Only the
+   cards take the mouse, so the canvas pans through the gap between them. */
+.tree-side {
+  position: absolute; top: 8px; right: 8px; bottom: 8px; z-index: 5;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  max-width: calc(100% - 16px);
+  pointer-events: none;
+}
+.tree-side > * { pointer-events: all; flex: 0 1 auto; min-height: 0; overflow-y: auto; max-width: 100%; }
+.tree-side:empty { display: none; }
+.tree-details { margin: 0; max-height: none; }
 .tree-details-kind { font-weight: 600; margin-bottom: 6px; }
 .tree-details-class { font-weight: 400; color: var(--vscode-descriptionForeground); }
 .tree-field { display: flex; flex-direction: column; margin-bottom: 6px; }
@@ -101,7 +112,16 @@
 .key-value { white-space: pre-wrap; height: auto; max-height: 160px; overflow-y: auto; }
 
 /* The control view's key table (L5) */
-.key-table { margin: 8px; font-size: 12px; max-width: 320px; overflow: auto; }
+.key-table {
+  margin: 0; padding: 6px; box-sizing: border-box; font-size: 12px; width: max-content; max-width: 320px; overflow: auto;
+  color: var(--vscode-editorWidget-foreground);
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-edge);
+  border-radius: 10px;
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-shine);
+}
 .key-table table { border-collapse: collapse; width: 100%; margin-top: 4px; }
 .key-table th, .key-table td { text-align: left; padding: 2px 6px; border-bottom: 1px solid var(--vscode-editorWidget-border); }
 .key-table-value { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--vscode-editor-font-family); }

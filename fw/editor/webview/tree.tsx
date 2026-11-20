@@ -1052,15 +1052,18 @@ function App() {
               </ReactFlowProvider>
             </div>
           )}
-        </div>
+        {/* Over the canvas, as tall as what they hold: the canvas keeps its width, and no column is left empty under them */}
+        <div className="tree-side" id="tree-side">
         {one && <Details node={one} builtins={builtins} />}
         {oneKey && tree && <KeyDetails dataKey={oneKey} data={tree.data} />}
         {oneResource && <ResourceDetails resource={oneResource} />}
-        {/* Bound to a run, the control view has the key table beside it: with the settings panel too, the canvas is left a
-            strip that cuts the tree off. The settings are the file's, and are there again once the tab follows nothing. */}
+        {/* Bound to a run, the control view has the key table over it: with the settings panel too, the two would cover
+            much of the tree. The settings are the file's, and are there again once the tab follows nothing. */}
         {tree && selected.size === 0 && !(view === "control" && live) &&
           <TreeSettingsPanel settings={tree.settings} keys={tree.data.keys} lit={settingLit} />}
         {view === "control" && tree && <KeyTable keys={tree.data.keys} />}
+        </div>
+        </div>
       </div>
       </TapContext.Provider>
       </LiveContext.Provider>

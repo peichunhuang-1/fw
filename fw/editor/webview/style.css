@@ -1,4 +1,16 @@
 html, body, #root { height: 100%; margin: 0; padding: 0; }
+
+/* Glass: what floats over the canvas lets it show through, blurred, so a node under it is still seen to be there */
+:root {
+  --glass-bg: color-mix(in srgb, var(--vscode-editorWidget-background) 58%, transparent);
+  --glass-bg-strong: color-mix(in srgb, var(--vscode-editorWidget-background) 78%, transparent);
+  --glass-edge: color-mix(in srgb, var(--vscode-foreground) 16%, transparent);
+  --glass-shine: color-mix(in srgb, #ffffff 12%, transparent);
+  --glass-shadow: 0 6px 24px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.18);
+  --glass-blur: blur(16px) saturate(170%);
+  --glass-tool: color-mix(in srgb, var(--vscode-button-secondaryBackground) 55%, transparent);
+  --glass-tool-hover: color-mix(in srgb, var(--vscode-button-secondaryHoverBackground) 80%, transparent);
+}
 .page { display: flex; flex-direction: column; height: 100%; }
 
 
@@ -44,7 +56,7 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .uri { padding: 6px 10px; font-family: var(--vscode-editor-font-family); }
 
 .workspace { flex: 1; min-height: 0; display: flex; }
-.canvas { flex: 1; min-width: 0; min-height: 0; }
+.canvas { position: relative; flex: 1; min-width: 0; min-height: 0; }
 .palette {
   width: 200px;
   flex-shrink: 0;
@@ -184,7 +196,21 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
    short the canvas is. Only the two take the mouse. */
 .side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: calc(100% - 30px); max-height: calc(100% - 30px); pointer-events: none; }
 .side > * { pointer-events: all; }
-.toolbar { position: relative; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; max-width: 60%; }
+.toolbar {
+  position: relative; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; max-width: 60%;
+  padding: 4px; box-sizing: border-box;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-edge);
+  border-radius: 10px;
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-shine);
+}
+/* Its buttons are glass on glass: the card is the edge, a button only a tint in it */
+.toolbar .tool { background: var(--glass-tool); border-color: transparent; border-radius: 6px; }
+.toolbar .tool:hover { background: var(--glass-tool-hover); }
+.toolbar .tool:disabled:hover { background: var(--glass-tool); }
+.toolbar > .budget, .toolbar > .run-state, .toolbar > .run-note { padding: 0 4px; }
 .budget { color: var(--vscode-descriptionForeground); font-size: 12px; white-space: nowrap; }
 .budget-over { color: var(--vscode-errorForeground); font-weight: 600; }
 .tool-error { color: var(--vscode-errorForeground); }
@@ -197,9 +223,12 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
   max-height: 300px;
   overflow-y: auto;
   color: var(--vscode-editorWidget-foreground);
-  background: var(--vscode-editorWidget-background);
-  border: 1px solid var(--vscode-editorWidget-border);
-  border-radius: 3px;
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-edge);
+  border-radius: 10px;
+  box-shadow: var(--glass-shadow);
   font-size: 12px;
   z-index: 10;
 }
@@ -234,11 +263,15 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
   max-height: 420px;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px;
+  padding: 10px;
+  box-sizing: border-box;
   color: var(--vscode-editorWidget-foreground);
-  background: var(--vscode-editorWidget-background);
-  border: 1px solid var(--vscode-editorWidget-border);
-  border-radius: 3px;
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-edge);
+  border-radius: 10px;
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-shine);
   font-family: var(--vscode-font-family);
   font-size: 12px;
 }
