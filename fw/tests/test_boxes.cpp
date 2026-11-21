@@ -69,6 +69,17 @@ void gate(const int&) {
 }
 void latest_sum(const int& tick, const int& fb, int& y) { y = tick + fb; }
 
+// One handler fed from another box, one from a driver of its own box that never ends: the block stays alive once
+// the cross-box input ended, so a message that came after that end could still reach on_x
+std::atomic<int> late_x_calls{0};
+struct LateTwo {
+    void on_x(const int& x, int& y) {
+        ++late_x_calls;
+        y = x;
+    }
+    void on_k(const int&) {}
+};
+
 }  // namespace
 
 FW_REGISTER_TYPE(Svc::Request, "test/BoxSvc_Request")
@@ -85,6 +96,8 @@ FW_REGISTER_ALGORITHM_CLASS(Caller,
 FW_REGISTER_ALGORITHM_CLASS(Provider, SERVES(("svc", Svc), &Provider::serve));
 FW_REGISTER_ALGORITHM(latest_sum, INPUTS(("tick", int, trigger), ("fb", int, latest, INIT(0))), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(gate, INPUTS(("x", int, trigger, QUEUE(1, drop_oldest))));
+FW_REGISTER_ALGORITHM_CLASS(LateTwo, ON(("x", int, trigger, QUEUE(16, drop_oldest)), &LateTwo::on_x, EMITS("y")),
+                            ON(("k", int, trigger, QUEUE(16, drop_oldest)), &LateTwo::on_k), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(bad_name, INPUTS(("in-x", int, trigger)), OUTPUTS(("y", int)));
 
 namespace {
@@ -125,6 +138,7 @@ struct Wired {
         register_wired("ending_drv");
         register_wired("latest_sum");
         register_wired("gate");
+        register_wired("LateTwo");
         register_wired("relay", false);
     }
 };
@@ -331,6 +345,89 @@ TEST_CASE(an_ended_remote_input_says_what_it_lost) {
     c.remote_input_ended(0);
     CHECK(!quiet.contains("ended; box"));
     c.shutdown();
+}
+
+// §4.3: a cross-box input ends once its sender's last message is in, or when eos_timeout passes without it. A
+// message that comes after that end (late, past eos_timeout) is turned away: the handlers it would trigger are
+// done and their outputs may have ended, so running it would send after the end (FW_EOS_CHECK aborts on that).
+// Counted (after_end) and said once per round; a new round takes the input again.
+TEST_CASE(a_message_after_a_remote_input_ended_triggers_nothing) {
+    fw::GraphSpec g;
+    g.box("a");
+    g.box("b");
+    g.add("r1", "relay_w", "a").add("t", "LateTwo_w", "b").add("d", "counter_drv_w", "b").add("s", "collect_w", "b");
+    g.connect("r1.y", "t.x").connect("d.out", "t.k").connect("t.y", "s.x");
+    Logs logs;
+    setenv("FW_EOS_CHECK", "1", 1);  // read when the box is made: a send after an end aborts
+    fw::Container b(g, {nullptr, logs.sink(), "b"});
+    unsetenv("FW_EOS_CHECK");
+    drv_count = 0;  // d sends nothing and never ends: t cannot end
+    late_x_calls = 0;
+    {
+        std::lock_guard<std::mutex> lk(got_mu);
+        got.clear();
+    }
+    auto m = [](int v) { return fw::AnyMsg{"fw/int32", fw::Time{v}, nullptr, std::make_shared<int>(v)}; };
+    auto after_end = [&b] {
+        const auto s = b.stats();
+        return s.remote_in.empty() ? std::uint64_t{0} : s.remote_in[0].after_end;
+    };
+    auto said = [&logs] {
+        int n = 0;
+        std::lock_guard<std::mutex> lk(logs.mu);
+        for (const auto& l : logs.lines) n += l.find("came after its end") != std::string::npos ? 1 : 0;
+        return n;
+    };
+    CHECK(b.configure() == fw::Result::ok && b.activate() == fw::Result::ok);
+    CHECK(b.push_remote(0, m(1)) == fw::PushResult::accepted);
+    CHECK(b.wait_quiescent(2s));
+    CHECK(late_x_calls == 1);
+    b.remote_input_ended(0);  // as eos_timeout passing does
+    CHECK(b.wait_quiescent(2s));
+    for (int i = 0; i < 3; ++i) CHECK(b.push_remote(0, m(10 + i)) == fw::PushResult::ended);
+    CHECK(b.wait_quiescent(2s));
+    std::this_thread::sleep_for(20ms);
+    CHECK(late_x_calls == 1);
+    {
+        std::lock_guard<std::mutex> lk(got_mu);
+        CHECK(got.size() == 1 && got[0].second == 1);
+    }
+    CHECK(after_end() == 3);
+    CHECK(said() == 1);
+    CHECK(std::string(fw::to_string(fw::PushResult::ended)) == "ended");
+    // a new round: the input runs again, and is said again once it ends again
+    CHECK(b.deactivate() == fw::Result::ok && b.activate() == fw::Result::ok);
+    CHECK(b.push_remote(0, m(20)) == fw::PushResult::accepted);
+    CHECK(b.wait_quiescent(2s));
+    CHECK(late_x_calls == 2);
+    b.remote_input_ended(0);
+    CHECK(b.push_remote(0, m(21)) == fw::PushResult::ended);
+    CHECK(b.wait_quiescent(2s));
+    CHECK(late_x_calls == 2 && said() == 2);
+    b.shutdown();
+}
+
+// The same for a latest input: a value that comes after its end is not taken (it could make blocked items runnable
+// once the block took them as given up)
+TEST_CASE(a_latest_value_after_a_remote_input_ended_is_turned_away) {
+    fw::GraphSpec g;
+    g.box("a");
+    g.box("b");
+    g.add("p", "relay_w", "a").add("d", "counter_drv_w", "b").add("l", "latest_sum_w", "b").add("s", "collect_w", "b");
+    g.connect("p.y", "l.fb").connect("d.out", "l.tick").connect("l.y", "s.x");
+    Logs logs;
+    fw::Container b(g, {nullptr, logs.sink(), "b"});
+    drv_count = 0;
+    CHECK(b.configure() == fw::Result::ok && b.activate() == fw::Result::ok);
+    CHECK(b.remote_inputs().size() == 1 && b.remote_inputs()[0].latest);
+    fw::AnyMsg v{"fw/int32", fw::Time{1}, nullptr, std::make_shared<int>(5)};
+    CHECK(b.push_remote(0, v) == fw::PushResult::accepted);
+    b.remote_input_ended(0);
+    CHECK(b.push_remote(0, v) == fw::PushResult::ended);
+    CHECK(b.wait_quiescent(2s));
+    const auto s = b.stats();
+    CHECK(s.remote_in.size() == 1 && s.remote_in[0].after_end == 1 && s.remote_in[0].received == 1);
+    b.shutdown();
 }
 
 TEST_CASE(egress_failures_are_counted_and_logged_once) {

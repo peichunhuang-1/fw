@@ -364,7 +364,7 @@ struct RemoteOutRt {
 };
 
 struct RemoteInRt {
-    internal::Counter received, lost, not_active, type_mismatch, malformed, dropped;
+    internal::Counter received, lost, not_active, type_mismatch, malformed, dropped, after_end;
 };
 
 // ROS boundary ports (§4.7 §4.12)
@@ -830,6 +830,18 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         return s;
     }
     std::vector<char> remote_ended;            // per model.remote_in
+    // Per model.remote_in: whether it ended, for what is pushed to it (§4.3). A message that comes after the end
+    // (it did not arrive within eos_timeout) would reach handlers that are done, whose outputs may have ended: it is
+    // turned away. push_remote checks and delivers under mu; remote_input_ended closes it under mu before EOS moves
+    // on, so a message is either in a queue before the end is evaluated or turned away. Pushes to one input come one
+    // at a time (its ingress lane), so mu is not contended but by the end. Rebuilt with the blocks (ingress_mu and
+    // blocks_mu exclusive); reopened at activate, before sources_on (no push reads it then). Never under eos_mu.
+    struct RemoteGate {
+        std::mutex mu;
+        bool closed = false;            // guarded by mu
+        std::atomic<bool> said{false};  // the first message after the end was said (once per round)
+    };
+    std::vector<RemoteGate> remote_gates;
     // per block, per serve port: the (caller block, call port) pairs calling it
     std::vector<std::vector<std::vector<std::pair<std::size_t, std::size_t>>>> callers;
     std::vector<BlockRt*> trigger_sources;     // drivers, ROS inputs feeding trigger / sync inputs, ros_service_in
@@ -2822,6 +2834,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     // The EOS structure of the box (§4.3), once its blocks exist
     void build_eos() {
         remote_ended.assign(model.remote_in.size(), 0);
+        remote_gates = std::vector<RemoteGate>(model.remote_in.size());
         callers.assign(blocks.size(), {});
         trigger_sources.clear();
         trigger_remotes.clear();
@@ -2897,6 +2910,11 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
 
     // At activate: a new round (§4.3)
     void eos_reset() {
+        for (auto& gt : remote_gates) {  // not under eos_mu: a push holds mu and may evaluate EOS
+            std::lock_guard<std::mutex> gl(gt.mu);
+            gt.closed = false;
+            gt.said = false;
+        }
         std::lock_guard<std::mutex> lk(eos_mu);
         eos_any = false;
         eos_quiescence = false;
@@ -5892,9 +5910,22 @@ PushResult Container::push_remote(std::size_t remote_in, AnyMsg msg) {
         count(&RemoteInRt::type_mismatch);
         return PushResult::type_mismatch;
     }
-    count(&RemoteInRt::received);
-    c.deliver_and_post(c.model.remote_in_targets[remote_in], msg);
-    return PushResult::accepted;
+    // §4.3: after the input ended nothing it brings may trigger; checked and delivered under the gate (RemoteGate)
+    auto& gate = c.remote_gates[remote_in];
+    {
+        std::lock_guard<std::mutex> gl(gate.mu);
+        if (!gate.closed) {
+            count(&RemoteInRt::received);
+            c.deliver_and_post(c.model.remote_in_targets[remote_in], msg);
+            return PushResult::accepted;
+        }
+    }
+    count(&RemoteInRt::after_end);
+    if (!gate.said.exchange(true))
+        c.emit(Severity::warning, "input " + c.model.remote_in[remote_in].topic + ": a message came after its end (its sender's "
+                                  "last message did not arrive within eos_timeout); box '" + c.box_name +
+                                  "' turns away what comes on it until the next activate (see after_end in its input statistics)");
+    return PushResult::ended;
 }
 
 // ---- the ROS boundary's ingress (§8 ROS 邊界的執行緒) ----
@@ -6162,6 +6193,7 @@ const char* to_string(PushResult r) {
         case PushResult::no_such_port: return "no_such_port";
         case PushResult::type_mismatch: return "type_mismatch";
         case PushResult::zero_stamp: return "zero_stamp";
+        case PushResult::ended: return "ended";
     }
     return "?";
 }
@@ -6170,6 +6202,10 @@ void Container::remote_input_ended(std::size_t remote_in) {
     auto& c = *core_;
     std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
     if (remote_in >= c.remote_ended.size() || !c.sources_on) return;
+    {  // first: what is pushed from now on is turned away, what was pushed is queued and seen by the evaluation
+        std::lock_guard<std::mutex> gl(c.remote_gates[remote_in].mu);
+        c.remote_gates[remote_in].closed = true;
+    }
     Core::EosFlux flux(c);
     Core::EosNotes n;
     {
@@ -6558,7 +6594,7 @@ BoxStats Container::stats() const {
         for (std::size_t i = 0; i < rin->size() && i < c.model.remote_in.size(); ++i) {
             const auto& r = (*rin)[i];
             s.remote_in.push_back({c.model.remote_in[i].topic, c.model.remote_in[i].latest, r.received.get(), r.lost.get(), r.not_active.get(),
-                                   r.type_mismatch.get(), r.malformed.get(), r.dropped.get()});
+                                   r.type_mismatch.get(), r.malformed.get(), r.dropped.get(), r.after_end.get()});
         }
     }
     {

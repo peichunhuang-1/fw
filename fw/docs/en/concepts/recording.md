@@ -243,7 +243,7 @@ Cross-box connections in job mode have two more timeouts, both box settings:
 | Key | Default | Meaning |
 |---|---|---|
 | `connect_timeout` | 30s | The limit on waiting for all receiving boxes to connect before sending starts, so that early data is not sent to boxes not yet started. On timeout, the run does not start, and the receivers not yet connected are listed |
-| `eos_timeout` | 5s | When the upstream ends, the limit on the sender waiting for receivers to acknowledge receipt, and on receivers waiting for the last value to arrive. A timeout only warns and reports the number of lost values |
+| `eos_timeout` | 5s | When the upstream ends, the limit on the sender waiting for receivers to acknowledge receipt, and on receivers waiting for the last value to arrive. A timeout only warns and reports the number of lost values. Data that arrives after the timeout no longer triggers any handler: the receiver turns it away, warns once, and counts it in the input statistics as `after_end`, until the next activate |
 
 `fw launch` returns the most severe exit code among all boxes, so it can be used directly in automated pipelines:
 

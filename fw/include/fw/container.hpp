@@ -456,6 +456,7 @@ struct RemoteInStats {
     std::uint64_t type_mismatch = 0; // the content type differs from the expected one (block versions differ)
     std::uint64_t malformed = 0;     // envelope or content could not be deserialized
     std::uint64_t dropped = 0;       // given up while waiting for a worker: the ingress lane was full (§8)
+    std::uint64_t after_end = 0;     // came after the input ended (§4.3 EOS, past eos_timeout): turned away
 };
 
 // ROS boundary topics (§4.7 §4.12 §5)
@@ -626,7 +627,9 @@ enum class Result {
 };
 
 // Result of Container::push (M2): the cross-box receiver counts rejections by reason
-enum class PushResult { accepted, not_active, no_such_port, type_mismatch, zero_stamp };
+// ended: a cross-box input that already ended (§4.3 EOS: its sender's last message arrived, or eos_timeout
+// passed without it) turns away what comes after, until the next activate
+enum class PushResult { accepted, not_active, no_such_port, type_mismatch, zero_stamp, ended };
 
 const char* to_string(PushResult r);
 
