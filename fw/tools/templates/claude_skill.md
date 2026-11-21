@@ -1,0 +1,35 @@
+---
+name: fw
+description: How to build robot software with the fw framework (C++17 on ROS 2 Humble) in this project. Use when writing or changing blocks (drivers, algorithms, behavior-tree leaves), parameter structs or types, graph files (graphs/*.graph.yaml) or tree files, when running fw commands (fw scaffold, fw check, fw launch, fw params, fw rec), or when reading an fw error message.
+---
+
+# fw @VERSION@
+
+This project is an fw project: one ament_cmake package whose blocks are compiled into one library and wired
+together by graph files. The full documentation of this fw version is installed with the framework:
+
+```bash
+fw docs --path        # prints the folder; English pages are under en/
+```
+
+Read `<that folder>/en/README.md` first; it indexes every page and has a "Where to look" table by task. Open only the
+pages the task needs. If `fw` is not on PATH, run `source install/setup.bash` (or the base image's
+`/opt/fw/setup.bash`) first; if the folder cannot be found, the documentation is not available on this machine.
+
+## Rules that matter on every task
+
+- Blocks are declared in C++ with the registration macros of `fw/fw.hpp` (`FW_REGISTER_DRIVER`,
+  `FW_REGISTER_ALGORITHM`, `FW_REGISTER_ALGORITHM_CLASS`, `FW_PARAMS`, `FW_REGISTER_TYPE`, ...). A block's ports are
+  declared in its source; a graph file only connects existing ports.
+- Start a new block, parameter struct or type with `fw scaffold` (see `en/reference/tools.md`); it writes the
+  registration and updates `CMakeLists.txt` and `package.xml` for the message packages it uses.
+- The folders are fixed: `drivers/<name>/`, `algorithms/`, `types/`, `params/`, `filesystem/plugins/`, `config/`,
+  `bags/`, `data/`, `graphs/`, `graphs/trees/`. `fw_add_blocks()` collects every `.cpp` under the block folders, so
+  a new file needs no CMake change. Put a file's handler functions in an anonymous namespace.
+- After changing C++: `colcon build && source install/setup.bash`. After changing a graph: `fw check <graph>`, then
+  `fw launch <graph>`. A parameter file (`config/*.yaml`) applies when saved.
+- Unknown keys in graph and parameter files are errors, never ignored. Look an error message up in
+  `en/reference/errors.md`. A `§` number in a message refers to the framework's design plan, not to these pages.
+- `.fw/` belongs to the tools (pending parameters, history, run output); do not edit it by hand.
+- After an fw upgrade, delete `build install log` and build again; a library built against another fw ABI is
+  refused at load time. Then run `fw skill --update` to replace this file with the new version's skill.

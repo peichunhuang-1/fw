@@ -106,6 +106,18 @@ add_executable(fw::fw ALIAS fw)
 target_link_libraries(fw PRIVATE fw_graph fw_bt_xml fw_rec ${FW_YAML_TARGET})
 target_compile_definitions(fw PRIVATE FW_VERSION="${PROJECT_VERSION}")  # the base image fw new names (§4.9)
 target_compile_definitions(fw PRIVATE FW_DOCS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/docs")  # fw docs from a build tree
+# The Claude Code skill fw new and fw skill write: tools/templates/claude_skill.md as a C++ string (a change reconfigures)
+set(FW_CLAUDE_SKILL_MD ${CMAKE_CURRENT_SOURCE_DIR}/tools/templates/claude_skill.md)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${FW_CLAUDE_SKILL_MD})
+file(READ ${FW_CLAUDE_SKILL_MD} FW_CLAUDE_SKILL)
+string(FIND "${FW_CLAUDE_SKILL}" ")fwskill\"" FW_CLAUDE_SKILL_CLASH)
+if(NOT FW_CLAUDE_SKILL_CLASH EQUAL -1)
+  message(FATAL_ERROR "${FW_CLAUDE_SKILL_MD} contains )fwskill\", which ends the string it is embedded as")
+endif()
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/fw_claude_skill.inc.tmp "R\"fwskill(${FW_CLAUDE_SKILL})fwskill\"\n")
+configure_file(${CMAKE_CURRENT_BINARY_DIR}/fw_claude_skill.inc.tmp ${CMAKE_CURRENT_BINARY_DIR}/fw_generated/fw_claude_skill.inc
+               COPYONLY)  # rewritten only when it changed, so fw is not rebuilt on every configure
+target_include_directories(fw PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/fw_generated)
 # fw_agent (§4.11): the parameter files' only writer; started by whoever needs it
 add_executable(fw_agent tools/fw_agent.cpp)
 target_link_libraries(fw_agent PRIVATE fw_graph ${FW_YAML_TARGET})

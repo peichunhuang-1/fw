@@ -27,6 +27,10 @@
 //       a runnable example (graphs/example.graph.yaml, graphs/example_job.graph.yaml) and the Claude Code skill
 //       .claude/skills/fw/SKILL.md, which points to the documentation of this fw version (fw docs --path).
 //
+//   fw skill [--update [--root <project>]]
+//       The Claude Code skill of this fw version (tools/templates/claude_skill.md); --update writes it to the
+//       project's .claude/skills/fw/SKILL.md, replacing what an older fw new wrote.
+//
 //   fw docs [--path]
 //       The folder of the user documentation of this fw version (en/ in English, the rest in Chinese): $FW_DOCS_DIR,
 //       else share/fw/docs next to this executable's bin/, else the source tree's docs/ (a build tree's fw).
@@ -73,6 +77,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -117,6 +122,7 @@ int usage() {
                  "       fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod]\n"
                  "       fw new <name> [--path <dir>]\n"
                  "       fw docs [--path]                         (the documentation of this fw version)\n"
+                 "       fw skill [--update [--root <project>]]   (the Claude Code skill; --update writes it to the project)\n"
                  "       fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition\n"
                  "                   [--input <port>[=<type>][:trigger|latest|sync]]... [--output <port>[=<type>]]...\n"
                  "                   [--inout <port>[=<type>]]... [--resource <port>[=<type>][:read|write]]... [--period <n>ns|us|ms|s]\n"
@@ -698,42 +704,18 @@ const char* kDevContainerJson = R"({
 
 // The Claude Code skill of a new project: small, and pointing to the documentation installed with this very fw
 // version (fw docs --path), so that it is never older than the framework the project builds against.
-const char* kClaudeSkill = R"md(---
-name: fw
-description: How to build robot software with the fw framework (C++17 on ROS 2 Humble) in this project. Use when writing or changing blocks (drivers, algorithms, behavior-tree leaves), parameter structs or types, graph files (graphs/*.graph.yaml) or tree files, when running fw commands (fw scaffold, fw check, fw launch, fw params, fw rec), or when reading an fw error message.
----
+// The Claude Code skill of a project (.claude/skills/fw/SKILL.md): tools/templates/claude_skill.md, embedded by CMake
+const char* kClaudeSkill =
+#include "fw_claude_skill.inc"
+    ;
+const char* kClaudeSkillPath = ".claude/skills/fw/SKILL.md";
 
-# fw @VERSION@
-
-This project is an fw project: one ament_cmake package whose blocks are compiled into one library and wired
-together by graph files. The full documentation of this fw version is installed with the framework:
-
-```bash
-fw docs --path        # prints the folder; English pages are under en/
-```
-
-Read `<that folder>/en/README.md` first; it indexes every page and has a "Where to look" table by task. Open only the
-pages the task needs. If `fw` is not on PATH, run `source install/setup.bash` (or the base image's
-`/opt/fw/setup.bash`) first; if the folder cannot be found, the documentation is not available on this machine.
-
-## Rules that matter on every task
-
-- Blocks are declared in C++ with the registration macros of `fw/fw.hpp` (`FW_REGISTER_DRIVER`,
-  `FW_REGISTER_ALGORITHM`, `FW_REGISTER_ALGORITHM_CLASS`, `FW_PARAMS`, `FW_REGISTER_TYPE`, ...). A block's ports are
-  declared in its source; a graph file only connects existing ports.
-- Start a new block, parameter struct or type with `fw scaffold` (see `en/reference/tools.md`); it writes the
-  registration and updates `CMakeLists.txt` and `package.xml` for the message packages it uses.
-- The folders are fixed: `drivers/<name>/`, `algorithms/`, `types/`, `params/`, `filesystem/plugins/`, `config/`,
-  `bags/`, `data/`, `graphs/`, `graphs/trees/`. `fw_add_blocks()` collects every `.cpp` under the block folders, so
-  a new file needs no CMake change. Put a file's handler functions in an anonymous namespace.
-- After changing C++: `colcon build && source install/setup.bash`. After changing a graph: `fw check <graph>`, then
-  `fw launch <graph>`. A parameter file (`config/*.yaml`) applies when saved.
-- Unknown keys in graph and parameter files are errors, never ignored. Look an error message up in
-  `en/reference/errors.md`. A `§` number in a message refers to the framework's design plan, not to these pages.
-- `.fw/` belongs to the tools (pending parameters, history, run output); do not edit it by hand.
-- After an fw upgrade, delete `build install log` and build again; a library built against another fw ABI is
-  refused at load time.
-)md";
+// The skill of this fw version, as fw new and fw skill write it
+std::string claude_skill() {
+    std::string t = kClaudeSkill;
+    for (std::size_t p; (p = t.find("@VERSION@")) != std::string::npos;) t.replace(p, 9, FW_VERSION);
+    return t;
+}
 
 const char* kExampleCount = R"(// An example finite driver (§4.7): counts to 20, then sends EOS (graphs/example_job.graph.yaml)
 #include <chrono>
@@ -852,7 +834,7 @@ int new_project(int argc, char** argv) {
         {".gitignore", kGitignore},
         {".devcontainer/Dockerfile", subst(kDevDockerfile)},
         {".devcontainer/devcontainer.json", subst(kDevContainerJson)},
-        {".claude/skills/fw/SKILL.md", subst(kClaudeSkill)},  // Claude Code reads it on demand (fw docs)
+        {kClaudeSkillPath, claude_skill()},  // Claude Code reads it on demand (fw docs); fw skill --update renews it
         {"drivers/example_count/example_count.cpp", kExampleCount},  // the folder is the driver's name (§4.7)
         {"drivers/example_pulse/example_pulse.cpp", kExamplePulse},
         {"algorithms/example/example_print.cpp", kExampleAlgorithm},
@@ -2340,6 +2322,61 @@ int docs(int argc, char** argv) {
     return 0;
 }
 
+// fw skill: the Claude Code skill of this fw version; --update writes it to the project's .claude/skills/fw/SKILL.md,
+// as fw new did, so a project made with an older fw gets this version's. The file belongs to fw: what a project adds
+// for Claude goes in its CLAUDE.md.
+int skill(int argc, char** argv) {
+    bool update = false;
+    std::string root;
+    for (int i = 0; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--update") update = true;
+        else if (a == "--root" && i + 1 < argc) root = argv[++i];
+        else return usage();
+    }
+    const std::string text = claude_skill();
+    if (!update) {
+        if (!root.empty()) return usage();
+        std::fwrite(text.data(), 1, text.size(), stdout);
+        return 0;
+    }
+    root = project_root_from(root.empty() ? fs::current_path() : fs::path(root));
+    if (root.empty()) {
+        std::fprintf(stderr, "fw skill: no package.xml in this folder or above; run it in the project or give --root\n");
+        return 1;
+    }
+    const fs::path file = fs::path(root) / kClaudeSkillPath;
+    std::error_code ec;
+    const bool existed = fs::exists(file, ec);
+    if (existed) {
+        std::ifstream in(file, std::ios::binary);
+        const std::string old((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (in.is_open() && old == text) {
+            std::printf("fw skill: %s is up to date (fw %s)\n", file.string().c_str(), FW_VERSION);
+            return 0;
+        }
+    }
+    fs::create_directories(file.parent_path(), ec);
+    const fs::path tmp = file.string() + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        out << text;
+        if (!out) {
+            std::fprintf(stderr, "fw skill: cannot write %s\n", tmp.string().c_str());
+            fs::remove(tmp, ec);
+            return 1;
+        }
+    }
+    fs::rename(tmp, file, ec);  // whole or not at all
+    if (ec) {
+        std::fprintf(stderr, "fw skill: cannot write %s: %s\n", file.string().c_str(), ec.message().c_str());
+        fs::remove(tmp, ec);
+        return 1;
+    }
+    std::printf("fw skill: %s %s (fw %s)\n", existed ? "updated" : "wrote", file.string().c_str(), FW_VERSION);
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2352,6 +2389,7 @@ int main(int argc, char** argv) {
     if (std::strcmp(argv[1], "launch") == 0) return launch(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "new") == 0) return new_project(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "docs") == 0) return docs(argc - 2, argv + 2);
+    if (std::strcmp(argv[1], "skill") == 0) return skill(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "scaffold") == 0) return scaffold(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "types") == 0) return types(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "params") == 0) return params(argc - 2, argv + 2);

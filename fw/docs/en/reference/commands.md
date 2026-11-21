@@ -5,6 +5,7 @@
 ```text
 fw new <name> [--path <dir>]                    creates a project
 fw docs [--path]                                the documentation folder of this fw version
+fw skill [--update]                             the Claude Code skill of this fw version; --update writes it to the project
 fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition
             [--input p=T[:trigger|latest|sync]] [--output p=T] [--inout p=T]
             [--resource p=T[:read|write]] [--period <n>ns|us|ms|s] [--class]
@@ -33,4 +34,6 @@ fw_container --graph <file> --box <name> [--autostart] [--profile dev|prod]   ru
 
 `fw docs` prints the folder of the documentation installed with this fw version (`share/fw/docs`; `en/` holds the English pages). The environment variable `FW_DOCS_DIR` overrides it. The Claude Code skill that `fw new` writes (`.claude/skills/fw/SKILL.md`) reads the documentation from there, so it always matches the framework the project builds against.
 
-`fw scaffold`, `fw types`, `fw params`, `fw data` and `fw rec` accept `--root <project>` to specify the project root; otherwise it is the first folder upward from the current one that contains a `package.xml`. The URI of `fw params diff | commit | discard` can take `#/<path>` to handle only part of a file. Running `fw` or `fw rec` without arguments prints the full usage.
+`fw skill` prints the skill of this fw version; `fw skill --update` writes it to the project's `.claude/skills/fw/SKILL.md`, replacing the version an older fw wrote, and changes nothing when the content is the same. Run it once after upgrading fw. The file is managed by fw, and `--update` overwrites manual changes; put the project's own instructions for Claude Code in `CLAUDE.md`.
+
+`fw scaffold`, `fw types`, `fw skill --update`, `fw params`, `fw data` and `fw rec` accept `--root <project>` to specify the project root; otherwise it is the first folder upward from the current one that contains a `package.xml`. The URI of `fw params diff | commit | discard` can take `#/<path>` to handle only part of a file. Running `fw` or `fw rec` without arguments prints the full usage.

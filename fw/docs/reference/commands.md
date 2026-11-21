@@ -5,6 +5,7 @@
 ```text
 fw new <name> [--path <dir>]                    建立專案
 fw docs [--path]                                這個 fw 版本的文件資料夾
+fw skill [--update]                             這個 fw 版本的 Claude Code skill；--update 寫入專案
 fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition
             [--input p=T[:trigger|latest|sync]] [--output p=T] [--inout p=T]
             [--resource p=T[:read|write]] [--period <n>ns|us|ms|s] [--class]
@@ -33,4 +34,6 @@ fw_container --graph <file> --box <name> [--autostart] [--profile dev|prod]   �
 
 `fw docs` 印出隨這個 fw 版本安裝的文件資料夾（`share/fw/docs`；英文版在 `en/`），環境變數 `FW_DOCS_DIR` 可以覆寫。`fw new` 產生的 Claude Code skill（`.claude/skills/fw/SKILL.md`）從這裡讀取文件，因此內容永遠與專案建置所用的框架版本一致。
 
-`fw scaffold`、`fw types`、`fw params`、`fw data` 與 `fw rec` 都接受 `--root <project>`，指定專案的根目錄；未指定時取目前資料夾往上第一個含有 `package.xml` 的資料夾。`fw params diff | commit | discard` 的 URI 可以加上 `#/<路徑>` 只處理檔案的一部分。不帶參數執行 `fw` 或 `fw rec` 會列出完整的用法。
+`fw skill` 印出這個 fw 版本的 skill；`fw skill --update` 將它寫入專案的 `.claude/skills/fw/SKILL.md`，取代較舊的 fw 所寫入的版本，內容相同時不作變更。升級 fw 後執行一次即可。這個檔案由 fw 管理，`--update` 會覆寫手動的修改；專案自己要給 Claude Code 的說明請寫在 `CLAUDE.md`。
+
+`fw scaffold`、`fw types`、`fw skill --update`、`fw params`、`fw data` 與 `fw rec` 都接受 `--root <project>`，指定專案的根目錄；未指定時取目前資料夾往上第一個含有 `package.xml` 的資料夾。`fw params diff | commit | discard` 的 URI 可以加上 `#/<路徑>` 只處理檔案的一部分。不帶參數執行 `fw` 或 `fw rec` 會列出完整的用法。

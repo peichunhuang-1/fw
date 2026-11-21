@@ -1,5 +1,5 @@
 # fw new (§5, §4.9): the project's files, the development container, the Claude Code skill, and what it refuses;
-# fw docs.
+# fw docs; fw skill [--update].
 #   check_fw_new.py <fw> <scratch dir> <fw version>
 import json
 import os
@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 fw, scratch, version = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
 shutil.rmtree(scratch, ignore_errors=True)
@@ -60,6 +61,29 @@ assert subprocess.run([fw, "docs", "--bad"], capture_output=True, text=True, tim
 missing = subprocess.run([fw, "docs", "--path"], capture_output=True, text=True, timeout=30,
                          env={**os.environ, "FW_DOCS_DIR": str(scratch)})  # no README.md there: falls through to the others
 assert missing.returncode == 0 and missing.stdout == docs.stdout, missing
+
+# fw skill prints what fw new wrote; --update renews a project's copy, from the project or with --root
+def fw_skill(*args, cwd=scratch):
+    return subprocess.run([fw, "skill", *args], cwd=cwd, capture_output=True, text=True, timeout=30)
+
+
+printed = fw_skill()
+assert printed.returncode == 0 and printed.stdout == skill, printed
+same = fw_skill("--update", cwd=root / "graphs")  # the project above this folder
+assert same.returncode == 0 and "up to date" in same.stdout, same
+skill_file = root / ".claude/skills/fw/SKILL.md"
+skill_file.write_text("---\nname: fw\ndescription: an older version\n---\n")
+renewed = fw_skill("--update", "--root", str(root))
+assert renewed.returncode == 0 and "updated" in renewed.stdout, renewed
+assert skill_file.read_text() == skill and not skill_file.with_name("SKILL.md.tmp").exists()
+shutil.rmtree(root / ".claude")
+written = fw_skill("--update", cwd=root)
+assert written.returncode == 0 and "wrote" in written.stdout and skill_file.read_text() == skill, written
+with tempfile.TemporaryDirectory() as away:  # no package.xml there or above
+    outside = fw_skill("--update", cwd=away)
+assert outside.returncode == 1 and "no package.xml" in outside.stderr, outside
+for bad in (["--bad"], ["--root", str(root)]):  # --root only with --update
+    assert fw_skill(*bad).returncode == 2, bad
 
 # A folder with something in it stays as it is
 again = new("demo")
