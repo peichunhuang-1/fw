@@ -67,6 +67,11 @@
         "category": "fw"
       },
       {
+        "command": "fw.bindRos",
+        "title": "ROS topics...",
+        "category": "fw"
+      },
+      {
         "command": "fw.scaffoldBlock",
         "title": "Create this block's source file",
         "category": "fw"
@@ -120,6 +125,10 @@
           "when": "webviewId == 'fw.graph' && webviewSection == 'block'"
         },
         {
+          "command": "fw.bindRos",
+          "when": "webviewId == 'fw.graph' && webviewSection == 'block' && ros"
+        },
+        {
           "command": "fw.scaffoldBlock",
           "when": "webviewId == 'fw.graph' && webviewSection == 'block' && missing"
         }
@@ -135,6 +144,10 @@
         },
         {
           "command": "fw.replaceBlock",
+          "when": "false"
+        },
+        {
+          "command": "fw.bindRos",
           "when": "false"
         },
         {

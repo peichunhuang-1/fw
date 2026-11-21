@@ -58,7 +58,7 @@ taps:
 
 After saving, the canvas and the Problems panel update within half a second. Unknown keys in graph and parameter files are always errors, reported with line and column and similar names. The finished graph is equivalent to the example project's [`graphs/nav_live.graph.yaml`](../../../examples/ekf_nav/graphs/nav_live.graph.yaml), differing only in the order of keys.
 
-> **Limitation** `input_timeout`, a box's `workers`, `tap_record` and `on_crash`, a resource's `policy` and `store`, `cores` and `taps:` have no corresponding interface.
+> **Limitation** `input_timeout`, a box's `workers` and `on_crash`, a resource's `policy` and `store`, and `cores` have no corresponding interface. `taps:` can be set in the details panel when nothing runs: select a block or resource and check `record` or `publish` for an output, a resource or a behavior tree's trace, and the item is written to the graph file's `taps:`. Turning on `record` also adds `tap_record: true` to the box if the box does not set it. A resource tap asks for its `period`. `checkpoint` and behavior tree keys are still written in text.
 
 ## 9.2 Running and statistics
 

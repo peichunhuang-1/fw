@@ -195,6 +195,42 @@ export function addBlock(text: string, box: string | null, name: string, kind: s
   return placed(text, p.root!, ["boxes", inBox, "blocks"], `${name}: { ${kind}: ${scalarText(type, true)}${more} }`);
 }
 
+// What a ROS boundary block is bound to in the file: its topics by port, and its service. null: no such block.
+export type RosBound = { topics: Map<string, string>; service: { name: string | null; timeout: string | null } | null };
+export function rosBoundOf(text: string, name: string): RosBound | null {
+  const p = parse(text);
+  if ("error" in p) return null;
+  const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);
+  if (!d) return null;
+  const str = (v: unknown) => (isScalar(v) && v.value !== null ? String(v.value) : null);
+  const topics = new Map<string, string>();
+  const t = pairOf(d.pair.value, "topics")?.value;
+  if (isMap(t)) for (const pair of t.items) { const v = str(pair.value); if (v) topics.set(keyOf(pair), v); }
+  const s = pairOf(d.pair.value, "service")?.value;
+  const service = isMap(s) ? { name: str(pairOf(s, "name")?.value), timeout: str(pairOf(s, "timeout")?.value) }
+    : str(s) !== null ? { name: str(s), timeout: null } : null;
+  return { topics, service };
+}
+
+// Sets `key` in the block's `topics` or `service` map: in place if it is there, added if not. Only those lines change.
+export function setRosKey(text: string, name: string, map: "topics" | "service", key: string, value: string): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);
+  if (!d || d.box === null) return { error: `there is no block '${name}' in a box of this file` };
+  if (!isMap(d.pair.value)) return { error: `'${name}' is not written as a map: add its ${map} in the text` };
+  const inner = pairOf(d.pair.value, map);
+  if (inner && !isEmptyValue(inner.value) && !isMap(inner.value)) return { error: `${name}.${map} is not a map: change it in the text` };
+  const at = inner && isMap(inner.value) ? pairOf(inner.value, key) : undefined;
+  const flow = d.pair.value.flow || (isMap(inner?.value) && inner.value.flow === true);
+  if (at && isScalar(at.value)) {
+    const [start, end] = (at.value as unknown as Located).range;
+    return { text: apply(text, [[start, end, scalarText(value, !!flow)]]) };
+  }
+  if (at) return { error: `${name}.${map}.${key} is not a single value: change it in the text` };
+  return placed(text, p.root!, ["boxes", d.box, "blocks", name, map], `${key}: ${scalarText(value, !!flow)}`);
+}
+
 // `value` is the inside of the braces: "type: sample/Counts", or "plugin: data://x.db"
 export function addResource(text: string, box: string | null, name: string, value: string, newBox = false): EditResult {
   const p = parse(text);
@@ -219,6 +255,94 @@ export function addEdge(text: string, from: string, to: string): EditResult {
     return { text };  // already there
   const inFlow = isSeq(edges) && edges.flow === true;
   return placed(text, p.root!, ["edges"], `- ${scalarText(`${from} -> ${to}`, inFlow)}`);
+}
+
+// ---- Taps ----
+
+// A tap as the graph file's taps: writes it (§4.10): ref is what follows its kind, e.g. imu.imu, grid, mission, mission/cmd
+export type FileTapKind = "output" | "resource" | "trace" | "key";
+export interface FileTap {
+  kind: FileTapKind;
+  ref: string;
+  record: boolean;
+  publish: boolean;
+  period: string | null;
+}
+const TAP_KINDS: FileTapKind[] = ["output", "resource", "trace", "key"];
+const scalarString = (v: unknown) => (isScalar(v) && v.value !== null ? String(v.value) : null);
+
+function tapItemOf(item: unknown): FileTap | null {
+  if (!isMap(item)) return null;
+  const kind = TAP_KINDS.find((k) => scalarString(pairOf(item, k)?.value) !== null);
+  if (!kind) return null;
+  const on = (k: string) => { const v = pairOf(item, k)?.value; return isScalar(v) && v.value === true; };
+  return { kind, ref: scalarString(pairOf(item, kind)?.value)!, record: on("record"), publish: on("publish"), period: scalarString(pairOf(item, "period")?.value) };
+}
+
+// The taps the file writes, and the boxes that set tap_record: true
+export function tapsOf(text: string): { taps: FileTap[]; recording: string[] } {
+  const p = parse(text);
+  if ("error" in p) return { taps: [], recording: [] };
+  const taps = pairOf(p.root, "taps")?.value;
+  const boxes = pairOf(p.root, "boxes")?.value;
+  return {
+    taps: isSeq(taps) ? taps.items.map(tapItemOf).filter((t): t is FileTap => t !== null) : [],
+    recording: isMap(boxes) ? boxes.items.filter((b) => { const v = pairOf(b.value, "tap_record")?.value; return isScalar(v) && v.value === true; }).map(keyOf) : [],
+  };
+}
+
+// The block a tap is on, or the resource
+const tapNode = (kind: FileTapKind, ref: string) => (kind === "output" ? nodeOf(ref) : kind === "key" ? ref.split("/")[0] : ref);
+
+// Turns one switch of a tap on or off in the file. A tap with neither on is taken out; recording sets tap_record: true
+// on the box it is in, which recording needs. period: a new resource tap's, which it must have.
+export function setTap(text: string, kind: FileTapKind, ref: string, which: "record" | "publish", on: boolean, period: string | null = null): EditResult {
+  let p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const node = tapNode(kind, ref);
+  const owner = declared(p.root!).find((d) => keyOf(d.pair) === node);
+  if (!owner) return { error: `there is no '${node}' in this file` };
+  if (on && which === "record" && owner.box !== null) {
+    const box = pairOf(pairOf(p.root, "boxes")?.value, owner.box)!;
+    const flag = pairOf(box.value, "tap_record");
+    if (!(isScalar(flag?.value) && flag.value.value === true)) {
+      let r: EditResult;
+      if (flag && isScalar(flag.value) && flag.value.value !== null) {
+        const [start, end] = (flag.value as unknown as Located).range;
+        r = { text: apply(text, [[start, end, "true"]]) };
+      } else if (flag) {
+        return { error: `box '${owner.box}' has a tap_record that is not true or false: change it in the text` };
+      } else {
+        r = placed(text, p.root!, ["boxes", owner.box], "tap_record: true");
+      }
+      if ("error" in r) return r;
+      text = r.text;
+      p = parse(text);
+      if ("error" in p) return { error: p.error! };
+    }
+  }
+  const pair = pairOf(p.root, "taps");
+  if (pair && !isEmptyValue(pair.value) && !isSeq(pair.value)) return { error: "taps: is not a list: change it in the text" };
+  const list = isSeq(pair?.value) ? pair.value : null;
+  const item = list?.items.find((i) => { const t = tapItemOf(i); return t?.kind === kind && t.ref === ref; }) as YAMLMap | undefined;
+  if (!item) {
+    if (!on) return { text };
+    const parts = [`${kind}: ${scalarText(ref, true)}`, ...(kind === "resource" ? [`period: ${scalarText(period ?? "1s", true)}`] : []), `${which}: true`];
+    return placed(text, p.root!, ["taps"], `- { ${parts.join(", ")} }`);
+  }
+  const now = tapItemOf(item)!;
+  const other = which === "record" ? now.publish : now.record;
+  if (!on && !other) return { text: apply(text, dropItems(text, list!, pair!.key, (i) => i === item)) };
+  const at = pairOf(item, which);
+  if (on) {
+    if (at && isScalar(at.value)) {
+      const [start, end] = (at.value as unknown as Located).range;
+      return { text: apply(text, [[start, end, "true"]]) };
+    }
+    if (at) return { error: `the tap's ${which} is not true or false: change it in the text` };
+    return { text: apply(text, [insertInto(text, item, { path: [], line: `${which}: true` })]) };
+  }
+  return { text: at ? apply(text, dropItems(text, item, null, (i) => i === at)) : text };
 }
 
 // ---- Removing ----

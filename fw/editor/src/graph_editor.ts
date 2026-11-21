@@ -16,8 +16,10 @@ import { BUILD_TIMEOUT_MS, buildProject, offerBuild, pickTypeRow, waitFor } from
 import type { BuildSteps } from "./block_ui";
 import { askNewBlock, askNewStruct, periodProblem, readTypes, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind, TypeRow } from "./new_block";
-import { addBlock, addBox, addEdge, addResource, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock } from "./graph_edits";
+import { addBlock, addBox, addEdge, addResource, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setRosKey, setTap, tapsOf } from "./graph_edits";
 import type { EditResult } from "./graph_edits";
+
+type RosKey = { map: "topics" | "service"; key: string };  // a binding of a ROS boundary block: topics.<port>, service.name
 import { parseGraph, positionsOf } from "./graph_model";
 import { GraphRun, projectRoot } from "./graph_run";
 import { LayoutWriter, layoutPath, readLayoutFile, writeLayoutText } from "./layout";
@@ -202,6 +204,7 @@ export class GraphSession {
           void panel.webview.postMessage(this.runMessage());
           for (const sample of this.live.values()) void panel.webview.postMessage({ type: "live", sample } satisfies ToWebview);
           void panel.webview.postMessage(this.tapsMessage(null));
+          void panel.webview.postMessage(this.fileTapsMessage());
           void panel.webview.postMessage(this.paramsMessage());
           this.refreshParams();
           break;
@@ -269,6 +272,9 @@ export class GraphSession {
           break;
         case "clearCrashes":
           void this.clearCrashes();
+          break;
+        case "setFileTap":
+          void this.setFileTap(m.kind, m.ref, m.which, m.on);
           break;
         case "tap":
           void this.tap(m).then((r) => {
@@ -361,6 +367,7 @@ export class GraphSession {
       return;
     }
     const block = this.lastGraph?.blocks.find((candidate) => candidate.id === node);
+    if (block?.kind === "ros" && this.rosMissing(node).length > 0) return this.bindRos(node);  // code changed: bind what is new
     if (block) {
       const source = block.source;
       if (!source?.file) return this.tell(`No source location is available for ${block.type}; build the package and refresh its manifest.`);
@@ -451,6 +458,7 @@ export class GraphSession {
     if (parsed.graph) this.lastGraph = parsed.graph;
     this.shown = { type: "graph", graph: parsed.graph, parseError: parsed.error };
     this.post(this.shown);
+    if (parsed.graph) this.post(this.fileTapsMessage());
     this.post(this.paramsMessage());  // which files this graph reads may be different now
   }
 
@@ -567,6 +575,20 @@ export class GraphSession {
       why = (e as Error).message;
     }
     if (why) this.post({ type: "editResult", error: `The crash records were not cleared: ${why}` });
+  }
+
+  private fileTapsMessage(): ToWebview {
+    return { type: "fileTaps", ...tapsOf(this.doc.getText()) };
+  }
+
+  // A tap written in taps:, so every run has it (§4.10). A new resource tap asks how often; Esc writes nothing.
+  async setFileTap(kind: "output" | "resource" | "trace", ref: string, which: TapSwitch, on: boolean) {
+    let period: string | null = null;
+    if (kind === "resource" && on && !tapsOf(this.doc.getText()).taps.some((t) => t.kind === kind && t.ref === ref)) {
+      period = (await this.ask(`How often to sample ${ref} (period)`, "1s", periodProblem, "1s"))?.trim() ?? null;
+      if (!period || periodProblem(period)) return this.post(this.fileTapsMessage());  // the switch goes back
+    }
+    if (!(await this.edit((text) => setTap(text, kind, ref, which, on, period)))) this.post(this.fileTapsMessage());
   }
 
   private tapsMessage(failed: string | null): ToWebview {
@@ -919,6 +941,64 @@ export class GraphSession {
       bind.topics.push([port, topic]);
     }
     return bind;
+  }
+
+  // What a ROS boundary block placed in the graph must still be given: its code may have changed since it was dropped
+  private rosMissing(node: string): RosKey[] {
+    const block = this.lastGraph?.blocks.find((b) => b.id === node);
+    const bound = rosBoundOf(this.doc.getText(), node);
+    if (block?.kind !== "ros" || !bound) return [];
+    const needs = rosNeeds(this.manifest?.blocks.get(block.type));
+    const out: RosKey[] = [];
+    if (needs.service && !bound.service?.name) out.push({ map: "service", key: "name" });
+    if (needs.service === "in" && !bound.service?.timeout) out.push({ map: "service", key: "timeout" });
+    for (const port of needs.topics) if (!bound.topics.has(port)) out.push({ map: "topics", key: port });
+    return out;
+  }
+
+  // Asks for what is not bound yet; with all of it bound, for the one to change. One edit, so one undo takes it back.
+  async bindRos(node: string) {
+    const block = this.lastGraph?.blocks.find((b) => b.id === node);
+    if (block?.kind !== "ros") return this.post({ type: "editResult", error: `'${node}' is not a ROS boundary block` });
+    if (!this.manifest) return this.post({ type: "editResult", error: `What it needs is not known: ${this.manifestFailure ?? "fw manifest has not run"}` });
+    const bound = rosBoundOf(this.doc.getText(), node);
+    if (!bound) return this.post({ type: "editResult", error: `'${node}' was not found in the file` });
+    let keys = this.rosMissing(node);
+    if (keys.length === 0) {
+      const needs = rosNeeds(this.manifest.blocks.get(block.type));
+      const all: RosKey[] = [
+        ...(needs.service ? [{ map: "service", key: "name" } as RosKey] : []),
+        ...(needs.service === "in" ? [{ map: "service", key: "timeout" } as RosKey] : []),
+        ...needs.topics.map((port): RosKey => ({ map: "topics", key: port })),
+      ];
+      if (all.length === 0) return this.tell(`${node} has nothing to bind: its code gives every topic`);
+      const chosen = await vscode.window.showQuickPick(all.map((k) => ({
+        label: k.map === "topics" ? k.key : `service.${k.key}`,
+        description: (k.map === "topics" ? bound.topics.get(k.key) : k.key === "name" ? bound.service?.name : bound.service?.timeout) ?? "",
+        k,
+      })), { title: `Which binding of ${node} to change` });
+      if (!chosen) return;
+      keys = [chosen.k];
+    }
+    const rosName = (v: string) => (/^\S+$/.test(v.trim()) ? null : "a ROS name, without spaces");
+    const values: [RosKey, string][] = [];
+    for (const k of keys) {
+      const now = k.map === "topics" ? bound.topics.get(k.key) : k.key === "name" ? bound.service?.name : bound.service?.timeout;
+      const service = values.find(([x]) => x.map === "service" && x.key === "name")?.[1] ?? bound.service?.name ?? "";
+      const v = k.map === "topics"
+        ? await this.ask(`The ROS topic of ${node}.${k.key}`, "/scan", rosName, now ?? `/${k.key}`)
+        : k.key === "name"
+          ? await this.ask(`The ROS service of ${node}`, "/nav/reset", rosName, now ?? `/${node}`)
+          : await this.ask(`How long a call of ${service} may take (service.timeout)`, "2s", periodProblem, now ?? undefined);
+      const problem = k.key === "timeout" && k.map === "service" ? periodProblem : rosName;
+      if (!v?.trim() || problem(v)) return;  // a cancel: nothing is written
+      values.push([k, v.trim()]);
+    }
+    await this.edit((text) => {
+      let out: EditResult = { text };
+      for (const [k, v] of values) if (!("error" in out)) out = setRosKey(out.text, node, k.map, k.key, v);
+      return out;
+    });
   }
 
   private async renameNode(from: string, to: string) {

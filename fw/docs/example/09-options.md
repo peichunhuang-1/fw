@@ -58,7 +58,7 @@ taps:
 
 存檔後畫布與 Problems 面板在半秒內更新。圖檔與參數檔中不認得的鍵一律視為錯誤，並附上行列號與相近的名稱。完成的圖與範例專案的 [`graphs/nav_live.graph.yaml`](../../examples/ekf_nav/graphs/nav_live.graph.yaml) 等價，只有鍵的順序不同。
 
-> **限制** `input_timeout`、框的 `workers`、`tap_record`、`on_crash`、資源的 `policy` 與 `store`、`cores` 以及 `taps:` 都沒有對應的介面。
+> **限制** `input_timeout`、框的 `workers`、`on_crash`、資源的 `policy` 與 `store` 以及 `cores` 都沒有對應的介面。`taps:` 可在未執行時於詳情面板設定：點選 block 或資源，勾選輸出、資源或行為樹 trace 的 `record` 與 `publish`，即寫入圖檔的 `taps:`；開啟 `record` 時，若所屬的框未設定 `tap_record: true`，會一併加上。資源的 tap 會詢問 `period`。`checkpoint` 與行為樹的鍵仍須以文字填寫。
 
 ## 9.2 執行與統計
 

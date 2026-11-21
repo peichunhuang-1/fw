@@ -2,6 +2,7 @@
 import type { CrashRecord } from "./agent_client";
 import type { LiveSample, TapRefused, TapSwitch } from "./live_stats";
 import type { ParamsResult, ParamsUnit, PendingGroup } from "./pending_view";
+import type { FileTap } from "./graph_edits";
 
 export type TapKind = "output" | "resource" | "trace" | "key";
 
@@ -144,6 +145,8 @@ export type ToWebview =
   | { type: "liveGone"; pid: number }
   // Switches refused until the box next starts; failed: the tap just asked for did not happen
   | { type: "taps"; refused: TapRefused[]; failed: string | null }
+  // The taps the file writes, which the next run starts with, and the boxes that set tap_record: true
+  | { type: "fileTaps"; taps: FileTap[]; recording: string[] }
   // The project's unsaved parameter changes; failure: the agent could not read them
   | { type: "params"; groups: PendingGroup[]; failure: string | null }
   | { type: "paramsResult"; result: ParamsResult }
@@ -176,6 +179,8 @@ export type FromWebview =
   | { type: "discardParams"; units: ParamsUnit[] }
   // target as the statistics' taps name it: block.port, a resource, block._trace, block._key/<key> (S6d L8)
   | { type: "tap"; pid: number; kind: TapKind; target: string; which: TapSwitch; record: boolean; publish: boolean }
+  // A switch of a tap in the file's taps: (ref as the file writes it: imu.imu, grid, mission)
+  | { type: "setFileTap"; kind: Exclude<TapKind, "key">; ref: string; which: TapSwitch; on: boolean }
   | { type: "answer"; id: number; value: unknown };  // tests only
 
 export type Probe =

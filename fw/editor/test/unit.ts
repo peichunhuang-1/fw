@@ -7,7 +7,7 @@ import * as path from "node:path";
 import test from "node:test";
 import { readCheckOutput, runCheck } from "../src/check";
 import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports";
-import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock } from "../src/graph_edits";
+import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setRosKey, setTap, tapsOf } from "../src/graph_edits";
 import type { EditResult } from "../src/graph_edits";
 import { parseGraph, treePortsOf } from "../src/graph_model";
 import type { TreeInfo } from "../src/check";
@@ -1532,4 +1532,54 @@ test("the agent's messages are what the editor's types say", () => {
   sentAs("BoxStatsJson.handlers", handler, "stats/stats/handlers/[]");
   const health: Record<keyof BoxStatsJson["health"][number], string> = { block: "string", health: "string", message: "string", sources: "array", restarts: "number" };
   sentAs("BoxStatsJson.health", health, "stats/stats/health/[]");
+});
+
+test("a ROS block's bindings are read, added to and changed in place, in either way of writing it", () => {
+  const ok = (r: EditResult) => { assert.ok(!("error" in r), JSON.stringify(r)); return (r as { text: string }).text; };
+  const HEAD = "version: 1\nboxes:\n  main:\n    blocks:\n";
+  // Written on one line: a new map, then a key in it, then a change
+  let text = HEAD + "      n: { ros: scan_in, topics: { scan: /scan } }  # kept\n";
+  assert.deepEqual([...rosBoundOf(text, "n")!.topics], [["scan", "/scan"]]);
+  text = ok(setRosKey(text, "n", "topics", "imu", "/imu,raw"));
+  assert.equal(text, HEAD + '      n: { ros: scan_in, topics: { scan: /scan, imu: "/imu,raw" } }  # kept\n');
+  text = ok(setRosKey(text, "n", "topics", "scan", "/front/scan"));
+  assert.equal(text, HEAD + '      n: { ros: scan_in, topics: { scan: /front/scan, imu: "/imu,raw" } }  # kept\n');
+  text = ok(setRosKey(text, "n", "service", "name", "/reset"));
+  assert.equal(text, HEAD + '      n: { ros: scan_in, topics: { scan: /front/scan, imu: "/imu,raw" }, service: { name: /reset } }  # kept\n');
+  assert.deepEqual(rosBoundOf(text, "n")!.service, { name: "/reset", timeout: null });
+  // Written on lines of its own
+  text = HEAD + "      n:\n        ros: scan_in\n      m: { ros: x }\n";
+  text = ok(setRosKey(text, "n", "topics", "scan", "/scan"));
+  assert.equal(text, HEAD + "      n:\n        ros: scan_in\n        topics:\n          scan: /scan\n      m: { ros: x }\n");
+  text = ok(setRosKey(text, "n", "topics", "imu", "/imu"));
+  assert.equal(text, HEAD + "      n:\n        ros: scan_in\n        topics:\n          scan: /scan\n          imu: /imu\n      m: { ros: x }\n");
+  assert.equal(rosBoundOf(text, "nothing"), null);
+  assert.ok("error" in setRosKey(text, "nothing", "topics", "a", "/a"));
+});
+
+test("a tap's switches are written in taps:, and recording sets the box's tap_record", () => {
+  const ok = (r: EditResult) => { assert.ok(!("error" in r), JSON.stringify(r)); return (r as { text: string }).text; };
+  const HEAD = "version: 1\nboxes:\n  main:\n    blocks:\n      imu: { driver: x }\n      bt: { tree: m.xml }\n    resources:\n      grid: { type: g/G }\nedges: []\n";
+  // No taps: yet; recording adds tap_record to the box, then the list at the end
+  let text = ok(setTap(HEAD, "output", "imu.imu", "record", true));
+  assert.equal(text, HEAD.replace("      grid: { type: g/G }\n", "      grid: { type: g/G }\n    tap_record: true\n") + "taps:\n  - { output: imu.imu, record: true }\n");
+  assert.deepEqual(tapsOf(text), { taps: [{ kind: "output", ref: "imu.imu", record: true, publish: false, period: null }], recording: ["main"] });
+  // The other switch goes in the same item; turning one off takes its key out, both off takes the item out
+  text = ok(setTap(text, "output", "imu.imu", "publish", true));
+  assert.match(text, /- \{ output: imu\.imu, record: true, publish: true \}\n$/);
+  text = ok(setTap(text, "output", "imu.imu", "record", false));
+  assert.match(text, /- \{ output: imu\.imu, publish: true \}\n$/);
+  // A resource tap gets the period asked for; a trace tap goes on its block
+  text = ok(setTap(text, "resource", "grid", "publish", true, "5s"));
+  text = ok(setTap(text, "trace", "bt", "record", true));
+  assert.match(text, /  - \{ output: imu\.imu, publish: true \}\n  - \{ resource: grid, period: 5s, publish: true \}\n  - \{ trace: bt, record: true \}\n$/);
+  text = ok(setTap(text, "output", "imu.imu", "publish", false));
+  text = ok(setTap(text, "resource", "grid", "publish", false));
+  text = ok(setTap(text, "trace", "bt", "record", false));
+  assert.match(text, /taps: \[\]\n$/);
+  assert.equal((text.match(/tap_record: true/g) ?? []).length, 1);  // set once, and left: other taps may need it
+  // Written between [ ]: it stays so
+  text = ok(setTap("version: 1\nboxes:\n  main: { tap_record: false, blocks: { imu: { driver: x } } }\ntaps: [{ output: imu.a, publish: true }]\n", "output", "imu.b", "record", true));
+  assert.equal(text, "version: 1\nboxes:\n  main: { tap_record: true, blocks: { imu: { driver: x } } }\ntaps: [{ output: imu.a, publish: true }, { output: imu.b, record: true }]\n");
+  assert.ok("error" in setTap(HEAD, "output", "nothing.x", "record", true));
 });

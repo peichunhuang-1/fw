@@ -187,8 +187,9 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .react-flow__edge.edge-dropping .react-flow__edge-path,
 .react-flow__edge.lit-edge-dropping .react-flow__edge-path { stroke: var(--vscode-charts-orange, #d18616); stroke-width: 2; }
 .edge-hint {
+  position: fixed; z-index: 10; pointer-events: none;
   padding: 4px 10px;
-  max-width: 640px;
+  max-width: min(640px, 50vw);
   color: var(--vscode-editorWidget-foreground);
   background: var(--vscode-editorWidget-background);
   border: 1px solid var(--vscode-editorWidget-border);

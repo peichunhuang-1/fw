@@ -413,6 +413,29 @@ suite("graph editor", () => {
     assert.ok(!(await textOf(uri)).includes("reset_in_2"), "cancelled: nothing added");
   });
 
+  test("a ROS block whose code gained a port is bound on the canvas: a double-click asks only for what is new", async () => {
+    const { uri, session } = await open("version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n      s: { ros: scan_in, topics: { scan: /scan } }\n");
+    await paletteReady(session);
+    const blocks = (session as unknown as { manifest: { blocks: Map<string, object> } }).manifest.blocks;
+    const port = (name: string) => ({ name, type: "fw/Imu" });
+    blocks.set("scan_in", { name: "scan_in", kind: "ros_input", inputs: [], outputs: [port("scan"), port("imu")], calls: [], serves: [], resources: [] });
+    await until("the block", () => count(session, '.block:has([data-port="s.scan"])'), (n) => n === 1);
+    const asked: [string, string | undefined][] = [];
+    let answers: (string | undefined)[] = ["/imu/data"];
+    session.ask = async (prompt, _hint, _problem, value) => { asked.push([prompt, value]); return answers.shift(); };
+    await session.openNode("s");
+    await editedTo(uri, (t) => t.includes("      s: { ros: scan_in, topics: { scan: /scan, imu: /imu/data } }\n"));
+    assert.deepEqual(asked, [["The ROS topic of s.imu", "/imu"]], "the bound port is not asked again");
+
+    asked.length = 0;
+    answers = [undefined];
+    blocks.set("scan_in", { name: "scan_in", kind: "ros_input", inputs: [], outputs: [port("scan"), port("imu"), port("odom")], calls: [], serves: [], resources: [] });
+    await session.bindRos("s");
+    await settled();
+    assert.deepEqual(asked, [["The ROS topic of s.odom", "/odom"]]);
+    assert.ok(!(await textOf(uri)).includes("odom"), "cancelled: nothing written");
+  });
+
   test("frames hold their members and do not overlap; an edge between boxes is marked", async () => {
     const { session } = await open(TWO_BOXES);
     await until("the frames", () => count(session, ".box-frame"), (n) => n === 2);
@@ -699,6 +722,33 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     assert.equal(await count(session, ".tap-refused"), 0);
     await clickWhenThere(session, "#stop");
     await until("stopped", () => session.run.childAlive, (a) => !a);
+  });
+
+  test("before a run, the tap switches write taps:, recording with the box's tap_record", async () => {
+    const { uri, session } = await open(LIVE);
+    await paletteReady(session);
+    await session.probe({ action: "click", selector: node("a") });
+    const record = '[data-file-tap="a.out/record"]';
+    await until("the switch", () => count(session, record), (n) => n === 1);
+    await session.probe({ action: "click", selector: record });
+    await editedTo(uri, (t) => t.includes("    tap_record: true\n") && t.endsWith("taps:\n  - { output: a.out, record: true }\n"));
+    await until("on", () => count(session, `${record}:checked`), (n) => n === 1);
+    await session.probe({ action: "click", selector: record });
+    await editedTo(uri, (t) => t.endsWith("taps: []\n"));
+
+    // A resource asks how often; no answer writes nothing
+    await session.probe({ action: "click", selector: node("r") });
+    const publish = '[data-file-tap="r/publish"]';
+    await until("its switch", () => count(session, publish), (n) => n === 1);
+    let answer: string | undefined;
+    session.ask = async () => answer;
+    await session.probe({ action: "click", selector: publish });
+    await settled();
+    assert.ok((await textOf(uri)).endsWith("taps: []\n"));
+    assert.equal(await count(session, `${publish}:checked`), 0);
+    answer = "2s";
+    await session.probe({ action: "click", selector: publish });
+    await editedTo(uri, (t) => t.endsWith("taps:\n  - { resource: r, period: 2s, publish: true }\n"));
   });
 
   test("a resource tap asks how often, and only when it does not know", async () => {

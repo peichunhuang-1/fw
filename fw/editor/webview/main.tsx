@@ -17,7 +17,7 @@ import {
 } from "@xyflow/react";
 import type { Connection, Edge, Node, NodeChange, NodeProps, OnBeforeDelete } from "@xyflow/react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import type { DragEvent } from "react";
+import type { CSSProperties, DragEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { edgesInFocus } from "../src/edge_focus";
 import type { EdgeFocus } from "../src/edge_focus";
@@ -26,6 +26,7 @@ import { traceTapTarget, treeRootLive } from "../src/tree_live";
 import { addSample, blockLive, dropsOf, edgeLive, edgeText as liveEdgeText, formatNs, formatRate, healthOf, NO_LIVE, removeBox, resourceLive, settleAsked, tapOf } from "../src/live_stats";
 import type { CrashRecord } from "../src/agent_client";
 import type { Live, TapRefused, TapState, TapSwitch } from "../src/live_stats";
+import type { FileTap, FileTapKind } from "../src/graph_edits";
 import { unitKey } from "../src/pending_view";
 import type { ParamsResult, PendingGroup } from "../src/pending_view";
 import { answerProbe } from "./test_probe";
@@ -212,8 +213,10 @@ function Block({ id, data: { block } }: NodeProps<BlockNode>) {
     <div
       className={`block${block.missing ? " block-missing" : ""}${tree ? " block-tree" : ""}${root ? ` block-live block-live-${root.status}` : ""}${markClass(marks)}`}
       data-root={root?.status}
-      title={block.missing ? `${block.type} is not in the manifest: is it built?` : tree ? "Double-click to open the tree" : block.source ? "Double-click to open source" : undefined}
-      data-vscode-context={JSON.stringify({ webviewSection: "block", node: block.id, missing: block.missing, preventDefaultContextMenuItems: true })}
+      title={block.missing ? `${block.type} is not in the manifest: is it built?` : tree ? "Double-click to open the tree"
+        : block.kind === "ros" ? "Double-click: bind the topics its code added, or open source. Right-click: ROS topics…"
+        : block.source ? "Double-click to open source" : undefined}
+      data-vscode-context={JSON.stringify({ webviewSection: "block", node: block.id, missing: block.missing, ros: block.kind === "ros", preventDefaultContextMenuItems: true })}
       onDoubleClick={() => host.postMessage({ type: "openNode", node: block.id })}
     >
       <Badge marks={marks} />
@@ -598,6 +601,58 @@ interface TapControl {
 }
 const TapContext = createContext<TapControl>({ asked: new Map(), refused: [], press: () => {} });
 
+// The taps the file writes (§4.10): set before a run, each run starts with them
+interface FileTaps { taps: FileTap[]; recording: string[] }
+const FileTapContext = createContext<FileTaps>({ taps: [], recording: [] });
+
+function FileTapSwitches({ kind, refName, box }: { kind: Exclude<FileTapKind, "key">; refName: string; box: string | null }) {
+  const { taps, recording } = useContext(FileTapContext);
+  const tap = taps.find((t) => t.kind === kind && t.ref === refName);
+  const title = (which: TapSwitch) =>
+    which === "publish" ? `Written in taps:: every run publishes it on /fw/tap/...`
+      : box === null || recording.includes(box) ? "Written in taps:: every run records it"
+      : `Written in taps:, and sets tap_record: true on box ${box}, which recording needs`;
+  const one = (which: TapSwitch) => (
+    <label className="tap-switch" title={title(which)}>
+      <input type="checkbox" data-file-tap={`${refName}/${which}`} checked={tap?.[which] ?? false}
+        onChange={(e) => host.postMessage({ type: "setFileTap", kind, ref: refName, which, on: e.target.checked })} />
+      {which}
+    </label>
+  );
+  return (
+    <>
+      <span className="tap-switches">{one("record")}{one("publish")}</span>
+      {tap?.period && <div className="stat-note">every {tap.period}</div>}
+    </>
+  );
+}
+
+// Before a run: the switches write taps:, as the file is what the run starts with
+function BlockFileTaps({ block }: { block: GraphBlock }) {
+  const all = useContext(LiveContext);
+  const { taps } = useContext(FileTapContext);
+  if (blockLive(all, block.id, block.box)) return null;
+  const declared = block.outputs.filter((o) => !o.unknown && o.role === "output").map((o) => o.name);
+  const written = taps.filter((t) => t.kind === "output" && t.ref.startsWith(`${block.id}.`)).map((t) => t.ref.slice(block.id.length + 1));
+  const outputs = [...declared, ...written.filter((p) => !declared.includes(p))];
+  if (outputs.length === 0 && block.kind !== "tree") return null;
+  return (
+    <div id="details-taps" className="details-live">
+      <div className="block-type">Taps: written in the file, every run starts with them</div>
+      {block.kind === "tree" && (
+        <div className="stat-row" data-file-stat="trace">
+          <span className="details-key">trace</span> <FileTapSwitches kind="trace" refName={block.id} box={block.box} />
+        </div>
+      )}
+      {outputs.map((port) => (
+        <div className="stat-row" data-file-stat={`out.${port}`} key={port}>
+          <span className="details-key">out</span> {port} <FileTapSwitches kind="output" refName={`${block.id}.${port}`} box={block.box} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // Two switches, as a tap has: what runs changes, the file does not (write it in taps: to keep it)
 // A behavior block's mark (§4.13 S6e E3): a root with two children
 function TreeIcon() {
@@ -697,6 +752,11 @@ function ResourceDetails({ resource }: { resource: GraphResource }) {
     <div id="details" className="details">
       <div className="details-title">{resource.id} <span className="block-type">{resource.type}</span></div>
       {!r && <div className="block-type">Numbers show while its box runs</div>}
+      {!r && (
+        <div id="details-taps" className="details-live">
+          <div className="stat-row"><span className="details-key">tap</span> <FileTapSwitches kind="resource" refName={resource.id} box={resource.box} /></div>
+        </div>
+      )}
       {r && (
         <div id="details-live" className="details-live">
           <div className="stat-row">reads {r.reads}, writes {r.writes}</div>
@@ -719,6 +779,7 @@ function Details({ block }: { block: GraphBlock }) {
         {block.reentrant && <span> · reentrant</span>}
       </div>
       <BlockNumbers block={block} />
+      <BlockFileTaps block={block} />
       {block.handlers.length === 0 && block.kind === "tree" && <div className="block-type">A behavior tree: double-click to open it</div>}
       {block.handlers.length === 0 && block.kind !== "tree" && <div className="block-type">{block.kind === "driver" ? "A driver: it has no handlers, it sends from its own thread" : "No handlers known: is it in the manifest?"}</div>}
       {block.handlers.map((h) => (
@@ -754,6 +815,21 @@ function RunButtons({ run }: { run: RunView }) {
 }
 
 
+// By the mouse, not in a corner of the canvas: there it went under the toolbar, which a run makes wider. It opens
+// toward the middle of the window, so that it is never cut by the window's edge.
+function EdgeHint({ at, lines }: { at: { x: number; y: number }; lines: string[] }) {
+  const left = at.x > window.innerWidth / 2;
+  const up = at.y > window.innerHeight / 2;
+  const GAP = 14;
+  const style: CSSProperties = {
+    left: left ? undefined : at.x + GAP,
+    right: left ? window.innerWidth - at.x + GAP : undefined,
+    top: up ? undefined : at.y + GAP,
+    bottom: up ? window.innerHeight - at.y + GAP : undefined,
+  };
+  return <div id="edge-hint" className="edge-hint" style={style}>{lines.map((l, i) => <div key={i}>{l}</div>)}</div>;
+}
+
 function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetParamsResult }: { params: ParamsState; forgetParamsResult: () => void; graph: GraphView; problems: Problem[]; budget: ThreadBudget | null; fitNonce: number; run: RunView | null; live: Live }) {
   const index = useMemo(() => indexProblems(problems), [problems]);
   // As a string, so that the edges are only touched when one starts dropping, not with each second's numbers
@@ -765,6 +841,7 @@ function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetPa
   const [selectedBoxes, setSelectedBoxes] = useState<Set<string>>(new Set());
   const [dropBox, setDropBox] = useState<string | null>(null);
   const [overEdge, setOverEdge] = useState<string | null>(null);
+  const [hintAt, setHintAt] = useState<{ x: number; y: number }>({ x: 0, y: 0 });  // the mouse, for the edge's hint
   const [openList, setOpenList] = useState<"problems" | "crashes" | "params" | null>(null);  // one at a time: they take the same place
   const [overNode, setOverNode] = useState<string | null>(null);
   const [overPort, setOverPort] = useState<EdgeFocus | null>(null);
@@ -931,7 +1008,11 @@ function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetPa
         onNodesChange={onShownChange}
         onNodeMouseEnter={(_, n) => setOverNode(isBoxId(n.id) ? null : n.id)}
         onNodeMouseLeave={() => setOverNode(null)}
-        onEdgeMouseEnter={(_, e) => setOverEdge(e.id)}
+        onEdgeMouseEnter={(event, e) => {
+          setHintAt({ x: event.clientX, y: event.clientY });
+          setOverEdge(e.id);
+        }}
+        onEdgeMouseMove={(event) => setHintAt({ x: event.clientX, y: event.clientY })}
         onEdgeMouseLeave={() => setOverEdge(null)}
         onEdgesChange={onEdgesChange}
         onBeforeDelete={onBeforeDelete}
@@ -1007,7 +1088,7 @@ function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetPa
           {onlyResource && <ResourceDetails resource={onlyResource} />}
         </Panel>
         <WireHint held={held} />
-        {edgeText && <Panel position="top-center"><div id="edge-hint" className="edge-hint">{edgeText.map((l, i) => <div key={i}>{l}</div>)}</div></Panel>}
+        {edgeText && <EdgeHint at={hintAt} lines={edgeText} />}
       </ReactFlow>
     </LiveContext.Provider>
     </OverPortContext.Provider>
@@ -1073,6 +1154,7 @@ function App() {
   const [live, setLive] = useState<Live>(NO_LIVE);
   const [asked, setAsked] = useState<ReadonlyMap<string, TapState>>(new Map());
   const [refused, setRefused] = useState<TapRefused[]>([]);
+  const [fileTaps, setFileTaps] = useState<FileTaps>({ taps: [], recording: [] });
   const [params, setParams] = useState<ParamsState>(NO_PARAMS);
   const [renameNow, setRenameNow] = useState<string | null>(null);
   const renaming = useMemo(() => ({ node: renameNow, taken: () => setRenameNow(null) }), [renameNow]);
@@ -1117,6 +1199,8 @@ function App() {
         setRenameNow(data.node);
       } else if (data.type === "liveGone") {
         setLive((old) => removeBox(old, data.pid));
+      } else if (data.type === "fileTaps") {
+        setFileTaps({ taps: data.taps, recording: data.recording });
       } else if (data.type === "taps") {
         setRefused(data.refused);
         if (data.failed !== null) {
@@ -1151,9 +1235,11 @@ function App() {
           {graph && (
             <ReactFlowProvider>
               <TapContext.Provider value={tapControl}>
+              <FileTapContext.Provider value={fileTaps}>
               <RenameContext.Provider value={renaming}>
                 <Canvas graph={graph} problems={problems.problems} budget={problems.budget} fitNonce={fitNonce} run={run} live={live} params={params} forgetParamsResult={() => setParams((before) => ({ ...before, result: null }))} />
               </RenameContext.Provider>
+              </FileTapContext.Provider>
               </TapContext.Provider>
             </ReactFlowProvider>
           )}

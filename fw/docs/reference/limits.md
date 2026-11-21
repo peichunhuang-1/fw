@@ -11,7 +11,7 @@
 - 回放的內容限於行為樹與 tap 錄下的資料。圖層級的統計（丟棄筆數、延遲、健康狀態）與生命週期事件沒有錄進錄製檔。
 - 即時串流在框端每個 channel 使用固定 16 MB 的佇列。viewer 處理不及時，一般的 channel 丟棄最舊的資料，行為樹則補送 checkpoint 並標示缺資料。
 - 編輯器中沒有參數的表單；參數以 `fw params` 或直接編輯 YAML 的方式修改。
-- 編輯器只編輯圖的結構；block、框與資源的選項以及 `taps:` 要在文字模式填寫（[選項、tap 與觀察](../example/09-options.md)）。建置按鈕僅位於圖的畫布，樹分頁沒有此按鈕（[建立專案與第一次執行](../example/02-project.md)）。
+- 編輯器只編輯圖的結構；block、框與資源的選項要在文字模式填寫；`taps:` 可在未執行時於詳情面板勾選，`checkpoint` 與鍵的 tap 仍須以文字填寫（[選項、tap 與觀察](../example/09-options.md)）。建置按鈕僅位於圖的畫布，樹分頁沒有此按鈕（[建立專案與第一次執行](../example/02-project.md)）。
 - 行為樹經「匯出、以 Groot2 編輯、再匯入」的流程時，Groot2 是否保留 fw 的註解尚未驗證（[與 BehaviorTree.CPP、Groot 互通](../concepts/behavior-tree.md#與-behaviortreecppgroot-互通)）。
 
 下列功能有自動測試涵蓋，但本教學的範例沒有實際執行過，使用時請對照所列的標頭檔或測試：
