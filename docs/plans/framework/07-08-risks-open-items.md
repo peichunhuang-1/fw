@@ -1,0 +1,81 @@
+# §7–§8 風險、待決事項與已知問題
+
+> fw 框架計畫 · [目錄](README.md)
+
+## 7. 風險與對策
+
+| 風險 | 影響 | 對策 |
+|---|---|---|
+| 自有排程器需自行維護 | 開發與除錯成本增加 | M1 即以實測驗證；執行統計協助定位問題 |
+| 框內連線不可被 ROS 工具觀察 | 除錯不便 | tap 機制可選擇發佈至 ROS 2 或錄製 mcap |
+| 跨行程仍需序列化 | 大資料跨行程延遲高 | 行程切分原則；後期評估支援共享記憶體的 RMW（rmw_zenoh、iceoryx 系列） |
+| `fw::Shared<T>` 鎖爭用 | 長時間演算法拖慢其他存取者 | 屬使用者責任，框架不阻擋；區域鎖介面；`versioned` 或非阻塞讀取保護即時讀取端；優先使用快照 |
+| 排程不保證確定性 | 重播結果可能不完全一致 | 非目標：實際運行本身就不是確定性的，重播用於重現輸入資料，不保證逐訊息一致 |
+| rclcpp 額外開銷 | 跨框的高頻連線不適合 | 高頻路徑放同一行程框，必要時用編譯期融合 |
+| Humble 於 2027-05 EOL | 之後無安全更新 | 遷移成本主要在 CMake、套件版本、少量 rclcpp / rosbag2 API；ROS 依賴集中在邊界層與 mcap driver，控制遷移範圍 |
+| 常見 C++ YAML 函式庫寫回時遺失註解 | 使用者的設定檔格式被破壞 | 寫回時只修改對應 key 的文字；M4 先驗證可行性 |
+| C++ ABI 相容性 | 使用者端崩潰難除錯 | 固定工具鏈；描述子 ABI 版本檢查，不符即明確報錯 |
+| 巨集與模板推導複雜 | 錯誤訊息難讀 | 以 `static_assert` 提供清楚錯誤；保持巨集表面簡單 |
+
+---
+
+## 8. 待決事項
+
+- [ ] arm64 具體板子（Jetson / RK3588）與對應的壓力測試計畫
+- [ ] RMW 選擇（發行版已定為 Humble）
+- [x] 圖描述檔格式與版本管理：YAML，頂層必填 `version: 1`（M3 定案，附錄 B）
+- [x] 編輯器技術選型：VS Code extension + React Flow（M6 定案，§4.9）
+- [ ] 基底映像的 registry 與 extension 上架方式（預計供內部團隊使用，是否對外未定）
+- [ ] 後期是否自訂 IDL（自訂、FlatBuffers 或持續沿用 `.msg`）
+- [ ] `fw::Shared<T>` 區域鎖介面的設計
+- [ ] 錯誤處理後期項目：watchdog、deadline
+- [ ] 硬即時：PREEMPT_RT 核心實測（併入 arm64 板子的壓力測試；在板子上以 `bench/bench_fusion` 重量 M7 S0 的項目，含 `realtime` 行程框下 `PERIOD` 的抖動與裸 OS 迴圈的比較）、處理路徑不配置記憶體、支援優先權繼承的鎖
+- [ ] `fw freeze` 編譯期融合（原 M7，2026-11-11 移來）：M7 S0 量得框內每條邊 0.3–0.75 µs，成本主要在執行緒交接與平台計時器，freeze 省不到；目標板實測後若邊的成本成為瓶頸再評估（設計待決：產生器如何取得處理函式的原始碼、凍結框支援的語意範圍、產物與載入方式、圖 hash 一致性）
+- [ ] 是否需要 Python 撰寫 algorithm 的支援
+- [ ] **（TODO，待討論後實作）編輯器內的資料可視化**（tap 內容的檢視與行為樹回放已移到 §6 M9，2026-11-11；以下 gRPC / WebSocket adapter 與 IDL 仍在此）：tap 已能錄製 / 發布（§4.10），但在 VS Code 內看不到內容。方向是結合 Foxglove，盡量重用其官方套件，在 extension 內另開一個 webview 顯示圖表或其他面板；原則是「能 tap 的就要能看」。待討論：重用哪些套件（授權、是否能脫離 Foxglove app 單獨嵌入）、資料來源（即時 `publish` 的 topic 或錄下的 `.mcap`）、webview 與 extension host 之間怎麼傳資料（沿用 §4.9 不開網路埠的原則）、型別解碼（`ros2msg` schema 已寫入 mcap）。同時討論原 M7 的 gRPC / WebSocket adapter 與自訂 IDL 產生器（2026-11-11 移來）：WebSocket 與 Foxglove 的資料通道重疊，對外網路埠的綁定與認證、序列化方式（rosidl introspection 轉 JSON / protobuf 或 IDL 產生）、慢客戶端的佇列一併決定
+- [x] behavior block（行為樹子系統）：設計定案於 §4.13（2026-11-10），實作排在 M8（§6）
+- [ ] behavior block 後續：`ThreadedAction`、BT action 宣告 `CALLS`、`Script` 系列是否要做
+- [ ] 已存在 block 的介面修改（用 UI 加埠、改埠型別）：改的是 C++ 原始碼的埠宣告，屬於 code 的事，M6 / M8 補充 B5 決定不做（2026-11-12）；有需要再討論
+- [x] Atlas 改成 COW 的風險 1（計算期間地圖已變）與風險 3（暫存欄位搬錯不易察覺）：對策定案於附錄 E.7（2026-11-10）
+
+### 審視留下的小項（2026-11-13 提出，尚未處理）
+
+介面（編輯器與 viewer）的缺口另記於附錄 F（[appendix-f-ui-improvement.md](appendix-f-ui-improvement.md)，2026-11-14），其中 B14、B15 即下表的 U1、U2。
+
+| 編號 | 內容 | 狀態 |
+|---|---|---|
+| U1 | 載入警示洗版：每個框各印一次整張圖的警示，stderr 與 ROS log 各一次（4 個框的 `nav_live` 啟動時約一半的輸出是 `ON_EOS is never called`）。建議每個框只印屬於自己 block 的、只走一個管道；`ON_EOS is never called` 在 service 模式是否降為 `fw check --verbose` 才顯示，待決定 | 部分完成（2026-11-16）：由 `fw launch` 啟動的框（環境變數 `FW_LAUNCH_PID` 存在）只印與自己有關的警示，因為 `fw launch` 啟動前已印過整張圖的；單獨執行 `fw_container` 時照舊全印，錯誤一律全印。判斷依診斷的 `Where`：提到本框的 block（含埠、連線的任一端）、本框、本框的資源，或本框有行為樹時的樹檔診斷；什麼都沒指到的算整張圖的，只由 `fw launch` 印；分不清的 URI 算自己的（寧可多印）。跨框連線兩端的框各印一次、指到所有框的（執行緒總數）每框都印。測試 `boxes` 的 `a_launched_box_repeats_only_its_own_warnings`。**尚未做**：stderr 與 ROS log 各印一次、`ON_EOS is never called` 是否降級 |
+| U2 | `fw launch` 啟動與結束時都不顯示錄到哪個 session。建議啟動時印 `recording to out/runs/<session>`，結束時印各檔大小與 `fw rec show` 的提示 | 未做 |
+| U3 | `fw rec show` 把樹檔顯示成 `trees/trees/mission.tree.yaml`：attachment 名稱是 `trees/` 加上相對 `graphs/` 的路徑（M9 S1-11），而樹檔慣例放在 `graphs/trees/`。建議檔內名稱不動，顯示時還原成專案內的路徑 `graphs/trees/...` | 未做 |
+| U4 | 處理函式參數順序寫錯時，一個錯誤觸發 4 個 `static_assert` 與一長串樣板訊息。建議第一個斷言失敗後讓後續的實例化短路 | 未做，優先度低 |
+| E7、E8、E10 | 處理函式每次呼叫的小配置、跨框信封的多一次複製、閒置喚醒 | 已量測，暫不處理（§6「審視與長測」） |
+| — | `PERIOD` 的時間戳記：沒有漏拍時是否改用排定的時間，讓模擬時間下的結果可重現（P8 的另一個選項，會改 §4.3 的時間戳記表） | 待決 |
+| — | box 端 `AgentLink` 的 `send_mu` 是阻塞送出；`fw_agent` 卡住（例如被 SIGSTOP）時，從處理函式送參數提案的 worker 可能跟著卡住 | 讀程式時的疑點，未驗證，需要一個測試確認 |
+| — | `mission` 框的記憶體在不注入崩潰的情況下是否成長 | 需要一次不注入崩潰的長跑 |
+| — | 跨框背壓 | 決定暫時不做（§4.7）；`lossless` 的保證只及於 driver 所在的框 |
+
+### 可能的 bug（偶發、未重現或根因未查明；2026-11-11 建立）
+
+看過一兩次、之後沒再出現，或修了測試但沒證實根因的問題。再出現時先保留輸出（`ctest --output-on-failure`，或重跑前先複製 `Testing/Temporary/LastTest.log`），不要當成雜訊略過。
+
+| # | 現象 | 出現條件 / 頻率 | 目前狀態與線索 |
+|---|---|---|---|
+| P1 | 樹分頁單擊節點，細節面板有時很晚才出現（大圖亦同，2026-11-15） | 使用者實機偶發（2026-11-11）；2026-11-15 以腳本重現兩種：點擊時位移超過 3 px 被當成拖動；雙擊（含改名）的第二下把詳情壓到下一次按下 | 2026-11-15 已改：容許位移 8 px、改名的雙擊不壓。**2026-11-20 使用者回報仍偶發，再改**：第二下按下（`detail >= 2`）不再直接壓到下一次按下，和第一下一樣最多等 200 ms；只有真的發生 `dblclick`（第二下放開）才壓。系統算成雙擊、卻沒有變成雙擊的第二下（太慢、滑成拖動）原本會讓細節一直不出現，看起來就是「單擊很慢」。樹分頁的細節改成浮在畫布上，出現時畫布不再變窄。未以真滑鼠驗證，待使用者確認。雙擊開檔後仍壓到下一次按下（原設計）。先前的紀錄：未修改。懷疑 `editor/webview/click_wait.ts`：按下時 `detail >= 2` 就把細節壓到下一次按下；可能的修法是最多等 200 ms，且只在真的 dblclick 後才壓。待使用者記下卡片種類、前一個動作、延遲多久 |
+| P2 | 樹分頁從 palette 拖進節點時，所有卡片消失（黑屏），只剩放置標記 | 使用者實機偶發（2026-11-11），未在測試重現 | 已改：`tree.tsx` 的 `merge` / `keepDataState` 重新排版時保留 React Flow 量到的 `measured`（大圖 `main.tsx` 本來就這樣做）。沒有自動測試能證明，待實機確認不再出現 |
+| P3 | macOS 全套 `ctest -j4` 1/42 失敗，測試名稱遺失 | M3 S2（2026-11-03），背景同時在跑 Docker Linux 建置；之後 16 次未再出現 | 未查明，推測是負載下的計時型測試逾時 |
+| P4 | VS Code suite 的合成拉線沒寫入檔案，`until` 逾時（`a wire writes an edge...`、`a resource from the palette, wired...`） | 全套約 1/10，單跑 6/6 通過（2026-11-05 起） | 未查明；不知道真的滑鼠會不會遇到。單次失敗不要當成新的回歸 |
+| P5 | `threads` 測試失敗：macOS `process_check_catches_later_threads`（thread-budget log 計數）、Linux `threads_created_at_configure_are_named`（`configure_created == 2`） | 都只在 `ctest -j6` 全套時各一次（2026-11-11），單跑皆通過。2026-11-16 在每個核心都有一個忙碌迴圈的情況下以 `--repeat until-fail:20` 重現：Linux 是 `process_check_catches_later_threads`（預期的 `3 thread(s) more` 沒有出現，`current - baseline` 也不是 3），macOS 是 `threads_created_at_configure_are_named`（`configure_created` 不是 2）；同樣條件下 Linux 另一次 20/20 通過，沒有額外負載時全套連跑（macOS 6 輪、Linux 5 輪）都通過 | **推定為量測方式對負載敏感（2026-11-16，讀程式得出，未以實驗證實）**：兩處都是「前後各讀一次整個行程的執行緒數再相減」（`configure_created`、`thread_baseline`），而同一個測試行程裡前一個案例的執行緒在 `join` 之後，核心端還要一小段時間才從計數中消失；負載高時這段時間落進量測區間，差值就少算。執行期的影響限於這兩項診斷訊息在啟動當下少算或沒印，不影響排程。沒有改程式也沒有改測試；要修的話，測試可以在每個案例開始前等執行緒數穩定 |
+| P6 | `fw_launch` 只列出 `front` 一個框（資料其實已流經 front 與 back） | Linux 全套一次（2026-11-11），單跑 20/20 | 測試端已改（自己的 `XDG_RUNTIME_DIR` + `FW_AGENT_BIN`，15 s 內重新 subscribe 到兩框都出現），但根因未證實：可能是共用 agent，或 back 的 AgentLink hello 與 agent 啟動競速。2026-11-16：CPU 全滿下 `fw_launch` 20/20 通過，沒有再出現 |
+| P7 | `behavior` 的 `checkpoints_and_key_resends` 在 `test_behavior.cpp:757` `CHECK(resync)` 失敗：佇列滿丟資料後，50 個 tick 內沒收到 RESYNC checkpoint | Linux 全套一次（M9 S3，2026-11-11）；fwdev 單跑 2/20、再 1/≤30 失敗；macOS 全套通過 | **已查明，測試本身的問題（2026-11-13）**：`tap_queue` 是 2，丟資料後每個 tick 送 3 筆（`_key/s`、`_trace`、補送的 checkpoint），checkpoint 只在 tap 執行緒恰好於其間取走一筆時才進得去；旗標保留、下個 tick 再試（符合 S1-4），測試只給 50 個 tick。fwdev 插樁實測 150 次：平均 15.3 個 tick 才成功，失敗 6 次（4%）。執行期不用改。測試已改：補送階段先關掉 `nav/s` 的 key tap，每個 tick 只剩 2 筆；修改後 fwdev 連跑 100/100 通過 |
+| P8 | `period` 的 `simulated_time_runs_and_pauses` 在 `test_period.cpp:128` 失敗：模擬時鐘以 1 ms 步進推 100 ms 時，10 ms `PERIOD` 的 10 筆都有，但 stamp 不是 10 ms 的整數倍 | macOS `ctest -j8` 全套一次（M9 S6，2026-11-12）；單跑 5/5、隨後全套 109/109 皆過 | **推定為測試與計時器執行緒的競速（2026-11-13，未以實驗重現）**：非 `catchup` 的 tick 以計時器執行緒當下讀到的 ROS 時間為 stamp（§4.3），測試每 1 ms 推一次時鐘且不等該執行緒，負載高時讀到的是後面幾步。測試已改為斷言 stamp 落在該週期內。另一個選項（未採用，待決）：沒有漏拍時 stamp 用排定時間，讓模擬時間下的 `PERIOD` 可重現 |
+| P9 | `agent` 測試中止（Subprocess aborted）：`a_viewer_watches_a_stream_while_anybody_watches` 一開始丟出未攔截的 `YAML::InvalidNode: first invalid key: "boxes"` | macOS 與 Linux 都有，機器忙時較常見：負載下新版 5/51、長測結束時的 Linux 全套 1 次（舊版程式） | **已查明並修正，測試輔助程式的問題（2026-11-13）**：`Viewer::reply()` 以 `r = *it` 取出回覆後 `lines.erase(it)`；`YAML::Node` 是參考語意，`erase` 把下一行指定到被刪的位置時連 `r` 一起改掉，所以 agent 的推送（`box_up`、`tappable`）剛好緊跟在回覆後面時，回傳的是那則推送。診斷輸出 4 次都印出帶 `op` 的推送，連線未關。改為 `YAML::Clone(*it)`，沒有回覆時印出原因；修改後負載下 60/60、fwdev 全套 132/132 通過。執行期不用改 |
+| P10 | `fw_agent` 閒置到期離開的瞬間連進來的客戶端：連線成功，但沒有任何回覆（讀到 EOF） | 小實驗（2026-11-13）：閒置 1 秒的 agent，在到期前後 10 ms 內連線，舊版 7/80、新版 5/200 | **已修（2026-11-13）**：原因是 `Agent::run` 在最後一次 `poll` 回來後判定閒置就返回，之後才關監聽 socket，這段時間進到 backlog 的連線被丟掉。修法見 §4.11「結束條件」：agent 離開前再看一次 backlog，`fw` 的 agent 請求在第一個回覆前被關掉時重連一次。驗證：同一個小實驗 macOS 與 Linux 各 0/200；新測試 `fw_asks_again_when_the_agent_leaves_with_its_connection_unread`（假的 agent 只 listen 不 accept，等 `fw params diff` 進 backlog 後關掉），舊的客戶端失敗、新的通過。editor、viewer 沒有改 |
+| P11 | `period` 的 `a_fixed_rate_holds_in_wall_time`（`test_period.cpp:253–254`）：200 Hz 跑 1 秒，`PERIOD` 只觸發 170–179 次（下限是 90%），macOS 上 `sleep_period` 也只有 184 次（下限 95%） | 2026-11-16，只在每個核心都有一個忙碌迴圈、同時 `ctest -j6` 時出現：macOS 1 次、Linux 2 次（都在 20 輪之內）；沒有額外負載時全套連跑（macOS 6 輪、Linux 5 輪）都通過。同日再一次：macOS TSan 全套與 Linux 的建置同時進行時（`sleep_period` 190、`PERIOD` 137），沒有 race 警告，之後單獨連跑 3 次通過 | **測試的門檻在 CPU 全滿時不成立，執行期照規則運作**：`PERIOD` 落後一整個週期（5 ms）就跳過那一拍（§4.3），CPU 被占滿時晚醒超過 5 ms 的次數超過一成；`sleep_period` 在 Linux 仍有 197–199 次。沒有改。這個測試是 `e7763bb` 加入的，門檻以一般負載為準；在很忙的機器上單次失敗不要當成回歸 |
+
+## 問題報告
+
+使用者回報的問題，原文（環境、最小重現、縮小範圍的結果）放在 `docs/plans/issues/`，一個問題一個檔，檔名 `<日期>-<主題>.md`。處理完要在報告開頭寫上狀態，並在本表記下結果。
+
+| 報告 | 現象 | 狀態 |
+|---|---|---|
+| [2026-11-20-tree-eos-reader-hang](../issues/2026-11-20-tree-eos-reader-hang.md) | job 模式中，讀資源 R 的行為樹經 `trigger` 送資料給 R 的寫入者時，框不結束；`fw check` 回報 ok | 已修正（2026-11-20）：§6「樹的 EOS 狀態機」 |

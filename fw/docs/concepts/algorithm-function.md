@@ -2,7 +2,7 @@
 
 # Algorithm：函式形式
 
-algorithm 是被資料或計時器觸發的 block。沒有內部狀態、且只有一個觸發來源的 algorithm 可以直接寫成一個函式，這是最簡單的形式，應優先採用。
+algorithm 是被資料或計時器觸發的 block。沒有內部狀態、且只有一個觸發來源的 algorithm 可以寫成一個函式。這是最簡單的形式，應優先採用。
 
 ## 註冊
 
@@ -48,7 +48,7 @@ FW_REGISTER_ALGORITHM(scan_deskew,
 [fw::Context&]  →  INPUTS 依宣告順序  →  RESOURCES 依宣告順序  →  OUTPUTS 依宣告順序
 ```
 
-順序、個數或型別不符都在編譯時報錯。編譯器的訊息很長，真正的原因在以 `fw:` 開頭的那一行，例如：
+順序、個數或型別不符都在編譯時報錯。編譯器的訊息通常很長，實際原因位於以 `fw:` 開頭的那一行，例如：
 
 ```text
 fw: this parameter is bound to an input port but is an output form (non-const reference); check the parameter order (§4.1)
@@ -74,7 +74,7 @@ fw: the handler's parameter count does not match its ports (§4.1 parameter orde
 | `Msg<T>& out` | 自行決定時間戳記，或原樣轉送收到的訊息；未賦值時拋出例外 |
 | `fw::Optional<Msg<T>>& out` | 同上，但可不送出 |
 
-`scan_match` 在地圖還是空的時候不送出修正量，使用的就是可選輸出：
+`scan_match` 在地圖仍為空時不送出修正量，即使用可選輸出：
 
 ```cpp
 void scan_match(const ekf_nav::Scan& s, fw::Read<ekf_nav::Grid> grid, fw::Optional<ekf_nav::Correction>& corr) {
@@ -122,7 +122,7 @@ struct NewValueOnly {
 | `QUEUE(16, drop_oldest)` | 最多 16 筆，滿載時丟棄最舊的 |
 | `QUEUE(16, drop_newest)` | 最多 16 筆，滿載時丟棄新到的 |
 
-預設深度只有 1，表示處理不及時資料會被取代。這對感測器資料通常是合適的行為，但第一次遇到時容易誤以為是錯誤：一個瞬間送出五筆資料的 driver，接到預設佇列的 block 往往只處理到第一筆與最後一筆。
+預設深度只有 1，表示處理不及時資料會被取代。這對感測器資料通常是合適的行為，但初次遇到時容易誤判為錯誤：一個瞬間送出五筆資料的 driver，接到預設佇列的 block 往往只處理到第一筆與最後一筆。
 
 框架不提供「佇列滿時阻塞上游」的策略，因為它在有回饋的圖上會造成死結。不能遺失的資料以 `STREAM` 宣告（[每筆都不能遺失的資料](driver.md#每筆都不能遺失的資料)），或給予足夠的佇列深度。
 
@@ -175,7 +175,7 @@ FW_REGISTER_ALGORITHM(pair_up,
 
 輸出的時間戳記取第一個 `sync` 埠的時間。一個 block 至多有一組 `sync` 埠。
 
-`sync` 的各埠缺一不可：少了一路，整個 block 就不再執行。少一路時仍應運作的融合，不應使用 `sync`，而應改用 class 形式，以 `ON` 處理主要資料、以 `latest` 讀取其他資料。若缺一路時需要特別處理，使用 `SYNC_TIMEOUT`（[ON_SYNC 與 SYNC_TIMEOUT](algorithm-class.md#on_sync-與-sync_timeout)）。block 從未被呼叫、而紀錄中出現「尚未配對成功就丟棄資料」的警告時，應先檢查兩路資料的時間戳記是否出自同一個時鐘。
+`sync` 的各埠缺一不可：任一路中斷，整個 block 即不再執行。缺少一路時仍須運作的融合不應使用 `sync`，而應改用 class 形式，以 `ON` 處理主要資料、以 `latest` 讀取其他資料。若缺一路時需要特別處理，使用 `SYNC_TIMEOUT`（[ON_SYNC 與 SYNC_TIMEOUT](algorithm-class.md#on_sync-與-sync_timeout)）。block 從未被呼叫、而紀錄中出現「尚未配對成功就丟棄資料」的警告時，應先檢查兩路資料的時間戳記是否出自同一個時鐘。
 
 ## Context 與平行運算
 

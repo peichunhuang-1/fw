@@ -1,0 +1,107 @@
+# fw documentation
+
+[中文](../README.md)
+
+fw is a C++17 robotics framework built on ROS 2 Humble. Developers write algorithms as **blocks** and describe how blocks connect in a **graph file**; the framework handles scheduling, data passing, parameters, recording and process management. Blocks within one process pass data by pointer, without copying or serialization; only data crossing processes goes through ROS 2.
+
+The framework consists of:
+
+- **The registration API** (`fw/fw.hpp`): macros that declare a function or class as a block, together with its ports, parameters and resources.
+- **Graph files** (`graphs/*.graph.yaml`): the process boxes, block instances and connections.
+- **The `fw` command-line tool**: creates projects, generates skeletons, checks and runs graphs, adjusts parameters, and manages recordings.
+- **`fw_container`**: the program that runs one process box, started by `fw launch`; it rarely needs to be used directly.
+- **`fw_agent`**: the control channel between running graphs and the tools, started automatically when needed.
+- **The ROS boundary** (`fw/ros/*.hpp`): blocks that connect to existing topics, services, TF and mcap files.
+- **Behavior trees**: mission flows described in tree files, with semantics following BehaviorTree.CPP 4.
+- **VS Code extensions**: the graphical editor fw editor, and fw viewer for playback and live viewing.
+
+This documentation assumes familiarity with C++ and a basic knowledge of ROS 2 topics, services and `colcon`; no prior knowledge of fw's design is needed. The framework's internal design rules and development records are outside its scope; see `docs/plans/framework/` at the repository root (entry point `docs/plans/framework/README.md`).
+
+This documentation is installed with the framework in `share/fw/docs` (`fw docs --path` prints its location); the English pages are in `en/`. Projects created by `fw new` include a Claude Code skill (`.claude/skills/fw/SKILL.md`) that has Claude Code read the English pages of the same fw version on demand.
+
+## How to read
+
+The documentation has three parts, each in its own files, cross-referenced by links:
+
+| Part | How to read | Content |
+|---|---|---|
+| [Example tutorial](example/README.md) | **In order** | Builds the project `ekf_nav` from an empty folder; every step builds, runs, and verifies its result |
+| [Concepts](#concepts) | As needed | The complete rules and rationale of each mechanism; start with [Basic concepts](concepts/basics.md) for an overview |
+| [Reference](#reference) | Lookup | Graph-file keys, registration macros, commands, error messages |
+
+If you are new to fw, read [Basic concepts](concepts/basics.md) first (about ten minutes), then start from step 1 of the [example tutorial](example/README.md). Each step of the tutorial links to the concepts it uses.
+
+## Example tutorial
+
+0. [Design and mathematics](example/00-math-and-architecture.md) (explanation only: the design rationale of the data flow and data structures, the mathematics of the example algorithms)
+1. [Setting up the environment](example/01-setup.md)
+2. [Creating a project and running it](example/02-project.md)
+3. [A first driver: a simulated IMU](example/03-first-driver.md)
+4. [Localization: wheel speed, GPS and the EKF](example/04-ekf.md)
+5. [Connecting to ROS: topics and services](example/05-ros.md)
+6. [Lidar and the map: shared resources](example/06-mapping.md)
+7. [The pose graph: computing outside the lock, saving and files](example/07-pose-graph.md)
+8. [The mission: a behavior tree](example/08-mission.md)
+9. [Options, taps and runtime observation](example/09-options.md)
+10. [Recording, playback and replay](example/10-replay.md)
+
+The finished project is in [`fw/examples/ekf_nav/`](../../examples/ekf_nav/).
+
+## Concepts
+
+| Topic | Content | Sections |
+|---|---|---|
+| [Basic concepts](concepts/basics.md) | Blocks, ports, graphs, boxes, triggers, timestamps, threads, errors, lifecycle. Every other page builds on it | [Blocks, ports and graphs](concepts/basics.md#blocks-ports-and-graphs), [Boxes](concepts/basics.md#boxes), [Data ownership and zero copy](concepts/basics.md#data-ownership-and-zero-copy), [Triggers](concepts/basics.md#triggers), [Timestamps](concepts/basics.md#timestamps), [Threads and reentrancy](concepts/basics.md#threads-and-reentrancy), [Error handling](concepts/basics.md#error-handling), [Lifecycle](concepts/basics.md#lifecycle) |
+| [Project structure and build](concepts/project.md) | The purpose of each folder, `fw_add_blocks()`, the build-and-run cycle | [Project structure](concepts/project.md#project-structure), [Build and run](concepts/project.md#build-and-run) |
+| [Driver](concepts/driver.md) | Blocks that actively read sensors | [A first driver](concepts/driver.md#a-first-driver), [DriverContext](concepts/driver.md#drivercontext), [Data that must not be lost](concepts/driver.md#data-that-must-not-be-lost), [End of data](concepts/driver.md#end-of-data) |
+| [Parameters](concepts/params.md) | Parameter structs, parameter files, hot reload, adjusting while running | [Declaring a parameter struct](concepts/params.md#declaring-a-parameter-struct), [Connecting parameters to a block](concepts/params.md#connecting-parameters-to-a-block), [Hot reload](concepts/params.md#hot-reload), [Adjusting parameters while running](concepts/params.md#adjusting-parameters-while-running), [Groups and persistence](concepts/params.md#groups-and-persistence), [Parameters proposed by an algorithm](concepts/params.md#parameters-proposed-by-an-algorithm) |
+| [Algorithm: function form](concepts/algorithm-function.md) | Blocks with one trigger source: registration, parameter forms, `latest`, queues, periodic execution, `sync`, parallel computation | [Registration](concepts/algorithm-function.md#registration), [Parameter order and forms](concepts/algorithm-function.md#parameter-order-and-forms), [latest ports](concepts/algorithm-function.md#latest-ports), [Queues](concepts/algorithm-function.md#queues), [Periodic execution](concepts/algorithm-function.md#periodic-execution), [sync](concepts/algorithm-function.md#sync), [Context and parallel computation](concepts/algorithm-function.md#context-and-parallel-computation), [Other options](concepts/algorithm-function.md#other-options) |
+| [Algorithm: class form](concepts/algorithm-class.md) | Blocks with several trigger sources or state: `ON`, `ON_PERIOD`, lifecycle callbacks | [A single handler](concepts/algorithm-class.md#a-single-handler), [Several handlers](concepts/algorithm-class.md#several-handlers), [Parameter order of handlers](concepts/algorithm-class.md#parameter-order-of-handlers), [ON_PERIOD](concepts/algorithm-class.md#on_period), [Detecting waiting time](concepts/algorithm-class.md#detecting-waiting-time), [Lifecycle callbacks and end of data](concepts/algorithm-class.md#lifecycle-callbacks-and-end-of-data), [ON_SYNC and SYNC_TIMEOUT](concepts/algorithm-class.md#on_sync-and-sync_timeout) |
+| [Data types](concepts/types.md) | In-process types, ROS messages, custom messages, `VIEW`, `TypeAdapter` | [In-process types](concepts/types.md#in-process-types), [ROS messages](concepts/types.md#ros-messages), [Custom messages](concepts/types.md#custom-messages), [VIEW](concepts/types.md#view), [TypeAdapter](concepts/types.md#typeadapter) |
+| [Shared resources](concepts/resources.md) | State read and written by several blocks: locks, computing outside the lock, copy-on-write, saving | [Declaration and use](concepts/resources.md#declaration-and-use), [Locks](concepts/resources.md#locks), [Long computations: computing outside the lock](concepts/resources.md#long-computations-computing-outside-the-lock), [Version events](concepts/resources.md#version-events), [versioned and copy-on-write types](concepts/resources.md#versioned-and-copy-on-write-types), [Saving and loading](concepts/resources.md#saving-and-loading), [Snapshots](concepts/resources.md#snapshots), [fw::File](concepts/resources.md#fwfile) |
+| [Tiled maps: fw::TiledMap](concepts/tiled-map.md) | Large, locally updated data such as maps: designing tiles and keys, COW types, snapshots and versioned resources, differences, working sets larger than memory | [Designing tiles and keys](concepts/tiled-map.md#designing-tiles-and-keys), [Basic operations](concepts/tiled-map.md#basic-operations), [COW types](concepts/tiled-map.md#cow-types), [Sending snapshots](concepts/tiled-map.md#sending-snapshots), [As a versioned resource](concepts/tiled-map.md#as-a-versioned-resource), [Processing only what changed](concepts/tiled-map.md#processing-only-what-changed), [Memory](concepts/tiled-map.md#memory), [Larger than memory: fw::WorkingSet](concepts/tiled-map.md#larger-than-memory-fwworkingset) |
+| [Cycles and feedback](concepts/feedback.md) | The rules cycles in a graph must follow |  |
+| [Call connections](concepts/calls.md) | Requests and responses between blocks: `SERVES` and `CALLS` |  |
+| [Files and URIs](concepts/files.md) | `config://`, `out://`, `state://`, `data://`, `bags://` and file plugins | [Built-in prefixes](concepts/files.md#built-in-prefixes), [out://](concepts/files.md#out), [state://](concepts/files.md#state), [File-reading plugins](concepts/files.md#file-reading-plugins), [File-writing plugins](concepts/files.md#file-writing-plugins) |
+| [Boxes and the ROS boundary](concepts/boxes-ros.md) | The rules and costs of splitting into boxes, cross-box connections, ROS topics, services, TF, priority and crashes | [Splitting into boxes](concepts/boxes-ros.md#splitting-into-boxes), [Cross-box connections](concepts/boxes-ros.md#cross-box-connections), [ROS topics](concepts/boxes-ros.md#ros-topics), [ROS services and TF](concepts/boxes-ros.md#ros-services-and-tf), [Priority and crash handling](concepts/boxes-ros.md#priority-and-crash-handling) |
+| [Behavior trees](concepts/behavior-tree.md) | Tree files, BT algorithms, keys and ports, interoperating with BehaviorTree.CPP | [The mission tree](concepts/behavior-tree.md#the-mission-tree), [BT algorithms](concepts/behavior-tree.md#bt-algorithms), [Keys and ports](concepts/behavior-tree.md#keys-and-ports), [Tree files](concepts/behavior-tree.md#tree-files), [Behavior of a behavior block](concepts/behavior-tree.md#behavior-of-a-behavior-block), [Interoperating with BehaviorTree.CPP and Groot](concepts/behavior-tree.md#interoperating-with-behaviortreecpp-and-groot) |
+| [Recording, playback and replay](concepts/recording.md) | Taps, recordings, fw viewer, replay, offline evaluation | [tap](concepts/recording.md#tap), [Recordings](concepts/recording.md#recordings), [fw viewer](concepts/recording.md#fw-viewer), [Replay](concepts/recording.md#replay), [Offline evaluation and job mode](concepts/recording.md#offline-evaluation-and-job-mode) |
+| [Built-in blocks](concepts/builtin-blocks.md) | `fw/Merge` and the other built-in blocks |  |
+| [Health and error handling](concepts/health.md) | The sources of ok / degraded / error, `input_timeout`, `/diagnostics`, `on_error`, the order of stopping | [Sources of status](concepts/health.md#sources-of-status), [input_timeout](concepts/health.md#input_timeout), [Publishing: /diagnostics](concepts/health.md#publishing-diagnostics), [on_error](concepts/health.md#on_error-after-entering-error), [Stopping](concepts/health.md#stopping) |
+| [The editor, statistics and fw_agent](concepts/tools-agent.md) | The manifest the tools rely on, the canvas and running graphs, what the statistics contain, the role of `fw_agent`, extension settings | [The manifest](concepts/tools-agent.md#the-manifest-the-blocks-the-tools-see), [Graph files and the canvas](concepts/tools-agent.md#graph-files-and-the-canvas), [Runtime statistics](concepts/tools-agent.md#runtime-statistics), [fw_agent](concepts/tools-agent.md#fw_agent), [Extension settings](concepts/tools-agent.md#extension-settings) |
+
+## Reference
+
+| Topic | Content |
+|---|---|
+| [Graph file](reference/graph-file.md) | Every key of graph files |
+| [Registration macros](reference/macros.md) | All registration macros |
+| [Port declarations and parameter forms](reference/ports.md) | Port declarations and the parameter forms of handlers |
+| [Commands](reference/commands.md) | Every `fw` command |
+| [Error messages](reference/errors.md) | Common error messages and their remedies |
+| [Development tools](reference/tools.md) | Quick reference for `fw scaffold` and fw editor |
+| [Debugging](reference/debugging.md) | Where to start, log files, gdb |
+| [Known limitations](reference/limits.md) | What is not possible yet |
+
+## Where to look
+
+| Goal | See |
+|---|---|
+| Create a new block | [Tutorial step 3](example/03-first-driver.md) (driver), [step 4](example/04-ekf.md) (algorithm); for the command, [fw scaffold](reference/tools.md#fw-scaffold) |
+| Add a port to an existing block | [Tutorial step 6, "Making Ekf accept corrections"](example/06-mapping.md#64-making-ekf-accept-corrections) |
+| Define parameters and adjust them while running | [Parameters](concepts/params.md), [tutorial step 9](example/09-options.md#93-adjusting-parameters-while-running) |
+| Define your own data types or messages | [Data types](concepts/types.md), [tutorial step 4](example/04-ekf.md#42-the-state-type-ekfstate) |
+| Share state among several blocks | [Shared resources](concepts/resources.md), [tutorial step 6](example/06-mapping.md) |
+| Store maps or other large tiled data | [Tiled maps: fw::TiledMap](concepts/tiled-map.md), [tutorial step 6](example/06-mapping.md) |
+| Run a long computation without blocking other blocks | [Long computations: computing outside the lock](concepts/resources.md#long-computations-computing-outside-the-lock), [Context and parallel computation](concepts/algorithm-function.md#context-and-parallel-computation) |
+| Communicate with existing ROS nodes | [Tutorial step 5](example/05-ros.md), [Boxes and the ROS boundary](concepts/boxes-ros.md) |
+| Put blocks in different processes | [Splitting into boxes](concepts/boxes-ros.md#splitting-into-boxes) |
+| Write mission flows | [Tutorial step 8](example/08-mission.md), [Behavior trees](concepts/behavior-tree.md) |
+| Read and write files, keep data across runs | [Files and URIs](concepts/files.md), [tutorial step 7](example/07-pose-graph.md) |
+| Observe data inside the graph | [tap](concepts/recording.md#tap), [verification in tutorial step 4](example/04-ekf.md#verification) |
+| Record, play back, replay from a recording | [Tutorial step 10](example/10-replay.md), [Recording, playback and replay](concepts/recording.md) |
+| Restart or stop a block automatically on error | [on_error](concepts/health.md#on_error-after-entering-error), [Priority and crash handling](concepts/boxes-ros.md#priority-and-crash-handling) |
+| Understand the statistics in the details panel | [Runtime statistics](concepts/tools-agent.md#runtime-statistics) |
+| A handler never runs; the build or check fails | [Debugging](reference/debugging.md), [Error messages](reference/errors.md) |
+| Look up a key of the graph file | [Graph file](reference/graph-file.md) |
+| Let Claude Code read this documentation | `fw docs --path`, [Commands](reference/commands.md) |

@@ -2,13 +2,13 @@
 
 # 9. 選項、tap 與執行時的觀察
 
-這一步完成後，圖設定了每個框的執行緒數、優先權與崩潰處理，指定了要錄製的資料，並用過執行時的幾個面板：統計、參數與崩潰清單。
+這一步完成後，圖設定了每個框的執行緒數、優先權與崩潰處理，指定了要錄製的資料，並使用過執行時的幾個面板：統計、參數與崩潰清單。
 
 畫布決定圖的**結構**；每個 block、框與資源的**選項**在文字模式填寫。
 
 ## 9.1 在文字模式補上選項
 
-按畫布右上角的按鈕切換到文字，補上下列內容。`reset`、`ros` 兩行的名稱與兩個資源的選項是前面幾步已經寫好的，這裡一併列出：
+按畫布右上角的按鈕切換至文字模式，補上下列內容。`reset`、`ros` 兩行的名稱與兩個資源的選項已在前面幾步寫入，此處一併列出：
 
 ```yaml
 cores: 8
@@ -54,7 +54,7 @@ taps:
 | `input_timeout: { gps: 2s }` | `gps` 超過 2 秒沒有資料時，`ekf` 的健康狀態轉為 degraded | [圖檔](../reference/graph-file.md) |
 | `on_crash: restart`、`restart_backoff` | 框崩潰後自動重啟 | [優先權與崩潰處理](../concepts/boxes-ros.md#優先權與崩潰處理) |
 | `priority: { nice: 10 }` | 調低 `io` 框的優先權 | [優先權與崩潰處理](../concepts/boxes-ros.md#優先權與崩潰處理) |
-| `tap_record: true` 與 `taps:` | 這個框要寫錄製檔，以及要錄下的輸出、資源、行為樹的 trace 與鍵 | [tap](../concepts/recording.md#tap) |
+| `tap_record: true` 與 `taps:` | 該框寫入錄製檔，以及要錄製的輸出、資源、行為樹的 trace 與鍵 | [tap](../concepts/recording.md#tap) |
 
 存檔後畫布與 Problems 面板在半秒內更新。圖檔與參數檔中不認得的鍵一律視為錯誤，並附上行列號與相近的名稱。完成的圖與範例專案的 [`graphs/nav_live.graph.yaml`](../../examples/ekf_nav/graphs/nav_live.graph.yaml) 等價，只有鍵的順序不同。
 
@@ -66,7 +66,7 @@ taps:
 
 ![nav 圖執行中，ekf 的詳情面板；每個輸出有 record 與 publish 兩個開關](../img/ui-run-details.png)
 
-每個輸出下方的 `record` 與 `publish` 是 tap 的開關：圖檔的 `taps:` 已經列出的項目預設勾選，其餘的可以在執行中臨時打開。終端機同時顯示各框的紀錄，例如 `input_timeout` 設定的 GPS 逾時（`config/sensors/gps.yaml` 的 `dropout_every` 讓 GPS 每兩分鐘中斷 3 秒）：
+每個輸出下方的 `record` 與 `publish` 是 tap 的開關：圖檔的 `taps:` 已經列出的項目預設勾選，其餘的可以在執行中臨時開啟。終端機同時顯示各框的紀錄，例如 `input_timeout` 設定的 GPS 逾時（`config/sensors/gps.yaml` 的 `dropout_every` 讓 GPS 每兩分鐘中斷 3 秒）：
 
 ```text
 [fw_container_est-1] [WARN] [est]: block 'ekf' reports degraded (input): no data on 'gps' for more than 2000.0 ms
@@ -81,31 +81,31 @@ taps:
 warning: 'ekf' (Ekf): ON_EOS is never called: ekf (ends) waits for ekf.on_reset waits for reset.call (calls), which never ends. To finish at the end of the data, run a graph without it (mode: job), or do the work in ON_DEACTIVATE
 ```
 
-這是預期的：EKF 提供的服務接到一個永不結束的 ROS service 入口，所以這張現場的圖沒有「資料結束」。下一步的離線評估會用到 `ON_EOS`。
+這是預期的結果：EKF 提供的服務接到一個永不結束的 ROS service 入口，因此這張現場的圖沒有「資料結束」。下一步的離線評估會使用 `ON_EOS`。
 
 ## 9.3 執行中調整參數
 
-參數檔存檔即生效，不需要重新啟動。也可以在終端機試用一個新值而暫時不寫回檔案：
+參數檔存檔即生效，不需要重新啟動。也可以在終端機試用新值而暫不寫回檔案：
 
 ```bash
 fw params set config://ekf.yaml#/r_gps 2.0
 ```
 
-尚未寫回檔案的修改會讓工具列出現 `N unsaved params`。按下後列出每個檔案、每個群組的舊值與新值：
+尚未寫回檔案的修改會讓工具列出現 `N unsaved params`。按下後列出每個檔案與群組的舊值與新值：
 
 ![參數面板：兩個檔案各有一筆尚未寫回的修改](../img/ui-params-panel.png)
 
-勾選檔案或群組後，**Commit** 把新值寫回 YAML 檔，**Discard** 放棄並讓執行中的值回到檔案的內容。完整的說明見[執行中調整參數](../concepts/params.md#執行中調整參數)。
+勾選檔案或群組後，**Commit** 將新值寫回 YAML 檔，**Discard** 放棄並讓執行中的值回到檔案的內容。完整的說明見[執行中調整參數](../concepts/params.md#執行中調整參數)。
 
-> **限制** 面板只處理已經提出的修改；提出新值要在終端機執行 `fw params set`，或直接編輯 YAML 檔。
+> **限制** 面板只處理已經提出的修改；提出新值須在終端機執行 `fw params set`，或直接編輯 YAML 檔。
 
 ## 9.4 崩潰與重啟
 
-把 `config/chaos.yaml` 改成 `crash_after_s: 12` 並存檔。`chaos` 在 12 秒後讓 `mission` 框崩潰，框依 `on_crash: restart` 重啟，如此反覆；其餘三個框持續 `active`。工具列出現 `N crashes`，列出每次崩潰的框、pid 與時間，原因要看終端機的輸出：
+將 `config/chaos.yaml` 改為 `crash_after_s: 12` 並存檔。`chaos` 在 12 秒後使 `mission` 框崩潰，框依 `on_crash: restart` 重啟，並重複此過程；其餘三個框持續 `active`。工具列出現 `N crashes`，列出每次崩潰的框、pid 與時間，原因須查看終端機的輸出：
 
 ![崩潰清單：mission 框的四次崩潰](../img/ui-crash-list.png)
 
-這就是分框的用途之一：一個框的崩潰不會波及其他框。看完後把 `crash_after_s` 改回 `0`。
+這是分框的用途之一：一個框的崩潰不會影響其他框。確認後將 `crash_after_s` 改回 `0`。
 
 ## 確認
 

@@ -2,17 +2,17 @@
 
 # 8. 任務：行為樹
 
-這一步完成後，機器人有一個以行為樹描述的任務：電量足夠時巡邏四個點，電量不足時去充電。任務在自己的行程框 `mission` 裡執行，速度命令發布在 `/nav/cmd_vel`。
+這一步完成後，機器人有一個以行為樹描述的任務：電量足夠時巡邏四個點，電量不足時前往充電。任務在自己的行程框 `mission` 裡執行，速度命令發布在 `/nav/cmd_vel`。
 
-行為樹在 fw 裡是一個 block（**behavior block**）：樹檔宣告的輸入與輸出就是它在大圖上的埠。樹的葉節點是以 C++ 寫的 **BT algorithm**，樹的結構寫在樹檔裡，語意比照 BehaviorTree.CPP 4。
+行為樹在 fw 裡是一個 block（**behavior block**）：樹檔宣告的輸入與輸出即為它在大圖上的埠。樹的葉節點是以 C++ 寫的 **BT algorithm**，樹的結構寫在樹檔裡，語意比照 BehaviorTree.CPP 4。
 
 ![第 8 步新增的部分：行程框 mission 裡的行為樹 mission 與 bat，以及它們連到的 ekf 與 ros](../img/ui-canvas-stage8.png)
 
-圖是編輯器的畫布，只畫這一步新增的 block 與它們連到的 `ekf`、`ros`。`ekf.pose` 是樹的輸入 `pose`；`bat` 與 `mission` 之間有兩條方向相反的連線（`bat.level` → `mission.battery`、`mission.charging` → `bat.charging`），畫成交叉的兩條線；`mission.cmd` 經 `ros` 發布為 `/nav/cmd_vel`。
+圖是編輯器的畫布，只畫這一步新增的 block 與它們連到的 `ekf`、`ros`。`ekf.pose` 是樹的輸入 `pose`；`bat` 與 `mission` 之間有兩條方向相反的連線（`bat.level` → `mission.battery`、`mission.charging` → `bat.charging`），即交叉的兩條線；`mission.cmd` 經 `ros` 發布為 `/nav/cmd_vel`。
 
 ## 8.1 電池
 
-模擬電池是一個一般的 algorithm：每 500 ms 依是否在充電增減電量。先做它的參數：**New block…**，種類 `parameters`，名稱 `MissionParams`，欄位 `drain_per_s` 與 `charge_per_s`（`double`，都不給預設值）。
+模擬電池是一個一般的 algorithm：每 500 ms 依是否在充電增減電量。先建立它的參數：**New block…**，種類 `parameters`，名稱 `MissionParams`，欄位 `drain_per_s` 與 `charge_per_s`（`double`，皆不指定預設值）。
 
 ```bash
 fw scaffold MissionParams --kind params --field drain_per_s:double --field charge_per_s:double
@@ -27,14 +27,14 @@ drain_per_s: 0.5
 charge_per_s: 5.0
 ```
 
-再做 block：**New block…**，種類 `algorithm`，名稱 `Battery`，參數 `ekf_nav::MissionParams`，輸入 `charging`：`fw/bool`（角色 `latest`），輸出 `level`：`fw/float64`，週期 `500ms`，寫成 class。
+再建立 block：**New block…**，種類 `algorithm`，名稱 `Battery`，參數 `ekf_nav::MissionParams`，輸入 `charging`：`fw/bool`（角色 `latest`），輸出 `level`：`fw/float64`，週期 `500ms`，寫成 class。
 
 ```bash
 fw scaffold Battery --kind algorithm --class --input params=ekf_nav::MissionParams:latest \
     --input charging=fw/bool:latest --output level=fw/float64 --period 500ms
 ```
 
-把內容換成 [`algorithms/Battery/Battery.cpp`](../../examples/ekf_nav/algorithms/Battery/Battery.cpp)。與骨架的差異只有本體，以及 `charging` 的 `INIT(false)`：還沒有人送出 `charging` 時視為沒有在充電。
+將內容替換為 [`algorithms/Battery/Battery.cpp`](../../examples/ekf_nav/algorithms/Battery/Battery.cpp)。與骨架的差異只有本體，以及 `charging` 的 `INIT(false)`：尚未有 block 送出 `charging` 時視為未在充電。
 
 ## 8.2 葉節點
 
@@ -46,13 +46,13 @@ fw scaffold Goal --kind type --field x:double=0 --field y:double=0
 
 葉節點有三種，對應 BehaviorTree.CPP 的三種節點：
 
-| 種類 | 何時用 | 本教學的葉節點 |
+| 種類 | 適用情況 | 本教學的葉節點 |
 |---|---|---|
-| condition | 立即回答成功或失敗，不改變任何東西 | `battery_ok` |
+| condition | 立即回傳成功或失敗，不改變任何狀態 | `battery_ok` |
 | action | 立即完成的動作 | `next_goal` |
 | stateful action | 需要跨多次 tick 才完成的動作，可以被中止 | `GoTo`、`Charge` |
 
-葉節點以樹分頁的 **New block…** 建立（下一節建立樹檔之後才有樹分頁；也可以先用下面的指令）。問答的形式與一般的 block 相同；condition 與 action 最後會問要寫成函式或 class（這裡都選函式），stateful action 一律是 class：
+葉節點以樹分頁的 **New block…** 建立（下一節建立樹檔之後才有樹分頁；也可以先使用下列指令）。問答的形式與一般的 block 相同；condition 與 action 最後會詢問要寫成函式或 class（此處皆選函式），stateful action 一律為 class：
 
 | | `battery_ok` | `next_goal` | `GoTo` | `Charge` |
 |---|---|---|---|---|
@@ -69,7 +69,7 @@ fw scaffold GoTo --kind bt_stateful --input pose=geometry_msgs/msg/PoseWithCovar
 fw scaffold Charge --kind bt_stateful --input level=fw/float64 --output charging=fw/bool
 ```
 
-stateful action 的骨架有三個處理函式：第一次 tick 時的 `start`、之後每次 tick 的 `running`，以及父節點不再需要它時的 `halted`：
+stateful action 的骨架有三個處理函式：首次 tick 時的 `start`、之後每次 tick 的 `running`，以及父節點不再需要它時的 `halted`：
 
 ```cpp
 FW_REGISTER_BT_ACTION_CLASS(GoTo,
@@ -80,9 +80,9 @@ FW_REGISTER_BT_ACTION_CLASS(GoTo,
     ON_HALTED(&GoTo::halted, USES("pose", "goal"), EMITS("cmd")));
 ```
 
-把四個檔案的內容換成範例專案的版本：[`battery_ok.cpp`](../../examples/ekf_nav/algorithms/battery_ok/battery_ok.cpp)、[`next_goal.cpp`](../../examples/ekf_nav/algorithms/next_goal/next_goal.cpp)、[`GoTo.cpp`](../../examples/ekf_nav/algorithms/GoTo/GoTo.cpp)、[`Charge.cpp`](../../examples/ekf_nav/algorithms/Charge/Charge.cpp)。`GoTo` 與 `Charge` 的 `halted` 不需要讀輸入，所以範例把 `ON_HALTED` 的 `USES` 拿掉了。葉節點的寫法見 [BT algorithm](../concepts/behavior-tree.md#bt-algorithm)。
+將四個檔案的內容替換為範例專案的版本：[`battery_ok.cpp`](../../examples/ekf_nav/algorithms/battery_ok/battery_ok.cpp)、[`next_goal.cpp`](../../examples/ekf_nav/algorithms/next_goal/next_goal.cpp)、[`GoTo.cpp`](../../examples/ekf_nav/algorithms/GoTo/GoTo.cpp)、[`Charge.cpp`](../../examples/ekf_nav/algorithms/Charge/Charge.cpp)。`GoTo` 與 `Charge` 的 `halted` 不需要讀取輸入，因此範例移除了 `ON_HALTED` 的 `USES`。葉節點的寫法見 [BT algorithm](../concepts/behavior-tree.md#bt-algorithm)。
 
-最後讓速度命令能夠對外發布。在 `algorithms/io/nav_ros.cpp` 加上 `#include <geometry_msgs/msg/twist.hpp>`，並為 `nav_ros_out` 加上第四個輸入：
+最後使速度命令能夠對外發布。在 `algorithms/io/nav_ros.cpp` 加上 `#include <geometry_msgs/msg/twist.hpp>`，並為 `nav_ros_out` 加上第四個輸入：
 
 ```cpp
            ("cmd", geometry_msgs::msg::Twist, trigger)));
@@ -98,22 +98,22 @@ FW_REGISTER_BT_ACTION_CLASS(GoTo,
 
 ![樹分頁的 Data 視圖：左側的 pose、battery 是樹的輸入，右側的 cmd、charging 是輸出](../img/ui-tree-data.png)
 
-樹的編輯都在這兩個視圖上進行，每一步直接寫入樹檔：
+樹的編輯皆在這兩個視圖上進行，每項操作直接寫入樹檔：
 
 | 操作 | 做法 | 寫入樹檔的內容（例） |
 |---|---|---|
-| 加入節點 | 在 Control 視圖，從面板把控制節點、decorator 或葉節點拖到兩個子節點之間；拖動途中會標出插入的位置。空的樹拖入的第一個節點成為根，放在畫布的任何位置都可以 | `- battery_ok: { name: battery_ok }` |
+| 加入節點 | 在 Control 視圖，從面板把控制節點、decorator 或葉節點拖到兩個子節點之間；拖動途中會標出插入的位置。空的樹拖入的第一個節點成為根，可放在畫布的任何位置 | `- battery_ok: { name: battery_ok }` |
 | 調換順序 | 拖動既有的節點到另一個位置；`Cmd+Z` 復原 | 子節點的順序 |
 | 增加樹的輸入 | 工具列的 **+ input**，依序詢問名稱、型別、`mode`（`trigger`、`latest`、`sync`、`wake`）；`trigger` 再問佇列深度，`latest` 再問初始值 | `battery: { type: fw/float64, mode: latest }` |
 | 增加樹的輸出 | 工具列的 **+ output**，詢問名稱與型別 | `charging: { type: fw/bool }` |
 | 把鍵接到葉節點的埠 | 在 Data 視圖，從鍵的端點拉線到葉節點的埠 | `level: "{battery}"` |
 | 修改鍵 | 在 Data 視圖點選一個鍵，在右上的面板修改名稱、角色、型別、`mode` 與初始值 | `inputs:`、`outputs:` 或 `blackboard:` 中對應的項目 |
 
-> **注意** 拖動節點到畫布邊緣時畫面會自動平移，樹可能整個移出視野；按左下角的 Fit view 回到全圖。
+> **注意** 拖動節點到畫布邊緣時畫面會自動平移，樹可能完全移出視野；按左下角的 Fit view 回到全圖。
 
-三個樹檔完成後的內容如下。也可以直接建立這三個檔案，再用樹分頁查看。在樹分頁上畫出來的檔案會多兩種內容，效果相同：每個節點多一個 `name:`（預設與節點種類同名），**+ input** 加入的輸入一定帶有 `mode:`。
+三個樹檔完成後的內容如下。也可以直接建立這三個檔案，再以樹分頁檢視。在樹分頁上建立的檔案會多出兩種內容，效果相同：每個節點多一個 `name:`（預設與節點種類同名），**+ input** 加入的輸入一定帶有 `mode:`。
 
-**`graphs/trees/patrol.tree.yaml`**：取下一個目標點，走過去；最多重試 3 次，每次限時 40 秒。
+**`graphs/trees/patrol.tree.yaml`**：取得下一個目標點並前往；最多重試 3 次，每次限時 40 秒。
 
 ```yaml
 version: 1
@@ -135,7 +135,7 @@ root:
               child: { GoTo: { pose: "{pose}", goal: "{goal}", cmd: "{cmd}" } }
 ```
 
-**`graphs/trees/dock.tree.yaml`**：等 1 秒，充電到滿。
+**`graphs/trees/dock.tree.yaml`**：等待 1 秒，充電至滿。
 
 ```yaml
 version: 1
@@ -150,7 +150,7 @@ root:
       - Charge: { level: "{level}", charging: "{charging}" }
 ```
 
-**`graphs/trees/mission.tree.yaml`**：電量在 20 以上時巡邏，否則充電。`ReactiveSequence` 每次 tick 都重新檢查 `battery_ok`，所以電量一低就會中止巡邏。
+**`graphs/trees/mission.tree.yaml`**：電量在 20 以上時巡邏，否則充電。`ReactiveSequence` 每次 tick 都重新檢查 `battery_ok`，因此電量一旦過低即會中止巡邏。
 
 ```yaml
 version: 1
@@ -170,7 +170,7 @@ root:
       - SubTree: { tree: trees/dock.tree.yaml, name: dock, level: "{battery}", charging: "{charging}" }
 ```
 
-`"{battery}"` 這種寫法把葉節點的埠接到樹的一個**鍵**；鍵可以是樹的輸入、輸出、`blackboard:` 宣告的變數，或只在樹內使用的鍵（如 `{goal}`）。主樹的 `pose` 是 `trigger`：每收到一筆位姿就 tick 一次。鍵與樹檔的完整說明見[鍵與埠](../concepts/behavior-tree.md#鍵與埠)與[樹檔](../concepts/behavior-tree.md#樹檔)。
+`"{battery}"` 這種寫法將葉節點的埠接到樹的一個**鍵**；鍵可以是樹的輸入、輸出、`blackboard:` 宣告的變數，或只在樹內使用的鍵（如 `{goal}`）。主樹的 `pose` 是 `trigger`：每收到一筆位姿就 tick 一次。鍵與樹檔的完整說明見[鍵與埠](../concepts/behavior-tree.md#鍵與埠)與[樹檔](../concepts/behavior-tree.md#樹檔)。
 
 ## 8.4 放上圖
 
@@ -200,23 +200,23 @@ edges:
 
 ## 8.5 一個會崩潰的 block
 
-下一步要示範行程框崩潰後自動重啟，所以先在 `mission` 框放一個可以設定為「若干秒後崩潰」的 block。**New block…**：參數 `ChaosParams`（欄位 `crash_after_s`：`double`，`0`），再建立 algorithm `Chaos`（參數 `ekf_nav::ChaosParams`，沒有輸入與輸出，週期 `1s`，class）。
+下一步將示範行程框崩潰後自動重啟，因此先在 `mission` 框放置一個可以設定為「若干秒後崩潰」的 block。**New block…**：參數 `ChaosParams`（欄位 `crash_after_s`：`double`，`0`），再建立 algorithm `Chaos`（參數 `ekf_nav::ChaosParams`，沒有輸入與輸出，週期 `1s`，class）。
 
 ```bash
 fw scaffold ChaosParams --kind params --field crash_after_s:double=0
 fw scaffold Chaos --kind algorithm --class --input params=ekf_nav::ChaosParams:latest --period 1s
 ```
 
-把內容換成 [`algorithms/Chaos/Chaos.cpp`](../../examples/ekf_nav/algorithms/Chaos/Chaos.cpp)，建立只有一行 `crash_after_s: 0` 的 `config/chaos.yaml`，建置後把 `Chaos` 拖進 `mission`，命名為 `chaos`，`params` 接上 `config://chaos.yaml`。`0` 表示永不崩潰。
+將內容替換為 [`algorithms/Chaos/Chaos.cpp`](../../examples/ekf_nav/algorithms/Chaos/Chaos.cpp)，建立只有一行 `crash_after_s: 0` 的 `config/chaos.yaml`，建置後把 `Chaos` 拖進 `mission`，命名為 `chaos`，`params` 接上 `config://chaos.yaml`。`0` 表示永不崩潰。
 
 ## 確認
 
-工具列此時有幾項 warning：除了上一步的 `ON_EOS`，還有 `the boxes need 9 threads together, more than the 8 cores of this machine`（核心數依機器而異）。四個框各用預設的執行緒數，加起來超過了這台機器的核心；[下一步](09-options.md)為每個框設定 `workers` 之後就會消失，現在不影響執行。
+工具列此時有幾項 warning：除了上一步的 `ON_EOS`，還有 `the boxes need 9 threads together, more than the 8 cores of this machine`（核心數依機器而異）。四個框各使用預設的執行緒數，合計超過這台機器的核心數；[下一步](09-options.md)為每個框設定 `workers` 之後即會消失，目前不影響執行。
 
 按 **Run**。四個框都顯示 `active`。
 
 - `ros2 topic echo /nav/cmd_vel` 在巡邏時有 `linear.x: 1.0` 的命令。
-- 在大圖上雙擊 `mission`，開啟的樹分頁會綁定到這個執行中的實例（分頁標題 `mission.tree.yaml — mission`）。節點依狀態著色，右側的 **Keys** 列出每個鍵目前的值與寫入次數；電量降到 20 以下時，可以看到執行從 `patrol` 切到 `dock`：
+- 在大圖上雙擊 `mission`，開啟的樹分頁會綁定到這個執行中的實例（分頁標題 `mission.tree.yaml — mission`）。節點依狀態著色，右側的 **Keys** 列出每個鍵目前的值與寫入次數；電量降到 20 以下時，可以觀察到執行從 `patrol` 切換至 `dock`：
 
 ![綁定到執行中實例的樹分頁；右側是各個鍵的即時內容](../img/ui-tree-live.png)
 

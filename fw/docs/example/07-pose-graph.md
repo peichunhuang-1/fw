@@ -6,7 +6,7 @@
 
 ![第 7 步新增的部分：kfr、pg、opt、tfm、tf 與共享資源 graph，以及它們連到的 ekf](../img/ui-canvas-stage7.png)
 
-圖是編輯器的畫布，只畫這一步新增的 block 與它們連到的 `ekf`；`ekf.last` 與 `state://`、`out://` 的連線在 [7.5](#75-放上圖) 才加，圖中省略。`ekf.state` 同時送給 `kfr` 與 `tfm`。`pg` 與 `opt` 之間有兩條方向相反的連線（`pg.problem` → `opt.problem`、`opt.result` → `pg.result`），畫成圖中交叉的兩條線，這就是環。`graph` 是共享資源，在 7.5 設定存到 `data://`；`tfm.tf` 經 `tf` 發布為 `/tf`。
+圖是編輯器的畫布，只畫這一步新增的 block 與它們連到的 `ekf`；`ekf.last` 與 `state://`、`out://` 的連線在 [7.5](#75-放上圖) 才加入，圖中省略。`ekf.state` 同時送給 `kfr` 與 `tfm`。`pg` 與 `opt` 之間有兩條方向相反的連線（`pg.problem` → `opt.problem`、`opt.result` → `pg.result`），即圖中交叉的兩條線，這構成一個環。`graph` 是共享資源，在 7.5 設定存到 `data://`；`tfm.tf` 經 `tf` 發布為 `/tf`。
 
 ## 7.1 型別與參數
 
@@ -31,7 +31,7 @@ min_dist: 1.0
 loop_every: 40
 ```
 
-**型別**含有容器，手寫成 [`types/pose_graph.hpp`](../../examples/ekf_nav/types/pose_graph.hpp) 與 [`types/pose_graph.cpp`](../../examples/ekf_nav/types/pose_graph.cpp)。標頭宣告四個型別：關鍵幀 `KeyPose`、最佳化的輸入 `LoopProblem` 與輸出 `LoopResult`，以及資源 `PoseGraph`。`PoseGraph` 另外宣告兩個函式，框架就能把它存檔與載入：
+**型別**含有容器，手寫成 [`types/pose_graph.hpp`](../../examples/ekf_nav/types/pose_graph.hpp) 與 [`types/pose_graph.cpp`](../../examples/ekf_nav/types/pose_graph.cpp)。標頭宣告四個型別：關鍵幀 `KeyPose`、最佳化的輸入 `LoopProblem` 與輸出 `LoopResult`，以及資源 `PoseGraph`。`PoseGraph` 另外宣告兩個函式，使框架能將其存檔與載入：
 
 ```cpp
 struct PoseGraph {
@@ -54,9 +54,9 @@ void fw_load(PoseGraph& g, const std::filesystem::path& file);
 | Add a resource | | `graph`：`ekf_nav/PoseGraph`，`write` | | |
 | Add an output | `kf`：`ekf_nav/KeyPose` | `problem`：`ekf_nav/LoopProblem` | `result`：`ekf_nav/LoopResult` | `tf`：`geometry_msgs/msg/TransformStamped` |
 | 輸入的角色 | `state`：`trigger` | `kf`、`result` 都是 `trigger` | | |
-| 函式或 class | class（要記住上一個關鍵幀） | class（兩個觸發來源） | 函式 | 函式 |
+| 函式或 class | class（須保存上一個關鍵幀） | class（兩個觸發來源） | 函式 | 函式 |
 
-參數也算一個輸入，所以 `Keyframer` 雖然只有一個資料輸入，問答仍會詢問 `state` 的角色。只有一個觸發來源時，問答會詢問要寫成函式或 class：需要在兩次執行之間保留狀態時選 class。
+參數也視為一個輸入，因此 `Keyframer` 雖然只有一個資料輸入，問答仍會詢問 `state` 的角色。只有一個觸發來源時，問答會詢問要寫成函式或 class：需要在兩次執行之間保留狀態時選 class。
 
 ```bash
 fw scaffold Keyframer --kind algorithm --class --input state=ekf_nav/EkfState:trigger \
@@ -68,16 +68,16 @@ fw scaffold optimize --kind algorithm --input problem=ekf_nav/LoopProblem:trigge
 fw scaffold tf_maker --kind algorithm --input state=ekf_nav/EkfState:trigger --output tf=geometry_msgs/msg/TransformStamped
 ```
 
-把內容換成範例專案的版本：
+將內容替換為範例專案的版本：
 
 | 檔案 | 手寫加入的部分 |
 |---|---|
 | [`Keyframer.cpp`](../../examples/ekf_nav/algorithms/Keyframer/Keyframer.cpp) | 輸出改為 `fw::Optional`：移動不足 `min_dist` 時不送出；`state` 的 `QUEUE(4, drop_oldest)`、`kf` 的 `STREAM(64)` |
-| [`PoseGraphBlock.cpp`](../../examples/ekf_nav/algorithms/PoseGraphBlock/PoseGraphBlock.cpp) | `on_kf` 才送出 `problem`，`on_result` 不送出任何東西；`result` 的 `QUEUE(4, drop_oldest)` |
+| [`PoseGraphBlock.cpp`](../../examples/ekf_nav/algorithms/PoseGraphBlock/PoseGraphBlock.cpp) | `on_kf` 才送出 `problem`，`on_result` 不送出任何輸出；`result` 的 `QUEUE(4, drop_oldest)` |
 | [`optimize.cpp`](../../examples/ekf_nav/algorithms/optimize/optimize.cpp) | 多一個 `fw::Context&` 參數與 `OPTIONS(THREADS(2))`，以 `fw::parallel_for` 平行運算；`problem` 的 `QUEUE(1, drop_oldest)` |
 | [`tf_maker.cpp`](../../examples/ekf_nav/algorithms/tf_maker/tf_maker.cpp) | `state` 的 `QUEUE(2, drop_oldest)` |
 
-這三個 block 示範的是**鎖外計算**：最佳化要花很久，不能在持有 `graph` 的鎖時進行。`PoseGraphBlock::on_kf` 在鎖內把需要的位姿複製成一份 `LoopProblem` 送出；`optimize` 不碰資源，在鎖外計算；結果回到 `PoseGraphBlock::on_result`，再取得鎖把它合併回去。期間位姿圖可能已經增長，所以合併時以 id 對應。完整的說明見[長時間運算：鎖外計算](../concepts/resources.md#長時間運算鎖外計算)，平行運算見 [Context 與平行運算](../concepts/algorithm-function.md#context-與平行運算)。
+這三個 block 示範**鎖外計算**：最佳化耗時較長，不能在持有 `graph` 的鎖時進行。`PoseGraphBlock::on_kf` 在鎖內將需要的位姿複製為一份 `LoopProblem` 送出；`optimize` 不存取資源，在鎖外計算；結果回到 `PoseGraphBlock::on_result`，再取得鎖將其合併回去。這段期間位姿圖可能已經增長，因此合併時以 id 對應。完整的說明見[長時間運算：鎖外計算](../concepts/resources.md#長時間運算鎖外計算)，平行運算見 [Context 與平行運算](../concepts/algorithm-function.md#context-與平行運算)。
 
 ## 7.3 TF 的輸出
 
@@ -94,7 +94,7 @@ FW_REGISTER_TF_OUTPUT(nav_tf, INPUTS(("base", geometry_msgs::msg::TransformStamp
 
 ## 7.4 讓 Ekf 記得上一次的位置
 
-`state://` 是一種跨執行保留一筆資料的檔案：寫進去的最後一筆，下一次啟動時可以讀回來。讓 EKF 在啟動時讀取它，並在資料結束時印出統計。在 `algorithms/Ekf/Ekf.cpp`：
+`state://` 是一種跨執行保留一筆資料的檔案：最後寫入的一筆可在下一次啟動時讀回。讓 EKF 在啟動時讀取它，並在資料結束時印出統計。在 `algorithms/Ekf/Ekf.cpp`：
 
 ```cpp
 #include <cstdio>                            // with the other includes
@@ -147,11 +147,11 @@ FW_REGISTER_ALGORITHM_CLASS(Ekf,
 
 1. 把四個 algorithm 拖進 `est`，命名為 `kfr`、`pg`、`opt`、`tfm`；把 `nav_tf` 拖進 `io`，命名為 `tf`（TF 輸出不問 topic）。
 2. 把面板 `resource` 一組的 `ekf_nav/PoseGraph` 拖進 `est`，改名 `graph`，拉到 `pg.graph`。
-3. `kfr.params` 接上 `config://keyframe.yaml`。`pg.params` 要接同一個檔案：在它上面選 **Connect a URI...**，清單會列出圖上已有的 URI，選 `config://keyframe.yaml`，連線就接到畫布上既有的節點。
+3. `kfr.params` 接上 `config://keyframe.yaml`。`pg.params` 要接同一個檔案：在它上面選 **Connect a URI...**，清單會列出圖上已有的 URI，選 `config://keyframe.yaml`，連線即接到畫布上既有的節點。
 4. 拉線：`ekf.state` → `kfr.state` 與 `tfm.state`、`kfr.kf` → `pg.kf`、`pg.problem` → `opt.problem`、`opt.result` → `pg.result`、`tfm.tf` → `tf.base`。
 5. **檔案。** 在 `ekf.last` 上選 **Connect a URI...**，輸入 `state://last_pose`。在輸出 `ekf.pose` 上以同樣的方式接上 `state://last_pose`（寫入）與 `out://traj/live-{start}.mcap`。
 
-`out://` 對應專案的 `out/` 資料夾，檔名中的 `{start}` 會換成啟動的時間；任何 `.msg` 型別的輸出接到 `.mcap` 檔就會被記錄。這些前綴見[檔案與 URI](../concepts/files.md)。
+`out://` 對應專案的 `out/` 資料夾，檔名中的 `{start}` 會換成啟動的時間；任何 `.msg` 型別的輸出接到 `.mcap` 檔即會被記錄。這些前綴見[檔案與 URI](../concepts/files.md)。
 
 圖檔新增的部分：
 
@@ -182,7 +182,7 @@ edges:
 
 `graph` 那一行的 `store:` 等選項在文字模式補上：資源在啟動時從 `data://graph/graph.txt` 載入、停止時存回，檔案不存在時建立，開啟前留備份並保留最近 3 份。
 
-這裡又有一個環（`pg.problem` → `opt` → `pg.result`）。它成立的理由與上一步不同：`on_result` 沒有 `EMITS`，所以環到它就結束。
+此處又有一個環（`pg.problem` → `opt` → `pg.result`）。它成立的理由與上一步不同：`on_result` 沒有 `EMITS`，因此環止於該處。
 
 ## 確認
 

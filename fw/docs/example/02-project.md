@@ -2,7 +2,7 @@
 
 # 2. 建立專案與第一次執行
 
-這一步完成後，有一個名為 `ekf_nav` 的空專案，建置過一次，並在畫布上執行過它內附的範例圖。
+這一步完成後，將有一個名為 `ekf_nav` 的空專案：已建置一次，並已在畫布上執行其內附的範例圖。
 
 ## 建立專案
 
@@ -10,7 +10,7 @@
 
 ![建立專案後，右下角提示 Reopen in Container](../img/ui-new-project.png)
 
-按 **Reopen in Container**。第一次會依 `.devcontainer/Dockerfile` 建立容器，完成後左下角顯示 `Dev Container: ekf_nav`，兩個擴充功能已經安裝在容器內。
+按 **Reopen in Container**。首次會依 `.devcontainer/Dockerfile` 建立容器，完成後左下角顯示 `Dev Container: ekf_nav`，兩個擴充功能已經安裝在容器內。
 
 不使用介面時，以下列指令建立專案，再用 VS Code 開啟並選擇 **Reopen in Container**：
 
@@ -19,7 +19,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work fw-humble:0.
 code ekf_nav
 ```
 
-只想使用終端機時，以下列指令進入容器，參數與專案的 `devcontainer.json` 一致：
+只使用終端機時，以下列指令進入容器，參數與專案的 `devcontainer.json` 一致：
 
 ```bash
 docker run --rm -it --network=host --ipc=host --cap-add=SYS_NICE --cap-add=SYS_PTRACE --ulimit rtprio=99 \
@@ -32,6 +32,7 @@ docker run --rm -it --network=host --ipc=host --cap-add=SYS_NICE --cap-add=SYS_P
 ekf_nav/
 ├── package.xml, CMakeLists.txt
 ├── .devcontainer/
+├── .claude/skills/fw/SKILL.md                          Claude Code 的 skill（fw docs）
 ├── drivers/example_count/, drivers/example_pulse/      範例的兩個 driver
 ├── algorithms/example/example_print.cpp                範例的 algorithm
 ├── types/, params/                                     空的
@@ -39,7 +40,7 @@ ekf_nav/
 └── graphs/example.graph.yaml, example_job.graph.yaml   兩張範例圖
 ```
 
-專案就是一個 `ament_cmake` package，資料夾本身即 colcon 工作區。`CMakeLists.txt` 裡只有一行 `fw_add_blocks()`，它會收集 `drivers/`、`algorithms/`、`types/`、`params/` 之下所有的 `.cpp`，所以之後新增檔案都不需要修改 CMake。各資料夾的用途見[專案的結構與建置](../concepts/project.md)。
+專案是一個 `ament_cmake` package，資料夾本身即 colcon 工作區。`CMakeLists.txt` 裡只有一行 `fw_add_blocks()`，它會收集 `drivers/`、`algorithms/`、`types/`、`params/` 之下所有的 `.cpp`，因此之後新增檔案都不需要修改 CMake。各資料夾的用途見[專案的結構與建置](../concepts/project.md)。
 
 ## 第一次建置
 
@@ -67,7 +68,7 @@ colcon build && source install/setup.bash
 
 終端機每 500 ms 出現一行 `example_print: 1 -> 2`。按 **Stop**，框依序停用後工具列回到 `Run`。
 
-在終端機做同一件事：
+在終端機執行相同的操作：
 
 ```bash
 fw check graphs/example.graph.yaml
@@ -81,7 +82,7 @@ fw launch graphs/example.graph.yaml      # Ctrl-C 停止
 - `fw check graphs/example.graph.yaml` 印出 `ok (1 box(es), 2 block(s))`，沒有 `error`。
 - 執行時終端機持續印出 `example_print: ...`。
 
-範例的三個 block 之後不會用到。它們留著不影響後面的步驟；要刪除時，把 `drivers/example_count/`、`drivers/example_pulse/`、`algorithms/example/` 與兩張範例圖一起刪掉，再建置一次。
+範例的三個 block 之後不會使用。保留它們不影響後續步驟；若要刪除，將 `drivers/example_count/`、`drivers/example_pulse/`、`algorithms/example/` 與兩張範例圖一併刪除後再建置一次。
 
 ---
 

@@ -62,13 +62,13 @@ find_package(sensor_msgs REQUIRED)
 fw_add_blocks(LIBRARIES fw::ros ${sensor_msgs_TARGETS})
 ```
 
-要使用 `_TARGETS` 而非 `_LIBRARIES`，前者才帶有標頭檔的路徑。
+應使用 `_TARGETS` 而非 `_LIBRARIES`，只有前者帶有標頭檔路徑。
 
 框架另外提供一組與常用訊息對應的型別（`fw::Imu`、`fw::Pose`、`fw::Image` 等，標頭檔在 `fw/ros/msgs/`），在框內使用較方便，跨框時仍是官方的訊息。`fw::Image` 內含 `cv::Mat`。這些型別的時間戳記存於信封，以 `Msg<T>::stamp()` 讀取。型別 ID 的大小寫有別：`fw/int32` 是 `std::int32_t`，`fw/Int32` 是對應 `std_msgs/msg/Int32` 的 `fw::Int32`，兩者不能互接。
 
 ## 自訂訊息
 
-`ekf_nav` 要對外發布 EKF 的狀態摘要，沒有現成的訊息可用，於是自行定義：
+`ekf_nav` 需要對外發布 EKF 的狀態摘要，由於沒有現成的訊息可用，因此自行定義：
 
 **`msg/EkfStatus.msg`**
 
@@ -109,7 +109,7 @@ fw_add_blocks(LIBRARIES
 
 ## VIEW
 
-佔據格地圖 `ekf_nav::Grid` 無法也不值得整份序列化，但希望在錄製檔中看到它的概況。`VIEW` 為行程內型別指定一個單向的轉換函式，把它轉成一個訊息：
+佔據格地圖 `ekf_nav::Grid` 不適合整份序列化，但仍需要在錄製檔中呈現其概況。`VIEW` 為行程內型別指定一個單向的轉換函式，把它轉成一個訊息：
 
 ```cpp
 void grid_summary(const Grid& g, ekf_nav::msg::GridSummary& out);   // tiles, cells_hit, version
@@ -137,4 +137,4 @@ struct rclcpp::TypeAdapter<Celsius, std_msgs::msg::Float64> {
 FW_REGISTER_TYPE(Celsius, "learn/Celsius", std_msgs::msg::Float64)
 ```
 
-只有當型別確實是該訊息的另一種表示法時才適合這樣做，`fw::Image` 之於 `sensor_msgs/msg/Image` 即是一例。不應把不相干的資料硬套到某個現成的訊息上，否則 `ros2 topic echo` 與 RViz 會把它解讀成別的東西。
+只有當型別確實是該訊息的另一種表示法時才適合這樣做，`fw::Image` 之於 `sensor_msgs/msg/Image` 即是一例。不應將不相干的資料套用於現成的訊息，否則 `ros2 topic echo` 與 RViz 會將其解讀為其他內容。

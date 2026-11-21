@@ -4,12 +4,13 @@
 
 ## 專案的結構
 
-一個 fw 專案就是一個 `ament_cmake` package，專案資料夾本身即 colcon 工作區。各資料夾的用途是固定的，不需要另外的設定檔：
+一個 fw 專案是一個 `ament_cmake` package，專案資料夾本身即 colcon 工作區。各資料夾的用途是固定的，不需要另外的設定檔：
 
 ```text
 demo/
 ├── package.xml, CMakeLists.txt
 ├── .devcontainer/                 開發容器的設定；硬體裝置加在 runArgs
+├── .claude/skills/fw/SKILL.md     Claude Code 的 skill（指向 fw docs --path）
 ├── drivers/<name>/                driver
 ├── algorithms/                    algorithm，子資料夾可自由安排
 ├── types/, params/                自訂型別、參數結構
@@ -26,7 +27,7 @@ demo/
 - 所有檔案編進同一個函式庫，處理函式應放在匿名 `namespace` 內，以免不同檔案的同名函式互相衝突。
 - block 的註冊名稱在整個專案內必須唯一。重複時建置的最後一步會失敗，訊息為 `duplicate block name`。
 - `#include` 的路徑從專案根目錄起算，例如 `#include "types/ekf_state.hpp"`。
-- 放在其他資料夾（慣例為 `libs/`）的程式碼不會被收集，需要自行撰寫 CMake，再以 `fw_add_blocks(LIBRARIES ...)` 連結。建議把與 fw 無關的演算法核心放在這裡，block 只作為薄薄的一層轉接；這樣核心可以單獨測試，也容易跟隨上游更新。靜態函式庫要設定 `POSITION_INDEPENDENT_CODE ON`，否則連結時會出現 `recompile with -fPIC`。
+- 放在其他資料夾（慣例為 `libs/`）的程式碼不會被收集，需要自行撰寫 CMake，再以 `fw_add_blocks(LIBRARIES ...)` 連結。建議將與 fw 無關的演算法核心置於此處，block 僅作為一層轉接；核心因而可以單獨測試，也易於跟隨上游更新。靜態函式庫要設定 `POSITION_INDEPENDENT_CODE ON`，否則連結時會出現 `recompile with -fPIC`。
 
 ## 建置與執行
 
@@ -41,7 +42,7 @@ fw launch graphs/example.graph.yaml      # Ctrl-C 停止
 
 畫面上每 500 ms 出現一行 `example_print: 1 -> 2`。另一張圖 `example_job.graph.yaml` 會自行結束：數到 20 之後印出 `done after 20 value(s)`，結束碼為 0。
 
-開發時反覆進行的就是這四個步驟。三種檔案各自對應不同的動作：
+開發即反覆進行這四個步驟。三種檔案的修改各自對應不同的動作：
 
 | 修改的內容 | 所在位置 | 修改後 |
 |---|---|---|
@@ -49,6 +50,14 @@ fw launch graphs/example.graph.yaml      # Ctrl-C 停止
 | 連線、分框、執行緒數 | `graphs/*.graph.yaml` | 重新 `fw launch` |
 | 參數的值 | `config/*.yaml` | 存檔即生效，不需重啟 |
 
-`fw check` 只檢查不執行，會指出圖檔中的錯誤與可疑之處；`fw launch` 啟動前也會做同一套檢查。圖檔與參數檔中不認得的鍵一律視為錯誤，並附上行列號與相近的名稱，不會被默默忽略。
+`fw check` 只檢查不執行，會指出圖檔中的錯誤與可疑之處；`fw launch` 啟動前也會做同一套檢查。圖檔與參數檔中不認得的鍵一律視為錯誤，並附上行列號與相近的名稱，不會被忽略。
+
+框架升級之後（換了新的基底映像），專案要以新版本重新建置：先刪除 `build install log`，再 `colcon build`。以舊版標頭建置的函式庫會在載入時被拒絕，不會在執行中出錯：
+
+```text
+cannot load '.../libekf_nav_blocks.so': built against fw ABI 9, the framework is ABI 10; rebuild it with this framework version (...)
+```
+
+框架以固定的工具鏈發布（Humble、Ubuntu 22.04、GCC 11，arm64 與 amd64 各自建置），block 與框架必須以同一版本、同一架構建置。
 
 `colcon build` 偶爾顯示 `1 package had stderr output`，內容若只有 `GLOB mismatch!`，表示偵測到新增的檔案，可以忽略。

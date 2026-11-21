@@ -1,8 +1,10 @@
-# fw 介面改進計畫
+# 附錄 F：介面改進計畫
 
-> 狀態：2026-11-14 提出並依討論改寫；第一批已實作（見 1.1），定案的規則在 `robot-framework-plan.md` §6「介面改進第一批」。其餘各項還沒有決定。
+> fw 框架計畫 · [目錄](README.md)
+
+> 狀態：2026-11-14 提出並依討論改寫；第一、二批已實作（見 1.1），定案的規則在 §6「介面改進第一批」「介面改進第二批」（[06-milestones-m1-m8.md](06-milestones-m1-m8.md)）。其餘各項還沒有決定。
 > 來源：撰寫教學「以介面建立專案」一章時（當時為 `fw/docs/tutorial.md` 第 3 章，2026-11-15 起是 `fw/docs/example/` 的範例教學），以使用者的角度把 `ekf_nav` 從空資料夾做到可執行，途中遇到的不便；之後對照 `fw/editor`、`fw/viewer` 的程式逐項核對。
-> 設計規則與里程碑見 `robot-framework-plan.md`；本文件只記介面的缺口與建議，定案後的規則要寫回該文件的 §4.9。
+> 本附錄原為獨立的 `fw-ui-improvement-plan.md`，2026-11-20 併入框架計畫。這裡只記介面的缺口與建議，定案後的規則要寫回 §4.9（[04-09-editor.md](04-09-editor.md)）。
 
 ## 1. 目標與範圍
 
@@ -119,7 +121,7 @@ viewer 已經有的：每個行為樹 block 一條軌道（啟動區段、tick �
 | B19 | 游標在起點時訊息面板只寫 `nothing recorded by the cursor`，沒有任何欄位，也就沒有 `plot` 按鈕，看起來像這個 topic 不能畫曲線 | `viewer/webview/panels.tsx` 的 `MessagePanel` | 這個狀態下加一個「跳到第一筆（+x.xxx s）」的按鈕；channel 的起始時間頁面已經有（`ChannelView.start`）|
 | D4 | 沒有存過版面的 session 打開後，時間軸下面只有一列 `Panels` 工具列；要先在下拉選單選 topic 再按種類 | `panels.tsx` 的 `PanelArea` | 時間軸上 channel 軌道的名稱可以點，點了就開該 topic 的面板（種類取 `kindsFor` 的第一個）。沒有任何面板時在該區顯示一行提示 |
 | D5 | 沒有行為樹的 session 不能步進：`◀ tick`、`tick ▶` 只跟著行為樹 block，沒有 block 時是停用的。讀程式得知，未實際操作 | `viewer/webview/main.tsx` 的 `controls` | 步進的對象可以選一個 channel，逐筆訊息前進 |
-| B15 | Run 之後要到 fw recordings 裡找最新的一筆，才知道這次錄到哪裡（即 `robot-framework-plan.md` §8 的 U2）| 編輯器的工具列；viewer 已有 `fw.viewer.openLive` 命令 | 工具列的 `Running` 旁放「Live」，以這張圖呼叫該命令。停止後的 session 連結依 U2 的結論 |
+| B15 | Run 之後要到 fw recordings 裡找最新的一筆，才知道這次錄到哪裡（即 §8 的 U2）| 編輯器的工具列；viewer 已有 `fw.viewer.openLive` 命令 | 工具列的 `Running` 旁放「Live」，以這張圖呼叫該命令。停止後的 session 連結依 U2 的結論 |
 | C1 | 軌道名稱欄固定 190px，多個檔案時名稱後面還接檔名，疊到時間軸上 | `main.tsx` 的 `LABEL`、`channelLane` | 超出的部分截斷；完整名稱與檔名本來就在 tooltip |
 | C2 | 開啟還在錄的 session 時，每個檔案一行警示色的 `read up to where it is cut off`，預期中的狀況卻像錯誤 | `main.tsx` 的 `init.errors` | 未完成的檔案合併成一行「還在錄製」|
 | C3 | 樹狀態列在第一個 tick 顯示 `+-0.000 s` | `main.tsx` 的 `StateTable`：正號是寫死的 | 負值不加正號 |
@@ -147,7 +149,7 @@ viewer 已經有的：每個行為樹 block 一條軌道（啟動區段、tick �
 4. **第 3 層的 B19、D4、B15**。
 5. 其餘隨手處理；B10（自動排版）單獨評估；B9、B20、C6 先用真的滑鼠確認。
 
-每一項動工前照 `robot-framework-plan.md` §0.5 的方式進行：先列出要定的規則，定案後寫入 §4.9，再實作。
+每一項動工前照 §0.5（[README.md](README.md)）的方式進行：先列出要定的規則，定案後寫入 §4.9，再實作。
 
 ## 8. 教學截圖的重製
 

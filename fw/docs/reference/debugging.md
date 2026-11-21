@@ -10,12 +10,12 @@
 | 找不到 block | 是否已重新建置並 `source install/setup.bash`；以 `fw manifest` 列出所有已知的 block |
 | block 沒有被呼叫 | 它用到的 `latest` 埠是否從未收到資料（[latest 埠](../concepts/algorithm-function.md#latest-埠)）；`sync` 的各路時間戳記是否對得上 |
 | 資料變少 | 佇列深度，預設只有 1（[佇列](../concepts/algorithm-function.md#佇列)）；詳情面板中的丟棄筆數 |
-| 內部的值不正確 | 開啟 tap 後以 `ros2 topic echo /fw/tap/...` 觀察；或在 block 中 `printf`，記得 `fflush(stdout)` |
+| 內部的值不正確 | 開啟 tap 後以 `ros2 topic echo /fw/tap/...` 觀察；或在 block 中以 `printf` 輸出，並呼叫 `fflush(stdout)` |
 | 健康狀態異常 | `ros2 topic echo /diagnostics` |
 | 修改參數沒有效果 | 該參數是否只在 `ON_CONFIGURE` 使用；`fw params diff` 是否有暫存的修改 |
 | `ON_EOS` 沒有被呼叫 | 上游是否真的會結束。Ctrl-C 不是資料結束 |
 | job 不結束 | 是否有 driver 未呼叫 `ctx.eos()`，或圖上接有 ROS 輸入 |
-| Ctrl-C 後很久才停止 | driver 是否卡在沒有逾時的讀取上 |
+| Ctrl-C 後很久才停止 | driver 是否阻塞於沒有逾時的讀取 |
 | 行程消失 | 結束碼、崩潰紀錄、gdb（見下） |
 | 樹沒有輸出 | 葉節點必要的輸入是否一直沒有值；統計中的 `missing_input` |
 | 樹的根節點停在 RUNNING | 是否有新的資料引發 tick（[樹檔](../concepts/behavior-tree.md#樹檔)） |
@@ -50,7 +50,7 @@
    sudo gdb -q -p "$(pgrep -f -- '--child.*--box est' | head -1)" -ex 'handle SIGPIPE nostop' -ex continue
    ```
 
-不要以 gdb 直接啟動 `fw_container`：外層會 fork 出內層，gdb 結束後內層仍留在背景。基底映像中的框架是 Release 建置，框架內部只看得到函式名稱，沒有行號。
+不要以 gdb 直接啟動 `fw_container`：外層會 fork 出內層，gdb 結束後內層仍留在背景。基底映像中的框架是 Release 建置，框架內部只能看到函式名稱，沒有行號。
 
 ## 回報問題
 

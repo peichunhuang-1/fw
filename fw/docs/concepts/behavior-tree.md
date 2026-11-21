@@ -2,11 +2,11 @@
 
 # 行為樹
 
-任務層級的流程，例如先檢查條件、失敗時改做另一件事、執行到一半可以中止、逾時與重試，若以一般的 block 與連線表達，很快就會難以維護。fw 以**行為樹**處理這類流程：流程寫在一個樹檔中，樹的葉節點是一小段 C++，整棵樹在圖上是一個 block，稱為 behavior block。節點的語意比照 BehaviorTree.CPP 4.11（以下稱 BT.CPP），熟悉它的讀者可以直接沿用既有的知識。
+任務層級的流程，例如先檢查條件、失敗時改做另一件事、執行到一半可以中止、逾時與重試，若以一般的 block 與連線表達，將迅速變得難以維護。fw 以**行為樹**處理這類流程：流程寫在一個樹檔中，樹的葉節點是一小段 C++，整棵樹在圖上是一個 block，稱為 behavior block。節點的語意比照 BehaviorTree.CPP 4.11（以下稱 BT.CPP），熟悉它的讀者可以直接沿用既有的知識。
 
 ## 任務的樹
 
-`ekf_nav` 的任務是：電量足夠時沿四個路徑點巡邏，電量不足時回去充電。樹分成三個檔案，根樹引用另外兩棵子樹：
+`ekf_nav` 的任務是：電量足夠時沿四個路徑點巡邏，電量不足時返回充電。樹分成三個檔案，根樹引用另外兩棵子樹：
 
 **`graphs/trees/mission.tree.yaml`**
 
@@ -84,7 +84,7 @@ edges:
 
 ## BT algorithm
 
-樹的葉節點稱為 BT algorithm。它與一般的 algorithm 是兩種不同的東西：以另一組巨集註冊，只能放在樹檔中，由樹的 tick 而非資料觸發，並回傳 `fw::bt::Status`。把其中一種放到另一種的位置是載入錯誤。
+樹的葉節點稱為 BT algorithm。它與一般的 algorithm 是不同的兩種 block：以另一組巨集註冊，只能放在樹檔中，由樹的 tick 而非資料觸發，並回傳 `fw::bt::Status`。將其中一種用於另一種的位置是載入錯誤。
 
 BT algorithm 有三種，對應 BT.CPP 的三種節點：
 
@@ -137,7 +137,7 @@ BT algorithm 的規定如下：
 - `ON_HALTED` 回傳 `void`。不論輸入有沒有值它都會被呼叫，所以它 `USES` 的輸入要宣告為 `fw::Optional`。
 - 埠的名稱不可為 `name`、`child`、`children`，這是樹檔的保留字。
 - 回傳不被允許的狀態（例如 Condition 回傳 RUNNING）視為 FAILURE，並計入 `bad_status`。
-- 樹中每個葉節點是一個獨立的物件；同一個 class 出現兩次就是兩個物件。
+- 樹中每個葉節點是一個獨立的物件；同一個 class 出現兩次即為兩個物件。
 
 ## 鍵與埠
 
@@ -192,7 +192,7 @@ FW_ENUM(learn::Mode, "learn/Mode", AUTO, MANUAL)
 | `sync` | 配對成功時更新整組的鍵並 tick 一次 |
 | `wake` | 同 `trigger`，但不計入環的規則與資料結束的判定。用於接收回饋，例如動作的結果 |
 
-根樹至少要有一個 tick 的來源：`trigger`、`sync` 或 `wake` 輸入，或 `tick: period`。高頻的 `trigger` 會使樹以同樣的頻率 tick；`ekf_nav` 的樹每秒 tick 50 次，葉節點都很輕，這沒有問題。fw 沒有 BT.CPP 的 `tickWhileRunning` 輪詢：根節點停在 RUNNING 而沒有新的資料進來時，樹不會前進。判斷動作是否完成所需的資料應接成 `trigger` 或 `wake`；需要逾時則包上 `Timeout`。
+根樹至少要有一個 tick 的來源：`trigger`、`sync` 或 `wake` 輸入，或 `tick: period`。高頻的 `trigger` 會使樹以同樣的頻率 tick；`ekf_nav` 的樹每秒 tick 50 次，由於葉節點的運算量都很小，並不構成問題。fw 沒有 BT.CPP 的 `tickWhileRunning` 輪詢：根節點停在 RUNNING 而沒有新的資料進來時，樹不會前進。判斷動作是否完成所需的資料應接成 `trigger` 或 `wake`；需要逾時則以 `Timeout` 包覆。
 
 節點寫成 `{ 種類: { ... } }`。Control 節點的子節點放在 `children:`，Decorator 的子節點放在 `child:`，葉節點的埠與內建節點的參數直接寫在同一層。每個節點可以用 `name:` 指定樹內唯一的名稱；未指定時依前序自動命名（`GoTo`、`GoTo_2`），統計與 tap 都使用這個名稱。
 
@@ -204,7 +204,7 @@ FW_ENUM(learn::Mode, "learn/Mode", AUTO, MANUAL)
 | Decorator | `Inverter`、`ForceSuccess`、`ForceFailure`、`Repeat`（`num_cycles`）、`RetryUntilSuccessful`（`num_attempts`）、`KeepRunningUntilFailure`、`Timeout`（`duration`）、`Delay`（`delay`）、`RunOnce`（`then_skip`）、`SkipUnlessUpdated`、`WaitValueUpdate`（`entry`）、`SubTree` |
 | 葉節點 | `AlwaysSuccess`、`AlwaysFailure`、`Sleep`（`duration`）、`SetBlackboard`（`value`、`output_key`） |
 
-內建節點的參數只接受常值。時間類的節點使用 ROS 時鐘，到期時框架自行補上一次 tick，所以 `Delay` 之後的節點不必等到下一筆資料。`Script`、`Precondition` 等腳本類節點，以及節點上的前置與後置條件（`_skipIf` 等）不受支援；條件應以 Condition 搭配 `IfThenElse` 或 `Sequence` 表達。
+內建節點的參數只接受常值。時間類的節點使用 ROS 時鐘，到期時框架自行補上一次 tick，因此 `Delay` 之後的節點不必等待下一筆資料。`Script`、`Precondition` 等腳本類節點，以及節點上的前置與後置條件（`_skipIf` 等）不受支援；條件應以 Condition 搭配 `IfThenElse` 或 `Sequence` 表達。
 
 `SubTree` 引用另一個樹檔，該樹檔的 `inputs` 與 `outputs` 即子樹的介面。`tree` 與 `name` 以外的鍵是子樹的埠：`"{key}"` 表示與父樹的鍵共用同一格，輸入也可以填常值。子樹的內部鍵每個實例各有一份。作為子樹使用時，樹檔中的 `mode`、`queue`、`tick`、`sync` 不起作用，tick 來自父樹。
 
@@ -217,7 +217,7 @@ FW_ENUM(learn::Mode, "learn/Mode", AUTO, MANUAL)
 - **啟動與停止**：activate 時整棵樹回到 IDLE，blackboard 清空後套用 `init`。deactivate 時先中止整棵樹（RUNNING 的節點收到 `ON_HALTED`，其輸出照常送出），再清空 blackboard。
 - **資料結束**：所有 `trigger` 與 `sync` 輸入都結束、且沒有 `tick: period` 時，樹依[EOS 之後](#eos-之後)的順序結束。
 - **資源**：每個 tick 取一次鎖，持有到 tick 結束。寫入 `writer_pref` 的資源時，整個 tick 期間讀取者與其他寫入者都要等待；讀取者不能等待時，建議改用 `versioned`。
-- **`versioned` 的發布**：每個宣告 write 的葉節點各取得一份副本，並在處理函式返回時發布，不等整個 tick 結束。同一個 tick 中後面的葉節點接著前一個葉節點的結果寫，有幾個寫入的葉節點就產生幾個版本與版本事件。葉節點拋出例外時，它的副本作廢；返回 FAILURE 仍會發布。只讀的葉節點應宣告 read，以免產生沒有變更的版本。寫入鎖仍持有整個 tick：讀取者不受影響，但其他寫入者要等到 tick 結束。讀取者在一個 tick 內看到的都是 tick 開始時的同一個版本。
+- **`versioned` 的發布**：每個宣告 write 的葉節點各取得一份副本，並在處理函式返回時發布，不等整個 tick 結束。同一個 tick 中，後面的葉節點在前一個葉節點的結果上繼續寫入，有幾個寫入的葉節點就產生幾個版本與版本事件。葉節點拋出例外時，它的副本作廢；返回 FAILURE 仍會發布。只讀的葉節點應宣告 read，以免產生沒有變更的版本。寫入鎖仍持有整個 tick：讀取者不受影響，但其他寫入者須等待 tick 結束。讀取者在一個 tick 內看到的都是 tick 開始時的同一個版本。
 
 新的葉節點可以用 `fw scaffold <名稱> --kind bt_action|bt_stateful|bt_condition` 產生骨架。
 
@@ -226,7 +226,7 @@ FW_ENUM(learn::Mode, "learn/Mode", AUTO, MANUAL)
 沒有 `tick: period` 的樹在資料結束後依序經過下列階段：
 
 1. **Draining**：所有 `trigger` 與 `sync` 輸入都結束、佇列中的 tick 都執行完之後，不再接受新的 tick。正在執行的 tick 照常執行完，包括 wake 輸入與計時器引發的 tick。接著取消尚未到期的計時器，丟棄 wake 輸入上還沒處理的資料。
-2. **Halting**：根節點不是 RUNNING 時，所有輸出（包括 `status`）立即結束，直接進入 Closed。根節點是 RUNNING 時，`ON_HALTED` 送不出的輸出（包括 `status`）先結束，再中止整棵樹。
+2. **Halting**：根節點不是 RUNNING 時，所有輸出（包括 `status`）立即結束，直接進入 Closed。根節點是 RUNNING 時，`ON_HALTED` 不會送出的輸出（包括 `status`）先結束，再中止整棵樹。
 3. **Closed**：中止完成後，`ON_HALTED` 可能送出的輸出才結束。這些輸出是 stateful 葉節點的 `ON_HALTED` 以 `EMITS` 列出的輸出，以及它 `USES` 的 `InOut` 埠，經由鍵對應到的樹輸出。
 4. **Ended**：樹讀取的資源都結束之後（資源隨最後一個寫入者結束），block 才結束。
 

@@ -8,7 +8,7 @@
 
 ## 建立映像
 
-在 fw 原始碼的上一層資料夾執行下列指令，只需做一次：
+在 fw 原始碼的上一層資料夾執行下列指令，只需執行一次：
 
 ```bash
 docker build -t fw-dev:humble fw/docker
@@ -27,7 +27,7 @@ fw 有兩個 VS Code 擴充功能：
 | fw graph editor | `fw.fw-editor` | 在畫布上編輯圖與行為樹、執行與停止、修改參數（[操作對照表](../reference/tools.md#fw-editor)） | 專案與 `fw`；要執行圖必須在容器內 |
 | fw recording viewer | `fw.fw-viewer` | 回放 `.mcap`、即時檢視（[錄製、回放與重播](../concepts/recording.md)） | 只回放時不需要 Docker、ROS 或 editor；即時檢視要在執行圖的容器內 |
 
-在 `fw new` 建立的專案中不需要安裝：映像的 `/usr/local/share/fw/` 帶有兩個 `.vsix`，專案的 `devcontainer.json` 會在容器建立時把它們裝上。在容器之外使用時（在本機執行 `fw: New project`，或只回放錄製檔），以 `code` 指令安裝；只看錄製檔的話裝 viewer 即可：
+在 `fw new` 建立的專案中不需要安裝：映像的 `/usr/local/share/fw/` 帶有兩個 `.vsix`，專案的 `devcontainer.json` 會在容器建立時把它們裝上。在容器之外使用時（在本機執行 `fw: New project`，或只回放錄製檔），以 `code` 指令安裝；只檢視錄製檔時安裝 viewer 即可：
 
 ```bash
 code --install-extension fw/editor/dist/fw-editor.vsix
@@ -52,7 +52,7 @@ code --uninstall-extension fw.fw-editor
 code --uninstall-extension fw.fw-viewer
 ```
 
-容器內的擴充功能不以 `code` 指令更新，而是重建映像後執行 `Dev Containers: Rebuild Container`；只想換掉擴充功能時，也可以在容器視窗執行 `Extensions: Install from VSIX...`。安裝 viewer 之後，在檔案總管點選 `.mcap` 就會以它開啟；兩個都安裝時，樹分頁會跟著回放的游標顯示節點狀態。
+容器內的擴充功能不以 `code` 指令更新，而是重建映像後執行 `Dev Containers: Rebuild Container`；只需替換擴充功能時，也可以在容器視窗執行 `Extensions: Install from VSIX...`。安裝 viewer 之後，在檔案總管點選 `.mcap` 就會以它開啟；兩個都安裝時，樹分頁會依回放的游標顯示節點狀態。
 
 > **注意** 以 `--force` 覆蓋相同版本後重新載入視窗即生效，這一點未經實測；自動測試是從原始碼或解開的 `.vsix` 載入擴充功能，沒有經過 `code --install-extension`。
 

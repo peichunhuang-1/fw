@@ -1,0 +1,63 @@
+[fw documentation](../README.md) › Concepts
+
+# Project structure and build
+
+## Project structure
+
+An fw project is one `ament_cmake` package, and the project folder itself is the colcon workspace. The purpose of each folder is fixed; no separate configuration file is needed:
+
+```text
+demo/
+├── package.xml, CMakeLists.txt
+├── .devcontainer/                 development container settings; hardware devices go in runArgs
+├── .claude/skills/fw/SKILL.md     the Claude Code skill (points to fw docs --path)
+├── drivers/<name>/                drivers
+├── algorithms/                    algorithms; subfolders may be arranged freely
+├── types/, params/                custom types, parameter structs
+├── filesystem/plugins/            custom file plugins
+├── config/  bags/  data/          the folders of config://, bags:// and data://
+├── graphs/*.graph.yaml            graph files
+├── graphs/trees/*.tree.yaml       behavior-tree files
+└── .fw/                           pending parameters, history and run output (not version-controlled)
+```
+
+`fw_add_blocks()` in `CMakeLists.txt` collects every `.cpp` under `drivers/`, `algorithms/`, `types/`, `params/` and `filesystem/plugins/` and compiles them into one shared library. Consequently:
+
+- Adding a `.cpp` requires no CMake change.
+- All files are compiled into the same library, so put handler functions in an anonymous `namespace`; otherwise functions with the same name in different files collide.
+- A block's registered name must be unique within the project. A duplicate fails the last step of the build with `duplicate block name`.
+- `#include` paths start from the project root, for example `#include "types/ekf_state.hpp"`.
+- Code in other folders (by convention `libs/`) is not collected; write its CMake yourself and link it with `fw_add_blocks(LIBRARIES ...)`. Keeping the fw-independent core of an algorithm there, with the block as a thin adapter, is recommended: the core can then be tested on its own and is easy to keep up to date with upstream. A static library needs `POSITION_INDEPENDENT_CODE ON`; otherwise linking fails with `recompile with -fPIC`.
+
+## Build and run
+
+A project created by `fw new` comes with a runnable example graph. In the project folder, inside the container, run:
+
+```bash
+colcon build
+source install/setup.bash
+fw check graphs/example.graph.yaml
+fw launch graphs/example.graph.yaml      # Ctrl-C to stop
+```
+
+A line `example_print: 1 -> 2` appears every 500 ms. The other graph, `example_job.graph.yaml`, ends by itself: after counting to 20 it prints `done after 20 value(s)` and exits with code 0.
+
+Development consists of repeating these four steps. A change to each of the three kinds of files calls for a different action:
+
+| What changes | Where | Afterwards |
+|---|---|---|
+| A block's ports and computation | `.cpp` | `colcon build` again |
+| Connections, boxes, thread counts | `graphs/*.graph.yaml` | `fw launch` again |
+| Parameter values | `config/*.yaml` | Applies when saved; no restart |
+
+`fw check` only checks, without running, and reports errors and suspicious constructs in the graph file; `fw launch` runs the same checks before starting. Unknown keys in graph and parameter files are always errors, reported with line and column and similar names; they are never ignored.
+
+After a framework upgrade (a new base image), rebuild the project with the new version: delete `build install log`, then run `colcon build`. A library built with the old headers is refused at load time rather than failing while running:
+
+```text
+cannot load '.../libekf_nav_blocks.so': built against fw ABI 9, the framework is ABI 10; rebuild it with this framework version (...)
+```
+
+The framework is released with a fixed toolchain (Humble, Ubuntu 22.04, GCC 11, built separately for arm64 and amd64); blocks and the framework must be built with the same version and for the same architecture.
+
+`colcon build` occasionally reports `1 package had stderr output`; if the output is only `GLOB mismatch!`, new files were detected and it can be ignored.

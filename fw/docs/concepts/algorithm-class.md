@@ -34,7 +34,7 @@ block 的註冊名稱就是 class 的名稱，圖上寫 `kfr: { algorithm: Keyfr
 
 ## 多個處理函式
 
-EKF 有四路觸發輸入與一個計時器，各自要做不同的事：IMU 用來預測，輪速、GPS 與掃描匹配的修正量用來更新，計時器每 20 ms 輸出一次狀態。這時每個觸發來源以一個 `ON` 子句宣告自己的處理函式：
+EKF 有四路觸發輸入與一個計時器，各自執行不同的處理：IMU 用來預測，輪速、GPS 與掃描匹配的修正量用來更新，計時器每 20 ms 輸出一次狀態。這時每個觸發來源以一個 `ON` 子句宣告自己的處理函式：
 
 **`algorithms/Ekf/Ekf.cpp`**（節錄）
 
@@ -69,7 +69,7 @@ FW_REGISTER_ALGORITHM_CLASS(Ekf,
     SERVES(("reset", std_srvs::srv::Trigger), &Ekf::on_reset));
 ```
 
-有多個處理函式時，每個處理函式必須明確宣告它使用的東西：
+有多個處理函式時，每個處理函式必須明確宣告它使用的埠與資源：
 
 | 子句 | 意義 |
 |---|---|
@@ -114,13 +114,13 @@ void on_period(ekf_nav::EkfState& state, PoseWithCovarianceStamped& pose, EkfSta
 
 ## 等待時間的偵測
 
-block 不可重入，所以一個處理函式執行得久，同一個 block 其他埠的資料就得等待。框架在每個統計視窗檢查各 `trigger` 埠的等待時間；若第 95 百分位超過容許值，且主要是被同一個 block 的其他處理函式占用，就提出警告，例如：
+block 不可重入，因此一個處理函式執行時間較長時，同一個 block 其他埠的資料必須等待。框架在每個統計視窗檢查各 `trigger` 埠的等待時間；若第 95 百分位超過容許值，且主要是被同一個 block 的其他處理函式占用，就提出警告，例如：
 
 ```text
 [warn] estimator: on_imu(imu) allowed wait 5.0 ms, p95 wait 38.0 ms over 200 samples / 1.0 s, occupied by on_features (mean 40.0 ms); consider splitting the high-rate work into its own block (§5)
 ```
 
-容許值預設為該埠資料的平均到達間隔，也就是假設每筆資料應在下一筆到達之前處理完。這個門檻可以由開發者指定：
+容許值預設為該埠資料的平均到達間隔，即假設每筆資料應在下一筆到達之前處理完。這個門檻可以由開發者指定：
 
 ```cpp
 ON(("imu", Imu, trigger), &F::on_imu, MAX_WAIT(20ms))            // warn beyond 20 ms
@@ -128,7 +128,7 @@ ON(("log", Log, trigger), &F::on_log, MAX_WAIT(fw::unbounded))   // never warn o
 OPTIONS(MAX_WAIT(fw::unbounded))                                 // never warn on this block
 ```
 
-圖上也可以覆寫：`max_wait: { imu: 50ms }`。這項警告只供診斷，不改變 block 的健康狀態。看到它時，通常表示應把高頻的工作拆到另一個 block。
+圖上也可以覆寫：`max_wait: { imu: 50ms }`。這項警告只供診斷，不改變 block 的健康狀態。出現此警告時，通常應將高頻的工作拆分至另一個 block。
 
 ## 生命週期回呼與資料結束
 
@@ -160,7 +160,7 @@ void on_configure(fw::Optional<const PoseWithCovarianceStamped&> last) {
 
 接到即時感測器或 ROS topic 的 block，其 `ON_EOS` 永遠不會被呼叫，因為這些來源不會結束；按下 Ctrl-C 是停止，不是資料結束，只會觸發 `ON_DEACTIVATE` 與 `ON_CLEANUP`。`fw check` 會在載入時指出這類永遠不會執行的 `ON_EOS`。必須在停止時完成的收尾工作應放在 `ON_DEACTIVATE`。
 
-只在 `ON` 中緩衝資料、到 `ON_PERIOD` 才處理的 block 另有一點要注意：block 結束時計時器先停止，然後才呼叫 `ON_EOS`，所以最後一段尚未處理的資料要在 `ON_EOS` 中處理完。
+對於只在 `ON` 中緩衝資料、於 `ON_PERIOD` 才處理的 block，另須注意：block 結束時計時器先停止，然後才呼叫 `ON_EOS`，所以最後一段尚未處理的資料要在 `ON_EOS` 中處理完。
 
 ## ON_SYNC 與 SYNC_TIMEOUT
 
@@ -181,4 +181,4 @@ FW_REGISTER_ALGORITHM_CLASS(PairBlock,
     OPTIONS(SYNC_EXACT));
 ```
 
-`ON_SYNC` 內的埠不必寫 `sync`，但整組埠外面多一層括號。未宣告 `SYNC_TIMEOUT` 時沒有逾時，配不上的資料依佇列策略淘汰並計入統計。
+`ON_SYNC` 內的埠不必寫 `sync`，但整組埠須再以一層括號包住。未宣告 `SYNC_TIMEOUT` 時沒有逾時，配不上的資料依佇列策略淘汰並計入統計。

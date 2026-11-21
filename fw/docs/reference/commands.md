@@ -4,6 +4,7 @@
 
 ```text
 fw new <name> [--path <dir>]                    建立專案
+fw docs [--path]                                這個 fw 版本的文件資料夾
 fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition
             [--input p=T[:trigger|latest|sync]] [--output p=T] [--inout p=T]
             [--resource p=T[:read|write]] [--period <n>ns|us|ms|s] [--class]
@@ -29,5 +30,7 @@ fw_container --graph <file> --box <name> [--autostart] [--profile dev|prod]   �
 ```
 
 `--profile` 決定沒有寫 `link` 的跨框連線怎麼傳：`dev`（預設）經 DDS，`prod` 經共享記憶體（[同機快速連線](../concepts/boxes-ros.md#同機快速連線)）。`fw launch` 把它寫成 launch 檔的參數 `profile` 的預設值，以 `ros2 launch <file> profile:=dev` 可以改；`fw check --profile` 另外列出每條跨框連線在該 profile 下的傳輸方式。
+
+`fw docs` 印出隨這個 fw 版本安裝的文件資料夾（`share/fw/docs`；英文版在 `en/`），環境變數 `FW_DOCS_DIR` 可以覆寫。`fw new` 產生的 Claude Code skill（`.claude/skills/fw/SKILL.md`）從這裡讀取文件，因此內容永遠與專案建置所用的框架版本一致。
 
 `fw scaffold`、`fw types`、`fw params`、`fw data` 與 `fw rec` 都接受 `--root <project>`，指定專案的根目錄；未指定時取目前資料夾往上第一個含有 `package.xml` 的資料夾。`fw params diff | commit | discard` 的 URI 可以加上 `#/<路徑>` 只處理檔案的一部分。不帶參數執行 `fw` 或 `fw rec` 會列出完整的用法。

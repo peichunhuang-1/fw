@@ -2,9 +2,9 @@
 
 # 4. 定位：輪速、GPS 與 EKF
 
-這一步完成後，圖上有三個模擬感測器與一個融合它們的 EKF，可以看到估計的位置跟著機器人繞圈。
+這一步完成後，圖上有三個模擬感測器與一個融合它們的 EKF，可以觀察到估計的位置隨機器人繞圈。
 
-要做的東西依「被用到的先做」排列：兩個 driver → EKF 的狀態型別 → EKF 的參數 → EKF 的狀態訊息 → EKF 本身 → 放上圖。
+各項工作依「被依賴者優先」的順序排列：兩個 driver → EKF 的狀態型別 → EKF 的參數 → EKF 的狀態訊息 → EKF 本身 → 放上圖。
 
 ## 4.1 輪速與 GPS
 
@@ -24,7 +24,7 @@ fw scaffold wheel_sim --kind driver --input params=ekf_nav::SimParams --output o
 fw scaffold gps_sim --kind driver --input params=ekf_nav::SimParams --output fix=sensor_msgs/msg/NavSatFix --period 200ms
 ```
 
-`wheel_sim` 用到 `nav_msgs`，`fw scaffold` 會替 `CMakeLists.txt` 與 `package.xml` 補上它。本體的寫法與 `imu_sim` 相同，只是送出的訊息不同；把兩個檔案的內容換成範例專案的版本：
+`wheel_sim` 用到 `nav_msgs`，`fw scaffold` 會替 `CMakeLists.txt` 與 `package.xml` 補上它。本體的寫法與 `imu_sim` 相同，只是送出的訊息不同；將兩個檔案的內容替換為範例專案的版本：
 
 - [`drivers/wheel_sim/wheel_sim.cpp`](../../examples/ekf_nav/drivers/wheel_sim/wheel_sim.cpp)：每筆送出線速度與角速度，輸出 `STREAM(200)`。
 - [`drivers/gps_sim/gps_sim.cpp`](../../examples/ekf_nav/drivers/gps_sim/gps_sim.cpp)：把 `ctx.params<...>()` 移進迴圈，每次取樣都重新讀取，所以參數檔存檔後立即生效（[熱更新](../concepts/params.md#熱更新)）；`dropout_every` 大於 0 時定期中斷 3 秒。
@@ -46,7 +46,7 @@ dropout_every: 120   # a 3 s outage every 2 minutes
 
 ## 4.2 狀態型別 EkfState
 
-EKF 把它的狀態送給其他 block，這需要一個資料型別。**New block…**：
+EKF 需要將其狀態送給其他 block，因此需要一個資料型別。**New block…**：
 
 | 問題 | 回答 |
 |---|---|
@@ -58,7 +58,7 @@ EKF 把它的狀態送給其他 block，這需要一個資料型別。**New bloc
 fw scaffold EkfState --kind type --field x:double=0 --field y:double=0 --field yaw:double=0 --field v:double=0
 ```
 
-介面寫出 `types/ekf_state.hpp`，型別 ID 是 `ekf_nav/EkfState`（`<package>/<名稱>`）。狀態還需要共變異數與更新次數，這兩個欄位介面不能產生，在檔案裡補上：
+介面寫出 `types/ekf_state.hpp`，型別 ID 是 `ekf_nav/EkfState`（`<package>/<名稱>`）。狀態還需要共變異數與更新次數，介面無法產生這兩個欄位，須在檔案中補上：
 
 **`types/ekf_state.hpp`**
 
@@ -86,11 +86,11 @@ struct EkfState {
 FW_REGISTER_TYPE(ekf_nav::EkfState, "ekf_nav/EkfState")
 ```
 
-這是**行程內型別**：任何 C++ 型別都可以，框內以指標傳遞，但沒有序列化的形式，所以不能跨行程框。型別的種類與選擇見[資料型別](../concepts/types.md)。
+這是**行程內型別**：任何 C++ 型別都可以，框內以指標傳遞，但沒有序列化的形式，因此不能跨行程框。型別的種類與選擇見[資料型別](../concepts/types.md)。
 
 ## 4.3 EKF 的參數
 
-**New block…**，種類 `parameters`，名稱 `EkfParams`，欄位 `q_pos`、`q_yaw`、`r_odom`、`r_gps`（`double`，都不給預設值）與 `corr_gain`（`double`，`0.2`）：
+**New block…**，種類 `parameters`，名稱 `EkfParams`，欄位 `q_pos`、`q_yaw`、`r_odom`、`r_gps`（`double`，皆不指定預設值）與 `corr_gain`（`double`，`0.2`）：
 
 ```bash
 fw scaffold EkfParams --kind params --field q_pos:double --field q_yaw:double --field r_odom:double \
@@ -121,7 +121,7 @@ corr_gain: 0.2
 
 ## 4.4 狀態訊息 EkfStatus
 
-EKF 還要送出一份摘要給 ROS 上的工具看。要跨行程框、要經過 ROS 的資料必須是 `.msg` 型別，所以這一份寫成專案自己的訊息。這一段介面沒有對應的操作，全部手寫。
+EKF 還需要送出一份摘要供 ROS 上的工具檢視。跨行程框或經由 ROS 傳遞的資料必須是 `.msg` 型別，因此這份摘要定義為專案自己的訊息。介面沒有對應的操作，此部分全部手寫。
 
 **`msg/EkfStatus.msg`**
 
@@ -135,7 +135,7 @@ uint64 gps_updates
 uint64 corrections
 ```
 
-在 `CMakeLists.txt` 加入訊息的產生，並把它的函式庫交給 `fw_add_blocks`。加入的是標了 `# new` 的幾行：
+在 `CMakeLists.txt` 加入訊息的產生，並把它的函式庫交給 `fw_add_blocks`。新增的是標示 `# new` 的幾行：
 
 ```cmake
 find_package(ament_cmake REQUIRED)
@@ -163,7 +163,7 @@ ament_package()
 
 建置一次（**Build** 或 `colcon build`），訊息的標頭 `<ekf_nav/msg/ekf_status.hpp>` 才會產生。自訂訊息的規則見[自訂訊息](../concepts/types.md#自訂訊息)。
 
-> **注意** 之後從 `rosidl_generate_interfaces` 移除一個 `.msg` 時，先刪除 `build/` 與 `install/` 再建置；否則舊的產生檔會留著，`ros2 topic echo` 之類的 Python 工具載入這個 package 的訊息時會失敗。
+> **注意** 之後從 `rosidl_generate_interfaces` 移除一個 `.msg` 時，先刪除 `build/` 與 `install/` 再建置；否則舊的產生檔會殘留，`ros2 topic echo` 之類的 Python 工具載入這個 package 的訊息時會失敗。
 
 ## 4.5 以問答建立 Ekf
 
@@ -181,9 +181,9 @@ ament_package()
 | Done | |
 | 每個輸入的角色 | 三個都選 `trigger` |
 
-`ekf_nav/msg/EkfStatus` 在上一節建置之後就列在清單的 ROS 訊息裡，與其他 package 的訊息一樣；還沒建置時清單裡沒有它。清單最後一列的「Other…」永遠顯示，用來輸入清單沒有的型別 ID（不能有空白；`:` 只能是 C++ 名稱裡的 `::`）；`<package>/msg/<名稱>` 形式的 ID `fw scaffold` 都認得，會寫出正確的 C++ 名稱與標頭。
+`ekf_nav/msg/EkfStatus` 在上一節建置之後即列於清單的 ROS 訊息中，與其他 package 的訊息相同；建置之前清單中沒有它。清單最後一列的「Other…」永遠顯示，用來輸入清單沒有的型別 ID（不能有空白；`:` 只能是 C++ 名稱裡的 `::`）；`<package>/msg/<名稱>` 形式的 ID `fw scaffold` 都認得，會寫出正確的 C++ 名稱與標頭。
 
-有兩個以上的輸入時，問答逐一詢問每個輸入的角色：`trigger`（資料到達時執行處理函式）、`latest`（其他輸入觸發時讀取最新值）或 `sync`（與其他 sync 輸入依時間戳記配對）。三個感測器各自到達、各自處理，所以都是 `trigger`。有多個觸發來源時，block 一律寫成 class，每個來源各有一個處理函式。
+有兩個以上的輸入時，問答逐一詢問每個輸入的角色：`trigger`（資料到達時執行處理函式）、`latest`（其他輸入觸發時讀取最新值）或 `sync`（與其他 sync 輸入依時間戳記配對）。三個感測器的資料各自到達、各自處理，因此皆為 `trigger`。有多個觸發來源時，block 一律寫成 class，每個來源各有一個處理函式。
 
 ![所有的埠加入之後：Done 的右側列出它們](../img/ui-wizard-ekf-ports.png)
 
@@ -223,7 +223,7 @@ FW_REGISTER_ALGORITHM_CLASS(Ekf,
 
 ## 4.6 寫入本體
 
-骨架讓每個處理函式都能送出三個輸出。這個 EKF 的設計不同：三個感測器的處理函式只更新內部狀態，另外由一個每 20 ms 執行一次的處理函式統一送出。這些都是直接修改註冊巨集與 class。把檔案改成：
+骨架中每個處理函式都能送出三個輸出，但這個 EKF 的設計不同：三個感測器的處理函式只更新內部狀態，另外由一個每 20 ms 執行一次的處理函式統一送出。這些修改直接在註冊巨集與 class 中進行。將檔案改為：
 
 **`algorithms/Ekf/Ekf.cpp`**
 
@@ -327,9 +327,9 @@ FW_REGISTER_ALGORITHM_CLASS(Ekf,
 | `gps` 的 `QUEUE(16, drop_oldest)` | [佇列](../concepts/algorithm-function.md#佇列) |
 | `imu` 的 `MAX_WAIT(fw::unbounded)` | [等待時間的偵測](../concepts/algorithm-class.md#等待時間的偵測) |
 
-同一個 block 的處理函式不會同時執行，所以成員 `s_` 不需要加鎖（[執行緒與重入](../concepts/basics.md#執行緒與重入)）。
+同一個 block 的處理函式不會同時執行，因此成員 `s_` 不需要加鎖（[執行緒與重入](../concepts/basics.md#執行緒與重入)）。
 
-> **限制** 問答目前不能表達下列項目，需要在產生的檔案中自行加入：已有 trigger 輸入的 block 再加定時處理函式（`ON_PERIOD`）、`SERVES` 與 `CALLS`、`ON_CONFIGURE` 與 `ON_EOS`、輸入的 `QUEUE` 與 `MAX_WAIT`、輸出的 `STREAM`。block 建立之後，介面也不能再為它加埠；修改埠就是修改註冊巨集，改完重新建置，畫布會跟著更新。
+> **限制** 問答目前不能表達下列項目，需要在產生的檔案中自行加入：已有 trigger 輸入的 block 再加定時處理函式（`ON_PERIOD`）、`SERVES` 與 `CALLS`、`ON_CONFIGURE` 與 `ON_EOS`、輸入的 `QUEUE` 與 `MAX_WAIT`、輸出的 `STREAM`。block 建立之後，介面也不能再為它加埠；修改埠就是修改註冊巨集，修改後重新建置，畫布即隨之更新。
 
 存檔後按 **Build**。
 
@@ -338,12 +338,12 @@ FW_REGISTER_ALGORITHM_CLASS(Ekf,
 開啟 `graphs/nav.graph.yaml`：
 
 1. 把 `wheel_sim` 與 `gps_sim` 拖進 `sense`，命名為 `wheel` 與 `gps`。
-2. 把 `Ekf` 拖到框外的空白處。介面列出既有的框與「New box…」；選「New box…」並輸入 `est`，block 命名為 `ekf`。畫面放得很大、找不到框外的空白時，先用滾輪縮小。
-3. 在 `wheel.params`、`gps.params`、`ekf.params` 上按右鍵 → **Connect a URI...**，分別接上 `config://sensors/wheel.yaml`、`config://sensors/gps.yaml`、`config://ekf.yaml`。圖上已經有 URI 時，介面先列出它們（用來把同一個 URI 接到第二個埠）與最後一列「New URI…」；這三個都是新的，選「New URI…」再輸入。
+2. 把 `Ekf` 拖到框外的空白處。介面列出既有的框與「New box…」；選「New box…」並輸入 `est`，block 命名為 `ekf`。畫面放大而找不到框外的空白處時，先以滾輪縮小。
+3. 在 `wheel.params`、`gps.params`、`ekf.params` 上按右鍵 → **Connect a URI...**，分別接上 `config://sensors/wheel.yaml`、`config://sensors/gps.yaml`、`config://ekf.yaml`。圖上已經有 URI 時，介面先列出它們（用於將同一個 URI 接到第二個埠）與最後一列「New URI…」；這三個都是新的，選「New URI…」再輸入。
 4. 拉三條線：`imu.imu` → `ekf.imu`、`wheel.odom` → `ekf.odom`、`gps.fix` → `ekf.gps`。兩端的型別不同時，埠變成紅色並顯示兩邊的型別，放開後不會建立連線。
 5. 按 **Auto layout**。
 
-三條連線跨越行程框，畫成虛線：資料在此處序列化後經由 ROS 2 傳遞。三個感測器的輸出都是 `.msg` 型別，所以可以跨框。
+三條連線跨越行程框，畫成虛線：資料在此處序列化後經由 ROS 2 傳遞。三個感測器的輸出都是 `.msg` 型別，因此可以跨框。
 
 ![這一步完成後的畫布：左上是四個參數檔的 URI 節點，虛線是跨框的連線](../img/ui-canvas-stage4.png)
 
@@ -377,7 +377,7 @@ edges:
 
 按 **Run**。兩個框都顯示 `active`。點選 `ekf`，詳情面板列出三個輸入的頻率（約 200、50、5 Hz）、每個處理函式的執行時間，以及三個輸出各 50 Hz。
 
-要看輸出的內容，在詳情面板把輸出 `status` 下方的 **publish** 打勾。這是一個 **tap**：把圖內的一個輸出另外發布成 ROS topic，不需要修改圖檔，也不需要重新啟動。然後在終端機：
+要檢視輸出的內容，在詳情面板把輸出 `status` 下方的 **publish** 打勾。這是一個 **tap**：將圖內的一個輸出另外發布為 ROS topic，不需要修改圖檔，也不需要重新啟動。然後在終端機：
 
 ```text
 $ ros2 topic echo --once /fw/tap/est/ekf/status
@@ -391,7 +391,7 @@ corrections: 0
 ---
 ```
 
-`x`、`y` 落在半徑 10 的圓上，並隨時間前進。不使用畫布時，在圖檔最後加上下面兩行再 `fw launch`，效果相同：
+`x`、`y` 落在半徑 10 的圓上，並隨時間前進。不使用畫布時，在圖檔末尾加上下列兩行後再 `fw launch`，效果相同：
 
 ```yaml
 taps:

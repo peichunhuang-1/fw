@@ -1,0 +1,189 @@
+[fw documentation](../README.md) › Concepts
+
+# Boxes and the ROS boundary
+
+## Splitting into boxes
+
+The live graph of `ekf_nav` splits its 19 blocks into four boxes:
+
+```yaml
+boxes:
+  sense:
+    workers: 1
+    tap_record: true
+    blocks: { ... }            # the four sensor drivers
+  est:
+    workers: 3
+    stop_timeout: 20s
+    tap_record: true
+    blocks: { ... }            # ekf, scan, map, pose graph
+    resources: { ... }
+  mission:
+    workers: 2
+    on_crash: restart
+    restart_backoff: 2s
+    tap_record: true
+    blocks: { ... }            # battery, the mission tree
+  io:
+    workers: 1
+    priority: { nice: 10 }
+    blocks: { ... }            # the ROS topics and TF
+```
+
+Splitting is constrained by two rules, both enforced by the load-time checks:
+
+- Blocks that use the same resource must be in the same box. The users of `grid` and `graph` are therefore all in `est`.
+- The type of a cross-box connection must have a `.msg` form. Blocks connected by in-process types such as `ekf_nav::Scan` and `ekf_nav::KeyPose` must therefore be in the same box.
+
+Beyond that, splitting is a design choice. It brings crash isolation and independent priorities, at the cost of serialization at the boundary. The reasoning in `ekf_nav`: sensors are separate from estimation, so that a recording can later replace the whole `sense` box; mission logic has a box of its own with automatic restart, so that its failures do not affect localization; and external ROS communication is in the low-priority `io` box, so that the condition of external nodes does not affect core computation.
+
+Note that high-rate data that must not lose a single value still bears the cost of serialization when it crosses boxes, and data may also be lost if the receiving box cannot keep up. For offline evaluation, keep a data source and the blocks processing it in the same box ([Offline evaluation and job mode](recording.md#offline-evaluation-and-job-mode)).
+
+## Cross-box connections
+
+A cross-box connection is written in the graph like a connection within a box and needs no code. For each cross-box output the framework creates a topic named `/fw/<box>/<block>/<port>`, whose content is the framework's envelope type, holding the original message and the envelope's timestamp. These topics are internal to the framework; to observe data in its original type, use a tap or connect it to a ROS output.
+
+The QoS is derived from the declarations at both ends of the connection:
+
+| Connection | QoS |
+|---|---|
+| To a `latest` port | reliable, transient_local, depth 1. A box that starts later or restarts still gets the upstream's last value |
+| The upstream declares `STREAM(n)` | reliable, depth `n` |
+| Otherwise | best_effort, with the depth of the receiver's queue |
+| A graph with `mode: job` | Always reliable |
+
+It can be overridden per connection where needed. Strengthening (reliable, a greater depth) is always allowed; weakening the guarantee of `STREAM(n)` is a load error and requires changing the declaration in the code:
+
+```yaml
+edges:
+  - { from: ekf.pose, to: ros.pose, qos: { reliability: reliable, depth: 10 } }
+```
+
+Connecting an in-process type to another box is a load error; the message suggests putting the two blocks in the same box or having the upstream output a `.msg` version.
+
+### Fast same-machine connections
+
+Between boxes on the same machine, a cross-box connection can bypass DDS and use the framework's own shared-memory ring instead. The two boxes remain two processes, and crashes, priorities, lifecycle and restarts stay independent as before; what is saved is the DDS transport and its thread hand-offs. For the sensor data of `ekf_nav` (265 values per second), the transport cost per value is about a quarter of DDS's, and the latency about half.
+
+Which transport is used is decided by the runtime **profile**, not written in the graph:
+
+| profile | Cross-box connections without `link` |
+|---|---|
+| `dev` (default) | Over DDS, as before |
+| `prod` | Over shared memory |
+
+```bash
+fw launch graphs/nav_live.graph.yaml --profile prod
+fw launch graphs/nav_live.graph.yaml --no-run --profile prod   # a launch file for deployment, defaulting to prod
+ros2 launch nav_live.launch.py profile:=dev                     # back to dev for once
+```
+
+To fix the transport of one connection, write `link` in the graph; it does not change with the profile:
+
+```yaml
+edges:
+  - { from: ekf.pose, to: mission.pose, link: ros }
+```
+
+Both transports behave the same: each slot holds the same envelope that DDS carries, and the receiver's sequence numbers, loss statistics, EOS, type checks and QoS depth are identical. When the ring is full, the oldest value is overwritten (like DDS keep_last), and values overwritten before being read count as transport losses; the sender never waits for the receiver, so a stalled or crashed receiver never blocks the sender. The differences:
+
+- Same machine only. The framework does not fall back to DDS: when the receiver cannot find the sender's ring, that input receives no data and the reason is logged.
+- With `prod`, there is no data on `/fw/<box>/...`, so `ros2 topic echo` shows nothing; always observe data with taps.
+- Each output's ring reserves "depth × maximum message size" of shared memory (`/dev/shm`) up front. A message larger than a slot makes the ring switch to larger slots automatically, with no size limit. The development container created by `fw new` runs with `--ipc=host` and uses the host's `/dev/shm` (usually half of memory); a container started by hand with `docker run` and without `--ipc=host` has only 64 MB, so add `--ipc=host` or `--shm-size` when sending large messages such as images, or write that connection as `link: ros`.
+- All boxes of one run must use the same profile. If they differ, the block receiving the connection has health status error, and the message states that the two sides' profiles differ.
+
+## ROS topics
+
+Data is exchanged with ROS nodes outside the graph through ROS boundary blocks. A boundary block declares only ports and types and needs no handler; topic names are written in the graph:
+
+**`algorithms/io/nav_ros.cpp`** (excerpt)
+
+```cpp
+FW_REGISTER_ROS_OUTPUT(nav_ros_out,
+    INPUTS(("pose", geometry_msgs::msg::PoseWithCovarianceStamped, trigger),
+           ("status", ekf_nav::msg::EkfStatus, trigger),
+           ("map", nav_msgs::msg::OccupancyGrid, trigger),
+           ("cmd", geometry_msgs::msg::Twist, trigger)));
+```
+
+```yaml
+ros: { ros: nav_ros_out, topics: { pose: /nav/pose, status: /nav/status, map: /nav/map, cmd: /nav/cmd_vel } }
+```
+
+Subscribing to an external topic uses `FW_REGISTER_ROS_INPUT(name, OUTPUTS((port, type)))`. The kind key in the graph is `ros:`. Each port in `topics:` can be given just a topic name, or a map with options:
+
+```yaml
+sub: { ros: scan_in, topics: { scan: { topic: /scan, qos: { reliability: best_effort, depth: 5 }, stamp: header_or_receive } } }
+```
+
+`stamp` decides how the envelope timestamp and `header.stamp` are converted:
+
+| Direction | Value | Behavior |
+|---|---|---|
+| Input | `header` | Takes `header.stamp`; when it is 0, the value is dropped and degraded is reported. The default for types with a header |
+| Input | `header_or_receive` | Takes `header.stamp`; when it is 0, uses the receive time instead |
+| Input | `receive` | Takes the receive time. The only choice for types without a header |
+| Output | `envelope` | Writes the envelope timestamp into `header.stamp`. The default for types with a header |
+| Output | `message` | Keeps the `header.stamp` written by the handler |
+
+When an input's `header.stamp` is 0, the framework does not switch to the receive time on its own, because that would decide for the user to mix two clocks. For such a source, set `stamp: header_or_receive` explicitly.
+
+### Receiving threads
+
+Each box has two ROS threads: one handles the lifecycle and parameter services, the other receives cross-box inputs, ROS inputs and services. The receiving thread only takes out each message's bytes; deserialization and delivery take place on the box's workers. Messages of one input are processed in order of arrival, while different inputs can be processed at the same time on different workers, so one large image does not delay other topics. Deserialization therefore occupies `workers`; for a box with large or high-rate inputs, account for this load when setting `workers`. Messages waiting for a worker are kept up to the input's QoS depth; beyond it the oldest is discarded, counted as `dropped` in the statistics, and listed in the loss warning when the input ends. For `stamp: receive`, the receive time is the time the message arrived, excluding the time spent waiting for a worker.
+
+## ROS services and TF
+
+| Macro | Direction | Connection in the graph |
+|---|---|---|
+| `FW_REGISTER_ROS_SERVICE_IN(name, Srv [, &on_error])` | An external request enters the graph and goes to a `SERVES` | `reset.call -> ekf.reset` |
+| `FW_REGISTER_ROS_SERVICE_OUT(name, Srv)` | A `CALLS` in the graph is forwarded to an external service | `caller.x -> out.serve` |
+
+```cpp
+#include "fw/ros/service.hpp"
+
+void reset_failed(fw::CallStatus, const std::string& error, std_srvs::srv::Trigger::Response& r) {
+    r.success = false;
+    r.message = error;
+}
+FW_REGISTER_ROS_SERVICE_IN(nav_reset_in, std_srvs::srv::Trigger, &reset_failed);
+```
+
+```yaml
+reset: { ros: nav_reset_in, service: { name: /nav/reset, timeout: 2s } }
+```
+
+A ROS service has no channel for reporting errors, so `ROS_SERVICE_IN` can take a function that fills in the response when the call inside the graph does not end with `ok`; without it, the external caller receives no response, and `fw check` warns. The `timeout` of `service:` is required for `ROS_SERVICE_IN`; the timeout and concurrency of `ROS_SERVICE_OUT` belong to the caller's `CALLS` and are not written here.
+
+TF is published with `FW_REGISTER_TF_OUTPUT`, whose input is a `geometry_msgs::msg::TransformStamped`; with `topics: { port: { static: true } }` in the graph, it publishes to `/tf_static`.
+
+```cpp
+#include "fw/ros/tf.hpp"
+FW_REGISTER_TF_OUTPUT(nav_tf, INPUTS(("base", geometry_msgs::msg::TransformStamped, trigger)));
+```
+
+TF is read with the built-in `tf_in` (a ROS boundary block with outputs `tf` and `tf_static`) and `tf_buffer` (an algorithm whose output `buffer` has type `fw::TfBuffer`). A block that needs to look up transforms receives the buffer on a `latest` port and calls `tf.lookup("map", "base_link", time)`; on failure the result carries an `error`.
+
+## Priority and crash handling
+
+A box's `priority` sets the scheduling priority of its process, either `nice` (-20 to 19) or `realtime` (1 to 99):
+
+```yaml
+priority: { nice: 10 }
+priority: { realtime: 50, cpus: [2, 3], lock_memory: true }
+```
+
+`realtime` is soft real-time and gives no hard real-time guarantee. Insufficient permissions are a load error; the container needs `--cap-add=SYS_NICE --ulimit rtprio=99`, which the development container created by `fw new` already includes.
+
+`on_crash` decides what happens after a box crashes:
+
+| Key | Meaning |
+|---|---|
+| `on_crash: report` | The default. Only reports; no restart |
+| `on_crash: restart` | Restarts that box; other boxes are unaffected |
+| `restart_backoff` | How long to wait before restarting; required with `restart` |
+| `max_restarts`, `restart_window` | The maximum number of restarts within a time window, beyond which restarting stops. No limit by default |
+
+The `mission` box of `ekf_nav` is set to restart automatically. The project includes a fault-injection block, `Chaos`: setting `crash_after_s` in `config/chaos.yaml` to a positive value (for example 20) makes the `mission` box call `abort()` that many seconds after starting. `fw launch` then prints messages about the box crashing and restarting; two seconds later `mission` is running again, while the other three boxes keep running. For a run in which a box crashed, the final exit code of `fw launch` is 5.
+
+The crash log (the last 50 entries) is stored in `/tmp/fw-$(id -u)/crashes.jsonl`, or in `$XDG_RUNTIME_DIR/fw/` when `XDG_RUNTIME_DIR` is set.

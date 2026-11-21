@@ -30,12 +30,12 @@ boxes:
     blocks: { ... }            # the ROS topics and TF
 ```
 
-分框時受兩條規則約束，都由載入檢查把關：
+分框受兩條規則約束，皆由載入時的檢查確認：
 
 - 使用同一個資源的 block 必須位於同一個框。`grid` 與 `graph` 的使用者因此都在 `est`。
-- 跨框連線的型別必須有 `.msg` 形式。`ekf_nav::Scan`、`ekf_nav::KeyPose` 之類的行程內型別所連接的 block 也就必須留在同一個框。
+- 跨框連線的型別必須有 `.msg` 形式。因此以 `ekf_nav::Scan`、`ekf_nav::KeyPose` 等行程內型別連接的 block 必須位於同一個框。
 
-除此之外，如何分框是設計上的選擇。分框換來崩潰隔離與獨立的優先權，代價是邊界上的序列化。`ekf_nav` 的考量是：感測器與估測分開，之後才能以錄製檔取代整個 `sense` 框；任務邏輯獨立一框並設定自動重啟，它出錯時不影響定位；對外的 ROS 通訊放在低優先權的 `io` 框，外部節點的狀況不會拖累核心運算。
+除此之外，如何分框是設計上的選擇。分框帶來崩潰隔離與獨立的優先權，代價是邊界上的序列化。`ekf_nav` 的考量是：感測器與估測分開，之後才能以錄製檔取代整個 `sense` 框；任務邏輯獨立一框並設定自動重啟，它出錯時不影響定位；對外的 ROS 通訊放在低優先權的 `io` 框，外部節點的狀況不會影響核心運算。
 
 需要注意的是，高頻且每筆都不能遺失的資料跨框時，仍要承擔序列化的成本，接收框處理不及也可能遺失資料。離線評估時應把資料來源與處理它的 block 放在同一個框（[離線評估與 job 模式](recording.md#離線評估與-job-模式)）。
 
@@ -63,9 +63,9 @@ edges:
 
 ### 同機快速連線
 
-同一台機器上的框之間，跨框連線可以不經 DDS，改走框架自己的共享記憶體 ring。兩個框仍是兩個行程，崩潰、優先權、生命週期與重啟都和原本一樣各自獨立；省下的是 DDS 的傳輸與它的執行緒交接。`ekf_nav` 的感測器資料（每秒 265 筆）一筆的傳輸成本約為 DDS 的四分之一，延遲約為一半。
+同一台機器上的框之間，跨框連線可以不經 DDS，改走框架自己的共享記憶體 ring。兩個框仍是兩個行程，崩潰、優先權、生命週期與重啟都和原本一樣各自獨立；省去的是 DDS 的傳輸及其執行緒交接。`ekf_nav` 的感測器資料（每秒 265 筆）一筆的傳輸成本約為 DDS 的四分之一，延遲約為一半。
 
-走哪一種由執行時的 **profile** 決定，不寫在圖裡：
+使用哪一種傳輸由執行時的 **profile** 決定，不寫在圖檔中：
 
 | profile | 沒有寫 `link` 的跨框連線 |
 |---|---|
@@ -78,19 +78,19 @@ fw launch graphs/nav_live.graph.yaml --no-run --profile prod   # 部署用的 la
 ros2 launch nav_live.launch.py profile:=dev                     # 臨時改回 dev
 ```
 
-一條連線要固定走某一種時，在圖上寫 `link`，它不隨 profile 改變：
+一條連線需要固定使用某一種傳輸時，在圖上寫 `link`，它不隨 profile 改變：
 
 ```yaml
 edges:
   - { from: ekf.pose, to: mission.pose, link: ros }
 ```
 
-兩種方式的行為相同：每一格存的就是 DDS 上傳的同一個信封，接收端的序號、遺失統計、EOS、型別核對與 QoS 的深度都一樣。寫滿時覆蓋最舊的一筆（等同 DDS 的 keep_last），被覆蓋而沒讀到的計入傳輸遺失；送出端從不等接收端，卡住或崩潰的接收端不會拖住送出端。不同的地方：
+兩種方式的行為相同：每一格存放的是與 DDS 傳輸相同的信封，接收端的序號、遺失統計、EOS、型別核對與 QoS 的深度都一樣。寫滿時覆蓋最舊的一筆（等同 DDS 的 keep_last），被覆蓋而沒讀到的計入傳輸遺失；送出端從不等待接收端，停滯或崩潰的接收端不會阻塞送出端。不同的地方：
 
-- 只限同一台機器。框架不會改走 DDS：接收端找不到送出端的 ring 時，該輸入收不到資料並記錄原因。
-- 用 `prod` 時 `/fw/<框>/...` 上沒有資料，`ros2 topic echo` 看不到；觀察資料一律用 tap。
-- 每個輸出的 ring 預先占用「深度 × 最大訊息大小」的共享記憶體（`/dev/shm`）。訊息比格子大時 ring 自動換成較大的格子，沒有大小上限。`fw new` 產生的開發容器以 `--ipc=host` 執行，用的是主機的 `/dev/shm`（通常為記憶體的一半）；自行以 `docker run` 啟動、沒有 `--ipc=host` 的容器只有 64 MB，傳影像等大訊息時要加上 `--ipc=host` 或 `--shm-size`，或把該連線寫成 `link: ros`。
-- 同一次執行的所有框要用同一個 profile。不一致時，收到這條連線的 block 健康狀態為 error，訊息指出兩邊的 profile 不同。
+- 只限同一台機器。框架不會自動改用 DDS：接收端找不到送出端的 ring 時，該輸入收不到資料並記錄原因。
+- 使用 `prod` 時 `/fw/<框>/...` 上沒有資料，無法以 `ros2 topic echo` 觀察；觀察資料一律使用 tap。
+- 每個輸出的 ring 預先占用「深度 × 最大訊息大小」的共享記憶體（`/dev/shm`）。訊息比格子大時 ring 自動換成較大的格子，沒有大小上限。`fw new` 產生的開發容器以 `--ipc=host` 執行，使用主機的 `/dev/shm`（通常為記憶體的一半）；自行以 `docker run` 啟動、沒有 `--ipc=host` 的容器只有 64 MB，傳影像等大訊息時要加上 `--ipc=host` 或 `--shm-size`，或把該連線寫成 `link: ros`。
+- 同一次執行的所有框必須使用同一個 profile。不一致時，收到這條連線的 block 健康狀態為 error，訊息指出兩邊的 profile 不同。
 
 ## ROS topic
 
@@ -126,11 +126,11 @@ sub: { ros: scan_in, topics: { scan: { topic: /scan, qos: { reliability: best_ef
 | 輸出 | `envelope` | 把信封的時間戳記寫入 `header.stamp`。含 header 的型別的預設值 |
 | 輸出 | `message` | 保留處理函式寫入的 `header.stamp` |
 
-輸入的 `header.stamp` 為 0 時，框架不會自行改用接收時間，因為那等於替使用者決定混用兩種時鐘。遇到這種來源時，明確設定 `stamp: header_or_receive`。
+輸入的 `header.stamp` 為 0 時，框架不會自行改用接收時間，因為這等同於替使用者決定混用兩種時鐘。遇到這種來源時，明確設定 `stamp: header_or_receive`。
 
 ### 接收的執行緒
 
-每個框有兩條 ROS 的執行緒：一條處理生命週期與參數服務，另一條接收跨框輸入、ROS 輸入與 service。接收的執行緒只取出訊息的位元組，反序列化與投遞在框的 worker 上進行：同一個輸入的訊息依到達順序處理，不同輸入可以同時在不同的 worker 上處理，所以一張大影像不會延誤其他 topic。反序列化因此占用 `workers`；接有大型或高頻輸入的框，`workers` 要算進這部分。等待 worker 的訊息最多保留該輸入的 QoS 深度，超過時捨棄最舊的一筆，計入統計的 `dropped`，輸入結束時也列在遺失的警示中。`stamp: receive` 的接收時間是訊息到達時的時間，不含等待 worker 的時間。
+每個框有兩條 ROS 的執行緒：一條處理生命週期與參數服務，另一條接收跨框輸入、ROS 輸入與 service。接收的執行緒只取出訊息的位元組，反序列化與投遞在框的 worker 上進行：同一個輸入的訊息依到達順序處理，不同輸入可以同時在不同的 worker 上處理，所以一張大影像不會延誤其他 topic。反序列化因此占用 `workers`；接有大型或高頻輸入的框，設定 `workers` 時須計入此負載。等待 worker 的訊息最多保留該輸入的 QoS 深度，超過時捨棄最舊的一筆，計入統計的 `dropped`，輸入結束時也列在遺失的警示中。`stamp: receive` 的接收時間是訊息到達時的時間，不含等待 worker 的時間。
 
 ## ROS service 與 TF
 
@@ -153,7 +153,7 @@ FW_REGISTER_ROS_SERVICE_IN(nav_reset_in, std_srvs::srv::Trigger, &reset_failed);
 reset: { ros: nav_reset_in, service: { name: /nav/reset, timeout: 2s } }
 ```
 
-ROS service 沒有錯誤的通道，所以 `ROS_SERVICE_IN` 可以附帶一個函式，在圖內的呼叫未以 `ok` 結束時填寫回應；沒有這個函式時外部的呼叫者收不到回應，`fw check` 會警告。`service:` 的 `timeout` 對 `ROS_SERVICE_IN` 是必填的；`ROS_SERVICE_OUT` 的逾時與並行數屬於呼叫者的 `CALLS`，不寫在這裡。
+ROS service 沒有回報錯誤的通道，所以 `ROS_SERVICE_IN` 可以附帶一個函式，在圖內的呼叫未以 `ok` 結束時填寫回應；沒有這個函式時外部的呼叫者收不到回應，`fw check` 會警告。`service:` 的 `timeout` 對 `ROS_SERVICE_IN` 是必填的；`ROS_SERVICE_OUT` 的逾時與並行數屬於呼叫者的 `CALLS`，不寫在這裡。
 
 TF 的發布使用 `FW_REGISTER_TF_OUTPUT`，輸入為 `geometry_msgs::msg::TransformStamped`；圖上寫 `topics: { 埠: { static: true } }` 時發布到 `/tf_static`。
 
@@ -184,6 +184,6 @@ priority: { realtime: 50, cpus: [2, 3], lock_memory: true }
 | `restart_backoff` | 重啟前等待的時間；`restart` 時必填 |
 | `max_restarts`、`restart_window` | 時間視窗內重啟次數的上限，超過即放棄。預設不設上限 |
 
-`ekf_nav` 的 `mission` 框設定為自動重啟。專案附有一個故障注入用的 block `Chaos`，把 `config/chaos.yaml` 的 `crash_after_s` 設為正值（例如 20），`mission` 框就會在啟動若干秒後呼叫 `abort()`。此時 `fw launch` 印出框崩潰與重啟的訊息，兩秒後 `mission` 回到執行狀態，其他三個框持續運作。有框崩潰過的那次執行，`fw launch` 最後的結束碼為 5。
+`ekf_nav` 的 `mission` 框設定為自動重啟。專案附有一個故障注入用的 block `Chaos`，把 `config/chaos.yaml` 的 `crash_after_s` 設為正值（例如 20），`mission` 框即會在啟動若干秒後呼叫 `abort()`。此時 `fw launch` 印出框崩潰與重啟的訊息，兩秒後 `mission` 回到執行狀態，其他三個框持續運作。有框崩潰過的那次執行，`fw launch` 最後的結束碼為 5。
 
 崩潰的紀錄（最近 50 筆）存於 `/tmp/fw-$(id -u)/crashes.jsonl`；設有 `XDG_RUNTIME_DIR` 時在 `$XDG_RUNTIME_DIR/fw/`。

@@ -519,7 +519,7 @@ TEST_CASE(eos_runs_queued_ticks_then_halts) {
 }
 
 namespace {
-// A leaf that reads the resource and forwards its input; algorithms that write it (issue_report.md)
+// A leaf that reads the resource and forwards its input; algorithms that write it (docs/plans/issues/2026-11-20-tree-eos-reader-hang.md)
 Status fwd_p(const int& x, fw::Read<PMap> m, int& y) {
     (void)m->writes;
     y = x;
@@ -544,7 +544,7 @@ FW_REGISTER_BT_ACTION(fwd_v, INPUTS(("x", int, latest)), RESOURCES(("map", VMap,
 FW_REGISTER_ALGORITHM(vacc, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), RESOURCES(("map", VMap, write)));
 FW_REGISTER_ALGORITHM(pacc, INPUTS(("x", int, trigger, QUEUE(16, drop_oldest))), RESOURCES(("map", PMap, write)));
 
-// T1: a tree reads R and feeds R's writer through a trigger: the job still ends (issue_report.md), the leaf still
+// T1: a tree reads R and feeds R's writer through a trigger: the job still ends (docs/plans/issues/2026-11-20-tree-eos-reader-hang.md), the leaf still
 // declares read, writer_pref and versioned alike
 TEST_CASE(eos_tree_reads_writer_downstream) {
     for (const bool versioned : {false, true}) {

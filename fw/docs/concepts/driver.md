@@ -2,7 +2,7 @@
 
 # Driver
 
-driver 是主動產生資料的 block，感測器都寫成 driver。框架為每個 driver 建立一條執行緒並呼叫它的函式；函式的簽名只有一種：
+driver 是主動產生資料的 block，感測器一律以 driver 實作。框架為每個 driver 建立一條執行緒並呼叫它的函式；函式的簽名只有一種：
 
 ```cpp
 void name(fw::DriverContext& ctx);
@@ -47,7 +47,7 @@ void wheel_sim(fw::DriverContext& ctx) {
 FW_REGISTER_DRIVER(wheel_sim, PARAMS(ekf_nav::SimParams), OUTPUTS(("odom", nav_msgs::msg::Odometry, STREAM(200))));
 ```
 
-`FW_REGISTER_DRIVER` 的第一個參數是函式名稱，同時也是 block 的註冊名稱。driver 只有輸出埠；`PARAMS(T)` 另外為它加上一個名為 `params` 的參數埠（[參數](params.md)）。每個埠以一組括號描述，外層再包一層 `OUTPUTS(...)`，兩層括號缺一不可。
+`FW_REGISTER_DRIVER` 的第一個參數是函式名稱，同時也是 block 的註冊名稱。driver 只有輸出埠；`PARAMS(T)` 另外為它加上一個名為 `params` 的參數埠（[參數](params.md)）。每個埠以一組括號描述，外層再包一層 `OUTPUTS(...)`，兩層括號皆不可省略。
 
 圖上以 `driver:` 鍵引用它，並把參數檔接到 `params` 埠：
 
@@ -74,13 +74,13 @@ driver 透過 `fw::DriverContext` 與框架互動：
 | `ctx.eos()` | 宣告資料已全部送完，之後不得再 `emit` |
 | `ctx.params<T>()` | 取得目前的參數，回傳 `Msg<T>` |
 
-等待必須使用 `ctx.sleep_period` 或 `ctx.sleep_for`，不可使用 `std::this_thread::sleep_for`，否則框停止時要等這段睡眠結束。同樣地，呼叫廠商 SDK 的讀取函式時應設定逾時（約 100 ms）；若 driver 無限期卡在讀取上，它看不到 `ctx.ok()` 的變化，整個框就停不下來。
+等待必須使用 `ctx.sleep_period` 或 `ctx.sleep_for`，不可使用 `std::this_thread::sleep_for`，否則框停止時必須等待該次睡眠結束。同樣地，呼叫廠商 SDK 的讀取函式時應設定逾時（約 100 ms）；driver 若無限期阻塞於讀取，將無法察覺 `ctx.ok()` 的變化，整個框因而無法停止。
 
 時間戳記應盡量使用感測器的硬體時間。沒有硬體時間時，以 `fw::SystemClock` 取得系統時間，如上例所示。
 
 ## 每筆都不能遺失的資料
 
-輸入埠的佇列預設深度為 1，處理不及時只保留最新的一筆（[佇列](algorithm-function.md#佇列)）。這適合影像、點雲之類只需要最新值的資料，卻不適合 IMU、輪速這類需要逐筆積分的資料。後者在輸出埠宣告 `STREAM(n)`：
+輸入埠的佇列預設深度為 1，處理不及時僅保留最新的一筆（[佇列](algorithm-function.md#佇列)）。這適用於影像、點雲等只需要最新值的資料，但不適用於 IMU、輪速等需要逐筆積分的資料。後者在輸出埠宣告 `STREAM(n)`：
 
 ```cpp
 OUTPUTS(("odom", nav_msgs::msg::Odometry, STREAM(200)))
@@ -92,7 +92,7 @@ OUTPUTS(("odom", nav_msgs::msg::Odometry, STREAM(200)))
 
 即時的感測器不會結束，它的迴圈一直執行到 `ctx.sleep_period`、`ctx.sleep_for` 或 `ctx.ok()` 回傳 `false` 為止，然後返回。
 
-讀取檔案或資料集的 driver 則有結束的時候。此時必須呼叫 `ctx.eos()` 再返回，下游才會得知資料已經結束，並依序呼叫各自的 `ON_EOS`：
+讀取檔案或資料集的 driver 則會結束。此時必須呼叫 `ctx.eos()` 再返回，下游才會得知資料已經結束，並依序呼叫各自的 `ON_EOS`：
 
 ```cpp
 void counter(fw::DriverContext& ctx) {

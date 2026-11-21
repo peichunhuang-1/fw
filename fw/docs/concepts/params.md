@@ -2,7 +2,7 @@
 
 # 參數
 
-fw 不使用 ROS 的參數機制。參數是 `config/` 之下的 YAML 檔，經由一條普通的連線送到 block 的埠上。這樣做的結果是參數與其他資料走同一套機制：圖上看得到來源，型別在載入時檢查，檔案修改後自動重新載入。
+fw 不使用 ROS 的參數機制。參數是 `config/` 之下的 YAML 檔，經由一條普通的連線送到 block 的埠上。因此參數與其他資料使用同一套機制：圖上看得到來源，型別在載入時檢查，檔案修改後自動重新載入。
 
 ## 宣告參數結構
 
@@ -52,7 +52,7 @@ FW_PARAMS(ekf_nav::EkfParams,
 | `DESC("...")` | 說明文字，顯示於編輯器 |
 | `KEY("name")` | YAML 中的鍵名與成員名稱不同時使用 |
 
-有兩點需要留意。第一，struct 成員的初始值（如 `rate = 0`）**不算預設值**；沒有 `DEFAULT` 的欄位在 YAML 中必須提供，否則載入失敗。上例的 `rate` 即是如此，所以每個感測器的參數檔都要寫出取樣率。第二，`FW_PARAMS` 必須寫在全域範圍，struct 本身則可以位於 namespace 之內，此時以完整名稱引用。若把 `FW_PARAMS` 寫進 namespace，編譯器會報出 `explicit specialization of non-template '...::fw::TypeName'`。
+有兩點需要留意。第一，struct 成員的初始值（如 `rate = 0`）**不算預設值**；沒有 `DEFAULT` 的欄位在 YAML 中必須提供，否則載入失敗。上例的 `rate` 即屬此類，因此每個感測器的參數檔都必須指定取樣率。第二，`FW_PARAMS` 必須寫在全域範圍，struct 本身則可以位於 namespace 之內，此時以完整名稱引用。若將 `FW_PARAMS` 寫在 namespace 內，編譯器會報告 `explicit specialization of non-template '...::fw::TypeName'`。
 
 欄位可以是數值、`bool`、`std::string`、`std::array<T, N>`、`std::vector<T>`，或另一個 `FW_PARAMS` 結構（在 YAML 中寫成巢狀的 map）。
 
@@ -79,7 +79,7 @@ corr_gain: 0.2
 
 driver 以 `PARAMS(T)` 宣告參數，埠名固定為 `params`，在函式內以 `ctx.params<T>()` 取值。
 
-algorithm 的參數埠就是一個型別為參數結構的 `latest` 輸入埠，名稱自訂。下面是 EKF 處理輪速的函式，參數以一般的輸入參數傳入：
+algorithm 的參數埠是一個型別為參數結構的 `latest` 輸入埠，名稱自訂。下面是 EKF 處理輪速的函式，參數以一般的輸入參數傳入：
 
 ```cpp
 void on_odom(const nav_msgs::msg::Odometry& o, const ekf_nav::EkfParams& p) {
@@ -106,7 +106,7 @@ URI 後面可以加上 `#/路徑` 只取檔案的一部分，例如 `config://ro
 
 參數檔存檔後立即重新載入，新的值從處理函式的**下一次**呼叫開始生效；一次呼叫的過程中參數不會改變。檔案內容有誤時保留原值，並把該來源標為 degraded，修正後自動恢復。
 
-driver 則在下一次呼叫 `ctx.params<T>()` 時取得新值。`ekf_nav` 的 GPS 在迴圈內每次重新讀取參數，因此取樣率可以在執行中調整；輪速計只在開頭讀一次，修改它的參數檔要到下次啟動才有作用：
+driver 則在下一次呼叫 `ctx.params<T>()` 時取得新值。`ekf_nav` 的 GPS 在迴圈內每次重新讀取參數，因此取樣率可以在執行中調整；輪速計只在開頭讀一次，其參數檔的修改要到下次啟動才生效：
 
 ```cpp
 for (;;) {
@@ -115,11 +115,11 @@ for (;;) {
 }
 ```
 
-同樣的道理也適用於 algorithm：只在 `ON_CONFIGURE` 使用的參數（模型路徑、裝置名稱之類）要重新啟動才會生效，因為 `ON_CONFIGURE` 不會重新執行。
+同理，algorithm 中只在 `ON_CONFIGURE` 使用的參數（模型路徑、裝置名稱等）須重新啟動才會生效，因為 `ON_CONFIGURE` 不會重新執行。
 
 ## 執行中調整參數
 
-除了直接編輯檔案，也可以用 `fw params` 先試用新值，滿意後才寫回檔案。在圖執行時另開一個終端（同樣先 `source install/setup.bash`）：
+除了直接編輯檔案，也可以先以 `fw params` 試用新值，確認後再寫回檔案。在圖執行時另開一個終端（同樣先 `source install/setup.bash`）：
 
 ```bash
 fw params set 'config://ekf.yaml#/r_gps' 2.5    # 立即生效，檔案尚未變動
@@ -167,7 +167,7 @@ FW_PARAMS(ControllerParams,
 
 ## 由演算法提出參數
 
-線上標定之類的演算法會算出新的參數值。把它的輸出接到 `config://`，就成為一項**提案**：
+線上標定等演算法會計算出新的參數值。把它的輸出接到 `config://`，就成為一項**提案**：
 
 ```yaml
 edges:

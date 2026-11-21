@@ -2,29 +2,29 @@
 
 # 10. 錄製、回放與重播
 
-這一步完成後，你用 fw viewer 看過一次執行的錄製檔與即時資料，並以錄下的感測器資料取代模擬感測器，重新執行同一套演算法：一次依原速重播，一次作為離線評估盡快跑完。
+這一步完成後，將以 fw viewer 檢視過一次執行的錄製檔與即時資料，並以錄製的感測器資料取代模擬感測器，重新執行同一套演算法：一次依原速重播，一次作為離線評估以最快速度執行完畢。
 
-三個名詞的區別：**回放**是用 viewer 看錄製檔；**重播**是把錄製檔當成感測器，重新執行圖；**離線評估**是不等時鐘、不遺失資料、跑完就結束的重播。
+三個名詞的區別：**回放**是以 viewer 檢視錄製檔；**重播**是將錄製檔作為感測器，重新執行圖；**離線評估**是不等待時鐘、不遺失資料、執行完畢即結束的重播。
 
 ## 10.1 回放錄製檔
 
-上一步的圖設定了 `tap_record: true` 與 `taps:`，所以每次執行都會在 `out/runs/` 留下一個 **session**。檔案總管下方的 **fw recordings** 是 fw viewer 的入口，列出每個 session，以及 **Live** 底下目前執行中的圖。
+上一步的圖設定了 `tap_record: true` 與 `taps:`，因此每次執行都會在 `out/runs/` 留下一個 **session**。檔案總管下方的 **fw recordings** 是 fw viewer 的入口，列出每個 session，以及 **Live** 底下目前執行中的圖。
 
 點選一個 session，viewer 把它所有的錄製檔放進同一條時間軸：每個錄下的 tap 一條軌道，上方的按鈕以 tick 或 root 為單位步進，下半部是行為樹在游標所在時刻的狀態：
 
 ![以 viewer 開啟一個 session；各軌道是錄下的 tap](../img/ui-viewer-replay.png)
 
-**Panels** 列用來查看資料的內容。在下拉選單選一個 topic，按 `message` 加入訊息面板，它顯示游標所在時刻的那一筆訊息；`PointCloud2` 的 topic 另有 `3D`，影像的 topic 另有影像面板。訊息面板中每個數值欄位旁有 `plot`，按下後把該欄位在整段錄製中的值畫成曲線：
+**Panels** 列用於檢視資料的內容。在下拉選單選一個 topic，按 `message` 加入訊息面板，它顯示游標所在時刻的那一筆訊息；`PointCloud2` 的 topic 另有 `3D`，影像的 topic 另有影像面板。訊息面板中每個數值欄位旁有 `plot`，按下後將該欄位在整段錄製中的值繪製為曲線：
 
 ![訊息面板與曲線面板：ekf 狀態的 x 與 y，紅線是游標的位置](../img/ui-viewer-plot.png)
 
-游標在錄製的起點時，這個 topic 可能還沒有任何訊息，面板顯示 `nothing recorded by the cursor` 與一個 **go to its first message** 按鈕。時間軸左側每條 channel 軌道的名稱也可以點，點了就開啟該 topic 的面板。**Save layout** 把面板的配置存進專案。
+游標在錄製的起點時，這個 topic 可能還沒有任何訊息，面板顯示 `nothing recorded by the cursor` 與一個 **go to its first message** 按鈕。點選時間軸左側每條 channel 軌道的名稱，也會開啟該 topic 的面板。**Save layout** 將面板的配置存入專案。
 
 行為樹狀態列上的 **Open tree** 以樹分頁開啟同一棵樹，並綁定到這次回放。樹分頁上方多一列回放的控制，與 viewer 的游標同步；此時分頁是唯讀的：
 
 ![綁定到回放的樹分頁：節點的顏色是該時刻的狀態](../img/ui-tree-replay.png)
 
-圖在執行時，展開 **Live** 並點選它，或直接按畫布工具列的 **Live**，開啟即時面板。操作與回放相同，資料直接來自執行中的框；預設串流所有行為樹的 trace，其餘的項目在「N of M streamed」展開後勾選，不需要事先寫進 `taps:`：
+圖在執行時，展開 **Live** 並點選它，或直接按畫布工具列的 **Live**，開啟即時面板。操作與回放相同，資料直接來自執行中的框；預設串流所有行為樹的 trace，其餘的項目在「N of M streamed」展開後勾選，不需要事先寫入 `taps:`：
 
 ![即時面板：mission 樹每個節點的狀態](../img/ui-viewer-live.png)
 
@@ -39,7 +39,7 @@ fw rec show <session>          # 其中的檔案與 channel
 
 ## 10.2 讀取錄製檔的 driver
 
-mcap 檔由一種特別的 driver 讀取，只需宣告埠與型別。這個檔案手寫；它的四個輸出與四個模擬感測器的輸出相同：
+mcap 檔由一種特別的 driver 讀取，只需宣告埠與型別。此檔案以手寫完成；它的四個輸出與四個模擬感測器的輸出相同：
 
 **`drivers/sense_bag/sense_bag.cpp`**
 
@@ -77,7 +77,7 @@ lossless: true
 
 ## 10.3 重播的圖
 
-block 不需要任何修改；重播只是換一張圖。把 `graphs/nav.graph.yaml` 複製成 `graphs/nav_replay.graph.yaml`，再修改：
+block 不需要任何修改；重播只需更換一張圖。將 `graphs/nav.graph.yaml` 複製為 `graphs/nav_replay.graph.yaml`，再修改：
 
 1. 最上層加上 `use_sim_time: true`：時鐘跟隨錄製檔中的時間。
 2. 刪除整個 `sense` 框，以及它的四條 `config://sensors/...` 連線。
@@ -88,7 +88,7 @@ block 不需要任何修改；重播只是換一張圖。把 `graphs/nav.graph.y
                 topics: { imu: /fw/tap/sense/imu/imu, odom: /fw/tap/sense/wheel/odom, fix: /fw/tap/sense/gps/fix, cloud: /fw/tap/sense/lidar/cloud } }
    ```
 
-4. 把四條感測器的連線改成從 `bag` 出發，並接上它的參數：
+4. 將四條感測器的連線改為從 `bag` 出發，並接上它的參數：
 
    ```yaml
      - config://play.yaml -> bag.params
@@ -98,13 +98,13 @@ block 不需要任何修改；重播只是換一張圖。把 `graphs/nav.graph.y
      - bag.cloud -> deskew.cloud
    ```
 
-5. 重播不該動到現場的狀態：刪除 `reset`、`chaos` 兩個 block 與它們的連線、`state://last_pose` 的兩條連線、`ekf` 的 `input_timeout`、`mission` 的 `on_crash`；把 `graph` 的 `store` 改成 `data://graph/replay.txt`，`out://` 的檔名改成 `traj/replay-{start}.mcap`；`taps:` 只留 `ekf.status` 與 `mission` 的 trace。
+5. 重播不應改動現場的狀態：刪除 `reset`、`chaos` 兩個 block 與它們的連線、`state://last_pose` 的兩條連線、`ekf` 的 `input_timeout`、`mission` 的 `on_crash`；將 `graph` 的 `store` 改為 `data://graph/replay.txt`，`out://` 的檔名改為 `traj/replay-{start}.mcap`；`taps:` 只留 `ekf.status` 與 `mission` 的 trace。
 
 完成的檔案是 [`graphs/nav_replay.graph.yaml`](../../examples/ekf_nav/graphs/nav_replay.graph.yaml)。這些修改也可以在畫布上進行：刪除 block、從面板拖入 `sense_bag`、重新拉線。
 
-錄製檔中的 channel 名稱就是 tap 的 topic 名稱（`/fw/tap/<框>/<block>/<埠>`），所以上一步在 `taps:` 錄下四個感測器的輸出，這裡才有資料可以重播。
+錄製檔中的 channel 名稱就是 tap 的 topic 名稱（`/fw/tap/<框>/<block>/<埠>`），因為上一步在 `taps:` 錄製了四個感測器的輸出，此處才有資料可以重播。
 
-執行現場的圖錄下一段資料，把 `sense` 框的錄製檔複製到 `bags/`，再重播：
+執行現場的圖錄製一段資料，將 `sense` 框的錄製檔複製到 `bags/`，再進行重播：
 
 ```bash
 fw launch graphs/nav.graph.yaml               # 執行一段時間後 Ctrl-C
@@ -117,7 +117,7 @@ fw launch graphs/nav_replay.graph.yaml
 
 ## 10.4 離線評估
 
-把 `nav_replay.graph.yaml` 複製成 `nav_eval.graph.yaml`，改四處：
+將 `nav_replay.graph.yaml` 複製為 `nav_eval.graph.yaml`，修改四處：
 
 ```yaml
 mode: job                                             # 最上層：資料處理完就自行結束
@@ -136,7 +136,7 @@ $ fw launch graphs/nav_eval.graph.yaml
 
 `fw launch` 回傳所有框之中最嚴重的結束碼，可以直接用於自動化的流程。同一份錄製檔連續評估兩次會得到相同的數字，這是調整演算法時比較前後結果的基礎。
 
-這張圖沒有 `reset` 那個 ROS service 的入口。這是刻意的：ROS 的輸入與 service 入口永遠不會結束，接到它們的 block 就等不到「資料結束」。
+這張圖沒有 `reset` 的 ROS service 入口。這是刻意的設計：ROS 的輸入與 service 入口永遠不會結束，接到它們的 block 因而無法得到「資料結束」。
 
 ## 確認
 
@@ -145,7 +145,7 @@ $ fw launch graphs/nav_eval.graph.yaml
 
 ## 接下來
 
-專案到此完成，與 [`fw/examples/ekf_nav/`](../../examples/ekf_nav/) 相同（範例專案的現場圖名為 `nav_live.graph.yaml`，另附第 5 步結束時的 `step1.graph.yaml`）。接下來可以依需要查閱：
+專案到此完成，與 [`fw/examples/ekf_nav/`](../../examples/ekf_nav/) 相同（範例專案的現場圖名為 `nav_live.graph.yaml`，另附第 5 步結束時的 `step1.graph.yaml`）。之後可依需要查閱：
 
 - [概念](../README.md#概念)：每個機制的完整規則。
 - [參考](../README.md#參考)：圖檔的所有鍵、註冊巨集、指令與錯誤訊息。

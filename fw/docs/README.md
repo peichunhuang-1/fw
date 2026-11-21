@@ -1,5 +1,7 @@
 # fw 教學
 
+[English](en/README.md)
+
 fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者把演算法寫成一個個 **block**，再以一份**圖檔**描述 block 之間如何連接；框架負責排程、資料傳遞、參數、錄製與行程管理。同一個行程內的 block 以指標傳遞資料，不複製也不序列化；只有跨行程時才經由 ROS 2。
 
 框架由下列幾個部分組成：
@@ -13,16 +15,18 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 - **行為樹**：以樹檔描述任務流程，語意比照 BehaviorTree.CPP 4。
 - **VS Code 擴充功能**：圖形編輯器 fw editor，以及回放與即時檢視用的 fw viewer。
 
-閱讀本教學需要熟悉 C++，並對 ROS 2 的 topic、service 與 `colcon` 有基本認識；不需要事先了解 fw 的設計。框架內部的設計規則與開發紀錄不在本教學的範圍內，請參閱專案根目錄的 `robot-framework-plan.md`。
+閱讀本教學需要熟悉 C++，並對 ROS 2 的 topic、service 與 `colcon` 有基本認識；不需要事先了解 fw 的設計。框架內部的設計規則與開發紀錄不在本教學的範圍內，請參閱專案根目錄的 `docs/plans/framework/`（入口 `docs/plans/framework/README.md`）。
+
+本文件隨框架安裝於 `share/fw/docs`（`fw docs --path` 印出其位置），英文版在 `en/`。`fw new` 建立的專案附有 Claude Code 的 skill（`.claude/skills/fw/SKILL.md`），讓 Claude Code 依需要讀取與框架同版本的英文文件。
 
 ## 怎麼讀
 
-教學分成三個部分，各自獨立成檔，彼此以連結相通：
+教學分為三個部分，各自獨立成檔，以連結相互參照：
 
 | 部分 | 讀法 | 內容 |
 |---|---|---|
-| [範例教學](example/README.md) | **依序**，一步接一步 | 從空資料夾做出完整的專案 `ekf_nav`；每一步都能建置、執行、確認結果 |
-| [概念](#概念) | 跳著讀，需要時查閱 | 每個機制的完整規則與理由；可以先讀[基本概念](concepts/basics.md)取得全貌 |
+| [範例教學](example/README.md) | **依序**閱讀 | 從空資料夾逐步完成專案 `ekf_nav`；每一步都能建置、執行並確認結果 |
+| [概念](#概念) | 依需要查閱 | 每個機制的完整規則與理由；可以先讀[基本概念](concepts/basics.md)取得全貌 |
 | [參考](#參考) | 查表 | 圖檔的鍵、註冊巨集、指令、錯誤訊息 |
 
 第一次接觸 fw 時，建議先讀[基本概念](concepts/basics.md)（約十分鐘），再從[範例教學](example/README.md)的第 1 步做起。範例教學的每一步都會連到它用到的概念。
@@ -63,6 +67,8 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 | [行為樹](concepts/behavior-tree.md) | 樹檔、BT algorithm、鍵與埠、與 BehaviorTree.CPP 互通 | [任務的樹](concepts/behavior-tree.md#任務的樹)、[BT algorithm](concepts/behavior-tree.md#bt-algorithm)、[鍵與埠](concepts/behavior-tree.md#鍵與埠)、[樹檔](concepts/behavior-tree.md#樹檔)、[behavior block 的行為](concepts/behavior-tree.md#behavior-block-的行為)、[與 BehaviorTree.CPP、Groot 互通](concepts/behavior-tree.md#與-behaviortreecppgroot-互通) |
 | [錄製、回放與重播](concepts/recording.md) | tap、錄製檔、fw viewer、重播、離線評估 | [tap](concepts/recording.md#tap)、[錄製檔](concepts/recording.md#錄製檔)、[fw viewer](concepts/recording.md#fw-viewer)、[重播](concepts/recording.md#重播)、[離線評估與 job 模式](concepts/recording.md#離線評估與-job-模式) |
 | [內建 block](concepts/builtin-blocks.md) | `fw/Merge` 等內建的 block |  |
+| [健康狀態與錯誤處置](concepts/health.md) | ok / degraded / error 的來源、`input_timeout`、`/diagnostics`、`on_error`、停止的順序 | [狀態的來源](concepts/health.md#狀態的來源)、[input_timeout](concepts/health.md#input_timeout)、[對外發布：/diagnostics](concepts/health.md#對外發布diagnostics)、[on_error](concepts/health.md#on_error進入-error-之後)、[停止](concepts/health.md#停止) |
+| [編輯器、統計與 fw_agent](concepts/tools-agent.md) | 工具依據的 manifest、畫布與執行中的圖、統計的內容、`fw_agent` 的角色、擴充功能的設定 | [manifest](concepts/tools-agent.md#manifest工具看到的-block)、[圖檔與畫布](concepts/tools-agent.md#圖檔與畫布)、[執行時的統計](concepts/tools-agent.md#執行時的統計)、[fw_agent](concepts/tools-agent.md#fw_agent)、[擴充功能的設定](concepts/tools-agent.md#擴充功能的設定) |
 
 ## 參考
 
@@ -87,12 +93,15 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 | 定義自己的資料型別或訊息 | [資料型別](concepts/types.md)、[範例第 4 步](example/04-ekf.md#42-狀態型別-ekfstate) |
 | 讓多個 block 共用一份狀態 | [共享資源](concepts/resources.md)、[範例第 6 步](example/06-mapping.md) |
 | 存放地圖或其他分塊的大型資料 | [分塊地圖：fw::TiledMap](concepts/tiled-map.md)、[範例第 6 步](example/06-mapping.md) |
-| 做一件很花時間的運算而不卡住別人 | [長時間運算：鎖外計算](concepts/resources.md#長時間運算鎖外計算)、[Context 與平行運算](concepts/algorithm-function.md#context-與平行運算) |
-| 與既有的 ROS 節點往來 | [範例第 5 步](example/05-ros.md)、[行程框與 ROS 邊界](concepts/boxes-ros.md) |
+| 執行耗時的運算而不阻塞其他 block | [長時間運算：鎖外計算](concepts/resources.md#長時間運算鎖外計算)、[Context 與平行運算](concepts/algorithm-function.md#context-與平行運算) |
+| 與既有的 ROS 節點通訊 | [範例第 5 步](example/05-ros.md)、[行程框與 ROS 邊界](concepts/boxes-ros.md) |
 | 把 block 分到不同的行程 | [分框](concepts/boxes-ros.md#分框) |
-| 寫任務流程 | [範例第 8 步](example/08-mission.md)、[行為樹](concepts/behavior-tree.md) |
+| 撰寫任務流程 | [範例第 8 步](example/08-mission.md)、[行為樹](concepts/behavior-tree.md) |
 | 讀寫檔案、跨執行保留資料 | [檔案與 URI](concepts/files.md)、[範例第 7 步](example/07-pose-graph.md) |
 | 觀察圖內的資料 | [tap](concepts/recording.md#tap)、[範例第 4 步的確認](example/04-ekf.md#確認) |
 | 錄製、回放、以錄製檔重播 | [範例第 10 步](example/10-replay.md)、[錄製、回放與重播](concepts/recording.md) |
-| 程式沒有反應、建置或檢查出錯 | [除錯](reference/debugging.md)、[錯誤訊息](reference/errors.md) |
+| block 出錯時自動重啟或停止 | [on_error](concepts/health.md#on_error進入-error-之後)、[優先權與崩潰處理](concepts/boxes-ros.md#優先權與崩潰處理) |
+| 解讀詳情面板的統計 | [執行時的統計](concepts/tools-agent.md#執行時的統計) |
+| 處理函式未執行、建置或檢查失敗 | [除錯](reference/debugging.md)、[錯誤訊息](reference/errors.md) |
+| 讓 Claude Code 讀取本文件 | `fw docs --path`、[指令](reference/commands.md) |
 | 查圖檔某個鍵的意思 | [圖檔](reference/graph-file.md) |

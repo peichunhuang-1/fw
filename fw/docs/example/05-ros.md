@@ -4,11 +4,11 @@
 
 這一步完成後，EKF 的結果發布在 ROS topic `/nav/pose` 與 `/nav/status`，並可以用 ROS service `/nav/reset` 重設 EKF。對外的通訊放在自己的行程框 `io`。
 
-圖內的埠不是 ROS topic。要與圖外的 ROS 節點往來，就在圖上放 **ROS 邊界**的 block：它的一側是圖內的埠，另一側是 ROS 的 topic、service 或 TF。程式碼只宣告埠與型別，topic 與 service 的名稱寫在圖上。
+圖內的埠不是 ROS topic。與圖外的 ROS 節點通訊時，在圖上放置 **ROS 邊界**的 block：它的一側是圖內的埠，另一側是 ROS 的 topic、service 或 TF。程式碼只宣告埠與型別，topic 與 service 的名稱寫在圖上。
 
 ## 5.1 ROS 邊界的 block
 
-`New block…` 沒有 ROS 邊界這個種類，這個檔案手寫。它可以放在 `algorithms/` 下的任何子資料夾：
+`New block…` 沒有 ROS 邊界這個種類，因此此檔案以手寫完成。它可以放在 `algorithms/` 下的任何子資料夾：
 
 **`algorithms/io/nav_ros.cpp`**
 
@@ -38,7 +38,7 @@ FW_REGISTER_ROS_SERVICE_IN(nav_reset_in, std_srvs::srv::Trigger, &reset_failed);
 - `nav_ros_out` 把兩個輸入各發布成一個 topic。
 - `nav_reset_in` 接收外部對一個 `std_srvs/srv/Trigger` service 的請求，轉交給圖內提供這項服務的 block。請求在圖內失敗或逾時時，`reset_failed` 決定回覆的內容。
 
-這個檔案用到 `std_srvs`，手寫的檔案不會自動補相依套件。在 `CMakeLists.txt` 加上 `find_package(std_srvs REQUIRED)`，並把 `${std_srvs_TARGETS}` 加進 `fw_add_blocks(LIBRARIES ...)`；在 `package.xml` 加上 `<depend>std_srvs</depend>`。
+這個檔案用到 `std_srvs`，手寫的檔案不會自動補上相依套件。在 `CMakeLists.txt` 加上 `find_package(std_srvs REQUIRED)`，並把 `${std_srvs_TARGETS}` 加進 `fw_add_blocks(LIBRARIES ...)`；在 `package.xml` 加上 `<depend>std_srvs</depend>`。
 
 ## 5.2 讓 Ekf 提供重設服務
 
@@ -67,13 +67,13 @@ block 以 `SERVES` 提供一項服務。在 `algorithms/Ekf/Ekf.cpp` 加入三�
     SERVES(("reset", std_srvs::srv::Trigger), &Ekf::on_reset));
 ```
 
-`on_reset` 與其他處理函式一樣不會與它們同時執行，所以可以直接改 `s_`。服務與呼叫的規則見[呼叫連線](../concepts/calls.md)。
+`on_reset` 與其他處理函式一樣不會與它們同時執行，因此可以直接修改 `s_`。服務與呼叫的規則見[呼叫連線](../concepts/calls.md)。
 
 按 **Build**。畫布上的 `ekf` 多了一個 `reset` 埠，面板的 `ros` 一組多了 `nav_ros_out` 與 `nav_reset_in`。
 
 ## 5.3 放上圖
 
-放下 ROS 邊界的 block 時，介面會先詢問它對外的名稱，再把答案寫進圖檔。topic 類的 block 逐一詢問每個埠的 topic，輸入框預先填入 `/<埠名>`；service 類的 block 詢問 service 名稱，接收外部請求的一方還會詢問 `timeout`，這一題沒有預設值。任何一題按 Esc，block 就不會加入。
+放下 ROS 邊界的 block 時，介面會先詢問它對外的名稱，再把答案寫進圖檔。topic 類的 block 逐一詢問每個埠的 topic，輸入框預先填入 `/<埠名>`；service 類的 block 詢問 service 名稱，接收外部請求的一方還會詢問 `timeout`，這一題沒有預設值。在任何一題按 Esc，block 即不會加入。
 
 1. 把 `nav_reset_in` 拖進 `est`，命名為 `reset`；service 名稱回答 `/nav/reset`，timeout 回答 `2s`。
 2. 把 `nav_ros_out` 拖到框外，選「New box…」，輸入 `io`，命名為 `ros`；兩個埠的 topic 依序回答 `/nav/pose`、`/nav/status`。
@@ -104,9 +104,9 @@ ROS output port 'ros.pose' is not bound to a topic (ros["pose"].topic)
 ros_service_in 'reset' needs a timeout (service.timeout): external ROS clients have no default to follow, so the framework does not choose one (§4.7)
 ```
 
-之後要修改這些名稱，切到文字模式修改圖檔。
+之後若要修改這些名稱，切換至文字模式修改圖檔。
 
-**為什麼分出 `io` 框。** 所有 block 放在同一個框效能最好。這裡把對外的通訊獨立出來，是為了之後能把它的優先權調低，不與核心運算搶 CPU（第 9 步）。`ekf.pose` 與 `ekf.status` 都是 `.msg` 型別，所以可以跨框；`ekf.state` 是行程內型別，只能留在 `est`。分框的規則與代價見[行程框與 ROS 邊界](../concepts/boxes-ros.md)。
+**為何分出 `io` 框。** 所有 block 位於同一個框時效能最佳。此處將對外通訊獨立出來，是為了之後能調低其優先權，避免與核心運算爭用 CPU（第 9 步）。`ekf.pose` 與 `ekf.status` 都是 `.msg` 型別，因此可以跨框；`ekf.state` 是行程內型別，只能留在 `est`。分框的規則與代價見[行程框與 ROS 邊界](../concepts/boxes-ros.md)。
 
 ## 確認
 
@@ -129,7 +129,7 @@ response:
 std_srvs.srv.Trigger_Response(success=True, message='ekf reset')
 ```
 
-上一步用來觀察的 tap 已經不需要；若在圖檔加了 `taps:`，可以刪掉。
+上一步用於觀察的 tap 已不再需要；若在圖檔中加入了 `taps:`，可以刪除。
 
 到這裡的圖與範例專案的 [`graphs/step1.graph.yaml`](../../examples/ekf_nav/graphs/step1.graph.yaml) 相同（範例的 `nav_ros_out` 多了之後才加入的兩個埠）。
 

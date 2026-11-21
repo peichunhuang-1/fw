@@ -1,0 +1,153 @@
+# §6 里程碑：審視、後續工作與 TODO
+
+> fw 框架計畫 · [目錄](README.md)
+
+## 審視與長測（2026-11-13 進行，已結案 2026-11-14）
+
+M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 block，現為 `fw/examples/ekf_nav/`）做長時間測試。原本分開的審視計畫與長測報告整理於此；由此產生的規則已寫入 §4.3、§4.7、§4.10、§4.11、§5，下面只記範圍、結果與量測數字。尚未處理的項目列在 §8「審視留下的小項」。
+
+### 範圍
+
+- 靜態閱讀：`container.cpp` 的排程、資源、EOS、tap、計時器；`agent.cpp`、`fw_agent.cpp`、`stream_queue.hpp`、`tap_recorder.cpp`、`fw.cpp`、`fw_container.cpp`、`file_watch.cpp`、`data_file.cpp`；viewer 的 `agent_stream.ts`、`live.ts`、`replay.ts`、`bt.ts`、`mcap.ts`
+- 沒有深入看的：editor 的 webview（`main.tsx`、`tree.tsx`）；`validate.cpp`、`bt_exec.cpp`、`bt_xml.cpp`、`tf.cpp`、`rec.cpp` 的 prune 只看了相關片段
+- 長測：4 小時 38 分，869 項檢查。受測的是修正前的程式，Linux 容器
+  - 模擬使用者：`fw new`、建 block、六種故意的錯誤（打錯字、參數鍵錯、參數沒接、簽名錯、tap 型別錯、跨框接錯）、線上改參數、對 `fw launch` 送 SIGHUP 與 SIGKILL
+  - 22 輪循環，每輪：重編、`nav_live` 執行 5 分鐘並錄製、線上改參數與復原、熱重載 GPS 設定、呼叫 reset 服務、正常停止、兩次 `lossless` 重播評估並比對、一般重播、匯出行為樹追蹤、執行 30 秒後整組 SIGKILL、`fw rec recover`、再啟動一次
+  - 90 分鐘連續執行，每 15 分鐘讓 `mission` 框 abort 一次
+
+### 修正的問題
+
+| 編號 | 問題 | 處置 |
+|---|---|---|
+| B1 | `fw launch` 收到 SIGHUP 或被 SIGKILL 後，整張圖留在背景繼續執行 | SIGINT、SIGTERM、SIGHUP 一律轉成 SIGINT；Linux 上 `fw launch` 被 SIGKILL 時圖也會停（§5「`fw launch` 的停止」）。`fw_launch` 測試涵蓋三種訊號 |
+| B2 | 行程異常結束時，低流量框的錄製檔最後一段全部遺失（mcap 的 chunk 未寫滿就不落盤） | chunk 寫滿 768 KB 或開啟超過 1 秒即收尾（§4.10）。SIGKILL 後救回的筆數：`est` 0 → 約 1445、`mission` 0 → 約 2895（30 秒的資料幾乎全部）；檔案大 1.5%–8% |
+| B3 | `lossless` 重播的資料跨框時靜默遺失 | 定案為警告：`lossless` 的 driver 有輸出跨框時於執行期警告；接收框在跨框輸入結束時回報遺失筆數（§4.7）。跨框背壓不做，成本太高 |
+| P7–P10 | 四個偶發的測試失敗 | P7、P8、P9 是測試的問題，P10 是 `fw_agent` 閒置離開時的競速，皆已修（§8「可能的 bug」） |
+| E1–E6 | agent、viewer、tap 路徑上的效能：緩衝區的 O(k²) 處理、每塊資料重新串接、時間軸的線性搜尋與整個重建、每筆訊息多餘的複製與配置、逐 frame 的 `send()` | 完成，對外行為不變。E1：100 B 的 frame 由 207 MB/s 到 14 GB/s；E2：5 MB 的 frame 由 13 ms 到 0.35 ms；E6：16 MB 的視窗每次更新由約 137 ms 到約 1.7 ms |
+| E9 | 任一來源結束後，每個處理函式完成都整框評估 EOS，吞吐量剩 28%–36% | 分兩步改為只評估可能受影響的 block（§4.3「已知成本」）。有來源結束後的吞吐量：串接鏈 98%–99%、融合 block 94%–98%、帶資源 97%–98%、會 call 服務 84%–90% |
+| (a)–(e) | E9 過程中發現的五個既有 EOS bug：重啟後不再評估 EOS；資料還在等 latest 時處理函式被當成已完成；重啟失敗而無實例時不結束；受阻的 reply / request 沒有標成可執行；`claim_inner` 與重啟之間的 data race | 已修，規則見 §4.3 |
+| (f)–(h) | 把行為樹、plugin、跨框加入隨機圖測試後發現的三個既有問題：worker 等資源時全框鎖死；每次都還有下一筆的 block 佔住 worker；框與框互相有資料往來時跨框 latest 互等 | 已修，各有固定的回歸測試（§4.3） |
+| — | 只有 `PERIOD` 的 block 下游接不停也不等待的迴圈（`Repeat(-1)` 等）時互等 | 規則本身的組合，不修；載入時警示 `endless_loop`（§4.3） |
+
+### 只量測、沒有修改的
+
+| 編號 | 量測結果 | 結論 |
+|---|---|---|
+| E7 | 每次呼叫處理函式配置 6 次（寫入資源時 13 次），耗時 0.4–1.1 µs | 不做：1 kHz 的 block 每秒約 1 ms |
+| E8 | 跨框送出時信封多一次複製：1 KB 0.1 µs、64 KB 1.6 µs、1 MB 24 µs、8 MB 398 µs | 有 MB 等級的跨框資料時再做 |
+| E10 | 閒置的框每秒醒約 130 次（Linux），CPU 約 0.4% 核 | 不急；電池供電的機器上才需要處理 |
+
+量測以 `bench_hot`（`allocs`、`eos`、`idle`）與 `bench_send` 在 Release 建置下進行。E8 不含 codec 序列化的時間。
+
+### 長測結果
+
+| 項目 | 次數 | 結果 |
+|---|---|---|
+| 位姿輸出頻率 `/nav/pose` | 83 | 全部約 50 Hz |
+| SIGKILL 之後再啟動 | 22 | 全部正常，49.90–50.14 Hz |
+| 地圖輸出頻率 | 22 | 全部 0.500 Hz |
+| reset 服務、線上改參數與 discard、熱重載 GPS 頻率 | 各 22–23 | 全部成功 |
+| 正常停止（結束碼 0、無殘留行程、log 無錯誤） | 22 | 全部通過 |
+| `lossless` 重播評估 | 44 | 全部完成，無遺失；每輪的兩次結果完全相同（更新次數、GPS 次數、最後位置到小數第 9 位） |
+| 錄製檔狀態、備份輪替、store 檔完整 | 各 22 | 全部通過 |
+| 六種故意的錯誤 | 各 1 | 都被擋下並給出訊息 |
+| `fw launch` 收到 SIGHUP、SIGKILL | 各 1 | 失敗（B1，修正前的程式） |
+| SIGKILL 後 `fw rec recover` | 22 | 成功，但低流量的框救回 0 筆（B2，修正前的程式） |
+
+- 90 分鐘連續執行：`mission` 框 abort 6 次，每次都在 2 秒後重啟並回到 active；結束時 `fw launch` 的結束碼為 5，符合預期
+- 資源（90 分鐘，開始 → 結束）：
+
+  | 框 | RSS | 斜率 | 執行緒 | fd |
+  |---|---|---|---|---|
+  | `est` | 34.8 → 38.1 MB | +0.5 MB/h | 29 → 30 | 36 → 36 |
+  | `io` | 32.6 → 29.9 MB | +0.2 MB/h | 24 → 24 | 31 → 31 |
+  | `mission` | 31.6 → 35.5 MB | +5.2 MB/h | 26 → 26 | 35 → 35 |
+  | `sense` | 31.8 → 28.8 MB | +0.3 MB/h | 29 → 29 | 33 → 33 |
+
+  沒有看到洩漏。`mission` 的斜率包含 6 次重啟後各自的暖機，要確認它本身沒有成長需要一次不注入崩潰的長跑（§8）。`fw_agent` 全程 4.3 MB、1 條執行緒
+- 11:37–13:28（循環 6–17）測試主機另有約 6.5 核的負載，檢查仍全數通過，但這段時間的時序數字不能視為正常條件下的結果
+- 原始資料存於當時的暫存目錄，未納入版本控制
+
+### 修正後的驗證
+
+| 套件 | 結果 |
+|---|---|
+| macOS 全套 ctest、TSan 全套 | 109/109、109/109 |
+| Linux（fwdev）全套 ctest | 132/132 |
+| viewer：型別檢查、單元測試、VS Code suite | 通過 |
+| 隨機圖測試 `eos_fuzz`、`ros_eos_fuzz`，搭配 `FW_EOS_CHECK` | 通過（§4.3「驗證工具」） |
+
+## 程式碼審視（2026-11-16）
+
+對整個專案做了一次程式碼審視，順序為風格一致性、品質、潛在的 bug、可維護性、可擴充性、可讀性。前提是功能與架構不動，除非有嚴重問題；結果沒有任何規則或對外行為的改變，由此補上的規則在 §0.5（錯誤回報的慣例）、§4.8（inotify 加不進時改輪詢）、§4.11（frame 長度的檢查、連線執行緒接住例外）。
+
+| 編號 | 內容 | 結果 |
+|---|---|---|
+| — | 框端 `AgentLink`：解析訊息的例外穿出連線執行緒，行程框因此結束；`propose()` 解鎖後以裸指標送出，與重連競速；解構時 `stop` 沒有在鎖內設定，關閉可能多等 1 秒 | 已修（§4.11） |
+| — | editor 的 `AgentClient.close()` 沒有清掉等待中的請求，重開後回覆錯位一格，`subscribe` 等不到 | 已修：關閉時以錯誤結束 |
+| — | `GraphSpec::tap` 的初始化在每個編譯單元觸發 `-Wmissing-field-initializers`；5 個檔缺 namespace 結尾的註解；幾個沒用到的變數與 `Channel::line` | 已修 |
+| S1 | 沒有任何格式化工具的設定 | 新增 `fw/.editorconfig`（縮排、換行、檔尾）；不加 `.clang-format`：試過的設定都會改動 212 個檔中的 133 個 |
+| S2 | `#include` 的順序 | 33 個檔改為「標準函式庫依字母 → `check.hpp` → `fw/...` → 同資料夾」 |
+| S3 | CLI 錯誤訊息的前綴有好幾種 | 不改：是兩類刻意不同的寫法（`error:` / `warning:` / `note:` 是對使用者內容的診斷，`fw <子指令>:` 是指令本身失敗：用法、I/O） |
+| S4 | editor 用 `private`、viewer 用 `#field` | 不改：viewer 的私有欄位與公開的存取函式同名，改了會衝突 |
+| S5 | 5 處沒有 `class` 的 `enum` | 4 處改為 `enum class`（`SyncStep::Kind`、`Event::Kind`、`XmlParam::Kind`、`CallRecord::State`）；`sensor.hpp` 的那個是位元旗標，維持原狀 |
+| S6 | `bt::Status` 的列舉值是大寫 | 不改：跟隨 BT.CPP |
+| Q1 | 重複而且行為不同的輔助函式：`read_text` 4 份、原子寫檔 3 份、JSON 字串跳脫 2 份、`joined` 3 份等 | 文字類的移到 `fw/src/text.hpp`（共取代 13 處）；原子寫檔合併為 `data::atomic_write`（建立資料夾、寫 `<路徑>.partial`、fsync、改名、失敗時刪掉暫存檔、fsync 資料夾），`pending.cpp` 與 `ros/fs_writers.cpp` 的 `write_atomic` 只是呼叫它並把原因轉成例外 |
+| Q2 | `files_dirty` 與 `AgentLink::files_changed()` 只寫不讀 | 移除 |
+| Q3 | 錯誤回報的寫法有三種 | 定出 §0.5 的慣例；`abi_compatible(tag, &why)` 改為 `abi_mismatch(tag)`、`recording` 的 `session()` 改為回傳原因 |
+| B1 | `fw params commit` 寫參數檔時不 fsync，斷電可能留下空檔 | 已修：改走 `data::atomic_write`（Q1） |
+| B2 | inotify 加不進資料夾時，該檔案無聲地失去熱更新 | 已修（§4.8）。原先擔心的「不含資料夾的相對路徑」不會發生：呼叫端一律傳 `<專案根目錄>/...` |
+| B3 | 沒有 `XDG_RUNTIME_DIR` 時用的 `/tmp/fw-<uid>` 不檢查擁有者 | 決定先不改（多人共用的機器才有風險） |
+| B4 | 長度欄位不合理的 frame 會讓連線卡住，緩衝累積到 16 MiB 才斷線 | 已修（§4.11） |
+| B5 | `std::sto*` 遇到過長的數字會丟例外（`fw rec` 的時間參數、備份檔名等 5 處） | 決定不改：要刻意的輸入才會發生 |
+| B6 | `fw launch` 的子行程 pid 由訊號處理函式讀取，卻不是 atomic | 改為 `std::atomic<pid_t>`，與 `fw_container` 一致 |
+| M1 | `container.cpp` 約 6400 行 | 不拆：拆成 `.inl` 會讓約 200 個成員函式離開 GitNexus 的索引（§0.6） |
+| M2 | `fw_agent` 的訊息欄位在 C++、editor、viewer 三處各寫一次，改一邊時另外兩邊不會報錯 | 不改原始碼的結構，改以測試檢查：`fw/tests/fixtures/agent_messages.json` 記下實際送出的欄位，C++ 的 `agent` 測試與 editor、viewer 的單元測試各自與它比對（§0.4）。`fw_agent` 的 `handle()` 另改為查表分派（19 個 op） |
+| M3 | Python 測試腳本只有一支有 shebang；`docs/tours/` 有 4 支 `.sh` 沒有 `set -e` | 拿掉那一個 shebang（都以 `python3 <檔>` 執行）；4 支補上 `set -e` |
+
+驗證：macOS 110/110、macOS TSan 110/110、Linux（fwdev）134/134；editor 單元 114/114、VS Code suite 80/80；viewer 單元 19/19、VS Code suite 8/8；Linux 端對端（`test_editor.sh --all`）通過。editor 的 VS Code suite 有一個案例在審視之前就會失敗（期待骨架裡的 `ctx.sleep_for`，而 `e7763bb` 之後骨架寫的是 `ctx.sleep_period`），一併改了測試的期望值。
+
+同日的第二輪審視（只讀程式碼、之後才對照本文件，看哪些寫法沒有說明就看不懂）：資源在 claim 時取鎖、健康狀態的不可變快照、2 ms 的短逾時、增量的 EOS 評估、plugin 與資源都展開成 block、跨框信封、自己實作的行為樹執行器、每框兩個行程、常駐的 `fw_agent`、編輯器的輪詢與以檔案追讀輸出，在本文件都有理由而且成立。由此改了三處：替身執行緒不計入執行緒預算的檢查（§4.3）、由 `fw launch` 啟動的框只印自己的警示（§8 U1）、§4.13 補上不嵌入 BT.CPP 的理由。沒有逐行讀的：`validate.cpp`、`bt_exec.cpp`、`tree_check.cpp`、`bt_xml.cpp`、`rec.cpp` 與兩個 webview。另外看到而沒有處理的：driver 的執行緒結束後行程執行緒數少一，之後某個 block 多開一條未宣告的執行緒不會被執行期檢查發現。
+
+留下沒有處理的：`-Wmissing-field-initializers` 的警告；框端 `agent.cpp` 的 `handle()` 仍是一串 `if`；範例專案中 `algorithms/Ekf/`、`algorithms/Chaos/` 在 git 索引裡原本是小寫（macOS 上察覺不到，Linux 上取出後與教學及 `fw/docs/tours/code.py` 的路徑不符），已於同日更正。
+
+## 同機快速連線（2026-11-18 起，branch `perf/shm-link`）
+
+設計見 §4.3「同機快速連線」。緣由：2026-11-17 與不用框架的對照實作比 CPU，fw 四框比四行程多約 24%，全部放進一個框（對照實作也改成 component 同一行程、開 intra-process）則 fw 少約 25%（Mac VM：fw 7.75%、對照 10.3%）。差在跨框訊息本身，一筆的成本是框內連線的上百倍；只把 sense 併進 est 就省 31%，但會失去框的隔離。兩行程的 microbenchmark（ring + futex 對 rclcpp / Fast DDS）證實同機 ring 一筆約為 DDS 的 1/4。
+
+- S1（完成）：`src/ros/shm_ring.{hpp,cpp}`，Linux 限定。`tests/test_shm_ring.cpp`（`shm_ring`，13 個 case）：順序、寫滿留最新、latest 與 volatile 的起點、搬到較大格子（含連搬兩次而接收端落後）、兩個讀取端、拆離、陌生的讀取端、doorbell 不漏喚醒（2 萬筆）、讀到一半被覆寫、另一個行程寫、清理
+- S2（完成）：BoxNode（flow 帶 ring、shm 收件執行緒、latest 與 job 的對應、profile 不一致的 health、`links_attached()`）；`link` 與 `--profile` 經圖、`fw launch`、launch 檔、`fw_container`、`fw check`；`fw_container` 外層清理；載入時檢查（框內 / 呼叫 / URI 上的 `link`，共用一個訂閱的連線 `link` 不同）
+- S3（完成）：`docs/concepts/boxes-ros.md`「同機快速連線」，參考的圖描述檔、指令、錯誤、已知限制
+- S4：測試完成。ctest 的 `ros_boxes_shm`、`ros_eos_fuzz_shm`、`fw_container_shm`、`fw_supervise_shm`、`fw_launch_shm`、`fw_job_shm` 以 `FW_TEST_PROFILE=prod` 跑同一套（測試自己的原始 DDS 送出端的兩個 case 固定 dev）；新增 `cross_box_link`（boxes）、`edge_link`（graph_file）、`prod_sends_over_the_ring_only` 與 `boxes_of_different_profiles_are_an_error`（ros_boxes）。Linux fwdev 141/141、macOS 110/110、TSan 110/110；`ros_eos_fuzz` 兩種 profile 各 400 張圖、`ros_boxes_shm` 重複 3 次皆過，`/dev/shm` 無殘留。`ekf_nav`（四框不變，Mac VM，兩輪交替，各 60 s，單核 %）：無 tap 的 dev 17.4 / 17.1、prod 11.1 / 11.4（−35%）；有 tap（`nav_live`）dev 19.1 / 18.6、prod 13.4 / 13.4（−29%）；對照實作（四行程）14.2 / 13.7。prod 的四框比不用框架的四行程少約 19%，dev 與改動前（17.6 / 17.2）相同。穩定性（2026-11-18）：Linux 全套連跑 3 輪；每個核心一條忙迴圈下，`*_shm`、`shm_ring`、`ros_boxes`、`ros_eos_fuzz` 連跑 5 輪、`shm_ring` 再 30 輪，皆過。滿載時抓到 `shm_ring` 的測試本身有缺陷（不是 ring）：`a_writer_in_another_process` 的 ring 深度 64、寫 1000 筆，讀取端被追過而照設計略過幾筆後，等不到的那幾筆讓它永遠睡著；`the_doorbell_wakes_a_sleeping_reader` 也一樣。兩者改為深度不小於筆數（只有真的漏喚醒才會卡），子行程結束時再敲一次 doorbell，等待上限放寬為 20 s
+- 驗證後併回 `perf/ros-ingress-on-workers`
+
+## 樹的 EOS 狀態機（2026-11-20，已結案，已在 `main`）
+
+緣由：使用者回報（`docs/plans/issues/2026-11-20-tree-eos-reader-hang.md`）`mode: job` 下，行為樹以 `read` 使用資源 R、經 `trigger` 送資料給寫入 R 的 block 時，框永遠不結束，`fw check` 卻回報 ok。原因是執行期的樹要等它讀的 R 結束才結束輸出，而 R 等寫入者、寫入者等樹的輸出，形成循環；靜態的 R6 等待圖則讓輸出只等 tick handler，兩個模型不一致。
+
+規則寫在 §4.13「實作規則」的 EOS 補定。步驟與測試在 `docs/plans/2026-11-20-gitnexus-plan-tree-eos-state-machine.md`：
+
+- S1（`b6c2f78`）：`fw/src/tree_eos.hpp` 的 `tree_halt_outputs`，validate 與 container 共用
+- S3（`fd2c230`）：container 的樹 EOS 狀態機；`test_behavior.cpp` 的 T1–T4（含報告中的三張圖）
+- S2（`bc71590`）：R6 等待圖加入 `<block> (halts)` 節點
+- S4（`3394c9a`）：`FW_EOS_CHECK` 下輸出結束後再送出即 abort
+- S5（`09ed0c9`、`04512ad`）：`fw/docs/concepts/behavior-tree.md`「EOS 之後」、`recording.md` 的 job 模式
+
+延後：非樹的 block 也改成同一種「狀態機加摘要」的介面。
+
+## TODO：effector（致動器）
+- [ ] 獨立的 effector 型別（馬達、機械手臂、雲台等），可接收命令輸入並回送回授；driver 維持只有輸出
+
+## TODO：編輯器的參數修改表單
+- [ ] 依 manifest 的 `FW_PARAMS` schema 在編輯器產生參數表單（§4.8）；M6 只有未儲存變更面板，改值用 `fw params set`
+
+## TODO：GPU 資源預算
+- [ ] 比照 `THREADS`，block 可宣告 GPU 使用（裝置、記憶體上限、stream 數）；行程框載入時檢查總量，超出時警示
+
+## TODO：多機
+- [ ] 行程框指定 `host:`，各機分別啟動所屬行程框（M6 起 agent 不開行程，啟動方式隨多機設計再定）
+
+## TODO：批次處理（事後加入成本低，不影響既有 API）
+- [ ] `fw::Stream<T>&` 輸出：一次呼叫輸出多筆，返回後依序送出，每筆繼承時間戳記
+- [ ] 信封 `batch{id, index, count}`：由 `Stream` 產生，經一進一出的 block 自動繼承；跨框時由 fw 信封攜帶（`fw_msgs/msg/Envelope` 加欄位）
+- [ ] 內建 `Collect` block：收齊同一 batch 的 count 筆後輸出；需有逾時或錯誤傳遞，避免資料遺失時永久等待

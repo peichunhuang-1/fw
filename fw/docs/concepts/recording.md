@@ -4,7 +4,7 @@
 
 ## tap
 
-框內的連線不是 ROS topic，外部工具看不到其中的資料。**tap** 把圖內的資料引出來：發布成 ROS topic、錄進 mcap 檔，或串流到 fw viewer。tap 只在開啟時才進行序列化，平時沒有成本。
+框內的連線不是 ROS topic，外部工具無法觀察其中的資料。**tap** 將圖內的資料引出：發布成 ROS topic、錄進 mcap 檔，或串流到 fw viewer。tap 只在開啟時才進行序列化，平時沒有成本。
 
 tap 寫在圖檔最外層的 `taps:`。以下是 `nav_live.graph.yaml` 的設定：
 
@@ -29,15 +29,19 @@ taps:
 | `publish: true` | 發布到 `/fw/tap/<框>/<block>/<埠>` |
 | `record: true` | 錄進所屬框的錄製檔；該框需設定 `tap_record: true` |
 
-能夠 tap 的型別必須有 `.msg` 形式，或宣告了 `VIEW`（[VIEW](types.md#view)）。`fw/int32`、`fw/float64` 之類的基本型別與一般的行程內型別不能 tap；要觀察這樣的值，可以在編輯器中查看統計，或讓 block 另外輸出一個訊息型別。上例的 `grid` 是行程內型別，錄下的是 `VIEW` 轉換出的 `GridSummary`。
+能夠 tap 的型別必須有 `.msg` 形式，或宣告了 `VIEW`（[VIEW](types.md#view)）。`fw/int32`、`fw/float64` 之類的基本型別與一般的行程內型別不能 tap；觀察這類值時，可以在編輯器中查看統計，或讓 block 另外輸出一個訊息型別。上例的 `grid` 是行程內型別，錄下的是 `VIEW` 轉換出的 `GridSummary`。
 
-發布的 tap 可以直接用 ROS 工具觀察：
+已發布的 tap 可以直接以 ROS 工具觀察：
 
 ```bash
 ros2 topic echo --once /fw/tap/est/ekf/status
 ```
 
 `/fw/tap/<框>/...` 是 tap，內容為原本的型別；`/fw/<框>/...` 是跨框連線本身，內容為框架的信封。兩者不可混淆。
+
+tap 的序列化、錄製與發布在每個框自己的背景執行緒進行，處理函式送出輸出時只把訊息的參照放進框的 tap 佇列。佇列的深度是框的 `tap_queue`（預設 256 筆）；佇列存的是參照，但會讓影像這類大物件留在記憶體中。佇列滿時丟棄並計入 tap 統計的 `dropped`，紀錄中警示一次。佇列中的項目視為未完成的工作：`lossless` 的 driver 與 job 模式都會等它錄完。停止時，框在 `stop_timeout` 剩餘的時間內等待佇列清空，未及處理的項目丟棄並計數。
+
+tap 開啟時，tap 佇列也持有訊息，下游以值接收的 block 不再是唯一的持有者，大型資料可能因此由移交改為複製（[資料的所有權與零複製](basics.md#資料的所有權與零複製)）。
 
 ## 錄製檔
 
@@ -49,7 +53,7 @@ out/runs/<時間>_<圖名>/<框>-<run>.mcap
 
 錄製檔是自我描述的：每個檔案都附帶錄製當時的圖檔、樹檔、相關的 manifest 與執行資訊（git commit 等），只憑 mcap 檔就能在另一台電腦上完整解讀與回放。內容是標準的 mcap（`ros2msg` schema、CDR 編碼）。
 
-檔案在錄製期間名為 `.mcap.partial`，正常結束時才改名為 `.mcap`。錄製器至少每秒把資料寫入磁碟一次，所以行程即使被強制終止，損失的也只是最後一秒左右；留下的 `.partial` 檔以 `fw rec recover` 修復。
+檔案在錄製期間名為 `.mcap.partial`，正常結束時才改名為 `.mcap`。錄製器至少每秒把資料寫入磁碟一次，因此即使行程被強制終止，損失也僅限於最後約一秒；留下的 `.partial` 檔以 `fw rec recover` 修復。
 
 session 以 `fw rec` 管理，可用完整名稱或唯一的前綴指定：
 
@@ -111,7 +115,7 @@ Fallback                      Fallback              RUNNING  RUNNING  501       
 
 ## fw viewer
 
-fw viewer 是另一個 VS Code 擴充功能，用於回放錄製檔與檢視執行中的圖。它只讀取資料，不會修改圖檔；只回放時不需要 Docker、ROS 或 fw editor。
+fw viewer 是另一個 VS Code 擴充功能，用於回放錄製檔與檢視執行中的圖。它只讀取資料，不會修改圖檔；僅回放時不需要 Docker、ROS 或 fw editor。
 
 **回放。** 在檔案總管點選 `.mcap` 即以 viewer 開啟。檔案總管下方的「fw recordings」列出 `out/runs/` 中的 session，點選 session 會把它的所有檔案放進同一個回放。
 
@@ -137,7 +141,7 @@ fw viewer 是另一個 VS Code 擴充功能，用於回放錄製檔與檢視執�
 
 ## 重播
 
-以錄製檔取代感測器，就能在沒有硬體的情況下反覆執行同一段資料。mcap 檔由一種特別的 driver 讀取，只需宣告埠與型別：
+以錄製檔取代感測器，即可在沒有硬體的情況下反覆執行同一段資料。mcap 檔由一種特別的 driver 讀取，只需宣告埠與型別：
 
 **`drivers/sense_bag/sense_bag.cpp`**
 
@@ -170,7 +174,7 @@ edges:
   - bag.cloud -> deskew.cloud
 ```
 
-`nav_replay.graph.yaml` 與現場的圖相比，只是把 `sense` 框換成了這個 driver，其餘的 block 與連線都相同。這是接線與程式分離帶來的直接好處。
+`nav_replay.graph.yaml` 與現場的圖相比，只是把 `sense` 框換成了這個 driver，其餘的 block 與連線都相同。這是接線與程式分離的直接效益。
 
 - tap 錄製檔中的 channel 名稱就是 tap 的 topic 名稱；`out://` 寫出的 mcap 以來源埠（如 `ekf.pose`）為 channel 名稱；一般的 ROS bag 則是 topic 名稱。
 - 使用 mcap driver 的圖必須設定 `use_sim_time: true`，且一張圖只能有一個 mcap driver。時鐘跟隨檔案中的時間前進，重播出的資料保有原本的時間戳記。
@@ -187,7 +191,7 @@ fw launch graphs/nav_replay.graph.yaml
 
 ## 離線評估與 job 模式
 
-一般的重播依錄製時的速度（乘上 `rate`）送出資料，處理不及時資料照常被佇列策略丟棄，和現場的行為一致。評估演算法時則希望每一筆資料都被處理，且結果不受機器快慢的影響。這時把 `lossless` 設為 `true`：
+一般的重播依錄製時的速度（乘上 `rate`）送出資料，處理不及時資料照常被佇列策略丟棄，和現場的行為一致。評估演算法時則要求每一筆資料都被處理，且結果不受機器效能的影響。此時將 `lossless` 設為 `true`：
 
 **`config/play_eval.yaml`**
 
@@ -198,7 +202,7 @@ lossless: true
 
 `lossless` 模式下，driver 每送出一筆就等到框內把它處理完才送下一筆，不會遺失資料。這項保證只及於 driver 所在的框：跨框的連線經由 ROS topic，沒有背壓。因此評估用的圖應把 mcap driver 與處理資料的 block 放在同一個框，`nav_eval.graph.yaml` 即把 `bag` 放在 `est` 框內。`lossless` 的 driver 若有輸出接到其他框，啟動時會提出警告；接收框在該輸入結束時回報遺失的筆數。
 
-評估通常希望程式在資料播完後自行結束，這由圖檔的 `mode: job` 達成：
+評估時通常要求程式在資料播放完畢後自行結束，這由圖檔的 `mode: job` 達成：
 
 ```yaml
 version: 1
@@ -209,13 +213,13 @@ use_sim_time: true
 
 資料的結束是逐步傳遞的。mcap driver 讀完檔案後呼叫 `eos()`；每個 block 在它所有的 `trigger` 與 `sync` 上游都結束、並處理完佇列中剩餘的資料之後，呼叫自己的 `ON_EOS`，再把結束訊號傳給下游。`latest` 連線不參與這項判定。使用資源時，寫入者的 `ON_EOS` 先於讀取者，所以讀取者在 `ON_EOS` 中看到的是最終的內容。behavior block 也是如此，但它的輸出在等待資源之前就已結束，所以讀取資源的樹經由 `trigger` 連線送資料給同一資源的寫入者時仍能結束，見[行為樹](behavior-tree.md#eos-之後)。所有 block 都結束後，`job` 模式的框依序 deactivate、cleanup 並結束行程。
 
-`nav_eval.graph.yaml` 中沒有 `reset` 這個 ROS service 的入口。這是刻意的：ROS 輸入與 service 入口永遠不會結束，接到它們的 block 也就等不到結束。`mode: job` 的圖含有永不結束的觸發來源時，`fw check` 會提出警告。
+`nav_eval.graph.yaml` 中沒有 `reset` 這個 ROS service 的入口。這是刻意的：ROS 輸入與 service 入口永遠不會結束，接到它們的 block 因而無法結束。`mode: job` 的圖含有永不結束的觸發來源時，`fw check` 會提出警告。
 
 ```bash
 fw launch graphs/nav_eval.graph.yaml
 ```
 
-`lossless` 的播放不等待時鐘，框處理得多快就播得多快；上一節錄下的 50 秒資料約 2 秒即處理完畢。EKF 的 `ON_EOS` 在結束時印出一行統計，各框隨後回報結束，`fw launch` 以結束碼 0 返回：
+`lossless` 的播放不等待時鐘，播放速度僅受框的處理速度限制；上一節錄下的 50 秒資料約 2 秒即處理完畢。EKF 的 `ON_EOS` 在結束時印出一行統計，各框隨後回報結束，`fw launch` 以結束碼 0 返回：
 
 ```text
 [fw_container_est-1] ekf: end of data, 2597 update(s), 233 gps, 486 correction(s), at 2.577889782 -9.511066259 6.557989892
@@ -224,7 +228,7 @@ fw launch graphs/nav_eval.graph.yaml
 [fw_container_io-2] [INFO] [io]: box 'io': every block has ended (EOS)
 ```
 
-對照前面 `fw rec show` 的筆數：2364 筆輪速加 233 筆 GPS 正好是 2597 次更新，一筆都沒有遺失。同一份錄製檔連續評估兩次，這一行完全相同，連位置的小數第九位都一樣；因此可以用它確認修改演算法前後的差異確實來自演算法本身。
+對照前面 `fw rec show` 的筆數：2364 筆輪速加 233 筆 GPS 正好是 2597 次更新，沒有任何遺失。同一份錄製檔連續評估兩次，這一行完全相同，位置的小數第九位亦相同；因此可以據此確認修改演算法前後的差異確實來自演算法本身。
 
 同一次執行中，其他框則可能印出這樣的警告：
 
@@ -232,7 +236,14 @@ fw launch graphs/nav_eval.graph.yaml
 [fw_container_mission-3] [WARN] [mission]: input /fw/est/ekf/pose ended; box 'mission' lost 258 of its message(s) (received 2231): 258 lost on the way (sequence gaps, or not arrived within eos_timeout)
 ```
 
-這正是前述限制的實例：`est` 框以遠高於即時的速度送出位姿，跨框的連線沒有背壓，`mission` 框來不及接收的部分就遺失了。評估的對象在 `est` 框內，所以結果不受影響；若任務邏輯也是評估的對象，就應把它放進同一個框。
+這正是前述限制的實例：`est` 框以遠高於即時的速度送出位姿，跨框的連線沒有背壓，`mission` 框來不及接收的部分因而遺失。評估的對象在 `est` 框內，所以結果不受影響；若任務邏輯也是評估的對象，應將其置於同一個框。
+
+job 模式的跨框連線另有兩個逾時，都是框的設定：
+
+| 鍵 | 預設 | 意義 |
+|---|---|---|
+| `connect_timeout` | 30s | 開始送資料之前，等待接收端的框都連上的上限，避免開頭的資料送給還沒啟動的框。逾時即不啟動，並列出還沒連上的接收端 |
+| `eos_timeout` | 5s | 上游結束時，送出端等待接收端確認收到、接收端等待最後一筆到達的上限。逾時只警示，並回報遺失的筆數 |
 
 `fw launch` 回傳所有框之中最嚴重的結束碼，可以直接用於自動化的流程：
 

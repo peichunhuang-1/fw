@@ -2,16 +2,16 @@
 
 # 已知限制
 
-- macOS 上的 Docker 在虛擬機內執行，host network 接觸不到實體的感測器，只適合開發與重播。連接硬體時請以 Remote-SSH 在機器人上開發。
-- `fw new` 產生的 `.devcontainer` 寫明了建立當時的映像版本；框架升級後，既有專案要自行修改 `FROM`。
-- 基底映像只存在於建置它的機器上，目前沒有 registry，換機器需要重建。
+- macOS 上的 Docker 在虛擬機內執行，host network 無法存取實體感測器，只適用於開發與重播。連接硬體時請以 Remote-SSH 在機器人上開發。
+- `fw new` 產生的 `.devcontainer` 寫明了建立當時的映像版本；框架升級後，既有專案須自行修改 `FROM`。
+- 基底映像只存在於建置它的機器上，目前沒有 registry，更換機器時需要重新建置。
 - `realtime` 優先權為軟即時，不保證硬即時。
 - 對外的通訊目前只有 ROS 2；跨框的每筆資料都經過序列化，框架不提供跨框的背壓。
 - 共享記憶體的跨框連線（`prod`、`link: shm`）只限同一台機器，每個輸出占用「深度 × 最大訊息大小」的 `/dev/shm`；沒有 `--ipc=host` 的容器只有 64 MB（`fw new` 的開發容器有）（[同機快速連線](../concepts/boxes-ros.md#同機快速連線)）。
 - 回放的內容限於行為樹與 tap 錄下的資料。圖層級的統計（丟棄筆數、延遲、健康狀態）與生命週期事件沒有錄進錄製檔。
-- 即時串流在框端每個 channel 使用固定 16 MB 的佇列。viewer 跟不上時，一般的 channel 丟棄最舊的資料，行為樹則補送 checkpoint 並標示缺資料。
+- 即時串流在框端每個 channel 使用固定 16 MB 的佇列。viewer 處理不及時，一般的 channel 丟棄最舊的資料，行為樹則補送 checkpoint 並標示缺資料。
 - 編輯器中沒有參數的表單；參數以 `fw params` 或直接編輯 YAML 的方式修改。
-- 編輯器只編輯圖的結構；block、框與資源的選項以及 `taps:` 要在文字模式填寫（[選項、tap 與觀察](../example/09-options.md)）。建置的按鈕只在圖的畫布上，樹分頁沒有（[建立專案與第一次執行](../example/02-project.md)）。
+- 編輯器只編輯圖的結構；block、框與資源的選項以及 `taps:` 要在文字模式填寫（[選項、tap 與觀察](../example/09-options.md)）。建置按鈕僅位於圖的畫布，樹分頁沒有此按鈕（[建立專案與第一次執行](../example/02-project.md)）。
 - 行為樹經「匯出、以 Groot2 編輯、再匯入」的流程時，Groot2 是否保留 fw 的註解尚未驗證（[與 BehaviorTree.CPP、Groot 互通](../concepts/behavior-tree.md#與-behaviortreecppgroot-互通)）。
 
 下列功能有自動測試涵蓋，但本教學的範例沒有實際執行過，使用時請對照所列的標頭檔或測試：

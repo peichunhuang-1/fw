@@ -4,11 +4,11 @@
 
 這一步完成後，圖上多了光達、掃描的校正與匹配，以及一張由多個 block 共同讀寫的佔據格地圖；地圖定期發布在 `/nav/map`，匹配的結果回饋給 EKF。
 
-這一步第一次用到**共享資源**。經由埠流動的資料是唯讀的；需要由多個 block 修改的狀態（這裡是地圖）宣告為資源，由框架管理它的鎖。
+這一步首次使用**共享資源**。經由埠流動的資料是唯讀的；需要由多個 block 修改的狀態（這裡是地圖）宣告為資源，由框架管理其鎖。
 
 ![第 6 步新增的部分：lidar、deskew、match、paint、export 與共享資源 grid，以及它們連到的 ekf 與 ros](../img/ui-canvas-stage6.png)
 
-圖是編輯器的畫布，只畫這一步新增的 block 與它們連到的 `ekf`、`ros`；各 block 的 `params` 所接的參數檔省略。實線是同一個框內的連線，虛線跨框。`paint` 寫入 `grid`，`match` 與 `export` 讀取它，畫布上都是從 `grid` 出發的線（讀或寫由 block 的宣告決定）。`match.corr` 回到 `ekf.corr` 的連線是往左繞回的那條斜線，穿過 `ekf` 的後面。`export.map` 經 `ros` 發布為 `/nav/map`。
+圖是編輯器的畫布，只畫這一步新增的 block 與它們連到的 `ekf`、`ros`；各 block 的 `params` 所接的參數檔省略。實線是同一個框內的連線，虛線跨框。`paint` 寫入 `grid`，`match` 與 `export` 讀取它，畫布上都是從 `grid` 出發的線（讀或寫由 block 的宣告決定）。`match.corr` 回到 `ekf.corr` 的連線是向左繞回的斜線，經過 `ekf` 的後方。`export.map` 經 `ros` 發布為 `/nav/map`。
 
 ## 6.1 光達
 
@@ -31,7 +31,7 @@ points: 3000
 
 這一步需要三個行程內型別與一個訊息。
 
-**Correction**（匹配的結果）只有簡單欄位，用介面產生：**New block…**，種類 `type`，名稱 `Correction`，欄位 `dx`、`dy`、`dyaw`（`double`，`0`）與 `hits`（`int`，`0`）。
+**Correction**（匹配的結果）只有簡單欄位，以介面產生：**New block…**，種類 `type`，名稱 `Correction`，欄位 `dx`、`dy`、`dyaw`（`double`，`0`）與 `hits`（`int`，`0`）。
 
 ```bash
 fw scaffold Correction --kind type --field dx:double=0 --field dy:double=0 --field dyaw:double=0 --field hits:int=0
@@ -62,7 +62,7 @@ struct Scan {
 FW_REGISTER_TYPE(ekf_nav::Scan, "ekf_nav/Scan")
 ```
 
-**Grid**（地圖）是這一步的重點。它以 8×8 格的 tile 儲存，放在 `fw::TiledMap` 裡，並以 `FW_COW_TYPE` 宣告為 copy-on-write 型別：寫入時只複製被修改的 tile，讀取者拿到的是不會再變動的版本，因此不必等待寫入者。地圖本身無法序列化；要在錄製檔裡留下它的摘要，就以 `VIEW` 指定一個 `.msg` 與轉換函式。
+**Grid**（地圖）是這一步的重點。它以 8×8 格的 tile 儲存，放在 `fw::TiledMap` 裡，並以 `FW_COW_TYPE` 宣告為 copy-on-write 型別：寫入時只複製被修改的 tile，讀取者取得的是不會再變動的版本，因此不必等待寫入者。地圖本身無法序列化；需要在錄製檔中保留其摘要時，以 `VIEW` 指定一個 `.msg` 與轉換函式。
 
 先加入摘要的訊息，並把它列進 `CMakeLists.txt` 的 `rosidl_generate_interfaces`（`msg/EkfStatus.msg` 的下一行加上 `msg/GridSummary.msg`）：
 
@@ -92,11 +92,11 @@ FW_REGISTER_TYPE(ekf_nav::Grid, "ekf_nav/Grid", VIEW(ekf_nav::msg::GridSummary, 
 
 `types/` 下的 `.cpp` 也會被 `fw_add_blocks()` 收集。相關說明：[versioned 與 copy-on-write 型別](../concepts/resources.md#versioned-與-copy-on-write-型別)、[VIEW](../concepts/types.md#view)。
 
-寫完後建置一次，讓新訊息的標頭產生。
+完成後建置一次，以產生新訊息的標頭。
 
 ## 6.3 四個 algorithm
 
-四個都只有一個觸發來源，寫成函式即可。**New block…** 的回答：
+四者都只有一個觸發來源，寫成函式即可。**New block…** 的回答：
 
 | | `scan_deskew` | `scan_match` | `grid_update` | `map_export` |
 |---|---|---|---|---|
@@ -118,7 +118,7 @@ fw scaffold grid_update --kind algorithm --input scan=ekf_nav/Scan:trigger --res
 fw scaffold map_export --kind algorithm --resource grid=ekf_nav/Grid:read --output map=nav_msgs/msg/OccupancyGrid --period 2s
 ```
 
-`scan_match` 的骨架如下。資源以 `fw::Read<T>` 或 `fw::Write<T>` 傳入，用法如同指標；持有它的期間就是持有鎖的期間：
+`scan_match` 的骨架如下。資源以 `fw::Read<T>` 或 `fw::Write<T>` 傳入，用法如同指標；持有它的期間即持有鎖的期間：
 
 ```cpp
 void scan_match(const ekf_nav::Scan& scan, fw::Read<ekf_nav::Grid> grid, ekf_nav::Correction& corr) {
@@ -131,18 +131,18 @@ FW_REGISTER_ALGORITHM(scan_match,
     OUTPUTS(("corr", ekf_nav::Correction)));
 ```
 
-把四個檔案的內容換成範例專案的版本。與骨架的差異：
+將四個檔案的內容替換為範例專案的版本。與骨架的差異：
 
 | 檔案 | 手寫加入的部分 |
 |---|---|
-| [`scan_deskew.cpp`](../../examples/ekf_nav/algorithms/scan_deskew/scan_deskew.cpp) | `cloud` 的 `QUEUE(4, drop_oldest)`；`pose` 的 `INIT(ekf_nav::EkfState{})`，讓第一筆掃描不必等 EKF 的第一筆狀態（[latest 埠](../concepts/algorithm-function.md#latest-埠)） |
-| [`scan_match.cpp`](../../examples/ekf_nav/algorithms/scan_match/scan_match.cpp) | 輸出改為 `fw::Optional<Correction>&`：地圖還是空的時候不送出 |
+| [`scan_deskew.cpp`](../../examples/ekf_nav/algorithms/scan_deskew/scan_deskew.cpp) | `cloud` 的 `QUEUE(4, drop_oldest)`；`pose` 的 `INIT(ekf_nav::EkfState{})`，使第一筆掃描不必等待 EKF 的第一筆狀態（[latest 埠](../concepts/algorithm-function.md#latest-埠)） |
+| [`scan_match.cpp`](../../examples/ekf_nav/algorithms/scan_match/scan_match.cpp) | 輸出改為 `fw::Optional<Correction>&`：地圖仍為空時不送出 |
 | [`grid_update.cpp`](../../examples/ekf_nav/algorithms/grid_update/grid_update.cpp) | `grid->tiles.edit(...)` 取得可修改的 tile |
 | [`map_export.cpp`](../../examples/ekf_nav/algorithms/map_export/map_export.cpp) | 只有本體 |
 
 ## 6.4 讓 Ekf 接受修正
 
-block 建立之後，介面不能再為它加埠；加一個輸入就是在註冊巨集加一個 `ON`。在 `algorithms/Ekf/Ekf.cpp`：
+block 建立之後，介面不能再為它加埠；新增一個輸入即是在註冊巨集中加入一個 `ON`。在 `algorithms/Ekf/Ekf.cpp`：
 
 ```cpp
 #include "types/correction.hpp"              // with the other includes
@@ -163,7 +163,7 @@ block 建立之後，介面不能再為它加埠；加一個輸入就是在註�
     ON(("corr", ekf_nav::Correction, trigger, QUEUE(8, drop_oldest)), &Ekf::on_corr, USES("params")),
 ```
 
-另外把成員 `std::uint64_t gps_ = 0;` 改成 `std::uint64_t gps_ = 0, corr_ = 0;`，並在 `on_period` 的最後加上 `status.corrections = corr_;`。
+另外將成員 `std::uint64_t gps_ = 0;` 改為 `std::uint64_t gps_ = 0, corr_ = 0;`，並在 `on_period` 的最後加上 `status.corrections = corr_;`。
 
 ## 6.5 對外發布地圖
 
@@ -184,7 +184,7 @@ FW_REGISTER_ROS_OUTPUT(nav_ros_out,
 2. 把四個 algorithm 拖進 `est`，命名為 `deskew`、`match`、`paint`（`grid_update`）與 `export`（`map_export`）。
 3. **加入資源。** 面板的 `resource` 一組列出可以作為共享資源的型別。把 `ekf_nav/Grid` 拖進 `est`，改名為 `grid`，再從它標題列右側的端點拉到 `match.grid`、`paint.grid` 與 `export.grid`。讀或寫不畫在圖上，由 block 的宣告決定。
 4. 拉線：`lidar.cloud` → `deskew.cloud`、`ekf.state` → `deskew.pose`、`deskew.scan` → `match.scan` 與 `paint.scan`、`match.corr` → `ekf.corr`、`export.map` → `ros.map`。
-5. `ros` 多了一個 `map` 埠，它的 topic 還沒有名稱。切到文字模式，把 `ros` 那一行的 `topics:` 補上 `map: /nav/map`。
+5. `ros` 多了一個 `map` 埠，其 topic 尚未命名。切換至文字模式，在 `ros` 那一行的 `topics:` 補上 `map: /nav/map`。
 
 圖檔新增的部分：
 
@@ -214,11 +214,11 @@ edges:
   - export.map -> ros.map
 ```
 
-畫布把每條連線各寫成一行（`- grid -> match.grid`）；這裡把同一個來源的連線合寫成清單，兩種寫法等價。
+畫布把每條連線各寫成一行（`- grid -> match.grid`）；此處將同一個來源的連線合寫為清單，兩種寫法等價。
 
-`resources:` 那一行的 `policy: versioned` 與 `max_retained_tiles` 是資源的選項，畫布不會寫，在文字模式補上：`versioned` 讓讀取者拿到當下的版本而不等待寫入者，這正是 `Grid` 宣告為 copy-on-write 型別的目的。
+`resources:` 那一行的 `policy: versioned` 與 `max_retained_tiles` 是資源的選項，畫布不會寫入，須在文字模式補上：`versioned` 使讀取者取得當下的版本而不等待寫入者，這正是 `Grid` 宣告為 copy-on-write 型別的目的。
 
-這張圖有一個環：`ekf.state` → `deskew` → `match` → `ekf.corr`。它之所以成立，是因為 `deskew.pose` 是 `latest` 埠（位姿更新不會觸發 `deskew`），而且有 `INIT`（啟動時不會互相等待）；環的規則見[環與回饋](../concepts/feedback.md)。
+這張圖有一個環：`ekf.state` → `deskew` → `match` → `ekf.corr`。此環成立的原因是 `deskew.pose` 是 `latest` 埠（位姿更新不會觸發 `deskew`），而且有 `INIT`（啟動時不會互相等待）；環的規則見[環與回饋](../concepts/feedback.md)。
 
 ## 確認
 

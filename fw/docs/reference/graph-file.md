@@ -24,10 +24,10 @@
 | `blocks` | | block 實例；名稱在整張圖中唯一 |
 | `resources` | | 共享資源 |
 | `workers` | 2 | 執行處理函式的執行緒數；跨框與 ROS 輸入的反序列化也在這些執行緒上（[接收的執行緒](../concepts/boxes-ros.md#接收的執行緒)） |
-| `stop_timeout` | 5s | 停止時等待的上限，超過時結束碼為 3 |
-| `eos_timeout` | 5s | 跨框的資料結束後，等待最後一筆的上限 |
-| `connect_timeout` | 30s | job 模式下等待其他框連上的上限 |
-| `stats_window` | 1s | 統計視窗 |
+| `stop_timeout` | 5s | 停止時等待的上限，超過時結束碼為 3（[停止](../concepts/health.md#停止)） |
+| `eos_timeout` | 5s | 跨框的資料結束後，等待最後一筆的上限（[離線評估與 job 模式](../concepts/recording.md#離線評估與-job-模式)） |
+| `connect_timeout` | 30s | job 模式下等待其他框連上的上限（同上） |
+| `stats_window` | 1s | 統計視窗（[執行時的統計](../concepts/tools-agent.md#執行時的統計)） |
 | `detection_min_samples` | 20 | 等待時間偵測所需的最少樣本數 |
 | `tap_record` | `false` | 是否寫錄製檔 |
 | `tap_queue` | 256 | tap 佇列的深度 |
@@ -41,8 +41,8 @@
 | `threads` | algorithm | 覆寫 `THREADS` |
 | `queue` | 輸入埠 | `{ 埠: 深度 }` 或 `{ 埠: { depth: n, policy: drop_oldest } }` |
 | `max_wait` | 輸入埠 | `{ 埠: 50ms }` 或 `{ 埠: unbounded }` |
-| `input_timeout` | `trigger`、`sync` 埠 | `{ 埠: 2s }`；超過此時間沒有資料時轉為 degraded，資料恢復後回到 ok |
-| `on_error` | | 見下 |
+| `input_timeout` | `trigger`、`sync` 埠 | `{ 埠: 2s }`；超過此時間沒有資料時轉為 degraded，資料恢復後回到 ok（[input_timeout](../concepts/health.md#input_timeout)） |
+| `on_error` | | 見下與 [on_error](../concepts/health.md#on_error進入-error-之後) |
 | `restart_backoff`、`max_restarts`、`restart_window` | `on_error: restart` | 意義同框的設定；`restart_backoff` 必填 |
 | `topics` | ROS 邊界、mcap driver | [ROS topic](../concepts/boxes-ros.md#ros-topic)、[重播](../concepts/recording.md#重播) |
 | `service` | ROS service | [ROS service 與 TF](../concepts/boxes-ros.md#ros-service-與-tf) |

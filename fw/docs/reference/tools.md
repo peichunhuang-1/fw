@@ -28,11 +28,11 @@ fw scaffold FilterParams --kind params --field gain:double=0.5 --field window:in
 fw scaffold Goal --kind type --field x:double=0 --field y:double=0
 ```
 
-前者寫出 `params/filter_params.hpp` 與它的 `FW_PARAMS`，後者寫出 `types/goal.hpp` 與它的 `FW_REGISTER_TYPE`（型別 ID 為 `<package>/Goal`）；結構放在以 package 為名的命名空間。欄位的型別是 `bool`、`int`、`double` 或 `string`，其餘的在檔案裡補。參數的欄位不給預設值時，參數檔就必須提供它。
+前者寫出 `params/filter_params.hpp` 與它的 `FW_PARAMS`，後者寫出 `types/goal.hpp` 與它的 `FW_REGISTER_TYPE`（型別 ID 為 `<package>/Goal`）；結構放在以 package 為名的命名空間。欄位的型別是 `bool`、`int`、`double` 或 `string`，其他型別請在檔案中自行補上。參數欄位未指定預設值時，參數檔必須提供該值。
 
 ## fw editor
 
-本節是編輯器操作的對照表；完整的操作流程與畫面見[範例教學](../example/README.md)。
+本節是編輯器操作的對照表；完整的操作流程與畫面見[範例教學](../example/README.md)；編輯器依據什麼、執行中如何經 `fw_agent` 與各框連線，見[編輯器、統計與 fw_agent](../concepts/tools-agent.md)。
 
 在容器內開啟 `*.graph.yaml` 時，預設以畫布顯示，右上角的按鈕可切換回文字。專案尚未建置時，畫布會提示先執行 `colcon build`。
 

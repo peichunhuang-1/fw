@@ -2,9 +2,9 @@
 
 # 3. 第一個 driver：模擬 IMU
 
-這一步完成後，專案有第一個自己的 block：模擬 IMU 的 driver `imu_sim`。它的取樣率等設定來自一個參數檔，並放在一張自己的圖 `nav` 上執行。
+這一步完成後，專案有第一個自己的 block：模擬 IMU 的 driver `imu_sim`。其取樣率等設定來自一個參數檔，並在專案自己的圖 `nav` 上執行。
 
-順序是：先定義參數結構，再建立使用它的 driver，最後放上圖。型別清單只列得出已經存在的型別，所以**被用到的東西要先做**；後面每一步都依這個順序。
+順序是：先定義參數結構，再建立使用它的 driver，最後放上圖。型別清單只列出已經存在的型別，因此**被依賴的部分須先完成**；後續每一步都依此順序。
 
 ## 3.1 參數結構 SimParams
 
@@ -59,13 +59,13 @@ FW_PARAMS(ekf_nav::SimParams,
           FIELD(dropout_every, DEFAULT(0.0)))
 ```
 
-三件事值得注意：
+注意以下三點：
 
 - 結構放在以 package 為名的命名空間，所以它的名稱是 `ekf_nav::SimParams`。參數結構的型別 ID 就是這個 C++ 名稱。
-- `rate` 沒有給預設值，所以沒有 `DEFAULT`：使用這個結構的 block 必須接上一個提供 `rate` 的參數檔，否則圖不能通過檢查。
-- 這是標頭檔，不需要建置。寫完之後，型別清單的「ekf_nav (not built)」一組就會列出它。
+- `rate` 未指定預設值，因此沒有 `DEFAULT`：使用這個結構的 block 必須接上一個提供 `rate` 的參數檔，否則圖不能通過檢查。
+- 這是標頭檔，不需要建置。寫入後，型別清單的「ekf_nav (not built)」一組即會列出它。
 
-介面只問名稱、型別與預設值。範圍與說明要在檔案裡補；把 `FW_PARAMS` 改成下面這樣（欄位的註解可自行加上）：
+介面只問名稱、型別與預設值。範圍與說明須在檔案中補上；將 `FW_PARAMS` 改為下列內容（欄位的註解可自行加上）：
 
 ```cpp
 FW_PARAMS(ekf_nav::SimParams,
@@ -83,7 +83,7 @@ FW_PARAMS(ekf_nav::SimParams,
 
 ## 3.2 模擬用的真值
 
-四個模擬感測器要對同一台機器人取樣，所以把「時間 t 時機器人在哪裡」寫成一個共用的標頭。這個檔案與 fw 無關，介面不會產生；在 `drivers/` 下新增 `truth.hpp`：
+四個模擬感測器對同一台機器人取樣，因此將「時間 t 時機器人的位置」寫成一個共用的標頭。這個檔案與 fw 無關，介面不會產生；在 `drivers/` 下新增 `truth.hpp`：
 
 **`drivers/truth.hpp`**
 
@@ -171,13 +171,13 @@ fw scaffold: CMakeLists.txt: added ${sensor_msgs_TARGETS} to fw_add_blocks(LIBRA
 fw scaffold: package.xml: added <depend>sensor_msgs</depend>
 ```
 
-它只加缺少的項目，已經有的不動。右下角的通知列出這些修改，並提供 **Build now**。先不要按，下一節寫完本體再建置。
+它只加入缺少的項目，不修改既有的內容。右下角的通知列出這些修改，並提供 **Build now**。暫不按下，待下一節完成本體後再建置。
 
 > **注意** `CMakeLists.txt` 裡找不到單一的 `fw_add_blocks(...)`（例如被包進自己的巨集）時，`fw scaffold` 不會修改它，而是在產生的檔案開頭以註解寫出要補的內容（`// CMakeLists.txt needs find_package() of ...`），通知上也多一個 **Open CMakeLists.txt**。
 
 ## 3.4 寫入本體
 
-到這裡，介面的工作結束，接下來是程式碼的工作。把 `drivers/imu_sim/imu_sim.cpp` 改成：
+介面的工作到此結束，接下來是程式碼的工作。把 `drivers/imu_sim/imu_sim.cpp` 改成：
 
 ```cpp
 #include <chrono>
@@ -216,10 +216,10 @@ FW_REGISTER_DRIVER(imu_sim, PARAMS(ekf_nav::SimParams), OUTPUTS(("imu", sensor_m
 與骨架相比：
 
 - `ctx.params<...>()` 取得參數；迴圈的週期改由參數的 `rate` 決定。
-- `ctx.sleep_period()` 等到下一個週期的時刻，在框要停止時回傳 `false`，迴圈因此結束。固定頻率的 driver 都寫成這個形式。它等的是「上一次應該醒來的時刻加一個週期」，所以這一輪的工作時間不會讓頻率變低。
-- 在 Docker Desktop（macOS、Windows）裡，頻率正確，但每一筆的時刻不準：它的 Linux 核心沒有高解析度計時器，每次醒來會晚 0.5–2 ms。實測 200 Hz 時相鄰兩筆的間隔在 3.3–7.3 ms 之間（中位數 5.0 ms），1000 Hz 時在 0.75–1.35 ms 之間。ROS 2 的 timer 與 `rclcpp::WallRate` 在同一個容器裡量到的數字相同，所以這不是框架能改善的；在原生的 Linux 上沒有這個限制。
+- `ctx.sleep_period()` 等到下一個週期的時刻，在框要停止時回傳 `false`，迴圈因此結束。固定頻率的 driver 都寫成這個形式。它等待的是「上一次應醒來的時刻加一個週期」，因此每一輪的工作時間不會降低頻率。
+- 在 Docker Desktop（macOS、Windows）裡，頻率正確，但每一筆的時刻不準：它的 Linux 核心沒有高解析度計時器，每次醒來會晚 0.5–2 ms。實測 200 Hz 時相鄰兩筆的間隔在 3.3–7.3 ms 之間（中位數 5.0 ms），1000 Hz 時在 0.75–1.35 ms 之間。ROS 2 的 timer 與 `rclcpp::WallRate` 在同一個容器裡量到的數字相同，因此這不是框架能改善的問題；在原生的 Linux 上沒有這個限制。
 - `ctx.emit(埠, 資料, 時間戳記)` 送出一筆資料。
-- 輸出加上 `STREAM(800)`：下游每一筆都不能遺失，緩衝 800 筆。這一項問答不會問，直接改註冊巨集。
+- 輸出加上 `STREAM(800)`：下游每一筆都不能遺失，緩衝 800 筆。問答不包含此項，直接修改註冊巨集。
 
 driver 的寫法見 [Driver](../concepts/driver.md)，`STREAM` 見[每筆都不能遺失的資料](../concepts/driver.md#每筆都不能遺失的資料)。
 
@@ -284,7 +284,7 @@ fw check graphs/nav.graph.yaml       # graphs/nav.graph.yaml: ok (1 box(es), 1 b
 fw launch graphs/nav.graph.yaml      # Ctrl-C 停止
 ```
 
-這個 driver 的輸出還沒有接到任何地方，所以終端機沒有其他輸出。下一步把它接到 EKF。
+這個 driver 的輸出尚未連接，因此終端機沒有其他輸出。下一步把它接到 EKF。
 
 ## 延伸閱讀
 

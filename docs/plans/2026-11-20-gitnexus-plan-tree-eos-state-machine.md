@@ -1,6 +1,6 @@
 # GitNexus Engineering Plan — 樹的 EOS 狀態機
 
-> Task: 行為樹 block 讀資源 R、經 trigger 餵給寫 R 的 block，job 模式永不 EOS（issue_report.md）。以樹自己的 EOS 狀態機與一份 validate / container 共用的輸出摘要根治，不在舊框架上打補丁。
+> Task: 行為樹 block 讀資源 R、經 trigger 餵給寫 R 的 block，job 模式永不 EOS（issue_report.md，2026-11-20 移到 `docs/plans/issues/2026-11-20-tree-eos-reader-hang.md`）。以樹自己的 EOS 狀態機與一份 validate / container 共用的輸出摘要根治，不在舊框架上打補丁。
 > Evidence verified at commit 0d2e6e647e97c6b539d60868282007d3d07ae077（branch `fix/tree-eos-rule`）；GitNexus index refreshed this session（--index-only，15,940 nodes），PDG layer 未建。
 > Evidence provenance schema 2; global dirty digest 4116e0f6b86662d70421795ddb56bf22826f8a81dafde1a94f24902a00f5c91d; cited-path manifest 12 sorted entries; exact generated plan path excluded.
 

@@ -1,5 +1,8 @@
 # job 模式不結束：行為樹讀取資源、下游的 block 寫入同一資源
 
+> 狀態：**已修正（2026-11-20，已在 `main`）**。樹改用自己的 EOS 狀態機，halt 不等它讀的資源，`fw check` 的 R6 與執行期使用同一份規則；報告中的三張圖都能結束，葉節點維持 `read`（`policy: versioned` 也適用），「目前的繞過方式」不再需要。紀錄見框架計畫 §6「樹的 EOS 狀態機」（`docs/plans/framework/06-reviews-and-todo.md`），規則見 §4.13 的 EOS 補定與 `fw/docs/concepts/behavior-tree.md`「EOS 之後」，實作計畫 `docs/plans/2026-11-20-gitnexus-plan-tree-eos-state-machine.md`。
+> 以下是回報時的原文（原檔名 `issue_report.md`）。
+
 ## 摘要
 
 `mode: job` 的圖中，如果一個**行為樹 block 以 `read` 使用資源 R**，而它經由 `trigger` 連線送資料給**寫入 R 的 block**，那麼資料全部處理完之後，框不會結束：始終沒有出現 `every block has ended (EOS)`，只能用 Ctrl-C 停止。

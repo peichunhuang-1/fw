@@ -1,0 +1,36 @@
+[fw documentation](../README.md) › Reference
+
+# Commands
+
+```text
+fw new <name> [--path <dir>]                    creates a project
+fw docs [--path]                                the documentation folder of this fw version
+fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition
+            [--input p=T[:trigger|latest|sync]] [--output p=T] [--inout p=T]
+            [--resource p=T[:read|write]] [--period <n>ns|us|ms|s] [--class]
+fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]]
+fw types [--json]                               the types ports can have
+fw manifest                                     lists every block (JSON)
+fw check [--json] [--profile dev|prod] <graph>  checks without running
+fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod]   generates a launch file and runs it
+fw params set 'config://<file>#/<key>' <value>
+fw params diff | commit | discard [--group <g>] [config://<file>]
+fw data backups data://<file>
+fw data restore data://<file> --backup <n>
+fw rec list [--graph <g>] [--since <t>] [--json]
+fw rec show <session> [--json]
+fw rec note <session> <text>
+fw rec recover <session>
+fw rec rm <session> [--yes]
+fw rec prune --keep <n> | --older-than <t> [--graph <g>] [--yes]
+fw bt import <file.xml> <dir under graphs/> [--force] [--json]
+fw bt export <tree.yaml> [-o <file.xml>] [--json]
+fw bt trace <file.mcap> [--block <b>] [--at <seconds>] [--json]
+fw_container --graph <file> --box <name> [--autostart] [--profile dev|prod]   runs one box on its own
+```
+
+`--profile` decides how cross-box connections without `link` are carried: `dev` (default) over DDS, `prod` over shared memory ([Fast same-machine connections](../concepts/boxes-ros.md#fast-same-machine-connections)). `fw launch` writes it as the default of the launch file's argument `profile`, which `ros2 launch <file> profile:=dev` can change; `fw check --profile` also lists each cross-box connection's transport under that profile.
+
+`fw docs` prints the folder of the documentation installed with this fw version (`share/fw/docs`; `en/` holds the English pages). The environment variable `FW_DOCS_DIR` overrides it. The Claude Code skill that `fw new` writes (`.claude/skills/fw/SKILL.md`) reads the documentation from there, so it always matches the framework the project builds against.
+
+`fw scaffold`, `fw types`, `fw params`, `fw data` and `fw rec` accept `--root <project>` to specify the project root; otherwise it is the first folder upward from the current one that contains a `package.xml`. The URI of `fw params diff | commit | discard` can take `#/<path>` to handle only part of a file. Running `fw` or `fw rec` without arguments prints the full usage.
