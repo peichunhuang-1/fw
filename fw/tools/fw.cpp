@@ -23,8 +23,13 @@
 //       package's namespace and compiles as it is; RANGE, DESC, groups and fields of other types are added by hand.
 //
 //   fw new <name> [--path <dir>]
-//       A new project (§5 project structure): an ament_cmake package with fw_add_blocks(), the fixed folders and
-//       a runnable example (graphs/example.graph.yaml, graphs/example_job.graph.yaml).
+//       A new project (§5 project structure): an ament_cmake package with fw_add_blocks(), the fixed folders,
+//       a runnable example (graphs/example.graph.yaml, graphs/example_job.graph.yaml) and the Claude Code skill
+//       .claude/skills/fw/SKILL.md, which points to the documentation of this fw version (fw docs --path).
+//
+//   fw docs [--path]
+//       The folder of the user documentation of this fw version (en/ in English, the rest in Chinese): $FW_DOCS_DIR,
+//       else share/fw/docs next to this executable's bin/, else the source tree's docs/ (a build tree's fw).
 //
 //   fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition
 //               [--input <port>[=<type>][:trigger|latest|sync]]... [--output <port>[=<type>]]... [--inout <port>[=<type>]]...
@@ -111,6 +116,7 @@ int usage() {
                  "       fw check --json [--stdin-files] --tree <tree.yaml>\n"
                  "       fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod]\n"
                  "       fw new <name> [--path <dir>]\n"
+                 "       fw docs [--path]                         (the documentation of this fw version)\n"
                  "       fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition\n"
                  "                   [--input <port>[=<type>][:trigger|latest|sync]]... [--output <port>[=<type>]]...\n"
                  "                   [--inout <port>[=<type>]]... [--resource <port>[=<type>][:read|write]]... [--period <n>ns|us|ms|s]\n"
@@ -690,6 +696,45 @@ const char* kDevContainerJson = R"({
 }
 )";
 
+// The Claude Code skill of a new project: small, and pointing to the documentation installed with this very fw
+// version (fw docs --path), so that it is never older than the framework the project builds against.
+const char* kClaudeSkill = R"md(---
+name: fw
+description: How to build robot software with the fw framework (C++17 on ROS 2 Humble) in this project. Use when writing or changing blocks (drivers, algorithms, behavior-tree leaves), parameter structs or types, graph files (graphs/*.graph.yaml) or tree files, when running fw commands (fw scaffold, fw check, fw launch, fw params, fw rec), or when reading an fw error message.
+---
+
+# fw @VERSION@
+
+This project is an fw project: one ament_cmake package whose blocks are compiled into one library and wired
+together by graph files. The full documentation of this fw version is installed with the framework:
+
+```bash
+fw docs --path        # prints the folder; English pages are under en/
+```
+
+Read `<that folder>/en/README.md` first; it indexes every page and has a "Where to look" table by task. Open only the
+pages the task needs. If `fw` is not on PATH, run `source install/setup.bash` (or the base image's
+`/opt/fw/setup.bash`) first; if the folder cannot be found, the documentation is not available on this machine.
+
+## Rules that matter on every task
+
+- Blocks are declared in C++ with the registration macros of `fw/fw.hpp` (`FW_REGISTER_DRIVER`,
+  `FW_REGISTER_ALGORITHM`, `FW_REGISTER_ALGORITHM_CLASS`, `FW_PARAMS`, `FW_REGISTER_TYPE`, ...). A block's ports are
+  declared in its source; a graph file only connects existing ports.
+- Start a new block, parameter struct or type with `fw scaffold` (see `en/reference/tools.md`); it writes the
+  registration and updates `CMakeLists.txt` and `package.xml` for the message packages it uses.
+- The folders are fixed: `drivers/<name>/`, `algorithms/`, `types/`, `params/`, `filesystem/plugins/`, `config/`,
+  `bags/`, `data/`, `graphs/`, `graphs/trees/`. `fw_add_blocks()` collects every `.cpp` under the block folders, so
+  a new file needs no CMake change. Put a file's handler functions in an anonymous namespace.
+- After changing C++: `colcon build && source install/setup.bash`. After changing a graph: `fw check <graph>`, then
+  `fw launch <graph>`. A parameter file (`config/*.yaml`) applies when saved.
+- Unknown keys in graph and parameter files are errors, never ignored. Look an error message up in
+  `en/reference/errors.md`. A `§` number in a message refers to the framework's design plan, not to these pages.
+- `.fw/` belongs to the tools (pending parameters, history, run output); do not edit it by hand.
+- After an fw upgrade, delete `build install log` and build again; a library built against another fw ABI is
+  refused at load time.
+)md";
+
 const char* kExampleCount = R"(// An example finite driver (§4.7): counts to 20, then sends EOS (graphs/example_job.graph.yaml)
 #include <chrono>
 
@@ -807,6 +852,7 @@ int new_project(int argc, char** argv) {
         {".gitignore", kGitignore},
         {".devcontainer/Dockerfile", subst(kDevDockerfile)},
         {".devcontainer/devcontainer.json", subst(kDevContainerJson)},
+        {".claude/skills/fw/SKILL.md", subst(kClaudeSkill)},  // Claude Code reads it on demand (fw docs)
         {"drivers/example_count/example_count.cpp", kExampleCount},  // the folder is the driver's name (§4.7)
         {"drivers/example_pulse/example_pulse.cpp", kExamplePulse},
         {"algorithms/example/example_print.cpp", kExampleAlgorithm},
@@ -826,7 +872,8 @@ int new_project(int argc, char** argv) {
     }
     std::printf("fw new: created %s\n"
                 "  build:  cd %s && colcon build && source install/setup.bash\n"
-                "  run:    fw launch graphs/example.graph.yaml\n",
+                "  run:    fw launch graphs/example.graph.yaml\n"
+                "  docs:   fw docs --path   (Claude Code: .claude/skills/fw/SKILL.md)\n",
                 root.string().c_str(), root.string().c_str());
     return 0;
 }
@@ -2264,6 +2311,35 @@ int params(int argc, char** argv) {
     return 0;
 }
 
+// The user documentation of this fw version (fw docs): the first folder with a README.md of FW_DOCS_DIR, the
+// installed share/fw/docs beside this executable's bin/, and the source tree's docs/ for a build tree's fw.
+std::optional<std::filesystem::path> docs_dir() {
+    namespace fs = std::filesystem;
+    std::vector<fs::path> candidates;
+    if (const char* env = std::getenv("FW_DOCS_DIR"); env && *env) candidates.emplace_back(env);
+    std::error_code ec;
+    if (const fs::path exe = fs::read_symlink("/proc/self/exe", ec); !ec)
+        candidates.push_back(exe.parent_path().parent_path() / "share" / "fw" / "docs");
+#ifdef FW_DOCS_SOURCE_DIR
+    candidates.emplace_back(FW_DOCS_SOURCE_DIR);
+#endif
+    for (const auto& c : candidates)
+        if (fs::is_regular_file(c / "README.md", ec)) return fs::weakly_canonical(c, ec);
+    return std::nullopt;
+}
+
+int docs(int argc, char** argv) {
+    if (argc > 1 || (argc == 1 && std::strcmp(argv[0], "--path") != 0)) return usage();
+    const auto dir = docs_dir();
+    if (!dir) {
+        std::fprintf(stderr, "fw docs: the documentation is not installed with this fw (looked for share/fw/docs beside "
+                             "the fw executable; FW_DOCS_DIR sets the folder)\n");
+        return 1;
+    }
+    std::printf("%s\n", dir->string().c_str());
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2275,6 +2351,7 @@ int main(int argc, char** argv) {
     if (std::strcmp(argv[1], "check") == 0) return check(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "launch") == 0) return launch(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "new") == 0) return new_project(argc - 2, argv + 2);
+    if (std::strcmp(argv[1], "docs") == 0) return docs(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "scaffold") == 0) return scaffold(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "types") == 0) return types(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "params") == 0) return params(argc - 2, argv + 2);

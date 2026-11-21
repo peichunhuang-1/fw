@@ -1,6 +1,8 @@
-# fw new (§5, §4.9): the project's files, the development container, and what it refuses.
+# fw new (§5, §4.9): the project's files, the development container, the Claude Code skill, and what it refuses;
+# fw docs.
 #   check_fw_new.py <fw> <scratch dir> <fw version>
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -42,6 +44,22 @@ assert config["build"]["dockerfile"] == "Dockerfile"
 assert config["remoteUser"] == "fw"
 assert config["runArgs"] == ["--network=host", "--ipc=host", "--cap-add=SYS_NICE", "--ulimit=rtprio=99"], config["runArgs"]
 assert config["customizations"]["vscode"]["extensions"] == ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix"]
+
+# The Claude Code skill: names this version and points to its documentation, which fw docs finds
+skill = (root / ".claude/skills/fw/SKILL.md").read_text()
+assert skill.startswith("---\nname: fw\ndescription: "), skill[:80]
+assert f"# fw {version}" in skill and "fw docs --path" in skill, skill
+docs = subprocess.run([fw, "docs", "--path"], capture_output=True, text=True, timeout=30)
+assert docs.returncode == 0, docs.stderr
+folder = pathlib.Path(docs.stdout.strip())
+assert (folder / "README.md").is_file() and (folder / "en/README.md").is_file(), folder
+for rel in ["en/reference/errors.md", "en/reference/tools.md"]:  # the pages the skill names
+    assert (folder / rel).is_file(), rel
+assert subprocess.run([fw, "docs"], capture_output=True, text=True, timeout=30).stdout == docs.stdout
+assert subprocess.run([fw, "docs", "--bad"], capture_output=True, text=True, timeout=30).returncode == 2
+missing = subprocess.run([fw, "docs", "--path"], capture_output=True, text=True, timeout=30,
+                         env={**os.environ, "FW_DOCS_DIR": str(scratch)})  # no README.md there: falls through to the others
+assert missing.returncode == 0 and missing.stdout == docs.stdout, missing
 
 # A folder with something in it stays as it is
 again = new("demo")

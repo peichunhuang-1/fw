@@ -105,6 +105,7 @@ add_executable(fw tools/fw.cpp)
 add_executable(fw::fw ALIAS fw)
 target_link_libraries(fw PRIVATE fw_graph fw_bt_xml fw_rec ${FW_YAML_TARGET})
 target_compile_definitions(fw PRIVATE FW_VERSION="${PROJECT_VERSION}")  # the base image fw new names (§4.9)
+target_compile_definitions(fw PRIVATE FW_DOCS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/docs")  # fw docs from a build tree
 # fw_agent (§4.11): the parameter files' only writer; started by whoever needs it
 add_executable(fw_agent tools/fw_agent.cpp)
 target_link_libraries(fw_agent PRIVATE fw_graph ${FW_YAML_TARGET})
@@ -213,6 +214,9 @@ if(TARGET fw_tf)  # the built-in blocks: their manifest, found through the ament
   install(FILES ${CMAKE_CURRENT_BINARY_DIR}/fw_manifest.json DESTINATION share/fw)
   install(FILES ${CMAKE_CURRENT_BINARY_DIR}/fw_index/fw DESTINATION share/ament_index/resource_index/fw_blocks)
 endif()
+# The user documentation, matching this build (fw docs --path; the skill fw new writes reads it). tours/ is the
+# maintainers' UI scripts, not documentation.
+install(DIRECTORY docs/ DESTINATION share/fw/docs PATTERN tours EXCLUDE)
 install(FILES docker/setup.bash DESTINATION .)
 install(FILES docker/setup.bash DESTINATION . RENAME local_setup.bash)  # colcon looks for local_setup.* in each AMENT_PREFIX_PATH entry
 
