@@ -419,6 +419,8 @@ suite("graph editor", () => {
     const blocks = (session as unknown as { manifest: { blocks: Map<string, object> } }).manifest.blocks;
     const port = (name: string) => ({ name, type: "fw/Imu" });
     blocks.set("scan_in", { name: "scan_in", kind: "ros_input", inputs: [], outputs: [port("scan"), port("imu")], calls: [], serves: [], resources: [] });
+    // Only a new parse draws what the manifest says: the graph was drawn before it changed
+    (session as unknown as { reparse(): void }).reparse();
     await until("the block", () => count(session, '.block:has([data-port="s.scan"])'), (n) => n === 1);
     const asked: [string, string | undefined][] = [];
     let answers: (string | undefined)[] = ["/imu/data"];
@@ -1001,9 +1003,9 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     const rect = (sel: string) => session.probe({ action: "rect", selector: sel }) as Promise<Rect>;
     const [a0, b0, c0] = await Promise.all([rect(node("a")), rect(node("b")), rect(node("c"))]);
     await session.probe({ action: "dragBy", from: `${frame("p")} .box-threads`, dx: 40, dy: -30 });
-    const a1 = await until("a moved", () => rect(node("a")), (r) => Math.abs(r.x - a0.x) > 5);
-    const b1 = await rect(node("b"));
-    assert.ok(Math.abs((a1.x - a0.x) - (b1.x - b0.x)) < 1 && Math.abs((a1.y - a0.y) - (b1.y - b0.y)) < 1, "together");
+    // Both read at once, and again until they agree: a and b need not be drawn in the same frame
+    await until("a and b moved together", () => Promise.all([rect(node("a")), rect(node("b"))]), ([a1, b1]) =>
+      Math.abs(a1.x - a0.x) > 5 && Math.abs((a1.x - a0.x) - (b1.x - b0.x)) < 1 && Math.abs((a1.y - a0.y) - (b1.y - b0.y)) < 1);
     const c1 = await rect(node("c"));
     assert.equal(c1.x, c0.x, "the other box stays");
     await settled();
@@ -1328,7 +1330,7 @@ edges:
     const { uri, session } = await open(HEAD + "      t: { driver: ticker }  # keep me\n      s: { algorithm: scale }\nedges:\n  - t.tick -> s.x\n");
     await nodesReady(session, 2);
     assert.deepEqual(JSON.parse(await session.probe({ action: "attr", selector: ".block", name: "data-vscode-context" }) as string),
-      { webviewSection: "block", node: "t", missing: false, preventDefaultContextMenuItems: true });
+      { webviewSection: "block", node: "t", missing: false, ros: false, preventDefaultContextMenuItems: true });
     await until("the manifest's ports", () => count(session, '[data-port="s.gain"]'), (n) => n === 1);
     let offered: ReplaceCandidate[] = [];
     let title = "";
