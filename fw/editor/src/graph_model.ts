@@ -126,6 +126,9 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
         })),
         threads: set ?? inManifest?.options?.threads ?? null,
         reentrant: inManifest?.options?.reentrant === true,
+        onError: isMap(b) && b.on_error != null ? String(b.on_error) : null,
+        restartBackoff: isMap(b) && b.restart_backoff != null ? String(b.restart_backoff) : null,
+        canRestart: (kind === "algorithm" || kind === "driver" || kind === "tree") && inManifest?.options?.restart_process !== true,
         x: 0,
         y: 0,
       });

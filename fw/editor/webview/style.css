@@ -284,6 +284,16 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .details-handler { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--vscode-editorWidget-border); overflow-wrap: anywhere; }
 .details-name { font-weight: 600; }
 .details-key { color: var(--vscode-descriptionForeground); }
+.details-on-error { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.details-select {
+  color: var(--vscode-dropdown-foreground);
+  background: var(--vscode-dropdown-background);
+  border: 1px solid var(--vscode-dropdown-border, transparent);
+  font: inherit;
+  padding: 1px 2px;
+}
+.details-link { background: none; border: none; padding: 0; font: inherit; color: var(--vscode-textLink-foreground); cursor: pointer; }
+.details-link:hover { text-decoration: underline; }
 
 /* Run and Stop */
 .run-state { color: var(--vscode-descriptionForeground); }

@@ -751,6 +751,35 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await editedTo(uri, (t) => t.endsWith("taps:\n  - { resource: r, period: 2s, publish: true }\n"));
   });
 
+  test("on_error is chosen in the details panel, and restart asks how long to wait", async () => {
+    const { uri, session } = await open(LIVE);
+    await paletteReady(session);
+    await session.probe({ action: "click", selector: node("a") });
+    const menu = "#details-on-error";
+    const chosen = (v: string) => count(session, `${menu} option[value="${v}"]:checked`);
+    await until("the menu", () => chosen("report"), (n) => n === 1);
+    await session.probe({ action: "select", selector: menu, value: "stop_box" });
+    await editedTo(uri, (t) => t.includes("      a: { algorithm: fw/Not, on_error: stop_box }\n"));
+    await until("shown", () => chosen("stop_box"), (n) => n === 1);
+
+    // restart with no answer writes nothing, and the menu goes back
+    let answer: string | undefined;
+    session.ask = async () => answer;
+    await session.probe({ action: "select", selector: menu, value: "restart" });
+    await settled();
+    assert.ok((await textOf(uri)).includes("      a: { algorithm: fw/Not, on_error: stop_box }\n"));
+    await until("back", () => chosen("stop_box"), (n) => n === 1);
+    answer = "2s";
+    await session.probe({ action: "select", selector: menu, value: "restart" });
+    await editedTo(uri, (t) => t.includes("      a: { algorithm: fw/Not, on_error: restart, restart_backoff: 2s }\n"));
+    await until("its backoff", () => session.probe({ action: "text", selector: "#details-backoff" }), (t) => t === "after 2s");
+
+    // report is the default: the keys go
+    await session.probe({ action: "select", selector: menu, value: "report" });
+    await editedTo(uri, (t) => t.includes("      a: { algorithm: fw/Not }\n"));
+    assert.equal(await count(session, "#details-backoff"), 0);
+  });
+
   test("a resource tap asks how often, and only when it does not know", async () => {
     useFakeLaunch();
     const { session } = await open(LIVE);

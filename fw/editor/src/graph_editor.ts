@@ -16,8 +16,8 @@ import { BUILD_TIMEOUT_MS, buildProject, offerBuild, pickTypeRow, waitFor } from
 import type { BuildSteps } from "./block_ui";
 import { askNewBlock, askNewStruct, periodProblem, readTypes, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind, TypeRow } from "./new_block";
-import { addBlock, addBox, addEdge, addResource, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setRosKey, setTap, tapsOf } from "./graph_edits";
-import type { EditResult } from "./graph_edits";
+import { addBlock, addBox, addEdge, addResource, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "./graph_edits";
+import type { EditResult, OnError } from "./graph_edits";
 
 type RosKey = { map: "topics" | "service"; key: string };  // a binding of a ROS boundary block: topics.<port>, service.name
 import { parseGraph, positionsOf } from "./graph_model";
@@ -275,6 +275,9 @@ export class GraphSession {
           break;
         case "setFileTap":
           void this.setFileTap(m.kind, m.ref, m.which, m.on);
+          break;
+        case "setOnError":
+          void this.setOnError(m.node, m.value, m.backoff);
           break;
         case "tap":
           void this.tap(m).then((r) => {
@@ -589,6 +592,15 @@ export class GraphSession {
       if (!period || periodProblem(period)) return this.post(this.fileTapsMessage());  // the switch goes back
     }
     if (!(await this.edit((text) => setTap(text, kind, ref, which, on, period)))) this.post(this.fileTapsMessage());
+  }
+
+  // What the block does once it is in error (§5). restart asks how long to wait before each restart; Esc writes nothing.
+  async setOnError(node: string, value: OnError, backoff: string | null) {
+    if (value === "restart") {
+      backoff = (await this.ask(`How long ${node} waits before each restart (restart_backoff)`, "1s", periodProblem, backoff ?? "1s"))?.trim() ?? null;
+      if (!backoff || periodProblem(backoff)) return;
+    }
+    await this.edit((text) => setOnError(text, node, value, backoff));
   }
 
   private tapsMessage(failed: string | null): ToWebview {

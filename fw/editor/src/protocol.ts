@@ -41,6 +41,9 @@ export interface GraphBlock {
   handlers: GraphHandler[];
   threads: number | null;  // null: not known
   reentrant: boolean;
+  onError: string | null;  // as the file writes it; null: not written, so report
+  restartBackoff: string | null;
+  canRestart: boolean;  // an algorithm, driver or tree without RESTART_PROCESS: one the framework can rebuild in place
   x: number;
   y: number;
 }
@@ -181,6 +184,8 @@ export type FromWebview =
   | { type: "tap"; pid: number; kind: TapKind; target: string; which: TapSwitch; record: boolean; publish: boolean }
   // A switch of a tap in the file's taps: (ref as the file writes it: imu.imu, grid, mission)
   | { type: "setFileTap"; kind: Exclude<TapKind, "key">; ref: string; which: TapSwitch; on: boolean }
+  // restart asks how long to wait first; backoff: what the file has now, to start from
+  | { type: "setOnError"; node: string; value: "report" | "restart" | "stop_box"; backoff: string | null }
   | { type: "answer"; id: number; value: unknown };  // tests only
 
 export type Probe =

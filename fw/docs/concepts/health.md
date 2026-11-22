@@ -70,6 +70,8 @@ export:   { algorithm: map_export }                    # on_error: report（預�
 
 `stop_box` 是處理已知問題的正常流程，與崩潰分開：崩潰由 `on_crash` 處理，行程會被重新啟動。
 
+在畫布上選取單一 block 時，詳細資訊面板的 `on_error` 選單可直接設定此值。選擇 `restart` 時會要求輸入 `restart_backoff`；改回 `report` 時會移除 `on_error` 這個鍵；改為 `report` 或 `stop_box` 時，`restart_backoff`、`max_restarts` 與 `restart_window` 會一併移除。ROS 邊界 block 及宣告 `OPTIONS(RESTART_PROCESS)` 的 block 無法選擇 `restart`。
+
 ### restart
 
 `restart` 必須同時設定 `restart_backoff`，框架不代為決定等待時間。`max_restarts` 與 `restart_window` 可選，意義與框的 `on_crash` 相同；沒有設定時不設上限，但每次之間都有退避。超過上限即停止重啟，block 維持 error。重啟只在框 active 時進行。

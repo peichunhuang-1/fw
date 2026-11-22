@@ -39,7 +39,7 @@ export interface ManifestBlock {
   serves: ManifestCall[];
   resources: { name: string; type: string; file?: boolean }[];
   handlers?: ManifestHandler[];
-  options?: { reentrant?: boolean; threads?: number };
+  options?: { reentrant?: boolean; threads?: number; restart_process?: boolean };
   ros?: { defaults?: Record<string, { topic?: string }>; tf_output?: boolean } | null;  // a ROS boundary block's own bindings
 }
 

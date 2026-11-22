@@ -231,6 +231,43 @@ export function setRosKey(text: string, name: string, map: "topics" | "service",
   return placed(text, p.root!, ["boxes", d.box, "blocks", name, map], `${key}: ${scalarText(value, !!flow)}`);
 }
 
+// A block's own key, set to a single value: in place if it is there, added if not. Only those lines change.
+function setBlockKey(text: string, name: string, key: string, value: string): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);
+  if (!d || d.box === null) return { error: `there is no block '${name}' in a box of this file` };
+  if (!isMap(d.pair.value)) return { error: `'${name}' is not written as a map: add its ${key} in the text` };
+  const at = pairOf(d.pair.value, key);
+  if (at && isScalar(at.value) && at.value.value !== null) {
+    const [start, end] = (at.value as unknown as Located).range;
+    return { text: apply(text, [[start, end, scalarText(value, !!d.pair.value.flow)]]) };
+  }
+  if (at) return { error: `${name}.${key} is not a single value: change it in the text` };
+  return placed(text, p.root!, ["boxes", d.box, "blocks", name], `${key}: ${scalarText(value, !!d.pair.value.flow)}`);
+}
+
+function dropBlockKeys(text: string, name: string, keys: string[]): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);
+  if (!d || !isMap(d.pair.value)) return { text };
+  return { text: apply(text, dropItems(text, d.pair.value, d.pair.key, (i) => keys.includes(keyOf(i as Pair)))) };
+}
+
+// What a block does once it is in error (§5). report is the default, so it is taken out rather than written.
+// restart_backoff, max_restarts and restart_window go with anything but restart, as fw check refuses them there;
+// restart needs its backoff, which the framework does not choose.
+export type OnError = "report" | "restart" | "stop_box";
+export function setOnError(text: string, name: string, value: OnError, backoff: string | null = null): EditResult {
+  if (value === "restart" && !backoff) return { error: "on_error: restart needs restart_backoff (how long to wait before each restart)" };
+  const restartKeys = ["restart_backoff", "max_restarts", "restart_window"];
+  let out = dropBlockKeys(text, name, value === "report" ? ["on_error", ...restartKeys] : value === "stop_box" ? restartKeys : []);
+  if (!("error" in out) && value !== "report") out = setBlockKey(out.text, name, "on_error", value);
+  if (!("error" in out) && value === "restart") out = setBlockKey(out.text, name, "restart_backoff", backoff!);
+  return out;
+}
+
 // `value` is the inside of the braces: "type: sample/Counts", or "plugin: data://x.db"
 export function addResource(text: string, box: string | null, name: string, value: string, newBox = false): EditResult {
   const p = parse(text);

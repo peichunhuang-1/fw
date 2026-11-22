@@ -70,6 +70,8 @@ export:   { algorithm: map_export }                    # on_error: report (the d
 
 `stop_box` is the normal procedure for known problems and is separate from crashes: crashes are handled by `on_crash`, and the process is restarted.
 
+When a single block is selected on the canvas, the `on_error` menu in the details panel sets this value directly. Choosing `restart` asks for `restart_backoff`. Changing back to `report` removes the `on_error` key, and changing to `report` or `stop_box` also removes `restart_backoff`, `max_restarts` and `restart_window`. `restart` cannot be chosen for ROS boundary blocks or for blocks that declare `OPTIONS(RESTART_PROCESS)`.
+
 ### restart
 
 `restart` requires `restart_backoff` as well; the framework does not decide how long to wait. `max_restarts` and `restart_window` are optional and mean the same as for a box's `on_crash`; without them there is no limit, but there is a backoff between restarts. Beyond the limit, restarting stops and the block stays in error. Restarts take place only while the box is active.

@@ -7,7 +7,7 @@ import * as path from "node:path";
 import test from "node:test";
 import { readCheckOutput, runCheck } from "../src/check";
 import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports";
-import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setRosKey, setTap, tapsOf } from "../src/graph_edits";
+import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
 import type { EditResult } from "../src/graph_edits";
 import { parseGraph, treePortsOf } from "../src/graph_model";
 import type { TreeInfo } from "../src/check";
@@ -1555,6 +1555,34 @@ test("a ROS block's bindings are read, added to and changed in place, in either 
   assert.equal(text, HEAD + "      n:\n        ros: scan_in\n        topics:\n          scan: /scan\n          imu: /imu\n      m: { ros: x }\n");
   assert.equal(rosBoundOf(text, "nothing"), null);
   assert.ok("error" in setRosKey(text, "nothing", "topics", "a", "/a"));
+});
+
+test("on_error is set from the panel: report is taken out, and the restart keys go with anything but restart", () => {
+  const ok = (r: EditResult) => { assert.ok(!("error" in r), JSON.stringify(r)); return (r as { text: string }).text; };
+  const HEAD = "version: 1\nboxes:\n  main:\n    blocks:\n";
+  let text = HEAD + "      imu: { algorithm: Imu }  # kept\n";
+  text = ok(setOnError(text, "imu", "stop_box"));
+  assert.equal(text, HEAD + "      imu: { algorithm: Imu, on_error: stop_box }  # kept\n");
+  text = ok(setOnError(text, "imu", "restart", "2s"));
+  assert.equal(text, HEAD + "      imu: { algorithm: Imu, on_error: restart, restart_backoff: 2s }  # kept\n");
+  text = ok(setOnError(text, "imu", "restart", "500ms"));
+  assert.equal(text, HEAD + "      imu: { algorithm: Imu, on_error: restart, restart_backoff: 500ms }  # kept\n");
+  text = ok(setOnError(text, "imu", "report"));
+  assert.equal(text, HEAD + "      imu: { algorithm: Imu }  # kept\n");
+  assert.ok("error" in setOnError(text, "imu", "restart"));
+  assert.ok("error" in setOnError(text, "nothing", "stop_box"));
+  // Written on lines of its own: max_restarts stays with restart, and goes with stop_box
+  text = HEAD + "      imu:\n        driver: imu\n        on_error: restart\n        restart_backoff: 2s\n        max_restarts: 3\n      m: { algorithm: x }\n";
+  text = ok(setOnError(text, "imu", "restart", "1s"));
+  assert.equal(text, HEAD + "      imu:\n        driver: imu\n        on_error: restart\n        restart_backoff: 1s\n        max_restarts: 3\n      m: { algorithm: x }\n");
+  text = ok(setOnError(text, "imu", "stop_box"));
+  assert.equal(text, HEAD + "      imu:\n        driver: imu\n        on_error: stop_box\n      m: { algorithm: x }\n");
+  // The graph shows it
+  const g = parseGraph(HEAD + "      imu: { algorithm: Imu, on_error: restart, restart_backoff: 2s }\n      r: { ros: scan_in }\n").graph!;
+  const imu = g.blocks.find((b) => b.id === "imu")!;
+  assert.deepEqual([imu.onError, imu.restartBackoff, imu.canRestart], ["restart", "2s", true]);
+  const r = g.blocks.find((b) => b.id === "r")!;
+  assert.deepEqual([r.onError, r.canRestart], [null, false]);
 });
 
 test("a tap's switches are written in taps:, and recording sets the box's tap_record", () => {

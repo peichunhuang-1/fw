@@ -769,6 +769,37 @@ function ResourceDetails({ resource }: { resource: GraphResource }) {
   );
 }
 
+// What the block does once it is in error (§5): written in the file as the choice is made. A value fw check does not
+// know stays shown, so the choice does not hide what the file says.
+const ON_ERROR: [string, string][] = [["report", "report (default)"], ["stop_box", "stop_box"], ["restart", "restart"]];
+function OnErrorChoice({ block }: { block: GraphBlock }) {
+  const value = block.onError ?? "report";
+  const options = ON_ERROR.some(([v]) => v === value) ? ON_ERROR : [...ON_ERROR, [value, `${value} (not known)`] as [string, string]];
+  const send = (v: string, backoff: string | null) =>
+    host.postMessage({ type: "setOnError", node: block.id, value: v as "report" | "restart" | "stop_box", backoff });
+  const restartWhy = block.kind === "ros" ? "A ROS boundary block has nothing to rebuild" : "This block declares RESTART_PROCESS: only its box's process can be restarted";
+  return (
+    <div className="details-on-error">
+      <label title="What happens once this block is in error; degraded does not set it off">
+        <span className="details-key">on_error</span>{" "}
+        <select id="details-on-error" className="details-select" value={value}
+                onChange={(e) => e.target.value !== value && send(e.target.value, block.restartBackoff)}>
+          {options.map(([v, text]) => (
+            <option key={v} value={v} disabled={v === "restart" && !block.canRestart && value !== "restart"}
+                    title={v === "restart" && !block.canRestart ? restartWhy : undefined}>{text}</option>
+          ))}
+        </select>
+      </label>
+      {value === "restart" && (
+        <button id="details-backoff" className="details-link" title="How long to wait before each restart (restart_backoff)"
+                onClick={() => send("restart", block.restartBackoff)}>
+          after {block.restartBackoff ?? "?"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function Details({ block }: { block: GraphBlock }) {
   const list = (label: string, items: string[]) => (items.length > 0 ? <div><span className="details-key">{label}</span> {items.join(", ")}</div> : null);
   return (
@@ -778,6 +809,7 @@ function Details({ block }: { block: GraphBlock }) {
         {block.threads !== null && <span>THREADS {block.threads}</span>}
         {block.reentrant && <span> · reentrant</span>}
       </div>
+      {block.kind !== "transport" && <OnErrorChoice block={block} />}
       <BlockNumbers block={block} />
       <BlockFileTaps block={block} />
       {block.handlers.length === 0 && block.kind === "tree" && <div className="block-type">A behavior tree: double-click to open it</div>}
