@@ -10,7 +10,7 @@ In VS Code on this machine, open the command palette (`Cmd+Shift+P`) and run `fw
 
 ![After creating the project, the prompt Reopen in Container at the bottom right](../../img/ui-new-project.png)
 
-Press **Reopen in Container**. The first time, the container is built from `.devcontainer/Dockerfile`; when done, the bottom left shows `Dev Container: ekf_nav`, and both extensions are installed in the container.
+Press **Reopen in Container**. The first time, the container is built from `.devcontainer/Dockerfile`; when done, the bottom left shows `Dev Container: ekf_nav`, and the two fw extensions and the Claude Code extension are installed in the container. The Claude Code extension is downloaded from the VS Code Marketplace, so the first build of the container needs an internet connection.
 
 Without the interface, create the project with the following commands, then open it in VS Code and choose **Reopen in Container**:
 

@@ -10,7 +10,7 @@
 
 ![建立專案後，右下角提示 Reopen in Container](../img/ui-new-project.png)
 
-按 **Reopen in Container**。首次會依 `.devcontainer/Dockerfile` 建立容器，完成後左下角顯示 `Dev Container: ekf_nav`，兩個擴充功能已經安裝在容器內。
+按 **Reopen in Container**。首次會依 `.devcontainer/Dockerfile` 建立容器，完成後左下角顯示 `Dev Container: ekf_nav`，fw 的兩個擴充功能與 Claude Code 擴充功能已經安裝在容器內。Claude Code 擴充功能由 VS Code Marketplace 下載，因此首次建立容器時須能連線至網際網路。
 
 不使用介面時，以下列指令建立專案，再用 VS Code 開啟並選擇 **Reopen in Container**：
 

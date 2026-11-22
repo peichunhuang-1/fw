@@ -698,7 +698,7 @@ const char* kDevContainerJson = R"({
     "--cap-add=SYS_NICE",
     "--ulimit=rtprio=99"
   ],
-  "customizations": { "vscode": { "extensions": ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix"] } }
+  "customizations": { "vscode": { "extensions": ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix", "anthropic.claude-code"] } }
 }
 )";
 

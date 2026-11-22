@@ -44,7 +44,7 @@ assert config["name"] == "demo"
 assert config["build"]["dockerfile"] == "Dockerfile"
 assert config["remoteUser"] == "fw"
 assert config["runArgs"] == ["--network=host", "--ipc=host", "--cap-add=SYS_NICE", "--ulimit=rtprio=99"], config["runArgs"]
-assert config["customizations"]["vscode"]["extensions"] == ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix"]
+assert config["customizations"]["vscode"]["extensions"] == ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix", "anthropic.claude-code"]
 
 # The Claude Code skill: names this version and points to its documentation, which fw docs finds
 skill = (root / ".claude/skills/fw/SKILL.md").read_text()
