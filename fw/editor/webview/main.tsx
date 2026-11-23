@@ -3,7 +3,6 @@ import "./style.css";
 
 import {
   Background,
-  Controls,
   Handle,
   Panel,
   Position,
@@ -34,6 +33,7 @@ import { CLICK_SLOP, useClickWait } from "./click_wait";
 import { withFocus } from "./edge_lift";
 import { autoLayout } from "./elk_layout";
 import { OrthoEdgeView } from "./ortho_edge";
+import { GlassControls } from "./glass_lens";
 
 type Routes = Record<string, [number, number][]>;
 
@@ -1106,7 +1106,7 @@ function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, 
         minZoom={0.1}
       >
         <Background />
-        <Controls showInteractive={false} />
+        <GlassControls />
         <Panel position="top-right" className="side">
           <div className="toolbar">
           {run && <RunButtons run={run} />}

@@ -357,3 +357,52 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .root-dot-idle { background: var(--vscode-disabledForeground, #888); }
 .root-dot-skipped { background: var(--vscode-charts-blue, #1a85ff); }
 
+
+/* The magnifier (glass_lens.tsx): clear inside, glass only at the rim, and above the canvas but below its panels */
+.glass-lens {
+  position: absolute; left: 0; top: 0; z-index: 4;
+  pointer-events: none; opacity: 0; will-change: transform, opacity;
+  transition: opacity 0.12s ease-in;
+}
+.glass-lens, .glass-lens * { pointer-events: none !important; }
+.glass-lens.on { opacity: 1; transition-duration: 0.08s; }
+.glass-lens-defs { position: absolute; }
+.glass-lens-jelly { width: 100%; height: 100%; will-change: transform; }
+.glass-lens-body {
+  position: relative; width: 100%; height: 100%; overflow: hidden;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.1);
+  transform: scale(0.55);
+  transition: transform 0.14s ease-in;
+}
+/* It comes up as a drop does: past its size and back, a bounce (a spring, sampled into linear()) */
+.glass-lens.on .glass-lens-body {
+  transform: scale(1);
+  transition: transform 0.55s linear(0, 0.33 7%, 0.78 15%, 1.06 24%, 1.12 30%, 1.07 38%, 0.99 48%, 0.975 56%, 0.99 68%, 1.003 82%, 1);
+}
+/* Clear, not frosted: the canvas shows a little through, the text drawn again over it keeps its contrast */
+.glass-lens-view {
+  position: absolute; inset: 0; overflow: hidden;
+  background-color: color-mix(in srgb, var(--xy-background-color, var(--vscode-editor-background)) 86%, transparent);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--xy-background-pattern-dots-color-default, #91919a) 45%, transparent) 0.8px, transparent 1.2px);
+}
+.glass-lens-rim {
+  position: absolute; inset: 0; border-radius: inherit;
+  box-shadow:
+    inset 0 0 0 0.5px var(--glass-edge),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -0.5px 0 rgba(0, 0, 0, 0.1);
+}
+/* The light on the glass's edge, top left and bottom right, kept to a thin band at the rim */
+.glass-lens-rim::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 4px;
+  background: linear-gradient(140deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0) 26%, rgba(255, 255, 255, 0) 74%, rgba(255, 255, 255, 0.1));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.react-flow__controls-button.glass-lens-toggle.on { color: var(--vscode-focusBorder); }
+@media (prefers-reduced-motion: reduce) {
+  .glass-lens, .glass-lens-body, .glass-lens.on .glass-lens-body { transition: none; }
+  .glass-lens-jelly { transform: none !important; }
+}

@@ -4,7 +4,7 @@ import "@xyflow/react/dist/style.css";
 import "./style.css";
 import "./tree.css";
 
-import { Background, Controls, Handle, Panel, Position, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow, useUpdateNodeInternals } from "@xyflow/react";
+import { Background, Handle, Panel, Position, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow, useUpdateNodeInternals } from "@xyflow/react";
 import type { Connection, Edge, InternalNode, Node, NodeProps } from "@xyflow/react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
@@ -24,6 +24,7 @@ import { CLICK_SLOP, useClickWait } from "./click_wait";
 import { withFocus } from "./edge_lift";
 import { elkLayout } from "./elk_layout";
 import { OrthoEdgeView } from "./ortho_edge";
+import { GlassControls } from "./glass_lens";
 
 type Routes = Record<string, [number, number][]>;
 const dataEdgeTypes = { ortho: OrthoEdgeView };
@@ -279,7 +280,7 @@ function ControlView({ tree, problems, selected, setSelected, focus }: {
         proOptions={{ hideAttribution: true }}
       >
         <Background />
-        <Controls showInteractive={false} />
+        <GlassControls />
         {!tree.hasRoot && <Panel position="top-center"><div className="tree-empty" id="tree-empty">Drag a node from the palette here: it becomes the root</div></Panel>}
       </ReactFlow>
     </ProblemContext.Provider>
@@ -585,7 +586,7 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
           proOptions={{ hideAttribution: true }}
         >
           <Background />
-          <Controls showInteractive={false} />
+          <GlassControls />
           {hint && <Panel position="bottom-center"><div className="wire-hint" id="wire-hint">{hint}</div></Panel>}
         </ReactFlow>
       </KeyProblemContext.Provider>

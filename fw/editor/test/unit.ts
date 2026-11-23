@@ -29,6 +29,7 @@ import { layoutPath, readLayoutRoutes, readLayoutText, writeLayoutText } from ".
 import { keptRoute, orthoRoute, STUB } from "../webview/ortho_route";
 import type { Point, Rect } from "../webview/ortho_route";
 import { autoLayout } from "../webview/elk_layout";
+import { bezel, clampScale, flatness, jellyAtRest, jellyMatrix, jellyStep, jellyTarget, JELLY_MAX, lensOffset, lensShown, lensZoom, READ_ZOOM, SCALE_MAX, SCALE_MIN, shownZoom, SHOWN_BELOW } from "../webview/lens_math";
 import type { InternalNode } from "@xyflow/react";
 import { readManifest, rosNeeds } from "../src/manifest";
 import { ProjectEnv } from "../src/project_env";
@@ -1728,4 +1729,68 @@ test("a tap's switches are written in taps:, and recording sets the box's tap_re
   text = ok(setTap("version: 1\nboxes:\n  main: { tap_record: false, blocks: { imu: { driver: x } } }\ntaps: [{ output: imu.a, publish: true }]\n", "output", "imu.b", "record", true));
   assert.equal(text, "version: 1\nboxes:\n  main: { tap_record: true, blocks: { imu: { driver: x } } }\ntaps: [{ output: imu.a, publish: true }, { output: imu.b, record: true }]\n");
   assert.ok("error" in setTap(HEAD, "output", "nothing.x", "record", true));
+});
+
+test("the magnifier draws at a zoom where text reads, and comes up only where it does not already", () => {
+  assert.ok(lensShown(0.15));
+  assert.ok(!lensShown(SHOWN_BELOW));
+  // Zoomed far out the lens is at the reading zoom; the wheel scales it, within bounds
+  assert.equal(lensZoom(0.15, 1), READ_ZOOM);
+  assert.equal(lensZoom(0.15, 2), 2 * READ_ZOOM);
+  assert.equal(clampScale(100), SCALE_MAX);
+  assert.equal(clampScale(0), SCALE_MIN);
+  // Never less than a little larger than the canvas around it
+  assert.ok(lensZoom(0.7, SCALE_MIN) > 0.7);
+  // The flow point under the pointer lies at the lens's centre
+  const at = { x: 400, y: -120 };
+  const o = lensOffset(at, 1.5, 320, 168);
+  assert.deepEqual({ x: at.x * 1.5 + o.x, y: at.y * 1.5 + o.y }, { x: 160, y: 84 });
+});
+
+test("a fast move flattens the magnifier, and at rest it is at full", () => {
+  assert.equal(flatness(0), 0);
+  assert.equal(flatness(10), 1);
+  assert.equal(shownZoom(0.2, 1, 0), 1);
+  const flat = shownZoom(0.2, 1, 1);
+  assert.ok(flat < 1 && flat > 0.2);
+});
+
+test("the glass bends only at its rim, and inward", () => {
+  const [w, h, r, b] = [320, 168, 34, 18];
+  assert.deepEqual(bezel(160, 84, w, h, r, b), { x: 0, y: 0 });  // the middle is clear
+  assert.deepEqual(bezel(160, 84 - 30, w, h, r, b), { x: 0, y: 0 });
+  const left = bezel(1, 84, w, h, r, b);
+  assert.ok(left.x > 0.8 && left.y === 0);  // at the left edge it takes from the right
+  const bottom = bezel(160, h - 1, w, h, r, b);
+  assert.ok(bottom.y < -0.8 && bottom.x === 0);
+  const corner = bezel(12, 12, w, h, r, b);  // in the round corner, down and to the right
+  assert.ok(corner.x > 0 && corner.y > 0);
+  assert.deepEqual(bezel(1, 1, w, h, r, b), { x: 0, y: 0 });  // outside the round corner
+  for (let x = 0; x < w; x += 7) for (let y = 0; y < h; y += 7) {
+    const v = bezel(x, y, w, h, r, b);
+    assert.ok(Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1);
+  }
+});
+
+test("the magnifier's jelly stretches along the move, keeps its area, and wobbles back to round", () => {
+  const t = jellyTarget(5, 0);  // fast to the right: the most it stretches, sideways
+  assert.ok(Math.abs(t.x - JELLY_MAX) < 1e-9 && t.y === 0);
+  const [a, b, c, d] = jellyMatrix({ x: 0.1, y: 0 });
+  assert.ok(Math.abs(a - 1.1) < 1e-9 && Math.abs(d - 1 / 1.1) < 1e-9 && b === 0 && c === 0);
+  const m = jellyMatrix({ x: 0.06, y: -0.05 });
+  assert.ok(Math.abs(m[0] * m[3] - m[1] * m[2] - 1) < 1e-9);  // the same area, whichever way
+  assert.deepEqual(jellyMatrix({ x: 0, y: 0 }), [1, 0, 0, 1]);
+  // Let go from a stretch: it passes round (the bounce) and comes to rest within a second
+  let j = { x: 0.1, y: 0, vx: 0, vy: 0 };
+  let crossed = false;
+  for (let i = 0; i < 60; i++) {
+    j = jellyStep(j, { x: 0, y: 0 }, 16);
+    if (j.x < 0) crossed = true;
+  }
+  assert.ok(crossed);
+  for (let i = 0; i < 60; i++) j = jellyStep(j, { x: 0, y: 0 }, 16);
+  assert.ok(jellyAtRest(j));
+  // A stalled frame does not fling it
+  const k = jellyStep({ x: 0.1, y: 0, vx: 0, vy: 0 }, { x: 0, y: 0 }, 5000);
+  assert.ok(Math.abs(k.x) < 0.2);
 });
