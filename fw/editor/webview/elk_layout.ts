@@ -122,6 +122,13 @@ export async function elkLayout(
     for (const c of n.children ?? []) walk(c);
   };
   walk(out);
+  // The top left node at the origin, as the layout before put it: ELK's own margins and a box's room are left out
+  const dx = nodes.length > 0 ? Math.min(...nodes.map((n) => n.x)) : 0;
+  const dy = nodes.length > 0 ? Math.min(...nodes.map((n) => n.y)) : 0;
+  for (const n of nodes) {
+    n.x -= dx;
+    n.y -= dy;
+  }
   const routes: Layout["routes"] = {};
   for (const e of out.edges ?? []) {
     const id = edgeOf.get(e.id);
@@ -129,7 +136,7 @@ export async function elkLayout(
     if (id === undefined || !s || (e.sections?.length ?? 0) > 1) continue;
     const start = { x: s.startPoint.x + (beyond.get(e.sources[0]) ?? 0), y: s.startPoint.y };
     const end = { x: s.endPoint.x + (beyond.get(e.targets[0]) ?? 0), y: s.endPoint.y };
-    routes[id] = [start, ...(s.bendPoints ?? []), end].map((p) => [p.x, p.y]);
+    routes[id] = [start, ...(s.bendPoints ?? []), end].map((p) => [p.x - dx, p.y - dy]);
   }
   return { nodes, routes };
 }

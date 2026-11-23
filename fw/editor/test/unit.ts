@@ -823,6 +823,8 @@ test("auto layout: no node on another, boxes round what is in them, loops in rig
   }) as unknown as InternalNode;
   const laid = await autoLayout(graph, internal, { margin: 18, title: 30 });
   assert.deepEqual(laid.nodes.map((n) => n.id).sort(), ["a", "b", "c"]);
+  assert.equal(Math.min(...laid.nodes.map((n) => n.x)), 0, "from the origin, as before");
+  assert.equal(Math.min(...laid.nodes.map((n) => n.y)), 0);
   const rect = new Map(laid.nodes.map((n) => [n.id, { x: n.x, y: n.y, width: 180, height: 80 }]));
   const ids = [...rect.keys()];
   for (const i of ids) for (const j of ids) {
