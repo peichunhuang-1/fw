@@ -163,7 +163,8 @@ export type ReplayOp =
   | { op: "openRecorded" };
 
 export type ToTreeWebview =
-  | { type: "tree"; tree: TreeView | null; parseError: string | null; file: string }
+  // routes: the data view's lines from its last automatic layout, by edge id, ends included
+  | { type: "tree"; tree: TreeView | null; parseError: string | null; file: string; routes: Record<string, [number, number][]> }
   | { type: "status"; message: string | null }
   | { type: "problems"; problems: Problem[] }
   | { type: "palette"; items: TreePaletteItem[]; builtins: BuiltinView[]; failure: string | null }
@@ -200,6 +201,8 @@ export type FromTreeWebview =
   | { type: "changeRole"; name: string; to: KeyOrigin }
   | { type: "setTree"; field: "tick" | "slop" | "exact"; value: string | null }
   | { type: "moved"; nodes: { id: string; x: number; y: number }[] }
+  // The data view placed again, and its lines as the layout drew them
+  | { type: "autoLayout"; nodes: { id: string; x: number; y: number }[]; routes: Record<string, [number, number][]> }
   // What runs (S6d)
   | { type: "bind"; to: BindTarget | null }
   | { type: "replayOp"; op: ReplayOp }

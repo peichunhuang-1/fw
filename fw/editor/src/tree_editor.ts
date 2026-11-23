@@ -17,7 +17,7 @@ import type { GraphEditor, GraphSession } from "./graph_editor";
 import { besideOf, toVscodeDiagnostic } from "./graph_editor";
 import { projectRoot } from "./graph_run";
 import { LayoutWriter, layoutPath, readLayoutFile, writeLayoutText } from "./layout";
-import type { Positions } from "./layout";
+import type { Positions, Routes } from "./layout";
 import { manifestStamp, runManifest } from "./manifest";
 import type { Manifest } from "./manifest";
 import type { LiveSample, TapSwitch } from "./live_stats";
@@ -50,7 +50,7 @@ export function treeRelative(file: string): string | null {
 
 // What a tab bound to a replay does not take (§6 M9 S3-4)
 const EDITS = new Set<FromTreeWebview["type"]>(["add", "move", "remove", "set", "connect", "disconnect", "newKey", "renameKey",
-  "removeKey", "removeResource", "declareKey", "setKey", "moved", "newBlock", "tap", "addPort", "setPort", "changeRole", "setTree"]);
+  "removeKey", "removeResource", "declareKey", "setKey", "moved", "autoLayout", "newBlock", "tap", "addPort", "setPort", "changeRole", "setTree"]);
 const READ_ONLY = "This tab shows a replay: it takes no edits (choose another binding to edit)";
 // What a change to the tree's interface does not change (C3)
 const NOT_FOLLOWED = "The trees and graphs that connect to it are not changed; fw check will show where they no longer fit.";
@@ -76,7 +76,7 @@ export class TreeSession {
   private problems: Problem[] = [];
   private status: string | null = null;
   private last: TreeView | null = null;
-  private shown: ToTreeWebview = { type: "tree", tree: null, parseError: null, file: "" };
+  private shown: ToTreeWebview = { type: "tree", tree: null, parseError: null, file: "", routes: {} };
   private debounce: NodeJS.Timeout | undefined;
   private running: AbortController | undefined;
   private loading: AbortController | undefined;
@@ -110,6 +110,7 @@ export class TreeSession {
   // The data view's layout file (D9), as the graph editor keeps its own
   private layoutFile: string;
   private layout: Positions;
+  private routes: Routes;
   private layoutText: string;
   private layoutWriter: LayoutWriter;
   private layoutWatcher: vscode.FileSystemWatcher;
@@ -127,6 +128,7 @@ export class TreeSession {
     this.layoutFile = layoutPath(doc.uri.fsPath);
     const read = readLayoutFile(this.layoutFile);
     this.layout = read.nodes;
+    this.routes = read.edges;
     this.layoutText = read.text;
     this.layoutWriter = new LayoutWriter(this.layoutFile, (m) => editor.log.appendLine(m));
     this.layoutWatcher = vscode.workspace.createFileSystemWatcher(
@@ -152,7 +154,7 @@ export class TreeSession {
     panel.title = this.title;
     panel.webview.onDidReceiveMessage((m: FromTreeWebview) => {
       if (this.readOnly && EDITS.has(m.type)) {
-        if (m.type !== "moved" && m.type !== "tap") this.refuse(READ_ONLY);
+        if (m.type !== "moved" && m.type !== "autoLayout" && m.type !== "tap") this.refuse(READ_ONLY);
         return;
       }
       switch (m.type) {
@@ -223,6 +225,9 @@ export class TreeSession {
           break;
         case "moved":
           this.moved(m.nodes);
+          break;
+        case "autoLayout":
+          this.autoLayout(m.nodes, m.routes);
           break;
         case "open":
           void this.open(m.path);
@@ -303,7 +308,7 @@ export class TreeSession {
     const info = this.infos.find((t) => t.path === rel) ?? null;
     const parsed = parseTree(this.doc.getText(), info, this.infos, this.manifest, this.layout);
     if (parsed.tree) this.last = parsed.tree;
-    this.shown = { type: "tree", tree: parsed.tree ?? this.last, parseError: parsed.error, file: rel ?? "" };
+    this.shown = { type: "tree", tree: parsed.tree ?? this.last, parseError: parsed.error, file: rel ?? "", routes: this.routes };
     this.post(this.shown);
   }
 
@@ -743,12 +748,28 @@ export class TreeSession {
       const id = layoutIdOf(n.id, this.nameOf);
       if (id !== null) this.layout[id] = { x: n.x, y: n.y };
     }
+    // A line drawn for where a node was no longer stands
+    const ids = new Set(nodes.map((n) => n.id));
+    for (const e of this.data?.edges ?? []) if (ids.has(e.source) || ids.has(e.target)) delete this.routes[e.id];
     this.keepLayout();
     this.reparse();
   }
 
+  // The page places every node of the data view (ELK, with the sizes it measured) and draws the lines
+  private autoLayout(nodes: { id: string; x: number; y: number }[], routes: Routes) {
+    this.layout = {};
+    for (const n of nodes) {
+      const id = layoutIdOf(n.id, this.nameOf);
+      if (id !== null) this.layout[id] = { x: n.x, y: n.y };
+    }
+    this.routes = { ...routes };
+    this.reparse();
+    this.fixPositions();
+    this.keepLayout();
+  }
+
   private keepLayout() {
-    const text = writeLayoutText(this.layout);
+    const text = writeLayoutText(this.layout, this.routes);
     if (text === this.layoutText) return;
     this.layoutText = text;
     void this.layoutWriter.write(text);
@@ -759,6 +780,8 @@ export class TreeSession {
     const kept: Positions = {};
     for (const id of Object.keys(this.layout)) if (id in here) kept[id] = this.layout[id];
     this.layout = kept;
+    const edges = new Set((this.data?.edges ?? []).map((e) => e.id));
+    for (const id of Object.keys(this.routes)) if (!edges.has(id)) delete this.routes[id];
     if (Object.keys(kept).length > 0 || this.layoutText !== "") this.keepLayout();
   }
 
@@ -767,6 +790,7 @@ export class TreeSession {
     if (read.text === this.layoutText) return;
     this.layoutText = read.text;
     this.layout = read.nodes;
+    this.routes = read.edges;
     this.reparse();
   }
 

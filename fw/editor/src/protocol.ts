@@ -133,7 +133,8 @@ export interface RunView {
 
 export type ToWebview =
   // Text that does not parse keeps the last graph on screen, with the reason in parseError
-  | { type: "graph"; graph: GraphView | null; parseError: string | null }
+  // routes: the edges' lines from the last automatic layout, by edge id, ends included
+  | { type: "graph"; graph: GraphView | null; parseError: string | null; routes: Record<string, [number, number][]> }
   // Why fw check has nothing to say right now; null when it ran
   | { type: "status"; message: string | null }
   // What fw check said last; nothing when it did not run
@@ -173,7 +174,8 @@ export type FromWebview =
   | { type: "moveToBox"; nodes: string[]; box: string }
   | { type: "rename"; from: string; to: string }
   | { type: "moved"; nodes: { id: string; x: number; y: number }[] }
-  | { type: "autoLayout" }
+  // Every node placed again, and the edges' lines as the layout drew them
+  | { type: "autoLayout"; nodes: { id: string; x: number; y: number }[]; routes: Record<string, [number, number][]> }
   | { type: "run" }
   | { type: "stop" }
   | { type: "clearCrashes" }

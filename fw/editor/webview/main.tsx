@@ -32,6 +32,10 @@ import type { ParamsResult, PendingGroup } from "../src/pending_view";
 import { answerProbe } from "./test_probe";
 import { CLICK_SLOP, useClickWait } from "./click_wait";
 import { withFocus } from "./edge_lift";
+import { autoLayout } from "./elk_layout";
+import { OrthoEdgeView } from "./ortho_edge";
+
+type Routes = Record<string, [number, number][]>;
 
 declare function acquireVsCodeApi(): { postMessage(message: FromWebview): void };
 const host = acquireVsCodeApi();
@@ -304,6 +308,7 @@ function Box({ data }: NodeProps<BoxNode>) {
 }
 
 const nodeTypes = { block: Block, resource: Resource, uri: Uri, box: Box };
+const edgeTypes = { ortho: OrthoEdgeView };
 
 function toNodes(graph: GraphView): AnyNode[] {
   return [
@@ -378,15 +383,18 @@ function boxAt(graph: GraphView, nodes: AnyNode[], at: { x: number; y: number },
   return null;
 }
 
-function toEdges(graph: GraphView, problems: ProblemIndex, dropping: Set<string>): Edge[] {
+// lane: which of the lines out of its node it is, so that those that go round do not lie on each other
+function toEdges(graph: GraphView, problems: ProblemIndex, dropping: Set<string>, routes: Routes): Edge[] {
+  const lanes = new Map<string, number>();
   return graph.edges.map((e) => ({
+    type: "ortho",
     className: [e.crossesBoxes ? "edge-cross" : "", markClass(problems.edges.get(edgeKey(e.from, e.to))).trim(), dropping.has(e.id) ? "edge-dropping" : ""].filter(Boolean).join(" "),
     id: e.id,
     source: e.source,
     sourceHandle: e.sourcePort,
     target: e.target,
     targetHandle: e.targetPort,
-    data: { from: e.from, to: e.to },
+    data: { from: e.from, to: e.to, route: routes[e.id], lane: lanes.set(e.source, (lanes.get(e.source) ?? -1) + 1).get(e.source)! },
   }));
 }
 
@@ -862,13 +870,13 @@ function EdgeHint({ at, lines }: { at: { x: number; y: number }; lines: string[]
   return <div id="edge-hint" className="edge-hint" style={style}>{lines.map((l, i) => <div key={i}>{l}</div>)}</div>;
 }
 
-function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetParamsResult }: { params: ParamsState; forgetParamsResult: () => void; graph: GraphView; problems: Problem[]; budget: ThreadBudget | null; fitNonce: number; run: RunView | null; live: Live }) {
+function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, forgetParamsResult }: { params: ParamsState; forgetParamsResult: () => void; graph: GraphView; routes: Routes; problems: Problem[]; budget: ThreadBudget | null; fitNonce: number; run: RunView | null; live: Live }) {
   const index = useMemo(() => indexProblems(problems), [problems]);
   // As a string, so that the edges are only touched when one starts dropping, not with each second's numbers
   const droppingKey = graph.edges.filter((e) => { const l = edgeLive(graph, e, live); return l !== null && dropsOf(l) > 0; }).map((e) => e.id).join("\n");
   const dropping = useMemo(() => new Set(droppingKey ? droppingKey.split("\n") : []), [droppingKey]);
   const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>(toNodes(graph));
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(toEdges(graph, index, dropping));
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(toEdges(graph, index, dropping, routes));
   const [held, setHeld] = useState<string | null>(null);
   const [selectedBoxes, setSelectedBoxes] = useState<Set<string>>(new Set());
   const [dropBox, setDropBox] = useState<string | null>(null);
@@ -878,6 +886,7 @@ function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetPa
   const [overNode, setOverNode] = useState<string | null>(null);
   const [overPort, setOverPort] = useState<EdgeFocus | null>(null);
   const [connecting, setConnecting] = useState(false);
+  const [layoutError, setLayoutError] = useState<string | null>(null);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const flow = useReactFlow();
@@ -894,13 +903,13 @@ function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetPa
     setNodes((previous) => keepState(previous, toNodes(graph)));
     setEdges((previous) => {
       const selected = new Set(previous.filter((e) => e.selected).map((e) => e.id));
-      return toEdges(graph, index, dropping).map((e) => (selected.has(e.id) ? { ...e, selected: true } : e));
+      return toEdges(graph, index, dropping, routes).map((e) => (selected.has(e.id) ? { ...e, selected: true } : e));
     });
     if (refit.current) {
       refit.current = false;
       requestAnimationFrame(() => void flow.fitView(FIT));
     }
-  }, [graph, index, dropping, setNodes, setEdges, flow]);
+  }, [graph, routes, index, dropping, setNodes, setEdges, flow]);
 
   useEffect(() => {
     canvasMiddle = () => {
@@ -1037,6 +1046,7 @@ function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetPa
         nodes={shown}
         edges={shownEdges}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
         onNodesChange={onShownChange}
         onNodeMouseEnter={(_, n) => setOverNode(isBoxId(n.id) ? null : n.id)}
         onNodeMouseLeave={() => setOverNode(null)}
@@ -1112,9 +1122,13 @@ function Canvas({ graph, problems, budget, fitNonce, run, live, params, forgetPa
                   onClick={() => host.postMessage({ type: "build" })}>Build</button>
           <button id="new-box" className="tool" onClick={() => host.postMessage({ type: "newBox" })}>New box</button>
           <button id="auto-layout" className="tool" title="Place every node again, ignoring where it is now" onClick={() => {
-            refit.current = true;
-            host.postMessage({ type: "autoLayout" });
+            setLayoutError(null);
+            void autoLayout(graphRef.current, (id) => flow.getInternalNode(id), { margin: MARGIN, title: TITLE }).then((laid) => {
+              refit.current = true;
+              host.postMessage({ type: "autoLayout", nodes: laid.nodes, routes: laid.routes });
+            }, (e: unknown) => setLayoutError(`Auto layout failed: ${String(e)}`));
           }}>Auto layout</button>
+          {layoutError && <div className="banner banner-error" id="layout-error">{layoutError}</div>}
           </div>
           {onlyBlock && <Details block={onlyBlock} />}
           {onlyResource && <ResourceDetails resource={onlyResource} />}
@@ -1176,6 +1190,7 @@ function Palette({ items }: { items: PaletteItem[] }) {
 
 function App() {
   const [graph, setGraph] = useState<GraphView | null>(null);
+  const [routes, setRoutes] = useState<Routes>({});
   const [parseError, setParseError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [palette, setPalette] = useState<{ items: PaletteItem[]; failure: string | null }>({ items: [], failure: null });
@@ -1204,7 +1219,10 @@ function App() {
     const probing = document.body.hasAttribute("data-probe");
     const onMessage = ({ data }: MessageEvent<ToWebview>) => {
       if (data.type === "graph") {
-        if (data.graph) setGraph(data.graph);
+        if (data.graph) {
+          setGraph(data.graph);
+          setRoutes(data.routes);
+        }
         setParseError(data.parseError);
       } else if (data.type === "status") {
         setStatus(data.message);
@@ -1269,7 +1287,7 @@ function App() {
               <TapContext.Provider value={tapControl}>
               <FileTapContext.Provider value={fileTaps}>
               <RenameContext.Provider value={renaming}>
-                <Canvas graph={graph} problems={problems.problems} budget={problems.budget} fitNonce={fitNonce} run={run} live={live} params={params} forgetParamsResult={() => setParams((before) => ({ ...before, result: null }))} />
+                <Canvas graph={graph} routes={routes} problems={problems.problems} budget={problems.budget} fitNonce={fitNonce} run={run} live={live} params={params} forgetParamsResult={() => setParams((before) => ({ ...before, result: null }))} />
               </RenameContext.Provider>
               </FileTapContext.Provider>
               </TapContext.Provider>

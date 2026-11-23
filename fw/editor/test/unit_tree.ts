@@ -191,6 +191,8 @@ test("the layout goes top to bottom in file order, with drop places around child
 import { addEntry, connectPort, removeKey, removeResource, renameKey, setEntryField } from "../src/tree_edits";
 import type { KeyParams } from "../src/tree_edits";
 import { connectProblem, keyNameProblem, layoutData, newKeyFor } from "../src/tree_data";
+import { elkLayout } from "../webview/elk_layout";
+import type { InternalNode } from "@xyflow/react";
 
 const DATA_MANIFEST: Manifest = {
   ...MANIFEST,
@@ -257,6 +259,32 @@ test("the data view's layout: by what writes what, file order in a column; the l
   const placed = layoutData(tree.data, { "key:goal": { x: 900, y: 40 }, Plan: { x: 5, y: 6 } }, nameOf);
   assert.deepEqual([placed.keys[0].x, placed.keys[0].y], [900, 40]);
   assert.deepEqual([placed.cards[1].x, placed.cards[1].y], [5, 6], "a card by its instance name");
+});
+
+test("the data view's auto layout: ELK places every card, key and resource, the lines in right angles", async () => {
+  const d = parseTree(DATA, null, [], DATA_MANIFEST).tree!.data;
+  // Each handle of an edge where the canvas would have it: a card's ports down its sides, a key's two at the middle
+  const handles = new Map<string, { source: Set<string>; target: Set<string> }>();
+  const of = (id: string) => handles.get(id) ?? handles.set(id, { source: new Set(), target: new Set() }).get(id)!;
+  for (const e of d.edges) {
+    of(e.source).source.add(e.sourceHandle);
+    of(e.target).target.add(e.targetHandle);
+  }
+  const internal = (id: string) => {
+    const h = of(id);
+    const bounds = (type: "source" | "target") => [...h[type]].map((hid, i) =>
+      ({ id: hid, x: type === "source" ? 156 : -4, y: 30 + 20 * i, width: 8, height: 8, position: type === "source" ? "right" : "left", type, nodeId: id }));
+    return { measured: { width: 160, height: 40 + 20 * Math.max(h.source.size, h.target.size) },
+             internals: { positionAbsolute: { x: 0, y: 0 }, handleBounds: { source: bounds("source"), target: bounds("target") } } } as unknown as InternalNode;
+  };
+  const items = [...d.cards.map((c) => c.id), ...d.keys.map((k) => k.id), ...d.resources.map((r) => r.id)];
+  const laid = await elkLayout(items, d.edges, internal);
+  assert.deepEqual(laid.nodes.map((n) => n.id).sort(), [...items].sort());
+  const at = new Map(laid.nodes.map((n) => [n.id, n]));
+  assert.ok(at.get("key:goal")!.x < at.get("0.0")!.x && at.get("0.0")!.x < at.get("key:route")!.x, "left to right along the data");
+  assert.equal(Object.keys(laid.routes).length, d.edges.length);
+  for (const line of Object.values(laid.routes))
+    for (let i = 1; i < line.length; i++) assert.ok(line[i][0] === line[i - 1][0] || line[i][1] === line[i - 1][1], "right angles");
 });
 
 test("connecting writes the key as the port takes it; types are checked when both are known", () => {

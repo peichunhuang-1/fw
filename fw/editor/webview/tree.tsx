@@ -5,7 +5,7 @@ import "./style.css";
 import "./tree.css";
 
 import { Background, Controls, Handle, Panel, Position, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow, useUpdateNodeInternals } from "@xyflow/react";
-import type { Connection, Edge, Node, NodeProps } from "@xyflow/react";
+import type { Connection, Edge, InternalNode, Node, NodeProps } from "@xyflow/react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -22,6 +22,11 @@ import { INPUT_MODES, POLICIES, queued } from "../src/tree_header";
 import { answerProbe } from "./test_probe";
 import { CLICK_SLOP, useClickWait } from "./click_wait";
 import { withFocus } from "./edge_lift";
+import { elkLayout } from "./elk_layout";
+import { OrthoEdgeView } from "./ortho_edge";
+
+type Routes = Record<string, [number, number][]>;
+const dataEdgeTypes = { ortho: OrthoEdgeView };
 
 declare function acquireVsCodeApi(): { postMessage(message: FromTreeWebview): void; getState(): unknown; setState(state: unknown): void };
 const host = acquireVsCodeApi();
@@ -392,11 +397,20 @@ function toDataNodes(tree: TreeView, selected: ReadonlySet<string>): DataNode[] 
   ];
 }
 
-function toDataEdges(d: DataModel): Edge[] {
+// In right angles, as on the graph (ortho_edge.tsx): the last automatic layout's line while its ends stand
+function toDataEdges(d: DataModel, routes: Routes): Edge[] {
+  const lanes = new Map<string, number>();
   return d.edges.map((e) => ({
-    id: e.id, source: e.source, sourceHandle: e.sourceHandle, target: e.target, targetHandle: e.targetHandle,
-    className: e.implied ? "data-edge-implied" : undefined, data: { card: e.card, port: e.port, implied: e.implied },
+    id: e.id, type: "ortho", source: e.source, sourceHandle: e.sourceHandle, target: e.target, targetHandle: e.targetHandle,
+    className: e.implied ? "data-edge-implied" : undefined,
+    data: { card: e.card, port: e.port, implied: e.implied, route: routes[e.id], lane: lanes.set(e.source, (lanes.get(e.source) ?? -1) + 1).get(e.source)! },
   }));
+}
+
+// The data view placed again: cards, keys and resources in file order, unless another order crosses fewer lines
+function layoutDataView(d: DataModel, internal: (id: string) => InternalNode | undefined) {
+  const items = [...d.cards.map((c) => c.id), ...d.keys.map((k) => k.id), ...d.resources.map((r) => r.id)];
+  return elkLayout(items, d.edges, internal);
 }
 
 function keepDataState(previous: DataNode[], next: DataNode[]): DataNode[] {
@@ -433,8 +447,9 @@ function wireProblem(d: DataModel, c: Connection | Edge): string | null {
   return connectProblem(d, w.card, w.port, w.name);
 }
 
-function DataView({ tree, problems, selected, setSelected, focus }: {
-  tree: TreeView; problems: Problem[]; selected: ReadonlySet<string>; setSelected: (s: Set<string>) => void; focus: Focus | null;
+// layoutNonce: the toolbar's Auto layout, pressed once more; failed: why it could not lay out
+function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSelected, focus }: {
+  tree: TreeView; routes: Routes; layoutNonce: number; failed: (why: string | null) => void; problems: Problem[]; selected: ReadonlySet<string>; setSelected: (s: Set<string>) => void; focus: Focus | null;
 }) {
   const flow = useReactFlow();
   const readOnly = useContext(ReadOnlyContext);
@@ -450,8 +465,18 @@ function DataView({ tree, problems, selected, setSelected, focus }: {
   useFocus(focus, setNodes);
   useEffect(() => setEdges((previous) => {
     const chosen = new Set(previous.filter((e) => e.selected).map((e) => e.id));
-    return toDataEdges(tree.data).map((e) => ({ ...e, selected: chosen.has(e.id) }));
-  }), [tree]);
+    return toDataEdges(tree.data, routes).map((e) => ({ ...e, selected: chosen.has(e.id) }));
+  }), [tree, routes]);
+  const lastLayout = useRef(layoutNonce);
+  useEffect(() => {
+    if (lastLayout.current === layoutNonce) return;
+    lastLayout.current = layoutNonce;
+    failed(null);
+    void layoutDataView(dataRef.current, (id) => flow.getInternalNode(id)).then((laid) => {
+      host.postMessage({ type: "autoLayout", nodes: laid.nodes, routes: laid.routes });
+      requestAnimationFrame(() => void flow.fitView({ maxZoom: 1, duration: 200 }));
+    }, (e: unknown) => failed(`Auto layout failed: ${String(e)}`));
+  }, [layoutNonce, flow, failed]);
   const cardIndex = useMemo(() => indexProblems(problems, tree), [problems, tree]);
   const keyIndex = useMemo(() => {
     const out = new Map<string, Problem[]>();
@@ -509,6 +534,7 @@ function DataView({ tree, problems, selected, setSelected, focus }: {
           nodes={nodes}
           edges={shownEdges}
           nodeTypes={dataNodeTypes}
+          edgeTypes={dataEdgeTypes}
           onNodesChange={onNodesChange}
           onNodeMouseEnter={(_, n) => setOver({ kind: "node", id: n.id })}
           onNodeMouseLeave={() => setOver(null)}
@@ -940,6 +966,9 @@ function ReplayControls({ bar, node }: { bar: ReplayBar; node: string | null }) 
 
 function App() {
   const [tree, setTree] = useState<TreeView | null>(null);
+  const [routes, setRoutes] = useState<Routes>({});
+  const [layoutNonce, setLayoutNonce] = useState(0);
+  const [layoutError, setLayoutError] = useState<string | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [problems, setProblems] = useState<Problem[]>([]);
@@ -975,7 +1004,10 @@ function App() {
     const probing = document.body.hasAttribute("data-probe");
     const onMessage = ({ data }: MessageEvent<ToTreeWebview>) => {
       if (data.type === "tree") {
-        if (data.tree) setTree(data.tree);
+        if (data.tree) {
+          setTree(data.tree);
+          setRoutes(data.routes);
+        }
         setParseError(data.parseError);
       } else if (data.type === "status") setStatus(data.message);
       else if (data.type === "problems") setProblems(data.problems);
@@ -1029,6 +1061,7 @@ function App() {
       {status && <div className="banner" id="check-status">{status}</div>}
       {palette.failure && <div className="banner" id="manifest-status">{palette.failure}</div>}
       {editError && <div className="banner banner-error" id="edit-error">{editError}</div>}
+      {layoutError && <div className="banner banner-error" id="layout-error">{layoutError}</div>}
       {live?.stale && <div className="banner" id="live-stale">What runs is another version of this tree file: the numbers are matched by name</div>}
       {replay.bar?.mismatch && (
         <div className="banner" id="replay-mismatch">
@@ -1045,6 +1078,10 @@ function App() {
       <div className="tree-toolbar">
         <button id="view-control" className={`tool${view === "control" ? " tool-on" : ""}`} onClick={() => setView("control")}>Control</button>
         <button id="view-data" className={`tool${view === "data" ? " tool-on" : ""}`} onClick={() => setView("data")}>Data</button>
+        {view === "data" && !replay.readOnly && (
+          <button id="data-auto-layout" className="tool" title="Place every card, key and resource of the data view again, ignoring where it is now"
+                  onClick={() => setLayoutNonce((n) => n + 1)}>Auto layout</button>
+        )}
         <ReadOnlyContext.Provider value={replay.readOnly}><AddPorts /></ReadOnlyContext.Provider>
         <ProblemList problems={problems} go={go} />
         <select id="tree-binding" className="tree-binding" title="The instance of an open graph whose run this tab shows"
@@ -1077,7 +1114,7 @@ function App() {
           {view === "data" && tree && (
             <div className="data-view" id="data-view">
               <ReactFlowProvider>
-                <DataView tree={tree} problems={problems} selected={selected} setSelected={setSelected} focus={focus} />
+                <DataView tree={tree} routes={routes} layoutNonce={layoutNonce} failed={setLayoutError} problems={problems} selected={selected} setSelected={setSelected} focus={focus} />
               </ReactFlowProvider>
             </div>
           )}

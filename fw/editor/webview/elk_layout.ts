@@ -1,0 +1,135 @@
+// Auto layout (§4.9, and the tree's data view): ELK's layered layout, left to right, a group (a box) as a node with
+// what is in it inside, every port where the page drew it, and the edges' lines in right angles round the nodes. It
+// works from what the canvas measured, so it runs in the page and not in the extension host.
+import ELK from "elkjs/lib/elk.bundled.js";
+import type { ElkExtendedEdge, ElkNode, ElkPort } from "elkjs/lib/elk-api";
+import type { InternalNode } from "@xyflow/react";
+import type { GraphView } from "../src/protocol";
+
+// What is laid out, in the order the file has it: a node by its id, or a group of them with the room its frame takes
+export type LayoutItem = string | { members: string[]; padding: { top: number; side: number } };
+export type LayoutEdge = { id: string; source: string; sourceHandle: string | null; target: string; targetHandle: string | null };
+export type Layout = { nodes: { id: string; x: number; y: number }[]; routes: Record<string, [number, number][]> };
+
+const DEFAULT_SIZE = { width: 180, height: 80 };  // a node the canvas has not measured yet
+
+const OPTIONS = {
+  "elk.algorithm": "layered",
+  "elk.direction": "RIGHT",
+  "elk.edgeRouting": "ORTHOGONAL",
+  "elk.hierarchyHandling": "INCLUDE_CHILDREN",
+  "elk.json.shapeCoords": "ROOT",
+  "elk.json.edgeCoords": "ROOT",
+  // File order, unless another order crosses fewer edges, as the layout before
+  "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
+  "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
+  "elk.spacing.nodeNode": "40",
+  "elk.layered.spacing.nodeNodeBetweenLayers": "90",
+  "elk.spacing.edgeNode": "16",
+  "elk.layered.spacing.edgeNodeBetweenLayers": "20",
+  "elk.spacing.edgeEdge": "10",
+  "elk.layered.spacing.edgeEdgeBetweenLayers": "10",
+  "elk.padding": "[top=20,left=20,bottom=20,right=20]",
+};
+
+let elk: InstanceType<typeof ELK> | null = null;
+
+// The graph: the URIs, the boxes, then what is in none. frame: the margin round a box's frame and the height of its
+// title, so that ELK leaves room for them; an empty box's frame sits below the others, as before.
+export function autoLayout(
+  graph: GraphView,
+  internal: (id: string) => InternalNode | undefined,
+  frame: { margin: number; title: number },
+): Promise<Layout> {
+  const padding = { top: frame.margin + frame.title + 12, side: frame.margin + 12 };
+  const outside = (box: string | null) => box === null || !graph.boxes.includes(box);
+  const items: LayoutItem[] = [
+    ...graph.uris.map((u) => u.id),
+    ...graph.boxes.map((box) => ({ members: [...graph.resources, ...graph.blocks].filter((n) => n.box === box).map((n) => n.id), padding })),
+    ...graph.resources.filter((r) => outside(r.box)).map((r) => r.id),
+    ...graph.blocks.filter((b) => outside(b.box)).map((b) => b.id),
+  ];
+  const edges = graph.edges.map((e) => ({ id: e.id, source: e.source, sourceHandle: e.sourcePort, target: e.target, targetHandle: e.targetPort }));
+  return elkLayout(items, edges, internal);
+}
+
+export async function elkLayout(
+  items: LayoutItem[],
+  links: LayoutEdge[],
+  internal: (id: string) => InternalNode | undefined,
+): Promise<Layout> {
+  elk ??= new ELK();
+  // ELK's ids are its own: a name in the graph can be anything
+  const nodeOf = new Map<string, string>();  // ELK id -> node
+  const portIds = new Map<string, string>();  // node, side, handle -> ELK id
+  const beyond = new Map<string, number>();  // ELK port id -> how far past the node's side React Flow puts the end
+  const portKey = (node: string, type: "source" | "target", handle: string | null) => `${node}\0${type}\0${handle ?? ""}`;
+
+  const leaf = (id: string): ElkNode => {
+    const elkId = `n${nodeOf.size}`;
+    nodeOf.set(elkId, id);
+    const n = internal(id);
+    const width = n?.measured.width ?? DEFAULT_SIZE.width;
+    const height = n?.measured.height ?? DEFAULT_SIZE.height;
+    const ports: ElkPort[] = [];
+    for (const type of ["source", "target"] as const) {
+      const bounds = n?.internals.handleBounds?.[type] ?? [];
+      bounds.forEach((h, i) => {
+        const portId = `${elkId}p${ports.length}`;
+        // Where React Flow puts an edge's end is the middle of the handle's outer side, which sticks out of the node;
+        // ELK keeps a port on the side, so the line is drawn out to the end afterwards
+        const side = type === "source" ? width : 0;
+        beyond.set(portId, (type === "source" ? h.x + h.width : h.x) - side);
+        ports.push({ id: portId, x: side, y: h.y + h.height / 2, width: 0, height: 0,
+          layoutOptions: { "elk.port.side": type === "source" ? "EAST" : "WEST" } });
+        // An edge that names no handle has the first one, as React Flow draws it
+        if (h.id) portIds.set(portKey(id, type, h.id), portId);
+        if (i === 0) portIds.set(portKey(id, type, null), portId);
+      });
+    }
+    return { id: elkId, width, height, ports, layoutOptions: { "elk.portConstraints": "FIXED_POS" } };
+  };
+
+  const children: ElkNode[] = [];
+  items.forEach((item, i) => {
+    if (typeof item === "string") children.push(leaf(item));
+    else if (item.members.length > 0) {
+      const { top, side } = item.padding;
+      children.push({ id: `g${i}`, children: item.members.map(leaf), layoutOptions: { "elk.padding": `[top=${top},left=${side},bottom=${side},right=${side}]` } });
+    }
+  });
+
+  const known = new Set(nodeOf.values());
+  const elkIdOf = new Map([...nodeOf].map(([e, n]) => [n, e]));
+  const edgeOf = new Map<string, string>();
+  const edges: ElkExtendedEdge[] = [];
+  for (const e of links) {
+    if (!known.has(e.source) || !known.has(e.target)) continue;
+    const id = `e${edges.length}`;
+    edgeOf.set(id, e.id);
+    edges.push({
+      id,
+      sources: [portIds.get(portKey(e.source, "source", e.sourceHandle)) ?? elkIdOf.get(e.source)!],
+      targets: [portIds.get(portKey(e.target, "target", e.targetHandle)) ?? elkIdOf.get(e.target)!],
+    });
+  }
+
+  const out = await elk.layout({ id: "root", layoutOptions: OPTIONS, children, edges });
+  const nodes: Layout["nodes"] = [];
+  const walk = (n: ElkNode) => {
+    const id = nodeOf.get(n.id);
+    if (id !== undefined) nodes.push({ id, x: n.x ?? 0, y: n.y ?? 0 });
+    for (const c of n.children ?? []) walk(c);
+  };
+  walk(out);
+  const routes: Layout["routes"] = {};
+  for (const e of out.edges ?? []) {
+    const id = edgeOf.get(e.id);
+    const s = e.sections?.[0];
+    if (id === undefined || !s || (e.sections?.length ?? 0) > 1) continue;
+    const start = { x: s.startPoint.x + (beyond.get(e.sources[0]) ?? 0), y: s.startPoint.y };
+    const end = { x: s.endPoint.x + (beyond.get(e.targets[0]) ?? 0), y: s.endPoint.y };
+    routes[id] = [start, ...(s.bendPoints ?? []), end].map((p) => [p.x, p.y]);
+  }
+  return { nodes, routes };
+}

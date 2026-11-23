@@ -25,7 +25,11 @@ import { baseImage, createProject, dockerNewArgs, packageNameProblem } from "../
 import { isFwLaunch, runView } from "../src/run_state";
 import { configFilesOf, pendingGroups, unitKey } from "../src/pending_view";
 import type { PendingLine } from "../src/pending_view";
-import { layoutPath, readLayoutText, writeLayoutText } from "../src/layout";
+import { layoutPath, readLayoutRoutes, readLayoutText, writeLayoutText } from "../src/layout";
+import { keptRoute, orthoRoute, STUB } from "../webview/ortho_route";
+import type { Point, Rect } from "../webview/ortho_route";
+import { autoLayout } from "../webview/elk_layout";
+import type { InternalNode } from "@xyflow/react";
 import { readManifest, rosNeeds } from "../src/manifest";
 import { ProjectEnv } from "../src/project_env";
 import { askNewBlock, askNewStruct, buildNeeds, fieldDefaultProblem, packageName, periodProblem, readTypes, scaffoldAdded, typeIdProblem, typeLabel } from "../src/new_block";
@@ -731,6 +735,118 @@ test("the layout file: sorted whole numbers; anything else reads as nothing", ()
   for (const bad of ["", "nope", "null", "[]", '{"version":2,"nodes":{"a":{"x":1,"y":1}}}', '{"version":1}', '{"version":1,"nodes":3}'])
     assert.deepEqual(readLayoutText(bad), {}, bad);
   assert.deepEqual(readLayoutText('{"version":1,"nodes":{"a":{"x":"1","y":1},"b":null,"c":{"x":1,"y":2}}}'), { c: { x: 1, y: 2 } });
+});
+
+test("the layout file keeps the edges' lines, each on a line of its own", () => {
+  const text = writeLayoutText({ a: { x: 0, y: 0 } }, { "b->a": [[0.4, 1], [10, 1], [10, 20.6]], "a->b": [[1, 2], [3, 2]] });
+  assert.equal(text, '{\n  "version": 1,\n  "nodes": {\n    "a": {\n      "x": 0,\n      "y": 0\n    }\n  },\n  "edges": {\n    "a->b": [[1,2],[3,2]],\n    "b->a": [[0,1],[10,1],[10,21]]\n  }\n}\n');
+  assert.deepEqual(readLayoutText(text), { a: { x: 0, y: 0 } });
+  assert.deepEqual(readLayoutRoutes(text), { "a->b": [[1, 2], [3, 2]], "b->a": [[0, 1], [10, 1], [10, 21]] });
+  assert.equal(writeLayoutText({}, {}), writeLayoutText({}));
+  assert.deepEqual(readLayoutRoutes('{"version":1,"nodes":{},"edges":{"x":[[1,2]],"y":[[1,"2"],[3,4]],"z":3,"w":[[1,2],[3,4]]}}'), { w: [[1, 2], [3, 4]] });
+  assert.deepEqual(readLayoutRoutes(writeLayoutText({ a: { x: 0, y: 0 } })), {});
+});
+
+// Whether a line in right angles stays out of a node, its two ends aside
+function clearOf(points: Point[], r: Rect): boolean {
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = [points[i - 1], points[i]];
+    if (a.x !== b.x && a.y !== b.y) return false;
+    const [x0, x1, y0, y1] = [Math.min(a.x, b.x), Math.max(a.x, b.x), Math.min(a.y, b.y), Math.max(a.y, b.y)];
+    if (x1 > r.x + 1 && x0 < r.x + r.width - 1 && y1 > r.y + 1 && y0 < r.y + r.height - 1) return false;
+  }
+  return true;
+}
+
+test("an edge's line: once halfway forward, round its own node or back to one before it", () => {
+  assert.deepEqual(orthoRoute({ x: 0, y: 10 }, { x: 100, y: 10 }, null, null), [{ x: 0, y: 10 }, { x: 100, y: 10 }]);
+  assert.deepEqual(orthoRoute({ x: 0, y: 10 }, { x: 100, y: 50 }, null, null).map((p) => p.x), [0, 50, 50, 100]);
+  // Back to itself: out right, round below (the ends are nearer the bottom), in from the left, clear of the node
+  const node = { x: 0, y: 0, width: 180, height: 100 };
+  const self = orthoRoute({ x: 180, y: 80 }, { x: 0, y: 70 }, node, node);
+  assert.ok(clearOf(self, node));
+  assert.equal(self[2].y, 100 + STUB);
+  assert.ok(self[1].x > 180 && self[3].x < 0);
+  // Nearer the top, round above
+  assert.equal(orthoRoute({ x: 180, y: 20 }, { x: 0, y: 30 }, node, node)[2].y, -STUB);
+  // A second line of the same node goes round further out
+  const second = orthoRoute({ x: 180, y: 80 }, { x: 0, y: 70 }, node, node, 1);
+  assert.ok(second[2].y > self[2].y && second[1].x > self[1].x);
+  // Back to a node just below: through the gap between them, clear of both
+  const lower = { x: 0, y: 160, width: 180, height: 100 };
+  const back = orthoRoute({ x: 180, y: 50 }, { x: 0, y: 210 }, node, lower);
+  assert.equal(back[2].y, 130);
+  assert.ok(clearOf(back, node) && clearOf(back, lower));
+  // Back to one beside it at the same height: round both
+  const left = { x: -300, y: 20, width: 180, height: 60 };
+  const beside = orthoRoute({ x: 180, y: 50 }, { x: -300, y: 50 }, node, left);
+  assert.ok(clearOf(beside, node) && clearOf(beside, left));
+});
+
+test("the layout's line stands while its ends are where they were", () => {
+  const route: [number, number][] = [[180, 50], [200, 50], [200, 130], [-20, 130], [-20, 210], [0, 210]];
+  const kept = keptRoute(route, { x: 180.6, y: 50.4 }, { x: 0, y: 209 })!;
+  assert.deepEqual(kept[0], { x: 180.6, y: 50.4 });
+  assert.equal(kept[1].y, 50.4);  // still level with its end
+  assert.equal(kept[4].y, 209);
+  assert.equal(keptRoute(route, { x: 180, y: 80 }, { x: 0, y: 210 }), null);  // a node moved
+  assert.equal(keptRoute(undefined, { x: 0, y: 0 }, { x: 1, y: 1 }), null);
+});
+
+test("auto layout: no node on another, boxes round what is in them, loops in right angles clear of the nodes", async () => {
+  const text = [
+    "boxes:",
+    "  p:",
+    "    blocks:",
+    "      a: {algorithm: x/A}",
+    "      b: {algorithm: x/B}",
+    "  q:",
+    "    blocks:",
+    "      c: {algorithm: x/C}",
+    "edges:",
+    "  - a.out -> b.in",
+    "  - b.out -> a.in",
+    "  - b.out -> b.in",
+    "  - b.out -> c.in",
+    "",
+  ].join("\n");
+  const parsed = parseGraph(text);
+  assert.ok(parsed.graph, String(parsed.error));
+  const graph = parsed.graph;
+  // What the canvas would have measured: a card 180 wide, an input at the left 40 down, an output at the right
+  const internal = (id: string) => ({
+    measured: { width: 180, height: 80 },
+    internals: { positionAbsolute: { x: 0, y: 0 }, handleBounds: {
+      target: [{ id: "in", x: -4, y: 36, width: 8, height: 8, position: "left", type: "target", nodeId: id }],
+      source: [{ id: "out", x: 176, y: 36, width: 8, height: 8, position: "right", type: "source", nodeId: id }],
+    } },
+  }) as unknown as InternalNode;
+  const laid = await autoLayout(graph, internal, { margin: 18, title: 30 });
+  assert.deepEqual(laid.nodes.map((n) => n.id).sort(), ["a", "b", "c"]);
+  const rect = new Map(laid.nodes.map((n) => [n.id, { x: n.x, y: n.y, width: 180, height: 80 }]));
+  const ids = [...rect.keys()];
+  for (const i of ids) for (const j of ids) {
+    if (i >= j) continue;
+    const [r, s] = [rect.get(i)!, rect.get(j)!];
+    assert.ok(r.x + r.width <= s.x || s.x + s.width <= r.x || r.y + r.height <= s.y || s.y + s.height <= r.y, `${i} on ${j}`);
+  }
+  // c is in another box: its frame (18 round, a title of 30) clear of p's
+  const frame = (ns: string[]) => {
+    const rs = ns.map((n) => rect.get(n)!);
+    const x = Math.min(...rs.map((r) => r.x)) - 18, y = Math.min(...rs.map((r) => r.y)) - 48;
+    return { x, y, width: Math.max(...rs.map((r) => r.x + r.width)) + 18 - x, height: Math.max(...rs.map((r) => r.y + r.height)) + 18 - y };
+  };
+  const [p, q] = [frame(["a", "b"]), frame(["c"])];
+  assert.ok(p.x + p.width <= q.x || q.x + q.width <= p.x || p.y + p.height <= q.y || q.y + q.height <= p.y);
+  assert.equal(Object.keys(laid.routes).length, 4);
+  for (const e of graph.edges) {
+    const line = laid.routes[e.id].map(([x, y]) => ({ x, y }));
+    const [s, t] = [rect.get(e.source)!, rect.get(e.target)!];
+    // Each end where React Flow puts it
+    assert.deepEqual(line[0], { x: s.x + 184, y: s.y + 40 }, e.id);
+    assert.deepEqual(line[line.length - 1], { x: t.x - 4, y: t.y + 40 }, e.id);
+    for (const r of rect.values()) assert.ok(clearOf(line.slice(1, -1), r), `${e.id} through a node`);
+  }
 });
 
 test("reading fw check's output", () => {

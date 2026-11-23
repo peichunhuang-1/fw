@@ -23,7 +23,7 @@ type RosKey = { map: "topics" | "service"; key: string };  // a binding of a ROS
 import { parseGraph, positionsOf } from "./graph_model";
 import { GraphRun, projectRoot } from "./graph_run";
 import { LayoutWriter, layoutPath, readLayoutFile, writeLayoutText } from "./layout";
-import type { Positions } from "./layout";
+import type { Positions, Routes } from "./layout";
 import { FILE_RESOURCE, manifestStamp, rosNeeds, runManifest } from "./manifest";
 import type { RosBinding } from "./manifest";
 import type { Manifest } from "./manifest";
@@ -100,13 +100,14 @@ export class GraphSession {
   private manifestTimer: NodeJS.Timeout | undefined;
   private probes = new Map<number, (value: unknown) => void>();
   private nextProbe = 1;
-  private shown: ToWebview = { type: "graph", graph: null, parseError: null };
+  private shown: ToWebview = { type: "graph", graph: null, parseError: null, routes: {} };
   private lastGraph: GraphView | null = null;
   private manifest: Manifest | null = null;
   private manifestFailure: string | null = null;
   private loading: AbortController | undefined;
   private layoutFile: string;
   private layout: Positions;
+  private routes: Routes;
   private layoutText: string;  // what the file holds as far as we know, to tell our writes from someone else's
   private layoutWriter: LayoutWriter;
   private layoutWatcher: vscode.FileSystemWatcher;
@@ -153,6 +154,7 @@ export class GraphSession {
     this.layoutFile = layoutPath(doc.uri.fsPath);
     const read = readLayoutFile(this.layoutFile);
     this.layout = read.nodes;
+    this.routes = read.edges;
     this.layoutText = read.text;
     this.layoutWriter = new LayoutWriter(this.layoutFile, (m) => editor.log.appendLine(m));
     this.layoutWatcher = vscode.workspace.createFileSystemWatcher(
@@ -253,7 +255,7 @@ export class GraphSession {
           this.moved(m.nodes);
           break;
         case "autoLayout":
-          this.autoLayout();
+          this.autoLayout(m.nodes, m.routes);
           break;
         case "run":
           void this.startRun();
@@ -459,7 +461,7 @@ export class GraphSession {
   private reparse() {
     const parsed = parseGraph(this.doc.getText(), this.manifest, this.layout, this.treeInfos);
     if (parsed.graph) this.lastGraph = parsed.graph;
-    this.shown = { type: "graph", graph: parsed.graph, parseError: parsed.error };
+    this.shown = { type: "graph", graph: parsed.graph, parseError: parsed.error, routes: this.routes };
     this.post(this.shown);
     if (parsed.graph) this.post(this.fileTapsMessage());
     this.post(this.paramsMessage());  // which files this graph reads may be different now
@@ -1041,19 +1043,26 @@ export class GraphSession {
   private moved(nodes: { id: string; x: number; y: number }[]) {
     this.fixPositions();
     for (const n of nodes) this.layout[n.id] = { x: n.x, y: n.y };
+    // A line drawn for where a node was no longer stands
+    const ids = new Set(nodes.map((n) => n.id));
+    for (const e of this.lastGraph?.edges ?? []) if (ids.has(e.source) || ids.has(e.target)) delete this.routes[e.id];
     this.keepLayout();
     this.reparse();
   }
 
-  private autoLayout() {
+  // The page places every node (ELK, with the sizes it measured) and draws the edges' lines; what it did not place,
+  // which it had not shown yet, is placed here as before
+  private autoLayout(nodes: { id: string; x: number; y: number }[], routes: Routes) {
     this.layout = {};
+    for (const n of nodes) this.layout[n.id] = { x: n.x, y: n.y };
+    this.routes = { ...routes };
     this.reparse();
     this.fixPositions();
     this.keepLayout();
   }
 
   private keepLayout() {
-    const text = writeLayoutText(this.layout);
+    const text = writeLayoutText(this.layout, this.routes);
     if (text === this.layoutText) return;
     this.layoutText = text;
     void this.layoutWriter.write(text);
@@ -1065,6 +1074,8 @@ export class GraphSession {
     const kept: Positions = {};
     for (const id of Object.keys(this.layout)) if (id in here) kept[id] = this.layout[id];
     this.layout = kept;
+    const edges = new Set(this.lastGraph.edges.map((e) => e.id));
+    for (const id of Object.keys(this.routes)) if (!edges.has(id)) delete this.routes[id];
     if (Object.keys(kept).length > 0 || this.layoutText !== "") this.keepLayout();
   }
 
@@ -1074,6 +1085,7 @@ export class GraphSession {
     // During a write of ours the file may hold what we wrote before; the last write puts it right
     this.layoutText = read.text;
     this.layout = read.nodes;
+    this.routes = read.edges;
     this.reparse();
   }
 

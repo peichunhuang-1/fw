@@ -3,14 +3,37 @@
 import * as fs from "node:fs";
 
 export type Positions = Record<string, { x: number; y: number }>;
+// An edge's line as the last automatic layout drew it, ends included; it stands only while its ends are still there
+export type Routes = Record<string, [number, number][]>;
 
 export const layoutPath = (graphFile: string) => graphFile.replace(/\.yaml$/, "") + ".layout.json";
 
-// Sorted and whole numbers, so that a move is one line in a diff
-export function writeLayoutText(nodes: Positions): string {
+// Sorted and whole numbers, so that a move is one line in a diff; an edge's line on one line of its own
+export function writeLayoutText(nodes: Positions, edges: Routes = {}): string {
   const sorted: Positions = {};
   for (const id of Object.keys(nodes).sort()) sorted[id] = { x: Math.round(nodes[id].x), y: Math.round(nodes[id].y) };
-  return JSON.stringify({ version: 1, nodes: sorted }, null, 2) + "\n";
+  const text = JSON.stringify({ version: 1, nodes: sorted }, null, 2);
+  const ids = Object.keys(edges).sort();
+  if (ids.length === 0) return text + "\n";
+  const lines = ids.map((id) => `    ${JSON.stringify(id)}: ${JSON.stringify(edges[id].map(([x, y]) => [Math.round(x), Math.round(y)]))}`);
+  return `${text.slice(0, -2)},\n  "edges": {\n${lines.join(",\n")}\n  }\n}\n`;
+}
+
+export function readLayoutRoutes(text: string): Routes {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    return {};
+  }
+  const edges = (doc as { version?: unknown; edges?: unknown } | null)?.edges;
+  if ((doc as { version?: unknown } | null)?.version !== 1 || typeof edges !== "object" || edges === null) return {};
+  const out: Routes = {};
+  const point = (p: unknown): p is [number, number] =>
+    Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === "number" && Number.isFinite(v));
+  for (const [id, line] of Object.entries(edges))
+    if (Array.isArray(line) && line.length >= 2 && line.every(point)) out[id] = line;
+  return out;
 }
 
 export function readLayoutText(text: string): Positions {
@@ -30,14 +53,14 @@ export function readLayoutText(text: string): Positions {
   return out;
 }
 
-export function readLayoutFile(file: string): { text: string; nodes: Positions } {
+export function readLayoutFile(file: string): { text: string; nodes: Positions; edges: Routes } {
   let text = "";
   try {
     text = fs.readFileSync(file, "utf8");
   } catch {
-    return { text, nodes: {} };
+    return { text, nodes: {}, edges: {} };
   }
-  return { text, nodes: readLayoutText(text) };
+  return { text, nodes: readLayoutText(text), edges: readLayoutRoutes(text) };
 }
 
 // One write at a time, the last one wins; a rename makes it whole for anyone reading
