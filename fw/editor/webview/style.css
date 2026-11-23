@@ -114,17 +114,24 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .block-head { position: relative; }
 .resource { border-style: dashed; }
 .block-missing { border-color: var(--vscode-inputValidation-warningBorder); }
-/* What a node is, at a glance: a colored edge per kind (as the tree's cards). A shadow, not a border:
-   a border would change the node's size, and so where the auto layout puts it */
+/* What a node is, at a glance: a colored strip per kind across the top edge (as the tree's cards). It lies over the
+   frame's top border, so a frame lit by a mark, a live state or a selection lights the other three sides and never
+   runs into it; out of the flow, so the node keeps its size and the auto layout places it as before */
 .block-kind-algorithm { --kind: var(--vscode-charts-blue, #1a85ff); }
 .block-kind-driver { --kind: var(--vscode-charts-orange, #d18616); }
 .block-kind-ros { --kind: var(--vscode-charts-yellow, #cca700); }
 .block-kind-transport { --kind: var(--vscode-descriptionForeground); }
 .block-kind-tree { --kind: var(--vscode-charts-purple, #652d90); }
 .resource { --kind: var(--vscode-charts-green, #388a34); }
-.block[class*="block-kind-"], .resource { box-shadow: inset 0 3px 0 var(--kind); }
-.uri { box-shadow: inset 3px 0 0 var(--vscode-descriptionForeground); }
-.uri.uri-config { box-shadow: inset 3px 0 0 var(--vscode-charts-red, #e51400); }
+.uri { --kind: var(--vscode-descriptionForeground); }
+.uri.uri-config { --kind: var(--vscode-charts-red, #e51400); }
+.block, .uri { --frame: 1px; }
+.block.mark-error, .block.mark-warning, .block.block-live { --frame: 2px; }
+.block[class*="block-kind-"]::before, .resource::before, .uri::before {
+  content: ""; position: absolute; pointer-events: none;
+  top: calc(-1 * var(--frame)); left: calc(-1 * var(--frame)); right: calc(-1 * var(--frame)); height: calc(var(--frame) + 2px);
+  border-radius: 4px 4px 0 0; background: var(--kind);
+}
 .port-unknown { color: var(--vscode-errorForeground); }
 .react-flow__handle.connectingto:not(.valid) { background: var(--vscode-errorForeground); }
 .react-flow__edge.selected .react-flow__edge-path { stroke: var(--vscode-focusBorder); }
