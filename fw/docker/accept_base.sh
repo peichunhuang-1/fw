@@ -22,7 +22,9 @@ docker build -q --platform "$PLATFORM" -t "$THIN" "$WORK/demo/.devcontainer" > /
 
 step "the editor's and the viewer's vsix are where devcontainer.json says"
 VSIX=$(python3 -c "import json,re,sys; print(' '.join(json.loads(re.sub(r'^\s*//.*$', '', open(sys.argv[1]).read(), flags=re.M))['customizations']['vscode']['extensions']))" "$WORK/demo/.devcontainer/devcontainer.json")
-for v in $VSIX; do docker run --rm --platform "$PLATFORM" "$THIN" test -s "$v" || { echo "$v is not in the image"; exit 1; }; done
+# Only the paths are files in the image; the other entries are Marketplace IDs (anthropic.claude-code)
+for v in $VSIX; do case "$v" in /*) ;; *) continue ;; esac
+    docker run --rm --platform "$PLATFORM" "$THIN" test -s "$v" || { echo "$v is not in the image"; exit 1; }; done
 case "$VSIX" in *fw-viewer.vsix*) ;; *) echo "devcontainer.json does not install the viewer"; exit 1 ;; esac
 
 step "inside, with the project's runArgs"
