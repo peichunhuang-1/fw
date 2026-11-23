@@ -73,7 +73,7 @@ function writeSetup(script = setupScript, binDir = process.env.FW_BIN_DIR!) {
 }
 
 async function editorApi(): Promise<GraphEditor> {
-  const ext = vscode.extensions.all.find((e) => e.packageJSON.name === "fw-editor")!;
+  const ext = vscode.extensions.all.find((e) => e.packageJSON.name === "fw-graph-editor")!;
   return (await ext.activate()) as GraphEditor;
 }
 

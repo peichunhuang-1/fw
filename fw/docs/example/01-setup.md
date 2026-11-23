@@ -24,8 +24,8 @@ fw 有兩個 VS Code 擴充功能：
 
 | 擴充功能 | ID | 用途 | 需要的環境 |
 |---|---|---|---|
-| fw graph editor | `fw.fw-editor` | 在畫布上編輯圖與行為樹、執行與停止、修改參數（[操作對照表](../reference/tools.md#fw-editor)） | 專案與 `fw`；要執行圖必須在容器內 |
-| fw recording viewer | `fw.fw-viewer` | 回放 `.mcap`、即時檢視（[錄製、回放與重播](../concepts/recording.md)） | 只回放時不需要 Docker、ROS 或 editor；即時檢視要在執行圖的容器內 |
+| fw Graph Editor for ROS 2 | `fw.fw-graph-editor` | 在畫布上編輯圖與行為樹、執行與停止、修改參數（[操作對照表](../reference/tools.md#fw-editor)） | 專案與 `fw`；要執行圖必須在容器內 |
+| fw Recording Viewer for ROS 2 | `fw.fw-recording-viewer` | 回放 `.mcap`、即時檢視（[錄製、回放與重播](../concepts/recording.md)） | 只回放時不需要 Docker、ROS 或 editor；即時檢視要在執行圖的容器內 |
 
 在 `fw new` 建立的專案中不需要安裝：映像的 `/usr/local/share/fw/` 帶有兩個 `.vsix`，專案的 `devcontainer.json` 會在容器建立時把它們裝上。在容器之外使用時（在本機執行 `fw: New project`，或只回放錄製檔），以 `code` 指令安裝；只檢視錄製檔時安裝 viewer 即可：
 
@@ -44,12 +44,12 @@ code --install-extension fw/viewer/dist/fw-viewer.vsix
 code --install-extension fw/editor/dist/fw-editor.vsix --force
 code --install-extension fw/viewer/dist/fw-viewer.vsix --force
 
-# 確認已安裝，應列出 fw.fw-editor@0.1.0 與 fw.fw-viewer@0.1.0
+# 確認已安裝，應列出 fw.fw-graph-editor@0.1.0 與 fw.fw-recording-viewer@0.1.0
 code --list-extensions --show-versions | grep '^fw\.'
 
 # 移除
-code --uninstall-extension fw.fw-editor
-code --uninstall-extension fw.fw-viewer
+code --uninstall-extension fw.fw-graph-editor
+code --uninstall-extension fw.fw-recording-viewer
 ```
 
 容器內的擴充功能不以 `code` 指令更新，而是重建映像後執行 `Dev Containers: Rebuild Container`；只需替換擴充功能時，也可以在容器視窗執行 `Extensions: Install from VSIX...`。安裝 viewer 之後，在檔案總管點選 `.mcap` 就會以它開啟；兩個都安裝時，樹分頁會依回放的游標顯示節點狀態。

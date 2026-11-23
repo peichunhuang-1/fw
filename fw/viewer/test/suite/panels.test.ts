@@ -14,7 +14,7 @@ const project = path.join(workspace, "graphs/sensors.viewer.json");
 const ms = (n: number) => 1762862400n * 1000000000n + BigInt(n) * 1000000n;
 
 async function api(): Promise<ViewerApi & { __test: TestHooks }> {
-  return vscode.extensions.getExtension<ViewerApi & { __test: TestHooks }>("fw.fw-viewer")!.activate();
+  return vscode.extensions.getExtension<ViewerApi & { __test: TestHooks }>("fw.fw-recording-viewer")!.activate();
 }
 
 async function until<T>(what: string, f: () => T | undefined | false, wait = 20000): Promise<T> {

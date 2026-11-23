@@ -191,7 +191,7 @@
 - 實作時另定（2026-11-11，待使用者確認）：
   - 介面文字照 editor 其他部分用英文：標題標「(recorded)」、按鈕「Open the recorded version」、時間列的 `⇤ root` / `◀ change` / `◀ tick` 等；上方的中文是意思
   - 專案裡沒有該樹檔時（viewer 的「開啟樹」或雙擊 SubTree），直接開錄製檔內的唯讀版本：沒有可以混淆的對象，不另顯示按鈕
-  - viewer 的「Open tree」放在面板裡每個 block 狀態表的標題列（不放在時間軸 SVG 的 lane 標籤上）；裝了 fw editor（`fw.fw-editor`）就顯示
+  - viewer 的「Open tree」放在面板裡每個 block 狀態表的標題列（不放在時間軸 SVG 的 lane 標籤上）；裝了 fw editor（`fw.fw-graph-editor`）就顯示
   - 下拉選單只列 block 的樹檔等於此檔的回放（根樹）；SubTree 的實例只從父樹雙擊開，因為實例與檔案的對應要看父樹
   - SubTree 介面鍵對到父樹的哪個鍵，取父樹檔案裡該 SubTree 寫的 `x: "{goal}"`（不等 `fw check` 的埠清單）
   - 沒有 `ticked` 的舊檔：viewer 的 `TreeState` 加 `changed`（最後一個 tick 設了狀態的節點），以它顯示實色

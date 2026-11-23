@@ -70,7 +70,7 @@ function handle(p: ReplayPanel): ReplayHandle | undefined {
 }
 
 // The fw editor shows a block's tree (S3-1), by its command fw.tree.openReplay; nothing of it is imported here
-const editorThere = () => vscode.extensions.getExtension("fw.fw-editor") !== undefined;
+const editorThere = () => vscode.extensions.getExtension("fw.fw-graph-editor") !== undefined;
 
 function track(p: ReplayPanel, context: vscode.ExtensionContext) {
   p.canOpenTree = editorThere();

@@ -24,8 +24,8 @@ fw has two VS Code extensions:
 
 | Extension | ID | Purpose | Required environment |
 |---|---|---|---|
-| fw graph editor | `fw.fw-editor` | Editing graphs and behavior trees on a canvas, running and stopping, changing parameters ([quick reference](../reference/tools.md#fw-editor)) | A project and `fw`; running graphs requires the container |
-| fw recording viewer | `fw.fw-viewer` | Playing back `.mcap` files, live viewing ([Recording, playback and replay](../concepts/recording.md)) | Playback alone needs no Docker, ROS or editor; live viewing must be in the container running the graph |
+| fw Graph Editor for ROS 2 | `fw.fw-graph-editor` | Editing graphs and behavior trees on a canvas, running and stopping, changing parameters ([quick reference](../reference/tools.md#fw-editor)) | A project and `fw`; running graphs requires the container |
+| fw Recording Viewer for ROS 2 | `fw.fw-recording-viewer` | Playing back `.mcap` files, live viewing ([Recording, playback and replay](../concepts/recording.md)) | Playback alone needs no Docker, ROS or editor; live viewing must be in the container running the graph |
 
 A project created by `fw new` needs no installation: the image's `/usr/local/share/fw/` holds the two `.vsix` files, and the project's `devcontainer.json` installs them when the container is created. To use them outside the container (running `fw: New project` locally, or only playing back recordings), install them with the `code` command; for viewing recordings only, the viewer suffices:
 
@@ -44,12 +44,12 @@ Other operations:
 code --install-extension fw/editor/dist/fw-editor.vsix --force
 code --install-extension fw/viewer/dist/fw-viewer.vsix --force
 
-# Verify the installation; it should list fw.fw-editor@0.1.0 and fw.fw-viewer@0.1.0
+# Verify the installation; it should list fw.fw-graph-editor@0.1.0 and fw.fw-recording-viewer@0.1.0
 code --list-extensions --show-versions | grep '^fw\.'
 
 # Remove
-code --uninstall-extension fw.fw-editor
-code --uninstall-extension fw.fw-viewer
+code --uninstall-extension fw.fw-graph-editor
+code --uninstall-extension fw.fw-recording-viewer
 ```
 
 Extensions inside the container are not updated with the `code` command; rebuild the image and run `Dev Containers: Rebuild Container`. To replace only the extensions, you can also run `Extensions: Install from VSIX...` in the container window. With the viewer installed, selecting an `.mcap` in the Explorer opens it there; with both installed, the tree tab shows node states following the playback cursor.

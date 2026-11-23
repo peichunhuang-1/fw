@@ -35,7 +35,7 @@ root:
 `;
 
 async function api(): Promise<ViewerApi & { __test: TestHooks }> {
-  return vscode.extensions.getExtension<ViewerApi & { __test: TestHooks }>("fw.fw-viewer")!.activate();
+  return vscode.extensions.getExtension<ViewerApi & { __test: TestHooks }>("fw.fw-recording-viewer")!.activate();
 }
 
 async function until<T>(what: string, f: () => T | undefined | false | Promise<T | undefined | false>, wait = 60_000): Promise<T> {

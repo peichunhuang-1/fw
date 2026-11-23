@@ -26,12 +26,12 @@ async function until<T>(what: string, get: () => T | Promise<T>, ok: (v: T) => b
 }
 
 async function editorApi(): Promise<GraphEditor> {
-  const ext = vscode.extensions.all.find((e) => e.packageJSON.name === "fw-editor")!;
+  const ext = vscode.extensions.all.find((e) => e.packageJSON.name === "fw-graph-editor")!;
   return (await ext.activate()) as GraphEditor;
 }
 
 async function viewerApi(): Promise<{ openReplay(files: string[]): Promise<ReplayHandle | undefined> }> {
-  return vscode.extensions.getExtension("fw.fw-viewer")!.activate();
+  return vscode.extensions.getExtension("fw.fw-recording-viewer")!.activate();
 }
 
 const status = (s: TreeSession, id: string) => s.probe({ action: "attr", selector: `${card(id)} .tree-card`, name: "data-status" });

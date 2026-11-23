@@ -72,7 +72,7 @@ async function open(text = GRAPH): Promise<{ uri: vscode.Uri; session: GraphSess
   const uri = vscode.Uri.file(path.join(root, "graphs", `e${++counter}.graph.yaml`));
   fs.writeFileSync(uri.fsPath, text);
   await vscode.commands.executeCommand("vscode.openWith", uri, "fw.graph");
-  const ext = vscode.extensions.all.find((e) => e.packageJSON.name === "fw-editor")!;
+  const ext = vscode.extensions.all.find((e) => e.packageJSON.name === "fw-graph-editor")!;
   const api = (await ext.activate()) as GraphEditor;
   const session = await until("the session", () => api.session(uri));
   return { uri, session: session!, api };

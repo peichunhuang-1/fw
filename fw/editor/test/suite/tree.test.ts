@@ -43,7 +43,7 @@ function writeSetup() {
 }
 
 async function api(): Promise<GraphEditor> {
-  const ext = vscode.extensions.all.find((e) => e.packageJSON.name === "fw-editor")!;
+  const ext = vscode.extensions.all.find((e) => e.packageJSON.name === "fw-graph-editor")!;
   return (await ext.activate()) as GraphEditor;
 }
 

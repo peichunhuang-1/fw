@@ -1,6 +1,6 @@
 {
-  "name": "fw-editor",
-  "displayName": "fw graph editor",
+  "name": "fw-graph-editor",
+  "displayName": "fw Graph Editor for ROS 2",
   "description": "Edit fw graph files on a canvas",
   "version": "0.1.0",
   "publisher": "fw",

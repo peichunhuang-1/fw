@@ -164,7 +164,8 @@ npx vsce publish --packagePath ../build-base/arm64/fw-viewer.vsix
 npx vsce show <publisher>.fw-editor        # 確認版本
 ```
 
-- 第一次發佈前，要先在 https://marketplace.visualstudio.com/manage 建立 publisher。`package.json` 的 `publisher` 必須是這個 ID；目前寫的是 `fw`，多半已被占用，改了之後擴充功能的 ID 就不再是 `fw.fw-editor`，文件裡的 ID 要一起改。
+- 第一次發佈前，要先在 https://marketplace.visualstudio.com/manage 建立 publisher。`package.json` 的 `publisher` 必須是這個 ID；目前用的 publisher 是 `fw`。換 publisher 的話擴充功能的 ID 就不再是 `fw.fw-graph-editor`，文件裡的 ID 要一起改。
+- 擴充功能名稱（`package.json` 的 `name`）原為 `fw-editor`、`fw-viewer`，2026-11-23 誤在 Marketplace 上 Remove，名稱永久保留不能再用，故改為 `fw-graph-editor`、`fw-recording-viewer`；顯示名稱 `fw graph editor`、`fw recording viewer` 也一併被保留（發佈時回「display name is taken」），改為 `fw Graph Editor for ROS 2`、`fw Recording Viewer for ROS 2`。不要對已發佈的擴充功能按 Remove，要下架用 Unpublish。ID 寫死的地方：`editor/src/viewer_link.ts` 的 `VIEWER_ID`、`viewer/src/extension.ts` 的 `editorThere`，以及兩邊測試裡的 `getExtension` / `packageJSON.name`。`.vsix` 檔名未改。
 - `vsce login` 之外，也可以用環境變數 `VSCE_PAT`，或加 `-p <PAT>`。
 - 同一個版本號只能發佈一次。要重發，就把三處版本號一起加一，重跑 `build_base.sh`，映像也要重推。
 - 目前兩個擴充功能都沒有 README，Marketplace 頁面會是空的。打包時用了 `--allow-missing-repository --skip-license`，所以也沒有 repository 與 LICENSE。

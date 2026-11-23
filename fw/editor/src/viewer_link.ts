@@ -5,7 +5,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import type { ReplayTreeState } from "./tree_replay";
 
-export const VIEWER_ID = "fw.fw-viewer";
+export const VIEWER_ID = "fw.fw-recording-viewer";
 export const VIEWER_API_VERSION = 1;
 
 export interface ReplayBlock {

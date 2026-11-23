@@ -19,7 +19,7 @@ const graph = path.join(workspace, "graphs/front.graph.yaml");
 const PID = 4242;
 
 async function api(): Promise<ViewerApi & { __test: TestHooks }> {
-  return vscode.extensions.getExtension<ViewerApi & { __test: TestHooks }>("fw.fw-viewer")!.activate();
+  return vscode.extensions.getExtension<ViewerApi & { __test: TestHooks }>("fw.fw-recording-viewer")!.activate();
 }
 
 async function until<T>(what: string, f: () => T | undefined | false, wait = 20000): Promise<T> {

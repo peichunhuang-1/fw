@@ -13,7 +13,7 @@ const front = path.join(session, "front-0a1b2c3d.mcap");
 const ms = (n: number) => 1762862400n * 1000000000n + BigInt(n) * 1000000n;
 
 async function api(): Promise<ViewerApi & { __test: TestHooks }> {
-  const ext = vscode.extensions.getExtension<ViewerApi & { __test: TestHooks }>("fw.fw-viewer")!;
+  const ext = vscode.extensions.getExtension<ViewerApi & { __test: TestHooks }>("fw.fw-recording-viewer")!;
   return ext.activate();
 }
 
