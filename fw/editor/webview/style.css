@@ -114,6 +114,17 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .block-head { position: relative; }
 .resource { border-style: dashed; }
 .block-missing { border-color: var(--vscode-inputValidation-warningBorder); }
+/* What a node is, at a glance: a colored edge per kind (as the tree's cards). A shadow, not a border:
+   a border would change the node's size, and so where the auto layout puts it */
+.block-kind-algorithm { --kind: var(--vscode-charts-blue, #1a85ff); }
+.block-kind-driver { --kind: var(--vscode-charts-orange, #d18616); }
+.block-kind-ros { --kind: var(--vscode-charts-yellow, #cca700); }
+.block-kind-transport { --kind: var(--vscode-descriptionForeground); }
+.block-kind-tree { --kind: var(--vscode-charts-purple, #652d90); }
+.resource { --kind: var(--vscode-charts-green, #388a34); }
+.block[class*="block-kind-"], .resource { box-shadow: inset 0 3px 0 var(--kind); }
+.uri { box-shadow: inset 3px 0 0 var(--vscode-descriptionForeground); }
+.uri.uri-config { box-shadow: inset 3px 0 0 var(--vscode-charts-red, #e51400); }
 .port-unknown { color: var(--vscode-errorForeground); }
 .react-flow__handle.connectingto:not(.valid) { background: var(--vscode-errorForeground); }
 .react-flow__edge.selected .react-flow__edge-path { stroke: var(--vscode-focusBorder); }
@@ -338,3 +349,4 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .root-dot-failure { background: var(--vscode-charts-red, #e51400); }
 .root-dot-idle { background: var(--vscode-disabledForeground, #888); }
 .root-dot-skipped { background: var(--vscode-charts-blue, #1a85ff); }
+

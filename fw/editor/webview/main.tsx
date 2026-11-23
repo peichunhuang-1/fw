@@ -215,7 +215,7 @@ function Block({ id, data: { block } }: NodeProps<BlockNode>) {
   const root = tree ? treeRootLive(live, block.id, block.box) : null;  // S6e E3
   return (
     <div
-      className={`block${block.missing ? " block-missing" : ""}${tree ? " block-tree" : ""}${root ? ` block-live block-live-${root.status}` : ""}${markClass(marks)}`}
+      className={`block${block.kind ? ` block-kind-${block.kind}` : ""}${block.missing ? " block-missing" : ""}${tree ? " block-tree" : ""}${root ? ` block-live block-live-${root.status}` : ""}${markClass(marks)}`}
       data-root={root?.status}
       title={block.missing ? `${block.type} is not in the manifest: is it built?` : tree ? "Double-click to open the tree"
         : block.kind === "ros" ? "Double-click: bind the topics its code added, or open source. Right-click: ROS topics…"
@@ -275,7 +275,7 @@ function Uri({ id, data: { uri } }: NodeProps<UriNode>) {
   const update = useUpdateNodeInternals();
   useEffect(() => update(id), [uri.incoming, uri.outgoing, id, update]);
   return (
-    <div className="uri" title={uri.id.startsWith("config://") ? "Double-click to open config file" : undefined}
+    <div className={`uri${uri.id.startsWith("config://") ? " uri-config" : ""}`} title={uri.id.startsWith("config://") ? "Double-click to open config file" : undefined}
       onDoubleClick={() => host.postMessage({ type: "openNode", node: uri.id })}>
       <HealthDot node={uri.id} />
       {uri.incoming && <Handle type="target" position={Position.Left} isConnectable={false} />}
