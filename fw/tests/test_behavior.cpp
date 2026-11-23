@@ -999,6 +999,52 @@ TEST_CASE(checkpoints_and_key_resends) {
     CHECK(resync);
 }
 
+// §6 M9 C3: activated on simulated time before the first /clock, the tree info, activate checkpoint and keys wait
+// for the clock to have a time, so a recording does not begin the segment at log time 0
+TEST_CASE(activate_taps_wait_for_the_first_clock) {
+    auto t = tree(std::string("inputs:\n  a: { type: fw/int32, mode: trigger, ") + kQ + " }\noutputs:\n  y: { type: fw/int32 }\n",
+                  "Sequence: { name: main, children: [ { nonzero: { x: \"{a}\" } }, { twice: { x: \"{a}\", y: \"{y}\" } }, "
+                  "{ mkstat: { x: \"{a}\", s: \"{s}\" } } ] }");
+    auto g = graph(t);
+    g.taps.push_back({"", false, true, "", std::nullopt, "nav", "", std::chrono::nanoseconds(5)});
+    std::mutex tm;
+    std::vector<std::pair<std::string, std::int64_t>> tapped;  // port, stamp
+    auto clk = std::make_shared<TestClock>();
+    clk->t = 0;
+    fw::Container::Options o;
+    o.clock = clk;
+    o.tap_sink = [&](std::size_t, const fw::TapEndpoint& ep, const fw::AnyMsg& m, const std::uint8_t*, std::size_t) {
+        std::lock_guard<std::mutex> lk(tm);
+        tapped.emplace_back(ep.port, m.stamp.ns);
+    };
+    auto take = [&] {
+        std::lock_guard<std::mutex> lk(tm);
+        return std::exchange(tapped, {});
+    };
+    Box b(std::move(g), o);
+    CHECK(b.idle());
+    CHECK(take().empty());  // no time yet
+    CHECK(b.c->set_trace_tap("nav", false, false).empty());  // turned off and on: still held, and nothing loops
+    CHECK(b.c->set_trace_tap("nav", false, true).empty());
+    CHECK(b.idle());
+    CHECK(take().empty());
+    clk->t = 2'000'000'000;
+    b.c->clock_changed();
+    CHECK(wait_until([&] {
+        std::lock_guard<std::mutex> lk(tm);
+        return tapped.size() >= 2;
+    }));
+    CHECK(b.idle());
+    const auto v = take();
+    CHECK(v.size() == 2 && v[0].first == "_tree_info" && v[1].first == "_checkpoint");
+    for (const auto& i : v) CHECK(i.second == 2'000'000'000);
+    clk->t = 2'100'000'000;  // sent once
+    b.c->clock_changed();
+    std::this_thread::sleep_for(40ms);
+    CHECK(b.idle());
+    CHECK(take().empty());
+}
+
 // §6 M9 S5-3, S5-8: a stream is a tap's third destination: it goes only to the stream sink, begins with tree info
 // and a checkpoint (or a key's value), and a watcher that needs a new beginning gets one
 TEST_CASE(streams_begin_whole_and_reach_only_the_stream_sink) {

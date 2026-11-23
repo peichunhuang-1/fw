@@ -464,6 +464,9 @@ struct BehaviorRt {
     // Asked of the tree's thread (S1-3, S1-4, S1-7): the trace tap turned on, key taps turned on (key_resend per
     // slot), tapped trace data was dropped (resend_info: the tree info was)
     std::atomic<bool> want_tap_on{false}, want_keys{false}, resync{false}, resend_info{false};
+    // Activated on simulated time before the first /clock: its tree info, checkpoint and keys wait for a time, so a
+    // recording does not start the segment at log time 0 (§6 M9 C3)
+    std::atomic<bool> want_activate{false};
     std::vector<std::atomic<bool>> key_resend;
     // The tree's thread only
     std::int64_t last_checkpoint_ns = 0;  // the stamp of the last checkpoint
@@ -1909,9 +1912,22 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     void tree_taps(BlockRt& b, Time stamp, bool ticked) {
         auto& bt = *b.bt;
         if (!bt.exec) {  // its restart failed: nothing to send, and nothing is asked again
-            bt.want_tap_on = bt.want_keys = false;
+            bt.want_tap_on = bt.want_keys = bt.want_activate = false;
             return;
         }
+        if (stamp.ns > 0 && bt.want_activate.exchange(false)) {  // the activate's, now that the clock has a time
+            bt.want_tap_on = false;
+            bt.resync = false;
+            bt.resend_info = false;
+            bt.want_keys = false;
+            for (auto& r : bt.key_resend) r = false;
+            bt.last_checkpoint_ns = stamp.ns;
+            send_tree_info(b, stamp);
+            send_checkpoint(b, BtCheckpoint::Reason::activate, stamp);
+            send_keys(b, stamp, true);
+            return;
+        }
+        if (bt.want_activate) return;  // still no time: what is asked is sent with the activate's
         const bool on = tap_on(bt.trace.load(std::memory_order_acquire));
         if (bt.want_tap_on.exchange(false) && on) {
             bt.resync = false;
@@ -1987,9 +2003,15 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             bt.resync = false;
             bt.resend_info = false;
             bt.last_checkpoint_ns = locks.stamp.ns;
-            send_tree_info(b, locks.stamp);
-            send_checkpoint(b, BtCheckpoint::Reason::activate, locks.stamp);
-            send_keys(b, locks.stamp, true);
+            // Simulated time before the first /clock: sent once it has a time (process_ticks asks the tree)
+            bt.want_activate = clock->simulated() && locks.stamp.ns <= 0;
+            if (!bt.want_activate) {
+                send_tree_info(b, locks.stamp);
+                send_checkpoint(b, BtCheckpoint::Reason::activate, locks.stamp);
+                send_keys(b, locks.stamp, true);
+            }
+        } else if (kind == HandlerKind::deactivate) {
+            bt.want_activate = false;
         }
         {
             std::lock_guard<std::mutex> lk(b.mu);
@@ -3689,7 +3711,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                     restart_now = true;
                 }
                 // Asked while this tick was past its end (ask_tree found it running): the tree is idle now
-                ask_again = !restart_now && b.bt && b.running == 0 && (b.bt->want_tap_on || b.bt->want_keys);
+                // (Held for the activate's while the clock has no time: process_ticks asks once it has one)
+                ask_again = !restart_now && b.bt && b.running == 0 &&
+                            (b.bt->want_tap_on || b.bt->want_keys || b.bt->want_activate) &&
+                            (!b.bt->want_activate || clock->now().ns > 0);
             }
             if (restart_now) post_restart(b);
             if (ask_again) ask_tree(b);
@@ -4517,6 +4542,9 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             emit(Severity::info, "box '" + box_name + "': the ROS clock jumped back by " +
                                      ms_text(static_cast<double>(last_ros_ns - now_ros)) +
                                      "; PERIOD starts again from the new time");
+        // The clock has a time: trees activated before it send what activate held back (a running one at its tick's end)
+        for (auto& bp : blocks)
+            if (bp->bt && bp->bt->want_activate) ask_tree(*bp);
         if (back)
             for (auto& bp : blocks)
                 if (bp->sync) {
