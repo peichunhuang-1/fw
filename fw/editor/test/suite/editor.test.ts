@@ -492,6 +492,40 @@ suite("graph editor", () => {
     assert.equal(await dim(), 1);
   });
 
+  test("a clicked line stays lit while the mouse is on other things and a node is dragged, until the empty canvas is clicked", async () => {
+    const { session } = await open(TWO_BOXES);
+    await until("the edges", () => count(session, EDGE_LINES), (n) => n === 2);
+    const lit = () => count(session, ".react-flow__edge.edge-lit");
+    const dim = () => count(session, ".react-flow__edge.edge-dim");
+    const ab = '.react-flow__edge[data-id="a.out -> b.a"]';
+
+    await session.probe({ action: "click", selector: ab });
+    await until("the clicked line", lit, (n) => n === 1);
+    assert.equal(await dim(), 1);
+
+    await session.probe({ action: "hover", selector: '.react-flow__node[data-id="d"]' });
+    await until("still", async () => [await lit(), await dim()], ([l, d]) => l === 1 && d === 1, 500).catch(() => assert.fail("a node with no edges takes nothing away"));
+    await session.probe({ action: "unhover", selector: '.react-flow__node[data-id="d"]' });
+
+    await session.probe({ action: "hover", selector: '.react-flow__node[data-id="c"]' });
+    await until("c's line as well", lit, (n) => n === 2);
+    assert.equal(await dim(), 0);
+    await session.probe({ action: "unhover", selector: '.react-flow__node[data-id="c"]' });
+    await until("the clicked line alone again", lit, (n) => n === 1);
+
+    await session.probe({ action: "hover", selector: '.react-flow__edge[data-id="b.out -> c.a"]' });
+    await until("the other line as well", lit, (n) => n === 2);
+    await session.probe({ action: "unhover", selector: '.react-flow__edge[data-id="b.out -> c.a"]' });
+    await until("the clicked line alone again", lit, (n) => n === 1);
+
+    await session.probe({ action: "dragBy", from: '.react-flow__node[data-id="d"]', dx: 40, dy: 30 });
+    await until("still, after a drag", async () => [await lit(), await dim()], ([l, d]) => l === 1 && d === 1, 500).catch(() => assert.fail("a drag keeps the clicked line"));
+
+    await session.probe({ action: "click", selector: ".react-flow__pane" });
+    await until("nothing lit", lit, (n) => n === 0);
+    assert.equal(await dim(), 0);
+  });
+
   // ---- Run and Stop: the real fw_agent, and a stand-in for fw launch and its boxes (this build has no ROS) ----
 
   const fakeBin = path.join(root, "fake-bin");

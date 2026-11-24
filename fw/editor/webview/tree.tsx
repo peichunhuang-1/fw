@@ -21,7 +21,8 @@ import type { BindTarget, BindingOption, BuiltinView, ReplayBar, ReplayOp, DataC
 import { INPUT_MODES, POLICIES, queued } from "../src/tree_header";
 import { answerProbe } from "./test_probe";
 import { CLICK_SLOP, useClickWait } from "./click_wait";
-import { withFocus } from "./edge_lift";
+import { focusOf } from "../src/edge_focus";
+import { keepLinesOnPress, useNodePress, withFocus } from "./edge_lift";
 import { elkLayout } from "./elk_layout";
 import { OrthoEdgeView } from "./ortho_edge";
 import { GlassControls } from "./glass_lens";
@@ -490,15 +491,17 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
     fitted.current = true;
     requestAnimationFrame(() => void flow.fitView({ maxZoom: 1 }));
   }, [flow]);
-  // What the mouse is on, or else what is selected (a box of them too), comes forward lit, as on the graph. A line
+  // A clicked line, and what the mouse is on or else what is selected (a box of them too), comes forward lit, as on the graph. A line
   // that runs back, to what is not to the right of where it starts (an inout's write, a key moved by hand), would go
   // under the cards it passes: it is drawn above them.
   const [over, setOver] = useState<{ kind: "node" | "edge"; id: string } | null>(null);
   const [connecting, setConnecting] = useState(false);
+  const nodePress = useNodePress();
   const lit = useMemo(() => {
     if (connecting) return new Set<string>();
-    const nodeIds = new Set(over ? (over.kind === "node" ? [over.id] : []) : nodes.filter((n) => n.selected).map((n) => n.id));
-    const edgeIds = new Set(over ? (over.kind === "edge" ? [over.id] : []) : edges.filter((e) => e.selected).map((e) => e.id));
+    const focus = focusOf(over, nodes.filter((n) => n.selected).map((n) => n.id), edges.filter((e) => e.selected).map((e) => e.id));
+    const nodeIds = new Set(focus.flatMap((f) => (f.kind === "node" ? [f.id] : [])));
+    const edgeIds = new Set(focus.flatMap((f) => (f.kind === "edge" ? [f.id] : [])));
     return new Set(edges.filter((e) => edgeIds.has(e.id) || nodeIds.has(e.source) || nodeIds.has(e.target)).map((e) => e.id));
   }, [nodes, edges, over, connecting]);
   const raised = useMemo(() => {
@@ -542,7 +545,7 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
           onEdgeMouseEnter={(_, e) => setOver({ kind: "edge", id: e.id })}
           onEdgeMouseLeave={() => setOver(null)}
           onEdgesChange={(changes) => setEdges((previous) => previous.map((e) => {
-            const c = changes.find((x) => x.type === "select" && x.id === e.id);
+            const c = keepLinesOnPress(changes, nodePress.current).find((x) => x.type === "select" && x.id === e.id);
             return c && c.type === "select" ? { ...e, selected: c.selected } : e;
           }))}
           deleteKeyCode={null}

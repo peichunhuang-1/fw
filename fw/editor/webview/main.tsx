@@ -18,7 +18,7 @@ import type { Connection, Edge, Node, NodeChange, NodeProps, OnBeforeDelete } fr
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, DragEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { edgesInFocus } from "../src/edge_focus";
+import { edgesInFocus, focusOf } from "../src/edge_focus";
 import type { EdgeFocus } from "../src/edge_focus";
 import type { FromWebview, GraphBlock, GraphPort, GraphResource, GraphUri, GraphView, PaletteItem, Problem, RunView, TapKind, ThreadBudget, ToWebview } from "../src/protocol";
 import { traceTapTarget, treeRootLive } from "../src/tree_live";
@@ -30,7 +30,7 @@ import { unitKey } from "../src/pending_view";
 import type { ParamsResult, PendingGroup } from "../src/pending_view";
 import { answerProbe } from "./test_probe";
 import { CLICK_SLOP, useClickWait } from "./click_wait";
-import { withFocus } from "./edge_lift";
+import { keepLinesOnPress, useNodePress, withFocus } from "./edge_lift";
 import { autoLayout } from "./elk_layout";
 import { OrthoEdgeView } from "./ortho_edge";
 import { GlassControls } from "./glass_lens";
@@ -877,6 +877,7 @@ function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, 
   const dropping = useMemo(() => new Set(droppingKey ? droppingKey.split("\n") : []), [droppingKey]);
   const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>(toNodes(graph));
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(toEdges(graph, index, dropping, routes));
+  const nodePress = useNodePress();
   const [held, setHeld] = useState<string | null>(null);
   const [selectedBoxes, setSelectedBoxes] = useState<Set<string>>(new Set());
   const [dropBox, setDropBox] = useState<string | null>(null);
@@ -1017,14 +1018,12 @@ function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, 
   const onlyBlock = only !== null && only.id === detailsFor && only.type === "block" ? (only as BlockNode).data.block : null;
   const onlyResource = only !== null && only.id === detailsFor && only.type === "resource" ? (only as ResourceNode).data.resource : null;
 
-  // What the mouse is on, or else what is selected. A node with no edges brings nothing forward and dims nothing.
+  // A clicked line, and what the mouse is on or else what is selected; see focusOf. A node with no edges brings
+  // nothing forward and dims nothing.
   const lit = useMemo(() => {
     if (connecting) return new Set<string>();
     const over: EdgeFocus | null = overPort ?? (overEdge ? { kind: "edge", id: overEdge } : overNode ? { kind: "node", id: overNode } : null);
-    const focus: EdgeFocus[] = over ? [over] : [
-      ...nodes.filter((n) => n.selected).map((n): EdgeFocus => ({ kind: "node", id: n.id })),
-      ...edges.filter((e) => e.selected).map((e): EdgeFocus => ({ kind: "edge", id: e.id })),
-    ];
+    const focus = focusOf(over, nodes.filter((n) => n.selected).map((n) => n.id), edges.filter((e) => e.selected).map((e) => e.id));
     return edgesInFocus(graph.edges, focus);
   }, [graph, nodes, edges, overPort, overEdge, overNode, connecting]);
   const shownEdges = useMemo(() => withFocus(edges, lit), [edges, lit]);
@@ -1056,7 +1055,7 @@ function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, 
         }}
         onEdgeMouseMove={(event) => setHintAt({ x: event.clientX, y: event.clientY })}
         onEdgeMouseLeave={() => setOverEdge(null)}
-        onEdgesChange={onEdgesChange}
+        onEdgesChange={(changes) => onEdgesChange(keepLinesOnPress(changes, nodePress.current))}
         onBeforeDelete={onBeforeDelete}
         deleteKeyCode={["Backspace", "Delete"]}
         isValidConnection={isValidConnection}

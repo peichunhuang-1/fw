@@ -17,7 +17,7 @@ import { treeRootLive } from "../src/tree_live";
 import { manifestStamp } from "../src/manifest";
 import { AgentClient, agentSocket } from "../src/agent_client";
 import type { BoxInfo, CrashRecord } from "../src/agent_client";
-import { edgesInFocus } from "../src/edge_focus";
+import { edgesInFocus, focusOf } from "../src/edge_focus";
 import type { EdgeFocus } from "../src/edge_focus";
 import { addSample, blockLive, dropsOf, edgeLive, edgeText, healthOf, NO_LIVE, removeBox, settleAsked, tapOf } from "../src/live_stats";
 import type { BoxStatsJson, Live, LiveSample } from "../src/live_stats";
@@ -210,6 +210,18 @@ test("focus: a node, a port, an edge, and several at once", () => {
   assert.deepEqual(ids([{ kind: "edge", id: "a.p -> c.i" }, { kind: "node", id: "b" }]).length, 3);
   assert.deepEqual(ids([]), []);
   assert.deepEqual(ids([{ kind: "node", id: "gone" }]), [], "what is no longer there lights nothing");
+});
+
+test("focus: a clicked line stays lit while the mouse is on other things; a selected node gives way", () => {
+  const edge = (id: string): EdgeFocus => ({ kind: "edge", id });
+  const node = (id: string): EdgeFocus => ({ kind: "node", id });
+  assert.deepEqual(focusOf(null, [], ["e1"]), [edge("e1")]);
+  assert.deepEqual(focusOf(edge("e2"), [], ["e1"]), [edge("e1"), edge("e2")], "another line under the mouse lights as well");
+  assert.deepEqual(focusOf(node("b"), [], ["e1"]), [edge("e1"), node("b")], "a node under the mouse lights as well");
+  assert.deepEqual(focusOf(null, ["a"], []), [node("a")]);
+  assert.deepEqual(focusOf(node("b"), ["a"], []), [node("b")], "a selected node is replaced by what the mouse is on");
+  assert.deepEqual(focusOf(null, ["a"], ["e1"]), [edge("e1"), node("a")]);
+  assert.deepEqual(focusOf(null, [], []), [], "nothing selected: nothing lit, the clicked line is gone with its selection");
 });
 
 test("what a build leaves is noticed, merged or not, and nothing else counts", () => {

@@ -15,3 +15,11 @@ export function edgesInFocus(edges: GraphEdge[], focus: EdgeFocus[]): Set<string
   };
   return new Set(edges.filter((e) => focus.some((f) => touches(e, f))).map((e) => e.id));
 }
+
+// What is in focus: a clicked line stays lit until it is no longer selected (a click on the empty canvas, or on
+// something else), so the mouse passing over other things lights theirs as well, not instead. A selected node is
+// replaced by what the mouse is on, as before.
+export function focusOf(over: EdgeFocus | null, selectedNodes: string[], selectedEdges: string[]): EdgeFocus[] {
+  const pinned = selectedEdges.map((id): EdgeFocus => ({ kind: "edge", id }));
+  return [...pinned, ...(over ? [over] : selectedNodes.map((id): EdgeFocus => ({ kind: "node", id })))];
+}

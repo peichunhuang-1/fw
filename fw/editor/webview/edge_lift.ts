@@ -1,5 +1,6 @@
 // Edges brought above the nodes, in the graph editor and the tree's data view alike
-import type { Edge } from "@xyflow/react";
+import type { Edge, EdgeChange } from "@xyflow/react";
+import { useEffect, useRef } from "react";
 
 // An edge comes forward as a copy above the nodes that takes no mouse, so that a line over a port never gets in the
 // way of connecting from it; the edge itself stays where it is, below the nodes, and is what takes the mouse.
@@ -23,4 +24,26 @@ export function withFocus(edges: Edge[], lit: Set<string>, raised: Set<string> =
     };
   });
   return [...edges.map((e) => (dim(e) ? { ...e, className: `${e.className ?? ""} edge-dim`.trim() } : e)), ...copies];
+}
+
+// Whether a node is pressed: from the mouse down on one to its release. With selectNodesOnDrag off, React Flow lets go
+// of all that is selected when a drag starts from a node that is not, lines too; a clicked line is kept through it.
+export function useNodePress(): { readonly current: boolean } {
+  const pressed = useRef(false);
+  useEffect(() => {
+    const down = (e: MouseEvent) => { pressed.current = e.target instanceof Element && e.target.closest(".react-flow__node") !== null; };
+    const up = () => { pressed.current = false; };
+    window.addEventListener("mousedown", down, true);
+    window.addEventListener("mouseup", up, true);
+    return () => {
+      window.removeEventListener("mousedown", down, true);
+      window.removeEventListener("mouseup", up, true);
+    };
+  }, []);
+  return pressed;
+}
+
+/** The changes, less a line let go of while a node is pressed: a drag does not take the clicked line away */
+export function keepLinesOnPress<E extends Edge>(changes: EdgeChange<E>[], pressed: boolean): EdgeChange<E>[] {
+  return pressed ? changes.filter((c) => !(c.type === "select" && !c.selected)) : changes;
 }
