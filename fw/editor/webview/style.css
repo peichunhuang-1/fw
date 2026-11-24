@@ -198,7 +198,10 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 /* Focus: see withFocus. A problem keeps its color when it comes forward. */
 .react-flow__edge.edge-dim { opacity: 0.2; }
 .react-flow__edge.edge-lit, .react-flow__edge.edge-lit *, .react-flow__edge.edge-raised, .react-flow__edge.edge-raised * { pointer-events: none !important; }
-.react-flow__edge.edge-lit .react-flow__edge-path { stroke: var(--vscode-focusBorder); stroke-width: 2.5; }
+/* What the mouse is on comes forward in the text's color, a look; a clicked line, in the selection's, and heavier.
+   A problem keeps its color either way (the rules after these), and a clicked one is heavier still. */
+.react-flow__edge.edge-lit .react-flow__edge-path { stroke: var(--vscode-foreground); stroke-width: 2; }
+.react-flow__edge.edge-pinned .react-flow__edge-path { stroke: var(--vscode-focusBorder); stroke-width: 2.5; }
 .react-flow__edge.lit-mark-error .react-flow__edge-path { stroke: var(--vscode-errorForeground); }
 .react-flow__edge.lit-mark-warning .react-flow__edge-path { stroke: var(--vscode-editorWarning-foreground); }
 .react-flow__edge.lit-edge-cross .react-flow__edge-path { stroke-dasharray: 7 4; }

@@ -510,6 +510,14 @@ suite("graph editor", () => {
     await session.probe({ action: "hover", selector: '.react-flow__node[data-id="c"]' });
     await until("c's line as well", lit, (n) => n === 2);
     assert.equal(await dim(), 0);
+    // The clicked line is drawn in the selection's color, heavier; the one under the mouse, in another
+    const stroke = (id: string) => session.probe({ action: "style", selector: `.react-flow__edge[data-id="lit:${id}"] .react-flow__edge-path`, property: "stroke" });
+    const width = (id: string) => session.probe({ action: "style", selector: `.react-flow__edge[data-id="lit:${id}"] .react-flow__edge-path`, property: "stroke-width" });
+    assert.equal(await count(session, '.react-flow__edge.edge-pinned[data-id="lit:a.out -> b.a"]'), 1, "the clicked line is pinned");
+    assert.equal(await count(session, ".react-flow__edge.edge-pinned"), 1, "the one under the mouse is not");
+    assert.notEqual(await stroke("a.out -> b.a"), await stroke("b.out -> c.a"), "two colors");
+    assert.equal(await width("a.out -> b.a"), "2.5px");
+    assert.equal(await width("b.out -> c.a"), "2px");
     await session.probe({ action: "unhover", selector: '.react-flow__node[data-id="c"]' });
     await until("the clicked line alone again", lit, (n) => n === 1);
 
