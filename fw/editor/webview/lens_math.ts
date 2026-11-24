@@ -1,7 +1,7 @@
 // The magnifier's numbers, apart from the page so the tests can reach them
 
-/** Inside the lens the nodes are drawn at this zoom: their own size, where their text reads */
-export const READ_ZOOM = 1;
+/** Inside the lens the nodes are drawn at this zoom: nine tenths of their own size, where their text still reads */
+export const READ_ZOOM = 0.9;
 /** At this zoom and above the canvas's own text reads, and the lens does not come up */
 export const SHOWN_BELOW = 0.8;
 /** The lens always shows at least this much larger than the canvas around it */
