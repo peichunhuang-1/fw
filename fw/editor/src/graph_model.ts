@@ -5,7 +5,7 @@ import type { TreeInfo } from "./check";
 import type { Positions } from "./layout";
 import { FILE_RESOURCE } from "./manifest";
 import type { Manifest, ManifestBlock } from "./manifest";
-import type { GraphBlock, GraphEdge, GraphPort, GraphResource, GraphUri, GraphView, PortRole } from "./protocol";
+import type { GraphBlock, GraphEdge, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, PortRole } from "./protocol";
 
 const KINDS = ["algorithm", "driver", "effector", "sampler", "ros", "transport", "tree"];
 export const TREE_STATUS = "fw/BtStatus";  // what a behavior block's built-in status output carries (§4.13)
@@ -87,7 +87,7 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
     return { graph: null, error: String(e) };
   }
   if (!isMap(root)) root = {};
-  const { boxes, edges: edgeList, resources: topResources } = root as Record<string, unknown>;
+  const { boxes, edges: edgeList, resources: topResources, groups: groupMap } = root as Record<string, unknown>;
 
   const blocks = new Map<string, GraphBlock>();
   const resources = new Map<string, GraphResource>();
@@ -171,7 +171,20 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
     }
   }
 
-  const graph: GraphView = { boxes: boxNames, blocks: [...blocks.values()], resources: [...resources.values()], uris: [...uris.values()], edges };
+  // Groups (§4.3 groups): what fw check would refuse is shown as far as it makes sense; it says what is wrong
+  const groups: GraphGroup[] = [];
+  const asText = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v) : null);
+  const int = (v: unknown) => (typeof v === "number" && Number.isInteger(v) ? v : null);
+  const grouped = new Set<string>();
+  for (const [id, g] of Object.entries(isMap(groupMap) ? groupMap : {})) {
+    if (!isMap(g)) continue;
+    const members = (Array.isArray(g.blocks) ? g.blocks : []).filter((b): b is string =>
+      typeof b === "string" && blocks.has(b) && !grouped.has(b));
+    members.forEach((b) => grouped.add(b));
+    groups.push({ id, period: asText(g.period), blocks: members, jitterWarn: asText(g.jitter_warn), rtPriority: int(g.rt_priority), cpu: int(g.cpu) });
+  }
+
+  const graph: GraphView = { boxes: boxNames, blocks: [...blocks.values()], resources: [...resources.values()], uris: [...uris.values()], edges, groups };
   placeNodes(graph, layout);
   return { graph, error: null };
 }

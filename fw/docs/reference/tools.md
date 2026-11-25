@@ -13,9 +13,14 @@ fw scaffold smooth --kind algorithm --input pose=fw/Pose:trigger --input gain=fw
 fw scaffold beat --kind algorithm --period 100ms --output n=fw/int32
 fw scaffold fusion --kind algorithm --class --input a=fw/int32 --input b=fw/float64 --output y=fw/float64
 fw scaffold dock_free --kind bt_condition --input level=fw/float64
+fw scaffold wheels --kind effector --input cmd=geometry_msgs/msg/Twist --input params=demo::WheelParams:latest \
+    --emergency estop=std_msgs/msg/Bool --watchdog cmd=200ms --resource bus=demo/SerialBus:write
+fw scaffold encoder --kind sampler --output joints=demo/Joints --resource bus=demo/SerialBus:write --period 2ms
 ```
 
-埠寫作 `<埠>=<型別 ID>[:<角色>]`。`--input` 的角色是 `trigger`、`latest` 或 `sync`，`--resource` 的角色是 `read` 或 `write`。`--kind` 可以是 `algorithm`、`driver`、`bt_action`、`bt_stateful` 或 `bt_condition`。有多個觸發來源時必須加上 `--class`，每個來源各得到一個處理函式。
+埠寫作 `<埠>=<型別 ID>[:<角色>]`。`--input` 的角色是 `trigger`、`latest` 或 `sync`，`--resource` 的角色是 `read` 或 `write`。`--kind` 可以是 `algorithm`、`driver`、`effector`、`sampler`、`bt_action`、`bt_stateful` 或 `bt_condition`。有多個觸發來源時必須加上 `--class`，每個來源各得到一個處理函式。
+
+effector（寫在 `effectors/<名稱>/`）一律是 class：每個不是 `latest` 的 `--input` 是一個命令，各得到一個 `ON` 處理函式；`--emergency` 是緊急停止的輸入，`--watchdog <埠>=<時間>` 是命令埠的 `WATCHDOG`；`SAFE_STOP` 的函式留空待填。它沒有輸出，不接受 `--output`、`--period`、`--class`。sampler（寫在 `samplers/<名稱>/`）的輸入都是 `latest`，至少一個 `--output`；`--period` 是它在 group 外的 `PERIOD`，不給時由圖上的 `period:` 或 group 決定；`--class` 寫成 `ON_SAMPLE`（[Effector](../concepts/effector.md)、[控制迴圈](../concepts/control-loop.md)）。
 
 骨架中無法判定之處會寫成以 `TODO_` 開頭的名稱，不修改就無法編譯；這是刻意的設計。型別與角色都交代清楚時，產生的檔案可以直接建置，只剩下處理函式內的 `// TODO:` 註解。檔案開頭的註解列出 `CMakeLists.txt` 與 `package.xml` 需要補上的相依套件。
 
@@ -43,7 +48,8 @@ fw scaffold Goal --kind type --field x:double=0 --field y:double=0
 | 刪除、改名 | 選取後按 Delete；雙擊名稱改名，相關的連線一併更新 |
 | 接上 URI | 在埠上按右鍵，選 `Connect a URI...` |
 | 替換 block | 在 block 上按右鍵，選 `Replace block...` |
-| 建立新 block | 面板的 `New block…`，依序回答種類、名稱、各埠的名稱與型別；完成後執行 `fw scaffold` 並開啟產生的檔案，可選擇立即建置 |
+| 建立新 block | 面板的 `New block…`，依序回答種類、名稱、各埠的名稱與型別；完成後執行 `fw scaffold` 並開啟產生的檔案，可選擇立即建置。effector 另問緊急停止的輸入與各命令的 watchdog，sampler 另問預設週期 |
+| 建立控制迴圈的 group | 選取 sampler 與其他成員，右鍵或工具列的 `New group`，回答名稱、週期與選填的設定；不能組成 group 時立即說明原因。拖進或拖出外框即加入或移出；點外框標題開啟詳情面板（[控制迴圈](../concepts/control-loop.md#在編輯器裡建立)） |
 | 加入行為樹 | 面板的「tree」一組列出 `graphs/` 下的樹檔，拖入框內。雙擊 tree block 開啟樹分頁 |
 | 檢視問題 | Problems 面板，或畫布右上角的問題清單 |
 | 啟動與停止 | 工具列的 Run 與 Stop，輸出顯示於下方的終端 |

@@ -16,7 +16,8 @@ import { BUILD_TIMEOUT_MS, buildProject, offerBuild, pickTypeRow, waitFor } from
 import type { BuildSteps } from "./block_ui";
 import { askNewBlock, askNewStruct, periodProblem, readTypes, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind, TypeRow } from "./new_block";
-import { addBlock, addBox, addEdge, addResource, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "./graph_edits";
+import { addBlock, addBox, addEdge, addGroup, addResource, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setRosKey, setTap, tapsOf } from "./graph_edits";
+import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
 import type { EditResult, OnError } from "./graph_edits";
 
 type RosKey = { map: "topics" | "service"; key: string };  // a binding of a ROS boundary block: topics.<port>, service.name
@@ -131,7 +132,8 @@ export class GraphSession {
   pickBox = (boxes: string[]) => pickOrNew("Dropped outside the boxes: the box for it", boxes, "New box…");
   pickUri = (title: string, uris: string[]) => pickOrNew(title, uris, "New URI…");
   confirmCreate = async (message: string, action: string) => (await vscode.window.showInformationMessage(message, action)) === action;
-  pickKind = () => vscode.window.showQuickPick(["algorithm", "driver", "tree", "parameters", "type"], { title: "What kind of block" });
+  pickKind = () => vscode.window.showQuickPick(["algorithm", "driver", "effector", "sampler", "tree", "parameters", "type"],
+    { title: "What kind of block" });
   tell = (message: string): void => void vscode.window.showInformationMessage(message);
   openFile = async (file: string, line?: number) => {
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
@@ -225,7 +227,16 @@ export class GraphSession {
           void this.edit((text) => addEdge(text, m.from, m.to));
           break;
         case "remove":
-          void this.edit((text) => remove(text, { nodes: m.nodes, edges: m.edges, boxes: m.boxes }));
+          void this.edit((text) => remove(text, { nodes: m.nodes, edges: m.edges, boxes: m.boxes, groups: m.groups }));
+          break;
+        case "newGroup":
+          void this.newGroup(m.nodes);
+          break;
+        case "groupMembers":
+          void this.groupMembers(m.nodes, m.group);
+          break;
+        case "setGroup":
+          void this.setGroup(m.group, m.key);
           break;
         case "openNode":
           void this.openNode(m.node);
@@ -246,7 +257,7 @@ export class GraphSession {
           void this.edit((text) => renameBox(text, m.from, m.to));
           break;
         case "moveToBox":
-          void this.edit((text) => moveToBox(text, m.nodes, m.box));
+          void this.moveBlocksToBox(m.nodes, m.box);
           break;
         case "rename":
           void this.renameNode(m.from, m.to);
@@ -597,6 +608,90 @@ export class GraphSession {
   }
 
   // What the block does once it is in error (§5). restart asks how long to wait before each restart; Esc writes nothing.
+  // ---- Control-loop groups (§4.3 groups) ----
+  // What fw check would refuse is said before anything is written; then the name, the period and the optional settings
+  async newGroup(nodes: string[]) {
+    const graph = this.lastGraph;
+    if (!graph) return;
+    const problem = groupProblem(graph, nodes);
+    if (problem) return this.post({ type: "editResult", error: `No group: ${problem}` });
+    const taken = graph.groups.map((g) => g.id);
+    const name = (await this.ask("The group's name", "control_loop", (v) => groupNameProblem(v.trim(), taken)))?.trim();
+    if (!name || groupNameProblem(name, taken)) return;
+    const period = (await this.ask(`How often ${name} runs a cycle`, "2ms", periodProblem))?.trim();
+    if (!period || periodProblem(period)) return;
+    const jitter = (await this.ask("Warn when a cycle starts later than this part of the period (empty: 10%)", "10%",
+      (v) => (v.trim() === "" ? null : jitterProblem(v))))?.trim();
+    if (jitter === undefined || (jitter !== "" && jitterProblem(jitter))) return;
+    const rt = (await this.ask("Its thread's realtime priority, SCHED_FIFO 1 to 99 (empty: normal scheduling)", "80",
+      (v) => (v.trim() === "" ? null : intProblem(v, 1, 99))))?.trim();
+    if (rt === undefined || (rt !== "" && intProblem(rt, 1, 99))) return;
+    const cpu = (await this.ask("The CPU its thread is pinned to (empty: any)", "3",
+      (v) => (v.trim() === "" ? null : intProblem(v, 0, null))))?.trim();
+    if (cpu === undefined || (cpu !== "" && intProblem(cpu, 0, null))) return;
+    // In the order of the file, which is the order the canvas lists them in; a cycle's own order comes from the connections
+    const ordered = graph.blocks.map((b) => b.id).filter((id) => nodes.includes(id));
+    await this.edit((text) => addGroup(text, name, ordered, {
+      period, jitterWarn: jitter === "" ? null : jitter, rtPriority: rt === "" ? null : Number(rt), cpu: cpu === "" ? null : Number(cpu),
+    }));
+  }
+
+  // Dragged into a group, or out of theirs (group null). Joining is checked as the whole group would be.
+  async groupMembers(nodes: string[], group: string | null) {
+    const graph = this.lastGraph;
+    if (!graph) return;
+    const leaving = graph.groups.filter((g) => g.id !== group && g.blocks.some((b) => nodes.includes(b)));
+    const target = group === null ? null : graph.groups.find((g) => g.id === group);
+    if (group !== null && !target) return;
+    if (target) {
+      const after = [...target.blocks, ...nodes.filter((n) => !target.blocks.includes(n))];
+      const others = { ...graph, groups: graph.groups.map((g) => (leaving.includes(g) ? { ...g, blocks: g.blocks.filter((b) => !nodes.includes(b)) } : g)) };
+      const problem = groupProblem(others, after, target.id);
+      if (problem) return this.post({ type: "editResult", error: `Not in ${target.id}: ${problem}` });
+    }
+    await this.edit((text) => {
+      let now = text;
+      for (const g of leaving) {
+        const r = setGroupBlocks(now, g.id, g.blocks.filter((b) => !nodes.includes(b)));
+        if ("error" in r) return r;
+        now = r.text;
+      }
+      if (!target) return { text: now };
+      return setGroupBlocks(now, target.id, [...target.blocks, ...nodes.filter((n) => !target.blocks.includes(n))]);
+    });
+  }
+
+  async setGroup(group: string, key: "period" | "jitter_warn" | "rt_priority" | "cpu") {
+    const g = this.lastGraph?.groups.find((x) => x.id === group);
+    if (!g) return;
+    const ask = {
+      period: { prompt: `How often ${group} runs a cycle`, hint: "2ms", now: g.period, problem: periodProblem, optional: false },
+      jitter_warn: { prompt: "Warn when a cycle starts later than this part of the period (empty: 10%)", hint: "10%", now: g.jitterWarn, problem: jitterProblem, optional: true },
+      rt_priority: { prompt: "Its thread's realtime priority, SCHED_FIFO 1 to 99 (empty: normal scheduling)", hint: "80", now: g.rtPriority === null ? null : String(g.rtPriority), problem: (v: string) => intProblem(v, 1, 99), optional: true },
+      cpu: { prompt: "The CPU its thread is pinned to (empty: any)", hint: "3", now: g.cpu === null ? null : String(g.cpu), problem: (v: string) => intProblem(v, 0, null), optional: true },
+    }[key];
+    const v = (await this.ask(ask.prompt, ask.hint, (x) => (ask.optional && x.trim() === "" ? null : ask.problem(x)), ask.now ?? undefined))?.trim();
+    if (v === undefined || (v === "" && !ask.optional) || (v !== "" && ask.problem(v))) return;
+    await this.edit((text) => setGroupKey(text, group, key, v === "" ? null : v));
+  }
+
+  // A group runs in one box: what moves to another leaves its group (fw check would refuse it there)
+  private async moveBlocksToBox(nodes: string[], box: string) {
+    const leaving = (this.lastGraph?.groups ?? []).filter((g) => g.blocks.some((b) => nodes.includes(b)));
+    await this.edit((text) => {
+      const moved = moveToBox(text, nodes, box);
+      if ("error" in moved) return moved;
+      let now = moved.text;
+      for (const g of leaving) {
+        const r = setGroupBlocks(now, g.id, g.blocks.filter((b) => !nodes.includes(b)));
+        if ("error" in r) return r;
+        now = r.text;
+      }
+      return { text: now };
+    });
+    if (leaving.length > 0) this.tell(`Moved to ${box}, so out of ${leaving.map((g) => g.id).join(", ")}: a group runs in one box.`);
+  }
+
   async setOnError(node: string, value: OnError, backoff: string | null) {
     if (value === "restart") {
       backoff = (await this.ask(`How long ${node} waits before each restart (restart_backoff)`, "1s", periodProblem, backoff ?? "1s"))?.trim() ?? null;
@@ -735,8 +830,8 @@ export class GraphSession {
   async scaffoldNode(node: string) {
     const block = this.lastGraph?.blocks.find((b) => b.id === node);
     if (!block) return;
-    if (block.kind !== "algorithm" && block.kind !== "driver")
-      return this.post({ type: "editResult", error: `'${node}' is a ${block.kind || "block of no kind"}: only an algorithm or a driver has a source file of its own` });
+    if (!["algorithm", "driver", "effector", "sampler"].includes(block.kind))
+      return this.post({ type: "editResult", error: `'${node}' is a ${block.kind || "block of no kind"}: only an algorithm, a driver, an effector or a sampler has a source file of its own` });
     await this.scaffold(scaffoldArgs(this.lastGraph!, block));
   }
 
@@ -747,7 +842,8 @@ export class GraphSession {
     if (!kind) return;
     if (kind === "tree") return this.newTree();
     if (kind === "parameters" || kind === "type") return this.newStruct(kind === "type" ? "type" : "params");
-    const name = (await this.ask(`The new ${kind}'s name`, kind === "driver" ? "my_camera" : "my_filter",
+    const hint = { driver: "my_camera", effector: "my_motor", sampler: "my_encoder" }[kind] ?? "my_filter";
+    const name = (await this.ask(`The new ${kind}'s name`, hint,
       (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.trim()) ? null : "a C++ name: letters, digits and _, not starting with a digit")))?.trim();
     if (!name) return;
     if (this.manifest?.blocks.has(name)) return this.post({ type: "editResult", error: `There is a block '${name}' already` });

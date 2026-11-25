@@ -35,9 +35,10 @@
 //       The folder of the user documentation of this fw version (en/ in English, the rest in Chinese): $FW_DOCS_DIR,
 //       else share/fw/docs next to this executable's bin/, else the source tree's docs/ (a build tree's fw).
 //
-//   fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition
+//   fw scaffold <name> --kind algorithm|driver|effector|sampler|bt_action|bt_stateful|bt_condition
 //               [--input <port>[=<type>][:trigger|latest|sync]]... [--output <port>[=<type>]]... [--inout <port>[=<type>]]...
 //               [--resource <port>[=<type>][:read|write]]... [--period <n>ns|us|ms|s] [--class] [--root <project>]
+//               [--emergency <port>[=<type>]] [--watchdog <port>=<n>ns|us|ms|s]...
 //       A block's source file with its registration (§4.9), under algorithms/<name>/ or drivers/<name>/; a file that
 //       exists stays as it is. What it cannot know is written so that it does not compile; with every type known (fw
 //       types: a header of this project's own types) and every role given, it compiles as it is (M6 / M8 supplement
@@ -45,7 +46,10 @@
 //       PERIOD when no input starts it, a class's ON_PERIOD, or a driver's loop. --class writes an algorithm as a
 //       class: a handler per trigger input, one for the sync group and one for --period, each using every latest
 //       input and resource. The bt_ kinds are BT leaves (§4.13): --input is latest, --inout is fw::InOut; a stateful
-//       action is always a class.
+//       action is always a class. An effector (§4.7, effectors/<name>/) is a class: an ON handler per trigger input,
+//       --emergency its ON_EMERGENCY, --watchdog a command port's WATCHDOG, and an empty SAFE_STOP; it has no outputs.
+//       A sampler (§4.3 groups, samplers/<name>/) emits through fw::SampleContext; its inputs are latest; --period is
+//       its PERIOD (without it, the graph's period: or a group says how often); --class writes ON_SAMPLE.
 //
 //   fw types [--json] [--root <project>]
 //       Every type a port can have, for the editor's type picker (§6 M6 / M8 supplement A1): fw's built-in types,
@@ -123,7 +127,7 @@ int usage() {
                  "       fw new <name> [--path <dir>]\n"
                  "       fw docs [--path]                         (the documentation of this fw version)\n"
                  "       fw skill [--update [--root <project>]]   (the Claude Code skill; --update writes it to the project)\n"
-                 "       fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition\n"
+                 "       fw scaffold <name> --kind algorithm|driver|effector|sampler|bt_action|bt_stateful|bt_condition\n"
                  "                   [--input <port>[=<type>][:trigger|latest|sync]]... [--output <port>[=<type>]]...\n"
                  "                   [--inout <port>[=<type>]]... [--resource <port>[=<type>][:read|write]]... [--period <n>ns|us|ms|s]\n"
                  "                   [--class] [--root <project>]\n"
@@ -1397,6 +1401,116 @@ std::string scaffold_text(const std::string& name, bool driver, bool as_class, c
     return scaffold_heading(name, out) + out;
 }
 
+// An effector (§4.7): a class, an ON handler per trigger input, ON_EMERGENCY, WATCHDOG and SAFE_STOP. Latest inputs and
+// resources are used by every handler; SAFE_STOP takes the latest inputs as Optional (it may come before any value).
+std::string effector_scaffold_text(const std::string& name, const std::vector<ScaffoldPort>& inputs,
+                                   const std::optional<ScaffoldPort>& emergency,
+                                   const std::vector<std::pair<std::string, std::string>>& watchdogs,
+                                   const std::vector<ScaffoldPort>& resources, ScaffoldTypes& types) {
+    std::vector<std::string> clauses, shared, stop_args{"fw::StopReason why"}, ins, res, uses;
+    std::vector<const ScaffoldPort*> commands;
+    for (const auto& i : inputs) {
+        const std::string t = types.cpp(i.type);
+        if (i.role == "latest") {
+            ins.push_back("(\"" + i.name + "\", " + t + ", latest)");
+            shared.push_back("const " + t + "& " + i.name);
+            stop_args.push_back("fw::Optional<const " + t + "&> " + i.name);
+            uses.push_back("\"" + i.name + "\"");
+        } else {
+            commands.push_back(&i);
+        }
+    }
+    for (const auto& r : resources) {
+        const std::string t = types.cpp(r.type);
+        shared.push_back(resource_param(r, t));
+        stop_args.push_back(resource_param(r, t));
+        res.push_back("(\"" + r.name + "\", " + t + ", " + resource_use(r) + ")");
+        uses.push_back("\"" + r.name + "\"");
+    }
+    if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
+    if (!res.empty()) clauses.push_back("RESOURCES(" + joined(res, ", ") + ")");
+    const std::string tail = uses.empty() ? "" : ", USES(" + joined(uses, ", ") + ")";
+    auto with = [&](std::vector<std::string> args) {
+        args.insert(args.end(), shared.begin(), shared.end());
+        return joined(args, ", ");
+    };
+    std::string body = "class " + name + " {\n  public:\n"
+                       "    // One handler of a block runs at a time, SAFE_STOP included, so members need no lock.\n";
+    for (const auto* c : commands) {
+        const std::string t = types.cpp(c->type);
+        body += "    void on_" + c->name + "(" + with({"const " + t + "& " + c->name}) +
+                ") {\n        // TODO: send the command to the hardware\n    }\n";
+        clauses.push_back("ON((\"" + c->name + "\", " + t + ", trigger), &" + name + "::on_" + c->name + tail + ")");
+    }
+    if (emergency) {
+        const std::string t = types.cpp(emergency->type);
+        body += "    bool on_" + emergency->name + "(" + with({"const " + t + "& " + emergency->name}) +
+                ") {\n        // TODO: true stops it (SAFE_STOP(emergency)); commands wait for the next activate\n"
+                "        return false;\n    }\n";
+        clauses.push_back("ON_EMERGENCY((\"" + emergency->name + "\", " + t + ", trigger), &" + name + "::on_" +
+                          emergency->name + tail + ")");
+    }
+    body += "    // Called whenever commands stop: deactivate, a handler that threw, the watchdog, an emergency, the end of the\n"
+            "    // data (why says which), once each time. It may come before any command: make it safe to call at any time.\n"
+            "    void safe_stop(" + joined(stop_args, ", ") + ") {\n"
+            "        // TODO: stop the hardware: zero speed, brake\n        (void)why;\n    }\n};\n";
+    clauses.push_back("SAFE_STOP(&" + name + "::safe_stop" + tail + ")");
+    for (const auto& [port, period] : watchdogs) clauses.push_back("WATCHDOG(\"" + port + "\", " + period + ")");
+    std::string out = ros_needs(types);
+    if (!watchdogs.empty()) out += "#include <chrono>\n\n";
+    out += "#include \"fw/fw.hpp\"\n";
+    for (const auto& i : types.includes) out += i + "\n";
+    out += "\nnamespace {\n" + body + "}  // namespace\n\nFW_REGISTER_EFFECTOR_CLASS(" + name;
+    for (const auto& c : clauses) out += ",\n    " + c;
+    out += ");\n";
+    return scaffold_heading(name, out) + out;
+}
+
+// A sampler (§4.3 groups): fw::SampleContext&, then its latest inputs and resources; --class writes ON_SAMPLE
+std::string sampler_scaffold_text(const std::string& name, bool as_class, const std::vector<ScaffoldPort>& inputs,
+                                  const std::vector<ScaffoldPort>& outputs, const std::vector<ScaffoldPort>& resources,
+                                  const std::string& period, ScaffoldTypes& types) {
+    std::vector<std::string> clauses, args{"fw::SampleContext& ctx"}, ins, res, outs, uses;
+    for (const auto& i : inputs) {
+        const std::string t = types.cpp(i.type);
+        ins.push_back("(\"" + i.name + "\", " + t + ", latest)");
+        args.push_back("const " + t + "& " + i.name);
+        uses.push_back("\"" + i.name + "\"");
+    }
+    for (const auto& r : resources) {
+        const std::string t = types.cpp(r.type);
+        args.push_back(resource_param(r, t));
+        res.push_back("(\"" + r.name + "\", " + t + ", " + resource_use(r) + ")");
+        uses.push_back("\"" + r.name + "\"");
+    }
+    for (const auto& o : outputs) outs.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + ")");
+    if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
+    if (!res.empty()) clauses.push_back("RESOURCES(" + joined(res, ", ") + ")");
+    clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
+    auto work = [&](const std::string& in) {  // the body at this indentation
+        std::string w = in + "// TODO: take one sample and send it; return soon: it is called again next period\n";
+        for (const auto& o : outputs) w += in + "// ctx.emit(\"" + o.name + "\", value, ctx.now());  // or the sample's own time\n";
+        return w + in + "(void)ctx;\n";
+    };
+    std::string body;
+    if (as_class) {
+        body = "class " + name + " {\n  public:\n    void sample(" + joined(args, ", ") + ") {\n" + work("        ") + "    }\n};\n";
+        clauses.push_back("ON_SAMPLE(&" + name + "::sample" + (uses.empty() ? "" : ", USES(" + joined(uses, ", ") + ")") + ")");
+    } else {
+        body = "void " + name + "(" + joined(args, ", ") + ") {\n" + work("    ") + "}\n";
+    }
+    if (!period.empty()) clauses.push_back("PERIOD(" + period + ")");
+    std::string out = ros_needs(types);
+    if (!period.empty()) out += "#include <chrono>\n\n";
+    out += "#include \"fw/fw.hpp\"\n";
+    for (const auto& i : types.includes) out += i + "\n";
+    out += "\nnamespace {\n" + body + "}  // namespace\n\n" +
+           (as_class ? "FW_REGISTER_SAMPLER_CLASS(" : "FW_REGISTER_SAMPLER(") + name;
+    for (const auto& c : clauses) out += ",\n    " + c;
+    out += ");\n";
+    return scaffold_heading(name, out) + out;
+}
+
 // A BT leaf (§4.13, M8 S5): action, stateful action or condition. Latest inputs are const T& (FAILURE without a value),
 // inout ports fw::InOut<T>&; the stateful handlers send outputs as fw::Optional, so a handler that leaves one sends nothing.
 std::string bt_scaffold_text(const std::string& name, const std::string& kind, bool as_class,
@@ -1852,12 +1966,13 @@ int scaffold(int argc, char** argv) {
         if (std::strcmp(argv[i], "--kind") == 0 && (std::strcmp(argv[i + 1], "params") == 0 || std::strcmp(argv[i + 1], "type") == 0))
             return scaffold_struct(argc, argv);
     std::string name, kind, root, period_arg;
-    std::vector<ScaffoldPort> inputs, outputs, resources, inouts;
+    std::vector<ScaffoldPort> inputs, outputs, resources, inouts, emergencies;
+    std::vector<std::pair<std::string, std::string>> watchdog_args;  // port, duration as given
     bool as_class = false;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
         std::vector<ScaffoldPort>* ports = a == "--input" ? &inputs : a == "--output" ? &outputs : a == "--resource" ? &resources
-                                           : a == "--inout" ? &inouts : nullptr;
+                                           : a == "--inout" ? &inouts : a == "--emergency" ? &emergencies : nullptr;
         if (ports && i + 1 < argc) {
             // <port>[=<type>][:<role>]: neither a port's name nor a type ID has a ':'; a C++ name's '::' is not a role
             const std::string v = argv[++i];
@@ -1882,12 +1997,20 @@ int scaffold(int argc, char** argv) {
                 return 1;
             }
             // Unique within the block, whatever their kind (register.hpp checks it too, in a harder message)
-            for (const auto* list : {&inputs, &outputs, &resources, &inouts})
+            for (const auto* list : {&inputs, &outputs, &resources, &inouts, &emergencies})
                 if (std::any_of(list->begin(), list->end(), [&](const ScaffoldPort& p) { return p.name == port.name; })) {
                     std::fprintf(stderr, "fw scaffold: port '%s' is given twice: a block's ports have names of their own\n", port.name.c_str());
                     return 1;
                 }
             ports->push_back(std::move(port));
+        } else if (a == "--watchdog" && i + 1 < argc) {  // <port>=<duration>: an effector's (§4.7)
+            const std::string v = argv[++i];
+            const auto eq = v.find('=');
+            if (eq == std::string::npos || eq == 0) {
+                std::fprintf(stderr, "fw scaffold: --watchdog %s: give the command port and its time, as cmd=200ms\n", v.c_str());
+                return 1;
+            }
+            watchdog_args.push_back({v.substr(0, eq), v.substr(eq + 1)});
         } else if (a == "--kind" && i + 1 < argc) {
             kind = argv[++i];
         } else if (a == "--root" && i + 1 < argc) {
@@ -1903,7 +2026,8 @@ int scaffold(int argc, char** argv) {
         }
     }
     const bool bt = kind == "bt_action" || kind == "bt_stateful" || kind == "bt_condition";
-    if (name.empty() || (kind != "algorithm" && kind != "driver" && !bt)) return usage();
+    const bool effector = kind == "effector", sampler = kind == "sampler";
+    if (name.empty() || (kind != "algorithm" && kind != "driver" && !effector && !sampler && !bt)) return usage();
     if (!is_identifier(name)) {
         std::fprintf(stderr, "fw scaffold: '%s' cannot be a block's name: it is a C++ name (letters, digits and _, not starting with a digit)\n", name.c_str());
         return 1;
@@ -1912,6 +2036,74 @@ int scaffold(int argc, char** argv) {
     if (!period_arg.empty() && period.empty()) {
         std::fprintf(stderr, "fw scaffold: --period %s: a whole number above 0 and ns, us, ms or s, as 100ms\n", period_arg.c_str());
         return 1;
+    }
+    if (!effector && (!emergencies.empty() || !watchdog_args.empty())) {
+        std::fprintf(stderr, "fw scaffold: --emergency and --watchdog are an effector's (§4.7); --kind effector\n");
+        return 1;
+    }
+    std::vector<std::pair<std::string, std::string>> watchdogs;  // port, std::chrono expression
+    if (effector) {
+        if (!outputs.empty()) {
+            std::fprintf(stderr, "fw scaffold: an effector has no outputs ('%s'); what the hardware reports back comes from a "
+                                 "driver or a sampler, sharing the connection through a resource (§4.7)\n", outputs[0].name.c_str());
+            return 1;
+        }
+        if (!period.empty() || as_class) {
+            std::fprintf(stderr, "fw scaffold: %s: an effector is always a class, run by its commands (§4.7)\n",
+                         !period.empty() ? "--period" : "--class");
+            return 1;
+        }
+        if (emergencies.size() > 1) {
+            std::fprintf(stderr, "fw scaffold: one --emergency port ('%s' is a second)\n", emergencies[1].name.c_str());
+            return 1;
+        }
+        if (const auto w = std::find_if(inputs.begin(), inputs.end(), [](const ScaffoldPort& p) { return p.role == "sync"; });
+            w != inputs.end()) {
+            std::fprintf(stderr, "fw scaffold: %s:sync: an effector's inputs are trigger or latest (§4.7)\n", w->name.c_str());
+            return 1;
+        }
+        if (std::none_of(inputs.begin(), inputs.end(), [](const ScaffoldPort& p) { return p.role != "latest"; })) {
+            std::fprintf(stderr, "fw scaffold: an effector needs a command: an --input that is not :latest\n");
+            return 1;
+        }
+        for (const auto& [port, d] : watchdog_args) {
+            const auto c = std::find_if(inputs.begin(), inputs.end(), [&](const ScaffoldPort& p) { return p.name == port; });
+            if (c == inputs.end() || c->role == "latest") {
+                std::fprintf(stderr, "fw scaffold: --watchdog %s: watches a command, an --input that is not :latest\n", port.c_str());
+                return 1;
+            }
+            const std::string chrono = chrono_period(d);
+            if (chrono.empty()) {
+                std::fprintf(stderr, "fw scaffold: --watchdog %s=%s: a whole number above 0 and ns, us, ms or s, as 200ms\n",
+                             port.c_str(), d.c_str());
+                return 1;
+            }
+            if (std::any_of(watchdogs.begin(), watchdogs.end(), [&](const auto& w) { return w.first == port; })) {
+                std::fprintf(stderr, "fw scaffold: --watchdog %s is given twice\n", port.c_str());
+                return 1;
+            }
+            watchdogs.push_back({port, chrono});
+        }
+        for (auto& i : inputs)
+            if (i.role.empty()) i.role = "trigger";  // each command has its handler
+        for (auto& e : emergencies)
+            if (!e.role.empty()) {
+                std::fprintf(stderr, "fw scaffold: --emergency %s: it is a trigger port; give no role\n", e.name.c_str());
+                return 1;
+            }
+    }
+    if (sampler) {
+        if (outputs.empty()) {
+            std::fprintf(stderr, "fw scaffold: a sampler sends what it samples: give an --output\n");
+            return 1;
+        }
+        if (const auto w = std::find_if(inputs.begin(), inputs.end(), [](const ScaffoldPort& p) { return !p.role.empty() && p.role != "latest"; });
+            w != inputs.end()) {
+            std::fprintf(stderr, "fw scaffold: %s:%s: a sampler's inputs are latest: its period starts it, not its data\n",
+                         w->name.c_str(), w->role.c_str());
+            return 1;
+        }
+        for (auto& i : inputs) i.role = "latest";
     }
     if (!bt && !inouts.empty()) {
         std::fprintf(stderr, "fw scaffold: --inout is a BT leaf's port (fw::InOut, §4.13); --kind bt_action or bt_stateful\n");
@@ -2010,15 +2202,19 @@ int scaffold(int argc, char** argv) {
     std::vector<std::string> unread;
     for (const auto& r : collect_types(root, unread))
         if (r.source == "package" && !r.header.empty() && !r.cpp.empty()) types.own[r.id] = {r.cpp, r.header};
-    const fs::path file = fs::path(root) / (driver ? "drivers" : "algorithms") / name / (name + ".cpp");
+    const fs::path file =
+        fs::path(root) / (driver ? "drivers" : effector ? "effectors" : sampler ? "samplers" : "algorithms") / name / (name + ".cpp");
     std::error_code ec;
     if (fs::exists(file, ec)) {
         std::fprintf(stderr, "fw scaffold: %s exists; nothing was written\n", file.string().c_str());
         return 1;
     }
     fs::create_directories(file.parent_path(), ec);
-    std::string text = bt ? bt_scaffold_text(name, kind, as_class, inputs, inouts, outputs, resources, types)
-                          : scaffold_text(name, driver, as_class, inputs, outputs, resources, period, types);
+    const std::optional<ScaffoldPort> emergency = emergencies.empty() ? std::nullopt : std::optional<ScaffoldPort>(emergencies[0]);
+    std::string text = bt         ? bt_scaffold_text(name, kind, as_class, inputs, inouts, outputs, resources, types)
+                       : effector ? effector_scaffold_text(name, inputs, emergency, watchdogs, resources, types)
+                       : sampler  ? sampler_scaffold_text(name, as_class, inputs, outputs, resources, period, types)
+                                  : scaffold_text(name, driver, as_class, inputs, outputs, resources, period, types);
     // The packages its types come from: added to the build's two files; the file says what it needs only when they
     // could not be
     BuildNeeds needs;
@@ -2036,6 +2232,8 @@ int scaffold(int argc, char** argv) {
         return 1;
     }
     std::printf("fw scaffold: wrote %s\n", file.string().c_str());
+    if (sampler && period.empty())
+        std::printf("fw scaffold: it has no PERIOD: the graph says how often (period:), or it runs in a group\n");
     for (const auto& a : needs.added) std::printf("fw scaffold: %s\n", a.c_str());
     for (const auto& l : needs.left) std::printf("fw scaffold: %s\n", l.c_str());
     return 0;

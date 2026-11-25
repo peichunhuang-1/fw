@@ -13,9 +13,14 @@ fw scaffold smooth --kind algorithm --input pose=fw/Pose:trigger --input gain=fw
 fw scaffold beat --kind algorithm --period 100ms --output n=fw/int32
 fw scaffold fusion --kind algorithm --class --input a=fw/int32 --input b=fw/float64 --output y=fw/float64
 fw scaffold dock_free --kind bt_condition --input level=fw/float64
+fw scaffold wheels --kind effector --input cmd=geometry_msgs/msg/Twist --input params=demo::WheelParams:latest \
+    --emergency estop=std_msgs/msg/Bool --watchdog cmd=200ms --resource bus=demo/SerialBus:write
+fw scaffold encoder --kind sampler --output joints=demo/Joints --resource bus=demo/SerialBus:write --period 2ms
 ```
 
-A port is written `<port>=<type ID>[:<role>]`. The role of `--input` is `trigger`, `latest` or `sync`; the role of `--resource` is `read` or `write`. `--kind` can be `algorithm`, `driver`, `bt_action`, `bt_stateful` or `bt_condition`. With several trigger sources, `--class` is required, and each source gets its own handler.
+A port is written `<port>=<type ID>[:<role>]`. The role of `--input` is `trigger`, `latest` or `sync`; the role of `--resource` is `read` or `write`. `--kind` can be `algorithm`, `driver`, `effector`, `sampler`, `bt_action`, `bt_stateful` or `bt_condition`. With several trigger sources, `--class` is required, and each source gets its own handler.
+
+An effector (written in `effectors/<name>/`) is always a class: each `--input` that is not `latest` is a command with an `ON` handler of its own; `--emergency` is the emergency stop input, and `--watchdog <port>=<time>` a command port's `WATCHDOG`; the `SAFE_STOP` function is left empty to fill in. It has no outputs, and takes no `--output`, `--period` or `--class`. A sampler (written in `samplers/<name>/`) has `latest` inputs only and at least one `--output`; `--period` is its `PERIOD` outside a group, and without it the graph's `period:` or a group decides; `--class` writes `ON_SAMPLE` ([Effector](../concepts/effector.md), [Control loops](../concepts/control-loop.md)).
 
 Whatever the skeleton cannot determine is written as a name beginning with `TODO_`, which does not compile until changed; this is deliberate. When every type and role is given, the generated file builds as it is, leaving only the `// TODO:` comments inside the handlers. The comment at the top of the file lists the dependencies to add to `CMakeLists.txt` and `package.xml`.
 
@@ -43,7 +48,8 @@ Opening a `*.graph.yaml` inside the container shows the canvas by default; the b
 | Deleting, renaming | Select and press Delete; double-click a name to rename it, and related connections are updated as well |
 | Connecting a URI | Right-click a port and choose `Connect a URI...` |
 | Replacing a block | Right-click a block and choose `Replace block...` |
-| Creating a new block | `New block…` in the palette: answer the kind, the name, and each port's name and type in turn; when done it runs `fw scaffold`, opens the generated file, and offers to build immediately |
+| Creating a new block | `New block…` in the palette: answer the kind, the name, and each port's name and type in turn; when done it runs `fw scaffold`, opens the generated file, and offers to build immediately. An effector also asks for its emergency input and each command's watchdog, a sampler for its period |
+| Creating a control-loop group | Select the samplers and the other members, then right-click or the toolbar's `New group`, and answer the name, the period and the optional settings; blocks that cannot form a group are refused at once, with the reason. Drag a block into or out of the outline to add or take it out; click the outline's title for its details panel ([Control loops](../concepts/control-loop.md#in-the-editor)) |
 | Adding a behavior tree | The "tree" group of the palette lists the tree files under `graphs/`; drag one into a box. Double-click a tree block to open its tree tab |
 | Viewing problems | The Problems panel, or the problem list at the top right of the canvas |
 | Starting and stopping | Run and Stop in the toolbar; output appears in the terminal below |

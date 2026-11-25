@@ -35,7 +35,7 @@ export function typeIdProblem(v: string): string | null {
   return /^(?:[^\s:]|::)+$/.test(v) ? null : "a type ID: no spaces, and ':' only as '::'";
 }
 
-export type GraphKind = "algorithm" | "driver";
+export type GraphKind = "algorithm" | "driver" | "effector" | "sampler";
 export type LeafKind = "bt_action" | "bt_stateful" | "bt_condition";  // a BT leaf: it runs in tree files only
 export type BlockKind = GraphKind | LeafKind;
 export const isLeafKind = (k: BlockKind): k is LeafKind => k.startsWith("bt_");
@@ -68,6 +68,8 @@ type Answers = {
   resources: (NewPort & { access: Access })[];
   period: string | null;
   asClass: boolean;
+  emergency?: NewPort;                            // an effector's ON_EMERGENCY port (§4.7)
+  watchdogs?: { port: string; period: string }[];  // an effector's WATCHDOG per command port
 };
 
 export function scaffoldArgsOf(kind: BlockKind, name: string, a: Answers): string[] {
@@ -76,6 +78,8 @@ export function scaffoldArgsOf(kind: BlockKind, name: string, a: Answers): strin
   for (const o of a.outputs) args.push("--output", `${o.name}=${o.type}`);
   for (const o of a.inouts) args.push("--inout", `${o.name}=${o.type}`);
   for (const r of a.resources) args.push("--resource", `${r.name}=${r.type}:${r.access}`);
+  if (a.emergency) args.push("--emergency", `${a.emergency.name}=${a.emergency.type}`);
+  for (const w of a.watchdogs ?? []) args.push("--watchdog", `${w.port}=${w.period.trim()}`);
   if (a.period !== null) args.push("--period", a.period.trim());
   if (a.asClass) args.push("--class");
   return args;
@@ -91,7 +95,7 @@ const ROLES: Choice<InputRole>[] = [
 export async function askNewBlock(kind: BlockKind, name: string, asker: Asker): Promise<string[] | null> {
   const a: Answers = { inputs: [], outputs: [], inouts: [], resources: [], period: null, asClass: false };
   const leaf = isLeafKind(kind);
-  const taken = () => [...a.inputs, ...a.outputs, ...a.inouts, ...a.resources].map((p) => p.name);
+  const taken = () => [...a.inputs, ...a.outputs, ...a.inouts, ...a.resources, ...(a.emergency ? [a.emergency] : [])].map((p) => p.name);
   const nameProblem = (v: string) => {
     const n = v.trim();
     if (!IDENTIFIER.test(n)) return "letters, digits and _, not starting with a digit";
@@ -101,7 +105,9 @@ export async function askNewBlock(kind: BlockKind, name: string, asker: Asker): 
   const portName = (what: string, hint: string) => asker.ask(`The ${what}'s name`, hint, nameProblem);
   const valid = (n: string | undefined) => (n !== undefined && nameProblem(n) === null ? n.trim() : undefined);
 
-  type Step = "input" | "output" | "inout" | "resource" | "params" | "done";
+  type Step = "input" | "output" | "inout" | "resource" | "params" | "emergency" | "done";
+  const paramsStep = (): Choice<Step>[] => taken().includes("params") ? []
+    : [{ value: "params", label: "Add parameters", description: "the params input: a config:// file's values, read when it runs" }];
   for (;;) {
     const resource: Choice<Step> = { value: "resource", label: "Add a resource", description: "shared state: a map, a file" };
     const steps: Choice<Step>[] = kind === "driver"
@@ -113,12 +119,27 @@ export async function askNewBlock(kind: BlockKind, name: string, asker: Asker): 
       ? [{ value: "input", label: "Add an input", description: "a key it reads" },
          { value: "output", label: "Add an output", description: "a key it writes" },
          { value: "inout", label: "Add an inout", description: "a key it reads and changes in place" }, resource]
-      : [{ value: "input", label: "Add an input" }, { value: "output", label: "Add an output" }, resource,
-         ...(taken().includes("params") ? [] : [{ value: "params" as const, label: "Add parameters", description: "the params input: a config:// file's values, read when it runs" }])];
+      : kind === "effector"  // inputs only (§4.7)
+      ? [{ value: "input", label: "Add an input", description: "a command, or a value its commands read" },
+         ...(a.emergency ? [] : [{ value: "emergency" as const, label: "Add an emergency input", description: "true stops it until it is activated again" }]),
+         resource, ...paramsStep()]
+      : kind === "sampler"  // its period starts it: its inputs are latest (§4.3 groups)
+      ? [{ value: "output", label: "Add an output", description: "what it samples" },
+         { value: "input", label: "Add an input", description: "a value it reads when it samples" }, resource, ...paramsStep()]
+      : [{ value: "input", label: "Add an input" }, { value: "output", label: "Add an output" }, resource, ...paramsStep()];
     const ports = taken();
     steps.push({ value: "done", label: "Done", description: ports.length === 0 ? "no ports" : ports.join(", ") });
     const step = await asker.pick(`${name}: its ports`, steps);
     if (step === undefined) return null;
+    // What the registration needs, said before a file is written: an effector's command, a sampler's output
+    const missing = step !== "done" ? null
+      : kind === "effector" && !a.inputs.some((i) => !i.fixed) ? "An effector needs a command: add an input"
+      : kind === "sampler" && a.outputs.length === 0 ? "A sampler sends what it samples: add an output"
+      : null;
+    if (missing !== null) {
+      if ((await asker.pick(missing, [{ value: "again" as const, label: "Add it" }])) === undefined) return null;
+      continue;
+    }
     if (step === "done") break;
     if (step === "params") {
       const type = await asker.pickType("The parameters' type (FW_PARAMS)");
@@ -126,13 +147,15 @@ export async function askNewBlock(kind: BlockKind, name: string, asker: Asker): 
       a.inputs.push({ name: "params", type, role: "latest", fixed: true });
       continue;
     }
-    const hint = { input: "pose", output: "cmd", inout: "path", resource: "map" }[step];
+    const hint = { input: kind === "effector" ? "cmd" : "pose", output: kind === "sampler" ? "joints" : "cmd", inout: "path",
+                   resource: kind === "effector" || kind === "sampler" ? "bus" : "map", emergency: "estop" }[step];
     const n = valid(await portName(step, hint));
     if (n === undefined) return null;
     const type = await asker.pickType(`The type of ${n}`);
     if (type === undefined) return null;
     // A BT leaf's inputs are latest: its tree ticks it, not its data
-    if (step === "input") a.inputs.push({ name: n, type, role: leaf ? "latest" : "trigger" });
+    if (step === "input") a.inputs.push({ name: n, type, role: leaf || kind === "sampler" ? "latest" : "trigger" });
+    else if (step === "emergency") a.emergency = { name: n, type };
     else if (step === "output") a.outputs.push({ name: n, type });
     else if (step === "inout") a.inouts.push({ name: n, type });
     else a.resources.push({ name: n, type, access: "read" });
@@ -165,6 +188,45 @@ export async function askNewBlock(kind: BlockKind, name: string, asker: Asker): 
       }
     }
     if (!(await askAccess(a, asker))) return null;
+  }
+
+  if (kind === "effector") {
+    // Of several inputs, each says whether it is a command; each command may have a watchdog. Always a class (§4.7).
+    if (a.inputs.filter((i) => !i.fixed).length >= 2) {
+      for (;;) {
+        for (const i of a.inputs) {
+          if (i.fixed) continue;
+          const role = await asker.pick(`How ${i.name} is used`, ROLES.filter((r) => r.value !== "sync").map((r) =>
+            r.value === "trigger" ? { ...r, description: "a command: runs it when a value comes" } : r));
+          if (role === undefined) return null;
+          i.role = role;
+        }
+        if (a.inputs.some((i) => i.role === "trigger")) break;
+        if ((await asker.pick("An effector needs a command: one input is trigger", [{ value: "again" as const, label: "Choose again" }])) === undefined)
+          return null;
+      }
+    }
+    a.watchdogs = [];
+    for (const i of a.inputs.filter((x) => x.role === "trigger")) {
+      const d = await asker.ask(`How long without a command on ${i.name} before it stops (empty: no watchdog)`, "200ms",
+        (v) => (v.trim() === "" ? null : periodProblem(v)));
+      if (d === undefined) return null;
+      if (d.trim() !== "") a.watchdogs.push({ port: i.name, period: d.trim() });
+    }
+    if (!(await askAccess(a, asker))) return null;
+    return scaffoldArgsOf(kind, name, a);
+  }
+
+  if (kind === "sampler") {
+    if (!(await askAccess(a, asker))) return null;
+    const period = await asker.ask("How often it samples outside a group (empty: none; the graph's period: or a group says)",
+      "10ms", (v) => (v.trim() === "" ? null : periodProblem(v)));
+    if (period === undefined) return null;
+    if (period.trim() !== "") a.period = period.trim();
+    const form = await askForm(name, asker);
+    if (form === undefined) return null;
+    a.asClass = form === "class";
+    return scaffoldArgsOf(kind, name, a);
   }
 
   const triggers = a.inputs.filter((i) => i.role === "trigger").length;

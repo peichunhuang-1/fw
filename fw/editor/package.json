@@ -77,6 +77,11 @@
         "category": "fw"
       },
       {
+        "command": "fw.newGroup",
+        "title": "New group…",
+        "category": "fw"
+      },
+      {
         "command": "fw.exportLaunch",
         "title": "Export the launch file",
         "category": "fw"
@@ -131,6 +136,10 @@
         {
           "command": "fw.scaffoldBlock",
           "when": "webviewId == 'fw.graph' && webviewSection == 'block' && missing"
+        },
+        {
+          "command": "fw.newGroup",
+          "when": "webviewId == 'fw.graph' && webviewSection == 'block'"
         }
       ],
       "commandPalette": [
@@ -152,6 +161,10 @@
         },
         {
           "command": "fw.scaffoldBlock",
+          "when": "false"
+        },
+        {
+          "command": "fw.newGroup",
           "when": "false"
         },
         {

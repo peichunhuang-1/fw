@@ -473,9 +473,10 @@ function dropFromEdges(text: string, root: YAMLMap | null, goes: (from: string, 
 }
 
 export interface Removal {
-  nodes: string[];  // blocks, resources or URIs; their edges and taps go with them
+  nodes: string[];  // blocks, resources or URIs; their edges and taps go with them, and their place in a group
   edges: { from: string; to: string }[];
   boxes?: string[];  // with all that is in them
+  groups?: string[];  // the groups only: their blocks stay (§4.3 groups)
 }
 
 export function remove(text: string, what: Removal): EditResult {
@@ -509,6 +510,21 @@ export function remove(text: string, what: Removal): EditResult {
   for (const [map, section] of maps)
     splices.push(...dropItems(text, map, section.key, (i) => nodes.has(keyOf(i as Pair))));
 
+  // Groups (§4.3 groups): the ones asked for go, and so does one whose every block goes; the others lose those blocks
+  const groups = pairOf(root, "groups");
+  if (groups && isMap(groups.value)) {
+    const goingGroups = new Set(what.groups ?? []);
+    const emptied = (g: Pair) => {
+      const list = pairOf(g.value, "blocks")?.value;
+      return isSeq(list) && list.items.length > 0 && list.items.every((i) => isScalar(i) && nodes.has(String(i.value)));
+    };
+    splices.push(...dropItems(text, groups.value, groups.key, (g) => goingGroups.has(keyOf(g as Pair)) || emptied(g as Pair)));
+    for (const g of groups.value.items) {
+      if (goingGroups.has(keyOf(g)) || emptied(g)) continue;
+      const list = pairOf(g.value, "blocks");
+      if (list && isSeq(list.value)) splices.push(...dropItems(text, list.value, list.key, (i) => isScalar(i) && nodes.has(String(i.value))));
+    }
+  }
   const taps = pairOf(root, "taps");
   if (taps && isSeq(taps.value)) {
     splices.push(...dropItems(text, taps.value, taps.key, (t) => {
@@ -671,7 +687,77 @@ export function rename(text: string, from: string, to: string): EditResult {
       inScalar(pairOf(t, "resource")?.value);
     }
   }
+  const groups = pairOf(root, "groups")?.value;  // a group lists its blocks by name (§4.3 groups)
+  if (isMap(groups))
+    for (const g of groups.items) {
+      const list = pairOf(g.value, "blocks")?.value;
+      if (isSeq(list)) list.items.forEach(inScalar);
+    }
   return { text: apply(text, splices) };
+}
+
+// ---- Groups (§4.3 groups) ----
+
+export interface GroupSettings {
+  period: string;
+  jitterWarn?: string | null;  // as written: 10%
+  rtPriority?: number | null;
+  cpu?: number | null;
+}
+
+export function groupNames(text: string): string[] {
+  const p = parse(text);
+  if ("error" in p) return [];
+  const groups = pairOf(p.root, "groups")?.value;
+  return isMap(groups) ? groups.items.map(keyOf) : [];
+}
+
+// One line, so the file shows the group at a glance: arm_loop: { period: 2ms, blocks: [enc, pid, motor] }
+export function addGroup(text: string, name: string, blocks: string[], s: GroupSettings): EditResult {
+  if (!BOX_NAME.test(name)) return { error: `'${name}' cannot be a group's name: letters, digits and _, starting with a letter` };
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  if (groupNames(text).includes(name)) return { error: `there is a group '${name}' already` };
+  const fields = [`period: ${s.period}`, `blocks: [${blocks.join(", ")}]`];
+  if (s.jitterWarn) fields.push(`jitter_warn: ${s.jitterWarn}`);
+  if (s.rtPriority != null) fields.push(`rt_priority: ${s.rtPriority}`);
+  if (s.cpu != null) fields.push(`cpu: ${s.cpu}`);
+  return placed(text, p.root!, ["groups"], `${name}: { ${fields.join(", ")} }`);
+}
+
+function groupPair(root: YAMLMap | null, name: string): Pair | undefined {
+  return pairOf(pairOf(root, "groups")?.value, name);
+}
+
+// Its blocks, written again as one list; the rest of its lines stay
+export function setGroupBlocks(text: string, name: string, blocks: string[]): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const g = groupPair(p.root!, name);
+  if (!g || !isMap(g.value)) return { error: `there is no group '${name}' written as a map in this file` };
+  if (blocks.length === 0) return remove(text, { nodes: [], edges: [], groups: [name] });
+  const list = `[${blocks.join(", ")}]`;
+  const at = pairOf(g.value, "blocks");
+  if (!at) return setGroupKey(text, name, "blocks", list);
+  const colon = colonAfter(text, at.key);
+  const end = at.value ? contentEnd(at.value) : colon + 1;
+  return { text: apply(text, [[colon + 1, end, " " + list]]) };
+}
+
+// A single value of a group: in place if it is there, added if not; null takes it out
+export function setGroupKey(text: string, name: string, key: string, value: string | null): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const g = groupPair(p.root!, name);
+  if (!g || !isMap(g.value)) return { error: `there is no group '${name}' written as a map in this file` };
+  const at = pairOf(g.value, key);
+  if (value === null) return at ? { text: apply(text, dropItems(text, g.value, g.key, (i) => i === at)) } : { text };
+  if (at && at.value && (isScalar(at.value) || key === "blocks")) {
+    const colon = colonAfter(text, at.key);
+    return { text: apply(text, [[colon + 1, contentEnd(at.value), " " + value]]) };
+  }
+  if (at) return { error: `${name}.${key} is not a single value: change it in the text` };
+  return placed(text, p.root!, ["groups", name], `${key}: ${value}`);
 }
 
 // The smallest single change from one text to the other, so undo and the rest of the file stay as they were

@@ -54,6 +54,8 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 | [基本概念](concepts/basics.md) | block、埠、圖、行程框、觸發、時間戳記、執行緒、錯誤、生命週期。其他各篇都以它為基礎 | [block、埠與圖](concepts/basics.md#block埠與圖)、[行程框](concepts/basics.md#行程框)、[資料的所有權與零複製](concepts/basics.md#資料的所有權與零複製)、[觸發](concepts/basics.md#觸發)、[時間戳記](concepts/basics.md#時間戳記)、[執行緒與重入](concepts/basics.md#執行緒與重入)、[錯誤處理](concepts/basics.md#錯誤處理)、[生命週期](concepts/basics.md#生命週期) |
 | [專案的結構與建置](concepts/project.md) | 資料夾的用途、`fw_add_blocks()`、建置與執行的循環 | [專案的結構](concepts/project.md#專案的結構)、[建置與執行](concepts/project.md#建置與執行) |
 | [Driver](concepts/driver.md) | 主動讀取感測器的 block | [第一個 driver](concepts/driver.md#第一個-driver)、[DriverContext](concepts/driver.md#drivercontext)、[每筆都不能遺失的資料](concepts/driver.md#每筆都不能遺失的資料)、[資料的結束](concepts/driver.md#資料的結束) |
+| [Effector](concepts/effector.md) | 驅動實體的 block：安全停止、watchdog、緊急停止、重播時不驅動 | [註冊](concepts/effector.md#註冊)、[SAFE_STOP](concepts/effector.md#safe_stop)、[Watchdog](concepts/effector.md#watchdog)、[重播與 job](concepts/effector.md#重播與-job) |
+| [控制迴圈：sampler 與 group](concepts/control-loop.md) | 每週期依序、固定頻率地讀回授、計算、致動，並量測抖動 | [Sampler](concepts/control-loop.md#sampler)、[Group](concepts/control-loop.md#group)、[抖動與超時](concepts/control-loop.md#抖動與超時)、[在編輯器裡建立](concepts/control-loop.md#在編輯器裡建立) |
 | [參數](concepts/params.md) | 參數結構、參數檔、熱更新、執行中調整 | [宣告參數結構](concepts/params.md#宣告參數結構)、[把參數接到 block](concepts/params.md#把參數接到-block)、[熱更新](concepts/params.md#熱更新)、[執行中調整參數](concepts/params.md#執行中調整參數)、[分組與持久化](concepts/params.md#分組與持久化)、[由演算法提出參數](concepts/params.md#由演算法提出參數) |
 | [Algorithm：函式形式](concepts/algorithm-function.md) | 一個觸發來源的 block：註冊、參數形式、`latest`、佇列、定時、`sync`、平行運算 | [註冊](concepts/algorithm-function.md#註冊)、[參數的順序與形式](concepts/algorithm-function.md#參數的順序與形式)、[latest 埠](concepts/algorithm-function.md#latest-埠)、[佇列](concepts/algorithm-function.md#佇列)、[定時執行](concepts/algorithm-function.md#定時執行)、[sync](concepts/algorithm-function.md#sync)、[Context 與平行運算](concepts/algorithm-function.md#context-與平行運算)、[其他選項](concepts/algorithm-function.md#其他選項) |
 | [Algorithm：class 形式](concepts/algorithm-class.md) | 多個觸發來源或需要狀態的 block：`ON`、`ON_PERIOD`、生命週期回呼 | [單一處理函式](concepts/algorithm-class.md#單一處理函式)、[多個處理函式](concepts/algorithm-class.md#多個處理函式)、[處理函式的參數順序](concepts/algorithm-class.md#處理函式的參數順序)、[ON_PERIOD](concepts/algorithm-class.md#on_period)、[等待時間的偵測](concepts/algorithm-class.md#等待時間的偵測)、[生命週期回呼與資料結束](concepts/algorithm-class.md#生命週期回呼與資料結束)、[ON_SYNC 與 SYNC_TIMEOUT](concepts/algorithm-class.md#on_sync-與-sync_timeout) |
@@ -93,6 +95,8 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 | 定義自己的資料型別或訊息 | [資料型別](concepts/types.md)、[範例第 4 步](example/04-ekf.md#42-狀態型別-ekfstate) |
 | 讓多個 block 共用一份狀態 | [共享資源](concepts/resources.md)、[範例第 6 步](example/06-mapping.md) |
 | 存放地圖或其他分塊的大型資料 | [分塊地圖：fw::TiledMap](concepts/tiled-map.md)、[範例第 6 步](example/06-mapping.md) |
+| 驅動馬達、手臂等實體 | [Effector](concepts/effector.md) |
+| 固定頻率、依序執行的控制迴圈 | [控制迴圈：sampler 與 group](concepts/control-loop.md) |
 | 執行耗時的運算而不阻塞其他 block | [長時間運算：鎖外計算](concepts/resources.md#長時間運算鎖外計算)、[Context 與平行運算](concepts/algorithm-function.md#context-與平行運算) |
 | 與既有的 ROS 節點通訊 | [範例第 5 步](example/05-ros.md)、[行程框與 ROS 邊界](concepts/boxes-ros.md) |
 | 把 block 分到不同的行程 | [分框](concepts/boxes-ros.md#分框) |

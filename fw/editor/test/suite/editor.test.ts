@@ -45,7 +45,7 @@ edges:
 `;
 
 type Rect = { x: number; y: number; width: number; height: number };
-const NODES = ".react-flow__node:not(.react-flow__node-box)";
+const NODES = ".react-flow__node:not(.react-flow__node-box):not(.react-flow__node-group)";
 const EDGES = ".react-flow__edge:not(.edge-lit)";  // not the copies of those in focus
 const EDGE_LINES = `${EDGES} .react-flow__edge-path`;
 const frame = (box: string) => `.box-frame[data-box="${box}"]`;
@@ -1038,6 +1038,70 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     if (await undoIfFocused()) await editedTo(uri, (t) => t === TWO_BOXES);
   });
 
+  // Control-loop groups (§4.3 groups), with the sample package's sampler and effector
+  const LOOP = HEAD + "      e: { sampler: encoder }\n      a: { effector: Arm }\n      t: { driver: ticker }\nedges:\n  - e.angle -> a.joint\n";
+  const inside = (outer: Rect, inner: Rect) =>
+    inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
+  const outline = (g: string) => `.group-frame[data-group="${g}"]`;
+
+  test("New group asks its settings, refuses what fw check would, and draws an outline round its blocks", async () => {
+    const { uri, session } = await open(LOOP);
+    await paletteReady(session);
+    // A driver runs its own loop: said before anything is asked or written
+    await vscode.commands.executeCommand("fw.newGroup", { nodes: ["e", "t"] });
+    await until("why not", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /'t' is a driver/.test(String(t)));
+    assert.equal(await textOf(uri), LOOP);
+    const answers = ["loop", "2ms", "", "80", ""];
+    session.ask = async () => answers.shift();
+    await vscode.commands.executeCommand("fw.newGroup", { nodes: ["a", "e"] });
+    const text = await editedTo(uri, (t) => t.includes("groups:"));
+    assert.ok(text.endsWith("groups:\n  loop: { period: 2ms, blocks: [e, a], rt_priority: 80 }\n"), text);
+    await until("the outline", () => count(session, outline("loop")), (n) => n === 1);
+    await settled();
+    const rect = (sel: string) => session.probe({ action: "rect", selector: sel }) as Promise<Rect>;
+    const g = await rect(outline("loop"));
+    assert.ok(inside(g, await rect(node("e"))) && inside(g, await rect(node("a"))), "it holds its blocks");
+    assert.ok(!inside(g, await rect(node("t"))), "and not the others");
+    assert.match(String(await session.probe({ action: "text", selector: `${outline("loop")} .group-period` })), /2ms/);
+  });
+
+  test("a block dragged out of a group's outline leaves it, and into one joins it", async () => {
+    const { uri, session } = await open(LOOP + "groups:\n  loop: { period: 2ms, blocks: [e, a] }\n");
+    await paletteReady(session);
+    await until("the outline", () => count(session, outline("loop")), (n) => n === 1);
+    await intoView(session, "e", "a");
+    await settled();
+    await session.probe({ action: "dragBy", from: node("a"), dx: 0, dy: 260 });
+    await editedTo(uri, (t) => t.includes("  loop: { period: 2ms, blocks: [e] }\n"));
+    await settled();
+    await session.probe({ action: "drag", from: node("a"), to: `${outline("loop")} .group-name` });
+    await editedTo(uri, (t) => t.includes("  loop: { period: 2ms, blocks: [e, a] }\n"));
+    // A driver dropped in it is refused, with the reason
+    await intoView(session, "t");
+    await session.probe({ action: "drag", from: node("t"), to: `${outline("loop")} .group-name` });
+    await until("why not", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /'t' is a driver/.test(String(t)));
+    assert.ok((await textOf(uri)).includes("  loop: { period: 2ms, blocks: [e, a] }\n"));
+  });
+
+  test("a group's details change its settings, and Remove group keeps its blocks", async () => {
+    const { uri, session } = await open(LOOP + "groups:\n  loop: { period: 2ms, blocks: [e, a] }\n");
+    await paletteReady(session);
+    await until("the outline", () => count(session, outline("loop")), (n) => n === 1);
+    await session.probe({ action: "click", selector: `${outline("loop")} .group-name` });
+    await until("its details", () => count(session, "#details [data-group-set]"), (n) => n === 4);
+    session.ask = async () => "5ms";
+    await session.probe({ action: "click", selector: '#details [data-group-set="period"]' });
+    await editedTo(uri, (t) => t.includes("  loop: { period: 5ms, blocks: [e, a] }\n"));
+    session.ask = async () => "";  // empty: taken out
+    await session.probe({ action: "click", selector: '#details [data-group-set="jitter_warn"]' });
+    await settled();
+    assert.ok((await textOf(uri)).includes("  loop: { period: 5ms, blocks: [e, a] }\n"));
+    await session.probe({ action: "click", selector: "#remove-group" });
+    const text = await editedTo(uri, (t) => !t.includes("loop:"));
+    assert.ok(text.includes("      e: { sampler: encoder }\n      a: { effector: Arm }\n"), text);
+    await until("no outline", () => count(session, ".group-frame"), (n) => n === 0);
+  });
+
   test("a frame's title moves all that is in it, and leaves the text alone", async () => {
     const { uri, session } = await open(TWO_BOXES);
     await until("the frames", () => count(session, ".box-frame"), (n) => n === 2);
@@ -1372,7 +1436,7 @@ edges:
     const { uri, session } = await open(HEAD + "      t: { driver: ticker }  # keep me\n      s: { algorithm: scale }\nedges:\n  - t.tick -> s.x\n");
     await nodesReady(session, 2);
     assert.deepEqual(JSON.parse(await session.probe({ action: "attr", selector: ".block", name: "data-vscode-context" }) as string),
-      { webviewSection: "block", node: "t", missing: false, ros: false, preventDefaultContextMenuItems: true });
+      { webviewSection: "block", node: "t", missing: false, ros: false, nodes: ["t"], preventDefaultContextMenuItems: true });
     await until("the manifest's ports", () => count(session, '[data-port="s.gain"]'), (n) => n === 1);
     let offered: ReplaceCandidate[] = [];
     let title = "";
@@ -1649,7 +1713,7 @@ edges:
     assert.match(text, /\("k", TODO_type, TODO_trigger_or_latest\)/);
     assert.match(text, /\("y", std::int32_t\)/);
     await vscode.commands.executeCommand("fw.scaffoldBlock", { node: "r" });
-    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /only an algorithm or a driver/.test(String(t)));
+    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /only an algorithm, a driver, an effector or a sampler/.test(String(t)));
   });
 
   test("the layout file places the nodes; a bad one or a change from outside is no error", async () => {

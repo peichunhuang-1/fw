@@ -187,6 +187,46 @@ text = written("clock", "--kind", "algorithm", "--period", "2s", "--output", "y=
 check("PERIOD(std::chrono::seconds(2))" in text and "void clock(std::int32_t& y)" in text, text)
 text = written("tick", "--kind", "driver", "--period", "250us", "--output", "n=fw/int32", folder="drivers")
 check("ctx.sleep_period(std::chrono::microseconds(250))" in text, text)
+# An effector (§4.7): a class with an ON per command, ON_EMERGENCY, WATCHDOG and an empty SAFE_STOP; effectors/<name>/
+text = written("wheels", "--kind", "effector", "--input", "cmd=fw/float64", "--input", "trim=fw/float64:trigger",
+               "--input", "k=fw/bool:latest", "--emergency", "estop=fw/bool", "--watchdog", "cmd=200ms",
+               "--resource", "bus=fw/int32:write", folder="effectors")
+shared = "const bool& k, fw::Write<std::int32_t> bus"
+check("void on_cmd(const double& cmd, %s)" % shared in text and "void on_trim(const double& trim, %s)" % shared in text, text)
+check("bool on_estop(const bool& estop, %s)" % shared in text and "return false;" in text, text)
+check("void safe_stop(fw::StopReason why, fw::Optional<const bool&> k, fw::Write<std::int32_t> bus)" in text, text)
+check("FW_REGISTER_EFFECTOR_CLASS(wheels" in text and 'INPUTS(("k", bool, latest))' in text and
+      'ON(("cmd", double, trigger), &wheels::on_cmd, USES("k", "bus"))' in text and
+      'ON_EMERGENCY(("estop", bool, trigger), &wheels::on_estop, USES("k", "bus"))' in text and
+      'SAFE_STOP(&wheels::safe_stop, USES("k", "bus"))' in text and
+      'WATCHDOG("cmd", std::chrono::milliseconds(200))' in text, text)
+text = written("lamp", "--kind", "effector", "--input", "on=fw/bool", folder="effectors")
+check("void safe_stop(fw::StopReason why)" in text and "WATCHDOG" not in text and "#include <chrono>" not in text, text)
+for args, said in [(["--output", "y=fw/int32"], "an effector has no outputs"), (["--period", "10ms"], "always a class"),
+                   (["--class"], "always a class"), (["--watchdog", "k=10ms"], "--watchdog k: watches a command"),
+                   (["--watchdog", "cmd=fast"], "a whole number above 0"), (["--watchdog", "cmd"], "as cmd=200ms")]:
+    r = run("bad_eff", "--kind", "effector", "--input", "cmd=fw/float64", "--input", "k=fw/bool:latest", *args, "--root", project)
+    check(r.returncode == 1 and said in r.stderr, "effector %s: %s" % (args, r.stderr))
+r = run("bad_eff", "--kind", "effector", "--input", "k=fw/bool:latest", "--root", project)
+check(r.returncode == 1 and "needs a command" in r.stderr, "an effector without a command: " + r.stderr)
+r = run("bad_alg", "--kind", "algorithm", "--input", "x=fw/int32", "--emergency", "e=fw/bool", "--root", project)
+check(r.returncode == 1 and "an effector's" in r.stderr, "--emergency on an algorithm: " + r.stderr)
+# A sampler (§4.3 groups): fw::SampleContext& first, latest inputs, a PERIOD or none; samplers/<name>/
+text = written("enc", "--kind", "sampler", "--input", "k=fw/bool", "--resource", "bus=fw/int32:write",
+               "--output", "angle=fw/float64", "--period", "2ms", folder="samplers")
+check("void enc(fw::SampleContext& ctx, const bool& k, fw::Write<std::int32_t> bus)" in text and
+      'ctx.emit("angle", value, ctx.now());' in text and "FW_REGISTER_SAMPLER(enc" in text and
+      'INPUTS(("k", bool, latest))' in text and "PERIOD(std::chrono::milliseconds(2))" in text, text)
+r = run("imu", "--kind", "sampler", "--class", "--input", "k=fw/bool", "--output", "v=fw/float64", "--root", project)
+check(r.returncode == 0 and "it has no PERIOD" in r.stdout, "a sampler without a period says how it is run: " + r.stdout)
+path = os.path.join(project, "samplers", "imu", "imu.cpp")
+text = open(path).read() if os.path.exists(path) else ""
+ok, err = compiles(path)
+check(ok and "FW_REGISTER_SAMPLER_CLASS(imu" in text and 'ON_SAMPLE(&imu::sample, USES("k"))' in text and
+      "void sample(fw::SampleContext& ctx, const bool& k)" in text and "PERIOD" not in text, "a sampler class: " + err + text)
+for args, said in [([], "give an --output"), (["--input", "x=fw/int32:trigger", "--output", "y=fw/int32"], "a sampler's inputs are latest")]:
+    r = run("bad_smp", "--kind", "sampler", *args, "--root", project)
+    check(r.returncode == 1 and said in r.stderr, "sampler %s: %s" % (args, r.stderr))
 # A class: a handler per trigger, one for the sync group and one for the timer, each with every latest and resource
 text = written("hub", "--kind", "algorithm", "--class", "--input", "a=fw/int32", "--input", "b=fw/float64:trigger",
                "--input", "s=fw/int32:sync", "--input", "t=fw/int32:sync", "--input", "k=fw/bool:latest",

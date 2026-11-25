@@ -1,6 +1,6 @@
 # 設計草稿：effector 與控制迴圈 group
 
-> 狀態：2026-11-25，branch `feat/effector`。第一期（effector 核心）、第二期（group、sampler 核心）已實作，規則寫回 [§4.7](framework/04-07-drivers.md#effector致動器2026-11-25)、[§4.3](framework/04-03-execution.md#控制迴圈-group-與-sampler2026-11-25)；第三期（介面）待做。
+> 狀態：2026-11-25，branch `feat/effector`。第一期（effector 核心）、第二期（group、sampler 核心）已實作，規則寫回 [§4.7](framework/04-07-drivers.md#effector致動器2026-11-25)、[§4.3](framework/04-03-execution.md#控制迴圈-group-與-sampler2026-11-25)；第三期（介面）已實作，只剩 `fw/docs/tours/` 的截圖未重做。
 > 緣由：§6 末的 TODO「effector（致動器）」。討論後的方向：effector 只有輸入、偏向 algorithm；回授由 driver 送出；共用硬體連線用資源；回授 → 計算 → 控制 → 致動依序執行、固定頻率，以 group 表達。
 
 ## 0. 分期
@@ -9,7 +9,7 @@
 |---|---|---|
 | 一 | effector 型別：只有輸入、`SAFE_STOP`、watchdog、緊急停止、重播 / job 不驅動、編輯器與 manifest 的 kind（**已實作**） | 無 |
 | 二 | group 與 sampler：同框的一串 block 依序、固定頻率執行，抖動警示（**已實作**） | 一（effector 是 group 的終點，但 group 不限於 effector） |
-| 三 | 介面：編輯器可新增 effector、sampler、group（比照 New block 的問答），畫面與 details 面板 | 一、二的核心驗證完 |
+| 三 | 介面：編輯器可新增 effector、sampler、group（比照 New block 的問答），畫面與 details 面板（**已實作**；tours 截圖未重做） | 一、二的核心驗證完 |
 
 2026-11-25 決定：兩期一起設計完再動工，確定 effector 不必為 group 改介面。
 
@@ -216,4 +216,6 @@ groups:
 - kind 顏色：effector、sampler 各一色（`fb84486` 的色條）
 - details 面板：effector 列出 watchdog、緊急停止埠、`actuate`、是否鎖住；執行中顯示 `safe_stops`（依原因）、`suppressed`
 - 教學：`fw/docs/` 的概念頁與 example 加一節（中英文版都要），截圖由 `fw/docs/tours/` 重做
+  - 2026-11-25 實作：概念頁 `concepts/effector.md`、`concepts/control-loop.md`（中英文），參考頁的圖檔鍵、巨集、`fw scaffold` 與編輯器操作；example 未加一節，tours 截圖未重做
+  - group 的建立在工具列也有 `New group` 按鈕（選取 block 後才可按），右鍵選單同；畫布上的外框畫在 box 框內、block 之下，只有標題接收滑鼠
 - 驗證：editor 單元測試、VS Code suite、`test_editor.sh --all`；手動項目補進 `fw/editor/test/manual/README.md`

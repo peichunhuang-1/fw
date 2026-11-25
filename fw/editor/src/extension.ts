@@ -35,6 +35,8 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     vscode.commands.registerCommand("fw.replaceBlock", (context: { node: string }) => activeSession()?.replaceNode(context.node)),
     vscode.commands.registerCommand("fw.bindRos", (context: { node: string }) => activeSession()?.bindRos(context.node)),
     vscode.commands.registerCommand("fw.scaffoldBlock", (context: { node: string }) => activeSession()?.scaffoldNode(context.node)),
+    // The selected blocks when the one right-clicked is among them, else that one (§4.3 groups)
+    vscode.commands.registerCommand("fw.newGroup", (context: { nodes: string[] }) => activeSession()?.newGroup(context.nodes)),
     vscode.commands.registerCommand("fw.exportLaunch", () => activeSession()?.exportLaunch()),
     vscode.commands.registerCommand("fw.importBtXml", () => editor.btXml?.importXml()),
     vscode.commands.registerCommand("fw.exportBtXml", (uri?: vscode.Uri) => editor.btXml?.exportXml(uri instanceof vscode.Uri ? uri : undefined)),

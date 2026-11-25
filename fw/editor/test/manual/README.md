@@ -44,6 +44,7 @@ npm run manual
 | `18_cross_box_type` | 3 / 3 | 2 / 0 | 第 14 行，`fw/float64` 不能跨框 |
 | `19_uri_no_plugin` | 3 / 2 | 1 / 0 | 第 11 行，沒有 `out://` plugin；URI 節點畫在右側 |
 | `23_tree` | 2 / 1 | 0 / 0 | tree block `nav` 有輸入 `x`、輸出 `status`；雙擊開 `trees/23_nav.tree.yaml`（M8 S6） |
+| `24_control_loop` | 4 / 2 | 0 / 0 | group `loop` 的洋紅色虛線外框圍住 `enc`、`arm`，在 `main` 框內，`ticker`、`sc` 在外框外；`enc` 是洋紅色條、`arm` 青色條（§4.3 groups、§4.7） |
 
 ## 自動測試碰不到的，請手動試
 
@@ -168,3 +169,15 @@ npm run manual
 3. **建置與畫布**：在 VS Code 的終端執行 `colcon build`，開 `graphs/example.graph.yaml`：畫布有 block，面板有 `example_*`。
 4. **Run 與 Stop**：按 Run，狀態變成 `Running`、數字在跳；按 Stop 回到 Run。這是容器內真的 `fw launch`。
 5. **檔案擁有者**：在主機上看專案與 `install/`，應屬於自己，不是 root。
+
+## effector、sampler 與 group（§4.7、§4.3 groups）
+
+開 `24_control_loop`。
+
+1. **外框**：拖動 `enc` 或 `arm` 時外框跟著變大變小；外框的標題可點、內部可平移畫布（不擋滑鼠）。淺色與深色主題下虛線都看得清楚。
+2. **拖出、拖入**：把 `arm` 拖到外框外放開，文字的 `blocks:` 只剩 `[enc]`；再拖回外框標題上，回到 `[enc, arm]`。拖動時，滑鼠下的外框加粗。整組（`enc`、`arm` 一起選取）拖動時只是移動，文字不變。
+3. **拒絕**：把 `ticker` 拖進外框，畫布上方說明 driver 不能進 group，文字不變。
+4. **New group**：選取 `sc`（框選或 Shift 點選）後按工具列 `New group`：說明沒有 sampler；選 `enc` 時右鍵 `New group…` 說明它已在 `loop`。
+5. **詳情面板**：點外框標題，右側列出 period、jitter_warn、rt_priority、cpu 與 Change…；改 period 只動那一行；`Remove group` 後外框消失，block 保留。
+6. **執行中**：Run 之後外框標題出現 `late … · n over`；在 `scale` 裡人為加長時間不會影響 group（它在外面）。外框在有新的遲到或超時時變成實線的警告色。
+7. **New block**：選 effector，加埠選單有「Add an emergency input」（只出現一次）、沒有 output；Done 時沒有命令會要求補上；每個命令問 watchdog，留空即不設。選 sampler，沒有輸出時 Done 會要求補上；最後問預設週期，可留空。

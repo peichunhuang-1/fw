@@ -109,6 +109,17 @@ export interface GraphView {
   resources: GraphResource[];
   uris: GraphUri[];
   edges: GraphEdge[];
+  groups: GraphGroup[];
+}
+
+// A control-loop group (§4.3 groups), as the file writes it; blocks: those of the file, in its order
+export interface GraphGroup {
+  id: string;
+  period: string | null;
+  blocks: string[];
+  jitterWarn: string | null;
+  rtPriority: number | null;
+  cpu: number | null;
 }
 
 export interface PaletteItem {
@@ -163,7 +174,7 @@ export type FromWebview =
   | { type: "csp"; directive: string; blocked: string }
   | { type: "add"; item: PaletteItem; box: string | null; x: number; y: number }
   | { type: "connect"; from: string; to: string }
-  | { type: "remove"; nodes: string[]; edges: { from: string; to: string }[]; boxes: string[] }
+  | { type: "remove"; nodes: string[]; edges: { from: string; to: string }[]; boxes: string[]; groups?: string[] }
   | { type: "openNode"; node: string }
   | { type: "newBox" }
   | { type: "build" }  // colcon build of this project's package
@@ -172,6 +183,11 @@ export type FromWebview =
   | { type: "newBlock"; at?: { x: number; y: number; box: string | null } | null }
   | { type: "renameBox"; from: string; to: string }
   | { type: "moveToBox"; nodes: string[]; box: string }
+  // Control-loop groups (§4.3 groups): a new one of these blocks; blocks dragged into a group (null: out of theirs);
+  // one of its settings (null: taken out)
+  | { type: "newGroup"; nodes: string[] }
+  | { type: "groupMembers"; nodes: string[]; group: string | null }
+  | { type: "setGroup"; group: string; key: "period" | "jitter_warn" | "rt_priority" | "cpu" }
   | { type: "rename"; from: string; to: string }
   | { type: "moved"; nodes: { id: string; x: number; y: number }[] }
   // Every node placed again, and the edges' lines as the layout drew them

@@ -6,6 +6,9 @@
 FW_REGISTER_ALGORITHM(fn, INPUTS(...), RESOURCES(...), OUTPUTS(...), PERIOD(t), OPTIONS(...));
 FW_REGISTER_ALGORITHM_CLASS(Cls, INPUTS(...), RESOURCES(...), OUTPUTS(...), ON(...), ...);
 FW_REGISTER_DRIVER(fn, PARAMS(T), OUTPUTS(...));
+FW_REGISTER_EFFECTOR_CLASS(Cls, INPUTS(...), RESOURCES(...), ON(...), ON_EMERGENCY(...), SAFE_STOP(&Cls::fn), WATCHDOG("port", t));
+FW_REGISTER_SAMPLER(fn, INPUTS(...), RESOURCES(...), OUTPUTS(...), PERIOD(t));
+FW_REGISTER_SAMPLER_CLASS(Cls, INPUTS(...), RESOURCES(...), OUTPUTS(...), ON_SAMPLE(&Cls::fn, USES(...)), PERIOD(t));
 FW_REGISTER_MCAP_DRIVER(name, OUTPUTS(...));
 FW_REGISTER_FS_PLUGIN(Cls, PREFIX("x"), OUTPUTS(...), ON_CONFIGURE(&Cls::fn), ...);
 FW_REGISTER_ROS_INPUT(name, OUTPUTS(...));
@@ -29,16 +32,18 @@ FW_ENUM(T, "pkg/Name", NAME, NAME, ...)
 
 The clauses each macro accepts:
 
-| Clause | `ALGORITHM` | `ALGORITHM_CLASS` | `DRIVER` | `FS_PLUGIN` |
-|---|---|---|---|---|
-| `INPUTS` | Every policy | A single handler: every policy; several: `latest` only | | |
-| `OUTPUTS` | ✓ | ✓ | Required | ✓ |
-| `RESOURCES` | ✓ | ✓ | | |
-| `OPTIONS` | ✓ | ✓ | | |
-| `PERIOD` | ✓ | ✓ (a single handler) | | |
-| `PARAMS` | | | ✓ | ✓ |
-| `ON`, `ON_EOS`, lifecycle callbacks | | ✓ | | ✓ (without `USES` and `EMITS`) |
-| `ON_SYNC`, `SYNC_TIMEOUT`, `ON_PERIOD` | | ✓ | | |
-| `CALLS` | | ✓ | | |
-| `SERVES` | | ✓ | | ✓ |
-| `PREFIX`, `ONE_INSTANCE`, `ON_FILE_CHANGED` | | | | ✓ |
+| Clause | `ALGORITHM` | `ALGORITHM_CLASS` | `DRIVER` | `FS_PLUGIN` | `EFFECTOR_CLASS` | `SAMPLER(_CLASS)` |
+|---|---|---|---|---|---|---|
+| `INPUTS` | Every policy | A single handler: every policy; several: `latest` only | | | `trigger` (`operator()`), `latest` | `latest` only |
+| `OUTPUTS` | ✓ | ✓ | Required | ✓ | | Required |
+| `RESOURCES` | ✓ | ✓ | | | ✓ | ✓ |
+| `OPTIONS` | ✓ | ✓ | | | `THREADS` only | `THREADS` only |
+| `PERIOD` | ✓ | ✓ (a single handler) | | | | ✓ (its period outside a group) |
+| `PARAMS` | | | ✓ | ✓ | | |
+| `ON`, `ON_EOS`, lifecycle callbacks | | ✓ | | ✓ (without `USES` and `EMITS`) | `ON`, lifecycle callbacks | Lifecycle callbacks (class) |
+| `ON_SYNC`, `SYNC_TIMEOUT`, `ON_PERIOD` | | ✓ | | | | |
+| `CALLS` | | ✓ | | | | |
+| `SERVES` | | ✓ | | ✓ | | |
+| `PREFIX`, `ONE_INSTANCE`, `ON_FILE_CHANGED` | | | | ✓ | | |
+| `SAFE_STOP` (required), `ON_EMERGENCY`, `WATCHDOG` | | | | | ✓ | |
+| `ON_SAMPLE` | | | | | | Required (class) |

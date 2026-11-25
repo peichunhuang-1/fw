@@ -1,0 +1,16 @@
+# Expect: no problems. A control-loop group (dashed magenta outline) round the sampler and the effector, inside main;
+# the ticker is outside it. Kind strips: encoder magenta, Arm cyan.
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      enc: { sampler: encoder }
+      arm: { effector: Arm, watchdog: { joint: 500ms } }
+      ticker: { driver: ticker }
+      sc: { algorithm: scale }
+edges:
+  - enc.angle -> arm.joint
+  - ticker.tick -> sc.x
+groups:
+  loop: { period: 5ms, blocks: [enc, arm] }

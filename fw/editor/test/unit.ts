@@ -1366,6 +1366,43 @@ function scripted(answers: (string | undefined)[]): Asker & { asked: string[]; p
   };
 }
 
+test("New block's questions for an effector: commands, an emergency input, watchdogs; always a class (§4.7)", async () => {
+  // One input is its command; its watchdog is asked; the emergency input is offered once
+  let a = scripted(["done", "again", "input", "cmd", "geometry_msgs/msg/Twist", "emergency", "estop", "std_msgs/msg/Bool",
+                    "resource", "bus", "demo/Bus", "params", "demo::WheelParams", "done", "200ms", "write"]);
+  assert.deepEqual(await askNewBlock("effector", "wheels", a),
+    ["scaffold", "wheels", "--kind", "effector", "--input", "cmd=geometry_msgs/msg/Twist:trigger",
+     "--input", "params=demo::WheelParams:latest", "--resource", "bus=demo/Bus:write", "--emergency", "estop=std_msgs/msg/Bool",
+     "--watchdog", "cmd=200ms"]);
+  assert.deepEqual(a.asked.slice(0, 3), [
+    "pick wheels: its ports: input|emergency|resource|params|done", "pick An effector needs a command: add an input: again",
+    "pick wheels: its ports: input|emergency|resource|params|done"]);
+  assert.ok(a.asked.includes("pick wheels: its ports: input|resource|done"), "the emergency input and the parameters once: " + a.asked.join("\n"));
+  assert.ok(!a.asked.some((q) => q.includes(" as: function|class")), "an effector is a class");
+  const watchdog = a.problems[a.problems.length - 1];
+  assert.equal(watchdog(""), null, "empty: no watchdog");
+  assert.match(watchdog("fast")!, /whole number/);
+
+  // Two inputs: each says trigger or latest (no sync); no watchdog when left empty
+  a = scripted(["input", "cmd", "fw/float64", "input", "limit", "fw/float64", "done", "trigger", "latest", ""]);
+  assert.deepEqual(await askNewBlock("effector", "lamp", a),
+    ["scaffold", "lamp", "--kind", "effector", "--input", "cmd=fw/float64:trigger", "--input", "limit=fw/float64:latest"]);
+  assert.ok(a.asked.includes("pick How cmd is used: trigger|latest"));
+});
+
+test("New block's questions for a sampler: outputs, latest inputs, a period of its own or none (§4.3 groups)", async () => {
+  let a = scripted(["done", "again", "output", "joints", "demo/Joints", "input", "gain", "fw/float64", "resource", "bus", "demo/Bus",
+                    "done", "read", "2ms", "function"]);
+  assert.deepEqual(await askNewBlock("sampler", "enc", a),
+    ["scaffold", "enc", "--kind", "sampler", "--input", "gain=fw/float64:latest", "--output", "joints=demo/Joints",
+     "--resource", "bus=demo/Bus:read", "--period", "2ms"]);
+  assert.equal(a.asked[1], "pick A sampler sends what it samples: add an output: again");
+  assert.ok(!a.asked.some((q) => q.startsWith("pick How gain is used")), "a sampler's inputs are latest, not asked");
+  // No period: the graph or a group says
+  a = scripted(["output", "v", "fw/float64", "done", "", "class"]);
+  assert.deepEqual(await askNewBlock("sampler", "imu", a), ["scaffold", "imu", "--kind", "sampler", "--output", "v=fw/float64", "--class"]);
+});
+
 test("New block's questions: the ports, how each input and resource is used, and what follows from it", async () => {
   // One input triggers it, so the only question left is function or class
   let a = scripted(["input", "pose", "fw/Imu", "output", "cmd", "fw/Twist", "done", "function"]);
@@ -1809,4 +1846,109 @@ test("the magnifier's jelly stretches along the move, keeps its area, and wobble
   // A stalled frame does not fling it
   const k = jellyStep({ x: 0.1, y: 0, vx: 0, vy: 0 }, { x: 0, y: 0 }, 5000);
   assert.ok(Math.abs(k.x) < 0.2);
+});
+
+// ---- Control-loop groups (§4.3 groups) ----
+import { addGroup, groupNames, setGroupBlocks, setGroupKey } from "../src/graph_edits";
+import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "../src/group_check";
+
+const GROUP_MANIFEST = (() => {
+  const port = (name: string, trigger: string | null = null) => ({ name, type: "fw/int32", trigger: trigger ?? "trigger" });
+  const out = (name: string) => ({ name, type: "fw/int32" });
+  const h = (name: string, kind: string, triggers: string[] = []) => ({ name, kind, triggers, uses: [], emits: [], calls: [], resources: [] });
+  const block = (name: string, kind: string, inputs: unknown[], outputs: unknown[], handlers: unknown[]) =>
+    ({ name, kind, inputs, outputs, calls: [], serves: [], resources: [], handlers });
+  const m = readManifest(JSON.stringify({
+    fw_manifest: 1,
+    packages: [{ package: "p", blocks: [
+      block("enc", "sampler", [], [out("y")], [h("enc", "period")]),
+      block("pid", "algorithm", [port("x"), port("gain", "latest")], [out("y")], [h("pid", "data", ["x"])]),
+      block("Motor", "effector", [port("cmd")], [], [h("on_cmd", "data", ["cmd"]), h("safe_stop", "safe_stop")]),
+      block("cam", "driver", [], [out("y")], []),
+      block("timer", "algorithm", [], [out("y")], [h("timer", "period")]),
+      block("pair", "algorithm", [port("a", "sync"), port("b", "sync")], [out("y")], [h("pair", "data", ["a", "b"])]),
+    ] }],
+    builtin: [],
+  }));
+  assert.ok(typeof m !== "string");
+  return m;
+})();
+
+const GROUP_GRAPH = HEAD + "      e: { sampler: enc }\n      p: { algorithm: pid }\n      m: { effector: Motor }\n" +
+  "      c: { driver: cam }\n      t: { algorithm: timer }\n      s: { algorithm: pair }\n" +
+  "  other:\n    blocks:\n      e2: { sampler: enc }\n" +
+  "edges:\n  - e.y -> p.x\n  - p.y -> m.cmd\n  - c.y -> p.gain\n";
+
+test("the graph's groups: their settings and the blocks of the file, each in one group", () => {
+  const text = GROUP_GRAPH + "groups:\n  loop: { period: 2ms, blocks: [e, p, m, ghost], jitter_warn: 20%, rt_priority: 80, cpu: 3 }\n" +
+    "  second: { period: 5ms, blocks: [m, t] }\n";
+  const g = parseGraph(text, GROUP_MANIFEST).graph!;
+  assert.deepEqual(g.groups, [
+    { id: "loop", period: "2ms", blocks: ["e", "p", "m"], jitterWarn: "20%", rtPriority: 80, cpu: 3 },
+    { id: "second", period: "5ms", blocks: ["t"], jitterWarn: null, rtPriority: null, cpu: null },
+  ]);
+  assert.deepEqual(parseGraph(GROUP_GRAPH, GROUP_MANIFEST).graph!.groups, []);
+});
+
+test("a group's blocks are checked as fw check would, while they are chosen", () => {
+  const g = parseGraph(GROUP_GRAPH + "groups:\n  loop: { period: 2ms, blocks: [e, p] }\n", GROUP_MANIFEST).graph!;
+  assert.equal(groupProblem(g, ["e", "p", "m"], "loop"), null, "a latest input may come from outside (c -> p.gain)");
+  assert.match(groupProblem(g, ["e", "p", "m"])!, /'e' is in group 'loop'/);
+  assert.match(groupProblem(g, [])!, /needs blocks/);
+  assert.match(groupProblem(g, ["e", "e2"], "loop")!, /in 'main' and 'other'.*one box/);
+  assert.match(groupProblem(g, ["e", "c"], "loop")!, /'c' is a driver.*write it as a sampler/);
+  assert.match(groupProblem(g, ["e", "t"], "loop")!, /'t' has PERIOD \/ ON_PERIOD/);
+  assert.match(groupProblem(g, ["e", "s"], "loop")!, /'s' has ON_SYNC/);
+  assert.match(groupProblem(g, ["p", "m"], "loop")!, /starts each cycle with its samplers/);
+  assert.equal(groupProblem(g, ["e2"]), null, "a lone sampler of another box is a group");
+  assert.match(groupProblem(g, ["m", "e2"])!, /one box/);
+  // A trigger input fed from outside the group: the whole chain goes in, or the input is latest
+  const g2 = parseGraph(GROUP_GRAPH, GROUP_MANIFEST).graph!;
+  assert.match(groupProblem(g2, ["e", "m"])!, /'m.cmd' is triggered by 'p.y', outside the group: put 'p' in it too/);
+  assert.match(groupProblem(g2, ["x"])!, /'x' is not a block/);
+  assert.equal(groupNameProblem("loop", ["loop"]), "there is a group 'loop' already");
+  assert.match(groupNameProblem("1x", [])!, /starting with a letter/);
+  assert.equal(jitterProblem("10%"), null);
+  assert.equal(jitterProblem("5"), null);
+  assert.match(jitterProblem("0%")!, /more than 0%/);
+  assert.match(jitterProblem("101%")!, /at most 100%/);
+  assert.equal(intProblem("80", 1, 99), null);
+  assert.match(intProblem("100", 1, 99)!, /from 1 to 99/);
+  assert.match(intProblem("x", 0, null)!, /whole number/);
+});
+
+test("groups are written in the file's own lines: added, their blocks and settings changed, taken out with their blocks", () => {
+  const ok = (r: EditResult) => { assert.ok(!("error" in r), JSON.stringify(r)); return (r as { text: string }).text; };
+  // A new group, at the end of the file
+  let text = ok(addGroup(GROUP_GRAPH, "loop", ["e", "p", "m"], { period: "2ms", jitterWarn: "20%", rtPriority: 80, cpu: null }));
+  assert.ok(text.endsWith("groups:\n  loop: { period: 2ms, blocks: [e, p, m], jitter_warn: 20%, rt_priority: 80 }\n"), text);
+  assert.deepEqual(groupNames(text), ["loop"]);
+  assert.match((addGroup(text, "loop", ["t"], { period: "1ms" }) as { error: string }).error, /already/);
+  assert.match((addGroup(text, "1x", ["t"], { period: "1ms" }) as { error: string }).error, /group's name/);
+  // A second one goes under it
+  text = ok(addGroup(text, "slow", ["t"], { period: "1s" }));
+  assert.ok(text.endsWith("  loop: { period: 2ms, blocks: [e, p, m], jitter_warn: 20%, rt_priority: 80 }\n  slow: { period: 1s, blocks: [t] }\n"), text);
+  // Its blocks and settings, in place
+  text = ok(setGroupBlocks(text, "loop", ["e", "p"]));
+  assert.ok(text.includes("  loop: { period: 2ms, blocks: [e, p], jitter_warn: 20%, rt_priority: 80 }\n"), text);
+  text = ok(setGroupKey(text, "loop", "period", "1ms"));
+  text = ok(setGroupKey(text, "loop", "cpu", "3"));
+  text = ok(setGroupKey(text, "loop", "jitter_warn", null));
+  assert.ok(text.includes("  loop: { period: 1ms, blocks: [e, p], rt_priority: 80, cpu: 3 }\n"), text);
+  // Written as a block map by hand: the same, in its lines
+  const hand = GROUP_GRAPH + "groups:\n  loop:\n    period: 2ms  # the motor's rate\n    blocks:\n      - e\n      - p\n";
+  const handed = ok(setGroupBlocks(ok(setGroupKey(hand, "loop", "period", "4ms")), "loop", ["e", "p", "m"]));
+  assert.ok(handed.endsWith("groups:\n  loop:\n    period: 4ms  # the motor's rate\n    blocks: [e, p, m]\n"), handed);
+  // A block that is renamed keeps its group; one that goes leaves it; a group whose last block goes goes too
+  text = ok(rename(text, "p", "pid2"));
+  assert.ok(text.includes("blocks: [e, pid2]"), text);
+  text = ok(remove(text, { nodes: ["pid2"], edges: [] }));
+  assert.ok(text.includes("  loop: { period: 1ms, blocks: [e], rt_priority: 80, cpu: 3 }\n"), text);
+  text = ok(remove(text, { nodes: ["t"], edges: [] }));
+  assert.deepEqual(groupNames(text), ["loop"]);
+  // A group taken out keeps its blocks; no blocks left: no group
+  const kept = ok(remove(text, { nodes: [], edges: [], groups: ["loop"] }));
+  assert.deepEqual(groupNames(kept), []);
+  assert.ok(kept.includes("      e: { sampler: enc }"), kept);
+  assert.deepEqual(groupNames(ok(setGroupBlocks(text, "loop", []))), []);
 });
