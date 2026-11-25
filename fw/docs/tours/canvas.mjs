@@ -42,13 +42,15 @@ const STAGES = {
   // The finished project's flow (the README of the walkthrough): everything but the crash demonstration `chaos`
   "overview": {
     file: "ui-canvas-flow.png",
-    added: ["imu", "wheel", "gps", "lidar", "reset", "ekf", "deskew", "match", "paint", "grid", "export", "kfr", "tfm", "graph", "pg", "opt", "bat", "mission", "ros", "tf"],
-    also: [], uris: [], hide: {}, topics: ["pose", "status", "map", "cmd"],
+    added: ["imu", "wheel", "gps", "lidar", "reset", "ekf", "deskew", "match", "paint", "grid", "export", "kfr", "tfm", "graph", "pg", "opt", "bat", "mission", "ros", "tf",
+            "encoder", "speed", "motors", "motor_bus", "estop"],
+    also: [], uris: [], hide: {}, topics: ["pose", "status", "map", "cmd", "stop"],
     at: { lidar: [0, 20], imu: [0, 330], wheel: [0, 430], gps: [0, 530],
           reset: [300, 200], ekf: [300, 330],
           deskew: [590, 30], grid: [590, 210], match: [880, 30], paint: [880, 160], export: [880, 290],
           kfr: [590, 520], graph: [590, 690], tfm: [590, 860], pg: [880, 520], opt: [880, 730],
-          mission: [1170, 20], bat: [1170, 190], ros: [1470, 430], tf: [1470, 860] },
+          mission: [1170, 20], bat: [1170, 190], ros: [1470, 430], tf: [1470, 860],
+          encoder: [1170, 1210], speed: [1470, 1090], motors: [1770, 1090], motor_bus: [1170, 1420], estop: [1770, 1390] },
   },
   "06-mapping": {
     file: "ui-canvas-stage6.png",

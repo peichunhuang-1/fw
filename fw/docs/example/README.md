@@ -25,9 +25,9 @@
 
 ## 完成後的資料流
 
-![完成後的 ekf_nav：4 個行程框 sense、est、mission、io，以及它們之間的資料流](../img/ui-canvas-flow.png)
+![完成後的 ekf_nav：5 個行程框 sense、est、mission、io、drive，以及它們之間的資料流](../img/ui-canvas-flow.png)
 
-圖是編輯器的畫布（可開啟圖檔放大）。實線是同一個框內的連線，虛線跨框。`ros` 發布 `/nav/pose`、`/nav/status`、`/nav/map` 與 `/nav/cmd_vel`，`tf` 發布 `/tf`，`reset` 把 `/nav/reset` 服務接到 `ekf`。為求清晰，圖中省略各 block 的 `params` 所接的參數檔、`ekf.last` 的 `state://` 與 `out://` 連線，以及只用來示範崩潰的 `chaos`。
+圖是編輯器的畫布（可開啟圖檔放大）。實線是同一個框內的連線，虛線跨框。`ros` 發布 `/nav/pose`、`/nav/status`、`/nav/map` 與 `/nav/cmd_vel`，`tf` 發布 `/tf`，`reset` 把 `/nav/reset` 服務接到 `ekf`。`drive` 框裡洋紅色虛線的外框是控制迴圈 `drive_loop`（第 11 步），`estop` 收 `/nav/estop`。為求清晰，圖中省略各 block 的 `params` 所接的參數檔、`ekf.last` 的 `state://` 與 `out://` 連線，以及只用來示範崩潰的 `chaos`。
 
 ## 介面與程式碼的分工
 
