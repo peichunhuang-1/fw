@@ -311,3 +311,47 @@ FW_REGISTER_BT_ACTION_CLASS(BtC, INPUTS(("a", int, latest), ("b", int, latest)),
 enum PlainEnum { PA, PB };
 FW_ENUM(PlainEnum, "cf/PlainEnum", PA, PB)
 #endif
+
+// Effectors (§4.7)
+struct EffCases {
+    void on_cmd(const int&) {}
+    void on_latest(const int&) {}
+    bool on_estop(const bool& e) { return e; }
+    void estop_void(const bool&) {}
+    void stop(fw::StopReason) {}
+    void stop_plain() {}
+    void stop_latest(fw::StopReason, const int&) {}
+    void on_period() {}
+    void operator()(const int&) {}
+};
+void eff_out(const int&, int&) {}
+
+#if defined(CASE_effector_output)
+FW_REGISTER_EFFECTOR_CLASS(EffCases, OUTPUTS(("o", int)), ON(("a", int, trigger), &EffCases::on_cmd),
+                           SAFE_STOP(&EffCases::stop));
+#elif defined(CASE_effector_no_safe_stop)
+FW_REGISTER_EFFECTOR_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd));
+#elif defined(CASE_effector_period)
+FW_REGISTER_EFFECTOR_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd), ON_PERIOD(std::chrono::seconds(1), &EffCases::on_period),
+                           SAFE_STOP(&EffCases::stop));
+#elif defined(CASE_effector_reentrant)
+FW_REGISTER_EFFECTOR_CLASS(EffCases, INPUTS(("a", int, trigger)), SAFE_STOP(&EffCases::stop), OPTIONS(FW_REENTRANT));
+#elif defined(CASE_safe_stop_in_algorithm)
+FW_REGISTER_ALGORITHM_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd), SAFE_STOP(&EffCases::stop));
+#elif defined(CASE_emergency_returns_void)
+FW_REGISTER_EFFECTOR_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd),
+                           ON_EMERGENCY(("e", bool, trigger), &EffCases::estop_void), SAFE_STOP(&EffCases::stop));
+#elif defined(CASE_safe_stop_signature)
+FW_REGISTER_EFFECTOR_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd), SAFE_STOP(&EffCases::stop_plain));
+#elif defined(CASE_safe_stop_uses_not_optional)
+FW_REGISTER_EFFECTOR_CLASS(EffCases, INPUTS(("l", int, latest)), ON(("a", int, trigger), &EffCases::on_cmd, USES("l")),
+                           SAFE_STOP(&EffCases::stop_latest, USES("l")));
+#elif defined(CASE_watchdog_latest)
+FW_REGISTER_EFFECTOR_CLASS(EffCases, INPUTS(("l", int, latest)), ON(("a", int, trigger), &EffCases::on_cmd, USES("l")),
+                           SAFE_STOP(&EffCases::stop), WATCHDOG("l", std::chrono::milliseconds(100)));
+#elif defined(CASE_watchdog_unknown)
+FW_REGISTER_EFFECTOR_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd), SAFE_STOP(&EffCases::stop),
+                           WATCHDOG("b", std::chrono::milliseconds(100)));
+#elif defined(CASE_effector_sync)
+FW_REGISTER_EFFECTOR_CLASS(EffCases, INPUTS(("a", int, sync), ("b", int, sync)), SAFE_STOP(&EffCases::stop));
+#endif

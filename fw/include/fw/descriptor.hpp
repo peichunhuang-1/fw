@@ -19,7 +19,7 @@
 // refers to the one of the version it is compiled with. A library built against another version therefore fails at
 // dlopen with an undefined fw_abi_v<old> (the loader reports it as an ABI mismatch), before any of its code runs:
 // the descriptor's tag below is compared only after a descriptor has crossed, too late when its layout changed.
-#define FW_ABI_VERSION 10
+#define FW_ABI_VERSION 11
 #define FW_ABI_CAT(a, b) FW_ABI_CAT_I(a, b)
 #define FW_ABI_CAT_I(a, b) a##b
 #define FW_ABI_ANCHOR FW_ABI_CAT(fw_abi_v, FW_ABI_VERSION)
@@ -36,7 +36,8 @@ namespace fw {
 // Versions: 2: port type information; 3: ROS boundary blocks, header stamps (M2); 4: source location (M3);
 // 5: filesystem plugins, parameters (M4); 6: plugin PARAMS / ONE_INSTANCE, resource serialization (M4 S9);
 // 7: sync groups, generic ports (M5); 8: behavior tree leaves, enums (M8); 9: BtTrace.ticked (M9);
-// 10: the C++ spelling and file of registered port types (M6 / M8 supplement). Raise FW_ABI_VERSION above, not this
+// 10: the C++ spelling and file of registered port types (M6 / M8 supplement); 11: effectors (§4.7: SAFE_STOP,
+// WATCHDOG, ON_EMERGENCY). Raise FW_ABI_VERSION above, not this
 inline constexpr std::uint32_t kAbiVersion = FW_ABI_VERSION;
 
 #if defined(__aarch64__)
@@ -116,6 +117,7 @@ struct InputPortDesc {
     bool generic = false;     // the type is the block instance's variable T (§4.6)
     bool graph_init = false;  // the graph may set INIT: init: { when: true } (built-in `when` ports, §4.6)
     bool inout = false;       // BT algorithms: a read-modify-write port (fw::InOut<T>, §4.13); trigger is latest
+    std::optional<Duration> watchdog;  // effectors (§4.7): WATCHDOG(port, d), SAFE_STOP when no command came for d
 };
 
 struct OutputPortDesc {
@@ -237,7 +239,23 @@ enum class HandlerKind {
     bt_start,    // ON_START: a stateful action ticked from IDLE
     bt_running,  // ON_RUNNING: ticked while RUNNING
     bt_halted,   // ON_HALTED: halted while RUNNING
+    // Effectors (§4.7): SAFE_STOP, called by the framework whenever normal commands stop (StopReason)
+    safe_stop,
 };
+
+// Why an effector's SAFE_STOP is called (§4.7)
+enum class StopReason { deactivate, error, watchdog, emergency, eos };
+inline constexpr std::size_t kStopReasons = 5;
+inline const char* to_string(StopReason r) {
+    switch (r) {
+        case StopReason::deactivate: return "deactivate";
+        case StopReason::error: return "error";
+        case StopReason::watchdog: return "watchdog";
+        case StopReason::emergency: return "emergency";
+        case StopReason::eos: return "eos";
+    }
+    return "?";
+}
 
 // A latest port (or, from M4, a resource) a handler reads (§4.1 USES)
 struct UseDesc {
@@ -259,6 +277,7 @@ struct HandlerDesc {
     std::optional<std::size_t> serve_port;   // kind == serve: its serve port
     std::optional<Duration> sync_timeout;    // SYNC_TIMEOUT (kind == data, the same ports as ON_SYNC, §4.3)
     std::vector<std::size_t> resources;      // resource ports it USES (the shorthand: all), indices into resources
+    bool emergency = false;                  // effectors: ON_EMERGENCY (kind data); its function returns bool (§4.7)
 };
 
 struct BlockOptions {
@@ -295,6 +314,9 @@ struct Invocation {
         std::optional<AnyMsg> value;  // empty: reset(), the key is cleared
     };
     std::vector<InOutWrite> inout;
+    // Effectors (§4.7): SAFE_STOP's reason, and what an ON_EMERGENCY handler returned (true: stop and latch)
+    StopReason stop_reason = StopReason::deactivate;
+    bool stop = false;
 };
 
 class BlockInstance {
@@ -310,7 +332,12 @@ public:
 // it to. Its callbacks get a PluginContext; it sends with ctx.emit (configure, or later from its own threads).
 // resource: a box's shared resource (§4.4), made from the graph's resources; its one output is the version port.
 // behavior: a behavior block (§4.13), its descriptor made at load time from its tree file's interface (never registered)
-enum class BlockKind { algorithm, driver, ros_input, ros_output, ros_service_in, ros_service_out, fs_plugin, resource, behavior };
+// effector: an actuator (§4.7): inputs only, run like an algorithm, with SAFE_STOP, WATCHDOG and ON_EMERGENCY
+enum class BlockKind { algorithm, driver, ros_input, ros_output, ros_service_in, ros_service_out, fs_plugin, resource, behavior,
+                       effector };
+
+// Blocks whose handlers the box schedules on its workers from their queues: algorithms and effectors (§4.7)
+inline bool runs_handlers(BlockKind k) { return k == BlockKind::algorithm || k == BlockKind::effector; }
 
 // BT algorithms (§4.13) are algorithms that only a tree uses: action (ON_TICK), stateful (ON_START / ON_RUNNING /
 // ON_HALTED), condition (ON_TICK, no outputs). none: an ordinary block, for the graph only.

@@ -31,6 +31,7 @@
       "box_message": "string",
       "calls": [],
       "discarded_blocked": "number",
+      "effectors": [],
       "handlers": [{
         "block": "string",
         "blocking_warnings": "number",

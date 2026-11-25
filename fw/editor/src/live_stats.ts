@@ -17,6 +17,8 @@ export interface BoxStatsJson {
   taps: { block: string; port: string; record: boolean; publish: boolean }[];
   resources: { name: string; reads: number; writes: number; version: number; wait: Latency; hold: Latency }[];
   trees?: TreeStatsJson[];  // behavior blocks (§4.13); none from an fw before M8
+  // effectors (§4.7); none from an fw before them. safe_stops by StopReason
+  effectors?: { block: string; drives: boolean; latched: boolean; safe_stops: Record<string, number>; suppressed: number; watchdog_trips: number }[];
 }
 
 export interface LiveSample {

@@ -19,11 +19,11 @@ pages the task needs. If `fw` is not on PATH, run `source install/setup.bash` (o
 ## Rules that matter on every task
 
 - Blocks are declared in C++ with the registration macros of `fw/fw.hpp` (`FW_REGISTER_DRIVER`,
-  `FW_REGISTER_ALGORITHM`, `FW_REGISTER_ALGORITHM_CLASS`, `FW_PARAMS`, `FW_REGISTER_TYPE`, ...). A block's ports are
+  `FW_REGISTER_ALGORITHM`, `FW_REGISTER_ALGORITHM_CLASS`, `FW_REGISTER_EFFECTOR_CLASS`, `FW_PARAMS`, `FW_REGISTER_TYPE`, ...). A block's ports are
   declared in its source; a graph file only connects existing ports.
 - Start a new block, parameter struct or type with `fw scaffold` (see `en/reference/tools.md`); it writes the
   registration and updates `CMakeLists.txt` and `package.xml` for the message packages it uses.
-- The folders are fixed: `drivers/<name>/`, `algorithms/`, `types/`, `params/`, `filesystem/plugins/`, `config/`,
+- The folders are fixed: `drivers/<name>/`, `algorithms/`, `effectors/`, `types/`, `params/`, `filesystem/plugins/`, `config/`,
   `bags/`, `data/`, `graphs/`, `graphs/trees/`. `fw_add_blocks()` collects every `.cpp` under the block folders, so
   a new file needs no CMake change. Put a file's handler functions in an anonymous namespace.
 - After changing C++: `colcon build && source install/setup.bash`. After changing a graph: `fw check <graph>`, then

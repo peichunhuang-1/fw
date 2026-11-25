@@ -5,6 +5,7 @@
 //
 // M1 builds the graph in code (GraphSpec); the graph file parser of M3 produces the same structure.
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -183,6 +184,10 @@ struct GraphSpec {
         // Built-in `when` ports (§4.6): the port's INIT, set by the graph
         std::map<std::string, bool> init;
         std::string op;  // fw/Compare (§4.6): lt, le, gt, ge, eq or ne
+        // Effectors (§4.7): per command port, the WATCHDOG time instead of the registered one (zero: none); and
+        // whether it drives during a replay or a job (unset: it does not when the graph has an mcap driver or is a job)
+        std::map<std::string, Duration> watchdog;
+        std::optional<bool> actuate;
         // mcap drivers (§4.7): the files to play (absolute)
         std::vector<std::string> files;
         // Filesystem plugin instances (§4.8), made from the graph's URI connections when the container is created:
@@ -396,6 +401,17 @@ struct HandlerStats {
     Duration exec_max{};
 };
 
+// Effectors (§4.7): when SAFE_STOP was called, per StopReason (deactivate, error, watchdog, emergency, eos), and the
+// commands not given to the handlers (no driving during a replay or job, or the emergency latch)
+struct EffectorStats {
+    std::string block;
+    bool drives = true;    // false: a replay or job without actuate: true
+    bool latched = false;  // an emergency stop holds it until the next activate
+    std::array<std::uint64_t, kStopReasons> safe_stops{};
+    std::uint64_t suppressed = 0;
+    std::uint64_t watchdog_trips = 0;
+};
+
 // Call connections (§4.3): every call ends in exactly one of ok / failed / timeout / unavailable / busy /
 // abandoned; late counts replies that arrived after the caller had its answer (usually a timeout).
 struct CallStats {
@@ -415,8 +431,10 @@ enum class HealthSource {
     input,       // input_timeout
     ros,         // ROS boundary: incompatible QoS, zero stamps, an unavailable external service
     ticks,       // a behavior block's trigger / wake queue overflowed (§4.13); cleared at activate
+    actuator,    // an effector stopped (§4.7): watchdog (degraded, until the next command), an emergency stop (error,
+                 // until the next activate), SAFE_STOP threw (error)
 };
-inline constexpr std::size_t kHealthSources = 7;
+inline constexpr std::size_t kHealthSources = 8;
 const char* to_string(HealthSource s);
 const char* to_string(Health h);
 
@@ -611,6 +629,7 @@ struct BoxStats {
     std::vector<OutputStats> outputs;
     std::vector<HandlerStats> handlers;
     std::vector<TreeStats> trees;  // behavior blocks (§4.13)
+    std::vector<EffectorStats> effectors;  // §4.7
     std::uint64_t discarded_blocked = 0;  // blocked data discarded when draining (§4.3)
     // The box: error while stopped by a block's on_error: stop_box (until it is activated again) or after a
     // lifecycle callback threw at cleanup; otherwise the worst of its blocks

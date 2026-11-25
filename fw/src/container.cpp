@@ -273,6 +273,10 @@ struct InputRt {
     std::int64_t last_seen_ns = 0;  // ROS time of the last arrival (activate counts as one)
     bool timed_out = false;
     std::atomic<bool> upstream_ended{false};  // EOS reached this port (any trigger): input_timeout stops (§5)
+    // An effector's WATCHDOG (§4.7), ROS clock, guarded by BlockRt::mu: armed by the first command since activate
+    std::optional<std::int64_t> watchdog_ns;
+    bool wd_armed = false;
+    std::int64_t wd_last_ns = 0;
     // Sync ports (§4.3): their items wait here for a group and are never runnable themselves
     internal::Counter sync_unmatched;
     internal::Counter sync_out_of_order;
@@ -490,6 +494,17 @@ struct BehaviorRt {
     std::shared_ptr<const Snapshot> snapshot;
 };
 
+// An effector (§4.7). Guarded by BlockRt::mu, except the counters
+struct EffectorRt {
+    std::size_t safe_stop = 0;         // its SAFE_STOP handler
+    bool drive = true;                 // false: a replay or a job without actuate: true (fixed when built)
+    bool stopped = false;              // SAFE_STOP is due or done since the last command it handled
+    bool latched = false;              // an emergency stop: commands are not handled until the next activate
+    std::optional<StopReason> pending; // SAFE_STOP to run; claimed before anything else
+    std::array<internal::Counter, kStopReasons> safe_stops;
+    internal::Counter suppressed, watchdog_trips;
+};
+
 struct BlockRt {
     std::size_t index = 0;
     std::size_t n_in = 0;  // data inputs; reply queues follow, then request queues
@@ -508,6 +523,7 @@ struct BlockRt {
     // An instance that runs handlers: an algorithm's, or a plugin with write ports (§4.8)
     bool has_handlers() const { return inst || (plugin && writer) || (bt && bt->exec); }
     std::unique_ptr<BehaviorRt> bt;  // a behavior block (§4.13)
+    std::unique_ptr<EffectorRt> eff;  // an effector (§4.7)
     internal::Counter bytes_written;     // ... its statistics: bytes it reported, time per write, most items waiting
     internal::Histogram write_time;
     std::size_t max_queued = 0;          // guarded by mu
@@ -624,6 +640,7 @@ struct Work {
     bool halt_tree = false;   // a behavior block's halt when the box stops (§4.13)
     bool tree_eos_halt = false;  // a behavior block's halt at EOS (§4.13 "After EOS"): its halted outputs end after it
     bool snapshot_tree = false;  // only a behavior block's statistics snapshot, no tick (§4.13 T2)
+    std::optional<StopReason> stop;  // an effector's SAFE_STOP (§4.7), and why
     bool ok = true;           // set by execute
     std::string error;
     std::optional<std::size_t> port;
@@ -667,6 +684,7 @@ const char* to_string(HealthSource s) {
         case HealthSource::input: return "input";
         case HealthSource::ros: return "ros";
         case HealthSource::ticks: return "ticks";
+        case HealthSource::actuator: return "actuator";
     }
     return "unknown";
 }
@@ -1026,9 +1044,11 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
 
     // b.mu held
     std::optional<Work> claim_inner(BlockRt& b) {
-        // restart before has_handlers: a restart changes the instance without mu, while restart says so
-        if (!dispatch || b.restart != BlockRt::Restart::none || !b.has_handlers() || b.finishing || b.ended ||
-            (b.bt && b.bt->ending)) {
+        // restart before has_handlers: a restart changes the instance without mu, while restart says so. An
+        // effector's SAFE_STOP does not wait for a restart's backoff: the old instance stops its hardware (§4.7)
+        const bool stop_in_backoff = b.eff && b.eff->pending && b.restart == BlockRt::Restart::backoff;
+        if (!dispatch || (b.restart != BlockRt::Restart::none && !stop_in_backoff) || !b.has_handlers() || b.finishing ||
+            b.ended || (b.bt && b.bt->ending)) {
             leave_queue(b);  // it cannot run now: it gives up its place, so no one waits behind it
             return std::nullopt;
         }
@@ -1268,18 +1288,23 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::optional<Work> claim_locked(BlockRt& b) {
         b.retry_claim = false;
         for (auto& in : b.in) purge_expired(in);
+        if (b.eff && b.eff->pending) return claim_safe_stop(b);  // before any command (§4.7)
         constexpr std::uint64_t none = ~std::uint64_t{0};
         std::uint64_t best = none;
         std::optional<std::size_t> best_port;
         std::optional<std::size_t> best_tick;
+        bool best_emergency = false;  // an effector's emergency ports go before its commands (§4.7)
         for (std::size_t i = 0; i < b.in.size(); ++i) {
             auto& in = b.in[i];
             if (in.trigger == Trigger::latest || in.trigger == Trigger::sync || in.items.empty()) continue;
             if (!ready(b, static_cast<std::size_t>(in.handler))) continue;
-            if (in.items.front().seq < best) {
+            const bool emergency = b.eff && b.h[static_cast<std::size_t>(in.handler)].d->emergency;
+            if (best_emergency && !emergency) continue;
+            if ((emergency && !best_emergency) || in.items.front().seq < best) {
                 best = in.items.front().seq;
                 best_port = i;
                 best_tick.reset();
+                best_emergency = emergency;
             }
         }
         for (std::size_t k = 0; k < b.h.size(); ++k) {
@@ -1394,6 +1419,105 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         b.run_start = now;
         outstanding.fetch_add(1);
         return w;
+    }
+
+    // b.mu held: an effector's pending SAFE_STOP (§4.7), with the resources it USES
+    std::optional<Work> claim_safe_stop(BlockRt& b) {
+        Work w;
+        w.b = &b;
+        const std::size_t k = b.eff->safe_stop;
+        if (!take_resources(b, k, w)) {
+            b.lock_wait = true;
+            return std::nullopt;
+        }
+        w.h = k;
+        w.stop = *b.eff->pending;
+        b.eff->pending.reset();
+        w.stamp = clock->now();
+        w.latest.resize(b.in.size());
+        for (const auto& u : b.h[k].d->uses)
+            if (b.in[u.input].latest) w.latest[u.input] = b.in[u.input].latest;
+        ++b.running;
+        ++b.h_running[k];
+        b.running_h = static_cast<int>(k);
+        b.run_start = Steady::now();
+        outstanding.fetch_add(1);
+        return w;
+    }
+
+    // b.mu held: an effector stops (§4.7). SAFE_STOP is called once each time it goes from driving to stopped; an
+    // emergency stop is called unless it is latched already, and latches. False: nothing new to run.
+    static bool want_safe_stop(BlockRt& b, StopReason why) {
+        auto& e = *b.eff;
+        if (!e.drive) return false;  // a replay or job: it never drove, so there is nothing to stop
+        if (why == StopReason::emergency) {
+            if (e.latched) return false;
+            e.latched = true;
+        } else if (e.stopped) {
+            return false;
+        }
+        e.stopped = true;
+        if (!e.pending || why == StopReason::emergency) e.pending = why;
+        return true;
+    }
+
+    // b.mu not held, b not claimed by the caller: its SAFE_STOP runs as soon as the block is free (§4.7)
+    void post_safe_stop(BlockRt& b, StopReason why) {
+        {
+            std::lock_guard<std::mutex> lk(b.mu);
+            if (!want_safe_stop(b, why)) return;
+        }
+        if (auto w = claim(b)) post(std::move(*w));
+    }
+
+    // An effector's SAFE_STOP now, on this thread, outside the scheduler: deactivate and a restart, which hold the
+    // block (§4.7). A pending one runs with its own reason. Nothing when it stopped already or does not drive.
+    void safe_stop_now(BlockRt& b, StopReason why) {
+        std::optional<StopReason> r;
+        {
+            std::lock_guard<std::mutex> lk(b.mu);
+            auto& e = *b.eff;
+            if (e.drive && (!e.stopped || e.pending)) r = e.pending ? *e.pending : why;
+            e.stopped = true;
+            e.pending.reset();
+        }
+        if (!r || !b.inst) return;
+        const std::size_t k = b.eff->safe_stop;
+        Invocation inv;
+        inv.block = b.desc;
+        inv.stamp = clock->now();
+        inv.stop_reason = *r;
+        inv.inputs.assign(b.desc->inputs.size(), nullptr);
+        inv.outputs.resize(b.desc->outputs.size());
+        std::vector<AnyMsg> used(b.desc->inputs.size());
+        {
+            std::lock_guard<std::mutex> bl(b.mu);
+            for (const auto& u : b.h[k].d->uses)
+                if (u.input < b.in.size() && b.in[u.input].latest) {
+                    used[u.input] = *b.in[u.input].latest;
+                    inv.inputs[u.input] = &used[u.input];
+                }
+        }
+        Work locks;
+        locks.b = &b;
+        locks.stamp = inv.stamp;
+        take_resources_waiting(b, k, locks);
+        inv.resources = locks.res;
+        inv.resources.resize(b.desc->resources.size(), nullptr);
+        InvCtx ctx(*this, b, k, inv.stamp);
+        std::string err;
+        const bool done = call(b, k, inv, ctx, &err);
+        locks.ok = done;
+        release_resources(locks, false);
+        safe_stop_done(b, *r, done, err);
+        b.h[k].calls.add();
+    }
+
+    void safe_stop_done(BlockRt& b, StopReason why, bool ok, const std::string& error) {
+        b.eff->safe_stops[static_cast<std::size_t>(why)].add();
+        if (!ok)  // a stop that failed is never quiet (§4.7)
+            set_health(b, HealthSource::actuator, Health::error,
+                       std::string("SAFE_STOP (") + to_string(why) + ") threw: " + error + "; the hardware may not have stopped");
     }
 
     // Without idle_mu: a waiter that misses this notify sees the count on its next short wait (wait_counter_zero)
@@ -1513,6 +1637,28 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (w.latest[i]) inv.inputs[i] = &*w.latest[i];
         inv.resources = w.res;
         inv.resources.resize(b.desc->resources.size(), nullptr);
+        const bool emergency = b.h[w.h].d->emergency;
+        if (b.eff && w.stop) {
+            inv.stop_reason = *w.stop;
+        } else if (b.eff && b.h[w.h].d->kind == HandlerKind::data) {  // a command, or an emergency port (§4.7)
+            bool skip = false, resumed = false;
+            {
+                std::lock_guard<std::mutex> lk(b.mu);
+                if (!b.eff->drive || b.eff->latched) {
+                    skip = true;
+                    if (!emergency) b.eff->suppressed.add();
+                    if (b.running == 1) b.running_h = -1;
+                } else if (!emergency && b.eff->stopped && !b.eff->pending) {
+                    b.eff->stopped = false;  // a command after a stop: it drives again
+                    resumed = true;
+                }
+            }
+            if (skip) return {};  // not handed to the handler: nothing to send either way
+            if (resumed) {
+                set_health(b, HealthSource::actuator, Health::ok, {});
+                kick_timer();  // its watchdog counts again
+            }
+        }
 
         InvCtx ctx(*this, b, w.h, w.stamp);
         const SteadyTime t0 = Steady::now();
@@ -1522,6 +1668,18 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         if (!ok) note_exception(b, w.h, error);  // degraded (§5); not an error by itself
         w.ok = ok;
         if (!ok) w.error = error;
+        if (b.eff && w.stop) {
+            safe_stop_done(b, *w.stop, ok, error);
+        } else if (b.eff && b.h[w.h].d->kind == HandlerKind::data) {
+            // The block is still claimed: what is wanted here runs right after it (claim takes it first, §4.7)
+            std::lock_guard<std::mutex> lk(b.mu);
+            if (!ok) want_safe_stop(b, StopReason::error);
+            else if (emergency && inv.stop) want_safe_stop(b, StopReason::emergency);
+        }
+        if (b.eff && emergency && ok && inv.stop)
+            set_health(b, HealthSource::actuator, Health::error,
+                       "emergency stop on '" + b.in[b.h[w.h].d->trigger_ports[0]].name +
+                           "': commands are not handled until the box is activated again");
         {
             std::lock_guard<std::mutex> lk(b.mu);
             auto& hr = b.h[w.h];
@@ -2459,9 +2617,16 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         {
             std::lock_guard<std::mutex> lk(b.mu);
             b.finishing = true;
+            std::optional<StopReason> stop;  // an effector: SAFE_STOP instead of ON_EOS, unless it stopped (§4.7)
+            if (b.eff && b.eff->drive && (!b.eff->stopped || b.eff->pending)) {
+                stop = b.eff->pending ? *b.eff->pending : StopReason::eos;
+                b.eff->stopped = true;
+                b.eff->pending.reset();
+                he = b.eff->safe_stop;
+            }
             if (he < b.h.size()) {  // a behavior block has none: it halted before (eval_block)
                 if (!b.has_handlers()) {
-                    why = "ON_EOS not called: the block has no instance (its restart failed)";
+                    why = std::string(b.eff ? "SAFE_STOP" : "ON_EOS") + " not called: the block has no instance (its restart failed)";
                 } else if (!ready(b, he)) {
                     for (const auto& u : b.h[he].d->uses)
                         if (!u.optional && !b.in[u.input].latest)
@@ -2471,6 +2636,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                     x.b = &b;
                     x.h = he;
                     x.eos_finish = true;
+                    x.stop = stop;
                     // §4.3: the current ROS time; in a lossless replay the last replayed data's
                     x.stamp = replay_lossless ? Time{replay_last_ns.load()} : clock->now();
                     x.latest.resize(b.in.size());
@@ -2495,7 +2661,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     // After ON_EOS returned (run(), outputs sent): the block ends
     void eos_block_done(BlockRt& b, bool ok, const std::string& error) {
         EosNotes n;
-        if (!ok) n.errors.push_back({&b, "ON_EOS threw: " + error});
+        if (!ok) n.errors.push_back({&b, std::string(b.eff ? "SAFE_STOP (eos)" : "ON_EOS") + " threw: " + error});
         {
             std::lock_guard<std::mutex> lk(eos_mu);
             end_block(b, n);
@@ -2863,7 +3029,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         for (auto& bp : blocks) {
             BlockRt& b = *bp;
             const auto& d = *b.desc;
-            const std::size_t n_data = d.kind == BlockKind::algorithm ? b.n_in : d.inputs.size();
+            const std::size_t n_data = runs_handlers(d.kind) ? b.n_in : d.inputs.size();
             b.in_connected.assign(n_data, 0);
             b.in_upstream.assign(n_data, std::nullopt);
             b.in_ended.assign(n_data, 1);
@@ -2922,7 +3088,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             for (const auto& h : d.handlers) has_data = has_data || h.kind == HandlerKind::data;
             bool has_res = false;
             for (const auto* r : b.res) has_res = has_res || r;
-            b.eos_always = d.kind != BlockKind::algorithm || !has_data || !d.calls.empty() || !d.serves.empty() ||
+            b.eos_always = !runs_handlers(d.kind) || !has_data || !d.calls.empty() || !d.serves.empty() ||
                            has_res || b.sync || b.bt;
         }
     }
@@ -3161,6 +3327,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 set_exec(b, nullptr);
         } else {
             if (b.inst) {  // the old instance may be broken, but may hold devices or files: let it release them
+                if (b.eff) safe_stop_now(b, StopReason::error);  // an effector stops its hardware first (§4.7)
                 lifecycle_one(b, HandlerKind::deactivate, nullptr);
                 lifecycle_one(b, HandlerKind::cleanup, nullptr);
             }
@@ -3336,6 +3503,40 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 }
             }
             if (changed) set_health(b, HealthSource::input, late.empty() ? Health::ok : Health::degraded, late);
+        }
+        return next;
+    }
+
+    // Effectors' WATCHDOG (§4.7), on the ROS clock like input_timeout: a command port that had a command since
+    // activate and none for its time stops the effector. Returns when to look again (steady time), if any is armed.
+    std::optional<SteadyTime> check_watchdogs() {
+        if (!sources_on || !dispatch) return std::nullopt;
+        const std::int64_t now_ros = clock->now().ns;
+        const SteadyTime now = Steady::now();
+        std::optional<SteadyTime> next;
+        for (auto& bp : blocks) {
+            BlockRt& b = *bp;
+            if (!b.eff) continue;
+            std::string late;
+            {
+                std::lock_guard<std::mutex> lk(b.mu);
+                if (b.ended || b.eff->stopped || !b.eff->drive) continue;  // a stopped one counts again after a command
+                for (auto& in : b.in) {
+                    if (!in.watchdog_ns || !in.wd_armed || in.upstream_ended) continue;
+                    const std::int64_t left = in.wd_last_ns + *in.watchdog_ns - now_ros;
+                    if (left < 0) {
+                        late = "no command on '" + in.name + "' for more than " +
+                               ms_text(static_cast<double>(*in.watchdog_ns)) + ": SAFE_STOP (watchdog)";
+                        break;
+                    }
+                    const SteadyTime t = now + std::max(std::chrono::nanoseconds(left + 1), std::chrono::nanoseconds(1000000));
+                    if (!next || t < *next) next = t;
+                }
+            }
+            if (late.empty()) continue;
+            b.eff->watchdog_trips.add();
+            set_health(b, HealthSource::actuator, Health::degraded, late);
+            post_safe_stop(b, StopReason::watchdog);
         }
         return next;
     }
@@ -3601,6 +3802,13 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         if (in.timeout_ns) {  // input_timeout (§5): the timer clears the health
             in.last_seen_ns = clock->now().ns;
             if (in.timed_out) kick_timer();
+        }
+        if (in.watchdog_ns) {  // an effector's WATCHDOG (§4.7): counts from its first command
+            in.wd_last_ns = clock->now().ns;
+            if (!in.wd_armed) {
+                in.wd_armed = true;
+                kick_timer();
+            }
         }
         if (in.trigger == Trigger::latest) {
             const bool had = in.latest.has_value();
@@ -4496,7 +4704,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             auto a = next_restart_event();
             auto b = check_inputs();
             auto c = check_sync_timeouts();
-            return earliest(earliest(a, b), c);
+            auto d = check_watchdogs();
+            return earliest(earliest(earliest(a, b), c), d);
         };
         std::optional<SteadyTime> extra = health_due();
         std::optional<SteadyTime> tick_due = earliest(process_ticks(Steady::now()), process_resource_taps(Steady::now()));
@@ -4801,6 +5010,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 continue;
             }
             if (b.is_driver() || !b.inst) continue;  // no instance: its restart failed (§5)
+            if (b.eff && kind == HandlerKind::deactivate) safe_stop_now(b, StopReason::deactivate);  // drained (§4.7)
             for (std::size_t k = 0; k < b.h.size(); ++k) {
                 if (b.h[k].d->kind != kind) continue;
                 Invocation inv;
@@ -5258,6 +5468,32 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         b.bt = std::move(bt);
     }
 
+    // An effector (§4.7): its SAFE_STOP, its watchdogs (the graph's override, zero: none), and whether it drives: not
+    // while the graph replays (an mcap driver) or is a job, unless the graph says actuate: true
+    void build_effector(BlockRt& b, const GraphSpec::Block* spec) {
+        b.eff = std::make_unique<EffectorRt>();
+        for (std::size_t k = 0; k < b.h.size(); ++k)
+            if (b.h[k].d->kind == HandlerKind::safe_stop) b.eff->safe_stop = k;
+        for (std::size_t i = 0; i < b.desc->inputs.size(); ++i) {
+            std::optional<Duration> d = b.desc->inputs[i].watchdog;
+            if (spec)
+                if (auto it = spec->watchdog.find(b.desc->inputs[i].name); it != spec->watchdog.end()) d = it->second;
+            if (d && *d > Duration::zero()) b.in[i].watchdog_ns = d->count();
+        }
+        std::string replay;
+        for (const auto& gb : g.blocks)
+            if (const auto* d = internal::descriptor_of(gb); d && d->mcap_player) {
+                replay = gb.name;
+                break;
+            }
+        const bool job = g.mode == Mode::job;
+        if ((replay.empty() && !job) || (spec && spec->actuate.value_or(false))) return;
+        b.eff->drive = false;
+        emit(Severity::info, "effector '" + b.name + "' does not drive: the graph " +
+                                 (!replay.empty() ? "replays (mcap driver '" + replay + "')" : std::string("is a job")) +
+                                 "; its commands are counted, not handled. actuate: true drives it (§4.7)");
+    }
+
     void build() {
         blocks.clear();
         for (std::size_t bi = 0; bi < model.desc.size(); ++bi) {
@@ -5285,7 +5521,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             }
             const bool writes = b->desc->kind == BlockKind::fs_plugin && !b->desc->handlers.empty();  // §4.8
             const bool behavior = b->desc->kind == BlockKind::behavior;  // §4.13: built as an algorithm, plus its tree
-            if (b->desc->kind == BlockKind::algorithm || writes || behavior) {
+            if (runs_handlers(b->desc->kind) || writes || behavior) {
                 const auto& d = *b->desc;
                 if (behavior) {
                     // its leaves are made at configure (TreeExec::configure)
@@ -5361,6 +5597,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                     }
                 }
             }
+            if (b->desc->kind == BlockKind::effector) build_effector(*b, spec);
             if (behavior && spec && spec->plan) build_tree(*b, *spec);
             if (b->desc->kind == BlockKind::ros_service_in) b->calls = std::vector<CallRt>(b->desc->calls.size());
             // A driver's PARAMS port, or a plugin's without write ports (§4.8): a latest input, no handler
@@ -5686,6 +5923,12 @@ Result Container::activate() {
                 in.timed_out = false;
                 in.upstream_ended = false;  // a new round (§4.3 EOS)
                 in.sync_last.reset();
+                in.wd_armed = false;  // an effector's watchdog waits for the first command again (§4.7)
+            }
+            if (bp->eff) {  // driving again; an emergency latch ends here (§4.7)
+                bp->eff->stopped = false;
+                bp->eff->latched = false;
+                bp->eff->pending.reset();
             }
             if (bp->sync) {
                 bp->sync->formed = false;
@@ -5696,6 +5939,7 @@ Result Container::activate() {
         for (auto& bp : c.blocks) {
             c.set_health(*bp, HealthSource::input, Health::ok, {});
             c.set_health(*bp, HealthSource::ticks, Health::ok, {});
+            c.set_health(*bp, HealthSource::actuator, Health::ok, {});
             if (bp->bt) {  // per activation (§4.13)
                 bp->bt->overflow_warned = false;
                 bp->bt->bad_status_warned = false;
@@ -6577,6 +6821,19 @@ BoxStats Container::stats() const {
                 box_worst_message = "block '" + bp->name + "': " + bh.message;
             }
             s.health.push_back(std::move(bh));
+        }
+        if (bp->eff) {  // §4.7
+            EffectorStats es;
+            es.block = bp->name;
+            {
+                std::lock_guard<std::mutex> bl(bp->mu);
+                es.drives = bp->eff->drive;
+                es.latched = bp->eff->latched;
+            }
+            for (std::size_t r = 0; r < kStopReasons; ++r) es.safe_stops[r] = bp->eff->safe_stops[r].get();
+            es.suppressed = bp->eff->suppressed.get();
+            es.watchdog_trips = bp->eff->watchdog_trips.get();
+            s.effectors.push_back(std::move(es));
         }
         if (bp->is_driver()) continue;
         for (std::size_t i = 0; i < bp->in.size(); ++i) {

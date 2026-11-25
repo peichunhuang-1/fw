@@ -75,6 +75,7 @@ export const isBtBlock = (b: ManifestBlock) => b.bt_kind !== undefined && b.bt_k
 const GRAPH_KEY: Record<string, string> = {
   algorithm: "algorithm",
   driver: "driver",
+  effector: "effector",
   ros_input: "ros",
   ros_output: "ros",
   ros_service_in: "ros",

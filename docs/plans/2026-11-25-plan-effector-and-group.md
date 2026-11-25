@@ -1,13 +1,13 @@
 # 設計草稿：effector 與控制迴圈 group
 
-> 狀態：草稿，2026-11-25，branch `feat/effector`。定案後規則寫回 §4.7（effector）、§4.3（group），本檔改為實作計畫。
+> 狀態：2026-11-25，branch `feat/effector`。第一期（effector 核心）已實作，規則寫回 [§4.7](framework/04-07-drivers.md#effector致動器2026-11-25)；第二期（group、sampler）定案後寫回 §4.3。
 > 緣由：§6 末的 TODO「effector（致動器）」。討論後的方向：effector 只有輸入、偏向 algorithm；回授由 driver 送出；共用硬體連線用資源；回授 → 計算 → 控制 → 致動依序執行、固定頻率，以 group 表達。
 
 ## 0. 分期
 
 | 期 | 內容 | 依賴 |
 |---|---|---|
-| 一 | effector 型別：只有輸入、`SAFE_STOP`、watchdog、緊急停止、重播 / job 不驅動、編輯器與 manifest 的 kind | 無 |
+| 一 | effector 型別：只有輸入、`SAFE_STOP`、watchdog、緊急停止、重播 / job 不驅動、編輯器與 manifest 的 kind（**已實作**） | 無 |
 | 二 | group 與 sampler：同框的一串 block 依序、固定頻率執行，抖動警示 | 一（effector 是 group 的終點，但 group 不限於 effector） |
 | 三 | 介面：編輯器可新增 effector、sampler、group（比照 New block 的問答），畫面與 details 面板 | 一、二的核心驗證完 |
 
@@ -30,23 +30,22 @@
 ```cpp
 class Wheels {
 public:
-    void on_cmd(const fw::Msg<geometry_msgs::msg::Twist>& cmd, fw::Use<SerialBus> bus);  // 送給馬達
-    bool on_estop(const fw::Msg<std_msgs::msg::Bool>& e);                                // true：緊急停止
-    void safe_stop(fw::StopReason why, fw::Use<SerialBus> bus);                          // 送零速度、煞車
+    void on_cmd(const geometry_msgs::msg::Twist& cmd, fw::Write<SerialBus> bus);  // 送給馬達
+    bool on_estop(const std_msgs::msg::Bool& e);                                  // true：緊急停止
+    void safe_stop(fw::StopReason why, fw::Write<SerialBus> bus);                 // 送零速度、煞車
 };
 FW_REGISTER_EFFECTOR_CLASS(Wheels,
-    INPUTS(("cmd", geometry_msgs::msg::Twist), ("estop", std_msgs::msg::Bool)),
-    RESOURCES(("bus", SerialBus)),
-    ON(cmd, &Wheels::on_cmd, USES(bus)),
-    ON_EMERGENCY(estop, &Wheels::on_estop),
-    SAFE_STOP(&Wheels::safe_stop, USES(bus)),
-    WATCHDOG(cmd, 200ms),
-    PARAMS(WheelParams));
+    RESOURCES(("bus", SerialBus, write)),
+    ON(("cmd", geometry_msgs::msg::Twist, trigger), &Wheels::on_cmd, USES("bus")),
+    ON_EMERGENCY(("estop", std_msgs::msg::Bool, trigger), &Wheels::on_estop),
+    SAFE_STOP(&Wheels::safe_stop, USES("bus")),
+    WATCHDOG("cmd", 200ms));
 ```
 
 - 只有類別形式（硬體 handle 是狀態）；沒有函式形式的 `FW_REGISTER_EFFECTOR`
+- 實作時修正（2026-11-25）：`ON` 在子句裡宣告自己的埠，`INPUTS` 只放 latest（與 algorithm 的多處理函式形式相同）；參數照 algorithm，以 FW_PARAMS 型別的 latest 輸入加 `USES`，不用 driver 的 `PARAMS`；只有一個命令處理函式時也可用 `INPUTS` 加 `operator()`
 - **編譯期錯誤**：`OUTPUTS`、`EMITS`、`CALLS`、`SERVES`、`PERIOD` / `ON_PERIOD`、`ON_SYNC`；沒有 `SAFE_STOP`
-- 可用：`INPUTS`、`ON`、`RESOURCES`（共用硬體連線，見 1.6）、`PARAMS`、`ON_CONFIGURE` / `ON_ACTIVATE` / `ON_DEACTIVATE` / `ON_CLEANUP`、`OPTIONS(THREADS(n))`
+- 可用：`INPUTS`、`ON`、`RESOURCES`（共用硬體連線，見 1.6）、`ON_CONFIGURE` / `ON_ACTIVATE` / `ON_DEACTIVATE` / `ON_CLEANUP`、`OPTIONS(THREADS(n))`
 - `BlockKind::effector`；處理函式在框的 worker 上執行，排程、佇列、統計與 algorithm 相同。ABI 升到 11
 
 ### 1.3 `SAFE_STOP`
@@ -61,7 +60,13 @@ FW_REGISTER_EFFECTOR_CLASS(Wheels,
 | 緊急停止 | error，**鎖住**：之後的命令不呼叫，直到重新 activate（2026-11-25 定案） |
 | 輸入全部 EOS | 結束（effector 沒有 `ON_EOS`） |
 
-- `SAFE_STOP` 本身拋例外：記錄 error、框轉入 error（安全停止失敗不能靜默）
+- `SAFE_STOP` 本身拋例外：記錄 error、block 的健康來源 `actuator` 轉入 error（安全停止失敗不能靜默；之後依 `on_error`）
+- 實作時補定（2026-11-25）：
+  - `SAFE_STOP` 可能在第一筆命令前被呼叫，USES 的 latest 輸入必須是 `fw::Optional`（編譯期檢查，同 `ON_HALTED`）
+  - `on_error: restart` 重建實例前，以舊實例呼叫 `SAFE_STOP(error)`；restart 不解除緊急停止的鎖
+  - 待執行的 `SAFE_STOP` 不等 restart 的 backoff
+  - `ON_EMERGENCY` 本身拋例外視同命令處理函式拋例外：`SAFE_STOP(error)`，不鎖住
+  - 緊急停止時即使已因 watchdog 停止，仍呼叫一次 `SAFE_STOP(emergency)`（可能要上煞車）；已鎖住時不再呼叫
 - 與命令處理函式互斥（同一實例的處理函式本來就依序），所以 `SAFE_STOP` 不會與 `on_cmd` 同時寫硬體
 - 行程當掉時框架無法呼叫：文件寫明硬體端仍要有自己的逾時（馬達驅動器的 watchdog）
 
@@ -189,7 +194,7 @@ groups:
 
 - `--kind effector`：`--input <port>=<type>:<role>`（只有 trigger / latest）、`--emergency <port>=<type>`、`--watchdog <port>=<duration>`、`--resource`、PARAMS；產生 `FW_REGISTER_EFFECTOR_CLASS` 的骨架，含空的 `safe_stop` 與註解（「送零速度、煞車」）。不接受 `--output`、`--period`
 - `--kind sampler`：`--output`、`--resource`、PARAMS、`--period`（產生 `PERIOD`）、`--class`；產生 `FW_REGISTER_SAMPLER(_CLASS)` 的骨架
-- 放在 `effectors/<name>/`、`samplers/<name>/`，還是沿用 `algorithms/`、`drivers/`：實作第一期時決定（影響 package 掃描與 manifest）
+- 放在 `effectors/`（2026-11-25 第一期定：`fw_add_blocks()` 收集 `effectors/`，比照每種 block 一個資料夾）；sampler 在第二期同樣加 `samplers/`
 
 ### 3.2 New block 的問答
 

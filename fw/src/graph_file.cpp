@@ -210,12 +210,13 @@ private:
             b.name = name;
             written_at("block:" + name, v);
             b.box = box;
-            const auto items = entries(v, what, {"algorithm", "driver", "ros", "tree", "transport", "threads", "queue",
-                                                 "max_wait", "topics", "service", "file", "on_error",
-                                                 "restart_backoff", "max_restarts", "restart_window", "input_timeout", "init", "op"});
+            const auto items = entries(v, what, {"algorithm", "driver", "effector", "ros", "tree", "transport", "threads",
+                                                 "queue", "max_wait", "topics", "service", "file", "on_error",
+                                                 "restart_backoff", "max_restarts", "restart_window", "input_timeout", "init", "op",
+                                                 "watchdog", "actuate"});
             int kinds = 0;
             for (const auto& [k, x] : items) {
-                if (k == "algorithm" || k == "driver" || k == "ros" || k == "tree" || k == "transport") {
+                if (k == "algorithm" || k == "driver" || k == "effector" || k == "ros" || k == "tree" || k == "transport") {
                     ++kinds;
                     if (k == "transport") {
                         error(x, "transport blocks (gRPC / WebSocket) are not implemented yet");
@@ -264,10 +265,21 @@ private:
                         if (auto iv = boolean(i, what + " init '" + port + "'")) b.init[port] = *iv;
                 } else if (k == "op") {
                     if (auto s = scalar(x, what + " op")) b.op = *s;
+                } else if (k == "watchdog") {  // an effector's command ports (§4.7); 0: none
+                    for (const auto& [port, t] : entries(x, what + " watchdog", all_keys(x))) {
+                        if (t.IsScalar() && t.Scalar() == "0") {
+                            b.watchdog[port] = Duration::zero();
+                        } else if (auto d = duration(t, what + " watchdog '" + port + "'")) {
+                            b.watchdog[port] = *d;
+                        }
+                    }
+                } else if (k == "actuate") {  // an effector drives during a replay or job (§4.7)
+                    if (auto a = boolean(x, what + " actuate")) b.actuate = *a;
                 }
             }
             if (kinds != 1) {
-                error(v, what + " names its kind once: algorithm: <type>, driver: <type>, ros: <type> or tree: <file>");
+                error(v, what + " names its kind once: algorithm: <type>, driver: <type>, effector: <type>, ros: <type> or "
+                                "tree: <file>");
                 continue;
             }
             if (b.kind == "tree" && v["queue"])

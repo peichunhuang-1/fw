@@ -417,6 +417,7 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
                 for (auto c : callers_of(b, 0)) endw.push_back(c);
                 continue;
             case BlockKind::algorithm:
+            case BlockKind::effector:  // ends like an algorithm; SAFE_STOP runs in place of ON_EOS (§4.7)
             case BlockKind::behavior:  // ends like an algorithm: its trigger / sync inputs (§4.13; wake is latest)
                 break;
         }
@@ -614,10 +615,13 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
                                                  "' is a BT algorithm; it goes in a tree file (graphs/trees/*.tree.yaml), "
                                                  "not in the graph (§4.13)");
         if (d && !blk.kind.empty() && d->kind != BlockKind::behavior) {  // the graph file's kind key (appendix B)
-            const char* actual = d->kind == BlockKind::algorithm ? "algorithm" : d->kind == BlockKind::driver ? "driver" : "ros";
+            const char* actual = d->kind == BlockKind::algorithm  ? "algorithm"
+                                 : d->kind == BlockKind::driver  ? "driver"
+                                 : d->kind == BlockKind::effector ? "effector"
+                                                                  : "ros";
             if (blk.kind != actual)
                 report.error(at_block(blk.name), "block '" + blk.name + "': '" + blk.type + "' is " +
-                                        (d->kind == BlockKind::algorithm ? "an " : "a ") +
+                                        (runs_handlers(d->kind) ? "an " : "a ") +
                                         (std::string(actual) == "ros" ? "ROS boundary block" : actual) + "; write '" +
                                         actual + ": " + blk.type + "'");
         }
@@ -1020,7 +1024,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 report.error(at_block(blk.name), "block '" + blk.name + "': on_error: restart cannot rebuild a block that declares "
                                         "RESTART_PROCESS in its process; use stop_box or report (a cleanup of its box restarts "
                                         "the process)");
-            if (d.kind != BlockKind::algorithm && d.kind != BlockKind::driver && d.kind != BlockKind::behavior)
+            if (!runs_handlers(d.kind) && d.kind != BlockKind::driver && d.kind != BlockKind::behavior)
                 report.error(at_block(blk.name), "block '" + blk.name + "': on_error: restart applies to algorithms and drivers; "
                                         "a ROS boundary block has nothing to rebuild (use stop_box or report)");
         } else if (blk.restart_backoff || blk.max_restarts || blk.restart_window) {
@@ -1034,6 +1038,40 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                                         "trigger or sync input");
             if (t <= Duration::zero())
                 report.error(at_block(blk.name), "block '" + blk.name + "': input_timeout on '" + port + "' must be positive");
+        }
+        // Effectors (§4.7): watchdog overrides, actuate, and whether it drives in this graph
+        if (d.kind != BlockKind::effector) {
+            if (!blk.watchdog.empty())
+                report.error(at_block(blk.name), "block '" + blk.name + "': watchdog applies to effectors (§4.7)");
+            if (blk.actuate)
+                report.error(at_block(blk.name), "block '" + blk.name + "': actuate applies to effectors (§4.7)");
+        } else {
+            for (const auto& [port, t] : blk.watchdog) {
+                const auto in = find_input(d, port);
+                bool command = in && d.inputs[*in].trigger == Trigger::trigger;
+                for (const auto& h : d.handlers)
+                    if (in && h.emergency && !h.trigger_ports.empty() && h.trigger_ports[0] == *in) command = false;
+                if (!command)
+                    report.error(at_block(blk.name), "block '" + blk.name + "': watchdog on '" + port + "', which is not a "
+                                            "command port of '" + d.name + "' (a trigger input other than ON_EMERGENCY's)");
+                if (t < Duration::zero())
+                    report.error(at_block(blk.name), "block '" + blk.name + "': watchdog on '" + port +
+                                            "' is negative (0: no watchdog)");
+            }
+            if (!blk.actuate.value_or(false)) {
+                std::string why = g.mode == Mode::job ? "the graph is a job" : "";
+                for (std::size_t r = 0; r < m.desc.size() && why.empty(); ++r)
+                    if (m.desc[r]->mcap_player) why = "the graph replays (mcap driver '" + g.blocks[r].name + "')";
+                if (!why.empty())
+                {
+                    Diagnostic note;
+                    note.severity = Severity::info;
+                    note.message = "effector '" + blk.name + "' does not drive: " + why +
+                                   "; its commands are counted, not handled. actuate: true drives it (§4.7)";
+                    note.where = at_block(blk.name);
+                    report.add(std::move(note));
+                }
+            }
         }
         if (!port_names_checked.insert(d.name).second) continue;
         auto check_port = [&](const std::string& port) {

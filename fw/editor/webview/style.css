@@ -119,6 +119,7 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
    runs into it; out of the flow, so the node keeps its size and the auto layout places it as before */
 .block-kind-algorithm { --kind: var(--vscode-charts-blue, #1a85ff); }
 .block-kind-driver { --kind: var(--vscode-charts-orange, #d18616); }
+.block-kind-effector { --kind: var(--vscode-terminal-ansiCyan, #0598bc); }  /* drives hardware (§4.7) */
 .block-kind-ros { --kind: var(--vscode-charts-yellow, #cca700); }
 .block-kind-transport { --kind: var(--vscode-descriptionForeground); }
 .block-kind-tree { --kind: var(--vscode-charts-purple, #652d90); }

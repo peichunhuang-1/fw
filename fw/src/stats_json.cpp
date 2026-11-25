@@ -120,6 +120,12 @@ std::string stats_json(const BoxStats& b) {
             }))
             .num("restarts", h.restarts).ns("restart_time", h.restart_time).done();
     }));
+    o.raw("effectors", list(b.effectors, [](const EffectorStats& e) {  // §4.7
+        Obj stops;
+        for (std::size_t r = 0; r < kStopReasons; ++r) stops.num(to_string(static_cast<StopReason>(r)), e.safe_stops[r]);
+        return Obj().str("block", e.block).flag("drives", e.drives).flag("latched", e.latched).raw("safe_stops", stops.done())
+            .num("suppressed", e.suppressed).num("watchdog_trips", e.watchdog_trips).done();
+    }));
     o.raw("outputs", list(b.outputs, [](const OutputStats& p) {
         return Obj().str("block", p.block).str("port", p.port).num("sent", p.sent).raw("age", latency(p.age))
             .num("stamp_in_future", p.stamp_in_future).done();
