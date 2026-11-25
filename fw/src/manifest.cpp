@@ -123,6 +123,7 @@ const char* kind_name(BlockKind k) {
         case BlockKind::resource: return "resource";
         case BlockKind::behavior: return "behavior";
         case BlockKind::effector: return "effector";
+        case BlockKind::sampler: return "sampler";
     }
     return "?";
 }

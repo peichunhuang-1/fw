@@ -14,6 +14,7 @@ demo/
 ├── drivers/<name>/                drivers
 ├── algorithms/                    algorithms; subfolders may be arranged freely
 ├── effectors/                     effectors (motors, arms and other actuators); subfolders may be arranged freely
+├── samplers/                      samplers (sources taking one sample a period; a control-loop group starts with them)
 ├── types/, params/                custom types, parameter structs
 ├── filesystem/plugins/            custom file plugins
 ├── config/  bags/  data/          the folders of config://, bags:// and data://
@@ -22,7 +23,7 @@ demo/
 └── .fw/                           pending parameters, history and run output (not version-controlled)
 ```
 
-`fw_add_blocks()` in `CMakeLists.txt` collects every `.cpp` under `drivers/`, `algorithms/`, `effectors/`, `types/`, `params/` and `filesystem/plugins/` and compiles them into one shared library. Consequently:
+`fw_add_blocks()` in `CMakeLists.txt` collects every `.cpp` under `drivers/`, `algorithms/`, `effectors/`, `samplers/`, `types/`, `params/` and `filesystem/plugins/` and compiles them into one shared library. Consequently:
 
 - Adding a `.cpp` requires no CMake change.
 - All files are compiled into the same library, so put handler functions in an anonymous `namespace`; otherwise functions with the same name in different files collide.

@@ -14,6 +14,7 @@ demo/
 ├── drivers/<name>/                driver
 ├── algorithms/                    algorithm，子資料夾可自由安排
 ├── effectors/                     effector（馬達、手臂等致動器），子資料夾可自由安排
+├── samplers/                      sampler（每週期取一筆的來源，控制迴圈 group 的起點）
 ├── types/, params/                自訂型別、參數結構
 ├── filesystem/plugins/            自訂的檔案 plugin
 ├── config/  bags/  data/          config://、bags://、data:// 對應的資料夾
@@ -22,7 +23,7 @@ demo/
 └── .fw/                           待確認的參數、歷史紀錄與執行輸出（不進版本控制）
 ```
 
-`CMakeLists.txt` 裡的 `fw_add_blocks()` 會自動收集 `drivers/`、`algorithms/`、`effectors/`、`types/`、`params/`、`filesystem/plugins/` 之下所有的 `.cpp`，編成一個動態函式庫。因此：
+`CMakeLists.txt` 裡的 `fw_add_blocks()` 會自動收集 `drivers/`、`algorithms/`、`effectors/`、`samplers/`、`types/`、`params/`、`filesystem/plugins/` 之下所有的 `.cpp`，編成一個動態函式庫。因此：
 
 - 新增 `.cpp` 不需要修改 CMake。
 - 所有檔案編進同一個函式庫，處理函式應放在匿名 `namespace` 內，以免不同檔案的同名函式互相衝突。

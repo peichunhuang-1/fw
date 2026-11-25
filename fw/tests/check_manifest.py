@@ -27,10 +27,10 @@ m = json.loads(raw)
 check(m["fw_manifest"] == 1 and m["package"] == "fw_sample", "header")
 check(m["abi"]["version"] == 11 and m["abi"]["arch"] in ("arm64", "amd64"), "abi")
 lib_name = os.path.basename(lib)
-check(m["libraries"] == [{"path": "lib/fw_sample/" + lib_name, "blocks": ["Arm", "Planner", "positive", "scale", "tally", "ticker"]}],
+check(m["libraries"] == [{"path": "lib/fw_sample/" + lib_name, "blocks": ["Arm", "Planner", "encoder", "positive", "scale", "tally", "ticker"]}],
       "libraries: %s" % m["libraries"])
 blocks = {b["name"]: b for b in m["blocks"]}
-check([b["name"] for b in m["blocks"]] == ["Arm", "Planner", "positive", "scale", "tally", "ticker"], "blocks sorted by name")
+check([b["name"] for b in m["blocks"]] == ["Arm", "Planner", "encoder", "positive", "scale", "tally", "ticker"], "blocks sorted by name")
 
 # A plain function block
 s = blocks["scale"]
@@ -89,6 +89,13 @@ ah = {x["name"]: x for x in a["handlers"]}
 check(ah["on_joint"]["kind"] == "data" and not ah["on_joint"]["emergency"], "Arm on_joint")
 check(ah["on_estop"]["kind"] == "data" and ah["on_estop"]["emergency"] and ah["on_estop"]["triggers"] == ["estop"], "Arm on_estop")
 check(ah["safe_stop"]["kind"] == "safe_stop" and ah["safe_stop"]["triggers"] == [], "Arm safe_stop")
+
+# A sampler (§4.3 groups), collected from samplers/
+e = blocks["encoder"]
+check(e["kind"] == "sampler" and e["source"]["file"] == "samplers/encoder/encoder.cpp" and e["inputs"] == []
+      and [o["name"] for o in e["outputs"]] == ["angle"], "encoder: %s" % e["kind"])
+check(len(e["handlers"]) == 1 and e["handlers"][0]["kind"] == "period"
+      and e["handlers"][0]["period"] == {"period_ns": 5000000, "catchup": False}, "encoder handler: %s" % e["handlers"])
 
 # Port types
 types = {x["name"]: x for x in m["types"]}

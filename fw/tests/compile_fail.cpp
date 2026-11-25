@@ -355,3 +355,26 @@ FW_REGISTER_EFFECTOR_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd),
 #elif defined(CASE_effector_sync)
 FW_REGISTER_EFFECTOR_CLASS(EffCases, INPUTS(("a", int, sync), ("b", int, sync)), SAFE_STOP(&EffCases::stop));
 #endif
+
+// Samplers (§4.3 groups)
+void samp(fw::SampleContext&, const int&) {}
+void samp_plain(fw::SampleContext&) {}
+void samp_no_ctx(const int&) {}
+struct SampCases {
+    void sample(fw::SampleContext&) {}
+    void on_x(const int&) {}
+    void operator()(const int&) {}
+};
+#if defined(CASE_sampler_trigger_input)
+FW_REGISTER_SAMPLER(samp, INPUTS(("a", int, trigger)), OUTPUTS(("o", int)));
+#elif defined(CASE_sampler_no_outputs)
+FW_REGISTER_SAMPLER(samp_plain);
+#elif defined(CASE_sampler_on_clause)
+FW_REGISTER_SAMPLER_CLASS(SampCases, OUTPUTS(("o", int)), ON_SAMPLE(&SampCases::sample), ON(("x", int, trigger), &SampCases::on_x));
+#elif defined(CASE_sampler_no_context)
+FW_REGISTER_SAMPLER(samp_no_ctx, INPUTS(("a", int, latest)), OUTPUTS(("o", int)));
+#elif defined(CASE_sampler_class_no_on_sample)
+FW_REGISTER_SAMPLER_CLASS(SampCases, OUTPUTS(("o", int)));
+#elif defined(CASE_on_sample_in_algorithm)
+FW_REGISTER_ALGORITHM_CLASS(SampCases, INPUTS(("x", int, trigger)), ON_SAMPLE(&SampCases::sample));
+#endif

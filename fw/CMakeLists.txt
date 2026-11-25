@@ -312,6 +312,9 @@ if(BUILD_TESTING)
   add_executable(test_eos_fuzz tests/test_eos_fuzz.cpp)  # random graphs (EOS audit of 2026-11-13)
   target_link_libraries(test_eos_fuzz PRIVATE fw_graph)  # fw_graph: tree files
   add_test(NAME eos_fuzz COMMAND test_eos_fuzz)
+  add_executable(test_group tests/test_group.cpp)  # §4.3 groups
+  target_link_libraries(test_group PRIVATE fw_core)
+  add_test(NAME group COMMAND test_group)
   add_executable(test_effector tests/test_effector.cpp)  # §4.7
   target_link_libraries(test_effector PRIVATE fw_core)
   add_test(NAME effector COMMAND test_effector)
@@ -512,6 +515,12 @@ if(BUILD_TESTING)
   fw_compile_fail(watchdog_latest "WATCHDOG watches a trigger port")
   fw_compile_fail(watchdog_unknown "WATCHDOG names a port that does not exist")
   fw_compile_fail(effector_sync "an effector's inputs are trigger or latest")
+  fw_compile_fail(sampler_trigger_input "a sampler's inputs are latest")
+  fw_compile_fail(sampler_no_outputs "a sampler declares OUTPUTS")
+  fw_compile_fail(sampler_on_clause "its period starts it, so ON, ON_SYNC, ON_PERIOD, ON_EOS, CALLS and SERVES are not for samplers")
+  fw_compile_fail(sampler_no_context "a sampler takes fw::SampleContext& first")
+  fw_compile_fail(sampler_class_no_on_sample "a sampler class declares ON_SAMPLE")
+  fw_compile_fail(on_sample_in_algorithm "ON_SAMPLE belongs to samplers")
 
   # .msg types (§4.5): built only with ROS 2
   if(rclcpp_lifecycle_FOUND)

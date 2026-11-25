@@ -1,6 +1,7 @@
 #include "fw/graph_file.hpp"
 #include "fw/param_file.hpp"
 
+#include <cstdlib>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -54,7 +55,7 @@ public:
         bool has_version = false, has_distro = false, has_boxes = false;
         for (const auto& [k, v] : entries(root, "the graph",
                                           {"version", "ros_distro", "use_sim_time", "mode", "cores", "boxes", "edges",
-                                           "taps", "resources"})) {
+                                           "taps", "resources", "groups"})) {
             if (k == "version") {
                 has_version = true;
                 if (auto n = integer(v, "version")) {
@@ -82,6 +83,8 @@ public:
                 taps(v, gf.spec);
             } else if (k == "resources") {
                 error(v, "resources are declared in their box (boxes: <box>: resources:, §4.4)");
+            } else if (k == "groups") {
+                groups(v, gf.spec);
             }
         }
         if (!has_version) error(root, "version is required (version: 1)");
@@ -210,13 +213,14 @@ private:
             b.name = name;
             written_at("block:" + name, v);
             b.box = box;
-            const auto items = entries(v, what, {"algorithm", "driver", "effector", "ros", "tree", "transport", "threads",
+            const auto items = entries(v, what, {"algorithm", "driver", "effector", "sampler", "ros", "tree", "transport", "threads",
                                                  "queue", "max_wait", "topics", "service", "file", "on_error",
                                                  "restart_backoff", "max_restarts", "restart_window", "input_timeout", "init", "op",
-                                                 "watchdog", "actuate"});
+                                                 "watchdog", "actuate", "period"});
             int kinds = 0;
             for (const auto& [k, x] : items) {
-                if (k == "algorithm" || k == "driver" || k == "effector" || k == "ros" || k == "tree" || k == "transport") {
+                if (k == "algorithm" || k == "driver" || k == "effector" || k == "sampler" || k == "ros" || k == "tree" ||
+                    k == "transport") {
                     ++kinds;
                     if (k == "transport") {
                         error(x, "transport blocks (gRPC / WebSocket) are not implemented yet");
@@ -275,11 +279,13 @@ private:
                     }
                 } else if (k == "actuate") {  // an effector drives during a replay or job (§4.7)
                     if (auto a = boolean(x, what + " actuate")) b.actuate = *a;
+                } else if (k == "period") {  // a sampler outside a group (§4.3 groups)
+                    if (auto d = duration(x, what + " period")) b.period = *d;
                 }
             }
             if (kinds != 1) {
-                error(v, what + " names its kind once: algorithm: <type>, driver: <type>, effector: <type>, ros: <type> or "
-                                "tree: <file>");
+                error(v, what + " names its kind once: algorithm: <type>, driver: <type>, effector: <type>, sampler: <type>, "
+                                "ros: <type> or tree: <file>");
                 continue;
             }
             if (b.kind == "tree" && v["queue"])
@@ -312,6 +318,49 @@ private:
                 else service(x, what, b);
             }
             g.blocks.push_back(std::move(b));
+        }
+    }
+
+    // Control-loop groups (§4.3 groups): name -> { period, blocks, jitter_warn, rt_priority, cpu }
+    void groups(const YAML::Node& n, GraphSpec& g) {
+        for (const auto& [name, v] : entries(n, "groups", all_keys(n))) {
+            const std::string what = "group '" + name + "'";
+            GraphSpec::Group gr;
+            gr.name = name;
+            bool has_period = false, has_blocks = false;
+            for (const auto& [k, x] : entries(v, what, {"period", "blocks", "jitter_warn", "rt_priority", "cpu"})) {
+                if (k == "period") {
+                    if (auto d = duration(x, what + " period")) {
+                        has_period = true;
+                        gr.period = *d;
+                        if (*d <= Duration::zero()) error(x, what + " period must be greater than 0");
+                    }
+                } else if (k == "blocks") {
+                    has_blocks = true;
+                    if (!x.IsSequence()) {
+                        error(x, what + " blocks is a list of block names, e.g. [encoder, pid, motor]");
+                        continue;
+                    }
+                    for (const auto& b : x)
+                        if (auto s = scalar(b, what + " blocks")) gr.blocks.push_back(*s);
+                } else if (k == "jitter_warn") {  // 10% (or 10): a part of the period
+                    std::string t = x.IsScalar() ? x.Scalar() : std::string();
+                    if (!t.empty() && t.back() == '%') t.pop_back();
+                    char* end = nullptr;
+                    const double pct = t.empty() ? -1 : std::strtod(t.c_str(), &end);
+                    if (t.empty() || *end != '\0' || pct <= 0 || pct > 100)
+                        error(x, what + " jitter_warn is a part of the period, more than 0% and at most 100%, e.g. 10%");
+                    else
+                        gr.jitter_warn = pct / 100.0;
+                } else if (k == "rt_priority") {
+                    if (auto i = integer(x, what + " rt_priority", 1, 99)) gr.rt_priority = static_cast<int>(*i);
+                } else if (k == "cpu") {
+                    if (auto i = integer(x, what + " cpu", 0)) gr.cpu = static_cast<int>(*i);
+                }
+            }
+            if (!has_period) error(v, what + " needs a period (e.g. period: 2ms)");
+            if (!has_blocks || gr.blocks.empty()) error(v, what + " needs blocks: the samplers and blocks it runs");
+            g.groups.push_back(std::move(gr));
         }
     }
 

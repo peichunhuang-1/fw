@@ -227,7 +227,7 @@ TEST_CASE(thread_budget_at_load) {
     g.box("b").workers = 2;
     g.add("p", "Par", "a").add("q", "Lazy3", "b");
     const auto r = report(g);
-    CHECK(has(r.warnings, "box 'a' needs 7 threads (workers + THREADS - 1 of its blocks), more than the 6 cores of the target machine"));
+    CHECK(has(r.warnings, "box 'a' needs 7 threads (workers + THREADS - 1 of its blocks + one per group), more than the 6 cores of the target machine"));
     CHECK(has(r.warnings, "the boxes need 10 threads together, more than the 6 cores of the target machine"));
     g.cores = 16;
     for (const auto& w : report(g).warnings) CHECK(w.find("cores") == std::string::npos);

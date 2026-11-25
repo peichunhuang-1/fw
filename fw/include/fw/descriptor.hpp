@@ -37,7 +37,7 @@ namespace fw {
 // 5: filesystem plugins, parameters (M4); 6: plugin PARAMS / ONE_INSTANCE, resource serialization (M4 S9);
 // 7: sync groups, generic ports (M5); 8: behavior tree leaves, enums (M8); 9: BtTrace.ticked (M9);
 // 10: the C++ spelling and file of registered port types (M6 / M8 supplement); 11: effectors (§4.7: SAFE_STOP,
-// WATCHDOG, ON_EMERGENCY). Raise FW_ABI_VERSION above, not this
+// WATCHDOG, ON_EMERGENCY) and samplers (§4.3 groups). Raise FW_ABI_VERSION above, not this
 inline constexpr std::uint32_t kAbiVersion = FW_ABI_VERSION;
 
 #if defined(__aarch64__)
@@ -317,6 +317,7 @@ struct Invocation {
     // Effectors (§4.7): SAFE_STOP's reason, and what an ON_EMERGENCY handler returned (true: stop and latch)
     StopReason stop_reason = StopReason::deactivate;
     bool stop = false;
+    bool eos = false;  // a sampler called ctx.eos(): its data ended (§4.3 groups)
 };
 
 class BlockInstance {
@@ -333,11 +334,15 @@ public:
 // resource: a box's shared resource (§4.4), made from the graph's resources; its one output is the version port.
 // behavior: a behavior block (§4.13), its descriptor made at load time from its tree file's interface (never registered)
 // effector: an actuator (§4.7): inputs only, run like an algorithm, with SAFE_STOP, WATCHDOG and ON_EMERGENCY
+// sampler: a source called once per period (§4.3 groups): by its group, or outside one on the PERIOD timer; it takes
+// one sample, emits it and returns
 enum class BlockKind { algorithm, driver, ros_input, ros_output, ros_service_in, ros_service_out, fs_plugin, resource, behavior,
-                       effector };
+                       effector, sampler };
 
-// Blocks whose handlers the box schedules on its workers from their queues: algorithms and effectors (§4.7)
-inline bool runs_handlers(BlockKind k) { return k == BlockKind::algorithm || k == BlockKind::effector; }
+// Blocks whose handlers the box runs on its workers (or a group's thread): algorithms, effectors (§4.7), samplers
+inline bool runs_handlers(BlockKind k) {
+    return k == BlockKind::algorithm || k == BlockKind::effector || k == BlockKind::sampler;
+}
 
 // BT algorithms (§4.13) are algorithms that only a tree uses: action (ON_TICK), stateful (ON_START / ON_RUNNING /
 // ON_HALTED), condition (ON_TICK, no outputs). none: an ordinary block, for the graph only.

@@ -443,6 +443,8 @@ template <HandlerKind K, class Fn, class U, class E> struct BtClause { Fn fn; co
 template <class Fn, class U> struct SafeStopClause { Fn fn; const char* fn_name; };
 template <class Port, class Fn, class U> struct EmergencyClause { Port port; Fn fn; const char* fn_name; };
 template <class Name> struct WatchdogClause { using name_t = Name; Duration d; };
+// ON_SAMPLE(&Cls::fn, USES(...)): a sampler class's handler (fw/sampler.hpp, §4.3 groups)
+template <class Fn, class U> struct SampleClause { Fn fn; const char* fn_name; };
 
 inline void apply_h(std::optional<MaxWait>& mw, bool&, MaxWaitOpt o) { mw = o.w; }
 inline void apply_h(std::optional<MaxWait>&, bool& c, catchup_t) { c = true; }
@@ -606,6 +608,8 @@ template <class T> struct is_emergency : std::false_type {};
 template <class P, class F, class U> struct is_emergency<EmergencyClause<P, F, U>> : std::true_type {};
 template <class T> struct is_watchdog : std::false_type {};
 template <class N> struct is_watchdog<WatchdogClause<N>> : std::true_type {};
+template <class T> struct is_sample : std::false_type {};
+template <class F, class U> struct is_sample<SampleClause<F, U>> : std::true_type {};
 template <class C> using is_bt_tick = is_bt_of<HandlerKind::bt_tick, C>;
 template <class C> using is_bt_start = is_bt_of<HandlerKind::bt_start, C>;
 template <class C> using is_bt_running = is_bt_of<HandlerKind::bt_running, C>;
@@ -633,6 +637,7 @@ template <class F, class U, class E> struct uses_t<SyncTimeoutClause<F, U, E>> {
 template <HandlerKind K, class F, class U, class E> struct uses_t<BtClause<K, F, U, E>> { using type = U; };
 template <class F, class U> struct uses_t<SafeStopClause<F, U>> { using type = U; };
 template <class P, class F, class U> struct uses_t<EmergencyClause<P, F, U>> { using type = U; };
+template <class F, class U> struct uses_t<SampleClause<F, U>> { using type = U; };
 template <class C> struct emits_t { using type = Emits<>; };
 template <class P, class F, class U, class E> struct emits_t<OnSyncClause<P, F, U, E>> { using type = E; };
 template <class F, class U, class E> struct emits_t<SyncTimeoutClause<F, U, E>> { using type = E; };
@@ -1486,6 +1491,7 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
     constexpr bool reentrant = options_reentrant<decltype(opts)>::value;
     static_assert(check_bt_rules<BK, DeclIns, OutputList, ResList, decltype(opts), Cs...>());
     static_assert(check_effector_rules<Eff, OutputList, DeclIns, decltype(opts), Cs...>());
+    static_assert(count_if<is_sample, Cs...> == 0, "fw: ON_SAMPLE belongs to samplers; register with FW_REGISTER_SAMPLER_CLASS");
     constexpr bool bt = BK != BtKind::none;
 
     static_assert(names_unique<typename tconcat<InputList, OutputList, CallList, ServeList, ResList>::type>::value,
@@ -1599,7 +1605,7 @@ BlockDescriptor build_class(const char* name, const Cs&... cs) {
     static_assert(std::is_class_v<Cls>, "fw: FW_REGISTER_ALGORITHM_CLASS needs a class");
     constexpr bool multi = count_if<is_on, Cs...> + count_if<is_on_sync, Cs...> + count_if<is_on_period, Cs...> +
                                count_if<is_calls, Cs...> + count_if<is_serves, Cs...> + count_if<is_emergency, Cs...> +
-                               count_if<is_safe_stop, Cs...> + count_if<is_watchdog, Cs...> >
+                               count_if<is_safe_stop, Cs...> + count_if<is_watchdog, Cs...> + count_if<is_sample, Cs...> >
                            0;
     if constexpr (multi) {
         return build_block<Cls>(name, nullptr, cs...);
@@ -1693,10 +1699,11 @@ inline bool register_block(BlockDescriptor d, const char* file, int line) {
 #define FW_IS_CLAUSE_SAFE_STOP(...) FW_PP_PROBE
 #define FW_IS_CLAUSE_ON_EMERGENCY(...) FW_PP_PROBE
 #define FW_IS_CLAUSE_WATCHDOG(...) FW_PP_PROBE
+#define FW_IS_CLAUSE_ON_SAMPLE(...) FW_PP_PROBE
 #define FW_DETAIL_CLAUSE(c) FW_PP_IIF(FW_PP_CHECK(FW_IS_CLAUSE_##c))(FW_DETAIL_CLAUSE_OK, FW_DETAIL_CLAUSE_BAD)(c)
 #define FW_DETAIL_CLAUSE_OK(c) FW_CLAUSE_##c
 #define FW_DETAIL_CLAUSE_BAD(c) \
-    FW_PP_ERROR("fw: unknown clause; accepted are INPUTS, OUTPUTS, OPTIONS, PERIOD, ON, ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, ON_EOS, ON_CONFIGURE, ON_ACTIVATE, ON_DEACTIVATE, ON_CLEANUP, CALLS, SERVES, RESOURCES, PARAMS (drivers, filesystem plugins), PREFIX, ONE_INSTANCE and ON_FILE_CHANGED (filesystem plugins), ON_TICK, ON_START, ON_RUNNING and ON_HALTED (BT algorithms), SAFE_STOP, ON_EMERGENCY and WATCHDOG (effectors)") \
+    FW_PP_ERROR("fw: unknown clause; accepted are INPUTS, OUTPUTS, OPTIONS, PERIOD, ON, ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, ON_EOS, ON_CONFIGURE, ON_ACTIVATE, ON_DEACTIVATE, ON_CLEANUP, CALLS, SERVES, RESOURCES, PARAMS (drivers, filesystem plugins), PREFIX, ONE_INSTANCE and ON_FILE_CHANGED (filesystem plugins), ON_TICK, ON_START, ON_RUNNING and ON_HALTED (BT algorithms), SAFE_STOP, ON_EMERGENCY and WATCHDOG (effectors), ON_SAMPLE (samplers)") \
     ::fw::detail::BadKeyword {}
 #define FW_DETAIL_CLAUSES(...) __VA_OPT__(, FW_PP1_MAP(FW_DETAIL_CLAUSE, __VA_ARGS__))
 
@@ -1738,6 +1745,8 @@ inline bool register_block(BlockDescriptor d, const char* file, int line) {
 #define FW_CLAUSE_ON_EMERGENCY(port, fn, ...) \
     ::fw::detail::make_emergency(FW_DETAIL_IN_PORT(port), fn, #fn __VA_OPT__(, FW_PP2_MAP(FW_DETAIL_HANDLER_OPT, __VA_ARGS__)))
 #define FW_CLAUSE_WATCHDOG(port, t) ::fw::detail::make_watchdog<FW_CSTR(port)>(t)
+#define FW_CLAUSE_ON_SAMPLE(fn, ...) \
+    ::fw::detail::make_sample(fn, #fn __VA_OPT__(, FW_PP2_MAP(FW_DETAIL_HANDLER_OPT, __VA_ARGS__)))
 #define FW_CLAUSE_PREFIX(p) ::fw::detail::PrefixClause{p}
 #define FW_CLAUSE_PARAMS(T) ::fw::detail::ParamsClause<T>{}
 #define FW_CLAUSE_ONE_INSTANCE ::fw::detail::OneInstanceClause{}

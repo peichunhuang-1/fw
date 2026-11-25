@@ -19,6 +19,8 @@ export interface BoxStatsJson {
   trees?: TreeStatsJson[];  // behavior blocks (§4.13); none from an fw before M8
   // effectors (§4.7); none from an fw before them. safe_stops by StopReason
   effectors?: { block: string; drives: boolean; latched: boolean; safe_stops: Record<string, number>; suppressed: number; watchdog_trips: number }[];
+  // control-loop groups (§4.3 groups); none from an fw before them
+  groups?: { name: string; period_ns: number; cycles: number; late_starts: number; overruns: number; skipped: number; aborted: number; start_delay: Latency; cycle_time: Latency }[];
 }
 
 export interface LiveSample {

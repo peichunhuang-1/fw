@@ -76,6 +76,7 @@ const GRAPH_KEY: Record<string, string> = {
   algorithm: "algorithm",
   driver: "driver",
   effector: "effector",
+  sampler: "sampler",
   ros_input: "ros",
   ros_output: "ros",
   ros_service_in: "ros",

@@ -664,6 +664,7 @@ const MANIFEST = JSON.stringify({
         resources: [{ name: "m", type: "a/M" }, { name: "f", type: "fw/File" }] },
       { name: "cam", kind: "driver", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
       { name: "Wheels", kind: "effector", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
+      { name: "enc", kind: "sampler", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
       { name: "in", kind: "ros_input", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
       { name: "cfg", kind: "fs_plugin", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
     ],
@@ -676,7 +677,7 @@ test("the manifest gives the palette: blocks by the key they are written with, a
   assert.ok(typeof m !== "string");
   const line = (i: { group: string; section: string; key: string; name: string }) => `${i.group} ${i.section} ${i.key} ${i.name}`;
   assert.deepEqual(m.palette.map(line), [
-    "p algorithm algorithm Plan", "p driver driver cam", "p effector effector Wheels", "p ros ros in",
+    "p algorithm algorithm Plan", "p driver driver cam", "p effector effector Wheels", "p sampler sampler enc", "p ros ros in",
     "built-in algorithm algorithm fw/Not",
     "p resource resource a/M", "p resource resource fw/File",
   ]);
@@ -1652,10 +1653,10 @@ test("the agent's messages are what the editor's types say", () => {
 
   const sample: Record<Exclude<keyof LiveSample, "at">, string> = { box: "string", pid: "number", state: "string", stats: "object" };
   sentAs("LiveSample", sample, "stats");
-  const stats: Record<keyof BoxStatsJson, string> = { ports: "array", remote_in: "array", remote_out: "array", outputs: "array", handlers: "array", calls: "array", health: "array", taps: "array", resources: "array", trees: "array", effectors: "array" };
+  const stats: Record<keyof BoxStatsJson, string> = { ports: "array", remote_in: "array", remote_out: "array", outputs: "array", handlers: "array", calls: "array", health: "array", taps: "array", resources: "array", trees: "array", effectors: "array", groups: "array" };
   sentAs("BoxStatsJson", stats, "stats/stats");
-  // The lists with an item in the fixture's graph; remote_in, remote_out, calls, taps, resources, trees and effectors
-  // have none
+  // The lists with an item in the fixture's graph; remote_in, remote_out, calls, taps, resources, trees, effectors and
+  // groups have none
   const port: Record<keyof BoxStatsJson["ports"][number], string> = { block: "string", port: "string", received: "number", dropped: "number", coalesced: "number", discarded: "number", sync_unmatched: "number" };
   sentAs("BoxStatsJson.ports", port, "stats/stats/ports/[]");
   const output: Record<keyof BoxStatsJson["outputs"][number], string> = { block: "string", port: "string", sent: "number", age: "object" };

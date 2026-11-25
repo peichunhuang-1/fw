@@ -32,6 +32,7 @@
       "calls": [],
       "discarded_blocked": "number",
       "effectors": [],
+      "groups": [],
       "handlers": [{
         "block": "string",
         "blocking_warnings": "number",

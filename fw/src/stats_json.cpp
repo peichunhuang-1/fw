@@ -126,6 +126,11 @@ std::string stats_json(const BoxStats& b) {
         return Obj().str("block", e.block).flag("drives", e.drives).flag("latched", e.latched).raw("safe_stops", stops.done())
             .num("suppressed", e.suppressed).num("watchdog_trips", e.watchdog_trips).done();
     }));
+    o.raw("groups", list(b.groups, [](const GroupStats& g) {  // §4.3 groups
+        return Obj().str("name", g.name).ns("period", g.period).num("cycles", g.cycles).num("late_starts", g.late_starts)
+            .num("overruns", g.overruns).num("skipped", g.skipped).num("aborted", g.aborted)
+            .raw("start_delay", latency(g.start_delay)).raw("cycle_time", latency(g.cycle_time)).done();
+    }));
     o.raw("outputs", list(b.outputs, [](const OutputStats& p) {
         return Obj().str("block", p.block).str("port", p.port).num("sent", p.sent).raw("age", latency(p.age))
             .num("stamp_in_future", p.stamp_in_future).done();

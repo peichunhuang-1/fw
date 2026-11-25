@@ -188,6 +188,8 @@ struct GraphSpec {
         // whether it drives during a replay or a job (unset: it does not when the graph has an mcap driver or is a job)
         std::map<std::string, Duration> watchdog;
         std::optional<bool> actuate;
+        // Samplers outside a group (§4.3 groups): how often it is called, instead of its registered PERIOD
+        std::optional<Duration> period;
         // mcap drivers (§4.7): the files to play (absolute)
         std::vector<std::string> files;
         // Filesystem plugin instances (§4.8), made from the graph's URI connections when the container is created:
@@ -219,6 +221,17 @@ struct GraphSpec {
     std::vector<Block> blocks;
     std::vector<Edge> edges;
     std::vector<TapSpec> taps;  // initial taps; Container::set_tap changes them while running
+    // Control-loop groups (§4.3 groups): blocks of one box run one after the other on the group's own thread, once
+    // per period, starting with its samplers
+    struct Group {
+        std::string name;
+        Duration period{};
+        std::vector<std::string> blocks;
+        double jitter_warn = 0.1;        // a start later than this part of the period is warned about
+        std::optional<int> rt_priority;  // SCHED_FIFO 1..99 for its thread
+        std::optional<int> cpu;          // the CPU its thread is pinned to
+    };
+    std::vector<Group> groups;
     Mode mode = Mode::service;
     bool use_sim_time = false;  // the graph's use_sim_time (an mcap driver requires it, §4.7)
     // The run's profile (fw_container --profile, §4.3 同機快速連線); not part of the graph file
@@ -410,6 +423,20 @@ struct EffectorStats {
     std::array<std::uint64_t, kStopReasons> safe_stops{};
     std::uint64_t suppressed = 0;
     std::uint64_t watchdog_trips = 0;
+};
+
+// Control-loop groups (§4.3 groups), since configure. start_delay: how late each cycle started on the ROS clock;
+// cycle_time: how long it ran (real time). Neither is measured on a simulated clock.
+struct GroupStats {
+    std::string name;
+    Duration period{};
+    std::uint64_t cycles = 0;
+    std::uint64_t late_starts = 0;  // started later than jitter_warn of the period
+    std::uint64_t overruns = 0;     // ran longer than the period
+    std::uint64_t skipped = 0;      // periods missed, not caught up
+    std::uint64_t aborted = 0;      // cycles cut short by a member that threw
+    LatencyStats start_delay;
+    LatencyStats cycle_time;
 };
 
 // Call connections (§4.3): every call ends in exactly one of ok / failed / timeout / unavailable / busy /
@@ -630,6 +657,7 @@ struct BoxStats {
     std::vector<HandlerStats> handlers;
     std::vector<TreeStats> trees;  // behavior blocks (§4.13)
     std::vector<EffectorStats> effectors;  // §4.7
+    std::vector<GroupStats> groups;        // §4.3 groups
     std::uint64_t discarded_blocked = 0;  // blocked data discarded when draining (§4.3)
     // The box: error while stopped by a block's on_error: stop_box (until it is activated again) or after a
     // lifecycle callback threw at cleanup; otherwise the worst of its blocks

@@ -1,6 +1,6 @@
 # 設計草稿：effector 與控制迴圈 group
 
-> 狀態：2026-11-25，branch `feat/effector`。第一期（effector 核心）已實作，規則寫回 [§4.7](framework/04-07-drivers.md#effector致動器2026-11-25)；第二期（group、sampler）定案後寫回 §4.3。
+> 狀態：2026-11-25，branch `feat/effector`。第一期（effector 核心）、第二期（group、sampler 核心）已實作，規則寫回 [§4.7](framework/04-07-drivers.md#effector致動器2026-11-25)、[§4.3](framework/04-03-execution.md#控制迴圈-group-與-sampler2026-11-25)；第三期（介面）待做。
 > 緣由：§6 末的 TODO「effector（致動器）」。討論後的方向：effector 只有輸入、偏向 algorithm；回授由 driver 送出；共用硬體連線用資源；回授 → 計算 → 控制 → 致動依序執行、固定頻率，以 group 表達。
 
 ## 0. 分期
@@ -8,7 +8,7 @@
 | 期 | 內容 | 依賴 |
 |---|---|---|
 | 一 | effector 型別：只有輸入、`SAFE_STOP`、watchdog、緊急停止、重播 / job 不驅動、編輯器與 manifest 的 kind（**已實作**） | 無 |
-| 二 | group 與 sampler：同框的一串 block 依序、固定頻率執行，抖動警示 | 一（effector 是 group 的終點，但 group 不限於 effector） |
+| 二 | group 與 sampler：同框的一串 block 依序、固定頻率執行，抖動警示（**已實作**） | 一（effector 是 group 的終點，但 group 不限於 effector） |
 | 三 | 介面：編輯器可新增 effector、sampler、group（比照 New block 的問答），畫面與 details 面板 | 一、二的核心驗證完 |
 
 2026-11-25 決定：兩期一起設計完再動工，確定 effector 不必為 group 改介面。
@@ -141,6 +141,7 @@ groups:
       arm_loop: { period: 1ms, blocks: [enc3, pid, motor] }
     ```
   - group 外的週期用 ROS 時鐘，落後超過一個週期時跳過，與 group 內相同；抖動量測與警示只在 group 內做
+  - 實作時修正（2026-11-25）：group 外不另開執行緒，沿用 `PERIOD` 的計時器、在框的 worker 上執行（下游看來行為相同，少一種執行方式）；sampler 的輸入只有 latest，參數同 algorithm 以 FW_PARAMS 型別的 latest 輸入加 `USES`；group 內任一 sampler `eos()` 時整個 group 停止、其他 sampler 一起結束；deactivate 時成員還沒處理的 trigger 資料丟棄
   - **既有的 driver 不變**（2026-11-25 定案）：API、行為、`DriverContext` 都不動，也不與 `SampleContext` 抽共同基底。driver 不能放進 group（它自己跑迴圈，group 無法每週期呼叫一次）。讀取本身會阻塞等事件、沒有固定週期的來源（相機、LiDAR、讀檔）維持用 driver
   - 資料有限的 sampler（模擬、讀檔）呼叫 `ctx.eos()`：group 停止，成員依一般 EOS 規則結束
 - 週期用 ROS 時鐘（同 `PERIOD`）；落後超過一個週期時跳過錯過的週期（同 `PERIOD` 不加 `catchup`），計入 `overruns`
