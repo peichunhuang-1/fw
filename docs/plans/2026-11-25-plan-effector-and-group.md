@@ -8,7 +8,8 @@
 | 期 | 內容 | 依賴 |
 |---|---|---|
 | 一 | effector 型別：只有輸入、`SAFE_STOP`、watchdog、緊急停止、重播 / job 不驅動、編輯器與 manifest 的 kind | 無 |
-| 二 | group：同框的一串 block 依序、固定頻率執行，抖動警示 | 一（effector 是 group 的終點，但 group 不限於 effector） |
+| 二 | group 與 sampler：同框的一串 block 依序、固定頻率執行，抖動警示 | 一（effector 是 group 的終點，但 group 不限於 effector） |
+| 三 | 介面：編輯器可新增 effector、sampler、group（比照 New block 的問答），畫面與 details 面板 | 一、二的核心驗證完 |
 
 2026-11-25 決定：兩期一起設計完再動工，確定 effector 不必為 group 改介面。
 
@@ -166,3 +167,34 @@ groups:
 
 - group 之間的同步（兩個 group 同相位）
 - 硬體中斷驅動的週期（EtherCAT 同步信號）：之後可讓 sampler 自己阻塞等硬體信號，group 改成「不睡、直接呼叫下一次」，不在本期
+
+## 3. 介面（第三期，核心驗證完之後）
+
+原則：新東西都能在編輯器裡新增，不必手寫 C++ 或 YAML，比照既有的 New block 問答（`fw/editor/src/new_block.ts` 的 `askNewBlock`：問答 → `fw scaffold` 參數 → 產生檔案，同一組答案得到同一個檔案）。
+
+### 3.1 `fw scaffold`
+
+- `--kind effector`：`--input <port>=<type>:<role>`（只有 trigger / latest）、`--emergency <port>=<type>`、`--watchdog <port>=<duration>`、`--resource`、PARAMS；產生 `FW_REGISTER_EFFECTOR_CLASS` 的骨架，含空的 `safe_stop` 與註解（「送零速度、煞車」）。不接受 `--output`、`--period`
+- `--kind sampler`：`--output`、`--resource`、PARAMS、`--class`；產生 `FW_REGISTER_SAMPLER(_CLASS)` 的骨架
+- 放在 `effectors/<name>/`、`samplers/<name>/`，還是沿用 `algorithms/`、`drivers/`：實作第一期時決定（影響 package 掃描與 manifest）
+
+### 3.2 New block 的問答
+
+- `GraphKind` 加 `effector`、`sampler`
+- effector：Add an input（只問 trigger / latest）、Add an emergency input、Add a resource、Add parameters；有 trigger 輸入時問「多久沒有命令就停（empty: 不設 watchdog）」，用 `periodProblem` 同一套規則。沒有 Add an output
+- sampler：Add an output、Add a resource、Add parameters；不問週期（週期是 group 的）。問完提示「sampler 要放進 group 才會執行」
+- 與既有的 `askNewBlock` 同一套 `Asker`，單元測試比照 `new_block` 的測試，以同樣的答案檢查 `fw scaffold` 參數
+
+### 3.3 group
+
+- 新增：在畫布上選取幾個 node → 右鍵「New group…」→ 問名稱、週期（`periodProblem`）、`jitter_warn`（empty: 10%）、選填的 `rt_priority`、`cpu` → 寫入圖描述檔的 `groups:`（經 `graph_edits`，與其他圖的修改一樣進未儲存變更）
+- 載入時的錯誤（跨框、成員有 `CALLS` / `PERIOD`、trigger 來自 group 外）在選取時就檢查並說明，不讓使用者寫進去才由 `fw check` 擋
+- 編輯：把 node 拖進 / 拖出外框即加入 / 移出；details 面板可改週期等設定；刪除 group 不刪成員
+- 畫面：外框框住成員（ELK 的 auto layout 把成員放在一起，`f91edb6`），標出週期；執行中標出最近的抖動、`overruns`，有警示時外框變色
+
+### 3.4 其他
+
+- kind 顏色：effector、sampler 各一色（`fb84486` 的色條）
+- details 面板：effector 列出 watchdog、緊急停止埠、`actuate`、是否鎖住；執行中顯示 `safe_stops`（依原因）、`suppressed`
+- 教學：`fw/docs/` 的概念頁與 example 加一節（中英文版都要），截圖由 `fw/docs/tours/` 重做
+- 驗證：editor 單元測試、VS Code suite、`test_editor.sh --all`；手動項目補進 `fw/editor/test/manual/README.md`
