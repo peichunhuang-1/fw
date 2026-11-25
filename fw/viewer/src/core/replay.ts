@@ -30,6 +30,10 @@ export interface RecordingSource {
   close(): Promise<void>;
   value?(channel: number, position: number): unknown;  // already decoded, if it keeps that
   keyOf?(channel: number, position: number): string;  // which message it is, while positions move
+  // Its arrival number, growing along a channel (a live window): what came since is told from what was there
+  seqOf?(channel: number, position: number): number;
+  // Messages per bin over [start, end], when the source can count them without reading each (a live window)
+  density?(channel: number, start: bigint, end: bigint, bins: number): number[] | undefined;
   // A behavior block's _tree_info, _trace and _checkpoint messages in file order, kept up while the source moves
   // (nonInfo: how many are not a _tree_info); none: they are read from the channels
   btEvents?(box: string, block: string): (BtEventStore & { nonInfo: number }) | undefined;
@@ -294,6 +298,8 @@ export class Replay {
 
   // Messages per bin over [start, end] (the density shown under each channel, S2-5)
   density(file: RecordingSource, channel: number, bins: number): number[] {
+    const quick = file.density?.(channel, this.start, this.end, bins);
+    if (quick) return quick;
     const out = new Array(bins).fill(0);
     const ix = file.index.get(channel);
     const span = this.end - this.start;

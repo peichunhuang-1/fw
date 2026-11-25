@@ -64,6 +64,10 @@ int connect_socket() {
     int one = 1;
     ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
 #endif
+    // Stream frames (images, point clouds) go out in fewer, larger writes (fw_agent sets its side the same)
+    int sz = 1 << 20;
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sz, sizeof sz);
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sz, sizeof sz);
     if (::connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {
         ::close(fd);
         return -1;
@@ -222,6 +226,10 @@ struct AgentLink::Impl {
     std::set<std::size_t> announced;      // taps whose channel line went out on this connection
     std::set<std::string> resync;         // trace streams that lost messages: a checkpoint is asked for
     std::thread streamer;
+    // The streamer's state, under sq_mu: a sender wakes it only when it sleeps with nothing queued, or when it
+    // gathers and a batch is full; otherwise a wake-up for each message (a thousand a second) costs more than the
+    // message
+    bool streamer_idle = false, streamer_gathering = false;
     std::string tappable_sent;            // what the agent was last told the box can stream (link thread)
 
     static const char* kind_name(Container::StreamKind k) {
@@ -263,7 +271,7 @@ struct AgentLink::Impl {
         const std::string group = it.trace ? "t" + *it.name : "o" + std::to_string(it.tap);
         if (sq.push(group, it.trace, detail::stream_frame(static_cast<std::uint32_t>(it.tap), it.log_time, it.data, it.size)))
             resync.insert(*it.name);
-        sq_cv.notify_one();
+        if (streamer_idle || (streamer_gathering && sq.bytes() >= kStreamBatch)) sq_cv.notify_one();
     }
 
     // A new connection, or none: what was queued for the old one is gone, and so are its watchers
@@ -280,6 +288,9 @@ struct AgentLink::Impl {
     }
 
     static constexpr std::size_t kStreamBatch = 64 * 1024;
+    // What comes within this after the first message goes in the same write: one send, and one wake-up of the agent
+    // and of the viewer, for many messages. A live window is drawn every 500 ms, so this is not seen.
+    static constexpr auto kStreamGather = std::chrono::milliseconds(10);
 
     void stream_loop() {
         for (;;) {
@@ -287,8 +298,16 @@ struct AgentLink::Impl {
             std::set<std::string> again;
             {
                 std::unique_lock<std::mutex> lk(sq_mu);
+                streamer_idle = true;
                 sq_cv.wait(lk, [this] { return stop.load() || !sq.empty() || !resync.empty(); });
+                streamer_idle = false;
                 if (stop) return;
+                if (resync.empty() && sq.bytes() < kStreamBatch) {
+                    streamer_gathering = true;
+                    sq_cv.wait_for(lk, kStreamGather, [this] { return stop.load() || sq.bytes() >= kStreamBatch; });
+                    streamer_gathering = false;
+                    if (stop) return;
+                }
                 again.swap(resync);
                 sq.pop(bytes);
                 // What else is queued goes in the same write, up to kStreamBatch: one send for many small frames

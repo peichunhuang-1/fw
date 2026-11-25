@@ -238,6 +238,8 @@ if(BUILD_TESTING)
   target_link_libraries(bench_fusion PRIVATE fw_core)
   add_executable(bench_hot bench/bench_hot.cpp)  # review 2026-11-13 E7, E9, E10; not a ctest: run in a Release build
   target_link_libraries(bench_hot PRIVATE fw_core)
+  add_executable(bench_tap bench/bench_tap.cpp)  # what a tap costs the box and fw_agent; not a ctest: run in a Release build
+  target_link_libraries(bench_tap PRIVATE fw_graph)
   add_executable(test_register tests/test_register.cpp)
   target_link_libraries(test_register PRIVATE fw_core)
   add_test(NAME register COMMAND test_register)

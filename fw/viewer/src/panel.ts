@@ -6,9 +6,13 @@ import { Replay } from "./core/replay";
 import { PanelHost } from "./panels";
 import type { FromPage, StateView, ToPage } from "./protocol";
 import { initView, stateViews } from "./views";
+import { over } from "./link";
 
 const SHOW_PROGRESS_MS = 300;
 const LIVE_REFRESH_MS = 500;  // a live window is read again at most this often (S5-5)
+// ... and a refresh that took long waits this many times as long before the next: a large window costs at most a
+// fifth of a core, however long its refreshes take
+const LIVE_REFRESH_BACKOFF = 4;
 let panels = 0;
 
 export class ReplayPanel {
@@ -37,6 +41,8 @@ export class ReplayPanel {
   follow = true;  // live: the cursor stays at the newest
   #dirty = false;
   #liveTimer: NodeJS.Timeout | undefined;
+  #disposed = false;
+  #refreshing = false;
   readonly #blocksChanged = new vscode.EventEmitter<void>();
   readonly onDidChangeBlocks = this.#blocksChanged.event;  // live: blocks came or went
 
@@ -49,7 +55,7 @@ export class ReplayPanel {
     panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, "dist")] };
     panel.webview.html = html(panel.webview, extensionUri);
     this.#disposables.push(
-      panel.webview.onDidReceiveMessage((m: FromPage) => this.receive(m)),
+      panel.webview.onDidReceiveMessage((m: FromPage) => over("toHost", m, () => this.receive(m))),
       panel.onDidDispose(() => this.dispose()),
     );
     this.ready = this.#open();
@@ -79,8 +85,8 @@ export class ReplayPanel {
 
   async #openLive(live: LiveSession): Promise<Replay> {
     const r = (this.replay = await Replay.fromFiles([live.file]));
-    const watch = (topic: string) => void live.watchTopic(topic);
-    this.panels = new PanelHost(r, this.paths, (m) => this.#sent && this.#post(m), this.layoutStore, { graph: live.graph, watch });
+    const watch = (topic: string) => void live.watchTopic(topic), release = (topic: string) => live.releaseTopic(topic);
+    this.panels = new PanelHost(r, this.paths, (m) => this.#sent && this.#post(m), this.layoutStore, { graph: live.graph, watch, release });
     await this.panels.load().catch((e) => console.error(`fw viewer: the layout: ${(e as Error).message}`));
     this.#disposables.push(r.onCursor(() => {
       this.#sendCursor();
@@ -92,15 +98,34 @@ export class ReplayPanel {
     });
     this.#disposables.push({ dispose: () => sub.dispose() });
     this.#dirty = true;  // what came while this was being made
-    this.#liveTimer = setInterval(() => void this.#refreshLive(), LIVE_REFRESH_MS);
+    // A hidden tab is not refreshed (what comes is still kept): it is brought up to date when it shows again
+    this.#disposables.push(this.#panel.onDidChangeViewState(() => {
+      if (this.#panel.visible && this.#dirty && !this.#refreshing) this.#scheduleLive(0);
+    }));
+    this.#scheduleLive(LIVE_REFRESH_MS);
     this.#sendInit();
     return r;
+  }
+
+  #scheduleLive(ms: number) {
+    if (this.#liveTimer) clearTimeout(this.#liveTimer);
+    this.#liveTimer = setTimeout(async () => {
+      this.#liveTimer = undefined;
+      const t0 = Date.now();
+      this.#refreshing = true;
+      try {
+        await this.#refreshLive();
+      } finally {
+        this.#refreshing = false;
+        if (!this.#disposed && !this.#liveTimer) this.#scheduleLive(Math.max(LIVE_REFRESH_MS, LIVE_REFRESH_BACKOFF * (Date.now() - t0)));
+      }
+    }, ms);
   }
 
   // The window again: the page's init, the cursor at the newest while following, the panels
   async #refreshLive() {
     const r = this.replay;
-    if (!r || !this.#dirty) return;
+    if (!r || !this.#dirty || !this.#panel.visible) return;
     this.#dirty = false;
     const blocks = r.blocks.map((b) => b.id).join("\n");
     await r.refresh();
@@ -133,7 +158,7 @@ export class ReplayPanel {
   }
 
   #post(m: ToPage) {
-    void this.#webview.postMessage(m);
+    over("toPage", m, () => void this.#webview.postMessage(m));
   }
 
   #sendInit() {
@@ -255,7 +280,8 @@ export class ReplayPanel {
 
   dispose() {
     this.pause();
-    if (this.#liveTimer) clearInterval(this.#liveTimer);
+    this.#disposed = true;
+    if (this.#liveTimer) clearTimeout(this.#liveTimer);
     this.live?.dispose();
     this.#blocksChanged.dispose();
     for (const d of this.#disposables) d.dispose();

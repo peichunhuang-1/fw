@@ -31,7 +31,7 @@ async function main() {
   const runtime = e2e ? fs.mkdtempSync(path.join("/tmp", "fw-rt-")) : path.join(scratch, "run");
   // It must exist: VS Code itself gets it too, and on Linux one that is not there stops it at start (no window ever)
   fs.mkdirSync(runtime, { recursive: true, mode: 0o700 });
-  const env: Record<string, string> = { FW_TEST_WORKSPACE: workspace, FW_TEST_GREP: process.env.FW_TEST_GREP ?? "", XDG_RUNTIME_DIR: runtime };
+  const env: Record<string, string> = { FW_TEST_WORKSPACE: workspace, FW_TEST_GREP: process.env.FW_TEST_GREP ?? "", FW_TEST_REMOTE: process.env.FW_TEST_REMOTE ?? "", XDG_RUNTIME_DIR: runtime };
   if (e2e) {
     const bin = path.resolve(process.env.FW_BIN_DIR ?? path.join(viewer, "../build"));
     if (!fs.existsSync(path.join(bin, "fw_container"))) throw new Error(`no fw_container in ${bin}: build fw with ROS, or set FW_BIN_DIR`);
