@@ -136,6 +136,7 @@ With fw editor installed, the instance drop-down of the tree tab gains "replay \
 - The cursor follows the newest data by default. Dragging, stepping or playing stops following; `back to live` returns.
 - Panels keep only the most recent data (16 MB per channel, 256 MB in total, adjustable in the settings). For long-term storage use `tap_record`.
 - Streams nobody is watching are closed automatically.
+- The panel is updated about every 500 ms. While its tab is in the background it is not updated; data is still kept, and the panel is brought up to date as soon as the tab is shown again. When the window holds so much that an update takes long, updates are spaced further apart, keeping the live view within a fifth of a core.
 
 **Foxglove and Lichtblick.** Recordings are standard mcap, which [Foxglove](https://foxglove.dev) and [Lichtblick](https://github.com/lichtblick-suite/lichtblick) open directly; they suit panels the viewer lacks (maps, TF). They have no behavior-tree panel. fw opens no network ports; to observe live with these tools, run `foxglove_bridge` in the container yourself and set the taps to watch to `publish: true`.
 

@@ -136,6 +136,7 @@ fw viewer 是另一個 VS Code 擴充功能，用於回放錄製檔與檢視執�
 - 游標預設跟隨最新的資料。拖動、步進或播放後停止跟隨，按 `back to live` 返回。
 - 面板只保留最近的一段資料（每個 channel 16 MB，合計 256 MB，可在設定中調整）。要長期保存請使用 `tap_record`。
 - 沒有人觀看的串流會自動關閉。
+- 面板約每 500 ms 更新一次；分頁不在前景時不更新，資料照常保留，切回時立即更新。資料量大、一次更新耗時較久時，更新的間隔隨之拉長，使即時檢視佔用的 CPU 維持在一個核心的五分之一以內。
 
 **Foxglove 與 Lichtblick。** 錄製檔是標準的 mcap，[Foxglove](https://foxglove.dev) 與 [Lichtblick](https://github.com/lichtblick-suite/lichtblick) 都能直接開啟，適合使用 viewer 沒有的面板（地圖、TF）。它們沒有行為樹的面板。fw 不開啟任何網路埠；要以這些工具即時觀察，需自行在容器內執行 `foxglove_bridge`，並把要看的 tap 設為 `publish: true`。
 
