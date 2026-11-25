@@ -26,10 +26,12 @@ export function groupProblem(graph: GraphView, members: string[], own: string | 
   }
   if (!blocks.some((b) => b!.kind === "sampler")) return "a group starts each cycle with its samplers: select one";
   const inside = new Set(members);
+  // A block's output into an input, as fw check's edges are: a resource, a URI or a call is not data that triggers
   for (const e of graph.edges) {
-    if (!inside.has(e.target) || inside.has(e.source) || e.targetPort === null) continue;
+    if (!inside.has(e.target) || inside.has(e.source) || e.targetPort === null || e.sourcePort === null) continue;
+    if (!graph.blocks.some((b) => b.id === e.source)) continue;
     const target = graph.blocks.find((b) => b.id === e.target);
-    const port = target?.inputs.find((p) => p.name === e.targetPort);
+    const port = target?.inputs.find((p) => p.name === e.targetPort && p.role === "input");
     // An effector's emergency input may come from anywhere: it is handled when it comes, not in a cycle (§4.7)
     if (target?.handlers.some((h) => h.emergency && h.triggers.includes(e.targetPort!))) continue;
     if (port && port.trigger !== "latest")

@@ -1861,7 +1861,7 @@ const GROUP_MANIFEST = (() => {
   const m = readManifest(JSON.stringify({
     fw_manifest: 1,
     packages: [{ package: "p", blocks: [
-      block("enc", "sampler", [], [out("y")], [h("enc", "period")]),
+      { ...block("enc", "sampler", [], [out("y")], [h("enc", "period")]), resources: [{ name: "bus", type: "p/Bus" }] },
       block("pid", "algorithm", [port("x"), port("gain", "latest")], [out("y")], [h("pid", "data", ["x"])]),
       block("Motor", "effector", [port("cmd"), port("estop")], [], [h("on_cmd", "data", ["cmd"]), { ...h("on_estop", "data", ["estop"]), emergency: true }, h("safe_stop", "safe_stop")]),
       block("cam", "driver", [], [out("y")], []),
@@ -1909,6 +1909,11 @@ test("a group's blocks are checked as fw check would, while they are chosen", ()
   // An effector's emergency input may come from outside: it is handled when it comes, not in a cycle (§4.7)
   const g3 = parseGraph(GROUP_GRAPH + "  - c.y -> m.estop\n", GROUP_MANIFEST).graph!;
   assert.equal(groupProblem(g3, ["e", "p", "m"]), null);
+  // A resource or a URI is no data that triggers: fw check's edges are a block's output into an input
+  const g4 = parseGraph(GROUP_GRAPH.replace("  other:\n", "    resources:\n      bus: { type: p/Bus }\n  other:\n") +
+    "  - bus -> e.bus\n  - config://a.yaml -> p.x\n", GROUP_MANIFEST).graph!;
+  assert.ok(g4.edges.some((e) => e.source === "bus" && e.target === "e"), "the resource's edge is in the view");
+  assert.equal(groupProblem(g4, ["e", "p", "m"]), null);
   assert.equal(groupNameProblem("loop", ["loop"]), "there is a group 'loop' already");
   assert.match(groupNameProblem("1x", [])!, /starting with a letter/);
   assert.equal(jitterProblem("10%"), null);
