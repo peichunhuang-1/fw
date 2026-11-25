@@ -45,7 +45,7 @@ export class PanelHost {
 
   // live: a live window's graph (its layout is that graph's), and how a panel's topic gets streamed (S5-3)
   constructor(private r: Replay, paths: string[], private post: (m: ToPage) => void, private store: vscode.Memento | undefined,
-              private live?: { graph: string; watch: (topic: string) => void }) {
+              private live?: { graph: string; watch: (topic: string) => void; release?: (topic: string) => void }) {
     if (live) this.#livePlots = new LivePlots(r);
     const g = this.graphFile();
     this.#storeKey = `fw.viewer.layout/${g ? `graph:${g}` : `files:${paths.join("|")}`}`;
@@ -92,6 +92,18 @@ export class PanelHost {
   // The topics a panel shows (a plot's: each line's)
   static topicsOf(p: Omit<PanelSpec, "id">): string[] {
     return p.kind === "plot" ? (p.series ?? []).map((s) => s.topic) : [p.topic];
+  }
+
+  // The topics some panel shows (a hidden one's too: it comes once its topic does)
+  #inUse(): Set<string> {
+    return new Set([...this.#specs, ...this.#hidden].flatMap((p) => PanelHost.topicsOf(p)));
+  }
+
+  // Panels closed: the streams of topics none shows any more end (a box taps nothing nobody looks at)
+  #release(before: Set<string>) {
+    if (!this.live?.release) return;
+    const now = this.#inUse();
+    for (const t of before) if (!now.has(t)) this.live.release(t);
   }
 
   #watchAll() {
@@ -273,6 +285,13 @@ export class PanelHost {
 
   // Handles the page's panel messages; false: not one of them
   receive(m: FromPage): boolean {
+    const before = m.op === "panel" || m.op === "closePanel" ? this.#inUse() : undefined;
+    const handled = this.#receive(m);
+    if (before) this.#release(before);
+    return handled;
+  }
+
+  #receive(m: FromPage): boolean {
     switch (m.op) {
       case "addPanel":
         this.add(m.kind, m.topic, m.field, m.into);
@@ -377,8 +396,10 @@ export class PanelHost {
       return false;
     }
     void this.store?.update(this.#storeKey, undefined);
+    const before = this.#inUse();
     this.#apply(l, "project");
     this.#watchAll();
+    this.#release(before);
     this.sendAll();
     return true;
   }

@@ -85,8 +85,8 @@ export class ReplayPanel {
 
   async #openLive(live: LiveSession): Promise<Replay> {
     const r = (this.replay = await Replay.fromFiles([live.file]));
-    const watch = (topic: string) => void live.watchTopic(topic);
-    this.panels = new PanelHost(r, this.paths, (m) => this.#sent && this.#post(m), this.layoutStore, { graph: live.graph, watch });
+    const watch = (topic: string) => void live.watchTopic(topic), release = (topic: string) => live.releaseTopic(topic);
+    this.panels = new PanelHost(r, this.paths, (m) => this.#sent && this.#post(m), this.layoutStore, { graph: live.graph, watch, release });
     await this.panels.load().catch((e) => console.error(`fw viewer: the layout: ${(e as Error).message}`));
     this.#disposables.push(r.onCursor(() => {
       this.#sendCursor();

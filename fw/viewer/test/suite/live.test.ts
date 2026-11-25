@@ -193,9 +193,25 @@ suite("live", () => {
     assert.ok(Math.abs(Number(d.x0) - w.x[0]) < 1e-9 && Math.abs(Number(d.x1) - w.x[w.x.length - 1]) < 1e-9, JSON.stringify(d));
     assert.equal(p.panels!.resyncs, 0);
 
+    // Streamed by hand: kept while its panels close; streamed for its panels: it ends with the last of them
+    const offs = () => agent.requests.filter((m) => m.op === "stream" && m.name === "odom.out" && m.on === false).length;
+    p.receive({ op: "closePanel", id: plot });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(offs(), 0, "checked by hand: still streamed");
+    p.receive({ op: "watch", pid: PID, kind: "output", name: "odom.out", on: false });
+    await until("unchecked", () => offs() === 1);
+    p.receive({ op: "addPanel", kind: "plot", topic: "/fw/tap/front/odom/out", field: "data" });
+    await until("streamed again for the new plot", () => agent.requests.filter((m) => m.op === "stream" && m.name === "odom.out" && m.on === true).length === 2);
+    const plot2 = await until("the plot", () => p.panels!.specs.find((s) => s.kind === "plot")?.id);
+    p.receive({ op: "closePanel", id: id });  // the message panel: the plot still shows it
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(offs(), 1, "a panel of it is still open");
+    p.receive({ op: "closePanel", id: plot2 });
+    await until("its stream ended with its last panel", () => offs() === 2);
+
     // Closed: nobody watches; the Live node collapsed too: the connection goes
     p.dispose();
-    await until("the streams off", () => agent.requests.filter((m) => m.op === "stream" && m.on === false).length === 2);
+    await until("the streams off", () => agent.requests.filter((m) => m.op === "stream" && m.on === false).length === 3);  // and the trace's
     v.__test.recordings.liveCollapsed();
     await until("the connection closed", () => !v.__test.stream.connected);
   });

@@ -135,7 +135,7 @@ With fw editor installed, the instance drop-down of the tree tab gains "replay \
 - The traces of all behavior trees are streamed as soon as it opens. Other items are checked in the list at the top, or turned on automatically when a topic's panel is opened; they need not be written in `taps:` beforehand, and the graph file is not modified. Resources require an existing tap with a `period`.
 - The cursor follows the newest data by default. Dragging, stepping or playing stops following; `back to live` returns.
 - Panels keep only the most recent data (16 MB per channel, 256 MB in total, adjustable in the settings). For long-term storage use `tap_record`.
-- Streams nobody is watching are closed automatically.
+- Streams nobody is watching are closed automatically: one opened for a panel stops when the last panel of its topic closes; one checked in the list keeps streaming until unchecked; closing the live panel stops them all.
 - The panel is updated about every 500 ms. While its tab is in the background it is not updated; data is still kept, and the panel is brought up to date as soon as the tab is shown again. When the window holds so much that an update takes long, updates are spaced further apart, keeping the live view within a fifth of a core.
 
 **Remote connections.** Used over Remote SSH or Dev Containers, the viewer runs on the remote side: files are read, decoded and streamed there, and only what the panels draw crosses the connection to this machine. To stay smooth over a slow connection:
