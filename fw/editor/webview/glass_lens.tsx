@@ -7,6 +7,7 @@
 // text on frosted glass loses its contrast. It is jelly: it stretches as it moves and wobbles back when it stops. It takes no pointer: a click goes to the canvas beneath.
 
 import { ControlButton, Controls, useStore, useStoreApi } from "@xyflow/react";
+import type { FitViewOptions } from "@xyflow/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { bezel, clampScale, flatness, jellyAtRest, jellyMatrix, jellyStep, jellyTarget, lensOffset, lensShown, lensZoom, shownZoom } from "./lens_math";
 import type { Jelly } from "./lens_math";
@@ -221,7 +222,8 @@ function LensIcon() {
 }
 
 /** The zoom controls, with the magnifier's button among them, and the magnifier */
-export function GlassControls() {
+// fit: what the fit button fits with, as the canvas does
+export function GlassControls({ fit }: { fit?: FitViewOptions } = {}) {
   const [pinned, setPinned] = useState(false);
   const [held, setHeld] = useState(false);
   const readable = !lensShown(useStore((s) => s.transform[2]));
@@ -240,7 +242,7 @@ export function GlassControls() {
   }, []);
   return (
     <>
-      <Controls showInteractive={false}>
+      <Controls showInteractive={false} fitViewOptions={fit}>
         <ControlButton
           className={`glass-lens-toggle${pinned ? " on" : ""}`}
           title={readable

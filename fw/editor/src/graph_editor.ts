@@ -24,6 +24,7 @@ type RosKey = { map: "topics" | "service"; key: string };  // a binding of a ROS
 import { parseGraph, positionsOf } from "./graph_model";
 import { GraphRun, projectRoot } from "./graph_run";
 import { LayoutWriter, layoutPath, readLayoutFile, writeLayoutText } from "./layout";
+import type { Exposed } from "./layout";
 import type { Positions, Routes } from "./layout";
 import { FILE_RESOURCE, manifestStamp, rosNeeds, runManifest } from "./manifest";
 import type { RosBinding } from "./manifest";
@@ -84,6 +85,7 @@ function realPath(file: string): string {
 export class GraphSession {
   readonly cspViolations: string[] = [];
   private panels = new Set<vscode.WebviewPanel>();
+  private groupPanels = new Map<string, vscode.WebviewPanel>();  // a group's own tab, by group (§4.3 groups); also in panels
   private status: string | null = null;
   private problems: ToWebview = { type: "problems", problems: [], budget: null };
   private pendingLines: PendingLine[] = [];
@@ -101,7 +103,7 @@ export class GraphSession {
   private manifestTimer: NodeJS.Timeout | undefined;
   private probes = new Map<number, (value: unknown) => void>();
   private nextProbe = 1;
-  private shown: ToWebview = { type: "graph", graph: null, parseError: null, routes: {} };
+  private shown: ToWebview = { type: "graph", graph: null, parseError: null, routes: {}, exposed: {} };
   private lastGraph: GraphView | null = null;
   private manifest: Manifest | null = null;
   private manifestFailure: string | null = null;
@@ -109,6 +111,7 @@ export class GraphSession {
   private layoutFile: string;
   private layout: Positions;
   private routes: Routes;
+  private exposed: Exposed;  // the ports each group's folded node shows (§4.3 groups)
   private layoutText: string;  // what the file holds as far as we know, to tell our writes from someone else's
   private layoutWriter: LayoutWriter;
   private layoutWatcher: vscode.FileSystemWatcher;
@@ -157,6 +160,7 @@ export class GraphSession {
     const read = readLayoutFile(this.layoutFile);
     this.layout = read.nodes;
     this.routes = read.edges;
+    this.exposed = read.exposed;
     this.layoutText = read.text;
     this.layoutWriter = new LayoutWriter(this.layoutFile, (m) => editor.log.appendLine(m));
     this.layoutWatcher = vscode.workspace.createFileSystemWatcher(
@@ -193,6 +197,22 @@ export class GraphSession {
 
   get panelCount(): number {
     return this.panels.size;
+  }
+
+  // One of its tabs is the one in front: the graph's, or a group's
+  get hasActivePanel(): boolean {
+    return [...this.panels].some((p) => p.active);
+  }
+
+  // A group's own tab: its blocks, on a canvas of their own (§4.3 groups). It goes with the graph's tab, or with the group.
+  openGroup(group: string) {
+    const open = this.groupPanels.get(group);
+    if (open) return open.reveal();
+    if (!this.lastGraph?.groups.some((g) => g.id === group)) return;
+    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, `${group} · ${path.basename(this.doc.uri.fsPath)}`, this.besideColumn(), {});
+    this.groupPanels.set(group, panel);
+    this.editor.showPage(panel, group);
+    this.attach(panel);
   }
 
   attach(panel: vscode.WebviewPanel) {
@@ -241,6 +261,12 @@ export class GraphSession {
         case "openNode":
           void this.openNode(m.node);
           break;
+        case "openGroup":
+          this.openGroup(m.group);
+          break;
+        case "expose":
+          this.expose(m.group, m.port, m.on);
+          break;
         case "newBox":
           void this.newBox();
           break;
@@ -266,7 +292,8 @@ export class GraphSession {
           this.moved(m.nodes);
           break;
         case "autoLayout":
-          this.autoLayout(m.nodes, m.routes);
+          if (m.only) this.layoutSome(m.nodes, m.routes);
+          else this.autoLayout(m.nodes, m.routes);
           break;
         case "run":
           void this.startRun();
@@ -301,6 +328,9 @@ export class GraphSession {
     });
     panel.onDidDispose(() => {
       this.panels.delete(panel);
+      for (const [g, p] of this.groupPanels) if (p === panel) this.groupPanels.delete(g);
+      // The groups' tabs go with the graph's last tab
+      if (this.panels.size > 0 && this.panels.size === this.groupPanels.size) for (const p of [...this.groupPanels.values()]) p.dispose();
       if (this.panels.size === 0) this.editor.close(this);
     });
   }
@@ -448,8 +478,9 @@ export class GraphSession {
   }
 
   // Tests look at the page through this; see webview/test_probe.ts. A page still loading misses the question: null.
-  probe(probe: Probe): Promise<unknown> {
-    const panel = [...this.panels][0];
+  probe(probe: Probe, group?: string): Promise<unknown> {
+    const panel = group === undefined ? [...this.panels].find((p) => ![...this.groupPanels.values()].includes(p))! : this.groupPanels.get(group);
+    if (!panel) return Promise.resolve(null);
     const id = this.nextProbe++;
     return new Promise((resolve) => {
       // A drag takes as many frames as it has steps, and a window behind others gets few of them
@@ -472,9 +503,11 @@ export class GraphSession {
   private reparse() {
     const parsed = parseGraph(this.doc.getText(), this.manifest, this.layout, this.treeInfos);
     if (parsed.graph) this.lastGraph = parsed.graph;
-    this.shown = { type: "graph", graph: parsed.graph, parseError: parsed.error, routes: this.routes };
+    this.shown = { type: "graph", graph: parsed.graph, parseError: parsed.error, routes: this.routes, exposed: this.exposed };
     this.post(this.shown);
     if (parsed.graph) this.post(this.fileTapsMessage());
+    // A group that is gone takes its tab with it
+    for (const [g, p] of this.groupPanels) if (parsed.graph && !parsed.graph.groups.some((x) => x.id === g)) p.dispose();
     this.post(this.paramsMessage());  // which files this graph reads may be different now
   }
 
@@ -1157,8 +1190,26 @@ export class GraphSession {
     this.keepLayout();
   }
 
+  // A port of a group's block shown on its folded node, or not: the editor's own, kept with the places (§4.3 groups)
+  private expose(group: string, port: string, on: boolean) {
+    const now = new Set(this.exposed[group] ?? []);
+    if (on) now.add(port);
+    else now.delete(port);
+    this.exposed = { ...this.exposed, [group]: [...now] };
+    this.keepLayout();
+    this.reparse();
+  }
+
+  // A group's tab placed its blocks: they move, with the lines between them; everything else stays where it is
+  private layoutSome(nodes: { id: string; x: number; y: number }[], routes: Routes) {
+    this.moved(nodes);
+    for (const [id, line] of Object.entries(routes)) this.routes[id] = line;
+    this.keepLayout();
+    this.reparse();
+  }
+
   private keepLayout() {
-    const text = writeLayoutText(this.layout, this.routes);
+    const text = writeLayoutText(this.layout, this.routes, this.exposed);
     if (text === this.layoutText) return;
     this.layoutText = text;
     void this.layoutWriter.write(text);
@@ -1172,6 +1223,13 @@ export class GraphSession {
     this.layout = kept;
     const edges = new Set(this.lastGraph.edges.map((e) => e.id));
     for (const id of Object.keys(this.routes)) if (!edges.has(id)) delete this.routes[id];
+    // A port stays chosen while its block is in the group; the manifest may not say its ports yet
+    const exposed: Exposed = {};
+    for (const g of this.lastGraph.groups) {
+      const ports = (this.exposed[g.id] ?? []).filter((p) => g.blocks.includes(p.slice(0, p.indexOf("."))));
+      if (ports.length > 0) exposed[g.id] = ports;
+    }
+    this.exposed = exposed;
     if (Object.keys(kept).length > 0 || this.layoutText !== "") this.keepLayout();
   }
 
@@ -1182,6 +1240,7 @@ export class GraphSession {
     this.layoutText = read.text;
     this.layout = read.nodes;
     this.routes = read.edges;
+    this.exposed = read.exposed;
     this.reparse();
   }
 
@@ -1538,7 +1597,14 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
     panel.webview.html = this.page(panel.webview, dist);
   }
 
-  private page(webview: vscode.Webview, dist: vscode.Uri): string {
+  // A group's tab is the same page, told which group it shows
+  showPage(panel: vscode.WebviewPanel, group: string) {
+    const dist = vscode.Uri.joinPath(this.context.extensionUri, "dist");
+    panel.webview.options = { enableScripts: true, localResourceRoots: [dist] };
+    panel.webview.html = this.page(panel.webview, dist, group);
+  }
+
+  private page(webview: vscode.Webview, dist: vscode.Uri, group?: string): string {
     const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64");
     const csp = [
       "default-src 'none'",
@@ -1555,7 +1621,7 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <link rel="stylesheet" href="${file("webview.css")}">
 </head>
-<body${testing ? " data-probe" : ""}>
+<body${testing ? " data-probe" : ""}${group === undefined ? "" : ` data-group="${group.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}"`}>
 <div id="root"></div>
 <script nonce="${nonce}" src="${file("webview.js")}"></script>
 </body>

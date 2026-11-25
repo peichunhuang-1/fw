@@ -7,7 +7,10 @@ import type { InternalNode } from "@xyflow/react";
 import type { GraphView } from "../src/protocol";
 
 // What is laid out, in the order the file has it: a node by its id, or a group of them with the room its frame takes
-export type LayoutItem = string | { members: string[]; padding: { top: number; side: number } };
+// A group with an id is a node edges can end on too: ports, each on its side, in the order that crosses fewest lines
+// (a group's outline in its tab, with its pins, §4.3 groups)
+export type LayoutPort = { handle: string; type: "source" | "target"; side: "WEST" | "EAST" };
+export type LayoutItem = string | { members: string[]; padding: { top: number; side: number }; id?: string; ports?: LayoutPort[] };
 export type LayoutEdge = { id: string; source: string; sourceHandle: string | null; target: string; targetHandle: string | null };
 export type Layout = { nodes: { id: string; x: number; y: number }[]; routes: Record<string, [number, number][]> };
 
@@ -91,15 +94,23 @@ export async function elkLayout(
   };
 
   const children: ElkNode[] = [];
+  const compound = new Set<string>();  // groups edges can end on
   items.forEach((item, i) => {
     if (typeof item === "string") children.push(leaf(item));
     else if (item.members.length > 0) {
       const { top, side } = item.padding;
-      children.push({ id: `g${i}`, children: item.members.map(leaf), layoutOptions: { "elk.padding": `[top=${top},left=${side},bottom=${side},right=${side}]` } });
+      const ports: ElkPort[] = (item.ports ?? []).map((p, k) => {
+        const portId = `g${i}q${k}`;
+        if (item.id !== undefined) portIds.set(portKey(item.id, p.type, p.handle), portId);
+        return { id: portId, width: 0, height: 0, layoutOptions: { "elk.port.side": p.side } };
+      });
+      if (item.id !== undefined) compound.add(item.id);
+      children.push({ id: `g${i}`, children: item.members.map(leaf), ports,
+        layoutOptions: { "elk.padding": `[top=${top},left=${side},bottom=${side},right=${side}]`, ...(ports.length > 0 ? { "elk.portConstraints": "FIXED_SIDE" } : {}) } });
     }
   });
 
-  const known = new Set(nodeOf.values());
+  const known = new Set([...nodeOf.values(), ...compound]);
   const elkIdOf = new Map([...nodeOf].map(([e, n]) => [n, e]));
   const edgeOf = new Map<string, string>();
   const edges: ElkExtendedEdge[] = [];

@@ -150,7 +150,7 @@ export interface RunView {
 export type ToWebview =
   // Text that does not parse keeps the last graph on screen, with the reason in parseError
   // routes: the edges' lines from the last automatic layout, by edge id, ends included
-  | { type: "graph"; graph: GraphView | null; parseError: string | null; routes: Record<string, [number, number][]> }
+  | { type: "graph"; graph: GraphView | null; parseError: string | null; routes: Record<string, [number, number][]>; exposed: Record<string, string[]> }
   // Why fw check has nothing to say right now; null when it ran
   | { type: "status"; message: string | null }
   // What fw check said last; nothing when it did not run
@@ -192,11 +192,13 @@ export type FromWebview =
   // one of its settings (null: taken out)
   | { type: "newGroup"; nodes: string[] }
   | { type: "groupMembers"; nodes: string[]; group: string | null }
+  | { type: "openGroup"; group: string }  // its own tab, with its blocks
+  | { type: "expose"; group: string; port: string; on: boolean }  // block.port, on the group's folded node or not
   | { type: "setGroup"; group: string; key: "period" | "jitter_warn" | "rt_priority" | "cpu" }
   | { type: "rename"; from: string; to: string }
   | { type: "moved"; nodes: { id: string; x: number; y: number }[] }
   // Every node placed again, and the edges' lines as the layout drew them
-  | { type: "autoLayout"; nodes: { id: string; x: number; y: number }[]; routes: Record<string, [number, number][]> }
+  | { type: "autoLayout"; nodes: { id: string; x: number; y: number }[]; routes: Record<string, [number, number][]>; only?: boolean }  // only: these nodes, the rest stay (a group's tab)
   | { type: "run" }
   | { type: "stop" }
   | { type: "clearCrashes" }

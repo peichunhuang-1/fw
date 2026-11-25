@@ -12,7 +12,8 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
   editor.btXml = new BtXml(editor);
   const activeSession = () => {
     const tab = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
-    return tab instanceof vscode.TabInputCustom ? editor.session(tab.uri) : undefined;
+    if (tab instanceof vscode.TabInputCustom) return editor.session(tab.uri);
+    return tab instanceof vscode.TabInputWebview ? editor.graphSessions.find((s) => s.hasActivePanel) : undefined;  // a group's tab
   };
   context.subscriptions.push(
     vscode.window.registerCustomEditorProvider(VIEW_TYPE, editor, {
