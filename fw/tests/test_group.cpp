@@ -95,6 +95,12 @@ struct Motor {
     void on_deactivate() { note("deactivate"); }
 };
 
+struct StopMotor {  // an effector with an emergency input, which may come from outside its group (§4.7)
+    void on_cmd(const int& v) { note("motor:" + std::to_string(v)); }
+    bool on_estop(const bool& e) { return e; }
+    void safe_stop(fw::StopReason why) { note(std::string("stop:") + fw::to_string(why)); }
+};
+
 void plain_period(int& y) { y = 1; }  // an algorithm with its own timer: not for a group
 
 void holder(const int&, fw::Write<Bus>) { std::this_thread::sleep_for(30ms); }  // holds the bus outside the group
@@ -112,6 +118,8 @@ FW_REGISTER_EFFECTOR_CLASS(Motor, ON(("cmd", int, trigger, QUEUE(4, drop_oldest)
                            SAFE_STOP(&Motor::safe_stop), ON_DEACTIVATE(&Motor::on_deactivate));
 FW_REGISTER_ALGORITHM(plain_period, OUTPUTS(("y", int)), PERIOD(10ms));
 FW_REGISTER_ALGORITHM(holder, INPUTS(("x", int, trigger)), RESOURCES(("bus", Bus, write)));
+FW_REGISTER_EFFECTOR_CLASS(StopMotor, ON(("cmd", int, trigger, QUEUE(4, drop_oldest)), &StopMotor::on_cmd),
+                           ON_EMERGENCY(("estop", bool, trigger), &StopMotor::on_estop), SAFE_STOP(&StopMotor::safe_stop));
 
 namespace {
 
@@ -359,6 +367,30 @@ TEST_CASE(overruns_are_counted_and_warned_once_a_second) {
     int warned = 0;
     for (const auto& l : logs) warned += l.find("group 'arm_loop': a cycle took") != std::string::npos;
     CHECK(warned == 1);
+    c.shutdown();
+}
+
+TEST_CASE(an_emergency_from_outside_the_group_does_not_wait_for_a_cycle) {
+    reset();
+    fw::GraphSpec g;
+    g.box("box").resources["bus"].type = "test/GroupBus";
+    g.add("enc", "encoder").add("m", "StopMotor").connect("bus", "enc.bus").connect("enc.joints", "m.cmd");
+    fw::GraphSpec::Group gr;
+    gr.name = "slow_loop";
+    gr.period = fw::Duration(400ms);  // a cycle long enough to tell
+    gr.blocks = {"enc", "m"};
+    g.groups.push_back(gr);
+    fw::Container c(g, {nullptr, {}});
+    CHECK(c.validate().ok());  // the emergency input is not fed by the group: allowed
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    CHECK(wait_until([] { return count_prefix("motor:") >= 1; }));
+    const auto t0 = std::chrono::steady_clock::now();
+    c.push("m.estop", fw::make_msg(true, fw::Time{1}));
+    CHECK(wait_until([] { return count_prefix("stop:emergency") == 1; }, 2000ms));
+    CHECK(std::chrono::steady_clock::now() - t0 < 200ms);  // not at the next cycle
+    const int motors = count_prefix("motor:");
+    std::this_thread::sleep_for(900ms);  // the cycles go on; the latch holds the commands back
+    CHECK(count_prefix("motor:") == motors && count_prefix("sample:") >= 3);
     c.shutdown();
 }
 

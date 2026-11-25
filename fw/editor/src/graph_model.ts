@@ -76,6 +76,15 @@ export function treePortsOf(info: TreeInfo | undefined): { inputs: GraphPort[]; 
   };
 }
 
+// An effector's watchdogs (§4.7): the registered WATCHDOGs, as the graph's watchdog: overrides or adds them
+function watchdogsOf(m: ManifestBlock | undefined, graph: unknown): { port: string; time: string }[] {
+  const out = new Map<string, string>();
+  for (const p of m?.inputs ?? [])
+    if (typeof p.watchdog_ns === "number") out.set(p.name, p.watchdog_ns % 1_000_000 === 0 ? `${p.watchdog_ns / 1_000_000}ms` : `${p.watchdog_ns}ns`);
+  for (const [port, t] of Object.entries(isMap(graph) ? graph : {})) out.set(port, String(t));
+  return [...out].map(([port, time]) => ({ port, time }));
+}
+
 // trees: the tree files fw check read (K5); a behavior block whose file is not among them has no ports yet
 export function parseGraph(text: string, manifest: Manifest | null = null, layout: Positions = {}, trees: TreeInfo[] = []): ParsedGraph {
   const doc = parseDocument(text);
@@ -123,6 +132,7 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
         ...(kind === "tree" ? treePortsOf(tree) : portsOf(inManifest)),
         handlers: (inManifest?.handlers ?? []).map((h) => ({
           name: h.name, kind: h.kind, triggers: h.triggers, uses: h.uses, emits: h.emits, calls: h.calls, resources: h.resources,
+          emergency: h.emergency === true,
         })),
         threads: set ?? inManifest?.options?.threads ?? null,
         reentrant: inManifest?.options?.reentrant === true,
@@ -130,6 +140,8 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
         restartBackoff: isMap(b) && b.restart_backoff != null ? String(b.restart_backoff) : null,
         canRestart: (kind === "algorithm" || kind === "driver" || kind === "effector" || kind === "sampler" || kind === "tree") &&
           inManifest?.options?.restart_process !== true,
+        watchdogs: kind === "effector" ? watchdogsOf(inManifest, isMap(b) ? b.watchdog : undefined) : [],
+        actuate: isMap(b) && typeof b.actuate === "boolean" ? b.actuate : null,
         x: 0,
         y: 0,
       });

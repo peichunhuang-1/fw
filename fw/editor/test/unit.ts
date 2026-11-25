@@ -1863,7 +1863,7 @@ const GROUP_MANIFEST = (() => {
     packages: [{ package: "p", blocks: [
       block("enc", "sampler", [], [out("y")], [h("enc", "period")]),
       block("pid", "algorithm", [port("x"), port("gain", "latest")], [out("y")], [h("pid", "data", ["x"])]),
-      block("Motor", "effector", [port("cmd")], [], [h("on_cmd", "data", ["cmd"]), h("safe_stop", "safe_stop")]),
+      block("Motor", "effector", [port("cmd"), port("estop")], [], [h("on_cmd", "data", ["cmd"]), { ...h("on_estop", "data", ["estop"]), emergency: true }, h("safe_stop", "safe_stop")]),
       block("cam", "driver", [], [out("y")], []),
       block("timer", "algorithm", [], [out("y")], [h("timer", "period")]),
       block("pair", "algorithm", [port("a", "sync"), port("b", "sync")], [out("y")], [h("pair", "data", ["a", "b"])]),
@@ -1906,6 +1906,9 @@ test("a group's blocks are checked as fw check would, while they are chosen", ()
   const g2 = parseGraph(GROUP_GRAPH, GROUP_MANIFEST).graph!;
   assert.match(groupProblem(g2, ["e", "m"])!, /'m.cmd' is triggered by 'p.y', outside the group: put 'p' in it too/);
   assert.match(groupProblem(g2, ["x"])!, /'x' is not a block/);
+  // An effector's emergency input may come from outside: it is handled when it comes, not in a cycle (§4.7)
+  const g3 = parseGraph(GROUP_GRAPH + "  - c.y -> m.estop\n", GROUP_MANIFEST).graph!;
+  assert.equal(groupProblem(g3, ["e", "p", "m"]), null);
   assert.equal(groupNameProblem("loop", ["loop"]), "there is a group 'loop' already");
   assert.match(groupNameProblem("1x", [])!, /starting with a letter/);
   assert.equal(jitterProblem("10%"), null);
@@ -1951,4 +1954,21 @@ test("groups are written in the file's own lines: added, their blocks and settin
   assert.deepEqual(groupNames(kept), []);
   assert.ok(kept.includes("      e: { sampler: enc }"), kept);
   assert.deepEqual(groupNames(ok(setGroupBlocks(text, "loop", []))), []);
+});
+
+test("an effector's watchdogs as they apply: the registered ones, overridden or added by the graph; and actuate", () => {
+  const m = readManifest(JSON.stringify({
+    fw_manifest: 1,
+    packages: [{ package: "p", blocks: [{ name: "W", kind: "effector", outputs: [], calls: [], serves: [], resources: [],
+      inputs: [{ name: "cmd", type: "fw/int32", trigger: "trigger", watchdog_ns: 200_000_000 }, { name: "trim", type: "fw/int32", trigger: "trigger", watchdog_ns: null }],
+      handlers: [] }] }],
+    builtin: [],
+  }));
+  assert.ok(typeof m !== "string");
+  const block = (line: string) => parseGraph(HEAD + line + "edges: []\n", m).graph!.blocks[0];
+  assert.deepEqual(block("      w: { effector: W }\n").watchdogs, [{ port: "cmd", time: "200ms" }]);
+  assert.equal(block("      w: { effector: W }\n").actuate, null);
+  const b = block("      w: { effector: W, watchdog: { cmd: 0, trim: 50ms }, actuate: true }\n");
+  assert.deepEqual(b.watchdogs, [{ port: "cmd", time: "0" }, { port: "trim", time: "50ms" }]);
+  assert.equal(b.actuate, true);
 });

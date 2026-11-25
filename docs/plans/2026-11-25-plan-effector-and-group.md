@@ -151,6 +151,7 @@ groups:
 - 成員在同一框，各屬一個 group；跨框載入錯誤（DDS 無法保證固定頻率）
 - 成員之間的 `trigger` 連線**直接呼叫**：上游 `emit` 時下游在同一週期內、依拓撲順序執行；某成員這週期沒有收到任何 trigger 輸入就不呼叫
 - 成員的 `trigger` 輸入只能來自同 group 的成員；`latest` 輸入可來自任何地方（如目標點、參數）
+  - 2026-11-25 補定（寫範例時發現）：effector 的緊急停止埠除外。緊急停止多半來自 group 外（ROS topic、別的框），而且要立即處理：它的資料不等下一個週期，在送達的執行緒上就認領執行（與該 effector 其他處理函式仍互斥）
 - 成員的輸出可接到 group 外（tap、記錄、ROS 輸出），照一般方式分派，不影響週期
 - 成員不可有 `CALLS` / `SERVES`、`ON_SYNC`、`PERIOD` / `ON_PERIOD`（載入錯誤；它們各有自己的時序）
 - 成員是 effector 時，watchdog 仍有效（sampler 停了或成員拋例外而命令斷掉時仍會停）

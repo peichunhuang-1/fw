@@ -12,6 +12,7 @@ interface ManifestPort {
   generic?: boolean;
   params?: string | null;
   inout?: boolean;  // a BT algorithm's fw::InOut<T> (§4.13)
+  watchdog_ns?: number | null;  // an effector's WATCHDOG (§4.7)
 }
 interface ManifestCall {
   name: string;
@@ -26,6 +27,7 @@ export interface ManifestHandler {
   emits: string[];
   calls: string[];
   resources: string[];
+  emergency?: boolean;  // an effector's ON_EMERGENCY (§4.7); none from an fw before effectors
 }
 export interface ManifestBlock {
   name: string;

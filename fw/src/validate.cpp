@@ -1027,11 +1027,16 @@ void check_groups(const GraphSpec& g, const Model& m, LoadReport& report) {
         if (samplers == 0 && !gr.blocks.empty())
             report.error(w, what + " has no sampler: a cycle starts with its samplers (FW_REGISTER_SAMPLER, §4.3 groups)");
     }
-    // Trigger inputs of a member come from its group: what arrives at its own time cannot keep the cycle's order
+    // Trigger inputs of a member come from its group: what arrives at its own time cannot keep the cycle's order. An
+    // effector's emergency input may come from anywhere: it is handled when it comes, not in a cycle (§4.7)
     for (const auto& e : m.edges) {
         const auto to = group_of.find(m.names[e.to.block]);
         if (to == group_of.end()) continue;
         if (m.desc[e.to.block]->inputs[e.to.port].trigger == Trigger::latest) continue;  // any source: read when it runs
+        bool emergency = false;
+        for (const auto& h : m.desc[e.to.block]->handlers)
+            emergency = emergency || (h.emergency && !h.trigger_ports.empty() && h.trigger_ports[0] == e.to.port);
+        if (emergency) continue;
         const auto from = group_of.find(m.names[e.from.block]);
         if (from != group_of.end() && from->second == to->second) continue;
         Where w;

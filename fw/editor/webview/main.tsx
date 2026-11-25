@@ -398,10 +398,19 @@ function boxRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = ne
       out.set(box, null);
       continue;
     }
-    const left = Math.min(...members.map((n) => n.position.x));
-    const top = Math.min(...members.map((n) => n.position.y));
-    const right = Math.max(...members.map((n) => n.position.x + (n.measured?.width ?? 180)));
-    const bottom = Math.max(...members.map((n) => n.position.y + (n.measured?.height ?? 80)));
+    let left = Math.min(...members.map((n) => n.position.x));
+    let top = Math.min(...members.map((n) => n.position.y));
+    let right = Math.max(...members.map((n) => n.position.x + (n.measured?.width ?? 180)));
+    let bottom = Math.max(...members.map((n) => n.position.y + (n.measured?.height ?? 80)));
+    // The outlines of its groups are inside it too, their titles included (§4.3 groups)
+    for (const [id, r] of groupRects(graph, nodes, leaveOut)) {
+      const g = graph.groups.find((x) => x.id === id);
+      if (!r || !g || !g.blocks.some((b) => boxOfNode(graph, b) === box)) continue;
+      left = Math.min(left, r.x);
+      top = Math.min(top, r.y);
+      right = Math.max(right, r.x + r.width);
+      bottom = Math.max(bottom, r.y + r.height);
+    }
     out.set(box, { x: left - MARGIN, y: top - MARGIN - TITLE, width: right - left + 2 * MARGIN, height: bottom - top + 2 * MARGIN + TITLE });
   }
   return out;
@@ -934,6 +943,31 @@ function OnErrorChoice({ block }: { block: GraphBlock }) {
   );
 }
 
+// An effector (§4.7): its watchdogs, its emergency input and whether it drives here; while it runs, its stops
+function EffectorDetails({ block }: { block: GraphBlock }) {
+  const e = useContext(LiveContext).get(block.box)?.now.stats.effectors?.find((x) => x.block === block.id);
+  const emergency = block.handlers.filter((h) => h.emergency).flatMap((h) => h.triggers);
+  const stops = e ? Object.entries(e.safe_stops).filter(([, n]) => n > 0).map(([why, n]) => `${why} ${n}`) : [];
+  return (
+    <div id="details-effector" className="details-live">
+      <div className="stat-row">
+        <span className="details-key">watchdog</span>{" "}
+        {block.watchdogs.length === 0 ? "none" : block.watchdogs.map((w) => `${w.port} ${w.time === "0" ? "off" : w.time}`).join(", ")}
+      </div>
+      {emergency.length > 0 && <div className="stat-row"><span className="details-key">emergency</span> {emergency.join(", ")}</div>}
+      {block.actuate !== null && <div className="stat-row"><span className="details-key">actuate</span> {String(block.actuate)}</div>}
+      {e && (
+        <>
+          <div className="stat-row" id="details-effector-state">
+            {e.drives ? (e.latched ? "latched by an emergency stop: commands wait for the next activate" : "drives") : "does not drive here (a replay or a job)"}
+          </div>
+          <div className="stat-note">safe stops: {stops.length === 0 ? "none" : stops.join(", ")} · watchdog trips {e.watchdog_trips} · not handled {e.suppressed}</div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function Details({ block }: { block: GraphBlock }) {
   const list = (label: string, items: string[]) => (items.length > 0 ? <div><span className="details-key">{label}</span> {items.join(", ")}</div> : null);
   return (
@@ -944,6 +978,7 @@ function Details({ block }: { block: GraphBlock }) {
         {block.reentrant && <span> · reentrant</span>}
       </div>
       {block.kind !== "transport" && <OnErrorChoice block={block} />}
+      {block.kind === "effector" && <EffectorDetails block={block} />}
       <BlockNumbers block={block} />
       <BlockFileTaps block={block} />
       {block.handlers.length === 0 && block.kind === "tree" && <div className="block-type">A behavior tree: double-click to open it</div>}

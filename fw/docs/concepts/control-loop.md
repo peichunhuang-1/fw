@@ -55,7 +55,7 @@ groups:
 每個週期：sampler 先取樣，其他成員再依 group 內 trigger 連線的順序，各自處理這個週期收到的資料，全部在 group 的執行緒上依序完成。
 
 - 成員送到 group 內的資料在同一週期內處理；送到 group 外的（tap、記錄、其他 block）照一般方式分派，不影響週期
-- 成員的 latest 輸入可以來自任何地方（目標點、參數）；trigger 輸入只能來自同一 group
+- 成員的 latest 輸入可以來自任何地方（目標點、參數）；trigger 輸入只能來自同一 group。effector 的緊急停止輸入例外：它可以來自任何地方，而且一到就處理，不等下一個週期
 - 週期用 ROS 時鐘；落後超過一個週期時跳過，不追趕
 - 成員要用的資源被別人持有時，group 在自己的執行緒上等，等待時間算進這個週期
 - 成員拋出例外：這個週期剩下的成員不跑，group 內的 effector 立即 `SAFE_STOP(error)`（[Effector](effector.md#safe_stop)）

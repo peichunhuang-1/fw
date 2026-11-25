@@ -1082,6 +1082,15 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         return w;
     }
 
+    // b.mu held: an effector has data on an emergency port. In a group it is not kept for the next cycle: claim takes it
+    // first, wherever it is claimed (§4.7)
+    static bool emergency_queued(const BlockRt& b) {
+        for (std::size_t i = 0; i < b.n_in; ++i)
+            if (!b.in[i].items.empty() && b.in[i].handler >= 0 && b.h[static_cast<std::size_t>(b.in[i].handler)].d->emergency)
+                return true;
+        return false;
+    }
+
     // The group whose thread this is (§4.3 groups), null elsewhere
     static GroupRt*& current_group() {
         static thread_local GroupRt* g = nullptr;
@@ -1091,8 +1100,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     // b.mu held
     std::optional<Work> claim_inner(BlockRt& b) {
         // A group's member runs on its group's thread only, in the cycle's order; it keeps its place in a resource's
-        // queue (the group waits there). Its pending SAFE_STOP runs wherever it is claimed (§4.7)
-        if (b.group && current_group() != b.group && !(b.eff && b.eff->pending)) return std::nullopt;
+        // queue (the group waits there). Its pending SAFE_STOP and its emergency data run wherever claimed (§4.7)
+        if (b.group && current_group() != b.group && !(b.eff && (b.eff->pending || emergency_queued(b)))) return std::nullopt;
         // restart before has_handlers: a restart changes the instance without mu, while restart says so. An
         // effector's SAFE_STOP does not wait for a restart's backoff: the old instance stops its hardware (§4.7)
         const bool stop_in_backoff = b.eff && b.eff->pending && b.restart == BlockRt::Restart::backoff;
@@ -1348,11 +1357,14 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         std::optional<std::size_t> best_port;
         std::optional<std::size_t> best_tick;
         bool best_emergency = false;  // an effector's emergency ports go before its commands (§4.7)
+        // A group's member claimed outside its group's thread: its emergency data only (claim_inner)
+        const bool emergency_only = b.group && current_group() != b.group;
         for (std::size_t i = 0; i < b.in.size(); ++i) {
             auto& in = b.in[i];
             if (in.trigger == Trigger::latest || in.trigger == Trigger::sync || in.items.empty()) continue;
             if (!ready(b, static_cast<std::size_t>(in.handler))) continue;
             const bool emergency = b.eff && b.h[static_cast<std::size_t>(in.handler)].d->emergency;
+            if (emergency_only && !emergency) continue;
             if (best_emergency && !emergency) continue;
             if ((emergency && !best_emergency) || in.items.front().seq < best) {
                 best = in.items.front().seq;

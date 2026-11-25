@@ -306,7 +306,7 @@ FW_REGISTER_SAMPLER_CLASS(Imu, INPUTS(("params", ImuParams, latest)), OUTPUTS(("
 **group 的執行**
 
 - 每個 group 一條執行緒（計入框的執行緒預算），activate 時所有成員都 activate 後才開始；每週期：sampler 依序取樣，其他成員依 group 內 trigger 連線的拓撲順序，各自處理這週期收到的資料，全在這條執行緒上，不經 worker pool
-- 成員只由自己 group 的執行緒執行；例外是 effector 待執行的 `SAFE_STOP`（watchdog 等），在哪裡都可以先執行（§4.7）
+- 成員只由自己 group 的執行緒執行；例外是 effector 待執行的 `SAFE_STOP`（watchdog 等）與緊急停止埠的資料，在哪裡都可以先執行，不等下一個週期（§4.7；仍與它的其他處理函式互斥）
 - 成員送到 group 內的資料，在同一週期輪到下游時處理；送到 group 外的照一般方式分派，不影響週期；latest 輸入可來自任何地方
 - 週期用 ROS 時鐘；落後超過一個週期時跳過錯過的週期，計入 `skipped`。模擬時間下由 `/clock` 推進（`Container::clock_changed` 喚醒）
 - **資源鎖**：成員取不到鎖時，group 在自己的執行緒上等，等待時間算進這週期，由抖動與超時呈現
@@ -314,7 +314,7 @@ FW_REGISTER_SAMPLER_CLASS(Imu, INPUTS(("params", ImuParams, latest)), OUTPUTS(("
 - **抖動與超時**：起始延遲超過 `jitter_warn × period`（`late_starts`）、整個週期超過 `period`（`overruns`）各自警示，同一種每秒最多一則，不改變健康狀態；模擬時間下不量測
 - **即時排程**：`rt_priority`、`cpu` 只套用到 group 的執行緒（在框的 `priority` 之後）；沒有權限時警示一次，以一般排程繼續
 - **deactivate**：先停 group、等進行中的週期跑完（不超過 `stop_timeout`，超過則需重啟行程），成員還沒處理的 trigger 資料丟棄（下一個週期才有意義的命令已經過時），group 內的 effector `SAFE_STOP(deactivate)`，然後照一般排空與 `ON_DEACTIVATE`
-- **載入錯誤**：成員不存在、在兩個 group、跨框；成員不是 sampler / algorithm / effector（driver 有說明：改寫為 sampler）；成員有 `PERIOD` / `ON_PERIOD`、`CALLS`、`SERVES`、`ON_SYNC`、`SYNC_TIMEOUT`；group 沒有 sampler；成員的 trigger 輸入來自 group 外；group 名稱不是 ROS 名稱片段；`period`、`blocks` 必填，`jitter_warn` 介於 0%（不含）與 100%
+- **載入錯誤**：成員不存在、在兩個 group、跨框；成員不是 sampler / algorithm / effector（driver 有說明：改寫為 sampler）；成員有 `PERIOD` / `ON_PERIOD`、`CALLS`、`SERVES`、`ON_SYNC`、`SYNC_TIMEOUT`；group 沒有 sampler；成員的 trigger 輸入來自 group 外（effector 的緊急停止埠除外，2026-11-25 補定）；group 名稱不是 ROS 名稱片段；`period`、`blocks` 必填，`jitter_warn` 介於 0%（不含）與 100%
 - **統計**（`groups`）：`period`、`cycles`、`late_starts`、`overruns`、`skipped`、`aborted`、`start_delay`、`cycle_time`
 - **package**：sampler 放在 `samplers/`（`fw_add_blocks()` 收集）；manifest 的 kind `sampler`；編輯器的 kind 色條為洋紅色
 - 不做：group 之間的同步；硬體中斷驅動的週期（EtherCAT 同步信號）

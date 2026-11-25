@@ -130,7 +130,7 @@ int usage() {
                  "       fw scaffold <name> --kind algorithm|driver|effector|sampler|bt_action|bt_stateful|bt_condition\n"
                  "                   [--input <port>[=<type>][:trigger|latest|sync]]... [--output <port>[=<type>]]...\n"
                  "                   [--inout <port>[=<type>]]... [--resource <port>[=<type>][:read|write]]... [--period <n>ns|us|ms|s]\n"
-                 "                   [--class] [--root <project>]\n"
+                 "                   [--class] [--root <project>] [--emergency <port>[=<type>]] [--watchdog <port>=<n>ns|us|ms|s]...\n"
                  "       fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]]... [--root <project>]\n"
                  "       fw types [--json] [--root <project>]\n"
                  "       fw bt import <file.xml> <dir under graphs/> [--force] [--json]\n"

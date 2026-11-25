@@ -28,7 +28,10 @@ export function groupProblem(graph: GraphView, members: string[], own: string | 
   const inside = new Set(members);
   for (const e of graph.edges) {
     if (!inside.has(e.target) || inside.has(e.source) || e.targetPort === null) continue;
-    const port = graph.blocks.find((b) => b.id === e.target)?.inputs.find((p) => p.name === e.targetPort);
+    const target = graph.blocks.find((b) => b.id === e.target);
+    const port = target?.inputs.find((p) => p.name === e.targetPort);
+    // An effector's emergency input may come from anywhere: it is handled when it comes, not in a cycle (§4.7)
+    if (target?.handlers.some((h) => h.emergency && h.triggers.includes(e.targetPort!))) continue;
     if (port && port.trigger !== "latest")
       return `'${e.target}.${e.targetPort}' is triggered by '${e.from}', outside the group: put '${e.source}' in it too, or make the input latest`;
   }

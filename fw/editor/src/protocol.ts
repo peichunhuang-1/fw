@@ -26,6 +26,7 @@ export interface GraphHandler {
   emits: string[];
   calls: string[];
   resources: string[];
+  emergency: boolean;  // an effector's ON_EMERGENCY (§4.7)
 }
 
 export interface GraphBlock {
@@ -44,6 +45,10 @@ export interface GraphBlock {
   onError: string | null;  // as the file writes it; null: not written, so report
   restartBackoff: string | null;
   canRestart: boolean;  // an algorithm, driver or tree without RESTART_PROCESS: one the framework can rebuild in place
+  // An effector (§4.7): each command port's watchdog as it applies (the graph's watchdog:, else its WATCHDOG; "0": off),
+  // and the graph's actuate: (null: not written)
+  watchdogs: { port: string; time: string }[];
+  actuate: boolean | null;
   x: number;
   y: number;
 }

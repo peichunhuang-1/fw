@@ -55,7 +55,7 @@ groups:
 Each cycle, the samplers take their samples first; then the other members, in the order of the group's trigger connections, each handle what this cycle gave them, all one after the other on the group's thread.
 
 - What a member sends inside the group is handled in the same cycle; what it sends outside (taps, recording, other blocks) is dispatched as usual and does not hold up the cycle
-- A member's latest inputs may come from anywhere (a goal, parameters); its trigger inputs come from the same group only
+- A member's latest inputs may come from anywhere (a goal, parameters); its trigger inputs come from the same group only. An effector's emergency input is the exception: it may come from anywhere, and is handled as soon as it comes, not at the next cycle
 - The period is on the ROS clock; when it falls more than a period behind, missed periods are skipped, not caught up
 - When a resource a member uses is held elsewhere, the group waits on its own thread, and the wait counts in the cycle's time
 - A member that throws: the rest of the cycle does not run, and the group's effectors `SAFE_STOP(error)` at once ([Effector](effector.md#safe_stop))
