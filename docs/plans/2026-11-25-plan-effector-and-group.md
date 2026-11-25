@@ -114,16 +114,29 @@ groups:
 ### 2.3 時鐘：group 擁有計時器（2026-11-25 定案）
 
 - 每個 group 一條執行緒（計入框的執行緒預算），每週期依拓撲順序在這條執行緒上跑完成員，不經 worker pool 與佇列
-- 週期的起點是 **sampler**：新的 driver 形式，每週期被呼叫一次、取一筆、`emit` 後返回，不自己跑迴圈：
+- 週期的起點是 **sampler**：新的 block 種類，每次被呼叫取一筆、`emit` 後返回，不自己跑迴圈：
 
   ```cpp
   void encoder(fw::SampleContext& ctx) {        // 每週期一次
       ctx.emit("joints", bus->read_joints(), ctx.now());
   }
-  FW_REGISTER_SAMPLER(encoder, RESOURCES(("bus", SerialBus)), OUTPUTS(("joints", JointState)));
+  FW_REGISTER_SAMPLER(encoder, RESOURCES(("bus", SerialBus)), OUTPUTS(("joints", JointState)), PERIOD(2ms));
   ```
   - 也可以是類別（`FW_REGISTER_SAMPLER_CLASS`，`ON_SAMPLE`），可有 `PARAMS`、`RESOURCES`、生命週期回呼
-  - sampler 只能在 group 裡（不在任何 group 即載入錯誤）；一般 driver 不能放進 group（它有自己的迴圈）
+  - **group 內外都是正式用法**（2026-11-25 定案）。同一個註冊、同一個名稱，放在哪裡決定怎麼跑：
+    - group 內：由 group 每週期呼叫，下游在同一週期內依序直接執行；`PERIOD` 與圖上的 `period` 不用
+    - group 外：框架給它一條執行緒，依週期呼叫，下游照一般方式經 worker pool 分派，行為等同週期性的 driver。週期取圖上的 `period`，沒寫時取註冊的 `PERIOD`；兩者都沒有即載入錯誤
+    - 從單獨測試搬進 group 不必改程式
+
+    ```yaml
+    blocks:
+      enc:  { sampler: encoder }               # group 外，每 2ms（註冊的 PERIOD）
+      enc2: { sampler: encoder, period: 5ms }  # group 外，圖上改週期
+    groups:
+      arm_loop: { period: 1ms, blocks: [enc3, pid, motor] }
+    ```
+  - group 外的週期用 ROS 時鐘，落後超過一個週期時跳過，與 group 內相同；抖動量測與警示只在 group 內做
+  - **既有的 driver 不變**（2026-11-25 定案）：API、行為、`DriverContext` 都不動，也不與 `SampleContext` 抽共同基底。driver 不能放進 group（它自己跑迴圈，group 無法每週期呼叫一次）。讀取本身會阻塞等事件、沒有固定週期的來源（相機、LiDAR、讀檔）維持用 driver
   - 資料有限的 sampler（模擬、讀檔）呼叫 `ctx.eos()`：group 停止，成員依一般 EOS 規則結束
 - 週期用 ROS 時鐘（同 `PERIOD`）；落後超過一個週期時跳過錯過的週期（同 `PERIOD` 不加 `catchup`），計入 `overruns`
 
@@ -175,14 +188,14 @@ groups:
 ### 3.1 `fw scaffold`
 
 - `--kind effector`：`--input <port>=<type>:<role>`（只有 trigger / latest）、`--emergency <port>=<type>`、`--watchdog <port>=<duration>`、`--resource`、PARAMS；產生 `FW_REGISTER_EFFECTOR_CLASS` 的骨架，含空的 `safe_stop` 與註解（「送零速度、煞車」）。不接受 `--output`、`--period`
-- `--kind sampler`：`--output`、`--resource`、PARAMS、`--class`；產生 `FW_REGISTER_SAMPLER(_CLASS)` 的骨架
+- `--kind sampler`：`--output`、`--resource`、PARAMS、`--period`（產生 `PERIOD`）、`--class`；產生 `FW_REGISTER_SAMPLER(_CLASS)` 的骨架
 - 放在 `effectors/<name>/`、`samplers/<name>/`，還是沿用 `algorithms/`、`drivers/`：實作第一期時決定（影響 package 掃描與 manifest）
 
 ### 3.2 New block 的問答
 
 - `GraphKind` 加 `effector`、`sampler`
 - effector：Add an input（只問 trigger / latest）、Add an emergency input、Add a resource、Add parameters；有 trigger 輸入時問「多久沒有命令就停（empty: 不設 watchdog）」，用 `periodProblem` 同一套規則。沒有 Add an output
-- sampler：Add an output、Add a resource、Add parameters；不問週期（週期是 group 的）。問完提示「sampler 要放進 group 才會執行」
+- sampler：Add an output、Add a resource、Add parameters；問預設週期（`PERIOD`，group 外使用；empty: 不設，圖上要寫 `period` 或放進 group）
 - 與既有的 `askNewBlock` 同一套 `Asker`，單元測試比照 `new_block` 的測試，以同樣的答案檢查 `fw scaffold` 參數
 
 ### 3.3 group
