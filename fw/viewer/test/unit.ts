@@ -12,7 +12,7 @@ import { Replay } from "../src/core/replay";
 import { listRecordings } from "../src/core/sessions";
 import { cloudPoints, type Cloud } from "../src/core/cloud";
 import { downsample, getPath, parsePath, shown } from "../src/core/fields";
-import { frameAt, kindsFor, plotSeries } from "../src/core/frames";
+import { frameAt, kindsFor, LivePlots, plotSeries } from "../src/core/frames";
 import { compressedImage, imageToRgba } from "../src/core/image";
 
 const fixtures = path.resolve(__dirname, "../../test/fixtures");
@@ -627,4 +627,44 @@ test("the agent's messages are what the viewer's types say", () => {
   sentAs("LiveBox", box, "subscribe (reply)/boxes/[]");
   const channel: Record<keyof StreamChannel, string> = { id: "number", box: "string", pid: "number", kind: "string", name: "string", trace: "boolean", block: "string", port: "string", topic: "string", type: "string", schema: "string", encoding: "string" };
   sentAs("StreamChannel", channel, "channel");
+});
+
+// A live window's curves kept up refresh after refresh (LivePlots) and its quick density are what reading the whole
+// window again gives, also once messages leave it (its budget) and with a field that is not a number
+test("a live window's curves and density kept up as it moves are what reading it again gives", async () => {
+  const f = await McapFile.open(sensors);
+  const pose = [...f.channels.values()].find((c) => c.topic === "/pose")!;
+  const msgs = [];
+  for (let p = 0; p < pose.count; p++) msgs.push(await f.message(pose.id, p));
+  await f.close();
+  const per = msgs.reduce((a, m) => Math.max(a, m.data.length), 0);
+  const live = new LiveFile("live:test", { channel: per * 15, total: 1 << 30 });  // keeps about 15
+  const sc = (topic: string): StreamChannel => ({ id: 1, box: "b", pid: 1, kind: "output", name: topic, trace: false, block: "x", port: "pose",
+                                                  topic, type: pose.schemaName, schema: pose.schemaData, encoding: "cdr" });
+  const a = live.addChannel(sc("/fw/tap/b/x/pose")), b = live.addChannel(sc("/fw/tap/b/y/pose"));
+  const r = await Replay.fromFiles([live]);
+  const plots = new LivePlots(r);
+  const want = [{ topic: "/fw/tap/b/x/pose", field: "pose.pose.position.x" }, { topic: "/fw/tap/b/x/pose", field: "header.frame_id" },
+                { topic: "/fw/tap/b/y/pose", field: "pose.pose.orientation.w" }, { topic: "/fw/tap/b/none", field: "x" }];
+  let t = 1762862400n * 1000000000n;
+  for (let round = 0; round < 12; round++) {
+    for (let k = 0; k < 1 + (round % 4); k++) {  // a few each refresh, b less often
+      const m = msgs[(round * 3 + k) % msgs.length];
+      t += 7000000n + BigInt(k) * 1000n;
+      live.append(a, { channel: 1, logTime: t, data: m.data });
+      if (k % 2 === 0) live.append(b, { channel: 1, logTime: t + 3n, data: m.data });
+    }
+    await r.refresh();
+    const got = await plots.series(want), expected = await plotSeries(r, want);
+    for (let i = 0; i < want.length; i++) {
+      assert.deepEqual({ ...got[i], x: [...got[i].x], y: [...got[i].y] }, { ...expected[i], x: [...expected[i].x], y: [...expected[i].y] },
+                       `round ${round}: ${want[i].topic} ${want[i].field}`);
+    }
+    for (const c of r.channels()) {
+      const quick = r.density(c.file, c.info.id, 600);
+      const slow = Replay.prototype.density.call({ start: r.start, end: r.end }, { index: c.file.index } as never, c.info.id, 600);
+      assert.deepEqual(quick, slow, `round ${round}: density of ${c.info.topic}`);
+    }
+  }
+  assert.ok(live.dropped > 0, "messages left the window");
 });

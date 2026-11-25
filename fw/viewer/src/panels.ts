@@ -3,7 +3,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { frameAt, kindsFor, plotSeries } from "./core/frames";
+import { frameAt, kindsFor, LivePlots, plotSeries } from "./core/frames";
 import type { Replay } from "./core/replay";
 import type { FromPage, LayoutView, PanelKind, PanelSpec, Series, ToPage } from "./protocol";
 
@@ -30,6 +30,7 @@ export class PanelHost {
   #hidden: Omit<PanelSpec, "id">[] = [];  // of topics this replay does not have: kept in what is stored
   #state = new Map<string, FrameState>();
   #series = new Map<string, Series>();
+  #livePlots: LivePlots | undefined;  // a live window's curves, kept up as it moves
   #ids = 0;
   #source: LayoutView["source"] = "none";
   #project: string | null = null;
@@ -40,6 +41,7 @@ export class PanelHost {
   // live: a live window's graph (its layout is that graph's), and how a panel's topic gets streamed (S5-3)
   constructor(private r: Replay, paths: string[], private post: (m: ToPage) => void, private store: vscode.Memento | undefined,
               private live?: { graph: string; watch: (topic: string) => void }) {
+    if (live) this.#livePlots = new LivePlots(r);
     const g = this.graphFile();
     this.#storeKey = `fw.viewer.layout/${g ? `graph:${g}` : `files:${paths.join("|")}`}`;
   }
@@ -103,7 +105,8 @@ export class PanelHost {
         this.sendLayout();
       }
     }
-    this.#series.clear();
+    if (this.#livePlots) this.#livePlots.keep(this.#specs.flatMap((s) => s.series ?? []));
+    else this.#series.clear();
     for (const s of this.#specs) {
       if (s.kind === "plot") void this.#plot(s);
       else void this.#frame(s.id);  // live messages' keys do not repeat (LiveFile.keyOf)
@@ -218,6 +221,11 @@ export class PanelHost {
   }
 
   async #plot(s: PanelSpec): Promise<void> {
+    if (this.#livePlots) {  // only what came since the last refresh is read
+      const series = await this.#livePlots.series(s.series ?? []);
+      if (this.#specs.includes(s)) this.post({ op: "frame", id: s.id, seq: 0, frame: { kind: "plot", series } });
+      return;
+    }
     const key = (w: { topic: string; field: string }) => `${w.topic}\n${w.field}`;
     const missing = (s.series ?? []).filter((w) => !this.#series.has(key(w)));
     if (missing.length) {
