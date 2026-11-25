@@ -72,12 +72,18 @@ def fw_params(step, path, name):
     print("edited", path)
 
 
-def same_as_example(path):
-    # The same lines: where a reader puts a member or a registration is theirs, and the example's opening comment is its own
-    def lines(file):
-        return sorted(l for l in file.read_text().split("\n") if l.strip() and not l.startswith("// "))
+def same_as_example(path, later=()):
+    # The same lines: where a reader puts a member or a registration is theirs, and the example's comments are its own;
+    # so is the order of fw_add_blocks' libraries, which the editor adds as a step first needs one.
+    # later: the example's lines that a later step adds, which the file does not have yet
+    def line(l):
+        return " ".join(sorted(l.split())) if l.startswith("fw_add_blocks(") else l
 
-    if lines(PROJECT / path) != lines(EXAMPLE / path):
+    def lines(file, skip=()):
+        return sorted(line(l) for l in file.read_text().split("\n")
+                      if l.strip() and not l.startswith(("// ", "# ")) and not any(l.startswith(k) for k in skip))
+
+    if lines(PROJECT / path) != lines(EXAMPLE / path, later):
         sys.exit(f"{path} differs from fw/examples/ekf_nav: the tutorial says they are the same by now")
     print("same as the example:", path)
 
@@ -225,7 +231,7 @@ def s8b():  # 8.1-8.3 the bodies, the command out to ROS, the two trees the tour
     before(ROS, "#include <nav_msgs/msg/occupancy_grid.hpp>", "#include <geometry_msgs/msg/twist.hpp>\n")
     edit(ROS, '           ("map", nav_msgs::msg::OccupancyGrid, trigger)));\n',
          '           ("map", nav_msgs::msg::OccupancyGrid, trigger),\n' + block(8, '("cmd", geometry_msgs::msg::Twist, trigger)));', -1))
-    same_as_example(ROS)
+    same_as_example(ROS, later=["#include <std_msgs/msg/bool.hpp>", "FW_REGISTER_ROS_INPUT(estop_in,"])  # step 11's emergency stop
     for tree in ["patrol", "mission"]:
         put(f"graphs/trees/{tree}.tree.yaml", block(8, {"patrol": "next_goal: { index", "mission": "ReactiveSequence"}[tree]))
 
@@ -304,6 +310,44 @@ def s10c():  # 10.4 the evaluation: four changes to a copy of the replay graph
     put("graphs/nav_eval.graph.yaml", t)
 
 
+def printed_in(step, containing, path):
+    """The code the step prints is in the file it links: each line of the block, in that order."""
+    text = (PROJECT / path).read_text()
+    at = 0
+    for line in block(step, containing).strip("\n").split("\n"):
+        found = text.find(line.strip(), at)
+        if found < 0:
+            sys.exit(f"{path}: the step prints {line.strip()!r}, which the file does not have")
+        at = found
+    print("as printed:", path)
+
+
+def s11a():  # 11.1 the ranges and the file, the hand-written types
+    copy("params/drive_params.hpp", "config/drive.yaml", "types/motors.hpp")
+
+
+def s11b():  # 11.2-11.4 the three bodies, the emergency stop's ROS input
+    copy("samplers/wheel_encoder/wheel_encoder.cpp", "algorithms/SpeedPid/SpeedPid.cpp", "effectors/WheelMotors/WheelMotors.cpp")
+    printed_in(11, "void wheel_encoder(", "samplers/wheel_encoder/wheel_encoder.cpp")
+    printed_in(11, "void on_cmd(", "effectors/WheelMotors/WheelMotors.cpp")
+    before(ROS, "#include <std_srvs/srv/trigger.hpp>", "#include <std_msgs/msg/bool.hpp>\n")
+    with open(PROJECT / ROS, "a") as f:
+        f.write(block(11, "FW_REGISTER_ROS_INPUT(estop_in,"))
+    print("edited", ROS)
+    same_as_example(ROS)
+    # fw scaffold added std_msgs for WheelMotors, the tutorial says: nothing to add by hand
+    same_as_example("CMakeLists.txt")
+    depends = lambda root: sorted(l.strip() for l in (root / "package.xml").read_text().split("\n") if "<depend>" in l)
+    if depends(PROJECT) != depends(EXAMPLE):  # the package's description, maintainer and license are the reader's
+        sys.exit("package.xml: its <depend>s differ from fw/examples/ekf_nav's")
+    print("same depends as the example: package.xml")
+
+
+def s11c():  # 11.5 what the canvas does not write: the box's worker, the cores for the group's thread
+    edit(G, "cores: 8\n", "cores: 10\n")
+    edit(G, "  drive:\n", "  drive:\n    workers: 1\n")
+
+
 def ekf_yaml():
     write(4, "config/ekf.yaml")
 
@@ -312,7 +356,7 @@ def same_ekf():
     same_as_example(EKF)
 
 
-STAGES = {f.__name__: f for f in [same_ekf, s3a, s3b, s3c, s4a, s4b, s5, s6a, s6b, s6c, s7a, s7b, s7c, s8a, s8b, s8c, s8d, s8e, s9, s10a, s10b, s10c, ekf_yaml]}
+STAGES = {f.__name__: f for f in [same_ekf, s3a, s3b, s3c, s4a, s4b, s5, s6a, s6b, s6c, s7a, s7b, s7c, s8a, s8b, s8c, s8d, s8e, s9, s10a, s10b, s10c, s11a, s11b, s11c, ekf_yaml]}
 
 if __name__ == "__main__":
     STAGES[sys.argv[1]]()

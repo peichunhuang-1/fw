@@ -1,0 +1,105 @@
+// Step 11.5: the box drive, its blocks, resource and ROS input; the wires; New group; Run, the group's and the effector's
+// details, and the emergency stop from ROS
+import { PROJECT, inContainer, shot, waitRemote, guarded, openGraph, only, canvas, drop, connectUri, wire, layout, fit, save, problems, dump, cx, code, palette, details, answer, quickTitle } from './lib.mjs';
+import fs from 'node:fs';
+// Blocks selected as a person does: a click on the empty canvas (top left: the zoom controls are at the bottom left), then Cmd-clicks
+async function select(D, f, blocks) {
+  await f.locator('.react-flow__pane').click({ position: { x: 20, y: 20 } });
+  await D.wait(0.4);
+  for (const [i, b] of blocks.entries()) {
+    await f.locator(`.react-flow__node[data-id="${b}"] .block-type`).click(i === 0 ? {} : { modifiers: ['Meta'] });
+    await D.wait(0.4);
+  }
+}
+export default {
+  app: inContainer(),
+  run: guarded('s11b', async (D) => {
+    await D.skip(() => waitRemote(D));
+    await only(D, 'nav.graph.yaml');
+    let f = await canvas(D);
+    await layout(D, f);
+    // 1. the box, its blocks, its resource and the ROS input; a rerun after a failure later on starts at 3
+    if (!(await f.locator('[data-box="drive"]').count())) {
+    await D.click(f.locator('#new-box'));
+    await D.wait(1);
+    await answer(D, 'drive');
+    await D.wait(1.5);
+    console.log('box drive on the canvas', await f.locator('[data-box="drive"]').count());
+    for (const [item, name, asks] of [['wheel_encoder', 'encoder', []], ['SpeedPid', 'speed', []], ['WheelMotors', 'motors', []],
+      ['ekf_nav/Motors', 'motor_bus', []], ['estop_in', 'estop', ['/nav/estop']]]) {
+      await layout(D, f);
+      await drop(D, f, item, 'drive', name, { asks });
+    }
+    // 2. the wires
+    await layout(D, f);
+    for (const [a, b] of [['motor_bus', 'encoder.motors'], ['motor_bus', 'motors.motors'], ['encoder.speeds', 'speed.speeds'], ['speed.cmd', 'motors.cmd'],
+      ['mission.cmd', 'speed.target'], ['estop.stop', 'motors.estop']]) {
+      await wire(D, f, a, b);
+      await layout(D, f);
+    }
+    for (const p of ['encoder.params', 'speed.params', 'motors.params']) {
+      await connectUri(D, f, p, 'config://drive.yaml');
+      await layout(D, f);
+    }
+    await save(D);
+    }
+    console.log('problems', await problems(f));
+    // 3. a selection that cannot be a group says why; then the three, New group
+    await select(D, f, ['speed', 'motors']);
+    await D.click(f.locator('#new-group'));
+    await D.wait(1.5);
+    console.log('without the sampler', await f.locator('#edit-error').allInnerTexts(), '| open:', await quickTitle(D));
+    await shot(D, 's11b-a-no-sampler');
+    await select(D, f, ['encoder', 'speed', 'motors']);
+    await D.click(f.locator('#new-group'));
+    await D.wait(1.2);
+    await answer(D, 'drive_loop');
+    await answer(D, '10ms');
+    await answer(D, '');
+    await answer(D, '');
+    await answer(D, '');
+    await D.wait(2);
+    await save(D);   // the group is in the file before the text edit: else the editor keeps its own unsaved copy
+    await D.wait(2);
+    code('s11c');
+    await D.wait(3);
+    await layout(D, f);
+    console.log('problems', await problems(f), await f.locator('.banner').allInnerTexts());
+    console.log(fs.readFileSync(`${PROJECT}/graphs/nav.graph.yaml`, 'utf8').split('\n').filter((l) => /cores|drive|encoder|speed\.|motor|estop|groups:/.test(l)).join('\n'));
+    console.log(cx('fw check graphs/nav.graph.yaml 2>&1 | tail -4'));
+    // The box drive close up, its group's outline around the three
+    await palette(D, 'View: Toggle Primary Side Bar Visibility');
+    await D.wait(1);
+    await layout(D, f);
+    await shot(D, 's11b-b-group-full');
+    await f.locator('.react-flow__pane').click({ position: { x: 20, y: 20 } });
+    await f.locator('[data-box="drive"]').scrollIntoViewIfNeeded().catch(() => {});
+    await D.page.mouse.move(700, 450);
+    const box = await f.locator('[data-box="drive"]').boundingBox();
+    const frame = await (await f.frameElement()).boundingBox();
+    console.log('drive box at', box, 'frame', frame);
+    await shot(D, 's11b-c-group');
+
+    // Run: the group's cycles, the effector's state, then /nav/estop
+    await D.click(f.locator('#run'));
+    await D.wait(18);
+    await palette(D, 'View: Close Panel');
+    await D.wait(1);
+    await fit(D, f);
+    await dump(D, f, ['.banner', '.box-head', '.group-head']);
+    await f.locator('.group-head', { hasText: 'drive_loop' }).click();
+    await D.wait(2);
+    console.log('group details', (await f.locator('#details').innerText().catch(() => '(none)')).replace(/\n/g, ' | '));
+    await shot(D, 'ui-run-group');
+    console.log('motors details', (await details(D, f, 'motors')).slice(0, 400));
+    await shot(D, 's11b-d-motors-drives');
+    console.log(cx('timeout 10 ros2 topic pub --once /nav/estop std_msgs/msg/Bool "{data: true}" 2>&1 | tail -2'));
+    await D.wait(4);
+    await dump(D, f, ['.box-head']);
+    console.log('motors after estop', (await details(D, f, 'motors')).slice(0, 500));
+    await shot(D, 'ui-run-estop');
+    await D.click(f.locator('#stop'));
+    await D.wait(22);
+    await palette(D, 'View: Toggle Primary Side Bar Visibility');
+  })
+};

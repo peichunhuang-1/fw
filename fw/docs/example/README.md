@@ -51,7 +51,7 @@ fw 的開發分成兩種工作。**架構與資料流**（有哪些 block、各�
 
 每一步都在 `fw-humble:0.1.0` 的容器中，從 `fw: New project` 開始依序在 VS Code 裡實際操作過：問答、畫布上的拖放與拉線、Build、Run 與各個面板。文中的截圖取自這次操作。手寫的程式碼取自本教學的文字本身，所以每一步結束時的專案都建置並執行過。操作用的腳本在 [`fw/docs/tours/`](../tours/README.md)，介面改動後可以重跑。
 
-第 11 步例外：它的程式碼與圖在 `fw/examples/ekf_nav` 建置、以 `fw check` 檢查並以 `fw launch` 執行過（包括 `/nav/estop` 的緊急停止），開頭的畫布圖由 `canvas.sh` 產生；但編輯器的問答與拖放還沒有以 tours 的腳本實際操作過。
+第 11 步同樣以 tours 的腳本操作過（`s11a`、`s11b`），包括 group 的建立、Run 與 `/nav/estop` 的緊急停止；開頭的畫布圖則由 `canvas.sh` 產生。這一步需要比 `fw-humble:0.1.0` 映像內更新的 fw 與編輯器，操作時是在容器內另外安裝的（見 [tours 的說明](../tours/README.md)）。
 
 ---
 

@@ -81,6 +81,10 @@ Make `target` an `fw::Optional`: before the mission sends a command, it stands s
 | Add an emergency input | `estop`: `std_msgs/msg/Bool` |
 | How long without a command on cmd before it stops | `50ms` |
 
+![WheelMotors's port menu: an effector also offers Add an emergency input](../../img/ui-wizard-effector.png)
+
+![After Done, cmd's watchdog is asked: how long without a command before it stops; empty sets none](../../img/ui-wizard-watchdog.png)
+
 ```bash
 fw scaffold WheelMotors --kind effector --input params=ekf_nav::DriveParams:latest \
     --input cmd=ekf_nav/WheelSpeeds --emergency estop=std_msgs/msg/Bool --watchdog cmd=50ms \
@@ -157,8 +161,12 @@ The group has a thread of its own, and the box `drive` a worker (for `estop` and
 Press **Run**. All five boxes show `active`.
 
 - Click the title of `drive_loop`'s outline: the details panel lists its cycles (about 100 more each second), the periods it missed, and its start delays and cycle times; the outline's title shows `late …` (the p95 start delay) and its overruns. When this machine is busy, the start delay grows; past 10% of the period (`jitter_warn`'s default) the terminal shows `group 'drive_loop': a cycle started … late`, at most once a second, and the outline turns the warning colour.
+
+  ![drive_loop running: the details panel lists its cycles, missed periods, start delays and cycle times](../../img/ui-run-group.png)
 - Click `motors`: the details panel lists `watchdog cmd 50ms` and `emergency estop`, and while it runs `drives` and `safe stops: none`.
 - In a terminal, run `ros2 topic pub --once /nav/estop std_msgs/msg/Bool "{data: true}"`: `motors` goes to error with `emergency stop on 'estop': commands are not handled until the box is activated again`; the details panel shows `latched by an emergency stop`, `safe stops` gains `emergency 1`, and the commands that come after count as `not handled` while the motors stay stopped. **Stop** and **Run** again release the latch.
+
+  ![motors after the emergency stop: latched by an emergency stop, safe stops at emergency 1, and the commands after it counted as not handled](../../img/ui-run-estop.png)
 
 The replay graph `nav_replay` has no `drive` box; even with one, effectors do not drive while the graph has an mcap driver, unless it says `actuate: true` ([Replay and job](../concepts/effector.md#replay-and-job)).
 

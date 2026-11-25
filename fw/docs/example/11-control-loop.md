@@ -81,6 +81,10 @@ fw scaffold SpeedPid --kind algorithm --class --input speeds=ekf_nav/WheelSpeeds
 | Add an emergency input | `estop`：`std_msgs/msg/Bool` |
 | How long without a command on cmd before it stops | `50ms` |
 
+![WheelMotors 的加埠選單：effector 多了 Add an emergency input](../img/ui-wizard-effector.png)
+
+![Done 之後詢問 cmd 的 watchdog：多久沒有命令就停止；留空則不設](../img/ui-wizard-watchdog.png)
+
 ```bash
 fw scaffold WheelMotors --kind effector --input params=ekf_nav::DriveParams:latest \
     --input cmd=ekf_nav/WheelSpeeds --emergency estop=std_msgs/msg/Bool --watchdog cmd=50ms \
@@ -157,8 +161,12 @@ group 有一條自己的執行緒，`drive` 框還有一個 worker（處理 `est
 按 **Run**。五個框都顯示 `active`。
 
 - 點 `drive_loop` 外框的標題，詳情面板列出週期數（每秒增加約 100）、錯過的週期數，以及起始延遲與執行時間；外框標題也顯示 `late …`（p95 的起始延遲）與超時次數。這台機器很忙時起始延遲會變大，超過週期的 10%（`jitter_warn` 的預設）時，終端機會出現 `group 'drive_loop': a cycle started … late` 的警告，每秒最多一則，外框也變成警告色。
+
+  ![執行中的 drive_loop：詳情面板列出週期數、錯過的週期、起始延遲與執行時間](../img/ui-run-group.png)
 - 點 `motors`：詳情面板列出 `watchdog cmd 50ms`、`emergency estop`，執行中顯示 `drives` 與 `safe stops: none`。
 - 在終端機執行 `ros2 topic pub --once /nav/estop std_msgs/msg/Bool "{data: true}"`：`motors` 轉為 error，訊息為 `emergency stop on 'estop': commands are not handled until the box is activated again`；詳情面板顯示 `latched by an emergency stop`，`safe stops` 多了 `emergency 1`，之後送來的命令計入 `not handled`，馬達保持停止。按 **Stop** 再按 **Run**，鎖住解除。
+
+  ![緊急停止之後的 motors：latched by an emergency stop，safe stops 為 emergency 1，之後的命令計入 not handled](../img/ui-run-estop.png)
 
 重播的圖 `nav_replay` 沒有 `drive` 框；即使把它放進去，圖上有 mcap driver 時 effector 也不會驅動，除非寫 `actuate: true`（[重播與 job](../concepts/effector.md#重播與-job)）。
 
