@@ -100,6 +100,18 @@ export interface Series {
   y: Float64Array;
   total: number;  // points before downsampling
   error?: string;
+  // A live curve (mergeSeries): start, the window's first point as numbered along the channel; at, when set, an
+  // update: the page keeps its points [start, at) and appends x / y after them
+  start?: number;
+  at?: number;
+  shift?: number;  // an update's: s to add to the kept points' x (a live window's start moved since they were sent)
+}
+
+// The size a panel shows a frame at, in device pixels; full: zoomed in, the image as it is (not made smaller)
+export interface PanelView {
+  width: number;
+  height: number;
+  full?: boolean;
 }
 
 // What a panel draws; at: the message's logTime (ns from the start), null: none by the cursor
@@ -144,5 +156,7 @@ export type FromPage =
   | { op: "saveLayout" }
   | { op: "restoreProject" }
   | { op: "drawn"; id: string; seq: number; info: Record<string, number | string> }  // a frame drawn: send the next (S4-7)
+  | { op: "view"; id: string; view: PanelView }  // the size a panel shows its frame at (not kept with the layout)
+  | { op: "resync"; id: string }  // a live curve's update did not follow what the page kept: send it whole
   | { op: "watch"; pid: number; kind: string; name: string; on: boolean }  // a live window's stream (S5-3)
   | { op: "follow"; on: boolean };  // a live window's cursor at the newest, or where it is

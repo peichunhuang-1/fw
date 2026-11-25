@@ -9,6 +9,7 @@ import * as vscode from "vscode";
 import type { ViewerApi } from "../../src/api";
 import { agentSocketPath, FrameParser } from "../../src/core/agent_stream";
 import { decompressReady } from "../../src/core/decompress";
+import { plotSeries } from "../../src/core/frames";
 import { McapFile } from "../../src/core/mcap";
 import type { TestHooks } from "../../src/extension";
 import type { ReplayPanel } from "../../src/panel";
@@ -119,6 +120,11 @@ class FakeAgent {
     st.sent = to;
   }
 
+  // The fixture's messages of a topic
+  count(topic: string) {
+    return this.#messages.filter((x) => x.topic === topic).length;
+  }
+
   stop() {
     this.#socket?.destroy();
     this.server.close();
@@ -171,6 +177,21 @@ suite("live", () => {
     const id = await until("the panel", () => p.panels!.specs.find((s) => s.topic === "/fw/tap/front/odom/out")?.id);
     await until("it drawn", () => p.panels!.drawn.get(id));
     assert.ok(p.liveView()!.tappables.every((t) => t.watched));
+
+    // A curve of it, kept on the page from updates of what came: what reading it whole gives, without being sent whole again
+    p.receive({ op: "addPanel", kind: "plot", topic: "/fw/tap/front/odom/out", field: "data" });
+    const plot = await until("the plot", () => p.panels!.specs.find((s) => s.kind === "plot")?.id);
+    const half = (await plotSeries(r, [{ topic: "/fw/tap/front/odom/out", field: "data" }]))[0];
+    await until("its first half drawn", () => p.panels!.drawn.get(plot)?.kept === half.x.length);
+    agent.more("output:odom.out", 1);
+    const all = agent.count("/fw/tap/front/odom/out");
+    await until("the rest streamed", () => r.channels().some((c) => c.info.topic === "/fw/tap/front/odom/out" && c.info.count === all));
+    const w = (await plotSeries(r, [{ topic: "/fw/tap/front/odom/out", field: "data" }]))[0];
+    await until("the rest drawn", () => p.panels!.drawn.get(plot)?.kept === w.x.length);
+    const d = p.panels!.drawn.get(plot)!;
+    assert.ok(w.x.length > half.x.length);
+    assert.ok(Math.abs(Number(d.x0) - w.x[0]) < 1e-9 && Math.abs(Number(d.x1) - w.x[w.x.length - 1]) < 1e-9, JSON.stringify(d));
+    assert.equal(p.panels!.resyncs, 0);
 
     // Closed: nobody watches; the Live node collapsed too: the connection goes
     p.dispose();

@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
-import type { Shown } from "../src/core/fields";
+import { downsample, type Shown } from "../src/core/fields";
 import { kindsFor } from "../src/core/kinds";
 import type { ChannelView, FromPage, LayoutView, PanelFrame, PanelKind, PanelSpec } from "../src/protocol";
 
@@ -24,6 +24,8 @@ export const Env = createContext<PanelEnv>(null!);
 const KIND_LABEL: Record<PanelKind, string> = { message: "message", image: "image", cloud: "3D", plot: "plot" };
 const COLORS = ["#4e9fe5", "#e5a14e", "#5fbf6f", "#d7605f", "#a983d8", "#47b8b0", "#c9b44a", "#d77fb3"];
 const secs = (ns: number) => (ns / 1e9).toFixed(3);
+const PLOT_POINTS = 200_000;  // a curve's points drawn at most (a live one is kept whole, MAX_PLOT_POINTS)
+const VIEW_SETTLE_MS = 150;  // a panel's size told the host once it stops changing
 
 // The panel buttons of a topic (S4-2)
 export function AddButtons({ topic, type }: { topic: string; type: string }) {
@@ -241,6 +243,35 @@ function useWidth(ref: React.RefObject<HTMLElement | null>): number {
   return w;
 }
 
+// The size the panel shows its frame at, told the host (in device pixels): it sends an image no larger and a cloud of
+// no more points than that shows (full: as they are); the first at once, then once a resize settles
+function usePanelView(id: string, ref: React.RefObject<HTMLElement | null>, full: boolean, deps: unknown[]) {
+  const { post } = useContext(Env);
+  const [size, setSize] = useState<[number, number]>([0, 0]);
+  const told = useRef(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => setSize([Math.round(el.clientWidth * devicePixelRatio), Math.round(el.clientHeight * devicePixelRatio)]);
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    read();
+    return () => ro.disconnect();
+  }, [ref]);
+  useEffect(() => {
+    if (!(size[0] > 0 && size[1] > 0)) return;
+    const tell = () => post({ op: "view", id, view: { width: size[0], height: size[1], full } });
+    if (!told.current) {
+      told.current = true;
+      tell();
+      return;
+    }
+    const t = setTimeout(tell, VIEW_SETTLE_MS);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [size[0], size[1], full, ...deps]);
+}
+
 function cssVar(name: string, fallback: string): string {
   return getComputedStyle(document.body).getPropertyValue(name).trim() || fallback;
 }
@@ -259,7 +290,7 @@ function PlotPanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fra
   useEffect(() => {
     const el = box.current;
     if (!el || !ready) return;
-    const good = ready.series.filter((s) => !s.error);
+    const good = ready.series.filter((s) => !s.error).map((s) => (s.x.length > PLOT_POINTS ? { ...s, ...downsample(s.x, s.y, PLOT_POINTS) } : s));
     const data = good.length === 1 ? [good[0].x, good[0].y] as uPlot.AlignedData
       : good.length ? uPlot.join(good.map((s) => [s.x, s.y] as uPlot.AlignedData)) : [[], []] as unknown as uPlot.AlignedData;
     const fg = cssVar("--vscode-foreground", "#ccc"), grid = cssVar("--vscode-editorWidget-border", "#444");
@@ -307,7 +338,9 @@ function PlotPanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fra
     });
     u.over.addEventListener("dblclick", () => env.setXRange(null));
     plotRef.current = u;
-    env.post({ op: "drawn", id: spec.id, seq: entry!.seq, info: { series: good.length, points: good.reduce((n, s) => n + s.x.length, 0), errors: ready.series.length - good.length } });
+    const kept = ready.series.filter((s) => !s.error);  // as kept, before drawn downsampled
+    env.post({ op: "drawn", id: spec.id, seq: entry!.seq, info: { series: good.length, points: good.reduce((n, s) => n + s.x.length, 0), errors: ready.series.length - good.length,
+                                                                kept: kept.reduce((n, s) => n + s.x.length, 0), x0: kept[0]?.x[0] ?? -1, x1: kept[0]?.x[kept[0].x.length - 1] ?? -1 } });
     return () => {
       u.destroy();
       plotRef.current = null;
@@ -338,6 +371,7 @@ function PlotPanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fra
               <i style={{ background: COLORS[(ready?.series.slice(0, i).filter((x) => !x.error).length ?? i) % COLORS.length] }} />
               {s.topic} <b>{s.field}</b>
               {got && !got.error && got.total > got.x.length ? ` (${got.x.length} of ${got.total} points)` : ""}
+              {got && !got.error && got.total <= got.x.length && got.x.length > PLOT_POINTS ? ` (${got.x.length} points, drawn downsampled)` : ""}
               {got?.error ? <span className="err"> {got.error}</span> : null}
               <button className="close" title="Remove this line" onClick={() => env.post({ op: "panel", id: spec.id, removeSeries: i })}>×</button>
             </span>
@@ -355,7 +389,12 @@ function PlotPanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fra
 function ImagePanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; frame: PanelFrame } | undefined }) {
   const { post } = useContext(Env);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<[number, number] | null>(null);
+  // Zoomed in (z > 1, by the wheel; dragged to pan; a double click: back): the host sends the image as it is
+  const [zoom, setZoom] = useState({ z: 1, x: 0, y: 0 });
+  const drag = useRef<{ x: number; y: number; zx: number; zy: number } | null>(null);
+  usePanelView(spec.id, box, zoom.z > 1, []);
   const f = entry?.frame.kind === "image" ? entry.frame : undefined;
   useEffect(() => {
     if (!entry || !f) return;
@@ -370,8 +409,8 @@ function ImagePanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fr
       c.width = img.width;
       c.height = img.height;
       c.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(img.rgba), img.width, img.height), 0, 0);
-      setSize([img.width, img.height]);
-      return done({ width: img.width, height: img.height });
+      setSize(img.of ?? [img.width, img.height]);
+      return done({ width: img.of?.[0] ?? img.width, height: img.of?.[1] ?? img.height, sentWidth: img.width, sentHeight: img.height });
     }
     let live = true;
     createImageBitmap(new Blob([new Uint8Array(img.data)], { type: img.mime })).then((b) => {
@@ -390,17 +429,51 @@ function ImagePanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fr
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entry]);
+  const shown = !!size;
+  useEffect(() => {
+    const el = box.current;
+    if (!el || !shown) return;
+    // Not passive: the wheel zooms the image, it does not scroll the page
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      const px = e.clientX - r.left - r.width / 2, py = e.clientY - r.top - r.height / 2;  // from the box's centre
+      setZoom((o) => {
+        const z = Math.min(32, Math.max(1, o.z * Math.exp(-e.deltaY * 0.002)));
+        if (z === 1) return { z: 1, x: 0, y: 0 };
+        // The point under the pointer stays there
+        return { z, x: px - ((px - o.x) * z) / o.z, y: py - ((py - o.y) * z) / o.z };
+      });
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, [shown]);
+  const down = (e: React.PointerEvent) => {
+    if (zoom.z <= 1) return;
+    drag.current = { x: e.clientX, y: e.clientY, zx: zoom.x, zy: zoom.y };
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const move = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (d) setZoom((o) => ({ ...o, x: d.zx + e.clientX - d.x, y: d.zy + e.clientY - d.y }));
+  };
   const img = f?.image;
+  const shownAt = img?.kind === "rgba" && img.of ? ` (sent at ${img.width}×${img.height})` : "";
   return (
     <div className="image">
       <div className="caption">
-        {size ? `${size[0]}×${size[1]} · ` : ""}
+        {size ? `${size[0]}×${size[1]}${shownAt} · ` : ""}
         {img?.kind === "rgba" ? img.encoding : img?.kind === "compressed" ? img.format : ""}
         {img?.kind === "rgba" && img.range ? ` · shown ${img.range[0]} … ${img.range[1]} as black … white` : ""}
+        {zoom.z > 1 ? ` · ×${zoom.z.toFixed(1)} (double-click: whole)` : ""}
         {f?.frameId ? ` · ${f.frameId}` : ""} · {f ? <When at={f.at} stamp={f.stamp} topic={spec.topic} /> : "Reading…"}
       </div>
       {(f?.error || img?.kind === "error") && <div className="warn">{f?.error ?? (img as { error: string }).error}</div>}
-      <div className="image-box"><canvas ref={canvas} style={{ display: size ? "block" : "none" }} /></div>
+      <div className="image-box" ref={box} onPointerDown={down} onPointerMove={move}
+           onPointerUp={() => (drag.current = null)} onDoubleClick={() => setZoom({ z: 1, x: 0, y: 0 })}
+           style={{ cursor: zoom.z > 1 ? "grab" : undefined }}>
+        <canvas ref={canvas} style={{ display: size ? "block" : "none", transform: zoom.z > 1 ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.z})` : undefined }} />
+      </div>
     </div>
   );
 }
@@ -436,6 +509,7 @@ function CloudPanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fr
   const f = entry?.frame.kind === "cloud" ? entry.frame : undefined;
   const cloud = f?.cloud?.kind === "points" ? f.cloud : undefined;
   const setOption = (options: PanelSpec["options"]) => post({ op: "panel", id: spec.id, options });
+  usePanelView(spec.id, box, false, []);
   useEffect(() => {
     const el = box.current!;
     let renderer: THREE.WebGLRenderer;

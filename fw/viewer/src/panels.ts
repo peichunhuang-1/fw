@@ -3,9 +3,10 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { frameAt, kindsFor, LivePlots, plotSeries } from "./core/frames";
+import { packCloud } from "./core/cloud";
+import { frameAt, kindsFor, LivePlots, plotSeries, type SentCurve } from "./core/frames";
 import type { Replay } from "./core/replay";
-import type { FromPage, LayoutView, PanelKind, PanelSpec, Series, ToPage } from "./protocol";
+import type { FromPage, LayoutView, PanelKind, PanelSpec, PanelView, Series, ToPage } from "./protocol";
 
 const DEFAULT_HEIGHT: Record<PanelKind, number> = { message: 260, image: 320, cloud: 380, plot: 240 };
 const STALE_MS = 3000;  // a frame the page has not said it drew by then: send the next anyway
@@ -31,12 +32,16 @@ export class PanelHost {
   #state = new Map<string, FrameState>();
   #series = new Map<string, Series>();
   #livePlots: LivePlots | undefined;  // a live window's curves, kept up as it moves
+  #sentCurves = new Map<string, { lines: string; curves: Map<string, SentCurve> }>();  // per plot: what its page has
+  #plotting = new Map<string, boolean>();  // a plot being sent (true: again once done)
+  #views = new Map<string, PanelView>();  // the size each image and cloud panel shows its frame at
   #ids = 0;
   #source: LayoutView["source"] = "none";
   #project: string | null = null;
   #projectExists = false;
   #storeKey: string;
   readonly drawn = new Map<string, Record<string, number | string>>();  // what the page last drew per panel (tests)
+  resyncs = 0;  // live curves' updates the page could not merge (tests: none)
 
   // live: a live window's graph (its layout is that graph's), and how a panel's topic gets streamed (S5-3)
   constructor(private r: Replay, paths: string[], private post: (m: ToPage) => void, private store: vscode.Memento | undefined,
@@ -156,6 +161,7 @@ export class PanelHost {
   // Everything again (a page reloaded): the layout and each panel's frame
   sendAll() {
     this.sendLayout();
+    this.#sentCurves.clear();
     for (const s of this.#specs) {
       const st = this.#state.get(s.id);
       if (st) Object.assign(st, { key: undefined, sentAt: 0 });
@@ -204,15 +210,21 @@ export class PanelHost {
       st.dirty = true;
       return;
     }
+    // An image or a cloud once the page has said how large it shows it: not made the whole size first
+    const view = this.#views.get(id);
+    if (s.kind !== "message" && !view) {
+      st.dirty = true;
+      return;
+    }
     st.busy = true;
     st.dirty = false;
     try {
-      const { key, frame } = await frameAt(this.r, s.kind, s.topic, this.r.cursor, s.options);
+      const { key, frame } = await frameAt(this.r, s.kind, s.topic, this.r.cursor, s.options, view);
       if (!this.#specs.includes(s)) return;
       if (key !== st.key) {
         st.key = key;
         st.sentAt = Date.now();
-        this.post({ op: "frame", id, seq: ++st.seq, frame });
+        this.post({ op: "frame", id, seq: ++st.seq, frame: frame.kind === "cloud" && frame.cloud ? { ...frame, cloud: packCloud(frame.cloud) } : frame });
       }
     } finally {
       st.busy = false;
@@ -221,9 +233,27 @@ export class PanelHost {
   }
 
   async #plot(s: PanelSpec): Promise<void> {
-    if (this.#livePlots) {  // only what came since the last refresh is read
-      const series = await this.#livePlots.series(s.series ?? []);
-      if (this.#specs.includes(s)) this.post({ op: "frame", id: s.id, seq: 0, frame: { kind: "plot", series } });
+    if (this.#livePlots) {
+      // Only what came since the last refresh is read, and sent (the page keeps the rest); one at a time, so that the
+      // page gets the updates in the order they follow each other
+      if (this.#plotting.has(s.id)) {
+        this.#plotting.set(s.id, true);
+        return;
+      }
+      this.#plotting.set(s.id, false);
+      try {
+        const wants = s.series ?? [];
+        const lines = wants.map((w) => `${w.topic}\n${w.field}`).join("\n\n");
+        let sent = this.#sentCurves.get(s.id);
+        if (!sent || sent.lines !== lines) this.#sentCurves.set(s.id, (sent = { lines, curves: new Map() }));
+        const series = await this.#livePlots.updates(wants, sent.curves);
+        if (this.#specs.includes(s)) this.post({ op: "frame", id: s.id, seq: 0, frame: { kind: "plot", series } });
+        else this.#sentCurves.delete(s.id);
+      } finally {
+        const again = this.#plotting.get(s.id);
+        this.#plotting.delete(s.id);
+        if (again) void this.#plot(s);
+      }
       return;
     }
     const key = (w: { topic: string; field: string }) => `${w.topic}\n${w.field}`;
@@ -268,9 +298,28 @@ export class PanelHost {
         this.#changed();
         return true;
       }
+      case "view": {
+        const was = this.#views.get(m.id);
+        const v = { width: Math.max(1, Math.round(m.view.width)), height: Math.max(1, Math.round(m.view.height)), full: !!m.view.full };
+        this.#views.set(m.id, v);
+        if (was && was.width === v.width && was.height === v.height && was.full === v.full) return true;
+        const st = this.#state.get(m.id);
+        if (st) st.sentAt = 0;  // the frame at the new size, not once the last one is drawn
+        void this.#frame(m.id);
+        return true;
+      }
+      case "resync": {
+        this.resyncs++;
+        this.#sentCurves.delete(m.id);
+        const s = this.#specs.find((x) => x.id === m.id);
+        if (s?.kind === "plot") void this.#plot(s);
+        return true;
+      }
       case "closePanel":
         this.#specs = this.#specs.filter((x) => x.id !== m.id);
         this.#state.delete(m.id);
+        this.#views.delete(m.id);
+        this.#sentCurves.delete(m.id);
         this.#changed();
         return true;
       case "movePanel": {
