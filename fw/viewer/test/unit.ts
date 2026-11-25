@@ -10,10 +10,13 @@ import { decompressReady } from "../src/core/decompress";
 import { McapFile, readSummary } from "../src/core/mcap";
 import { Replay } from "../src/core/replay";
 import { listRecordings } from "../src/core/sessions";
-import { cloudPoints, type Cloud } from "../src/core/cloud";
+import { cloudPoints, packCloud, unpackCloud, type Cloud } from "../src/core/cloud";
 import { downsample, getPath, parsePath, shown } from "../src/core/fields";
 import { frameAt, kindsFor, LivePlots, plotSeries } from "../src/core/frames";
-import { compressedImage, imageToRgba } from "../src/core/image";
+import { compressedImage, imagePixels, imageScale, imageToRgba, pixelsToRgba } from "../src/core/image";
+import { mergeSeries } from "../src/core/series";
+import type { Series } from "../src/protocol";
+import type { SentCurve } from "../src/core/frames";
 
 const fixtures = path.resolve(__dirname, "../../test/fixtures");
 const full = path.join(fixtures, "front.mcap");
@@ -265,12 +268,15 @@ test("the panels' frames from sensors.mcap: images, clouds, the tree, json, curv
   try {
     assert.deepEqual(kindsFor("sensor_msgs/msg/Image"), ["message", "image"]);
     assert.deepEqual(kindsFor("sensor_msgs/PointCloud2"), ["message", "cloud"]);
+    // A raw image comes in its own channels; as the page makes it RGBA
     const rgb = (await frameAt(r, "image", "/cam/rgb", ms(600))).frame;
-    assert.ok(rgb.kind === "image" && rgb.image?.kind === "rgba");
-    assert.deepEqual([rgb.image.width, rgb.image.height, rgb.frameId, rgb.at, rgb.stamp], [4, 3, "cam", 500e6, 500e6]);
-    assert.deepEqual([...rgb.image.rgba.slice(4 * 5, 4 * 6)], [80, 100, 255, 255]);  // x 1, y 1 of frame 1
+    assert.ok(rgb.kind === "image" && rgb.image?.kind === "pixels" && rgb.image.channels === 3);
+    const rgba = pixelsToRgba(rgb.image);
+    assert.ok(rgba.kind === "rgba");
+    assert.deepEqual([rgba.width, rgba.height, rgb.frameId, rgb.at, rgb.stamp], [4, 3, "cam", 500e6, 500e6]);
+    assert.deepEqual([...rgba.rgba.slice(4 * 5, 4 * 6)], [80, 100, 255, 255]);  // x 1, y 1 of frame 1
     const depth = (await frameAt(r, "image", "/cam/depth", ms(0))).frame;
-    assert.ok(depth.kind === "image" && depth.image?.kind === "rgba");
+    assert.ok(depth.kind === "image" && depth.image?.kind === "pixels" && depth.image.channels === 1);
     assert.deepEqual(depth.image.range, [1000, 2100]);
     const png = (await frameAt(r, "image", "/cam/png", ms(0))).frame;
     assert.ok(png.kind === "image" && png.image?.kind === "compressed");
@@ -667,4 +673,137 @@ test("a live window's curves and density kept up as it moves are what reading it
     }
   }
   assert.ok(live.dropped > 0, "messages left the window");
+});
+
+test("an image made smaller for its panel: each k × k pixels their mean, the edge's of what is there", () => {
+  // 3 × 3 rgb8, k = 2: blocks of 4, 2, 2 and 1 pixels
+  const bytes: number[] = [];
+  for (let i = 0; i < 9; i++) bytes.push(i * 10, 100 + i, 200);
+  const f = imageToRgba({ height: 3, width: 3, encoding: "rgb8", is_bigendian: 0, step: 9, data: Uint8Array.from(bytes) }, 2);
+  assert.ok(f.kind === "rgba");
+  assert.deepEqual([f.width, f.height, f.of], [2, 2, [3, 3]]);
+  const px = (i: number) => [i * 10, 100 + i, 200];
+  const mean = (...is: number[]) => [0, 1, 2].map((c) => Math.round(is.reduce((a, i) => a + px(i)[c], 0) / is.length));
+  const got = [...f.rgba];
+  for (const [o, is] of [[0, [0, 1, 3, 4]], [1, [2, 5]], [2, [6, 7]], [3, [8]]] as const) {
+    assert.deepEqual(got.slice(o * 4, o * 4 + 3).map((x, c) => Math.abs(x - mean(...is)[c]) <= 1), [true, true, true], `block ${o}`);
+    assert.equal(got[o * 4 + 3], 255);
+  }
+  // A 16-bit one: the means scaled by their own range; a float one's NaN left out of its block's mean
+  const m16 = imageToRgba({ height: 1, width: 4, encoding: "mono16", is_bigendian: 0, step: 8, data: new Uint8Array(Uint16Array.from([10, 20, 30, 50]).buffer) }, 2);
+  assert.deepEqual(m16.kind === "rgba" && [m16.width, m16.range], [2, [15, 40]]);
+  const f32 = imageToRgba({ height: 1, width: 4, encoding: "32FC1", is_bigendian: 0, step: 16, data: new Uint8Array(Float32Array.from([1, NaN, NaN, NaN]).buffer) }, 2);
+  assert.deepEqual(f32.kind === "rgba" && [f32.range, [...f32.rgba.slice(4, 8)]], [[1, 1], [0, 0, 0, 255]]);
+  // k = 1 is the image as it is
+  const one = imageToRgba({ height: 3, width: 3, encoding: "rgb8", is_bigendian: 0, step: 9, data: Uint8Array.from(bytes) }, 1);
+  assert.ok(one.kind === "rgba" && one.width === 3 && one.of === undefined);
+  // As large as the panel shows it or larger; zoomed in or not told, as it is
+  assert.equal(imageScale(1920, 1080, { width: 800, height: 450 }), 2);
+  assert.equal(imageScale(1920, 1080, { width: 400, height: 900 }), 4);  // the width decides: 1920 / 400
+  assert.equal(imageScale(640, 480, { width: 1000, height: 800 }), 1);
+  assert.equal(imageScale(1920, 1080, { width: 400, height: 200, full: true }), 1);
+  assert.equal(imageScale(1920, 1080, undefined), 1);
+});
+
+test("a cloud packed for the page is its points again within a step, without those that are not finite", () => {
+  const n = 1000;
+  const xyz = new Float32Array(n * 3), color = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    xyz.set([Math.sin(i) * 80, Math.cos(i) * 60, (i % 37) * 0.1], i * 3);
+    color[i] = i % 255;
+  }
+  xyz[5 * 3] = NaN;
+  xyz[9 * 3 + 2] = Infinity;
+  color[3] = NaN;
+  const c = { kind: "points" as const, xyz, color, colorField: "intensity", fields: ["intensity"], count: n, total: 5000, range: [0, 254] as [number, number] };
+  const packed = packCloud(c);
+  assert.ok(packed.kind === "packed" && packed.q && !packed.xyz);
+  assert.ok(packed.q.byteLength + packed.color!.byteLength <= (n * 16) / 2);
+  const back = unpackCloud(packed);
+  assert.ok(back.kind === "points");
+  assert.deepEqual([back.count, back.total, back.colorField, back.range], [n - 2, 5000, "intensity", [0, 254]]);
+  const kept = [...Array(n).keys()].filter((i) => i !== 5 && i !== 9);
+  kept.forEach((i, j) => {
+    for (let a = 0; a < 3; a++) assert.ok(Math.abs(back.xyz[j * 3 + a] - xyz[i * 3 + a]) <= packed.step[a], `point ${i} axis ${a}`);
+    if (Number.isFinite(color[i])) assert.ok(Math.abs(back.color![j] - color[i]) <= packed.colorStep, `colour ${i}`);
+  });
+  // Wider than steps of 1 cm keep: the positions as they are
+  const wide = packCloud({ ...c, xyz: Float32Array.from([0, 0, 0, 2000, 1, 1]), color: undefined, count: 2, range: undefined });
+  assert.ok(wide.kind === "packed" && wide.xyz && !wide.q);
+  const wb = unpackCloud(wide);
+  assert.deepEqual(wb.kind === "points" && [...wb.xyz], [0, 0, 0, 2000, 1, 1]);
+});
+
+test("a live curve kept on the page from its updates is what reading it whole gives", async () => {
+  const f = await McapFile.open(sensors);
+  const pose = [...f.channels.values()].find((c) => c.topic === "/pose")!;
+  const msgs = [];
+  for (let p = 0; p < pose.count; p++) msgs.push(await f.message(pose.id, p));
+  await f.close();
+  const per = msgs.reduce((a, m) => Math.max(a, m.data.length), 0);
+  const live = new LiveFile("live:test", { channel: per * 15, total: 1 << 30 });
+  const sc = (topic: string): StreamChannel => ({ id: 1, box: "b", pid: 1, kind: "output", name: topic, trace: false, block: "x", port: "pose",
+                                                  topic, type: pose.schemaName, schema: pose.schemaData, encoding: "cdr" });
+  const a = live.addChannel(sc("/fw/tap/b/x/pose"));
+  const r = await Replay.fromFiles([live]);
+  const plots = new LivePlots(r);
+  let want = [{ topic: "/fw/tap/b/x/pose", field: "pose.pose.position.x" }];
+  const sent = new Map<string, SentCurve>();
+  let page: Series[] = [];
+  let t = 1762862400n * 1000000000n, updates = 0, wholes = 0;
+  for (let round = 0; round < 14; round++) {
+    for (let k = 0; k < 1 + (round % 4); k++) {
+      t += 7000000n;
+      live.append(a, { channel: 1, logTime: t, data: msgs[(round * 3 + k) % msgs.length].data });
+    }
+    if (round === 6) want = [...want, { topic: "/fw/tap/b/x/pose", field: "pose.pose.position.y" }];  // a line added: kept anew
+    if (round === 10) page = [];  // the page reloaded: the host is told to send it whole
+    if (round === 10) sent.clear();
+    await r.refresh();
+    const got = await plots.updates(want, sent);
+    updates += got.filter((s) => s.at !== undefined).length;
+    wholes += got.filter((s) => s.at === undefined).length;
+    page = got.map((s, i) => mergeSeries(page[i], s)!);
+    const expected = await plotSeries(r, want);
+    for (let i = 0; i < want.length; i++) {
+      assert.ok(page[i], `round ${round}: merged`);
+      assert.equal(page[i].x.length, expected[i].x.length, `round ${round}: points of ${want[i].field}`);
+      page[i].x.forEach((v, j) => assert.ok(Math.abs(v - expected[i].x[j]) < 1e-9, `round ${round}: x[${j}] of ${want[i].field}`));
+      assert.deepEqual([...page[i].y], [...expected[i].y], `round ${round}: y of ${want[i].field}`);
+      assert.equal(page[i].total, expected[i].total);
+    }
+  }
+  assert.ok(live.dropped > 0, "points left the window");
+  assert.ok(updates >= 10 && wholes >= 4, `${updates} updates, ${wholes} whole`);
+  // An update that does not follow what the page has is not merged
+  const x = Float64Array.of(1), y = Float64Array.of(2);
+  const kept: Series = { topic: "t", field: "f", x: Float64Array.of(0, 1), y: Float64Array.of(0, 1), total: 2, start: 10 };
+  assert.equal(mergeSeries(kept, { topic: "t", field: "f", x, y, total: 3, start: 10, at: 13 }), undefined);  // a gap
+  assert.equal(mergeSeries(undefined, { topic: "t", field: "f", x, y, total: 1, start: 0, at: 0 }), undefined);
+  assert.deepEqual([...mergeSeries(kept, { topic: "t", field: "f", x, y, total: 2, start: 11, at: 12 })!.x], [1, 1]);
+});
+
+test("a raw image is sent in its own channels, a byte each, its rows without their padding", () => {
+  const w = 5, h = 3;
+  const of = (encoding: string, b: number, step = w * b) => {
+    const data = new Uint8Array(step * h).map((_, i) => (i * 7) & 255);
+    return { height: h, width: w, encoding, is_bigendian: 0, step, data };
+  };
+  for (const [enc, b, channels, bgr] of [["rgb8", 3, 3, false], ["bgr8", 3, 3, true], ["bgra8", 4, 4, true], ["mono8", 1, 1, false],
+                                         ["mono16", 2, 1, false], ["16UC1", 2, 1, false], ["32FC1", 4, 1, false]] as const) {
+    for (const step of [w * b, w * b + 3]) {  // padded rows too
+      const m = of(enc, b, step);
+      const px = imagePixels(m);
+      assert.ok(px.kind === "pixels", enc);
+      assert.deepEqual([px.channels, px.bgr, px.data.length], [channels, bgr, w * h * channels], `${enc} step ${step}`);
+      // What the page draws is what RGBA made here would be
+      assert.deepEqual(pixelsToRgba(px), imageToRgba(m), `${enc} step ${step}`);
+      if (b === 1 || b === 3) for (let y = 0; y < h; y++) assert.deepEqual([...px.data.subarray(y * w * b, (y + 1) * w * b)], [...m.data.subarray(y * step, y * step + w * b)]);
+    }
+  }
+  // A 1280×720 bgr8 frame: 2.8 MB, a quarter of that at k = 2 (RGBA was 3.7 MB)
+  const big = { height: 720, width: 1280, encoding: "bgr8", is_bigendian: 0, step: 3840, data: new Uint8Array(3840 * 720) };
+  const half = imagePixels(big, imageScale(1280, 720, { width: 640, height: 400 }));
+  assert.ok(half.kind === "pixels");
+  assert.deepEqual([half.width, half.height, half.data.length, half.of], [640, 360, 640 * 360 * 3, [1280, 720]]);
 });

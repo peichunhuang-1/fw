@@ -8,7 +8,7 @@
 import { parse } from "@foxglove/rosmsg";
 import { MessageWriter } from "@foxglove/rosmsg2-serialization";
 import { decompressReady } from "../src/core/decompress";
-import { frameAt, LivePlots, plotSeries } from "../src/core/frames";
+import { frameAt, LivePlots, plotSeries, type SentCurve } from "../src/core/frames";
 import { LiveFile, MB } from "../src/core/live";
 import { McapFile, type ChannelInfo } from "../src/core/mcap";
 import { Replay } from "../src/core/replay";
@@ -86,8 +86,13 @@ async function main() {
 
     const r = await Replay.fromFiles([file]);
     const want = [{ topic: "/fw/tap/sense/imu/imu", field: "pose.pose.position.x" }];
-    const plots = new LivePlots(r);
+    const plots = new LivePlots(r), sentPlots = new LivePlots(r);
     await plots.series(want);
+    const sent = new Map<string, SentCurve>();
+    await sentPlots.updates(want, sent);
+    // What a refresh sends the page for the curve: whole (was), or only what came (now)
+    const bytes = (ss: { x: Float64Array; y: Float64Array }[]) => ss.reduce((a, x) => a + x.x.byteLength + x.y.byteLength, 0);
+    let sentWhole = 0, sentNew = 0;
     // Each refresh: what came in 500 ms, then what #refreshLive does (a curve kept up by LivePlots, or read whole)
     const sums = new Map<string, number>();
     const add = async (what: string, f: () => unknown) => {
@@ -102,8 +107,8 @@ async function main() {
       await add("Replay.refresh", () => r.refresh());
       await add("initView", () => JSON.stringify(initView(r, ["live:bench"])));
       await add("stateViews", () => JSON.stringify(stateViews(r)));
-      await add("plot, kept up (now)", () => plots.series(want));
-      await add("plot, read whole (was)", () => plotSeries(r, want));
+      await add("plot, updates (now)", async () => (sentNew += bytes(await sentPlots.updates(want, sent))));
+      await add("plot, kept up (was)", async () => (sentWhole += bytes(await plots.series(want))));
       await add("3D frame at cursor", () => frameAt(r, "cloud", "/fw/tap/sense/lidar/cloud", r.end));
     }
     const rows = [...sums].map(([what, ms]) => [what, ms / slices] as const);
@@ -112,6 +117,7 @@ async function main() {
     console.log(`\n${secs} s streamed: ${file.messages} messages in the window, ${(file.size / MB).toFixed(1)} MB, ${file.dropped} dropped`);
     console.log(`  ingest                  ${(ingest / first.length * 1000).toFixed(1)} µs per frame (${(ingest / secs).toFixed(1)} ms per streamed second)`);
     for (const [what, ms] of rows) console.log(`  ${what.padEnd(24)} ${ms.toFixed(2).padStart(8)} ms`);
+    console.log(`  curve sent per refresh   ${(sentWhole / slices / 1024).toFixed(1)} KB whole (was), ${(sentNew / slices / 1024).toFixed(2)} KB of what came (now)`);
     console.log(`  one refresh, now        ${now.toFixed(1).padStart(8)} ms   (every 500 ms: ${(now / 5).toFixed(1)}% of a core)`);
     console.log(`  one refresh, was        ${was.toFixed(1).padStart(8)} ms   (every 500 ms: ${(was / 5).toFixed(1)}% of a core)`);
   }

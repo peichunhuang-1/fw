@@ -3,7 +3,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { BlockView, ChannelView, FromPage, LayoutView, LiveView, PanelFrame, StateView, ToPage } from "../src/protocol";
+import { unpackCloud } from "../src/core/cloud";
+import { pixelsToRgba } from "../src/core/image";
 import { kindsFor } from "../src/core/kinds";
+import { mergeSeries } from "../src/core/series";
 import { AddButtons, Env, PanelArea } from "./panels";
 import "./style.css";
 
@@ -294,6 +297,17 @@ function Files({ init }: { init: Init }) {
   );
 }
 
+// A frame as the page keeps it: a live curve's update merged into what it has (undefined: it does not follow), a
+// cloud's packed points unpacked, an image's channels made RGBA
+function received(prev: PanelFrame | undefined, next: PanelFrame): PanelFrame | undefined {
+  if (next.kind === "cloud" && next.cloud) return { ...next, cloud: unpackCloud(next.cloud) };
+  if (next.kind === "image" && next.image) return { ...next, image: pixelsToRgba(next.image) };
+  if (next.kind !== "plot" || !next.series.some((s) => s.at !== undefined)) return next;
+  const was = prev?.kind === "plot" ? prev.series : [];
+  const series = next.series.map((s, i) => mergeSeries(was[i], s));
+  return series.every((s) => s) ? { ...next, series: series as typeof next.series } : undefined;
+}
+
 function App() {
   const [init, setInit] = useState<Init>();
   const [cursor, setCursor] = useState<Cursor>();
@@ -313,7 +327,14 @@ function App() {
       } else if (m.op === "cursor") setCursor(m);
       else if (m.op === "loading") setLoading(m.text);
       else if (m.op === "layout") setLayout(m.layout);
-      else if (m.op === "frame") setFrames((f) => new Map(f).set(m.id, { seq: m.seq, frame: m.frame }));
+      else if (m.op === "frame") setFrames((f) => {
+        const frame = received(f.get(m.id)?.frame, m.frame);
+        if (!frame) {  // an update of a curve this page does not have as the host thinks
+          post({ op: "resync", id: m.id });
+          return f;
+        }
+        return new Map(f).set(m.id, { seq: m.seq, frame });
+      });
       else if (m.op === "live") setLive(m.live);
     };
     window.addEventListener("message", on);

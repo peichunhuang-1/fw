@@ -6,6 +6,7 @@ import { Replay } from "./core/replay";
 import { PanelHost } from "./panels";
 import type { FromPage, StateView, ToPage } from "./protocol";
 import { initView, stateViews } from "./views";
+import { over } from "./link";
 
 const SHOW_PROGRESS_MS = 300;
 const LIVE_REFRESH_MS = 500;  // a live window is read again at most this often (S5-5)
@@ -54,7 +55,7 @@ export class ReplayPanel {
     panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, "dist")] };
     panel.webview.html = html(panel.webview, extensionUri);
     this.#disposables.push(
-      panel.webview.onDidReceiveMessage((m: FromPage) => this.receive(m)),
+      panel.webview.onDidReceiveMessage((m: FromPage) => over("toHost", m, () => this.receive(m))),
       panel.onDidDispose(() => this.dispose()),
     );
     this.ready = this.#open();
@@ -84,8 +85,8 @@ export class ReplayPanel {
 
   async #openLive(live: LiveSession): Promise<Replay> {
     const r = (this.replay = await Replay.fromFiles([live.file]));
-    const watch = (topic: string) => void live.watchTopic(topic);
-    this.panels = new PanelHost(r, this.paths, (m) => this.#sent && this.#post(m), this.layoutStore, { graph: live.graph, watch });
+    const watch = (topic: string) => void live.watchTopic(topic), release = (topic: string) => live.releaseTopic(topic);
+    this.panels = new PanelHost(r, this.paths, (m) => this.#sent && this.#post(m), this.layoutStore, { graph: live.graph, watch, release });
     await this.panels.load().catch((e) => console.error(`fw viewer: the layout: ${(e as Error).message}`));
     this.#disposables.push(r.onCursor(() => {
       this.#sendCursor();
@@ -157,7 +158,7 @@ export class ReplayPanel {
   }
 
   #post(m: ToPage) {
-    void this.#webview.postMessage(m);
+    over("toPage", m, () => void this.#webview.postMessage(m));
   }
 
   #sendInit() {

@@ -123,7 +123,7 @@ fw viewer is a separate VS Code extension for playing back recordings and viewin
 |---|---|
 | Moving in time | Drag the timeline; `◀ tick` / `tick ▶` step one tick; `⇤ root` / `root ⇥` jump to the previous or next completion of the root; playback speed 0.25×–8×. The ← and → keys step, and the space bar plays |
 | Behavior trees | One timeline per behavior block. `Open tree` in the title bar opens the tree file in the editor and binds it to this playback (requires fw editor) |
-| Data | Choose topics in the "Panels" row to add panels: message tree, image (`Image`, `CompressedImage`), 3D (`PointCloud2`). `plot` on a numeric field of the message tree draws a curve |
+| Data | Choose topics in the "Panels" row to add panels: message tree, image (`Image`, `CompressedImage`), 3D (`PointCloud2`). `plot` on a numeric field of the message tree draws a curve. An image is zoomed with the wheel and panned by dragging; a double click shows it whole again |
 | Layout | Kept on this machine by default; "Save layout" writes it to `graphs/<graph name>.viewer.json`, which can be version-controlled |
 
 Gaps marked on the timeline mean the trace was interrupted (the tap was turned on during the run, or the queue dropped data); it resumes at the next checkpoint.
@@ -135,8 +135,15 @@ With fw editor installed, the instance drop-down of the tree tab gains "replay \
 - The traces of all behavior trees are streamed as soon as it opens. Other items are checked in the list at the top, or turned on automatically when a topic's panel is opened; they need not be written in `taps:` beforehand, and the graph file is not modified. Resources require an existing tap with a `period`.
 - The cursor follows the newest data by default. Dragging, stepping or playing stops following; `back to live` returns.
 - Panels keep only the most recent data (16 MB per channel, 256 MB in total, adjustable in the settings). For long-term storage use `tap_record`.
-- Streams nobody is watching are closed automatically.
+- Streams nobody is watching are closed automatically: one opened for a panel stops when the last panel of its topic closes; one checked in the list keeps streaming until unchecked; closing the live panel stops them all.
 - The panel is updated about every 500 ms. While its tab is in the background it is not updated; data is still kept, and the panel is brought up to date as soon as the tab is shown again. When the window holds so much that an update takes long, updates are spaced further apart, keeping the live view within a fifth of a core.
+
+**Remote connections.** Used over Remote SSH or Dev Containers, the viewer runs on the remote side: files are read, decoded and streamed there, and only what the panels draw crosses the connection to this machine. To stay smooth over a slow connection:
+
+- Each image, 3D and message panel has one frame in transit at a time. Cursor moves before the previous frame is drawn are not queued; once it is drawn, the frame at the cursor's current position is sent, so a slow connection lowers the update rate without delay building up.
+- An uncompressed `Image` is reduced to the panel's size in CSS pixels before it is sent (each k × k pixels averaged; on a high-density screen about half its device pixels a side); the panel shows the original and the sent size. When zoomed in, the original size is sent. The image's own channels are sent, one byte each: 3 bytes a pixel for `rgb8` and `bgr8`, and 1 byte for `mono8`, `mono16`, `16UC1` and `32FC1`, scaled to 8-bit grey; they are made RGBA for drawing on this machine. A `CompressedImage` is sent as it is.
+- The points a 3D panel is sent follow its size in CSS pixels (at least 100,000 points and at most 2,000,000), sampled evenly above that. Positions are sent as 16-bit steps over the cloud's extent, 8 bytes a point; when the extent exceeds 655 m and the steps would be larger than 1 cm, the original floating-point values are sent. Points whose positions are not finite numbers are not sent.
+- In the live view, curves send only the points that are new; points that leave the window are removed on this machine.
 
 **Foxglove and Lichtblick.** Recordings are standard mcap, which [Foxglove](https://foxglove.dev) and [Lichtblick](https://github.com/lichtblick-suite/lichtblick) open directly; they suit panels the viewer lacks (maps, TF). They have no behavior-tree panel. fw opens no network ports; to observe live with these tools, run `foxglove_bridge` in the container yourself and set the taps to watch to `publish: true`.
 

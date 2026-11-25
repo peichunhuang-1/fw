@@ -8,6 +8,7 @@ import { AgentStream } from "./core/agent_stream";
 import { LiveSession, MB } from "./core/live";
 import { ReplayPanel } from "./panel";
 import { RecordingsView } from "./recordings_view";
+import { emulateLink } from "./link";
 
 const panels = new Set<ReplayPanel>();
 const changed = new vscode.EventEmitter<void>();
@@ -131,6 +132,7 @@ export interface TestHooks {
   panels(): ReplayPanel[];
   recordings: RecordingsView;
   stream: AgentStream;
+  link: typeof emulateLink;  // a slow link between host and page (test/suite/remote.bench.ts)
 }
 
 export function activate(context: vscode.ExtensionContext): ViewerApi & { __test: TestHooks } {
@@ -190,7 +192,7 @@ export function activate(context: vscode.ExtensionContext): ViewerApi & { __test
     },
     replays: () => [...panels].map(handle).filter((h): h is ReplayHandle => !!h),
     onDidChangeReplays: changed.event,
-    __test: { panels: () => [...panels], recordings: view, stream },
+    __test: { panels: () => [...panels], recordings: view, stream, link: emulateLink },
   };
 }
 

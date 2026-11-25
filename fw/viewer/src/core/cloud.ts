@@ -22,7 +22,30 @@ export interface Cloud {
 export type CloudFrame =
   | { kind: "points"; xyz: Float32Array; color?: Float32Array; colorField: string; fields: string[]; count: number; total: number;
       range?: [number, number] }
-  | { kind: "error"; error: string };
+  | { kind: "error"; error: string }
+  | PackedCloud;
+
+// The points as sent to the page (packCloud): positions as 16-bit steps over the points' own box (lo + q * step per
+// axis), or as they are when that box is too wide for steps of 1 cm; the colour field as 16-bit steps over its range.
+// Points with a position that is not a finite number are left out (they are not drawn).
+export interface PackedCloud {
+  kind: "packed";
+  q?: Int16Array;  // x y z per point, set unless xyz is
+  xyz?: Float32Array;
+  lo: [number, number, number];
+  step: [number, number, number];
+  color?: Uint16Array;
+  colorLo: number;
+  colorStep: number;
+  colorField: string;
+  fields: string[];
+  count: number;
+  total: number;
+  range?: [number, number];
+}
+
+const PACK_STEPS = 65535;
+const PACK_MAX_STEP = 0.01;  // m: a box wider than 655 m keeps its positions as Float32
 
 export const MAX_POINTS = 2_000_000;
 
@@ -82,4 +105,91 @@ export function cloudPoints(c: Cloud, colorField?: string, max = MAX_POINTS): Cl
     }
   }
   return { kind: "points", xyz, color, colorField: cf?.name ?? "", fields: others, count, total, ...(color && lo <= hi ? { range: [lo, hi] as [number, number] } : {}) };
+}
+
+// The points in half the bytes or less (16 per point as Float32, 8 packed): over a slow link a cloud is that much
+// sooner on the page
+export function packCloud(c: CloudFrame): CloudFrame {
+  if (c.kind !== "points") return c;
+  const n = c.count, p = c.xyz;
+  let m = 0, all = true;
+  let lx = Infinity, ly = Infinity, lz = Infinity, hx = -Infinity, hy = -Infinity, hz = -Infinity;
+  for (let i = 0; i < n * 3; i += 3) {
+    const x = p[i], y = p[i + 1], z = p[i + 2];
+    if (x - x !== 0 || y - y !== 0 || z - z !== 0) {  // NaN or infinite
+      all = false;
+      continue;
+    }
+    m++;
+    if (x < lx) lx = x;
+    if (x > hx) hx = x;
+    if (y < ly) ly = y;
+    if (y > hy) hy = y;
+    if (z < lz) lz = z;
+    if (z > hz) hz = z;
+  }
+  if (m === 0) lx = ly = lz = hx = hy = hz = 0;
+  const lo: [number, number, number] = [lx, ly, lz];
+  const step = [hx - lx, hy - ly, hz - lz].map((d) => d / PACK_STEPS || 1) as [number, number, number];
+  const wide = step.some((s) => s > PACK_MAX_STEP);
+  // Which points are kept (all, mostly)
+  const keep = all ? undefined : new Uint32Array(m);
+  if (keep) {
+    let j = 0;
+    for (let i = 0; i < n; i++) {
+      const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2];
+      if (!(x - x !== 0 || y - y !== 0 || z - z !== 0)) keep[j++] = i;
+    }
+  }
+  let q: Int16Array | undefined, xyz: Float32Array | undefined;
+  if (wide) {
+    if (keep) {
+      xyz = new Float32Array(m * 3);
+      for (let j = 0; j < m; j++) xyz.set(p.subarray(keep[j] * 3, keep[j] * 3 + 3), j * 3);
+    } else xyz = p;
+  } else {
+    q = new Int16Array(m * 3);
+    const ix = 1 / step[0], iy = 1 / step[1], iz = 1 / step[2];
+    for (let j = 0; j < m; j++) {
+      const i = (keep ? keep[j] : j) * 3, o = j * 3;
+      q[o] = (((p[i] - lx) * ix + 0.5) | 0) - 32768;  // | 0 of what is not negative: its floor
+      q[o + 1] = (((p[i + 1] - ly) * iy + 0.5) | 0) - 32768;
+      q[o + 2] = (((p[i + 2] - lz) * iz + 0.5) | 0) - 32768;
+    }
+  }
+  let color: Uint16Array | undefined;
+  const [clo, chi] = c.range ?? [0, 0];
+  const colorStep = (chi - clo) / PACK_STEPS || 1;
+  if (c.color) {
+    color = new Uint16Array(m);
+    const inv = 1 / colorStep;
+    for (let j = 0; j < m; j++) {
+      const v = c.color[keep ? keep[j] : j];
+      color[j] = v - v === 0 ? (v - clo) * inv + 0.5 : 0;
+    }
+  }
+  return { kind: "packed", ...(q ? { q } : { xyz }), lo: wide ? [0, 0, 0] : lo, step: wide ? [1, 1, 1] : step, ...(color ? { color } : {}),
+           colorLo: clo, colorStep, colorField: c.colorField, fields: c.fields, count: m, total: c.total, ...(c.range ? { range: c.range } : {}) };
+}
+
+// The points again, on the page
+export function unpackCloud(c: CloudFrame): CloudFrame {
+  if (c.kind !== "packed") return c;
+  const n = c.count;
+  let xyz = c.xyz;
+  if (!xyz) {
+    xyz = new Float32Array(n * 3);
+    const q = c.q!;
+    for (let i = 0; i < n * 3; i++) {
+      const a = i % 3;
+      xyz[i] = c.lo[a] + (q[i] + 32768) * c.step[a];
+    }
+  }
+  let color: Float32Array | undefined;
+  if (c.color) {
+    color = new Float32Array(n);
+    for (let i = 0; i < n; i++) color[i] = c.colorLo + c.color[i] * c.colorStep;
+  }
+  return { kind: "points", xyz, ...(color ? { color } : {}), colorField: c.colorField, fields: c.fields, count: n, total: c.total,
+           ...(c.range ? { range: c.range } : {}) };
 }

@@ -320,6 +320,7 @@ export class LiveSession {
   #stream: AgentStream;
   #ids = new Map<number, LiveChannel | null>();  // the connection's channel id -> ours (null: another graph's)
   #watching = new Map<string, { pid: number; kind: StreamKind; name: string }>();
+  #byPanel = new Set<string>();  // watched for a panel, not checked by hand
   #errors = new Map<string, string>();
   #off = new Set<string>();  // traces turned off by hand: not watched again by default
   #listeners = new Set<(what: "data" | "boxes") => void>();
@@ -379,15 +380,19 @@ export class LiveSession {
     this.#fire("boxes");
   }
 
-  async watch(pid: number, kind: StreamKind, name: string, on: boolean): Promise<string | undefined> {
+  // byHand: checked in the list (kept until unchecked); else for a panel (S5-3), let go when no panel shows it
+  async watch(pid: number, kind: StreamKind, name: string, on: boolean, byHand = true): Promise<string | undefined> {
     const k = LiveSession.key(pid, kind, name);
     if (!on) {
       if (kind === "trace") this.#off.add(k);
+      this.#byPanel.delete(k);
       if (this.#watching.delete(k)) this.#stream.unwatch(pid, kind, name);
       this.#fire("boxes");
       return undefined;
     }
     this.#off.delete(k);
+    if (byHand) this.#byPanel.delete(k);
+    else if (!this.#watching.has(k)) this.#byPanel.add(k);
     if (this.#watching.has(k)) return undefined;
     this.#watching.set(k, { pid, kind, name });
     this.#errors.delete(k);
@@ -405,7 +410,13 @@ export class LiveSession {
     const bt = (x: LiveTappable) => ["_trace", "_checkpoint", "_tree_info"].map((p) => x.topic.replace(/_trace$/, p));
     const t = this.tappables().find((x) => x.topic === topic || (x.kind === "trace" && bt(x).includes(topic)));
     if (!t) return `no running box of this graph can stream ${topic}`;
-    return this.watch(t.pid, t.kind, t.name, true);
+    return this.watch(t.pid, t.kind, t.name, true, false);
+  }
+
+  // No panel shows the topic any more: its stream ends, if a panel began it (a trace's goes on: it is the lanes')
+  releaseTopic(topic: string) {
+    const t = this.tappables().find((x) => x.topic === topic && x.kind !== "trace");
+    if (t && this.#byPanel.has(LiveSession.key(t.pid, t.kind, t.name))) void this.watch(t.pid, t.kind, t.name, false);
   }
 
   #channel(c: StreamChannel) {
