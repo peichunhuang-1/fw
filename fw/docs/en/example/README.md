@@ -21,6 +21,7 @@ This tutorial starts from an empty folder and builds the complete project `ekf_n
 | [8. The mission](08-mission.md) | The battery and the patrol-and-charge behavior tree | Behavior trees, BT algorithms, subtrees |
 | [9. Options and observation](09-options.md) | Box options, recording settings, runtime panels | `workers`, `on_crash`, `taps:`, the parameter panel |
 | [10. Recording and replay](10-replay.md) | Playing back recordings, replay from a recording, offline evaluation | fw viewer, mcap drivers, job mode |
+| [11. Control loop](11-control-loop.md) | The mission's velocity command as wheel speeds, read back, computed and sent at a fixed rate, with an emergency stop | samplers, effectors, groups |
 
 ## The finished data flow
 
@@ -49,6 +50,8 @@ The interface's questions end by running `fw scaffold`. Each step gives the equi
 ## How this tutorial was verified
 
 Every step was actually performed in VS Code in a `fw-humble:0.1.0` container, in order, starting from `fw: New project`: the questions, dragging and connecting on the canvas, Build, Run and every panel. The screenshots were taken during that run. The handwritten code is taken from the text of this tutorial itself, so the project at the end of each step has been built and run. The scripts used are in [`fw/docs/tours/`](../../tours/README.md) and can be rerun after the interface changes.
+
+Step 11 is the exception: its code and graph were built in `fw/examples/ekf_nav`, checked with `fw check` and run with `fw launch` (the emergency stop on `/nav/estop` included), and its opening canvas figure was made by `canvas.sh`; but the editor's questions and drags of that step have not yet been performed by a tour script.
 
 ---
 

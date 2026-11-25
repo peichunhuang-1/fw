@@ -21,6 +21,7 @@
 | [8. 任務](08-mission.md) | 電池與巡邏、充電的行為樹 | 行為樹、BT algorithm、子樹 |
 | [9. 選項與觀察](09-options.md) | 框的選項、錄製設定、執行時的面板 | `workers`、`on_crash`、`taps:`、參數面板 |
 | [10. 錄製與重播](10-replay.md) | 回放錄製檔，以錄製檔重播與離線評估 | fw viewer、mcap driver、job 模式 |
+| [11. 控制迴圈](11-control-loop.md) | 任務的速度命令轉成輪速，固定頻率地讀回、計算、送出，並能緊急停止 | sampler、effector、group |
 
 ## 完成後的資料流
 
@@ -49,6 +50,8 @@ fw 的開發分成兩種工作。**架構與資料流**（有哪些 block、各�
 ## 關於本教學的驗證
 
 每一步都在 `fw-humble:0.1.0` 的容器中，從 `fw: New project` 開始依序在 VS Code 裡實際操作過：問答、畫布上的拖放與拉線、Build、Run 與各個面板。文中的截圖取自這次操作。手寫的程式碼取自本教學的文字本身，所以每一步結束時的專案都建置並執行過。操作用的腳本在 [`fw/docs/tours/`](../tours/README.md)，介面改動後可以重跑。
+
+第 11 步例外：它的程式碼與圖在 `fw/examples/ekf_nav` 建置、以 `fw check` 檢查並以 `fw launch` 執行過（包括 `/nav/estop` 的緊急停止），開頭的畫布圖由 `canvas.sh` 產生；但編輯器的問答與拖放還沒有以 tours 的腳本實際操作過。
 
 ---
 

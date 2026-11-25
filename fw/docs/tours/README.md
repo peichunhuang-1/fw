@@ -49,11 +49,13 @@
 
 ## 畫布的圖
 
-第 6、7、8 步開頭與[範例教學的 README](../example/README.md)的資料流圖不是經過 VS Code 截的，由 `canvas.sh` 產生，直接寫到 `fw/docs/img/`（`ui-canvas-stage6`、`ui-canvas-stage7`、`ui-canvas-stage8`、`ui-canvas-flow`）：
+第 6、7、8、11 步開頭與[範例教學的 README](../example/README.md)的資料流圖不是經過 VS Code 截的，由 `canvas.sh` 產生，直接寫到 `fw/docs/img/`（`ui-canvas-stage6`、`ui-canvas-stage7`、`ui-canvas-stage8`、`ui-canvas-stage11`、`ui-canvas-flow`）：
 
 ```bash
-./canvas.sh              # 四張全部；也可以只做一張：./canvas.sh 07-pose-graph
+./canvas.sh              # 五張全部；也可以只做一張：./canvas.sh 07-pose-graph
 ```
+
+第 11 步用到 effector 與 sampler：基底映像裡的 fw 要是有它們的版本（`build_base.sh` 重建）。也可以不經 `canvas.sh`，以自己建置的 fw 建置範例專案，取得 `fw manifest` 與 `fw check --json graphs/nav_live.graph.yaml` 的輸出後直接執行 `node canvas.mjs <manifest.json> <check.json> 11-control-loop`（需先 `npm install --no-save playwright` 並 `npx playwright install chromium`）。
 
 它在一次性的容器裡建置 `fw/examples/ekf_nav` 的副本，取得 `fw manifest` 與 `fw check`（畫布顯示埠與樹的介面所需），再由 `canvas.mjs` 把 `fw/editor/webview` 的真正頁面載入無介面的 Chromium，以擴充功能傳給它的同樣訊息餵入圖，截下畫布。字型與顏色是 VS Code 預設的 Light Modern；沒有 VS Code，也不需要先跑完前面的腳本。
 

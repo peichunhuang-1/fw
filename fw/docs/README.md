@@ -44,6 +44,7 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 8. [任務：行為樹](example/08-mission.md)
 9. [選項、tap 與執行時的觀察](example/09-options.md)
 10. [錄製、回放與重播](example/10-replay.md)
+11. [控制迴圈：輪速控制](example/11-control-loop.md)
 
 完成後的專案在 [`fw/examples/ekf_nav/`](../examples/ekf_nav/)。
 
@@ -95,8 +96,8 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 | 定義自己的資料型別或訊息 | [資料型別](concepts/types.md)、[範例第 4 步](example/04-ekf.md#42-狀態型別-ekfstate) |
 | 讓多個 block 共用一份狀態 | [共享資源](concepts/resources.md)、[範例第 6 步](example/06-mapping.md) |
 | 存放地圖或其他分塊的大型資料 | [分塊地圖：fw::TiledMap](concepts/tiled-map.md)、[範例第 6 步](example/06-mapping.md) |
-| 驅動馬達、手臂等實體 | [Effector](concepts/effector.md) |
-| 固定頻率、依序執行的控制迴圈 | [控制迴圈：sampler 與 group](concepts/control-loop.md) |
+| 驅動馬達、手臂等實體 | [範例第 11 步](example/11-control-loop.md)、[Effector](concepts/effector.md) |
+| 固定頻率、依序執行的控制迴圈 | [範例第 11 步](example/11-control-loop.md)、[控制迴圈：sampler 與 group](concepts/control-loop.md) |
 | 執行耗時的運算而不阻塞其他 block | [長時間運算：鎖外計算](concepts/resources.md#長時間運算鎖外計算)、[Context 與平行運算](concepts/algorithm-function.md#context-與平行運算) |
 | 與既有的 ROS 節點通訊 | [範例第 5 步](example/05-ros.md)、[行程框與 ROS 邊界](concepts/boxes-ros.md) |
 | 把 block 分到不同的行程 | [分框](concepts/boxes-ros.md#分框) |

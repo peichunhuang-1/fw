@@ -1,4 +1,4 @@
-// Draws the pictures of the walkthrough that show a graph (the start of steps 6, 7 and 8, and the README's finished flow)
+// Draws the pictures of the walkthrough that show a graph (the start of steps 6, 7, 8 and 11, and the README's finished flow)
 // with the editor's own canvas: the page of fw/editor/webview in a headless browser, given the graph the way the extension
 // gives it. It needs no VS Code and no tour; canvas.sh runs it with what it needs.
 //   node canvas.mjs <manifest.json> <check.json> [figure...]
@@ -71,6 +71,14 @@ const STAGES = {
     topics: ["pose", "status", "map", "cmd"],
     at: { ekf: [0, 0], mission: [380, 40], bat: [380, 250], ros: [720, 40] },
   },
+  // The control loop (step 11): the group drive_loop's outline round the encoder, the controller and the motors
+  "11-control-loop": {
+    file: "ui-canvas-stage11.png",
+    added: ["encoder", "speed", "motors", "estop", "motor_bus"], also: ["mission"], uris: [],
+    hide: {},
+    topics: ["stop"],
+    at: { mission: [0, 20], encoder: [380, 200], speed: [700, 60], motors: [1020, 60], motor_bus: [380, 430], estop: [1020, 400] },
+  },
 };
 
 const source = YAML.parse(fs.readFileSync(graphFile, "utf8"));
@@ -104,7 +112,10 @@ function stageGraph(stage) {
     const to = e.to.filter((t) => wanted(t) && (isNew(e.from) || isNew(t)));
     if (to.length > 0) lines.push(`${e.from} -> ${to.length === 1 ? to[0] : `[${to.join(", ")}]`}`);
   }
-  return YAML.stringify({ version: 1, boxes, edges: lines });
+  // Groups (§4.3 groups): with the blocks of the figure only
+  const groups = Object.fromEntries(Object.entries(source.groups ?? {})
+    .map(([n, g]) => [n, { ...g, blocks: (g.blocks ?? []).filter((b) => keep.includes(b)) }]).filter(([, g]) => g.blocks.length > 0));
+  return YAML.stringify({ version: 1, boxes, edges: lines, ...(Object.keys(groups).length ? { groups } : {}) });
 }
 
 const manifestOf = (stage) => {
@@ -144,7 +155,7 @@ try {
     const html = `<!doctype html><html><head><meta charset="utf-8"><style>${THEME}</style><link rel="stylesheet" href="webview.css"></head>
 <body><div id="root"></div><script>
 const GRAPH = ${JSON.stringify(parsed.graph)};
-window.acquireVsCodeApi = () => ({ postMessage(m) { if (m.type === "ready") setTimeout(() => window.postMessage({ type: "graph", graph: GRAPH, parseError: null }, "*"), 0); } });
+window.acquireVsCodeApi = () => ({ postMessage(m) { if (m.type === "ready") setTimeout(() => window.postMessage({ type: "graph", graph: GRAPH, parseError: null, routes: {} }, "*"), 0); } });
 </script><script src="webview.js"></script></body></html>`;
     fs.writeFileSync(path.join(work, `${stage}.html`), html);
     const page = await browser.newPage({ viewport: { width: VIEW_W, height: VIEW_H }, deviceScaleFactor: 2 });
