@@ -73,12 +73,18 @@ function Timeline({ init, cursor }: { init: Init; cursor: Cursor | undefined }) 
     const t = ((e.clientX - r.left - LABEL) / plot) * span;
     post({ op: "seek", t: Math.min(Math.max(t, 0), span) });
   };
+  // Many marks of a kind as one path: a live window draws its lanes every refresh, and hundreds of elements per lane
+  // (600 bars, up to 5000 completions) cost the page more than the data does
   const bars = (density: number[], y: number, cls: string) => {
     const max = Math.max(1, ...density);
-    const w = plot / density.length;
-    return density.map((n, i) =>
-      n ? <rect key={i} className={cls} x={LABEL + i * w} y={y + LANE - 4 - (n / max) * (LANE - 10)} width={Math.max(1, w - 0.5)} height={(n / max) * (LANE - 10)} /> : null,
-    );
+    const w = plot / density.length, bw = Math.max(1, w - 0.5);
+    let d = "";
+    density.forEach((n, i) => {
+      if (!n) return;
+      const h = (n / max) * (LANE - 10);
+      d += `M${(LABEL + i * w).toFixed(1)},${(y + LANE - 4 - h).toFixed(1)}h${bw.toFixed(1)}v${h.toFixed(1)}h${(-bw).toFixed(1)}z`;
+    });
+    return d ? <path className={cls} d={d} /> : null;
   };
   const blockLane = (b: BlockView, k: number) => {
     const y = k * LANE;
@@ -97,16 +103,20 @@ function Timeline({ init, cursor }: { init: Init; cursor: Cursor | undefined }) 
             <title>data missing after tick {g.after}: unknown until the next checkpoint</title>
           </rect>
         ))}
-        {b.clockBack.map((t, i) => (
-          <line key={`c${i}`} className="clock-back" x1={x(t)} x2={x(t)} y1={y + 2} y2={y + LANE - 2}>
+        {b.clockBack.length > 0 && (
+          <path className="clock-back" d={b.clockBack.map((t) => `M${x(t).toFixed(1)},${y + 2}V${y + LANE - 2}`).join("")}>
             <title>clock inconsistent: a tick stamped before the tick before it</title>
-          </line>
-        ))}
-        {b.completions.map((c, i) => (
-          <path key={`r${i}`} className={c.result === "SUCCESS" ? "done-ok" : "done-fail"} d={`M${x(c.t) - 3},${y + 3} l6,0 l-3,5 z`}>
-            <title>root {c.result}</title>
           </path>
-        ))}
+        )}
+        {(["SUCCESS", "FAILURE"] as const).map((result) => {
+          const marks = b.completions.filter((c) => (c.result === "SUCCESS") === (result === "SUCCESS"));
+          return marks.length > 0 && (
+            <path key={result} className={result === "SUCCESS" ? "done-ok" : "done-fail"}
+                  d={marks.map((c) => `M${(x(c.t) - 3).toFixed(1)},${y + 3}l6,0l-3,5z`).join("")}>
+              <title>{`root ${result === "SUCCESS" ? "SUCCESS" : "FAILURE"} (${marks.length})`}</title>
+            </path>
+          );
+        })}
       </g>
     );
   };
@@ -124,6 +134,10 @@ function Timeline({ init, cursor }: { init: Init; cursor: Cursor | undefined }) 
       </g>
     );
   };
+  // Drawn again only when the window or the width changed: a cursor that moves (playing, following a live window)
+  // moves only its line
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const lanes = useMemo(() => <>{init.blocks.map(blockLane)}{others.map((c, k) => channelLane(c, init.blocks.length + k))}</>, [init, plot]);
   return (
     <div className="timeline" ref={ref}>
       <svg
@@ -140,8 +154,7 @@ function Timeline({ init, cursor }: { init: Init; cursor: Cursor | undefined }) 
       >
         {/* a long name ends where the plot starts; its title has all of it */}
         <clipPath id="lane-names"><rect x={0} y={0} width={LABEL - 6} height={height} /></clipPath>
-        {init.blocks.map(blockLane)}
-        {others.map((c, k) => channelLane(c, init.blocks.length + k))}
+        {lanes}
         <text className="axis" x={LABEL} y={height - 4}>+0 s</text>
         <text className="axis" x={LABEL + plot} y={height - 4} textAnchor="end">+{seconds(span)} s</text>
         {cursor && <line className="cursor" x1={x(cursor.t)} x2={x(cursor.t)} y1={0} y2={height - 16} />}

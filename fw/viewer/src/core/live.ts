@@ -264,6 +264,31 @@ export class LiveFile implements RecordingSource {
     return c?.values[c.head + position];
   }
 
+  seqOf(channel: number, position: number): number {
+    const c = this.#byId.get(channel)!;
+    return c.seqs[c.head + position];
+  }
+
+  // Per bin, by a binary search at each bin's end: the times of a channel are in arrival order, and the box's clock
+  // goes forward (lastAtOrBefore). A refresh at every 500 ms read every message's time otherwise.
+  density(channel: number, start: bigint, end: bigint, bins: number): number[] | undefined {
+    const c = this.#byId.get(channel);
+    if (!c) return undefined;
+    const out = new Array(bins).fill(0);
+    const span = end - start;
+    if (span <= 0n || !c.length) return out;
+    if (c.timeAt(0) < start || c.timeAt(c.length - 1) > end) return undefined;  // not within: count each
+    let before = 0;
+    for (let k = 0; k < bins; k++) {
+      // Bin k holds the times t with floor((t - start) * bins / span) == k, i.e. t < start + ceil((k + 1) * span / bins)
+      const edge = k === bins - 1 ? end : start + (BigInt(k + 1) * span + BigInt(bins) - 1n) / BigInt(bins) - 1n;
+      const upto = c.lastAtOrBefore(edge) + 1;
+      out[k] = upto - before;
+      before = upto;
+    }
+    return out;
+  }
+
   keyOf(channel: number, position: number): string {
     const c = this.#byId.get(channel)!;
     return `${channel}:${c.seqs[c.head + position]}`;

@@ -9,6 +9,9 @@ import { initView, stateViews } from "./views";
 
 const SHOW_PROGRESS_MS = 300;
 const LIVE_REFRESH_MS = 500;  // a live window is read again at most this often (S5-5)
+// ... and a refresh that took long waits this many times as long before the next: a large window costs at most a
+// fifth of a core, however long its refreshes take
+const LIVE_REFRESH_BACKOFF = 4;
 let panels = 0;
 
 export class ReplayPanel {
@@ -37,6 +40,8 @@ export class ReplayPanel {
   follow = true;  // live: the cursor stays at the newest
   #dirty = false;
   #liveTimer: NodeJS.Timeout | undefined;
+  #disposed = false;
+  #refreshing = false;
   readonly #blocksChanged = new vscode.EventEmitter<void>();
   readonly onDidChangeBlocks = this.#blocksChanged.event;  // live: blocks came or went
 
@@ -92,15 +97,34 @@ export class ReplayPanel {
     });
     this.#disposables.push({ dispose: () => sub.dispose() });
     this.#dirty = true;  // what came while this was being made
-    this.#liveTimer = setInterval(() => void this.#refreshLive(), LIVE_REFRESH_MS);
+    // A hidden tab is not refreshed (what comes is still kept): it is brought up to date when it shows again
+    this.#disposables.push(this.#panel.onDidChangeViewState(() => {
+      if (this.#panel.visible && this.#dirty && !this.#refreshing) this.#scheduleLive(0);
+    }));
+    this.#scheduleLive(LIVE_REFRESH_MS);
     this.#sendInit();
     return r;
+  }
+
+  #scheduleLive(ms: number) {
+    if (this.#liveTimer) clearTimeout(this.#liveTimer);
+    this.#liveTimer = setTimeout(async () => {
+      this.#liveTimer = undefined;
+      const t0 = Date.now();
+      this.#refreshing = true;
+      try {
+        await this.#refreshLive();
+      } finally {
+        this.#refreshing = false;
+        if (!this.#disposed && !this.#liveTimer) this.#scheduleLive(Math.max(LIVE_REFRESH_MS, LIVE_REFRESH_BACKOFF * (Date.now() - t0)));
+      }
+    }, ms);
   }
 
   // The window again: the page's init, the cursor at the newest while following, the panels
   async #refreshLive() {
     const r = this.replay;
-    if (!r || !this.#dirty) return;
+    if (!r || !this.#dirty || !this.#panel.visible) return;
     this.#dirty = false;
     const blocks = r.blocks.map((b) => b.id).join("\n");
     await r.refresh();
@@ -255,7 +279,8 @@ export class ReplayPanel {
 
   dispose() {
     this.pause();
-    if (this.#liveTimer) clearInterval(this.#liveTimer);
+    this.#disposed = true;
+    if (this.#liveTimer) clearTimeout(this.#liveTimer);
     this.live?.dispose();
     this.#blocksChanged.dispose();
     for (const d of this.#disposables) d.dispose();
