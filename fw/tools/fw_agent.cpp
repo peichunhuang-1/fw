@@ -274,8 +274,10 @@ private:
     void read_from(int fd) {
         Client* c = find(fd);
         if (!c) return;
-        char b[65536];
-        const ssize_t n = ::read(fd, b, sizeof b);
+        // As much as the socket holds (its buffer is kSocketBuffer): a streamed image in one read, not sixteen
+        if (read_buf_.empty()) read_buf_.resize(kSocketBuffer);
+        char* b = read_buf_.data();
+        const ssize_t n = ::read(fd, b, read_buf_.size());
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return;
         if (n <= 0) {
             close_client(*c);
@@ -457,11 +459,16 @@ private:
     }
 
     // A box's streamed message to everyone watching it, renumbered per client; announced to each the first time
-    void stream_frame(Client& box, const fw::detail::StreamMessage& msg) {
+    void stream_frame(Client& box, fw::detail::StreamMessage& msg) {
         const auto ch = box.channels.find(msg.channel);
         if (ch == box.channels.end()) return;
         const StreamKey k{box.pid, ch->second.kind, ch->second.name};
         bool resend = false;
+        // The last watcher takes the frame itself (its id put in place), the others a copy: an image is not copied
+        // once more for the one viewer there usually is
+        Client* last = nullptr;
+        for (auto& s : clients_)
+            if (s->fd >= 0 && s->watching.count(k)) last = s.get();
         for (auto& s : clients_) {
             if (s->fd < 0 || !s->watching.count(k)) continue;
             auto [it, fresh] = s->channel_ids.try_emplace({box.pid, msg.channel}, 0);
@@ -476,7 +483,14 @@ private:
                 if (s->fd < 0) continue;
             }
             const std::string group = ch->second.trace ? "t" + ch->second.name + "@" + std::to_string(box.pid) : "c" + std::to_string(it->second);
-            if (s->frames.push(group, ch->second.trace, fw::detail::with_channel(msg.raw, it->second))) resend = true;
+            std::string frame;
+            if (s.get() == last) {
+                frame = std::move(msg.raw);
+                for (int i = 0; i < 4; ++i) frame[5 + i] = static_cast<char>((it->second >> (8 * i)) & 0xff);
+            } else {
+                frame = fw::detail::with_channel(msg.raw, it->second);
+            }
+            if (s->frames.push(group, ch->second.trace, std::move(frame))) resend = true;
             flush(*s);
         }
         // A trace that lost frames on the way to a viewer goes on from a new checkpoint (S5-6)
@@ -1094,6 +1108,7 @@ private:
     std::vector<std::unique_ptr<SetRequest>> sets_;
     std::vector<TapRequest> taps_;
     bool stats_wanted_ = false;
+    std::vector<char> read_buf_;  // read_from's, for every client (one thread)
     bool finishing_ = false;
     std::vector<Client*> handle_later_;  // answered: the requests that waited behind its set
 };
