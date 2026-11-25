@@ -361,7 +361,8 @@ TEST_CASE(overruns_are_counted_and_warned_once_a_second) {
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
     std::this_thread::sleep_for(300ms);
     c.deactivate();
-    const auto* gs = group(c.stats(), "arm_loop");
+    const auto s = c.stats();
+    const auto* gs = group(s, "arm_loop");
     CHECK(gs && gs->overruns >= 5 && gs->skipped >= 5);
     std::lock_guard<std::mutex> lk(lmu);
     int warned = 0;
