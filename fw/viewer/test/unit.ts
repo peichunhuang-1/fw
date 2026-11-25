@@ -13,7 +13,7 @@ import { listRecordings } from "../src/core/sessions";
 import { cloudPoints, packCloud, unpackCloud, type Cloud } from "../src/core/cloud";
 import { downsample, getPath, parsePath, shown } from "../src/core/fields";
 import { frameAt, kindsFor, LivePlots, plotSeries } from "../src/core/frames";
-import { compressedImage, imageScale, imageToRgba } from "../src/core/image";
+import { compressedImage, imagePixels, imageScale, imageToRgba, pixelsToRgba } from "../src/core/image";
 import { mergeSeries } from "../src/core/series";
 import type { Series } from "../src/protocol";
 import type { SentCurve } from "../src/core/frames";
@@ -268,12 +268,15 @@ test("the panels' frames from sensors.mcap: images, clouds, the tree, json, curv
   try {
     assert.deepEqual(kindsFor("sensor_msgs/msg/Image"), ["message", "image"]);
     assert.deepEqual(kindsFor("sensor_msgs/PointCloud2"), ["message", "cloud"]);
+    // A raw image comes in its own channels; as the page makes it RGBA
     const rgb = (await frameAt(r, "image", "/cam/rgb", ms(600))).frame;
-    assert.ok(rgb.kind === "image" && rgb.image?.kind === "rgba");
-    assert.deepEqual([rgb.image.width, rgb.image.height, rgb.frameId, rgb.at, rgb.stamp], [4, 3, "cam", 500e6, 500e6]);
-    assert.deepEqual([...rgb.image.rgba.slice(4 * 5, 4 * 6)], [80, 100, 255, 255]);  // x 1, y 1 of frame 1
+    assert.ok(rgb.kind === "image" && rgb.image?.kind === "pixels" && rgb.image.channels === 3);
+    const rgba = pixelsToRgba(rgb.image);
+    assert.ok(rgba.kind === "rgba");
+    assert.deepEqual([rgba.width, rgba.height, rgb.frameId, rgb.at, rgb.stamp], [4, 3, "cam", 500e6, 500e6]);
+    assert.deepEqual([...rgba.rgba.slice(4 * 5, 4 * 6)], [80, 100, 255, 255]);  // x 1, y 1 of frame 1
     const depth = (await frameAt(r, "image", "/cam/depth", ms(0))).frame;
-    assert.ok(depth.kind === "image" && depth.image?.kind === "rgba");
+    assert.ok(depth.kind === "image" && depth.image?.kind === "pixels" && depth.image.channels === 1);
     assert.deepEqual(depth.image.range, [1000, 2100]);
     const png = (await frameAt(r, "image", "/cam/png", ms(0))).frame;
     assert.ok(png.kind === "image" && png.image?.kind === "compressed");
@@ -778,4 +781,29 @@ test("a live curve kept on the page from its updates is what reading it whole gi
   assert.equal(mergeSeries(kept, { topic: "t", field: "f", x, y, total: 3, start: 10, at: 13 }), undefined);  // a gap
   assert.equal(mergeSeries(undefined, { topic: "t", field: "f", x, y, total: 1, start: 0, at: 0 }), undefined);
   assert.deepEqual([...mergeSeries(kept, { topic: "t", field: "f", x, y, total: 2, start: 11, at: 12 })!.x], [1, 1]);
+});
+
+test("a raw image is sent in its own channels, a byte each, its rows without their padding", () => {
+  const w = 5, h = 3;
+  const of = (encoding: string, b: number, step = w * b) => {
+    const data = new Uint8Array(step * h).map((_, i) => (i * 7) & 255);
+    return { height: h, width: w, encoding, is_bigendian: 0, step, data };
+  };
+  for (const [enc, b, channels, bgr] of [["rgb8", 3, 3, false], ["bgr8", 3, 3, true], ["bgra8", 4, 4, true], ["mono8", 1, 1, false],
+                                         ["mono16", 2, 1, false], ["16UC1", 2, 1, false], ["32FC1", 4, 1, false]] as const) {
+    for (const step of [w * b, w * b + 3]) {  // padded rows too
+      const m = of(enc, b, step);
+      const px = imagePixels(m);
+      assert.ok(px.kind === "pixels", enc);
+      assert.deepEqual([px.channels, px.bgr, px.data.length], [channels, bgr, w * h * channels], `${enc} step ${step}`);
+      // What the page draws is what RGBA made here would be
+      assert.deepEqual(pixelsToRgba(px), imageToRgba(m), `${enc} step ${step}`);
+      if (b === 1 || b === 3) for (let y = 0; y < h; y++) assert.deepEqual([...px.data.subarray(y * w * b, (y + 1) * w * b)], [...m.data.subarray(y * step, y * step + w * b)]);
+    }
+  }
+  // A 1280×720 bgr8 frame: 2.8 MB, a quarter of that at k = 2 (RGBA was 3.7 MB)
+  const big = { height: 720, width: 1280, encoding: "bgr8", is_bigendian: 0, step: 3840, data: new Uint8Array(3840 * 720) };
+  const half = imagePixels(big, imageScale(1280, 720, { width: 640, height: 400 }));
+  assert.ok(half.kind === "pixels");
+  assert.deepEqual([half.width, half.height, half.data.length, half.of], [640, 360, 640 * 360 * 3, [1280, 720]]);
 });

@@ -107,7 +107,7 @@ export interface Series {
   shift?: number;  // an update's: s to add to the kept points' x (a live window's start moved since they were sent)
 }
 
-// The size a panel shows a frame at, in device pixels; full: zoomed in, the image as it is (not made smaller)
+// The size a panel shows a frame at, in CSS pixels; full: zoomed in, the image as it is (not made smaller)
 export interface PanelView {
   width: number;
   height: number;

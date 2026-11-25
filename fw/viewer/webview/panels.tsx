@@ -6,6 +6,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import { downsample, type Shown } from "../src/core/fields";
+import { pixelsToRgba } from "../src/core/image";
 import { kindsFor } from "../src/core/kinds";
 import type { ChannelView, FromPage, LayoutView, PanelFrame, PanelKind, PanelSpec } from "../src/protocol";
 
@@ -243,8 +244,9 @@ function useWidth(ref: React.RefObject<HTMLElement | null>): number {
   return w;
 }
 
-// The size the panel shows its frame at, told the host (in device pixels): it sends an image no larger and a cloud of
-// no more points than that shows (full: as they are); the first at once, then once a resize settles
+// The size the panel shows its frame at, told the host (in CSS pixels: on a dense screen an image is sent at half its
+// pixels a side, a quarter of the bytes, until zoomed in): it sends an image no larger and a cloud of no more points
+// than that shows (full: as they are); the first at once, then once a resize settles
 function usePanelView(id: string, ref: React.RefObject<HTMLElement | null>, full: boolean, deps: unknown[]) {
   const { post } = useContext(Env);
   const [size, setSize] = useState<[number, number]>([0, 0]);
@@ -252,7 +254,7 @@ function usePanelView(id: string, ref: React.RefObject<HTMLElement | null>, full
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const read = () => setSize([Math.round(el.clientWidth * devicePixelRatio), Math.round(el.clientHeight * devicePixelRatio)]);
+    const read = () => setSize([el.clientWidth, el.clientHeight]);
     const ro = new ResizeObserver(read);
     ro.observe(el);
     read();
@@ -400,7 +402,7 @@ function ImagePanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fr
     if (!entry || !f) return;
     const done = (info: Record<string, number | string>) => post({ op: "drawn", id: spec.id, seq: entry.seq, info });
     const c = canvas.current;
-    const img = f.image;
+    const img = f.image && pixelsToRgba(f.image);  // RGBA already as kept (App's received)
     if (!c || !img || img.kind === "error") {
       setSize(null);
       return done({ width: 0, height: 0 });
@@ -457,7 +459,7 @@ function ImagePanel({ spec, entry }: { spec: PanelSpec; entry: { seq: number; fr
     const d = drag.current;
     if (d) setZoom((o) => ({ ...o, x: d.zx + e.clientX - d.x, y: d.zy + e.clientY - d.y }));
   };
-  const img = f?.image;
+  const img = f?.image ? pixelsToRgba(f.image) : f?.image;
   const shownAt = img?.kind === "rgba" && img.of ? ` (sent at ${img.width}×${img.height})` : "";
   return (
     <div className="image">

@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { BlockView, ChannelView, FromPage, LayoutView, LiveView, PanelFrame, StateView, ToPage } from "../src/protocol";
 import { unpackCloud } from "../src/core/cloud";
+import { pixelsToRgba } from "../src/core/image";
 import { kindsFor } from "../src/core/kinds";
 import { mergeSeries } from "../src/core/series";
 import { AddButtons, Env, PanelArea } from "./panels";
@@ -297,9 +298,10 @@ function Files({ init }: { init: Init }) {
 }
 
 // A frame as the page keeps it: a live curve's update merged into what it has (undefined: it does not follow), a
-// cloud's packed points unpacked
+// cloud's packed points unpacked, an image's channels made RGBA
 function received(prev: PanelFrame | undefined, next: PanelFrame): PanelFrame | undefined {
   if (next.kind === "cloud" && next.cloud) return { ...next, cloud: unpackCloud(next.cloud) };
+  if (next.kind === "image" && next.image) return { ...next, image: pixelsToRgba(next.image) };
   if (next.kind !== "plot" || !next.series.some((s) => s.at !== undefined)) return next;
   const was = prev?.kind === "plot" ? prev.series : [];
   const series = next.series.map((s, i) => mergeSeries(was[i], s));

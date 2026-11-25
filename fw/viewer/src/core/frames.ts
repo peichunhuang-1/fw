@@ -3,7 +3,7 @@
 import type { PanelFrame, PanelKind, PanelOptions, PanelView, Series } from "../protocol";
 import { cloudPoints, MAX_POINTS, type Cloud } from "./cloud";
 import { asNumber, downsample, getPath, parsePath, shown } from "./fields";
-import { compressedImage, imageScale, imageToRgba, type RawImage } from "./image";
+import { compressedImage, imagePixels, imageScale, type RawImage } from "./image";
 import { kindsFor, norm } from "./kinds";
 import type { Replay } from "./replay";
 import { decoderFor } from "./ros";
@@ -23,14 +23,14 @@ function stampOf(r: Replay, v: Header): number | null {
   return Number(BigInt(s.sec) * 1000000000n + BigInt(s.nanosec) - r.start);
 }
 
-// The points a cloud panel is sent: a quarter of its device pixels (a point is drawn 3 px wide), at least 100 000
+// The points a cloud panel is sent: one a CSS pixel of it (a point is drawn 3 px wide), at least 100 000
 export function cloudCap(view: PanelView | undefined): number {
   if (!view || view.full || !(view.width > 0 && view.height > 0)) return MAX_POINTS;
-  return Math.min(MAX_POINTS, Math.max(100_000, Math.floor((view.width * view.height) / 4)));
+  return Math.min(MAX_POINTS, Math.max(100_000, Math.floor(view.width * view.height)));
 }
 
-// The frame at time t, for a panel showing it at view (an image made smaller to it, a cloud sampled to it; none: as
-// it is); key: which message it is, and how (the same key, nothing new to draw)
+// The frame at time t, for a panel showing it at view (an image made smaller to it and in its own channels, a cloud
+// sampled to it; none: as it is); key: which message it is, and how (the same key, nothing new to draw)
 export async function frameAt(r: Replay, kind: Exclude<PanelKind, "plot">, topic: string, t: bigint, options: PanelOptions = {},
                               view?: PanelView): Promise<{ key: string; frame: PanelFrame }> {
   const none = (error?: string): PanelFrame =>
@@ -54,7 +54,7 @@ export async function frameAt(r: Replay, kind: Exclude<PanelKind, "plot">, topic
       return { key: m.key, frame: { kind, at, frameId, stamp, image: compressedImage(m.value as { format: string; data: Uint8Array }) } };
     const raw = m.value as RawImage;
     const k = imageScale(raw.width, raw.height, view);
-    return { key: `${m.key}:${k}`, frame: { kind, at, frameId, stamp, image: imageToRgba(raw, k) } };
+    return { key: `${m.key}:${k}`, frame: { kind, at, frameId, stamp, image: imagePixels(raw, k) } };
   }
   const cap = cloudCap(view);
   const key = `${m.key}:${options.colorField ?? "auto"}:${cap}`;
