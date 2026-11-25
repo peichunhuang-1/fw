@@ -141,7 +141,7 @@ groups:
       arm_loop: { period: 1ms, blocks: [enc3, pid, motor] }
     ```
   - group 外的週期用 ROS 時鐘，落後超過一個週期時跳過，與 group 內相同；抖動量測與警示只在 group 內做
-  - 實作時修正（2026-11-25）：group 外不另開執行緒，沿用 `PERIOD` 的計時器、在框的 worker 上執行（下游看來行為相同，少一種執行方式）；sampler 的輸入只有 latest，參數同 algorithm 以 FW_PARAMS 型別的 latest 輸入加 `USES`；group 內任一 sampler `eos()` 時整個 group 停止、其他 sampler 一起結束；deactivate 時成員還沒處理的 trigger 資料丟棄
+  - 實作時補定（2026-11-25）：group 外的執行緒，實作上是只有它一個成員的 group（同一套迴圈，不量測抖動）；sampler 的輸入只有 latest，參數同 algorithm 以 FW_PARAMS 型別的 latest 輸入加 `USES`；group 內任一 sampler `eos()` 時整個 group 停止、其他 sampler 一起結束；deactivate 時成員還沒處理的 trigger 資料丟棄
   - **既有的 driver 不變**（2026-11-25 定案）：API、行為、`DriverContext` 都不動，也不與 `SampleContext` 抽共同基底。driver 不能放進 group（它自己跑迴圈，group 無法每週期呼叫一次）。讀取本身會阻塞等事件、沒有固定週期的來源（相機、LiDAR、讀檔）維持用 driver
   - 資料有限的 sampler（模擬、讀檔）呼叫 `ctx.eos()`：group 停止，成員依一般 EOS 規則結束
 - 週期用 ROS 時鐘（同 `PERIOD`）；落後超過一個週期時跳過錯過的週期（同 `PERIOD` 不加 `catchup`），計入 `overruns`

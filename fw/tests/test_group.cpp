@@ -183,6 +183,20 @@ TEST_CASE(a_sampler_outside_a_group_runs_on_its_period) {
     const int n = count_prefix("sample:");
     CHECK(n >= 6 && n <= 12);
     CHECK(count_prefix("out:") >= n - 1);
+    {  // on a thread of its own (§4.3 groups): not a worker's, which run the outside block
+        std::lock_guard<std::mutex> lk(mu);
+        std::thread::id sampler, worker;
+        bool one = true;
+        for (std::size_t k = 0; k < events.size(); ++k) {
+            if (events[k].rfind("sample:", 0) == 0) {
+                if (sampler == std::thread::id{}) sampler = threads_of[k];
+                one = one && threads_of[k] == sampler;
+            }
+            if (events[k].rfind("out:", 0) == 0) worker = threads_of[k];
+        }
+        CHECK(one && sampler != worker && sampler != std::this_thread::get_id());
+    }
+    CHECK(c.stats().groups.empty());  // a lone sampler is not a group of the statistics
     c.shutdown();
 
     reset();  // the graph's period: instead of PERIOD

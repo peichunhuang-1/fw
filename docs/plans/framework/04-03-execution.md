@@ -298,7 +298,7 @@ FW_REGISTER_SAMPLER_CLASS(Imu, INPUTS(("params", ImuParams, latest)), OUTPUTS(("
 - 函式形式的參數：`fw::SampleContext&`，再依序 `INPUTS`（只有 latest）、`RESOURCES`；類別形式用 `ON_SAMPLE(&Cls::fn, USES(...))`，可有生命週期回呼。`OUTPUTS` 必填；`PERIOD` 選填、不可 `catchup`
 - `SampleContext`：`now()`（本週期起點的 ROS 時間）、`emit(port, value, stamp)` / `emit(port, Msg<T>)`（每個輸出每次最多一筆）、`eos()`、`report()`
 - **編譯期錯誤**：trigger / sync 輸入、沒有 `OUTPUTS`、`ON` / `ON_SYNC` / `ON_PERIOD` / `ON_EOS` / `CALLS` / `SERVES`、第一個參數不是 `fw::SampleContext&`、類別沒有 `ON_SAMPLE`；`ON_SAMPLE` 用在 sampler 以外
-- **group 外**：由 `PERIOD` 計時器呼叫，週期取圖上的 `period:`，沒寫時取註冊的 `PERIOD`，兩者都沒有是載入錯誤；ROS 時鐘、落後時跳過（同 `PERIOD`）；在框的 worker 上執行，下游照一般方式分派。實作時決定（2026-11-25）：不另開執行緒，沿用 `PERIOD` 的計時器，行為與設計相同（等同週期性的 driver），少一種執行方式
+- **group 外**：框架給它一條自己的執行緒（實作上是只有它一個成員的 group，同一套迴圈），週期取圖上的 `period:`，沒寫時取註冊的 `PERIOD`，兩者都沒有是載入錯誤；ROS 時鐘、落後時跳過；下游照一般方式經 worker pool 分派，行為等同週期性的 driver。取樣不排在 worker 的佇列後面，讀硬體阻塞時也不佔住 worker。不量測抖動、不列入統計的 `groups`；計入框的執行緒預算
 - **group 內**：由 group 每週期呼叫；`PERIOD` 與圖上的 `period:` 不用（圖上寫了是載入錯誤）
 - **EOS**：sampler 是來源（同 driver）：呼叫 `ctx.eos()` 後，該次 emit 的照送，之後不再呼叫，輸出結束；沒呼叫就不會結束。group 內任一 sampler 結束時，group 跑完這個週期即停止，其他 sampler 一起結束
 - 既有的 driver 不變；driver 不能放進 group

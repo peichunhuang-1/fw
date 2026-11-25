@@ -511,6 +511,9 @@ struct GroupRt {
     std::string name;
     std::int64_t period_ns = 0;
     double jitter_warn = 0.1;
+    // A sampler outside a group: the same thread and loop, for it alone; no jitter is measured or warned (that is
+    // what declaring a group asks for), and it is not in the statistics' groups
+    bool implicit = false;
     BoxPriority priority;              // its rt_priority / cpu
     std::vector<BlockRt*> order;       // samplers, then the others in the order of the group's trigger connections
     std::vector<BlockRt*> samplers;
@@ -5429,6 +5432,23 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             }
             groups.push_back(std::move(gr));
         }
+        // A sampler outside a group: a thread of its own, at the graph's period:, else its PERIOD (§4.3 groups)
+        for (auto& bp : blocks) {
+            if (bp->desc->kind != BlockKind::sampler || bp->group) continue;
+            const GraphSpec::Block* spec = nullptr;
+            for (const auto& gb : g.blocks)
+                if (gb.name == bp->name) spec = &gb;
+            std::optional<Duration> p = spec && spec->period ? spec->period : std::optional<Duration>{};
+            if (!p && bp->desc->handlers[0].period) p = bp->desc->handlers[0].period->period;
+            if (!p) continue;  // a load error (check)
+            auto gr = std::make_unique<GroupRt>();
+            gr->name = bp->name;
+            gr->implicit = true;
+            gr->period_ns = p->count();
+            gr->order = gr->samplers = {bp.get()};
+            bp->group = gr.get();
+            groups.push_back(std::move(gr));
+        }
     }
 
     void start_groups() {
@@ -5483,7 +5503,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     // The group's thread: one cycle per period on the ROS clock; missed periods are skipped (as PERIOD)
     void group_loop(GroupRt& gr) {
         current_group() = &gr;
-        apply_box_priority("group '" + gr.name + "'");
+        apply_box_priority((gr.implicit ? "sampler '" : "group '") + gr.name + "'");
         if (gr.priority.set())
             if (auto why = apply_priority(gr.priority); !why.empty() && !gr.priority_warned) {
                 gr.priority_warned = true;
@@ -5511,7 +5531,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             lk.unlock();
             const SteadyTime t0 = Steady::now();
             const std::int64_t late = now_ros - next;
-            const bool timed = !clock->simulated();  // a frozen or stepped clock makes timing meaningless (lossless)
+            // A frozen or stepped clock makes timing meaningless (lossless); a lone sampler is not measured
+            const bool timed = !clock->simulated() && !gr.implicit;
             if (timed) {
                 gr.start_delay.record(late);
                 if (static_cast<double>(late) > gr.jitter_warn * static_cast<double>(p)) {
@@ -5902,13 +5923,9 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 b->h = std::vector<HandlerRt>(d.handlers.size());
                 for (std::size_t k = 0; k < d.handlers.size(); ++k) {
                     b->h[k].d = &d.handlers[k];
-                    if (d.handlers[k].kind == HandlerKind::period) {  // a sampler: the graph's period:; none in a group
-                        std::optional<Duration> p;
-                        if (d.handlers[k].period) p = d.handlers[k].period->period;
-                        if (d.kind == BlockKind::sampler && spec && spec->period) p = spec->period;
-                        if (d.kind == BlockKind::sampler && in_group(b->name)) p.reset();
-                        b->h[k].period_ns = p ? p->count() : 0;
-                    }
+                    // PERIOD / ON_PERIOD on the box's timer; a sampler runs on a thread of its own instead (build_groups)
+                    if (d.handlers[k].kind == HandlerKind::period && d.kind != BlockKind::sampler && d.handlers[k].period)
+                        b->h[k].period_ns = d.handlers[k].period->period.count();
                     if (!d.handlers[k].sync_timeout)  // SYNC_TIMEOUT shares the ports of ON_SYNC
                         for (std::size_t p : d.handlers[k].trigger_ports) b->in[p].handler = static_cast<int>(k);
                     if (d.handlers[k].call_port) b->in[b->n_in + *d.handlers[k].call_port].handler = static_cast<int>(k);
@@ -7323,7 +7340,8 @@ BoxStats Container::stats() const {
                              c.fw_threads.load() - c.fw_threads_at_baseline, c.thread_allowed};
     }
     for (const auto& gp : c.groups)  // §4.3 groups
-        s.groups.push_back({gp->name, Duration(gp->period_ns), gp->cycles.get(), gp->late_starts.get(), gp->overruns.get(),
+        if (!gp->implicit)
+            s.groups.push_back({gp->name, Duration(gp->period_ns), gp->cycles.get(), gp->late_starts.get(), gp->overruns.get(),
                             gp->skipped.get(), gp->aborted.get(), gp->start_delay.snapshot(), gp->cycle_time.snapshot()});
     s.discarded_blocked = c.discarded_blocked;
     {

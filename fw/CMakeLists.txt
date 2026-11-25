@@ -316,7 +316,7 @@ if(BUILD_TESTING)
   target_link_libraries(test_group PRIVATE fw_core)
   add_test(NAME group COMMAND test_group)
   add_executable(test_effector tests/test_effector.cpp)  # §4.7
-  target_link_libraries(test_effector PRIVATE fw_core)
+  target_link_libraries(test_effector PRIVATE fw_graph)  # fw_graph: config:// (its parameters)
   add_test(NAME effector COMMAND test_effector)
   add_executable(test_health tests/test_health.cpp)
   target_link_libraries(test_health PRIVATE fw_core)

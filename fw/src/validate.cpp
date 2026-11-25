@@ -1341,6 +1341,13 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         for (const auto& gr : g.groups)  // each group's own thread (§4.3 groups), in its members' box
             for (std::size_t b = 0; b < m.desc.size(); ++b)
                 if (!gr.blocks.empty() && m.names[b] == gr.blocks[0]) ++per_box[m.box[b]];
+        for (std::size_t b = 0; b < m.desc.size(); ++b) {  // a sampler outside a group: its own thread too
+            if (m.desc[b]->kind != BlockKind::sampler) continue;
+            bool grouped = false;
+            for (const auto& gr : g.groups)
+                grouped = grouped || std::find(gr.blocks.begin(), gr.blocks.end(), m.names[b]) != gr.blocks.end();
+            if (!grouped) ++per_box[m.box[b]];
+        }
         std::size_t total = 0;
         for (auto& [box, extra] : per_box) {
             auto it = g.boxes.find(box);
@@ -1350,7 +1357,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             budget.boxes.push_back({box, workers, extra});
             if (cores && extra > cores)
                 report.warning(at_box(box).code("thread_budget"), "box '" + box + "' needs " + std::to_string(extra) + " threads (workers + THREADS - 1 "
-                                          "of its blocks + one per group), more than the " + std::to_string(cores) + " cores of " + where);
+                                          "of its blocks + one per group and per sampler outside one), more than the " + std::to_string(cores) + " cores of " + where);
         }
         budget.total = total;
         report.budget = std::move(budget);

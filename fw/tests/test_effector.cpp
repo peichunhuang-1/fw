@@ -4,6 +4,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <filesystem>
+#include <fstream>
+#include <unistd.h>
 #include <chrono>
 #include <mutex>
 #include <string>
@@ -12,6 +15,7 @@
 
 #include "check.hpp"
 #include "fw/fw.hpp"
+#include "fw/param_file.hpp"
 
 using namespace std::chrono_literals;
 
@@ -69,6 +73,18 @@ struct Lamp {
     }
 };
 
+// Parameters as an algorithm takes them: a latest input of a FW_PARAMS type (§4.8)
+struct Limits {
+    double max_speed = 0;
+    std::string brake;
+};
+struct Limited {
+    void on_cmd(const int& v, const Limits& l) {
+        note("limited:" + std::to_string(std::min(v, static_cast<int>(l.max_speed))));
+    }
+    void safe_stop(fw::StopReason, fw::Optional<const Limits&> l) { note("limited_stop:" + (l ? l->brake : std::string("none"))); }
+};
+
 std::atomic<int> to_send{0};
 void counter(fw::DriverContext& ctx) {  // sends to_send values, then ends
     for (int i = 0; i < to_send && ctx.ok(); ++i) ctx.emit("out", i + 1, fw::Time{i + 1});
@@ -86,6 +102,10 @@ FW_REGISTER_EFFECTOR_CLASS(Wheels, RESOURCES(("bus", Bus, write)),
 FW_REGISTER_EFFECTOR_CLASS(Lamp, INPUTS(("v", int, trigger), ("limit", int, latest)),
                            SAFE_STOP(&Lamp::safe_stop, USES("limit")));
 FW_REGISTER_DRIVER(counter, OUTPUTS(("out", int)));
+FW_PARAMS(Limits, FIELD(max_speed), FIELD(brake, DEFAULT("hold")))
+FW_REGISTER_EFFECTOR_CLASS(Limited, INPUTS(("limits", Limits, latest)),
+                           ON(("cmd", int, trigger, QUEUE(8, drop_oldest)), &Limited::on_cmd, USES("limits")),
+                           SAFE_STOP(&Limited::safe_stop, USES("limits")));
 
 namespace {
 
@@ -342,6 +362,32 @@ TEST_CASE(a_safe_stop_that_throws_is_an_error) {
     c.shutdown();
 }
 
+TEST_CASE(parameters_reach_the_commands_and_safe_stop) {
+    reset();
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("fw_effector_" + std::to_string(::getpid()));
+    fs::remove_all(root);
+    fs::create_directories(root / "config");
+    std::ofstream(root / "config" / "limits.yaml") << "max_speed: 5\n";
+    fw::GraphSpec g;
+    g.root = root.string();
+    g.add("w", "Limited").connect("config://limits.yaml", "w.limits");
+    fw::Container c(g, {nullptr, {}});
+    CHECK(c.validate().ok());
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    c.push("w.cmd", fw::make_msg(9, fw::Time{1}));
+    CHECK(wait_until([] { return count("limited:5") == 1; }));
+    std::ofstream(root / "config" / "limits.yaml") << "max_speed: 3\nbrake: release\n";  // hot reload (§4.8)
+    CHECK(wait_until([&] {
+        c.push("w.cmd", fw::make_msg(9, fw::Time{1}));
+        std::this_thread::sleep_for(20ms);
+        return count("limited:3") >= 1;
+    }));
+    c.shutdown();
+    CHECK(count("limited_stop:release") == 1);  // SAFE_STOP(deactivate) read them too
+    fs::remove_all(root);
+}
+
 TEST_CASE(load_checks) {
     auto errors = [](const fw::GraphSpec& g) { return fw::Container(g, {nullptr, {}}).validate().errors; };
     {
@@ -370,4 +416,7 @@ TEST_CASE(load_checks) {
     }
 }
 
-int main() { return fwtest::run_all(); }
+int main() {
+    fw::register_config_source();  // config:// for the parameters test; the graphs here are built in code (§4.8)
+    return fwtest::run_all();
+}
