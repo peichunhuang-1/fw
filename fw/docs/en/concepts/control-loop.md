@@ -67,7 +67,7 @@ Each cycle, the samplers take their samples first; then the other members, in th
 
 ## Jitter and overruns
 
-Each cycle measures two things, kept in the statistics' `groups` and shown on the group's outline and in its details panel:
+Each cycle measures two things, kept in the statistics' `groups` and shown on the group's node on the canvas and in its details panel:
 
 - **Start delay**: how much later than planned the cycle started; beyond `jitter_warn × period` it counts as a `late_start` and is warned about
 - **Cycle time**: how long the whole cycle took; beyond `period` it counts as an `overrun` and is warned about
@@ -76,4 +76,11 @@ Each kind of warning comes at most once a second, and health does not change. No
 
 ## In the editor
 
-Select the samplers and the other members, then right-click or use the panel's `New group…`, and answer the name, the period, `jitter_warn`, `rt_priority` and `cpu`; blocks that cannot form a group are refused at once, with the reason. Drag a block into the outline to add it, out of it to take it out; click the outline's title to open its details panel, change its settings, or remove the group (its blocks stay).
+Select the samplers and the other members, then right-click or use the panel's `New group…`, and answer the name, the period, `jitter_warn`, `rt_priority` and `cpu`; blocks that cannot form a group are refused at once, with the reason. Once made, the graph's tab folds the group into one node, titled with its name and period; its ports are written `block.port`, and a line drawn from one connects that block; it shows only the ports wired to the outline's sides in the group's tab, and those already connected outside the group. Lines only between its blocks are folded inside. The graph file does not change: the blocks are still in their box's `blocks:`.
+
+- Drag the node: its blocks move together
+- Drag a block onto the node: it joins the group
+- Click the node: its details panel, to change its settings, or `Remove group` to remove only the group (its blocks stay)
+- Select the node and press Delete: the group goes with all its blocks and their lines
+- Double-click the node: the group's tab, with only its blocks and the lines between them; its **Auto layout** places only them, and the group stays where it is in the graph. There a block dragged anywhere only moves; click a block and press `Take out` in its details panel to take it out of the group
+- Choose the ports it shows in the group's tab: wire a block's input to the `+` on the outline's left side, or an output to the `+` on its right, and it appears on the node; select that line and press Delete to hide it again. A port already connected outside the group is always shown (in italics): delete the outside line first. A pin sits level with its port and slides along the side as the block moves; the tab's Auto layout places the blocks with the pins as ports on the outline's sides, so that their lines do not cross other blocks. The choice is kept in the graph's `.layout.json`, not in the graph file

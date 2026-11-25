@@ -27,7 +27,7 @@ This tutorial starts from an empty folder and builds the complete project `ekf_n
 
 ![The finished ekf_nav: five process boxes sense, est, mission, io and drive, and the data flow between them](../../img/ui-canvas-flow.png)
 
-The picture is the editor's canvas (open the image file to enlarge it). Solid lines are connections within a box; dashed lines cross boxes. `ros` publishes `/nav/pose`, `/nav/status`, `/nav/map` and `/nav/cmd_vel`, `tf` publishes `/tf`, and `reset` connects the `/nav/reset` service to `ekf`. The dashed magenta outline in the box `drive` is the control loop `drive_loop` (step 11), and `estop` takes `/nav/estop`. For clarity, the picture omits the parameter files connected to each block's `params`, the `state://` and `out://` connections of `ekf.last`, and `chaos`, which only demonstrates crashes.
+The picture is the editor's canvas (open the image file to enlarge it). Solid lines are connections within a box; dashed lines cross boxes. `ros` publishes `/nav/pose`, `/nav/status`, `/nav/map` and `/nav/cmd_vel`, `tf` publishes `/tf`, and `reset` connects the `/nav/reset` service to `ekf`. The dashed magenta node in the box `drive` is the control loop `drive_loop` (step 11), its three blocks folded into it by the canvas, and `estop` takes `/nav/estop`. For clarity, the picture omits the parameter files connected to each block's `params`, the `state://` and `out://` connections of `ekf.last`, and `chaos`, which only demonstrates crashes.
 
 ## Division of work between the interface and code
 

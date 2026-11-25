@@ -1,6 +1,6 @@
 // Step 11.5: the box drive, its blocks, resource and ROS input; the wires; New group; Run, the group's and the effector's
 // details, and the emergency stop from ROS
-import { PROJECT, inContainer, shot, waitRemote, guarded, openGraph, only, canvas, drop, connectUri, wire, layout, fit, save, problems, dump, cx, code, palette, details, answer, quickTitle } from './lib.mjs';
+import { PROJECT, inContainer, shot, waitRemote, guarded, openGraph, only, canvas, drop, connectUri, wire, layout, fit, save, problems, dump, cx, code, palette, details, answer, quickTitle, frameWith } from './lib.mjs';
 import fs from 'node:fs';
 // Blocks selected as a person does: a click on the empty canvas (top left: the zoom controls are at the bottom left), then Cmd-clicks
 async function select(D, f, blocks) {
@@ -61,14 +61,16 @@ export default {
     await D.wait(2);
     await save(D);   // the group is in the file before the text edit: else the editor keeps its own unsaved copy
     await D.wait(2);
-    code('s11c');
+    // 11.5's text edit (code.py s11c), made in the container: from the Mac, a file that grows can reach VS Code in the
+    // container with its old length, cut short
+    console.log(cx(String.raw`sed -i -e 's/^cores: 8$/cores: 10/' -e 's/^  drive:$/  drive:\n    workers: 1/' graphs/nav.graph.yaml && grep -n -A1 '^cores\|^  drive:' graphs/nav.graph.yaml`));
     await D.wait(3);
     await layout(D, f);
     console.log('problems', await problems(f), await f.locator('.banner').allInnerTexts());
     console.log(fs.readFileSync(`${PROJECT}/graphs/nav.graph.yaml`, 'utf8').split('\n').filter((l) => /cores|drive|encoder|speed\.|motor|estop|groups:/.test(l)).join('\n'));
     console.log(cx('fw check graphs/nav.graph.yaml 2>&1 | tail -4'));
     // The box drive close up, its group's outline around the three
-    await palette(D, 'View: Toggle Primary Side Bar Visibility');
+    await palette(D, 'View: Close Primary Side Bar');  // closed whatever a run that failed left it as
     await D.wait(1);
     await layout(D, f);
     await shot(D, 's11b-b-group-full');
@@ -86,17 +88,28 @@ export default {
     await palette(D, 'View: Close Panel');
     await D.wait(1);
     await fit(D, f);
-    await dump(D, f, ['.banner', '.box-head', '.group-head']);
-    await f.locator('.group-head', { hasText: 'drive_loop' }).click();
+    await dump(D, f, ['.banner', '.box-head', '.block-loop .block-head']);
+    // The group is one node on the graph: a click, its details; a double-click, its tab with its blocks
+    const loopNode = f.locator('.react-flow__node[data-id="loop:drive_loop"]');
+    await loopNode.locator('.block-head').click();
     await D.wait(2);
     console.log('group details', (await f.locator('#details').innerText().catch(() => '(none)')).replace(/\n/g, ' | '));
     await shot(D, 'ui-run-group');
-    console.log('motors details', (await details(D, f, 'motors')).slice(0, 400));
+    await loopNode.locator('.block-head').dblclick();
+    await D.wait(3);
+    const g = await frameWith(D, '.group-frame');
+    await D.click(g.locator('#auto-layout'));  // the group's blocks, placed for its tab, with its pins on the outline's sides
+    await D.wait(2);
+    await fit(D, g);
+    console.log('motors details', (await details(D, g, 'motors')).slice(0, 400));
     await shot(D, 's11b-d-motors-drives');
     console.log(cx('timeout 10 ros2 topic pub --once /nav/estop std_msgs/msg/Bool "{data: true}" 2>&1 | tail -2'));
     await D.wait(4);
     await dump(D, f, ['.box-head']);
-    console.log('motors after estop', (await details(D, f, 'motors')).slice(0, 500));
+    // The details panel of before is over motors in this narrow tab: a click on the empty canvas closes it
+    await g.locator('.react-flow__pane').click({ position: { x: 20, y: 20 } });
+    await D.wait(0.5);
+    console.log('motors after estop', (await details(D, g, 'motors')).slice(0, 500));
     await shot(D, 'ui-run-estop');
     await D.click(f.locator('#stop'));
     await D.wait(22);

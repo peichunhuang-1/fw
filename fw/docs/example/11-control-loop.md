@@ -10,9 +10,9 @@
 - **effector**：會動到實體的 block，這裡是馬達。框架保證它一定有安全停止
 - **group**：讓幾個 block 在自己的執行緒上每個週期依序執行，這裡是 `drive_loop`
 
-![第 11 步新增的部分：行程框 drive 裡的 group drive_loop（encoder、speed、motors）、共享資源 motor_bus、緊急停止的 ROS 輸入 estop，以及接到 speed 的 mission](../img/ui-canvas-stage11.png)
+![第 11 步新增的部分：行程框 drive 裡收合成一個節點的 group drive_loop、共享資源 motor_bus、緊急停止的 ROS 輸入 estop，以及接到 speed 的 mission](../img/ui-canvas-stage11.png)
 
-圖是編輯器的畫布。洋紅色的虛線外框是 group `drive_loop`，標題寫著它的週期；`encoder` 的色條是 sampler 的洋紅色，`motors` 是 effector 的青色。`mission.cmd` 是 latest 輸入，可以來自 group 外；`estop.stop` 是緊急停止的輸入，也可以來自 group 外，而且一到就處理。
+圖是編輯器的畫布。洋紅色虛線的節點是 group `drive_loop`，裡面是 `encoder`、`speed`、`motors` 三個 block；畫布把 group 收合成一個節點，標題寫著它的週期，節點上的 port 是連到 group 外的那些，寫成 `block.port`。`speed.target` 是 latest 輸入，可以來自 group 外的 `mission.cmd`；`motors.estop` 是緊急停止的輸入，也可以來自 group 外，而且一到就處理。
 
 範例中的馬達是模擬的：一個共享資源 `Motors`，記住命令，並讓轉速以一階延遲跟上命令。換成真的馬達控制器時，`Motors` 是那條 serial / CAN 連線，`encoder` 與 `motors` 改成讀寫它；圖與 group 都不必改。
 
@@ -121,7 +121,11 @@ FW_REGISTER_ROS_INPUT(estop_in, OUTPUTS(("stop", std_msgs::msg::Bool)));  // ste
 
 1. 按 **New box**，名稱 `drive`。把 `wheel_encoder`、`SpeedPid`、`WheelMotors` 拖進去，分別命名為 `encoder`、`speed`、`motors`；在框內加入共享資源 `motor_bus`（型別 `ekf_nav/Motors`），以及 ROS 輸入 `estop_in`，命名為 `estop`，topic 綁到 `/nav/estop`。
 2. 拉線：`motor_bus` → `encoder.motors` 與 `motors.motors`、`encoder.speeds` → `speed.speeds`、`speed.cmd` → `motors.cmd`、`mission.cmd` → `speed.target`、`estop.stop` → `motors.estop`；三個 `params` 接上 `config://drive.yaml`。
-3. 選取 `encoder`、`speed`、`motors`（按住 Shift 拖曳框選，或按住 Ctrl、macOS 為 Cmd 逐一點選），按工具列的 **New group**（或在其中一個上按右鍵 `New group…`）：名稱 `drive_loop`，週期 `10ms`，其他三項留空。三個 block 外圍出現洋紅色的虛線外框。
+3. 選取 `encoder`、`speed`、`motors`（按住 Shift 拖曳框選，或按住 Ctrl、macOS 為 Cmd 逐一點選），按工具列的 **New group**（或在其中一個上按右鍵 `New group…`）：名稱 `drive_loop`，週期 `10ms`，其他三項留空。三個 block 收合成一個洋紅色虛線的節點 `drive_loop`。
+
+雙擊這個節點，旁邊開啟 group 的分頁，只有它的三個 block 與它們之間的連線。`encoder` 的色條是 sampler 的洋紅色，`motors` 是 effector 的青色。外框左側列出節點對外的輸入，每一個以虛線接到成員的 port；連到 group 外的 port 一定列出（斜體）。其他 port 要露在節點上時，把它拉到外框左側（輸入）或右側（輸出）的 `+`。
+
+![drive_loop 的分頁：encoder、speed、motors 與它們之間的連線；外框左側是節點對外的 speed.target、motors.estop、motors.motors、encoder.motors](../img/ui-canvas-stage11-group.png)
 
 選取的 block 不能組成 group 時，畫布會立即說明原因：例如只選 `speed` 與 `motors` 時，沒有 sampler；選了 `wheel` 時，driver 自己跑迴圈，不能放進 group。
 
@@ -160,10 +164,10 @@ group 有一條自己的執行緒，`drive` 框還有一個 worker（處理 `est
 
 按 **Run**。五個框都顯示 `active`。
 
-- 點 `drive_loop` 外框的標題，詳情面板列出週期數（每秒增加約 100）、錯過的週期數，以及起始延遲與執行時間；外框標題也顯示 `late …`（p95 的起始延遲）與超時次數。這台機器很忙時起始延遲會變大，超過週期的 10%（`jitter_warn` 的預設）時，終端機會出現 `group 'drive_loop': a cycle started … late` 的警告，每秒最多一則，外框也變成警告色。
+- 點 `drive_loop` 節點，詳情面板列出週期數（每秒增加約 100）、錯過的週期數，以及起始延遲與執行時間；節點上也顯示 `late …`（p95 的起始延遲）與超時次數。這台機器很忙時起始延遲會變大，超過週期的 10%（`jitter_warn` 的預設）時，終端機會出現 `group 'drive_loop': a cycle started … late` 的警告，每秒最多一則，節點也變成警告色。
 
   ![執行中的 drive_loop：詳情面板列出週期數、錯過的週期、起始延遲與執行時間](../img/ui-run-group.png)
-- 點 `motors`：詳情面板列出 `watchdog cmd 50ms`、`emergency estop`，執行中顯示 `drives` 與 `safe stops: none`。
+- 雙擊 `drive_loop` 開啟它的分頁，點 `motors`：詳情面板列出 `watchdog cmd 50ms`、`emergency estop`，執行中顯示 `drives` 與 `safe stops: none`。
 - 在終端機執行 `ros2 topic pub --once /nav/estop std_msgs/msg/Bool "{data: true}"`：`motors` 轉為 error，訊息為 `emergency stop on 'estop': commands are not handled until the box is activated again`；詳情面板顯示 `latched by an emergency stop`，`safe stops` 多了 `emergency 1`，之後送來的命令計入 `not handled`，馬達保持停止。按 **Stop** 再按 **Run**，鎖住解除。
 
   ![緊急停止之後的 motors：latched by an emergency stop，safe stops 為 emergency 1，之後的命令計入 not handled](../img/ui-run-estop.png)

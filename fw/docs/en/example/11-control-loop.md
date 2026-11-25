@@ -10,9 +10,9 @@ This step uses three things the earlier ones did not:
 - an **effector**: a block that moves hardware, here the motors. The framework guarantees it always has a safe stop
 - a **group**: some blocks run one after the other on their own thread, once per period, here `drive_loop`
 
-![What step 11 adds: the group drive_loop (encoder, speed, motors) in the box drive, the shared resource motor_bus, the emergency stop's ROS input estop, and mission, which feeds speed](../../img/ui-canvas-stage11.png)
+![What step 11 adds: the group drive_loop folded into one node in the box drive, the shared resource motor_bus, the emergency stop's ROS input estop, and mission, which feeds speed](../../img/ui-canvas-stage11.png)
 
-The figure is the editor's canvas. The dashed magenta outline is the group `drive_loop`, with its period in its title; `encoder` has the sampler's magenta strip, `motors` the effector's cyan. `mission.cmd` is a latest input, so it may come from outside the group; `estop.stop` is the emergency input, which may also come from outside, and is handled as soon as it comes.
+The figure is the editor's canvas. The dashed magenta node is the group `drive_loop`, which holds the three blocks `encoder`, `speed` and `motors`: the canvas folds a group into one node, with its period in its title, and its ports are the ones that connect outside it, written `block.port`. `speed.target` is a latest input, so it may come from `mission.cmd` outside the group; `motors.estop` is the emergency input, which may also come from outside, and is handled as soon as it comes.
 
 The motors of the example are simulated: a shared resource `Motors` that keeps the command and lets the speeds follow it with a first-order lag. With a real motor controller, `Motors` is the serial / CAN link, and `encoder` and `motors` read and write it; neither the graph nor the group changes.
 
@@ -121,7 +121,11 @@ After building:
 
 1. Press **New box**, name `drive`. Drag `wheel_encoder`, `SpeedPid` and `WheelMotors` into it, named `encoder`, `speed` and `motors`; add the shared resource `motor_bus` (type `ekf_nav/Motors`) to the box, and the ROS input `estop_in`, named `estop`, with its topic bound to `/nav/estop`.
 2. Wire: `motor_bus` → `encoder.motors` and `motors.motors`, `encoder.speeds` → `speed.speeds`, `speed.cmd` → `motors.cmd`, `mission.cmd` → `speed.target`, `estop.stop` → `motors.estop`; the three `params` to `config://drive.yaml`.
-3. Select `encoder`, `speed` and `motors` (drag with Shift held to select an area, or click each with Ctrl, Cmd on macOS), and press **New group** in the toolbar (or right-click one of them, `New group…`): name `drive_loop`, period `10ms`, the other three empty. A dashed magenta outline appears round the three blocks.
+3. Select `encoder`, `speed` and `motors` (drag with Shift held to select an area, or click each with Ctrl, Cmd on macOS), and press **New group** in the toolbar (or right-click one of them, `New group…`): name `drive_loop`, period `10ms`, the other three empty. The three blocks fold into one dashed magenta node, `drive_loop`.
+
+Double-click the node: the group's tab opens beside the graph, with only its three blocks and the lines between them. `encoder` has the sampler's magenta strip, `motors` the effector's cyan. The outline's left side lists the inputs the node shows, each with a dashed line to its block's port; a port connected outside the group is always listed (in italics). To show another port on the node, wire it to the `+` on the outline's left side (an input) or right side (an output).
+
+![drive_loop's tab: encoder, speed and motors and the lines between them; on the outline's left side the ports the node shows, speed.target, motors.estop, motors.motors and encoder.motors](../../img/ui-canvas-stage11-group.png)
 
 When the selected blocks cannot form a group, the canvas says why at once: with only `speed` and `motors`, there is no sampler; with `wheel`, a driver runs its own loop and cannot go in a group.
 
@@ -160,10 +164,10 @@ The group has a thread of its own, and the box `drive` a worker (for `estop` and
 
 Press **Run**. All five boxes show `active`.
 
-- Click the title of `drive_loop`'s outline: the details panel lists its cycles (about 100 more each second), the periods it missed, and its start delays and cycle times; the outline's title shows `late …` (the p95 start delay) and its overruns. When this machine is busy, the start delay grows; past 10% of the period (`jitter_warn`'s default) the terminal shows `group 'drive_loop': a cycle started … late`, at most once a second, and the outline turns the warning colour.
+- Click the `drive_loop` node: the details panel lists its cycles (about 100 more each second), the periods it missed, and its start delays and cycle times; the node shows `late …` (the p95 start delay) and its overruns. When this machine is busy, the start delay grows; past 10% of the period (`jitter_warn`'s default) the terminal shows `group 'drive_loop': a cycle started … late`, at most once a second, and the node turns the warning colour.
 
   ![drive_loop running: the details panel lists its cycles, missed periods, start delays and cycle times](../../img/ui-run-group.png)
-- Click `motors`: the details panel lists `watchdog cmd 50ms` and `emergency estop`, and while it runs `drives` and `safe stops: none`.
+- Double-click `drive_loop` to open its tab, and click `motors`: the details panel lists `watchdog cmd 50ms` and `emergency estop`, and while it runs `drives` and `safe stops: none`.
 - In a terminal, run `ros2 topic pub --once /nav/estop std_msgs/msg/Bool "{data: true}"`: `motors` goes to error with `emergency stop on 'estop': commands are not handled until the box is activated again`; the details panel shows `latched by an emergency stop`, `safe stops` gains `emergency 1`, and the commands that come after count as `not handled` while the motors stay stopped. **Stop** and **Run** again release the latch.
 
   ![motors after the emergency stop: latched by an emergency stop, safe stops at emergency 1, and the commands after it counted as not handled](../../img/ui-run-estop.png)

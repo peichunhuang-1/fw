@@ -51,10 +51,10 @@
 
 ## 畫布的圖
 
-第 6、7、8、11 步開頭與[範例教學的 README](../example/README.md)的資料流圖不是經過 VS Code 截的，由 `canvas.sh` 產生，直接寫到 `fw/docs/img/`（`ui-canvas-stage6`、`ui-canvas-stage7`、`ui-canvas-stage8`、`ui-canvas-stage11`、`ui-canvas-flow`）：
+第 6、7、8、11 步開頭與[範例教學的 README](../example/README.md)的資料流圖不是經過 VS Code 截的，由 `canvas.sh` 產生，直接寫到 `fw/docs/img/`（`ui-canvas-stage6`、`ui-canvas-stage7`、`ui-canvas-stage8`、`ui-canvas-stage11`、`ui-canvas-stage11-group`、`ui-canvas-flow`）：
 
 ```bash
-./canvas.sh              # 五張全部；也可以只做一張：./canvas.sh 07-pose-graph
+./canvas.sh              # 六張全部；也可以只做一張：./canvas.sh 07-pose-graph
 ```
 
 第 11 步用到 effector 與 sampler：基底映像裡的 fw 要是有它們的版本（`build_base.sh` 重建）。也可以不經 `canvas.sh`，以自己建置的 fw 建置範例專案，取得 `fw manifest` 與 `fw check --json graphs/nav_live.graph.yaml` 的輸出後直接執行 `node canvas.mjs <manifest.json> <check.json> 11-control-loop`（需先 `npm install --no-save playwright` 並 `npx playwright install chromium`）。
