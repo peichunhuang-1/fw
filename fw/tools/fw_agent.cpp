@@ -85,6 +85,7 @@ std::string canon(const std::string& p) {
 // One thread serves every client (§4.11): nothing here may wait for one of them. A client's unsent output waits in
 // its own buffer; one that stops reading is disconnected at this size, as is one sending a longer line.
 constexpr std::size_t kClientBufferLimit = 16 * 1024 * 1024;
+constexpr int kSocketBuffer = 1 << 20;  // SO_SNDBUF / SO_RCVBUF of each connection (the system may give less)
 constexpr auto kCheckTimeout = std::chrono::seconds(3);
 // Statistics are the first to go (§4.11): a client this far behind skips them, the next ones say the same and more.
 // What it cannot do without counts toward the limit above.
@@ -95,6 +96,8 @@ struct Client {
     std::string buf;
     std::size_t buf_off = 0;  // read so far by handle_lines, erased when it returns
     std::string out;   // written as the socket takes it
+    std::size_t out_off = 0;  // of out, written already (dropped from the front now and then, not at every write)
+    std::size_t out_left() const { return out.size() - out_off; }
     bool busy = false;  // its `set` waits for the boxes: its next requests wait too, so answers keep their order
     std::string role;  // "box" after its hello; otherwise a request
     std::string box;
@@ -122,6 +125,7 @@ struct Client {
     std::uint32_t next_channel = 0;
     fw::detail::StreamQueue frames;
     std::string writing;  // the frame being written: whole frames only, between the lines
+    std::size_t writing_off = 0;  // of writing, written already
 };
 
 std::string crash_json(const std::string& box, long pid, const std::string& graph, long time) {
@@ -251,6 +255,11 @@ private:
         if (fd < 0) return;
         ::fcntl(fd, F_SETFD, FD_CLOEXEC);
         ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+        // Streams carry images and point clouds: a socket buffer of the system's default (8 kB on macOS) takes a
+        // 1 MB frame in over a hundred writes, each a wake-up of the agent and of the reader
+        int sz = kSocketBuffer;
+        ::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sz, sizeof sz);
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sz, sizeof sz);
         auto c = std::make_unique<Client>();
         c->fd = fd;
         clients_.push_back(std::move(c));
@@ -305,7 +314,7 @@ private:
             // Forwarded unread, as it is: a box's whole statistics each second are not worth parsing here
             if (c.role == "box" && line.rfind("{\"op\":\"stats\",", 0) == 0) {
                 for (auto& s : clients_)
-                    if (s->subscribed && s->fd >= 0 && s->out.size() < kStatsBacklogLimit) send(*s, line);
+                    if (s->subscribed && s->fd >= 0 && s->out_left() < kStatsBacklogLimit) send(*s, line);
                 continue;
             }
             handle(c, line);
@@ -330,7 +339,9 @@ private:
         ::close(c.fd);
         c.fd = -1;
         c.out.clear();
+        c.out_off = 0;
         c.writing.clear();
+        c.writing_off = 0;
         c.frames.clear();
         stop_watching(c);
         if (c.role == "box")  // its watchers forget its channels
@@ -497,7 +508,7 @@ private:
         for (;;) {  // a frame being written goes first, then the lines, then the next frame: each whole
             if (c.fd < 0) return;
             if (!c.writing.empty()) {
-                if (!write_some(c, c.writing)) return;
+                if (!write_some(c, c.writing, c.writing_off)) return;
                 if (!c.writing.empty()) return;  // the socket is full
             }
             if (!c.out.empty()) {
@@ -508,9 +519,10 @@ private:
         }
     }
 
-    // Writes what the socket takes now; false: the client was closed
-    bool write_some(Client& c, std::string& bytes) {
-        std::size_t off = 0;
+    // Writes what the socket takes now, from off on; all of it: bytes is emptied. Bytes written are not erased at
+    // once: a socket takes a large frame in many small writes, and erasing each time copied what was left (a 1 MB
+    // image, about 64 MB). false: the client was closed
+    bool write_some(Client& c, std::string& bytes, std::size_t& off) {
         while (off < bytes.size()) {
 #ifdef MSG_NOSIGNAL
             const ssize_t n = ::send(c.fd, bytes.data() + off, bytes.size() - off, MSG_NOSIGNAL);
@@ -525,14 +537,21 @@ private:
             }
             off += static_cast<std::size_t>(n);
         }
-        bytes.erase(0, off);
+        if (off == bytes.size()) {
+            bytes.clear();
+            off = 0;
+        }
         return true;
     }
 
     void flush_lines(Client& c) {
-        if (!write_some(c, c.out)) return;
-        if (c.out.size() > kClientBufferLimit) {
-            log("a client did not read " + std::to_string(c.out.size()) + " bytes of answers: disconnected");
+        if (!write_some(c, c.out, c.out_off)) return;
+        if (c.out_off > 65536 && 2 * c.out_off > c.out.size()) {  // send appends to it: what was written goes now
+            c.out.erase(0, c.out_off);
+            c.out_off = 0;
+        }
+        if (c.out_left() > kClientBufferLimit) {
+            log("a client did not read " + std::to_string(c.out_left()) + " bytes of answers: disconnected");
             c.hung_up = true;
             close_client(c);
         }
