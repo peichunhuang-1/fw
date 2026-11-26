@@ -44,7 +44,8 @@ void imu_serial(fw::DriverContext&) { std::abort(); }
 // The closed loop (check_fw_isaac.py s5): drives the rover 1 m ahead of where it starts, from the world's ground truth,
 // by its four wheel speeds (a differential drive: the rover's wheel radius 0.06 m, track 0.34 m). A P controller on
 // the distance left along the starting heading, and one on the heading. Within 2 cm it stops and holds the wheels
-// at 0, until it is more than 8 cm off again (so it does not chatter about the goal).
+// at 0, until it is more than 8 cm off again (so it does not chatter about the goal). check_fw_isaac.py computes the
+// same in Python (s7): keep the two alike.
 struct GoAhead {
     static constexpr double kGoal = 1.0, kRadius = 0.06, kTrack = 0.34;
     static constexpr double kGain = 1.0, kYawGain = 2.0, kMaxSpeed = 0.3, kNear = 0.02, kOff = 0.08;
@@ -71,6 +72,7 @@ struct GoAhead {
         const double yaw_err = std::remainder(yaw0 - yaw_of(m), 2 * M_PI);
         const double w = v == 0.0 ? 0.0 : kYawGain * yaw_err;
         out = wheels((v - w * kTrack / 2) / kRadius, (v + w * kTrack / 2) / kRadius);
+        out->header.stamp = m.header.stamp;  // the truth it answers (check_fw_isaac.py s7 pairs them); a stop has 0
     }
     void safe_stop(fw::StopReason, fw::Optional<JointState>& out) { out = wheels(0, 0); }
 };
