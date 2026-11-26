@@ -6,7 +6,7 @@ One graph runs both on the robot and in a simulated world. Only the blocks that 
 
 The world is a separate program: a simulator such as Isaac Sim with the robot placed in it. It speaks the [simulator protocol](../reference/sim-protocol.md). For tests without a simulator, `tools/fw_sim_mock.py` is a world that speaks the same protocol.
 
-> Status: the realtime mode and a reset of the world. The lockstep mode is not supported yet. One launch drives one robot of the world. Launching one graph twice, for two robots, is not supported yet, because fw's own topics (`/fw/...`) would clash.
+> Status: the realtime and lockstep modes, and a reset of the world. One launch drives one robot of the world. Launching one graph twice, for two robots, is not supported yet, because fw's own topics (`/fw/...`) would clash.
 
 ## The robot and the world
 
@@ -20,7 +20,8 @@ sim: { robot: ../../rover, instance: r1 }   # robot.yaml, or its folder, relativ
 |---|---|
 | `robot` | Required. The `robot.yaml` (or the folder that holds it), relative to the graph file |
 | `instance` | The world's name for the robot, when the world has several of its kind; `fw launch --instance` overrides it |
-| `mode` | `realtime` (default) or `lockstep` (not supported yet) |
+| `mode` | `realtime` (default) or `lockstep` ([Lockstep](#lockstep)) |
+| `step_timeout` | lockstep: how long a box waits for a step's data before it goes on without it; 2s by default |
 
 The file is read with the graph, so `fw check` checks the bindings without a world.
 
@@ -105,7 +106,28 @@ A world can start over (a reset): the scene goes back to its start, and so does 
 [fw:ctl] the simulated world started again (epoch 1)
 ```
 
-Each reset begins a new epoch. A reset or start of an earlier epoch is ignored.
+Each reset begins a new epoch. A reset or start of an earlier epoch is ignored. A block keeps its member variables across a reset (it is deactivated and activated, not rebuilt); a block whose state should start over with the world resets it in `ON_ACTIVATE`.
+
+## Lockstep
+
+In the realtime mode the world runs at its own pace, and how much the graph gets done in a step depends on how fast the machine is. With `mode: lockstep` the world and the graph take turns: the world steps only once every box has handled the step, so a run gives the same results however fast or slow anything is.
+
+For each step, a box:
+
+1. Waits until all the sensor data the world sent for the step has arrived.
+2. Moves its own time to the step's. Only now does what is due by then run (`PERIOD`, group cycles, device reads), so it sees that data.
+3. Waits until everything has run and its work is done, then tells the world. Data that crosses to another box, and commands to the world, are counted on the way, so the world also waits until they have arrived.
+
+`fw check` and the world need nothing else: the graph's `sim: { mode: lockstep }` and the world's mode must match. Connections between boxes are made reliable under lockstep, since a step waits until everything sent across has arrived.
+
+- Within a group the order is fixed. Outside groups, several workers may handle one step's data in parallel, and blocks reading `latest` inputs may then see them in another order. Parts that must reproduce bit for bit belong in a group, or in a box with `workers: 1`.
+- Data that never arrives (a world that drops a message) holds the step for `step_timeout`. The box then goes on without it and warns; the run is no longer deterministic:
+
+  ```text
+  [fw:ctl] warning: lockstep: step 840: 1 message(s) on /r1/joints did not arrive within 2000 ms; going on without them (this run is not deterministic)
+  ```
+
+- A box started in the middle of a run counts from the first step it sees.
 
 ## Time
 

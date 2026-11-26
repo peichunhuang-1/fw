@@ -4,7 +4,7 @@
 
 fw 與模擬器之間的契約。模擬器那一端（下稱**世界**）負責建立世界、放入機器人、推進物理；fw 的圖以 `--target sim` 啟動，連進這個世界。兩邊不互相連結函式庫，只依本文件交換 ROS 2 訊息，各自的版本可以獨立更新。
 
-> 狀態：協定版本 `proto: 1`。fw 端已實作機器人描述、world、hello / bye、realtime 與 reset（[模擬](../concepts/sim.md)）；lockstep 尚未實作。`tools/fw_sim_mock.py` 是依本文件寫成的測試用世界。
+> 狀態：協定版本 `proto: 1`。fw 端已實作機器人描述、world、hello / bye、realtime、reset 與 lockstep（[模擬](../concepts/sim.md)）。`tools/fw_sim_mock.py` 是依本文件寫成的測試用世界。
 
 兩份契約各自帶版本號：
 
@@ -171,7 +171,9 @@ fw 的框在 activate 前檢查：
 
 世界每推進一步前，等 fw 處理完上一步。每一步的流程：
 
-世界開啟後先發布 `/clock` = 起始時間與第 0 步的 step，然後等待。每個 launch 的 `boxes` 都送來 hello 之後，世界才會收齊 done。step 是 transient_local，較晚 activate 的框也能拿到目前這一步。
+世界開啟時，以及每次 reset 後新 epoch 開始時，先發布 `/clock` = 起始時間與第 0 步的 step，然後等待。**第 0 步不帶感測器資料**（`sent` 為空）：讓各框先 activate、訂閱好，資料才開始流動，因此一筆都不會丟。感測器資料從第 1 步開始。每個 launch 的 `boxes` 都送來 hello 之後，世界才會收齊 done。step 是 transient_local，較晚 activate 的框也能拿到目前這一步。
+
+lockstep 時，世界以 **reliable** 發布感測器 topic、訂閱命令 topic，保留的筆數不少於一個 topic 在一步內的筆數（建議深度 10）。否則一筆遺失就會讓那一步一直等到逾時。
 
 1. 世界推進物理到時間 `t`，發布這一步的感測器資料，再發布 `/clock` = `t`，最後發布：
 
@@ -180,28 +182,30 @@ fw 的框在 activate 前檢查：
      "sent": { "/r1/imu": 600, "/r1/joints": 1500 } }
    ```
 
-   `sent` 是從這個 epoch 開始，每個 topic 累計發布的筆數。
+   `sent` 是從這個 epoch 開始，每個 topic 累計發布的筆數；沒列出的 topic 表示一筆都沒發。
 
-2. fw 的每個框在下列條件都成立後，發布 done：
-   - 時間 ≤ `t` 的 `PERIOD` 與 group 週期都已執行完；
-   - 自己訂閱的 sim topic 收到的累計筆數等於 `sent`；
-   - 所有工作與 tap 佇列都已清空。
+2. fw 的每個 active 的框在下列條件都成立後，發布 done：
+   - 自己訂閱的每個 sim topic，`sent` 裡的資料都已到達。框從它在一個 epoch 裡看到的第一個 step 起算：epoch 中途才 activate 的框，收不到之前的資料，也不會等它們；
+   - 接著把自己的時間推進到 `t`：時間 ≤ `t` 的 `PERIOD` 與 group 週期都已執行完，所有工作與 tap 佇列都已清空。
 
    ```json
    { "proto": 1, "op": "done", "launch": "7f3a9c", "box": "ctl", "epoch": 0, "k": 1500,
-     "links": { "sense/imu/out": [600, 600] },
+     "links": { "/fw/sense/imu/out>ctl": [600, 600] },
      "cmds": { "/r1/wheels/cmd": 750 },
      "next_ns": 3002000000 }
    ```
 
-   - `links`：這個框參與的每條跨框連線的 `[送出累計, 接收累計]`；送出端與接收端各自回報自己知道的那一半，另一半為 `null`。
-   - `cmds`：這個框送往世界的每個命令 topic 的累計筆數。
-   - `next_ns`：這個框下一個到期的時間（`PERIOD`、group 週期、watchdog 中最早者）；沒有時為 `null`。
+   - `links`：這個框參與的每條跨框連線的 `[送出累計, 接收累計]`，名稱是 `<topic>><接收的框>`。送出端對每個接收的框各回報一筆送出累計，接收端回報接收累計，另一半為 `null`。
+   - `cmds`：從這個 epoch 開始，這個框送往世界的每個命令 topic 的累計筆數。
+   - `next_ns`：這個框下一個到期的時間（`PERIOD`、group 週期、watchdog、`input_timeout` 中最早者）；沒有時為 `null`。
+   - `lost`（只在有遺失時出現）：`{ topic: n }`，過了框的 step 逾時（圖的 `sim: step_timeout`，預設 2 秒）仍未到達的 `sent` 筆數。框等了這麼久之後就不再等、發出警告，並從此把它們當成已到達。這次執行已不是決定性的，世界應該加以標示。
 
 3. 世界在下列條件都成立後才推進下一步：
    - 所有參與的框都回報了第 `k` 步的 done；
-   - 每條跨框連線，送出端回報的送出累計等於接收端回報的接收累計（不相等時表示資料還在路上，世界再等下一則 done；框在收到新資料並處理完後會再發一次 done）；
-   - 世界收到的每個命令 topic 的筆數等於 `cmds`。
+   - 每條跨框連線，接收端回報的接收累計不少於送出端回報的送出累計（較少時表示資料還在路上，世界再等下一則 done；框在收到新資料並處理完後會再發一次 done）；
+   - 世界收到的每個命令 topic 的筆數不少於 `cmds`。
+
+   連線或命令 topic 過了世界自己的逾時（建議 2 秒）仍然不足時，世界照樣推進、回報遺失了什麼，並從此把不足的筆數當成已到達，之後的步不會再為它們等待。
 
 世界可以跳過不必等待的步：只要從 `t` 到下一個 `t'` 之間沒有任何感測器資料要發布，且 `t'` 早於所有框的 `next_ns`，世界可以連續推進物理到 `t'` 再發布 step，中間不發布 `/clock`。
 

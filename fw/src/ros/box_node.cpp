@@ -127,9 +127,14 @@ BoxNode::BoxNode(GraphSpec graph, std::string box, const rclcpp::NodeOptions& op
     : BoxNode(Prepared{declares_restart_process(graph, box), std::move(graph)}, std::move(box),
               options) {}
 
+BoxNode::BoxNode(GraphSpec graph, std::string box, const rclcpp::NodeOptions& options, std::shared_ptr<Clock> clock)
+    : BoxNode(Prepared{declares_restart_process(graph, box), std::move(graph), std::move(clock)}, std::move(box),
+              options) {}
+
 BoxNode::BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options)
     : rclcpp_lifecycle::LifecycleNode(node_name(p.graph, box), options), box_(std::move(p.graph), [&] {
           auto o = options_for(*this);
+          if (p.clock) o.clock = p.clock;
           o.box = box;
           o.egress = [this](std::size_t i, const AnyMsg& m) { return send(i, m); };
           o.before_start = [this] { return before_start(); };

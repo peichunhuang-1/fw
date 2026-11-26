@@ -57,6 +57,8 @@ public:
 
     // box: the box of the graph this node runs (the node is named after it); empty: the graph's only box
     explicit BoxNode(GraphSpec graph, std::string box = {}, const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
+    // With the box's ROS clock given: under the sim target's lockstep, the clock its steps move (sim_world.hpp)
+    BoxNode(GraphSpec graph, std::string box, const rclcpp::NodeOptions& options, std::shared_ptr<Clock> clock);
     ~BoxNode() override;
 
     CallbackReturn on_configure(const rclcpp_lifecycle::State&) override;
@@ -82,6 +84,7 @@ private:
     struct Prepared {
         bool restart_process;  // a block of the box declares RESTART_PROCESS
         GraphSpec graph;
+        std::shared_ptr<Clock> clock = {};  // the box's ROS clock instead of the node's
     };
     BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options);
 

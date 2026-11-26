@@ -16,7 +16,7 @@
 | `mode` | | `service`（預設，常駐）或 `job`（資料結束即結束） |
 | `use_sim_time` | | 使用模擬時間；使用 mcap driver 時必須開啟 |
 | `cores` | | 目標機器的核心數，用於執行緒預算的檢查；未設定時取本機 |
-| `sim` | | 這張圖可以執行的模擬世界：`{ robot, instance, mode }`；`robot`（`robot.yaml` 或它的資料夾，相對於圖檔）必填（[模擬](../concepts/sim.md#機器人與世界)） |
+| `sim` | | 這張圖可以執行的模擬世界：`{ robot, instance, mode, step_timeout }`；`robot`（`robot.yaml` 或它的資料夾，相對於圖檔）必填（[模擬](../concepts/sim.md#機器人與世界)） |
 | `groups` | | 控制迴圈的 group：`{ 名稱: { period, blocks, jitter_warn, rt_priority, cpu } }`；`period`、`blocks` 必填，`jitter_warn` 預設 10%（[控制迴圈](../concepts/control-loop.md#group)） |
 
 **框（`boxes.<名稱>`）**。名稱限英數字與底線、以字母開頭，不可為 `tap`。

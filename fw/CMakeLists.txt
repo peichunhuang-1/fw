@@ -659,6 +659,11 @@ if(BUILD_TESTING)
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_sim_scratch
                 ${CMAKE_CURRENT_SOURCE_DIR})
       set_tests_properties(fw_sim PROPERTIES TIMEOUT 240)
+      add_test(NAME fw_sim_lockstep
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_sim_lockstep.py $<TARGET_FILE:fw>
+                $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_sim_lockstep_scratch
+                ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(fw_sim_lockstep PROPERTIES TIMEOUT 400)
       add_test(NAME fw_launch
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_launch.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_launch_scratch)

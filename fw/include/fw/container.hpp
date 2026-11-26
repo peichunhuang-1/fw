@@ -126,6 +126,8 @@ struct SimSpec {
     std::string robot_name;  // its name:
     std::string instance;    // empty: the world's only instance of this robot
     Mode mode = Mode::realtime;
+    // lockstep: how long a box waits for a step's data before it goes on without it (and reports it lost)
+    Duration step_timeout = std::chrono::seconds(2);
     // Sensors (<name>; cameras and depth also <name>/camera_info), actuators (<name>) and truth/<link>
     std::map<std::string, Resource> resources;
 };
@@ -741,8 +743,9 @@ struct RemoteEndpoint {
     // RemoteOut only: a connection feeds a trigger / sync input. Only then is a never-ending source behind it a
     // trigger source of its box (§4.3 EOS), as for connections inside the box
     bool feeds_trigger = false;
-    // RemoteOut only: the boxes those trigger / sync connections go to
+    // RemoteOut only: the boxes those trigger / sync connections go to; and every box a connection goes to
     std::vector<std::string> receivers;
+    std::vector<std::string> to_boxes;
     // RemoteIn: how this subscription's messages come. RemoteOut: ros when some connection goes over DDS (a
     // publisher), shm_readers the ring's readers ("<box>#latest" / "<box>#stream", one per subscription a box
     // would have, §4.3); an output can have both
@@ -914,6 +917,18 @@ public:
     std::shared_ptr<const TapRecording> tap_recording() const;
     // The ROS clock moved (simulated time: every /clock), so PERIOD is evaluated again (§4.3)
     void clock_changed();
+    // Lockstep (sim-protocol.md): with the ROS clock at t, whether everything due at or before t has run (PERIOD
+    // ticks, group cycles) and the box is idle (its work and its tap queue empty). False while not active.
+    bool settled(Time t);
+    // When something of the box is next due on the ROS clock: a PERIOD tick, a tree's deadline, a group cycle, a
+    // watchdog or an input_timeout; empty when nothing is
+    std::optional<Time> next_due();
+    // What crossed the box's boundary since configure, per index of ros_inputs(), ros_outputs(), remote_inputs()
+    // and remote_outputs(): every message that arrived (handled or not) and every one sent or tried
+    struct FlowCounts {
+        std::vector<std::uint64_t> ros_in, ros_out, remote_in, remote_out;
+    };
+    FlowCounts flow_counts() const;
     void note_remote(std::size_t remote_in, RemoteEvent e, std::uint64_t n = 1);
     // The sender of a cross-box input uses another transport than this box (§4.3 同機快速連線: the boxes run
     // different profiles): the blocks it feeds are in error with source ros (message: why); ok clears it

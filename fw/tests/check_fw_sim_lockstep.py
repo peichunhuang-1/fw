@@ -1,0 +1,163 @@
+"""The sim target's lockstep (sim-protocol.md), with the mock world tools/fw_sim_mock.py: two boxes, the commands of
+one crossing to the other, its actuator writing the world through a device bridge, whose reads come back. The world
+steps only once both boxes are done, so two runs give the same readings, message for message, also when one machine
+is slower and uneven. A reset in lockstep starts the steps over, and nothing is lost on the way. A message the world
+sent and that never arrives holds its step for step_timeout, is reported lost, and the run goes on.
+
+usage: check_fw_sim_lockstep.py <fw> <fw_container> <build dir> <scratch dir> <source dir>
+"""
+
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+import rclpy
+from rclpy.qos import QoSProfile
+from sensor_msgs.msg import Imu, JointState
+
+fw, fw_container, build_dir, scratch, source = sys.argv[1:6]
+failures = []
+N = 120  # readings compared between the runs
+
+
+def check(cond, what):
+    if not cond:
+        failures.append(what)
+        print("FAIL:", what, flush=True)
+
+
+shutil.rmtree(scratch, ignore_errors=True)
+prefix = os.path.join(scratch, "install")
+r = subprocess.run(["cmake", "--install", build_dir, "--component", "fw_sample_ros", "--prefix", prefix],
+                   capture_output=True, text=True)
+check(r.returncode == 0, "install: %s" % r.stderr)
+env = dict(os.environ)
+env["AMENT_PREFIX_PATH"] = prefix + ":" + env.get("AMENT_PREFIX_PATH", "")
+env["PATH"] = os.path.dirname(fw_container) + ":" + env["PATH"]
+os.makedirs(os.path.join(scratch, "run"))
+env["XDG_RUNTIME_DIR"] = os.path.join(scratch, "run")
+env["FW_AGENT_BIN"] = os.path.join(build_dir, "fw_agent")
+env["ROS_DOMAIN_ID"] = "62"
+os.environ["ROS_DOMAIN_ID"] = env["ROS_DOMAIN_ID"]
+
+robot = os.path.join(source, "tests", "fixtures", "sim", "rover")
+project = os.path.join(scratch, "project")
+os.makedirs(os.path.join(project, "graphs"))
+open(os.path.join(project, "package.xml"), "w").write("<package/>")
+graph = os.path.join(project, "graphs", "rover.graph.yaml")
+open(graph, "w").write("""version: 1
+ros_distro: humble
+sim: { robot: %s, mode: lockstep }
+boxes:
+  plan:
+    blocks:
+      wave: { algorithm: JsWave }
+  ctl:
+    blocks:
+      act:      { algorithm: JsCmd }
+      wheels:   { device: WheelJs, sim: { speeds: joints, cmd: wheels } }
+      seen:     { ros: js_out, topics: { js: /fwsim/speeds } }
+      imu:      { driver: imu_serial, sim: { imu: imu } }
+      imu_seen: { ros: imu_out, topics: { imu: /fwsim/imu } }
+edges:
+  - wave.out -> act.cmd
+  - act.out -> wheels.cmd
+  - wheels.speeds -> seen.js
+  - imu.imu -> imu_seen.imu
+""" % robot)
+
+r = subprocess.run([fw, "check", graph], capture_output=True, text=True, env=env)
+check(r.returncode == 0, "fw check: %d %s" % (r.returncode, r.stderr))
+
+rclpy.init()
+node = rclpy.create_node("fw_sim_lockstep_test")
+got = {"speeds": [], "imu": []}
+node.create_subscription(JointState, "/fwsim/speeds", lambda m: got["speeds"].append(m), QoSProfile(depth=1000))
+node.create_subscription(Imu, "/fwsim/imu", lambda m: got["imu"].append(m), QoSProfile(depth=1000))
+
+
+def spin_until(pred, seconds):
+    end = time.time() + seconds
+    while time.time() < end and not pred():
+        rclpy.spin_once(node, timeout_sec=0.02)
+    return pred()
+
+
+def readings(msgs):
+    return [(m.header.stamp.sec * 1000000000 + m.header.stamp.nanosec, tuple(round(p, 9) for p in m.position))
+            for m in msgs[:N]]
+
+
+def run(tag, reset=False, jitter=False, drop=None):
+    """One run: the world and both boxes; the first N readings (and, with reset, the first N after it)"""
+    for v in got.values():
+        v.clear()
+    logs = {n: os.path.join(scratch, "%s.%s.log" % (tag, n)) for n in ("world", "plan", "ctl")}
+    world = subprocess.Popen([sys.executable, os.path.join(source, "tools", "fw_sim_mock.py"), "--mode", "lockstep",
+                              "--robot", os.path.join(robot, "robot.yaml") + ":r1"] + (["--drop", drop] if drop else []),
+                             env=env, stdin=subprocess.PIPE, stdout=open(logs["world"], "w"), stderr=subprocess.STDOUT, text=True)
+    benv = dict(env, FW_SESSION="lockstep-" + tag)  # one launch: the world waits for both of its boxes
+    if jitter:
+        benv["FW_SIM_TEST_JITTER"] = "1"
+    boxes = [subprocess.Popen([fw_container, "--graph", graph, "--box", b, "--autostart", "--target", "sim"], env=benv,
+                              stdout=open(logs[b], "w"), stderr=subprocess.STDOUT, text=True) for b in ("plan", "ctl")]
+    after = []
+    try:
+        check(spin_until(lambda: len(got["speeds"]) >= N, 90), "%s: %d readings through the device bridge\n%s" % (
+            tag, len(got["speeds"]), "".join(open(l).read()[-2000:] for l in logs.values())))
+        first = readings(got["speeds"])
+        check(any(any(p != 0 for p in r[1]) for r in first), "%s: the wheels moved: %s" % (tag, first[-3:]))
+        check(len(got["imu"]) > 0, "%s: imu through the driver's bridge" % tag)
+        if reset:
+            got["speeds"].clear()
+            world.stdin.write("reset\n")
+            world.stdin.flush()
+            check(spin_until(lambda: len(got["speeds"]) >= N and got["speeds"][0].header.stamp.sec == 0, 90),
+                  "%s: readings again after the reset: %d" % (tag, len(got["speeds"])))
+            after = readings(got["speeds"])
+        for b in boxes:
+            check(b.poll() is None, "%s: box still runs" % tag)
+    finally:
+        for b in boxes:
+            b.send_signal(signal.SIGINT)
+        for b in boxes:
+            try:
+                b.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                b.kill()
+        try:
+            world.stdin.write("quit\n")
+            world.stdin.flush()
+            world.wait(timeout=10)
+        except Exception:
+            world.kill()
+    text = {n: open(l).read() for n, l in logs.items()}
+    if drop:  # a lost message: the box waits step_timeout, says so, and goes on
+        check("message(s) on /r1/joints did not arrive within 2000 ms; going on without them" in text["ctl"],
+              "%s: the box reports the lost message:\n%s" % (tag, text["ctl"][-1500:]))
+        check("ctl lost {'/r1/joints': 1}" in text["world"], "%s: the world hears of it:\n%s" % (tag, text["world"][-1500:]))
+    else:
+        check("lost" not in text["world"] and "did not arrive" not in text["ctl"] + text["plan"],
+              "%s: nothing lost:\n%s" % (tag, text["world"][-1500:]))
+    check(all(b.returncode == 0 for b in boxes), "%s: orderly stop: %s" % (tag, [b.returncode for b in boxes]))
+    return first, after
+
+
+a, a_after = run("a", reset=True)
+b, b_after = run("b", reset=True, jitter=True)  # a slower, uneven machine: the same results
+check(len(a) == N and a == b, "the same readings in both runs:\n%s\n%s" % (
+    [x for x in zip(a, b) if x[0] != x[1]][:5], (len(a), len(b))))
+check(len(a_after) == N and a_after == b_after, "the same readings after the reset in both runs: %s" % (
+    [x for x in zip(a_after, b_after) if x[0] != x[1]][:5]))
+check(a_after[:20] == a[:20], "after a reset the world runs as from its start: %s %s" % (a_after[:3], a[:3]))
+run("c", drop="/r1/joints:40")  # every 40th joint state is lost on the way
+
+node.destroy_node()
+rclpy.shutdown()
+if failures:
+    print("%d failure(s)" % len(failures))
+    sys.exit(1)
+print("ok")

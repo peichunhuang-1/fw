@@ -39,6 +39,7 @@
 #include <filesystem>
 #include <functional>
 #include <future>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -413,8 +414,17 @@ int main(int argc, char** argv) {
         return 1;
     }
     options.parameter_overrides({rclcpp::Parameter("use_sim_time", spec.use_sim_time)});
-    auto node = std::make_shared<fw::ros::BoxNode>(std::move(spec), box, options);
+    // Lockstep: the box's time is the world's step, moved once the step's data arrived (sim-protocol.md)
+    const bool lockstep = world && spec.sim->mode == fw::SimSpec::Mode::lockstep;
+    std::set<std::string> bridges;
+    for (const auto& b : spec.blocks)
+        if (!b.sim.empty()) bridges.insert(b.name);
+    const auto step_timeout = lockstep ? spec.sim->step_timeout : fw::Duration{};
+    auto step_clock = lockstep ? std::make_shared<fw::ros::StepClock>() : nullptr;
+    auto node = lockstep ? std::make_shared<fw::ros::BoxNode>(std::move(spec), box, options, step_clock)
+                         : std::make_shared<fw::ros::BoxNode>(std::move(spec), box, options);
     if (world) world->hello(node->get_node_base_interface()->get_fully_qualified_name());
+    if (lockstep) world->start_lockstep(node->box(), step_clock, bridges, step_timeout);
     {
         const auto report = node->box().validate();  // the whole graph (appendix C)
         print_all("warning: ", report.warnings);
@@ -460,7 +470,13 @@ int main(int argc, char** argv) {
             }
             stop_requested = true;
         }
-        if (world && activate && !stop_requested)  // realtime: fw's timing moves with the world's /clock
+        if (world && activate && !stop_requested && lockstep && !world->has_step(std::chrono::seconds(5))) {
+            std::fprintf(stderr, "error: box '%s' cannot run in the simulated world: no step for 5 s: the world does "
+                                 "not run in lockstep\n", box.c_str());
+            code = 1;
+            stop_requested = true;
+        }
+        if (world && activate && !stop_requested && !lockstep)  // realtime: fw's timing moves with the world's /clock
             if (auto why = world->clock_moves(); !why.empty()) {
                 std::fprintf(stderr, "error: box '%s' cannot run in the simulated world: %s\n", box.c_str(), why.c_str());
                 code = 1;
@@ -569,6 +585,7 @@ int main(int argc, char** argv) {
         std::fflush(nullptr);
         std::_Exit(3);  // threads left behind cannot be joined (§5): leave without running destructors
     }
+    if (world) world->stop_lockstep();  // before the box it answers for goes
     node.reset();
     world.reset();  // bye
     rclcpp::shutdown();

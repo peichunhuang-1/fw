@@ -16,7 +16,7 @@ Unknown keys are always errors. Times must have a unit (`ns`, `us`, `ms`, `s`, `
 | `mode` | | `service` (default; keeps running) or `job` (exits when the data ends) |
 | `use_sim_time` | | Uses simulated time; required with an mcap driver |
 | `cores` | | The number of cores of the target machine, for checking thread budgets; this machine's when not set |
-| `sim` | | The simulated world the graph can run in: `{ robot, instance, mode }`; `robot` (a `robot.yaml` or its folder, relative to the graph file) is required ([Simulation](../concepts/sim.md#the-robot-and-the-world)) |
+| `sim` | | The simulated world the graph can run in: `{ robot, instance, mode, step_timeout }`; `robot` (a `robot.yaml` or its folder, relative to the graph file) is required ([Simulation](../concepts/sim.md#the-robot-and-the-world)) |
 | `groups` | | Control-loop groups: `{ name: { period, blocks, jitter_warn, rt_priority, cpu } }`; `period` and `blocks` are required, `jitter_warn` is 10% by default ([Control loops](../concepts/control-loop.md#group)) |
 
 **Boxes (`boxes.<name>`)**. Names consist of letters, digits and underscores, start with a letter, and must not be `tap`.

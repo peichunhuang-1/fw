@@ -1,5 +1,7 @@
 #include "fw/container.hpp"
 
+#include <limits>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -532,6 +534,9 @@ struct GroupRt {
     std::uint64_t wakes = 0;           // a resource a member waits for, or the simulated clock, moved
     std::atomic<bool> ended{false};    // a device's read called ctx.eos(): no more cycles until the next activate
     std::atomic<bool> exited{true};    // its thread left its loop
+    // Lockstep (Container::settled, next_due): every cycle due at or before seen_ns has run; the next is due at next_ns
+    std::atomic<std::int64_t> seen_ns{std::numeric_limits<std::int64_t>::min()};
+    std::atomic<std::int64_t> next_ns{0};
     ~GroupRt() {
         if (thread.joinable()) thread.detach();  // it did not stop within stop_timeout: the process must restart
     }
@@ -845,6 +850,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::mutex driver_restart_mu;
     // PERIOD on the ROS clock (§4.3), timer thread only
     std::int64_t last_ros_ns = 0;
+    // Lockstep (Container::settled, next_due): the ROS time the timer last looked at the PERIOD ticks, after posting
+    // every one due then; and when the next tick or tree deadline is due (0: none)
+    std::atomic<std::int64_t> ticks_seen_ns{std::numeric_limits<std::int64_t>::min()};
+    std::atomic<std::int64_t> ticks_next_ns{0};
     SteadyTime activated_at;
     bool clock_warned = false;
     std::atomic<bool> stop_pending{false};
@@ -4942,7 +4951,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::optional<SteadyTime> process_ticks(SteadyTime now) {
         if (!sources_on) return std::nullopt;  // PERIOD stops with the sources; call timeouts go on while draining
         const std::int64_t now_ros = clock->now().ns;
-        if (now_ros <= 0) return std::nullopt;  // simulated time before the first /clock: no ticks
+        if (now_ros <= 0) {  // simulated time before the first /clock: no ticks
+            ticks_seen_ns = now_ros;
+            return std::nullopt;
+        }
         const bool back = last_ros_ns > 0 && now_ros < last_ros_ns;
         if (back)
             emit(Severity::info, "box '" + box_name + "': the ROS clock jumped back by " +
@@ -5012,6 +5024,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (ticked)
                 if (auto w = claim(b)) post(std::move(*w));
         }
+        ticks_next_ns = next_ns ? *next_ns : 0;
+        ticks_seen_ns = now_ros;  // every tick due by now is posted, or pending behind work that is
         if (!next_ns || clock->simulated()) return std::nullopt;
         return now + std::chrono::nanoseconds(std::max<std::int64_t>(*next_ns - now_ros, 0));
     }
@@ -5601,6 +5615,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         for (auto& gp : groups) {
             GroupRt& gr = *gp;
             gr.stop = false;
+            gr.seen_ns = std::numeric_limits<std::int64_t>::min();  // a new round: nothing has run yet
+            gr.next_ns = 0;
             gr.ended = false;
             gr.exited = false;
             gr.thread = std::thread([this, &gr] { group_loop(gr); });
@@ -5662,6 +5678,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             const std::int64_t now_ros = clock->now().ns;
             if (now_ros <= 0 || next == 0) {  // simulated time before the first /clock; or the first cycle
                 if (now_ros > 0) next = now_ros + p;
+                gr.next_ns = next;
+                gr.seen_ns = now_ros;
                 gr.cv.wait_for(lk, std::chrono::milliseconds(1), [&] { return gr.stop; });
                 continue;
             }
@@ -5671,6 +5689,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 continue;
             }
             if (now_ros < next) {
+                gr.next_ns = next;
+                gr.seen_ns = now_ros;  // every cycle due by now has run
                 if (clock->simulated()) {  // the clock moves when /clock says so (clock_changed wakes us)
                     const auto w = gr.wakes;
                     gr.cv.wait_for(lk, std::chrono::milliseconds(5), [&] { return gr.stop || gr.wakes != w; });
@@ -6466,6 +6486,8 @@ Result Container::activate() {
     // Filesystem sources sent their values at configure (§4.8); drivers and timers start below (§5)
     {
         const std::int64_t now_ros = c.clock->now().ns;  // input_timeout counts from activate (§5)
+        c.ticks_seen_ns = std::numeric_limits<std::int64_t>::min();  // lockstep: the timer has not looked yet
+        c.ticks_next_ns = 0;
         for (auto& bp : c.blocks) {
             std::lock_guard<std::mutex> bl(bp->mu);
             for (auto& in : bp->in) {
@@ -7068,6 +7090,64 @@ void Container::remote_input_ended(std::size_t remote_in) {
 bool Container::eos_done() const { return core_->eos_complete && core_->remote_ends_pending == 0; }
 
 void Container::reload_file(const std::string& path) { core_->file_changed(path); }
+
+bool Container::settled(Time t) {
+    auto& c = *core_;
+    if (!c.sources_on || c.ticks_seen_ns.load() < t.ns) return false;
+    {
+        std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
+        for (auto& gp : c.groups) {
+            std::lock_guard<std::mutex> gl(gp->mu);
+            if (gp->stop || gp->ended || gp->exited) continue;
+            if (gp->seen_ns.load() < t.ns) return false;
+        }
+    }
+    const SteadyTime now = Steady::now();
+    return c.wait_quiescent_until(now) && c.wait_taps_until(now) && c.wait_quiescent_until(now);
+}
+
+std::optional<Time> Container::next_due() {
+    auto& c = *core_;
+    std::optional<std::int64_t> next;
+    auto take = [&](std::int64_t ns) {
+        if (ns > 0 && (!next || ns < *next)) next = ns;
+    };
+    take(c.ticks_next_ns.load());
+    std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
+    for (auto& gp : c.groups) {
+        std::lock_guard<std::mutex> gl(gp->mu);
+        if (!gp->stop && !gp->ended && !gp->exited) take(gp->next_ns.load());
+    }
+    for (auto& bp : c.blocks) {
+        std::lock_guard<std::mutex> bl(bp->mu);
+        if (bp->ended) continue;
+        for (const auto& in : bp->in) {
+            if (in.upstream_ended) continue;
+            if (in.timeout_ns && !in.timed_out) take(in.last_seen_ns + *in.timeout_ns + 1);  // input_timeout
+            if (bp->actuator && !bp->actuator->stopped && in.watchdog_ns && in.wd_armed)
+                take(in.wd_last_ns + *in.watchdog_ns + 1);  // WATCHDOG
+        }
+    }
+    if (!next) return std::nullopt;
+    return Time{*next};
+}
+
+Container::FlowCounts Container::flow_counts() const {
+    auto& c = *core_;
+    FlowCounts f;
+    if (auto ri = std::atomic_load(&c.rosin))
+        for (const auto& r : *ri)
+            f.ros_in.push_back(r.received.get() + r.zero_stamp.get() + r.not_active.get() + r.malformed.get() + r.dropped.get());
+    if (auto ro = std::atomic_load(&c.rosout))
+        for (const auto& r : *ro) f.ros_out.push_back(r.sent.get() + r.failed.get());
+    if (auto ri = std::atomic_load(&c.rin))
+        for (const auto& r : *ri)
+            f.remote_in.push_back(r.received.get() + r.lost.get() + r.not_active.get() + r.type_mismatch.get() +
+                                  r.malformed.get() + r.dropped.get() + r.after_end.get());
+    std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
+    for (const auto& r : c.rout) f.remote_out.push_back(r.sent.get() + r.failed.get());
+    return f;
+}
 
 void Container::clock_changed() {
     core_->kick_timer();

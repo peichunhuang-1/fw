@@ -6,16 +6,30 @@
 // world starts over (reset), it hands the box the world's reset and start (next_control), and tells the world when
 // the box stopped (ready).
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 
 #include "fw/container.hpp"
 
 namespace fw::ros {
+
+// Lockstep (sim-protocol.md): the box's ROS clock. It is moved to a step's time only once that step's data arrived,
+// so whatever is due at that time sees it.
+class StepClock final : public Clock {
+public:
+    Time now() const override { return Time{t_.load()}; }
+    bool simulated() const override { return true; }
+    void set(Time t) { t_ = t.ns; }
+
+private:
+    std::atomic<std::int64_t> t_{0};
+};
 
 class SimWorld {
 public:
@@ -48,6 +62,17 @@ public:
     // The box stopped for the reset of epoch (/fw_sim/status)
     void ready(std::int64_t epoch);
     std::int64_t epoch() const;
+
+    // Lockstep: answers the world's steps for the box on a thread of its own until stop_lockstep (before the box
+    // goes): for each step, waits until the data the world sent arrived (at most step_timeout, then reports it lost),
+    // moves clock to the step's time, waits until the box settled and says done; again when what crossed the box's
+    // boundary changes before the next step. Only while the box is active. bridges: the box's blocks bound to the
+    // world (whose ROS inputs carry the world's sensor topics, relative to the robot's namespace).
+    void start_lockstep(Container& box, std::shared_ptr<StepClock> clock, std::set<std::string> bridges,
+                        Duration step_timeout);
+    void stop_lockstep();
+    // Lockstep: whether a step came within timeout
+    bool has_step(std::chrono::milliseconds timeout);
 
 private:
     struct Impl;

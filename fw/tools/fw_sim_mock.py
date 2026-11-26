@@ -191,8 +191,10 @@ class Instance:
         for n, (topic, pub, every, e) in self.pubs.items():
             if not self.world.due(every, k):
                 continue
-            pub.publish(self.make(n, e, stamp))
             self.world.count_sent(topic)
+            if self.world.dropped(topic):
+                continue  # --drop: counted as sent, never published (a lost message, for tests)
+            pub.publish(self.make(n, e, stamp))
         for link, pub in self.truth.items():
             pub.publish(self.odometry(stamp, "world", link))
             self.world.count_sent(f"/{self.ns}/truth/{link}")
@@ -308,6 +310,11 @@ class World:
         self.epoch = 0
         self.k = 0
         self.t_ns = 0
+        self.link_offset, self.cmd_offset, self.short = {}, {}, {}
+        self.drop_every = {}
+        for d in args.drop:
+            topic, _, n = d.rpartition(":")
+            self.drop_every[topic] = int(n)
         self.sent = {}
         self.cmd_received = {}
         self.launches = {}    # launch -> {"boxes": set expected, "joined": set, "ns": str}
@@ -322,6 +329,10 @@ class World:
     # -- logging and bookkeeping -------------------------------------------------------------
     def log(self, text):
         print(f"[fw_sim_mock t={self.t_ns / 1e9:.3f}s k={self.k} epoch={self.epoch}] {text}", flush=True)
+
+    def dropped(self, topic):
+        n = self.drop_every.get(topic)
+        return bool(n) and self.sent.get(topic, 0) % n == 0
 
     def count_sent(self, topic):
         self.sent[topic] = self.sent.get(topic, 0) + 1
@@ -408,6 +419,8 @@ class World:
     def on_done(self, msg):
         m = self.parse(msg, "done")
         if m and m.get("op") == "done" and m.get("epoch") == self.epoch:
+            if m.get("lost") and m.get("lost") != (self.dones.get((m.get("launch"), m.get("box"))) or {}).get("lost"):
+                self.log(f"{m.get('launch')}/{m.get('box')} lost {m['lost']} at step {m.get('k')} (this run is not deterministic)")
             self.dones[(m.get("launch"), m.get("box"))] = m
 
     # -- stepping ----------------------------------------------------------------------------
@@ -419,8 +432,9 @@ class World:
 
     def publish_step(self):
         stamp = self.stamp()
-        for i in self.instances:
-            i.publish(self.k, stamp)
+        if self.mode != "lockstep" or self.k > 0:  # lockstep: step 0 has no data, so no box misses any
+            for i in self.instances:
+                i.publish(self.k, stamp)
         self.clock_pub.publish(msg_class("rosgraph_msgs/msg/Clock")(clock=stamp))
         if self.mode == "lockstep":
             self.dones.clear()
@@ -460,12 +474,17 @@ class World:
                     cur[1] = r
             for topic, n in (d.get("cmds") or {}).items():
                 cmds[topic] = cmds.get(topic, 0) + n
+        self.short = {}  # what is short, for a timeout to count as arrived
         for (l, name), (s, r) in links.items():
-            if s != r:
+            r = (r or 0) + self.link_offset.get((l, name), 0)
+            if s is not None and r < s:
                 out.append(f"link {name}: {s} sent, {r} received")
+                self.short[("link", l, name)] = s - r
         for topic, n in cmds.items():
-            if self.cmd_received.get(topic, 0) < n:
-                out.append(f"{topic}: {n} commands sent, {self.cmd_received.get(topic, 0)} arrived")
+            got = self.cmd_received.get(topic, 0) + self.cmd_offset.get(topic, 0)
+            if got < n:
+                out.append(f"{topic}: {n} commands sent, {got} arrived")
+                self.short[("cmd", topic)] = n - got
         return out
 
     def next_deadline(self):
@@ -474,6 +493,16 @@ class World:
 
     def advance_lockstep(self):
         blockers = self.lockstep_blockers()
+        if blockers and time.monotonic() - self.waited_since > self.args.step_timeout and not any(
+                b.startswith("no ") for b in blockers):
+            # every box is done, but a link or a command topic is short: lost, step on anyway
+            self.log(f"step {self.k}: lost: " + "; ".join(blockers) + "; stepping on (this run is not deterministic)")
+            for key, n in self.short.items():  # counted as arrived from now on, so later steps do not wait for them
+                if key[0] == "link":
+                    self.link_offset[key[1:]] = self.link_offset.get(key[1:], 0) + n
+                else:
+                    self.cmd_offset[key[1]] = self.cmd_offset.get(key[1], 0) + n
+            blockers = []
         if blockers:
             if time.monotonic() - self.waited_since > 5:
                 self.log("waiting: " + "; ".join(blockers[:5]) + (" …" if len(blockers) > 5 else ""))
@@ -507,6 +536,7 @@ class World:
         self.k, self.t_ns = 0, 0
         self.sent.clear()
         self.cmd_received.clear()
+        self.cmd_offset.clear()  # commands count per epoch; links count since the boxes started
         self.dones.clear()
         self.resetting = None
         self.publish_world()
@@ -594,6 +624,10 @@ def main(argv=None):
     p.add_argument("--name", default="mock", help="the world's name")
     p.add_argument("--reset-after", type=float, metavar="S", help="reset once, S wall seconds after start")
     p.add_argument("--reset-timeout", type=float, default=10.0, metavar="S", help="how long a reset waits for ready (default 10)")
+    p.add_argument("--drop", action="append", default=[], metavar="TOPIC:N",
+                   help="tests: every N-th message on TOPIC is counted as sent but not published, as if lost")
+    p.add_argument("--step-timeout", type=float, default=2.0, metavar="S",
+                   help="lockstep: how long a step waits on a short link or command topic before it steps on (default 2)")
     p.add_argument("--duration", type=float, metavar="S", help="exit after S wall seconds")
     args = p.parse_args(argv)
     if args.dt <= 0 or args.rtf <= 0:

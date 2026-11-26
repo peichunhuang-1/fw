@@ -1907,7 +1907,12 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
         if (!from && !to) continue;
         const auto& out = w.desc[edge.from.block]->outputs[edge.from.port];
         const std::string topic = "/fw/" + w.box[edge.from.block] + "/" + w.names[edge.from.block] + "/" + out.name;
-        const auto q = connection_qos(w, e, g.mode);
+        auto q = connection_qos(w, e, g.mode);
+        // Lockstep (sim-protocol.md): a step waits until everything sent across has arrived, so nothing may be lost
+        if (g.target == Target::sim && g.sim && g.sim->mode == SimSpec::Mode::lockstep) {
+            q.reliability = Reliability::reliable;
+            q.depth = std::max<std::size_t>(q.depth, 100);
+        }
         // The graph's link, else the run's profile (§4.3 同機快速連線)
         const Link link = w.edge_link[e] ? *w.edge_link[e] : g.profile == Profile::prod ? Link::shm : Link::ros;
         if (from && to) {
@@ -1940,6 +1945,8 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
             auto& r = m.remote_out[*slot];
             if (!q.latest && std::find(r.receivers.begin(), r.receivers.end(), w.box[edge.to.block]) == r.receivers.end())
                 r.receivers.push_back(w.box[edge.to.block]);
+            if (std::find(r.to_boxes.begin(), r.to_boxes.end(), w.box[edge.to.block]) == r.to_boxes.end())
+                r.to_boxes.push_back(w.box[edge.to.block]);
             if (link == Link::ros) {
                 r.over_ros = true;
             } else {  // one reader per subscription the receiving box would have (§4.3)

@@ -352,7 +352,7 @@ private:
     void sim(const YAML::Node& n, GraphSpec& g) {
         SimSpec s;
         bool has_robot = false;
-        for (const auto& [k, x] : entries(n, "sim", {"robot", "instance", "mode"})) {
+        for (const auto& [k, x] : entries(n, "sim", {"robot", "instance", "mode", "step_timeout"})) {
             if (k == "robot") {
                 auto p = scalar(x, "sim robot");
                 if (!p) continue;
@@ -371,13 +371,19 @@ private:
                 }
                 const std::string inst = s.instance;
                 const auto mode = s.mode;
+                const auto step_timeout = s.step_timeout;
                 s = std::move(*r.robot);
-                s.instance = inst, s.mode = mode;
+                s.instance = inst, s.mode = mode, s.step_timeout = step_timeout;
             } else if (k == "instance") {
                 if (auto i = scalar(x, "sim instance")) {
                     s.instance = *i;
                     static const std::regex re("[a-z0-9_]+");
                     if (!std::regex_match(*i, re)) error(x, "sim instance is the world's name for the robot, of a-z, 0-9 and _");
+                }
+            } else if (k == "step_timeout") {
+                if (auto d = duration(x, "sim step_timeout")) {
+                    if (*d <= Duration::zero()) error(x, "sim step_timeout must be greater than 0");
+                    else s.step_timeout = *d;
                 }
             } else if (auto m = choice(x, "sim mode", {"realtime", "lockstep"})) {
                 s.mode = *m == "lockstep" ? SimSpec::Mode::lockstep : SimSpec::Mode::realtime;

@@ -4,7 +4,7 @@
 
 The contract between fw and a simulator. The simulator side (the **world**) builds the world, places the robots and steps the physics; an fw graph launched with `--target sim` connects to that world. Neither side links the other's libraries: they exchange ROS 2 messages as this page describes, so each can be updated on its own.
 
-> Status: protocol version `proto: 1`. The fw side implements the robot description, the world, hello / bye, realtime and reset ([Simulation](../concepts/sim.md)); lockstep is not implemented yet. `tools/fw_sim_mock.py` is a test world written from this page.
+> Status: protocol version `proto: 1`. The fw side implements the robot description, the world, hello / bye, realtime, reset and lockstep ([Simulation](../concepts/sim.md)). `tools/fw_sim_mock.py` is a test world written from this page.
 
 Each of the two contracts carries a version:
 
@@ -171,7 +171,9 @@ While the world is paused `/clock` does not move, and neither does fw's timing (
 
 Before each step, the world waits for fw to finish the previous one. Each step goes like this:
 
-When it opens, the world publishes `/clock` = its start time and the step for step 0, then waits. It has all the done messages only once hello has come from every box in each launch's `boxes`. step is transient_local, so a box that activates later still gets the current step.
+When it opens, and at the start of every epoch after a reset, the world publishes `/clock` = its start time and the step for step 0, then waits. **Step 0 carries no sensor data** (its `sent` is empty): it lets the boxes activate and subscribe before any data flows, so none of it is lost. Sensor data starts with step 1. The world has all the done messages only once hello has come from every box in each launch's `boxes`. step is transient_local, so a box that activates later still gets the current step.
+
+In lockstep, the world publishes its sensor topics and subscribes to its command topics **reliable**, keeping at least as many messages as a topic carries in one step (depth 10 suggested). A lost message would otherwise leave a step waiting until a timeout.
 
 1. The world steps the physics to time `t`, publishes this step's sensor data, then publishes `/clock` = `t`, and last:
 
@@ -180,28 +182,30 @@ When it opens, the world publishes `/clock` = its start time and the step for st
      "sent": { "/r1/imu": 600, "/r1/joints": 1500 } }
    ```
 
-   `sent` is the number of messages published on each topic since this epoch began.
+   `sent` is the number of messages published on each topic since this epoch began. A topic not listed has sent none.
 
-2. Each fw box publishes done once all of these hold:
-   - every `PERIOD` and group cycle due at or before `t` has run;
-   - for each sim topic it subscribes to, the number received equals `sent`;
-   - all its work and its tap queue are empty.
+2. Each fw box that is active publishes done once all of these hold:
+   - for each sim topic it subscribes to, everything in `sent` has arrived. A box counts from the first step it sees in an epoch: one that activates in the middle of an epoch did not receive what came before, and it does not wait for it;
+   - then, with its time at `t`: every `PERIOD` and group cycle due at or before `t` has run, and all its work and its tap queue are empty.
 
    ```json
    { "proto": 1, "op": "done", "launch": "7f3a9c", "box": "ctl", "epoch": 0, "k": 1500,
-     "links": { "sense/imu/out": [600, 600] },
+     "links": { "/fw/sense/imu/out>ctl": [600, 600] },
      "cmds": { "/r1/wheels/cmd": 750 },
      "next_ns": 3002000000 }
    ```
 
-   - `links`: `[sent so far, received so far]` for each cross-box link this box is on. The sending end and the receiving end each report the half they know, with `null` for the other half.
-   - `cmds`: the number of messages this box has sent on each command topic to the world.
-   - `next_ns`: when this box next has something due (the earliest of `PERIOD`, group cycles and watchdogs), or `null`.
+   - `links`: `[sent so far, received so far]` for each cross-box link this box is on, named `<topic>><receiving box>`. The sending end reports one per receiving box with the sent count, the receiving end the received count, each with `null` for the other half.
+   - `cmds`: the number of messages this box has sent on each command topic to the world since this epoch began.
+   - `next_ns`: when this box next has something due (the earliest of `PERIOD`, group cycles, watchdogs and `input_timeout`), or `null` when nothing is.
+   - `lost` (only when something was lost): `{ topic: n }`, the messages of `sent` that had not arrived after the box's step timeout (the graph's `sim: step_timeout`, default 2 s). The box waited that long, then went on without them, warned, and counts them as arrived from then on. The run is no longer deterministic; the world should say so.
 
 3. The world steps again only once all of these hold:
    - every box that takes part has reported done for step `k`;
-   - for every cross-box link, the count the sender reports sent equals the count the receiver reports received. If they differ, data is still on its way: the world waits for the next done, which the box sends again after it has received and handled the new data;
-   - for each command topic, the number the world has received equals `cmds`.
+   - for every cross-box link, the count the receiver reports received is at least the count the sender reports sent. If it is lower, data is still on its way: the world waits for the next done, which the box sends again after it has received and handled the new data;
+   - for each command topic, the number the world has received is at least `cmds`.
+
+   If a link or a command topic is still short after the world's own timeout (2 s suggested), the world steps anyway, reports what was lost, and from then on counts the shortfall as arrived, so later steps do not wait for it again.
 
 The world may skip steps it need not wait on. If no sensor data is due between `t` and a later `t'`, and `t'` is earlier than every box's `next_ns`, the world may step the physics straight to `t'` and then publish step, with no `/clock` in between.
 

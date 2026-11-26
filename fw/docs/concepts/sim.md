@@ -6,7 +6,7 @@
 
 世界是另一個程式：放了機器人的模擬器，例如 Isaac Sim。它遵守[模擬器協定](../reference/sim-protocol.md)。沒有模擬器時可以用 `tools/fw_sim_mock.py` 測試，它是一個遵守同一份協定的世界。
 
-> 現況：支援 realtime 模式與世界的 reset。lockstep 模式尚未支援。一次啟動只驅動世界裡的一台機器人。同一張圖為兩台機器人各啟動一次還不支援，因為 fw 自己的 topic（`/fw/...`）會撞名。
+> 現況：支援 realtime 與 lockstep 兩種模式，以及世界的 reset。一次啟動只驅動世界裡的一台機器人。同一張圖為兩台機器人各啟動一次還不支援，因為 fw 自己的 topic（`/fw/...`）會撞名。
 
 ## 機器人與世界
 
@@ -20,7 +20,8 @@ sim: { robot: ../../rover, instance: r1 }   # robot.yaml 或它所在的資料�
 |---|---|
 | `robot` | 必填。`robot.yaml`（或放它的資料夾），相對於圖檔 |
 | `instance` | 世界裡有好幾台同種機器人時，世界給這台取的名字；`fw launch --instance` 可以覆寫 |
-| `mode` | `realtime`（預設）或 `lockstep`（尚未支援） |
+| `mode` | `realtime`（預設）或 `lockstep`（[lockstep](#lockstep)） |
+| `step_timeout` | lockstep：框等待一步的資料多久，之後就不再等；預設 2s |
 
 這個檔案和圖一起讀，所以 `fw check` 不需要世界就能檢查綁定。
 
@@ -105,7 +106,28 @@ error: box 'ctl' cannot start in the simulated world: the world has several rove
 [fw:ctl] the simulated world started again (epoch 1)
 ```
 
-每次 reset 開始一個新的 epoch，比目前舊的 epoch 的 reset 或 start 一律忽略。
+每次 reset 開始一個新的 epoch，比目前舊的 epoch 的 reset 或 start 一律忽略。block 的成員變數在 reset 前後保留（它是被 deactivate 再 activate，不是重建）；狀態應該隨世界重新開始的 block，在 `ON_ACTIVATE` 裡重設它。
+
+## lockstep
+
+realtime 模式下，世界依自己的步調前進，圖在一步之內能做完多少，取決於機器有多快。`mode: lockstep` 時，世界與圖輪流進行：每個框都處理完這一步，世界才推進下一步，所以不論誰快誰慢，同一次執行的結果都相同。
+
+每一步，框會：
+
+1. 等世界這一步送出的感測器資料全部到達。
+2. 把自己的時間推進到這一步的時間。這時才執行到期的工作（`PERIOD`、group 週期、device 的讀取），所以它們看得到這些資料。
+3. 等所有工作都執行完、佇列清空，再告訴世界。跨到其他框的資料、送往世界的命令都會在途中計數，所以世界也會等它們到達。
+
+不需要其他設定：圖的 `sim: { mode: lockstep }` 與世界的模式必須相同。lockstep 下框之間的連線一律改為 reliable，因為每一步都要等送出的資料全部到達。
+
+- group 內的順序是確定的。group 外，同一步的資料可能由多個 worker 平行處理，讀 `latest` 輸入的 block 看到它們的先後可能不同。需要逐位元重現的部分應放進 group，或讓該框 `workers: 1`。
+- 資料一直沒到（世界掉了一筆）時，這一步會等 `step_timeout`，之後框不再等並發出警告；這次執行已不是決定性的：
+
+  ```text
+  [fw:ctl] warning: lockstep: step 840: 1 message(s) on /r1/joints did not arrive within 2000 ms; going on without them (this run is not deterministic)
+  ```
+
+- 執行中途才啟動的框，從它看到的第一個 step 起算。
 
 ## 時間
 
