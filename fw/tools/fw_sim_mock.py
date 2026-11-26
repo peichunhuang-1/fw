@@ -320,7 +320,7 @@ class World:
         self.launches = {}    # launch -> {"boxes": set expected, "joined": set, "ns": str}
         self.nodes = {}       # (launch, box) -> [full node name, monotonic time it was last seen]
         self.dones = {}       # (launch, box) -> done message
-        self.ready = set()    # (launch, box) ready for the pending reset
+        self.ready = {}       # (launch, box) ready for the pending reset -> the commands it sent in the epoch (lockstep)
         self.paused = False
         self.resetting = None  # wall time the reset was sent
         self.waited_since = None
@@ -414,7 +414,7 @@ class World:
     def on_status(self, msg):
         m = self.parse(msg, "status")
         if m and m.get("op") == "ready" and m.get("epoch") == self.epoch and self.resetting is not None:
-            self.ready.add((m.get("launch"), m.get("box")))
+            self.ready[(m.get("launch"), m.get("box"))] = m.get("cmds") or {}
 
     def on_done(self, msg):
         m = self.parse(msg, "done")
@@ -526,11 +526,21 @@ class World:
         self.send(self.control_pub, op="reset", epoch=self.epoch)
 
     def finish_reset_if_ready(self):
-        waiting = self.participants() - self.ready
-        if waiting and time.monotonic() - self.resetting < self.args.reset_timeout:
+        waiting = self.participants() - set(self.ready)
+        # lockstep: the commands the boxes sent before they stopped (their stop values) arrive in the epoch they belong
+        # to, not in the next one, where they would count and act (rule 9)
+        sent = {}
+        for cmds in self.ready.values():
+            for topic, n in cmds.items():
+                sent[topic] = sent.get(topic, 0) + n
+        short = {t: n - self.cmd_received.get(t, 0) - self.cmd_offset.get(t, 0) for t, n in sent.items()}
+        short = {t: n for t, n in short.items() if n > 0}
+        if (waiting or short) and time.monotonic() - self.resetting < self.args.reset_timeout:
             return
         if waiting:
             self.log("reset: no ready from " + ", ".join(f"{l}/{b}" for l, b in sorted(waiting)) + "; starting anyway")
+        for topic, n in sorted(short.items()):
+            self.log(f"reset: {n} command(s) on {topic} did not arrive; starting anyway (this run is not deterministic)")
         for i in self.instances:
             i.reset_state()
         self.k, self.t_ns = 0, 0

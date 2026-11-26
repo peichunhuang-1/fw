@@ -1,7 +1,8 @@
 """The sim target's lockstep (sim-protocol.md), with the mock world tools/fw_sim_mock.py: two boxes, the commands of
 one crossing to the other, its actuator writing the world through a device bridge, whose reads come back. The world
 steps only once both boxes are done, so two runs give the same readings, message for message, also when one machine
-is slower and uneven. A reset in lockstep starts the steps over, and nothing is lost on the way. A message the world
+is slower and uneven. A reset in lockstep starts the steps over, and nothing is lost on the way: the actuators' stop
+values arrive before the world starts over (rule 9), not in the next epoch. A message the world
 sent and that never arrives holds its step for step_timeout, is reported lost, and the run goes on.
 
 usage: check_fw_sim_lockstep.py <fw> <fw_container> <build dir> <scratch dir> <source dir>
@@ -140,7 +141,7 @@ def run(tag, reset=False, jitter=False, drop=None):
               "%s: the box reports the lost message:\n%s" % (tag, text["ctl"][-1500:]))
         check("ctl lost {'/r1/joints': 1}" in text["world"], "%s: the world hears of it:\n%s" % (tag, text["world"][-1500:]))
     else:
-        check("lost" not in text["world"] and "did not arrive" not in text["ctl"] + text["plan"],
+        check("lost" not in text["world"] and "did not arrive" not in text["ctl"] + text["plan"] + text["world"],
               "%s: nothing lost:\n%s" % (tag, text["world"][-1500:]))
     check(all(b.returncode == 0 for b in boxes), "%s: orderly stop: %s" % (tag, [b.returncode for b in boxes]))
     return first, after

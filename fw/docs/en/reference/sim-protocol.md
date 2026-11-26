@@ -149,8 +149,8 @@ Before it activates, an fw box checks:
 When the world starts over (the scene is reset, time goes back to its start):
 
 1. The world pauses the physics and publishes `{"proto": 1, "op": "reset", "epoch": e}`, where `e` is the new epoch.
-2. Each box that takes part stops (deactivates): it finishes the data it has received, and its actuators run `SAFE_STOP(deactivate)` as usual, writing their stop values to their devices. Then it publishes `{"proto": 1, "op": "ready", "launch": ..., "box": ..., "epoch": e}`.
-3. The world waits until every box that takes part is ready. The timeout is the world's choice, 10 s suggested; on a timeout it names the boxes that did not answer. Then it resets the scene and the clock, updates `epoch` in `/fw_sim/world`, and publishes `{"proto": 1, "op": "start", "epoch": e}`.
+2. Each box that takes part stops (deactivates): it finishes the data it has received, and its actuators run `SAFE_STOP(deactivate)` as usual, writing their stop values to their devices. Then it publishes `{"proto": 1, "op": "ready", "launch": ..., "box": ..., "epoch": e}`. Under lockstep, ready also carries `"cmds": {"/r1/wheels/cmd": 61}`: the commands the box sent the world in the epoch that ends, counted as done's `cmds` are, its stop values included.
+3. The world waits until every box that takes part is ready. The timeout is the world's choice, 10 s suggested; on a timeout it names the boxes that did not answer. Under lockstep it also waits, within the same timeout, until the commands in ready's `cmds` have all arrived, so that the stop values act in the epoch they belong to instead of being counted and applied in the next one. Then it resets the scene and the clock, updates `epoch` in `/fw_sim/world`, and publishes `{"proto": 1, "op": "start", "epoch": e}`.
 4. Each box activates again when start arrives, and every state is reset by the usual activate rules ([Lifecycle](../concepts/basics.md#lifecycle)). In lockstep, the world then publishes step 0 of the new epoch.
 
 - Between reset and start the world publishes no sensor data, and `/clock` may go back.

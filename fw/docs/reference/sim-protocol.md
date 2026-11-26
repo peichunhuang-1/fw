@@ -149,8 +149,8 @@ fw 的框在 activate 前檢查：
 世界要重新開始（重設場景、時間回到起點）時：
 
 1. 世界暫停物理，發布 `{"proto": 1, "op": "reset", "epoch": e}`，`e` 為新的 epoch。
-2. 每個參與的框停止（deactivate）：處理完已收到的資料，致動者照常 `SAFE_STOP(deactivate)`，把停止值寫進 device。之後發布 `{"proto": 1, "op": "ready", "launch": ..., "box": ..., "epoch": e}`。
-3. 世界等到所有參與的框都 ready（逾時由世界端決定，建議 10 s；逾時時列出沒有回應的框），重設場景與時鐘，更新 `/fw_sim/world` 的 `epoch`，再發布 `{"proto": 1, "op": "start", "epoch": e}`。
+2. 每個參與的框停止（deactivate）：處理完已收到的資料，致動者照常 `SAFE_STOP(deactivate)`，把停止值寫進 device。之後發布 `{"proto": 1, "op": "ready", "launch": ..., "box": ..., "epoch": e}`。lockstep 時 ready 另帶 `"cmds": {"/r1/wheels/cmd": 61}`：這個框在結束的 epoch 裡送往世界的命令數，和 done 的 `cmds` 同樣起算，但包含停止值。
+3. 世界等到所有參與的框都 ready（逾時由世界端決定，建議 10 s；逾時時列出沒有回應的框）。lockstep 時，世界也要等 ready 的 `cmds` 全部到達（同一個逾時），停止值才會在它所屬的 epoch 裡套用，而不是被算進、套用在下一個 epoch。接著重設場景與時鐘，更新 `/fw_sim/world` 的 `epoch`，再發布 `{"proto": 1, "op": "start", "epoch": e}`。
 4. 每個框收到 start 後重新 activate，所有狀態依一般的 activate 規則重設（[生命週期](../concepts/basics.md#生命週期)）。lockstep 時，世界接著發布新 epoch 的第 0 步。
 
 - 在 reset 與 start 之間，世界不發布感測器資料，`/clock` 可以倒退。

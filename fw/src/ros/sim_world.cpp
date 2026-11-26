@@ -13,6 +13,7 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <tuple>
 
 #include <rclcpp/rclcpp.hpp>
 #include <rosgraph_msgs/msg/clock.hpp>
@@ -166,6 +167,10 @@ struct SimWorld::Impl {
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr done_pub;
     std::thread stepper;
     std::atomic<bool> stepping{false};
+    // The box's commands to the world in this epoch, counted from its first step (by ros output, its topic, and the
+    // count then), for ready: the world waits for them before it starts over (sim-protocol.md rule 9)
+    Container* stepped = nullptr;
+    std::vector<std::tuple<std::size_t, std::string, std::uint64_t>> cmd_base;
 
     void on_step(const std::string& text) {
         YAML::Node m;
@@ -362,9 +367,20 @@ void SimWorld::on_control(std::function<void()> wake) {
 
 void SimWorld::ready(std::int64_t epoch) {
     auto& im = *impl_;
+    std::string cmds;  // lockstep: what it sent in the epoch that ends, its actuators' stop values included
+    {
+        std::lock_guard<std::mutex> l(im.mu);
+        if (im.stepped) {
+            const auto f = im.stepped->flow_counts();
+            for (const auto& [index, topic, sent0] : im.cmd_base)
+                if (index < f.ros_out.size())
+                    cmds += (cmds.empty() ? "" : ",") + json_string(topic) + ":" + std::to_string(f.ros_out[index] - sent0);
+        }
+    }
     std_msgs::msg::String m;
     m.data = "{\"proto\":" + std::to_string(kProto) + ",\"op\":\"ready\",\"launch\":" + json_string(im.launch) +
-             ",\"box\":" + json_string(im.box) + ",\"epoch\":" + std::to_string(epoch) + "}";
+             ",\"box\":" + json_string(im.box) + ",\"epoch\":" + std::to_string(epoch) +
+             (im.stepped ? ",\"cmds\":{" + cmds + "}" : std::string()) + "}";
     im.status_pub->publish(m);
 }
 
@@ -396,6 +412,8 @@ void SimWorld::stop_lockstep() {
         im.cv.notify_all();
     }
     im.stepper.join();
+    std::lock_guard<std::mutex> l(im.mu);
+    im.stepped = nullptr;  // the box goes
 }
 
 bool SimWorld::has_step(std::chrono::milliseconds timeout) {
@@ -493,6 +511,10 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
                 }
             for (std::size_t i = 0; i < ro.size(); ++i)
                 if (bridges.count(ro[i].block)) outs.push_back({i, abs(ro[i].topic), i < f.ros_out.size() ? f.ros_out[i] : 0});
+            std::lock_guard<std::mutex> l(mu);
+            stepped = &box;
+            cmd_base.clear();
+            for (const auto& o : outs) cmd_base.emplace_back(o.index, o.topic, o.sent0);
         }
         if (!matched) {  // the world's publishers are known before the first done, so no data of the next step is lost
             const auto end = steady_clock::now() + timeout;
