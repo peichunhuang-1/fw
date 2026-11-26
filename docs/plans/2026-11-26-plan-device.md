@@ -138,7 +138,7 @@ FW_REGISTER_ALGORITHM_CLASS(WheelMotors,
 - `effectors/`、`samplers/` 資料夾。
 - 前期開發，不留相容的別名。ABI 升為 12。
 
-## 3. 待確認
+## 3. 已確認的規則（2026-11-26 使用者同意）
 - **group 的 device 不能被 group 外的 block 直接連到**（§2.4）：這樣讀寫只發生在 group 的執行緒上，順序是確定的。緊急停止接在致動者上，不受這條限制。
 - **致動者和 device 之間不能插沒有 `SAFE_STOP` 的 block**（§2.3）：例如 `fw/Gate` 不能直接接 device。
 - **group 外的寫入**：device 不在 group 內時，寫入發生在 worker 上，與 device 自己的讀取執行緒互斥。這個行為等同原本的「資源加 effector」，應該沒問題。
