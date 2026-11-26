@@ -130,9 +130,11 @@ export class ReplayPanel {
     const blocks = r.blocks.map((b) => b.id).join("\n");
     await r.refresh();
     if (this.follow) r.setCursor(r.end);
+    // The page's init again (the window moved), not its panels': they keep what they were sent, and refreshed()
+    // sends what changed (sending them all again sent each live curve whole, and every frame, at every refresh)
     if (this.#sent) {
       this.#sent = false;
-      this.#sendInit();
+      this.#sendInit(false);
     }
     this.panels?.refreshed();
     if (r.blocks.map((b) => b.id).join("\n") !== blocks) this.#blocksChanged.fire();
@@ -161,7 +163,8 @@ export class ReplayPanel {
     over("toPage", m, () => void this.#webview.postMessage(m));
   }
 
-  #sendInit() {
+  // panels: theirs too (a page that has none of them yet)
+  #sendInit(panels = true) {
     const r = this.replay;
     if (!r || !this.#pageReady || this.#sent) return;
     this.#sent = true;
@@ -170,7 +173,7 @@ export class ReplayPanel {
     this.#post({ ...init, canOpenTree: this.canOpenTree });
     this.#sendCursor();
     this.#sendLive();
-    this.panels?.sendAll();
+    if (panels) this.panels?.sendAll();
   }
 
   reveal() {
