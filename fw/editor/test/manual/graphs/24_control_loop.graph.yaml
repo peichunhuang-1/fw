@@ -1,16 +1,17 @@
-# Expect: no problems. A control-loop group (dashed magenta outline) round the sampler and the effector, inside main;
-# the ticker is outside it. Kind strips: encoder magenta, Arm cyan.
+# Expect: no problems. A control-loop group (dashed magenta outline) round the device and the actuator, inside main;
+# the ticker is outside it. Kind strips: enc cyan (a device), arm bright cyan (an actuator).
 version: 1
 ros_distro: humble
 boxes:
   main:
     blocks:
-      enc: { sampler: encoder }
-      arm: { effector: Arm, watchdog: { joint: 500ms } }
+      enc: { device: Encoder }
+      arm: { algorithm: Arm, watchdog: { joint: 500ms } }
       ticker: { driver: ticker }
       sc: { algorithm: scale }
 edges:
   - enc.angle -> arm.joint
+  - arm.out -> enc.cmd
   - ticker.tick -> sc.x
 groups:
   loop: { period: 5ms, blocks: [enc, arm] }

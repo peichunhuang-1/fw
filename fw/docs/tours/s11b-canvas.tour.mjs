@@ -1,4 +1,4 @@
-// Step 11.5: the box drive, its blocks, resource and ROS input; the wires; New group; Run, the group's and the effector's
+// Step 11.5: the box drive, its blocks and ROS input; the wires; New group; Run, the group's, the actuator's and the device's
 // details, and the emergency stop from ROS
 import { PROJECT, inContainer, shot, waitRemote, guarded, openGraph, only, canvas, drop, connectUri, wire, layout, fit, save, problems, dump, cx, code, palette, details, answer, quickTitle, frameWith } from './lib.mjs';
 import fs from 'node:fs';
@@ -18,26 +18,26 @@ export default {
     await only(D, 'nav.graph.yaml');
     let f = await canvas(D);
     await layout(D, f);
-    // 1. the box, its blocks, its resource and the ROS input; a rerun after a failure later on starts at 3
+    // 1. the box, its blocks and the ROS input; a rerun after a failure later on starts at 3
     if (!(await f.locator('[data-box="drive"]').count())) {
     await D.click(f.locator('#new-box'));
     await D.wait(1);
     await answer(D, 'drive');
     await D.wait(1.5);
     console.log('box drive on the canvas', await f.locator('[data-box="drive"]').count());
-    for (const [item, name, asks] of [['wheel_encoder', 'encoder', []], ['SpeedPid', 'speed', []], ['WheelMotors', 'motors', []],
-      ['ekf_nav/Motors', 'motor_bus', []], ['estop_in', 'estop', ['/nav/estop']]]) {
+    for (const [item, name, asks] of [['WheelBus', 'wheels', []], ['SpeedPid', 'speed', []], ['WheelMotors', 'motors', []],
+      ['estop_in', 'estop', ['/nav/estop']]]) {
       await layout(D, f);
       await drop(D, f, item, 'drive', name, { asks });
     }
     // 2. the wires
     await layout(D, f);
-    for (const [a, b] of [['motor_bus', 'encoder.motors'], ['motor_bus', 'motors.motors'], ['encoder.speeds', 'speed.speeds'], ['speed.cmd', 'motors.cmd'],
+    for (const [a, b] of [['wheels.speeds', 'speed.speeds'], ['speed.cmd', 'motors.cmd'], ['motors.out', 'wheels.cmd'],
       ['mission.cmd', 'speed.target'], ['estop.stop', 'motors.estop']]) {
       await wire(D, f, a, b);
       await layout(D, f);
     }
-    for (const p of ['encoder.params', 'speed.params', 'motors.params']) {
+    for (const p of ['wheels.params', 'speed.params', 'motors.params']) {
       await connectUri(D, f, p, 'config://drive.yaml');
       await layout(D, f);
     }
@@ -48,9 +48,9 @@ export default {
     await select(D, f, ['speed', 'motors']);
     await D.click(f.locator('#new-group'));
     await D.wait(1.5);
-    console.log('without the sampler', await f.locator('#edit-error').allInnerTexts(), '| open:', await quickTitle(D));
-    await shot(D, 's11b-a-no-sampler');
-    await select(D, f, ['encoder', 'speed', 'motors']);
+    console.log('without the device', await f.locator('#edit-error').allInnerTexts(), '| open:', await quickTitle(D));
+    await shot(D, 's11b-a-no-device');
+    await select(D, f, ['wheels', 'speed', 'motors']);
     await D.click(f.locator('#new-group'));
     await D.wait(1.2);
     await answer(D, 'drive_loop');
@@ -67,7 +67,7 @@ export default {
     await D.wait(3);
     await layout(D, f);
     console.log('problems', await problems(f), await f.locator('.banner').allInnerTexts());
-    console.log(fs.readFileSync(`${PROJECT}/graphs/nav.graph.yaml`, 'utf8').split('\n').filter((l) => /cores|drive|encoder|speed\.|motor|estop|groups:/.test(l)).join('\n'));
+    console.log(fs.readFileSync(`${PROJECT}/graphs/nav.graph.yaml`, 'utf8').split('\n').filter((l) => /cores|drive|wheels|speed\.|motor|estop|groups:/.test(l)).join('\n'));
     console.log(cx('fw check graphs/nav.graph.yaml 2>&1 | tail -4'));
     // The box drive close up, its group's outline around the three
     await palette(D, 'View: Close Primary Side Bar');  // closed whatever a run that failed left it as
@@ -82,7 +82,7 @@ export default {
     console.log('drive box at', box, 'frame', frame);
     await shot(D, 's11b-c-group');
 
-    // Run: the group's cycles, the effector's state, then /nav/estop
+    // Run: the group's cycles, the actuator's and the device's state, then /nav/estop
     await D.click(f.locator('#run'));
     await D.wait(18);
     await palette(D, 'View: Close Panel');
@@ -102,7 +102,9 @@ export default {
     await D.wait(2);
     await fit(D, g);
     console.log('motors details', (await details(D, g, 'motors')).slice(0, 400));
-    await shot(D, 's11b-d-motors-drives');
+    await shot(D, 's11b-d-motors');
+    console.log('wheels details', (await details(D, g, 'wheels')).slice(0, 400));
+    await shot(D, 's11b-e-wheels-opened');
     console.log(cx('timeout 10 ros2 topic pub --once /nav/estop std_msgs/msg/Bool "{data: true}" 2>&1 | tail -2'));
     await D.wait(4);
     await dump(D, f, ['.box-head']);

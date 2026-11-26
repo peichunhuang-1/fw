@@ -77,20 +77,20 @@ const STAGES = {
   // The control loop (step 11): the group drive_loop folded into one node, its ports the ones joined outside it
   "11-control-loop": {
     file: "ui-canvas-stage11.png",
-    added: ["encoder", "speed", "motors", "estop", "motor_bus"], also: ["mission"], uris: [],
+    added: ["wheels", "speed", "motors", "estop"], also: ["mission"], uris: [],
     hide: {},
     topics: ["stop"],
     // The group's node is where its blocks' corner is; what it is joined to, to its left
-    at: { mission: [0, 20], motor_bus: [420, 200], estop: [420, 400], encoder: [760, 220], speed: [1080, 60], motors: [1400, 60] },
+    at: { mission: [0, 20], estop: [420, 200], wheels: [760, 40], speed: [1080, 40], motors: [1400, 40] },
   },
   // The same in the group's own tab (double-click its node): its blocks, the lines between them, and on the outline's
   // sides the ports its node shows
   "11-group-tab": {
     file: "ui-canvas-stage11-group.png", group: "drive_loop", autoLayout: true,
-    added: ["encoder", "speed", "motors", "estop", "motor_bus"], also: ["mission"], uris: [],
+    added: ["wheels", "speed", "motors", "estop"], also: ["mission"], uris: [],
     hide: {},
     topics: ["stop"],
-    at: { mission: [0, 20], encoder: [380, 200], speed: [700, 60], motors: [1020, 60], motor_bus: [380, 430], estop: [1020, 400] },
+    at: { mission: [0, 20], wheels: [380, 200], speed: [700, 60], motors: [1020, 60], estop: [1020, 400] },
   },
 };
 

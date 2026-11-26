@@ -17,8 +17,9 @@ export interface BoxStatsJson {
   taps: { block: string; port: string; record: boolean; publish: boolean }[];
   resources: { name: string; reads: number; writes: number; version: number; wait: Latency; hold: Latency }[];
   trees?: TreeStatsJson[];  // behavior blocks (§4.13); none from an fw before M8
-  // effectors (§4.7); none from an fw before them. safe_stops by StopReason
-  effectors?: { block: string; drives: boolean; latched: boolean; safe_stops: Record<string, number>; suppressed: number; watchdog_trips: number }[];
+  // actuators and devices (§4.7); none from an fw before them. safe_stops by StopReason
+  actuators?: { block: string; latched: boolean; safe_stops: Record<string, number>; latched_commands: number; watchdog_trips: number }[];
+  devices?: { block: string; drives: boolean; writes: number; write_errors: number; reads: number; read_errors: number; suppressed: number }[];
   // control-loop groups (§4.3 groups); none from an fw before them
   groups?: { name: string; period_ns: number; cycles: number; late_starts: number; overruns: number; skipped: number; aborted: number; start_delay: Latency; cycle_time: Latency }[];
 }

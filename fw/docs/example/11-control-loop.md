@@ -80,25 +80,25 @@ fw scaffold SpeedPid --kind algorithm --class --input speeds=ekf_nav/WheelSpeeds
 
 ## 11.4 馬達：致動者
 
-**New block…**，種類 `actuator`，名稱 `WheelMotors`：
+**New block…**，種類 `algorithm`，名稱 `WheelMotors`。它寫 device，所以送給 device 的值用「Add an output to a device」加入，之後選單才出現緊急停止的輸入，Done 之後問 watchdog：
 
 | 問題 | 回答 |
 |---|---|
 | Add parameters | `ekf_nav::DriveParams` |
 | Add an input | `cmd`：`ekf_nav/WheelSpeeds` |
-| Add an output（送給 device 的值） | `out`：`ekf_nav/MotorCommand` |
+| Add an output to a device | `out`：`ekf_nav/MotorCommand` |
 | Add an emergency input | `estop`：`std_msgs/msg/Bool` |
 | How long without a command on cmd before it stops | `50ms` |
 
 ![Done 之後詢問 cmd 的 watchdog：多久沒有命令就停止；留空則不設](../img/ui-wizard-watchdog.png)
 
 ```bash
-fw scaffold WheelMotors --kind actuator --input params=ekf_nav::DriveParams:latest \
-    --input cmd=ekf_nav/WheelSpeeds --output out=ekf_nav/MotorCommand \
+fw scaffold WheelMotors --kind algorithm --input params=ekf_nav::DriveParams:latest \
+    --input cmd=ekf_nav/WheelSpeeds --output out=ekf_nav/MotorCommand:device \
     --emergency estop=std_msgs/msg/Bool --watchdog cmd=50ms
 ```
 
-致動者是 algorithm class，檔案寫在 `algorithms/WheelMotors/`。骨架有三個函式：命令的 `on_cmd`、緊急停止的 `on_estop`（回傳 `true` 即停止），以及**必填**的 `safe_stop`。`on_cmd` 與 `safe_stop` 都只是送出一個值，由連線送到 `WheelBus`：
+致動者就是寫 device 的 algorithm，一律是 class，檔案寫在 `algorithms/WheelMotors/`。骨架有三個函式：命令的 `on_cmd`、緊急停止的 `on_estop`（回傳 `true` 即停止），以及**必填**的 `safe_stop`。`on_cmd` 與 `safe_stop` 都只是送出一個值，由連線送到 `WheelBus`：
 
 ```cpp
 void on_cmd(const ekf_nav::WheelSpeeds& cmd, const ekf_nav::DriveParams& p, fw::Optional<ekf_nav::MotorCommand>& out) {

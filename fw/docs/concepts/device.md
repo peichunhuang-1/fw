@@ -122,7 +122,7 @@ edges:
 - 直接連到 device 寫通道的 block 必須有 `SAFE_STOP`，而且 `SAFE_STOP` 要 EMITS 那個輸出。中間不能插沒有 `SAFE_STOP` 的 block（例如 `fw/Gate`）
 - 寫 device 的 block 必須和 device 在同一個框
 
-`fw scaffold wheel_bus --kind device --input params=demo/BusParams:latest --input cmd=demo/MotorCommand --output speeds=demo/WheelSpeeds --period 10ms` 與 `fw scaffold wheel_motors --kind actuator --input cmd=demo/WheelSpeeds --output out=demo/MotorCommand --emergency estop=std_msgs/msg/Bool --watchdog cmd=200ms` 產生上面兩個骨架（[開發工具](../reference/tools.md)）。
+`fw scaffold wheel_bus --kind device --input params=demo/BusParams:latest --input cmd=demo/MotorCommand --output speeds=demo/WheelSpeeds --period 10ms` 與 `fw scaffold wheel_motors --kind algorithm --input cmd=demo/WheelSpeeds --output out=demo/MotorCommand:device --emergency estop=std_msgs/msg/Bool --watchdog cmd=200ms` 產生上面兩個骨架（[開發工具](../reference/tools.md)）。
 
 ## SAFE_STOP
 

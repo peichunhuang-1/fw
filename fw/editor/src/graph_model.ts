@@ -7,7 +7,7 @@ import { FILE_RESOURCE } from "./manifest";
 import type { Manifest, ManifestBlock } from "./manifest";
 import type { GraphBlock, GraphEdge, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, PortRole } from "./protocol";
 
-const KINDS = ["algorithm", "driver", "effector", "sampler", "ros", "transport", "tree"];
+const KINDS = ["algorithm", "driver", "device", "ros", "transport", "tree"];
 export const TREE_STATUS = "fw/BtStatus";  // what a behavior block's built-in status output carries (§4.13)
 const COLUMN = 300;
 const ROW_GAP = 40;
@@ -76,7 +76,7 @@ export function treePortsOf(info: TreeInfo | undefined): { inputs: GraphPort[]; 
   };
 }
 
-// An effector's watchdogs (§4.7): the registered WATCHDOGs, as the graph's watchdog: overrides or adds them
+// An actuator's watchdogs (§4.7): the registered WATCHDOGs, as the graph's watchdog: overrides or adds them
 function watchdogsOf(m: ManifestBlock | undefined, graph: unknown): { port: string; time: string }[] {
   const out = new Map<string, string>();
   for (const p of m?.inputs ?? [])
@@ -138,9 +138,11 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
         reentrant: inManifest?.options?.reentrant === true,
         onError: isMap(b) && b.on_error != null ? String(b.on_error) : null,
         restartBackoff: isMap(b) && b.restart_backoff != null ? String(b.restart_backoff) : null,
-        canRestart: (kind === "algorithm" || kind === "driver" || kind === "effector" || kind === "sampler" || kind === "tree") &&
+        canRestart: (kind === "algorithm" || kind === "driver" || kind === "device" || kind === "tree") &&
           inManifest?.options?.restart_process !== true,
-        watchdogs: kind === "effector" ? watchdogsOf(inManifest, isMap(b) ? b.watchdog : undefined) : [],
+        actuator: kind === "algorithm" && (inManifest?.handlers ?? []).some((h) => h.kind === "safe_stop"),
+        watchdogs: kind === "algorithm" && (inManifest?.handlers ?? []).some((h) => h.kind === "safe_stop")
+          ? watchdogsOf(inManifest, isMap(b) ? b.watchdog : undefined) : [],
         actuate: isMap(b) && typeof b.actuate === "boolean" ? b.actuate : null,
         x: 0,
         y: 0,

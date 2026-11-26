@@ -624,7 +624,7 @@ export function moveToBox(text: string, names: string[], box: string): EditResul
 
 // ---- Replacing ----
 
-const BLOCK_KINDS = ["algorithm", "driver", "effector", "sampler", "ros", "transport", "tree"];
+const BLOCK_KINDS = ["algorithm", "driver", "device", "ros", "transport", "tree"];
 
 // The line's kind and type, nothing else: the name and the other keys stay, and fw check says which no longer fit (§4.9)
 export function replaceBlock(text: string, name: string, kind: string, type: string): EditResult {

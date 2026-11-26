@@ -1,4 +1,4 @@
-// Step 11.1-11.4: DriveParams, the sampler wheel_encoder, the algorithm SpeedPid and the effector WheelMotors by the wizards
+// Step 11.1-11.4: DriveParams, the device WheelBus, and the algorithms SpeedPid and WheelMotors (which writes the device) by the wizards
 import { S, inContainer, shot, waitRemote, guarded, openGraph, newBlock, newStruct, answer, params, port, build, toasts, clearToasts, quickTitle, paletteItems, code, cx } from './lib.mjs';
 const said = async (D, what) => { await D.wait(3); console.log(what, (await toasts(D)).join(' ').replace(/\n/g, ' ').slice(0, 260), '| open:', await quickTitle(D)); await clearToasts(D); };
 // The question alone, as the tutorial's other wizard figures are: the quick input's box
@@ -18,21 +18,17 @@ export default {
     f = await openGraph(D);
     console.log('built', await build(D, f));
 
-    // 11.2 the sampler
-    await newBlock(D, f, 'sampler', 'wheel_encoder');
+    // 11.2 the device: what it reads, what it is written, how often it reads outside a group
+    await newBlock(D, f, 'device', 'WheelBus');
     await params(D, 'ekf_nav::DriveParams');
-    await port(D, 'Add a resource', 'motors', 'ekf_nav/Motors');
     await port(D, 'Add an output', 'speeds', 'ekf_nav/WheelSpeeds');
+    await port(D, 'Add an input', 'cmd', 'ekf_nav/MotorCommand');
     await answer(D, 'Done');
-    console.log('access?', (await quickTitle(D)).slice(0, 60));
-    await answer(D, 'write');
     console.log('period?', (await quickTitle(D)).slice(0, 110));
     await D.wait(0.5);
-    await question(D, 's11a-a-sampler-period');
+    await question(D, 's11a-a-device-period');
     await answer(D, '');
-    console.log('form?', (await quickTitle(D)).slice(0, 60));
-    await answer(D, 'a function');
-    await said(D, 'wheel_encoder');
+    await said(D, 'WheelBus');
 
     // 11.3 the speed controller
     await newBlock(D, f, 'algorithm', 'SpeedPid');
@@ -48,13 +44,14 @@ export default {
     await answer(D, 'a class');
     await said(D, 'SpeedPid');
 
-    // 11.4 the effector: its ports offer an emergency input, and a command's watchdog is asked
-    await newBlock(D, f, 'effector', 'WheelMotors');
+    // 11.4 an algorithm that writes a device: an output to a device, after which an emergency input is offered, and a
+    // command's watchdog is asked
+    await newBlock(D, f, 'algorithm', 'WheelMotors');
     await params(D, 'ekf_nav::DriveParams');
-    await port(D, 'Add a resource', 'motors', 'ekf_nav/Motors');
     await port(D, 'Add an input', 'cmd', 'ekf_nav/WheelSpeeds');
+    await port(D, 'Add an output to a device', 'out', 'ekf_nav/MotorCommand');
     await D.wait(0.5);
-    await question(D, 's11a-b-effector-ports');
+    await question(D, 's11a-b-actuator-ports');
     await port(D, 'Add an emergency input', 'estop', 'std_msgs/msg/Bool');
     await answer(D, 'Done');
     console.log('watchdog?', (await quickTitle(D)).slice(0, 110));
@@ -63,15 +60,13 @@ export default {
     await question(D, 's11a-c-watchdog');
     await D.key('Enter');
     await D.wait(1.2);
-    console.log('access?', (await quickTitle(D)).slice(0, 60));
-    await answer(D, 'write');
     await said(D, 'WheelMotors');
-    console.log(cx('ls samplers/wheel_encoder effectors/WheelMotors algorithms/SpeedPid; grep -n std_msgs CMakeLists.txt package.xml'));
+    console.log(cx('ls devices/WheelBus algorithms/WheelMotors algorithms/SpeedPid; grep -n std_msgs CMakeLists.txt package.xml'));
 
     code('s11b');
     f = await openGraph(D);
     console.log('built', await build(D, f));
-    console.log('palette', (await paletteItems(f)).filter((i) => /wheel_encoder|SpeedPid|WheelMotors|estop_in|Motors/.test(i)));
+    console.log('palette', (await paletteItems(f)).filter((i) => /WheelBus|SpeedPid|WheelMotors|estop_in/.test(i)));
     await shot(D, 's11a-d-built');
   })
 };

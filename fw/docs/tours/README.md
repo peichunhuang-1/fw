@@ -44,8 +44,8 @@
 | `s08a`–`s08d` | 8 | 樹檔、葉節點的問答、在樹分頁畫出 `dock`、behavior block、`Chaos`、綁定執行中的樹 | `ui-tree-control`、`ui-tree-data`、`ui-tree-live` |
 | `s09` | 9 | 選項、詳情面板、參數面板、崩潰清單 | `ui-canvas-full`、`ui-run-details`、`ui-params-panel`、`ui-crash-list` |
 | `s10a` | 10 | viewer 的回放、曲線、**Open tree**、即時面板 | `ui-viewer-replay`、`ui-viewer-plot`、`ui-tree-replay`、`ui-viewer-live` |
-| `s11a` | 11 | `DriveParams`、sampler、`SpeedPid` 與 effector 的問答（緊急輸入、watchdog） | `s11a-b-effector-ports`、`s11a-c-watchdog`（即 `ui-wizard-effector`、`ui-wizard-watchdog`） |
-| `s11b` | 11 | 框 `drive`、資源與 ROS 輸入、拉線、**New group**（先示範沒有 sampler 時的說明）、Run、group 與 effector 的詳情、`/nav/estop` | `ui-run-group`、`ui-run-estop` |
+| `s11a` | 11 | `DriveParams`、device `WheelBus`、`SpeedPid` 與致動者 `WheelMotors` 的問答（緊急輸入、watchdog） | `s11a-c-watchdog`（即 `ui-wizard-watchdog`） |
+| `s11b` | 11 | 框 `drive`、ROS 輸入、拉線、**New group**（先示範沒有會讀的 device 時的說明）、Run、group、致動者與 device 的詳情、`/nav/estop` | `ui-run-group`、`ui-run-estop` |
 
 截圖在 `work/ui/shots/`；`ui-` 開頭的直接複製到 `fw/docs/img/`。
 
@@ -57,7 +57,7 @@
 ./canvas.sh              # 六張全部；也可以只做一張：./canvas.sh 07-pose-graph
 ```
 
-第 11 步用到 effector 與 sampler：基底映像裡的 fw 要是有它們的版本（`build_base.sh` 重建）。也可以不經 `canvas.sh`，以自己建置的 fw 建置範例專案，取得 `fw manifest` 與 `fw check --json graphs/nav_live.graph.yaml` 的輸出後直接執行 `node canvas.mjs <manifest.json> <check.json> 11-control-loop`（需先 `npm install --no-save playwright` 並 `npx playwright install chromium`）。
+第 11 步用到 device 與致動者：基底映像裡的 fw 要是有它們的版本（`build_base.sh` 重建）。也可以不經 `canvas.sh`，以自己建置的 fw 建置範例專案，取得 `fw manifest` 與 `fw check --json graphs/nav_live.graph.yaml` 的輸出後直接執行 `node canvas.mjs <manifest.json> <check.json> 11-control-loop`（需先 `npm install --no-save playwright` 並 `npx playwright install chromium`）。
 
 它在一次性的容器裡建置 `fw/examples/ekf_nav` 的副本，取得 `fw manifest` 與 `fw check`（畫布顯示埠與樹的介面所需），再由 `canvas.mjs` 把 `fw/editor/webview` 的真正頁面載入無介面的 Chromium，以擴充功能傳給它的同樣訊息餵入圖，截下畫布。字型與顏色是 VS Code 預設的 Light Modern；沒有 VS Code，也不需要先跑完前面的腳本。
 

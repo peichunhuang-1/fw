@@ -236,7 +236,7 @@ function Block({ id, selected, data: { block } }: NodeProps<BlockNode>) {
   const root = tree ? treeRootLive(live, block.id, block.box) : null;  // S6e E3
   return (
     <div
-      className={`block${block.kind ? ` block-kind-${block.kind}` : ""}${block.missing ? " block-missing" : ""}${tree ? " block-tree" : ""}${root ? ` block-live block-live-${root.status}` : ""}${markClass(marks)}`}
+      className={`block${block.kind ? ` block-kind-${block.kind}` : ""}${block.actuator ? " block-actuator" : ""}${block.missing ? " block-missing" : ""}${tree ? " block-tree" : ""}${root ? ` block-live block-live-${root.status}` : ""}${markClass(marks)}`}
       data-root={root?.status}
       title={block.missing ? `${block.type} is not in the manifest: is it built?` : tree ? "Double-click to open the tree"
         : block.kind === "ros" ? "Double-click: bind the topics its code added, or open source. Right-click: ROS topics…"
@@ -1054,25 +1054,44 @@ function OnErrorChoice({ block }: { block: GraphBlock }) {
   );
 }
 
-// An effector (§4.7): its watchdogs, its emergency input and whether it drives here; while it runs, its stops
-function EffectorDetails({ block }: { block: GraphBlock }) {
-  const e = useContext(LiveContext).get(block.box)?.now.stats.effectors?.find((x) => x.block === block.id);
+// An actuator (§4.7): its watchdogs and its emergency input; while it runs, its stops
+function ActuatorDetails({ block }: { block: GraphBlock }) {
+  const e = useContext(LiveContext).get(block.box)?.now.stats.actuators?.find((x) => x.block === block.id);
   const emergency = block.handlers.filter((h) => h.emergency).flatMap((h) => h.triggers);
   const stops = e ? Object.entries(e.safe_stops).filter(([, n]) => n > 0).map(([why, n]) => `${why} ${n}`) : [];
   return (
-    <div id="details-effector" className="details-live">
+    <div id="details-actuator" className="details-live">
+      <div className="stat-row"><span className="details-key">actuator</span> SAFE_STOP sends its devices the stop values</div>
       <div className="stat-row">
         <span className="details-key">watchdog</span>{" "}
         {block.watchdogs.length === 0 ? "none" : block.watchdogs.map((w) => `${w.port} ${w.time === "0" ? "off" : w.time}`).join(", ")}
       </div>
       {emergency.length > 0 && <div className="stat-row"><span className="details-key">emergency</span> {emergency.join(", ")}</div>}
-      {block.actuate !== null && <div className="stat-row"><span className="details-key">actuate</span> {String(block.actuate)}</div>}
       {e && (
         <>
-          <div className="stat-row" id="details-effector-state">
-            {e.drives ? (e.latched ? "latched by an emergency stop: commands wait for the next activate" : "drives") : "does not drive here (a replay or a job)"}
+          {e.latched && <div className="stat-row" id="details-actuator-state">latched by an emergency stop: commands wait for the next activate</div>}
+          <div className="stat-note">safe stops: {stops.length === 0 ? "none" : stops.join(", ")} · watchdog trips {e.watchdog_trips} · not handled {e.latched_commands}</div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// A device (§4.7): whether it is opened here; while it runs, what it wrote and read
+function DeviceDetails({ block }: { block: GraphBlock }) {
+  const d = useContext(LiveContext).get(block.box)?.now.stats.devices?.find((x) => x.block === block.id);
+  return (
+    <div id="details-device" className="details-live">
+      {block.actuate !== null && <div className="stat-row"><span className="details-key">actuate</span> {String(block.actuate)}</div>}
+      {d && (
+        <>
+          <div className="stat-row" id="details-device-state">
+            {d.drives ? "opened" : "not opened here (a replay or a job): what it is sent is counted, not written"}
           </div>
-          <div className="stat-note">safe stops: {stops.length === 0 ? "none" : stops.join(", ")} · watchdog trips {e.watchdog_trips} · not handled {e.suppressed}</div>
+          <div className="stat-note">
+            writes {d.writes}{d.write_errors > 0 ? ` (${d.write_errors} failed)` : ""} · reads {d.reads}
+            {d.read_errors > 0 ? ` (${d.read_errors} failed)` : ""}{d.suppressed > 0 ? ` · not written ${d.suppressed}` : ""}
+          </div>
         </>
       )}
     </div>
@@ -1102,7 +1121,8 @@ function Details({ block }: { block: GraphBlock }) {
         {block.reentrant && <span> · reentrant</span>}
       </div>
       {block.kind !== "transport" && <OnErrorChoice block={block} />}
-      {block.kind === "effector" && <EffectorDetails block={block} />}
+      {block.actuator && <ActuatorDetails block={block} />}
+      {block.kind === "device" && <DeviceDetails block={block} />}
       <BlockGroup block={block} />
       <BlockNumbers block={block} />
       <BlockFileTaps block={block} />
@@ -1468,7 +1488,7 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
                   onClick={() => host.postMessage({ type: "build" })}>Build</button>
           {focus === null && <button id="new-box" className="tool" onClick={() => host.postMessage({ type: "newBox" })}>New box</button>}
           {focus === null && <button id="new-group" className="tool" disabled={selectedBlocks.length === 0}
-                  title={selectedBlocks.length === 0 ? "Select the samplers and blocks of a control loop first" : "A control-loop group of the selected blocks: one after the other, once per period, on its own thread"}
+                  title={selectedBlocks.length === 0 ? "Select the devices and blocks of a control loop first" : "A control-loop group of the selected blocks: one after the other, once per period, on its own thread"}
                   onClick={() => host.postMessage({ type: "newGroup", nodes: selectedBlocks })}>New group</button>}
           <button id="auto-layout" className="tool" title={focus === null ? "Place every node again, ignoring where it is now" : "Place this group's blocks again; the group stays where it is in the graph"} onClick={() => {
             setLayoutError(null);

@@ -9,6 +9,7 @@ export interface WiredPort {
   side: "in" | "out";
   types: string[];  // what it must carry as far as is known: its own type, or else what its edges' other ends have
   resource: boolean;  // connected from a resource: a resource port, not an input
+  device: boolean;    // an output connected to a device: what the device writes (§4.7)
 }
 
 const concrete = (p: GraphPort | undefined): string[] => (p?.type && !p.generic ? [p.type] : []);
@@ -20,7 +21,7 @@ export function wiredPorts(graph: GraphView, id: string): WiredPort[] {
     const key = `${side}\0${name}`;
     const found = out.get(key);
     if (found) return found;
-    const fresh = { name, side, types: [], resource: false, own };
+    const fresh = { name, side, types: [], resource: false, device: false, own };
     out.set(key, fresh);
     return fresh;
   };
@@ -40,7 +41,9 @@ export function wiredPorts(graph: GraphView, id: string): WiredPort[] {
     }
     if (e.source === id && e.sourcePort !== null) {
       const w = entry(e.sourcePort, "out", concrete(block?.outputs.find((p) => p.name === e.sourcePort)));
-      add(w, concrete(graph.blocks.find((b) => b.id === e.target)?.inputs.find((p) => p.name === e.targetPort)));
+      const to = graph.blocks.find((b) => b.id === e.target);
+      add(w, concrete(to?.inputs.find((p) => p.name === e.targetPort)));
+      if (to?.kind === "device") w.device = true;
     }
   }
   return [...out.values()].map(({ own, ...w }) => (own.length > 0 ? { ...w, types: own } : w));
@@ -89,12 +92,14 @@ export function replaceCandidates(graph: GraphView, manifest: Manifest, id: stri
   return [...all.filter((c) => c.why === null), ...all.filter((c) => c.why !== null)];
 }
 
-// Only a type it can be sure of: a call's "request -> response" is not one port type
+// Only a type it can be sure of: a call's "request -> response" is not one port type. An algorithm's output wired to a
+// device is what the device writes, so its file has SAFE_STOP (§4.7).
 export function scaffoldArgs(graph: GraphView, block: GraphBlock): string[] {
   const args = ["scaffold", block.type, "--kind", block.kind];
   for (const w of wiredPorts(graph, block.id)) {
     const sure = w.types.length === 1 && !w.types[0].includes(" -> ");
-    args.push(w.resource ? "--resource" : w.side === "in" ? "--input" : "--output", sure ? `${w.name}=${w.types[0]}` : w.name);
+    const writes = block.kind === "algorithm" && w.side === "out" && w.device ? ":device" : "";
+    args.push(w.resource ? "--resource" : w.side === "in" ? "--input" : "--output", (sure ? `${w.name}=${w.types[0]}` : w.name) + writes);
   }
   return args;
 }

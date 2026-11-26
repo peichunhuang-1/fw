@@ -80,25 +80,25 @@ Make `target` an `fw::Optional`: before the mission sends a command, the robot s
 
 ## 11.4 The motors: an actuator
 
-**New block…**, kind `actuator`, name `WheelMotors`:
+**New block…**, kind `algorithm`, name `WheelMotors`. It writes a device, so what it sends the device is added with "Add an output to a device"; after that the menu offers an emergency input, and after Done the watchdog is asked:
 
 | Question | Answer |
 |---|---|
 | Add parameters | `ekf_nav::DriveParams` |
 | Add an input | `cmd`: `ekf_nav/WheelSpeeds` |
-| Add an output (what it sends the device) | `out`: `ekf_nav/MotorCommand` |
+| Add an output to a device | `out`: `ekf_nav/MotorCommand` |
 | Add an emergency input | `estop`: `std_msgs/msg/Bool` |
 | How long without a command on cmd before it stops | `50ms` |
 
 ![After Done, cmd's watchdog is asked: how long without a command before it stops; empty sets none](../../img/ui-wizard-watchdog.png)
 
 ```bash
-fw scaffold WheelMotors --kind actuator --input params=ekf_nav::DriveParams:latest \
-    --input cmd=ekf_nav/WheelSpeeds --output out=ekf_nav/MotorCommand \
+fw scaffold WheelMotors --kind algorithm --input params=ekf_nav::DriveParams:latest \
+    --input cmd=ekf_nav/WheelSpeeds --output out=ekf_nav/MotorCommand:device \
     --emergency estop=std_msgs/msg/Bool --watchdog cmd=50ms
 ```
 
-An actuator is an algorithm class; the file is written in `algorithms/WheelMotors/`. The skeleton has three functions: `on_cmd` for the commands, `on_estop` for the emergency stop (returning `true` stops it), and the **required** `safe_stop`. `on_cmd` and `safe_stop` each just send a value, which the connection takes to `WheelBus`:
+An actuator is just an algorithm that writes a device, always a class; the file is written in `algorithms/WheelMotors/`. The skeleton has three functions: `on_cmd` for the commands, `on_estop` for the emergency stop (returning `true` stops it), and the **required** `safe_stop`. `on_cmd` and `safe_stop` each just send a value, which the connection takes to `WheelBus`:
 
 ```cpp
 void on_cmd(const ekf_nav::WheelSpeeds& cmd, const ekf_nav::DriveParams& p, fw::Optional<ekf_nav::MotorCommand>& out) {

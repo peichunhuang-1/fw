@@ -26,14 +26,14 @@ export interface GraphHandler {
   emits: string[];
   calls: string[];
   resources: string[];
-  emergency: boolean;  // an effector's ON_EMERGENCY (§4.7)
+  emergency: boolean;  // an actuator's ON_EMERGENCY (§4.7)
 }
 
 export interface GraphBlock {
   id: string;
   label: string;
   box: string;
-  kind: string;  // algorithm, driver, ros, transport, tree
+  kind: string;  // algorithm, driver, device, ros, transport, tree
   type: string;  // the name after the kind, e.g. fw/Gate; a tree's file, relative to graphs/
   source?: { file: string; line: number; package?: string } | null;
   missing: boolean;  // the manifest was read and does not have this block
@@ -44,11 +44,12 @@ export interface GraphBlock {
   reentrant: boolean;
   onError: string | null;  // as the file writes it; null: not written, so report
   restartBackoff: string | null;
-  canRestart: boolean;  // an algorithm, driver or tree without RESTART_PROCESS: one the framework can rebuild in place
-  // An effector (§4.7): each command port's watchdog as it applies (the graph's watchdog:, else its WATCHDOG; "0": off),
-  // and the graph's actuate: (null: not written)
+  canRestart: boolean;  // an algorithm, driver, device or tree without RESTART_PROCESS: one the framework can rebuild in place
+  // An actuator (§4.7): an algorithm with SAFE_STOP; each command port's watchdog as it applies (the graph's watchdog:,
+  // else its WATCHDOG; "0": off)
+  actuator: boolean;
   watchdogs: { port: string; time: string }[];
-  actuate: boolean | null;
+  actuate: boolean | null;  // a device's actuate: (null: not written)
   x: number;
   y: number;
 }

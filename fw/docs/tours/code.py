@@ -327,9 +327,9 @@ def s11a():  # 11.1 the ranges and the file, the hand-written types
 
 
 def s11b():  # 11.2-11.4 the three bodies, the emergency stop's ROS input
-    copy("samplers/wheel_encoder/wheel_encoder.cpp", "algorithms/SpeedPid/SpeedPid.cpp", "effectors/WheelMotors/WheelMotors.cpp")
-    printed_in(11, "void wheel_encoder(", "samplers/wheel_encoder/wheel_encoder.cpp")
-    printed_in(11, "void on_cmd(", "effectors/WheelMotors/WheelMotors.cpp")
+    copy("devices/WheelBus/WheelBus.cpp", "algorithms/SpeedPid/SpeedPid.cpp", "algorithms/WheelMotors/WheelMotors.cpp")
+    printed_in(11, "class WheelBus {", "devices/WheelBus/WheelBus.cpp")
+    printed_in(11, "void on_cmd(", "algorithms/WheelMotors/WheelMotors.cpp")
     before(ROS, "#include <std_srvs/srv/trigger.hpp>", "#include <std_msgs/msg/bool.hpp>\n")
     with open(PROJECT / ROS, "a") as f:
         f.write(block(11, "FW_REGISTER_ROS_INPUT(estop_in,"))

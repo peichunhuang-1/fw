@@ -44,7 +44,7 @@ export function foldGroups(graph: GraphView, exposed: Record<string, string[]> =
     folded.push({
       id: LOOP_ID + g.id, label: g.id, box: members[0].box, kind: "loop", type: g.period ?? "no period", source: null, missing: false,
       inputs: ports(false), outputs: ports(true), handlers: [], threads: null, reentrant: false, onError: null, restartBackoff: null,
-      canRestart: false, watchdogs: [], actuate: null,
+      canRestart: false, actuator: false, watchdogs: [], actuate: null,
       x: Math.min(...members.map((b) => b.x)), y: Math.min(...members.map((b) => b.y)),
     });
   }

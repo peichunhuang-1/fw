@@ -122,7 +122,7 @@ Whether a block writes a device is the graph's to say, so these rules are checke
 - A block connected directly to a device's write channel must have `SAFE_STOP`, and its `SAFE_STOP` must EMITS that output. No block without `SAFE_STOP` (such as `fw/Gate`) may stand in between
 - A block that writes a device is in the device's box
 
-`fw scaffold wheel_bus --kind device --input params=demo/BusParams:latest --input cmd=demo/MotorCommand --output speeds=demo/WheelSpeeds --period 10ms` and `fw scaffold wheel_motors --kind actuator --input cmd=demo/WheelSpeeds --output out=demo/MotorCommand --emergency estop=std_msgs/msg/Bool --watchdog cmd=200ms` write the two skeletons above ([Development tools](../reference/tools.md)).
+`fw scaffold wheel_bus --kind device --input params=demo/BusParams:latest --input cmd=demo/MotorCommand --output speeds=demo/WheelSpeeds --period 10ms` and `fw scaffold wheel_motors --kind algorithm --input cmd=demo/WheelSpeeds --output out=demo/MotorCommand:device --emergency estop=std_msgs/msg/Bool --watchdog cmd=200ms` write the two skeletons above ([Development tools](../reference/tools.md)).
 
 ## SAFE_STOP
 

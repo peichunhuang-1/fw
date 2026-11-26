@@ -9,7 +9,7 @@ namespace {
 class WheelBus {
   public:
     void read(fw::ReadContext& ctx, const ekf_nav::DriveParams& p) {
-        motors_.advance(ctx.now().ns, p.tau);
+        motors_.advance(ctx.now().ns, p.tau);  // the simulation: on the hardware this is the read over the serial link
         ctx.emit("speeds", motors_.speed, ctx.now());
     }
     void write(const ekf_nav::MotorCommand& c) {

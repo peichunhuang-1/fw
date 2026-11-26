@@ -1038,8 +1038,8 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     if (await undoIfFocused()) await editedTo(uri, (t) => t === TWO_BOXES);
   });
 
-  // Control-loop groups (§4.3 groups), with the sample package's sampler and effector
-  const LOOP = HEAD + "      e: { sampler: encoder }\n      a: { effector: Arm }\n      t: { driver: ticker }\nedges:\n  - e.angle -> a.joint\n";
+  // Control-loop groups (§4.3 groups), with the sample package's device and actuator
+  const LOOP = HEAD + "      e: { device: Encoder }\n      a: { algorithm: Arm }\n      t: { driver: ticker }\nedges:\n  - e.angle -> a.joint\n";
 
   const loop = node("loop:loop");  // the group, folded into one node in the graph's tab
   const internal = '.react-flow__edge[data-id="e.angle -> a.joint"]';
@@ -1182,7 +1182,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     assert.ok((await textOf(uri)).includes("  loop: { period: 5ms, blocks: [e, a] }\n"));
     await session.probe({ action: "click", selector: "#remove-group" });
     const after = await editedTo(uri, (t) => !t.includes("loop:"));
-    assert.ok(after.includes("      e: { sampler: encoder }\n      a: { effector: Arm }\n"), after);
+    assert.ok(after.includes("      e: { device: Encoder }\n      a: { algorithm: Arm }\n"), after);
     await until("its blocks back", () => count(session, node("e")), (n) => n === 1);
     await until("its tab closed", () => session.probe({ action: "count", selector: node("e") }, "loop"), (n) => n === null);  // no tab answers
   });
@@ -1812,7 +1812,7 @@ edges:
     assert.match(text, /\("k", TODO_type, TODO_trigger_or_latest\)/);
     assert.match(text, /\("y", std::int32_t\)/);
     await vscode.commands.executeCommand("fw.scaffoldBlock", { node: "r" });
-    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /only an algorithm, a driver, an effector or a sampler/.test(String(t)));
+    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /only an algorithm, a driver or a device/.test(String(t)));
   });
 
   test("the layout file places the nodes; a bad one or a change from outside is no error", async () => {

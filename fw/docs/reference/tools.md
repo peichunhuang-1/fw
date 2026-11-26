@@ -13,15 +13,15 @@ fw scaffold smooth --kind algorithm --input pose=fw/Pose:trigger --input gain=fw
 fw scaffold beat --kind algorithm --period 100ms --output n=fw/int32
 fw scaffold fusion --kind algorithm --class --input a=fw/int32 --input b=fw/float64 --output y=fw/float64
 fw scaffold dock_free --kind bt_condition --input level=fw/float64
-fw scaffold wheel_motors --kind actuator --input cmd=demo/WheelSpeeds --input params=demo/WheelParams:latest \
-    --output out=demo/MotorCommand --emergency estop=std_msgs/msg/Bool --watchdog cmd=200ms
+fw scaffold wheel_motors --kind algorithm --input cmd=demo/WheelSpeeds --input params=demo/WheelParams:latest \
+    --output out=demo/MotorCommand:device --emergency estop=std_msgs/msg/Bool --watchdog cmd=200ms
 fw scaffold wheel_bus --kind device --input params=demo/BusParams:latest --input cmd=demo/MotorCommand \
     --output speeds=demo/WheelSpeeds --period 10ms
 ```
 
-埠寫作 `<埠>=<型別 ID>[:<角色>]`。`--input` 的角色是 `trigger`、`latest` 或 `sync`，`--resource` 的角色是 `read` 或 `write`。`--kind` 可以是 `algorithm`、`driver`、`actuator`、`device`、`bt_action`、`bt_stateful` 或 `bt_condition`。有多個觸發來源時必須加上 `--class`，每個來源各得到一個處理函式。
+埠寫作 `<埠>=<型別 ID>[:<角色>]`。`--input` 的角色是 `trigger`、`latest` 或 `sync`，`--resource` 的角色是 `read` 或 `write`，`--output` 寫 `:device` 表示它寫 device。`--kind` 可以是 `algorithm`、`driver`、`device`、`bt_action`、`bt_stateful` 或 `bt_condition`。有多個觸發來源時必須加上 `--class`，每個來源各得到一個處理函式。
 
-actuator（致動者，寫在 `algorithms/<名稱>/`）是一定有 `SAFE_STOP` 的 algorithm class：每個不是 `latest` 的 `--input` 是一個命令，各得到一個 `ON` 處理函式；`--output` 是它送給 device 的值，至少一個，每個處理函式與 `SAFE_STOP` 都 EMITS 全部的輸出；`--emergency` 是緊急停止的輸入，`--watchdog <埠>=<時間>` 是命令埠的 `WATCHDOG`；停止值留空待填。不接受 `--period`、`--class`。device（寫在 `devices/<名稱>/`）一律是 class：`--output` 是它讀的東西（`ON_READ`），每個不是 `latest` 的 `--input` 是它寫的通道（`ON`），`latest` 的 `--input` 是參數，由 `ON_CONFIGURE` 開連線時取用；`--period` 是它在 group 外讀取的 `PERIOD`，不給時由圖上的 `period:` 或 group 決定；不接受 `--resource`、`--class`（[Device 與致動者](../concepts/device.md)、[控制迴圈](../concepts/control-loop.md)）。
+algorithm 有 `:device` 的輸出時是寫 device 的 algorithm（致動者），一律是有 `SAFE_STOP` 的 class：每個不是 `latest` 的 `--input` 是一個命令，各得到一個 `ON` 處理函式，EMITS 全部的輸出；`SAFE_STOP` 只 EMITS `:device` 的輸出；`--emergency` 是緊急停止的輸入，`--watchdog <埠>=<時間>` 是命令埠的 `WATCHDOG`，兩者都要有 `:device` 的輸出；停止值留空待填。不接受 `--period`、`--class`。device（寫在 `devices/<名稱>/`）一律是 class：`--output` 是它讀的東西（`ON_READ`），每個不是 `latest` 的 `--input` 是它寫的通道（`ON`），`latest` 的 `--input` 是參數，由 `ON_CONFIGURE` 開連線時取用；`--period` 是它在 group 外讀取的 `PERIOD`，不給時由圖上的 `period:` 或 group 決定；不接受 `--resource`、`--class`（[Device 與致動者](../concepts/device.md)、[控制迴圈](../concepts/control-loop.md)）。
 
 骨架中無法判定之處會寫成以 `TODO_` 開頭的名稱，不修改就無法編譯；這是刻意的設計。型別與角色都交代清楚時，產生的檔案可以直接建置，只剩下處理函式內的 `// TODO:` 註解。檔案開頭的註解列出 `CMakeLists.txt` 與 `package.xml` 需要補上的相依套件。
 
@@ -49,8 +49,8 @@ fw scaffold Goal --kind type --field x:double=0 --field y:double=0
 | 刪除、改名 | 選取後按 Delete；雙擊名稱改名，相關的連線一併更新 |
 | 接上 URI | 在埠上按右鍵，選 `Connect a URI...` |
 | 替換 block | 在 block 上按右鍵，選 `Replace block...` |
-| 建立新 block | 面板的 `New block…`，依序回答種類、名稱、各埠的名稱與型別；完成後執行 `fw scaffold` 並開啟產生的檔案，可選擇立即建置。effector 另問緊急停止的輸入與各命令的 watchdog，sampler 另問預設週期 |
-| 建立控制迴圈的 group | 選取 sampler 與其他成員，右鍵或工具列的 `New group`，回答名稱、週期與選填的設定；不能組成 group 時立即說明原因。group 在圖上收合成一個節點：拖曳它一起移動成員，把 block 拖到它上面即加入，點它開啟詳情面板，雙擊開啟只有成員的分頁，在那裡的詳情面板按 `Take out` 移出（[控制迴圈](../concepts/control-loop.md#在編輯器裡建立)） |
+| 建立新 block | 面板的 `New block…`，依序回答種類、名稱、各埠的名稱與型別；完成後執行 `fw scaffold` 並開啟產生的檔案，可選擇立即建置。algorithm 的加埠選單有「Add an output to a device」（送給 device 寫的值），加了之後才出現緊急停止的輸入，最後問各命令的 watchdog；在畫布上從連線產生檔案時，接到 device 的輸出自動算是這種輸出；device 只問它讀的輸出、它寫的輸入與參數，再問讀取的預設週期 |
+| 建立控制迴圈的 group | 選取 group 的成員（device 與 algorithm），右鍵或工具列的 `New group`，回答名稱、週期與選填的設定；不能組成 group 時立即說明原因。group 在圖上收合成一個節點：拖曳它一起移動成員，把 block 拖到它上面即加入，點它開啟詳情面板，雙擊開啟只有成員的分頁，在那裡的詳情面板按 `Take out` 移出（[控制迴圈](../concepts/control-loop.md#在編輯器裡建立)） |
 | 加入行為樹 | 面板的「tree」一組列出 `graphs/` 下的樹檔，拖入框內。雙擊 tree block 開啟樹分頁 |
 | 檢視問題 | Problems 面板，或畫布右上角的問題清單 |
 | 啟動與停止 | 工具列的 Run 與 Stop，輸出顯示於下方的終端 |

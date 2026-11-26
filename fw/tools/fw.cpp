@@ -35,8 +35,8 @@
 //       The folder of the user documentation of this fw version (en/ in English, the rest in Chinese): $FW_DOCS_DIR,
 //       else share/fw/docs next to this executable's bin/, else the source tree's docs/ (a build tree's fw).
 //
-//   fw scaffold <name> --kind algorithm|driver|actuator|device|bt_action|bt_stateful|bt_condition
-//               [--input <port>[=<type>][:trigger|latest|sync]]... [--output <port>[=<type>]]... [--inout <port>[=<type>]]...
+//   fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condition
+//               [--input <port>[=<type>][:trigger|latest|sync]]... [--output <port>[=<type>][:device]]... [--inout <port>[=<type>]]...
 //               [--resource <port>[=<type>][:read|write]]... [--period <n>ns|us|ms|s] [--class] [--root <project>]
 //               [--emergency <port>[=<type>]] [--watchdog <port>=<n>ns|us|ms|s]...
 //       A block's source file with its registration (§4.9), under algorithms/<name>/ or drivers/<name>/; a file that
@@ -46,9 +46,9 @@
 //       PERIOD when no input starts it, a class's ON_PERIOD, or a driver's loop. --class writes an algorithm as a
 //       class: a handler per trigger input, one for the sync group and one for --period, each using every latest
 //       input and resource. The bt_ kinds are BT leaves (§4.13): --input is latest, --inout is fw::InOut; a stateful
-//       action is always a class. An actuator (§4.7, algorithms/<name>/) is an algorithm class that writes devices:
-//       an ON handler per trigger input, --emergency its ON_EMERGENCY, --watchdog a command port's WATCHDOG, its
-//       --output what it sends the device, and a SAFE_STOP that EMITS every output. A device (§4.7, devices/<name>/)
+//       action is always a class. An algorithm with an :device output writes a device (an actuator, §4.7): it is a
+//       class with an ON handler per trigger input, --emergency its ON_EMERGENCY, --watchdog a command port's
+//       WATCHDOG, and a SAFE_STOP that EMITS its :device outputs (the stop values). A device (§4.7, devices/<name>/)
 //       is a class: --output what it reads (ON_READ), each trigger --input what it writes (ON), :latest inputs its
 //       parameters (ON_CONFIGURE opens it with them, ON_CLEANUP closes it); --period how often it reads outside a group.
 //
@@ -128,8 +128,8 @@ int usage() {
                  "       fw new <name> [--path <dir>]\n"
                  "       fw docs [--path]                         (the documentation of this fw version)\n"
                  "       fw skill [--update [--root <project>]]   (the Claude Code skill; --update writes it to the project)\n"
-                 "       fw scaffold <name> --kind algorithm|driver|actuator|device|bt_action|bt_stateful|bt_condition\n"
-                 "                   [--input <port>[=<type>][:trigger|latest|sync]]... [--output <port>[=<type>]]...\n"
+                 "       fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condition\n"
+                 "                   [--input <port>[=<type>][:trigger|latest|sync]]... [--output <port>[=<type>][:device]]...\n"
                  "                   [--inout <port>[=<type>]]... [--resource <port>[=<type>][:read|write]]... [--period <n>ns|us|ms|s]\n"
                  "                   [--class] [--root <project>] [--emergency <port>[=<type>]] [--watchdog <port>=<n>ns|us|ms|s]...\n"
                  "       fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]]... [--root <project>]\n"
@@ -1402,14 +1402,15 @@ std::string scaffold_text(const std::string& name, bool driver, bool as_class, c
     return scaffold_heading(name, out) + out;
 }
 
-// An actuator (§4.7): an algorithm class that writes devices: an ON handler per trigger input, ON_EMERGENCY, WATCHDOG,
-// and SAFE_STOP, which EMITS every output (the stop values its devices are sent). Latest inputs and resources are used
+// An algorithm that writes devices (an actuator, §4.7): a class with an ON handler per trigger input, ON_EMERGENCY,
+// WATCHDOG, and SAFE_STOP, which EMITS the :device outputs (the stop values its devices are sent). Latest inputs and resources are used
 // by every handler; SAFE_STOP takes the latest inputs as Optional (it may come before any value).
 std::string actuator_scaffold_text(const std::string& name, const std::vector<ScaffoldPort>& inputs,
                                    const std::vector<ScaffoldPort>& outputs, const std::optional<ScaffoldPort>& emergency,
                                    const std::vector<std::pair<std::string, std::string>>& watchdogs,
                                    const std::vector<ScaffoldPort>& resources, ScaffoldTypes& types) {
-    std::vector<std::string> clauses, shared, stop_args{"fw::StopReason why"}, ins, res, outs, uses, emits, out_args;
+    std::vector<std::string> clauses, shared, stop_args{"fw::StopReason why"}, ins, res, outs, uses, emits, out_args,
+        stop_emits, stop_outs;
     std::vector<const ScaffoldPort*> commands;
     for (const auto& i : inputs) {
         const std::string t = types.cpp(i.type);
@@ -1434,6 +1435,10 @@ std::string actuator_scaffold_text(const std::string& name, const std::vector<Sc
         outs.push_back("(\"" + o.name + "\", " + t + ")");
         out_args.push_back("fw::Optional<" + t + ">& " + o.name);
         emits.push_back("\"" + o.name + "\"");
+        if (o.role == "device") {
+            stop_outs.push_back("fw::Optional<" + t + ">& " + o.name);
+            stop_emits.push_back("\"" + o.name + "\"");
+        }
     }
     if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
     if (!res.empty()) clauses.push_back("RESOURCES(" + joined(res, ", ") + ")");
@@ -1464,15 +1469,16 @@ std::string actuator_scaffold_text(const std::string& name, const std::vector<Sc
                           emergency->name + use_tail + ")");
     }
     std::vector<std::string> all_stop = stop_args;
-    all_stop.insert(all_stop.end(), out_args.begin(), out_args.end());
+    all_stop.insert(all_stop.end(), stop_outs.begin(), stop_outs.end());
     body += "    // Called whenever commands stop: deactivate, a handler that threw, the watchdog, an emergency, the end of the\n"
             "    // data (why says which), once each time. What it emits is written to the devices at once. It may come before\n"
             "    // any command: make it safe to call at any time.\n"
             "    void safe_stop(" + joined(all_stop, ", ") + ") {\n"
             "        // TODO: the stop values: zero speed, brake\n";
-    for (const auto& o : outputs) body += "        // " + o.name + " = ...;\n";
+    for (const auto& o : outputs)
+        if (o.role == "device") body += "        // " + o.name + " = ...;\n";
     body += "        (void)why;\n    }\n};\n";
-    clauses.push_back("SAFE_STOP(&" + name + "::safe_stop" + tail + ")");
+    clauses.push_back("SAFE_STOP(&" + name + "::safe_stop" + use_tail + ", EMITS(" + joined(stop_emits, ", ") + "))");
     for (const auto& [port, period] : watchdogs) clauses.push_back("WATCHDOG(\"" + port + "\", " + period + ")");
     std::string out = ros_needs(types);
     if (!watchdogs.empty()) out += "#include <chrono>\n\n";
@@ -2014,12 +2020,14 @@ int scaffold(int argc, char** argv) {
             }
             const bool role_ok = colon == std::string::npos ||
                                  (ports == &inputs && (port.role == "trigger" || port.role == "latest" || port.role == "sync")) ||
+                                 (ports == &outputs && port.role == "device") ||
                                  (ports == &resources && (port.role == "read" || port.role == "write"));
             if (!role_ok) {
                 std::fprintf(stderr, "fw scaffold: '%s' of %s: %s\n", port.role.c_str(), port.name.c_str(),
                              ports == &inputs      ? "an input is trigger, latest or sync"
                              : ports == &resources ? "a resource is read or write"
-                                                   : "only an input or a resource says how it is used");
+                             : ports == &outputs   ? "an output is :device when it writes a device, else it says nothing"
+                                                   : "only an input, an output or a resource says how it is used");
                 return 1;
             }
             // Unique within the block, whatever their kind (register.hpp checks it too, in a harder message)
@@ -2029,7 +2037,7 @@ int scaffold(int argc, char** argv) {
                     return 1;
                 }
             ports->push_back(std::move(port));
-        } else if (a == "--watchdog" && i + 1 < argc) {  // <port>=<duration>: an actuator's (§4.7)
+        } else if (a == "--watchdog" && i + 1 < argc) {  // <port>=<duration>: of an algorithm that writes a device (§4.7)
             const std::string v = argv[++i];
             const auto eq = v.find('=');
             if (eq == std::string::npos || eq == 0) {
@@ -2052,8 +2060,14 @@ int scaffold(int argc, char** argv) {
         }
     }
     const bool bt = kind == "bt_action" || kind == "bt_stateful" || kind == "bt_condition";
-    const bool actuator = kind == "actuator", device = kind == "device";
-    if (name.empty() || (kind != "algorithm" && kind != "driver" && !actuator && !device && !bt)) return usage();
+    const bool device = kind == "device";
+    // An algorithm that writes a device (an actuator, §4.7): one of its outputs is :device
+    const bool actuator = std::any_of(outputs.begin(), outputs.end(), [](const ScaffoldPort& p) { return p.role == "device"; });
+    if (name.empty() || (kind != "algorithm" && kind != "driver" && !device && !bt)) return usage();
+    if (actuator && kind != "algorithm") {
+        std::fprintf(stderr, "fw scaffold: :device is an algorithm's output, one that writes a device (§4.7)\n");
+        return 1;
+    }
     if (!is_identifier(name)) {
         std::fprintf(stderr, "fw scaffold: '%s' cannot be a block's name: it is a C++ name (letters, digits and _, not starting with a digit)\n", name.c_str());
         return 1;
@@ -2064,17 +2078,14 @@ int scaffold(int argc, char** argv) {
         return 1;
     }
     if (!actuator && (!emergencies.empty() || !watchdog_args.empty())) {
-        std::fprintf(stderr, "fw scaffold: --emergency and --watchdog are an actuator's (§4.7); --kind actuator\n");
+        std::fprintf(stderr, "fw scaffold: --emergency and --watchdog stop what writes a device: give the output it writes "
+                             "as --output <port>=<type>:device (§4.7)\n");
         return 1;
     }
     std::vector<std::pair<std::string, std::string>> watchdogs;  // port, std::chrono expression
     if (actuator) {
-        if (outputs.empty()) {
-            std::fprintf(stderr, "fw scaffold: an actuator sends its device what to write: give an --output (§4.7)\n");
-            return 1;
-        }
         if (!period.empty() || as_class) {
-            std::fprintf(stderr, "fw scaffold: %s: an actuator is always a class, run by its commands (§4.7)\n",
+            std::fprintf(stderr, "fw scaffold: %s: an algorithm that writes a device is always a class, run by its commands (§4.7)\n",
                          !period.empty() ? "--period" : "--class");
             return 1;
         }
@@ -2084,11 +2095,11 @@ int scaffold(int argc, char** argv) {
         }
         if (const auto w = std::find_if(inputs.begin(), inputs.end(), [](const ScaffoldPort& p) { return p.role == "sync"; });
             w != inputs.end()) {
-            std::fprintf(stderr, "fw scaffold: %s:sync: an actuator's inputs are trigger or latest (§4.7)\n", w->name.c_str());
+            std::fprintf(stderr, "fw scaffold: %s:sync: an algorithm that writes a device has trigger or latest inputs (§4.7)\n", w->name.c_str());
             return 1;
         }
         if (std::none_of(inputs.begin(), inputs.end(), [](const ScaffoldPort& p) { return p.role != "latest"; })) {
-            std::fprintf(stderr, "fw scaffold: an actuator needs a command: an --input that is not :latest\n");
+            std::fprintf(stderr, "fw scaffold: an algorithm that writes a device needs a command: an --input that is not :latest\n");
             return 1;
         }
         for (const auto& [port, d] : watchdog_args) {
@@ -2193,7 +2204,7 @@ int scaffold(int argc, char** argv) {
         std::fprintf(stderr, "fw scaffold: a driver's params are not trigger, latest or sync: it reads them when it wants\n");
         return 1;
     }
-    if (kind == "algorithm") {
+    if (kind == "algorithm" && !actuator) {  // one that writes a device was checked above: a class run by its commands
         // What starts it (§4.1): the registration's rules, said before a file is written
         auto count = [&](const char* role) {
             return std::count_if(inputs.begin(), inputs.end(), [&](const ScaffoldPort& p) { return p.role == role; });

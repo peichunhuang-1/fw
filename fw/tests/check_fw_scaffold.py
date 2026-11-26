@@ -187,37 +187,44 @@ text = written("clock", "--kind", "algorithm", "--period", "2s", "--output", "y=
 check("PERIOD(std::chrono::seconds(2))" in text and "void clock(std::int32_t& y)" in text, text)
 text = written("tick", "--kind", "driver", "--period", "250us", "--output", "n=fw/int32", folder="drivers")
 check("ctx.sleep_period(std::chrono::microseconds(250))" in text, text)
-# An actuator (§4.7): an algorithm class with an ON per command, ON_EMERGENCY, WATCHDOG and a SAFE_STOP that EMITS what
-# it sends its device; algorithms/<name>/
-text = written("wheels", "--kind", "actuator", "--input", "cmd=fw/float64", "--input", "trim=fw/float64:trigger",
+# An algorithm that writes a device (an actuator, §4.7): an :device output makes it a class with an ON per command,
+# ON_EMERGENCY, WATCHDOG and a SAFE_STOP that EMITS the :device outputs only; algorithms/<name>/
+text = written("wheels", "--kind", "algorithm", "--input", "cmd=fw/float64", "--input", "trim=fw/float64:trigger",
                "--input", "k=fw/bool:latest", "--emergency", "estop=fw/bool", "--watchdog", "cmd=200ms",
-               "--resource", "bus=fw/int32:write", "--output", "out=fw/float64")
+               "--resource", "bus=fw/int32:write", "--output", "out=fw/float64:device", "--output", "seen=fw/int32")
 shared = "const bool& k, fw::Write<std::int32_t> bus"
-check("void on_cmd(const double& cmd, %s, fw::Optional<double>& out)" % shared in text and
-      "void on_trim(const double& trim, %s, fw::Optional<double>& out)" % shared in text, text)
+check("void on_cmd(const double& cmd, %s, fw::Optional<double>& out, fw::Optional<std::int32_t>& seen)" % shared in text and
+      "void on_trim(const double& trim, %s, fw::Optional<double>& out, fw::Optional<std::int32_t>& seen)" % shared in text, text)
 check("bool on_estop(const bool& estop, %s)" % shared in text and "return false;" in text, text)
 check("void safe_stop(fw::StopReason why, fw::Optional<const bool&> k, fw::Write<std::int32_t> bus, "
       "fw::Optional<double>& out)" in text, text)
 check("FW_REGISTER_ALGORITHM_CLASS(wheels" in text and 'INPUTS(("k", bool, latest))' in text and
-      'OUTPUTS(("out", double))' in text and
-      'ON(("cmd", double, trigger), &wheels::on_cmd, USES("k", "bus"), EMITS("out"))' in text and
+      'OUTPUTS(("out", double), ("seen", std::int32_t))' in text and
+      'ON(("cmd", double, trigger), &wheels::on_cmd, USES("k", "bus"), EMITS("out", "seen"))' in text and
       'ON_EMERGENCY(("estop", bool, trigger), &wheels::on_estop, USES("k", "bus"))' in text and
       'SAFE_STOP(&wheels::safe_stop, USES("k", "bus"), EMITS("out"))' in text and
       'WATCHDOG("cmd", std::chrono::milliseconds(200))' in text, text)
-text = written("lamp", "--kind", "actuator", "--input", "on=fw/bool", "--output", "level=fw/int32")
+text = written("lamp", "--kind", "algorithm", "--input", "on=fw/bool", "--output", "level=fw/int32:device")
 check("void safe_stop(fw::StopReason why, fw::Optional<std::int32_t>& level)" in text and "WATCHDOG" not in text and
       "#include <chrono>" not in text, text)
-for args, said in [([], "give an --output"), (["--output", "y=fw/int32", "--period", "10ms"], "always a class"),
-                   (["--output", "y=fw/int32", "--class"], "always a class"),
-                   (["--output", "y=fw/int32", "--watchdog", "k=10ms"], "--watchdog k: watches a command"),
-                   (["--output", "y=fw/int32", "--watchdog", "cmd=fast"], "a whole number above 0"),
-                   (["--output", "y=fw/int32", "--watchdog", "cmd"], "as cmd=200ms")]:
-    r = run("bad_eff", "--kind", "actuator", "--input", "cmd=fw/float64", "--input", "k=fw/bool:latest", *args, "--root", project)
-    check(r.returncode == 1 and said in r.stderr, "actuator %s: %s" % (args, r.stderr))
-r = run("bad_eff", "--kind", "actuator", "--input", "k=fw/bool:latest", "--output", "y=fw/int32", "--root", project)
-check(r.returncode == 1 and "needs a command" in r.stderr, "an actuator without a command: " + r.stderr)
-r = run("bad_alg", "--kind", "algorithm", "--input", "x=fw/int32", "--emergency", "e=fw/bool", "--root", project)
-check(r.returncode == 1 and "an actuator's" in r.stderr, "--emergency on an algorithm: " + r.stderr)
+for args, said in [(["--period", "10ms"], "always a class"), (["--class"], "always a class"),
+                   (["--watchdog", "k=10ms"], "--watchdog k: watches a command"),
+                   (["--watchdog", "cmd=fast"], "a whole number above 0"),
+                   (["--watchdog", "cmd"], "as cmd=200ms")]:
+    r = run("bad_eff", "--kind", "algorithm", "--input", "cmd=fw/float64", "--input", "k=fw/bool:latest",
+            "--output", "y=fw/int32:device", *args, "--root", project)
+    check(r.returncode == 1 and said in r.stderr, "device writer %s: %s" % (args, r.stderr))
+r = run("bad_eff", "--kind", "algorithm", "--input", "k=fw/bool:latest", "--output", "y=fw/int32:device", "--root", project)
+check(r.returncode == 1 and "needs a command" in r.stderr, "a device writer without a command: " + r.stderr)
+for args, said in [(["--input", "x=fw/int32", "--emergency", "e=fw/bool"], ":device"),
+                   (["--input", "x=fw/int32", "--watchdog", "x=10ms"], ":device"),
+                   (["--input", "x=fw/int32", "--output", "y=fw/int32:write"], "an output is :device")]:
+    r = run("bad_alg", "--kind", "algorithm", *args, "--root", project)
+    check(r.returncode == 1 and said in r.stderr, "algorithm %s: %s" % (args, r.stderr))
+r = run("bad_drv", "--kind", "driver", "--output", "y=fw/int32:device", "--root", project)
+check(r.returncode == 1 and "an algorithm's output" in r.stderr, ":device on a driver: " + r.stderr)
+r = run("bad_kind", "--kind", "actuator", "--input", "x=fw/int32", "--output", "y=fw/int32", "--root", project)
+check(r.returncode != 0, "--kind actuator is gone: an algorithm with an :device output")
 # A device (§4.7): a class; ON_READ emits its outputs, an ON per trigger input writes, latest inputs open it; devices/<name>/
 text = written("enc", "--kind", "device", "--input", "k=fw/bool:latest", "--input", "cmd=fw/float64",
                "--output", "angle=fw/float64", "--period", "2ms", folder="devices")
@@ -323,7 +330,8 @@ for args, why in [
     (["a", "--kind", "algorithm", "--class", "--input", "k:latest"], "--class gives each --input a handler"),
     (["a", "--kind", "algorithm", "--input", "x=fw/int32:push"], "an input is trigger, latest or sync"),
     (["a", "--kind", "algorithm", "--resource", "r=fw/int32:rw"], "a resource is read or write"),
-    (["a", "--kind", "algorithm", "--input", "x", "--output", "y:latest"], "only an input or a resource"),
+    (["a", "--kind", "algorithm", "--input", "x", "--output", "y:latest"], "an output is :device"),
+    (["a", "--kind", "algorithm", "--inout", "y:read"], "only an input, an output or a resource"),
     (["a", "--kind", "algorithm", "--input", "x:sync", "--input", "y:latest"], "give two or more"),
     (["a", "--kind", "algorithm", "--input", "x:trigger", "--input", "y:trigger"], "2 things start it"),
     (["a", "--kind", "algorithm", "--input", "x:sync", "--input", "y:sync", "--period", "1s"], "2 things start it"),

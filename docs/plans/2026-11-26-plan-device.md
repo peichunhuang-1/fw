@@ -1,6 +1,6 @@
 # 設計草稿：device 取代 effector 與 sampler
 
-> 狀態：2026-11-26，branch `feat/effector`。設計已確認（寫入像輸出、effector 與 sampler 完全移除、device 是 block、group 自己是時鐘、§3 兩點）。**第一期（核心與測試）、第二期（文件）已實作**；第三期（編輯器、tours 截圖，以及 `reference/tools.md` 中編輯器操作的兩列、`tours/README.md`）未做。
+> 狀態：2026-11-26，branch `feat/effector`。設計已確認（寫入像輸出、effector 與 sampler 完全移除、device 是 block、group 自己是時鐘、§3 兩點）。**三期都已實作**。第三期：編輯器（New block 的 device 問答，以及 algorithm 加埠時的「Add an output to a device」：寫 device 的 algorithm 不是另一個種類，`fw scaffold` 也改成 `--output <埠>=<型別>:device`，沒有 `--kind actuator`；group 檢查、詳情面板、kind 色條）、`tools.md` 與 tours 的腳本；畫布圖 `ui-canvas-stage11*` 已重畫。**仍待重拍**：需要真實 VS Code 的截圖（`s11a`、`s11b` 腳本：`ui-wizard-watchdog`、`ui-run-group`、`ui-run-estop`），教學裡的 `ui-wizard-effector` 已拿掉。
 >
 > 第一期與草稿不同之處：device 沿用既有子句，不另立 `WRITES` / `READS`：`OUTPUTS` 加 `ON_READ(&Cls::fn)` 是讀，每個 `ON((port, T, trigger), fn)` 是寫，`ON_CONFIGURE` / `ON_CLEANUP` 開關連線（`fw/device.hpp`）。`ekf_nav` 第 11 步的程式已改（`devices/WheelBus`、`algorithms/WheelMotors`），教學文字尚未改。
 > 緣由：模擬器嫁接（[2026-11-26-plan-isaac-sim.md](2026-11-26-plan-isaac-sim.md)，暫緩）要在實機與模擬之間抽換「碰到硬體的那一刻」。現在抽換的單位是整個 effector，寫在 effector 裡的邏輯（限速、運動學）和 `SAFE_STOP` 會一起被換掉，模擬時不會執行。要讓抽換只發生在「進出硬體的那個值」，就要把這一刻從 block 裡拆出來，成為一個獨立的 block：**device**。

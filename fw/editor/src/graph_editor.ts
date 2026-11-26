@@ -135,7 +135,7 @@ export class GraphSession {
   pickBox = (boxes: string[]) => pickOrNew("Dropped outside the boxes: the box for it", boxes, "New box…");
   pickUri = (title: string, uris: string[]) => pickOrNew(title, uris, "New URI…");
   confirmCreate = async (message: string, action: string) => (await vscode.window.showInformationMessage(message, action)) === action;
-  pickKind = () => vscode.window.showQuickPick(["algorithm", "driver", "effector", "sampler", "tree", "parameters", "type"],
+  pickKind = () => vscode.window.showQuickPick(["algorithm", "driver", "device", "tree", "parameters", "type"],
     { title: "What kind of block" });
   tell = (message: string): void => void vscode.window.showInformationMessage(message);
   openFile = async (file: string, line?: number) => {
@@ -863,8 +863,8 @@ export class GraphSession {
   async scaffoldNode(node: string) {
     const block = this.lastGraph?.blocks.find((b) => b.id === node);
     if (!block) return;
-    if (!["algorithm", "driver", "effector", "sampler"].includes(block.kind))
-      return this.post({ type: "editResult", error: `'${node}' is a ${block.kind || "block of no kind"}: only an algorithm, a driver, an effector or a sampler has a source file of its own` });
+    if (!["algorithm", "driver", "device"].includes(block.kind))
+      return this.post({ type: "editResult", error: `'${node}' is a ${block.kind || "block of no kind"}: only an algorithm, a driver or a device has a source file of its own` });
     await this.scaffold(scaffoldArgs(this.lastGraph!, block));
   }
 
@@ -875,7 +875,7 @@ export class GraphSession {
     if (!kind) return;
     if (kind === "tree") return this.newTree();
     if (kind === "parameters" || kind === "type") return this.newStruct(kind === "type" ? "type" : "params");
-    const hint = { driver: "my_camera", effector: "my_motor", sampler: "my_encoder" }[kind] ?? "my_filter";
+    const hint = { driver: "my_camera", device: "my_motor_bus" }[kind] ?? "my_filter";
     const name = (await this.ask(`The new ${kind}'s name`, hint,
       (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.trim()) ? null : "a C++ name: letters, digits and _, not starting with a digit")))?.trim();
     if (!name) return;

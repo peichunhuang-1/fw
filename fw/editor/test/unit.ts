@@ -664,8 +664,7 @@ const MANIFEST = JSON.stringify({
         calls: [{ name: "c", request: "a/Q", response: "a/R" }], serves: [{ name: "s", request: "a/Q", response: "a/R" }],
         resources: [{ name: "m", type: "a/M" }, { name: "f", type: "fw/File" }] },
       { name: "cam", kind: "driver", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
-      { name: "Wheels", kind: "effector", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
-      { name: "enc", kind: "sampler", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
+      { name: "bus", kind: "device", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
       { name: "in", kind: "ros_input", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
       { name: "cfg", kind: "fs_plugin", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
     ],
@@ -678,7 +677,7 @@ test("the manifest gives the palette: blocks by the key they are written with, a
   assert.ok(typeof m !== "string");
   const line = (i: { group: string; section: string; key: string; name: string }) => `${i.group} ${i.section} ${i.key} ${i.name}`;
   assert.deepEqual(m.palette.map(line), [
-    "p algorithm algorithm Plan", "p driver driver cam", "p effector effector Wheels", "p sampler sampler enc", "p ros ros in",
+    "p algorithm algorithm Plan", "p driver driver cam", "p device device bus", "p ros ros in",
     "built-in algorithm algorithm fw/Not",
     "p resource resource a/M", "p resource resource fw/File",
   ]);
@@ -1119,8 +1118,8 @@ test("what can replace a block: every wired port there, of the same type or gene
 test("a generic port takes anything, and a generic block's connections say what it carries", () => {
   const g = replaceGraph(HEAD + "      c: { driver: cam_live }\n      g: { algorithm: fw/Gate }\n      s: { algorithm: sink }\nedges:\n  - c.image -> g.in\n  - g.out -> s.image\n");
   assert.deepEqual(wiredPorts(g, "g"), [
-    { name: "in", side: "in", types: ["x/Image"], resource: false },
-    { name: "out", side: "out", types: ["x/Image"], resource: false },
+    { name: "in", side: "in", types: ["x/Image"], resource: false, device: false },
+    { name: "out", side: "out", types: ["x/Image"], resource: false, device: false },
   ]);
   const gate = replaceGraph(HEAD + "      c: { driver: cam_live }\n      s: { algorithm: fw/Gate }\nedges:\n  - c.image -> s.in\n");
   assert.equal(whys(gate, "c").cam_replay, null);
@@ -1130,7 +1129,7 @@ test("a generic port takes anything, and a generic block's connections say what 
 
 test("calls, serves and resources count by their kind of port", () => {
   const g = replaceGraph(HEAD + "      a: { algorithm: ask }\n      b: { algorithm: serve }\n      f: { algorithm: fuse }\n    resources:\n      r: { type: x/Store }\nedges:\n  - a.plan -> b.plan\n  - r -> f.store\n");
-  assert.deepEqual(wiredPorts(g, "f"), [{ name: "store", side: "in", types: ["x/Store"], resource: true }]);
+  assert.deepEqual(wiredPorts(g, "f"), [{ name: "store", side: "in", types: ["x/Store"], resource: true, device: false }]);
   assert.equal(whys(g, "f").fuse2, "'store' is x/Other on it, and carries x/Store here");
   assert.match(whys(g, "a").serve!, /no output 'plan'/);
   assert.match(whys(g, "b").ask!, /no input 'plan'/);
@@ -1139,8 +1138,8 @@ test("calls, serves and resources count by their kind of port", () => {
 test("a block not in the manifest is judged by what its edges carry, and a URI says nothing", () => {
   const g = replaceGraph(HEAD + "      c: { driver: cam_live }\n      m: { algorithm: gone }\nedges:\n  - c.image -> m.image\n  - config://a.yaml -> m.k\n");
   assert.deepEqual(wiredPorts(g, "m"), [
-    { name: "image", side: "in", types: ["x/Image"], resource: false },
-    { name: "k", side: "in", types: [], resource: false },
+    { name: "image", side: "in", types: ["x/Image"], resource: false, device: false },
+    { name: "k", side: "in", types: [], resource: false, device: false },
   ]);
   assert.match(whys(g, "m").sink!, /no input 'k'/);
 });
@@ -1169,6 +1168,10 @@ edges:
   assert.deepEqual(scaffoldArgs(call, call.blocks.find((b) => b.id === "m")!), ["scaffold", "gone", "--kind", "algorithm", "--input", "plan"]);
   const clash = replaceGraph(HEAD + "      m: { algorithm: gone }\n      a: { algorithm: sink }\n      b: { algorithm: fuse }\n      c: { driver: cam_gray }\nedges:\n  - m.x -> a.image\n  - c.image -> m.y\n");
   assert.deepEqual(wiredPorts(clash, "m").map((w) => w.types), [["x/Image"], ["x/Gray"]]);
+  // An algorithm's output wired to a device is what the device writes: its file has SAFE_STOP (§4.7)
+  const dev = replaceGraph(HEAD + "      m: { algorithm: gone }\n      w: { device: bus }\n      s: { algorithm: sink }\nedges:\n  - m.out -> w.cmd\n  - m.o -> s.image\n");
+  assert.deepEqual(scaffoldArgs(dev, dev.blocks.find((b) => b.id === "m")!),
+    ["scaffold", "gone", "--kind", "algorithm", "--output", "out:device", "--output", "o=x/Image"]);
 });
 
 test("replacing changes the kind and the type, and nothing else on the line", () => {
@@ -1372,41 +1375,54 @@ function scripted(answers: (string | undefined)[]): Asker & { asked: string[]; p
   };
 }
 
-test("New block's questions for an effector: commands, an emergency input, watchdogs; always a class (§4.7)", async () => {
-  // One input is its command; its watchdog is asked; the emergency input is offered once
-  let a = scripted(["done", "again", "input", "cmd", "geometry_msgs/msg/Twist", "emergency", "estop", "std_msgs/msg/Bool",
-                    "resource", "bus", "demo/Bus", "params", "demo::WheelParams", "done", "200ms", "write"]);
-  assert.deepEqual(await askNewBlock("effector", "wheels", a),
-    ["scaffold", "wheels", "--kind", "effector", "--input", "cmd=geometry_msgs/msg/Twist:trigger",
-     "--input", "params=demo::WheelParams:latest", "--resource", "bus=demo/Bus:write", "--emergency", "estop=std_msgs/msg/Bool",
-     "--watchdog", "cmd=200ms"]);
-  assert.deepEqual(a.asked.slice(0, 3), [
-    "pick wheels: its ports: input|emergency|resource|params|done", "pick An effector needs a command: add an input: again",
-    "pick wheels: its ports: input|emergency|resource|params|done"]);
-  assert.ok(a.asked.includes("pick wheels: its ports: input|resource|done"), "the emergency input and the parameters once: " + a.asked.join("\n"));
-  assert.ok(!a.asked.some((q) => q.includes(" as: function|class")), "an effector is a class");
+test("New block's questions for an algorithm that writes a device: an output to a device gives SAFE_STOP, an emergency input, watchdogs; always a class (§4.7)", async () => {
+  // An output to a device is a port of its own; then the emergency input is offered, once; a command is needed; its
+  // watchdog is asked; nothing is asked at the end of whether it writes a device
+  let a = scripted(["device", "out", "demo/MotorCommand", "done", "again", "input", "cmd", "geometry_msgs/msg/Twist",
+                    "emergency", "estop", "std_msgs/msg/Bool", "output", "seen", "fw/int32", "resource", "bus", "demo/Bus",
+                    "params", "demo::WheelParams", "done", "200ms", "write"]);
+  assert.deepEqual(await askNewBlock("algorithm", "wheels", a),
+    ["scaffold", "wheels", "--kind", "algorithm", "--input", "cmd=geometry_msgs/msg/Twist:trigger",
+     "--input", "params=demo::WheelParams:latest", "--output", "out=demo/MotorCommand:device", "--output", "seen=fw/int32",
+     "--resource", "bus=demo/Bus:write", "--emergency", "estop=std_msgs/msg/Bool", "--watchdog", "cmd=200ms"]);
+  assert.deepEqual(a.asked.slice(0, 4), [
+    "pick wheels: its ports: input|output|device|resource|params|done", "ask The output's name",
+    "type The type of out", "pick wheels: its ports: input|output|device|emergency|resource|params|done"]);
+  assert.ok(a.asked.includes("pick What writes a device is run by a command: add an input: again"), a.asked.join("\n"));
+  assert.ok(a.asked.includes("pick wheels: its ports: input|output|device|resource|done"), "the emergency input and the parameters once: " + a.asked.join("\n"));
+  assert.ok(!a.asked.some((q) => q.includes(" as: function|class")), "it is a class");
   const watchdog = a.problems[a.problems.length - 1];
   assert.equal(watchdog(""), null, "empty: no watchdog");
   assert.match(watchdog("fast")!, /whole number/);
 
   // Two inputs: each says trigger or latest (no sync); no watchdog when left empty
-  a = scripted(["input", "cmd", "fw/float64", "input", "limit", "fw/float64", "done", "trigger", "latest", ""]);
-  assert.deepEqual(await askNewBlock("effector", "lamp", a),
-    ["scaffold", "lamp", "--kind", "effector", "--input", "cmd=fw/float64:trigger", "--input", "limit=fw/float64:latest"]);
+  a = scripted(["input", "cmd", "fw/float64", "input", "limit", "fw/float64", "device", "level", "fw/float64", "done", "trigger", "latest", ""]);
+  assert.deepEqual(await askNewBlock("algorithm", "lamp", a),
+    ["scaffold", "lamp", "--kind", "algorithm", "--input", "cmd=fw/float64:trigger", "--input", "limit=fw/float64:latest",
+     "--output", "level=fw/float64:device"]);
   assert.ok(a.asked.includes("pick How cmd is used: trigger|latest"));
+
+  // Without an output to a device it is an ordinary algorithm: no emergency input offered, no watchdog asked
+  a = scripted(["input", "x", "fw/float64", "output", "y", "fw/float64", "done", "function"]);
+  assert.deepEqual(await askNewBlock("algorithm", "plain", a),
+    ["scaffold", "plain", "--kind", "algorithm", "--input", "x=fw/float64:trigger", "--output", "y=fw/float64"]);
+  assert.ok(!a.asked.some((q) => q.includes("emergency") || q.startsWith("ask How long")), a.asked.join("\n"));
 });
 
-test("New block's questions for a sampler: outputs, latest inputs, a period of its own or none (§4.3 groups)", async () => {
-  let a = scripted(["done", "again", "output", "joints", "demo/Joints", "input", "gain", "fw/float64", "resource", "bus", "demo/Bus",
-                    "done", "read", "2ms", "function"]);
-  assert.deepEqual(await askNewBlock("sampler", "enc", a),
-    ["scaffold", "enc", "--kind", "sampler", "--input", "gain=fw/float64:latest", "--output", "joints=demo/Joints",
-     "--resource", "bus=demo/Bus:read", "--period", "2ms"]);
-  assert.equal(a.asked[1], "pick A sampler sends what it samples: add an output: again");
-  assert.ok(!a.asked.some((q) => q.startsWith("pick How gain is used")), "a sampler's inputs are latest, not asked");
-  // No period: the graph or a group says
-  a = scripted(["output", "v", "fw/float64", "done", "", "class"]);
-  assert.deepEqual(await askNewBlock("sampler", "imu", a), ["scaffold", "imu", "--kind", "sampler", "--output", "v=fw/float64", "--class"]);
+test("New block's questions for a device: what it reads and writes, its parameters, how often it reads (§4.7)", async () => {
+  let a = scripted(["done", "again", "output", "joints", "demo/Joints", "input", "cmd", "demo/Cmd", "params", "demo::BusParams",
+                    "done", "2ms"]);
+  assert.deepEqual(await askNewBlock("device", "bus", a),
+    ["scaffold", "bus", "--kind", "device", "--input", "cmd=demo/Cmd:trigger", "--input", "params=demo::BusParams:latest",
+     "--output", "joints=demo/Joints", "--period", "2ms"]);
+  assert.equal(a.asked[0], "pick bus: its ports: output|input|params|done");
+  assert.equal(a.asked[1], "pick A device reads (an output), writes (an input), or both: add one: again");
+  assert.ok(!a.asked.some((q) => q.startsWith("pick How cmd is used") || q.includes(" as: function|class")),
+    "what a device is written is a trigger input, and a device is a class: " + a.asked.join("\n"));
+  // It only writes: no period is asked
+  a = scripted(["input", "open", "fw/bool", "done"]);
+  assert.deepEqual(await askNewBlock("device", "valve", a), ["scaffold", "valve", "--kind", "device", "--input", "open=fw/bool:trigger"]);
+  assert.ok(!a.asked.some((q) => q.includes("How often")));
 });
 
 test("New block's questions: the ports, how each input and resource is used, and what follows from it", async () => {
@@ -1415,9 +1431,9 @@ test("New block's questions: the ports, how each input and resource is used, and
   assert.deepEqual(await askNewBlock("algorithm", "follow", a),
     ["scaffold", "follow", "--kind", "algorithm", "--input", "pose=fw/Imu:trigger", "--output", "cmd=fw/Twist"]);
   assert.deepEqual(a.asked, [
-    "pick follow: its ports: input|output|resource|params|done", "ask The input's name", "type The type of pose",
-    "pick follow: its ports: input|output|resource|params|done", "ask The output's name", "type The type of cmd",
-    "pick follow: its ports: input|output|resource|params|done", "pick follow as: function|class"]);
+    "pick follow: its ports: input|output|device|resource|params|done", "ask The input's name", "type The type of pose",
+    "pick follow: its ports: input|output|device|resource|params|done", "ask The output's name", "type The type of cmd",
+    "pick follow: its ports: input|output|device|resource|params|done", "pick follow as: function|class"]);
   assert.equal(a.problems[1]("speed"), null);
   assert.match(a.problems[1]("pose")!, /taken/, "a name already given");
   assert.match(a.problems[0]("1x")!, /letters/);
@@ -1446,7 +1462,7 @@ test("New block's questions: the ports, how each input and resource is used, and
   a = scripted(["input", "scan", "fw/LaserScan", "params", "demo/Limits", "done", "trigger", "function"]);
   assert.deepEqual(await askNewBlock("algorithm", "limit", a),
     ["scaffold", "limit", "--kind", "algorithm", "--input", "scan=fw/LaserScan:trigger", "--input", "params=demo/Limits:latest"]);
-  assert.equal(a.asked.at(-3), "pick limit: its ports: input|output|resource|done", "parameters only once");
+  assert.equal(a.asked.at(-3), "pick limit: its ports: input|output|device|resource|done", "parameters only once");
   assert.ok(!a.asked.some((q) => q.startsWith("pick How params is used")), a.asked.join("\n"));
   // With nothing but its parameters, a timer runs it
   a = scripted(["params", "demo/Limits", "done", "1s", "function"]);
@@ -1696,10 +1712,10 @@ test("the agent's messages are what the editor's types say", () => {
 
   const sample: Record<Exclude<keyof LiveSample, "at">, string> = { box: "string", pid: "number", state: "string", stats: "object" };
   sentAs("LiveSample", sample, "stats");
-  const stats: Record<keyof BoxStatsJson, string> = { ports: "array", remote_in: "array", remote_out: "array", outputs: "array", handlers: "array", calls: "array", health: "array", taps: "array", resources: "array", trees: "array", effectors: "array", groups: "array" };
+  const stats: Record<keyof BoxStatsJson, string> = { ports: "array", remote_in: "array", remote_out: "array", outputs: "array", handlers: "array", calls: "array", health: "array", taps: "array", resources: "array", trees: "array", actuators: "array", devices: "array", groups: "array" };
   sentAs("BoxStatsJson", stats, "stats/stats");
-  // The lists with an item in the fixture's graph; remote_in, remote_out, calls, taps, resources, trees, effectors and
-  // groups have none
+  // The lists with an item in the fixture's graph; remote_in, remote_out, calls, taps, resources, trees, actuators,
+  // devices and groups have none
   const port: Record<keyof BoxStatsJson["ports"][number], string> = { block: "string", port: "string", received: "number", dropped: "number", coalesced: "number", discarded: "number", sync_unmatched: "number" };
   sentAs("BoxStatsJson.ports", port, "stats/stats/ports/[]");
   const output: Record<keyof BoxStatsJson["outputs"][number], string> = { block: "string", port: "string", sent: "number", age: "object" };
@@ -1867,9 +1883,9 @@ const GROUP_MANIFEST = (() => {
   const m = readManifest(JSON.stringify({
     fw_manifest: 1,
     packages: [{ package: "p", blocks: [
-      { ...block("enc", "sampler", [], [out("y")], [h("enc", "period")]), resources: [{ name: "bus", type: "p/Bus" }] },
-      block("pid", "algorithm", [port("x"), port("gain", "latest")], [out("y")], [h("pid", "data", ["x"])]),
-      block("Motor", "effector", [port("cmd"), port("estop")], [], [h("on_cmd", "data", ["cmd"]), { ...h("on_estop", "data", ["estop"]), emergency: true }, h("safe_stop", "safe_stop")]),
+      block("enc", "device", [port("cmd")], [out("y")], [h("read", "period"), h("write", "data", ["cmd"])]),
+      { ...block("pid", "algorithm", [port("x"), port("gain", "latest")], [out("y")], [h("pid", "data", ["x"])]), resources: [{ name: "bus", type: "p/Bus" }] },
+      block("Motor", "algorithm", [port("cmd"), port("estop")], [out("out")], [h("on_cmd", "data", ["cmd"]), { ...h("on_estop", "data", ["estop"]), emergency: true }, h("safe_stop", "safe_stop")]),
       block("cam", "driver", [], [out("y")], []),
       block("timer", "algorithm", [], [out("y")], [h("timer", "period")]),
       block("pair", "algorithm", [port("a", "sync"), port("b", "sync")], [out("y")], [h("pair", "data", ["a", "b"])]),
@@ -1880,9 +1896,9 @@ const GROUP_MANIFEST = (() => {
   return m;
 })();
 
-const GROUP_GRAPH = HEAD + "      e: { sampler: enc }\n      p: { algorithm: pid }\n      m: { effector: Motor }\n" +
+const GROUP_GRAPH = HEAD + "      e: { device: enc }\n      p: { algorithm: pid }\n      m: { algorithm: Motor }\n" +
   "      c: { driver: cam }\n      t: { algorithm: timer }\n      s: { algorithm: pair }\n" +
-  "  other:\n    blocks:\n      e2: { sampler: enc }\n" +
+  "  other:\n    blocks:\n      e2: { device: enc }\n" +
   "edges:\n  - e.y -> p.x\n  - p.y -> m.cmd\n  - c.y -> p.gain\n";
 
 test("the graph's groups: their settings and the blocks of the file, each in one group", () => {
@@ -1902,23 +1918,29 @@ test("a group's blocks are checked as fw check would, while they are chosen", ()
   assert.match(groupProblem(g, ["e", "p", "m"])!, /'e' is in group 'loop'/);
   assert.match(groupProblem(g, [])!, /needs blocks/);
   assert.match(groupProblem(g, ["e", "e2"], "loop")!, /in 'main' and 'other'.*one box/);
-  assert.match(groupProblem(g, ["e", "c"], "loop")!, /'c' is a driver.*write it as a sampler/);
-  assert.match(groupProblem(g, ["e", "t"], "loop")!, /'t' has PERIOD \/ ON_PERIOD/);
+  assert.match(groupProblem(g, ["e", "c"], "loop")!, /'c' is a driver.*belongs in a device/);
+  assert.equal(groupProblem(g, ["e", "t"], "loop"), null, "a PERIOD handler is called once a cycle");
+  assert.equal(groupProblem(g, ["t"]), null, "an open loop: PERIOD alone starts its cycles");
   assert.match(groupProblem(g, ["e", "s"], "loop")!, /'s' has ON_SYNC/);
-  assert.match(groupProblem(g, ["p", "m"], "loop")!, /starts each cycle with its samplers/);
-  assert.equal(groupProblem(g, ["e2"]), null, "a lone sampler of another box is a group");
+  assert.match(groupProblem(g, ["p", "m"], "loop")!, /nothing here runs every cycle/);
+  assert.equal(groupProblem(g, ["e2"]), null, "a lone device of another box is a group");
   assert.match(groupProblem(g, ["m", "e2"])!, /one box/);
   // A trigger input fed from outside the group: the whole chain goes in, or the input is latest
   const g2 = parseGraph(GROUP_GRAPH, GROUP_MANIFEST).graph!;
   assert.match(groupProblem(g2, ["e", "m"])!, /'m.cmd' is triggered by 'p.y', outside the group: put 'p' in it too/);
   assert.match(groupProblem(g2, ["x"])!, /'x' is not a block/);
-  // An effector's emergency input may come from outside: it is handled when it comes, not in a cycle (§4.7)
+  // A device in a group is written by its group only (its write is a trigger input)
+  const g5 = parseGraph(GROUP_GRAPH + "  - m.out -> e.cmd\n", GROUP_MANIFEST).graph!;
+  assert.match(groupProblem(g5, ["e", "p"])!, /'e.cmd' is triggered by 'm.out', outside the group/);
+  assert.equal(groupProblem(g5, ["e", "p", "m"]), null);
+  assert.ok(g5.blocks.find((b) => b.id === "m")!.actuator && !g5.blocks.find((b) => b.id === "p")!.actuator, "an actuator: SAFE_STOP");
+  // An actuator's emergency input may come from outside: it is handled when it comes, not in a cycle (§4.7)
   const g3 = parseGraph(GROUP_GRAPH + "  - c.y -> m.estop\n", GROUP_MANIFEST).graph!;
   assert.equal(groupProblem(g3, ["e", "p", "m"]), null);
   // A resource or a URI is no data that triggers: fw check's edges are a block's output into an input
   const g4 = parseGraph(GROUP_GRAPH.replace("  other:\n", "    resources:\n      bus: { type: p/Bus }\n  other:\n") +
-    "  - bus -> e.bus\n  - config://a.yaml -> p.x\n", GROUP_MANIFEST).graph!;
-  assert.ok(g4.edges.some((e) => e.source === "bus" && e.target === "e"), "the resource's edge is in the view");
+    "  - bus -> p.bus\n  - config://a.yaml -> p.x\n", GROUP_MANIFEST).graph!;
+  assert.ok(g4.edges.some((e) => e.source === "bus" && e.target === "p"), "the resource's edge is in the view");
   assert.equal(groupProblem(g4, ["e", "p", "m"]), null);
   assert.equal(groupNameProblem("loop", ["loop"]), "there is a group 'loop' already");
   assert.match(groupNameProblem("1x", [])!, /starting with a letter/);
@@ -1963,32 +1985,41 @@ test("groups are written in the file's own lines: added, their blocks and settin
   // A group taken out keeps its blocks; no blocks left: no group
   const kept = ok(remove(text, { nodes: [], edges: [], groups: ["loop"] }));
   assert.deepEqual(groupNames(kept), []);
-  assert.ok(kept.includes("      e: { sampler: enc }"), kept);
+  assert.ok(kept.includes("      e: { device: enc }"), kept);
   assert.deepEqual(groupNames(ok(setGroupBlocks(text, "loop", []))), []);
 });
 
-test("an effector's watchdogs as they apply: the registered ones, overridden or added by the graph; and actuate", () => {
+test("an actuator's watchdogs as they apply: the registered ones, overridden or added by the graph; a device's actuate", () => {
+  const h = (name: string, kind: string) => ({ name, kind, triggers: [], uses: [], emits: [], calls: [], resources: [] });
   const m = readManifest(JSON.stringify({
     fw_manifest: 1,
-    packages: [{ package: "p", blocks: [{ name: "W", kind: "effector", outputs: [], calls: [], serves: [], resources: [],
-      inputs: [{ name: "cmd", type: "fw/int32", trigger: "trigger", watchdog_ns: 200_000_000 }, { name: "trim", type: "fw/int32", trigger: "trigger", watchdog_ns: null }],
-      handlers: [] }] }],
+    packages: [{ package: "p", blocks: [
+      { name: "W", kind: "algorithm", outputs: [], calls: [], serves: [], resources: [],
+        inputs: [{ name: "cmd", type: "fw/int32", trigger: "trigger", watchdog_ns: 200_000_000 }, { name: "trim", type: "fw/int32", trigger: "trigger", watchdog_ns: null }],
+        handlers: [h("on_cmd", "data"), h("safe_stop", "safe_stop")] },
+      { name: "D", kind: "device", outputs: [], calls: [], serves: [], resources: [], inputs: [], handlers: [h("write", "data")] },
+      { name: "A", kind: "algorithm", outputs: [], calls: [], serves: [], resources: [], inputs: [], handlers: [h("run", "data")] }] }],
     builtin: [],
   }));
   assert.ok(typeof m !== "string");
   const block = (line: string) => parseGraph(HEAD + line + "edges: []\n", m).graph!.blocks[0];
-  assert.deepEqual(block("      w: { effector: W }\n").watchdogs, [{ port: "cmd", time: "200ms" }]);
-  assert.equal(block("      w: { effector: W }\n").actuate, null);
-  const b = block("      w: { effector: W, watchdog: { cmd: 0, trim: 50ms }, actuate: true }\n");
+  assert.deepEqual(block("      w: { algorithm: W }\n").watchdogs, [{ port: "cmd", time: "200ms" }]);
+  assert.ok(block("      w: { algorithm: W }\n").actuator);
+  const b = block("      w: { algorithm: W, watchdog: { cmd: 0, trim: 50ms } }\n");
   assert.deepEqual(b.watchdogs, [{ port: "cmd", time: "0" }, { port: "trim", time: "50ms" }]);
-  assert.equal(b.actuate, true);
+  const a = block("      a: { algorithm: A }\n");
+  assert.ok(!a.actuator && a.watchdogs.length === 0, "an algorithm without SAFE_STOP is no actuator");
+  assert.equal(block("      d: { device: D }\n").actuate, null);
+  const d = block("      d: { device: D, actuate: true }\n");
+  assert.equal(d.actuate, true);
+  assert.ok(d.kind === "device" && d.canRestart);
 });
 
 test("a group folds into one node with the ports chosen for it and those joined outside; its tab has its blocks; its moves are theirs", () => {
   const port = (name: string, role: "input" | "output") => ({ name, role, type: "T", trigger: null, generic: false, unknown: false });
   const block = (id: string, x: number, y: number, inputs: string[], outputs: string[]) => ({
     id, label: id, box: "b", kind: "algorithm", type: id, missing: false, handlers: [], threads: 1, reentrant: false, onError: null,
-    restartBackoff: null, canRestart: true, watchdogs: [], actuate: null, x, y,
+    restartBackoff: null, canRestart: true, actuator: false, watchdogs: [], actuate: null, x, y,
     inputs: inputs.map((p) => port(p, "input")), outputs: outputs.map((p) => port(p, "output")),
   });
   const edge = (source: string, sourcePort: string, target: string, targetPort: string) => ({
