@@ -451,7 +451,7 @@ std::string sim_json(const fw::GraphFile& gf) {
     if (!gf.spec.sim) return "null";
     const auto& s = *gf.spec.sim;
     std::string out = "{\"robot\":" + fw::json_string(s.robot) + ",\"name\":" + fw::json_string(s.robot_name) +
-                      ",\"instance\":" + fw::json_string(s.instance) + ",\"mode\":\"" +
+                      ",\"instance\":" + fw::json_string(s.instance) + ",\"described\":" + (s.described ? "true" : "false") + ",\"mode\":\"" +
                       (s.mode == fw::SimSpec::Mode::lockstep ? "lockstep" : "realtime") + "\",\"resources\":[";
     bool first = true;
     for (const auto& [name, r] : s.resources) {

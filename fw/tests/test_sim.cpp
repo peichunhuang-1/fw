@@ -568,6 +568,18 @@ boxes:
                             "tree: <file> (a block only in the simulated world has targets: [sim] and its sim: bindings instead)"));
         CHECK(has(r.errors, "block 'u' targets is one of real, sim, not 'moon'"));
     }
+    {  // The robot named only: what it has comes from the world, so no binding is checked against it here
+        const auto r = p.graph(R"(sim: { robot: walker }
+boxes:
+  b:
+    blocks:
+      imu: { driver: ImuSerial, sim: { imu: anything } }
+)");
+        CHECK(r.errors.empty());
+        if (!r.errors.empty()) has(r.errors, "");
+        CHECK(r.graph && r.graph->spec.sim && !r.graph->spec.sim->described && r.graph->spec.sim->robot_name == "walker" &&
+              r.graph->spec.sim->robot.empty() && r.graph->spec.sim->resources.empty());
+    }
     {
         const auto r = p.graph("boxes:\n  b:\n    blocks:\n      imu: { driver: ImuSerial, sim: { imu: imu } }\n");
         CHECK(has(r.errors, "block 'imu': sim binds ports to a simulated world; the graph names it at the top"));
@@ -584,7 +596,7 @@ boxes:
     {
         const auto r = p.graph("sim: { instance: R1 }\nboxes:\n  b:\n    blocks:\n      a: { algorithm: A }\n");
         CHECK(has(r.errors, "sim instance is the world's name for the robot, of a-z, 0-9 and _"));
-        CHECK(has(r.errors, "sim needs the robot it drives (robot: <path to robot.yaml>)"));
+        CHECK(has(r.errors, "sim needs the robot it drives (robot: <its name in the world>, or <path to robot.yaml>)"));
     }
 }
 

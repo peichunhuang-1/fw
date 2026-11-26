@@ -1,9 +1,25 @@
 // fw sim world --json (sim-protocol.md): the running world as a box would find it, for the world node
-import type { WorldLive } from "./protocol";
+import type { WorldLive, WorldResource } from "./protocol";
+
+type Described = { kind?: string; type?: string };
+type Instance = { ns?: string; robot?: string; sensors?: Record<string, Described>; actuators?: Record<string, Described>; truth?: Record<string, string> | string[] };
+
+// What the world built of a robot, as the resources a binding names (sim-protocol.md)
+export function worldResources(i: Instance): WorldResource[] {
+  const out: WorldResource[] = [];
+  for (const [name, d] of Object.entries(i.sensors ?? {})) {
+    out.push({ name, kind: String(d.kind ?? ""), type: String(d.type ?? ""), actuator: false });
+    if (d.kind === "camera" || d.kind === "depth") out.push({ name: `${name}/camera_info`, kind: "camera_info", type: "sensor_msgs/msg/CameraInfo", actuator: false });
+  }
+  for (const [name, d] of Object.entries(i.actuators ?? {})) out.push({ name, kind: String(d.kind ?? ""), type: String(d.type ?? ""), actuator: true });
+  const links = Array.isArray(i.truth) ? i.truth : Object.keys(i.truth ?? {});
+  for (const l of links) out.push({ name: `truth/${l}`, kind: "truth", type: "nav_msgs/msg/Odometry", actuator: false });
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
 
 export function readWorldProbe(stdout: string): WorldLive | string {
   let doc: {
-    fw_sim_world?: unknown; where?: string; world?: { name?: string; mode?: string; instances?: { ns?: string; robot?: string }[] } | null;
+    fw_sim_world?: unknown; where?: string; world?: { name?: string; mode?: string; instances?: Instance[] } | null;
     problem?: string; instance?: string; clock?: { count?: number; rate?: number; rtf?: number };
     topics?: WorldLive["topics"]; ok?: boolean;
   };
@@ -19,7 +35,7 @@ export function readWorldProbe(stdout: string): WorldLive | string {
     where: doc.where ?? "",
     name: w?.name ?? "",
     mode: w?.mode ?? "",
-    instances: (Array.isArray(w?.instances) ? w!.instances : []).map((i) => ({ ns: String(i.ns ?? ""), robot: String(i.robot ?? "") })),
+    instances: (Array.isArray(w?.instances) ? w!.instances : []).map((i) => ({ ns: String(i.ns ?? ""), robot: String(i.robot ?? ""), resources: worldResources(i) })),
     instance: doc.instance ?? "",
     problem: doc.problem ?? "",
     clocks: doc.clock?.count ?? 0,

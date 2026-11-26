@@ -357,6 +357,16 @@ private:
                 auto p = scalar(x, "sim robot");
                 if (!p) continue;
                 has_robot = true;
+                // A name alone (robot: rover): the world says what the robot has, when a box connects
+                static const std::regex name_re("[A-Za-z][A-Za-z0-9_-]*");
+                if (std::regex_match(*p, name_re) &&
+                    !fs::exists(fs::absolute(fs::path(path_)).parent_path() / *p)) {
+                    s.robot.clear();
+                    s.robot_name = *p;
+                    s.described = false;
+                    s.resources.clear();
+                    continue;
+                }
                 // relative to the graph file: the robot lives in its own repository, beside or above the project
                 fs::path rp(*p);
                 if (rp.is_relative()) rp = fs::absolute(fs::path(path_)).parent_path() / rp;
@@ -389,7 +399,7 @@ private:
                 s.mode = *m == "lockstep" ? SimSpec::Mode::lockstep : SimSpec::Mode::realtime;
             }
         }
-        if (!has_robot) error(n, "sim needs the robot it drives (robot: <path to robot.yaml>)");
+        if (!has_robot) error(n, "sim needs the robot it drives (robot: <its name in the world>, or <path to robot.yaml>)");
         sim_at_["<top>"] = n;
         g.sim = std::move(s);
     }
@@ -405,6 +415,7 @@ private:
                           "(sim: { robot: <robot.yaml> })");
                 continue;
             }
+            if (!g.sim->described) continue;  // the world says what the robot has, when a box connects
             if (g.sim->resources.empty() && g.sim->robot.empty()) continue;  // the robot has errors, reported
             for (const auto& [port, res] : b.sim) {
                 if (g.sim->resources.count(res)) continue;

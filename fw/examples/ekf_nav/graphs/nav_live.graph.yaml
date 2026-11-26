@@ -1,15 +1,16 @@
 version: 1
 ros_distro: humble
 cores: 10
+sim: { robot: rover }   # the world says what the rover has (fw launch --target sim)
 boxes:
   sense:
     workers: 1
     tap_record: true
     blocks:
-      imu:   { driver: imu_sim }
-      wheel: { driver: wheel_sim }
-      gps:   { driver: gps_sim }
-      lidar: { driver: lidar_sim }
+      imu:   { driver: imu_sim, sim: { imu: imu } }
+      wheel: { driver: wheel_sim, sim: { odom: odom } }
+      gps:   { driver: gps_sim }                   # the rover has no GPS: it runs as it is
+      lidar: { driver: lidar_sim, sim: { cloud: lidar } }
   est:
     workers: 3
     stop_timeout: 20s
@@ -40,9 +41,10 @@ boxes:
   drive:
     workers: 1
     blocks:
-      wheels:  { device: WheelBus }
-      speed:   { algorithm: SpeedPid }
-      motors:  { algorithm: WheelMotors }
+      # The drive loop runs on the robot only: WheelBus's types need a TypeAdapter to bind the rover's wheels
+      wheels:  { device: WheelBus, targets: [real] }
+      speed:   { algorithm: SpeedPid, targets: [real] }
+      motors:  { algorithm: WheelMotors, targets: [real] }
       estop:   { ros: estop_in, topics: { stop: /nav/estop } }
   io:
     workers: 1

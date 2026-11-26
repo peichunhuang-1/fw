@@ -9,7 +9,7 @@ import { readCheckOutput, runCheck } from "../src/check";
 import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
 import { addSimBlock, setSimBinding, setWorldKey, setWorldRobot } from "../src/graph_edits";
-import { readWorldProbe } from "../src/sim_world";
+import { readWorldProbe, worldResources } from "../src/sim_world";
 import { bindProblem } from "../src/sim_bind";
 import type { SimInfo } from "../src/check";
 import type { EditResult } from "../src/graph_edits";
@@ -2181,8 +2181,20 @@ test("sim: the running world as fw sim world says it", () => {
   }));
   assert.ok(typeof live !== "string");
   assert.deepEqual([live.found, live.name, live.instances.map((i) => i.ns), live.rate, live.ok], [true, "isaac", ["r1", "r2"], 490, false]);
+  assert.deepEqual(live.instances[0].resources, []);
   const none = readWorldProbe('{"fw_sim_world":1,"where":"ROS_DOMAIN_ID 0 (not set), RMW the default","world":null,"problem":"","instance":"","clock":{"count":0,"rate":0.0,"rtf":0.000},"topics":[],"ok":false}');
   assert.ok(typeof none !== "string" && !none.found && none.where.startsWith("ROS_DOMAIN_ID 0"));
   assert.match(readWorldProbe('{"fw_sim_world":2}') as string, /format 1/);
   assert.equal(readWorldProbe("nope"), "fw sim world gave no result");
+});
+
+test("sim: what the world built of a robot, as resources", () => {
+  const r = worldResources({ ns: "r1", robot: "rover",
+    sensors: { imu: { kind: "imu", type: "sensor_msgs/msg/Imu" }, front: { kind: "camera", type: "sensor_msgs/msg/Image" } },
+    actuators: { wheels: { kind: "joint_velocity", type: "sensor_msgs/msg/JointState" } }, truth: { base_link: "/r1/truth/base_link" } });
+  assert.deepEqual(r.map((x) => [x.name, x.type, x.actuator]), [
+    ["front", "sensor_msgs/msg/Image", false], ["front/camera_info", "sensor_msgs/msg/CameraInfo", false],
+    ["imu", "sensor_msgs/msg/Imu", false], ["truth/base_link", "nav_msgs/msg/Odometry", false],
+    ["wheels", "sensor_msgs/msg/JointState", true]]);
+  assert.deepEqual(worldResources({ ns: "r1", robot: "rover" }), []);  // nothing built yet
 });

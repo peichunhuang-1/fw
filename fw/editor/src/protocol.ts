@@ -107,7 +107,7 @@ export interface WorldLive {
   where: string;   // the ROS_DOMAIN_ID and RMW it looked with
   name: string;
   mode: string;
-  instances: { ns: string; robot: string }[];
+  instances: { ns: string; robot: string; resources: WorldResource[] }[];  // what the world built of each
   instance: string;  // the one the graph would drive
   problem: string;   // why the graph may not run in it; empty: it may
   clocks: number;

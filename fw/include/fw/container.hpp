@@ -122,8 +122,11 @@ struct SimSpec {
         std::string topic;       // relative to the instance's namespace: imu, wheels/cmd, truth/base_link
         bool actuator = false;   // written by fw (a command), else read
     };
-    std::string robot;       // robot.yaml, absolute
+    std::string robot;       // robot.yaml, absolute; empty when the graph names the robot only (robot: rover)
     std::string robot_name;  // its name:
+    // Whether resources are known before the world is: from a robot.yaml. Named only, they come from the world's
+    // description of the robot when a box connects (check_world), and fw check leaves the bindings to that.
+    bool described = true;
     std::string instance;    // empty: the world's only instance of this robot
     Mode mode = Mode::realtime;
     // lockstep: how long a box waits for a step's data before it goes on without it (and reports it lost)

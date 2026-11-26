@@ -167,6 +167,19 @@ try:
     check(r.returncode == 0 and probe.get("ok") is True and probe.get("instance") == "r1" and probe["world"]["op"] == "world" and
           probe["clock"]["count"] > 0 and {t["resource"] for t in probe["topics"]} == {"joints", "wheels", "imu", "truth/base_link"},
           "fw sim world --json: %d %s" % (r.returncode, r.stdout[-600:]))
+    # The robot named only: the world says what it has
+    named = os.path.join(project, "graphs", "named.graph.yaml")
+    open(named, "w").write(open(graph).read().replace("sim: { robot: %s }" % robot, "sim: { robot: rover }"))
+    r = subprocess.run([fw, "check", named], capture_output=True, text=True, env=env)
+    check(r.returncode == 0, "fw check, robot named only: %d %s" % (r.returncode, r.stderr))
+    r = subprocess.run([fw, "sim", "world", named], capture_output=True, text=True, env=env)
+    check(r.returncode == 0 and "can run in it, driving r1" in r.stdout and "/r1/wheels/cmd" in r.stdout and "NOT" not in r.stdout,
+          "fw sim world, robot named only: %d %s" % (r.returncode, r.stdout))
+    open(named, "w").write(open(graph).read().replace("sim: { robot: %s }" % robot, "sim: { robot: rover }")
+                           .replace("sim: { imu: imu }", "sim: { imu: imu2 }"))
+    r = subprocess.run([fw, "sim", "world", named], capture_output=True, text=True, env=env)
+    check(r.returncode == 1 and "the world's 'r1' has no 'imu2' (block 'imu')" in r.stdout,
+          "fw sim world, robot named only, a resource the world lacks: %s" % r.stdout)
     r = subprocess.run([fw, "sim", "world", graph, "--instance", "r9"], capture_output=True, text=True, env=env)
     check(r.returncode == 1 and "cannot run in it: the world has no robot 'r9'" in r.stdout, "fw sim world --instance: %s" % r.stdout)
     proc = subprocess.Popen(box, env=env, stdout=open(box_log, "w"), stderr=subprocess.STDOUT, text=True)

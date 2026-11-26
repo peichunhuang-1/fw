@@ -14,7 +14,10 @@ A robot is described by a `robot.yaml` in its own repository: its sensors, its a
 
 ```yaml
 sim: { robot: ../../rover, instance: r1 }   # robot.yaml, or its folder, relative to the graph file
+sim: { robot: rover }                       # or the name only: the world tells the boxes what it has
 ```
+
+With the name only, `fw check` checks only the ports a binding names. The resources and their types are checked when a box connects to the world, and the editor's world node lists what the world has built.
 
 | Key | Meaning |
 |---|---|

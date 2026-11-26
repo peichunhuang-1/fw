@@ -535,7 +535,7 @@ export class GraphSession {
   }
 
   private reparse() {
-    const parsed = parseGraph(this.doc.getText(), this.manifest, this.layout, this.treeInfos, this.simInfo);
+    const parsed = parseGraph(this.doc.getText(), this.manifest, this.layout, this.treeInfos, this.worldNow());
     if (parsed.graph) this.lastGraph = parsed.graph;
     if (parsed.graph && !parsed.graph.world && this.target === "sim") this.setTarget("real");  // sim: is gone
     this.shown = { type: "graph", graph: parsed.graph, parseError: parsed.error, routes: this.routes, exposed: this.exposed };
@@ -848,6 +848,19 @@ export class GraphSession {
     }
   }
 
+  // What the world node shows: what the running world built of the robot the graph drives, when it is running (the
+  // design: the world is asked); else what the robot.yaml says, if the graph names one
+  private worldNow(): SimInfo | null {
+    const live = (this.worldLive as Extract<ToWebview, { type: "worldLive" }>).live;
+    const base = this.simInfo;
+    if (!live?.found) return base;
+    const robot = base?.name || this.lastGraph?.world?.robot || "";
+    const mine = live.instances.filter((i) => i.robot === robot);
+    const inst = live.instances.find((i) => i.ns === live.instance) ?? (mine.length === 1 ? mine[0] : undefined);
+    if (!inst) return base;
+    return { robot: base?.robot ?? "", name: inst.robot, instance: inst.ns, mode: base?.mode ?? live.mode, resources: inst.resources, ports: base?.ports ?? {} };
+  }
+
   // fw sim world on the saved graph: the world as a box of it would find it, without starting one
   private async probeWorld() {
     if (this.probing) return;  // one at a time; the next round looks again
@@ -869,7 +882,9 @@ export class GraphSession {
         return send({ failure: fwRunProblem(["sim", "world"], run) ?? "fw sim world gave no result", looking: false });
       const live = readWorldProbe(run.stdout);
       if (typeof live === "string") return send({ failure: `${live}: ${lastLine(run.stderr)}`, looking: false });
+      const before = JSON.stringify(this.worldNow());
       send({ live, failure: null, looking: false });
+      if (JSON.stringify(this.worldNow()) !== before) this.reparse();  // the world node lists what the world built
     } finally {
       if (this.probing === probing) this.probing = undefined;
     }
@@ -878,6 +893,30 @@ export class GraphSession {
   // The robot.yaml the graph's sim: names, picked: written relative to the graph file, as fw reads it
   private async openRobot() {
     const dir = path.dirname(this.doc.uri.fsPath);
+    // The running world's robots first: the graph names one, and the world says what it has
+    const env = await this.fwEnv();
+    if (typeof env !== "string") {
+      const run = await runFw(["sim", "world", "--json", "--timeout", "3"], { cwd: dir, env, signal: new AbortController().signal, timeoutMs: 20_000 });
+      const live = run.kind === "ended" && run.stdout.trim().startsWith("{") ? readWorldProbe(run.stdout) : null;
+      if (live && typeof live !== "string" && live.found && live.instances.length > 0) {
+        const FILE = "\0file";
+        const chosen = await this.pick("The robot this graph drives in the world", [
+          ...live.instances.map((i) => ({ label: `${i.ns} (${i.robot})`, description: `${i.resources.length} resources built`, value: i.ns })),
+          { label: "A robot.yaml…", description: "for when the world is not running", value: FILE },
+        ]);
+        if (chosen === undefined) return;
+        if (chosen !== FILE) {
+          const inst = live.instances.find((i) => i.ns === chosen)!;
+          const several = live.instances.filter((i) => i.robot === inst.robot).length > 1;
+          const done = await this.edit((text) => {
+            const r = setWorldKey(text, "robot", inst.robot);
+            return "error" in r || !several ? r : setWorldKey(r.text, "instance", inst.ns);
+          });
+          if (done) this.setTarget("sim");
+          return;
+        }
+      }
+    }
     const picked = await this.pickRobot(dir);
     if (!picked) return;
     const rel = path.relative(dir, picked).split(path.sep).join("/");

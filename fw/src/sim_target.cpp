@@ -66,6 +66,14 @@ public:
                               "top of the graph file");
             return;
         }
+        if (!g_.sim->described) {
+            // The robot is named only: what it has, and so a block only in the world, is known once a box connects.
+            // Until then (fw check) the other bindings are checked against the block's own ports only.
+            std::set<std::string> later;
+            for (const auto& b : g_.blocks)
+                if (b.kind.empty() && b.type.empty() && !b.sim.empty()) later.insert(b.name);
+            remove(later);
+        }
         for (auto& b : g_.blocks) {
             if (b.sim.empty()) {
                 const auto* d = descriptor_of(b);
@@ -93,6 +101,11 @@ private:
         std::set<std::string> gone;
         for (const auto& b : g_.blocks)
             if (!in_target(b, g_.target)) gone.insert(b.name);
+        remove(gone);
+    }
+
+    // These blocks and their connections, groups' places and taps
+    void remove(const std::set<std::string>& gone) {
         if (gone.empty()) return;
         g_.blocks.erase(std::remove_if(g_.blocks.begin(), g_.blocks.end(),
                                        [&](const GraphSpec::Block& b) { return gone.count(b.name) > 0; }),

@@ -101,6 +101,39 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
     }
     if (str(chosen["fw_robot"]) != "1")
         return "the world's '" + sim.instance + "' is described with fw_robot " + str(chosen["fw_robot"]) + "; this fw reads fw_robot 1";
+    if (!sim.described) {  // the graph names the robot only: what it has is what the world built (with its types)
+        const std::string prefix = "/" + sim.instance + "/";
+        auto rel = [&](const std::string& t, const std::string& fallback) {
+            return t.rfind(prefix, 0) == 0 ? t.substr(prefix.size()) : fallback;
+        };
+        if (chosen["sensors"] && chosen["sensors"].IsMap())
+            for (const auto& kv : chosen["sensors"]) {
+                const std::string n = kv.first.Scalar(), kind = str(kv.second["kind"]);
+                sim.resources[n] = {kind, str(kv.second["type"]), rel(str(kv.second["topic"]), n), false};
+                if (kind == "camera" || kind == "depth")
+                    sim.resources[n + "/camera_info"] = {"camera_info", "sensor_msgs/msg/CameraInfo", n + "/camera_info", false};
+            }
+        if (chosen["actuators"] && chosen["actuators"].IsMap())
+            for (const auto& kv : chosen["actuators"]) {
+                const std::string n = kv.first.Scalar(), kind = str(kv.second["kind"]);
+                sim.resources[n] = {kind, str(kv.second["type"]), rel(str(kv.second["topic"]), n + "/cmd"), true};
+            }
+        if (chosen["truth"] && chosen["truth"].IsMap())
+            for (const auto& kv : chosen["truth"])
+                sim.resources["truth/" + kv.first.Scalar()] = {"truth", "nav_msgs/msg/Odometry",
+                                                               rel(str(kv.second), "truth/" + kv.first.Scalar()), false};
+        sim.described = true;
+        std::set<std::string> unknown;
+        for (const auto& b : g.blocks)
+            if (b.targets.empty() || std::find(b.targets.begin(), b.targets.end(), Target::sim) != b.targets.end())
+                for (const auto& [port, res] : b.sim)
+                    if (!sim.resources.count(res)) unknown.insert("'" + res + "' (block '" + b.name + "')");
+        if (!unknown.empty()) {
+            std::vector<std::string> v(unknown.begin(), unknown.end());
+            return "the world's '" + sim.instance + "' has no " + list(v) + " (it has not built them yet, or the graph "
+                   "was written for another robot)";
+        }
+    }
 
     // What the graph binds is what the world built
     auto kind_in = [&](const char* group, const std::string& name) -> std::string {
