@@ -138,6 +138,25 @@ M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 bloc
 ## TODO：effector（致動器）
 - [x] 2026-11-25 effector 與 group（[計畫](../2026-11-25-plan-effector-and-group.md)）；2026-11-26 由 device 與致動者取代（§4.7、[計畫](../2026-11-26-plan-device.md)）：device 讀回授、寫命令，致動者是有 `SAFE_STOP` 的 algorithm
 
+## 待查：group 錯過週期，致動者的 watchdog 因此觸發（2026-11-26 觀察）
+
+以 `s11b` 腳本重拍第 11 步截圖時，同一張圖（`nav.graph.yaml`，`drive_loop` 為 10ms，成員 `wheels`、`speed`、`motors`；`motors` 的 `WATCHDOG("cmd", 50ms)`）執行約 23 秒，三次的結果如下：
+
+| 次 | 週期數 | 錯過的週期 | 起始延遲 p95 / max | 超過 `jitter_warn` | 執行時間 mean / max | `motors` 的 watchdog |
+|---|---|---|---|---|---|---|
+| 1 | 2294 | **6** | 1.7 ms / 28.6 ms | 289 | 114.7 µs / 3.7 ms | **觸發 1 次**（`safe stops: watchdog 1`） |
+| 2 | 2299 | 0 | 2.4 ms / 9.3 ms | 783 | 116.2 µs / 3.2 ms | 0 |
+| 3 | 2297 | 3 | 2.4 ms / 14.6 ms | 2024 | 132.1 µs / 5.7 ms | 0 |
+
+- 環境：macOS 上的 Docker Desktop（arm64），dev container，`rt_priority` 為一般排程、`cpu` 不指定、`cores: 10`；同時執行 VS Code 與 Playwright。第 1 次在基底映像重建、容器剛建好之後，負載最高。
+- 執行時間的最大值只有數毫秒，錯過週期應是執行緒被延遲喚醒，而不是成員執行太久。`group_loop` 不補做錯過的週期（`container.cpp` 的 `missed`），所以一次超過 50ms 的停頓會使 `cmd` 超過 50ms 沒有新值。watchdog 由 timer 執行緒依 ROS 時鐘檢查（`check_watchdogs`），因此觸發 `SAFE_STOP(watchdog)`；這是 watchdog 的設計用途，第 1 次的觸發與 6 個錯過的週期相符，第 3 次錯過 3 個週期（約 30ms）未觸發也相符。
+- 起始延遲的最大值（28.6ms）小於錯過 6 個週期所需的停頓，推測跳過週期之後的那次延遲是相對於調整後的時點計算的，停頓本身沒有反映在 `late start` 裡。
+
+待查：
+- [ ] 在 Linux 主機（非 Docker Desktop）以相同的圖長時間執行，確認錯過週期是否只出現在 VM 上；並試 `rt_priority` 與 `cpu`。
+- [ ] 確認 `late start` 是否漏記造成跳過週期的那次停頓；若是，詳情面板應另外顯示最長的停頓，否則看不出錯過週期的原因。
+- [ ] 文件（`concepts/device.md` 的 watchdog、教學第 11 步）是否要建議 watchdog 至少為 group 週期的數倍，並說明在非即時環境中偶爾觸發屬預期行為。
+
 ## TODO：編輯器的參數修改表單
 - [ ] 依 manifest 的 `FW_PARAMS` schema 在編輯器產生參數表單（§4.8）；M6 只有未儲存變更面板，改值用 `fw params set`
 
