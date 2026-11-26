@@ -6,7 +6,7 @@ One graph runs both on the robot and in a simulated world. Only the blocks that 
 
 The world is a separate program: a simulator such as Isaac Sim with the robot placed in it. It speaks the [simulator protocol](../reference/sim-protocol.md). For tests without a simulator, `tools/fw_sim_mock.py` is a world that speaks the same protocol.
 
-> Status: the realtime mode. A reset of the world and the lockstep mode are not supported yet. One launch drives one robot of the world. Launching one graph twice, for two robots, is not supported yet, because fw's own topics (`/fw/...`) would clash.
+> Status: the realtime mode and a reset of the world. The lockstep mode is not supported yet. One launch drives one robot of the world. Launching one graph twice, for two robots, is not supported yet, because fw's own topics (`/fw/...`) would clash.
 
 ## The robot and the world
 
@@ -91,6 +91,21 @@ Under the sim target each box:
 ```text
 error: box 'ctl' cannot start in the simulated world: the world has several rover: r1, r2; name one (sim: instance: in the graph, or fw launch --instance)
 ```
+
+## When the world starts over
+
+A world can start over (a reset): the scene goes back to its start, and so does its clock. Every box of the graph then goes through the same steps without being restarted:
+
+1. It stops, as a deactivate does. Actuators run `SAFE_STOP(deactivate)`, so their stop values reach the world, and the data already received is finished.
+2. It tells the world it is ready. The world waits for every box, then resets the scene and the clock.
+3. When the world says start, the box activates again, and every state is reset by the usual activate rules ([Lifecycle](basics.md#lifecycle)). A device's bridge sends nothing it received before the reset.
+
+```text
+[fw:ctl] the simulated world starts over (epoch 1): stopping
+[fw:ctl] the simulated world started again (epoch 1)
+```
+
+Each reset begins a new epoch. A reset or start of an earlier epoch is ignored.
 
 ## Time
 

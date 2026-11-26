@@ -6,7 +6,7 @@
 
 世界是另一個程式：放了機器人的模擬器，例如 Isaac Sim。它遵守[模擬器協定](../reference/sim-protocol.md)。沒有模擬器時可以用 `tools/fw_sim_mock.py` 測試，它是一個遵守同一份協定的世界。
 
-> 現況：支援 realtime 模式。世界的 reset 與 lockstep 模式尚未支援。一次啟動只驅動世界裡的一台機器人。同一張圖為兩台機器人各啟動一次還不支援，因為 fw 自己的 topic（`/fw/...`）會撞名。
+> 現況：支援 realtime 模式與世界的 reset。lockstep 模式尚未支援。一次啟動只驅動世界裡的一台機器人。同一張圖為兩台機器人各啟動一次還不支援，因為 fw 自己的 topic（`/fw/...`）會撞名。
 
 ## 機器人與世界
 
@@ -91,6 +91,21 @@ sim target 下，每個框：
 ```text
 error: box 'ctl' cannot start in the simulated world: the world has several rover: r1, r2; name one (sim: instance: in the graph, or fw launch --instance)
 ```
+
+## 世界重新開始時
+
+世界可以重新開始（reset）：場景回到起點，時鐘也是。這時圖上的每個框不必重新啟動，而是依序：
+
+1. 停止，和 deactivate 一樣。致動者執行 `SAFE_STOP(deactivate)`，停止值會送到世界；已經收到的資料會處理完。
+2. 告訴世界它準備好了。世界等所有框都準備好，再重設場景與時鐘。
+3. 世界說 start 時，框重新 activate，所有狀態依一般的 activate 規則重設（[生命週期](basics.md#生命週期)）。device 的 bridge 不會送出 reset 之前收到的資料。
+
+```text
+[fw:ctl] the simulated world starts over (epoch 1): stopping
+[fw:ctl] the simulated world started again (epoch 1)
+```
+
+每次 reset 開始一個新的 epoch，比目前舊的 epoch 的 reset 或 start 一律忽略。
 
 ## 時間
 

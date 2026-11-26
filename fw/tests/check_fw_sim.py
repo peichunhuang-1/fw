@@ -1,7 +1,8 @@
 """The sim target end to end (sim-protocol.md), with the mock world tools/fw_sim_mock.py: fw check under both targets;
 fw_container --target sim connects to the world, says hello, runs in the robot's namespace, and its bridges stand in
 for a device and a driver (whose hardware calls abort): the world's joints reach the graph, a command goes through the
-actuator to the world, ground truth exists only in the world, SAFE_STOP sends the world a stop when the box stops,
+actuator to the world, ground truth exists only in the world, a reset of the world (the box stops, says ready and
+runs again at start), SAFE_STOP sends the world a stop when the box stops,
 and bye. Without a world, with an instance it does not have, and when the world's clock stands still, it does not
 start. fw launch --target sim writes the launch arguments.
 
@@ -105,17 +106,19 @@ code, out = run_box()
 check(code == 1 and "cannot start in the simulated world: no simulated world within 10 s" in out, "no world: %d %s" % (code, out))
 
 mock = [sys.executable, os.path.join(source, "tools", "fw_sim_mock.py"), "--robot", os.path.join(robot, "robot.yaml") + ":r1"]
-world = subprocess.Popen(mock, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+world_log = os.path.join(scratch, "world.log")
+world = subprocess.Popen(mock, env=env, stdin=subprocess.PIPE, stdout=open(world_log, "w"), stderr=subprocess.STDOUT, text=True)
 try:
     rclpy.init()
     node = rclpy.create_node("fw_sim_test")
-    got = {"speeds": [], "imu": [], "truth": [], "cmd": [], "hello": []}
+    got = {"speeds": [], "imu": [], "truth": [], "cmd": [], "hello": [], "status": []}
     node.create_subscription(JointState, "/fwsim/speeds", lambda m: got["speeds"].append(m), QoSProfile(depth=50))
     node.create_subscription(Imu, "/fwsim/imu", lambda m: got["imu"].append(m), QoSProfile(depth=50))
     node.create_subscription(Odometry, "/fwsim/truth", lambda m: got["truth"].append(m), QoSProfile(depth=50))
     node.create_subscription(JointState, "/r1/wheels/cmd", lambda m: got["cmd"].append(m), QoSProfile(depth=50))
     latched = QoSProfile(depth=100, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
     node.create_subscription(String, "/fw_sim/hello", lambda m: got["hello"].append(json.loads(m.data)), latched)
+    node.create_subscription(String, "/fw_sim/status", lambda m: got["status"].append(json.loads(m.data)), QoSProfile(depth=100))
     cmd = node.create_publisher(JointState, "/fwsim/cmd", QoSProfile(depth=10))
 
     def spin_until(pred, seconds):
@@ -129,7 +132,8 @@ try:
     check(code == 1 and "the world has no robot 'r9' (it has r1 (rover))" in out, "wrong instance: %d %s" % (code, out))
 
     # A run: the world's only rover
-    proc = subprocess.Popen(box, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    box_log = os.path.join(scratch, "box.log")
+    proc = subprocess.Popen(box, env=env, stdout=open(box_log, "w"), stderr=subprocess.STDOUT, text=True)
     check(spin_until(lambda: got["speeds"] and got["imu"] and got["truth"], 30),
           "the world's data through the bridges: %s" % {k: len(v) for k, v in got.items()})
     check(spin_until(lambda: any(h["op"] == "hello" and h["box"] == "ctl" and h["ns"] == "r1" and h["node"] == "/r1/ctl"
@@ -147,14 +151,29 @@ try:
     check(spin_until(lambda: any(s.velocity and abs(s.velocity[0] - 1.5) < 1e-6 for s in got["speeds"][-20:]), 10),
           "the world's joints follow it: %s" % [list(s.velocity) for s in got["speeds"]][-3:])
 
+    # The world starts over: the box stops (SAFE_STOP's zeros reach the world), says ready, and runs again at start
+    n = len(got["cmd"])
+    world.stdin.write("reset\n")
+    world.stdin.flush()
+    check(spin_until(lambda: any(s.get("op") == "ready" and s.get("box") == "ctl" and s.get("epoch") == 1 for s in got["status"]), 10),
+          "ready for the reset: %s" % got["status"])
+    check(any(c.velocity and c.velocity[0] == 0 for c in got["cmd"][n:]), "SAFE_STOP at the reset: %s" % [list(c.velocity) for c in got["cmd"][n:]])
+    check(spin_until(lambda: "started again (epoch 1)" in open(box_log).read(), 15), "the box started again:\n" + open(box_log).read())
+    check("start" in open(world_log).read(), "the world started")
+    n = len(got["cmd"])
+    check(spin_until(lambda: (send(2.5), any(c.velocity and c.velocity[0] == 2.5 for c in got["cmd"][n:]))[1], 10),
+          "a command after the reset: %s" % [list(c.velocity) for c in got["cmd"][n:]][-5:])
+    check(proc.poll() is None, "the box runs on after the reset")
+
     # Stop: SAFE_STOP's zero velocities reach the world, then bye
     n = len(got["cmd"])
     proc.send_signal(signal.SIGINT)
     try:
-        out, _ = proc.communicate(timeout=30)
+        proc.wait(timeout=30)
     except subprocess.TimeoutExpired:
         proc.kill()
-        out, _ = proc.communicate()
+        proc.wait()
+    out = open(box_log).read()
     check(proc.returncode == 0, "orderly stop: %d\n%s" % (proc.returncode, out))
     check(spin_until(lambda: any(c.velocity and c.velocity[0] == 0 for c in got["cmd"][n:]), 5),
           "SAFE_STOP reaches the world: %s" % [list(c.velocity) for c in got["cmd"][n:]])

@@ -467,6 +467,9 @@ int main(int argc, char** argv) {
                 stop_requested = true;
             }
     }
+    // The world starting over (sim-protocol.md, reset and start): its control messages wake the loop below
+    bool sim_was_active = false;  // active when the reset came: activated again at its start
+    if (world) world->on_control([] { if (stop_pipe[1] >= 0) (void)!::write(stop_pipe[1], "c", 1); });
     const bool job = gf.spec.mode == fw::Mode::job;
     bool job_done = false;
     std::uint8_t told = 0;
@@ -475,6 +478,30 @@ int main(int argc, char** argv) {
     // a job's end every 50 ms
     while (!stop_requested && rclcpp::ok() && !priority_failed) {
         wait_stop(job ? 50 : 250);
+        while (world && !stop_requested) {
+            const auto ctl = world->next_control();
+            if (!ctl) break;
+            if (ctl->op == fw::ros::SimWorld::Control::Op::reset) {
+                // Stop as a deactivate does: the actuators' SAFE_STOP values reach the world, then tell it so
+                sim_was_active = node->get_current_state().id() == State::PRIMARY_STATE_ACTIVE;
+                std::fprintf(stderr, "[fw:%s] the simulated world starts over (epoch %lld): stopping\n", box.c_str(),
+                             static_cast<long long>(ctl->epoch));
+                if (sim_was_active && node->deactivate().id() != State::PRIMARY_STATE_INACTIVE)
+                    std::fprintf(stderr, "error: box '%s' did not stop for the world's reset\n", box.c_str());
+                if (node->box().state() != fw::LifecycleState::needs_restart) world->ready(ctl->epoch);
+            } else if (sim_was_active) {
+                sim_was_active = false;
+                if (node->activate().id() != State::PRIMARY_STATE_ACTIVE) {
+                    std::fprintf(stderr, "error: box '%s' did not start again after the world's reset (see the log above)\n",
+                                 box.c_str());
+                    code = 1;
+                    stop_requested = true;
+                } else {
+                    std::fprintf(stderr, "[fw:%s] the simulated world started again (epoch %lld)\n", box.c_str(),
+                                 static_cast<long long>(ctl->epoch));
+                }
+            }
+        }
         if (const auto id = node->get_current_state().id(); id != told) {  // a lifecycle client may have changed it
             if (const char* s = state_name(id)) tell_outer(std::string("state ") + s);
             told = id;

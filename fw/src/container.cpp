@@ -6480,6 +6480,10 @@ Result Container::activate() {
                 bp->actuator->latched = false;
                 bp->actuator->pending.reset();
             }
+            if (bp->sim_state) {  // a sim device bridge reads nothing from before (a world that started over)
+                std::lock_guard<std::mutex> sl(bp->sim_state->mu);
+                for (auto& m : bp->sim_state->latest) m.reset();
+            }
             if (bp->sync) {
                 bp->sync->formed = false;
                 bp->sync->lost_unformed = false;

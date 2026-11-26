@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -148,7 +149,12 @@ struct SimWorld::Impl {
     std::thread spin;
     rclcpp::Subscription<std_msgs::msg::String>::SharedPtr world_sub;
     rclcpp::Subscription<rosgraph_msgs::msg::Clock>::SharedPtr clock_sub;
-    rclcpp::Publisher<std_msgs::msg::String>::SharedPtr hello_pub;
+    rclcpp::Publisher<std_msgs::msg::String>::SharedPtr hello_pub, status_pub;
+    rclcpp::Subscription<std_msgs::msg::String>::SharedPtr control_sub;
+    std::int64_t epoch = 0;     // the world's, from connect; a reset moves it on
+    bool resetting = false;     // a reset of epoch is waiting for its start
+    std::deque<Control> controls;
+    std::function<void()> wake;
     std::mutex mu;
     std::condition_variable cv;
     std::string world;
@@ -168,6 +174,38 @@ struct SimWorld::Impl {
         std_msgs::msg::String m;
         m.data = text;
         hello_pub->publish(m);
+    }
+    void control(const std::string& text) {
+        YAML::Node c;
+        try {
+            c = YAML::Load(text);
+        } catch (const YAML::Exception&) {
+            return;
+        }
+        if (!c.IsMap() || str(c["proto"]) != std::to_string(kProto) || !c["epoch"]) return;
+        std::int64_t e = 0;
+        try {
+            e = c["epoch"].as<std::int64_t>();
+        } catch (const YAML::Exception&) {
+            return;
+        }
+        const std::string op = str(c["op"]);
+        std::function<void()> w;
+        {
+            std::lock_guard<std::mutex> l(mu);
+            if (op == "reset" && e > epoch) {
+                epoch = e;
+                resetting = true;
+                controls.push_back({Control::Op::reset, e});
+            } else if (op == "start" && e == epoch && resetting) {
+                resetting = false;
+                controls.push_back({Control::Op::start, e});
+            } else {
+                return;  // an old epoch, or a start without its reset
+            }
+            w = wake;
+        }
+        if (w) w();
     }
 };
 
@@ -202,6 +240,9 @@ SimWorld::SimWorld(const GraphSpec& g, std::string box) : impl_(std::make_unique
     rclcpp::QoS hq(100);
     hq.reliable().transient_local();
     im.hello_pub = im.node->create_publisher<std_msgs::msg::String>("/fw_sim/hello", hq);
+    im.status_pub = im.node->create_publisher<std_msgs::msg::String>("/fw_sim/status", rclcpp::QoS(100).reliable());
+    im.control_sub = im.node->create_subscription<std_msgs::msg::String>(
+        "/fw_sim/control", rclcpp::QoS(10).reliable(), [&im](const std_msgs::msg::String& m) { im.control(m.data); });
     im.exec.add_node(im.node);
     im.spin = std::thread([&im] { im.exec.spin(); });
 }
@@ -231,7 +272,15 @@ std::string SimWorld::connect(GraphSpec& g, std::chrono::milliseconds timeout) {
         w = im.world;
     }
     auto why = check_world(w, g);
-    if (why.empty()) im.ns = g.sim->instance;
+    if (why.empty()) {
+        im.ns = g.sim->instance;
+        try {
+            const auto n = YAML::Load(w)["epoch"];
+            std::lock_guard<std::mutex> l(im.mu);
+            if (n) im.epoch = std::max(im.epoch, n.as<std::int64_t>());
+        } catch (const YAML::Exception&) {
+        }
+    }
     return why;
 }
 
@@ -252,5 +301,31 @@ std::string SimWorld::clock_moves(std::chrono::milliseconds timeout) {
 }
 
 const std::string& SimWorld::world() const { return impl_->world; }
+
+std::optional<SimWorld::Control> SimWorld::next_control() {
+    std::lock_guard<std::mutex> l(impl_->mu);
+    if (impl_->controls.empty()) return std::nullopt;
+    auto c = impl_->controls.front();
+    impl_->controls.pop_front();
+    return c;
+}
+
+void SimWorld::on_control(std::function<void()> wake) {
+    std::lock_guard<std::mutex> l(impl_->mu);
+    impl_->wake = std::move(wake);
+}
+
+void SimWorld::ready(std::int64_t epoch) {
+    auto& im = *impl_;
+    std_msgs::msg::String m;
+    m.data = "{\"proto\":" + std::to_string(kProto) + ",\"op\":\"ready\",\"launch\":" + json_string(im.launch) +
+             ",\"box\":" + json_string(im.box) + ",\"epoch\":" + std::to_string(epoch) + "}";
+    im.status_pub->publish(m);
+}
+
+std::int64_t SimWorld::epoch() const {
+    std::lock_guard<std::mutex> l(impl_->mu);
+    return impl_->epoch;
+}
 
 }  // namespace fw::ros

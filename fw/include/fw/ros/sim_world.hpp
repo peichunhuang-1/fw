@@ -2,10 +2,15 @@
 
 // A box's connection to the simulated world under the sim target (sim-protocol.md): before the box starts, it waits
 // for the world (/fw_sim/world), checks it against the graph and settles which robot in it the box drives; it says
-// hello before it activates and bye when it stops; once active, it checks that the world's /clock moves.
+// hello before it activates and bye when it stops; once active, it checks that the world's /clock moves. When the
+// world starts over (reset), it hands the box the world's reset and start (next_control), and tells the world when
+// the box stopped (ready).
 
 #include <chrono>
+#include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "fw/container.hpp"
@@ -30,6 +35,19 @@ public:
 
     // The world's message as JSON, for the checks (empty before connect)
     const std::string& world() const;
+
+    // A reset or start from the world (/fw_sim/control). Only a reset of a newer epoch than the current one counts,
+    // and only the start of the epoch being reset; others are dropped.
+    struct Control {
+        enum class Op { reset, start } op;
+        std::int64_t epoch = 0;
+    };
+    std::optional<Control> next_control();
+    // Called (on a ROS thread) when a control message is waiting
+    void on_control(std::function<void()> wake);
+    // The box stopped for the reset of epoch (/fw_sim/status)
+    void ready(std::int64_t epoch);
+    std::int64_t epoch() const;
 
 private:
     struct Impl;

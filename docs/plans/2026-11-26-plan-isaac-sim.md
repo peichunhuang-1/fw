@@ -2,7 +2,7 @@
 
 > 狀態：2026-11-26，branch `feat/sim`。D4、D5、D9 已依 device 重寫（2026-11-26 使用者確認：固定的通用 bridge、型別用 TypeAdapter 轉換、圖上一個 world 節點加上 block 的綁定）。P0 已完成：協定 [`fw/docs/reference/sim-protocol.md`](../../fw/docs/reference/sim-protocol.md)（英文版在 `en/`）、mock A [`fw/tools/fw_sim_mock.py`](../../fw/tools/fw_sim_mock.py)、範例機器人 `fw/tests/fixtures/sim/rover/robot.yaml`。P1 起尚未實作。
 >
-> P1（realtime）已實作（2026-11-26）：496cc7b（圖檔 `sim:`/`targets:`、robot.yaml、兩個 bridge）、ecc30bf（`--target`/`--instance`、連上世界的檢查、namespace、hello/bye、`/clock` 檢查、端到端測試 `tests/check_fw_sim.py`）、9a07dcb（時間倒退時 group、input_timeout、WATCHDOG 照常）。文件：`fw/docs/concepts/sim.md`（中英）。**延後（使用者 2026-11-26 決定）**：同一張圖為兩台機器人各啟動一次（D3 的 `/fw/...` topic 與 shm 名稱加上 namespace），和 fleet 一起做；P1 一次只連一台。時間 0 的 PERIOD（`process_ticks` 的 `now_ros <= 0`）留到 P3 lockstep。
+> P1（realtime）已實作（2026-11-26）：496cc7b（圖檔 `sim:`/`targets:`、robot.yaml、兩個 bridge）、ecc30bf（`--target`/`--instance`、連上世界的檢查、namespace、hello/bye、`/clock` 檢查、端到端測試 `tests/check_fw_sim.py`）、9a07dcb（時間倒退時 group、input_timeout、WATCHDOG 照常）。文件：`fw/docs/concepts/sim.md`（中英）。P2 reset 已實作：fw_container 收到 `/fw_sim/control` 的 reset 就 deactivate（致動者的停止值送到世界）並回 ready，start 時重新 activate；只接受較新的 epoch；device bridge 在 activate 時清掉 reset 前收到的資料。**延後（使用者 2026-11-26 決定）**：同一張圖為兩台機器人各啟動一次（D3 的 `/fw/...` topic 與 shm 名稱加上 namespace），和 fleet 一起做；P1 一次只連一台。時間 0 的 PERIOD（`process_ticks` 的 `now_ros <= 0`）留到 P3 lockstep。
 
 ## Context
 

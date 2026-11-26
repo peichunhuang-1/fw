@@ -303,6 +303,36 @@ TEST_CASE(a_group_goes_on_when_the_clock_goes_back) {
     CHECK(c.deactivate() == fw::Result::ok);
 }
 
+TEST_CASE(a_device_bridge_reads_nothing_from_before_a_reset) {
+    // The world's last value before it started over is not read after it: the box stopped (deactivate) and started
+    // again (activate) in between
+    reset();
+    auto clock = std::make_shared<WorldClock>();
+    auto g = drive(true);
+    fw::GraphSpec::Group gr;
+    gr.name = "loop";
+    gr.period = 5ms;
+    gr.blocks = {"bus", "act", "w"};
+    g.groups.push_back(gr);
+    g.edges.erase(g.edges.begin());
+    g.blocks.erase(g.blocks.begin());
+    fw::Container c(g, {clock, nullptr});
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    const auto joints = index_of(c.ros_inputs(), "joints");
+    CHECK(joints.has_value());
+    if (!joints) return;
+    CHECK(c.push_ros(*joints, payload(8), std::nullopt) == fw::PushResult::accepted);  // not read: the clock stands
+    CHECK(c.deactivate() == fw::Result::ok);
+    clock->t = 0;  // the world started over
+    CHECK(c.activate() == fw::Result::ok);
+    step(c, *clock, 30);
+    CHECK(cycles(c, "loop") >= 3 && count("got:8") == 0);
+    CHECK(c.push_ros(*joints, payload(9), std::nullopt) == fw::PushResult::accepted);
+    step(c, *clock, 10);
+    CHECK(wait_for([] { return count("got:9") == 1; }, 500ms));
+    CHECK(c.deactivate() == fw::Result::ok);
+}
+
 TEST_CASE(the_watchdog_counts_again_when_the_clock_goes_back) {
     reset();
     auto clock = std::make_shared<WorldClock>();
