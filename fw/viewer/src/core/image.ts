@@ -167,5 +167,7 @@ export function compressedImage(m: { format: string; data: Uint8Array }): ImageF
   const f = m.format.toLowerCase();
   const mime = /png/.test(f) ? "image/png" : /jpe?g/.test(f) ? "image/jpeg" : "";
   if (!mime) return { kind: "error", error: `format '${m.format}' is not shown (jpeg, png)` };
-  return { kind: "compressed", format: m.format, mime, data: m.data };
+  // Its own buffer: a view goes to the page with all of the buffer it is in (a live channel's ring, the message)
+  const d = m.data, whole = d.byteOffset === 0 && d.byteLength === d.buffer.byteLength;
+  return { kind: "compressed", format: m.format, mime, data: whole ? d : d.slice() };
 }
