@@ -147,14 +147,20 @@ if(rclcpp_lifecycle_FOUND)
   # Tap recording (§4.10): the mcap library of mcap_vendor, .msg definitions from the ament index
   find_package(mcap_vendor REQUIRED)
   find_package(ament_index_cpp REQUIRED)
+  find_package(sensor_msgs REQUIRED)
   add_library(fw_ros SHARED src/ros/box_node.cpp src/ros/envelope.cpp src/ros/tap_recorder.cpp src/ros/mcap_player.cpp
-                     src/ros/fs_writers.cpp src/ros/shm_ring.cpp)
+                     src/ros/fs_writers.cpp src/ros/shm_ring.cpp src/ros/sim_types.cpp
+                     src/ros/sim_world.cpp)
   target_include_directories(fw_ros PUBLIC ${rclcpp_INCLUDE_DIRS} ${rclcpp_lifecycle_INCLUDE_DIRS}
                              ${rosidl_typesupport_introspection_cpp_INCLUDE_DIRS} ${tf2_msgs_INCLUDE_DIRS}
                              ${geometry_msgs_INCLUDE_DIRS} ${diagnostic_msgs_INCLUDE_DIRS})
   fw_link_unique(fw_ros PUBLIC fw_core ${rclcpp_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES}
                         ${tf2_msgs_LIBRARIES} ${geometry_msgs_LIBRARIES} ${diagnostic_msgs_LIBRARIES})
   fw_link_unique(fw_ros PRIVATE mcap_vendor::mcap ament_index_cpp::ament_index_cpp ${FW_YAML_TARGET})
+  # the simulator protocol's message types (sim_types.cpp)
+  target_include_directories(fw_ros PRIVATE ${sensor_msgs_INCLUDE_DIRS} ${nav_msgs_INCLUDE_DIRS})
+  fw_link_unique(fw_ros PRIVATE ${sensor_msgs_LIBRARIES} ${nav_msgs_LIBRARIES})
+  target_compile_definitions(fw_ros PRIVATE FW_VERSION="${PROJECT_VERSION}" FW_ROS_DISTRO="$ENV{ROS_DISTRO}")  # hello (sim_world.cpp)
   # TF (§4.7): fw::TfBuffer, tf_in and tf_buffer
   add_library(fw_tf SHARED src/ros/tf.cpp)
   target_link_libraries(fw_tf PUBLIC fw_ros)
@@ -647,6 +653,12 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_supervise.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_supervise_scratch)
       set_tests_properties(fw_supervise PROPERTIES TIMEOUT 300)
+      # The sim target end to end with the mock world (sim-protocol.md)
+      add_test(NAME fw_sim
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_sim.py $<TARGET_FILE:fw>
+                $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_sim_scratch
+                ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(fw_sim PROPERTIES TIMEOUT 240)
       add_test(NAME fw_launch
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_launch.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_launch_scratch)

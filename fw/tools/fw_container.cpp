@@ -57,6 +57,7 @@
 #include "fw/package_index.hpp"
 #include "fw/priority.hpp"
 #include "fw/ros/box_node.hpp"
+#include "fw/ros/sim_world.hpp"
 #include "fw/ros/tap_recorder.hpp"
 
 namespace {
@@ -246,7 +247,7 @@ const char* state_name(std::uint8_t id) {
 
 int usage() {
     std::fprintf(stderr, "usage: fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] "
-                         "[--profile dev|prod]\n");
+                         "[--profile dev|prod] [--target real|sim] [--instance <name>]\n");
     return 2;
 }
 
@@ -300,6 +301,8 @@ int main(int argc, char** argv) {
     std::string graph_path, box, expected_sha, child_target;
     bool autostart = false, child = false;
     fw::Profile profile = fw::Profile::dev;
+    fw::Target target = fw::Target::real;
+    std::string instance;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--child" && i + 1 < argc) {  // internal: the inner process, with the outer process's socket
@@ -317,6 +320,15 @@ int main(int argc, char** argv) {
                 return usage();
             }
             profile = p == "prod" ? fw::Profile::prod : fw::Profile::dev;
+        } else if (a == "--target" && i + 1 < argc) {  // sim-protocol.md
+            const std::string t = argv[++i];
+            if (t != "real" && t != "sim") {
+                std::fprintf(stderr, "error: fw_container: --target is real or sim, not '%s'\n", t.c_str());
+                return usage();
+            }
+            target = t == "sim" ? fw::Target::sim : fw::Target::real;
+        } else if (a == "--instance" && i + 1 < argc) {
+            instance = argv[++i];  // empty: the world's only robot of the graph's kind
         } else if (a == "--ros-args") break;  // ROS arguments follow (remapping, log level)
         else return usage();
     }
@@ -372,11 +384,37 @@ int main(int argc, char** argv) {
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
 
-    rclcpp::NodeOptions options;
-    options.parameter_overrides({rclcpp::Parameter("use_sim_time", gf.use_sim_time)});
     auto spec = gf.spec;
     spec.profile = profile;
+    spec.target = target;
+    std::unique_ptr<fw::ros::SimWorld> world;  // the sim target's world (sim-protocol.md)
+    rclcpp::NodeOptions options;
+    if (target == fw::Target::sim) {  // sim-protocol.md: the world's time, and the robot's namespace
+        if (!spec.sim) {
+            std::fprintf(stderr, "error: %s: --target sim needs the world the graph connects to (sim: { robot: "
+                                 "<robot.yaml> } at its top)\n", graph_path.c_str());
+            rclcpp::shutdown();
+            return 1;
+        }
+        if (!instance.empty()) spec.sim->instance = instance;
+        spec.use_sim_time = true;
+        world = std::make_unique<fw::ros::SimWorld>(spec, box);
+        if (auto why = world->connect(spec); !why.empty()) {
+            std::fprintf(stderr, "error: box '%s' cannot start in the simulated world: %s\n", box.c_str(), why.c_str());
+            world.reset();
+            rclcpp::shutdown();
+            return 1;
+        }
+        // The robot's namespace: the bridges' topics are relative to it, and the same graph runs once per robot
+        options.arguments({"--ros-args", "-r", "__ns:=/" + spec.sim->instance});
+    } else if (!instance.empty()) {
+        std::fprintf(stderr, "error: fw_container: --instance names a robot in the simulated world; it goes with --target sim\n");
+        rclcpp::shutdown();
+        return 1;
+    }
+    options.parameter_overrides({rclcpp::Parameter("use_sim_time", spec.use_sim_time)});
     auto node = std::make_shared<fw::ros::BoxNode>(std::move(spec), box, options);
+    if (world) world->hello(node->get_node_base_interface()->get_fully_qualified_name());
     {
         const auto report = node->box().validate();  // the whole graph (appendix C)
         print_all("warning: ", report.warnings);
@@ -422,6 +460,12 @@ int main(int argc, char** argv) {
             }
             stop_requested = true;
         }
+        if (world && activate && !stop_requested)  // realtime: fw's timing moves with the world's /clock
+            if (auto why = world->clock_moves(); !why.empty()) {
+                std::fprintf(stderr, "error: box '%s' cannot run in the simulated world: %s\n", box.c_str(), why.c_str());
+                code = 1;
+                stop_requested = true;
+            }
     }
     const bool job = gf.spec.mode == fw::Mode::job;
     bool job_done = false;
@@ -499,6 +543,7 @@ int main(int argc, char** argv) {
         std::_Exit(3);  // threads left behind cannot be joined (§5): leave without running destructors
     }
     node.reset();
+    world.reset();  // bye
     rclcpp::shutdown();
     return code;
 }

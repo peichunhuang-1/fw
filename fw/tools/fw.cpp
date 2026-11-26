@@ -268,7 +268,44 @@ int run_launch(const std::string& file) {
 }
 
 // Parses the graph and runs the whole graph's checks (fw check, and fw launch before it writes anything)
-std::optional<fw::GraphFile> checked_graph(const std::string& path) {
+// The whole graph's checks (appendix C), as every box runs them at configure, under each target it runs in: the one
+// asked for, else real and, when the graph names a world (sim:), sim too (sim-protocol.md). What only the sim target
+// finds is marked so.
+fw::LoadReport checked_targets(const fw::GraphFile& gf, std::optional<fw::Target> only) {
+    auto run = [&](fw::Target t) {
+        auto spec = gf.spec;
+        spec.target = t;
+        fw::Container::Options opts;
+        opts.box = spec.boxes.begin()->first;
+        opts.log = [](fw::Severity, const std::string&) {};
+        return fw::Container(std::move(spec), opts).validate();
+    };
+    if (only) return run(*only);
+    auto report = run(fw::Target::real);
+    if (!gf.spec.sim) return report;
+    auto sim = run(fw::Target::sim);
+    std::set<std::string> seen;
+    for (const auto& d : report.diagnostics) seen.insert(d.message);
+    for (auto d : sim.diagnostics) {
+        if (seen.count(d.message)) continue;
+        d.message = "sim target: " + d.message;
+        report.add(std::move(d));
+    }
+    return report;
+}
+
+// --target real|sim (sim-protocol.md); false on another value
+bool target_arg(const char* v, fw::Target& t) {
+    const std::string s = v;
+    if (s != "real" && s != "sim") {
+        std::fprintf(stderr, "fw: --target is real or sim, not '%s'\n", v);
+        return false;
+    }
+    t = s == "sim" ? fw::Target::sim : fw::Target::real;
+    return true;
+}
+
+std::optional<fw::GraphFile> checked_graph(const std::string& path, std::optional<fw::Target> target = std::nullopt) {
     auto parsed = fw::parse_graph_file(path);
     print_all("warning: ", parsed.warnings);
     print_all("error: ", parsed.errors);
@@ -292,11 +329,12 @@ std::optional<fw::GraphFile> checked_graph(const std::string& path) {
     errors.insert(errors.end(), load.begin(), load.end());
     print_all("error: ", errors);
     if (!errors.empty()) return std::nullopt;
-    // The whole graph's checks (appendix C), as every box runs them at configure
-    fw::Container::Options opts;
-    opts.box = gf.spec.boxes.begin()->first;
-    opts.log = [](fw::Severity, const std::string&) {};
-    const auto report = fw::Container(gf.spec, opts).validate();
+    if (target == fw::Target::sim && !gf.spec.sim) {
+        std::fprintf(stderr, "error: %s: --target sim needs the world the graph connects to (sim: { robot: "
+                             "<robot.yaml> } at its top)\n", path.c_str());
+        return std::nullopt;
+    }
+    const auto report = checked_targets(gf, target);
     print_all("note: ", report.notes);
     print_all("warning: ", report.warnings);
     print_all("error: ", report.errors);
@@ -409,7 +447,7 @@ struct CheckInput {
 
 // The same checks as checked_graph, every message kept with its place. Unsaved text stands in for the files; path
 // still names the file, for its project root. Blocks may print when loaded: stdout carries the JSON only.
-int check_json(const std::string& path, const CheckInput& in) {
+int check_json(const std::string& path, const CheckInput& in, std::optional<fw::Target> target) {
     std::fflush(stdout);
     const int json_out = ::dup(1);
     ::dup2(2, 1);
@@ -472,10 +510,7 @@ int check_json(const std::string& path, const CheckInput& in) {
             }
         }
         if (ready) {
-            fw::Container::Options opts;
-            opts.box = gf.spec.boxes.begin()->first;
-            opts.log = [](fw::Severity, const std::string&) {};
-            auto report = fw::Container(gf.spec, opts).validate();
+            auto report = checked_targets(gf, target);
             budget = report.budget;
             for (auto& d : report.diagnostics) {
                 gf.locate(d);
@@ -553,12 +588,17 @@ int check(int argc, char** argv) {
     CheckInput in;
     std::string path;
     std::optional<fw::Profile> profile;
+    std::optional<fw::Target> target;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--profile" && i + 1 < argc) {
             fw::Profile p;
             if (!profile_arg(argv[++i], p)) return 2;
             profile = p;
+        } else if (a == "--target" && i + 1 < argc) {
+            fw::Target t;
+            if (!target_arg(argv[++i], t)) return 2;
+            target = t;
         } else if (a == "--json") json = true;
         else if (a == "--stdin") from_stdin = true;
         else if (a == "--stdin-files") stdin_files = true;
@@ -579,9 +619,9 @@ int check(int argc, char** argv) {
                 return 2;
             }
         }
-        return check_json(path, in);
+        return check_json(path, in, target);
     }
-    const auto gf = checked_graph(path);
+    const auto gf = checked_graph(path, target);
     if (!gf) return 1;
     std::printf("%s: ok (%zu box(es), %zu block(s))\n", path.c_str(), gf->spec.boxes.size(), gf->spec.blocks.size());
     if (profile) print_links(*gf, *profile);
@@ -594,17 +634,26 @@ int launch(int argc, char** argv) {
     std::string graph, out;
     bool run = true;
     fw::Profile profile = fw::Profile::dev;
+    fw::LaunchTarget target;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--profile" && i + 1 < argc) {
             if (!profile_arg(argv[++i], profile)) return 2;
+        } else if (a == "--target" && i + 1 < argc) {
+            if (!target_arg(argv[++i], target.target)) return 2;
+        } else if (a == "--instance" && i + 1 < argc) {
+            target.instance = argv[++i];
         } else if (a == "-o" && i + 1 < argc) out = argv[++i];
         else if (a == "--no-run") run = false;
         else if (!a.empty() && a[0] != '-' && graph.empty()) graph = a;
         else return usage();
     }
     if (graph.empty()) return usage();
-    const auto gf = checked_graph(graph);
+    if (!target.instance.empty() && target.target != fw::Target::sim) {
+        std::fprintf(stderr, "fw launch: --instance names a robot in the simulated world; it goes with --target sim\n");
+        return 2;
+    }
+    const auto gf = checked_graph(graph, target.target);
     if (!gf) return 1;
     if (out.empty()) {
         std::string stem = std::filesystem::path(graph).filename().string();
@@ -631,7 +680,7 @@ int launch(int argc, char** argv) {
     }
     {
         std::ofstream f(out, std::ios::binary | std::ios::trunc);
-        f << fw::launch_file(*gf, out, profile);
+        f << fw::launch_file(*gf, out, profile, target);
         if (!f) {
             std::fprintf(stderr, "fw launch: cannot write '%s'\n", out.c_str());
             return 1;

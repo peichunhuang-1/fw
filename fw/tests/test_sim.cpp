@@ -101,7 +101,7 @@ void wire(P& p, const char* msg) {
 }
 
 // BusW, ImuW: Bus and imu_drv with ports of a .msg form; cmd_in: a ROS input to command the actuator with;
-// fw/sim/msg:nav_msgs/msg/Odometry: what fw_sim gives a block only in the world
+// nav_msgs/msg/Odometry: a world type, as fw_ros adds it, for a block only in the world
 struct Wired {
     Wired() {
         auto& reg = fw::Registry::instance();
@@ -124,15 +124,10 @@ struct Wired {
         wire(u, "test_msgs/msg/Int");
         in.outputs = {u};
         reg.add(in);
-        fw::BlockDescriptor odom;
-        odom.name = "fw/sim/msg:nav_msgs/msg/Odometry";
-        odom.kind = fw::BlockKind::ros_input;
         fw::OutputPortDesc o;
-        o.name = "out";
         o.type = "nav_msgs/msg/Odometry";
         wire(o, "nav_msgs/msg/Odometry");
-        odom.outputs = {o};
-        reg.add(odom);
+        fw::add_world_type(o);
     }
 };
 Wired wired;

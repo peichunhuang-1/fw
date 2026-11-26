@@ -17,7 +17,8 @@ def check(cond, what):
 
 m = json.load(open(sys.argv[1]))
 blocks = {b["name"]: b for b in m["blocks"]}
-check(sorted(blocks) == ["PoseCount", "PoseGlobal", "PoseTally", "StatusTally", "flatten", "pose_burst", "pose_crash", "pose_drip", "pose_in",
+check(sorted(blocks) == ["JsCmd", "PoseCount", "PoseGlobal", "PoseTally", "StatusTally", "WheelJs", "flatten", "imu_out",
+                         "imu_serial", "js_in", "js_out", "odom_out", "pose_burst", "pose_crash", "pose_drip", "pose_in",
                          "pose_offset", "pose_ok", "pose_out", "pose_relay", "scan_in",
                          "slow_relay", "tf_pub", "trigger_in", "trigger_out"],
       "blocks: %s" % sorted(blocks))

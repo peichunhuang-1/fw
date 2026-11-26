@@ -152,7 +152,7 @@ std::vector<Diagnostic> load_graph_libraries_located(const PackageIndex& index, 
     };
     for (const auto& b : graph.blocks) {
         if (b.tree) leaves(b.tree->root);
-        else if (b.kind != "tree") types.insert(b.type);
+        else if (b.kind != "tree" && !b.type.empty()) types.insert(b.type);  // empty: only in the simulated world
     }
     // URI connections (§4.8): the library of each prefix's plugin; an unknown prefix is reported with the graph
     const auto known = Registry::instance().prefixes();

@@ -1,0 +1,182 @@
+"""The sim target end to end (sim-protocol.md), with the mock world tools/fw_sim_mock.py: fw check under both targets;
+fw_container --target sim connects to the world, says hello, runs in the robot's namespace, and its bridges stand in
+for a device and a driver (whose hardware calls abort): the world's joints reach the graph, a command goes through the
+actuator to the world, ground truth exists only in the world, SAFE_STOP sends the world a stop when the box stops,
+and bye. Without a world, with an instance it does not have, and when the world's clock stands still, it does not
+start. fw launch --target sim writes the launch arguments.
+
+usage: check_fw_sim.py <fw> <fw_container> <build dir> <scratch dir> <source dir>
+"""
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+import rclpy
+from nav_msgs.msg import Odometry
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from sensor_msgs.msg import Imu, JointState
+from std_msgs.msg import String
+
+fw, fw_container, build_dir, scratch, source = sys.argv[1:6]
+failures = []
+
+
+def check(cond, what):
+    if not cond:
+        failures.append(what)
+        print("FAIL:", what, flush=True)
+
+
+shutil.rmtree(scratch, ignore_errors=True)
+prefix = os.path.join(scratch, "install")
+r = subprocess.run(["cmake", "--install", build_dir, "--component", "fw_sample_ros", "--prefix", prefix],
+                   capture_output=True, text=True)
+check(r.returncode == 0, "install: %s" % r.stderr)
+env = dict(os.environ)
+env["AMENT_PREFIX_PATH"] = prefix + ":" + env.get("AMENT_PREFIX_PATH", "")
+env["PATH"] = os.path.dirname(fw_container) + ":" + env["PATH"]
+os.makedirs(os.path.join(scratch, "run"))
+env["XDG_RUNTIME_DIR"] = os.path.join(scratch, "run")
+env["FW_AGENT_BIN"] = os.path.join(build_dir, "fw_agent")
+env["ROS_DOMAIN_ID"] = "61"  # its own: the world's topics are global
+os.environ["ROS_DOMAIN_ID"] = env["ROS_DOMAIN_ID"]
+
+robot = os.path.join(source, "tests", "fixtures", "sim", "rover")
+project = os.path.join(scratch, "project")
+os.makedirs(os.path.join(project, "graphs"))
+open(os.path.join(project, "package.xml"), "w").write("<package/>")
+graph = os.path.join(project, "graphs", "rover.graph.yaml")
+open(graph, "w").write("""version: 1
+ros_distro: humble
+sim: { robot: %s }
+boxes:
+  ctl:
+    blocks:
+      cmd_in:     { ros: js_in, topics: { js: { topic: /fwsim/cmd, stamp: header_or_receive } } }
+      act:        { algorithm: JsCmd }
+      wheels:     { device: WheelJs, sim: { speeds: joints, cmd: wheels } }
+      seen:       { ros: js_out, topics: { js: /fwsim/speeds } }
+      imu:        { driver: imu_serial, sim: { imu: imu } }
+      imu_seen:   { ros: imu_out, topics: { imu: /fwsim/imu } }
+      truth:      { sim: { pose: truth/base_link }, targets: [sim] }
+      truth_seen: { ros: odom_out, topics: { odom: /fwsim/truth }, targets: [sim] }
+edges:
+  - cmd_in.js -> act.cmd
+  - act.out -> wheels.cmd
+  - wheels.speeds -> seen.js
+  - imu.imu -> imu_seen.imu
+  - truth.pose -> truth_seen.odom
+""" % robot)
+
+# fw check: both targets; a binding to a sensor the robot does not have
+r = subprocess.run([fw, "check", graph], capture_output=True, text=True, env=env)
+check(r.returncode == 0, "fw check: %d %s %s" % (r.returncode, r.stdout, r.stderr))
+r = subprocess.run([fw, "check", graph, "--target", "sim"], capture_output=True, text=True, env=env)
+check(r.returncode == 0, "fw check --target sim: %d %s" % (r.returncode, r.stderr))
+bad = os.path.join(project, "graphs", "bad.graph.yaml")
+open(bad, "w").write(open(graph).read().replace("sim: { imu: imu }", "sim: { imu: joints }"))
+r = subprocess.run([fw, "check", bad], capture_output=True, text=True, env=env)
+check(r.returncode == 1 and "sim target: 'imu.imu' has the type 'sensor_msgs/msg/Imu' (.msg form sensor_msgs/msg/Imu) and "
+      "the world's 'joints' is sensor_msgs/msg/JointState" in r.stderr, "fw check, wrong type: %d %s" % (r.returncode, r.stderr))
+
+# fw launch --target sim: the launch arguments
+r = subprocess.run([fw, "launch", graph, "--target", "sim", "--instance", "r1", "--no-run"], capture_output=True, text=True, env=env)
+launch = os.path.join(project, "graphs", "rover.launch.py")
+text = open(launch).read() if os.path.isfile(launch) else ""
+check(r.returncode == 0 and "TARGET = 'sim'" in text and "INSTANCE = 'r1'" in text and
+      "'--target', LaunchConfiguration('target'), '--instance', LaunchConfiguration('instance')" in text,
+      "fw launch --target sim: %d %s\n%s" % (r.returncode, r.stderr, text))
+
+box = [fw_container, "--graph", graph, "--box", "ctl", "--autostart", "--target", "sim"]
+
+
+def run_box(extra=(), timeout=40):
+    p = subprocess.run(box + list(extra), capture_output=True, text=True, env=env, timeout=timeout)
+    return p.returncode, p.stdout + p.stderr
+
+
+# No world
+code, out = run_box()
+check(code == 1 and "cannot start in the simulated world: no simulated world within 10 s" in out, "no world: %d %s" % (code, out))
+
+mock = [sys.executable, os.path.join(source, "tools", "fw_sim_mock.py"), "--robot", os.path.join(robot, "robot.yaml") + ":r1"]
+world = subprocess.Popen(mock, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+try:
+    rclpy.init()
+    node = rclpy.create_node("fw_sim_test")
+    got = {"speeds": [], "imu": [], "truth": [], "cmd": [], "hello": []}
+    node.create_subscription(JointState, "/fwsim/speeds", lambda m: got["speeds"].append(m), QoSProfile(depth=50))
+    node.create_subscription(Imu, "/fwsim/imu", lambda m: got["imu"].append(m), QoSProfile(depth=50))
+    node.create_subscription(Odometry, "/fwsim/truth", lambda m: got["truth"].append(m), QoSProfile(depth=50))
+    node.create_subscription(JointState, "/r1/wheels/cmd", lambda m: got["cmd"].append(m), QoSProfile(depth=50))
+    latched = QoSProfile(depth=100, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+    node.create_subscription(String, "/fw_sim/hello", lambda m: got["hello"].append(json.loads(m.data)), latched)
+    cmd = node.create_publisher(JointState, "/fwsim/cmd", QoSProfile(depth=10))
+
+    def spin_until(pred, seconds):
+        end = time.time() + seconds
+        while time.time() < end and not pred():
+            rclpy.spin_once(node, timeout_sec=0.05)
+        return pred()
+
+    # An instance the world does not have
+    code, out = run_box(["--instance", "r9"])
+    check(code == 1 and "the world has no robot 'r9' (it has r1 (rover))" in out, "wrong instance: %d %s" % (code, out))
+
+    # A run: the world's only rover
+    proc = subprocess.Popen(box, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    check(spin_until(lambda: got["speeds"] and got["imu"] and got["truth"], 30),
+          "the world's data through the bridges: %s" % {k: len(v) for k, v in got.items()})
+    check(spin_until(lambda: any(h["op"] == "hello" and h["box"] == "ctl" and h["ns"] == "r1" and h["node"] == "/r1/ctl"
+                                 for h in got["hello"]), 5), "hello: %s" % got["hello"])
+    check(got["truth"] and got["truth"][0].child_frame_id == "base_link", "ground truth")
+
+    def send(v):
+        m = JointState()
+        m.name = ["fl", "fr", "rl", "rr"]
+        m.velocity = [v] * 4
+        cmd.publish(m)
+
+    check(spin_until(lambda: (send(1.5), any(c.velocity and c.velocity[0] == 1.5 for c in got["cmd"]))[1], 10),
+          "a command reaches the world: %s" % [list(c.velocity) for c in got["cmd"]][-5:])
+    check(spin_until(lambda: any(s.velocity and abs(s.velocity[0] - 1.5) < 1e-6 for s in got["speeds"][-20:]), 10),
+          "the world's joints follow it: %s" % [list(s.velocity) for s in got["speeds"]][-3:])
+
+    # Stop: SAFE_STOP's zero velocities reach the world, then bye
+    n = len(got["cmd"])
+    proc.send_signal(signal.SIGINT)
+    try:
+        out, _ = proc.communicate(timeout=30)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        out, _ = proc.communicate()
+    check(proc.returncode == 0, "orderly stop: %d\n%s" % (proc.returncode, out))
+    check(spin_until(lambda: any(c.velocity and c.velocity[0] == 0 for c in got["cmd"][n:]), 5),
+          "SAFE_STOP reaches the world: %s" % [list(c.velocity) for c in got["cmd"][n:]])
+    check(spin_until(lambda: any(h["op"] == "bye" and h["box"] == "ctl" for h in got["hello"]), 5), "bye: %s" % got["hello"])
+
+    # The world paused: /clock stands still, the box does not start
+    world.stdin.write("pause\n")
+    world.stdin.flush()
+    time.sleep(1)
+    code, out = run_box()
+    check(code == 1 and "the world's /clock has not moved for 5 s: the world is paused" in out, "paused world: %d %s" % (code, out))
+    node.destroy_node()
+    rclpy.shutdown()
+finally:
+    try:
+        world.stdin.write("quit\n")
+        world.stdin.flush()
+        world.wait(timeout=10)
+    except Exception:
+        world.kill()
+
+if failures:
+    print("%d failure(s)" % len(failures))
+    sys.exit(1)
+print("ok")

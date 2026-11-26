@@ -2,6 +2,9 @@
 // the blocks bound to the world are replaced by bridges with their ports (sim_bridge.hpp).
 
 #include <algorithm>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 
@@ -37,11 +40,6 @@ bool in_target(const GraphSpec::Block& b, Target t) {
     return b.targets.empty() || std::find(b.targets.begin(), b.targets.end(), t) != b.targets.end();
 }
 
-// The port template of a world message type, from fw_sim (one output "out" of that type); null without fw_sim
-const OutputPortDesc* world_type(const std::string& type) {
-    const auto* d = Registry::instance().find("fw/sim/msg:" + type);
-    return d && d->outputs.size() == 1 ? &d->outputs[0] : nullptr;
-}
 
 std::string adapter_hint(const std::string& cpp, const std::string& type, const std::string& world) {
     if (cpp.empty() || type.rfind("fw/", 0) == 0) return "";  // fw's own types are not registered again
@@ -256,14 +254,14 @@ private:
                 ok = false;
                 continue;
             }
-            const auto* t = world_type(r->type);
+            const auto* t = fw::world_type(r->type);
             if (!t) {
                 ok = false;
                 report_.error(at_block(b.name), "block '" + b.name + "' sim '" + port + "': this fw has no " + r->type +
                                                 " for a block only in the world (" +
-                                                (Registry::instance().find("fw/sim/msg:nav_msgs/msg/Odometry")
+                                                (fw::world_type("nav_msgs/msg/Odometry")
                                                      ? "a custom type needs a driver of its own with sim:"
-                                                     : "it was built without fw_sim") + ")");
+                                                     : "it was built without ROS 2") + ")");
                 continue;
             }
             OutputPortDesc o = *t;
@@ -345,3 +343,27 @@ private:
 void expand_target(GraphSpec& g, LoadReport& report) { Expander(g, report).run(); }
 
 }  // namespace fw::internal
+
+namespace fw {
+namespace {
+std::mutex world_types_mu;
+std::map<std::string, std::unique_ptr<OutputPortDesc>>& world_types() {
+    static std::map<std::string, std::unique_ptr<OutputPortDesc>> m;
+    return m;
+}
+}  // namespace
+
+void add_world_type(OutputPortDesc port) {
+    std::lock_guard<std::mutex> l(world_types_mu);
+    port.name = "out";
+    const std::string t(port.wire);
+    world_types()[t] = std::make_unique<OutputPortDesc>(std::move(port));
+}
+
+const OutputPortDesc* world_type(const std::string& type) {
+    std::lock_guard<std::mutex> l(world_types_mu);
+    auto it = world_types().find(type);
+    return it == world_types().end() ? nullptr : it->second.get();
+}
+
+}  // namespace fw
