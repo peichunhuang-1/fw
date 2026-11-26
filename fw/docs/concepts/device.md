@@ -144,7 +144,7 @@ edges:
 
 ## Watchdog
 
-`WATCHDOG("cmd", 200ms)`：從 activate 後收到第一筆命令起算，超過時間沒有新命令就呼叫 `SAFE_STOP(watchdog)`。時間用 ROS 時鐘（和 [input_timeout](health.md#input_timeout) 相同），模擬時間暫停時不會觸發。圖上可以改時間或加到其他命令埠，`0` 關閉：
+`WATCHDOG("cmd", 200ms)`：從 activate 後收到第一筆命令起算，超過時間沒有新命令就呼叫 `SAFE_STOP(watchdog)`。時間用 ROS 時鐘（和 [input_timeout](health.md#input_timeout) 相同），模擬時間暫停時不會觸發。超時通常由框架的 timer 發現；timer 來不及檢查時（例如整個程序或 VM 被暫停，恢復後新命令先到），由這筆命令發現：先 `SAFE_STOP(watchdog)`、寫入停止值，再處理這筆命令，結果與 timer 先發現相同。圖上可以改時間或加到其他命令埠，`0` 關閉：
 
 ```yaml
 motors: { algorithm: WheelMotors, watchdog: { cmd: 100ms } }

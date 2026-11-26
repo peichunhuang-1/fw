@@ -195,10 +195,20 @@ M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 bloc
 
     - `rt_priority` 確實生效：執行中 `ps -eLo cls,rtprio` 顯示一條 `fw_container` 執行緒為 `FF 80`；容器內 `chrt -f 80` 也可用。但錯過的週期與最長間隔沒有改善（一般 1–6 個、25–29 ms；`rt_priority: 80` 0–17 個、18–83 ms）。與 Linux 主機上 `rt_priority` 完全消除不同，符合「主機暫停 vCPU，VM 內的優先權無效」；`control-loop.md` 已改為實測。
     - 最長間隔都至少約為起始延遲 max 加一個週期（例：17.3 → 26.7、72.8 → 82.6），沒有看到漏記的跡象。
-- [ ] **新的待查**：上表最後第二列，最長間隔 82.6 ms 超過 `motors` 的 watchdog（50 ms），watchdog 卻**沒有觸發**，與 `concepts/device.md`「最長間隔超過 watchdog 的時間，watchdog 就會觸發」不符。可能的原因（皆未驗證）：
+- [x] **新的待查**：上表最後第二列，最長間隔 82.6 ms 超過 `motors` 的 watchdog（50 ms），watchdog 卻**沒有觸發**，與 `concepts/device.md`「最長間隔超過 watchdog 的時間，watchdog 就會觸發」不符。可能的原因（皆未驗證）：
   1. 這次停頓發生在第一筆 `cmd` 之前（watchdog 從第一筆命令起算），例如啟動時其他框 configure 的期間。
   2. 停頓是整個 VM 被暫停：timer 執行緒（`check_watchdogs`）也一起停住；恢復後 SCHED_FIFO 的 group 執行緒先執行並送出新的 `cmd`，timer 檢查時間隔已更新。
   - 查法：在 `group_loop` 記下最長間隔發生的時間，與第一筆 `cmd` 的時間比較；或在 Linux 上以 `SIGSTOP`／`SIGCONT` 暫停整個 `fw_container` 程序 100 ms，看 watchdog 是否觸發。若 2 成立，`device.md` 宜改為「可能觸發」，並說明整個程序（或 VM）被暫停時 watchdog 看不到停頓。
+  - 2026-11-26 Linux 主機（16 核）的結果：只跑 `drive` 框，對執行 group 的子程序（`fw_container` 會 fork 一個受監督的子程序，訊號要送給它）`SIGSTOP` 100 ms、`SIGCONT`，間隔 1.2 s，共 10 次：
+
+    | 排程 | watchdog 觸發 | 起始延遲警示 |
+    |---|---|---|
+    | 一般 | 10 / 10 | 10（97–99 ms） |
+    | `rt_priority: 80` | **9 / 10** | 10（98–100 ms） |
+
+    - 1 不太可能：`longest_gap` 從第二個週期才開始記，第一個週期就送出 `cmd`，watchdog 已經開始計時。
+    - 2 的競爭確實存在：整個程序恢復時，timer 執行緒與 group 執行緒同時醒來；group 先送出新的 `cmd` 時，timer 看到的間隔已經更新，就不觸發。Linux 主機有多核，兩者多半平行執行，所以幾乎都觸發；VM 的 vCPU 少、SCHED_FIFO 的 group 先跑的機會較大，符合 Mac 上那次（`rt_priority: 80`，82.6 ms 沒有觸發）。
+  - 已修正（2026-11-26）：這是 bug，觸發與否取決於兩條執行緒誰先執行。命令到達時（`deliver`）也檢查間隔：超過 watchdog 的時間、且 timer 還沒觸發時，在這裡觸發（計入 `watchdog_trips`、健康狀態 degraded），`SAFE_STOP(watchdog)` 先於這筆命令執行，與 timer 先觸發的結果相同。重做上面的暫停實驗：一般 10 / 10、`rt_priority: 80` **10 / 10**。測試：`test_device` 的 `a_command_after_a_gap_the_timer_missed_trips_the_watchdog_first`（ROS 時鐘跳 600 ms，timer 依實際時間還沒醒）。
 
 ## TODO：編輯器的參數修改表單
 - [ ] 依 manifest 的 `FW_PARAMS` schema 在編輯器產生參數表單（§4.8）；M6 只有未儲存變更面板，改值用 `fw params set`

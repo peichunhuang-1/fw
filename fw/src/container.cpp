@@ -3979,10 +3979,23 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (in.timed_out) kick_timer();
         }
         if (in.watchdog_ns) {  // an actuator's WATCHDOG (§4.7): counts from its first command
-            in.wd_last_ns = clock->now().ns;
+            const std::int64_t now_ros = clock->now().ns;
+            // A gap the timer did not see in time (this command came first after the whole process was paused, or
+            // the timer's thread was held up) trips it here, as if the timer had: SAFE_STOP first, then this command
+            const bool tripped = in.wd_armed && !in.upstream_ended && t.actuator && !t.actuator->stopped &&
+                                 now_ros - in.wd_last_ns > *in.watchdog_ns && want_safe_stop(t, StopReason::watchdog);
+            in.wd_last_ns = now_ros;
             if (!in.wd_armed) {
                 in.wd_armed = true;
                 kick_timer();
+            }
+            if (tripped) {
+                t.actuator->watchdog_trips.add();
+                const std::string why = "no command on '" + in.name + "' for more than " +
+                                        ms_text(static_cast<double>(*in.watchdog_ns)) + ": SAFE_STOP (watchdog)";
+                lk.unlock();
+                set_health(t, HealthSource::actuator, Health::degraded, why);
+                lk.lock();
             }
         }
         if (in.trigger == Trigger::latest) {

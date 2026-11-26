@@ -144,7 +144,7 @@ The `SAFE_STOP` function is `void fn([fw::Context&,] fw::StopReason why, <the pa
 
 ## Watchdog
 
-`WATCHDOG("cmd", 200ms)`: counting from the first command after activate, no new command for that long calls `SAFE_STOP(watchdog)`. It uses the ROS clock (as [input_timeout](health.md#input_timeout) does), so a paused simulated clock does not trip it. The graph can change the time or put it on another command port; `0` turns it off:
+`WATCHDOG("cmd", 200ms)`: counting from the first command after activate, no new command for that long calls `SAFE_STOP(watchdog)`. It uses the ROS clock (as [input_timeout](health.md#input_timeout) does), so a paused simulated clock does not trip it. The framework's timer usually finds the gap; when it could not look in time (the whole process or VM was paused, and a new command came first on resuming), that command finds it: `SAFE_STOP(watchdog)` and its stop value first, then the command, as if the timer had found it. The graph can change the time or put it on another command port; `0` turns it off:
 
 ```yaml
 motors: { algorithm: WheelMotors, watchdog: { cmd: 100ms } }

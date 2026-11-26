@@ -278,6 +278,41 @@ TEST_CASE(watchdog_stops_and_the_next_command_resumes) {
     c.shutdown();
 }
 
+// A ROS clock the test moves (real time does not): the timer, which wakes on real time when a command's watchdog runs
+// out, does not see a jump until long after it
+class StepClock final : public fw::Clock {
+public:
+    fw::Time now() const override { return fw::Time{t.load()}; }
+    std::atomic<std::int64_t> t{1'000'000'000};
+};
+
+// A command after a gap the timer has not checked yet (the whole process was paused, and this command came first)
+// trips the watchdog as the timer would have: SAFE_STOP and its stop value first, then the command
+TEST_CASE(a_command_after_a_gap_the_timer_missed_trips_the_watchdog_first) {
+    reset();
+    auto clock = std::make_shared<StepClock>();
+    auto g = wheels_graph();
+    g.block("w").watchdog["cmd"] = fw::Duration(500ms);  // the timer looks 500 ms of real time after a command
+    fw::Container c(g, fw::Container::Options{clock, {}});
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    cmd(c, 1);
+    CHECK(wait_until([] { return count("write:1") == 1; }));
+    clock->t += std::chrono::nanoseconds(600ms).count();  // 600 ms on the ROS clock, at once
+    cmd(c, 2);
+    CHECK(wait_until([] { return count("write:2") == 1; }));
+    const auto e = taken();
+    const auto at = [&](const std::string& s) { return std::find(e.begin(), e.end(), s) - e.begin(); };
+    CHECK(count("stop:watchdog") == 1 && at("stop:watchdog") < at("write:0") && at("write:0") < at("write:2"));
+    CHECK(act(c.stats(), "w")->watchdog_trips == 1);
+    CHECK(wait_until([&] { return actuator(c, "w") == "ok"; }));  // the command after it recovered it
+    clock->t += std::chrono::nanoseconds(100ms).count();  // within the watchdog: nothing
+    cmd(c, 3);
+    CHECK(wait_until([] { return count("write:3") == 1; }));
+    CHECK(count("stop:watchdog") == 1 && act(c.stats(), "w")->watchdog_trips == 1);
+    CHECK(c.deactivate() == fw::Result::ok);
+    c.shutdown();
+}
+
 TEST_CASE(graph_overrides_the_watchdog) {
     reset();
     auto g = wheels_graph();
