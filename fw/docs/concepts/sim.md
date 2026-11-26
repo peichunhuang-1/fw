@@ -69,7 +69,7 @@ error: sim target: 'wheels.cmd' has the type 'drive/MotorCommand' (.msg form dri
 - device 的 bridge 仍然是 device：留在原本的 group 裡，週期一開始先讀它再執行成員，也只有致動者能寫它（[Device 與致動者](device.md)）。
 - 硬體不會被開啟：被換掉的 block 的函式（`ON_CONFIGURE`、讀、寫）一個都不會被呼叫。
 - 命令與 `SAFE_STOP` 的停止值都只是寫給 device 的一般值，所以兩者都會送到世界。世界會保持最後一個命令直到下一個；命令停了要停下來，靠的是致動者的 `WATCHDOG`，和實機一樣。
-- 有 header 的訊息以它的 `header.stamp`（模擬時間）當時間戳。
+- 有 header 的訊息以它的 `header.stamp`（模擬時間）當時間戳。0 也是一個時間（世界從 0 起算，reset 後也是），不會被換成收到的時間。
 - 重播或 job 時，bridge 和 device 一樣不開啟，除非 `actuate: true`。
 
 sim target 下，沒有 `sim:` 的 device 是錯誤，因為它會開啟硬體。沒有 `sim:` 的 driver 給警告，因為它讀的可能是檔案或網路，不一定是硬體。
@@ -103,7 +103,7 @@ error: box 'ctl' cannot start in the simulated world: the world has several rove
 
 1. 停止，和 deactivate 一樣。致動者執行 `SAFE_STOP(deactivate)`，停止值會送到世界；已經收到的資料會處理完。
 2. 告訴世界它準備好了。世界等所有框都準備好，再重設場景與時鐘。
-3. 世界說 start 時，框重新 activate，所有狀態依一般的 activate 規則重設（[生命週期](basics.md#生命週期)）。device 的 bridge 不會送出 reset 之前收到的資料。
+3. 世界說 start 時，框重新 activate，所有狀態依一般的 activate 規則重設（[生命週期](basics.md#生命週期)）。device 的 bridge 不會送出 reset 之前收到的資料。reset 之前的世界資料若在這之後才到（時間戳不早於框停下的時間），每個輸入都會丟掉，直到新 epoch 的第一則；統計裡記為 `old_epoch`。
 
 ```text
 [fw:ctl] the simulated world starts over (epoch 1): stopping

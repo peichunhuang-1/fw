@@ -507,6 +507,7 @@ int main(int argc, char** argv) {
                 if (node->box().state() != fw::LifecycleState::needs_restart) world->ready(ctl->epoch);
             } else if (sim_was_active) {
                 sim_was_active = false;
+                node->box().world_started_over();  // its data from before the reset is not this epoch's (D6)
                 if (node->activate().id() != State::PRIMARY_STATE_ACTIVE) {
                     std::fprintf(stderr, "error: box '%s' did not start again after the world's reset (see the log above)\n",
                                  box.c_str());

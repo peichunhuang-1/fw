@@ -430,6 +430,45 @@ TEST_CASE(targets_remove_blocks_and_their_connections) {
     CHECK(sim.cleanup() == fw::Result::ok);
 }
 
+TEST_CASE(a_reset_drops_the_worlds_data_from_before) {
+    // plan D6: after the world starts over, its data from before the reset that is still on its way is dropped (it
+    // is stamped at or after the time the box stopped), until the new epoch's first message
+    reset();
+    fw::GraphSpec g;
+    g.add("imu", "ImuW").add("i", "inc").add("w", "watch");
+    g.connect("imu.imu", "i.x").connect("i.y", "w.x");
+    g.block("imu").sim = {{"imu", "imu"}};
+    g.target = fw::Target::sim;
+    g.sim = rover();
+    auto clock = std::make_shared<FakeClock>();
+    fw::Container c(g, {clock, nullptr});
+    CHECK(c.validate().ok());
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    const auto at = [](std::int64_t ns) { return std::optional<fw::Time>(fw::Time{ns}); };
+    clock->t = 5000;
+    CHECK(c.push_ros(0, payload(1), at(5000)) == fw::PushResult::accepted);
+    CHECK(c.deactivate() == fw::Result::ok);  // the reset, at 5000
+
+    // A plain stop and start: nothing is dropped
+    CHECK(c.activate() == fw::Result::ok);
+    CHECK(c.push_ros(0, payload(2), at(5002)) == fw::PushResult::accepted);
+    CHECK(c.deactivate() == fw::Result::ok);
+
+    // The world starts over at 0: what is stamped at or after 5000 (when it stopped) is from before; the new epoch's
+    // first message ends that
+    c.world_started_over();
+    clock->t = 0;
+    CHECK(c.activate() == fw::Result::ok);
+    CHECK(c.push_ros(0, payload(3), at(5002)) == fw::PushResult::old_epoch);
+    CHECK(c.push_ros(0, payload(4), at(5004)) == fw::PushResult::old_epoch);
+    CHECK(c.push_ros(0, payload(5), at(0)) == fw::PushResult::accepted);  // the world's time 0: a time like any other
+    CHECK(c.push_ros(0, payload(6), at(6000)) == fw::PushResult::accepted);  // the new epoch's, later on
+    CHECK(wait_for([] { return count("got:2") == 1 && count("got:6") == 1 && count("got:7") == 1; }));
+    CHECK(count("got:4") == 0 && count("got:5") == 0);
+    CHECK(c.stats().ros_in.size() == 1 && c.stats().ros_in[0].old_epoch == 2);
+    CHECK(c.deactivate() == fw::Result::ok);
+}
+
 TEST_CASE(lockstep_notes_parallel_latest_reads) {
     // plan D7: outside a group, with several workers, a latest input may be read before or after it is written in a step
     auto graph = [] {

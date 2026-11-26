@@ -69,7 +69,7 @@ A type has one `.msg` form, which the real device and the world share. Choose it
 - The bridge of a device is still a device. It stays in its group, a cycle reads it before the members run, and only actuators may write it ([Devices and actuators](device.md)).
 - The hardware is not opened: the swapped block's functions (its `ON_CONFIGURE`, reads and writes) are never called.
 - A command and a `SAFE_STOP` stop value are both ordinary values written to the device, so both reach the world. The world holds a command until the next one. Stopping when commands stop is the actuator's `WATCHDOG`, as on the robot.
-- A message with a header is stamped with its `header.stamp`, which is simulated time.
+- A message with a header is stamped with its `header.stamp`, which is simulated time. 0 is a time like any other (the world starts at 0, and again after a reset); it is not replaced by the time of receipt.
 - During a replay or a job, a bridge, like a device, is not opened unless `actuate: true`.
 
 Under the sim target, a device without `sim:` is an error, since it would open its hardware. A driver without `sim:` is a warning, because it may read a file or a network rather than hardware.
@@ -103,7 +103,7 @@ A world can start over (a reset): the scene goes back to its start, and so does 
 
 1. It stops, as a deactivate does. Actuators run `SAFE_STOP(deactivate)`, so their stop values reach the world, and the data already received is finished.
 2. It tells the world it is ready. The world waits for every box, then resets the scene and the clock.
-3. When the world says start, the box activates again, and every state is reset by the usual activate rules ([Lifecycle](basics.md#lifecycle)). A device's bridge sends nothing it received before the reset.
+3. When the world says start, the box activates again, and every state is reset by the usual activate rules ([Lifecycle](basics.md#lifecycle)). A device's bridge sends nothing it received before the reset. The world's data from before the reset that arrives after it (stamped at or after the time the box stopped) is dropped on each input until the new epoch's first message, and counted as `old_epoch` in the statistics.
 
 ```text
 [fw:ctl] the simulated world starts over (epoch 1): stopping

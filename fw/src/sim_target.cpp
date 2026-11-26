@@ -256,7 +256,7 @@ private:
         for (const auto& o : d->outputs) {
             RosPort rp;
             rp.topic = g_.sim->resources.at(b.sim.at(o.name)).topic;
-            if (o.stamped) rp.stamp = RosStamp::header_or_receive;
+            if (o.stamped) rp.stamp = RosStamp::world;
             b.ros[o.name] = rp;
         }
         b.kind.clear();
@@ -295,7 +295,7 @@ private:
         for (const auto& o : d->outputs) {
             RosPort rp;
             rp.topic = g_.sim->resources.at(b.sim.at(o.name)).topic;
-            if (o.stamped) rp.stamp = RosStamp::header_or_receive;
+            if (o.stamped) rp.stamp = RosStamp::world;
             b.ros[o.name] = rp;
         }
         b.type = kSimSource;
@@ -347,7 +347,7 @@ private:
         for (const auto& o : d->outputs) {
             RosPort rp;
             rp.topic = g_.sim->resources.at(b.sim.at(o.name)).topic;
-            if (o.stamped) rp.stamp = RosStamp::header_or_receive;
+            if (o.stamped) rp.stamp = RosStamp::world;
             b.ros[o.name] = rp;
         }
         for (const auto& in : d->inputs) {

@@ -377,8 +377,11 @@ struct RemoteInRt {
 
 // ROS boundary ports (§4.7 §4.12)
 struct RosInRt {
-    internal::Counter received, zero_stamp, not_active, malformed, qos_incompatible, dropped;
+    internal::Counter received, zero_stamp, not_active, malformed, qos_incompatible, dropped, old_epoch;
     std::atomic<bool> zero_logged{false};
+    // The sim target after a reset (plan isaac-sim D6): the world's data from before it, still on its way, is dropped:
+    // stamped at or after the time the box stopped, until the first message from before that time (the new epoch's)
+    std::atomic<bool> stale_gate{false};
 };
 
 struct RosOutRt {
@@ -813,6 +816,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::shared_ptr<std::vector<RemoteInRt>> rin = std::make_shared<std::vector<RemoteInRt>>();
     // per model.ros_in / ros_out; swapped atomically like rin (receives and QoS events come from ROS threads)
     std::shared_ptr<std::vector<RosInRt>> rosin = std::make_shared<std::vector<RosInRt>>();
+    // The sim target: the ROS time when the box last deactivated (a reset stops it there); -1: not yet (D6). Set by
+    // world_started_over: the next activate drops the world's data from before
+    std::atomic<std::int64_t> stopped_at_ns{-1};
+    std::atomic<bool> started_over{false};
     std::shared_ptr<std::vector<RosOutRt>> rosout = std::make_shared<std::vector<RosOutRt>>();
     std::vector<std::unique_ptr<BlockRt>> blocks;
     std::vector<std::unique_ptr<GroupRt>> groups;  // control-loop groups of this box (§4.3 groups), with the blocks
@@ -6475,6 +6482,8 @@ Result Container::configure() {
     return Result::ok;
 }
 
+void Container::world_started_over() { core_->started_over = true; }
+
 Result Container::activate() {
     auto& c = *core_;
     std::lock_guard<std::mutex> lk(c.lifecycle_mu);
@@ -6483,6 +6492,13 @@ Result Container::activate() {
         return Result::error;
     }
     if (!c.run_plugins(HandlerKind::activate) || !c.run_lifecycle(HandlerKind::activate)) return Result::error;
+    // The sim target: the world started over (its time went back), so its data from before, still on its way, is not
+    // taken as this epoch's (plan isaac-sim D6): it is stamped at or after the time the box stopped
+    {
+        const bool over = c.started_over.exchange(false) && c.stopped_at_ns.load() >= 0;
+        if (auto ri = std::atomic_load(&c.rosin))
+            for (auto& r : *ri) r.stale_gate = over;
+    }
     // Filesystem sources sent their values at configure (§4.8); drivers and timers start below (§5)
     {
         const std::int64_t now_ros = c.clock->now().ns;  // input_timeout counts from activate (§5)
@@ -6571,6 +6587,7 @@ Result Container::deactivate() {
 
     // 1. stop the sources: external input, drivers, timers
     c.sources_on = false;  // new pushes return false without taking the lock
+    if (c.g.target == Target::sim) c.stopped_at_ns = c.clock->now().ns;  // a reset: what is stamped later is from before it
     {
         std::unique_lock<std::shared_timed_mutex> ingress(c.ingress_mu, deadline);  // pushes already in flight
         if (!ingress.owns_lock()) {
@@ -6921,7 +6938,15 @@ PushResult Container::push_ros(std::size_t ros_in, std::shared_ptr<void> payload
             stamp = *header_stamp;
             break;
         case RosStamp::header_or_receive: stamp = zero ? (received ? *received : c.clock->now()) : *header_stamp; break;
+        case RosStamp::world: stamp = header_stamp ? *header_stamp : received ? *received : c.clock->now(); break;
         default: stamp = received ? *received : c.clock->now(); break;
+    }
+    if (rs.stale_gate.load(std::memory_order_relaxed) && header_stamp) {  // judged by the time the world wrote
+        if (header_stamp->ns >= c.stopped_at_ns.load()) {
+            rs.old_epoch.add();
+            return PushResult::old_epoch;
+        }
+        rs.stale_gate = false;  // the new epoch's data has come
     }
     rs.received.add();
     const auto& ref = c.model.ros_in_ref[ros_in];
@@ -7032,6 +7057,7 @@ const char* to_string(RosStamp s) {
         case RosStamp::header: return "header";
         case RosStamp::header_or_receive: return "header_or_receive";
         case RosStamp::receive: return "receive";
+        case RosStamp::world: return "world";
         case RosStamp::envelope: return "envelope";
         case RosStamp::message: return "message";
     }
@@ -7055,6 +7081,7 @@ const char* to_string(PushResult r) {
         case PushResult::no_such_port: return "no_such_port";
         case PushResult::type_mismatch: return "type_mismatch";
         case PushResult::zero_stamp: return "zero_stamp";
+        case PushResult::old_epoch: return "old_epoch";
         case PushResult::ended: return "ended";
     }
     return "?";
@@ -7137,7 +7164,8 @@ Container::FlowCounts Container::flow_counts() const {
     FlowCounts f;
     if (auto ri = std::atomic_load(&c.rosin))
         for (const auto& r : *ri)
-            f.ros_in.push_back(r.received.get() + r.zero_stamp.get() + r.not_active.get() + r.malformed.get() + r.dropped.get());
+            f.ros_in.push_back(r.received.get() + r.zero_stamp.get() + r.not_active.get() + r.malformed.get() + r.dropped.get() +
+                               r.old_epoch.get());
     if (auto ro = std::atomic_load(&c.rosout))
         for (const auto& r : *ro) f.ros_out.push_back(r.sent.get() + r.failed.get());
     if (auto ri = std::atomic_load(&c.rin))
@@ -7551,7 +7579,7 @@ BoxStats Container::stats() const {
             const auto& r = (*ri)[i];
             const auto& ep = c.model.ros_in[i];
             s.ros_in.push_back({ep.block, ep.port, ep.topic, r.received.get(), r.zero_stamp.get(), r.not_active.get(),
-                                r.malformed.get(), r.qos_incompatible.get(), r.dropped.get()});
+                                r.malformed.get(), r.qos_incompatible.get(), r.dropped.get(), r.old_epoch.get()});
         }
         auto ro = std::atomic_load(&c.rosout);
         for (std::size_t i = 0; i < ro->size() && i < c.model.ros_out.size(); ++i) {

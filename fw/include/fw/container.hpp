@@ -564,6 +564,7 @@ struct RosInStats {
     std::uint64_t malformed = 0;         // could not be deserialized
     std::uint64_t qos_incompatible = 0;  // a publisher's QoS is incompatible with the subscription
     std::uint64_t dropped = 0;           // given up while waiting for a worker: the ingress lane was full (§8)
+    std::uint64_t old_epoch = 0;         // the sim target: the world's data from before a reset, arriving after it
 };
 
 struct RosOutStats {
@@ -726,7 +727,7 @@ enum class Result {
 // Result of Container::push (M2): the cross-box receiver counts rejections by reason
 // ended: a cross-box input that already ended (§4.3 EOS: its sender's last message arrived, or eos_timeout
 // passed without it) turns away what comes after, until the next activate
-enum class PushResult { accepted, not_active, no_such_port, type_mismatch, zero_stamp, ended };
+enum class PushResult { accepted, not_active, no_such_port, type_mismatch, zero_stamp, ended, old_epoch };
 
 const char* to_string(PushResult r);
 
@@ -880,6 +881,10 @@ public:
     // Lifecycle transitions (§5)
     Result configure();
     Result activate();
+    // The sim target (plan isaac-sim D6): the world started over after a reset. The next activate drops the world's
+    // data from before it that is still on its way: stamped at or after the time the box stopped, until the first
+    // message stamped earlier (the new epoch's) on each ROS input
+    void world_started_over();
     Result deactivate();
     Result cleanup();
     Result shutdown();
