@@ -2,7 +2,9 @@
 // actuator that writes it, and a driver the world stands in for. Their hardware is never there: under the sim target
 // bridges take their place, so each of them aborts if it is ever called.
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <thread>
 
@@ -39,6 +41,40 @@ struct JsCmd {
 
 void imu_serial(fw::DriverContext&) { std::abort(); }
 
+// The closed loop (check_fw_isaac.py s5): drives the rover 1 m ahead of where it starts, from the world's ground truth,
+// by its four wheel speeds (a differential drive: the rover's wheel radius 0.06 m, track 0.34 m). A P controller on
+// the distance left along the starting heading, and one on the heading. Within 2 cm it stops and holds the wheels
+// at 0, until it is more than 8 cm off again (so it does not chatter about the goal).
+struct GoAhead {
+    static constexpr double kGoal = 1.0, kRadius = 0.06, kTrack = 0.34;
+    static constexpr double kGain = 1.0, kYawGain = 2.0, kMaxSpeed = 0.3, kNear = 0.02, kOff = 0.08;
+    bool started = false, holding = false;
+    double x0 = 0, y0 = 0, yaw0 = 0;
+    static double yaw_of(const nav_msgs::msg::Odometry& m) {
+        const auto& q = m.pose.pose.orientation;
+        return std::atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z));
+    }
+    static JointState wheels(double left, double right) {
+        JointState c;
+        c.name = {"fl", "fr", "rl", "rr"};
+        c.velocity = {left, right, left, right};
+        return c;
+    }
+    void on_activate() { started = false, holding = false; }  // a world that starts over: from where the rover is then
+    void on_pose(const nav_msgs::msg::Odometry& m, fw::Optional<JointState>& out) {
+        const auto& p = m.pose.pose.position;
+        if (!started) started = true, x0 = p.x, y0 = p.y, yaw0 = yaw_of(m);
+        const double along = (p.x - x0) * std::cos(yaw0) + (p.y - y0) * std::sin(yaw0);
+        const double left_to_go = kGoal - along;
+        holding = holding ? std::abs(left_to_go) <= kOff : std::abs(left_to_go) < kNear;
+        const double v = holding ? 0.0 : std::clamp(kGain * left_to_go, -kMaxSpeed, kMaxSpeed);
+        const double yaw_err = std::remainder(yaw0 - yaw_of(m), 2 * M_PI);
+        const double w = v == 0.0 ? 0.0 : kYawGain * yaw_err;
+        out = wheels((v - w * kTrack / 2) / kRadius, (v + w * kTrack / 2) / kRadius);
+    }
+    void safe_stop(fw::StopReason, fw::Optional<JointState>& out) { out = wheels(0, 0); }
+};
+
 // A command that only depends on how many periods passed: under lockstep the whole loop (this, the actuator, the
 // world, the device's reads) gives the same values every run
 struct JsWave {
@@ -60,6 +96,9 @@ FW_REGISTER_ALGORITHM_CLASS(JsCmd, OUTPUTS(("out", JointState)), ON(("cmd", Join
                             SAFE_STOP(&JsCmd::safe_stop, EMITS("out")));
 FW_REGISTER_ALGORITHM_CLASS(JsWave, OUTPUTS(("out", JointState)), ON_PERIOD(std::chrono::milliseconds(20), &JsWave::on_period, EMITS("out")),
                             ON_ACTIVATE(&JsWave::on_activate));
+FW_REGISTER_ALGORITHM_CLASS(GoAhead, OUTPUTS(("out", JointState)),
+                            ON(("pose", nav_msgs::msg::Odometry, trigger), &GoAhead::on_pose, EMITS("out")),
+                            SAFE_STOP(&GoAhead::safe_stop, EMITS("out")), ON_ACTIVATE(&GoAhead::on_activate));
 FW_REGISTER_DRIVER(imu_serial, OUTPUTS(("imu", sensor_msgs::msg::Imu)));
 FW_REGISTER_ROS_INPUT(js_in, OUTPUTS(("js", JointState)));
 FW_REGISTER_ROS_OUTPUT(js_out, INPUTS(("js", JointState, trigger)));

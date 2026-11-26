@@ -181,6 +181,12 @@ class Instance:
 
     def step(self, dt):
         self.apply_commands(dt)
+        dd = getattr(self.world.args, "diff_drive", None)
+        if dd:  # --diff-drive: the wheels move the base, left fl / rl, right fr / rr (a joint missing counts as 0)
+            radius, track = dd
+            left = (self.joints.get("fl", [0, 0])[1] + self.joints.get("rl", [0, 0])[1]) / 2
+            right = (self.joints.get("fr", [0, 0])[1] + self.joints.get("rr", [0, 0])[1]) / 2
+            self.v, self.w = radius * (left + right) / 2, radius * (right - left) / track
         self.yaw += self.w * dt
         self.x += self.v * math.cos(self.yaw) * dt
         self.y += self.v * math.sin(self.yaw) * dt
@@ -639,6 +645,8 @@ def main(argv=None):
     p.add_argument("--step-timeout", type=float, default=2.0, metavar="S",
                    help="lockstep: how long a step waits on a short link or command topic before it steps on (default 2)")
     p.add_argument("--duration", type=float, metavar="S", help="exit after S wall seconds")
+    p.add_argument("--diff-drive", type=lambda v: tuple(float(x) for x in v.split(",")), metavar="RADIUS,TRACK",
+                   help="the wheels' speeds move the base (fl, rl left; fr, rr right), instead of base_twist")
     args = p.parse_args(argv)
     if args.dt <= 0 or args.rtf <= 0:
         p.error("--dt and --rtf must be positive")

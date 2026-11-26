@@ -2,7 +2,7 @@
 # tests/check_fw_isaac.py against a simulated world already running on this host (the fw_sim extension's Isaac Sim),
 # from fw-dev:humble on the host network. Builds in /cache (only what changed), then runs one stage:
 #   docker run --rm --network host -e ROS_DOMAIN_ID=77 -v fw-sim-cache:/cache -v <path>/fw:/src:ro fw-dev:humble \
-#       bash /src/docker/isaac_smoke.sh s1 [--instance r1] [--seconds 10] [--mock]
+#       bash /src/docker/isaac_smoke.sh s1|s2|s3|s5 [--instance r1] [--seconds 10] [--mock]
 # --mock: the mock world instead of a running one (to try the check itself)
 set -eo pipefail
 source /opt/ros/humble/setup.bash

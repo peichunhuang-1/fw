@@ -4,11 +4,13 @@ runs on real Isaac Sim, where the world is started by hand (the fw_sim extension
   s1  the world, its robot and its /clock: nothing bound; a PERIOD on the world's time
   s2  + the sensors: imu, joints (a block only in the world) and the ground truth of base_link
   s3  + the actuator: a wave of wheel speeds written to wheels through the device WheelJs, read back from joints
+  s5  the closed loop, on its own: GoAhead drives the rover 1 m ahead from the ground truth, by the wheels (WheelJs);
+      the truth must end within 0.1 m of the goal and stay still there. The rover must start at rest.
 
 Each stage: fw check --target sim, fw sim world (the world as the box will find it), then the box, and what reaches
 the outputs. --mock starts tools/fw_sim_mock.py with the rover instead of looking for a world already running.
 
-usage: check_fw_isaac.py --stage s1|s2|s3 --fw <fw> --fw-container <fw_container> --prefix <fw_sample_ros install>
+usage: check_fw_isaac.py --stage s1|s2|s3|s5 --fw <fw> --fw-container <fw_container> --prefix <fw_sample_ros install>
                          --robot <robot.yaml> --source <fw source dir> [--instance r1] [--seconds 10] [--mock]
 """
 
@@ -39,32 +41,45 @@ GRAPHS = {
       wheels:     { device: WheelJs, sim: { speeds: joints, cmd: wheels } }
       speeds:     { ros: js_out, topics: { js: /fw_isaac/speeds } }
 """,
+    "s5": """
+      truth:      { sim: { pose: truth/base_link }, targets: [sim] }
+      truth_seen: { ros: odom_out, topics: { odom: /fw_isaac/truth } }
+      go:         { algorithm: GoAhead }
+      wheels:     { device: WheelJs, sim: { speeds: joints, cmd: wheels } }
+      speeds:     { ros: js_out, topics: { js: /fw_isaac/speeds } }
+""",
 }
 EDGES = {
     "s1": ["wave.out -> wave_seen.js"],
     "s2": ["imu.imu -> imu_seen.imu", "joints.js -> js_seen.js", "truth.pose -> truth_seen.odom"],
     "s3": ["wave.out -> act.cmd", "act.out -> wheels.cmd", "wheels.speeds -> speeds.js"],
+    "s5": ["truth.pose -> truth_seen.odom", "truth.pose -> go.pose", "go.out -> wheels.cmd", "wheels.speeds -> speeds.js"],
 }
 # What reaches each output, at least so often per second of the world's time (JsWave: 50/s; the rover's imu 200/s)
 EXPECT = {
     "s1": {"/fw_isaac/wave": 25},
     "s2": {"/fw_isaac/imu": 50, "/fw_isaac/joints": 10, "/fw_isaac/truth": 10},
     "s3": {"/fw_isaac/speeds": 25},
+    "s5": {"/fw_isaac/truth": 10, "/fw_isaac/speeds": 25},
 }
+GOAL, NEAR, SIM_SECONDS = 1.0, 0.1, 12.0  # s5: how far ahead, how near it must end, how long in the world's time
 
 a = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-a.add_argument("--stage", choices=["s1", "s2", "s3"], required=True)
+a.add_argument("--stage", choices=["s1", "s2", "s3", "s5"], required=True)
 a.add_argument("--fw", required=True)
 a.add_argument("--fw-container", required=True)
 a.add_argument("--prefix", required=True, help="where the fw_sample_ros component is installed")
 a.add_argument("--robot", required=True, help="the robot.yaml the world built its robot from")
 a.add_argument("--source", required=True, help="fw's source folder (for --mock)")
 a.add_argument("--instance", help="the world's name for the robot, when it has several")
-a.add_argument("--seconds", type=float, default=10, help="how long the box runs (wall seconds)")
+a.add_argument("--seconds", type=float, default=10, help="how long the box runs (wall seconds; s5: at most, it runs %g s of the world's time)" % 12.0)
 a.add_argument("--mock", action="store_true", help="start the mock world instead of using a running one")
 args = a.parse_args()
 
-stages = ["s1", "s2", "s3"][: ["s1", "s2", "s3"].index(args.stage) + 1]
+# s1-s3 each keep the stages before them; s5 is a graph of its own (its controller is the wheels' only writer)
+stages = ["s5"] if args.stage == "s5" else ["s1", "s2", "s3"][: ["s1", "s2", "s3"].index(args.stage) + 1]
+if args.stage == "s5" and args.seconds == 10:
+    args.seconds = 120
 failures = []
 
 
@@ -99,7 +114,8 @@ check(r.returncode == 0, "fw check --target sim" + ("" if r.returncode == 0 else
 world = None
 if args.mock:
     world = subprocess.Popen([sys.executable, os.path.join(args.source, "tools", "fw_sim_mock.py"), "--robot",
-                              os.path.abspath(args.robot) + ":" + (args.instance or "r1")], env=env, stdin=subprocess.PIPE,
+                              os.path.abspath(args.robot) + ":" + (args.instance or "r1")] +
+                             (["--diff-drive", "0.06,0.34"] if "s5" in stages else []), env=env, stdin=subprocess.PIPE,
                              stdout=open(os.path.join(scratch, "world.log"), "w"), stderr=subprocess.STDOUT, text=True)
 
 box = None
@@ -126,13 +142,19 @@ try:
     box = subprocess.Popen([args.fw_container, "--graph", graph, "--box", "ctl", "--autostart", "--target", "sim"], env=env,
                            stdout=open(log, "w"), stderr=subprocess.STDOUT, text=True)
     end = time.monotonic() + args.seconds
-    while time.monotonic() < end and box.poll() is None:
-        rclpy.spin_once(node, timeout_sec=0.05)
-    check(box.poll() is None, "the box runs:\n" + open(log).read()[-3000:])
-
     def stamp(m):
         s = m.header.stamp if hasattr(m, "header") else None
         return s.sec + s.nanosec * 1e-9 if s else 0.0
+
+    def sim_seconds():
+        t = got.get("/fw_isaac/truth", [])
+        return stamp(t[-1][1]) - stamp(t[0][1]) if len(t) > 1 else 0.0
+
+    while time.monotonic() < end and box.poll() is None:
+        rclpy.spin_once(node, timeout_sec=0.05)
+        if "s5" in stages and sim_seconds() >= SIM_SECONDS:
+            break
+    check(box.poll() is None, "the box runs:\n" + open(log).read()[-3000:])
 
     for t, rate in sorted({k: v for s in stages for k, v in EXPECT[s].items()}.items()):
         msgs = got[t]
@@ -146,6 +168,21 @@ try:
     if "s3" in stages:  # the wheels follow the wave (-0.3 .. 0.3, steps of 0.1): the world was written and read back
         seen = {round(m.velocity[0], 3) for _, m in got["/fw_isaac/speeds"] if m.velocity}
         check(len(seen & {-0.3, -0.2, -0.1, 0.1, 0.2, 0.3}) >= 4, "the wheels' speeds follow the commands: %s" % sorted(seen))
+    if "s5" in stages and len(got["/fw_isaac/truth"]) > 1:  # where the truth says the rover went, along its start heading
+        import math
+        truth = [m for _, m in got["/fw_isaac/truth"]]
+        p0, q0 = truth[0].pose.pose.position, truth[0].pose.pose.orientation
+        yaw0 = math.atan2(2 * (q0.w * q0.z + q0.x * q0.y), 1 - 2 * (q0.y * q0.y + q0.z * q0.z))
+        along = lambda m: (m.pose.pose.position.x - p0.x) * math.cos(yaw0) + (m.pose.pose.position.y - p0.y) * math.sin(yaw0)
+        t_end = stamp(truth[-1])
+        last = [m for m in truth if stamp(m) >= t_end - 1.0]  # the last second of the world's time
+        reached = next((stamp(m) - stamp(truth[0]) for m in truth if abs(along(m) - GOAL) <= NEAR), None)
+        check(abs(along(truth[-1]) - GOAL) <= NEAR, "s5: the rover ends %.3f m ahead (goal %.1f m, within %.1f m); %s" % (
+            along(truth[-1]), GOAL, NEAR, "first within it after %.1f s of the world's time" % reached if reached is not None else "never within it"))
+        moved = max(along(m) for m in last) - min(along(m) for m in last)
+        speed = max(abs(m.twist.twist.linear.x) for m in last)
+        check(moved < 0.01, "s5: it stays there: in the last second it moved %.4f m (the truth's twist says at most %.3f m/s)" % (moved, speed))
+        print("s5: %.1f s of the world's time observed" % (t_end - stamp(truth[0])), flush=True)
     node.destroy_node()
     rclpy.shutdown()
 except SystemExit:
