@@ -175,6 +175,11 @@ M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 bloc
 - [x] 文件（`concepts/device.md` 的 watchdog、教學第 11 步）是否要建議 watchdog 至少為 group 週期的數倍，並說明在非即時環境中偶爾觸發屬預期行為。
   - 2026-11-26：`concepts/device.md` 的 Watchdog（至少 group 週期的 5 倍、比對最長間隔、偶爾觸發屬預期、`rt_priority`）、`concepts/control-loop.md` 的抖動與超時（四項量測、滿載實測、VM 的限制）、教學第 11 步，中英文皆改。
 
+## TODO：在 Mac 上做（2026-11-26，`cdf6eca` 之後）
+- [ ] 重拍 `ui-run-group`（`fw/docs/tours` 的 `s11b`）：group 詳情面板多了一行 `longest gap between cycles`（`cdf6eca`），現在的截圖沒有它。`ui-wizard-watchdog`、`ui-run-estop` 不受影響，不必重拍。
+- [ ] 在 Docker Desktop 上驗證 VM 的停頓：跑 s11b（或只跑 `drive` 框）數次，記下錯過的週期、起始延遲 max、`longest gap` 與 `motors` 的 watchdog 次數；watchdog 觸發時，`longest gap` 應超過 50ms（若沒有，表示還有漏記的停頓）。
+- [ ] 同上，給 `drive_loop` 加 `rt_priority: 80` 再跑（dev container 已有 `--cap-add=SYS_NICE`、`--ulimit=rtprio=99`），確認 VM 裡的 `rt_priority` 能否消除錯過的週期；結果補進 `concepts/control-loop.md` 的「抖動與超時」（目前寫「`rt_priority` 無法排除」vCPU 被主機暫停的停頓，是推論）。
+
 ## TODO：編輯器的參數修改表單
 - [ ] 依 manifest 的 `FW_PARAMS` schema 在編輯器產生參數表單（§4.8）；M6 只有未儲存變更面板，改值用 `fw params set`
 
