@@ -53,59 +53,76 @@ export interface StreamFrame {
 }
 
 const FRAME_PAYLOAD_LIMIT = 16 * 1024 * 1024;  // kStreamBudget in fw/include/fw/detail/stream_queue.hpp
+const READ_BYTES = 1 << 20;  // what one read of the connection takes at most
 
 type Reply = Record<string, unknown> & { ok?: boolean; error?: string };
 
-// Splits what came into lines and frames (fw/include/fw/detail/stream_queue.hpp)
+// Where a frame's data is to be kept, asked once its length is known (n bytes, exactly); none: an array of its own
+export type FrameSlot = (channel: number, n: number) => Uint8Array | undefined;
+
+// Splits what came into lines and frames (fw/include/fw/detail/stream_queue.hpp). A frame's data is copied, as its
+// pieces come, into where it is kept (slot): nothing of what was read is kept, so the socket may read every time
+// into the same buffer (AgentStream), and a large frame (a camera's image) is neither joined from its pieces nor
+// copied out of them into an array of its own. What is allocated at a camera's rate is what the extension host's GC
+// runs after: external memory, a whole-heap mark-compact every few tens of MB (60% of a core for two 20 Hz cameras).
 export class FrameParser {
-  // What came without making a whole message, in pieces: they are joined once the message can be whole (joining
-  // on every piece copies a large frame once per piece)
-  #parts: Buffer[] = [];
-  #size = 0;
-  #need = 0;      // bytes the pending frame takes in all; 0: not known yet, or a line
-  #line = false;  // the pending bytes are a line without its end
+  #head = Buffer.alloc(17);  // a frame's header: 0, its length, channel, logTime
+  #headN = 0;                // bytes of it that came; 0: not in one
+  #data: Uint8Array | null = null;  // the data of the frame that comes, and how much of it came
+  #at = 0;
+  #channel = 0;
+  #logTime = 0n;
+  #line: Buffer[] = [];      // a line that came without its end, in pieces (copied: what was read is not kept)
+
+  constructor(private slot?: FrameSlot) {}
+
   // False: a frame's length cannot be, so nothing after it can be read (the connection is of no use any more)
   push(chunk: Buffer, line: (text: string) => void, frame: (f: StreamFrame) => void): boolean {
-    let b = chunk;
-    if (this.#size) {
-      this.#parts.push(chunk);
-      this.#size += chunk.length;
-      if (this.#need ? this.#size < this.#need : this.#line && chunk.indexOf(10) < 0) return true;
-      b = Buffer.concat(this.#parts, this.#size);
-    }
-    let off = 0;
-    this.#need = 0;
-    this.#line = false;
-    for (;;) {
-      if (off >= b.length) break;
-      if (b[off] === 0) {
-        if (b.length - off < 5) break;
-        const len = b.readUInt32LE(off + 1);
+    const n = chunk.length;
+    let i = 0;
+    while (i < n) {
+      if (this.#data) {
+        const k = Math.min(n - i, this.#data.length - this.#at);
+        this.#data.set(chunk.subarray(i, i + k), this.#at);
+        this.#at += k;
+        i += k;
+        if (this.#at === this.#data.length) this.#emit(frame);
+      } else if (this.#headN || (!this.#line.length && chunk[i] === 0)) {
+        const was = this.#headN, k = Math.min(n - i, 17 - was);
+        chunk.copy(this.#head, was, i, i + k);
+        this.#headN += k;
+        i += k;
+        if (this.#headN < 5) continue;
+        const len = this.#head.readUInt32LE(1);
         if (len < 12 || len - 12 > FRAME_PAYLOAD_LIMIT) return false;
-        if (b.length - off < 5 + len) {
-          this.#need = 5 + len;
-          break;
-        }
-        const channel = b.readUInt32LE(off + 5);
-        const logTime = b.readBigInt64LE(off + 9);
-        // A copy: the frame outlives this buffer
-        const data = new Uint8Array(b.subarray(off + 17, off + 5 + len));
-        frame({ channel, logTime, data });
-        off += 5 + len;
+        if (this.#headN < 17) continue;
+        this.#headN = 0;
+        this.#channel = this.#head.readUInt32LE(5);
+        this.#logTime = this.#head.readBigInt64LE(9);
+        const size = len - 12, kept = this.slot?.(this.#channel, size);
+        this.#data = kept && kept.length === size ? kept : new Uint8Array(size);
+        this.#at = 0;
+        if (!size) this.#emit(frame);
       } else {
-        const nl = b.indexOf(10, off);
+        const nl = chunk.indexOf(10, i);
         if (nl < 0) {
-          this.#line = true;
+          this.#line.push(Buffer.from(chunk.subarray(i)));
           break;
         }
-        line(b.toString("utf8", off, nl));
-        off = nl + 1;
+        const text = this.#line.length ? Buffer.concat([...this.#line, chunk.subarray(i, nl)]).toString("utf8")
+                                       : chunk.toString("utf8", i, nl);
+        this.#line = [];
+        i = nl + 1;
+        line(text);
       }
     }
-    const rest = off ? b.subarray(off) : b;
-    this.#parts = rest.length ? [rest] : [];
-    this.#size = rest.length;
     return true;
+  }
+
+  #emit(frame: (f: StreamFrame) => void) {
+    const data = this.#data!;
+    this.#data = null;
+    frame({ channel: this.#channel, logTime: this.#logTime, data });
   }
 }
 
@@ -129,9 +146,25 @@ export class AgentStream extends EventEmitter<AgentStreamEvents> {
   #closed = false;
   #connecting = false;
   #wanted = new Set<string>();
+  #slots = new Set<FrameSlot>();
 
   constructor(private socketPath = agentSocketPath()) {
     super();
+  }
+
+  // Where frames are kept (a live window's channels, LiveFile.slot): asked in turn as each frame begins; none that
+  // takes it: an array of its own
+  addSlot(slot: FrameSlot): { dispose(): void } {
+    this.#slots.add(slot);
+    return { dispose: () => this.#slots.delete(slot) };
+  }
+
+  #slot(channel: number, n: number): Uint8Array | undefined {
+    for (const s of this.#slots) {
+      const d = s(channel, n);
+      if (d) return d;
+    }
+    return undefined;
   }
 
   // Who needs the connection now (the Live view open, a live window); none: it closes
@@ -157,8 +190,18 @@ export class AgentStream extends EventEmitter<AgentStreamEvents> {
   async #connect(): Promise<void> {
     if (this.#closed || this.#socket || this.#connecting || !this.#wanted.size) return;
     this.#connecting = true;
+    // Read every time into the same buffer (the parser keeps nothing of it): reading a camera's frames into a new
+    // one each time was half of what the extension host's GC ran after (FrameParser)
+    const parser = new FrameParser((channel, n) => this.#slot(channel, n));
+    const read = Buffer.allocUnsafeSlow(READ_BYTES);
     const s = await new Promise<net.Socket | null>((resolve) => {
-      const c = net.createConnection(this.socketPath);
+      const c = net.createConnection({
+        path: this.socketPath,
+        onread: { buffer: read, callback: (n: number, b: Uint8Array) => {
+          if (!parser.push((b as Buffer).subarray(0, n), (l) => this.#line(l), (f) => this.emit("frame", f))) c.destroy();  // close follows: connected again
+          return true;
+        } },
+      });
       c.once("connect", () => resolve(c));
       c.once("error", () => resolve(null));
     });
@@ -169,10 +212,6 @@ export class AgentStream extends EventEmitter<AgentStreamEvents> {
       return;
     }
     this.#socket = s;
-    const parser = new FrameParser();
-    s.on("data", (chunk: Buffer) => {
-      if (!parser.push(chunk, (l) => this.#line(l), (f) => this.emit("frame", f))) s.destroy();  // close follows: connected again
-    });
     s.on("error", () => s.destroy());
     s.on("close", () => {
       if (this.#socket !== s) return;

@@ -317,8 +317,8 @@ test("the panels' frames from sensors.mcap: images, clouds, the tree, json, curv
 });
 
 // ---- live (§6 M9 S5) ----
-import { FrameParser, type StreamChannel } from "../src/core/agent_stream";
-import { LiveFile } from "../src/core/live";
+import { FrameParser, type AgentStream, type StreamChannel } from "../src/core/agent_stream";
+import { LiveFile, LiveSession, RING_MIN } from "../src/core/live";
 
 function frameBytes(channel: number, logTime: bigint, data: Uint8Array): Buffer {
   const b = Buffer.alloc(17 + data.length);
@@ -368,6 +368,136 @@ test("a message that comes in many pieces is whole once, with what follows it", 
              (f) => got.push(`frame ${f.channel} ${f.logTime} ${f.data.length} ${f.data[f.data.length - 1]}`));
     assert.deepEqual(got, ["frame 7 9 5000 230", "line 314", "frame 8 10 1 4", '{"op":"end"}'], `pieces of ${step}`);
   }
+});
+
+test("a frame made of pieces is its own buffer, its data only, as one that came whole", () => {
+  const big = new Uint8Array(70_000).map((_, i) => (i * 7) % 253);
+  const wire = Buffer.concat([frameBytes(2, 42n, big), frameBytes(3, 43n, new Uint8Array([9, 8]))]);
+  for (const step of [5, 17, 18, 4096, 65536, 70_016, 70_017]) {
+    const p = new FrameParser();
+    const got: { channel: number; logTime: bigint; data: Uint8Array }[] = [];
+    for (let off = 0; off < wire.length; off += step) p.push(Buffer.from(wire.subarray(off, off + step)), () => {}, (f) => got.push(f));
+    assert.equal(got.length, 2, `pieces of ${step}`);
+    assert.deepEqual([got[0].channel, got[0].logTime, got[1].channel, got[1].logTime, [...got[1].data]], [2, 42n, 3, 43n, [9, 8]]);
+    assert.ok(Buffer.from(got[0].data).equals(Buffer.from(big)), `pieces of ${step}`);
+    // Not a view of something larger: kept in the window, it holds no more than itself
+    assert.deepEqual([got[0].data.byteOffset, got[0].data.buffer.byteLength], [0, big.length]);
+  }
+});
+
+test("frames are written where they are kept as they come, nothing kept of what was read (one buffer, read into again)", () => {
+  const big = new Uint8Array(100_000).map((_, i) => (i * 13) % 251);
+  const wire = Buffer.concat([Buffer.from('{"op":"channel","id":5}\n'), frameBytes(5, 1n, big), frameBytes(6, 2n, new Uint8Array(0)),
+                              Buffer.from('{"op":"' + "y".repeat(5000) + '"}\n'), frameBytes(5, 3n, new Uint8Array([7, 7, 7])), Buffer.from("x\n")]);
+  for (const step of [1, 2, 7, 16, 17, 4096, 65536, wire.length]) {
+    const kept = new Map<number, Uint8Array>(), asked: string[] = [];
+    const p = new FrameParser((channel, n) => {
+      asked.push(`${channel}:${n}`);
+      if (channel !== 5) return undefined;
+      const d = new Uint8Array(n);
+      kept.set(d.length, d);
+      return d;
+    });
+    const read = Buffer.alloc(step), got: string[] = [];
+    for (let off = 0; off < wire.length; off += step) {
+      const n = wire.copy(read, 0, off, off + step);  // the same buffer every time, as the socket reads into it
+      assert.equal(p.push(read.subarray(0, n), (l) => got.push(l.length > 30 ? `line ${l.length}` : l),
+                          (f) => got.push(`frame ${f.channel} ${f.logTime} ${f.data.length} ${f.data === kept.get(f.data.length)}`)), true);
+      read.fill(0xee);  // what was read is gone
+    }
+    assert.deepEqual(got, ['{"op":"channel","id":5}', "frame 5 1 100000 true", "frame 6 2 0 false", "line 5009", "frame 5 3 3 true", "x"], `reads of ${step}`);
+    assert.deepEqual(asked, ["5:100000", "6:0", "5:3"]);
+    assert.ok(Buffer.from(kept.get(100_000)!).equals(Buffer.from(big)), `reads of ${step}`);
+  }
+});
+
+test("a large-message channel keeps its messages in a ring of its budget: aligned, the oldest written over first", async () => {
+  const budget = 256 * 1024;
+  const file = new LiveFile("live:ring", { channel: budget, total: 4 * budget });
+  const chan = (id: number, topic: string, trace = false): StreamChannel => ({ id, box: "b", pid: 1, kind: trace ? "trace" : "output", name: topic,
+    trace, block: "cam", port: trace ? "_trace" : topic.split("/").pop()!, topic, type: "sensor_msgs/msg/Image", schema: "", encoding: "cdr" });
+  const cam = file.addChannel(chan(1, "/fw/tap/b/cam/left"));
+  // Not in a ring: a trace's, and small ones
+  assert.equal(file.slot(file.addChannel(chan(2, "/fw/tap/b/cam/_trace", true)), RING_MIN), undefined);
+  assert.equal(file.slot(cam, RING_MIN - 1), undefined);
+  assert.equal(file.slot(cam, budget + 1), undefined);  // more than its budget: not kept anyway
+  // Sizes that do not divide the ring, nor 8: it goes round many times
+  const sizes = [40_001, 70_000, 33_333, 90_007, 65_536, 50_000];
+  const kept: { t: bigint; size: number }[] = [];
+  for (let k = 0; k < 60; k++) {
+    const size = sizes[k % sizes.length];
+    const d = file.slot(cam, size)!;
+    assert.ok(d && d.length === size && d.buffer === cam.ring && d.byteOffset % 8 === 0, `message ${k}`);
+    d.fill(k + 1);
+    file.append(cam, { channel: 1, logTime: BigInt(k), data: d });
+    kept.push({ t: BigInt(k), size });
+    // What is kept: the newest, intact, within the budget; what went is the oldest
+    let bytes = 0;
+    for (let p = 0; p < cam.length; p++) {
+      const m = await file.message(cam.info.id, p);
+      assert.ok(m.data.every((x) => x === Number(m.logTime) + 1), `message ${m.logTime} intact after ${k}`);
+      bytes += m.data.length;
+    }
+    assert.ok(bytes <= budget);
+    assert.equal(cam.timeAt(cam.length - 1), BigInt(k));
+    assert.equal(cam.timeAt(0), BigInt(k - cam.length + 1), "the oldest went first");
+    assert.equal(file.messages + file.dropped, k + 1);
+    assert.equal(file.start, cam.timeAt(0));
+  }
+  assert.ok(cam.length >= 3 && file.dropped > 40);
+  // Rings no more than the total budget in all: past it, arrays of their own
+  for (let id = 3; id < 6; id++) assert.ok(file.slot(file.addChannel(chan(id, `/fw/tap/b/cam/c${id}`)), RING_MIN));
+  assert.equal(file.slot(file.addChannel(chan(6, "/fw/tap/b/cam/c6")), RING_MIN), undefined);
+});
+
+test("a compressed image goes to the page in a buffer of its own, not the one it is a view of", () => {
+  const ring = new Uint8Array(1000);
+  const f = compressedImage({ format: "png", data: ring.subarray(100, 300) });
+  assert.ok(f.kind === "compressed");
+  assert.deepEqual([f.data.byteOffset, f.data.byteLength, f.data.buffer.byteLength], [0, 200, 200]);
+  const own = new Uint8Array(50);
+  assert.equal((compressedImage({ format: "jpeg", data: own }) as { data: Uint8Array }).data, own);
+});
+
+test("a panel's topic is streamed again from a box that restarted (another pid)", async () => {
+  const { EventEmitter } = await import("node:events");
+  const tappable = [{ kind: "output" as const, name: "cam.left", topic: "/fw/tap/main/cam/left", type: "sensor_msgs/msg/Image" }];
+  const box = (pid: number) => ({ box: "main", pid, graph: "g.graph.yaml", sha256: "", launch_pid: null, tappable });
+  const watched: string[] = [];
+  const stream = new (class extends EventEmitter {
+    list: ReturnType<typeof box>[] = [];
+    connected = true;
+    boxes() {
+      return this.list;
+    }
+    want() {}
+    addSlot() {
+      return { dispose() {} };
+    }
+    async watch(pid: number, kind: string, name: string) {
+      watched.push(`${pid} ${kind} ${name}`);
+      return undefined;
+    }
+    unwatch() {}
+    up(pids: number[]) {
+      this.list = pids.map(box);
+      this.emit("boxes", this.list);
+    }
+  })();
+  const live = new LiveSession(stream as unknown as AgentStream, "g.graph.yaml", { channel: 1 << 20, total: 1 << 20 });
+  // Asked for before any box streams it: watched once one does
+  assert.match((await live.watchTopic("/fw/tap/main/cam/left"))!, /no running box/);
+  stream.up([100]);
+  stream.up([]);  // the box ended, then came again
+  stream.up([200]);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(watched, ["100 output cam.left", "200 output cam.left"]);
+  // No panel shows it any more: a box that comes after does not stream it
+  live.releaseTopic("/fw/tap/main/cam/left");
+  stream.up([300]);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(watched, ["100 output cam.left", "200 output cam.left"]);
+  live.dispose();
 });
 
 // A recording's channels streamed as the box would: in file order
