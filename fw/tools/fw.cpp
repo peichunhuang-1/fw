@@ -2756,7 +2756,16 @@ int sim_world(int argc, char** argv) {
     const std::string where = std::string("ROS_DOMAIN_ID ") + (domain && *domain ? domain : "0 (not set)") + ", RMW " +
                               (rmw && *rmw ? rmw : "the default");
     const bool topics_ok = std::all_of(p.topics.begin(), p.topics.end(), [](const auto& t) { return t.peers > 0; });
-    const bool ok = !p.world.empty() && p.clocks > 0 && p.problem.empty() && topics_ok;
+    // A lockstep world waits for its boxes' done before it steps: a still /clock is how it is, not a pause
+    const bool lockstep = [&] {
+        try {
+            const auto w = YAML::Load(p.world);
+            return w.IsMap() && w["mode"] && w["mode"].IsScalar() && w["mode"].Scalar() == "lockstep";
+        } catch (const YAML::Exception&) {
+            return false;
+        }
+    }();
+    const bool ok = !p.world.empty() && (p.clocks > 0 || lockstep) && p.problem.empty() && topics_ok;
     if (json) {
         std::string topics;
         for (const auto& t : p.topics)
@@ -2794,7 +2803,8 @@ int sim_world(int argc, char** argv) {
                                (i[group].IsMap() ? r.first.Scalar() : r.Scalar());
             std::printf("  %s (%s): %s\n", str(i["ns"]).c_str(), str(i["robot"]).c_str(), res.empty() ? "nothing built yet" : res.c_str());
         }
-    if (p.clocks == 0) std::printf("/clock: nothing in 2 s: the world is paused, or does not publish it\n");
+    if (p.clocks == 0 && lockstep) std::printf("/clock: still: in lockstep the world steps when its boxes are done\n");
+    else if (p.clocks == 0) std::printf("/clock: nothing in 2 s: the world is paused, or does not publish it\n");
     else std::printf("/clock: %.0f per second, %.2f x real time\n", p.clock_rate, p.rtf);
     if (gf) {
         if (!p.problem.empty()) std::printf("%s cannot run in it: %s\n", graph.c_str(), p.problem.c_str());
