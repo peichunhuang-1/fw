@@ -2,64 +2,73 @@
 
 # 11. Control loop: wheel speed control
 
-After this step, the velocity command the mission sends on `/nav/cmd_vel` is not only published to ROS: it becomes the speeds of the two wheels, sent to the motors. Reading the wheel speeds back, computing and sending the commands run one after the other every 10 ms, with the jitter measured; when the commands pause or `/nav/estop` says so, the motors stop by themselves.
+After this step, the mission's velocity command `/nav/cmd_vel` is not only published to ROS: it becomes the speeds of the two wheels and reaches the motors. Reading back the wheel speeds, computing and sending the command run one after the other every 10 ms, with the jitter measured; when commands stop or `/nav/estop` says so, the motors stop by themselves.
 
-This step uses three things the earlier ones did not:
+This step uses three things not used before:
 
-- a **sampler**: a source that takes one sample a period, here the encoder that reads the wheel speeds
-- an **effector**: a block that moves hardware, here the motors. The framework guarantees it always has a safe stop
-- a **group**: some blocks run one after the other on their own thread, once per period, here `drive_loop`
+- a **device**: a block that stands for a hardware connection, the only code that calls the hardware. Here it is the motor controller `WheelBus`: it reads back the wheel speeds and is written the commands
+- an **actuator**: an algorithm that writes a device, here `WheelMotors`: it keeps the commands within limits. The framework makes sure it always has a safe stop
+- a **group**: some blocks that run one after the other on a thread of their own every period, here `drive_loop`
 
-![What step 11 adds: the group drive_loop folded into one node in the box drive, the shared resource motor_bus, the emergency stop's ROS input estop, and mission, which feeds speed](../../img/ui-canvas-stage11.png)
+![What step 11 adds: the group drive_loop folded into one node in the box drive, the emergency stop's ROS input estop, and mission, which feeds speed](../../img/ui-canvas-stage11.png)
 
-The figure is the editor's canvas. The dashed magenta node is the group `drive_loop`, which holds the three blocks `encoder`, `speed` and `motors`: the canvas folds a group into one node, with its period in its title, and its ports are the ones that connect outside it, written `block.port`. `speed.target` is a latest input, so it may come from `mission.cmd` outside the group; `motors.estop` is the emergency input, which may also come from outside, and is handled as soon as it comes.
+The picture is the editor's canvas. The node with the magenta dashed outline is the group `drive_loop`, holding the blocks `wheels`, `speed` and `motors`; the canvas folds the group into one node, titled with its period, and the ports on the node are the ones connected outside the group, written `block.port`. `speed.target` is a latest input, so it may come from `mission.cmd` outside the group; `motors.estop` is the emergency stop input, which may come from outside too, and is handled the moment it comes.
 
-The motors of the example are simulated: a shared resource `Motors` that keeps the command and lets the speeds follow it with a first-order lag. With a real motor controller, `Motors` is the serial / CAN link, and `encoder` and `motors` read and write it; neither the graph nor the group changes.
+The motor controller of the example is simulated: `WheelBus` keeps the command and lets the speeds follow it with a first-order lag. For a real motor controller, only `WheelBus`'s `read` and `write` change, to read and write over the serial / CAN link; `WheelMotors`'s limits and stopping, the graph and the group stay as they are.
 
 ## 11.1 Types and parameters
 
-**New block…**, kind `parameters`, name `DriveParams`, all fields `double`: `wheel_radius` (`0.1`), `track` (`0.5`), `max_speed` (`30`), `tau` (`0.08`), `kp` (`0.6`), `ki` (`4`).
+**New block…**, kind `parameters`, name `DriveParams`, every field a `double`: `wheel_radius` (`0.1`), `track` (`0.5`), `max_speed` (`30`), `tau` (`0.08`), `kp` (`0.6`), `ki` (`4`).
 
 ```bash
 fw scaffold DriveParams --kind params --field wheel_radius:double=0.1 --field track:double=0.5 \
     --field max_speed:double=30 --field tau:double=0.08 --field kp:double=0.6 --field ki:double=4
 ```
 
-Add the ranges, as in [`params/drive_params.hpp`](../../../examples/ekf_nav/params/drive_params.hpp), and create the parameter file [`config/drive.yaml`](../../../examples/ekf_nav/config/drive.yaml).
+Add the ranges, as in [`params/drive_params.hpp`](../../../examples/ekf_nav/params/drive_params.hpp), and write the parameter file [`config/drive.yaml`](../../../examples/ekf_nav/config/drive.yaml).
 
-The simulated motor controller and the wheel speeds are two types in one header, [`types/motors.hpp`](../../../examples/ekf_nav/types/motors.hpp): `WheelSpeeds` holds the left and right speeds, `Motors` is the shared resource, and `advance()` lets the speeds follow the command with time constant `tau`, holding them at 0 while `braked`.
+The wheel speeds, the command sent to the motors and the simulated motor controller are in one header, [`types/motors.hpp`](../../../examples/ekf_nav/types/motors.hpp): `WheelSpeeds` is the speed of the left and right wheel, `MotorCommand` the speeds and whether to brake, and `Motors` the simulated controller, whose `advance()` lets the speeds follow the command with the time constant `tau`, and holds them at 0 while `braked`.
 
-## 11.2 The encoder: a sampler
+## 11.2 The motor controller: a device
 
-**New block…**, kind `sampler`, name `wheel_encoder`:
+**New block…**, kind `device`, name `WheelBus`:
 
 | Question | Answer |
 |---|---|
 | Add parameters | `ekf_nav::DriveParams` |
-| Add a resource | `motors`: `ekf_nav/Motors`, `write` |
-| Add an output | `speeds`: `ekf_nav/WheelSpeeds` |
-| How often it samples outside a group | Empty (it goes in a group, whose period applies) |
-| as | a function |
+| Add an output (what it reads) | `speeds`: `ekf_nav/WheelSpeeds` |
+| Add an input (what it writes) | `cmd`: `ekf_nav/MotorCommand` |
+| How often it reads outside a group | Empty (it goes in a group, which sets the period) |
 
 ```bash
-fw scaffold wheel_encoder --kind sampler --input params=ekf_nav::DriveParams:latest \
-    --resource motors=ekf_nav/Motors:write --output speeds=ekf_nav/WheelSpeeds
+fw scaffold WheelBus --kind device --input params=ekf_nav::DriveParams:latest \
+    --input cmd=ekf_nav/MotorCommand --output speeds=ekf_nav/WheelSpeeds
 ```
 
-The file is written in `samplers/wheel_encoder/`. A sampler takes one sample each time it is called and returns; it runs no loop of its own:
+A device is always a class; the file is written in `devices/WheelBus/`. The skeleton has `open` / `close` (the connection), `read` (once a cycle) and a function per channel it writes. The simulated controller opens no connection, so the example takes `open` / `close` out and lets `read` use the parameters:
 
 ```cpp
-void wheel_encoder(fw::SampleContext& ctx, const ekf_nav::DriveParams& p, fw::Write<ekf_nav::Motors> motors) {
-    motors->advance(ctx.now().ns, p.tau);  // the simulation: on the hardware this is the read over the serial link
-    ctx.emit("speeds", motors->speed, ctx.now());
-}
+class WheelBus {
+  public:
+    void read(fw::ReadContext& ctx, const ekf_nav::DriveParams& p) {
+        motors_.advance(ctx.now().ns, p.tau);  // the simulation: on the hardware this is the read over the serial link
+        ctx.emit("speeds", motors_.speed, ctx.now());
+    }
+    void write(const ekf_nav::MotorCommand& c) {
+        motors_.command = c.speed;
+        motors_.braked = c.brake;
+    }
+
+  private:
+    ekf_nav::Motors motors_;
+};
 ```
 
-`ctx.now()` is the ROS time this period started. The whole file is [`samplers/wheel_encoder/wheel_encoder.cpp`](../../../examples/ekf_nav/samplers/wheel_encoder/wheel_encoder.cpp).
+Each call of `read` reads once and returns; it runs no loop of its own, and `ctx.now()` is the ROS time the cycle started. `write` is called the moment a command comes. The two never run at the same time, so no lock is needed. The whole file is [`devices/WheelBus/WheelBus.cpp`](../../../examples/ekf_nav/devices/WheelBus/WheelBus.cpp).
 
 ## 11.3 The speed controller
 
-An ordinary algorithm. **New block…**, kind `algorithm`, name `SpeedPid`: input `speeds`: `ekf_nav/WheelSpeeds` (`trigger`), `target`: `geometry_msgs/msg/Twist` (`latest`), parameters `ekf_nav::DriveParams`, output `cmd`: `ekf_nav/WheelSpeeds`, as a class.
+An ordinary algorithm. **New block…**, kind `algorithm`, name `SpeedPid`: inputs `speeds`: `ekf_nav/WheelSpeeds` (`trigger`) and `target`: `geometry_msgs/msg/Twist` (`latest`), parameters `ekf_nav::DriveParams`, output `cmd`: `ekf_nav/WheelSpeeds`, as a class.
 
 ```bash
 fw scaffold SpeedPid --kind algorithm --class --input speeds=ekf_nav/WheelSpeeds:trigger \
@@ -67,67 +76,66 @@ fw scaffold SpeedPid --kind algorithm --class --input speeds=ekf_nav/WheelSpeeds
     --output cmd=ekf_nav/WheelSpeeds
 ```
 
-Make `target` an `fw::Optional`: before the mission sends a command, it stands still. The output is an `fw::Msg`, keeping the wheel speeds' stamp. See [`algorithms/SpeedPid/SpeedPid.cpp`](../../../examples/ekf_nav/algorithms/SpeedPid/SpeedPid.cpp): the wanted wheel speeds of a differential drive from `v` and `w`, then a PI controller on the measured speeds.
+Make `target` an `fw::Optional`: before the mission sends a command, the robot stands still. The output is an `fw::Msg`, keeping the wheel speeds' stamp. See [`algorithms/SpeedPid/SpeedPid.cpp`](../../../examples/ekf_nav/algorithms/SpeedPid/SpeedPid.cpp): the wanted speed of each wheel from the differential drive's `v` and `w`, then a PI controller on the measured speeds.
 
-## 11.4 The motors: an effector
+## 11.4 The motors: an actuator
 
-**New block…**, kind `effector`, name `WheelMotors`:
+**New block…**, kind `actuator`, name `WheelMotors`:
 
 | Question | Answer |
 |---|---|
 | Add parameters | `ekf_nav::DriveParams` |
-| Add a resource | `motors`: `ekf_nav/Motors`, `write` |
 | Add an input | `cmd`: `ekf_nav/WheelSpeeds` |
+| Add an output (what it sends the device) | `out`: `ekf_nav/MotorCommand` |
 | Add an emergency input | `estop`: `std_msgs/msg/Bool` |
 | How long without a command on cmd before it stops | `50ms` |
-
-![WheelMotors's port menu: an effector also offers Add an emergency input](../../img/ui-wizard-effector.png)
 
 ![After Done, cmd's watchdog is asked: how long without a command before it stops; empty sets none](../../img/ui-wizard-watchdog.png)
 
 ```bash
-fw scaffold WheelMotors --kind effector --input params=ekf_nav::DriveParams:latest \
-    --input cmd=ekf_nav/WheelSpeeds --emergency estop=std_msgs/msg/Bool --watchdog cmd=50ms \
-    --resource motors=ekf_nav/Motors:write
+fw scaffold WheelMotors --kind actuator --input params=ekf_nav::DriveParams:latest \
+    --input cmd=ekf_nav/WheelSpeeds --output out=ekf_nav/MotorCommand \
+    --emergency estop=std_msgs/msg/Bool --watchdog cmd=50ms
 ```
 
-An effector is always a class, written in `effectors/WheelMotors/`. The skeleton has three functions: `on_cmd` for the commands, `on_estop` for the emergency stop (`true` stops it), and the **required** `safe_stop`:
+An actuator is an algorithm class; the file is written in `algorithms/WheelMotors/`. The skeleton has three functions: `on_cmd` for the commands, `on_estop` for the emergency stop (returning `true` stops it), and the **required** `safe_stop`. `on_cmd` and `safe_stop` each just send a value, which the connection takes to `WheelBus`:
 
 ```cpp
-void on_cmd(const ekf_nav::WheelSpeeds& cmd, const ekf_nav::DriveParams& p, fw::Write<ekf_nav::Motors> motors) {
-    motors->command = {std::clamp(cmd.left, -p.max_speed, p.max_speed), std::clamp(cmd.right, -p.max_speed, p.max_speed)};
-    motors->braked = false;
+void on_cmd(const ekf_nav::WheelSpeeds& cmd, const ekf_nav::DriveParams& p, fw::Optional<ekf_nav::MotorCommand>& out) {
+    out = ekf_nav::MotorCommand{{std::clamp(cmd.left, -p.max_speed, p.max_speed), std::clamp(cmd.right, -p.max_speed, p.max_speed)},
+                                false};
 }
 bool on_estop(const std_msgs::msg::Bool& stop) { return stop.data; }
-void safe_stop(fw::StopReason why, fw::Write<ekf_nav::Motors> motors) {
-    motors->command = {};
-    motors->braked = why == fw::StopReason::emergency;  // an emergency also brakes
+void safe_stop(fw::StopReason why, fw::Optional<ekf_nav::MotorCommand>& out) {
+    out = ekf_nav::MotorCommand{{}, why == fw::StopReason::emergency};  // an emergency also brakes
 }
 ```
 
-What `safe_stop` does not use can be taken out of `SAFE_STOP(...)`'s `USES` (the example leaves out `params`). The framework calls it when the box stops, when a handler throws, after 50 ms without a command, on an emergency stop and at the end of the data, once each time it stops; an emergency stop latches until the next activate ([SAFE_STOP](../concepts/effector.md#safe_stop)). The whole file is [`effectors/WheelMotors/WheelMotors.cpp`](../../../examples/ekf_nav/effectors/WheelMotors/WheelMotors.cpp).
+What `safe_stop` does not use can be taken out of `SAFE_STOP(...)`'s `USES` (the example leaves out `params`). The framework calls it when the box stops, when a handler threw, after 50 ms without a command, on an emergency stop and at the end of the data, once each time it stops, and what it sends is written to `WheelBus` at once; after an emergency stop it latches until the next activate ([SAFE_STOP](../concepts/device.md#safe_stop)). The whole file is [`algorithms/WheelMotors/WheelMotors.cpp`](../../../examples/ekf_nav/algorithms/WheelMotors/WheelMotors.cpp).
 
-The emergency stop comes from the ROS topic `/nav/estop`, through a ROS input (ROS boundary blocks are written in C++, see [step 5](05-ros.md)), added to [`algorithms/io/nav_ros.cpp`](../../../examples/ekf_nav/algorithms/io/nav_ros.cpp):
+The limits are in the actuator, not the device: with another motor controller (or a simulator) only the device is swapped, and the limits and the stopping still run.
+
+The emergency stop comes from the ROS topic `/nav/estop`, so it needs a ROS input (ROS boundary blocks are written in C++, see [step 5](05-ros.md)), added to [`algorithms/io/nav_ros.cpp`](../../../examples/ekf_nav/algorithms/io/nav_ros.cpp):
 
 ```cpp
 FW_REGISTER_ROS_INPUT(estop_in, OUTPUTS(("stop", std_msgs::msg::Bool)));  // step 11: /nav/estop
 ```
 
-`CMakeLists.txt` and `package.xml` get `std_msgs` (`fw scaffold` added it for `WheelMotors`; the hand-written `nav_ros.cpp` uses the same).
+`CMakeLists.txt` and `package.xml` get `std_msgs` (`fw scaffold` added it for `WheelMotors`; the hand-written `nav_ros.cpp` uses the same one).
 
 ## 11.5 On the graph: a group
 
 After building:
 
-1. Press **New box**, name `drive`. Drag `wheel_encoder`, `SpeedPid` and `WheelMotors` into it, named `encoder`, `speed` and `motors`; add the shared resource `motor_bus` (type `ekf_nav/Motors`) to the box, and the ROS input `estop_in`, named `estop`, with its topic bound to `/nav/estop`.
-2. Wire: `motor_bus` → `encoder.motors` and `motors.motors`, `encoder.speeds` → `speed.speeds`, `speed.cmd` → `motors.cmd`, `mission.cmd` → `speed.target`, `estop.stop` → `motors.estop`; the three `params` to `config://drive.yaml`.
-3. Select `encoder`, `speed` and `motors` (drag with Shift held to select an area, or click each with Ctrl, Cmd on macOS), and press **New group** in the toolbar (or right-click one of them, `New group…`): name `drive_loop`, period `10ms`, the other three empty. The three blocks fold into one dashed magenta node, `drive_loop`.
+1. Press **New box**, named `drive`. Drag `WheelBus`, `SpeedPid` and `WheelMotors` into it, named `wheels`, `speed` and `motors`; then add the ROS input `estop_in`, named `estop`, its topic bound to `/nav/estop`.
+2. Connect: `wheels.speeds` → `speed.speeds`, `speed.cmd` → `motors.cmd`, `motors.out` → `wheels.cmd`, `mission.cmd` → `speed.target`, `estop.stop` → `motors.estop`; the three `params` to `config://drive.yaml`.
+3. Select `wheels`, `speed` and `motors` (Shift-drag a box around them, or Ctrl-click, Cmd-click on macOS, one by one), and press **New group** in the toolbar (or `New group…` from the right-click menu of one of them): name `drive_loop`, period `10ms`, the other three empty. The three blocks fold into one node, `drive_loop`, with a magenta dashed outline.
 
-Double-click the node: the group's tab opens beside the graph, with only its three blocks and the lines between them. `encoder` has the sampler's magenta strip, `motors` the effector's cyan. The outline's left side lists the inputs the node shows, each with a dashed line to its block's port; a port connected outside the group is always listed (in italics). To show another port on the node, wire it to the `+` on the outline's left side (an input) or right side (an output).
+Double-click the node to open the group's tab beside it, with only its three blocks and the lines between them. The outline's left side lists the inputs the node shows outside, each with a dashed line to a member's port; a port connected outside the group is always listed (in italics). To show another port on the node, drag it to the `+` on the outline's left side (an input) or right side (an output).
 
-![drive_loop's tab: encoder, speed and motors and the lines between them; on the outline's left side the ports the node shows, speed.target, motors.estop, motors.motors and encoder.motors](../../img/ui-canvas-stage11-group.png)
+![drive_loop's tab: wheels, speed and motors and the lines between them; on the outline's left side the ports the node shows, speed.target and motors.estop](../../img/ui-canvas-stage11-group.png)
 
-When the selected blocks cannot form a group, the canvas says why at once: with only `speed` and `motors`, there is no sampler; with `wheel`, a driver runs its own loop and cannot go in a group.
+When the selected blocks cannot form a group, the canvas says why at once: with only `speed` and `motors`, nothing runs every cycle (there is no device that reads); with `wheel` selected, a driver runs its own loop and cannot be in a group.
 
 What the graph file gains:
 
@@ -136,27 +144,25 @@ cores: 10
 boxes:
   drive:
     workers: 1
-    resources:
-      motor_bus: { type: ekf_nav/Motors }
     blocks:
-      encoder: { sampler: wheel_encoder }
+      wheels:  { device: WheelBus }
       speed:   { algorithm: SpeedPid }
-      motors:  { effector: WheelMotors }
+      motors:  { algorithm: WheelMotors }
       estop:   { ros: estop_in, topics: { stop: /nav/estop } }
 edges:
-  - config://drive.yaml -> [encoder.params, speed.params, motors.params]
+  - config://drive.yaml -> [wheels.params, speed.params, motors.params]
   - mission.cmd   -> [ros.cmd, speed.target]
-  - motor_bus     -> [encoder.motors, motors.motors]
-  - encoder.speeds -> speed.speeds
+  - wheels.speeds -> speed.speeds
   - speed.cmd     -> motors.cmd
+  - motors.out    -> wheels.cmd
   - estop.stop    -> motors.estop
 groups:
-  drive_loop: { period: 10ms, blocks: [encoder, speed, motors] }
+  drive_loop: { period: 10ms, blocks: [wheels, speed, motors] }
 ```
 
-Each cycle, `encoder` samples first, `speed` computes next and `motors` sends last, all one after the other on `drive_loop`'s own thread, not through the box's workers. Only the group's blocks use `motor_bus`, so they never wait for one another.
+Each cycle, `wheels` reads back the speeds first, `speed` computes, and `motors` sends the command last, which is written to `wheels` at once, all one after the other on `drive_loop`'s own thread, not the box's workers. The line `motors.out → wheels.cmd` does not order the cycle: the write happens the moment the command is sent.
 
-The group has a thread of its own, and the box `drive` a worker (for `estop` and what goes to other boxes); together they take the threads past step 9's `cores: 8`, and `fw check` warns. The example assumes the robot's computer has 10 cores and sets `cores` to `10`.
+The group has a thread of its own, and the box `drive` a worker (for `estop` and what goes to other boxes); together they take the threads past step 9's `cores: 8`, and `fw check` warns. The example assumes the robot's computer has 10 cores, and sets `cores` to `10`.
 
 ## Check
 
@@ -167,12 +173,12 @@ Press **Run**. All five boxes show `active`.
 - Click the `drive_loop` node: the details panel lists its cycles (about 100 more each second), the periods it missed, and its start delays and cycle times; the node shows `late …` (the p95 start delay) and its overruns. When this machine is busy, the start delay grows; past 10% of the period (`jitter_warn`'s default) the terminal shows `group 'drive_loop': a cycle started … late`, at most once a second, and the node turns the warning colour.
 
   ![drive_loop running: the details panel lists its cycles, missed periods, start delays and cycle times](../../img/ui-run-group.png)
-- Double-click `drive_loop` to open its tab, and click `motors`: the details panel lists `watchdog cmd 50ms` and `emergency estop`, and while it runs `drives` and `safe stops: none`.
+- Double-click `drive_loop` to open its tab, and click `motors`: the details panel lists `watchdog cmd 50ms` and `emergency estop`, and while it runs `safe stops: none`; click `wheels`: it shows `opened`, and how many writes and reads it did.
 - In a terminal, run `ros2 topic pub --once /nav/estop std_msgs/msg/Bool "{data: true}"`: `motors` goes to error with `emergency stop on 'estop': commands are not handled until the box is activated again`; the details panel shows `latched by an emergency stop`, `safe stops` gains `emergency 1`, and the commands that come after count as `not handled` while the motors stay stopped. **Stop** and **Run** again release the latch.
 
   ![motors after the emergency stop: latched by an emergency stop, safe stops at emergency 1, and the commands after it counted as not handled](../../img/ui-run-estop.png)
 
-The replay graph `nav_replay` has no `drive` box; even with one, effectors do not drive while the graph has an mcap driver, unless it says `actuate: true` ([Replay and job](../concepts/effector.md#replay-and-job)).
+The replay graph `nav_replay` has no `drive` box; even with one, `wheels` is not opened while the graph has an mcap driver: `motors` computes as usual, and the commands it sends are counted, not written, unless `wheels` says `actuate: true` ([Replay and job](../concepts/device.md#replay-and-job)).
 
 ## What next
 
@@ -184,8 +190,8 @@ The project is now complete and identical to [`fw/examples/ekf_nav/`](../../../e
 
 ## Further reading
 
-- [Effector](../concepts/effector.md): each point `SAFE_STOP` is called at, the watchdog, the emergency latch
-- [Control loops: samplers and groups](../concepts/control-loop.md): the rules of a group, jitter and overruns, realtime scheduling (`rt_priority`, `cpu`)
+- [Devices and actuators](../concepts/device.md): a device's writes and reads, each point `SAFE_STOP` is called at, the watchdog, the emergency latch
+- [Control loops: groups](../concepts/control-loop.md): the rules of a group, jitter and overruns, realtime scheduling (`rt_priority`, `cpu`)
 
 ---
 

@@ -6,9 +6,8 @@
 FW_REGISTER_ALGORITHM(fn, INPUTS(...), RESOURCES(...), OUTPUTS(...), PERIOD(t), OPTIONS(...));
 FW_REGISTER_ALGORITHM_CLASS(Cls, INPUTS(...), RESOURCES(...), OUTPUTS(...), ON(...), ...);
 FW_REGISTER_DRIVER(fn, PARAMS(T), OUTPUTS(...));
-FW_REGISTER_EFFECTOR_CLASS(Cls, INPUTS(...), RESOURCES(...), ON(...), ON_EMERGENCY(...), SAFE_STOP(&Cls::fn), WATCHDOG("port", t));
-FW_REGISTER_SAMPLER(fn, INPUTS(...), RESOURCES(...), OUTPUTS(...), PERIOD(t));
-FW_REGISTER_SAMPLER_CLASS(Cls, INPUTS(...), RESOURCES(...), OUTPUTS(...), ON_SAMPLE(&Cls::fn, USES(...)), PERIOD(t));
+FW_REGISTER_ALGORITHM_CLASS(Cls, ..., ON(...), ON_EMERGENCY(...), SAFE_STOP(&Cls::fn, EMITS(...)), WATCHDOG("port", t));  // 致動者
+FW_REGISTER_DEVICE(Cls, INPUTS(...), OUTPUTS(...), ON_READ(&Cls::fn, USES(...)), ON(...), ON_CONFIGURE(...), PERIOD(t));
 FW_REGISTER_MCAP_DRIVER(name, OUTPUTS(...));
 FW_REGISTER_FS_PLUGIN(Cls, PREFIX("x"), OUTPUTS(...), ON_CONFIGURE(&Cls::fn), ...);
 FW_REGISTER_ROS_INPUT(name, OUTPUTS(...));
@@ -32,18 +31,18 @@ FW_ENUM(T, "pkg/Name", NAME, NAME, ...)
 
 各巨集接受的子句：
 
-| 子句 | `ALGORITHM` | `ALGORITHM_CLASS` | `DRIVER` | `FS_PLUGIN` | `EFFECTOR_CLASS` | `SAMPLER(_CLASS)` |
-|---|---|---|---|---|---|---|
-| `INPUTS` | 所有策略 | 單一處理函式：所有策略；多個：僅 `latest` | | | `trigger`（`operator()`）、`latest` | 僅 `latest` |
-| `OUTPUTS` | ✓ | ✓ | 必填 | ✓ | | 必填 |
-| `RESOURCES` | ✓ | ✓ | | | ✓ | ✓ |
-| `OPTIONS` | ✓ | ✓ | | | 僅 `THREADS` | 僅 `THREADS` |
-| `PERIOD` | ✓ | ✓（單一處理函式） | | | | ✓（group 外的預設週期） |
-| `PARAMS` | | | ✓ | ✓ | | |
-| `ON`、`ON_EOS`、生命週期回呼 | | ✓ | | ✓（不接受 `USES`、`EMITS`） | `ON`、生命週期回呼 | 生命週期回呼（class） |
-| `ON_SYNC`、`SYNC_TIMEOUT`、`ON_PERIOD` | | ✓ | | | | |
-| `CALLS` | | ✓ | | | | |
-| `SERVES` | | ✓ | | ✓ | | |
-| `PREFIX`、`ONE_INSTANCE`、`ON_FILE_CHANGED` | | | | ✓ | | |
-| `SAFE_STOP`（必填）、`ON_EMERGENCY`、`WATCHDOG` | | | | | ✓ | |
-| `ON_SAMPLE` | | | | | | class 必填 |
+| 子句 | `ALGORITHM` | `ALGORITHM_CLASS` | `DRIVER` | `FS_PLUGIN` | `DEVICE` |
+|---|---|---|---|---|---|
+| `INPUTS` | 所有策略 | 單一處理函式：所有策略；多個：僅 `latest` | | | 僅 `latest`（參數） |
+| `OUTPUTS` | ✓ | ✓ | 必填 | ✓ | 它讀的東西（與 `ON_READ` 一起） |
+| `RESOURCES` | ✓ | ✓ | | | |
+| `OPTIONS` | ✓ | ✓ | | | |
+| `PERIOD` | ✓ | ✓（單一處理函式） | | | ✓（group 外讀取的預設週期） |
+| `PARAMS` | | | ✓ | ✓ | |
+| `ON`、`ON_EOS`、生命週期回呼 | | ✓ | | ✓（不接受 `USES`、`EMITS`） | `ON`（它寫的通道，不接受 `EMITS`）、生命週期回呼 |
+| `ON_SYNC`、`SYNC_TIMEOUT`、`ON_PERIOD` | | ✓ | | | |
+| `CALLS` | | ✓ | | | |
+| `SERVES` | | ✓ | | ✓ | |
+| `PREFIX`、`ONE_INSTANCE`、`ON_FILE_CHANGED` | | | | ✓ | |
+| `SAFE_STOP`、`ON_EMERGENCY`、`WATCHDOG` | | ✓（致動者；後兩者需要 `SAFE_STOP`，有 `SAFE_STOP` 時不能有 `ON_EOS`） | | | |
+| `ON_READ` | | | | | 有 `OUTPUTS` 時必填 |

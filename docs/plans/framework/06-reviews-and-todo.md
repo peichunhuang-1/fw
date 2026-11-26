@@ -136,7 +136,7 @@ M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 bloc
 延後：非樹的 block 也改成同一種「狀態機加摘要」的介面。
 
 ## TODO：effector（致動器）
-- [ ] 獨立的 effector 型別（馬達、機械手臂、雲台等），可接收命令輸入並回送回授；driver 維持只有輸出
+- [x] 2026-11-25 effector 與 group（[計畫](../2026-11-25-plan-effector-and-group.md)）；2026-11-26 由 device 與致動者取代（§4.7、[計畫](../2026-11-26-plan-device.md)）：device 讀回授、寫命令，致動者是有 `SAFE_STOP` 的 algorithm
 
 ## TODO：編輯器的參數修改表單
 - [ ] 依 manifest 的 `FW_PARAMS` schema 在編輯器產生參數表單（§4.8）；M6 只有未儲存變更面板，改值用 `fw params set`

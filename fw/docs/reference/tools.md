@@ -13,14 +13,15 @@ fw scaffold smooth --kind algorithm --input pose=fw/Pose:trigger --input gain=fw
 fw scaffold beat --kind algorithm --period 100ms --output n=fw/int32
 fw scaffold fusion --kind algorithm --class --input a=fw/int32 --input b=fw/float64 --output y=fw/float64
 fw scaffold dock_free --kind bt_condition --input level=fw/float64
-fw scaffold wheels --kind effector --input cmd=geometry_msgs/msg/Twist --input params=demo::WheelParams:latest \
-    --emergency estop=std_msgs/msg/Bool --watchdog cmd=200ms --resource bus=demo/SerialBus:write
-fw scaffold encoder --kind sampler --output joints=demo/Joints --resource bus=demo/SerialBus:write --period 2ms
+fw scaffold wheel_motors --kind actuator --input cmd=demo/WheelSpeeds --input params=demo/WheelParams:latest \
+    --output out=demo/MotorCommand --emergency estop=std_msgs/msg/Bool --watchdog cmd=200ms
+fw scaffold wheel_bus --kind device --input params=demo/BusParams:latest --input cmd=demo/MotorCommand \
+    --output speeds=demo/WheelSpeeds --period 10ms
 ```
 
-埠寫作 `<埠>=<型別 ID>[:<角色>]`。`--input` 的角色是 `trigger`、`latest` 或 `sync`，`--resource` 的角色是 `read` 或 `write`。`--kind` 可以是 `algorithm`、`driver`、`effector`、`sampler`、`bt_action`、`bt_stateful` 或 `bt_condition`。有多個觸發來源時必須加上 `--class`，每個來源各得到一個處理函式。
+埠寫作 `<埠>=<型別 ID>[:<角色>]`。`--input` 的角色是 `trigger`、`latest` 或 `sync`，`--resource` 的角色是 `read` 或 `write`。`--kind` 可以是 `algorithm`、`driver`、`actuator`、`device`、`bt_action`、`bt_stateful` 或 `bt_condition`。有多個觸發來源時必須加上 `--class`，每個來源各得到一個處理函式。
 
-effector（寫在 `effectors/<名稱>/`）一律是 class：每個不是 `latest` 的 `--input` 是一個命令，各得到一個 `ON` 處理函式；`--emergency` 是緊急停止的輸入，`--watchdog <埠>=<時間>` 是命令埠的 `WATCHDOG`；`SAFE_STOP` 的函式留空待填。它沒有輸出，不接受 `--output`、`--period`、`--class`。sampler（寫在 `samplers/<名稱>/`）的輸入都是 `latest`，至少一個 `--output`；`--period` 是它在 group 外的 `PERIOD`，不給時由圖上的 `period:` 或 group 決定；`--class` 寫成 `ON_SAMPLE`（[Effector](../concepts/effector.md)、[控制迴圈](../concepts/control-loop.md)）。
+actuator（致動者，寫在 `algorithms/<名稱>/`）是一定有 `SAFE_STOP` 的 algorithm class：每個不是 `latest` 的 `--input` 是一個命令，各得到一個 `ON` 處理函式；`--output` 是它送給 device 的值，至少一個，每個處理函式與 `SAFE_STOP` 都 EMITS 全部的輸出；`--emergency` 是緊急停止的輸入，`--watchdog <埠>=<時間>` 是命令埠的 `WATCHDOG`；停止值留空待填。不接受 `--period`、`--class`。device（寫在 `devices/<名稱>/`）一律是 class：`--output` 是它讀的東西（`ON_READ`），每個不是 `latest` 的 `--input` 是它寫的通道（`ON`），`latest` 的 `--input` 是參數，由 `ON_CONFIGURE` 開連線時取用；`--period` 是它在 group 外讀取的 `PERIOD`，不給時由圖上的 `period:` 或 group 決定；不接受 `--resource`、`--class`（[Device 與致動者](../concepts/device.md)、[控制迴圈](../concepts/control-loop.md)）。
 
 骨架中無法判定之處會寫成以 `TODO_` 開頭的名稱，不修改就無法編譯；這是刻意的設計。型別與角色都交代清楚時，產生的檔案可以直接建置，只剩下處理函式內的 `// TODO:` 註解。檔案開頭的註解列出 `CMakeLists.txt` 與 `package.xml` 需要補上的相依套件。
 

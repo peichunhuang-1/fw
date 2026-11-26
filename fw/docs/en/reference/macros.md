@@ -6,9 +6,8 @@
 FW_REGISTER_ALGORITHM(fn, INPUTS(...), RESOURCES(...), OUTPUTS(...), PERIOD(t), OPTIONS(...));
 FW_REGISTER_ALGORITHM_CLASS(Cls, INPUTS(...), RESOURCES(...), OUTPUTS(...), ON(...), ...);
 FW_REGISTER_DRIVER(fn, PARAMS(T), OUTPUTS(...));
-FW_REGISTER_EFFECTOR_CLASS(Cls, INPUTS(...), RESOURCES(...), ON(...), ON_EMERGENCY(...), SAFE_STOP(&Cls::fn), WATCHDOG("port", t));
-FW_REGISTER_SAMPLER(fn, INPUTS(...), RESOURCES(...), OUTPUTS(...), PERIOD(t));
-FW_REGISTER_SAMPLER_CLASS(Cls, INPUTS(...), RESOURCES(...), OUTPUTS(...), ON_SAMPLE(&Cls::fn, USES(...)), PERIOD(t));
+FW_REGISTER_ALGORITHM_CLASS(Cls, ..., ON(...), ON_EMERGENCY(...), SAFE_STOP(&Cls::fn, EMITS(...)), WATCHDOG("port", t));  // an actuator
+FW_REGISTER_DEVICE(Cls, INPUTS(...), OUTPUTS(...), ON_READ(&Cls::fn, USES(...)), ON(...), ON_CONFIGURE(...), PERIOD(t));
 FW_REGISTER_MCAP_DRIVER(name, OUTPUTS(...));
 FW_REGISTER_FS_PLUGIN(Cls, PREFIX("x"), OUTPUTS(...), ON_CONFIGURE(&Cls::fn), ...);
 FW_REGISTER_ROS_INPUT(name, OUTPUTS(...));
@@ -32,18 +31,18 @@ FW_ENUM(T, "pkg/Name", NAME, NAME, ...)
 
 The clauses each macro accepts:
 
-| Clause | `ALGORITHM` | `ALGORITHM_CLASS` | `DRIVER` | `FS_PLUGIN` | `EFFECTOR_CLASS` | `SAMPLER(_CLASS)` |
-|---|---|---|---|---|---|---|
-| `INPUTS` | Every policy | A single handler: every policy; several: `latest` only | | | `trigger` (`operator()`), `latest` | `latest` only |
-| `OUTPUTS` | ✓ | ✓ | Required | ✓ | | Required |
-| `RESOURCES` | ✓ | ✓ | | | ✓ | ✓ |
-| `OPTIONS` | ✓ | ✓ | | | `THREADS` only | `THREADS` only |
-| `PERIOD` | ✓ | ✓ (a single handler) | | | | ✓ (its period outside a group) |
-| `PARAMS` | | | ✓ | ✓ | | |
-| `ON`, `ON_EOS`, lifecycle callbacks | | ✓ | | ✓ (without `USES` and `EMITS`) | `ON`, lifecycle callbacks | Lifecycle callbacks (class) |
-| `ON_SYNC`, `SYNC_TIMEOUT`, `ON_PERIOD` | | ✓ | | | | |
-| `CALLS` | | ✓ | | | | |
-| `SERVES` | | ✓ | | ✓ | | |
-| `PREFIX`, `ONE_INSTANCE`, `ON_FILE_CHANGED` | | | | ✓ | | |
-| `SAFE_STOP` (required), `ON_EMERGENCY`, `WATCHDOG` | | | | | ✓ | |
-| `ON_SAMPLE` | | | | | | Required (class) |
+| Clause | `ALGORITHM` | `ALGORITHM_CLASS` | `DRIVER` | `FS_PLUGIN` | `DEVICE` |
+|---|---|---|---|---|---|
+| `INPUTS` | Every policy | A single handler: every policy; several: `latest` only | | | `latest` only (its parameters) |
+| `OUTPUTS` | ✓ | ✓ | Required | ✓ | What it reads (with `ON_READ`) |
+| `RESOURCES` | ✓ | ✓ | | | |
+| `OPTIONS` | ✓ | ✓ | | | |
+| `PERIOD` | ✓ | ✓ (a single handler) | | | ✓ (how often it reads outside a group) |
+| `PARAMS` | | | ✓ | ✓ | |
+| `ON`, `ON_EOS`, lifecycle callbacks | | ✓ | | ✓ (without `USES` and `EMITS`) | `ON` (the channels it writes, without `EMITS`), lifecycle callbacks |
+| `ON_SYNC`, `SYNC_TIMEOUT`, `ON_PERIOD` | | ✓ | | | |
+| `CALLS` | | ✓ | | | |
+| `SERVES` | | ✓ | | ✓ | |
+| `PREFIX`, `ONE_INSTANCE`, `ON_FILE_CHANGED` | | | | ✓ | |
+| `SAFE_STOP`, `ON_EMERGENCY`, `WATCHDOG` | | ✓ (an actuator; the last two need `SAFE_STOP`, and with `SAFE_STOP` there is no `ON_EOS`) | | | |
+| `ON_READ` | | | | | Required with `OUTPUTS` |

@@ -35,7 +35,7 @@
 | `on_crash`、`restart_backoff`、`max_restarts`、`restart_window` | `report` | [優先權與崩潰處理](../concepts/boxes-ros.md#優先權與崩潰處理) |
 | `priority` | | [優先權與崩潰處理](../concepts/boxes-ros.md#優先權與崩潰處理) |
 
-**block 實例（`blocks.<名稱>`）**。種類鍵 `algorithm`、`driver`、`effector`、`sampler`、`ros`、`tree` 擇一，須與註冊的方式相符。
+**block 實例（`blocks.<名稱>`）**。種類鍵 `algorithm`、`driver`、`device`、`ros`、`tree` 擇一，須與註冊的方式相符。
 
 | 鍵 | 適用 | 意義 |
 |---|---|---|
@@ -44,9 +44,9 @@
 | `max_wait` | 輸入埠 | `{ 埠: 50ms }` 或 `{ 埠: unbounded }` |
 | `input_timeout` | `trigger`、`sync` 埠 | `{ 埠: 2s }`；超過此時間沒有資料時轉為 degraded，資料恢復後回到 ok（[input_timeout](../concepts/health.md#input_timeout)） |
 | `on_error` | | 見下與 [on_error](../concepts/health.md#on_error進入-error-之後) |
-| `watchdog` | effector 的命令埠 | `{ 埠: 100ms }`；取代註冊的 `WATCHDOG`，`0` 關閉（[Watchdog](../concepts/effector.md#watchdog)） |
-| `actuate` | effector | `true`：重播（圖上有 mcap driver）或 `mode: job` 時仍驅動（[重播與 job](../concepts/effector.md#重播與-job)） |
-| `period` | group 外的 sampler | 呼叫的週期，取代註冊的 `PERIOD`（[Sampler](../concepts/control-loop.md#sampler)） |
+| `watchdog` | 致動者的命令埠 | `{ 埠: 100ms }`；取代註冊的 `WATCHDOG`，`0` 關閉（[Watchdog](../concepts/device.md#watchdog)） |
+| `actuate` | device | `true`：重播（圖上有 mcap driver）或 `mode: job` 時仍開啟並驅動（[重播與 job](../concepts/device.md#重播與-job)） |
+| `period` | group 外會讀的 device | 讀取的週期，取代註冊的 `PERIOD`（[Device](../concepts/device.md#device)） |
 | `restart_backoff`、`max_restarts`、`restart_window` | `on_error: restart` | 意義同框的設定；`restart_backoff` 必填 |
 | `topics` | ROS 邊界、mcap driver | [ROS topic](../concepts/boxes-ros.md#ros-topic)、[重播](../concepts/recording.md#重播) |
 | `service` | ROS service | [ROS service 與 TF](../concepts/boxes-ros.md#ros-service-與-tf) |

@@ -1,6 +1,7 @@
 # 設計草稿：effector 與控制迴圈 group
 
 > 狀態：2026-11-25，branch `feat/effector`。第一期（effector 核心）、第二期（group、sampler 核心）已實作，規則寫回 [§4.7](framework/04-07-drivers.md#effector致動器2026-11-25)、[§4.3](framework/04-03-execution.md#控制迴圈-group-與-sampler2026-11-25)；第三期（介面）已實作，只剩 `fw/docs/tours/` 的截圖未重做。
+> **2026-11-26：effector 與 sampler 由 device 與致動者取代**，見 [2026-11-26-plan-device.md](2026-11-26-plan-device.md)；本文的 effector / sampler 部分僅供參考，group 的規則見 §4.3。
 > 緣由：§6 末的 TODO「effector（致動器）」。討論後的方向：effector 只有輸入、偏向 algorithm；回授由 driver 送出；共用硬體連線用資源；回授 → 計算 → 控制 → 致動依序執行、固定頻率，以 group 表達。
 
 ## 0. 分期

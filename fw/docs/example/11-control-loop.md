@@ -6,15 +6,15 @@
 
 這一步用到三種前面沒有用過的東西：
 
-- **sampler**：每個週期取一筆的來源，這裡是讀輪速的編碼器
-- **effector**：會動到實體的 block，這裡是馬達。框架保證它一定有安全停止
+- **device**：代表實體連線的 block，唯一呼叫硬體的程式。這裡是馬達控制器 `WheelBus`：讀回輪速、寫入命令
+- **致動者**：寫 device 的 algorithm，這裡是 `WheelMotors`：把命令限制在範圍內。框架保證它一定有安全停止
 - **group**：讓幾個 block 在自己的執行緒上每個週期依序執行，這裡是 `drive_loop`
 
-![第 11 步新增的部分：行程框 drive 裡收合成一個節點的 group drive_loop、共享資源 motor_bus、緊急停止的 ROS 輸入 estop，以及接到 speed 的 mission](../img/ui-canvas-stage11.png)
+![第 11 步新增的部分：行程框 drive 裡收合成一個節點的 group drive_loop、緊急停止的 ROS 輸入 estop，以及接到 speed 的 mission](../img/ui-canvas-stage11.png)
 
-圖是編輯器的畫布。洋紅色虛線的節點是 group `drive_loop`，裡面是 `encoder`、`speed`、`motors` 三個 block；畫布把 group 收合成一個節點，標題寫著它的週期，節點上的 port 是連到 group 外的那些，寫成 `block.port`。`speed.target` 是 latest 輸入，可以來自 group 外的 `mission.cmd`；`motors.estop` 是緊急停止的輸入，也可以來自 group 外，而且一到就處理。
+圖是編輯器的畫布。洋紅色虛線的節點是 group `drive_loop`，裡面是 `wheels`、`speed`、`motors` 三個 block；畫布把 group 收合成一個節點，標題寫著它的週期，節點上的 port 是連到 group 外的那些，寫成 `block.port`。`speed.target` 是 latest 輸入，可以來自 group 外的 `mission.cmd`；`motors.estop` 是緊急停止的輸入，也可以來自 group 外，而且一到就處理。
 
-範例中的馬達是模擬的：一個共享資源 `Motors`，記住命令，並讓轉速以一階延遲跟上命令。換成真的馬達控制器時，`Motors` 是那條 serial / CAN 連線，`encoder` 與 `motors` 改成讀寫它；圖與 group 都不必改。
+範例中的馬達控制器是模擬的：`WheelBus` 記住命令，並讓轉速以一階延遲跟上命令。換成真的馬達控制器時，只改 `WheelBus` 的 `read` 與 `write`，改成經由 serial / CAN 連線讀寫；`WheelMotors` 的限速與停止的邏輯、圖與 group 都不必改。
 
 ## 11.1 型別與參數
 
@@ -27,35 +27,44 @@ fw scaffold DriveParams --kind params --field wheel_radius:double=0.1 --field tr
 
 補上範圍，內容見 [`params/drive_params.hpp`](../../examples/ekf_nav/params/drive_params.hpp)，並建立參數檔 [`config/drive.yaml`](../../examples/ekf_nav/config/drive.yaml)。
 
-模擬的馬達控制器與輪速兩個型別寫在同一個標頭裡，內容見 [`types/motors.hpp`](../../examples/ekf_nav/types/motors.hpp)：`WheelSpeeds` 是左右輪的轉速，`Motors` 是共享資源，`advance()` 讓轉速依時間常數 `tau` 跟上命令，`braked` 時停在 0。
+輪速、送給馬達的命令與模擬的馬達控制器寫在同一個標頭裡，內容見 [`types/motors.hpp`](../../examples/ekf_nav/types/motors.hpp)：`WheelSpeeds` 是左右輪的轉速，`MotorCommand` 是轉速加上是否煞車，`Motors` 是模擬的控制器，`advance()` 讓轉速依時間常數 `tau` 跟上命令，`braked` 時停在 0。
 
-## 11.2 編碼器：sampler
+## 11.2 馬達控制器：device
 
-**New block…**，種類 `sampler`，名稱 `wheel_encoder`：
+**New block…**，種類 `device`，名稱 `WheelBus`：
 
 | 問題 | 回答 |
 |---|---|
 | Add parameters | `ekf_nav::DriveParams` |
-| Add a resource | `motors`：`ekf_nav/Motors`，`write` |
-| Add an output | `speeds`：`ekf_nav/WheelSpeeds` |
-| How often it samples outside a group | 留空（它會放進 group，由 group 決定週期） |
-| as | a function |
+| Add an output（它讀的東西） | `speeds`：`ekf_nav/WheelSpeeds` |
+| Add an input（它寫的東西） | `cmd`：`ekf_nav/MotorCommand` |
+| How often it reads outside a group | 留空（它會放進 group，由 group 決定週期） |
 
 ```bash
-fw scaffold wheel_encoder --kind sampler --input params=ekf_nav::DriveParams:latest \
-    --resource motors=ekf_nav/Motors:write --output speeds=ekf_nav/WheelSpeeds
+fw scaffold WheelBus --kind device --input params=ekf_nav::DriveParams:latest \
+    --input cmd=ekf_nav/MotorCommand --output speeds=ekf_nav/WheelSpeeds
 ```
 
-檔案寫在 `samplers/wheel_encoder/`。sampler 每次被呼叫只取一筆就返回，不自己跑迴圈：
+device 一律是 class，檔案寫在 `devices/WheelBus/`。骨架有 `open` / `close`（開關連線）、`read`（每個週期讀一次）與每個寫通道的函式。模擬的控制器不需要開關連線，所以範例把 `open` / `close` 拿掉，參數改由 `read` 使用：
 
 ```cpp
-void wheel_encoder(fw::SampleContext& ctx, const ekf_nav::DriveParams& p, fw::Write<ekf_nav::Motors> motors) {
-    motors->advance(ctx.now().ns, p.tau);  // the simulation: on the hardware this is the read over the serial link
-    ctx.emit("speeds", motors->speed, ctx.now());
-}
+class WheelBus {
+  public:
+    void read(fw::ReadContext& ctx, const ekf_nav::DriveParams& p) {
+        motors_.advance(ctx.now().ns, p.tau);  // the simulation: on the hardware this is the read over the serial link
+        ctx.emit("speeds", motors_.speed, ctx.now());
+    }
+    void write(const ekf_nav::MotorCommand& c) {
+        motors_.command = c.speed;
+        motors_.braked = c.brake;
+    }
+
+  private:
+    ekf_nav::Motors motors_;
+};
 ```
 
-`ctx.now()` 是這個週期開始的 ROS 時間。完整內容見 [`samplers/wheel_encoder/wheel_encoder.cpp`](../../examples/ekf_nav/samplers/wheel_encoder/wheel_encoder.cpp)。
+`read` 每次被呼叫只讀一筆就返回，不自己跑迴圈；`ctx.now()` 是這個週期開始的 ROS 時間。`write` 在命令送到時當場呼叫。兩者不會同時執行，不必加鎖。完整內容見 [`devices/WheelBus/WheelBus.cpp`](../../examples/ekf_nav/devices/WheelBus/WheelBus.cpp)。
 
 ## 11.3 速度控制器
 
@@ -69,43 +78,42 @@ fw scaffold SpeedPid --kind algorithm --class --input speeds=ekf_nav/WheelSpeeds
 
 把 `target` 改成 `fw::Optional`：任務還沒送出命令時視為停止。輸出用 `fw::Msg`，沿用輪速的時間戳記。內容見 [`algorithms/SpeedPid/SpeedPid.cpp`](../../examples/ekf_nav/algorithms/SpeedPid/SpeedPid.cpp)：由差速驅動的 `v`、`w` 算出兩輪的目標轉速，再對量到的轉速做 PI 控制。
 
-## 11.4 馬達：effector
+## 11.4 馬達：致動者
 
-**New block…**，種類 `effector`，名稱 `WheelMotors`：
+**New block…**，種類 `actuator`，名稱 `WheelMotors`：
 
 | 問題 | 回答 |
 |---|---|
 | Add parameters | `ekf_nav::DriveParams` |
-| Add a resource | `motors`：`ekf_nav/Motors`，`write` |
 | Add an input | `cmd`：`ekf_nav/WheelSpeeds` |
+| Add an output（送給 device 的值） | `out`：`ekf_nav/MotorCommand` |
 | Add an emergency input | `estop`：`std_msgs/msg/Bool` |
 | How long without a command on cmd before it stops | `50ms` |
-
-![WheelMotors 的加埠選單：effector 多了 Add an emergency input](../img/ui-wizard-effector.png)
 
 ![Done 之後詢問 cmd 的 watchdog：多久沒有命令就停止；留空則不設](../img/ui-wizard-watchdog.png)
 
 ```bash
-fw scaffold WheelMotors --kind effector --input params=ekf_nav::DriveParams:latest \
-    --input cmd=ekf_nav/WheelSpeeds --emergency estop=std_msgs/msg/Bool --watchdog cmd=50ms \
-    --resource motors=ekf_nav/Motors:write
+fw scaffold WheelMotors --kind actuator --input params=ekf_nav::DriveParams:latest \
+    --input cmd=ekf_nav/WheelSpeeds --output out=ekf_nav/MotorCommand \
+    --emergency estop=std_msgs/msg/Bool --watchdog cmd=50ms
 ```
 
-effector 一律是 class，檔案寫在 `effectors/WheelMotors/`。骨架有三個函式：命令的 `on_cmd`、緊急停止的 `on_estop`（回傳 `true` 即停止），以及**必填**的 `safe_stop`：
+致動者是 algorithm class，檔案寫在 `algorithms/WheelMotors/`。骨架有三個函式：命令的 `on_cmd`、緊急停止的 `on_estop`（回傳 `true` 即停止），以及**必填**的 `safe_stop`。`on_cmd` 與 `safe_stop` 都只是送出一個值，由連線送到 `WheelBus`：
 
 ```cpp
-void on_cmd(const ekf_nav::WheelSpeeds& cmd, const ekf_nav::DriveParams& p, fw::Write<ekf_nav::Motors> motors) {
-    motors->command = {std::clamp(cmd.left, -p.max_speed, p.max_speed), std::clamp(cmd.right, -p.max_speed, p.max_speed)};
-    motors->braked = false;
+void on_cmd(const ekf_nav::WheelSpeeds& cmd, const ekf_nav::DriveParams& p, fw::Optional<ekf_nav::MotorCommand>& out) {
+    out = ekf_nav::MotorCommand{{std::clamp(cmd.left, -p.max_speed, p.max_speed), std::clamp(cmd.right, -p.max_speed, p.max_speed)},
+                                false};
 }
 bool on_estop(const std_msgs::msg::Bool& stop) { return stop.data; }
-void safe_stop(fw::StopReason why, fw::Write<ekf_nav::Motors> motors) {
-    motors->command = {};
-    motors->braked = why == fw::StopReason::emergency;  // an emergency also brakes
+void safe_stop(fw::StopReason why, fw::Optional<ekf_nav::MotorCommand>& out) {
+    out = ekf_nav::MotorCommand{{}, why == fw::StopReason::emergency};  // an emergency also brakes
 }
 ```
 
-`safe_stop` 不需要的 USES 可以從 `SAFE_STOP(...)` 拿掉（範例拿掉了 `params`）。框架在框停止、處理函式拋出例外、超過 50 ms 沒有命令、緊急停止、資料結束時呼叫它，每次停止只呼叫一次；緊急停止後會鎖住，直到下一次 activate（[SAFE_STOP](../concepts/effector.md#safe_stop)）。完整內容見 [`effectors/WheelMotors/WheelMotors.cpp`](../../examples/ekf_nav/effectors/WheelMotors/WheelMotors.cpp)。
+`safe_stop` 不需要的 USES 可以從 `SAFE_STOP(...)` 拿掉（範例拿掉了 `params`）。框架在框停止、處理函式拋出例外、超過 50 ms 沒有命令、緊急停止、資料結束時呼叫它，每次停止只呼叫一次，它送出的停止值當場寫進 `WheelBus`；緊急停止後會鎖住，直到下一次 activate（[SAFE_STOP](../concepts/device.md#safe_stop)）。完整內容見 [`algorithms/WheelMotors/WheelMotors.cpp`](../../examples/ekf_nav/algorithms/WheelMotors/WheelMotors.cpp)。
+
+限速寫在致動者而不是 device 裡：換成另一個馬達控制器（或模擬器）時只換 device，限速與停止的邏輯照樣執行。
 
 緊急停止來自 ROS topic `/nav/estop`，需要一個 ROS 輸入（ROS 邊界的 block 寫在 C++ 裡，見[第 5 步](05-ros.md)），加在 [`algorithms/io/nav_ros.cpp`](../../examples/ekf_nav/algorithms/io/nav_ros.cpp)：
 
@@ -119,15 +127,15 @@ FW_REGISTER_ROS_INPUT(estop_in, OUTPUTS(("stop", std_msgs::msg::Bool)));  // ste
 
 建置後：
 
-1. 按 **New box**，名稱 `drive`。把 `wheel_encoder`、`SpeedPid`、`WheelMotors` 拖進去，分別命名為 `encoder`、`speed`、`motors`；在框內加入共享資源 `motor_bus`（型別 `ekf_nav/Motors`），以及 ROS 輸入 `estop_in`，命名為 `estop`，topic 綁到 `/nav/estop`。
-2. 拉線：`motor_bus` → `encoder.motors` 與 `motors.motors`、`encoder.speeds` → `speed.speeds`、`speed.cmd` → `motors.cmd`、`mission.cmd` → `speed.target`、`estop.stop` → `motors.estop`；三個 `params` 接上 `config://drive.yaml`。
-3. 選取 `encoder`、`speed`、`motors`（按住 Shift 拖曳框選，或按住 Ctrl、macOS 為 Cmd 逐一點選），按工具列的 **New group**（或在其中一個上按右鍵 `New group…`）：名稱 `drive_loop`，週期 `10ms`，其他三項留空。三個 block 收合成一個洋紅色虛線的節點 `drive_loop`。
+1. 按 **New box**，名稱 `drive`。把 `WheelBus`、`SpeedPid`、`WheelMotors` 拖進去，分別命名為 `wheels`、`speed`、`motors`；再加入 ROS 輸入 `estop_in`，命名為 `estop`，topic 綁到 `/nav/estop`。
+2. 拉線：`wheels.speeds` → `speed.speeds`、`speed.cmd` → `motors.cmd`、`motors.out` → `wheels.cmd`、`mission.cmd` → `speed.target`、`estop.stop` → `motors.estop`；三個 `params` 接上 `config://drive.yaml`。
+3. 選取 `wheels`、`speed`、`motors`（按住 Shift 拖曳框選，或按住 Ctrl、macOS 為 Cmd 逐一點選），按工具列的 **New group**（或在其中一個上按右鍵 `New group…`）：名稱 `drive_loop`，週期 `10ms`，其他三項留空。三個 block 收合成一個洋紅色虛線的節點 `drive_loop`。
 
-雙擊這個節點，旁邊開啟 group 的分頁，只有它的三個 block 與它們之間的連線。`encoder` 的色條是 sampler 的洋紅色，`motors` 是 effector 的青色。外框左側列出節點對外的輸入，每一個以虛線接到成員的 port；連到 group 外的 port 一定列出（斜體）。其他 port 要露在節點上時，把它拉到外框左側（輸入）或右側（輸出）的 `+`。
+雙擊這個節點，旁邊開啟 group 的分頁，只有它的三個 block 與它們之間的連線。外框左側列出節點對外的輸入，每一個以虛線接到成員的 port；連到 group 外的 port 一定列出（斜體）。其他 port 要露在節點上時，把它拉到外框左側（輸入）或右側（輸出）的 `+`。
 
-![drive_loop 的分頁：encoder、speed、motors 與它們之間的連線；外框左側是節點對外的 speed.target、motors.estop、motors.motors、encoder.motors](../img/ui-canvas-stage11-group.png)
+![drive_loop 的分頁：wheels、speed、motors 與它們之間的連線；外框左側是節點對外的 speed.target、motors.estop](../img/ui-canvas-stage11-group.png)
 
-選取的 block 不能組成 group 時，畫布會立即說明原因：例如只選 `speed` 與 `motors` 時，沒有 sampler；選了 `wheel` 時，driver 自己跑迴圈，不能放進 group。
+選取的 block 不能組成 group 時，畫布會立即說明原因：例如只選 `speed` 與 `motors` 時，沒有每個週期都會執行的成員（沒有會讀的 device）；選了 `wheel` 時，driver 自己跑迴圈，不能放進 group。
 
 圖檔新增的部分：
 
@@ -136,25 +144,23 @@ cores: 10
 boxes:
   drive:
     workers: 1
-    resources:
-      motor_bus: { type: ekf_nav/Motors }
     blocks:
-      encoder: { sampler: wheel_encoder }
+      wheels:  { device: WheelBus }
       speed:   { algorithm: SpeedPid }
-      motors:  { effector: WheelMotors }
+      motors:  { algorithm: WheelMotors }
       estop:   { ros: estop_in, topics: { stop: /nav/estop } }
 edges:
-  - config://drive.yaml -> [encoder.params, speed.params, motors.params]
+  - config://drive.yaml -> [wheels.params, speed.params, motors.params]
   - mission.cmd   -> [ros.cmd, speed.target]
-  - motor_bus     -> [encoder.motors, motors.motors]
-  - encoder.speeds -> speed.speeds
+  - wheels.speeds -> speed.speeds
   - speed.cmd     -> motors.cmd
+  - motors.out    -> wheels.cmd
   - estop.stop    -> motors.estop
 groups:
-  drive_loop: { period: 10ms, blocks: [encoder, speed, motors] }
+  drive_loop: { period: 10ms, blocks: [wheels, speed, motors] }
 ```
 
-每個週期，`encoder` 先取樣，`speed` 接著計算，`motors` 最後送出，全部在 `drive_loop` 自己的執行緒上依序完成，不經過框的 worker。`motor_bus` 只有 group 內的 block 使用，所以不會互相等待。
+每個週期，`wheels` 先讀回輪速，`speed` 接著計算，`motors` 最後送出命令，命令當場寫進 `wheels`，全部在 `drive_loop` 自己的執行緒上依序完成，不經過框的 worker。`motors.out → wheels.cmd` 這條線不決定順序：寫入在送出的當下發生。
 
 group 有一條自己的執行緒，`drive` 框還有一個 worker（處理 `estop` 與送往其他框的資料），合計使執行緒超過第 9 步設定的 `cores: 8`；`fw check` 會警告。範例假設機器人的電腦有 10 個核心，把 `cores` 改為 `10`。
 
@@ -167,12 +173,12 @@ group 有一條自己的執行緒，`drive` 框還有一個 worker（處理 `est
 - 點 `drive_loop` 節點，詳情面板列出週期數（每秒增加約 100）、錯過的週期數，以及起始延遲與執行時間；節點上也顯示 `late …`（p95 的起始延遲）與超時次數。這台機器很忙時起始延遲會變大，超過週期的 10%（`jitter_warn` 的預設）時，終端機會出現 `group 'drive_loop': a cycle started … late` 的警告，每秒最多一則，節點也變成警告色。
 
   ![執行中的 drive_loop：詳情面板列出週期數、錯過的週期、起始延遲與執行時間](../img/ui-run-group.png)
-- 雙擊 `drive_loop` 開啟它的分頁，點 `motors`：詳情面板列出 `watchdog cmd 50ms`、`emergency estop`，執行中顯示 `drives` 與 `safe stops: none`。
+- 雙擊 `drive_loop` 開啟它的分頁，點 `motors`：詳情面板列出 `watchdog cmd 50ms`、`emergency estop`，執行中顯示 `safe stops: none`；點 `wheels`：顯示 `opened`，以及寫入與讀取的次數。
 - 在終端機執行 `ros2 topic pub --once /nav/estop std_msgs/msg/Bool "{data: true}"`：`motors` 轉為 error，訊息為 `emergency stop on 'estop': commands are not handled until the box is activated again`；詳情面板顯示 `latched by an emergency stop`，`safe stops` 多了 `emergency 1`，之後送來的命令計入 `not handled`，馬達保持停止。按 **Stop** 再按 **Run**，鎖住解除。
 
   ![緊急停止之後的 motors：latched by an emergency stop，safe stops 為 emergency 1，之後的命令計入 not handled](../img/ui-run-estop.png)
 
-重播的圖 `nav_replay` 沒有 `drive` 框；即使把它放進去，圖上有 mcap driver 時 effector 也不會驅動，除非寫 `actuate: true`（[重播與 job](../concepts/effector.md#重播與-job)）。
+重播的圖 `nav_replay` 沒有 `drive` 框；即使把它放進去，圖上有 mcap driver 時 `wheels` 也不會開啟：`motors` 照常計算，它送出的命令只計數、不寫入，除非在 `wheels` 上寫 `actuate: true`（[重播與 job](../concepts/device.md#重播與-job)）。
 
 ## 接下來
 
@@ -184,8 +190,8 @@ group 有一條自己的執行緒，`drive` 框還有一個 worker（處理 `est
 
 ## 延伸閱讀
 
-- [Effector](../concepts/effector.md)：`SAFE_STOP` 的每個時點、watchdog、緊急停止的鎖
-- [控制迴圈：sampler 與 group](../concepts/control-loop.md)：group 的規則、抖動與超時、即時排程（`rt_priority`、`cpu`）
+- [Device 與致動者](../concepts/device.md)：device 的讀寫、`SAFE_STOP` 的每個時點、watchdog、緊急停止的鎖
+- [控制迴圈：group](../concepts/control-loop.md)：group 的規則、抖動與超時、即時排程（`rt_priority`、`cpu`）
 
 ---
 

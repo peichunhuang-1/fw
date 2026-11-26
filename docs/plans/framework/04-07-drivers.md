@@ -91,49 +91,80 @@
     - `lossless` 期間不計資料年齡；`ON_EOS` 的時間戳記為最後一筆送出資料的時間
     - 有 header 的型別若 `header.stamp` 為 0，視為沒有時間，依序改用 `publish_time`、記錄時間（tap channel 不受影響，用 `publish_time`）
 
-## effector（致動器，2026-11-25）
+## device 與致動者（2026-11-26，取代 2026-11-25 的 effector）
 
-> 設計與分期：[2026-11-25-plan-effector-and-group.md](../2026-11-25-plan-effector-and-group.md)。本節為第一期實作後的規則。
+> 設計與分期：[2026-11-26-plan-device.md](../2026-11-26-plan-device.md)（取代 [2026-11-25-plan-effector-and-group.md](../2026-11-25-plan-effector-and-group.md) 的 effector 與 sampler）。本節為第一期實作後的規則。
+> 緣由：effector 裡常有簡單的邏輯（限速、運動學），抽換硬體（另一個驅動器、模擬器）時它與 `SAFE_STOP` 會一起被換掉。把「進出硬體的那一刻」拆成獨立的 block（device），抽換只發生在那裡。
 
-effector 是只有輸入、會動到實體的 block（馬達、手臂、雲台）。處理函式和 algorithm 一樣在框的 worker 上執行；與 algorithm 的差別是框架**保證**的幾件事：一定有安全停止、命令中斷時自動停止、有緊急停止的輸入、重播與 job 時預設不碰硬體，manifest 與編輯器看得出哪些 block 會動到實體。
+**device**（`BlockKind::device`）是代表一個實體連線的 block，唯一呼叫硬體的程式。**致動者**是有 `SAFE_STOP` 的 algorithm，寫 device；命令與停止的邏輯在致動者，換掉 device 時照樣執行。
 
 ```cpp
-class Wheels {
+class WheelBus {  // device
 public:
-    void on_cmd(const geometry_msgs::msg::Twist& cmd, fw::Write<SerialBus> bus);  // 送給馬達
-    bool on_estop(const std_msgs::msg::Bool& e);                                  // true：緊急停止
-    void safe_stop(fw::StopReason why, fw::Write<SerialBus> bus);                 // 送零速度、煞車
+    void open(const BusParams& p);                 // ON_CONFIGURE
+    void close();                                  // ON_CLEANUP
+    void read(fw::ReadContext& ctx);               // ON_READ：ctx.emit 讀到的值
+    void write(const MotorCommand& c);             // ON：寫通道
 };
-FW_REGISTER_EFFECTOR_CLASS(Wheels,
-    RESOURCES(("bus", SerialBus, write)),
-    ON(("cmd", geometry_msgs::msg::Twist, trigger), &Wheels::on_cmd, USES("bus")),
-    ON_EMERGENCY(("estop", std_msgs::msg::Bool, trigger), &Wheels::on_estop),
-    SAFE_STOP(&Wheels::safe_stop, USES("bus")),
-    WATCHDOG("cmd", 200ms));
+FW_REGISTER_DEVICE(WheelBus, INPUTS(("params", BusParams, latest)), OUTPUTS(("speeds", WheelSpeeds)),
+    ON_READ(&WheelBus::read), ON(("cmd", MotorCommand, trigger), &WheelBus::write),
+    ON_CONFIGURE(&WheelBus::open, USES("params")), ON_CLEANUP(&WheelBus::close), PERIOD(10ms));
+
+class WheelMotors {  // 致動者
+public:
+    void on_cmd(const WheelSpeeds& cmd, const WheelParams& p, fw::Optional<MotorCommand>& out);
+    bool on_estop(const std_msgs::msg::Bool& e);
+    void safe_stop(fw::StopReason why, fw::Optional<MotorCommand>& out);
+};
+FW_REGISTER_ALGORITHM_CLASS(WheelMotors, INPUTS(("params", WheelParams, latest)), OUTPUTS(("out", MotorCommand)),
+    ON(("cmd", WheelSpeeds, trigger), &WheelMotors::on_cmd, USES("params"), EMITS("out")),
+    ON_EMERGENCY(("estop", std_msgs::msg::Bool, trigger), &WheelMotors::on_estop),
+    SAFE_STOP(&WheelMotors::safe_stop, EMITS("out")), WATCHDOG("cmd", 200ms));
 ```
 
-- **註冊**：只有類別形式。命令處理函式用 `ON`，只有一個時也可用 `INPUTS` 加 `operator()`；`ON_EMERGENCY` 要搭配 `ON`。可用 `INPUTS`（trigger / latest；參數照 algorithm，以 FW_PARAMS 型別的 latest 輸入加 `USES`）、`RESOURCES`、`OPTIONS(THREADS(n))`、`ON_CONFIGURE` / `ON_ACTIVATE` / `ON_DEACTIVATE` / `ON_CLEANUP`
-- **編譯期錯誤**：`OUTPUTS`（有埠時）、`PERIOD` / `ON_PERIOD`、`ON_SYNC` / `SYNC_TIMEOUT`、`ON_EOS`、`CALLS`、`SERVES`、sync 輸入、`FW_REENTRANT`；沒有或有兩個 `SAFE_STOP`；`SAFE_STOP` / `ON_EMERGENCY` / `WATCHDOG` 用在 effector 以外
-- **`SAFE_STOP(fn, USES(...))`**：`void fn([fw::Context&,] fw::StopReason why, <USES 的參數>)`。它可能在第一筆命令之前就被呼叫，所以 USES 的 latest 輸入必須是 `fw::Optional`（編譯期檢查）。不能 `EMITS`、不能 USES 呼叫埠。與命令處理函式互斥（同一實例依序），不會同時寫硬體
+**device**
+
+- 只有類別形式（`fw/device.hpp`）。`OUTPUTS` 是它讀的東西，由 `ON_READ(&Cls::fn, USES(...))`（handler 0，kind period；`void fn(fw::ReadContext&, <USES>)`）送出；每個 `ON((port, T, trigger), fn)` 是一個寫通道；`INPUTS` 只能是 latest（參數）；`ON_CONFIGURE` 開連線、`ON_CLEANUP` 關連線（可 USES 參數）；`PERIOD` 是 group 外讀取的預設週期
+- `ReadContext`：`now()`（這次讀取排定的 ROS 時間）、`emit`（每個輸出每次最多一筆）、`eos()`、`report()`
+- **編譯期錯誤**：非 class；trigger / sync 的 `INPUTS`；有 `OUTPUTS` 而沒有 `ON_READ`，或反之；兩者（讀、寫）都沒有；`ON` 有 `EMITS`、是 latest / sync；`PERIOD` 沒有 `ON_READ`；`SAFE_STOP`、`WATCHDOG`、`ON_EMERGENCY`、`RESOURCES`、`OPTIONS`、`ON_PERIOD`、`ON_SYNC`、`ON_EOS`、`CALLS`、`SERVES`、`PARAMS`；`ON_READ` 用在 device 以外
+- **寫入**：送到寫通道的值不經佇列，在 `deliver` 時於**送出端的執行緒上當場**呼叫該 `ON` 函式（`device_write`）。group 內因此在同一週期完成、順序確定；group 的拓撲排序不計入連到 device 的線
+- **互斥**：device 的讀、寫、生命週期不同時執行（以 `BlockRt::running` 互斥；寫入端等 device 空閒）。讀在 group 的執行緒（或 group 外它自己的執行緒）上經一般的 claim 執行
+- **讀取**：group 內每週期一次（週期開始時）；group 外是只有它一個成員的 group（同 group 的迴圈），週期取圖上的 `period:`，沒寫時取註冊的 `PERIOD`，兩者都沒有是載入錯誤；不量測抖動、不列入統計的 `groups`；計入框的執行緒預算
+- **寫入失敗**：計入 `write_errors`、該 handler 的例外；寫它的致動者 `SAFE_STOP(error)`。致動者已經停止（寫不進去的是停止值）時，致動者的 actuator 來源 error，說明硬體可能沒停
+- **重播與 job 不開啟**：圖上有 mcap driver（任何框），或 `mode: job` 時，device 的生命週期、讀、寫都不呼叫，送給它的值計入 `suppressed`；會讀的 device 在 activate 時即結束（EOS），job 因此能結束。載入時 `fw check` 給 note，configure 時記錄一則。device 上 `actuate: true` 照常開啟。不以 `use_sim_time` 判斷
+- **EOS**：會讀的 device 是來源（同 driver）：`ctx.eos()` 後該次 emit 的照送，之後不再讀；只寫的 device 與 algorithm 相同（trigger 輸入都結束）
+- **統計**（`devices`）：`drives`、`writes`、`write_errors`、`reads`、`read_errors`、`suppressed`
+- 相機等事件驅動、讀取會阻塞的來源仍是 driver：device 的讀與寫共用一個時段，讀必須很快返回
+
+**致動者**
+
+- 任何 algorithm class 可以宣告 `SAFE_STOP`、`WATCHDOG`、`ON_EMERGENCY`；不改變 kind（仍是 algorithm）。單一命令時可用 `INPUTS` 加 `operator()`（`SAFE_STOP`、`WATCHDOG` 不算處理函式）
+- **編譯期錯誤**：兩個 `SAFE_STOP`；`ON_EMERGENCY` 或 `WATCHDOG` 沒有 `SAFE_STOP`；有 `SAFE_STOP` 又有 `ON_EOS`；`SAFE_STOP` 用在 BT algorithm；`ON_EMERGENCY` 有 `EMITS`
+- **`SAFE_STOP(fn, USES(...), EMITS(...))`**：`void fn([fw::Context&,] fw::StopReason why, <USES>, <EMITS>)`。可能在第一筆命令之前就被呼叫，USES 的 latest 輸入必須是 `fw::Optional`（編譯期檢查）。與命令處理函式互斥
+- **它送出的值**照一般輸出送出（tap、錄製都看得到），送到 device 時當場寫入；在 deactivate 與 restart（`safe_stop_now`，資料已不流動）時，只送給 device
 - **呼叫時點**：每次從「驅動中」轉為「停止」只呼叫一次；緊急停止例外，沒鎖住時一定呼叫並鎖住：
 
   | `StopReason` | 時點 | 之後 |
   |---|---|---|
   | `deactivate` | 排空後、`ON_DEACTIVATE` 前；沒收過命令也呼叫 | 照常 deactivate |
-  | `error` | 命令處理函式拋例外之後（下一個執行的就是它）；`on_error: restart` 重建實例之前，以舊實例呼叫 | 下一筆命令照常處理 |
+  | `error` | 命令處理函式拋例外之後；寫 device 失敗之後；`on_error: restart` 重建實例之前，以舊實例呼叫 | 下一筆命令照常處理 |
   | `watchdog` | `WATCHDOG` 的埠超過時間沒有命令 | actuator 來源 degraded；下一筆命令時恢復 ok、照常處理，watchdog 重新計時 |
-  | `emergency` | `ON_EMERGENCY` 回傳 `true` | actuator 來源 error、**鎖住**：之後的命令不交給處理函式（計入 `suppressed`），直到下一次 activate；`on_error: restart` 不解除 |
-  | `eos` | 輸入都結束時，取代 `ON_EOS`（effector 沒有 `ON_EOS`） | block 結束 |
+  | `emergency` | `ON_EMERGENCY` 回傳 `true` | actuator 來源 error、**鎖住**：之後的命令不交給處理函式（計入 `latched_commands`），直到下一次 activate；`on_error: restart` 不解除 |
+  | `eos` | 輸入都結束時，取代 `ON_EOS` | block 結束 |
 
-  已經停止時，等待中的停止以它自己的原因執行，不再另外呼叫（例如 watchdog 停止後 deactivate 不再呼叫）
+  已經停止時，等待中的停止以它自己的原因執行，不再另外呼叫
 - **`SAFE_STOP` 拋例外**：actuator 來源 error（訊息說明硬體可能沒停），計入例外；不靜默
-- **待執行的 `SAFE_STOP`** 排在該 block 所有工作之前，也不等 `on_error: restart` 的 backoff；緊急停止埠的資料排在命令之前。執行中的處理函式不中斷（無法安全中斷），做完即處理
-- **`WATCHDOG("port", d)`**：只能放在命令埠（trigger 輸入，不含 `ON_EMERGENCY` 的埠）。自 activate 後第一筆命令起算，用 ROS 時鐘（同 `input_timeout`）。圖上 `watchdog: { cmd: 100ms }` 可改時間或加在其他命令埠，`0` 關閉
-- **重播與 job 不驅動**：圖上有 mcap driver（任何框），或 `mode: job` 時，effector 的命令與緊急停止都不交給處理函式（命令計入 `suppressed`），`SAFE_STOP` 也不呼叫；載入時 `fw check` 給 note，configure 時記錄一則。圖上 `actuate: true` 照常驅動。不以 `use_sim_time` 判斷（Gazebo 下要驅動模擬的硬體）
-- **行程當掉**時框架無法呼叫 `SAFE_STOP`：硬體端仍要有自己的逾時（馬達驅動器的 watchdog）
-- **共用硬體連線**：回授的 driver 與 effector 共用一條 serial / CAN 時，連線是資源（§4.4），各以 `USES` 取用
-- **圖描述檔**：`effector: <type>`；`watchdog`、`actuate` 只用在 effector（其他 block 為載入錯誤）；`on_error: restart` 可用
-- **EOS**：與 algorithm 相同（trigger 輸入都結束）；effector 沒有輸出，不在環上
-- **統計**（`effectors`）：`drives`、`latched`、`safe_stops`（依原因）、`suppressed`、`watchdog_trips`；健康來源 `actuator`
-- **manifest**：kind `effector`；輸入埠的 `watchdog_ns`；處理函式 kind `safe_stop`、`emergency`。編輯器的 kind 色條為青色
-- ABI 11
+- **待執行的 `SAFE_STOP`** 排在該 block 所有工作之前，也不等 `on_error: restart` 的 backoff；緊急停止埠的資料排在命令之前，group 內也不等下一個週期。執行中的處理函式不中斷
+- **`WATCHDOG("port", d)`**：只能放在命令埠（trigger 輸入，不含 `ON_EMERGENCY` 的埠）。自 activate 後第一筆命令起算，用 ROS 時鐘（同 `input_timeout`；模擬時間暫停時不觸發）。圖上 `watchdog: { cmd: 100ms }` 可改時間或加在其他命令埠，`0` 關閉
+- 致動者在重播與 job 時照常執行（只有 device 不開啟）
+- **行程當掉**時框架無法呼叫 `SAFE_STOP`：硬體端仍要有自己的逾時
+- **統計**（`actuators`）：`latched`、`safe_stops`（依原因）、`latched_commands`、`watchdog_trips`；健康來源 `actuator`
+
+**圖上的檢查**（載入與 `fw check`）
+
+- 直接連到 device 寫通道的 block 必須有 `SAFE_STOP`，且 `SAFE_STOP` EMITS 那個輸出（中間不能插沒有 `SAFE_STOP` 的 block）；它必須和 device 在同一個框
+- `watchdog` 只用在致動者，`actuate` 只用在 device，`period` 只用在會讀的 device（group 內的 device 寫了是錯誤）
+- **圖描述檔**：`device: <type>`；`effector:`、`sampler:` 已移除
+- **manifest**：kind `device`；輸入埠的 `watchdog_ns`；處理函式 kind `safe_stop`、`emergency`、device 的 `ON_READ` 為 kind `period`
+- **package**：device 放在 `devices/`（取代 `effectors/`、`samplers/`），致動者放在 `algorithms/`
+- ABI 12

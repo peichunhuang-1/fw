@@ -13,14 +13,15 @@ fw scaffold smooth --kind algorithm --input pose=fw/Pose:trigger --input gain=fw
 fw scaffold beat --kind algorithm --period 100ms --output n=fw/int32
 fw scaffold fusion --kind algorithm --class --input a=fw/int32 --input b=fw/float64 --output y=fw/float64
 fw scaffold dock_free --kind bt_condition --input level=fw/float64
-fw scaffold wheels --kind effector --input cmd=geometry_msgs/msg/Twist --input params=demo::WheelParams:latest \
-    --emergency estop=std_msgs/msg/Bool --watchdog cmd=200ms --resource bus=demo/SerialBus:write
-fw scaffold encoder --kind sampler --output joints=demo/Joints --resource bus=demo/SerialBus:write --period 2ms
+fw scaffold wheel_motors --kind actuator --input cmd=demo/WheelSpeeds --input params=demo/WheelParams:latest \
+    --output out=demo/MotorCommand --emergency estop=std_msgs/msg/Bool --watchdog cmd=200ms
+fw scaffold wheel_bus --kind device --input params=demo/BusParams:latest --input cmd=demo/MotorCommand \
+    --output speeds=demo/WheelSpeeds --period 10ms
 ```
 
-A port is written `<port>=<type ID>[:<role>]`. The role of `--input` is `trigger`, `latest` or `sync`; the role of `--resource` is `read` or `write`. `--kind` can be `algorithm`, `driver`, `effector`, `sampler`, `bt_action`, `bt_stateful` or `bt_condition`. With several trigger sources, `--class` is required, and each source gets its own handler.
+A port is written `<port>=<type ID>[:<role>]`. The role of `--input` is `trigger`, `latest` or `sync`; the role of `--resource` is `read` or `write`. `--kind` can be `algorithm`, `driver`, `actuator`, `device`, `bt_action`, `bt_stateful` or `bt_condition`. With several trigger sources, `--class` is required, and each source gets its own handler.
 
-An effector (written in `effectors/<name>/`) is always a class: each `--input` that is not `latest` is a command with an `ON` handler of its own; `--emergency` is the emergency stop input, and `--watchdog <port>=<time>` a command port's `WATCHDOG`; the `SAFE_STOP` function is left empty to fill in. It has no outputs, and takes no `--output`, `--period` or `--class`. A sampler (written in `samplers/<name>/`) has `latest` inputs only and at least one `--output`; `--period` is its `PERIOD` outside a group, and without it the graph's `period:` or a group decides; `--class` writes `ON_SAMPLE` ([Effector](../concepts/effector.md), [Control loops](../concepts/control-loop.md)).
+An actuator (written in `algorithms/<name>/`) is an algorithm class that always has `SAFE_STOP`: each `--input` that is not `latest` is a command with an `ON` handler of its own; `--output` is what it sends its device, at least one, and every handler and `SAFE_STOP` EMITS all the outputs; `--emergency` is the emergency stop input, and `--watchdog <port>=<time>` a command port's `WATCHDOG`; the stop values are left to fill in. It takes no `--period` or `--class`. A device (written in `devices/<name>/`) is always a class: `--output` is what it reads (`ON_READ`), each `--input` that is not `latest` a channel it writes (`ON`), and the `latest` inputs its parameters, which `ON_CONFIGURE` takes when it opens the connection; `--period` is how often it reads outside a group (its `PERIOD`), and without it the graph's `period:` or a group decides; it takes no `--resource` or `--class` ([Devices and actuators](../concepts/device.md), [Control loops](../concepts/control-loop.md)).
 
 Whatever the skeleton cannot determine is written as a name beginning with `TODO_`, which does not compile until changed; this is deliberate. When every type and role is given, the generated file builds as it is, leaving only the `// TODO:` comments inside the handlers. The comment at the top of the file lists the dependencies to add to `CMakeLists.txt` and `package.xml`.
 

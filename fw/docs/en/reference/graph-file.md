@@ -35,7 +35,7 @@ Unknown keys are always errors. Times must have a unit (`ns`, `us`, `ms`, `s`, `
 | `on_crash`, `restart_backoff`, `max_restarts`, `restart_window` | `report` | [Priority and crash handling](../concepts/boxes-ros.md#priority-and-crash-handling) |
 | `priority` | | [Priority and crash handling](../concepts/boxes-ros.md#priority-and-crash-handling) |
 
-**Block instances (`blocks.<name>`)**. Exactly one kind key of `algorithm`, `driver`, `effector`, `sampler`, `ros` and `tree`, matching how the block is registered.
+**Block instances (`blocks.<name>`)**. Exactly one kind key of `algorithm`, `driver`, `device`, `ros` and `tree`, matching how the block is registered.
 
 | Key | Applies to | Meaning |
 |---|---|---|
@@ -44,9 +44,9 @@ Unknown keys are always errors. Times must have a unit (`ns`, `us`, `ms`, `s`, `
 | `max_wait` | Input ports | `{ port: 50ms }` or `{ port: unbounded }` |
 | `input_timeout` | `trigger` and `sync` ports | `{ port: 2s }`; becomes degraded when no data arrives for this long, and ok again when data resumes ([input_timeout](../concepts/health.md#input_timeout)) |
 | `on_error` | | See below and [on_error](../concepts/health.md#on_error-after-entering-error) |
-| `watchdog` | An effector's command ports | `{ port: 100ms }`; instead of the registered `WATCHDOG`, `0` turns it off ([Watchdog](../concepts/effector.md#watchdog)) |
-| `actuate` | Effectors | `true`: it drives during a replay (an mcap driver in the graph) or `mode: job` too ([Replay and job](../concepts/effector.md#replay-and-job)) |
-| `period` | A sampler outside a group | How often it is called, instead of its registered `PERIOD` ([Sampler](../concepts/control-loop.md#sampler)) |
+| `watchdog` | An actuator's command ports | `{ port: 100ms }`; instead of the registered `WATCHDOG`, `0` turns it off ([Watchdog](../concepts/device.md#watchdog)) |
+| `actuate` | Devices | `true`: it is opened and driven during a replay (an mcap driver in the graph) or `mode: job` too ([Replay and job](../concepts/device.md#replay-and-job)) |
+| `period` | A device that reads, outside a group | How often it reads, instead of its registered `PERIOD` ([Devices](../concepts/device.md#devices)) |
 | `restart_backoff`, `max_restarts`, `restart_window` | `on_error: restart` | As for boxes; `restart_backoff` is required |
 | `topics` | ROS boundary, mcap driver | [ROS topics](../concepts/boxes-ros.md#ros-topics), [Replay](../concepts/recording.md#replay) |
 | `service` | ROS service | [ROS services and TF](../concepts/boxes-ros.md#ros-services-and-tf) |
