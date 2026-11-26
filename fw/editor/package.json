@@ -6,7 +6,8 @@
   "publisher": "fw",
   "private": true,
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.90.0",
+    "node": ">=22.12"
   },
   "categories": [
     "Other"

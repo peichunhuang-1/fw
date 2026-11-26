@@ -10,6 +10,11 @@ case "$ARCH" in
     amd64) DEV=fw-dev:humble-amd64 ;;
     *) echo "unknown architecture: $ARCH (arm64 or amd64)" >&2; exit 1 ;;
 esac
+# The .vsix are built here, on this machine's Node, not the image's: say so before the .deb, not after it
+# (esbuild.mjs uses fs.globSync, and @vscode/vsce needs util.styleText and require() of an ES module: Node 22.12)
+NODE_OK=$(node -p 'const [a, b] = process.versions.node.split(".").map(Number); a > 22 || (a === 22 && b >= 12)' 2>/dev/null) \
+    || { echo "Node is not installed (needs 22.12 or later)" >&2; exit 1; }
+[ "$NODE_OK" = true ] || { echo "Node $(node -v) is too old (needs 22.12 or later)" >&2; exit 1; }
 VERSION=$(sed -n 's/^project(fw VERSION \([0-9.]*\).*/\1/p' "$FW/CMakeLists.txt")
 # fw, the editor and the viewer go out as one version (§6 M9 S6-6)
 for pkg in editor viewer; do
