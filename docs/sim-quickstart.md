@@ -7,7 +7,8 @@
 在圖檔最外層指名機器人（或在編輯器按 **Sim…** 選 `robot.yaml`）：
 
 ```yaml
-sim: { robot: ../../rover }        # robot.yaml 或它的資料夾，相對於圖檔
+sim: { robot: rover }              # 只寫名字：有哪些感測器由世界告訴 fw（不需要 robot.yaml）
+sim: { robot: ../../rover }        # 或 robot.yaml 的路徑：沒開世界時也能檢查綁定
 ```
 
 接著把碰硬體的 block 綁到世界的資源：
