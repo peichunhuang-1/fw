@@ -50,6 +50,11 @@ export interface GraphBlock {
   actuator: boolean;
   watchdogs: { port: string; time: string }[];
   actuate: boolean | null;  // a device's actuate: (null: not written)
+  // The simulated world (sim-protocol.md): its sim: as the file writes it (port -> the robot's resource), its targets:
+  // (null: both), and the ports a binding may name with their .msg form, as fw check read them (null: not known)
+  sim: Record<string, string>;
+  targets: Target[] | null;
+  simPorts: SimPort[] | null;
   x: number;
   y: number;
 }
@@ -62,6 +67,38 @@ export interface GraphResource {
   x: number;
   y: number;
 }
+
+export type Target = "real" | "sim";
+
+// A device's or driver's port that a sim: binding may name: an output binds a sensor, a written input an actuator
+export interface SimPort {
+  port: string;
+  dir: "output" | "input";
+  type: string;
+  wire: string;  // its .msg form; empty: in-process, which no binding takes
+  cpp: string;   // the C++ type, for the TypeAdapter a binding would need
+}
+
+// A sensor, actuator or ground-truth link of the robot, as its robot.yaml gives it
+export interface WorldResource {
+  name: string;
+  kind: string;
+  type: string;
+  actuator: boolean;
+}
+
+// The graph's top-level sim: on the canvas (plan isaac-sim D9): the robot it drives and what that offers
+export interface GraphWorld {
+  id: string;  // WORLD_ID
+  robot: string;  // the robot.yaml as the file writes it
+  name: string | null;  // its name:, once fw check read it
+  instance: string | null;
+  mode: string;
+  resources: WorldResource[] | null;  // null: not read (fw check did not run, or the file did not read)
+  x: number;
+  y: number;
+}
+export const WORLD_ID = "@world";  // no block, resource or URI has an @ in its name
 
 export interface GraphUri {
   id: string;  // the URI as written
@@ -116,6 +153,7 @@ export interface GraphView {
   uris: GraphUri[];
   edges: GraphEdge[];
   groups: GraphGroup[];
+  world: GraphWorld | null;  // the graph has sim:
 }
 
 // A control-loop group (§4.3 groups), as the file writes it; blocks: those of the file, in its order
@@ -173,6 +211,8 @@ export type ToWebview =
   | { type: "paramsResult"; result: ParamsResult }
   // A node just placed from the palette: its name is edited where it is, Enter keeps the one it was given
   | { type: "renameNow"; node: string }
+  // Which target the canvas shows, and runs (sim-protocol.md)
+  | { type: "target"; target: Target }
   | { type: "probe"; id: number; probe: Probe };  // tests only
 
 export type FromWebview =
@@ -202,6 +242,12 @@ export type FromWebview =
   | { type: "autoLayout"; nodes: { id: string; x: number; y: number }[]; routes: Record<string, [number, number][]>; only?: boolean }  // only: these nodes, the rest stay (a group's tab)
   | { type: "run" }
   | { type: "stop" }
+  // The simulated world (plan isaac-sim D9): the target shown and run; a port bound to one of the robot's resources
+  // (null: unbound); the robot.yaml picked; a block only in the world, made from a resource
+  | { type: "setTarget"; target: Target }
+  | { type: "bind"; node: string; port: string; resource: string | null }
+  | { type: "openRobot" }
+  | { type: "newSimBlock"; resource: string; at: { x: number; y: number; box: string | null } }
   | { type: "clearCrashes" }
   | { type: "refreshParams" }
   | { type: "commitParams"; units: ParamsUnit[] }

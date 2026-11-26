@@ -105,6 +105,7 @@
 #include "fw/loader.hpp"
 #include "fw/manifest.hpp"
 #include "fw/package_index.hpp"
+#include "fw/registry.hpp"
 #include "fw/tree_file.hpp"
 #include "../src/bt_xml.hpp"
 #include "../src/rec.hpp"
@@ -438,6 +439,44 @@ std::string trees_json(const std::map<std::string, std::shared_ptr<const fw::Tre
     return out + "]";
 }
 
+// The simulated world a graph with sim: connects to (sim-protocol.md, plan isaac-sim D9), for the editor's world
+// node: the robot's resources as its robot.yaml gives them, and the ports of each device and driver that a binding may
+// name, with their .msg form (empty: in-process). null when the graph has no sim:, or its robot.yaml did not read.
+std::string sim_json(const fw::GraphFile& gf) {
+    if (!gf.spec.sim) return "null";
+    const auto& s = *gf.spec.sim;
+    std::string out = "{\"robot\":" + fw::json_string(s.robot) + ",\"name\":" + fw::json_string(s.robot_name) +
+                      ",\"instance\":" + fw::json_string(s.instance) + ",\"mode\":\"" +
+                      (s.mode == fw::SimSpec::Mode::lockstep ? "lockstep" : "realtime") + "\",\"resources\":[";
+    bool first = true;
+    for (const auto& [name, r] : s.resources) {
+        out += std::string(first ? "" : ",") + "{\"name\":" + fw::json_string(name) + ",\"kind\":" + fw::json_string(r.kind) +
+               ",\"type\":" + fw::json_string(r.type) + ",\"actuator\":" + (r.actuator ? "true" : "false") + "}";
+        first = false;
+    }
+    out += "],\"ports\":{";
+    first = true;
+    for (const auto& b : gf.spec.blocks) {
+        const auto* d = b.type.empty() ? nullptr : fw::Registry::instance().find(b.type);
+        if (!d || (d->kind != fw::BlockKind::device && d->kind != fw::BlockKind::driver)) continue;
+        std::string ports;
+        auto port = [&](const std::string& name, const char* dir, const std::string& type, const std::string& wire,
+                        const std::string& cpp) {
+            ports += std::string(ports.empty() ? "" : ",") + "{\"port\":" + fw::json_string(name) + ",\"dir\":\"" + dir +
+                     "\",\"type\":" + fw::json_string(type) + ",\"wire\":" + fw::json_string(wire) + ",\"cpp\":" +
+                     fw::json_string(cpp) + "}";
+        };
+        for (const auto& o : d->outputs) port(o.name, "output", std::string(o.type), std::string(o.wire), std::string(o.type_cpp));
+        if (d->kind == fw::BlockKind::device)
+            for (const auto& in : d->inputs)
+                if (in.trigger == fw::Trigger::trigger)
+                    port(in.name, "input", std::string(in.type), std::string(in.wire), std::string(in.type_cpp));
+        out += std::string(first ? "" : ",") + fw::json_string(b.name) + ":[" + ports + "]";
+        first = false;
+    }
+    return out + "}}";
+}
+
 // What fw check --json reads besides the file: the editor's unsaved text of the graph and of tree files (§4.13, K4)
 struct CheckInput {
     std::optional<std::string> graph_text;
@@ -460,14 +499,14 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
         return true;
     };
     auto finish = [&](const std::string& sha, const std::vector<fw::Diagnostic>& all, const std::string& budget,
-                      const std::string& trees) {
+                      const std::string& trees, const std::string& sim = "null") {
         bool ok = true;
         std::string out = "{\"fw_check\":1,\"sha256\":" + fw::json_string(sha) + ",\"diagnostics\":[";
         for (std::size_t i = 0; i < all.size(); ++i) {
             ok = ok && all[i].severity != fw::Severity::error;
             out += (i ? "," : "") + diagnostic_json(all[i]);
         }
-        out += "],\"budget\":" + budget + ",\"trees\":" + trees + ",\"ok\":" + std::string(ok ? "true" : "false") + "}\n";
+        out += "],\"budget\":" + budget + ",\"trees\":" + trees + ",\"sim\":" + sim + ",\"ok\":" + std::string(ok ? "true" : "false") + "}\n";
         if (!emit(out)) return 1;
         return ok ? 0 : 1;
     };
@@ -519,7 +558,8 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
             checked = std::move(report);
         }
     }
-    return finish(sha, all, budget_json(budget), trees_json(parsed.trees, checked ? &checked->tree_keys : nullptr));
+    return finish(sha, all, budget_json(budget), trees_json(parsed.trees, checked ? &checked->tree_keys : nullptr),
+                  parsed.graph ? sim_json(*parsed.graph) : "null");
 }
 
 // --stdin-files: {"graph": <text>, "files": {"trees/nav.tree.yaml": <text>, ...}}; graph is left out with --tree

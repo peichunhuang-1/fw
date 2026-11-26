@@ -456,3 +456,28 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .group-pin-add .group-pin-name { color: var(--vscode-descriptionForeground); font-weight: 600; }
 .group-pin-locked .group-pin-name { font-style: italic; }
 .react-flow__edge.edge-pin .react-flow__edge-path { stroke: var(--vscode-terminal-ansiMagenta, #bc05bc); stroke-dasharray: 4 3; }
+/* The simulated world (plan isaac-sim D9): its node, the lines binding ports to it, the target switch */
+.world { --kind: var(--vscode-charts-green, #388a34); min-width: 190px; border-style: double; border-width: 3px; }
+.world::before {
+  content: ""; position: absolute; pointer-events: none; top: -3px; left: -3px; right: -3px; height: 5px;
+  border-radius: 4px 4px 0 0; background: var(--kind);
+}
+.world-row { justify-content: space-between; }
+.world-row .port-in { padding-left: 10px; }
+.world-actuator .port-in { color: var(--vscode-terminal-ansiBrightCyan, #29b8db); }
+.world-kind { color: var(--vscode-descriptionForeground); font-size: 11px; padding-right: 8px; }
+.world-note { padding: 4px 10px 8px; color: var(--vscode-descriptionForeground); font-size: 11px; max-width: 220px; }
+.world-robot { margin-top: 4px; font-size: 11px; }
+.sim-mark {
+  margin-left: 6px; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 600; vertical-align: middle;
+  color: var(--vscode-badge-foreground); background: var(--vscode-charts-green, #388a34);
+}
+.block-elsewhere { opacity: 0.4; }
+.block-bound { border-color: var(--vscode-charts-green, #388a34); }
+.react-flow__edge.edge-sim .react-flow__edge-path,
+.react-flow__edge.lit-edge-sim .react-flow__edge-path { stroke: var(--vscode-charts-green, #388a34); stroke-dasharray: 2 4; stroke-width: 2; }
+.target-switch { display: inline-flex; gap: 0; }
+.target-switch .tool.target { border-radius: 0; }
+.target-switch .tool.target:first-child { border-radius: 6px 0 0 6px; }
+.target-switch .tool.target:last-child { border-radius: 0 6px 6px 0; }
+.toolbar .tool.target-on { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }

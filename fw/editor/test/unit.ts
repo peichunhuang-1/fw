@@ -8,6 +8,9 @@ import test from "node:test";
 import { readCheckOutput, runCheck } from "../src/check";
 import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
+import { addSimBlock, setSimBinding, setWorldRobot } from "../src/graph_edits";
+import { bindProblem } from "../src/sim_bind";
+import type { SimInfo } from "../src/check";
 import type { EditResult } from "../src/graph_edits";
 import { parseGraph, treePortsOf } from "../src/graph_model";
 import type { TreeInfo } from "../src/check";
@@ -873,9 +876,9 @@ test("auto layout: no node on another, boxes round what is in them, loops in rig
 });
 
 test("reading fw check's output", () => {
-  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null, trees: [] });
+  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null, trees: [], sim: null });
   const budget = { cores: 4, cores_declared: true, total: 2, boxes: [{ name: "p", workers: 2, threads: 2 }] };
-  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget, trees: [] });
+  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget, trees: [], sim: null });
   assert.match(readCheckOutput("nonsense") as string, /no result/);
   assert.match(readCheckOutput('{"fw_check":2,"diagnostics":[]}') as string, /format 1, fw gave 2/);
 });
@@ -2019,7 +2022,7 @@ test("a group folds into one node with the ports chosen for it and those joined 
   const port = (name: string, role: "input" | "output") => ({ name, role, type: "T", trigger: null, generic: false, unknown: false });
   const block = (id: string, x: number, y: number, inputs: string[], outputs: string[]) => ({
     id, label: id, box: "b", kind: "algorithm", type: id, missing: false, handlers: [], threads: 1, reentrant: false, onError: null,
-    restartBackoff: null, canRestart: true, actuator: false, watchdogs: [], actuate: null, x, y,
+    restartBackoff: null, canRestart: true, actuator: false, watchdogs: [], actuate: null, sim: {}, targets: null, simPorts: null, x, y,
     inputs: inputs.map((p) => port(p, "input")), outputs: outputs.map((p) => port(p, "output")),
   });
   const edge = (source: string, sourcePort: string, target: string, targetPort: string) => ({
@@ -2030,6 +2033,7 @@ test("a group folds into one node with the ports chosen for it and those joined 
     blocks: [block("e", 100, 50, [], ["angle", "spare"]), block("a", 300, 40, ["joint", "stop"], []), block("x", 0, 0, ["in"], ["out"])],
     edges: [edge("e", "angle", "a", "joint"), edge("x", "out", "a", "stop"), edge("e", "angle", "x", "in")],
     groups: [{ id: "loop", period: "2ms", blocks: ["e", "a"], jitterWarn: null, rtPriority: null, cpu: null }],
+    world: null,
   };
   const folded = foldGroups(graph);
   assert.deepEqual(folded.blocks.map((b) => b.id), ["x", "loop:loop"]);
@@ -2064,4 +2068,97 @@ test("a group's pins sit at their ports' heights, in their order, never closer t
   assert.deepEqual(placePins([10], 40, 22), [40], "none above the title");
   assert.deepEqual(placePins([null, 100], 40, 22), [122, 100], "not measured yet: after the others");
   assert.deepEqual(placePins([], 40, 22), []);
+});
+
+// ---- The simulated world (plan isaac-sim D9) ----
+
+const SIM: SimInfo = {
+  robot: "/r/rover/robot.yaml", name: "rover", instance: "", mode: "realtime",
+  resources: [
+    { name: "imu", kind: "imu", type: "sensor_msgs/msg/Imu", actuator: false },
+    { name: "joints", kind: "joint_state", type: "sensor_msgs/msg/JointState", actuator: false },
+    { name: "truth/base_link", kind: "truth", type: "geometry_msgs/msg/PoseStamped", actuator: false },
+    { name: "wheels", kind: "joint_velocity", type: "sensor_msgs/msg/JointState", actuator: true },
+  ],
+  ports: {
+    wheels: [
+      { port: "speeds", dir: "output", type: "sensor_msgs/msg/JointState", wire: "sensor_msgs/msg/JointState", cpp: "" },
+      { port: "cmd", dir: "input", type: "drive/MotorCommand", wire: "drive_msgs/msg/MotorCommand", cpp: "drive::MotorCommand" },
+      { port: "raw", dir: "input", type: "drive/Raw", wire: "", cpp: "drive::Raw" },
+    ],
+  },
+};
+const SIM_GRAPH = `version: 1
+ros_distro: humble
+sim: { robot: ../rover, mode: lockstep }
+boxes:
+  main:
+    blocks:
+      wheels: { device: WheelBus, sim: { speeds: joints } }
+      truth: { sim: { pose: truth/base_link }, targets: [sim] }
+      lidar: { driver: Lidar, targets: [real] }
+      plan: { algorithm: fw/Not }
+edges: []
+`;
+
+test("sim: the world node, the blocks' bindings and targets, and a block only in the world", () => {
+  const g = parseGraph(SIM_GRAPH, null, { "@world": { x: 900, y: 10 } }, [], SIM).graph!;
+  assert.deepEqual({ ...g.world!, resources: g.world!.resources!.length },
+    { id: "@world", robot: "../rover", name: "rover", instance: null, mode: "lockstep", resources: 4, x: 900, y: 10 });
+  const b = (id: string) => g.blocks.find((x) => x.id === id)!;
+  assert.deepEqual(b("wheels").sim, { speeds: "joints" });
+  assert.equal(b("wheels").simPorts!.length, 3);
+  assert.equal(b("wheels").targets, null);
+  assert.deepEqual(b("lidar").targets, ["real"]);
+  assert.deepEqual([b("truth").kind, b("truth").targets, b("truth").outputs.map((p) => [p.name, p.type])],
+    ["", ["sim"], [["pose", "geometry_msgs/msg/PoseStamped"]]]);
+  // Before fw check read the robot: the world is there, what it offers is not known yet
+  const before = parseGraph(SIM_GRAPH).graph!;
+  assert.equal(before.world!.resources, null);
+  assert.equal(before.blocks.find((x) => x.id === "truth")!.outputs[0].type, null);
+  // Not placed: right of everything
+  const auto = parseGraph(SIM_GRAPH, null, {}, [], SIM).graph!;
+  assert.ok(auto.world!.x > Math.max(...auto.blocks.map((x) => x.x)));
+  assert.equal(parseGraph(HEAD + "      a: { algorithm: fw/Not }\n").graph!.world, null);
+});
+
+test("sim: what a binding may name, and why not", () => {
+  const g = parseGraph(SIM_GRAPH, null, {}, [], SIM).graph!;
+  assert.equal(bindProblem(g, "wheels", "speeds", "joints"), null);
+  assert.match(bindProblem(g, "wheels", "speeds", "wheels")!, /wheels is an actuator.*written input binds it/);
+  assert.match(bindProblem(g, "wheels", "cmd", "imu")!, /imu is a sensor.*an output binds it/);
+  // A native type through its .msg form: the TypeAdapter it would need
+  assert.equal(bindProblem(g, "wheels", "cmd", "wheels"),
+    "wheels.cmd is drive_msgs/msg/MotorCommand, and wheels is sensor_msgs/msg/JointState; to bind it, register drive::MotorCommand with sensor_msgs/msg/JointState and a TypeAdapter");
+  assert.match(bindProblem(g, "wheels", "raw", "wheels")!, /drive\/Raw, which has no .msg form.*register drive::Raw/);
+  assert.match(bindProblem(g, "wheels", "nope", "imu")!, /not a port the world serves/);
+  assert.match(bindProblem(g, "plan", "out", "imu")!, /only devices and drivers/);
+});
+
+test("sim: binding a port writes the block's sim:, unbinding takes it out, and sim: with the last", () => {
+  let text = SIM_GRAPH;
+  text = ok(setSimBinding(text, "wheels", "cmd", "wheels"));
+  assert.match(text, /wheels: \{ device: WheelBus, sim: \{ speeds: joints, cmd: wheels \} \}/);
+  text = ok(setSimBinding(text, "wheels", "speeds", "imu"));
+  assert.match(text, /sim: \{ speeds: imu, cmd: wheels \}/);
+  text = ok(setSimBinding(text, "wheels", "speeds", null));
+  assert.match(text, /wheels: \{ device: WheelBus, sim: \{ cmd: wheels \} \}/);
+  text = ok(setSimBinding(text, "wheels", "cmd", null));
+  assert.match(text, /wheels: \{ device: WheelBus \}/);
+  assert.equal(ok(setSimBinding(text, "wheels", "cmd", null)), text);  // nothing to take out
+  // A block written over lines
+  const block = HEAD + "      imu:\n        driver: ImuSerial\n";
+  const bound = ok(setSimBinding(block, "imu", "imu", "imu"));
+  assert.equal(bound, HEAD + "      imu:\n        driver: ImuSerial\n        sim:\n          imu: imu\n");
+  assert.equal(ok(setSimBinding(bound, "imu", "imu", null)), block);
+});
+
+test("sim: a block only in the world, and the robot the graph drives", () => {
+  const text = ok(addSimBlock(SIM_GRAPH, "main", "base", "base_link", "truth/base_link"));
+  assert.match(text, /base: \{ sim: \{ base_link: truth\/base_link \}, targets: \[sim\] \}/);
+  assert.ok("error" in addSimBlock(SIM_GRAPH, "main", "truth", "x", "imu"));
+  assert.match(ok(setWorldRobot(SIM_GRAPH, "../../robots/rover/robot.yaml")), /sim: \{ robot: \.\.\/\.\.\/robots\/rover\/robot\.yaml, mode: lockstep \}/);
+  const none = HEAD + "      a: { algorithm: fw/Not }\n";
+  assert.equal(ok(setWorldRobot(none, "rover")), none + "sim:\n  robot: rover\n");
+  assert.equal(parseGraph(ok(setWorldRobot(none, "rover"))).graph!.world!.robot, "rover");
 });

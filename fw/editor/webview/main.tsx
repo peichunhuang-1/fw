@@ -21,7 +21,9 @@ import type { CSSProperties, DragEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { edgesInFocus, focusOf } from "../src/edge_focus";
 import type { EdgeFocus } from "../src/edge_focus";
-import type { FromWebview, GraphBlock, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, PaletteItem, Problem, RunView, TapKind, ThreadBudget, ToWebview } from "../src/protocol";
+import { WORLD_ID } from "../src/protocol";
+import { bindable, bindProblem } from "../src/sim_bind";
+import type { FromWebview, GraphBlock, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, GraphWorld, PaletteItem, Problem, RunView, Target, TapKind, ThreadBudget, ToWebview } from "../src/protocol";
 import { traceTapTarget, treeRootLive } from "../src/tree_live";
 import { addSample, blockLive, dropsOf, edgeLive, edgeText as liveEdgeText, formatNs, formatRate, healthOf, NO_LIVE, removeBox, resourceLive, settleAsked, tapOf } from "../src/live_stats";
 import type { CrashRecord } from "../src/agent_client";
@@ -55,7 +57,8 @@ type BlockNode = Node<{ block: GraphBlock }, "block">;
 type ResourceNode = Node<{ resource: GraphResource }, "resource">;
 type UriNode = Node<{ uri: GraphUri }, "uri">;
 type LoopNode = Node<{ block: GraphBlock }, "loop">;  // a group folded into one node (§4.3 groups)
-type AnyNode = BlockNode | ResourceNode | UriNode | LoopNode;
+type WorldNode = Node<{ world: GraphWorld }, "world">;  // the simulated world, under the sim target (plan isaac-sim D9)
+type AnyNode = BlockNode | ResourceNode | UriNode | LoopNode | WorldNode;
 type BoxFrame = { box: string; threads: number | null; empty: boolean; target: boolean };
 type BoxNode = Node<BoxFrame, "box">;
 // A control-loop group's outline (§4.3 groups): around its blocks, inside their box's frame
@@ -234,9 +237,13 @@ function Block({ id, selected, data: { block } }: NodeProps<BlockNode>) {
   const selection = useContext(SelectionContext);  // New group… from the context menu takes them all (§4.3 groups)
   const tree = block.kind === "tree";
   const root = tree ? treeRootLive(live, block.id, block.box) : null;  // S6e E3
+  const target = useContext(TargetContext);
+  // Under the other target it is not there: shown faint. Under sim, a block bound to the world is swapped for a bridge.
+  const elsewhere = block.targets !== null && !block.targets.includes(target);
+  const bound = target === "sim" && Object.keys(block.sim).length > 0;
   return (
     <div
-      className={`block${block.kind ? ` block-kind-${block.kind}` : ""}${block.actuator ? " block-actuator" : ""}${block.missing ? " block-missing" : ""}${tree ? " block-tree" : ""}${root ? ` block-live block-live-${root.status}` : ""}${markClass(marks)}`}
+      className={`block${block.kind ? ` block-kind-${block.kind}` : ""}${block.actuator ? " block-actuator" : ""}${block.missing ? " block-missing" : ""}${tree ? " block-tree" : ""}${root ? ` block-live block-live-${root.status}` : ""}${elsewhere ? " block-elsewhere" : ""}${bound ? " block-bound" : ""}${markClass(marks)}`}
       data-root={root?.status}
       title={block.missing ? `${block.type} is not in the manifest: is it built?` : tree ? "Double-click to open the tree"
         : block.kind === "ros" ? "Double-click: bind the topics its code added, or open source. Right-click: ROS topics…"
@@ -252,8 +259,10 @@ function Block({ id, selected, data: { block } }: NodeProps<BlockNode>) {
           {tree && <TreeIcon />}
           <Name id={block.id} label={block.label} className="block-name" />
           {root?.last && <span className={`root-dot root-dot-${root.last}`} data-last={root.last} title={`last result: ${root.last}`} />}
+          {bound && <span className="sim-mark" title="Under the sim target this block is a bridge to the world: its hardware is not opened">sim</span>}
         </div>
-        <div className="block-type">{block.type || "?"}{block.missing && " · not in manifest"}</div>
+        <div className="block-type">{block.type || (Object.keys(block.sim).length > 0 ? "only in the world" : "?")}{block.missing && " · not in manifest"}
+          {elsewhere && ` · only ${block.targets!.join(", ") || "in no target"}`}</div>
         {root?.running && <div className="block-running" id={`running-${block.id}`}>{root.running}</div>}
       </div>
       {Array.from({ length: rows }, (_, i) => (
@@ -344,6 +353,39 @@ function Uri({ id, data: { uri } }: NodeProps<UriNode>) {
       {uri.incoming && <Handle type="target" position={Position.Left} isConnectable={false} />}
       {uri.id}
       {uri.outgoing && <Handle type="source" position={Position.Right} isConnectable={false} />}
+    </div>
+  );
+}
+
+// The world a graph with sim: runs in: the robot's sensors and actuators. A block's output is bound to a sensor by a
+// line into it, a device's written input to an actuator by a line out of it (plan isaac-sim D9).
+function World({ id, data: { world } }: NodeProps<WorldNode>) {
+  const update = useUpdateNodeInternals();
+  const names = (world.resources ?? []).map((r) => r.name).join();
+  useEffect(() => update(id), [names, id, update]);
+  const setOverPort = useContext(OverPortContext);
+  return (
+    <div className="block world" data-world={world.robot}>
+      <div className="block-head">
+        <div className="block-title"><span className="block-name">world</span> <span className="sim-mark">sim</span></div>
+        <div className="block-type" title={world.robot}>{world.name ?? (world.robot || "no robot")}{world.instance ? ` · ${world.instance}` : ""} · {world.mode}</div>
+        <button id="open-robot" className="tool world-robot" title="The robot this graph drives in the world: its robot.yaml"
+                onClick={() => host.postMessage({ type: "openRobot" })}>Open robot…</button>
+      </div>
+      {world.resources === null && <div className="world-note">What the robot offers shows once fw check has read its robot.yaml</div>}
+      {(world.resources ?? []).map((r) => (
+        <div className={`port-row world-row world-${r.actuator ? "actuator" : "sensor"}`} key={r.name} data-resource={r.name}
+             title={`${r.name}: ${r.actuator ? "an actuator, written by a device's input" : "a sensor, sent by a block's output"} (${r.kind}, ${r.type})`}
+             onMouseEnter={() => setOverPort(null)}>
+          <span className="port port-in">
+            {r.actuator
+              ? <Handle type="source" position={Position.Left} id={r.name} />
+              : <Handle type="target" position={Position.Left} id={r.name} />}
+            {r.actuator ? "← " : ""}{r.name}
+          </span>
+          <span className="world-kind">{r.kind}</span>
+        </div>
+      ))}
     </div>
   );
 }
@@ -487,11 +529,13 @@ function GroupDetails({ group }: { group: GraphGroup }) {
   );
 }
 
-const nodeTypes = { block: Block, loop: LoopBlock, resource: Resource, uri: Uri, box: Box, group: Group };
+const nodeTypes = { block: Block, loop: LoopBlock, resource: Resource, uri: Uri, box: Box, group: Group, world: World };
 const edgeTypes = { ortho: OrthoEdgeView };
 
-function toNodes(graph: GraphView): AnyNode[] {
+function toNodes(graph: GraphView, target: Target): AnyNode[] {
   return [
+    ...(target === "sim" && graph.world
+      ? [{ id: WORLD_ID, type: "world", position: { x: graph.world.x, y: graph.world.y }, data: { world: graph.world }, deletable: false } as WorldNode] : []),
     ...graph.uris.map((u): UriNode => ({ id: u.id, type: "uri", position: { x: u.x, y: u.y }, data: { uri: u } })),
     ...graph.resources.map((r): ResourceNode => ({ id: r.id, type: "resource", position: { x: r.x, y: r.y }, data: { resource: r } })),
     ...graph.blocks.map((b): BlockNode | LoopNode => (b.kind === "loop"
@@ -642,6 +686,34 @@ function toEdges(graph: GraphView, problems: ProblemIndex, dropping: Set<string>
   }));
 }
 
+// Under the sim target, each binding of a block's port to the world (its sim:) as a line to the world node: from an
+// output into its sensor, from an actuator to the written input. A folded group's block is bound through its node's pin.
+export const SIM_EDGE = "sim:";
+function toBindingEdges(full: GraphView, graph: GraphView, target: Target): Edge[] {
+  const world = graph.world;
+  if (target !== "sim" || !world?.resources) return [];
+  const owner = foldedInto(full);
+  const out: Edge[] = [];
+  for (const b of full.blocks) {
+    const shownAs = graph.blocks.some((x) => x.id === b.id) ? b.id : owner.get(b.id);
+    const node = shownAs === undefined ? undefined : graph.blocks.find((x) => x.id === shownAs);
+    if (!node) continue;
+    for (const [port, res] of Object.entries(b.sim)) {
+      const r = world.resources.find((x) => x.name === res);
+      const handle = node.id === b.id ? port : `${b.id}.${port}`;
+      const input = node.inputs.some((p) => p.name === handle);
+      if (!r || (!input && !node.outputs.some((p) => p.name === handle))) continue;
+      out.push({
+        id: `${SIM_EDGE}${b.id}.${port}`, type: "ortho", className: "edge-sim",
+        ...(input ? { source: WORLD_ID, sourceHandle: res, target: node.id, targetHandle: handle }
+                  : { source: node.id, sourceHandle: handle, target: WORLD_ID, targetHandle: res }),
+        data: { bind: { node: b.id, port } },
+      });
+    }
+  }
+  return out;
+}
+
 // A new graph keeps what the canvas knows about the nodes it already has
 function keepState(previous: AnyNode[], next: AnyNode[]): AnyNode[] {
   const before = new Map(previous.map((n) => [n.id, n]));
@@ -663,6 +735,11 @@ function outType(graph: GraphView, node: string, handle: string | null): GraphPo
 // Only that the two types differ; every other rule is fw check's (§4.9)
 function wireProblem(graph: GraphView, c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }): string | null {
   if (!c.source || !c.target) return null;
+  if (c.source === WORLD_ID || c.target === WORLD_ID) {
+    if (c.source === c.target) return "the world is not bound to itself";
+    const [node, port, res] = c.source === WORLD_ID ? [c.target, c.targetHandle, c.sourceHandle] : [c.source, c.sourceHandle, c.targetHandle];
+    return port && res ? bindProblem(graph, node, port, res) : null;
+  }
   const from = outType(graph, c.source, c.sourceHandle ?? null);
   const to = graph.blocks.find((x) => x.id === c.target)?.inputs.find((p) => p.name === c.targetHandle);
   if (!from?.type || !to?.type || from.generic || to.generic || from.type === to.type) return null;
@@ -676,6 +753,7 @@ function endpointText(node: string, handle: string | null | undefined): string {
 }
 
 const GraphContext = createContext<GraphView | null>(null);
+const TargetContext = createContext<Target>("real");  // what the canvas shows: the robot, or the simulated world
 const SelectionContext = createContext<string[]>([]);  // the selected blocks
 const FIT = { maxZoom: 1 };
 const FIT_GROUP = { maxZoom: 1, padding: 0.25 };  // a group's tab: its pins' names are outside its outline
@@ -1178,11 +1256,12 @@ function EdgeHint({ at, lines }: { at: { x: number; y: number }; lines: string[]
 }
 
 // focus: a group's tab, which shows its blocks; else the graph's, with each group folded into one node (§4.3 groups)
-function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budget, fitNonce, run, live, params, forgetParamsResult }: { params: ParamsState; forgetParamsResult: () => void; graph: GraphView; focus: string | null; exposed: Record<string, string[]>; routes: Routes; problems: Problem[]; budget: ThreadBudget | null; fitNonce: number; run: RunView | null; live: Live }) {
+function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budget, fitNonce, run, live, params, forgetParamsResult, target }: { params: ParamsState; forgetParamsResult: () => void; graph: GraphView; focus: string | null; exposed: Record<string, string[]>; routes: Routes; problems: Problem[]; budget: ThreadBudget | null; fitNonce: number; run: RunView | null; live: Live; target: Target }) {
   const graph = useMemo(() => (focus === null ? foldGroups(full, exposed) : groupOnly(full, focus)!), [full, focus, exposed]);
   // In a group's tab, the ports its node shows: on the outline's sides, a line to each from its port
   const pins = useMemo(() => (focus === null ? null : groupPins(full, focus, exposed)), [full, focus, exposed]);
   const pinEdges = useMemo(() => (focus === null || !pins ? [] : toPinEdges(focus, pins)), [focus, pins]);
+  const bindEdges = useMemo(() => toBindingEdges(full, graph, target), [full, graph, target]);
   // A line drawn to a block that is now folded does not stand
   const routes = useMemo(() => {
     const owner = foldedInto(full);
@@ -1195,8 +1274,8 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
   // As a string, so that the edges are only touched when one starts dropping, not with each second's numbers
   const droppingKey = graph.edges.filter((e) => { const l = edgeLive(graph, e, live); return l !== null && dropsOf(l) > 0; }).map((e) => e.id).join("\n");
   const dropping = useMemo(() => new Set(droppingKey ? droppingKey.split("\n") : []), [droppingKey]);
-  const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>(toNodes(graph));
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([...toEdges(graph, index, dropping, routes), ...pinEdges]);
+  const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>(toNodes(graph, target));
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([...toEdges(graph, index, dropping, routes), ...pinEdges, ...bindEdges]);
   const nodePress = useNodePress();
   const [held, setHeld] = useState<string | null>(null);
   const [selectedBoxes, setSelectedBoxes] = useState<Set<string>>(new Set());
@@ -1221,18 +1300,23 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
     lastFit.current = fitNonce;
     refit.current = true;
   }
+  const lastTarget = useRef(target);  // the world node comes and goes with the target: all of it in view again
+  if (lastTarget.current !== target) {
+    lastTarget.current = target;
+    refit.current = true;
+  }
 
   useEffect(() => {
-    setNodes((previous) => keepState(previous, toNodes(graph)));
+    setNodes((previous) => keepState(previous, toNodes(graph, target)));
     setEdges((previous) => {
       const selected = new Set(previous.filter((e) => e.selected).map((e) => e.id));
-      return [...toEdges(graph, index, dropping, routes), ...pinEdges].map((e) => (selected.has(e.id) ? { ...e, selected: true } : e));
+      return [...toEdges(graph, index, dropping, routes), ...pinEdges, ...bindEdges].map((e) => (selected.has(e.id) ? { ...e, selected: true } : e));
     });
     if (refit.current) {
       refit.current = false;
       requestAnimationFrame(() => void flow.fitView(focus === null ? FIT : FIT_GROUP));
     }
-  }, [graph, routes, index, dropping, pinEdges, setNodes, setEdges, flow]);
+  }, [graph, routes, index, dropping, pinEdges, bindEdges, target, setNodes, setEdges, flow]);
 
   useEffect(() => {
     canvasMiddle = () => {
@@ -1259,7 +1343,13 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
     // A pin's line taken away: the port is no longer shown on the group's node
     const pinGone = all.filter((e) => isPinEdge(e.id));
     for (const e of pinGone) if (focus !== null) host.postMessage({ type: "expose", group: focus, port: (e.data as { port: string }).port, on: false });
-    const goneEdges = all.filter((e) => !isPinEdge(e.id));
+    // A binding's line taken away: the port is no longer bound to the world
+    const nodeGone = new Set(gone.map((n) => n.id));
+    for (const e of all.filter((x) => x.id.startsWith(SIM_EDGE))) {
+      const { node, port } = (e.data as { bind: { node: string; port: string } }).bind;
+      if (!nodeGone.has(node)) host.postMessage({ type: "bind", node, port, resource: null });
+    }
+    const goneEdges = all.filter((e) => !isPinEdge(e.id) && !e.id.startsWith(SIM_EDGE));
     if (gone.length === 0 && goneEdges.length === 0) return false;
     const nodeIds = new Set(gone.map((n) => n.id));
     host.postMessage({
@@ -1393,6 +1483,7 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
 
   return (
     <GraphContext.Provider value={graph}>
+    <TargetContext.Provider value={target}>
     <SelectionContext.Provider value={selectedBlocks}>
     <ProblemContext.Provider value={index}>
     <OverPortContext.Provider value={setOverPort}>
@@ -1421,14 +1512,26 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
             const port = isGroupId(c.source) ? `${c.target}.${c.targetHandle}` : `${c.source}.${c.sourceHandle}`;
             return host.postMessage({ type: "expose", group: focus, port, on: true });
           }
+          // To or from the world: the port is bound to the resource (its sim:)
+          if (c.source === WORLD_ID || c.target === WORLD_ID) {
+            const [node, handle, resource] = c.source === WORLD_ID ? [c.target, c.targetHandle, c.sourceHandle] : [c.source, c.sourceHandle, c.targetHandle];
+            if (!handle || !resource) return;
+            const [block, port] = isLoopId(node) ? [handle.slice(0, handle.indexOf(".")), handle.slice(handle.indexOf(".") + 1)] : [node, handle];
+            return host.postMessage({ type: "bind", node: block, port, resource });
+          }
           host.postMessage({ type: "connect", from: endpointText(c.source, c.sourceHandle), to: endpointText(c.target, c.targetHandle) });
         }}
         onConnectStart={() => {
           setHeld(null);
           setConnecting(true);
         }}
-        onConnectEnd={(_, state) => {
+        onConnectEnd={(event, state) => {
           setConnecting(false);
+          // A sensor of the world dropped where there is nothing: a block only in the world, bound to it
+          if (!state.toNode && state.fromNode?.id === WORLD_ID && state.fromHandle?.type === "target" && state.fromHandle.id && "clientX" in event) {
+            const at = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+            return host.postMessage({ type: "newSimBlock", resource: state.fromHandle.id, at: { ...at, box: boxAt(graphRef.current, nodesRef.current, at) } });
+          }
           if (state.isValid !== false || !state.toHandle || !state.fromHandle) return;
           const [src, dst] = state.fromHandle.type === "source" ? [state.fromHandle, state.toHandle] : [state.toHandle, state.fromHandle];
           setHeld(wireProblem(graphRef.current, { source: src.nodeId, sourceHandle: src.id, target: dst.nodeId, targetHandle: dst.id }));
@@ -1476,6 +1579,7 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
         <GlassControls fit={focus === null ? FIT : FIT_GROUP} />
         <Panel position="top-right" className="side">
           <div className="toolbar">
+          {focus === null && <TargetSwitch world={full.world !== null} target={target} />}
           {run && <RunButtons run={run} />}
           {run && <CrashList crashes={run.crashes} open={openList === "crashes"} toggle={() => setOpenList(openList === "crashes" ? null : "crashes")} />}
           <ParamsPanel state={params} open={openList === "params"} toggle={() => {
@@ -1515,6 +1619,7 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
           {layoutError && <div className="banner banner-error" id="layout-error">{layoutError}</div>}
           </div>
           {onlyBlock && <Details block={onlyBlock} />}
+          {onlyBlock && target === "sim" && <SimBinding block={onlyBlock} />}
           {onlyResource && <ResourceDetails resource={onlyResource} />}
           {(onlyGroup ?? onlyLoop) && <GroupDetails group={(onlyGroup ?? onlyLoop)!} />}
         </Panel>
@@ -1525,7 +1630,52 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
     </OverPortContext.Provider>
     </ProblemContext.Provider>
     </SelectionContext.Provider>
+    </TargetContext.Provider>
     </GraphContext.Provider>
+  );
+}
+
+// Real or sim: what the canvas shows and Run runs. A graph without sim: is connected to a world by picking its robot.
+function TargetSwitch({ world, target }: { world: boolean; target: Target }) {
+  if (!world)
+    return <button id="open-robot-tool" className="tool" title="Run this graph in a simulated world too: pick the robot's robot.yaml (sim: in the graph file)"
+                   onClick={() => host.postMessage({ type: "openRobot" })}>Sim…</button>;
+  const one = (t: Target, label: string, title: string) => (
+    <button id={`target-${t}`} className={`tool target${target === t ? " target-on" : ""}`} title={title} aria-pressed={target === t}
+            onClick={() => host.postMessage({ type: "setTarget", target: t })}>{label}</button>
+  );
+  return (
+    <span className="target-switch">
+      {one("real", "Real", "On the robot: the devices and drivers open their hardware")}
+      {one("sim", "Sim", "In the simulated world: devices and drivers bound to it are swapped for bridges, and Run runs with --target sim")}
+    </span>
+  );
+}
+
+// A device's or driver's ports and the world's resource each is bound to (its sim:)
+function SimBinding({ block }: { block: GraphBlock }) {
+  const graph = useContext(GraphContext);
+  if (!graph?.world || !block.simPorts || block.simPorts.length === 0) return null;
+  return (
+    <div id="details-sim" className="details">
+      <div className="details-name">Sim binding</div>
+      {block.simPorts.map((p) => {
+        const now = block.sim[p.port] ?? "";
+        const fit = bindable(graph, block, p.port).map((r) => r.name);
+        const choices = now && !fit.includes(now) ? [now, ...fit] : fit;
+        return (
+          <div className="stat-row" key={p.port}>
+            <span className="details-key">{p.port}</span>{" "}
+            <select data-sim-port={p.port} value={now} title={p.dir === "output" ? "the sensor it sends" : "the actuator it writes"}
+                    onChange={(e) => host.postMessage({ type: "bind", node: block.id, port: p.port, resource: e.target.value || null })}>
+              <option value="">— not bound</option>
+              {choices.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+            {choices.length === 0 && <span className="stat-note"> nothing in the robot fits: {p.wire || `${p.type} has no .msg form`}</span>}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -1593,6 +1743,7 @@ function App() {
   const [fileTaps, setFileTaps] = useState<FileTaps>({ taps: [], recording: [] });
   const [params, setParams] = useState<ParamsState>(NO_PARAMS);
   const [renameNow, setRenameNow] = useState<string | null>(null);
+  const [target, setTarget] = useState<Target>("real");
   const renaming = useMemo(() => ({ node: renameNow, taken: () => setRenameNow(null) }), [renameNow]);
   const manifestSeen = useRef(false);
   useEffect(() => setAsked((old) => settleAsked(old, live)), [live]);
@@ -1635,6 +1786,8 @@ function App() {
         setParams((before) => ({ ...before, groups: data.groups, failure: data.failure }));
       } else if (data.type === "paramsResult") {
         setParams((before) => ({ ...before, result: data.result }));
+      } else if (data.type === "target") {
+        setTarget(data.target);
       } else if (data.type === "renameNow") {
         setRenameNow(data.node);
       } else if (data.type === "liveGone") {
@@ -1678,7 +1831,7 @@ function App() {
               <TapContext.Provider value={tapControl}>
               <FileTapContext.Provider value={fileTaps}>
               <RenameContext.Provider value={renaming}>
-                <Canvas graph={graph} focus={FOCUS} exposed={exposed} routes={routes} problems={problems.problems} budget={problems.budget} fitNonce={fitNonce} run={run} live={live} params={params} forgetParamsResult={() => setParams((before) => ({ ...before, result: null }))} />
+                <Canvas graph={graph} focus={FOCUS} exposed={exposed} routes={routes} problems={problems.problems} budget={problems.budget} fitNonce={fitNonce} run={run} live={live} params={params} forgetParamsResult={() => setParams((before) => ({ ...before, result: null }))} target={target} />
               </RenameContext.Provider>
               </FileTapContext.Provider>
               </TapContext.Provider>

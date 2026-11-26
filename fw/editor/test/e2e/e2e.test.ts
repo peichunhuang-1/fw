@@ -267,3 +267,73 @@ suite("the real fw launch", () => {
     await until("no process left", containers, (c) => c.length === 0);
   });
 });
+
+// The simulated world on the canvas (plan isaac-sim D9): the world node from the robot's robot.yaml as fw check read it,
+// a port bound by a line to its resource, a line that would not stand refused with why, the details' binding, and the
+// real / sim switch
+const ROBOT = `fw_robot: 1
+name: rover
+sensors:
+  imu:    { kind: imu, frame: imu_link, rate: 200 }
+  joints: { kind: joint_state, joints: [fl, fr, rl, rr] }
+actuators:
+  wheels: { kind: joint_velocity, joints: [fl, fr, rl, rr] }
+truth: [base_link]
+`;
+const SIM_GRAPH = `version: 1
+ros_distro: humble
+sim: { robot: ../robots/rover }
+boxes:
+  ctl:
+    blocks:
+      act:    { algorithm: JsCmd }
+      wheels: { device: WheelJs }
+      imu:    { driver: imu_serial, sim: { imu: imu } }
+edges:
+  - act.out -> wheels.cmd
+`;
+
+suite("the simulated world on the canvas", () => {
+  suiteSetup(() => {
+    fs.mkdirSync(path.dirname(setupScript), { recursive: true });
+    fs.writeFileSync(setupScript, `export PATH="${process.env.FW_BIN_DIR}:$PATH"\nexport AMENT_PREFIX_PATH="${process.env.FW_TEST_SAMPLE}:$AMENT_PREFIX_PATH"\n`);
+    fs.mkdirSync(path.join(root, "robots", "rover"), { recursive: true });
+    fs.writeFileSync(path.join(root, "robots", "rover", "robot.yaml"), ROBOT);
+  });
+  teardown(() => vscode.commands.executeCommand("workbench.action.closeAllEditors"));
+
+  test("the world node, a binding drawn, one refused, one picked, and real again", async () => {
+    const { uri, session } = await open(SIM_GRAPH);
+    const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
+    await clickWhenThere(session, "#target-sim");
+    // imu, joints, wheels, truth/base_link: once fw check read the robot
+    await until("the world's resources", () => count(session, ".world .world-row"), (n) => n === 4);
+    await until("the imu's binding", () => count(session, ".react-flow__edge.edge-sim"), (n) => n === 1);
+    assert.equal(await count(session, ".block-bound"), 1);
+
+    // A device's output to a sensor of its type
+    await until("its ports", () => count(session, '[data-port="wheels.speeds"] .react-flow__handle'), (n) => n === 1);
+    await session.probe({ action: "drag", from: '[data-port="wheels.speeds"] .react-flow__handle', to: '[data-resource="joints"] .react-flow__handle' });
+    await until("the binding in the file", doc, (t) => t.includes("wheels: { device: WheelJs, sim: { speeds: joints } }"));
+    await until("its line", () => count(session, ".react-flow__edge.edge-sim"), (n) => n === 2);
+
+    // An IMU is no joint state: not drawn, and the hint says why
+    const before = doc();
+    await session.probe({ action: "drag", from: '[data-port="imu.imu"] .react-flow__handle', to: '[data-resource="joints"] .react-flow__handle' });
+    const hint = await until("why not", () => session.probe({ action: "text", selector: ".wire-hint" }), (t) => typeof t === "string" && t.length > 0);
+    assert.match(String(hint), /imu\.imu is sensor_msgs\/msg\/Imu, and joints is sensor_msgs\/msg\/JointState/);
+    assert.equal(doc(), before);
+
+    // The details: the written input to the actuator, from what fits
+    await session.probe({ action: "click", selector: '.react-flow__node[data-id="wheels"] .block-name' });
+    await until("the binding's choice", () => count(session, '#details-sim select[data-sim-port="cmd"]'), (n) => n === 1);
+    assert.deepEqual(await session.probe({ action: "texts", selector: '#details-sim select[data-sim-port="cmd"] option' }), ["— not bound", "wheels"]);
+    await session.probe({ action: "select", selector: '#details-sim select[data-sim-port="cmd"]', value: "wheels" });
+    await until("both in the file", doc, (t) => t.includes("sim: { speeds: joints, cmd: wheels }"));
+
+    // Real: no world, no bindings drawn
+    await clickWhenThere(session, "#target-real");
+    await until("the world gone", () => count(session, ".world"), (n) => n === 0);
+    assert.equal(await count(session, ".react-flow__edge.edge-sim"), 0);
+  });
+});

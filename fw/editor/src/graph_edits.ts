@@ -212,8 +212,8 @@ export function rosBoundOf(text: string, name: string): RosBound | null {
   return { topics, service };
 }
 
-// Sets `key` in the block's `topics` or `service` map: in place if it is there, added if not. Only those lines change.
-export function setRosKey(text: string, name: string, map: "topics" | "service", key: string, value: string): EditResult {
+// Sets `key` in the block's `topics`, `service` or `sim` map: in place if it is there, added if not. Only those lines change.
+export function setRosKey(text: string, name: string, map: "topics" | "service" | "sim", key: string, value: string): EditResult {
   const p = parse(text);
   if ("error" in p) return { error: p.error! };
   const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);
@@ -276,6 +276,47 @@ export function addResource(text: string, box: string | null, name: string, valu
   const inBox = newBox ? boxForNew(p.root!, box!) : boxToUse(p.root!, box);
   if (typeof inBox !== "string") return inBox;
   return placed(text, p.root!, ["boxes", inBox, "resources"], `${name}: { ${value} }`);
+}
+
+// ---- The simulated world (sim-protocol.md, plan isaac-sim D9) ----
+
+// A port of a block bound to one of the robot's resources, in the block's sim: (resource null: unbound; sim: goes
+// with its last binding). Only those lines change.
+export function setSimBinding(text: string, name: string, port: string, resource: string | null): EditResult {
+  if (resource !== null) return setRosKey(text, name, "sim", port, resource);
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);
+  const inner = d && isMap(d.pair.value) ? pairOf(d.pair.value, "sim") : undefined;
+  if (!inner || !isMap(inner.value) || !pairOf(inner.value, port)) return { text };
+  if (inner.value.items.length === 1) return dropBlockKeys(text, name, ["sim"]);
+  return { text: apply(text, dropItems(text, inner.value, inner.key, (i) => keyOf(i as Pair) === port)) };
+}
+
+// A block only in the world (targets: [sim]), with one output bound to a resource: ground truth, say
+export function addSimBlock(text: string, box: string | null, name: string, port: string, resource: string): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  if (declared(p.root!).some((d) => keyOf(d.pair) === name)) return { error: `'${name}' is already in this graph` };
+  const inBox = boxToUse(p.root!, box);
+  if (typeof inBox !== "string") return inBox;
+  return placed(text, p.root!, ["boxes", inBox, "blocks"], `${name}: { sim: { ${port}: ${scalarText(resource, true)} }, targets: [sim] }`);
+}
+
+// The robot the graph drives in the world: the top-level sim:'s robot, which sim: comes with if it is not there
+export function setWorldRobot(text: string, robot: string): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const sim = pairOf(p.root, "sim");
+  if (sim && !isEmptyValue(sim.value) && !isMap(sim.value)) return { error: "sim: is not a map: change it in the text" };
+  const at = isMap(sim?.value) ? pairOf(sim.value, "robot") : undefined;
+  const flow = isMap(sim?.value) && sim.value.flow === true;
+  if (at && isScalar(at.value)) {
+    const [start, end] = (at.value as unknown as Located).range;
+    return { text: apply(text, [[start, end, scalarText(robot, flow)]]) };
+  }
+  if (at) return { error: "sim.robot is not a single value: change it in the text" };
+  return placed(text, p.root, ["sim"], `robot: ${scalarText(robot, flow)}`);
 }
 
 // Written so that YAML reads it back as the same text, in a list on lines of its own or between [ ]

@@ -135,4 +135,21 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
 
 ## 在編輯器裡
 
-尚未支援。預計加入：在畫布上把埠綁到世界的資源、一個代表世界的節點，以及 real / sim 的切換。
+圖的工具列有 **Real | Sim** 切換，決定畫布顯示哪個 target，也決定 **Run** 怎麼執行（Sim 時是 `fw launch --target sim`）。圖還沒有 `sim:` 時，工具列只有 **Sim…**：選機器人的 `robot.yaml`，編輯器就在圖檔最外層寫入 `sim: { robot: <相對路徑> }`，並切到 Sim。
+
+切到 Sim 時：
+
+- 畫布右側多一個 **world** 節點，列出機器人的感測器與致動器（`fw check` 讀過 `robot.yaml` 之後才會出現）。節點上的 **Open robot…** 可以換一個 `robot.yaml`。
+- 每個綁定畫成一條綠色虛線：輸出接到感測器，致動器接到 device 的寫入輸入。有 `sim:` 的 block 標上 **sim**，表示它在這個 target 下會換成 bridge。
+- 從 device 或 driver 的埠拖到 world 的資源，就寫入它的 `sim:`；刪掉那條線就拿掉綁定，最後一個拿掉時 `sim:` 也一起拿掉。方向或型別不合的線放不下去，提示會說明原因，例如：
+
+  ```text
+  imu.imu is sensor_msgs/msg/Imu, and joints is sensor_msgs/msg/JointState
+  ```
+
+  原生型別缺 `.msg` 形式或 TypeAdapter 時，提示也會列出要註冊的 C++ 型別。
+- 選取 device 或 driver 時，詳情面板有 **Sim binding**：每個可綁定的埠一個下拉選單，只列出合適的資源。
+- 從 world 的感測器拖到畫布的空白處，會建立一個只存在於世界的 block（`targets: [sim]`），它的一個輸出綁到該感測器，例如 ground truth。
+- 只存在於另一個 target 的 block 顯示為淡色。
+
+world 節點的位置和其他節點一樣存在 layout 檔。

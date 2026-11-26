@@ -1,11 +1,12 @@
 // The graph file as the canvas shows it. This is not a second parser: anything fw check would reject is shown as
 // far as it makes sense or left out, and fw check says what is wrong (§4.9).
 import { parseDocument } from "yaml";
-import type { TreeInfo } from "./check";
+import type { SimInfo, TreeInfo } from "./check";
 import type { Positions } from "./layout";
 import { FILE_RESOURCE } from "./manifest";
 import type { Manifest, ManifestBlock } from "./manifest";
-import type { GraphBlock, GraphEdge, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, PortRole } from "./protocol";
+import { WORLD_ID } from "./protocol";
+import type { GraphBlock, GraphEdge, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, GraphWorld, PortRole, Target } from "./protocol";
 
 const KINDS = ["algorithm", "driver", "device", "ros", "transport", "tree"];
 export const TREE_STATUS = "fw/BtStatus";  // what a behavior block's built-in status output carries (§4.13)
@@ -85,8 +86,38 @@ function watchdogsOf(m: ManifestBlock | undefined, graph: unknown): { port: stri
   return [...out].map(([port, time]) => ({ port, time }));
 }
 
+// A block's sim: as the file writes it: port -> resource (plan isaac-sim D9)
+function simOf(b: unknown): Record<string, string> {
+  const m = isMap(b) && isMap(b.sim) ? b.sim : {};
+  return Object.fromEntries(Object.entries(m).flatMap(([k, v]) => (typeof v === "string" ? [[k, v]] : [])));
+}
+
+function targetsOf(b: unknown): Target[] | null {
+  if (!isMap(b) || !Array.isArray(b.targets)) return null;
+  return b.targets.filter((t): t is Target => t === "real" || t === "sim");
+}
+
+// The top-level sim: and what fw check read of its robot.yaml
+function worldOf(root: Record<string, unknown>, sim: SimInfo | null): GraphWorld | null {
+  const s = root.sim;
+  if (!isMap(s)) return null;
+  const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
+  return {
+    id: WORLD_ID,
+    robot: str(s.robot) ?? "",
+    name: sim?.name ?? null,
+    instance: str(s.instance),
+    mode: str(s.mode) ?? "realtime",
+    resources: sim?.resources ?? null,
+    x: 0,
+    y: 0,
+  };
+}
+
 // trees: the tree files fw check read (K5); a behavior block whose file is not among them has no ports yet
-export function parseGraph(text: string, manifest: Manifest | null = null, layout: Positions = {}, trees: TreeInfo[] = []): ParsedGraph {
+// sim: what fw check read of the world (its robot.yaml) and of the ports a binding may name
+export function parseGraph(text: string, manifest: Manifest | null = null, layout: Positions = {}, trees: TreeInfo[] = [],
+                           sim: SimInfo | null = null): ParsedGraph {
   const doc = parseDocument(text);
   if (doc.errors.length > 0) return { graph: null, error: doc.errors[0].message };
   let root: unknown;
@@ -120,6 +151,14 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
       const tree = kind === "tree" ? trees.find((t) => t.path === type) : undefined;
       const inManifest = kind === "tree" ? undefined : manifest?.blocks.get(type);
       const set = isMap(b) && typeof b.threads === "number" ? b.threads : null;
+      const bindings = simOf(b);
+      // A block only in the world names no kind: its ports are its bindings, with the world's types
+      const simOnly = kind === undefined && Object.keys(bindings).length > 0 ? {
+        inputs: [],
+        outputs: Object.entries(bindings).map(([port, res]): GraphPort => ({
+          name: port, role: "output", type: sim?.resources.find((r) => r.name === res)?.type ?? null, trigger: null, generic: false, unknown: false,
+        })),
+      } : null;
       blocks.set(name, {
         id: name,
         label: name,
@@ -129,7 +168,7 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
         source: inManifest?.source ? { ...inManifest.source, package: inManifest.package } : null,
         // Transports and trees are not blocks a package registers, and with no manifest nothing can be said
         missing: manifest !== null && kind !== undefined && kind !== "transport" && kind !== "tree" && !inManifest,
-        ...(kind === "tree" ? treePortsOf(tree) : portsOf(inManifest)),
+        ...(simOnly ?? (kind === "tree" ? treePortsOf(tree) : portsOf(inManifest))),
         handlers: (inManifest?.handlers ?? []).map((h) => ({
           name: h.name, kind: h.kind, triggers: h.triggers, uses: h.uses, emits: h.emits, calls: h.calls, resources: h.resources,
           emergency: h.emergency === true,
@@ -144,6 +183,9 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
         watchdogs: kind === "algorithm" && (inManifest?.handlers ?? []).some((h) => h.kind === "safe_stop")
           ? watchdogsOf(inManifest, isMap(b) ? b.watchdog : undefined) : [],
         actuate: isMap(b) && typeof b.actuate === "boolean" ? b.actuate : null,
+        sim: bindings,
+        targets: targetsOf(b),
+        simPorts: sim?.ports[name] ?? null,
         x: 0,
         y: 0,
       });
@@ -198,15 +240,31 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
     groups.push({ id, period: asText(g.period), blocks: members, jitterWarn: asText(g.jitter_warn), rtPriority: int(g.rt_priority), cpu: int(g.cpu) });
   }
 
-  const graph: GraphView = { boxes: boxNames, blocks: [...blocks.values()], resources: [...resources.values()], uris: [...uris.values()], edges, groups };
+  const graph: GraphView = { boxes: boxNames, blocks: [...blocks.values()], resources: [...resources.values()], uris: [...uris.values()], edges, groups,
+                             world: worldOf(root as Record<string, unknown>, sim) };
   placeNodes(graph, layout);
+  placeWorld(graph, layout);
   return { graph, error: null };
 }
 
 export function positionsOf(graph: GraphView): Positions {
   const out: Positions = {};
-  for (const n of [...graph.blocks, ...graph.resources, ...graph.uris]) out[n.id] = { x: n.x, y: n.y };
+  for (const n of [...graph.blocks, ...graph.resources, ...graph.uris, ...(graph.world ? [graph.world] : [])]) out[n.id] = { x: n.x, y: n.y };
   return out;
+}
+
+// The world node: where the layout file has it, else a column right of everything, at the top
+function placeWorld(graph: GraphView, layout: Positions) {
+  const w = graph.world;
+  if (!w) return;
+  if (layout[w.id]) {
+    w.x = layout[w.id].x;
+    w.y = layout[w.id].y;
+    return;
+  }
+  const all = [...graph.blocks, ...graph.resources, ...graph.uris];
+  w.x = all.length > 0 ? Math.max(...all.map((n) => n.x)) + COLUMN : 0;
+  w.y = all.length > 0 ? Math.min(...all.map((n) => n.y)) : 0;
 }
 
 function addPort(ports: GraphPort[], name: string, role: PortRole, manifestKnowsBlock: boolean) {

@@ -85,6 +85,24 @@ r = subprocess.run([fw, "check", bad], capture_output=True, text=True, env=env)
 check(r.returncode == 1 and "sim target: 'imu.imu' has the type 'sensor_msgs/msg/Imu' (.msg form sensor_msgs/msg/Imu) and "
       "the world's 'joints' is sensor_msgs/msg/JointState" in r.stderr, "fw check, wrong type: %d %s" % (r.returncode, r.stderr))
 
+# fw check --json: the world for the editor's world node (the robot's resources) and the ports a binding may name
+r = subprocess.run([fw, "check", "--json", graph], capture_output=True, text=True, env=env)
+sim = json.loads(r.stdout).get("sim") if r.stdout else None
+check(sim is not None and sim["name"] == "rover" and sim["mode"] == "realtime" and
+      sim["robot"] == os.path.join(robot, "robot.yaml"), "fw check --json: the world: %s %s" % (r.stdout[-800:], r.stderr))
+if sim:
+    res = {x["name"]: x for x in sim["resources"]}
+    check(res.get("imu", {}).get("type") == "sensor_msgs/msg/Imu" and res.get("wheels", {}).get("actuator") is True and
+          "truth/base_link" in res, "fw check --json: the robot's resources: %s" % sim["resources"])
+    ports = {(b, p["port"]): p for b, ps in sim["ports"].items() for p in ps}
+    check(ports.get(("wheels", "cmd"), {}).get("dir") == "input" and
+          ports.get(("wheels", "speeds"), {}).get("wire") == "sensor_msgs/msg/JointState" and
+          ports.get(("imu", "imu"), {}).get("dir") == "output" and "act" not in sim["ports"] and "truth" not in sim["ports"],
+          "fw check --json: the ports a binding may name: %s" % sim["ports"])
+open(bad, "w").write(open(graph).read().replace("sim: { robot: %s }" % robot, ""))
+r = subprocess.run([fw, "check", "--json", bad], capture_output=True, text=True, env=env)
+check(r.stdout and json.loads(r.stdout).get("sim", 0) is None, "fw check --json: no sim: %s" % r.stdout[-300:])
+
 # fw launch --target sim: the launch arguments
 r = subprocess.run([fw, "launch", graph, "--target", "sim", "--instance", "r1", "--no-run"], capture_output=True, text=True, env=env)
 launch = os.path.join(project, "graphs", "rover.launch.py")

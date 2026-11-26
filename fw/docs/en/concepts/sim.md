@@ -135,4 +135,21 @@ The world is the only clock. `PERIOD`, groups, `WATCHDOG` and `input_timeout` al
 
 ## In the editor
 
-Not yet: binding ports to the world's resources on the canvas, a world node, and a real / sim switch are planned.
+The graph's toolbar has a **Real | Sim** switch. It chooses which target the canvas shows, and how **Run** runs (`fw launch --target sim` under Sim). A graph without `sim:` has **Sim…** instead: pick the robot's `robot.yaml`, and the editor writes `sim: { robot: <relative path> }` at the top of the graph file and switches to Sim.
+
+Under Sim:
+
+- A **world** node on the right lists the robot's sensors and actuators, once `fw check` has read its `robot.yaml`. Its **Open robot…** picks another `robot.yaml`.
+- Each binding is a dotted green line: from an output into a sensor, or from an actuator to a device's written input. A block with `sim:` is marked **sim**: under this target it is swapped for a bridge.
+- Dragging a device's or driver's port onto a resource of the world writes its `sim:`. Deleting the line takes the binding out, and `sim:` goes with the last one. A line whose direction or type does not fit is not drawn, and the hint says why:
+
+  ```text
+  imu.imu is sensor_msgs/msg/Imu, and joints is sensor_msgs/msg/JointState
+  ```
+
+  For a native type without a `.msg` form or a TypeAdapter, the hint also names the C++ type to register.
+- With a device or driver selected, the details have **Sim binding**: a choice for each port that may be bound, listing only the resources that fit.
+- Dragging a sensor of the world onto empty canvas makes a block only in the world (`targets: [sim]`), with one output bound to it: ground truth, say.
+- A block only in the other target is shown faint.
+
+The world node's place is kept in the layout file, like every other node's.
