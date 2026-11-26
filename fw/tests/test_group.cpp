@@ -311,6 +311,7 @@ TEST_CASE(a_cycle_reads_computes_and_writes_in_order_on_the_group_thread) {
     const auto* gs = group(s, "arm_loop");
     CHECK(gs && gs->cycles == static_cast<std::uint64_t>(n) && gs->period == fw::Duration(10ms));
     CHECK(gs && gs->start_delay.count == gs->cycles && gs->aborted == 0);
+    CHECK(gs && gs->longest_gap >= fw::Duration(5ms));  // about a period between cycle starts
     c.shutdown();
 }
 
@@ -402,6 +403,7 @@ TEST_CASE(the_group_waits_for_a_resource_held_outside) {
     const auto s = c.stats();
     const auto* gs = group(s, "arm_loop");
     CHECK(gs && (gs->late_starts > 0 || gs->overruns > 0 || gs->skipped > 0));  // the wait shows in its timing
+    CHECK(gs && gs->longest_gap >= fw::Duration(15ms));  // and in the gap between two cycle starts (held 30 ms)
     c.shutdown();
 }
 

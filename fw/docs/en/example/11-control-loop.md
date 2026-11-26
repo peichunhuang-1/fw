@@ -170,7 +170,8 @@ The group has a thread of its own, and the box `drive` a worker (for `estop` and
 
 Press **Run**. All five boxes show `active`.
 
-- Click the `drive_loop` node: the details panel lists its cycles (about 100 more each second), the periods it missed, and its start delays and cycle times; the node shows `late …` (the p95 start delay) and its overruns. When this machine is busy, the start delay grows; past 10% of the period (`jitter_warn`'s default) the terminal shows `group 'drive_loop': a cycle started … late`, at most once a second, and the node turns the warning colour.
+- Click the `drive_loop` node: the details panel lists its cycles (about 100 more each second), the periods it missed, its start delays and cycle times, and the longest gap between two cycle starts; the node shows `late …` (the p95 start delay) and its overruns. When this machine is busy, the start delay grows; past 10% of the period (`jitter_warn`'s default) the terminal shows `group 'drive_loop': a cycle started … late`, at most once a second, and the node turns the warning colour.
+- On a busy machine (a build running alongside, or a VM), the longest gap can exceed `motors`' watchdog (50ms): `motors` then `SAFE_STOP(watchdog)`s once, and recovers at the next command. That is what the watchdog is for; on the robot, give `drive_loop` an `rt_priority` ([Jitter and overruns](../concepts/control-loop.md#jitter-and-overruns)).
 
   ![drive_loop running: the details panel lists its cycles, missed periods, start delays and cycle times](../../img/ui-run-group.png)
 - Double-click `drive_loop` to open its tab, and click `motors`: the details panel lists `watchdog cmd 50ms` and `emergency estop`, and while it runs `safe stops: none`; click `wheels`: it shows `opened`, and how many writes and reads it did.

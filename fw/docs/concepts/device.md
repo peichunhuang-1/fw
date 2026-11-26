@@ -150,6 +150,8 @@ edges:
 motors: { algorithm: WheelMotors, watchdog: { cmd: 100ms } }
 ```
 
+時間的選擇：watchdog 是為了命令來源停了、斷了的時候讓馬達停下，所以至少要是命令週期的數倍（例如 group 週期的 5 倍以上），而且要大於這台機器上可能的排程停頓。致動者在 group 裡時，比對 group 詳情面板的**最長間隔**：它超過 watchdog 的時間，watchdog 就會觸發。一般排程、CPU 忙碌的機器上（包含 VM），偶爾觸發是預期中的行為，下一筆命令就恢復；要避免它，請給 group 設 `rt_priority`，或把時間放寬（[抖動與超時](control-loop.md#抖動與超時)）。
+
 ## 寫入與讀取
 
 - 送到 device 寫通道的值在**送出端的執行緒上當場寫入**：致動者的處理函式返回、輸出送出時，device 的函式就被呼叫，完成後才繼續。在 group 裡，寫入因此發生在同一個週期之內，順序是確定的

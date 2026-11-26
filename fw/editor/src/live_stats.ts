@@ -21,7 +21,7 @@ export interface BoxStatsJson {
   actuators?: { block: string; latched: boolean; safe_stops: Record<string, number>; latched_commands: number; watchdog_trips: number }[];
   devices?: { block: string; drives: boolean; writes: number; write_errors: number; reads: number; read_errors: number; suppressed: number }[];
   // control-loop groups (§4.3 groups); none from an fw before them
-  groups?: { name: string; period_ns: number; cycles: number; late_starts: number; overruns: number; skipped: number; aborted: number; start_delay: Latency; cycle_time: Latency }[];
+  groups?: { name: string; period_ns: number; cycles: number; late_starts: number; overruns: number; skipped: number; aborted: number; start_delay: Latency; cycle_time: Latency; longest_gap_ns?: number }[];
 }
 
 export interface LiveSample {

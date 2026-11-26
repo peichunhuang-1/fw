@@ -48,12 +48,16 @@ edges:
 
 ## Jitter and overruns
 
-Each cycle measures two things, kept in the statistics' `groups` and shown on the group's node on the canvas and in its details panel:
+Each cycle measures the following, kept in the statistics' `groups` and shown on the group's node on the canvas and in its details panel:
 
-- **Start delay**: how much later than planned the cycle started; beyond `jitter_warn × period` it counts as a `late_start` and is warned about
+- **Start delay**: how much later than planned the cycle really started (once its thread was scheduled); beyond `jitter_warn × period` it counts as a `late_start` and is warned about
 - **Cycle time**: how long the whole cycle took; beyond `period` it counts as an `overrun` and is warned about
+- **Missed periods** (`skipped`): the periods skipped because the group fell more than a period behind, counted over the whole run
+- **Longest gap** (`longest_gap`): the longest time from one cycle's start to the next, pauses that skipped periods included. This is what a group's actuator's `WATCHDOG` sees: when the longest gap exceeds the watchdog's time, it trips
 
-Each kind of warning comes at most once a second, and health does not change. Nothing is measured on a simulated clock (during a `lossless` replay the clock stands still, so the delay means nothing).
+Each kind of warning comes at most once a second, and health does not change.
+
+Missed periods almost always come from the thread being woken late, not from members computing too long (the cycle time stays short). When the machine's CPUs are all busy, a group with normal scheduling can be held back for tens of milliseconds: on a 16-core Linux machine with 32 busy loops, a 10ms group missed 6 periods in about 30 seconds, its worst start 43.6ms late; with `rt_priority: 80` the worst was 0.015ms and none was missed. Give a control loop an `rt_priority`. In a VM (Docker Desktop on macOS, say) the host can pause the whole vCPU, which `rt_priority` cannot prevent. Nothing is measured on a simulated clock (during a `lossless` replay the clock stands still, so the delay means nothing).
 
 ## In the editor
 

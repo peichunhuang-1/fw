@@ -150,6 +150,8 @@ The `SAFE_STOP` function is `void fn([fw::Context&,] fw::StopReason why, <the pa
 motors: { algorithm: WheelMotors, watchdog: { cmd: 100ms } }
 ```
 
+Choosing the time: a watchdog stops the motors when the commands' source stops or is cut off, so make it several times the command period (say, at least 5 times the group's period), and longer than the scheduling pauses this machine can have. For an actuator in a group, compare it with the **longest gap** in the group's details panel: when that exceeds the watchdog's time, the watchdog trips. On a busy machine with normal scheduling (a VM included), an occasional trip is expected, and the next command recovers it; to avoid it, give the group an `rt_priority`, or allow more time ([Jitter and overruns](control-loop.md#jitter-and-overruns)).
+
 ## Writes and reads
 
 - A value sent to a device's write channel is **written at once, on the sender's thread**: when the actuator's handler returns and its outputs are sent, the device's function is called, and the sender goes on once it is done. In a group the write therefore happens within the same cycle, in a fixed order

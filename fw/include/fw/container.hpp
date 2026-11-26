@@ -434,7 +434,8 @@ struct DeviceStats {
 };
 
 // Control-loop groups (§4.3 groups), since configure. start_delay: how late each cycle started on the ROS clock;
-// cycle_time: how long it ran (real time). Neither is measured on a simulated clock.
+// cycle_time: how long it ran (real time); longest_gap: the longest time from one cycle's start to the next, which
+// also holds a pause that skipped periods (compare it with an actuator's WATCHDOG). None is measured on a simulated clock.
 struct GroupStats {
     std::string name;
     Duration period{};
@@ -445,6 +446,7 @@ struct GroupStats {
     std::uint64_t aborted = 0;      // cycles cut short by a member that threw
     LatencyStats start_delay;
     LatencyStats cycle_time;
+    Duration longest_gap{};
 };
 
 // Call connections (§4.3): every call ends in exactly one of ok / failed / timeout / unavailable / busy /

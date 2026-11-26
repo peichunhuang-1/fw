@@ -479,6 +479,7 @@ function GroupDetails({ group }: { group: GraphGroup }) {
           <div className="stat-row">{live.cycles} cycles, {live.skipped} periods missed, {live.aborted} cut short</div>
           {live.start_delay.count > 0 && <div className="stat-note">late start: p95 {formatNs(live.start_delay.p95_ns)}, max {formatNs(live.start_delay.max_ns)} ({live.late_starts} past jitter_warn)</div>}
           {live.cycle_time.count > 0 && <div className="stat-note">cycle: mean {formatNs(live.cycle_time.mean_ns)}, max {formatNs(live.cycle_time.max_ns)} ({live.overruns} over the period)</div>}
+          {!!live.longest_gap_ns && <div className="stat-note" title="From one cycle's start to the next, pauses that skipped periods included; an actuator's WATCHDOG on a member stops it when this exceeds its time">longest gap between cycles: {formatNs(live.longest_gap_ns)}</div>}
         </div>
       )}
       <button id="remove-group" className="tool" title="Its blocks stay" onClick={() => host.postMessage({ type: "remove", nodes: [], edges: [], boxes: [], groups: [group.id] })}>Remove group</button>

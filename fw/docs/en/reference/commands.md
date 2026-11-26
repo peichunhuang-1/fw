@@ -6,9 +6,10 @@
 fw new <name> [--path <dir>]                    creates a project
 fw docs [--path]                                the documentation folder of this fw version
 fw skill [--update]                             the Claude Code skill of this fw version; --update writes it to the project
-fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition
-            [--input p=T[:trigger|latest|sync]] [--output p=T] [--inout p=T]
+fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condition
+            [--input p=T[:trigger|latest|sync]] [--output p=T[:device]] [--inout p=T]
             [--resource p=T[:read|write]] [--period <n>ns|us|ms|s] [--class]
+            [--emergency p=T] [--watchdog p=<n>ns|us|ms|s]
 fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]]
 fw types [--json]                               the types ports can have
 fw manifest                                     lists every block (JSON)

@@ -170,7 +170,8 @@ group 有一條自己的執行緒，`drive` 框還有一個 worker（處理 `est
 
 按 **Run**。五個框都顯示 `active`。
 
-- 點 `drive_loop` 節點，詳情面板列出週期數（每秒增加約 100）、錯過的週期數，以及起始延遲與執行時間；節點上也顯示 `late …`（p95 的起始延遲）與超時次數。這台機器很忙時起始延遲會變大，超過週期的 10%（`jitter_warn` 的預設）時，終端機會出現 `group 'drive_loop': a cycle started … late` 的警告，每秒最多一則，節點也變成警告色。
+- 點 `drive_loop` 節點，詳情面板列出週期數（每秒增加約 100）、錯過的週期數、起始延遲、執行時間，以及兩次週期開始之間的最長間隔；節點上也顯示 `late …`（p95 的起始延遲）與超時次數。這台機器很忙時起始延遲會變大，超過週期的 10%（`jitter_warn` 的預設）時，終端機會出現 `group 'drive_loop': a cycle started … late` 的警告，每秒最多一則，節點也變成警告色。
+- 機器很忙（例如同時建置，或在 VM 裡執行）時，最長間隔可能超過 `motors` 的 watchdog（50ms），`motors` 就會 `SAFE_STOP(watchdog)` 一次，下一筆命令時恢復。這是 watchdog 的用途；實機上請給 `drive_loop` 設 `rt_priority`（[抖動與超時](../concepts/control-loop.md#抖動與超時)）。
 
   ![執行中的 drive_loop：詳情面板列出週期數、錯過的週期、起始延遲與執行時間](../img/ui-run-group.png)
 - 雙擊 `drive_loop` 開啟它的分頁，點 `motors`：詳情面板列出 `watchdog cmd 50ms`、`emergency estop`，執行中顯示 `safe stops: none`；點 `wheels`：顯示 `opened`，以及寫入與讀取的次數。

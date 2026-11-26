@@ -153,9 +153,27 @@ M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 bloc
 - 起始延遲的最大值（28.6ms）小於錯過 6 個週期所需的停頓，推測跳過週期之後的那次延遲是相對於調整後的時點計算的，停頓本身沒有反映在 `late start` 裡。
 
 待查：
-- [ ] 在 Linux 主機（非 Docker Desktop）以相同的圖長時間執行，確認錯過週期是否只出現在 VM 上；並試 `rt_priority` 與 `cpu`。
-- [ ] 確認 `late start` 是否漏記造成跳過週期的那次停頓；若是，詳情面板應另外顯示最長的停頓，否則看不出錯過週期的原因。
-- [ ] 文件（`concepts/device.md` 的 watchdog、教學第 11 步）是否要建議 watchdog 至少為 group 週期的數倍，並說明在非即時環境中偶爾觸發屬預期行為。
+- [x] 在 Linux 主機（非 Docker Desktop）以相同的圖長時間執行，確認錯過週期是否只出現在 VM 上；並試 `rt_priority` 與 `cpu`。
+  - 2026-11-26 結果：Linux 主機（16 核）的 Docker，只跑 `drive` 框（`fw_container --box drive`），每次約 30 秒、3000 週期，`group_loop` 與 `check_watchdogs` 加上暫時的記錄（未提交）。不是 VM 才有，而是 CPU 滿載時一般排程才有；`rt_priority` 完全消除：
+
+    | 負載（16 核） | 排程 | 錯過的週期 | 起始延遲 max | watchdog |
+    |---|---|---|---|---|
+    | 無 | 一般 | 0 | 1.1 ms | 0 |
+    | 8 個忙迴圈 | 一般 | 0 | 0.07 ms | 0 |
+    | 16 個忙迴圈 | 一般 | 0 | 8.6 ms | 0 |
+    | 32 個忙迴圈 | 一般 | **6** | 43.6 ms | **觸發 1 次**（`cmd` 間隔 50.07 ms） |
+    | 32 個忙迴圈 | `rt_priority: 80` | 0 | 0.015 ms | 0 |
+    | 32 個忙迴圈 | `rt_priority: 80`、`cpu: 3` | 0 | 0.010 ms | 0 |
+
+    32 個忙迴圈時的 watchdog：一次 43.6 ms 的晚喚醒，加上前一週期的 10 ms，`cmd` 間隔 50.07 ms，超過 50 ms；這次停頓有記在起始延遲裡。Docker Desktop 的 vCPU 被主機搶走時，VM 內的 `rt_priority` 幫不上忙，未在 Mac 上驗證。
+- [x] 確認 `late start` 是否漏記造成跳過週期的那次停頓；若是，詳情面板應另外顯示最長的停頓，否則看不出錯過週期的原因。
+  - 2026-11-26 結果：**有兩段會漏記**，滿載時實測各漏 5–6 ms：
+    1. 讀時鐘（`now_ros`）之後、`t0` 之前（`lk.unlock()`）：停頓既不算起始延遲，也不算執行時間；`run_cycle` 拿到的 stamp 也是停頓前的時間。
+    2. 算完執行時間（`took`）之後、讀 `after` 之前：停頓會使週期被跳過，但下一週期的延遲是相對於跳過後的 `next` 計算，所以看不到。
+  - 一個「錯過的週期」計數是整次執行的累計，可能來自多次較短的停頓（例：三次 20–28 ms 各跳 2 個），所以「錯過 6 個但起始延遲 max 只有 28.6 ms」本身不矛盾；但 Mac 第 1 次 watchdog 觸發（`cmd` 間隔 > 50 ms，起始延遲 max 28.6 ms、執行時間 max 3.7 ms）至少有約 10 ms 落在上述兩段。
+  - 已修正（2026-11-26）：起始延遲改在 unlock 之後讀時鐘（同時作為 `run_cycle` 的 stamp）；group 另記 `longest_gap`（兩次週期開始之間的最長間隔，ROS 時鐘），統計與詳情面板顯示它，與 watchdog 的時間直接可比。
+- [x] 文件（`concepts/device.md` 的 watchdog、教學第 11 步）是否要建議 watchdog 至少為 group 週期的數倍，並說明在非即時環境中偶爾觸發屬預期行為。
+  - 2026-11-26：`concepts/device.md` 的 Watchdog（至少 group 週期的 5 倍、比對最長間隔、偶爾觸發屬預期、`rt_priority`）、`concepts/control-loop.md` 的抖動與超時（四項量測、滿載實測、VM 的限制）、教學第 11 步，中英文皆改。
 
 ## TODO：編輯器的參數修改表單
 - [ ] 依 manifest 的 `FW_PARAMS` schema 在編輯器產生參數表單（§4.8）；M6 只有未儲存變更面板，改值用 `fw params set`

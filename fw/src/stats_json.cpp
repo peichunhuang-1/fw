@@ -134,7 +134,8 @@ std::string stats_json(const BoxStats& b) {
     o.raw("groups", list(b.groups, [](const GroupStats& g) {  // §4.3 groups
         return Obj().str("name", g.name).ns("period", g.period).num("cycles", g.cycles).num("late_starts", g.late_starts)
             .num("overruns", g.overruns).num("skipped", g.skipped).num("aborted", g.aborted)
-            .raw("start_delay", latency(g.start_delay)).raw("cycle_time", latency(g.cycle_time)).done();
+            .raw("start_delay", latency(g.start_delay)).raw("cycle_time", latency(g.cycle_time))
+            .ns("longest_gap", g.longest_gap).done();
     }));
     o.raw("outputs", list(b.outputs, [](const OutputStats& p) {
         return Obj().str("block", p.block).str("port", p.port).num("sent", p.sent).raw("age", latency(p.age))

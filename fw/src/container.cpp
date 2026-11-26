@@ -537,6 +537,7 @@ struct GroupRt {
     // Statistics (since configure) and its warnings' last times (its thread only)
     internal::Counter cycles, overruns, late_starts, skipped, aborted;
     internal::Histogram start_delay, cycle_time;
+    internal::MaxNs longest_gap;  // from one cycle's start to the next (ROS clock)
     SteadyTime late_warned{}, overrun_warned{};
     bool priority_warned = false;
     void wake() {
@@ -5635,7 +5636,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 emit(Severity::warning, "group '" + gr.name + "': " + why + "; it runs with normal scheduling");
             }
         const std::int64_t p = gr.period_ns;
-        std::int64_t next = 0;
+        std::int64_t next = 0, last_start = 0;
         std::unique_lock<std::mutex> lk(gr.mu);
         while (!gr.stop && !gr.ended) {
             const std::int64_t now_ros = clock->now().ns;
@@ -5654,11 +5655,16 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 continue;
             }
             lk.unlock();
-            const SteadyTime t0 = Steady::now();
-            const std::int64_t late = now_ros - next;
             // A frozen or stepped clock makes timing meaningless (lossless); a lone device is not measured
             const bool timed = !clock->simulated() && !gr.implicit;
+            // The clock read again once the lock is released: a pause before this point counts as late, and the
+            // cycle is stamped when it starts
+            const std::int64_t start = timed ? clock->now().ns : now_ros;
+            const SteadyTime t0 = Steady::now();
+            const std::int64_t late = start - next;
             if (timed) {
+                if (last_start) gr.longest_gap.update(start - last_start);  // also a pause after the last one ran
+                last_start = start;
                 gr.start_delay.record(late);
                 if (static_cast<double>(late) > gr.jitter_warn * static_cast<double>(p)) {
                     gr.late_starts.add();
@@ -5667,7 +5673,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                                                            "% of its period of " + ms_text(static_cast<double>(p)));
                 }
             }
-            run_cycle(gr, Time{now_ros});
+            run_cycle(gr, Time{start});
             const std::int64_t took = ns(Steady::now() - t0);
             gr.cycles.add();
             if (timed) gr.cycle_time.record(took);
@@ -7504,7 +7510,8 @@ BoxStats Container::stats() const {
     for (const auto& gp : c.groups)  // §4.3 groups
         if (!gp->implicit)
             s.groups.push_back({gp->name, Duration(gp->period_ns), gp->cycles.get(), gp->late_starts.get(), gp->overruns.get(),
-                            gp->skipped.get(), gp->aborted.get(), gp->start_delay.snapshot(), gp->cycle_time.snapshot()});
+                            gp->skipped.get(), gp->aborted.get(), gp->start_delay.snapshot(), gp->cycle_time.snapshot(),
+                            Duration(gp->longest_gap.get())});
     s.discarded_blocked = c.discarded_blocked;
     {
         std::lock_guard<std::mutex> bl(c.box_health_mu);
