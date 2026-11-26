@@ -3662,6 +3662,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                         }
                         continue;
                     }
+                    // the clock went back (a simulated world started over): it counts from now
+                    if (in.last_seen_ns > now_ros) in.last_seen_ns = now_ros;
                     const std::int64_t left = in.last_seen_ns + *in.timeout_ns - now_ros;
                     const bool out = left < 0;
                     if (out != in.timed_out) {
@@ -3698,6 +3700,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 if (b.ended || b.actuator->stopped) continue;  // a stopped one counts again after a command
                 for (auto& in : b.in) {
                     if (!in.watchdog_ns || !in.wd_armed || in.upstream_ended) continue;
+                    if (in.wd_last_ns > now_ros) in.wd_last_ns = now_ros;  // the clock went back: it counts from now
                     const std::int64_t left = in.wd_last_ns + *in.watchdog_ns - now_ros;
                     if (left < 0) {
                         late = "no command on '" + in.name + "' for more than " +
@@ -5660,6 +5663,11 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if (now_ros <= 0 || next == 0) {  // simulated time before the first /clock; or the first cycle
                 if (now_ros > 0) next = now_ros + p;
                 gr.cv.wait_for(lk, std::chrono::milliseconds(1), [&] { return gr.stop; });
+                continue;
+            }
+            if (now_ros < next - p) {  // the clock went back (a simulated world started over): the periods start again
+                next = now_ros + p;
+                last_start = 0;
                 continue;
             }
             if (now_ros < next) {

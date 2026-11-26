@@ -257,6 +257,73 @@ TEST_CASE(device_bridge_in_a_group) {
     CHECK(c.deactivate() == fw::Result::ok);
 }
 
+// A simulated world's clock (use_sim_time): it moves when the test says so, and goes back when the world starts over
+class WorldClock final : public fw::Clock {
+public:
+    fw::Time now() const override { return fw::Time{t.load()}; }
+    bool simulated() const override { return true; }
+    std::atomic<std::int64_t> t{1'000'000'000};
+};
+
+std::uint64_t cycles(const fw::Container& c, const std::string& group) {
+    for (const auto& g : c.stats().groups)
+        if (g.name == group) return g.cycles;
+    return 0;
+}
+
+// Steps the clock by 1 ms n times, telling the box each time, as /clock does
+void step(fw::Container& c, WorldClock& clock, int n) {
+    for (int i = 0; i < n; ++i) {
+        clock.t += 1'000'000;
+        c.clock_changed();
+        std::this_thread::sleep_for(1ms);
+    }
+}
+
+TEST_CASE(a_group_goes_on_when_the_clock_goes_back) {
+    reset();
+    auto clock = std::make_shared<WorldClock>();
+    auto g = drive(true);
+    fw::GraphSpec::Group gr;
+    gr.name = "loop";
+    gr.period = 5ms;
+    gr.blocks = {"bus", "act", "w"};
+    g.groups.push_back(gr);
+    g.edges.erase(g.edges.begin());
+    g.blocks.erase(g.blocks.begin());
+    fw::Container c(g, {clock, nullptr});
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    step(c, *clock, 40);
+    const auto before = cycles(c, "loop");
+    CHECK(before >= 4);
+    clock->t = 100'000'000;  // the world started over
+    c.clock_changed();
+    step(c, *clock, 40);
+    CHECK(wait_for([&] { return cycles(c, "loop") >= before + 4; }, 500ms));
+    CHECK(c.deactivate() == fw::Result::ok);
+}
+
+TEST_CASE(the_watchdog_counts_again_when_the_clock_goes_back) {
+    reset();
+    auto clock = std::make_shared<WorldClock>();
+    auto g = drive(true);
+    g.block("act").watchdog["cmd"] = fw::Duration(50ms);
+    fw::Container c(g, {clock, nullptr});
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    const auto cmd = index_of(c.ros_inputs(), "/cmd");
+    CHECK(cmd.has_value());
+    if (!cmd) return;
+    CHECK(c.push_ros(*cmd, payload(3), std::nullopt) == fw::PushResult::accepted);
+    CHECK(c.wait_quiescent(1s));
+    clock->t = 100'000'000;  // the world started over at 0.1 s, a command came at 1 s
+    c.clock_changed();
+    step(c, *clock, 20);  // 20 ms: within the watchdog
+    CHECK(count("stop:watchdog") == 0);
+    step(c, *clock, 60);  // 80 ms without a command since the clock went back
+    CHECK(wait_for([] { return count("stop:watchdog") == 1; }, 500ms));
+    CHECK(c.deactivate() == fw::Result::ok);
+}
+
 TEST_CASE(driver_becomes_a_ros_input) {
     reset();
     fw::GraphSpec g;
