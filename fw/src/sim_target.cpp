@@ -8,6 +8,7 @@
 #include <set>
 #include <string>
 
+#include "fw/driver.hpp"
 #include "fw/registry.hpp"
 #include "model.hpp"
 #include "sim_bridge.hpp"
@@ -27,6 +28,13 @@ void SimDeviceInstance::invoke(std::size_t handler, Invocation& inv) {
     }
     const std::size_t i = reads ? handler - 1 : handler;
     if (i < inv.inputs.size() && inv.inputs[i] && state->publish) state->publish(i, *inv.inputs[i]);
+}
+
+// A source bridge's loop: it sends nothing itself (each world message is sent as its subscription receives it), so it
+// waits until the box deactivates, as a driver that never ends
+void run_source(DriverContext& ctx) {
+    while (ctx.sleep_for(std::chrono::seconds(1))) {
+    }
 }
 
 namespace {
@@ -230,8 +238,9 @@ private:
         if (!bound(b, orig, false)) return;
         auto d = std::make_shared<BlockDescriptor>();
         d->name = kSimSource;
-        d->kind = BlockKind::ros_input;
+        d->kind = BlockKind::driver;  // as the block it stands for (plan D5); its data comes in by its ROS subscriptions
         d->builtin = true;
+        d->run = &run_source;
         bool ok = true;
         for (const auto& o : orig.outputs) {
             const auto* r = resource(b, o.name, false);
@@ -258,8 +267,9 @@ private:
     void sim_only(GraphSpec::Block& b) {
         auto d = std::make_shared<BlockDescriptor>();
         d->name = kSimSource;
-        d->kind = BlockKind::ros_input;
+        d->kind = BlockKind::driver;  // as the block it stands for (plan D5); its data comes in by its ROS subscriptions
         d->builtin = true;
+        d->run = &run_source;
         bool ok = true;
         for (const auto& [port, name] : b.sim) {
             const auto* r = resource(b, port, false);

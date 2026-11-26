@@ -1132,7 +1132,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 if (!find_output(d, port))
                     report.error(at_block(blk.name), "block '" + blk.name + "': topics binds '" + port + "', which is not a port of '" +
                                             d.name + "'");
-        } else if (d.kind == BlockKind::driver && (!blk.files.empty() || !blk.ros.empty())) {
+        } else if (d.kind == BlockKind::driver && !blk.bridge && (!blk.files.empty() || !blk.ros.empty())) {
             report.error(at_block(blk.name), "block '" + blk.name + "': file and topics apply to mcap drivers");
         }
         // on_error and input_timeout (§5)
@@ -2008,8 +2008,8 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
                 m.ros_out.push_back(ros_endpoint(g, w, b, i));
                 m.ros_out_ref.push_back({*local[b], i});
             }
-        } else if (d.kind == BlockKind::device && g.blocks[b].bridge) {
-            // A sim device bridge (sim_bridge.hpp): the world's data on its outputs, what it is written to the world
+        } else if ((d.kind == BlockKind::device || d.kind == BlockKind::driver) && g.blocks[b].bridge) {
+            // A sim bridge (sim_bridge.hpp): the world's data on its outputs; a device's, what it is written, to the world
             for (std::size_t j = 0; j < d.outputs.size(); ++j) {
                 m.ros_in_of[*local[b]][j] = m.ros_in.size();
                 m.ros_in.push_back(ros_endpoint(g, w, b, j, true));

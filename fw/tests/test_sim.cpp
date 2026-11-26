@@ -1,6 +1,6 @@
 // The sim target (sim-protocol.md, plan isaac-sim D4 / D5): blocks outside the run's target are removed with their
 // connections; under the sim target a device bound to the world becomes fw/sim/Device (the world's data kept and
-// sent when it is read, what it is written published at once), a driver becomes fw/sim/Source (a ROS input), and an
+// sent when it is read, what it is written published at once), a driver becomes fw/sim/Source (a driver fed by its subscriptions), and an
 // actuator's SAFE_STOP still reaches the world. The bindings' checks, and the graph file's sim: with its robot.yaml.
 // Runs without ROS: the ports are given a fake .msg form, as in test_ros_io.
 
@@ -354,7 +354,7 @@ TEST_CASE(the_watchdog_counts_again_when_the_clock_goes_back) {
     CHECK(c.deactivate() == fw::Result::ok);
 }
 
-TEST_CASE(driver_becomes_a_ros_input) {
+TEST_CASE(driver_becomes_a_source_driver) {
     reset();
     fw::GraphSpec g;
     g.add("imu", "ImuW").add("i", "inc").add("w", "watch");
@@ -370,7 +370,20 @@ TEST_CASE(driver_becomes_a_ros_input) {
     CHECK(c.push_ros(0, payload(41), std::nullopt) == fw::PushResult::accepted);
     CHECK(wait_for([] { return count("got:42") == 1; }));
     CHECK(driver_runs == 0);
+    CHECK(c.deactivate() == fw::Result::ok);  // its loop ends with the box
+    CHECK(c.activate() == fw::Result::ok);
+    CHECK(c.push_ros(0, payload(41), std::nullopt) == fw::PushResult::accepted);
+    CHECK(wait_for([] { return count("got:42") == 2; }));
     CHECK(c.deactivate() == fw::Result::ok);
+
+    // It is a driver, as the block it stands for (plan D5): a job does not warn that it never ends, as for a ROS input
+    {
+        auto j = g;
+        j.mode = fw::Mode::job;
+        const auto r = fw::Container(j, {std::make_shared<FakeClock>(), nullptr}).validate();
+        CHECK(r.ok());
+        for (const auto& w : r.warnings) CHECK(w.find("never sends EOS") == std::string::npos);
+    }
 
     // Under the real target the binding is not used: the driver runs
     reset();

@@ -3,14 +3,14 @@
 // The bridges of the sim target (sim-protocol.md, plan isaac-sim D5), made when the container is created
 // (expand_target): a block bound to the world (its graph sim:) is replaced by one with the same ports.
 //
-//   fw/sim/Source: a ROS input whose outputs are the world's sensor topics (instead of a driver, or a block that
-//                  exists only in the world)
+//   fw/sim/Source: a driver whose outputs are the world's sensor topics (instead of a driver, or a block that exists
+//                  only in the world); each message is sent as it arrives, and its loop only waits for the box to stop
 //   fw/sim/Device: a device. The world's data on its outputs is kept, the newest per output, and sent when the device
 //                  is read (in its group's cycle, or at its period); what it is written is published to the world's
 //                  command topic, at once on the writer's thread, as a device writes its hardware.
 //
 // The ROS layer subscribes and publishes their topics as for any ROS boundary port (the box's ros_inputs() and
-// ros_outputs()): the model lists a device bridge's outputs as ROS inputs and its inputs as ROS outputs.
+// ros_outputs()): the model lists a bridge's outputs as ROS inputs and a device bridge's inputs as ROS outputs.
 
 #include <functional>
 #include <memory>
@@ -24,6 +24,9 @@ namespace fw::internal {
 
 inline constexpr const char* kSimSource = "fw/sim/Source";
 inline constexpr const char* kSimDevice = "fw/sim/Device";
+
+// fw/sim/Source's run: the box stopping ends it
+void run_source(DriverContext& ctx);
 
 // What a device bridge's instances share with the container: its world data, newest per output, and how to publish
 struct SimDeviceState {
