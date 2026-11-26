@@ -1,13 +1,13 @@
 # 設計草稿：與 Isaac Sim 嫁接
 
-> 狀態：2026-11-26，branch `feat/effector`。設計已定。P0 已完成：協定 [`fw/docs/reference/sim-protocol.md`](../../fw/docs/reference/sim-protocol.md)（英文版在 `en/`）、mock A [`fw/tools/fw_sim_mock.py`](../../fw/tools/fw_sim_mock.py)、範例機器人 `fw/tests/fixtures/sim/rover/robot.yaml`。P1 起尚未實作。
+> 狀態：2026-11-26，branch `feat/sim`。D4、D5、D9 已依 device 重寫（2026-11-26 使用者確認：固定的通用 bridge、型別用 TypeAdapter 轉換、圖上一個 world 節點加上 block 的綁定）。P0 已完成：協定 [`fw/docs/reference/sim-protocol.md`](../../fw/docs/reference/sim-protocol.md)（英文版在 `en/`）、mock A [`fw/tools/fw_sim_mock.py`](../../fw/tools/fw_sim_mock.py)、範例機器人 `fw/tests/fixtures/sim/rover/robot.yaml`。P1 起尚未實作。
 
 ## Context
 
 fw 要能接上 Isaac Sim。這件事的出發點是：
 - **世界由另一個套件 A 負責。** A 是 VSCode extension，在 docker 裡跑 Isaac。
 - **機器人放在獨立的 repo**，由 A 用 open folder 匯入。
-- **fw 專案不新增資料夾**，只「連進」世界：用框架內建的 sim block 當 driver、sampler、effector。
+- **fw 專案不新增資料夾**，只「連進」世界：在 sim target 下，框架把 device 與 driver 換成幾個固定的通用 bridge，其他 block 不動。
 - **兩種運行模式**：realtime（非決定性）與 lockstep（決定性）。
 - **同一張圖用 `--target sim` 切換**，不另寫一張模擬用的圖。
 
@@ -19,7 +19,7 @@ fw 要能接上 Isaac Sim。這件事的出發點是：
 - `use_sim_time` 由 `tools/fw_container.cpp:376` 設為 ROS 參數。
 - 時鐘一動，jump callback（`src/ros/box_node.cpp:169`）就呼叫 `Container::clock_changed()`（`src/container.cpp:6887`），它會 `kick_timer()` 並喚醒所有 group。
 - **PERIOD**（`process_ticks`，`container.cpp:4817`）：在模擬時間下靠 kick 推進。時間倒退時已有處理：PERIOD 重新起算、sync reset、BT 計時器清除（`:4820-4848`）。
-- **group 與 sampler**（`group_loop`，`:5515`）：每 5 ms 輪詢一次時鐘，落後就跳過（`:5566`）。**時間倒退沒有處理**：`next` 還停在舊的時間，group 會卡住，直到模擬時間追回來。
+- **group**（`group_loop`，`:5515`）：每 5 ms 輪詢一次時鐘，落後就跳過（`:5566`）。**時間倒退沒有處理**：`next` 還停在舊的時間，group 會卡住，直到模擬時間追回來。
 - **WATCHDOG 與 input_timeout**：用 ROS 時鐘量測。暫停時不會觸發（`left` 不會變成負的），這正是我們要的。但時間倒退時也沒有處理，兩者等於失效，直到時間追回。
 - driver 的 `sleep_for` / `sleep_period` 用的是 steady 時鐘（`:5182`）。
 
@@ -30,7 +30,7 @@ fw 要能接上 Isaac Sim。這件事的出發點是：
   2. group 的週期完全不計入 `outstanding`。
 
 ### 生命週期
-- `Container::activate`（`:6283`）會重設 watchdog、effector 的鎖、sync、健康狀態、EOS，並重啟 timer、driver、group。
+- `Container::activate`（`:6283`）會重設 watchdog、致動者的鎖、sync、健康狀態、EOS，並重啟 timer、driver、group。
 - 但**沒有一個 API 能同時重新 activate 所有框**，只能逐一呼叫每個框的 ROS lifecycle `change_state`。
 - `fw_agent` 協定（`src/agent.cpp:408`）沒有生命週期相關的指令。
 
@@ -91,58 +91,75 @@ truth: [base_link]                 # 可以取得 ground truth 的 link
 - 一張圖同時控制多台機器人（fleet）不在這一版的範圍。
 
 ### D4. 一張圖用 tag 切換：`--target sim`
+抽換的單位是**碰到硬體的 block**：device（[device 設計](2026-11-26-plan-device.md)）與 driver。algorithm，包括致動者和它的 `SAFE_STOP`、`WATCHDOG`，在兩個 target 下都是同一份程式。
+
 **圖檔語法**
 ```yaml
-sim: { robot: rover, instance: r1, mode: realtime }   # 頂層；mode: realtime | lockstep
+sim: { robot: ../rover/robot.yaml, instance: r1, mode: realtime }   # 頂層：這張圖連進的世界
 boxes:
   sense:
     blocks:
-      imu:    { driver: my_imu_driver, sim: { driver: fw/sim/Imu, sensor: imu } }
-      truth:  { driver: fw/sim/GroundTruth, link: base_link, targets: [sim] }
+      imu:   { driver: ImuSerial, sim: { out: imu } }               # 埠 -> 世界的資源
+      cam:   { driver: UsbCam,    sim: { image: front, info: front/camera_info } }
+      truth: { sim: { out: truth/base_link }, targets: [sim] }      # 只在 sim 存在
   ctl:
     blocks:
-      wheels: { effector: Wheels, sim: { effector: fw/sim/JointVelocity, actuator: wheels } }
+      wheels: { device: WheelBus, sim: { speeds: joints, cmd: wheels } }
 ```
-- block 上的 `sim:` 寫替代用的種類與型別，再加上綁定（`sensor:`、`actuator:`、`link:`）。
-- `targets: [sim]` 表示這個 block 只在 sim 存在。target 不符時，block 和它的連線都不載入。
+- block 上的 `sim:` 是**埠到世界資源的對應**：鍵是這個 block 的埠，值是世界的感測器或致動器名稱（`/fw_sim/world` 或 robot.yaml 裡的名字；`truth/<link>`、`<name>/camera_info` 指附屬的 topic）。
+- 有 `sim:` 的 block，在 sim target 下由 bridge 取代（D5）。bridge 照抄原本 block 的埠，所以連線、group、致動者的規則都不受影響，也不需要比對兩邊的埠。
+- 沒有對應到的埠：輸出在 sim 下不送資料，`fw check` 給 note；trigger 輸入（寫通道）收到的值丟掉並計入 `suppressed`，給警告。
+- `targets: [sim]` 表示只在 sim 存在。這種 block 沒有原本的 block 可抄埠，所以它的埠就是 `sim:` 的鍵，型別取世界資源的 msg 型別（例如 `nav_msgs/msg/Odometry`）。target 不符時，block 和它的連線都不載入。
+- 頂層的 `sim.robot` 是 robot.yaml 的路徑，離線時（`fw check`、編輯器）用它檢查綁定；線上時以 `/fw_sim/world` 為準。
+
+**型別：用 TypeAdapter 轉換**
+- bridge 在世界那一端用的是該埠型別的 `.msg` 形式（`TypeInfo::wire`）。埠型別本身就是 msg，或用 `FW_REGISTER_TYPE(T, id, Msg)` 加 `rclcpp::TypeAdapter<T, Msg>` 對應到 msg，都可以。
+- 載入與 `fw check` 時檢查：埠的 wire 型別必須等於世界資源的型別，否則報錯，例如「`wheels.cmd` 的型別 `ekf_nav/MotorCommand`（wire `ekf_nav_msgs/msg/MotorCommand`）與世界的 `wheels`（`sensor_msgs/msg/JointState`）不符：替 `ekf_nav::MotorCommand` 寫一個 `TypeAdapter<…, sensor_msgs::msg::JointState>`」。
+- 沒有 msg 形式的 in-process 型別不能綁定，報錯。
+- 一個型別只能有一個 wire 形式。實機 device 和模擬共用同一個型別，所以要模擬的 device 的埠型別，它的 wire 形式就該是世界的 msg（例如 `MotorCommand` ↔ `JointState`）；文件要說明這個取捨。
 
 **實作**
-- 照 `--profile` 的路徑加一個 `--target real|sim`：
+- 照 `--profile` 的路徑加一個 `--target real|sim` 與 `--instance`：
   1. `tools/fw.cpp`：`check` 與 `launch` 解析參數。
   2. `src/launch_file.cpp`：寫入 launch 參數。
   3. `tools/fw_container.cpp`：傳給每個框。
   4. `GraphSpec::target`。
-- 差別在於 profile 只影響連線，target 要在 **`resolve()` 之前**替換 block 的種類與型別。做法是在 `graph_file.cpp` 解析出兩種變體，再由一個 `apply_target()` 在 resolve 之前改寫 `GraphSpec`。
-- 預設 target 是 `real`，不寫就和現在完全一樣。
+- 在 `graph_file.cpp` 解析 `sim:` 與 `targets:`，再由一個 `apply_target()` 在 `resolve()` 之前改寫 `GraphSpec`：拿掉 target 不符的 block 與連線；有 `sim:` 的 block 標記為要用 bridge 建立。bridge 的 descriptor 在 resolve 時由原本 block 的 descriptor 產生（D5）。
+- 預設 target 是 `real`，不寫就和現在完全一樣；real 下 `sim:` 被忽略。
 
-**`fw check` 對兩個 target 各跑一次 resolve**，另外再檢查：
-- 有 `sim:` 替代的 block，兩邊的埠（名稱、型別、trigger/latest、STREAM）必須一致。這需要在 `validate.cpp` 新增一個比對兩個 descriptor 的函式。
+**`fw check` 對兩個 target 各跑一次 resolve**，sim target 下另外檢查：
+- `sim:` 的鍵是這個 block 的埠，值存在於 robot.yaml，種類與方向相符（輸出接感測器，trigger 輸入接致動器）。
+- 型別如上相符。
 - `targets: [sim]` 的 block 被拿掉後，若有其他 block 的 trigger 輸入變成沒有連線，給出警告。
-- sim target 下仍然使用實體硬體 driver 或 effector（沒有寫 `sim:`）的 block，effector 一律是錯誤，driver 給警告。
-- `sensor:` 與 `actuator:` 的名稱要存在於 robot.yaml 裡，種類也要相符。
+- sim target 下仍使用實體硬體的 device（沒有 `sim:`）是錯誤；driver 給警告（它可能讀檔或讀網路，不一定碰硬體）。
 
 **sim target 自動帶入的設定**
 - `use_sim_time: true`。
 - 接收 reset（D6）。
-- `/clock` 啟動檢查（D8）。
+- 啟動檢查（D8）。
 - namespace（D3）。
 
-### D5. 內建 sim block（新的函式庫 `fw_sim`）
-- 註冊在框架裡，以 package `fw` 匯出 manifest，寫法照 `fw_tf`。名稱中有 `/`，所以要手工組 descriptor，或在 `FW_DETAIL_REGISTER` 裡覆寫名稱。
-- 內部用 ROS 訂閱與發布，**對外的種類仍是 driver、sampler、effector**，所以 group、watchdog、SAFE_STOP 的規則全部照舊。
-- 第一批：
-  - driver：`fw/sim/Imu`、`fw/sim/Camera`（Image 加 CameraInfo）、`fw/sim/Depth`、`fw/sim/Lidar`（PointCloud2 / LaserScan）、`fw/sim/Odometry`、`fw/sim/GroundTruth`（PoseStamped / Odometry，`link:`）。
-  - sampler：`fw/sim/JointState`，在 group 裡取這一步最新的值。
-  - effector：`fw/sim/JointPosition`、`fw/sim/JointVelocity`、`fw/sim/JointEffort`、`fw/sim/BaseTwist`。
-- effector 的行為和實機完全一樣：命令照送，`SAFE_STOP` 送零命令，watchdog 照常運作。框架不替模擬另外加任何特別的保護。
-- **plugin 的接口先留著**：`fw/sim/Topic`（泛型 driver）與 `fw/sim/Command`（泛型 effector），埠的型別由連線決定（generic），topic 用 robot.yaml 裡 `kind: custom` 的項目指定。Isaac 端怎麼產生資料，是 plugin 自己的事（之後再做）。
-- **頻寬**：傳輸被封在 block 內部，使用者的圖只看得到 `sensor_msgs/Image` 這類型別。之後要把影像或點雲改走共享記憶體、零拷貝，只需要改 `fw_sim` 與 A，使用者的圖和程式不用動，所以之後再改的成本不高。前提是第一版就不讓使用者直接用 `ros:` 去接 Isaac 的 topic。
+### D5. 通用 bridge（框架內建，新的函式庫 `fw_sim`）
+只有兩個 bridge，都不是使用者能直接寫在圖上的種類，而是 `apply_target()` 代換出來的：
+
+| bridge | 取代 | 種類 | 讀 | 寫 |
+|---|---|---|---|---|
+| `fw/sim/Device` | device | device | 每次讀取送出每個輸出**最新收到**的世界資料（這次沒有新資料就不送） | trigger 輸入收到值就發到世界的命令 topic |
+| `fw/sim/Source` | driver、`targets: [sim]` 的 block | driver | 世界資料一到就送出 | — |
+
+- **descriptor 在執行期產生**：照抄原本 block 的埠（名稱、型別、wire、codec、trigger/latest、STREAM），處理函式換成 bridge 的。device 的 `PERIOD`、group 成員資格、`actuate` 都保留。參數輸入（latest，接 `config://`）照抄但不使用。
+- **傳輸**：用 `create_generic_publisher` / `create_generic_subscription`，型別是 wire 的名稱，資料用埠的 `WireCodec`（`to_cdr` / `from_cdr`）轉換。所以框架不需要知道任何使用者型別，也不必替每種感測器寫 block。stamped 型別的 envelope 時間取訊息的 `header.stamp`；其他型別取收到時的 ROS 時間。
+- **group 內的 device bridge**：讀取是 pull，取這個週期開始前最新的值，所以「讀、計算、寫」的順序和實機一樣。lockstep 下 D7 保證這一步的資料都到齊之後才讀。
+- **寫**：命令照送，`SAFE_STOP` 的停止值也只是一筆普通的命令。框架不替模擬另外加任何保護。
+- **重播與 job**：bridge 和 device 一樣不開啟（除非 `actuate: true`）。
+- **頻寬**：傳輸封在 bridge 內部，使用者的圖只看得到原本的型別。之後影像或點雲改走共享記憶體、零拷貝，只改 `fw_sim` 與 A。
+- **plugin**：`custom` 種類的資源本來就能綁定（型別取 robot.yaml 的 `type:`），Isaac 端怎麼產生資料是 A 的 plugin 自己的事，fw 這端不必再做什麼。
 
 ### D6. Reset（時間倒退）
 - 只要是 sim target，每個框都會訂閱 `/fw_sim/control`，使用者不需要寫任何東西。
 - 流程：
   1. A 暫停物理，發出 `{op: reset, epoch: e+1}`。
-  2. 每個框執行 `deactivate()`。這時 effector 的 `SAFE_STOP(deactivate)` 照常送出零命令。
+  2. 每個框執行 `deactivate()`。這時致動者的 `SAFE_STOP(deactivate)` 照常把停止值寫給 device（模擬時是 bridge）。
   3. 框回覆 `{op: ready, box, epoch}`。
   4. A 重設世界與時鐘，再發 `{op: start, epoch}`。
   5. 框收到後執行 `activate()`，原本就有的重設邏輯全部適用。
@@ -158,7 +175,7 @@ boxes:
 
 1. **group 和 PERIOD 也要算進 done。** 時鐘推進到 t 之後，框要先**同步地** claim 所有到期時間 ≤ t 的 PERIOD tick 與 group 週期，再判斷是否閒置。這同時修掉了 PERIOD 的 race 和 group 不計入的問題。實作上在 `clock_changed()` 加一個「step barrier」：直接處理 tick，再由 group 回報這個週期已經跑完。
 2. **跨框的資料也要算進 done。** 一個框閒置了，它送出的資料可能還在路上。每個框的 done 要附上每條跨框連線的累計送出與接收序號（envelope 本來就有序號）。協調者要確認所有框都閒置，**而且**每條連線的送出等於接收，才算這一步完成。這是標準的分散式終止偵測，延用現有的計數就做得到。
-3. **sim 的資料也要算進 done。** A 的 step 訊息 `{op: step, epoch, k, t, sent: {topic: seq}}` 要列出這一步發了哪些感測器資料。sim block 收到相同的序號之後，才算收齊。effector 送給 A 的命令，則在 done 裡附上 `{cmd_topic: seq}`，A 收到之後才 step。
+3. **sim 的資料也要算進 done。** A 的 step 訊息 `{op: step, epoch, k, t, sent: {topic: seq}}` 要列出這一步發了哪些感測器資料。bridge 收到相同的序號之後，才算收齊。bridge 送給 A 的命令，則在 done 裡附上 `{cmd_topic: seq}`，A 收到之後才 step。
 
 **協調者放在 A**：它收集 `hello` 時登記的所有框（由 `/fw_sim/world` 與 hello 得知誰參與），每個框發 `{op: done, box, epoch, k, idle, links, cmds, next_deadline}`。
 
@@ -187,20 +204,19 @@ lossless 現有的實作不改；兩者共用新的 step barrier。
 - ROS 版本固定 Humble：Isaac 必須用內建的 Humble 函式庫，這點寫進 hello 檢查。
 
 ### D9. 編輯器（依照 memory：新功能要有編輯器的建立流程）
-- 圖的分頁標題列加一個 **target 切換**（real / sim）。切到 sim 時，節點顯示 sim 的替代型別，只在 sim 存在的 block 以淡色顯示在 real 上。
-- 頂層的 `sim:` 設定：
-  - **Open robot…**：選 robot.yaml。
-  - instance 下拉選單：在線上時讀 `/fw_sim/world`。
-- block 的詳情面板加 **Sim binding**：從 robot.yaml 裡種類相符的感測器或致動器挑一個，自動填入 `sim:`。
-- New block 加上 sim block，並可以從 robot.yaml 一鍵產生整組 sim 綁定，包括 ground truth。
+- **world 節點**：頂層 `sim:` 在畫布上是一個 world 節點，列出世界廣告的感測器與致動器。線上時讀 `/fw_sim/world`，離線時讀 `sim.robot` 指的 robot.yaml。節點上有 **Open robot…**（選 robot.yaml）與 instance 的下拉選單。
+- **target 切換**：圖的分頁標題列加 real / sim 切換。切到 sim 時，有 `sim:` 的 block 標上 sim 記號，並畫出從它的埠到 world 節點資源的綁定線；`targets: [sim]` 的 block 只在 sim 顯示（在 real 上淡色）。
+- **綁定**：在 sim 下從 block 的埠拖到 world 節點的資源，就寫入 `sim:`；種類、方向或型別不符時不能放下，並說明原因（例如缺 TypeAdapter）。block 詳情面板也有 **Sim binding** 一欄可以挑。
+- **New block** 可以從 world 節點的一個資源直接建立 `targets: [sim]` 的 block（例如 ground truth）。
 
 ---
 
 ## 分階段實作
 1. **P0 契約**（已完成）：寫 `docs/reference/sim-protocol.md`（控制面 JSON、topic 命名、world、hello、reset、step、done）與 robot.yaml 的 schema。寫一個 **mock A**（`tools/fw_sim_mock.py`，rclpy），用來在沒有 Isaac 的情況下測試。
 2. **P1 realtime**：
-   - `fw_sim` 函式庫，包含第一批 sim block 與 GroundTruth。
-   - 圖檔的 `sim:` 與 `targets:`，以及 `--target`、`--instance`。
+   - 圖檔的 `sim:`（頂層與 block）與 `targets:`，`apply_target()`，以及 `--target`、`--instance`。
+   - `fw_sim` 函式庫：`fw/sim/Device` 與 `fw/sim/Source` 兩個 bridge，descriptor 由原本的 block 產生。
+   - `fw check` 的綁定與型別檢查（離線讀 robot.yaml）。
    - namespace、啟動檢查。
    - 時間倒退的 bug 修正（group、watchdog、input_timeout）。
    - 時間 0：`process_ticks` 把 `now_ros <= 0` 當成「還沒有時鐘」（`container.cpp:4820`），而世界從 0 起算、reset 後也回到 0。sim target 下要改用「是否收過 `/clock`」判斷，否則第 0 步的 PERIOD 不會執行。
@@ -222,13 +238,13 @@ lossless 現有的實作不改；兩者共用新的 step barrier。
 
 ## 驗證
 - **單元測試**：
-  - `apply_target` 的替換與連線刪除。
-  - 埠的比對（相同的通過；trigger 對 latest、STREAM 不同的會報錯）。
+  - `apply_target` 的替換與連線刪除；bridge 照抄的埠與原本相同。
+  - 綁定檢查：埠不存在、資源不存在、方向不符、wire 型別不符、in-process 型別。
   - group 與 watchdog 遇到時間倒退。
   - 暫停 10 s，watchdog 不觸發。
 - **整合測試**（`tests/` 加上 mock A）：
-  - realtime：mock A 以每個 physics step 發 `/clock` 加 IMU 資料，2 ms 的 group 真的每 2 ms 跑一次（看統計的週期數）。
-  - reset：中途 reset，所有框重新 activate，effector 收到 `SAFE_STOP(deactivate)`，之後正常恢復。
+  - realtime：mock A 以每個 physics step 發 `/clock` 加 IMU 與 joint_state；group 裡的 device bridge 每個週期讀到最新的 joint_state，致動者的命令出現在 `/r1/wheels/cmd`，2 ms 的 group 真的每 2 ms 跑一次（看統計的週期數）。
+  - reset：中途 reset，所有框重新 activate，致動者執行 `SAFE_STOP(deactivate)`，之後正常恢復。
   - lockstep：同一場景跑兩次並錄下 mcap，group 的輸出逐位元相同。故意讓某個 algorithm 變慢，結果仍然相同。跨框的連線不遺失任何資料。
   - 啟動檢查：沒有 world、實例錯誤、proto 不符，各給出對應的錯誤訊息。
 - **最後**用真的 Isaac 與 A 做一次端到端測試（在 A 的 repo 裡）。
