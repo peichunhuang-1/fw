@@ -39,6 +39,7 @@
 #include "sha256.hpp"
 #include "stats.hpp"
 #include "sync_match.hpp"
+#include "sim_bridge.hpp"
 #include "tap_ring.hpp"
 #include "threads.hpp"
 #include "tree_eos.hpp"
@@ -558,6 +559,8 @@ struct BlockRt {
     std::string name;
     const BlockDescriptor* desc = nullptr;
     std::unique_ptr<BlockInstance> inst;
+    // A sim device bridge (sim_bridge.hpp): the world's data it keeps for its reads, shared by its instances
+    std::shared_ptr<internal::SimDeviceState> sim_state;
     // Filesystem plugins (§4.8): the instance, its URI, file and fragment, and which outputs sent a value
     std::unique_ptr<PluginInstance> plugin;
     std::string uri, path, fragment;
@@ -738,6 +741,7 @@ const char* to_string(HealthSource s) {
 
 const char* to_string(Link l) { return l == Link::shm ? "shm" : "ros"; }
 const char* to_string(Profile p) { return p == Profile::prod ? "prod" : "dev"; }
+const char* to_string(Target t) { return t == Target::sim ? "sim" : "real"; }
 
 const char* to_string(Health h) {
     switch (h) {
@@ -6053,6 +6057,11 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                     const std::int64_t t0 = configure_detection() ? internal::process_threads() : 0;
                     b->inst = d.create();
                     if (t0 > 0) b->configure_created += internal::process_threads() - t0;
+                    if (auto* sim = dynamic_cast<internal::SimDeviceInstance*>(b->inst.get())) {
+                        BlockRt* raw = b.get();  // what it is written goes to the world as a ROS output does (§4.12)
+                        sim->state->publish = [this, raw](std::size_t i, const AnyMsg& m) { send_ros(*raw, i, m); };
+                        b->sim_state = sim->state;
+                    }
                 } else {
                     b->writer = std::make_unique<WorkerPool>();
                 }
@@ -6274,6 +6283,7 @@ Container::Container(GraphSpec graph, Options options) : core_(std::make_shared<
     core_->stop_request = std::move(options.stop_request);
     if (!core_->stop_request) core_->self_stop = [this] { deactivate(); };  // stop_box without a ROS boundary
     auto& c = *core_;
+    internal::expand_target(c.g, c.box_report);   // the run's target: sim bridges (sim-protocol.md)
     internal::expand_trees(c.g, c.box_report);    // tree files -> behavior block descriptors (§4.13)
     internal::expand_sources(c.g, c.box_report);  // URI connections -> plugin instances (§4.8)
     internal::expand_resources(c.g, c.box_report);  // box resources -> resource nodes and bindings (§4.4)
@@ -6881,6 +6891,10 @@ PushResult Container::push_ros(std::size_t ros_in, std::shared_ptr<void> payload
     }
     rs.received.add();
     const auto& ref = c.model.ros_in_ref[ros_in];
+    if (auto& sim = c.blocks[ref.block]->sim_state) {  // a sim device bridge: kept until it is read
+        sim->store(ref.port, AnyMsg{ep.type, stamp, nullptr, std::move(payload)});
+        return PushResult::accepted;
+    }
     c.emit_source(*c.blocks[ref.block], ref.port, AnyMsg{ep.type, stamp, nullptr, std::move(payload)});
     return PushResult::accepted;
 }

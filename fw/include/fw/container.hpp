@@ -103,8 +103,32 @@ struct QosOverride {
 enum class Link { ros, shm };
 // The run's profile (§4.3 同機快速連線): the transport of cross-box connections without a link of their own
 enum class Profile { dev, prod };
+// The run's target (sim-protocol.md): real hardware, or a simulated world, where the blocks that touch hardware
+// (devices, drivers) are replaced by bridges to the world
+enum class Target { real, sim };
 const char* to_string(Link l);
 const char* to_string(Profile p);
+const char* to_string(Target t);
+
+// The world a graph connects to under the sim target (the graph file's sim:, sim-protocol.md). The robot.yaml it
+// names is read when the graph is, so the bindings can be checked without a world; online, the world's
+// /fw_sim/world is what counts.
+struct SimSpec {
+    enum class Mode { realtime, lockstep };
+    // A sensor, actuator or ground truth of the robot, by the name a block's sim: binds a port to
+    struct Resource {
+        std::string kind;        // the robot.yaml kind (imu, camera, ..., joint_velocity, custom); "truth"
+        std::string type;        // its message type, e.g. sensor_msgs/msg/Imu
+        std::string topic;       // relative to the instance's namespace: imu, wheels/cmd, truth/base_link
+        bool actuator = false;   // written by fw (a command), else read
+    };
+    std::string robot;       // robot.yaml, absolute
+    std::string robot_name;  // its name:
+    std::string instance;    // empty: the world's only instance of this robot
+    Mode mode = Mode::realtime;
+    // Sensors (<name>; cameras and depth also <name>/camera_info), actuators (<name>) and truth/<link>
+    std::map<std::string, Resource> resources;
+};
 
 inline constexpr const char* kDefaultBox = "box";
 
@@ -204,6 +228,12 @@ struct GraphSpec {
         std::shared_ptr<const TreeSpec> tree;
         std::shared_ptr<const BlockDescriptor> behavior;
         std::shared_ptr<const internal::TreePlan> plan;
+        // The sim target (sim-protocol.md): port -> the world resource it is bound to (a key of SimSpec::resources).
+        // Under the sim target a block with bindings is replaced by a bridge with its ports, made when the container
+        // is created (bridge); under the real target they are not used.
+        std::map<std::string, std::string> sim;
+        std::vector<Target> targets;  // the targets it exists in; empty: all
+        std::shared_ptr<const BlockDescriptor> bridge;
     };
     struct Edge {
         // "block.output", a URI ("config://cam.yaml", "map://site.db:snapshot", §4.8), or a resource of the box
@@ -236,6 +266,10 @@ struct GraphSpec {
     bool use_sim_time = false;  // the graph's use_sim_time (an mcap driver requires it, §4.7)
     // The run's profile (fw_container --profile, §4.3 同機快速連線); not part of the graph file
     Profile profile = Profile::dev;
+    // The run's target (fw_container --target, sim-protocol.md); not part of the graph file. Blocks whose targets
+    // leave it out are removed, with their connections, when the container is created.
+    Target target = Target::real;
+    std::optional<SimSpec> sim;  // the graph file's sim:
     // Cores of the target machine, for the thread budget check (§4.3; the graph file's cores). Unset: this machine's
     std::optional<std::size_t> cores;
     // The project root (§5): URIs name files under it (x://a.yaml -> <root>/x/a.yaml, §4.8). The graph file's

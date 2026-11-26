@@ -32,6 +32,7 @@ add_library(fw_core SHARED
   src/data_file.cpp
   src/builtin_blocks.cpp
   src/literal.cpp
+  src/sim_target.cpp
 
   src/tree_check.cpp
   src/bt_exec.cpp
@@ -62,7 +63,7 @@ if(TARGET yaml-cpp::yaml-cpp)
 else()
   set(FW_YAML_TARGET yaml-cpp)
 endif()
-add_library(fw_graph SHARED src/graph_file.cpp src/tree_file.cpp src/package_index.cpp src/launch_file.cpp src/param_file.cpp src/config_plugin.cpp src/yaml_edit.cpp src/pending.cpp src/agent.cpp src/stats_json.cpp)
+add_library(fw_graph SHARED src/graph_file.cpp src/robot_file.cpp src/tree_file.cpp src/package_index.cpp src/launch_file.cpp src/param_file.cpp src/config_plugin.cpp src/yaml_edit.cpp src/pending.cpp src/agent.cpp src/stats_json.cpp)
 target_link_libraries(fw_graph PUBLIC fw_core PRIVATE ${FW_YAML_TARGET})
 
 # BT.CPP XML import / export (§4.13, M8 S5): tinyxml2 (Humble's tinyxml2_vendor depends on libtinyxml2-dev; macOS:
@@ -320,6 +321,9 @@ if(BUILD_TESTING)
   add_executable(test_device tests/test_device.cpp)  # §4.7
   target_link_libraries(test_device PRIVATE fw_graph)  # fw_graph: config:// (its parameters)
   add_test(NAME device COMMAND test_device)
+  add_executable(test_sim tests/test_sim.cpp)  # sim-protocol.md: the sim target and its bridges
+  target_link_libraries(test_sim PRIVATE fw_graph)
+  add_test(NAME sim COMMAND test_sim)
   add_executable(test_health tests/test_health.cpp)
   target_link_libraries(test_health PRIVATE fw_core)
   add_test(NAME health COMMAND test_health)

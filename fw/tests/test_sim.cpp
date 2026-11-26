@@ -1,0 +1,499 @@
+// The sim target (sim-protocol.md, plan isaac-sim D4 / D5): blocks outside the run's target are removed with their
+// connections; under the sim target a device bound to the world becomes fw/sim/Device (the world's data kept and
+// sent when it is read, what it is written published at once), a driver becomes fw/sim/Source (a ROS input), and an
+// actuator's SAFE_STOP still reaches the world. The bindings' checks, and the graph file's sim: with its robot.yaml.
+// Runs without ROS: the ports are given a fake .msg form, as in test_ros_io.
+
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <tuple>
+#include <unistd.h>
+#include <vector>
+
+#include "check.hpp"
+#include "fw/fw.hpp"
+#include "fw/graph_file.hpp"
+#include "fw/robot_file.hpp"
+
+using namespace std::chrono_literals;
+namespace fs = std::filesystem;
+
+namespace {
+
+std::mutex mu;
+std::vector<std::string> events;
+std::atomic<int> driver_runs{0};
+
+void note(std::string e) {
+    std::lock_guard<std::mutex> lk(mu);
+    events.push_back(std::move(e));
+}
+int count(const std::string& e) {
+    std::lock_guard<std::mutex> lk(mu);
+    return static_cast<int>(std::count(events.begin(), events.end(), e));
+}
+void reset() {
+    std::lock_guard<std::mutex> lk(mu);
+    events.clear();
+    driver_runs = 0;
+}
+
+// A device that reads and writes, with parameters
+struct Bus {
+    int speed = 0;
+    void open(const int&) { note("open"); }
+    void read(fw::ReadContext& ctx) { ctx.emit("speed", speed, ctx.now()); }
+    void write(const int& v) {
+        speed = v;
+        note("hw:" + std::to_string(v));
+    }
+};
+
+// An actuator: sends its command on, 0 to stop
+struct Act {
+    void on_cmd(const int& v, fw::Optional<int>& out) { out = v; }
+    void safe_stop(fw::StopReason why, fw::Optional<int>& out) {
+        note(std::string("stop:") + fw::to_string(why));
+        out = 0;
+    }
+};
+
+void watch(const int& v) { note("got:" + std::to_string(v)); }
+void imu_drv(fw::DriverContext& ctx) {
+    ++driver_runs;
+    while (ctx.ok()) ctx.sleep_for(10ms);
+}
+void inc(const int& x, int& y) { y = x + 1; }
+
+}  // namespace
+
+FW_REGISTER_DEVICE(Bus, INPUTS(("params", int, latest)), OUTPUTS(("speed", int)), ON_READ(&Bus::read),
+                   ON(("cmd", int, trigger), &Bus::write), ON_CONFIGURE(&Bus::open, USES("params")),
+                   PERIOD(std::chrono::milliseconds(5)));
+FW_REGISTER_ALGORITHM_CLASS(Act, OUTPUTS(("out", int)), ON(("cmd", int, trigger), &Act::on_cmd, EMITS("out")),
+                            SAFE_STOP(&Act::safe_stop, EMITS("out")));
+FW_REGISTER_ALGORITHM(watch, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))));
+FW_REGISTER_DRIVER(imu_drv, OUTPUTS(("imu", int)));
+FW_REGISTER_ALGORITHM(inc, INPUTS(("x", int, trigger)), OUTPUTS(("y", int)));
+
+namespace {
+
+void int_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Sink s, void* ctx) {
+    s(ctx, static_cast<const std::uint8_t*>(p), sizeof(int));
+}
+std::shared_ptr<void> int_from_cdr(const std::uint8_t* d, std::size_t, fw::Time*) {
+    auto v = std::make_shared<int>();
+    std::memcpy(v.get(), d, sizeof(int));
+    return v;
+}
+const fw::WireCodec int_codec{&int_to_cdr, &int_from_cdr};
+
+template <class P>
+void wire(P& p, const char* msg) {
+    p.wire = msg;
+    p.codec = &int_codec;
+}
+
+// BusW, ImuW: Bus and imu_drv with ports of a .msg form; cmd_in: a ROS input to command the actuator with;
+// fw/sim/msg:nav_msgs/msg/Odometry: what fw_sim gives a block only in the world
+struct Wired {
+    Wired() {
+        auto& reg = fw::Registry::instance();
+        fw::BlockDescriptor bus = *reg.find("Bus");
+        bus.name = "BusW";
+        for (auto& o : bus.outputs) wire(o, "sensor_msgs/msg/JointState");
+        for (auto& i : bus.inputs)
+            if (i.name == "cmd") wire(i, "sensor_msgs/msg/JointState");
+        reg.add(bus);
+        fw::BlockDescriptor imu = *reg.find("imu_drv");
+        imu.name = "ImuW";
+        wire(imu.outputs[0], "sensor_msgs/msg/Imu");
+        reg.add(imu);
+        fw::BlockDescriptor in;
+        in.name = "cmd_in";
+        in.kind = fw::BlockKind::ros_input;
+        fw::OutputPortDesc u;
+        u.name = "u";
+        u.type = "fw/int32";
+        wire(u, "test_msgs/msg/Int");
+        in.outputs = {u};
+        reg.add(in);
+        fw::BlockDescriptor odom;
+        odom.name = "fw/sim/msg:nav_msgs/msg/Odometry";
+        odom.kind = fw::BlockKind::ros_input;
+        fw::OutputPortDesc o;
+        o.name = "out";
+        o.type = "nav_msgs/msg/Odometry";
+        wire(o, "nav_msgs/msg/Odometry");
+        odom.outputs = {o};
+        reg.add(odom);
+    }
+};
+Wired wired;
+
+class FakeClock final : public fw::Clock {
+public:
+    fw::Time now() const override { return fw::Time{t.load()}; }
+    std::atomic<std::int64_t> t{1000};
+};
+
+bool has(const std::vector<std::string>& v, const std::string& part) {
+    for (const auto& s : v)
+        if (s.find(part) != std::string::npos) return true;
+    std::printf("  missing: %s\n", part.c_str());
+    for (const auto& s : v) std::printf("    have: %s\n", s.c_str());
+    return false;
+}
+
+bool wait_for(const std::function<bool()>& pred, std::chrono::milliseconds timeout = 2000ms) {
+    const auto end = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < end) {
+        if (pred()) return true;
+        std::this_thread::sleep_for(2ms);
+    }
+    return pred();
+}
+
+fw::SimSpec rover() {
+    fw::SimSpec s;
+    s.robot = "/robots/rover/robot.yaml";
+    s.robot_name = "rover";
+    s.resources["joints"] = {"joint_state", "sensor_msgs/msg/JointState", "joints", false};
+    s.resources["wheels"] = {"joint_velocity", "sensor_msgs/msg/JointState", "wheels/cmd", true};
+    s.resources["imu"] = {"imu", "sensor_msgs/msg/Imu", "imu", false};
+    s.resources["truth/base_link"] = {"truth", "nav_msgs/msg/Odometry", "truth/base_link", false};
+    return s;
+}
+
+std::optional<std::size_t> index_of(const std::vector<fw::RosEndpoint>& eps, const std::string& topic) {
+    for (std::size_t i = 0; i < eps.size(); ++i)
+        if (eps[i].topic == topic) return i;
+    return std::nullopt;
+}
+
+// cmd -> act -> bus.cmd, bus.speed -> w; the bus has its parameters from a literal-free source: none, under sim
+fw::GraphSpec drive(bool bound) {
+    fw::GraphSpec g;
+    g.add("cmd", "cmd_in").add("act", "Act").add("bus", "BusW").add("w", "watch");
+    g.block("cmd").ros["u"] = {"/cmd", {}, {}};
+    g.connect("cmd.u", "act.cmd").connect("act.out", "bus.cmd").connect("bus.speed", "w.x");
+    if (bound) g.block("bus").sim = {{"speed", "joints"}, {"cmd", "wheels"}};
+    g.target = fw::Target::sim;
+    g.sim = rover();
+    return g;
+}
+
+std::shared_ptr<void> payload(int v) { return std::make_shared<int>(v); }
+
+}  // namespace
+
+TEST_CASE(device_bridge_reads_the_world_and_writes_it) {
+    reset();
+    std::mutex smu;
+    std::vector<std::pair<std::size_t, int>> sent;
+    fw::Container c(drive(true), {nullptr, nullptr, {}, {}, [&](std::size_t i, const fw::AnyMsg& m) {
+                                      std::lock_guard<std::mutex> lk(smu);
+                                      sent.emplace_back(i, *static_cast<const int*>(m.data.get()));
+                                  }});
+    CHECK(c.validate().ok());
+    CHECK(c.configure() == fw::Result::ok);
+    const auto ins = c.ros_inputs();
+    const auto outs = c.ros_outputs();
+    const auto joints = index_of(ins, "joints");
+    const auto cmd = index_of(ins, "/cmd");
+    const auto wheels = index_of(outs, "wheels/cmd");
+    CHECK(joints && cmd && wheels);
+    if (!joints || !cmd || !wheels) return;
+    CHECK(ins[*joints].wire == fw::TypeId("sensor_msgs/msg/JointState") && ins[*joints].type == fw::TypeId("fw/int32"));
+    CHECK(count("open") == 0);  // the hardware's ON_CONFIGURE is not called: the bridge has none
+    CHECK(c.activate() == fw::Result::ok);
+
+    // The world's newest value is sent at the next read, once
+    CHECK(c.push_ros(*joints, payload(5), std::nullopt) == fw::PushResult::accepted);
+    CHECK(c.push_ros(*joints, payload(7), std::nullopt) == fw::PushResult::accepted);
+    CHECK(wait_for([] { return count("got:7") == 1; }));
+    std::this_thread::sleep_for(30ms);  // several reads later
+    CHECK(count("got:7") == 1 && count("got:5") == 0);
+
+    // A command goes through the actuator and is published to the world's command topic, not to the hardware
+    CHECK(c.push_ros(*cmd, payload(3), std::nullopt) == fw::PushResult::accepted);
+    CHECK(wait_for([&] {
+        std::lock_guard<std::mutex> lk(smu);
+        return std::find(sent.begin(), sent.end(), std::make_pair(*wheels, 3)) != sent.end();
+    }));
+    CHECK(count("hw:3") == 0);
+
+    // SAFE_STOP at deactivate: its stop value reaches the world too
+    CHECK(c.deactivate() == fw::Result::ok);
+    CHECK(count("stop:deactivate") == 1);
+    {
+        std::lock_guard<std::mutex> lk(smu);
+        CHECK(!sent.empty() && sent.back() == std::make_pair(*wheels, 0));
+    }
+    CHECK(c.cleanup() == fw::Result::ok);
+}
+
+TEST_CASE(device_bridge_in_a_group) {
+    // The bridge is a device, so it may be a group's member: each cycle reads it (its newest value), then the members
+    reset();
+    auto g = drive(true);
+    fw::GraphSpec::Group gr;
+    gr.name = "loop";
+    gr.period = 5ms;
+    gr.blocks = {"bus", "act", "w"};
+    g.groups.push_back(gr);
+    g.edges.erase(g.edges.begin());  // the actuator's commands come from inside the group: none here
+    g.blocks.erase(g.blocks.begin());
+    fw::Container c(g, {nullptr, nullptr});  // a group runs on the ROS clock: the system's here
+    const auto r = c.validate();
+    CHECK(r.ok());
+    if (!r.ok()) return (void)has(r.errors, "");
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    const auto joints = index_of(c.ros_inputs(), "joints");
+    CHECK(joints.has_value());
+    if (joints) CHECK(c.push_ros(*joints, payload(9), std::nullopt) == fw::PushResult::accepted);
+    CHECK(wait_for([] { return count("got:9") == 1; }));
+    CHECK(c.deactivate() == fw::Result::ok);
+}
+
+TEST_CASE(driver_becomes_a_ros_input) {
+    reset();
+    fw::GraphSpec g;
+    g.add("imu", "ImuW").add("i", "inc").add("w", "watch");
+    g.connect("imu.imu", "i.x").connect("i.y", "w.x");
+    g.block("imu").sim = {{"imu", "imu"}};
+    g.target = fw::Target::sim;
+    g.sim = rover();
+    fw::Container c(g, {std::make_shared<FakeClock>(), nullptr});
+    CHECK(c.validate().ok());
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    const auto ins = c.ros_inputs();
+    CHECK(ins.size() == 1 && ins[0].topic == "imu" && ins[0].block == "imu" && ins[0].port == "imu");
+    CHECK(c.push_ros(0, payload(41), std::nullopt) == fw::PushResult::accepted);
+    CHECK(wait_for([] { return count("got:42") == 1; }));
+    CHECK(driver_runs == 0);
+    CHECK(c.deactivate() == fw::Result::ok);
+
+    // Under the real target the binding is not used: the driver runs
+    reset();
+    g.target = fw::Target::real;
+    fw::Container real(g, {std::make_shared<FakeClock>(), nullptr});
+    CHECK(real.validate().ok());
+    CHECK(real.configure() == fw::Result::ok && real.activate() == fw::Result::ok);
+    CHECK(real.ros_inputs().empty());
+    CHECK(wait_for([] { return driver_runs == 1; }));
+    CHECK(real.deactivate() == fw::Result::ok);
+}
+
+TEST_CASE(targets_remove_blocks_and_their_connections) {
+    // truth exists only in the world (no kind: its ports are its bindings); probe only on the robot
+    fw::GraphSpec g;
+    g.add("truth", "").add("w", "watch").add("probe", "imu_drv").add("i", "inc");
+    g.block("truth").targets = {fw::Target::sim};
+    g.block("truth").sim = {{"pose", "truth/base_link"}};
+    g.block("probe").targets = {fw::Target::real};
+    g.connect("probe.imu", "i.x").connect("i.y", "w.x");
+    g.sim = rover();
+    {
+        fw::Container real(g, {std::make_shared<FakeClock>(), nullptr});
+        const auto r = real.validate();
+        CHECK(r.ok());
+        if (!r.ok()) has(r.errors, "");
+    }
+    auto s = g;
+    s.target = fw::Target::sim;
+    s.edges.clear();
+    s.connect("truth.pose", "probe.imu");  // removed with probe
+    fw::GraphSpec::Block t;
+    s.blocks.erase(std::remove_if(s.blocks.begin(), s.blocks.end(), [](const auto& b) { return b.name == "i" || b.name == "w"; }),
+                   s.blocks.end());
+    fw::Container sim(s, {std::make_shared<FakeClock>(), nullptr});
+    const auto r = sim.validate();
+    CHECK(r.ok());
+    if (!r.ok()) has(r.errors, "");
+    CHECK(sim.configure() == fw::Result::ok);
+    const auto ins = sim.ros_inputs();
+    CHECK(ins.size() == 1 && ins[0].topic == "truth/base_link" && ins[0].wire == fw::TypeId("nav_msgs/msg/Odometry"));
+    CHECK(sim.cleanup() == fw::Result::ok);
+}
+
+TEST_CASE(binding_checks) {
+    auto errors = [](fw::GraphSpec g) { return fw::Container(std::move(g), {std::make_shared<FakeClock>(), nullptr}).validate().errors; };
+    {
+        auto g = drive(true);
+        g.block("bus").sim.erase("cmd");
+        CHECK(has(errors(g), "block 'bus': under the sim target every port it reads or writes is bound to the world; cmd is not"));
+    }
+    {
+        auto g = drive(true);
+        g.block("bus").sim["speed"] = "wheels";
+        CHECK(has(errors(g), "block 'bus' sim 'speed': 'wheels' is an actuator, which the world is written; an output binds a sensor"));
+    }
+    {
+        auto g = drive(true);
+        g.block("bus").sim["params"] = "joints";
+        CHECK(has(errors(g), "block 'bus' sim 'params': 'BusW' has no output or written input 'params'"));
+    }
+    {
+        auto g = drive(true);
+        g.block("bus").sim["speed"] = "imu";
+        CHECK(has(errors(g), "'bus.speed' has the type 'fw/int32' (.msg form sensor_msgs/msg/JointState) and the world's 'imu' is sensor_msgs/msg/Imu"));
+    }
+    {
+        auto g = drive(true);
+        g.block("bus").type = "Bus";  // int ports: no .msg form
+        CHECK(has(errors(g), "'bus.speed' has the in-process type 'fw/int32' (no .msg form), so it cannot be bound to the world's 'joints'"));
+    }
+    {
+        auto g = drive(false);
+        CHECK(has(errors(g), "device 'bus' would open its hardware under the sim target"));
+    }
+    {
+        auto g = drive(true);
+        g.block("act").sim = {{"out", "wheels"}};
+        CHECK(has(errors(g), "block 'act' has sim:, which replaces a block that touches hardware"));
+    }
+    {
+        auto g = drive(true);
+        g.sim.reset();
+        g.block("bus").sim.clear();
+        CHECK(has(errors(g), "the sim target needs the world the graph connects to"));
+    }
+    {
+        fw::GraphSpec g;  // a driver left as it is: a warning
+        g.add("imu", "ImuW").add("i", "inc").add("w", "watch");
+        g.connect("imu.imu", "i.x").connect("i.y", "w.x");
+        g.target = fw::Target::sim;
+        g.sim = rover();
+        const auto r = fw::Container(g, {std::make_shared<FakeClock>(), nullptr}).validate();
+        CHECK(r.ok() && has(r.warnings, "driver 'imu' runs as it is under the sim target"));
+    }
+}
+
+namespace {
+
+struct Project {
+    fs::path root = fs::temp_directory_path() / ("fw_sim_test_" + std::to_string(getpid()));
+    Project() {
+        fs::create_directories(root / "proj" / "graphs");
+        fs::create_directories(root / "rover");
+        std::ofstream(root / "proj" / "package.xml") << "<package/>";
+    }
+    ~Project() { fs::remove_all(root); }
+    void robot(const std::string& text) const { std::ofstream(root / "rover" / "robot.yaml") << text; }
+    fw::GraphFileResult graph(const std::string& body) const {
+        const auto p = (root / "proj" / "graphs" / "g.graph.yaml").string();
+        std::ofstream(p) << "version: 1\nros_distro: humble\n" << body;
+        return fw::parse_graph_file(p);
+    }
+};
+
+const char* kRover = R"(fw_robot: 1
+name: rover
+model: urdf/rover.urdf
+sensors:
+  imu:    { kind: imu, frame: imu_link, rate: 200, prim: /World/rover/imu }
+  front:  { kind: camera, frame: cam_link, rate: 30, width: 640, height: 480 }
+  lidar:  { kind: lidar, frame: lidar_link, scan: true }
+  joints: { kind: joint_state, joints: [fl, fr] }
+  force:  { kind: custom, type: geometry_msgs/msg/WrenchStamped }
+actuators:
+  wheels: { kind: joint_velocity, joints: [fl, fr] }
+  base:   { kind: base_twist }
+truth: [base_link]
+)";
+
+}  // namespace
+
+TEST_CASE(robot_file) {
+    const auto r = fw::parse_robot_text(kRover, "robot.yaml");
+    CHECK(r.errors.empty());
+    if (!r.robot) return;
+    const auto& res = r.robot->resources;
+    CHECK(r.robot->robot_name == "rover");
+    CHECK(res.size() == 9);
+    CHECK(res.at("imu").type == "sensor_msgs/msg/Imu" && res.at("imu").topic == "imu" && !res.at("imu").actuator);
+    CHECK(res.at("front/camera_info").type == "sensor_msgs/msg/CameraInfo" && res.at("front/camera_info").topic == "front/camera_info");
+    CHECK(res.at("lidar").type == "sensor_msgs/msg/LaserScan");
+    CHECK(res.at("force").type == "geometry_msgs/msg/WrenchStamped");
+    CHECK(res.at("wheels").actuator && res.at("wheels").topic == "wheels/cmd" && res.at("wheels").type == "sensor_msgs/msg/JointState");
+    CHECK(res.at("base").type == "geometry_msgs/msg/Twist");
+    CHECK(res.at("truth/base_link").type == "nav_msgs/msg/Odometry" && res.at("truth/base_link").topic == "truth/base_link");
+
+    const auto bad = fw::parse_robot_text("fw_robot: 2\nname: r\nsensors:\n  Cam: { kind: camera }\n  x: { kind: radar }\n"
+                                          "  y: { kind: custom }\nactuators:\n  imu: { kind: imu }\n", "robot.yaml");
+    CHECK(!bad.robot);
+    CHECK(has(bad.errors, "robot.yaml:1:11: fw_robot 2 is not supported; this fw reads fw_robot 1"));
+    CHECK(has(bad.errors, "sensors 'Cam': a name uses only a-z, 0-9 and _"));
+    CHECK(has(bad.errors, "sensors 'x': unknown sensor kind 'radar'"));
+    CHECK(has(bad.errors, "sensors 'y': a custom sensor names its message type (type: pkg/msg/Name)"));
+    CHECK(has(bad.errors, "actuators 'imu': unknown actuator kind 'imu'"));
+    CHECK(has(fw::parse_robot_text("name: r\n", "robot.yaml").errors, "fw_robot is required (fw_robot: 1)"));
+}
+
+TEST_CASE(graph_file_sim) {
+    Project p;
+    p.robot(kRover);
+    {
+        const auto r = p.graph(R"(sim: { robot: ../../rover, instance: r1, mode: lockstep }
+boxes:
+  b:
+    blocks:
+      imu:   { driver: ImuSerial, sim: { imu: imu } }
+      truth: { sim: { pose: truth/base_link }, targets: [sim] }
+      probe: { driver: Probe, targets: [real] }
+)");
+        CHECK(r.errors.empty());
+        if (!r.errors.empty()) has(r.errors, "");
+        if (!r.graph) return;
+        const auto& g = r.graph->spec;
+        CHECK(g.sim && g.sim->robot == (p.root / "rover" / "robot.yaml").string() && g.sim->instance == "r1" &&
+              g.sim->mode == fw::SimSpec::Mode::lockstep && g.sim->resources.count("wheels") == 1);
+        CHECK(g.blocks.size() == 3);
+        if (g.blocks.size() == 3) {
+            CHECK(g.blocks[0].sim.at("imu") == "imu" && g.blocks[0].targets.empty());
+            CHECK(g.blocks[1].kind.empty() && g.blocks[1].type.empty() && g.blocks[1].targets == std::vector<fw::Target>{fw::Target::sim});
+            CHECK(g.blocks[2].targets == std::vector<fw::Target>{fw::Target::real});
+        }
+    }
+    {
+        const auto r = p.graph(R"(sim: { robot: ../../rover/robot.yaml }
+boxes:
+  b:
+    blocks:
+      imu: { driver: ImuSerial, sim: { imu: imus } }
+      t: { sim: { pose: truth/base_link } }
+      u: { driver: X, targets: [moon] }
+)");
+        CHECK(has(r.errors, "block 'imu' sim 'imu': the robot 'rover' has no 'imus' (it has base, force, front, front/camera_info, imu"));
+        CHECK(has(r.errors, "block 't' names its kind once: algorithm: <type>, driver: <type>, device: <type>, ros: <type> or "
+                            "tree: <file> (a block only in the simulated world has targets: [sim] and its sim: bindings instead)"));
+        CHECK(has(r.errors, "block 'u' targets is one of real, sim, not 'moon'"));
+    }
+    {
+        const auto r = p.graph("boxes:\n  b:\n    blocks:\n      imu: { driver: ImuSerial, sim: { imu: imu } }\n");
+        CHECK(has(r.errors, "block 'imu': sim binds ports to a simulated world; the graph names it at the top"));
+    }
+    {
+        p.robot("fw_robot: 1\nname: rover\nsensors:\n  x: { kind: radar }\n");
+        const auto r = p.graph("sim: { robot: ../../rover }\nboxes:\n  b:\n    blocks:\n      a: { algorithm: A }\n");
+        CHECK(has(r.errors, "robot.yaml has errors; they are reported in that file"));
+        CHECK(has(r.errors, "sensors 'x': unknown sensor kind 'radar'"));
+        CHECK(!r.diagnostics.empty() && std::any_of(r.diagnostics.begin(), r.diagnostics.end(), [&](const fw::Diagnostic& d) {
+                  return d.file == (p.root / "rover" / "robot.yaml").string() && d.line == 4;
+              }));
+    }
+    {
+        const auto r = p.graph("sim: { instance: R1 }\nboxes:\n  b:\n    blocks:\n      a: { algorithm: A }\n");
+        CHECK(has(r.errors, "sim instance is the world's name for the robot, of a-z, 0-9 and _"));
+        CHECK(has(r.errors, "sim needs the robot it drives (robot: <path to robot.yaml>)"));
+    }
+}
+
+int main() { return fwtest::run_all(); }

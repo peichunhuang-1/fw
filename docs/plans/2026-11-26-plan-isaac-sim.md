@@ -108,7 +108,7 @@ boxes:
 ```
 - block 上的 `sim:` 是**埠到世界資源的對應**：鍵是這個 block 的埠，值是世界的感測器或致動器名稱（`/fw_sim/world` 或 robot.yaml 裡的名字；`truth/<link>`、`<name>/camera_info` 指附屬的 topic）。
 - 有 `sim:` 的 block，在 sim target 下由 bridge 取代（D5）。bridge 照抄原本 block 的埠，所以連線、group、致動者的規則都不受影響，也不需要比對兩邊的埠。
-- 沒有對應到的埠：輸出在 sim 下不送資料，`fw check` 給 note；trigger 輸入（寫通道）收到的值丟掉並計入 `suppressed`，給警告。
+- 被抽換的 block，它的每個輸出與每個 trigger 輸入（寫通道）都必須綁定，否則是錯誤並列出沒綁的埠（2026-11-26 改：原本只給 note，但模擬時悄悄沒有回授很容易出錯）。latest 輸入（參數）bridge 不使用，接到它們的連線在 sim 下拿掉。
 - `targets: [sim]` 表示只在 sim 存在。這種 block 沒有原本的 block 可抄埠，所以它的埠就是 `sim:` 的鍵，型別取世界資源的 msg 型別（例如 `nav_msgs/msg/Odometry`）。target 不符時，block 和它的連線都不載入。
 - 頂層的 `sim.robot` 是 robot.yaml 的路徑，離線時（`fw check`、編輯器）用它檢查綁定；線上時以 `/fw_sim/world` 為準。
 

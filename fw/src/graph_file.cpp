@@ -7,11 +7,13 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <regex>
 #include <set>
 #include <sstream>
 
 #include <yaml-cpp/yaml.h>
 
+#include "fw/robot_file.hpp"
 #include "fw/tree_file.hpp"
 #include "sha256.hpp"
 #include "yaml_reader.hpp"
@@ -55,7 +57,7 @@ public:
         bool has_version = false, has_distro = false, has_boxes = false;
         for (const auto& [k, v] : entries(root, "the graph",
                                           {"version", "ros_distro", "use_sim_time", "mode", "cores", "boxes", "edges",
-                                           "taps", "resources", "groups"})) {
+                                           "taps", "resources", "groups", "sim"})) {
             if (k == "version") {
                 has_version = true;
                 if (auto n = integer(v, "version")) {
@@ -85,8 +87,11 @@ public:
                 error(v, "resources are declared in their box (boxes: <box>: resources:, §4.4)");
             } else if (k == "groups") {
                 groups(v, gf.spec);
+            } else if (k == "sim") {
+                sim(v, gf.spec);
             }
         }
+        sim_blocks(root, gf.spec);
         if (!has_version) error(root, "version is required (version: 1)");
         if (!has_distro) error(root, "ros_distro is required (e.g. ros_distro: humble)");
         if (!has_boxes) error(root, "boxes is required: every block belongs to a declared box");
@@ -100,6 +105,7 @@ private:
     std::string root_;  // the project root, for data URIs
     std::map<std::string, TreeFileResult> trees_;  // tree files read, by path (relative to graphs/)
     const TreeTexts& unsaved_;  // tree files' unsaved text
+    std::map<std::string, YAML::Node> sim_at_;  // where each block's sim: is written ("<top>": the graph's)
 
     // A behavior block's tree (§4.13): read once per file; its errors are the graph's, each in its own file
     std::shared_ptr<const TreeSpec> tree(const YAML::Node& at, const std::string& path, const std::string& block) {
@@ -216,7 +222,7 @@ private:
             const auto items = entries(v, what, {"algorithm", "driver", "device", "ros", "tree", "transport", "threads",
                                                  "queue", "max_wait", "topics", "service", "file", "on_error",
                                                  "restart_backoff", "max_restarts", "restart_window", "input_timeout", "init", "op",
-                                                 "watchdog", "actuate", "period"});
+                                                 "watchdog", "actuate", "period", "sim", "targets"});
             int kinds = 0;
             for (const auto& [k, x] : items) {
                 if (k == "algorithm" || k == "driver" || k == "device" || k == "ros" || k == "tree" ||
@@ -281,11 +287,32 @@ private:
                     if (auto a = boolean(x, what + " actuate")) b.actuate = *a;
                 } else if (k == "period") {  // how often a device outside a group reads (§4.7)
                     if (auto d = duration(x, what + " period")) b.period = *d;
+                } else if (k == "sim") {  // port -> the world's resource (sim-protocol.md)
+                    for (const auto& [port, r] : entries(x, what + " sim", all_keys(x)))
+                        if (auto s = scalar(r, what + " sim '" + port + "'")) b.sim[port] = *s;
+                    sim_at_[name] = x;
+                } else if (k == "targets") {
+                    if (!x.IsSequence()) {
+                        error(x, what + " targets is a list of targets, e.g. [sim]");
+                        continue;
+                    }
+                    for (const auto& t : x)
+                        if (auto s = choice(t, what + " targets", {"real", "sim"})) {
+                            const Target tg = *s == "sim" ? Target::sim : Target::real;
+                            if (std::find(b.targets.begin(), b.targets.end(), tg) == b.targets.end()) b.targets.push_back(tg);
+                        }
+                    if (b.targets.empty()) error(x, what + " targets names at least one target (real, sim)");
                 }
+            }
+            const bool sim_only = b.targets.size() == 1 && b.targets[0] == Target::sim;
+            if (kinds == 0 && sim_only && !b.sim.empty()) {  // only in the world: the bridge is all there is
+                g.blocks.push_back(std::move(b));
+                continue;
             }
             if (kinds != 1) {
                 error(v, what + " names its kind once: algorithm: <type>, driver: <type>, device: <type>, ros: <type> or "
-                                "tree: <file>");
+                                "tree: <file>" + std::string(kinds == 0 ? " (a block only in the simulated world has "
+                                                                          "targets: [sim] and its sim: bindings instead)" : ""));
                 continue;
             }
             if (b.kind == "tree" && v["queue"])
@@ -318,6 +345,68 @@ private:
                 else service(x, what, b);
             }
             g.blocks.push_back(std::move(b));
+        }
+    }
+
+    // The world under the sim target (sim-protocol.md): { robot: <robot.yaml>, instance, mode }
+    void sim(const YAML::Node& n, GraphSpec& g) {
+        SimSpec s;
+        bool has_robot = false;
+        for (const auto& [k, x] : entries(n, "sim", {"robot", "instance", "mode"})) {
+            if (k == "robot") {
+                auto p = scalar(x, "sim robot");
+                if (!p) continue;
+                has_robot = true;
+                // relative to the graph file: the robot lives in its own repository, beside or above the project
+                fs::path rp(*p);
+                if (rp.is_relative()) rp = fs::absolute(fs::path(path_)).parent_path() / rp;
+                if (fs::is_directory(rp)) rp /= "robot.yaml";
+                rp = rp.lexically_normal();
+                auto r = parse_robot_file(rp.string());
+                if (!r.robot) {
+                    error(x, "sim robot: " + rp.string() + " has errors; they are reported in that file");
+                    errors_.insert(errors_.end(), r.errors.begin(), r.errors.end());
+                    diagnostics_.insert(diagnostics_.end(), r.diagnostics.begin(), r.diagnostics.end());
+                    continue;
+                }
+                const std::string inst = s.instance;
+                const auto mode = s.mode;
+                s = std::move(*r.robot);
+                s.instance = inst, s.mode = mode;
+            } else if (k == "instance") {
+                if (auto i = scalar(x, "sim instance")) {
+                    s.instance = *i;
+                    static const std::regex re("[a-z0-9_]+");
+                    if (!std::regex_match(*i, re)) error(x, "sim instance is the world's name for the robot, of a-z, 0-9 and _");
+                }
+            } else if (auto m = choice(x, "sim mode", {"realtime", "lockstep"})) {
+                s.mode = *m == "lockstep" ? SimSpec::Mode::lockstep : SimSpec::Mode::realtime;
+            }
+        }
+        if (!has_robot) error(n, "sim needs the robot it drives (robot: <path to robot.yaml>)");
+        sim_at_["<top>"] = n;
+        g.sim = std::move(s);
+    }
+
+    // Bindings against the robot (sim-protocol.md): every name is one of its resources, in the right direction
+    // for the kind of port it binds is checked once the ports are known (when the container is created)
+    void sim_blocks(const YAML::Node& root, const GraphSpec& g) {
+        for (const auto& b : g.blocks) {
+            if (b.sim.empty()) continue;
+            const YAML::Node& at = sim_at_.count(b.name) ? sim_at_[b.name] : root;
+            if (!g.sim) {
+                error(at, "block '" + b.name + "': sim binds ports to a simulated world; the graph names it at the top "
+                          "(sim: { robot: <robot.yaml> })");
+                continue;
+            }
+            if (g.sim->resources.empty() && g.sim->robot.empty()) continue;  // the robot has errors, reported
+            for (const auto& [port, res] : b.sim) {
+                if (g.sim->resources.count(res)) continue;
+                std::string list;
+                for (const auto& [n, r] : g.sim->resources) list += (list.empty() ? "" : ", ") + n;
+                error(at, "block '" + b.name + "' sim '" + port + "': the robot '" + g.sim->robot_name + "' has no '" + res +
+                              "' (it has " + (list.empty() ? std::string("nothing to bind") : list) + ")");
+            }
         }
     }
 

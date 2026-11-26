@@ -167,6 +167,11 @@ void expand_trees(GraphSpec& g, LoadReport& report);
 // The descriptor of a block instance: its behavior descriptor, or the registered one (null when there is none)
 const BlockDescriptor* descriptor_of(const GraphSpec::Block& b);
 
+// The run's target (sim-protocol.md), first when the container is created: removes the blocks outside it with their
+// connections; under the sim target, replaces each block bound to the world (its sim:) by a bridge with its ports
+// (Block::bridge, sim_bridge.hpp)
+void expand_target(GraphSpec& g, LoadReport& report);
+
 // Box resources -> resource nodes, resource connections -> bindings (§4.4), once when the container is created
 void expand_resources(GraphSpec& g, LoadReport& report);
 // One writer per file (§4.4 §4.8): records who writes `path` (resolved) in g.written_files, an error for a second

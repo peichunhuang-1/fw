@@ -92,9 +92,11 @@ RemoteEndpoint connection_qos(const Model& m, std::size_t e, Mode mode = Mode::s
 }
 
 // A ROS boundary port with its graph binding and defaults applied (§4.7 §4.12)
-RosEndpoint ros_endpoint(const GraphSpec& g, const Model& m, std::size_t b, std::size_t port) {
+// subscribed: a ROS input's port, an output (unset: the block is a ROS input; a sim device bridge has both)
+RosEndpoint ros_endpoint(const GraphSpec& g, const Model& m, std::size_t b, std::size_t port,
+                         std::optional<bool> subscribed = std::nullopt) {
     const auto& d = *m.desc[b];
-    const bool in = d.kind == BlockKind::ros_input;  // a ROS input block's ports are its outputs
+    const bool in = subscribed ? *subscribed : d.kind == BlockKind::ros_input;  // a ROS input block's ports are its outputs
     RosEndpoint r;
     r.block = m.names[b];
     if (in) {
@@ -1289,7 +1291,8 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         const auto& d = *m.desc[b];
         const auto& blk = g.blocks[b];
         if (!is_boundary(d)) {
-            if (!blk.ros.empty() && !d.mcap_player && d.kind != BlockKind::driver)  // drivers: checked above
+            // drivers: checked above; a sim device bridge's topics come from its sim: (checked by expand_target)
+            if (!blk.ros.empty() && !d.mcap_player && d.kind != BlockKind::driver && !blk.bridge)
                 report.error(at_block(blk.name), "block '" + blk.name + "': topic bindings (ros) apply to ROS input / output blocks only");
             continue;
         }
@@ -1996,6 +1999,18 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
             for (std::size_t i = 0; i < d.inputs.size(); ++i) {
                 m.ros_out_of[*local[b]][i] = m.ros_out.size();
                 m.ros_out.push_back(ros_endpoint(g, w, b, i));
+                m.ros_out_ref.push_back({*local[b], i});
+            }
+        } else if (d.kind == BlockKind::device && g.blocks[b].bridge) {
+            // A sim device bridge (sim_bridge.hpp): the world's data on its outputs, what it is written to the world
+            for (std::size_t j = 0; j < d.outputs.size(); ++j) {
+                m.ros_in_of[*local[b]][j] = m.ros_in.size();
+                m.ros_in.push_back(ros_endpoint(g, w, b, j, true));
+                m.ros_in_ref.push_back({*local[b], j});
+            }
+            for (std::size_t i = 0; i < d.inputs.size(); ++i) {
+                m.ros_out_of[*local[b]][i] = m.ros_out.size();
+                m.ros_out.push_back(ros_endpoint(g, w, b, i, false));
                 m.ros_out_ref.push_back({*local[b], i});
             }
         }
