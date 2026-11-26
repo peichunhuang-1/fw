@@ -11,6 +11,29 @@ async function select(D, f, blocks) {
     await D.wait(0.4);
   }
 }
+// The canvas dragged until a box is left of the middle: the details panel a click opens is at the top right, where the
+// layout may have put the box. The drag starts on the empty canvas just below the box, so no node moves.
+async function centre(D, f, sel) {
+  const bb = await f.locator(sel).boundingBox();
+  const fr = await (await f.frameElement()).boundingBox();
+  const x = bb.x + bb.width / 2, y = Math.min(bb.y + bb.height + 25, fr.y + fr.height - 10);
+  const empty = await f.evaluate(([px, py]) => !!document.elementFromPoint(px, py)?.classList.contains('react-flow__pane'), [x - fr.x, y - fr.y]);
+  if (!empty) { console.log('centre: no empty canvas below', sel); return; }
+  await D.page.mouse.move(x, y);
+  await D.page.mouse.down();
+  await D.page.mouse.move(fr.x + fr.width * 0.4, fr.y + fr.height * 0.5 + bb.height / 2 + 25, { steps: 12 });
+  await D.page.mouse.up();
+  await D.wait(0.5);
+}
+// The secondary side bar closed if it is open: a newer VS Code opens its chat view there by itself, after the
+// profile's defaultVisibility: hidden
+async function noSideBar(D) {
+  const bar = D.page.locator('.part.auxiliarybar');
+  if (!(await bar.isVisible().catch(() => false))) return;
+  await D.key('Meta+Alt+B');
+  await D.wait(1);
+  console.log('secondary side bar closed:', !(await bar.isVisible().catch(() => false)));
+}
 export default {
   app: inContainer(),
   run: guarded('s11b', async (D) => {
@@ -44,7 +67,15 @@ export default {
     await save(D);
     }
     console.log('problems', await problems(f));
-    // 3. a selection that cannot be a group says why; then the three, New group
+    // 3. a selection that cannot be a group says why; then the three, New group. The box drive away from where the
+    // details panel the first click opens will be. A rerun after a failure at Run starts there: the group and the
+    // text edit once only
+    if (!fs.readFileSync(`${PROJECT}/graphs/nav.graph.yaml`, 'utf8').includes('drive_loop')) {
+    await palette(D, 'View: Close Primary Side Bar');
+    await palette(D, 'View: Close Panel');
+    await D.wait(1);
+    await fit(D, f);
+    await centre(D, f, '[data-box="drive"]');
     await select(D, f, ['speed', 'motors']);
     await D.click(f.locator('#new-group'));
     await D.wait(1.5);
@@ -65,6 +96,7 @@ export default {
     // container with its old length, cut short
     console.log(cx(String.raw`sed -i -e 's/^cores: 8$/cores: 10/' -e 's/^  drive:$/  drive:\n    workers: 1/' graphs/nav.graph.yaml && grep -n -A1 '^cores\|^  drive:' graphs/nav.graph.yaml`));
     await D.wait(3);
+    }
     await layout(D, f);
     console.log('problems', await problems(f), await f.locator('.banner').allInnerTexts());
     console.log(fs.readFileSync(`${PROJECT}/graphs/nav.graph.yaml`, 'utf8').split('\n').filter((l) => /cores|drive|wheels|speed\.|motor|estop|groups:/.test(l)).join('\n'));
@@ -94,6 +126,7 @@ export default {
     await loopNode.locator('.block-head').click();
     await D.wait(2);
     console.log('group details', (await f.locator('#details').innerText().catch(() => '(none)')).replace(/\n/g, ' | '));
+    await noSideBar(D);
     await shot(D, 'ui-run-group');
     await loopNode.locator('.block-head').dblclick();
     await D.wait(3);
@@ -112,6 +145,7 @@ export default {
     await g.locator('.react-flow__pane').click({ position: { x: 20, y: 20 } });
     await D.wait(0.5);
     console.log('motors after estop', (await details(D, g, 'motors')).slice(0, 500));
+    await noSideBar(D);
     await shot(D, 'ui-run-estop');
     await D.click(f.locator('#stop'));
     await D.wait(22);
