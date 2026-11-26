@@ -6,13 +6,18 @@ export type Positions = Record<string, { x: number; y: number }>;
 // An edge's line as the last automatic layout drew it, ends included; it stands only while its ends are still there
 export type Routes = Record<string, [number, number][]>;
 
+// The ports of a group's blocks its folded node shows, by group (§4.3 groups): chosen in the group's tab
+export type Exposed = Record<string, string[]>;
+
 export const layoutPath = (graphFile: string) => graphFile.replace(/\.yaml$/, "") + ".layout.json";
 
 // Sorted and whole numbers, so that a move is one line in a diff; an edge's line on one line of its own
-export function writeLayoutText(nodes: Positions, edges: Routes = {}): string {
+export function writeLayoutText(nodes: Positions, edges: Routes = {}, exposed: Exposed = {}): string {
   const sorted: Positions = {};
   for (const id of Object.keys(nodes).sort()) sorted[id] = { x: Math.round(nodes[id].x), y: Math.round(nodes[id].y) };
-  const text = JSON.stringify({ version: 1, nodes: sorted }, null, 2);
+  const groups: Exposed = {};
+  for (const g of Object.keys(exposed).sort()) if (exposed[g].length > 0) groups[g] = [...new Set(exposed[g])].sort();
+  const text = JSON.stringify({ version: 1, nodes: sorted, ...(Object.keys(groups).length > 0 ? { exposed: groups } : {}) }, null, 2);
   const ids = Object.keys(edges).sort();
   if (ids.length === 0) return text + "\n";
   const lines = ids.map((id) => `    ${JSON.stringify(id)}: ${JSON.stringify(edges[id].map(([x, y]) => [Math.round(x), Math.round(y)]))}`);
@@ -53,14 +58,29 @@ export function readLayoutText(text: string): Positions {
   return out;
 }
 
-export function readLayoutFile(file: string): { text: string; nodes: Positions; edges: Routes } {
+export function readLayoutExposed(text: string): Exposed {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    return {};
+  }
+  const exposed = (doc as { exposed?: unknown } | null)?.exposed;
+  if ((doc as { version?: unknown } | null)?.version !== 1 || typeof exposed !== "object" || exposed === null) return {};
+  const out: Exposed = {};
+  for (const [g, ports] of Object.entries(exposed))
+    if (Array.isArray(ports)) out[g] = ports.filter((p): p is string => typeof p === "string" && /^[^.]+\.[^.]+$/.test(p));
+  return out;
+}
+
+export function readLayoutFile(file: string): { text: string; nodes: Positions; edges: Routes; exposed: Exposed } {
   let text = "";
   try {
     text = fs.readFileSync(file, "utf8");
   } catch {
-    return { text, nodes: {}, edges: {} };
+    return { text, nodes: {}, edges: {}, exposed: {} };
   }
-  return { text, nodes: readLayoutText(text), edges: readLayoutRoutes(text) };
+  return { text, nodes: readLayoutText(text), edges: readLayoutRoutes(text), exposed: readLayoutExposed(text) };
 }
 
 // One write at a time, the last one wins; a rename makes it whole for anyone reading

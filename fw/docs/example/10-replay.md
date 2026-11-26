@@ -145,12 +145,8 @@ $ fw launch graphs/nav_eval.graph.yaml
 
 ## 接下來
 
-專案到此完成，與 [`fw/examples/ekf_nav/`](../../examples/ekf_nav/) 相同（範例專案的現場圖名為 `nav_live.graph.yaml`，另附第 5 步結束時的 `step1.graph.yaml`）。之後可依需要查閱：
-
-- [概念](../README.md#概念)：每個機制的完整規則。
-- [參考](../README.md#參考)：圖檔的所有鍵、註冊巨集、指令與錯誤訊息。
-- [已知限制](../reference/limits.md)。
+[下一步](11-control-loop.md)讓任務的速度命令真的轉成輪子的轉速：固定頻率的控制迴圈，以及會動到實體的 block。
 
 ---
 
-上一步：[9. 選項與觀察](09-options.md)　[回到範例教學首頁](README.md)
+上一步：[9. 選項與觀察](09-options.md)　下一步：[11. 控制迴圈](11-control-loop.md)

@@ -12,7 +12,8 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
   editor.btXml = new BtXml(editor);
   const activeSession = () => {
     const tab = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
-    return tab instanceof vscode.TabInputCustom ? editor.session(tab.uri) : undefined;
+    if (tab instanceof vscode.TabInputCustom) return editor.session(tab.uri);
+    return tab instanceof vscode.TabInputWebview ? editor.graphSessions.find((s) => s.hasActivePanel) : undefined;  // a group's tab
   };
   context.subscriptions.push(
     vscode.window.registerCustomEditorProvider(VIEW_TYPE, editor, {
@@ -35,6 +36,8 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     vscode.commands.registerCommand("fw.replaceBlock", (context: { node: string }) => activeSession()?.replaceNode(context.node)),
     vscode.commands.registerCommand("fw.bindRos", (context: { node: string }) => activeSession()?.bindRos(context.node)),
     vscode.commands.registerCommand("fw.scaffoldBlock", (context: { node: string }) => activeSession()?.scaffoldNode(context.node)),
+    // The selected blocks when the one right-clicked is among them, else that one (§4.3 groups)
+    vscode.commands.registerCommand("fw.newGroup", (context: { nodes: string[] }) => activeSession()?.newGroup(context.nodes)),
     vscode.commands.registerCommand("fw.exportLaunch", () => activeSession()?.exportLaunch()),
     vscode.commands.registerCommand("fw.importBtXml", () => editor.btXml?.importXml()),
     vscode.commands.registerCommand("fw.exportBtXml", (uri?: vscode.Uri) => editor.btXml?.exportXml(uri instanceof vscode.Uri ? uri : undefined)),

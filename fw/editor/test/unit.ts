@@ -25,10 +25,11 @@ import { baseImage, createProject, dockerNewArgs, packageNameProblem } from "../
 import { isFwLaunch, runView } from "../src/run_state";
 import { configFilesOf, pendingGroups, unitKey } from "../src/pending_view";
 import type { PendingLine } from "../src/pending_view";
-import { layoutPath, readLayoutRoutes, readLayoutText, writeLayoutText } from "../src/layout";
+import { layoutPath, readLayoutExposed, readLayoutRoutes, readLayoutText, writeLayoutText } from "../src/layout";
 import { keptRoute, orthoRoute, STUB } from "../webview/ortho_route";
 import type { Point, Rect } from "../webview/ortho_route";
 import { autoLayout } from "../webview/elk_layout";
+import { foldGroups, groupOnly, groupPins, placePins, unfoldIds, unfoldMoves } from "../webview/group_view";
 import { bezel, clampScale, flatness, jellyAtRest, jellyMatrix, jellyStep, jellyTarget, JELLY_MAX, lensOffset, lensShown, lensZoom, READ_ZOOM, SCALE_MAX, SCALE_MIN, shownZoom, SHOWN_BELOW } from "../webview/lens_math";
 import type { InternalNode } from "@xyflow/react";
 import { readManifest, rosNeeds } from "../src/manifest";
@@ -663,6 +664,7 @@ const MANIFEST = JSON.stringify({
         calls: [{ name: "c", request: "a/Q", response: "a/R" }], serves: [{ name: "s", request: "a/Q", response: "a/R" }],
         resources: [{ name: "m", type: "a/M" }, { name: "f", type: "fw/File" }] },
       { name: "cam", kind: "driver", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
+      { name: "bus", kind: "device", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
       { name: "in", kind: "ros_input", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
       { name: "cfg", kind: "fs_plugin", inputs: [], outputs: [], calls: [], serves: [], resources: [] },
     ],
@@ -675,7 +677,8 @@ test("the manifest gives the palette: blocks by the key they are written with, a
   assert.ok(typeof m !== "string");
   const line = (i: { group: string; section: string; key: string; name: string }) => `${i.group} ${i.section} ${i.key} ${i.name}`;
   assert.deepEqual(m.palette.map(line), [
-    "p algorithm algorithm Plan", "p driver driver cam", "p ros ros in", "built-in algorithm algorithm fw/Not",
+    "p algorithm algorithm Plan", "p driver driver cam", "p device device bus", "p ros ros in",
+    "built-in algorithm algorithm fw/Not",
     "p resource resource a/M", "p resource resource fw/File",
   ]);
   assert.match(readManifest("nope") as string, /no result/);
@@ -756,6 +759,11 @@ test("the layout file keeps the edges' lines, each on a line of its own", () => 
   assert.deepEqual(readLayoutText(text), { a: { x: 0, y: 0 } });
   assert.deepEqual(readLayoutRoutes(text), { "a->b": [[1, 2], [3, 2]], "b->a": [[0, 1], [10, 1], [10, 21]] });
   assert.equal(writeLayoutText({}, {}), writeLayoutText({}));
+  // A group's chosen ports, sorted, beside the places; none chosen: nothing written
+  const withPins = writeLayoutText({ a: { x: 0, y: 0 } }, {}, { loop: ["e.spare", "a.joint"], empty: [] });
+  assert.deepEqual(readLayoutExposed(withPins), { loop: ["a.joint", "e.spare"] });
+  assert.deepEqual(readLayoutText(withPins), { a: { x: 0, y: 0 } });
+  assert.equal(writeLayoutText({}, {}, { empty: [] }), writeLayoutText({}));
   assert.deepEqual(readLayoutRoutes('{"version":1,"nodes":{},"edges":{"x":[[1,2]],"y":[[1,"2"],[3,4]],"z":3,"w":[[1,2],[3,4]]}}'), { w: [[1, 2], [3, 4]] });
   assert.deepEqual(readLayoutRoutes(writeLayoutText({ a: { x: 0, y: 0 } })), {});
 });
@@ -1110,8 +1118,8 @@ test("what can replace a block: every wired port there, of the same type or gene
 test("a generic port takes anything, and a generic block's connections say what it carries", () => {
   const g = replaceGraph(HEAD + "      c: { driver: cam_live }\n      g: { algorithm: fw/Gate }\n      s: { algorithm: sink }\nedges:\n  - c.image -> g.in\n  - g.out -> s.image\n");
   assert.deepEqual(wiredPorts(g, "g"), [
-    { name: "in", side: "in", types: ["x/Image"], resource: false },
-    { name: "out", side: "out", types: ["x/Image"], resource: false },
+    { name: "in", side: "in", types: ["x/Image"], resource: false, device: false },
+    { name: "out", side: "out", types: ["x/Image"], resource: false, device: false },
   ]);
   const gate = replaceGraph(HEAD + "      c: { driver: cam_live }\n      s: { algorithm: fw/Gate }\nedges:\n  - c.image -> s.in\n");
   assert.equal(whys(gate, "c").cam_replay, null);
@@ -1121,7 +1129,7 @@ test("a generic port takes anything, and a generic block's connections say what 
 
 test("calls, serves and resources count by their kind of port", () => {
   const g = replaceGraph(HEAD + "      a: { algorithm: ask }\n      b: { algorithm: serve }\n      f: { algorithm: fuse }\n    resources:\n      r: { type: x/Store }\nedges:\n  - a.plan -> b.plan\n  - r -> f.store\n");
-  assert.deepEqual(wiredPorts(g, "f"), [{ name: "store", side: "in", types: ["x/Store"], resource: true }]);
+  assert.deepEqual(wiredPorts(g, "f"), [{ name: "store", side: "in", types: ["x/Store"], resource: true, device: false }]);
   assert.equal(whys(g, "f").fuse2, "'store' is x/Other on it, and carries x/Store here");
   assert.match(whys(g, "a").serve!, /no output 'plan'/);
   assert.match(whys(g, "b").ask!, /no input 'plan'/);
@@ -1130,8 +1138,8 @@ test("calls, serves and resources count by their kind of port", () => {
 test("a block not in the manifest is judged by what its edges carry, and a URI says nothing", () => {
   const g = replaceGraph(HEAD + "      c: { driver: cam_live }\n      m: { algorithm: gone }\nedges:\n  - c.image -> m.image\n  - config://a.yaml -> m.k\n");
   assert.deepEqual(wiredPorts(g, "m"), [
-    { name: "image", side: "in", types: ["x/Image"], resource: false },
-    { name: "k", side: "in", types: [], resource: false },
+    { name: "image", side: "in", types: ["x/Image"], resource: false, device: false },
+    { name: "k", side: "in", types: [], resource: false, device: false },
   ]);
   assert.match(whys(g, "m").sink!, /no input 'k'/);
 });
@@ -1160,6 +1168,10 @@ edges:
   assert.deepEqual(scaffoldArgs(call, call.blocks.find((b) => b.id === "m")!), ["scaffold", "gone", "--kind", "algorithm", "--input", "plan"]);
   const clash = replaceGraph(HEAD + "      m: { algorithm: gone }\n      a: { algorithm: sink }\n      b: { algorithm: fuse }\n      c: { driver: cam_gray }\nedges:\n  - m.x -> a.image\n  - c.image -> m.y\n");
   assert.deepEqual(wiredPorts(clash, "m").map((w) => w.types), [["x/Image"], ["x/Gray"]]);
+  // An algorithm's output wired to a device is what the device writes: its file has SAFE_STOP (§4.7)
+  const dev = replaceGraph(HEAD + "      m: { algorithm: gone }\n      w: { device: bus }\n      s: { algorithm: sink }\nedges:\n  - m.out -> w.cmd\n  - m.o -> s.image\n");
+  assert.deepEqual(scaffoldArgs(dev, dev.blocks.find((b) => b.id === "m")!),
+    ["scaffold", "gone", "--kind", "algorithm", "--output", "out:device", "--output", "o=x/Image"]);
 });
 
 test("replacing changes the kind and the type, and nothing else on the line", () => {
@@ -1363,15 +1375,65 @@ function scripted(answers: (string | undefined)[]): Asker & { asked: string[]; p
   };
 }
 
+test("New block's questions for an algorithm that writes a device: an output to a device gives SAFE_STOP, an emergency input, watchdogs; always a class (§4.7)", async () => {
+  // An output to a device is a port of its own; then the emergency input is offered, once; a command is needed; its
+  // watchdog is asked; nothing is asked at the end of whether it writes a device
+  let a = scripted(["device", "out", "demo/MotorCommand", "done", "again", "input", "cmd", "geometry_msgs/msg/Twist",
+                    "emergency", "estop", "std_msgs/msg/Bool", "output", "seen", "fw/int32", "resource", "bus", "demo/Bus",
+                    "params", "demo::WheelParams", "done", "200ms", "write"]);
+  assert.deepEqual(await askNewBlock("algorithm", "wheels", a),
+    ["scaffold", "wheels", "--kind", "algorithm", "--input", "cmd=geometry_msgs/msg/Twist:trigger",
+     "--input", "params=demo::WheelParams:latest", "--output", "out=demo/MotorCommand:device", "--output", "seen=fw/int32",
+     "--resource", "bus=demo/Bus:write", "--emergency", "estop=std_msgs/msg/Bool", "--watchdog", "cmd=200ms"]);
+  assert.deepEqual(a.asked.slice(0, 4), [
+    "pick wheels: its ports: input|output|device|resource|params|done", "ask The output's name",
+    "type The type of out", "pick wheels: its ports: input|output|device|emergency|resource|params|done"]);
+  assert.ok(a.asked.includes("pick What writes a device is run by a command: add an input: again"), a.asked.join("\n"));
+  assert.ok(a.asked.includes("pick wheels: its ports: input|output|device|resource|done"), "the emergency input and the parameters once: " + a.asked.join("\n"));
+  assert.ok(!a.asked.some((q) => q.includes(" as: function|class")), "it is a class");
+  const watchdog = a.problems[a.problems.length - 1];
+  assert.equal(watchdog(""), null, "empty: no watchdog");
+  assert.match(watchdog("fast")!, /whole number/);
+
+  // Two inputs: each says trigger or latest (no sync); no watchdog when left empty
+  a = scripted(["input", "cmd", "fw/float64", "input", "limit", "fw/float64", "device", "level", "fw/float64", "done", "trigger", "latest", ""]);
+  assert.deepEqual(await askNewBlock("algorithm", "lamp", a),
+    ["scaffold", "lamp", "--kind", "algorithm", "--input", "cmd=fw/float64:trigger", "--input", "limit=fw/float64:latest",
+     "--output", "level=fw/float64:device"]);
+  assert.ok(a.asked.includes("pick How cmd is used: trigger|latest"));
+
+  // Without an output to a device it is an ordinary algorithm: no emergency input offered, no watchdog asked
+  a = scripted(["input", "x", "fw/float64", "output", "y", "fw/float64", "done", "function"]);
+  assert.deepEqual(await askNewBlock("algorithm", "plain", a),
+    ["scaffold", "plain", "--kind", "algorithm", "--input", "x=fw/float64:trigger", "--output", "y=fw/float64"]);
+  assert.ok(!a.asked.some((q) => q.includes("emergency") || q.startsWith("ask How long")), a.asked.join("\n"));
+});
+
+test("New block's questions for a device: what it reads and writes, its parameters, how often it reads (§4.7)", async () => {
+  let a = scripted(["done", "again", "output", "joints", "demo/Joints", "input", "cmd", "demo/Cmd", "params", "demo::BusParams",
+                    "done", "2ms"]);
+  assert.deepEqual(await askNewBlock("device", "bus", a),
+    ["scaffold", "bus", "--kind", "device", "--input", "cmd=demo/Cmd:trigger", "--input", "params=demo::BusParams:latest",
+     "--output", "joints=demo/Joints", "--period", "2ms"]);
+  assert.equal(a.asked[0], "pick bus: its ports: output|input|params|done");
+  assert.equal(a.asked[1], "pick A device reads (an output), writes (an input), or both: add one: again");
+  assert.ok(!a.asked.some((q) => q.startsWith("pick How cmd is used") || q.includes(" as: function|class")),
+    "what a device is written is a trigger input, and a device is a class: " + a.asked.join("\n"));
+  // It only writes: no period is asked
+  a = scripted(["input", "open", "fw/bool", "done"]);
+  assert.deepEqual(await askNewBlock("device", "valve", a), ["scaffold", "valve", "--kind", "device", "--input", "open=fw/bool:trigger"]);
+  assert.ok(!a.asked.some((q) => q.includes("How often")));
+});
+
 test("New block's questions: the ports, how each input and resource is used, and what follows from it", async () => {
   // One input triggers it, so the only question left is function or class
   let a = scripted(["input", "pose", "fw/Imu", "output", "cmd", "fw/Twist", "done", "function"]);
   assert.deepEqual(await askNewBlock("algorithm", "follow", a),
     ["scaffold", "follow", "--kind", "algorithm", "--input", "pose=fw/Imu:trigger", "--output", "cmd=fw/Twist"]);
   assert.deepEqual(a.asked, [
-    "pick follow: its ports: input|output|resource|params|done", "ask The input's name", "type The type of pose",
-    "pick follow: its ports: input|output|resource|params|done", "ask The output's name", "type The type of cmd",
-    "pick follow: its ports: input|output|resource|params|done", "pick follow as: function|class"]);
+    "pick follow: its ports: input|output|device|resource|params|done", "ask The input's name", "type The type of pose",
+    "pick follow: its ports: input|output|device|resource|params|done", "ask The output's name", "type The type of cmd",
+    "pick follow: its ports: input|output|device|resource|params|done", "pick follow as: function|class"]);
   assert.equal(a.problems[1]("speed"), null);
   assert.match(a.problems[1]("pose")!, /taken/, "a name already given");
   assert.match(a.problems[0]("1x")!, /letters/);
@@ -1400,7 +1462,7 @@ test("New block's questions: the ports, how each input and resource is used, and
   a = scripted(["input", "scan", "fw/LaserScan", "params", "demo/Limits", "done", "trigger", "function"]);
   assert.deepEqual(await askNewBlock("algorithm", "limit", a),
     ["scaffold", "limit", "--kind", "algorithm", "--input", "scan=fw/LaserScan:trigger", "--input", "params=demo/Limits:latest"]);
-  assert.equal(a.asked.at(-3), "pick limit: its ports: input|output|resource|done", "parameters only once");
+  assert.equal(a.asked.at(-3), "pick limit: its ports: input|output|device|resource|done", "parameters only once");
   assert.ok(!a.asked.some((q) => q.startsWith("pick How params is used")), a.asked.join("\n"));
   // With nothing but its parameters, a timer runs it
   a = scripted(["params", "demo/Limits", "done", "1s", "function"]);
@@ -1650,9 +1712,10 @@ test("the agent's messages are what the editor's types say", () => {
 
   const sample: Record<Exclude<keyof LiveSample, "at">, string> = { box: "string", pid: "number", state: "string", stats: "object" };
   sentAs("LiveSample", sample, "stats");
-  const stats: Record<keyof BoxStatsJson, string> = { ports: "array", remote_in: "array", remote_out: "array", outputs: "array", handlers: "array", calls: "array", health: "array", taps: "array", resources: "array", trees: "array" };
+  const stats: Record<keyof BoxStatsJson, string> = { ports: "array", remote_in: "array", remote_out: "array", outputs: "array", handlers: "array", calls: "array", health: "array", taps: "array", resources: "array", trees: "array", actuators: "array", devices: "array", groups: "array" };
   sentAs("BoxStatsJson", stats, "stats/stats");
-  // The lists with an item in the fixture's graph; remote_in, remote_out, calls, taps, resources and trees have none
+  // The lists with an item in the fixture's graph; remote_in, remote_out, calls, taps, resources, trees, actuators,
+  // devices and groups have none
   const port: Record<keyof BoxStatsJson["ports"][number], string> = { block: "string", port: "string", received: "number", dropped: "number", coalesced: "number", discarded: "number", sync_unmatched: "number" };
   sentAs("BoxStatsJson.ports", port, "stats/stats/ports/[]");
   const output: Record<keyof BoxStatsJson["outputs"][number], string> = { block: "string", port: "string", sent: "number", age: "object" };
@@ -1805,4 +1868,200 @@ test("the magnifier's jelly stretches along the move, keeps its area, and wobble
   // A stalled frame does not fling it
   const k = jellyStep({ x: 0.1, y: 0, vx: 0, vy: 0 }, { x: 0, y: 0 }, 5000);
   assert.ok(Math.abs(k.x) < 0.2);
+});
+
+// ---- Control-loop groups (§4.3 groups) ----
+import { addGroup, groupNames, setGroupBlocks, setGroupKey } from "../src/graph_edits";
+import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "../src/group_check";
+
+const GROUP_MANIFEST = (() => {
+  const port = (name: string, trigger: string | null = null) => ({ name, type: "fw/int32", trigger: trigger ?? "trigger" });
+  const out = (name: string) => ({ name, type: "fw/int32" });
+  const h = (name: string, kind: string, triggers: string[] = []) => ({ name, kind, triggers, uses: [], emits: [], calls: [], resources: [] });
+  const block = (name: string, kind: string, inputs: unknown[], outputs: unknown[], handlers: unknown[]) =>
+    ({ name, kind, inputs, outputs, calls: [], serves: [], resources: [], handlers });
+  const m = readManifest(JSON.stringify({
+    fw_manifest: 1,
+    packages: [{ package: "p", blocks: [
+      block("enc", "device", [port("cmd")], [out("y")], [h("read", "period"), h("write", "data", ["cmd"])]),
+      { ...block("pid", "algorithm", [port("x"), port("gain", "latest")], [out("y")], [h("pid", "data", ["x"])]), resources: [{ name: "bus", type: "p/Bus" }] },
+      block("Motor", "algorithm", [port("cmd"), port("estop")], [out("out")], [h("on_cmd", "data", ["cmd"]), { ...h("on_estop", "data", ["estop"]), emergency: true }, h("safe_stop", "safe_stop")]),
+      block("cam", "driver", [], [out("y")], []),
+      block("timer", "algorithm", [], [out("y")], [h("timer", "period")]),
+      block("pair", "algorithm", [port("a", "sync"), port("b", "sync")], [out("y")], [h("pair", "data", ["a", "b"])]),
+    ] }],
+    builtin: [],
+  }));
+  assert.ok(typeof m !== "string");
+  return m;
+})();
+
+const GROUP_GRAPH = HEAD + "      e: { device: enc }\n      p: { algorithm: pid }\n      m: { algorithm: Motor }\n" +
+  "      c: { driver: cam }\n      t: { algorithm: timer }\n      s: { algorithm: pair }\n" +
+  "  other:\n    blocks:\n      e2: { device: enc }\n" +
+  "edges:\n  - e.y -> p.x\n  - p.y -> m.cmd\n  - c.y -> p.gain\n";
+
+test("the graph's groups: their settings and the blocks of the file, each in one group", () => {
+  const text = GROUP_GRAPH + "groups:\n  loop: { period: 2ms, blocks: [e, p, m, ghost], jitter_warn: 20%, rt_priority: 80, cpu: 3 }\n" +
+    "  second: { period: 5ms, blocks: [m, t] }\n";
+  const g = parseGraph(text, GROUP_MANIFEST).graph!;
+  assert.deepEqual(g.groups, [
+    { id: "loop", period: "2ms", blocks: ["e", "p", "m"], jitterWarn: "20%", rtPriority: 80, cpu: 3 },
+    { id: "second", period: "5ms", blocks: ["t"], jitterWarn: null, rtPriority: null, cpu: null },
+  ]);
+  assert.deepEqual(parseGraph(GROUP_GRAPH, GROUP_MANIFEST).graph!.groups, []);
+});
+
+test("a group's blocks are checked as fw check would, while they are chosen", () => {
+  const g = parseGraph(GROUP_GRAPH + "groups:\n  loop: { period: 2ms, blocks: [e, p] }\n", GROUP_MANIFEST).graph!;
+  assert.equal(groupProblem(g, ["e", "p", "m"], "loop"), null, "a latest input may come from outside (c -> p.gain)");
+  assert.match(groupProblem(g, ["e", "p", "m"])!, /'e' is in group 'loop'/);
+  assert.match(groupProblem(g, [])!, /needs blocks/);
+  assert.match(groupProblem(g, ["e", "e2"], "loop")!, /in 'main' and 'other'.*one box/);
+  assert.match(groupProblem(g, ["e", "c"], "loop")!, /'c' is a driver.*belongs in a device/);
+  assert.equal(groupProblem(g, ["e", "t"], "loop"), null, "a PERIOD handler is called once a cycle");
+  assert.equal(groupProblem(g, ["t"]), null, "an open loop: PERIOD alone starts its cycles");
+  assert.match(groupProblem(g, ["e", "s"], "loop")!, /'s' has ON_SYNC/);
+  assert.match(groupProblem(g, ["p", "m"], "loop")!, /nothing here runs every cycle/);
+  assert.equal(groupProblem(g, ["e2"]), null, "a lone device of another box is a group");
+  assert.match(groupProblem(g, ["m", "e2"])!, /one box/);
+  // A trigger input fed from outside the group: the whole chain goes in, or the input is latest
+  const g2 = parseGraph(GROUP_GRAPH, GROUP_MANIFEST).graph!;
+  assert.match(groupProblem(g2, ["e", "m"])!, /'m.cmd' is triggered by 'p.y', outside the group: put 'p' in it too/);
+  assert.match(groupProblem(g2, ["x"])!, /'x' is not a block/);
+  // A device in a group is written by its group only (its write is a trigger input)
+  const g5 = parseGraph(GROUP_GRAPH + "  - m.out -> e.cmd\n", GROUP_MANIFEST).graph!;
+  assert.match(groupProblem(g5, ["e", "p"])!, /'e.cmd' is triggered by 'm.out', outside the group/);
+  assert.equal(groupProblem(g5, ["e", "p", "m"]), null);
+  assert.ok(g5.blocks.find((b) => b.id === "m")!.actuator && !g5.blocks.find((b) => b.id === "p")!.actuator, "an actuator: SAFE_STOP");
+  // An actuator's emergency input may come from outside: it is handled when it comes, not in a cycle (§4.7)
+  const g3 = parseGraph(GROUP_GRAPH + "  - c.y -> m.estop\n", GROUP_MANIFEST).graph!;
+  assert.equal(groupProblem(g3, ["e", "p", "m"]), null);
+  // A resource or a URI is no data that triggers: fw check's edges are a block's output into an input
+  const g4 = parseGraph(GROUP_GRAPH.replace("  other:\n", "    resources:\n      bus: { type: p/Bus }\n  other:\n") +
+    "  - bus -> p.bus\n  - config://a.yaml -> p.x\n", GROUP_MANIFEST).graph!;
+  assert.ok(g4.edges.some((e) => e.source === "bus" && e.target === "p"), "the resource's edge is in the view");
+  assert.equal(groupProblem(g4, ["e", "p", "m"]), null);
+  assert.equal(groupNameProblem("loop", ["loop"]), "there is a group 'loop' already");
+  assert.match(groupNameProblem("1x", [])!, /starting with a letter/);
+  assert.equal(jitterProblem("10%"), null);
+  assert.equal(jitterProblem("5"), null);
+  assert.match(jitterProblem("0%")!, /more than 0%/);
+  assert.match(jitterProblem("101%")!, /at most 100%/);
+  assert.equal(intProblem("80", 1, 99), null);
+  assert.match(intProblem("100", 1, 99)!, /from 1 to 99/);
+  assert.match(intProblem("x", 0, null)!, /whole number/);
+});
+
+test("groups are written in the file's own lines: added, their blocks and settings changed, taken out with their blocks", () => {
+  const ok = (r: EditResult) => { assert.ok(!("error" in r), JSON.stringify(r)); return (r as { text: string }).text; };
+  // A new group, at the end of the file
+  let text = ok(addGroup(GROUP_GRAPH, "loop", ["e", "p", "m"], { period: "2ms", jitterWarn: "20%", rtPriority: 80, cpu: null }));
+  assert.ok(text.endsWith("groups:\n  loop: { period: 2ms, blocks: [e, p, m], jitter_warn: 20%, rt_priority: 80 }\n"), text);
+  assert.deepEqual(groupNames(text), ["loop"]);
+  assert.match((addGroup(text, "loop", ["t"], { period: "1ms" }) as { error: string }).error, /already/);
+  assert.match((addGroup(text, "1x", ["t"], { period: "1ms" }) as { error: string }).error, /group's name/);
+  // A second one goes under it
+  text = ok(addGroup(text, "slow", ["t"], { period: "1s" }));
+  assert.ok(text.endsWith("  loop: { period: 2ms, blocks: [e, p, m], jitter_warn: 20%, rt_priority: 80 }\n  slow: { period: 1s, blocks: [t] }\n"), text);
+  // Its blocks and settings, in place
+  text = ok(setGroupBlocks(text, "loop", ["e", "p"]));
+  assert.ok(text.includes("  loop: { period: 2ms, blocks: [e, p], jitter_warn: 20%, rt_priority: 80 }\n"), text);
+  text = ok(setGroupKey(text, "loop", "period", "1ms"));
+  text = ok(setGroupKey(text, "loop", "cpu", "3"));
+  text = ok(setGroupKey(text, "loop", "jitter_warn", null));
+  assert.ok(text.includes("  loop: { period: 1ms, blocks: [e, p], rt_priority: 80, cpu: 3 }\n"), text);
+  // Written as a block map by hand: the same, in its lines
+  const hand = GROUP_GRAPH + "groups:\n  loop:\n    period: 2ms  # the motor's rate\n    blocks:\n      - e\n      - p\n";
+  const handed = ok(setGroupBlocks(ok(setGroupKey(hand, "loop", "period", "4ms")), "loop", ["e", "p", "m"]));
+  assert.ok(handed.endsWith("groups:\n  loop:\n    period: 4ms  # the motor's rate\n    blocks: [e, p, m]\n"), handed);
+  // A block that is renamed keeps its group; one that goes leaves it; a group whose last block goes goes too
+  text = ok(rename(text, "p", "pid2"));
+  assert.ok(text.includes("blocks: [e, pid2]"), text);
+  text = ok(remove(text, { nodes: ["pid2"], edges: [] }));
+  assert.ok(text.includes("  loop: { period: 1ms, blocks: [e], rt_priority: 80, cpu: 3 }\n"), text);
+  text = ok(remove(text, { nodes: ["t"], edges: [] }));
+  assert.deepEqual(groupNames(text), ["loop"]);
+  // A group taken out keeps its blocks; no blocks left: no group
+  const kept = ok(remove(text, { nodes: [], edges: [], groups: ["loop"] }));
+  assert.deepEqual(groupNames(kept), []);
+  assert.ok(kept.includes("      e: { device: enc }"), kept);
+  assert.deepEqual(groupNames(ok(setGroupBlocks(text, "loop", []))), []);
+});
+
+test("an actuator's watchdogs as they apply: the registered ones, overridden or added by the graph; a device's actuate", () => {
+  const h = (name: string, kind: string) => ({ name, kind, triggers: [], uses: [], emits: [], calls: [], resources: [] });
+  const m = readManifest(JSON.stringify({
+    fw_manifest: 1,
+    packages: [{ package: "p", blocks: [
+      { name: "W", kind: "algorithm", outputs: [], calls: [], serves: [], resources: [],
+        inputs: [{ name: "cmd", type: "fw/int32", trigger: "trigger", watchdog_ns: 200_000_000 }, { name: "trim", type: "fw/int32", trigger: "trigger", watchdog_ns: null }],
+        handlers: [h("on_cmd", "data"), h("safe_stop", "safe_stop")] },
+      { name: "D", kind: "device", outputs: [], calls: [], serves: [], resources: [], inputs: [], handlers: [h("write", "data")] },
+      { name: "A", kind: "algorithm", outputs: [], calls: [], serves: [], resources: [], inputs: [], handlers: [h("run", "data")] }] }],
+    builtin: [],
+  }));
+  assert.ok(typeof m !== "string");
+  const block = (line: string) => parseGraph(HEAD + line + "edges: []\n", m).graph!.blocks[0];
+  assert.deepEqual(block("      w: { algorithm: W }\n").watchdogs, [{ port: "cmd", time: "200ms" }]);
+  assert.ok(block("      w: { algorithm: W }\n").actuator);
+  const b = block("      w: { algorithm: W, watchdog: { cmd: 0, trim: 50ms } }\n");
+  assert.deepEqual(b.watchdogs, [{ port: "cmd", time: "0" }, { port: "trim", time: "50ms" }]);
+  const a = block("      a: { algorithm: A }\n");
+  assert.ok(!a.actuator && a.watchdogs.length === 0, "an algorithm without SAFE_STOP is no actuator");
+  assert.equal(block("      d: { device: D }\n").actuate, null);
+  const d = block("      d: { device: D, actuate: true }\n");
+  assert.equal(d.actuate, true);
+  assert.ok(d.kind === "device" && d.canRestart);
+});
+
+test("a group folds into one node with the ports chosen for it and those joined outside; its tab has its blocks; its moves are theirs", () => {
+  const port = (name: string, role: "input" | "output") => ({ name, role, type: "T", trigger: null, generic: false, unknown: false });
+  const block = (id: string, x: number, y: number, inputs: string[], outputs: string[]) => ({
+    id, label: id, box: "b", kind: "algorithm", type: id, missing: false, handlers: [], threads: 1, reentrant: false, onError: null,
+    restartBackoff: null, canRestart: true, actuator: false, watchdogs: [], actuate: null, x, y,
+    inputs: inputs.map((p) => port(p, "input")), outputs: outputs.map((p) => port(p, "output")),
+  });
+  const edge = (source: string, sourcePort: string, target: string, targetPort: string) => ({
+    id: `${source}.${sourcePort} -> ${target}.${targetPort}`, from: `${source}.${sourcePort}`, to: `${target}.${targetPort}`,
+    source, sourcePort, target, targetPort, crossesBoxes: false });
+  const graph = {
+    boxes: ["b"], resources: [], uris: [],
+    blocks: [block("e", 100, 50, [], ["angle", "spare"]), block("a", 300, 40, ["joint", "stop"], []), block("x", 0, 0, ["in"], ["out"])],
+    edges: [edge("e", "angle", "a", "joint"), edge("x", "out", "a", "stop"), edge("e", "angle", "x", "in")],
+    groups: [{ id: "loop", period: "2ms", blocks: ["e", "a"], jitterWarn: null, rtPriority: null, cpu: null }],
+  };
+  const folded = foldGroups(graph);
+  assert.deepEqual(folded.blocks.map((b) => b.id), ["x", "loop:loop"]);
+  const loop = folded.blocks[1];
+  assert.deepEqual([loop.x, loop.y, loop.box, loop.kind], [100, 40, "b", "loop"]);
+  // a.joint is fed only from inside, e.spare is not chosen: neither is on it; a.stop and e.angle are joined to outside
+  assert.deepEqual(loop.inputs.map((p) => p.name), ["a.stop"]);
+  assert.deepEqual(loop.outputs.map((p) => p.name), ["e.angle"]);
+  const chosen = foldGroups(graph, { loop: ["e.spare", "a.joint"] }).blocks[1];
+  assert.deepEqual(chosen.inputs.map((p) => p.name), ["a.joint", "a.stop"]);
+  assert.deepEqual(chosen.outputs.map((p) => p.name), ["e.angle", "e.spare"]);
+  const pins = groupPins(graph, "loop", { loop: ["e.spare"] });
+  assert.deepEqual(pins.outputs.map((p) => [p.port.name, p.locked]), [["e.angle", true], ["e.spare", false]], "a pin joined to outside cannot be hidden");
+  assert.deepEqual(folded.edges.map((e) => [e.source, e.sourcePort, e.target, e.targetPort, e.from, e.to]), [
+    ["x", "out", "loop:loop", "a.stop", "x.out", "a.stop"],
+    ["loop:loop", "e.angle", "x", "in", "e.angle", "x.in"],
+  ]);
+  const own = groupOnly(graph, "loop")!;
+  assert.deepEqual(own.blocks.map((b) => b.id), ["e", "a"]);
+  assert.deepEqual(own.edges.map((e) => e.id), ["e.angle -> a.joint"]);
+  assert.equal(groupOnly(graph, "nope"), null);
+  assert.deepEqual(unfoldMoves(graph, folded, [{ id: "loop:loop", x: 110, y: 60 }, { id: "x", x: 5, y: 5 }]),
+    [{ id: "e", x: 110, y: 70 }, { id: "a", x: 310, y: 60 }, { id: "x", x: 5, y: 5 }]);
+  assert.deepEqual(unfoldIds(graph, ["loop:loop", "x"]), ["e", "a", "x"]);
+  const plain = { ...graph, groups: [] };
+  assert.equal(foldGroups(plain), plain, "no group: the graph as it is");
+});
+
+test("a group's pins sit at their ports' heights, in their order, never closer than a step, the unmeasured last", () => {
+  assert.deepEqual(placePins([200, 100], 40, 22), [200, 100], "each at its port: the order follows the ports");
+  assert.deepEqual(placePins([100, 110, 105], 40, 22), [100, 144, 122], "too close: pushed down in the ports' order");
+  assert.deepEqual(placePins([10], 40, 22), [40], "none above the title");
+  assert.deepEqual(placePins([null, 100], 40, 22), [122, 100], "not measured yet: after the others");
+  assert.deepEqual(placePins([], 40, 22), []);
 });

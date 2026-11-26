@@ -1,0 +1,215 @@
+[fw 教學](../README.md) › 參考
+
+# 模擬器協定
+
+fw 與模擬器之間的契約。模擬器那一端（下稱**世界**）負責建立世界、放入機器人、推進物理；fw 的圖以 `--target sim` 啟動，連進這個世界。兩邊不互相連結函式庫，只依本文件交換 ROS 2 訊息，各自的版本可以獨立更新。
+
+> 狀態：協定版本 `proto: 1`，草稿。fw 端尚未實作；`tools/fw_sim_mock.py` 是依本文件寫成的測試用世界。
+
+兩份契約各自帶版本號：
+
+| 契約 | 版本 | 不相符時 |
+|---|---|---|
+| 機器人描述 `robot.yaml` | `fw_robot: 1` | 讀取的一方拒絕這份檔案，訊息列出兩邊的版本 |
+| 控制訊息（本文件） | `proto: 1` | fw 的框啟動失敗，訊息列出兩邊的版本 |
+
+版本只在不相容時遞增；加入新的選填欄位不改版本，讀取的一方忽略不認得的欄位。
+
+ROS 版本固定為 Humble。世界端必須使用 Humble 的訊息定義（Isaac Sim 選用內建的 Humble 函式庫）。
+
+## 機器人描述
+
+機器人放在自己的 repo，與任何 fw 專案無關。repo 的根目錄有一份 `robot.yaml`：
+
+```yaml
+fw_robot: 1
+name: rover                        # 機器人的種類名稱
+model: urdf/rover.urdf             # 相對於本檔；.urdf 或 .usd
+sensors:
+  imu:    { kind: imu,         frame: imu_link,   rate: 200 }
+  front:  { kind: camera,      frame: cam_link,   rate: 30, width: 640, height: 480 }
+  depth:  { kind: depth,       frame: cam_link,   rate: 30, width: 640, height: 480 }
+  lidar:  { kind: lidar,       frame: lidar_link, rate: 10 }
+  joints: { kind: joint_state, joints: [fl, fr, rl, rr], rate: 500 }
+  odom:   { kind: odometry,    frame: base_link,  rate: 50 }
+actuators:
+  wheels: { kind: joint_velocity, joints: [fl, fr, rl, rr] }
+  base:   { kind: base_twist }
+truth: [base_link]                 # 提供 ground truth 的 link
+```
+
+- `sensors` 與 `actuators` 的名稱是 fw 的圖上綁定時用的名字，在同一份檔案內必須唯一，且只能用 `[a-z0-9_]`。
+- `frame` 是訊息 `header.frame_id` 的值，也是模擬器內對應的 link。世界端如何把它對應到模擬器內的物件（例如 USD prim），由世界端自行決定，可以在項目裡加上自己的欄位（例如 `prim:`）；fw 忽略這些欄位。
+- `rate` 單位為 Hz。`joint_state` 的 `rate` 省略時為每個 physics step 一次。
+- 其他鍵（`model` 以外的資產、mesh）都是世界端的事，fw 不讀。
+
+### 種類與訊息型別
+
+| `kind` | topic | 型別 |
+|---|---|---|
+| `imu` | `/<ns>/<名稱>` | `sensor_msgs/msg/Imu` |
+| `camera` | `/<ns>/<名稱>`、`/<ns>/<名稱>/camera_info` | `sensor_msgs/msg/Image`（`rgb8`）、`sensor_msgs/msg/CameraInfo` |
+| `depth` | `/<ns>/<名稱>`、`/<ns>/<名稱>/camera_info` | `sensor_msgs/msg/Image`（`32FC1`，公尺）、`sensor_msgs/msg/CameraInfo` |
+| `lidar` | `/<ns>/<名稱>` | `sensor_msgs/msg/PointCloud2`；項目寫 `scan: true` 時為 `sensor_msgs/msg/LaserScan` |
+| `joint_state` | `/<ns>/<名稱>` | `sensor_msgs/msg/JointState` |
+| `odometry` | `/<ns>/<名稱>` | `nav_msgs/msg/Odometry` |
+| `custom` | `/<ns>/<名稱>` | 項目的 `type:`，例如 `std_msgs/msg/Float64` |
+
+| 致動器 `kind` | topic | 型別 |
+|---|---|---|
+| `joint_position` | `/<ns>/<名稱>/cmd` | `sensor_msgs/msg/JointState`，只用 `name` 與 `position` |
+| `joint_velocity` | `/<ns>/<名稱>/cmd` | `sensor_msgs/msg/JointState`，只用 `name` 與 `velocity` |
+| `joint_effort` | `/<ns>/<名稱>/cmd` | `sensor_msgs/msg/JointState`，只用 `name` 與 `effort` |
+| `base_twist` | `/<ns>/<名稱>/cmd` | `geometry_msgs/msg/Twist` |
+| `custom` | `/<ns>/<名稱>/cmd` | 項目的 `type:` |
+
+`truth` 的每個 link 發布在 `/<ns>/truth/<link>`，型別 `nav_msgs/msg/Odometry`：`header.frame_id` 是 `world`，`child_frame_id` 是該 link，位姿與速度為真值，共變異數為 0。發布頻率為每個 physics step 一次。
+
+### 訊息的約定
+
+- 所有感測器訊息的 `header.stamp` 是產生時的模擬時間，與 `/clock` 同一個時鐘。
+- 世界端收到的命令在下一個 physics step 生效；之後沒有新命令時維持最後一筆。命令逾時的停止由 fw 的致動者負責（`WATCHDOG` 與 `SAFE_STOP`），世界端不另外處理。
+- JointState 命令中 `name` 不在該致動器 `joints` 裡的關節，世界端忽略並警示一次。
+
+## 實例與 namespace
+
+同一份 `robot.yaml` 可以在一個世界裡放多台。每一台是一個**實例**，由世界端在放入時取名，例如 `r1`、`r2`；名稱只能用 `[a-z0-9_]`，在世界內唯一。實例名稱就是它所有 topic 的 namespace `<ns>`。
+
+一次 `fw launch` 只連一個實例。fw 的框在 sim target 下以 `/<ns>` 為 ROS namespace，所以同一張圖可以對不同實例各啟動一次，彼此不衝突。
+
+## 控制訊息
+
+控制訊息一律是 `std_msgs/msg/String`，內容為一個 JSON 物件，必有 `"proto": 1` 與 `"op"`。使用 String 是為了讓世界端不必另外建置 fw 的訊息套件。
+
+| topic | 方向 | QoS | `op` |
+|---|---|---|---|
+| `/fw_sim/world` | 世界 → fw | reliable、transient_local、深度 1 | `world` |
+| `/fw_sim/hello` | fw → 世界 | reliable、transient_local、深度 100 | `hello`、`bye` |
+| `/fw_sim/control` | 世界 → fw | reliable、volatile、深度 10 | `reset`、`start` |
+| `/fw_sim/status` | fw → 世界 | reliable、volatile、深度 100 | `ready` |
+| `/fw_sim/step` | 世界 → fw | reliable、transient_local、深度 1 | `step`（僅 lockstep） |
+| `/fw_sim/done` | fw → 世界 | reliable、volatile、深度 100 | `done`（僅 lockstep） |
+| `/clock` | 世界 → fw | `rosgraph_msgs/msg/Clock`，reliable、深度 1 | — |
+
+### world
+
+世界啟動後發布一次，內容變化時（放入或移除實例、改變模式）再發布：
+
+```json
+{
+  "proto": 1, "op": "world",
+  "ros_distro": "humble",
+  "name": "warehouse",
+  "mode": "realtime",
+  "physics_dt": 0.002,
+  "epoch": 0,
+  "instances": [
+    {
+      "ns": "r1", "robot": "rover", "fw_robot": 1,
+      "sensors":   { "imu": { "kind": "imu", "topic": "/r1/imu", "type": "sensor_msgs/msg/Imu", "rate": 200 } },
+      "actuators": { "wheels": { "kind": "joint_velocity", "topic": "/r1/wheels/cmd", "type": "sensor_msgs/msg/JointState" } },
+      "truth":     { "base_link": "/r1/truth/base_link" }
+    }
+  ]
+}
+```
+
+- `mode`：`realtime` 或 `lockstep`，見[時間](#時間)。
+- `epoch`：從 0 起，每次 reset 加 1。
+- `instances[].sensors` 等欄位是世界端依 `robot.yaml` 實際建立的項目，fw 以這裡為準。
+
+### hello
+
+fw 的每個框在 activate 前發布：
+
+```json
+{ "proto": 1, "op": "hello", "launch": "7f3a9c", "box": "sense", "boxes": ["sense", "est", "ctl"],
+  "node": "/r1/sense", "ns": "r1", "mode": "realtime", "fw_version": "0.1.0", "ros_distro": "humble" }
+```
+
+- `launch` 是這次 `fw launch` 的識別碼，同一次啟動的框相同；`boxes` 列出這次啟動的所有框，世界端據此知道還要等哪些框的 hello。
+- `node` 是這個框的 ROS node 全名。
+- 框正常結束時發 `{"op": "bye", ...}`（欄位同上）。框當掉時不會有 bye；世界端以 `node` 是否還在 ROS graph 上判斷，消失超過 3 s 就不再等它。hello 是 transient_local，世界端重新開啟時也會收到已經結束的框留下的 hello，同樣以 `node` 排除。
+- 世界端以 hello 得知有哪些框參與，用於 reset 與 lockstep 的等待；它也應該檢查 `proto`、`ros_distro`、`mode` 與 `ns`，不符時在自己的介面上顯示原因。
+
+fw 的框在 activate 前檢查：
+
+| 狀況 | 結果 |
+|---|---|
+| 等待 `connect_timeout`（預設 10 s）仍沒有 `/fw_sim/world` | 啟動失敗：世界沒有開啟，或 `ROS_DOMAIN_ID`、RMW 不同 |
+| `proto` 或 `ros_distro` 不同 | 啟動失敗，列出兩邊的值 |
+| 圖指定的實例不存在 | 啟動失敗，列出現有的實例 |
+| 圖沒有指定實例，而世界內這種機器人不只一台 | 啟動失敗，列出可選的實例 |
+| 圖上綁定的感測器或致動器不在該實例裡，或種類不同 | 啟動失敗 |
+| realtime：activate 後 5 s 內 `/clock` 沒有前進 | 啟動失敗：世界暫停中，或沒有發布 `/clock` |
+| lockstep：activate 後 5 s 內沒有收到 step | 啟動失敗：世界沒有以 lockstep 執行 |
+
+### reset 與 start
+
+世界要重新開始（重設場景、時間回到起點）時：
+
+1. 世界暫停物理，發布 `{"proto": 1, "op": "reset", "epoch": e}`，`e` 為新的 epoch。
+2. 每個參與的框停止（deactivate）：處理完已收到的資料，致動者照常 `SAFE_STOP(deactivate)`，把停止值寫進 device。之後發布 `{"proto": 1, "op": "ready", "launch": ..., "box": ..., "epoch": e}`。
+3. 世界等到所有參與的框都 ready（逾時由世界端決定，建議 10 s；逾時時列出沒有回應的框），重設場景與時鐘，更新 `/fw_sim/world` 的 `epoch`，再發布 `{"proto": 1, "op": "start", "epoch": e}`。
+4. 每個框收到 start 後重新 activate，所有狀態依一般的 activate 規則重設（[生命週期](../concepts/basics.md#生命週期)）。lockstep 時，世界接著發布新 epoch 的第 0 步。
+
+- 在 reset 與 start 之間，世界不發布感測器資料，`/clock` 可以倒退。
+- fw 收到 epoch 小於目前值的 start、step 一律忽略。
+- 世界沒有經過 reset 就讓 `/clock` 倒退時，fw 照一般的時間倒退處理並警示，但不保證狀態一致。
+
+## 時間
+
+世界端是唯一的時鐘來源。fw 在 sim target 下一律 `use_sim_time: true`。
+
+### realtime
+
+世界依自己的速度推進，**每個 physics step 發布一次 `/clock`**，不等 fw。fw 的 `PERIOD`、group 與 watchdog 都依 `/clock` 前進，所以 `/clock` 的間隔必須不大於圖上最短的週期；只在 render frame 發布 `/clock`（例如 60 Hz）時，2 ms 的 group 實際上只會以 60 Hz 執行。
+
+世界暫停時 `/clock` 不動，fw 的計時（`PERIOD`、group、`WATCHDOG`、`input_timeout`）也都不動，不會因暫停而觸發。
+
+### lockstep
+
+世界每推進一步前，等 fw 處理完上一步。每一步的流程：
+
+世界開啟後先發布 `/clock` = 起始時間與第 0 步的 step，然後等待。每個 launch 的 `boxes` 都送來 hello 之後，世界才會收齊 done。step 是 transient_local，較晚 activate 的框也能拿到目前這一步。
+
+1. 世界推進物理到時間 `t`，發布這一步的感測器資料，再發布 `/clock` = `t`，最後發布：
+
+   ```json
+   { "proto": 1, "op": "step", "epoch": 0, "k": 1500, "t_ns": 3000000000,
+     "sent": { "/r1/imu": 600, "/r1/joints": 1500 } }
+   ```
+
+   `sent` 是從這個 epoch 開始，每個 topic 累計發布的筆數。
+
+2. fw 的每個框在下列條件都成立後，發布 done：
+   - 時間 ≤ `t` 的 `PERIOD` 與 group 週期都已執行完；
+   - 自己訂閱的 sim topic 收到的累計筆數等於 `sent`；
+   - 所有工作與 tap 佇列都已清空。
+
+   ```json
+   { "proto": 1, "op": "done", "launch": "7f3a9c", "box": "ctl", "epoch": 0, "k": 1500,
+     "links": { "sense/imu/out": [600, 600] },
+     "cmds": { "/r1/wheels/cmd": 750 },
+     "next_ns": 3002000000 }
+   ```
+
+   - `links`：這個框參與的每條跨框連線的 `[送出累計, 接收累計]`；送出端與接收端各自回報自己知道的那一半，另一半為 `null`。
+   - `cmds`：這個框送往世界的每個命令 topic 的累計筆數。
+   - `next_ns`：這個框下一個到期的時間（`PERIOD`、group 週期、watchdog 中最早者）；沒有時為 `null`。
+
+3. 世界在下列條件都成立後才推進下一步：
+   - 所有參與的框都回報了第 `k` 步的 done；
+   - 每條跨框連線，送出端回報的送出累計等於接收端回報的接收累計（不相等時表示資料還在路上，世界再等下一則 done；框在收到新資料並處理完後會再發一次 done）；
+   - 世界收到的每個命令 topic 的筆數等於 `cmds`。
+
+世界可以跳過不必等待的步：只要從 `t` 到下一個 `t'` 之間沒有任何感測器資料要發布，且 `t'` 早於所有框的 `next_ns`，世界可以連續推進物理到 `t'` 再發布 step，中間不發布 `/clock`。
+
+lockstep 保證每一步的資料都處理完才前進，結果與計算速度無關。group 內的執行順序是確定的；group 外由多個 worker 平行處理、且讀取 `latest` 輸入的連線，同一步內處理的先後仍可能不同。需要逐位元重現的部分應放進 group，或讓該框 `workers: 1`。
+
+## 連線
+
+- 兩端不必在同一台機器，只需在同一個 DDS 網域：相同的 `ROS_DOMAIN_ID` 與 RMW。
+- 兩端都在容器內、同一台機器時，容器以 `--network host` 與 `--ipc=host` 執行。
+- 跨網段、multicast 無法通過時，改用 Fast DDS 的 Discovery Server，兩端設定同一個 `ROS_DISCOVERY_SERVER`。
+- 影像、點雲經 DDS 傳輸，頻寬成本與一般 ROS 節點相同。

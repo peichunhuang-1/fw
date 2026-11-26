@@ -311,3 +311,82 @@ FW_REGISTER_BT_ACTION_CLASS(BtC, INPUTS(("a", int, latest), ("b", int, latest)),
 enum PlainEnum { PA, PB };
 FW_ENUM(PlainEnum, "cf/PlainEnum", PA, PB)
 #endif
+
+// Actuators (§4.7): an algorithm class with SAFE_STOP
+struct EffCases {
+    void on_cmd(const int&) {}
+    void on_cmd_out(const int&, fw::Optional<int>&) {}
+    void on_latest(const int&) {}
+    bool on_estop(const bool& e) { return e; }
+    void estop_void(const bool&) {}
+    void stop(fw::StopReason) {}
+    void stop_out(fw::StopReason, fw::Optional<int>&) {}
+    void stop_plain() {}
+    void stop_latest(fw::StopReason, const int&) {}
+    void on_period() {}
+    void on_end() {}
+    void operator()(const int&) {}
+};
+
+#if defined(CASE_actuator_emergency_without_safe_stop)
+FW_REGISTER_ALGORITHM_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd),
+                            ON_EMERGENCY(("e", bool, trigger), &EffCases::on_estop));
+#elif defined(CASE_actuator_watchdog_without_safe_stop)
+FW_REGISTER_ALGORITHM_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd), WATCHDOG("a", std::chrono::milliseconds(100)));
+#elif defined(CASE_actuator_on_eos)
+FW_REGISTER_ALGORITHM_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd), ON_EOS(&EffCases::on_end),
+                            SAFE_STOP(&EffCases::stop));
+#elif defined(CASE_actuator_two_safe_stops)
+FW_REGISTER_ALGORITHM_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd), SAFE_STOP(&EffCases::stop),
+                            SAFE_STOP(&EffCases::stop));
+#elif defined(CASE_safe_stop_emits_unknown)
+FW_REGISTER_ALGORITHM_CLASS(EffCases, OUTPUTS(("o", int)), ON(("a", int, trigger), &EffCases::on_cmd_out, EMITS("o")),
+                            SAFE_STOP(&EffCases::stop_out, EMITS("x")));
+#elif defined(CASE_emergency_emits)
+FW_REGISTER_ALGORITHM_CLASS(EffCases, OUTPUTS(("o", int)), ON(("a", int, trigger), &EffCases::on_cmd_out, EMITS("o")),
+                            ON_EMERGENCY(("e", bool, trigger), &EffCases::on_estop, EMITS("o")),
+                            SAFE_STOP(&EffCases::stop_out, EMITS("o")));
+#elif defined(CASE_emergency_returns_void)
+FW_REGISTER_ALGORITHM_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd),
+                            ON_EMERGENCY(("e", bool, trigger), &EffCases::estop_void), SAFE_STOP(&EffCases::stop));
+#elif defined(CASE_safe_stop_signature)
+FW_REGISTER_ALGORITHM_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd), SAFE_STOP(&EffCases::stop_plain));
+#elif defined(CASE_safe_stop_uses_not_optional)
+FW_REGISTER_ALGORITHM_CLASS(EffCases, INPUTS(("l", int, latest)), ON(("a", int, trigger), &EffCases::on_cmd, USES("l")),
+                            SAFE_STOP(&EffCases::stop_latest, USES("l")));
+#elif defined(CASE_watchdog_latest)
+FW_REGISTER_ALGORITHM_CLASS(EffCases, INPUTS(("l", int, latest)), ON(("a", int, trigger), &EffCases::on_cmd, USES("l")),
+                            SAFE_STOP(&EffCases::stop), WATCHDOG("l", std::chrono::milliseconds(100)));
+#elif defined(CASE_watchdog_unknown)
+FW_REGISTER_ALGORITHM_CLASS(EffCases, ON(("a", int, trigger), &EffCases::on_cmd), SAFE_STOP(&EffCases::stop),
+                            WATCHDOG("b", std::chrono::milliseconds(100)));
+#endif
+
+// Devices (§4.7)
+struct DevCases {
+    void read(fw::ReadContext&) {}
+    void read_plain() {}
+    void write(const int&) {}
+    void write_out(const int&, int&) {}
+    void stop(fw::StopReason) {}
+};
+void dev_fn(const int&) {}
+#if defined(CASE_device_trigger_input)
+FW_REGISTER_DEVICE(DevCases, INPUTS(("a", int, trigger)), ON(("b", int, trigger), &DevCases::write));
+#elif defined(CASE_device_no_handlers)
+FW_REGISTER_DEVICE(DevCases, INPUTS(("p", int, latest)));
+#elif defined(CASE_device_outputs_without_read)
+FW_REGISTER_DEVICE(DevCases, OUTPUTS(("o", int)), ON(("b", int, trigger), &DevCases::write));
+#elif defined(CASE_device_safe_stop)
+FW_REGISTER_DEVICE(DevCases, ON(("b", int, trigger), &DevCases::write), SAFE_STOP(&DevCases::stop));
+#elif defined(CASE_device_read_no_context)
+FW_REGISTER_DEVICE(DevCases, OUTPUTS(("o", int)), ON_READ(&DevCases::read_plain));
+#elif defined(CASE_device_on_emits)
+FW_REGISTER_DEVICE(DevCases, OUTPUTS(("o", int)), ON_READ(&DevCases::read), ON(("b", int, trigger), &DevCases::write_out, EMITS("o")));
+#elif defined(CASE_device_period_without_read)
+FW_REGISTER_DEVICE(DevCases, ON(("b", int, trigger), &DevCases::write), PERIOD(std::chrono::milliseconds(10)));
+#elif defined(CASE_device_resources)
+FW_REGISTER_DEVICE(DevCases, RESOURCES(("r", int, write)), ON(("b", int, trigger), &DevCases::write));
+#elif defined(CASE_on_read_in_algorithm)
+FW_REGISTER_ALGORITHM_CLASS(DevCases, INPUTS(("x", int, trigger)), ON_READ(&DevCases::read));
+#endif

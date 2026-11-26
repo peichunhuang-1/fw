@@ -16,6 +16,7 @@ Unknown keys are always errors. Times must have a unit (`ns`, `us`, `ms`, `s`, `
 | `mode` | | `service` (default; keeps running) or `job` (exits when the data ends) |
 | `use_sim_time` | | Uses simulated time; required with an mcap driver |
 | `cores` | | The number of cores of the target machine, for checking thread budgets; this machine's when not set |
+| `groups` | | Control-loop groups: `{ name: { period, blocks, jitter_warn, rt_priority, cpu } }`; `period` and `blocks` are required, `jitter_warn` is 10% by default ([Control loops](../concepts/control-loop.md#group)) |
 
 **Boxes (`boxes.<name>`)**. Names consist of letters, digits and underscores, start with a letter, and must not be `tap`.
 
@@ -34,7 +35,7 @@ Unknown keys are always errors. Times must have a unit (`ns`, `us`, `ms`, `s`, `
 | `on_crash`, `restart_backoff`, `max_restarts`, `restart_window` | `report` | [Priority and crash handling](../concepts/boxes-ros.md#priority-and-crash-handling) |
 | `priority` | | [Priority and crash handling](../concepts/boxes-ros.md#priority-and-crash-handling) |
 
-**Block instances (`blocks.<name>`)**. Exactly one kind key of `algorithm`, `driver`, `ros` and `tree`, matching how the block is registered.
+**Block instances (`blocks.<name>`)**. Exactly one kind key of `algorithm`, `driver`, `device`, `ros` and `tree`, matching how the block is registered.
 
 | Key | Applies to | Meaning |
 |---|---|---|
@@ -43,6 +44,9 @@ Unknown keys are always errors. Times must have a unit (`ns`, `us`, `ms`, `s`, `
 | `max_wait` | Input ports | `{ port: 50ms }` or `{ port: unbounded }` |
 | `input_timeout` | `trigger` and `sync` ports | `{ port: 2s }`; becomes degraded when no data arrives for this long, and ok again when data resumes ([input_timeout](../concepts/health.md#input_timeout)) |
 | `on_error` | | See below and [on_error](../concepts/health.md#on_error-after-entering-error) |
+| `watchdog` | An actuator's command ports | `{ port: 100ms }`; instead of the registered `WATCHDOG`, `0` turns it off ([Watchdog](../concepts/device.md#watchdog)) |
+| `actuate` | Devices | `true`: it is opened and driven during a replay (an mcap driver in the graph) or `mode: job` too ([Replay and job](../concepts/device.md#replay-and-job)) |
+| `period` | A device that reads, outside a group | How often it reads, instead of its registered `PERIOD` ([Devices](../concepts/device.md#devices)) |
 | `restart_backoff`, `max_restarts`, `restart_window` | `on_error: restart` | As for boxes; `restart_backoff` is required |
 | `topics` | ROS boundary, mcap driver | [ROS topics](../concepts/boxes-ros.md#ros-topics), [Replay](../concepts/recording.md#replay) |
 | `service` | ROS service | [ROS services and TF](../concepts/boxes-ros.md#ros-services-and-tf) |

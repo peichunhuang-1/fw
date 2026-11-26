@@ -1,4 +1,4 @@
-// Draws the pictures of the walkthrough that show a graph (the start of steps 6, 7 and 8, and the README's finished flow)
+// Draws the pictures of the walkthrough that show a graph (the start of steps 6, 7, 8 and 11, and the README's finished flow)
 // with the editor's own canvas: the page of fw/editor/webview in a headless browser, given the graph the way the extension
 // gives it. It needs no VS Code and no tour; canvas.sh runs it with what it needs.
 //   node canvas.mjs <manifest.json> <check.json> [figure...]
@@ -42,13 +42,16 @@ const STAGES = {
   // The finished project's flow (the README of the walkthrough): everything but the crash demonstration `chaos`
   "overview": {
     file: "ui-canvas-flow.png",
-    added: ["imu", "wheel", "gps", "lidar", "reset", "ekf", "deskew", "match", "paint", "grid", "export", "kfr", "tfm", "graph", "pg", "opt", "bat", "mission", "ros", "tf"],
-    also: [], uris: [], hide: {}, topics: ["pose", "status", "map", "cmd"],
+    added: ["imu", "wheel", "gps", "lidar", "reset", "ekf", "deskew", "match", "paint", "grid", "export", "kfr", "tfm", "graph", "pg", "opt", "bat", "mission", "ros", "tf",
+            "encoder", "speed", "motors", "motor_bus", "estop"],
+    also: [], uris: [], hide: {}, topics: ["pose", "status", "map", "cmd", "stop"],
     at: { lidar: [0, 20], imu: [0, 330], wheel: [0, 430], gps: [0, 530],
           reset: [300, 200], ekf: [300, 330],
           deskew: [590, 30], grid: [590, 210], match: [880, 30], paint: [880, 160], export: [880, 290],
           kfr: [590, 520], graph: [590, 690], tfm: [590, 860], pg: [880, 520], opt: [880, 730],
-          mission: [1170, 20], bat: [1170, 190], ros: [1470, 430], tf: [1470, 860] },
+          mission: [1170, 20], bat: [1170, 190], ros: [1470, 430], tf: [1470, 860],
+          // drive_loop's node is where its blocks' corner is; what it is joined to, to its left
+          motor_bus: [1170, 1200], estop: [1170, 1370], encoder: [1500, 1220], speed: [1800, 1090], motors: [2100, 1090] },
   },
   "06-mapping": {
     file: "ui-canvas-stage6.png",
@@ -70,6 +73,24 @@ const STAGES = {
     hide: {},
     topics: ["pose", "status", "map", "cmd"],
     at: { ekf: [0, 0], mission: [380, 40], bat: [380, 250], ros: [720, 40] },
+  },
+  // The control loop (step 11): the group drive_loop folded into one node, its ports the ones joined outside it
+  "11-control-loop": {
+    file: "ui-canvas-stage11.png",
+    added: ["wheels", "speed", "motors", "estop"], also: ["mission"], uris: [],
+    hide: {},
+    topics: ["stop"],
+    // The group's node is where its blocks' corner is; what it is joined to, to its left
+    at: { mission: [0, 20], estop: [420, 200], wheels: [760, 40], speed: [1080, 40], motors: [1400, 40] },
+  },
+  // The same in the group's own tab (double-click its node): its blocks, the lines between them, and on the outline's
+  // sides the ports its node shows
+  "11-group-tab": {
+    file: "ui-canvas-stage11-group.png", group: "drive_loop", autoLayout: true,
+    added: ["wheels", "speed", "motors", "estop"], also: ["mission"], uris: [],
+    hide: {},
+    topics: ["stop"],
+    at: { mission: [0, 20], wheels: [380, 200], speed: [700, 60], motors: [1020, 60], estop: [1020, 400] },
   },
 };
 
@@ -104,7 +125,10 @@ function stageGraph(stage) {
     const to = e.to.filter((t) => wanted(t) && (isNew(e.from) || isNew(t)));
     if (to.length > 0) lines.push(`${e.from} -> ${to.length === 1 ? to[0] : `[${to.join(", ")}]`}`);
   }
-  return YAML.stringify({ version: 1, boxes, edges: lines });
+  // Groups (§4.3 groups): with the blocks of the figure only
+  const groups = Object.fromEntries(Object.entries(source.groups ?? {})
+    .map(([n, g]) => [n, { ...g, blocks: (g.blocks ?? []).filter((b) => keep.includes(b)) }]).filter(([, g]) => g.blocks.length > 0));
+  return YAML.stringify({ version: 1, boxes, edges: lines, ...(Object.keys(groups).length ? { groups } : {}) });
 }
 
 const manifestOf = (stage) => {
@@ -119,6 +143,9 @@ const manifestOf = (stage) => {
 };
 for (const name of only) if (!(name in STAGES)) throw new Error(`no figure ${name}; there are ${Object.keys(STAGES).join(", ")}`);
 const trees = JSON.parse(fs.readFileSync(checkFile, "utf8")).trees;
+
+// Both ends in one group: the graph's tab folds the line into the group's node
+const folded = (graph, e) => graph.groups.some((g) => g.blocks.includes(e.source) && g.blocks.includes(e.target));
 
 // VS Code hands a webview its theme as CSS variables; these are the ones of Light Modern, the theme of the tutorial's screenshots
 const THEME = `:root{--vscode-font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--vscode-font-size:13px;
@@ -142,20 +169,34 @@ try {
     const parsed = parseGraph(stageGraph(stage), manifestOf(stage), Object.fromEntries(Object.entries(STAGES[stage].at).map(([k, [x, y]]) => [k, { x, y }])), trees);
     if (parsed.error) throw new Error(`${stage}: ${parsed.error}`);
     const html = `<!doctype html><html><head><meta charset="utf-8"><style>${THEME}</style><link rel="stylesheet" href="webview.css"></head>
-<body><div id="root"></div><script>
+<body${STAGES[stage].group ? ` data-group="${STAGES[stage].group}"` : ""}><div id="root"></div><script>
 const GRAPH = ${JSON.stringify(parsed.graph)};
-window.acquireVsCodeApi = () => ({ postMessage(m) { if (m.type === "ready") setTimeout(() => window.postMessage({ type: "graph", graph: GRAPH, parseError: null }, "*"), 0); } });
+// Auto layout's places, as the extension takes them: the graph again, with its nodes there
+const send = (routes) => window.postMessage({ type: "graph", graph: GRAPH, parseError: null, routes, exposed: {} }, "*");
+window.acquireVsCodeApi = () => ({ postMessage(m) {
+  if (m.type === "ready") setTimeout(() => send({}), 0);
+  if (m.type === "autoLayout") {
+    for (const n of m.nodes) for (const b of [...GRAPH.blocks, ...GRAPH.resources]) if (b.id === n.id) Object.assign(b, { x: n.x, y: n.y });
+    send(m.routes);
+  }
+} });
 </script><script src="webview.js"></script></body></html>`;
     fs.writeFileSync(path.join(work, `${stage}.html`), html);
     const page = await browser.newPage({ viewport: { width: VIEW_W, height: VIEW_H }, deviceScaleFactor: 2 });
     page.on("pageerror", (e) => console.error("pageerror", e.message));
     await page.goto(pathToFileURL(path.join(work, `${stage}.html`)).href);
     await page.waitForSelector(".react-flow__node");
-    await page.waitForFunction((n) => document.querySelectorAll(".react-flow__edge").length >= n, parsed.graph.edges.length);
+    // A group's lines inside it are in its tab, not on the graph's
+    const shownEdges = STAGES[stage].group ? 1 : parsed.graph.edges.filter((e) => !folded(parsed.graph, e)).length;
+    await page.waitForFunction((n) => document.querySelectorAll(".react-flow__edge").length >= n, shownEdges);
     await page.waitForTimeout(800);
+    if (STAGES[stage].autoLayout) {  // the figure is what Auto layout makes of it
+      await page.evaluate(() => document.querySelector("#auto-layout").click());
+      await page.waitForTimeout(1500);
+    }
     // The box of everything drawn, with a margin
     const clip = await page.evaluate(() => {
-      const rects = [...document.querySelectorAll(".react-flow__node, .react-flow__edge-path")].map((e) => e.getBoundingClientRect());
+      const rects = [...document.querySelectorAll(".react-flow__node, .react-flow__edge-path, .group-pin-name")].map((e) => e.getBoundingClientRect());
       const left = Math.min(...rects.map((r) => r.left)), top = Math.min(...rects.map((r) => r.top));
       const right = Math.max(...rects.map((r) => r.right)), bottom = Math.max(...rects.map((r) => r.bottom));
       return { x: Math.max(0, left - 20), y: Math.max(0, top - 20), width: right - left + 40, height: bottom - top + 40 };

@@ -35,7 +35,7 @@ export function typeIdProblem(v: string): string | null {
   return /^(?:[^\s:]|::)+$/.test(v) ? null : "a type ID: no spaces, and ':' only as '::'";
 }
 
-export type GraphKind = "algorithm" | "driver";
+export type GraphKind = "algorithm" | "driver" | "device";
 export type LeafKind = "bt_action" | "bt_stateful" | "bt_condition";  // a BT leaf: it runs in tree files only
 export type BlockKind = GraphKind | LeafKind;
 export const isLeafKind = (k: BlockKind): k is LeafKind => k.startsWith("bt_");
@@ -63,19 +63,23 @@ export function periodProblem(v: string): string | null {
 
 type Answers = {
   inputs: (NewPort & { role: InputRole; fixed?: boolean })[];  // fixed: its role is not asked (the parameters are latest)
-  outputs: NewPort[];
+  outputs: (NewPort & { device?: boolean })[];  // device: it writes a device, and SAFE_STOP sends it the stop value (§4.7)
   inouts: NewPort[];
   resources: (NewPort & { access: Access })[];
   period: string | null;
   asClass: boolean;
+  emergency?: NewPort;                            // ON_EMERGENCY of an algorithm that writes a device (§4.7)
+  watchdogs?: { port: string; period: string }[];  // its WATCHDOG per command port
 };
 
 export function scaffoldArgsOf(kind: BlockKind, name: string, a: Answers): string[] {
   const args = ["scaffold", name, "--kind", kind];
   for (const i of a.inputs) args.push("--input", kind === "driver" ? `${i.name}=${i.type}` : `${i.name}=${i.type}:${i.role}`);
-  for (const o of a.outputs) args.push("--output", `${o.name}=${o.type}`);
+  for (const o of a.outputs) args.push("--output", `${o.name}=${o.type}${o.device ? ":device" : ""}`);
   for (const o of a.inouts) args.push("--inout", `${o.name}=${o.type}`);
   for (const r of a.resources) args.push("--resource", `${r.name}=${r.type}:${r.access}`);
+  if (a.emergency) args.push("--emergency", `${a.emergency.name}=${a.emergency.type}`);
+  for (const w of a.watchdogs ?? []) args.push("--watchdog", `${w.port}=${w.period.trim()}`);
   if (a.period !== null) args.push("--period", a.period.trim());
   if (a.asClass) args.push("--class");
   return args;
@@ -91,7 +95,7 @@ const ROLES: Choice<InputRole>[] = [
 export async function askNewBlock(kind: BlockKind, name: string, asker: Asker): Promise<string[] | null> {
   const a: Answers = { inputs: [], outputs: [], inouts: [], resources: [], period: null, asClass: false };
   const leaf = isLeafKind(kind);
-  const taken = () => [...a.inputs, ...a.outputs, ...a.inouts, ...a.resources].map((p) => p.name);
+  const taken = () => [...a.inputs, ...a.outputs, ...a.inouts, ...a.resources, ...(a.emergency ? [a.emergency] : [])].map((p) => p.name);
   const nameProblem = (v: string) => {
     const n = v.trim();
     if (!IDENTIFIER.test(n)) return "letters, digits and _, not starting with a digit";
@@ -101,7 +105,11 @@ export async function askNewBlock(kind: BlockKind, name: string, asker: Asker): 
   const portName = (what: string, hint: string) => asker.ask(`The ${what}'s name`, hint, nameProblem);
   const valid = (n: string | undefined) => (n !== undefined && nameProblem(n) === null ? n.trim() : undefined);
 
-  type Step = "input" | "output" | "inout" | "resource" | "params" | "done";
+  type Step = "input" | "output" | "device" | "inout" | "resource" | "params" | "emergency" | "done";
+  // An algorithm that writes a device (§4.7): one of its outputs is what a device is written, so it has SAFE_STOP
+  const writes = () => a.outputs.some((o) => o.device);
+  const paramsStep = (): Choice<Step>[] => taken().includes("params") ? []
+    : [{ value: "params", label: "Add parameters", description: "the params input: a config:// file's values, read when it runs" }];
   for (;;) {
     const resource: Choice<Step> = { value: "resource", label: "Add a resource", description: "shared state: a map, a file" };
     const steps: Choice<Step>[] = kind === "driver"
@@ -113,12 +121,29 @@ export async function askNewBlock(kind: BlockKind, name: string, asker: Asker): 
       ? [{ value: "input", label: "Add an input", description: "a key it reads" },
          { value: "output", label: "Add an output", description: "a key it writes" },
          { value: "inout", label: "Add an inout", description: "a key it reads and changes in place" }, resource]
-      : [{ value: "input", label: "Add an input" }, { value: "output", label: "Add an output" }, resource,
-         ...(taken().includes("params") ? [] : [{ value: "params" as const, label: "Add parameters", description: "the params input: a config:// file's values, read when it runs" }])];
+      : kind === "device"  // the hardware: what it reads and what it is written (§4.7)
+      ? [{ value: "output", label: "Add an output", description: "what it reads from the hardware" },
+         { value: "input", label: "Add an input", description: "what it writes to the hardware" }, ...paramsStep()]
+      : [{ value: "input", label: "Add an input" }, { value: "output", label: "Add an output" },
+         { value: "device", label: "Add an output to a device", description: "what a device writes to the hardware; SAFE_STOP sends it the stop value" },
+         ...(writes() && !a.emergency
+           ? [{ value: "emergency" as const, label: "Add an emergency input", description: "true stops it until it is activated again" }] : []),
+         resource, ...paramsStep()];
     const ports = taken();
     steps.push({ value: "done", label: "Done", description: ports.length === 0 ? "no ports" : ports.join(", ") });
     const step = await asker.pick(`${name}: its ports`, steps);
     if (step === undefined) return null;
+    // What the registration needs, said before a file is written: the command of what writes a device, a device's
+    // reading or writing
+    const missing = step !== "done" ? null
+      : writes() && !a.inputs.some((i) => !i.fixed) ? "What writes a device is run by a command: add an input"
+      : kind === "device" && a.outputs.length === 0 && !a.inputs.some((i) => !i.fixed)
+        ? "A device reads (an output), writes (an input), or both: add one"
+      : null;
+    if (missing !== null) {
+      if ((await asker.pick(missing, [{ value: "again" as const, label: "Add it" }])) === undefined) return null;
+      continue;
+    }
     if (step === "done") break;
     if (step === "params") {
       const type = await asker.pickType("The parameters' type (FW_PARAMS)");
@@ -126,14 +151,18 @@ export async function askNewBlock(kind: BlockKind, name: string, asker: Asker): 
       a.inputs.push({ name: "params", type, role: "latest", fixed: true });
       continue;
     }
-    const hint = { input: "pose", output: "cmd", inout: "path", resource: "map" }[step];
-    const n = valid(await portName(step, hint));
+    const hint = { input: kind === "device" ? "cmd" : "pose", output: kind === "device" ? "joints" : "cmd",
+                   device: "out", inout: "path", resource: "map", emergency: "estop" }[step];
+    const n = valid(await portName(step === "device" ? "output" : step, hint));
     if (n === undefined) return null;
     const type = await asker.pickType(`The type of ${n}`);
     if (type === undefined) return null;
     // A BT leaf's inputs are latest: its tree ticks it, not its data
+    // What a device is written is a trigger input: its own ON handler
     if (step === "input") a.inputs.push({ name: n, type, role: leaf ? "latest" : "trigger" });
+    else if (step === "emergency") a.emergency = { name: n, type };
     else if (step === "output") a.outputs.push({ name: n, type });
+    else if (step === "device") a.outputs.push({ name: n, type, device: true });
     else if (step === "inout") a.inouts.push({ name: n, type });
     else a.resources.push({ name: n, type, access: "read" });
   }
@@ -145,6 +174,33 @@ export async function askNewBlock(kind: BlockKind, name: string, asker: Asker): 
     const form = await askForm(name, asker);
     if (form === undefined) return null;
     a.asClass = form === "class";
+    return scaffoldArgsOf(kind, name, a);
+  }
+
+  if (kind === "algorithm" && writes()) {
+    // Of several inputs, each says whether it is a command; each command may have a watchdog. Always a class (§4.7).
+    if (a.inputs.filter((i) => !i.fixed).length >= 2) {
+      for (;;) {
+        for (const i of a.inputs) {
+          if (i.fixed) continue;
+          const role = await asker.pick(`How ${i.name} is used`, ROLES.filter((r) => r.value !== "sync").map((r) =>
+            r.value === "trigger" ? { ...r, description: "a command: runs it when a value comes" } : r));
+          if (role === undefined) return null;
+          i.role = role;
+        }
+        if (a.inputs.some((i) => i.role === "trigger")) break;
+        if ((await asker.pick("What writes a device is run by a command: one input is trigger", [{ value: "again" as const, label: "Choose again" }])) === undefined)
+          return null;
+      }
+    }
+    a.watchdogs = [];
+    for (const i of a.inputs.filter((x) => x.role === "trigger")) {
+      const d = await asker.ask(`How long without a command on ${i.name} before it stops (empty: no watchdog)`, "200ms",
+        (v) => (v.trim() === "" ? null : periodProblem(v)));
+      if (d === undefined) return null;
+      if (d.trim() !== "") a.watchdogs.push({ port: i.name, period: d.trim() });
+    }
+    if (!(await askAccess(a, asker))) return null;
     return scaffoldArgsOf(kind, name, a);
   }
 
@@ -165,6 +221,17 @@ export async function askNewBlock(kind: BlockKind, name: string, asker: Asker): 
       }
     }
     if (!(await askAccess(a, asker))) return null;
+  }
+
+  if (kind === "device") {
+    // Always a class; how often it reads, when it reads (§4.7)
+    if (a.outputs.length > 0) {
+      const period = await asker.ask("How often it reads outside a group (empty: none; the graph's period: or a group says)",
+        "10ms", (v) => (v.trim() === "" ? null : periodProblem(v)));
+      if (period === undefined) return null;
+      if (period.trim() !== "") a.period = period.trim();
+    }
+    return scaffoldArgsOf(kind, name, a);
   }
 
   const triggers = a.inputs.filter((i) => i.role === "trigger").length;

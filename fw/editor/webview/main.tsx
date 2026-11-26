@@ -12,6 +12,7 @@ import {
   useEdgesState,
   useNodesState,
   useReactFlow,
+  useStore,
   useUpdateNodeInternals,
 } from "@xyflow/react";
 import type { Connection, Edge, Node, NodeChange, NodeProps, OnBeforeDelete } from "@xyflow/react";
@@ -20,7 +21,7 @@ import type { CSSProperties, DragEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { edgesInFocus, focusOf } from "../src/edge_focus";
 import type { EdgeFocus } from "../src/edge_focus";
-import type { FromWebview, GraphBlock, GraphPort, GraphResource, GraphUri, GraphView, PaletteItem, Problem, RunView, TapKind, ThreadBudget, ToWebview } from "../src/protocol";
+import type { FromWebview, GraphBlock, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, PaletteItem, Problem, RunView, TapKind, ThreadBudget, ToWebview } from "../src/protocol";
 import { traceTapTarget, treeRootLive } from "../src/tree_live";
 import { addSample, blockLive, dropsOf, edgeLive, edgeText as liveEdgeText, formatNs, formatRate, healthOf, NO_LIVE, removeBox, resourceLive, settleAsked, tapOf } from "../src/live_stats";
 import type { CrashRecord } from "../src/agent_client";
@@ -31,9 +32,11 @@ import type { ParamsResult, PendingGroup } from "../src/pending_view";
 import { answerProbe } from "./test_probe";
 import { CLICK_SLOP, useClickWait } from "./click_wait";
 import { keepLinesOnPress, useNodePress, withFocus } from "./edge_lift";
-import { autoLayout } from "./elk_layout";
+import { autoLayout, elkLayout } from "./elk_layout";
 import { OrthoEdgeView } from "./ortho_edge";
 import { GlassControls } from "./glass_lens";
+import { foldedInto, foldGroups, groupOnly, groupPins, isLoopId, loopGroup, LOOP_ID, placePins, unfoldIds, unfoldMoves } from "./group_view";
+import type { Pin } from "./group_view";
 
 type Routes = Record<string, [number, number][]>;
 
@@ -51,13 +54,28 @@ const PALETTE_DATA = "application/x-fw-palette";
 type BlockNode = Node<{ block: GraphBlock }, "block">;
 type ResourceNode = Node<{ resource: GraphResource }, "resource">;
 type UriNode = Node<{ uri: GraphUri }, "uri">;
-type AnyNode = BlockNode | ResourceNode | UriNode;
+type LoopNode = Node<{ block: GraphBlock }, "loop">;  // a group folded into one node (§4.3 groups)
+type AnyNode = BlockNode | ResourceNode | UriNode | LoopNode;
 type BoxFrame = { box: string; threads: number | null; empty: boolean; target: boolean };
 type BoxNode = Node<BoxFrame, "box">;
-type ShownNode = AnyNode | BoxNode;
+// A control-loop group's outline (§4.3 groups): around its blocks, inside their box's frame
+// pins: in the group's tab, the ports its folded node shows, on the outline's sides
+type GroupFrame = { group: GraphGroup; box: string | null; target: boolean; pins: { inputs: Pin[]; outputs: Pin[] } | null };
+const PIN_STEP = 22;
+const PIN_H = 18;  // a pin's height: .group-pin
+// In a group's tab the outline's sides carry pins: room for their lines to turn into the blocks' ports
+const PIN_ROOM = 56;
+const pinRowsOf = (pins: { inputs: Pin[]; outputs: Pin[] } | null) => (pins ? Math.max(pins.inputs.length, pins.outputs.length) + 1 : 0);
+type GroupNode = Node<GroupFrame, "group">;
+type ShownNode = AnyNode | BoxNode | GroupNode;
 
 const BOX_ID = "box:";  // nothing else has a colon in its id but URIs, which have ://
 const isBoxId = (id: string) => id.startsWith(BOX_ID) && !id.includes("://");
+const GROUP_ID = "group:";
+const isGroupId = (id: string) => id.startsWith(GROUP_ID) && !id.includes("://");
+const isFrameId = (id: string) => isBoxId(id) || isGroupId(id);
+const GROUP_MARGIN = 10;
+const GROUP_TITLE = 24;
 const MARGIN = 18;
 const TITLE = 30;
 const EMPTY_BOX = { width: 220, height: 90 };
@@ -180,8 +198,10 @@ function portContext(node: string, p: GraphPort): string | undefined {
   return JSON.stringify({ webviewSection: "port", node, port: p.name, side: p.role === "input" ? "in" : "out", preventDefaultContextMenuItems: true });
 }
 
-function PortCell({ node, port, side, tree = false }: { node: string; port: GraphPort | undefined; side: "in" | "out"; tree?: boolean }) {
-  const marks = useContext(ProblemContext).ports.get(`${node}.${port?.name}`);
+// at: the block.port it stands for, when that is not node.port (a folded group's)
+function PortCell({ node, port, side, tree = false, at }: { node: string; port: GraphPort | undefined; side: "in" | "out"; tree?: boolean; at?: string }) {
+  const where = at ?? `${node}.${port?.name}`;
+  const marks = useContext(ProblemContext).ports.get(where);
   const setOverPort = useContext(OverPortContext);
   if (!port) return <span className="port" />;
   const handle = side === "in"
@@ -191,8 +211,8 @@ function PortCell({ node, port, side, tree = false }: { node: string; port: Grap
     <span
       className={`port port-${side} port-${port.role}${port.unknown ? " port-unknown" : ""}${markClass(marks)}`}
       title={[portTitle(port, tree), ...(marks?.messages ?? [])].join("\n")}
-      data-port={`${node}.${port.name}`}
-      data-vscode-context={portContext(node, port)}
+      data-port={where}
+      data-vscode-context={at ? portContext(at.slice(0, at.indexOf(".")), { ...port, name: at.slice(at.indexOf(".") + 1) }) : portContext(node, port)}
       onMouseEnter={() => setOverPort({ kind: "port", node, port: port.name, side })}
       onMouseLeave={() => setOverPort(null)}
     >
@@ -203,7 +223,7 @@ function PortCell({ node, port, side, tree = false }: { node: string; port: Grap
   );
 }
 
-function Block({ id, data: { block } }: NodeProps<BlockNode>) {
+function Block({ id, selected, data: { block } }: NodeProps<BlockNode>) {
   const rows = Math.max(block.inputs.length, block.outputs.length);
   // Handles are only found by measuring; ports can change with the node's size staying the same
   const update = useUpdateNodeInternals();
@@ -211,16 +231,18 @@ function Block({ id, data: { block } }: NodeProps<BlockNode>) {
   useEffect(() => update(id), [ports, id, update]);
   const marks = useContext(ProblemContext).blocks.get(block.id);
   const live = useContext(LiveContext);
+  const selection = useContext(SelectionContext);  // New group… from the context menu takes them all (§4.3 groups)
   const tree = block.kind === "tree";
   const root = tree ? treeRootLive(live, block.id, block.box) : null;  // S6e E3
   return (
     <div
-      className={`block${block.kind ? ` block-kind-${block.kind}` : ""}${block.missing ? " block-missing" : ""}${tree ? " block-tree" : ""}${root ? ` block-live block-live-${root.status}` : ""}${markClass(marks)}`}
+      className={`block${block.kind ? ` block-kind-${block.kind}` : ""}${block.actuator ? " block-actuator" : ""}${block.missing ? " block-missing" : ""}${tree ? " block-tree" : ""}${root ? ` block-live block-live-${root.status}` : ""}${markClass(marks)}`}
       data-root={root?.status}
       title={block.missing ? `${block.type} is not in the manifest: is it built?` : tree ? "Double-click to open the tree"
         : block.kind === "ros" ? "Double-click: bind the topics its code added, or open source. Right-click: ROS topics…"
         : block.source ? "Double-click to open source" : undefined}
-      data-vscode-context={JSON.stringify({ webviewSection: "block", node: block.id, missing: block.missing, ros: block.kind === "ros", preventDefaultContextMenuItems: true })}
+      data-vscode-context={JSON.stringify({ webviewSection: "block", node: block.id, missing: block.missing, ros: block.kind === "ros",
+        nodes: selected && selection.includes(block.id) ? selection : [block.id], preventDefaultContextMenuItems: true })}
       onDoubleClick={() => host.postMessage({ type: "openNode", node: block.id })}
     >
       <Badge marks={marks} />
@@ -238,6 +260,47 @@ function Block({ id, data: { block } }: NodeProps<BlockNode>) {
         <div className="port-row" key={i}>
           <PortCell node={block.id} port={block.inputs[i]} side="in" tree={tree} />
           <PortCell node={block.id} port={block.outputs[i]} side="out" tree={tree} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// A group folded into one node: its period, how its cycles go while its box runs, and its blocks' ports that are free
+// or reach outside it. Double-click: its own tab, with its blocks.
+function LoopBlock({ id, data: { block } }: NodeProps<LoopNode>) {
+  const update = useUpdateNodeInternals();
+  const ports = [...block.inputs, ...block.outputs].map((p) => p.name).join();
+  useEffect(() => update(id), [ports, id, update]);
+  const graph = useContext(GraphContext);
+  const group = graph?.groups.find((g) => g.id === loopGroup(id));
+  const problems = useContext(ProblemContext);
+  const all = (group?.blocks ?? []).flatMap((b) => { const m = problems.blocks.get(b); return m ? [m] : []; });
+  const marks = all.length === 0 ? undefined : { errors: all.reduce((n, m) => n + m.errors, 0), warnings: all.reduce((n, m) => n + m.warnings, 0), messages: all.flatMap((m) => m.messages) };
+  const live = useContext(LiveContext).get(block.box);
+  const now = live?.now.stats.groups?.find((x) => x.name === loopGroup(id));
+  const before = live?.before?.stats.groups?.find((x) => x.name === loopGroup(id));
+  const warn = now !== undefined && before !== undefined && (now.late_starts > before.late_starts || now.overruns > before.overruns);
+  const rows = Math.max(block.inputs.length, block.outputs.length);
+  return (
+    <div className={`block block-loop${warn ? " group-warn" : ""}${markClass(marks)}`} data-group={loopGroup(id)}
+         title={`A control-loop group of ${group?.blocks.join(", ") ?? ""}: double-click to open it`}
+         data-vscode-context={JSON.stringify({ webviewSection: "group", group: loopGroup(id), preventDefaultContextMenuItems: true })}
+         onDoubleClick={() => host.postMessage({ type: "openGroup", group: loopGroup(id) })}>
+      <Badge marks={marks} />
+      <div className="block-head">
+        <div className="block-title"><span className="block-name">{block.label}</span></div>
+        <div className="block-type">group · {block.type} · {group?.blocks.length ?? 0} blocks</div>
+        {now && now.start_delay.count > 0 && (
+          <div className="group-live" title="How late its cycles start (p95), and cycles that took longer than the period">
+            late {formatNs(now.start_delay.p95_ns)} · {now.overruns} over
+          </div>
+        )}
+      </div>
+      {Array.from({ length: rows }, (_, i) => (
+        <div className="port-row" key={i}>
+          <PortCell node={id} port={block.inputs[i]} side="in" at={block.inputs[i]?.name} />
+          <PortCell node={id} port={block.outputs[i]} side="out" at={block.outputs[i]?.name} />
         </div>
       ))}
     </div>
@@ -307,14 +370,133 @@ function Box({ data }: NodeProps<BoxNode>) {
   );
 }
 
-const nodeTypes = { block: Block, resource: Resource, uri: Uri, box: Box };
+// The group's period, and while its box runs how late its cycles start and how many ran over; marked while that grows
+// A side of the outline in a group's tab: a pin for each port its node shows, and one more to wire a port to.
+// Inputs come in on the left, outputs go out on the right.
+function PinSide({ id, pins, side }: { id: string; pins: Pin[]; side: "in" | "out" }) {
+  // Each pin at the height of its port, as the canvas measured it: when the blocks move, by hand or by Auto layout, the
+  // pins slide along the side with them, and change places when their ports do
+  const heights = useStore(useCallback((s) => {
+    const frame = s.nodeLookup.get(id);
+    if (!frame) return "";
+    return pins.map((p) => {
+      const dot = p.port.name.indexOf(".");
+      const n = s.nodeLookup.get(p.port.name.slice(0, dot));
+      const h = n?.internals.handleBounds?.[side === "in" ? "target" : "source"]?.find((x) => x.id === p.port.name.slice(dot + 1));
+      return n && h ? Math.round(n.internals.positionAbsolute.y + h.y + h.height / 2 - frame.internals.positionAbsolute.y) : "";
+    }).join();
+  }, [id, pins, side]));
+  const wanted = heights === "" ? pins.map(() => null) : heights.split(",").map((v) => (v === "" ? null : Number(v)));
+  const tops = placePins(wanted, GROUP_TITLE + 8 + PIN_H / 2, PIN_STEP);
+  const add = Math.max(GROUP_TITLE + 8 + PIN_H / 2, ...tops.map((t) => t + PIN_STEP));
+  const update = useUpdateNodeInternals();
+  const key = pins.map((p) => p.port.name).join() + "|" + tops.join();
+  useEffect(() => update(id), [key, id, update]);
+  const handle = (name: string) => side === "in"
+    ? <Handle type="source" position={Position.Right} id={`in:${name}`} />
+    : <Handle type="target" position={Position.Left} id={`out:${name}`} />;
+  return (
+    <>
+      {pins.map((p, i) => (
+        <div key={p.port.name} className={`group-pin group-pin-${side}${p.locked ? " group-pin-locked" : ""}`} style={{ top: tops[i] - PIN_H / 2 }}
+             data-pin={p.port.name} title={p.locked ? `${p.port.name}: a line joins it to outside the group` : `${p.port.name}: shown on the group's node; delete its line to hide it`}>
+          <span className="group-pin-name">{p.port.name}</span>
+          {handle(p.port.name)}
+        </div>
+      ))}
+      <div className={`group-pin group-pin-${side} group-pin-add`} style={{ top: add - PIN_H / 2 }} data-pin-add={side}
+           title={side === "in" ? "Wire a block's input here to show it on the group's node" : "Wire a block's output here to show it on the group's node"}>
+        <span className="group-pin-name">+</span>
+        {handle("+")}
+      </div>
+    </>
+  );
+}
+
+function Group({ id, data }: NodeProps<GroupNode>) {
+  const g = data.group;
+  const live = useContext(LiveContext).get(data.box ?? "");
+  const now = live?.now.stats.groups?.find((x) => x.name === g.id);
+  const before = live?.before?.stats.groups?.find((x) => x.name === g.id);
+  const warn = now !== undefined && before !== undefined && (now.late_starts > before.late_starts || now.overruns > before.overruns);
+  return (
+    <div className={`group-frame${data.target ? " group-target" : ""}${warn ? " group-warn" : ""}`} data-group={g.id}
+         data-vscode-context={JSON.stringify({ webviewSection: "group", group: g.id, preventDefaultContextMenuItems: true })}>
+      <div className="group-head" title="A control-loop group: its blocks run one after the other, once per period, on its own thread">
+        <span className="group-name">{g.id}</span>
+        <span className="group-period">{g.period ?? "no period"}</span>
+        {now && now.start_delay.count > 0 && (
+          <span className="group-live" title="How late its cycles start (p95), and cycles that took longer than the period">
+            late {formatNs(now.start_delay.p95_ns)} · {now.overruns} over
+          </span>
+        )}
+      </div>
+      {data.pins && <PinSide id={id} pins={data.pins.inputs} side="in" />}
+      {data.pins && <PinSide id={id} pins={data.pins.outputs} side="out" />}
+    </div>
+  );
+}
+
+// A pin's line, from the outline's side to its port: deleting it hides the port, but not one joined to outside
+const PIN_EDGE = "pin:";
+const isPinEdge = (id: string) => id.startsWith(PIN_EDGE);
+function toPinEdges(group: string, pins: { inputs: Pin[]; outputs: Pin[] }): Edge[] {
+  const at = (name: string) => [name.slice(0, name.indexOf(".")), name.slice(name.indexOf(".") + 1)];
+  const edge = (p: Pin, out: boolean): Edge => {
+    const [block, port] = at(p.port.name);
+    return {
+      id: PIN_EDGE + p.port.name, type: "smoothstep", className: `edge-pin${p.locked ? " edge-pin-locked" : ""}`, deletable: !p.locked,
+      ...(out ? { source: block, sourceHandle: port, target: GROUP_ID + group, targetHandle: `out:${p.port.name}` }
+        : { source: GROUP_ID + group, sourceHandle: `in:${p.port.name}`, target: block, targetHandle: port }),
+      data: { port: p.port.name },
+    };
+  };
+  return [...pins.inputs.map((p) => edge(p, false)), ...pins.outputs.map((p) => edge(p, true))];
+}
+
+function GroupDetails({ group }: { group: GraphGroup }) {
+  // In the graph's tab its blocks are folded into its node: its box is the node's
+  const box = useContext(GraphContext)?.blocks.find((b) => b.id === group.blocks[0] || b.id === LOOP_ID + group.id)?.box ?? "";
+  const live = useContext(LiveContext).get(box)?.now.stats.groups?.find((x) => x.name === group.id);
+  const set = (key: "period" | "jitter_warn" | "rt_priority" | "cpu") => host.postMessage({ type: "setGroup", group: group.id, key });
+  const row = (key: "period" | "jitter_warn" | "rt_priority" | "cpu", value: string | null, empty: string) => (
+    <div className="stat-row">
+      <span className="details-key">{key}</span> {value ?? empty}{" "}
+      <button className="tool details-change" data-group-set={key} onClick={() => set(key)}>Change…</button>
+    </div>
+  );
+  return (
+    <div id="details" className="details">
+      <div className="details-title">{group.id} <span className="block-type">group</span></div>
+      {row("period", group.period, "none")}
+      {row("jitter_warn", group.jitterWarn, "10%")}
+      {row("rt_priority", group.rtPriority === null ? null : String(group.rtPriority), "normal scheduling")}
+      {row("cpu", group.cpu === null ? null : String(group.cpu), "any")}
+      <div className="stat-note">Blocks: {group.blocks.join(", ")}. Drag a block onto the group's node to add it; double-click the node for its blocks, where a block's details take it out.</div>
+      {!live && <div className="block-type">Numbers show while its box runs</div>}
+      {live && (
+        <div id="details-live" className="details-live">
+          <div className="stat-row">{live.cycles} cycles, {live.skipped} periods missed, {live.aborted} cut short</div>
+          {live.start_delay.count > 0 && <div className="stat-note">late start: p95 {formatNs(live.start_delay.p95_ns)}, max {formatNs(live.start_delay.max_ns)} ({live.late_starts} past jitter_warn)</div>}
+          {live.cycle_time.count > 0 && <div className="stat-note">cycle: mean {formatNs(live.cycle_time.mean_ns)}, max {formatNs(live.cycle_time.max_ns)} ({live.overruns} over the period)</div>}
+          {!!live.longest_gap_ns && <div className="stat-note" title="From one cycle's start to the next, pauses that skipped periods included; an actuator's WATCHDOG on a member stops it when this exceeds its time">longest gap between cycles: {formatNs(live.longest_gap_ns)}</div>}
+        </div>
+      )}
+      <button id="remove-group" className="tool" title="Its blocks stay" onClick={() => host.postMessage({ type: "remove", nodes: [], edges: [], boxes: [], groups: [group.id] })}>Remove group</button>
+    </div>
+  );
+}
+
+const nodeTypes = { block: Block, loop: LoopBlock, resource: Resource, uri: Uri, box: Box, group: Group };
 const edgeTypes = { ortho: OrthoEdgeView };
 
 function toNodes(graph: GraphView): AnyNode[] {
   return [
     ...graph.uris.map((u): UriNode => ({ id: u.id, type: "uri", position: { x: u.x, y: u.y }, data: { uri: u } })),
     ...graph.resources.map((r): ResourceNode => ({ id: r.id, type: "resource", position: { x: r.x, y: r.y }, data: { resource: r } })),
-    ...graph.blocks.map((b): BlockNode => ({ id: b.id, type: "block", position: { x: b.x, y: b.y }, data: { block: b } })),
+    ...graph.blocks.map((b): BlockNode | LoopNode => (b.kind === "loop"
+      ? { id: b.id, type: "loop", position: { x: b.x, y: b.y }, data: { block: b } }
+      : { id: b.id, type: "block", position: { x: b.x, y: b.y }, data: { block: b } })),
   ];
 }
 
@@ -326,7 +508,8 @@ type Rect = { x: number; y: number; width: number; height: number };
 
 // The frame of a box is what is in it, with a margin and its title; the file and the layout hold no place for it. A box
 // with nothing in it sits below the others.
-function boxRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = new Set()): Map<string, Rect | null> {
+// side: how far a group's outline is from its blocks at the left and the right
+function boxRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = new Set(), side = GROUP_MARGIN, pinRows = 0): Map<string, Rect | null> {
   const out = new Map<string, Rect | null>();
   for (const box of graph.boxes) {
     const members = nodes.filter((n) => n.type !== "uri" && boxOfNode(graph, n.id) === box && !leaveOut.has(n.id));
@@ -334,17 +517,26 @@ function boxRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = ne
       out.set(box, null);
       continue;
     }
-    const left = Math.min(...members.map((n) => n.position.x));
-    const top = Math.min(...members.map((n) => n.position.y));
-    const right = Math.max(...members.map((n) => n.position.x + (n.measured?.width ?? 180)));
-    const bottom = Math.max(...members.map((n) => n.position.y + (n.measured?.height ?? 80)));
+    let left = Math.min(...members.map((n) => n.position.x));
+    let top = Math.min(...members.map((n) => n.position.y));
+    let right = Math.max(...members.map((n) => n.position.x + (n.measured?.width ?? 180)));
+    let bottom = Math.max(...members.map((n) => n.position.y + (n.measured?.height ?? 80)));
+    // The outlines of its groups are inside it too, their titles included (§4.3 groups)
+    for (const [id, r] of groupRects(graph, nodes, leaveOut, side, pinRows)) {
+      const g = graph.groups.find((x) => x.id === id);
+      if (!r || !g || !g.blocks.some((b) => boxOfNode(graph, b) === box)) continue;
+      left = Math.min(left, r.x);
+      top = Math.min(top, r.y);
+      right = Math.max(right, r.x + r.width);
+      bottom = Math.max(bottom, r.y + r.height);
+    }
     out.set(box, { x: left - MARGIN, y: top - MARGIN - TITLE, width: right - left + 2 * MARGIN, height: bottom - top + 2 * MARGIN + TITLE });
   }
   return out;
 }
 
-function toFrames(graph: GraphView, nodes: AnyNode[], budget: ThreadBudget | null, target: string | null, selected: Set<string>): BoxNode[] {
-  const rects = boxRects(graph, nodes);
+function toFrames(graph: GraphView, nodes: AnyNode[], budget: ThreadBudget | null, target: string | null, selected: Set<string>, side = GROUP_MARGIN, pinRows = 0): BoxNode[] {
+  const rects = boxRects(graph, nodes, new Set(), side, pinRows);
   const placed = [...rects.values()].filter((r): r is Rect => r !== null);
   const emptyY = placed.length > 0 ? Math.max(...placed.map((r) => r.y + r.height)) + MARGIN * 2 : 0;
   let emptyX = placed.length > 0 ? Math.min(...placed.map((r) => r.x)) : 0;
@@ -381,6 +573,58 @@ function boxAt(graph: GraphView, nodes: AnyNode[], at: { x: number; y: number },
     if (shape && at.x >= shape.x && at.x <= shape.x + shape.width && at.y >= shape.y && at.y <= shape.y + shape.height) return box;
   }
   return null;
+}
+
+// A group's outline is its blocks, with a margin and its title, as a box's frame is (§4.3 groups)
+// pinRows: in a group's tab, how many pins its taller side has, the + included: the outline holds them
+function groupRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = new Set(), side = GROUP_MARGIN, pinRows = 0): Map<string, Rect | null> {
+  const out = new Map<string, Rect | null>();
+  for (const g of graph.groups) {
+    const members = nodes.filter((n) => g.blocks.includes(n.id) && !leaveOut.has(n.id));
+    if (members.length === 0) {
+      out.set(g.id, null);
+      continue;
+    }
+    const left = Math.min(...members.map((n) => n.position.x));
+    const top = Math.min(...members.map((n) => n.position.y));
+    const right = Math.max(...members.map((n) => n.position.x + (n.measured?.width ?? 180)));
+    const bottom = Math.max(...members.map((n) => n.position.y + (n.measured?.height ?? 80)));
+    const height = Math.max(bottom - top + 2 * GROUP_MARGIN + GROUP_TITLE, GROUP_TITLE + 8 + pinRows * PIN_STEP + GROUP_MARGIN);
+    out.set(g.id, { x: left - side, y: top - GROUP_MARGIN - GROUP_TITLE, width: right - left + 2 * side, height });
+  }
+  return out;
+}
+
+function toGroupFrames(graph: GraphView, nodes: AnyNode[], target: string | null, selected: Set<string>, pins: { inputs: Pin[]; outputs: Pin[] } | null = null): GroupNode[] {
+  const frames: GroupNode[] = [];
+  for (const [id, r] of groupRects(graph, nodes, new Set(), pins ? PIN_ROOM : GROUP_MARGIN, pinRowsOf(pins))) {
+    if (!r) continue;
+    const group = graph.groups.find((g) => g.id === id)!;
+    frames.push({
+      id: GROUP_ID + id,
+      type: "group",
+      position: { x: r.x, y: r.y },
+      width: r.width,
+      height: r.height,
+      zIndex: -1,
+      dragHandle: ".group-head",  // as a box's: its title carries its blocks
+      connectable: false,
+      selected: selected.has(GROUP_ID + id),
+      data: { group, box: graph.blocks.find((b) => b.id === group.blocks[0])?.box ?? null, target: target === id, pins },
+    });
+  }
+  return frames;
+}
+
+// What a drag changes of the groups, as with boxes: the blocks dropped on a group's node go in it; dropped anywhere
+// else they only move. A block leaves its group from its details, in the group's tab.
+function groupMoves(graph: GraphView, nodes: AnyNode[], at: { x: number; y: number }, dragged: string[]): { nodes: string[]; group: string } | null {
+  const under = nodes.find((n) => n.type === "loop" && !dragged.includes(n.id) && at.x >= n.position.x && at.x <= n.position.x + (n.measured?.width ?? 180)
+    && at.y >= n.position.y && at.y <= n.position.y + (n.measured?.height ?? 80));
+  if (!under) return null;
+  const group = loopGroup(under.id);
+  const going = dragged.filter((id) => !isLoopId(id) && graph.blocks.some((b) => b.id === id) && !graph.groups.some((g) => g.id === group && g.blocks.includes(id)));
+  return going.length > 0 ? { nodes: going, group } : null;
 }
 
 // lane: which of the lines out of its node it is, so that those that go round do not lie on each other
@@ -427,11 +671,14 @@ function wireProblem(graph: GraphView, c: { source: string | null; sourceHandle?
 }
 
 function endpointText(node: string, handle: string | null | undefined): string {
+  if (isLoopId(node) && handle) return handle;  // a folded group's port is its block's
   return handle ? `${node}.${handle}` : node;
 }
 
 const GraphContext = createContext<GraphView | null>(null);
+const SelectionContext = createContext<string[]>([]);  // the selected blocks
 const FIT = { maxZoom: 1 };
+const FIT_GROUP = { maxZoom: 1, padding: 0.25 };  // a group's tab: its pins' names are outside its outline
 
 // Live while the wire is over a port it does not fit
 function WireHint({ held }: { held: string | null }) {
@@ -808,6 +1055,63 @@ function OnErrorChoice({ block }: { block: GraphBlock }) {
   );
 }
 
+// An actuator (§4.7): its watchdogs and its emergency input; while it runs, its stops
+function ActuatorDetails({ block }: { block: GraphBlock }) {
+  const e = useContext(LiveContext).get(block.box)?.now.stats.actuators?.find((x) => x.block === block.id);
+  const emergency = block.handlers.filter((h) => h.emergency).flatMap((h) => h.triggers);
+  const stops = e ? Object.entries(e.safe_stops).filter(([, n]) => n > 0).map(([why, n]) => `${why} ${n}`) : [];
+  return (
+    <div id="details-actuator" className="details-live">
+      <div className="stat-row"><span className="details-key">actuator</span> SAFE_STOP sends its devices the stop values</div>
+      <div className="stat-row">
+        <span className="details-key">watchdog</span>{" "}
+        {block.watchdogs.length === 0 ? "none" : block.watchdogs.map((w) => `${w.port} ${w.time === "0" ? "off" : w.time}`).join(", ")}
+      </div>
+      {emergency.length > 0 && <div className="stat-row"><span className="details-key">emergency</span> {emergency.join(", ")}</div>}
+      {e && (
+        <>
+          {e.latched && <div className="stat-row" id="details-actuator-state">latched by an emergency stop: commands wait for the next activate</div>}
+          <div className="stat-note">safe stops: {stops.length === 0 ? "none" : stops.join(", ")} · watchdog trips {e.watchdog_trips} · not handled {e.latched_commands}</div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// A device (§4.7): whether it is opened here; while it runs, what it wrote and read
+function DeviceDetails({ block }: { block: GraphBlock }) {
+  const d = useContext(LiveContext).get(block.box)?.now.stats.devices?.find((x) => x.block === block.id);
+  return (
+    <div id="details-device" className="details-live">
+      {block.actuate !== null && <div className="stat-row"><span className="details-key">actuate</span> {String(block.actuate)}</div>}
+      {d && (
+        <>
+          <div className="stat-row" id="details-device-state">
+            {d.drives ? "opened" : "not opened here (a replay or a job): what it is sent is counted, not written"}
+          </div>
+          <div className="stat-note">
+            writes {d.writes}{d.write_errors > 0 ? ` (${d.write_errors} failed)` : ""} · reads {d.reads}
+            {d.read_errors > 0 ? ` (${d.read_errors} failed)` : ""}{d.suppressed > 0 ? ` · not written ${d.suppressed}` : ""}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// Its control-loop group, and the way out of it: dragging it out of the outline only widens the outline
+function BlockGroup({ block }: { block: GraphBlock }) {
+  const group = useContext(GraphContext)?.groups.find((g) => g.blocks.includes(block.id));
+  if (!group) return null;
+  return (
+    <div className="stat-row">
+      <span className="details-key">group</span> {group.id}{" "}
+      <button id="leave-group" className="tool details-change" title="It stays where it is, out of the group"
+              onClick={() => host.postMessage({ type: "groupMembers", nodes: [block.id], group: null })}>Take out</button>
+    </div>
+  );
+}
+
 function Details({ block }: { block: GraphBlock }) {
   const list = (label: string, items: string[]) => (items.length > 0 ? <div><span className="details-key">{label}</span> {items.join(", ")}</div> : null);
   return (
@@ -818,6 +1122,9 @@ function Details({ block }: { block: GraphBlock }) {
         {block.reentrant && <span> · reentrant</span>}
       </div>
       {block.kind !== "transport" && <OnErrorChoice block={block} />}
+      {block.actuator && <ActuatorDetails block={block} />}
+      {block.kind === "device" && <DeviceDetails block={block} />}
+      <BlockGroup block={block} />
       <BlockNumbers block={block} />
       <BlockFileTaps block={block} />
       {block.handlers.length === 0 && block.kind === "tree" && <div className="block-type">A behavior tree: double-click to open it</div>}
@@ -870,17 +1177,32 @@ function EdgeHint({ at, lines }: { at: { x: number; y: number }; lines: string[]
   return <div id="edge-hint" className="edge-hint" style={style}>{lines.map((l, i) => <div key={i}>{l}</div>)}</div>;
 }
 
-function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, forgetParamsResult }: { params: ParamsState; forgetParamsResult: () => void; graph: GraphView; routes: Routes; problems: Problem[]; budget: ThreadBudget | null; fitNonce: number; run: RunView | null; live: Live }) {
+// focus: a group's tab, which shows its blocks; else the graph's, with each group folded into one node (§4.3 groups)
+function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budget, fitNonce, run, live, params, forgetParamsResult }: { params: ParamsState; forgetParamsResult: () => void; graph: GraphView; focus: string | null; exposed: Record<string, string[]>; routes: Routes; problems: Problem[]; budget: ThreadBudget | null; fitNonce: number; run: RunView | null; live: Live }) {
+  const graph = useMemo(() => (focus === null ? foldGroups(full, exposed) : groupOnly(full, focus)!), [full, focus, exposed]);
+  // In a group's tab, the ports its node shows: on the outline's sides, a line to each from its port
+  const pins = useMemo(() => (focus === null ? null : groupPins(full, focus, exposed)), [full, focus, exposed]);
+  const pinEdges = useMemo(() => (focus === null || !pins ? [] : toPinEdges(focus, pins)), [focus, pins]);
+  // A line drawn to a block that is now folded does not stand
+  const routes = useMemo(() => {
+    const owner = foldedInto(full);
+    if (focus !== null || owner.size === 0) return allRoutes;
+    const kept: Routes = {};
+    for (const e of full.edges) if (allRoutes[e.id] && !owner.has(e.source) && !owner.has(e.target)) kept[e.id] = allRoutes[e.id];
+    return kept;
+  }, [full, focus, allRoutes]);
   const index = useMemo(() => indexProblems(problems), [problems]);
   // As a string, so that the edges are only touched when one starts dropping, not with each second's numbers
   const droppingKey = graph.edges.filter((e) => { const l = edgeLive(graph, e, live); return l !== null && dropsOf(l) > 0; }).map((e) => e.id).join("\n");
   const dropping = useMemo(() => new Set(droppingKey ? droppingKey.split("\n") : []), [droppingKey]);
   const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>(toNodes(graph));
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(toEdges(graph, index, dropping, routes));
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([...toEdges(graph, index, dropping, routes), ...pinEdges]);
   const nodePress = useNodePress();
   const [held, setHeld] = useState<string | null>(null);
   const [selectedBoxes, setSelectedBoxes] = useState<Set<string>>(new Set());
   const [dropBox, setDropBox] = useState<string | null>(null);
+  const [selectedGroups, setSelectedGroups] = useState<Set<string>>(new Set());
+  const [dropGroup, setDropGroup] = useState<string | null>(null);
   const [overEdge, setOverEdge] = useState<string | null>(null);
   const [hintAt, setHintAt] = useState<{ x: number; y: number }>({ x: 0, y: 0 });  // the mouse, for the edge's hint
   const [openList, setOpenList] = useState<"problems" | "crashes" | "params" | null>(null);  // one at a time: they take the same place
@@ -904,13 +1226,13 @@ function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, 
     setNodes((previous) => keepState(previous, toNodes(graph)));
     setEdges((previous) => {
       const selected = new Set(previous.filter((e) => e.selected).map((e) => e.id));
-      return toEdges(graph, index, dropping, routes).map((e) => (selected.has(e.id) ? { ...e, selected: true } : e));
+      return [...toEdges(graph, index, dropping, routes), ...pinEdges].map((e) => (selected.has(e.id) ? { ...e, selected: true } : e));
     });
     if (refit.current) {
       refit.current = false;
-      requestAnimationFrame(() => void flow.fitView(FIT));
+      requestAnimationFrame(() => void flow.fitView(focus === null ? FIT : FIT_GROUP));
     }
-  }, [graph, routes, index, dropping, setNodes, setEdges, flow]);
+  }, [graph, routes, index, dropping, pinEdges, setNodes, setEdges, flow]);
 
   useEffect(() => {
     canvasMiddle = () => {
@@ -933,13 +1255,19 @@ function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, 
   const isValidConnection = useCallback((c: Edge | Connection) => wireProblem(graphRef.current, c) === null, []);
 
   // The document changes, and the nodes and edges follow it; the canvas never removes anything by itself
-  const onBeforeDelete: OnBeforeDelete<ShownNode, Edge> = async ({ nodes: gone, edges: goneEdges }) => {
+  const onBeforeDelete: OnBeforeDelete<ShownNode, Edge> = async ({ nodes: gone, edges: all }) => {
+    // A pin's line taken away: the port is no longer shown on the group's node
+    const pinGone = all.filter((e) => isPinEdge(e.id));
+    for (const e of pinGone) if (focus !== null) host.postMessage({ type: "expose", group: focus, port: (e.data as { port: string }).port, on: false });
+    const goneEdges = all.filter((e) => !isPinEdge(e.id));
+    if (gone.length === 0 && goneEdges.length === 0) return false;
     const nodeIds = new Set(gone.map((n) => n.id));
     host.postMessage({
       type: "remove",
-      nodes: [...nodeIds].filter((n) => !isBoxId(n)),
+      nodes: unfoldIds(full, [...nodeIds].filter((n) => !isFrameId(n))),  // a group's node takes its blocks, and with them the group
       edges: goneEdges.flatMap((e) => (nodeIds.has(e.source) || nodeIds.has(e.target) ? [] : [e.data as { from: string; to: string }])),
       boxes: [...nodeIds].filter(isBoxId).map((n) => n.slice(BOX_ID.length)),
+      groups: [...nodeIds].filter(isGroupId).map((n) => n.slice(GROUP_ID.length)),  // an outline's blocks stay
     });
     return false;
   };
@@ -952,13 +1280,34 @@ function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, 
     host.postMessage({ type: "add", item: JSON.parse(data) as PaletteItem, box: boxAt(graph, nodes, at), x: at.x, y: at.y });
   };
 
-  const frames = useMemo(() => toFrames(graph, nodes, budget, dropBox, selectedBoxes), [graph, nodes, budget, dropBox, selectedBoxes]);
-  const shown = useMemo<ShownNode[]>(() => [...frames, ...nodes], [frames, nodes]);
+  const frames = useMemo(() => toFrames(graph, nodes, budget, dropBox, selectedBoxes, focus === null ? GROUP_MARGIN : PIN_ROOM, pinRowsOf(pins)), [graph, nodes, budget, dropBox, selectedBoxes, focus, pins]);
+  const groupFrames = useMemo(() => toGroupFrames(graph, nodes, dropGroup, selectedGroups, pins), [graph, nodes, dropGroup, selectedGroups, pins]);
+  const shown = useMemo<ShownNode[]>(() => [...frames, ...groupFrames,
+    ...nodes.map((n) => (dropGroup !== null && n.id === LOOP_ID + dropGroup ? { ...n, className: "loop-target" } : n))], [frames, groupFrames, nodes, dropGroup]);
 
   // The frames are worked out, not kept: what happens to one is what happens to the nodes in it
   const onShownChange = (changes: NodeChange<ShownNode>[]) => {
+    for (const c of changes) {  // a group's outline, dragged by its title, moves its blocks (§4.3 groups)
+      if (c.type === "position" && c.position && isGroupId(c.id)) {
+        const frame = groupFrames.find((f) => f.id === c.id);
+        const dx = frame ? c.position.x - frame.position.x : 0;
+        const dy = frame ? c.position.y - frame.position.y : 0;
+        if (!frame || (dx === 0 && dy === 0)) continue;
+        const moving = new Set(changes.flatMap((x) => (x.type === "position" && !isFrameId(x.id) ? [x.id] : [])));
+        const members = new Set(frame.data.group.blocks);
+        setNodes((old) => old.map((n) => (members.has(n.id) && !moving.has(n.id) ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n)));
+      }
+      if (c.type === "select" && isGroupId(c.id))
+        setSelectedGroups((old) => {
+          if (old.has(c.id) === c.selected) return old;
+          const next = new Set(old);
+          if (c.selected) next.add(c.id);
+          else next.delete(c.id);
+          return next;
+        });
+    }
     const forFrames = changes.filter((c) => "id" in c && isBoxId(c.id));
-    const rest = changes.filter((c) => !("id" in c && isBoxId(c.id))) as NodeChange<AnyNode>[];
+    const rest = changes.filter((c) => !("id" in c && isFrameId(c.id))) as NodeChange<AnyNode>[];
     if (rest.length > 0) onNodesChange(rest);
     const moving = new Set(rest.flatMap((c) => (c.type === "position" ? [c.id] : [])));
     for (const c of forFrames) {
@@ -986,16 +1335,18 @@ function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, 
   // Where the mouse is decides; a frame being dragged moves what is in it and nothing changes box
   const dropTarget = (event: MouseEvent | TouchEvent, dragged: ShownNode[]): { box: string | null; ids: string[] } => {
     const ids = dragged.map((n) => n.id);
-    if (ids.some(isBoxId) || !("clientX" in event)) return { box: null, ids };
+    if (ids.some(isFrameId) || !("clientX" in event)) return { box: null, ids };
     const at = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
     const box = boxAt(graph, nodesRef.current, at, new Set(ids));
-    return { box, ids: ids.filter((id) => graph.blocks.some((b) => b.id === id) || graph.resources.some((r) => r.id === id)) };
+    // A group's node carries its blocks
+    return { box, ids: unfoldIds(full, ids).filter((id) => full.blocks.some((b) => b.id === id) || full.resources.some((r) => r.id === id)) };
   };
 
   // A problem's place: what it names, selected and in view
   const go = (p: Problem) => {
     const items = problemItems(p);
-    const nodeSet = new Set(items.nodes);
+    const owner = focus === null ? foldedInto(full) : new Map<string, string>();
+    const nodeSet = new Set(items.nodes.map((id) => owner.get(id) ?? id));
     const edgeSet = new Set(items.edges);
     const ends = graph.edges.filter((e) => edgeSet.has(e.id)).flatMap((e) => [e.source, e.target]);
     setNodes((old) => old.map((n) => ({ ...n, selected: nodeSet.has(n.id) })));
@@ -1007,16 +1358,20 @@ function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, 
 
   const only = useMemo(() => {
     const on = nodes.filter((n) => n.selected);
-    return on.length === 1 && selectedBoxes.size === 0 ? on[0] : null;
-  }, [nodes, selectedBoxes]);
+    return on.length === 1 && selectedBoxes.size === 0 && selectedGroups.size === 0 ? on[0] : null;
+  }, [nodes, selectedBoxes, selectedGroups]);
+  const onlyGroup = selectedGroups.size === 1 && selectedBoxes.size === 0 && !nodes.some((n) => n.selected)
+    ? graph.groups.find((g) => GROUP_ID + g.id === [...selectedGroups][0]) ?? null : null;
+  const selectedBlocks = useMemo(() => nodes.filter((n) => n.selected && n.type === "block").map((n) => n.id), [nodes]);
   // The details wait out a double-click: the first click of one selects, and opening a file is not asking for details.
   // A block opens its tree or its source on one; a resource opens nothing, and waits for nothing.
   const detailsFor = useClickWait(only?.id ?? null, (id) => {
     const b = graph.blocks.find((x) => x.id === id);
-    return b !== undefined && (b.kind === "tree" || !!b.source);
+    return b !== undefined && (b.kind === "tree" || b.kind === "loop" || !!b.source);
   });
   const onlyBlock = only !== null && only.id === detailsFor && only.type === "block" ? (only as BlockNode).data.block : null;
   const onlyResource = only !== null && only.id === detailsFor && only.type === "resource" ? (only as ResourceNode).data.resource : null;
+  const onlyLoop = only !== null && only.id === detailsFor && only.type === "loop" ? graph.groups.find((g) => g.id === loopGroup(only.id)) ?? null : null;
 
   // A clicked line, and what the mouse is on or else what is selected; see focusOf. A node with no edges brings
   // nothing forward and dims nothing.
@@ -1038,6 +1393,7 @@ function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, 
 
   return (
     <GraphContext.Provider value={graph}>
+    <SelectionContext.Provider value={selectedBlocks}>
     <ProblemContext.Provider value={index}>
     <OverPortContext.Provider value={setOverPort}>
     <LiveContext.Provider value={live}>
@@ -1047,7 +1403,7 @@ function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, 
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={onShownChange}
-        onNodeMouseEnter={(_, n) => setOverNode(isBoxId(n.id) ? null : n.id)}
+        onNodeMouseEnter={(_, n) => setOverNode(isFrameId(n.id) ? null : n.id)}
         onNodeMouseLeave={() => setOverNode(null)}
         onEdgeMouseEnter={(event, e) => {
           setHintAt({ x: event.clientX, y: event.clientY });
@@ -1059,11 +1415,14 @@ function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, 
         onBeforeDelete={onBeforeDelete}
         deleteKeyCode={["Backspace", "Delete"]}
         isValidConnection={isValidConnection}
-        onConnect={(c) => host.postMessage({
-          type: "connect",
-          from: endpointText(c.source, c.sourceHandle),
-          to: endpointText(c.target, c.targetHandle),
-        })}
+        onConnect={(c) => {
+          // To the outline's side: the port is shown on the group's node
+          if (focus !== null && (isGroupId(c.source) || isGroupId(c.target))) {
+            const port = isGroupId(c.source) ? `${c.target}.${c.targetHandle}` : `${c.source}.${c.sourceHandle}`;
+            return host.postMessage({ type: "expose", group: focus, port, on: true });
+          }
+          host.postMessage({ type: "connect", from: endpointText(c.source, c.sourceHandle), to: endpointText(c.target, c.targetHandle) });
+        }}
         onConnectStart={() => {
           setHeld(null);
           setConnecting(true);
@@ -1076,19 +1435,28 @@ function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, 
         }}
         onNodeDrag={(event, _, dragged) => {
           const t = dropTarget(event as unknown as MouseEvent, dragged);
-          const elsewhere = t.box !== null && t.ids.some((id) => boxOfNode(graph, id) !== t.box);
+          const elsewhere = t.box !== null && t.ids.some((id) => boxOfNode(full, id) !== t.box);
           setDropBox(elsewhere ? t.box : null);
+          const at = "clientX" in event ? flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }) : null;
+          const g = at && !elsewhere && !t.ids.some(isFrameId) ? groupMoves(full, nodesRef.current, at, dragged.map((n) => n.id)) : null;
+          setDropGroup(g?.group ?? null);
         }}
         onNodeDragStop={(event, _, dragged) => {
           setDropBox(null);
           const t = dropTarget(event as unknown as MouseEvent, dragged);
           // A frame carries what is in it; what is dragged itself, and is not a frame, is where it says
           const boxes = new Set(dragged.filter((n) => isBoxId(n.id)).map((n) => (n as BoxNode).data.box));
-          const positions = nodesRef.current.filter((n) => dragged.some((d) => d.id === n.id) || (n.type !== "uri" && boxes.has(boxOfNode(graph, n.id) ?? "")));
-          host.postMessage({ type: "moved", nodes: positions.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y })) });
-          if (t.box === null) return;
-          const going = t.ids.filter((id) => boxOfNode(graph, id) !== t.box);
-          if (going.length > 0) host.postMessage({ type: "moveToBox", nodes: going, box: t.box });
+          const grouped = new Set(dragged.flatMap((n) => (isGroupId(n.id) ? (n as GroupNode).data.group.blocks : [])));
+          const positions = nodesRef.current.filter((n) => dragged.some((d) => d.id === n.id) || grouped.has(n.id) || (n.type !== "uri" && boxes.has(boxOfNode(graph, n.id) ?? "")));
+          host.postMessage({ type: "moved", nodes: unfoldMoves(full, graph, positions.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y }))) });
+          setDropGroup(null);
+          const going = t.box === null ? [] : t.ids.filter((id) => boxOfNode(full, id) !== t.box);
+          if (going.length > 0) return host.postMessage({ type: "moveToBox", nodes: going, box: t.box! });
+          // In its box: dropped in another group's outline it goes to it, elsewhere it only moves (§4.3 groups)
+          if (boxes.size > 0 || grouped.size > 0 || !("clientX" in event)) return;
+          const e = event as unknown as MouseEvent;
+          const g = groupMoves(full, nodesRef.current, flow.screenToFlowPosition({ x: e.clientX, y: e.clientY }), dragged.map((n) => n.id));
+          if (g) host.postMessage({ type: "groupMembers", nodes: g.nodes, group: g.group });
         }}
         onDragOver={(e) => {
           e.preventDefault();
@@ -1101,11 +1469,11 @@ function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, 
         nodeDragThreshold={CLICK_SLOP}
         zoomOnDoubleClick={false}
         fitView
-        fitViewOptions={FIT}
+        fitViewOptions={focus === null ? FIT : FIT_GROUP}
         minZoom={0.1}
       >
         <Background />
-        <GlassControls />
+        <GlassControls fit={focus === null ? FIT : FIT_GROUP} />
         <Panel position="top-right" className="side">
           <div className="toolbar">
           {run && <RunButtons run={run} />}
@@ -1119,18 +1487,36 @@ function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, 
           <ProblemList problems={problems} go={go} open={openList === "problems"} toggle={() => setOpenList(openList === "problems" ? null : "problems")} />
           <button id="build" className="tool" title="Build this project's package (colcon build): its output is in Output, fw build"
                   onClick={() => host.postMessage({ type: "build" })}>Build</button>
-          <button id="new-box" className="tool" onClick={() => host.postMessage({ type: "newBox" })}>New box</button>
-          <button id="auto-layout" className="tool" title="Place every node again, ignoring where it is now" onClick={() => {
+          {focus === null && <button id="new-box" className="tool" onClick={() => host.postMessage({ type: "newBox" })}>New box</button>}
+          {focus === null && <button id="new-group" className="tool" disabled={selectedBlocks.length === 0}
+                  title={selectedBlocks.length === 0 ? "Select the devices and blocks of a control loop first" : "A control-loop group of the selected blocks: one after the other, once per period, on its own thread"}
+                  onClick={() => host.postMessage({ type: "newGroup", nodes: selectedBlocks })}>New group</button>}
+          <button id="auto-layout" className="tool" title={focus === null ? "Place every node again, ignoring where it is now" : "Place this group's blocks again; the group stays where it is in the graph"} onClick={() => {
             setLayoutError(null);
-            void autoLayout(graphRef.current, (id) => flow.getInternalNode(id), { margin: MARGIN, title: TITLE }).then((laid) => {
+            // A group's tab lays its outline out with its pins as ports on its sides, so that the blocks go where their lines run
+            const laying = focus === null || !pins ? autoLayout(graphRef.current, (id) => flow.getInternalNode(id), { margin: MARGIN, title: TITLE })
+              : elkLayout([{ id: GROUP_ID + focus, members: graphRef.current.blocks.map((b) => b.id), padding: { top: GROUP_MARGIN + GROUP_TITLE + 12, side: PIN_ROOM + 12 },
+                  ports: [...pins.inputs.map((p) => ({ handle: `in:${p.port.name}`, type: "source" as const, side: "WEST" as const })),
+                    ...pins.outputs.map((p) => ({ handle: `out:${p.port.name}`, type: "target" as const, side: "EAST" as const }))] }],
+                [...graphRef.current.edges, ...pinEdges].map((e) => ({ id: e.id, source: e.source, sourceHandle: "sourcePort" in e ? e.sourcePort : e.sourceHandle ?? null,
+                  target: e.target, targetHandle: "targetPort" in e ? e.targetPort : e.targetHandle ?? null })),
+                (id) => flow.getInternalNode(id));
+            void laying.then((laid) => {
               refit.current = true;
-              host.postMessage({ type: "autoLayout", nodes: laid.nodes, routes: laid.routes });
+              if (focus === null) return host.postMessage({ type: "autoLayout", nodes: unfoldMoves(full, graphRef.current, laid.nodes), routes: laid.routes });
+              // A group's tab places only its blocks, from the corner they had: its node in the graph does not move
+              const corner = (ps: { x: number; y: number }[]) => ({ x: Math.min(...ps.map((p) => p.x)), y: Math.min(...ps.map((p) => p.y)) });
+              const was = corner(graphRef.current.blocks), now = corner(laid.nodes);
+              const dx = was.x - now.x, dy = was.y - now.y;
+              const routes = Object.fromEntries(Object.entries(laid.routes).filter(([id]) => !isPinEdge(id)).map(([id, line]) => [id, line.map(([x, y]) => [x + dx, y + dy] as [number, number])]));
+              host.postMessage({ type: "autoLayout", nodes: laid.nodes.map((n) => ({ ...n, x: n.x + dx, y: n.y + dy })), routes, only: true });
             }, (e: unknown) => setLayoutError(`Auto layout failed: ${String(e)}`));
           }}>Auto layout</button>
           {layoutError && <div className="banner banner-error" id="layout-error">{layoutError}</div>}
           </div>
           {onlyBlock && <Details block={onlyBlock} />}
           {onlyResource && <ResourceDetails resource={onlyResource} />}
+          {(onlyGroup ?? onlyLoop) && <GroupDetails group={(onlyGroup ?? onlyLoop)!} />}
         </Panel>
         <WireHint held={held} />
         {edgeText && <EdgeHint at={hintAt} lines={edgeText} />}
@@ -1138,6 +1524,7 @@ function Canvas({ graph, routes, problems, budget, fitNonce, run, live, params, 
     </LiveContext.Provider>
     </OverPortContext.Provider>
     </ProblemContext.Provider>
+    </SelectionContext.Provider>
     </GraphContext.Provider>
   );
 }
@@ -1187,9 +1574,12 @@ function Palette({ items }: { items: PaletteItem[] }) {
   );
 }
 
+const FOCUS = document.body.dataset.group ?? null;  // a group's own tab (§4.3 groups)
+
 function App() {
   const [graph, setGraph] = useState<GraphView | null>(null);
   const [routes, setRoutes] = useState<Routes>({});
+  const [exposed, setExposed] = useState<Record<string, string[]>>({});
   const [parseError, setParseError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [palette, setPalette] = useState<{ items: PaletteItem[]; failure: string | null }>({ items: [], failure: null });
@@ -1221,6 +1611,7 @@ function App() {
         if (data.graph) {
           setGraph(data.graph);
           setRoutes(data.routes);
+          setExposed(data.exposed);
         }
         setParseError(data.parseError);
       } else if (data.type === "status") {
@@ -1279,14 +1670,15 @@ function App() {
       {run?.exit && <div className="banner banner-error" id="run-exit">{run.exit}: see its terminal</div>}
       {run?.stale && <div className="banner" id="run-stale">What is running is not this text: restart the graph to run it</div>}
       <div className="workspace">
-        <Palette items={palette.items} />
+        {FOCUS === null && <Palette items={palette.items} />}
         <div className="canvas">
-          {graph && (
+          {graph && FOCUS !== null && !groupOnly(graph, FOCUS) && <div className="banner" id="group-gone">The group {FOCUS} has no blocks any more</div>}
+          {graph && (FOCUS === null || groupOnly(graph, FOCUS)) && (
             <ReactFlowProvider>
               <TapContext.Provider value={tapControl}>
               <FileTapContext.Provider value={fileTaps}>
               <RenameContext.Provider value={renaming}>
-                <Canvas graph={graph} routes={routes} problems={problems.problems} budget={problems.budget} fitNonce={fitNonce} run={run} live={live} params={params} forgetParamsResult={() => setParams((before) => ({ ...before, result: null }))} />
+                <Canvas graph={graph} focus={FOCUS} exposed={exposed} routes={routes} problems={problems.problems} budget={problems.budget} fitNonce={fitNonce} run={run} live={live} params={params} forgetParamsResult={() => setParams((before) => ({ ...before, result: null }))} />
               </RenameContext.Provider>
               </FileTapContext.Provider>
               </TapContext.Provider>

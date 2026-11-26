@@ -12,6 +12,7 @@ interface ManifestPort {
   generic?: boolean;
   params?: string | null;
   inout?: boolean;  // a BT algorithm's fw::InOut<T> (§4.13)
+  watchdog_ns?: number | null;  // an actuator's WATCHDOG (§4.7)
 }
 interface ManifestCall {
   name: string;
@@ -26,6 +27,7 @@ export interface ManifestHandler {
   emits: string[];
   calls: string[];
   resources: string[];
+  emergency?: boolean;  // an actuator's ON_EMERGENCY (§4.7); none from an fw before them
 }
 export interface ManifestBlock {
   name: string;
@@ -75,6 +77,7 @@ export const isBtBlock = (b: ManifestBlock) => b.bt_kind !== undefined && b.bt_k
 const GRAPH_KEY: Record<string, string> = {
   algorithm: "algorithm",
   driver: "driver",
+  device: "device",
   ros_input: "ros",
   ros_output: "ros",
   ros_service_in: "ros",

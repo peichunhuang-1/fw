@@ -5,9 +5,9 @@ import type { TreeInfo } from "./check";
 import type { Positions } from "./layout";
 import { FILE_RESOURCE } from "./manifest";
 import type { Manifest, ManifestBlock } from "./manifest";
-import type { GraphBlock, GraphEdge, GraphPort, GraphResource, GraphUri, GraphView, PortRole } from "./protocol";
+import type { GraphBlock, GraphEdge, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, PortRole } from "./protocol";
 
-const KINDS = ["algorithm", "driver", "ros", "transport", "tree"];
+const KINDS = ["algorithm", "driver", "device", "ros", "transport", "tree"];
 export const TREE_STATUS = "fw/BtStatus";  // what a behavior block's built-in status output carries (§4.13)
 const COLUMN = 300;
 const ROW_GAP = 40;
@@ -76,6 +76,15 @@ export function treePortsOf(info: TreeInfo | undefined): { inputs: GraphPort[]; 
   };
 }
 
+// An actuator's watchdogs (§4.7): the registered WATCHDOGs, as the graph's watchdog: overrides or adds them
+function watchdogsOf(m: ManifestBlock | undefined, graph: unknown): { port: string; time: string }[] {
+  const out = new Map<string, string>();
+  for (const p of m?.inputs ?? [])
+    if (typeof p.watchdog_ns === "number") out.set(p.name, p.watchdog_ns % 1_000_000 === 0 ? `${p.watchdog_ns / 1_000_000}ms` : `${p.watchdog_ns}ns`);
+  for (const [port, t] of Object.entries(isMap(graph) ? graph : {})) out.set(port, String(t));
+  return [...out].map(([port, time]) => ({ port, time }));
+}
+
 // trees: the tree files fw check read (K5); a behavior block whose file is not among them has no ports yet
 export function parseGraph(text: string, manifest: Manifest | null = null, layout: Positions = {}, trees: TreeInfo[] = []): ParsedGraph {
   const doc = parseDocument(text);
@@ -87,7 +96,7 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
     return { graph: null, error: String(e) };
   }
   if (!isMap(root)) root = {};
-  const { boxes, edges: edgeList, resources: topResources } = root as Record<string, unknown>;
+  const { boxes, edges: edgeList, resources: topResources, groups: groupMap } = root as Record<string, unknown>;
 
   const blocks = new Map<string, GraphBlock>();
   const resources = new Map<string, GraphResource>();
@@ -123,12 +132,18 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
         ...(kind === "tree" ? treePortsOf(tree) : portsOf(inManifest)),
         handlers: (inManifest?.handlers ?? []).map((h) => ({
           name: h.name, kind: h.kind, triggers: h.triggers, uses: h.uses, emits: h.emits, calls: h.calls, resources: h.resources,
+          emergency: h.emergency === true,
         })),
         threads: set ?? inManifest?.options?.threads ?? null,
         reentrant: inManifest?.options?.reentrant === true,
         onError: isMap(b) && b.on_error != null ? String(b.on_error) : null,
         restartBackoff: isMap(b) && b.restart_backoff != null ? String(b.restart_backoff) : null,
-        canRestart: (kind === "algorithm" || kind === "driver" || kind === "tree") && inManifest?.options?.restart_process !== true,
+        canRestart: (kind === "algorithm" || kind === "driver" || kind === "device" || kind === "tree") &&
+          inManifest?.options?.restart_process !== true,
+        actuator: kind === "algorithm" && (inManifest?.handlers ?? []).some((h) => h.kind === "safe_stop"),
+        watchdogs: kind === "algorithm" && (inManifest?.handlers ?? []).some((h) => h.kind === "safe_stop")
+          ? watchdogsOf(inManifest, isMap(b) ? b.watchdog : undefined) : [],
+        actuate: isMap(b) && typeof b.actuate === "boolean" ? b.actuate : null,
         x: 0,
         y: 0,
       });
@@ -170,7 +185,20 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
     }
   }
 
-  const graph: GraphView = { boxes: boxNames, blocks: [...blocks.values()], resources: [...resources.values()], uris: [...uris.values()], edges };
+  // Groups (§4.3 groups): what fw check would refuse is shown as far as it makes sense; it says what is wrong
+  const groups: GraphGroup[] = [];
+  const asText = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v) : null);
+  const int = (v: unknown) => (typeof v === "number" && Number.isInteger(v) ? v : null);
+  const grouped = new Set<string>();
+  for (const [id, g] of Object.entries(isMap(groupMap) ? groupMap : {})) {
+    if (!isMap(g)) continue;
+    const members = (Array.isArray(g.blocks) ? g.blocks : []).filter((b): b is string =>
+      typeof b === "string" && blocks.has(b) && !grouped.has(b));
+    members.forEach((b) => grouped.add(b));
+    groups.push({ id, period: asText(g.period), blocks: members, jitterWarn: asText(g.jitter_warn), rtPriority: int(g.rt_priority), cpu: int(g.cpu) });
+  }
+
+  const graph: GraphView = { boxes: boxNames, blocks: [...blocks.values()], resources: [...resources.values()], uris: [...uris.values()], edges, groups };
   placeNodes(graph, layout);
   return { graph, error: null };
 }

@@ -21,12 +21,13 @@
 | [8. 任務](08-mission.md) | 電池與巡邏、充電的行為樹 | 行為樹、BT algorithm、子樹 |
 | [9. 選項與觀察](09-options.md) | 框的選項、錄製設定、執行時的面板 | `workers`、`on_crash`、`taps:`、參數面板 |
 | [10. 錄製與重播](10-replay.md) | 回放錄製檔，以錄製檔重播與離線評估 | fw viewer、mcap driver、job 模式 |
+| [11. 控制迴圈](11-control-loop.md) | 任務的速度命令轉成輪速，固定頻率地讀回、計算、送出，並能緊急停止 | device、致動者、group |
 
 ## 完成後的資料流
 
-![完成後的 ekf_nav：4 個行程框 sense、est、mission、io，以及它們之間的資料流](../img/ui-canvas-flow.png)
+![完成後的 ekf_nav：5 個行程框 sense、est、mission、io、drive，以及它們之間的資料流](../img/ui-canvas-flow.png)
 
-圖是編輯器的畫布（可開啟圖檔放大）。實線是同一個框內的連線，虛線跨框。`ros` 發布 `/nav/pose`、`/nav/status`、`/nav/map` 與 `/nav/cmd_vel`，`tf` 發布 `/tf`，`reset` 把 `/nav/reset` 服務接到 `ekf`。為求清晰，圖中省略各 block 的 `params` 所接的參數檔、`ekf.last` 的 `state://` 與 `out://` 連線，以及只用來示範崩潰的 `chaos`。
+圖是編輯器的畫布（可開啟圖檔放大）。實線是同一個框內的連線，虛線跨框。`ros` 發布 `/nav/pose`、`/nav/status`、`/nav/map` 與 `/nav/cmd_vel`，`tf` 發布 `/tf`，`reset` 把 `/nav/reset` 服務接到 `ekf`。`drive` 框裡洋紅色虛線的節點是控制迴圈 `drive_loop`（第 11 步），畫布把它的三個 block 收合在裡面，`estop` 收 `/nav/estop`。為求清晰，圖中省略各 block 的 `params` 所接的參數檔、`ekf.last` 的 `state://` 與 `out://` 連線，以及只用來示範崩潰的 `chaos`。
 
 ## 介面與程式碼的分工
 
@@ -49,6 +50,8 @@ fw 的開發分成兩種工作。**架構與資料流**（有哪些 block、各�
 ## 關於本教學的驗證
 
 每一步都在 `fw-humble:0.1.0` 的容器中，從 `fw: New project` 開始依序在 VS Code 裡實際操作過：問答、畫布上的拖放與拉線、Build、Run 與各個面板。文中的截圖取自這次操作。手寫的程式碼取自本教學的文字本身，所以每一步結束時的專案都建置並執行過。操作用的腳本在 [`fw/docs/tours/`](../tours/README.md)，介面改動後可以重跑。
+
+第 11 步同樣以 tours 的腳本操作過（`s11a`、`s11b`），包括 group 的建立、Run 與 `/nav/estop` 的緊急停止；開頭的畫布圖則由 `canvas.sh` 產生。這一步需要比 `fw-humble:0.1.0` 映像內更新的 fw 與編輯器，操作時是在容器內另外安裝的（見 [tours 的說明](../tours/README.md)）。
 
 ---
 

@@ -197,7 +197,8 @@ mode: jobs
     CHECK(has(r.errors, f + ":5:5: unknown key 'worker' in box 'a' (did you mean 'workers'?)"));
     CHECK(has(r.errors, f + ":6:19: box 'a' stop_timeout is a duration with a unit (ns, us, ms, s, m, h), e.g. 500ms, not '5'"));
     CHECK(has(r.errors, ":8:42: block 'x' queue 'x' must be at least 1"));
-    CHECK(has(r.errors, ":9:10: block 'y' names its kind once: algorithm: <type>, driver: <type>, ros: <type> or tree: <file>"));
+    CHECK(has(r.errors, ":9:10: block 'y' names its kind once: algorithm: <type>, driver: <type>, device: <type>, "
+                              "ros: <type> or tree: <file>"));
     CHECK(has(r.errors, ":10:10: block 'z' names its kind once"));
     CHECK(has(r.errors, ":11:38: block 't': topics binds the ports of ROS boundary blocks (ros: <type>)"));
     CHECK(has(r.errors, ":12:30: unknown key 'params' in block 'u'"));  // parameters are connections (§4.8)
@@ -226,6 +227,49 @@ TEST_CASE(init_of_a_builtin_when_port) {  // §4.6
     if (r.graph) CHECK(fw::Container(r.graph->spec).validate().ok());
     const auto bad = fw::parse_graph_text(text("{ when: 3 }"), p.graph());
     CHECK(!bad.errors.empty());
+}
+
+TEST_CASE(groups_devices_and_actuators) {  // §4.3 groups, §4.7: the keys are read; their meaning is fw check's
+    using namespace std::chrono_literals;
+    Project p;
+    const auto r = fw::parse_graph_text(R"(version: 1
+ros_distro: humble
+boxes:
+  b:
+    blocks:
+      enc: { device: Encoder, period: 5ms, actuate: true }
+      m: { algorithm: Wheels, watchdog: { cmd: 0, other: 100ms } }
+groups:
+  arm_loop: { period: 2ms, blocks: [enc, m], jitter_warn: 25%, rt_priority: 80, cpu: 3 }
+  slow: { period: 1s, blocks: [enc], jitter_warn: 5 }
+)",
+                                        p.graph());
+    CHECK(r.errors.empty());
+    if (!r.graph) return;
+    const auto& g = r.graph->spec;
+    CHECK(g.blocks[0].kind == "device" && g.blocks[0].period == fw::Duration(5ms) && g.blocks[0].actuate == true);
+    CHECK(g.blocks[1].kind == "algorithm" && !g.blocks[1].actuate);
+    CHECK(g.blocks[1].watchdog.at("cmd") == fw::Duration::zero() && g.blocks[1].watchdog.at("other") == fw::Duration(100ms));
+    CHECK(g.groups.size() == 2 && g.groups[0].name == "arm_loop" && g.groups[0].period == fw::Duration(2ms));
+    CHECK(g.groups[0].blocks == (std::vector<std::string>{"enc", "m"}) && g.groups[0].rt_priority == 80 && g.groups[0].cpu == 3);
+    CHECK(g.groups[0].jitter_warn > 0.2499 && g.groups[0].jitter_warn < 0.2501);
+    CHECK(g.groups[1].jitter_warn > 0.0499 && g.groups[1].jitter_warn < 0.0501);
+    const auto bad = fw::parse_graph_text(R"(version: 1
+ros_distro: humble
+boxes:
+  b:
+    blocks:
+      enc: { device: Encoder }
+groups:
+  a: { blocks: [], jitter_warn: 0% }
+  c: { period: 2ms, blocks: enc, rt_priority: 100 }
+)",
+                                          p.graph());
+    CHECK(has(bad.errors, "group 'a' jitter_warn is a part of the period, more than 0% and at most 100%"));
+    CHECK(has(bad.errors, "group 'a' needs a period"));
+    CHECK(has(bad.errors, "group 'a' needs blocks"));
+    CHECK(has(bad.errors, "group 'c' blocks is a list of block names"));
+    CHECK(has(bad.errors, "group 'c' rt_priority"));
 }
 
 TEST_CASE(op_of_a_compare_block) {  // §4.6

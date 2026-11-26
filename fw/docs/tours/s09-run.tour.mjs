@@ -6,6 +6,8 @@ export default {
   app: inContainer(),
   run: guarded('s09', async (D) => {
     await D.skip(() => waitRemote(D));
+    code('s9');   // 9.1 the options, in text: they are in place before Run
+    await D.wait(3);
     await only(D, 'nav.graph.yaml');
     const f = await canvas(D);
     await palette(D, 'View: Toggle Primary Side Bar Visibility');

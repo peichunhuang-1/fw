@@ -44,6 +44,7 @@ npm run manual
 | `18_cross_box_type` | 3 / 3 | 2 / 0 | 第 14 行，`fw/float64` 不能跨框 |
 | `19_uri_no_plugin` | 3 / 2 | 1 / 0 | 第 11 行，沒有 `out://` plugin；URI 節點畫在右側 |
 | `23_tree` | 2 / 1 | 0 / 0 | tree block `nav` 有輸入 `x`、輸出 `status`；雙擊開 `trees/23_nav.tree.yaml`（M8 S6） |
+| `24_control_loop` | 4 / 3 | 0 / 0 | group `loop` 的洋紅色虛線外框圍住 `enc`、`arm`，在 `main` 框內，`ticker`、`sc` 在外框外；`enc`（device）是青色條、`arm`（致動者）是亮青色條（§4.3 groups、§4.7） |
 
 ## 自動測試碰不到的，請手動試
 
@@ -168,3 +169,16 @@ npm run manual
 3. **建置與畫布**：在 VS Code 的終端執行 `colcon build`，開 `graphs/example.graph.yaml`：畫布有 block，面板有 `example_*`。
 4. **Run 與 Stop**：按 Run，狀態變成 `Running`、數字在跳；按 Stop 回到 Run。這是容器內真的 `fw launch`。
 5. **檔案擁有者**：在主機上看專案與 `install/`，應屬於自己，不是 root。
+
+## device、致動者與 group（§4.7、§4.3 groups）
+
+開 `24_control_loop`。
+
+1. **外框**：拖動 `enc` 或 `arm` 時外框跟著變大變小；外框的標題可點、內部可平移畫布（不擋滑鼠）。淺色與深色主題下虛線都看得清楚。
+2. **拖出、拖入**：把 `arm` 拖到外框外放開，文字的 `blocks:` 只剩 `[enc]`；再拖回外框標題上，回到 `[enc, arm]`。拖動時，滑鼠下的外框加粗。整組（`enc`、`arm` 一起選取）拖動時只是移動，文字不變。
+3. **拒絕**：把 `ticker` 拖進外框，畫布上方說明 driver 不能進 group，文字不變。
+4. **New group**：選取 `sc`（框選或 Shift 點選）後按工具列 `New group`：說明沒有每個週期都會執行的成員（沒有會讀的 device 或 PERIOD）；選 `enc` 時右鍵 `New group…` 說明它已在 `loop`。
+5. **詳情面板**：點外框標題，右側列出 period、jitter_warn、rt_priority、cpu 與 Change…；改 period 只動那一行；`Remove group` 後外框消失，block 保留。
+6. **執行中**：Run 之後外框標題出現 `late … · n over`；在 `scale` 裡人為加長時間不會影響 group（它在外面）。外框在有新的遲到或超時時變成實線的警告色。
+7. **New block**：選 algorithm，種類清單沒有 actuator；加埠選單有「Add an output to a device」，加了之後才出現「Add an emergency input」（只出現一次）；這時 Done 沒有命令會要求補上，不問 function / class，每個命令問 watchdog，留空即不設；最後不另外問它寫不寫 device。在畫布上對一個接到 device 的未建置 algorithm 產生檔案，產生的檔案有 `SAFE_STOP`。選 device，加埠選單只有 output（它讀的）、input（它寫的）與參數，沒有 resource；兩者都沒有時 Done 會要求補上；有 output 時最後問讀取的週期，可留空；不問 function / class。
+8. **詳情面板**：點 `arm`，列出 actuator、watchdog `joint 500ms`；點 `enc`，執行中顯示 `opened` 與寫入、讀取的次數。

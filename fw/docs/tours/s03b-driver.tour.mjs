@@ -1,5 +1,5 @@
 // Step 3.3: New block… → driver → imu_sim; the screenshots of the port menu and of the type list
-import { inContainer, shot, waitRemote, guarded, openGraph, newBlock, answer, pickType, toasts, quickTitle } from './lib.mjs';
+import { inContainer, shot, waitRemote, guarded, openGraph, newBlock, answer, pickType, toasts, quickTitle, code } from './lib.mjs';
 const quick = (D) => D.page.locator('.quick-input-widget:visible');
 export default {
   app: inContainer(),
@@ -30,5 +30,6 @@ export default {
     console.log('tabs', await D.page.locator('.tab').allInnerTexts());
     console.log('toasts', await toasts(D));
     await shot(D, 's03b-written');
+    code('s3b');
   })
 };

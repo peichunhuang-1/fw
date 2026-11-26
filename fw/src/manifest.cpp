@@ -122,6 +122,7 @@ const char* kind_name(BlockKind k) {
         case BlockKind::fs_plugin: return "fs_plugin";
         case BlockKind::resource: return "resource";
         case BlockKind::behavior: return "behavior";
+        case BlockKind::device: return "device";
     }
     return "?";
 }
@@ -141,6 +142,7 @@ const char* handler_kind_name(HandlerKind k) {
         case HandlerKind::bt_start: return "bt_start";
         case HandlerKind::bt_running: return "bt_running";
         case HandlerKind::bt_halted: return "bt_halted";
+        case HandlerKind::safe_stop: return "safe_stop";
     }
     return "?";
 }
@@ -226,6 +228,8 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
         j.key("params");  // a parameter port: its structure (the manifest's "params")
         p.params ? j.val(tid(p.params->type)) : j.null();
         j.key("generic").val(p.generic);  // the type is the block instance's T (§4.6): fits any type until connected
+        j.key("watchdog_ns");  // actuators (§4.7): WATCHDOG(port, d)
+        p.watchdog ? j.val(ns(*p.watchdog)) : j.null();
         j.end();
     }
     j.end();
@@ -276,6 +280,7 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
         h.call_port ? j.val(d.calls.at(*h.call_port).name) : j.null();
         j.key("serve_port");
         h.serve_port ? j.val(d.serves.at(*h.serve_port).name) : j.null();
+        j.key("emergency").val(h.emergency);  // actuators: ON_EMERGENCY (§4.7)
         j.end();
     }
     j.end();
@@ -291,7 +296,7 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
     d.kind == BlockKind::fs_plugin ? j.val(d.prefix) : j.null();
     j.key("one_instance").val(d.one_instance);  // ONE_INSTANCE: one instance per file in the graph (§4.8)
     j.key("ros");
-    if (d.kind == BlockKind::algorithm || d.kind == BlockKind::driver || d.kind == BlockKind::fs_plugin ||
+    if (runs_handlers(d.kind) || d.kind == BlockKind::driver || d.kind == BlockKind::fs_plugin ||
         d.kind == BlockKind::resource) {
         j.null();
     } else {

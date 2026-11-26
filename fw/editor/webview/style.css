@@ -119,6 +119,8 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
    runs into it; out of the flow, so the node keeps its size and the auto layout places it as before */
 .block-kind-algorithm { --kind: var(--vscode-charts-blue, #1a85ff); }
 .block-kind-driver { --kind: var(--vscode-charts-orange, #d18616); }
+.block-kind-device { --kind: var(--vscode-terminal-ansiCyan, #0598bc); }  /* the hardware (§4.7) */
+.block-kind-algorithm.block-actuator { --kind: var(--vscode-terminal-ansiBrightCyan, #29b8db); }  /* writes a device (§4.7) */
 .block-kind-ros { --kind: var(--vscode-charts-yellow, #cca700); }
 .block-kind-transport { --kind: var(--vscode-descriptionForeground); }
 .block-kind-tree { --kind: var(--vscode-charts-purple, #652d90); }
@@ -168,6 +170,35 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .box-empty { padding: 14px 8px; color: var(--vscode-descriptionForeground); }
 .box-target { border: 2px solid var(--vscode-focusBorder); }
 .react-flow__node-box.selected .box-frame { border-color: var(--vscode-focusBorder); }
+
+/* Control-loop groups (§4.3 groups): an outline inside the box; only the title takes the mouse, to select or move it */
+.react-flow__node-group { pointer-events: none !important; background: none; border: none; padding: 0; }
+.group-frame {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border: 1px dashed var(--vscode-terminal-ansiMagenta, #bc05bc);
+  border-radius: 6px;
+  color: var(--vscode-editor-foreground);
+  font-family: var(--vscode-font-family);
+  font-size: 11px;
+}
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 22px;
+  padding: 0 6px;
+  pointer-events: all;
+  cursor: grab;
+}
+.group-name { font-weight: 600; white-space: nowrap; }
+.group-period, .group-live { color: var(--vscode-descriptionForeground); white-space: nowrap; }
+.group-target { border: 2px solid var(--vscode-focusBorder); }
+.group-warn { border-color: var(--vscode-editorWarning-foreground); border-style: solid; }
+.group-warn .group-live { color: var(--vscode-editorWarning-foreground); }
+.react-flow__node-group.selected .group-frame { border-color: var(--vscode-focusBorder); border-style: solid; }
+.details-change { margin-left: 4px; }
 
 /* What fw check says */
 .block { position: relative; }
@@ -409,3 +440,19 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
   .glass-lens, .glass-lens-body, .glass-lens.on .glass-lens-body { transition: none; }
   .glass-lens-jelly { transform: none !important; }
 }
+
+/* A group folded into one node (§4.3 groups), and the one a dragged block would go in */
+.block-loop { border: 1px dashed var(--vscode-terminal-ansiMagenta, #bc05bc); }
+.block-loop .group-live { color: var(--vscode-descriptionForeground); }
+.react-flow__node.loop-target .block-loop { border: 2px solid var(--vscode-focusBorder); }
+
+/* In a group's tab, the ports its node shows: pins on the outline's sides, a line from each to its port */
+.group-pin { position: absolute; width: 0; height: 18px; display: flex; align-items: center; pointer-events: all; }
+.group-pin-in { left: 0; }
+.group-pin-out { right: 0; }
+.group-pin-name { position: absolute; white-space: nowrap; font-size: 11px; color: var(--vscode-terminal-ansiMagenta, #bc05bc); }
+.group-pin-in .group-pin-name { right: 8px; }
+.group-pin-out .group-pin-name { left: 8px; }
+.group-pin-add .group-pin-name { color: var(--vscode-descriptionForeground); font-weight: 600; }
+.group-pin-locked .group-pin-name { font-style: italic; }
+.react-flow__edge.edge-pin .react-flow__edge-path { stroke: var(--vscode-terminal-ansiMagenta, #bc05bc); stroke-dasharray: 4 3; }

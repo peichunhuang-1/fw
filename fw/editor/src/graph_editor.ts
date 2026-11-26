@@ -16,13 +16,15 @@ import { BUILD_TIMEOUT_MS, buildProject, offerBuild, pickTypeRow, waitFor } from
 import type { BuildSteps } from "./block_ui";
 import { askNewBlock, askNewStruct, periodProblem, readTypes, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind, TypeRow } from "./new_block";
-import { addBlock, addBox, addEdge, addResource, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "./graph_edits";
+import { addBlock, addBox, addEdge, addGroup, addResource, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setRosKey, setTap, tapsOf } from "./graph_edits";
+import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
 import type { EditResult, OnError } from "./graph_edits";
 
 type RosKey = { map: "topics" | "service"; key: string };  // a binding of a ROS boundary block: topics.<port>, service.name
 import { parseGraph, positionsOf } from "./graph_model";
 import { GraphRun, projectRoot } from "./graph_run";
 import { LayoutWriter, layoutPath, readLayoutFile, writeLayoutText } from "./layout";
+import type { Exposed } from "./layout";
 import type { Positions, Routes } from "./layout";
 import { FILE_RESOURCE, manifestStamp, rosNeeds, runManifest } from "./manifest";
 import type { RosBinding } from "./manifest";
@@ -83,6 +85,7 @@ function realPath(file: string): string {
 export class GraphSession {
   readonly cspViolations: string[] = [];
   private panels = new Set<vscode.WebviewPanel>();
+  private groupPanels = new Map<string, vscode.WebviewPanel>();  // a group's own tab, by group (§4.3 groups); also in panels
   private status: string | null = null;
   private problems: ToWebview = { type: "problems", problems: [], budget: null };
   private pendingLines: PendingLine[] = [];
@@ -100,7 +103,7 @@ export class GraphSession {
   private manifestTimer: NodeJS.Timeout | undefined;
   private probes = new Map<number, (value: unknown) => void>();
   private nextProbe = 1;
-  private shown: ToWebview = { type: "graph", graph: null, parseError: null, routes: {} };
+  private shown: ToWebview = { type: "graph", graph: null, parseError: null, routes: {}, exposed: {} };
   private lastGraph: GraphView | null = null;
   private manifest: Manifest | null = null;
   private manifestFailure: string | null = null;
@@ -108,6 +111,7 @@ export class GraphSession {
   private layoutFile: string;
   private layout: Positions;
   private routes: Routes;
+  private exposed: Exposed;  // the ports each group's folded node shows (§4.3 groups)
   private layoutText: string;  // what the file holds as far as we know, to tell our writes from someone else's
   private layoutWriter: LayoutWriter;
   private layoutWatcher: vscode.FileSystemWatcher;
@@ -131,7 +135,8 @@ export class GraphSession {
   pickBox = (boxes: string[]) => pickOrNew("Dropped outside the boxes: the box for it", boxes, "New box…");
   pickUri = (title: string, uris: string[]) => pickOrNew(title, uris, "New URI…");
   confirmCreate = async (message: string, action: string) => (await vscode.window.showInformationMessage(message, action)) === action;
-  pickKind = () => vscode.window.showQuickPick(["algorithm", "driver", "tree", "parameters", "type"], { title: "What kind of block" });
+  pickKind = () => vscode.window.showQuickPick(["algorithm", "driver", "device", "tree", "parameters", "type"],
+    { title: "What kind of block" });
   tell = (message: string): void => void vscode.window.showInformationMessage(message);
   openFile = async (file: string, line?: number) => {
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
@@ -155,6 +160,7 @@ export class GraphSession {
     const read = readLayoutFile(this.layoutFile);
     this.layout = read.nodes;
     this.routes = read.edges;
+    this.exposed = read.exposed;
     this.layoutText = read.text;
     this.layoutWriter = new LayoutWriter(this.layoutFile, (m) => editor.log.appendLine(m));
     this.layoutWatcher = vscode.workspace.createFileSystemWatcher(
@@ -193,6 +199,22 @@ export class GraphSession {
     return this.panels.size;
   }
 
+  // One of its tabs is the one in front: the graph's, or a group's
+  get hasActivePanel(): boolean {
+    return [...this.panels].some((p) => p.active);
+  }
+
+  // A group's own tab: its blocks, on a canvas of their own (§4.3 groups). It goes with the graph's tab, or with the group.
+  openGroup(group: string) {
+    const open = this.groupPanels.get(group);
+    if (open) return open.reveal();
+    if (!this.lastGraph?.groups.some((g) => g.id === group)) return;
+    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, `${group} · ${path.basename(this.doc.uri.fsPath)}`, this.besideColumn(), {});
+    this.groupPanels.set(group, panel);
+    this.editor.showPage(panel, group);
+    this.attach(panel);
+  }
+
   attach(panel: vscode.WebviewPanel) {
     this.panels.add(panel);
     panel.webview.onDidReceiveMessage((m: FromWebview) => {
@@ -225,10 +247,25 @@ export class GraphSession {
           void this.edit((text) => addEdge(text, m.from, m.to));
           break;
         case "remove":
-          void this.edit((text) => remove(text, { nodes: m.nodes, edges: m.edges, boxes: m.boxes }));
+          void this.edit((text) => remove(text, { nodes: m.nodes, edges: m.edges, boxes: m.boxes, groups: m.groups }));
+          break;
+        case "newGroup":
+          void this.newGroup(m.nodes);
+          break;
+        case "groupMembers":
+          void this.groupMembers(m.nodes, m.group);
+          break;
+        case "setGroup":
+          void this.setGroup(m.group, m.key);
           break;
         case "openNode":
           void this.openNode(m.node);
+          break;
+        case "openGroup":
+          this.openGroup(m.group);
+          break;
+        case "expose":
+          this.expose(m.group, m.port, m.on);
           break;
         case "newBox":
           void this.newBox();
@@ -246,7 +283,7 @@ export class GraphSession {
           void this.edit((text) => renameBox(text, m.from, m.to));
           break;
         case "moveToBox":
-          void this.edit((text) => moveToBox(text, m.nodes, m.box));
+          void this.moveBlocksToBox(m.nodes, m.box);
           break;
         case "rename":
           void this.renameNode(m.from, m.to);
@@ -255,7 +292,8 @@ export class GraphSession {
           this.moved(m.nodes);
           break;
         case "autoLayout":
-          this.autoLayout(m.nodes, m.routes);
+          if (m.only) this.layoutSome(m.nodes, m.routes);
+          else this.autoLayout(m.nodes, m.routes);
           break;
         case "run":
           void this.startRun();
@@ -290,6 +328,9 @@ export class GraphSession {
     });
     panel.onDidDispose(() => {
       this.panels.delete(panel);
+      for (const [g, p] of this.groupPanels) if (p === panel) this.groupPanels.delete(g);
+      // The groups' tabs go with the graph's last tab
+      if (this.panels.size > 0 && this.panels.size === this.groupPanels.size) for (const p of [...this.groupPanels.values()]) p.dispose();
       if (this.panels.size === 0) this.editor.close(this);
     });
   }
@@ -437,8 +478,9 @@ export class GraphSession {
   }
 
   // Tests look at the page through this; see webview/test_probe.ts. A page still loading misses the question: null.
-  probe(probe: Probe): Promise<unknown> {
-    const panel = [...this.panels][0];
+  probe(probe: Probe, group?: string): Promise<unknown> {
+    const panel = group === undefined ? [...this.panels].find((p) => ![...this.groupPanels.values()].includes(p))! : this.groupPanels.get(group);
+    if (!panel) return Promise.resolve(null);
     const id = this.nextProbe++;
     return new Promise((resolve) => {
       // A drag takes as many frames as it has steps, and a window behind others gets few of them
@@ -461,9 +503,11 @@ export class GraphSession {
   private reparse() {
     const parsed = parseGraph(this.doc.getText(), this.manifest, this.layout, this.treeInfos);
     if (parsed.graph) this.lastGraph = parsed.graph;
-    this.shown = { type: "graph", graph: parsed.graph, parseError: parsed.error, routes: this.routes };
+    this.shown = { type: "graph", graph: parsed.graph, parseError: parsed.error, routes: this.routes, exposed: this.exposed };
     this.post(this.shown);
     if (parsed.graph) this.post(this.fileTapsMessage());
+    // A group that is gone takes its tab with it
+    for (const [g, p] of this.groupPanels) if (parsed.graph && !parsed.graph.groups.some((x) => x.id === g)) p.dispose();
     this.post(this.paramsMessage());  // which files this graph reads may be different now
   }
 
@@ -597,6 +641,90 @@ export class GraphSession {
   }
 
   // What the block does once it is in error (§5). restart asks how long to wait before each restart; Esc writes nothing.
+  // ---- Control-loop groups (§4.3 groups) ----
+  // What fw check would refuse is said before anything is written; then the name, the period and the optional settings
+  async newGroup(nodes: string[]) {
+    const graph = this.lastGraph;
+    if (!graph) return;
+    const problem = groupProblem(graph, nodes);
+    if (problem) return this.post({ type: "editResult", error: `No group: ${problem}` });
+    const taken = graph.groups.map((g) => g.id);
+    const name = (await this.ask("The group's name", "control_loop", (v) => groupNameProblem(v.trim(), taken)))?.trim();
+    if (!name || groupNameProblem(name, taken)) return;
+    const period = (await this.ask(`How often ${name} runs a cycle`, "2ms", periodProblem))?.trim();
+    if (!period || periodProblem(period)) return;
+    const jitter = (await this.ask("Warn when a cycle starts later than this part of the period (empty: 10%)", "10%",
+      (v) => (v.trim() === "" ? null : jitterProblem(v))))?.trim();
+    if (jitter === undefined || (jitter !== "" && jitterProblem(jitter))) return;
+    const rt = (await this.ask("Its thread's realtime priority, SCHED_FIFO 1 to 99 (empty: normal scheduling)", "80",
+      (v) => (v.trim() === "" ? null : intProblem(v, 1, 99))))?.trim();
+    if (rt === undefined || (rt !== "" && intProblem(rt, 1, 99))) return;
+    const cpu = (await this.ask("The CPU its thread is pinned to (empty: any)", "3",
+      (v) => (v.trim() === "" ? null : intProblem(v, 0, null))))?.trim();
+    if (cpu === undefined || (cpu !== "" && intProblem(cpu, 0, null))) return;
+    // In the order of the file, which is the order the canvas lists them in; a cycle's own order comes from the connections
+    const ordered = graph.blocks.map((b) => b.id).filter((id) => nodes.includes(id));
+    await this.edit((text) => addGroup(text, name, ordered, {
+      period, jitterWarn: jitter === "" ? null : jitter, rtPriority: rt === "" ? null : Number(rt), cpu: cpu === "" ? null : Number(cpu),
+    }));
+  }
+
+  // Dragged into a group, or out of theirs (group null). Joining is checked as the whole group would be.
+  async groupMembers(nodes: string[], group: string | null) {
+    const graph = this.lastGraph;
+    if (!graph) return;
+    const leaving = graph.groups.filter((g) => g.id !== group && g.blocks.some((b) => nodes.includes(b)));
+    const target = group === null ? null : graph.groups.find((g) => g.id === group);
+    if (group !== null && !target) return;
+    if (target) {
+      const after = [...target.blocks, ...nodes.filter((n) => !target.blocks.includes(n))];
+      const others = { ...graph, groups: graph.groups.map((g) => (leaving.includes(g) ? { ...g, blocks: g.blocks.filter((b) => !nodes.includes(b)) } : g)) };
+      const problem = groupProblem(others, after, target.id);
+      if (problem) return this.post({ type: "editResult", error: `Not in ${target.id}: ${problem}` });
+    }
+    await this.edit((text) => {
+      let now = text;
+      for (const g of leaving) {
+        const r = setGroupBlocks(now, g.id, g.blocks.filter((b) => !nodes.includes(b)));
+        if ("error" in r) return r;
+        now = r.text;
+      }
+      if (!target) return { text: now };
+      return setGroupBlocks(now, target.id, [...target.blocks, ...nodes.filter((n) => !target.blocks.includes(n))]);
+    });
+  }
+
+  async setGroup(group: string, key: "period" | "jitter_warn" | "rt_priority" | "cpu") {
+    const g = this.lastGraph?.groups.find((x) => x.id === group);
+    if (!g) return;
+    const ask = {
+      period: { prompt: `How often ${group} runs a cycle`, hint: "2ms", now: g.period, problem: periodProblem, optional: false },
+      jitter_warn: { prompt: "Warn when a cycle starts later than this part of the period (empty: 10%)", hint: "10%", now: g.jitterWarn, problem: jitterProblem, optional: true },
+      rt_priority: { prompt: "Its thread's realtime priority, SCHED_FIFO 1 to 99 (empty: normal scheduling)", hint: "80", now: g.rtPriority === null ? null : String(g.rtPriority), problem: (v: string) => intProblem(v, 1, 99), optional: true },
+      cpu: { prompt: "The CPU its thread is pinned to (empty: any)", hint: "3", now: g.cpu === null ? null : String(g.cpu), problem: (v: string) => intProblem(v, 0, null), optional: true },
+    }[key];
+    const v = (await this.ask(ask.prompt, ask.hint, (x) => (ask.optional && x.trim() === "" ? null : ask.problem(x)), ask.now ?? undefined))?.trim();
+    if (v === undefined || (v === "" && !ask.optional) || (v !== "" && ask.problem(v))) return;
+    await this.edit((text) => setGroupKey(text, group, key, v === "" ? null : v));
+  }
+
+  // A group runs in one box: what moves to another leaves its group (fw check would refuse it there)
+  private async moveBlocksToBox(nodes: string[], box: string) {
+    const leaving = (this.lastGraph?.groups ?? []).filter((g) => g.blocks.some((b) => nodes.includes(b)));
+    await this.edit((text) => {
+      const moved = moveToBox(text, nodes, box);
+      if ("error" in moved) return moved;
+      let now = moved.text;
+      for (const g of leaving) {
+        const r = setGroupBlocks(now, g.id, g.blocks.filter((b) => !nodes.includes(b)));
+        if ("error" in r) return r;
+        now = r.text;
+      }
+      return { text: now };
+    });
+    if (leaving.length > 0) this.tell(`Moved to ${box}, so out of ${leaving.map((g) => g.id).join(", ")}: a group runs in one box.`);
+  }
+
   async setOnError(node: string, value: OnError, backoff: string | null) {
     if (value === "restart") {
       backoff = (await this.ask(`How long ${node} waits before each restart (restart_backoff)`, "1s", periodProblem, backoff ?? "1s"))?.trim() ?? null;
@@ -735,8 +863,8 @@ export class GraphSession {
   async scaffoldNode(node: string) {
     const block = this.lastGraph?.blocks.find((b) => b.id === node);
     if (!block) return;
-    if (block.kind !== "algorithm" && block.kind !== "driver")
-      return this.post({ type: "editResult", error: `'${node}' is a ${block.kind || "block of no kind"}: only an algorithm or a driver has a source file of its own` });
+    if (!["algorithm", "driver", "device"].includes(block.kind))
+      return this.post({ type: "editResult", error: `'${node}' is a ${block.kind || "block of no kind"}: only an algorithm, a driver or a device has a source file of its own` });
     await this.scaffold(scaffoldArgs(this.lastGraph!, block));
   }
 
@@ -747,7 +875,8 @@ export class GraphSession {
     if (!kind) return;
     if (kind === "tree") return this.newTree();
     if (kind === "parameters" || kind === "type") return this.newStruct(kind === "type" ? "type" : "params");
-    const name = (await this.ask(`The new ${kind}'s name`, kind === "driver" ? "my_camera" : "my_filter",
+    const hint = { driver: "my_camera", device: "my_motor_bus" }[kind] ?? "my_filter";
+    const name = (await this.ask(`The new ${kind}'s name`, hint,
       (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.trim()) ? null : "a C++ name: letters, digits and _, not starting with a digit")))?.trim();
     if (!name) return;
     if (this.manifest?.blocks.has(name)) return this.post({ type: "editResult", error: `There is a block '${name}' already` });
@@ -1061,8 +1190,26 @@ export class GraphSession {
     this.keepLayout();
   }
 
+  // A port of a group's block shown on its folded node, or not: the editor's own, kept with the places (§4.3 groups)
+  private expose(group: string, port: string, on: boolean) {
+    const now = new Set(this.exposed[group] ?? []);
+    if (on) now.add(port);
+    else now.delete(port);
+    this.exposed = { ...this.exposed, [group]: [...now] };
+    this.keepLayout();
+    this.reparse();
+  }
+
+  // A group's tab placed its blocks: they move, with the lines between them; everything else stays where it is
+  private layoutSome(nodes: { id: string; x: number; y: number }[], routes: Routes) {
+    this.moved(nodes);
+    for (const [id, line] of Object.entries(routes)) this.routes[id] = line;
+    this.keepLayout();
+    this.reparse();
+  }
+
   private keepLayout() {
-    const text = writeLayoutText(this.layout, this.routes);
+    const text = writeLayoutText(this.layout, this.routes, this.exposed);
     if (text === this.layoutText) return;
     this.layoutText = text;
     void this.layoutWriter.write(text);
@@ -1076,6 +1223,13 @@ export class GraphSession {
     this.layout = kept;
     const edges = new Set(this.lastGraph.edges.map((e) => e.id));
     for (const id of Object.keys(this.routes)) if (!edges.has(id)) delete this.routes[id];
+    // A port stays chosen while its block is in the group; the manifest may not say its ports yet
+    const exposed: Exposed = {};
+    for (const g of this.lastGraph.groups) {
+      const ports = (this.exposed[g.id] ?? []).filter((p) => g.blocks.includes(p.slice(0, p.indexOf("."))));
+      if (ports.length > 0) exposed[g.id] = ports;
+    }
+    this.exposed = exposed;
     if (Object.keys(kept).length > 0 || this.layoutText !== "") this.keepLayout();
   }
 
@@ -1086,6 +1240,7 @@ export class GraphSession {
     this.layoutText = read.text;
     this.layout = read.nodes;
     this.routes = read.edges;
+    this.exposed = read.exposed;
     this.reparse();
   }
 
@@ -1442,7 +1597,14 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
     panel.webview.html = this.page(panel.webview, dist);
   }
 
-  private page(webview: vscode.Webview, dist: vscode.Uri): string {
+  // A group's tab is the same page, told which group it shows
+  showPage(panel: vscode.WebviewPanel, group: string) {
+    const dist = vscode.Uri.joinPath(this.context.extensionUri, "dist");
+    panel.webview.options = { enableScripts: true, localResourceRoots: [dist] };
+    panel.webview.html = this.page(panel.webview, dist, group);
+  }
+
+  private page(webview: vscode.Webview, dist: vscode.Uri, group?: string): string {
     const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64");
     const csp = [
       "default-src 'none'",
@@ -1459,7 +1621,7 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <link rel="stylesheet" href="${file("webview.css")}">
 </head>
-<body${testing ? " data-probe" : ""}>
+<body${testing ? " data-probe" : ""}${group === undefined ? "" : ` data-group="${group.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}"`}>
 <div id="root"></div>
 <script nonce="${nonce}" src="${file("webview.js")}"></script>
 </body>

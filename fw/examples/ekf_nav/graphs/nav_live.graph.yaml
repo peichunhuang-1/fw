@@ -1,6 +1,6 @@
 version: 1
 ros_distro: humble
-cores: 8
+cores: 10
 boxes:
   sense:
     workers: 1
@@ -37,6 +37,13 @@ boxes:
       bat:     { algorithm: Battery }
       mission: { tree: trees/mission.tree.yaml }
       chaos:   { algorithm: Chaos }
+  drive:
+    workers: 1
+    blocks:
+      wheels:  { device: WheelBus }
+      speed:   { algorithm: SpeedPid }
+      motors:  { algorithm: WheelMotors }
+      estop:   { ros: estop_in, topics: { stop: /nav/estop } }
   io:
     workers: 1
     priority: { nice: 10 }
@@ -52,6 +59,7 @@ edges:
   - config://keyframe.yaml      -> [kfr.params, pg.params]
   - config://mission.yaml       -> bat.params
   - config://chaos.yaml         -> chaos.params
+  - config://drive.yaml         -> [wheels.params, speed.params, motors.params]
   - state://last_pose           -> ekf.last
   - imu.imu       -> ekf.imu
   - wheel.odom    -> ekf.odom
@@ -72,7 +80,13 @@ edges:
   - reset.call    -> ekf.reset
   - bat.level     -> mission.battery
   - mission.charging -> bat.charging
-  - mission.cmd   -> ros.cmd
+  - mission.cmd   -> [ros.cmd, speed.target]
+  - wheels.speeds -> speed.speeds
+  - speed.cmd     -> motors.cmd
+  - motors.out    -> wheels.cmd
+  - estop.stop    -> motors.estop
+groups:
+  drive_loop: { period: 10ms, blocks: [wheels, speed, motors] }
 taps:
   - { output: imu.imu, record: true }
   - { output: wheel.odom, record: true }

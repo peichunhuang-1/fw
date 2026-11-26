@@ -1,5 +1,5 @@
 // Step 3.1: New block… → parameters → SimParams
-import { inContainer, shot, waitRemote, guarded, openGraph, newStruct, toasts, quickTitle } from './lib.mjs';
+import { inContainer, shot, waitRemote, guarded, openGraph, newStruct, toasts, quickTitle, code } from './lib.mjs';
 export default {
   app: inContainer(),
   run: guarded('s03a', async (D) => {
@@ -11,5 +11,6 @@ export default {
     console.log('tabs', await D.page.locator('.tab').allInnerTexts());
     console.log('toasts', await toasts(D));
     await shot(D, 's03a-written');
+    code('s3a');
   })
 };

@@ -26,13 +26,14 @@ export interface GraphHandler {
   emits: string[];
   calls: string[];
   resources: string[];
+  emergency: boolean;  // an actuator's ON_EMERGENCY (§4.7)
 }
 
 export interface GraphBlock {
   id: string;
   label: string;
   box: string;
-  kind: string;  // algorithm, driver, ros, transport, tree
+  kind: string;  // algorithm, driver, device, ros, transport, tree
   type: string;  // the name after the kind, e.g. fw/Gate; a tree's file, relative to graphs/
   source?: { file: string; line: number; package?: string } | null;
   missing: boolean;  // the manifest was read and does not have this block
@@ -43,7 +44,12 @@ export interface GraphBlock {
   reentrant: boolean;
   onError: string | null;  // as the file writes it; null: not written, so report
   restartBackoff: string | null;
-  canRestart: boolean;  // an algorithm, driver or tree without RESTART_PROCESS: one the framework can rebuild in place
+  canRestart: boolean;  // an algorithm, driver, device or tree without RESTART_PROCESS: one the framework can rebuild in place
+  // An actuator (§4.7): an algorithm with SAFE_STOP; each command port's watchdog as it applies (the graph's watchdog:,
+  // else its WATCHDOG; "0": off)
+  actuator: boolean;
+  watchdogs: { port: string; time: string }[];
+  actuate: boolean | null;  // a device's actuate: (null: not written)
   x: number;
   y: number;
 }
@@ -109,6 +115,17 @@ export interface GraphView {
   resources: GraphResource[];
   uris: GraphUri[];
   edges: GraphEdge[];
+  groups: GraphGroup[];
+}
+
+// A control-loop group (§4.3 groups), as the file writes it; blocks: those of the file, in its order
+export interface GraphGroup {
+  id: string;
+  period: string | null;
+  blocks: string[];
+  jitterWarn: string | null;
+  rtPriority: number | null;
+  cpu: number | null;
 }
 
 export interface PaletteItem {
@@ -134,7 +151,7 @@ export interface RunView {
 export type ToWebview =
   // Text that does not parse keeps the last graph on screen, with the reason in parseError
   // routes: the edges' lines from the last automatic layout, by edge id, ends included
-  | { type: "graph"; graph: GraphView | null; parseError: string | null; routes: Record<string, [number, number][]> }
+  | { type: "graph"; graph: GraphView | null; parseError: string | null; routes: Record<string, [number, number][]>; exposed: Record<string, string[]> }
   // Why fw check has nothing to say right now; null when it ran
   | { type: "status"; message: string | null }
   // What fw check said last; nothing when it did not run
@@ -163,7 +180,7 @@ export type FromWebview =
   | { type: "csp"; directive: string; blocked: string }
   | { type: "add"; item: PaletteItem; box: string | null; x: number; y: number }
   | { type: "connect"; from: string; to: string }
-  | { type: "remove"; nodes: string[]; edges: { from: string; to: string }[]; boxes: string[] }
+  | { type: "remove"; nodes: string[]; edges: { from: string; to: string }[]; boxes: string[]; groups?: string[] }
   | { type: "openNode"; node: string }
   | { type: "newBox" }
   | { type: "build" }  // colcon build of this project's package
@@ -172,10 +189,17 @@ export type FromWebview =
   | { type: "newBlock"; at?: { x: number; y: number; box: string | null } | null }
   | { type: "renameBox"; from: string; to: string }
   | { type: "moveToBox"; nodes: string[]; box: string }
+  // Control-loop groups (§4.3 groups): a new one of these blocks; blocks dragged into a group (null: out of theirs);
+  // one of its settings (null: taken out)
+  | { type: "newGroup"; nodes: string[] }
+  | { type: "groupMembers"; nodes: string[]; group: string | null }
+  | { type: "openGroup"; group: string }  // its own tab, with its blocks
+  | { type: "expose"; group: string; port: string; on: boolean }  // block.port, on the group's folded node or not
+  | { type: "setGroup"; group: string; key: "period" | "jitter_warn" | "rt_priority" | "cpu" }
   | { type: "rename"; from: string; to: string }
   | { type: "moved"; nodes: { id: string; x: number; y: number }[] }
   // Every node placed again, and the edges' lines as the layout drew them
-  | { type: "autoLayout"; nodes: { id: string; x: number; y: number }[]; routes: Record<string, [number, number][]> }
+  | { type: "autoLayout"; nodes: { id: string; x: number; y: number }[]; routes: Record<string, [number, number][]>; only?: boolean }  // only: these nodes, the rest stay (a group's tab)
   | { type: "run" }
   | { type: "stop" }
   | { type: "clearCrashes" }

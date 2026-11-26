@@ -21,12 +21,13 @@ This tutorial starts from an empty folder and builds the complete project `ekf_n
 | [8. The mission](08-mission.md) | The battery and the patrol-and-charge behavior tree | Behavior trees, BT algorithms, subtrees |
 | [9. Options and observation](09-options.md) | Box options, recording settings, runtime panels | `workers`, `on_crash`, `taps:`, the parameter panel |
 | [10. Recording and replay](10-replay.md) | Playing back recordings, replay from a recording, offline evaluation | fw viewer, mcap drivers, job mode |
+| [11. Control loop](11-control-loop.md) | The mission's velocity command as wheel speeds, read back, computed and sent at a fixed rate, with an emergency stop | devices, actuators, groups |
 
 ## The finished data flow
 
-![The finished ekf_nav: four process boxes sense, est, mission and io, and the data flow between them](../../img/ui-canvas-flow.png)
+![The finished ekf_nav: five process boxes sense, est, mission, io and drive, and the data flow between them](../../img/ui-canvas-flow.png)
 
-The picture is the editor's canvas (open the image file to enlarge it). Solid lines are connections within a box; dashed lines cross boxes. `ros` publishes `/nav/pose`, `/nav/status`, `/nav/map` and `/nav/cmd_vel`, `tf` publishes `/tf`, and `reset` connects the `/nav/reset` service to `ekf`. For clarity, the picture omits the parameter files connected to each block's `params`, the `state://` and `out://` connections of `ekf.last`, and `chaos`, which only demonstrates crashes.
+The picture is the editor's canvas (open the image file to enlarge it). Solid lines are connections within a box; dashed lines cross boxes. `ros` publishes `/nav/pose`, `/nav/status`, `/nav/map` and `/nav/cmd_vel`, `tf` publishes `/tf`, and `reset` connects the `/nav/reset` service to `ekf`. The dashed magenta node in the box `drive` is the control loop `drive_loop` (step 11), its three blocks folded into it by the canvas, and `estop` takes `/nav/estop`. For clarity, the picture omits the parameter files connected to each block's `params`, the `state://` and `out://` connections of `ekf.last`, and `chaos`, which only demonstrates crashes.
 
 ## Division of work between the interface and code
 
@@ -49,6 +50,8 @@ The interface's questions end by running `fw scaffold`. Each step gives the equi
 ## How this tutorial was verified
 
 Every step was actually performed in VS Code in a `fw-humble:0.1.0` container, in order, starting from `fw: New project`: the questions, dragging and connecting on the canvas, Build, Run and every panel. The screenshots were taken during that run. The handwritten code is taken from the text of this tutorial itself, so the project at the end of each step has been built and run. The scripts used are in [`fw/docs/tours/`](../../tours/README.md) and can be rerun after the interface changes.
+
+Step 11 was also performed by tour scripts (`s11a`, `s11b`), including making the group, Run and the emergency stop on `/nav/estop`; its opening canvas figure was made by `canvas.sh`. This step needs a newer fw and editor than the `fw-humble:0.1.0` image has, which were installed into the container for the run (see [the tours' notes](../../tours/README.md)).
 
 ---
 

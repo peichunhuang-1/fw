@@ -5,6 +5,7 @@
 //
 // M1 builds the graph in code (GraphSpec); the graph file parser of M3 produces the same structure.
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -183,6 +184,12 @@ struct GraphSpec {
         // Built-in `when` ports (§4.6): the port's INIT, set by the graph
         std::map<std::string, bool> init;
         std::string op;  // fw/Compare (§4.6): lt, le, gt, ge, eq or ne
+        // Actuators (§4.7): per command port, the WATCHDOG time instead of the registered one (zero: none)
+        std::map<std::string, Duration> watchdog;
+        // Devices (§4.7): whether it is opened during a replay or a job (unset: not when the graph has an mcap driver
+        // or is a job); and, outside a group, how often it reads instead of its registered PERIOD
+        std::optional<bool> actuate;
+        std::optional<Duration> period;
         // mcap drivers (§4.7): the files to play (absolute)
         std::vector<std::string> files;
         // Filesystem plugin instances (§4.8), made from the graph's URI connections when the container is created:
@@ -214,6 +221,17 @@ struct GraphSpec {
     std::vector<Block> blocks;
     std::vector<Edge> edges;
     std::vector<TapSpec> taps;  // initial taps; Container::set_tap changes them while running
+    // Control-loop groups (§4.3 groups): blocks of one box run one after the other on the group's own thread, once
+    // per period: its devices read, its members' PERIOD handlers are called, then each member runs what it got
+    struct Group {
+        std::string name;
+        Duration period{};
+        std::vector<std::string> blocks;
+        double jitter_warn = 0.1;        // a start later than this part of the period is warned about
+        std::optional<int> rt_priority;  // SCHED_FIFO 1..99 for its thread
+        std::optional<int> cpu;          // the CPU its thread is pinned to
+    };
+    std::vector<Group> groups;
     Mode mode = Mode::service;
     bool use_sim_time = false;  // the graph's use_sim_time (an mcap driver requires it, §4.7)
     // The run's profile (fw_container --profile, §4.3 同機快速連線); not part of the graph file
@@ -396,6 +414,41 @@ struct HandlerStats {
     Duration exec_max{};
 };
 
+// Actuators (§4.7): when SAFE_STOP was called, per StopReason (deactivate, error, watchdog, emergency, eos), and the
+// commands not given to the handlers while the emergency latch holds
+struct ActuatorStats {
+    std::string block;
+    bool latched = false;  // an emergency stop holds it until the next activate
+    std::array<std::uint64_t, kStopReasons> safe_stops{};
+    std::uint64_t latched_commands = 0;
+    std::uint64_t watchdog_trips = 0;
+};
+
+// Devices (§4.7): what was written and read, and what was sent to it while it was not opened (a replay or job)
+struct DeviceStats {
+    std::string block;
+    bool drives = true;  // false: a replay or job without actuate: true; it is not opened
+    std::uint64_t writes = 0, write_errors = 0;
+    std::uint64_t reads = 0, read_errors = 0;
+    std::uint64_t suppressed = 0;
+};
+
+// Control-loop groups (§4.3 groups), since configure. start_delay: how late each cycle started on the ROS clock;
+// cycle_time: how long it ran (real time); longest_gap: the longest time from one cycle's start to the next, which
+// also holds a pause that skipped periods (compare it with an actuator's WATCHDOG). None is measured on a simulated clock.
+struct GroupStats {
+    std::string name;
+    Duration period{};
+    std::uint64_t cycles = 0;
+    std::uint64_t late_starts = 0;  // started later than jitter_warn of the period
+    std::uint64_t overruns = 0;     // ran longer than the period
+    std::uint64_t skipped = 0;      // periods missed, not caught up
+    std::uint64_t aborted = 0;      // cycles cut short by a member that threw
+    LatencyStats start_delay;
+    LatencyStats cycle_time;
+    Duration longest_gap{};
+};
+
 // Call connections (§4.3): every call ends in exactly one of ok / failed / timeout / unavailable / busy /
 // abandoned; late counts replies that arrived after the caller had its answer (usually a timeout).
 struct CallStats {
@@ -415,8 +468,10 @@ enum class HealthSource {
     input,       // input_timeout
     ros,         // ROS boundary: incompatible QoS, zero stamps, an unavailable external service
     ticks,       // a behavior block's trigger / wake queue overflowed (§4.13); cleared at activate
+    actuator,    // an actuator stopped (§4.7): watchdog (degraded, until the next command), an emergency stop (error,
+                 // until the next activate), SAFE_STOP threw or its stop values could not be written (error)
 };
-inline constexpr std::size_t kHealthSources = 7;
+inline constexpr std::size_t kHealthSources = 8;
 const char* to_string(HealthSource s);
 const char* to_string(Health h);
 
@@ -611,6 +666,9 @@ struct BoxStats {
     std::vector<OutputStats> outputs;
     std::vector<HandlerStats> handlers;
     std::vector<TreeStats> trees;  // behavior blocks (§4.13)
+    std::vector<ActuatorStats> actuators;  // §4.7
+    std::vector<DeviceStats> devices;      // §4.7
+    std::vector<GroupStats> groups;        // §4.3 groups
     std::uint64_t discarded_blocked = 0;  // blocked data discarded when draining (§4.3)
     // The box: error while stopped by a block's on_error: stop_box (until it is activated again) or after a
     // lifecycle callback threw at cleanup; otherwise the worst of its blocks

@@ -16,6 +16,7 @@
 #include "fw/registry.hpp"
 #include "fw/resource.hpp"
 #include "fw/ros_io.hpp"
+#include "fw/device.hpp"
 #include "fw/tiled_map.hpp"
 #include "fw/time.hpp"
 #include "fw/type_id.hpp"

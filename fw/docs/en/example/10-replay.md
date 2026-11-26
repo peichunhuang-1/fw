@@ -145,12 +145,8 @@ This graph has no entry point for the `reset` ROS service. This is deliberate: R
 
 ## What next
 
-The project is now complete and identical to [`fw/examples/ekf_nav/`](../../../examples/ekf_nav/) (the example project's live graph is named `nav_live.graph.yaml`, and `step1.graph.yaml` from the end of step 5 is included as well). From here, consult as needed:
-
-- [Concepts](../README.md#concepts): the complete rules of each mechanism.
-- [Reference](../README.md#reference): every key of graph files, registration macros, commands and error messages.
-- [Known limitations](../reference/limits.md).
+[The next step](11-control-loop.md) turns the mission's velocity command into wheel speeds: a control loop at a fixed rate, and a block that moves hardware.
 
 ---
 
-Previous: [9. Options and observation](09-options.md)　[Back to the example tutorial](README.md)
+Previous: [9. Options and observation](09-options.md)　Next: [11. Control loop](11-control-loop.md)

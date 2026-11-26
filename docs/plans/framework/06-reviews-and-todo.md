@@ -136,7 +136,79 @@ M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 bloc
 延後：非樹的 block 也改成同一種「狀態機加摘要」的介面。
 
 ## TODO：effector（致動器）
-- [ ] 獨立的 effector 型別（馬達、機械手臂、雲台等），可接收命令輸入並回送回授；driver 維持只有輸出
+- [x] 2026-11-25 effector 與 group（[計畫](../2026-11-25-plan-effector-and-group.md)）；2026-11-26 由 device 與致動者取代（§4.7、[計畫](../2026-11-26-plan-device.md)）：device 讀回授、寫命令，致動者是有 `SAFE_STOP` 的 algorithm
+
+## 待查：group 錯過週期，致動者的 watchdog 因此觸發（2026-11-26 觀察）
+
+以 `s11b` 腳本重拍第 11 步截圖時，同一張圖（`nav.graph.yaml`，`drive_loop` 為 10ms，成員 `wheels`、`speed`、`motors`；`motors` 的 `WATCHDOG("cmd", 50ms)`）執行約 23 秒，三次的結果如下：
+
+| 次 | 週期數 | 錯過的週期 | 起始延遲 p95 / max | 超過 `jitter_warn` | 執行時間 mean / max | `motors` 的 watchdog |
+|---|---|---|---|---|---|---|
+| 1 | 2294 | **6** | 1.7 ms / 28.6 ms | 289 | 114.7 µs / 3.7 ms | **觸發 1 次**（`safe stops: watchdog 1`） |
+| 2 | 2299 | 0 | 2.4 ms / 9.3 ms | 783 | 116.2 µs / 3.2 ms | 0 |
+| 3 | 2297 | 3 | 2.4 ms / 14.6 ms | 2024 | 132.1 µs / 5.7 ms | 0 |
+
+- 環境：macOS 上的 Docker Desktop（arm64），dev container，`rt_priority` 為一般排程、`cpu` 不指定、`cores: 10`；同時執行 VS Code 與 Playwright。第 1 次在基底映像重建、容器剛建好之後，負載最高。
+- 執行時間的最大值只有數毫秒，錯過週期應是執行緒被延遲喚醒，而不是成員執行太久。`group_loop` 不補做錯過的週期（`container.cpp` 的 `missed`），所以一次超過 50ms 的停頓會使 `cmd` 超過 50ms 沒有新值。watchdog 由 timer 執行緒依 ROS 時鐘檢查（`check_watchdogs`），因此觸發 `SAFE_STOP(watchdog)`；這是 watchdog 的設計用途，第 1 次的觸發與 6 個錯過的週期相符，第 3 次錯過 3 個週期（約 30ms）未觸發也相符。
+- 起始延遲的最大值（28.6ms）小於錯過 6 個週期所需的停頓，推測跳過週期之後的那次延遲是相對於調整後的時點計算的，停頓本身沒有反映在 `late start` 裡。
+
+待查：
+- [x] 在 Linux 主機（非 Docker Desktop）以相同的圖長時間執行，確認錯過週期是否只出現在 VM 上；並試 `rt_priority` 與 `cpu`。
+  - 2026-11-26 結果：Linux 主機（16 核）的 Docker，只跑 `drive` 框（`fw_container --box drive`），每次約 30 秒、3000 週期，`group_loop` 與 `check_watchdogs` 加上暫時的記錄（未提交）。不是 VM 才有，而是 CPU 滿載時一般排程才有；`rt_priority` 完全消除：
+
+    | 負載（16 核） | 排程 | 錯過的週期 | 起始延遲 max | watchdog |
+    |---|---|---|---|---|
+    | 無 | 一般 | 0 | 1.1 ms | 0 |
+    | 8 個忙迴圈 | 一般 | 0 | 0.07 ms | 0 |
+    | 16 個忙迴圈 | 一般 | 0 | 8.6 ms | 0 |
+    | 32 個忙迴圈 | 一般 | **6** | 43.6 ms | **觸發 1 次**（`cmd` 間隔 50.07 ms） |
+    | 32 個忙迴圈 | `rt_priority: 80` | 0 | 0.015 ms | 0 |
+    | 32 個忙迴圈 | `rt_priority: 80`、`cpu: 3` | 0 | 0.010 ms | 0 |
+
+    32 個忙迴圈時的 watchdog：一次 43.6 ms 的晚喚醒，加上前一週期的 10 ms，`cmd` 間隔 50.07 ms，超過 50 ms；這次停頓有記在起始延遲裡。Docker Desktop 的 vCPU 被主機搶走時，VM 內的 `rt_priority` 幫不上忙，未在 Mac 上驗證。
+- [x] 確認 `late start` 是否漏記造成跳過週期的那次停頓；若是，詳情面板應另外顯示最長的停頓，否則看不出錯過週期的原因。
+  - 2026-11-26 結果：**有兩段會漏記**，滿載時實測各漏 5–6 ms：
+    1. 讀時鐘（`now_ros`）之後、`t0` 之前（`lk.unlock()`）：停頓既不算起始延遲，也不算執行時間；`run_cycle` 拿到的 stamp 也是停頓前的時間。
+    2. 算完執行時間（`took`）之後、讀 `after` 之前：停頓會使週期被跳過，但下一週期的延遲是相對於跳過後的 `next` 計算，所以看不到。
+  - 一個「錯過的週期」計數是整次執行的累計，可能來自多次較短的停頓（例：三次 20–28 ms 各跳 2 個），所以「錯過 6 個但起始延遲 max 只有 28.6 ms」本身不矛盾；但 Mac 第 1 次 watchdog 觸發（`cmd` 間隔 > 50 ms，起始延遲 max 28.6 ms、執行時間 max 3.7 ms）至少有約 10 ms 落在上述兩段。
+  - 已修正（2026-11-26）：起始延遲改在 unlock 之後讀時鐘（同時作為 `run_cycle` 的 stamp）；group 另記 `longest_gap`（兩次週期開始之間的最長間隔，ROS 時鐘），統計與詳情面板顯示它，與 watchdog 的時間直接可比。
+- [x] 文件（`concepts/device.md` 的 watchdog、教學第 11 步）是否要建議 watchdog 至少為 group 週期的數倍，並說明在非即時環境中偶爾觸發屬預期行為。
+  - 2026-11-26：`concepts/device.md` 的 Watchdog（至少 group 週期的 5 倍、比對最長間隔、偶爾觸發屬預期、`rt_priority`）、`concepts/control-loop.md` 的抖動與超時（四項量測、滿載實測、VM 的限制）、教學第 11 步，中英文皆改。
+
+## TODO：在 Mac 上做（2026-11-26，`cdf6eca` 之後）
+- [x] 重拍 `ui-run-group`（`fw/docs/tours` 的 `s11b`）：group 詳情面板多了一行 `longest gap between cycles`（`cdf6eca`），現在的截圖沒有它。`ui-wizard-watchdog`、`ui-run-estop` 不受影響，不必重拍。
+  - 2026-11-26：已重拍（基底映像以 `cdf6eca` 重建、dev container 重建），截圖顯示 `longest gap between cycles: 29.0 ms`。
+- [x] 在 Docker Desktop 上驗證 VM 的停頓：跑 s11b（或只跑 `drive` 框）數次，記下錯過的週期、起始延遲 max、`longest gap` 與 `motors` 的 watchdog 次數；watchdog 觸發時，`longest gap` 應超過 50ms（若沒有，表示還有漏記的停頓）。
+- [x] 同上，給 `drive_loop` 加 `rt_priority: 80` 再跑（dev container 已有 `--cap-add=SYS_NICE`、`--ulimit=rtprio=99`），確認 VM 裡的 `rt_priority` 能否消除錯過的週期；結果補進 `concepts/control-loop.md` 的「抖動與超時」（目前寫「`rt_priority` 無法排除」vCPU 被主機暫停的停頓，是推論）。
+  - 2026-11-26 結果：Mac（Docker Desktop，arm64，VM 8 vCPU，核心 `6.12.76-linuxkit`），整張 `nav.graph.yaml`（5 框）經編輯器 Run，同時執行 VS Code 與 Playwright；數字讀自詳情面板（暫時的 Playwright 腳本，未提交）。
+
+    | 排程 | 時間 | 週期數 | 錯過的週期 | 起始延遲 max | 最長間隔 | `motors` 的 watchdog |
+    |---|---|---|---|---|---|---|
+    | 一般 | 60 s | 6499 | 1 | 17.3 ms | 26.7 ms | 0 |
+    | 一般 | 60 s | 6499 | 3 | 15.9 ms | 25.3 ms | 0 |
+    | 一般 | 60 s | 6493 | 6 | 19.4 ms | 28.3 ms | 0 |
+    | 一般（`ui-run-group` 那次） | 23 s | 2295 | 4 | 10.9 ms | 29.0 ms | 0 |
+    | `rt_priority: 80` | 60 s | 6494 | 6 | 23.0 ms | 32.6 ms | 0 |
+    | `rt_priority: 80` | 60 s | 6497 | 3 | 18.4 ms | 26.6 ms | 0 |
+    | `rt_priority: 80` | 60 s | 6484 | **17** | 72.8 ms | **82.6 ms** | **0** |
+    | `rt_priority: 80` | 40 s | 4500 | 0 | 9.3 ms | 17.7 ms | 0 |
+
+    - `rt_priority` 確實生效：執行中 `ps -eLo cls,rtprio` 顯示一條 `fw_container` 執行緒為 `FF 80`；容器內 `chrt -f 80` 也可用。但錯過的週期與最長間隔沒有改善（一般 1–6 個、25–29 ms；`rt_priority: 80` 0–17 個、18–83 ms）。與 Linux 主機上 `rt_priority` 完全消除不同，符合「主機暫停 vCPU，VM 內的優先權無效」；`control-loop.md` 已改為實測。
+    - 最長間隔都至少約為起始延遲 max 加一個週期（例：17.3 → 26.7、72.8 → 82.6），沒有看到漏記的跡象。
+- [x] **新的待查**：上表最後第二列，最長間隔 82.6 ms 超過 `motors` 的 watchdog（50 ms），watchdog 卻**沒有觸發**，與 `concepts/device.md`「最長間隔超過 watchdog 的時間，watchdog 就會觸發」不符。可能的原因（皆未驗證）：
+  1. 這次停頓發生在第一筆 `cmd` 之前（watchdog 從第一筆命令起算），例如啟動時其他框 configure 的期間。
+  2. 停頓是整個 VM 被暫停：timer 執行緒（`check_watchdogs`）也一起停住；恢復後 SCHED_FIFO 的 group 執行緒先執行並送出新的 `cmd`，timer 檢查時間隔已更新。
+  - 查法：在 `group_loop` 記下最長間隔發生的時間，與第一筆 `cmd` 的時間比較；或在 Linux 上以 `SIGSTOP`／`SIGCONT` 暫停整個 `fw_container` 程序 100 ms，看 watchdog 是否觸發。若 2 成立，`device.md` 宜改為「可能觸發」，並說明整個程序（或 VM）被暫停時 watchdog 看不到停頓。
+  - 2026-11-26 Linux 主機（16 核）的結果：只跑 `drive` 框，對執行 group 的子程序（`fw_container` 會 fork 一個受監督的子程序，訊號要送給它）`SIGSTOP` 100 ms、`SIGCONT`，間隔 1.2 s，共 10 次：
+
+    | 排程 | watchdog 觸發 | 起始延遲警示 |
+    |---|---|---|
+    | 一般 | 10 / 10 | 10（97–99 ms） |
+    | `rt_priority: 80` | **9 / 10** | 10（98–100 ms） |
+
+    - 1 不太可能：`longest_gap` 從第二個週期才開始記，第一個週期就送出 `cmd`，watchdog 已經開始計時。
+    - 2 的競爭確實存在：整個程序恢復時，timer 執行緒與 group 執行緒同時醒來；group 先送出新的 `cmd` 時，timer 看到的間隔已經更新，就不觸發。Linux 主機有多核，兩者多半平行執行，所以幾乎都觸發；VM 的 vCPU 少、SCHED_FIFO 的 group 先跑的機會較大，符合 Mac 上那次（`rt_priority: 80`，82.6 ms 沒有觸發）。
+  - 已修正（2026-11-26）：這是 bug，觸發與否取決於兩條執行緒誰先執行。命令到達時（`deliver`）也檢查間隔：超過 watchdog 的時間、且 timer 還沒觸發時，在這裡觸發（計入 `watchdog_trips`、健康狀態 degraded），`SAFE_STOP(watchdog)` 先於這筆命令執行，與 timer 先觸發的結果相同。重做上面的暫停實驗：一般 10 / 10、`rt_priority: 80` **10 / 10**。測試：`test_device` 的 `a_command_after_a_gap_the_timer_missed_trips_the_watchdog_first`（ROS 時鐘跳 600 ms，timer 依實際時間還沒醒）。
 
 ## TODO：編輯器的參數修改表單
 - [ ] 依 manifest 的 `FW_PARAMS` schema 在編輯器產生參數表單（§4.8）；M6 只有未儲存變更面板，改值用 `fw params set`

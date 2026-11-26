@@ -45,7 +45,7 @@ edges:
 `;
 
 type Rect = { x: number; y: number; width: number; height: number };
-const NODES = ".react-flow__node:not(.react-flow__node-box)";
+const NODES = ".react-flow__node:not(.react-flow__node-box):not(.react-flow__node-group)";
 const EDGES = ".react-flow__edge:not(.edge-lit)";  // not the copies of those in focus
 const EDGE_LINES = `${EDGES} .react-flow__edge-path`;
 const frame = (box: string) => `.box-frame[data-box="${box}"]`;
@@ -1038,6 +1038,169 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     if (await undoIfFocused()) await editedTo(uri, (t) => t === TWO_BOXES);
   });
 
+  // Control-loop groups (§4.3 groups), with the sample package's device and actuator
+  const LOOP = HEAD + "      e: { device: Encoder }\n      a: { algorithm: Arm }\n      t: { driver: ticker }\nedges:\n  - e.angle -> a.joint\n";
+
+  const loop = node("loop:loop");  // the group, folded into one node in the graph's tab
+  const internal = '.react-flow__edge[data-id="e.angle -> a.joint"]';
+  const inTab = (s: GraphSession, selector: string) => s.probe({ action: "count", selector }, "loop") as Promise<number>;
+  const placeIn = async (s: GraphSession, id: string) => {
+    const m = /matrix\(1, 0, 0, 1, (-?[\d.]+), (-?[\d.]+)\)/.exec(String(await s.probe({ action: "style", selector: node(id), property: "transform" }, "loop")));
+    return m ? [Number(m[1]), Number(m[2])] : null;
+  };
+  const openTab = async (s: GraphSession) => {
+    await intoView(s, "loop:loop");
+    await s.probe({ action: "dblclick", selector: `${loop} .block-head` });
+    await until("its tab", () => inTab(s, node("e")), (n) => n === 1);
+  };
+
+  test("New group asks its settings, refuses what fw check would, and folds its blocks into one node", async () => {
+    const { uri, session } = await open(LOOP);
+    await paletteReady(session);
+    // A driver runs its own loop: said before anything is asked or written
+    await vscode.commands.executeCommand("fw.newGroup", { nodes: ["e", "t"] });
+    await until("why not", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /'t' is a driver/.test(String(t)));
+    assert.equal(await textOf(uri), LOOP);
+    const answers = ["loop", "2ms", "", "80", ""];
+    session.ask = async () => answers.shift();
+    await vscode.commands.executeCommand("fw.newGroup", { nodes: ["a", "e"] });
+    const text = await editedTo(uri, (t) => t.includes("groups:"));
+    assert.ok(text.endsWith("groups:\n  loop: { period: 2ms, blocks: [e, a], rt_priority: 80 }\n"), text);
+    await until("its node", () => count(session, loop), (n) => n === 1);
+    assert.equal(await count(session, node("e")) + await count(session, node("a")), 0, "its blocks are in it");
+    assert.equal(await count(session, node("t")), 1, "and not the others");
+    assert.equal(await count(session, internal), 0, "nor the line between them");
+    assert.match(String(await session.probe({ action: "text", selector: `${loop} .block-type` })), /2ms/);
+  });
+
+  test("a group's tab has its blocks: dragged there they only move, its details take one out, dropped on its node it joins", async () => {
+    const { uri, session } = await open(LOOP + "groups:\n  loop: { period: 2ms, blocks: [e, a] }\n");
+    await paletteReady(session);
+    await until("its node", () => count(session, loop), (n) => n === 1);
+    await openTab(session);
+    assert.equal(await inTab(session, node("a")), 1);
+    assert.equal(await inTab(session, node("t")), 0, "only its blocks");
+    assert.equal(await inTab(session, ".palette-item"), 0, "and nothing to add");
+    await until("the line between them", () => inTab(session, internal), (n) => n === 1);
+    // As with boxes: dropped on nothing a block only moves
+    await session.probe({ action: "dragBy", from: node("a"), dx: 0, dy: 200 }, "loop");
+    await settled();
+    assert.ok((await textOf(uri)).includes("  loop: { period: 2ms, blocks: [e, a] }\n"));
+    await session.probe({ action: "click", selector: node("a") }, "loop");
+    await until("its group", () => inTab(session, "#details #leave-group"), (n) => n === 1);
+    await session.probe({ action: "click", selector: "#leave-group" }, "loop");
+    await editedTo(uri, (t) => t.includes("  loop: { period: 2ms, blocks: [e] }\n"));
+    await until("out of the tab", () => inTab(session, node("a")), (n) => n === 0);
+    await until("back in the graph", () => count(session, node("a")), (n) => n === 1);
+    await intoView(session, "a", "loop:loop");
+    await session.probe({ action: "drag", from: node("a"), to: `${loop} .block-head` });
+    await editedTo(uri, (t) => t.includes("  loop: { period: 2ms, blocks: [e, a] }\n"));
+    // A driver dropped on it is refused, with the reason
+    await intoView(session, "t", "loop:loop");
+    await session.probe({ action: "drag", from: node("t"), to: `${loop} .block-head` });
+    await until("why not", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /'t' is a driver/.test(String(t)));
+    assert.ok((await textOf(uri)).includes("  loop: { period: 2ms, blocks: [e, a] }\n"));
+  });
+
+  test("a port wired to the outline's side in the group's tab is shown on its node; its line deleted, it is not", async () => {
+    const text = LOOP + "groups:\n  loop: { period: 2ms, blocks: [e, a] }\n";
+    const { uri, session } = await open(text);
+    await paletteReady(session);
+    await until("its node", () => count(session, loop), (n) => n === 1);
+    await settled();
+    // e.angle goes only to a: nothing outside needs it, so it is not on the node until it is chosen
+    assert.equal(await count(session, `${loop} [data-port="e.angle"]`), 0);
+    await openTab(session);
+    await until("the add pin", () => inTab(session, '[data-pin-add="out"] .react-flow__handle'), (n) => n === 1);
+    await until("the port", () => inTab(session, handle("e.angle")), (n) => n === 1);
+    await settled();
+    assert.ok(await session.probe({ action: "drag", from: handle("e.angle"), to: '[data-pin-add="out"] .react-flow__handle' }, "loop"));
+    await until("on its node", () => count(session, `${loop} [data-port="e.angle"]`), (n) => n === 1);
+    await until("its pin", () => inTab(session, '[data-pin="e.angle"]'), (n) => n === 1);
+    const saved = await until("kept", () => JSON.parse(fs.readFileSync(layoutOf(uri), "utf8")), (l) => l.exposed?.loop?.includes("e.angle"));
+    assert.deepEqual(saved.exposed, { loop: ["e.angle"] });
+    assert.equal(await textOf(uri), text, "the file stays as it is");
+    const line = '.react-flow__edge[data-id="pin:e.angle"]';
+    await until("its line", () => inTab(session, line), (n) => n === 1);
+    await session.probe({ action: "click", selector: line }, "loop");
+    await session.probe({ action: "key", key: "Delete" }, "loop");
+    await until("off its node", () => count(session, `${loop} [data-port="e.angle"]`), (n) => n === 0);
+    await until("its pin gone", () => inTab(session, '[data-pin="e.angle"]'), (n) => n === 0);
+    assert.equal(await textOf(uri), text, "and its line inside the group stays");
+  });
+
+  test("Auto layout in a group's tab places its blocks, and leaves the group's node and the rest of the graph where they are", async () => {
+    const text = LOOP + "groups:\n  loop: { period: 2ms, blocks: [e, a] }\n";
+    const { uri, session } = await open(text);
+    await paletteReady(session);
+    await until("its node", () => count(session, loop), (n) => n === 1);
+    await openTab(session);
+    await settled();
+    // a on e: the layout has to take them apart
+    await session.probe({ action: "drag", from: `${node("a")} .block-head`, to: `${node("e")} .block-head` }, "loop");
+    await settled();
+    const [t0, l0] = [await place(session, "t"), await place(session, "loop:loop")];
+    await session.probe({ action: "click", selector: "#auto-layout" }, "loop");
+    const apart = (r: Rect, q: Rect) => r.x + r.width <= q.x || q.x + q.width <= r.x || r.y + r.height <= q.y || q.y + q.height <= r.y;
+    const rectIn = (id: string) => session.probe({ action: "rect", selector: node(id) }, "loop") as Promise<Rect>;
+    await until("e and a apart", async () => apart(await rectIn("e"), await rectIn("a")), (v) => v === true);
+    await settled();
+    assert.equal(await place(session, "t"), t0, "the rest stays");
+    assert.equal(await place(session, "loop:loop"), l0, "and so does the group's node");
+    assert.equal(await textOf(uri), text);
+  });
+
+  test("a group's node moves its blocks together, and leaves the text alone", async () => {
+    const text = LOOP + "groups:\n  loop: { period: 2ms, blocks: [e, a] }\n";
+    const { uri, session } = await open(text);
+    await paletteReady(session);
+    await until("its node", () => count(session, loop), (n) => n === 1);
+    await openTab(session);
+    await settled();
+    const [e0, a0] = [(await placeIn(session, "e"))!, (await placeIn(session, "a"))!];
+    await intoView(session, "loop:loop");
+    await session.probe({ action: "dragBy", from: `${loop} .block-head`, dx: 40, dy: 30 });
+    await until("e and a moved together", async () => [await placeIn(session, "e"), await placeIn(session, "a")], ([e1, a1]) =>
+      !!e1 && !!a1 && Math.abs(e1[0] - e0[0]) > 5 && Math.abs((e1[0] - e0[0]) - (a1[0] - a0[0])) < 1 && Math.abs((e1[1] - e0[1]) - (a1[1] - a0[1])) < 1);
+    await settled();
+    assert.equal(await textOf(uri), text);
+  });
+
+  test("a group's details change its settings, and Remove group keeps its blocks and closes its tab", async () => {
+    const { uri, session } = await open(LOOP + "groups:\n  loop: { period: 2ms, blocks: [e, a] }\n");
+    await paletteReady(session);
+    await until("its node", () => count(session, loop), (n) => n === 1);
+    await openTab(session);
+    await session.probe({ action: "click", selector: `${loop} .block-head` });
+    await until("its details", () => count(session, "#details [data-group-set]"), (n) => n === 4);
+    session.ask = async () => "5ms";
+    await session.probe({ action: "click", selector: '#details [data-group-set="period"]' });
+    await editedTo(uri, (t) => t.includes("  loop: { period: 5ms, blocks: [e, a] }\n"));
+    session.ask = async () => "";  // empty: taken out
+    await session.probe({ action: "click", selector: '#details [data-group-set="jitter_warn"]' });
+    await settled();
+    assert.ok((await textOf(uri)).includes("  loop: { period: 5ms, blocks: [e, a] }\n"));
+    await session.probe({ action: "click", selector: "#remove-group" });
+    const after = await editedTo(uri, (t) => !t.includes("loop:"));
+    assert.ok(after.includes("      e: { device: Encoder }\n      a: { algorithm: Arm }\n"), after);
+    await until("its blocks back", () => count(session, node("e")), (n) => n === 1);
+    await until("its tab closed", () => session.probe({ action: "count", selector: node("e") }, "loop"), (n) => n === null);  // no tab answers
+  });
+
+  test("deleting a group's node deletes its blocks and their lines, and the group", async () => {
+    const { uri, session } = await open(LOOP + "  - t.tick -> a.joint\ngroups:\n  loop: { period: 2ms, blocks: [e, a] }\n");
+    await paletteReady(session);
+    await until("its node", () => count(session, loop), (n) => n === 1);
+    await intoView(session, "loop:loop");
+    await session.probe({ action: "click", selector: `${loop} .block-head` });
+    await settled();
+    await session.probe({ action: "key", key: "Delete" });
+    const after = await editedTo(uri, (t) => !t.includes("loop:"));
+    assert.ok(!/\n {6}[ea]:/.test(after) && !after.includes("e.angle") && !after.includes("a.joint"), after);
+    assert.ok(after.includes("      t: { driver: ticker }\n"), after);
+    await until("its node gone", () => count(session, loop), (n) => n === 0);
+  });
+
   test("a frame's title moves all that is in it, and leaves the text alone", async () => {
     const { uri, session } = await open(TWO_BOXES);
     await until("the frames", () => count(session, ".box-frame"), (n) => n === 2);
@@ -1372,7 +1535,7 @@ edges:
     const { uri, session } = await open(HEAD + "      t: { driver: ticker }  # keep me\n      s: { algorithm: scale }\nedges:\n  - t.tick -> s.x\n");
     await nodesReady(session, 2);
     assert.deepEqual(JSON.parse(await session.probe({ action: "attr", selector: ".block", name: "data-vscode-context" }) as string),
-      { webviewSection: "block", node: "t", missing: false, ros: false, preventDefaultContextMenuItems: true });
+      { webviewSection: "block", node: "t", missing: false, ros: false, nodes: ["t"], preventDefaultContextMenuItems: true });
     await until("the manifest's ports", () => count(session, '[data-port="s.gain"]'), (n) => n === 1);
     let offered: ReplaceCandidate[] = [];
     let title = "";
@@ -1649,7 +1812,7 @@ edges:
     assert.match(text, /\("k", TODO_type, TODO_trigger_or_latest\)/);
     assert.match(text, /\("y", std::int32_t\)/);
     await vscode.commands.executeCommand("fw.scaffoldBlock", { node: "r" });
-    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /only an algorithm or a driver/.test(String(t)));
+    await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /only an algorithm, a driver or a device/.test(String(t)));
   });
 
   test("the layout file places the nodes; a bad one or a change from outside is no error", async () => {

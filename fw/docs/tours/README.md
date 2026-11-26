@@ -20,7 +20,7 @@
 
 | 環境變數 | 預設 | 用途 |
 |---|---|---|
-| `FW_TOUR_WORK` | `./work` | 工作目錄：`ui/ws/ekf_nav` 是腳本建立的專案，`ui/shots/` 是截圖 |
+| `FW_TOUR_WORK` | `./work` | 工作目錄：`ui/ws/ekf_nav` 是腳本建立的專案，`ui/shots/` 是截圖。要在任何 git 儲存庫之外（例如 `~/fw-tour-work`）：專案在儲存庫內時，Dev Containers 把整個儲存庫掛進容器，專案就不在 `/workspaces/ekf_nav` |
 | `FW_TOUR_PROFILE` | `/tmp/fw-tour-vsc` | VS Code 的 profile。路徑要短，否則遠端擴充功能的 socket 路徑會過長 |
 | `FW_TOUR_CODE` | `/Applications/Visual Studio Code.app/Contents/MacOS/Code` | VS Code 的執行檔 |
 
@@ -44,16 +44,20 @@
 | `s08a`–`s08d` | 8 | 樹檔、葉節點的問答、在樹分頁畫出 `dock`、behavior block、`Chaos`、綁定執行中的樹 | `ui-tree-control`、`ui-tree-data`、`ui-tree-live` |
 | `s09` | 9 | 選項、詳情面板、參數面板、崩潰清單 | `ui-canvas-full`、`ui-run-details`、`ui-params-panel`、`ui-crash-list` |
 | `s10a` | 10 | viewer 的回放、曲線、**Open tree**、即時面板 | `ui-viewer-replay`、`ui-viewer-plot`、`ui-tree-replay`、`ui-viewer-live` |
+| `s11a` | 11 | `DriveParams`、device `WheelBus`、`SpeedPid` 與致動者 `WheelMotors` 的問答（緊急輸入、watchdog） | `s11a-c-watchdog`（即 `ui-wizard-watchdog`） |
+| `s11b` | 11 | 框 `drive`、ROS 輸入、拉線、**New group**（先示範沒有會讀的 device 時的說明）、Run、group、致動者與 device 的詳情、`/nav/estop` | `ui-run-group`、`ui-run-estop` |
 
 截圖在 `work/ui/shots/`；`ui-` 開頭的直接複製到 `fw/docs/img/`。
 
 ## 畫布的圖
 
-第 6、7、8 步開頭與[範例教學的 README](../example/README.md)的資料流圖不是經過 VS Code 截的，由 `canvas.sh` 產生，直接寫到 `fw/docs/img/`（`ui-canvas-stage6`、`ui-canvas-stage7`、`ui-canvas-stage8`、`ui-canvas-flow`）：
+第 6、7、8、11 步開頭與[範例教學的 README](../example/README.md)的資料流圖不是經過 VS Code 截的，由 `canvas.sh` 產生，直接寫到 `fw/docs/img/`（`ui-canvas-stage6`、`ui-canvas-stage7`、`ui-canvas-stage8`、`ui-canvas-stage11`、`ui-canvas-stage11-group`、`ui-canvas-flow`）：
 
 ```bash
-./canvas.sh              # 四張全部；也可以只做一張：./canvas.sh 07-pose-graph
+./canvas.sh              # 六張全部；也可以只做一張：./canvas.sh 07-pose-graph
 ```
+
+第 11 步用到 device 與致動者：基底映像裡的 fw 要是有它們的版本（`build_base.sh` 重建）。也可以不經 `canvas.sh`，以自己建置的 fw 建置範例專案，取得 `fw manifest` 與 `fw check --json graphs/nav_live.graph.yaml` 的輸出後直接執行 `node canvas.mjs <manifest.json> <check.json> 11-control-loop`（需先 `npm install --no-save playwright` 並 `npx playwright install chromium`）。
 
 它在一次性的容器裡建置 `fw/examples/ekf_nav` 的副本，取得 `fw manifest` 與 `fw check`（畫布顯示埠與樹的介面所需），再由 `canvas.mjs` 把 `fw/editor/webview` 的真正頁面載入無介面的 Chromium，以擴充功能傳給它的同樣訊息餵入圖，截下畫布。字型與顏色是 VS Code 預設的 Light Modern；沒有 VS Code，也不需要先跑完前面的腳本。
 
@@ -66,6 +70,8 @@
 - 教學印出完整程式碼的檔案，直接從教學的 Markdown 取出；所以教學裡的程式碼建置不過，腳本就會失敗。
 - 教學只給連結的檔案，從 `fw/examples/ekf_nav` 複製。
 - 教學以片段說明的修改（`Ekf.cpp`、`nav_ros.cpp`、`CMakeLists.txt`、圖檔的文字選項），依說明套用；最後比對結果與範例專案內容相同。
+
+`s11a` 之前，第 9、10 步的文字修改要已經套用：`s09` 會呼叫 `code('s9')`；第 10 步的 `s10a`–`s10c` 要手動執行（見下）。
 
 第 10 步的重播與離線評估不經過介面：
 
@@ -83,7 +89,7 @@ python3 code.py s10a && python3 code.py s10b && python3 code.py s10c
 | `lib.mjs` | 腳本共用的動作：問答的回答、拖入 block、拉線、**Connect a URI...**、Build、截圖 |
 | `pw.mjs` | `runpw.sh` 用的執行器：以 Playwright 提供與 DevMotion 同名的動作 |
 | `cx.sh '<指令>'` | 在專案的容器內執行一行指令，環境與專案的終端機相同 |
-| `put-ext.sh [editor] [viewer]` | 把剛 `npm run package` 的擴充功能放進專案的容器，不必重建映像。`fw` 本身的修改仍要重建映像（或把執行檔 `docker cp` 進 `/opt/fw/bin/`） |
+| `put-ext.sh [editor] [viewer]` | 把剛 `npm run package` 的擴充功能放進專案的容器，不必重建映像。`fw` 本身的修改仍要重建映像，或以 [`fw/docker/package.sh`](../../docker/package.sh) 建出 `.deb`，`docker cp` 進容器後以 `dpkg -i` 安裝 |
 
 ## 已知的陷阱
 
@@ -93,4 +99,6 @@ python3 code.py s10a && python3 code.py s10b && python3 code.py s10c
 - 拖到畫布邊緣會觸發自動平移；要放在框外時用 `emptySpot()` 找一個空位。
 - 容器在視窗關閉後不久停止，正在執行的 `cx.sh` 會被中斷（結束碼 137）；隔幾秒再執行。
 - 專案的資料夾由主機掛進容器。從主機端寫入的檔案，容器內的檔案監看不一定收得到通知；要觸發參數的熱更新時，用 `cx.sh` 在容器內寫。
+- 畫布的修改先存在編輯器的文件裡，存檔前不在磁碟上。之後要從主機端（`code()`）修改同一個圖檔時，先 `save(D)`；否則編輯器保留自己未存的版本，圖檔與畫布不一致。
+- 主機端剛修改圖檔後立刻按 Run，`fw launch` 偶爾以結束碼 1 結束（`s06b`、`s07b` 遇過），再按一次 Run 即可；原因尚未查明。
 - 為了不干擾同一台機器上其他的 ROS 2 程式，可以在專案的 `.devcontainer/devcontainer.json` 加上 `"containerEnv": { "ROS_DOMAIN_ID": "43" }`（在 `s02a` 之後、`s02b` 之前）。

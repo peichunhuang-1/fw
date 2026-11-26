@@ -6,9 +6,10 @@
 fw new <name> [--path <dir>]                    建立專案
 fw docs [--path]                                這個 fw 版本的文件資料夾
 fw skill [--update]                             這個 fw 版本的 Claude Code skill；--update 寫入專案
-fw scaffold <name> --kind algorithm|driver|bt_action|bt_stateful|bt_condition
-            [--input p=T[:trigger|latest|sync]] [--output p=T] [--inout p=T]
+fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condition
+            [--input p=T[:trigger|latest|sync]] [--output p=T[:device]] [--inout p=T]
             [--resource p=T[:read|write]] [--period <n>ns|us|ms|s] [--class]
+            [--emergency p=T] [--watchdog p=<n>ns|us|ms|s]
 fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]]
 fw types [--json]                               埠可用的型別
 fw manifest                                     列出所有 block（JSON）

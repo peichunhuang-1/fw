@@ -1,0 +1,215 @@
+[fw guide](../README.md) › Reference
+
+# Simulator protocol
+
+The contract between fw and a simulator. The simulator side (the **world**) builds the world, places the robots and steps the physics; an fw graph launched with `--target sim` connects to that world. Neither side links the other's libraries: they exchange ROS 2 messages as this page describes, so each can be updated on its own.
+
+> Status: protocol version `proto: 1`, draft. The fw side is not implemented yet; `tools/fw_sim_mock.py` is a test world written from this page.
+
+Each of the two contracts carries a version:
+
+| Contract | Version | On a mismatch |
+|---|---|---|
+| Robot description `robot.yaml` | `fw_robot: 1` | The reader refuses the file and names both versions |
+| Control messages (this page) | `proto: 1` | The fw box fails to start and names both versions |
+
+A version goes up only for an incompatible change. A new optional field keeps the version; a reader ignores fields it does not know.
+
+The ROS distribution is Humble. The world must use Humble's message definitions (in Isaac Sim, its bundled Humble libraries).
+
+## Robot description
+
+A robot lives in its own repository, apart from any fw project. At its root is a `robot.yaml`:
+
+```yaml
+fw_robot: 1
+name: rover                        # the robot's kind
+model: urdf/rover.urdf             # relative to this file; .urdf or .usd
+sensors:
+  imu:    { kind: imu,         frame: imu_link,   rate: 200 }
+  front:  { kind: camera,      frame: cam_link,   rate: 30, width: 640, height: 480 }
+  depth:  { kind: depth,       frame: cam_link,   rate: 30, width: 640, height: 480 }
+  lidar:  { kind: lidar,       frame: lidar_link, rate: 10 }
+  joints: { kind: joint_state, joints: [fl, fr, rl, rr], rate: 500 }
+  odom:   { kind: odometry,    frame: base_link,  rate: 50 }
+actuators:
+  wheels: { kind: joint_velocity, joints: [fl, fr, rl, rr] }
+  base:   { kind: base_twist }
+truth: [base_link]                 # links that give ground truth
+```
+
+- The names under `sensors` and `actuators` are what an fw graph binds to. They are unique within the file and use only `[a-z0-9_]`.
+- `frame` is the messages' `header.frame_id`, and the link it belongs to in the simulator. How the world maps it to an object in the simulator (a USD prim, say) is the world's business; an entry may carry fields of its own for that (`prim:`, say), which fw ignores.
+- `rate` is in Hz. A `joint_state` without a `rate` is published at every physics step.
+- Every other key (assets other than `model`, meshes) belongs to the world; fw does not read them.
+
+### Kinds and message types
+
+| `kind` | topic | type |
+|---|---|---|
+| `imu` | `/<ns>/<name>` | `sensor_msgs/msg/Imu` |
+| `camera` | `/<ns>/<name>`, `/<ns>/<name>/camera_info` | `sensor_msgs/msg/Image` (`rgb8`), `sensor_msgs/msg/CameraInfo` |
+| `depth` | `/<ns>/<name>`, `/<ns>/<name>/camera_info` | `sensor_msgs/msg/Image` (`32FC1`, metres), `sensor_msgs/msg/CameraInfo` |
+| `lidar` | `/<ns>/<name>` | `sensor_msgs/msg/PointCloud2`; with `scan: true` on the entry, `sensor_msgs/msg/LaserScan` |
+| `joint_state` | `/<ns>/<name>` | `sensor_msgs/msg/JointState` |
+| `odometry` | `/<ns>/<name>` | `nav_msgs/msg/Odometry` |
+| `custom` | `/<ns>/<name>` | the entry's `type:`, e.g. `std_msgs/msg/Float64` |
+
+| Actuator `kind` | topic | type |
+|---|---|---|
+| `joint_position` | `/<ns>/<name>/cmd` | `sensor_msgs/msg/JointState`, `name` and `position` only |
+| `joint_velocity` | `/<ns>/<name>/cmd` | `sensor_msgs/msg/JointState`, `name` and `velocity` only |
+| `joint_effort` | `/<ns>/<name>/cmd` | `sensor_msgs/msg/JointState`, `name` and `effort` only |
+| `base_twist` | `/<ns>/<name>/cmd` | `geometry_msgs/msg/Twist` |
+| `custom` | `/<ns>/<name>/cmd` | the entry's `type:` |
+
+Each link under `truth` is published on `/<ns>/truth/<link>` as `nav_msgs/msg/Odometry`: `header.frame_id` is `world`, `child_frame_id` is the link, pose and twist are the true values, and the covariances are 0. It is published at every physics step.
+
+### Message conventions
+
+- Every sensor message's `header.stamp` is the simulated time it was produced at, on the same clock as `/clock`.
+- A command the world receives takes effect at the next physics step and holds until the next command. Stopping when commands stop coming is the job of fw's actuators (`WATCHDOG` and `SAFE_STOP`), not of the world.
+- A JointState command naming a joint that is not in the actuator's `joints` is ignored by the world, with one warning.
+
+## Instances and namespaces
+
+One `robot.yaml` can be placed in a world several times. Each copy is an **instance**, named by the world when it is placed, e.g. `r1`, `r2`; the name uses only `[a-z0-9_]` and is unique in the world. An instance's name is the namespace `<ns>` of all its topics.
+
+One `fw launch` connects to one instance. Under the sim target an fw box runs in the ROS namespace `/<ns>`, so the same graph can be launched once for each instance without the launches clashing.
+
+## Control messages
+
+Every control message is a `std_msgs/msg/String` holding one JSON object, which always has `"proto": 1` and `"op"`. String is used so the world does not have to build fw's message packages.
+
+| topic | direction | QoS | `op` |
+|---|---|---|---|
+| `/fw_sim/world` | world → fw | reliable, transient_local, depth 1 | `world` |
+| `/fw_sim/hello` | fw → world | reliable, transient_local, depth 100 | `hello`, `bye` |
+| `/fw_sim/control` | world → fw | reliable, volatile, depth 10 | `reset`, `start` |
+| `/fw_sim/status` | fw → world | reliable, volatile, depth 100 | `ready` |
+| `/fw_sim/step` | world → fw | reliable, transient_local, depth 1 | `step` (lockstep only) |
+| `/fw_sim/done` | fw → world | reliable, volatile, depth 100 | `done` (lockstep only) |
+| `/clock` | world → fw | `rosgraph_msgs/msg/Clock`, reliable, depth 1 | — |
+
+### world
+
+Published once when the world starts, and again whenever it changes (an instance is placed or removed, the mode changes):
+
+```json
+{
+  "proto": 1, "op": "world",
+  "ros_distro": "humble",
+  "name": "warehouse",
+  "mode": "realtime",
+  "physics_dt": 0.002,
+  "epoch": 0,
+  "instances": [
+    {
+      "ns": "r1", "robot": "rover", "fw_robot": 1,
+      "sensors":   { "imu": { "kind": "imu", "topic": "/r1/imu", "type": "sensor_msgs/msg/Imu", "rate": 200 } },
+      "actuators": { "wheels": { "kind": "joint_velocity", "topic": "/r1/wheels/cmd", "type": "sensor_msgs/msg/JointState" } },
+      "truth":     { "base_link": "/r1/truth/base_link" }
+    }
+  ]
+}
+```
+
+- `mode`: `realtime` or `lockstep`; see [Time](#time).
+- `epoch`: starts at 0 and goes up by 1 at every reset.
+- `instances[].sensors` and the fields beside it list what the world actually built from `robot.yaml`. fw goes by this list.
+
+### hello
+
+Each fw box publishes it before it activates:
+
+```json
+{ "proto": 1, "op": "hello", "launch": "7f3a9c", "box": "sense", "boxes": ["sense", "est", "ctl"],
+  "node": "/r1/sense", "ns": "r1", "mode": "realtime", "fw_version": "0.1.0", "ros_distro": "humble" }
+```
+
+- `launch` identifies this `fw launch`; every box of one launch has the same value. `boxes` lists all the boxes of the launch, so the world knows whose hello it is still waiting for.
+- `node` is the full name of the box's ROS node.
+- A box that stops normally publishes `{"op": "bye", ...}` with the same fields. A box that crashes sends no bye; the world tells by whether `node` is still in the ROS graph, and stops waiting for it once it has been gone for 3 s. hello is transient_local, so a world that opens again also receives the hellos of boxes that have since ended; it rules those out by `node` too.
+- The world learns from hello which boxes take part, which it needs for reset and lockstep. It should also check `proto`, `ros_distro`, `mode` and `ns`, and show the reason in its own interface when they do not match.
+
+Before it activates, an fw box checks:
+
+| Case | Result |
+|---|---|
+| No `/fw_sim/world` within `connect_timeout` (default 10 s) | Fails to start: the world is not open, or `ROS_DOMAIN_ID` or the RMW differ |
+| `proto` or `ros_distro` differ | Fails to start, naming both values |
+| The instance the graph names does not exist | Fails to start, listing the instances there are |
+| The graph names no instance and the world has more than one robot of this kind | Fails to start, listing the instances to choose from |
+| A sensor or actuator the graph binds to is not in the instance, or is of another kind | Fails to start |
+| realtime: `/clock` has not moved within 5 s of activating | Fails to start: the world is paused, or does not publish `/clock` |
+| lockstep: no step within 5 s of activating | Fails to start: the world is not running in lockstep |
+
+### reset and start
+
+When the world starts over (the scene is reset, time goes back to its start):
+
+1. The world pauses the physics and publishes `{"proto": 1, "op": "reset", "epoch": e}`, where `e` is the new epoch.
+2. Each box that takes part stops (deactivates): it finishes the data it has received, and its actuators run `SAFE_STOP(deactivate)` as usual, writing their stop values to their devices. Then it publishes `{"proto": 1, "op": "ready", "launch": ..., "box": ..., "epoch": e}`.
+3. The world waits until every box that takes part is ready. The timeout is the world's choice, 10 s suggested; on a timeout it names the boxes that did not answer. Then it resets the scene and the clock, updates `epoch` in `/fw_sim/world`, and publishes `{"proto": 1, "op": "start", "epoch": e}`.
+4. Each box activates again when start arrives, and every state is reset by the usual activate rules ([Lifecycle](../concepts/basics.md#lifecycle)). In lockstep, the world then publishes step 0 of the new epoch.
+
+- Between reset and start the world publishes no sensor data, and `/clock` may go back.
+- fw ignores a start or step whose epoch is lower than the current one.
+- If `/clock` goes back without a reset, fw handles it as any jump back in time, with a warning, but does not promise consistent state.
+
+## Time
+
+The world is the only source of time. Under the sim target fw always has `use_sim_time: true`.
+
+### realtime
+
+The world runs at its own pace and **publishes `/clock` at every physics step**, without waiting for fw. fw's `PERIOD`, groups and watchdogs all move with `/clock`, so the interval of `/clock` must be no longer than the graph's shortest period. If `/clock` is published only at each render frame (60 Hz, say), a 2 ms group actually runs at 60 Hz.
+
+While the world is paused `/clock` does not move, and neither does fw's timing (`PERIOD`, groups, `WATCHDOG`, `input_timeout`), so a pause trips nothing.
+
+### lockstep
+
+Before each step, the world waits for fw to finish the previous one. Each step goes like this:
+
+When it opens, the world publishes `/clock` = its start time and the step for step 0, then waits. It has all the done messages only once hello has come from every box in each launch's `boxes`. step is transient_local, so a box that activates later still gets the current step.
+
+1. The world steps the physics to time `t`, publishes this step's sensor data, then publishes `/clock` = `t`, and last:
+
+   ```json
+   { "proto": 1, "op": "step", "epoch": 0, "k": 1500, "t_ns": 3000000000,
+     "sent": { "/r1/imu": 600, "/r1/joints": 1500 } }
+   ```
+
+   `sent` is the number of messages published on each topic since this epoch began.
+
+2. Each fw box publishes done once all of these hold:
+   - every `PERIOD` and group cycle due at or before `t` has run;
+   - for each sim topic it subscribes to, the number received equals `sent`;
+   - all its work and its tap queue are empty.
+
+   ```json
+   { "proto": 1, "op": "done", "launch": "7f3a9c", "box": "ctl", "epoch": 0, "k": 1500,
+     "links": { "sense/imu/out": [600, 600] },
+     "cmds": { "/r1/wheels/cmd": 750 },
+     "next_ns": 3002000000 }
+   ```
+
+   - `links`: `[sent so far, received so far]` for each cross-box link this box is on. The sending end and the receiving end each report the half they know, with `null` for the other half.
+   - `cmds`: the number of messages this box has sent on each command topic to the world.
+   - `next_ns`: when this box next has something due (the earliest of `PERIOD`, group cycles and watchdogs), or `null`.
+
+3. The world steps again only once all of these hold:
+   - every box that takes part has reported done for step `k`;
+   - for every cross-box link, the count the sender reports sent equals the count the receiver reports received. If they differ, data is still on its way: the world waits for the next done, which the box sends again after it has received and handled the new data;
+   - for each command topic, the number the world has received equals `cmds`.
+
+The world may skip steps it need not wait on. If no sensor data is due between `t` and a later `t'`, and `t'` is earlier than every box's `next_ns`, the world may step the physics straight to `t'` and then publish step, with no `/clock` in between.
+
+lockstep guarantees that every step's data is handled before time moves on, so the result does not depend on how fast anything runs. Within a group the order is fixed. Outside groups, where several workers handle links in parallel and read `latest` inputs, the order within one step can still differ. Parts that must reproduce bit for bit belong in a group, or in a box with `workers: 1`.
+
+## Connection
+
+- The two sides need not be on one machine, only in one DDS domain: the same `ROS_DOMAIN_ID` and RMW.
+- When both run in containers on one machine, run the containers with `--network host` and `--ipc=host`.
+- Across subnets, where multicast does not pass, use Fast DDS's Discovery Server, with the same `ROS_DISCOVERY_SERVER` on both sides.
+- Images and point clouds go over DDS, at the same bandwidth cost as for any ROS node.

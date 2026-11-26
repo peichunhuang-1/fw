@@ -25,12 +25,12 @@ with open(manifest_path, "rb") as f:
 m = json.loads(raw)
 
 check(m["fw_manifest"] == 1 and m["package"] == "fw_sample", "header")
-check(m["abi"]["version"] == 10 and m["abi"]["arch"] in ("arm64", "amd64"), "abi")
+check(m["abi"]["version"] == 12 and m["abi"]["arch"] in ("arm64", "amd64"), "abi")
 lib_name = os.path.basename(lib)
-check(m["libraries"] == [{"path": "lib/fw_sample/" + lib_name, "blocks": ["Planner", "positive", "scale", "tally", "ticker"]}],
+check(m["libraries"] == [{"path": "lib/fw_sample/" + lib_name, "blocks": ["Arm", "Encoder", "Planner", "positive", "scale", "tally", "ticker"]}],
       "libraries: %s" % m["libraries"])
 blocks = {b["name"]: b for b in m["blocks"]}
-check([b["name"] for b in m["blocks"]] == ["Planner", "positive", "scale", "tally", "ticker"], "blocks sorted by name")
+check([b["name"] for b in m["blocks"]] == ["Arm", "Encoder", "Planner", "positive", "scale", "tally", "ticker"], "blocks sorted by name")
 
 # A plain function block
 s = blocks["scale"]
@@ -40,9 +40,9 @@ check(s["kind"] == "algorithm" and s["bt_kind"] == "none" and s["source"]["file"
       "scale source: %s" % s["source"])
 check(s["inputs"] == [
     {"name": "x", "type": "fw/int32", "trigger": "trigger", "inout": False, "queue": {"depth": 4, "policy": "drop_newest"},
-     "max_wait_ns": None, "init": False, "params": None, "generic": False},
+     "max_wait_ns": None, "init": False, "params": None, "generic": False, "watchdog_ns": None},
     {"name": "gain", "type": "fw/float64", "trigger": "latest", "inout": False, "queue": None, "max_wait_ns": None, "init": True,
-     "params": None, "generic": False},
+     "params": None, "generic": False, "watchdog_ns": None},
 ], "scale inputs: %s" % s["inputs"])
 check(s["outputs"] == [{"name": "y", "type": "fw/float64", "stream": 8, "guaranteed": False, "generic": False}], "scale outputs")
 check(s["prefix"] is None and s["one_instance"] is False and m["params"] == [], "no filesystem plugins, no parameter structures")
@@ -79,6 +79,27 @@ check([i for i in p["inputs"] if i["name"] == "goal"][0]["max_wait_ns"] == 50000
 t = blocks["ticker"]
 check(t["kind"] == "driver" and t["inputs"] == [] and t["outputs"] == [{"name": "tick", "type": "fw/int32",
                                                                           "stream": None, "guaranteed": False, "generic": False}], "ticker")
+
+# An actuator (§4.7): an algorithm with SAFE_STOP
+a = blocks["Arm"]
+check(a["kind"] == "algorithm" and [o["name"] for o in a["outputs"]] == ["out"]
+      and a["source"]["file"] == "algorithms/arm/arm.cpp", "Arm: %s" % a["kind"])
+check([(i["name"], i["watchdog_ns"]) for i in a["inputs"]] == [("joint", 250000000), ("estop", None)],
+      "Arm inputs: %s" % a["inputs"])
+ah = {x["name"]: x for x in a["handlers"]}
+check(ah["on_joint"]["kind"] == "data" and not ah["on_joint"]["emergency"], "Arm on_joint")
+check(ah["on_estop"]["kind"] == "data" and ah["on_estop"]["emergency"] and ah["on_estop"]["triggers"] == ["estop"], "Arm on_estop")
+check(ah["safe_stop"]["kind"] == "safe_stop" and ah["safe_stop"]["triggers"] == [] and ah["safe_stop"]["emits"] == ["out"],
+      "Arm safe_stop: %s" % ah["safe_stop"])
+
+# A device (§4.7), collected from devices/
+e = blocks["Encoder"]
+check(e["kind"] == "device" and e["source"]["file"] == "devices/encoder/encoder.cpp"
+      and [i["name"] for i in e["inputs"]] == ["cmd"] and [o["name"] for o in e["outputs"]] == ["angle"],
+      "Encoder: %s" % e["kind"])
+check(len(e["handlers"]) == 2 and e["handlers"][0]["kind"] == "period" and e["handlers"][0]["name"] == "read"
+      and e["handlers"][0]["period"] == {"period_ns": 5000000, "catchup": False}
+      and e["handlers"][1]["kind"] == "data" and e["handlers"][1]["triggers"] == ["cmd"], "Encoder handlers: %s" % e["handlers"])
 
 # Port types
 types = {x["name"]: x for x in m["types"]}
