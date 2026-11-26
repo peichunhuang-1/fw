@@ -317,8 +317,8 @@ test("the panels' frames from sensors.mcap: images, clouds, the tree, json, curv
 });
 
 // ---- live (§6 M9 S5) ----
-import { FrameParser, type StreamChannel } from "../src/core/agent_stream";
-import { LiveFile } from "../src/core/live";
+import { FrameParser, type AgentStream, type StreamChannel } from "../src/core/agent_stream";
+import { LiveFile, LiveSession } from "../src/core/live";
 
 function frameBytes(channel: number, logTime: bigint, data: Uint8Array): Buffer {
   const b = Buffer.alloc(17 + data.length);
@@ -368,6 +368,44 @@ test("a message that comes in many pieces is whole once, with what follows it", 
              (f) => got.push(`frame ${f.channel} ${f.logTime} ${f.data.length} ${f.data[f.data.length - 1]}`));
     assert.deepEqual(got, ["frame 7 9 5000 230", "line 314", "frame 8 10 1 4", '{"op":"end"}'], `pieces of ${step}`);
   }
+});
+
+test("a panel's topic is streamed again from a box that restarted (another pid)", async () => {
+  const { EventEmitter } = await import("node:events");
+  const tappable = [{ kind: "output" as const, name: "cam.left", topic: "/fw/tap/main/cam/left", type: "sensor_msgs/msg/Image" }];
+  const box = (pid: number) => ({ box: "main", pid, graph: "g.graph.yaml", sha256: "", launch_pid: null, tappable });
+  const watched: string[] = [];
+  const stream = new (class extends EventEmitter {
+    list: ReturnType<typeof box>[] = [];
+    connected = true;
+    boxes() {
+      return this.list;
+    }
+    want() {}
+    async watch(pid: number, kind: string, name: string) {
+      watched.push(`${pid} ${kind} ${name}`);
+      return undefined;
+    }
+    unwatch() {}
+    up(pids: number[]) {
+      this.list = pids.map(box);
+      this.emit("boxes", this.list);
+    }
+  })();
+  const live = new LiveSession(stream as unknown as AgentStream, "g.graph.yaml", { channel: 1 << 20, total: 1 << 20 });
+  // Asked for before any box streams it: watched once one does
+  assert.match((await live.watchTopic("/fw/tap/main/cam/left"))!, /no running box/);
+  stream.up([100]);
+  stream.up([]);  // the box ended, then came again
+  stream.up([200]);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(watched, ["100 output cam.left", "200 output cam.left"]);
+  // No panel shows it any more: a box that comes after does not stream it
+  live.releaseTopic("/fw/tap/main/cam/left");
+  stream.up([300]);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(watched, ["100 output cam.left", "200 output cam.left"]);
+  live.dispose();
 });
 
 // A recording's channels streamed as the box would: in file order
