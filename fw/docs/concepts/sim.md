@@ -76,6 +76,7 @@ sim target 下，沒有 `sim:` 的 device 是錯誤，因為它會開啟硬體�
 ```text
 fw check rover.graph.yaml                       # real target；圖有 sim: 時也檢查 sim target
 fw launch rover.graph.yaml --target sim [--instance r1]
+fw sim world rover.graph.yaml                   # 不啟動任何東西：世界、它的 /clock，以及這張圖能不能在裡面執行
 ```
 
 圖有 `sim:` 時，`fw check` 也會檢查 sim target，只有該 target 才有的訊息前面標 `sim target:`。`--target sim` 則只檢查它。替這種圖寫出的 launch file 有 `target` 與 `instance` 兩個 launch 參數（`ros2 launch <檔案> target:=real` 就是在機器人上跑）。
@@ -148,6 +149,7 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
   ```
 
   原生型別缺 `.msg` 形式或 TypeAdapter 時，提示也會列出要註冊的 C++ 型別。
+- world 節點會顯示執行中的世界（每 15 秒用 `fw sim world` 看一次，**Look again** 立即再看）：世界的名字、模式、`/clock` 的速率，以及圖能不能在裡面執行。每個綁定的資源旁有圓點：實心表示世界有在發布（或訂閱）它的 topic。世界有好幾台同種機器人時，可以從 **instance** 選單挑一台（`sim: instance:`）。
 - 選取 device 或 driver 時，詳情面板有 **Sim binding**：每個可綁定的埠一個下拉選單，只列出合適的資源。
 - 從 world 的感測器拖到畫布的空白處，會建立一個只存在於世界的 block（`targets: [sim]`），它的一個輸出綁到該感測器，例如 ground truth。
 - 只存在於另一個 target 的 block 顯示為淡色。

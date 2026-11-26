@@ -481,3 +481,10 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .target-switch .tool.target:first-child { border-radius: 6px 0 0 6px; }
 .target-switch .tool.target:last-child { border-radius: 0 6px 6px 0; }
 .toolbar .tool.target-on { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.world-live { margin-top: 4px; font-size: 11px; color: var(--vscode-descriptionForeground); max-width: 240px; white-space: normal; }
+.world-live .tool { margin-left: 4px; }
+.world-instance { margin-top: 4px; font-size: 11px; }
+.world.world-ok { --kind: var(--vscode-charts-green, #388a34); }
+.world.world-bad { --kind: var(--vscode-charts-orange, #d18616); }
+.world-topic.world-up { color: var(--vscode-charts-green, #388a34); }
+.world-topic.world-down { color: var(--vscode-errorForeground); }

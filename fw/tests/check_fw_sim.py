@@ -123,6 +123,11 @@ def run_box(extra=(), timeout=40):
 code, out = run_box()
 check(code == 1 and "cannot start in the simulated world: no simulated world within 10 s" in out, "no world: %d %s" % (code, out))
 
+# fw sim world: no world, said with where it looked
+r = subprocess.run([fw, "sim", "world", graph, "--timeout", "2"], capture_output=True, text=True, env=env)
+check(r.returncode == 1 and "no simulated world within 2 s" in r.stdout and "ROS_DOMAIN_ID 61" in r.stdout,
+      "fw sim world, no world: %d %s %s" % (r.returncode, r.stdout, r.stderr))
+
 mock = [sys.executable, os.path.join(source, "tools", "fw_sim_mock.py"), "--robot", os.path.join(robot, "robot.yaml") + ":r1"]
 world_log = os.path.join(scratch, "world.log")
 world = subprocess.Popen(mock, env=env, stdin=subprocess.PIPE, stdout=open(world_log, "w"), stderr=subprocess.STDOUT, text=True)
@@ -151,6 +156,19 @@ try:
 
     # A run: the world's only rover
     box_log = os.path.join(scratch, "box.log")
+    # fw sim world: the world, its clock, and that the graph may run in it with every topic it binds there
+    r = subprocess.run([fw, "sim", "world", graph], capture_output=True, text=True, env=env)
+    check(r.returncode == 0 and "world 'mock': proto 1, realtime" in r.stdout and "r1 (rover): imu," in r.stdout and
+          "truth/base_link" in r.stdout and "x real time" in r.stdout and "can run in it, driving r1" in r.stdout and
+          "/r1/wheels/cmd" in r.stdout and "the world subscribes" in r.stdout and "NOT" not in r.stdout,
+          "fw sim world: %d %s %s" % (r.returncode, r.stdout, r.stderr))
+    r = subprocess.run([fw, "sim", "world", graph, "--json"], capture_output=True, text=True, env=env)
+    probe = json.loads(r.stdout) if r.stdout.startswith("{") else {}
+    check(r.returncode == 0 and probe.get("ok") is True and probe.get("instance") == "r1" and probe["world"]["op"] == "world" and
+          probe["clock"]["count"] > 0 and {t["resource"] for t in probe["topics"]} == {"joints", "wheels", "imu", "truth/base_link"},
+          "fw sim world --json: %d %s" % (r.returncode, r.stdout[-600:]))
+    r = subprocess.run([fw, "sim", "world", graph, "--instance", "r9"], capture_output=True, text=True, env=env)
+    check(r.returncode == 1 and "cannot run in it: the world has no robot 'r9'" in r.stdout, "fw sim world --instance: %s" % r.stdout)
     proc = subprocess.Popen(box, env=env, stdout=open(box_log, "w"), stderr=subprocess.STDOUT, text=True)
     check(spin_until(lambda: got["speeds"] and got["imu"] and got["truth"], 30),
           "the world's data through the bridges: %s" % {k: len(v) for k, v in got.items()})

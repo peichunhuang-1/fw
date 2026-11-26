@@ -14,6 +14,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "fw/container.hpp"
 
@@ -78,6 +79,26 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+// What fw sim world finds, without starting a box (rclcpp must be initialized): the world's message; for a graph with
+// sim: (g, not null) whether it may run in it and the robot it would drive, and whether the world publishes each sensor
+// topic the graph binds and subscribes to each command topic; whether /clock moves, and how fast against the wall.
+struct WorldProbe {
+    std::string world;    // its /fw_sim/world (JSON); empty: none within the timeout
+    std::string problem;  // why the graph may not run in it; empty: it may (or no graph)
+    std::string instance; // the robot the graph would drive
+    std::size_t clocks = 0;  // /clock messages while watched
+    double clock_rate = 0;   // of them, per second
+    double rtf = 0;          // simulated seconds per wall second while watched
+    struct Topic {
+        std::string resource, topic;
+        bool actuator = false;
+        std::size_t peers = 0;  // the world's publishers of a sensor topic, subscribers of a command topic
+    };
+    std::vector<Topic> topics;
+};
+WorldProbe probe_world(GraphSpec* g, std::chrono::milliseconds timeout = std::chrono::seconds(10),
+                       std::chrono::milliseconds watch = std::chrono::seconds(2));
 
 // The checks of connect on a world message (sim-protocol.md), without ROS: empty when g may run in it; sets
 // g.sim->instance. Exposed for the tests.

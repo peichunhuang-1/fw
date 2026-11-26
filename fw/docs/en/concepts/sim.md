@@ -76,6 +76,7 @@ Under the sim target, a device without `sim:` is an error, since it would open i
 ```text
 fw check rover.graph.yaml                       # the real target and, for a graph with sim:, the sim target
 fw launch rover.graph.yaml --target sim [--instance r1]
+fw sim world rover.graph.yaml                   # starts nothing: the world, its /clock, and whether the graph may run in it
 ```
 
 `fw check` checks the sim target as well when the graph has `sim:`, and marks what only that target finds with `sim target:`. `--target sim` checks only that one. The launch file written for such a graph has the launch arguments `target` and `instance` (`ros2 launch <file> target:=real` runs it on the robot).
@@ -148,6 +149,7 @@ Under Sim:
   ```
 
   For a native type without a `.msg` form or a TypeAdapter, the hint also names the C++ type to register.
+- The world node shows the running world (looked at with `fw sim world` every 15 s, and at once with **Look again**): its name, mode, `/clock` rate, and whether the graph may run in it. A dot by each bound resource is filled when the world publishes (or subscribes to) its topic. When the world has several robots of the graph's kind, **instance** picks one (`sim: instance:`).
 - With a device or driver selected, the details have **Sim binding**: a choice for each port that may be bound, listing only the resources that fit.
 - Dragging a sensor of the world onto empty canvas makes a block only in the world (`targets: [sim]`), with one output bound to it: ground truth, say.
 - A block only in the other target is shown faint.

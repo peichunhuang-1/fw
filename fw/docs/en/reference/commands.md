@@ -15,6 +15,7 @@ fw types [--json]                               the types ports can have
 fw manifest                                     lists every block (JSON)
 fw check [--json] [--profile dev|prod] [--target real|sim] <graph>  checks without running
 fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod] [--target real|sim] [--instance <name>]
+fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]
                                                 generates a launch file and runs it
 fw params set 'config://<file>#/<key>' <value>
 fw params diff | commit | discard [--group <g>] [config://<file>]
@@ -36,6 +37,8 @@ fw_container --graph <file> --box <name> [--autostart] [--profile dev|prod] [--t
 `--profile` decides how cross-box connections without `link` are carried: `dev` (default) over DDS, `prod` over shared memory ([Fast same-machine connections](../concepts/boxes-ros.md#fast-same-machine-connections)). `fw launch` writes it as the default of the launch file's argument `profile`, which `ros2 launch <file> profile:=dev` can change; `fw check --profile` also lists each cross-box connection's transport under that profile.
 
 `--target` chooses where the graph runs ([Simulation](../concepts/sim.md#running)): `real` (default) on the hardware, `sim` in the simulated world its `sim:` names, with `--instance` naming the robot there when the world has several of its kind. Without `--target`, `fw check` checks the real target and, for a graph with `sim:`, the sim target too, marking what only the sim target finds with `sim target:`. For such a graph `fw launch` writes both as the defaults of the launch file's arguments `target` and `instance`.
+
+`fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]` looks at the running simulated world without starting anything: its name, mode, robots and `/clock` (how many a second, and how fast against the wall). Given a graph, it also runs the checks a box runs before it starts: whether the graph may run in this world, which robot it would drive, and whether the world publishes each sensor topic the graph binds and subscribes to each command topic. When there is no world, it says which `ROS_DOMAIN_ID` and RMW it looked with. Exit code 0 when all is well. `--json` is for the editor's world node.
 
 `fw docs` prints the folder of the documentation installed with this fw version (`share/fw/docs`; `en/` holds the English pages). The environment variable `FW_DOCS_DIR` overrides it. The Claude Code skill that `fw new` writes (`.claude/skills/fw/SKILL.md`) reads the documentation from there, so it always matches the framework the project builds against.
 

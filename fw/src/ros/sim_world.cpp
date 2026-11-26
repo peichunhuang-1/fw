@@ -136,7 +136,7 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
     }
     if (!missing.empty()) {
         std::vector<std::string> v(missing.begin(), missing.end());
-        return "the world's '" + sim.instance + "' has no " + list(v) + "; it built its robot from another robot.yaml";
+        return "the world's '" + sim.instance + "' has no " + list(v) + ": the world has not built them (yet), or built its robot from another robot.yaml";
     }
     return {};
 }
@@ -576,6 +576,77 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
         done_k = st->k;
         publish_done(last_done);
     }
+}
+
+}  // namespace fw::ros
+
+namespace fw::ros {
+
+WorldProbe probe_world(GraphSpec* g, std::chrono::milliseconds timeout, std::chrono::milliseconds watch) {
+    using namespace std::chrono;
+    WorldProbe out;
+    rclcpp::NodeOptions o;
+    o.use_global_arguments(false);
+    o.start_parameter_services(false);
+    auto node = std::make_shared<rclcpp::Node>("fw_sim_probe_" + std::to_string(::getpid()), o);
+    std::mutex mu;
+    std::vector<std::pair<steady_clock::time_point, std::int64_t>> clocks;
+    rclcpp::QoS latched(1);
+    latched.reliable().transient_local();
+    auto world_sub = node->create_subscription<std_msgs::msg::String>(
+        "/fw_sim/world", latched, [&](const std_msgs::msg::String& m) {
+            std::lock_guard<std::mutex> l(mu);
+            out.world = m.data;
+        });
+    auto clock_sub = node->create_subscription<rosgraph_msgs::msg::Clock>(
+        "/clock", rclcpp::QoS(10).best_effort(), [&](const rosgraph_msgs::msg::Clock& c) {
+            std::lock_guard<std::mutex> l(mu);
+            clocks.emplace_back(steady_clock::now(), static_cast<std::int64_t>(c.clock.sec) * 1000000000 + c.clock.nanosec);
+        });
+    rclcpp::executors::SingleThreadedExecutor exec;
+    exec.add_node(node);
+    auto spin_until = [&](steady_clock::time_point end, const std::function<bool()>& done) {
+        while (steady_clock::now() < end && rclcpp::ok()) {
+            exec.spin_some(milliseconds(20));
+            std::lock_guard<std::mutex> l(mu);
+            if (done && done()) return;
+        }
+    };
+    spin_until(steady_clock::now() + timeout, [&] { return !out.world.empty(); });
+    if (out.world.empty()) return out;
+    {
+        std::lock_guard<std::mutex> l(mu);
+        clocks.clear();
+    }
+    const auto t0 = steady_clock::now();
+    spin_until(t0 + watch, nullptr);
+    {
+        std::lock_guard<std::mutex> l(mu);
+        out.clocks = clocks.size();
+        const double wall = duration<double>(steady_clock::now() - t0).count();
+        out.clock_rate = wall > 0 ? clocks.size() / wall : 0;
+        if (clocks.size() >= 2) {
+            const double sim = (clocks.back().second - clocks.front().second) / 1e9;
+            const double w = duration<double>(clocks.back().first - clocks.front().first).count();
+            out.rtf = w > 0 ? sim / w : 0;
+        }
+    }
+    if (!g || !g->sim) return out;
+    out.problem = check_world(out.world, *g);
+    out.instance = g->sim->instance;
+    if (out.instance.empty()) return out;
+    std::set<std::string> bound;
+    for (const auto& b : g->blocks)
+        if (b.targets.empty() || std::find(b.targets.begin(), b.targets.end(), Target::sim) != b.targets.end())
+            for (const auto& [port, res] : b.sim) bound.insert(res);
+    for (const auto& res : bound) {
+        auto it = g->sim->resources.find(res);
+        if (it == g->sim->resources.end()) continue;
+        WorldProbe::Topic t{res, "/" + out.instance + "/" + it->second.topic, it->second.actuator, 0};
+        t.peers = t.actuator ? node->count_subscribers(t.topic) : node->count_publishers(t.topic);
+        out.topics.push_back(std::move(t));
+    }
+    return out;
 }
 
 }  // namespace fw::ros

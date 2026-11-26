@@ -308,6 +308,9 @@ suite("the simulated world on the canvas", () => {
     await clickWhenThere(session, "#target-sim");
     // imu, joints, wheels, truth/base_link: once fw check read the robot
     await until("the world's resources", () => count(session, ".world .world-row"), (n) => n === 4);
+    // No world runs here: the node says so, with where it looked
+    const said = await until("the running world", () => session.probe({ action: "text", selector: "#world-live" }), (t) => String(t).includes("no world running"));
+    assert.match(String(said), /ROS_DOMAIN_ID/);
     await until("the imu's binding", () => count(session, ".react-flow__edge.edge-sim"), (n) => n === 1);
     assert.equal(await count(session, ".block-bound"), 1);
 

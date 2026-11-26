@@ -23,7 +23,7 @@ import { edgesInFocus, focusOf } from "../src/edge_focus";
 import type { EdgeFocus } from "../src/edge_focus";
 import { WORLD_ID } from "../src/protocol";
 import { bindable, bindProblem } from "../src/sim_bind";
-import type { FromWebview, GraphBlock, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, GraphWorld, PaletteItem, Problem, RunView, Target, TapKind, ThreadBudget, ToWebview } from "../src/protocol";
+import type { FromWebview, GraphBlock, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, GraphWorld, PaletteItem, Problem, RunView, Target, TapKind, ThreadBudget, ToWebview, WorldLive } from "../src/protocol";
 import { traceTapTarget, treeRootLive } from "../src/tree_live";
 import { addSample, blockLive, dropsOf, edgeLive, edgeText as liveEdgeText, formatNs, formatRate, healthOf, NO_LIVE, removeBox, resourceLive, settleAsked, tapOf } from "../src/live_stats";
 import type { CrashRecord } from "../src/agent_client";
@@ -364,13 +364,38 @@ function World({ id, data: { world } }: NodeProps<WorldNode>) {
   const names = (world.resources ?? []).map((r) => r.name).join();
   useEffect(() => update(id), [names, id, update]);
   const setOverPort = useContext(OverPortContext);
+  const { live, failure, looking } = useContext(WorldLiveContext);
+  const topic = (name: string) => live?.topics.find((t) => t.resource === name);
+  const sameKind = (live?.instances ?? []).filter((i) => world.name !== null && i.robot === world.name);
   return (
-    <div className="block world" data-world={world.robot}>
+    <div className={`block world${live ? (live.ok ? " world-ok" : " world-bad") : ""}`} data-world={world.robot}>
       <div className="block-head">
         <div className="block-title"><span className="block-name">world</span> <span className="sim-mark">sim</span></div>
         <div className="block-type" title={world.robot}>{world.name ?? (world.robot || "no robot")}{world.instance ? ` · ${world.instance}` : ""} · {world.mode}</div>
         <button id="open-robot" className="tool world-robot" title="The robot this graph drives in the world: its robot.yaml"
                 onClick={() => host.postMessage({ type: "openRobot" })}>Open robot…</button>
+        <div id="world-live" className="world-live">
+          {failure ? <span className="tool-error">{failure}</span>
+            : !live ? <span>{looking ? "looking for the running world…" : "the running world: not looked at yet"}</span>
+            : !live.found ? <span title={live.where}>no world running ({live.where})</span>
+            : <>
+                <span title={live.where}>world {live.name || "?"} · {live.mode} · {live.clocks === 0 ? "/clock not moving" : `${Math.round(live.rate)}/s · ×${live.rtf.toFixed(2)}`}</span>
+                {live.problem ? <div className="tool-error" id="world-problem">{live.problem}</div>
+                  : <div id="world-drives">drives {live.instance}</div>}
+              </>}
+          <button id="probe-world" className="tool world-robot" disabled={looking} title="Look at the running world again (fw sim world)"
+                  onClick={() => host.postMessage({ type: "probeWorld" })}>{looking ? "…" : "Look again"}</button>
+        </div>
+        {(sameKind.length > 1 || world.instance !== null) && (
+          <div className="world-instance">
+            <span className="details-key">instance</span>{" "}
+            <select id="world-instance" value={world.instance ?? ""} title="Which of the world's robots of this kind the graph drives (sim: instance:)"
+                    onChange={(e) => host.postMessage({ type: "setInstance", instance: e.target.value || null })}>
+              <option value="">the only one</option>
+              {[...new Set([...(world.instance ? [world.instance] : []), ...sameKind.map((i) => i.ns)])].map((ns) => <option key={ns} value={ns}>{ns}</option>)}
+            </select>
+          </div>
+        )}
       </div>
       {world.resources === null && <div className="world-note">What the robot offers shows once fw check has read its robot.yaml</div>}
       {(world.resources ?? []).map((r) => (
@@ -382,6 +407,9 @@ function World({ id, data: { world } }: NodeProps<WorldNode>) {
               ? <Handle type="source" position={Position.Left} id={r.name} />
               : <Handle type="target" position={Position.Left} id={r.name} />}
             {r.actuator ? "← " : ""}{r.name}
+            {topic(r.name) && <span className={`world-topic ${topic(r.name)!.peers > 0 ? "world-up" : "world-down"}`}
+              title={`${topic(r.name)!.topic}: ${topic(r.name)!.peers > 0 ? (r.actuator ? "the world subscribes" : "the world publishes") : (r.actuator ? "the world does not subscribe" : "the world does not publish")}`}>
+              {topic(r.name)!.peers > 0 ? " ●" : " ○"}</span>}
           </span>
           <span className="world-kind">{r.kind}</span>
         </div>
@@ -753,7 +781,9 @@ function endpointText(node: string, handle: string | null | undefined): string {
 }
 
 const GraphContext = createContext<GraphView | null>(null);
-const TargetContext = createContext<Target>("real");  // what the canvas shows: the robot, or the simulated world
+const TargetContext = createContext<Target>("real");
+type WorldLiveState = { live: WorldLive | null; failure: string | null; looking: boolean };
+const WorldLiveContext = createContext<WorldLiveState>({ live: null, failure: null, looking: false });  // what the canvas shows: the robot, or the simulated world
 const SelectionContext = createContext<string[]>([]);  // the selected blocks
 const FIT = { maxZoom: 1 };
 const FIT_GROUP = { maxZoom: 1, padding: 0.25 };  // a group's tab: its pins' names are outside its outline
@@ -1744,6 +1774,7 @@ function App() {
   const [params, setParams] = useState<ParamsState>(NO_PARAMS);
   const [renameNow, setRenameNow] = useState<string | null>(null);
   const [target, setTarget] = useState<Target>("real");
+  const [worldLive, setWorldLive] = useState<WorldLiveState>({ live: null, failure: null, looking: false });
   const renaming = useMemo(() => ({ node: renameNow, taken: () => setRenameNow(null) }), [renameNow]);
   const manifestSeen = useRef(false);
   useEffect(() => setAsked((old) => settleAsked(old, live)), [live]);
@@ -1788,6 +1819,8 @@ function App() {
         setParams((before) => ({ ...before, result: data.result }));
       } else if (data.type === "target") {
         setTarget(data.target);
+      } else if (data.type === "worldLive") {
+        setWorldLive({ live: data.live, failure: data.failure, looking: data.looking });
       } else if (data.type === "renameNow") {
         setRenameNow(data.node);
       } else if (data.type === "liveGone") {
@@ -1831,7 +1864,9 @@ function App() {
               <TapContext.Provider value={tapControl}>
               <FileTapContext.Provider value={fileTaps}>
               <RenameContext.Provider value={renaming}>
+              <WorldLiveContext.Provider value={worldLive}>
                 <Canvas graph={graph} focus={FOCUS} exposed={exposed} routes={routes} problems={problems.problems} budget={problems.budget} fitNonce={fitNonce} run={run} live={live} params={params} forgetParamsResult={() => setParams((before) => ({ ...before, result: null }))} target={target} />
+              </WorldLiveContext.Provider>
               </RenameContext.Provider>
               </FileTapContext.Provider>
               </TapContext.Provider>

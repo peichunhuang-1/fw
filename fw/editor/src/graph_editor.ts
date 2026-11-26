@@ -16,7 +16,7 @@ import { BUILD_TIMEOUT_MS, buildProject, offerBuild, pickTypeRow, waitFor } from
 import type { BuildSteps } from "./block_ui";
 import { askNewBlock, askNewStruct, periodProblem, readTypes, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind, TypeRow } from "./new_block";
-import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setRosKey, setSimBinding, setTap, setWorldRobot, tapsOf } from "./graph_edits";
+import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setRosKey, setSimBinding, setTap, setWorldKey, setWorldRobot, tapsOf } from "./graph_edits";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
 import type { EditResult, OnError } from "./graph_edits";
 
@@ -37,6 +37,7 @@ import { configTarget, paramsFileText } from "./params_template";
 import type { ParamsUse } from "./params_template";
 import { ProjectEnv } from "./project_env";
 import type { FromWebview, GraphView, PaletteItem, Probe, Problem, Target, TapKind, ThreadBudget, ToWebview } from "./protocol";
+import { readWorldProbe } from "./sim_world";
 import { runView } from "./run_state";
 import type { BtXml } from "./bt_xml";
 import type { TreeEditor } from "./tree_editor";
@@ -50,7 +51,8 @@ import { parse as parseYaml } from "yaml";
 const CHECK_DEBOUNCE_MS = 300;
 const MANIFEST_POLL_MS = 1000;
 const PARAMS_REFRESH_MS = 250;  // an algorithm can propose on every frame
-const TREE_CHECKS_AT_ONCE = 4;  // Replace reads every tree file's interface
+const TREE_CHECKS_AT_ONCE = 4;
+const WORLD_PROBE_MS = 15_000;  // how often the world node looks at the running world again  // Replace reads every tree file's interface
 export const VIEW_TYPE = "fw.graph";
 
 // doc: the file the diagnostic is placed in, when it is open here (a tree file's may not be: the line is kept as is)
@@ -100,6 +102,9 @@ export class GraphSession {
   private treeInfos: TreeInfo[] = [];        // and the tree files it read (K5)
   private simInfo: SimInfo | null = null;    // and the world its robot.yaml offers (plan isaac-sim D9)
   private target: Target = "real";           // what the canvas shows and Run runs
+  private worldLive: ToWebview = { type: "worldLive", live: null, failure: null, looking: false };  // the running world, under sim
+  private worldTimer: NodeJS.Timeout | undefined;
+  private probing: AbortController | undefined;
   private treeFiles: string[];                // every tree file of the project, for the palette (S6e E1)
   private treeWatcher: vscode.FileSystemWatcher;
   private manifestTimer: NodeJS.Timeout | undefined;
@@ -234,6 +239,7 @@ export class GraphSession {
           void panel.webview.postMessage(this.paletteMessage());
           void panel.webview.postMessage(this.runMessage());
           void panel.webview.postMessage({ type: "target", target: this.target } satisfies ToWebview);
+          void panel.webview.postMessage(this.worldLive);
           for (const sample of this.live.values()) void panel.webview.postMessage({ type: "live", sample } satisfies ToWebview);
           void panel.webview.postMessage(this.tapsMessage(null));
           void panel.webview.postMessage(this.fileTapsMessage());
@@ -314,6 +320,12 @@ export class GraphSession {
           break;
         case "openRobot":
           void this.openRobot();
+          break;
+        case "probeWorld":
+          void this.probeWorld();
+          break;
+        case "setInstance":
+          void this.edit((text) => setWorldKey(text, "instance", m.instance));
           break;
         case "newSimBlock":
           void this.newSimBlock(m.resource, m.at);
@@ -484,6 +496,8 @@ export class GraphSession {
 
   dispose() {
     clearTimeout(this.debounce);
+    clearInterval(this.worldTimer);
+    this.probing?.abort();
     clearTimeout(this.paramsTimer);
     this.running?.abort();
     this.loading?.abort();
@@ -819,8 +833,46 @@ export class GraphSession {
 
   private setTarget(target: Target) {
     if (target === "sim" && !this.lastGraph?.world) return;
+    const changed = target !== this.target;
     this.target = target;
     this.post({ type: "target", target });
+    if (!changed) return;
+    // Under sim the world node says how the running world is, looked at again every so often
+    clearInterval(this.worldTimer);
+    this.worldTimer = undefined;
+    if (target === "sim") {
+      void this.probeWorld();
+      this.worldTimer = setInterval(() => void this.probeWorld(), WORLD_PROBE_MS);
+    } else {
+      this.probing?.abort();
+    }
+  }
+
+  // fw sim world on the saved graph: the world as a box of it would find it, without starting one
+  private async probeWorld() {
+    if (this.probing) return;  // one at a time; the next round looks again
+    const probing = (this.probing = new AbortController());
+    const send = (m: Partial<Extract<ToWebview, { type: "worldLive" }>>) => {
+      this.worldLive = { ...(this.worldLive as Extract<ToWebview, { type: "worldLive" }>), ...m };
+      this.post(this.worldLive);
+    };
+    send({ looking: true });
+    try {
+      const env = await this.fwEnv();
+      if (probing.signal.aborted) return;
+      if (typeof env === "string") return send({ failure: env, looking: false });
+      const run = await runFw(["sim", "world", this.doc.uri.fsPath, "--json", "--timeout", "3"],
+                              { cwd: path.dirname(this.doc.uri.fsPath), env, signal: probing.signal, timeoutMs: 20_000 });
+      if (probing.signal.aborted) return;
+      // Exit code 1 is a world the graph cannot run in, said in the JSON
+      if (run.kind !== "ended" || run.signal || !run.stdout.trim().startsWith("{"))
+        return send({ failure: fwRunProblem(["sim", "world"], run) ?? "fw sim world gave no result", looking: false });
+      const live = readWorldProbe(run.stdout);
+      if (typeof live === "string") return send({ failure: `${live}: ${lastLine(run.stderr)}`, looking: false });
+      send({ live, failure: null, looking: false });
+    } finally {
+      if (this.probing === probing) this.probing = undefined;
+    }
   }
 
   // The robot.yaml the graph's sim: names, picked: written relative to the graph file, as fw reads it

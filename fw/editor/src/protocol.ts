@@ -98,7 +98,24 @@ export interface GraphWorld {
   x: number;
   y: number;
 }
-export const WORLD_ID = "@world";  // no block, resource or URI has an @ in its name
+export const WORLD_ID = "@world";
+
+// The world as fw sim world found it, running (sim-protocol.md): what it is, whether the graph may run in it, its clock,
+// and the topics the graph binds there
+export interface WorldLive {
+  found: boolean;  // a world answered on /fw_sim/world
+  where: string;   // the ROS_DOMAIN_ID and RMW it looked with
+  name: string;
+  mode: string;
+  instances: { ns: string; robot: string }[];
+  instance: string;  // the one the graph would drive
+  problem: string;   // why the graph may not run in it; empty: it may
+  clocks: number;
+  rate: number;
+  rtf: number;
+  topics: { resource: string; topic: string; actuator: boolean; peers: number }[];
+  ok: boolean;
+}  // no block, resource or URI has an @ in its name
 
 export interface GraphUri {
   id: string;  // the URI as written
@@ -213,6 +230,8 @@ export type ToWebview =
   | { type: "renameNow"; node: string }
   // Which target the canvas shows, and runs (sim-protocol.md)
   | { type: "target"; target: Target }
+  // The running world (null: not looked at yet); failure: fw sim world did not run; looking: it runs now
+  | { type: "worldLive"; live: WorldLive | null; failure: string | null; looking: boolean }
   | { type: "probe"; id: number; probe: Probe };  // tests only
 
 export type FromWebview =
@@ -247,6 +266,8 @@ export type FromWebview =
   | { type: "setTarget"; target: Target }
   | { type: "bind"; node: string; port: string; resource: string | null }
   | { type: "openRobot" }
+  | { type: "probeWorld" }  // look at the running world again
+  | { type: "setInstance"; instance: string | null }  // null: the world's only robot of the graph's kind
   | { type: "newSimBlock"; resource: string; at: { x: number; y: number; box: string | null } }
   | { type: "clearCrashes" }
   | { type: "refreshParams" }

@@ -303,21 +303,26 @@ export function addSimBlock(text: string, box: string | null, name: string, port
   return placed(text, p.root!, ["boxes", inBox, "blocks"], `${name}: { sim: { ${port}: ${scalarText(resource, true)} }, targets: [sim] }`);
 }
 
-// The robot the graph drives in the world: the top-level sim:'s robot, which sim: comes with if it is not there
-export function setWorldRobot(text: string, robot: string): EditResult {
+// A key of the top-level sim: (robot, instance), which sim: comes with if it is not there; null takes it out
+export function setWorldKey(text: string, key: "robot" | "instance", value: string | null): EditResult {
   const p = parse(text);
   if ("error" in p) return { error: p.error! };
   const sim = pairOf(p.root, "sim");
   if (sim && !isEmptyValue(sim.value) && !isMap(sim.value)) return { error: "sim: is not a map: change it in the text" };
-  const at = isMap(sim?.value) ? pairOf(sim.value, "robot") : undefined;
+  const at = isMap(sim?.value) ? pairOf(sim.value, key) : undefined;
+  if (value === null)
+    return at && isMap(sim!.value) ? { text: apply(text, dropItems(text, sim!.value, sim!.key, (i) => keyOf(i as Pair) === key)) } : { text };
   const flow = isMap(sim?.value) && sim.value.flow === true;
   if (at && isScalar(at.value)) {
     const [start, end] = (at.value as unknown as Located).range;
-    return { text: apply(text, [[start, end, scalarText(robot, flow)]]) };
+    return { text: apply(text, [[start, end, scalarText(value, flow)]]) };
   }
-  if (at) return { error: "sim.robot is not a single value: change it in the text" };
-  return placed(text, p.root, ["sim"], `robot: ${scalarText(robot, flow)}`);
+  if (at) return { error: `sim.${key} is not a single value: change it in the text` };
+  return placed(text, p.root, ["sim"], `${key}: ${scalarText(value, flow)}`);
 }
+
+// The robot the graph drives in the world: the top-level sim:'s robot
+export const setWorldRobot = (text: string, robot: string) => setWorldKey(text, "robot", robot);
 
 // Written so that YAML reads it back as the same text, in a list on lines of its own or between [ ]
 function scalarText(s: string, inFlow: boolean): string {

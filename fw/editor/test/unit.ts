@@ -8,7 +8,8 @@ import test from "node:test";
 import { readCheckOutput, runCheck } from "../src/check";
 import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
-import { addSimBlock, setSimBinding, setWorldRobot } from "../src/graph_edits";
+import { addSimBlock, setSimBinding, setWorldKey, setWorldRobot } from "../src/graph_edits";
+import { readWorldProbe } from "../src/sim_world";
 import { bindProblem } from "../src/sim_bind";
 import type { SimInfo } from "../src/check";
 import type { EditResult } from "../src/graph_edits";
@@ -2161,4 +2162,27 @@ test("sim: a block only in the world, and the robot the graph drives", () => {
   const none = HEAD + "      a: { algorithm: fw/Not }\n";
   assert.equal(ok(setWorldRobot(none, "rover")), none + "sim:\n  robot: rover\n");
   assert.equal(parseGraph(ok(setWorldRobot(none, "rover"))).graph!.world!.robot, "rover");
+});
+
+test("sim: which of the world's robots, written and taken out", () => {
+  const text = ok(setWorldKey(SIM_GRAPH, "instance", "r2"));
+  assert.match(text, /sim: \{ robot: \.\.\/rover, mode: lockstep, instance: r2 \}/);
+  assert.match(ok(setWorldKey(text, "instance", "r1")), /instance: r1 \}/);
+  assert.equal(ok(setWorldKey(text, "instance", null)), SIM_GRAPH);
+  assert.equal(ok(setWorldKey(SIM_GRAPH, "instance", null)), SIM_GRAPH);
+});
+
+test("sim: the running world as fw sim world says it", () => {
+  const live = readWorldProbe(JSON.stringify({
+    fw_sim_world: 1, where: "ROS_DOMAIN_ID 77, RMW the default",
+    world: { op: "world", name: "isaac", mode: "realtime", instances: [{ ns: "r1", robot: "rover" }, { ns: "r2", robot: "rover" }] },
+    problem: "the world has several rover: r1, r2; name one", instance: "", clock: { count: 980, rate: 490, rtf: 0.98 },
+    topics: [], ok: false,
+  }));
+  assert.ok(typeof live !== "string");
+  assert.deepEqual([live.found, live.name, live.instances.map((i) => i.ns), live.rate, live.ok], [true, "isaac", ["r1", "r2"], 490, false]);
+  const none = readWorldProbe('{"fw_sim_world":1,"where":"ROS_DOMAIN_ID 0 (not set), RMW the default","world":null,"problem":"","instance":"","clock":{"count":0,"rate":0.0,"rtf":0.000},"topics":[],"ok":false}');
+  assert.ok(typeof none !== "string" && !none.found && none.where.startsWith("ROS_DOMAIN_ID 0"));
+  assert.match(readWorldProbe('{"fw_sim_world":2}') as string, /format 1/);
+  assert.equal(readWorldProbe("nope"), "fw sim world gave no result");
 });
