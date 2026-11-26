@@ -154,7 +154,7 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
   原生型別缺 `.msg` 形式或 TypeAdapter 時，提示也會列出要註冊的 C++ 型別。
 - world 節點會顯示執行中的世界（每 15 秒用 `fw sim world` 看一次，**Look again** 立即再看）：世界的名字、模式、`/clock` 的速率，以及圖能不能在裡面執行。每個綁定的資源旁有圓點：實心表示世界有在發布（或訂閱）它的 topic。世界有好幾台同種機器人時，可以從 **instance** 選單挑一台（`sim: instance:`）。
 - 選取 device 或 driver 時，詳情面板有 **Sim binding**：每個可綁定的埠一個下拉選單，只列出合適的資源。
-- 從 world 的感測器拖到畫布的空白處，會建立一個只存在於世界的 block（`targets: [sim]`），它的一個輸出綁到該感測器，例如 ground truth。
+- 從 world 的感測器拖到畫布的空白處，會建立一個只存在於世界的 block（`targets: [sim]`），它的一個輸出綁到該感測器，例如 ground truth。**New block…** 的 **from the world (sim only)** 也能建立，它列出世界（世界沒開時是 robot.yaml）的感測器與 truth link。
 - 只存在於另一個 target 的 block 顯示為淡色。
 
 world 節點的位置和其他節點一樣存在 layout 檔。

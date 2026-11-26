@@ -339,6 +339,17 @@ suite("the simulated world on the canvas", () => {
     await session.probe({ action: "select", selector: '#details-sim select[data-sim-port="cmd"]', value: "wheels" });
     await until("both in the file", doc, (t) => t.includes("sim: { speeds: joints, cmd: wheels }"));
 
+    // New block from the world (plan D9): a block only in the world, bound to the sensor picked
+    let kinds: string[] = [];
+    session.pickKind = async (more: string[] = []) => {
+      kinds = more;
+      return more[0];
+    };
+    session.pick = async () => "truth/base_link" as never;
+    await clickWhenThere(session, "#new-block");
+    await until("the world's block in the file", doc, (t) => /base_link(_\d+)?: \{ sim: \{ base_link: truth\/base_link \}, targets: \[sim\] \}/.test(t));
+    assert.deepEqual(kinds, ["from the world (sim only)"]);
+
     // Real: no world, no bindings drawn
     await vscode.commands.executeCommand("fw.targetReal");
     await until("the world gone", () => count(session, ".world"), (n) => n === 0);

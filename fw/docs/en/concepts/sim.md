@@ -154,7 +154,7 @@ Under Sim:
   For a native type without a `.msg` form or a TypeAdapter, the hint also names the C++ type to register.
 - The world node shows the running world (looked at with `fw sim world` every 15 s, and at once with **Look again**): its name, mode, `/clock` rate, and whether the graph may run in it. A dot by each bound resource is filled when the world publishes (or subscribes to) its topic. When the world has several robots of the graph's kind, **instance** picks one (`sim: instance:`).
 - With a device or driver selected, the details have **Sim binding**: a choice for each port that may be bound, listing only the resources that fit.
-- Dragging a sensor of the world onto empty canvas makes a block only in the world (`targets: [sim]`), with one output bound to it: ground truth, say.
+- Dragging a sensor of the world onto empty canvas makes a block only in the world (`targets: [sim]`), with one output bound to it: ground truth, say. **New block…** does the same with **from the world (sim only)**, which lists the sensors and truth links of the world (or of the robot.yaml when no world runs).
 - A block only in the other target is shown faint.
 
 The world node's place is kept in the layout file, like every other node's.

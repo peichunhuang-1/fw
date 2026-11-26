@@ -53,6 +53,7 @@ const MANIFEST_POLL_MS = 1000;
 const PARAMS_REFRESH_MS = 250;  // an algorithm can propose on every frame
 const TREE_CHECKS_AT_ONCE = 4;
 const WORLD_PROBE_MS = 15_000;  // how often the world node looks at the running world again  // Replace reads every tree file's interface
+const FROM_WORLD = "from the world (sim only)";  // New block: a block only in the world, bound to one of its sensors
 export const VIEW_TYPE = "fw.graph";
 
 // doc: the file the diagnostic is placed in, when it is open here (a tree file's may not be: the line is kept as is)
@@ -147,7 +148,8 @@ export class GraphSession {
   pickBox = (boxes: string[]) => pickOrNew("Dropped outside the boxes: the box for it", boxes, "New box…");
   pickUri = (title: string, uris: string[]) => pickOrNew(title, uris, "New URI…");
   confirmCreate = async (message: string, action: string) => (await vscode.window.showInformationMessage(message, action)) === action;
-  pickKind = () => vscode.window.showQuickPick(["algorithm", "driver", "device", "tree", "parameters", "type"],
+  // more: kinds only some graphs offer (a block from the world's resources, under sim:)
+  pickKind = (more: string[] = []) => vscode.window.showQuickPick(["algorithm", "driver", "device", "tree", "parameters", "type", ...more],
     { title: "What kind of block" });
   tell = (message: string): void => void vscode.window.showInformationMessage(message);
   openFile = async (file: string, line?: number) => {
@@ -1038,8 +1040,16 @@ export class GraphSession {
   // M6 / M8 supplement B1-B3: the ports by questions, a file that builds as it is, then the build and the block placed
   // where the canvas was when New block was pressed
   private async newBlock(at: { x: number; y: number; box: string | null } | null) {
-    const kind = await this.pickKind();
+    // plan isaac-sim D9: a block only in the world (targets: [sim]), from one of the world's sensors or truth links
+    const sensors = this.lastGraph?.world ? (this.worldNow()?.resources ?? []).filter((r) => !r.actuator) : [];
+    const kind = await this.pickKind(sensors.length > 0 ? [FROM_WORLD] : []);
     if (!kind) return;
+    if (kind === FROM_WORLD) {
+      const resource = await this.pick("The world's resource it sends (a block only in the simulated world)",
+        sensors.map((r) => ({ value: r.name, label: r.name, description: `${r.kind} · ${r.type}` })));
+      if (resource) await this.newSimBlock(resource, at ?? { x: 0, y: 0, box: null });
+      return;
+    }
     if (kind === "tree") return this.newTree();
     if (kind === "parameters" || kind === "type") return this.newStruct(kind === "type" ? "type" : "params");
     const hint = { driver: "my_camera", device: "my_motor_bus" }[kind] ?? "my_filter";
