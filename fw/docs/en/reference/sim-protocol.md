@@ -4,7 +4,7 @@
 
 The contract between fw and a simulator. The simulator side (the **world**) builds the world, places the robots and steps the physics; an fw graph launched with `--target sim` connects to that world. Neither side links the other's libraries: they exchange ROS 2 messages as this page describes, so each can be updated on its own.
 
-> Status: protocol version `proto: 1`, draft. The fw side is not implemented yet; `tools/fw_sim_mock.py` is a test world written from this page.
+> Status: protocol version `proto: 1`. The fw side implements the robot description, the world, hello / bye and realtime ([Simulation](../concepts/sim.md)); reset and lockstep are not implemented yet. `tools/fw_sim_mock.py` is a test world written from this page.
 
 Each of the two contracts carries a version:
 

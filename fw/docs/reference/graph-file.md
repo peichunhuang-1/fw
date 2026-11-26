@@ -16,6 +16,7 @@
 | `mode` | | `service`（預設，常駐）或 `job`（資料結束即結束） |
 | `use_sim_time` | | 使用模擬時間；使用 mcap driver 時必須開啟 |
 | `cores` | | 目標機器的核心數，用於執行緒預算的檢查；未設定時取本機 |
+| `sim` | | 這張圖可以執行的模擬世界：`{ robot, instance, mode }`；`robot`（`robot.yaml` 或它的資料夾，相對於圖檔）必填（[模擬](../concepts/sim.md#機器人與世界)） |
 | `groups` | | 控制迴圈的 group：`{ 名稱: { period, blocks, jitter_warn, rt_priority, cpu } }`；`period`、`blocks` 必填，`jitter_warn` 預設 10%（[控制迴圈](../concepts/control-loop.md#group)） |
 
 **框（`boxes.<名稱>`）**。名稱限英數字與底線、以字母開頭，不可為 `tap`。
@@ -35,7 +36,7 @@
 | `on_crash`、`restart_backoff`、`max_restarts`、`restart_window` | `report` | [優先權與崩潰處理](../concepts/boxes-ros.md#優先權與崩潰處理) |
 | `priority` | | [優先權與崩潰處理](../concepts/boxes-ros.md#優先權與崩潰處理) |
 
-**block 實例（`blocks.<名稱>`）**。種類鍵 `algorithm`、`driver`、`device`、`ros`、`tree` 擇一，須與註冊的方式相符。
+**block 實例（`blocks.<名稱>`）**。種類鍵 `algorithm`、`driver`、`device`、`ros`、`tree` 擇一，須與註冊的方式相符；有 `targets: [sim]` 與 `sim:` 的 block 可以不寫（[模擬](../concepts/sim.md#把-block-綁到世界)）。
 
 | 鍵 | 適用 | 意義 |
 |---|---|---|
@@ -47,6 +48,8 @@
 | `watchdog` | 致動者的命令埠 | `{ 埠: 100ms }`；取代註冊的 `WATCHDOG`，`0` 關閉（[Watchdog](../concepts/device.md#watchdog)） |
 | `actuate` | device | `true`：重播（圖上有 mcap driver）或 `mode: job` 時仍開啟並驅動（[重播與 job](../concepts/device.md#重播與-job)） |
 | `period` | group 外會讀的 device | 讀取的週期，取代註冊的 `PERIOD`（[Device](../concepts/device.md#device)） |
+| `sim` | device、driver | `{ 埠: 資源 }`：sim target 下這個 block 換成 bridge，每個埠綁到機器人的一個資源；每個輸出與寫入輸入都必須綁定（[模擬](../concepts/sim.md#把-block-綁到世界)） |
+| `targets` | | `[real]` 或 `[sim]`：block 只存在於該 target；另一個 target 下它和它的連線都會拿掉 |
 | `restart_backoff`、`max_restarts`、`restart_window` | `on_error: restart` | 意義同框的設定；`restart_backoff` 必填 |
 | `topics` | ROS 邊界、mcap driver | [ROS topic](../concepts/boxes-ros.md#ros-topic)、[重播](../concepts/recording.md#重播) |
 | `service` | ROS service | [ROS service 與 TF](../concepts/boxes-ros.md#ros-service-與-tf) |

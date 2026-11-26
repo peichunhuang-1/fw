@@ -1,6 +1,8 @@
 # 設計草稿：與 Isaac Sim 嫁接
 
 > 狀態：2026-11-26，branch `feat/sim`。D4、D5、D9 已依 device 重寫（2026-11-26 使用者確認：固定的通用 bridge、型別用 TypeAdapter 轉換、圖上一個 world 節點加上 block 的綁定）。P0 已完成：協定 [`fw/docs/reference/sim-protocol.md`](../../fw/docs/reference/sim-protocol.md)（英文版在 `en/`）、mock A [`fw/tools/fw_sim_mock.py`](../../fw/tools/fw_sim_mock.py)、範例機器人 `fw/tests/fixtures/sim/rover/robot.yaml`。P1 起尚未實作。
+>
+> P1（realtime）已實作（2026-11-26）：496cc7b（圖檔 `sim:`/`targets:`、robot.yaml、兩個 bridge）、ecc30bf（`--target`/`--instance`、連上世界的檢查、namespace、hello/bye、`/clock` 檢查、端到端測試 `tests/check_fw_sim.py`）、9a07dcb（時間倒退時 group、input_timeout、WATCHDOG 照常）。文件：`fw/docs/concepts/sim.md`（中英）。**延後（使用者 2026-11-26 決定）**：同一張圖為兩台機器人各啟動一次（D3 的 `/fw/...` topic 與 shm 名稱加上 namespace），和 fleet 一起做；P1 一次只連一台。時間 0 的 PERIOD（`process_ticks` 的 `now_ros <= 0`）留到 P3 lockstep。
 
 ## Context
 
@@ -87,7 +89,7 @@ truth: [base_link]                 # 可以取得 ground truth 的 link
 - **一次 `fw launch` 對應一台機器人實例**：
   - 圖檔頂層寫 `sim: { robot: rover, instance: r1 }`，啟動時可以用 `fw launch g.graph.yaml --target sim --instance r2` 覆寫。
   - 如果 `/fw_sim/world` 裡同一種機器人有好幾台而圖上沒指定實例，就報錯並列出可選的實例。編輯器在這時給一個下拉選單。
-- **必要的配套**：同一張圖同時啟動兩次時，兩次啟動的框 node 名稱與 `/fw/<框>/...` topic 會撞名。sim target 下，整次啟動的 ROS namespace 一律加上實例名（`/r1/...`）。shm ring 的名稱也要加上實例名。
+- **必要的配套（延後，見最上方狀態）**：同一張圖同時啟動兩次時，兩次啟動的框 node 名稱與 `/fw/<框>/...` topic 會撞名。sim target 下，整次啟動的 ROS namespace 一律加上實例名（`/r1/...`）。shm ring 的名稱也要加上實例名。
 - 一張圖同時控制多台機器人（fleet）不在這一版的範圍。
 
 ### D4. 一張圖用 tag 切換：`--target sim`

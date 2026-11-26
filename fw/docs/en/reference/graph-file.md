@@ -16,6 +16,7 @@ Unknown keys are always errors. Times must have a unit (`ns`, `us`, `ms`, `s`, `
 | `mode` | | `service` (default; keeps running) or `job` (exits when the data ends) |
 | `use_sim_time` | | Uses simulated time; required with an mcap driver |
 | `cores` | | The number of cores of the target machine, for checking thread budgets; this machine's when not set |
+| `sim` | | The simulated world the graph can run in: `{ robot, instance, mode }`; `robot` (a `robot.yaml` or its folder, relative to the graph file) is required ([Simulation](../concepts/sim.md#the-robot-and-the-world)) |
 | `groups` | | Control-loop groups: `{ name: { period, blocks, jitter_warn, rt_priority, cpu } }`; `period` and `blocks` are required, `jitter_warn` is 10% by default ([Control loops](../concepts/control-loop.md#group)) |
 
 **Boxes (`boxes.<name>`)**. Names consist of letters, digits and underscores, start with a letter, and must not be `tap`.
@@ -35,7 +36,7 @@ Unknown keys are always errors. Times must have a unit (`ns`, `us`, `ms`, `s`, `
 | `on_crash`, `restart_backoff`, `max_restarts`, `restart_window` | `report` | [Priority and crash handling](../concepts/boxes-ros.md#priority-and-crash-handling) |
 | `priority` | | [Priority and crash handling](../concepts/boxes-ros.md#priority-and-crash-handling) |
 
-**Block instances (`blocks.<name>`)**. Exactly one kind key of `algorithm`, `driver`, `device`, `ros` and `tree`, matching how the block is registered.
+**Block instances (`blocks.<name>`)**. Exactly one kind key of `algorithm`, `driver`, `device`, `ros` and `tree`, matching how the block is registered; a block with `targets: [sim]` and `sim:` may have none ([Simulation](../concepts/sim.md#binding-blocks-to-the-world)).
 
 | Key | Applies to | Meaning |
 |---|---|---|
@@ -47,6 +48,8 @@ Unknown keys are always errors. Times must have a unit (`ns`, `us`, `ms`, `s`, `
 | `watchdog` | An actuator's command ports | `{ port: 100ms }`; instead of the registered `WATCHDOG`, `0` turns it off ([Watchdog](../concepts/device.md#watchdog)) |
 | `actuate` | Devices | `true`: it is opened and driven during a replay (an mcap driver in the graph) or `mode: job` too ([Replay and job](../concepts/device.md#replay-and-job)) |
 | `period` | A device that reads, outside a group | How often it reads, instead of its registered `PERIOD` ([Devices](../concepts/device.md#devices)) |
+| `sim` | Devices and drivers | `{ port: resource }`: under the sim target the block is replaced by a bridge, each port bound to a resource of the robot; every output and written input must be bound ([Simulation](../concepts/sim.md#binding-blocks-to-the-world)) |
+| `targets` | | `[real]` or `[sim]`: the block exists only under that target; under the other it is removed with its connections |
 | `restart_backoff`, `max_restarts`, `restart_window` | `on_error: restart` | As for boxes; `restart_backoff` is required |
 | `topics` | ROS boundary, mcap driver | [ROS topics](../concepts/boxes-ros.md#ros-topics), [Replay](../concepts/recording.md#replay) |
 | `service` | ROS service | [ROS services and TF](../concepts/boxes-ros.md#ros-services-and-tf) |

@@ -4,7 +4,7 @@
 
 fw 與模擬器之間的契約。模擬器那一端（下稱**世界**）負責建立世界、放入機器人、推進物理；fw 的圖以 `--target sim` 啟動，連進這個世界。兩邊不互相連結函式庫，只依本文件交換 ROS 2 訊息，各自的版本可以獨立更新。
 
-> 狀態：協定版本 `proto: 1`，草稿。fw 端尚未實作；`tools/fw_sim_mock.py` 是依本文件寫成的測試用世界。
+> 狀態：協定版本 `proto: 1`。fw 端已實作機器人描述、world、hello / bye 與 realtime（[模擬](../concepts/sim.md)）；reset 與 lockstep 尚未實作。`tools/fw_sim_mock.py` 是依本文件寫成的測試用世界。
 
 兩份契約各自帶版本號：
 

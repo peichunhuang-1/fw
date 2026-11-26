@@ -13,8 +13,9 @@ fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condi
 fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]]
 fw types [--json]                               埠可用的型別
 fw manifest                                     列出所有 block（JSON）
-fw check [--json] [--profile dev|prod] <graph>  只檢查，不執行
-fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod]   產生 launch 檔並執行
+fw check [--json] [--profile dev|prod] [--target real|sim] <graph>  只檢查，不執行
+fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod] [--target real|sim] [--instance <name>]
+                                                產生 launch 檔並執行
 fw params set 'config://<file>#/<key>' <value>
 fw params diff | commit | discard [--group <g>] [config://<file>]
 fw data backups data://<file>
@@ -28,10 +29,13 @@ fw rec prune --keep <n> | --older-than <t> [--graph <g>] [--yes]
 fw bt import <file.xml> <dir under graphs/> [--force] [--json]
 fw bt export <tree.yaml> [-o <file.xml>] [--json]
 fw bt trace <file.mcap> [--block <b>] [--at <seconds>] [--json]
-fw_container --graph <file> --box <name> [--autostart] [--profile dev|prod]   單獨執行一個框
+fw_container --graph <file> --box <name> [--autostart] [--profile dev|prod] [--target real|sim] [--instance <name>]
+                                                單獨執行一個框
 ```
 
 `--profile` 決定沒有寫 `link` 的跨框連線怎麼傳：`dev`（預設）經 DDS，`prod` 經共享記憶體（[同機快速連線](../concepts/boxes-ros.md#同機快速連線)）。`fw launch` 把它寫成 launch 檔的參數 `profile` 的預設值，以 `ros2 launch <file> profile:=dev` 可以改；`fw check --profile` 另外列出每條跨框連線在該 profile 下的傳輸方式。
+
+`--target` 決定圖在哪裡執行（[模擬](../concepts/sim.md#執行)）：`real`（預設）在實體硬體上，`sim` 在圖的 `sim:` 指名的模擬世界裡；世界裡有好幾台同種機器人時，用 `--instance` 指名其中一台。不寫 `--target` 時，`fw check` 檢查 real target，圖有 `sim:` 時也檢查 sim target，只有 sim target 才有的訊息前面標 `sim target:`。對這種圖，`fw launch` 把兩者寫成 launch 檔參數 `target` 與 `instance` 的預設值。
 
 `fw docs` 印出隨這個 fw 版本安裝的文件資料夾（`share/fw/docs`；英文版在 `en/`），環境變數 `FW_DOCS_DIR` 可以覆寫。`fw new` 產生的 Claude Code skill（`.claude/skills/fw/SKILL.md`）從這裡讀取文件，因此內容永遠與專案建置所用的框架版本一致。
 

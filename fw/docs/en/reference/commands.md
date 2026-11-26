@@ -13,8 +13,9 @@ fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condi
 fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]]
 fw types [--json]                               the types ports can have
 fw manifest                                     lists every block (JSON)
-fw check [--json] [--profile dev|prod] <graph>  checks without running
-fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod]   generates a launch file and runs it
+fw check [--json] [--profile dev|prod] [--target real|sim] <graph>  checks without running
+fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod] [--target real|sim] [--instance <name>]
+                                                generates a launch file and runs it
 fw params set 'config://<file>#/<key>' <value>
 fw params diff | commit | discard [--group <g>] [config://<file>]
 fw data backups data://<file>
@@ -28,10 +29,13 @@ fw rec prune --keep <n> | --older-than <t> [--graph <g>] [--yes]
 fw bt import <file.xml> <dir under graphs/> [--force] [--json]
 fw bt export <tree.yaml> [-o <file.xml>] [--json]
 fw bt trace <file.mcap> [--block <b>] [--at <seconds>] [--json]
-fw_container --graph <file> --box <name> [--autostart] [--profile dev|prod]   runs one box on its own
+fw_container --graph <file> --box <name> [--autostart] [--profile dev|prod] [--target real|sim] [--instance <name>]
+                                                runs one box on its own
 ```
 
 `--profile` decides how cross-box connections without `link` are carried: `dev` (default) over DDS, `prod` over shared memory ([Fast same-machine connections](../concepts/boxes-ros.md#fast-same-machine-connections)). `fw launch` writes it as the default of the launch file's argument `profile`, which `ros2 launch <file> profile:=dev` can change; `fw check --profile` also lists each cross-box connection's transport under that profile.
+
+`--target` chooses where the graph runs ([Simulation](../concepts/sim.md#running)): `real` (default) on the hardware, `sim` in the simulated world its `sim:` names, with `--instance` naming the robot there when the world has several of its kind. Without `--target`, `fw check` checks the real target and, for a graph with `sim:`, the sim target too, marking what only the sim target finds with `sim target:`. For such a graph `fw launch` writes both as the defaults of the launch file's arguments `target` and `instance`.
 
 `fw docs` prints the folder of the documentation installed with this fw version (`share/fw/docs`; `en/` holds the English pages). The environment variable `FW_DOCS_DIR` overrides it. The Claude Code skill that `fw new` writes (`.claude/skills/fw/SKILL.md`) reads the documentation from there, so it always matches the framework the project builds against.
 
