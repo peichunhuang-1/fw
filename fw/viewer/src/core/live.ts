@@ -22,6 +22,10 @@ class LiveChannel implements ChannelIndexLike {
   seqs: number[] = [];
   values: unknown[] = [];  // decoded, for a trace's channels (the replay walks them all at every refresh)
   head = 0;  // positions before it are dropped (compacted now and then)
+  // Large messages (an image) kept in one buffer of the channel's budget, round and round (LiveFile.slot): where the
+  // next goes from
+  ring?: ArrayBuffer;
+  ringPos = 0;
   constructor(info: ChannelInfo, group: Group, port: string) {
     this.info = info;
     this.group = group;
@@ -58,6 +62,9 @@ class LiveChannel implements ChannelIndexLike {
 }
 
 const EMPTY = new Uint8Array(0);
+
+// A channel whose messages are this large keeps them in a ring (LiveFile.slot); smaller ones in arrays of their own
+export const RING_MIN = 32 * 1024;
 
 const BT_KIND: Record<string, BtEvent["kind"]> = { _trace: "trace", _checkpoint: "checkpoint", _tree_info: "info" };
 
@@ -138,6 +145,7 @@ export class LiveFile implements RecordingSource {
   #groups = new Map<string, Group>();
   #seq = 0;
   #ids = 0;
+  #ringBytes = 0;  // of all channels' rings
 
   constructor(name: string, private budgets: Budgets) {
     this.path = name;
@@ -198,6 +206,37 @@ export class LiveFile implements RecordingSource {
     this.#trim(ch.group);
   }
 
+  // Where a message of the channel that comes (n bytes) is kept, before it is appended: in a large-message channel's
+  // ring, what it is written over leaving the window (the oldest first, as the budget has them go); none: an array
+  // of its own. In a ring nothing is allocated for each message, so a camera streamed at full rate does not make the
+  // extension host's GC run (external memory: a whole-heap mark-compact every few tens of MB, FrameParser). Not a
+  // trace's channels: what of them stays (its latest tree info) is not the oldest.
+  slot(ch: LiveChannel, n: number): Uint8Array | undefined {
+    if (ch.group.trace || n === 0 || n > this.budgets.channel) return undefined;
+    if (!ch.ring) {
+      if (n < RING_MIN || this.#ringBytes + this.budgets.channel > this.budgets.total) return undefined;
+      ch.ring = new ArrayBuffer(this.budgets.channel);
+      this.#ringBytes += ch.ring.byteLength;
+    }
+    const ring = ch.ring;
+    // The oldest message the ring holds (an older one may be an array of its own, from before the ring)
+    const first = () => {
+      for (let i = ch.head; i < ch.datas.length; i++) if (ch.datas[i].buffer === ring) return ch.datas[i];
+      return undefined;
+    };
+    const before = this.messages;
+    let at = (ch.ringPos + 7) & ~7;  // 8-aligned: a decoder may view its arrays as Float64Array and the like
+    if (at + n > ring.byteLength) {
+      // Round to the beginning: what is from the last one written on is the oldest, and goes first
+      for (let d = first(); d && d.byteOffset >= ch.ringPos; d = first()) this.#drop(ch);
+      at = 0;
+    }
+    for (let d = first(); d && d.byteOffset < at + n && d.byteOffset + d.byteLength > at; d = first()) this.#drop(ch);
+    ch.ringPos = at + n;
+    if (this.messages !== before) this.#start();
+    return new Uint8Array(ring, at, n);
+  }
+
   // Within the budgets: a group loses its oldest; a trace then also what comes before its next checkpoint (a tree's
   // state is known from a checkpoint on, S5-5), keeping its latest tree info (the nodes' names)
   #trim(g: Group) {
@@ -213,6 +252,10 @@ export class LiveFile implements RecordingSource {
       }
       if (!oldest || !this.#dropFrom(oldest)) break;
     }
+    this.#start();
+  }
+
+  #start() {
     this.start = undefined;
     for (const c of this.#byId.values())
       if (c.length && (this.start === undefined || c.timeAt(0) < this.start)) this.start = c.timeAt(0);
@@ -321,6 +364,7 @@ export class LiveSession {
   #ids = new Map<number, LiveChannel | null>();  // the connection's channel id -> ours (null: another graph's)
   #watching = new Map<string, { pid: number; kind: StreamKind; name: string }>();
   #byPanel = new Set<string>();  // watched for a panel, not checked by hand
+  #panelTopics = new Set<string>();  // topics panels show: watched again in whichever box streams them now
   #errors = new Map<string, string>();
   #off = new Set<string>();  // traces turned off by hand: not watched again by default
   #listeners = new Set<(what: "data" | "boxes") => void>();
@@ -328,6 +372,7 @@ export class LiveSession {
   #onChannel = (c: StreamChannel) => this.#channel(c);
   #onFrame = (f: StreamFrame) => this.#frame(f);
   #onDown = () => this.#ids.clear();
+  #slot: { dispose(): void };
 
   constructor(stream: AgentStream, graph: string, budgets: Budgets) {
     this.#stream = stream;
@@ -337,6 +382,11 @@ export class LiveSession {
     stream.on("channel", this.#onChannel);
     stream.on("frame", this.#onFrame);
     stream.on("disconnected", this.#onDown);
+    // This graph's frames are written where its window keeps them (a camera's: in its channel's ring)
+    this.#slot = stream.addSlot((channel, n) => {
+      const ch = this.#ids.get(channel);
+      return ch ? this.file.slot(ch, n) : undefined;
+    });
     stream.want(this.file.path, true);
     this.#boxes(stream.boxes());
   }
@@ -372,12 +422,23 @@ export class LiveSession {
     return out;
   }
 
-  // Behavior blocks' traces are watched once their boxes are there (the lanes are what a live window is for)
+  // Behavior blocks' traces are watched once their boxes are there (the lanes are what a live window is for); so are
+  // panels' topics, in a box that came after the panel (a restarted one has another pid: what was watched in the
+  // one before is not)
   #boxes(_: LiveBox[]) {
     for (const t of this.tappables())
       if (t.kind === "trace" && !t.watched && !t.error && !this.#off.has(LiveSession.key(t.pid, t.kind, t.name)))
         void this.watch(t.pid, t.kind, t.name, true);
+    for (const topic of this.#panelTopics) {
+      const t = this.#tappableOf(topic);
+      if (t && !t.watched && !t.error) void this.watch(t.pid, t.kind, t.name, true, false);
+    }
     this.#fire("boxes");
+  }
+
+  #tappableOf(topic: string): LiveTappable | undefined {
+    const bt = (x: LiveTappable) => ["_trace", "_checkpoint", "_tree_info"].map((p) => x.topic.replace(/_trace$/, p));
+    return this.tappables().find((x) => x.topic === topic || (x.kind === "trace" && bt(x).includes(topic)));
   }
 
   // byHand: checked in the list (kept until unchecked); else for a panel (S5-3), let go when no panel shows it
@@ -407,14 +468,15 @@ export class LiveSession {
 
   // A panel's topic (S5-3): whatever of this graph's boxes streams it
   async watchTopic(topic: string): Promise<string | undefined> {
-    const bt = (x: LiveTappable) => ["_trace", "_checkpoint", "_tree_info"].map((p) => x.topic.replace(/_trace$/, p));
-    const t = this.tappables().find((x) => x.topic === topic || (x.kind === "trace" && bt(x).includes(topic)));
+    this.#panelTopics.add(topic);
+    const t = this.#tappableOf(topic);
     if (!t) return `no running box of this graph can stream ${topic}`;
     return this.watch(t.pid, t.kind, t.name, true, false);
   }
 
   // No panel shows the topic any more: its stream ends, if a panel began it (a trace's goes on: it is the lanes')
   releaseTopic(topic: string) {
+    this.#panelTopics.delete(topic);
     const t = this.tappables().find((x) => x.topic === topic && x.kind !== "trace");
     if (t && this.#byPanel.has(LiveSession.key(t.pid, t.kind, t.name))) void this.watch(t.pid, t.kind, t.name, false);
   }
@@ -439,6 +501,7 @@ export class LiveSession {
     this.#stream.off("channel", this.#onChannel);
     this.#stream.off("frame", this.#onFrame);
     this.#stream.off("disconnected", this.#onDown);
+    this.#slot.dispose();
     for (const w of this.#watching.values()) this.#stream.unwatch(w.pid, w.kind, w.name);
     this.#watching.clear();
     this.#stream.want(this.file.path, false);
