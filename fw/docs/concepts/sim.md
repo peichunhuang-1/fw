@@ -139,7 +139,7 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
 
 ## 在編輯器裡
 
-圖的工具列有 **Real | Sim** 切換，決定畫布顯示哪個 target，也決定 **Run** 怎麼執行（Sim 時是 `fw launch --target sim`）。圖還沒有 `sim:` 時，工具列只有 **Sim…**：選機器人的 `robot.yaml`，編輯器就在圖檔最外層寫入 `sim: { robot: <相對路徑> }`，並切到 Sim。
+圖分頁的標題列（分頁右上角的按鈕）有 **Real | Sim** 切換：按鈕顯示目前的 target，按一下換到另一個。它決定畫布顯示哪個 target，也決定 **Run** 怎麼執行（Sim 時是 `fw launch --target sim`）。圖還沒有 `sim:` 時，標題列只有 **Sim…**：選機器人的 `robot.yaml`，編輯器就在圖檔最外層寫入 `sim: { robot: <相對路徑> }`，並切到 Sim。
 
 切到 Sim 時：
 

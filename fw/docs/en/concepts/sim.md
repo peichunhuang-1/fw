@@ -139,7 +139,7 @@ The world is the only clock. `PERIOD`, groups, `WATCHDOG` and `input_timeout` al
 
 ## In the editor
 
-The graph's toolbar has a **Real | Sim** switch. It chooses which target the canvas shows, and how **Run** runs (`fw launch --target sim` under Sim). A graph without `sim:` has **Sim…** instead: pick the robot's `robot.yaml`, and the editor writes `sim: { robot: <relative path> }` at the top of the graph file and switches to Sim.
+The graph tab's title bar (the buttons at the tab's top right) has a **Real | Sim** switch: the button shows the current target, and a click changes to the other. It chooses which target the canvas shows, and how **Run** runs (`fw launch --target sim` under Sim). A graph without `sim:` has **Sim…** instead: pick the robot's `robot.yaml`, and the editor writes `sim: { robot: <relative path> }` at the top of the graph file and switches to Sim.
 
 Under Sim:
 

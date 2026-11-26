@@ -32,7 +32,7 @@ fw sim world rover.graph.yaml             # 世界開著時：世界、/clock、
 
 ## 3. 執行
 
-- 編輯器：工具列切到 **Sim**，按 **Run**。
+- 編輯器：在圖分頁的標題列切到 **Sim**，按 **Run**。
 - 指令：`fw launch rover.graph.yaml --target sim`；世界有好幾台同種機器人時，加上 `--instance r1`。
 
 世界 reset 時，框會自己停下再重新開始，不用重啟。

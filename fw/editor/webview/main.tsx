@@ -1609,7 +1609,6 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
         <GlassControls fit={focus === null ? FIT : FIT_GROUP} />
         <Panel position="top-right" className="side">
           <div className="toolbar">
-          {focus === null && <TargetSwitch world={full.world !== null} target={target} />}
           {run && <RunButtons run={run} />}
           {run && <CrashList crashes={run.crashes} open={openList === "crashes"} toggle={() => setOpenList(openList === "crashes" ? null : "crashes")} />}
           <ParamsPanel state={params} open={openList === "params"} toggle={() => {
@@ -1662,23 +1661,6 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
     </SelectionContext.Provider>
     </TargetContext.Provider>
     </GraphContext.Provider>
-  );
-}
-
-// Real or sim: what the canvas shows and Run runs. A graph without sim: is connected to a world by picking its robot.
-function TargetSwitch({ world, target }: { world: boolean; target: Target }) {
-  if (!world)
-    return <button id="open-robot-tool" className="tool" title="Run this graph in a simulated world too: pick the robot's robot.yaml (sim: in the graph file)"
-                   onClick={() => host.postMessage({ type: "openRobot" })}>Sim…</button>;
-  const one = (t: Target, label: string, title: string) => (
-    <button id={`target-${t}`} className={`tool target${target === t ? " target-on" : ""}`} title={title} aria-pressed={target === t}
-            onClick={() => host.postMessage({ type: "setTarget", target: t })}>{label}</button>
-  );
-  return (
-    <span className="target-switch">
-      {one("real", "Real", "On the robot: the devices and drivers open their hardware")}
-      {one("sim", "Sim", "In the simulated world: devices and drivers bound to it are swapped for bridges, and Run runs with --target sim")}
-    </span>
   );
 }
 

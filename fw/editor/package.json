@@ -58,6 +58,24 @@
         "icon": "$(go-to-file)"
       },
       {
+        "command": "fw.targetSim",
+        "title": "Real: on the robot (switch to Sim)",
+        "category": "fw",
+        "icon": "$(circuit-board)"
+      },
+      {
+        "command": "fw.targetReal",
+        "title": "Sim: in the simulated world (switch to Real)",
+        "category": "fw",
+        "icon": "$(vm)"
+      },
+      {
+        "command": "fw.openRobot",
+        "title": "Sim…: run this graph in a simulated world too (pick its robot)",
+        "category": "fw",
+        "icon": "$(globe)"
+      },
+      {
         "command": "fw.connectUri",
         "title": "Connect a URI...",
         "category": "fw"
@@ -106,6 +124,21 @@
     "menus": {
       "editor/title": [
         {
+          "command": "fw.targetSim",
+          "when": "activeCustomEditorId == fw.graph && fw.graphWorld && fw.graphTarget != sim",
+          "group": "navigation@1"
+        },
+        {
+          "command": "fw.targetReal",
+          "when": "activeCustomEditorId == fw.graph && fw.graphWorld && fw.graphTarget == sim",
+          "group": "navigation@1"
+        },
+        {
+          "command": "fw.openRobot",
+          "when": "activeCustomEditorId == fw.graph && !fw.graphWorld",
+          "group": "navigation@1"
+        },
+        {
           "command": "fw.openAsText",
           "when": "activeCustomEditorId == fw.graph || activeCustomEditorId == fw.tree",
           "group": "navigation"
@@ -144,6 +177,18 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "fw.targetSim",
+          "when": "activeCustomEditorId == fw.graph && fw.graphWorld && fw.graphTarget != sim"
+        },
+        {
+          "command": "fw.targetReal",
+          "when": "activeCustomEditorId == fw.graph && fw.graphWorld && fw.graphTarget == sim"
+        },
+        {
+          "command": "fw.openRobot",
+          "when": "activeCustomEditorId == fw.graph && !fw.graphWorld"
+        },
         {
           "command": "fw.openAsText",
           "when": "activeCustomEditorId == fw.graph || activeCustomEditorId == fw.tree"

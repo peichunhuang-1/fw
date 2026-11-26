@@ -305,7 +305,12 @@ suite("the simulated world on the canvas", () => {
   test("the world node, a binding drawn, one refused, one picked, and real again", async () => {
     const { uri, session } = await open(SIM_GRAPH);
     const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
-    await clickWhenThere(session, "#target-sim");
+    // The switch is in the tab's title bar (plan D9): its commands, once the tab is the active one
+    await until("the sim target", async () => {
+      await vscode.commands.executeCommand("fw.targetSim");
+      return count(session, ".world");
+    }, (n) => n > 0);
+    assert.equal(await count(session, "#target-sim, #target-real, #open-robot-tool"), 0);  // not on the canvas
     // imu, joints, wheels, truth/base_link: once fw check read the robot
     await until("the world's resources", () => count(session, ".world .world-row"), (n) => n === 4);
     // No world runs here: the node says so, with where it looked
@@ -335,7 +340,7 @@ suite("the simulated world on the canvas", () => {
     await until("both in the file", doc, (t) => t.includes("sim: { speeds: joints, cmd: wheels }"));
 
     // Real: no world, no bindings drawn
-    await clickWhenThere(session, "#target-real");
+    await vscode.commands.executeCommand("fw.targetReal");
     await until("the world gone", () => count(session, ".world"), (n) => n === 0);
     assert.equal(await count(session, ".react-flow__edge.edge-sim"), 0);
   });

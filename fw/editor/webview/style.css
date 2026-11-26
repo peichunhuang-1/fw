@@ -476,11 +476,6 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .block-bound { border-color: var(--vscode-charts-green, #388a34); }
 .react-flow__edge.edge-sim .react-flow__edge-path,
 .react-flow__edge.lit-edge-sim .react-flow__edge-path { stroke: var(--vscode-charts-green, #388a34); stroke-dasharray: 2 4; stroke-width: 2; }
-.target-switch { display: inline-flex; gap: 0; }
-.target-switch .tool.target { border-radius: 0; }
-.target-switch .tool.target:first-child { border-radius: 6px 0 0 6px; }
-.target-switch .tool.target:last-child { border-radius: 0 6px 6px 0; }
-.toolbar .tool.target-on { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
 .world-live { margin-top: 4px; font-size: 11px; color: var(--vscode-descriptionForeground); max-width: 240px; white-space: normal; }
 .world-live .tool { margin-left: 4px; }
 .world-instance { margin-top: 4px; font-size: 11px; }

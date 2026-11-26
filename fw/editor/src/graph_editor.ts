@@ -229,6 +229,9 @@ export class GraphSession {
 
   attach(panel: vscode.WebviewPanel) {
     this.panels.add(panel);
+    // The tab's title bar shows this graph's target (plan isaac-sim D9) while one of its tabs is in front
+    panel.onDidChangeViewState(() => this.showTitleTarget());
+    this.showTitleTarget();
     panel.webview.onDidReceiveMessage((m: FromWebview) => {
       switch (m.type) {
         case "ready":
@@ -538,6 +541,7 @@ export class GraphSession {
     const parsed = parseGraph(this.doc.getText(), this.manifest, this.layout, this.treeInfos, this.worldNow());
     if (parsed.graph) this.lastGraph = parsed.graph;
     if (parsed.graph && !parsed.graph.world && this.target === "sim") this.setTarget("real");  // sim: is gone
+    this.showTitleTarget();  // sim: may have come or gone
     this.shown = { type: "graph", graph: parsed.graph, parseError: parsed.error, routes: this.routes, exposed: this.exposed };
     this.post(this.shown);
     if (parsed.graph) this.post(this.fileTapsMessage());
@@ -831,11 +835,27 @@ export class GraphSession {
 
   // ---- The simulated world (sim-protocol.md, plan isaac-sim D9) ----
 
+  // The Real | Sim switch in the tab's title bar (plan isaac-sim D9): its commands, shown by these context keys
+  chooseTarget(target: Target) {
+    this.setTarget(target);
+  }
+
+  chooseRobot() {
+    void this.openRobot();
+  }
+
+  private showTitleTarget() {
+    if (!this.hasActivePanel) return;
+    void vscode.commands.executeCommand("setContext", "fw.graphWorld", Boolean(this.lastGraph?.world));
+    void vscode.commands.executeCommand("setContext", "fw.graphTarget", this.target);
+  }
+
   private setTarget(target: Target) {
     if (target === "sim" && !this.lastGraph?.world) return;
     const changed = target !== this.target;
     this.target = target;
     this.post({ type: "target", target });
+    this.showTitleTarget();
     if (!changed) return;
     // Under sim the world node says how the running world is, looked at again every so often
     clearInterval(this.worldTimer);
