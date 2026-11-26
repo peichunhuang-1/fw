@@ -381,7 +381,7 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
         const auto& d = *m.desc[b];
         const std::string box = box_of(g.blocks[b]);
         bool source = d.kind == BlockKind::ros_service_in;
-        if (d.kind == BlockKind::ros_input || d.kind == BlockKind::driver || d.kind == BlockKind::sampler || d.source_plugin())
+        if (d.kind == BlockKind::ros_input || d.kind == BlockKind::driver || d.device_reads() || d.source_plugin())
             for (const auto& e : m.edges)  // in this box or another: only into trigger / sync inputs
                 if (e.from.block == b && m.desc[e.to.block]->inputs[e.to.port].trigger != Trigger::latest) source = true;
         if (source) box_sources[box].push_back(end[b]);
@@ -396,10 +396,12 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
         auto& endw = w.waits[end[b]];
         switch (d.kind) {
             case BlockKind::driver:
-            case BlockKind::sampler:
             case BlockKind::ros_input:
             case BlockKind::ros_service_in:
-                continue;  // sources: a driver or a sampler ends with ctx.eos(), the others never
+                continue;  // sources: a driver ends with ctx.eos(), the others never
+            case BlockKind::device:
+                if (d.device_reads()) continue;  // a source: its ON_READ ends with ctx.eos() (§4.7)
+                break;  // one that only writes ends like an algorithm
             case BlockKind::fs_plugin:
                 if (d.source_plugin()) continue;  // a source; one with write ports ends like an algorithm (§4.8)
                 break;
@@ -418,7 +420,6 @@ WaitGraph build_wait_graph(const GraphSpec& g, const Model& m) {
                 for (auto c : callers_of(b, 0)) endw.push_back(c);
                 continue;
             case BlockKind::algorithm:
-            case BlockKind::effector:  // ends like an algorithm; SAFE_STOP runs in place of ON_EOS (§4.7)
             case BlockKind::behavior:  // ends like an algorithm: its trigger / sync inputs (§4.13; wake is latest)
                 break;
         }
@@ -618,12 +619,11 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
         if (d && !blk.kind.empty() && d->kind != BlockKind::behavior) {  // the graph file's kind key (appendix B)
             const char* actual = d->kind == BlockKind::algorithm  ? "algorithm"
                                  : d->kind == BlockKind::driver  ? "driver"
-                                 : d->kind == BlockKind::effector ? "effector"
-                                 : d->kind == BlockKind::sampler  ? "sampler"
-                                                                  : "ros";
+                                 : d->kind == BlockKind::device  ? "device"
+                                                                 : "ros";
             if (blk.kind != actual)
                 report.error(at_block(blk.name), "block '" + blk.name + "': '" + blk.type + "' is " +
-                                        (d->kind == BlockKind::algorithm || d->kind == BlockKind::effector ? "an " : "a ") +
+                                        (d->kind == BlockKind::algorithm ? "an " : "a ") +
                                         (std::string(actual) == "ros" ? "ROS boundary block" : actual) + "; write '" +
                                         actual + ": " + blk.type + "'");
         }
@@ -967,9 +967,9 @@ std::string choose_box(const GraphSpec& g, const std::string& requested, LoadRep
     return {};
 }
 
-// Control-loop groups (§4.3 groups): members in one box, each in one group, of the kinds a cycle can call (samplers,
-// algorithms, effectors) and without handlers of their own timing; at least one sampler; trigger inputs fed from the
-// group only
+// Control-loop groups (§4.3 groups): members in one box, each in one group, of the kinds a cycle can call (devices and
+// algorithms) and without handlers of their own timing other than PERIOD (called once a cycle); at least one member
+// that runs every cycle (a device that reads, or a PERIOD handler); trigger inputs fed from the group only
 void check_groups(const GraphSpec& g, const Model& m, LoadReport& report) {
     std::map<std::string, std::string> group_of;  // block -> group
     std::set<std::string> names;
@@ -981,7 +981,7 @@ void check_groups(const GraphSpec& g, const Model& m, LoadReport& report) {
         if (!ros_segment(gr.name))
             report.error(w, what + ": its name is not a valid ROS name segment (letters, digits and _, starting with a letter)");
         std::set<std::string> box;
-        std::size_t samplers = 0;
+        std::size_t cycle_starts = 0;
         for (const auto& name : gr.blocks) {
             std::size_t b = 0;
             while (b < g.blocks.size() && g.blocks[b].name != name) ++b;
@@ -996,23 +996,21 @@ void check_groups(const GraphSpec& g, const Model& m, LoadReport& report) {
             }
             box.insert(m.box[b]);
             const auto& d = *m.desc[b];
-            if (d.kind == BlockKind::sampler) {
-                ++samplers;
-            } else if (d.kind != BlockKind::algorithm && d.kind != BlockKind::effector) {
+            if (d.kind != BlockKind::algorithm && d.kind != BlockKind::device) {
                 report.error(at_block(name), what + ": '" + name + "' is " +
                                                  (d.kind == BlockKind::driver ? "a driver; a driver runs its own loop, so a group "
-                                                                                "cannot call it once per cycle: register it "
-                                                                                "as a sampler (FW_REGISTER_SAMPLER)"
-                                                                              : "not a sampler, algorithm or effector") +
+                                                                                "cannot call it once per cycle: what it reads "
+                                                                                "belongs in a device (FW_REGISTER_DEVICE)"
+                                                                              : "not a device or an algorithm") +
                                                  " (§4.3 groups)");
                 continue;
             }
             for (const auto& h : d.handlers) {
-                const char* why = h.kind == HandlerKind::period && d.kind != BlockKind::sampler ? "PERIOD / ON_PERIOD"
-                                  : h.kind == HandlerKind::reply                             ? "CALLS"
-                                  : h.kind == HandlerKind::serve                             ? "SERVES"
-                                  : h.sync_timeout                                           ? "SYNC_TIMEOUT"
-                                  : nullptr;
+                if (h.kind == HandlerKind::period) ++cycle_starts;  // a device's ON_READ, or PERIOD: once a cycle
+                const char* why = h.kind == HandlerKind::reply  ? "CALLS"
+                                  : h.kind == HandlerKind::serve ? "SERVES"
+                                  : h.sync_timeout              ? "SYNC_TIMEOUT"
+                                                                : nullptr;
                 if (!why && h.kind == HandlerKind::data && !h.trigger_ports.empty() &&
                     d.inputs[h.trigger_ports[0]].trigger == Trigger::sync)
                     why = "ON_SYNC";
@@ -1024,11 +1022,14 @@ void check_groups(const GraphSpec& g, const Model& m, LoadReport& report) {
         }
         if (box.size() > 1)
             report.error(w, what + " spans boxes; a group runs in one box, on one thread (§4.3 groups)");
-        if (samplers == 0 && !gr.blocks.empty())
-            report.error(w, what + " has no sampler: a cycle starts with its samplers (FW_REGISTER_SAMPLER, §4.3 groups)");
+        if (cycle_starts == 0 && !gr.blocks.empty())
+            report.error(w, what + " has nothing that runs every cycle: a cycle starts with its devices' reads (ON_READ) "
+                            "and its members' PERIOD handlers, and it has neither, so none of its members would ever run "
+                            "(§4.3 groups)");
     }
-    // Trigger inputs of a member come from its group: what arrives at its own time cannot keep the cycle's order. An
-    // effector's emergency input may come from anywhere: it is handled when it comes, not in a cycle (§4.7)
+    // Trigger inputs of a member come from its group: what arrives at its own time cannot keep the cycle's order (a
+    // device in a group is written by its group only). An actuator's emergency input may come from anywhere: it is
+    // handled when it comes, not in a cycle (§4.7)
     for (const auto& e : m.edges) {
         const auto to = group_of.find(m.names[e.to.block]);
         if (to == group_of.end()) continue;
@@ -1045,6 +1046,38 @@ void check_groups(const GraphSpec& g, const Model& m, LoadReport& report) {
         report.error(w, "connection '" + w.edges[0].first + " -> " + w.edges[0].second + "': '" + m.names[e.to.block] +
                             "' runs in group '" + to->second + "', and its trigger input comes from outside it; make "
                             "the input latest, or put '" + m.names[e.from.block] + "' in the group (§4.3 groups)");
+    }
+}
+
+// Devices (§4.7): only an actuator writes one, directly, from its own box, and its SAFE_STOP sends what it writes, so
+// the device is sent a stop value whenever the actuator stops
+void check_devices(const GraphSpec& g, const Model& m, LoadReport& report) {
+    for (const auto& e : m.edges) {
+        const auto& to = *m.desc[e.to.block];
+        if (to.kind != BlockKind::device || to.inputs[e.to.port].trigger == Trigger::latest) continue;
+        const auto& from = *m.desc[e.from.block];
+        Where w;
+        w.edges.push_back({m.names[e.from.block] + "." + from.outputs.at(e.from.port).name,
+                           m.names[e.to.block] + "." + to.inputs[e.to.port].name});
+        const std::string conn = "connection '" + w.edges[0].first + " -> " + w.edges[0].second + "'";
+        if (m.box[e.from.block] != m.box[e.to.block]) {
+            report.error(w, conn + ": device '" + m.names[e.to.block] + "' is written from box '" + m.box[e.from.block] +
+                                "'; a device is written where it is, from its own box '" + m.box[e.to.block] +
+                                "' (put '" + m.names[e.from.block] + "' there) (§4.7)");
+            continue;
+        }
+        const auto stop = from.safe_stop_handler();
+        if (!stop) {
+            report.error(w, conn + ": only an actuator writes a device: '" + m.names[e.from.block] + "' (" + from.name +
+                                ") has no SAFE_STOP, so nothing would stop the hardware when its commands stop; declare "
+                                "SAFE_STOP(&Cls::fn, EMITS(\"" + from.outputs.at(e.from.port).name + "\")) (§4.7)");
+            continue;
+        }
+        const auto& em = from.handlers[*stop].emits;
+        if (std::find(em.begin(), em.end(), e.from.port) == em.end())
+            report.error(w, conn + ": '" + from.name + "' writes device '" + m.names[e.to.block] + "' from '" +
+                                from.outputs.at(e.from.port).name + "', but its SAFE_STOP does not EMITS it: the device "
+                                "would get no stop value (§4.7)");
     }
 }
 
@@ -1070,6 +1103,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                                     "before each restart)");
     }
     check_groups(g, m, report);
+    check_devices(g, m, report);
     std::set<std::string> port_names_checked;
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         const auto& blk = g.blocks[b];
@@ -1123,15 +1157,15 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             if (t <= Duration::zero())
                 report.error(at_block(blk.name), "block '" + blk.name + "': input_timeout on '" + port + "' must be positive");
         }
-        // Samplers (§4.3 groups): how often one outside a group is called
-        if (d.kind != BlockKind::sampler) {
+        // Devices (§4.7): how often one outside a group reads, actuate, and whether it is opened in this graph
+        const GraphSpec::Group* grp = nullptr;
+        for (const auto& gr : g.groups)
+            if (std::find(gr.blocks.begin(), gr.blocks.end(), blk.name) != gr.blocks.end()) grp = &gr;
+        if (!d.device_reads()) {
             if (blk.period)
-                report.error(at_block(blk.name), "block '" + blk.name + "': period applies to samplers (a block's timer is its "
-                                        "PERIOD / ON_PERIOD in its source)");
+                report.error(at_block(blk.name), "block '" + blk.name + "': period applies to devices that read (a block's "
+                                        "timer is its PERIOD / ON_PERIOD in its source)");
         } else {
-            const GraphSpec::Group* grp = nullptr;
-            for (const auto& gr : g.groups)
-                if (std::find(gr.blocks.begin(), gr.blocks.end(), blk.name) != gr.blocks.end()) grp = &gr;
             const auto& hp = d.handlers.at(0).period;
             if (blk.period && *blk.period <= Duration::zero())
                 report.error(at_block(blk.name), "block '" + blk.name + "': period must be greater than 0");
@@ -1139,15 +1173,30 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 report.error(at_block(blk.name), "block '" + blk.name + "' runs in group '" + grp->name +
                                         "', at its period; its own period does not apply");
             if (!grp && !blk.period && !hp)
-                report.error(at_block(blk.name), "sampler '" + blk.name + "' (" + d.name + ") has no period: its source "
+                report.error(at_block(blk.name), "device '" + blk.name + "' (" + d.name + ") has no period: its source "
                                         "declares no PERIOD; write period: (e.g. period: 10ms) or put it in a group");
         }
-        // Effectors (§4.7): watchdog overrides, actuate, and whether it drives in this graph
-        if (d.kind != BlockKind::effector) {
-            if (!blk.watchdog.empty())
-                report.error(at_block(blk.name), "block '" + blk.name + "': watchdog applies to effectors (§4.7)");
+        if (d.kind != BlockKind::device) {
             if (blk.actuate)
-                report.error(at_block(blk.name), "block '" + blk.name + "': actuate applies to effectors (§4.7)");
+                report.error(at_block(blk.name), "block '" + blk.name + "': actuate applies to devices (§4.7)");
+        } else if (!blk.actuate.value_or(false)) {
+            std::string why = g.mode == Mode::job ? "the graph is a job" : "";
+            for (std::size_t r = 0; r < m.desc.size() && why.empty(); ++r)
+                if (m.desc[r]->mcap_player) why = "the graph replays (mcap driver '" + g.blocks[r].name + "')";
+            if (!why.empty()) {
+                Diagnostic note;
+                note.severity = Severity::info;
+                note.message = "device '" + blk.name + "' is not opened: " + why +
+                               "; what is sent to it is counted, not written. actuate: true opens it (§4.7)";
+                note.where = at_block(blk.name);
+                report.add(std::move(note));
+            }
+        }
+        // Actuators (§4.7): watchdog overrides of their command ports
+        if (!d.safe_stop_handler()) {
+            if (!blk.watchdog.empty())
+                report.error(at_block(blk.name), "block '" + blk.name + "': watchdog applies to actuators (blocks with "
+                                        "SAFE_STOP, §4.7)");
         } else {
             for (const auto& [port, t] : blk.watchdog) {
                 const auto in = find_input(d, port);
@@ -1160,20 +1209,6 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 if (t < Duration::zero())
                     report.error(at_block(blk.name), "block '" + blk.name + "': watchdog on '" + port +
                                             "' is negative (0: no watchdog)");
-            }
-            if (!blk.actuate.value_or(false)) {
-                std::string why = g.mode == Mode::job ? "the graph is a job" : "";
-                for (std::size_t r = 0; r < m.desc.size() && why.empty(); ++r)
-                    if (m.desc[r]->mcap_player) why = "the graph replays (mcap driver '" + g.blocks[r].name + "')";
-                if (!why.empty())
-                {
-                    Diagnostic note;
-                    note.severity = Severity::info;
-                    note.message = "effector '" + blk.name + "' does not drive: " + why +
-                                   "; its commands are counted, not handled. actuate: true drives it (§4.7)";
-                    note.where = at_block(blk.name);
-                    report.add(std::move(note));
-                }
             }
         }
         if (!port_names_checked.insert(d.name).second) continue;
@@ -1346,8 +1381,8 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         for (const auto& gr : g.groups)  // each group's own thread (§4.3 groups), in its members' box
             for (std::size_t b = 0; b < m.desc.size(); ++b)
                 if (!gr.blocks.empty() && m.names[b] == gr.blocks[0]) ++per_box[m.box[b]];
-        for (std::size_t b = 0; b < m.desc.size(); ++b) {  // a sampler outside a group: its own thread too
-            if (m.desc[b]->kind != BlockKind::sampler) continue;
+        for (std::size_t b = 0; b < m.desc.size(); ++b) {  // a device that reads, outside a group: its own thread too
+            if (!m.desc[b]->device_reads()) continue;
             bool grouped = false;
             for (const auto& gr : g.groups)
                 grouped = grouped || std::find(gr.blocks.begin(), gr.blocks.end(), m.names[b]) != gr.blocks.end();
@@ -1362,7 +1397,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             budget.boxes.push_back({box, workers, extra});
             if (cores && extra > cores)
                 report.warning(at_box(box).code("thread_budget"), "box '" + box + "' needs " + std::to_string(extra) + " threads (workers + THREADS - 1 "
-                                          "of its blocks + one per group and per sampler outside one), more than the " + std::to_string(cores) + " cores of " + where);
+                                          "of its blocks + one per group and per reading device outside one), more than the " + std::to_string(cores) + " cores of " + where);
         }
         budget.total = total;
         report.budget = std::move(budget);

@@ -120,11 +120,16 @@ std::string stats_json(const BoxStats& b) {
             }))
             .num("restarts", h.restarts).ns("restart_time", h.restart_time).done();
     }));
-    o.raw("effectors", list(b.effectors, [](const EffectorStats& e) {  // §4.7
+    o.raw("actuators", list(b.actuators, [](const ActuatorStats& e) {  // §4.7
         Obj stops;
         for (std::size_t r = 0; r < kStopReasons; ++r) stops.num(to_string(static_cast<StopReason>(r)), e.safe_stops[r]);
-        return Obj().str("block", e.block).flag("drives", e.drives).flag("latched", e.latched).raw("safe_stops", stops.done())
-            .num("suppressed", e.suppressed).num("watchdog_trips", e.watchdog_trips).done();
+        return Obj().str("block", e.block).flag("latched", e.latched).raw("safe_stops", stops.done())
+            .num("latched_commands", e.latched_commands).num("watchdog_trips", e.watchdog_trips).done();
+    }));
+    o.raw("devices", list(b.devices, [](const DeviceStats& d) {  // §4.7
+        return Obj().str("block", d.block).flag("drives", d.drives).num("writes", d.writes)
+            .num("write_errors", d.write_errors).num("reads", d.reads).num("read_errors", d.read_errors)
+            .num("suppressed", d.suppressed).done();
     }));
     o.raw("groups", list(b.groups, [](const GroupStats& g) {  // §4.3 groups
         return Obj().str("name", g.name).ns("period", g.period).num("cycles", g.cycles).num("late_starts", g.late_starts)

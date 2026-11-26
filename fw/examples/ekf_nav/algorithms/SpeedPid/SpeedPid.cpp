@@ -1,5 +1,5 @@
 // SpeedPid (step 11): from the mission's velocity command to wheel speeds, a PI controller per wheel on the measured
-// speeds. In the group drive_loop it runs right after the encoder, in the same cycle.
+// speeds. In the group drive_loop it runs right after WheelBus reads them, in the same cycle.
 #include <algorithm>
 
 #include <geometry_msgs/msg/twist.hpp>

@@ -1,7 +1,7 @@
 #pragma once
 
 // Registration macros (§4.1, §4.7, §4.13): FW_REGISTER_ALGORITHM, FW_REGISTER_ALGORITHM_CLASS, FW_REGISTER_DRIVER,
-// FW_REGISTER_EFFECTOR_CLASS, FW_REGISTER_BT_ACTION(_CLASS), FW_REGISTER_BT_CONDITION(_CLASS).
+// FW_REGISTER_BT_ACTION(_CLASS), FW_REGISTER_BT_CONDITION(_CLASS); FW_REGISTER_DEVICE is in fw/device.hpp.
 // They only build a plain descriptor and add it to the registry.
 //
 // Clauses (INPUTS, OUTPUTS, ON, USES, QUEUE, INIT ...) are not global macros: the registration macro token-pastes
@@ -439,12 +439,13 @@ template <class Ports, class Fn, class U, class E> struct OnSyncClause { Ports p
 template <class Fn, class U, class E> struct SyncTimeoutClause { Duration timeout; Fn fn; const char* fn_name; };
 // ON_TICK / ON_START / ON_RUNNING / ON_HALTED: BT algorithms (§4.13)
 template <HandlerKind K, class Fn, class U, class E> struct BtClause { Fn fn; const char* fn_name; };
-// Effectors (§4.7): SAFE_STOP, ON_EMERGENCY (a trigger port; its function returns bool), WATCHDOG(port, d)
-template <class Fn, class U> struct SafeStopClause { Fn fn; const char* fn_name; };
+// Actuators (§4.7): SAFE_STOP (it EMITS the stop values), ON_EMERGENCY (a trigger port; its function returns bool),
+// WATCHDOG(port, d)
+template <class Fn, class U, class E> struct SafeStopClause { Fn fn; const char* fn_name; };
 template <class Port, class Fn, class U> struct EmergencyClause { Port port; Fn fn; const char* fn_name; };
 template <class Name> struct WatchdogClause { using name_t = Name; Duration d; };
-// ON_SAMPLE(&Cls::fn, USES(...)): a sampler class's handler (fw/sampler.hpp, §4.3 groups)
-template <class Fn, class U> struct SampleClause { Fn fn; const char* fn_name; };
+// ON_READ(&Cls::fn, USES(...)): a device's read (fw/device.hpp, §4.7)
+template <class Fn, class U> struct ReadClause { Fn fn; const char* fn_name; };
 
 inline void apply_h(std::optional<MaxWait>& mw, bool&, MaxWaitOpt o) { mw = o.w; }
 inline void apply_h(std::optional<MaxWait>&, bool& c, catchup_t) { c = true; }
@@ -552,16 +553,19 @@ auto make_lifecycle(Fn fn, const char* fn_name, Os...) {
 
 template <class Fn, class... Os>
 auto make_safe_stop(Fn fn, const char* fn_name, Os...) {
-    static_assert(count_inst<Emits, Os...> == 0, "fw: SAFE_STOP cannot EMITS: an effector has no outputs (§4.7)");
-    static_assert(count_inst<Uses, Os...> <= 1, "fw: USES may appear at most once per handler");
-    static_assert(count_same<MaxWaitOpt, Os...> == 0 && count_same<catchup_t, Os...> == 0, "fw: SAFE_STOP takes only USES (§4.7)");
-    return SafeStopClause<Fn, typename first_inst<Uses, Os...>::type>{fn, fn_name};
+    static_assert(count_inst<Uses, Os...> <= 1 && count_inst<Emits, Os...> <= 1,
+                  "fw: USES and EMITS may each appear at most once per handler");
+    static_assert(count_same<MaxWaitOpt, Os...> == 0 && count_same<catchup_t, Os...> == 0,
+                  "fw: SAFE_STOP takes only USES and EMITS (§4.7)");
+    return SafeStopClause<Fn, typename first_inst<Uses, Os...>::type, typename first_inst<Emits, Os...>::type>{fn, fn_name};
 }
 
 template <class Port, class Fn, class... Os>
 auto make_emergency(Port port, Fn fn, const char* fn_name, Os...) {
     static_assert(std::is_same_v<typename Port::policy, trigger_t>, "fw: ON_EMERGENCY takes one trigger port (§4.7)");
-    static_assert(count_inst<Emits, Os...> == 0, "fw: ON_EMERGENCY cannot EMITS: an effector has no outputs (§4.7)");
+    static_assert(count_inst<Emits, Os...> == 0,
+                  "fw: ON_EMERGENCY cannot EMITS: it returns whether to stop, and SAFE_STOP(emergency) sends the stop "
+                  "values (§4.7)");
     static_assert(count_inst<Uses, Os...> <= 1, "fw: USES may appear at most once per handler");
     static_assert(count_same<MaxWaitOpt, Os...> == 0 && count_same<catchup_t, Os...> == 0,
                   "fw: ON_EMERGENCY takes only USES (§4.7)");
@@ -603,13 +607,13 @@ template <HandlerKind K, class F, class U, class E> struct is_bt<BtClause<K, F, 
 template <HandlerKind K, class C> struct is_bt_of : std::false_type {};
 template <HandlerKind K, class F, class U, class E> struct is_bt_of<K, BtClause<K, F, U, E>> : std::true_type {};
 template <class T> struct is_safe_stop : std::false_type {};
-template <class F, class U> struct is_safe_stop<SafeStopClause<F, U>> : std::true_type {};
+template <class F, class U, class E> struct is_safe_stop<SafeStopClause<F, U, E>> : std::true_type {};
 template <class T> struct is_emergency : std::false_type {};
 template <class P, class F, class U> struct is_emergency<EmergencyClause<P, F, U>> : std::true_type {};
 template <class T> struct is_watchdog : std::false_type {};
 template <class N> struct is_watchdog<WatchdogClause<N>> : std::true_type {};
-template <class T> struct is_sample : std::false_type {};
-template <class F, class U> struct is_sample<SampleClause<F, U>> : std::true_type {};
+template <class T> struct is_read : std::false_type {};
+template <class F, class U> struct is_read<ReadClause<F, U>> : std::true_type {};
 template <class C> using is_bt_tick = is_bt_of<HandlerKind::bt_tick, C>;
 template <class C> using is_bt_start = is_bt_of<HandlerKind::bt_start, C>;
 template <class C> using is_bt_running = is_bt_of<HandlerKind::bt_running, C>;
@@ -635,9 +639,9 @@ template <class P, class F, class U, class E> struct uses_t<ServesClause<P, F, U
 template <class P, class F, class U, class E> struct uses_t<OnSyncClause<P, F, U, E>> { using type = U; };
 template <class F, class U, class E> struct uses_t<SyncTimeoutClause<F, U, E>> { using type = U; };
 template <HandlerKind K, class F, class U, class E> struct uses_t<BtClause<K, F, U, E>> { using type = U; };
-template <class F, class U> struct uses_t<SafeStopClause<F, U>> { using type = U; };
+template <class F, class U, class E> struct uses_t<SafeStopClause<F, U, E>> { using type = U; };
 template <class P, class F, class U> struct uses_t<EmergencyClause<P, F, U>> { using type = U; };
-template <class F, class U> struct uses_t<SampleClause<F, U>> { using type = U; };
+template <class F, class U> struct uses_t<ReadClause<F, U>> { using type = U; };
 template <class C> struct emits_t { using type = Emits<>; };
 template <class P, class F, class U, class E> struct emits_t<OnSyncClause<P, F, U, E>> { using type = E; };
 template <class F, class U, class E> struct emits_t<SyncTimeoutClause<F, U, E>> { using type = E; };
@@ -647,6 +651,7 @@ template <class F, class U, class E> struct emits_t<OnPeriodClause<F, U, E>> { u
 template <class F, class U, class E> struct emits_t<OnEosClause<F, U, E>> { using type = E; };
 template <class P, class F, class U, class E> struct emits_t<CallsClause<P, F, U, E>> { using type = E; };
 template <class P, class F, class U, class E> struct emits_t<ServesClause<P, F, U, E>> { using type = E; };
+template <class F, class U, class E> struct emits_t<SafeStopClause<F, U, E>> { using type = E; };
 
 template <class N, class U> struct list_has;
 template <class N, template <class...> class L, class... M> struct list_has<N, L<M...>> : std::bool_constant<(std::is_same_v<N, M> || ...)> {};
@@ -1056,7 +1061,7 @@ constexpr bool check_handler_fn() {
     return true;
 }
 
-// ON_EMERGENCY returns bool: true stops the effector and latches it (§4.7)
+// ON_EMERGENCY returns bool: true stops the actuator and latches it (§4.7)
 template <class Cls, class Fn>
 constexpr bool check_emergency_fn() {
     using sig = fn_sig<Fn>;
@@ -1064,7 +1069,7 @@ constexpr bool check_emergency_fn() {
     if constexpr (sig::valid) {
         static_assert(std::is_same_v<typename sig::cls, Cls>, "fw: a handler must be a member function of the registered class");
         static_assert(std::is_same_v<typename sig::ret, bool>,
-                      "fw: ON_EMERGENCY returns bool: true stops the effector (SAFE_STOP(emergency)) until it is activated "
+                      "fw: ON_EMERGENCY returns bool: true stops the actuator (SAFE_STOP(emergency)) until it is activated "
                       "again (§4.7)");
     }
     return true;
@@ -1129,7 +1134,7 @@ Thunk make_thunk(Fn fn) {
             inv.status = st;
         };
     } else if constexpr (std::is_same_v<typename sig::ret, bool>) {
-        // ON_EMERGENCY (§4.7): true asks for SAFE_STOP(emergency); an effector is a class
+        // ON_EMERGENCY (§4.7): true asks for SAFE_STOP(emergency); an actuator is a class
         using Cls = typename sig::cls;
         return [fn](void* o, Invocation& inv) {
             bool stop = false;
@@ -1399,61 +1404,51 @@ inline void check_bt_ports(const BlockDescriptor& d) {
         if (p.stream) err(p.name, "STREAM");
 }
 
-// WATCHDOG(port, d) of an effector (§4.7): its port is a trigger input of a command handler
+// WATCHDOG(port, d) of an actuator (§4.7): its port is a trigger input of a command handler
 template <class InputList, class C>
 void apply_watchdog(BlockDescriptor& d, const C& c) {
     if constexpr (is_watchdog<C>::value) {
         using Name = typename C::name_t;
         constexpr std::size_t i = find_name<Name, InputList>::value;
-        static_assert(i != npos, "fw: WATCHDOG names a port that does not exist in this effector (§4.7)");
+        static_assert(i != npos, "fw: WATCHDOG names a port that does not exist in this block (§4.7)");
         if constexpr (i != npos) {
             static_assert(std::is_same_v<typename tat<i, InputList>::type::policy, trigger_t>,
                           "fw: WATCHDOG watches a trigger port: the commands it expects (§4.7)");
             const std::string port(Name::view);
             for (const auto& h : d.handlers)
                 if (h.emergency && !h.trigger_ports.empty() && h.trigger_ports[0] == i)
-                    Registry::instance().add_error("effector '" + d.name + "': WATCHDOG on '" + port +
+                    Registry::instance().add_error("block '" + d.name + "': WATCHDOG on '" + port +
                                                    "', its emergency port; WATCHDOG watches a command port (§4.7)");
             if (d.inputs[i].watchdog)
-                Registry::instance().add_error("effector '" + d.name + "': WATCHDOG on '" + port + "' twice");
+                Registry::instance().add_error("block '" + d.name + "': WATCHDOG on '" + port + "' twice");
             if (c.d <= Duration::zero())
-                Registry::instance().add_error("effector '" + d.name + "': WATCHDOG on '" + port +
+                Registry::instance().add_error("block '" + d.name + "': WATCHDOG on '" + port +
                                                "' needs a positive time (§4.7)");
             d.inputs[i].watchdog = c.d;
         }
     }
 }
 
-// The compile-time rules of effectors (§4.7); Eff false: none of their clauses
-template <bool Eff, class OutputList, class DeclIns, class Opts, class... Cs>
-constexpr bool check_effector_rules() {
-    if constexpr (!Eff) {
-        static_assert(count_if<is_safe_stop, Cs...> + count_if<is_emergency, Cs...> + count_if<is_watchdog, Cs...> == 0,
-                      "fw: SAFE_STOP, ON_EMERGENCY and WATCHDOG belong to effectors; register with "
-                      "FW_REGISTER_EFFECTOR_CLASS (§4.7)");
-    } else {
-        static_assert(tlen<OutputList>::value == 0,
-                      "fw: an effector has no outputs (§4.7); what it reads back from the hardware comes from a driver "
-                      "or a sampler, sharing the connection through a resource");
-        static_assert(count_if<is_on_period, Cs...> + count_inst<PeriodClause, Cs...> + count_if<is_on_sync, Cs...> +
-                              count_if<is_sync_timeout, Cs...> + count_if<is_on_eos, Cs...> + count_if<is_calls, Cs...> +
-                              count_if<is_serves, Cs...> + count_if<is_bt, Cs...> ==
-                          0,
-                      "fw: an effector takes INPUTS, RESOURCES, OPTIONS(THREADS(n)), ON, ON_EMERGENCY, SAFE_STOP, "
-                      "WATCHDOG and ON_CONFIGURE / ON_ACTIVATE / ON_DEACTIVATE / ON_CLEANUP; ON_PERIOD, PERIOD, ON_SYNC, "
-                      "SYNC_TIMEOUT, ON_EOS (SAFE_STOP runs at the end), CALLS and SERVES are not for effectors (§4.7)");
-        static_assert(count_if<is_safe_stop, Cs...> == 1,
-                      "fw: an effector declares SAFE_STOP(&Cls::fn) once: what to do when commands stop (§4.7)");
-        static_assert(options_only_threads<Opts>::value, "fw: the OPTIONS of an effector hold only THREADS(n) (§4.7)");
-        static_assert(count_policy<sync_t, DeclIns>::value == 0, "fw: an effector's inputs are trigger or latest (§4.7)");
-    }
+// The compile-time rules of actuators (§4.7): a class with SAFE_STOP. ON_EMERGENCY and WATCHDOG belong to one; it
+// ends with SAFE_STOP(eos), so it has no ON_EOS. Whether it writes a device is the graph's to say (fw check).
+template <BtKind BK, class... Cs>
+constexpr bool check_actuator_rules() {
+    constexpr std::size_t stops = count_if<is_safe_stop, Cs...>;
+    static_assert(stops <= 1, "fw: SAFE_STOP may appear at most once (§4.7)");
+    static_assert(stops == 1 || count_if<is_emergency, Cs...> + count_if<is_watchdog, Cs...> == 0,
+                  "fw: ON_EMERGENCY and WATCHDOG stop an actuator: declare SAFE_STOP(&Cls::fn, EMITS(...)), what it "
+                  "sends its devices when commands stop (§4.7)");
+    static_assert(stops == 0 || count_if<is_on_eos, Cs...> == 0,
+                  "fw: an actuator ends with SAFE_STOP(eos), called in place of ON_EOS; it has no ON_EOS (§4.7)");
+    static_assert(stops == 0 || BK == BtKind::none, "fw: SAFE_STOP is for graph blocks, not BT algorithms (§4.7)");
+    static_assert(count_if<is_read, Cs...> == 0, "fw: ON_READ belongs to devices; register with FW_REGISTER_DEVICE (§4.7)");
     return true;
 }
 
 // Builds the descriptor shared by plain-function and class blocks.
 // Cls is void for plain functions; short_fn is the single-handler shorthand (function pointer or &Cls::operator()).
-// BK: a BT algorithm (§4.13); its function form has the single handler bt_tick. Eff: an effector (§4.7).
-template <class Cls, BtKind BK = BtKind::none, bool Eff = false, class ShortFn, class... Cs>
+// BK: a BT algorithm (§4.13); its function form has the single handler bt_tick.
+template <class Cls, BtKind BK = BtKind::none, class ShortFn, class... Cs>
 BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs) {
     static_assert(count_inst<InputsClause, Cs...> <= 1 && count_inst<OutputsClause, Cs...> <= 1 &&
                       count_inst<OptionsClause, Cs...> <= 1 && count_inst<PeriodClause, Cs...> <= 1 &&
@@ -1490,8 +1485,7 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
     constexpr bool has_period = count_inst<PeriodClause, Cs...> == 1;
     constexpr bool reentrant = options_reentrant<decltype(opts)>::value;
     static_assert(check_bt_rules<BK, DeclIns, OutputList, ResList, decltype(opts), Cs...>());
-    static_assert(check_effector_rules<Eff, OutputList, DeclIns, decltype(opts), Cs...>());
-    static_assert(count_if<is_sample, Cs...> == 0, "fw: ON_SAMPLE belongs to samplers; register with FW_REGISTER_SAMPLER_CLASS");
+    static_assert(check_actuator_rules<BK, Cs...>());
     constexpr bool bt = BK != BtKind::none;
 
     static_assert(names_unique<typename tconcat<InputList, OutputList, CallList, ServeList, ResList>::type>::value,
@@ -1578,10 +1572,7 @@ BlockDescriptor build_block(const char* name, ShortFn short_fn, const Cs&... cs)
                                                      std::index_sequence_for<Cs...>{}, tlist<Cs...>{});
 
     if constexpr (bt) check_bt_ports(d);
-    if constexpr (Eff) {
-        d.kind = BlockKind::effector;
-        (apply_watchdog<InputList>(d, cs), ...);
-    }
+    (apply_watchdog<InputList>(d, cs), ...);
     std::shared_ptr<const std::vector<Thunk>> shared = thunks;
     d.thunks = shared;  // a filesystem plugin calls them on its own object (§4.8)
     if constexpr (std::is_void_v<Cls>) {
@@ -1603,16 +1594,17 @@ BlockDescriptor build_function(const char* name, const Cs&... cs) {
 template <class Cls, class... Cs>
 BlockDescriptor build_class(const char* name, const Cs&... cs) {
     static_assert(std::is_class_v<Cls>, "fw: FW_REGISTER_ALGORITHM_CLASS needs a class");
+    // SAFE_STOP and WATCHDOG do not make it multi: an actuator with one command handler may implement operator()
     constexpr bool multi = count_if<is_on, Cs...> + count_if<is_on_sync, Cs...> + count_if<is_on_period, Cs...> +
                                count_if<is_calls, Cs...> + count_if<is_serves, Cs...> + count_if<is_emergency, Cs...> +
-                               count_if<is_safe_stop, Cs...> + count_if<is_watchdog, Cs...> + count_if<is_sample, Cs...> >
+                               count_if<is_read, Cs...> >
                            0;
     if constexpr (multi) {
         return build_block<Cls>(name, nullptr, cs...);
     } else {
         static_assert(has_call_op<Cls>::value,
-                      "fw: a class block with a single handler implements operator(); with several handlers, declare "
-                      "them with ON / ON_PERIOD (§4.1)");
+                      "fw: a class block with a single handler implements operator(); with several handlers, or with "
+                      "ON_EMERGENCY, declare them with ON / ON_PERIOD (§4.1, §4.7)");
         if constexpr (has_call_op<Cls>::value) return build_block<Cls>(name, &Cls::operator(), cs...);
         else return BlockDescriptor{};
     }
@@ -1638,23 +1630,6 @@ BlockDescriptor build_bt_class(const char* name, const Cs&... cs) {
     constexpr BtKind bk = Condition ? BtKind::condition : stateful ? BtKind::stateful : BtKind::action;
     if constexpr (count_if<is_bt, Cs...> > 0) return build_block<Cls, bk>(name, nullptr, cs...);
     else return BlockDescriptor{};
-}
-
-// FW_REGISTER_EFFECTOR_CLASS (§4.7): ON command handlers (or operator() for a single one), SAFE_STOP, and optionally
-// ON_EMERGENCY and WATCHDOG
-template <class Cls, class... Cs>
-BlockDescriptor build_effector(const char* name, const Cs&... cs) {
-    static_assert(std::is_class_v<Cls>, "fw: FW_REGISTER_EFFECTOR_CLASS needs a class (§4.7)");
-    constexpr bool multi = count_if<is_on, Cs...> + count_if<is_emergency, Cs...> > 0;
-    if constexpr (multi) {
-        return build_block<Cls, BtKind::none, true>(name, nullptr, cs...);
-    } else {
-        static_assert(has_call_op<Cls>::value,
-                      "fw: an effector class with a single command handler implements operator(); with several, or with "
-                      "ON_EMERGENCY, declare them with ON (§4.7)");
-        if constexpr (has_call_op<Cls>::value) return build_block<Cls, BtKind::none, true>(name, &Cls::operator(), cs...);
-        else return BlockDescriptor{};
-    }
 }
 
 inline bool register_block(BlockDescriptor d, const char* file, int line) {
@@ -1699,11 +1674,11 @@ inline bool register_block(BlockDescriptor d, const char* file, int line) {
 #define FW_IS_CLAUSE_SAFE_STOP(...) FW_PP_PROBE
 #define FW_IS_CLAUSE_ON_EMERGENCY(...) FW_PP_PROBE
 #define FW_IS_CLAUSE_WATCHDOG(...) FW_PP_PROBE
-#define FW_IS_CLAUSE_ON_SAMPLE(...) FW_PP_PROBE
+#define FW_IS_CLAUSE_ON_READ(...) FW_PP_PROBE
 #define FW_DETAIL_CLAUSE(c) FW_PP_IIF(FW_PP_CHECK(FW_IS_CLAUSE_##c))(FW_DETAIL_CLAUSE_OK, FW_DETAIL_CLAUSE_BAD)(c)
 #define FW_DETAIL_CLAUSE_OK(c) FW_CLAUSE_##c
 #define FW_DETAIL_CLAUSE_BAD(c) \
-    FW_PP_ERROR("fw: unknown clause; accepted are INPUTS, OUTPUTS, OPTIONS, PERIOD, ON, ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, ON_EOS, ON_CONFIGURE, ON_ACTIVATE, ON_DEACTIVATE, ON_CLEANUP, CALLS, SERVES, RESOURCES, PARAMS (drivers, filesystem plugins), PREFIX, ONE_INSTANCE and ON_FILE_CHANGED (filesystem plugins), ON_TICK, ON_START, ON_RUNNING and ON_HALTED (BT algorithms), SAFE_STOP, ON_EMERGENCY and WATCHDOG (effectors), ON_SAMPLE (samplers)") \
+    FW_PP_ERROR("fw: unknown clause; accepted are INPUTS, OUTPUTS, OPTIONS, PERIOD, ON, ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, ON_EOS, ON_CONFIGURE, ON_ACTIVATE, ON_DEACTIVATE, ON_CLEANUP, CALLS, SERVES, RESOURCES, PARAMS (drivers, filesystem plugins), PREFIX, ONE_INSTANCE and ON_FILE_CHANGED (filesystem plugins), ON_TICK, ON_START, ON_RUNNING and ON_HALTED (BT algorithms), SAFE_STOP, ON_EMERGENCY and WATCHDOG (actuators), ON_READ (devices)") \
     ::fw::detail::BadKeyword {}
 #define FW_DETAIL_CLAUSES(...) __VA_OPT__(, FW_PP1_MAP(FW_DETAIL_CLAUSE, __VA_ARGS__))
 
@@ -1745,8 +1720,8 @@ inline bool register_block(BlockDescriptor d, const char* file, int line) {
 #define FW_CLAUSE_ON_EMERGENCY(port, fn, ...) \
     ::fw::detail::make_emergency(FW_DETAIL_IN_PORT(port), fn, #fn __VA_OPT__(, FW_PP2_MAP(FW_DETAIL_HANDLER_OPT, __VA_ARGS__)))
 #define FW_CLAUSE_WATCHDOG(port, t) ::fw::detail::make_watchdog<FW_CSTR(port)>(t)
-#define FW_CLAUSE_ON_SAMPLE(fn, ...) \
-    ::fw::detail::make_sample(fn, #fn __VA_OPT__(, FW_PP2_MAP(FW_DETAIL_HANDLER_OPT, __VA_ARGS__)))
+#define FW_CLAUSE_ON_READ(fn, ...) \
+    ::fw::detail::make_read(fn, #fn __VA_OPT__(, FW_PP2_MAP(FW_DETAIL_HANDLER_OPT, __VA_ARGS__)))
 #define FW_CLAUSE_PREFIX(p) ::fw::detail::PrefixClause{p}
 #define FW_CLAUSE_PARAMS(T) ::fw::detail::ParamsClause<T>{}
 #define FW_CLAUSE_ONE_INSTANCE ::fw::detail::OneInstanceClause{}
@@ -1878,10 +1853,6 @@ inline bool register_block(BlockDescriptor d, const char* file, int line) {
 
 #define FW_REGISTER_ALGORITHM_CLASS(Cls, ...) \
     FW_DETAIL_REGISTER(::fw::detail::build_class<Cls>(#Cls FW_DETAIL_CLAUSES(__VA_ARGS__)))
-
-// Effectors (§4.7): actuators, inputs only
-#define FW_REGISTER_EFFECTOR_CLASS(Cls, ...) \
-    FW_DETAIL_REGISTER(::fw::detail::build_effector<Cls>(#Cls FW_DETAIL_CLAUSES(__VA_ARGS__)))
 
 // BT algorithms (§4.13): tree leaves only
 #define FW_REGISTER_BT_ACTION(fn, ...) \

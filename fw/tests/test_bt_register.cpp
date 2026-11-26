@@ -166,7 +166,7 @@ TEST_CASE(action_function_descriptor) {
     CHECK(h.uses.size() == 2 && h.uses[0].input == 0 && !h.uses[0].optional && h.uses[1].optional);
     CHECK(h.emits == std::vector<std::size_t>{0});
     CHECK(d.data_handlers() == 0);  // the scheduler never calls a tree leaf
-    CHECK(fw::kAbiVersion == 11);
+    CHECK(fw::kAbiVersion == 12);
 }
 
 TEST_CASE(action_function_invoke) {

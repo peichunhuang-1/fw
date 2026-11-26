@@ -39,12 +39,10 @@ boxes:
       chaos:   { algorithm: Chaos }
   drive:
     workers: 1
-    resources:
-      motor_bus: { type: ekf_nav/Motors }
     blocks:
-      encoder: { sampler: wheel_encoder }
+      wheels:  { device: WheelBus }
       speed:   { algorithm: SpeedPid }
-      motors:  { effector: WheelMotors }
+      motors:  { algorithm: WheelMotors }
       estop:   { ros: estop_in, topics: { stop: /nav/estop } }
   io:
     workers: 1
@@ -61,7 +59,7 @@ edges:
   - config://keyframe.yaml      -> [kfr.params, pg.params]
   - config://mission.yaml       -> bat.params
   - config://chaos.yaml         -> chaos.params
-  - config://drive.yaml         -> [encoder.params, speed.params, motors.params]
+  - config://drive.yaml         -> [wheels.params, speed.params, motors.params]
   - state://last_pose           -> ekf.last
   - imu.imu       -> ekf.imu
   - wheel.odom    -> ekf.odom
@@ -83,12 +81,12 @@ edges:
   - bat.level     -> mission.battery
   - mission.charging -> bat.charging
   - mission.cmd   -> [ros.cmd, speed.target]
-  - motor_bus     -> [encoder.motors, motors.motors]
-  - encoder.speeds -> speed.speeds
+  - wheels.speeds -> speed.speeds
   - speed.cmd     -> motors.cmd
+  - motors.out    -> wheels.cmd
   - estop.stop    -> motors.estop
 groups:
-  drive_loop: { period: 10ms, blocks: [encoder, speed, motors] }
+  drive_loop: { period: 10ms, blocks: [wheels, speed, motors] }
 taps:
   - { output: imu.imu, record: true }
   - { output: wheel.odom, record: true }

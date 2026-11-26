@@ -1,5 +1,6 @@
 #pragma once
-// Motors and WheelSpeeds (step 11): a simulated motor controller on a shared serial link, and what it measures.
+// Motors (step 11): what the wheels measure and are told, and the simulated motor controller behind the device
+// WheelBus.
 
 #include <algorithm>
 #include <cmath>
@@ -9,14 +10,20 @@
 
 namespace ekf_nav {
 
-// Wheel speeds in rad/s, left and right: measured (the encoder) or wanted (the speed controller)
+// Wheel speeds in rad/s, left and right: measured (what WheelBus reads) or wanted (the speed controller)
 struct WheelSpeeds {
     double left = 0.0;
     double right = 0.0;
 };
 
-// The motor controller as a resource: the encoder reads it, the motors write it. Each wheel follows its command as a
-// first-order lag with time constant tau; braked holds both at 0 until a command comes.
+// What WheelMotors sends the device: the wheel speeds, and whether to brake
+struct MotorCommand {
+    WheelSpeeds speed;
+    bool brake = false;
+};
+
+// The simulated motor controller: each wheel follows its command as a first-order lag with time constant tau; braked
+// holds both at 0 until a command comes. On the robot this is the controller at the end of the serial link.
 struct Motors {
     WheelSpeeds command;
     WheelSpeeds speed;
@@ -36,4 +43,4 @@ struct Motors {
 }  // namespace ekf_nav
 
 FW_REGISTER_TYPE(ekf_nav::WheelSpeeds, "ekf_nav/WheelSpeeds")
-FW_REGISTER_TYPE(ekf_nav::Motors, "ekf_nav/Motors")
+FW_REGISTER_TYPE(ekf_nav::MotorCommand, "ekf_nav/MotorCommand")

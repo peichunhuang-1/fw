@@ -2,7 +2,7 @@
 #
 #   fw_add_blocks([PACKAGE <name>] [SOURCE_DIR <dir>] [LIBRARIES <lib>...] [INSTALL_COMPONENT <component>])
 #
-# Collects the sources (*.cc, *.cpp) under the fixed folders drivers/, algorithms/, effectors/, samplers/, types/, params/ and filesystem/plugins/ of SOURCE_DIR
+# Collects the sources (*.cc, *.cpp) under the fixed folders drivers/, algorithms/, devices/, types/, params/ and filesystem/plugins/ of SOURCE_DIR
 # (default: the current source directory) into one library <name>_fw_blocks; no other folder is collected. After
 # the build it writes the package's manifest (fw manifest; a load error fails the build). Installs
 #   lib/<name>/lib<name>_fw_blocks.so
@@ -45,12 +45,12 @@ function(fw_add_blocks)
   endif()
 
   set(sources "")
-  foreach(dir drivers algorithms effectors samplers types params filesystem/plugins)
+  foreach(dir drivers algorithms devices types params filesystem/plugins)
     file(GLOB_RECURSE found CONFIGURE_DEPENDS ${FW_SOURCE_DIR}/${dir}/*.cc ${FW_SOURCE_DIR}/${dir}/*.cpp)
     list(APPEND sources ${found})
   endforeach()
   if(NOT sources)
-    message(FATAL_ERROR "fw_add_blocks(${FW_PACKAGE}): no sources under drivers/, algorithms/, effectors/, samplers/, types/, params/ or filesystem/plugins/ "
+    message(FATAL_ERROR "fw_add_blocks(${FW_PACKAGE}): no sources under drivers/, algorithms/, devices/, types/, params/ or filesystem/plugins/ "
                         "of ${FW_SOURCE_DIR}")
   endif()
 

@@ -213,13 +213,13 @@ private:
             b.name = name;
             written_at("block:" + name, v);
             b.box = box;
-            const auto items = entries(v, what, {"algorithm", "driver", "effector", "sampler", "ros", "tree", "transport", "threads",
+            const auto items = entries(v, what, {"algorithm", "driver", "device", "ros", "tree", "transport", "threads",
                                                  "queue", "max_wait", "topics", "service", "file", "on_error",
                                                  "restart_backoff", "max_restarts", "restart_window", "input_timeout", "init", "op",
                                                  "watchdog", "actuate", "period"});
             int kinds = 0;
             for (const auto& [k, x] : items) {
-                if (k == "algorithm" || k == "driver" || k == "effector" || k == "sampler" || k == "ros" || k == "tree" ||
+                if (k == "algorithm" || k == "driver" || k == "device" || k == "ros" || k == "tree" ||
                     k == "transport") {
                     ++kinds;
                     if (k == "transport") {
@@ -269,7 +269,7 @@ private:
                         if (auto iv = boolean(i, what + " init '" + port + "'")) b.init[port] = *iv;
                 } else if (k == "op") {
                     if (auto s = scalar(x, what + " op")) b.op = *s;
-                } else if (k == "watchdog") {  // an effector's command ports (§4.7); 0: none
+                } else if (k == "watchdog") {  // an actuator's command ports (§4.7); 0: none
                     for (const auto& [port, t] : entries(x, what + " watchdog", all_keys(x))) {
                         if (t.IsScalar() && t.Scalar() == "0") {
                             b.watchdog[port] = Duration::zero();
@@ -277,15 +277,15 @@ private:
                             b.watchdog[port] = *d;
                         }
                     }
-                } else if (k == "actuate") {  // an effector drives during a replay or job (§4.7)
+                } else if (k == "actuate") {  // a device is opened during a replay or job (§4.7)
                     if (auto a = boolean(x, what + " actuate")) b.actuate = *a;
-                } else if (k == "period") {  // a sampler outside a group (§4.3 groups)
+                } else if (k == "period") {  // how often a device outside a group reads (§4.7)
                     if (auto d = duration(x, what + " period")) b.period = *d;
                 }
             }
             if (kinds != 1) {
-                error(v, what + " names its kind once: algorithm: <type>, driver: <type>, effector: <type>, sampler: <type>, "
-                                "ros: <type> or tree: <file>");
+                error(v, what + " names its kind once: algorithm: <type>, driver: <type>, device: <type>, ros: <type> or "
+                                "tree: <file>");
                 continue;
             }
             if (b.kind == "tree" && v["queue"])
@@ -359,7 +359,7 @@ private:
                 }
             }
             if (!has_period) error(v, what + " needs a period (e.g. period: 2ms)");
-            if (!has_blocks || gr.blocks.empty()) error(v, what + " needs blocks: the samplers and blocks it runs");
+            if (!has_blocks || gr.blocks.empty()) error(v, what + " needs blocks: the devices and blocks it runs");
             g.groups.push_back(std::move(gr));
         }
     }

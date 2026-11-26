@@ -184,11 +184,11 @@ struct GraphSpec {
         // Built-in `when` ports (§4.6): the port's INIT, set by the graph
         std::map<std::string, bool> init;
         std::string op;  // fw/Compare (§4.6): lt, le, gt, ge, eq or ne
-        // Effectors (§4.7): per command port, the WATCHDOG time instead of the registered one (zero: none); and
-        // whether it drives during a replay or a job (unset: it does not when the graph has an mcap driver or is a job)
+        // Actuators (§4.7): per command port, the WATCHDOG time instead of the registered one (zero: none)
         std::map<std::string, Duration> watchdog;
+        // Devices (§4.7): whether it is opened during a replay or a job (unset: not when the graph has an mcap driver
+        // or is a job); and, outside a group, how often it reads instead of its registered PERIOD
         std::optional<bool> actuate;
-        // Samplers outside a group (§4.3 groups): how often it is called, instead of its registered PERIOD
         std::optional<Duration> period;
         // mcap drivers (§4.7): the files to play (absolute)
         std::vector<std::string> files;
@@ -222,7 +222,7 @@ struct GraphSpec {
     std::vector<Edge> edges;
     std::vector<TapSpec> taps;  // initial taps; Container::set_tap changes them while running
     // Control-loop groups (§4.3 groups): blocks of one box run one after the other on the group's own thread, once
-    // per period, starting with its samplers
+    // per period: its devices read, its members' PERIOD handlers are called, then each member runs what it got
     struct Group {
         std::string name;
         Duration period{};
@@ -414,15 +414,23 @@ struct HandlerStats {
     Duration exec_max{};
 };
 
-// Effectors (§4.7): when SAFE_STOP was called, per StopReason (deactivate, error, watchdog, emergency, eos), and the
-// commands not given to the handlers (no driving during a replay or job, or the emergency latch)
-struct EffectorStats {
+// Actuators (§4.7): when SAFE_STOP was called, per StopReason (deactivate, error, watchdog, emergency, eos), and the
+// commands not given to the handlers while the emergency latch holds
+struct ActuatorStats {
     std::string block;
-    bool drives = true;    // false: a replay or job without actuate: true
     bool latched = false;  // an emergency stop holds it until the next activate
     std::array<std::uint64_t, kStopReasons> safe_stops{};
-    std::uint64_t suppressed = 0;
+    std::uint64_t latched_commands = 0;
     std::uint64_t watchdog_trips = 0;
+};
+
+// Devices (§4.7): what was written and read, and what was sent to it while it was not opened (a replay or job)
+struct DeviceStats {
+    std::string block;
+    bool drives = true;  // false: a replay or job without actuate: true; it is not opened
+    std::uint64_t writes = 0, write_errors = 0;
+    std::uint64_t reads = 0, read_errors = 0;
+    std::uint64_t suppressed = 0;
 };
 
 // Control-loop groups (§4.3 groups), since configure. start_delay: how late each cycle started on the ROS clock;
@@ -458,8 +466,8 @@ enum class HealthSource {
     input,       // input_timeout
     ros,         // ROS boundary: incompatible QoS, zero stamps, an unavailable external service
     ticks,       // a behavior block's trigger / wake queue overflowed (§4.13); cleared at activate
-    actuator,    // an effector stopped (§4.7): watchdog (degraded, until the next command), an emergency stop (error,
-                 // until the next activate), SAFE_STOP threw (error)
+    actuator,    // an actuator stopped (§4.7): watchdog (degraded, until the next command), an emergency stop (error,
+                 // until the next activate), SAFE_STOP threw or its stop values could not be written (error)
 };
 inline constexpr std::size_t kHealthSources = 8;
 const char* to_string(HealthSource s);
@@ -656,7 +664,8 @@ struct BoxStats {
     std::vector<OutputStats> outputs;
     std::vector<HandlerStats> handlers;
     std::vector<TreeStats> trees;  // behavior blocks (§4.13)
-    std::vector<EffectorStats> effectors;  // §4.7
+    std::vector<ActuatorStats> actuators;  // §4.7
+    std::vector<DeviceStats> devices;      // §4.7
     std::vector<GroupStats> groups;        // §4.3 groups
     std::uint64_t discarded_blocked = 0;  // blocked data discarded when draining (§4.3)
     // The box: error while stopped by a block's on_error: stop_box (until it is activated again) or after a

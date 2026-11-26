@@ -27,11 +27,12 @@
     "pid": "number",
     "state": "string",
     "stats": {
+      "actuators": [],
       "box_health": "string",
       "box_message": "string",
       "calls": [],
+      "devices": [],
       "discarded_blocked": "number",
-      "effectors": [],
       "groups": [],
       "handlers": [{
         "block": "string",
