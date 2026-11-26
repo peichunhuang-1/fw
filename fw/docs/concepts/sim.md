@@ -124,7 +124,7 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
 
 不需要其他設定：圖的 `sim: { mode: lockstep }` 與世界的模式必須相同。lockstep 下框之間的連線一律改為 reliable，因為每一步都要等送出的資料全部到達。
 
-- group 內的順序是確定的。group 外，同一步的資料可能由多個 worker 平行處理，讀 `latest` 輸入的 block 看到它們的先後可能不同。需要逐位元重現的部分應放進 group，或讓該框 `workers: 1`。
+- group 內的順序是確定的。group 外，同一步的資料可能由多個 worker 平行處理，讀 `latest` 輸入的 block 看到它們的先後可能不同。需要逐位元重現的部分應放進 group，或讓該框 `workers: 1`。lockstep 的圖裡有這種 block 時，`fw check` 會為每個框給一則 note，列出那些 `latest` 輸入。
 - 資料一直沒到（世界掉了一筆）時，這一步會等 `step_timeout`，之後框不再等並發出警告；這次執行已不是決定性的：
 
   ```text

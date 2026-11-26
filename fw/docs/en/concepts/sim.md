@@ -124,7 +124,7 @@ For each step, a box:
 
 `fw check` and the world need nothing else: the graph's `sim: { mode: lockstep }` and the world's mode must match. Connections between boxes are made reliable under lockstep, since a step waits until everything sent across has arrived.
 
-- Within a group the order is fixed. Outside groups, several workers may handle one step's data in parallel, and blocks reading `latest` inputs may then see them in another order. Parts that must reproduce bit for bit belong in a group, or in a box with `workers: 1`.
+- Within a group the order is fixed. Outside groups, several workers may handle one step's data in parallel, and blocks reading `latest` inputs may then see them in another order. Parts that must reproduce bit for bit belong in a group, or in a box with `workers: 1`. When a lockstep graph has such blocks, `fw check` gives a note for each box, listing those `latest` inputs.
 - Data that never arrives (a world that drops a message) holds the step for `step_timeout`. The box then goes on without it and warns; the run is no longer deterministic:
 
   ```text

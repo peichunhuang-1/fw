@@ -70,6 +70,7 @@ void imu_drv(fw::DriverContext& ctx) {
     while (ctx.ok()) ctx.sleep_for(10ms);
 }
 void inc(const int& x, int& y) { y = x + 1; }
+void mix(const int& x, const int& k, int& y) { y = x + k; }
 
 }  // namespace
 
@@ -81,6 +82,7 @@ FW_REGISTER_ALGORITHM_CLASS(Act, OUTPUTS(("out", int)), ON(("cmd", int, trigger)
 FW_REGISTER_ALGORITHM(watch, INPUTS(("x", int, trigger, QUEUE(64, drop_oldest))));
 FW_REGISTER_DRIVER(imu_drv, OUTPUTS(("imu", int)));
 FW_REGISTER_ALGORITHM(inc, INPUTS(("x", int, trigger)), OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM(mix, INPUTS(("x", int, trigger), ("k", int, latest)), OUTPUTS(("y", int)));
 
 namespace {
 
@@ -426,6 +428,45 @@ TEST_CASE(targets_remove_blocks_and_their_connections) {
     const auto ins = sim.ros_inputs();
     CHECK(ins.size() == 1 && ins[0].topic == "truth/base_link" && ins[0].wire == fw::TypeId("nav_msgs/msg/Odometry"));
     CHECK(sim.cleanup() == fw::Result::ok);
+}
+
+TEST_CASE(lockstep_notes_parallel_latest_reads) {
+    // plan D7: outside a group, with several workers, a latest input may be read before or after it is written in a step
+    auto graph = [] {
+        fw::GraphSpec g;
+        g.add("imu", "ImuW").add("i", "inc").add("m", "mix").add("w", "watch");
+        g.connect("imu.imu", "i.x").connect("imu.imu", "m.x").connect("i.y", "m.k").connect("m.y", "w.x");
+        g.block("imu").sim = {{"imu", "imu"}};
+        g.target = fw::Target::sim;
+        g.sim = rover();
+        g.sim->mode = fw::SimSpec::Mode::lockstep;
+        return g;
+    };
+    auto notes = [](fw::GraphSpec g) {
+        const auto r = fw::Container(std::move(g), {std::make_shared<FakeClock>(), nullptr}).validate();
+        CHECK(r.ok());
+        return r.notes;
+    };
+    const auto n = notes(graph());
+    CHECK(n.size() == 1 && has(n, "lockstep: box 'box' reads latest input m.k outside a group with several workers") &&
+          has(n, "put it in a group, or give the box workers: 1"));
+    {
+        auto g = graph();
+        g.sim->mode = fw::SimSpec::Mode::realtime;  // realtime makes no promise of the order
+        CHECK(notes(g).empty());
+    }
+    {
+        auto g = graph();
+        g.target = fw::Target::real;
+        CHECK(notes(g).empty());
+    }
+    {
+        auto g = graph();
+        fw::BoxSpec one;
+        one.workers = 1;  // one worker handles the box's links in order
+        g.boxes["box"] = one;
+        CHECK(notes(g).empty());
+    }
 }
 
 TEST_CASE(binding_checks) {

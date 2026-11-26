@@ -1083,6 +1083,42 @@ void check_devices(const GraphSpec& g, const Model& m, LoadReport& report) {
     }
 }
 
+// Lockstep (plan isaac-sim D7, sim-protocol.md): a step's data is all handled before time moves on, but outside a group
+// a box's workers handle links in parallel, so a block that reads a latest input fed by another block may see it
+// before or after that block's output of the same step. A note per box: such blocks belong in a group, or the box
+// runs with workers: 1, where it must reproduce bit for bit
+void check_lockstep_order(const GraphSpec& g, const Model& m, LoadReport& report) {
+    if (g.target != Target::sim || !g.sim || g.sim->mode != SimSpec::Mode::lockstep) return;
+    std::set<std::string> grouped;
+    for (const auto& gr : g.groups) grouped.insert(gr.blocks.begin(), gr.blocks.end());
+    std::map<std::string, std::vector<std::string>> by_box;  // box -> its blocks (block.input) that may race
+    for (const auto& e : m.edges) {
+        const auto b = e.to.block;
+        if (e.from.block == b || grouped.count(m.names[b])) continue;
+        const auto& in = m.desc[b]->inputs[e.to.port];
+        if (in.trigger != Trigger::latest) continue;
+        const auto it = g.boxes.find(m.box[b]);
+        if ((it == g.boxes.end() ? BoxSpec{}.workers : it->second.workers) < 2) continue;
+        auto& list = by_box[m.box[b]];
+        const std::string ref = m.names[b] + "." + in.name;
+        if (std::find(list.begin(), list.end(), ref) == list.end()) list.push_back(ref);
+    }
+    for (const auto& [box, refs] : by_box) {
+        std::string names;
+        Where w = at_box(box);
+        for (const auto& r : refs) {
+            names += (names.empty() ? "" : ", ") + r;
+            w.ports.push_back(r);
+        }
+        report.add({Severity::info,
+                    "lockstep: box '" + box + "' reads latest input" + (refs.size() > 1 ? "s " : " ") + names +
+                        " outside a group with several workers, so within a step it may read the value before or after "
+                        "it is written, and two runs can differ; for a bit-for-bit result put " +
+                        (refs.size() > 1 ? "them" : "it") + " in a group, or give the box workers: 1",
+                    std::move(w)});
+    }
+}
+
 void check(const GraphSpec& g, const Model& m, LoadReport& report) {
     // Boxes and names (§4.3): names are segments of /fw/<box>/<block>/<port>
     for (const auto& [name, spec] : g.boxes) {
@@ -1106,6 +1142,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
     }
     check_groups(g, m, report);
     check_devices(g, m, report);
+    check_lockstep_order(g, m, report);
     std::set<std::string> port_names_checked;
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         const auto& blk = g.blocks[b];
