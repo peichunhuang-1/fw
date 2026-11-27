@@ -294,13 +294,13 @@ edges:
 圖的 `robots:` 每一項是一個 robot block（畫布上的 robot 節點）：
 ```yaml
 robots:
-  <name>: { kind: <robot.yaml 的 name>, path: /robots/<資料夾>, instance: <ns> }
+  <name>: { kind: <robot.yaml 的 name>, path: /robots/<kind>, instance: <ns> }
 ```
 | | 從世界帶入（New block → from the world） | 從 repo 帶入（Add robot…） |
 |---|---|---|
 | block 名字（`robots:` 的鍵） | 世界的 instance 名字（例如 `r1`） | robot.yaml 的 `name`（例如 `rover`；重複時加 `_1`） |
 | `kind` | instance 的種類 | robot.yaml 的 `name` |
-| `path` | 世界的 `robot_dir`（本機也有這個資料夾時） | 選的 `/robots/<資料夾>` |
+| `path` | `/robots/<kind>`（本機有這個資料夾時） | 選的 `/robots/<kind>` |
 | `instance` | 寫入世界的 instance 名字 | 不寫 |
 | 資源 | 世界正在提供的（線上） | robot.yaml 宣告的（離線） |
 | 硬體參數 | 世界送的，有 `path` 時與檔案比對 | `path` 的 robot.yaml |
@@ -316,10 +316,10 @@ robots:
 - 留給那時：同一張圖的多個實例怎麼分框、`/fw/...` topic 與 shm 名稱加 namespace（D3 已延後）。
 
 **robot repo 的掛載**
-- 主機上的 robot repo 都放在同一個根目錄。dev container 的 `devcontainer.json` 有一行唯讀 bind mount，把它掛在 `/robots`：`"mounts": ["source=<主機根目錄>,target=/robots,type=bind,readonly"]`。`fw new` 寫出這一行的註解範例。
+- 主機上的 robot repo 都放在同一個根目錄，每個是根目錄下的一層資料夾，**資料夾名字等於 robot.yaml 的 `name:`**（`~/robots/franka/robot.yaml` 的 `name: franka`）。所以兩邊的 `/robots/<name>` 都是同一個真的資料夾，不需要 symlink、複製或路徑轉換。名字不符時 fw_sim 匯入拒絕，`fw check` 也報錯，並說明改資料夾名或改 `name:`。dev container 的 `devcontainer.json` 有一行唯讀 bind mount，把它掛在 `/robots`：`"mounts": ["source=<主機根目錄>,target=/robots,type=bind,readonly"]`。`fw new` 寫出這一行的註解範例。
 - 設定一次：`fw robots root <主機路徑>`（第 1a 階段）或編輯器的 **Set robots root…**（第 1b 階段）改寫這一行，然後要 Rebuild Container。
 - fw_sim 把同一個根目錄掛在 `/robots`，所以兩邊的 `path`、`robot_dir` 相同；世界執行中加入根目錄的 repo 也看得到，不需要 docker cp。
-- 根目錄外的 repo：第一階段不支援，請 clone 或移到根目錄下。理由：唯讀的 `/robots` 裡無法再掛子目錄（docker 要在來源資料夾建掛載點），symlink 也指不到 container 外。真的需要時，之後可以加 `/robots.extra/<name>` 的個別掛載，Add robot… 一起列出。
+- 根目錄外的 repo：fw_sim 仍可用 docker cp 匯入（複製到只有世界看得到的 `/tmp/fw_sim/robots/<name>`），這時 `instances[].robot_dir` 不存在。fw 這邊不靠 `robot_dir` 找檔案，而是讀自己的 `/robots/<name>`，並與世界送的 `hardware` 逐項比對，所以世界用的是不同的副本時會在比對時報錯。fw 這一端第一階段不支援根目錄外的 repo，請 clone 或移到根目錄下。理由：唯讀的 `/robots` 裡無法再掛子目錄（docker 要在來源資料夾建掛載點），symlink 也指不到 container 外。真的需要時，之後可以加 `/robots.extra/<name>` 的個別掛載，Add robot… 一起列出。
 
 **分階段**
 - **1a（CLI，不含編輯器）**：robot.yaml 的 `hardware:` 與驗證；`robots:`（一台，舊的 `sim: { robot }` 照舊）；`robot://<name>/hardware`；FW_HARDWARE、`UNIT`、manifest；欄位對應、單位換算、硬規則 1–6；sim 下取自世界的 `instances[].hardware` 並與檔案比對；`fw robots root`；`fw new` 的 mounts 範例；ekf_nav 的遷移（`DriveParams` 拆成 `DriveGeometry` 與 `DriveGains`；rover 的 robot.yaml（fw 的 fixture 與 fw_sim 的 examples/rover）加 `hardware:`；nav_live 改接）與測試套件 `GoAhead` 改用 FW_HARDWARE、s5–s7 照接；文件（中英）。估計 fw 約 5.5 天（FW_HARDWARE 與 manifest 1、`robots:`、解析、對應與換算 2、協定比對 0.5、`fw robots root` 與 `fw new` 0.25、遷移 1、文件 0.5）；fw_sim 約 1 天（掛載根目錄、`hardware` 與 `robot_dir` 欄位、驗證）。
