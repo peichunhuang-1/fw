@@ -175,7 +175,7 @@ Here is another cycle (`pg.problem` → `opt` → `pg.result`). It is valid for 
 
 ## Verification
 
-The toolbar now shows `1 warning`: `'ekf' (Ekf): ON_EOS is never called ...`. This is expected; the reason is explained in [step 9](09-options.md#92-running-and-statistics), and it does not affect running.
+The toolbar now shows `1 warning`: `'ekf' (Ekf): ON_EOS is never called ...`. This is expected; the reason is explained in [step 9](09-options.md#93-running-and-statistics), and it does not affect running.
 
 Press **Run**, let it run for about a minute, then press **Stop**.
 

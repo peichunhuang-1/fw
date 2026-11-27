@@ -175,7 +175,7 @@ edges:
 
 ## 確認
 
-工具列此時出現 `1 warning`：`'ekf' (Ekf): ON_EOS is never called ...`。這是預期的，原因在[第 9 步](09-options.md#92-執行與統計)說明，不影響執行。
+工具列此時出現 `1 warning`：`'ekf' (Ekf): ON_EOS is never called ...`。這是預期的，原因在[第 9 步](09-options.md#93-執行與統計)說明，不影響執行。
 
 按 **Run**，執行一分鐘左右再 **Stop**。
 

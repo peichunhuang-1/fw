@@ -94,7 +94,7 @@ The finished project is in [`fw/examples/ekf_nav/`](../../examples/ekf_nav/).
 |---|---|
 | Create a new block | [Tutorial step 3](example/03-first-driver.md) (driver), [step 4](example/04-ekf.md) (algorithm); for the command, [fw scaffold](reference/tools.md#fw-scaffold) |
 | Add a port to an existing block | [Tutorial step 6, "Making Ekf accept corrections"](example/06-mapping.md#64-making-ekf-accept-corrections) |
-| Define parameters and adjust them while running | [Parameters](concepts/params.md), [tutorial step 9](example/09-options.md#93-adjusting-parameters-while-running) |
+| Define parameters and adjust them while running | [Parameters](concepts/params.md), [tutorial step 9](example/09-options.md#94-adjusting-parameters-while-running) |
 | Define your own data types or messages | [Data types](concepts/types.md), [tutorial step 4](example/04-ekf.md#42-the-state-type-ekfstate) |
 | Share state among several blocks | [Shared resources](concepts/resources.md), [tutorial step 6](example/06-mapping.md) |
 | Store maps or other large tiled data | [Tiled maps: fw::TiledMap](concepts/tiled-map.md), [tutorial step 6](example/06-mapping.md) |

@@ -269,6 +269,32 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .toolbar .tool:disabled:hover { background: var(--glass-tool); }
 .toolbar-row { display: flex; flex-wrap: nowrap; justify-content: flex-end; align-items: center; gap: 4px; white-space: nowrap; }
 .toolbar-row:empty, .run-state:empty { display: none; }
+/* Under a line, what tells and does not do: notices and the budget (see Notice in main.tsx) */
+.toolbar-notices { align-self: stretch; padding-top: 4px; border-top: 1px solid var(--glass-edge); }
+.notice {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 1px 9px 1px 7px; font-size: 12px; line-height: 18px;
+  color: var(--notice-fg); background: color-mix(in srgb, var(--notice-fg) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--notice-fg) 45%, transparent); border-radius: 999px;
+  cursor: pointer;
+}
+.notice:hover { background: color-mix(in srgb, var(--notice-fg) 24%, transparent); }
+.notice::before { font-size: 10px; }
+.notice-error::before { content: "\2715"; }
+.notice-warning::before { content: "\26A0"; }
+.notice-info::before { content: "\25CF"; }
+.params-done::before { content: "\2713  "; color: var(--vscode-testing-iconPassed, inherit); }
+.notice-error { --notice-fg: var(--vscode-errorForeground); }
+.notice-warning { --notice-fg: var(--vscode-editorWarning-foreground); }
+.notice-info { --notice-fg: var(--vscode-editorInfo-foreground, var(--vscode-textLink-foreground)); }
+/* What the last Commit or Discard did: a line of text, not a notice; done alone it fades and goes */
+.params-result { align-self: stretch; max-width: 480px; font-size: 12px; }
+.params-result-head { display: flex; justify-content: flex-end; align-items: center; gap: 6px; padding: 0 4px; }
+.params-result-going { animation: outcome-going 4s ease-in forwards; }
+@keyframes outcome-going { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+.params-result-error { color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
+.params-result-close { padding: 0 4px; color: inherit; background: none; border: none; cursor: pointer; font-size: 14px; line-height: 1; }
+.params-result-close:hover { color: var(--vscode-errorForeground); }
 .toolbar-row > .budget, .toolbar-row > .run-state, .toolbar-row > .run-note { padding: 0 4px; }
 /* Run · real, Run · sim and Stop: one width, so that nothing beside them moves */
 .run-button { min-width: 6.5em; text-align: center; }
@@ -307,7 +333,7 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .params-tag { padding: 0 4px; font-size: 11px; font-weight: 400; border: 1px solid var(--vscode-editorWidget-border); border-radius: 3px; white-space: nowrap; }
 .params-conflict { color: var(--vscode-errorForeground); border-color: var(--vscode-errorForeground); }
 .params-never, .params-elsewhere, .params-proposal { color: var(--vscode-descriptionForeground); }
-.params-done { padding: 4px 8px; }
+.params-done { color: var(--vscode-descriptionForeground); }
 .params-result .problem { cursor: default; }
 .params-result .problem:hover { background: none; }
 .crash { display: flex; gap: 10px; padding: 4px 8px; }

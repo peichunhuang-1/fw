@@ -17,7 +17,7 @@ import {
 } from "@xyflow/react";
 import type { Connection, Edge, InternalNode, Node, NodeChange, NodeProps, OnBeforeDelete } from "@xyflow/react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, DragEvent } from "react";
+import type { CSSProperties, DragEvent, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { edgesInFocus, focusOf } from "../src/edge_focus";
 import type { EdgeFocus } from "../src/edge_focus";
@@ -1025,6 +1025,19 @@ function problemItems(p: Problem): { nodes: string[]; edges: string[] } {
   };
 }
 
+// The toolbar has two kinds of thing. Its buttons do something (Run, Build, ...); a notice tells that something is so
+// (crashes, unsaved params, problems) and opens its list. A notice is round, coloured by how bad it is and has an icon,
+// so that it does not read as a button; it is there while what it tells is so, and only then. The icon is the style's
+// (::before), so that the notice's text is what it says.
+type NoticeLevel = "error" | "warning" | "info";
+function Notice({ id, level, title, onClick, children }: { id: string; level: NoticeLevel; title?: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button id={id} className={`notice notice-${level}`} title={title} onClick={onClick}>
+      {children}
+    </button>
+  );
+}
+
 function ProblemList({ problems, go, open, toggle }: { problems: Problem[]; go: (p: Problem) => void; open: boolean; toggle: () => void }) {
   const shown = problems.filter((p) => p.severity !== "info");
   if (shown.length === 0) return null;
@@ -1033,7 +1046,7 @@ function ProblemList({ problems, go, open, toggle }: { problems: Problem[]; go: 
   const parts = [errors > 0 && `${errors} error${errors === 1 ? "" : "s"}`, warnings > 0 && `${warnings} warning${warnings === 1 ? "" : "s"}`].filter(Boolean);
   return (
     <>
-      <button id="problems-button" className={`tool${errors > 0 ? " tool-error" : " tool-warning"}`} onClick={toggle}>{parts.join(", ")}</button>
+      <Notice id="problems-button" level={errors > 0 ? "error" : "warning"} onClick={toggle}>{parts.join(", ")}</Notice>
       {open && (
         <div id="problems-list" className="problem-list">
           {shown.map((p, i) => (
@@ -1049,7 +1062,7 @@ function CrashList({ crashes, open, toggle }: { crashes: CrashRecord[]; open: bo
   if (crashes.length === 0) return null;
   return (
     <>
-      <button id="crashes-button" className="tool tool-warning" onClick={toggle}>{crashes.length} crash{crashes.length === 1 ? "" : "es"}</button>
+      <Notice id="crashes-button" level="error" onClick={toggle}>{crashes.length} crash{crashes.length === 1 ? "" : "es"}</Notice>
       {open && (
         <div id="crashes-list" className="problem-list crash-list">
           {[...crashes].reverse().map((c) => (
@@ -1072,13 +1085,27 @@ const NO_PARAMS: ParamsState = { groups: [], failure: null, result: null };
 
 const groupName = (g: PendingGroup) => `${g.scope ? `#${g.scope} ` : ""}${g.group || "(default group)"}`;
 
-function ParamsResultView({ result }: { result: ParamsResult }) {
+// What the last Commit or Discard did, under the notices: it is not a notice (nothing stays so), and not a button. Done
+// with nothing more to say, it goes by itself; an error, a refusal or a note stays until its \u00D7.
+const OUTCOME_MS = 4000;
+const outcomeStays = (r: ParamsResult) => r.error !== null || r.refused.length > 0 || r.notes.length > 0;
+function ParamsOutcome({ result, forget }: { result: ParamsResult | null; forget: () => void }) {
+  useEffect(() => {
+    if (!result || outcomeStays(result)) return;
+    const t = setTimeout(forget, OUTCOME_MS);
+    return () => clearTimeout(t);
+  }, [result]);
+  if (!result) return null;
   const verb = result.op === "commit" ? "written" : "discarded";
+  const stays = outcomeStays(result);
   return (
-    <div id="params-result" className="params-result">
-      {result.error
-        ? <div className="problem problem-error">{result.error}</div>
-        : <div className="params-done">{result.done} change{result.done === 1 ? "" : "s"} {verb}</div>}
+    <div id="params-result" className={`params-result${stays ? "" : " params-result-going"}`}>
+      <div className="params-result-head">
+        {result.error
+          ? <span className="params-result-error">{result.error}</span>
+          : <span className="params-done">{result.done} change{result.done === 1 ? "" : "s"} {verb}</span>}
+        {stays && <button id="params-result-close" className="params-result-close" title="Close" onClick={forget}>{"\u00D7"}</button>}
+      </div>
       {result.refused.map((r) => <div key={r} className="problem problem-error params-refused">{r}</div>)}
       {result.notes.map((n) => <div key={n} className="problem problem-warning params-note">{n}</div>)}
     </div>
@@ -1087,13 +1114,13 @@ function ParamsResultView({ result }: { result: ParamsResult }) {
 
 // Nothing is ticked by itself: a commit changes a file, a discard changes what runs
 function ParamsPanel({ state, open, toggle }: { state: ParamsState; open: boolean; toggle: () => void }) {
-  const { groups, failure, result } = state;
+  const { groups, failure } = state;
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     const there = new Set(groups.map(unitKey));
     setTicked((before) => ([...before].every((k) => there.has(k)) ? before : new Set([...before].filter((k) => there.has(k)))));
   }, [groups]);
-  if (groups.length === 0 && !failure && !result) return null;
+  if (groups.length === 0 && !failure) return null;
 
   const tick = (keys: string[], on: boolean) => setTicked((before) => {
     const next = new Set(before);
@@ -1111,9 +1138,9 @@ function ParamsPanel({ state, open, toggle }: { state: ParamsState; open: boolea
   const warn = failure || groups.some((g) => g.conflict);
   return (
     <>
-      <button id="params-button" className={`tool${warn ? " tool-warning" : ""}`} title="Changes that apply now and are not in the YAML files" onClick={toggle}>
+      <Notice id="params-button" level={warn ? "warning" : "info"} title="Changes that apply now and are not in the YAML files" onClick={toggle}>
         {failure ? "Unsaved params?" : `${keys} unsaved param${keys === 1 ? "" : "s"}`}
-      </button>
+      </Notice>
       {open && (
         <div id="params-list" className="problem-list params-list">
           {failure && <div id="params-failure" className="problem problem-error">{failure}</div>}
@@ -1151,7 +1178,6 @@ function ParamsPanel({ state, open, toggle }: { state: ParamsState; open: boolea
               </div>
             );
           })}
-          {result && <ParamsResultView result={result} />}
           {groups.length > 0 && (
             <div className="crash-actions">
               <button id="params-commit" className="tool" disabled={saved.length === 0} title={saved.length === 0 ? "Tick the groups to write first" : "Write the ticked groups to their files"} onClick={() => host.postMessage({ type: "commitParams", units: units(saved) })}>Commit</button>
@@ -1589,6 +1615,14 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
   const [overEdge, setOverEdge] = useState<string | null>(null);
   const [hintAt, setHintAt] = useState<{ x: number; y: number }>({ x: 0, y: 0 });  // the mouse, for the edge's hint
   const [openList, setOpenList] = useState<"problems" | "crashes" | "params" | null>(null);  // one at a time: they take the same place
+  // A list whose notice went (the last param written, the crashes cleared, the problems fixed) closes: else it would open
+  // by itself when its notice comes again
+  const noParams = params.groups.length === 0 && !params.failure;
+  const noCrashes = !run || run.crashes.length === 0;
+  const noProblems = !problems.some((p) => p.severity !== "info");
+  useEffect(() => {
+    if ((openList === "params" && noParams) || (openList === "crashes" && noCrashes) || (openList === "problems" && noProblems)) setOpenList(null);
+  }, [openList, noParams, noCrashes, noProblems]);
   const [overNode, setOverNode] = useState<string | null>(null);
   const [overPort, setOverPort] = useState<EdgeFocus | null>(null);
   const [connecting, setConnecting] = useState(false);
@@ -1965,20 +1999,11 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
         <Background />
         <GlassControls fit={focus === null ? FIT : FIT_GROUP} />
         <Panel position="top-right" className="side">
-          {/* Three rows that do not wrap, each right-aligned, what changes width at the left end of its row: switching
-              Real | Sim, a run starting or a problem coming moves nothing else */}
+          {/* Rows that do not wrap, each right-aligned, what changes width at the left end of its row. The buttons first:
+              Run's row and the edit row. Under a line, the notices, which come and go, and the budget: so that a notice
+              coming moves no button, and what tells is not read as what does. */}
           <div className="toolbar">
           {run && <div className="toolbar-row" id="toolbar-run"><RunButtons run={run} /></div>}
-          <div className="toolbar-row" id="toolbar-status">
-          {run && <CrashList crashes={run.crashes} open={openList === "crashes"} toggle={() => setOpenList(openList === "crashes" ? null : "crashes")} />}
-          <ParamsPanel state={params} open={openList === "params"} toggle={() => {
-            forgetParamsResult();  // what the panel said about the last change ends with it
-            if (openList !== "params") host.postMessage({ type: "refreshParams" });  // a file can have changed unseen: a conflict
-            setOpenList(openList === "params" ? null : "params");
-          }} />
-          <BudgetView budget={budget} />
-          <ProblemList problems={problems} go={go} open={openList === "problems"} toggle={() => setOpenList(openList === "problems" ? null : "problems")} />
-          </div>
           <div className="toolbar-row" id="toolbar-edit">
           <button id="build" className="tool" title="Build this project's package (colcon build): its output is in Output, fw build"
                   onClick={() => host.postMessage({ type: "build" })}>Build</button>
@@ -2009,6 +2034,17 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
             }, (e: unknown) => setLayoutError(`Auto layout failed: ${String(e)}`));
           }}>Auto layout</button>
           </div>
+          <div className="toolbar-row toolbar-notices" id="toolbar-status">
+          {run && <CrashList crashes={run.crashes} open={openList === "crashes"} toggle={() => setOpenList(openList === "crashes" ? null : "crashes")} />}
+          <ParamsPanel state={params} open={openList === "params"} toggle={() => {
+            forgetParamsResult();  // what the panel said about the last change ends with it
+            if (openList !== "params") host.postMessage({ type: "refreshParams" });  // a file can have changed unseen: a conflict
+            setOpenList(openList === "params" ? null : "params");
+          }} />
+          <ProblemList problems={problems} go={go} open={openList === "problems"} toggle={() => setOpenList(openList === "problems" ? null : "problems")} />
+          <BudgetView budget={budget} />
+          </div>
+          <ParamsOutcome result={params.result} forget={forgetParamsResult} />
           {layoutError && <div className="banner banner-error" id="layout-error">{layoutError}</div>}
           </div>
           {onlyBlock && <Details block={onlyBlock} />}

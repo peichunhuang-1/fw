@@ -94,7 +94,7 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 |---|---|
 | 建立一個新的 block | [範例第 3 步](example/03-first-driver.md)（driver）、[第 4 步](example/04-ekf.md)（algorithm）；指令見 [fw scaffold](reference/tools.md#fw-scaffold) |
 | 為既有的 block 加一個埠 | [範例第 6 步「讓 Ekf 接受修正」](example/06-mapping.md#64-讓-ekf-接受修正) |
-| 定義參數並在執行中調整 | [參數](concepts/params.md)、[範例第 9 步](example/09-options.md#93-執行中調整參數) |
+| 定義參數並在執行中調整 | [參數](concepts/params.md)、[範例第 9 步](example/09-options.md#94-執行中調整參數) |
 | 定義自己的資料型別或訊息 | [資料型別](concepts/types.md)、[範例第 4 步](example/04-ekf.md#42-狀態型別-ekfstate) |
 | 讓多個 block 共用一份狀態 | [共享資源](concepts/resources.md)、[範例第 6 步](example/06-mapping.md) |
 | 存放地圖或其他分塊的大型資料 | [分塊地圖：fw::TiledMap](concepts/tiled-map.md)、[範例第 6 步](example/06-mapping.md) |
