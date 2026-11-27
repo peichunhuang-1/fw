@@ -14,11 +14,16 @@ sim: { robot: rover }   # the name only: the world tells the boxes what the rove
       gps:   { driver: gps_sim }                    # the rover has no GPS: it runs as it is
       lidar: { driver: lidar_sim, sim: { cloud: lidar } }
 ...
-      wheels:  { device: WheelBus, targets: [real] }   # speed and motors too
+      wheels:  { device: WheelBus, sim: { speeds: joints, cmd: wheels } }
 ```
 
 - Under the sim target, a driver with `sim:` is swapped for a bridge, and its data comes from the world. The EKF, the mapping and the mission are unchanged.
-- `WheelBus`'s ports are `ekf_nav::WheelSpeeds` and `MotorCommand`. To bind them to the rover's `joints` and `wheels`, they must first be registered as `JointState`, with a TypeAdapter. Until then the whole drive loop (`wheels`, `speed`, `motors`) runs only on the robot, so the simulated rover does not drive.
+- `WheelBus`'s ports are `ekf_nav::WheelSpeeds` and `MotorCommand`. Both are registered as `JointState` with a TypeAdapter ([`types/wheel_speeds_ros.hpp`](../../../examples/ekf_nav/types/wheel_speeds_ros.hpp), [`types/motor_command_ros.hpp`](../../../examples/ekf_nav/types/motor_command_ros.hpp)), so they bind to the rover's `joints` and `wheels`. `SpeedPid` and `WheelMotors` run as they are, and the world's rover drives. Each adapter was first written by `fw scaffold ekf_nav/WheelSpeeds --kind adapter --to sensor_msgs/msg/JointState` (the editor's **Write a TypeAdapter…** on the refused binding does the same), then filled in:
+  - The joints are `fl, fr, rl, rr`, the rover's. A TypeAdapter cannot read the graph's parameters, so they are constants in the adapter.
+  - Left goes to `fl` and `rl`, right to `fr` and `rr`. Read back, each side is the mean of its two wheels.
+  - A brake is velocity 0 on all four.
+  - A `JointState` that lacks one of the joints throws. It is not delivered, and is counted as `malformed`.
+- `config/drive.yaml` gives `SpeedPid` its wheel radius and track (0.1 m, 0.5 m). The rover's are 0.06 m and 0.34 m, so under the sim target it drives at about 0.6 of the commanded speed. The speed loop on the wheels is closed either way. To drive it to scale, change those two values.
 - With only the robot's name, `fw check` can only check the port names; the resources and their types are checked when a box connects to the world. To check offline, give `robot:` the path to the rover's `robot.yaml`.
 
 ## Running

@@ -41,10 +41,11 @@ boxes:
   drive:
     workers: 1
     blocks:
-      # The drive loop runs on the robot only: WheelBus's types need a TypeAdapter to bind the rover's wheels
-      wheels:  { device: WheelBus, targets: [real] }
-      speed:   { algorithm: SpeedPid, targets: [real] }
-      motors:  { algorithm: WheelMotors, targets: [real] }
+      # In the world WheelBus is the rover's wheels: its speeds are read from joints, its commands go to wheels
+      # (WheelSpeeds and MotorCommand cross as sensor_msgs/JointState: types/*_ros.hpp)
+      wheels:  { device: WheelBus, sim: { speeds: joints, cmd: wheels } }
+      speed:   { algorithm: SpeedPid }
+      motors:  { algorithm: WheelMotors }
       estop:   { ros: estop_in, topics: { stop: /nav/estop } }
   io:
     workers: 1

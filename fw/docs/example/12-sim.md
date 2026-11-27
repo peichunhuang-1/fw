@@ -14,11 +14,16 @@ sim: { robot: rover }   # 只寫名字：rover 有哪些感測器，由世界告
       gps:   { driver: gps_sim }                    # rover 沒有 GPS：照原樣執行
       lidar: { driver: lidar_sim, sim: { cloud: lidar } }
 ...
-      wheels:  { device: WheelBus, targets: [real] }   # speed 與 motors 也是
+      wheels:  { device: WheelBus, sim: { speeds: joints, cmd: wheels } }
 ```
 
 - 綁了 `sim:` 的 driver 在 sim target 下換成 bridge，資料改由世界送來；EKF、建圖、任務都不變。
-- `WheelBus` 的埠是 `ekf_nav::WheelSpeeds` 與 `MotorCommand`，要先註冊成 `JointState` 並寫好 TypeAdapter，才能綁到 rover 的 `joints` 與 `wheels`。在那之前，整個控制迴圈（`wheels`、`speed`、`motors`）只在 real 執行，所以模擬裡車子不會動。
+- `WheelBus` 的埠是 `ekf_nav::WheelSpeeds` 與 `MotorCommand`。兩者都用 TypeAdapter 註冊成 `JointState`（[`types/wheel_speeds_ros.hpp`](../../examples/ekf_nav/types/wheel_speeds_ros.hpp)、[`types/motor_command_ros.hpp`](../../examples/ekf_nav/types/motor_command_ros.hpp)），所以能綁到 rover 的 `joints` 與 `wheels`。`SpeedPid` 與 `WheelMotors` 照原樣執行，世界裡的 rover 會動。這兩個 adapter 先用 `fw scaffold ekf_nav/WheelSpeeds --kind adapter --to sensor_msgs/msg/JointState` 產生（綁定被拒時，編輯器的 **Write a TypeAdapter…** 也做同樣的事），再補上內容：
+  - 關節是 rover 的 `fl, fr, rl, rr`。TypeAdapter 讀不到圖的參數，所以寫成 adapter 裡的常數。
+  - 左輪對應 `fl` 與 `rl`，右輪對應 `fr` 與 `rr`；讀回時，每一側取兩輪的平均。
+  - 煞車就是四輪速度都為 0。
+  - 缺任何一個關節的 `JointState` 會拋出例外：這筆訊息不會送進來，並計為 `malformed`。
+- `config/drive.yaml` 給 `SpeedPid` 的輪半徑與輪距是 0.1 m、0.5 m，而 rover 是 0.06 m、0.34 m，所以在 sim target 下車速大約只有指令的 0.6。輪速的回授迴圈不受影響。想讓速度符合指令，改這兩個值即可。
 - 只寫機器人名字時，`fw check` 只能檢查埠的名稱；資源和型別要等框連上世界時才檢查。想離線檢查，就把 `robot:` 改成 rover 的 `robot.yaml` 路徑。
 
 ## 執行

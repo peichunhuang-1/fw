@@ -42,5 +42,8 @@ struct Motors {
 
 }  // namespace ekf_nav
 
-FW_REGISTER_TYPE(ekf_nav::WheelSpeeds, "ekf_nav/WheelSpeeds")
-FW_REGISTER_TYPE(ekf_nav::MotorCommand, "ekf_nav/MotorCommand")
+// Across boxes and to a simulated world, both are the wheels' sensor_msgs/JointState (their TypeAdapters)
+#include "types/wheel_speeds_ros.hpp"
+#include "types/motor_command_ros.hpp"
+FW_REGISTER_TYPE(ekf_nav::WheelSpeeds, "ekf_nav/WheelSpeeds", sensor_msgs::msg::JointState)
+FW_REGISTER_TYPE(ekf_nav::MotorCommand, "ekf_nav/MotorCommand", sensor_msgs::msg::JointState)
