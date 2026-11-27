@@ -22,7 +22,7 @@
 | [9. 選項與觀察](09-options.md) | 框的選項、錄製設定、執行時的面板 | `workers`、`on_crash`、`taps:`、參數面板 |
 | [10. 錄製與重播](10-replay.md) | 回放錄製檔，以錄製檔重播與離線評估 | fw viewer、mcap driver、job 模式 |
 | [11. 控制迴圈](11-control-loop.md) | 任務的速度命令轉成輪速，固定頻率地讀回、計算、送出，並能緊急停止 | device、致動者、group |
-| [12. 在模擬裡跑](12-sim.md) | 同一張圖接到 Isaac Sim 的 rover：感測器改由世界送來 | sim target、綁定、`fw sim world` |
+| [12. 在模擬裡跑](12-sim.md) | 同一張圖接到 Isaac Sim 的 rover：感測器改由世界送來，輪子由控制迴圈推動；輪半徑等數值改由機器人提供 | robot 根目錄、`robots:`、`FW_HARDWARE` 與 `robot://`、sim target、綁定、TypeAdapter、reset、lockstep |
 
 ## 完成後的資料流
 

@@ -22,7 +22,7 @@ This tutorial starts from an empty folder and builds the complete project `ekf_n
 | [9. Options and observation](09-options.md) | Box options, recording settings, runtime panels | `workers`, `on_crash`, `taps:`, the parameter panel |
 | [10. Recording and replay](10-replay.md) | Playing back recordings, replay from a recording, offline evaluation | fw viewer, mcap drivers, job mode |
 | [11. Control loop](11-control-loop.md) | The mission's velocity command as wheel speeds, read back, computed and sent at a fixed rate, with an emergency stop | devices, actuators, groups |
-| [12. In a simulated world](12-sim.md) | The same graph on Isaac Sim's rover: the sensors come from the world | the sim target, bindings, `fw sim world` |
+| [12. In a simulated world](12-sim.md) | The same graph on Isaac Sim's rover: the sensors come from the world, the control loop turns its wheels; the wheel radius and the like come from the robot | the robots root, `robots:`, `FW_HARDWARE` and `robot://`, the sim target, bindings, TypeAdapters, reset, lockstep |
 
 ## The finished data flow
 

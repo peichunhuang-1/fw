@@ -185,7 +185,11 @@ The replay graph `nav_replay` has no `drive` box; even with one, `wheels` is not
 
 ## What next
 
-The project is now complete and identical to [`fw/examples/ekf_nav/`](../../../examples/ekf_nav/) (the example project's live graph is named `nav_live.graph.yaml`, and `step1.graph.yaml` from the end of step 5 is included as well). From here, consult as needed:
+Everything that runs on the robot is now in place: sensing, localisation, mapping, the mission and the control loop. But the example has no real robot: in every step so far fake drivers and a fake motor controller stood in for the hardware, so the control loop has only been controlling a formula.
+
+[The next step](12-sim.md) puts the same graph on a rover in Isaac Sim: the sensor data comes from the world, the commands of `motors` turn the world's wheels, and the code of the EKF, the mapping, the mission and the control loop does not change. The values that belong to the robot, such as the wheel radius and the track, also move from `config/drive.yaml` into the robot's own description.
+
+From here, consult as needed:
 
 - [Concepts](../README.md#concepts): the complete rules of each mechanism.
 - [Reference](../README.md#reference): every key of graph files, registration macros, commands and error messages.
@@ -198,4 +202,4 @@ The project is now complete and identical to [`fw/examples/ekf_nav/`](../../../e
 
 ---
 
-Previous: [10. Recording and replay](10-replay.md)　[Back to the example tutorial](README.md)
+Previous: [10. Recording and replay](10-replay.md)　Next: [12. In a simulated world](12-sim.md)
