@@ -1,4 +1,5 @@
 #include <chrono>
+#include <cmath>
 
 #include <sensor_msgs/msg/imu.hpp>
 
@@ -22,7 +23,8 @@ void imu_sim(fw::DriverContext& ctx) {
         s.angular_velocity.z = tr.w + n(rng);
         s.linear_acceleration.y = tr.v * tr.w + n(rng);
         s.linear_acceleration.z = 9.81;
-        s.orientation.w = 1;
+        s.orientation.z = std::sin(tr.yaw / 2);  // the heading, as an IMU with a compass gives it (the world's does too)
+        s.orientation.w = std::cos(tr.yaw / 2);
         ctx.emit("imu", std::move(s), stamp);
     }
 }

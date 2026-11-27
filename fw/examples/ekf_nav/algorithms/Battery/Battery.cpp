@@ -13,6 +13,8 @@ public:
         level = level_;
     }
 
+    void on_activate() { level_ = 100; }  // a simulated battery: every start (and a world that starts over) is full
+
 private:
     double level_ = 100;
 };
@@ -21,4 +23,4 @@ private:
 FW_REGISTER_ALGORITHM_CLASS(Battery,
     INPUTS(("params", ekf_nav::MissionParams, latest), ("charging", bool, latest, INIT(false))),
     OUTPUTS(("level", double)),
-    ON_PERIOD(500ms, &Battery::on_period, USES("params", "charging"), EMITS("level")));
+    ON_PERIOD(500ms, &Battery::on_period, USES("params", "charging"), EMITS("level")), ON_ACTIVATE(&Battery::on_activate));

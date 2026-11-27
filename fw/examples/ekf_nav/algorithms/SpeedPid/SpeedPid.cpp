@@ -23,6 +23,8 @@ class SpeedPid {
                            speeds.stamp());
     }
 
+    void on_activate() { int_l_ = int_r_ = 0, last_ns_ = 0; }  // every start, and a world that starts over (D6)
+
   private:
     static double wheel(double want, double now, double& integral, double dt, const ekf_nav::DriveGeometry& hw,
                         const ekf_nav::DriveParams& p) {
@@ -38,4 +40,4 @@ class SpeedPid {
 FW_REGISTER_ALGORITHM_CLASS(SpeedPid,
     INPUTS(("speeds", ekf_nav::WheelSpeeds, trigger), ("target", geometry_msgs::msg::Twist, latest),
            ("hw", ekf_nav::DriveGeometry, latest), ("params", ekf_nav::DriveParams, latest)),
-    OUTPUTS(("cmd", ekf_nav::WheelSpeeds)));
+    OUTPUTS(("cmd", ekf_nav::WheelSpeeds)), ON_ACTIVATE(&SpeedPid::on_activate));

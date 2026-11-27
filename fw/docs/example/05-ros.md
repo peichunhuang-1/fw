@@ -51,9 +51,8 @@ block 以 `SERVES` 提供一項服務。在 `algorithms/Ekf/Ekf.cpp` 加入三�
 ```cpp
     // in class Ekf, after on_period
     void on_reset(const std_srvs::srv::Trigger::Request&, fw::Responder<std_srvs::srv::Trigger> r) {
-        s_ = ekf_nav::EkfState{};
-        s_.x = 10;
-        s_.yaw = M_PI / 2;
+        s_ = ekf_nav::EkfState{};  // back to the local origin; the heading from the next IMU message
+        have_yaw_ = false;
         std_srvs::srv::Trigger::Response res;
         res.success = true;
         res.message = "ekf reset";

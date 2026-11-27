@@ -6,7 +6,7 @@ After this step, the graph has keyframes, a pose graph with its optimization, an
 
 ![What step 7 adds: kfr, pg, opt, tfm, tf and the shared resource graph, with the ekf they connect to](../../img/ui-canvas-stage7.png)
 
-The picture is the editor's canvas, showing only the blocks added in this step and the `ekf` they connect to; the connections of `ekf.last` with `state://` and `out://` are added only in [7.5](#75-placing-them-on-the-graph) and are omitted. `ekf.state` goes to both `kfr` and `tfm`. Between `pg` and `opt` there are two connections in opposite directions (`pg.problem` → `opt.problem`, `opt.result` → `pg.result`), the two crossing lines in the picture, which form a cycle. `graph` is a shared resource, set in 7.5 to be saved to `data://`; `tfm.tf` is published as `/tf` through `tf`.
+The picture is the editor's canvas, showing only the blocks added in this step and the `ekf` they connect to; the connections of `ekf.pose` with `state://` and `out://` are added only in [7.5](#75-placing-them-on-the-graph) and are omitted. `ekf.state` goes to both `kfr` and `tfm`. Between `pg` and `opt` there are two connections in opposite directions (`pg.problem` → `opt.problem`, `opt.result` → `pg.result`), the two crossing lines in the picture, which form a cycle. `graph` is a shared resource, set in 7.5 to be saved to `data://`; `tfm.tf` is published as `/tf` through `tf`.
 
 ## 7.1 Types and parameters
 
@@ -92,25 +92,15 @@ In `algorithms/io/nav_ros.cpp`, add two `#include`s and one registration:
 FW_REGISTER_TF_OUTPUT(nav_tf, INPUTS(("base", geometry_msgs::msg::TransformStamped, trigger)));
 ```
 
-## 7.4 Making Ekf remember its last position
+## 7.4 Ekf's last position, and the end of data
 
-`state://` is a file that keeps one value across runs: the last value written can be read back at the next start. Have the EKF read it at startup, and print statistics when the data ends. In `algorithms/Ekf/Ekf.cpp`:
+`state://` is a file that keeps one value across runs: the last value written is there at the next start. The EKF writes its pose there, so the project always has where the robot was when it stopped (a tool, or a person, can read it). It does not read it back: each start is a new local frame, whose origin is where the first GPS fixes are (`GpsLocal`), so the last run's coordinates do not apply. When the data ends, it prints its statistics. In `algorithms/Ekf/Ekf.cpp`:
 
 ```cpp
 #include <cstdio>                            // with the other includes
 ```
 
 ```cpp
-    // replaces on_configure
-    void on_configure(fw::Optional<const PoseWithCovarianceStamped&> last) {
-        if (last) {  // state:// from the previous run
-            s_.x = last->pose.pose.position.x;
-            s_.y = last->pose.pose.position.y;
-        } else {
-            s_.x = 10;  // where the simulated robot starts
-        }
-        s_.yaw = M_PI / 2;
-    }
     // End of data (replay): the final counts, so an evaluation can compare them with the bag
     void on_eos(EkfStatus& status) {
         ekf_nav::EkfState st;
@@ -123,13 +113,13 @@ FW_REGISTER_TF_OUTPUT(nav_tf, INPUTS(("base", geometry_msgs::msg::TransformStamp
     }
 ```
 
-Change the registration to (adding the `last` input, the `USES` of `ON_CONFIGURE`, and `ON_EOS`):
+Change the registration to (adding `ON_EOS`):
 
 ```cpp
 FW_REGISTER_ALGORITHM_CLASS(Ekf,
-    INPUTS(("params", ekf_nav::EkfParams, latest), ("last", PoseWithCovarianceStamped, latest)),
+    INPUTS(("params", ekf_nav::EkfParams, latest)),
     OUTPUTS(("state", ekf_nav::EkfState), ("pose", PoseWithCovarianceStamped), ("status", EkfStatus)),
-    ON_CONFIGURE(&Ekf::on_configure, USES("last")),
+    ON_ACTIVATE(&Ekf::on_activate),
     ON(("imu", sensor_msgs::msg::Imu, trigger), &Ekf::on_imu, USES("params"), MAX_WAIT(fw::unbounded)),
     ON(("odom", nav_msgs::msg::Odometry, trigger), &Ekf::on_odom, USES("params")),
     ON(("gps", sensor_msgs::msg::NavSatFix, trigger, QUEUE(16, drop_oldest)), &Ekf::on_gps, USES("params")),
@@ -149,7 +139,7 @@ Press **Build**.
 2. Drag `ekf_nav/PoseGraph` from the `resource` group of the palette into `est`, rename it `graph`, and connect it to `pg.graph`.
 3. Connect `kfr.params` to `config://keyframe.yaml`. `pg.params` uses the same file: choose **Connect a URI...** on it, and the list shows the URIs already in the graph; choose `config://keyframe.yaml`, and the connection goes to the existing node on the canvas.
 4. Draw connections: `ekf.state` → `kfr.state` and `tfm.state`, `kfr.kf` → `pg.kf`, `pg.problem` → `opt.problem`, `opt.result` → `pg.result`, `tfm.tf` → `tf.base`.
-5. **Files.** Choose **Connect a URI...** on `ekf.last` and enter `state://last_pose`. In the same way, connect the output `ekf.pose` to `state://last_pose` (writing) and `out://traj/live-{start}.mcap`.
+5. **Files.** Connect the output `ekf.pose` to `state://last_pose` and to `out://traj/live-{start}.mcap` (**Connect a URI...** on the output: writing).
 
 `out://` corresponds to the project's `out/` folder, and `{start}` in the file name is replaced by the start time; any output of a `.msg` type connected to an `.mcap` file is recorded. For these prefixes, see [Files and URIs](../concepts/files.md).
 
@@ -170,7 +160,6 @@ boxes:
       tf: { ros: nav_tf }
 edges:
   - config://keyframe.yaml -> [kfr.params, pg.params]
-  - state://last_pose -> ekf.last
   - ekf.state -> [deskew.pose, kfr.state, tfm.state]
   - ekf.pose -> [ros.pose, state://last_pose, out://traj/live-{start}.mcap]
   - graph -> pg.graph
@@ -192,7 +181,7 @@ Press **Run**, let it run for about a minute, then press **Stop**.
 
 - `ros2 topic echo /tf` shows the transform `map` → `base_link`.
 - After stopping, the project contains `data/graph/graph.txt`, `state/last_pose` and `out/traj/live-<time>.mcap`.
-- Run again: the EKF starts from where it stopped last time, not from `(10, 0)`.
+- Run again: the EKF starts over at the origin of its new local frame; `state/last_pose` still has where it stopped last time.
 
 ## Further reading
 

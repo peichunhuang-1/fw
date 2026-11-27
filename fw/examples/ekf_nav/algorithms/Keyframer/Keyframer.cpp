@@ -16,6 +16,10 @@ class Keyframer {
         kf = ekf_nav::KeyPose{++id_, s.x, s.y, s.yaw};
     }
 
+    // A start (or a world that starts over, D6) is a new local frame: its first state is a keyframe. Ids go on, so
+    // they stay unique in the pose graph.
+    void on_activate() { have_ = false; }
+
   private:
     bool have_ = false;
     double lx_ = 0, ly_ = 0;
@@ -25,4 +29,4 @@ class Keyframer {
 
 FW_REGISTER_ALGORITHM_CLASS(Keyframer,
     INPUTS(("state", ekf_nav::EkfState, trigger, QUEUE(4, drop_oldest)), ("params", ekf_nav::KeyframeParams, latest)),
-    OUTPUTS(("kf", ekf_nav::KeyPose, STREAM(64))));
+    OUTPUTS(("kf", ekf_nav::KeyPose, STREAM(64))), ON_ACTIVATE(&Keyframer::on_activate));

@@ -51,9 +51,8 @@ A block provides a service with `SERVES`. Add three pieces to `algorithms/Ekf/Ek
 ```cpp
     // in class Ekf, after on_period
     void on_reset(const std_srvs::srv::Trigger::Request&, fw::Responder<std_srvs::srv::Trigger> r) {
-        s_ = ekf_nav::EkfState{};
-        s_.x = 10;
-        s_.yaw = M_PI / 2;
+        s_ = ekf_nav::EkfState{};  // back to the local origin; the heading from the next IMU message
+        have_yaw_ = false;
         std_srvs::srv::Trigger::Response res;
         res.success = true;
         res.message = "ekf reset";
