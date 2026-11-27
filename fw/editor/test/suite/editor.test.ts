@@ -897,6 +897,8 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await tick("pa.yaml", "");
     await clickWhenThere(session, "#params-commit");
     await until("the result", () => text("#params-result"), (t) => t === "1 change written");
+    assert.equal(await count(session, "#params-result-close"), 0, "done alone: it goes by itself");
+    await until("gone by itself", () => count(session, "#params-result"), (n) => n === 0, 8000);
     await until("gone from the list", () => count(session, ".params-group"), (n) => n === 4);
     assert.equal(fs.readFileSync(path.join(config, "pa.yaml"), "utf8"), "a: 10  # kept\nb: 2\nc: 3\nd: 4\n");
 
@@ -905,6 +907,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await tick("pa.yaml", "stale");
     await clickWhenThere(session, "#params-commit");
     const refused = String(await until("the refusal", () => text(".params-refused")));
+    assert.equal(await count(session, "#params-result-close"), 1, "a refusal stays until its x");
     assert.ok(refused.includes("stale") && refused.includes("the file was edited meanwhile"), refused);
     await until("gains gone", () => count(session, row("pa.yaml", "gains")), (n) => n === 0);
     assert.equal(fs.readFileSync(path.join(config, "pa.yaml"), "utf8"), "a: 10  # kept\nb: 20\nc: 3\nd: 4\n");
@@ -936,8 +939,10 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await clickWhenThere(session, "#params-discard");
     await until("the last one gone", () => count(session, ".params-group"), (n) => n === 0);
     assert.equal(await text("#params-result"), "1 change discarded");
-    await session.probe({ action: "click", selector: "#params-button" });
-    await until("nothing left to show", () => count(session, "#params-button"), (n) => n === 0);
+    // Nothing unsaved: no notice that says 0, and the list it opened is closed
+    assert.equal(await count(session, "#params-button"), 0);
+    assert.equal(await count(session, "#params-list"), 0);
+    await until("nothing left to show", () => count(session, "#params-result"), (n) => n === 0, 8000);
   });
 
   test("a pending file that cannot be read says so", async () => {
@@ -1205,14 +1210,20 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     const { uri, session } = await open(TWO_BOXES);
     await until("the frames", () => count(session, ".box-frame"), (n) => n === 2);
     await until("measured", () => session.probe({ action: "rect", selector: frame("p") }) as Promise<Rect>, (r) => r.width > 100);
-    const rect = (sel: string) => session.probe({ action: "rect", selector: sel }) as Promise<Rect>;
-    const [a0, b0, c0] = await Promise.all([rect(node("a")), rect(node("b")), rect(node("c"))]);
+    // Where each node is in the graph (its transform), not on screen: the canvas may fit itself again at any time (the
+    // first manifest, its nodes measured), and with the robot node below them at another zoom, which moves every node
+    // on screen by a different amount
+    const at = async (id: string) => {
+      const m = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(String(await session.probe({ action: "attr", selector: node(id), name: "style" })));
+      return m ? { x: Number(m[1]), y: Number(m[2]) } : { x: NaN, y: NaN };
+    };
+    const [a0, b0, c0] = await Promise.all([at("a"), at("b"), at("c")]);
     await session.probe({ action: "dragBy", from: `${frame("p")} .box-threads`, dx: 40, dy: -30 });
     // Both read at once, and again until they agree: a and b need not be drawn in the same frame
-    await until("a and b moved together", () => Promise.all([rect(node("a")), rect(node("b"))]), ([a1, b1]) =>
+    await until("a and b moved together", () => Promise.all([at("a"), at("b")]), ([a1, b1]) =>
       Math.abs(a1.x - a0.x) > 5 && Math.abs((a1.x - a0.x) - (b1.x - b0.x)) < 1 && Math.abs((a1.y - a0.y) - (b1.y - b0.y)) < 1);
-    const c1 = await rect(node("c"));
-    assert.equal(c1.x, c0.x, "the other box stays");
+    const c1 = await at("c");
+    assert.deepEqual(c1, c0, "the other box stays");
     await settled();
     assert.equal(await textOf(uri), TWO_BOXES);
     const saved = await until("the layout", () => fs.existsSync(layoutOf(uri)) && JSON.parse(fs.readFileSync(layoutOf(uri), "utf8")));
@@ -1706,6 +1717,9 @@ edges:
       };
     };
     session.pickKind = async () => "algorithm";
+    // Placed where the canvas's middle was; with the robot node below the box (every graph has one), the middle may be
+    // outside it, and then the box is asked for
+    session.pickBox = async () => "main";
     const offered: string[] = [];
     session.confirmBuild = async (m) => { offered.push(m); return "Build now"; };
     const xml = path.join(root, "package.xml");

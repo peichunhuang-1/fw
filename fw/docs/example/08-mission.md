@@ -272,7 +272,7 @@ FW_PARAMS(ekf_nav::ChaosParams, FIELD(crash_after_s, DEFAULT(0.0), RANGE(0, 1000
 
 到這裡，專案的 block 全部完成。完整的圖如下：
 
-![完整的 nav 圖：4 個框、19 個 block、2 個共享資源](../img/ui-canvas-full.png)
+![完整的 nav 圖：4 個框、20 個 block、2 個共享資源](../img/ui-canvas-full.png)
 
 ## 延伸閱讀
 

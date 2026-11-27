@@ -272,7 +272,7 @@ Press **Run**. All four boxes show `active`.
 
 All of the project's blocks are now complete. The complete graph:
 
-![The complete nav graph: 4 boxes, 19 blocks, 2 shared resources](../../img/ui-canvas-full.png)
+![The complete nav graph: 4 boxes, 20 blocks, 2 shared resources](../../img/ui-canvas-full.png)
 
 ## Further reading
 
