@@ -82,6 +82,14 @@ truth: [base_link]                 # 可以取得 ground truth 的 link
 ```
 - **A**：讀這份檔案，在 Isaac 裡放機器人並建好 OmniGraph。
 - **fw 編輯器**：用 open file 讀這份檔案，列出可以綁定的感測器。
+- **硬體參數 `hardware:`**（D10，**待使用者同意**）：robot.yaml 加一段由機器人作者命名的硬體參數，每項有值、單位、說明：
+  ```yaml
+  hardware:
+    wheel_radius: { value: 0.06, unit: m, doc: "wheel radius, to the tread" }
+    track:        { value: 340,  unit: mm, doc: "between the wheels' contact points" }
+  ```
+  值可以是數字、bool、字串或數字的 list；數字一定要有單位（單位表見 D10）。fw_sim 匯入時與 `fw check` 都驗證：缺單位、不認得的單位、型別不對都是錯誤。
+- **robot repo 掛在固定位置**（D10，待同意）：robot repo 通常在 fw 專案外。fw 的 dev container 與 fw_sim 都把它唯讀掛在 `/robots/<name>`（`<name>` 是 robot.yaml 的 `name:`），兩邊看到同一個路徑。fw 不會寫入 robot repo。
 
 ### D3. namespace 與多台機器人
 - A 匯入機器人時替每個**實例**取一個 namespace（`r1`、`r2`），同一份 `robot.yaml` 可以有多個實例。A 會持續發布 `/fw_sim/world`（latched JSON），內容是每個實例的 namespace、它用的 robot.yaml、各感測器的 topic，以及 `proto` 版本。
@@ -113,6 +121,7 @@ boxes:
 - 被抽換的 block，它的每個輸出與每個 trigger 輸入（寫通道）都必須綁定，否則是錯誤並列出沒綁的埠（2026-11-26 改：原本只給 note，但模擬時悄悄沒有回授很容易出錯）。latest 輸入（參數）bridge 不使用，接到它們的連線在 sim 下拿掉。
 - `targets: [sim]` 表示只在 sim 存在。這種 block 沒有原本的 block 可抄埠，所以它的埠就是 `sim:` 的鍵，型別取世界資源的 msg 型別（例如 `nav_msgs/msg/Odometry`）。target 不符時，block 和它的連線都不載入。
 - 頂層的 `sim.robot` 是 robot.yaml 的路徑，離線時（`fw check`、編輯器）用它檢查綁定；線上時以 `/fw_sim/world` 為準。
+- **頂層 `robot:`**（D10，待同意）：`robot: { name: rover, path: /robots/rover }` 說明這張圖跑在哪台機器人上，**兩個 target 共用**。`path` 是 robot repo 的資料夾（內含 robot.yaml）。有 `robot:` 時，`sim:` 只寫世界的設定（`instance`、`mode`），機器人取自 `robot:`。原本的 `sim: { robot: <名字或路徑> }` 照舊可用；兩者都寫時名字必須相同。硬體參數（`robot://hardware`）在 real 下讀 `path` 的 robot.yaml，在 sim 下取自世界（D8）；沒有 `path` 的圖在 real 下不能使用硬體參數（錯誤）。
 
 **型別：用 TypeAdapter 轉換**
 - bridge 在世界那一端用的是該埠型別的 `.msg` 形式（`TypeInfo::wire`）。埠型別本身就是 msg，或用 `FW_REGISTER_TYPE(T, id, Msg)` 加 `rclcpp::TypeAdapter<T, Msg>` 對應到 msg，都可以。
@@ -204,13 +213,61 @@ lossless 現有的實作不改；兩者共用新的 step barrier。
 
   任何一項不符就報錯，並說明原因，例如「A 的世界沒開、ROS_DOMAIN_ID 不同、實例 r2 不存在（現有 r1）」。現有的 `check_clock`（`container.cpp:4893`）在 sim target 下改成啟動錯誤。
 - ROS 版本固定 Humble：Isaac 必須用內建的 Humble 函式庫，這點寫進 hello 檢查。
+- **硬體參數**（D10，待同意）：`/fw_sim/world` 的每個 instance 多帶 `hardware`（照 robot.yaml 的 `hardware:`：名字 → `{value, unit, doc}`）與 `robot_dir`（世界掛載 robot repo 的路徑，例如 `/robots/rover`）。協定 minor 版本加一，欄位是新增的，舊的一方忽略它。框連上世界時，sim target 的 `robot://hardware` 取自這裡；圖也有 `robot.path` 時兩邊逐項比對，值或單位不同就是啟動錯誤（列出哪一項、兩邊各是什麼）。
 
 ### D9. 編輯器（依照 memory：新功能要有編輯器的建立流程）
 - **world 節點**：頂層 `sim:` 在畫布上是一個 world 節點，列出世界廣告的感測器與致動器。線上時讀 `/fw_sim/world`，離線時讀 `sim.robot` 指的 robot.yaml。節點上有 **Open robot…**（選 robot.yaml）與 instance 的下拉選單。
 - **target 切換**：圖的分頁標題列加 real / sim 切換。切到 sim 時，有 `sim:` 的 block 標上 sim 記號，並畫出從它的埠到 world 節點資源的綁定線；`targets: [sim]` 的 block 只在 sim 顯示（在 real 上淡色）。
 - **綁定**：在 sim 下從 block 的埠拖到 world 節點的資源，就寫入 `sim:`；種類、方向或型別不符時不能放下，並說明原因（例如缺 TypeAdapter）。block 詳情面板也有 **Sim binding** 一欄可以挑。
 - **New block** 可以從 world 節點的一個資源直接建立 `targets: [sim]` 的 block（例如 ground truth）。
+- **robot 節點**（D10，待同意）：world 節點改為 **robot 節點**，兩個 target 下都在畫布上。它有一個 **hardware** 輸出埠（兩個 target 都可用），以及感測器、致動器、truth 這些資源（只在 sim 下可綁定，real 下淡色）。從 hardware 埠拖到 block 的 FW_HARDWARE 輸入，就寫入 `robot://hardware -> block.port`；同名欄位自動對上，不必再點。對不上的欄位列在線的提示裡，第一階段在 YAML 寫 block 的 `hardware:` 對應，第二階段才有表單。不是 FW_HARDWARE 的輸入不能放下並說明原因；FW_HARDWARE 的輸入也只接受 hardware 埠。
+- **把機器人帶進圖**（D10，待同意）：(a) **New block → from the world**：世界已經有這台機器人時，順便寫入 `robot: { name, path }`（`path` 取自世界的 `robot_dir`，本機也有這個資料夾時）。(b) **Add robot…**：不需要世界，列出 `/robots/*` 裡有 robot.yaml 的資料夾，選一個就寫入 `robot:`。(c) **Mount a robot repo…**：問主機上的資料夾路徑與名字，在 `.devcontainer/devcontainer.json` 的 `mounts` 加一行唯讀的 bind mount 到 `/robots/<name>`，然後提議 Rebuild Container。終端機有同樣的 `fw robot mount <host path> [--name <name>]`。`fw new` 的 devcontainer.json 附上 `mounts` 的範例註解。
 - **block 存在於哪個 target**（2026-11-27 使用者同意）：有頂層 `sim:` 的圖裡，block 的型別列上有一個切換鈕，點一下依序換成 Both → Real only → Sim only → Both，並寫入（或拿掉）它的 `targets:`。只存在於世界、沒有種類的 block 不顯示這個鈕。
+
+### D10. 硬體參數由機器人定義，fw 只接收（**草案，待使用者同意**，2026-11-27）
+原則：硬體屬於機器人，不屬於 fw 的演算法。值只寫在 robot repo 的 robot.yaml（D2），fw 從那裡接收；fw 這一端寫硬體值的路都要擋掉。
+
+**演算法這一端**
+```cpp
+struct DriveGeometry { double wheel_radius; double track; };
+FW_HARDWARE(ekf_nav::DriveGeometry,
+            FIELD(wheel_radius, UNIT("m"), DESC("wheel radius")),
+            FIELD(track, UNIT("m"), DESC("between the wheels")))
+```
+- 一個 FW_HARDWARE 結構當 block 的 latest 輸入（例如 `hw`）。欄位名字是演算法自己的用語。
+- 欄位不能有 `DEFAULT`（編譯錯誤）；數字欄位一定要有 `UNIT`（編譯錯誤）。沒有 `RANGE`、`GROUP`、`PERSIST`。
+
+**圖這一端**
+```yaml
+robot: { name: rover, path: /robots/rover }
+boxes:
+  drive:
+    blocks:
+      speed: { algorithm: SpeedPid, hardware: { max_speed: max_wheel } }   # 只寫名字不同的欄位
+edges:
+  - robot://hardware -> [speed.hw, motors.hw]
+```
+- 欄位的值依序找：block 的 `hardware:` 對應到的機器人項目，否則同名的項目。同名不需要任何設定。
+- 單位：機器人項目的單位必須能換算成欄位的單位，fw 換算（340 mm → 0.34 m）。單位表：長度 m、cm、mm；角度 rad、deg；時間 s、ms；質量 kg；速度 m/s；角速度 rad/s、rpm；力 N；力矩 N*m；電流 A；電壓 V；頻率 Hz；無單位 1。表外的單位是錯誤。
+- 來源：real 下讀 `robot.path` 的 robot.yaml；sim 下取自世界的 `instances[].hardware`（D8）。
+
+**硬規則**（`fw check`、啟動、編輯器的拖曳都檢查，一律是錯誤）
+1. FW_HARDWARE 的輸入只能接 `robot://hardware`；接 `config://`、字面值、別的檔案的片段、或其他 block 的輸出都是錯誤，並說明原因。
+2. 每個欄位都要找得到值；找不到時列出欄位、機器人，以及機器人最接近的幾個名字。
+3. 單位必須相同或可換算。
+4. 唯讀：`fw params set`、`commit` 與 proposal 寫到 `robot://` 都拒絕。
+5. robot.yaml 的 `hardware:` 依 D2 驗證。
+
+**擋不住的**（照實寫進文件）：在一般的 FW_PARAMS 裡宣告 `wheel_radius` 再從 `config://` 給值，或在 C++ 裡寫常數。fw 無法判斷一個數字是不是硬體；這靠 review 與文件（`fw new` 寫的 skill 也寫上這條規則）。使用者決定不做名稱比對的警告（2026-11-27）。
+
+**第一階段**
+- robot.yaml 的 `hardware:` 與驗證；`robot:`；`robot://hardware`；FW_HARDWARE、`UNIT`、manifest；欄位對應、單位換算、硬規則 1–5；協定的 `instances[].hardware`、`robot_dir` 與連線時的比對。
+- 編輯器：robot 節點與 hardware 埠、拖曳寫入連線、拒絕的原因、Add robot…、Mount a robot repo…、New block from the world 帶入 `robot:`；欄位對應先寫 YAML。`fw robot mount`；`fw new` 的 mounts 範例。
+- ekf_nav：`DriveParams` 拆成 `DriveGeometry`（FW_HARDWARE：wheel_radius、track、max_speed）與增益（照舊 `config://drive.yaml`）；rover 的 robot.yaml（fw 的 fixture 與 fw_sim 的 examples/rover）加 `hardware:`；nav_live 接 `robot://hardware`。測試套件的 `GoAhead` 改用 FW_HARDWARE，s5–s7 照接。
+- 文件（中英）。
+- 估計：fw 約 7.5 天（FW_HARDWARE 與 manifest 1、圖與解析與換算 2、協定與比對 0.5、編輯器 2、mount 與 fw new 0.5、ekf_nav 與 GoAhead 與 smoke 1、文件 0.5）；fw_sim 約 1 天。
+
+**第二階段**：New block 勾選要用的硬體項目並產生 FW_HARDWARE 結構；欄位對應的表單（下拉選單只列單位相容的項目）。約 1.5 天。
 
 ---
 
