@@ -141,6 +141,7 @@ int usage() {
                  "                    the graph may run in it; starts nothing)\n"
                  "       fw new <name> [--path <dir>]\n"
                  "       fw docs [--path]                         (the documentation of this fw version)\n"
+                 "       fw robots root [<host folder>] [--root <project>]   (the robot repositories, at /robots in the dev container)\n"
                  "       fw skill [--update [--root <project>]]   (the Claude Code skill; --update writes it to the project)\n"
                  "       fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condition\n"
                  "                   [--input <port>[=<type>][:trigger|latest|sync]]... [--output <port>[=<type>][:device]]...\n"
@@ -806,6 +807,9 @@ const char* kDevContainerJson = R"({
     "--cap-add=SYS_NICE",
     "--ulimit=rtprio=99"
   ],
+  // The robots root (plan isaac-sim D10): every robot repository, each in a folder named as its robot.yaml name, read
+  // at /robots. Set it with fw robots root <host folder> (then Rebuild Container).
+  // "mounts": ["source=${localEnv:HOME}/robots,target=/robots,type=bind,readonly"],
   "customizations": { "vscode": { "extensions": ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix", "anthropic.claude-code"] } }
 }
 )";
@@ -2926,6 +2930,84 @@ int docs(int argc, char** argv) {
 // fw skill: the Claude Code skill of this fw version; --update writes it to the project's .claude/skills/fw/SKILL.md,
 // as fw new did, so a project made with an older fw gets this version's. The file belongs to fw: what a project adds
 // for Claude goes in its CLAUDE.md.
+// ---- fw robots root (plan isaac-sim D10): the host folder of the robot repositories, at /robots ----
+// The project's .devcontainer/devcontainer.json gets (or changes) its one mount of that folder; the container sees it
+// after a Rebuild Container.
+int robots(int argc, char** argv) {
+    if (argc < 1 || std::strcmp(argv[0], "root") != 0) {
+        std::fprintf(stderr, "usage: fw robots root [<host folder>] [--root <project>]   (no folder: shows the one set)\n");
+        return 2;
+    }
+    std::string host, root;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--root" && i + 1 < argc) root = argv[++i];
+        else if (host.empty() && !a.empty() && a[0] != '-') host = a;
+        else return usage();
+    }
+    root = root.empty() ? project_root_from(fs::current_path()) : project_root_from(root);
+    if (root.empty()) {
+        std::fprintf(stderr, "fw robots root: no package.xml in this folder or above; run it in the project or give --root\n");
+        return 1;
+    }
+    const fs::path file = fs::path(root) / ".devcontainer" / "devcontainer.json";
+    std::string text;
+    {
+        std::ifstream in(file, std::ios::binary);
+        if (!in) {
+            std::fprintf(stderr, "fw robots root: %s cannot be read (fw new writes it)\n", file.string().c_str());
+            return 1;
+        }
+        std::stringstream ss;
+        ss << in.rdbuf();
+        text = ss.str();
+    }
+    // The line of the mount at /robots, written or commented out
+    std::vector<std::string> lines;
+    {
+        std::stringstream ss(text);
+        for (std::string l; std::getline(ss, l);) lines.push_back(l);
+    }
+    std::size_t at = lines.size();
+    for (std::size_t i = 0; i < lines.size(); ++i)
+        if (lines[i].find("target=/robots,") != std::string::npos || lines[i].find("target=/robots\"") != std::string::npos) at = i;
+    if (host.empty()) {
+        if (at == lines.size() || lines[at].find_first_not_of(" \t") == lines[at].find("//")) {
+            std::printf("no robots root is set in %s; fw robots root <host folder> sets it\n", file.string().c_str());
+            return 0;
+        }
+        const auto a = lines[at].find("source="), b = lines[at].find(",target=");
+        std::printf("%s\n", lines[at].substr(a + 7, b - a - 7).c_str());
+        return 0;
+    }
+    if (host.find_first_of(",\"") != std::string::npos) {
+        std::fprintf(stderr, "fw robots root: the folder's path cannot contain ',' or '\"' (a mount is written source=...,target=...)\n");
+        return 1;
+    }
+    const std::string mount = "source=" + host + ",target=/robots,type=bind,readonly";
+    if (at < lines.size()) {
+        const std::string indent = lines[at].substr(0, lines[at].find_first_not_of(" \t"));
+        const bool own_line = lines[at].find("\"mounts\"") == std::string::npos;  // an item of a mounts list of its own
+        lines[at] = own_line ? indent + "\"" + mount + "\"" + (lines[at].find_last_of(',') > lines[at].find("readonly") ? "," : "")
+                             : indent + "\"mounts\": [\"" + mount + "\"],";
+    } else {  // not the file fw new writes: said, not guessed
+        std::fprintf(stderr, "fw robots root: %s has no mount at /robots to set; add this to it (a key of the top object):\n"
+                             "  \"mounts\": [\"%s\"],\n", file.string().c_str(), mount.c_str());
+        return 1;
+    }
+    std::string out;
+    for (const auto& l : lines) out += l + "\n";
+    std::ofstream o(file, std::ios::binary | std::ios::trunc);
+    if (!(o << out).flush()) {
+        std::fprintf(stderr, "fw robots root: cannot write %s\n", file.string().c_str());
+        return 1;
+    }
+    std::printf("fw robots root: %s is mounted at /robots after Rebuild Container (%s)\n", host.c_str(), file.string().c_str());
+    if (!fs::is_directory(host))
+        std::printf("fw robots root: %s is not a folder here: it is the host's path; check it on the host\n", host.c_str());
+    return 0;
+}
+
 int skill(int argc, char** argv) {
     bool update = false;
     std::string root;
@@ -3093,6 +3175,7 @@ int main(int argc, char** argv) {
     if (std::strcmp(argv[1], "new") == 0) return new_project(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "docs") == 0) return docs(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "skill") == 0) return skill(argc - 2, argv + 2);
+    if (std::strcmp(argv[1], "robots") == 0) return robots(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "scaffold") == 0) return scaffold(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "types") == 0) return types(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "params") == 0) return params(argc - 2, argv + 2);
