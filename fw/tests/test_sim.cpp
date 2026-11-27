@@ -20,6 +20,7 @@
 #include "fw/fw.hpp"
 #include "fw/graph_file.hpp"
 #include "fw/robot_file.hpp"
+#include "fw/robot_hardware.hpp"
 
 using namespace std::chrono_literals;
 namespace fs = std::filesystem;
@@ -84,6 +85,28 @@ FW_REGISTER_DRIVER(imu_drv, OUTPUTS(("imu", int)));
 FW_REGISTER_ALGORITHM(inc, INPUTS(("x", int, trigger)), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(mix, INPUTS(("x", int, trigger), ("k", int, latest)), OUTPUTS(("y", int)));
 
+// Hardware (plan isaac-sim D10): what an algorithm needs of the robot, in its own names and units
+struct Geom {
+    double wheel_radius = 0;
+    double track = 0;
+    double max_speed = 0;
+    std::vector<double> offsets;
+    bool mirrored = false;
+    std::string model;
+};
+FW_HARDWARE(Geom, FIELD(wheel_radius, UNIT("m"), DESC("wheel radius")), FIELD(track, UNIT("m")), FIELD(max_speed, UNIT("rad/s")),
+            FIELD(offsets, UNIT("rad")), FIELD(mirrored), FIELD(model))
+namespace {
+std::mutex geom_mu;
+Geom last_geom;
+void use_geom(const int& x, const Geom& g, int& y) {
+    std::lock_guard<std::mutex> lk(geom_mu);
+    last_geom = g;
+    y = x;
+}
+}  // namespace
+FW_REGISTER_ALGORITHM(use_geom, INPUTS(("x", int, trigger), ("hw", Geom, latest)), OUTPUTS(("y", int)));
+
 namespace {
 
 void int_to_cdr(const void* p, const fw::Time*, fw::WireCodec::Sink s, void* ctx) {
@@ -144,6 +167,10 @@ public:
     fw::Time now() const override { return fw::Time{t.load()}; }
     std::atomic<std::int64_t> t{1000};
 };
+
+bool has_quiet(const std::vector<std::string>& v, const std::string& part) {
+    return std::any_of(v.begin(), v.end(), [&](const std::string& s) { return s.find(part) != std::string::npos; });
+}
 
 bool has(const std::vector<std::string>& v, const std::string& part) {
     for (const auto& s : v)
@@ -704,6 +731,132 @@ boxes:
         CHECK(has(r.errors, "sim instance is the world's name for the robot, of a-z, 0-9 and _"));
         CHECK(has(r.errors, "sim needs the robot it drives (robot: <its name in the world>, or <path to robot.yaml>)"));
     }
+}
+
+namespace {
+const char* kHardware = R"(  wheel_radius: { value: 60, unit: mm, doc: "to the tread" }
+  track:        { value: 0.34, unit: m }
+  max_wheel:    { value: 30, unit: rad/s }
+  offsets:      { value: [0, 90, 180], unit: deg }
+  mirrored:     { value: true }
+  model:        { value: "R-2" }
+)";
+}  // namespace
+
+TEST_CASE(robot_file_hardware) {
+    const auto r = fw::parse_robot_text(std::string("fw_robot: 1\nname: rover\nhardware:\n") + kHardware, "robot.yaml");
+    CHECK(r.errors.empty());
+    if (!r.robot) return;
+    const auto& h = r.robot->hardware;
+    CHECK(h.size() == 6);
+    CHECK(h.at("wheel_radius").numbers == std::vector<double>{60} && h.at("wheel_radius").unit == "mm" && h.at("wheel_radius").doc == "to the tread");
+    CHECK(h.at("offsets").kind == fw::HardwareEntry::Kind::numbers && h.at("offsets").numbers.size() == 3);
+    CHECK(h.at("mirrored").kind == fw::HardwareEntry::Kind::boolean && h.at("mirrored").boolean);
+    CHECK(h.at("model").kind == fw::HardwareEntry::Kind::string && h.at("model").string == "R-2");
+    const auto bad = fw::parse_robot_text("fw_robot: 1\nname: rover\nhardware:\n  a: { value: 1 }\n  b: { value: true, unit: m }\n"
+                                          "  c: { value: 2, unit: furlong }\n  9d: { value: 1, unit: m }\n  e: { value: [1, x], unit: m }\n"
+                                          "  f: { unit: m }\n  g: { value: 1, unit: m, size: 3 }\n  h: { value: 1, unit: 1 }\n", "robot.yaml");
+    CHECK(!bad.robot);
+    CHECK(has(bad.errors, "hardware 'a': a number names its unit, e.g. unit: m"));
+    CHECK(has(bad.errors, "hardware 'b': a bool has no unit"));
+    CHECK(has(bad.errors, "hardware 'c': unknown unit 'furlong'"));
+    CHECK(has(bad.errors, "hardware '9d': a name uses letters, digits and _"));
+    CHECK(has(bad.errors, "hardware 'e': a list's items are numbers"));
+    CHECK(has(bad.errors, "hardware 'f' needs its value"));
+    CHECK(has(bad.errors, "hardware 'g': unknown key 'size' (value, unit, doc)"));
+    CHECK(!has_quiet(bad.errors, "hardware 'h'"));  // unit: 1 is the unit "1"
+    // gps: a sensor kind of its own
+    const auto gps = fw::parse_robot_text("fw_robot: 1\nname: r\nsensors:\n  gps: { kind: gps, frame: gps_link, rate: 5 }\n", "robot.yaml");
+    CHECK(gps.robot && gps.robot->resources.at("gps").type == "sensor_msgs/msg/NavSatFix");
+}
+
+TEST_CASE(hardware_fills_a_structure_field_by_field) {
+    const auto r = fw::parse_robot_text(std::string("fw_robot: 1\nname: rover\nhardware:\n") + kHardware, "robot.yaml");
+    if (!r.robot) return;
+    const auto& schema = fw::params_schema<Geom>();
+    CHECK(schema.hardware && schema.fields[0].unit == "m");
+    std::vector<std::string> errors;
+    auto v = fw::hardware_value(schema, r.robot->hardware, {{"max_speed", "max_wheel"}}, "g.hw", "rover", errors);
+    CHECK(v && errors.empty());
+    if (!v) return has(errors, ""), void();
+    const Geom& g = *static_cast<const Geom*>(v.get());
+    CHECK(g.wheel_radius == 0.06 && g.track == 0.34 && g.max_speed == 30 && g.mirrored && g.model == "R-2");
+    CHECK(g.offsets.size() == 3 && std::abs(g.offsets[1] - 1.5707963267948966) < 1e-12);
+    // The name the field has, when the robot's is another: told, with the closest
+    errors.clear();
+    CHECK(!fw::hardware_value(schema, r.robot->hardware, {}, "g.hw", "rover", errors));
+    CHECK(has(errors, "g.hw: Geom.max_speed: robot 'rover' has no 'max_speed' (closest: max_wheel); map it: <block>: { hardware: { max_speed: <entry> } }"));
+    errors.clear();
+    CHECK(!fw::hardware_value(schema, r.robot->hardware, {{"max_speed", "max_whel"}, {"maxspeed", "x"}}, "g.hw", "rover", errors));
+    CHECK(has(errors, "g.hw: hardware: max_speed: robot 'rover' has no 'max_whel' (closest: max_wheel)"));
+    CHECK(has(errors, "g.hw: hardware: 'maxspeed' is no field of Geom (did you mean 'max_speed'?)"));
+    // Units of another dimension, and types that do not fit
+    auto hw = r.robot->hardware;
+    hw["track"].unit = "kg";
+    hw["model"] = hw["mirrored"];
+    errors.clear();
+    CHECK(!fw::hardware_value(schema, hw, {{"max_speed", "max_wheel"}}, "g.hw", "rover", errors));
+    CHECK(has(errors, "g.hw: Geom.track: robot 'rover' has 'track' in kg; the field is in m (kg is a mass, m a length)"));
+    CHECK(has(errors, "g.hw: Geom.model is string, and robot 'rover' has 'model' = true"));
+    // The world's and the file's, entry by entry
+    CHECK(fw::hardware_differences(r.robot->hardware, r.robot->hardware).empty());
+    CHECK(has(fw::hardware_differences(r.robot->hardware, hw), "'track' is 0.34 m in the file, 0.34 kg in the world"));
+}
+
+TEST_CASE(hardware_in_a_graph_and_its_hard_rules) {
+    Project p;
+    p.robot(std::string("fw_robot: 1\nname: rover\nhardware:\n") + kHardware);
+    std::ofstream(p.root / "proj" / "package.xml") << "<package><name>proj</name></package>";
+    fs::create_directories(p.root / "proj" / "config");
+    std::ofstream(p.root / "proj" / "config" / "x.yaml") << "wheel_radius: 0.1\n";
+    auto errors = [&](const std::string& body) {
+        const auto r = p.graph(body);
+        if (!r.graph) return r.errors;
+        auto e = fw::Container(r.graph->spec).validate().errors;
+        e.insert(e.begin(), r.errors.begin(), r.errors.end());
+        return e;
+    };
+    const std::string robots = "robots:\n  rover: { kind: rover, path: ../../rover }\n";
+    const std::string block = "boxes:\n  b:\n    blocks:\n      src: { algorithm: inc }\n      g:   { algorithm: use_geom, hardware: { max_speed: max_wheel } }\n";
+    {
+        const auto r = p.graph(robots + block + "edges:\n  - src.y -> g.x\n  - robot://rover/hardware -> g.hw\n");
+        CHECK(r.errors.empty() && r.graph);
+        if (!r.graph) return has(r.errors, ""), void();
+        CHECK(r.graph->spec.robots.size() == 1 && r.graph->spec.robots[0].file == (p.root / "rover" / "robot.yaml").string());
+        CHECK(!r.graph->spec.sim);  // robots: alone is no sim target
+        fw::Container c(r.graph->spec);
+        const auto v = c.validate();
+        CHECK(v.ok());
+        if (!v.ok()) has(v.errors, "");
+        CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+        {
+            std::lock_guard<std::mutex> lk(geom_mu);
+            CHECK(last_geom.wheel_radius == 0);  // the block has not run: its value comes with its first trigger
+        }
+        c.deactivate();
+    }
+    CHECK(has(errors(robots + block + "edges:\n  - src.y -> g.x\n  - config://x.yaml -> g.hw\n"),
+              "'hw' is hardware (FW_HARDWARE Geom): it takes only robot://<robot>/hardware, not config://"));
+    CHECK(has(errors(robots + block + "edges:\n  - src.y -> g.x\n  - src.y -> g.hw\n"), "does not match input type Geom"));
+    CHECK(has(errors(robots + block + "edges:\n  - src.y -> g.x\n"),
+              "hardware port 'g.hw' is not connected; its values are the robot's: connect robot://<robot>/hardware"));
+    CHECK(has(errors(robots + block + "edges:\n  - src.y -> g.x\n  - robot://nobody/hardware -> g.hw\n"),
+              "the graph has no robot 'nobody' (robots: rover)"));
+    CHECK(has(errors(robots + block + "edges:\n  - src.y -> g.x\n  - robot://rover/params -> g.hw\n"),
+              "a robot's hardware is robot://<robot>/hardware"));
+    CHECK(has(errors(robots + block + "edges:\n  - src.y -> g.x\n  - robot://rover/hardware -> g.hw\n  - g.y -> robot://rover/hardware\n"),
+              "robot:// is read-only: a robot's hardware is written in its robot.yaml"));
+    CHECK(has(errors(robots + "boxes:\n  b:\n    blocks:\n      src: { algorithm: inc }\n      g:   { algorithm: use_geom }\n"
+                     "edges:\n  - src.y -> g.x\n  - robot://rover/hardware -> g.hw\n"),
+              "robot 'rover' has no 'max_speed' (closest: max_wheel)"));
+    CHECK(has(errors(robots + "boxes:\n  b:\n    blocks:\n      g: { algorithm: inc, hardware: { a: b } }\n"),
+              "block 'g' has hardware: (a), and no FW_HARDWARE input to fill"));
+    CHECK(has(errors("robots:\n  rover: { kind: rover, path: ../../rover }\n  second: { kind: rover }\n" + block),
+              "robot 'second': multi-robot is not supported yet; a graph has one robot (robots: rover)"));
+    CHECK(has(errors("robots:\n  rover: { kind: crawler, path: ../../rover }\n" + block), "kind is crawler, and "));
+    // Named only: the real target has no file to read it from
+    CHECK(has(errors("robots:\n  rover: { kind: rover }\n" + block + "edges:\n  - src.y -> g.x\n  - robot://rover/hardware -> g.hw\n"),
+              "the robot is named only (no robots: path): under the real target its hardware is read from its robot.yaml"));
 }
 
 int main() { return fwtest::run_all(); }

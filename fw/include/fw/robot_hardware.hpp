@@ -1,0 +1,39 @@
+#pragma once
+
+// robot://<robot>/hardware (plan isaac-sim D10): the robot's hardware parameters into a FW_HARDWARE port. The values
+// are robot.yaml's hardware: (the real target: the file of the graph's robots: path; the sim target: what the world
+// sent), filled in field by field (the block's hardware: names a field's entry, else the entry of the field's name)
+// and converted to each field's UNIT. One instance per port it feeds; read-only.
+
+#include <map>
+#include <string>
+
+#include "fw/container.hpp"
+
+namespace fw {
+
+// Registers the built-in robot:// source (reading a graph file does it, with config://). Calling it again does nothing.
+void register_robot_source();
+
+// Under the sim target: the hardware the world sent for the graph's robot `robot` (its robots: name), when the box
+// connects. Until then, and under the real target, a robot's hardware is its robot.yaml's.
+void set_world_hardware(const std::string& robot, Hardware hardware);
+void clear_world_hardware();
+
+// The fragment of a robot:// instance for one port: "<block>/<port>" and, when its hardware: names some fields,
+// "?field=entry,..." (sorted)
+inline std::string robot_fragment(const std::string& block, const std::string& port, const std::map<std::string, std::string>& map) {
+    std::string f = block + "/" + port, m;
+    for (const auto& [field, entry] : map) m += (m.empty() ? "" : ",") + field + "=" + entry;
+    return m.empty() ? f : f + "?" + m;
+}
+
+// The value of a FW_HARDWARE structure from a robot's hardware, or null with every problem in `errors`. what names
+// the port ("speed.hw"), robot the robot ("rover").
+std::shared_ptr<void> hardware_value(const ParamsSchema& schema, const Hardware& hw, const std::map<std::string, std::string>& map,
+                                     const std::string& what, const std::string& robot, std::vector<std::string>& errors);
+
+// The two descriptions of one robot's hardware, entry by entry: what differs, or empty
+std::vector<std::string> hardware_differences(const Hardware& file, const Hardware& world);
+
+}  // namespace fw

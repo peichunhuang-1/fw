@@ -1,4 +1,5 @@
 #include "fw/params.hpp"
+#include "fw/units.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -113,6 +114,13 @@ void check_params_def(const ParamsSchema& s) {
     for (const auto& f : s.fields)
         if (!keys.insert(f.key).second)
             Registry::instance().add_error("FW_PARAMS(" + std::string(s.type) + "): key '" + f.key + "' appears twice");
+}
+
+void check_hardware_def(const ParamsSchema& s) {
+    for (const auto& f : s.fields)
+        if (!f.unit.empty() && !find_unit(f.unit))
+            Registry::instance().add_error("FW_HARDWARE(" + std::string(s.type) + "): " + f.key + ": unknown UNIT(\"" + f.unit +
+                                           "\") (" + unit_names() + ")");
 }
 
 }  // namespace detail

@@ -1,11 +1,13 @@
 #include "fw/robot_file.hpp"
 
+#include <cstdlib>
 #include <fstream>
 #include <regex>
 #include <sstream>
 
 #include <yaml-cpp/yaml.h>
 
+#include "fw/units.hpp"
 #include "yaml_reader.hpp"
 
 namespace fw {
@@ -22,6 +24,7 @@ std::string robot_kind_type(const std::string& kind, bool actuator, bool scan) {
     if (kind == "lidar") return scan ? "sensor_msgs/msg/LaserScan" : "sensor_msgs/msg/PointCloud2";
     if (kind == "joint_state") return "sensor_msgs/msg/JointState";
     if (kind == "odometry" || kind == "truth") return "nav_msgs/msg/Odometry";
+    if (kind == "gps") return "sensor_msgs/msg/NavSatFix";
     return {};
 }
 
@@ -55,6 +58,7 @@ public:
         else if (auto n = scalar(root["name"], "name")) s.robot_name = *n;
         if (auto x = root["sensors"]) entries_of(x, "sensors", false, s);
         if (auto x = root["actuators"]) entries_of(x, "actuators", true, s);
+        if (auto x = root["hardware"]) hardware_of(x, s);
         if (auto x = root["truth"]) {
             if (!x.IsSequence()) {
                 error(x, "truth is a list of links, e.g. [base_link]");
@@ -70,6 +74,89 @@ private:
     void add(const YAML::Node& at, SimSpec& s, const std::string& name, SimSpec::Resource res) {
         if (!s.resources.emplace(name, std::move(res)).second)
             error(at, "'" + name + "' is named twice; the names of sensors, actuators and truth are unique in the file");
+    }
+
+    // hardware: (plan isaac-sim D10): name -> { value, unit, doc }. A number (or a list of numbers, one unit for it
+    // all) names a unit of fw/units.hpp; a bool or a string has none.
+    void hardware_of(const YAML::Node& n, SimSpec& s) {
+        static const std::regex name_re("[A-Za-z_][A-Za-z0-9_]*");
+        if (!n.IsMap()) {
+            error(n, "hardware is a mapping: name -> { value: 0.06, unit: m, doc: \"...\" }");
+            return;
+        }
+        auto number = [](const YAML::Node& v, double& out) {
+            if (!v.IsScalar() || v.Tag() == "!") return false;
+            const std::string t = v.Scalar();
+            char* end = nullptr;
+            out = std::strtod(t.c_str(), &end);
+            return !t.empty() && end && *end == '\0';
+        };
+        for (const auto& kv : n) {
+            const std::string name = kv.first.Scalar();
+            const std::string w = "hardware '" + name + "'";
+            const YAML::Node& e = kv.second;
+            if (!std::regex_match(name, name_re)) {
+                error(kv.first, w + ": a name uses letters, digits and _, and does not start with a digit");
+                continue;
+            }
+            if (!e.IsMap() || !e["value"]) {
+                error(e, w + " needs its value, e.g. { value: 0.06, unit: m }");
+                continue;
+            }
+            bool ok = true;
+            for (const auto& k : e)
+                if (k.first.Scalar() != "value" && k.first.Scalar() != "unit" && k.first.Scalar() != "doc") {
+                    error(k.first, w + ": unknown key '" + k.first.Scalar() + "' (value, unit, doc)");
+                    ok = false;
+                }
+            HardwareEntry h;
+            const YAML::Node& v = e["value"];
+            double d = 0;
+            if (v.IsSequence()) {
+                h.kind = HardwareEntry::Kind::numbers;
+                for (const auto& item : v) {
+                    if (!number(item, d)) {
+                        error(item, w + ": a list's items are numbers");
+                        ok = false;
+                        break;
+                    }
+                    h.numbers.push_back(d);
+                }
+            } else if (number(v, d)) {
+                h.kind = HardwareEntry::Kind::number;
+                h.numbers = {d};
+            } else if (v.IsScalar() && v.Tag() != "!" && (v.Scalar() == "true" || v.Scalar() == "false")) {
+                h.kind = HardwareEntry::Kind::boolean;
+                h.boolean = v.Scalar() == "true";
+            } else if (v.IsScalar()) {
+                h.kind = HardwareEntry::Kind::string;
+                h.string = v.Scalar();
+            } else {
+                error(v, w + ": a value is a number, a list of numbers, true / false or a string");
+                ok = false;
+            }
+            const bool numeric = h.kind == HardwareEntry::Kind::number || h.kind == HardwareEntry::Kind::numbers;
+            if (e["unit"]) {
+                if (auto u = scalar(e["unit"], w + " unit")) {
+                    if (!numeric) {
+                        error(e["unit"], w + ": a " + std::string(h.kind == HardwareEntry::Kind::boolean ? "bool" : "string") +
+                                             " has no unit");
+                        ok = false;
+                    } else if (!find_unit(*u)) {
+                        error(e["unit"], w + ": unknown unit '" + *u + "' (" + unit_names() + ")");
+                        ok = false;
+                    } else {
+                        h.unit = *u;
+                    }
+                }
+            } else if (numeric && ok) {
+                error(e, w + ": a number names its unit, e.g. unit: m (" + unit_names() + ")");
+                ok = false;
+            }
+            if (e["doc"])
+                if (auto t = scalar(e["doc"], w + " doc")) h.doc = *t;
+            if (ok) s.hardware.emplace(name, std::move(h));
+        }
     }
 
     void entries_of(const YAML::Node& n, const std::string& what, bool actuator, SimSpec& s) {
@@ -110,7 +197,7 @@ private:
                 if (type.empty()) {
                     error(e["kind"], w + ": unknown " + (actuator ? "actuator" : "sensor") + " kind '" + *kind + "' (" +
                                          (actuator ? "joint_position, joint_velocity, joint_effort, base_twist or custom"
-                                                   : "imu, camera, depth, lidar, joint_state, odometry or custom") + ")");
+                                                   : "imu, camera, depth, lidar, joint_state, odometry, gps or custom") + ")");
                     continue;
                 }
             }

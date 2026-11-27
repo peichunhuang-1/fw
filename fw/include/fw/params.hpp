@@ -14,6 +14,15 @@
 // numbers, bool, std::string, std::array, std::vector and other FW_PARAMS structs. A field without DEFAULT must be
 // in the YAML; a YAML key that is no field is an error. A nested structure's own GROUPs do not apply: its fields
 // belong to the group of the field that holds it.
+//
+// FW_HARDWARE (plan isaac-sim D10) declares a robot's hardware the algorithm needs, in its own names and units:
+//
+//   struct DriveGeometry { double wheel_radius = 0; double track = 0; };
+//   FW_HARDWARE(DriveGeometry, FIELD(wheel_radius, UNIT("m"), DESC("wheel radius")), FIELD(track, UNIT("m")))
+//
+// Its values come only from the robot (robot://<robot>/hardware, from robot.yaml's hardware:), filled in field by
+// field and converted to each field's UNIT: so a field has no DEFAULT, a number names its UNIT (fw/units.hpp), and
+// there are no GROUP, RANGE or nested structures.
 
 #include <array>
 #include <cmath>
@@ -84,11 +93,13 @@ struct ParamFieldInfo {
     std::optional<std::string> default_text;  // DEFAULT, as YAML flow text
     std::optional<double> min, max;           // RANGE
     std::string desc;
+    std::string unit;                         // FW_HARDWARE: UNIT("m"); empty for other fields
     const ParamsSchema* nested = nullptr;     // a FW_PARAMS structure
 };
 
 struct ParamsSchema {
     TypeId type;
+    bool hardware = false;  // FW_HARDWARE: its values come from the robot only (plan isaac-sim D10)
     std::vector<ParamGroupInfo> groups;
     std::vector<ParamFieldInfo> fields;
     // A new value from a YAML map; null when the decoder collected errors
@@ -282,6 +293,9 @@ struct DescOpt {
 struct KeyOpt {
     const char* name;
 };
+struct UnitOpt {
+    const char* name;
+};
 template <class Set>
 struct DefaultOpt {
     Set set;  // assigns the default to a field: [](auto& f) { f = value; }
@@ -339,6 +353,10 @@ void apply_field_opt(FieldOps<T>& op, const Acc&, const DescOpt& x) {
 template <class T, class F, class Acc>
 void apply_field_opt(FieldOps<T>& op, const Acc&, const KeyOpt& x) {
     op.info.key = x.name;
+}
+template <class T, class F, class Acc>
+void apply_field_opt(FieldOps<T>& op, const Acc&, const UnitOpt& x) {
+    op.info.unit = x.name;
 }
 template <class T, class F, class Acc>
 void apply_field_opt(FieldOps<T>& op, const Acc&, const Range& x) {
@@ -423,6 +441,55 @@ ParamsDef<T> params_def(TypeId type, const Items&... items) {
     };
     d.schema.text = [](const void* v) { return struct_text(*static_cast<const T*>(v)); };
     check_params_def(d.schema);
+    return d;
+}
+
+// FW_HARDWARE: FIELDs only, none with DEFAULT or RANGE, a number with its UNIT, no nested structure
+template <class X>
+struct is_unit_opt : std::false_type {};
+template <>
+struct is_unit_opt<UnitOpt> : std::true_type {};
+template <class X>
+struct is_range_opt : std::false_type {};
+template <>
+struct is_range_opt<Range> : std::true_type {};
+
+template <class T, class Acc, class... Opts>
+void add_hardware_item(ParamsDef<T>& d, const FieldSpec<Acc, Opts...>& f) {
+    using F = std::remove_reference_t<decltype(f.acc(std::declval<T&>()))>;
+    using E = typename param_elem<F>::type;
+    static_assert(!(is_default_opt<Opts>::value || ...),
+                  "fw: a FW_HARDWARE field has no DEFAULT: its value comes from the robot (robot.yaml hardware:)");
+    static_assert(!(is_range_opt<Opts>::value || ...), "fw: a FW_HARDWARE field has no RANGE: the robot's value is what it is");
+    static_assert(param_scalar<E>, "fw: a FW_HARDWARE field is a number, bool, std::string or a list of numbers");
+    static_assert(!param_number<E> || (is_unit_opt<Opts>::value || ...),
+                  "fw: a number field of FW_HARDWARE names its unit: FIELD(x, UNIT(\"m\")) (fw/units.hpp)");
+    static_assert(param_number<E> || !(is_unit_opt<Opts>::value || ...), "fw: UNIT applies to numbers, not to a bool or a string");
+    add_item(d, f);
+}
+template <class T, class... Items>
+void add_hardware_item(ParamsDef<T>&, const GroupSpec<Items...>&) {
+    static_assert(sizeof...(Items) < 0, "fw: FW_HARDWARE takes FIELDs only: no GROUP (it is never persisted or set)");
+}
+
+void check_hardware_def(const ParamsSchema& s);  // an unknown UNIT: a registry error
+
+template <class T, class... Items>
+ParamsDef<T> hardware_def(TypeId type, const Items&... items) {
+    static_assert(std::is_default_constructible_v<T>, "fw: a FW_HARDWARE structure must be default constructible");
+    ParamsDef<T> d;
+    d.schema.type = type;
+    d.schema.hardware = true;
+    (add_hardware_item(d, items), ...);
+    for (const auto& f : d.fields) d.schema.fields.push_back(f.info);
+    d.schema.decode = [](const ParamNode& n, ParamDecoder& dec) -> std::shared_ptr<void> {
+        auto v = std::make_shared<T>();
+        if (!decode_struct(n, *v, dec)) return nullptr;
+        return v;
+    };
+    d.schema.text = [](const void* v) { return struct_text(*static_cast<const T*>(v)); };
+    check_params_def(d.schema);
+    check_hardware_def(d.schema);
     return d;
 }
 
@@ -513,6 +580,27 @@ const ParamsSchema& params_schema() {
     };                                                                                                 \
     }
 
+// ---- FW_HARDWARE (plan isaac-sim D10): as FW_PARAMS, its values from the robot only ----
+#define FW_HARDWARE(T, ...)                                                                            \
+    namespace fw {                                                                                     \
+    template <>                                                                                        \
+    struct TypeName<T, void> {                                                                         \
+        static constexpr bool registered = true;                                                       \
+        static constexpr ::fw::TypeId id() { return #T; }                                              \
+        static constexpr ::fw::TypeId cpp() { return #T; }                                             \
+        static constexpr ::fw::TypeId file() { return __FILE__; }                                      \
+    };                                                                                                 \
+    template <>                                                                                        \
+    struct ParamsTraits<T> {                                                                           \
+        static constexpr bool declared = true;                                                         \
+        static const ::fw::detail::ParamsDef<T>& def() {                                               \
+            static const ::fw::detail::ParamsDef<T> d =                                                \
+                ::fw::detail::hardware_def<T>(#T __VA_OPT__(, FW_PP1_MAP(FW_DETAIL_PARAM_ITEM, __VA_ARGS__))); \
+            return d;                                                                                  \
+        }                                                                                              \
+    };                                                                                                 \
+    }
+
 #define FW_DETAIL_PARAM_ITEM(x) FW_PARAM_ITEM_##x
 #define FW_PARAM_ITEM_GROUP(name, ...) \
     ::fw::detail::param_group(name __VA_OPT__(, FW_PP2_MAP(FW_DETAIL_PARAM_GROUP_ITEM, __VA_ARGS__)))
@@ -532,3 +620,4 @@ const ParamsSchema& params_schema() {
 #define FW_PARAM_FIELD_RANGE(lo, hi) ::fw::detail::Range{static_cast<double>(lo), static_cast<double>(hi)}
 #define FW_PARAM_FIELD_DESC(s) ::fw::detail::DescOpt{s}
 #define FW_PARAM_FIELD_KEY(s) ::fw::detail::KeyOpt{s}
+#define FW_PARAM_FIELD_UNIT(s) ::fw::detail::UnitOpt{s}

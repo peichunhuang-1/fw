@@ -113,6 +113,23 @@ const char* to_string(Target t);
 // The world a graph connects to under the sim target (the graph file's sim:, sim-protocol.md). The robot.yaml it
 // names is read when the graph is, so the bindings can be checked without a world; online, the world's
 // /fw_sim/world is what counts.
+// A robot's hardware parameters (plan isaac-sim D10): robot.yaml's hardware:, by the names its author chose, as
+// written (not converted). A number is kept as a double whatever YAML made of it (340 or 0.34).
+struct HardwareEntry {
+    enum class Kind { number, numbers, boolean, string };
+    Kind kind = Kind::number;
+    std::vector<double> numbers;  // number: one; numbers: the list
+    bool boolean = false;
+    std::string string;
+    std::string unit;  // numbers only (one for a whole list); empty otherwise
+    std::string doc;
+    bool operator==(const HardwareEntry& o) const {
+        return kind == o.kind && numbers == o.numbers && boolean == o.boolean && string == o.string && unit == o.unit;
+    }
+    bool operator!=(const HardwareEntry& o) const { return !(*this == o); }
+};
+using Hardware = std::map<std::string, HardwareEntry>;
+
 struct SimSpec {
     enum class Mode { realtime, lockstep };
     // A sensor, actuator or ground truth of the robot, by the name a block's sim: binds a port to
@@ -133,6 +150,7 @@ struct SimSpec {
     Duration step_timeout = std::chrono::seconds(2);
     // Sensors (<name>; cameras and depth also <name>/camera_info), actuators (<name>) and truth/<link>
     std::map<std::string, Resource> resources;
+    Hardware hardware;  // robot.yaml's hardware: (D10); a robot named only: what the world sent, when a box connects
 };
 
 inline constexpr const char* kDefaultBox = "box";
@@ -239,7 +257,19 @@ struct GraphSpec {
         std::map<std::string, std::string> sim;
         std::vector<Target> targets;  // the targets it exists in; empty: all
         std::shared_ptr<const BlockDescriptor> bridge;
+        // Its FW_HARDWARE fields under another name on the robot (plan isaac-sim D10): field -> robot.yaml hardware
+        // entry. A field it does not name takes the entry of its own name.
+        std::map<std::string, std::string> hardware;
+        std::string robot;  // the robot (GraphSpec::robots) its sim: and hardware belong to; empty: the only one
     };
+    // A robot the graph runs on (plan isaac-sim D10, the graph file's robots:), the same under both targets
+    struct Robot {
+        std::string name;      // the graph's name for it: robot://<name>/hardware
+        std::string kind;      // robot.yaml's name:
+        std::string file;      // its robot.yaml, absolute; empty when the graph names it only (sim: { robot: rover })
+        std::string instance;  // the world's instance (and namespace) under the sim target; empty: the only one
+    };
+    std::vector<Robot> robots;  // phase 1: at most one (several: "multi-robot is not supported yet")
     struct Edge {
         // "block.output", a URI ("config://cam.yaml", "map://site.db:snapshot", §4.8), or a resource of the box
         // ("atlas", to a resource port: atlas -> tracking.atlas, §4.4)

@@ -25,6 +25,7 @@ add_library(fw_core SHARED
   src/manifest.cpp
   src/priority.cpp
   src/params.cpp
+  src/units.cpp
   src/sources.cpp
   src/file_watch.cpp
   src/tiled_map.cpp
@@ -63,7 +64,7 @@ if(TARGET yaml-cpp::yaml-cpp)
 else()
   set(FW_YAML_TARGET yaml-cpp)
 endif()
-add_library(fw_graph SHARED src/graph_file.cpp src/robot_file.cpp src/tree_file.cpp src/package_index.cpp src/launch_file.cpp src/param_file.cpp src/config_plugin.cpp src/yaml_edit.cpp src/pending.cpp src/agent.cpp src/stats_json.cpp)
+add_library(fw_graph SHARED src/graph_file.cpp src/robot_file.cpp src/tree_file.cpp src/package_index.cpp src/launch_file.cpp src/param_file.cpp src/config_plugin.cpp src/robot_plugin.cpp src/yaml_edit.cpp src/pending.cpp src/agent.cpp src/stats_json.cpp)
 target_link_libraries(fw_graph PUBLIC fw_core PRIVATE ${FW_YAML_TARGET})
 
 # BT.CPP XML import / export (§4.13, M8 S5): tinyxml2 (Humble's tinyxml2_vendor depends on libtinyxml2-dev; macOS:
@@ -156,7 +157,7 @@ if(rclcpp_lifecycle_FOUND)
                              ${geometry_msgs_INCLUDE_DIRS} ${diagnostic_msgs_INCLUDE_DIRS})
   fw_link_unique(fw_ros PUBLIC fw_core ${rclcpp_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES}
                         ${tf2_msgs_LIBRARIES} ${geometry_msgs_LIBRARIES} ${diagnostic_msgs_LIBRARIES})
-  fw_link_unique(fw_ros PRIVATE mcap_vendor::mcap ament_index_cpp::ament_index_cpp ${FW_YAML_TARGET})
+  fw_link_unique(fw_ros PRIVATE mcap_vendor::mcap ament_index_cpp::ament_index_cpp ${FW_YAML_TARGET} fw_graph)  # robot.yaml, robot:// (sim_world.cpp)
   # the simulator protocol's message types (sim_types.cpp)
   target_include_directories(fw_ros PRIVATE ${sensor_msgs_INCLUDE_DIRS} ${nav_msgs_INCLUDE_DIRS})
   fw_link_unique(fw_ros PRIVATE ${sensor_msgs_LIBRARIES} ${nav_msgs_LIBRARIES})
@@ -536,6 +537,10 @@ if(BUILD_TESTING)
   fw_compile_fail(device_period_without_read "PERIOD is how often a device reads; it needs ON_READ")
   fw_compile_fail(device_resources "a device takes INPUTS .latest: its parameters.")
   fw_compile_fail(on_read_in_algorithm "ON_READ belongs to devices")
+  fw_compile_fail(hardware_default "a FW_HARDWARE field has no DEFAULT")
+  fw_compile_fail(hardware_no_unit "a number field of FW_HARDWARE names its unit")
+  fw_compile_fail(hardware_group "FW_HARDWARE takes FIELDs only")
+  fw_compile_fail(hardware_unit_on_bool "UNIT applies to numbers")
 
   # .msg types (§4.5): built only with ROS 2
   if(rclcpp_lifecycle_FOUND)

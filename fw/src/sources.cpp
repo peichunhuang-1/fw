@@ -12,6 +12,7 @@
 
 #include "fw/data_file.hpp"
 #include "fw/registry.hpp"
+#include "fw/robot_hardware.hpp"
 #include "model.hpp"
 
 namespace fw::internal {
@@ -100,6 +101,10 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
             Uri u;
             if (auto why = parse_uri(edge.to, u); !why.empty()) {
                 report.error(at_edge(edge.from, edge.to), what + ": " + why);
+                continue;
+            }
+            if (u.prefix == "robot") {  // plan isaac-sim D10: hardware is the robot's, read-only
+                report.error(at_edge(edge.from, edge.to), what + ": robot:// is read-only: a robot's hardware is written in its robot.yaml");
                 continue;
             }
             if (g.root.empty()) {
@@ -204,6 +209,25 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
             report.error(at_edge(edge.from, edge.to), what + ": " + why);
             continue;
         }
+        if (u.prefix == "robot") {  // robot://<robot>/hardware: one instance per port it feeds, with that block's names
+            const auto slash = u.path.find('/');
+            const std::string robot = u.path.substr(0, slash);
+            const auto r = std::find_if(g.robots.begin(), g.robots.end(), [&](const GraphSpec::Robot& x) { return x.name == robot; });
+            if (slash == std::string::npos || u.path.substr(slash + 1) != "hardware" || !u.fragment.empty() || !u.port.empty()) {
+                report.error(at_edge(edge.from, edge.to), what + ": a robot's hardware is robot://<robot>/hardware");
+                continue;
+            }
+            if (r == g.robots.end()) {
+                std::string list;
+                for (const auto& x : g.robots) list += (list.empty() ? "" : ", ") + x.name;
+                report.error(at_edge(edge.from, edge.to), what + ": the graph has no robot '" + robot + "' (robots: " +
+                                                              (list.empty() ? "none" : list) + ")");
+                continue;
+            }
+            if (!tb->robot.empty() && tb->robot != robot)
+                report.error(at_edge(edge.from, edge.to), what + ": '" + tb->name + "' belongs to the robot " + tb->robot);
+            u.fragment = robot_fragment(tb->name, edge.to.substr(dot + 1), tb->hardware);
+        }
         uses.push_back({e, u, box_of(*tb), p, target});
         dropped.pop_back();
     }
@@ -297,6 +321,11 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
             b.box = u.box == kDefaultBox && g.boxes.empty() ? std::string() : u.box;
             b.uri = u.uri.text();
             b.path = g.root + "/" + u.uri.prefix + "/" + u.uri.path;
+            if (u.uri.prefix == "robot") {  // its robot.yaml; named only: what the world sends (sim), or nothing (real)
+                const std::string robot = u.uri.path.substr(0, u.uri.path.find('/'));
+                for (const auto& r : g.robots)
+                    if (r.name == robot) b.path = !r.file.empty() ? r.file : g.target == Target::sim ? "@world:" + robot : "";
+            }
             b.fragment = u.uri.fragment;
             g.blocks.push_back(std::move(b));
             it = instance.emplace(key, g.blocks.size() - 1).first;

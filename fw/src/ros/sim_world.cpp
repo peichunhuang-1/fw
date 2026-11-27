@@ -20,6 +20,9 @@
 #include <std_msgs/msg/string.hpp>
 #include <yaml-cpp/yaml.h>
 
+#include "fw/robot_file.hpp"
+#include "fw/robot_hardware.hpp"
+
 
 #ifndef FW_VERSION
 #define FW_VERSION "0.0.0"
@@ -101,6 +104,19 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
     }
     if (str(chosen["fw_robot"]) != "1")
         return "the world's '" + sim.instance + "' is described with fw_robot " + str(chosen["fw_robot"]) + "; this fw reads fw_robot 1";
+    // Its hardware (plan isaac-sim D10): as its robot.yaml writes it; none and {} are the same. Read as robot.yaml is.
+    {
+        YAML::Emitter out;
+        out << YAML::BeginMap << YAML::Key << "fw_robot" << YAML::Value << 1 << YAML::Key << "name" << YAML::Value
+            << (sim.robot_name.empty() ? std::string("robot") : sim.robot_name);
+        if (chosen["hardware"] && chosen["hardware"].IsMap()) out << YAML::Key << "hardware" << YAML::Value << chosen["hardware"];
+        out << YAML::EndMap;
+        auto r = parse_robot_text(out.c_str(), "the world's '" + sim.instance + "'");
+        if (!r.robot) return "the world's '" + sim.instance + "' hardware: " + (r.errors.empty() ? std::string("cannot be read") : r.errors[0]);
+        const std::string robot = g.robots.empty() ? sim.robot_name : g.robots[0].name;
+        set_world_hardware(robot, r.robot->hardware);
+        if (!sim.described) sim.hardware = r.robot->hardware;
+    }
     if (!sim.described) {  // the graph names the robot only: what it has is what the world built (with its types)
         const std::string prefix = "/" + sim.instance + "/";
         auto rel = [&](const std::string& t, const std::string& fallback) {

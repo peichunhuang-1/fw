@@ -1,5 +1,6 @@
 #include "fw/graph_file.hpp"
 #include "fw/param_file.hpp"
+#include "fw/robot_hardware.hpp"
 
 #include <cstdlib>
 #include <algorithm>
@@ -57,7 +58,7 @@ public:
         bool has_version = false, has_distro = false, has_boxes = false;
         for (const auto& [k, v] : entries(root, "the graph",
                                           {"version", "ros_distro", "use_sim_time", "mode", "cores", "boxes", "edges",
-                                           "taps", "resources", "groups", "sim"})) {
+                                           "taps", "resources", "groups", "sim", "robots"})) {
             if (k == "version") {
                 has_version = true;
                 if (auto n = integer(v, "version")) {
@@ -89,8 +90,11 @@ public:
                 groups(v, gf.spec);
             } else if (k == "sim") {
                 sim(v, gf.spec);
+            } else if (k == "robots") {
+                robots(v, gf.spec);
             }
         }
+        reconcile_robots(root, gf.spec);
         sim_blocks(root, gf.spec);
         if (!has_version) error(root, "version is required (version: 1)");
         if (!has_distro) error(root, "ros_distro is required (e.g. ros_distro: humble)");
@@ -106,6 +110,9 @@ private:
     std::map<std::string, TreeFileResult> trees_;  // tree files read, by path (relative to graphs/)
     const TreeTexts& unsaved_;  // tree files' unsaved text
     std::map<std::string, YAML::Node> sim_at_;  // where each block's sim: is written ("<top>": the graph's)
+    bool sim_has_robot_ = false;                 // sim: names its robot (sim: { robot: ... })
+    YAML::Node robots_at_;                       // the graph's robots:
+    std::map<std::string, SimSpec> robot_file_;  // robots: with a path: its robot.yaml, read
 
     // A behavior block's tree (§4.13): read once per file; its errors are the graph's, each in its own file
     std::shared_ptr<const TreeSpec> tree(const YAML::Node& at, const std::string& path, const std::string& block) {
@@ -222,7 +229,7 @@ private:
             const auto items = entries(v, what, {"algorithm", "driver", "device", "ros", "tree", "transport", "threads",
                                                  "queue", "max_wait", "topics", "service", "file", "on_error",
                                                  "restart_backoff", "max_restarts", "restart_window", "input_timeout", "init", "op",
-                                                 "watchdog", "actuate", "period", "sim", "targets"});
+                                                 "watchdog", "actuate", "period", "sim", "targets", "hardware", "robot"});
             int kinds = 0;
             for (const auto& [k, x] : items) {
                 if (k == "algorithm" || k == "driver" || k == "device" || k == "ros" || k == "tree" ||
@@ -291,6 +298,11 @@ private:
                     for (const auto& [port, r] : entries(x, what + " sim", all_keys(x)))
                         if (auto s = scalar(r, what + " sim '" + port + "'")) b.sim[port] = *s;
                     sim_at_[name] = x;
+                } else if (k == "hardware") {  // its FW_HARDWARE fields under the robot's names (plan isaac-sim D10)
+                    for (const auto& [field, entry] : entries(x, what + " hardware", all_keys(x)))
+                        if (auto e = scalar(entry, what + " hardware '" + field + "'")) b.hardware[field] = *e;
+                } else if (k == "robot") {
+                    if (auto r = scalar(x, what + " robot")) b.robot = *r;
                 } else if (k == "targets") {
                     if (!x.IsSequence()) {
                         error(x, what + " targets is a list of targets, e.g. [sim]");
@@ -399,9 +411,103 @@ private:
                 s.mode = *m == "lockstep" ? SimSpec::Mode::lockstep : SimSpec::Mode::realtime;
             }
         }
-        if (!has_robot) error(n, "sim needs the robot it drives (robot: <its name in the world>, or <path to robot.yaml>)");
+        sim_has_robot_ = has_robot;
         sim_at_["<top>"] = n;
         g.sim = std::move(s);
+    }
+
+    // robots: (plan isaac-sim D10): name -> { kind, path, instance }. One for now.
+    void robots(const YAML::Node& n, GraphSpec& g) {
+        static const std::regex name_re("[a-z0-9_]+");
+        robots_at_ = n;
+        for (const auto& [name, x] : entries(n, "robots", all_keys(n))) {
+            const std::string what = "robot '" + name + "'";
+            if (!std::regex_match(name, name_re)) {
+                error(x, what + ": a robot's name uses a-z, 0-9 and _");
+                continue;
+            }
+            if (!g.robots.empty()) {
+                error(x, what + ": multi-robot is not supported yet; a graph has one robot (robots: " + g.robots[0].name + ")");
+                continue;
+            }
+            GraphSpec::Robot r;
+            r.name = name;
+            std::string path;
+            for (const auto& [k, v] : entries(x, what, {"kind", "path", "instance"})) {
+                if (k == "kind") {
+                    if (auto t = scalar(v, what + " kind")) r.kind = *t;
+                } else if (k == "path") {
+                    if (auto t = scalar(v, what + " path")) path = *t;
+                } else if (auto t = scalar(v, what + " instance")) {
+                    r.instance = *t;
+                    if (!std::regex_match(*t, name_re)) error(v, what + " instance is the world's name for the robot, of a-z, 0-9 and _");
+                }
+            }
+            if (r.kind.empty()) error(x, what + " names its kind: robot.yaml's name (kind: rover)");
+            if (!path.empty()) {
+                fs::path rp(path);
+                if (rp.is_relative()) rp = fs::absolute(fs::path(path_)).parent_path() / rp;
+                rp = rp.lexically_normal();
+                if (rp.filename() == "robot.yaml") rp = rp.parent_path();
+                auto rf = parse_robot_file((rp / "robot.yaml").string());
+                if (!rf.robot) {
+                    error(x, what + ": " + (rp / "robot.yaml").string() + " has errors; they are reported in that file");
+                    errors_.insert(errors_.end(), rf.errors.begin(), rf.errors.end());
+                    diagnostics_.insert(diagnostics_.end(), rf.diagnostics.begin(), rf.diagnostics.end());
+                } else {
+                    if (!r.kind.empty() && rf.robot->robot_name != r.kind)
+                        error(x, what + ": kind is " + r.kind + ", and " + (rp / "robot.yaml").string() + " is the robot " +
+                                     rf.robot->robot_name);
+                    // Under the robots root a robot's folder is its name: /robots/<name> on every side
+                    if (rp.parent_path() == "/robots" && rp.filename().string() != rf.robot->robot_name)
+                        error(x, what + ": the folder " + rp.string() + " holds the robot " + rf.robot->robot_name +
+                                     "; under /robots a robot's folder is named as its robot.yaml name: rename the folder or the name");
+                    r.file = (rp / "robot.yaml").string();
+                    robot_file_[name] = std::move(*rf.robot);
+                }
+            }
+            g.robots.push_back(std::move(r));
+        }
+    }
+
+    // sim: and robots: together. robots: names the robot of both targets; sim: then has the world's settings only.
+    // A graph with sim: { robot } alone has that robot as its one robots: entry.
+    void reconcile_robots(const YAML::Node& root, GraphSpec& g) {
+        if (g.robots.empty()) {
+            if (g.sim && !sim_has_robot_) error(root["sim"], "sim needs the robot it drives (robot: <its name in the world>, or <path to robot.yaml>), "
+                                                             "or the graph's robots:");
+            if (g.sim && sim_has_robot_)
+                g.robots.push_back({g.sim->robot_name.empty() ? std::string("robot") : g.sim->robot_name, g.sim->robot_name, g.sim->robot,
+                                    g.sim->instance});
+            return;
+        }
+        const GraphSpec::Robot& r = g.robots[0];
+        if (g.sim && sim_has_robot_) {
+            if (g.sim->robot_name != r.kind)
+                error(root["sim"], "sim robot is " + g.sim->robot_name + ", and robots: " + r.name + " is a " + r.kind +
+                                       "; name the robot once, in robots:");
+            if (!r.instance.empty() && !g.sim->instance.empty() && r.instance != g.sim->instance)
+                error(root["sim"], "sim instance is " + g.sim->instance + ", and robots: " + r.name + " has instance " + r.instance);
+            return;
+        }
+        // The sim target only where the graph has one: sim:, or a block bound to the world
+        const bool bound = std::any_of(g.blocks.begin(), g.blocks.end(), [](const GraphSpec::Block& b) { return !b.sim.empty(); });
+        if (!g.sim && !bound) return;
+        SimSpec s;
+        if (auto it = robot_file_.find(r.name); it != robot_file_.end()) {
+            s = it->second;
+        } else {  // named only: the world says what it has, when a box connects
+            s.robot_name = r.kind;
+            s.described = false;
+        }
+        if (g.sim) {  // sim: { mode, step_timeout }
+            s.mode = g.sim->mode;
+            s.step_timeout = g.sim->step_timeout;
+            s.instance = g.sim->instance;
+        }
+        if (!r.instance.empty()) s.instance = r.instance;
+        g.sim = std::move(s);
+        sim_at_["<top>"] = g.sim && root["sim"] ? root["sim"] : robots_at_;
     }
 
     // Bindings against the robot (sim-protocol.md): every name is one of its resources, in the right direction
@@ -794,6 +900,7 @@ std::optional<Duration> parse_duration(const std::string& text) {
 GraphFileResult parse_graph_text(const std::string& text, const std::string& path,
                                  const std::map<std::string, std::string>& unsaved_trees) {
     register_config_source();  // the graph's config:// connections (§4.8)
+    register_robot_source();   // robot:// (plan isaac-sim D10)
     return Parser(path, unsaved_trees).run(text);
 }
 

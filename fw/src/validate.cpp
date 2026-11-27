@@ -1583,6 +1583,30 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             report.error(at_block(name), "block '" + name + "': SYNC_EXACT / SYNC_SLOP need sync ports");
     }
 
+    // Hardware (plan isaac-sim D10): a FW_HARDWARE port takes its values from the robot only
+    for (std::size_t b = 0; b < m.desc.size(); ++b) {
+        const auto& d = *m.desc[b];
+        if (d.kind == BlockKind::fs_plugin) continue;
+        for (std::size_t i = 0; i < d.inputs.size(); ++i) {
+            const auto& in = d.inputs[i];
+            if (!in.params || !in.params->hardware) continue;
+            const std::string ref = g.blocks[b].name + "." + in.name;
+            for (const auto& e : m.edges)
+                if (e.to.block == b && e.to.port == i && g.blocks[e.from.block].uri.rfind("robot://", 0) != 0)
+                    report.error(at_port(ref), "'" + ref + "' is hardware (FW_HARDWARE " + std::string(in.params->type) +
+                                                   "): it takes only robot://<robot>/hardware, not '" + g.blocks[e.from.block].name + "'");
+        }
+        for (const auto& [field, entry] : g.blocks[b].hardware) {
+            (void)entry;
+            bool any = false;
+            for (const auto& in : d.inputs) any = any || (in.params && in.params->hardware);
+            if (!any)
+                report.error(at_block(g.blocks[b].name), "block '" + g.blocks[b].name + "' has hardware: (" + field +
+                                                             "), and no FW_HARDWARE input to fill");
+            break;
+        }
+    }
+
     // Unconnected inputs
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         const auto& d = *m.desc[b];
@@ -1606,7 +1630,10 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 std::string missing;
                 for (const auto& f : in.params->fields)
                     if (!f.default_text) missing += (missing.empty() ? "" : ", ") + f.key;
-                if (!missing.empty())
+                if (in.params->hardware)
+                    report.error(at_port(ref).code("unconnected"), "hardware port '" + ref + "' is not connected; its values are the "
+                                            "robot's: connect robot://<robot>/hardware");
+                else if (!missing.empty())
                     report.error(at_port(ref).code("unconnected"), "parameter port '" + ref + "' is not connected, and " + std::string(in.params->type) +
                                             " has fields without DEFAULT (" + missing + "); connect a source (config://...)");
                 continue;

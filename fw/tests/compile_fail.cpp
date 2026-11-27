@@ -110,6 +110,22 @@ FW_REGISTER_DRIVER(drv, OUTPUTS(("o", int)), PARAMS(int));
 struct P { std::string name; };
 FW_PARAMS(P, FIELD(name, RANGE(0, 1)))
 static const auto& schema = fw::params_schema<P>();
+#elif defined(CASE_hardware_default)
+struct Hd { double r = 0; };
+FW_HARDWARE(Hd, FIELD(r, UNIT("m"), DEFAULT(0.1)))
+static const auto& schema = fw::params_schema<Hd>();
+#elif defined(CASE_hardware_no_unit)
+struct Hn { double r = 0; };
+FW_HARDWARE(Hn, FIELD(r))
+static const auto& schema = fw::params_schema<Hn>();
+#elif defined(CASE_hardware_group)
+struct Hg { double r = 0; };
+FW_HARDWARE(Hg, GROUP("g", FIELD(r, UNIT("m"))))
+static const auto& schema = fw::params_schema<Hg>();
+#elif defined(CASE_hardware_unit_on_bool)
+struct Hb { bool b = false; };
+FW_HARDWARE(Hb, FIELD(b, UNIT("m")))
+static const auto& schema = fw::params_schema<Hb>();
 #elif defined(CASE_params_field_type)
 struct P { std::map<int, int> m; };
 FW_PARAMS(P, FIELD(m))
