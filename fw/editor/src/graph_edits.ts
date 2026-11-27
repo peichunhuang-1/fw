@@ -340,6 +340,27 @@ export function setWorldKey(text: string, key: "robot" | "instance", value: stri
   return placed(text, p.root, ["sim"], `${key}: ${scalarText(value, flow)}`);
 }
 
+// The graph's robot (plan isaac-sim D10): robots: <name>: { kind, path, instance }. One for now: a graph with another
+// robot is refused. sim: with the world's mode, when the graph has none and the robot comes from the world.
+export function setRobot(text: string, name: string, kind: string, robotPath: string | null, instance: string | null,
+                         simMode: string | null = null): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const robots = pairOf(p.root, "robots");
+  if (robots && !isEmptyValue(robots.value) && !isMap(robots.value)) return { error: "robots: is not a map: change it in the text" };
+  const others = isMap(robots?.value) ? robots.value.items.map((i) => keyOf(i as Pair)).filter((k) => k !== name) : [];
+  if (others.length > 0) return { error: `the graph has the robot ${others[0]} already: multi-robot is not supported yet` };
+  if (isMap(robots?.value) && pairOf(robots.value, name)) return { text };  // there already
+  const fields = [`kind: ${scalarText(kind, true)}`, ...(robotPath ? [`path: ${scalarText(robotPath, true)}`] : []),
+                  ...(instance ? [`instance: ${scalarText(instance, true)}`] : [])];
+  let out = placed(text, p.root, ["robots"], `${name}: { ${fields.join(", ")} }`);
+  if ("error" in out || simMode === null) return out;
+  const q = parse(out.text);
+  if ("error" in q || pairOf(q.root, "sim")) return out;
+  out = placed(out.text, q.root, ["sim"], `mode: ${scalarText(simMode, false)}`);
+  return out;
+}
+
 // The robot the graph drives in the world: the top-level sim:'s robot
 export const setWorldRobot = (text: string, robot: string) => setWorldKey(text, "robot", robot);
 

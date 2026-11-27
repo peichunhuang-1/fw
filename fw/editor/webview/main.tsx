@@ -21,8 +21,8 @@ import type { CSSProperties, DragEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { edgesInFocus, focusOf } from "../src/edge_focus";
 import type { EdgeFocus } from "../src/edge_focus";
-import { WORLD_ID } from "../src/protocol";
-import { bindable, bindProblem, missingAdapter } from "../src/sim_bind";
+import { HARDWARE_HANDLE, WORLD_ID } from "../src/protocol";
+import { bindable, bindProblem, hardwareProblem, missingAdapter } from "../src/sim_bind";
 import type { FromWebview, GraphBlock, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, GraphWorld, PaletteItem, Problem, RunView, Target, TapKind, ThreadBudget, ToWebview, WorldLive } from "../src/protocol";
 import { traceTapTarget, treeRootLive } from "../src/tree_live";
 import { addSample, blockLive, dropsOf, edgeLive, edgeText as liveEdgeText, formatNs, formatRate, healthOf, NO_LIVE, removeBox, resourceLive, settleAsked, tapOf } from "../src/live_stats";
@@ -387,8 +387,48 @@ function Uri({ id, data: { uri } }: NodeProps<UriNode>) {
 // The world a graph with sim: runs in: the robot's sensors and actuators. A block's output is bound to a sensor by a
 // line into it, a device's written input to an actuator by a line out of it (plan isaac-sim D9).
 function World({ id, data: { world } }: NodeProps<WorldNode>) {
+  const target = useContext(TargetContext);
+  if (target === "real") return <RobotHardware world={world} />;
+  return <WorldSim id={id} world={world} />;
+}
+
+// The robot's hardware (plan isaac-sim D10): one port, the whole of it, for a FW_HARDWARE input; its entries listed
+function HardwareRows({ world }: { world: GraphWorld }) {
+  return (
+    <>
+      <div className="port-row world-hardware" data-hardware={world.robotName ?? ""}
+           title={world.robotName ? `robot://${world.robotName}/hardware: drag it to a block's FW_HARDWARE input` : "add the robot to robots: to use its hardware"}>
+        <span className="port port-in">hardware</span>
+        <span className="port port-out">{world.hardware ? `${world.hardware.length} entr${world.hardware.length === 1 ? "y" : "ies"}` : ""}
+          <Handle type="source" position={Position.Right} id={HARDWARE_HANDLE} /></span>
+      </div>
+      {(world.hardware ?? []).map((h) => (
+        <div className="world-hardware-entry" key={h.name} data-hardware-entry={h.name} title={h.doc || h.name}>
+          {h.name} <span className="world-kind">{h.value}{h.unit && h.unit !== "1" ? ` ${h.unit}` : ""}</span>
+        </div>
+      ))}
+    </>
+  );
+}
+
+// Under the real target: the robot, with its hardware only (its sensors and actuators are the hardware itself)
+function RobotHardware({ world }: { world: GraphWorld }) {
   const update = useUpdateNodeInternals();
-  const names = (world.resources ?? []).map((r) => r.name).join();
+  useEffect(() => update(WORLD_ID), [world.hardware?.length, update]);
+  return (
+    <div className="block world world-real" data-world={world.robot}>
+      <div className="block-head">
+        <div className="block-title"><span className="block-name">{world.robotName ?? "robot"}</span></div>
+        <div className="block-type" title={world.robot}>{world.name ?? "?"}{world.robot ? ` · ${world.robot}` : " · named only"}</div>
+      </div>
+      <HardwareRows world={world} />
+    </div>
+  );
+}
+
+function WorldSim({ id, world }: { id: string; world: GraphWorld }) {
+  const update = useUpdateNodeInternals();
+  const names = (world.resources ?? []).map((r) => r.name).join() + `|${world.hardware?.length ?? 0}`;
   useEffect(() => update(id), [names, id, update]);
   const setOverPort = useContext(OverPortContext);
   const { live, failure, looking } = useContext(WorldLiveContext);
@@ -397,7 +437,7 @@ function World({ id, data: { world } }: NodeProps<WorldNode>) {
   return (
     <div className={`block world${live ? (live.ok ? " world-ok" : " world-bad") : ""}`} data-world={world.robot}>
       <div className="block-head">
-        <div className="block-title"><span className="block-name">world</span> <span className="sim-mark">sim</span></div>
+        <div className="block-title"><span className="block-name">{world.robotName ?? "world"}</span> <span className="sim-mark">sim</span></div>
         <div className="block-type" title={world.robot}>{world.name ?? (world.robot || "no robot")}{world.instance ? ` · ${world.instance}` : ""} · {world.mode}</div>
         <button id="open-robot" className="tool world-robot" title="The robot this graph drives in the world: its robot.yaml"
                 onClick={() => host.postMessage({ type: "openRobot" })}>Open robot…</button>
@@ -424,6 +464,7 @@ function World({ id, data: { world } }: NodeProps<WorldNode>) {
           </div>
         )}
       </div>
+      <HardwareRows world={world} />
       {world.resources === null && <div className="world-note">What the robot offers shows once fw check has read its robot.yaml</div>}
       {(world.resources ?? []).map((r) => (
         <div className={`port-row world-row world-${r.actuator ? "actuator" : "sensor"}`} key={r.name} data-resource={r.name}
@@ -589,7 +630,7 @@ const edgeTypes = { ortho: OrthoEdgeView };
 
 function toNodes(graph: GraphView, target: Target): AnyNode[] {
   return [
-    ...(target === "sim" && graph.world
+    ...(graph.world && (target === "sim" || graph.world.inRobots || graph.edges.some((e) => e.source === WORLD_ID))
       ? [{ id: WORLD_ID, type: "world", position: { x: graph.world.x, y: graph.world.y }, data: { world: graph.world }, deletable: false } as WorldNode] : []),
     ...graph.uris.map((u): UriNode => ({ id: u.id, type: "uri", position: { x: u.x, y: u.y }, data: { uri: u } })),
     ...graph.resources.map((r): ResourceNode => ({ id: r.id, type: "resource", position: { x: r.x, y: r.y }, data: { resource: r } })),
@@ -790,6 +831,12 @@ function outType(graph: GraphView, node: string, handle: string | null): GraphPo
 // Only that the two types differ; every other rule is fw check's (§4.9)
 function wireProblem(graph: GraphView, c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }): string | null {
   if (!c.source || !c.target) return null;
+  if (c.source === WORLD_ID && c.sourceHandle === HARDWARE_HANDLE)  // the robot's hardware (plan isaac-sim D10)
+    return c.targetHandle ? hardwareProblem(graph, c.target, c.targetHandle, true) : null;
+  if (c.source !== WORLD_ID && c.target !== WORLD_ID && c.targetHandle) {
+    const p = hardwareProblem(graph, c.target, c.targetHandle, false);
+    if (p) return p;
+  }
   if (c.source === WORLD_ID || c.target === WORLD_ID) {
     if (c.source === c.target) return "the world is not bound to itself";
     const [node, port, res] = c.source === WORLD_ID ? [c.target, c.targetHandle, c.sourceHandle] : [c.source, c.sourceHandle, c.targetHandle];
@@ -807,7 +854,7 @@ type Held = { text: string; adapter: { portType: string; msg: string } | null };
 function heldOf(graph: GraphView, c: { source: string; sourceHandle: string | null; target: string; targetHandle: string | null }): Held | null {
   const text = wireProblem(graph, c);
   if (text === null) return null;
-  const world = c.source === WORLD_ID || c.target === WORLD_ID;
+  const world = (c.source === WORLD_ID || c.target === WORLD_ID) && c.sourceHandle !== HARDWARE_HANDLE;
   const [node, port, res] = c.source === WORLD_ID ? [c.target, c.targetHandle, c.sourceHandle] : [c.source, c.sourceHandle, c.targetHandle];
   return { text, adapter: world && port && res ? missingAdapter(graph, node, port, res) : null };
 }
@@ -1386,6 +1433,12 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
     lastTarget.current = target;
     refit.current = true;
   }
+  const hasWorld = graph.world !== null;  // the robot node (plan isaac-sim D10): when it comes, all of it in view
+  const lastWorld = useRef(hasWorld);
+  if (lastWorld.current !== hasWorld) {
+    lastWorld.current = hasWorld;
+    refit.current = true;
+  }
 
   useEffect(() => {
     setNodes((previous) => keepState(previous, toNodes(graph, target)));
@@ -1592,6 +1645,12 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
           if (focus !== null && (isGroupId(c.source) || isGroupId(c.target))) {
             const port = isGroupId(c.source) ? `${c.target}.${c.targetHandle}` : `${c.source}.${c.sourceHandle}`;
             return host.postMessage({ type: "expose", group: focus, port, on: true });
+          }
+          // From the robot's hardware (plan isaac-sim D10): robot://<robot>/hardware -> block.port
+          if (c.source === WORLD_ID && c.sourceHandle === HARDWARE_HANDLE) {
+            const name = graphRef.current.world?.robotName;
+            if (!name || !c.target || !c.targetHandle) return;
+            return host.postMessage({ type: "connect", from: `robot://${name}/hardware`, to: endpointText(c.target, c.targetHandle) });
           }
           // To or from the world: the port is bound to the resource (its sim:)
           if (c.source === WORLD_ID || c.target === WORLD_ID) {

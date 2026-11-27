@@ -46,16 +46,27 @@ export interface SimInfo {
   ports: Record<string, SimPort[]>;
 }
 
+// The graph's robots (plan isaac-sim D10) as fw check read them: name in the graph, kind, robot.yaml, instance, and
+// the hardware of its robot.yaml (null: named only, or the file did not read)
+export interface RobotInfo {
+  name: string;
+  kind: string;
+  file: string;
+  instance: string;
+  hardware: { name: string; value: string; unit: string; doc: string }[] | null;
+}
+
 export interface CheckResult {
   diagnostics: CheckDiagnostic[];
   budget: ThreadBudget | null;  // none when the graph does not resolve
   trees: TreeInfo[];  // the tree files read that parse; none from an fw before M8 S6
   sim: SimInfo | null;  // none without sim:, when its robot.yaml did not read, or from an fw before the sim target
+  robots: RobotInfo[];  // none from an fw before D10
 }
-export type CheckOutcome = (CheckResult & { failure: null }) | { diagnostics: null; budget: null; trees: null; sim: null; failure: string };
+export type CheckOutcome = (CheckResult & { failure: null }) | { diagnostics: null; budget: null; trees: null; sim: null; robots: null; failure: string };
 
 export function readCheckOutput(stdout: string): CheckResult | string {
-  let doc: { fw_check?: unknown; diagnostics?: CheckDiagnostic[]; budget?: ThreadBudget | null; trees?: TreeInfo[]; sim?: SimInfo | null };
+  let doc: { fw_check?: unknown; diagnostics?: CheckDiagnostic[]; budget?: ThreadBudget | null; trees?: TreeInfo[]; sim?: SimInfo | null; robots?: RobotInfo[] };
   try {
     doc = JSON.parse(stdout);
   } catch {
@@ -64,7 +75,8 @@ export function readCheckOutput(stdout: string): CheckResult | string {
   if (doc.fw_check !== 1 || !Array.isArray(doc.diagnostics))
     return `this editor reads fw check format 1, fw gave ${JSON.stringify(doc.fw_check)}; update the extension or fw`;
   const sim = doc.sim && Array.isArray(doc.sim.resources) ? { ...doc.sim, ports: doc.sim.ports ?? {} } : null;
-  return { diagnostics: doc.diagnostics, budget: doc.budget ?? null, trees: Array.isArray(doc.trees) ? doc.trees : [], sim };
+  return { diagnostics: doc.diagnostics, budget: doc.budget ?? null, trees: Array.isArray(doc.trees) ? doc.trees : [], sim,
+           robots: Array.isArray(doc.robots) ? doc.robots : [] };
 }
 
 export async function runCheck(file: string, text: string, env: NodeJS.ProcessEnv, signal: AbortSignal,
@@ -90,7 +102,7 @@ export async function runTreeCheck(file: string, unsaved: Record<string, string>
 async function runCheckWith(args: string[], file: string, stdin: string, env: NodeJS.ProcessEnv, signal: AbortSignal,
                             timeoutMs: number): Promise<CheckOutcome> {
   const run = await runFw(args, { cwd: path.dirname(file), env, signal, stdin, timeoutMs });
-  const fail = (failure: string): CheckOutcome => ({ diagnostics: null, budget: null, trees: null, sim: null, failure });
+  const fail = (failure: string): CheckOutcome => ({ diagnostics: null, budget: null, trees: null, sim: null, robots: null, failure });
   switch (run.kind) {
     case "timeout": return fail(`fw check did not finish within ${timeoutMs / 1000} s`);
     case "not_found": return fail("fw is not on the PATH after sourcing the setup script");

@@ -15,6 +15,8 @@ export interface GraphPort {
   trigger: "trigger" | "latest" | "sync" | "wake" | null;  // wake: a tree's input that ticks it (§4.13)
   generic: boolean;  // fits anything until the graph settles its T; fw check decides
   unknown: boolean;  // an edge uses it, and the manifest says the block has no such port
+  // A FW_HARDWARE input (plan isaac-sim D10): its fields and units. It takes only the robot's hardware (robot://)
+  hardware?: { key: string; unit: string }[];
 }
 
 // What the block's code declares, for the details panel
@@ -53,6 +55,7 @@ export interface GraphBlock {
   // The simulated world (sim-protocol.md): its sim: as the file writes it (port -> the robot's resource), its targets:
   // (null: both), and the ports a binding may name with their .msg form, as fw check read them (null: not known)
   sim: Record<string, string>;
+  hardware?: Record<string, string>;  // its hardware: (plan isaac-sim D10): field -> the robot's entry
   targets: Target[] | null;
   simPorts: SimPort[] | null;
   x: number;
@@ -87,18 +90,31 @@ export interface WorldResource {
   actuator: boolean;
 }
 
-// The graph's top-level sim: on the canvas (plan isaac-sim D9): the robot it drives and what that offers
+// One of the robot's hardware parameters (plan isaac-sim D10), as its robot.yaml writes it
+export interface HardwareEntryView {
+  name: string;
+  value: string;  // as text: 60, [0, 90], true, R-2
+  unit: string;   // empty for a bool or a string
+  doc: string;
+}
+
+// The graph's robot on the canvas (plan isaac-sim D9, D10): its top-level robots: (or sim:), what it offers the sim
+// target, and its hardware (a port for both targets)
 export interface GraphWorld {
   id: string;  // WORLD_ID
-  robot: string;  // the robot.yaml as the file writes it
-  name: string | null;  // its name:, once fw check read it
+  robot: string;  // the robot.yaml (or its folder) as the file writes it; empty: named only
+  name: string | null;  // its name:, once fw check read it; the kind robots: names
   instance: string | null;
   mode: string;
   resources: WorldResource[] | null;  // null: not read (fw check did not run, or the file did not read)
+  robotName: string | null;  // its name in the graph (robots: <name>; robot://<name>/hardware); null: sim: only, before fw check
+  inRobots: boolean;  // written in robots: (else in sim: alone)
+  hardware: HardwareEntryView[] | null;  // null: not known (named only, or fw check has not read it)
   x: number;
   y: number;
 }
 export const WORLD_ID = "@world";
+export const HARDWARE_HANDLE = "@hardware";  // the robot node's hardware port (robot://<robot>/hardware)
 
 // The world as fw sim world found it, running (sim-protocol.md): what it is, whether the graph may run in it, its clock,
 // and the topics the graph binds there
@@ -107,7 +123,7 @@ export interface WorldLive {
   where: string;   // the ROS_DOMAIN_ID and RMW it looked with
   name: string;
   mode: string;
-  instances: { ns: string; robot: string; resources: WorldResource[] }[];  // what the world built of each
+  instances: { ns: string; robot: string; resources: WorldResource[]; robotDir: string }[];  // what the world built of each; robotDir: /robots/<name>, or ""
   instance: string;  // the one the graph would drive
   problem: string;   // why the graph may not run in it; empty: it may
   clocks: number;

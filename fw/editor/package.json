@@ -76,6 +76,16 @@
         "icon": "$(globe)"
       },
       {
+        "command": "fw.addRobot",
+        "title": "Add robot…: the robot this graph runs on, from the robots root (/robots)",
+        "category": "fw"
+      },
+      {
+        "command": "fw.setRobotsRoot",
+        "title": "Set robots root…: the host folder of the robot repositories, mounted at /robots",
+        "category": "fw"
+      },
+      {
         "command": "fw.connectUri",
         "title": "Connect a URI...",
         "category": "fw"
@@ -188,6 +198,14 @@
         {
           "command": "fw.openRobot",
           "when": "activeCustomEditorId == fw.graph && !fw.graphWorld"
+        },
+        {
+          "command": "fw.addRobot",
+          "when": "activeCustomEditorId == fw.graph"
+        },
+        {
+          "command": "fw.setRobotsRoot",
+          "when": "activeCustomEditorId == fw.graph"
         },
         {
           "command": "fw.openAsText",

@@ -371,4 +371,70 @@ suite("the simulated world on the canvas", () => {
     await until("the world gone", () => count(session, ".world"), (n) => n === 0);
     assert.equal(await count(session, ".react-flow__edge.edge-sim"), 0);
   });
+
+  // The robot's hardware (plan isaac-sim D10): the robot node in the real target, its one hardware port dragged to a
+  // FW_HARDWARE input, a line to another input refused with why, and Add robot… from the robots root
+  test("the robot's hardware: a line from its port, one refused, and Add robot", async () => {
+    const robots = path.join(root, "robots_root");
+    fs.mkdirSync(path.join(robots, "rover"), { recursive: true });
+    fs.writeFileSync(path.join(robots, "rover", "robot.yaml"), ROBOT + `hardware:
+  wheel_radius: { value: 60, unit: mm }
+  track:        { value: 0.34, unit: m }
+  max_wheel:    { value: 30, unit: rad/s }
+`);
+    const { uri, session } = await open(`version: 1
+ros_distro: humble
+robots:
+  rover: { kind: rover, path: ../robots_root/rover }
+boxes:
+  ctl:
+    blocks:
+      go:  { algorithm: GoAhead }
+      act: { algorithm: JsCmd }
+`);
+    const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
+    // Under the real target too: the robot, its hardware as fw check read its robot.yaml
+    await until("the robot's hardware", () => count(session, "[data-hardware-entry]"), (n) => n === 3);
+    await until("its ports", () => count(session, '[data-port="go.hw"] .react-flow__handle'), (n) => n === 1);
+    await clickWhenThere(session, ".react-flow__controls-fitview");  // the robot's rows came after the first fit
+    await until("both ends in view", async () => (await session.probe({ action: "onCanvas", selector: '[data-port="go.hw"] .react-flow__handle' })) &&
+      session.probe({ action: "onCanvas", selector: '[data-hardware="rover"] .react-flow__handle' }), (v) => v === true);
+    await session.probe({ action: "drag", from: '[data-hardware="rover"] .react-flow__handle', to: '[data-port="go.hw"] .react-flow__handle' });
+    await new Promise((r) => setTimeout(r, 1500));
+    if (!doc().includes("robot://rover/hardware -> go.hw"))  // what the canvas said, for the failure below
+      console.log("hardware drag: hint", await session.probe({ action: "text", selector: ".wire-hint" }),
+                  "edit-error", await session.probe({ action: "text", selector: "#edit-error" }),
+                  "from", JSON.stringify(await session.probe({ action: "rect", selector: '[data-hardware="rover"] .react-flow__handle' })),
+                  "to", JSON.stringify(await session.probe({ action: "rect", selector: '[data-port="go.hw"] .react-flow__handle' })),
+                  "canvas", JSON.stringify(await session.probe({ action: "rect", selector: ".react-flow" })),
+                  "handles", await count(session, '[data-hardware="rover"] .react-flow__handle'),
+                  "ports", await session.probe({ action: "texts", selector: '[data-port^="go."]' }));
+    await until("the line in the file", doc, (t) => t.includes("robot://rover/hardware -> go.hw"));
+    // Into an input that is no FW_HARDWARE: not drawn, and why
+    const before = doc();
+    await session.probe({ action: "drag", from: '[data-hardware="rover"] .react-flow__handle', to: '[data-port="act.cmd"] .react-flow__handle' });
+    const hint = await until("why not", () => session.probe({ action: "text", selector: ".wire-hint" }), (t) => typeof t === "string" && t.length > 0);
+    assert.match(String(hint), /act\.cmd is sensor_msgs\/msg\/JointState, not hardware/);
+    assert.equal(doc(), before);
+
+    // Add robot…: the robots root's robots, written into robots:
+    const second = await open(`version: 1
+ros_distro: humble
+boxes:
+  ctl:
+    blocks:
+      go: { algorithm: GoAhead }
+`);
+    const doc2 = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === second.uri.toString())!.getText();
+    second.session.robotsRoot = robots;
+    let offered: string[] = [];
+    second.session.pick = async (_title: string, choices: { value: string }[]) => {
+      offered = choices.map((c) => c.value);
+      return choices[0].value as never;
+    };
+    await vscode.commands.executeCommand("fw.addRobot");
+    await until("robots: in the file", doc2, (t) => t.includes(`rover: { kind: rover, path: ${path.join(robots, "rover")} }`));
+    assert.deepEqual(offered, ["rover"]);
+    await until("the robot node", () => count(second.session, ".world"), (n) => n === 1);
+  });
 });

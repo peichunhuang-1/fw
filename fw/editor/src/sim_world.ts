@@ -2,7 +2,8 @@
 import type { WorldLive, WorldResource } from "./protocol";
 
 type Described = { kind?: string; type?: string };
-type Instance = { ns?: string; robot?: string; sensors?: Record<string, Described>; actuators?: Record<string, Described>; truth?: Record<string, string> | string[] };
+type Instance = { ns?: string; robot?: string; sensors?: Record<string, Described>; actuators?: Record<string, Described>; truth?: Record<string, string> | string[];
+                  robot_dir?: string };
 
 // What the world built of a robot, as the resources a binding names (sim-protocol.md)
 export function worldResources(i: Instance): WorldResource[] {
@@ -35,7 +36,8 @@ export function readWorldProbe(stdout: string): WorldLive | string {
     where: doc.where ?? "",
     name: w?.name ?? "",
     mode: w?.mode ?? "",
-    instances: (Array.isArray(w?.instances) ? w!.instances : []).map((i) => ({ ns: String(i.ns ?? ""), robot: String(i.robot ?? ""), resources: worldResources(i) })),
+    instances: (Array.isArray(w?.instances) ? w!.instances : []).map((i) => ({ ns: String(i.ns ?? ""), robot: String(i.robot ?? ""), resources: worldResources(i),
+                                                                       robotDir: typeof i.robot_dir === "string" ? i.robot_dir : "" })),
     instance: doc.instance ?? "",
     problem: doc.problem ?? "",
     clocks: doc.clock?.count ?? 0,

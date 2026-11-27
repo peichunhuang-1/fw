@@ -8,9 +8,9 @@ import test from "node:test";
 import { readCheckOutput, runCheck } from "../src/check";
 import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
-import { addSimBlock, setSimBinding, setTargets, setWorldKey, setWorldRobot } from "../src/graph_edits";
+import { addSimBlock, setRobot, setSimBinding, setTargets, setWorldKey, setWorldRobot } from "../src/graph_edits";
 import { readWorldProbe, worldResources } from "../src/sim_world";
-import { bindProblem, missingAdapter } from "../src/sim_bind";
+import { bindProblem, hardwareProblem, missingAdapter, unmappedFields } from "../src/sim_bind";
 import type { SimInfo } from "../src/check";
 import type { EditResult } from "../src/graph_edits";
 import { parseGraph, treePortsOf } from "../src/graph_model";
@@ -37,6 +37,7 @@ import { foldGroups, groupOnly, groupPins, placePins, unfoldIds, unfoldMoves } f
 import { bezel, clampScale, flatness, jellyAtRest, jellyMatrix, jellyStep, jellyTarget, JELLY_MAX, lensOffset, lensShown, lensZoom, READ_ZOOM, SCALE_MAX, SCALE_MIN, shownZoom, SHOWN_BELOW } from "../webview/lens_math";
 import type { InternalNode } from "@xyflow/react";
 import { readManifest, rosNeeds } from "../src/manifest";
+import { HARDWARE_HANDLE, WORLD_ID } from "../src/protocol";
 import { ProjectEnv } from "../src/project_env";
 import { askNewBlock, askNewStruct, buildNeeds, fieldDefaultProblem, packageName, periodProblem, readTypes, scaffoldAdded, typeIdProblem, typeLabel } from "../src/new_block";
 import type { Asker } from "../src/new_block";
@@ -877,9 +878,9 @@ test("auto layout: no node on another, boxes round what is in them, loops in rig
 });
 
 test("reading fw check's output", () => {
-  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null, trees: [], sim: null });
+  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null, trees: [], sim: null, robots: [] });
   const budget = { cores: 4, cores_declared: true, total: 2, boxes: [{ name: "p", workers: 2, threads: 2 }] };
-  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget, trees: [], sim: null });
+  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget, trees: [], sim: null, robots: [] });
   assert.match(readCheckOutput("nonsense") as string, /no result/);
   assert.match(readCheckOutput('{"fw_check":2,"diagnostics":[]}') as string, /format 1, fw gave 2/);
 });
@@ -2105,7 +2106,8 @@ edges: []
 test("sim: the world node, the blocks' bindings and targets, and a block only in the world", () => {
   const g = parseGraph(SIM_GRAPH, null, { "@world": { x: 900, y: 10 } }, [], SIM).graph!;
   assert.deepEqual({ ...g.world!, resources: g.world!.resources!.length },
-    { id: "@world", robot: "../rover", name: "rover", instance: null, mode: "lockstep", resources: 4, x: 900, y: 10 });
+    { id: "@world", robot: "../rover", name: "rover", instance: null, mode: "lockstep", resources: 4, robotName: null, inRobots: false, hardware: null,
+      x: 900, y: 10 });
   const b = (id: string) => g.blocks.find((x) => x.id === id)!;
   assert.deepEqual(b("wheels").sim, { speeds: "joints" });
   assert.equal(b("wheels").simPorts!.length, 3);
@@ -2134,6 +2136,80 @@ test("sim: what a binding may name, and why not", () => {
   assert.match(bindProblem(g, "wheels", "raw", "wheels")!, /drive\/Raw, which has no .msg form.*register drive::Raw/);
   assert.match(bindProblem(g, "wheels", "nope", "imu")!, /not a port the world serves/);
   assert.match(bindProblem(g, "plan", "out", "imu")!, /only devices and drivers/);
+});
+
+// The robot's hardware (plan isaac-sim D10): the robot node's one port, into FW_HARDWARE inputs
+const HW_MANIFEST = JSON.stringify({
+  fw_manifest: 1, builtin: [],
+  packages: [{
+    package: "p",
+    blocks: [
+      { name: "Pid", kind: "algorithm", inputs: [{ name: "hw", type: "p::Geom", trigger: "latest", params: "p::Geom" },
+                                                  { name: "gains", type: "p::Gains", trigger: "latest", params: "p::Gains" },
+                                                  { name: "x", type: "fw/float64", trigger: "trigger" }],
+        outputs: [{ name: "y", type: "fw/float64" }], calls: [], serves: [], resources: [] },
+    ],
+    params: [
+      { type: "p::Geom", hardware: true, groups: [], fields: [{ key: "wheel_radius", group: "", type: "float64", default: null, min: null, max: null, desc: "", unit: "m" },
+                                                              { key: "max_speed", group: "", type: "float64", default: null, min: null, max: null, desc: "", unit: "rad/s" }] },
+      { type: "p::Gains", hardware: false, groups: [], fields: [{ key: "kp", group: "", type: "float64", default: "1", min: null, max: null, desc: "", unit: "" }] },
+    ],
+  }],
+});
+const HW_ROBOTS = [{ name: "rover", kind: "rover", file: "/robots/rover/robot.yaml", instance: "",
+                     hardware: [{ name: "wheel_radius", value: "60", unit: "mm", doc: "to the tread" }, { name: "max_wheel", value: "30", unit: "rad/s", doc: "" }] }];
+const HW_GRAPH = `version: 1
+ros_distro: humble
+robots:
+  rover: { kind: rover, path: /robots/rover }
+boxes:
+  main:
+    blocks:
+      pid: { algorithm: Pid, hardware: { max_speed: max_wheel } }
+      other: { algorithm: Pid }
+edges:
+  - robot://rover/hardware -> pid.hw
+`;
+
+test("hardware: the robot node in both targets, its port, and a line from it to a FW_HARDWARE input", () => {
+  const m = readManifest(HW_MANIFEST);
+  assert.ok(typeof m !== "string");
+  const g = parseGraph(HW_GRAPH, m, {}, [], null, HW_ROBOTS).graph!;
+  assert.deepEqual([g.world!.robotName, g.world!.name, g.world!.robot, g.world!.inRobots], ["rover", "rover", "/robots/rover", true]);
+  assert.deepEqual(g.world!.hardware!.map((h) => `${h.name} ${h.value} ${h.unit}`), ["wheel_radius 60 mm", "max_wheel 30 rad/s"]);
+  // robot://rover/hardware is the robot node's port, not a URI node
+  assert.deepEqual(g.uris, []);
+  assert.deepEqual(g.edges.map((e) => [e.source, e.sourcePort, e.target, e.targetPort]), [[WORLD_ID, HARDWARE_HANDLE, "pid", "hw"]]);
+  const pid = g.blocks.find((b) => b.id === "pid")!;
+  assert.deepEqual(pid.inputs.find((p) => p.name === "hw")!.hardware, [{ key: "wheel_radius", unit: "m" }, { key: "max_speed", unit: "rad/s" }]);
+  assert.equal(pid.inputs.find((p) => p.name === "gains")!.hardware, undefined);
+  assert.deepEqual(pid.hardware, { max_speed: "max_wheel" });
+  // What a line may do: from the hardware port to a FW_HARDWARE input only, and that input only from it
+  assert.equal(hardwareProblem(g, "other", "hw", true), null);
+  assert.match(hardwareProblem(g, "other", "gains", true)!, /other\.gains is p::Gains, not hardware: the robot's hardware feeds a FW_HARDWARE input only/);
+  assert.match(hardwareProblem(g, "other", "x", true)!, /not hardware/);
+  assert.match(hardwareProblem(g, "other", "hw", false)!, /other\.hw is hardware \(FW_HARDWARE p::Geom\): it takes only the robot's hardware/);
+  assert.equal(hardwareProblem(g, "other", "gains", false), null);
+  // Same names need nothing; another is named in the block's hardware:, or it shows as missing
+  assert.deepEqual(unmappedFields(g, "pid", "hw"), []);
+  assert.deepEqual(unmappedFields(g, "other", "hw"), ["max_speed"]);
+  // sim: alone, before fw check: the world node, no name in robots: yet
+  const old = parseGraph("version: 1\nros_distro: humble\nsim: { robot: rover }\nboxes: {}\n").graph!;
+  assert.deepEqual([old.world!.inRobots, old.world!.robotName, old.world!.hardware], [false, null, null]);
+  assert.match(hardwareProblem({ ...g, world: { ...g.world!, robotName: null } }, "other", "hw", true)!, /Add robot/);
+});
+
+test("hardware: robots: written by Add robot or from the world; one robot only", () => {
+  const head = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n      a: { algorithm: fw/Not }\n";
+  let text = ok(setRobot(head, "rover", "rover", "/robots/rover", null));
+  assert.match(text, /^robots:\n  rover: \{ kind: rover, path: \/robots\/rover \}$/m);
+  assert.equal(ok(setRobot(text, "rover", "rover", "/robots/rover", null)), text);  // there already
+  assert.match(String((setRobot(text, "r2", "rover", null, null) as { error: string }).error), /the graph has the robot rover already: multi-robot is not supported yet/);
+  text = ok(setRobot(head, "r1", "rover", null, "r1", "lockstep"));
+  assert.match(text, /r1: \{ kind: rover, instance: r1 \}/);
+  assert.match(text, /^sim:\n  mode: lockstep$/m);
+  const g = parseGraph(text).graph!;
+  assert.deepEqual([g.world!.robotName, g.world!.name, g.world!.instance, g.world!.mode], ["r1", "rover", "r1", "lockstep"]);
 });
 
 test("sim: a binding refused for a missing TypeAdapter offers to write it, and only that one", () => {

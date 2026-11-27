@@ -33,6 +33,31 @@ export function missingAdapter(graph: GraphView, node: string, port: string, res
   return { portType: sp.type, msg: r.type };
 }
 
+// A line from the robot's hardware port (plan isaac-sim D10), or into a FW_HARDWARE input: why it would not stand.
+// from_hardware: the line starts at the robot node's hardware port
+export function hardwareProblem(graph: GraphView, node: string, port: string, fromHardware: boolean): string | null {
+  const b = graph.blocks.find((x) => x.id === node);
+  const p = b?.inputs.find((x) => x.name === port);
+  if (!b || !p) return null;
+  if (fromHardware && !p.hardware)
+    return `${node}.${port} is ${p.type ?? "not known"}, not hardware: the robot's hardware feeds a FW_HARDWARE input only`;
+  if (!fromHardware && p.hardware)
+    return `${node}.${port} is hardware (FW_HARDWARE ${p.type}): it takes only the robot's hardware; drag from the robot's hardware port`;
+  if (fromHardware && graph.world?.robotName === null)
+    return "the robot has no name in the graph yet: add it to robots: (Add robot…)";
+  return null;
+}
+
+// The fields of a FW_HARDWARE input with no robot entry of their name, and none named in the block's hardware: (they
+// need a mapping, written in the block's hardware: for now)
+export function unmappedFields(graph: GraphView, node: string, port: string): string[] {
+  const b = graph.blocks.find((x) => x.id === node);
+  const p = b?.inputs.find((x) => x.name === port);
+  const hw = graph.world?.hardware;
+  if (!b || !p?.hardware || !hw) return [];
+  return p.hardware.filter((f) => !b.hardware?.[f.key] && !hw.some((e) => e.name === f.key)).map((f) => f.key);
+}
+
 // The resources a port may be bound to
 export function bindable(graph: GraphView, block: GraphBlock, port: string): WorldResource[] {
   return (graph.world?.resources ?? []).filter((r) => bindProblem(graph, block.id, port, r.name) === null);

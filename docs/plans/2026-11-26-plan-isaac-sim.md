@@ -214,7 +214,7 @@ lossless 現有的實作不改；兩者共用新的 step barrier。
 - **target 切換**：圖的分頁標題列加 real / sim 切換。切到 sim 時，有 `sim:` 的 block 標上 sim 記號，並畫出從它的埠到 world 節點資源的綁定線；`targets: [sim]` 的 block 只在 sim 顯示（在 real 上淡色）。
 - **綁定**：在 sim 下從 block 的埠拖到 world 節點的資源，就寫入 `sim:`；種類、方向或型別不符時不能放下，並說明原因（例如缺 TypeAdapter）。block 詳情面板也有 **Sim binding** 一欄可以挑。
 - **New block** 可以從 world 節點的一個資源直接建立 `targets: [sim]` 的 block（例如 ground truth）。
-- **robot 節點**（D10，使用者同意，第 1b 階段）：world 節點改為 **robot 節點**，兩個 target 下都在畫布上，有一個 **hardware** 輸出埠與機器人的資源（只在 sim 下可綁定）。從 hardware 埠拖到 block 的 FW_HARDWARE 輸入就寫入那條連線；對不上的欄位列在線的提示裡（對應先在 YAML 寫，表單在第 2 階段）。**Add robot…** 列出 `/robots/*/robot.yaml`；**Set robots root…** 把主機的根目錄寫進 devcontainer.json 並提議 Rebuild；**New block → from the world** 會一併寫入 `robots:`。
+- **robot 節點**（D10，使用者同意，第 1b 階段，已實作 2026-11-27）：world 節點改為 **robot 節點**，兩個 target 下都在畫布上，有一個 **hardware** 輸出埠與機器人的資源（只在 sim 下可綁定）。從 hardware 埠拖到 block 的 FW_HARDWARE 輸入就寫入那條連線；對不上的欄位列在線的提示裡（對應先在 YAML 寫，表單在第 2 階段）。**Add robot…** 列出 `/robots/*/robot.yaml`；**Set robots root…** 把主機的根目錄寫進 devcontainer.json 並提議 Rebuild；**New block → from the world** 會一併寫入 `robots:`。
 - **block 存在於哪個 target**（2026-11-27 使用者同意）：有頂層 `sim:` 的圖裡，block 的型別列上有一個切換鈕，點一下依序換成 Both → Real only → Sim only → Both，並寫入（或拿掉）它的 `targets:`。只存在於世界、沒有種類的 block 不顯示這個鈕。
 
 ### D10. 硬體參數由機器人定義，fw 只接收（**使用者 2026-11-27 同意**，第三版；第 1a 階段實作中）

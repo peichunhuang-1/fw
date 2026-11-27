@@ -1,11 +1,11 @@
 // The graph file as the canvas shows it. This is not a second parser: anything fw check would reject is shown as
 // far as it makes sense or left out, and fw check says what is wrong (§4.9).
 import { parseDocument } from "yaml";
-import type { SimInfo, TreeInfo } from "./check";
+import type { RobotInfo, SimInfo, TreeInfo } from "./check";
 import type { Positions } from "./layout";
 import { FILE_RESOURCE } from "./manifest";
 import type { Manifest, ManifestBlock } from "./manifest";
-import { WORLD_ID } from "./protocol";
+import { HARDWARE_HANDLE, WORLD_ID } from "./protocol";
 import type { GraphBlock, GraphEdge, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, GraphWorld, PortRole, Target } from "./protocol";
 
 const KINDS = ["algorithm", "driver", "device", "ros", "transport", "tree"];
@@ -97,27 +97,40 @@ function targetsOf(b: unknown): Target[] | null {
   return b.targets.filter((t): t is Target => t === "real" || t === "sim");
 }
 
-// The top-level sim: and what fw check read of its robot.yaml
-function worldOf(root: Record<string, unknown>, sim: SimInfo | null): GraphWorld | null {
-  const s = root.sim;
-  if (!isMap(s)) return null;
+// The graph's robot (robots:, plan isaac-sim D10; or the top-level sim: alone) and what fw check read of it
+function worldOf(root: Record<string, unknown>, sim: SimInfo | null, robots: RobotInfo[]): GraphWorld | null {
+  const s = isMap(root.sim) ? root.sim : null;
   const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
+  const entries = isMap(root.robots) ? Object.entries(root.robots) : [];
+  if (!s && entries.length === 0) return null;
+  const [rname, r] = entries.length > 0 ? entries[0] : [null, null];
+  const rmap = isMap(r) ? r : {};
+  const info = robots.find((x) => x.name === rname) ?? (rname === null ? robots[0] : undefined);
   return {
     id: WORLD_ID,
-    robot: str(s.robot) ?? "",
-    name: sim?.name ?? null,
-    instance: str(s.instance),
-    mode: str(s.mode) ?? "realtime",
+    robot: (rname !== null ? str(rmap.path) : str(s?.robot)) ?? "",
+    name: str(rmap.kind) ?? sim?.name ?? info?.kind ?? null,
+    instance: str(rmap.instance) ?? str(s?.instance),
+    mode: str(s?.mode) ?? "realtime",
     resources: sim?.resources ?? null,
+    robotName: rname ?? info?.name ?? null,
+    inRobots: rname !== null,
+    hardware: info?.hardware ?? null,
     x: 0,
     y: 0,
   };
 }
 
+// robot://<robot>/hardware: the robot node's hardware port
+export function robotHardwareUri(text: string): string | null {
+  const m = /^robot:\/\/([^/#:]+)\/hardware$/.exec(text);
+  return m ? m[1] : null;
+}
+
 // trees: the tree files fw check read (K5); a behavior block whose file is not among them has no ports yet
 // sim: what fw check read of the world (its robot.yaml) and of the ports a binding may name
 export function parseGraph(text: string, manifest: Manifest | null = null, layout: Positions = {}, trees: TreeInfo[] = [],
-                           sim: SimInfo | null = null): ParsedGraph {
+                           sim: SimInfo | null = null, robots: RobotInfo[] = []): ParsedGraph {
   const doc = parseDocument(text);
   if (doc.errors.length > 0) return { graph: null, error: doc.errors[0].message };
   let root: unknown;
@@ -184,6 +197,7 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
           ? watchdogsOf(inManifest, isMap(b) ? b.watchdog : undefined) : [],
         actuate: isMap(b) && typeof b.actuate === "boolean" ? b.actuate : null,
         sim: bindings,
+        hardware: isMap(b) && isMap(b.hardware) ? Object.fromEntries(Object.entries(b.hardware).flatMap(([k, v]) => (typeof v === "string" ? [[k, v]] : []))) : {},
         targets: targetsOf(b),
         simPorts: sim?.ports[name] ?? null,
         x: 0,
@@ -193,6 +207,16 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
   }
   readResources(null, topResources);
 
+  const world = worldOf(root as Record<string, unknown>, sim, robots);
+  // FW_HARDWARE inputs (plan isaac-sim D10): their fields, from the manifest's structures
+  for (const b of blocks.values())
+    for (const p of b.inputs) {
+      const name = manifest?.blocks.get(b.type)?.inputs.find((x) => x.name === p.name)?.params;
+      const schema = name ? manifest?.params.get(name) : undefined;
+      if (schema?.hardware) p.hardware = schema.fields.map((f) => ({ key: f.key, unit: f.unit ?? "" }));
+    }
+  // The robot's hardware is drawn from the robot node, not as a URI of its own
+  const robotPort = (text: string) => world !== null && world.robotName !== null && robotHardwareUri(text) === world.robotName;
   const uris = new Map<string, GraphUri>();
   const edges: GraphEdge[] = [];
   const seen = new Set<string>();
@@ -210,6 +234,13 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
       const id = ends.from + " -> " + t;
       if (!from || !to || !knownSource(from) || !knownTarget(to) || seen.has(id)) continue;
       seen.add(id);
+      if (robotPort(from.node)) {
+        const toBlock = blocks.get(to.node);
+        if (!toBlock || to.port === null) continue;
+        addPort(toBlock.inputs, to.port, "input", manifest !== null && !toBlock.missing);
+        edges.push({ id, from: ends.from, to: t, source: WORLD_ID, sourcePort: HARDWARE_HANDLE, target: to.node, targetPort: to.port, crossesBoxes: false });
+        continue;
+      }
       for (const u of [from, to])
         if (u.node.includes("://") && !uris.has(u.node)) uris.set(u.node, { id: u.node, incoming: false, outgoing: false, x: 0, y: 0 });
       const fromBlock = blocks.get(from.node);
@@ -241,7 +272,7 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
   }
 
   const graph: GraphView = { boxes: boxNames, blocks: [...blocks.values()], resources: [...resources.values()], uris: [...uris.values()], edges, groups,
-                             world: worldOf(root as Record<string, unknown>, sim) };
+                             world };
   placeNodes(graph, layout);
   placeWorld(graph, layout);
   return { graph, error: null };
@@ -278,7 +309,7 @@ function addPort(ports: GraphPort[], name: string, role: PortRole, manifestKnows
 function placeNodes(graph: GraphView, layout: Positions) {
   const nodes = [...graph.uris.map((u) => u.id), ...graph.resources.map((r) => r.id), ...graph.blocks.map((b) => b.id)];
   const next = new Map<string, string[]>(nodes.map((n) => [n, []]));
-  for (const e of graph.edges) next.get(e.source)!.push(e.target);
+  for (const e of graph.edges) next.get(e.source)?.push(e.target);  // the robot node (its hardware port) is placed on its own
 
   const state = new Map<string, "open" | "done">();
   const order: string[] = [];  // reverse post-order: every forward edge goes from earlier to later

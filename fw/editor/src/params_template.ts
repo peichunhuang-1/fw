@@ -8,9 +8,11 @@ export interface ParamsField {
   min: number | null;
   max: number | null;
   desc: string;
+  unit?: string;  // FW_HARDWARE (plan isaac-sim D10)
 }
 export interface ParamsSchema {
   type: string;
+  hardware?: boolean;  // FW_HARDWARE: its values are the robot's (robot://)
   fields: ParamsField[];
 }
 

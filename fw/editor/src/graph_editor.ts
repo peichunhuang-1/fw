@@ -7,7 +7,7 @@ import * as vscode from "vscode";
 import { AgentClient } from "./agent_client";
 import type { BoxInfo, CrashRecord } from "./agent_client";
 import { runCheck, runGraphCheckFiles, runTreeCheck } from "./check";
-import type { CheckDiagnostic, SimInfo, TreeInfo } from "./check";
+import type { CheckDiagnostic, RobotInfo, SimInfo, TreeInfo } from "./check";
 import { replaceCandidates, scaffoldArgs } from "./block_ports";
 import type { ReplaceCandidate, TreeCandidate } from "./block_ports";
 import { fwRunProblem, lastLine, runFw } from "./fw_process";
@@ -16,7 +16,7 @@ import { BUILD_TIMEOUT_MS, buildProject, offerBuild, pickTypeRow, waitFor } from
 import type { BuildSteps } from "./block_ui";
 import { askNewBlock, askNewStruct, periodProblem, readTypes, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind, TypeRow } from "./new_block";
-import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setRosKey, setSimBinding, setTargets, setTap, setWorldKey, setWorldRobot, tapsOf } from "./graph_edits";
+import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setRosKey, setSimBinding, setTargets, setTap, setRobot, setWorldKey, setWorldRobot, tapsOf } from "./graph_edits";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
 import type { EditResult, OnError } from "./graph_edits";
 
@@ -101,7 +101,8 @@ export class GraphSession {
   private treeUris = new Set<string>();  // tree files this graph's check placed diagnostics in (§4.13)
   private checked: Problem[] | null = null;  // the last check's diagnostics; null: it has not run
   private treeInfos: TreeInfo[] = [];        // and the tree files it read (K5)
-  private simInfo: SimInfo | null = null;    // and the world its robot.yaml offers (plan isaac-sim D9)
+  private simInfo: SimInfo | null = null;
+  private robotInfos: RobotInfo[] = [];   // the graph's robots and their hardware, as fw check read them (plan isaac-sim D10)    // and the world its robot.yaml offers (plan isaac-sim D9)
   private target: Target = "real";           // what the canvas shows and Run runs
   private worldLive: ToWebview = { type: "worldLive", live: null, failure: null, looking: false };  // the running world, under sim
   private worldTimer: NodeJS.Timeout | undefined;
@@ -546,7 +547,7 @@ export class GraphSession {
   }
 
   private reparse() {
-    const parsed = parseGraph(this.doc.getText(), this.manifest, this.layout, this.treeInfos, this.worldNow());
+    const parsed = parseGraph(this.doc.getText(), this.manifest, this.layout, this.treeInfos, this.worldNow(), this.robotInfos);
     if (parsed.graph) this.lastGraph = parsed.graph;
     if (parsed.graph && !parsed.graph.world && this.target === "sim") this.setTarget("real");  // sim: is gone
     this.showTitleTarget();  // sim: may have come or gone
@@ -935,8 +936,11 @@ export class GraphSession {
         if (chosen === undefined) return;
         if (chosen !== FILE) {
           const inst = live.instances.find((i) => i.ns === chosen)!;
+          const robot = this.robotFromWorld(inst.ns);
           const several = live.instances.filter((i) => i.robot === inst.robot).length > 1;
           const done = await this.edit((text) => {
+            // robots: (D10), with the world's settings in sim:
+            if (robot) return setRobot(text, robot.name, robot.kind, robot.dir, inst.ns, live.mode || "realtime");
             const r = setWorldKey(text, "robot", inst.robot);
             return "error" in r || !several ? r : setWorldKey(r.text, "instance", inst.ns);
           });
@@ -949,6 +953,71 @@ export class GraphSession {
     if (!picked) return;
     const rel = path.relative(dir, picked).split(path.sep).join("/");
     if (await this.edit((text) => setWorldRobot(text, rel || path.basename(picked)))) this.setTarget("sim");
+  }
+
+  // ---- The robot's repository (plan isaac-sim D10) ----
+  robotsRoot = "/robots";  // where the dev container has the robot repositories (fw robots root); tests point it elsewhere
+
+  // The robots of the robots root: a folder with a robot.yaml whose name: is the folder's
+  robotsUnderRoot(): { name: string; dir: string }[] {
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(this.robotsRoot).sort();
+    } catch {
+      return [];
+    }
+    return names.flatMap((n) => {
+      const dir = path.join(this.robotsRoot, n);
+      try {
+        const kind = /^name:\s*["']?([A-Za-z0-9_]+)/m.exec(fs.readFileSync(path.join(dir, "robot.yaml"), "utf8"))?.[1];
+        return kind === n ? [{ name: n, dir }] : [];
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  // Add robot…: one of the robots root's, written into the graph's robots:
+  async addRobot() {
+    const found = this.robotsUnderRoot();
+    if (found.length === 0) {
+      const set = "Set robots root…";
+      if ((await this.confirmBuild(`No robot under ${this.robotsRoot}: each robot is a folder there, named as its robot.yaml's name. ` +
+                                   "Mount the host folder of the robot repositories first.", [set])) === set) await this.setRobotsRoot();
+      return;
+    }
+    const chosen = await this.pick("The robot this graph runs on", found.map((r) => ({ label: r.name, description: r.dir, value: r.name })));
+    if (chosen === undefined) return;
+    const r = found.find((x) => x.name === chosen)!;
+    await this.edit((text) => setRobot(text, r.name, r.name, r.dir, null));
+  }
+
+  // Set robots root…: fw robots root <host folder>, then a Rebuild Container for the mount to be there
+  async setRobotsRoot() {
+    const host = await this.ask("The host folder of the robot repositories (each robot a folder in it); it is mounted read-only at /robots",
+                                "~/robots, or /home/you/robots", (v) => (v.trim() === "" ? "a folder" : /[,"]/.test(v) ? "no ',' or '\"' in it" : null));
+    if (host === undefined) return;
+    const out = await this.runFwHere(["robots", "root", host.trim().replace(/^~(?=\/|$)/, "${localEnv:HOME}")], "The robots root was not set");
+    if (out === null) return;
+    const rebuild = "Rebuild Container";
+    if ((await this.confirmBuild(`${lastLine(out)}.`, [rebuild])) === rebuild) {
+      try {
+        await this.runCommand("remote-containers.rebuildContainer");
+      } catch (e) {
+        this.tell(`Rebuild the container yourself (Dev Containers: Rebuild Container): ${(e as Error).message}`);
+      }
+    }
+  }
+
+  // The robot a world instance is, as the graph's robots: entry: named as the instance, its folder when this side has
+  // it too (the robots root), null when the graph has a robot already
+  private robotFromWorld(ns: string): { name: string; kind: string; dir: string | null } | null {
+    if (/^\s*robots\s*:/m.test(this.doc.getText())) return null;
+    const live = (this.worldLive as Extract<ToWebview, { type: "worldLive" }>).live;
+    const inst = live?.instances.find((i) => i.ns === ns);
+    if (!inst) return null;
+    const dir = inst.robotDir && fs.existsSync(path.join(inst.robotDir, "robot.yaml")) ? inst.robotDir : null;
+    return { name: inst.ns, kind: inst.robot, dir };
   }
 
   // A block only in the world, from one of the robot's resources (ground truth, say): one output bound to it
@@ -981,7 +1050,13 @@ export class GraphSession {
     const name = freshName(last, declaredNames(this.doc.getText()));
     this.placeNew(name, at.x, at.y);
     const inBox = box;
-    if (await this.edit((text) => addSimBlock(text, inBox, name, port, resource))) this.post({ type: "renameNow", node: name });
+    // From the running world, into a graph with no robots: yet: the robot comes along (D10)
+    const live = (this.worldLive as Extract<ToWebview, { type: "worldLive" }>).live;
+    const robot = live?.found ? this.robotFromWorld(live.instance) : null;
+    if (await this.edit((text) => {
+      const r = addSimBlock(text, inBox, name, port, resource);
+      return "error" in r || !robot ? r : setRobot(r.text, robot.name, robot.kind, robot.dir, live!.instance);
+    })) this.post({ type: "renameNow", node: name });
   }
 
   // What to run fw with, or why it cannot run
@@ -1545,9 +1620,10 @@ export class GraphSession {
     this.setStatus(null);
     this.checked = outcome.diagnostics;
     const portsChanged = JSON.stringify(outcome.trees) !== JSON.stringify(this.treeInfos) ||
-      JSON.stringify(outcome.sim) !== JSON.stringify(this.simInfo);
+      JSON.stringify(outcome.sim) !== JSON.stringify(this.simInfo) || JSON.stringify(outcome.robots) !== JSON.stringify(this.robotInfos);
     this.treeInfos = outcome.trees;
     this.simInfo = outcome.sim;
+    this.robotInfos = outcome.robots;
     if (portsChanged) this.reparse();  // and the world's resources, and the ports a binding may name  // a behavior block's ports come from its tree file (K10)
     this.editor.trees?.graphChanged(this);
   }

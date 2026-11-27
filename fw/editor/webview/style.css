@@ -500,3 +500,9 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 }
 .targets-toggle:hover { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); }
 .targets-toggle.targets-1, .targets-toggle.targets-2 { color: var(--vscode-foreground); }
+
+/* The robot's hardware (plan isaac-sim D10): one port, its entries listed below it */
+.world-hardware { border-top: 1px solid var(--vscode-panel-border, #8884); }
+.world-hardware .port-out { position: relative; }
+.world-hardware-entry { padding: 0 8px 0 14px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.world-real { min-width: 160px; }
