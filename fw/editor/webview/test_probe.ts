@@ -125,7 +125,7 @@ export async function answerProbe(probe: Probe): Promise<unknown> {
       const r = first?.getBoundingClientRect();
       return !!pane && !!r && r.left >= pane.left && r.top >= pane.top && r.right <= pane.right && r.bottom <= pane.bottom;
     }
-    case "click":  // a press and its release come first, as a hand makes them: the details' wait counts from the press
+    case "click":  // a press and its release come first, as a hand makes them: the details' wait counts from the release
       if (first) press(first, 1);
       first?.dispatchEvent(new MouseEvent("click", { bubbles: true, view: window, detail: 1 }));  // an edge is SVG, with no click()
       return first !== undefined;
