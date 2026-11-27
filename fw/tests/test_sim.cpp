@@ -113,6 +113,11 @@ struct Wired {
         for (auto& i : bus.inputs)
             if (i.name == "cmd") wire(i, "sensor_msgs/msg/JointState");
         reg.add(bus);
+        fw::BlockDescriptor native = *reg.find("Bus");  // BusN: its speed a type of a project, with no .msg form yet
+        native.name = "BusN";
+        native.outputs[0].type = "drive/Speed";
+        native.outputs[0].type_cpp = "drive::Speed";
+        reg.add(native);
         fw::BlockDescriptor imu = *reg.find("imu_drv");
         imu.name = "ImuW";
         wire(imu.outputs[0], "sensor_msgs/msg/Imu");
@@ -534,6 +539,14 @@ TEST_CASE(binding_checks) {
         auto g = drive(true);
         g.block("bus").type = "Bus";  // int ports: no .msg form
         CHECK(has(errors(g), "'bus.speed' has the in-process type 'fw/int32' (no .msg form), so it cannot be bound to the world's 'joints'"));
+    }
+    {
+        auto g = drive(true);
+        g.block("bus").type = "BusN";  // a type of the project: its TypeAdapter, and how to have it written
+        CHECK(has(errors(g), "'bus.speed' has the in-process type 'drive/Speed' (no .msg form), so it cannot be bound to the world's 'joints' "
+                             "(sensor_msgs/msg/JointState); to bind it, register drive::Speed with that message (FW_REGISTER_TYPE(drive::Speed, "
+                             "\"drive/Speed\", sensor_msgs::msg::JointState) and a rclcpp::TypeAdapter, §4.5; "
+                             "fw scaffold drive/Speed --kind adapter --to sensor_msgs/msg/JointState writes it)"));
     }
     {
         auto g = drive(false);

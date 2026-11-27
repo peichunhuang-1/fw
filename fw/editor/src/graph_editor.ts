@@ -335,6 +335,9 @@ export class GraphSession {
         case "newSimBlock":
           void this.newSimBlock(m.resource, m.at);
           break;
+        case "writeAdapter":
+          void this.writeAdapter(m.portType, m.msg);
+          break;
         case "stop":
           void this.run.stop(this.editor.boxesOf(this.doc.uri.fsPath));
           break;
@@ -946,6 +949,21 @@ export class GraphSession {
   }
 
   // A block only in the world, from one of the robot's resources (ground truth, say): one output bound to it
+  // A binding refused for a missing TypeAdapter (plan isaac-sim D4, D9): fw scaffold --kind adapter writes it; what is
+  // left to do by hand in the type's header (an include, FW_REGISTER_TYPE's third argument) is said, with the header open
+  async writeAdapter(portType: string, msg: string) {
+    const out = await this.runFwHere(["scaffold", portType, "--kind", "adapter", "--to", msg], "The TypeAdapter was not written");
+    const file = out?.match(/^fw scaffold: wrote (.+)$/m)?.[1];
+    if (!file) return;
+    const header = out!.match(/^fw scaffold: by hand, in (.+?): /m)?.[1];
+    const lines = [...out!.matchAll(/^ {4}(.+)$/gm)].map((x) => x[1]);
+    if (header) await this.openFile(path.join(projectRoot(this.doc.uri.fsPath), header));
+    await this.openFile(file);
+    const added = scaffoldAdded(out!);
+    this.tell(`Fill in its two conversions${header ? `; in ${header}, after the struct: ${lines.join("  and  ")}` : ""}.` +
+      (added.length > 0 ? ` ${added.join("; ")}.` : "") + ` Build, and ${portType} binds to ${msg}.`);
+  }
+
   private async newSimBlock(resource: string, at: { x: number; y: number; box: string | null }) {
     let box = at.box;
     if (box === null) {

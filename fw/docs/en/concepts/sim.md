@@ -51,7 +51,7 @@ Under the real target, `sim:` is not used.
 
 ### Types
 
-A bound port carries the world's messages, so its type's `.msg` form must be the resource's message type. A `JointState` port binds a `joint_state` sensor as it is. A native type binds through its `.msg` form: register it with that message and a `TypeAdapter` ([TypeAdapter](types.md#typeadapter)). A type without a `.msg` form cannot be bound. `fw check` names what is missing:
+A bound port carries the world's messages, so its type's `.msg` form must be the resource's message type. A `JointState` port binds a `joint_state` sensor as it is. A native type binds through its `.msg` form: register it with that message and a `TypeAdapter` ([TypeAdapter](types.md#typeadapter)). `fw scaffold <type> --kind adapter --to <msg>` writes the adapter. A type without a `.msg` form cannot be bound. `fw check` names what is missing:
 
 ```text
 error: sim target: 'wheels.cmd' has the type 'drive/MotorCommand' (.msg form drive_msgs/msg/MotorCommand) and the world's 'wheels' is sensor_msgs/msg/JointState; to bind it, register drive::MotorCommand with that message (FW_REGISTER_TYPE(drive::MotorCommand, "drive/MotorCommand", sensor_msgs::msg::JointState) and a rclcpp::TypeAdapter, §4.5)
@@ -151,7 +151,7 @@ Under Sim:
   imu.imu is sensor_msgs/msg/Imu, and joints is sensor_msgs/msg/JointState
   ```
 
-  For a native type without a `.msg` form or a TypeAdapter, the hint also names the C++ type to register.
+  For a native type without a `.msg` form or a TypeAdapter, the hint also names the C++ type to register. When the type is one of the project's and has no `.msg` form yet, the hint offers **Write a TypeAdapter…**. That runs `fw scaffold --kind adapter` to the resource's message, opens the new file and the type's header, and says what to change in the header by hand. After you fill it in and build, the port binds.
 - The world node shows the running world (looked at with `fw sim world` every 15 s, and at once with **Look again**): its name, mode, `/clock` rate, and whether the graph may run in it. A dot by each bound resource is filled when the world publishes (or subscribes to) its topic. When the world has several robots of the graph's kind, **instance** picks one (`sim: instance:`).
 - With a device or driver selected, the details have **Sim binding**: a choice for each port that may be bound, listing only the resources that fit.
 - Dragging a sensor of the world onto empty canvas makes a block only in the world (`targets: [sim]`), with one output bound to it: ground truth, say. **New block…** does the same with **from the world (sim only)**, which lists the sensors and truth links of the world (or of the robot.yaml when no world runs).

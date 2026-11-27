@@ -140,6 +140,7 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .react-flow__node.selected > .block,
 .react-flow__node.selected > .uri { border-color: var(--vscode-focusBorder); }
 .wire-hint { white-space: nowrap; }
+.wire-hint #write-adapter { margin-left: 10px; font-family: var(--vscode-font-family); }
 
 /* Boxes: only the title takes the mouse, so the canvas pans through the rest */
 .react-flow__node-box { pointer-events: none !important; }

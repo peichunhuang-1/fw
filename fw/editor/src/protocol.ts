@@ -269,6 +269,7 @@ export type FromWebview =
   | { type: "probeWorld" }  // look at the running world again
   | { type: "setInstance"; instance: string | null }  // null: the world's only robot of the graph's kind
   | { type: "newSimBlock"; resource: string; at: { x: number; y: number; box: string | null } }
+  | { type: "writeAdapter"; portType: string; msg: string }  // fw scaffold --kind adapter: the type crosses as the msg
   | { type: "clearCrashes" }
   | { type: "refreshParams" }
   | { type: "commitParams"; units: ParamsUnit[] }

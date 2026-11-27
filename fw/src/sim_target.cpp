@@ -49,7 +49,9 @@ bool in_target(const GraphSpec::Block& b, Target t) {
 }
 
 
-std::string adapter_hint(const std::string& cpp, const std::string& type, const std::string& world) {
+// scaffold: the type has no .msg form yet, so fw scaffold --kind adapter can write its TypeAdapter (one with another
+// .msg form is changed by hand: a type has one)
+std::string adapter_hint(const std::string& cpp, const std::string& type, const std::string& world, bool scaffold = false) {
     if (cpp.empty() || type.rfind("fw/", 0) == 0) return "";  // fw's own types are not registered again
     return "; to bind it, register " + cpp + " with that message (FW_REGISTER_TYPE(" + cpp + ", \"" + type + "\", " +
            [&] {
@@ -57,7 +59,8 @@ std::string adapter_hint(const std::string& cpp, const std::string& type, const 
                for (std::size_t p; (p = m.find('/')) != std::string::npos;) m.replace(p, 1, "::");
                return m;
            }() +
-           ") and a rclcpp::TypeAdapter, §4.5)";
+           ") and a rclcpp::TypeAdapter, §4.5" +
+           (scaffold ? "; fw scaffold " + type + " --kind adapter --to " + world + " writes it)" : std::string(")"));
 }
 
 class Expander {
@@ -159,7 +162,7 @@ private:
         if (p.wire.empty()) {
             report_.error(at_block(b.name), ref + " has the in-process type '" + std::string(p.type) + "' (no .msg form), so it "
                                             "cannot be bound to the world's '" + b.sim.at(p.name) + "' (" + r.type + ")" +
-                                            adapter_hint(std::string(p.type_cpp), std::string(p.type), r.type));
+                                            adapter_hint(std::string(p.type_cpp), std::string(p.type), r.type, true));
             return false;
         }
         if (std::string(p.wire) != r.type) {

@@ -138,3 +138,12 @@ FW_REGISTER_TYPE(Celsius, "learn/Celsius", std_msgs::msg::Float64)
 ```
 
 This is appropriate only when the type really is another representation of that message, as `fw::Image` is of `sensor_msgs/msg/Image`. Do not map unrelated data onto an existing message; otherwise `ros2 topic echo` and RViz interpret it as something else.
+
+`fw scaffold` writes the specialization, with the two conversions left to fill in. Each conversion lists, as comments, the fields of both sides. The message's `header.stamp` is left alone, because fw writes the envelope's stamp into it:
+
+```bash
+fw scaffold learn/Celsius --kind adapter --to std_msgs/msg/Float64   # a type the project has: types/celsius_ros.hpp
+fw scaffold Celsius --kind type --field v:double --to std_msgs/msg/Float64   # a new type, its adapter in the same header
+```
+
+For a type that already exists, its header is not changed. The command prints the two lines to add there, after the struct: the `#include` of the new file, and `FW_REGISTER_TYPE` with the message as its third argument. It also adds the message's package to `CMakeLists.txt` and `package.xml` when they lack it. A type crosses as one message only, so a type that already has a `.msg` form is refused.

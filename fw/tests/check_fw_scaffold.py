@@ -519,4 +519,60 @@ check(r.returncode == 0 and '#include "types/goal.hpp"' in text and '#include "p
 ok, err = compiles(path, root)
 check(ok, "a block of the new struct and parameters compiles as it is: " + err + text)
 
+# ---- --kind adapter: a TypeAdapter between a type of the project and a .msg (plan isaac-sim D4) ----
+def ros_includes():
+    out = []
+    for prefix in os.environ.get("AMENT_PREFIX_PATH", "").split(":"):
+        d = os.path.join(prefix, "include")
+        if prefix and os.path.isdir(d):
+            out += [os.path.join(d, x) for x in sorted(os.listdir(d)) if os.path.isdir(os.path.join(d, x))]
+    return out
+
+
+root = deps_project()
+run("Goal", "--kind", "type", "--field", "x:double=0", "--field", "label:string", "--root", root)
+r = run("deps/Goal", "--kind", "adapter", "--to", "geometry_msgs/msg/Point", "--root", root)
+path = os.path.join(root, "types", "goal_ros.hpp")
+text = open(path).read() if os.path.exists(path) else ""
+check(r.returncode == 0 and "wrote " + path in r.stdout and '    #include "types/goal_ros.hpp"\n' in r.stdout
+      and '    FW_REGISTER_TYPE(deps::Goal, "deps/Goal", geometry_msgs::msg::Point)\n' in r.stdout, r.stdout + r.stderr)
+check("struct rclcpp::TypeAdapter<deps::Goal, geometry_msgs::msg::Point> {" in text and text.count("// TODO: dst from src") == 2
+      and text.count("//     double x = 0.0;") == 2 and text.count("//     std::string label;") == 2
+      and text.count("//     float64 z") == 2 and "header.stamp" not in text, "both sides' fields, in both conversions\n" + text)
+cmake, xml = both(root)
+check("find_package(geometry_msgs REQUIRED)" in cmake and "${geometry_msgs_TARGETS}" in cmake and "<depend>geometry_msgs</depend>" in xml,
+      "the package finds and links the message: " + cmake + xml)
+r = run("Goal", "--kind", "adapter", "--to", "geometry_msgs/msg/Point", "--root", root)
+check(r.returncode == 1 and "goal_ros.hpp exists; nothing was written" in r.stderr, r.stderr)
+# What it prints, done by hand: the type crosses as the message, and its header compiles with the TODO bodies
+goal = os.path.join(root, "types", "goal.hpp")
+g = open(goal).read()
+open(goal, "w").write(g.replace('FW_REGISTER_TYPE(deps::Goal, "deps/Goal")',
+                                '#include "types/goal_ros.hpp"\nFW_REGISTER_TYPE(deps::Goal, "deps/Goal", geometry_msgs::msg::Point)'))
+ok, err = compiles(goal, root, *ros_includes())
+check(ok, "the type with its adapter compiles as it is: " + err)
+r = run("Goal", "--kind", "adapter", "--to", "geometry_msgs/Point", "--root", root)
+check(r.returncode == 1 and "crosses as geometry_msgs/msg/Point already" in r.stderr, r.stderr)
+r = run("deps::Goal", "--kind", "adapter", "--to", "geometry_msgs/msg/Pose", "--root", root)
+check(r.returncode == 1 and "a type has one .msg form" in r.stderr, r.stderr)
+for args, said in [(["Nope", "--to", "geometry_msgs/msg/Point"], "the project has no type deps/Nope"),
+                   (["Goal", "--to", "Point"], "is written as <package>/msg/<Name>"),
+                   (["Goal", "--to", "no_such_pkg/msg/Thing"], "no prefix of AMENT_PREFIX_PATH has no_such_pkg/msg/Thing"),
+                   (["Goal"], "takes the type and the message"),
+                   (["fw/Image", "--to", "sensor_msgs/msg/Image"], "is not a type of this project's types/")]:
+    r = run(*args[:1], "--kind", "adapter", *args[1:], "--root", root)
+    check(r.returncode == 1 and said in r.stderr, "%s: %s" % (args, r.stderr))
+
+# A new type with its adapter: one header, the message's header noted
+r = run("Odo", "--kind", "type", "--field", "v:double", "--to", "nav_msgs/msg/Odometry", "--root", root)
+path = os.path.join(root, "types", "odo.hpp")
+text = open(path).read() if os.path.exists(path) else ""
+check(r.returncode == 0 and "its type is deps/Odo, crossing as nav_msgs/msg/Odometry" in r.stdout, r.stdout + r.stderr)
+check('FW_REGISTER_TYPE(deps::Odo, "deps/Odo", nav_msgs::msg::Odometry)' in text and "struct rclcpp::TypeAdapter<deps::Odo, nav_msgs::msg::Odometry>" in text
+      and "//     std_msgs/Header header   (leave header.stamp: fw writes it)" in text and "//     double v;" in text, text)
+ok, err = compiles(path, root, *ros_includes())
+check(ok, "a new type with its adapter compiles as it is: " + err)
+r = run("P", "--kind", "params", "--to", "nav_msgs/msg/Odometry", "--root", root)
+check(r.returncode == 1 and "--to is a type's" in r.stderr, r.stderr)
+
 sys.exit(1 if failures else 0)

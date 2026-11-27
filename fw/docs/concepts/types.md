@@ -138,3 +138,12 @@ FW_REGISTER_TYPE(Celsius, "learn/Celsius", std_msgs::msg::Float64)
 ```
 
 只有當型別確實是該訊息的另一種表示法時才適合這樣做，`fw::Image` 之於 `sensor_msgs/msg/Image` 即是一例。不應將不相干的資料套用於現成的訊息，否則 `ros2 topic echo` 與 RViz 會將其解讀為其他內容。
+
+`fw scaffold` 會寫出這個特化，兩個轉換留給你填。每個轉換裡會用註解列出兩邊的欄位。訊息的 `header.stamp` 不用設，fw 會把 envelope 的時間戳寫進去：
+
+```bash
+fw scaffold learn/Celsius --kind adapter --to std_msgs/msg/Float64   # 專案已有的型別：寫成 types/celsius_ros.hpp
+fw scaffold Celsius --kind type --field v:double --to std_msgs/msg/Float64   # 新型別，adapter 寫在同一個標頭檔
+```
+
+已有的型別，它的標頭檔不會被改動。指令會印出要在 struct 之後加的兩行：新檔案的 `#include`，以及把訊息當第三個參數的 `FW_REGISTER_TYPE`。`CMakeLists.txt` 與 `package.xml` 缺該訊息的套件時，也會一併補上。一個型別只會以一種訊息跨框，所以已經有 `.msg` 形式的型別會被拒絕。

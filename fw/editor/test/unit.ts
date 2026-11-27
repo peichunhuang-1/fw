@@ -10,7 +10,7 @@ import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports"
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
 import { addSimBlock, setSimBinding, setWorldKey, setWorldRobot } from "../src/graph_edits";
 import { readWorldProbe, worldResources } from "../src/sim_world";
-import { bindProblem } from "../src/sim_bind";
+import { bindProblem, missingAdapter } from "../src/sim_bind";
 import type { SimInfo } from "../src/check";
 import type { EditResult } from "../src/graph_edits";
 import { parseGraph, treePortsOf } from "../src/graph_model";
@@ -2134,6 +2134,15 @@ test("sim: what a binding may name, and why not", () => {
   assert.match(bindProblem(g, "wheels", "raw", "wheels")!, /drive\/Raw, which has no .msg form.*register drive::Raw/);
   assert.match(bindProblem(g, "wheels", "nope", "imu")!, /not a port the world serves/);
   assert.match(bindProblem(g, "plan", "out", "imu")!, /only devices and drivers/);
+});
+
+test("sim: a binding refused for a missing TypeAdapter offers to write it, and only that one", () => {
+  const g = parseGraph(SIM_GRAPH, null, {}, [], SIM).graph!;
+  assert.deepEqual(missingAdapter(g, "wheels", "raw", "wheels"), { portType: "drive/Raw", msg: "sensor_msgs/msg/JointState" });
+  assert.equal(missingAdapter(g, "wheels", "cmd", "wheels"), null);  // it crosses as another .msg: a type has one
+  assert.equal(missingAdapter(g, "wheels", "speeds", "joints"), null);  // it binds
+  assert.equal(missingAdapter(g, "wheels", "speeds", "wheels"), null);  // the direction is wrong
+  assert.equal(missingAdapter(g, "plan", "out", "imu"), null);
 });
 
 test("sim: binding a port writes the block's sim:, unbinding takes it out, and sim: with the last", () => {

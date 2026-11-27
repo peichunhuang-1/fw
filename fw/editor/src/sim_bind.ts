@@ -22,6 +22,17 @@ export function bindProblem(graph: GraphView, node: string, port: string, res: s
   return null;
 }
 
+// The TypeAdapter a refused binding lacks: the port's type is one of the project's (a C++ name, not fw's) with no .msg
+// form yet, so fw scaffold --kind adapter can write one to the resource's message. null: not that refusal
+export function missingAdapter(graph: GraphView, node: string, port: string, res: string): { portType: string; msg: string } | null {
+  const [name, p] = node.startsWith(LOOP_ID) && port.includes(".") ? [port.slice(0, port.indexOf(".")), port.slice(port.indexOf(".") + 1)] : [node, port];
+  const sp = graph.blocks.find((x) => x.id === name)?.simPorts?.find((x) => x.port === p);
+  const r = graph.world?.resources?.find((x) => x.name === res);
+  if (!sp || !r || !sp.cpp || sp.wire || sp.type.startsWith("fw/") || bindProblem(graph, node, port, res) === null) return null;
+  if ((sp.dir === "output") === Boolean(r.actuator)) return null;  // the direction is wrong: no type makes it fit
+  return { portType: sp.type, msg: r.type };
+}
+
 // The resources a port may be bound to
 export function bindable(graph: GraphView, block: GraphBlock, port: string): WorldResource[] {
   return (graph.world?.resources ?? []).filter((r) => bindProblem(graph, block.id, port, r.name) === null);

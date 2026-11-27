@@ -22,7 +22,7 @@ import { createRoot } from "react-dom/client";
 import { edgesInFocus, focusOf } from "../src/edge_focus";
 import type { EdgeFocus } from "../src/edge_focus";
 import { WORLD_ID } from "../src/protocol";
-import { bindable, bindProblem } from "../src/sim_bind";
+import { bindable, bindProblem, missingAdapter } from "../src/sim_bind";
 import type { FromWebview, GraphBlock, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, GraphWorld, PaletteItem, Problem, RunView, Target, TapKind, ThreadBudget, ToWebview, WorldLive } from "../src/protocol";
 import { traceTapTarget, treeRootLive } from "../src/tree_live";
 import { addSample, blockLive, dropsOf, edgeLive, edgeText as liveEdgeText, formatNs, formatRate, healthOf, NO_LIVE, removeBox, resourceLive, settleAsked, tapOf } from "../src/live_stats";
@@ -775,6 +775,16 @@ function wireProblem(graph: GraphView, c: { source: string | null; sourceHandle?
   return `${fromName} is ${from.type}, ${c.target}.${c.targetHandle} is ${to.type}`;
 }
 
+// A refused wire, held for a while under the canvas; a binding refused for a missing TypeAdapter offers to write it
+type Held = { text: string; adapter: { portType: string; msg: string } | null };
+function heldOf(graph: GraphView, c: { source: string; sourceHandle: string | null; target: string; targetHandle: string | null }): Held | null {
+  const text = wireProblem(graph, c);
+  if (text === null) return null;
+  const world = c.source === WORLD_ID || c.target === WORLD_ID;
+  const [node, port, res] = c.source === WORLD_ID ? [c.target, c.targetHandle, c.sourceHandle] : [c.source, c.sourceHandle, c.targetHandle];
+  return { text, adapter: world && port && res ? missingAdapter(graph, node, port, res) : null };
+}
+
 function endpointText(node: string, handle: string | null | undefined): string {
   if (isLoopId(node) && handle) return handle;  // a folded group's port is its block's
   return handle ? `${node}.${handle}` : node;
@@ -789,10 +799,11 @@ const FIT = { maxZoom: 1 };
 const FIT_GROUP = { maxZoom: 1, padding: 0.25 };  // a group's tab: its pins' names are outside its outline
 
 // Live while the wire is over a port it does not fit
-function WireHint({ held }: { held: string | null }) {
+function WireHint({ held, done }: { held: Held | null; done: () => void }) {
   const graph = useContext(GraphContext);
   const c = useConnection();
-  let text = held;
+  let text = held?.text ?? null;
+  const adapter = c.inProgress ? null : held?.adapter ?? null;
   if (c.inProgress && graph && c.toHandle) {
     // Dragged from an input, the wire runs the other way
     const [src, dst] = c.fromHandle?.type === "source" ? [c.fromHandle, c.toHandle] : [c.toHandle, c.fromHandle];
@@ -800,7 +811,20 @@ function WireHint({ held }: { held: string | null }) {
   } else if (c.inProgress) {
     text = null;
   }
-  return text ? <Panel position="bottom-center"><div className="wire-hint" id="wire-hint">{text}</div></Panel> : null;
+  if (!text) return null;
+  return (
+    <Panel position="bottom-center">
+      <div className="wire-hint" id="wire-hint">
+        {text}
+        {adapter && (
+          <button id="write-adapter" className="tool" title={`fw scaffold ${adapter.portType} --kind adapter --to ${adapter.msg}`}
+                  onClick={() => { host.postMessage({ type: "writeAdapter", portType: adapter.portType, msg: adapter.msg }); done(); }}>
+            Write a TypeAdapter…
+          </button>
+        )}
+      </div>
+    </Panel>
+  );
 }
 
 // What the whole of a problem points at, for its row in the list
@@ -1307,7 +1331,7 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
   const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>(toNodes(graph, target));
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([...toEdges(graph, index, dropping, routes), ...pinEdges, ...bindEdges]);
   const nodePress = useNodePress();
-  const [held, setHeld] = useState<string | null>(null);
+  const [held, setHeld] = useState<Held | null>(null);
   const [selectedBoxes, setSelectedBoxes] = useState<Set<string>>(new Set());
   const [dropBox, setDropBox] = useState<string | null>(null);
   const [selectedGroups, setSelectedGroups] = useState<Set<string>>(new Set());
@@ -1362,7 +1386,7 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
 
   useEffect(() => {
     if (!held) return;
-    const timer = setTimeout(() => setHeld(null), 5000);
+    const timer = setTimeout(() => setHeld(null), held.adapter ? 20_000 : 5000);  // an offer stays long enough to take
     return () => clearTimeout(timer);
   }, [held]);
 
@@ -1564,7 +1588,7 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
           }
           if (state.isValid !== false || !state.toHandle || !state.fromHandle) return;
           const [src, dst] = state.fromHandle.type === "source" ? [state.fromHandle, state.toHandle] : [state.toHandle, state.fromHandle];
-          setHeld(wireProblem(graphRef.current, { source: src.nodeId, sourceHandle: src.id, target: dst.nodeId, targetHandle: dst.id }));
+          setHeld(heldOf(graphRef.current, { source: src.nodeId, sourceHandle: src.id ?? null, target: dst.nodeId, targetHandle: dst.id ?? null }));
         }}
         onNodeDrag={(event, _, dragged) => {
           const t = dropTarget(event as unknown as MouseEvent, dragged);
@@ -1652,7 +1676,7 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
           {onlyResource && <ResourceDetails resource={onlyResource} />}
           {(onlyGroup ?? onlyLoop) && <GroupDetails group={(onlyGroup ?? onlyLoop)!} />}
         </Panel>
-        <WireHint held={held} />
+        <WireHint held={held} done={() => setHeld(null)} />
         {edgeText && <EdgeHint at={hintAt} lines={edgeText} />}
       </ReactFlow>
     </LiveContext.Provider>

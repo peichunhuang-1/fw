@@ -51,7 +51,7 @@ boxes:
 
 ### 型別
 
-綁定的埠傳的是世界的訊息，所以埠型別的 `.msg` 形式必須是該資源的 msg 型別。`JointState` 的埠可以直接綁 `joint_state` 感測器。原生型別則透過它的 `.msg` 形式綁定：用那個 msg 註冊它，並寫一個 `TypeAdapter`（[TypeAdapter](types.md#typeadapter)）。沒有 `.msg` 形式的型別不能綁定。`fw check` 會說明缺了什麼：
+綁定的埠傳的是世界的訊息，所以埠型別的 `.msg` 形式必須是該資源的 msg 型別。`JointState` 的埠可以直接綁 `joint_state` 感測器。原生型別則透過它的 `.msg` 形式綁定：用那個 msg 註冊它，並寫一個 `TypeAdapter`（[TypeAdapter](types.md#typeadapter)）。這個 adapter 可以用 `fw scaffold <type> --kind adapter --to <msg>` 產生。沒有 `.msg` 形式的型別不能綁定。`fw check` 會說明缺了什麼：
 
 ```text
 error: sim target: 'wheels.cmd' has the type 'drive/MotorCommand' (.msg form drive_msgs/msg/MotorCommand) and the world's 'wheels' is sensor_msgs/msg/JointState; to bind it, register drive::MotorCommand with that message (FW_REGISTER_TYPE(drive::MotorCommand, "drive/MotorCommand", sensor_msgs::msg::JointState) and a rclcpp::TypeAdapter, §4.5)
@@ -151,7 +151,7 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
   imu.imu is sensor_msgs/msg/Imu, and joints is sensor_msgs/msg/JointState
   ```
 
-  原生型別缺 `.msg` 形式或 TypeAdapter 時，提示也會列出要註冊的 C++ 型別。
+  原生型別缺 `.msg` 形式或 TypeAdapter 時，提示也會列出要註冊的 C++ 型別。如果那是專案自己的型別，而且還沒有 `.msg` 形式，提示會附上 **Write a TypeAdapter…**：它以 `fw scaffold --kind adapter` 產生對應到該資源訊息的 adapter，開啟新檔案和型別的標頭檔，並說明標頭檔裡要手動改什麼。填好並建置後，就能綁定。
 - world 節點會顯示執行中的世界（每 15 秒用 `fw sim world` 看一次，**Look again** 立即再看）：世界的名字、模式、`/clock` 的速率，以及圖能不能在裡面執行。每個綁定的資源旁有圓點：實心表示世界有在發布（或訂閱）它的 topic。世界有好幾台同種機器人時，可以從 **instance** 選單挑一台（`sim: instance:`）。
 - 選取 device 或 driver 時，詳情面板有 **Sim binding**：每個可綁定的埠一個下拉選單，只列出合適的資源。
 - 從 world 的感測器拖到畫布的空白處，會建立一個只存在於世界的 block（`targets: [sim]`），它的一個輸出綁到該感測器，例如 ground truth。**New block…** 的 **from the world (sim only)** 也能建立，它列出世界（世界沒開時是 robot.yaml）的感測器與 truth link。
