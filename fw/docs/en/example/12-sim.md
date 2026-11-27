@@ -11,13 +11,14 @@ sim: { robot: rover }   # the name only: the world tells the boxes what the rove
 ...
       imu:   { driver: imu_sim, sim: { imu: imu } }
       wheel: { driver: wheel_sim, sim: { odom: odom } }
-      gps:   { driver: gps_sim }                    # the rover has no GPS: it runs as it is
+      gps:   { driver: gps_sim, targets: [real] }   # the rover has no GPS: in the world the EKF runs without it
       lidar: { driver: lidar_sim, sim: { cloud: lidar } }
 ...
       wheels:  { device: WheelBus, sim: { speeds: joints, cmd: wheels } }
 ```
 
 - Under the sim target, a driver with `sim:` is swapped for a bridge, and its data comes from the world. The EKF, the mapping and the mission are unchanged.
+- `gps` is only on the robot (`targets: [real]`). Left as it is, it would feed the EKF a made-up track that is not the world's. In the world, `ekf.gps` has no connection (`fw check` warns), so its `input_timeout` reports `ekf` degraded: "no data on 'gps' for more than 2000.0 ms". The EKF goes on with imu, wheel odometry and the lidar's corrections.
 - `WheelBus`'s ports are `ekf_nav::WheelSpeeds` and `MotorCommand`. Both are registered as `JointState` with a TypeAdapter ([`types/wheel_speeds_ros.hpp`](../../../examples/ekf_nav/types/wheel_speeds_ros.hpp), [`types/motor_command_ros.hpp`](../../../examples/ekf_nav/types/motor_command_ros.hpp)), so they bind to the rover's `joints` and `wheels`. `SpeedPid` and `WheelMotors` run as they are, and the world's rover drives. Each adapter was first written by `fw scaffold ekf_nav/WheelSpeeds --kind adapter --to sensor_msgs/msg/JointState` (the editor's **Write a TypeAdapter…** on the refused binding does the same), then filled in:
   - The joints are `fl, fr, rl, rr`, the rover's. A TypeAdapter cannot read the graph's parameters, so they are constants in the adapter.
   - Left goes to `fl` and `rl`, right to `fr` and `rr`. Read back, each side is the mean of its two wheels.

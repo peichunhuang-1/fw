@@ -9,7 +9,7 @@ boxes:
     blocks:
       imu:   { driver: imu_sim, sim: { imu: imu } }
       wheel: { driver: wheel_sim, sim: { odom: odom } }
-      gps:   { driver: gps_sim }                   # the rover has no GPS: it runs as it is
+      gps:   { driver: gps_sim, targets: [real] }  # the rover has no GPS: in the world the EKF runs without it
       lidar: { driver: lidar_sim, sim: { cloud: lidar } }
   est:
     workers: 3
