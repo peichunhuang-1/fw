@@ -49,8 +49,13 @@ export async function askPortFields(section: "inputs" | "outputs", name: string,
   const t = type ?? (await asker.pickType(`The type of ${name}`));
   if (!t) return undefined;
   if (section === "outputs") return { fields: `{ type: ${t} }`, mode: null };
-  const mode = await asker.pick(`What ${name} arriving does`, INPUT_MODES);
-  if (!mode) return undefined;
+  // A tree used as a SubTree is ticked by its parent: a mode would have no effect there (fw check notes one), so its
+  // inputs are written without one
+  const chosen = await asker.pick(`What ${name} arriving does`, [...INPUT_MODES,
+    { value: "none", label: "none: a SubTree's input", description: "this tree is used as a SubTree: its parent ticks it, so no mode is written" }]);
+  if (!chosen) return undefined;
+  if (chosen === "none") return { fields: `{ type: ${t} }`, mode: null };
+  const mode = chosen;
   const parts = [`type: ${t}`, `mode: ${mode}`];
   if (queued(mode)) {
     const q = await askQueue(name, asker);

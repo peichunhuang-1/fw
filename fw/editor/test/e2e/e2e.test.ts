@@ -438,6 +438,8 @@ boxes:
       offered.push(choices.map((c) => c.value));
       return choices[0].value as never;
     };
+    // The robot's list shows at once and takes the running world's robots as they come: here, with all of it
+    second.session.pickSoon = async (title, now, later) => second.session.pick(title, [...(await later), ...now]);
     second.session.pickKind = async (more: string[] = []) => more[0];
     await clickWhenThere(second.session, "#new-block");
     await until("robots: in the file", doc2, (t) => t.includes(`rover: { kind: rover, path: ${path.join(robots, "rover")} }`));

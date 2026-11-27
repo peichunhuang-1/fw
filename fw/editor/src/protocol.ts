@@ -58,8 +58,18 @@ export interface GraphBlock {
   hardware?: Record<string, string>;  // its hardware: (plan isaac-sim D10): field -> the robot's entry
   targets: Target[] | null;
   simPorts: SimPort[] | null;
+  // A ROS boundary block's names, as the file writes them (value null: not written yet): a topic per port, or its
+  // service's name and timeout. Empty for any other block, and when the manifest is not known.
+  ros?: RosName[];
   x: number;
   y: number;
+}
+
+// One name a ROS boundary block takes in the graph: map topics (key: the port) or service (key: name or timeout)
+export interface RosName {
+  map: "topics" | "service";
+  key: string;
+  value: string | null;
 }
 
 export interface GraphResource {
@@ -67,6 +77,8 @@ export interface GraphResource {
   box: string | null;  // null: declared at the top of the graph
   type: string;
   version: boolean;  // has a version port; a fw::File does not
+  // Its options as the file writes them (policy, store, keep, ...), by key; type and plugin are not among them
+  options?: Record<string, string>;
   x: number;
   y: number;
 }
@@ -301,6 +313,10 @@ export type FromWebview =
   | { type: "setFileTap"; kind: Exclude<TapKind, "key">; ref: string; which: TapSwitch; on: boolean }
   // restart asks how long to wait first; backoff: what the file has now, to start from
   | { type: "setOnError"; node: string; value: "report" | "restart" | "stop_box"; backoff: string | null }
+  // A ROS boundary block's names (the details' ROS names): the one named, or with none what is not written yet
+  | { type: "bindRos"; node: string; name: RosName | null }
+  // A resource's option from its details (§4.4): asked for by the host, as the option needs
+  | { type: "setResourceOption"; resource: string; key: string }
   | { type: "answer"; id: number; value: unknown };  // tests only
 
 export type Probe =

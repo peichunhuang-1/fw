@@ -762,7 +762,10 @@ function boxRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = ne
 function toFrames(graph: GraphView, nodes: AnyNode[], budget: ThreadBudget | null, target: string | null, selected: Set<string>, side = GROUP_MARGIN, pinHeight = 0,
                   lines: Map<string, Point[][]> = new Map()): BoxNode[] {
   const rects = boxRects(graph, nodes, new Set(), side, pinHeight, lines);
-  const placed = [...rects.values()].filter((r): r is Rect => r !== null);
+  // An empty box goes below what is placed, the robot node too: in a new graph both would be at the corner
+  const world = nodes.find((n) => n.type === "world");
+  const placed = [...[...rects.values()].filter((r): r is Rect => r !== null),
+    ...(world ? [{ x: world.position.x, y: world.position.y, width: world.measured?.width ?? 190, height: world.measured?.height ?? 120 }] : [])];
   const emptyY = placed.length > 0 ? Math.max(...placed.map((r) => r.y + r.height)) + MARGIN * 2 : 0;
   let emptyX = placed.length > 0 ? Math.min(...placed.map((r) => r.x)) : 0;
   const frames: BoxNode[] = [];
@@ -893,6 +896,15 @@ function toBindingEdges(full: GraphView, graph: GraphView, target: Target): Edge
     }
   }
   return out;
+}
+
+function sameRoutes(a: Record<string, Point[]>, b: Record<string, Point[]>): boolean {
+  const ka = Object.keys(a);
+  if (ka.length !== Object.keys(b).length) return false;
+  return ka.every((k) => {
+    const p = a[k], q = b[k];
+    return q !== undefined && p.length === q.length && p.every((pt, i) => pt.x === q[i].x && pt.y === q[i].y);
+  });
 }
 
 // The edges with the lines worked out for them (routeAll); one with none keeps the layout's
@@ -1311,11 +1323,35 @@ function BlockNumbers({ block }: { block: GraphBlock }) {
   );
 }
 
+// A resource's options (§4.4), each with Change…: the host asks for it as the option needs. A fw::File (plugin:) has its
+// own, a typed resource the sharing and storing ones; max_retained_tiles only shows once policy is versioned.
+const RESOURCE_OPTIONS = ["policy", "max_retained_tiles", "store", "create_if_missing", "backup_on_open", "keep"];
+const FILE_OPTIONS = ["create_if_missing", "backup_on_open", "keep", "after_crash"];
+const OPTION_EMPTY: Record<string, string> = { policy: "writer_pref", create_if_missing: "false", backup_on_open: "false", after_crash: "use_as_is" };
+function ResourceOptions({ resource }: { resource: GraphResource }) {
+  const options = resource.options ?? {};
+  const keys = (resource.type === "fw/File" ? FILE_OPTIONS : RESOURCE_OPTIONS)
+    .filter((k) => k !== "max_retained_tiles" || options.policy === "versioned" || options[k] !== undefined);
+  return (
+    <div id="details-options" className="details-live">
+      {keys.map((k) => (
+        <div className="stat-row" key={k}>
+          <span className="details-key">{k}</span>{" "}
+          {options[k] ?? <span className="stat-note">{OPTION_EMPTY[k] ?? "not written"}</span>}{" "}
+          <button className="tool details-change" data-resource-option={k}
+                  onClick={() => host.postMessage({ type: "setResourceOption", resource: resource.id, key: k })}>Change…</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ResourceDetails({ resource }: { resource: GraphResource }) {
   const r = resourceLive(useContext(LiveContext), resource.id);
   return (
     <div id="details" className="details">
       <div className="details-title">{resource.id} <span className="block-type">{resource.type}</span></div>
+      <ResourceOptions resource={resource} />
       {!r && <div className="block-type">Numbers show while its box runs</div>}
       {!r && (
         <div id="details-taps" className="details-live">
@@ -1422,6 +1458,26 @@ function BlockGroup({ block }: { block: GraphBlock }) {
   );
 }
 
+// A ROS boundary block's names in the graph (§4.7): a topic per port, or its service; one not written yet is red, and
+// Set… or Change… asks for it, as the right-click's ROS topics… does
+function RosNames({ block }: { block: GraphBlock }) {
+  return (
+    <div id="details-ros" className="details-live">
+      {block.ros!.map((n) => {
+        const label = n.map === "topics" ? n.key : `service ${n.key}`;
+        return (
+          <div className="stat-row" key={`${n.map}.${n.key}`}>
+            <span className="details-key">{label}</span>{" "}
+            {n.value ?? <span className="tool-error">not set</span>}{" "}
+            <button className="tool details-change" data-ros-name={`${n.map}.${n.key}`}
+                    onClick={() => host.postMessage({ type: "bindRos", node: block.id, name: n })}>{n.value === null ? "Set…" : "Change…"}</button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function Details({ block }: { block: GraphBlock }) {
   const list = (label: string, items: string[]) => (items.length > 0 ? <div><span className="details-key">{label}</span> {items.join(", ")}</div> : null);
   return (
@@ -1432,6 +1488,7 @@ function Details({ block }: { block: GraphBlock }) {
         {block.reentrant && <span> · reentrant</span>}
       </div>
       {block.kind !== "transport" && <OnErrorChoice block={block} />}
+      {(block.ros?.length ?? 0) > 0 && <RosNames block={block} />}
       {block.actuator && <ActuatorDetails block={block} />}
       {block.kind === "device" && <DeviceDetails block={block} />}
       <BlockGroup block={block} />
@@ -1544,10 +1601,13 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
   const [auto, setAuto] = useState<Record<string, Point[]>>({});
   const autoRef = useRef(auto);
   autoRef.current = auto;
+  // The frames of boxes and groups are not what lines go round, and they are drawn from the lines (boxLines): they do
+  // not count, or each routing would size them, and their new size route again, without end
   const standing = useStore(useCallback((s) => {
     let k = "";
     for (const n of s.nodeLookup.values()) {
       if (n.dragging) return null;
+      if (n.type === "box" || n.type === "group") continue;
       const p = n.internals.positionAbsolute, hb = n.internals.handleBounds;
       const hs = [...(hb?.source ?? []), ...(hb?.target ?? [])].map((h) => Math.round(h.y)).join(".");
       k += `${n.id}@${Math.round(p.x)},${Math.round(p.y)},${n.measured.width},${n.measured.height},${hs};`;
@@ -1607,7 +1667,9 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
         return i?.measured.width && i.measured.height
           ? [{ x: i.internals.positionAbsolute.x, y: i.internals.positionAbsolute.y, width: i.measured.width, height: i.measured.height }] : [];
       });
-      setAuto(routeAll(wires, rects));
+      // The same lines again change nothing: no new edges, frames or render
+      const next = routeAll(wires, rects);
+      setAuto((old) => (sameRoutes(old, next) ? old : next));
     });
     return () => cancelAnimationFrame(frame);
   }, [standing, wiring, routes, flow]);
@@ -1754,6 +1816,16 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
     const look = [...nodeSet, ...ends].map((id) => ({ id }));
     if (look.length > 0) requestAnimationFrame(() => void flow.fitView({ ...FIT, nodes: look, duration: 200 }));
   };
+
+  // A box or group renamed or taken away while selected gets no deselect, as its frame is gone: it would keep the
+  // details closed for good (one thing selected and no frame). What is selected is what is still there.
+  useEffect(() => {
+    const boxes = new Set(graph.boxes.map((b) => BOX_ID + b));
+    const groups = new Set(graph.groups.map((g) => GROUP_ID + g.id));
+    const prune = (keep: Set<string>) => (old: Set<string>) => ([...old].every((id) => keep.has(id)) ? old : new Set([...old].filter((id) => keep.has(id))));
+    setSelectedBoxes(prune(boxes));
+    setSelectedGroups(prune(groups));
+  }, [graph]);
 
   const only = useMemo(() => {
     const on = nodes.filter((n) => n.selected);

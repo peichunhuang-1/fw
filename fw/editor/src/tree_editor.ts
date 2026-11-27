@@ -214,6 +214,9 @@ export class TreeSession {
         case "addPort":
           void this.addPort(m.section);
           break;
+        case "connectThrough":
+          void this.connectThrough(m.from, m.to);
+          break;
         case "setPort":
           void this.setPort(m.name, m.field, m.value);
           break;
@@ -469,6 +472,31 @@ export class TreeSession {
     await this.edit((text) => setNodeKey(text, nodePath, port, null));
   }
 
+  // One card's output to another's input (the gesture of a graph's line): the key the output writes, or a new key of the
+  // tree named as the output (no question: a key of this tree only, as {goal} between next_goal and GoTo), placed
+  // between the two cards
+  private async connectThrough(from: { path: number[]; port: string }, to: { path: number[]; port: string }) {
+    const out = this.portOf(from.path, from.port), inp = this.portOf(to.path, to.port);
+    const data = this.data;
+    if (!out || !inp || !data) return this.refuse("that port is no longer in the file");
+    if (out.dir === "resource" || inp.dir === "resource") return this.refuse("a resource port connects to a resource");
+    const choice = out.key !== null ? { name: out.key, exists: true } : newKeyFor(out, data.keys);
+    if (choice.exists) {
+      const problem = connectProblem(data, to.path.join("."), to.port, choice.name);
+      if (problem) return this.refuse(problem);
+    } else if (out.type && inp.type && out.type !== inp.type) {
+      return this.refuse(`${from.port} is ${out.type}, ${to.port} is ${inp.type}`);
+    }
+    if (!choice.exists) {
+      const a = data.cards.find((c) => c.id === from.path.join(".")), b = data.cards.find((c) => c.id === to.path.join("."));
+      if (a && b) this.placeNew(`key:${choice.name}`, (a.x + b.x) / 2, (a.y + b.y) / 2 + 60);
+    }
+    await this.edit((text) => chain(text, [
+      (t) => (out.key !== null ? { text: t } : connectPort(t, from.path, from.port, choice.name, out.form)),
+      (t) => connectPort(t, to.path, to.port, choice.name, inp.form),
+    ]));
+  }
+
   // A port dragged to empty space (D4): a key of its name, or a resource for a resource port
   private async newKey(nodePath: number[], port: string, x: number, y: number) {
     const p = this.portOf(nodePath, port);
@@ -548,10 +576,36 @@ export class TreeSession {
     return this.data?.keys.find((k) => k.name === name) ?? null;
   }
 
-  // C1: a tree input or output, by its questions
-  private async addPort(section: "inputs" | "outputs") {
+  // A question about the tree's interface, asked once: the field that sent it sends it again as the dialog takes its
+  // focus (and once more as the focus comes back), and each was a dialog of its own. While one is asked, the same request
+  // again is dropped; once it is done, what it set is in the file, and the same value asks nothing.
+  private asking = new Set<string>();
+  private async confirmOnce(request: string, message: string, action: string): Promise<boolean> {
+    if (this.asking.has(request)) return false;
+    this.asking.add(request);
+    try {
+      return await this.confirm(message, action);
+    } finally {
+      this.asking.delete(request);
+    }
+  }
+
+  // C1: a tree input or output, by its questions; or a key of the tree's own blackboard: (its type, and an init if any)
+  private async addPort(section: "inputs" | "outputs" | "blackboard") {
     const data = this.data;
     if (!data) return this.refuse("this text is not a tree yet");
+    if (section === "blackboard") {
+      const name = (await this.askChecked("The tree's new blackboard key: a variable of the tree, kept between ticks", "wp",
+        (v) => keyNameProblem(v.trim(), data.keys, null)))?.trim();
+      if (!name) return;
+      const type = await this.asker().pickType(`The type of key '${name}'`);
+      if (!type) return;
+      const init = await this.ask(`Its value at the start (init), as YAML, e.g. 0; empty: the type's default`, "");
+      if (init === undefined) return;
+      const fields = `{ type: ${type}${init.trim() ? `, init: ${init.trim()}` : ""} }`;
+      await this.edit((text) => addEntry(text, "blackboard", name, fields));
+      return;
+    }
     const name = (await this.askChecked(`The tree's new ${section === "inputs" ? "input" : "output"}: its name is its key's`,
       section === "inputs" ? "goal" : "cmd", (v) => keyNameProblem(v.trim(), data.keys, null)))?.trim();
     if (!name) return;
@@ -574,7 +628,8 @@ export class TreeSession {
     const section = key.origin;
     if (field === "type") {
       if (value === null) return this.refuse(`${name} needs a type`);
-      const ok = await this.confirm(`'${name}' is one of this tree's ${section}: changing its type changes the tree's interface. ${NOT_FOLLOWED}`, "Change");
+      if (value.trim() === key.type) return;
+      const ok = await this.confirmOnce(`type|${name}|${value.trim()}`, `'${name}' is one of this tree's ${section}: changing its type changes the tree's interface. ${NOT_FOLLOWED}`, "Change");
       if (ok) await this.edit((text) => setEntryField(text, section, name, "type", value));
       return;
     }
@@ -624,7 +679,7 @@ export class TreeSession {
       return this.refuse(`nothing connects to '${name}': as a key of this tree only, it would be gone (Delete removes it)`);
     const iface = (o: KeyOrigin) => o === "inputs" || o === "outputs";
     if (iface(from) || iface(to)) {
-      const ok = await this.confirm(`'${name}' ${iface(from) ? `is one of this tree's ${from}` : `becomes one of this tree's ${to}`}: ` +
+      const ok = await this.confirmOnce(`role|${name}|${to}`, `'${name}' ${iface(from) ? `is one of this tree's ${from}` : `becomes one of this tree's ${to}`}: ` +
         `this changes the tree's interface. ${NOT_FOLLOWED}`, "Change");
       if (!ok) return;
     }
@@ -655,7 +710,7 @@ export class TreeSession {
   private async removeKey(name: string) {
     const key = this.headerKey(name);
     if (key && (key.origin === "inputs" || key.origin === "outputs")) {
-      const ok = await this.confirm(`'${name}' is one of this tree's ${key.origin}: removing it changes the tree's interface. ${NOT_FOLLOWED}`, "Remove");
+      const ok = await this.confirmOnce(`remove|${name}`, `'${name}' is one of this tree's ${key.origin}: removing it changes the tree's interface. ${NOT_FOLLOWED}`, "Remove");
       if (!ok) return;
     }
     await this.edit((text) => chain(text, [(t) => removeKey(t, name, this.keyParams(), this.resourcePorts()), dropStaleSync]));
@@ -689,7 +744,7 @@ export class TreeSession {
     if (problem) return this.refuse(problem);
     if (from === to) return;
     if (key.origin === "inputs" || key.origin === "outputs") {
-      const ok = await this.confirm(`'${from}' is one of this tree's ${key.origin}: renaming it changes the tree's interface. ` +
+      const ok = await this.confirmOnce(`rename|${from}|${to}`, `'${from}' is one of this tree's ${key.origin}: renaming it changes the tree's interface. ` +
         "The trees and graphs that connect to it are not changed; fw check will show where they no longer fit.", "Rename");
       if (!ok) return;
     }

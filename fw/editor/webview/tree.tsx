@@ -438,7 +438,23 @@ function wireOf(c: { source: string | null; sourceHandle?: string | null; target
   return null;
 }
 
+// A card's output to another card's input: the two through a key, the one the output writes or a new one of its name
+type Through = { from: { card: string; port: string }; to: { card: string; port: string } };
+function throughOf(c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }): Through | null {
+  const { source, target, sourceHandle, targetHandle } = c;
+  if (!source || !target || source === target || source.includes(":") || target.includes(":")) return null;
+  if (!sourceHandle?.startsWith("out:") || !targetHandle?.startsWith("in:")) return null;
+  return { from: { card: source, port: sourceHandle.slice(4) }, to: { card: target, port: targetHandle.slice(3) } };
+}
+
 function wireProblem(d: DataModel, c: Connection | Edge): string | null {
+  const t = throughOf(c);
+  if (t) {
+    const out = d.cards.find((x) => x.id === t.from.card)?.ports.find((p) => p.name === t.from.port);
+    const inp = d.cards.find((x) => x.id === t.to.card)?.ports.find((p) => p.name === t.to.port);
+    if (out?.key) return connectProblem(d, t.to.card, t.to.port, out.key);
+    return out?.type && inp?.type && out.type !== inp.type ? `${t.from.port} is ${out.type}, ${t.to.port} is ${inp.type}` : null;
+  }
   const w = wireOf(c);
   if (!w) return "a port connects to a key (or a resource port to a resource), not to another port";
   if (w.resource) {
@@ -556,6 +572,8 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
             setConnecting(true);
           }}
           onConnect={(c) => {
+            const t = throughOf(c);
+            if (t) return host.postMessage({ type: "connectThrough", from: { path: pathOf(t.from.card), port: t.from.port }, to: { path: pathOf(t.to.card), port: t.to.port } });
             const w = wireOf(c);
             if (w) host.postMessage({ type: "connect", path: pathOf(w.card), port: w.port, key: w.name });
           }}
@@ -676,6 +694,7 @@ function AddPorts() {
     <span className="add-ports">
       <button className="tool add-input" title="A new input of this tree: its key, type and mode" onClick={() => host.postMessage({ type: "addPort", section: "inputs" })}>+ input</button>
       <button className="tool add-output" title="A new output of this tree: its key and type" onClick={() => host.postMessage({ type: "addPort", section: "outputs" })}>+ output</button>
+      <button className="tool add-blackboard" title="A key of this tree's own (blackboard:): a variable kept between ticks, with its type and init" onClick={() => host.postMessage({ type: "addPort", section: "blackboard" })}>+ blackboard</button>
     </span>
   );
 }

@@ -8,7 +8,7 @@ import test from "node:test";
 import { readCheckOutput, runCheck } from "../src/check";
 import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
-import { addSimBlock, replaceRobot, setInstance, setRobot, setSimBinding, setTargets, setWorldKey, setWorldRobot } from "../src/graph_edits";
+import { addSimBlock, replaceRobot, setInstance, setResourceKey, setRobot, setSimBinding, setTargets, setWorldKey, setWorldRobot } from "../src/graph_edits";
 import { readWorldProbe, worldResources } from "../src/sim_world";
 import { bindProblem, hardwareProblem, missingAdapter, unmappedFields } from "../src/sim_bind";
 import type { SimInfo } from "../src/check";
@@ -1648,6 +1648,9 @@ test("a tree input's or output's questions (C1): type, mode, a queue for trigger
                "a key's own init is kept, not asked");
   a = scripted(["sync"]);
   assert.deepEqual(await askPortFields("inputs", "scan", "fw/float64", a), { fields: "{ type: fw/float64, mode: sync }", mode: "sync" });
+  a = scripted(["none"]);
+  assert.deepEqual(await askPortFields("inputs", "pose", "fw/float64", a), { fields: "{ type: fw/float64 }", mode: null },
+                   "a SubTree's input: no mode, which would have no effect there");
   a = scripted(["fw/int32"]);
   assert.deepEqual(await askPortFields("outputs", "n", null, a), { fields: "{ type: fw/int32 }", mode: null });
   assert.equal(a.asked.length, 1, "an output has a type only");
@@ -1753,6 +1756,50 @@ test("a ROS boundary block's needs: a topic for each port its type gives none, o
   assert.equal(added({ topics: [], service: { name: "/nav/reset", timeout: "2s" } }), HEAD + "      n: { ros: scan_in, service: { name: /nav/reset, timeout: 2s } }\n");
   assert.equal(added({ topics: [], service: { name: "/nav/go", timeout: null } }), HEAD + "      n: { ros: scan_in, service: { name: /nav/go } }\n");
   assert.equal(added({ topics: [], service: null }), HEAD + "      n: { ros: scan_in }\n");
+});
+
+test("the details' ROS names and a resource's options: read from the file, an option set, changed and taken out", () => {
+  const port = (name: string) => ({ name, type: "fw/Imu" }) as never;
+  const block = (name: string, kind: string, more: object = {}) => ({ name, kind, inputs: [], outputs: [], calls: [], serves: [], resources: [], ...more });
+  const manifest = { blocks: new Map<string, unknown>([
+    ["nav_ros_out", block("nav_ros_out", "ros_output", { inputs: [port("pose"), port("map")] })],
+    ["nav_reset_in", block("nav_reset_in", "ros_service_in")],
+  ]), palette: [], btBuiltins: [], btBlocks: [], params: new Map() } as never;
+  const text = `version: 1
+boxes:
+  io:
+    blocks:
+      ros: { ros: nav_ros_out, topics: { pose: /nav/pose } }
+      reset: { ros: nav_reset_in, service: { name: /nav/reset } }
+    resources:
+      grid: { type: ekf_nav/Grid, policy: versioned, max_retained_tiles: 100000 }
+      graph:
+        type: ekf_nav/PoseGraph
+resources:
+  db: { plugin: "data://db/run.txt", keep: 2 }
+`;
+  const g = parseGraph(text, manifest).graph!;
+  assert.deepEqual(g.blocks.find((b) => b.id === "ros")!.ros, [{ map: "topics", key: "pose", value: "/nav/pose" }, { map: "topics", key: "map", value: null }]);
+  assert.deepEqual(g.blocks.find((b) => b.id === "reset")!.ros,
+    [{ map: "service", key: "name", value: "/nav/reset" }, { map: "service", key: "timeout", value: null }]);
+  assert.deepEqual(parseGraph(text, null).graph!.blocks.find((b) => b.id === "ros")!.ros, [], "no manifest: what it needs is not known");
+  assert.deepEqual(g.resources.find((r) => r.id === "grid")!.options, { policy: "versioned", max_retained_tiles: "100000" });
+  assert.deepEqual(g.resources.find((r) => r.id === "graph")!.options, {});
+  assert.deepEqual(g.resources.find((r) => r.id === "db")!.options, { keep: "2" }, "plugin: is the file, not an option");
+
+  const set = (t: string, ...a: [string, string, string | null]) => (setResourceKey(t, ...a) as { text: string }).text;
+  let t = set(text, "graph", "store", "data://graph/graph.txt");
+  assert.ok(t.includes('      graph:\n        type: ekf_nav/PoseGraph\n        store: "data://graph/graph.txt"\n'), t);
+  t = set(t, "grid", "max_retained_tiles", "500");
+  assert.ok(t.includes("grid: { type: ekf_nav/Grid, policy: versioned, max_retained_tiles: 500 }"), t);
+  t = set(set(t, "grid", "policy", null), "grid", "max_retained_tiles", null);
+  assert.ok(t.includes("grid: { type: ekf_nav/Grid }"), t);
+  t = set(t, "grid", "create_if_missing", "true");
+  assert.ok(t.includes("grid: { type: ekf_nav/Grid, create_if_missing: true }"), t);
+  t = set(t, "db", "backup_on_open", "true");
+  assert.ok(t.includes('db: { plugin: "data://db/run.txt", keep: 2, backup_on_open: true }'), t);
+  assert.equal(set(t, "grid", "keep", null), t, "taking out what is not written changes nothing");
+  assert.match((setResourceKey(t, "nope", "keep", "1") as { error: string }).error, /no resource 'nope'/);
 });
 
 // §4.11: what fw_agent and a box really send (fw/tests/fixtures/agent_messages.json, written by fw/tests/test_agent.cpp)

@@ -279,6 +279,27 @@ export function addResource(text: string, box: string | null, name: string, valu
   return placed(text, p.root!, ["boxes", inBox, "resources"], `${name}: { ${value} }`);
 }
 
+// A resource's option (policy, store, keep, ...; §4.4): set in place, added, or taken out (value null). Only those lines
+// change.
+export function setResourceKey(text: string, name: string, key: string, value: string | null): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const d = declared(p.root!).find((x) => x.section === "resources" && keyOf(x.pair) === name);
+  if (!d) return { error: `there is no resource '${name}' in this file` };
+  if (!isMap(d.pair.value)) return { error: `'${name}' is not written as a map: change its ${key} in the text` };
+  const at = pairOf(d.pair.value, key);
+  if (value === null) return at ? { text: apply(text, dropItems(text, d.pair.value, d.pair.key, (i) => i === at)) } : { text };
+  // A URI is written quoted, as the guide writes store: "data://..."
+  const written = value.includes("://") ? JSON.stringify(value) : scalarText(value, !!d.pair.value.flow);
+  if (at && isScalar(at.value) && at.value.value !== null) {
+    const [start, end] = (at.value as unknown as Located).range;
+    return { text: apply(text, [[start, end, written]]) };
+  }
+  if (at) return { error: `${name}.${key} is not a single value: change it in the text` };
+  const path = d.box === null ? ["resources", name] : ["boxes", d.box, "resources", name];
+  return placed(text, p.root!, path, `${key}: ${written}`);
+}
+
 // ---- The simulated world (sim-protocol.md, plan isaac-sim D9) ----
 
 // A port of a block bound to one of the robot's resources, in the block's sim: (resource null: unbound; sim: goes

@@ -1503,6 +1503,7 @@ edges:
 
   test("a port's context menu connects a URI, which then has its node", async () => {
     const { uri, session } = await open(HEAD + "      n: { algorithm: fw/Not }\nedges: []\n");
+    session.configFiles = () => [];  // the config files of the project: none here, till the last part
     await nodesReady(session, 1);
     assert.deepEqual(JSON.parse(await session.probe({ action: "attr", selector: '[data-port="n.a"]', name: "data-vscode-context" }) as string),
       { webviewSection: "port", node: "n", port: "a", side: "in", preventDefaultContextMenuItems: true });
@@ -1515,11 +1516,14 @@ edges:
     await editedTo(uri, (t) => t.includes("  - n.out -> out://logs/n.mcap\n"));
     // A URI the graph already reads from is offered to a second input; one that is written is not
     const offered: string[][] = [];
-    session.pickUri = async (_title, uris) => { offered.push(uris); return NEW_ONE; };
+    const files: string[][] = [];
+    session.configFiles = () => ["config://n.yaml", "config://sensors/cam.yaml"];
+    session.pickUri = async (_title, uris, more = []) => { offered.push(uris); files.push(more); return NEW_ONE; };
     session.ask = async () => "not a uri";
     await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "b", side: "in" });
     await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /not a URI/.test(String(t)));
     assert.deepEqual(offered, [["config://n.yaml"]]);
+    assert.deepEqual(files, [["config://sensors/cam.yaml"]], "a config file on no line is offered too, once");
     session.pickUri = async (_title, uris) => uris[0];
     session.ask = async () => { throw new Error("a URI that is there is not typed again"); };
     await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "b", side: "in" });

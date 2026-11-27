@@ -16,7 +16,7 @@ import { BUILD_TIMEOUT_MS, buildProject, offerBuild, pickTypeRow, waitFor } from
 import type { BuildSteps } from "./block_ui";
 import { askNewBlock, askNewStruct, periodProblem, readTypes, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind, TypeRow } from "./new_block";
-import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setRosKey, setSimBinding, setTargets, setTap, setRobot, replaceRobot, setInstance, tapsOf } from "./graph_edits";
+import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setTargets, setTap, setRobot, replaceRobot, setInstance, tapsOf } from "./graph_edits";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
 import type { EditResult, OnError } from "./graph_edits";
 
@@ -138,6 +138,36 @@ export class GraphSession {
   pick = async <T extends string>(title: string, choices: Choice<T>[]): Promise<T | undefined> =>
     (await vscode.window.showQuickPick(choices.map((c) => ({ ...c })), { title }))?.value;
   pickType = (title: string, types: TypeRow[]) => pickTypeRow(title, types);
+  // A choice shown at once with what is known now; what comes later (the running world, asked for seconds) is put first
+  // as it comes, the list busy till then. Tests answer in place of it.
+  pickSoon = async <T extends string>(title: string, now: Choice<T>[], later: Promise<Choice<T>[]>): Promise<T | undefined> => {
+    type Item = vscode.QuickPickItem & { value: T };
+    const qp = vscode.window.createQuickPick<Item>();
+    qp.title = title;
+    qp.items = now.map((c) => ({ ...c }));
+    qp.busy = true;
+    let open = true;
+    void later.then((more) => {
+      if (open) qp.items = [...more.map((c) => ({ ...c })), ...now.map((c) => ({ ...c }))];
+    }, () => undefined).finally(() => {
+      if (open) qp.busy = false;
+    });
+    return new Promise<T | undefined>((resolve) => {
+      qp.onDidAccept(() => {
+        const v = qp.selectedItems[0]?.value;
+        if (v === undefined) return;  // Enter on nothing: the list stays, as a quick pick's does
+        open = false;
+        resolve(v);
+        qp.dispose();
+      });
+      qp.onDidHide(() => {
+        open = false;
+        resolve(undefined);
+        qp.dispose();
+      });
+      qp.show();
+    });
+  };
   // Tests answer in place of the file dialog: the robot.yaml picked, or undefined
   pickRobot = async (from: string): Promise<string | undefined> => (await vscode.window.showOpenDialog({
     title: "The robot's description (robot.yaml)", defaultUri: vscode.Uri.file(from), canSelectMany: false,
@@ -151,7 +181,8 @@ export class GraphSession {
   pickBlock = (title: string, candidates: ReplaceCandidate[]) => pickCandidate(title, candidates);
   // undefined: cancelled; NEW_ONE: not one of these
   pickBox = (boxes: string[]) => pickOrNew("Dropped outside the boxes: the box for it", boxes, "New box…");
-  pickUri = (title: string, uris: string[]) => pickOrNew(title, uris, "New URI…");
+  // files: config files not on the graph yet, offered after its own URIs
+  pickUri = (title: string, uris: string[], files: string[] = []) => pickOrNew(title, uris, "New URI…", files, "a file in config/, not on the graph yet");
   confirmCreate = async (message: string, action: string) => (await vscode.window.showInformationMessage(message, action)) === action;
   // more: kinds only some graphs offer (a block from the world's resources, under sim:)
   pickKind = (more: string[] = []) => vscode.window.showQuickPick(["algorithm", "driver", "device", "tree", "parameters", "type", ...more],
@@ -373,6 +404,12 @@ export class GraphSession {
         case "setOnError":
           void this.setOnError(m.node, m.value, m.backoff);
           break;
+        case "bindRos":
+          void this.bindRos(m.node, m.name);
+          break;
+        case "setResourceOption":
+          void this.setResourceOption(m.resource, m.key);
+          break;
         case "tap":
           void this.tap(m).then((r) => {
             if (r.error) this.post({ type: "editResult", error: r.error });
@@ -426,15 +463,38 @@ export class GraphSession {
     // A URI's node takes no wire, so one already in the graph is chosen here: it reads into inputs, or is written by outputs
     const title = `The URI to connect to ${node}.${port}`;
     const there = (this.lastGraph?.uris ?? []).filter((u) => (side === "in" ? u.outgoing : u.incoming)).map((u) => u.id);
-    const chosen = there.length > 0 ? await this.pickUri(title, there) : NEW_ONE;
+    // An input also reads a config file that is there but on no line of the graph (its last reader was taken away)
+    const files = side === "in" ? this.configFiles().filter((f) => !there.includes(f)) : [];
+    const chosen = there.length + files.length > 0 ? await this.pickUri(title, there, files) : NEW_ONE;
     if (chosen === undefined) return;
-    const uri = chosen === NEW_ONE ? await this.ask(title, side === "in" ? "config://cam.yaml" : "out://logs/run.mcap") : chosen;
+    const uri = chosen === NEW_ONE ? await this.ask(title, side === "in" ? "config://cam.yaml" : "out://logs/run.mcap", undefined, side === "in" ? "config://" : undefined) : chosen;
     if (!uri) return;
     const uriText = uri.trim();
     if (!uriText.includes("://")) return this.post({ type: "editResult", error: `'${uriText}' is not a URI: it is written scheme://path` });
     const ours = `${node}.${port}`;
     await this.edit((text) => (side === "in" ? addEdge(text, uriText, ours) : addEdge(text, ours, uriText)));
   }
+
+  // The project's config files as URIs (config://<path>), its .yaml ones; tests set them
+  configFiles = (): string[] => {
+    const config = path.join(projectRoot(this.doc.uri.fsPath), "config");
+    const out: string[] = [];
+    const walk = (dir: string, rel: string) => {
+      let names: fs.Dirent[] = [];
+      try {
+        names = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const d of names.sort((a, b) => a.name.localeCompare(b.name))) {
+        if (d.name.startsWith(".")) continue;
+        if (d.isDirectory()) walk(path.join(dir, d.name), `${rel}${d.name}/`);
+        else if (/\.ya?ml$/.test(d.name)) out.push(`config://${rel}${d.name}`);
+      }
+    };
+    walk(config, "");
+    return out;
+  };
 
   // Whether this graph's check put diagnostics in that tree file
   placesDiagnosticsIn(uri: vscode.Uri): boolean {
@@ -793,6 +853,70 @@ export class GraphSession {
     await this.edit((text) => setOnError(text, node, value, backoff));
   }
 
+  // A resource's option from its details (§4.4, resources.md): each asked as it is written. A value left empty takes it
+  // out. The rules fw check has for them are kept here too: max_retained_tiles only with policy: versioned, and keep with
+  // backup_on_open; the rest fw check says.
+  async setResourceOption(name: string, key: string) {
+    const r = this.lastGraph?.resources.find((x) => x.id === name);
+    if (!r) return this.post({ type: "editResult", error: `there is no resource '${name}' any more` });
+    const now = r.options?.[key] ?? null;
+    const sets: [string, string | null][] = [];
+    const yes = async (title: string) => this.pick(title, [
+      { value: "true", label: "true", description: now === "true" ? "as it is" : "" },
+      { value: "", label: "not written", description: `false${now === null ? ": as it is" : ""}` },
+    ]);
+    const count = async (prompt: string, value: string | null) =>
+      this.ask(prompt, "empty: not written", (v) => (v.trim() === "" ? null : intProblem(v, 1, null)), value ?? "");
+    if (key === "policy") {
+      const v = await this.pick(`How ${name} is shared (policy)`, [
+        { value: "", label: "writer_pref", description: "not written: a reader waits while it is written" },
+        { value: "versioned", label: "versioned", description: "a reader gets the version of now and waits for no writer (a copy-on-write type)" },
+      ]);
+      if (v === undefined) return;
+      sets.push(["policy", v || null]);
+      if (!v) sets.push(["max_retained_tiles", null]);  // applies to versioned only
+    } else if (key === "max_retained_tiles") {
+      if (r.options?.policy !== "versioned") return this.post({ type: "editResult", error: "max_retained_tiles applies to policy: versioned: set that first" });
+      const v = await count(`How many old tiles ${name} keeps for readers (max_retained_tiles)`, now);
+      if (v === undefined) return;
+      sets.push([key, v.trim() || null]);
+    } else if (key === "store") {
+      const v = await this.ask(`Where ${name} is loaded from at start and saved at a clean stop (store)`, "data://graph/graph.txt",
+        (x) => (x.trim() === "" || x.trim().startsWith("data://") ? null : "a data:// URI (the project's data/ folder), or empty: not stored"), now ?? "data://");
+      if (v === undefined) return;
+      sets.push([key, v.trim() || null]);
+    } else if (key === "create_if_missing" || key === "backup_on_open") {
+      const v = await yes(key === "create_if_missing" ? `When ${name}'s file is not there: start from the type's default (create_if_missing)`
+        : `Back ${name}'s file up before it is opened (backup_on_open)`);
+      if (v === undefined) return;
+      sets.push([key, v || null]);
+      if (key === "backup_on_open" && v && !r.options?.keep) {
+        const keep = await count(`How many backups of ${name} are kept (keep: backup_on_open needs it)`, "3");
+        if (!keep?.trim()) return;
+        sets.push(["keep", keep.trim()]);
+      }
+    } else if (key === "keep") {
+      const v = await count(`How many backups of ${name} are kept (keep)`, now);
+      if (v === undefined) return;
+      if (!v.trim() && r.options?.backup_on_open === "true") return this.post({ type: "editResult", error: "backup_on_open needs keep: take backup_on_open out first" });
+      sets.push([key, v.trim() || null]);
+    } else if (key === "after_crash") {
+      const v = await this.pick(`What ${name} uses after a run that did not close it (after_crash)`, [
+        { value: "", label: "use_as_is", description: "not written: the file as it is, the block degraded" },
+        { value: "restore_last_clean", label: "restore_last_clean", description: "the last backup of a clean close" },
+      ]);
+      if (v === undefined) return;
+      sets.push([key, v || null]);
+    } else {
+      return this.post({ type: "editResult", error: `'${key}' is not an option the canvas sets: change it in the text` });
+    }
+    await this.edit((text) => {
+      let out: EditResult = { text };
+      for (const [k, v] of sets) if (!("error" in out)) out = setResourceKey(out.text, name, k, v);
+      return out;
+    });
+  }
+
   private tapsMessage(failed: string | null): ToWebview {
     return { type: "taps", refused: [...this.refused.values()].map(({ target, which, why }) => ({ target, which, why })), failed };
   }
@@ -978,18 +1102,35 @@ export class GraphSession {
   // Add robot… (Change robot… once the graph has one): the one robot the graph runs on, written into robots: (plan
   // isaac-sim D10). Offered: the running world's robots, the robots root's, a robot.yaml from anywhere, and the robots
   // root itself. Resolves whether the graph has the robot chosen.
+  // One robot question at a time: a second press while one is open (the first took a while to show) would put a second
+  // list over the first, or over its robots root input box, which then took no Enter
+  private choosingRobot = false;
   async addRobot(): Promise<boolean> {
+    if (this.choosingRobot) return false;
+    this.choosingRobot = true;
+    try {
+      return await this.chooseRobot();
+    } finally {
+      this.choosingRobot = false;
+    }
+  }
+
+  private async chooseRobot(): Promise<boolean> {
     const dir = path.dirname(this.doc.uri.fsPath);
     const has = this.lastGraph !== null && !this.lastGraph.world.none;
-    const live = await this.liveWorld(dir);
+    // The running world is asked while the list shows: fw sim world waits seconds for an answer
+    let live: WorldLive | null = null;
+    const asking = this.liveWorld(dir).then((l) => {
+      live = l;
+      return (l?.instances ?? []).map((i) => ({ label: `${i.ns} (${i.robot})`, description: `in the running world: ${i.resources.length} resources`, value: `world:${i.ns}` }));
+    });
     const under = this.robotsUnderRoot();
     const FILE = "\0file", ROOT = "\0root";
-    const chosen = await this.pick(has ? "The robot this graph runs on, in place of its own" : "The robot this graph runs on", [
-      ...(live?.instances ?? []).map((i) => ({ label: `${i.ns} (${i.robot})`, description: `in the running world: ${i.resources.length} resources`, value: `world:${i.ns}` })),
+    const chosen = await this.pickSoon(has ? "The robot this graph runs on, in place of its own" : "The robot this graph runs on", [
       ...under.map((r) => ({ label: r.name, description: r.dir, value: `root:${r.name}` })),
       { label: "A robot.yaml…", description: "a robot of a folder outside the robots root", value: FILE },
       { label: "Set robots root…", description: `the host folder mounted at ${this.robotsRoot}${under.length === 0 ? ": no robot under it here" : ""}`, value: ROOT },
-    ]);
+    ], asking);
     if (chosen === undefined) return false;
     if (chosen === ROOT) {
       await this.setRobotsRoot();
@@ -1011,10 +1152,11 @@ export class GraphSession {
       const r = under.find((x) => `root:${x.name}` === chosen)!;
       robot = { kind: r.name, dir: r.dir, instance: null, mode: null };
     } else {
-      const inst = live!.instances.find((i) => `world:${i.ns}` === chosen)!;
+      const world = live as WorldLive | null;  // a world entry is only offered once it answered
+      const inst = world!.instances.find((i) => `world:${i.ns}` === chosen)!;
       const dirHere = inst.robotDir && fs.existsSync(path.join(inst.robotDir, "robot.yaml")) ? inst.robotDir : null;
-      const several = live!.instances.filter((i) => i.robot === inst.robot).length > 1;
-      robot = { kind: inst.robot, dir: dirHere, instance: several || inst.ns !== inst.robot ? inst.ns : null, mode: live!.mode || "realtime" };
+      const several = world!.instances.filter((i) => i.robot === inst.robot).length > 1;
+      robot = { kind: inst.robot, dir: dirHere, instance: several || inst.ns !== inst.robot ? inst.ns : null, mode: world!.mode || "realtime" };
     }
     const r = robot;
     const done = await this.edit((text) => (has ? replaceRobot(text, r.kind, r.dir, r.instance)
@@ -1048,7 +1190,18 @@ export class GraphSession {
   }
 
   // Set robots root…: fw robots root <host folder>, then a Rebuild Container for the mount to be there
+  private settingRoot = false;  // one at a time, as with the robot
   async setRobotsRoot() {
+    if (this.settingRoot) return;
+    this.settingRoot = true;
+    try {
+      await this.askRobotsRoot();
+    } finally {
+      this.settingRoot = false;
+    }
+  }
+
+  private async askRobotsRoot() {
     const host = await this.ask("The host folder of the robot repositories (each robot a folder in it); it is mounted read-only at /robots",
                                 "a folder on the host: the same one the world mounts at /robots", (v) => (v.trim() === "" ? "a folder" : /[,"]/.test(v) ? "no ',' or '\"' in it" : null));
     if (host === undefined) return;
@@ -1435,14 +1588,15 @@ export class GraphSession {
     return out;
   }
 
-  // Asks for what is not bound yet; with all of it bound, for the one to change. One edit, so one undo takes it back.
-  async bindRos(node: string) {
+  // Asks for what is not bound yet; with all of it bound, for the one to change; with one named (the details' Change…),
+  // for that one. One edit, so one undo takes it back.
+  async bindRos(node: string, only: RosKey | null = null) {
     const block = this.lastGraph?.blocks.find((b) => b.id === node);
     if (block?.kind !== "ros") return this.post({ type: "editResult", error: `'${node}' is not a ROS boundary block` });
     if (!this.manifest) return this.post({ type: "editResult", error: `What it needs is not known: ${this.manifestFailure ?? "fw manifest has not run"}` });
     const bound = rosBoundOf(this.doc.getText(), node);
     if (!bound) return this.post({ type: "editResult", error: `'${node}' was not found in the file` });
-    let keys = this.rosMissing(node);
+    let keys = only ? [{ map: only.map, key: only.key }] : this.rosMissing(node);
     if (keys.length === 0) {
       const needs = rosNeeds(this.manifest.blocks.get(block.type));
       const all: RosKey[] = [
@@ -1722,8 +1876,9 @@ function robotYamlName(dir: string): string | null {
 
 // One of these, or the last row: something that is not there yet
 export const NEW_ONE = "\0new";
-async function pickOrNew(title: string, items: string[], other: string): Promise<string | undefined> {
-  const chosen = await vscode.window.showQuickPick([...items.map((label) => ({ label })), { label: other, alwaysShow: true }], { title });
+async function pickOrNew(title: string, items: string[], other: string, more: string[] = [], moreText = ""): Promise<string | undefined> {
+  const chosen = await vscode.window.showQuickPick([...items.map((label) => ({ label })),
+    ...more.map((label) => ({ label, description: moreText })), { label: other, alwaysShow: true }], { title });
   return chosen === undefined ? undefined : chosen.label === other ? NEW_ONE : chosen.label;
 }
 

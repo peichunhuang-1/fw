@@ -3,10 +3,10 @@
 import { parseDocument } from "yaml";
 import type { RobotInfo, SimInfo, TreeInfo } from "./check";
 import type { Positions } from "./layout";
-import { FILE_RESOURCE } from "./manifest";
+import { FILE_RESOURCE, rosNeeds } from "./manifest";
 import type { Manifest, ManifestBlock } from "./manifest";
 import { HARDWARE_HANDLE, WORLD_ID } from "./protocol";
-import type { GraphBlock, GraphEdge, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, GraphWorld, PortRole, Target } from "./protocol";
+import type { GraphBlock, GraphEdge, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, GraphWorld, PortRole, RosName, Target } from "./protocol";
 
 const KINDS = ["algorithm", "driver", "device", "ros", "transport", "tree"];
 export const TREE_STATUS = "fw/BtStatus";  // what a behavior block's built-in status output carries (§4.13)
@@ -150,7 +150,9 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
       if (resources.has(name)) continue;
       const file = isMap(r) && typeof r.plugin === "string";
       const type = file ? FILE_RESOURCE : isMap(r) && typeof r.type === "string" ? r.type : "";
-      resources.set(name, { id: name, box, type, version: !file, x: 0, y: 0 });
+      const options = isMap(r) ? Object.fromEntries(Object.entries(r).flatMap(([k, v]) =>
+        (k === "type" || k === "plugin" || v === null || typeof v === "object" ? [] : [[k, String(v)]]))) : {};
+      resources.set(name, { id: name, box, type, version: !file, options, x: 0, y: 0 });
     }
   };
   const boxNames = Object.keys(isMap(boxes) ? boxes : {});
@@ -201,6 +203,7 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
         hardware: isMap(b) && isMap(b.hardware) ? Object.fromEntries(Object.entries(b.hardware).flatMap(([k, v]) => (typeof v === "string" ? [[k, v]] : []))) : {},
         targets: targetsOf(b),
         simPorts: sim?.ports[name] ?? null,
+        ros: kind === "ros" ? rosNamesOf(inManifest, b) : [],
         x: 0,
         y: 0,
       });
@@ -303,6 +306,20 @@ function placeWorld(graph: GraphView, layout: Positions) {
   }
   w.x = all.length > 0 ? Math.max(...all.map((n) => n.x)) + COLUMN : 0;
   w.y = all.length > 0 ? Math.min(...all.map((n) => n.y)) : 0;
+}
+
+// What a ROS boundary block names in the graph (§4.7): what its code leaves to the graph, with what the file gives
+function rosNamesOf(m: ManifestBlock | undefined, b: unknown): RosName[] {
+  if (!m) return [];
+  const needs = rosNeeds(m);
+  const spec = isMap(b) ? b : {};
+  const text = (v: unknown) => (v === null || v === undefined || typeof v === "object" ? null : String(v));
+  const topics = isMap(spec.topics) ? spec.topics : {};
+  const service = spec.service;
+  const out: RosName[] = needs.topics.map((port) => ({ map: "topics", key: port, value: text(topics[port]) }));
+  if (needs.service) out.push({ map: "service", key: "name", value: isMap(service) ? text(service.name) : text(service) });
+  if (needs.service === "in") out.push({ map: "service", key: "timeout", value: isMap(service) ? text(service.timeout) : null });
+  return out;
 }
 
 function addPort(ports: GraphPort[], name: string, role: PortRole, manifestKnowsBlock: boolean) {

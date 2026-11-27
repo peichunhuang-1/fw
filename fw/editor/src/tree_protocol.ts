@@ -196,7 +196,9 @@ export type FromTreeWebview =
   | { type: "declareKey"; name: string }
   | { type: "setKey"; name: string; field: "type" | "init"; value: string | null }
   // The tree's interface (§6 M6 / M8 supplement C1–C5)
-  | { type: "addPort"; section: "inputs" | "outputs" }
+  | { type: "addPort"; section: "inputs" | "outputs" | "blackboard" }
+  // A card's output dragged to another card's input: both on one key (the output's, or a new key of the tree)
+  | { type: "connectThrough"; from: { path: number[]; port: string }; to: { path: number[]; port: string } }
   | { type: "setPort"; name: string; field: PortField; value: string | null }
   | { type: "changeRole"; name: string; to: KeyOrigin }
   | { type: "setTree"; field: "tick" | "slop" | "exact"; value: string | null }
