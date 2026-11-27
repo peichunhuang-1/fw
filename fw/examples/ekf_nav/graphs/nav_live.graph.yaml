@@ -73,6 +73,8 @@ edges:
   - gps_world.fix -> gps_local.fix    # in the world: the rover's gps (WGS84)
   - gps_local.local -> ekf.gps
   - config://gps_local.yaml -> gps_local.params
+  - state://gps_origin -> gps_local.saved           # the origin of the last time GPS found one
+  - gps_local.origin -> state://gps_origin          # ... written when GPS finds one
   - lidar.cloud   -> deskew.cloud
   - ekf.state     -> [deskew.pose, kfr.state, tfm.state]
   - ekf.pose      -> [ros.pose, mission.pose, state://last_pose, out://traj/live-{start}.mcap]
