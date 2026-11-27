@@ -254,7 +254,7 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: calc(100% - 30px); max-height: calc(100% - 30px); pointer-events: none; }
 .side > * { pointer-events: all; }
 .toolbar {
-  position: relative; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; max-width: 60%;
+  position: relative; display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
   padding: 4px; box-sizing: border-box;
   background: var(--glass-bg);
   -webkit-backdrop-filter: var(--glass-blur);
@@ -267,7 +267,11 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .toolbar .tool { background: var(--glass-tool); border-color: transparent; border-radius: 6px; }
 .toolbar .tool:hover { background: var(--glass-tool-hover); }
 .toolbar .tool:disabled:hover { background: var(--glass-tool); }
-.toolbar > .budget, .toolbar > .run-state, .toolbar > .run-note { padding: 0 4px; }
+.toolbar-row { display: flex; flex-wrap: nowrap; justify-content: flex-end; align-items: center; gap: 4px; white-space: nowrap; }
+.toolbar-row:empty, .run-state:empty { display: none; }
+.toolbar-row > .budget, .toolbar-row > .run-state, .toolbar-row > .run-note { padding: 0 4px; }
+/* Run · real, Run · sim and Stop: one width, so that nothing beside them moves */
+.run-button { min-width: 6.5em; text-align: center; }
 .budget { color: var(--vscode-descriptionForeground); font-size: 12px; white-space: nowrap; }
 .budget-over { color: var(--vscode-errorForeground); font-weight: 600; }
 .tool-error { color: var(--vscode-errorForeground); }

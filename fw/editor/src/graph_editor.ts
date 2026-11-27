@@ -16,7 +16,7 @@ import { BUILD_TIMEOUT_MS, buildProject, offerBuild, pickTypeRow, waitFor } from
 import type { BuildSteps } from "./block_ui";
 import { askNewBlock, askNewStruct, periodProblem, readTypes, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind, TypeRow } from "./new_block";
-import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setRosKey, setSimBinding, setTargets, setTap, setRobot, setWorldKey, replaceRobot, tapsOf } from "./graph_edits";
+import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setRosKey, setSimBinding, setTargets, setTap, setRobot, replaceRobot, setInstance, tapsOf } from "./graph_edits";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
 import type { EditResult, OnError } from "./graph_edits";
 
@@ -341,7 +341,10 @@ export class GraphSession {
           void this.probeWorld();
           break;
         case "setInstance":
-          void this.edit((text) => setWorldKey(text, "instance", m.instance));
+          // The world asked again at once, with the one chosen: it need not be saved for the node to stop asking
+          void this.edit((text) => setInstance(text, m.instance)).then((done) => {
+            if (done) void this.probeWorld(true);
+          });
           break;
         case "newSimBlock":
           void this.newSimBlock(m.resource, m.at);
@@ -894,8 +897,10 @@ export class GraphSession {
   }
 
   // fw sim world on the saved graph: the world as a box of it would find it, without starting one
-  private async probeWorld() {
-    if (this.probing) return;  // one at a time; the next round looks again
+  // again: a look that was running started before a change, so it is dropped for a new one
+  private async probeWorld(again = false) {
+    if (again) this.probing?.abort();
+    else if (this.probing) return;  // one at a time; the next round looks again
     const probing = (this.probing = new AbortController());
     const send = (m: Partial<WorldLiveMessage>) => {
       this.worldLive = { ...this.worldLive, ...m };
@@ -906,7 +911,9 @@ export class GraphSession {
       const env = await this.fwEnv();
       if (probing.signal.aborted) return;
       if (typeof env === "string") return send({ failure: env, looking: false });
-      const run = await runFw(["sim", "world", this.doc.uri.fsPath, "--json", "--timeout", "3"],
+      // The instance as the graph is now, saved or not (fw sim world reads the saved file)
+      const instance = this.lastGraph?.world.instance;
+      const run = await runFw(["sim", "world", this.doc.uri.fsPath, "--json", "--timeout", "3", ...(instance ? ["--instance", instance] : [])],
                               { cwd: path.dirname(this.doc.uri.fsPath), env, signal: probing.signal, timeoutMs: 20_000 });
       if (probing.signal.aborted) return;
       // Exit code 1 is a world the graph cannot run in, said in the JSON

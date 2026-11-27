@@ -8,7 +8,7 @@ import test from "node:test";
 import { readCheckOutput, runCheck } from "../src/check";
 import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
-import { addSimBlock, replaceRobot, setRobot, setSimBinding, setTargets, setWorldKey, setWorldRobot } from "../src/graph_edits";
+import { addSimBlock, replaceRobot, setInstance, setRobot, setSimBinding, setTargets, setWorldKey, setWorldRobot } from "../src/graph_edits";
 import { readWorldProbe, worldResources } from "../src/sim_world";
 import { bindProblem, hardwareProblem, missingAdapter, unmappedFields } from "../src/sim_bind";
 import type { SimInfo } from "../src/check";
@@ -2285,6 +2285,19 @@ test("hardware: robots: written by Add robot or from the world; one robot only",
   assert.match(text, /^sim:\n  mode: lockstep$/m);
   const g = parseGraph(text).graph!;
   assert.deepEqual([g.world!.robotName, g.world!.name, g.world!.instance, g.world!.mode], ["r1", "rover", "r1", "lockstep"]);
+});
+
+test("the world's instance goes in the robots: entry, where it wins over sim:'s; sim: alone keeps it", () => {
+  const head = "version: 1\nros_distro: humble\nsim: { mode: lockstep, instance: r9 }\nrobots:\n  rover: { kind: rover, path: /robots/rover }\nboxes: {}\n";
+  const text = ok(setInstance(head, "r2"));
+  assert.match(text, /^  rover: \{ kind: rover, path: \/robots\/rover, instance: r2 \}$/m);
+  assert.match(text, /^sim: \{ mode: lockstep \}$/m);  // one place for it
+  assert.equal(parseGraph(text).graph!.world.instance, "r2");
+  const again = ok(setInstance(text, "r3"));
+  assert.match(again, /instance: r3 \}/);
+  assert.doesNotMatch(ok(setInstance(again, null)), /instance/);
+  const old = "version: 1\nros_distro: humble\nsim: { robot: ../rover }\nboxes: {}\n";
+  assert.match(ok(setInstance(old, "r1")), /^sim: \{ robot: \.\.\/rover, instance: r1 \}$/m);
 });
 
 test("hardware: Change robot keeps the robot's name in the graph, and takes sim: robot: alone into robots:", () => {

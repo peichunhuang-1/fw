@@ -1456,7 +1456,7 @@ function Details({ block }: { block: GraphBlock }) {
 const STATE_TEXT: Record<RunView["state"], string> = { idle: "", starting: "Starting…", running: "Running", stopping: "Stopping…" };
 
 function RunButtons({ run }: { run: RunView }) {
-  // Run says which target it runs: the one of Real | Sim, here and in the title bar
+  // Run says which target it runs: the one of Real | Sim, here and in the title bar. What comes and goes is at the left.
   const target = useContext(TargetContext);
   return (
     <>
@@ -1468,8 +1468,8 @@ function RunButtons({ run }: { run: RunView }) {
       )}
       <TargetSwitch />
       {run.canStop
-        ? <button id="stop" className="tool" onClick={() => host.postMessage({ type: "stop" })}>Stop</button>
-        : <button id="run" className="tool" disabled={!run.canRun} data-target={target}
+        ? <button id="stop" className="tool run-button" onClick={() => host.postMessage({ type: "stop" })}>Stop</button>
+        : <button id="run" className="tool run-button" disabled={!run.canRun} data-target={target}
                   title={target === "sim" ? "fw launch --target sim: the robot's hardware is the simulated world's"
                     : "fw launch: on the robot, with its own hardware"}
                   onClick={() => host.postMessage({ type: "run" })}>{`Run · ${target}`}</button>}
@@ -1893,8 +1893,11 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
         <Background />
         <GlassControls fit={focus === null ? FIT : FIT_GROUP} />
         <Panel position="top-right" className="side">
+          {/* Three rows that do not wrap, each right-aligned, what changes width at the left end of its row: switching
+              Real | Sim, a run starting or a problem coming moves nothing else */}
           <div className="toolbar">
-          {run && <RunButtons run={run} />}
+          {run && <div className="toolbar-row" id="toolbar-run"><RunButtons run={run} /></div>}
+          <div className="toolbar-row" id="toolbar-status">
           {run && <CrashList crashes={run.crashes} open={openList === "crashes"} toggle={() => setOpenList(openList === "crashes" ? null : "crashes")} />}
           <ParamsPanel state={params} open={openList === "params"} toggle={() => {
             forgetParamsResult();  // what the panel said about the last change ends with it
@@ -1903,6 +1906,8 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
           }} />
           <BudgetView budget={budget} />
           <ProblemList problems={problems} go={go} open={openList === "problems"} toggle={() => setOpenList(openList === "problems" ? null : "problems")} />
+          </div>
+          <div className="toolbar-row" id="toolbar-edit">
           <button id="build" className="tool" title="Build this project's package (colcon build): its output is in Output, fw build"
                   onClick={() => host.postMessage({ type: "build" })}>Build</button>
           {focus === null && <button id="new-box" className="tool" onClick={() => host.postMessage({ type: "newBox" })}>New box</button>}
@@ -1931,6 +1936,7 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
               host.postMessage({ type: "autoLayout", nodes: laid.nodes.map((n) => ({ ...n, x: n.x + dx, y: n.y + dy })), routes, only: true });
             }, (e: unknown) => setLayoutError(`Auto layout failed: ${String(e)}`));
           }}>Auto layout</button>
+          </div>
           {layoutError && <div className="banner banner-error" id="layout-error">{layoutError}</div>}
           </div>
           {onlyBlock && <Details block={onlyBlock} />}

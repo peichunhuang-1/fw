@@ -361,6 +361,31 @@ export function setRobot(text: string, name: string, kind: string, robotPath: st
   return out;
 }
 
+// The world's instance the graph drives (a world with several robots of its kind): in the robots: entry when the graph
+// has one (it wins over sim:'s), else sim:'s. null takes it out of both.
+export function setInstance(text: string, instance: string | null): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const robots = pairOf(p.root, "robots");
+  const entry = isMap(robots?.value) ? (robots.value.items[0] as Pair | undefined) : undefined;
+  if (!entry) return setWorldKey(text, "instance", instance);
+  const cleared = setWorldKey(text, "instance", null);  // one place for it
+  if ("error" in cleared) return cleared;
+  const q = parse(cleared.text);
+  if ("error" in q) return { error: q.error! };
+  const r = (pairOf(q.root, "robots")!.value as YAMLMap).items[0] as Pair;
+  if (!isMap(r.value)) return { error: `robots: ${keyOf(r)} is not a map: change it in the text` };
+  const at = pairOf(r.value, "instance");
+  if (instance === null)
+    return at ? { text: apply(cleared.text, dropItems(cleared.text, r.value, r.key, (i) => keyOf(i as Pair) === "instance")) } : cleared;
+  const flow = r.value.flow === true;
+  if (at && isScalar(at.value)) {
+    const [start, end] = (at.value as unknown as Located).range;
+    return { text: apply(cleared.text, [[start, end, scalarText(instance, flow)]]) };
+  }
+  return placed(cleared.text, q.root, ["robots", String(keyOf(r))], `instance: ${scalarText(instance, flow)}`);
+}
+
 // Change robot…: the graph's one robot is another. Its name in the graph stays (the robot:// lines name it); its kind,
 // folder and instance are the new one's. A robot of sim: robot: alone becomes a robots: entry, sim: keeping the world's
 // settings only.

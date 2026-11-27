@@ -7,6 +7,19 @@ The same `nav_live.graph.yaml`, its logic unchanged, on the rover of a simulated
 - **real**, on the robot. This example has no robot, so the fake sensors of the earlier steps (`imu_fake`, `wheel_fake`, `gps_fake`, `lidar_fake`) stand in for its hardware.
 - **sim**, in the simulated world: Isaac Sim with fw_sim's rover. Each block bound with `sim:` is swapped for the rover's own sensor or actuator.
 
+## Bringing the robot in, in the editor
+
+None of this needs a world: what the robot has (sensors, actuators, hardware parameters) is in its `robot.yaml`, and the editor draws from that file.
+
+1. **The robots root.** Every graph's canvas has the robot node; with no robot yet it says *no robot yet*. Its **robots root: …** is the host folder mounted at `/robots`. Click it, give the folder of your robot repositories (the same one fw_sim mounts), then Rebuild Container. On the command line: `fw robots root <host folder>`.
+2. **Adding the robot.** Click **Add robot…** on the robot node and pick `rover`. The list has the robots root's robots, the running world's when one runs, and a `robot.yaml` from anywhere. The graph gets `robots: rover: { kind: rover, path: /robots/rover }`, and the node lists the rover's hardware. To use another robot later, the same button reads **Change robot…**. The robot keeps its name `rover` in the graph, so every `robot://rover/` line still holds.
+3. **Hardware (under Real).** Drag from the robot node's **hardware** port to `speed.hw` and `motors.hw`. This writes `robot://rover/hardware -> [speed.hw, motors.hw]`. Only a `FW_HARDWARE` input takes it. A field named differently from the rover's (`max_speed` for the rover's `max_wheel`) is written in the block's text for now: `hardware: { max_speed: max_wheel }`.
+4. **Binding sensors and actuators (under Sim).** Switch to **Sim**, and the robot node lists the rover's sensors and actuators. Drag from a block's output to a sensor (`imu.imu` → `imu`, `wheels.speeds` → `joints`), or from an actuator to a device's input (`wheels` → `wheels.cmd`), and the block's `sim:` is written. A line whose types do not fit is not drawn, and the reason shows by the pointer. With a block selected, its details can pick the binding too.
+5. **A block only in the world.** For data only the world has (ground truth, say), drag a sensor of the robot node onto empty canvas, or use **New block… → from the world (sim only)**. It is a `targets: [sim]` block, absent under real.
+6. **Several rovers in the world.** With the world running, the robot node's **instance** list picks the one this graph drives. It is written as `robots: rover: { …, instance: … }`.
+
+The targets chip of `imu`, `wheel`, `gps` and `lidar` reads **real+sim**. These blocks are in both targets, so nothing downstream changes. Under sim each is replaced by the sensor it is bound to: `imu_fake` does not run, and `imu.imu` carries the rover's `imu`. With `targets: [real]` instead, the block and its lines would be gone under sim, and the EKF would get no IMU.
+
 ## What the graph adds
 
 ```yaml
@@ -50,4 +63,4 @@ fw sim world graphs/nav_live.graph.yaml          # the world, /clock, and whethe
 fw launch graphs/nav_live.graph.yaml --target sim
 ```
 
-In the editor, switch to **Sim**: the world node lists the sensors the world has built, and **Run** runs the sim target.
+In the editor, switch to **Sim**: the robot node lists the sensors the world has built, and **Run · sim** runs the sim target.
