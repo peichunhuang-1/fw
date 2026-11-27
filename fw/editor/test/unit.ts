@@ -8,7 +8,7 @@ import test from "node:test";
 import { readCheckOutput, runCheck } from "../src/check";
 import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
-import { addSimBlock, setSimBinding, setWorldKey, setWorldRobot } from "../src/graph_edits";
+import { addSimBlock, setSimBinding, setTargets, setWorldKey, setWorldRobot } from "../src/graph_edits";
 import { readWorldProbe, worldResources } from "../src/sim_world";
 import { bindProblem, missingAdapter } from "../src/sim_bind";
 import type { SimInfo } from "../src/check";
@@ -2143,6 +2143,26 @@ test("sim: a binding refused for a missing TypeAdapter offers to write it, and o
   assert.equal(missingAdapter(g, "wheels", "speeds", "joints"), null);  // it binds
   assert.equal(missingAdapter(g, "wheels", "speeds", "wheels"), null);  // the direction is wrong
   assert.equal(missingAdapter(g, "plan", "out", "imu"), null);
+});
+
+test("sim: a block's targets, from the toggle on the block: real only, sim only, both again", () => {
+  let text = SIM_GRAPH;
+  text = ok(setTargets(text, "wheels", ["real"]));
+  assert.match(text, /wheels: \{ device: WheelBus, sim: \{ speeds: joints \}, targets: \[real\] \}/);
+  text = ok(setTargets(text, "wheels", ["sim"]));
+  assert.match(text, /wheels: \{ device: WheelBus, sim: \{ speeds: joints \}, targets: \[sim\] \}/);
+  text = ok(setTargets(text, "wheels", null));
+  assert.match(text, /wheels: \{ device: WheelBus, sim: \{ speeds: joints \} \}/);
+  assert.equal(ok(setTargets(text, "wheels", null)), text);  // nothing to take out
+  text = ok(setTargets(text, "lidar", ["sim"]));  // one that had them: changed in place
+  assert.match(text, /lidar: \{ driver: Lidar, targets: \[sim\] \}/);
+  const g = parseGraph(text, null, {}, [], SIM).graph!;
+  assert.deepEqual(g.blocks.find((x) => x.id === "lidar")!.targets, ["sim"]);
+  assert.match(String((setTargets(text, "lidar", []) as { error: string }).error), /in no target/);
+  assert.match(String((setTargets(text, "nope", ["real"]) as { error: string }).error), /no block 'nope'/);
+  // Written over lines: its own line
+  const long = HEAD + "      a:\n        algorithm: fw/Not\nedges: []\n";
+  assert.match(ok(setTargets(long, "a", ["real"])), /      a:\n        algorithm: fw\/Not\n        targets: \[real\]\n/);
 });
 
 test("sim: binding a port writes the block's sim:, unbinding takes it out, and sim: with the last", () => {

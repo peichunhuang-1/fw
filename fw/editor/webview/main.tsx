@@ -226,6 +226,31 @@ function PortCell({ node, port, side, tree = false, at }: { node: string; port: 
   );
 }
 
+// Where a block exists, on the block itself (plan isaac-sim D9): a click goes Both -> Real only -> Sim only -> Both and
+// writes its targets:. Only in a graph with sim:, and not on a block only in the world (it has no kind to run as on the
+// robot).
+const TARGET_STATES: { targets: Target[] | null; label: string; title: string }[] = [
+  { targets: null, label: "real+sim", title: "In both targets" },
+  { targets: ["real"], label: "real", title: "Only on the robot (targets: [real])" },
+  { targets: ["sim"], label: "sim", title: "Only in the world (targets: [sim])" },
+];
+function targetState(targets: Target[] | null): number {
+  if (targets === null || (targets.includes("real") && targets.includes("sim"))) return 0;
+  return targets.includes("real") ? 1 : targets.includes("sim") ? 2 : 0;
+}
+function TargetsToggle({ block }: { block: GraphBlock }) {
+  const now = targetState(block.targets);
+  const next = TARGET_STATES[(now + 1) % TARGET_STATES.length];
+  return (
+    <button className={`targets-toggle nodrag targets-${now}`} data-targets={TARGET_STATES[now].label}
+            title={`${TARGET_STATES[now].title}. Click: ${next.title.toLowerCase()}`}
+            onClick={(e) => { e.stopPropagation(); host.postMessage({ type: "setTargets", node: block.id, targets: next.targets }); }}
+            onDoubleClick={(e) => e.stopPropagation()}>
+      {TARGET_STATES[now].label}
+    </button>
+  );
+}
+
 function Block({ id, selected, data: { block } }: NodeProps<BlockNode>) {
   const rows = Math.max(block.inputs.length, block.outputs.length);
   // Handles are only found by measuring; ports can change with the node's size staying the same
@@ -238,6 +263,7 @@ function Block({ id, selected, data: { block } }: NodeProps<BlockNode>) {
   const tree = block.kind === "tree";
   const root = tree ? treeRootLive(live, block.id, block.box) : null;  // S6e E3
   const target = useContext(TargetContext);
+  const graph = useContext(GraphContext);
   // Under the other target it is not there: shown faint. Under sim, a block bound to the world is swapped for a bridge.
   const elsewhere = block.targets !== null && !block.targets.includes(target);
   const bound = target === "sim" && Object.keys(block.sim).length > 0;
@@ -262,7 +288,8 @@ function Block({ id, selected, data: { block } }: NodeProps<BlockNode>) {
           {bound && <span className="sim-mark" title="Under the sim target this block is a bridge to the world: its hardware is not opened">sim</span>}
         </div>
         <div className="block-type">{block.type || (Object.keys(block.sim).length > 0 ? "only in the world" : "?")}{block.missing && " · not in manifest"}
-          {elsewhere && ` · only ${block.targets!.join(", ") || "in no target"}`}</div>
+          {elsewhere && ` · only ${block.targets!.join(", ") || "in no target"}`}
+          {graph?.world && block.type && <TargetsToggle block={block} />}</div>
         {root?.running && <div className="block-running" id={`running-${block.id}`}>{root.running}</div>}
       </div>
       {Array.from({ length: rows }, (_, i) => (

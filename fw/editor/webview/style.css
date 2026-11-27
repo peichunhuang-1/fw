@@ -484,3 +484,19 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .world.world-bad { --kind: var(--vscode-charts-orange, #d18616); }
 .world-topic.world-up { color: var(--vscode-charts-green, #388a34); }
 .world-topic.world-down { color: var(--vscode-errorForeground); }
+
+/* Where a block exists (plan isaac-sim D9): a small chip on its type line, a click goes to the next */
+.targets-toggle {
+  margin-left: 6px;
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--vscode-descriptionForeground);
+  background: transparent;
+  border: 1px solid var(--vscode-panel-border, #8884);
+  border-radius: 7px;
+  cursor: pointer;
+  pointer-events: all;
+}
+.targets-toggle:hover { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); }
+.targets-toggle.targets-1, .targets-toggle.targets-2 { color: var(--vscode-foreground); }

@@ -156,5 +156,6 @@ Under Sim:
 - With a device or driver selected, the details have **Sim binding**: a choice for each port that may be bound, listing only the resources that fit.
 - Dragging a sensor of the world onto empty canvas makes a block only in the world (`targets: [sim]`), with one output bound to it: ground truth, say. **New block…** does the same with **from the world (sim only)**, which lists the sensors and truth links of the world (or of the robot.yaml when no world runs).
 - A block only in the other target is shown faint.
+- In a graph with `sim:`, each block has a small toggle on its type line showing where it exists: **real+sim**, **real** or **sim**. A click moves it to the next state and writes its `targets:` (both takes `targets:` out). A block only in the world has no toggle, since it has no kind to run as on the robot.
 
 The world node's place is kept in the layout file, like every other node's.

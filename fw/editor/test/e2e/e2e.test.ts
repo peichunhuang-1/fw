@@ -350,6 +350,22 @@ suite("the simulated world on the canvas", () => {
     await until("the world's block in the file", doc, (t) => /base_link(_\d+)?: \{ sim: \{ base_link: truth\/base_link \}, targets: \[sim\] \}/.test(t));
     assert.deepEqual(kinds, ["from the world (sim only)"]);
 
+    // Where a block exists, from the toggle on it (plan D9): Both -> Real only -> Sim only -> Both
+    const toggle = '.react-flow__node[data-id="act"] .targets-toggle';
+    const state = () => session.probe({ action: "attr", selector: toggle, name: "data-targets" });
+    await until("the toggle", state, (v) => v === "real+sim");
+    await session.probe({ action: "click", selector: toggle });
+    await until("real only in the file", doc, (t) => t.includes("act:    { algorithm: JsCmd, targets: [real] }"));
+    await until("its state", state, (v) => v === "real");
+    assert.ok(await count(session, '.react-flow__node[data-id="act"] .block-elsewhere') === 1, "faint under sim");
+    await session.probe({ action: "click", selector: toggle });
+    await until("sim only in the file", doc, (t) => t.includes("act:    { algorithm: JsCmd, targets: [sim] }"));
+    await until("its state", state, (v) => v === "sim");
+    await session.probe({ action: "click", selector: toggle });
+    await until("both again", doc, (t) => t.includes("act:    { algorithm: JsCmd }"));
+    assert.equal(await count(session, '.react-flow__node[data-id="base_link"] .targets-toggle, .react-flow__node[data-id^="base_link_"] .targets-toggle'), 0,
+      "a block only in the world has no toggle");
+
     // Real: no world, no bindings drawn
     await vscode.commands.executeCommand("fw.targetReal");
     await until("the world gone", () => count(session, ".world"), (n) => n === 0);

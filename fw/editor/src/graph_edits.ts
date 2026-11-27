@@ -3,6 +3,7 @@
 import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
 import type { Node, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
 import type { RosBinding } from "./manifest";
+import type { Target } from "./protocol";
 
 export type EditResult = { text: string } | { error: string };
 
@@ -291,6 +292,24 @@ export function setSimBinding(text: string, name: string, port: string, resource
   if (!inner || !isMap(inner.value) || !pairOf(inner.value, port)) return { text };
   if (inner.value.items.length === 1) return dropBlockKeys(text, name, ["sim"]);
   return { text: apply(text, dropItems(text, inner.value, inner.key, (i) => keyOf(i as Pair) === port)) };
+}
+
+// Where a block exists (plan isaac-sim D4, D9): null in both targets (targets: taken out), else only in these
+export function setTargets(text: string, name: string, targets: Target[] | null): EditResult {
+  if (targets === null) return dropBlockKeys(text, name, ["targets"]);
+  if (targets.length === 0) return { error: `${name} would be in no target: give it real, sim or both` };
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);
+  if (!d || d.box === null) return { error: `there is no block '${name}' in a box of this file` };
+  if (!isMap(d.pair.value)) return { error: `'${name}' is not written as a map: add its targets in the text` };
+  const list = `[${targets.join(", ")}]`;
+  const at = pairOf(d.pair.value, "targets");
+  if (at && at.value) {
+    const [start, end] = (at.value as unknown as Located).range;
+    return { text: apply(text, [[start, end, list]]) };
+  }
+  return placed(text, p.root!, ["boxes", d.box, "blocks", name], `targets: ${list}`);
 }
 
 // A block only in the world (targets: [sim]), with one output bound to a resource: ground truth, say

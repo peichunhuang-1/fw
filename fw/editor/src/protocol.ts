@@ -265,6 +265,7 @@ export type FromWebview =
   // (null: unbound); the robot.yaml picked; a block only in the world, made from a resource
   | { type: "setTarget"; target: Target }
   | { type: "bind"; node: string; port: string; resource: string | null }
+  | { type: "setTargets"; node: string; targets: Target[] | null }  // null: both
   | { type: "openRobot" }
   | { type: "probeWorld" }  // look at the running world again
   | { type: "setInstance"; instance: string | null }  // null: the world's only robot of the graph's kind
