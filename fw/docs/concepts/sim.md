@@ -28,6 +28,67 @@ sim: { robot: rover }                       # 或只寫名字：資源由世界�
 
 這個檔案和圖一起讀，所以 `fw check` 不需要世界就能檢查綁定。
 
+`robots:` 指名圖跑在哪台機器人上，兩個 target 共用，用的是圖自己給它的名字。這時 `sim:` 只寫世界的設定（`mode`、`step_timeout`）：
+
+```yaml
+robots:
+  rover: { kind: rover, path: /robots/rover }   # kind：robot.yaml 的 name；path：它的資料夾（不寫：只有名字）
+sim: { mode: lockstep }
+```
+
+| 鍵 | 意義 |
+|---|---|
+| `kind` | 必填。機器人 `robot.yaml` 的 `name:` |
+| `path` | 機器人的資料夾（或它的 `robot.yaml`），相對於圖檔或絕對路徑。在 robot 根目錄下是 `/robots/<kind>`，資料夾名稱必須等於 kind |
+| `instance` | sim target 下世界的實例（也是它的 topic 的 namespace）。不寫：世界裡唯一的那個同種實例 |
+
+目前一張圖只有一台機器人；第二台會報錯「multi-robot is not supported yet」。沒有 `robots:` 的 `sim: { robot: ... }` 等同於一個以機器人種類命名的項目。有 `robots:` 但沒有 `sim:` 也沒有綁定的圖，沒有 sim target。
+
+robot 的根目錄：所有 robot repo 都是主機上同一個資料夾裡的資料夾，在 dev container（以及 fw_sim 的世界）裡唯讀掛在 `/robots`。`fw robots root <主機資料夾>` 把這個掛載寫進專案的 `.devcontainer/devcontainer.json`，Rebuild Container 後生效。
+
+## 機器人的硬體參數
+
+機器人的硬體參數（輪半徑、輪距、馬達的最高轉速）屬於機器人，不屬於演算法。它們只寫一次，寫在機器人 `robot.yaml` 的 `hardware:`，名字與單位由機器人作者決定（[機器人描述](../reference/sim-protocol.md#硬體參數)）。block 用一個埠整包接收，型別是 `FW_HARDWARE` 結構（[參數](params.md#來自機器人的硬體參數)），fw 在載入圖時逐欄填入。
+
+1. 機器人（`/robots/rover/robot.yaml`）：
+   ```yaml
+   hardware:
+     wheel_radius: { value: 60,   unit: mm,    doc: "wheel radius, to the tread" }
+     track:        { value: 0.34, unit: m }
+     max_wheel:    { value: 30,   unit: rad/s }
+   ```
+2. block 的結構，用演算法自己的名字與單位（`params/drive_geometry.hpp`）：
+   ```cpp
+   struct DriveGeometry { double wheel_radius = 0; double track = 0; double max_speed = 0; };
+   FW_HARDWARE(ekf_nav::DriveGeometry,
+               FIELD(wheel_radius, UNIT("m")), FIELD(track, UNIT("m")), FIELD(max_speed, UNIT("rad/s")))
+   ```
+   它和參數一樣是 `latest` 輸入：`INPUTS(("hw", ekf_nav::DriveGeometry, latest), ...)`。
+3. 圖：一條連線，加上名字不同的欄位：
+   ```yaml
+   robots:
+     rover: { kind: rover, path: /robots/rover }
+   boxes:
+     drive:
+       blocks:
+         speed:  { algorithm: SpeedPid, hardware: { max_speed: max_wheel } }   # 欄位：機器人的項目
+         motors: { algorithm: WheelMotors, hardware: { max_speed: max_wheel } }
+   edges:
+     - robot://rover/hardware -> [speed.hw, motors.hw]
+   ```
+4. block 拿到什麼：每個欄位取 block 的 `hardware:` 指定的項目，沒指定就取同名的項目，並換算成欄位的 `UNIT`（60 mm → 0.06）。之後和 `config://` 檔案的值一樣讀進結構：`hw.wheel_radius == 0.06`、`hw.track == 0.34`、`hw.max_speed == 30`。在 configure 時送一次，之後不會變。
+5. 來源：real target 下是機器人的 `robot.yaml`（`path`；只有名字的機器人沒有，在 real 下是錯誤）。sim target 下是世界送來的（`instances[].hardware`）；也有 `path` 時兩邊逐項比對，不同就停止啟動。
+
+以下在 `fw check` 與啟動時都是錯誤：
+
+- `FW_HARDWARE` 的埠只接 `robot://<robot>/hardware`：`config://` 檔案、其他 block 的輸出、沒有連線都會被拒絕。
+- 每個欄位都要找到項目；找不到時指出是哪一個，並列出機器人最接近的名字。
+- 單位相同或可換算（`mm` 到 `m`、`rpm` 到 `rad/s`）；不同維度的單位會被拒絕。
+- `robot://` 是唯讀的：寫入它的連線與 `fw params set robot://...` 都會被拒絕。
+- `FW_HARDWARE` 的欄位不能有 `DEFAULT` 或 `RANGE`，數字一定要有 `UNIT`（編譯錯誤）。
+
+fw 分辨不出來的：把硬體值宣告成一般參數（`FW_PARAMS` 結構裡的 `wheel_radius`，從 `config://` 給值），或在程式裡寫成常數。機器人的值請只寫在它的 `robot.yaml`；其餘靠 review。
+
 ## 把 block 綁到世界
 
 device 或 driver 寫明它的哪個埠對應機器人的哪個資源：

@@ -28,6 +28,67 @@ With the name only, `fw check` checks only the ports a binding names. The resour
 
 The file is read with the graph, so `fw check` checks the bindings without a world.
 
+`robots:` names the robot for both targets, by the graph's own name for it. `sim:` then holds only the world's settings (`mode`, `step_timeout`):
+
+```yaml
+robots:
+  rover: { kind: rover, path: /robots/rover }   # kind: robot.yaml's name; path: its folder (or none: the name only)
+sim: { mode: lockstep }
+```
+
+| Key | Meaning |
+|---|---|
+| `kind` | Required. The `name:` of the robot's `robot.yaml` |
+| `path` | The robot's folder (or its `robot.yaml`), relative to the graph file or absolute. Under the robots root it is `/robots/<kind>`, and the folder must be named as the kind |
+| `instance` | The world's instance (and the namespace of its topics) under the sim target. Without it, the world's only instance of that kind |
+
+A graph has one robot for now; a second gives "multi-robot is not supported yet". `sim: { robot: ... }` without `robots:` is the same as one entry named after the robot's kind. A graph with `robots:` and no `sim:` and no binding has no sim target.
+
+The robots root: every robot repository is a folder of one folder on the host, mounted read-only at `/robots` in the dev container (and in fw_sim's world). `fw robots root <host folder>` writes that mount into the project's `.devcontainer/devcontainer.json`; it takes effect after Rebuild Container.
+
+## The robot's hardware
+
+A robot's hardware parameters (wheel radius, track, a motor's top speed) belong to the robot, not to an algorithm. They are written once, in its `robot.yaml`'s `hardware:`, by the names and units its author chose ([Robot description](../reference/sim-protocol.md#hardware)). A block receives all of them in one port, a `FW_HARDWARE` structure ([Parameters](params.md#hardware-from-the-robot)), and fw fills that structure in field by field when the graph is loaded.
+
+1. The robot (`/robots/rover/robot.yaml`):
+   ```yaml
+   hardware:
+     wheel_radius: { value: 60,   unit: mm,    doc: "wheel radius, to the tread" }
+     track:        { value: 0.34, unit: m }
+     max_wheel:    { value: 30,   unit: rad/s }
+   ```
+2. The block's structure, in the algorithm's own names and units (`params/drive_geometry.hpp`):
+   ```cpp
+   struct DriveGeometry { double wheel_radius = 0; double track = 0; double max_speed = 0; };
+   FW_HARDWARE(ekf_nav::DriveGeometry,
+               FIELD(wheel_radius, UNIT("m")), FIELD(track, UNIT("m")), FIELD(max_speed, UNIT("rad/s")))
+   ```
+   It is a `latest` input like parameters: `INPUTS(("hw", ekf_nav::DriveGeometry, latest), ...)`.
+3. The graph: one connection, and the fields whose names differ:
+   ```yaml
+   robots:
+     rover: { kind: rover, path: /robots/rover }
+   boxes:
+     drive:
+       blocks:
+         speed:  { algorithm: SpeedPid, hardware: { max_speed: max_wheel } }   # field: the robot's entry
+         motors: { algorithm: WheelMotors, hardware: { max_speed: max_wheel } }
+   edges:
+     - robot://rover/hardware -> [speed.hw, motors.hw]
+   ```
+4. What the block gets: each field takes the entry the block's `hardware:` names, or else the entry of the field's own name, converted to the field's `UNIT` (60 mm → 0.06). The values are then read as a `config://` file's would be: `hw.wheel_radius == 0.06`, `hw.track == 0.34`, `hw.max_speed == 30`. They are sent once, at configure, and never change.
+5. Where they come from: under the real target, the robot's `robot.yaml` (`path`; a robot named only has none, which is an error there). Under the sim target, what the world sent (`instances[].hardware`); with a `path` too, the two are compared entry by entry, and a difference stops the start.
+
+These are errors, in `fw check` and at start:
+
+- A `FW_HARDWARE` port takes only `robot://<robot>/hardware`: a `config://` file, another block's output or no connection at all are refused.
+- Every field finds its entry. One that is missing is named, with the robot's closest names.
+- Units are the same or convert (`mm` to `m`, `rpm` to `rad/s`); another dimension is refused.
+- `robot://` is read-only: a connection into it and `fw params set robot://...` are refused.
+- A `FW_HARDWARE` field has no `DEFAULT` or `RANGE`, and a number names its `UNIT` (compile errors).
+
+What fw cannot tell: a hardware value declared as an ordinary parameter (a `wheel_radius` in a `FW_PARAMS` structure, fed from `config://`) or written as a constant in the code. Keep the robot's values in its `robot.yaml`; review catches the rest.
+
 ## Binding blocks to the world
 
 A device or driver says which of its ports are which of the robot's resources:

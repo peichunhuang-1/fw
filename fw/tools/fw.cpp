@@ -2817,6 +2817,10 @@ int params(int argc, char** argv) {
     }
     std::string file, scope;  // config://<file>[#<scope>]
     auto parse_uri = [&](const std::string& u) {
+        if (u.rfind("robot://", 0) == 0) {  // plan isaac-sim D10
+            std::fprintf(stderr, "fw params: '%s': robot:// is read-only: a robot's hardware is changed in its robot.yaml\n", u.c_str());
+            return false;
+        }
         if (u.rfind("config://", 0) != 0) {
             std::fprintf(stderr, "fw params: '%s' is not a config:// URI\n", u.c_str());
             return false;

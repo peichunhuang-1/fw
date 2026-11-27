@@ -53,6 +53,7 @@ truth: [base_link]                 # 提供 ground truth 的 link
 | `lidar` | `/<ns>/<名稱>` | `sensor_msgs/msg/PointCloud2`；項目寫 `scan: true` 時為 `sensor_msgs/msg/LaserScan` |
 | `joint_state` | `/<ns>/<名稱>` | `sensor_msgs/msg/JointState` |
 | `odometry` | `/<ns>/<名稱>` | `nav_msgs/msg/Odometry` |
+| `gps` | `/<ns>/<名稱>` | `sensor_msgs/msg/NavSatFix`（見 [GPS](#gps)） |
 | `custom` | `/<ns>/<名稱>` | 項目的 `type:`，例如 `std_msgs/msg/Float64` |
 
 | 致動器 `kind` | topic | 型別 |
@@ -64,6 +65,37 @@ truth: [base_link]                 # 提供 ground truth 的 link
 | `custom` | `/<ns>/<名稱>/cmd` | 項目的 `type:` |
 
 `truth` 的每個 link 發布在 `/<ns>/truth/<link>`，型別 `nav_msgs/msg/Odometry`：`header.frame_id` 是 `world`，`child_frame_id` 是該 link，位姿與速度為真值，共變異數為 0。發布頻率為每個 physics step 一次。
+
+### 硬體參數
+
+機器人的硬體參數，名字由機器人作者決定（plan isaac-sim D10）。fw 的 block 透過 `robot://<robot>/hardware` 接收（[模擬](../concepts/sim.md#機器人的硬體參數)）；fw 不會寫入。
+
+```yaml
+hardware:
+  wheel_radius: { value: 60,   unit: mm,    doc: "wheel radius, to the tread" }
+  track:        { value: 0.34, unit: m }
+  max_wheel:    { value: 30,   unit: rad/s }
+  offsets:      { value: [0, 90], unit: deg }
+  mirrored:     { value: true }
+```
+
+- 名字符合 `[A-Za-z_][A-Za-z0-9_]*`。每項有 `value`、`unit`，以及可選的 `doc`（文字）；其他鍵都是錯誤。
+- 值是數字、數字的 list（整串一個單位；不能是空的或混合的）、`true` / `false`，或字串。
+- 數字一定要有單位：`m cm mm rad deg s ms kg m/s rad/s rpm N N*m A V Hz`，沒有單位寫 `1`。bool 與字串不能有單位。
+- 世界與 `fw check` 都拒絕違反規則的項目。沒有 `hardware:` 與 `hardware: {}` 相同。
+
+### GPS
+
+`gps: { kind: gps, frame: gps_link, rate: 5, noise: { horizontal: 0.5, vertical: 1.0 } }`：`rate` 必填；`noise`（高斯分布的標準差，單位公尺，水平各軸與垂直）預設 0。每則訊息：
+
+- `header.frame_id` 是 `frame`；`status.status` 是 `STATUS_FIX`（0），`status.service` 是 `SERVICE_GPS`（1）。
+- 位置是 frame 在世界的位置（x 東、y 北、z 上）加上雜訊，以世界的 `geo_origin`（[world](#world)）為原點，R = 6378137：`lat = lat0 + deg(y / R)`、`lon = lon0 + deg(x / (R cos lat0))`、`alt = alt0 + z`。
+- `position_covariance` 是 diag(h², h², v²)，`position_covariance_type` 是 `COVARIANCE_TYPE_DIAGONAL_KNOWN`（2）。
+- 雜訊依（instance、感測器）決定種子，每次 reset 重新開始，所以每個 epoch 同一步的雜訊相同（lockstep 仍是決定性的）。
+
+### robot 的根目錄
+
+所有 robot repo 都放在主機的同一個資料夾裡，各自的資料夾名稱等於 `robot.yaml` 的 `name:`（`~/robots/rover/robot.yaml` 的 `name: rover`）。世界與 fw 的 dev container 都把這個資料夾唯讀掛在 `/robots`，所以兩邊的 `/robots/<name>` 是同一台機器人。fw 用 `fw robots root <主機資料夾>` 設定這個掛載。
 
 ### 訊息的約定
 
@@ -103,12 +135,16 @@ truth: [base_link]                 # 提供 ground truth 的 link
   "mode": "realtime",
   "physics_dt": 0.002,
   "epoch": 0,
+  "proto_minor": 1,
+  "geo_origin": { "lat": 47.3977, "lon": 8.5456, "alt": 488.0 },
   "instances": [
     {
       "ns": "r1", "robot": "rover", "fw_robot": 1,
       "sensors":   { "imu": { "kind": "imu", "topic": "/r1/imu", "type": "sensor_msgs/msg/Imu", "rate": 200 } },
       "actuators": { "wheels": { "kind": "joint_velocity", "topic": "/r1/wheels/cmd", "type": "sensor_msgs/msg/JointState" } },
-      "truth":     { "base_link": "/r1/truth/base_link" }
+      "truth":     { "base_link": "/r1/truth/base_link" },
+      "hardware":  { "wheel_radius": { "value": 60, "unit": "mm", "doc": "wheel radius, to the tread" } },
+      "robot_dir": "/robots/rover"
     }
   ]
 }
@@ -117,6 +153,10 @@ truth: [base_link]                 # 提供 ground truth 的 link
 - `mode`：`realtime` 或 `lockstep`，見[時間](#時間)。
 - `epoch`：從 0 起，每次 reset 加 1。
 - `instances[].sensors` 等欄位是世界端依 `robot.yaml` 實際建立的項目，fw 以這裡為準。
+- `proto_minor`（沒有時為 0）是 `proto` 1 之內的新增；minor 1 加上 `geo_origin`、`hardware` 與 `robot_dir`。
+- `geo_origin`：世界座標原點的 WGS84 位置，gps 感測器以它為準（fw_sim 的 `fwSim.geoOrigin`）。
+- `instances[].hardware`：機器人 `robot.yaml` 的 `hardware:` 原樣，不換算；沒有時欄位不存在。sim target 下 fw 從這裡取得機器人的硬體參數；圖也指名機器人自己的檔案時，兩邊逐項比對，不同就是啟動錯誤。
+- `instances[].robot_dir`：世界讀取這台機器人的資料夾 `/robots/<name>`；從 robot 根目錄外複製進世界的機器人沒有這個欄位。
 
 ### hello
 

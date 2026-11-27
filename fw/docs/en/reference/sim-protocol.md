@@ -53,6 +53,7 @@ truth: [base_link]                 # links that give ground truth
 | `lidar` | `/<ns>/<name>` | `sensor_msgs/msg/PointCloud2`; with `scan: true` on the entry, `sensor_msgs/msg/LaserScan` |
 | `joint_state` | `/<ns>/<name>` | `sensor_msgs/msg/JointState` |
 | `odometry` | `/<ns>/<name>` | `nav_msgs/msg/Odometry` |
+| `gps` | `/<ns>/<name>` | `sensor_msgs/msg/NavSatFix` (see [GPS](#gps)) |
 | `custom` | `/<ns>/<name>` | the entry's `type:`, e.g. `std_msgs/msg/Float64` |
 
 | Actuator `kind` | topic | type |
@@ -64,6 +65,37 @@ truth: [base_link]                 # links that give ground truth
 | `custom` | `/<ns>/<name>/cmd` | the entry's `type:` |
 
 Each link under `truth` is published on `/<ns>/truth/<link>` as `nav_msgs/msg/Odometry`: `header.frame_id` is `world`, `child_frame_id` is the link, pose and twist are the true values, and the covariances are 0. It is published at every physics step.
+
+### Hardware
+
+The robot's hardware parameters, by the names its author chose (plan isaac-sim D10). fw blocks receive them through `robot://<robot>/hardware` ([Simulation](../concepts/sim.md#the-robots-hardware)); fw never writes them.
+
+```yaml
+hardware:
+  wheel_radius: { value: 60,   unit: mm,    doc: "wheel radius, to the tread" }
+  track:        { value: 0.34, unit: m }
+  max_wheel:    { value: 30,   unit: rad/s }
+  offsets:      { value: [0, 90], unit: deg }
+  mirrored:     { value: true }
+```
+
+- A name matches `[A-Za-z_][A-Za-z0-9_]*`. An entry has `value`, `unit` and an optional `doc` (text); any other key is an error.
+- A value is a number, a list of numbers (one unit for the whole list; not empty, not mixed), `true` / `false`, or a string.
+- A number names its unit: `m cm mm rad deg s ms kg m/s rad/s rpm N N*m A V Hz`, or `1` for none. A bool or a string has no unit.
+- The world and `fw check` both refuse an entry that breaks a rule. No `hardware:` and `hardware: {}` are the same.
+
+### GPS
+
+`gps: { kind: gps, frame: gps_link, rate: 5, noise: { horizontal: 0.5, vertical: 1.0 } }`: `rate` is required; `noise` (Gaussian sigma in metres, each horizontal axis and the vertical) defaults to 0. Each message:
+
+- `header.frame_id` is `frame`; `status.status` is `STATUS_FIX` (0), `status.service` is `SERVICE_GPS` (1).
+- The position is the frame's world position (x east, y north, z up), plus the noise, around the world's `geo_origin` ([world](#world)), with R = 6378137: `lat = lat0 + deg(y / R)`, `lon = lon0 + deg(x / (R cos lat0))`, `alt = alt0 + z`.
+- `position_covariance` is diag(h², h², v²), `position_covariance_type` is `COVARIANCE_TYPE_DIAGONAL_KNOWN` (2).
+- The noise is seeded per (instance, sensor) and restarts at every reset, so each epoch sees the same noise at the same step (lockstep stays deterministic).
+
+### The robots root
+
+Every robot repository sits in one folder of the host, in a folder named as its `robot.yaml`'s `name:` (`~/robots/rover/robot.yaml` has `name: rover`). The world and fw's dev container both mount that folder read-only at `/robots`, so `/robots/<name>` is the same robot on both sides. fw sets the mount with `fw robots root <host folder>`.
 
 ### Message conventions
 
@@ -103,12 +135,16 @@ Published once when the world starts, and again whenever it changes (an instance
   "mode": "realtime",
   "physics_dt": 0.002,
   "epoch": 0,
+  "proto_minor": 1,
+  "geo_origin": { "lat": 47.3977, "lon": 8.5456, "alt": 488.0 },
   "instances": [
     {
       "ns": "r1", "robot": "rover", "fw_robot": 1,
       "sensors":   { "imu": { "kind": "imu", "topic": "/r1/imu", "type": "sensor_msgs/msg/Imu", "rate": 200 } },
       "actuators": { "wheels": { "kind": "joint_velocity", "topic": "/r1/wheels/cmd", "type": "sensor_msgs/msg/JointState" } },
-      "truth":     { "base_link": "/r1/truth/base_link" }
+      "truth":     { "base_link": "/r1/truth/base_link" },
+      "hardware":  { "wheel_radius": { "value": 60, "unit": "mm", "doc": "wheel radius, to the tread" } },
+      "robot_dir": "/robots/rover"
     }
   ]
 }
@@ -117,6 +153,10 @@ Published once when the world starts, and again whenever it changes (an instance
 - `mode`: `realtime` or `lockstep`; see [Time](#time).
 - `epoch`: starts at 0 and goes up by 1 at every reset.
 - `instances[].sensors` and the fields beside it list what the world actually built from `robot.yaml`. fw goes by this list.
+- `proto_minor` (absent: 0) counts additions within `proto` 1; minor 1 adds `geo_origin`, `hardware` and `robot_dir`.
+- `geo_origin`: the WGS84 point of the world frame's origin, which its gps sensors measure from (fw_sim's `fwSim.geoOrigin`).
+- `instances[].hardware`: the robot's `hardware:` as its `robot.yaml` writes it, not converted; absent when it has none. Under the sim target fw takes the robot's hardware from here, and compares it entry by entry with the robot's own file when the graph names one (a difference is a start-up error).
+- `instances[].robot_dir`: the folder the world read the robot from, `/robots/<name>`; absent for a robot copied into the world from outside the robots root.
 
 ### hello
 
