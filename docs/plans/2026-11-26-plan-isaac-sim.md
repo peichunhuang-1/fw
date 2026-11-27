@@ -88,8 +88,8 @@ truth: [base_link]                 # 可以取得 ground truth 的 link
     wheel_radius: { value: 0.06, unit: m, doc: "wheel radius, to the tread" }
     track:        { value: 340,  unit: mm, doc: "between the wheels' contact points" }
   ```
-  值可以是數字、bool、字串或數字的 list；數字一定要有單位（單位表見 D10）。fw_sim 匯入時與 `fw check` 都驗證：缺單位、不認得的單位、型別不對都是錯誤。
-- **robot repo 掛在固定位置**（D10，待同意）：robot repo 通常在 fw 專案外。fw 的 dev container 與 fw_sim 都把它唯讀掛在 `/robots/<name>`（`<name>` 是 robot.yaml 的 `name:`），兩邊看到同一個路徑。fw 不會寫入 robot repo。
+  值可以是數字、bool、字串或數字的 list；數字一定要有單位（單位表見 D10），數字的 list 整串共用一個單位；bool 與字串不能有單位。數字照 YAML 的解析傳遞（`340` 是整數、`0.06` 是浮點數），fw 不依賴這個差別，一律當數字。沒有 `hardware:` 與 `hardware: {}` 相同。fw_sim 匯入時與 `fw check` 都驗證：缺單位、多了單位、不認得的單位、型別不對都是錯誤。
+- **robot repo 掛在固定位置**（D10，待同意）：robot repo 通常在 fw 專案外。fw 的 dev container 與 fw_sim 都把它唯讀掛在 `/robots/<name>`（`<name>` 是 robot.yaml 的 `name:`），兩邊看到同一個路徑。fw 不會寫入 robot repo。世界執行中才匯入的機器人無法再掛載，fw_sim 改用 docker cp 複製到同一個路徑，所以世界那邊永遠是 `/robots/<name>`。一個世界不能有同名機器人的兩份不同 checkout：匯入第二個資料夾會被拒絕，並指出第一個；同一資料夾的多個 instance（r1、r2）共用一份。
 
 ### D3. namespace 與多台機器人
 - A 匯入機器人時替每個**實例**取一個 namespace（`r1`、`r2`），同一份 `robot.yaml` 可以有多個實例。A 會持續發布 `/fw_sim/world`（latched JSON），內容是每個實例的 namespace、它用的 robot.yaml、各感測器的 topic，以及 `proto` 版本。
@@ -213,7 +213,7 @@ lossless 現有的實作不改；兩者共用新的 step barrier。
 
   任何一項不符就報錯，並說明原因，例如「A 的世界沒開、ROS_DOMAIN_ID 不同、實例 r2 不存在（現有 r1）」。現有的 `check_clock`（`container.cpp:4893`）在 sim target 下改成啟動錯誤。
 - ROS 版本固定 Humble：Isaac 必須用內建的 Humble 函式庫，這點寫進 hello 檢查。
-- **硬體參數**（D10，待同意）：`/fw_sim/world` 的每個 instance 多帶 `hardware`（照 robot.yaml 的 `hardware:`：名字 → `{value, unit, doc}`）與 `robot_dir`（世界掛載 robot repo 的路徑，例如 `/robots/rover`）。協定 minor 版本加一，欄位是新增的，舊的一方忽略它。框連上世界時，sim target 的 `robot://hardware` 取自這裡；圖也有 `robot.path` 時兩邊逐項比對，值或單位不同就是啟動錯誤（列出哪一項、兩邊各是什麼）。
+- **硬體參數**（D10，待同意）：`/fw_sim/world` 的每個 instance 多帶 `hardware`（照 robot.yaml 的 `hardware:`：名字 → `{value, unit, doc}`）與 `robot_dir`（世界實際讀取 robot.yaml 的資料夾，永遠是 `/robots/<name>`）。robot.yaml 沒有 `hardware:` 時這個欄位不存在；fw 把不存在與 `{}` 視為相同。值與單位照 robot.yaml 原樣傳遞，不換算（換算由 fw 做）。協定 minor 版本加一，欄位是新增的，舊的一方忽略它。框連上世界時，sim target 的 `robot://hardware` 取自這裡；圖也有 `robot.path` 時兩邊逐項比對，值或單位不同就是啟動錯誤（列出哪一項、兩邊各是什麼）。
 
 ### D9. 編輯器（依照 memory：新功能要有編輯器的建立流程）
 - **world 節點**：頂層 `sim:` 在畫布上是一個 world 節點，列出世界廣告的感測器與致動器。線上時讀 `/fw_sim/world`，離線時讀 `sim.robot` 指的 robot.yaml。節點上有 **Open robot…**（選 robot.yaml）與 instance 的下拉選單。
