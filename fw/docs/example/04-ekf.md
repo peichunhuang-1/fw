@@ -60,6 +60,14 @@ fw scaffold GpsLocal --kind algorithm --class --input fix=sensor_msgs/msg/NavSat
     --output local=sensor_msgs/msg/NavSatFix --output origin=sensor_msgs/msg/NavSatFix
 ```
 
+在 `params/gps_local_params.hpp` 補上範圍與說明：`min_status` 是 `NavSatStatus` 的狀態（-1 無定位、0 一般定位、1 SBAS、2 GBAS）。
+
+```cpp
+FW_PARAMS(ekf_nav::GpsLocalParams,
+          FIELD(fixes, DEFAULT(5), RANGE(1, 1000), DESC("fixes averaged into the origin")),
+          FIELD(min_status, DEFAULT(0), RANGE(-1, 2), DESC("the lowest NavSatStatus status a fix may have")))
+```
+
 把內容換成 [`algorithms/GpsLocal/GpsLocal.cpp`](../../examples/ekf_nav/algorithms/GpsLocal/GpsLocal.cpp)：`ON_ACTIVATE` 清掉這次要找的原點，最初 `fixes` 筆狀態不低於 `min_status` 的 fix 平均成原點並從 `origin` 送出一次，之後的每筆 fix 都換成相對於它的公尺數；找到之前用 `saved` 讀到的原點。`saved` 寫成 `fw::Optional`，所以沒有接上時照樣執行（只是每次啟動都重新找）。`status.service` 為 0 的 fix（`gps_fake` 改送度數之前就是這樣）會被拒絕，並以錯誤說明原因。它的參數檔：
 
 **`config/gps_local.yaml`**
@@ -372,7 +380,7 @@ FW_REGISTER_ALGORITHM_CLASS(Ekf,
 
 1. 把 `wheel_fake` 與 `gps_fake` 拖進 `sense`，命名為 `wheel` 與 `gps`；`GpsLocal` 也拖進去，命名為 `gps_local`。
 2. 把 `Ekf` 拖到框外的空白處。介面列出既有的框與「New box…」；選「New box…」並輸入 `est`，block 命名為 `ekf`。畫面放大而找不到框外的空白處時，先以滾輪縮小。
-3. 在 `wheel.params`、`gps.params`、`gps_local.params`、`ekf.params` 上按右鍵 → **Connect a URI...**，分別接上 `config://sensors/wheel.yaml`、`config://sensors/gps.yaml`、`config://gps_local.yaml`、`config://ekf.yaml`。介面先列出圖上已有的 URI（用於將同一個 URI 接到第二個埠），再列出 `config/` 裡已經存在、但圖上還沒有的檔案（標示 `a file in config/, not on the graph yet`；例如前面手寫的參數檔，或刪掉一個 block 後隨它一起從圖上消失的 URI），最後一列是「New URI…」，輸入框預先填好 `config://`。這四個檔案前面都已建立，直接從清單選；還沒建立的選「New URI…」再輸入。
+3. 在 `wheel.params`、`gps.params`、`gps_local.params`、`ekf.params` 上按右鍵 → **Connect a URI...**，分別接上 `config://sensors/wheel.yaml`、`config://sensors/gps.yaml`、`config://gps_local.yaml`、`config://ekf.yaml`。介面先列出圖上已有的 URI（用於將同一個 URI 接到第二個埠；已被讀取的排前面，只被寫入的 `state://` 也在，`out://` 不列給輸入），再列出專案裡已經存在、但圖上還沒有的檔案：`config/` 的 yaml 與 `state/` 的狀態檔（標示 `a file of the project, not on the graph yet`；例如前面手寫的參數檔，或刪掉一個 block 後隨它一起從圖上消失的 URI），最後一列是「New URI…」，輸入框預先填好 `config://`。這四個檔案前面都已建立，直接從清單選；還沒建立的選「New URI…」再輸入。
 4. 拉四條線：`imu.imu` → `ekf.imu`、`wheel.odom` → `ekf.odom`、`gps.fix` → `gps_local.fix`、`gps_local.local` → `ekf.gps`。兩端的型別不同時，埠變成紅色並顯示兩邊的型別，放開後不會建立連線。
 5. 把原點接到 `state://`：在 `gps_local.saved` 上 **Connect a URI...** → 「New URI…」，輸入 `state://gps_origin`；在輸出 `gps_local.origin` 上 **Connect a URI...**，從清單選同一個 `state://gps_origin`。
 6. 按 **Auto layout**。

@@ -251,6 +251,12 @@ fw scaffold ChaosParams --kind params --field crash_after_s:double=0
 fw scaffold Chaos --kind algorithm --class --input params=ekf_nav::ChaosParams:latest --period 1s
 ```
 
+在 `params/chaos_params.hpp` 補上範圍：
+
+```cpp
+FW_PARAMS(ekf_nav::ChaosParams, FIELD(crash_after_s, DEFAULT(0.0), RANGE(0, 1000000)))
+```
+
 將內容替換為 [`algorithms/Chaos/Chaos.cpp`](../../examples/ekf_nav/algorithms/Chaos/Chaos.cpp)，建立只有一行 `crash_after_s: 0` 的 `config/chaos.yaml`，建置後把 `Chaos` 拖進 `mission`，命名為 `chaos`，`params` 接上 `config://chaos.yaml`（從 **Connect a URI...** 的清單選）。`0` 表示永不崩潰。
 
 ## 確認

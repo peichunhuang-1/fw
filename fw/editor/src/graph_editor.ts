@@ -36,7 +36,7 @@ import type { NewProject } from "./new_project";
 import { configTarget, paramsFileText } from "./params_template";
 import type { ParamsUse } from "./params_template";
 import { ProjectEnv } from "./project_env";
-import type { FromWebview, GraphView, PaletteItem, Probe, Problem, Target, TapKind, ThreadBudget, ToWebview, WorldLive } from "./protocol";
+import type { FromWebview, GraphUri, GraphView, PaletteItem, Probe, Problem, Target, TapKind, ThreadBudget, ToWebview, WorldLive } from "./protocol";
 import { HARDWARE_HANDLE } from "./protocol";
 import { readWorldProbe } from "./sim_world";
 import { runView } from "./run_state";
@@ -182,7 +182,7 @@ export class GraphSession {
   // undefined: cancelled; NEW_ONE: not one of these
   pickBox = (boxes: string[]) => pickOrNew("Dropped outside the boxes: the box for it", boxes, "New box…");
   // files: config files not on the graph yet, offered after its own URIs
-  pickUri = (title: string, uris: string[], files: string[] = []) => pickOrNew(title, uris, "New URI…", files, "a file in config/, not on the graph yet");
+  pickUri = (title: string, uris: string[], files: string[] = []) => pickOrNew(title, uris, "New URI…", files, "a file of the project, not on the graph yet");
   confirmCreate = async (message: string, action: string) => (await vscode.window.showInformationMessage(message, action)) === action;
   // more: kinds only some graphs offer (a block from the world's resources, under sim:)
   pickKind = (more: string[] = []) => vscode.window.showQuickPick(["algorithm", "driver", "device", "tree", "parameters", "type", ...more],
@@ -462,9 +462,14 @@ export class GraphSession {
   async connectUri(node: string, port: string, side: "in" | "out") {
     // A URI's node takes no wire, so one already in the graph is chosen here: it reads into inputs, or is written by outputs
     const title = `The URI to connect to ${node}.${port}`;
-    const there = (this.lastGraph?.uris ?? []).filter((u) => (side === "in" ? u.outgoing : u.incoming)).map((u) => u.id);
-    // An input also reads a config file that is there but on no line of the graph (its last reader was taken away)
-    const files = side === "in" ? this.configFiles().filter((f) => !there.includes(f)) : [];
+    // Every URI of the graph but the ones that cannot go this way (an input reads no out://): first those used this way
+    // already, then the others (a state:// one output writes, which an input reads back at the next start)
+    const uris = this.lastGraph?.uris ?? [];
+    const fits = (u: GraphUri) => side === "out" || !u.id.startsWith("out://");
+    const used = (u: GraphUri) => (side === "in" ? u.outgoing : u.incoming);
+    const there = [...uris.filter((u) => fits(u) && used(u)), ...uris.filter((u) => fits(u) && !used(u))].map((u) => u.id);
+    // An input also reads a file that is there but on no line of the graph (its last reader was taken away)
+    const files = side === "in" ? this.fileUris().filter((f) => !there.includes(f)) : [];
     const chosen = there.length + files.length > 0 ? await this.pickUri(title, there, files) : NEW_ONE;
     if (chosen === undefined) return;
     const uri = chosen === NEW_ONE ? await this.ask(title, side === "in" ? "config://cam.yaml" : "out://logs/run.mcap", undefined, side === "in" ? "config://" : undefined) : chosen;
@@ -475,11 +480,12 @@ export class GraphSession {
     await this.edit((text) => (side === "in" ? addEdge(text, uriText, ours) : addEdge(text, ours, uriText)));
   }
 
-  // The project's config files as URIs (config://<path>), its .yaml ones; tests set them
-  configFiles = (): string[] => {
-    const config = path.join(projectRoot(this.doc.uri.fsPath), "config");
+  // The project's files an input can read, as URIs: config/'s .yaml files (config://<path>) and state/'s files
+  // (state://<path>, a value an earlier run kept); tests set them
+  fileUris = (): string[] => {
+    const root = projectRoot(this.doc.uri.fsPath);
     const out: string[] = [];
-    const walk = (dir: string, rel: string) => {
+    const walk = (dir: string, rel: string, scheme: string, take: (name: string) => boolean) => {
       let names: fs.Dirent[] = [];
       try {
         names = fs.readdirSync(dir, { withFileTypes: true });
@@ -488,11 +494,12 @@ export class GraphSession {
       }
       for (const d of names.sort((a, b) => a.name.localeCompare(b.name))) {
         if (d.name.startsWith(".")) continue;
-        if (d.isDirectory()) walk(path.join(dir, d.name), `${rel}${d.name}/`);
-        else if (/\.ya?ml$/.test(d.name)) out.push(`config://${rel}${d.name}`);
+        if (d.isDirectory()) walk(path.join(dir, d.name), `${rel}${d.name}/`, scheme, take);
+        else if (take(d.name)) out.push(`${scheme}://${rel}${d.name}`);
       }
     };
-    walk(config, "");
+    walk(path.join(root, "config"), "", "config", (n) => /\.ya?ml$/.test(n));
+    walk(path.join(root, "state"), "", "state", () => true);
     return out;
   };
 

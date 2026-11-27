@@ -60,6 +60,14 @@ fw scaffold GpsLocal --kind algorithm --class --input fix=sensor_msgs/msg/NavSat
     --output local=sensor_msgs/msg/NavSatFix --output origin=sensor_msgs/msg/NavSatFix
 ```
 
+In `params/gps_local_params.hpp`, add the ranges and descriptions: `min_status` is a `NavSatStatus` status (-1 no fix, 0 fix, 1 SBAS, 2 GBAS).
+
+```cpp
+FW_PARAMS(ekf_nav::GpsLocalParams,
+          FIELD(fixes, DEFAULT(5), RANGE(1, 1000), DESC("fixes averaged into the origin")),
+          FIELD(min_status, DEFAULT(0), RANGE(-1, 2), DESC("the lowest NavSatStatus status a fix may have")))
+```
+
 Replace the body with [`algorithms/GpsLocal/GpsLocal.cpp`](../../../examples/ekf_nav/algorithms/GpsLocal/GpsLocal.cpp): `ON_ACTIVATE` clears the origin this run is to find, the first `fixes` fixes of status `min_status` or better are averaged into it and sent once on `origin`, and each later fix is sent as metres from it; until then it uses the origin read on `saved`. `saved` is a `fw::Optional`, so it runs when that is not connected too (finding the origin anew at every start). A fix with `status.service` 0, as `gps_fake` wrote before it gave degrees, is refused with an error that says so. Its file:
 
 **`config/gps_local.yaml`**
@@ -372,7 +380,7 @@ Open `graphs/nav.graph.yaml`:
 
 1. Drag `wheel_fake` and `gps_fake` into `sense` and name them `wheel` and `gps`; drag `GpsLocal` there too, named `gps_local`.
 2. Drag `Ekf` to empty space outside the boxes. The interface lists the existing boxes and "New box…"; choose "New box…", enter `est`, and name the block `ekf`. If the view is zoomed in so far that there is no space outside the boxes, zoom out with the scroll wheel first.
-3. Right-click `wheel.params`, `gps.params`, `gps_local.params` and `ekf.params` → **Connect a URI...**, and connect `config://sensors/wheel.yaml`, `config://sensors/gps.yaml`, `config://gps_local.yaml` and `config://ekf.yaml` respectively. The interface lists the graph's URIs first (for connecting the same URI to a second port), then the files in `config/` that are there but on no line of the graph yet (marked `a file in config/, not on the graph yet`: the parameter files written above, or a URI that left the graph with a block you deleted), and "New URI…" last, its box filled with `config://`. These four files were written above, so pick them from the list; for one not written yet choose "New URI…" and type it.
+3. Right-click `wheel.params`, `gps.params`, `gps_local.params` and `ekf.params` → **Connect a URI...**, and connect `config://sensors/wheel.yaml`, `config://sensors/gps.yaml`, `config://gps_local.yaml` and `config://ekf.yaml` respectively. The interface lists the graph's URIs first (for connecting the same URI to a second port; those already read come first, a `state://` that is only written is there too, and an input is not offered `out://`), then the project's files that are there but on no line of the graph yet: `config/`'s yaml files and `state/`'s state files (marked `a file of the project, not on the graph yet`: the parameter files written above, or a URI that left the graph with a block you deleted), and "New URI…" last, its box filled with `config://`. These four files were written above, so pick them from the list; for one not written yet choose "New URI…" and type it.
 4. Draw four connections: `imu.imu` → `ekf.imu`, `wheel.odom` → `ekf.odom`, `gps.fix` → `gps_local.fix`, `gps_local.local` → `ekf.gps`. When the types of the two ends differ, the port turns red and shows both types, and releasing creates no connection.
 5. Connect the origin to `state://`: on `gps_local.saved`, **Connect a URI...** → "New URI…", and type `state://gps_origin`; on the output `gps_local.origin`, **Connect a URI...** and pick the same `state://gps_origin` from the list.
 6. Press **Auto layout**.

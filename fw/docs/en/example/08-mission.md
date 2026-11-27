@@ -251,6 +251,12 @@ fw scaffold ChaosParams --kind params --field crash_after_s:double=0
 fw scaffold Chaos --kind algorithm --class --input params=ekf_nav::ChaosParams:latest --period 1s
 ```
 
+In `params/chaos_params.hpp`, add the range:
+
+```cpp
+FW_PARAMS(ekf_nav::ChaosParams, FIELD(crash_after_s, DEFAULT(0.0), RANGE(0, 1000000)))
+```
+
 Replace its content with [`algorithms/Chaos/Chaos.cpp`](../../../examples/ekf_nav/algorithms/Chaos/Chaos.cpp), create `config/chaos.yaml` containing the single line `crash_after_s: 0`, build, then drag `Chaos` into `mission`, name it `chaos`, and connect its `params` to `config://chaos.yaml` (picked from the **Connect a URI...** list). `0` means it never crashes.
 
 ## Verification

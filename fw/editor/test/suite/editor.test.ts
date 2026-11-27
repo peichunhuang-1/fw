@@ -1503,7 +1503,8 @@ edges:
 
   test("a port's context menu connects a URI, which then has its node", async () => {
     const { uri, session } = await open(HEAD + "      n: { algorithm: fw/Not }\nedges: []\n");
-    session.configFiles = () => [];  // the config files of the project: none here, till the last part
+    session.fileUris = () => [];  // the files of the project an input reads: none here, till the last part
+    session.pickUri = async () => NEW_ONE;  // an output is offered every URI of the graph (config:// is a proposal): a new one here
     await nodesReady(session, 1);
     assert.deepEqual(JSON.parse(await session.probe({ action: "attr", selector: '[data-port="n.a"]', name: "data-vscode-context" }) as string),
       { webviewSection: "port", node: "n", port: "a", side: "in", preventDefaultContextMenuItems: true });
@@ -1517,13 +1518,13 @@ edges:
     // A URI the graph already reads from is offered to a second input; one that is written is not
     const offered: string[][] = [];
     const files: string[][] = [];
-    session.configFiles = () => ["config://n.yaml", "config://sensors/cam.yaml"];
+    session.fileUris = () => ["config://n.yaml", "config://sensors/cam.yaml", "state://last"];
     session.pickUri = async (_title, uris, more = []) => { offered.push(uris); files.push(more); return NEW_ONE; };
     session.ask = async () => "not a uri";
     await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "b", side: "in" });
     await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /not a URI/.test(String(t)));
-    assert.deepEqual(offered, [["config://n.yaml"]]);
-    assert.deepEqual(files, [["config://sensors/cam.yaml"]], "a config file on no line is offered too, once");
+    assert.deepEqual(offered, [["config://n.yaml"]], "an input reads no out://");
+    assert.deepEqual(files, [["config://sensors/cam.yaml", "state://last"]], "a file on no line is offered too, once");
     session.pickUri = async (_title, uris) => uris[0];
     session.ask = async () => { throw new Error("a URI that is there is not typed again"); };
     await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "b", side: "in" });
@@ -1533,6 +1534,16 @@ edges:
     await until("selected", () => count(session, ".react-flow__node.selected"), (n) => n === 1);
     await session.probe({ action: "key", key: "Delete" });
     await editedTo(uri, (t) => !t.includes("config://"));
+    // A state:// URI an output writes is offered to an input, which reads it back at the next start; after those read already (config://n.yaml went with its node)
+    session.ask = async () => "state://kept";
+    session.pickUri = async () => NEW_ONE;
+    await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "out", side: "out" });
+    await editedTo(uri, (t) => t.includes("state://kept"));  // with n.out's other line: one edge, a list of two
+    const seen: string[][] = [];
+    session.pickUri = async (_title, uris) => { seen.push(uris); return undefined; };
+    await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "a", side: "in" });
+    await until("asked", () => seen.length, (n) => n === 1);
+    assert.deepEqual(seen[0], ["state://kept"]);
   });
 
   test("Replace lists what fits first and what does not with its reason, and changes only the block's type", async () => {
