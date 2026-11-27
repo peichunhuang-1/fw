@@ -14,7 +14,7 @@ robots:
       wheel: { driver: wheel_sim, sim: { odom: odom } }
       gps:   { driver: gps_sim, targets: [real] }        # on the robot: the simulated receiver
       gps_world: { sim: { fix: gps }, targets: [sim] }    # in the world: the rover's gps
-      gps_local: { algorithm: gps_local, targets: [sim] } # ... as the EKF reads a fix
+      gps_local: { algorithm: GpsLocal, targets: [sim] }  # ... as the EKF reads a fix
       lidar: { driver: lidar_sim, sim: { cloud: lidar } }
 ...
       wheels:  { device: WheelBus, sim: { speeds: joints, cmd: wheels } }
@@ -24,13 +24,13 @@ robots:
   - robot://rover/hardware -> [speed.hw, motors.hw]
   - gps_world.fix -> gps_local.fix
   - gps_local.local -> ekf.gps
-  - config://geo.yaml -> gps_local.origin
+  - config://gps_local.yaml -> gps_local.params
 ```
 
 The rover's repository must be under the robots root, as fw_sim's is: `fw robots root <the host folder of the robot repositories>`, then Rebuild Container, so that `/robots/rover/robot.yaml` is there.
 
 - Under the sim target, a driver with `sim:` is swapped for a bridge, and its data comes from the world. The EKF, the mapping and the mission are unchanged.
-- `gps_sim` is only on the robot (`targets: [real]`): its track is made up, not the world's. In the world, the rover's own `gps` (a real fix: WGS84 degrees) feeds the EKF through `gps_local`, which turns it into what the EKF reads, metres east and north of the world's origin (`config/geo.yaml`, which must be the world's `geo_origin`: fw_sim's `fwSim.geoOrigin`).
+- `gps_sim` is only on the robot (`targets: [real]`): its track is made up, not the world's, and it writes local metres straight into the fix (step 4). In the world, the rover's own `gps` gives a real fix, in WGS84 degrees, and `GpsLocal` turns it into what the EKF reads: metres east and north of a local origin. That origin is not configured anywhere. It is the mean of the first `fixes` fixes of status `min_status` or better (`config/gps_local.yaml`), found again whenever the box starts (after a reset, in the new epoch). Until then `GpsLocal` sends nothing, and the EKF goes on without GPS, as it does in an outage. So the EKF's frame starts where the rover was at its first fixes, give or take their noise: it is offset from the world's frame by the rover's start position.
 - The drive loop's geometry is the rover's: `SpeedPid` and `WheelMotors` take `DriveGeometry` (wheel radius, track, top speed; [`params/drive_geometry.hpp`](../../../examples/ekf_nav/params/drive_geometry.hpp)) from `robot://rover/hardware`, and only the gains stay in `config/drive.yaml`. The rover names its top speed `max_wheel`, so both blocks map `max_speed: max_wheel`; the other two fields have the rover's names. Its 60 mm wheel radius arrives as 0.06 m. Under the sim target the values are the world's, compared with `/robots/rover/robot.yaml`.
 - `WheelBus`'s ports are `ekf_nav::WheelSpeeds` and `MotorCommand`. Both are registered as `JointState` with a TypeAdapter ([`types/wheel_speeds_ros.hpp`](../../../examples/ekf_nav/types/wheel_speeds_ros.hpp), [`types/motor_command_ros.hpp`](../../../examples/ekf_nav/types/motor_command_ros.hpp)), so they bind to the rover's `joints` and `wheels`. `SpeedPid` and `WheelMotors` run as they are, and the world's rover drives. Each adapter was first written by `fw scaffold ekf_nav/WheelSpeeds --kind adapter --to sensor_msgs/msg/JointState` (the editor's **Write a TypeAdapter…** on the refused binding does the same), then filled in:
   - The joints are `fl, fr, rl, rr`, the rover's. A TypeAdapter cannot read the graph's parameters, so they are constants in the adapter.
