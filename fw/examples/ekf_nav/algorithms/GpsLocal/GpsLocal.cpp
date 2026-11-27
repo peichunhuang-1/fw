@@ -5,7 +5,9 @@
 // nothing is sent and the EKF goes on without GPS. Found again whenever the box starts (a world that starts over:
 // the new epoch's first fixes). The same on the robot (gps_sim) and in the world (fw_sim's gps).
 #include <cmath>
+#include <optional>
 #include <stdexcept>
+#include <utility>
 
 #include <sensor_msgs/msg/nav_sat_fix.hpp>
 
@@ -34,10 +36,13 @@ class GpsLocal {
             mean_lon_ += (fix.longitude - mean_lon_) / n_;
             if (n_ >= p.fixes) {
                 solved_ = true, lat0_ = mean_lat_, lon0_ = mean_lon_;
+                last_ = {lat0_, lon0_};  // what it wrote last: state:// was read when the box started
                 origin = fix;  // to state://: the next start has it before its own fixes
                 origin->latitude = lat0_, origin->longitude = lon0_;
+            } else if (last_) {
+                lat0_ = last_->first, lon0_ = last_->second;  // meanwhile: the last one saved (this run's)
             } else if (saved) {
-                lat0_ = saved->latitude, lon0_ = saved->longitude;  // meanwhile: the saved one
+                lat0_ = saved->latitude, lon0_ = saved->longitude;  // ... or the one of an earlier run
             } else {
                 return;
             }
@@ -52,6 +57,7 @@ class GpsLocal {
     double mean_lat_ = 0, mean_lon_ = 0;
     bool solved_ = false;
     double lat0_ = 0, lon0_ = 0;
+    std::optional<std::pair<double, double>> last_;  // the origin it last wrote to state://, kept across a reset
 };
 }  // namespace
 
