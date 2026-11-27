@@ -392,14 +392,27 @@ function World({ id, data: { world } }: NodeProps<WorldNode>) {
   return <WorldSim id={id} world={world} />;
 }
 
+// The robots root is not mounted in this container: said on the robot node, with what to do (plan isaac-sim D10)
+function Unmounted({ world }: { world: GraphWorld }) {
+  if (!world.unmounted) return null;
+  return (
+    <div id="robots-unmounted" className="world-unmounted tool-error"
+         title="Each robot is a folder of the robots root, mounted read-only in the dev container; no folder is mounted by default">
+      not mounted: {world.unmounted} is not in this container, so the robot's robot.yaml cannot be read{" "}
+      <button id="set-robots-root" className="tool world-robot" onClick={() => host.postMessage({ type: "setRobotsRoot" })}>Set robots root…</button>
+    </div>
+  );
+}
+
 // The robot's hardware (plan isaac-sim D10): one port, the whole of it, for a FW_HARDWARE input; its entries listed
 function HardwareRows({ world }: { world: GraphWorld }) {
   return (
     <>
+      <Unmounted world={world} />
       <div className="port-row world-hardware" data-hardware={world.robotName ?? ""}
            title={world.robotName ? `robot://${world.robotName}/hardware: drag it to a block's FW_HARDWARE input` : "add the robot to robots: to use its hardware"}>
         <span className="port port-in">hardware</span>
-        <span className="port port-out">{world.hardware ? `${world.hardware.length} entr${world.hardware.length === 1 ? "y" : "ies"}` : ""}
+        <span className="port port-out">{world.unmounted ? "not mounted" : world.hardware ? `${world.hardware.length} entr${world.hardware.length === 1 ? "y" : "ies"}` : ""}
           <Handle type="source" position={Position.Right} id={HARDWARE_HANDLE} /></span>
       </div>
       {(world.hardware ?? []).map((h) => (
@@ -414,7 +427,7 @@ function HardwareRows({ world }: { world: GraphWorld }) {
 // Under the real target: the robot, with its hardware only (its sensors and actuators are the hardware itself)
 function RobotHardware({ world }: { world: GraphWorld }) {
   const update = useUpdateNodeInternals();
-  useEffect(() => update(WORLD_ID), [world.hardware?.length, update]);
+  useEffect(() => update(WORLD_ID), [world.hardware?.length, world.unmounted, update]);
   return (
     <div className="block world world-real" data-world={world.robot}>
       <div className="block-head">
@@ -428,7 +441,7 @@ function RobotHardware({ world }: { world: GraphWorld }) {
 
 function WorldSim({ id, world }: { id: string; world: GraphWorld }) {
   const update = useUpdateNodeInternals();
-  const names = (world.resources ?? []).map((r) => r.name).join() + `|${world.hardware?.length ?? 0}`;
+  const names = (world.resources ?? []).map((r) => r.name).join() + `|${world.hardware?.length ?? 0}|${world.unmounted ?? ""}`;
   useEffect(() => update(id), [names, id, update]);
   const setOverPort = useContext(OverPortContext);
   const { live, failure, looking } = useContext(WorldLiveContext);

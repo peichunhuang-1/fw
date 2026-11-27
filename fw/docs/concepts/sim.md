@@ -219,6 +219,7 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
 - 只存在於另一個 target 的 block 顯示為淡色。
 - 機器人的硬體參數：有 `robots:` 時，robot 節點在兩個 target 下都在畫布上（Real 下只有硬體參數）。它的 **hardware** 埠就是機器人全部的硬體參數：拖到 block 的 `FW_HARDWARE` 輸入，就寫入 `robot://<robot>/hardware -> block.port`。機器人命名不同的欄位，目前在 block 的 `hardware:` 裡對應。從它拉到其他輸入，或從別處拉進 `FW_HARDWARE` 輸入，都會被拒絕並說明原因。
 - **fw: Add robot…** 列出 robot 根目錄裡的機器人（`/robots/<name>`，裡面有同名的 `robot.yaml`），把選的那一台寫進 `robots:`。**fw: Set robots root…** 詢問主機上的資料夾，寫入掛載（`fw robots root`），並提議 Rebuild Container。從執行中的世界選機器人（**Sim…**），或在沒有 `robots:` 的圖裡用 **New block… → from the world**，會寫入 `robots:`：機器人名字取世界的 instance，這一側也有它的資料夾時一併寫入。
+- robot 根目錄沒有預設的主機資料夾，由使用者自己選（與世界掛的同一個）。圖的機器人在 `/robots` 之下（或有 `robot://` 線而沒有資料夾），而這個 container 沒有掛 `/robots` 時，robot 節點顯示 **not mounted** 與 **Set robots root…** 按鈕，hardware 埠寫 not mounted，編輯器也跳出一次警告，按下去就寫入掛載並提議 Rebuild Container；`fw check` 則是錯誤。
 - 有 `sim:` 的圖裡，每個 block 的型別列上有一個小切換鈕，顯示它存在於哪裡：**real+sim**、**real** 或 **sim**。點一下換到下一個，並寫入它的 `targets:`（兩者都有時拿掉 `targets:`）。只存在於世界的 block 沒有這個鈕，因為它沒有種類可以在機器人上執行。
 
 world 節點的位置和其他節點一樣存在 layout 檔。

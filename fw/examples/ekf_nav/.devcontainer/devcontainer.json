@@ -11,6 +11,6 @@
   ],
   // The robots root (plan isaac-sim D10): every robot repository, each in a folder named as its robot.yaml name, read
   // at /robots. Set it with fw robots root <host folder> (then Rebuild Container).
-  // "mounts": ["source=${localEnv:HOME}/robots,target=/robots,type=bind,readonly"],
+  // "mounts": ["source=<host folder>,target=/robots,type=bind,readonly"],
   "customizations": { "vscode": { "extensions": ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix", "anthropic.claude-code"] } }
 }

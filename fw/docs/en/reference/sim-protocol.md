@@ -95,7 +95,7 @@ hardware:
 
 ### The robots root
 
-Every robot repository sits in one folder of the host, in a folder named as its `robot.yaml`'s `name:` (`~/robots/rover/robot.yaml` has `name: rover`). The world and fw's dev container both mount that folder read-only at `/robots`, so `/robots/<name>` is the same robot on both sides. fw sets the mount with `fw robots root <host folder>`.
+Every robot repository sits in one folder of the host, in a folder named as its `robot.yaml`'s `name:` (`<root>/rover/robot.yaml` has `name: rover`). The world and fw's dev container both mount that folder read-only at `/robots`, so `/robots/<name>` is the same robot on both sides. fw sets the mount with `fw robots root <host folder>`.
 
 ### Message conventions
 

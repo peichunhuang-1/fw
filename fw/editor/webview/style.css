@@ -468,6 +468,7 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .world-actuator .port-in { color: var(--vscode-terminal-ansiBrightCyan, #29b8db); }
 .world-kind { color: var(--vscode-descriptionForeground); font-size: 11px; padding-right: 8px; }
 .world-note { padding: 4px 10px 8px; color: var(--vscode-descriptionForeground); font-size: 11px; max-width: 220px; }
+.world-unmounted { padding: 4px 10px 6px; font-size: 11px; max-width: 240px; border-left: 3px solid var(--vscode-editorWarning-foreground, var(--vscode-errorForeground)); }
 .world-robot { margin-top: 4px; font-size: 11px; }
 .sim-mark {
   margin-left: 6px; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 600; vertical-align: middle;

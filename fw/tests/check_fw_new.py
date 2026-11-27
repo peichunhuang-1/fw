@@ -89,7 +89,7 @@ for bad in (["--bad"], ["--root", str(root)]):  # --root only with --update
 def robots(*args, cwd=root):
     return subprocess.run([fw, "robots", "root", *args], cwd=cwd, capture_output=True, text=True, timeout=30)
 dc = root / ".devcontainer/devcontainer.json"
-assert '// "mounts": ["source=${localEnv:HOME}/robots,target=/robots,type=bind,readonly"]' in dc.read_text()
+assert '// "mounts": ["source=<host folder>,target=/robots,type=bind,readonly"]' in dc.read_text()
 shown = robots()
 assert shown.returncode == 0 and "no robots root is set" in shown.stdout, shown
 set_ = robots("/home/me/robots")

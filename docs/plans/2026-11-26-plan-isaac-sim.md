@@ -318,6 +318,7 @@ robots:
 **robot repo 的掛載**
 - 主機上的 robot repo 都放在同一個根目錄，每個是根目錄下的一層資料夾，**資料夾名字等於 robot.yaml 的 `name:`**（`~/robots/franka/robot.yaml` 的 `name: franka`）。所以兩邊的 `/robots/<name>` 都是同一個真的資料夾，不需要 symlink、複製或路徑轉換。名字不符時 fw_sim 匯入拒絕，`fw check` 也報錯，並說明改資料夾名或改 `name:`。dev container 的 `devcontainer.json` 有一行唯讀 bind mount，把它掛在 `/robots`：`"mounts": ["source=<主機根目錄>,target=/robots,type=bind,readonly"]`。`fw new` 寫出這一行的註解範例。
 - 設定一次：`fw robots root <主機路徑>`（第 1a 階段）或編輯器的 **Set robots root…**（第 1b 階段）改寫這一行，然後要 Rebuild Container。
+- 沒有預設的主機資料夾（使用者決定，2026-11-27）：`fw new` 只寫註解範例（`source=<host folder>`），不寫 `~/robots` 之類的預設。沒有掛 `/robots` 而圖的機器人在它之下時，`fw check` 是錯誤，並說要 `fw robots root` 與 Rebuild Container；編輯器在 robot 節點上顯示 not mounted 與 **Set robots root…**，並跳出一次警告。
 - fw_sim 把同一個根目錄掛在 `/robots`，所以兩邊的 `path`、`robot_dir` 相同；世界執行中加入根目錄的 repo 也看得到，不需要 docker cp。
 - 根目錄外的 repo：fw_sim 仍可用 docker cp 匯入（複製到只有世界看得到的 `/tmp/fw_sim/robots/<name>`），這時 `instances[].robot_dir` 不存在。fw 這邊不靠 `robot_dir` 找檔案，而是讀自己的 `/robots/<name>`，並與世界送的 `hardware` 逐項比對，所以世界用的是不同的副本時會在比對時報錯。fw 這一端第一階段不支援根目錄外的 repo，請 clone 或移到根目錄下。理由：唯讀的 `/robots` 裡無法再掛子目錄（docker 要在來源資料夾建掛載點），symlink 也指不到 container 外。真的需要時，之後可以加 `/robots.extra/<name>` 的個別掛載，Add robot… 一起列出。
 

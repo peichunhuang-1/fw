@@ -110,6 +110,7 @@ export interface GraphWorld {
   robotName: string | null;  // its name in the graph (robots: <name>; robot://<name>/hardware); null: sim: only, before fw check
   inRobots: boolean;  // written in robots: (else in sim: alone)
   hardware: HardwareEntryView[] | null;  // null: not known (named only, or fw check has not read it)
+  unmounted?: string | null;  // the robots root, when the robot is under it and it is not mounted in this container
   x: number;
   y: number;
 }
@@ -283,6 +284,7 @@ export type FromWebview =
   | { type: "bind"; node: string; port: string; resource: string | null }
   | { type: "setTargets"; node: string; targets: Target[] | null }  // null: both
   | { type: "openRobot" }
+  | { type: "setRobotsRoot" }
   | { type: "probeWorld" }  // look at the running world again
   | { type: "setInstance"; instance: string | null }  // null: the world's only robot of the graph's kind
   | { type: "newSimBlock"; resource: string; at: { x: number; y: number; box: string | null } }

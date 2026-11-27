@@ -453,11 +453,32 @@ boxes:
     const file = path.join(project, "graphs", "nav_live.graph.yaml");
     const text = fs.readFileSync(file, "utf8");
     assert.ok(text.includes("path: /robots/rover") && /robot:\/\/rover\/hardware/.test(text), "the example as this test knows it");
-    fs.writeFileSync(file, text.replace("path: /robots/rover", `path: ${path.join(robots, "rover")}`));
     const uri = vscode.Uri.file(file);
     await vscode.commands.executeCommand("vscode.openWith", uri, "fw.graph");
     const api = (await ext.activate()) as GraphEditor;
     const session = (await until("the session", () => api.session(uri)))!;
+
+    // As it is, where /robots is not mounted: the robot node says so, with Set robots root…, and a warning once
+    if (!fs.existsSync("/robots")) {
+      await until("not mounted on the robot node", () => count(session, "#robots-unmounted"), (n) => n === 1);
+      assert.match(String(await session.probe({ action: "text", selector: '[data-hardware="rover"]' })), /not mounted/);
+      assert.equal(session.unmountedWarned, true);
+      let asked = "";
+      session.ask = async (prompt: string) => {
+        asked = prompt;
+        return undefined;
+      };
+      await clickWhenThere(session, "#set-robots-root");
+      await until("Set robots root… asks for the host folder", () => asked, (a) => /host folder/.test(a));
+    }
+    // Mounted: here, a robots root of the test's own
+    const edit = new vscode.WorkspaceEdit();
+    const live = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!;
+    const at = live.getText().indexOf("path: /robots/rover");
+    edit.replace(uri, new vscode.Range(live.positionAt(at), live.positionAt(at + "path: /robots/rover".length)), `path: ${path.join(robots, "rover")}`);
+    await vscode.workspace.applyEdit(edit);
+    await live.save();
+    await until("no longer not mounted", () => count(session, "#robots-unmounted"), (n) => n === 0);
 
     // It parsed, with its robot: so the title bar has Real | Sim, not Sim… to pick one
     await until("Real | Sim in the title bar", () => session.offersSim, (v) => v === true);

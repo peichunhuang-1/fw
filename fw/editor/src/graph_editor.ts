@@ -37,6 +37,7 @@ import { configTarget, paramsFileText } from "./params_template";
 import type { ParamsUse } from "./params_template";
 import { ProjectEnv } from "./project_env";
 import type { FromWebview, GraphView, PaletteItem, Probe, Problem, Target, TapKind, ThreadBudget, ToWebview } from "./protocol";
+import { HARDWARE_HANDLE } from "./protocol";
 import { readWorldProbe } from "./sim_world";
 import { runView } from "./run_state";
 import type { BtXml } from "./bt_xml";
@@ -141,6 +142,7 @@ export class GraphSession {
     filters: { "Robot description": ["yaml"] },
   }))?.[0]?.fsPath;
   confirmBuild = async (message: string, actions: string[]) => vscode.window.showInformationMessage(message, ...actions);
+  warn = async (message: string, actions: string[]) => vscode.window.showWarningMessage(message, ...actions);
   build = (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<FwRun> =>
     runFw(["build", "--packages-select", pkg], { cwd: workspace, env, signal, program: "colcon", timeoutMs: BUILD_TIMEOUT_MS });
   confirmSave = async (action = "Save and run") => (await vscode.window.showWarningMessage("This graph has unsaved changes, and fw launch reads the file.", { modal: true }, action)) === action;
@@ -329,6 +331,9 @@ export class GraphSession {
           break;
         case "openRobot":
           void this.openRobot();
+          break;
+        case "setRobotsRoot":
+          void this.setRobotsRoot();
           break;
         case "probeWorld":
           void this.probeWorld();
@@ -548,6 +553,7 @@ export class GraphSession {
 
   private reparse() {
     const parsed = parseGraph(this.doc.getText(), this.manifest, this.layout, this.treeInfos, this.worldNow(), this.robotInfos);
+    if (parsed.graph?.world) this.markUnmounted(parsed.graph);
     if (parsed.graph) this.lastGraph = parsed.graph;
     if (parsed.graph && !parsed.graph.world && this.target === "sim") this.setTarget("real");  // sim: is gone
     this.showTitleTarget();  // sim: may have come or gone
@@ -982,6 +988,34 @@ export class GraphSession {
     });
   }
 
+  // The robot is under the robots root, or has hardware lines with no folder of its own, and the root is not mounted
+  // here (no fixed host folder, no default: the user mounts the one of their choice): the robot node says so, and a
+  // warning with Set robots root… once a tab, so that it is not only a fw check error
+  unmountedWarned = false;  // public for the tests
+  private markUnmounted(graph: GraphView) {
+    const w = graph.world!;
+    const root = path.resolve(this.robotsRoot);
+    const under = w.robot !== "" && path.isAbsolute(w.robot) && (path.resolve(w.robot) + path.sep).startsWith(root + path.sep);
+    const named = w.robot === "" && graph.edges.some((e) => e.sourcePort === HARDWARE_HANDLE);
+    let mounted = true;
+    try {
+      mounted = fs.statSync(root).isDirectory();
+    } catch {
+      mounted = false;
+    }
+    w.unmounted = w.inRobots && (under || named) && !mounted ? root : null;
+    if (!w.unmounted) {
+      this.unmountedWarned = false;
+      return;
+    }
+    if (this.unmountedWarned) return;
+    this.unmountedWarned = true;
+    const set = "Set robots root…";
+    void this.warn(`${root} is not mounted in this container, so the robot '${w.robotName ?? w.name ?? "?"}' has no hardware and no ` +
+                   "resources here. Mount the host folder of your robot repositories (the same one the world mounts), then Rebuild Container.",
+                   [set]).then((a) => (a === set ? this.setRobotsRoot() : undefined));
+  }
+
   // Add robot…: one of the robots root's, written into the graph's robots:
   async addRobot() {
     const found = this.robotsUnderRoot();
@@ -1000,7 +1034,7 @@ export class GraphSession {
   // Set robots root…: fw robots root <host folder>, then a Rebuild Container for the mount to be there
   async setRobotsRoot() {
     const host = await this.ask("The host folder of the robot repositories (each robot a folder in it); it is mounted read-only at /robots",
-                                "~/robots, or /home/you/robots", (v) => (v.trim() === "" ? "a folder" : /[,"]/.test(v) ? "no ',' or '\"' in it" : null));
+                                "a folder on the host: the same one the world mounts at /robots", (v) => (v.trim() === "" ? "a folder" : /[,"]/.test(v) ? "no ',' or '\"' in it" : null));
     if (host === undefined) return;
     const out = await this.runFwHere(["robots", "root", host.trim().replace(/^~(?=\/|$)/, "${localEnv:HOME}")], "The robots root was not set");
     if (out === null) return;

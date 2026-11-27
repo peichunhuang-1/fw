@@ -95,7 +95,7 @@ hardware:
 
 ### robot 的根目錄
 
-所有 robot repo 都放在主機的同一個資料夾裡，各自的資料夾名稱等於 `robot.yaml` 的 `name:`（`~/robots/rover/robot.yaml` 的 `name: rover`）。世界與 fw 的 dev container 都把這個資料夾唯讀掛在 `/robots`，所以兩邊的 `/robots/<name>` 是同一台機器人。fw 用 `fw robots root <主機資料夾>` 設定這個掛載。
+所有 robot repo 都放在主機的同一個資料夾裡，各自的資料夾名稱等於 `robot.yaml` 的 `name:`（`<根目錄>/rover/robot.yaml` 的 `name: rover`）。世界與 fw 的 dev container 都把這個資料夾唯讀掛在 `/robots`，所以兩邊的 `/robots/<name>` 是同一台機器人。fw 用 `fw robots root <主機資料夾>` 設定這個掛載。
 
 ### 訊息的約定
 
