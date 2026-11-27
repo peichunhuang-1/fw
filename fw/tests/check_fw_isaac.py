@@ -64,7 +64,8 @@ EDGES = {
     "s1": ["wave.out -> wave_seen.js"],
     "s2": ["imu.imu -> imu_seen.imu", "joints.js -> js_seen.js", "truth.pose -> truth_seen.odom"],
     "s3": ["wave.out -> act.cmd", "act.out -> wheels.cmd", "wheels.speeds -> speeds.js"],
-    "s5": ["truth.pose -> truth_seen.odom", "truth.pose -> go.pose", "go.out -> wheels.cmd", "wheels.speeds -> speeds.js"],
+    "s5": ["truth.pose -> truth_seen.odom", "truth.pose -> go.pose", "go.out -> wheels.cmd", "wheels.speeds -> speeds.js",
+           "robot://rover/hardware -> go.hw"],  # its wheel radius and track: the rover's (plan isaac-sim D10)
 }
 # What reaches each output, at least so often per second of the world's time (JsWave: 50/s; the rover's imu 200/s)
 EXPECT = {

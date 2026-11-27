@@ -36,8 +36,11 @@ SENSOR_TYPES = {
     "lidar": "sensor_msgs/msg/PointCloud2",
     "joint_state": "sensor_msgs/msg/JointState",
     "odometry": "nav_msgs/msg/Odometry",
+    "gps": "sensor_msgs/msg/NavSatFix",
     "custom": None,
 }
+GEO_ORIGIN = {"lat": 47.3977, "lon": 8.5456, "alt": 488.0}  # the world's (fw_sim's fwSim.geoOrigin default)
+EARTH_R = 6378137.0
 ACTUATOR_TYPES = {
     "joint_position": "sensor_msgs/msg/JointState",
     "joint_velocity": "sensor_msgs/msg/JointState",
@@ -92,7 +95,11 @@ def load_robot(path):
     sensors = entries("sensors", SENSOR_TYPES)
     actuators = entries("actuators", ACTUATOR_TYPES)
     truth = [str(t) for t in (doc.get("truth") or [])]
-    return {"name": name, "path": os.path.abspath(path), "sensors": sensors, "actuators": actuators, "truth": truth}
+    hardware = doc.get("hardware")  # plan isaac-sim D10: forwarded as written; fw checks it
+    if hardware is not None and not isinstance(hardware, dict):
+        raise RobotError(f"{path}: hardware is a map: name -> {{value, unit, doc}}")
+    return {"name": name, "path": os.path.abspath(path), "sensors": sensors, "actuators": actuators, "truth": truth,
+            "hardware": hardware}
 
 
 def sensor_type(e):
@@ -242,6 +249,15 @@ class Instance:
             return m
         if k == "odometry":
             return self.odometry(stamp, "odom", frame)
+        if k == "gps":  # the base's position (no antenna offset, no noise), as fw_sim writes it
+            m = self.header(msg_class("sensor_msgs/msg/NavSatFix")(), stamp, frame)
+            o = GEO_ORIGIN
+            m.latitude = o["lat"] + math.degrees(self.y / EARTH_R)
+            m.longitude = o["lon"] + math.degrees(self.x / (EARTH_R * math.cos(math.radians(o["lat"]))))
+            m.altitude = o["alt"]
+            m.status.status, m.status.service = 0, 1
+            m.position_covariance_type = 2
+            return m
         if k in ("camera", "depth"):
             m = self.header(msg_class("sensor_msgs/msg/Image")(), stamp, frame)
             m.width, m.height = int(e.get("width", 64)), int(e.get("height", 48))
@@ -283,6 +299,9 @@ class Instance:
                         for n, e in r["sensors"].items()},
             "actuators": {n: {"kind": e["kind"], "topic": f"/{self.ns}/{n}/cmd", "type": actuator_type(e)} for n, e in r["actuators"].items()},
             "truth": {l: f"/{self.ns}/truth/{l}" for l in r["truth"]},
+            **({"hardware": r["hardware"]} if r["hardware"] is not None else {}),
+            # the robots root (D10): a robot read from /robots/<name> has that folder on both sides
+            **({"robot_dir": os.path.dirname(r["path"])} if os.path.dirname(os.path.dirname(r["path"])) == "/robots" else {}),
         }
 
 
@@ -355,8 +374,8 @@ class World:
         return {(l, b) for l, info in self.launches.items() for b in info["joined"]}
 
     def publish_world(self):
-        self.send(self.world_pub, op="world", ros_distro=ROS_DISTRO, name=self.args.name, mode=self.mode,
-                  physics_dt=self.dt, epoch=self.epoch, instances=[i.describe() for i in self.instances])
+        self.send(self.world_pub, op="world", ros_distro=ROS_DISTRO, name=self.args.name, mode=self.mode, proto_minor=1,
+                  geo_origin=GEO_ORIGIN, physics_dt=self.dt, epoch=self.epoch, instances=[i.describe() for i in self.instances])
 
     # -- incoming control messages ---------------------------------------------------------
     def parse(self, msg, what):
