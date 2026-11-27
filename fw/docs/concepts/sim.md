@@ -200,11 +200,11 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
 
 ## 在編輯器裡
 
-圖分頁的標題列（分頁右上角的按鈕）有 **Real | Sim** 切換：按鈕顯示目前的 target，按一下換到另一個。它決定畫布顯示哪個 target，也決定 **Run** 怎麼執行（Sim 時是 `fw launch --target sim`）。圖還沒有 `sim:` 時，標題列只有 **Sim…**：選機器人的 `robot.yaml`，編輯器就在圖檔最外層寫入 `sim: { robot: <相對路徑> }`，並切到 Sim。
+每張圖都有 **Real | Sim** 兩個 target。切換在畫布工具列的 **Run** 旁邊（亮的那一個是目前的 target），分頁標題列（右上角）也有同一個切換鈕。它決定畫布顯示哪個 target，也決定 **Run** 怎麼執行：按鈕寫 **Run · real** 或 **Run · sim**，Sim 時是 `fw launch --target sim`。還沒選機器人的圖也可以切到 Sim，只是沒有世界可跑，`fw check` 會說缺機器人。
 
 切到 Sim 時：
 
-- 畫布右側多一個 **world** 節點，列出機器人的感測器與致動器（`fw check` 讀過 `robot.yaml` 之後才會出現）。節點上的 **Open robot…** 可以換一個 `robot.yaml`。
+- robot 節點列出機器人的感測器與致動器（`fw check` 讀過 `robot.yaml` 之後才會出現）。
 - 每個綁定畫成一條綠色虛線：輸出接到感測器，致動器接到 device 的寫入輸入。有 `sim:` 的 block 標上 **sim**，表示它在這個 target 下會換成 bridge。
 - 從 device 或 driver 的埠拖到 world 的資源，就寫入它的 `sim:`；刪掉那條線就拿掉綁定，最後一個拿掉時 `sim:` 也一起拿掉。方向或型別不合的線放不下去，提示會說明原因，例如：
 
@@ -215,11 +215,14 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
   原生型別缺 `.msg` 形式或 TypeAdapter 時，提示也會列出要註冊的 C++ 型別。如果那是專案自己的型別，而且還沒有 `.msg` 形式，提示會附上 **Write a TypeAdapter…**：它以 `fw scaffold --kind adapter` 產生對應到該資源訊息的 adapter，開啟新檔案和型別的標頭檔，並說明標頭檔裡要手動改什麼。填好並建置後，就能綁定。
 - world 節點會顯示執行中的世界（每 15 秒用 `fw sim world` 看一次，**Look again** 立即再看）：世界的名字、模式、`/clock` 的速率，以及圖能不能在裡面執行。每個綁定的資源旁有圓點：實心表示世界有在發布（或訂閱）它的 topic。世界有好幾台同種機器人時，可以從 **instance** 選單挑一台（`sim: instance:`）。
 - 選取 device 或 driver 時，詳情面板有 **Sim binding**：每個可綁定的埠一個下拉選單，只列出合適的資源。
-- 從 world 的感測器拖到畫布的空白處，會建立一個只存在於世界的 block（`targets: [sim]`），它的一個輸出綁到該感測器，例如 ground truth。**New block…** 的 **from the world (sim only)** 也能建立，它列出世界（世界沒開時是 robot.yaml）的感測器與 truth link。
+- 從 world 的感測器拖到畫布的空白處，會建立一個只存在於世界的 block（`targets: [sim]`），它的一個輸出綁到該感測器，例如 ground truth。**New block…** 的 **from the world (sim only)** 也能建立，它列出世界（世界沒開時是 robot.yaml）的感測器與 truth link。每張圖都有這個選項：圖還沒有機器人時，會先請你選一台，選完直接列出它的感測器。
 - 只存在於另一個 target 的 block 顯示為淡色。
 - 機器人的硬體參數：有 `robots:` 時，robot 節點在兩個 target 下都在畫布上（Real 下只有硬體參數）。它的 **hardware** 埠就是機器人全部的硬體參數：拖到 block 的 `FW_HARDWARE` 輸入，就寫入 `robot://<robot>/hardware -> block.port`。機器人命名不同的欄位，目前在 block 的 `hardware:` 裡對應。從它拉到其他輸入，或從別處拉進 `FW_HARDWARE` 輸入，都會被拒絕並說明原因。
-- **fw: Add robot…** 列出 robot 根目錄裡的機器人（`/robots/<name>`，裡面有同名的 `robot.yaml`），把選的那一台寫進 `robots:`。**fw: Set robots root…** 詢問主機上的資料夾，寫入掛載（`fw robots root`），並提議 Rebuild Container。從執行中的世界選機器人（**Sim…**），或在沒有 `robots:` 的圖裡用 **New block… → from the world**，會寫入 `robots:`：機器人名字取世界的 instance，這一側也有它的資料夾時一併寫入。
+- 每張圖的畫布上都有 robot 節點。還沒選機器人時，它寫 no robot yet。節點上有兩個按鈕：
+  - **Add robot…**（已有機器人時是 **Change robot…**）：列出執行中世界的機器人、robot 根目錄裡的機器人（`/robots/<name>`，裡面有同名的 `robot.yaml`）、任意位置的 `robot.yaml`，選的那一台寫進 `robots:`。換機器人時，圖裡的名字不變（`robot://<名字>/` 的線照樣成立），只換 kind、路徑與 instance；只有 `sim: { robot }` 的舊寫法會改成 `robots:`。從執行中的世界選時，機器人名字取世界的 instance，這一側也有它的資料夾時一併寫入，並切到 Sim。
+  - **robots root: <主機資料夾>**：目前掛在 `/robots` 的主機資料夾，按下去可以改（同 **fw: Set robots root…**）：寫入掛載（`fw robots root`），並提議 Rebuild Container。
+  命令面板的 **fw: Add robot… / Change robot…** 與 **fw: Set robots root…** 做同樣的事。
 - robot 根目錄沒有預設的主機資料夾，由使用者自己選（與世界掛的同一個）。圖的機器人在 `/robots` 之下（或有 `robot://` 線而沒有資料夾），而這個 container 沒有掛 `/robots` 時，robot 節點顯示 **not mounted** 與 **Set robots root…** 按鈕，hardware 埠寫 not mounted，編輯器也跳出一次警告，按下去就寫入掛載並提議 Rebuild Container；`fw check` 則是錯誤。
-- 有 `sim:` 的圖裡，每個 block 的型別列上有一個小切換鈕，顯示它存在於哪裡：**real+sim**、**real** 或 **sim**。點一下換到下一個，並寫入它的 `targets:`（兩者都有時拿掉 `targets:`）。只存在於世界的 block 沒有這個鈕，因為它沒有種類可以在機器人上執行。
+- 有 `sim:` 的圖裡，每個 block 的型別列上有一個小切換鈕，顯示它存在於哪裡：**real+sim**、**real** 或 **sim**。點一下換到下一個，並寫入它的 `targets:`（兩者都有時拿掉 `targets:`）。不在目前 target 的 block 以虛線框、淡色顯示，但切換鈕維持清楚，可以直接點回來。只存在於世界的 block 顯示固定的 **sim**，不能點：它沒有種類可以在機器人上執行。工具列的 Run 寫出會執行哪個 target（**Run · real** 或 **Run · sim**）。
 
 world 節點的位置和其他節點一樣存在 layout 檔。

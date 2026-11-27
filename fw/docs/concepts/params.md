@@ -6,13 +6,13 @@ fw 不使用 ROS 的參數機制。參數是 `config/` 之下的 YAML 檔，經�
 
 ## 宣告參數結構
 
-參數是一個以 `FW_PARAMS` 描述的 struct。`ekf_nav` 的每個參數結構各有一個標頭檔，例如模擬感測器共用的 `SimParams`：
+參數是一個以 `FW_PARAMS` 描述的 struct。`ekf_nav` 的每個參數結構各有一個標頭檔，例如假感測器共用的 `FakeParams`：
 
-**`params/sim_params.hpp`、`params/ekf_params.hpp`**（節錄）
+**`params/fake_params.hpp`、`params/ekf_params.hpp`**（節錄）
 
 ```cpp
 namespace ekf_nav {
-struct SimParams {
+struct FakeParams {
     double rate = 0;           // no DEFAULT: the file must give it
     double radius = 10;        // the robot drives a circle of this radius
     double speed = 1;          // m/s
@@ -30,7 +30,7 @@ struct EkfParams {
 };
 }  // namespace ekf_nav
 
-FW_PARAMS(ekf_nav::SimParams,
+FW_PARAMS(ekf_nav::FakeParams,
           FIELD(rate, RANGE(0.1, 2000), DESC("samples per second")),
           FIELD(radius, DEFAULT(10.0), RANGE(1, 1000)),
           FIELD(speed, DEFAULT(1.0), RANGE(0, 10)),
@@ -110,7 +110,7 @@ driver 則在下一次呼叫 `ctx.params<T>()` 時取得新值。`ekf_nav` 的 G
 
 ```cpp
 for (;;) {
-    const auto p = ctx.params<ekf_nav::SimParams>();  // re-read every sample: hot reload
+    const auto p = ctx.params<ekf_nav::FakeParams>();  // re-read every sample: hot reload
     // ...
 }
 ```

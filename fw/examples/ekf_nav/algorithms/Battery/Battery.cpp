@@ -4,7 +4,7 @@
 #include "params/mission_params.hpp"
 
 namespace {
-// A simulated battery: drains while driving, charges while docked
+// A fake battery: drains while driving, charges while docked
 class Battery {
 public:
     void on_period(const ekf_nav::MissionParams& p, const bool& charging, double& level) {
@@ -13,7 +13,7 @@ public:
         level = level_;
     }
 
-    void on_activate() { level_ = 100; }  // a simulated battery: every start (and a world that starts over) is full
+    void on_activate() { level_ = 100; }  // a fake battery: every start (and a world that starts over) is full
 
 private:
     double level_ = 100;

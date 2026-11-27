@@ -109,6 +109,8 @@ export interface GraphWorld {
   resources: WorldResource[] | null;  // null: not read (fw check did not run, or the file did not read)
   robotName: string | null;  // its name in the graph (robots: <name>; robot://<name>/hardware); null: sim: only, before fw check
   inRobots: boolean;  // written in robots: (else in sim: alone)
+  none: boolean;  // no robot chosen yet: neither robots: nor sim: robot:
+  rootHost?: string | null;  // the host folder mounted at /robots (fw robots root), null: none set
   hardware: HardwareEntryView[] | null;  // null: not known (named only, or fw check has not read it)
   unmounted?: string | null;  // the robots root, when the robot is under it and it is not mounted in this container
   x: number;
@@ -187,7 +189,7 @@ export interface GraphView {
   uris: GraphUri[];
   edges: GraphEdge[];
   groups: GraphGroup[];
-  world: GraphWorld | null;  // the graph has sim:
+  world: GraphWorld;  // its robot, for both targets; none: not chosen yet
 }
 
 // A control-loop group (§4.3 groups), as the file writes it; blocks: those of the file, in its order
@@ -283,7 +285,7 @@ export type FromWebview =
   | { type: "setTarget"; target: Target }
   | { type: "bind"; node: string; port: string; resource: string | null }
   | { type: "setTargets"; node: string; targets: Target[] | null }  // null: both
-  | { type: "openRobot" }
+  | { type: "addRobot" }  // Add robot… / Change robot…
   | { type: "setRobotsRoot" }
   | { type: "probeWorld" }  // look at the running world again
   | { type: "setInstance"; instance: string | null }  // null: the world's only robot of the graph's kind
@@ -307,12 +309,14 @@ export type Probe =
   | { action: "texts"; selector: string }
   | { action: "style"; selector: string; property: string }
   | { action: "attr"; selector: string; name: string }
+  | { action: "attrs"; selector: string; name: string }  // of each one found
   | { action: "rect"; selector: string }  // where it is on the page
   | { action: "hover"; selector: string }
   | { action: "unhover"; selector: string }
   | { action: "width"; selector: string }
   | { action: "onCanvas"; selector: string }  // all of it inside the canvas's area
   | { action: "click"; selector: string }
+  | { action: "clickAt"; selector: string }  // as a hand: on whatever is on top at its middle; says what that was
   | { action: "dblclick"; selector: string }
   | { action: "drag"; from: string; to: string }  // the mouse, from one element's middle to another's
   | { action: "dragBy"; from: string; dx: number; dy: number }

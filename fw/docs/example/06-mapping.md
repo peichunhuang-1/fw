@@ -12,13 +12,13 @@
 
 ## 6.1 光達
 
-**New block…**，種類 `driver`，名稱 `lidar_sim`，參數 `ekf_nav::SimParams`，輸出 `cloud`：`sensor_msgs/msg/PointCloud2`，週期 `100ms`。
+**New block…**，種類 `driver`，名稱 `lidar_fake`，參數 `ekf_nav::FakeParams`，輸出 `cloud`：`sensor_msgs/msg/PointCloud2`，週期 `100ms`。
 
 ```bash
-fw scaffold lidar_sim --kind driver --input params=ekf_nav::SimParams --output cloud=sensor_msgs/msg/PointCloud2 --period 100ms
+fw scaffold lidar_fake --kind driver --input params=ekf_nav::FakeParams --output cloud=sensor_msgs/msg/PointCloud2 --period 100ms
 ```
 
-把內容換成 [`drivers/lidar_sim/lidar_sim.cpp`](../../examples/ekf_nav/drivers/lidar_sim/lidar_sim.cpp)，並建立參數檔：
+把內容換成 [`drivers/lidar_fake/lidar_fake.cpp`](../../examples/ekf_nav/drivers/lidar_fake/lidar_fake.cpp)，並建立參數檔：
 
 **`config/sensors/lidar.yaml`**
 
@@ -180,7 +180,7 @@ FW_REGISTER_ROS_OUTPUT(nav_ros_out,
 
 ## 6.6 放上圖
 
-1. 把 `lidar_sim` 拖進 `sense`，命名為 `lidar`，`params` 接上 `config://sensors/lidar.yaml`。
+1. 把 `lidar_fake` 拖進 `sense`，命名為 `lidar`，`params` 接上 `config://sensors/lidar.yaml`。
 2. 把四個 algorithm 拖進 `est`，命名為 `deskew`、`match`、`paint`（`grid_update`）與 `export`（`map_export`）。
 3. **加入資源。** 面板的 `resource` 一組列出可以作為共享資源的型別。把 `ekf_nav/Grid` 拖進 `est`，改名為 `grid`，再從它標題列右側的端點拉到 `match.grid`、`paint.grid` 與 `export.grid`。讀或寫不畫在圖上，由 block 的宣告決定。
 4. 拉線：`lidar.cloud` → `deskew.cloud`、`ekf.state` → `deskew.pose`、`deskew.scan` → `match.scan` 與 `paint.scan`、`match.corr` → `ekf.corr`、`export.map` → `ros.map`。
@@ -192,7 +192,7 @@ FW_REGISTER_ROS_OUTPUT(nav_ros_out,
 boxes:
   sense:
     blocks:
-      lidar: { driver: lidar_sim }
+      lidar: { driver: lidar_fake }
   est:
     blocks:
       deskew: { algorithm: scan_deskew }

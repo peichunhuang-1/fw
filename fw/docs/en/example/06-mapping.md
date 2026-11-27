@@ -12,13 +12,13 @@ The picture is the editor's canvas, showing only the blocks added in this step a
 
 ## 6.1 The lidar
 
-**New block…**, kind `driver`, name `lidar_sim`, parameters `ekf_nav::SimParams`, output `cloud`: `sensor_msgs/msg/PointCloud2`, period `100ms`.
+**New block…**, kind `driver`, name `lidar_fake`, parameters `ekf_nav::FakeParams`, output `cloud`: `sensor_msgs/msg/PointCloud2`, period `100ms`.
 
 ```bash
-fw scaffold lidar_sim --kind driver --input params=ekf_nav::SimParams --output cloud=sensor_msgs/msg/PointCloud2 --period 100ms
+fw scaffold lidar_fake --kind driver --input params=ekf_nav::FakeParams --output cloud=sensor_msgs/msg/PointCloud2 --period 100ms
 ```
 
-Replace its content with [`drivers/lidar_sim/lidar_sim.cpp`](../../../examples/ekf_nav/drivers/lidar_sim/lidar_sim.cpp), and create the parameter file:
+Replace its content with [`drivers/lidar_fake/lidar_fake.cpp`](../../../examples/ekf_nav/drivers/lidar_fake/lidar_fake.cpp), and create the parameter file:
 
 **`config/sensors/lidar.yaml`**
 
@@ -180,7 +180,7 @@ Press **Build**.
 
 ## 6.6 Placing them on the graph
 
-1. Drag `lidar_sim` into `sense`, name it `lidar`, and connect its `params` to `config://sensors/lidar.yaml`.
+1. Drag `lidar_fake` into `sense`, name it `lidar`, and connect its `params` to `config://sensors/lidar.yaml`.
 2. Drag the four algorithms into `est` and name them `deskew`, `match`, `paint` (`grid_update`) and `export` (`map_export`).
 3. **Adding the resource.** The `resource` group of the palette lists the types usable as shared resources. Drag `ekf_nav/Grid` into `est`, rename it `grid`, and draw from the endpoint at the right of its title bar to `match.grid`, `paint.grid` and `export.grid`. Read or write is not drawn on the graph; the blocks' declarations decide it.
 4. Draw connections: `lidar.cloud` → `deskew.cloud`, `ekf.state` → `deskew.pose`, `deskew.scan` → `match.scan` and `paint.scan`, `match.corr` → `ekf.corr`, `export.map` → `ros.map`.
@@ -192,7 +192,7 @@ What the graph file gains:
 boxes:
   sense:
     blocks:
-      lidar: { driver: lidar_sim }
+      lidar: { driver: lidar_fake }
   est:
     blocks:
       deskew: { algorithm: scan_deskew }

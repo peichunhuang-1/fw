@@ -5,18 +5,18 @@
 
 #include "fw/fw.hpp"
 #include "drivers/truth.hpp"
-#include "params/sim_params.hpp"
+#include "params/fake_params.hpp"
 
 namespace {
-// A WGS84 fix of the simulated circle, as a receiver gives it (and as fw_sim's gps does): x east and y north of the
+// A WGS84 fix of the fake circle, as a receiver gives it (and as fw_sim's gps does): x east and y north of the
 // site, R = 6378137, lat = site_lat + deg(y / R), lon = site_lon + deg(x / (R cos site_lat)). GpsLocal turns it into
 // the EKF's local metres.
-void gps_sim(fw::DriverContext& ctx) {
+void gps_fake(fw::DriverContext& ctx) {
     fw::SystemClock clock;
     std::mt19937 rng(3);
     const std::int64_t t0 = clock.now().ns;
     for (;;) {
-        const auto p = ctx.params<ekf_nav::SimParams>();  // re-read every sample: hot reload
+        const auto p = ctx.params<ekf_nav::FakeParams>();  // re-read every sample: hot reload
         std::normal_distribution<double> n(0, p->noise * 50);
         const auto period = std::chrono::duration_cast<fw::Duration>(std::chrono::duration<double>(1.0 / p->rate));
         if (!ctx.sleep_period(period)) return;
@@ -38,4 +38,4 @@ void gps_sim(fw::DriverContext& ctx) {
 }
 }  // namespace
 
-FW_REGISTER_DRIVER(gps_sim, PARAMS(ekf_nav::SimParams), OUTPUTS(("fix", sensor_msgs::msg::NavSatFix, STREAM(16))));
+FW_REGISTER_DRIVER(gps_fake, PARAMS(ekf_nav::FakeParams), OUTPUTS(("fix", sensor_msgs::msg::NavSatFix, STREAM(16))));

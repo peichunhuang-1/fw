@@ -3,7 +3,7 @@
 // status is at least `min_status` (config://gps_local.yaml); that origin then overrides the saved one and is written
 // to state:// (`origin`). Until then, or without GPS, it is the origin saved there (`saved`), if any; with neither,
 // nothing is sent and the EKF goes on without GPS. Found again whenever the box starts (a world that starts over:
-// the new epoch's first fixes). The same on the robot (gps_sim) and in the world (fw_sim's gps).
+// the new epoch's first fixes). The same on the robot (gps_fake) and in the world (fw_sim's gps).
 #include <cmath>
 #include <optional>
 #include <stdexcept>
@@ -24,10 +24,10 @@ class GpsLocal {
     void on_activate() { n_ = 0, mean_lat_ = mean_lon_ = 0, solved_ = false; }
     void on_fix(const NavSatFix& fix, const ekf_nav::GpsLocalParams& p, fw::Optional<const NavSatFix&> saved,
                 fw::Optional<NavSatFix>& out, fw::Optional<NavSatFix>& origin) {
-        // gps_sim before step 12 wrote local metres into latitude / longitude and left status.service 0; a bag recorded
+        // gps_fake before step 12 wrote local metres into latitude / longitude and left status.service 0; a bag recorded
         // then does not replay into this graph: say so rather than read metres as degrees
         if (fix.status.service == 0)
-            throw std::runtime_error("a fix with status.service 0: gps_sim wrote such fixes, in local metres, before it wrote "
+            throw std::runtime_error("a fix with status.service 0: gps_fake wrote such fixes, in local metres, before it wrote "
                                      "WGS84 degrees (step 12); a bag recorded then no longer replays: record it again");
         if (fix.status.status < p.min_status || !std::isfinite(fix.latitude) || !std::isfinite(fix.longitude)) return;
         if (!solved_) {  // finding the origin from GPS: a running mean

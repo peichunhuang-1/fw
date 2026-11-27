@@ -2,32 +2,32 @@
 
 # 4. 定位：輪速、GPS 與 EKF
 
-這一步完成後，圖上有三個模擬感測器與一個融合它們的 EKF，可以觀察到估計的位置隨機器人繞圈。
+這一步完成後，圖上有三個假感測器與一個融合它們的 EKF，可以觀察到估計的位置隨機器人繞圈。
 
 各項工作依「被依賴者優先」的順序排列：兩個 driver → EKF 的狀態型別 → EKF 的參數 → EKF 的狀態訊息 → EKF 本身 → 放上圖。
 
 ## 4.1 輪速與 GPS
 
-兩個 driver 與 `imu_sim` 的做法相同，參數結構也共用 `ekf_nav::SimParams`。**New block…** 的回答：
+兩個 driver 與 `imu_fake` 的做法相同，參數結構也共用 `ekf_nav::FakeParams`。**New block…** 的回答：
 
-| | `wheel_sim` | `gps_sim` |
+| | `wheel_fake` | `gps_fake` |
 |---|---|---|
 | 種類 | `driver` | `driver` |
-| Add parameters | `ekf_nav::SimParams` | `ekf_nav::SimParams` |
+| Add parameters | `ekf_nav::FakeParams` | `ekf_nav::FakeParams` |
 | Add an output | `odom`，`nav_msgs/msg/Odometry` | `fix`，`sensor_msgs/msg/NavSatFix` |
 | 週期 | `20ms` | `200ms` |
 
-`ekf_nav::SimParams` 現在已經被建置過的 `imu_sim` 使用，所以它列在清單的「ekf_nav」一組，不再標示 `(not built)`。
+`ekf_nav::FakeParams` 現在已經被建置過的 `imu_fake` 使用，所以它列在清單的「ekf_nav」一組，不再標示 `(not built)`。
 
 ```bash
-fw scaffold wheel_sim --kind driver --input params=ekf_nav::SimParams --output odom=nav_msgs/msg/Odometry --period 20ms
-fw scaffold gps_sim --kind driver --input params=ekf_nav::SimParams --output fix=sensor_msgs/msg/NavSatFix --period 200ms
+fw scaffold wheel_fake --kind driver --input params=ekf_nav::FakeParams --output odom=nav_msgs/msg/Odometry --period 20ms
+fw scaffold gps_fake --kind driver --input params=ekf_nav::FakeParams --output fix=sensor_msgs/msg/NavSatFix --period 200ms
 ```
 
-`wheel_sim` 用到 `nav_msgs`，`fw scaffold` 會替 `CMakeLists.txt` 與 `package.xml` 補上它。本體的寫法與 `imu_sim` 相同，只是送出的訊息不同；將兩個檔案的內容替換為範例專案的版本：
+`wheel_fake` 用到 `nav_msgs`，`fw scaffold` 會替 `CMakeLists.txt` 與 `package.xml` 補上它。本體的寫法與 `imu_fake` 相同，只是送出的訊息不同；將兩個檔案的內容替換為範例專案的版本：
 
-- [`drivers/wheel_sim/wheel_sim.cpp`](../../examples/ekf_nav/drivers/wheel_sim/wheel_sim.cpp)：每筆送出線速度與角速度，輸出 `STREAM(200)`。
-- [`drivers/gps_sim/gps_sim.cpp`](../../examples/ekf_nav/drivers/gps_sim/gps_sim.cpp)：送出真正接收器會給的 fix，即模擬圓周在站點 `site_lat` / `site_lon` 附近的 WGS84 度數，狀態為 `STATUS_FIX`、服務為 `SERVICE_GPS`（公式與模擬世界的 gps 相同：[模擬](../concepts/sim.md)）。它把 `ctx.params<...>()` 移進迴圈，每次取樣都重新讀取，所以參數檔存檔後立即生效（[熱更新](../concepts/params.md#熱更新)）；`dropout_every` 大於 0 時定期中斷 3 秒。
+- [`drivers/wheel_fake/wheel_fake.cpp`](../../examples/ekf_nav/drivers/wheel_fake/wheel_fake.cpp)：每筆送出線速度與角速度，輸出 `STREAM(200)`。
+- [`drivers/gps_fake/gps_fake.cpp`](../../examples/ekf_nav/drivers/gps_fake/gps_fake.cpp)：送出真正接收器會給的 fix，即假機器人圓周在站點 `site_lat` / `site_lon` 附近的 WGS84 度數，狀態為 `STATUS_FIX`、服務為 `SERVICE_GPS`（公式與模擬世界的 gps 相同：[模擬](../concepts/sim.md)）。它把 `ctx.params<...>()` 移進迴圈，每次取樣都重新讀取，所以參數檔存檔後立即生效（[熱更新](../concepts/params.md#熱更新)）；`dropout_every` 大於 0 時定期中斷 3 秒。
 
 再建立兩個參數檔（之後在畫布上接到 `params` 埠時，也可以用 **Create** 產生再修改）：
 
@@ -59,7 +59,7 @@ fw scaffold GpsLocal --kind algorithm --class --input fix=sensor_msgs/msg/NavSat
     --input params=ekf_nav::GpsLocalParams:latest --output local=sensor_msgs/msg/NavSatFix
 ```
 
-把內容換成 [`algorithms/GpsLocal/GpsLocal.cpp`](../../examples/ekf_nav/algorithms/GpsLocal/GpsLocal.cpp)：`ON_ACTIVATE` 清掉原點，最初 `fixes` 筆狀態不低於 `min_status` 的 fix 平均成原點，之後的每筆 fix 都換成相對於它的公尺數。`status.service` 為 0 的 fix（`gps_sim` 改送度數之前就是這樣）會被拒絕，並以錯誤說明原因。它的參數檔：
+把內容換成 [`algorithms/GpsLocal/GpsLocal.cpp`](../../examples/ekf_nav/algorithms/GpsLocal/GpsLocal.cpp)：`ON_ACTIVATE` 清掉原點，最初 `fixes` 筆狀態不低於 `min_status` 的 fix 平均成原點，之後的每筆 fix 都換成相對於它的公尺數。`status.service` 為 0 的 fix（`gps_fake` 改送度數之前就是這樣）會被拒絕，並以錯誤說明原因。它的參數檔：
 
 **`config/gps_local.yaml`**
 
@@ -369,7 +369,7 @@ FW_REGISTER_ALGORITHM_CLASS(Ekf,
 
 開啟 `graphs/nav.graph.yaml`：
 
-1. 把 `wheel_sim` 與 `gps_sim` 拖進 `sense`，命名為 `wheel` 與 `gps`；`GpsLocal` 也拖進去，命名為 `gps_local`。
+1. 把 `wheel_fake` 與 `gps_fake` 拖進 `sense`，命名為 `wheel` 與 `gps`；`GpsLocal` 也拖進去，命名為 `gps_local`。
 2. 把 `Ekf` 拖到框外的空白處。介面列出既有的框與「New box…」；選「New box…」並輸入 `est`，block 命名為 `ekf`。畫面放大而找不到框外的空白處時，先以滾輪縮小。
 3. 在 `wheel.params`、`gps.params`、`gps_local.params`、`ekf.params` 上按右鍵 → **Connect a URI...**，分別接上 `config://sensors/wheel.yaml`、`config://sensors/gps.yaml`、`config://gps_local.yaml`、`config://ekf.yaml`。圖上已經有 URI 時，介面先列出它們（用於將同一個 URI 接到第二個埠）與最後一列「New URI…」；這三個都是新的，選「New URI…」再輸入。
 4. 拉四條線：`imu.imu` → `ekf.imu`、`wheel.odom` → `ekf.odom`、`gps.fix` → `gps_local.fix`、`gps_local.local` → `ekf.gps`。兩端的型別不同時，埠變成紅色並顯示兩邊的型別，放開後不會建立連線。
@@ -389,9 +389,9 @@ ros_distro: "humble"
 boxes:
   sense:
     blocks:
-      imu: { driver: imu_sim }
-      wheel: { driver: wheel_sim }
-      gps: { driver: gps_sim }
+      imu: { driver: imu_fake }
+      wheel: { driver: wheel_fake }
+      gps: { driver: gps_fake }
       gps_local: { algorithm: GpsLocal }
   est:
     blocks:

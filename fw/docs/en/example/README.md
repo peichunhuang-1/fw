@@ -13,7 +13,7 @@ This tutorial starts from an empty folder and builds the complete project `ekf_n
 | [0. Design and mathematics](00-math-and-architecture.md) | Explanation only: the design rationale of the data flow and data structures, and the mathematics of the example algorithms | |
 | [1. Setting up the environment](01-setup.md) | The image and the two VS Code extensions | |
 | [2. Creating a project](02-project.md) | An empty project, running the included example graph | Project structure, building, the canvas |
-| [3. A first driver](03-first-driver.md) | A simulated IMU on a graph of your own | Parameter structs, drivers, `New block…`, `config://` |
+| [3. A first driver](03-first-driver.md) | A fake IMU on a graph of your own | Parameter structs, drivers, `New block…`, `config://` |
 | [4. Localization](04-ekf.md) | Wheel speed, GPS and the EKF | Custom types, custom messages, class-form algorithms, taps |
 | [5. Connecting to ROS](05-ros.md) | `/nav/pose`, `/nav/status`, `/nav/reset` | The ROS boundary, splitting into boxes, services |
 | [6. Lidar and the map](06-mapping.md) | Scan deskewing, matching, the occupancy grid | Shared resources, `VIEW`, feedback |

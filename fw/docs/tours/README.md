@@ -36,7 +36,7 @@
 | 腳本 | 教學的章節 | 內容 | 截圖 |
 |---|---|---|---|
 | `s02a`–`s02c` | 2 | `fw: New project`、Reopen in Container、**Build**、Run 範例圖 | `ui-new-project`、`ui-first-run` |
-| `s03a`–`s03c` | 3 | `SimParams` 與 `imu_sim` 的問答、新的圖、框、參數檔的 **Create**、Run | `ui-wizard-ports`、`ui-wizard-type` |
+| `s03a`–`s03c` | 3 | `FakeParams` 與 `imu_fake` 的問答、新的圖、框、參數檔的 **Create**、Run | `ui-wizard-ports`、`ui-wizard-type` |
 | `s04a`–`s04c` | 4 | 兩個 driver、型別、參數與 `Ekf` 的問答；畫布上的新框、URI、拉線；tap | `s04b-b-ports`、`s04b-c-role`、`s04c-b-wired`（裁切後是 `ui-wizard-ekf-ports`、`ui-wizard-role`、`ui-canvas-stage4`） |
 | `s05` | 5 | ROS 邊界的 block 與它們詢問的名稱 | — |
 | `s06a`–`s06b` | 6 | 帶資源的問答、共享資源拖入與接線 | — |

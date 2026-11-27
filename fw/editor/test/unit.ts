@@ -8,7 +8,7 @@ import test from "node:test";
 import { readCheckOutput, runCheck } from "../src/check";
 import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
-import { addSimBlock, setRobot, setSimBinding, setTargets, setWorldKey, setWorldRobot } from "../src/graph_edits";
+import { addSimBlock, replaceRobot, setRobot, setSimBinding, setTargets, setWorldKey, setWorldRobot } from "../src/graph_edits";
 import { readWorldProbe, worldResources } from "../src/sim_world";
 import { bindProblem, hardwareProblem, missingAdapter, unmappedFields } from "../src/sim_bind";
 import type { SimInfo } from "../src/check";
@@ -30,7 +30,7 @@ import { isFwLaunch, runView } from "../src/run_state";
 import { configFilesOf, pendingGroups, unitKey } from "../src/pending_view";
 import type { PendingLine } from "../src/pending_view";
 import { layoutPath, readLayoutExposed, readLayoutRoutes, readLayoutText, writeLayoutText } from "../src/layout";
-import { keptRoute, orthoRoute, STUB } from "../webview/ortho_route";
+import { keptRoute, orthoRoute, routeAll, STUB } from "../webview/ortho_route";
 import type { Point, Rect } from "../webview/ortho_route";
 import { autoLayout } from "../webview/elk_layout";
 import { foldGroups, groupOnly, groupPins, placePins, unfoldIds, unfoldMoves } from "../webview/group_view";
@@ -848,7 +848,7 @@ test("auto layout: no node on another, boxes round what is in them, loops in rig
     } },
   }) as unknown as InternalNode;
   const laid = await autoLayout(graph, internal, { margin: 18, title: 30 });
-  assert.deepEqual(laid.nodes.map((n) => n.id).sort(), ["a", "b", "c"]);
+  assert.deepEqual(laid.nodes.map((n) => n.id).sort(), ["@world", "a", "b", "c"]);  // the robot's node, no robot yet, with the rest
   assert.equal(Math.min(...laid.nodes.map((n) => n.x)), 0, "from the origin, as before");
   assert.equal(Math.min(...laid.nodes.map((n) => n.y)), 0);
   const rect = new Map(laid.nodes.map((n) => [n.id, { x: n.x, y: n.y, width: 180, height: 80 }]));
@@ -875,6 +875,76 @@ test("auto layout: no node on another, boxes round what is in them, loops in rig
     assert.deepEqual(line[line.length - 1], { x: t.x - 4, y: t.y + 40 }, e.id);
     for (const r of rect.values()) assert.ok(clearOf(line.slice(1, -1), r), `${e.id} through a node`);
   }
+});
+
+test("routeAll: every line round the nodes, none on another, short ones straight", () => {
+  const a = { x: 0, y: 0, width: 100, height: 60 }, m = { x: 150, y: -20, width: 100, height: 100 }, b = { x: 300, y: 0, width: 100, height: 60 };
+  const nodes = [a, m, b];
+  const lines = routeAll([
+    { id: "over", s: { x: 100, y: 30 }, t: { x: 300, y: 30 }, kept: null },
+    { id: "beside", s: { x: 100, y: 40 }, t: { x: 300, y: 40 }, kept: null },
+    { id: "back", s: { x: 400, y: 30 }, t: { x: 0, y: 30 }, kept: null },
+  ], nodes);
+  for (const [id, line] of Object.entries(lines)) {
+    for (const r of nodes) assert.ok(clearOf(line.slice(1, -1), r), `${id} through a node`);
+    // in right angles, out to the right of s and into t from the left
+    line.slice(1).forEach((q, i) => assert.ok(q.x === line[i].x || q.y === line[i].y, `${id} not square`));
+    assert.ok(line[1].x > line[0].x && line[line.length - 2].x < line[line.length - 1].x, id);
+  }
+  // No two lie on each other: the segments between turns of different lines do not overlap on one axis
+  const segs = Object.entries(lines).flatMap(([id, ps]) => ps.slice(2, -1).map((q, i) => ({ id, a: ps[i + 1], b: q })));
+  for (const p of segs) for (const q of segs) {
+    if (p.id >= q.id) continue;
+    const vertical = (x: typeof p) => x.a.x === x.b.x;
+    if (vertical(p) !== vertical(q)) continue;
+    const [k1, k2] = vertical(p) ? [p.a.x, q.a.x] : [p.a.y, q.a.y];
+    const [l1, h1] = vertical(p) ? [Math.min(p.a.y, p.b.y), Math.max(p.a.y, p.b.y)] : [Math.min(p.a.x, p.b.x), Math.max(p.a.x, p.b.x)];
+    const [l2, h2] = vertical(q) ? [Math.min(q.a.y, q.b.y), Math.max(q.a.y, q.b.y)] : [Math.min(q.a.x, q.b.x), Math.max(q.a.x, q.b.x)];
+    assert.ok(Math.abs(k1 - k2) >= 4 || Math.min(h1, h2) - Math.max(l1, l2) <= 1, `${p.id} on ${q.id}`);
+  }
+  // Two nodes closer than two stubs: straight across
+  assert.deepEqual(routeAll([{ id: "s", s: { x: 100, y: 30 }, t: { x: 125, y: 30 }, kept: null }], [a, { x: 125, y: 0, width: 50, height: 60 }]).s,
+    [{ x: 100, y: 30 }, { x: 125, y: 30 }]);
+  // A node closer to a port than a line's room: the line still goes round it, not through
+  const speed = { x: 1003, y: 600, width: 212, height: 152 }, motors = { x: 1240, y: 572, width: 230, height: 130 };
+  const hw = routeAll([{ id: "hw", s: { x: 700, y: 636 }, t: { x: 1240, y: 636 }, kept: null }], [speed, motors]).hw;
+  assert.ok(clearOf(hw.slice(1, -1), speed), JSON.stringify(hw));
+  // A kept line stays as it is; one that goes far round is routed again
+  const kept = [{ x: 100, y: 30 }, { x: 120, y: 30 }, { x: 120, y: -40 }, { x: 280, y: -40 }, { x: 280, y: 30 }, { x: 300, y: 30 }];
+  assert.deepEqual(routeAll([{ id: "k", s: kept[0], t: kept[5], kept }], nodes).k, kept);
+  const far = [{ x: 100, y: 30 }, { x: 120, y: 30 }, { x: 120, y: 3000 }, { x: 280, y: 3000 }, { x: 280, y: 30 }, { x: 300, y: 30 }];
+  assert.ok(Math.max(...routeAll([{ id: "f", s: far[0], t: far[5], kept: far }], nodes).f.map((p) => p.y)) < 200);
+});
+
+test("auto layout: the robot's node with the rest, and room between the blocks of a box", async () => {
+  const text = [
+    "robots:",
+    "  rover: { kind: rover }",
+    "boxes:",
+    "  p:",
+    "    blocks:",
+    "      a: {algorithm: x/A}",
+    "      b: {algorithm: x/B}",
+    "edges:",
+    "  - a.out -> b.in",
+    "  - robot://rover/hardware -> a.in",
+    "",
+  ].join("\n");
+  const parsed = parseGraph(text);
+  assert.ok(parsed.graph?.world, String(parsed.error));
+  const internal = (id: string) => ({
+    measured: { width: 180, height: 80 },
+    internals: { positionAbsolute: { x: 0, y: 0 }, handleBounds: {
+      target: id === "@world" ? [] : [{ id: "in", x: -4, y: 36, width: 8, height: 8, position: "left", type: "target", nodeId: id }],
+      source: [{ id: id === "@world" ? "hardware" : "out", x: 176, y: 36, width: 8, height: 8, position: "right", type: "source", nodeId: id }],
+    } },
+  }) as unknown as InternalNode;
+  const laid = await autoLayout(parsed.graph, internal, { margin: 18, title: 30 });
+  const at = new Map(laid.nodes.map((n) => [n.id, n]));
+  assert.ok(at.has("@world"), "the robot's node is placed too");
+  assert.ok(at.get("@world")!.x + 180 < at.get("a")!.x, "left of what it feeds");
+  assert.ok(at.get("b")!.x - (at.get("a")!.x + 180) >= 80, `the layers of a box as far apart as the graph's: ${JSON.stringify(laid.nodes)}`);
+  assert.equal(Object.keys(laid.routes).length, 2, "the line from the robot too, across the box's side");
 });
 
 test("reading fw check's output", () => {
@@ -2035,7 +2105,8 @@ test("a group folds into one node with the ports chosen for it and those joined 
     blocks: [block("e", 100, 50, [], ["angle", "spare"]), block("a", 300, 40, ["joint", "stop"], []), block("x", 0, 0, ["in"], ["out"])],
     edges: [edge("e", "angle", "a", "joint"), edge("x", "out", "a", "stop"), edge("e", "angle", "x", "in")],
     groups: [{ id: "loop", period: "2ms", blocks: ["e", "a"], jitterWarn: null, rtPriority: null, cpu: null }],
-    world: null,
+    world: { id: WORLD_ID, robot: "", name: null, instance: null, mode: "realtime", resources: null, robotName: null, inRobots: false,
+             none: true, hardware: null, x: 0, y: 0 },
   };
   const folded = foldGroups(graph);
   assert.deepEqual(folded.blocks.map((b) => b.id), ["x", "loop:loop"]);
@@ -2106,8 +2177,8 @@ edges: []
 test("sim: the world node, the blocks' bindings and targets, and a block only in the world", () => {
   const g = parseGraph(SIM_GRAPH, null, { "@world": { x: 900, y: 10 } }, [], SIM).graph!;
   assert.deepEqual({ ...g.world!, resources: g.world!.resources!.length },
-    { id: "@world", robot: "../rover", name: "rover", instance: null, mode: "lockstep", resources: 4, robotName: null, inRobots: false, hardware: null,
-      x: 900, y: 10 });
+    { id: "@world", robot: "../rover", name: "rover", instance: null, mode: "lockstep", resources: 4, robotName: null, inRobots: false, none: false,
+      hardware: null, x: 900, y: 10 });
   const b = (id: string) => g.blocks.find((x) => x.id === id)!;
   assert.deepEqual(b("wheels").sim, { speeds: "joints" });
   assert.equal(b("wheels").simPorts!.length, 3);
@@ -2122,7 +2193,11 @@ test("sim: the world node, the blocks' bindings and targets, and a block only in
   // Not placed: right of everything
   const auto = parseGraph(SIM_GRAPH, null, {}, [], SIM).graph!;
   assert.ok(auto.world!.x > Math.max(...auto.blocks.map((x) => x.x)));
-  assert.equal(parseGraph(HEAD + "      a: { algorithm: fw/Not }\n").graph!.world, null);
+  // A graph with no robot has one not chosen yet, for both targets
+  const bare = parseGraph(HEAD + "      a: { algorithm: fw/Not }\n").graph!.world;
+  assert.equal(bare.none, true);
+  assert.equal(bare.robotName, null);
+  assert.equal(auto.world.none, false);
 });
 
 test("sim: what a binding may name, and why not", () => {
@@ -2210,6 +2285,22 @@ test("hardware: robots: written by Add robot or from the world; one robot only",
   assert.match(text, /^sim:\n  mode: lockstep$/m);
   const g = parseGraph(text).graph!;
   assert.deepEqual([g.world!.robotName, g.world!.name, g.world!.instance, g.world!.mode], ["r1", "rover", "r1", "lockstep"]);
+});
+
+test("hardware: Change robot keeps the robot's name in the graph, and takes sim: robot: alone into robots:", () => {
+  const head = "version: 1\nros_distro: humble\nrobots:\n  rover: { kind: rover, path: /robots/rover, instance: r1 }\nboxes:\n  main:\n    blocks:\n      a: { algorithm: fw/Not }\n" +
+    "edges:\n  - robot://rover/hardware -> a.hw\n";
+  const text = ok(replaceRobot(head, "crawler", "../robots/crawler", null));
+  assert.match(text, /^  rover: \{ kind: crawler, path: \.\.\/robots\/crawler \}$/m);  // robot://rover/ lines still name it
+  assert.match(text, /robot:\/\/rover\/hardware -> a\.hw/);
+  // A robot of sim: robot: alone: robots: has it now, sim: keeps only the world's settings
+  const old = "version: 1\nros_distro: humble\nsim: { robot: ../robots/rover, mode: lockstep }\nboxes: {}\n";
+  const moved = ok(replaceRobot(old, "crawler", "/robots/crawler", null));
+  assert.match(moved, /^robots:\n  crawler: \{ kind: crawler, path: \/robots\/crawler \}$/m);
+  assert.doesNotMatch(moved, /robot: \.\.\/robots\/rover/);
+  assert.match(moved, /mode: lockstep/);
+  const w = parseGraph(moved).graph!.world;
+  assert.deepEqual([w.inRobots, w.robotName, w.none], [true, "crawler", false]);
 });
 
 test("sim: a binding refused for a missing TypeAdapter offers to write it, and only that one", () => {

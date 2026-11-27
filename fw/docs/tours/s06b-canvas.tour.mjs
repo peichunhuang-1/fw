@@ -7,7 +7,7 @@ export default {
     await D.skip(() => waitRemote(D));
     let f = await openGraph(D);
     await layout(D, f);
-    await drop(D, f, 'lidar_sim', 'sense', 'lidar');
+    await drop(D, f, 'lidar_fake', 'sense', 'lidar');
     await connectUri(D, f, 'lidar.params', 'config://sensors/lidar.yaml');
     for (const [item, name] of [['scan_deskew', 'deskew'], ['scan_match', 'match'], ['grid_update', 'paint'], ['map_export', 'export']]) {
       await layout(D, f);

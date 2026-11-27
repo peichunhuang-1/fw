@@ -12,7 +12,7 @@ void name(fw::DriverContext& ctx);
 
 The wheel odometer of `ekf_nav` sends 50 odometry messages per second:
 
-**`drivers/wheel_sim/wheel_sim.cpp`**
+**`drivers/wheel_fake/wheel_fake.cpp`**
 
 ```cpp
 #include <chrono>
@@ -21,11 +21,11 @@ The wheel odometer of `ekf_nav` sends 50 odometry messages per second:
 
 #include "fw/fw.hpp"
 #include "drivers/truth.hpp"
-#include "params/sim_params.hpp"
+#include "params/fake_params.hpp"
 
 namespace {
-void wheel_sim(fw::DriverContext& ctx) {
-    const auto p = ctx.params<ekf_nav::SimParams>();
+void wheel_fake(fw::DriverContext& ctx) {
+    const auto p = ctx.params<ekf_nav::FakeParams>();
     fw::SystemClock clock;
     std::mt19937 rng(2);
     std::normal_distribution<double> n(0, p->noise);
@@ -44,7 +44,7 @@ void wheel_sim(fw::DriverContext& ctx) {
 }
 }  // namespace
 
-FW_REGISTER_DRIVER(wheel_sim, PARAMS(ekf_nav::SimParams), OUTPUTS(("odom", nav_msgs::msg::Odometry, STREAM(200))));
+FW_REGISTER_DRIVER(wheel_fake, PARAMS(ekf_nav::FakeParams), OUTPUTS(("odom", nav_msgs::msg::Odometry, STREAM(200))));
 ```
 
 The first argument of `FW_REGISTER_DRIVER` is the function name, which is also the block's registered name. A driver has only output ports; `PARAMS(T)` adds a parameter port named `params` ([Parameters](params.md)). Each port is described by one pair of parentheses, wrapped in an outer `OUTPUTS(...)`; neither pair may be omitted.
@@ -55,7 +55,7 @@ A graph refers to it with the `driver:` key and connects a parameter file to its
 boxes:
   sense:
     blocks:
-      wheel: { driver: wheel_sim }
+      wheel: { driver: wheel_fake }
 edges:
   - config://sensors/wheel.yaml -> wheel.params
 ```

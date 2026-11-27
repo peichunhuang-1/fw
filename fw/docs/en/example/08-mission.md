@@ -12,7 +12,7 @@ The picture is the editor's canvas, showing only the blocks added in this step a
 
 ## 8.1 The battery
 
-The simulated battery is an ordinary algorithm: every 500 ms it increases or decreases the charge depending on whether it is charging. Create its parameters first: **New block…**, kind `parameters`, name `MissionParams`, fields `drain_per_s` and `charge_per_s` (`double`, neither with a default).
+The fake battery is an ordinary algorithm: every 500 ms it increases or decreases the charge depending on whether it is charging. Create its parameters first: **New block…**, kind `parameters`, name `MissionParams`, fields `drain_per_s` and `charge_per_s` (`double`, neither with a default).
 
 ```bash
 fw scaffold MissionParams --kind params --field drain_per_s:double --field charge_per_s:double

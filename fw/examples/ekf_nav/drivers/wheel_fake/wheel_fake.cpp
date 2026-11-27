@@ -4,11 +4,11 @@
 
 #include "fw/fw.hpp"
 #include "drivers/truth.hpp"
-#include "params/sim_params.hpp"
+#include "params/fake_params.hpp"
 
 namespace {
-void wheel_sim(fw::DriverContext& ctx) {
-    const auto p = ctx.params<ekf_nav::SimParams>();
+void wheel_fake(fw::DriverContext& ctx) {
+    const auto p = ctx.params<ekf_nav::FakeParams>();
     fw::SystemClock clock;
     std::mt19937 rng(2);
     std::normal_distribution<double> n(0, p->noise);
@@ -27,4 +27,4 @@ void wheel_sim(fw::DriverContext& ctx) {
 }
 }  // namespace
 
-FW_REGISTER_DRIVER(wheel_sim, PARAMS(ekf_nav::SimParams), OUTPUTS(("odom", nav_msgs::msg::Odometry, STREAM(200))));
+FW_REGISTER_DRIVER(wheel_fake, PARAMS(ekf_nav::FakeParams), OUTPUTS(("odom", nav_msgs::msg::Odometry, STREAM(200))));

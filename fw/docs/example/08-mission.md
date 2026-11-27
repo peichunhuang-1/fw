@@ -12,7 +12,7 @@
 
 ## 8.1 電池
 
-模擬電池是一個一般的 algorithm：每 500 ms 依是否在充電增減電量。先建立它的參數：**New block…**，種類 `parameters`，名稱 `MissionParams`，欄位 `drain_per_s` 與 `charge_per_s`（`double`，皆不指定預設值）。
+假電池是一個一般的 algorithm：每 500 ms 依是否在充電增減電量。先建立它的參數：**New block…**，種類 `parameters`，名稱 `MissionParams`，欄位 `drain_per_s` 與 `charge_per_s`（`double`，皆不指定預設值）。
 
 ```bash
 fw scaffold MissionParams --kind params --field drain_per_s:double --field charge_per_s:double

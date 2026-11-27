@@ -5,12 +5,12 @@
 
 #include "fw/fw.hpp"
 #include "drivers/truth.hpp"
-#include "params/sim_params.hpp"
+#include "params/fake_params.hpp"
 
 namespace {
 // A room of 4 walls around the circle, seen from the true pose (body frame)
-void lidar_sim(fw::DriverContext& ctx) {
-    const auto p = ctx.params<ekf_nav::SimParams>();
+void lidar_fake(fw::DriverContext& ctx) {
+    const auto p = ctx.params<ekf_nav::FakeParams>();
     fw::SystemClock clock;
     std::mt19937 rng(4);
     std::normal_distribution<double> n(0, p->noise);
@@ -56,4 +56,4 @@ void lidar_sim(fw::DriverContext& ctx) {
 }
 }  // namespace
 
-FW_REGISTER_DRIVER(lidar_sim, PARAMS(ekf_nav::SimParams), OUTPUTS(("cloud", sensor_msgs::msg::PointCloud2)));
+FW_REGISTER_DRIVER(lidar_fake, PARAMS(ekf_nav::FakeParams), OUTPUTS(("cloud", sensor_msgs::msg::PointCloud2)));

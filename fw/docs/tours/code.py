@@ -89,12 +89,12 @@ def same_as_example(path, later=()):
 
 
 def s3a():  # 3.1 the ranges, 3.2 truth.hpp
-    fw_params(3, "params/sim_params.hpp", "SimParams")
+    fw_params(3, "params/fake_params.hpp", "FakeParams")
     write(3, "drivers/truth.hpp")
 
 
 def s3b():  # 3.4
-    put("drivers/imu_sim/imu_sim.cpp", block(3, '#include "drivers/truth.hpp"'))
+    put("drivers/imu_fake/imu_fake.cpp", block(3, '#include "drivers/truth.hpp"'))
 
 
 def s3c():  # 3.5 the parameter file's content, after Create
@@ -102,7 +102,7 @@ def s3c():  # 3.5 the parameter file's content, after Create
 
 
 def s4a():  # 4.1 bodies and files, 4.2 the two fields, 4.3 ranges and file, 4.4 the message
-    copy("drivers/wheel_sim/wheel_sim.cpp", "drivers/gps_sim/gps_sim.cpp")
+    copy("drivers/wheel_fake/wheel_fake.cpp", "drivers/gps_fake/gps_fake.cpp")
     write(4, "config/sensors/wheel.yaml")
     write(4, "config/sensors/gps.yaml")
     write(4, "types/ekf_state.hpp")
@@ -165,7 +165,7 @@ def ros_output(step, port):
 
 
 def s6a():  # 6.1 the lidar's body and file, 6.2 the hand-written types and the summary message
-    copy("drivers/lidar_sim/lidar_sim.cpp")
+    copy("drivers/lidar_fake/lidar_fake.cpp")
     write(6, "config/sensors/lidar.yaml")
     write(6, "types/scan.hpp")
     write(6, "msg/GridSummary.msg")

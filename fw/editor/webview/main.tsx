@@ -15,7 +15,7 @@ import {
   useStore,
   useUpdateNodeInternals,
 } from "@xyflow/react";
-import type { Connection, Edge, Node, NodeChange, NodeProps, OnBeforeDelete } from "@xyflow/react";
+import type { Connection, Edge, InternalNode, Node, NodeChange, NodeProps, OnBeforeDelete } from "@xyflow/react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, DragEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -36,6 +36,8 @@ import { CLICK_SLOP, useClickWait } from "./click_wait";
 import { keepLinesOnPress, useNodePress, withFocus } from "./edge_lift";
 import { autoLayout, elkLayout } from "./elk_layout";
 import { OrthoEdgeView } from "./ortho_edge";
+import { keptRoute, routeAll } from "./ortho_route";
+import type { Point, Rect as RouteRect, Wire } from "./ortho_route";
 import { GlassControls } from "./glass_lens";
 import { foldedInto, foldGroups, groupOnly, groupPins, isLoopId, loopGroup, LOOP_ID, placePins, unfoldIds, unfoldMoves } from "./group_view";
 import type { Pin } from "./group_view";
@@ -68,7 +70,6 @@ const PIN_STEP = 22;
 const PIN_H = 18;  // a pin's height: .group-pin
 // In a group's tab the outline's sides carry pins: room for their lines to turn into the blocks' ports
 const PIN_ROOM = 56;
-const pinRowsOf = (pins: { inputs: Pin[]; outputs: Pin[] } | null) => (pins ? Math.max(pins.inputs.length, pins.outputs.length) + 1 : 0);
 type GroupNode = Node<GroupFrame, "group">;
 type ShownNode = AnyNode | BoxNode | GroupNode;
 
@@ -239,12 +240,28 @@ function targetState(targets: Target[] | null): number {
   return targets.includes("real") ? 1 : targets.includes("sim") ? 2 : 0;
 }
 function TargetsToggle({ block }: { block: GraphBlock }) {
-  const now = targetState(block.targets);
-  const next = TARGET_STATES[(now + 1) % TARGET_STATES.length];
+  // A click before the file came back goes on from the one sent, so that two quick clicks are two steps
+  const [sent, setSent] = useState<{ from: string; state: number } | null>(null);
+  const fileState = targetState(block.targets);
+  const fromFile = JSON.stringify(block.targets);
+  const now = sent !== null && sent.from === fromFile ? sent.state : fileState;
+  const next = (now + 1) % TARGET_STATES.length;
+  useEffect(() => {  // an edit refused leaves the file as it was: the chip shows the file again
+    if (sent === null) return;
+    const t = setTimeout(() => setSent(null), 1500);
+    return () => clearTimeout(t);
+  }, [sent]);
+  // A block only in the world has no kind to run as on the robot: it stays in sim, and the chip says why
+  if (!block.type)
+    return <span className="targets-toggle targets-fixed" data-targets="sim" title="Only in the world: it is the world's own sensor, with no code to run on the robot">sim</span>;
   return (
     <button className={`targets-toggle nodrag targets-${now}`} data-targets={TARGET_STATES[now].label}
-            title={`${TARGET_STATES[now].title}. Click: ${next.title.toLowerCase()}`}
-            onClick={(e) => { e.stopPropagation(); host.postMessage({ type: "setTargets", node: block.id, targets: next.targets }); }}
+            title={`${TARGET_STATES[now].title}. Click: ${TARGET_STATES[next].title.toLowerCase()}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setSent({ from: fromFile, state: next });
+              host.postMessage({ type: "setTargets", node: block.id, targets: TARGET_STATES[next].targets });
+            }}
             onDoubleClick={(e) => e.stopPropagation()}>
       {TARGET_STATES[now].label}
     </button>
@@ -287,9 +304,9 @@ function Block({ id, selected, data: { block } }: NodeProps<BlockNode>) {
           {root?.last && <span className={`root-dot root-dot-${root.last}`} data-last={root.last} title={`last result: ${root.last}`} />}
           {bound && <span className="sim-mark" title="Under the sim target this block is a bridge to the world: its hardware is not opened">sim</span>}
         </div>
-        <div className="block-type">{block.type || (Object.keys(block.sim).length > 0 ? "only in the world" : "?")}{block.missing && " · not in manifest"}
-          {elsewhere && ` · only ${block.targets!.join(", ") || "in no target"}`}
-          {graph?.world && block.type && <TargetsToggle block={block} />}</div>
+        <div className="block-type"><span className="block-type-text">{block.type || (Object.keys(block.sim).length > 0 ? "only in the world" : "?")}{block.missing && " · not in manifest"}
+          {elsewhere && ` · not under ${target}`}</span>
+          {graph?.world && (block.type || Object.keys(block.sim).length > 0) && <TargetsToggle block={block} />}</div>
         {root?.running && <div className="block-running" id={`running-${block.id}`}>{root.running}</div>}
       </div>
       {Array.from({ length: rows }, (_, i) => (
@@ -388,6 +405,7 @@ function Uri({ id, data: { uri } }: NodeProps<UriNode>) {
 // line into it, a device's written input to an actuator by a line out of it (plan isaac-sim D9).
 function World({ id, data: { world } }: NodeProps<WorldNode>) {
   const target = useContext(TargetContext);
+  if (world.none) return <NoRobot world={world} />;
   if (target === "real") return <RobotHardware world={world} />;
   return <WorldSim id={id} world={world} />;
 }
@@ -400,6 +418,20 @@ function Unmounted({ world }: { world: GraphWorld }) {
          title="Each robot is a folder of the robots root, mounted read-only in the dev container; no folder is mounted by default">
       not mounted: {world.unmounted} is not in this container, so the robot's robot.yaml cannot be read{" "}
       <button id="set-robots-root" className="tool world-robot" onClick={() => host.postMessage({ type: "setRobotsRoot" })}>Set robots root…</button>
+    </div>
+  );
+}
+
+// The robot of the graph and where robots come from (plan isaac-sim D10): Add robot… (Change robot… once there is one),
+// and the robots root, the host folder mounted at /robots, which a Rebuild Container changes
+function RobotTools({ world }: { world: GraphWorld }) {
+  return (
+    <div className="world-tools">
+      <button id="add-robot" className="tool world-robot" title="The robot this graph runs on: of the running world, the robots root, or a robot.yaml"
+              onClick={() => host.postMessage({ type: "addRobot" })}>{world.none ? "Add robot…" : "Change robot…"}</button>
+      <button id="robots-root" className="tool world-robot" data-root={world.rootHost ?? ""}
+              title="The host folder of the robot repositories, mounted read-only at /robots in the dev container: click to change it (then Rebuild Container)"
+              onClick={() => host.postMessage({ type: "setRobotsRoot" })}>robots root: {world.rootHost ?? "not set"}</button>
     </div>
   );
 }
@@ -433,8 +465,22 @@ function RobotHardware({ world }: { world: GraphWorld }) {
       <div className="block-head">
         <div className="block-title"><span className="block-name">{world.robotName ?? "robot"}</span></div>
         <div className="block-type" title={world.robot}>{world.name ?? "?"}{world.robot ? ` · ${world.robot}` : " · named only"}</div>
+        <RobotTools world={world} />
       </div>
       <HardwareRows world={world} />
+    </div>
+  );
+}
+
+// No robot chosen yet: the node says so, with Add robot…; the sim target has no world to run in until then
+function NoRobot({ world }: { world: GraphWorld }) {
+  return (
+    <div className="block world world-none" data-world="">
+      <div className="block-head">
+        <div className="block-title"><span className="block-name">robot</span></div>
+        <div className="block-type">no robot yet: the sim target needs one</div>
+        <RobotTools world={world} />
+      </div>
     </div>
   );
 }
@@ -452,8 +498,7 @@ function WorldSim({ id, world }: { id: string; world: GraphWorld }) {
       <div className="block-head">
         <div className="block-title"><span className="block-name">{world.robotName ?? "world"}</span> <span className="sim-mark">sim</span></div>
         <div className="block-type" title={world.robot}>{world.name ?? (world.robot || "no robot")}{world.instance ? ` · ${world.instance}` : ""} · {world.mode}</div>
-        <button id="open-robot" className="tool world-robot" title="The robot this graph drives in the world: its robot.yaml"
-                onClick={() => host.postMessage({ type: "openRobot" })}>Open robot…</button>
+        <RobotTools world={world} />
         <div id="world-live" className="world-live">
           {failure ? <span className="tool-error">{failure}</span>
             : !live ? <span>{looking ? "looking for the running world…" : "the running world: not looked at yet"}</span>
@@ -522,6 +567,28 @@ function Box({ data }: NodeProps<BoxNode>) {
 }
 
 // The group's period, and while its box runs how late its cycles start and how many ran over; marked while that grows
+// Where the pins of a side go, down from the outline's top: each at its port's height, as the canvas measured it
+const PIN_TOP = GROUP_TITLE + 8 + PIN_H / 2;
+const PIN_ROOM_BELOW = 16;  // below the last pin (the +), so that the lines into the lowest ports have room to turn
+function pinTops(lookup: Map<string, InternalNode>, frameTop: number, pins: Pin[], side: "in" | "out"): number[] {
+  const wanted = pins.map((p) => {
+    const dot = p.port.name.indexOf(".");
+    const n = lookup.get(p.port.name.slice(0, dot));
+    const h = n?.internals.handleBounds?.[side === "in" ? "target" : "source"]?.find((x) => x.id === p.port.name.slice(dot + 1));
+    return n && h ? Math.round(n.internals.positionAbsolute.y + h.y + h.height / 2 - frameTop) : null;
+  });
+  return placePins(wanted, PIN_TOP, PIN_STEP);
+}
+// How tall the outline must be for its pins, the + of each side included; the outline's top is where groupRects puts it
+function pinNeed(lookup: Map<string, InternalNode>, members: string[], pins: { inputs: Pin[]; outputs: Pin[] } | null): number {
+  if (!pins) return 0;
+  const ys = members.flatMap((m) => { const n = lookup.get(m); return n ? [n.internals.positionAbsolute.y] : []; });
+  if (ys.length === 0) return 0;
+  const top = Math.min(...ys) - GROUP_MARGIN - GROUP_TITLE;
+  const last = (side: "in" | "out") => Math.max(PIN_TOP, ...pinTops(lookup, top, side === "in" ? pins.inputs : pins.outputs, side).map((t) => t + PIN_STEP));
+  return Math.max(last("in"), last("out")) + PIN_H / 2 + PIN_ROOM_BELOW;
+}
+
 // A side of the outline in a group's tab: a pin for each port its node shows, and one more to wire a port to.
 // Inputs come in on the left, outputs go out on the right.
 function PinSide({ id, pins, side }: { id: string; pins: Pin[]; side: "in" | "out" }) {
@@ -529,17 +596,10 @@ function PinSide({ id, pins, side }: { id: string; pins: Pin[]; side: "in" | "ou
   // pins slide along the side with them, and change places when their ports do
   const heights = useStore(useCallback((s) => {
     const frame = s.nodeLookup.get(id);
-    if (!frame) return "";
-    return pins.map((p) => {
-      const dot = p.port.name.indexOf(".");
-      const n = s.nodeLookup.get(p.port.name.slice(0, dot));
-      const h = n?.internals.handleBounds?.[side === "in" ? "target" : "source"]?.find((x) => x.id === p.port.name.slice(dot + 1));
-      return n && h ? Math.round(n.internals.positionAbsolute.y + h.y + h.height / 2 - frame.internals.positionAbsolute.y) : "";
-    }).join();
+    return frame ? pinTops(s.nodeLookup, frame.internals.positionAbsolute.y, pins, side).join() : "";
   }, [id, pins, side]));
-  const wanted = heights === "" ? pins.map(() => null) : heights.split(",").map((v) => (v === "" ? null : Number(v)));
-  const tops = placePins(wanted, GROUP_TITLE + 8 + PIN_H / 2, PIN_STEP);
-  const add = Math.max(GROUP_TITLE + 8 + PIN_H / 2, ...tops.map((t) => t + PIN_STEP));
+  const tops = heights === "" ? placePins(pins.map(() => null), PIN_TOP, PIN_STEP) : heights.split(",").map(Number);
+  const add = Math.max(PIN_TOP, ...tops.map((t) => t + PIN_STEP));
   const update = useUpdateNodeInternals();
   const key = pins.map((p) => p.port.name).join() + "|" + tops.join();
   useEffect(() => update(id), [key, id, update]);
@@ -596,7 +656,7 @@ function toPinEdges(group: string, pins: { inputs: Pin[]; outputs: Pin[] }): Edg
   const edge = (p: Pin, out: boolean): Edge => {
     const [block, port] = at(p.port.name);
     return {
-      id: PIN_EDGE + p.port.name, type: "smoothstep", className: `edge-pin${p.locked ? " edge-pin-locked" : ""}`, deletable: !p.locked,
+      id: PIN_EDGE + p.port.name, type: "ortho", className: `edge-pin${p.locked ? " edge-pin-locked" : ""}`, deletable: !p.locked,
       ...(out ? { source: block, sourceHandle: port, target: GROUP_ID + group, targetHandle: `out:${p.port.name}` }
         : { source: GROUP_ID + group, sourceHandle: `in:${p.port.name}`, target: block, targetHandle: port }),
       data: { port: p.port.name },
@@ -641,15 +701,18 @@ function GroupDetails({ group }: { group: GraphGroup }) {
 const nodeTypes = { block: Block, loop: LoopBlock, resource: Resource, uri: Uri, box: Box, group: Group, world: World };
 const edgeTypes = { ortho: OrthoEdgeView };
 
-function toNodes(graph: GraphView, target: Target): AnyNode[] {
+// The robot's node is in every graph, its robot chosen or not. group: in a group's tab it is not drawn: what joins its
+// blocks to it goes out through the pins.
+function toNodes(graph: GraphView, target: Target, group: string | null): AnyNode[] {
   return [
-    ...(graph.world && (target === "sim" || graph.world.inRobots || graph.edges.some((e) => e.source === WORLD_ID))
-      ? [{ id: WORLD_ID, type: "world", position: { x: graph.world.x, y: graph.world.y }, data: { world: graph.world }, deletable: false } as WorldNode] : []),
     ...graph.uris.map((u): UriNode => ({ id: u.id, type: "uri", position: { x: u.x, y: u.y }, data: { uri: u } })),
     ...graph.resources.map((r): ResourceNode => ({ id: r.id, type: "resource", position: { x: r.x, y: r.y }, data: { resource: r } })),
     ...graph.blocks.map((b): BlockNode | LoopNode => (b.kind === "loop"
       ? { id: b.id, type: "loop", position: { x: b.x, y: b.y }, data: { block: b } }
       : { id: b.id, type: "block", position: { x: b.x, y: b.y }, data: { block: b } })),
+    // last: the graph's own nodes come first in the page
+    ...(group === null
+      ? [{ id: WORLD_ID, type: "world", position: { x: graph.world.x, y: graph.world.y }, data: { world: graph.world }, deletable: false } as WorldNode] : []),
   ];
 }
 
@@ -661,8 +724,10 @@ type Rect = { x: number; y: number; width: number; height: number };
 
 // The frame of a box is what is in it, with a margin and its title; the file and the layout hold no place for it. A box
 // with nothing in it sits below the others.
-// side: how far a group's outline is from its blocks at the left and the right
-function boxRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = new Set(), side = GROUP_MARGIN, pinRows = 0): Map<string, Rect | null> {
+// side: how far a group's outline is from its blocks at the left and the right. lines: by box, the lines from one of its
+// nodes to another: the frame holds them too, so that a line going round its blocks is not drawn on the frame.
+function boxRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = new Set(), side = GROUP_MARGIN, pinHeight = 0,
+                  lines: Map<string, Point[][]> = new Map()): Map<string, Rect | null> {
   const out = new Map<string, Rect | null>();
   for (const box of graph.boxes) {
     const members = nodes.filter((n) => n.type !== "uri" && boxOfNode(graph, n.id) === box && !leaveOut.has(n.id));
@@ -675,7 +740,7 @@ function boxRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = ne
     let right = Math.max(...members.map((n) => n.position.x + (n.measured?.width ?? 180)));
     let bottom = Math.max(...members.map((n) => n.position.y + (n.measured?.height ?? 80)));
     // The outlines of its groups are inside it too, their titles included (§4.3 groups)
-    for (const [id, r] of groupRects(graph, nodes, leaveOut, side, pinRows)) {
+    for (const [id, r] of groupRects(graph, nodes, leaveOut, side, pinHeight)) {
       const g = graph.groups.find((x) => x.id === id);
       if (!r || !g || !g.blocks.some((b) => boxOfNode(graph, b) === box)) continue;
       left = Math.min(left, r.x);
@@ -683,13 +748,20 @@ function boxRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = ne
       right = Math.max(right, r.x + r.width);
       bottom = Math.max(bottom, r.y + r.height);
     }
+    for (const p of (lines.get(box) ?? []).flat()) {
+      left = Math.min(left, p.x);
+      top = Math.min(top, p.y);
+      right = Math.max(right, p.x);
+      bottom = Math.max(bottom, p.y);
+    }
     out.set(box, { x: left - MARGIN, y: top - MARGIN - TITLE, width: right - left + 2 * MARGIN, height: bottom - top + 2 * MARGIN + TITLE });
   }
   return out;
 }
 
-function toFrames(graph: GraphView, nodes: AnyNode[], budget: ThreadBudget | null, target: string | null, selected: Set<string>, side = GROUP_MARGIN, pinRows = 0): BoxNode[] {
-  const rects = boxRects(graph, nodes, new Set(), side, pinRows);
+function toFrames(graph: GraphView, nodes: AnyNode[], budget: ThreadBudget | null, target: string | null, selected: Set<string>, side = GROUP_MARGIN, pinHeight = 0,
+                  lines: Map<string, Point[][]> = new Map()): BoxNode[] {
+  const rects = boxRects(graph, nodes, new Set(), side, pinHeight, lines);
   const placed = [...rects.values()].filter((r): r is Rect => r !== null);
   const emptyY = placed.length > 0 ? Math.max(...placed.map((r) => r.y + r.height)) + MARGIN * 2 : 0;
   let emptyX = placed.length > 0 ? Math.min(...placed.map((r) => r.x)) : 0;
@@ -729,8 +801,8 @@ function boxAt(graph: GraphView, nodes: AnyNode[], at: { x: number; y: number },
 }
 
 // A group's outline is its blocks, with a margin and its title, as a box's frame is (§4.3 groups)
-// pinRows: in a group's tab, how many pins its taller side has, the + included: the outline holds them
-function groupRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = new Set(), side = GROUP_MARGIN, pinRows = 0): Map<string, Rect | null> {
+// pinHeight: in a group's tab, how tall its pins make it (pinNeed): the outline holds them, with room below the last
+function groupRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = new Set(), side = GROUP_MARGIN, pinHeight = 0): Map<string, Rect | null> {
   const out = new Map<string, Rect | null>();
   for (const g of graph.groups) {
     const members = nodes.filter((n) => g.blocks.includes(n.id) && !leaveOut.has(n.id));
@@ -742,15 +814,15 @@ function groupRects(graph: GraphView, nodes: AnyNode[], leaveOut: Set<string> = 
     const top = Math.min(...members.map((n) => n.position.y));
     const right = Math.max(...members.map((n) => n.position.x + (n.measured?.width ?? 180)));
     const bottom = Math.max(...members.map((n) => n.position.y + (n.measured?.height ?? 80)));
-    const height = Math.max(bottom - top + 2 * GROUP_MARGIN + GROUP_TITLE, GROUP_TITLE + 8 + pinRows * PIN_STEP + GROUP_MARGIN);
+    const height = Math.max(bottom - top + 2 * GROUP_MARGIN + GROUP_TITLE, pinHeight);
     out.set(g.id, { x: left - side, y: top - GROUP_MARGIN - GROUP_TITLE, width: right - left + 2 * side, height });
   }
   return out;
 }
 
-function toGroupFrames(graph: GraphView, nodes: AnyNode[], target: string | null, selected: Set<string>, pins: { inputs: Pin[]; outputs: Pin[] } | null = null): GroupNode[] {
+function toGroupFrames(graph: GraphView, nodes: AnyNode[], target: string | null, selected: Set<string>, pins: { inputs: Pin[]; outputs: Pin[] } | null = null, pinHeight = 0): GroupNode[] {
   const frames: GroupNode[] = [];
-  for (const [id, r] of groupRects(graph, nodes, new Set(), pins ? PIN_ROOM : GROUP_MARGIN, pinRowsOf(pins))) {
+  for (const [id, r] of groupRects(graph, nodes, new Set(), pins ? PIN_ROOM : GROUP_MARGIN, pinHeight)) {
     if (!r) continue;
     const group = graph.groups.find((g) => g.id === id)!;
     frames.push({
@@ -800,7 +872,7 @@ function toEdges(graph: GraphView, problems: ProblemIndex, dropping: Set<string>
 export const SIM_EDGE = "sim:";
 function toBindingEdges(full: GraphView, graph: GraphView, target: Target): Edge[] {
   const world = graph.world;
-  if (target !== "sim" || !world?.resources) return [];
+  if (target !== "sim" || !world.resources) return [];
   const owner = foldedInto(full);
   const out: Edge[] = [];
   for (const b of full.blocks) {
@@ -821,6 +893,25 @@ function toBindingEdges(full: GraphView, graph: GraphView, target: Target): Edge
     }
   }
   return out;
+}
+
+// The edges with the lines worked out for them (routeAll); one with none keeps the layout's
+function withRoutes(edges: Edge[], auto: Record<string, Point[]>): Edge[] {
+  return edges.map((e) => {
+    const line = auto[e.id];
+    return line ? { ...e, data: { ...e.data, route: line.map((p): [number, number] => [p.x, p.y]) } } : e;
+  });
+}
+
+// Where React Flow puts an edge's end at a handle: the middle of its outer side
+function handleEnd(n: InternalNode | undefined, type: "source" | "target", handle: string | null | undefined): Point | null {
+  const all = n?.internals.handleBounds?.[type];
+  if (!n || !all || all.length === 0) return null;
+  const h = handle ? all.find((x) => x.id === handle) : all[0];
+  if (!h) return null;
+  const p = n.internals.positionAbsolute;
+  const dx = h.position === Position.Right ? h.width : h.position === Position.Left ? 0 : h.width / 2;
+  return { x: p.x + h.x + dx, y: p.y + h.y + h.height / 2 };
 }
 
 // A new graph keeps what the canvas knows about the nodes it already has
@@ -1365,6 +1456,8 @@ function Details({ block }: { block: GraphBlock }) {
 const STATE_TEXT: Record<RunView["state"], string> = { idle: "", starting: "Starting…", running: "Running", stopping: "Stopping…" };
 
 function RunButtons({ run }: { run: RunView }) {
+  // Run says which target it runs: the one of Real | Sim, here and in the title bar
+  const target = useContext(TargetContext);
   return (
     <>
       <span id="run-state" className={`run-state run-${run.state}`}>{STATE_TEXT[run.state]}</span>
@@ -1373,13 +1466,32 @@ function RunButtons({ run }: { run: RunView }) {
         <button id="open-live" className="tool" title="Watch this run in the fw viewer: its trees and taps as they come"
                 onClick={() => host.postMessage({ type: "openLive" })}>Live</button>
       )}
+      <TargetSwitch />
       {run.canStop
         ? <button id="stop" className="tool" onClick={() => host.postMessage({ type: "stop" })}>Stop</button>
-        : <button id="run" className="tool" disabled={!run.canRun} onClick={() => host.postMessage({ type: "run" })}>Run</button>}
+        : <button id="run" className="tool" disabled={!run.canRun} data-target={target}
+                  title={target === "sim" ? "fw launch --target sim: the robot's hardware is the simulated world's"
+                    : "fw launch: on the robot, with its own hardware"}
+                  onClick={() => host.postMessage({ type: "run" })}>{`Run · ${target}`}</button>}
     </>
   );
 }
 
+// Real | Sim: the target the canvas shows and Run runs (the title bar's switch too). Sim with no robot yet has no world.
+function TargetSwitch() {
+  const target = useContext(TargetContext);
+  const none = useContext(GraphContext)?.world.none ?? true;
+  const one = (t: Target, label: string, title: string) => (
+    <button id={`target-switch-${t}`} className={`target-switch-one${target === t ? " target-on" : ""}`} aria-pressed={target === t} title={title}
+            onClick={() => target !== t && host.postMessage({ type: "setTarget", target: t })}>{label}</button>
+  );
+  return (
+    <span id="target-switch" className="target-switch" data-target={target}>
+      {one("real", "Real", "On the robot, with its own hardware")}
+      {one("sim", "Sim", none ? "In the simulated world: add the graph's robot first (the robot node's Add robot…)" : "In the simulated world, the robot's hardware the world's")}
+    </span>
+  );
+}
 
 // By the mouse, not in a corner of the canvas: there it went under the toolbar, which a run makes wider. It opens
 // toward the middle of the window, so that it is never cut by the window's edge.
@@ -1402,20 +1514,14 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
   // In a group's tab, the ports its node shows: on the outline's sides, a line to each from its port
   const pins = useMemo(() => (focus === null ? null : groupPins(full, focus, exposed)), [full, focus, exposed]);
   const pinEdges = useMemo(() => (focus === null || !pins ? [] : toPinEdges(focus, pins)), [focus, pins]);
-  const bindEdges = useMemo(() => toBindingEdges(full, graph, target), [full, graph, target]);
-  // A line drawn to a block that is now folded does not stand
-  const routes = useMemo(() => {
-    const owner = foldedInto(full);
-    if (focus !== null || owner.size === 0) return allRoutes;
-    const kept: Routes = {};
-    for (const e of full.edges) if (allRoutes[e.id] && !owner.has(e.source) && !owner.has(e.target)) kept[e.id] = allRoutes[e.id];
-    return kept;
-  }, [full, focus, allRoutes]);
+  const bindEdges = useMemo(() => (focus === null ? toBindingEdges(full, graph, target) : []), [full, graph, target, focus]);
+  // The last layout's lines: each stands while its two ends are where they were (keptRoute), a folded group's too
+  const routes = allRoutes;
   const index = useMemo(() => indexProblems(problems), [problems]);
   // As a string, so that the edges are only touched when one starts dropping, not with each second's numbers
   const droppingKey = graph.edges.filter((e) => { const l = edgeLive(graph, e, live); return l !== null && dropsOf(l) > 0; }).map((e) => e.id).join("\n");
   const dropping = useMemo(() => new Set(droppingKey ? droppingKey.split("\n") : []), [droppingKey]);
-  const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>(toNodes(graph, target));
+  const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>(toNodes(graph, target, focus));
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([...toEdges(graph, index, dropping, routes), ...pinEdges, ...bindEdges]);
   const nodePress = useNodePress();
   const [held, setHeld] = useState<Held | null>(null);
@@ -1433,6 +1539,22 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const flow = useReactFlow();
+  // Every line round the nodes (routeAll), worked out again once the nodes stand still; while one is dragged, the lines
+  // at it are drawn the simple way. A line of the last automatic layout stands while its ends do.
+  const [auto, setAuto] = useState<Record<string, Point[]>>({});
+  const autoRef = useRef(auto);
+  autoRef.current = auto;
+  const standing = useStore(useCallback((s) => {
+    let k = "";
+    for (const n of s.nodeLookup.values()) {
+      if (n.dragging) return null;
+      const p = n.internals.positionAbsolute, hb = n.internals.handleBounds;
+      const hs = [...(hb?.source ?? []), ...(hb?.target ?? [])].map((h) => Math.round(h.y)).join(".");
+      k += `${n.id}@${Math.round(p.x)},${Math.round(p.y)},${n.measured.width},${n.measured.height},${hs};`;
+    }
+    return k;
+  }, []));
+  const edgesRef = useRef<Edge[]>([]);
   const refit = useRef(false);
   const graphRef = useRef(graph);
   graphRef.current = graph;
@@ -1446,7 +1568,7 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
     lastTarget.current = target;
     refit.current = true;
   }
-  const hasWorld = graph.world !== null;  // the robot node (plan isaac-sim D10): when it comes, all of it in view
+  const hasWorld = !graph.world.none;  // the robot node (plan isaac-sim D10): when its robot comes, all of it in view
   const lastWorld = useRef(hasWorld);
   if (lastWorld.current !== hasWorld) {
     lastWorld.current = hasWorld;
@@ -1454,16 +1576,41 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
   }
 
   useEffect(() => {
-    setNodes((previous) => keepState(previous, toNodes(graph, target)));
+    setNodes((previous) => keepState(previous, toNodes(graph, target, focus)));
     setEdges((previous) => {
       const selected = new Set(previous.filter((e) => e.selected).map((e) => e.id));
-      return [...toEdges(graph, index, dropping, routes), ...pinEdges, ...bindEdges].map((e) => (selected.has(e.id) ? { ...e, selected: true } : e));
+      return withRoutes([...toEdges(graph, index, dropping, routes), ...pinEdges, ...bindEdges], autoRef.current).map((e) => (selected.has(e.id) ? { ...e, selected: true } : e));
     });
     if (refit.current) {
       refit.current = false;
       requestAnimationFrame(() => void flow.fitView(focus === null ? FIT : FIT_GROUP));
     }
   }, [graph, routes, index, dropping, pinEdges, bindEdges, target, setNodes, setEdges, flow]);
+  // The lines worked out round the nodes: only the edges change, so that the frames (and their pins) are not made again
+  useEffect(() => setEdges((previous) => withRoutes(previous, auto)), [auto, setEdges]);
+
+  edgesRef.current = edges;
+  const wiring = edges.map((e) => `${e.id}|${e.source}|${e.sourceHandle}|${e.target}|${e.targetHandle}`).join("\n");
+  useEffect(() => {
+    if (standing === null) return;
+    const frame = requestAnimationFrame(() => {
+      const wires: Wire[] = [];
+      for (const e of edgesRef.current) {
+        if (e.type !== "ortho") continue;
+        const s = handleEnd(flow.getInternalNode(e.source), "source", e.sourceHandle);
+        const t = handleEnd(flow.getInternalNode(e.target), "target", e.targetHandle);
+        if (s && t) wires.push({ id: e.id, s, t, kept: keptRoute(routes[e.id], s, t) });
+      }
+      // What lines go round: the nodes, not the frames of boxes and groups
+      const rects: RouteRect[] = flow.getNodes().flatMap((n) => {
+        const i = n.type === "box" || n.type === "group" ? undefined : flow.getInternalNode(n.id);
+        return i?.measured.width && i.measured.height
+          ? [{ x: i.internals.positionAbsolute.x, y: i.internals.positionAbsolute.y, width: i.measured.width, height: i.measured.height }] : [];
+      });
+      setAuto(routeAll(wires, rects));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [standing, wiring, routes, flow]);
 
   useEffect(() => {
     canvasMiddle = () => {
@@ -1517,8 +1664,23 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
     host.postMessage({ type: "add", item: JSON.parse(data) as PaletteItem, box: boxAt(graph, nodes, at), x: at.x, y: at.y });
   };
 
-  const frames = useMemo(() => toFrames(graph, nodes, budget, dropBox, selectedBoxes, focus === null ? GROUP_MARGIN : PIN_ROOM, pinRowsOf(pins)), [graph, nodes, budget, dropBox, selectedBoxes, focus, pins]);
-  const groupFrames = useMemo(() => toGroupFrames(graph, nodes, dropGroup, selectedGroups, pins), [graph, nodes, dropGroup, selectedGroups, pins]);
+  const pinHeight = useStore(useCallback((s) => pinNeed(s.nodeLookup, graph.blocks.map((b) => b.id), pins), [graph, pins]));
+  // The lines inside each box, once worked out round its nodes
+  // A line at a node being dragged is worked out again once it stands: till then it is not held
+  const draggedKey = nodes.filter((n) => n.dragging).map((n) => n.id).join("\n");
+  const boxLines = useMemo(() => {
+    const out = new Map<string, Point[][]>();
+    const dragged = new Set(draggedKey.split("\n"));
+    const boxOf = (id: string) => graph.blocks.find((b) => b.id === id)?.box ?? graph.resources.find((r) => r.id === id)?.box ?? null;
+    for (const e of graph.edges) {
+      const box = boxOf(e.source);
+      if (box === null || box !== boxOf(e.target) || !auto[e.id] || dragged.has(e.source) || dragged.has(e.target)) continue;
+      out.set(box, [...(out.get(box) ?? []), auto[e.id]]);
+    }
+    return out;
+  }, [graph, auto, draggedKey]);
+  const frames = useMemo(() => toFrames(graph, nodes, budget, dropBox, selectedBoxes, focus === null ? GROUP_MARGIN : PIN_ROOM, pinHeight, boxLines), [graph, nodes, budget, dropBox, selectedBoxes, focus, pinHeight, boxLines]);
+  const groupFrames = useMemo(() => toGroupFrames(graph, nodes, dropGroup, selectedGroups, pins, pinHeight), [graph, nodes, dropGroup, selectedGroups, pins, pinHeight]);
   const shown = useMemo<ShownNode[]>(() => [...frames, ...groupFrames,
     ...nodes.map((n) => (dropGroup !== null && n.id === LOOP_ID + dropGroup ? { ...n, className: "loop-target" } : n))], [frames, groupFrames, nodes, dropGroup]);
 
@@ -1750,7 +1912,8 @@ function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budg
           <button id="auto-layout" className="tool" title={focus === null ? "Place every node again, ignoring where it is now" : "Place this group's blocks again; the group stays where it is in the graph"} onClick={() => {
             setLayoutError(null);
             // A group's tab lays its outline out with its pins as ports on its sides, so that the blocks go where their lines run
-            const laying = focus === null || !pins ? autoLayout(graphRef.current, (id) => flow.getInternalNode(id), { margin: MARGIN, title: TITLE })
+            const laying = focus === null || !pins ? autoLayout(graphRef.current, (id) => flow.getInternalNode(id), { margin: MARGIN, title: TITLE },
+                  bindEdges.map((e) => ({ id: e.id, source: e.source, sourceHandle: e.sourceHandle ?? null, target: e.target, targetHandle: e.targetHandle ?? null })))
               : elkLayout([{ id: GROUP_ID + focus, members: graphRef.current.blocks.map((b) => b.id), padding: { top: GROUP_MARGIN + GROUP_TITLE + 12, side: PIN_ROOM + 12 },
                   ports: [...pins.inputs.map((p) => ({ handle: `in:${p.port.name}`, type: "source" as const, side: "WEST" as const })),
                     ...pins.outputs.map((p) => ({ handle: `out:${p.port.name}`, type: "target" as const, side: "EAST" as const }))] }],

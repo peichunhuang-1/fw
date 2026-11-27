@@ -6,12 +6,12 @@ export default {
   run: guarded('s06a', async (D) => {
     await D.skip(() => waitRemote(D));
     let f = await openGraph(D);
-    await newBlock(D, f, 'driver', 'lidar_sim');
-    await params(D, 'ekf_nav::SimParams');
+    await newBlock(D, f, 'driver', 'lidar_fake');
+    await params(D, 'ekf_nav::FakeParams');
     await port(D, 'Add an output', 'cloud', 'sensor_msgs/msg/PointCloud2');
     await answer(D, 'Done');
     await answer(D, '100ms');
-    await said(D, 'lidar_sim');
+    await said(D, 'lidar_fake');
     await newStruct(D, f, 'type', 'Correction', [['dx', 'double', '0'], ['dy', 'double', '0'], ['dyaw', 'double', '0'], ['hits', 'int', '0']]);
     await said(D, 'Correction');
     code('s6a');

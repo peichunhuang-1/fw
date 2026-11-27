@@ -29,7 +29,7 @@ fw scaffold DriveParams --kind params --field wheel_radius:double=0.1 --field tr
 
 補上範圍，內容見 [`params/drive_params.hpp`](../../examples/ekf_nav/params/drive_params.hpp)，並建立參數檔 [`config/drive.yaml`](../../examples/ekf_nav/config/drive.yaml)。
 
-輪速、送給馬達的命令與模擬的馬達控制器寫在同一個標頭裡，內容見 [`types/motors.hpp`](../../examples/ekf_nav/types/motors.hpp)：`WheelSpeeds` 是左右輪的轉速，`MotorCommand` 是轉速加上是否煞車，`Motors` 是模擬的控制器，`advance()` 讓轉速依時間常數 `tau` 跟上命令，`braked` 時停在 0。
+輪速、送給馬達的命令與假的馬達控制器寫在同一個標頭裡，內容見 [`types/motors.hpp`](../../examples/ekf_nav/types/motors.hpp)：`WheelSpeeds` 是左右輪的轉速，`MotorCommand` 是轉速加上是否煞車，`Motors` 是假的控制器，`advance()` 讓轉速依時間常數 `tau` 跟上命令，`braked` 時停在 0。
 
 ## 11.2 馬達控制器：device
 

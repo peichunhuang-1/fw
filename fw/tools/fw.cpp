@@ -457,10 +457,20 @@ std::string trees_json(const std::map<std::string, std::shared_ptr<const fw::Tre
 
 // The simulated world a graph with sim: connects to (sim-protocol.md, plan isaac-sim D9), for the editor's world
 // node: the robot's resources as its robot.yaml gives them, and the ports of each device and driver that a binding may
-// name, with their .msg form (empty: in-process). null when the graph has no sim:, or its robot.yaml did not read.
+// name, with their .msg form (empty: in-process). A graph with robots: and no sim: (nothing bound yet) has them too,
+// from its robot.yaml, for the editor's New block from the world. null when the graph has no robot, or its robot.yaml
+// did not read.
 std::string sim_json(const fw::GraphFile& gf) {
-    if (!gf.spec.sim) return "null";
-    const auto& s = *gf.spec.sim;
+    std::optional<fw::SimSpec> described;  // robots: alone: what its robot.yaml offers; the graph's sim stays unset
+    if (!gf.spec.sim && !gf.spec.robots.empty() && !gf.spec.robots[0].file.empty()) {
+        auto rf = fw::parse_robot_file(gf.spec.robots[0].file);
+        if (rf.robot) {
+            described = std::move(rf.robot);
+            if (!gf.spec.robots[0].instance.empty()) described->instance = gf.spec.robots[0].instance;
+        }
+    }
+    if (!gf.spec.sim && !described) return "null";
+    const auto& s = gf.spec.sim ? *gf.spec.sim : *described;
     std::string out = "{\"robot\":" + fw::json_string(s.robot) + ",\"name\":" + fw::json_string(s.robot_name) +
                       ",\"instance\":" + fw::json_string(s.instance) + ",\"described\":" + (s.described ? "true" : "false") + ",\"mode\":\"" +
                       (s.mode == fw::SimSpec::Mode::lockstep ? "lockstep" : "realtime") + "\",\"resources\":[";

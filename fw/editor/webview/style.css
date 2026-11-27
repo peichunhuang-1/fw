@@ -456,7 +456,7 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .group-pin-out .group-pin-name { left: 8px; }
 .group-pin-add .group-pin-name { color: var(--vscode-descriptionForeground); font-weight: 600; }
 .group-pin-locked .group-pin-name { font-style: italic; }
-.react-flow__edge.edge-pin .react-flow__edge-path { stroke: var(--vscode-terminal-ansiMagenta, #bc05bc); stroke-dasharray: 4 3; }
+/* A pin's line is a line like the others: only the outline is dashed */
 /* The simulated world (plan isaac-sim D9): its node, the lines binding ports to it, the target switch */
 .world { --kind: var(--vscode-charts-green, #388a34); min-width: 190px; border-style: double; border-width: 3px; }
 .world::before {
@@ -470,11 +470,25 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .world-note { padding: 4px 10px 8px; color: var(--vscode-descriptionForeground); font-size: 11px; max-width: 220px; }
 .world-unmounted { padding: 4px 10px 6px; font-size: 11px; max-width: 240px; border-left: 3px solid var(--vscode-editorWarning-foreground, var(--vscode-errorForeground)); }
 .world-robot { margin-top: 4px; font-size: 11px; }
+.world-tools { display: flex; flex-wrap: wrap; gap: 4px; }
+.world-tools .world-robot { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.world-none { border-style: dashed; }
+/* Real | Sim beside Run: the target it runs, one of two */
+.target-switch { display: inline-flex; border: 1px solid var(--vscode-editorWidget-border); border-radius: 3px; overflow: hidden; }
+.target-switch-one {
+  padding: 3px 8px; border: none; cursor: pointer;
+  color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground);
+}
+.target-switch-one + .target-switch-one { border-left: 1px solid var(--vscode-editorWidget-border); }
+.target-switch-one:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.target-switch-one.target-on { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
 .sim-mark {
   margin-left: 6px; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 600; vertical-align: middle;
   color: var(--vscode-badge-foreground); background: var(--vscode-charts-green, #388a34);
 }
-.block-elsewhere { opacity: 0.4; }
+/* Not in the target shown: faint and dashed, all but its targets chip, which stays as clear as any button */
+.block.block-elsewhere { border-style: dashed; }
+.block-elsewhere .block-title, .block-elsewhere .block-type-text, .block-elsewhere .port-row, .block-elsewhere .block-running { opacity: 0.4; }
 .block-bound { border-color: var(--vscode-charts-green, #388a34); }
 .react-flow__edge.edge-sim .react-flow__edge-path,
 .react-flow__edge.lit-edge-sim .react-flow__edge-path { stroke: var(--vscode-charts-green, #388a34); stroke-dasharray: 2 4; stroke-width: 2; }
@@ -501,6 +515,7 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 }
 .targets-toggle:hover { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); }
 .targets-toggle.targets-1, .targets-toggle.targets-2 { color: var(--vscode-foreground); }
+.targets-toggle.targets-fixed { cursor: default; border-style: dotted; }
 
 /* The robot's hardware (plan isaac-sim D10): one port, its entries listed below it */
 .world-hardware { border-top: 1px solid var(--vscode-panel-border, #8884); }

@@ -97,12 +97,12 @@ function targetsOf(b: unknown): Target[] | null {
   return b.targets.filter((t): t is Target => t === "real" || t === "sim");
 }
 
-// The graph's robot (robots:, plan isaac-sim D10; or the top-level sim: alone) and what fw check read of it
-function worldOf(root: Record<string, unknown>, sim: SimInfo | null, robots: RobotInfo[]): GraphWorld | null {
+// The graph's robot (robots:, plan isaac-sim D10; or the top-level sim: alone) and what fw check read of it. Every graph
+// has one, for both targets: with neither, it is a robot not chosen yet (none), and the sim target has nothing to run in.
+function worldOf(root: Record<string, unknown>, sim: SimInfo | null, robots: RobotInfo[]): GraphWorld {
   const s = isMap(root.sim) ? root.sim : null;
   const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
   const entries = isMap(root.robots) ? Object.entries(root.robots) : [];
-  if (!s && entries.length === 0) return null;
   const [rname, r] = entries.length > 0 ? entries[0] : [null, null];
   const rmap = isMap(r) ? r : {};
   const info = robots.find((x) => x.name === rname) ?? (rname === null ? robots[0] : undefined);
@@ -115,6 +115,7 @@ function worldOf(root: Record<string, unknown>, sim: SimInfo | null, robots: Rob
     resources: sim?.resources ?? null,
     robotName: rname ?? info?.name ?? null,
     inRobots: rname !== null,
+    none: rname === null && str(s?.robot) === null,
     hardware: info?.hardware ?? null,
     x: 0,
     y: 0,
@@ -280,20 +281,26 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
 
 export function positionsOf(graph: GraphView): Positions {
   const out: Positions = {};
-  for (const n of [...graph.blocks, ...graph.resources, ...graph.uris, ...(graph.world ? [graph.world] : [])]) out[n.id] = { x: n.x, y: n.y };
+  for (const n of [...graph.blocks, ...graph.resources, ...graph.uris, graph.world]) out[n.id] = { x: n.x, y: n.y };
   return out;
 }
 
-// The world node: where the layout file has it, else a column right of everything, at the top
+// The world node: where the layout file has it, else a column right of everything, at the top. No robot yet: below
+// everything, at the left, out of the way of what flows left to right (and the graph no wider for it).
 function placeWorld(graph: GraphView, layout: Positions) {
   const w = graph.world;
-  if (!w) return;
   if (layout[w.id]) {
     w.x = layout[w.id].x;
     w.y = layout[w.id].y;
     return;
   }
   const all = [...graph.blocks, ...graph.resources, ...graph.uris];
+  if (w.none) {
+    const ports = (n: object) => ("inputs" in n && "outputs" in n ? Math.max((n.inputs as unknown[]).length, (n.outputs as unknown[]).length) : 0);
+    w.x = all.length > 0 ? Math.min(...all.map((n) => n.x)) : 0;
+    w.y = all.length > 0 ? Math.max(...all.map((n) => n.y + NODE_HEAD + PORT_ROW * ports(n))) + BAND_GAP : 0;
+    return;
+  }
   w.x = all.length > 0 ? Math.max(...all.map((n) => n.x)) + COLUMN : 0;
   w.y = all.length > 0 ? Math.min(...all.map((n) => n.y)) : 0;
 }

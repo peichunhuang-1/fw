@@ -70,19 +70,13 @@
         "icon": "$(vm)"
       },
       {
-        "command": "fw.openRobot",
-        "title": "Sim…: run this graph in a simulated world too (pick its robot)",
-        "category": "fw",
-        "icon": "$(globe)"
-      },
-      {
         "command": "fw.addRobot",
-        "title": "Add robot…: the robot this graph runs on, from the robots root (/robots)",
+        "title": "Add robot… / Change robot…: the robot this graph runs on (the running world, the robots root, or a robot.yaml)",
         "category": "fw"
       },
       {
         "command": "fw.setRobotsRoot",
-        "title": "Set robots root…: the host folder of the robot repositories, mounted at /robots",
+        "title": "Set robots root…: the host folder of the robot repositories, mounted at /robots (a Rebuild Container to change it)",
         "category": "fw"
       },
       {
@@ -135,17 +129,12 @@
       "editor/title": [
         {
           "command": "fw.targetSim",
-          "when": "activeCustomEditorId == fw.graph && fw.graphWorld && fw.graphTarget != sim",
+          "when": "activeCustomEditorId == fw.graph && fw.graphTarget != sim",
           "group": "navigation@1"
         },
         {
           "command": "fw.targetReal",
-          "when": "activeCustomEditorId == fw.graph && fw.graphWorld && fw.graphTarget == sim",
-          "group": "navigation@1"
-        },
-        {
-          "command": "fw.openRobot",
-          "when": "activeCustomEditorId == fw.graph && !fw.graphWorld",
+          "when": "activeCustomEditorId == fw.graph && fw.graphTarget == sim",
           "group": "navigation@1"
         },
         {
@@ -189,15 +178,11 @@
       "commandPalette": [
         {
           "command": "fw.targetSim",
-          "when": "activeCustomEditorId == fw.graph && fw.graphWorld && fw.graphTarget != sim"
+          "when": "activeCustomEditorId == fw.graph && fw.graphTarget != sim"
         },
         {
           "command": "fw.targetReal",
-          "when": "activeCustomEditorId == fw.graph && fw.graphWorld && fw.graphTarget == sim"
-        },
-        {
-          "command": "fw.openRobot",
-          "when": "activeCustomEditorId == fw.graph && !fw.graphWorld"
+          "when": "activeCustomEditorId == fw.graph && fw.graphTarget == sim"
         },
         {
           "command": "fw.addRobot",

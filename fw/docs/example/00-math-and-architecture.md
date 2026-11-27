@@ -61,7 +61,7 @@ $\rho<1$ 時佇列穩定；$\rho>1$ 時佇列恆滿，每秒丟掉約 $\lambda-1
 
 $$n \ge \lambda\,T$$
 
-`ekf_nav` 的三個 driver 宣告了 `STREAM(n)`：imu 是 200 Hz、`STREAM(800)`，wheel 是 50 Hz、`STREAM(200)`，兩者都是 4 秒；gps 是 5 Hz、`STREAM(16)`，約 3.2 秒（[`imu_sim.cpp`](../../examples/ekf_nav/drivers/imu_sim/imu_sim.cpp)、[`wheel_sim.cpp`](../../examples/ekf_nav/drivers/wheel_sim/wheel_sim.cpp)、[`gps_sim.cpp`](../../examples/ekf_nav/drivers/gps_sim/gps_sim.cpp)）。`Ekf` 的 imu 埠另外宣告了 `MAX_WAIT(fw::unbounded)`，關閉此埠的等待時間偵測；這一路有 4 秒的緩衝可供等待。
+`ekf_nav` 的三個 driver 宣告了 `STREAM(n)`：imu 是 200 Hz、`STREAM(800)`，wheel 是 50 Hz、`STREAM(200)`，兩者都是 4 秒；gps 是 5 Hz、`STREAM(16)`，約 3.2 秒（[`imu_fake.cpp`](../../examples/ekf_nav/drivers/imu_fake/imu_fake.cpp)、[`wheel_fake.cpp`](../../examples/ekf_nav/drivers/wheel_fake/wheel_fake.cpp)、[`gps_fake.cpp`](../../examples/ekf_nav/drivers/gps_fake/gps_fake.cpp)）。`Ekf` 的 imu 埠另外宣告了 `MAX_WAIT(fw::unbounded)`，關閉此埠的等待時間偵測；這一路有 4 秒的緩衝可供等待。
 
 **`sync` 的配對。** 設各埠佇列的第一筆時間戳記為 $t_1,\dots,t_k$，這一組的**時間差**是
 
@@ -158,7 +158,7 @@ $$c=\lfloor p/r\rfloor,\qquad \text{tile}=c\gg 3=\lfloor c/8\rfloor,\qquad \text
 
 位元運算 `>> 3` 與 `& 7` 在負數上分別是向下取整與非負的餘數（二補數），所以座標跨過原點時 tile 的邊界仍是均勻的。
 
-**這個範例的規模。** 房間的牆在 ±15 m（[`lidar_sim.cpp`](../../examples/ekf_nav/drivers/lidar_sim/lidar_sim.cpp) 的 `radius + 5`），四面牆各約 20 個 tile，整張地圖約 80 個 tile、約 10 kB（推算）。整份複製也只有這麼大，因此在本範例中 COW 的效益有限。它的價值在大地圖：寫入的成本只與這一次碰到的 tile 數有關。
+**這個範例的規模。** 房間的牆在 ±15 m（[`lidar_fake.cpp`](../../examples/ekf_nav/drivers/lidar_fake/lidar_fake.cpp) 的 `radius + 5`），四面牆各約 20 個 tile，整張地圖約 80 個 tile、約 10 kB（推算）。整份複製也只有這麼大，因此在本範例中 COW 的效益有限。它的價值在大地圖：寫入的成本只與這一次碰到的 tile 數有關。
 
 **留住的 tile。** 讀取者手上的舊版本在放開之前不會被回收，所以記憶體是「目前的 tile 數」加上「被舊版本留住的 tile 數」。資源可設 `max_retained_tiles`，超過就警告（`ekf_nav` 設為 100000）。
 
@@ -180,7 +180,7 @@ $$c=\lfloor p/r\rfloor,\qquad \text{tile}=c\gg 3=\lfloor c/8\rfloor,\qquad \text
 
 $$\omega=\frac{v}{R},\quad x=R\cos\omega t,\quad y=R\sin\omega t,\quad \psi=\omega t+\frac{\pi}{2}$$
 
-四個模擬感測器皆以此真值加上雜訊：
+四個假感測器皆以此真值加上雜訊：
 
 | 感測器 | 輸出 | 雜訊 |
 |---|---|---|

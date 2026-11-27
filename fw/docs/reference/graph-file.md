@@ -68,7 +68,7 @@ behavior block（`tree:`）不可寫 `queue` 與 `max_wait`，佇列寫在樹檔
 
 ROS 邊界 block 與宣告了 `RESTART_PROCESS` 的 block 不可設定 `restart`。
 
-`input_timeout` 用於監看應該持續到達的輸入。`ekf_nav` 的現場圖為 EKF 的 GPS 輸入設定了 2 秒；模擬的 GPS 每兩分鐘中斷 3 秒，中斷時與恢復後分別記錄：
+`input_timeout` 用於監看應該持續到達的輸入。`ekf_nav` 的現場圖為 EKF 的 GPS 輸入設定了 2 秒；假的 GPS 每兩分鐘中斷 3 秒，中斷時與恢復後分別記錄：
 
 ```text
 [WARN] [est]: block 'ekf' reports degraded (input): no data on 'gps' for more than 2000.0 ms

@@ -2,11 +2,11 @@
 
 # 10. 錄製、回放與重播
 
-這一步完成後，將以 fw viewer 檢視過一次執行的錄製檔與即時資料，並以錄製的感測器資料取代模擬感測器，重新執行同一套演算法：一次依原速重播，一次作為離線評估以最快速度執行完畢。
+這一步完成後，將以 fw viewer 檢視過一次執行的錄製檔與即時資料，並以錄製的感測器資料取代假感測器，重新執行同一套演算法：一次依原速重播，一次作為離線評估以最快速度執行完畢。
 
 三個名詞的區別：**回放**是以 viewer 檢視錄製檔；**重播**是將錄製檔作為感測器，重新執行圖；**離線評估**是不等待時鐘、不遺失資料、執行完畢即結束的重播。
 
-> `gps_sim` 改送 WGS84 度數之前錄製的檔案（fix 是本地公尺，`status.service` 為 0）無法重播到這些圖：`GpsLocal` 會拒絕這種 fix，並以錯誤說明原因。請重新錄製。
+> `gps_fake` 改送 WGS84 度數之前錄製的檔案（fix 是本地公尺，`status.service` 為 0）無法重播到這些圖：`GpsLocal` 會拒絕這種 fix，並以錯誤說明原因。請重新錄製。
 
 ## 10.1 回放錄製檔
 
@@ -41,7 +41,7 @@ fw rec show <session>          # 其中的檔案與 channel
 
 ## 10.2 讀取錄製檔的 driver
 
-mcap 檔由一種特別的 driver 讀取，只需宣告埠與型別。此檔案以手寫完成；它的四個輸出與四個模擬感測器的輸出相同：
+mcap 檔由一種特別的 driver 讀取，只需宣告埠與型別。此檔案以手寫完成；它的四個輸出與四個假感測器的輸出相同：
 
 **`drivers/sense_bag/sense_bag.cpp`**
 
@@ -53,7 +53,7 @@ mcap 檔由一種特別的 driver 讀取，只需宣告埠與型別。此檔案�
 
 #include "fw/ros/mcap_driver.hpp"
 
-// The same ports, types and STREAM as the four simulated sensors
+// The same ports, types and STREAM as the four fake sensors
 FW_REGISTER_MCAP_DRIVER(sense_bag,
     OUTPUTS(("imu", sensor_msgs::msg::Imu, STREAM(800)),
             ("odom", nav_msgs::msg::Odometry, STREAM(200)),

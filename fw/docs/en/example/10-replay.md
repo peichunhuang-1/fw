@@ -2,11 +2,11 @@
 
 # 10. Recording, playback and replay
 
-After this step, you will have viewed the recording of a run and live data with fw viewer, and run the same algorithms again with the recorded sensor data replacing the simulated sensors: once as a replay at the original speed, and once as an offline evaluation that runs to completion as fast as possible.
+After this step, you will have viewed the recording of a run and live data with fw viewer, and run the same algorithms again with the recorded sensor data replacing the fake sensors: once as a replay at the original speed, and once as an offline evaluation that runs to completion as fast as possible.
 
 The three terms differ: **playback** means viewing a recording with the viewer; **replay** means running the graph again with a recording as its sensors; **offline evaluation** is a replay that does not wait for the clock, loses no data, and ends when it is done.
 
-> A recording made before `gps_sim` wrote WGS84 degrees (its fixes are local metres, with `status.service` 0) does not replay into these graphs: `GpsLocal` refuses such a fix with an error that says so. Record it again.
+> A recording made before `gps_fake` wrote WGS84 degrees (its fixes are local metres, with `status.service` 0) does not replay into these graphs: `GpsLocal` refuses such a fix with an error that says so. Record it again.
 
 ## 10.1 Playing back a recording
 
@@ -41,7 +41,7 @@ For the recording format and the other `fw rec` commands, see [Recordings](../co
 
 ## 10.2 A driver that reads recordings
 
-mcap files are read by a special kind of driver that only declares ports and types. This file is written by hand; its four outputs are the same as those of the four simulated sensors:
+mcap files are read by a special kind of driver that only declares ports and types. This file is written by hand; its four outputs are the same as those of the four fake sensors:
 
 **`drivers/sense_bag/sense_bag.cpp`**
 
@@ -53,7 +53,7 @@ mcap files are read by a special kind of driver that only declares ports and typ
 
 #include "fw/ros/mcap_driver.hpp"
 
-// The same ports, types and STREAM as the four simulated sensors
+// The same ports, types and STREAM as the four fake sensors
 FW_REGISTER_MCAP_DRIVER(sense_bag,
     OUTPUTS(("imu", sensor_msgs::msg::Imu, STREAM(800)),
             ("odom", nav_msgs::msg::Odometry, STREAM(200)),

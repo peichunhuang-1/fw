@@ -104,6 +104,8 @@ export async function answerProbe(probe: Probe): Promise<unknown> {
       return first ? getComputedStyle(first).getPropertyValue(probe.property) : null;
     case "attr":
       return first?.getAttribute(probe.name) ?? null;
+    case "attrs":
+      return Array.from(all, (e) => e.getAttribute(probe.name));
     case "rect": {
       const r = first?.getBoundingClientRect();
       return r ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
@@ -127,6 +129,15 @@ export async function answerProbe(probe: Probe): Promise<unknown> {
       if (first) press(first, 1);
       first?.dispatchEvent(new MouseEvent("click", { bubbles: true, view: window, detail: 1 }));  // an edge is SVG, with no click()
       return first !== undefined;
+    case "clickAt": {
+      if (!first) return null;
+      const at = middle(first);
+      const top = document.elementFromPoint(at.x, at.y);
+      if (!top) return null;
+      press(top, 1);
+      top.dispatchEvent(new MouseEvent("click", { bubbles: true, view: window, detail: 1, clientX: at.x, clientY: at.y }));
+      return first === top || first.contains(top) ? "itself" : `${top.tagName.toLowerCase()}.${String(top.getAttribute("class") ?? "").split(" ").join(".")}`;
+    }
     case "dblclick":  // the second press of one, a frame before the double-click
       if (first) press(first, 2);
       await frame();

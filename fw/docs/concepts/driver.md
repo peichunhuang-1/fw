@@ -12,7 +12,7 @@ void name(fw::DriverContext& ctx);
 
 `ekf_nav` 的輪速計每秒送出 50 筆里程計訊息：
 
-**`drivers/wheel_sim/wheel_sim.cpp`**
+**`drivers/wheel_fake/wheel_fake.cpp`**
 
 ```cpp
 #include <chrono>
@@ -21,11 +21,11 @@ void name(fw::DriverContext& ctx);
 
 #include "fw/fw.hpp"
 #include "drivers/truth.hpp"
-#include "params/sim_params.hpp"
+#include "params/fake_params.hpp"
 
 namespace {
-void wheel_sim(fw::DriverContext& ctx) {
-    const auto p = ctx.params<ekf_nav::SimParams>();
+void wheel_fake(fw::DriverContext& ctx) {
+    const auto p = ctx.params<ekf_nav::FakeParams>();
     fw::SystemClock clock;
     std::mt19937 rng(2);
     std::normal_distribution<double> n(0, p->noise);
@@ -44,7 +44,7 @@ void wheel_sim(fw::DriverContext& ctx) {
 }
 }  // namespace
 
-FW_REGISTER_DRIVER(wheel_sim, PARAMS(ekf_nav::SimParams), OUTPUTS(("odom", nav_msgs::msg::Odometry, STREAM(200))));
+FW_REGISTER_DRIVER(wheel_fake, PARAMS(ekf_nav::FakeParams), OUTPUTS(("odom", nav_msgs::msg::Odometry, STREAM(200))));
 ```
 
 `FW_REGISTER_DRIVER` 的第一個參數是函式名稱，同時也是 block 的註冊名稱。driver 只有輸出埠；`PARAMS(T)` 另外為它加上一個名為 `params` 的參數埠（[參數](params.md)）。每個埠以一組括號描述，外層再包一層 `OUTPUTS(...)`，兩層括號皆不可省略。
@@ -55,7 +55,7 @@ FW_REGISTER_DRIVER(wheel_sim, PARAMS(ekf_nav::SimParams), OUTPUTS(("odom", nav_m
 boxes:
   sense:
     blocks:
-      wheel: { driver: wheel_sim }
+      wheel: { driver: wheel_fake }
 edges:
   - config://sensors/wheel.yaml -> wheel.params
 ```

@@ -7,8 +7,8 @@ export default {
     await D.skip(() => waitRemote(D));
     const f = await openGraph(D);
     await layout(D, f);
-    await drop(D, f, 'wheel_sim', 'sense', 'wheel');
-    await drop(D, f, 'gps_sim', 'sense', 'gps');
+    await drop(D, f, 'wheel_fake', 'sense', 'wheel');
+    await drop(D, f, 'gps_fake', 'sense', 'gps');
     await drop(D, f, 'Ekf', 'est', 'ekf');
     await shot(D, 's04c-a-blocks');
     await layout(D, f);

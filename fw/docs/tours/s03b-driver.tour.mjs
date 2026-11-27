@@ -1,4 +1,4 @@
-// Step 3.3: New block… → driver → imu_sim; the screenshots of the port menu and of the type list
+// Step 3.3: New block… → driver → imu_fake; the screenshots of the port menu and of the type list
 import { inContainer, shot, waitRemote, guarded, openGraph, newBlock, answer, pickType, toasts, quickTitle, code } from './lib.mjs';
 const quick = (D) => D.page.locator('.quick-input-widget:visible');
 export default {
@@ -6,12 +6,12 @@ export default {
   run: guarded('s03b', async (D) => {
     await D.skip(() => waitRemote(D));
     const f = await openGraph(D, 'example.graph.yaml');
-    await newBlock(D, f, 'driver', 'imu_sim');
+    await newBlock(D, f, 'driver', 'imu_fake');
     await answer(D, 'Add parameters');
     console.log('types', (await quickTitle(D)).slice(0, 400));
-    await D.type('SimParams');
+    await D.type('FakeParams');
     await D.wait(0.8);
-    console.log('SimParams rows', (await quick(D).locator('.monaco-list-row').allInnerTexts()).map((r) => r.replace(/\n/g, ' | ')));
+    console.log('FakeParams rows', (await quick(D).locator('.monaco-list-row').allInnerTexts()).map((r) => r.replace(/\n/g, ' | ')));
     await shot(D, 's03b-params-type');
     await D.key('Enter');
     await D.wait(1.2);

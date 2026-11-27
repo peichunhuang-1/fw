@@ -361,6 +361,28 @@ export function setRobot(text: string, name: string, kind: string, robotPath: st
   return out;
 }
 
+// Change robot…: the graph's one robot is another. Its name in the graph stays (the robot:// lines name it); its kind,
+// folder and instance are the new one's. A robot of sim: robot: alone becomes a robots: entry, sim: keeping the world's
+// settings only.
+export function replaceRobot(text: string, kind: string, robotPath: string | null, instance: string | null): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const robots = pairOf(p.root, "robots");
+  const entry = isMap(robots?.value) ? (robots.value.items[0] as Pair | undefined) : undefined;
+  if (!entry) {
+    const dropped = setWorldKey(text, "robot", null);
+    if ("error" in dropped) return dropped;
+    const out = setRobot(dropped.text, instance ?? kind, kind, robotPath, instance);
+    return "error" in out ? out : setWorldKey(out.text, "instance", null);
+  }
+  if (!entry.value || !(entry.value as unknown as Located).range)
+    return { error: `robots: ${keyOf(entry)} has no value to change: change it in the text` };
+  const fields = [`kind: ${scalarText(kind, true)}`, ...(robotPath ? [`path: ${scalarText(robotPath, true)}`] : []),
+                  ...(instance ? [`instance: ${scalarText(instance, true)}`] : [])];
+  const [start, end] = (entry.value as unknown as Located).range;
+  return { text: apply(text, [[start, end, `{ ${fields.join(", ")} }`]]) };
+}
+
 // The robot the graph drives in the world: the top-level sim:'s robot
 export const setWorldRobot = (text: string, robot: string) => setWorldKey(text, "robot", robot);
 

@@ -61,7 +61,7 @@ With $\rho<1$ the queue is stable; with $\rho>1$ it stays full and drops about $
 
 $$n \ge \lambda\,T$$
 
-The three drivers of `ekf_nav` declare `STREAM(n)`: imu at 200 Hz with `STREAM(800)` and wheel at 50 Hz with `STREAM(200)`, both 4 seconds; gps at 5 Hz with `STREAM(16)`, about 3.2 seconds ([`imu_sim.cpp`](../../../examples/ekf_nav/drivers/imu_sim/imu_sim.cpp), [`wheel_sim.cpp`](../../../examples/ekf_nav/drivers/wheel_sim/wheel_sim.cpp), [`gps_sim.cpp`](../../../examples/ekf_nav/drivers/gps_sim/gps_sim.cpp)). The imu port of `Ekf` also declares `MAX_WAIT(fw::unbounded)`, turning off waiting-time detection for that port; this stream has a 4-second buffer to wait in.
+The three drivers of `ekf_nav` declare `STREAM(n)`: imu at 200 Hz with `STREAM(800)` and wheel at 50 Hz with `STREAM(200)`, both 4 seconds; gps at 5 Hz with `STREAM(16)`, about 3.2 seconds ([`imu_fake.cpp`](../../../examples/ekf_nav/drivers/imu_fake/imu_fake.cpp), [`wheel_fake.cpp`](../../../examples/ekf_nav/drivers/wheel_fake/wheel_fake.cpp), [`gps_fake.cpp`](../../../examples/ekf_nav/drivers/gps_fake/gps_fake.cpp)). The imu port of `Ekf` also declares `MAX_WAIT(fw::unbounded)`, turning off waiting-time detection for that port; this stream has a 4-second buffer to wait in.
 
 **`sync` matching.** Let the first timestamps in the ports' queues be $t_1,\dots,t_k$; the **time difference** of this set is
 
@@ -158,7 +158,7 @@ $$c=\lfloor p/r\rfloor,\qquad \text{tile}=c\gg 3=\lfloor c/8\rfloor,\qquad \text
 
 For negative numbers, the bit operations `>> 3` and `& 7` are floor division and a non-negative remainder respectively (two's complement), so tile boundaries stay uniform when coordinates cross the origin.
 
-**The scale of this example.** The room's walls are at ±15 m (`radius + 5` in [`lidar_sim.cpp`](../../../examples/ekf_nav/drivers/lidar_sim/lidar_sim.cpp)); each of the four walls takes about 20 tiles, so the whole map is about 80 tiles, about 10 kB (derived). A full copy is no larger than that, so in this example COW saves little. Its value lies in large maps: the cost of a write depends only on the number of tiles it touches.
+**The scale of this example.** The room's walls are at ±15 m (`radius + 5` in [`lidar_fake.cpp`](../../../examples/ekf_nav/drivers/lidar_fake/lidar_fake.cpp)); each of the four walls takes about 20 tiles, so the whole map is about 80 tiles, about 10 kB (derived). A full copy is no larger than that, so in this example COW saves little. Its value lies in large maps: the cost of a write depends only on the number of tiles it touches.
 
 **Retained tiles.** An old version a reader holds is not freed before it is released, so memory is "the current tiles" plus "the tiles retained by old versions". A resource can set `max_retained_tiles` to warn beyond a limit (`ekf_nav` sets 100000).
 
@@ -180,7 +180,7 @@ The robot drives at constant speed $v=1\,\text{m/s}$ on a circle of radius $R=10
 
 $$\omega=\frac{v}{R},\quad x=R\cos\omega t,\quad y=R\sin\omega t,\quad \psi=\omega t+\frac{\pi}{2}$$
 
-All four simulated sensors add noise to this ground truth:
+All four fake sensors add noise to this ground truth:
 
 | Sensor | Output | Noise |
 |---|---|---|

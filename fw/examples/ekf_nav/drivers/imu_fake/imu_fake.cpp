@@ -5,11 +5,11 @@
 
 #include "fw/fw.hpp"
 #include "drivers/truth.hpp"
-#include "params/sim_params.hpp"
+#include "params/fake_params.hpp"
 
 namespace {
-void imu_sim(fw::DriverContext& ctx) {
-    const auto p = ctx.params<ekf_nav::SimParams>();
+void imu_fake(fw::DriverContext& ctx) {
+    const auto p = ctx.params<ekf_nav::FakeParams>();
     fw::SystemClock clock;
     std::mt19937 rng(1);
     std::normal_distribution<double> n(0, p->noise);
@@ -30,4 +30,4 @@ void imu_sim(fw::DriverContext& ctx) {
 }
 }  // namespace
 
-FW_REGISTER_DRIVER(imu_sim, PARAMS(ekf_nav::SimParams), OUTPUTS(("imu", sensor_msgs::msg::Imu, STREAM(800))));
+FW_REGISTER_DRIVER(imu_fake, PARAMS(ekf_nav::FakeParams), OUTPUTS(("imu", sensor_msgs::msg::Imu, STREAM(800))));

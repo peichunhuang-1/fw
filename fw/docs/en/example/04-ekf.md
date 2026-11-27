@@ -2,32 +2,32 @@
 
 # 4. Localization: wheel speed, GPS and the EKF
 
-After this step, the graph has three simulated sensors and an EKF fusing them, and the estimated position can be seen circling with the robot.
+After this step, the graph has three fake sensors and an EKF fusing them, and the estimated position can be seen circling with the robot.
 
 The work is ordered so that what is depended on comes first: two drivers → the EKF's state type → the EKF's parameters → the EKF's status message → the EKF itself → placing them on the graph.
 
 ## 4.1 Wheel speed and GPS
 
-The two drivers are built like `imu_sim`, and they share the parameter struct `ekf_nav::SimParams`. The answers to **New block…**:
+The two drivers are built like `imu_fake`, and they share the parameter struct `ekf_nav::FakeParams`. The answers to **New block…**:
 
-| | `wheel_sim` | `gps_sim` |
+| | `wheel_fake` | `gps_fake` |
 |---|---|---|
 | Kind | `driver` | `driver` |
-| Add parameters | `ekf_nav::SimParams` | `ekf_nav::SimParams` |
+| Add parameters | `ekf_nav::FakeParams` | `ekf_nav::FakeParams` |
 | Add an output | `odom`, `nav_msgs/msg/Odometry` | `fix`, `sensor_msgs/msg/NavSatFix` |
 | Period | `20ms` | `200ms` |
 
-`ekf_nav::SimParams` is now used by the built `imu_sim`, so it is listed in the "ekf_nav" group of the list, no longer marked `(not built)`.
+`ekf_nav::FakeParams` is now used by the built `imu_fake`, so it is listed in the "ekf_nav" group of the list, no longer marked `(not built)`.
 
 ```bash
-fw scaffold wheel_sim --kind driver --input params=ekf_nav::SimParams --output odom=nav_msgs/msg/Odometry --period 20ms
-fw scaffold gps_sim --kind driver --input params=ekf_nav::SimParams --output fix=sensor_msgs/msg/NavSatFix --period 200ms
+fw scaffold wheel_fake --kind driver --input params=ekf_nav::FakeParams --output odom=nav_msgs/msg/Odometry --period 20ms
+fw scaffold gps_fake --kind driver --input params=ekf_nav::FakeParams --output fix=sensor_msgs/msg/NavSatFix --period 200ms
 ```
 
-`wheel_sim` uses `nav_msgs`, which `fw scaffold` adds to `CMakeLists.txt` and `package.xml`. The bodies are written like `imu_sim`, only sending different messages; replace the contents of the two files with the example project's versions:
+`wheel_fake` uses `nav_msgs`, which `fw scaffold` adds to `CMakeLists.txt` and `package.xml`. The bodies are written like `imu_fake`, only sending different messages; replace the contents of the two files with the example project's versions:
 
-- [`drivers/wheel_sim/wheel_sim.cpp`](../../../examples/ekf_nav/drivers/wheel_sim/wheel_sim.cpp): sends linear and angular velocity with each value; output `STREAM(200)`.
-- [`drivers/gps_sim/gps_sim.cpp`](../../../examples/ekf_nav/drivers/gps_sim/gps_sim.cpp): a fix as a real receiver gives it, WGS84 degrees of the simulated circle around the site `site_lat` / `site_lon`, with status `STATUS_FIX` and service `SERVICE_GPS` (the same formula as the simulated world's gps: [Simulation](../concepts/sim.md)). It moves `ctx.params<...>()` into the loop and re-reads it on every sample, so a saved parameter file takes effect immediately ([Hot reload](../concepts/params.md#hot-reload)); when `dropout_every` is greater than 0, it drops out for 3 seconds periodically.
+- [`drivers/wheel_fake/wheel_fake.cpp`](../../../examples/ekf_nav/drivers/wheel_fake/wheel_fake.cpp): sends linear and angular velocity with each value; output `STREAM(200)`.
+- [`drivers/gps_fake/gps_fake.cpp`](../../../examples/ekf_nav/drivers/gps_fake/gps_fake.cpp): a fix as a real receiver gives it, WGS84 degrees of the fake circle around the site `site_lat` / `site_lon`, with status `STATUS_FIX` and service `SERVICE_GPS` (the same formula as the simulated world's gps: [Simulation](../concepts/sim.md)). It moves `ctx.params<...>()` into the loop and re-reads it on every sample, so a saved parameter file takes effect immediately ([Hot reload](../concepts/params.md#hot-reload)); when `dropout_every` is greater than 0, it drops out for 3 seconds periodically.
 
 Then create two parameter files (when connecting them to the `params` ports on the canvas later, you can also generate them with **Create** and edit them):
 
@@ -59,7 +59,7 @@ fw scaffold GpsLocal --kind algorithm --class --input fix=sensor_msgs/msg/NavSat
     --input params=ekf_nav::GpsLocalParams:latest --output local=sensor_msgs/msg/NavSatFix
 ```
 
-Replace the body with [`algorithms/GpsLocal/GpsLocal.cpp`](../../../examples/ekf_nav/algorithms/GpsLocal/GpsLocal.cpp): `ON_ACTIVATE` clears the origin, the first `fixes` fixes of status `min_status` or better are averaged into it, and each later fix is sent as metres from it. A fix with `status.service` 0, as `gps_sim` wrote before it gave degrees, is refused with an error that says so. Its file:
+Replace the body with [`algorithms/GpsLocal/GpsLocal.cpp`](../../../examples/ekf_nav/algorithms/GpsLocal/GpsLocal.cpp): `ON_ACTIVATE` clears the origin, the first `fixes` fixes of status `min_status` or better are averaged into it, and each later fix is sent as metres from it. A fix with `status.service` 0, as `gps_fake` wrote before it gave degrees, is refused with an error that says so. Its file:
 
 **`config/gps_local.yaml`**
 
@@ -369,7 +369,7 @@ Save, then press **Build**.
 
 Open `graphs/nav.graph.yaml`:
 
-1. Drag `wheel_sim` and `gps_sim` into `sense` and name them `wheel` and `gps`; drag `GpsLocal` there too, named `gps_local`.
+1. Drag `wheel_fake` and `gps_fake` into `sense` and name them `wheel` and `gps`; drag `GpsLocal` there too, named `gps_local`.
 2. Drag `Ekf` to empty space outside the boxes. The interface lists the existing boxes and "New box…"; choose "New box…", enter `est`, and name the block `ekf`. If the view is zoomed in so far that there is no space outside the boxes, zoom out with the scroll wheel first.
 3. Right-click `wheel.params`, `gps.params`, `gps_local.params` and `ekf.params` → **Connect a URI...**, and connect `config://sensors/wheel.yaml`, `config://sensors/gps.yaml`, `config://gps_local.yaml` and `config://ekf.yaml` respectively. When the graph already has URIs, the interface lists them first (for connecting the same URI to a second port), with "New URI…" as the last row; these three are new, so choose "New URI…" and type them.
 4. Draw four connections: `imu.imu` → `ekf.imu`, `wheel.odom` → `ekf.odom`, `gps.fix` → `gps_local.fix`, `gps_local.local` → `ekf.gps`. When the types of the two ends differ, the port turns red and shows both types, and releasing creates no connection.
@@ -389,9 +389,9 @@ ros_distro: "humble"
 boxes:
   sense:
     blocks:
-      imu: { driver: imu_sim }
-      wheel: { driver: wheel_sim }
-      gps: { driver: gps_sim }
+      imu: { driver: imu_fake }
+      wheel: { driver: wheel_fake }
+      gps: { driver: gps_fake }
       gps_local: { algorithm: GpsLocal }
   est:
     blocks:

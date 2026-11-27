@@ -13,7 +13,7 @@
 | [0. 設計與數學](00-math-and-architecture.md) | 只有說明：資料流與資料結構的設計理由，範例演算法的數學 | |
 | [1. 準備環境](01-setup.md) | 映像與兩個 VS Code 擴充功能 | |
 | [2. 建立專案](02-project.md) | 空的專案，執行內附的範例圖 | 專案結構、建置、畫布 |
-| [3. 第一個 driver](03-first-driver.md) | 模擬 IMU，放上自己的圖 | 參數結構、driver、`New block…`、`config://` |
+| [3. 第一個 driver](03-first-driver.md) | 假 IMU，放上自己的圖 | 參數結構、driver、`New block…`、`config://` |
 | [4. 定位](04-ekf.md) | 輪速、GPS 與 EKF | 自訂型別、自訂訊息、class 形式的 algorithm、tap |
 | [5. 接上 ROS](05-ros.md) | `/nav/pose`、`/nav/status`、`/nav/reset` | ROS 邊界、分框、service |
 | [6. 光達與地圖](06-mapping.md) | 掃描校正、匹配、佔據格地圖 | 共享資源、`VIEW`、回饋 |

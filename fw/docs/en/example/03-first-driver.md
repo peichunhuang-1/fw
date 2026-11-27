@@ -1,20 +1,22 @@
 [fw documentation](../README.md) › [Example tutorial](README.md) › 3. A first driver
 
-# 3. A first driver: a simulated IMU
+# 3. A first driver: a fake IMU
 
-After this step, the project has its first block of its own: `imu_sim`, a driver simulating an IMU. Its settings, such as the sampling rate, come from a parameter file, and it runs on a graph of the project's own, `nav`.
+After this step, the project has its first block of its own: `imu_fake`, a driver faking an IMU. Its settings, such as the sampling rate, come from a parameter file, and it runs on a graph of the project's own, `nav`.
+
+This example has no real robot: `imu_fake`, `wheel_fake`, `gps_fake` and `lidar_fake` are **fake sensors** that compute a robot driving a circle in code, standing in for the robot's hardware. They belong to the real target ("on the robot"); with `--target sim` the rover's sensors in the simulated world (Isaac) take their place, see [step 12](12-sim.md).
 
 The order is: define the parameter struct first, then create the driver that uses it, and finally put it on a graph. The type list shows only types that already exist, so **what is depended on must be completed first**; every later step follows this order.
 
-## 3.1 The parameter struct SimParams
+## 3.1 The parameter struct FakeParams
 
 Open any graph (for example `graphs/example.graph.yaml`), press **New block…** at the top of the left palette, and answer as follows:
 
 | Question | Answer |
 |---|---|
 | What kind of block | `parameters` |
-| The new parameters' C++ name | `SimParams` |
-| SimParams: its fields → `Add a field` | Name `rate`, type `double`, default left empty |
+| The new parameters' C++ name | `FakeParams` |
+| FakeParams: its fields → `Add a field` | Name `rate`, type `double`, default left empty |
 | `Add a field` | `radius`, `double`, `10` |
 | `Add a field` | `speed`, `double`, `1` |
 | `Add a field` | `noise`, `double`, `0.01` |
@@ -25,21 +27,21 @@ Open any graph (for example `graphs/example.graph.yaml`), press **New block…**
 The equivalent command:
 
 ```bash
-fw scaffold SimParams --kind params --field rate:double --field radius:double=10 --field speed:double=1 \
+fw scaffold FakeParams --kind params --field rate:double --field radius:double=10 --field speed:double=1 \
     --field noise:double=0.01 --field points:int=0 --field dropout_every:double=0
 ```
 
-The interface writes `params/sim_params.hpp` and opens it:
+The interface writes `params/fake_params.hpp` and opens it:
 
 ```cpp
 #pragma once
-// SimParams: written by fw scaffold. RANGE(lo, hi), DESC("text") and GROUP are added to its FW_PARAMS by hand (fw/params.hpp).
+// FakeParams: written by fw scaffold. RANGE(lo, hi), DESC("text") and GROUP are added to its FW_PARAMS by hand (fw/params.hpp).
 
 #include "fw/fw.hpp"
 
 namespace ekf_nav {
 
-struct SimParams {
+struct FakeParams {
     double rate = 0;  // no DEFAULT: the file must give it
     double radius = 10.0;
     double speed = 1.0;
@@ -50,7 +52,7 @@ struct SimParams {
 
 }  // namespace ekf_nav
 
-FW_PARAMS(ekf_nav::SimParams,
+FW_PARAMS(ekf_nav::FakeParams,
           FIELD(rate),
           FIELD(radius, DEFAULT(10.0)),
           FIELD(speed, DEFAULT(1.0)),
@@ -61,14 +63,14 @@ FW_PARAMS(ekf_nav::SimParams,
 
 Note three points:
 
-- The struct is placed in a namespace named after the package, so its name is `ekf_nav::SimParams`. A parameter struct's type ID is this C++ name.
+- The struct is placed in a namespace named after the package, so its name is `ekf_nav::FakeParams`. A parameter struct's type ID is this C++ name.
 - `rate` was given no default, so it has no `DEFAULT`: a block using this struct must be connected to a parameter file that provides `rate`, or the graph does not pass its checks.
 - This is a header and needs no build. Once written, it is listed in the "ekf_nav (not built)" group of the type list.
 
 The interface asks only for names, types and defaults. Ranges and descriptions are added in the file; change `FW_PARAMS` to the following (comments on fields can be added as you like):
 
 ```cpp
-FW_PARAMS(ekf_nav::SimParams,
+FW_PARAMS(ekf_nav::FakeParams,
           FIELD(rate, RANGE(0.1, 2000), DESC("samples per second")),
           FIELD(radius, DEFAULT(10.0), RANGE(1, 1000)),
           FIELD(speed, DEFAULT(1.0), RANGE(0, 10)),
@@ -83,13 +85,13 @@ Values out of range are refused when the parameter file is loaded. For the compl
 
 ## 3.2 Ground truth for the simulation
 
-The four simulated sensors sample the same robot, so "where the robot is at time t" is written as a shared header. This file is unrelated to fw, and the interface does not generate it; add `truth.hpp` under `drivers/`:
+The four fake sensors sample the same robot, so "where the robot is at time t" is written as a shared header. This file is unrelated to fw, and the interface does not generate it; add `truth.hpp` under `drivers/`:
 
 **`drivers/truth.hpp`**
 
 ```cpp
 #pragma once
-// Ground truth shared by the simulated sensors: the robot drives a circle at constant speed
+// Ground truth shared by the fake sensors: the robot drives a circle at constant speed
 
 #include <cmath>
 #include <cstdint>
@@ -109,20 +111,20 @@ inline double now_s(std::int64_t ns) { return static_cast<double>(ns) * 1e-9; }
 
 `fw_add_blocks()` collects only `.cpp` files; headers can be anywhere in the project and are included with paths from the project root.
 
-## 3.3 Creating imu_sim through the questions
+## 3.3 Creating imu_fake through the questions
 
 Press **New block…** again:
 
 | Question | Answer |
 |---|---|
 | What kind of block | `driver` |
-| The new driver's name | `imu_sim` |
-| imu_sim: its ports | `Add parameters` |
-| The parameters' type (FW_PARAMS) | `ekf_nav::SimParams` (in the "ekf_nav (not built)" group of the list) |
-| imu_sim: its ports | `Add an output` |
+| The new driver's name | `imu_fake` |
+| imu_fake: its ports | `Add parameters` |
+| The parameters' type (FW_PARAMS) | `ekf_nav::FakeParams` (in the "ekf_nav (not built)" group of the list) |
+| imu_fake: its ports | `Add an output` |
 | The output's name | `imu` |
 | The type of imu | `sensor_msgs/msg/Imu` |
-| imu_sim: its ports | `Done` |
+| imu_fake: its ports | `Done` |
 | How often its loop runs (empty: 100ms) | `10ms` |
 
 The port menu and the type list look as follows. The type list is grouped by source (fw's native types, fw messages, the project's own types, ROS messages) and can be filtered by type ID or C++ name; types marked `in this box only` cannot cross process boxes:
@@ -134,22 +136,22 @@ The port menu and the type list look as follows. The type list is grouped by sou
 The equivalent command:
 
 ```bash
-fw scaffold imu_sim --kind driver --input params=ekf_nav::SimParams --output imu=sensor_msgs/msg/Imu --period 10ms
+fw scaffold imu_fake --kind driver --input params=ekf_nav::FakeParams --output imu=sensor_msgs/msg/Imu --period 10ms
 ```
 
-The interface writes `drivers/imu_sim/imu_sim.cpp` and opens it beside the canvas:
+The interface writes `drivers/imu_fake/imu_fake.cpp` and opens it beside the canvas:
 
 ```cpp
-// imu_sim: written by fw scaffold.
+// imu_fake: written by fw scaffold.
 #include <chrono>
 
 #include "fw/fw.hpp"
-#include "params/sim_params.hpp"
+#include "params/fake_params.hpp"
 #include <sensor_msgs/msg/imu.hpp>
 
 namespace {
-void imu_sim(fw::DriverContext& ctx) {
-    // Its parameters: ctx.params<ekf_nav::SimParams>()
+void imu_fake(fw::DriverContext& ctx) {
+    // Its parameters: ctx.params<ekf_nav::FakeParams>()
     // ctx.emit("imu", value, stamp);
     while (ctx.sleep_period(std::chrono::milliseconds(10))) {
         // TODO: read the source and send what it gives
@@ -157,8 +159,8 @@ void imu_sim(fw::DriverContext& ctx) {
 }
 }  // namespace
 
-FW_REGISTER_DRIVER(imu_sim,
-    PARAMS(ekf_nav::SimParams),
+FW_REGISTER_DRIVER(imu_fake,
+    PARAMS(ekf_nav::FakeParams),
     OUTPUTS(("imu", sensor_msgs::msg::Imu)));
 ```
 
@@ -177,7 +179,7 @@ It adds only what is missing and leaves existing content unchanged. The notifica
 
 ## 3.4 Writing the body
 
-The interface's work ends here, and the code's work begins. Change `drivers/imu_sim/imu_sim.cpp` to:
+The interface's work ends here, and the code's work begins. Change `drivers/imu_fake/imu_fake.cpp` to:
 
 ```cpp
 #include <chrono>
@@ -185,12 +187,12 @@ The interface's work ends here, and the code's work begins. Change `drivers/imu_
 #include <sensor_msgs/msg/imu.hpp>
 
 #include "fw/fw.hpp"
-#include "params/sim_params.hpp"
+#include "params/fake_params.hpp"
 #include "drivers/truth.hpp"
 
 namespace {
-void imu_sim(fw::DriverContext& ctx) {
-    const auto p = ctx.params<ekf_nav::SimParams>();
+void imu_fake(fw::DriverContext& ctx) {
+    const auto p = ctx.params<ekf_nav::FakeParams>();
     fw::SystemClock clock;
     std::mt19937 rng(1);
     std::normal_distribution<double> n(0, p->noise);
@@ -210,7 +212,7 @@ void imu_sim(fw::DriverContext& ctx) {
 }
 }  // namespace
 
-FW_REGISTER_DRIVER(imu_sim, PARAMS(ekf_nav::SimParams), OUTPUTS(("imu", sensor_msgs::msg::Imu, STREAM(800))));
+FW_REGISTER_DRIVER(imu_fake, PARAMS(ekf_nav::FakeParams), OUTPUTS(("imu", sensor_msgs::msg::Imu, STREAM(800))));
 ```
 
 Compared with the skeleton:
@@ -223,23 +225,23 @@ Compared with the skeleton:
 
 For writing drivers, see [Driver](../concepts/driver.md); for `STREAM`, see [Data that must not be lost](../concepts/driver.md#data-that-must-not-be-lost).
 
-After saving, press **Build** in the canvas toolbar (or run `colcon build` in a terminal). Once the build succeeds, `imu_sim` appears in the project group of the left palette.
+After saving, press **Build** in the canvas toolbar (or run `colcon build` in a terminal). Once the build succeeds, `imu_fake` appears in the project group of the left palette.
 
 ## 3.5 A graph of your own
 
 **Creating the graph file.** Run `fw: New empty graph` from the command palette and enter the name `nav`. The file is created as `graphs/nav.graph.yaml`; the extension need not be typed. The new graph has one empty box named `main`. Every operation below is written to the graph file directly, which you can view at any time by switching to text mode with the button at the top right of the canvas.
 
-**The box and the block.** Double-click the box's name and change `main` to `sense`. Drag `imu_sim` from the left palette into the box; a block named `imu_sim_1` appears on the canvas, with its name already in edit mode: type `imu` and press Enter. `imu_sim` is the **type** name given at registration, `imu` the name of this **instance**; connections always use instance names.
+**The box and the block.** Double-click the box's name and change `main` to `sense`. Drag `imu_fake` from the left palette into the box; a block named `imu_fake_1` appears on the canvas, with its name already in edit mode: type `imu` and press Enter. `imu_fake` is the **type** name given at registration, `imu` the name of this **instance**; connections always use instance names.
 
 **The parameter file.** The `params` port of `imu` is now marked red; hovering over it shows why:
 
 ```text
-parameter port 'imu.params' is not connected, and ekf_nav::SimParams has fields without DEFAULT (rate); connect a source (config://...)
+parameter port 'imu.params' is not connected, and ekf_nav::FakeParams has fields without DEFAULT (rate); connect a source (config://...)
 ```
 
 Right-click the port, choose **Connect a URI...**, and enter `config://sensors/imu.yaml`. A URI node appears at the left of the canvas, connected to the port. `config://` corresponds to the project's `config/` folder (for all prefixes, see [Files and URIs](../concepts/files.md)).
 
-The parameter file does not exist yet. Double-click the URI node, and the interface asks whether to create it from the parameter struct's defaults (`config/sensors/imu.yaml is not there yet. Write it with the defaults of ekf_nav::SimParams?`). Press **Create**: the resulting file has one line per field, with type, range and description in a trailing comment; `rate` has no default, so it is left empty and marked `required`. Change the content to:
+The parameter file does not exist yet. Double-click the URI node, and the interface asks whether to create it from the parameter struct's defaults (`config/sensors/imu.yaml is not there yet. Write it with the defaults of ekf_nav::FakeParams?`). Press **Create**: the resulting file has one line per field, with type, range and description in a trailing comment; `rate` has no default, so it is left empty and marked `required`. Change the content to:
 
 **`config/sensors/imu.yaml`**
 
@@ -258,7 +260,7 @@ ros_distro: "humble"
 boxes:
   sense:
     blocks:
-      imu: { driver: imu_sim }
+      imu: { driver: imu_fake }
 edges:
   - config://sensors/imu.yaml -> imu.params
 ```

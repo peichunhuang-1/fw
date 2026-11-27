@@ -45,7 +45,7 @@ edges:
 `;
 
 type Rect = { x: number; y: number; width: number; height: number };
-const NODES = ".react-flow__node:not(.react-flow__node-box):not(.react-flow__node-group)";
+const NODES = ".react-flow__node:not(.react-flow__node-box):not(.react-flow__node-group):not(.react-flow__node-world)";  // the graph's own: not the robot's, in every graph
 const EDGES = ".react-flow__edge:not(.edge-lit)";  // not the copies of those in focus
 const EDGE_LINES = `${EDGES} .react-flow__edge-path`;
 const frame = (box: string) => `.box-frame[data-box="${box}"]`;
@@ -123,7 +123,7 @@ suite("graph editor", () => {
     assert.equal(await session.probe({ action: "style", selector: ".react-flow__node", property: "position" }), "absolute",
       "the stylesheet applies");
     assert.ok((await session.probe({ action: "width", selector: ".block" }) as number) > 0, "nodes have a size");
-    assert.equal(await session.probe({ action: "text", selector: ".block-type" }), "fw/Not");
+    assert.equal(await session.probe({ action: "text", selector: ".block-type-text" }), "fw/Not");
 
     // Zooming goes through d3-zoom and the viewport's transform
     const transform = () => session.probe({ action: "style", selector: ".react-flow__viewport", property: "transform" });

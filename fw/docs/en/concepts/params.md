@@ -6,13 +6,13 @@ fw does not use the ROS parameter mechanism. Parameters are YAML files under `co
 
 ## Declaring a parameter struct
 
-A parameter set is a struct described with `FW_PARAMS`. Each parameter struct of `ekf_nav` has its own header, for example `SimParams`, shared by the simulated sensors:
+A parameter set is a struct described with `FW_PARAMS`. Each parameter struct of `ekf_nav` has its own header, for example `FakeParams`, shared by the fake sensors:
 
-**`params/sim_params.hpp`, `params/ekf_params.hpp`** (excerpt)
+**`params/fake_params.hpp`, `params/ekf_params.hpp`** (excerpt)
 
 ```cpp
 namespace ekf_nav {
-struct SimParams {
+struct FakeParams {
     double rate = 0;           // no DEFAULT: the file must give it
     double radius = 10;        // the robot drives a circle of this radius
     double speed = 1;          // m/s
@@ -30,7 +30,7 @@ struct EkfParams {
 };
 }  // namespace ekf_nav
 
-FW_PARAMS(ekf_nav::SimParams,
+FW_PARAMS(ekf_nav::FakeParams,
           FIELD(rate, RANGE(0.1, 2000), DESC("samples per second")),
           FIELD(radius, DEFAULT(10.0), RANGE(1, 1000)),
           FIELD(speed, DEFAULT(1.0), RANGE(0, 10)),
@@ -110,7 +110,7 @@ A driver gets the new values on its next call of `ctx.params<T>()`. The GPS of `
 
 ```cpp
 for (;;) {
-    const auto p = ctx.params<ekf_nav::SimParams>();  // re-read every sample: hot reload
+    const auto p = ctx.params<ekf_nav::FakeParams>();  // re-read every sample: hot reload
     // ...
 }
 ```

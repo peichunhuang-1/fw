@@ -29,7 +29,7 @@ fw scaffold DriveParams --kind params --field wheel_radius:double=0.1 --field tr
 
 Add the ranges, as in [`params/drive_params.hpp`](../../../examples/ekf_nav/params/drive_params.hpp), and write the parameter file [`config/drive.yaml`](../../../examples/ekf_nav/config/drive.yaml).
 
-The wheel speeds, the command sent to the motors and the simulated motor controller are in one header, [`types/motors.hpp`](../../../examples/ekf_nav/types/motors.hpp): `WheelSpeeds` is the speed of the left and right wheel, `MotorCommand` the speeds and whether to brake, and `Motors` the simulated controller, whose `advance()` lets the speeds follow the command with the time constant `tau`, and holds them at 0 while `braked`.
+The wheel speeds, the command sent to the motors and the fake motor controller are in one header, [`types/motors.hpp`](../../../examples/ekf_nav/types/motors.hpp): `WheelSpeeds` is the speed of the left and right wheel, `MotorCommand` the speeds and whether to brake, and `Motors` the fake controller, whose `advance()` lets the speeds follow the command with the time constant `tau`, and holds them at 0 while `braked`.
 
 ## 11.2 The motor controller: a device
 

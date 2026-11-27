@@ -73,8 +73,9 @@ public:
         if (!g_.sim) {
             for (const auto& b : g_.blocks)
                 if (!b.sim.empty()) return;  // the graph file reported it
-            report_.error({}, "the sim target needs the world the graph connects to: sim: { robot: <robot.yaml> } at the "
-                              "top of the graph file");
+            report_.error({}, "the sim target needs the world the graph connects to: the graph's robot, robots: <name>: "
+                              "{ kind, path } (the editor's Add robot…), or sim: { robot: <robot.yaml> }, at the top of the "
+                              "graph file");
             return;
         }
         if (!g_.sim->described) {

@@ -310,7 +310,8 @@ suite("the simulated world on the canvas", () => {
       await vscode.commands.executeCommand("fw.targetSim");
       return count(session, ".world");
     }, (n) => n > 0);
-    assert.equal(await count(session, "#target-sim, #target-real, #open-robot-tool"), 0);  // not on the canvas
+    // and on the canvas beside Run: Real | Sim, the one on Sim now
+    await until("Sim on beside Run", () => count(session, "#target-switch-sim.target-on"), (n) => n === 1);
     // imu, joints, wheels, truth/base_link: once fw check read the robot
     await until("the world's resources", () => count(session, ".world .world-row"), (n) => n === 4);
     // No world runs here: the node says so, with where it looked
@@ -363,13 +364,15 @@ suite("the simulated world on the canvas", () => {
     await until("its state", state, (v) => v === "sim");
     await session.probe({ action: "click", selector: toggle });
     await until("both again", doc, (t) => t.includes("act:    { algorithm: JsCmd }"));
-    assert.equal(await count(session, '.react-flow__node[data-id="base_link"] .targets-toggle, .react-flow__node[data-id^="base_link_"] .targets-toggle'), 0,
-      "a block only in the world has no toggle");
+    assert.equal(await count(session, '.react-flow__node[data-id^="base_link"] button.targets-toggle'), 0, "a block only in the world has no toggle");
+    assert.equal(await count(session, '.react-flow__node[data-id^="base_link"] .targets-fixed[data-targets="sim"]'), 1, "only its fixed sim chip");
 
-    // Real: no world, no bindings drawn
-    await vscode.commands.executeCommand("fw.targetReal");
-    await until("the world gone", () => count(session, ".world"), (n) => n === 0);
+    // Real, by the canvas's switch: the robot with its hardware, not the world's resources; no bindings drawn
+    await session.probe({ action: "click", selector: "#target-switch-real" });
+    await until("the world's rows gone", () => count(session, ".world .world-row"), (n) => n === 0);
+    assert.equal(await count(session, ".world-real"), 1);
     assert.equal(await count(session, ".react-flow__edge.edge-sim"), 0);
+    assert.equal(await session.probe({ action: "text", selector: "#run" }), "Run · real");
   });
 
   // The robot's hardware (plan isaac-sim D10): the robot node in the real target, its one hardware port dragged to a
@@ -417,7 +420,8 @@ boxes:
     assert.match(String(hint), /act\.cmd is sensor_msgs\/msg\/JointState, not hardware/);
     assert.equal(doc(), before);
 
-    // Add robot…: the robots root's robots, written into robots:
+    // A graph with no robot: the robot node says so. New block's block from the world picks the robot first (Add
+    // robot…: the robots root's robots, written into robots:), then one of its sensors as fw check read them.
     const second = await open(`version: 1
 ros_distro: humble
 boxes:
@@ -427,15 +431,21 @@ boxes:
 `);
     const doc2 = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === second.uri.toString())!.getText();
     second.session.robotsRoot = robots;
-    let offered: string[] = [];
+    await until("no robot yet", () => count(second.session, ".world-none #add-robot"), (n) => n === 1);
+    assert.equal(await second.session.probe({ action: "text", selector: "#add-robot" }), "Add robot…");
+    const offered: string[][] = [];
     second.session.pick = async (_title: string, choices: { value: string }[]) => {
-      offered = choices.map((c) => c.value);
+      offered.push(choices.map((c) => c.value));
       return choices[0].value as never;
     };
-    await vscode.commands.executeCommand("fw.addRobot");
+    second.session.pickKind = async (more: string[] = []) => more[0];
+    await clickWhenThere(second.session, "#new-block");
     await until("robots: in the file", doc2, (t) => t.includes(`rover: { kind: rover, path: ${path.join(robots, "rover")} }`));
-    assert.deepEqual(offered, ["rover"]);
-    await until("the robot node", () => count(second.session, ".world"), (n) => n === 1);
+    assert.deepEqual(offered[0], ["root:rover", "\0file", "\0root"]);
+    await until("the sim block", doc2, (t) => /\{ sim: \{ \w+: [\w/]+ \}, targets: \[sim\] \}/.test(t));
+    assert.ok(offered[1].includes("imu") && !offered[1].includes("wheels"), `the robot's sensors, not its actuators: ${offered[1]}`);
+    await until("the robot node", () => count(second.session, ".world-real #add-robot"), (n) => n === 1);
+    assert.equal(await second.session.probe({ action: "text", selector: "#add-robot" }), "Change robot…");
   });
 
   // The example as it is (ekf_nav's nav_live, its robot:// lines and all, no layout file): the title bar's Real | Sim,
@@ -480,8 +490,8 @@ boxes:
     await live.save();
     await until("no longer not mounted", () => count(session, "#robots-unmounted"), (n) => n === 0);
 
-    // It parsed, with its robot: so the title bar has Real | Sim, not Sim… to pick one
-    await until("Real | Sim in the title bar", () => session.offersSim, (v) => v === true);
+    // It parsed, with its robot: Real | Sim beside Run, on Real
+    await until("Real | Sim beside Run", () => count(session, "#target-switch-real.target-on"), (n) => n === 1);
     await until("its blocks", () => count(session, '.react-flow__node[data-id="ekf"]'), (n) => n === 1);
     // The robot node under the real target, its hardware as fw check read the robot.yaml
     await until("the robot node", () => count(session, ".world"), (n) => n === 1);

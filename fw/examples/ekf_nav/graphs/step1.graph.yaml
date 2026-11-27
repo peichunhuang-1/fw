@@ -3,9 +3,9 @@ ros_distro: humble
 boxes:
   sense:
     blocks:
-      imu:   { driver: imu_sim }
-      wheel: { driver: wheel_sim }
-      gps:   { driver: gps_sim }
+      imu:   { driver: imu_fake }
+      wheel: { driver: wheel_fake }
+      gps:   { driver: gps_fake }
       gps_local: { algorithm: GpsLocal }
   est:
     blocks:

@@ -36,7 +36,7 @@ If you are new to fw, read [Basic concepts](concepts/basics.md) first (about ten
 0. [Design and mathematics](example/00-math-and-architecture.md) (explanation only: the design rationale of the data flow and data structures, the mathematics of the example algorithms)
 1. [Setting up the environment](example/01-setup.md)
 2. [Creating a project and running it](example/02-project.md)
-3. [A first driver: a simulated IMU](example/03-first-driver.md)
+3. [A first driver: a fake IMU](example/03-first-driver.md)
 4. [Localization: wheel speed, GPS and the EKF](example/04-ekf.md)
 5. [Connecting to ROS: topics and services](example/05-ros.md)
 6. [Lidar and the map: shared resources](example/06-mapping.md)
