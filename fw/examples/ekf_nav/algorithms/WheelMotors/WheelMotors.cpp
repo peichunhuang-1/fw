@@ -7,14 +7,14 @@
 #include <std_msgs/msg/bool.hpp>
 
 #include "fw/fw.hpp"
-#include "params/drive_params.hpp"
+#include "params/drive_geometry.hpp"
 #include "types/motors.hpp"
 
 namespace {
 class WheelMotors {
   public:
-    void on_cmd(const ekf_nav::WheelSpeeds& cmd, const ekf_nav::DriveParams& p, fw::Optional<ekf_nav::MotorCommand>& out) {
-        out = ekf_nav::MotorCommand{{std::clamp(cmd.left, -p.max_speed, p.max_speed), std::clamp(cmd.right, -p.max_speed, p.max_speed)},
+    void on_cmd(const ekf_nav::WheelSpeeds& cmd, const ekf_nav::DriveGeometry& hw, fw::Optional<ekf_nav::MotorCommand>& out) {
+        out = ekf_nav::MotorCommand{{std::clamp(cmd.left, -hw.max_speed, hw.max_speed), std::clamp(cmd.right, -hw.max_speed, hw.max_speed)},
                                     false};
     }
     bool on_estop(const std_msgs::msg::Bool& stop) { return stop.data; }
@@ -25,9 +25,9 @@ class WheelMotors {
 }  // namespace
 
 FW_REGISTER_ALGORITHM_CLASS(WheelMotors,
-    INPUTS(("params", ekf_nav::DriveParams, latest)),
+    INPUTS(("hw", ekf_nav::DriveGeometry, latest)),
     OUTPUTS(("out", ekf_nav::MotorCommand)),
-    ON(("cmd", ekf_nav::WheelSpeeds, trigger), &WheelMotors::on_cmd, USES("params"), EMITS("out")),
+    ON(("cmd", ekf_nav::WheelSpeeds, trigger), &WheelMotors::on_cmd, USES("hw"), EMITS("out")),
     ON_EMERGENCY(("estop", std_msgs::msg::Bool, trigger), &WheelMotors::on_estop),
     SAFE_STOP(&WheelMotors::safe_stop, EMITS("out")),
     WATCHDOG("cmd", std::chrono::milliseconds(50)));

@@ -7,25 +7,37 @@ The same `nav_live.graph.yaml`, its logic unchanged, on the rover of a simulated
 ## What the graph adds
 
 ```yaml
-sim: { robot: rover }   # the name only: the world tells the boxes what the rover has
+robots:
+  rover: { kind: rover, path: /robots/rover }   # the rover's repository, under the robots root
 ...
       imu:   { driver: imu_sim, sim: { imu: imu } }
       wheel: { driver: wheel_sim, sim: { odom: odom } }
-      gps:   { driver: gps_sim, targets: [real] }   # the rover has no GPS: in the world the EKF runs without it
+      gps:   { driver: gps_sim, targets: [real] }        # on the robot: the simulated receiver
+      gps_world: { sim: { fix: gps }, targets: [sim] }    # in the world: the rover's gps
+      gps_local: { algorithm: gps_local, targets: [sim] } # ... as the EKF reads a fix
       lidar: { driver: lidar_sim, sim: { cloud: lidar } }
 ...
       wheels:  { device: WheelBus, sim: { speeds: joints, cmd: wheels } }
+      speed:   { algorithm: SpeedPid, hardware: { max_speed: max_wheel } }
+      motors:  { algorithm: WheelMotors, hardware: { max_speed: max_wheel } }
+...
+  - robot://rover/hardware -> [speed.hw, motors.hw]
+  - gps_world.fix -> gps_local.fix
+  - gps_local.local -> ekf.gps
+  - config://geo.yaml -> gps_local.origin
 ```
 
+The rover's repository must be under the robots root, as fw_sim's is: `fw robots root <the host folder of the robot repositories>`, then Rebuild Container, so that `/robots/rover/robot.yaml` is there.
+
 - Under the sim target, a driver with `sim:` is swapped for a bridge, and its data comes from the world. The EKF, the mapping and the mission are unchanged.
-- `gps` is only on the robot (`targets: [real]`). Left as it is, it would feed the EKF a made-up track that is not the world's. In the world, `ekf.gps` has no connection (`fw check` warns), so its `input_timeout` reports `ekf` degraded: "no data on 'gps' for more than 2000.0 ms". The EKF goes on with imu, wheel odometry and the lidar's corrections.
+- `gps_sim` is only on the robot (`targets: [real]`): its track is made up, not the world's. In the world, the rover's own `gps` (a real fix: WGS84 degrees) feeds the EKF through `gps_local`, which turns it into what the EKF reads, metres east and north of the world's origin (`config/geo.yaml`, which must be the world's `geo_origin`: fw_sim's `fwSim.geoOrigin`).
+- The drive loop's geometry is the rover's: `SpeedPid` and `WheelMotors` take `DriveGeometry` (wheel radius, track, top speed; [`params/drive_geometry.hpp`](../../../examples/ekf_nav/params/drive_geometry.hpp)) from `robot://rover/hardware`, and only the gains stay in `config/drive.yaml`. The rover names its top speed `max_wheel`, so both blocks map `max_speed: max_wheel`; the other two fields have the rover's names. Its 60 mm wheel radius arrives as 0.06 m. Under the sim target the values are the world's, compared with `/robots/rover/robot.yaml`.
 - `WheelBus`'s ports are `ekf_nav::WheelSpeeds` and `MotorCommand`. Both are registered as `JointState` with a TypeAdapter ([`types/wheel_speeds_ros.hpp`](../../../examples/ekf_nav/types/wheel_speeds_ros.hpp), [`types/motor_command_ros.hpp`](../../../examples/ekf_nav/types/motor_command_ros.hpp)), so they bind to the rover's `joints` and `wheels`. `SpeedPid` and `WheelMotors` run as they are, and the world's rover drives. Each adapter was first written by `fw scaffold ekf_nav/WheelSpeeds --kind adapter --to sensor_msgs/msg/JointState` (the editor's **Write a TypeAdapter…** on the refused binding does the same), then filled in:
   - The joints are `fl, fr, rl, rr`, the rover's. A TypeAdapter cannot read the graph's parameters, so they are constants in the adapter.
   - Left goes to `fl` and `rl`, right to `fr` and `rr`. Read back, each side is the mean of its two wheels.
   - A brake is velocity 0 on all four.
   - A `JointState` that lacks one of the joints throws. It is not delivered, and is counted as `malformed`.
-- `config/drive.yaml` gives `SpeedPid` its wheel radius and track (0.1 m, 0.5 m). The rover's are 0.06 m and 0.34 m, so under the sim target it drives at about 0.6 of the commanded speed. The speed loop on the wheels is closed either way. To drive it to scale, change those two values.
-- With only the robot's name, `fw check` can only check the port names; the resources and their types are checked when a box connects to the world. To check offline, give `robot:` the path to the rover's `robot.yaml`.
+- With the robot's `path`, `fw check` checks the bindings, the hardware and its units without a world, for both targets.
 
 ## Running
 

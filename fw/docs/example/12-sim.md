@@ -7,25 +7,37 @@
 ## 圖上加了什麼
 
 ```yaml
-sim: { robot: rover }   # 只寫名字：rover 有哪些感測器，由世界告訴框
+robots:
+  rover: { kind: rover, path: /robots/rover }   # rover 的 repo，在 robot 根目錄下
 ...
       imu:   { driver: imu_sim, sim: { imu: imu } }
       wheel: { driver: wheel_sim, sim: { odom: odom } }
-      gps:   { driver: gps_sim, targets: [real] }   # rover 沒有 GPS：在世界裡 EKF 不用 GPS
+      gps:   { driver: gps_sim, targets: [real] }        # 機器人上：模擬的接收器
+      gps_world: { sim: { fix: gps }, targets: [sim] }    # 世界裡：rover 的 gps
+      gps_local: { algorithm: gps_local, targets: [sim] } # ……換成 EKF 讀的格式
       lidar: { driver: lidar_sim, sim: { cloud: lidar } }
 ...
       wheels:  { device: WheelBus, sim: { speeds: joints, cmd: wheels } }
+      speed:   { algorithm: SpeedPid, hardware: { max_speed: max_wheel } }
+      motors:  { algorithm: WheelMotors, hardware: { max_speed: max_wheel } }
+...
+  - robot://rover/hardware -> [speed.hw, motors.hw]
+  - gps_world.fix -> gps_local.fix
+  - gps_local.local -> ekf.gps
+  - config://geo.yaml -> gps_local.origin
 ```
 
+rover 的 repo 必須在 robot 根目錄下，和 fw_sim 的一樣：執行 `fw robots root <主機上放 robot repo 的資料夾>`，再 Rebuild Container，讓 `/robots/rover/robot.yaml` 存在。
+
 - 綁了 `sim:` 的 driver 在 sim target 下換成 bridge，資料改由世界送來；EKF、建圖、任務都不變。
-- `gps` 只在機器人上執行（`targets: [real]`）。照原樣執行的話，它會餵給 EKF 一條和世界無關的軌跡。在世界裡 `ekf.gps` 沒有連線（`fw check` 會警告），所以 `input_timeout` 會把 `ekf` 回報為 degraded：「no data on 'gps' for more than 2000.0 ms」。EKF 照常用 imu、輪速里程計與 lidar 的修正估計。
+- `gps_sim` 只在機器人上執行（`targets: [real]`）：它的軌跡是編出來的，不是世界的。在世界裡，rover 自己的 `gps`（真正的 fix：WGS84 度數）經過 `gps_local` 送進 EKF；`gps_local` 把它換成 EKF 讀的格式，也就是距離世界原點往東、往北各幾公尺（`config/geo.yaml`，必須等於世界的 `geo_origin`，即 fw_sim 的 `fwSim.geoOrigin`）。
+- 控制迴圈的幾何參數是 rover 的：`SpeedPid` 與 `WheelMotors` 從 `robot://rover/hardware` 取得 `DriveGeometry`（輪半徑、輪距、最高轉速；[`params/drive_geometry.hpp`](../../examples/ekf_nav/params/drive_geometry.hpp)），`config/drive.yaml` 只留下增益。rover 把最高轉速叫做 `max_wheel`，所以兩個 block 都對應 `max_speed: max_wheel`；另外兩個欄位與 rover 同名。rover 的輪半徑 60 mm 送進來是 0.06 m。sim target 下這些值是世界送的，並與 `/robots/rover/robot.yaml` 比對。
 - `WheelBus` 的埠是 `ekf_nav::WheelSpeeds` 與 `MotorCommand`。兩者都用 TypeAdapter 註冊成 `JointState`（[`types/wheel_speeds_ros.hpp`](../../examples/ekf_nav/types/wheel_speeds_ros.hpp)、[`types/motor_command_ros.hpp`](../../examples/ekf_nav/types/motor_command_ros.hpp)），所以能綁到 rover 的 `joints` 與 `wheels`。`SpeedPid` 與 `WheelMotors` 照原樣執行，世界裡的 rover 會動。這兩個 adapter 先用 `fw scaffold ekf_nav/WheelSpeeds --kind adapter --to sensor_msgs/msg/JointState` 產生（綁定被拒時，編輯器的 **Write a TypeAdapter…** 也做同樣的事），再補上內容：
   - 關節是 rover 的 `fl, fr, rl, rr`。TypeAdapter 讀不到圖的參數，所以寫成 adapter 裡的常數。
   - 左輪對應 `fl` 與 `rl`，右輪對應 `fr` 與 `rr`；讀回時，每一側取兩輪的平均。
   - 煞車就是四輪速度都為 0。
   - 缺任何一個關節的 `JointState` 會拋出例外：這筆訊息不會送進來，並計為 `malformed`。
-- `config/drive.yaml` 給 `SpeedPid` 的輪半徑與輪距是 0.1 m、0.5 m，而 rover 是 0.06 m、0.34 m，所以在 sim target 下車速大約只有指令的 0.6。輪速的回授迴圈不受影響。想讓速度符合指令，改這兩個值即可。
-- 只寫機器人名字時，`fw check` 只能檢查埠的名稱；資源和型別要等框連上世界時才檢查。想離線檢查，就把 `robot:` 改成 rover 的 `robot.yaml` 路徑。
+- 有機器人的 `path` 時，`fw check` 不需要世界就能檢查兩個 target 的綁定、硬體參數與單位。
 
 ## 執行
 

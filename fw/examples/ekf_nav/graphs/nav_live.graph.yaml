@@ -1,7 +1,8 @@
 version: 1
 ros_distro: humble
 cores: 10
-sim: { robot: rover }   # the world says what the rover has (fw launch --target sim)
+robots:
+  rover: { kind: rover, path: /robots/rover }   # the rover's repository, under the robots root (fw robots root)
 boxes:
   sense:
     workers: 1
@@ -9,7 +10,9 @@ boxes:
     blocks:
       imu:   { driver: imu_sim, sim: { imu: imu } }
       wheel: { driver: wheel_sim, sim: { odom: odom } }
-      gps:   { driver: gps_sim, targets: [real] }  # the rover has no GPS: in the world the EKF runs without it
+      gps:   { driver: gps_sim, targets: [real] }        # on the robot: the simulated receiver
+      gps_world: { sim: { fix: gps }, targets: [sim] }    # in the world: the rover's gps (NavSatFix, degrees)
+      gps_local: { algorithm: gps_local, targets: [sim] } # ... as the EKF reads a fix: metres from the origin
       lidar: { driver: lidar_sim, sim: { cloud: lidar } }
   est:
     workers: 3
@@ -44,8 +47,8 @@ boxes:
       # In the world WheelBus is the rover's wheels: its speeds are read from joints, its commands go to wheels
       # (WheelSpeeds and MotorCommand cross as sensor_msgs/JointState: types/*_ros.hpp)
       wheels:  { device: WheelBus, sim: { speeds: joints, cmd: wheels } }
-      speed:   { algorithm: SpeedPid }
-      motors:  { algorithm: WheelMotors }
+      speed:   { algorithm: SpeedPid, hardware: { max_speed: max_wheel } }   # the rover calls it max_wheel
+      motors:  { algorithm: WheelMotors, hardware: { max_speed: max_wheel } }
       estop:   { ros: estop_in, topics: { stop: /nav/estop } }
   io:
     workers: 1
@@ -62,11 +65,15 @@ edges:
   - config://keyframe.yaml      -> [kfr.params, pg.params]
   - config://mission.yaml       -> bat.params
   - config://chaos.yaml         -> chaos.params
-  - config://drive.yaml         -> [wheels.params, speed.params, motors.params]
+  - config://drive.yaml         -> [wheels.params, speed.params]
+  - robot://rover/hardware      -> [speed.hw, motors.hw]   # the rover's wheel radius, track and top speed
   - state://last_pose           -> ekf.last
   - imu.imu       -> ekf.imu
   - wheel.odom    -> ekf.odom
   - gps.fix       -> ekf.gps
+  - gps_world.fix -> gps_local.fix
+  - gps_local.local -> ekf.gps
+  - config://geo.yaml -> gps_local.origin
   - lidar.cloud   -> deskew.cloud
   - ekf.state     -> [deskew.pose, kfr.state, tfm.state]
   - ekf.pose      -> [ros.pose, mission.pose, state://last_pose, out://traj/live-{start}.mcap]

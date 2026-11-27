@@ -4,6 +4,8 @@
 
 After this step, the mission's velocity command `/nav/cmd_vel` is not only published to ROS: it becomes the speeds of the two wheels and reaches the motors. Reading back the wheel speeds, computing and sending the command run one after the other every 10 ms, with the jitter measured; when commands stop or `/nav/estop` says so, the motors stop by themselves.
 
+> In the example as it is now, `wheel_radius`, `track` and `max_speed` are no longer `DriveParams`: step 12 moves them to the robot's hardware ([12. In a simulated world](12-sim.md)). This step shows how the loop was first built.
+
 This step uses three things not used before:
 
 - a **device**: a block that stands for a hardware connection, the only code that calls the hardware. Here it is the motor controller `WheelBus`: it reads back the wheel speeds and is written the commands

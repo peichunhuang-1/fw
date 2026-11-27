@@ -7,6 +7,7 @@
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <sensor_msgs/msg/laser_scan.hpp>
+#include <sensor_msgs/msg/nav_sat_fix.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 
 #include "fw/register.hpp"
@@ -33,6 +34,7 @@ const bool added = [] {
     add<sensor_msgs::msg::LaserScan>();
     add<sensor_msgs::msg::JointState>();
     add<nav_msgs::msg::Odometry>();
+    add<sensor_msgs::msg::NavSatFix>();  // gps
     return true;
 }();
 
