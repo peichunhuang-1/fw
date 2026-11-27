@@ -82,8 +82,8 @@ truth: [base_link]                 # 可以取得 ground truth 的 link
 ```
 - **A**：讀這份檔案，在 Isaac 裡放機器人並建好 OmniGraph。
 - **fw 編輯器**：用 open file 讀這份檔案，列出可以綁定的感測器。
-- **硬體參數 `hardware:`**（D10，**待使用者同意**）：robot.yaml 加一段由機器人作者命名的硬體參數，每項有值、單位、說明（例子見 D10）。值可以是數字、bool、字串或數字的 list；數字一定要有單位（單位表見 D10），數字的 list 整串共用一個單位；bool 與字串不能有單位。數字照 YAML 的解析傳遞（`340` 是整數、`0.06` 是浮點數），fw 不依賴這個差別。沒有 `hardware:` 與 `hardware: {}` 相同。fw_sim 匯入時與 `fw check` 都驗證：缺單位、多了單位、不認得的單位、型別不對都是錯誤。
-- **robot repo 的位置**（D10，待同意）：所有 robot repo 放在主機的同一個根目錄下（例如 `~/robots/rover`、`~/robots/franka`）。fw 的 dev container 與 fw_sim 都把這個根目錄唯讀掛在 `/robots`，兩邊看到同一個路徑（`/robots/rover/robot.yaml`）。fw 不會寫入 robot repo。
+- **硬體參數 `hardware:`**（D10，使用者同意）：robot.yaml 加一段由機器人作者命名的硬體參數，每項有值、單位、說明（例子見 D10）。值可以是數字、bool、字串或數字的 list；數字一定要有單位（單位表見 D10），數字的 list 整串共用一個單位；bool 與字串不能有單位。數字照 YAML 的解析傳遞（`340` 是整數、`0.06` 是浮點數），fw 不依賴這個差別。沒有 `hardware:` 與 `hardware: {}` 相同。fw_sim 匯入時與 `fw check` 都驗證：缺單位、多了單位、不認得的單位、型別不對都是錯誤。
+- **robot repo 的位置**（D10，使用者同意）：所有 robot repo 放在主機的同一個根目錄下（例如 `~/robots/rover`、`~/robots/franka`）。fw 的 dev container 與 fw_sim 都把這個根目錄唯讀掛在 `/robots`，兩邊看到同一個路徑（`/robots/rover/robot.yaml`）。fw 不會寫入 robot repo。
 
 ### D3. namespace 與多台機器人
 - A 匯入機器人時替每個**實例**取一個 namespace（`r1`、`r2`），同一份 `robot.yaml` 可以有多個實例。A 會持續發布 `/fw_sim/world`（latched JSON），內容是每個實例的 namespace、它用的 robot.yaml、各感測器的 topic，以及 `proto` 版本。
@@ -115,7 +115,7 @@ boxes:
 - 被抽換的 block，它的每個輸出與每個 trigger 輸入（寫通道）都必須綁定，否則是錯誤並列出沒綁的埠（2026-11-26 改：原本只給 note，但模擬時悄悄沒有回授很容易出錯）。latest 輸入（參數）bridge 不使用，接到它們的連線在 sim 下拿掉。
 - `targets: [sim]` 表示只在 sim 存在。這種 block 沒有原本的 block 可抄埠，所以它的埠就是 `sim:` 的鍵，型別取世界資源的 msg 型別（例如 `nav_msgs/msg/Odometry`）。target 不符時，block 和它的連線都不載入。
 - 頂層的 `sim.robot` 是 robot.yaml 的路徑，離線時（`fw check`、編輯器）用它檢查綁定；線上時以 `/fw_sim/world` 為準。
-- **頂層 `robots:`**（D10，待同意）：圖跑在哪些機器人上，兩個 target 共用（例子與欄位見 D10）。有 `robots:` 時，`sim:` 只寫世界的設定（`mode`）。原本的 `sim: { robot, instance }` 照舊可用，等同於只有一台的 `robots:`。
+- **頂層 `robots:`**（D10，使用者同意）：圖跑在哪些機器人上，兩個 target 共用（例子與欄位見 D10）。有 `robots:` 時，`sim:` 只寫世界的設定（`mode`）。原本的 `sim: { robot, instance }` 照舊可用，等同於只有一台的 `robots:`。
 
 **型別：用 TypeAdapter 轉換**
 - bridge 在世界那一端用的是該埠型別的 `.msg` 形式（`TypeInfo::wire`）。埠型別本身就是 msg，或用 `FW_REGISTER_TYPE(T, id, Msg)` 加 `rclcpp::TypeAdapter<T, Msg>` 對應到 msg，都可以。
@@ -207,17 +207,17 @@ lossless 現有的實作不改；兩者共用新的 step barrier。
 
   任何一項不符就報錯，並說明原因，例如「A 的世界沒開、ROS_DOMAIN_ID 不同、實例 r2 不存在（現有 r1）」。現有的 `check_clock`（`container.cpp:4893`）在 sim target 下改成啟動錯誤。
 - ROS 版本固定 Humble：Isaac 必須用內建的 Humble 函式庫，這點寫進 hello 檢查。
-- **硬體參數**（D10，待同意）：`/fw_sim/world` 的每個 instance 多帶 `hardware`（照 robot.yaml 的 `hardware:` 原樣，不換算；沒有時欄位不存在，與 `{}` 相同）與 `robot_dir`（世界實際讀取 robot.yaml 的資料夾，在 `/robots` 之下）。協定 minor 版本加一，欄位是新增的，舊的一方忽略它。sim target 的硬體值取自這裡；圖的機器人也有 `path` 時兩邊逐項比對，值或單位不同就是啟動錯誤（列出哪一項、兩邊各是什麼）。一個世界不能有同名機器人的兩份不同 checkout（fw_sim 匯入時拒絕）。
+- **硬體參數**（D10，使用者同意）：`/fw_sim/world` 的每個 instance 多帶 `hardware`（照 robot.yaml 的 `hardware:` 原樣，不換算；沒有時欄位不存在，與 `{}` 相同）與 `robot_dir`（世界實際讀取 robot.yaml 的資料夾，在 `/robots` 之下）。協定 minor 版本加一，欄位是新增的，舊的一方忽略它。sim target 的硬體值取自這裡；圖的機器人也有 `path` 時兩邊逐項比對，值或單位不同就是啟動錯誤（列出哪一項、兩邊各是什麼）。一個世界不能有同名機器人的兩份不同 checkout（fw_sim 匯入時拒絕）。
 
 ### D9. 編輯器（依照 memory：新功能要有編輯器的建立流程）
 - **world 節點**：頂層 `sim:` 在畫布上是一個 world 節點，列出世界廣告的感測器與致動器。線上時讀 `/fw_sim/world`，離線時讀 `sim.robot` 指的 robot.yaml。節點上有 **Open robot…**（選 robot.yaml）與 instance 的下拉選單。
 - **target 切換**：圖的分頁標題列加 real / sim 切換。切到 sim 時，有 `sim:` 的 block 標上 sim 記號，並畫出從它的埠到 world 節點資源的綁定線；`targets: [sim]` 的 block 只在 sim 顯示（在 real 上淡色）。
 - **綁定**：在 sim 下從 block 的埠拖到 world 節點的資源，就寫入 `sim:`；種類、方向或型別不符時不能放下，並說明原因（例如缺 TypeAdapter）。block 詳情面板也有 **Sim binding** 一欄可以挑。
 - **New block** 可以從 world 節點的一個資源直接建立 `targets: [sim]` 的 block（例如 ground truth）。
-- **robot 節點**（D10，待同意，第 1b 階段）：world 節點改為 **robot 節點**，兩個 target 下都在畫布上，有一個 **hardware** 輸出埠與機器人的資源（只在 sim 下可綁定）。從 hardware 埠拖到 block 的 FW_HARDWARE 輸入就寫入那條連線；對不上的欄位列在線的提示裡（對應先在 YAML 寫，表單在第 2 階段）。**Add robot…** 列出 `/robots/*/robot.yaml`；**Set robots root…** 把主機的根目錄寫進 devcontainer.json 並提議 Rebuild；**New block → from the world** 會一併寫入 `robots:`。
+- **robot 節點**（D10，使用者同意，第 1b 階段）：world 節點改為 **robot 節點**，兩個 target 下都在畫布上，有一個 **hardware** 輸出埠與機器人的資源（只在 sim 下可綁定）。從 hardware 埠拖到 block 的 FW_HARDWARE 輸入就寫入那條連線；對不上的欄位列在線的提示裡（對應先在 YAML 寫，表單在第 2 階段）。**Add robot…** 列出 `/robots/*/robot.yaml`；**Set robots root…** 把主機的根目錄寫進 devcontainer.json 並提議 Rebuild；**New block → from the world** 會一併寫入 `robots:`。
 - **block 存在於哪個 target**（2026-11-27 使用者同意）：有頂層 `sim:` 的圖裡，block 的型別列上有一個切換鈕，點一下依序換成 Both → Real only → Sim only → Both，並寫入（或拿掉）它的 `targets:`。只存在於世界、沒有種類的 block 不顯示這個鈕。
 
-### D10. 硬體參數由機器人定義，fw 只接收（**草案，待使用者同意**，2026-11-27 第三版）
+### D10. 硬體參數由機器人定義，fw 只接收（**使用者 2026-11-27 同意**，第三版；第 1a 階段實作中）
 原則：硬體屬於機器人，不屬於 fw 的演算法。值只寫在 robot repo 的 robot.yaml（D2），fw 從那裡接收；fw 這一端寫硬體值的路都要擋掉。
 
 **整包接，不是一項一項接。** 機器人的全部硬體參數是一個整體（robot 節點的 hardware 埠）；block 用一個 FW_HARDWARE 結構的輸入整包接收。結構的每個欄位由 fw 在載入時從機器人的項目填入。
