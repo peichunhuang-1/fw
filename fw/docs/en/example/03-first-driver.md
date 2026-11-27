@@ -192,6 +192,7 @@ The interface's work ends here, and the code's work begins. Change `drivers/imu_
 
 ```cpp
 #include <chrono>
+#include <cmath>
 
 #include <sensor_msgs/msg/imu.hpp>
 
@@ -215,7 +216,8 @@ void imu_fake(fw::DriverContext& ctx) {
         s.angular_velocity.z = tr.w + n(rng);
         s.linear_acceleration.y = tr.v * tr.w + n(rng);
         s.linear_acceleration.z = 9.81;
-        s.orientation.w = 1;
+        s.orientation.z = std::sin(tr.yaw / 2);  // the heading, as an IMU with a compass gives it (the world's does too)
+        s.orientation.w = std::cos(tr.yaw / 2);
         ctx.emit("imu", std::move(s), stamp);
     }
 }
@@ -229,6 +231,7 @@ Compared with the skeleton:
 - `ctx.params<...>()` gets the parameters; the loop period is now determined by the parameter `rate`.
 - `ctx.sleep_period()` waits until the next period is due and returns `false` when the box is stopping, which ends the loop. Every fixed-rate driver is written this way. It waits for "the time the previous wake-up was due plus one period", so the work of each iteration does not lower the rate.
 - In Docker Desktop (macOS, Windows), the rate is correct but the timing of each value is not: its Linux kernel has no high-resolution timer, and each wake-up is 0.5–2 ms late. Measured at 200 Hz, the interval between consecutive values ranges from 3.3 to 7.3 ms (median 5.0 ms); at 1000 Hz, from 0.75 to 1.35 ms. ROS 2 timers and `rclcpp::WallRate` measure the same numbers in the same container, so this is not something the framework can improve; native Linux has no such limitation.
+- `orientation` is the robot's heading at the moment (an IMU with a compass gives it, as the simulated world's does): step 4's EKF takes its initial heading from the first IMU message's orientation.
 - `ctx.emit(port, data, timestamp)` sends one value.
 - The output gains `STREAM(800)`: downstream must not lose a single value, with a buffer of 800 values. The questions do not cover this; change the registration macro directly.
 

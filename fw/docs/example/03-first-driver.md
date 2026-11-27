@@ -192,6 +192,7 @@ fw scaffold: package.xml: added <depend>sensor_msgs</depend>
 
 ```cpp
 #include <chrono>
+#include <cmath>
 
 #include <sensor_msgs/msg/imu.hpp>
 
@@ -215,7 +216,8 @@ void imu_fake(fw::DriverContext& ctx) {
         s.angular_velocity.z = tr.w + n(rng);
         s.linear_acceleration.y = tr.v * tr.w + n(rng);
         s.linear_acceleration.z = 9.81;
-        s.orientation.w = 1;
+        s.orientation.z = std::sin(tr.yaw / 2);  // the heading, as an IMU with a compass gives it (the world's does too)
+        s.orientation.w = std::cos(tr.yaw / 2);
         ctx.emit("imu", std::move(s), stamp);
     }
 }
@@ -229,6 +231,7 @@ FW_REGISTER_DRIVER(imu_fake, PARAMS(ekf_nav::FakeParams), OUTPUTS(("imu", sensor
 - `ctx.params<...>()` 取得參數；迴圈的週期改由參數的 `rate` 決定。
 - `ctx.sleep_period()` 等到下一個週期的時刻，在框要停止時回傳 `false`，迴圈因此結束。固定頻率的 driver 都寫成這個形式。它等待的是「上一次應醒來的時刻加一個週期」，因此每一輪的工作時間不會降低頻率。
 - 在 Docker Desktop（macOS、Windows）裡，頻率正確，但每一筆的時刻不準：它的 Linux 核心沒有高解析度計時器，每次醒來會晚 0.5–2 ms。實測 200 Hz 時相鄰兩筆的間隔在 3.3–7.3 ms 之間（中位數 5.0 ms），1000 Hz 時在 0.75–1.35 ms 之間。ROS 2 的 timer 與 `rclcpp::WallRate` 在同一個容器裡量到的數字相同，因此這不是框架能改善的問題；在原生的 Linux 上沒有這個限制。
+- `orientation` 是機器人此刻的航向（有電子羅盤的 IMU 會給，模擬世界的 IMU 也給）：第 4 步的 EKF 以第一筆 IMU 的 orientation 決定初始航向。
 - `ctx.emit(埠, 資料, 時間戳記)` 送出一筆資料。
 - 輸出加上 `STREAM(800)`：下游每一筆都不能遺失，緩衝 800 筆。問答不包含此項，直接修改註冊巨集。
 
