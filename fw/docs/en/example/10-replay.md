@@ -6,6 +6,8 @@ After this step, you will have viewed the recording of a run and live data with 
 
 The three terms differ: **playback** means viewing a recording with the viewer; **replay** means running the graph again with a recording as its sensors; **offline evaluation** is a replay that does not wait for the clock, loses no data, and ends when it is done.
 
+> A recording made before `gps_sim` wrote WGS84 degrees (its fixes are local metres, with `status.service` 0) does not replay into these graphs: `GpsLocal` refuses such a fix with an error that says so. Record it again.
+
 ## 10.1 Playing back a recording
 
 The graph of the previous step sets `tap_record: true` and `taps:`, so every run leaves a **session** in `out/runs/`. **fw recordings** below the Explorer is the entry point of fw viewer; it lists each session, and under **Live** the graphs currently running.
@@ -80,7 +82,7 @@ lossless: true
 The blocks need no changes; replaying only takes another graph. Copy `graphs/nav.graph.yaml` to `graphs/nav_replay.graph.yaml`, then change it:
 
 1. Add `use_sim_time: true` at the top level: the clock follows the time in the recording.
-2. Remove the whole `sense` box and its four `config://sensors/...` connections.
+2. Move `gps_local` from the `sense` box to `est` (the recording has the receiver's WGS84 fixes; `GpsLocal` still turns them into metres). Then remove the whole `sense` box and its four `config://sensors/...` connections.
 3. Add the driver that reads the recording to the `est` box, specifying the channel in the file for each port:
 
    ```yaml
@@ -94,11 +96,11 @@ The blocks need no changes; replaying only takes another graph. Copy `graphs/nav
      - config://play.yaml -> bag.params
      - bag.imu   -> ekf.imu
      - bag.odom  -> ekf.odom
-     - bag.fix   -> ekf.gps
+     - bag.fix   -> gps_local.fix
      - bag.cloud -> deskew.cloud
    ```
 
-5. A replay must not touch the live state: remove the blocks `reset` and `chaos` with their connections, the two connections of `state://last_pose`, the `input_timeout` of `ekf` and the `on_crash` of `mission`; change the `store` of `graph` to `data://graph/replay.txt` and the `out://` file name to `traj/replay-{start}.mcap`; keep only `ekf.status` and the trace of `mission` in `taps:`.
+5. A replay must not touch the live state: remove the blocks `reset` and `chaos` with their connections, the connection to `state://last_pose`, the `input_timeout` of `ekf` and the `on_crash` of `mission`; change the `store` of `graph` to `data://graph/replay.txt` and the `out://` file name to `traj/replay-{start}.mcap`; keep only `ekf.status` and the trace of `mission` in `taps:`.
 
 The finished file is [`graphs/nav_replay.graph.yaml`](../../../examples/ekf_nav/graphs/nav_replay.graph.yaml). These changes can also be made on the canvas: remove blocks, drag `sense_bag` in from the palette, and redraw the connections.
 

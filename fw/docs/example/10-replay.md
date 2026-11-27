@@ -6,6 +6,8 @@
 
 三個名詞的區別：**回放**是以 viewer 檢視錄製檔；**重播**是將錄製檔作為感測器，重新執行圖；**離線評估**是不等待時鐘、不遺失資料、執行完畢即結束的重播。
 
+> `gps_sim` 改送 WGS84 度數之前錄製的檔案（fix 是本地公尺，`status.service` 為 0）無法重播到這些圖：`GpsLocal` 會拒絕這種 fix，並以錯誤說明原因。請重新錄製。
+
 ## 10.1 回放錄製檔
 
 上一步的圖設定了 `tap_record: true` 與 `taps:`，因此每次執行都會在 `out/runs/` 留下一個 **session**。檔案總管下方的 **fw recordings** 是 fw viewer 的入口，列出每個 session，以及 **Live** 底下目前執行中的圖。
@@ -80,7 +82,7 @@ lossless: true
 block 不需要任何修改；重播只需更換一張圖。將 `graphs/nav.graph.yaml` 複製為 `graphs/nav_replay.graph.yaml`，再修改：
 
 1. 最上層加上 `use_sim_time: true`：時鐘跟隨錄製檔中的時間。
-2. 刪除整個 `sense` 框，以及它的四條 `config://sensors/...` 連線。
+2. 把 `gps_local` 從 `sense` 框移到 `est`（錄製檔裡是接收器的 WGS84 fix，仍由 `GpsLocal` 換成公尺）。然後刪除整個 `sense` 框，以及它的四條 `config://sensors/...` 連線。
 3. 在 `est` 框加入讀取錄製檔的 driver，並指定每個埠對應檔案中的哪個 channel：
 
    ```yaml
@@ -94,11 +96,11 @@ block 不需要任何修改；重播只需更換一張圖。將 `graphs/nav.grap
      - config://play.yaml -> bag.params
      - bag.imu   -> ekf.imu
      - bag.odom  -> ekf.odom
-     - bag.fix   -> ekf.gps
+     - bag.fix   -> gps_local.fix
      - bag.cloud -> deskew.cloud
    ```
 
-5. 重播不應改動現場的狀態：刪除 `reset`、`chaos` 兩個 block 與它們的連線、`state://last_pose` 的兩條連線、`ekf` 的 `input_timeout`、`mission` 的 `on_crash`；將 `graph` 的 `store` 改為 `data://graph/replay.txt`，`out://` 的檔名改為 `traj/replay-{start}.mcap`；`taps:` 只留 `ekf.status` 與 `mission` 的 trace。
+5. 重播不應改動現場的狀態：刪除 `reset`、`chaos` 兩個 block 與它們的連線、到 `state://last_pose` 的連線、`ekf` 的 `input_timeout`、`mission` 的 `on_crash`；將 `graph` 的 `store` 改為 `data://graph/replay.txt`，`out://` 的檔名改為 `traj/replay-{start}.mcap`；`taps:` 只留 `ekf.status` 與 `mission` 的 trace。
 
 完成的檔案是 [`graphs/nav_replay.graph.yaml`](../../examples/ekf_nav/graphs/nav_replay.graph.yaml)。這些修改也可以在畫布上進行：刪除 block、從面板拖入 `sense_bag`、重新拉線。
 

@@ -27,7 +27,7 @@ fw scaffold gps_sim --kind driver --input params=ekf_nav::SimParams --output fix
 `wheel_sim` 用到 `nav_msgs`，`fw scaffold` 會替 `CMakeLists.txt` 與 `package.xml` 補上它。本體的寫法與 `imu_sim` 相同，只是送出的訊息不同；將兩個檔案的內容替換為範例專案的版本：
 
 - [`drivers/wheel_sim/wheel_sim.cpp`](../../examples/ekf_nav/drivers/wheel_sim/wheel_sim.cpp)：每筆送出線速度與角速度，輸出 `STREAM(200)`。
-- [`drivers/gps_sim/gps_sim.cpp`](../../examples/ekf_nav/drivers/gps_sim/gps_sim.cpp)：把 `ctx.params<...>()` 移進迴圈，每次取樣都重新讀取，所以參數檔存檔後立即生效（[熱更新](../concepts/params.md#熱更新)）；`dropout_every` 大於 0 時定期中斷 3 秒。
+- [`drivers/gps_sim/gps_sim.cpp`](../../examples/ekf_nav/drivers/gps_sim/gps_sim.cpp)：送出真正接收器會給的 fix，即模擬圓周在站點 `site_lat` / `site_lon` 附近的 WGS84 度數，狀態為 `STATUS_FIX`、服務為 `SERVICE_GPS`（公式與模擬世界的 gps 相同：[模擬](../concepts/sim.md)）。它把 `ctx.params<...>()` 移進迴圈，每次取樣都重新讀取，所以參數檔存檔後立即生效（[熱更新](../concepts/params.md#熱更新)）；`dropout_every` 大於 0 時定期中斷 3 秒。
 
 再建立兩個參數檔（之後在畫布上接到 `params` 埠時，也可以用 **Create** 產生再修改）：
 
@@ -42,6 +42,30 @@ rate: 50
 ```yaml
 rate: 5
 dropout_every: 120   # a 3 s outage every 2 minutes
+```
+
+### 把 GPS 換成本地公尺：GpsLocal
+
+EKF 以公尺計算，fix 卻是度數。`GpsLocal` 把每筆 fix 換成相對於本地原點往東（放在 `latitude`）、往北（放在 `longitude`）的公尺數。原點不在任何地方設定：它是最初幾筆 fix 的平均，每次框啟動時重新找；找到之前它不送任何東西。
+
+| 問題 | 回答 |
+|---|---|
+| What kind of block | `parameters`，名稱 `GpsLocalParams`：`fixes`（`int`，`5`）、`min_status`（`int`，`0`） |
+| What kind of block | `algorithm`、class，名稱 `GpsLocal`：輸入 `fix`（`sensor_msgs/msg/NavSatFix`，trigger）、輸出 `local`（`sensor_msgs/msg/NavSatFix`）、參數 `ekf_nav::GpsLocalParams` |
+
+```bash
+fw scaffold GpsLocalParams --kind params --field fixes:int=5 --field min_status:int=0
+fw scaffold GpsLocal --kind algorithm --class --input fix=sensor_msgs/msg/NavSatFix:trigger \
+    --input params=ekf_nav::GpsLocalParams:latest --output local=sensor_msgs/msg/NavSatFix
+```
+
+把內容換成 [`algorithms/GpsLocal/GpsLocal.cpp`](../../examples/ekf_nav/algorithms/GpsLocal/GpsLocal.cpp)：`ON_ACTIVATE` 清掉原點，最初 `fixes` 筆狀態不低於 `min_status` 的 fix 平均成原點，之後的每筆 fix 都換成相對於它的公尺數。`status.service` 為 0 的 fix（`gps_sim` 改送度數之前就是這樣）會被拒絕，並以錯誤說明原因。它的參數檔：
+
+**`config/gps_local.yaml`**
+
+```yaml
+fixes: 5
+min_status: 0
 ```
 
 ## 4.2 狀態型別 EkfState
@@ -247,11 +271,18 @@ using geometry_msgs::msg::PoseWithCovarianceStamped;
 
 class Ekf {
   public:
-    void on_configure() {
-        s_.x = 10;  // where the simulated robot starts
-        s_.yaw = M_PI / 2;
+    void on_activate() {  // every start: the local origin, heading as the first IMU message says
+        s_ = ekf_nav::EkfState{};
+        last_t_ = 0;
+        have_yaw_ = false;
+        gps_ = 0;
     }
     void on_imu(fw::Msg<sensor_msgs::msg::Imu> m, const ekf_nav::EkfParams& p) {
+        if (!have_yaw_) {
+            const auto& q = m->orientation;
+            s_.yaw = std::atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z));
+            have_yaw_ = true;
+        }
         const double t = static_cast<double>(m.stamp().ns) * 1e-9;
         if (last_t_ > 0 && t > last_t_) {
             const double dt = std::min(t - last_t_, 0.1);
@@ -302,6 +333,7 @@ class Ekf {
   private:
     ekf_nav::EkfState s_;
     double last_t_ = 0;
+    bool have_yaw_ = false;
     std::uint64_t gps_ = 0;
 };
 }  // namespace
@@ -309,7 +341,7 @@ class Ekf {
 FW_REGISTER_ALGORITHM_CLASS(Ekf,
     INPUTS(("params", ekf_nav::EkfParams, latest)),
     OUTPUTS(("state", ekf_nav::EkfState), ("pose", PoseWithCovarianceStamped), ("status", EkfStatus)),
-    ON_CONFIGURE(&Ekf::on_configure),
+    ON_ACTIVATE(&Ekf::on_activate),
     ON(("imu", sensor_msgs::msg::Imu, trigger), &Ekf::on_imu, USES("params"), MAX_WAIT(fw::unbounded)),
     ON(("odom", nav_msgs::msg::Odometry, trigger), &Ekf::on_odom, USES("params")),
     ON(("gps", sensor_msgs::msg::NavSatFix, trigger, QUEUE(16, drop_oldest)), &Ekf::on_gps, USES("params")),
@@ -322,7 +354,7 @@ FW_REGISTER_ALGORITHM_CLASS(Ekf,
 |---|---|
 | 三個 `ON` 去掉 `EMITS`，處理函式也去掉輸出的參數 | [多個處理函式](../concepts/algorithm-class.md#多個處理函式) |
 | `ON_PERIOD(20ms, ...)`：定時送出三個輸出 | [ON_PERIOD](../concepts/algorithm-class.md#on_period) |
-| `ON_CONFIGURE`：啟動時設定初始狀態 | [生命週期回呼與資料結束](../concepts/algorithm-class.md#生命週期回呼與資料結束) |
+| `ON_ACTIVATE`：每次啟動（在模擬世界裡也包括世界重來時）設定初始狀態，即本地原點 | [生命週期回呼與資料結束](../concepts/algorithm-class.md#生命週期回呼與資料結束) |
 | `on_imu` 的參數改為 `fw::Msg<T>`，以讀取時間戳記 | [參數的順序與形式](../concepts/algorithm-function.md#參數的順序與形式) |
 | `gps` 的 `QUEUE(16, drop_oldest)` | [佇列](../concepts/algorithm-function.md#佇列) |
 | `imu` 的 `MAX_WAIT(fw::unbounded)` | [等待時間的偵測](../concepts/algorithm-class.md#等待時間的偵測) |
@@ -337,13 +369,13 @@ FW_REGISTER_ALGORITHM_CLASS(Ekf,
 
 開啟 `graphs/nav.graph.yaml`：
 
-1. 把 `wheel_sim` 與 `gps_sim` 拖進 `sense`，命名為 `wheel` 與 `gps`。
+1. 把 `wheel_sim` 與 `gps_sim` 拖進 `sense`，命名為 `wheel` 與 `gps`；`GpsLocal` 也拖進去，命名為 `gps_local`。
 2. 把 `Ekf` 拖到框外的空白處。介面列出既有的框與「New box…」；選「New box…」並輸入 `est`，block 命名為 `ekf`。畫面放大而找不到框外的空白處時，先以滾輪縮小。
-3. 在 `wheel.params`、`gps.params`、`ekf.params` 上按右鍵 → **Connect a URI...**，分別接上 `config://sensors/wheel.yaml`、`config://sensors/gps.yaml`、`config://ekf.yaml`。圖上已經有 URI 時，介面先列出它們（用於將同一個 URI 接到第二個埠）與最後一列「New URI…」；這三個都是新的，選「New URI…」再輸入。
-4. 拉三條線：`imu.imu` → `ekf.imu`、`wheel.odom` → `ekf.odom`、`gps.fix` → `ekf.gps`。兩端的型別不同時，埠變成紅色並顯示兩邊的型別，放開後不會建立連線。
+3. 在 `wheel.params`、`gps.params`、`gps_local.params`、`ekf.params` 上按右鍵 → **Connect a URI...**，分別接上 `config://sensors/wheel.yaml`、`config://sensors/gps.yaml`、`config://gps_local.yaml`、`config://ekf.yaml`。圖上已經有 URI 時，介面先列出它們（用於將同一個 URI 接到第二個埠）與最後一列「New URI…」；這三個都是新的，選「New URI…」再輸入。
+4. 拉四條線：`imu.imu` → `ekf.imu`、`wheel.odom` → `ekf.odom`、`gps.fix` → `gps_local.fix`、`gps_local.local` → `ekf.gps`。兩端的型別不同時，埠變成紅色並顯示兩邊的型別，放開後不會建立連線。
 5. 按 **Auto layout**。
 
-三條連線跨越行程框，畫成虛線：資料在此處序列化後經由 ROS 2 傳遞。三個感測器的輸出都是 `.msg` 型別，因此可以跨框。
+從 `sense` 到 `est` 的連線跨越行程框，畫成虛線：資料在此處序列化後經由 ROS 2 傳遞。三個感測器的輸出都是 `.msg` 型別，因此可以跨框。
 
 ![這一步完成後的畫布：左上是四個參數檔的 URI 節點，虛線是跨框的連線](../img/ui-canvas-stage4.png)
 
@@ -360,6 +392,7 @@ boxes:
       imu: { driver: imu_sim }
       wheel: { driver: wheel_sim }
       gps: { driver: gps_sim }
+      gps_local: { algorithm: GpsLocal }
   est:
     blocks:
       ekf: { algorithm: Ekf }
@@ -367,10 +400,12 @@ edges:
   - config://sensors/imu.yaml -> imu.params
   - config://sensors/wheel.yaml -> wheel.params
   - config://sensors/gps.yaml -> gps.params
+  - config://gps_local.yaml -> gps_local.params
   - config://ekf.yaml -> ekf.params
   - imu.imu -> ekf.imu
   - wheel.odom -> ekf.odom
-  - gps.fix -> ekf.gps
+  - gps.fix -> gps_local.fix
+  - gps_local.local -> ekf.gps
 ```
 
 ## 確認
@@ -391,7 +426,7 @@ corrections: 0
 ---
 ```
 
-`x`、`y` 落在半徑 10 的圓上，並隨時間前進。不使用畫布時，在圖檔末尾加上下列兩行後再 `fw launch`，效果相同：
+`x`、`y` 落在半徑 10 的圓上，並隨時間前進。本地座標從機器人最初幾筆 fix 的位置（圓的最東點）開始，所以圓心大約在 $(-10, 0)$。不使用畫布時，在圖檔末尾加上下列兩行後再 `fw launch`，效果相同：
 
 ```yaml
 taps:

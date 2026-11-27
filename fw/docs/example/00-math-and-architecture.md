@@ -186,7 +186,7 @@ $$\omega=\frac{v}{R},\quad x=R\cos\omega t,\quad y=R\sin\omega t,\quad \psi=\ome
 |---|---|---|
 | imu | 角速度 $\omega+n$（與離心加速度 $v\omega+n$，EKF 沒有用到） | $n\sim\mathcal N(0,0.01^2)$ |
 | wheel | 線速度 $v(1+n)$ | 乘性，$n\sim\mathcal N(0,0.01^2)$ |
-| gps | $(x,y)+n$ | $n\sim\mathcal N(0,0.5^2)$（雜訊參數的 50 倍） |
+| gps | $(x,y)+n$ 在站點 `site_lat` / `site_lon` 附近的 WGS84 fix（`GpsLocal` 再換回相對於最初幾筆 fix 的公尺） | $n\sim\mathcal N(0,0.5^2)$（雜訊參數的 50 倍） |
 | lidar | 3000 條射線，到方形房間牆面的距離 $+n$ | $n\sim\mathcal N(0,0.01^2)$ |
 
 光達射線的距離是射線與牆的交點：方向 $(d_x,d_y)$ 的射線從 $(x,y)$ 出發，打到 $x=\pm W$ 的牆需要 $(\pm W-x)/d_x$，取四面牆中最近的正值，其中 $W=R+5=15\,\text{m}$。
@@ -279,7 +279,7 @@ Fallback
 | `Ekf` 預測 | 共變異數取對角，丟掉 $F$ 的非對角項 | $P^-=FPF^\top+Q$，$F$ 含航向對位置的耦合 |
 | `Ekf` 輪速更新 | 借用 $P_{xx}$ 當速度的增益，不更新 $P$ | 把 $v$ 放進狀態與共變異數，一般的卡爾曼更新 |
 | `Ekf` 修正 | 固定增益 `corr_gain`，不動 $P$ | 把匹配結果當量測，附上它的共變異數，做卡爾曼更新 |
-| `gps_sim` | 緯度、經度欄位直接放公尺座標 | 經緯度轉成局部座標 |
+| `GpsLocal` | 以最初幾筆 fix 的平均為中心的等距圓柱投影，地球取半徑 6378137 m 的球 | WGS84 橢球上的局部 ENU 座標 |
 | `scan_deskew` | 整圈掃描一個位姿，只做座標轉換 | 依各點的取樣時間內插位姿，補償掃描期間的移動 |
 | `grid_update` | 計次數，沒有射線穿過的空格更新 | 對數勝算，沿射線更新空格 |
 | `scan_match` | 只算 $\xi=0$ 的分數，修正量恆為 0 | 在 $\xi$ 附近搜尋或以梯度求最大值 |

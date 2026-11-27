@@ -1,4 +1,5 @@
 #include <chrono>
+#include <cmath>
 
 #include <sensor_msgs/msg/nav_sat_fix.hpp>
 
@@ -7,7 +8,9 @@
 #include "params/sim_params.hpp"
 
 namespace {
-// Local metric coordinates carried in latitude / longitude (a simulator shortcut)
+// A WGS84 fix of the simulated circle, as a receiver gives it (and as fw_sim's gps does): x east and y north of the
+// site, R = 6378137, lat = site_lat + deg(y / R), lon = site_lon + deg(x / (R cos site_lat)). GpsLocal turns it into
+// the EKF's local metres.
 void gps_sim(fw::DriverContext& ctx) {
     fw::SystemClock clock;
     std::mt19937 rng(3);
@@ -23,8 +26,12 @@ void gps_sim(fw::DriverContext& ctx) {
         const auto tr = ekf_nav::truth_at(t, p->radius, p->speed);
         sensor_msgs::msg::NavSatFix f;
         f.header.frame_id = "gps";
-        f.latitude = tr.x + n(rng);
-        f.longitude = tr.y + n(rng);
+        constexpr double kR = 6378137.0, kDeg = 3.14159265358979323846 / 180.0;
+        const double x = tr.x + n(rng), y = tr.y + n(rng);
+        f.latitude = p->site_lat + y / kR / kDeg;
+        f.longitude = p->site_lon + x / (kR * std::cos(p->site_lat * kDeg)) / kDeg;
+        f.status.status = sensor_msgs::msg::NavSatStatus::STATUS_FIX;
+        f.status.service = sensor_msgs::msg::NavSatStatus::SERVICE_GPS;
         f.position_covariance[0] = f.position_covariance[4] = 1.0;
         ctx.emit("fix", std::move(f), stamp);
     }

@@ -12,7 +12,7 @@ boxes:
       wheel: { driver: wheel_sim, sim: { odom: odom } }
       gps:   { driver: gps_sim, targets: [real] }        # on the robot: the simulated receiver
       gps_world: { sim: { fix: gps }, targets: [sim] }    # in the world: the rover's gps (NavSatFix, degrees)
-      gps_local: { algorithm: GpsLocal, targets: [sim] }  # ... as the EKF reads a fix: metres from where its first fixes were
+      gps_local: { algorithm: GpsLocal }                  # a fix as the EKF reads one: metres from where the first fixes were
       lidar: { driver: lidar_sim, sim: { cloud: lidar } }
   est:
     workers: 3
@@ -67,11 +67,10 @@ edges:
   - config://chaos.yaml         -> chaos.params
   - config://drive.yaml         -> [wheels.params, speed.params]
   - robot://rover/hardware      -> [speed.hw, motors.hw]   # the rover's wheel radius, track and top speed
-  - state://last_pose           -> ekf.last
   - imu.imu       -> ekf.imu
   - wheel.odom    -> ekf.odom
-  - gps.fix       -> ekf.gps          # on the robot: gps_sim gives local metres already
-  - gps_world.fix -> gps_local.fix    # in the world: a WGS84 fix
+  - gps.fix       -> gps_local.fix    # on the robot: its receiver (WGS84)
+  - gps_world.fix -> gps_local.fix    # in the world: the rover's gps (WGS84)
   - gps_local.local -> ekf.gps
   - config://gps_local.yaml -> gps_local.params
   - lidar.cloud   -> deskew.cloud

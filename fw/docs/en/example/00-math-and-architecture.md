@@ -186,7 +186,7 @@ All four simulated sensors add noise to this ground truth:
 |---|---|---|
 | imu | Angular velocity $\omega+n$ (and the centripetal acceleration $v\omega+n$, which the EKF does not use) | $n\sim\mathcal N(0,0.01^2)$ |
 | wheel | Linear velocity $v(1+n)$ | Multiplicative, $n\sim\mathcal N(0,0.01^2)$ |
-| gps | $(x,y)+n$ | $n\sim\mathcal N(0,0.5^2)$ (50 times the noise parameter) |
+| gps | A WGS84 fix of $(x,y)+n$ around the site `site_lat` / `site_lon` (`GpsLocal` turns it back into metres from the first fixes) | $n\sim\mathcal N(0,0.5^2)$ (50 times the noise parameter) |
 | lidar | 3000 rays, the distance to the walls of a square room $+n$ | $n\sim\mathcal N(0,0.01^2)$ |
 
 A lidar ray's distance is the intersection of the ray with a wall: a ray in direction $(d_x,d_y)$ from $(x,y)$ reaches the wall $x=\pm W$ after $(\pm W-x)/d_x$, taking the nearest positive value of the four walls, where $W=R+5=15\,\text{m}$.
@@ -279,7 +279,7 @@ The point of `ekf_nav` is to demonstrate the framework, not the best algorithms.
 | `Ekf` prediction | A diagonal covariance, dropping the off-diagonal terms of $F$ | $P^-=FPF^\top+Q$, with $F$ including the coupling of heading into position |
 | `Ekf` wheel update | Borrows $P_{xx}$ as the velocity gain and does not update $P$ | Put $v$ in the state and covariance, with an ordinary Kalman update |
 | `Ekf` correction | A fixed gain `corr_gain`, leaving $P$ unchanged | Treat the matching result as a measurement with its covariance, with a Kalman update |
-| `gps_sim` | Puts metric coordinates directly in the latitude and longitude fields | Convert latitude and longitude into local coordinates |
+| `GpsLocal` | An equirectangular projection about the mean of the first fixes, on a sphere of radius 6378137 m | A local ENU frame on the WGS84 ellipsoid |
 | `scan_deskew` | One pose per scan, coordinate transformation only | Interpolate the pose by each point's sampling time, compensating for motion during the scan |
 | `grid_update` | Counts hits, without updating free cells traversed by rays | Log-odds, updating free cells along the rays |
 | `scan_match` | Computes only the score at $\xi=0$; the correction is always 0 | Search around $\xi$, or maximize with gradients |

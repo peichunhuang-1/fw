@@ -10,6 +10,7 @@ boxes:
     blocks:
       bag: { driver: sense_bag, file: bags://drive.mcap,
              topics: { imu: /fw/tap/sense/imu/imu, odom: /fw/tap/sense/wheel/odom, fix: /fw/tap/sense/gps/fix, cloud: /fw/tap/sense/lidar/cloud } }
+      gps_local: { algorithm: GpsLocal }   # the recorded fix as the EKF reads one
       ekf:    { algorithm: Ekf }
       deskew: { algorithm: scan_deskew }
       match:  { algorithm: scan_match }
@@ -41,7 +42,9 @@ edges:
   - config://mission.yaml       -> bat.params
   - bag.imu       -> ekf.imu
   - bag.odom      -> ekf.odom
-  - bag.fix       -> ekf.gps
+  - bag.fix       -> gps_local.fix
+  - gps_local.local -> ekf.gps
+  - config://gps_local.yaml -> gps_local.params
   - bag.cloud     -> deskew.cloud
   - ekf.state     -> [deskew.pose, kfr.state, tfm.state]
   - ekf.pose      -> [ros.pose, mission.pose, out://traj/replay-{start}.mcap]

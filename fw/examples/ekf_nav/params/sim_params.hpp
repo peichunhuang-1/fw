@@ -11,6 +11,8 @@ struct SimParams {
     double noise = 0.01;
     int points = 0;            // lidar only
     double dropout_every = 0;  // gps only: seconds between 3 s outages (0: never)
+    double site_lat = 47.3977;  // gps only: where on Earth the simulated circle's centre is (WGS84 degrees)
+    double site_lon = 8.5456;
 };
 
 }  // namespace ekf_nav
@@ -21,4 +23,6 @@ FW_PARAMS(ekf_nav::SimParams,
           FIELD(speed, DEFAULT(1.0), RANGE(0, 10)),
           FIELD(noise, DEFAULT(0.01), RANGE(0, 1)),
           FIELD(points, DEFAULT(0), RANGE(0, 200000)),
-          FIELD(dropout_every, DEFAULT(0.0), RANGE(0, 100000)))
+          FIELD(dropout_every, DEFAULT(0.0), RANGE(0, 100000)),
+          FIELD(site_lat, DEFAULT(47.3977), RANGE(-89, 89), DESC("gps: the simulated site's latitude, degrees")),
+          FIELD(site_lon, DEFAULT(8.5456), RANGE(-180, 180), DESC("gps: the simulated site's longitude, degrees")))
