@@ -450,7 +450,13 @@ private:
                 rp = rp.lexically_normal();
                 if (rp.filename() == "robot.yaml") rp = rp.parent_path();
                 auto rf = parse_robot_file((rp / "robot.yaml").string());
-                if (!rf.robot) {
+                std::error_code ec;
+                if (!rf.robot && rp.parent_path() == "/robots" && !fs::is_directory("/robots", ec)) {
+                    // The robots root is not mounted here: what to do, not only that the file is not there
+                    error(x, what + ": /robots is not mounted in this container, so " + (rp / "robot.yaml").string() +
+                                 " cannot be read; set the robots root with fw robots root <host folder> (or the editor's "
+                                 "Set robots root…), then Rebuild Container");
+                } else if (!rf.robot) {
                     error(x, what + ": " + (rp / "robot.yaml").string() + " has errors; they are reported in that file");
                     errors_.insert(errors_.end(), rf.errors.begin(), rf.errors.end());
                     diagnostics_.insert(diagnostics_.end(), rf.diagnostics.begin(), rf.diagnostics.end());

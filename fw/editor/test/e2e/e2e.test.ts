@@ -437,4 +437,46 @@ boxes:
     assert.deepEqual(offered, ["rover"]);
     await until("the robot node", () => count(second.session, ".world"), (n) => n === 1);
   });
+
+  // The example as it is (ekf_nav's nav_live, its robot:// lines and all, no layout file): the title bar's Real | Sim,
+  // the robot node, and New block's block from the world. Its robot under a robots root of the test's own.
+  test("ekf_nav's nav_live: Real | Sim, the robot node, and New block from the world", async () => {
+    const ext = vscode.extensions.all.find((e) => e.packageJSON.name === "fw-graph-editor")!;
+    const example = path.resolve(ext.extensionPath, "..", "examples", "ekf_nav");
+    const project = path.join(root, "ekf_nav_example");
+    fs.rmSync(project, { recursive: true, force: true });
+    fs.cpSync(example, project, { recursive: true, filter: (src) => !/[\\/](build|install|log)$/.test(src) });
+    fs.rmSync(path.join(project, "graphs", "nav_live.graph.layout.json"), { force: true });
+    const robots = path.join(root, "robots_ekf");
+    fs.mkdirSync(path.join(robots, "rover"), { recursive: true });
+    fs.copyFileSync(path.resolve(ext.extensionPath, "..", "tests", "fixtures", "sim", "rover", "robot.yaml"), path.join(robots, "rover", "robot.yaml"));
+    const file = path.join(project, "graphs", "nav_live.graph.yaml");
+    const text = fs.readFileSync(file, "utf8");
+    assert.ok(text.includes("path: /robots/rover") && /robot:\/\/rover\/hardware/.test(text), "the example as this test knows it");
+    fs.writeFileSync(file, text.replace("path: /robots/rover", `path: ${path.join(robots, "rover")}`));
+    const uri = vscode.Uri.file(file);
+    await vscode.commands.executeCommand("vscode.openWith", uri, "fw.graph");
+    const api = (await ext.activate()) as GraphEditor;
+    const session = (await until("the session", () => api.session(uri)))!;
+
+    // It parsed, with its robot: so the title bar has Real | Sim, not Sim… to pick one
+    await until("Real | Sim in the title bar", () => session.offersSim, (v) => v === true);
+    await until("its blocks", () => count(session, '.react-flow__node[data-id="ekf"]'), (n) => n === 1);
+    // The robot node under the real target, its hardware as fw check read the robot.yaml
+    await until("the robot node", () => count(session, ".world"), (n) => n === 1);
+    await until("the robot's hardware", () => count(session, "[data-hardware-entry]"), (n) => n === 3);
+    // New block: a block from the world is one of the kinds
+    let kinds: string[] | null = null;
+    session.pickKind = async (more: string[] = []) => {
+      kinds = more;
+      return undefined;
+    };
+    await clickWhenThere(session, "#new-block");
+    await until("the kinds offered", () => kinds, (k) => k !== null);
+    assert.deepEqual(kinds, ["from the world (sim only)"]);
+    // Sim: the world's resources on the robot node
+    await vscode.commands.executeCommand("fw.targetSim");
+    await until("the world's resources", () => count(session, ".world .world-row"), (n) => n > 0);
+    await vscode.commands.executeCommand("fw.targetReal");
+  });
 });

@@ -374,7 +374,8 @@ function placeNodes(graph: GraphView, layout: Positions) {
   };
   place();
   if (bands.some((band) => band.some((n) => !layout[n.id]))) {
-    const forward = graph.edges.filter((e) => !closing.has(e.source + "\0" + e.target));
+    // Not the robot node's lines (robot://<robot>/hardware): that node is placed on its own, so has no column here
+    const forward = graph.edges.filter((e) => next.has(e.source) && next.has(e.target) && !closing.has(e.source + "\0" + e.target));
     orderColumns(graph, bands, forward, column, (n) => !layout[n.id], place);
   }
 }

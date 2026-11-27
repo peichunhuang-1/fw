@@ -853,6 +853,11 @@ TEST_CASE(hardware_in_a_graph_and_its_hard_rules) {
               "block 'g' has hardware: (a), and no FW_HARDWARE input to fill"));
     CHECK(has(errors("robots:\n  rover: { kind: rover, path: ../../rover }\n  second: { kind: rover }\n" + block),
               "robot 'second': multi-robot is not supported yet; a graph has one robot (robots: rover)"));
+    // A robot under /robots where the robots root is not mounted: what to do (only where /robots is not there)
+    if (!std::filesystem::exists("/robots"))
+        CHECK(has(errors("robots:\n  rover: { kind: rover, path: /robots/rover }\n" + block),
+                  "robot 'rover': /robots is not mounted in this container, so /robots/rover/robot.yaml cannot be read; "
+                  "set the robots root with fw robots root <host folder>"));
     CHECK(has(errors("robots:\n  rover: { kind: crawler, path: ../../rover }\n" + block), "kind is crawler, and "));
     // Named only: the real target has no file to read it from
     CHECK(has(errors("robots:\n  rover: { kind: rover }\n" + block + "edges:\n  - src.y -> g.x\n  - robot://rover/hardware -> g.hw\n"),

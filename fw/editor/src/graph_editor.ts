@@ -853,9 +853,14 @@ export class GraphSession {
     void this.openRobot();
   }
 
+  // The title bar has Real | Sim (else Sim…, to pick a robot): the graph names its robot
+  get offersSim(): boolean {
+    return Boolean(this.lastGraph?.world);
+  }
+
   private showTitleTarget() {
     if (!this.hasActivePanel) return;
-    void vscode.commands.executeCommand("setContext", "fw.graphWorld", Boolean(this.lastGraph?.world));
+    void vscode.commands.executeCommand("setContext", "fw.graphWorld", this.offersSim);
     void vscode.commands.executeCommand("setContext", "fw.graphTarget", this.target);
   }
 
