@@ -94,7 +94,7 @@ FW_REGISTER_TF_OUTPUT(nav_tf, INPUTS(("base", geometry_msgs::msg::TransformStamp
 
 ## 7.4 Ekf's last position, and the end of data
 
-`state://` is a file that keeps one value across runs: the last value written is there at the next start. The EKF writes its pose there, so the project always has where the robot was when it stopped (a tool, or a person, can read it). It does not read it back: each start is a new local frame, whose origin is where the first GPS fixes are (`GpsLocal`), so the last run's coordinates do not apply. When the data ends, it prints its statistics. In `algorithms/Ekf/Ekf.cpp`:
+`state://` is a file that keeps one value across runs: the last value written is there at the next start. The EKF writes its pose there, so the project always has where the robot was when it stopped (a tool, or a person, can read it). It does not read it back: at every start the EKF sets off from the local frame's origin, and GPS pulls it to where the robot is. The local frame itself stays the same from run to run, as its origin is the one `GpsLocal` keeps in `state://gps_origin` (step 4). When the data ends, it prints its statistics. In `algorithms/Ekf/Ekf.cpp`:
 
 ```cpp
 #include <cstdio>                            // with the other includes
@@ -169,7 +169,7 @@ edges:
   - tfm.tf -> tf.base
 ```
 
-Add `store:` and the other options of the `graph` line in text mode: the resource is loaded from `data://graph/graph.txt` at startup and saved back when stopping, created when the file does not exist, and backed up before opening, keeping the latest 3 backups.
+Set `store:` and the other options of the `graph` line in the details panel: select `graph`, press **Change…** beside `store` and enter `data://graph/graph.txt`, choose `true` for `create_if_missing`, and `true` for `backup_on_open` (it then asks how many backups to keep: `3`, which is `keep`). That is: the resource is loaded from `data://graph/graph.txt` at startup and saved back when stopping, created when the file does not exist, and backed up before opening, keeping the latest 3 backups.
 
 Here is another cycle (`pg.problem` → `opt` → `pg.result`). It is valid for a different reason than in the previous step: `on_result` has no `EMITS`, so the cycle ends there.
 
@@ -181,7 +181,7 @@ Press **Run**, let it run for about a minute, then press **Stop**.
 
 - `ros2 topic echo /tf` shows the transform `map` → `base_link`.
 - After stopping, the project contains `data/graph/graph.txt`, `state/last_pose` and `out/traj/live-<time>.mcap`.
-- Run again: the EKF starts over at the origin of its new local frame; `state/last_pose` still has where it stopped last time.
+- Run again: the EKF starts over at the local frame's origin, and GPS pulls it back to the robot; `state/last_pose` still has where it stopped last time, and `state/gps_origin` the origin GPS found.
 
 ## Further reading
 

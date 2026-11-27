@@ -103,7 +103,7 @@ ROS output port 'ros.pose' is not bound to a topic (ros["pose"].topic)
 ros_service_in 'reset' needs a timeout (service.timeout): external ROS clients have no default to follow, so the framework does not choose one (§4.7)
 ```
 
-之後若要修改這些名稱，切換至文字模式修改圖檔。
+這些名稱之後都在介面上修改：點選 `ros` 或 `reset`，詳情面板的上方列出它的每個 topic（或 service 的 `name` 與 `timeout`），旁邊的 **Change…** 再問一次；在 block 上按右鍵 → **ROS topics...** 也一樣。程式碼之後替 ROS 邊界的 block 加了埠時（第 6、8 步），新埠的 topic 在面板上標成紅色的 `not set`，按它旁邊的 **Set…**，或直接雙擊這個 block，介面就詢問還沒命名的那幾個。
 
 **為何分出 `io` 框。** 所有 block 位於同一個框時效能最佳。此處將對外通訊獨立出來，是為了之後能調低其優先權，避免與核心運算爭用 CPU（第 9 步）。`ekf.pose` 與 `ekf.status` 都是 `.msg` 型別，因此可以跨框；`ekf.state` 是行程內型別，只能留在 `est`。分框的規則與代價見[行程框與 ROS 邊界](../concepts/boxes-ros.md)。
 

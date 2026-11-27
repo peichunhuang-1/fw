@@ -104,14 +104,58 @@ FW_REGISTER_BT_ACTION_CLASS(GoTo,
 |---|---|---|
 | 加入節點 | 在 Control 視圖，從面板把控制節點、decorator 或葉節點拖到兩個子節點之間；拖動途中會標出插入的位置。空的樹拖入的第一個節點成為根，可放在畫布的任何位置 | `- battery_ok: { name: battery_ok }` |
 | 調換順序 | 拖動既有的節點到另一個位置；`Cmd+Z` 復原 | 子節點的順序 |
-| 增加樹的輸入 | 工具列的 **+ input**，依序詢問名稱、型別、`mode`（`trigger`、`latest`、`sync`、`wake`）；`trigger` 再問佇列深度，`latest` 再問初始值 | `battery: { type: fw/float64, mode: latest }` |
+| 增加樹的輸入 | 工具列的 **+ input**，依序詢問名稱、型別、`mode`（`trigger`、`latest`、`sync`、`wake`，或當作子樹用時的 `none: a SubTree's input`）；`trigger` 再問佇列深度，`latest` 再問初始值 | `battery: { type: fw/float64, mode: latest }` |
 | 增加樹的輸出 | 工具列的 **+ output**，詢問名稱與型別 | `charging: { type: fw/bool }` |
+| 增加樹自己的變數 | 工具列的 **+ blackboard**，詢問名稱、型別與初始值 | `wp: { type: fw/int32, init: 0 }` |
 | 把鍵接到葉節點的埠 | 在 Data 視圖，從鍵的端點拉線到葉節點的埠 | `level: "{battery}"` |
+| 把兩個葉節點接起來 | 在 Data 視圖，從一個葉節點的輸出拉到另一個葉節點的輸入：兩者接到輸出原本寫的鍵，沒有時接到一個以輸出命名的新鍵 | `goal: "{goal}"`（兩邊） |
+| 以埠建立鍵 | 在 Data 視圖，把葉節點的埠拉到空白處放開：以埠的名稱建立鍵，並詢問它是樹的鍵、blackboard、輸入或輸出 | 依選擇 |
 | 修改鍵 | 在 Data 視圖點選一個鍵，在右上的面板修改名稱、角色、型別、`mode` 與初始值 | `inputs:`、`outputs:` 或 `blackboard:` 中對應的項目 |
 
 > **注意** 拖動節點到畫布邊緣時畫面會自動平移，樹可能完全移出視野；按左下角的 Fit view 回到全圖。
 
-三個樹檔完成後的內容如下。也可以直接建立這三個檔案，再以樹分頁檢視。在樹分頁上建立的檔案會多出兩種內容，效果相同：每個節點多一個 `name:`（預設與節點種類同名），**+ input** 加入的輸入一定帶有 `mode:`。
+### 在樹分頁做出三棵樹
+
+依被依賴的順序：先做兩棵子樹 `patrol` 與 `dock`，最後做把它們組起來的 `mission`。每棵樹都在圖的畫布按 **New block…** → `tree` 建立，輸入檔名（`patrol`、`dock`、`mission`），樹分頁隨即開啟。
+
+**patrol**
+
+1. Control 視圖：從面板把 `Sequence` 拖到畫布上（成為根），再把 `next_goal` 拖進它；把 `RetryUntilSuccessful` 拖到 `next_goal` 之後，`Timeout` 拖進 `RetryUntilSuccessful`，`GoTo` 拖進 `Timeout`。
+2. 點選 `RetryUntilSuccessful`，面板的 `num_attempts` 填 `3`；點選 `Timeout`，`duration` 填 `40s`。
+3. **+ input**：名稱 `pose`，型別 `geometry_msgs/msg/PoseWithCovarianceStamped`，mode 選最後一列 `none: a SubTree's input`。這棵樹會當作 `mission` 的子樹，它的 tick 來自父節點，寫 `mode` 沒有作用（`fw check` 會以 note 指出）。
+4. **+ output**：`cmd`，`geometry_msgs/msg/Twist`。
+5. **+ blackboard**：`wp`，`fw/int32`，init `0`。這是樹自己的變數（下一個目標點的編號），不是輸入也不是輸出。
+6. 切到 Data 視圖，拉線：從鍵 `wp` 的右端點拉到 `next_goal.index`（`index` 是 inout：讀了再寫回同一個鍵，所以畫成一進一回兩條線）；`pose` → `GoTo.pose`；`GoTo.cmd` → `cmd`。
+7. 從 `next_goal` 的輸出 `goal` 直接拉到 `GoTo` 的輸入 `goal`：兩者之間多出一個鍵 `goal`（只在這棵樹裡用的鍵，型別由埠推得，標示 `inferred`），檔案寫成兩邊都是 `"{goal}"`。把一個埠拉到空白處放開，也會以埠的名稱建立一個鍵，並詢問它是哪一種鍵。
+
+![patrol 的 Control 視圖](../img/ui-tree-patrol-control.png)
+
+![patrol 的 Data 視圖：wp 是 blackboard 的鍵，goal 是 next_goal 與 GoTo 之間的鍵](../img/ui-tree-patrol-data.png)
+
+**dock**
+
+1. Control：`Sequence` 為根，子節點依序為 `Sleep`（`duration` 填 `1s`）與 `Charge`。
+2. **+ input**：`level`，`fw/float64`，mode 選 `none: a SubTree's input`。**+ output**：`charging`，`fw/bool`。
+3. Data：`level` → `Charge.level`，`Charge.charging` → `charging`。
+
+![dock 的 Control 視圖](../img/ui-tree-dock-control.png)
+
+![dock 的 Data 視圖](../img/ui-tree-dock-data.png)
+
+**mission**
+
+1. Control：`Fallback` 為根；第一個子節點 `ReactiveSequence`，其下依序是 `battery_ok` 與 `SubTree`（放下時詢問它跑哪個樹檔：選 `trees/patrol.tree.yaml`，再在面板把 `name` 改為 `patrol`）；`Fallback` 的第二個子節點是另一個 `SubTree`，選 `trees/dock.tree.yaml`，`name` 改為 `dock`。點選 `battery_ok`，`min` 填 `20`。
+2. **+ input**：`pose`，`geometry_msgs/msg/PoseWithCovarianceStamped`，mode `trigger`，佇列深度 `4`、`drop_oldest`；`battery`，`fw/float64`，mode `latest`，初始值 `100`。這棵樹在圖上是一個 block，它的輸入真的會觸發 tick，所以要寫 mode。
+3. **+ output**：`cmd`（`geometry_msgs/msg/Twist`）與 `charging`（`fw/bool`）。
+4. Data：`battery` → `battery_ok.level` 與 `dock.level`；`pose` → `patrol.pose`；`patrol.cmd` → `cmd`；`dock.charging` → `charging`。
+
+![mission 的 Control 視圖](../img/ui-tree-mission-control.png)
+
+![mission 的 Data 視圖](../img/ui-tree-mission-data.png)
+
+完成後，三個樹檔應與下面的內容相同（`name:` 與欄位的順序可能不同）；不同時，以樹分頁上方的 problems 與這裡的圖對照。
+
+三個樹檔完成後的內容如下。也可以直接建立這三個檔案，再以樹分頁檢視。在樹分頁上建立的檔案會多一種內容，效果相同：每個節點多一個 `name:`（預設與節點種類同名）。
 
 **`graphs/trees/patrol.tree.yaml`**：取得下一個目標點並前往；最多重試 3 次，每次限時 40 秒。
 
@@ -175,9 +219,9 @@ root:
 ## 8.4 放上圖
 
 1. 面板最下方的 `tree` 一組列出 `graphs/trees/` 下的樹檔。把 `trees/mission.tree.yaml` 拖到框外，選「New box…」，輸入 `mission`，命名為 `mission`。它成為一個 behavior block，埠是樹檔的 `pose`、`battery`、`cmd`、`charging`，另有一個內建的輸出 `status`。
-2. 把 `Battery` 拖進 `mission`，命名為 `bat`，`params` 接上 `config://mission.yaml`。
+2. 把 `Battery` 拖進 `mission`，命名為 `bat`，`params` 接上 `config://mission.yaml`（前面已建立這個檔案，**Connect a URI...** 的清單裡就有它）。
 3. 拉線：`ekf.pose` → `mission.pose`、`bat.level` → `mission.battery`、`mission.charging` → `bat.charging`、`mission.cmd` → `ros.cmd`。
-4. 在文字模式把 `ros` 的 `topics:` 補上 `cmd: /nav/cmd_vel`。
+4. 上一節替 `nav_ros_out` 加了 `cmd` 埠，`ros.cmd` 的 topic 還沒有命名：雙擊 `ros`，輸入 `/nav/cmd_vel`（或在詳情面板 `cmd` 旁按 **Set…**）。
 
 圖檔新增的部分：
 
@@ -207,7 +251,7 @@ fw scaffold ChaosParams --kind params --field crash_after_s:double=0
 fw scaffold Chaos --kind algorithm --class --input params=ekf_nav::ChaosParams:latest --period 1s
 ```
 
-將內容替換為 [`algorithms/Chaos/Chaos.cpp`](../../examples/ekf_nav/algorithms/Chaos/Chaos.cpp)，建立只有一行 `crash_after_s: 0` 的 `config/chaos.yaml`，建置後把 `Chaos` 拖進 `mission`，命名為 `chaos`，`params` 接上 `config://chaos.yaml`。`0` 表示永不崩潰。
+將內容替換為 [`algorithms/Chaos/Chaos.cpp`](../../examples/ekf_nav/algorithms/Chaos/Chaos.cpp)，建立只有一行 `crash_after_s: 0` 的 `config/chaos.yaml`，建置後把 `Chaos` 拖進 `mission`，命名為 `chaos`，`params` 接上 `config://chaos.yaml`（從 **Connect a URI...** 的清單選）。`0` 表示永不崩潰。
 
 ## 確認
 

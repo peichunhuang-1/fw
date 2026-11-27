@@ -63,6 +63,14 @@
 
 每一張只畫該步新增的 block 與它們連到的 `ekf`、`ros`（`flow` 是完成後的整張圖，不含 `chaos`），並省略參數檔的連線；各 block 的位置寫在 `canvas.mjs` 的 `STAGES`，就是畫布存在 `<圖>.layout.json` 的那種座標。編輯器的畫布或範例專案改動後重跑一次；各步結束時 `Ekf`、`nav_ros_out` 已有的埠也在 `STAGES` 的 `hide` 裡，教學改變埠時要一起改。
 
+## 樹的圖
+
+第 8 步的三棵樹（`ui-tree-<樹>-control.png`、`ui-tree-<樹>-data.png`）由 `trees.mjs` 產生：同樣不經過 VS Code，把 `fw/editor/webview/tree.tsx` 的頁面載入無介面的 Chromium，餵入範例專案的樹檔，各截 Control 與 Data 兩個視圖。需要建置後的 `fw manifest`，以及一張用到這些樹的圖的 `fw check --json`（樹的埠與鍵的型別）：
+
+```bash
+node trees.mjs ../../editor manifest.json check.json ../../examples/ekf_nav/graphs/trees ../img ui-tree
+```
+
 ## 腳本之間手寫的部分
 
 教學裡「介面做不到、要自己寫」的部分由 `code.py` 代勞，腳本在對應的位置呼叫它（`code('s4a')`）：

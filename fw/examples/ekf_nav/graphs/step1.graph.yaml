@@ -24,6 +24,8 @@ edges:
   - gps.fix    -> gps_local.fix
   - gps_local.local -> ekf.gps
   - config://gps_local.yaml -> gps_local.params
+  - state://gps_origin -> gps_local.saved
+  - gps_local.origin -> state://gps_origin
   - ekf.pose   -> ros.pose
   - ekf.status -> ros.status
   - reset.call -> ekf.reset

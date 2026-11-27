@@ -22,13 +22,16 @@
 | `Add a field` | `noise`，`double`，`0.01` |
 | `Add a field` | `points`，`int`，`0` |
 | `Add a field` | `dropout_every`，`double`，`0` |
+| `Add a field` | `site_lat`，`double`，`47.3977` |
+| `Add a field` | `site_lon`，`double`，`8.5456` |
 | `Done` | |
 
 等效的指令：
 
 ```bash
 fw scaffold FakeParams --kind params --field rate:double --field radius:double=10 --field speed:double=1 \
-    --field noise:double=0.01 --field points:int=0 --field dropout_every:double=0
+    --field noise:double=0.01 --field points:int=0 --field dropout_every:double=0 \
+    --field site_lat:double=47.3977 --field site_lon:double=8.5456
 ```
 
 介面寫出 `params/fake_params.hpp` 並開啟它：
@@ -48,6 +51,8 @@ struct FakeParams {
     double noise = 0.01;
     int points = 0;
     double dropout_every = 0.0;
+    double site_lat = 47.3977;
+    double site_lon = 8.5456;
 };
 
 }  // namespace ekf_nav
@@ -58,7 +63,9 @@ FW_PARAMS(ekf_nav::FakeParams,
           FIELD(speed, DEFAULT(1.0)),
           FIELD(noise, DEFAULT(0.01)),
           FIELD(points, DEFAULT(0)),
-          FIELD(dropout_every, DEFAULT(0.0)))
+          FIELD(dropout_every, DEFAULT(0.0)),
+          FIELD(site_lat, DEFAULT(47.3977)),
+          FIELD(site_lon, DEFAULT(8.5456)))
 ```
 
 注意以下三點：
@@ -76,10 +83,12 @@ FW_PARAMS(ekf_nav::FakeParams,
           FIELD(speed, DEFAULT(1.0), RANGE(0, 10)),
           FIELD(noise, DEFAULT(0.01), RANGE(0, 1)),
           FIELD(points, DEFAULT(0), RANGE(0, 200000)),
-          FIELD(dropout_every, DEFAULT(0.0), RANGE(0, 100000)))
+          FIELD(dropout_every, DEFAULT(0.0), RANGE(0, 100000)),
+          FIELD(site_lat, DEFAULT(47.3977), RANGE(-89, 89), DESC("gps: the fake site's latitude, degrees")),
+          FIELD(site_lon, DEFAULT(8.5456), RANGE(-180, 180), DESC("gps: the fake site's longitude, degrees")))
 ```
 
-超出範圍的值會在載入參數檔時被拒絕。`FW_PARAMS` 的完整寫法見[參數](../concepts/params.md)。
+`site_lat` 與 `site_lon` 只有第 4 步的 `gps_fake` 用到：假機器人的圓心在地球上的位置（WGS84 度數）。四個假感測器共用這個結構，所以現在就一併加上。超出範圍的值會在載入參數檔時被拒絕。`FW_PARAMS` 的完整寫法見[參數](../concepts/params.md)。
 
 > **限制** 介面產生的欄位只有 `double`、`int`、`bool`、`string`；陣列、巢狀結構、`RANGE`、`DESC` 與分組都在檔案裡補。
 
@@ -229,7 +238,7 @@ driver 的寫法見 [Driver](../concepts/driver.md)，`STREAM` 見[每筆都不�
 
 ## 3.5 自己的圖
 
-**建立圖檔。** 執行命令面板的 `fw: New empty graph`，輸入名稱 `nav`。檔案建立在 `graphs/nav.graph.yaml`，副檔名不必輸入。新的圖有一個名為 `main` 的空框。以下的操作都直接寫入圖檔，隨時可以用畫布右上角的按鈕切換到文字模式查看。
+**建立圖檔。** 執行命令面板的 `fw: New empty graph`，輸入名稱 `nav`。檔案建立在 `graphs/nav.graph.yaml`，副檔名不必輸入。新的圖有一個名為 `main` 的空框，下方是 **robot** 節點（虛線框，`no robot yet`）：它是圖要跑的機器人，到[第 12 步](12-sim.md)才用到，現在不必理會。以下的操作都直接寫入圖檔，隨時可以用畫布右上角的按鈕切換到文字模式查看。
 
 **框與 block。** 雙擊框的名稱，把 `main` 改成 `sense`。從左側面板把 `imu_fake` 拖進框內，畫布上出現名為 `imu_fake_1` 的 block，名稱已經在編輯狀態：直接輸入 `imu` 後按 Enter。`imu_fake` 是註冊時的**型別**名稱，`imu` 是這個**實例**的名稱；連線一律使用實例名稱。
 

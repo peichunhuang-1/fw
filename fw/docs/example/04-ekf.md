@@ -46,20 +46,21 @@ dropout_every: 120   # a 3 s outage every 2 minutes
 
 ### 把 GPS 換成本地公尺：GpsLocal
 
-EKF 以公尺計算，fix 卻是度數。`GpsLocal` 把每筆 fix 換成相對於本地原點往東（放在 `latitude`）、往北（放在 `longitude`）的公尺數。原點不在任何地方設定：它是最初幾筆 fix 的平均，每次框啟動時重新找；找到之前它不送任何東西。
+EKF 以公尺計算，fix 卻是度數。`GpsLocal` 把每筆 fix 換成相對於本地原點往東（放在 `latitude`）、往北（放在 `longitude`）的公尺數。原點不在任何參數檔裡設定：它是最初幾筆 fix 的平均。找到時它從輸出 `origin` 送出，寫進 `state://gps_origin`（跨執行保留一筆資料的檔案，見[檔案與 URI](../concepts/files.md)）；下一次啟動時，在 GPS 重新找到原點之前，它從輸入 `saved` 讀回這一個來用，所以前後兩次執行的本地座標一致。兩者都沒有時，它不送任何東西。
 
 | 問題 | 回答 |
 |---|---|
 | What kind of block | `parameters`，名稱 `GpsLocalParams`：`fixes`（`int`，`5`）、`min_status`（`int`，`0`） |
-| What kind of block | `algorithm`、class，名稱 `GpsLocal`：輸入 `fix`（`sensor_msgs/msg/NavSatFix`，trigger）、輸出 `local`（`sensor_msgs/msg/NavSatFix`）、參數 `ekf_nav::GpsLocalParams` |
+| What kind of block | `algorithm`、class，名稱 `GpsLocal`：輸入 `fix`（`sensor_msgs/msg/NavSatFix`，trigger）與 `saved`（同型別，latest）、輸出 `local` 與 `origin`（都是 `sensor_msgs/msg/NavSatFix`）、參數 `ekf_nav::GpsLocalParams` |
 
 ```bash
 fw scaffold GpsLocalParams --kind params --field fixes:int=5 --field min_status:int=0
 fw scaffold GpsLocal --kind algorithm --class --input fix=sensor_msgs/msg/NavSatFix:trigger \
-    --input params=ekf_nav::GpsLocalParams:latest --output local=sensor_msgs/msg/NavSatFix
+    --input params=ekf_nav::GpsLocalParams:latest --input saved=sensor_msgs/msg/NavSatFix:latest \
+    --output local=sensor_msgs/msg/NavSatFix --output origin=sensor_msgs/msg/NavSatFix
 ```
 
-把內容換成 [`algorithms/GpsLocal/GpsLocal.cpp`](../../examples/ekf_nav/algorithms/GpsLocal/GpsLocal.cpp)：`ON_ACTIVATE` 清掉原點，最初 `fixes` 筆狀態不低於 `min_status` 的 fix 平均成原點，之後的每筆 fix 都換成相對於它的公尺數。`status.service` 為 0 的 fix（`gps_fake` 改送度數之前就是這樣）會被拒絕，並以錯誤說明原因。它的參數檔：
+把內容換成 [`algorithms/GpsLocal/GpsLocal.cpp`](../../examples/ekf_nav/algorithms/GpsLocal/GpsLocal.cpp)：`ON_ACTIVATE` 清掉這次要找的原點，最初 `fixes` 筆狀態不低於 `min_status` 的 fix 平均成原點並從 `origin` 送出一次，之後的每筆 fix 都換成相對於它的公尺數；找到之前用 `saved` 讀到的原點。`saved` 寫成 `fw::Optional`，所以沒有接上時照樣執行（只是每次啟動都重新找）。`status.service` 為 0 的 fix（`gps_fake` 改送度數之前就是這樣）會被拒絕，並以錯誤說明原因。它的參數檔：
 
 **`config/gps_local.yaml`**
 
@@ -371,9 +372,10 @@ FW_REGISTER_ALGORITHM_CLASS(Ekf,
 
 1. 把 `wheel_fake` 與 `gps_fake` 拖進 `sense`，命名為 `wheel` 與 `gps`；`GpsLocal` 也拖進去，命名為 `gps_local`。
 2. 把 `Ekf` 拖到框外的空白處。介面列出既有的框與「New box…」；選「New box…」並輸入 `est`，block 命名為 `ekf`。畫面放大而找不到框外的空白處時，先以滾輪縮小。
-3. 在 `wheel.params`、`gps.params`、`gps_local.params`、`ekf.params` 上按右鍵 → **Connect a URI...**，分別接上 `config://sensors/wheel.yaml`、`config://sensors/gps.yaml`、`config://gps_local.yaml`、`config://ekf.yaml`。圖上已經有 URI 時，介面先列出它們（用於將同一個 URI 接到第二個埠）與最後一列「New URI…」；這三個都是新的，選「New URI…」再輸入。
+3. 在 `wheel.params`、`gps.params`、`gps_local.params`、`ekf.params` 上按右鍵 → **Connect a URI...**，分別接上 `config://sensors/wheel.yaml`、`config://sensors/gps.yaml`、`config://gps_local.yaml`、`config://ekf.yaml`。介面先列出圖上已有的 URI（用於將同一個 URI 接到第二個埠），再列出 `config/` 裡已經存在、但圖上還沒有的檔案（標示 `a file in config/, not on the graph yet`；例如前面手寫的參數檔，或刪掉一個 block 後隨它一起從圖上消失的 URI），最後一列是「New URI…」，輸入框預先填好 `config://`。這四個檔案前面都已建立，直接從清單選；還沒建立的選「New URI…」再輸入。
 4. 拉四條線：`imu.imu` → `ekf.imu`、`wheel.odom` → `ekf.odom`、`gps.fix` → `gps_local.fix`、`gps_local.local` → `ekf.gps`。兩端的型別不同時，埠變成紅色並顯示兩邊的型別，放開後不會建立連線。
-5. 按 **Auto layout**。
+5. 把原點接到 `state://`：在 `gps_local.saved` 上 **Connect a URI...** → 「New URI…」，輸入 `state://gps_origin`；在輸出 `gps_local.origin` 上 **Connect a URI...**，從清單選同一個 `state://gps_origin`。
+6. 按 **Auto layout**。
 
 從 `sense` 到 `est` 的連線跨越行程框，畫成虛線：資料在此處序列化後經由 ROS 2 傳遞。三個感測器的輸出都是 `.msg` 型別，因此可以跨框。
 
@@ -401,6 +403,8 @@ edges:
   - config://sensors/wheel.yaml -> wheel.params
   - config://sensors/gps.yaml -> gps.params
   - config://gps_local.yaml -> gps_local.params
+  - state://gps_origin -> gps_local.saved
+  - gps_local.origin -> state://gps_origin
   - config://ekf.yaml -> ekf.params
   - imu.imu -> ekf.imu
   - wheel.odom -> ekf.odom

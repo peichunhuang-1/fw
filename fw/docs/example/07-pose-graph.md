@@ -94,7 +94,7 @@ FW_REGISTER_TF_OUTPUT(nav_tf, INPUTS(("base", geometry_msgs::msg::TransformStamp
 
 ## 7.4 Ekf 最後的位置與資料結束
 
-`state://` 是一種跨執行保留一筆資料的檔案：最後寫入的一筆在下一次啟動時還在。EKF 把它的位置寫進去，所以專案裡總有機器人停止時的位置（工具或人都可以讀）。它不會讀回來：每次啟動都是新的本地座標，原點是最初幾筆 GPS fix 的位置（`GpsLocal`），上一次的座標不適用。資料結束時，它印出統計。在 `algorithms/Ekf/Ekf.cpp`：
+`state://` 是一種跨執行保留一筆資料的檔案：最後寫入的一筆在下一次啟動時還在。EKF 把它的位置寫進去，所以專案裡總有機器人停止時的位置（工具或人都可以讀）。它不會讀回來：EKF 每次啟動都從本地座標的原點出發，再由 GPS 拉到機器人實際的位置。本地座標本身在兩次執行之間不變，因為它的原點是 `GpsLocal` 存在 `state://gps_origin` 的那一個（第 4 步）。資料結束時，它印出統計。在 `algorithms/Ekf/Ekf.cpp`：
 
 ```cpp
 #include <cstdio>                            // with the other includes
@@ -169,7 +169,7 @@ edges:
   - tfm.tf -> tf.base
 ```
 
-`graph` 那一行的 `store:` 等選項在文字模式補上：資源在啟動時從 `data://graph/graph.txt` 載入、停止時存回，檔案不存在時建立，開啟前留備份並保留最近 3 份。
+`graph` 那一行的 `store:` 等選項在詳情面板設定：點選 `graph`，`store` 旁按 **Change…** 輸入 `data://graph/graph.txt`，`create_if_missing` 選 `true`，`backup_on_open` 選 `true`（接著問保留幾份，輸入 `3`，即 `keep`）。意思是：資源在啟動時從 `data://graph/graph.txt` 載入、停止時存回，檔案不存在時建立，開啟前留備份並保留最近 3 份。
 
 此處又有一個環（`pg.problem` → `opt` → `pg.result`）。它成立的理由與上一步不同：`on_result` 沒有 `EMITS`，因此環止於該處。
 
@@ -181,7 +181,7 @@ edges:
 
 - `ros2 topic echo /tf` 有 `map` → `base_link` 的轉換。
 - 停止後，專案下出現 `data/graph/graph.txt`、`state/last_pose` 與 `out/traj/live-<時間>.mcap`。
-- 再執行一次：EKF 從新的本地座標的原點重新開始；`state/last_pose` 仍是上一次停止的位置。
+- 再執行一次：EKF 從本地座標的原點重新開始，再由 GPS 拉回機器人的位置；`state/last_pose` 仍是上一次停止的位置，`state/gps_origin` 是 GPS 找到的原點。
 
 ## 延伸閱讀
 
