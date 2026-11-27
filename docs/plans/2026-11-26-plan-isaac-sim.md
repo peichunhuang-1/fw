@@ -82,14 +82,8 @@ truth: [base_link]                 # 可以取得 ground truth 的 link
 ```
 - **A**：讀這份檔案，在 Isaac 裡放機器人並建好 OmniGraph。
 - **fw 編輯器**：用 open file 讀這份檔案，列出可以綁定的感測器。
-- **硬體參數 `hardware:`**（D10，**待使用者同意**）：robot.yaml 加一段由機器人作者命名的硬體參數，每項有值、單位、說明：
-  ```yaml
-  hardware:
-    wheel_radius: { value: 0.06, unit: m, doc: "wheel radius, to the tread" }
-    track:        { value: 340,  unit: mm, doc: "between the wheels' contact points" }
-  ```
-  值可以是數字、bool、字串或數字的 list；數字一定要有單位（單位表見 D10），數字的 list 整串共用一個單位；bool 與字串不能有單位。數字照 YAML 的解析傳遞（`340` 是整數、`0.06` 是浮點數），fw 不依賴這個差別，一律當數字。沒有 `hardware:` 與 `hardware: {}` 相同。fw_sim 匯入時與 `fw check` 都驗證：缺單位、多了單位、不認得的單位、型別不對都是錯誤。
-- **robot repo 掛在固定位置**（D10，待同意）：robot repo 通常在 fw 專案外。fw 的 dev container 與 fw_sim 都把它唯讀掛在 `/robots/<name>`（`<name>` 是 robot.yaml 的 `name:`），兩邊看到同一個路徑。fw 不會寫入 robot repo。世界執行中才匯入的機器人無法再掛載，fw_sim 改用 docker cp 複製到同一個路徑，所以世界那邊永遠是 `/robots/<name>`。一個世界不能有同名機器人的兩份不同 checkout：匯入第二個資料夾會被拒絕，並指出第一個；同一資料夾的多個 instance（r1、r2）共用一份。
+- **硬體參數 `hardware:`**（D10，**待使用者同意**）：robot.yaml 加一段由機器人作者命名的硬體參數，每項有值、單位、說明（例子見 D10）。值可以是數字、bool、字串或數字的 list；數字一定要有單位（單位表見 D10），數字的 list 整串共用一個單位；bool 與字串不能有單位。數字照 YAML 的解析傳遞（`340` 是整數、`0.06` 是浮點數），fw 不依賴這個差別。沒有 `hardware:` 與 `hardware: {}` 相同。fw_sim 匯入時與 `fw check` 都驗證：缺單位、多了單位、不認得的單位、型別不對都是錯誤。
+- **robot repo 的位置**（D10，待同意）：所有 robot repo 放在主機的同一個根目錄下（例如 `~/robots/rover`、`~/robots/franka`）。fw 的 dev container 與 fw_sim 都把這個根目錄唯讀掛在 `/robots`，兩邊看到同一個路徑（`/robots/rover/robot.yaml`）。fw 不會寫入 robot repo。
 
 ### D3. namespace 與多台機器人
 - A 匯入機器人時替每個**實例**取一個 namespace（`r1`、`r2`），同一份 `robot.yaml` 可以有多個實例。A 會持續發布 `/fw_sim/world`（latched JSON），內容是每個實例的 namespace、它用的 robot.yaml、各感測器的 topic，以及 `proto` 版本。
@@ -121,7 +115,7 @@ boxes:
 - 被抽換的 block，它的每個輸出與每個 trigger 輸入（寫通道）都必須綁定，否則是錯誤並列出沒綁的埠（2026-11-26 改：原本只給 note，但模擬時悄悄沒有回授很容易出錯）。latest 輸入（參數）bridge 不使用，接到它們的連線在 sim 下拿掉。
 - `targets: [sim]` 表示只在 sim 存在。這種 block 沒有原本的 block 可抄埠，所以它的埠就是 `sim:` 的鍵，型別取世界資源的 msg 型別（例如 `nav_msgs/msg/Odometry`）。target 不符時，block 和它的連線都不載入。
 - 頂層的 `sim.robot` 是 robot.yaml 的路徑，離線時（`fw check`、編輯器）用它檢查綁定；線上時以 `/fw_sim/world` 為準。
-- **頂層 `robot:`**（D10，待同意）：`robot: { name: rover, path: /robots/rover }` 說明這張圖跑在哪台機器人上，**兩個 target 共用**。`path` 是 robot repo 的資料夾（內含 robot.yaml）。有 `robot:` 時，`sim:` 只寫世界的設定（`instance`、`mode`），機器人取自 `robot:`。原本的 `sim: { robot: <名字或路徑> }` 照舊可用；兩者都寫時名字必須相同。硬體參數（`robot://hardware`）在 real 下讀 `path` 的 robot.yaml，在 sim 下取自世界（D8）；沒有 `path` 的圖在 real 下不能使用硬體參數（錯誤）。
+- **頂層 `robots:`**（D10，待同意）：圖跑在哪些機器人上，兩個 target 共用（例子與欄位見 D10）。有 `robots:` 時，`sim:` 只寫世界的設定（`mode`）。原本的 `sim: { robot, instance }` 照舊可用，等同於只有一台的 `robots:`。
 
 **型別：用 TypeAdapter 轉換**
 - bridge 在世界那一端用的是該埠型別的 `.msg` 形式（`TypeInfo::wire`）。埠型別本身就是 msg，或用 `FW_REGISTER_TYPE(T, id, Msg)` 加 `rclcpp::TypeAdapter<T, Msg>` 對應到 msg，都可以。
@@ -213,61 +207,124 @@ lossless 現有的實作不改；兩者共用新的 step barrier。
 
   任何一項不符就報錯，並說明原因，例如「A 的世界沒開、ROS_DOMAIN_ID 不同、實例 r2 不存在（現有 r1）」。現有的 `check_clock`（`container.cpp:4893`）在 sim target 下改成啟動錯誤。
 - ROS 版本固定 Humble：Isaac 必須用內建的 Humble 函式庫，這點寫進 hello 檢查。
-- **硬體參數**（D10，待同意）：`/fw_sim/world` 的每個 instance 多帶 `hardware`（照 robot.yaml 的 `hardware:`：名字 → `{value, unit, doc}`）與 `robot_dir`（世界實際讀取 robot.yaml 的資料夾，永遠是 `/robots/<name>`）。robot.yaml 沒有 `hardware:` 時這個欄位不存在；fw 把不存在與 `{}` 視為相同。值與單位照 robot.yaml 原樣傳遞，不換算（換算由 fw 做）。協定 minor 版本加一，欄位是新增的，舊的一方忽略它。框連上世界時，sim target 的 `robot://hardware` 取自這裡；圖也有 `robot.path` 時兩邊逐項比對，值或單位不同就是啟動錯誤（列出哪一項、兩邊各是什麼）。
+- **硬體參數**（D10，待同意）：`/fw_sim/world` 的每個 instance 多帶 `hardware`（照 robot.yaml 的 `hardware:` 原樣，不換算；沒有時欄位不存在，與 `{}` 相同）與 `robot_dir`（世界實際讀取 robot.yaml 的資料夾，在 `/robots` 之下）。協定 minor 版本加一，欄位是新增的，舊的一方忽略它。sim target 的硬體值取自這裡；圖的機器人也有 `path` 時兩邊逐項比對，值或單位不同就是啟動錯誤（列出哪一項、兩邊各是什麼）。一個世界不能有同名機器人的兩份不同 checkout（fw_sim 匯入時拒絕）。
 
 ### D9. 編輯器（依照 memory：新功能要有編輯器的建立流程）
 - **world 節點**：頂層 `sim:` 在畫布上是一個 world 節點，列出世界廣告的感測器與致動器。線上時讀 `/fw_sim/world`，離線時讀 `sim.robot` 指的 robot.yaml。節點上有 **Open robot…**（選 robot.yaml）與 instance 的下拉選單。
 - **target 切換**：圖的分頁標題列加 real / sim 切換。切到 sim 時，有 `sim:` 的 block 標上 sim 記號，並畫出從它的埠到 world 節點資源的綁定線；`targets: [sim]` 的 block 只在 sim 顯示（在 real 上淡色）。
 - **綁定**：在 sim 下從 block 的埠拖到 world 節點的資源，就寫入 `sim:`；種類、方向或型別不符時不能放下，並說明原因（例如缺 TypeAdapter）。block 詳情面板也有 **Sim binding** 一欄可以挑。
 - **New block** 可以從 world 節點的一個資源直接建立 `targets: [sim]` 的 block（例如 ground truth）。
-- **robot 節點**（D10，待同意）：world 節點改為 **robot 節點**，兩個 target 下都在畫布上。它有一個 **hardware** 輸出埠（兩個 target 都可用），以及感測器、致動器、truth 這些資源（只在 sim 下可綁定，real 下淡色）。從 hardware 埠拖到 block 的 FW_HARDWARE 輸入，就寫入 `robot://hardware -> block.port`；同名欄位自動對上，不必再點。對不上的欄位列在線的提示裡，第一階段在 YAML 寫 block 的 `hardware:` 對應，第二階段才有表單。不是 FW_HARDWARE 的輸入不能放下並說明原因；FW_HARDWARE 的輸入也只接受 hardware 埠。
-- **把機器人帶進圖**（D10，待同意）：(a) **New block → from the world**：世界已經有這台機器人時，順便寫入 `robot: { name, path }`（`path` 取自世界的 `robot_dir`，本機也有這個資料夾時）。(b) **Add robot…**：不需要世界，列出 `/robots/*` 裡有 robot.yaml 的資料夾，選一個就寫入 `robot:`。(c) **Mount a robot repo…**：問主機上的資料夾路徑與名字，在 `.devcontainer/devcontainer.json` 的 `mounts` 加一行唯讀的 bind mount 到 `/robots/<name>`，然後提議 Rebuild Container。終端機有同樣的 `fw robot mount <host path> [--name <name>]`。`fw new` 的 devcontainer.json 附上 `mounts` 的範例註解。
+- **robot 節點**（D10，待同意，第 1b 階段）：world 節點改為 **robot 節點**，兩個 target 下都在畫布上，有一個 **hardware** 輸出埠與機器人的資源（只在 sim 下可綁定）。從 hardware 埠拖到 block 的 FW_HARDWARE 輸入就寫入那條連線；對不上的欄位列在線的提示裡（對應先在 YAML 寫，表單在第 2 階段）。**Add robot…** 列出 `/robots/*/robot.yaml`；**Set robots root…** 把主機的根目錄寫進 devcontainer.json 並提議 Rebuild；**New block → from the world** 會一併寫入 `robots:`。
 - **block 存在於哪個 target**（2026-11-27 使用者同意）：有頂層 `sim:` 的圖裡，block 的型別列上有一個切換鈕，點一下依序換成 Both → Real only → Sim only → Both，並寫入（或拿掉）它的 `targets:`。只存在於世界、沒有種類的 block 不顯示這個鈕。
 
-### D10. 硬體參數由機器人定義，fw 只接收（**草案，待使用者同意**，2026-11-27）
+### D10. 硬體參數由機器人定義，fw 只接收（**草案，待使用者同意**，2026-11-27 第三版）
 原則：硬體屬於機器人，不屬於 fw 的演算法。值只寫在 robot repo 的 robot.yaml（D2），fw 從那裡接收；fw 這一端寫硬體值的路都要擋掉。
 
-**演算法這一端**
-```cpp
-struct DriveGeometry { double wheel_radius; double track; };
-FW_HARDWARE(ekf_nav::DriveGeometry,
-            FIELD(wheel_radius, UNIT("m"), DESC("wheel radius")),
-            FIELD(track, UNIT("m"), DESC("between the wheels")))
-```
-- 一個 FW_HARDWARE 結構當 block 的 latest 輸入（例如 `hw`）。欄位名字是演算法自己的用語。
-- 欄位不能有 `DEFAULT`（編譯錯誤）；數字欄位一定要有 `UNIT`（編譯錯誤）。沒有 `RANGE`、`GROUP`、`PERSIST`。
+**整包接，不是一項一項接。** 機器人的全部硬體參數是一個整體（robot 節點的 hardware 埠）；block 用一個 FW_HARDWARE 結構的輸入整包接收。結構的每個欄位由 fw 在載入時從機器人的項目填入。
 
-**圖這一端**
+**完整例子**
+
+1. robot repo：`~/robots/rover/robot.yaml`（container 內是 `/robots/rover/robot.yaml`）。名字、單位都是機器人作者的。
 ```yaml
-robot: { name: rover, path: /robots/rover }
+fw_robot: 1
+name: rover
+model: urdf/rover.urdf
+sensors:   { joints: { kind: joint_state, joints: [fl, fr, rl, rr] } }
+actuators: { wheels: { kind: joint_velocity, joints: [fl, fr, rl, rr] } }
+hardware:
+  wheel_radius: { value: 60,   unit: mm,    doc: "wheel radius, to the tread" }
+  track:        { value: 0.34, unit: m,     doc: "between the wheels' contact points" }
+  max_wheel:    { value: 30,   unit: rad/s, doc: "the motors' top speed" }
+```
+
+2. block 的 `.hpp`（fw 專案，例如 `params/drive_geometry.hpp`），和一般參數一樣宣告，只是巨集換成 `FW_HARDWARE`。名字、單位都是演算法自己的：
+```cpp
+struct DriveGeometry {
+    double wheel_radius = 0;  // m
+    double track = 0;         // m
+    double max_speed = 0;     // rad/s at a wheel
+};
+FW_HARDWARE(ekf_nav::DriveGeometry,
+            FIELD(wheel_radius, UNIT("m"),     DESC("wheel radius")),
+            FIELD(track,        UNIT("m"),     DESC("between the wheels")),
+            FIELD(max_speed,    UNIT("rad/s"), DESC("top speed at a wheel")))
+```
+block 照常把它當 latest 輸入：`INPUTS(("hw", ekf_nav::DriveGeometry, latest), ("gains", ekf_nav::DriveGains, latest), ...)`。
+
+3. 圖：
+```yaml
+robots:
+  rover: { kind: rover, path: /robots/rover }        # 一台機器人 = robot 節點
 boxes:
   drive:
     blocks:
-      speed: { algorithm: SpeedPid, hardware: { max_speed: max_wheel } }   # 只寫名字不同的欄位
+      speed:  { algorithm: SpeedPid, hardware: { max_speed: max_wheel } }   # 只寫名字不同的欄位
+      motors: { algorithm: WheelMotors }                                      # 名字都相同：不必寫
 edges:
-  - robot://hardware -> [speed.hw, motors.hw]
+  - robot://rover/hardware -> [speed.hw, motors.hw]  # 整包，一條線
+  - config://drive.yaml    -> [speed.gains, motors.gains]   # 增益不是硬體，照舊是 config://
 ```
-- 欄位的值依序找：block 的 `hardware:` 對應到的機器人項目，否則同名的項目。同名不需要任何設定。
-- 單位：機器人項目的單位必須能換算成欄位的單位，fw 換算（340 mm → 0.34 m）。單位表：長度 m、cm、mm；角度 rad、deg；時間 s、ms；質量 kg；速度 m/s；角速度 rad/s、rpm；力 N；力矩 N*m；電流 A；電壓 V；頻率 Hz；無單位 1。表外的單位是錯誤。
-- 來源：real 下讀 `robot.path` 的 robot.yaml；sim 下取自世界的 `instances[].hardware`（D8）。
 
-**硬規則**（`fw check`、啟動、編輯器的拖曳都檢查，一律是錯誤）
-1. FW_HARDWARE 的輸入只能接 `robot://hardware`；接 `config://`、字面值、別的檔案的片段、或其他 block 的輸出都是錯誤，並說明原因。
-2. 每個欄位都要找得到值；找不到時列出欄位、機器人，以及機器人最接近的幾個名字。
-3. 單位必須相同或可換算。
-4. 唯讀：`fw params set`、`commit` 與 proposal 寫到 `robot://` 都拒絕。
-5. robot.yaml 的 `hardware:` 依 D2 驗證。
+4. 載入時 fw 怎麼把它變成 C++ 結構（`fw check`、`fw launch`、box 啟動都做同一件事）：
+   - manifest 記錄 FW_HARDWARE 結構的欄位、型別與單位（和 FW_PARAMS 記錄欄位的方式相同）。robot.yaml 不會被編譯。
+   - 對每個欄位：block 的 `hardware:` 有對應就用那個項目，否則用同名的項目。
+   - 換算到欄位的單位：`wheel_radius` 60 mm → 0.06；`track` 0.34 m → 0.34；`max_speed` ← `max_wheel` 30 rad/s → 30。
+   - 組成 `{wheel_radius: 0.06, track: 0.34, max_speed: 30}`，交給 config:// 檔案原本用的同一個參數讀取器填進 C++ 結構（型別檢查也是同一套）。這就是「一般參數不能直接接 fw」的答案：fw 的參數本來就是「一份 YAML 依結構的描述填進 C++」，這裡只是 YAML 來自機器人，並先經過名字對應與單位換算。
+   - 執行時 block 看到的就是 `hw.wheel_radius == 0.06`、`hw.track == 0.34`、`hw.max_speed == 30`。activate 時送一次，之後不會變（唯讀）。
+   - 來源：real 下讀 `path` 的 robot.yaml；sim 下取自世界的 `instances[].hardware`（D8），有 `path` 時兩邊比對。
 
-**擋不住的**（照實寫進文件）：在一般的 FW_PARAMS 裡宣告 `wheel_radius` 再從 `config://` 給值，或在 C++ 裡寫常數。fw 無法判斷一個數字是不是硬體；這靠 review 與文件（`fw new` 寫的 skill 也寫上這條規則）。使用者決定不做名稱比對的警告（2026-11-27）。
+5. 錯誤（`fw check` 與啟動都報，一律是錯誤），例如：
+   - `speed.hw: ekf_nav::DriveGeometry.max_speed: robot 'rover' has no 'max_speed' (closest: max_wheel); map it: speed: { hardware: { max_speed: <entry> } }`
+   - `speed.hw: track: robot 'rover' has it in kg; the field is in m`
+   - `speed: hardware: max_speed: robot 'rover' has no 'max_whel' (closest: max_wheel)`
+   - `speed.hw is hardware (FW_HARDWARE ekf_nav::DriveGeometry): it takes only robot://<robot>/hardware, not config://drive.yaml`
 
-**第一階段**
-- robot.yaml 的 `hardware:` 與驗證；`robot:`；`robot://hardware`；FW_HARDWARE、`UNIT`、manifest；欄位對應、單位換算、硬規則 1–5；協定的 `instances[].hardware`、`robot_dir` 與連線時的比對。
-- 編輯器：robot 節點與 hardware 埠、拖曳寫入連線、拒絕的原因、Add robot…、Mount a robot repo…、New block from the world 帶入 `robot:`；欄位對應先寫 YAML。`fw robot mount`；`fw new` 的 mounts 範例。
-- ekf_nav：`DriveParams` 拆成 `DriveGeometry`（FW_HARDWARE：wheel_radius、track、max_speed）與增益（照舊 `config://drive.yaml`）；rover 的 robot.yaml（fw 的 fixture 與 fw_sim 的 examples/rover）加 `hardware:`；nav_live 接 `robot://hardware`。測試套件的 `GoAhead` 改用 FW_HARDWARE，s5–s7 照接。
-- 文件（中英）。
-- 估計：fw 約 7.5 天（FW_HARDWARE 與 manifest 1、圖與解析與換算 2、協定與比對 0.5、編輯器 2、mount 與 fw new 0.5、ekf_nav 與 GoAhead 與 smoke 1、文件 0.5）；fw_sim 約 1 天。
+**硬規則**（一律是錯誤；不做名稱比對的警告，使用者 2026-11-27 決定）
+1. FW_HARDWARE 的欄位不能有 `DEFAULT`，數字欄位一定要有 `UNIT`（編譯錯誤）。沒有 `RANGE`、`GROUP`、`PERSIST`。
+2. FW_HARDWARE 的輸入只能接 `robot://<robot>/hardware`；`config://`、字面值、別的檔案的片段、其他 block 的輸出都是錯誤。
+3. 每個欄位都要找得到值；block 的 `hardware:` 對應到的項目也必須存在。
+4. 單位必須相同或可換算。單位表：長度 m、cm、mm；角度 rad、deg；時間 s、ms；質量 kg；速度 m/s；角速度 rad/s、rpm；力 N；力矩 N*m；電流 A；電壓 V；頻率 Hz；無單位 1。表外的單位是錯誤。
+5. 唯讀：`fw params set`、`commit` 與 proposal 寫到 `robot://` 都拒絕。
+6. robot.yaml 的 `hardware:` 依 D2 驗證。
 
-**第二階段**：New block 勾選要用的硬體項目並產生 FW_HARDWARE 結構；欄位對應的表單（下拉選單只列單位相容的項目）。約 1.5 天。
+擋不住的（照實寫進文件）：在一般的 FW_PARAMS 裡宣告 `wheel_radius` 再從 `config://` 給值，或在 C++ 裡寫常數。fw 無法判斷一個數字是不是硬體；這靠 review 與文件（`fw new` 寫的 skill 也寫上這條規則）。
+
+**robot block 的身分**
+
+圖的 `robots:` 每一項是一個 robot block（畫布上的 robot 節點）：
+```yaml
+robots:
+  <name>: { kind: <robot.yaml 的 name>, path: /robots/<資料夾>, instance: <ns> }
+```
+| | 從世界帶入（New block → from the world） | 從 repo 帶入（Add robot…） |
+|---|---|---|
+| block 名字（`robots:` 的鍵） | 世界的 instance 名字（例如 `r1`） | robot.yaml 的 `name`（例如 `rover`；重複時加 `_1`） |
+| `kind` | instance 的種類 | robot.yaml 的 `name` |
+| `path` | 世界的 `robot_dir`（本機也有這個資料夾時） | 選的 `/robots/<資料夾>` |
+| `instance` | 寫入世界的 instance 名字 | 不寫 |
+| 資源 | 世界正在提供的（線上） | robot.yaml 宣告的（離線） |
+| 硬體參數 | 世界送的，有 `path` 時與檔案比對 | `path` 的 robot.yaml |
+
+- 兩種方式寫出的是同一種 block，欄位相同；從世界帶入只是多填了 `instance`。
+- block 名字是圖裡的稱呼（`robot://<name>/hardware`、block 的 `robot:`），不是 ROS namespace。
+- `instance` 是世界的實例名稱，也是 sim 下 topic 的 namespace（D3）。沒寫時：sim 下接世界裡**唯一**的那個同種實例（0 個或好幾個都是錯誤，並列出現有的）；real 下照現在，沒有 namespace。之後要接特定實例，再寫上 `instance:` 即可，block 名字不變。
+
+**多機器人的介面**（現在定好欄位，之後再實作）
+- 一個 robot block = 一個實例。一張圖可以有好幾個 robot block，各自有 `name`、`kind`、`path`、`instance`；各自的 topic 在自己的 instance namespace 下。
+- 現在就存在、之後不會改的欄位：`robots:` 是 map（不是單一的 `robot:`）；連線一律寫機器人名字（`robot://<name>/hardware`）；block 可以寫 `robot: <name>` 說明它的 `sim:` 綁定與硬體屬於哪台機器人，沒寫時是唯一那台。
+- 第一階段只接受一個 robot block；第二個報錯「multi-robot is not supported yet」。之後加上多機器人時，現有的圖不用改。
+- 留給那時：同一張圖的多個實例怎麼分框、`/fw/...` topic 與 shm 名稱加 namespace（D3 已延後）。
+
+**robot repo 的掛載**
+- 主機上的 robot repo 都放在同一個根目錄。dev container 的 `devcontainer.json` 有一行唯讀 bind mount，把它掛在 `/robots`：`"mounts": ["source=<主機根目錄>,target=/robots,type=bind,readonly"]`。`fw new` 寫出這一行的註解範例。
+- 設定一次：`fw robots root <主機路徑>`（第 1a 階段）或編輯器的 **Set robots root…**（第 1b 階段）改寫這一行，然後要 Rebuild Container。
+- fw_sim 把同一個根目錄掛在 `/robots`，所以兩邊的 `path`、`robot_dir` 相同；世界執行中加入根目錄的 repo 也看得到，不需要 docker cp。
+- 根目錄外的 repo：第一階段不支援，請 clone 或移到根目錄下。理由：唯讀的 `/robots` 裡無法再掛子目錄（docker 要在來源資料夾建掛載點），symlink 也指不到 container 外。真的需要時，之後可以加 `/robots.extra/<name>` 的個別掛載，Add robot… 一起列出。
+
+**分階段**
+- **1a（CLI，不含編輯器）**：robot.yaml 的 `hardware:` 與驗證；`robots:`（一台，舊的 `sim: { robot }` 照舊）；`robot://<name>/hardware`；FW_HARDWARE、`UNIT`、manifest；欄位對應、單位換算、硬規則 1–6；sim 下取自世界的 `instances[].hardware` 並與檔案比對；`fw robots root`；`fw new` 的 mounts 範例；ekf_nav 的遷移（`DriveParams` 拆成 `DriveGeometry` 與 `DriveGains`；rover 的 robot.yaml（fw 的 fixture 與 fw_sim 的 examples/rover）加 `hardware:`；nav_live 改接）與測試套件 `GoAhead` 改用 FW_HARDWARE、s5–s7 照接；文件（中英）。估計 fw 約 5.5 天（FW_HARDWARE 與 manifest 1、`robots:`、解析、對應與換算 2、協定比對 0.5、`fw robots root` 與 `fw new` 0.25、遷移 1、文件 0.5）；fw_sim 約 1 天（掛載根目錄、`hardware` 與 `robot_dir` 欄位、驗證）。
+- **1b（編輯器）**：robot 節點與 hardware 埠、拖曳寫入連線、拒絕的原因、線上提示列出對不上的欄位、Add robot…、Set robots root…、New block from the world 寫入 `robots:`。約 2 天。
+- **2**：New block 勾選要用的硬體項目並產生 FW_HARDWARE 結構；欄位對應的表單（下拉選單只列單位相容的項目）。約 1.5 天。
 
 ---
 
