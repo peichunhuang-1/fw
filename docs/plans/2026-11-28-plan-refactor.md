@@ -458,12 +458,12 @@
 
 以下是 2026-11-28 在 fw_sim `d17b3a3` 上找到的位置：
 
-- [ ] `docs/quickstart.md:93`「在 fw 那邊連進來」：
+- [x] `docs/quickstart.md:93`「在 fw 那邊連進來」：
   - `sim: { robot: rover }` 改成 `robots:` 加上 `rover: { kind: rover }`（`kind` 是 robot.yaml 的 `name`）。
   - 下一段的「有好幾台時，要再加上 `instance: r1`」，改成寫在同一項裡：`rover: { kind: rover, instance: r1 }`。
-- [ ] `docs/quickstart.md:109`「lockstep」：`sim: { robot: rover, mode: lockstep }` 改成上面的 `robots:` 加上 `sim: { mode: lockstep }`。
-- [ ] `extension/src/extension.ts:137`（匯入第二台同種機器人時的確認訊息）：`with sim: { instance: ${ns} }` 改成 `with robots: <name>: { kind: ${robot.name}, instance: ${ns} }`。後半的 `or fw launch --instance ${ns}` 不變。
-- [ ] `docs/plans/2026-11-26-plan-fw-sim.md:194`「重新連線要靠的名字」：比對的方式不變，只是寫法換了：
+- [x] `docs/quickstart.md:109`「lockstep」：`sim: { robot: rover, mode: lockstep }` 改成上面的 `robots:` 加上 `sim: { mode: lockstep }`。
+- [x] `extension/src/extension.ts:137`（匯入第二台同種機器人時的確認訊息）：`with sim: { instance: ${ns} }` 改成 `with robots: <name>: { kind: ${robot.name}, instance: ${ns} }`。後半的 `or fw launch --instance ${ns}` 不變。
+- [x] `docs/plans/2026-11-26-plan-fw-sim.md:194`「重新連線要靠的名字」：比對的方式不變，只是寫法換了：
   - `robots:` 那一項的 `kind` 比對 `/fw_sim/world` 的 `instances[].robot`，也就是 robot.yaml 的 `name`。
   - `instance` 比對 ns。
   - 這裡要註明 fw 那邊的寫法已經改了。
@@ -471,3 +471,5 @@
 協定（`/fw_sim/*`）與 robot.yaml 的格式都沒有變，fw_sim 的程式不用改，只有上面的文字要改。
 
 2026-11-28 照使用者的要求，在 fw_sim repo 放了一份給 fw_sim 那邊看的同一份清單：`docs/plans/2026-11-28-plan-fw-robots.md`。內容有 fw 改了什麼、要改的四處各要改成什麼、不用改的部分，以及改完怎麼確認。只加了這個檔案，沒有提交，也沒有改 fw_sim 的其他檔案。fw_sim 改完後，在上面的清單打勾。
+
+2026-11-28 fw_sim（fw-sim-30）回報四處都改好了（在 fw_sim 那邊，還沒提交），已打勾。它也在 fw `6ee1de9` 上用真的 Isaac 6.1 跑了 isaac_smoke，s5 與 s7 都通過：s5 走到 0.981 m；s7 是 lockstep、兩個 epoch，結果相同。這是 85fe765 之後第一次用真的 Isaac 驗證。fw_sim 也依 `21ff02e` 拿掉了 `fwSim.sensorQos`，所有資料 topic 一律 reliable。
