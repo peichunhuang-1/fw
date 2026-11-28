@@ -22,6 +22,7 @@
 
 #include "fw/robot_file.hpp"
 #include "fw/robot_hardware.hpp"
+#include "fw/sim_protocol.hpp"
 
 
 #ifndef FW_VERSION
@@ -35,7 +36,33 @@ namespace fw::ros {
 
 namespace {
 
-constexpr int kProto = 1;
+constexpr int kProto = sim_protocol::proto;
+
+// A topic's QoS, as the protocol has it
+rclcpp::QoS qos(const sim_protocol::Topic& t) {
+    rclcpp::QoS q(t.depth);
+    q.reliable();
+    if (t.latched) q.transient_local();
+    return q;
+}
+
+// What a box and fw sim world both read from the world: its message (/fw_sim/world) and its time (/clock, in ns)
+struct WorldSubscriptions {
+    rclcpp::Subscription<std_msgs::msg::String>::SharedPtr world;
+    rclcpp::Subscription<rosgraph_msgs::msg::Clock>::SharedPtr clock;
+};
+WorldSubscriptions subscribe_world(rclcpp::Node& node, std::function<void(const std::string&)> on_world,
+                                   std::function<void(std::int64_t)> on_clock) {
+    WorldSubscriptions s;
+    s.world = node.create_subscription<std_msgs::msg::String>(
+        sim_protocol::world.name, qos(sim_protocol::world),
+        [f = std::move(on_world)](const std_msgs::msg::String& m) { f(m.data); });
+    s.clock = node.create_subscription<rosgraph_msgs::msg::Clock>(
+        sim_protocol::clock.name, qos(sim_protocol::clock), [f = std::move(on_clock)](const rosgraph_msgs::msg::Clock& c) {
+            f(static_cast<std::int64_t>(c.clock.sec) * 1000000000 + c.clock.nanosec);
+        });
+    return s;
+}
 
 std::string json_string(const std::string& v) {
     std::string o = "\"";
@@ -104,12 +131,13 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
         for (const auto& i : w["instances"])
             if (str(i["ns"]) == robot.instance) chosen.reset(i);
     }
-    if (str(chosen["fw_robot"]) != "1")
-        return "the world's '" + robot.instance + "' is described with fw_robot " + str(chosen["fw_robot"]) + "; this fw reads fw_robot 1";
+    if (str(chosen["fw_robot"]) != std::to_string(sim_protocol::fw_robot))
+        return "the world's '" + robot.instance + "' is described with fw_robot " + str(chosen["fw_robot"]) +
+               "; this fw reads fw_robot " + std::to_string(sim_protocol::fw_robot);
     // Its hardware (plan isaac-sim D10): as its robot.yaml writes it; none and {} are the same. Read as robot.yaml is.
     {
         YAML::Emitter out;
-        out << YAML::BeginMap << YAML::Key << "fw_robot" << YAML::Value << 1 << YAML::Key << "name" << YAML::Value
+        out << YAML::BeginMap << YAML::Key << "fw_robot" << YAML::Value << sim_protocol::fw_robot << YAML::Key << "name" << YAML::Value
             << (robot.kind.empty() ? std::string("robot") : robot.kind);
         if (chosen["hardware"] && chosen["hardware"].IsMap()) out << YAML::Key << "hardware" << YAML::Value << chosen["hardware"];
         out << YAML::EndMap;
@@ -313,34 +341,30 @@ SimWorld::SimWorld(const GraphSpec& g, std::string box) : impl_(std::make_unique
     o.use_global_arguments(false);  // not the box's namespace: the control topics are global
     o.start_parameter_services(false);
     im.node = std::make_shared<rclcpp::Node>("fw_sim_" + im.box, o);
-    rclcpp::QoS latched(1);
-    latched.reliable().transient_local();
-    im.world_sub = im.node->create_subscription<std_msgs::msg::String>(
-        "/fw_sim/world", latched, [&im](const std_msgs::msg::String& m) {
+    auto subs = subscribe_world(
+        *im.node,
+        [&im](const std::string& world) {
             std::lock_guard<std::mutex> l(im.mu);
-            im.world = m.data;
+            im.world = world;
             im.cv.notify_all();
-        });
-    im.clock_sub = im.node->create_subscription<rosgraph_msgs::msg::Clock>(
-        "/clock", rclcpp::QoS(1).reliable(), [&im](const rosgraph_msgs::msg::Clock& c) {
-            const std::int64_t t = static_cast<std::int64_t>(c.clock.sec) * 1000000000 + c.clock.nanosec;
+        },
+        [&im](std::int64_t t) {
             std::lock_guard<std::mutex> l(im.mu);
             if (!im.first_clock) im.first_clock = t;
             im.last_clock = t;
             im.cv.notify_all();
         });
-    rclcpp::QoS hq(100);
-    hq.reliable().transient_local();
-    im.hello_pub = im.node->create_publisher<std_msgs::msg::String>("/fw_sim/hello", hq);
-    im.status_pub = im.node->create_publisher<std_msgs::msg::String>("/fw_sim/status", rclcpp::QoS(100).reliable());
+    im.world_sub = subs.world;
+    im.clock_sub = subs.clock;
+    namespace sp = sim_protocol;
+    im.hello_pub = im.node->create_publisher<std_msgs::msg::String>(sp::hello.name, qos(sp::hello));
+    im.status_pub = im.node->create_publisher<std_msgs::msg::String>(sp::status.name, qos(sp::status));
     im.control_sub = im.node->create_subscription<std_msgs::msg::String>(
-        "/fw_sim/control", rclcpp::QoS(10).reliable(), [&im](const std_msgs::msg::String& m) { im.control(m.data); });
+        sp::control.name, qos(sp::control), [&im](const std_msgs::msg::String& m) { im.control(m.data); });
     if (g.sim && g.sim->mode == SimSpec::Mode::lockstep) {
-        rclcpp::QoS sq(1);
-        sq.reliable().transient_local();
         im.step_sub = im.node->create_subscription<std_msgs::msg::String>(
-            "/fw_sim/step", sq, [&im](const std_msgs::msg::String& m) { im.on_step(m.data); });
-        im.done_pub = im.node->create_publisher<std_msgs::msg::String>("/fw_sim/done", rclcpp::QoS(100).reliable());
+            sp::step.name, qos(sp::step), [&im](const std_msgs::msg::String& m) { im.on_step(m.data); });
+        im.done_pub = im.node->create_publisher<std_msgs::msg::String>(sp::done.name, qos(sp::done));
     }
     im.exec.add_node(im.node);
     im.spin = std::thread([&im] { im.exec.spin(); });
@@ -641,17 +665,16 @@ WorldProbe probe_world(GraphSpec* g, std::chrono::milliseconds timeout, std::chr
     auto node = std::make_shared<rclcpp::Node>("fw_sim_probe_" + std::to_string(::getpid()), o);
     std::mutex mu;
     std::vector<std::pair<steady_clock::time_point, std::int64_t>> clocks;
-    rclcpp::QoS latched(1);
-    latched.reliable().transient_local();
-    auto world_sub = node->create_subscription<std_msgs::msg::String>(
-        "/fw_sim/world", latched, [&](const std_msgs::msg::String& m) {
+    // The same subscriptions as a box's (its QoS too), so a world a box would not hear is not heard here either
+    const auto subs = subscribe_world(
+        *node,
+        [&](const std::string& world) {
             std::lock_guard<std::mutex> l(mu);
-            out.world = m.data;
-        });
-    auto clock_sub = node->create_subscription<rosgraph_msgs::msg::Clock>(
-        "/clock", rclcpp::QoS(10).best_effort(), [&](const rosgraph_msgs::msg::Clock& c) {
+            out.world = world;
+        },
+        [&](std::int64_t t) {
             std::lock_guard<std::mutex> l(mu);
-            clocks.emplace_back(steady_clock::now(), static_cast<std::int64_t>(c.clock.sec) * 1000000000 + c.clock.nanosec);
+            clocks.emplace_back(steady_clock::now(), t);
         });
     rclcpp::executors::SingleThreadedExecutor exec;
     exec.add_node(node);

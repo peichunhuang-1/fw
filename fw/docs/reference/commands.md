@@ -6,7 +6,7 @@
 fw new <name> [--path <dir>]                    建立專案
 fw docs [--path]                                這個 fw 版本的文件資料夾
 fw skill [--update]                             這個 fw 版本的 Claude Code skill；--update 寫入專案
-fw robots root [<host folder>]                  robot 根目錄，在 dev container 裡掛在 /robots；不給資料夾時顯示目前的設定
+fw robots root [<host folder> | --json]         robot 根目錄，在 dev container 裡掛在 /robots；不給資料夾時顯示目前的設定
 fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condition
             [--input p=T[:trigger|latest|sync]] [--output p=T[:device]] [--inout p=T]
             [--resource p=T[:read|write]] [--period <n>ns|us|ms|s] [--class]
@@ -49,7 +49,7 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 
 `fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]` 不啟動任何東西，看看執行中的模擬世界：它的名字、模式、機器人與 `/clock`（每秒幾次、與實際時間的比值）。給了圖時，還會跑框啟動前的同一套檢查，說明圖能不能在這個世界裡執行、會驅動哪一台機器人，以及圖綁定的每個 topic 世界有沒有在發布（感測器）或訂閱（致動器）。找不到世界時，會說明它是用哪個 `ROS_DOMAIN_ID` 與 RMW 找的。都沒問題時結束碼為 0。`--json` 給編輯器的 world 節點用。
 
-`fw robots root <主機資料夾>` 設定 robot 根目錄，也就是所有 robot repo 所在的主機資料夾：它把這個資料夾的唯讀掛載寫進專案的 `.devcontainer/devcontainer.json`，在 dev container 裡是 `/robots`，Rebuild Container 後生效。不給資料夾時，印出目前設定的那個（[模擬](../concepts/sim.md#機器人與世界)）。
+`fw robots root <主機資料夾>` 設定 robot 根目錄，也就是所有 robot repo 所在的主機資料夾：它把這個資料夾的唯讀掛載寫進專案的 `.devcontainer/devcontainer.json`，在 dev container 裡是 `/robots`，Rebuild Container 後生效。不給資料夾時，印出目前設定的那個；`--json` 給編輯器的 robot 節點用（[模擬](../concepts/sim.md#機器人與世界)）。
 
 `fw docs` 印出隨這個 fw 版本安裝的文件資料夾（`share/fw/docs`；英文版在 `en/`），環境變數 `FW_DOCS_DIR` 可以覆寫。`fw new` 產生的 Claude Code skill（`.claude/skills/fw/SKILL.md`）從這裡讀取文件，因此內容永遠與專案建置所用的框架版本一致。
 

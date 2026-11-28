@@ -425,6 +425,11 @@ if(BUILD_TESTING)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_commands_doc.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_SOURCE_DIR} ${fw_container_usage})
   set_tests_properties(commands_doc PROPERTIES TIMEOUT 60)
+  # The simulator protocol's constants: sim_protocol.hpp, the mock world and sim-protocol.md, zh and en (refactor
+  # plan phase 2)
+  add_test(NAME sim_protocol
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_protocol.py ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(sim_protocol PROPERTIES TIMEOUT 60)
   add_test(NAME fw_bt
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_bt.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_bt_scratch ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)

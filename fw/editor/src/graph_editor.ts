@@ -36,6 +36,7 @@ import type { NewProject } from "./new_project";
 import { configTarget, paramsFileText } from "./params_template";
 import type { ParamsUse } from "./params_template";
 import { ProjectEnv } from "./project_env";
+import { readRobotsRoot, ROBOTS_ROOT } from "./robots_root";
 import type { FromWebview, GraphUri, GraphView, PaletteItem, Probe, Problem, Target, TapKind, ThreadBudget, ToWebview, WorldLive } from "./protocol";
 import { HARDWARE_HANDLE } from "./protocol";
 import { readWorldProbe } from "./sim_world";
@@ -127,6 +128,7 @@ export class GraphSession {
   private layoutText: string;  // what the file holds as far as we know, to tell our writes from someone else's
   private layoutWriter: LayoutWriter;
   private layoutWatcher: vscode.FileSystemWatcher;
+  private rootWatcher: vscode.FileSystemWatcher;  // the project's devcontainer.json: its robots root mount
   private saved: vscode.Disposable;
   private stopFollowing: vscode.Disposable;
   private live = new Map<number, LiveSample>();  // by pid: the last of each box, for a page that comes back
@@ -234,8 +236,15 @@ export class GraphSession {
     };
     this.treeWatcher.onDidCreate(relist);
     this.treeWatcher.onDidDelete(relist);
+    this.rootWatcher = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(vscode.Uri.file(path.join(projectRoot(doc.uri.fsPath), ".devcontainer")), "devcontainer.json"));
+    const reread = () => void this.refreshRobotsRoot();
+    this.rootWatcher.onDidCreate(reread);
+    this.rootWatcher.onDidChange(reread);
+    this.rootWatcher.onDidDelete(reread);
     this.reparse();
     void this.loadProject();
+    void this.refreshRobotsRoot();
     this.stopFollowing = editor.runChanged((run) => {
       if (run === this.run) this.publishRun();
     });
@@ -594,6 +603,7 @@ export class GraphSession {
     clearInterval(this.manifestTimer);
     this.layoutWatcher.dispose();
     this.treeWatcher.dispose();
+    this.rootWatcher.dispose();
     this.saved.dispose();
     this.stopFollowing.dispose();
     this.editor.diagnostics.delete(this.doc.uri);
@@ -627,7 +637,7 @@ export class GraphSession {
     const parsed = parseGraph(this.doc.getText(), this.manifest, this.layout, this.treeInfos, this.worldNow(), this.robotInfos);
     if (parsed.graph) {
       this.markUnmounted(parsed.graph);
-      parsed.graph.world.rootHost = this.robotsRootHost();
+      parsed.graph.world.rootHost = this.rootHost;
       this.lastGraph = parsed.graph;
     }
     this.shown = { type: "graph", graph: parsed.graph, parseError: parsed.error, routes: this.routes, exposed: this.exposed };
@@ -1061,7 +1071,7 @@ export class GraphSession {
   }
 
   // ---- The robot's repository (plan isaac-sim D10) ----
-  robotsRoot = "/robots";  // where the dev container has the robot repositories (fw robots root); tests point it elsewhere
+  robotsRoot = ROBOTS_ROOT;  // where the dev container has the robot repositories (fw robots root); tests point it elsewhere
 
   // The robots of the robots root: a folder with a robot.yaml whose name: is the folder's
   robotsUnderRoot(): { name: string; dir: string }[] {
@@ -1180,19 +1190,18 @@ export class GraphSession {
     return live && typeof live !== "string" && live.found ? live : null;
   }
 
-  // The host folder the dev container mounts at /robots, as fw robots root writes it in devcontainer.json; null: none
-  robotsRootHost(): string | null {
-    try {
-      const text = fs.readFileSync(path.join(projectRoot(this.doc.uri.fsPath), ".devcontainer", "devcontainer.json"), "utf8");
-      for (const line of text.split("\n")) {
-        if (line.trim().startsWith("//")) continue;
-        const m = /source=([^,"]+),target=\/robots[,"]/.exec(line);
-        if (m) return m[1].replace(/^\$\{localEnv:HOME\}/, "~");
-      }
-    } catch {
-      // no dev container file: none set
-    }
-    return null;
+  // The host folder the dev container mounts at the robots root, as fw robots root --json reads devcontainer.json;
+  // null: none set, or fw could not say. Read when the graph opens, when devcontainer.json changes, and after Set
+  // robots root…
+  private rootHost: string | null = null;
+  private async refreshRobotsRoot() {
+    const env = await this.fwEnv();
+    const run = typeof env === "string" ? null
+      : await runFw(["robots", "root", "--json"], { cwd: path.dirname(this.doc.uri.fsPath), env, signal: new AbortController().signal });
+    const host = run?.kind === "ended" && run.code === 0 ? readRobotsRoot(run.stdout) : null;
+    if (host === this.rootHost) return;
+    this.rootHost = host;
+    this.reparse();
   }
 
   // Set robots root…: fw robots root <host folder>, then a Rebuild Container for the mount to be there
@@ -1208,11 +1217,12 @@ export class GraphSession {
   }
 
   private async askRobotsRoot() {
-    const host = await this.ask("The host folder of the robot repositories (each robot a folder in it); it is mounted read-only at /robots",
-                                "a folder on the host: the same one the world mounts at /robots", (v) => (v.trim() === "" ? "a folder" : /[,"]/.test(v) ? "no ',' or '\"' in it" : null));
+    const host = await this.ask(`The host folder of the robot repositories (each robot a folder in it); it is mounted read-only at ${ROBOTS_ROOT}`,
+                                `a folder on the host: the same one the world mounts at ${ROBOTS_ROOT}`, (v) => (v.trim() === "" ? "a folder" : /[,"]/.test(v) ? "no ',' or '\"' in it" : null));
     if (host === undefined) return;
     const out = await this.runFwHere(["robots", "root", host.trim().replace(/^~(?=\/|$)/, "${localEnv:HOME}")], "The robots root was not set");
     if (out === null) return;
+    void this.refreshRobotsRoot();
     const rebuild = "Rebuild Container";
     if ((await this.confirmBuild(`${lastLine(out)}.`, [rebuild])) === rebuild) {
       try {

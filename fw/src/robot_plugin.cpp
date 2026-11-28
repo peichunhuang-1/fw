@@ -10,6 +10,7 @@
 #include "fw/plugin.hpp"
 #include "fw/registry.hpp"
 #include "fw/robot_file.hpp"
+#include "fw/sim_protocol.hpp"
 #include "fw/units.hpp"
 #include "text.hpp"
 
@@ -80,8 +81,9 @@ std::string port_of(const std::string& fragment) {
 // the real target; world_hardware_path(<robot>): named only, under the sim target
 bool hardware_of(const std::string& path, Hardware& out, std::string& robot, std::vector<std::string>& errors, bool offline) {
     if (path.empty()) {
-        errors.push_back("the robot is named only (no robots: path): under the real target its hardware is read from its "
-                         "robot.yaml; give the robot its path (robots: <name>: { kind, path: /robots/<kind> })");
+        errors.push_back(std::string("the robot is named only (no robots: path): under the real target its hardware is read "
+                                     "from its robot.yaml; give the robot its path (robots: <name>: { kind, path: ") +
+                         sim_protocol::robots_root + "/<kind> })");
         return false;
     }
     if (const auto world = world_hardware_robot(path); !world.empty()) {

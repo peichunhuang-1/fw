@@ -7,6 +7,7 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include "fw/sim_protocol.hpp"
 #include "fw/units.hpp"
 #include "yaml_reader.hpp"
 
@@ -48,18 +49,19 @@ public:
             error(root, "robot.yaml is a YAML mapping (fw_robot, name, model, sensors, actuators, truth)");
             return finish(std::move(r), std::nullopt);
         }
+        const std::string version = std::to_string(sim_protocol::fw_robot);
         if (!root["fw_robot"]) {
-            error(root, "fw_robot is required (fw_robot: 1)");
-        } else if (auto v = integer(root["fw_robot"], "fw_robot"); v && *v != 1) {
-            error(root["fw_robot"], "fw_robot " + std::to_string(*v) + " is not supported; this fw reads fw_robot 1");
+            error(root, "fw_robot is required (fw_robot: " + version + ")");
+        } else if (auto v = integer(root["fw_robot"], "fw_robot"); v && *v != sim_protocol::fw_robot) {
+            error(root["fw_robot"], "fw_robot " + std::to_string(*v) + " is not supported; this fw reads fw_robot " + version);
         }
         if (!root["name"]) {
             error(root, "name is required: the robot's kind, e.g. name: rover");
         } else if (auto n = scalar(root["name"], "name")) {
             s.name = *n;
             if (!is_robot_name(*n))
-                error(root["name"], "name '" + *n + "': a robot's name uses only a-z, 0-9 and _ (its folder under /robots is "
-                                    "named so too)");
+                error(root["name"], "name '" + *n + "': a robot's name uses only a-z, 0-9 and _ (its folder under " +
+                                        sim_protocol::robots_root + " is named so too)");
         }
         if (auto x = root["sensors"]) entries_of(x, "sensors", false, s);
         if (auto x = root["actuators"]) entries_of(x, "actuators", true, s);

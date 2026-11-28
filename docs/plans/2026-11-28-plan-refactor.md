@@ -1,6 +1,6 @@
 # Refactor 計畫：一致性、單一來源與可維護性
 
-> 狀態：2026-11-28，branch `feat/sim`。來源是同日的全專案審查。使用者決定：「寫成計畫檔，先從第 0 和第 1 階段開始做」。**第 0、1 階段已完成、驗證並提交**：第 0 階段是 `c97f4e9`，第 1 階段和本計畫是 `85fe765`（第 1 階段含使用者對 Q1 的決定：移除舊寫法）。**第 3 階段已完成並提交**（§5）。接著做第 2 階段，Q4 併入其中。第 4、5 階段尚未開始；第 5 階段等 `feat/sim` 合併後再做。
+> 狀態：2026-11-28，branch `feat/sim`。來源是同日的全專案審查。使用者決定：「寫成計畫檔，先從第 0 和第 1 階段開始做」。**第 0、1 階段已完成、驗證並提交**：第 0 階段是 `c97f4e9`，第 1 階段和本計畫是 `85fe765`（第 1 階段含使用者對 Q1 的決定：移除舊寫法）。**第 3 階段已完成並提交**，是 `d589395`。**第 2 階段（含 Q4）已完成，還沒提交**（§5）。第 4、5 階段尚未開始；第 5 階段等 `feat/sim` 合併後再做。
 >
 > 審查當時的基準：ctest 175/175，editor unit 152，viewer unit 29，typecheck 無誤；Release 建置有 108 則警告，分布在 18 處。
 >
@@ -284,6 +284,58 @@
   - detect-changes（`--scope all`，先 `analyze --index-only`）：
     - 結果：15 個檔案、24 個符號（大多是文件的章節）、553 條流程，risk critical。
     - 每條流程都標成 `run` 變了。這是因為 `Expander::run` 和專案裡其他同名的 `run` 混在一起；它實際上只改了一句訊息。
+  - 提交為 `d589395`。
+- 2026-11-28 第 2 階段完成（含 Q4），還沒提交：
+  - 協定常數：新增 `include/fw/sim_protocol.hpp`，內容是 `proto`、`fw_robot`、七個 topic 與它們的 QoS，以及 robots root（`/robots`）。topic 全部是 reliable；latched 的是 transient_local，其他是 volatile；各自有深度。
+    - `sim_world.cpp`：框與 `fw sim world` 用同一個函式（`subscribe_world`）訂閱世界的訊息和 `/clock`。其他 topic 的 QoS 也都從表產生（`qos(Topic)`）。
+    - `/clock` 的 QoS 以協定為準：`fw sim world` 原本用 best_effort、深度 10，現在和框一樣是 reliable、深度 1。框收不到時鐘的世界（例如以 best_effort 發布 `/clock`），`fw sim world` 現在也看不到它的時鐘；原本會說沒問題，框卻起不來。
+    - `fw_robot: 1` 有兩處：robot.yaml 的讀取，以及世界描述的檢查。兩處都改用常數。
+  - `/robots` 改成一個常數：
+    - C++：`graph_file.cpp`、`robot_file.cpp`、`robot_plugin.cpp` 的訊息、`fw robots root`、`fw new` 的 devcontainer 範本（`@ROBOTS@`）、`usage()`，都用 `sim_protocol::robots_root`。
+    - 假世界用 `ROBOTS_ROOT`。編輯器用 `ROBOTS_ROOT`（`editor/src/robots_root.ts`）。
+  - 新測試 `sim_protocol`（`tests/check_sim_protocol.py`）：
+    - 比對 header 與假世界：版本、topic 與 QoS、robots root。
+    - 比對 header 與 sim-protocol.md 中英兩份的控制訊息表。
+    - 檢查 fw 自己的 C++ 不再寫出 `"/fw_sim/…"` 或 `"/robots"`。
+    - 8 種故意弄壞的變體都會失敗。
+    - 編輯器的 `ROBOTS_ROOT` 由編輯器的 unit 測試和 header 比對，因為 ctest 用的原始碼副本不含 editor。
+    - 假世界的 topic 改由最上層的 `TOPICS` 表建立，QoS 一律從表取。
+  - `fw robots root --json`：
+    - 輸出 `{"fw_robots_root": 1, "host": <主機資料夾或 null>, "target": "/robots", "file": <devcontainer.json>}`。
+    - 讀掛載時改成依欄位名稱讀，不管順序。原本遇到 `target=/robots,source=…` 這種順序，會印出錯的值。
+    - 編輯器不再自己用正規表達式讀 devcontainer.json。原本兩邊的規則不同：C++ 取最後一行，TS 取第一行沒被註解的。現在編輯器在三個時候呼叫 `fw robots root --json`：開圖時、devcontainer.json 改變時、Set robots root… 之後。結果暫存起來給 robot 節點用。
+    - commands.md（中英）與 usage 都加上了 `--json`，`commands_doc` 會檢查。
+  - agent socket 的路徑：新增 `fw/shared/agent_socket.ts`，editor 與 viewer 都用它，各自打包進去。原本兩份的寫法相同，只是 uid 的取法不同。C++ 與 TS 之間仍是兩份，和原本一樣，靠註解互相指向。
+  - Q4：block 的 `robot:` 必須是 `robots:` 裡的名字，否則報錯，例如「the graph has no robot of that name (robots: rover)」。
+    - test_sim 加了三個案例。
+    - graph-file.md（中英）與 isaac-sim 計畫的 D10 都寫上了這條規則。
+  - 行為變更：
+    - Q4 的新錯誤。
+    - `fw sim world` 訂閱 `/clock` 的 QoS（見上）。
+    - `fw robots root` 讀非標準順序的掛載時，結果改為正確的值。
+    - 編輯器的 robot 根目錄改由 fw 讀。沒有 fw 可用時（例如環境還沒設定好），robot 節點顯示 not set。原本即使沒有 fw，也能直接讀檔。
+  - 驗證（R3）：
+    - `test_all.sh --e2e` 全過：`-Werror` 建置無警告，ctest 177/177（多了 `sim_protocol`），editor unit 153（多了 robots root 一項），viewer unit 29，editor e2e 10，viewer e2e 1。
+    - ctest 的 `fw_sim`、`fw_sim_lockstep` 用假世界跑框與 `fw sim world`，所以從表產生的 QoS，以及 `/clock` 的新 QoS，都在裡面。
+    - `isaac_smoke.sh <stage> --mock`（測試用的 volume，ROS_DOMAIN_ID 93）：s3、s5、s6、s7 都通過。
+    - 還沒驗證的：真的 Isaac、macOS 與 TSan 建置。
+  - 規則檢查：
+    - R1：行為變更列在上面。中英文件都已改：graph-file.md 的 `robot`、commands.md 的 `--json`。
+    - R2：`fw check --json`、`fw sim world --json`、launch 檔與 `/fw_sim/*` 的格式都沒有變。框那一端的 QoS 值也和原本相同，只是改從表產生。`fw robots root --json` 是新加的輸出，原本的文字輸出不變。
+    - R3：見上。
+    - R4：
+      - 協定常數只在 header 一處，假世界與文件由 `sim_protocol` 比對。
+      - robots root 每種語言各一個常數：C++、Python 與文件由 `sim_protocol` 比對，TS 由編輯器的 unit 測試比對。
+      - devcontainer.json 的掛載只剩 fw 一個解析器。
+      - agent socket 的路徑在 TS 只剩一份。
+    - R5：
+      - impact：`SimWorld`、`probe_world`、`check_world`、robot.yaml 的解析、`blocks`、`reconcile_robots`、`hardware_of`、`new_project`、`askRobotsRoot`、`loadProject`、`agentSocket`、`agentSocketPath`、`reparse` 都是同名符號造成的 CRITICAL；兩個 `robots` 與 `robotsRootHost` 是 UNKNOWN。
+      - 以 grep 確認實際的呼叫者：`SimWorld` 只在 `fw_container`；`probe_world` 只在 `fw sim world`；`check_world` 只在 sim_world.cpp 內；robot.yaml 的解析有三處加上測試；`robotsRootHost` 只在 `reparse`；`agentSocket` 只在 `AgentClient.connect` 與測試；viewer 的 `agentSocketPath` 只在 `AgentStream` 與測試。
+    - R6：Q4 由使用者決定，已寫回 D10。
+  - detect-changes（`--scope all`，先 `analyze --index-only`）：
+    - 結果：19 個檔案、43 個符號、277 條流程，risk critical。四個新檔案還沒進 git，不在 diff 裡。
+    - 流程大多標成 `Commands` 變了，那是 commands.md 英文版的章節，和程式裡同名的東西混在一起。
+    - 真正的程式流程是編輯器的 `GraphSession`（建構式、`reparse`、`askRobotsRoot`）與 `AgentClient.connect`。
 
 ## 6. 其他 repo 要跟著改
 

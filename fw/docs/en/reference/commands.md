@@ -6,7 +6,7 @@
 fw new <name> [--path <dir>]                    creates a project
 fw docs [--path]                                the documentation folder of this fw version
 fw skill [--update]                             the Claude Code skill of this fw version; --update writes it to the project
-fw robots root [<host folder>]                  the robots root, at /robots in the dev container; without a folder, the one set
+fw robots root [<host folder> | --json]         the robots root, at /robots in the dev container; without a folder, the one set
 fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condition
             [--input p=T[:trigger|latest|sync]] [--output p=T[:device]] [--inout p=T]
             [--resource p=T[:read|write]] [--period <n>ns|us|ms|s] [--class]
@@ -49,7 +49,7 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 
 `fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]` looks at the running simulated world without starting anything: its name, mode, robots and `/clock` (how many a second, and how fast against the wall). Given a graph, it also runs the checks a box runs before it starts: whether the graph may run in this world, which robot it would drive, and whether the world publishes each sensor topic the graph binds and subscribes to each command topic. When there is no world, it says which `ROS_DOMAIN_ID` and RMW it looked with. Exit code 0 when all is well. `--json` is for the editor's world node.
 
-`fw robots root <host folder>` sets the robots root, the host folder that holds every robot repository: it writes a read-only mount of that folder into the project's `.devcontainer/devcontainer.json`, at `/robots` in the dev container, which takes effect after a Rebuild Container. Without a folder it prints the one set ([Simulation](../concepts/sim.md#the-robot-and-the-world)).
+`fw robots root <host folder>` sets the robots root, the host folder that holds every robot repository: it writes a read-only mount of that folder into the project's `.devcontainer/devcontainer.json`, at `/robots` in the dev container, which takes effect after a Rebuild Container. Without a folder it prints the one set; `--json` is for the editor's robot node ([Simulation](../concepts/sim.md#the-robot-and-the-world)).
 
 `fw docs` prints the folder of the documentation installed with this fw version (`share/fw/docs`; `en/` holds the English pages). The environment variable `FW_DOCS_DIR` overrides it. The Claude Code skill that `fw new` writes (`.claude/skills/fw/SKILL.md`) reads the documentation from there, so it always matches the framework the project builds against.
 

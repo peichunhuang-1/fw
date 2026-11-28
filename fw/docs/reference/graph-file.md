@@ -52,7 +52,7 @@
 | `sim` | device、driver | `{ 埠: 資源 }`：sim target 下這個 block 換成 bridge，每個埠綁到機器人的一個資源；每個輸出與寫入輸入都必須綁定（[模擬](../concepts/sim.md#把-block-綁到世界)） |
 | `targets` | | `[real]` 或 `[sim]`：block 只存在於該 target；另一個 target 下它和它的連線都會拿掉 |
 | `hardware` | 有 `FW_HARDWARE` 輸入的 block | `{ 欄位: 項目 }`：結構的欄位取機器人 `robot.yaml` 的哪一個 `hardware:` 項目；沒寫的欄位取同名的項目（[機器人的硬體參數](../concepts/sim.md#機器人的硬體參數)） |
-| `robot` | 有 `sim` 或 `hardware` 的 block | block 的 `sim:` 與 `hardware:` 屬於哪台機器人（`robots:` 的名稱），為之後的多台機器人預留；目前一張圖只有一台，不必寫 |
+| `robot` | 有 `sim` 或 `hardware` 的 block | block 的 `sim:` 與 `hardware:` 屬於哪台機器人（`robots:` 的名稱），為之後的多台機器人預留；目前一張圖只有一台，不必寫。寫了的話必須是 `robots:` 裡的名稱，否則是錯誤 |
 | `restart_backoff`、`max_restarts`、`restart_window` | `on_error: restart` | 意義同框的設定；`restart_backoff` 必填 |
 | `topics` | ROS 邊界、mcap driver | [ROS topic](../concepts/boxes-ros.md#ros-topic)、[重播](../concepts/recording.md#重播) |
 | `service` | ROS service | [ROS service 與 TF](../concepts/boxes-ros.md#ros-service-與-tf) |

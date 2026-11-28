@@ -15,6 +15,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include "fw/robot_file.hpp"
+#include "fw/sim_protocol.hpp"
 #include "fw/tree_file.hpp"
 #include "sha256.hpp"
 #include "yaml_reader.hpp"
@@ -110,6 +111,7 @@ private:
     std::map<std::string, TreeFileResult> trees_;  // tree files read, by path (relative to graphs/)
     const TreeTexts& unsaved_;  // tree files' unsaved text
     std::map<std::string, YAML::Node> sim_at_;  // where each block's sim: is written
+    std::map<std::string, YAML::Node> robot_at_;  // where each block's robot: is written
     bool sim_old_keys_ = false;  // sim: names its robot the old way: reported, with the robots: entry to write
 
     // A behavior block's tree (§4.13): read once per file; its errors are the graph's, each in its own file
@@ -301,6 +303,7 @@ private:
                         if (auto e = scalar(entry, what + " hardware '" + field + "'")) b.hardware[field] = *e;
                 } else if (k == "robot") {
                     if (auto r = scalar(x, what + " robot")) b.robot = *r;
+                    robot_at_[name] = x;
                 } else if (k == "targets") {
                     if (!x.IsSequence()) {
                         error(x, what + " targets is a list of targets, e.g. [sim]");
@@ -433,9 +436,10 @@ private:
                 if (rp.filename() == "robot.yaml") rp = rp.parent_path();
                 auto rf = parse_robot_file((rp / "robot.yaml").string());
                 std::error_code ec;
-                if (!rf.robot && rp.parent_path() == "/robots" && !fs::is_directory("/robots", ec)) {
+                const std::string root = sim_protocol::robots_root;
+                if (!rf.robot && rp.parent_path() == root && !fs::is_directory(root, ec)) {
                     // The robots root is not mounted here: what to do, not only that the file is not there
-                    error(x, what + ": /robots is not mounted in this container, so " + (rp / "robot.yaml").string() +
+                    error(x, what + ": " + root + " is not mounted in this container, so " + (rp / "robot.yaml").string() +
                                  " cannot be read; set the robots root with fw robots root <host folder> (or the editor's "
                                  "Set robots root…), then Rebuild Container");
                 } else if (!rf.robot) {
@@ -446,10 +450,10 @@ private:
                     if (!r.kind.empty() && rf.robot->name != r.kind)
                         error(x, what + ": kind is " + r.kind + ", and " + (rp / "robot.yaml").string() + " is the robot " +
                                      rf.robot->name);
-                    // Under the robots root a robot's folder is its name: /robots/<name> on every side
-                    if (rp.parent_path() == "/robots" && rp.filename().string() != rf.robot->name)
-                        error(x, what + ": the folder " + rp.string() + " holds the robot " + rf.robot->name +
-                                     "; under /robots a robot's folder is named as its robot.yaml name: rename the folder or the name");
+                    // Under the robots root a robot's folder is its name: <robots root>/<name> on every side
+                    if (rp.parent_path() == root && rp.filename().string() != rf.robot->name)
+                        error(x, what + ": the folder " + rp.string() + " holds the robot " + rf.robot->name + "; under " + root +
+                                     " a robot's folder is named as its robot.yaml name: rename the folder or the name");
                     const std::string kind = r.kind;
                     take_description(r, (rp / "robot.yaml").string(), std::move(*rf.robot));
                     if (!kind.empty()) r.kind = kind;  // as the graph writes it (a mismatch is reported above)
@@ -467,6 +471,17 @@ private:
                                "the editor's Add robot…)");
         const bool bound = std::any_of(g.blocks.begin(), g.blocks.end(), [](const GraphSpec::Block& b) { return !b.sim.empty(); });
         if (!g.sim && bound && !g.robots.empty()) g.sim = SimSpec{};
+        // A block's robot: (D10, refactor plan Q4): the robot its sim: and hardware: belong to, by its name in robots:
+        for (const auto& b : g.blocks) {
+            if (b.robot.empty() ||
+                std::any_of(g.robots.begin(), g.robots.end(), [&](const GraphSpec::Robot& r) { return r.name == b.robot; }))
+                continue;
+            std::string names;
+            for (const auto& r : g.robots) names += (names.empty() ? "" : ", ") + r.name;
+            error(robot_at_.count(b.name) ? robot_at_[b.name] : root,
+                  "block '" + b.name + "' robot '" + b.robot + "': the graph has no robot of that name (" +
+                      (names.empty() ? std::string("it has no robots:") : "robots: " + names) + ")");
+        }
     }
 
     // Bindings against the robot (sim-protocol.md): every name is one of its resources, in the right direction

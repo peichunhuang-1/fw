@@ -930,6 +930,18 @@ TEST_CASE(the_robot_is_named_in_robots) {
     CHECK(has(fw::parse_robot_text("fw_robot: 1\nname: My-Rover\n", "robot.yaml").errors,
               "name 'My-Rover': a robot's name uses only a-z, 0-9 and _ (its folder under /robots is named so too)"));
     CHECK(fw::is_robot_name("rover_2") && !fw::is_robot_name("Rover") && !fw::is_robot_name("my-rover") && !fw::is_robot_name(""));
+    // A block's robot: (refactor plan Q4) is a robot of robots:, by its name there
+    auto with_robot = [&](const std::string& head, const std::string& robot) {
+        return p.graph(head + "boxes:\n  b:\n    blocks:\n      a: { algorithm: A, robot: " + robot + " }\n").errors;
+    };
+    {
+        const auto e = with_robot("robots:\n  rover: { kind: rover }\n", "rover");
+        CHECK(e.empty());
+        if (!e.empty()) has(e, "");
+    }
+    CHECK(has(with_robot("robots:\n  rover: { kind: rover }\n", "rovr"),
+              "block 'a' robot 'rovr': the graph has no robot of that name (robots: rover)"));
+    CHECK(has(with_robot("", "rover"), "block 'a' robot 'rover': the graph has no robot of that name (it has no robots:)"));
 }
 
 int main() { return fwtest::run_all(); }

@@ -19,7 +19,9 @@ import { graphsFolders, readBtReport, reportLines } from "../src/bt_report";
 import { listTreeFiles, treeBlockName, treePaletteItems } from "../src/tree_files";
 import { treeRootLive } from "../src/tree_live";
 import { manifestStamp } from "../src/manifest";
-import { AgentClient, agentSocket } from "../src/agent_client";
+import { AgentClient } from "../src/agent_client";
+import { agentSocketPath } from "../../shared/agent_socket";
+import { readRobotsRoot, ROBOTS_ROOT } from "../src/robots_root";
 import type { BoxInfo, CrashRecord } from "../src/agent_client";
 import { edgesInFocus, focusOf } from "../src/edge_focus";
 import type { EdgeFocus } from "../src/edge_focus";
@@ -291,9 +293,20 @@ test("only a fw launch gets the signal", () => {
 });
 
 test("the agent's socket: where fw_agent puts it", () => {
-  assert.equal(agentSocket({ XDG_RUNTIME_DIR: "/run/user/7" }, 7), "/run/user/7/fw/agent.sock");
-  assert.equal(agentSocket({}, 7), "/tmp/fw-7/agent.sock");
-  assert.equal(agentSocket({ XDG_RUNTIME_DIR: "" }, 7), "/tmp/fw-7/agent.sock");
+  assert.equal(agentSocketPath({ XDG_RUNTIME_DIR: "/run/user/7" }, 7), "/run/user/7/fw/agent.sock");
+  assert.equal(agentSocketPath({}, 7), "/tmp/fw-7/agent.sock");
+  assert.equal(agentSocketPath({ XDG_RUNTIME_DIR: "" }, 7), "/tmp/fw-7/agent.sock");
+});
+
+test("the robots root: fw robots root --json, and the same root as fw's sim_protocol.hpp", () => {
+  const json = (host: string | null) => JSON.stringify({ fw_robots_root: 1, host, target: "/robots", file: "/p/.devcontainer/devcontainer.json" });
+  assert.equal(readRobotsRoot(json("/home/me/robots")), "/home/me/robots");
+  assert.equal(readRobotsRoot(json("${localEnv:HOME}/robots")), "~/robots");
+  assert.equal(readRobotsRoot(json(null)), null);
+  assert.equal(readRobotsRoot(JSON.stringify({ fw_robots_root: 2, host: "/x" })), null);  // a format this editor does not read
+  assert.equal(readRobotsRoot("no robots root is set in /p/.devcontainer/devcontainer.json"), null);
+  const header = fs.readFileSync(path.join(path.resolve(__dirname, "../.."), "../include/fw/sim_protocol.hpp"), "utf8");
+  assert.equal(header.match(/robots_root = "([^"]+)";/)?.[1], ROBOTS_ROOT);
 });
 
 test("the agent's connection: replies in order, pushes apart, and it comes back", async () => {

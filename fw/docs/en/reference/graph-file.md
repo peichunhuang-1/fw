@@ -52,7 +52,7 @@ Unknown keys are always errors. Times must have a unit (`ns`, `us`, `ms`, `s`, `
 | `sim` | Devices and drivers | `{ port: resource }`: under the sim target the block is replaced by a bridge, each port bound to a resource of the robot; every output and written input must be bound ([Simulation](../concepts/sim.md#binding-blocks-to-the-world)) |
 | `targets` | | `[real]` or `[sim]`: the block exists only under that target; under the other it is removed with its connections |
 | `hardware` | Blocks with an `FW_HARDWARE` input | `{ field: entry }`: which `hardware:` entry of the robot's `robot.yaml` a field of the struct takes; a field not written takes the entry of its own name ([The robot's hardware](../concepts/sim.md#the-robots-hardware)) |
-| `robot` | Blocks with `sim` or `hardware` | Which robot (its name in `robots:`) the block's `sim:` and `hardware:` belong to, kept for several robots later; a graph has one robot for now, so it need not be written |
+| `robot` | Blocks with `sim` or `hardware` | Which robot (its name in `robots:`) the block's `sim:` and `hardware:` belong to, kept for several robots later; a graph has one robot for now, so it need not be written. When written, it must be a name in `robots:`, or it is an error |
 | `restart_backoff`, `max_restarts`, `restart_window` | `on_error: restart` | As for boxes; `restart_backoff` is required |
 | `topics` | ROS boundary, mcap driver | [ROS topics](../concepts/boxes-ros.md#ros-topics), [Replay](../concepts/recording.md#replay) |
 | `service` | ROS service | [ROS services and TF](../concepts/boxes-ros.md#ros-services-and-tf) |

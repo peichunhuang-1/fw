@@ -26,6 +26,18 @@ import time
 
 PROTO = 1
 FW_ROBOT = 1
+# The protocol's topics (sim-protocol.md, control messages): name -> (latched, depth). All are reliable, and a latched
+# one is transient_local. include/fw/sim_protocol.hpp has the same table; tests/check_sim_protocol.py compares them.
+TOPICS = {
+    "/fw_sim/world": (True, 1),
+    "/fw_sim/hello": (True, 100),
+    "/fw_sim/control": (False, 10),
+    "/fw_sim/status": (False, 100),
+    "/fw_sim/step": (True, 1),
+    "/fw_sim/done": (False, 100),
+    "/clock": (False, 1),
+}
+ROBOTS_ROOT = "/robots"  # the robots root (plan isaac-sim D10): <ROBOTS_ROOT>/<name> is a robot on both sides
 ROS_DISTRO = "humble"
 NAME = re.compile(r"^[a-z0-9_]+$")
 
@@ -301,7 +313,7 @@ class Instance:
             "truth": {l: f"/{self.ns}/truth/{l}" for l in r["truth"]},
             **({"hardware": r["hardware"]} if r["hardware"] is not None else {}),
             # the robots root (D10): a robot read from /robots/<name> has that folder on both sides
-            **({"robot_dir": os.path.dirname(r["path"])} if os.path.dirname(os.path.dirname(r["path"])) == "/robots" else {}),
+            **({"robot_dir": os.path.dirname(r["path"])} if os.path.dirname(os.path.dirname(r["path"])) == ROBOTS_ROOT else {}),
         }
 
 
@@ -319,18 +331,26 @@ class World:
         String = msg_class("std_msgs/msg/String")
         self.String = String
 
-        def qos(depth, latched=False):
+        n = self.node
+
+        def qos(topic):  # as TOPICS has it
+            latched, depth = TOPICS[topic]
             return QoSProfile(depth=depth, reliability=ReliabilityPolicy.RELIABLE,
                               durability=DurabilityPolicy.TRANSIENT_LOCAL if latched else DurabilityPolicy.VOLATILE)
 
-        n = self.node
-        self.world_pub = n.create_publisher(String, "/fw_sim/world", qos(1, True))
-        self.control_pub = n.create_publisher(String, "/fw_sim/control", qos(10))
-        self.step_pub = n.create_publisher(String, "/fw_sim/step", qos(1, True))
-        self.clock_pub = n.create_publisher(msg_class("rosgraph_msgs/msg/Clock"), "/clock", qos(1))
-        n.create_subscription(String, "/fw_sim/hello", self.on_hello, qos(100, True))
-        n.create_subscription(String, "/fw_sim/status", self.on_status, qos(100))
-        n.create_subscription(String, "/fw_sim/done", self.on_done, qos(100))
+        def pub(msg, topic):
+            return n.create_publisher(msg, topic, qos(topic))
+
+        def sub(msg, topic, callback):
+            return n.create_subscription(msg, topic, callback, qos(topic))
+
+        self.world_pub = pub(String, "/fw_sim/world")
+        self.control_pub = pub(String, "/fw_sim/control")
+        self.step_pub = pub(String, "/fw_sim/step")
+        self.clock_pub = pub(msg_class("rosgraph_msgs/msg/Clock"), "/clock")
+        sub(String, "/fw_sim/hello", self.on_hello)
+        sub(String, "/fw_sim/status", self.on_status)
+        sub(String, "/fw_sim/done", self.on_done)
 
         self.epoch = 0
         self.k = 0

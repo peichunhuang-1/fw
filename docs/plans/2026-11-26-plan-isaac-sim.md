@@ -315,7 +315,7 @@ robots:
 
 **多機器人的介面**（現在定好欄位，之後再實作）
 - 一個 robot block = 一個實例。一張圖可以有好幾個 robot block，各自有 `name`、`kind`、`path`、`instance`；各自的 topic 在自己的 instance namespace 下。
-- 現在就存在、之後不會改的欄位：`robots:` 是 map（不是單一的 `robot:`）；連線一律寫機器人名字（`robot://<name>/hardware`）；block 可以寫 `robot: <name>` 說明它的 `sim:` 綁定與硬體屬於哪台機器人，沒寫時是唯一那台。
+- 現在就存在、之後不會改的欄位：`robots:` 是 map（不是單一的 `robot:`）；連線一律寫機器人名字（`robot://<name>/hardware`）；block 可以寫 `robot: <name>` 說明它的 `sim:` 綁定與硬體屬於哪台機器人，沒寫時是唯一那台（2026-11-28 改：寫了的話必須是 `robots:` 裡的名字，否則是錯誤；原本讀進來卻沒有檢查。使用者決定，[refactor 計畫](2026-11-28-plan-refactor.md) Q4）。
 - 第一階段只接受一個 robot block；第二個報錯「multi-robot is not supported yet」。之後加上多機器人時，現有的圖不用改。
 - 留給那時：同一張圖的多個實例怎麼分框、`/fw/...` topic 與 shm 名稱加 namespace（D3 已延後）。
 

@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as path from "node:path";
+import { agentSocketPath } from "../../shared/agent_socket";
 
 const RETRY_MS = 1000;
 const LISTEN_WAIT_MS = 3000;
@@ -23,12 +24,6 @@ export interface CrashRecord {
   pid: number;
   graph: string;  // absolute; empty when the box did not say
   time: number;   // seconds since the epoch, when the agent saw it
-}
-
-// The same place as agent_socket_path in src/agent.cpp
-export function agentSocket(env: NodeJS.ProcessEnv, uid: number): string {
-  const dir = env.XDG_RUNTIME_DIR ? path.join(env.XDG_RUNTIME_DIR, "fw") : `/tmp/fw-${uid}`;
-  return path.join(dir, "agent.sock");
 }
 
 function connectTo(file: string): Promise<net.Socket | null> {
@@ -136,7 +131,7 @@ export class AgentClient {
     try {
       const env = await this.env();
       if (!env) return this.retry();
-      const file = agentSocket(env, process.getuid?.() ?? 0);
+      const file = agentSocketPath(env, process.getuid?.() ?? 0);
       let socket = await connectTo(file);
       if (!socket) {
         const why = await startAgent(env, file);
