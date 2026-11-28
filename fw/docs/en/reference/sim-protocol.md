@@ -155,7 +155,7 @@ Published once when the world starts, and again whenever it changes (an instance
 - `epoch`: starts at 0 and goes up by 1 at every reset, and when the world switches to lockstep.
 - `instances[].sensors` and the fields beside it list what the world actually built from `robot.yaml`. fw goes by this list.
 - `proto_minor` (absent: 0) counts additions within `proto` 1; minor 1 adds `geo_origin`, `hardware` and `robot_dir`.
-- `geo_origin`: the WGS84 point of the world frame's origin, which its gps sensors measure from (fw_sim's `fwSim.geoOrigin`).
+- `geo_origin`: the WGS84 point of the world frame's origin, which its gps sensors measure from (fw_sim's world file, `world.yaml`'s `geo_origin`).
 - `instances[].hardware`: the robot's `hardware:` as its `robot.yaml` writes it, not converted; absent when it has none. Under the sim target fw takes the robot's hardware from here, and compares it entry by entry with the robot's own file when the graph names one (a difference is a start-up error).
 - `instances[].robot_dir`: the folder the world read the robot from, `/robots/<name>`; absent for a robot copied into the world from outside the robots root.
 

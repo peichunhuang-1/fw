@@ -266,7 +266,7 @@ imu.imu is sensor_msgs/msg/Imu, and joints is sensor_msgs/msg/JointState
 
 **sim target 下發生什麼。** 綁了 `sim:` 的 driver 在 sim target 下換成 bridge（`fw/sim/Source`），世界的訊息一到就從同一個埠送出。原本的 driver 一個函式都不會被呼叫：`imu_fake` 不會執行，`config://sensors/imu.yaml -> imu.params` 這種參數的線在 sim 下也會拿掉。下游（`ekf.imu`）看到的是同一個埠，所以 EKF 不知道也不需要知道資料是從哪裡來的。
 
-**GPS。** `gps_fake` 與 rover 的 `gps` 都送 WGS84 的 `NavSatFix`，所以 `gps` 和其他感測器一樣直接綁，再由第 4 步的 `GpsLocal` 換成 EKF 讀的公尺數。`GpsLocal` 的原點是最初幾筆 fix 的平均，每次框啟動時重新找，所以在世界裡 EKF 的座標原點就是 rover 一開始的位置，不必知道世界的 `fwSim.geoOrigin`。
+**GPS。** `gps_fake` 與 rover 的 `gps` 都送 WGS84 的 `NavSatFix`，所以 `gps` 和其他感測器一樣直接綁，再由第 4 步的 `GpsLocal` 換成 EKF 讀的公尺數。`GpsLocal` 的原點是最初幾筆 fix 的平均，每次框啟動時重新找，所以在世界裡 EKF 的座標原點就是 rover 一開始的位置，不必知道世界的 `geo_origin`。
 
 ## 12.7 綁定輪子：TypeAdapter
 

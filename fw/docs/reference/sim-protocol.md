@@ -155,7 +155,7 @@ hardware:
 - `epoch`：從 0 起，每次 reset 加 1；世界切到 lockstep 時也加 1。
 - `instances[].sensors` 等欄位是世界端依 `robot.yaml` 實際建立的項目，fw 以這裡為準。
 - `proto_minor`（沒有時為 0）是 `proto` 1 之內的新增；minor 1 加上 `geo_origin`、`hardware` 與 `robot_dir`。
-- `geo_origin`：世界座標原點的 WGS84 位置，gps 感測器以它為準（fw_sim 的 `fwSim.geoOrigin`）。
+- `geo_origin`：世界座標原點的 WGS84 位置，gps 感測器以它為準（fw_sim 的世界檔 `world.yaml` 的 `geo_origin`）。
 - `instances[].hardware`：機器人 `robot.yaml` 的 `hardware:` 原樣，不換算；沒有時欄位不存在。sim target 下 fw 從這裡取得機器人的硬體參數；圖也指名機器人自己的檔案時，兩邊逐項比對，不同就是啟動錯誤。
 - `instances[].robot_dir`：世界讀取這台機器人的資料夾 `/robots/<name>`；從 robot 根目錄外複製進世界的機器人沒有這個欄位。
 

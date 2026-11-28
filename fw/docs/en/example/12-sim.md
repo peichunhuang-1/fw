@@ -266,7 +266,7 @@ imu.imu is sensor_msgs/msg/Imu, and joints is sensor_msgs/msg/JointState
 
 **What happens under the sim target.** A driver bound with `sim:` is swapped for a bridge (`fw/sim/Source`) under the sim target, which sends the world's messages from the same port as they arrive. None of the driver's own functions is called: `imu_fake` does not run, and parameter lines such as `config://sensors/imu.yaml -> imu.params` are taken out under sim. Downstream (`ekf.imu`) sees the same port, so the EKF does not know, and need not know, where the data came from.
 
-**GPS.** `gps_fake` and the rover's `gps` both give a WGS84 `NavSatFix`, so `gps` is bound like the other sensors, and step 4's `GpsLocal` turns it into the metres the EKF reads. `GpsLocal`'s origin is the mean of the first fixes, found again each time the box starts, so in the world the EKF's origin is where the rover started, and nothing needs to know the world's `fwSim.geoOrigin`.
+**GPS.** `gps_fake` and the rover's `gps` both give a WGS84 `NavSatFix`, so `gps` is bound like the other sensors, and step 4's `GpsLocal` turns it into the metres the EKF reads. `GpsLocal`'s origin is the mean of the first fixes, found again each time the box starts, so in the world the EKF's origin is where the rover started, and nothing needs to know the world's `geo_origin`.
 
 ## 12.7 Binding the wheels: TypeAdapters
 
