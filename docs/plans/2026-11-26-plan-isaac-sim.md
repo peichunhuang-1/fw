@@ -65,6 +65,8 @@ A 不 `find_package(fw)`。兩邊只靠兩份契約：
 
 協定文件放在 `fw/docs/reference/sim-protocol.md`，由這個 repo 持有。
 
+- （2026-11-28 改，使用者決定）資料 topic 的 QoS：realtime 也一律 reliable（sim-protocol.md 的「時間」一節）。fw 的 bridge 以 reliable、深度 10 訂閱感測器；fw_sim 的 `fwSim.sensorQos = best_effort` 會讓 fw 收不到資料。日後世界與 fw 跨機器、遇到延遲時，再考慮讓 fw 在 realtime 以 best_effort 訂閱。
+
 ### D2. 機器人描述（`robot.yaml`）
 ```yaml
 fw_robot: 1

@@ -216,6 +216,8 @@ When it opens, and at the start of every epoch after a reset, the world publishe
 
 In lockstep, the world publishes its sensor topics and subscribes to its command topics **reliable**, keeping at least as many messages as a topic carries in one step (depth 10 suggested). A lost message would otherwise leave a step waiting until a timeout.
 
+In realtime too, the world publishes its sensor and truth topics **reliable**: fw's bridges subscribe to them reliable (depth 10), and a reliable subscriber gets nothing from a best_effort publisher. Commands are published reliable by fw.
+
 1. The world steps the physics to time `t`, publishes this step's sensor data, then publishes `/clock` = `t`, and last:
 
    ```json

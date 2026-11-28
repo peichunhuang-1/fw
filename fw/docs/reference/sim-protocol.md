@@ -216,6 +216,8 @@ fw 的框在 activate 前檢查：
 
 lockstep 時，世界以 **reliable** 發布感測器 topic、訂閱命令 topic，保留的筆數不少於一個 topic 在一步內的筆數（建議深度 10）。否則一筆遺失就會讓那一步一直等到逾時。
 
+realtime 時，世界也以 **reliable** 發布感測器與 truth topic：fw 的 bridge 以 reliable（深度 10）訂閱，reliable 的訂閱者收不到 best_effort 發布者的資料。命令由 fw 以 reliable 發布。
+
 1. 世界推進物理到時間 `t`，發布這一步的感測器資料，再發布 `/clock` = `t`，最後發布：
 
    ```json
