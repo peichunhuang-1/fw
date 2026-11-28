@@ -41,7 +41,7 @@ public:
     SimWorld& operator=(const SimWorld&) = delete;
 
     // Waits up to timeout for the world, then checks it (the table in sim-protocol.md, "Before it activates").
-    // Sets g.sim->instance to the robot the box drives. Empty when it may start, else why not.
+    // Sets the instance of the robot the box drives (g.sim_robot()). Empty when it may start, else why not.
     std::string connect(GraphSpec& g, std::chrono::milliseconds timeout = std::chrono::seconds(10));
     // Publishes hello for the box's node (its full name)
     void hello(const std::string& node);
@@ -101,7 +101,7 @@ WorldProbe probe_world(GraphSpec* g, std::chrono::milliseconds timeout = std::ch
                        std::chrono::milliseconds watch = std::chrono::seconds(2));
 
 // The checks of connect on a world message (sim-protocol.md), without ROS: empty when g may run in it; sets
-// g.sim->instance. Exposed for the tests.
+// the instance of g.sim_robot(), and what a robot named only has. Exposed for the tests.
 std::string check_world(const std::string& world_json, GraphSpec& g);
 
 }  // namespace fw::ros

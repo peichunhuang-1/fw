@@ -77,15 +77,15 @@ std::string port_of(const std::string& fragment) {
 }
 
 // The robot's hardware: the world's (sim, once connected) or the robot.yaml's. path "": a robot named only, under
-// the real target; "@world:<robot>": named only, under the sim target
+// the real target; world_hardware_path(<robot>): named only, under the sim target
 bool hardware_of(const std::string& path, Hardware& out, std::string& robot, std::vector<std::string>& errors, bool offline) {
     if (path.empty()) {
         errors.push_back("the robot is named only (no robots: path): under the real target its hardware is read from its "
                          "robot.yaml; give the robot its path (robots: <name>: { kind, path: /robots/<kind> })");
         return false;
     }
-    if (path.rfind("@world:", 0) == 0) {
-        robot = path.substr(7);
+    if (const auto world = world_hardware_robot(path); !world.empty()) {
+        robot = world;
         std::lock_guard<std::mutex> lk(world_mu);
         auto it = world_hw.find(robot);
         if (it == world_hw.end()) {
@@ -101,7 +101,7 @@ bool hardware_of(const std::string& path, Hardware& out, std::string& robot, std
         errors.insert(errors.end(), r.errors.begin(), r.errors.end());
         return false;
     }
-    if (robot.empty()) robot = r.robot->robot_name;
+    if (robot.empty()) robot = r.robot->name;
     out = r.robot->hardware;
     return true;
 }
@@ -118,7 +118,7 @@ public:
         // The sim target: the world's, compared with the robot's own file when the graph names it
         {
             std::lock_guard<std::mutex> lk(world_mu);
-            if (auto it = world_hw.find(robot); it != world_hw.end() && ctx.path().rfind("@world:", 0) != 0) {
+            if (auto it = world_hw.find(robot); it != world_hw.end() && world_hardware_robot(ctx.path()).empty()) {
                 const auto diff = hardware_differences(hw, it->second);
                 if (!diff.empty())
                     throw std::runtime_error("robot '" + robot + "': the world's hardware is not " + ctx.path() + "'s: " +

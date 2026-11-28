@@ -433,7 +433,7 @@ edges:
   ...
 ```
 
-世界裡只有一台 rover 時，fw 自己找到它，不必寫實例。世界裡有好幾台同種的機器人時，robot 節點的 **instance** 選單挑這張圖要開的那一台，寫成 `robots: rover: { …, instance: r1 }`；`fw launch --instance r2` 可以在啟動時覆寫。範例的圖檔把它寫在最外層的 `sim: { instance: r1 }`，意思相同。
+世界裡只有一台 rover 時，fw 自己找到它，不必寫實例。世界裡有好幾台同種的機器人時，robot 節點的 **instance** 選單挑這張圖要開的那一台，寫成 `robots: rover: { …, instance: r1 }`；`fw launch --instance r2` 可以在啟動時覆寫。範例的圖檔在 `robots:` 那一項寫了 `instance: r1`。
 
 這時兩個 target 都能檢查，不需要開世界：fw 從 `/robots/rover/robot.yaml` 就知道 rover 有什麼。
 
@@ -492,7 +492,7 @@ block 在 reset 前後是同一個物件（它被 deactivate 再 activate，不�
 到目前為止是 realtime：世界照自己的速度跑，圖在一步之內能做完多少取決於電腦有多快，所以每次結果略有不同。lockstep 時世界與圖輪流進行：每個框都處理完這一步，世界才推進下一步，同一個場景每次結果都相同。
 
 1. fw_sim 的設定 `fwSim.mode` 改成 `lockstep`，重新 Start 世界。
-2. 圖的最外層加上 `sim: { mode: lockstep }`（範例已有 `sim: { instance: r1 }`，就寫成 `sim: { instance: r1, mode: lockstep }`）。兩邊的模式不同時，框不會啟動。
+2. 圖的最外層加上 `sim: { mode: lockstep }`。兩邊的模式不同時，框不會啟動。
 3. `fw check` 這時會為某些框給一則 note：group 外有多個 worker 平行處理同一步的資料時，讀 `latest` 輸入的 block 看到它們的先後可能不同。需要逐位元重現的部分，放進 group 或讓那個框 `workers: 1`。`drive_loop` 是 group，`sense` 框已經是 `workers: 1`。
 
 lockstep 下世界在沒有任何框連上時停在第 0 步，所以 `fw sim world` 看到 `/clock` 不動是正常的。

@@ -73,9 +73,11 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
                " and this fw speaks proto " + std::to_string(kProto) + " (sim-protocol.md)";
     if (str(w["ros_distro"]) != FW_ROS_DISTRO)
         return "the world uses ROS " + str(w["ros_distro"]) + " and this fw " FW_ROS_DISTRO;
-    auto& sim = *g.sim;
+    if (!g.sim) return "the graph has no sim target (sim:, or a block bound to the world)";
+    if (!g.sim_robot()) return "the graph names no robot to drive (robots: <name>: { kind, path })";
+    GraphSpec::Robot& robot = *g.sim_robot();
     const std::string mode = str(w["mode"]);
-    const std::string want = sim.mode == SimSpec::Mode::lockstep ? "lockstep" : "realtime";
+    const std::string want = g.sim->mode == SimSpec::Mode::lockstep ? "lockstep" : "realtime";
     if (mode != want) return "the world runs " + mode + " and the graph's sim: mode is " + want;
 
     // The robot it drives: the one the graph or --instance names, else the world's only one of its kind
@@ -86,67 +88,66 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
         for (const auto& i : w["instances"]) {
             const std::string ns = str(i["ns"]);
             all.push_back(ns + " (" + str(i["robot"]) + ")");
-            if (str(i["robot"]) == sim.robot_name) same.push_back(ns);
-            if (!sim.instance.empty() && ns == sim.instance) chosen.reset(i), found = true;
+            if (str(i["robot"]) == robot.kind) same.push_back(ns);
+            if (!robot.instance.empty() && ns == robot.instance) chosen.reset(i), found = true;
         }
-    if (!sim.instance.empty()) {
-        if (!found) return "the world has no robot '" + sim.instance + "' (it has " + list(all) + ")";
-        if (str(chosen["robot"]) != sim.robot_name)
-            return "the world's '" + sim.instance + "' is a " + str(chosen["robot"]) + ", and the graph drives a " + sim.robot_name;
+    if (!robot.instance.empty()) {
+        if (!found) return "the world has no robot '" + robot.instance + "' (it has " + list(all) + ")";
+        if (str(chosen["robot"]) != robot.kind)
+            return "the world's '" + robot.instance + "' is a " + str(chosen["robot"]) + ", and the graph drives a " + robot.kind;
     } else {
-        if (same.empty()) return "the world has no " + sim.robot_name + " (it has " + list(all) + ")";
+        if (same.empty()) return "the world has no " + robot.kind + " (it has " + list(all) + ")";
         if (same.size() > 1)
-            return "the world has several " + sim.robot_name + ": " + list(same) + "; name one (sim: instance: in the graph, or "
-                   "fw launch --instance)";
-        sim.instance = same[0];
+            return "the world has several " + robot.kind + ": " + list(same) + "; name one (robots: " + robot.name +
+                   ": { instance } in the graph, or fw launch --instance)";
+        robot.instance = same[0];
         for (const auto& i : w["instances"])
-            if (str(i["ns"]) == sim.instance) chosen.reset(i);
+            if (str(i["ns"]) == robot.instance) chosen.reset(i);
     }
     if (str(chosen["fw_robot"]) != "1")
-        return "the world's '" + sim.instance + "' is described with fw_robot " + str(chosen["fw_robot"]) + "; this fw reads fw_robot 1";
+        return "the world's '" + robot.instance + "' is described with fw_robot " + str(chosen["fw_robot"]) + "; this fw reads fw_robot 1";
     // Its hardware (plan isaac-sim D10): as its robot.yaml writes it; none and {} are the same. Read as robot.yaml is.
     {
         YAML::Emitter out;
         out << YAML::BeginMap << YAML::Key << "fw_robot" << YAML::Value << 1 << YAML::Key << "name" << YAML::Value
-            << (sim.robot_name.empty() ? std::string("robot") : sim.robot_name);
+            << (robot.kind.empty() ? std::string("robot") : robot.kind);
         if (chosen["hardware"] && chosen["hardware"].IsMap()) out << YAML::Key << "hardware" << YAML::Value << chosen["hardware"];
         out << YAML::EndMap;
-        auto r = parse_robot_text(out.c_str(), "the world's '" + sim.instance + "'");
-        if (!r.robot) return "the world's '" + sim.instance + "' hardware: " + (r.errors.empty() ? std::string("cannot be read") : r.errors[0]);
-        const std::string robot = g.robots.empty() ? sim.robot_name : g.robots[0].name;
-        set_world_hardware(robot, r.robot->hardware);
-        if (!sim.described) sim.hardware = r.robot->hardware;
+        auto r = parse_robot_text(out.c_str(), "the world's '" + robot.instance + "'");
+        if (!r.robot) return "the world's '" + robot.instance + "' hardware: " + (r.errors.empty() ? std::string("cannot be read") : r.errors[0]);
+        set_world_hardware(robot.name, r.robot->hardware);
+        if (!robot.described) robot.hardware = r.robot->hardware;
     }
-    if (!sim.described) {  // the graph names the robot only: what it has is what the world built (with its types)
-        const std::string prefix = "/" + sim.instance + "/";
+    if (!robot.described) {  // the graph names the robot only: what it has is what the world built (with its types)
+        const std::string prefix = "/" + robot.instance + "/";
         auto rel = [&](const std::string& t, const std::string& fallback) {
             return t.rfind(prefix, 0) == 0 ? t.substr(prefix.size()) : fallback;
         };
         if (chosen["sensors"] && chosen["sensors"].IsMap())
             for (const auto& kv : chosen["sensors"]) {
                 const std::string n = kv.first.Scalar(), kind = str(kv.second["kind"]);
-                sim.resources[n] = {kind, str(kv.second["type"]), rel(str(kv.second["topic"]), n), false};
+                robot.resources[n] = {kind, str(kv.second["type"]), rel(str(kv.second["topic"]), n), false};
                 if (kind == "camera" || kind == "depth")
-                    sim.resources[n + "/camera_info"] = {"camera_info", "sensor_msgs/msg/CameraInfo", n + "/camera_info", false};
+                    robot.resources[n + "/camera_info"] = {"camera_info", "sensor_msgs/msg/CameraInfo", n + "/camera_info", false};
             }
         if (chosen["actuators"] && chosen["actuators"].IsMap())
             for (const auto& kv : chosen["actuators"]) {
                 const std::string n = kv.first.Scalar(), kind = str(kv.second["kind"]);
-                sim.resources[n] = {kind, str(kv.second["type"]), rel(str(kv.second["topic"]), n + "/cmd"), true};
+                robot.resources[n] = {kind, str(kv.second["type"]), rel(str(kv.second["topic"]), n + "/cmd"), true};
             }
         if (chosen["truth"] && chosen["truth"].IsMap())
             for (const auto& kv : chosen["truth"])
-                sim.resources["truth/" + kv.first.Scalar()] = {"truth", "nav_msgs/msg/Odometry",
+                robot.resources["truth/" + kv.first.Scalar()] = {"truth", "nav_msgs/msg/Odometry",
                                                                rel(str(kv.second), "truth/" + kv.first.Scalar()), false};
-        sim.described = true;
+        robot.described = true;
         std::set<std::string> unknown;
         for (const auto& b : g.blocks)
             if (b.targets.empty() || std::find(b.targets.begin(), b.targets.end(), Target::sim) != b.targets.end())
                 for (const auto& [port, res] : b.sim)
-                    if (!sim.resources.count(res)) unknown.insert("'" + res + "' (block '" + b.name + "')");
+                    if (!robot.resources.count(res)) unknown.insert("'" + res + "' (block '" + b.name + "')");
         if (!unknown.empty()) {
             std::vector<std::string> v(unknown.begin(), unknown.end());
-            return "the world's '" + sim.instance + "' has no " + list(v) + " (it has not built them yet, or the graph "
+            return "the world's '" + robot.instance + "' has no " + list(v) + " (it has not built them yet, or the graph "
                    "was written for another robot)";
         }
     }
@@ -161,8 +162,8 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
         if (b.sim.empty()) continue;
         if (!b.targets.empty() && std::find(b.targets.begin(), b.targets.end(), Target::sim) == b.targets.end()) continue;
         for (const auto& [port, res] : b.sim) {
-            auto it = sim.resources.find(res);
-            if (it == sim.resources.end()) continue;  // reported when the graph was read
+            auto it = robot.resources.find(res);
+            if (it == robot.resources.end()) continue;  // reported when the graph was read
             const auto& r = it->second;
             std::string have;
             if (r.kind == "truth") {
@@ -179,13 +180,13 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
             have = kind_in(r.actuator ? "actuators" : "sensors", res);
             if (have.empty()) missing.insert("'" + res + "' (block '" + b.name + "')");
             else if (have != r.kind)
-                return "the world's '" + sim.instance + "' has '" + res + "' as a " + have + ", and the robot.yaml the graph "
+                return "the world's '" + robot.instance + "' has '" + res + "' as a " + have + ", and the robot.yaml the graph "
                        "was written for says " + r.kind;
         }
     }
     if (!missing.empty()) {
         std::vector<std::string> v(missing.begin(), missing.end());
-        return "the world's '" + sim.instance + "' has no " + list(v) + ": the world has not built them (yet), or built its robot from another robot.yaml";
+        return "the world's '" + robot.instance + "' has no " + list(v) + ": the world has not built them (yet), or built its robot from another robot.yaml";
     }
     return {};
 }
@@ -372,7 +373,7 @@ std::string SimWorld::connect(GraphSpec& g, std::chrono::milliseconds timeout) {
     }
     auto why = check_world(w, g);
     if (why.empty()) {
-        im.ns = g.sim->instance;
+        im.ns = g.sim_robot()->instance;  // check_world: there is one, and it chose the instance
         try {
             const auto n = YAML::Load(w)["epoch"];
             std::lock_guard<std::mutex> l(im.mu);
@@ -682,15 +683,15 @@ WorldProbe probe_world(GraphSpec* g, std::chrono::milliseconds timeout, std::chr
     }
     if (!g || !g->sim) return out;
     out.problem = check_world(out.world, *g);
-    out.instance = g->sim->instance;
+    out.instance = g->sim_robot() ? g->sim_robot()->instance : std::string();
     if (out.instance.empty()) return out;
     std::set<std::string> bound;
     for (const auto& b : g->blocks)
         if (b.targets.empty() || std::find(b.targets.begin(), b.targets.end(), Target::sim) != b.targets.end())
             for (const auto& [port, res] : b.sim) bound.insert(res);
     for (const auto& res : bound) {
-        auto it = g->sim->resources.find(res);
-        if (it == g->sim->resources.end()) continue;
+        auto it = g->sim_robot()->resources.find(res);  // out.instance is set: there is a robot
+        if (it == g->sim_robot()->resources.end()) continue;
         WorldProbe::Topic t{res, "/" + out.instance + "/" + it->second.topic, it->second.actuator, 0};
         t.peers = t.actuator ? node->count_subscribers(t.topic) : node->count_publishers(t.topic);
         out.topics.push_back(std::move(t));

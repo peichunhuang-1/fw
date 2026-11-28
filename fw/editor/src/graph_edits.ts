@@ -343,28 +343,30 @@ export function addSimBlock(text: string, box: string | null, name: string, port
   return placed(text, p.root!, ["boxes", inBox, "blocks"], `${name}: { sim: { ${port}: ${scalarText(resource, true)} }, targets: [sim] }`);
 }
 
-// A key of the top-level sim: (robot, instance), which sim: comes with if it is not there; null takes it out
-export function setWorldKey(text: string, key: "robot" | "instance", value: string | null): EditResult {
+// sim:'s old robot and instance (plan refactor 1.2: no longer read, the robot is in robots:): their values, and the text
+// without them. sim: stays, with the world's settings (or {}).
+export function dropOldSimKeys(text: string): { text: string; robot: string | null; instance: string | null } | { error: string } {
   const p = parse(text);
   if ("error" in p) return { error: p.error! };
   const sim = pairOf(p.root, "sim");
-  if (sim && !isEmptyValue(sim.value) && !isMap(sim.value)) return { error: "sim: is not a map: change it in the text" };
-  const at = isMap(sim?.value) ? pairOf(sim.value, key) : undefined;
-  if (value === null)
-    return at && isMap(sim!.value) ? { text: apply(text, dropItems(text, sim!.value, sim!.key, (i) => keyOf(i as Pair) === key)) } : { text };
-  const flow = isMap(sim?.value) && sim.value.flow === true;
-  if (at && isScalar(at.value)) {
-    const [start, end] = (at.value as unknown as Located).range;
-    return { text: apply(text, [[start, end, scalarText(value, flow)]]) };
-  }
-  if (at) return { error: `sim.${key} is not a single value: change it in the text` };
-  return placed(text, p.root, ["sim"], `${key}: ${scalarText(value, flow)}`);
+  if (!isMap(sim?.value)) return { text, robot: null, instance: null };
+  const old = (key: string) => {
+    const v = pairOf(sim!.value as YAMLMap, key)?.value;
+    return isScalar(v) && v.value !== null && String(v.value) !== "" ? String(v.value) : null;
+  };
+  const gone = (i: unknown) => keyOf(i as Pair) === "robot" || keyOf(i as Pair) === "instance";
+  return { text: apply(text, dropItems(text, sim.value, sim.key, gone)), robot: old("robot"), instance: old("instance") };
 }
 
 // The graph's robot (plan isaac-sim D10): robots: <name>: { kind, path, instance }. One for now: a graph with another
-// robot is refused. sim: with the world's mode, when the graph has none and the robot comes from the world.
+// robot is refused. sim: with the world's mode, when the graph has none and the robot comes from the world. sim:'s old
+// robot and instance go (an instance written there stays the robot's when none is given).
 export function setRobot(text: string, name: string, kind: string, robotPath: string | null, instance: string | null,
                          simMode: string | null = null): EditResult {
+  const cleared = dropOldSimKeys(text);
+  if ("error" in cleared) return cleared;
+  text = cleared.text;
+  instance = instance ?? cleared.instance;
   const p = parse(text);
   if ("error" in p) return { error: p.error! };
   const robots = pairOf(p.root, "robots");
@@ -382,15 +384,15 @@ export function setRobot(text: string, name: string, kind: string, robotPath: st
   return out;
 }
 
-// The world's instance the graph drives (a world with several robots of its kind): in the robots: entry when the graph
-// has one (it wins over sim:'s), else sim:'s. null takes it out of both.
+// The world's instance the graph drives (a world with several robots of its kind): in the robots: entry, its one
+// place. null takes it out.
 export function setInstance(text: string, instance: string | null): EditResult {
   const p = parse(text);
   if ("error" in p) return { error: p.error! };
   const robots = pairOf(p.root, "robots");
   const entry = isMap(robots?.value) ? (robots.value.items[0] as Pair | undefined) : undefined;
-  if (!entry) return setWorldKey(text, "instance", instance);
-  const cleared = setWorldKey(text, "instance", null);  // one place for it
+  if (!entry) return { error: "the graph has no robot yet: Add robot… first (its instance is in its robots: entry)" };
+  const cleared = dropOldSimKeys(text);  // sim:'s old instance, if it is still there
   if ("error" in cleared) return cleared;
   const q = parse(cleared.text);
   if ("error" in q) return { error: q.error! };
@@ -408,19 +410,17 @@ export function setInstance(text: string, instance: string | null): EditResult {
 }
 
 // Change robot…: the graph's one robot is another. Its name in the graph stays (the robot:// lines name it); its kind,
-// folder and instance are the new one's. A robot of sim: robot: alone becomes a robots: entry, sim: keeping the world's
-// settings only.
+// folder and instance are the new one's. A graph with no robots: entry gets one (Add robot…). sim:'s old robot and
+// instance go.
 export function replaceRobot(text: string, kind: string, robotPath: string | null, instance: string | null): EditResult {
+  const cleared = dropOldSimKeys(text);
+  if ("error" in cleared) return cleared;
+  text = cleared.text;
   const p = parse(text);
   if ("error" in p) return { error: p.error! };
   const robots = pairOf(p.root, "robots");
   const entry = isMap(robots?.value) ? (robots.value.items[0] as Pair | undefined) : undefined;
-  if (!entry) {
-    const dropped = setWorldKey(text, "robot", null);
-    if ("error" in dropped) return dropped;
-    const out = setRobot(dropped.text, instance ?? kind, kind, robotPath, instance);
-    return "error" in out ? out : setWorldKey(out.text, "instance", null);
-  }
+  if (!entry) return setRobot(text, instance ?? kind, kind, robotPath, instance);
   if (!entry.value || !(entry.value as unknown as Located).range)
     return { error: `robots: ${keyOf(entry)} has no value to change: change it in the text` };
   const fields = [`kind: ${scalarText(kind, true)}`, ...(robotPath ? [`path: ${scalarText(robotPath, true)}`] : []),
@@ -428,9 +428,6 @@ export function replaceRobot(text: string, kind: string, robotPath: string | nul
   const [start, end] = (entry.value as unknown as Located).range;
   return { text: apply(text, [[start, end, `{ ${fields.join(", ")} }`]]) };
 }
-
-// The robot the graph drives in the world: the top-level sim:'s robot
-export const setWorldRobot = (text: string, robot: string) => setWorldKey(text, "robot", robot);
 
 // Written so that YAML reads it back as the same text, in a list on lines of its own or between [ ]
 function scalarText(s: string, inFlow: boolean): string {

@@ -189,15 +189,24 @@ bool wait_for(const std::function<bool()>& pred, std::chrono::milliseconds timeo
     return pred();
 }
 
-fw::SimSpec rover() {
-    fw::SimSpec s;
-    s.robot = "/robots/rover/robot.yaml";
-    s.robot_name = "rover";
+// The rover as a graph file names it with its robot.yaml (robots: rover: { kind: rover, path: /robots/rover })
+fw::GraphSpec::Robot rover() {
+    fw::GraphSpec::Robot s;
+    s.name = "rover";
+    s.kind = "rover";
+    s.file = "/robots/rover/robot.yaml";
+    s.described = true;
     s.resources["joints"] = {"joint_state", "sensor_msgs/msg/JointState", "joints", false};
     s.resources["wheels"] = {"joint_velocity", "sensor_msgs/msg/JointState", "wheels/cmd", true};
     s.resources["imu"] = {"imu", "sensor_msgs/msg/Imu", "imu", false};
     s.resources["truth/base_link"] = {"truth", "nav_msgs/msg/Odometry", "truth/base_link", false};
     return s;
+}
+
+// The graph drives the rover under the sim target, with the world's default settings
+void on_rover(fw::GraphSpec& g) {
+    g.robots = {rover()};
+    g.sim = fw::SimSpec{};
 }
 
 std::optional<std::size_t> index_of(const std::vector<fw::RosEndpoint>& eps, const std::string& topic) {
@@ -214,7 +223,7 @@ fw::GraphSpec drive(bool bound) {
     g.connect("cmd.u", "act.cmd").connect("act.out", "bus.cmd").connect("bus.speed", "w.x");
     if (bound) g.block("bus").sim = {{"speed", "joints"}, {"cmd", "wheels"}};
     g.target = fw::Target::sim;
-    g.sim = rover();
+    on_rover(g);
     return g;
 }
 
@@ -395,7 +404,7 @@ TEST_CASE(driver_becomes_a_source_driver) {
     g.connect("imu.imu", "i.x").connect("i.y", "w.x");
     g.block("imu").sim = {{"imu", "imu"}};
     g.target = fw::Target::sim;
-    g.sim = rover();
+    on_rover(g);
     fw::Container c(g, {std::make_shared<FakeClock>(), nullptr});
     CHECK(c.validate().ok());
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
@@ -438,7 +447,7 @@ TEST_CASE(targets_remove_blocks_and_their_connections) {
     g.block("truth").sim = {{"pose", "truth/base_link"}};
     g.block("probe").targets = {fw::Target::real};
     g.connect("probe.imu", "i.x").connect("i.y", "w.x");
-    g.sim = rover();
+    on_rover(g);
     {
         fw::Container real(g, {std::make_shared<FakeClock>(), nullptr});
         const auto r = real.validate();
@@ -471,7 +480,7 @@ TEST_CASE(a_reset_drops_the_worlds_data_from_before) {
     g.connect("imu.imu", "i.x").connect("i.y", "w.x");
     g.block("imu").sim = {{"imu", "imu"}};
     g.target = fw::Target::sim;
-    g.sim = rover();
+    on_rover(g);
     auto clock = std::make_shared<FakeClock>();
     fw::Container c(g, {clock, nullptr});
     CHECK(c.validate().ok());
@@ -509,7 +518,7 @@ TEST_CASE(lockstep_notes_parallel_latest_reads) {
         g.connect("imu.imu", "i.x").connect("imu.imu", "m.x").connect("i.y", "m.k").connect("m.y", "w.x");
         g.block("imu").sim = {{"imu", "imu"}};
         g.target = fw::Target::sim;
-        g.sim = rover();
+        on_rover(g);
         g.sim->mode = fw::SimSpec::Mode::lockstep;
         return g;
     };
@@ -595,7 +604,7 @@ TEST_CASE(binding_checks) {
         g.add("imu", "ImuW").add("i", "inc").add("w", "watch");
         g.connect("imu.imu", "i.x").connect("i.y", "w.x");
         g.target = fw::Target::sim;
-        g.sim = rover();
+        on_rover(g);
         const auto r = fw::Container(g, {std::make_shared<FakeClock>(), nullptr}).validate();
         CHECK(r.ok() && has(r.warnings, "driver 'imu' runs as it is under the sim target"));
     }
@@ -641,7 +650,7 @@ TEST_CASE(robot_file) {
     CHECK(r.errors.empty());
     if (!r.robot) return;
     const auto& res = r.robot->resources;
-    CHECK(r.robot->robot_name == "rover");
+    CHECK(r.robot->name == "rover");
     CHECK(res.size() == 9);
     CHECK(res.at("imu").type == "sensor_msgs/msg/Imu" && res.at("imu").topic == "imu" && !res.at("imu").actuator);
     CHECK(res.at("front/camera_info").type == "sensor_msgs/msg/CameraInfo" && res.at("front/camera_info").topic == "front/camera_info");
@@ -666,7 +675,9 @@ TEST_CASE(graph_file_sim) {
     Project p;
     p.robot(kRover);
     {
-        const auto r = p.graph(R"(sim: { robot: ../../rover, instance: r1, mode: lockstep }
+        const auto r = p.graph(R"(robots:
+  rover: { kind: rover, path: ../../rover, instance: r1 }
+sim: { mode: lockstep }
 boxes:
   b:
     blocks:
@@ -678,8 +689,13 @@ boxes:
         if (!r.errors.empty()) has(r.errors, "");
         if (!r.graph) return;
         const auto& g = r.graph->spec;
-        CHECK(g.sim && g.sim->robot == (p.root / "rover" / "robot.yaml").string() && g.sim->instance == "r1" &&
-              g.sim->mode == fw::SimSpec::Mode::lockstep && g.sim->resources.count("wheels") == 1);
+        CHECK(g.sim && g.sim->mode == fw::SimSpec::Mode::lockstep && g.robots.size() == 1);
+        if (g.robots.size() == 1) {
+            const auto& rb = g.robots[0];
+            CHECK(g.sim_robot() == &rb && rb.name == "rover" && rb.kind == "rover" &&
+                  rb.file == (p.root / "rover" / "robot.yaml").string() && rb.instance == "r1" && rb.described &&
+                  rb.resources.count("wheels") == 1);
+        }
         CHECK(g.blocks.size() == 3);
         if (g.blocks.size() == 3) {
             CHECK(g.blocks[0].sim.at("imu") == "imu" && g.blocks[0].targets.empty());
@@ -688,7 +704,8 @@ boxes:
         }
     }
     {
-        const auto r = p.graph(R"(sim: { robot: ../../rover/robot.yaml }
+        const auto r = p.graph(R"(robots:
+  rover: { kind: rover, path: ../../rover/robot.yaml }
 boxes:
   b:
     blocks:
@@ -701,8 +718,10 @@ boxes:
                             "tree: <file> (a block only in the simulated world has targets: [sim] and its sim: bindings instead)"));
         CHECK(has(r.errors, "block 'u' targets is one of real, sim, not 'moon'"));
     }
-    {  // The robot named only: what it has comes from the world, so no binding is checked against it here
-        const auto r = p.graph(R"(sim: { robot: walker }
+    {  // The robot named only: what it has comes from the world, so no binding is checked against it here. A block
+       // bound to the world is a sim target, with the world's default settings
+        const auto r = p.graph(R"(robots:
+  walker: { kind: walker }
 boxes:
   b:
     blocks:
@@ -710,16 +729,18 @@ boxes:
 )");
         CHECK(r.errors.empty());
         if (!r.errors.empty()) has(r.errors, "");
-        CHECK(r.graph && r.graph->spec.sim && !r.graph->spec.sim->described && r.graph->spec.sim->robot_name == "walker" &&
-              r.graph->spec.sim->robot.empty() && r.graph->spec.sim->resources.empty());
+        const auto* rb = r.graph ? r.graph->spec.sim_robot() : nullptr;
+        CHECK(r.graph && r.graph->spec.sim && rb && !rb->described && rb->kind == "walker" && rb->name == "walker" &&
+              rb->file.empty() && rb->resources.empty());
     }
     {
         const auto r = p.graph("boxes:\n  b:\n    blocks:\n      imu: { driver: ImuSerial, sim: { imu: imu } }\n");
-        CHECK(has(r.errors, "block 'imu': sim binds ports to a simulated world; the graph names it at the top"));
+        CHECK(has(r.errors, "block 'imu': sim binds ports to a simulated world's robot; the graph names it at the top "
+                            "(robots: <name>: { kind, path })"));
     }
     {
         p.robot("fw_robot: 1\nname: rover\nsensors:\n  x: { kind: radar }\n");
-        const auto r = p.graph("sim: { robot: ../../rover }\nboxes:\n  b:\n    blocks:\n      a: { algorithm: A }\n");
+        const auto r = p.graph("robots:\n  rover: { kind: rover, path: ../../rover }\nboxes:\n  b:\n    blocks:\n      a: { algorithm: A }\n");
         CHECK(has(r.errors, "robot.yaml has errors; they are reported in that file"));
         CHECK(has(r.errors, "sensors 'x': unknown sensor kind 'radar'"));
         CHECK(!r.diagnostics.empty() && std::any_of(r.diagnostics.begin(), r.diagnostics.end(), [&](const fw::Diagnostic& d) {
@@ -727,9 +748,8 @@ boxes:
               }));
     }
     {
-        const auto r = p.graph("sim: { instance: R1 }\nboxes:\n  b:\n    blocks:\n      a: { algorithm: A }\n");
-        CHECK(has(r.errors, "sim instance is the world's name for the robot, of a-z, 0-9 and _"));
-        CHECK(has(r.errors, "sim needs the robot it drives (robot: <its name in the world>, or <path to robot.yaml>)"));
+        const auto r = p.graph("sim: { mode: lockstep }\nboxes:\n  b:\n    blocks:\n      a: { algorithm: A }\n");
+        CHECK(has(r.errors, "sim needs the robot it drives: the graph names it in robots: (robots: <name>: { kind, path }"));
     }
 }
 
@@ -862,6 +882,54 @@ TEST_CASE(hardware_in_a_graph_and_its_hard_rules) {
     // Named only: the real target has no file to read it from
     CHECK(has(errors("robots:\n  rover: { kind: rover }\n" + block + "edges:\n  - src.y -> g.x\n  - robot://rover/hardware -> g.hw\n"),
               "the robot is named only (no robots: path): under the real target its hardware is read from its robot.yaml"));
+}
+
+// The robot is named in robots: only (plan refactor 1.2, the user's decision of 2026-11-28): sim: { robot, instance }
+// is refused, with what to write instead, and a robot's names follow one rule
+TEST_CASE(the_robot_is_named_in_robots) {
+    Project p;
+    p.robot(kRover);
+    const std::string boxes = "boxes:\n  b:\n    blocks:\n      a: { algorithm: A }\n";
+    auto errors = [&](const std::string& head) { return p.graph(head + boxes).errors; };
+    CHECK(has(errors("sim: { robot: rover }\n"),
+              "sim robot is no longer read: the graph names its robot in robots: (robots: rover: { kind: rover }), and sim: "
+              "holds the world's mode and step_timeout"));
+    CHECK(has(errors("sim: { robot: ../../rover }\n"),
+              "sim robot is no longer read: the graph names its robot in robots: (robots: <name>: { kind: <robot.yaml's name>, "
+              "path: ../../rover })"));
+    CHECK(has(errors("robots:\n  rover: { kind: rover }\nsim: { instance: r1 }\n"),
+              "sim instance is no longer read: it is the robot's, in robots: (robots: <name>: { kind, path, instance: r1 })"));
+    // One mistake, one error: the old key's says what to write, so "sim needs the robot it drives" is not added
+    auto one = [&](const std::string& head) {
+        const auto e = errors(head);
+        if (e.size() != 1) has(e, "(exactly one error)");  // prints what there is
+        return e.size() == 1;
+    };
+    CHECK(one("sim: { robot: rover }\n"));
+    CHECK(one("sim: { instance: r1 }\n"));
+    // A path is told by its shape; anything else named the kind, and the name rule is said where it is broken
+    CHECK(has(errors("sim: { robot: robot.yaml }\n"), "(robots: <name>: { kind: <robot.yaml's name>, path: robot.yaml })"));
+    CHECK(has(errors("sim: { robot: My-Rover }\n"),
+              "(robots: My-Rover: { kind: My-Rover }), and sim: holds the world's mode and step_timeout; a robot's name uses "
+              "only a-z, 0-9 and _"));
+    // Once the robots: entry is there, the old key is still an error, not a value dropped on one side
+    CHECK(has(errors("robots:\n  rover: { kind: rover, instance: r1 }\nsim: { robot: rover }\n"), "sim robot is no longer read"));
+    {  // robots: and sim:'s settings
+        const auto r = p.graph("robots:\n  rover: { kind: rover, path: ../../rover, instance: r1 }\nsim: { mode: lockstep, step_timeout: 3s }\n" + boxes);
+        CHECK(r.errors.empty());
+        if (!r.errors.empty()) has(r.errors, "");
+        const auto* rb = r.graph ? r.graph->spec.sim_robot() : nullptr;
+        CHECK(rb && rb->instance == "r1" && rb->described && r.graph->spec.sim && r.graph->spec.sim->mode == fw::SimSpec::Mode::lockstep &&
+              r.graph->spec.sim->step_timeout == std::chrono::seconds(3));
+    }
+    // One rule for a robot's names: robot.yaml's name:, robots: (its name and kind) and the instance
+    CHECK(has(errors("robots:\n  rover: { kind: Rover }\n"), "robot 'rover' kind is robot.yaml's name, of a-z, 0-9 and _"));
+    CHECK(has(errors("robots:\n  My-Rover: { kind: rover }\n"), "robot 'My-Rover': a robot's name uses only a-z, 0-9 and _"));
+    CHECK(has(errors("robots:\n  rover: { kind: rover, instance: R1 }\n"),
+              "robot 'rover' instance is the world's name for the robot, of a-z, 0-9 and _"));
+    CHECK(has(fw::parse_robot_text("fw_robot: 1\nname: My-Rover\n", "robot.yaml").errors,
+              "name 'My-Rover': a robot's name uses only a-z, 0-9 and _ (its folder under /robots is named so too)"));
+    CHECK(fw::is_robot_name("rover_2") && !fw::is_robot_name("Rover") && !fw::is_robot_name("my-rover") && !fw::is_robot_name(""));
 }
 
 int main() { return fwtest::run_all(); }

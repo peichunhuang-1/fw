@@ -20,6 +20,14 @@ void register_robot_source();
 void set_world_hardware(const std::string& robot, Hardware hardware);
 void clear_world_hardware();
 
+// A robot:// instance's path when its robot is named only, under the sim target: its hardware is what the world
+// sends (set_world_hardware), not a file's. The path is a plain string (a plugin's ctx.path()), hence a marked one.
+inline std::string world_hardware_path(const std::string& robot) { return "@world:" + robot; }
+// The robot of such a path; empty when the path is a file's (or empty)
+inline std::string world_hardware_robot(const std::string& path) {
+    return path.rfind("@world:", 0) == 0 ? path.substr(7) : std::string();
+}
+
 // The fragment of a robot:// instance for one port: "<block>/<port>" and, when its hardware: names some fields,
 // "?field=entry,..." (sorted)
 inline std::string robot_fragment(const std::string& block, const std::string& port, const std::map<std::string, std::string>& map) {

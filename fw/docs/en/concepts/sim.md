@@ -10,29 +10,11 @@ The world is a separate program: a simulator such as Isaac Sim with the robot pl
 
 ## The robot and the world
 
-A robot is described by a `robot.yaml` in its own repository: its sensors, its actuators and the links that give ground truth ([Robot description](../reference/sim-protocol.md#robot-description)). The graph names it at the top:
-
-```yaml
-sim: { robot: ../../rover, instance: r1 }   # robot.yaml, or its folder, relative to the graph file
-sim: { robot: rover }                       # or the name only: the world tells the boxes what it has
-```
-
-With the name only, `fw check` checks only the ports a binding names. The resources and their types are checked when a box connects to the world, and the editor's world node lists what the world has built.
-
-| Key | Meaning |
-|---|---|
-| `robot` | Required. The `robot.yaml` (or the folder that holds it), relative to the graph file |
-| `instance` | The world's name for the robot, when the world has several of its kind; `fw launch --instance` overrides it |
-| `mode` | `realtime` (default) or `lockstep` ([Lockstep](#lockstep)) |
-| `step_timeout` | lockstep: how long a box waits for a step's data before it goes on without it; 2s by default |
-
-The file is read with the graph, so `fw check` checks the bindings without a world.
-
-`robots:` names the robot for both targets, by the graph's own name for it. `sim:` then holds only the world's settings (`mode`, `step_timeout`):
+A robot is described by a `robot.yaml` in its own repository: its sensors, its actuators and the links that give ground truth ([Robot description](../reference/sim-protocol.md#robot-description)). The graph names it at the top, in `robots:`, by the graph's own name for it; the same entry serves both targets. `sim:` holds the world's settings:
 
 ```yaml
 robots:
-  rover: { kind: rover, path: /robots/rover }   # kind: robot.yaml's name; path: its folder (or none: the name only)
+  rover: { kind: rover, path: /robots/rover, instance: r1 }   # kind: robot.yaml's name; path: its folder (or none: the name only)
 sim: { mode: lockstep }
 ```
 
@@ -40,9 +22,20 @@ sim: { mode: lockstep }
 |---|---|
 | `kind` | Required. The `name:` of the robot's `robot.yaml` |
 | `path` | The robot's folder (or its `robot.yaml`), relative to the graph file or absolute. Under the robots root it is `/robots/<kind>`, and the folder must be named as the kind |
-| `instance` | The world's instance (and the namespace of its topics) under the sim target. Without it, the world's only instance of that kind |
+| `instance` | The world's instance (and the namespace of its topics) under the sim target, when the world has several of its kind; `fw launch --instance` overrides it. Without it, the world's only instance of that kind |
 
-A graph has one robot for now; a second gives "multi-robot is not supported yet". `sim: { robot: ... }` without `robots:` is the same as one entry named after the robot's kind. A graph with `robots:` and no `sim:` and no binding has no sim target.
+With a `path`, the `robot.yaml` is read with the graph, so `fw check` checks the bindings without a world. With the name only (no `path`), `fw check` checks only the ports a binding names; the resources and their types are checked when a box connects to the world, and the editor's world node lists what the world has built.
+
+| Key of `sim:` | Meaning |
+|---|---|
+| `mode` | `realtime` (default) or `lockstep` ([Lockstep](#lockstep)) |
+| `step_timeout` | lockstep: how long a box waits for a step's data before it goes on without it; 2s by default |
+
+A graph has a sim target when it has `sim:` or a block bound to the world (a block's `sim:`); a graph with `robots:` and neither has none. A graph has one robot for now; a second gives "multi-robot is not supported yet".
+
+`sim:` no longer names the robot: its old keys `robot` and `instance` are errors, and the message says what to write in `robots:` instead. The editor's **Add robot…** writes the robot into `robots:` and takes the old keys out.
+
+A robot's names use only `a-z`, `0-9` and `_`: the keys of `robots:`, `kind`, `instance`, and the `name:` of its `robot.yaml`.
 
 The robots root: every robot repository is a folder of one folder on the host, mounted read-only at `/robots` in the dev container (and in fw_sim's world). `fw robots root <host folder>` writes that mount into the project's `.devcontainer/devcontainer.json`; it takes effect after Rebuild Container.
 
@@ -219,7 +212,7 @@ Under Sim:
 - A block only in the other target is shown faint.
 - The robot's hardware: with `robots:` the robot node is on the canvas under both targets (under Real with its hardware only). Its **hardware** port is the whole of the robot's hardware: dragging it to a block's `FW_HARDWARE` input writes `robot://<robot>/hardware -> block.port`. Fields the robot names otherwise are mapped in the block's `hardware:` for now. A line from it to another input, or into a `FW_HARDWARE` input from anything else, is refused with the reason.
 - Every graph's canvas has the robot node; with no robot yet it says no robot yet. It has two buttons:
-  - **Add robot…** (**Change robot…** once there is one): lists the running world's robots, the robots root's (`/robots/<name>` with a `robot.yaml` of that name) and a `robot.yaml` from anywhere, and writes the one picked into `robots:`. Changing the robot keeps its name in the graph (the `robot://<name>/` lines still hold) and changes its kind, folder and instance; a graph of `sim: { robot }` alone gets `robots:` instead. A robot of the running world is named as the world's instance, with its folder when this side has it too, and the canvas switches to Sim.
+  - **Add robot…** (**Change robot…** once there is one): lists the running world's robots, the robots root's (`/robots/<name>` with a `robot.yaml` of that name) and a `robot.yaml` from anywhere, and writes the one picked into `robots:`. Changing the robot keeps its name in the graph (the `robot://<name>/` lines still hold) and changes its kind, folder and instance; the old `robot` and `instance` of `sim:` are taken out (an instance written there stays the robot's). A robot of the running world is named as the world's instance, with its folder when this side has it too, and the canvas switches to Sim.
   - **robots root: <host folder>**: the host folder mounted at `/robots`; a click changes it (as **fw: Set robots root…**): it writes the mount (`fw robots root`) and offers Rebuild Container.
   The command palette's **fw: Add robot… / Change robot…** and **fw: Set robots root…** do the same.
 - The robots root has no default host folder: you pick it (the same one the world mounts). When the graph's robot is under `/robots` (or has `robot://` lines and no folder) and this container has no `/robots`, the robot node says **not mounted** with a **Set robots root…** button, its hardware port says not mounted, and the editor warns once; the action writes the mount and offers Rebuild Container. `fw check` gives an error.

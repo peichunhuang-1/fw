@@ -8,7 +8,7 @@ import test from "node:test";
 import { readCheckOutput, runCheck } from "../src/check";
 import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
-import { addSimBlock, replaceRobot, setInstance, setResourceKey, setRobot, setSimBinding, setTargets, setWorldKey, setWorldRobot } from "../src/graph_edits";
+import { addSimBlock, replaceRobot, setInstance, setResourceKey, setRobot, setSimBinding, setTargets , dropOldSimKeys } from "../src/graph_edits";
 import { readWorldProbe, worldResources } from "../src/sim_world";
 import { bindProblem, hardwareProblem, missingAdapter, unmappedFields } from "../src/sim_bind";
 import type { SimInfo } from "../src/check";
@@ -2210,7 +2210,9 @@ const SIM: SimInfo = {
 };
 const SIM_GRAPH = `version: 1
 ros_distro: humble
-sim: { robot: ../rover, mode: lockstep }
+robots:
+  rover: { kind: rover, path: ../rover }
+sim: { mode: lockstep }
 boxes:
   main:
     blocks:
@@ -2224,7 +2226,7 @@ edges: []
 test("sim: the world node, the blocks' bindings and targets, and a block only in the world", () => {
   const g = parseGraph(SIM_GRAPH, null, { "@world": { x: 900, y: 10 } }, [], SIM).graph!;
   assert.deepEqual({ ...g.world!, resources: g.world!.resources!.length },
-    { id: "@world", robot: "../rover", name: "rover", instance: null, mode: "lockstep", resources: 4, robotName: null, inRobots: false, none: false,
+    { id: "@world", robot: "../rover", name: "rover", instance: null, mode: "lockstep", resources: 4, robotName: "rover", inRobots: true, none: false,
       hardware: null, x: 900, y: 10 });
   const b = (id: string) => g.blocks.find((x) => x.id === id)!;
   assert.deepEqual(b("wheels").sim, { speeds: "joints" });
@@ -2315,9 +2317,10 @@ test("hardware: the robot node in both targets, its port, and a line from it to 
   // Same names need nothing; another is named in the block's hardware:, or it shows as missing
   assert.deepEqual(unmappedFields(g, "pid", "hw"), []);
   assert.deepEqual(unmappedFields(g, "other", "hw"), ["max_speed"]);
-  // sim: alone, before fw check: the world node, no name in robots: yet
-  const old = parseGraph("version: 1\nros_distro: humble\nsim: { robot: rover }\nboxes: {}\n").graph!;
-  assert.deepEqual([old.world!.inRobots, old.world!.robotName, old.world!.hardware], [false, null, null]);
+  // sim:'s old robot is not read (fw check says what to write instead): no robot yet
+  const old = parseGraph("version: 1\nros_distro: humble\nsim: { robot: rover, instance: r1 }\nboxes: {}\n").graph!;
+  assert.deepEqual([old.world!.inRobots, old.world!.robotName, old.world!.hardware, old.world!.none, old.world!.robot, old.world!.instance],
+                   [false, null, null, true, "", null]);
   assert.match(hardwareProblem({ ...g, world: { ...g.world!, robotName: null } }, "other", "hw", true)!, /Add robot/);
 });
 
@@ -2334,7 +2337,7 @@ test("hardware: robots: written by Add robot or from the world; one robot only",
   assert.deepEqual([g.world!.robotName, g.world!.name, g.world!.instance, g.world!.mode], ["r1", "rover", "r1", "lockstep"]);
 });
 
-test("the world's instance goes in the robots: entry, where it wins over sim:'s; sim: alone keeps it", () => {
+test("the world's instance goes in the robots: entry, and sim:'s old one goes", () => {
   const head = "version: 1\nros_distro: humble\nsim: { mode: lockstep, instance: r9 }\nrobots:\n  rover: { kind: rover, path: /robots/rover }\nboxes: {}\n";
   const text = ok(setInstance(head, "r2"));
   assert.match(text, /^  rover: \{ kind: rover, path: \/robots\/rover, instance: r2 \}$/m);
@@ -2344,16 +2347,16 @@ test("the world's instance goes in the robots: entry, where it wins over sim:'s;
   assert.match(again, /instance: r3 \}/);
   assert.doesNotMatch(ok(setInstance(again, null)), /instance/);
   const old = "version: 1\nros_distro: humble\nsim: { robot: ../rover }\nboxes: {}\n";
-  assert.match(ok(setInstance(old, "r1")), /^sim: \{ robot: \.\.\/rover, instance: r1 \}$/m);
+  assert.match(String((setInstance(old, "r1") as { error: string }).error), /no robot yet: Add robot… first/);
 });
 
-test("hardware: Change robot keeps the robot's name in the graph, and takes sim: robot: alone into robots:", () => {
+test("hardware: Change robot keeps the robot's name in the graph; a graph with sim:'s old robot gets robots:", () => {
   const head = "version: 1\nros_distro: humble\nrobots:\n  rover: { kind: rover, path: /robots/rover, instance: r1 }\nboxes:\n  main:\n    blocks:\n      a: { algorithm: fw/Not }\n" +
     "edges:\n  - robot://rover/hardware -> a.hw\n";
   const text = ok(replaceRobot(head, "crawler", "../robots/crawler", null));
   assert.match(text, /^  rover: \{ kind: crawler, path: \.\.\/robots\/crawler \}$/m);  // robot://rover/ lines still name it
   assert.match(text, /robot:\/\/rover\/hardware -> a\.hw/);
-  // A robot of sim: robot: alone: robots: has it now, sim: keeps only the world's settings
+  // sim:'s old robot: robots: has the robot now, sim: keeps only the world's settings
   const old = "version: 1\nros_distro: humble\nsim: { robot: ../robots/rover, mode: lockstep }\nboxes: {}\n";
   const moved = ok(replaceRobot(old, "crawler", "/robots/crawler", null));
   assert.match(moved, /^robots:\n  crawler: \{ kind: crawler, path: \/robots\/crawler \}$/m);
@@ -2414,18 +2417,23 @@ test("sim: a block only in the world, and the robot the graph drives", () => {
   const text = ok(addSimBlock(SIM_GRAPH, "main", "base", "base_link", "truth/base_link"));
   assert.match(text, /base: \{ sim: \{ base_link: truth\/base_link \}, targets: \[sim\] \}/);
   assert.ok("error" in addSimBlock(SIM_GRAPH, "main", "truth", "x", "imu"));
-  assert.match(ok(setWorldRobot(SIM_GRAPH, "../../robots/rover/robot.yaml")), /sim: \{ robot: \.\.\/\.\.\/robots\/rover\/robot\.yaml, mode: lockstep \}/);
-  const none = HEAD + "      a: { algorithm: fw/Not }\n";
-  assert.equal(ok(setWorldRobot(none, "rover")), none + "sim:\n  robot: rover\n");
-  assert.equal(parseGraph(ok(setWorldRobot(none, "rover"))).graph!.world!.robot, "rover");
+  // sim:'s old robot and instance: Add robot… takes them out, and an instance written there stays the robot's
+  const legacy = "version: 1\nros_distro: humble\nsim: { robot: ../rover, instance: r2, mode: lockstep }\nboxes: {}\n";
+  const dropped = dropOldSimKeys(legacy);
+  assert.ok(!("error" in dropped) && dropped.robot === "../rover" && dropped.instance === "r2" && /^sim: \{ mode: lockstep \}$/m.test(dropped.text));
+  const added = ok(setRobot(legacy, "rover", "rover", "/robots/rover", null));
+  assert.match(added, /^robots:\n  rover: \{ kind: rover, path: \/robots\/rover, instance: r2 \}$/m);
+  assert.match(added, /^sim: \{ mode: lockstep \}$/m);
+  const only = ok(setRobot("version: 1\nros_distro: humble\nsim:\n  robot: rover\nboxes: {}\n", "rover", "rover", null, null));
+  assert.match(only, /^sim: \{\}$/m);  // a sim target still, with the world's default settings
 });
 
 test("sim: which of the world's robots, written and taken out", () => {
-  const text = ok(setWorldKey(SIM_GRAPH, "instance", "r2"));
-  assert.match(text, /sim: \{ robot: \.\.\/rover, mode: lockstep, instance: r2 \}/);
-  assert.match(ok(setWorldKey(text, "instance", "r1")), /instance: r1 \}/);
-  assert.equal(ok(setWorldKey(text, "instance", null)), SIM_GRAPH);
-  assert.equal(ok(setWorldKey(SIM_GRAPH, "instance", null)), SIM_GRAPH);
+  const text = ok(setInstance(SIM_GRAPH, "r2"));
+  assert.match(text, /rover: \{ kind: rover, path: \.\.\/rover, instance: r2 \}/);
+  assert.match(ok(setInstance(text, "r1")), /instance: r1 \}/);
+  assert.equal(ok(setInstance(text, null)), SIM_GRAPH);
+  assert.equal(ok(setInstance(SIM_GRAPH, null)), SIM_GRAPH);
 });
 
 test("sim: the running world as fw sim world says it", () => {

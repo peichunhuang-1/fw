@@ -392,12 +392,12 @@ int main(int argc, char** argv) {
     rclcpp::NodeOptions options;
     if (target == fw::Target::sim) {  // sim-protocol.md: the world's time, and the robot's namespace
         if (!spec.sim) {
-            std::fprintf(stderr, "error: %s: --target sim needs the world the graph connects to (sim: { robot: "
-                                 "<robot.yaml> } at its top)\n", graph_path.c_str());
+            std::fprintf(stderr, "error: %s: --target sim needs the world the graph connects to (robots: <name>: { kind, "
+                                 "path } at its top)\n", graph_path.c_str());
             rclcpp::shutdown();
             return 1;
         }
-        if (!instance.empty()) spec.sim->instance = instance;
+        if (!instance.empty() && spec.sim_robot()) spec.sim_robot()->instance = instance;
         spec.use_sim_time = true;
         world = std::make_unique<fw::ros::SimWorld>(spec, box);
         if (auto why = world->connect(spec); !why.empty()) {
@@ -407,7 +407,7 @@ int main(int argc, char** argv) {
             return 1;
         }
         // The robot's namespace: the bridges' topics are relative to it, and the same graph runs once per robot
-        options.arguments({"--ros-args", "-r", "__ns:=/" + spec.sim->instance});
+        options.arguments({"--ros-args", "-r", "__ns:=/" + spec.sim_robot()->instance});  // connect: there is one
     } else if (!instance.empty()) {
         std::fprintf(stderr, "error: fw_container: --instance names a robot in the simulated world; it goes with --target sim\n");
         rclcpp::shutdown();

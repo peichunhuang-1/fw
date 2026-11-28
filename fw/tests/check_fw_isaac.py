@@ -27,6 +27,7 @@ usage: check_fw_isaac.py --stage s1|s2|s3|s5|s6|s7 --fw <fw> --fw-container <fw_
 import argparse
 import math
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -200,9 +201,15 @@ graph = os.path.join(project, "graphs", "isaac.graph.yaml")
 blocks = "".join(GRAPHS[s] for s in stages)  # each stage keeps the ones before it
 edges = [e for s in stages for e in EDGES[s]]
 instance = (", instance: %s" % args.instance) if args.instance else ""
-mode = ", mode: lockstep" if args.stage == "s7" else ""
-open(graph, "w").write("version: 1\nros_distro: humble\nsim: { robot: %s%s%s }\nboxes:\n  ctl:\n    blocks:%s\nedges:\n%s\n" % (
-    os.path.abspath(args.robot), instance, mode, blocks, "\n".join("  - " + e for e in edges)))
+mode = "sim: { mode: lockstep }\n" if args.stage == "s7" else ""
+# The robot (plan isaac-sim D10) is "rover" in the graph, as the edges name it (robot://rover/hardware); its kind is
+# its robot.yaml's name
+robot_yaml = os.path.abspath(args.robot)
+if os.path.isdir(robot_yaml):
+    robot_yaml = os.path.join(robot_yaml, "robot.yaml")
+kind = re.search(r"^name:\s*([a-z0-9_]+)", open(robot_yaml).read(), re.M)
+open(graph, "w").write("version: 1\nros_distro: humble\nrobots:\n  rover: { kind: %s, path: %s%s }\n%sboxes:\n  ctl:\n    blocks:%s\nedges:\n%s\n" % (
+    kind.group(1) if kind else "rover", robot_yaml, instance, mode, blocks, "\n".join("  - " + e for e in edges)))
 print("the graph (%s):\n%s" % (graph, open(graph).read()), flush=True)
 
 env = dict(os.environ)

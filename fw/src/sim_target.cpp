@@ -74,11 +74,14 @@ public:
             for (const auto& b : g_.blocks)
                 if (!b.sim.empty()) return;  // the graph file reported it
             report_.error({}, "the sim target needs the world the graph connects to: the graph's robot, robots: <name>: "
-                              "{ kind, path } (the editor's Add robot…), or sim: { robot: <robot.yaml> }, at the top of the "
-                              "graph file");
+                              "{ kind, path } at the top of the graph file (the editor's Add robot…)");
             return;
         }
-        if (!g_.sim->described) {
+        if (!g_.sim_robot()) {  // a graph file says so when it is read; a graph made in code may not have one
+            report_.error({}, "the sim target needs the robot it drives: robots: <name>: { kind, path }");
+            return;
+        }
+        if (!robot().described) {
             // The robot is named only: what it has, and so a block only in the world, is known once a box connects.
             // Until then (fw check) the other bindings are checked against the block's own ports only.
             std::set<std::string> later;
@@ -141,10 +144,13 @@ private:
                        g_.edges.end());
     }
 
-    const SimSpec::Resource* resource(const GraphSpec::Block& b, const std::string& port, bool actuator) {
+    // The robot the sim target drives (run: there is one)
+    const GraphSpec::Robot& robot() const { return *g_.sim_robot(); }
+
+    const RobotDescription::Resource* resource(const GraphSpec::Block& b, const std::string& port, bool actuator) {
         const auto& name = b.sim.at(port);
-        auto it = g_.sim->resources.find(name);
-        if (it == g_.sim->resources.end()) return nullptr;  // the graph file reported it
+        auto it = robot().resources.find(name);
+        if (it == robot().resources.end()) return nullptr;  // the graph file reported it
         if (it->second.actuator != actuator) {
             report_.error(at_block(b.name), "block '" + b.name + "' sim '" + port + "': '" + name + "' is " +
                                                 (it->second.actuator ? "an actuator, which the world is written"
@@ -158,7 +164,7 @@ private:
 
     // The port's .msg form must be the resource's message type
     template <class P>
-    bool same_type(const GraphSpec::Block& b, const P& p, const SimSpec::Resource& r) {
+    bool same_type(const GraphSpec::Block& b, const P& p, const RobotDescription::Resource& r) {
         const std::string ref = "'" + b.name + "." + p.name + "'";
         if (p.wire.empty()) {
             report_.error(at_block(b.name), ref + " has the in-process type '" + std::string(p.type) + "' (no .msg form), so it "
@@ -259,7 +265,7 @@ private:
         clear_settings(b);
         for (const auto& o : d->outputs) {
             RosPort rp;
-            rp.topic = g_.sim->resources.at(b.sim.at(o.name)).topic;
+            rp.topic = robot().resources.at(b.sim.at(o.name)).topic;
             if (o.stamped) rp.stamp = RosStamp::world;
             b.ros[o.name] = rp;
         }
@@ -298,7 +304,7 @@ private:
         if (!ok) return;
         for (const auto& o : d->outputs) {
             RosPort rp;
-            rp.topic = g_.sim->resources.at(b.sim.at(o.name)).topic;
+            rp.topic = robot().resources.at(b.sim.at(o.name)).topic;
             if (o.stamped) rp.stamp = RosStamp::world;
             b.ros[o.name] = rp;
         }
@@ -350,13 +356,13 @@ private:
         b.actuate = actuate, b.period = period;
         for (const auto& o : d->outputs) {
             RosPort rp;
-            rp.topic = g_.sim->resources.at(b.sim.at(o.name)).topic;
+            rp.topic = robot().resources.at(b.sim.at(o.name)).topic;
             if (o.stamped) rp.stamp = RosStamp::world;
             b.ros[o.name] = rp;
         }
         for (const auto& in : d->inputs) {
             RosPort rp;
-            rp.topic = g_.sim->resources.at(b.sim.at(in.name)).topic;
+            rp.topic = robot().resources.at(b.sim.at(in.name)).topic;
             b.ros[in.name] = rp;
         }
         b.kind.clear();

@@ -433,7 +433,7 @@ edges:
   ...
 ```
 
-With one rover in the world fw finds it alone, and no instance is written. With several robots of one kind, the robot node's **instance** list picks the one this graph drives, written as `robots: rover: { …, instance: r1 }`; `fw launch --instance r2` overrides it at launch. The example's graph writes it at the top level, `sim: { instance: r1 }`, which means the same.
+With one rover in the world fw finds it alone, and no instance is written. With several robots of one kind, the robot node's **instance** list picks the one this graph drives, written as `robots: rover: { …, instance: r1 }`; `fw launch --instance r2` overrides it at launch. The example's graph has `instance: r1` in its `robots:` entry.
 
 Both targets can now be checked with no world: `/robots/rover/robot.yaml` tells fw what the rover has.
 
@@ -492,7 +492,7 @@ A block is the same object before and after a reset (deactivated and activated a
 So far it was realtime: the world runs at its own pace, and how much the graph does within a step depends on how fast the computer is, so each run differs a little. In lockstep the world and the graph take turns: the world steps only when every box has handled the step, and a scene gives the same result every time.
 
 1. Set fw_sim's `fwSim.mode` to `lockstep` and Start the world again.
-2. Add `sim: { mode: lockstep }` at the graph's top level (the example has `sim: { instance: r1 }` already, so `sim: { instance: r1, mode: lockstep }`). With different modes on the two sides, the boxes do not start.
+2. Add `sim: { mode: lockstep }` at the graph's top level. With different modes on the two sides, the boxes do not start.
 3. `fw check` now gives some boxes a note: outside a group, with several workers handling one step's data in parallel, a block reading `latest` inputs may see them in another order. What must reproduce bit for bit goes in a group, or its box gets `workers: 1`. `drive_loop` is a group, and the `sense` box is `workers: 1` already.
 
 In lockstep the world stays at step 0 while no box is connected, so `fw sim world` seeing a still `/clock` is as it should be.

@@ -347,8 +347,8 @@ std::optional<fw::GraphFile> checked_graph(const std::string& path, std::optiona
     print_all("error: ", errors);
     if (!errors.empty()) return std::nullopt;
     if (target == fw::Target::sim && !gf.spec.sim) {
-        std::fprintf(stderr, "error: %s: --target sim needs the world the graph connects to (sim: { robot: "
-                             "<robot.yaml> } at its top)\n", path.c_str());
+        std::fprintf(stderr, "error: %s: --target sim needs the world the graph connects to (robots: <name>: { kind, "
+                             "path } at its top)\n", path.c_str());
         return std::nullopt;
     }
     const auto report = checked_targets(gf, target);
@@ -461,19 +461,15 @@ std::string trees_json(const std::map<std::string, std::shared_ptr<const fw::Tre
 // from its robot.yaml, for the editor's New block from the world. null when the graph has no robot, or its robot.yaml
 // did not read.
 std::string sim_json(const fw::GraphFile& gf) {
-    std::optional<fw::SimSpec> described;  // robots: alone: what its robot.yaml offers; the graph's sim stays unset
-    if (!gf.spec.sim && !gf.spec.robots.empty() && !gf.spec.robots[0].file.empty()) {
-        auto rf = fw::parse_robot_file(gf.spec.robots[0].file);
-        if (rf.robot) {
-            described = std::move(rf.robot);
-            if (!gf.spec.robots[0].instance.empty()) described->instance = gf.spec.robots[0].instance;
-        }
-    }
-    if (!gf.spec.sim && !described) return "null";
-    const auto& s = gf.spec.sim ? *gf.spec.sim : *described;
-    std::string out = "{\"robot\":" + fw::json_string(s.robot) + ",\"name\":" + fw::json_string(s.robot_name) +
+    // robots: alone (no sim target yet): what its robot.yaml offers, when it has one that read
+    const fw::GraphSpec::Robot* robot = gf.spec.sim_robot();
+    if (!gf.spec.sim && !(robot && robot->described)) return "null";
+    const fw::GraphSpec::Robot none;  // sim: without a robot: reported, and nothing to say of it
+    const auto& s = robot ? *robot : none;
+    const auto mode = gf.spec.sim ? gf.spec.sim->mode : fw::SimSpec::Mode::realtime;
+    std::string out = "{\"robot\":" + fw::json_string(s.file) + ",\"name\":" + fw::json_string(s.kind) +
                       ",\"instance\":" + fw::json_string(s.instance) + ",\"described\":" + (s.described ? "true" : "false") + ",\"mode\":\"" +
-                      (s.mode == fw::SimSpec::Mode::lockstep ? "lockstep" : "realtime") + "\",\"resources\":[";
+                      (mode == fw::SimSpec::Mode::lockstep ? "lockstep" : "realtime") + "\",\"resources\":[";
     bool first = true;
     for (const auto& [name, r] : s.resources) {
         out += std::string(first ? "" : ",") + "{\"name\":" + fw::json_string(name) + ",\"kind\":" + fw::json_string(r.kind) +
@@ -512,17 +508,12 @@ std::string robots_json(const fw::GraphFile& gf) {
         const auto& r = gf.spec.robots[i];
         out += std::string(i ? "," : "") + "{\"name\":" + fw::json_string(r.name) + ",\"kind\":" + fw::json_string(r.kind) +
                ",\"file\":" + fw::json_string(r.file) + ",\"instance\":" + fw::json_string(r.instance) + ",\"hardware\":";
-        if (r.file.empty()) {
-            out += "null}";
-            continue;
-        }
-        const auto f = fw::parse_robot_file(r.file);
-        if (!f.robot) {
+        if (r.file.empty() || !r.described) {  // named only, or its robot.yaml has errors (reported)
             out += "null}";
             continue;
         }
         std::string hw;
-        for (const auto& [name, e] : f.robot->hardware) {
+        for (const auto& [name, e] : r.hardware) {
             std::string value;
             if (e.kind == fw::HardwareEntry::Kind::boolean) value = e.boolean ? "true" : "false";
             else if (e.kind == fw::HardwareEntry::Kind::string) value = e.string;
@@ -3135,10 +3126,10 @@ int sim_world(int argc, char** argv) {
         }
         gf = std::move(parsed.graph);
         if (!gf->spec.sim) {
-            std::fprintf(stderr, "fw sim world: %s has no sim: (the robot it drives in the world)\n", graph.c_str());
+            std::fprintf(stderr, "fw sim world: %s has no sim target (sim:, or a block bound to the world)\n", graph.c_str());
             return 1;
         }
-        if (!instance.empty()) gf->spec.sim->instance = instance;
+        if (!instance.empty() && gf->spec.sim_robot()) gf->spec.sim_robot()->instance = instance;
     }
     rclcpp::init(0, nullptr, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
     const auto p = fw::ros::probe_world(gf ? &gf->spec : nullptr, std::chrono::seconds(timeout_s));

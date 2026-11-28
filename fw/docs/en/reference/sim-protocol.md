@@ -38,6 +38,7 @@ actuators:
 truth: [base_link]                 # links that give ground truth
 ```
 
+- `name` is the robot's kind. It uses only `[a-z0-9_]`, the same rule as an instance's name, and it is also the name of the robot's folder under the robots root.
 - The names under `sensors` and `actuators` are what an fw graph binds to. They are unique within the file and use only `[a-z0-9_]`.
 - `frame` is the messages' `header.frame_id`, and the link it belongs to in the simulator. How the world maps it to an object in the simulator (a USD prim, say) is the world's business; an entry may carry fields of its own for that (`prim:`, say), which fw ignores.
 - `rate` is in Hz. A `joint_state` without a `rate` is published at every physics step.

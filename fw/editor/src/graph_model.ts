@@ -97,8 +97,9 @@ function targetsOf(b: unknown): Target[] | null {
   return b.targets.filter((t): t is Target => t === "real" || t === "sim");
 }
 
-// The graph's robot (robots:, plan isaac-sim D10; or the top-level sim: alone) and what fw check read of it. Every graph
-// has one, for both targets: with neither, it is a robot not chosen yet (none), and the sim target has nothing to run in.
+// The graph's robot (robots:, plan isaac-sim D10) and what fw check read of it. Every graph has one, for both targets:
+// without robots:, it is a robot not chosen yet (none), and the sim target has nothing to run in. sim: holds the world's
+// settings only; its old robot and instance keys are fw check's errors, and Add robot… takes them out.
 function worldOf(root: Record<string, unknown>, sim: SimInfo | null, robots: RobotInfo[]): GraphWorld {
   const s = isMap(root.sim) ? root.sim : null;
   const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
@@ -108,14 +109,14 @@ function worldOf(root: Record<string, unknown>, sim: SimInfo | null, robots: Rob
   const info = robots.find((x) => x.name === rname) ?? (rname === null ? robots[0] : undefined);
   return {
     id: WORLD_ID,
-    robot: (rname !== null ? str(rmap.path) : str(s?.robot)) ?? "",
+    robot: str(rmap.path) ?? "",
     name: str(rmap.kind) ?? sim?.name ?? info?.kind ?? null,
-    instance: str(rmap.instance) ?? str(s?.instance),
+    instance: str(rmap.instance),
     mode: str(s?.mode) ?? "realtime",
     resources: sim?.resources ?? null,
     robotName: rname ?? info?.name ?? null,
     inRobots: rname !== null,
-    none: rname === null && str(s?.robot) === null,
+    none: rname === null,
     hardware: info?.hardware ?? null,
     x: 0,
     y: 0,

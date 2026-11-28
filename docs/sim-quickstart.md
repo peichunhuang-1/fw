@@ -4,12 +4,15 @@
 
 ## 1. 讓圖連到世界
 
-在圖檔最外層指名機器人。也可以在編輯器按 **Sim…**：世界開著時直接從世界現有的機器人裡挑，沒開時再選 `robot.yaml`。
+在圖檔最外層的 `robots:` 指名機器人。也可以在編輯器的 robot 節點按 **Add robot…**：世界開著時直接從世界現有的機器人裡挑，也可以選 robot 根目錄或任意位置的 `robot.yaml`。
 
 ```yaml
-sim: { robot: rover }              # 只寫名字：有哪些感測器由世界告訴 fw（不需要 robot.yaml）
-sim: { robot: ../../rover }        # 或 robot.yaml 的路徑：沒開世界時也能檢查綁定
+robots:
+  rover: { kind: rover, path: /robots/rover }   # path：robot.yaml 所在的資料夾，沒開世界時也能檢查綁定
+# rover: { kind: rover }                        # 或只寫種類：有哪些感測器由世界告訴 fw（不需要 robot.yaml）
 ```
+
+`sim:` 只寫世界的設定（`mode`、`step_timeout`）；舊寫法 `sim: { robot, instance }` 已移除，`fw check` 會說要改寫成什麼。
 
 接著把碰硬體的 block 綁到世界的資源：
 
@@ -32,7 +35,7 @@ fw sim world rover.graph.yaml             # 世界開著時：世界、/clock、
 
 ## 3. 執行
 
-- 編輯器：在圖分頁的標題列切到 **Sim**，按 **Run**。
+- 編輯器：在畫布工具列（Run 旁邊）或圖分頁的標題列切到 **Sim**，按 **Run**。
 - 指令：`fw launch rover.graph.yaml --target sim`；世界有好幾台同種機器人時，加上 `--instance r1`。
 
 世界 reset 時，框會自己停下再重新開始，不用重啟。
@@ -50,5 +53,5 @@ docker run --rm --network host -e ROS_DOMAIN_ID=77 -v fw-sim-cache:/cache -v $PW
 
 ## 5. 模式
 
-- `sim: { ..., mode: realtime }`（預設）：世界照自己的速度跑。
+- `sim: { mode: realtime }`（預設）：世界照自己的速度跑。
 - `mode: lockstep`：世界等每個框處理完才走下一步，同一場景每次結果都相同。世界端也必須用 lockstep 開。

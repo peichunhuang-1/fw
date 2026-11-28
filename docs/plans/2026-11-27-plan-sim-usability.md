@@ -21,8 +21,8 @@
 
 | # | 問題 | 建議 | 估計 |
 |---|---|---|---|
-| B1 | `instance` 有兩個位置：`sim: { instance }` 與 `robots: <name>: { instance }`。編輯器的 instance 選單寫後者，範例 `nav_live.graph.yaml` 用前者。教學只能說「意思相同」 | 範例改用 `robots.rover.instance`（並確認 `fw sim world` 在沒有 `sim:` 時仍可用）；`sim:` 的 `instance` 標為舊寫法，`fw check` 給 note | 0.5 天 |
-| B2 | `docs/sim-quickstart.md` 過時：還寫 **Sim…** 按鈕、`sim: { robot: rover }`、標題列切換。fw_sim 的 `docs/quickstart.md`「在 fw 那邊連進來」也還是 `sim: { robot: rover }` | quickstart 改成指向教學第 12 步與概念頁，只留指令速查；fw_sim 那份請 fw_sim 端改 | 0.5 天 |
+| B1 | **已解決（2026-11-28）**：舊寫法 `sim: { robot, instance }` 已移除，instance 只在 `robots:`，範例也已改（[refactor 計畫](2026-11-28-plan-refactor.md) 1.2）。原本的問題：`instance` 有兩個位置：`sim: { instance }` 與 `robots: <name>: { instance }`。編輯器的 instance 選單寫後者，範例 `nav_live.graph.yaml` 用前者。教學只能說「意思相同」 | 範例改用 `robots.rover.instance`（並確認 `fw sim world` 在沒有 `sim:` 時仍可用）；`sim:` 的 `instance` 標為舊寫法，`fw check` 給 note | 0.5 天 |
+| B2 | `docs/sim-quickstart.md` 過時：還寫 **Sim…** 按鈕、`sim: { robot: rover }`、標題列切換。fw_sim 的 `docs/quickstart.md`「在 fw 那邊連進來」也還是 `sim: { robot: rover }` | quickstart 改成指向教學第 12 步與概念頁，只留指令速查；fw_sim 那份請 fw_sim 端改（2026-11-28：舊寫法已移除，照 fw_sim 那份寫的圖現在會報錯；要改的四處見 [refactor 計畫](2026-11-28-plan-refactor.md) §6） | 0.5 天 |
 | B3 | 第 12 步沒有 tours 腳本、沒有截圖。範例教學首頁說每一步都在 VS Code 裡實際操作過，第 12 步不是 | 用 `tools/fw_sim_mock.py` 當世界寫 `s12a`（robot 根目錄、Add robot、hardware、綁定、Write a TypeAdapter）與 `s12b`（Run · sim、estop、reset），不需要 GPU；截圖補進教學 | 1.5 天 |
 
 ## C. 跑起來之後看不出成果

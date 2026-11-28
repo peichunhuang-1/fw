@@ -52,9 +52,11 @@ project = os.path.join(scratch, "project")
 os.makedirs(os.path.join(project, "graphs"))
 open(os.path.join(project, "package.xml"), "w").write("<package/>")
 graph = os.path.join(project, "graphs", "rover.graph.yaml")
+# The robot (plan isaac-sim D10): robots: names it; the blocks bound to the world make the sim target
+robots = "robots:\n  rover: { kind: rover, path: %s }" % robot
 open(graph, "w").write("""version: 1
 ros_distro: humble
-sim: { robot: %s }
+%s
 boxes:
   ctl:
     blocks:
@@ -72,7 +74,7 @@ edges:
   - wheels.speeds -> seen.js
   - imu.imu -> imu_seen.imu
   - truth.pose -> truth_seen.odom
-""" % robot)
+""" % robots)
 
 # fw check: both targets; a binding to a sensor the robot does not have
 r = subprocess.run([fw, "check", graph], capture_output=True, text=True, env=env)
@@ -99,7 +101,7 @@ if sim:
           ports.get(("wheels", "speeds"), {}).get("wire") == "sensor_msgs/msg/JointState" and
           ports.get(("imu", "imu"), {}).get("dir") == "output" and "act" not in sim["ports"] and "truth" not in sim["ports"],
           "fw check --json: the ports a binding may name: %s" % sim["ports"])
-open(bad, "w").write(open(graph).read().replace("sim: { robot: %s }" % robot, ""))
+open(bad, "w").write(open(graph).read().replace(robots, ""))
 r = subprocess.run([fw, "check", "--json", bad], capture_output=True, text=True, env=env)
 check(r.stdout and json.loads(r.stdout).get("sim", 0) is None, "fw check --json: no sim: %s" % r.stdout[-300:])
 
@@ -169,13 +171,13 @@ try:
           "fw sim world --json: %d %s" % (r.returncode, r.stdout[-600:]))
     # The robot named only: the world says what it has
     named = os.path.join(project, "graphs", "named.graph.yaml")
-    open(named, "w").write(open(graph).read().replace("sim: { robot: %s }" % robot, "sim: { robot: rover }"))
+    open(named, "w").write(open(graph).read().replace(robots, "robots:\n  rover: { kind: rover }"))
     r = subprocess.run([fw, "check", named], capture_output=True, text=True, env=env)
     check(r.returncode == 0, "fw check, robot named only: %d %s" % (r.returncode, r.stderr))
     r = subprocess.run([fw, "sim", "world", named], capture_output=True, text=True, env=env)
     check(r.returncode == 0 and "can run in it, driving r1" in r.stdout and "/r1/wheels/cmd" in r.stdout and "NOT" not in r.stdout,
           "fw sim world, robot named only: %d %s" % (r.returncode, r.stdout))
-    open(named, "w").write(open(graph).read().replace("sim: { robot: %s }" % robot, "sim: { robot: rover }")
+    open(named, "w").write(open(graph).read().replace(robots, "robots:\n  rover: { kind: rover }")
                            .replace("sim: { imu: imu }", "sim: { imu: imu2 }"))
     r = subprocess.run([fw, "sim", "world", named], capture_output=True, text=True, env=env)
     check(r.returncode == 1 and "the world's 'r1' has no 'imu2' (block 'imu')" in r.stdout,

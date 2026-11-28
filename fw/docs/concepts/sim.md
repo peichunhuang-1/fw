@@ -10,29 +10,11 @@
 
 ## 機器人與世界
 
-機器人由它自己 repo 裡的 `robot.yaml` 描述：有哪些感測器、致動器，以及可以取得 ground truth 的 link（[機器人描述](../reference/sim-protocol.md#機器人描述)）。圖在最外層指名它：
-
-```yaml
-sim: { robot: ../../rover, instance: r1 }   # robot.yaml 或它所在的資料夾，相對於圖檔
-sim: { robot: rover }                       # 或只寫名字：資源由世界告訴框
-```
-
-只寫名字時，`fw check` 只檢查綁定的埠名稱；資源和型別在框連上世界時才檢查，編輯器的 world 節點也會列出世界建好的資源。
-
-| 鍵 | 意義 |
-|---|---|
-| `robot` | 必填。`robot.yaml`（或放它的資料夾），相對於圖檔 |
-| `instance` | 世界裡有好幾台同種機器人時，世界給這台取的名字；`fw launch --instance` 可以覆寫 |
-| `mode` | `realtime`（預設）或 `lockstep`（[lockstep](#lockstep)） |
-| `step_timeout` | lockstep：框等待一步的資料多久，之後就不再等；預設 2s |
-
-這個檔案和圖一起讀，所以 `fw check` 不需要世界就能檢查綁定。
-
-`robots:` 指名圖跑在哪台機器人上，兩個 target 共用，用的是圖自己給它的名字。這時 `sim:` 只寫世界的設定（`mode`、`step_timeout`）：
+機器人由它自己 repo 裡的 `robot.yaml` 描述：有哪些感測器、致動器，以及可以取得 ground truth 的 link（[機器人描述](../reference/sim-protocol.md#機器人描述)）。圖在最外層的 `robots:` 指名它，用的是圖自己給它的名字，兩個 target 共用同一項。`sim:` 寫世界的設定：
 
 ```yaml
 robots:
-  rover: { kind: rover, path: /robots/rover }   # kind：robot.yaml 的 name；path：它的資料夾（不寫：只有名字）
+  rover: { kind: rover, path: /robots/rover, instance: r1 }   # kind：robot.yaml 的 name；path：它的資料夾（不寫：只有名字）
 sim: { mode: lockstep }
 ```
 
@@ -40,9 +22,20 @@ sim: { mode: lockstep }
 |---|---|
 | `kind` | 必填。機器人 `robot.yaml` 的 `name:` |
 | `path` | 機器人的資料夾（或它的 `robot.yaml`），相對於圖檔或絕對路徑。在 robot 根目錄下是 `/robots/<kind>`，資料夾名稱必須等於 kind |
-| `instance` | sim target 下世界的實例（也是它的 topic 的 namespace）。不寫：世界裡唯一的那個同種實例 |
+| `instance` | sim target 下世界的實例（也是它的 topic 的 namespace），世界裡有好幾台同種機器人時寫；`fw launch --instance` 可以覆寫。不寫：世界裡唯一的那個同種實例 |
 
-目前一張圖只有一台機器人；第二台會報錯「multi-robot is not supported yet」。沒有 `robots:` 的 `sim: { robot: ... }` 等同於一個以機器人種類命名的項目。有 `robots:` 但沒有 `sim:` 也沒有綁定的圖，沒有 sim target。
+有 `path` 時，`robot.yaml` 和圖一起讀，所以 `fw check` 不需要世界就能檢查綁定。只寫名字（沒有 `path`）時，`fw check` 只檢查綁定的埠名稱；資源和型別在框連上世界時才檢查，編輯器的 world 節點也會列出世界建好的資源。
+
+| `sim:` 的鍵 | 意義 |
+|---|---|
+| `mode` | `realtime`（預設）或 `lockstep`（[lockstep](#lockstep)） |
+| `step_timeout` | lockstep：框等待一步的資料多久，之後就不再等；預設 2s |
+
+圖有 `sim:`，或有 block 綁定到世界（block 的 `sim:`）時，才有 sim target；只有 `robots:` 的圖沒有。目前一張圖只有一台機器人；第二台會報錯「multi-robot is not supported yet」。
+
+`sim:` 不再指名機器人：舊的 `robot` 與 `instance` 鍵是錯誤，訊息會寫出 `robots:` 裡該怎麼寫。編輯器的 **Add robot…** 會把機器人寫進 `robots:`，並拿掉舊鍵。
+
+機器人的名字只能用 `a-z`、`0-9` 與 `_`：`robots:` 的鍵、`kind`、`instance`，以及 `robot.yaml` 的 `name:` 都是。
 
 robot 的根目錄：所有 robot repo 都是主機上同一個資料夾裡的資料夾，在 dev container（以及 fw_sim 的世界）裡唯讀掛在 `/robots`。`fw robots root <主機資料夾>` 把這個掛載寫進專案的 `.devcontainer/devcontainer.json`，Rebuild Container 後生效。
 
@@ -219,7 +212,7 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
 - 只存在於另一個 target 的 block 顯示為淡色。
 - 機器人的硬體參數：有 `robots:` 時，robot 節點在兩個 target 下都在畫布上（Real 下只有硬體參數）。它的 **hardware** 埠就是機器人全部的硬體參數：拖到 block 的 `FW_HARDWARE` 輸入，就寫入 `robot://<robot>/hardware -> block.port`。機器人命名不同的欄位，目前在 block 的 `hardware:` 裡對應。從它拉到其他輸入，或從別處拉進 `FW_HARDWARE` 輸入，都會被拒絕並說明原因。
 - 每張圖的畫布上都有 robot 節點。還沒選機器人時，它寫 no robot yet。節點上有兩個按鈕：
-  - **Add robot…**（已有機器人時是 **Change robot…**）：列出執行中世界的機器人、robot 根目錄裡的機器人（`/robots/<name>`，裡面有同名的 `robot.yaml`）、任意位置的 `robot.yaml`，選的那一台寫進 `robots:`。換機器人時，圖裡的名字不變（`robot://<名字>/` 的線照樣成立），只換 kind、路徑與 instance；只有 `sim: { robot }` 的舊寫法會改成 `robots:`。從執行中的世界選時，機器人名字取世界的 instance，這一側也有它的資料夾時一併寫入，並切到 Sim。
+  - **Add robot…**（已有機器人時是 **Change robot…**）：列出執行中世界的機器人、robot 根目錄裡的機器人（`/robots/<name>`，裡面有同名的 `robot.yaml`）、任意位置的 `robot.yaml`，選的那一台寫進 `robots:`。換機器人時，圖裡的名字不變（`robot://<名字>/` 的線照樣成立），只換 kind、路徑與 instance；`sim:` 舊的 `robot` 與 `instance` 會拿掉（寫在那裡的 instance 留給這台機器人）。從執行中的世界選時，機器人名字取世界的 instance，這一側也有它的資料夾時一併寫入，並切到 Sim。
   - **robots root: <主機資料夾>**：目前掛在 `/robots` 的主機資料夾，按下去可以改（同 **fw: Set robots root…**）：寫入掛載（`fw robots root`），並提議 Rebuild Container。
   命令面板的 **fw: Add robot… / Change robot…** 與 **fw: Set robots root…** 做同樣的事。
 - robot 根目錄沒有預設的主機資料夾，由使用者自己選（與世界掛的同一個）。圖的機器人在 `/robots` 之下（或有 `robot://` 線而沒有資料夾），而這個 container 沒有掛 `/robots` 時，robot 節點顯示 **not mounted** 與 **Set robots root…** 按鈕，hardware 埠寫 not mounted，編輯器也跳出一次警告，按下去就寫入掛載並提議 Rebuild Container；`fw check` 則是錯誤。

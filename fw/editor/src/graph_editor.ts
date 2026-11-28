@@ -1060,7 +1060,6 @@ export class GraphSession {
     }
   }
 
-  // The robot.yaml the graph's sim: names, picked: written relative to the graph file, as fw reads it
   // ---- The robot's repository (plan isaac-sim D10) ----
   robotsRoot = "/robots";  // where the dev container has the robot repositories (fw robots root); tests point it elsewhere
 

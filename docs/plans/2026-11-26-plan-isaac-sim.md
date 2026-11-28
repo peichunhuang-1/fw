@@ -89,7 +89,7 @@ truth: [base_link]                 # 可以取得 ground truth 的 link
 - A 匯入機器人時替每個**實例**取一個 namespace（`r1`、`r2`），同一份 `robot.yaml` 可以有多個實例。A 會持續發布 `/fw_sim/world`（latched JSON），內容是每個實例的 namespace、它用的 robot.yaml、各感測器的 topic，以及 `proto` 版本。
 - topic 的命名規則固定為 `/<ns>/<sensor>` 與 `/<ns>/<actuator>/cmd`。
 - **一次 `fw launch` 對應一台機器人實例**：
-  - 圖檔頂層寫 `sim: { robot: rover, instance: r1 }`，啟動時可以用 `fw launch g.graph.yaml --target sim --instance r2` 覆寫。
+  - 圖檔頂層的 `robots:` 寫 `rover: { kind: rover, instance: r1 }`，啟動時可以用 `fw launch g.graph.yaml --target sim --instance r2` 覆寫（2026-11-28 改：原本寫在 `sim: { robot, instance }`，已移除，見 D10）。
   - 如果 `/fw_sim/world` 裡同一種機器人有好幾台而圖上沒指定實例，就報錯並列出可選的實例。編輯器在這時給一個下拉選單。
 - **必要的配套（延後，見最上方狀態）**：同一張圖同時啟動兩次時，兩次啟動的框 node 名稱與 `/fw/<框>/...` topic 會撞名。sim target 下，整次啟動的 ROS namespace 一律加上實例名（`/r1/...`）。shm ring 的名稱也要加上實例名。
 - 一張圖同時控制多台機器人（fleet）不在這一版的範圍。
@@ -99,7 +99,9 @@ truth: [base_link]                 # 可以取得 ground truth 的 link
 
 **圖檔語法**
 ```yaml
-sim: { robot: ../rover/robot.yaml, instance: r1, mode: realtime }   # 頂層：這張圖連進的世界
+robots:
+  rover: { kind: rover, path: /robots/rover, instance: r1 }      # 頂層：這張圖跑在哪台機器人上（D10）
+sim: { mode: realtime }                                          # 頂層：這張圖連進的世界的設定
 boxes:
   sense:
     blocks:
@@ -114,8 +116,8 @@ boxes:
 - 有 `sim:` 的 block，在 sim target 下由 bridge 取代（D5）。bridge 照抄原本 block 的埠，所以連線、group、致動者的規則都不受影響，也不需要比對兩邊的埠。
 - 被抽換的 block，它的每個輸出與每個 trigger 輸入（寫通道）都必須綁定，否則是錯誤並列出沒綁的埠（2026-11-26 改：原本只給 note，但模擬時悄悄沒有回授很容易出錯）。latest 輸入（參數）bridge 不使用，接到它們的連線在 sim 下拿掉。
 - `targets: [sim]` 表示只在 sim 存在。這種 block 沒有原本的 block 可抄埠，所以它的埠就是 `sim:` 的鍵，型別取世界資源的 msg 型別（例如 `nav_msgs/msg/Odometry`）。target 不符時，block 和它的連線都不載入。
-- 頂層的 `sim.robot` 是 robot.yaml 的路徑，離線時（`fw check`、編輯器）用它檢查綁定；線上時以 `/fw_sim/world` 為準。
-- **頂層 `robots:`**（D10，使用者同意）：圖跑在哪些機器人上，兩個 target 共用（例子與欄位見 D10）。有 `robots:` 時，`sim:` 只寫世界的設定（`mode`）。原本的 `sim: { robot, instance }` 照舊可用，等同於只有一台的 `robots:`。
+- 機器人的 `path`（`robots:`，D10）指到它的 robot.yaml，離線時（`fw check`、編輯器）用它檢查綁定；線上時以 `/fw_sim/world` 為準（2026-11-28 改：原本是頂層的 `sim.robot`）。
+- **頂層 `robots:`**（D10，使用者同意）：圖跑在哪些機器人上，兩個 target 共用（例子與欄位見 D10）。`sim:` 只寫世界的設定（`mode`、`step_timeout`）。原本的 `sim: { robot, instance }` 已移除（2026-11-28 使用者決定，見 D10）。
 
 **型別：用 TypeAdapter 轉換**
 - bridge 在世界那一端用的是該埠型別的 `.msg` 形式（`TypeInfo::wire`）。埠型別本身就是 msg，或用 `FW_REGISTER_TYPE(T, id, Msg)` 加 `rclcpp::TypeAdapter<T, Msg>` 對應到 msg，都可以。
@@ -210,7 +212,7 @@ lossless 現有的實作不改；兩者共用新的 step barrier。
 - **硬體參數**（D10，使用者同意）：`/fw_sim/world` 的每個 instance 多帶 `hardware`（照 robot.yaml 的 `hardware:` 原樣，不換算；沒有時欄位不存在，與 `{}` 相同）與 `robot_dir`（世界實際讀取 robot.yaml 的資料夾，在 `/robots` 之下）。協定 minor 版本加一，欄位是新增的，舊的一方忽略它。sim target 的硬體值取自這裡；圖的機器人也有 `path` 時兩邊逐項比對，值或單位不同就是啟動錯誤（列出哪一項、兩邊各是什麼）。一個世界不能有同名機器人的兩份不同 checkout（fw_sim 匯入時拒絕）。
 
 ### D9. 編輯器（依照 memory：新功能要有編輯器的建立流程）
-- **world 節點**：頂層 `sim:` 在畫布上是一個 world 節點，列出世界廣告的感測器與致動器。線上時讀 `/fw_sim/world`，離線時讀 `sim.robot` 指的 robot.yaml。節點上有 **Open robot…**（選 robot.yaml）與 instance 的下拉選單。
+- **world 節點**：頂層 `sim:` 在畫布上是一個 world 節點，列出世界廣告的感測器與致動器。線上時讀 `/fw_sim/world`，離線時讀機器人的 `path`（`robots:`）指的 robot.yaml（2026-11-28 改：原本是 `sim.robot`，見 D10）。節點上有 **Open robot…**（選 robot.yaml）與 instance 的下拉選單。
 - **target 切換**：圖的分頁標題列加 real / sim 切換。切到 sim 時，有 `sim:` 的 block 標上 sim 記號，並畫出從它的埠到 world 節點資源的綁定線；`targets: [sim]` 的 block 只在 sim 顯示（在 real 上淡色）。
 - **綁定**：在 sim 下從 block 的埠拖到 world 節點的資源，就寫入 `sim:`；種類、方向或型別不符時不能放下，並說明原因（例如缺 TypeAdapter）。block 詳情面板也有 **Sim binding** 一欄可以挑。
 - **New block** 可以從 world 節點的一個資源直接建立 `targets: [sim]` 的 block（例如 ground truth）。
@@ -308,6 +310,8 @@ robots:
 - 兩種方式寫出的是同一種 block，欄位相同；從世界帶入只是多填了 `instance`。
 - block 名字是圖裡的稱呼（`robot://<name>/hardware`、block 的 `robot:`），不是 ROS namespace。
 - `instance` 是世界的實例名稱，也是 sim 下 topic 的 namespace（D3）。沒寫時：sim 下接世界裡**唯一**的那個同種實例（0 個或好幾個都是錯誤，並列出現有的）；real 下照現在，沒有 namespace。之後要接特定實例，再寫上 `instance:` 即可，block 名字不變。
+- 名字的規則（2026-11-28，[refactor 計畫](2026-11-28-plan-refactor.md) 1.3）：block 名字、`kind`、robot.yaml 的 `name:`、`instance`，都只能用 `[a-z0-9_]`（`fw::is_robot_name`）。
+- **舊寫法 `sim: { robot, instance }` 已移除**（使用者 2026-11-28 決定，refactor 計畫 Q1）：機器人只在 `robots:` 指名，`sim:` 只有 `mode` 與 `step_timeout`。舊的兩個鍵是錯誤，訊息寫出 `robots:` 裡該怎麼寫；編輯器的 Add robot… / Change robot… 會拿掉它們（寫在那裡的 instance 留給機器人）。舊鍵只會得到一則錯誤，不會再加上「sim 需要機器人」。D3、D4、D9 的寫法已跟著改；下面 1a 的「舊的 `sim: { robot }` 照舊」是當時的做法。
 
 **多機器人的介面**（現在定好欄位，之後再實作）
 - 一個 robot block = 一個實例。一張圖可以有好幾個 robot block，各自有 `name`、`kind`、`path`、`instance`；各自的 topic 在自己的 instance namespace 下。

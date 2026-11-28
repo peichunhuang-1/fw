@@ -36,8 +36,7 @@ public:
 
     RobotFileResult run(const std::string& text) {
         RobotFileResult r;
-        SimSpec s;
-        s.robot = path_;
+        RobotDescription s;
         YAML::Node root;
         try {
             root = YAML::Load(text);
@@ -54,8 +53,14 @@ public:
         } else if (auto v = integer(root["fw_robot"], "fw_robot"); v && *v != 1) {
             error(root["fw_robot"], "fw_robot " + std::to_string(*v) + " is not supported; this fw reads fw_robot 1");
         }
-        if (!root["name"]) error(root, "name is required: the robot's kind, e.g. name: rover");
-        else if (auto n = scalar(root["name"], "name")) s.robot_name = *n;
+        if (!root["name"]) {
+            error(root, "name is required: the robot's kind, e.g. name: rover");
+        } else if (auto n = scalar(root["name"], "name")) {
+            s.name = *n;
+            if (!is_robot_name(*n))
+                error(root["name"], "name '" + *n + "': a robot's name uses only a-z, 0-9 and _ (its folder under /robots is "
+                                    "named so too)");
+        }
         if (auto x = root["sensors"]) entries_of(x, "sensors", false, s);
         if (auto x = root["actuators"]) entries_of(x, "actuators", true, s);
         if (auto x = root["hardware"]) hardware_of(x, s);
@@ -71,14 +76,14 @@ public:
     }
 
 private:
-    void add(const YAML::Node& at, SimSpec& s, const std::string& name, SimSpec::Resource res) {
+    void add(const YAML::Node& at, RobotDescription& s, const std::string& name, RobotDescription::Resource res) {
         if (!s.resources.emplace(name, std::move(res)).second)
             error(at, "'" + name + "' is named twice; the names of sensors, actuators and truth are unique in the file");
     }
 
     // hardware: (plan isaac-sim D10): name -> { value, unit, doc }. A number (or a list of numbers, one unit for it
     // all) names a unit of fw/units.hpp; a bool or a string has none.
-    void hardware_of(const YAML::Node& n, SimSpec& s) {
+    void hardware_of(const YAML::Node& n, RobotDescription& s) {
         static const std::regex name_re("[A-Za-z_][A-Za-z0-9_]*");
         if (!n.IsMap()) {
             error(n, "hardware is a mapping: name -> { value: 0.06, unit: m, doc: \"...\" }");
@@ -159,8 +164,7 @@ private:
         }
     }
 
-    void entries_of(const YAML::Node& n, const std::string& what, bool actuator, SimSpec& s) {
-        static const std::regex name_re("[a-z0-9_]+");
+    void entries_of(const YAML::Node& n, const std::string& what, bool actuator, RobotDescription& s) {
         if (!n.IsMap()) {
             error(n, what + " is a mapping: name -> { kind: ... }");
             return;
@@ -169,7 +173,7 @@ private:
             const std::string name = kv.first.Scalar();
             const std::string w = what + " '" + name + "'";
             const YAML::Node& e = kv.second;
-            if (!std::regex_match(name, name_re)) {
+            if (!is_robot_name(name)) {  // the same rule as the robot's names (sim-protocol.md)
                 error(kv.first, w + ": a name uses only a-z, 0-9 and _");
                 continue;
             }
@@ -207,7 +211,7 @@ private:
         }
     }
 
-    RobotFileResult finish(RobotFileResult r, std::optional<SimSpec> s) {
+    RobotFileResult finish(RobotFileResult r, std::optional<RobotDescription> s) {
         r.errors = std::move(errors_);
         r.diagnostics = std::move(diagnostics_);
         if (r.errors.empty()) r.robot = std::move(s);
@@ -216,6 +220,11 @@ private:
 };
 
 }  // namespace
+
+bool is_robot_name(const std::string& name) {
+    static const std::regex re("[a-z0-9_]+");
+    return std::regex_match(name, re);
+}
 
 RobotFileResult parse_robot_text(const std::string& text, const std::string& path) { return RobotReader(path).run(text); }
 

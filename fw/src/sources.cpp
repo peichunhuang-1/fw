@@ -324,7 +324,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
             if (u.uri.prefix == "robot") {  // its robot.yaml; named only: what the world sends (sim), or nothing (real)
                 const std::string robot = u.uri.path.substr(0, u.uri.path.find('/'));
                 for (const auto& r : g.robots)
-                    if (r.name == robot) b.path = !r.file.empty() ? r.file : g.target == Target::sim ? "@world:" + robot : "";
+                    if (r.name == robot) b.path = !r.file.empty() ? r.file : g.target == Target::sim ? world_hardware_path(robot) : "";
             }
             b.fragment = u.uri.fragment;
             g.blocks.push_back(std::move(b));

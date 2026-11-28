@@ -38,6 +38,7 @@ actuators:
 truth: [base_link]                 # 提供 ground truth 的 link
 ```
 
+- `name` 是機器人的種類，只能用 `[a-z0-9_]`，和 instance 的名字同一條規則；它也是機器人在 robot 根目錄下的資料夾名稱。
 - `sensors` 與 `actuators` 的名稱是 fw 的圖上綁定時用的名字，在同一份檔案內必須唯一，且只能用 `[a-z0-9_]`。
 - `frame` 是訊息 `header.frame_id` 的值，也是模擬器內對應的 link。世界端如何把它對應到模擬器內的物件（例如 USD prim），由世界端自行決定，可以在項目裡加上自己的欄位（例如 `prim:`）；fw 忽略這些欄位。
 - `rate` 單位為 Hz。`joint_state` 的 `rate` 省略時為每個 physics step 一次。

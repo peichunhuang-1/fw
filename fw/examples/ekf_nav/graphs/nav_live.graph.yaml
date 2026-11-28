@@ -6,7 +6,7 @@ version: 1
 ros_distro: humble
 cores: 10
 robots:
-  rover: { kind: rover, path: /robots/rover }   # the rover's repository, under the robots root (fw robots root)
+  rover: { kind: rover, path: /robots/rover, instance: r1 }   # its repository, under the robots root (fw robots root); r1 in the world
 boxes:
   sense:
     workers: 1
@@ -109,5 +109,3 @@ taps:
   - { resource: grid, period: 5s, record: true }
   - { trace: mission, record: true, checkpoint: 2s }
   - { key: mission/cmd, record: true }
-sim:
-  instance: r1

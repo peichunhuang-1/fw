@@ -51,7 +51,9 @@ open(os.path.join(project, "package.xml"), "w").write("<package/>")
 graph = os.path.join(project, "graphs", "rover.graph.yaml")
 open(graph, "w").write("""version: 1
 ros_distro: humble
-sim: { robot: %s, mode: lockstep }
+robots:
+  rover: { kind: rover, path: %s }
+sim: { mode: lockstep }
 boxes:
   plan:
     blocks:

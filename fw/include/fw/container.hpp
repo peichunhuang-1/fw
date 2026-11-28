@@ -110,9 +110,6 @@ const char* to_string(Link l);
 const char* to_string(Profile p);
 const char* to_string(Target t);
 
-// The world a graph connects to under the sim target (the graph file's sim:, sim-protocol.md). The robot.yaml it
-// names is read when the graph is, so the bindings can be checked without a world; online, the world's
-// /fw_sim/world is what counts.
 // A robot's hardware parameters (plan isaac-sim D10): robot.yaml's hardware:, by the names its author chose, as
 // written (not converted). A number is kept as a double whatever YAML made of it (340 or 0.34).
 struct HardwareEntry {
@@ -130,8 +127,9 @@ struct HardwareEntry {
 };
 using Hardware = std::map<std::string, HardwareEntry>;
 
-struct SimSpec {
-    enum class Mode { realtime, lockstep };
+// What a robot offers a graph (sim-protocol.md): its robot.yaml (fw_robot: 1), or the world's description of one of
+// its instances
+struct RobotDescription {
     // A sensor, actuator or ground truth of the robot, by the name a block's sim: binds a port to
     struct Resource {
         std::string kind;        // the robot.yaml kind (imu, camera, ..., joint_velocity, custom); "truth"
@@ -139,18 +137,19 @@ struct SimSpec {
         std::string topic;       // relative to the instance's namespace: imu, wheels/cmd, truth/base_link
         bool actuator = false;   // written by fw (a command), else read
     };
-    std::string robot;       // robot.yaml, absolute; empty when the graph names the robot only (robot: rover)
-    std::string robot_name;  // its name:
-    // Whether resources are known before the world is: from a robot.yaml. Named only, they come from the world's
-    // description of the robot when a box connects (check_world), and fw check leaves the bindings to that.
-    bool described = true;
-    std::string instance;    // empty: the world's only instance of this robot
+    std::string name;  // robot.yaml's name: the robot's kind (is_robot_name)
+    // Sensors (<name>; cameras and depth also <name>/camera_info), actuators (<name>) and truth/<link>
+    std::map<std::string, Resource> resources;
+    Hardware hardware;  // robot.yaml's hardware: (D10)
+};
+
+// The world a graph connects to under the sim target (the graph file's sim:, sim-protocol.md): its settings only.
+// The robot it drives is GraphSpec::sim_robot(), from the graph's robots:.
+struct SimSpec {
+    enum class Mode { realtime, lockstep };
     Mode mode = Mode::realtime;
     // lockstep: how long a box waits for a step's data before it goes on without it (and reports it lost)
     Duration step_timeout = std::chrono::seconds(2);
-    // Sensors (<name>; cameras and depth also <name>/camera_info), actuators (<name>) and truth/<link>
-    std::map<std::string, Resource> resources;
-    Hardware hardware;  // robot.yaml's hardware: (D10); a robot named only: what the world sent, when a box connects
 };
 
 inline constexpr const char* kDefaultBox = "box";
@@ -251,7 +250,7 @@ struct GraphSpec {
         std::shared_ptr<const TreeSpec> tree;
         std::shared_ptr<const BlockDescriptor> behavior;
         std::shared_ptr<const internal::TreePlan> plan;
-        // The sim target (sim-protocol.md): port -> the world resource it is bound to (a key of SimSpec::resources).
+        // The sim target (sim-protocol.md): port -> the world resource it is bound to (a key of its robot's resources).
         // Under the sim target a block with bindings is replaced by a bridge with its ports, made when the container
         // is created (bridge); under the real target they are not used.
         std::map<std::string, std::string> sim;
@@ -266,8 +265,14 @@ struct GraphSpec {
     struct Robot {
         std::string name;      // the graph's name for it: robot://<name>/hardware
         std::string kind;      // robot.yaml's name:
-        std::string file;      // its robot.yaml, absolute; empty when the graph names it only (sim: { robot: rover })
+        std::string file;      // its robot.yaml, absolute; empty when the graph names it only (robots: r: { kind: rover })
         std::string instance;  // the world's instance (and namespace) under the sim target; empty: the only one
+        // What it offers. described: known before the world is, from its robot.yaml (read with the graph). Named
+        // only (or a robot.yaml with errors), they come from the world's description of the instance when a box
+        // connects (check_world), and fw check leaves its bindings to that.
+        bool described = false;
+        std::map<std::string, RobotDescription::Resource> resources;
+        Hardware hardware;  // robot.yaml's hardware: (D10); named only: what the world sent, when a box connects
     };
     std::vector<Robot> robots;  // phase 1: at most one (several: "multi-robot is not supported yet")
     struct Edge {
@@ -304,7 +309,12 @@ struct GraphSpec {
     // The run's target (fw_container --target, sim-protocol.md); not part of the graph file. Blocks whose targets
     // leave it out are removed, with their connections, when the container is created.
     Target target = Target::real;
-    std::optional<SimSpec> sim;  // the graph file's sim:
+    // The world's settings (the graph file's sim:); set when the graph has a sim target: sim:, or a block bound to
+    // the world
+    std::optional<SimSpec> sim;
+    // The robot the sim target drives (phase 1: the graph's only robot); null when the graph names none
+    Robot* sim_robot() { return robots.empty() ? nullptr : &robots.front(); }
+    const Robot* sim_robot() const { return robots.empty() ? nullptr : &robots.front(); }
     // Cores of the target machine, for the thread budget check (§4.3; the graph file's cores). Unset: this machine's
     std::optional<std::size_t> cores;
     // The project root (§5): URIs name files under it (x://a.yaml -> <root>/x/a.yaml, §4.8). The graph file's

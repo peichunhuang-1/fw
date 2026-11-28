@@ -282,7 +282,8 @@ truth: [base_link]
 `;
 const SIM_GRAPH = `version: 1
 ros_distro: humble
-sim: { robot: ../robots/rover }
+robots:
+  rover: { kind: rover, path: ../robots/rover }
 boxes:
   ctl:
     blocks:
