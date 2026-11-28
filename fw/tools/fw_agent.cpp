@@ -876,7 +876,13 @@ private:
         s->file = canon(s->path);
         s->deadline = std::chrono::steady_clock::now() + kCheckTimeout;
         for (auto& b : clients_)
-            if (b->role == "box" && b->fd >= 0 && b->roots.count(s->file)) s->holders.push_back({b.get(), b->box, ++next_id_});
+            if (b->role == "box" && b->fd >= 0 && b->roots.count(s->file)) {
+                SetRequest::Holder h;
+                h.box = b.get();
+                h.name = b->box;
+                h.id = ++next_id_;
+                s->holders.push_back(std::move(h));
+            }
         if (s->holders.empty()) {
             send(c, "{\"ok\":false,\"error\":" + json_string("no running box reads " + s->path + "; edit the file") + "}");
             return;

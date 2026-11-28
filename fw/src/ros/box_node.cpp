@@ -7,6 +7,7 @@
 #include <thread>
 
 #include <lifecycle_msgs/msg/state.hpp>
+#include <rcl/error_handling.h>
 #include <rclcpp/serialization.hpp>
 #include <rosgraph_msgs/msg/clock.hpp>
 
@@ -132,7 +133,9 @@ BoxNode::BoxNode(GraphSpec graph, std::string box, const rclcpp::NodeOptions& op
               options) {}
 
 BoxNode::BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options)
-    : rclcpp_lifecycle::LifecycleNode(node_name(p.graph, box), options), box_(std::move(p.graph), [&] {
+    : rclcpp_lifecycle::LifecycleNode(node_name(p.graph, box), options),
+      restart_process_(p.restart_process),  // declared before box_, so set before it (box_ is last on purpose)
+      box_(std::move(p.graph), [&] {
           auto o = options_for(*this);
           if (p.clock) o.clock = p.clock;
           o.box = box;
@@ -164,8 +167,7 @@ BoxNode::BoxNode(Prepared p, std::string box, const rclcpp::NodeOptions& options
               });
           };
           return o;
-      }()),
-      restart_process_(p.restart_process) {
+      }()) {
     data_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
     diag_pub_ = rclcpp::create_publisher<diagnostic_msgs::msg::DiagnosticArray>(*this, "/diagnostics", rclcpp::QoS(10));
     diag_timer_ = create_wall_timer(std::chrono::seconds(1), [this] { publish_diagnostics(); }, data_group_);
@@ -188,7 +190,11 @@ void BoxNode::publish_clock(Time t) {
     rosgraph_msgs::msg::Clock m;
     m.clock = rclcpp::Time(t.ns);
     clock_pub_->publish(m);
-    if (get_clock()->ros_time_is_active()) rcl_set_ros_time_override(get_clock()->get_clock_handle(), t.ns);
+    if (get_clock()->ros_time_is_active() &&
+        rcl_set_ros_time_override(get_clock()->get_clock_handle(), t.ns) != RCL_RET_OK) {
+        RCLCPP_WARN_ONCE(get_logger(), "this box's own clock did not take the recording's time: %s", rcl_get_error_string().str);
+        rcl_reset_error();
+    }
 }
 
 // ---- a job's start and end across boxes (§4.3) ----

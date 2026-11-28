@@ -108,7 +108,8 @@
 |---|---|
 | macOS（不含 ROS） | `cd fw/build && PATH=/opt/homebrew/bin:$PATH cmake --build . && PATH=/opt/homebrew/bin:$PATH ctest --timeout 300` |
 | macOS TSan | 同上，建置目錄為 `fw/build-tsan` |
-| Linux，一次性 | `docker run --rm --cap-add SYS_NICE --ulimit rtprio=99 -v "$PWD/fw:/src:ro" fw-dev:humble bash /src/docker/test.sh [ctest 參數]` |
+| Linux，一次性 | `docker run --rm --cap-add SYS_NICE --ulimit rtprio=99 -v "$PWD/fw:/src:ro" fw-dev:humble bash /src/docker/test.sh [ctest 參數]`（編譯警告即失敗：`FW_WARNINGS_AS_ERRORS`） |
+| Linux，提交前的全部檢查 | `fw/docker/test_all.sh [--e2e] [ctest 參數]`：在 `fw-dev:humble` 內建置並跑 ctest（建置留在這個 checkout 專用的 volume，只重建改過的部分），再在主機上跑 editor 與 viewer 的 typecheck 和 unit；`--e2e` 再加上 VS Code 端對端（`test_editor.sh`） |
 | Linux，反覆使用 | 常駐容器 `fwdev`（映像 `fw-dev:humble`，`fw/` 唯讀掛在 `/src`，`fw_msgs` 先建在 `/ws`）。容器內的腳本把 `/src` 複製到 `/w/src`、以 Ninja 建在 `/w/b`，再執行 `ctest --timeout 300 -j6`。容器不在時依此重建 |
 | editor、viewer 單元與 VS Code 測試 | `cd fw/editor && npm test`、`cd fw/viewer && npm test`；VS Code suite 執行前要 `unset ELECTRON_RUN_AS_NODE` |
 | editor、viewer 的 Linux 端對端 | `docker run --rm --shm-size=1g -v fw-editor-cache:/cache -v "$PWD":/src:ro fw-dev-editor:humble bash /src/docker/test_editor.sh --all`（在 `fw/` 下執行） |

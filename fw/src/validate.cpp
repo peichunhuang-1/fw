@@ -1053,7 +1053,7 @@ void check_groups(const GraphSpec& g, const Model& m, LoadReport& report) {
 
 // Devices (§4.7): only an actuator writes one, directly, from its own box, and its SAFE_STOP sends what it writes, so
 // the device is sent a stop value whenever the actuator stops
-void check_devices(const GraphSpec& g, const Model& m, LoadReport& report) {
+void check_devices(const GraphSpec& /*g: the same arguments as the other checks*/, const Model& m, LoadReport& report) {
     for (const auto& e : m.edges) {
         const auto& to = *m.desc[e.to.block];
         if (to.kind != BlockKind::device || to.inputs[e.to.port].trigger == Trigger::latest) continue;

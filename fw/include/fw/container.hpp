@@ -336,7 +336,12 @@ struct GraphSpec {
         throw std::out_of_range("fw: no block instance '" + name + "' in the graph");
     }
     GraphSpec& connect(std::string from, std::string to, std::optional<QosOverride> qos = {}) {
-        edges.push_back({std::move(from), std::move(to), qos, std::nullopt});
+        // By field name: Edge's optional fields are added in the middle as it grows (queue came before link)
+        Edge e;
+        e.from = std::move(from);
+        e.to = std::move(to);
+        e.qos = qos;
+        edges.push_back(std::move(e));
         return *this;
     }
     GraphSpec& tap(std::string output, bool record, bool publish) {

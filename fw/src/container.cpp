@@ -1383,7 +1383,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         constexpr std::uint64_t none = ~std::uint64_t{0};
         std::uint64_t best = none;
         std::optional<std::size_t> best_port;
-        std::optional<std::size_t> best_tick;
+        constexpr std::size_t none_tick = ~std::size_t{0};
+        std::size_t best_tick = none_tick;  // a plain index: GCC 11 cannot follow an optional through the branches below
         bool best_emergency = false;  // an actuator's emergency ports go before its commands (§4.7)
         // A group's member claimed outside its group's thread: its emergency data only (claim_inner)
         const bool emergency_only = b.group && current_group() != b.group;
@@ -1397,7 +1398,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             if ((emergency && !best_emergency) || in.items.front().seq < best) {
                 best = in.items.front().seq;
                 best_port = i;
-                best_tick.reset();
+                best_tick = none_tick;
                 best_emergency = emergency;
             }
         }
@@ -1420,7 +1421,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 best_group = &q;
                 group_h = h;
                 best_port.reset();
-                best_tick.reset();
+                best_tick = none_tick;
             };
             consider(b.sync->ready, b.sync->handler);
             if (b.sync->timeout_handler) consider(b.sync->timed, *b.sync->timeout_handler);
@@ -1434,7 +1435,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         // resource's queue (the worker does other work)
         if (!take_resources(b, best_group ? group_h
                                : best_port ? static_cast<std::size_t>(b.in[*best_port].handler)
-                                           : *best_tick,
+                                           : best_tick,
                             w)) {
             b.lock_wait = true;
             return std::nullopt;
@@ -1493,10 +1494,11 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 in.records = in.samples.size();
             }
         } else {
-            auto& hr = b.h[*best_tick];
+            const std::size_t k = best_tick;  // best != none: neither a group nor a port, so a tick
+            auto& hr = b.h[k];
             hr.tick_pending = false;
             hr.tick_runnable.reset();
-            w.h = *best_tick;
+            w.h = k;
             w.stamp = hr.tick_stamp;
         }
         if (b.bt) {  // any tick meets a pending framework tick (§4.13)

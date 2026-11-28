@@ -2,19 +2,27 @@
 # Linux verification (Appendix D): builds fw_msgs (and the test-only fw_test_msgs) and fw, then runs every test. Run inside fw-dev:humble:
 #   docker run --rm --cap-add SYS_NICE --ulimit rtprio=99 -v <path>/fw:/src:ro fw-dev:humble bash /src/docker/test.sh [ctest args]
 # (SYS_NICE / rtprio let test_priority check realtime boxes; priority_denied drops them again with prlimit / setpriv.)
-# BUILD_TYPE (default Release) selects the CMake build type.
+# BUILD_TYPE (default Release) selects the CMake build type. A compiler warning fails the build (FW_WARNINGS_AS_ERRORS).
+# With a volume at /cache (-v <volume>:/cache) the build is kept there and only what changed is built again (tar keeps
+# the files' times); docker/test_all.sh runs it so. One volume per checkout: two source trees in one build mix up.
 set -eo pipefail
 source /opt/ros/humble/setup.bash
-mkdir /w && tar -C /src --exclude=./editor --exclude=./build --exclude=./build-tsan --exclude=./build-base -cf - . | tar -C /w -xf -
-cd /w
-mkdir -p /ws/src
-cp -r /w/fw_msgs /w/tests/fw_test_msgs /ws/src/
-(cd /ws && colcon build --packages-select fw_msgs fw_test_msgs > /ws/colcon.log 2>&1) || { cat /ws/colcon.log; exit 1; }
+if [ -d /cache ]; then W=/cache/w B=/cache/b WS=/cache/ws; else W=/w B=/w/b WS=/ws; fi
+rm -rf "$W" && mkdir -p "$W"
+tar -C /src --exclude=./editor --exclude=./viewer/node_modules --exclude=./viewer/dist --exclude=./viewer/.vscode-test \
+    --exclude=./build --exclude=./build-tsan --exclude=./build-base -cf - . | tar -C "$W" -xf -
+rm -rf "$WS/src" && mkdir -p "$WS/src"
+cp -a "$W/fw_msgs" "$W/tests/fw_test_msgs" "$WS/src/"
+(cd "$WS" && colcon build --packages-select fw_msgs fw_test_msgs > "$WS/colcon.log" 2>&1) || { cat "$WS/colcon.log"; exit 1; }
 set +u
-source /ws/install/setup.bash
-cmake -S . -B b -G Ninja -DCMAKE_BUILD_TYPE="${BUILD_TYPE:-Release}" | grep "fw:" || true
-cmake --build b 2>&1 | grep -E "error|warning:|FAILED" || true
-test -x b/test_container || { echo "build failed"; cmake --build b 2>&1 | tail -40; exit 1; }
-cd b
+source "$WS/install/setup.bash"
+cmake -S "$W" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE="${BUILD_TYPE:-Release}" -DFW_WARNINGS_AS_ERRORS=ON | grep "fw:" || true
+# The build's own exit code: with a kept build, the programs of an earlier build are there even when this one failed
+if ! cmake --build "$B" > "$B/build.log" 2>&1; then
+    grep -E "error|warning:|FAILED|required from" "$B/build.log" | head -60 || tail -40 "$B/build.log"
+    echo "build failed (the whole log: $B/build.log)"
+    exit 1
+fi
+cd "$B"
 export PATH="$PWD:$PATH"  # fw_container starts fw_agent from the PATH (§4.11), as an installed fw does
 ctest --output-on-failure --timeout 180 "$@"
