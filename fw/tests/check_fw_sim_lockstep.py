@@ -1,7 +1,7 @@
 """The sim target's lockstep (sim-protocol.md), with the mock world tools/fw_sim_mock.py: two boxes, the commands of
 one crossing to the other, its actuator writing the world through a device bridge, whose reads come back. The world
 steps only once both boxes are done, so two runs give the same readings, message for message, also when one machine
-is slower and uneven. A reset in lockstep starts the steps over, and nothing is lost on the way: the actuators' stop
+is slower and uneven, and when the world opened in realtime and took lockstep from the boxes' hello. A reset in lockstep starts the steps over, and nothing is lost on the way: the actuators' stop
 values arrive before the world starts over (rule 9), not in the next epoch. A message the world
 sent and that never arrives holds its step for step_timeout, is reported lost, and the run goes on.
 
@@ -94,12 +94,13 @@ def readings(msgs):
             for m in msgs[:N]]
 
 
-def run(tag, reset=False, jitter=False, drop=None):
-    """One run: the world and both boxes; the first N readings (and, with reset, the first N after it)"""
+def run(tag, reset=False, jitter=False, drop=None, opens="lockstep"):
+    """One run: the world (opening in `opens`; it runs in the mode of the launch that connects) and both boxes; the
+    first N readings (and, with reset, the first N after it)"""
     for v in got.values():
         v.clear()
     logs = {n: os.path.join(scratch, "%s.%s.log" % (tag, n)) for n in ("world", "plan", "ctl")}
-    world = subprocess.Popen([sys.executable, os.path.join(source, "tools", "fw_sim_mock.py"), "--mode", "lockstep",
+    world = subprocess.Popen([sys.executable, os.path.join(source, "tools", "fw_sim_mock.py"), "--mode", opens,
                               "--robot", os.path.join(robot, "robot.yaml") + ":r1"] + (["--drop", drop] if drop else []),
                              env=env, stdin=subprocess.PIPE, stdout=open(logs["world"], "w"), stderr=subprocess.STDOUT, text=True)
     benv = dict(env, FW_SESSION="lockstep-" + tag)  # one launch: the world waits for both of its boxes
@@ -146,11 +147,14 @@ def run(tag, reset=False, jitter=False, drop=None):
         check("lost" not in text["world"] and "did not arrive" not in text["ctl"] + text["plan"] + text["world"],
               "%s: nothing lost:\n%s" % (tag, text["world"][-1500:]))
     check(all(b.returncode == 0 for b in boxes), "%s: orderly stop: %s" % (tag, [b.returncode for b in boxes]))
+    if opens != "lockstep":  # the boxes' hello switched it
+        check("mode: %s -> lockstep" % opens in text["world"], "%s: the world took the graph's mode:\n%s" % (tag, text["world"][-1500:]))
     return first, after
 
 
 a, a_after = run("a", reset=True)
-b, b_after = run("b", reset=True, jitter=True)  # a slower, uneven machine: the same results
+b, b_after = run("b", reset=True, jitter=True, opens="realtime")  # a slower, uneven machine, a world that opened
+# in realtime and took the graph's lockstep from its hello: the same results
 check(len(a) == N and a == b, "the same readings in both runs:\n%s\n%s" % (
     [x for x in zip(a, b) if x[0] != x[1]][:5], (len(a), len(b))))
 check(len(a_after) == N and a_after == b_after, "the same readings after the reset in both runs: %s" % (

@@ -491,11 +491,10 @@ A block is the same object before and after a reset (deactivated and activated a
 
 So far it was realtime: the world runs at its own pace, and how much the graph does within a step depends on how fast the computer is, so each run differs a little. In lockstep the world and the graph take turns: the world steps only when every box has handled the step, and a scene gives the same result every time.
 
-1. Set fw_sim's `fwSim.mode` to `lockstep` and Start the world again.
-2. Add `sim: { mode: lockstep }` at the graph's top level. With different modes on the two sides, the boxes do not start.
-3. `fw check` now gives some boxes a note: outside a group, with several workers handling one step's data in parallel, a block reading `latest` inputs may see them in another order. What must reproduce bit for bit goes in a group, or its box gets `workers: 1`. `drive_loop` is a group, and the `sense` box is `workers: 1` already.
+1. Add `sim: { mode: lockstep }` at the graph's top level. The world runs in the mode of the graph that connects: when the boxes connect, it switches to lockstep and starts over from step 0 (as at a reset). While another, realtime, launch is connected to the world, the boxes do not start.
+2. `fw check` now gives some boxes a note: outside a group, with several workers handling one step's data in parallel, a block reading `latest` inputs may see them in another order. What must reproduce bit for bit goes in a group, or its box gets `workers: 1`. `drive_loop` is a group, and the `sense` box is `workers: 1` already.
 
-In lockstep the world stays at step 0 while no box is connected, so `fw sim world` seeing a still `/clock` is as it should be.
+Once the lockstep boxes have ended, the world stays in lockstep at that step, so `fw sim world` seeing a still `/clock` is as it should be; when a realtime graph connects next, the world switches back to realtime.
 
 ## Troubleshooting
 

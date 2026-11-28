@@ -103,9 +103,7 @@ std::string check_world(const std::string& world_json, GraphSpec& g) {
     if (!g.sim) return "the graph has no sim target (sim:, or a block bound to the world)";
     if (!g.sim_robot()) return "the graph names no robot to drive (robots: <name>: { kind, path })";
     GraphSpec::Robot& robot = *g.sim_robot();
-    const std::string mode = str(w["mode"]);
-    const std::string want = g.sim->mode == SimSpec::Mode::lockstep ? "lockstep" : "realtime";
-    if (mode != want) return "the world runs " + mode + " and the graph's sim: mode is " + want;
+    // The mode is not checked here: the world takes the graph's from the box's hello (SimWorld::mode_taken)
 
     // The robot it drives: the one the graph or --instance names, else the world's only one of its kind
     YAML::Node chosen;
@@ -413,6 +411,28 @@ void SimWorld::hello(const std::string& node) {
     im.node_name = node;
     im.publish(im.hello_json("hello"));
     im.said_hello = true;
+}
+
+std::string SimWorld::mode_taken(std::chrono::milliseconds timeout) {
+    auto& im = *impl_;
+    std::unique_lock<std::mutex> l(im.mu);
+    std::string runs;
+    const bool ok = im.cv.wait_for(l, timeout, [&] {  // the world's message is kept current (subscribe_world)
+        try {
+            const auto w = YAML::Load(im.world);
+            runs = str(w["mode"]);
+            if (runs != im.mode) return false;
+            if (w["epoch"]) im.epoch = std::max(im.epoch, w["epoch"].as<std::int64_t>());  // into lockstep: a new one
+            return true;
+        } catch (const YAML::Exception&) {
+            return false;
+        }
+    });
+    if (ok) return "";
+    return "the world runs " + (runs.empty() ? std::string("(no mode)") : runs) + " and did not take the graph's " +
+           im.mode + " (sim: mode) within " + std::to_string(timeout.count() / 1000) +
+           " s: another fw launch in " + (runs.empty() ? std::string("another mode") : runs) +
+           " is connected to it (the world shows why it refused this box)";
 }
 
 std::string SimWorld::clock_moves(std::chrono::milliseconds timeout) {

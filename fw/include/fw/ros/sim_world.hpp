@@ -45,6 +45,9 @@ public:
     std::string connect(GraphSpec& g, std::chrono::milliseconds timeout = std::chrono::seconds(10));
     // Publishes hello for the box's node (its full name)
     void hello(const std::string& node);
+    // After hello: the world runs in the mode of the launch that connects (sim-protocol.md, hello). Empty once
+    // /fw_sim/world says it runs in the graph's mode (the box counts from that world's epoch), else why not
+    std::string mode_taken(std::chrono::milliseconds timeout = std::chrono::seconds(5));
     // realtime: empty once /clock moved within timeout of the call, else why not
     std::string clock_moves(std::chrono::milliseconds timeout = std::chrono::seconds(5));
 

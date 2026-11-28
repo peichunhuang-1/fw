@@ -151,8 +151,8 @@ hardware:
 }
 ```
 
-- `mode`：`realtime` 或 `lockstep`，見[時間](#時間)。
-- `epoch`：從 0 起，每次 reset 加 1。
+- `mode`：`realtime` 或 `lockstep`，見[時間](#時間)。世界照連進來的 launch 的 mode 跑（見 [hello](#hello)）。
+- `epoch`：從 0 起，每次 reset 加 1；世界切到 lockstep 時也加 1。
 - `instances[].sensors` 等欄位是世界端依 `robot.yaml` 實際建立的項目，fw 以這裡為準。
 - `proto_minor`（沒有時為 0）是 `proto` 1 之內的新增；minor 1 加上 `geo_origin`、`hardware` 與 `robot_dir`。
 - `geo_origin`：世界座標原點的 WGS84 位置，gps 感測器以它為準（fw_sim 的 `fwSim.geoOrigin`）。
@@ -171,7 +171,13 @@ fw 的每個框在 activate 前發布：
 - `launch` 是這次 `fw launch` 的識別碼，同一次啟動的框相同；`boxes` 列出這次啟動的所有框，世界端據此知道還要等哪些框的 hello。
 - `node` 是這個框的 ROS node 全名。
 - 框正常結束時發 `{"op": "bye", ...}`（欄位同上）。框當掉時不會有 bye；世界端以 `node` 是否還在 ROS graph 上判斷，消失超過 3 s 就不再等它。hello 是 transient_local，世界端重新開啟時也會收到已經結束的框留下的 hello，同樣以 `node` 排除。
-- 世界端以 hello 得知有哪些框參與，用於 reset 與 lockstep 的等待；它也應該檢查 `proto`、`ros_distro`、`mode` 與 `ns`，不符時在自己的介面上顯示原因。
+- 世界端以 hello 得知有哪些框參與，用於 reset 與 lockstep 的等待；它也應該檢查 `proto`、`ros_distro` 與 `ns`，不符時在自己的介面上顯示原因。
+- **世界照連進來的 launch 的 mode 跑**：hello 的 `mode` 和世界的不同，而且沒有別的 launch 參與時，世界切到這個 mode，再發布 `/fw_sim/world`。
+  - 切到 lockstep 時開一個新的 epoch，從第 0 步開始：場景回到放的位置，計數從零開始，如同 reset。這時還沒有框 activate，所以不發 reset 與 start，框從 `/fw_sim/world` 取得新的 epoch。
+  - 切到 realtime 時從目前的狀態繼續。
+  - 已經有別種 mode 的 launch 參與時，世界拒絕這個 hello，並在自己的介面上顯示原因。
+  - 只算 `node` 還在 ROS graph 上的 hello（舊的 hello 不會改變 mode）。node 可能比 hello 晚一點出現在 graph 上，世界最多等 3 s。
+- 框送出 hello 之後，等 `/fw_sim/world` 的 `mode` 變成圖的 mode，再從那則訊息的 `epoch` 開始計數。
 
 fw 的框在 activate 前檢查：
 
@@ -182,6 +188,7 @@ fw 的框在 activate 前檢查：
 | 圖指定的實例不存在 | 啟動失敗，列出現有的實例 |
 | 圖沒有指定實例，而世界內這種機器人不只一台 | 啟動失敗，列出可選的實例 |
 | 圖上綁定的感測器或致動器不在該實例裡，或種類不同 | 啟動失敗 |
+| 送出 hello 後 5 s 內，`/fw_sim/world` 的 `mode` 沒有變成圖的 mode | 啟動失敗：有另一個 mode 的 launch 連在世界上 |
 | realtime：activate 後 5 s 內 `/clock` 沒有前進 | 啟動失敗：世界暫停中，或沒有發布 `/clock` |
 | lockstep：activate 後 5 s 內沒有收到 step | 啟動失敗：世界沒有以 lockstep 執行 |
 

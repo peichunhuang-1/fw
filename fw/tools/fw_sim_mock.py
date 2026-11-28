@@ -368,6 +368,7 @@ class World:
         self.ready = {}       # (launch, box) ready for the pending reset -> the commands it sent in the epoch (lockstep)
         self.paused = False
         self.resetting = None  # wall time the reset was sent
+        self.held = []  # (wall time, hello) in the other mode whose node was not in the ROS graph yet (retry_held)
         self.waited_since = None
         self.instances = [Instance(self, r, ns) for r, ns in robots]
 
@@ -419,11 +420,19 @@ class World:
                 self.drop(launch, box)
                 self.log(f"bye from {launch}/{box}")
             return
+        # the world runs in the mode of the launch that connects: a live box's hello in the other mode switches it
+        # when no other launch takes part (an old hello, transient_local, of a node that is gone does not)
+        others = sorted(x for x in self.launches if x != launch)
+        if m.get("mode") in ("realtime", "lockstep") and m.get("mode") != self.mode and not others and self.resetting is None:
+            if m.get("node") in self.present():
+                self.switch_mode(m["mode"], launch)
+            elif all(h[1] is not msg for h in self.held):  # its node may not be discovered yet: looked at again
+                self.held.append((time.monotonic(), msg))
         problems = []
         if m.get("ros_distro") != ROS_DISTRO:
             problems.append(f"ros_distro {m.get('ros_distro')!r}, the world uses {ROS_DISTRO}")
         if m.get("mode") != self.mode:
-            problems.append(f"mode {m.get('mode')!r}, the world runs {self.mode}")
+            problems.append(f"mode {m.get('mode')!r}, the world runs {self.mode}" + (f" for launch {', '.join(others)}" if others else ""))
         if m.get("ns") not in {i.ns for i in self.instances}:
             problems.append(f"instance {m.get('ns')!r} does not exist (there are {', '.join(i.ns for i in self.instances)})")
         if problems:
@@ -445,9 +454,23 @@ class World:
         self.dones.pop((launch, box), None)
         self.nodes.pop((launch, box), None)
 
+    def retry_held(self):
+        """A hello in the other mode whose node was not in the ROS graph yet: handled again once it is, for up to 3 s
+        (an old hello of a node that is gone never is)."""
+        held, self.held, present = self.held, [], self.present()
+        for t, msg in held:
+            if json.loads(msg.data).get("node") in present:
+                self.on_hello(msg)
+            elif time.monotonic() - t < 3:
+                self.held.append((t, msg))
+
+    def present(self):
+        """Full names of the nodes now in the ROS graph."""
+        return {(ns.rstrip("/") + "/" + n) for n, ns in self.node.get_node_names_and_namespaces()}
+
     def prune_gone(self):
         """Stop waiting for boxes whose node has been absent from the ROS graph for 3 s."""
-        present = {(ns.rstrip("/") + "/" + n) for n, ns in self.node.get_node_names_and_namespaces()}
+        present = self.present()
         now = time.monotonic()
         for key, seen in list(self.nodes.items()):
             if seen[0] in present:
@@ -586,6 +609,11 @@ class World:
             self.log("reset: no ready from " + ", ".join(f"{l}/{b}" for l, b in sorted(waiting)) + "; starting anyway")
         for topic, n in sorted(short.items()):
             self.log(f"reset: {n} command(s) on {topic} did not arrive; starting anyway (this run is not deterministic)")
+        self.start_epoch()
+
+    def start_epoch(self, announce=True):
+        """The scene back to where it was placed, the clock to 0, step 0. announce: the boxes were told of the reset
+        (op reset), so they are told of its start; a mode switch (switch_mode) tells nobody."""
         for i in self.instances:
             i.reset_state()
         self.k, self.t_ns = 0, 0
@@ -595,9 +623,22 @@ class World:
         self.dones.clear()
         self.resetting = None
         self.publish_world()
-        self.send(self.control_pub, op="start", epoch=self.epoch)
+        if announce:
+            self.send(self.control_pub, op="start", epoch=self.epoch)
         self.log("start")
         self.publish_step()
+
+    def switch_mode(self, mode, launch):
+        """Into the mode of the launch that connects (sim-protocol.md, hello); no other launch takes part. Into
+        lockstep: a new epoch from step 0 (its counts start with an epoch); no box is active yet, so none is told to
+        stop, and the boxes take the epoch from /fw_sim/world. Into realtime: on from where it is."""
+        self.log(f"mode: {self.mode} -> {mode} (launch {launch} said hello in {mode})")
+        self.mode = mode
+        if mode == "lockstep":
+            self.epoch += 1
+            self.start_epoch(announce=False)
+        else:
+            self.publish_world()
 
     # -- main loop ---------------------------------------------------------------------------
     def command(self, line):
@@ -633,6 +674,7 @@ class World:
         next_wall = start
         reset_at = start + self.args.reset_after if self.args.reset_after else None
         next_prune = start + 1
+        next_held = start
         while self.rclpy.ok():
             ex.spin_once(timeout_sec=0.0005)
             now = time.monotonic()
@@ -644,6 +686,9 @@ class World:
             if now >= next_prune:
                 next_prune = now + 1
                 self.prune_gone()
+            if self.held and now >= next_held:
+                next_held = now + 0.1
+                self.retry_held()
             if reset_at and now >= reset_at:
                 reset_at = None
                 self.begin_reset()
@@ -673,7 +718,8 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--robot", action="append", required=True, metavar="ROBOT_YAML[:NS]",
                    help="place a robot; NS defaults to r1, r2, ... in order")
-    p.add_argument("--mode", choices=["realtime", "lockstep"], default="realtime")
+    p.add_argument("--mode", choices=["realtime", "lockstep"], default="realtime",
+                   help="the mode it opens in; afterwards it runs in the mode of the fw launch that connects")
     p.add_argument("--dt", type=float, default=0.002, help="physics step in seconds (default 0.002)")
     p.add_argument("--rtf", type=float, default=1.0, help="realtime: speed relative to wall time (default 1)")
     p.add_argument("--name", default="mock", help="the world's name")

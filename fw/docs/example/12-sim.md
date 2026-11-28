@@ -491,11 +491,10 @@ block 在 reset 前後是同一個物件（它被 deactivate 再 activate，不�
 
 到目前為止是 realtime：世界照自己的速度跑，圖在一步之內能做完多少取決於電腦有多快，所以每次結果略有不同。lockstep 時世界與圖輪流進行：每個框都處理完這一步，世界才推進下一步，同一個場景每次結果都相同。
 
-1. fw_sim 的設定 `fwSim.mode` 改成 `lockstep`，重新 Start 世界。
-2. 圖的最外層加上 `sim: { mode: lockstep }`。兩邊的模式不同時，框不會啟動。
-3. `fw check` 這時會為某些框給一則 note：group 外有多個 worker 平行處理同一步的資料時，讀 `latest` 輸入的 block 看到它們的先後可能不同。需要逐位元重現的部分，放進 group 或讓那個框 `workers: 1`。`drive_loop` 是 group，`sense` 框已經是 `workers: 1`。
+1. 圖的最外層加上 `sim: { mode: lockstep }`。世界照連進來的圖的 mode 跑：框連上時，世界切到 lockstep，從第 0 步重新開始（如同 reset）。另一個 realtime 的 launch 還連在世界上時，框不會啟動。
+2. `fw check` 這時會為某些框給一則 note：group 外有多個 worker 平行處理同一步的資料時，讀 `latest` 輸入的 block 看到它們的先後可能不同。需要逐位元重現的部分，放進 group 或讓那個框 `workers: 1`。`drive_loop` 是 group，`sense` 框已經是 `workers: 1`。
 
-lockstep 下世界在沒有任何框連上時停在第 0 步，所以 `fw sim world` 看到 `/clock` 不動是正常的。
+lockstep 的框都結束後，世界留在 lockstep、停在那一步，所以 `fw sim world` 看到 `/clock` 不動是正常的；下一個 realtime 的圖連上時，世界再切回 realtime。
 
 ## 常見問題
 

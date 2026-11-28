@@ -151,8 +151,8 @@ Published once when the world starts, and again whenever it changes (an instance
 }
 ```
 
-- `mode`: `realtime` or `lockstep`; see [Time](#time).
-- `epoch`: starts at 0 and goes up by 1 at every reset.
+- `mode`: `realtime` or `lockstep`; see [Time](#time). The world runs in the mode of the launch that connects (see [hello](#hello)).
+- `epoch`: starts at 0 and goes up by 1 at every reset, and when the world switches to lockstep.
 - `instances[].sensors` and the fields beside it list what the world actually built from `robot.yaml`. fw goes by this list.
 - `proto_minor` (absent: 0) counts additions within `proto` 1; minor 1 adds `geo_origin`, `hardware` and `robot_dir`.
 - `geo_origin`: the WGS84 point of the world frame's origin, which its gps sensors measure from (fw_sim's `fwSim.geoOrigin`).
@@ -171,7 +171,13 @@ Each fw box publishes it before it activates:
 - `launch` identifies this `fw launch`; every box of one launch has the same value. `boxes` lists all the boxes of the launch, so the world knows whose hello it is still waiting for.
 - `node` is the full name of the box's ROS node.
 - A box that stops normally publishes `{"op": "bye", ...}` with the same fields. A box that crashes sends no bye; the world tells by whether `node` is still in the ROS graph, and stops waiting for it once it has been gone for 3 s. hello is transient_local, so a world that opens again also receives the hellos of boxes that have since ended; it rules those out by `node` too.
-- The world learns from hello which boxes take part, which it needs for reset and lockstep. It should also check `proto`, `ros_distro`, `mode` and `ns`, and show the reason in its own interface when they do not match.
+- The world learns from hello which boxes take part, which it needs for reset and lockstep. It should also check `proto`, `ros_distro` and `ns`, and show the reason in its own interface when they do not match.
+- **The world runs in the mode of the launch that connects**: when a hello's `mode` differs from the world's and no other launch takes part, the world switches to that mode and publishes `/fw_sim/world` again.
+  - Into lockstep it starts a new epoch from step 0: the scene back where it was placed and the counts from zero, as at a reset. No box has activated yet, so it publishes no reset or start, and the boxes take the new epoch from `/fw_sim/world`.
+  - Into realtime it goes on from where it is.
+  - While a launch in the other mode takes part, the world refuses the hello and shows why in its own interface.
+  - Only a hello whose `node` is in the ROS graph counts (an old hello does not change the mode). A node can show up in the graph a little after its hello, so the world waits up to 3 s for it.
+- After its hello, a box waits until `/fw_sim/world`'s `mode` is the graph's, then counts from that message's `epoch`.
 
 Before it activates, an fw box checks:
 
@@ -182,6 +188,7 @@ Before it activates, an fw box checks:
 | The instance the graph names does not exist | Fails to start, listing the instances there are |
 | The graph names no instance and the world has more than one robot of this kind | Fails to start, listing the instances to choose from |
 | A sensor or actuator the graph binds to is not in the instance, or is of another kind | Fails to start |
+| Within 5 s of its hello, `/fw_sim/world`'s `mode` has not become the graph's | Fails to start: a launch in the other mode is connected to the world |
 | realtime: `/clock` has not moved within 5 s of activating | Fails to start: the world is paused, or does not publish `/clock` |
 | lockstep: no step within 5 s of activating | Fails to start: the world is not running in lockstep |
 

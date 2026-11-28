@@ -423,7 +423,15 @@ int main(int argc, char** argv) {
     auto step_clock = lockstep ? std::make_shared<fw::ros::StepClock>() : nullptr;
     auto node = lockstep ? std::make_shared<fw::ros::BoxNode>(std::move(spec), box, options, step_clock)
                          : std::make_shared<fw::ros::BoxNode>(std::move(spec), box, options);
-    if (world) world->hello(node->get_node_base_interface()->get_fully_qualified_name());
+    if (world) {
+        world->hello(node->get_node_base_interface()->get_fully_qualified_name());
+        if (auto why = world->mode_taken(); !why.empty()) {  // the world runs in the mode of the launch that connects
+            std::fprintf(stderr, "error: box '%s' cannot run in the simulated world: %s\n", box.c_str(), why.c_str());
+            world.reset();
+            rclcpp::shutdown();
+            return 1;
+        }
+    }
     if (lockstep) world->start_lockstep(node->box(), step_clock, bridges, step_timeout);
     {
         const auto report = node->box().validate();  // the whole graph (appendix C)

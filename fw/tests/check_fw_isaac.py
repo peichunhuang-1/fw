@@ -25,6 +25,7 @@ usage: check_fw_isaac.py --stage s1|s2|s3|s5|s6|s7 --fw <fw> --fw-container <fw_
 """
 
 import argparse
+import json
 import math
 import os
 import re
@@ -257,8 +258,26 @@ try:
     ns = args.instance or "r1"
     epochs = [[]]  # the world's truth per epoch (its time starts over at a reset)
     cmds = []      # what the wheels were told, in order
+    # s7: the world takes lockstep from the box's hello (sim-protocol.md, hello) and starts a new epoch from step 0;
+    # its truth from before, in realtime, is not the run's
+    lockstep_seen, started = [False], [args.stage != "s7"]
+    if args.stage == "s7":
+        from rclpy.qos import DurabilityPolicy
+        from std_msgs.msg import String
+
+        def on_world(m):
+            try:
+                lockstep_seen[0] = lockstep_seen[0] or json.loads(m.data).get("mode") == "lockstep"
+            except ValueError:
+                pass
+        node.create_subscription(String, "/fw_sim/world", on_world, QoSProfile(
+            depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
     if LOOP:
         def on_truth(m):
+            if not started[0]:
+                if not (lockstep_seen[0] and stamp(m) < 0.01):  # from the new epoch's first steps on
+                    return
+                started[0] = True
             if epochs[-1] and stamp(m) < stamp(epochs[-1][-1]):
                 epochs.append([])
             epochs[-1].append(m)
