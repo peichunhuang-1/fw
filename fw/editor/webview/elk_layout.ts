@@ -4,8 +4,8 @@
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode, ElkPort } from "elkjs/lib/elk-api";
 import type { InternalNode } from "@xyflow/react";
-import { WORLD_ID } from "../src/protocol";
-import type { GraphView } from "../src/protocol";
+import { WORLD_ID } from "../shared/protocol";
+import type { GraphView } from "../shared/protocol";
 
 // What is laid out, in the order the file has it: a node by its id, or a group of them with the room its frame takes
 // A group with an id is a node edges can end on too: ports, each on its side, in the order that crosses fewest lines

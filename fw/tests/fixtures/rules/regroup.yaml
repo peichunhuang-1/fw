@@ -1,0 +1,39 @@
+# A graph that has a group already: a new group with one of its blocks, and the group's own blocks changed (dragged into
+# it or out of it), as groupProblem decides with the group as its own (editor/src/group_check.ts) and fw check of the
+# file with the change (check_groups, src/validate.cpp). README.md says how the cases are run.
+graph: |
+  version: 1
+  ros_distro: humble
+  boxes:
+    main:
+      blocks:
+        arm: { device: ReadingDevice }
+        pid: { algorithm: Gain }
+        motor: { algorithm: Actuator }
+        tuner: { algorithm: Periodic }
+        traj: { algorithm: Periodic }
+        sink: { algorithm: Sink }
+  edges:
+    - arm.joints -> pid.x
+    - tuner.y -> pid.k
+    - pid.y -> motor.cmd
+    - motor.out -> arm.cmd
+    - traj.y -> sink.x
+  groups:
+    loop: { period: 10ms, blocks: [arm, pid, motor] }
+cases:
+  - case: a block runs in one group
+    group: [traj, sink, motor]
+    expect: refused
+    fw: "is in group 'loop' and in group 'cycle'"
+    editor: "'motor' is in group 'loop'"
+  - case: the group's own blocks stay in it, and one more joins
+    own: loop
+    group: [arm, pid, motor, tuner]
+    expect: ok
+  - case: the group left with nothing that runs every cycle
+    own: loop
+    group: [pid, motor]
+    expect: refused
+    fw: "has nothing that runs every cycle"
+    editor: "nothing here runs every cycle"

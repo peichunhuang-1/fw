@@ -1,7 +1,8 @@
 // What the Run and Stop buttons show (§4.9). Separate from VS Code so that a test can run it. The agent tells what runs;
 // the process we started only covers the time before its boxes appear and after they are gone.
-import type { BoxInfo, CrashRecord } from "./agent_client";
-import type { RunView } from "./protocol";
+import type { BoxInfo } from "./agent_client";
+import type { CrashRecord } from "../shared/protocol";
+import type { RunView } from "../shared/protocol";
 
 export function runView(input: {
   childAlive: boolean;

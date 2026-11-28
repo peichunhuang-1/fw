@@ -1,7 +1,7 @@
 // The tree files of a project, for the graph's palette and Replace (§4.13 S6e, E1, E2). No vscode: the tests use it.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { PaletteItem } from "./protocol";
+import type { PaletteItem } from "../shared/protocol";
 
 export const TREE_SUFFIX = ".tree.yaml";
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;  // a block's name, as graph_edits takes it

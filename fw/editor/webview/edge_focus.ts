@@ -1,6 +1,6 @@
 // Which edges the canvas brings forward: those of what the mouse is on, or else of what is selected. Separate from
 // the page so that a test can run it without one.
-import type { GraphEdge } from "./protocol";
+import type { GraphEdge } from "../shared/protocol";
 
 export type EdgeFocus =
   | { kind: "edge"; id: string }

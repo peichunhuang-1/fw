@@ -1,6 +1,6 @@
 // The control view's layout (§4.13, K7): top to bottom, children in file order, nothing placed by hand; and the places
 // a node can be dropped, between siblings or under a node that takes a child
-import type { TreeNodeView, TreeView } from "./tree_protocol";
+import type { TreeNodeView, TreeView } from "../shared/tree_protocol";
 
 export const CARD_WIDTH = 200;
 const GAP = 28;      // between siblings' subtrees

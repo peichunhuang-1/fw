@@ -1,5 +1,5 @@
 // fw sim world --json (sim-protocol.md): the running world as a box would find it, for the world node
-import type { WorldLive, WorldResource } from "./protocol";
+import type { WorldLive, WorldResource } from "../shared/protocol";
 
 type Described = { kind?: string; type?: string };
 type Instance = { ns?: string; robot?: string; sensors?: Record<string, Described>; actuators?: Record<string, Described>; truth?: Record<string, string> | string[];

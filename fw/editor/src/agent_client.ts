@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import * as net from "node:net";
 import * as path from "node:path";
 import { agentSocketPath } from "../../shared/agent_socket";
+import type { CrashRecord } from "../shared/protocol";
 
 const RETRY_MS = 1000;
 const LISTEN_WAIT_MS = 3000;
@@ -16,14 +17,6 @@ export interface BoxInfo {
   graph: string;      // absolute
   sha256: string;     // of its text when the box read it
   launch_pid: number | null;  // the fw launch that started it; none when something else did
-}
-
-// A box whose connection ended without goodbye (§4.9): that is all the agent can see of it
-export interface CrashRecord {
-  box: string;
-  pid: number;
-  graph: string;  // absolute; empty when the box did not say
-  time: number;   // seconds since the epoch, when the agent saw it
 }
 
 function connectTo(file: string): Promise<net.Socket | null> {

@@ -1,5 +1,5 @@
 // Lets the tests look at the real page. The page only listens when the extension runs in test mode.
-import type { Probe } from "../src/protocol";
+import type { Probe } from "../shared/protocol";
 
 const middle = (e: Element) => {
   const r = e.getBoundingClientRect();

@@ -1,0 +1,1070 @@
+{
+ "fw_rules": 1,
+ "manifest": {
+  "fw_manifest": 1,
+  "packages": [
+   {
+    "package": "fw_rules",
+    "blocks": [
+     {
+      "name": "Actuator",
+      "kind": "algorithm",
+      "bt_kind": "none",
+      "inputs": [
+       {
+        "name": "cmd",
+        "type": "fw/int32",
+        "trigger": "trigger",
+        "inout": false,
+        "queue": null,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       }
+      ],
+      "outputs": [
+       {
+        "name": "out",
+        "type": "fw/int32",
+        "stream": null,
+        "guaranteed": false,
+        "generic": false
+       }
+      ],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [
+       {
+        "name": "on_cmd",
+        "kind": "data",
+        "triggers": [
+         "cmd"
+        ],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [],
+        "emits": [
+         "out"
+        ],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       },
+       {
+        "name": "safe_stop",
+        "kind": "safe_stop",
+        "triggers": [],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [],
+        "emits": [
+         "out"
+        ],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       }
+      ],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "ros": null
+     },
+     {
+      "name": "Alarm",
+      "kind": "algorithm",
+      "bt_kind": "none",
+      "inputs": [],
+      "outputs": [
+       {
+        "name": "alarm",
+        "type": "fw/bool",
+        "stream": null,
+        "guaranteed": false,
+        "generic": false
+       }
+      ],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [
+       {
+        "name": "Alarm",
+        "kind": "period",
+        "triggers": [],
+        "sync_timeout_ns": null,
+        "period": {
+         "period_ns": 5000000,
+         "catchup": false
+        },
+        "uses": [],
+        "emits": [
+         "alarm"
+        ],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       }
+      ],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "ros": null
+     },
+     {
+      "name": "Caller",
+      "kind": "algorithm",
+      "bt_kind": "none",
+      "inputs": [
+       {
+        "name": "x",
+        "type": "fw/int32",
+        "trigger": "trigger",
+        "inout": false,
+        "queue": null,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       }
+      ],
+      "outputs": [],
+      "calls": [
+       {
+        "name": "plan",
+        "request": "rules/Plan_Request",
+        "response": "rules/Plan_Response",
+        "max_inflight": 1,
+        "timeout_ns": 100000000,
+        "max_wait_ns": null
+       }
+      ],
+      "resources": [],
+      "serves": [],
+      "handlers": [
+       {
+        "name": "on_x",
+        "kind": "data",
+        "triggers": [
+         "x"
+        ],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [],
+        "emits": [],
+        "calls": [
+         "plan"
+        ],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       },
+       {
+        "name": "on_reply",
+        "kind": "reply",
+        "triggers": [],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [],
+        "emits": [],
+        "calls": [],
+        "resources": [],
+        "call_port": "plan",
+        "serve_port": null,
+        "emergency": false
+       }
+      ],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "ros": null
+     },
+     {
+      "name": "Counter",
+      "kind": "driver",
+      "bt_kind": "none",
+      "inputs": [],
+      "outputs": [
+       {
+        "name": "out",
+        "type": "fw/int32",
+        "stream": null,
+        "guaranteed": false,
+        "generic": false
+       }
+      ],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "ros": null
+     },
+     {
+      "name": "EstopActuator",
+      "kind": "algorithm",
+      "bt_kind": "none",
+      "inputs": [
+       {
+        "name": "cmd",
+        "type": "fw/int32",
+        "trigger": "trigger",
+        "inout": false,
+        "queue": null,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       },
+       {
+        "name": "estop",
+        "type": "fw/bool",
+        "trigger": "trigger",
+        "inout": false,
+        "queue": null,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       }
+      ],
+      "outputs": [
+       {
+        "name": "out",
+        "type": "fw/int32",
+        "stream": null,
+        "guaranteed": false,
+        "generic": false
+       }
+      ],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [
+       {
+        "name": "on_cmd",
+        "kind": "data",
+        "triggers": [
+         "cmd"
+        ],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [],
+        "emits": [
+         "out"
+        ],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       },
+       {
+        "name": "on_estop",
+        "kind": "data",
+        "triggers": [
+         "estop"
+        ],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [],
+        "emits": [],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": true
+       },
+       {
+        "name": "safe_stop",
+        "kind": "safe_stop",
+        "triggers": [],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [],
+        "emits": [
+         "out"
+        ],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       }
+      ],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "ros": null
+     },
+     {
+      "name": "Gain",
+      "kind": "algorithm",
+      "bt_kind": "none",
+      "inputs": [
+       {
+        "name": "x",
+        "type": "fw/int32",
+        "trigger": "trigger",
+        "inout": false,
+        "queue": null,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       },
+       {
+        "name": "k",
+        "type": "fw/int32",
+        "trigger": "latest",
+        "inout": false,
+        "queue": null,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       }
+      ],
+      "outputs": [
+       {
+        "name": "y",
+        "type": "fw/int32",
+        "stream": null,
+        "guaranteed": false,
+        "generic": false
+       }
+      ],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [
+       {
+        "name": "Gain",
+        "kind": "data",
+        "triggers": [
+         "x"
+        ],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [
+         {
+          "port": "k",
+          "optional": false
+         }
+        ],
+        "emits": [
+         "y"
+        ],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       }
+      ],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "ros": null
+     },
+     {
+      "name": "ImuDriver",
+      "kind": "driver",
+      "bt_kind": "none",
+      "inputs": [],
+      "outputs": [
+       {
+        "name": "imu",
+        "type": "sensor_msgs/msg/Imu",
+        "stream": null,
+        "guaranteed": false,
+        "generic": false
+       }
+      ],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "ros": null
+     },
+     {
+      "name": "JointActuator",
+      "kind": "algorithm",
+      "bt_kind": "none",
+      "inputs": [
+       {
+        "name": "cmd",
+        "type": "sensor_msgs/msg/JointState",
+        "trigger": "trigger",
+        "inout": false,
+        "queue": null,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       }
+      ],
+      "outputs": [
+       {
+        "name": "out",
+        "type": "sensor_msgs/msg/JointState",
+        "stream": null,
+        "guaranteed": false,
+        "generic": false
+       }
+      ],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [
+       {
+        "name": "on_cmd",
+        "kind": "data",
+        "triggers": [
+         "cmd"
+        ],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [],
+        "emits": [
+         "out"
+        ],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       },
+       {
+        "name": "safe_stop",
+        "kind": "safe_stop",
+        "triggers": [],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [],
+        "emits": [
+         "out"
+        ],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       }
+      ],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "ros": null
+     },
+     {
+      "name": "JointDevice",
+      "kind": "device",
+      "bt_kind": "none",
+      "inputs": [
+       {
+        "name": "params",
+        "type": "fw/int32",
+        "trigger": "latest",
+        "inout": false,
+        "queue": null,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       },
+       {
+        "name": "cmd",
+        "type": "sensor_msgs/msg/JointState",
+        "trigger": "trigger",
+        "inout": false,
+        "queue": null,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       }
+      ],
+      "outputs": [
+       {
+        "name": "joints",
+        "type": "sensor_msgs/msg/JointState",
+        "stream": null,
+        "guaranteed": false,
+        "generic": false
+       }
+      ],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [
+       {
+        "name": "read",
+        "kind": "period",
+        "triggers": [],
+        "sync_timeout_ns": null,
+        "period": {
+         "period_ns": 20000000,
+         "catchup": false
+        },
+        "uses": [
+         {
+          "port": "params",
+          "optional": true
+         }
+        ],
+        "emits": [
+         "joints"
+        ],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       },
+       {
+        "name": "write",
+        "kind": "data",
+        "triggers": [
+         "cmd"
+        ],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [],
+        "emits": [],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       }
+      ],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "ros": null
+     },
+     {
+      "name": "Periodic",
+      "kind": "algorithm",
+      "bt_kind": "none",
+      "inputs": [],
+      "outputs": [
+       {
+        "name": "y",
+        "type": "fw/int32",
+        "stream": null,
+        "guaranteed": false,
+        "generic": false
+       }
+      ],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [
+       {
+        "name": "Periodic",
+        "kind": "period",
+        "triggers": [],
+        "sync_timeout_ns": null,
+        "period": {
+         "period_ns": 5000000,
+         "catchup": false
+        },
+        "uses": [],
+        "emits": [
+         "y"
+        ],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       }
+      ],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "ros": null
+     },
+     {
+      "name": "ReadingDevice",
+      "kind": "device",
+      "bt_kind": "none",
+      "inputs": [
+       {
+        "name": "cmd",
+        "type": "fw/int32",
+        "trigger": "trigger",
+        "inout": false,
+        "queue": null,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       }
+      ],
+      "outputs": [
+       {
+        "name": "joints",
+        "type": "fw/int32",
+        "stream": null,
+        "guaranteed": false,
+        "generic": false
+       }
+      ],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [
+       {
+        "name": "read",
+        "kind": "period",
+        "triggers": [],
+        "sync_timeout_ns": null,
+        "period": {
+         "period_ns": 20000000,
+         "catchup": false
+        },
+        "uses": [],
+        "emits": [
+         "joints"
+        ],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       },
+       {
+        "name": "write",
+        "kind": "data",
+        "triggers": [
+         "cmd"
+        ],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [],
+        "emits": [],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       }
+      ],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "ros": null
+     },
+     {
+      "name": "Server",
+      "kind": "algorithm",
+      "bt_kind": "none",
+      "inputs": [],
+      "outputs": [],
+      "calls": [],
+      "resources": [],
+      "serves": [
+       {
+        "name": "plan",
+        "request": "rules/Plan_Request",
+        "response": "rules/Plan_Response",
+        "max_wait_ns": null
+       }
+      ],
+      "handlers": [
+       {
+        "name": "on_plan",
+        "kind": "serve",
+        "triggers": [],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [],
+        "emits": [],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": "plan",
+        "emergency": false
+       }
+      ],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "ros": null
+     },
+     {
+      "name": "Sink",
+      "kind": "algorithm",
+      "bt_kind": "none",
+      "inputs": [
+       {
+        "name": "x",
+        "type": "fw/int32",
+        "trigger": "trigger",
+        "inout": false,
+        "queue": null,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       }
+      ],
+      "outputs": [],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [
+       {
+        "name": "Sink",
+        "kind": "data",
+        "triggers": [
+         "x"
+        ],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [],
+        "emits": [],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       }
+      ],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "ros": null
+     },
+     {
+      "name": "SpeedDevice",
+      "kind": "device",
+      "bt_kind": "none",
+      "inputs": [],
+      "outputs": [
+       {
+        "name": "speed",
+        "type": "rules/Speed",
+        "stream": null,
+        "guaranteed": false,
+        "generic": false
+       }
+      ],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [
+       {
+        "name": "read",
+        "kind": "period",
+        "triggers": [],
+        "sync_timeout_ns": null,
+        "period": {
+         "period_ns": 20000000,
+         "catchup": false
+        },
+        "uses": [],
+        "emits": [
+         "speed"
+        ],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       }
+      ],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "ros": null
+     },
+     {
+      "name": "Syncer",
+      "kind": "algorithm",
+      "bt_kind": "none",
+      "inputs": [
+       {
+        "name": "a",
+        "type": "fw/int32",
+        "trigger": "sync",
+        "inout": false,
+        "queue": null,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       },
+       {
+        "name": "b",
+        "type": "fw/int32",
+        "trigger": "sync",
+        "inout": false,
+        "queue": null,
+        "max_wait_ns": null,
+        "init": false,
+        "params": null,
+        "generic": false,
+        "watchdog_ns": null
+       }
+      ],
+      "outputs": [],
+      "calls": [],
+      "resources": [],
+      "serves": [],
+      "handlers": [
+       {
+        "name": "Syncer",
+        "kind": "data",
+        "triggers": [
+         "a",
+         "b"
+        ],
+        "sync_timeout_ns": null,
+        "period": null,
+        "uses": [],
+        "emits": [],
+        "calls": [],
+        "resources": [],
+        "call_port": null,
+        "serve_port": null,
+        "emergency": false
+       }
+      ],
+      "options": {
+       "reentrant": false,
+       "threads": 1,
+       "restart_process": false,
+       "sync_exact": false,
+       "sync_slop_ns": null,
+       "max_wait_ns": null
+      },
+      "prefix": null,
+      "one_instance": false,
+      "ros": null
+     }
+    ],
+    "params": []
+   }
+  ],
+  "builtin": [],
+  "bt_builtins": []
+ },
+ "fixtures": {
+  "bindings.yaml": {
+   "sim": {
+    "robot": "rover/robot.yaml",
+    "name": "rover",
+    "instance": "",
+    "described": true,
+    "mode": "realtime",
+    "resources": [
+     {
+      "name": "base",
+      "kind": "base_twist",
+      "type": "geometry_msgs/msg/Twist",
+      "actuator": true
+     },
+     {
+      "name": "imu",
+      "kind": "imu",
+      "type": "sensor_msgs/msg/Imu",
+      "actuator": false
+     },
+     {
+      "name": "joints",
+      "kind": "joint_state",
+      "type": "sensor_msgs/msg/JointState",
+      "actuator": false
+     },
+     {
+      "name": "wheels",
+      "kind": "joint_velocity",
+      "type": "sensor_msgs/msg/JointState",
+      "actuator": true
+     }
+    ],
+    "ports": {
+     "motors": [
+      {
+       "port": "joints",
+       "dir": "output",
+       "type": "sensor_msgs/msg/JointState",
+       "wire": "sensor_msgs/msg/JointState",
+       "cpp": ""
+      },
+      {
+       "port": "cmd",
+       "dir": "input",
+       "type": "sensor_msgs/msg/JointState",
+       "wire": "sensor_msgs/msg/JointState",
+       "cpp": ""
+      }
+     ],
+     "imu_drv": [
+      {
+       "port": "imu",
+       "dir": "output",
+       "type": "sensor_msgs/msg/Imu",
+       "wire": "sensor_msgs/msg/Imu",
+       "cpp": ""
+      }
+     ],
+     "speedo": [
+      {
+       "port": "speed",
+       "dir": "output",
+       "type": "rules/Speed",
+       "wire": "",
+       "cpp": "rules::Speed"
+      }
+     ]
+    }
+   },
+   "robots": [
+    {
+     "name": "rover",
+     "kind": "rover",
+     "file": "rover/robot.yaml",
+     "instance": "",
+     "hardware": []
+    }
+   ]
+  },
+  "groups.yaml": {
+   "sim": null,
+   "robots": []
+  },
+  "regroup.yaml": {
+   "sim": null,
+   "robots": []
+  }
+ }
+}

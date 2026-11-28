@@ -3,7 +3,7 @@
 // header (inputs, outputs, blackboard) and from every name connected; their types from the header, else from fw check.
 import { isMap, isScalar, parseDocument } from "yaml";
 import type { Pair, YAMLMap } from "yaml";
-import type { Positions } from "./layout";
+import type { Positions } from "./protocol";
 import type { BuiltinView, DataCard, DataEdge, DataKey, DataPort, DataResource, DataView, KeyOrigin, QueueText, TreeNodeView,
               TreeSettings } from "./tree_protocol";
 

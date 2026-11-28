@@ -8,7 +8,7 @@ import type { BtReport } from "./bt_report";
 import { runFw } from "./fw_process";
 import type { GraphEditor } from "./graph_editor";
 import { projectRoot } from "./graph_run";
-import { TREE_VIEW_TYPE } from "./tree_protocol";
+import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
 
 export class BtXml {
   // Tests answer in place of the dialogs

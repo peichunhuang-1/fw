@@ -1,10 +1,29 @@
 // What the extension host and the page in the webview say to each other
-import type { CrashRecord } from "./agent_client";
 import type { LiveSample, TapRefused, TapSwitch } from "./live_stats";
 import type { ParamsResult, ParamsUnit, PendingGroup } from "./pending_view";
-import type { FileTap } from "./graph_edits";
 
 export type TapKind = "output" | "resource" | "trace" | "key";
+
+// Where the nodes are on the canvas, by node id (the layout file's nodes, §4.9)
+export type Positions = Record<string, { x: number; y: number }>;
+
+// A box whose connection ended without goodbye (§4.9): that is all the agent can see of it
+export interface CrashRecord {
+  box: string;
+  pid: number;
+  graph: string;  // absolute; empty when the box did not say
+  time: number;   // seconds since the epoch, when the agent saw it
+}
+
+// A tap as the graph file's taps: writes it (§4.10): ref is what follows its kind, e.g. imu.imu, grid, mission, mission/cmd
+export type FileTapKind = "output" | "resource" | "trace" | "key";
+export interface FileTap {
+  kind: FileTapKind;
+  ref: string;
+  record: boolean;
+  publish: boolean;
+  period: string | null;
+}
 
 export type PortRole = "input" | "output" | "call" | "serve" | "resource";
 
@@ -234,18 +253,23 @@ export interface RunView {
   crashes: CrashRecord[];  // of this graph, oldest first
 }
 
+// What both pages are sent, a graph's and a tree file's (the extension's CanvasSession sends these)
+export type CanvasToPage =
+  // Why fw check has nothing to say right now; null when it ran
+  | { type: "status"; message: string | null }
+  // Why the last change from the canvas was not made; null when it was
+  | { type: "editResult"; error: string | null }
+  | { type: "probe"; id: number; probe: Probe };  // tests only
+
 export type ToWebview =
+  | CanvasToPage
   // Text that does not parse keeps the last graph on screen, with the reason in parseError
   // routes: the edges' lines from the last automatic layout, by edge id, ends included
   | { type: "graph"; graph: GraphView | null; parseError: string | null; routes: Record<string, [number, number][]>; exposed: Record<string, string[]> }
-  // Why fw check has nothing to say right now; null when it ran
-  | { type: "status"; message: string | null }
   // What fw check said last; nothing when it did not run
   | { type: "problems"; problems: Problem[]; budget: ThreadBudget | null }
   // What can be dragged in, and why there is nothing if fw manifest did not run
   | { type: "palette"; items: PaletteItem[]; failure: string | null }
-  // Why the last change from the canvas was not made; null when it was
-  | { type: "editResult"; error: string | null }
   | { type: "run"; run: RunView }
   // A box's statistics of the last second, and a box that is gone
   | { type: "live"; sample: LiveSample }
@@ -262,8 +286,7 @@ export type ToWebview =
   // Which target the canvas shows, and runs (sim-protocol.md)
   | { type: "target"; target: Target }
   // The running world (null: not looked at yet); failure: fw sim world did not run; looking: it runs now
-  | { type: "worldLive"; live: WorldLive | null; failure: string | null; looking: boolean }
-  | { type: "probe"; id: number; probe: Probe };  // tests only
+  | { type: "worldLive"; live: WorldLive | null; failure: string | null; looking: boolean };
 
 export type FromWebview =
   | { type: "ready" }

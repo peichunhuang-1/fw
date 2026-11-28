@@ -6,32 +6,30 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { runTreeCheck } from "./check";
 import { fwRunProblem, runFw } from "./fw_process";
-import type { FwRun } from "./fw_process";
-import { BUILD_TIMEOUT_MS, offerBuild, pickTypeRow, waitFor } from "./block_ui";
+import { offerBuild, waitFor } from "./block_ui";
 import { askNewBlock, readTypes, scaffoldAdded } from "./new_block";
-import type { Asker, Choice, LeafKind, TypeRow } from "./new_block";
-import { askPortFields, askQueue, askSync, depthProblem, durationProblem, isInputMode, keyKinds, queued, queueText } from "./tree_header";
-import type { TreeInfo } from "./check";
-import { minimalChange } from "./graph_edits";
+import type { Asker, LeafKind, TypeRow } from "./new_block";
+import { askPortFields, askQueue, askSync, depthProblem, durationProblem, keyKinds, queueText } from "./tree_header";
+import { isInputMode, queued } from "../shared/tree_inputs";
+import type { TreeInfo } from "../shared/tree_info";
 import type { GraphEditor, GraphSession } from "./graph_editor";
-import { besideOf, toVscodeDiagnostic } from "./graph_editor";
+import { toVscodeDiagnostic } from "./graph_editor";
+import { CanvasSession } from "./canvas_session";
 import { projectRoot } from "./graph_run";
-import { LayoutWriter, layoutPath, readLayoutFile, writeLayoutText } from "./layout";
-import type { Positions, Routes } from "./layout";
+import type { Positions } from "../shared/protocol";
 import { manifestStamp, runManifest } from "./manifest";
-import type { Manifest } from "./manifest";
-import type { LiveSample, TapSwitch } from "./live_stats";
-import type { Probe, Problem } from "./protocol";
+import type { LiveSample, TapSwitch } from "../shared/live_stats";
+import type { Probe, Problem } from "../shared/protocol";
 import { addEntry, chain, connectPort, dropStaleSync, freeName, insertNode, moveEntry, moveNode, newNodeText, removeKey, removeNodes,
          removeResource, renameKey, setEntryField, setEntryText, setNodeKey, setTreeSetting } from "./tree_edits";
-import type { EditResult, KeyParams, PortRef } from "./tree_edits";
-import { connectProblem, keyNameProblem, layoutIdOf, newKeyFor } from "./tree_data";
+import type { KeyParams, PortRef } from "./tree_edits";
+import { connectProblem, keyNameProblem, layoutIdOf, newKeyFor } from "../shared/tree_data";
 import { builtinViews, parseTree, takenNames, treeClasses, treePalette } from "./tree_model";
-import { TREE_VIEW_TYPE } from "./tree_protocol";
-import { keyTapTarget, treeLive } from "./tree_live";
-import type { TreeLive } from "./tree_live";
+import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
+import { keyTapTarget, treeLive } from "../shared/tree_live";
+import type { TreeLive } from "../shared/tree_live";
 import type { BindTarget, BindingOption, DataPort, DataView, FromTreeWebview, KeyOrigin, PortField, ReplayBar, ReplayOp, ToTreeWebview,
-              TreeNodeView, TreeView } from "./tree_protocol";
+              TreeNodeView, TreeView } from "../shared/tree_protocol";
 import { keySlot, keyTopic, nodeIndex, replayLive } from "./tree_replay";
 import type { ReplayKeyValue } from "./tree_replay";
 import { RecordedTrees, REPLAY_SCHEME, ViewerLink, replayLabel, replayName, sha256 } from "./viewer_link";
@@ -67,54 +65,22 @@ const LEAF_KINDS: (vscode.QuickPickItem & { scaffold: LeafKind })[] = [
   { label: "condition", description: "reads its inputs, writes nothing", scaffold: "bt_condition" },
 ];
 
-export class TreeSession {
-  readonly cspViolations: string[] = [];
-  private panels = new Set<vscode.WebviewPanel>();
-  private manifest: Manifest | null = null;
-  private manifestFailure: string | null = null;
+export class TreeSession extends CanvasSession<ToTreeWebview> {
   private infos: TreeInfo[] = [];
   private problems: Problem[] = [];
-  private status: string | null = null;
   private last: TreeView | null = null;
   private shown: ToTreeWebview = { type: "tree", tree: null, parseError: null, file: "", routes: {} };
-  private debounce: NodeJS.Timeout | undefined;
-  private running: AbortController | undefined;
-  private loading: AbortController | undefined;
-  private manifestTimer: NodeJS.Timeout | undefined;
   private polling = "";  // the install folder watched for builds
-  private probes = new Map<number, (value: unknown) => void>();
-  private nextProbe = 1;
   // Tests answer in place of the pickers
   pickTree = async (choices: string[]) => vscode.window.showQuickPick(choices, { title: "The tree file this SubTree runs" });
-  tell = (message: string): void => void vscode.window.showInformationMessage(message);
   confirm = async (message: string, action: string) => (await vscode.window.showWarningMessage(message, { modal: true }, action)) === action;
   ask = (prompt: string, value: string) => vscode.window.showInputBox({ prompt, value });
   pickLeafKind = async () => (await vscode.window.showQuickPick(LEAF_KINDS, { title: "What kind of BT algorithm" }))?.scaffold;
   // New block's questions (B4), as the graph editor asks them
   askChecked = (prompt: string, placeHolder: string, problem: (value: string) => string | null) =>
     vscode.window.showInputBox({ prompt, placeHolder, validateInput: (v) => problem(v) ?? undefined });
-  pick = async <T extends string>(title: string, choices: Choice<T>[]): Promise<T | undefined> =>
-    (await vscode.window.showQuickPick(choices.map((c) => ({ ...c })), { title }))?.value;
-  pickType = (title: string, types: TypeRow[]) => pickTypeRow(title, types);
-  confirmBuild = async (message: string, actions: string[]) => vscode.window.showInformationMessage(message, ...actions);
-  build = (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<FwRun> =>
-    runFw(["build", "--packages-select", pkg], { cwd: workspace, env, signal, program: "colcon", timeoutMs: BUILD_TIMEOUT_MS });
-  // Where a file opened from this tab goes: a group beside the tab's own, as the graph tab does it. Not beside the
-  // active group: after a first file took the focus that is this tab's group, and the second file would cover the tab.
-  private besideColumn(): vscode.ViewColumn {
-    const own = ([...this.panels].find((p) => p.active) ?? [...this.panels][0])?.viewColumn;
-    return besideOf(own, vscode.window.tabGroups.all.map((g) => g.viewColumn));
-  }
   openFile = async (file: string) => void await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(file)),
     { viewColumn: this.besideColumn() });
-  // The data view's layout file (D9), as the graph editor keeps its own
-  private layoutFile: string;
-  private layout: Positions;
-  private routes: Routes;
-  private layoutText: string;
-  private layoutWriter: LayoutWriter;
-  private layoutWatcher: vscode.FileSystemWatcher;
-  private saved: vscode.Disposable;
   // The instance whose numbers it shows (K2, S6d L1), and its box's last two samples (L2)
   private binding: { graph: string; instance: string } | null = null;
   private liveNow: LiveSample | null = null;
@@ -124,23 +90,9 @@ export class TreeSession {
   private replayShown: TreeLive | null = null;
   private replaySeq = 0;
 
-  constructor(readonly doc: vscode.TextDocument, private editor: GraphEditor, private replays?: ReplayContext) {
-    this.layoutFile = layoutPath(doc.uri.fsPath);
-    const read = readLayoutFile(this.layoutFile);
-    this.layout = read.nodes;
-    this.routes = read.edges;
-    this.layoutText = read.text;
-    this.layoutWriter = new LayoutWriter(this.layoutFile, (m) => editor.log.appendLine(m));
-    this.layoutWatcher = vscode.workspace.createFileSystemWatcher(
-      new vscode.RelativePattern(vscode.Uri.file(path.dirname(this.layoutFile)), path.basename(this.layoutFile)));
-    const reload = () => this.layoutChangedOutside();
-    this.layoutWatcher.onDidCreate(reload);
-    this.layoutWatcher.onDidChange(reload);
-    this.layoutWatcher.onDidDelete(reload);
-    // An undo brings a deleted node back to its place, so names leave the layout file only when the tree is saved
-    this.saved = vscode.workspace.onDidSaveTextDocument((d) => {
-      if (d.uri.toString() === doc.uri.toString()) this.pruneLayout();
-    });
+  // The data view's layout file (D9) is kept as the graph editor keeps its own (CanvasSession)
+  constructor(doc: vscode.TextDocument, editor: GraphEditor, private replays?: ReplayContext) {
+    super(doc, editor, false);
     this.reparse();
     void this.loadProject();
   }
@@ -172,8 +124,7 @@ export class TreeSession {
           this.editor.log.appendLine(`tree webview blocked by its content security policy: ${m.directive}: ${m.blocked}`);
           break;
         case "answer":
-          this.probes.get(m.id)?.(m.value);
-          this.probes.delete(m.id);
+          this.answered(m.id, m.value);
           break;
         case "add":
           void this.add(m.kind, m.parent, m.index);
@@ -255,10 +206,6 @@ export class TreeSession {
     });
   }
 
-  get panelCount(): number {
-    return this.panels.size;
-  }
-
   documentChanged() {
     this.reparse();
     this.postLive();  // whether what runs is this text
@@ -271,53 +218,27 @@ export class TreeSession {
     void this.loadProject();
   }
 
-  dispose() {
-    clearTimeout(this.debounce);
-    this.running?.abort();
-    this.loading?.abort();
-    clearInterval(this.manifestTimer);
+  override dispose() {
+    super.dispose();
     this.unbindReplay();
-    this.layoutWatcher.dispose();
-    this.saved.dispose();
     if (!this.editor.treeClaimed(this.doc.uri)) this.editor.diagnostics.delete(this.doc.uri);
   }
 
   probe(probe: Probe): Promise<unknown> {
-    const panel = [...this.panels][0];
-    const id = this.nextProbe++;
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.probes.delete(id);
-        resolve(null);
-      }, probe.action.toLowerCase().includes("drag") || probe.action.toLowerCase().includes("drop") ? 10_000 : 1000);
-      this.probes.set(id, (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      });
-      void panel.webview.postMessage({ type: "probe", id, probe } satisfies ToTreeWebview);
-    });
-  }
-
-  private post(message: ToTreeWebview) {
-    for (const p of this.panels) void p.webview.postMessage(message);
+    return this.probePage([...this.panels][0], probe);
   }
 
   private paletteMessage(): ToTreeWebview {
     return { type: "palette", items: treePalette(this.manifest), builtins: builtinViews(this.manifest), failure: this.manifestFailure };
   }
 
-  private reparse() {
+  protected reparse() {
     const rel = this.rel;
     const info = this.infos.find((t) => t.path === rel) ?? null;
     const parsed = parseTree(this.doc.getText(), info, this.infos, this.manifest, this.layout);
     if (parsed.tree) this.last = parsed.tree;
     this.shown = { type: "tree", tree: parsed.tree ?? this.last, parseError: parsed.error, file: rel ?? "", routes: this.routes };
     this.post(this.shown);
-  }
-
-  private setStatus(message: string | null) {
-    this.status = message;
-    this.post({ type: "status", message });
   }
 
   private async env(): Promise<NodeJS.ProcessEnv | string> {
@@ -390,24 +311,6 @@ export class TreeSession {
       this.editor.diagnostics.set(this.doc.uri, this.problems.map((d) => toVscodeDiagnostic(d, this.doc)));
     this.setStatus(null);
     this.reparse();
-  }
-
-  private async edit(change: (text: string) => EditResult): Promise<boolean> {
-    const before = this.doc.getText();
-    const result = change(before);
-    if ("error" in result) {
-      this.refuse(result.error);
-      return false;
-    }
-    this.post({ type: "editResult", error: null });
-    const replace = minimalChange(before, result.text);
-    if (!replace) return true;
-    // As on the graph: the first change on the canvas fixes where the data view's nodes are
-    this.fixPositions();
-    this.keepLayout();
-    const edit = new vscode.WorkspaceEdit();
-    edit.replace(this.doc.uri, new vscode.Range(this.doc.positionAt(replace.start), this.doc.positionAt(replace.end)), replace.text);
-    return vscode.workspace.applyEdit(edit);
   }
 
   private refuse(error: string) {
@@ -766,9 +669,9 @@ export class TreeSession {
     await this.edit((text) => setEntryField(text, "blackboard", name, field, value));
   }
 
-  // ---- The layout file ----
+  // ---- The layout file (CanvasSession keeps it) ----
 
-  private positionsNow(): Positions {
+  protected positionsNow(): Positions {
     const out: Positions = {};
     const d = this.data;
     if (!d) return out;
@@ -779,14 +682,12 @@ export class TreeSession {
     return out;
   }
 
-  private fixPositions() {
-    this.layout = { ...this.positionsNow(), ...this.layout };
+  protected edgesNow() {
+    return this.data?.edges ?? [];
   }
 
-  private placeNew(id: string, x: number, y: number) {
-    this.fixPositions();
-    this.layout[id] = { x, y };
-    this.keepLayout();
+  protected override layoutId(id: string): string | null {
+    return layoutIdOf(id, this.nameOf);
   }
 
   private moveLayoutEntry(from: string, to: string) {
@@ -794,58 +695,6 @@ export class TreeSession {
     if (!at) return;
     this.layout[to] = at;  // the old one stays until the tree is saved, for an undo
     this.keepLayout();
-    this.reparse();
-  }
-
-  private moved(nodes: { id: string; x: number; y: number }[]) {
-    this.fixPositions();
-    for (const n of nodes) {
-      const id = layoutIdOf(n.id, this.nameOf);
-      if (id !== null) this.layout[id] = { x: n.x, y: n.y };
-    }
-    // A line drawn for where a node was no longer stands
-    const ids = new Set(nodes.map((n) => n.id));
-    for (const e of this.data?.edges ?? []) if (ids.has(e.source) || ids.has(e.target)) delete this.routes[e.id];
-    this.keepLayout();
-    this.reparse();
-  }
-
-  // The page places every node of the data view (ELK, with the sizes it measured) and draws the lines
-  private autoLayout(nodes: { id: string; x: number; y: number }[], routes: Routes) {
-    this.layout = {};
-    for (const n of nodes) {
-      const id = layoutIdOf(n.id, this.nameOf);
-      if (id !== null) this.layout[id] = { x: n.x, y: n.y };
-    }
-    this.routes = { ...routes };
-    this.reparse();
-    this.fixPositions();
-    this.keepLayout();
-  }
-
-  private keepLayout() {
-    const text = writeLayoutText(this.layout, this.routes);
-    if (text === this.layoutText) return;
-    this.layoutText = text;
-    void this.layoutWriter.write(text);
-  }
-
-  private pruneLayout() {
-    const here = this.positionsNow();
-    const kept: Positions = {};
-    for (const id of Object.keys(this.layout)) if (id in here) kept[id] = this.layout[id];
-    this.layout = kept;
-    const edges = new Set((this.data?.edges ?? []).map((e) => e.id));
-    for (const id of Object.keys(this.routes)) if (!edges.has(id)) delete this.routes[id];
-    if (Object.keys(kept).length > 0 || this.layoutText !== "") this.keepLayout();
-  }
-
-  private layoutChangedOutside() {
-    const read = readLayoutFile(this.layoutFile);
-    if (read.text === this.layoutText) return;
-    this.layoutText = read.text;
-    this.layout = read.nodes;
-    this.routes = read.edges;
     this.reparse();
   }
 

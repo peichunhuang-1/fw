@@ -1,12 +1,13 @@
 // The graph file as the canvas shows it. This is not a second parser: anything fw check would reject is shown as
 // far as it makes sense or left out, and fw check says what is wrong (§4.9).
 import { parseDocument } from "yaml";
-import type { RobotInfo, SimInfo, TreeInfo } from "./check";
-import type { Positions } from "./layout";
+import type { RobotInfo, SimInfo } from "./check";
+import type { Positions } from "../shared/protocol";
+import type { TreeInfo } from "../shared/tree_info";
 import { FILE_RESOURCE, rosNeeds } from "./manifest";
 import type { Manifest, ManifestBlock } from "./manifest";
-import { HARDWARE_HANDLE, WORLD_ID } from "./protocol";
-import type { GraphBlock, GraphEdge, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, GraphWorld, PortRole, RosName, Target } from "./protocol";
+import { HARDWARE_HANDLE, WORLD_ID } from "../shared/protocol";
+import type { GraphBlock, GraphEdge, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, GraphWorld, PortRole, RosName, Target } from "../shared/protocol";
 
 const KINDS = ["algorithm", "driver", "device", "ros", "transport", "tree"];
 export const TREE_STATUS = "fw/BtStatus";  // what a behavior block's built-in status output carries (§4.13)

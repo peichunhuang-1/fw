@@ -3,7 +3,7 @@ import { BtXml } from "./bt_xml";
 import { GraphEditor, VIEW_TYPE } from "./graph_editor";
 import { NewProject } from "./new_project";
 import { TreeEditor } from "./tree_editor";
-import { TREE_VIEW_TYPE } from "./tree_protocol";
+import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
 
 export function activate(context: vscode.ExtensionContext): GraphEditor | undefined {
   const editor = new GraphEditor(context);

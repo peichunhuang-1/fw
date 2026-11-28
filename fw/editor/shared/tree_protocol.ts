@@ -1,6 +1,6 @@
 // What the extension host and the tree editor's page say to each other (§4.13, K1)
 import type { TapSwitch } from "./live_stats";
-import type { Probe, Problem } from "./protocol";
+import type { CanvasToPage, Problem } from "./protocol";
 import type { TreeLive } from "./tree_live";
 
 export const TREE_VIEW_TYPE = "fw.tree";
@@ -163,19 +163,17 @@ export type ReplayOp =
   | { op: "openRecorded" };
 
 export type ToTreeWebview =
+  | CanvasToPage
   // routes: the data view's lines from its last automatic layout, by edge id, ends included
   | { type: "tree"; tree: TreeView | null; parseError: string | null; file: string; routes: Record<string, [number, number][]> }
-  | { type: "status"; message: string | null }
   | { type: "problems"; problems: Problem[] }
   | { type: "palette"; items: TreePaletteItem[]; builtins: BuiltinView[]; failure: string | null }
-  | { type: "editResult"; error: string | null }
   // What runs (S6d): the instances to bind to and the one bound (index into options), its numbers
   | { type: "binding"; options: BindingOption[]; current: number | null }
   | { type: "live"; live: TreeLive | null }
   | { type: "tapDone"; slot: string; ok: boolean }
   // A replay bound (S3), and whether the tab takes edits (S3-4)
-  | { type: "replay"; bar: ReplayBar | null; readOnly: boolean }
-  | { type: "probe"; id: number; probe: Probe };  // tests only
+  | { type: "replay"; bar: ReplayBar | null; readOnly: boolean };
 
 export type FromTreeWebview =
   | { type: "ready" }

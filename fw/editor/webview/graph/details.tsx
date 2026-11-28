@@ -1,0 +1,386 @@
+// The details panel of what is selected: a block's (its taps, numbers, settings, ROS names, binding to the world), a
+// resource's and a group's
+import { useContext } from "react";
+import { bindable } from "../sim_bind";
+import type { FileTapKind, GraphBlock, GraphGroup, GraphResource, TapKind } from "../../shared/protocol";
+import { traceTapTarget } from "../../shared/tree_live";
+import { blockLive, formatNs, formatRate, resourceLive, tapOf } from "../../shared/live_stats";
+import type { TapSwitch } from "../../shared/live_stats";
+import { LOOP_ID } from "../group_view";
+import { host } from "./host";
+import { FileTapContext, GraphContext, LiveContext, TapContext } from "./contexts";
+
+export function GroupDetails({ group }: { group: GraphGroup }) {
+  // In the graph's tab its blocks are folded into its node: its box is the node's
+  const box = useContext(GraphContext)?.blocks.find((b) => b.id === group.blocks[0] || b.id === LOOP_ID + group.id)?.box ?? "";
+  const live = useContext(LiveContext).get(box)?.now.stats.groups?.find((x) => x.name === group.id);
+  const set = (key: "period" | "jitter_warn" | "rt_priority" | "cpu") => host.postMessage({ type: "setGroup", group: group.id, key });
+  const row = (key: "period" | "jitter_warn" | "rt_priority" | "cpu", value: string | null, empty: string) => (
+    <div className="stat-row">
+      <span className="details-key">{key}</span> {value ?? empty}{" "}
+      <button className="tool details-change" data-group-set={key} onClick={() => set(key)}>Change…</button>
+    </div>
+  );
+  return (
+    <div id="details" className="details">
+      <div className="details-title">{group.id} <span className="block-type">group</span></div>
+      {row("period", group.period, "none")}
+      {row("jitter_warn", group.jitterWarn, "10%")}
+      {row("rt_priority", group.rtPriority === null ? null : String(group.rtPriority), "normal scheduling")}
+      {row("cpu", group.cpu === null ? null : String(group.cpu), "any")}
+      <div className="stat-note">Blocks: {group.blocks.join(", ")}. Drag a block onto the group's node to add it; double-click the node for its blocks, where a block's details take it out.</div>
+      {!live && <div className="block-type">Numbers show while its box runs</div>}
+      {live && (
+        <div id="details-live" className="details-live">
+          <div className="stat-row">{live.cycles} cycles, {live.skipped} periods missed, {live.aborted} cut short</div>
+          {live.start_delay.count > 0 && <div className="stat-note">late start: p95 {formatNs(live.start_delay.p95_ns)}, max {formatNs(live.start_delay.max_ns)} ({live.late_starts} past jitter_warn)</div>}
+          {live.cycle_time.count > 0 && <div className="stat-note">cycle: mean {formatNs(live.cycle_time.mean_ns)}, max {formatNs(live.cycle_time.max_ns)} ({live.overruns} over the period)</div>}
+          {!!live.longest_gap_ns && <div className="stat-note" title="From one cycle's start to the next, pauses that skipped periods included; an actuator's WATCHDOG on a member stops it when this exceeds its time">longest gap between cycles: {formatNs(live.longest_gap_ns)}</div>}
+        </div>
+      )}
+      <button id="remove-group" className="tool" title="Its blocks stay" onClick={() => host.postMessage({ type: "remove", nodes: [], edges: [], boxes: [], groups: [group.id] })}>Remove group</button>
+    </div>
+  );
+}
+
+function FileTapSwitches({ kind, refName, box }: { kind: Exclude<FileTapKind, "key">; refName: string; box: string | null }) {
+  const { taps, recording } = useContext(FileTapContext);
+  const tap = taps.find((t) => t.kind === kind && t.ref === refName);
+  const title = (which: TapSwitch) =>
+    which === "publish" ? `Written in taps:: every run publishes it on /fw/tap/...`
+      : box === null || recording.includes(box) ? "Written in taps:: every run records it"
+      : `Written in taps:, and sets tap_record: true on box ${box}, which recording needs`;
+  const one = (which: TapSwitch) => (
+    <label className="tap-switch" title={title(which)}>
+      <input type="checkbox" data-file-tap={`${refName}/${which}`} checked={tap?.[which] ?? false}
+        onChange={(e) => host.postMessage({ type: "setFileTap", kind, ref: refName, which, on: e.target.checked })} />
+      {which}
+    </label>
+  );
+  return (
+    <>
+      <span className="tap-switches">{one("record")}{one("publish")}</span>
+      {tap?.period && <div className="stat-note">every {tap.period}</div>}
+    </>
+  );
+}
+
+// Before a run: the switches write taps:, as the file is what the run starts with
+function BlockFileTaps({ block }: { block: GraphBlock }) {
+  const all = useContext(LiveContext);
+  const { taps } = useContext(FileTapContext);
+  if (blockLive(all, block.id, block.box)) return null;
+  const declared = block.outputs.filter((o) => !o.unknown && o.role === "output").map((o) => o.name);
+  const written = taps.filter((t) => t.kind === "output" && t.ref.startsWith(`${block.id}.`)).map((t) => t.ref.slice(block.id.length + 1));
+  const outputs = [...declared, ...written.filter((p) => !declared.includes(p))];
+  if (outputs.length === 0 && block.kind !== "tree") return null;
+  return (
+    <div id="details-taps" className="details-live">
+      <div className="block-type">Taps: written in the file, every run starts with them</div>
+      {block.kind === "tree" && (
+        <div className="stat-row" data-file-stat="trace">
+          <span className="details-key">trace</span> <FileTapSwitches kind="trace" refName={block.id} box={block.box} />
+        </div>
+      )}
+      {outputs.map((port) => (
+        <div className="stat-row" data-file-stat={`out.${port}`} key={port}>
+          <span className="details-key">out</span> {port} <FileTapSwitches kind="output" refName={`${block.id}.${port}`} box={block.box} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TapSwitches({ pid, kind, target }: { pid: number; kind: TapKind; target: string }) {
+  const live = useContext(LiveContext);
+  const { asked, refused, press } = useContext(TapContext);
+  const state = asked.get(target) ?? tapOf(live, target);
+  const why = (which: TapSwitch) => refused.find((r) => r.target === target && r.which === which)?.why;
+  const one = (which: TapSwitch) => (
+    <label className="tap-switch" title={why(which) ?? `Only while it runs: to keep it, write it in taps:`}>
+      <input
+        type="checkbox"
+        data-tap={`${target}/${which}`}
+        checked={state[which]}
+        disabled={why(which) !== undefined}
+        onChange={(e) => press(pid, kind, target, which, { ...state, [which]: e.target.checked })}
+      />
+      {which}
+    </label>
+  );
+  const reasons = [...new Set([why("record"), why("publish")].filter((w): w is string => w !== undefined))];
+  return (
+    <>
+      <span className="tap-switches">{one("record")}{one("publish")}</span>
+      {reasons.map((r) => <div className="tap-refused" key={r}>{r}</div>)}
+    </>
+  );
+}
+
+function BlockNumbers({ block }: { block: GraphBlock }) {
+  const all = useContext(LiveContext);
+  const live = blockLive(all, block.id, block.box);
+  if (!live) return null;
+  const tree = all.get(block.box)?.now.stats.trees?.some((t) => t.block === block.id) ?? false;  // a behavior block
+  const tappable = live.state === "active" || live.state === "inactive";
+  const declared = block.outputs.filter((o) => !o.unknown && o.role === "output").map((o) => o.name);
+  const outputs = [...declared, ...live.outputs.map((o) => o.port).filter((p) => !declared.includes(p))];
+  const row = (port: string) => live.outputs.find((o) => o.port === port);
+  return (
+    <div id="details-live" className="details-live">
+      {live.health && (
+        <div id="details-health" className={`details-health health-text-${live.health.health}`}>
+          {live.health.health}{live.health.message ? `: ${live.health.message}` : ""}{live.health.restarts > 0 ? ` (restarted ${live.health.restarts})` : ""}
+          {live.health.sources.map((s) => <div key={s} className="block-type">{s}</div>)}
+        </div>
+      )}
+      {tree && tappable && (
+        <div className="stat-row" data-stat="trace">
+          <span className="details-key">trace</span> <TapSwitches pid={live.pid} kind="trace" target={traceTapTarget(block.id)} />
+        </div>
+      )}
+      {live.inputs.map((p) => (
+        <div className="stat-row" data-stat={`in.${p.port}`} key={p.port}>
+          <span className="details-key">in</span> {p.port} <span className="stat">{formatRate(p.rate)} · {p.count}</span>
+          {p.note && <div className="stat-note">{p.note}</div>}
+        </div>
+      ))}
+      {outputs.map((port) => {
+        const o = row(port);
+        return (
+          <div className="stat-row" data-stat={`out.${port}`} key={port}>
+            <span className="details-key">out</span> {port} {o && <span className="stat">{formatRate(o.rate)} · {o.count}</span>}
+            {o?.note && <div className="stat-note">{o.note}</div>}
+            {tappable && <TapSwitches pid={live.pid} kind="output" target={`${block.id}.${port}`} />}
+          </div>
+        );
+      })}
+      {live.handlers.map((h) => (
+        <div className="stat-row" data-stat={`handler.${h.name}`} key={h.name}>
+          <span className="details-key">fn</span> {h.name} <span className="stat">{formatRate(h.rate)} · {h.calls}</span>
+          <div className="stat-note">mean {formatNs(h.meanNs)}, max {formatNs(h.maxNs)}{h.exceptions > 0 ? `, exceptions ${h.exceptions}` : ""}</div>
+        </div>
+      ))}
+      {live.calls.map((c) => (
+        <div className="stat-row" data-stat={`call.${c.port}`} key={c.port}>
+          <span className="details-key">call</span> {c.port} <span className="stat">{c.ok} / {c.sent} ok</span>
+          {c.failed + c.timeouts + c.unavailable > 0 && <div className="stat-note">failed {c.failed}, timeouts {c.timeouts}, unavailable {c.unavailable}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// A resource's options (§4.4), each with Change…: the host asks for it as the option needs. A fw::File (plugin:) has its
+// own, a typed resource the sharing and storing ones; max_retained_tiles only shows once policy is versioned.
+const RESOURCE_OPTIONS = ["policy", "max_retained_tiles", "store", "create_if_missing", "backup_on_open", "keep"];
+const FILE_OPTIONS = ["create_if_missing", "backup_on_open", "keep", "after_crash"];
+const OPTION_EMPTY: Record<string, string> = { policy: "writer_pref", create_if_missing: "false", backup_on_open: "false", after_crash: "use_as_is" };
+function ResourceOptions({ resource }: { resource: GraphResource }) {
+  const options = resource.options ?? {};
+  const keys = (resource.type === "fw/File" ? FILE_OPTIONS : RESOURCE_OPTIONS)
+    .filter((k) => k !== "max_retained_tiles" || options.policy === "versioned" || options[k] !== undefined);
+  return (
+    <div id="details-options" className="details-live">
+      {keys.map((k) => (
+        <div className="stat-row" key={k}>
+          <span className="details-key">{k}</span>{" "}
+          {options[k] ?? <span className="stat-note">{OPTION_EMPTY[k] ?? "not written"}</span>}{" "}
+          <button className="tool details-change" data-resource-option={k}
+                  onClick={() => host.postMessage({ type: "setResourceOption", resource: resource.id, key: k })}>Change…</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function ResourceDetails({ resource }: { resource: GraphResource }) {
+  const r = resourceLive(useContext(LiveContext), resource.id);
+  return (
+    <div id="details" className="details">
+      <div className="details-title">{resource.id} <span className="block-type">{resource.type}</span></div>
+      <ResourceOptions resource={resource} />
+      {!r && <div className="block-type">Numbers show while its box runs</div>}
+      {!r && (
+        <div id="details-taps" className="details-live">
+          <div className="stat-row"><span className="details-key">tap</span> <FileTapSwitches kind="resource" refName={resource.id} box={resource.box} /></div>
+        </div>
+      )}
+      {r && (
+        <div id="details-live" className="details-live">
+          <div className="stat-row">reads {r.reads}, writes {r.writes}</div>
+          {r.wait.count > 0 && <div className="stat-note">lock wait: mean {formatNs(r.wait.mean_ns)}, max {formatNs(r.wait.max_ns)}</div>}
+          {r.hold.count > 0 && <div className="stat-note">held: mean {formatNs(r.hold.mean_ns)}, max {formatNs(r.hold.max_ns)}</div>}
+          <div className="stat-row"><span className="details-key">tap</span> <TapSwitches pid={r.pid} kind="resource" target={resource.id} /></div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// What the block does once it is in error (§5): written in the file as the choice is made. A value fw check does not
+// know stays shown, so the choice does not hide what the file says.
+const ON_ERROR: [string, string][] = [["report", "report (default)"], ["stop_box", "stop_box"], ["restart", "restart"]];
+function OnErrorChoice({ block }: { block: GraphBlock }) {
+  const value = block.onError ?? "report";
+  const options = ON_ERROR.some(([v]) => v === value) ? ON_ERROR : [...ON_ERROR, [value, `${value} (not known)`] as [string, string]];
+  const send = (v: string, backoff: string | null) =>
+    host.postMessage({ type: "setOnError", node: block.id, value: v as "report" | "restart" | "stop_box", backoff });
+  const restartWhy = block.kind === "ros" ? "A ROS boundary block has nothing to rebuild" : "This block declares RESTART_PROCESS: only its box's process can be restarted";
+  return (
+    <div className="details-on-error">
+      <label title="What happens once this block is in error; degraded does not set it off">
+        <span className="details-key">on_error</span>{" "}
+        <select id="details-on-error" className="details-select" value={value}
+                onChange={(e) => e.target.value !== value && send(e.target.value, block.restartBackoff)}>
+          {options.map(([v, text]) => (
+            <option key={v} value={v} disabled={v === "restart" && !block.canRestart && value !== "restart"}
+                    title={v === "restart" && !block.canRestart ? restartWhy : undefined}>{text}</option>
+          ))}
+        </select>
+      </label>
+      {value === "restart" && (
+        <button id="details-backoff" className="details-link" title="How long to wait before each restart (restart_backoff)"
+                onClick={() => send("restart", block.restartBackoff)}>
+          after {block.restartBackoff ?? "?"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// An actuator (§4.7): its watchdogs and its emergency input; while it runs, its stops
+function ActuatorDetails({ block }: { block: GraphBlock }) {
+  const e = useContext(LiveContext).get(block.box)?.now.stats.actuators?.find((x) => x.block === block.id);
+  const emergency = block.handlers.filter((h) => h.emergency).flatMap((h) => h.triggers);
+  const stops = e ? Object.entries(e.safe_stops).filter(([, n]) => n > 0).map(([why, n]) => `${why} ${n}`) : [];
+  return (
+    <div id="details-actuator" className="details-live">
+      <div className="stat-row"><span className="details-key">actuator</span> SAFE_STOP sends its devices the stop values</div>
+      <div className="stat-row">
+        <span className="details-key">watchdog</span>{" "}
+        {block.watchdogs.length === 0 ? "none" : block.watchdogs.map((w) => `${w.port} ${w.time === "0" ? "off" : w.time}`).join(", ")}
+      </div>
+      {emergency.length > 0 && <div className="stat-row"><span className="details-key">emergency</span> {emergency.join(", ")}</div>}
+      {e && (
+        <>
+          {e.latched && <div className="stat-row" id="details-actuator-state">latched by an emergency stop: commands wait for the next activate</div>}
+          <div className="stat-note">safe stops: {stops.length === 0 ? "none" : stops.join(", ")} · watchdog trips {e.watchdog_trips} · not handled {e.latched_commands}</div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// A device (§4.7): whether it is opened here; while it runs, what it wrote and read
+function DeviceDetails({ block }: { block: GraphBlock }) {
+  const d = useContext(LiveContext).get(block.box)?.now.stats.devices?.find((x) => x.block === block.id);
+  return (
+    <div id="details-device" className="details-live">
+      {block.actuate !== null && <div className="stat-row"><span className="details-key">actuate</span> {String(block.actuate)}</div>}
+      {d && (
+        <>
+          <div className="stat-row" id="details-device-state">
+            {d.drives ? "opened" : "not opened here (a replay or a job): what it is sent is counted, not written"}
+          </div>
+          <div className="stat-note">
+            writes {d.writes}{d.write_errors > 0 ? ` (${d.write_errors} failed)` : ""} · reads {d.reads}
+            {d.read_errors > 0 ? ` (${d.read_errors} failed)` : ""}{d.suppressed > 0 ? ` · not written ${d.suppressed}` : ""}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// Its control-loop group, and the way out of it: dragging it out of the outline only widens the outline
+function BlockGroup({ block }: { block: GraphBlock }) {
+  const group = useContext(GraphContext)?.groups.find((g) => g.blocks.includes(block.id));
+  if (!group) return null;
+  return (
+    <div className="stat-row">
+      <span className="details-key">group</span> {group.id}{" "}
+      <button id="leave-group" className="tool details-change" title="It stays where it is, out of the group"
+              onClick={() => host.postMessage({ type: "groupMembers", nodes: [block.id], group: null })}>Take out</button>
+    </div>
+  );
+}
+
+// A ROS boundary block's names in the graph (§4.7): a topic per port, or its service; one not written yet is red, and
+// Set… or Change… asks for it, as the right-click's ROS topics… does
+function RosNames({ block }: { block: GraphBlock }) {
+  return (
+    <div id="details-ros" className="details-live">
+      {block.ros!.map((n) => {
+        const label = n.map === "topics" ? n.key : `service ${n.key}`;
+        return (
+          <div className="stat-row" key={`${n.map}.${n.key}`}>
+            <span className="details-key">{label}</span>{" "}
+            {n.value ?? <span className="tool-error">not set</span>}{" "}
+            <button className="tool details-change" data-ros-name={`${n.map}.${n.key}`}
+                    onClick={() => host.postMessage({ type: "bindRos", node: block.id, name: n })}>{n.value === null ? "Set…" : "Change…"}</button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function Details({ block }: { block: GraphBlock }) {
+  const list = (label: string, items: string[]) => (items.length > 0 ? <div><span className="details-key">{label}</span> {items.join(", ")}</div> : null);
+  return (
+    <div id="details" className="details">
+      <div className="details-title">{block.label} <span className="block-type">{block.type}</span></div>
+      <div className="details-options">
+        {block.threads !== null && <span>THREADS {block.threads}</span>}
+        {block.reentrant && <span> · reentrant</span>}
+      </div>
+      {block.kind !== "transport" && <OnErrorChoice block={block} />}
+      {(block.ros?.length ?? 0) > 0 && <RosNames block={block} />}
+      {block.actuator && <ActuatorDetails block={block} />}
+      {block.kind === "device" && <DeviceDetails block={block} />}
+      <BlockGroup block={block} />
+      <BlockNumbers block={block} />
+      <BlockFileTaps block={block} />
+      {block.handlers.length === 0 && block.kind === "tree" && <div className="block-type">A behavior tree: double-click to open it</div>}
+      {block.handlers.length === 0 && block.kind !== "tree" && <div className="block-type">{block.kind === "driver" ? "A driver: it has no handlers, it sends from its own thread" : "No handlers known: is it in the manifest?"}</div>}
+      {block.handlers.map((h) => (
+        <div className="details-handler" key={h.name}>
+          <div className="details-name">{h.name} <span className="block-type">{h.kind}</span></div>
+          {list("triggers", h.triggers)}
+          {list("USES", h.uses.map((u) => (u.optional ? `${u.port} (optional)` : u.port)))}
+          {list("EMITS", h.emits)}
+          {list("CALLS", h.calls)}
+          {list("resources", h.resources)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// A device's or driver's ports and the world's resource each is bound to (its sim:)
+export function SimBinding({ block }: { block: GraphBlock }) {
+  const graph = useContext(GraphContext);
+  if (!graph?.world || !block.simPorts || block.simPorts.length === 0) return null;
+  return (
+    <div id="details-sim" className="details">
+      <div className="details-name">Sim binding</div>
+      {block.simPorts.map((p) => {
+        const now = block.sim[p.port] ?? "";
+        const fit = bindable(graph, block, p.port).map((r) => r.name);
+        const choices = now && !fit.includes(now) ? [now, ...fit] : fit;
+        return (
+          <div className="stat-row" key={p.port}>
+            <span className="details-key">{p.port}</span>{" "}
+            <select data-sim-port={p.port} value={now} title={p.dir === "output" ? "the sensor it sends" : "the actuator it writes"}
+                    onChange={(e) => host.postMessage({ type: "bind", node: block.id, port: p.port, resource: e.target.value || null })}>
+              <option value="">— not bound</option>
+              {choices.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+            {choices.length === 0 && <span className="stat-note"> nothing in the robot fits: {p.wire || `${p.type} has no .msg form`}</span>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

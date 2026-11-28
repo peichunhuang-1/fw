@@ -1,8 +1,8 @@
 // Binding a port to the simulated world's resource on the canvas (plan isaac-sim D9): the rules of fw check's sim
 // target, from what it read (the robot's resources, the ports' .msg forms), so that a line that would not stand is not
 // drawn. fw check still has the last word.
-import { LOOP_ID } from "../webview/group_view";
-import type { GraphBlock, GraphView, WorldResource } from "./protocol";
+import type { GraphBlock, GraphView, WorldResource } from "../shared/protocol";
+import { LOOP_ID } from "./group_view";
 
 // Whether a port may be bound to the world's resource, and why not, from what fw check read (plan isaac-sim D9)
 export function bindProblem(graph: GraphView, node: string, port: string, res: string): string | null {
@@ -11,7 +11,7 @@ export function bindProblem(graph: GraphView, node: string, port: string, res: s
   const r = graph.world?.resources?.find((x) => x.name === res);
   if (!b || !r) return null;
   if (b.simPorts === null) return b.kind === "device" || b.kind === "driver" ? null
-    : `${name} is ${b.kind ? `a ${b.kind}` : "not a device or a driver"}: only devices and drivers, which touch hardware, are swapped for the world`;
+    : `${name} is ${b.kind ? `${/^[aeiou]/.test(b.kind) ? "an" : "a"} ${b.kind}` : "not a device or a driver"}: only devices and drivers, which touch hardware, are swapped for the world`;
   const sp = b.simPorts.find((x) => x.port === p);
   if (!sp) return `${name}.${p} is not a port the world serves: ${b.kind === "device" ? "a device's outputs and written inputs" : "a driver's outputs"} bind`;
   if (sp.dir === "output" && r.actuator) return `${res} is an actuator, which the world is written: a device's written input binds it`;

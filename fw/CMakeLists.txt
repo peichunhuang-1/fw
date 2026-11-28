@@ -688,6 +688,13 @@ if(BUILD_TESTING)
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_sim_lockstep_scratch
                 ${CMAKE_CURRENT_SOURCE_DIR})
       set_tests_properties(fw_sim_lockstep PROPERTIES TIMEOUT 400)
+      # The editor's group and binding rules decide as fw check does (refactor plan phase 4): the cases of
+      # tests/fixtures/rules, on the blocks of tests/rules_pkg; the editor's unit test runs the same cases
+      add_subdirectory(tests/rules_pkg)
+      add_test(NAME rules
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rules.py $<TARGET_FILE:fw>
+                ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/rules_scratch ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(rules PROPERTIES TIMEOUT 180)
       add_test(NAME fw_launch
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_launch.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_launch_scratch)

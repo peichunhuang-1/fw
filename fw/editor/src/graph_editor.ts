@@ -5,48 +5,49 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { AgentClient } from "./agent_client";
-import type { BoxInfo, CrashRecord } from "./agent_client";
+import { CanvasSession } from "./canvas_session";
+import type { BoxInfo } from "./agent_client";
+import type { CrashRecord } from "../shared/protocol";
 import { runCheck, runGraphCheckFiles, runTreeCheck } from "./check";
-import type { CheckDiagnostic, RobotInfo, SimInfo, TreeInfo } from "./check";
+import type { CheckDiagnostic, RobotInfo, SimInfo } from "./check";
+import type { TreeInfo } from "../shared/tree_info";
 import { replaceCandidates, scaffoldArgs } from "./block_ports";
 import type { ReplaceCandidate, TreeCandidate } from "./block_ports";
 import { fwRunProblem, lastLine, runFw } from "./fw_process";
-import type { FwRun } from "./fw_process";
-import { BUILD_TIMEOUT_MS, buildProject, offerBuild, pickTypeRow, waitFor } from "./block_ui";
+import { buildProject, offerBuild, waitFor } from "./block_ui";
 import type { BuildSteps } from "./block_ui";
 import { askNewBlock, askNewStruct, periodProblem, readTypes, scaffoldAdded } from "./new_block";
-import type { Choice, GraphKind, TypeRow } from "./new_block";
-import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setTargets, setTap, setRobot, replaceRobot, setInstance, tapsOf } from "./graph_edits";
+import type { Choice, GraphKind } from "./new_block";
+import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setTargets, setTap, setRobot, replaceRobot, setInstance, tapsOf } from "./graph_edits";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
 import type { EditResult, OnError } from "./graph_edits";
 
 type RosKey = { map: "topics" | "service"; key: string };  // a binding of a ROS boundary block: topics.<port>, service.name
 import { parseGraph, positionsOf } from "./graph_model";
 import { GraphRun, projectRoot } from "./graph_run";
-import { LayoutWriter, layoutPath, readLayoutFile, writeLayoutText } from "./layout";
 import type { Exposed } from "./layout";
-import type { Positions, Routes } from "./layout";
+import type { Routes } from "./layout";
+import type { Positions } from "../shared/protocol";
 import { FILE_RESOURCE, manifestStamp, rosNeeds, runManifest } from "./manifest";
 import type { RosBinding } from "./manifest";
-import type { Manifest } from "./manifest";
-import type { LiveSample, TapRefused, TapSwitch } from "./live_stats";
-import { configFilesOf, pendingGroups } from "./pending_view";
-import type { ParamsResult, ParamsUnit, PendingGroup, PendingLine } from "./pending_view";
+import type { LiveSample, TapRefused, TapSwitch } from "../shared/live_stats";
+import { configFilesOf, pendingGroups } from "../shared/pending_view";
+import type { ParamsResult, ParamsUnit, PendingGroup, PendingLine } from "../shared/pending_view";
 import type { NewProject } from "./new_project";
 import { configTarget, paramsFileText } from "./params_template";
 import type { ParamsUse } from "./params_template";
 import { ProjectEnv } from "./project_env";
 import { readRobotsRoot, ROBOTS_ROOT } from "./robots_root";
-import type { FromWebview, GraphUri, GraphView, PaletteItem, Probe, Problem, Target, TapKind, ThreadBudget, ToWebview, WorldLive } from "./protocol";
-import { HARDWARE_HANDLE } from "./protocol";
+import type { FromWebview, GraphUri, GraphView, PaletteItem, Probe, Problem, Target, TapKind, ThreadBudget, ToWebview, WorldLive } from "../shared/protocol";
+import { HARDWARE_HANDLE } from "../shared/protocol";
 import { readWorldProbe } from "./sim_world";
 import { runView } from "./run_state";
 import type { BtXml } from "./bt_xml";
 import type { TreeEditor } from "./tree_editor";
 import { treeRelative } from "./tree_editor";
-import { blockTrees, tapRequest, treeInstances } from "./tree_live";
-import type { TreeInstance } from "./tree_live";
-import { TREE_VIEW_TYPE } from "./tree_protocol";
+import { blockTrees, tapRequest, treeInstances } from "../shared/tree_live";
+import type { TreeInstance } from "../shared/tree_live";
+import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
 import { TREE_SUFFIX, listTreeFiles, treeBlockName, treePaletteItems } from "./tree_files";
 import { parse as parseYaml } from "yaml";
 
@@ -89,17 +90,12 @@ function realPath(file: string): string {
 }
 
 // One document, however many tabs show it
-export class GraphSession {
-  readonly cspViolations: string[] = [];
-  private panels = new Set<vscode.WebviewPanel>();
+export class GraphSession extends CanvasSession<ToWebview> {
   private groupPanels = new Map<string, vscode.WebviewPanel>();  // a group's own tab, by group (§4.3 groups); also in panels
-  private status: string | null = null;
   private problems: ToWebview = { type: "problems", problems: [], budget: null };
   private pendingLines: PendingLine[] = [];
   private paramsFailure: string | null = null;
   private paramsTimer: NodeJS.Timeout | undefined;
-  private debounce: NodeJS.Timeout | undefined;
-  private running: AbortController | undefined;
   private watcher: vscode.FileSystemWatcher | undefined;
   private watching = "";
   private treeUris = new Set<string>();  // tree files this graph's check placed diagnostics in (§4.13)
@@ -113,23 +109,9 @@ export class GraphSession {
   private probing: AbortController | undefined;
   private treeFiles: string[];                // every tree file of the project, for the palette (S6e E1)
   private treeWatcher: vscode.FileSystemWatcher;
-  private manifestTimer: NodeJS.Timeout | undefined;
-  private probes = new Map<number, (value: unknown) => void>();
-  private nextProbe = 1;
   private shown: ToWebview = { type: "graph", graph: null, parseError: null, routes: {}, exposed: {} };
   private lastGraph: GraphView | null = null;
-  private manifest: Manifest | null = null;
-  private manifestFailure: string | null = null;
-  private loading: AbortController | undefined;
-  private layoutFile: string;
-  private layout: Positions;
-  private routes: Routes;
-  private exposed: Exposed;  // the ports each group's folded node shows (§4.3 groups)
-  private layoutText: string;  // what the file holds as far as we know, to tell our writes from someone else's
-  private layoutWriter: LayoutWriter;
-  private layoutWatcher: vscode.FileSystemWatcher;
   private rootWatcher: vscode.FileSystemWatcher;  // the project's devcontainer.json: its robots root mount
-  private saved: vscode.Disposable;
   private stopFollowing: vscode.Disposable;
   private live = new Map<number, LiveSample>();  // by pid: the last of each box, for a page that comes back
   private refused = new Map<string, TapRefused & { pid: number }>();
@@ -137,9 +119,6 @@ export class GraphSession {
   // Tests answer in place of the input box
   ask = (prompt: string, placeHolder: string, problem?: (value: string) => string | null, value?: string) =>
     vscode.window.showInputBox({ prompt, placeHolder, value, validateInput: problem ? (v) => problem(v) ?? undefined : undefined });
-  pick = async <T extends string>(title: string, choices: Choice<T>[]): Promise<T | undefined> =>
-    (await vscode.window.showQuickPick(choices.map((c) => ({ ...c })), { title }))?.value;
-  pickType = (title: string, types: TypeRow[]) => pickTypeRow(title, types);
   // A choice shown at once with what is known now; what comes later (the running world, asked for seconds) is put first
   // as it comes, the list busy till then. Tests answer in place of it.
   pickSoon = async <T extends string>(title: string, now: Choice<T>[], later: Promise<Choice<T>[]>): Promise<T | undefined> => {
@@ -175,10 +154,7 @@ export class GraphSession {
     title: "The robot's description (robot.yaml)", defaultUri: vscode.Uri.file(from), canSelectMany: false,
     filters: { "Robot description": ["yaml"] },
   }))?.[0]?.fsPath;
-  confirmBuild = async (message: string, actions: string[]) => vscode.window.showInformationMessage(message, ...actions);
   warn = async (message: string, actions: string[]) => vscode.window.showWarningMessage(message, ...actions);
-  build = (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<FwRun> =>
-    runFw(["build", "--packages-select", pkg], { cwd: workspace, env, signal, program: "colcon", timeoutMs: BUILD_TIMEOUT_MS });
   confirmSave = async (action = "Save and run") => (await vscode.window.showWarningMessage("This graph has unsaved changes, and fw launch reads the file.", { modal: true }, action)) === action;
   pickBlock = (title: string, candidates: ReplaceCandidate[]) => pickCandidate(title, candidates);
   // undefined: cancelled; NEW_ONE: not one of these
@@ -189,7 +165,6 @@ export class GraphSession {
   // more: kinds only some graphs offer (a block from the world's resources, under sim:)
   pickKind = (more: string[] = []) => vscode.window.showQuickPick(["algorithm", "driver", "device", "tree", "parameters", "type", ...more],
     { title: "What kind of block" });
-  tell = (message: string): void => void vscode.window.showInformationMessage(message);
   openFile = async (file: string, line?: number) => {
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
     const editor = await vscode.window.showTextDocument(doc, { viewColumn: this.besideColumn() });
@@ -200,31 +175,8 @@ export class GraphSession {
     }
   };
 
-  // Where a file opened from the canvas goes: the group already beside it, so that a second file does not open a third
-  // group and narrow the canvas again
-  private besideColumn(): vscode.ViewColumn {
-    const own = ([...this.panels].find((p) => p.active) ?? [...this.panels][0])?.viewColumn;
-    return besideOf(own, vscode.window.tabGroups.all.map((g) => g.viewColumn));
-  }
-
-  constructor(readonly doc: vscode.TextDocument, private editor: GraphEditor) {
-    this.layoutFile = layoutPath(doc.uri.fsPath);
-    const read = readLayoutFile(this.layoutFile);
-    this.layout = read.nodes;
-    this.routes = read.edges;
-    this.exposed = read.exposed;
-    this.layoutText = read.text;
-    this.layoutWriter = new LayoutWriter(this.layoutFile, (m) => editor.log.appendLine(m));
-    this.layoutWatcher = vscode.workspace.createFileSystemWatcher(
-      new vscode.RelativePattern(vscode.Uri.file(path.dirname(this.layoutFile)), path.basename(this.layoutFile)));
-    const reload = () => this.layoutChangedOutside();
-    this.layoutWatcher.onDidCreate(reload);
-    this.layoutWatcher.onDidChange(reload);
-    this.layoutWatcher.onDidDelete(reload);
-    // An undo brings a deleted block back to its place, so names leave the layout file only when the graph is saved
-    this.saved = vscode.workspace.onDidSaveTextDocument((d) => {
-      if (d.uri.toString() === doc.uri.toString()) this.pruneLayout();
-    });
+  constructor(doc: vscode.TextDocument, editor: GraphEditor) {
+    super(doc, editor, true);
     const graphs = path.join(projectRoot(doc.uri.fsPath), "graphs");
     this.treeFiles = listTreeFiles(graphs);
     this.treeWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(graphs), "**/*.tree.yaml"));
@@ -252,10 +204,6 @@ export class GraphSession {
 
   get run(): GraphRun {
     return this.editor.runFor(this.doc.uri.fsPath);
-  }
-
-  get panelCount(): number {
-    return this.panels.size;
   }
 
   // One of its tabs is the one in front: the graph's, or a group's
@@ -301,8 +249,7 @@ export class GraphSession {
           this.editor.log.appendLine(`webview blocked by its content security policy: ${m.directive}: ${m.blocked}`);
           break;
         case "answer":
-          this.probes.get(m.id)?.(m.value);
-          this.probes.delete(m.id);
+          this.answered(m.id, m.value);
           break;
         case "add":
           void this.addFromPalette(m.item, m.box, m.x, m.y);
@@ -592,19 +539,14 @@ export class GraphSession {
     return true;
   }
 
-  dispose() {
-    clearTimeout(this.debounce);
+  override dispose() {
+    super.dispose();
     clearInterval(this.worldTimer);
     this.probing?.abort();
     clearTimeout(this.paramsTimer);
-    this.running?.abort();
-    this.loading?.abort();
     this.watcher?.dispose();
-    clearInterval(this.manifestTimer);
-    this.layoutWatcher.dispose();
     this.treeWatcher.dispose();
     this.rootWatcher.dispose();
-    this.saved.dispose();
     this.stopFollowing.dispose();
     this.editor.diagnostics.delete(this.doc.uri);
     for (const u of this.treeUris) this.editor.diagnostics.delete(vscode.Uri.parse(u));
@@ -614,26 +556,10 @@ export class GraphSession {
   probe(probe: Probe, group?: string): Promise<unknown> {
     const panel = group === undefined ? [...this.panels].find((p) => ![...this.groupPanels.values()].includes(p))! : this.groupPanels.get(group);
     if (!panel) return Promise.resolve(null);
-    const id = this.nextProbe++;
-    return new Promise((resolve) => {
-      // A drag takes as many frames as it has steps, and a window behind others gets few of them
-      const timer = setTimeout(() => {
-        this.probes.delete(id);
-        resolve(null);
-      }, probe.action.toLowerCase().includes("drag") || probe.action.toLowerCase().includes("drop") ? 10_000 : 1000);
-      this.probes.set(id, (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      });
-      void panel.webview.postMessage({ type: "probe", id, probe } satisfies ToWebview);
-    });
+    return this.probePage(panel, probe);
   }
 
-  private post(message: ToWebview) {
-    for (const p of this.panels) void p.webview.postMessage(message);
-  }
-
-  private reparse() {
+  protected reparse() {
     const parsed = parseGraph(this.doc.getText(), this.manifest, this.layout, this.treeInfos, this.worldNow(), this.robotInfos);
     if (parsed.graph) {
       this.markUnmounted(parsed.graph);
@@ -1510,24 +1436,6 @@ export class GraphSession {
     return { type: "palette", items: [...(this.manifest?.palette ?? []), ...treePaletteItems(this.treeFiles)], failure: this.manifestFailure };
   }
 
-  // The canvas asks; the document is what changes, and everything else follows from that as with any other edit
-  private async edit(change: (text: string) => EditResult): Promise<boolean> {
-    const before = this.doc.getText();
-    const result = change(before);
-    if ("error" in result) {
-      this.post({ type: "editResult", error: result.error });
-      return false;
-    }
-    this.post({ type: "editResult", error: null });
-    const replace = minimalChange(before, result.text);
-    if (!replace) return true;
-    this.fixPositions();
-    this.keepLayout();
-    const edit = new vscode.WorkspaceEdit();
-    edit.replace(this.doc.uri, new vscode.Range(this.doc.positionAt(replace.start), this.doc.positionAt(replace.end)), replace.text);
-    return vscode.workspace.applyEdit(edit);
-  }
-
   private async newBox() {
     const name = (await this.ask("The name of the new box", "sensing"))?.trim();
     if (name) await this.edit((text) => addBox(text, name));
@@ -1661,39 +1569,14 @@ export class GraphSession {
     }
   }
 
-  // ---- The layout file ----
+  // ---- The layout file (CanvasSession keeps it) ----
 
-  // The first change made on the canvas fixes where everything is: otherwise a new edge would move all that is
-  // placed automatically, under the hand of whoever is wiring. Text edits leave it automatic.
-  private fixPositions() {
-    if (this.lastGraph) this.layout = { ...positionsOf(this.lastGraph), ...this.layout };
+  protected positionsNow(): Positions | null {
+    return this.lastGraph ? positionsOf(this.lastGraph) : null;
   }
 
-  private placeNew(name: string, x: number, y: number) {
-    this.fixPositions();
-    this.layout[name] = { x, y };
-    this.keepLayout();
-  }
-
-  private moved(nodes: { id: string; x: number; y: number }[]) {
-    this.fixPositions();
-    for (const n of nodes) this.layout[n.id] = { x: n.x, y: n.y };
-    // A line drawn for where a node was no longer stands
-    const ids = new Set(nodes.map((n) => n.id));
-    for (const e of this.lastGraph?.edges ?? []) if (ids.has(e.source) || ids.has(e.target)) delete this.routes[e.id];
-    this.keepLayout();
-    this.reparse();
-  }
-
-  // The page places every node (ELK, with the sizes it measured) and draws the edges' lines; what it did not place,
-  // which it had not shown yet, is placed here as before
-  private autoLayout(nodes: { id: string; x: number; y: number }[], routes: Routes) {
-    this.layout = {};
-    for (const n of nodes) this.layout[n.id] = { x: n.x, y: n.y };
-    this.routes = { ...routes };
-    this.reparse();
-    this.fixPositions();
-    this.keepLayout();
+  protected edgesNow() {
+    return this.lastGraph?.edges ?? [];
   }
 
   // A port of a group's block shown on its folded node, or not: the editor's own, kept with the places (§4.3 groups)
@@ -1714,50 +1597,19 @@ export class GraphSession {
     this.reparse();
   }
 
-  private keepLayout() {
-    const text = writeLayoutText(this.layout, this.routes, this.exposed);
-    if (text === this.layoutText) return;
-    this.layoutText = text;
-    void this.layoutWriter.write(text);
-  }
-
-  private pruneLayout() {
-    if (!this.lastGraph) return;
-    const here = positionsOf(this.lastGraph);
-    const kept: Positions = {};
-    for (const id of Object.keys(this.layout)) if (id in here) kept[id] = this.layout[id];
-    this.layout = kept;
-    const edges = new Set(this.lastGraph.edges.map((e) => e.id));
-    for (const id of Object.keys(this.routes)) if (!edges.has(id)) delete this.routes[id];
-    // A port stays chosen while its block is in the group; the manifest may not say its ports yet
+  // A port stays chosen while its block is in the group; the manifest may not say its ports yet
+  protected override pruneExposed() {
     const exposed: Exposed = {};
-    for (const g of this.lastGraph.groups) {
+    for (const g of this.lastGraph?.groups ?? []) {
       const ports = (this.exposed[g.id] ?? []).filter((p) => g.blocks.includes(p.slice(0, p.indexOf("."))));
       if (ports.length > 0) exposed[g.id] = ports;
     }
     this.exposed = exposed;
-    if (Object.keys(kept).length > 0 || this.layoutText !== "") this.keepLayout();
-  }
-
-  private layoutChangedOutside() {
-    const read = readLayoutFile(this.layoutFile);
-    if (read.text === this.layoutText) return;
-    // During a write of ours the file may hold what we wrote before; the last write puts it right
-    this.layoutText = read.text;
-    this.layout = read.nodes;
-    this.routes = read.edges;
-    this.exposed = read.exposed;
-    this.reparse();
   }
 
   private setProblems(problems: Problem[], budget: ThreadBudget | null) {
     this.problems = { type: "problems", problems, budget };
     this.post(this.problems);
-  }
-
-  private setStatus(message: string | null) {
-    this.status = message;
-    this.post({ type: "status", message });
   }
 
   private watch(script: string) {
@@ -1896,11 +1748,6 @@ async function pickOrNew(title: string, items: string[], other: string, more: st
   const chosen = await vscode.window.showQuickPick([...items.map((label) => ({ label })),
     ...more.map((label) => ({ label, description: moreText })), { label: other, alwaysShow: true }], { title });
   return chosen === undefined ? undefined : chosen.label === other ? NEW_ONE : chosen.label;
-}
-
-// The first group that is not `own`; with none, a new one beside it
-export function besideOf(own: vscode.ViewColumn | undefined, groups: readonly (vscode.ViewColumn | undefined)[]): vscode.ViewColumn {
-  return groups.find((g) => g !== undefined && g !== own) ?? vscode.ViewColumn.Beside;
 }
 
 // A row that cannot be taken stays in the list with its reason; Enter on it does nothing (a quick pick has no disabled row)

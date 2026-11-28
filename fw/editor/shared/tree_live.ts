@@ -1,7 +1,7 @@
 // What a tree tab shows of a running tree (§4.13, K2, K3, K11; S6d L1–L8): which instances of the open graphs run this
 // file, and the numbers of one of them from the box's statistics. No vscode here: the page and the tests use it too.
 import { parse as parseYaml } from "yaml";
-import type { TreeInfo } from "./check";
+import type { TreeInfo } from "./tree_info";
 import type { Live, LiveSample, TapRefused, TapState } from "./live_stats";
 
 // ---- The statistics' trees (src/stats_json.cpp) ----

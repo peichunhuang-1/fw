@@ -1,6 +1,6 @@
 // What a tree tab shows of a recording (§6 M9 S3): the fw viewer's rebuilt state at its cursor, in the shape of what
 // runs (TreeLive), so that the page draws both alike. No vscode here: the tests use it too.
-import type { KeyLive, LiveStatus, NodeLive, TreeLive } from "./tree_live";
+import type { KeyLive, LiveStatus, NodeLive, TreeLive } from "../shared/tree_live";
 
 // The part of the viewer's TreeState (fw/viewer/src/core/bt.ts) read here; nothing of the viewer is imported (V2)
 export interface ReplayTreeState {

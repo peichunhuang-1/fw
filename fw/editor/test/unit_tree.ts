@@ -115,8 +115,8 @@ test("a new node's name is its kind, numbered past the names taken", () => {
 
 // ---- What the canvas draws ----
 import { parseTree, takenNames, treePalette } from "../src/tree_model";
-import { cardHeight, layoutTree, nearestSlot } from "../src/tree_layout";
-import type { TreeInfo } from "../src/check";
+import { cardHeight, layoutTree, nearestSlot } from "../webview/tree_layout";
+import type { TreeInfo } from "../shared/tree_info";
 import type { Manifest } from "../src/manifest";
 
 const MANIFEST: Manifest = {
@@ -190,7 +190,7 @@ test("the layout goes top to bottom in file order, with drop places around child
 // ---- The data view (S6c) ----
 import { addEntry, connectPort, removeKey, removeResource, renameKey, setEntryField } from "../src/tree_edits";
 import type { KeyParams } from "../src/tree_edits";
-import { connectProblem, keyNameProblem, layoutData, newKeyFor } from "../src/tree_data";
+import { connectProblem, keyNameProblem, layoutData, newKeyFor } from "../shared/tree_data";
 import { elkLayout } from "../webview/elk_layout";
 import type { InternalNode } from "@xyflow/react";
 
@@ -352,11 +352,11 @@ test("header entries: added under what is there or in a new section, fields set"
 
 // ---- What runs (S6d) ----
 
-import { cardLines } from "../src/tree_layout";
-import { blockTrees, tapRequest, treeInstances, treeLive } from "../src/tree_live";
-import type { TreeStatsJson } from "../src/tree_live";
-import type { LiveSample } from "../src/live_stats";
-import type { TreeNodeView } from "../src/tree_protocol";
+import { cardLines } from "../webview/tree_layout";
+import { blockTrees, tapRequest, treeInstances, treeLive } from "../shared/tree_live";
+import type { TreeStatsJson } from "../shared/tree_live";
+import type { LiveSample } from "../shared/live_stats";
+import type { TreeNodeView } from "../shared/tree_protocol";
 
 const runInfo = (path: string, subtrees: [string, string][]): TreeInfo => ({
   path, sha256: "", inputs: [], outputs: [], resources: [], blackboard: [], keys: null,
@@ -497,7 +497,7 @@ test("a replay's keys: the tap's topic, a SubTree's interface key as the parent'
 // ---- The tree's interface (§6 M6 / M8 supplement C1–C5) ----
 
 import { chain, dropStaleSync, moveEntry, setEntryText, setTreeSetting } from "../src/tree_edits";
-import { readHeader } from "../src/tree_data";
+import { readHeader } from "../shared/tree_data";
 import { parseDocument } from "yaml";
 import type { YAMLMap } from "yaml";
 

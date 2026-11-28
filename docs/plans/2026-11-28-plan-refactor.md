@@ -1,6 +1,6 @@
 # Refactor 計畫：一致性、單一來源與可維護性
 
-> 狀態：2026-11-28，branch `feat/sim`。來源是同日的全專案審查。使用者決定：「寫成計畫檔，先從第 0 和第 1 階段開始做」。**第 0、1 階段已完成、驗證並提交**：第 0 階段是 `c97f4e9`，第 1 階段和本計畫是 `85fe765`（第 1 階段含使用者對 Q1 的決定：移除舊寫法）。**第 3 階段已完成並提交**，是 `d589395`。**第 2 階段（含 Q4）已完成，還沒提交**（§5）。第 4、5 階段尚未開始；第 5 階段等 `feat/sim` 合併後再做。
+> 狀態：2026-11-28，branch `feat/sim`。來源是同日的全專案審查。使用者決定：「寫成計畫檔，先從第 0 和第 1 階段開始做」。**第 0、1 階段已完成、驗證並提交**：第 0 階段是 `c97f4e9`，第 1 階段和本計畫是 `85fe765`（第 1 階段含使用者對 Q1 的決定：移除舊寫法）。**第 3 階段已完成並提交**，是 `d589395`。**第 2 階段（含 Q4）已完成並提交**，是 `9b39255`。**第 4 階段已完成並提交**，是緊接在 `9b39255` 之後的 commit（§5）。第 5 階段尚未開始，等 `feat/sim` 合併後再做。
 >
 > 審查當時的基準：ctest 175/175，editor unit 152，viewer unit 29，typecheck 無誤；Release 建置有 108 則警告，分布在 18 處。
 >
@@ -171,7 +171,7 @@
 
 - 規則的契約測試：`tests/fixtures/rules/*.yaml` 每個案例寫好預期結論，C++ 跑 `fw check`，TS 跑 `groupProblem` / `bindProblem`，兩邊結果要相同。
 - 抽出 `CanvasSession` 基底類別。
-- 新增 `editor/shared/`；`src` 不再引用 `webview`。
+- 新增 `editor/shared/`；`src` 不再引用 `webview`。（2026-11-28 改：兩個方向都不引用，`webview` 也不引用 `src`；見 §5。）
 - 拆分 `main.tsx`。
 
 ### 第 5 階段：拆大檔（3–5 天，`feat/sim` 合併後）
@@ -336,6 +336,119 @@
     - 結果：19 個檔案、43 個符號、277 條流程，risk critical。四個新檔案還沒進 git，不在 diff 裡。
     - 流程大多標成 `Commands` 變了，那是 commands.md 英文版的章節，和程式裡同名的東西混在一起。
     - 真正的程式流程是編輯器的 `GraphSession`（建構式、`reparse`、`askRobotsRoot`）與 `AgentClient.connect`。
+  - 提交為 `9b39255`，和第 4 階段分開提交（使用者：「commit 2 4 seperately」）。
+    - 第 4 階段開始時，先把第 2 階段的內容存成快照。提交時，index 就設成那份快照。
+    - 提交前，在只有第 2 階段的那份程式上重跑了 `test_all.sh`。它用自己的建置 volume，從頭建置：`-Werror` 無警告，ctest 177/177，editor unit 153，viewer unit 29。
+    - detect-changes（`--scope staged`）：23 個檔案、41 個符號、168 條流程，risk critical。GitNexus 的索引建自工作目錄，裡面也有第 4 階段的改動，所以 `graph_editor.ts` 的 hunk 會對到別的方法的行數。
+- 2026-11-28 第 4 階段完成並提交（緊接在第 2 階段的 `9b39255` 之後）：
+  - 做的順序：先分資料夾，再做契約測試，再拆 `main.tsx`，最後抽出 `CanvasSession`。契約測試要引用的檔案會跟著搬，所以資料夾先分。
+  - **4.1 `editor/shared/`**
+    - 規則：`src/` 在 extension host 裡跑，`webview/` 在頁面裡跑，`shared/` 兩邊都跑。`src` 和 `webview` 互不引用；`shared` 只引用自己和 `yaml`，不引用 `vscode` 或 `node:` 模組。
+    - 計畫原本只寫「`src` 不再引用 `webview`」。這裡做的是兩個方向都不引用：如果 `webview` 還能引用 `src`，`shared/` 就沒有存在的理由。
+    - 每個模組放在用到它的那一邊：
+      - 移到 `shared/`（兩邊都用）：`protocol`、`tree_protocol`、`live_stats`、`tree_live`、`tree_data`、`pending_view`。
+      - 移到 `webview/`（只有頁面用）：`sim_bind`、`edge_focus`、`tree_layout`。`sim_bind` 原本就是 `src` 唯一引用 `webview` 的地方（`LOOP_ID`）。
+      - 新增 `shared/tree_info.ts`：`fw check --json` 的 `trees`（`TreeInfo` 等，原在 `check.ts`）。
+      - 新增 `shared/tree_inputs.ts`：樹輸入的模式與佇列的策略（原在 `tree_header.ts`；頁面列出它們，`tree_header.ts` 的提問也用它們）。
+      - 移進 `shared/protocol.ts` 的型別：`Positions`（原在 `layout.ts`）、`CrashRecord`（原在 `agent_client.ts`）、`FileTap` 與 `FileTapKind`（原在 `graph_edits.ts`）。
+    - 新增 `CanvasToPage`：兩種頁面都會收到的三種訊息（`status`、`editResult`、`probe`），在 `shared/protocol.ts` 只定義一次，`ToWebview` 與 `ToTreeWebview` 都由它組成。
+    - 新的 unit 測試會檢查引用方向，也掃描子資料夾。5 種故意寫錯的引用都會讓它失敗。
+    - 執行的程式沒有改。型別的寫法改了兩處：
+      - `tree_inputs.ts` 的選項不再引用 `new_block.ts` 的 `Choice`，直接寫出 `{ value, label, description }`；
+      - `ToWebview` 與 `ToTreeWebview` 改由 `CanvasToPage` 組成。
+  - **4.2 規則的契約測試**
+    - `tests/fixtures/rules/`：
+      - `groups.yaml` 13 個案例、`regroup.yaml` 3 個（已有群組時，新群組與改成員）、`bindings.yaml` 9 個，共 25 個。
+      - `README.md` 說明案例的寫法和兩邊怎麼跑。
+      - `rover/robot.yaml` 是綁定案例用的機器人。
+      - `fw.json` 由 fw 產生：測試套件的 manifest，以及每張圖的 `fw check --json` 的 `sim` 與 `robots`。
+    - 一個案例是對圖的一個改動：
+      - 新群組（`group`，可加 `name`）；
+      - 改某個群組的成員（`own`）；
+      - 或設定一個 block 的整份 `sim:`（`bind`）。
+      - 再加上預期結論 `ok` 或 `refused`。`refused` 的案例另外寫出兩邊訊息各自的一段（`fw:`、`editor:`），確認兩邊拒絕的是同一個原因，不只是剛好都拒絕。
+    - `tests/rules_pkg/`：15 個 block，每個規則都有對應的 block。用 `fw_add_blocks()` 建置，帶 ROS（綁定需要 `.msg` 形式）。
+    - C++ 這邊是新 ctest `rules`（`tests/check_rules.py`）：
+      - 安裝套件後，照編輯器的方式跑 `fw check --json`（兩個 target）。
+      - 比較改動前後：多出錯誤就是 `refused`，而且新錯誤裡要有 `fw:` 那一段。
+      - 也檢查 `fw.json` 還是 fw 現在會產生的內容。`--write` 會重新產生它。
+    - TS 這邊是 `editor/test/unit_rules.ts`：用 `fw.json` 與 `parseGraph` 建出畫布上的圖，再跑 `groupProblem` / `groupNameProblem` / `bindProblem`。
+    - 結果：25 個案例兩邊一致，沒有找到 C++ 與 TS 不一致的地方。
+    - 測試本身的驗證：
+      - TS 這邊 7 種故意弄壞的版本都失敗：改預期、改訊息片段、拿掉緊急輸入的例外、拿掉 CALLS 規則、拿掉方向規則、拿掉型別規則、`fw.json` 少一張圖。
+      - C++ 這邊 5 種都失敗：在 fixture 的副本上改預期與訊息片段，以及 `fw.json` 的 manifest 與 fw 不同。
+  - **4.3 拆分 `main.tsx`**
+    - `main.tsx` 從 2263 行減為 144 行，只剩頁面本身（`App` 與啟動）。其餘拆成 `webview/graph/` 底下 10 個檔：
+      - `host.ts`：頁面對 extension 的唯一連線。
+      - `model.ts`：節點與框的型別、id、尺寸。
+      - `contexts.ts`：fw check 的標記與 React context。
+      - `layout.ts`：從圖到節點、框、線。
+      - `nodes.tsx`：block、群組、資源、URI、box 與群組的框。
+      - `world.tsx`：robot 節點。
+      - `details.tsx`：細節面板。
+      - `panels.tsx`：問題、crash、參數、Run 與 target 等面板。
+      - `canvas.tsx`：畫布。
+      - `palette.tsx`：palette。
+    - 用腳本拆：
+      - 每個頂層敘述照它所在的行數範圍分到一個檔，保持原本的順序，連同上方與行尾的註解一起搬。
+      - 每個檔需要的 import 和 export 由 TypeScript 的 type checker 算出來。
+      - 模組之間沒有循環引用。`canvasMiddle` 只有 Canvas 指定它、palette 只讀它，所以它和 Canvas 放在一起，不需要另寫 setter。
+    - 驗證拆分：
+      - 新舊兩邊各自解析出頂層敘述，拿掉 `export` 後比對：148 條全部到位，沒有多也沒有少，每個檔裡的順序與原本相同。
+      - bundle 從 2030133 bytes 變成 2030319 bytes，差別來自模組的順序與縮短後的名稱；CSS 完全相同。
+      - 模組的求值順序變了：各模組的頂層程式碼先跑，`main.tsx` 本身最後跑。這看不出差別，因為頂層只有常數、context、`acquireVsCodeApi()` 與 CSP 的監聽，頁面在最後才 render。
+  - **4.4 `CanvasSession`**（`src/canvas_session.ts`）
+    - `GraphSession` 與 `TreeSession` 共有的部分搬進這個基底類別：
+      - 欄位：`cspViolations`、`panels`、`status`、`debounce`、`running`、`loading`、`manifestTimer`、`manifest`、`manifestFailure`、`probes`。
+      - 測試代為回答的提問：`tell`、`pick`、`pickType`、`confirmBuild`、`build`。
+      - `besideOf` / `besideColumn`、`post`、`setStatus`、`probePage` / `answered`、`edit`、`dispose` 共同的部分。
+      - layout 檔：讀取、外部修改的監看、存檔時清掉多餘的項目、`fixPositions`、`placeNew`、`moved`、`autoLayout`、`keepLayout`。
+    - 子類別補上自己的部分：
+      - `reparse`、`positionsNow`、`edgesNow`。
+      - 樹改寫 `layoutId`（畫布上的 id 對到 layout 檔的 id）。
+      - 圖改寫 `pruneExposed`（群組收合節點上顯示的埠）。
+    - 建構式參數 `exposedPorts`：圖的 layout 檔記錄收合節點顯示的埠，樹的不記錄，和原本一樣。
+    - 兩邊不同的部分留在子類別：建構式的其他內容、`attach` 的訊息分派、`documentChanged`、`setupChanged`、`check`、`loadProject`、`probe` 要選哪個分頁、`openFile`、`ask`。
+    - 設計上要注意的一點：tsconfig 的 target 是 ES2022，class field 用 define 語意，子類別的欄位在基底的建構式跑完之後才設定。所以基底的建構式不呼叫任何子類別會覆寫的方法；子類別的建構式在最後才 `reparse` 並開始載入，和原本相同。
+    - `graph_editor.ts` 從 2172 行減為 2016 行，`tree_editor.ts` 從 1398 行減為 1245 行，`canvas_session.ts` 是 236 行。
+    - 唯一的差別：`dispose` 裡各項清理的先後順序。每一步都是同步的，彼此互不相關。
+  - 行為變更：`bindProblem` 對 algorithm 的訊息原本寫成「gain is a algorithm」，改成「an」。這是契約測試時發現的，使用者決定要改（「correct "gain is a algorithm"」）。`bindings.yaml` 的案例現在連這段文字一起比對。
+  - 空的群組：
+    - 一開始回報成「`groupProblem` 拒絕空群組，fw check 卻接受 `blocks: []`」。這是錯的：當時只看了 `check_groups`，沒看 graph file 的解析器。
+    - 使用者要 fw check 也拒絕時再查，發現 graph file 的解析器本來就會報「group '…' needs blocks: the devices and blocks it runs」，所以 fw check 不用改。
+    - `check_groups` 裡的 `!gr.blocks.empty()` 是給另一種情況用的：sim target 把群組的 block 都拿掉了（block 有 `targets: [real]`），這時群組沒有東西要跑，不是錯誤。
+    - `groups.yaml` 加了空群組的案例，兩邊都拒絕，並比對兩邊的訊息。
+  - 其他跟著改的：框架計畫 README 的目錄表與 04-13 的檔案清單，註記了新的路徑。
+  - 驗證（R3）：
+    - `test_all.sh` 全過：`-Werror` 建置無警告，ctest 178/178（多了 `rules`），editor unit 158（多了資料夾的檢查與契約測試 4 項），viewer unit 29。
+    - 提交前，「an algorithm」與空群組的案例改完之後，在這份程式上重跑了 `test_all.sh --e2e`。全過：ctest 178/178，editor unit 158，viewer unit 29，editor e2e 10，viewer e2e 1。
+    - VS Code 裡（`test_editor.sh`）跑了兩次，editor e2e 10、viewer e2e 1 都通過：
+      - 分資料夾、契約測試與拆分 `main.tsx` 之後；
+      - 抽出 `CanvasSession` 之後。
+    - `test_editor.sh --all` 另外跑了 VS Code 裡的 suite（`test_all.sh --e2e` 不跑它們）：editor suite 92、viewer suite 8 都通過。`GraphSession` 與 `TreeSession` 的大部分行為在這些 suite 裡。
+    - 截圖腳本（`docs/tours/canvas.mjs`、`trees.mjs`）建置的兩個 bundle 照樣建得起來；它們用的頁面入口沒有變。
+    - `check_rules.py --write` 在容器裡以 root 寫出的 `fw.json`，擁有者是原始碼的擁有者，內容和提交的一樣。
+    - 沒有驗證的：macOS、TSan、真的 Isaac。這個階段沒有動到它們用的程式。
+  - 規則檢查：
+    - R1：沒有行為變更。差別只有 `dispose` 的清理順序和頁面模組的求值順序，兩者都看不出來。
+    - R2：`fw check --json`、`fw sim world --json`、launch 檔與 `/fw_sim/*` 都沒有動。編輯器傳給頁面的訊息也沒有變，只是型別的寫法改了。
+    - R3：見上。
+    - R4：
+      - 群組與綁定的規則：C++ 與 TS 由 `rules` 和 `unit_rules.ts` 用同一組案例比對。
+      - 兩種頁面共有的訊息只在 `CanvasToPage` 定義一次。
+      - 資料夾的引用方向由 unit 測試檢查。
+    - R5：
+      - impact：
+        - 搬移的型別與函式：`CrashRecord` HIGH、`Positions` CRITICAL、`TreeInfo` MEDIUM；`FileTap`、`FileTapKind`、`bindProblem`、`groupProblem` LOW；`LOOP_ID` UNKNOWN（grep：`sim_bind`、`group_view`、`main.tsx`）。
+        - 兩個 session 與 `besideOf`：`GraphSession` HIGH、`TreeSession` LOW、`besideOf` CRITICAL。
+        - `main.tsx` 的元件：`Canvas`、`App`、`Details` LOW，`Block` HIGH（`Block` 是常見的名字）。
+      - 這些都只換了位置，函式本體沒有改；漏改的引用由 typecheck 抓到。`besideOf` 實際的呼叫者只有兩個 `besideColumn`（grep）。
+    - R6：沒有改設計規則。
+  - detect-changes（先 `analyze --index-only`）：
+    - 相對 HEAD（`--scope all`，第 2、4 階段合計）：56 個檔案、49 個符號、182 條流程，risk critical。
+    - 只看第 4 階段（`--scope compare`，基準是第 2 階段的快照）：46 個檔案、43 個符號、168 條流程，risk critical。
+    - 新檔案還沒進 git，不在 diff 裡。文字輸出只列出前 15 個符號與前 10 條流程。
+    - 流程大多標成 refactor 計畫或 isaac-sim 計畫的章節名稱變了，那是文件的章節和程式裡同名的東西混在一起。真正的程式流程是 `GraphSession` 的建構式與 `reparse`。
 
 ## 6. 其他 repo 要跟著改
 

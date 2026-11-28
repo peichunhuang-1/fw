@@ -1,25 +1,10 @@
 // The questions that write a tree file's interface (§6 M6 / M8 supplement C1, C3, C5, C6): an input's or output's
 // fields, an input's mode and queue, the sync group's setting, and what kind of key a port let go over empty space
 // gets. Asked as New block's are (new_block.ts): a cancel of any of them writes nothing.
+import { INPUT_MODES, POLICIES, queued } from "../shared/tree_inputs";
+import type { InputMode } from "../shared/tree_inputs";
 import type { Asker, Choice } from "./new_block";
 import { valueText } from "./tree_edits";
-
-export type InputMode = "trigger" | "latest" | "sync" | "wake";
-export const INPUT_MODES: Choice<InputMode>[] = [
-  { value: "trigger", label: "trigger", description: "each item updates the key and ticks the tree once" },
-  { value: "latest", label: "latest", description: "keeps the key up to date; does not tick" },
-  { value: "sync", label: "sync", description: "paired with the other sync inputs by stamp: one tick per set" },
-  { value: "wake", label: "wake", description: "ticks as trigger does, but the tree's end does not wait for it (feedback)" },
-];
-export const isInputMode = (m: string | null): m is InputMode => INPUT_MODES.some((c) => c.value === m);
-// A trigger or wake input needs its queue (§4.13: the framework does not choose how many may wait)
-export const queued = (mode: string | null) => mode === "trigger" || mode === "wake";
-
-export type QueuePolicy = "drop_oldest" | "drop_newest";
-export const POLICIES: Choice<QueuePolicy>[] = [
-  { value: "drop_oldest", label: "drop_oldest", description: "a full queue drops its oldest item" },
-  { value: "drop_newest", label: "drop_newest", description: "a full queue drops the item that arrives" },
-];
 
 // What fw reads as a duration (parse_duration), greater than 0
 export function durationProblem(v: string): string | null {

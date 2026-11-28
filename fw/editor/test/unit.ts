@@ -10,27 +10,28 @@ import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports"
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
 import { addSimBlock, replaceRobot, setInstance, setResourceKey, setRobot, setSimBinding, setTargets , dropOldSimKeys } from "../src/graph_edits";
 import { readWorldProbe, worldResources } from "../src/sim_world";
-import { bindProblem, hardwareProblem, missingAdapter, unmappedFields } from "../src/sim_bind";
+import { bindProblem, hardwareProblem, missingAdapter, unmappedFields } from "../webview/sim_bind";
 import type { SimInfo } from "../src/check";
 import type { EditResult } from "../src/graph_edits";
 import { parseGraph, treePortsOf } from "../src/graph_model";
-import type { TreeInfo } from "../src/check";
+import type { TreeInfo } from "../shared/tree_info";
 import { graphsFolders, readBtReport, reportLines } from "../src/bt_report";
 import { listTreeFiles, treeBlockName, treePaletteItems } from "../src/tree_files";
-import { treeRootLive } from "../src/tree_live";
+import { treeRootLive } from "../shared/tree_live";
 import { manifestStamp } from "../src/manifest";
 import { AgentClient } from "../src/agent_client";
 import { agentSocketPath } from "../../shared/agent_socket";
 import { readRobotsRoot, ROBOTS_ROOT } from "../src/robots_root";
-import type { BoxInfo, CrashRecord } from "../src/agent_client";
-import { edgesInFocus, focusOf } from "../src/edge_focus";
-import type { EdgeFocus } from "../src/edge_focus";
-import { addSample, blockLive, dropsOf, edgeLive, edgeText, healthOf, NO_LIVE, removeBox, settleAsked, tapOf } from "../src/live_stats";
-import type { BoxStatsJson, Live, LiveSample } from "../src/live_stats";
+import type { BoxInfo } from "../src/agent_client";
+import type { CrashRecord } from "../shared/protocol";
+import { edgesInFocus, focusOf } from "../webview/edge_focus";
+import type { EdgeFocus } from "../webview/edge_focus";
+import { addSample, blockLive, dropsOf, edgeLive, edgeText, healthOf, NO_LIVE, removeBox, settleAsked, tapOf } from "../shared/live_stats";
+import type { BoxStatsJson, Live, LiveSample } from "../shared/live_stats";
 import { baseImage, createProject, dockerNewArgs, packageNameProblem } from "../src/project_create";
 import { isFwLaunch, runView } from "../src/run_state";
-import { configFilesOf, pendingGroups, unitKey } from "../src/pending_view";
-import type { PendingLine } from "../src/pending_view";
+import { configFilesOf, pendingGroups, unitKey } from "../shared/pending_view";
+import type { PendingLine } from "../shared/pending_view";
 import { layoutPath, readLayoutExposed, readLayoutRoutes, readLayoutText, writeLayoutText } from "../src/layout";
 import { keptRoute, orthoRoute, routeAll, STUB } from "../webview/ortho_route";
 import type { Point, Rect } from "../webview/ortho_route";
@@ -39,7 +40,7 @@ import { foldGroups, groupOnly, groupPins, placePins, unfoldIds, unfoldMoves } f
 import { bezel, clampScale, flatness, jellyAtRest, jellyMatrix, jellyStep, jellyTarget, JELLY_MAX, lensOffset, lensShown, lensZoom, READ_ZOOM, SCALE_MAX, SCALE_MIN, shownZoom, SHOWN_BELOW } from "../webview/lens_math";
 import type { InternalNode } from "@xyflow/react";
 import { readManifest, rosNeeds } from "../src/manifest";
-import { HARDWARE_HANDLE, WORLD_ID } from "../src/protocol";
+import { HARDWARE_HANDLE, WORLD_ID } from "../shared/protocol";
 import { ProjectEnv } from "../src/project_env";
 import { askNewBlock, askNewStruct, buildNeeds, fieldDefaultProblem, packageName, periodProblem, readTypes, scaffoldAdded, typeIdProblem, typeLabel } from "../src/new_block";
 import type { Asker } from "../src/new_block";
@@ -307,6 +308,18 @@ test("the robots root: fw robots root --json, and the same root as fw's sim_prot
   assert.equal(readRobotsRoot("no robots root is set in /p/.devcontainer/devcontainer.json"), null);
   const header = fs.readFileSync(path.join(path.resolve(__dirname, "../.."), "../include/fw/sim_protocol.hpp"), "utf8");
   assert.equal(header.match(/robots_root = "([^"]+)";/)?.[1], ROBOTS_ROOT);
+});
+
+// The editor's folders: src/ runs in the extension host, webview/ in the pages, shared/ in both. Neither side imports
+// the other, and shared/ imports only itself and yaml: no vscode, no node: module
+test("the folders: src and webview do not import each other; shared imports only itself and yaml", () => {
+  const root = path.resolve(__dirname, "../..");
+  const imports = (dir: string) => fs.readdirSync(path.join(root, dir), { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f)).flatMap((f) =>
+    [...fs.readFileSync(path.join(root, dir, f), "utf8").matchAll(/(?:from |import\(|import )"([^"]+)"/g)].map((m) => `${dir}/${f}: ${m[1]}`));
+  assert.ok(imports("shared").length > 0 && imports("webview").some((i) => i.endsWith("graph/canvas.tsx: ../../shared/protocol")));
+  assert.deepEqual(imports("src").filter((i) => i.includes("../webview/")), []);
+  assert.deepEqual(imports("webview").filter((i) => i.includes("../src/")), []);
+  assert.deepEqual(imports("shared").filter((i) => !/: (\.\/\w+|yaml)$/.test(i)), []);
 });
 
 test("the agent's connection: replies in order, pushes apart, and it comes back", async () => {

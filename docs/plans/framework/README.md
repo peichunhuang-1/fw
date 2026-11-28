@@ -95,7 +95,7 @@
 | 專案的建置（`fw_add_blocks`） | `fw/cmake/FwBlocks.cmake` |
 | 跨框信封等訊息 | `fw/fw_msgs/` |
 | 打包、映像、驗收 | `fw/docker/` |
-| 編輯器 | `fw/editor/`（主體 `src/graph_editor.ts`、`graph_run.ts`；畫布 `webview/main.tsx`、樹分頁 `webview/tree.tsx`） |
+| 編輯器 | `fw/editor/`（主體 `src/graph_editor.ts`、`graph_run.ts`；畫布 `webview/main.tsx`、樹分頁 `webview/tree.tsx`）（2026-11-28 改：兩邊都用的在 `shared/`；畫布的各部分在 `webview/graph/`；圖與樹的分頁共用 `src/canvas_session.ts`。refactor 計畫第 4 階段） |
 | viewer | `fw/viewer/`（`src/core/` 下的 `replay.ts`、`live.ts`、`bt.ts`、`mcap.ts`、`agent_stream.ts`） |
 | 測試 | `fw/tests/`（`test_*.cpp` 為 ctest；`check_*.py` 為端對端；`fixtures/agent_messages.json` 是 `fw_agent` 送給 editor、viewer 的訊息欄位，三邊的測試都與它比對） |
 | 量測程式（Release，不是 ctest） | `fw/bench/`（`bench_fusion`、`bench_hot`、`bench_send`） |

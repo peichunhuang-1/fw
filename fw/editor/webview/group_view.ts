@@ -1,6 +1,6 @@
 // What a tab shows of the graph (§4.3 groups). The graph's tab draws each control-loop group as one node, its
 // blocks folded into it; a group's own tab shows its blocks and the lines between them. The file stays as it is.
-import type { GraphBlock, GraphEdge, GraphPort, GraphView } from "../src/protocol";
+import type { GraphBlock, GraphEdge, GraphPort, GraphView } from "../shared/protocol";
 
 export const LOOP_ID = "loop:";  // a block's name has no colon
 export const isLoopId = (id: string) => id.startsWith(LOOP_ID) && !id.includes("://");

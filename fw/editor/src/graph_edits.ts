@@ -3,7 +3,7 @@
 import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
 import type { Node, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
 import type { RosBinding } from "./manifest";
-import type { Target } from "./protocol";
+import type { FileTap, FileTapKind, Target } from "../shared/protocol";
 
 export type EditResult = { text: string } | { error: string };
 
@@ -447,15 +447,6 @@ export function addEdge(text: string, from: string, to: string): EditResult {
 
 // ---- Taps ----
 
-// A tap as the graph file's taps: writes it (§4.10): ref is what follows its kind, e.g. imu.imu, grid, mission, mission/cmd
-export type FileTapKind = "output" | "resource" | "trace" | "key";
-export interface FileTap {
-  kind: FileTapKind;
-  ref: string;
-  record: boolean;
-  publish: boolean;
-  period: string | null;
-}
 const TAP_KINDS: FileTapKind[] = ["output", "resource", "trace", "key"];
 const scalarString = (v: unknown) => (isScalar(v) && v.value !== null ? String(v.value) : null);
 

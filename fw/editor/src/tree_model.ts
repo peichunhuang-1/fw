@@ -2,11 +2,11 @@
 // Names are never derived here: an unwritten name is shown once fw check has named the node.
 import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 import type { Pair, YAMLMap } from "yaml";
-import type { TreeInfo } from "./check";
-import type { Positions } from "./layout";
+import type { Positions } from "../shared/protocol";
+import type { TreeInfo } from "../shared/tree_info";
 import type { Manifest } from "./manifest";
-import { dataModel, layoutData, readHeader } from "./tree_data";
-import type { BuiltinView, NodeClass, TreeNodePort, TreeNodeView, TreePaletteItem, TreeView } from "./tree_protocol";
+import { dataModel, layoutData, readHeader } from "../shared/tree_data";
+import type { BuiltinView, NodeClass, TreeNodePort, TreeNodeView, TreePaletteItem, TreeView } from "../shared/tree_protocol";
 
 type R = [number, number, number];
 const keyOf = (p: Pair) => (isScalar(p.key) ? String(p.key.value) : "");

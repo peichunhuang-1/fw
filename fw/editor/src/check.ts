@@ -1,39 +1,11 @@
 // fw check --json in a child process, so that a block crashing while it loads stays there (§4.9)
 import * as path from "node:path";
 import { FW_TIMEOUT_MS, lastLine, runFw } from "./fw_process";
-import type { Problem, SimPort, ThreadBudget, WorldResource } from "./protocol";
+import type { Problem, SimPort, ThreadBudget, WorldResource } from "../shared/protocol";
+import type { TreeInfo } from "../shared/tree_info";
 
 // line: from 1; 0 when it has no place in the file
 export type CheckDiagnostic = Problem;
-
-// A tree file as fw check read it (§4.13, K5): the editor takes names and key types from here, never derives them
-export interface TreePortInfo {
-  name: string;
-  type: string;
-  mode?: "latest" | "trigger" | "sync" | "wake";  // inputs
-  line: number;
-  column: number;
-}
-export interface TreeNodeInfo {
-  name: string;
-  kind: string;
-  class: "control" | "decorator" | "leaf" | "subtree";
-  builtin: boolean;
-  parent: number;  // its index in nodes (preorder); -1 for the root
-  line: number;
-  column: number;
-  tree: string;  // a SubTree's file, relative to graphs/
-}
-export interface TreeInfo {
-  path: string;  // relative to graphs/
-  sha256: string;
-  inputs: TreePortInfo[];
-  outputs: TreePortInfo[];
-  resources: TreePortInfo[];
-  blackboard: TreePortInfo[];
-  nodes: TreeNodeInfo[];
-  keys: Record<string, string> | null;  // null: the load-time checks did not run
-}
 
 // The world of a graph with sim: as fw check read its robot.yaml, and the ports of its devices and drivers a binding
 // may name (by block)
