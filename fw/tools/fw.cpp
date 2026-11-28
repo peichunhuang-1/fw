@@ -135,9 +135,9 @@ int usage() {
     std::fprintf(stderr,
                  "usage: fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] -o <file> <lib.so>...\n"
                  "       fw manifest\n"
-                 "       fw check [--json [--stdin | --stdin-files]] [--profile dev|prod] <graph>\n"
+                 "       fw check [--json [--stdin | --stdin-files]] [--profile dev|prod] [--target real|sim] <graph>\n"
                  "       fw check --json [--stdin-files] --tree <tree.yaml>\n"
-                 "       fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod]\n"
+                 "       fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod] [--target real|sim] [--instance <name>]\n"
                  "       fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]   (the simulated world, and whether\n"
                  "                    the graph may run in it; starts nothing)\n"
                  "       fw new <name> [--path <dir>]\n"
@@ -347,8 +347,8 @@ std::optional<fw::GraphFile> checked_graph(const std::string& path, std::optiona
     print_all("error: ", errors);
     if (!errors.empty()) return std::nullopt;
     if (target == fw::Target::sim && !gf.spec.sim) {
-        std::fprintf(stderr, "error: %s: --target sim needs the world the graph connects to (robots: <name>: { kind, "
-                             "path } at its top)\n", path.c_str());
+        std::fprintf(stderr, "error: %s: --target sim: the graph has no sim target (sim:, or a block bound to the world; "
+                             "its robot in robots: <name>: { kind, path })\n", path.c_str());
         return std::nullopt;
     }
     const auto report = checked_targets(gf, target);

@@ -415,6 +415,16 @@ if(BUILD_TESTING)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_scaffold.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_scaffold_scratch ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
   set_tests_properties(fw_scaffold PROPERTIES TIMEOUT 300)
+  # Every command and option fw reads is in its usage and in commands.md, zh and en (refactor plan phase 3);
+  # fw_container's usage too, where it is built
+  set(fw_container_usage "")
+  if(TARGET fw_container)
+    set(fw_container_usage $<TARGET_FILE:fw_container>)
+  endif()
+  add_test(NAME commands_doc
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_commands_doc.py $<TARGET_FILE:fw>
+            ${CMAKE_CURRENT_SOURCE_DIR} ${fw_container_usage})
+  set_tests_properties(commands_doc PROPERTIES TIMEOUT 60)
   add_test(NAME fw_bt
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_bt.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_bt_scratch ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)

@@ -6,17 +6,25 @@
 fw new <name> [--path <dir>]                    creates a project
 fw docs [--path]                                the documentation folder of this fw version
 fw skill [--update]                             the Claude Code skill of this fw version; --update writes it to the project
+fw robots root [<host folder>]                  the robots root, at /robots in the dev container; without a folder, the one set
 fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condition
             [--input p=T[:trigger|latest|sync]] [--output p=T[:device]] [--inout p=T]
             [--resource p=T[:read|write]] [--period <n>ns|us|ms|s] [--class]
             [--emergency p=T] [--watchdog p=<n>ns|us|ms|s]
-fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]]
+fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]] [--to <msg>]
+fw scaffold <Type> --kind adapter --to <msg>    a TypeAdapter for a type the project has: it crosses as <msg>
 fw types [--json]                               the types ports can have
 fw manifest                                     lists every block (JSON)
-fw check [--json] [--profile dev|prod] [--target real|sim] <graph>  checks without running
+fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] -o <file> <lib.so>...
+                                                writes a package's manifest (fw_add_blocks() calls it in the build)
+fw check [--json [--stdin | --stdin-files]] [--profile dev|prod] [--target real|sim] <graph>
+                                                checks without running
+fw check --json [--stdin-files] --tree <tree.yaml>
+                                                checks one tree file
 fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod] [--target real|sim] [--instance <name>]
-fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]
                                                 generates a launch file and runs it
+fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]
+                                                looks at the running simulated world; starts nothing
 fw params set 'config://<file>#/<key>' <value>
 fw params diff | commit | discard [--group <g>] [config://<file>]
 fw data backups data://<file>
@@ -30,18 +38,26 @@ fw rec prune --keep <n> | --older-than <t> [--graph <g>] [--yes]
 fw bt import <file.xml> <dir under graphs/> [--force] [--json]
 fw bt export <tree.yaml> [-o <file.xml>] [--json]
 fw bt trace <file.mcap> [--block <b>] [--at <seconds>] [--json]
-fw_container --graph <file> --box <name> [--autostart] [--profile dev|prod] [--target real|sim] [--instance <name>]
+fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [--profile dev|prod]
+             [--target real|sim] [--instance <name>]
                                                 runs one box on its own
 ```
 
 `--profile` decides how cross-box connections without `link` are carried: `dev` (default) over DDS, `prod` over shared memory ([Fast same-machine connections](../concepts/boxes-ros.md#fast-same-machine-connections)). `fw launch` writes it as the default of the launch file's argument `profile`, which `ros2 launch <file> profile:=dev` can change; `fw check --profile` also lists each cross-box connection's transport under that profile.
 
-`--target` chooses where the graph runs ([Simulation](../concepts/sim.md#running)): `real` (default) on the hardware, `sim` in the simulated world its `sim:` names, with `--instance` naming the robot there when the world has several of its kind. Without `--target`, `fw check` checks the real target and, for a graph with `sim:`, the sim target too, marking what only the sim target finds with `sim target:`. For such a graph `fw launch` writes both as the defaults of the launch file's arguments `target` and `instance`.
+`--target` chooses where the graph runs ([Simulation](../concepts/sim.md#running)): `real` (default) on the hardware, `sim` in the simulated world, driving the robot the graph's `robots:` names. When the world has several robots of its kind, `--instance` names one of them; it overrides the `instance` of the robot's `robots:` entry. A graph has a sim target when it has `sim:` or a block bound to the world. Without `--target`, `fw check` checks the real target and, for a graph with a sim target, the sim target too, marking what only the sim target finds with `sim target:`. For such a graph `fw launch` writes both as the defaults of the launch file's arguments `target` and `instance`.
 
 `fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]` looks at the running simulated world without starting anything: its name, mode, robots and `/clock` (how many a second, and how fast against the wall). Given a graph, it also runs the checks a box runs before it starts: whether the graph may run in this world, which robot it would drive, and whether the world publishes each sensor topic the graph binds and subscribes to each command topic. When there is no world, it says which `ROS_DOMAIN_ID` and RMW it looked with. Exit code 0 when all is well. `--json` is for the editor's world node.
+
+`fw robots root <host folder>` sets the robots root, the host folder that holds every robot repository: it writes a read-only mount of that folder into the project's `.devcontainer/devcontainer.json`, at `/robots` in the dev container, which takes effect after a Rebuild Container. Without a folder it prints the one set ([Simulation](../concepts/sim.md#the-robot-and-the-world)).
 
 `fw docs` prints the folder of the documentation installed with this fw version (`share/fw/docs`; `en/` holds the English pages). The environment variable `FW_DOCS_DIR` overrides it. The Claude Code skill that `fw new` writes (`.claude/skills/fw/SKILL.md`) reads the documentation from there, so it always matches the framework the project builds against.
 
 `fw skill` prints the skill of this fw version; `fw skill --update` writes it to the project's `.claude/skills/fw/SKILL.md`, replacing the version an older fw wrote, and changes nothing when the content is the same. Run it once after upgrading fw. The file is managed by fw, and `--update` overwrites manual changes; put the project's own instructions for Claude Code in `CLAUDE.md`.
 
-`fw scaffold`, `fw types`, `fw skill --update`, `fw params`, `fw data` and `fw rec` accept `--root <project>` to specify the project root; otherwise it is the first folder upward from the current one that contains a `package.xml`. The URI of `fw params diff | commit | discard` can take `#/<path>` to handle only part of a file. Running `fw` or `fw rec` without arguments prints the full usage.
+Options for tools:
+- `fw check --json` is the form the editor reads. `--stdin` reads the graph file's unsaved text from stdin; `--stdin-files` reads `{"graph": <text>, "files": {"trees/nav.tree.yaml": <text>}}`, with unsaved tree files too; `--tree` checks one tree file and its SubTrees only. The file's path is still given: fw finds the project root from it.
+- `fw manifest --package` is what CMake's `fw_add_blocks()` calls in the build, to write a package's manifest.
+- `fw_container --graph-sha256` is written into the launch file by `fw launch`: when the graph file is no longer the one the launch file was made from, the box does not start, so a box added to the graph since then is not silently left out.
+
+`fw scaffold`, `fw types`, `fw skill --update`, `fw robots root`, `fw params`, `fw data` and `fw rec` accept `--root <project>` to specify the project root; otherwise it is the first folder upward from the current one that contains a `package.xml`. The URI of `fw params diff | commit | discard` can take `#/<path>` to handle only part of a file. Running `fw` or `fw rec` without arguments prints the full usage.

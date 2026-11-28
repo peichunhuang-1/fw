@@ -1,6 +1,6 @@
 # Refactor 計畫：一致性、單一來源與可維護性
 
-> 狀態：2026-11-28，branch `feat/sim`。來源是同日的全專案審查。使用者決定：「寫成計畫檔，先從第 0 和第 1 階段開始做」。**第 0、1 階段已完成、驗證並提交**：第 0 階段是 `c97f4e9`，第 1 階段和本計畫在下一個 commit（第 1 階段含使用者對 Q1 的決定：移除舊寫法）。第 2–5 階段尚未開始；第 5 階段等 `feat/sim` 合併後再做。
+> 狀態：2026-11-28，branch `feat/sim`。來源是同日的全專案審查。使用者決定：「寫成計畫檔，先從第 0 和第 1 階段開始做」。**第 0、1 階段已完成、驗證並提交**：第 0 階段是 `c97f4e9`，第 1 階段和本計畫是 `85fe765`（第 1 階段含使用者對 Q1 的決定：移除舊寫法）。**第 3 階段已完成並提交**（§5）。接著做第 2 階段，Q4 併入其中。第 4、5 階段尚未開始；第 5 階段等 `feat/sim` 合併後再做。
 >
 > 審查當時的基準：ctest 175/175，editor unit 152，viewer unit 29，typecheck 無誤；Release 建置有 108 則警告，分布在 18 處。
 >
@@ -158,6 +158,7 @@
 - `/robots` 改成一個常數。
 - 新增 `fw robots root --json`，讓編輯器不再用正規表達式讀 devcontainer.json。
 - editor 與 viewer 共用 agent socket 路徑的 TS 模組。
+- Q4（2026-11-28 併入）：block 的 `robot:` 必須是 `robots:` 裡的名字。行為變更：不是時報錯。
 
 ### 第 3 階段：文件一致（1–1.5 天）
 
@@ -182,10 +183,14 @@
 
 ## 4. 待決（使用者決定）
 
-全部已決定（2026-11-28）：
+已決定（2026-11-28）：
 - **Q1** `sim: { robot, instance }`：**移除**，已併入第 1 階段（§3 1.2）。
 - **Q2** 第 5 階段在 `feat/sim` 合併後再做：同意。
 - **Q3** CI 在有 remote 之後再定：同意。
+- **Q4** block 的 `robot:`（第 3 階段發現，§5）：**要檢查**，併入第 2 階段（使用者：「第2階段一起做」）。
+  - 現況：這個鍵會被讀進來，但沒有任何地方用它或檢查它。
+  - 做法：要求它是 `robots:` 裡的名字，不是就報錯。這是新的錯誤。
+  - 範圍：約 0.25 天，含測試與中英文件。
 
 ## 5. 進度
 
@@ -233,6 +238,52 @@
     - 第 1 階段：32 個檔案、144 個符號、5 條流程，risk medium。流程是 robot.yaml 的讀取（`is_robot_name`）和編輯器的 `dropOldSimKeys`。
   - 還沒驗證的：macOS 與 TSan 建置（框架計畫 0.4），以及真的 Isaac 的 smoke。
   - fw_sim repo 要跟著改的地方見 §6。
+- 2026-11-28 第 3 階段完成並提交：
+  - `usage()`：`fw check` 加上 `--target`；`fw launch` 加上 `--target` 與 `--instance`。
+  - commands.md（中英）：
+    - `fw sim world` 下面那行改成它自己的說明。原本放的是 `fw launch` 的「產生 launch 檔並執行」。
+    - 補上 `fw robots root`、`fw scaffold --kind adapter --to`、`--kind type` 的 `--to`，以及 `fw check` 的 `--stdin`、`--stdin-files`、`--tree`。
+    - 測試另外找到兩處，一併補上：`fw manifest --package`（建置時由 `fw_add_blocks()` 呼叫）與 `fw_container --graph-sha256`。新增「給工具用的選項」一段說明這幾個。
+    - `--target` 一段改成「機器人在 `robots:`」，並寫出什麼時候有 sim target。`--root` 一段加上 `fw robots root`。
+  - graph-file.md（中英）：
+    - 最外層加上 `robots`；`sim` 改成 `{ mode, step_timeout }`。
+    - block 加上 `hardware` 與 `robot`。
+    - 連線加上 `robot://<名稱>/hardware`。
+  - `docs/sim-quickstart.md`（易用性計畫 B2）：改成指令速查。編輯器的操作與規則，指向教學第 12 步、概念頁與參考頁。檔案留在原處，因為 fw_sim 的說明連到它。
+  - 新測試 `commands_doc`（`tests/check_commands_doc.py`）：
+    - 從原始碼找出每個子命令讀的選項與子命令字，拿來比對 usage 與中英 commands.md 的程式碼區塊。usage 是 `fw`、`fw rec`、`fw_container` 不帶參數時印出的內容。
+    - 兩個方向都比：讀的選項都要寫出來，寫出來的選項都要真的讀。
+    - `--root` 可以只寫在共用的說明裡：usage 的 `options: --root <project>`，以及 commands.md 列出指令的那一段。
+    - main() 多了指令，或多了讀選項的函式，而測試的表沒有列出時，也會失敗。
+    - 測試本身的驗證：
+      - 拿改之前的檔案跑，得到 23 個失敗。審查列出的每一處都在裡面，另外還有上面那兩處。
+      - 12 種故意弄壞的變體也都失敗。
+      - 它看不出描述放錯行（`fw sim world` 那一處）。那一處是手動改的。
+  - 順手改的：
+    - 「沒有 sim target」的訊息有三處：`fw check` / `fw launch --target sim`、`fw_container`、sim target 的展開。原本叫人加 `robots:`，但只有 `robots:`、沒有 `sim:` 也沒有綁定的圖，一樣沒有 sim target。現在三處都寫出 sim target 的條件，和 `fw sim world` 的訊息一致。
+    - `concepts/sim.md`（中英）：同一頁裡，robot 根目錄的資料夾一處寫 `/robots/<kind>`，一處寫 `/robots/<name>`。統一成 `/robots/<kind>`（審查 1.2 的用詞不一致）。協定文件從 robot.yaml 的角度寫 `/robots/<name>`，不用改，兩者是同一個值。
+    - `isaac_smoke.sh` 開頭的用法補上 s6、s7。
+  - 行為變更：只有上面三則訊息的文字。
+  - 發現但沒有做：
+    - block 的 `robot:` 是 D10 為多台機器人預留的鍵。它會被讀進來，但沒有任何地方用它或檢查它，所以寫錯名字也不會報錯。
+    - 建議：檢查它是不是 `robots:` 裡的名字。這是新的錯誤，屬於行為變更，列為 §4 的 Q4。使用者決定併入第 2 階段。
+    - graph-file.md 照 D10 寫了它，並說明目前不必寫。
+  - 驗證（R3）：
+    - `test_all.sh` 全過：`-Werror` 建置無警告，ctest 176/176（多了 `commands_doc`），editor unit 152，viewer unit 29。
+    - 這個階段沒有動到編輯器讀的 JSON，也沒有動編輯器本身，所以沒有跑 e2e。
+    - `commands_doc` 在 docker 裡是用真的 `fw` 與 `fw_container` 執行檔跑的。
+  - 規則檢查：
+    - R1：行為變更只有三則訊息的文字，列在上面。中英文件都已改。
+    - R2：`fw check --json`、`fw sim world --json`、launch 檔與 `/fw_sim/*` 都沒有動。
+    - R3：見上。
+    - R4：選項只有程式一個出處；usage 與 commands.md 都由 `commands_doc` 和程式比對。
+    - R5：動到的函式有 `usage`、`checked_graph`、`fw_container` 的 `main`、`Expander::run`。
+      - impact 的結果：前三個是同名符號造成的 CRITICAL，`Expander::run` 是 UNKNOWN。
+      - 以 grep 確認實際的呼叫者：`usage()` 只在 fw.cpp 內、出錯時印出，沒有測試或編輯器讀它；`checked_graph` 只有 `check` 與 `launch` 呼叫；`Expander::run` 只有 `expand_target` 呼叫。改的都只是字串。
+    - R6：沒有改設計規則。block 的 `robot:` 要不要檢查是新規則，列為 Q4。
+  - detect-changes（`--scope all`，先 `analyze --index-only`）：
+    - 結果：15 個檔案、24 個符號（大多是文件的章節）、553 條流程，risk critical。
+    - 每條流程都標成 `run` 變了。這是因為 `Expander::run` 和專案裡其他同名的 `run` 混在一起；它實際上只改了一句訊息。
 
 ## 6. 其他 repo 要跟著改
 
@@ -253,3 +304,5 @@
   - 這裡要註明 fw 那邊的寫法已經改了。
 
 協定（`/fw_sim/*`）與 robot.yaml 的格式都沒有變，fw_sim 的程式不用改，只有上面的文字要改。
+
+2026-11-28 照使用者的要求，在 fw_sim repo 放了一份給 fw_sim 那邊看的同一份清單：`docs/plans/2026-11-28-plan-fw-robots.md`。內容有 fw 改了什麼、要改的四處各要改成什麼、不用改的部分，以及改完怎麼確認。只加了這個檔案，沒有提交，也沒有改 fw_sim 的其他檔案。fw_sim 改完後，在上面的清單打勾。

@@ -16,7 +16,8 @@ Unknown keys are always errors. Times must have a unit (`ns`, `us`, `ms`, `s`, `
 | `mode` | | `service` (default; keeps running) or `job` (exits when the data ends) |
 | `use_sim_time` | | Uses simulated time; required with an mcap driver |
 | `cores` | | The number of cores of the target machine, for checking thread budgets; this machine's when not set |
-| `sim` | | The simulated world the graph can run in: `{ robot, instance, mode, step_timeout }`; `robot` (a `robot.yaml` or its folder, relative to the graph file) is required ([Simulation](../concepts/sim.md#the-robot-and-the-world)) |
+| `robots` | | The graph's robot, shared by both targets: `{ name: { kind, path, instance } }`. `kind` (the `name:` of the robot's `robot.yaml`) is required; `path` is its folder or its `robot.yaml`, relative to the graph file; `instance` is the world's instance under the sim target. Names, `kind` and `instance` use only `a-z`, `0-9` and `_`. A graph has one robot for now ([Simulation](../concepts/sim.md#the-robot-and-the-world)) |
+| `sim` | | The simulated world's settings: `{ mode, step_timeout }` ([Simulation](../concepts/sim.md#the-robot-and-the-world)). A graph has a sim target when it has `sim:` or a block bound to the world. The old keys `robot` and `instance` are errors: the robot is written in `robots:` |
 | `groups` | | Control-loop groups: `{ name: { period, blocks, jitter_warn, rt_priority, cpu } }`; `period` and `blocks` are required, `jitter_warn` is 10% by default ([Control loops](../concepts/control-loop.md#group)) |
 
 **Boxes (`boxes.<name>`)**. Names consist of letters, digits and underscores, start with a letter, and must not be `tap`.
@@ -50,6 +51,8 @@ Unknown keys are always errors. Times must have a unit (`ns`, `us`, `ms`, `s`, `
 | `period` | A device that reads, outside a group | How often it reads, instead of its registered `PERIOD` ([Devices](../concepts/device.md#devices)) |
 | `sim` | Devices and drivers | `{ port: resource }`: under the sim target the block is replaced by a bridge, each port bound to a resource of the robot; every output and written input must be bound ([Simulation](../concepts/sim.md#binding-blocks-to-the-world)) |
 | `targets` | | `[real]` or `[sim]`: the block exists only under that target; under the other it is removed with its connections |
+| `hardware` | Blocks with an `FW_HARDWARE` input | `{ field: entry }`: which `hardware:` entry of the robot's `robot.yaml` a field of the struct takes; a field not written takes the entry of its own name ([The robot's hardware](../concepts/sim.md#the-robots-hardware)) |
+| `robot` | Blocks with `sim` or `hardware` | Which robot (its name in `robots:`) the block's `sim:` and `hardware:` belong to, kept for several robots later; a graph has one robot for now, so it need not be written |
 | `restart_backoff`, `max_restarts`, `restart_window` | `on_error: restart` | As for boxes; `restart_backoff` is required |
 | `topics` | ROS boundary, mcap driver | [ROS topics](../concepts/boxes-ros.md#ros-topics), [Replay](../concepts/recording.md#replay) |
 | `service` | ROS service | [ROS services and TF](../concepts/boxes-ros.md#ros-services-and-tf) |
@@ -95,6 +98,7 @@ edges:
   - a.out -> [b.in, c.in]               # one output to several inputs
   - config://x.yaml -> b.params         # parameters
   - config://x.yaml#/part -> b.params   # part of a file
+  - robot://rover/hardware -> b.hw      # the robot's hardware: read-only, only to an FW_HARDWARE port
   - vocab://w.txt -> b.words            # a plugin's output
   - map://s.bin:snapshot -> b.map       # a plugin with several outputs
   - a.out -> out://x.mcap               # writing a file

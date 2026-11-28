@@ -392,8 +392,8 @@ int main(int argc, char** argv) {
     rclcpp::NodeOptions options;
     if (target == fw::Target::sim) {  // sim-protocol.md: the world's time, and the robot's namespace
         if (!spec.sim) {
-            std::fprintf(stderr, "error: %s: --target sim needs the world the graph connects to (robots: <name>: { kind, "
-                                 "path } at its top)\n", graph_path.c_str());
+            std::fprintf(stderr, "error: %s: --target sim: the graph has no sim target (sim:, or a block bound to the "
+                                 "world; its robot in robots: <name>: { kind, path })\n", graph_path.c_str());
             rclcpp::shutdown();
             return 1;
         }

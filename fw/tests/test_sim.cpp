@@ -597,7 +597,7 @@ TEST_CASE(binding_checks) {
         auto g = drive(true);
         g.sim.reset();
         g.block("bus").sim.clear();
-        CHECK(has(errors(g), "the sim target needs the world the graph connects to"));
+        CHECK(has(errors(g), "the graph has no sim target: sim:, or a block bound to the world"));
     }
     {
         fw::GraphSpec g;  // a driver left as it is: a warning

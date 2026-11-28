@@ -73,8 +73,8 @@ public:
         if (!g_.sim) {
             for (const auto& b : g_.blocks)
                 if (!b.sim.empty()) return;  // the graph file reported it
-            report_.error({}, "the sim target needs the world the graph connects to: the graph's robot, robots: <name>: "
-                              "{ kind, path } at the top of the graph file (the editor's Add robot…)");
+            report_.error({}, "the graph has no sim target: sim:, or a block bound to the world, with its robot in "
+                              "robots: <name>: { kind, path } (the editor's Add robot…)");
             return;
         }
         if (!g_.sim_robot()) {  // a graph file says so when it is read; a graph made in code may not have one
