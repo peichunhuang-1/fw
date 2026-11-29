@@ -27,8 +27,9 @@
 //   fw scaffold <Type> --kind adapter --to <msg> [--root <project>]
 //       A rclcpp::TypeAdapter between a type of the project and a .msg (§4.5, plan isaac-sim D4):
 //       types/<name>_ros.hpp, its two conversions to fill in, each with the fields of both sides as comments. The
-//       type's own header is not changed: what to change in it by hand (an include and FW_REGISTER_TYPE's third
-//       argument) is printed.
+//       type's own header includes it, and its FW_REGISTER_TYPE gets the message as the third argument, when that
+//       registration starts a line and ends on it (as --kind type writes it); otherwise what to change there by hand
+//       is printed.
 //
 //   fw new <name> [--path <dir>]
 //       A new project (§5 project structure): an ament_cmake package with fw_add_blocks(), the fixed folders,
@@ -1273,8 +1274,8 @@ std::string types_json(const std::vector<TypeRow>& rows, const std::vector<std::
 }
 
 // What the headers under params/ and types/ declare and no built block uses yet (so no manifest has it): the first
-// argument of a FW_PARAMS or FW_REGISTER_TYPE that starts a line, as it is written. Read from the text: one declared
-// elsewhere, or through a macro of the project's own, is not seen and is typed by hand as before.
+// argument of a FW_PARAMS, FW_HARDWARE or FW_REGISTER_TYPE that starts a line, as it is written. Read from the text:
+// one declared elsewhere, or through a macro of the project's own, is not seen and is typed by hand as before.
 template <typename Add>
 void declared_types(const std::string& root, const std::string& own, Add&& add) {
     if (root.empty()) return;
@@ -1287,7 +1288,8 @@ void declared_types(const std::string& root, const std::string& own, Add&& add) 
         for (const auto& file : files) {
             std::ifstream in(file);
             for (std::string line; std::getline(in, line);) {
-                const bool params = line.rfind("FW_PARAMS(", 0) == 0;
+                // A robot's hardware (FW_HARDWARE, plan isaac-sim D10) is named as parameters are: by its C++ name
+                const bool params = line.rfind("FW_PARAMS(", 0) == 0 || line.rfind("FW_HARDWARE(", 0) == 0;
                 if (!params && line.rfind("FW_REGISTER_TYPE(", 0) != 0) continue;
                 const auto open = line.find('('), end = line.find_first_of(",)", open);
                 if (end == std::string::npos) continue;
@@ -1297,7 +1299,7 @@ void declared_types(const std::string& root, const std::string& own, Add&& add) 
                     return v;
                 };
                 const std::string cpp = trimmed(line.substr(open + 1, end - open - 1));
-                std::string id = cpp, wire;  // FW_PARAMS: the C++ name is the ID
+                std::string id = cpp, wire;  // FW_PARAMS, FW_HARDWARE: the C++ name is the ID
                 if (!params) {
                     const auto q1 = line.find('"', end), q2 = q1 == std::string::npos ? q1 : line.find('"', q1 + 1);
                     if (line[end] != ',' || q2 == std::string::npos) continue;
@@ -2177,6 +2179,75 @@ void adapter_build_needs(const std::string& root, const AdapterMsg& m) {
     for (const auto& x : needs.left) std::printf("fw scaffold: %s\n", x.c_str());
 }
 
+// The type's registration, for its new adapter (plan sim-usability A5): in its header, the one
+// FW_REGISTER_TYPE(<type>, "<id>") that starts a line and ends on it, as fw scaffold --kind type writes it, gets the
+// message as its third argument, and the adapter's include goes on the line before (FW_REGISTER_TYPE is at the file's
+// top level, after the struct, so the include is too). The header in another form (the registration folded over lines,
+// written twice, not there) is left as it was: false, and what to do is said instead. So is one that cannot be written.
+bool register_adapter(const fs::path& header, const std::string& cpp, const std::string& id, const std::string& include,
+                      const std::string& msg_cpp) {
+    std::string text;
+    {
+        std::ifstream in(header, std::ios::binary);
+        if (!in) return false;
+        std::stringstream ss;
+        ss << in.rdbuf();
+        text = ss.str();
+    }
+    auto bare = [](std::string v) {
+        v = trimmed_text(v);
+        if (v.rfind("::", 0) == 0) v.erase(0, 2);
+        return v;
+    };
+    const std::string head = "FW_REGISTER_TYPE(";
+    std::size_t line_at = 0, close_at = 0;  // the registration's line, and its ')'
+    int found = 0;
+    bool included = false, crlf = false;
+    for (std::size_t start = 0; start < text.size();) {
+        const std::size_t end = std::min(text.find('\n', start), text.size());
+        std::string line = text.substr(start, end - start);
+        const bool cr = !line.empty() && line.back() == '\r';
+        if (cr) line.pop_back();
+        if (trimmed_text(line) == include) included = true;
+        const auto comma = line.rfind(head, 0) == 0 ? line.find(',', head.size()) : std::string::npos;
+        const auto q1 = comma == std::string::npos ? comma : line.find('"', comma);
+        const auto q2 = q1 == std::string::npos ? q1 : line.find('"', q1 + 1);
+        const auto shut = q2 == std::string::npos ? q2 : line.find_first_not_of(" \t", q2 + 1);
+        if (shut != std::string::npos && line[shut] == ')' && trimmed_text(line.substr(comma + 1, q1 - comma - 1)).empty() &&
+            bare(line.substr(head.size(), comma - head.size())) == bare(cpp) && line.substr(q1 + 1, q2 - q1 - 1) == id) {
+            std::string rest = trimmed_text(line.substr(shut + 1));
+            if (!rest.empty() && rest[0] == ';') rest = trimmed_text(rest.substr(1));
+            if (rest.empty() || rest.rfind("//", 0) == 0) {
+                ++found;
+                line_at = start;
+                close_at = start + shut;
+                crlf = cr;
+            }
+        }
+        start = end + 1;
+    }
+    if (found != 1) return false;
+    text.insert(close_at, ", " + msg_cpp);
+    if (!included) text.insert(line_at, include + (crlf ? "\r\n" : "\n"));
+    // Written beside it and moved over it, so that a failed write leaves the header as it was
+    const fs::path next = header.string() + ".fw-scaffold";
+    std::error_code ignored, moved;
+    {
+        std::ofstream out(next, std::ios::binary | std::ios::trunc);
+        out << text;
+        if (!out.flush()) {
+            fs::remove(next, ignored);
+            return false;
+        }
+    }
+    const auto perms = fs::status(header, ignored).permissions();
+    if (perms != fs::perms::unknown) fs::permissions(next, perms, ignored);
+    fs::rename(next, header, moved);
+    if (!moved) return true;
+    fs::remove(next, ignored);
+    return false;
+}
+
 // The .msg of --to, or why not
 std::optional<AdapterMsg> adapter_target(const std::string& to, std::vector<std::string>& fields) {
     const auto m = adapter_msg(to);
@@ -2263,10 +2334,15 @@ int scaffold_adapter(int argc, char** argv) {
         return 1;
     }
     std::printf("fw scaffold: wrote %s\n", file.string().c_str());
-    std::printf("fw scaffold: by hand, in %s: include it after the struct and give its FW_REGISTER_TYPE the message:\n"
-                "    #include \"%s\"\n"
-                "    FW_REGISTER_TYPE(%s, \"%s\", %s)\n",
-                row->header.c_str(), rel.c_str(), row->cpp.c_str(), row->id.c_str(), m->cpp().c_str());
+    const std::string include = "#include \"" + rel + "\"";
+    const std::string registration = "FW_REGISTER_TYPE(" + row->cpp + ", \"" + row->id + "\", " + m->cpp() + ")";
+    if (register_adapter(fs::path(root) / row->header, row->cpp, row->id, include, m->cpp()))
+        std::printf("fw scaffold: %s includes it now, before its FW_REGISTER_TYPE, which names the message:\n    %s\n    %s\n",
+                    row->header.c_str(), include.c_str(), registration.c_str());
+    else
+        std::printf("fw scaffold: by hand, in %s: include it before the type's FW_REGISTER_TYPE, at the file's top level "
+                    "(after its namespace closes), and give that the message:\n    %s\n    %s\n",
+                    row->header.c_str(), include.c_str(), registration.c_str());
     adapter_build_needs(root, *m);
     return 0;
 }

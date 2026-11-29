@@ -1171,19 +1171,23 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   // A block only in the world, from one of the robot's resources (ground truth, say): one output bound to it
-  // A binding refused for a missing TypeAdapter (plan isaac-sim D4, D9): fw scaffold --kind adapter writes it; what is
-  // left to do by hand in the type's header (an include, FW_REGISTER_TYPE's third argument) is said, with the header open
+  // A binding refused for a missing TypeAdapter (plan isaac-sim D4, D9): fw scaffold --kind adapter writes it, and
+  // registers it in the type's header (plan sim-usability A5); a header it cannot change is opened beside it, with what
+  // to change there by hand (an include, FW_REGISTER_TYPE's third argument)
   async writeAdapter(portType: string, msg: string) {
     const out = await this.runFwHere(["scaffold", portType, "--kind", "adapter", "--to", msg], "The TypeAdapter was not written");
     const file = out?.match(/^fw scaffold: wrote (.+)$/m)?.[1];
     if (!file) return;
+    const registered = out!.match(/^fw scaffold: (.+?) includes it now/m)?.[1];
     const header = out!.match(/^fw scaffold: by hand, in (.+?): /m)?.[1];
     const lines = [...out!.matchAll(/^ {4}(.+)$/gm)].map((x) => x[1]);
     if (header) await this.openFile(path.join(projectRoot(this.doc.uri.fsPath), header));
     await this.openFile(file);
     const added = scaffoldAdded(out!);
-    this.tell(`Fill in its two conversions${header ? `; in ${header}, after the struct: ${lines.join("  and  ")}` : ""}.` +
-      (added.length > 0 ? ` ${added.join("; ")}.` : "") + ` Build, and ${portType} binds to ${msg}.`);
+    const where = header ? `; in ${header}, before its FW_REGISTER_TYPE (after the namespace closes): ${lines.join("  and  ")}`
+      : registered ? ` (${registered} includes it and registers ${portType} with ${msg})` : "";
+    this.tell(`Fill in its two conversions${where}.` + (added.length > 0 ? ` ${added.join("; ")}.` : "") +
+      ` Build, then draw the binding again: ${portType} crosses as ${msg} then.`);
   }
 
   private async newSimBlock(resource: string, at: { x: number; y: number; box: string | null }) {
