@@ -41,9 +41,9 @@ const FIT_GROUP = { maxZoom: 1, padding: 0.25 };  // a group's tab: its pins' na
 
 // focus: a group's tab, which shows its blocks; else the graph's, with each group folded into one node (§4.3 groups)
 export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problems, budget, fitNonce, run, live, params, forgetParamsResult, target }: { params: ParamsState; forgetParamsResult: () => void; graph: GraphView; focus: string | null; exposed: Record<string, string[]>; routes: Routes; problems: Problem[]; budget: ThreadBudget | null; fitNonce: number; run: RunView | null; live: Live; target: Target }) {
-  const graph = useMemo(() => (focus === null ? foldGroups(full, exposed) : groupOnly(full, focus)!), [full, focus, exposed]);
+  const graph = useMemo(() => (focus === null ? foldGroups(full, exposed, target) : groupOnly(full, focus)!), [full, focus, exposed, target]);
   // In a group's tab, the ports its node shows: on the outline's sides, a line to each from its port
-  const pins = useMemo(() => (focus === null ? null : groupPins(full, focus, exposed)), [full, focus, exposed]);
+  const pins = useMemo(() => (focus === null ? null : groupPins(full, focus, exposed, target)), [full, focus, exposed, target]);
   const pinEdges = useMemo(() => (focus === null || !pins ? [] : toPinEdges(focus, pins)), [focus, pins]);
   const bindEdges = useMemo(() => (focus === null ? toBindingEdges(full, graph, target) : []), [full, graph, target, focus]);
   // The last layout's lines: each stands while its two ends are where they were (keptRoute), a folded group's too
@@ -100,6 +100,8 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
   const refit = useRef(false);
   const graphRef = useRef(graph);
   graphRef.current = graph;
+  const fullRef = useRef(full);  // a binding names a folded group's block (wireProblem)
+  fullRef.current = full;
   const lastFit = useRef(fitNonce);
   if (lastFit.current !== fitNonce) {
     lastFit.current = fitNonce;
@@ -174,7 +176,7 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
     return () => clearTimeout(timer);
   }, [held]);
 
-  const isValidConnection = useCallback((c: Edge | Connection) => wireProblem(graphRef.current, c) === null, []);
+  const isValidConnection = useCallback((c: Edge | Connection) => wireProblem(fullRef.current, graphRef.current, c) === null, []);
 
   // The document changes, and the nodes and edges follow it; the canvas never removes anything by itself
   const onBeforeDelete: OnBeforeDelete<ShownNode, Edge> = async ({ nodes: gone, edges: all }) => {
@@ -403,7 +405,7 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
           }
           if (state.isValid !== false || !state.toHandle || !state.fromHandle) return;
           const [src, dst] = state.fromHandle.type === "source" ? [state.fromHandle, state.toHandle] : [state.toHandle, state.fromHandle];
-          setHeld(heldOf(graphRef.current, { source: src.nodeId, sourceHandle: src.id ?? null, target: dst.nodeId, targetHandle: dst.id ?? null }));
+          setHeld(heldOf(fullRef.current, graphRef.current, { source: src.nodeId, sourceHandle: src.id ?? null, target: dst.nodeId, targetHandle: dst.id ?? null }));
         }}
         onNodeDrag={(event, _, dragged) => {
           const t = dropTarget(event as unknown as MouseEvent, dragged);
@@ -500,7 +502,7 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
           {onlyResource && <ResourceDetails resource={onlyResource} />}
           {(onlyGroup ?? onlyLoop) && <GroupDetails group={(onlyGroup ?? onlyLoop)!} />}
         </Panel>
-        <WireHint held={held} done={() => setHeld(null)} />
+        <WireHint full={full} held={held} done={() => setHeld(null)} />
         {edgeText && <EdgeHint at={hintAt} lines={edgeText} />}
       </ReactFlow>
     </LiveContext.Provider>

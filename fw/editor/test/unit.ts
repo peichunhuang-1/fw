@@ -23,7 +23,7 @@ import { AgentClient } from "../src/agent_client";
 import { agentSocketPath } from "../../shared/agent_socket";
 import { readRobotsRoot, ROBOTS_ROOT } from "../src/robots_root";
 import type { BoxInfo } from "../src/agent_client";
-import type { CrashRecord } from "../shared/protocol";
+import type { CrashRecord, GraphView, SimPort } from "../shared/protocol";
 import { edgesInFocus, focusOf } from "../webview/edge_focus";
 import type { EdgeFocus } from "../webview/edge_focus";
 import { addSample, blockLive, dropsOf, edgeLive, edgeText, healthOf, NO_LIVE, removeBox, settleAsked, tapOf } from "../shared/live_stats";
@@ -37,6 +37,7 @@ import { keptRoute, orthoRoute, routeAll, STUB } from "../webview/ortho_route";
 import type { Point, Rect } from "../webview/ortho_route";
 import { autoLayout } from "../webview/elk_layout";
 import { foldGroups, groupOnly, groupPins, placePins, unfoldIds, unfoldMoves } from "../webview/group_view";
+import { heldOf, wireProblem } from "../webview/graph/layout";
 import { bezel, clampScale, flatness, jellyAtRest, jellyMatrix, jellyStep, jellyTarget, JELLY_MAX, lensOffset, lensShown, lensZoom, READ_ZOOM, SCALE_MAX, SCALE_MIN, shownZoom, SHOWN_BELOW } from "../webview/lens_math";
 import type { InternalNode } from "@xyflow/react";
 import { readManifest, rosNeeds } from "../src/manifest";
@@ -2399,6 +2400,50 @@ test("sim: a binding refused for a missing TypeAdapter offers to write it, and o
   assert.equal(missingAdapter(g, "wheels", "speeds", "joints"), null);  // it binds
   assert.equal(missingAdapter(g, "wheels", "speeds", "wheels"), null);  // the direction is wrong
   assert.equal(missingAdapter(g, "plan", "out", "imu"), null);
+});
+
+test("sim: a group's device shows on the group's node what the world binds, so that it is bound, and drawn, there", () => {
+  const port = (name: string, role: "input" | "output", type: string) => ({ name, role, type, trigger: null, generic: false, unknown: false });
+  const bindable = (p: string, dir: "output" | "input", type: string): SimPort => ({ port: p, dir, type, wire: "", cpp: type.replace("/", "::") });
+  const block = (id: string, kind: string, inputs: [string, string][], outputs: [string, string][], simPorts: SimPort[] | null, y: number) => ({
+    id, label: id, box: "drive", kind, type: id, missing: false, handlers: [], threads: 1, reentrant: false, onError: null,
+    restartBackoff: null, canRestart: true, actuator: false, watchdogs: [], actuate: null, sim: {}, targets: null, simPorts, x: 0, y,
+    inputs: inputs.map(([n, t]) => port(n, "input", t)), outputs: outputs.map(([n, t]) => port(n, "output", t)),
+  });
+  const graph: GraphView = {
+    boxes: ["drive"], resources: [], uris: [],
+    blocks: [block("wheels", "device", [["cmd", "ekf_nav/MotorCommand"]], [["speeds", "ekf_nav/WheelSpeeds"]],
+                   [bindable("speeds", "output", "ekf_nav/WheelSpeeds"), bindable("cmd", "input", "ekf_nav/MotorCommand")], 0),
+             block("speed", "algorithm", [["speeds", "ekf_nav/WheelSpeeds"]], [["cmd", "ekf_nav/WheelSpeeds"]], null, 100)],
+    edges: [{ id: "wheels.speeds -> speed.speeds", from: "wheels.speeds", to: "speed.speeds", source: "wheels", sourcePort: "speeds",
+              target: "speed", targetPort: "speeds", crossesBoxes: false }],
+    groups: [{ id: "drive_loop", period: "10ms", blocks: ["wheels", "speed"], jitterWarn: null, rtPriority: null, cpu: null }],
+    world: { id: WORLD_ID, robot: "/r/rover/robot.yaml", name: "rover", instance: null, mode: "realtime", resources: SIM.resources,
+             robotName: "rover", inRobots: true, none: false, hardware: null, x: 0, y: 0 },
+  };
+  const loop = (g: GraphView) => g.blocks.find((b) => b.id === "loop:drive_loop")!;
+  // Under real, what only joins its blocks stays in its tab
+  assert.deepEqual([loop(foldGroups(graph)).inputs, loop(foldGroups(graph)).outputs], [[], []]);
+  // Under sim, each port of its device that the world binds is on its node, and cannot be hidden
+  const sim = loop(foldGroups(graph, {}, "sim"));
+  assert.deepEqual([sim.inputs.map((p) => p.name), sim.outputs.map((p) => p.name)], [["wheels.cmd"], ["wheels.speeds"]]);
+  const pins = groupPins(graph, "drive_loop", {}, "sim");
+  assert.deepEqual([...pins.inputs, ...pins.outputs].map((p) => [p.port.name, p.locked, p.world]), [["wheels.cmd", true, true], ["wheels.speeds", true, true]]);
+  // One joined to outside the group too is locked for that line: its hint says so
+  const joined = { ...graph, edges: [...graph.edges, { id: "wheels.speeds -> x.in", from: "wheels.speeds", to: "x.in", source: "wheels", sourcePort: "speeds",
+                                                       target: "x", targetPort: "in", crossesBoxes: false }] };
+  assert.deepEqual(groupPins(joined, "drive_loop", {}, "sim").outputs.map((p) => [p.port.name, p.locked, p.world]), [["wheels.speeds", true, undefined]]);
+  // From that pin to the world: a type with no .msg form yet is refused, and its TypeAdapter offered
+  assert.match(bindProblem(graph, "loop:drive_loop", "wheels.speeds", "joints") ?? "", /^wheels\.speeds is ekf_nav\/WheelSpeeds, which has no \.msg form/);
+  assert.deepEqual(missingAdapter(graph, "loop:drive_loop", "wheels.speeds", "joints"), { portType: "ekf_nav/WheelSpeeds", msg: "sensor_msgs/msg/JointState" });
+  assert.deepEqual(missingAdapter(graph, "loop:drive_loop", "wheels.cmd", "wheels"), { portType: "ekf_nav/MotorCommand", msg: "sensor_msgs/msg/JointState" });
+  // as the canvas asks, which shows the group as its node, not its blocks: refused there too, with the same why and offer
+  const shown = foldGroups(graph, {}, "sim");
+  const fromPin = { source: "loop:drive_loop", sourceHandle: "wheels.speeds", target: WORLD_ID, targetHandle: "joints" };
+  assert.match(wireProblem(graph, shown, fromPin) ?? "", /^wheels\.speeds is ekf_nav\/WheelSpeeds, which has no \.msg form/);
+  assert.deepEqual(heldOf(graph, shown, fromPin)?.adapter, { portType: "ekf_nav/WheelSpeeds", msg: "sensor_msgs/msg/JointState" });
+  assert.deepEqual(heldOf(graph, shown, { source: WORLD_ID, sourceHandle: "wheels", target: "loop:drive_loop", targetHandle: "wheels.cmd" })?.adapter,
+                   { portType: "ekf_nav/MotorCommand", msg: "sensor_msgs/msg/JointState" });
 });
 
 test("sim: a block's targets, from the toggle on the block: real only, sim only, both again", () => {

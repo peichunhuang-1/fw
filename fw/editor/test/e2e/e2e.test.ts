@@ -376,6 +376,51 @@ suite("the simulated world on the canvas", () => {
     assert.equal(await session.probe({ action: "text", selector: "#run" }), "Run · real");
   });
 
+  // A device in a group (plan isaac-sim D9, 2026-11-29): the graph's tab folds the group into one node and a group's tab
+  // has no robot node, so under Sim the node shows what of its device the world binds; from there it is bound, and drawn
+  test("a group's device: its ports on the group's node under Sim, bound from there", async () => {
+    const { uri, session } = await open(SIM_GRAPH + "groups:\n  loop: { period: 10ms, blocks: [wheels, act] }\n");
+    const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
+    const pin = (port: string) => `.react-flow__node[data-id="loop:loop"] [data-port="wheels.${port}"] .react-flow__handle`;
+    // Real: act.out -> wheels.cmd is inside the group, so the node shows neither
+    await until("the group's node", () => count(session, '.react-flow__node[data-id="loop:loop"]'), (n) => n === 1);
+    await until("its blocks' ports known", () => count(session, '.react-flow__node[data-id="imu"] [data-port="imu.imu"]'), (n) => n === 1);
+    assert.deepEqual([await count(session, pin("speeds")), await count(session, pin("cmd"))], [0, 0]);
+    await until("the sim target", async () => {
+      await vscode.commands.executeCommand("fw.targetSim");
+      return count(session, ".world");
+    }, (n) => n > 0);
+    await until("the world's resources", () => count(session, ".world .world-row"), (n) => n === 4);
+    // Sim: both, and they cannot be hidden
+    await until("its device's pins", async () => [await count(session, pin("speeds")), await count(session, pin("cmd"))], (v) => v[0] === 1 && v[1] === 1);
+    // To a sensor of another type: refused from the node as from the block, with why (the rules read the group's block)
+    const before = doc();
+    await session.probe({ action: "drag", from: pin("speeds"), to: '[data-resource="imu"] .react-flow__handle' });
+    const hint = await until("why not", () => session.probe({ action: "text", selector: ".wire-hint" }), (t) => typeof t === "string" && t.length > 0);
+    assert.match(String(hint), /^wheels\.speeds is sensor_msgs\/msg\/JointState, and imu is sensor_msgs\/msg\/Imu/);
+    assert.equal(doc(), before);
+    // and on a canvas made narrower while it shows (another editor beside it), it wraps to stay within the sides
+    const width = async () => ((await session.probe({ action: "rect", selector: ".react-flow" })) as { width: number }).width;
+    const wide = await width();
+    const beside = path.join(root, "robots", "rover", "robot.yaml");
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(beside), { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true });
+    const narrow = await until("a narrower canvas", width, (w) => w < wide * 0.6);
+    const [hintAt, canvasAt] = [await session.probe({ action: "rect", selector: ".wire-hint" }), await session.probe({ action: "rect", selector: ".react-flow" })];
+    assert.equal(await session.probe({ action: "onCanvas", selector: ".wire-hint" }), true,
+                 `the why within the canvas (${wide} wide before): ${JSON.stringify(hintAt)} on ${JSON.stringify(canvasAt)}`);
+    const tab = vscode.window.tabGroups.all.flatMap((g) => g.tabs).find((x) => x.input instanceof vscode.TabInputText && x.input.uri.fsPath === beside);
+    await vscode.window.tabGroups.close(tab!);
+    await until("the canvas as wide again", width, (w) => w > narrow * 1.4);
+    // From the node to the world: the binding is written, and its line drawn from the node
+    await session.probe({ action: "drag", from: pin("speeds"), to: '[data-resource="joints"] .react-flow__handle' });
+    await until("the binding in the file", doc, (t) => t.includes("wheels: { device: WheelJs, sim: { speeds: joints } }"));
+    await until("its line, beside the imu's", () => count(session, ".react-flow__edge.edge-sim"), (n) => n === 2);
+    // Real again: the pins go, the binding stays in the file
+    await session.probe({ action: "click", selector: "#target-switch-real" });
+    await until("the pins gone", async () => [await count(session, pin("speeds")), await count(session, pin("cmd"))], (v) => v[0] === 0 && v[1] === 0);
+    assert.ok(doc().includes("sim: { speeds: joints }"));
+  });
+
   // The robot's hardware (plan isaac-sim D10): the robot node in the real target, its one hardware port dragged to a
   // FW_HARDWARE input, a line to another input refused with why, and Add robot… from the robots root
   test("the robot's hardware: a line from its port, one refused, and Add robot", async () => {

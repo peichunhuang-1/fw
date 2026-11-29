@@ -139,7 +139,11 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .react-flow__edge.selected .react-flow__edge-path { stroke: var(--vscode-focusBorder); }
 .react-flow__node.selected > .block,
 .react-flow__node.selected > .uri { border-color: var(--vscode-focusBorder); }
-.wire-hint { white-space: nowrap; }
+/* Why a line was refused, under the canvas: in its middle and within its sides, a long one wrapped at about 100
+   characters to a line. The panel spans the canvas, less React Flow's margin, and lets the mouse through where the
+   hint is not. */
+.react-flow__panel.bottom.center.hint-panel { left: 0; right: 0; transform: none; display: flex; justify-content: center; pointer-events: none; }
+.wire-hint { max-width: min(100%, 100ch); box-sizing: border-box; overflow-wrap: anywhere; pointer-events: auto; }
 .wire-hint #write-adapter { margin-left: 10px; font-family: var(--vscode-font-family); }
 
 /* Boxes: only the title takes the mouse, so the canvas pans through the rest */

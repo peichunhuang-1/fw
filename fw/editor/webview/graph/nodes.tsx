@@ -358,7 +358,8 @@ function PinSide({ id, pins, side }: { id: string; pins: Pin[]; side: "in" | "ou
     <>
       {pins.map((p, i) => (
         <div key={p.port.name} className={`group-pin group-pin-${side}${p.locked ? " group-pin-locked" : ""}`} style={{ top: tops[i] - PIN_H / 2 }}
-             data-pin={p.port.name} title={p.locked ? `${p.port.name}: a line joins it to outside the group` : `${p.port.name}: shown on the group's node; delete its line to hide it`}>
+             data-pin={p.port.name} title={p.world ? `${p.port.name}: under Sim the world binds it (a device's port), from the group's node`
+               : p.locked ? `${p.port.name}: a line joins it to outside the group` : `${p.port.name}: shown on the group's node; delete its line to hide it`}>
           <span className="group-pin-name">{p.port.name}</span>
           {handle(p.port.name)}
         </div>

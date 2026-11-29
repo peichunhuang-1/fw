@@ -3,7 +3,7 @@
 import { Panel, useConnection } from "@xyflow/react";
 import { useContext, useEffect, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import type { CrashRecord, Problem, RunView, Target, ThreadBudget } from "../../shared/protocol";
+import type { CrashRecord, GraphView, Problem, RunView, Target, ThreadBudget } from "../../shared/protocol";
 import { unitKey } from "../../shared/pending_view";
 import type { ParamsResult, PendingGroup } from "../../shared/pending_view";
 import { host } from "./host";
@@ -12,8 +12,8 @@ import { GraphContext, TargetContext } from "./contexts";
 import { wireProblem } from "./layout";
 import type { Held } from "./layout";
 
-// Live while the wire is over a port it does not fit
-export function WireHint({ held, done }: { held: Held | null; done: () => void }) {
+// Live while the wire is over a port it does not fit. full: the graph's blocks, a folded group's too (wireProblem)
+export function WireHint({ full, held, done }: { full: GraphView; held: Held | null; done: () => void }) {
   const graph = useContext(GraphContext);
   const c = useConnection();
   let text = held?.text ?? null;
@@ -21,13 +21,13 @@ export function WireHint({ held, done }: { held: Held | null; done: () => void }
   if (c.inProgress && graph && c.toHandle) {
     // Dragged from an input, the wire runs the other way
     const [src, dst] = c.fromHandle?.type === "source" ? [c.fromHandle, c.toHandle] : [c.toHandle, c.fromHandle];
-    text = dst && src ? wireProblem(graph, { source: src.nodeId, sourceHandle: src.id, target: dst.nodeId, targetHandle: dst.id }) : null;
+    text = dst && src ? wireProblem(full, graph, { source: src.nodeId, sourceHandle: src.id, target: dst.nodeId, targetHandle: dst.id }) : null;
   } else if (c.inProgress) {
     text = null;
   }
   if (!text) return null;
   return (
-    <Panel position="bottom-center">
+    <Panel position="bottom-center" className="hint-panel">
       <div className="wire-hint" id="wire-hint">
         {text}
         {adapter && (

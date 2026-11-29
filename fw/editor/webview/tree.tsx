@@ -608,7 +608,7 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
         >
           <Background />
           <GlassControls />
-          {hint && <Panel position="bottom-center"><div className="wire-hint" id="wire-hint">{hint}</div></Panel>}
+          {hint && <Panel position="bottom-center" className="hint-panel"><div className="wire-hint" id="wire-hint">{hint}</div></Panel>}
         </ReactFlow>
       </KeyProblemContext.Provider>
     </ProblemContext.Provider>

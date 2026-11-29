@@ -273,8 +273,10 @@ function outType(graph: GraphView, node: string, handle: string | null): GraphPo
   return null;
 }
 
-// Only that the two types differ; every other rule is fw check's (§4.9)
-export function wireProblem(graph: GraphView, c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }): string | null {
+// Only that the two types differ; every other rule is fw check's (§4.9). graph: what the canvas shows, whose ports the
+// line joins; full: the graph's blocks, those a group folds too. A binding to the world names its block's port, and
+// a folded group's node is not its blocks, so the world's rules (plan isaac-sim D9) read full.
+export function wireProblem(full: GraphView, graph: GraphView, c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }): string | null {
   if (!c.source || !c.target) return null;
   if (c.source === WORLD_ID && c.sourceHandle === HARDWARE_HANDLE)  // the robot's hardware (plan isaac-sim D10)
     return c.targetHandle ? hardwareProblem(graph, c.target, c.targetHandle, true) : null;
@@ -285,7 +287,7 @@ export function wireProblem(graph: GraphView, c: { source: string | null; source
   if (c.source === WORLD_ID || c.target === WORLD_ID) {
     if (c.source === c.target) return "the world is not bound to itself";
     const [node, port, res] = c.source === WORLD_ID ? [c.target, c.targetHandle, c.sourceHandle] : [c.source, c.sourceHandle, c.targetHandle];
-    return port && res ? bindProblem(graph, node, port, res) : null;
+    return port && res ? bindProblem(full, node, port, res) : null;
   }
   const from = outType(graph, c.source, c.sourceHandle ?? null);
   const to = graph.blocks.find((x) => x.id === c.target)?.inputs.find((p) => p.name === c.targetHandle);
@@ -296,12 +298,12 @@ export function wireProblem(graph: GraphView, c: { source: string | null; source
 
 // A refused wire, held for a while under the canvas; a binding refused for a missing TypeAdapter offers to write it
 export type Held = { text: string; adapter: { portType: string; msg: string } | null };
-export function heldOf(graph: GraphView, c: { source: string; sourceHandle: string | null; target: string; targetHandle: string | null }): Held | null {
-  const text = wireProblem(graph, c);
+export function heldOf(full: GraphView, graph: GraphView, c: { source: string; sourceHandle: string | null; target: string; targetHandle: string | null }): Held | null {
+  const text = wireProblem(full, graph, c);
   if (text === null) return null;
   const world = (c.source === WORLD_ID || c.target === WORLD_ID) && c.sourceHandle !== HARDWARE_HANDLE;
   const [node, port, res] = c.source === WORLD_ID ? [c.target, c.targetHandle, c.sourceHandle] : [c.source, c.sourceHandle, c.targetHandle];
-  return { text, adapter: world && port && res ? missingAdapter(graph, node, port, res) : null };
+  return { text, adapter: world && port && res ? missingAdapter(full, node, port, res) : null };
 }
 
 export function endpointText(node: string, handle: string | null | undefined): string {
