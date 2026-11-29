@@ -252,7 +252,7 @@ FW_REGISTER_ROS_INPUT(estop_in, OUTPUTS(("stop", std_msgs::msg::Bool)));  // /na
 
 1. 按 **New box**，名稱 `drive`。把 `WheelBus`、`SpeedPid`、`WheelMotors` 拖進去，分別命名為 `wheels`、`speed`、`motors`；再加入 ROS 輸入 `estop_in`，命名為 `estop`，topic 綁到 `/nav/estop`。
 2. 拉線：`wheels.speeds` → `speed.speeds`、`speed.cmd` → `motors.cmd`、`motors.out` → `wheels.cmd`、`mission.cmd` → `speed.target`、`estop.stop` → `motors.estop`；`wheels.params` 與 `speed.params` 接上 `config://drive.yaml`（右鍵 → **Connect a URI...**）。
-3. 從 robot 節點的 **hardware** 埠拉到 `speed.hw`，再拉一條到 `motors.hw`。這個埠只接得上 `FW_HARDWARE` 型別的輸入；拉到別的輸入，或從 `config://` 檔案拉到 `hw`，都放不下去，滑鼠旁會說明原因。
+3. 從 robot 節點的 **hardware** 埠拉到 `speed.hw`，再拉一條到 `motors.hw`。這個埠只接得上 `FW_HARDWARE` 型別的輸入；拉到別的輸入，或從 `config://` 檔案拉到 `hw`，都放不下去，滑鼠旁會說明原因。block 已經放進 group 時也一樣：`FW_HARDWARE` 的輸入一律露在 group 的節點上（例如 `drive_loop` 的 `speed.hw`），從 robot 節點拉到那裡。
 
 這時 `fw check` 列出下面幾則（另有第 7 步起就有的 `ON_EOS` 警告），依序處理：
 
@@ -264,14 +264,14 @@ error: motors.hw: ekf_nav::DriveGeometry.max_speed: robot 'rover' has no 'max_sp
 error: sim target: device 'wheels' would open its hardware under the sim target; bind its ports to the world (sim: { <port>: <resource> }), or give it targets: [real]
 ```
 
-**硬體參數的名稱對應。** fw 逐欄找機器人的同名項目：`wheel_radius` 與 `track` 找到了，`max_speed` 沒有，rover 叫它 `max_wheel`。fw 不猜，要你指明。目前畫布還不能編輯這個對應，請用文字編輯器開啟圖檔（分頁右上角的 **Reopen Editor With… → Text Editor**，或在檔案總管右鍵 **Open With…**），在兩個 block 上加 `hardware:`：
+**硬體參數的名稱對應。** fw 逐欄找機器人的同名項目：`wheel_radius` 與 `track` 找到了，`max_speed` 沒有，rover 叫它 `max_wheel`。fw 不猜，要你指明。按工具列下方的錯誤數（`… errors`）打開問題列表，`speed.hw` 那一則下面有按鈕 **Map max_speed to max_wheel**：`max_wheel` 是 rover 單位相容的項目裡名字最接近的。按下它，`motors.hw` 那一則也一樣按。兩個 block 多了 `hardware:`：
 
 ```yaml
       speed: { algorithm: SpeedPid, hardware: { max_speed: max_wheel } }
       motors: { algorithm: WheelMotors, hardware: { max_speed: max_wheel } }
 ```
 
-`hardware:` 的鍵是 block 的欄位，值是機器人的項目。存檔後回到畫布，這兩則錯誤就消失了。兩個 target 下，這些值都來自 `/robots/rover/robot.yaml`：`speed` 收到的 `hw` 是 `{wheel_radius: 0.06, track: 0.34, max_speed: 30}`，所以 real 下的假馬達控制器也用 rover 的尺寸。
+`hardware:` 的鍵是 block 的欄位，值是機器人的項目；和欄位同名的項目不必寫。兩則錯誤隨之消失。要看或改對應，選取 `speed`：詳情面板的 **Hardware from rover** 每個欄位一列，選單列出單位相容的項目，以及換算到欄位單位後的值（例如 `wheel_radius = 0.06 m (60 mm)`）；選回和欄位同名的項目，`hardware:` 就拿掉那一項。兩個 target 下，這些值都來自 `/robots/rover/robot.yaml`：`speed` 收到的 `hw` 是 `{wheel_radius: 0.06, track: 0.34, max_speed: 30}`，所以 real 下的假馬達控制器也用 rover 的尺寸。
 
 **group。** 選取 `wheels`、`speed`、`motors`（按住 Shift 拖曳框選，或按住 Ctrl、macOS 為 Cmd 逐一點選），按工具列的 **New group**（或在其中一個上按右鍵 `New group…`）：名稱 `drive_loop`，週期 `10ms`，其他三項留空。三個 block 收合成一個洋紅色虛線的節點 `drive_loop`。`wheels` 沒有 period 的錯誤隨之消失：device 何時讀，由它的 group 決定。
 
@@ -524,7 +524,9 @@ lockstep（[11.10](11-sim.md#1110-lockstep選用)）下，`drive_loop` 是 group
 | 建置時 `'Bool' is not a member of 'std_msgs::msg'`（在 `nav_ros.cpp`） | 少了 `#include <std_msgs/msg/bool.hpp>`（12.4） |
 | scaffold 出來的程式有 `TODO_ekf_nav__DriveGeometry` | 較舊的 fw 在建置前看不到 `FW_HARDWARE` 的型別：把它改成 `ekf_nav::DriveGeometry`，並 `#include "params/drive_geometry.hpp"`；或先按 **Build**，再刪掉那個 block 的資料夾重新 **New block…** |
 | **Write a TypeAdapter…** 之後，`types/motors.hpp` 被開啟，並要你手動加 `#include` 與第三個引數 | 較舊的 fw，或 `FW_REGISTER_TYPE` 不是 12.1 那樣一行寫完：照提示在它前一行（namespace 結束之後）加 `#include`，並補上第三個引數（12.7.3） |
-| `… has no 'max_speed' (closest: max_wheel)` | 欄位名稱和機器人的不同：在 block 寫 `hardware: { max_speed: max_wheel }`（12.5） |
+| group 已經建好，要接硬體時，`speed.hw` 不在 group 的節點上；在 group 的分頁把 `hw` 拉到外框的 `+` 又被拒絕（`drag from the robot's hardware port`） | 編輯器比這一步舊（2026-11-30 之前建的基底映像）：重建基底映像後 **Rebuild Container**，`FW_HARDWARE` 的輸入就一律露在 group 的節點上，從 robot 節點拉到它。不重建也可以：在 group 的分頁選取 block，按詳情面板的 **Take out** 移出 group；在主畫布從 robot 節點拉線到它的 `hw`，再把它拖回 group 的節點上，重新加入 group |
+| `… has no 'max_speed' (closest: max_wheel)` | 欄位名稱和機器人的不同：按問題列表那一則的 **Map max_speed to max_wheel**，或在 block 的詳情面板 **Hardware** 選 `max_wheel`（12.5） |
+| 問題列表那一則沒有 **Map max_speed to max_wheel**，詳情面板也沒有 **Hardware** | 編輯器比這一步舊（2026-11-30 之前建的基底映像）：重建基底映像後 **Rebuild Container**。不重建也可以：用文字編輯器開啟圖檔（分頁右上角的 **Reopen Editor With… → Text Editor**），在 block 上加 `hardware: { max_speed: max_wheel }` |
 | `sim target: device 'wheels' would open its hardware …` | `wheels` 還沒綁到世界（12.7）。只影響 **Run · sim** |
 | 畫布上找不到 `wheels.speeds` 可以拉 | 要在 **Sim** 下的主畫布：`drive_loop` 節點上才有它的 pin；group 的分頁裡沒有 robot 節點 |
 | 切到 **Sim** 之後，`drive_loop` 節點上沒有 `wheels.cmd`、`wheels.speeds` 的 pin | 編輯器比這一步舊（基底映像在 2026-11-29 之前建的）：重建基底映像後 **Rebuild Container**。不重建也可以：雙擊 `drive_loop` 開啟它的分頁，把 `wheels.speeds` 拉到外框右側的 `+`、`wheels.cmd` 拉到左側的 `+`，它們就露在節點上，回到主畫布照 12.7 拉線。這樣的 fw 也不會替你改 `types/motors.hpp`：照 **Write a TypeAdapter…** 的提示手動改成 12.7.3 的樣子 |
