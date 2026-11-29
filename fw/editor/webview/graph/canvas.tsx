@@ -26,9 +26,10 @@ import { SIM_EDGE, boxAt, boxOfNode, endpointText, groupMoves, handleEnd, heldOf
 import type { Held } from "./layout";
 import { Block, Box, Group, LoopBlock, Resource, Uri, pinNeed } from "./nodes";
 import { World } from "./world";
-import { Details, GroupDetails, ResourceDetails, SimBinding } from "./details";
+import { Details, GroupDetails, HardwareMap, ResourceDetails, SimBinding } from "./details";
 import { BudgetView, CrashList, EdgeHint, ParamsOutcome, ParamsPanel, ProblemList, RunButtons, WireHint, problemItems } from "./panels";
-import type { ParamsState } from "./panels";
+import type { ParamsState, ProblemFix } from "./panels";
+import { hardwareFix } from "../sim_bind";
 
 // The middle of what the canvas shows, in its coordinates, and the box there: where New block's block goes once built.
 // The canvas sets it; the palette, outside the canvas, asks it.
@@ -288,6 +289,12 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
   };
 
   // A problem's place: what it names, selected and in view
+  // A problem one click fixes (plan sim-usability A2): a FW_HARDWARE field to the robot's entry near its name
+  const fix = (p: Problem): ProblemFix | null => {
+    const h = hardwareFix(full, p);
+    return h && { id: `${h.node}.${h.field}`, label: `Map ${h.field} to ${h.entry}`, title: `${h.node}: { hardware: { ${h.field}: ${h.entry} } }`,
+                  run: () => host.postMessage({ type: "mapHardware", node: h.node, field: h.field, entry: h.entry }) };
+  };
   const go = (p: Problem) => {
     const items = problemItems(p);
     const owner = focus === null ? foldedInto(full) : new Map<string, string>();
@@ -491,13 +498,14 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
             if (openList !== "params") host.postMessage({ type: "refreshParams" });  // a file can have changed unseen: a conflict
             setOpenList(openList === "params" ? null : "params");
           }} />
-          <ProblemList problems={problems} go={go} open={openList === "problems"} toggle={() => setOpenList(openList === "problems" ? null : "problems")} />
+          <ProblemList problems={problems} go={go} fix={fix} open={openList === "problems"} toggle={() => setOpenList(openList === "problems" ? null : "problems")} />
           <BudgetView budget={budget} />
           </div>
           <ParamsOutcome result={params.result} forget={forgetParamsResult} />
           {layoutError && <div className="banner banner-error" id="layout-error">{layoutError}</div>}
           </div>
           {onlyBlock && <Details block={onlyBlock} />}
+          {onlyBlock && <HardwareMap block={onlyBlock} />}
           {onlyBlock && target === "sim" && <SimBinding block={onlyBlock} />}
           {onlyResource && <ResourceDetails resource={onlyResource} />}
           {(onlyGroup ?? onlyLoop) && <GroupDetails group={(onlyGroup ?? onlyLoop)!} />}

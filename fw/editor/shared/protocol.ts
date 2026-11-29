@@ -35,7 +35,23 @@ export interface GraphPort {
   generic: boolean;  // fits anything until the graph settles its T; fw check decides
   unknown: boolean;  // an edge uses it, and the manifest says the block has no such port
   // A FW_HARDWARE input (plan isaac-sim D10): its fields and units. It takes only the robot's hardware (robot://)
-  hardware?: { key: string; unit: string }[];
+  hardware?: HardwareField[];
+}
+
+// A FW_HARDWARE input's field (plan isaac-sim D10) and, once fw check read the robot's hardware, how the robot fills it
+// (plan sim-usability A2): the entry it reads (mapped: the block's hardware: names it), the value it gets in its unit,
+// or why none, the nearest entry that would fill it when the robot has no such name, and every entry that would
+export interface HardwareField {
+  key: string;
+  unit: string;  // empty for a bool or a string
+  filled?: {
+    entry: string;
+    mapped: boolean;
+    value: string;    // empty with problem
+    problem: string;  // empty with value
+    closest: string;
+    fits: { entry: string; value: string }[];
+  };
 }
 
 // What the block's code declares, for the details panel
@@ -319,6 +335,9 @@ export type FromWebview =
   // (null: unbound); the robot.yaml picked; a block only in the world, made from a resource
   | { type: "setTarget"; target: Target }
   | { type: "bind"; node: string; port: string; resource: string | null }
+  // A FW_HARDWARE field filled from another of the robot's entries (plan sim-usability A2): the block's hardware:
+  // field -> entry; null: from the entry of its own name (taken out)
+  | { type: "mapHardware"; node: string; field: string; entry: string | null }
   | { type: "setTargets"; node: string; targets: Target[] | null }  // null: both
   | { type: "addRobot" }  // Add robot… / Change robot…
   | { type: "setRobotsRoot" }

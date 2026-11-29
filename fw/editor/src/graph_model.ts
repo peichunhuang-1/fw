@@ -1,7 +1,7 @@
 // The graph file as the canvas shows it. This is not a second parser: anything fw check would reject is shown as
 // far as it makes sense or left out, and fw check says what is wrong (§4.9).
 import { parseDocument } from "yaml";
-import type { RobotInfo, SimInfo } from "./check";
+import type { HardwareInfo, RobotInfo, SimInfo } from "./check";
 import type { Positions } from "../shared/protocol";
 import type { TreeInfo } from "../shared/tree_info";
 import { FILE_RESOURCE, rosNeeds } from "./manifest";
@@ -132,8 +132,9 @@ export function robotHardwareUri(text: string): string | null {
 
 // trees: the tree files fw check read (K5); a behavior block whose file is not among them has no ports yet
 // sim: what fw check read of the world (its robot.yaml) and of the ports a binding may name
+// hardware: how the robot fills each FW_HARDWARE input, field by field, as fw check read it
 export function parseGraph(text: string, manifest: Manifest | null = null, layout: Positions = {}, trees: TreeInfo[] = [],
-                           sim: SimInfo | null = null, robots: RobotInfo[] = []): ParsedGraph {
+                           sim: SimInfo | null = null, robots: RobotInfo[] = [], hardware: HardwareInfo[] = []): ParsedGraph {
   const doc = parseDocument(text);
   if (doc.errors.length > 0) return { graph: null, error: doc.errors[0].message };
   let root: unknown;
@@ -214,12 +215,19 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
   readResources(null, topResources);
 
   const world = worldOf(root as Record<string, unknown>, sim, robots);
-  // FW_HARDWARE inputs (plan isaac-sim D10): their fields, from the manifest's structures
+  // FW_HARDWARE inputs (plan isaac-sim D10): their fields, from the manifest's structures, and how the robot fills each
+  // as fw check read it (plan sim-usability A2)
   for (const b of blocks.values())
     for (const p of b.inputs) {
       const name = manifest?.blocks.get(b.type)?.inputs.find((x) => x.name === p.name)?.params;
       const schema = name ? manifest?.params.get(name) : undefined;
-      if (schema?.hardware) p.hardware = schema.fields.map((f) => ({ key: f.key, unit: f.unit ?? "" }));
+      if (!schema?.hardware) continue;
+      const read = hardware.find((h) => h.block === b.id && h.port === p.name);
+      p.hardware = schema.fields.map((f) => {
+        const r = read?.fields.find((x) => x.field === f.key);
+        return { key: f.key, unit: f.unit ?? "",
+                 ...(r ? { filled: { entry: r.entry, mapped: r.mapped, value: r.value, problem: r.problem, closest: r.closest, fits: r.fits } } : {}) };
+      });
     }
   // The robot's hardware is drawn from the robot node, not as a URI of its own
   const robotPort = (text: string) => world !== null && world.robotName !== null && robotHardwareUri(text) === world.robotName;

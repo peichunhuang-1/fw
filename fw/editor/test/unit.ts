@@ -8,9 +8,9 @@ import test from "node:test";
 import { readCheckOutput, runCheck } from "../src/check";
 import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
-import { addSimBlock, replaceRobot, setInstance, setResourceKey, setRobot, setSimBinding, setTargets , dropOldSimKeys } from "../src/graph_edits";
+import { addSimBlock, replaceRobot, setHardwareMap, setInstance, setResourceKey, setRobot, setSimBinding, setTargets , dropOldSimKeys } from "../src/graph_edits";
 import { readWorldProbe, worldResources } from "../src/sim_world";
-import { bindProblem, hardwareProblem, missingAdapter, unmappedFields } from "../webview/sim_bind";
+import { bindProblem, hardwareFix, hardwareProblem, missingAdapter, unmappedFields } from "../webview/sim_bind";
 import type { SimInfo } from "../src/check";
 import type { EditResult } from "../src/graph_edits";
 import { parseGraph, treePortsOf } from "../src/graph_model";
@@ -975,9 +975,9 @@ test("auto layout: the robot's node with the rest, and room between the blocks o
 });
 
 test("reading fw check's output", () => {
-  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null, trees: [], sim: null, robots: [] });
+  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null, trees: [], sim: null, robots: [], hardware: [] });
   const budget = { cores: 4, cores_declared: true, total: 2, boxes: [{ name: "p", workers: 2, threads: 2 }] };
-  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget, trees: [], sim: null, robots: [] });
+  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget, trees: [], sim: null, robots: [], hardware: [] });
   assert.match(readCheckOutput("nonsense") as string, /no result/);
   assert.match(readCheckOutput('{"fw_check":2,"diagnostics":[]}') as string, /format 1, fw gave 2/);
 });
@@ -2349,6 +2349,78 @@ test("hardware: the robot node in both targets, its port, and a line from it to 
   assert.deepEqual([old.world!.inRobots, old.world!.robotName, old.world!.hardware, old.world!.none, old.world!.robot, old.world!.instance],
                    [false, null, null, true, "", null]);
   assert.match(hardwareProblem({ ...g, world: { ...g.world!, robotName: null } }, "other", "hw", true)!, /Add robot/);
+});
+
+// The mapping on the canvas (plan sim-usability A2): fw check's word on each field, on its port; the problem a click
+// fixes; hardware: written from the details
+const HW_FILLED = [{ block: "other", port: "hw", type: "p::Geom", robot: "rover", fields: [
+  { field: "wheel_radius", unit: "m", entry: "wheel_radius", mapped: false, value: "0.06", problem: "", closest: "", fits: [{ entry: "wheel_radius", value: "0.06" }] },
+  { field: "max_speed", unit: "rad/s", entry: "max_speed", mapped: false, value: "", problem: "the robot has no 'max_speed'", closest: "max_wheel",
+    fits: [{ entry: "max_wheel", value: "30" }] },
+] }];
+
+test("hardware: each field as fw check read it, the problem a click fixes, and hardware: written from the details", () => {
+  const m = readManifest(HW_MANIFEST);
+  assert.ok(typeof m !== "string");
+  const g = parseGraph(HW_GRAPH, m, {}, [], null, HW_ROBOTS, HW_FILLED).graph!;
+  const fields = g.blocks.find((b) => b.id === "other")!.inputs.find((p) => p.name === "hw")!.hardware!;
+  assert.deepEqual(fields.map((f) => [f.key, f.unit, f.filled?.entry, f.filled?.value, f.filled?.closest]),
+                   [["wheel_radius", "m", "wheel_radius", "0.06", ""], ["max_speed", "rad/s", "max_speed", "", "max_wheel"]]);
+  assert.deepEqual(fields[1].filled!.fits, [{ entry: "max_wheel", value: "30" }]);
+  // a block fw check said nothing of: its fields only
+  assert.deepEqual(g.blocks.find((b) => b.id === "pid")!.inputs.find((p) => p.name === "hw")!.hardware,
+                   [{ key: "wheel_radius", unit: "m" }, { key: "max_speed", unit: "rad/s" }]);
+
+  // The problem fw check gave, fixed by the entry near the name, in the block's hardware:
+  const problem = { message: "other.hw: p::Geom.max_speed: robot 'rover' has no 'max_speed' (closest: max_wheel); map it: <block>: { hardware: { max_speed: <entry> } }",
+                    ports: ["other.hw"] };
+  assert.deepEqual(hardwareFix(g, problem), { node: "other", field: "max_speed", entry: "max_wheel" });
+  assert.equal(hardwareFix(g, { ...problem, ports: [] }), null);
+  assert.equal(hardwareFix(g, { message: "other.hw: p::Geom.wheel_radius: robot 'rover' has 'wheel_radius' in kg; the field is in m", ports: ["other.hw"] }), null);
+  // the file maps it otherwise now: fw check's word on the field is old until it runs again, so no fix
+  const remapped = HW_GRAPH.replace("other: { algorithm: Pid }", "other: { algorithm: Pid, hardware: { max_speed: max_whel } }");
+  assert.equal(hardwareFix(parseGraph(remapped, m, {}, [], null, HW_ROBOTS, HW_FILLED).graph!, problem), null);
+  // a mapping to a name the robot has not: the same fix, from its own message
+  const misnamed = [{ ...HW_FILLED[0], fields: [HW_FILLED[0].fields[0], { ...HW_FILLED[0].fields[1], entry: "max_whel", mapped: true, problem: "the robot has no 'max_whel'" }] }];
+  assert.deepEqual(hardwareFix(parseGraph(remapped, m, {}, [], null, HW_ROBOTS, misnamed).graph!,
+                               { message: "other.hw: hardware: max_speed: robot 'rover' has no 'max_whel' (closest: max_wheel)", ports: ["other.hw"] }),
+                   { node: "other", field: "max_speed", entry: "max_wheel" });
+
+  // hardware: added as the block is written, changed in place, a field taken out, and hardware: with the last
+  let text = ok(setHardwareMap(HW_GRAPH, "other", "max_speed", "max_wheel"));
+  assert.match(text, /other: \{ algorithm: Pid, hardware: \{ max_speed: max_wheel \} \}/);
+  text = ok(setHardwareMap(text, "other", "max_speed", "top_speed"));
+  assert.match(text, /other: \{ algorithm: Pid, hardware: \{ max_speed: top_speed \} \}/);
+  text = ok(setHardwareMap(text, "other", "wheel_radius", "radius"));
+  assert.match(text, /other: \{ algorithm: Pid, hardware: \{ max_speed: top_speed, wheel_radius: radius \} \}/);
+  text = ok(setHardwareMap(text, "other", "max_speed", null));
+  assert.match(text, /other: \{ algorithm: Pid, hardware: \{ wheel_radius: radius \} \}/);
+  text = ok(setHardwareMap(text, "other", "wheel_radius", null));
+  assert.match(text, /other: \{ algorithm: Pid \}/);
+  assert.equal(ok(setHardwareMap(text, "other", "wheel_radius", null)), text);  // nothing to take out
+  // a block written over lines
+  const lines = HW_GRAPH.replace("      other: { algorithm: Pid }\n", "      other:\n        algorithm: Pid\n");
+  const mapped = ok(setHardwareMap(lines, "other", "max_speed", "max_wheel"));
+  assert.equal(mapped, lines.replace("        algorithm: Pid\n", "        algorithm: Pid\n        hardware:\n          max_speed: max_wheel\n"));
+  assert.equal(ok(setHardwareMap(mapped, "other", "max_speed", null)), lines);
+});
+
+// A FW_HARDWARE input in a group (2026-11-29): only the robot's hardware feeds it and the robot is outside every group
+// (a group's tab has no robot node), so it is on the group's node in both targets, and its line drawn to it there
+test("hardware: a group's FW_HARDWARE input is on the group's node in both targets, a line to it from the robot's hardware", () => {
+  const m = readManifest(HW_MANIFEST);
+  assert.ok(typeof m !== "string");
+  const g = parseGraph(HW_GRAPH + "groups:\n  loop: { period: 10ms, blocks: [other] }\n", m, {}, [], null, HW_ROBOTS).graph!;
+  for (const target of ["real", "sim"] as const)
+    assert.deepEqual(groupPins(g, "loop", {}, target).inputs.map((p) => [p.port.name, p.locked, p.hardware]), [["other.hw", true, true]], target);
+  const shown = foldGroups(g, {}, "real");
+  assert.deepEqual(shown.blocks.find((b) => b.id === "loop:loop")!.inputs.map((p) => p.name), ["other.hw"]);
+  // From the robot's hardware to the pin: it stands; from another block's output: refused, naming the group's block
+  assert.equal(wireProblem(g, shown, { source: WORLD_ID, sourceHandle: HARDWARE_HANDLE, target: "loop:loop", targetHandle: "other.hw" }), null);
+  assert.match(wireProblem(g, shown, { source: "pid", sourceHandle: "y", target: "loop:loop", targetHandle: "other.hw" }) ?? "",
+               /^other\.hw is hardware \(FW_HARDWARE p::Geom\): it takes only the robot's hardware/);
+  // In the group's tab, to the outline's side: no line, so no line's rule
+  assert.equal(wireProblem(g, groupOnly(g, "loop")!, { source: "group:loop", sourceHandle: null, target: "other", targetHandle: "hw" }), null);
 });
 
 test("hardware: robots: written by Add robot or from the world; one robot only", () => {

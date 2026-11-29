@@ -348,6 +348,11 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .problem:hover { background: var(--vscode-list-hoverBackground); }
 .problem-error { border-left-color: var(--vscode-errorForeground); }
 .problem-warning { border-left-color: var(--vscode-editorWarning-foreground); }
+/* A problem one click fixes (a FW_HARDWARE field to the robot's entry near its name): the button under its text */
+.problem-fix { display: block; margin-top: 4px; font-family: var(--vscode-font-family); }
+/* A FW_HARDWARE field in a block's details: its choice, then why it has no value and the entry near its name */
+.hardware-field select { max-width: 100%; }
+.hardware-field .stat-note { margin-left: 0; }
 
 .details {
   width: 300px;

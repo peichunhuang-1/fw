@@ -9,7 +9,7 @@ import { CanvasSession } from "./canvas_session";
 import type { BoxInfo } from "./agent_client";
 import type { CrashRecord } from "../shared/protocol";
 import { runCheck, runGraphCheckFiles, runTreeCheck } from "./check";
-import type { CheckDiagnostic, RobotInfo, SimInfo } from "./check";
+import type { CheckDiagnostic, HardwareInfo, RobotInfo, SimInfo } from "./check";
 import type { TreeInfo } from "../shared/tree_info";
 import { replaceCandidates, scaffoldArgs } from "./block_ports";
 import type { ReplaceCandidate, TreeCandidate } from "./block_ports";
@@ -18,7 +18,7 @@ import { buildProject, offerBuild, waitFor } from "./block_ui";
 import type { BuildSteps } from "./block_ui";
 import { askNewBlock, askNewStruct, periodProblem, readTypes, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind } from "./new_block";
-import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setTargets, setTap, setRobot, replaceRobot, setInstance, tapsOf } from "./graph_edits";
+import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setHardwareMap, setTargets, setTap, setRobot, replaceRobot, setInstance, tapsOf } from "./graph_edits";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
 import type { EditResult, OnError } from "./graph_edits";
 
@@ -103,6 +103,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private treeInfos: TreeInfo[] = [];        // and the tree files it read (K5)
   private simInfo: SimInfo | null = null;    // and the world its robot.yaml offers (plan isaac-sim D9)
   private robotInfos: RobotInfo[] = [];      // the graph's robots and their hardware, as fw check read them (plan isaac-sim D10)
+  private hardwareInfos: HardwareInfo[] = [];  // how the robot fills each FW_HARDWARE input, as fw check read it (plan sim-usability A2)
   private target: Target = "real";           // what the canvas shows and Run runs
   private worldLive: WorldLiveMessage = { type: "worldLive", live: null, failure: null, looking: false };  // the running world, under sim
   private worldTimer: NodeJS.Timeout | undefined;
@@ -314,6 +315,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
           break;
         case "bind":
           void this.edit((text) => setSimBinding(text, m.node, m.port, m.resource));
+          break;
+        case "mapHardware":
+          void this.edit((text) => setHardwareMap(text, m.node, m.field, m.entry));
           break;
         case "setTargets":
           void this.edit((text) => setTargets(text, m.node, m.targets));
@@ -560,7 +564,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   protected reparse() {
-    const parsed = parseGraph(this.doc.getText(), this.manifest, this.layout, this.treeInfos, this.worldNow(), this.robotInfos);
+    const parsed = parseGraph(this.doc.getText(), this.manifest, this.layout, this.treeInfos, this.worldNow(), this.robotInfos, this.hardwareInfos);
     if (parsed.graph) {
       this.markUnmounted(parsed.graph);
       parsed.graph.world.rootHost = this.rootHost;
@@ -1725,10 +1729,12 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.setStatus(null);
     this.checked = outcome.diagnostics;
     const portsChanged = JSON.stringify(outcome.trees) !== JSON.stringify(this.treeInfos) ||
-      JSON.stringify(outcome.sim) !== JSON.stringify(this.simInfo) || JSON.stringify(outcome.robots) !== JSON.stringify(this.robotInfos);
+      JSON.stringify(outcome.sim) !== JSON.stringify(this.simInfo) || JSON.stringify(outcome.robots) !== JSON.stringify(this.robotInfos) ||
+      JSON.stringify(outcome.hardware) !== JSON.stringify(this.hardwareInfos);
     this.treeInfos = outcome.trees;
     this.simInfo = outcome.sim;
     this.robotInfos = outcome.robots;
+    this.hardwareInfos = outcome.hardware;
     // A behavior block's ports come from its tree file (K10); the world's resources, the ports a binding may name and the
     // robot's hardware from what fw check read
     if (portsChanged) this.reparse();

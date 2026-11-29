@@ -28,17 +28,31 @@ export interface RobotInfo {
   hardware: { name: string; value: string; unit: string; doc: string }[] | null;
 }
 
+// A block's FW_HARDWARE input, field by field as fw check read its robot's hardware (plan sim-usability A2): the entry
+// each field reads (mapped: the block's hardware: names it), the value it gets in the field's unit or why none, the
+// nearest entry that would fill it when the robot has no such name, and every entry that would, with its value
+export interface HardwareInfo {
+  block: string;
+  port: string;
+  type: string;
+  robot: string;
+  fields: { field: string; unit: string; entry: string; mapped: boolean; value: string; problem: string; closest: string;
+            fits: { entry: string; value: string }[] }[];
+}
+
 export interface CheckResult {
   diagnostics: CheckDiagnostic[];
   budget: ThreadBudget | null;  // none when the graph does not resolve
   trees: TreeInfo[];  // the tree files read that parse; none from an fw before M8 S6
   sim: SimInfo | null;  // none without sim:, when its robot.yaml did not read, or from an fw before the sim target
   robots: RobotInfo[];  // none from an fw before D10
+  hardware: HardwareInfo[];  // none from an fw before plan sim-usability A2, or without a robot whose hardware is read
 }
-export type CheckOutcome = (CheckResult & { failure: null }) | { diagnostics: null; budget: null; trees: null; sim: null; robots: null; failure: string };
+export type CheckOutcome = (CheckResult & { failure: null }) | { diagnostics: null; budget: null; trees: null; sim: null; robots: null; hardware: null; failure: string };
 
 export function readCheckOutput(stdout: string): CheckResult | string {
-  let doc: { fw_check?: unknown; diagnostics?: CheckDiagnostic[]; budget?: ThreadBudget | null; trees?: TreeInfo[]; sim?: SimInfo | null; robots?: RobotInfo[] };
+  let doc: { fw_check?: unknown; diagnostics?: CheckDiagnostic[]; budget?: ThreadBudget | null; trees?: TreeInfo[]; sim?: SimInfo | null; robots?: RobotInfo[];
+             hardware?: HardwareInfo[] };
   try {
     doc = JSON.parse(stdout);
   } catch {
@@ -48,7 +62,7 @@ export function readCheckOutput(stdout: string): CheckResult | string {
     return `this editor reads fw check format 1, fw gave ${JSON.stringify(doc.fw_check)}; update the extension or fw`;
   const sim = doc.sim && Array.isArray(doc.sim.resources) ? { ...doc.sim, ports: doc.sim.ports ?? {} } : null;
   return { diagnostics: doc.diagnostics, budget: doc.budget ?? null, trees: Array.isArray(doc.trees) ? doc.trees : [], sim,
-           robots: Array.isArray(doc.robots) ? doc.robots : [] };
+           robots: Array.isArray(doc.robots) ? doc.robots : [], hardware: Array.isArray(doc.hardware) ? doc.hardware : [] };
 }
 
 export async function runCheck(file: string, text: string, env: NodeJS.ProcessEnv, signal: AbortSignal,
@@ -74,7 +88,7 @@ export async function runTreeCheck(file: string, unsaved: Record<string, string>
 async function runCheckWith(args: string[], file: string, stdin: string, env: NodeJS.ProcessEnv, signal: AbortSignal,
                             timeoutMs: number): Promise<CheckOutcome> {
   const run = await runFw(args, { cwd: path.dirname(file), env, signal, stdin, timeoutMs });
-  const fail = (failure: string): CheckOutcome => ({ diagnostics: null, budget: null, trees: null, sim: null, robots: null, failure });
+  const fail = (failure: string): CheckOutcome => ({ diagnostics: null, budget: null, trees: null, sim: null, robots: null, hardware: null, failure });
   switch (run.kind) {
     case "timeout": return fail(`fw check did not finish within ${timeoutMs / 1000} s`);
     case "not_found": return fail("fw is not on the PATH after sourcing the setup script");

@@ -62,7 +62,11 @@ function Notice({ id, level, title, onClick, children }: { id: string; level: No
   );
 }
 
-export function ProblemList({ problems, go, open, toggle }: { problems: Problem[]; go: (p: Problem) => void; open: boolean; toggle: () => void }) {
+// A problem one click fixes: what the button says and does, and the name the tests find it by
+export interface ProblemFix { id: string; label: string; title: string; run: () => void }
+
+export function ProblemList({ problems, go, open, toggle, fix = () => null }: { problems: Problem[]; go: (p: Problem) => void; open: boolean; toggle: () => void;
+                                                                               fix?: (p: Problem) => ProblemFix | null }) {
   const shown = problems.filter((p) => p.severity !== "info");
   if (shown.length === 0) return null;
   const errors = shown.filter((p) => p.severity === "error").length;
@@ -73,9 +77,16 @@ export function ProblemList({ problems, go, open, toggle }: { problems: Problem[
       <Notice id="problems-button" level={errors > 0 ? "error" : "warning"} onClick={toggle}>{parts.join(", ")}</Notice>
       {open && (
         <div id="problems-list" className="problem-list">
-          {shown.map((p, i) => (
-            <div key={i} className={`problem problem-${p.severity}`} onClick={() => go(p)}>{p.message}</div>
-          ))}
+          {shown.map((p, i) => {
+            const f = fix(p);
+            return (
+              <div key={i} className={`problem problem-${p.severity}`} onClick={() => go(p)}>
+                {p.message}
+                {f && <button className="tool problem-fix" data-problem-fix={f.id} title={f.title}
+                              onClick={(e) => { e.stopPropagation(); f.run(); }}>{f.label}</button>}
+              </div>
+            );
+          })}
         </div>
       )}
     </>

@@ -34,15 +34,16 @@ export function missingAdapter(graph: GraphView, node: string, port: string, res
 }
 
 // A line from the robot's hardware port (plan isaac-sim D10), or into a FW_HARDWARE input: why it would not stand.
-// from_hardware: the line starts at the robot node's hardware port
+// from_hardware: the line starts at the robot node's hardware port. A folded group's pin is its block's port.
 export function hardwareProblem(graph: GraphView, node: string, port: string, fromHardware: boolean): string | null {
-  const b = graph.blocks.find((x) => x.id === node);
-  const p = b?.inputs.find((x) => x.name === port);
+  const [name, input] = node.startsWith(LOOP_ID) && port.includes(".") ? [port.slice(0, port.indexOf(".")), port.slice(port.indexOf(".") + 1)] : [node, port];
+  const b = graph.blocks.find((x) => x.id === name);
+  const p = b?.inputs.find((x) => x.name === input);
   if (!b || !p) return null;
   if (fromHardware && !p.hardware)
-    return `${node}.${port} is ${p.type ?? "not known"}, not hardware: the robot's hardware feeds a FW_HARDWARE input only`;
+    return `${name}.${input} is ${p.type ?? "not known"}, not hardware: the robot's hardware feeds a FW_HARDWARE input only`;
   if (!fromHardware && p.hardware)
-    return `${node}.${port} is hardware (FW_HARDWARE ${p.type}): it takes only the robot's hardware; drag from the robot's hardware port`;
+    return `${name}.${input} is hardware (FW_HARDWARE ${p.type}): it takes only the robot's hardware; drag from the robot's hardware port`;
   if (fromHardware && graph.world?.robotName === null)
     return "the robot has no name in the graph yet: add it to robots: (Add robot…)";
   return null;
@@ -56,6 +57,23 @@ export function unmappedFields(graph: GraphView, node: string, port: string): st
   const hw = graph.world?.hardware;
   if (!b || !p?.hardware || !hw) return [];
   return p.hardware.filter((f) => !b.hardware?.[f.key] && !hw.some((e) => e.name === f.key)).map((f) => f.key);
+}
+
+// The fix of a problem about a FW_HARDWARE field (plan sim-usability A2): the robot has no entry of the name the field
+// reads, and fw check found one near it that would fill it. Which field: the problem names the port, its message the
+// field and the name looked for. null: no such problem, or fw check has not read the field since the file changed
+export function hardwareFix(graph: GraphView, p: { message: string; ports: string[] }): { node: string; field: string; entry: string } | null {
+  for (const ref of p.ports) {
+    const dot = ref.indexOf(".");
+    const b = graph.blocks.find((x) => x.id === ref.slice(0, dot));
+    for (const f of b?.inputs.find((x) => x.name === ref.slice(dot + 1))?.hardware ?? []) {
+      const now = b!.hardware?.[f.key] ?? f.key;
+      const near = f.filled?.closest;
+      if (!near || f.filled!.entry !== now || !p.message.includes(`has no '${now}'`)) continue;
+      if (p.message.includes(`.${f.key}: robot '`) || p.message.includes(` ${f.key}: robot '`)) return { node: b!.id, field: f.key, entry: near };
+    }
+  }
+  return null;
 }
 
 // The resources a port may be bound to

@@ -214,7 +214,7 @@ export function rosBoundOf(text: string, name: string): RosBound | null {
 }
 
 // Sets `key` in the block's `topics`, `service` or `sim` map: in place if it is there, added if not. Only those lines change.
-export function setRosKey(text: string, name: string, map: "topics" | "service" | "sim", key: string, value: string): EditResult {
+export function setRosKey(text: string, name: string, map: "topics" | "service" | "sim" | "hardware", key: string, value: string): EditResult {
   const p = parse(text);
   if ("error" in p) return { error: p.error! };
   const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);
@@ -305,14 +305,25 @@ export function setResourceKey(text: string, name: string, key: string, value: s
 // A port of a block bound to one of the robot's resources, in the block's sim: (resource null: unbound; sim: goes
 // with its last binding). Only those lines change.
 export function setSimBinding(text: string, name: string, port: string, resource: string | null): EditResult {
-  if (resource !== null) return setRosKey(text, name, "sim", port, resource);
+  return setBlockMapKey(text, name, "sim", port, resource);
+}
+
+// A FW_HARDWARE field filled from another of the robot's entries (plan sim-usability A2): the block's hardware: field ->
+// entry. null takes the field out, so that it reads the entry of its own name, and hardware: with its last field.
+export function setHardwareMap(text: string, name: string, field: string, entry: string | null): EditResult {
+  return setBlockMapKey(text, name, "hardware", field, entry);
+}
+
+// One key of a block's map (its sim: or hardware:): set in place or added; null takes it out, and the map with its last
+function setBlockMapKey(text: string, name: string, map: "sim" | "hardware", key: string, value: string | null): EditResult {
+  if (value !== null) return setRosKey(text, name, map, key, value);
   const p = parse(text);
   if ("error" in p) return { error: p.error! };
   const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);
-  const inner = d && isMap(d.pair.value) ? pairOf(d.pair.value, "sim") : undefined;
-  if (!inner || !isMap(inner.value) || !pairOf(inner.value, port)) return { text };
-  if (inner.value.items.length === 1) return dropBlockKeys(text, name, ["sim"]);
-  return { text: apply(text, dropItems(text, inner.value, inner.key, (i) => keyOf(i as Pair) === port)) };
+  const inner = d && isMap(d.pair.value) ? pairOf(d.pair.value, map) : undefined;
+  if (!inner || !isMap(inner.value) || !pairOf(inner.value, key)) return { text };
+  if (inner.value.items.length === 1) return dropBlockKeys(text, name, [map]);
+  return { text: apply(text, dropItems(text, inner.value, inner.key, (i) => keyOf(i as Pair) === key)) };
 }
 
 // Where a block exists (plan isaac-sim D4, D9): null in both targets (targets: taken out), else only in these

@@ -8,7 +8,7 @@ import type { GraphPort, GraphView, Target, ThreadBudget } from "../../shared/pr
 import type { Point } from "../ortho_route";
 import { foldedInto, isLoopId, loopGroup } from "../group_view";
 import type { Pin } from "../group_view";
-import { BOX_ID, EMPTY_BOX, GROUP_ID, GROUP_MARGIN, GROUP_TITLE, MARGIN, PIN_ROOM, TITLE } from "./model";
+import { BOX_ID, EMPTY_BOX, GROUP_ID, GROUP_MARGIN, GROUP_TITLE, MARGIN, PIN_ROOM, TITLE, isGroupId } from "./model";
 import type { AnyNode, BlockNode, BoxNode, GroupNode, LoopNode, ResourceNode, Routes, UriNode, WorldNode } from "./model";
 import { edgeKey, markClass } from "./contexts";
 import type { ProblemIndex } from "./contexts";
@@ -278,10 +278,12 @@ function outType(graph: GraphView, node: string, handle: string | null): GraphPo
 // a folded group's node is not its blocks, so the world's rules (plan isaac-sim D9) read full.
 export function wireProblem(full: GraphView, graph: GraphView, c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }): string | null {
   if (!c.source || !c.target) return null;
+  // To the outline's side in a group's tab: no line, the port is shown on the group's node, where its lines are drawn
+  if (isGroupId(c.source) || isGroupId(c.target)) return null;
   if (c.source === WORLD_ID && c.sourceHandle === HARDWARE_HANDLE)  // the robot's hardware (plan isaac-sim D10)
-    return c.targetHandle ? hardwareProblem(graph, c.target, c.targetHandle, true) : null;
+    return c.targetHandle ? hardwareProblem(full, c.target, c.targetHandle, true) : null;
   if (c.source !== WORLD_ID && c.target !== WORLD_ID && c.targetHandle) {
-    const p = hardwareProblem(graph, c.target, c.targetHandle, false);
+    const p = hardwareProblem(full, c.target, c.targetHandle, false);
     if (p) return p;
   }
   if (c.source === WORLD_ID || c.target === WORLD_ID) {

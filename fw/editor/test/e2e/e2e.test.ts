@@ -496,6 +496,95 @@ boxes:
     assert.equal(await second.session.probe({ action: "text", selector: "#add-robot" }), "Change robot…");
   });
 
+  // The robot's hardware mapped on the canvas (plan sim-usability A2), not in the text: a field whose name the robot
+  // has not, fixed by its problem's button with the entry near it; in the block's details each field's choices, the
+  // entries that fit it with the value each gives; another entry, and the field's own name again
+  test("the robot's hardware mapped: the problem's fix, the details' choices, and a field's own name again", async () => {
+    const robots = path.join(root, "robots_map");
+    fs.mkdirSync(path.join(robots, "rover"), { recursive: true });
+    fs.writeFileSync(path.join(robots, "rover", "robot.yaml"), ROBOT + `hardware:
+  wheel_radius: { value: 60, unit: mm }
+  tracks:       { value: 0.34, unit: m }
+  max_wheel:    { value: 30, unit: rad/s }
+`);
+    const { uri, session } = await open(`version: 1
+ros_distro: humble
+robots:
+  rover: { kind: rover, path: ../robots_map/rover }
+boxes:
+  ctl:
+    blocks:
+      go: { algorithm: GoAhead }
+edges:
+  - robot://rover/hardware -> go.hw
+`);
+    const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
+    // The robot calls track tracks: fw check says so, and its problem offers that entry
+    await clickWhenThere(session, "#problems-button");
+    const fix = '[data-problem-fix="go.track"]';
+    await until("the fix on its problem", () => session.probe({ action: "text", selector: fix }), (t) => t === "Map track to tracks");
+    await session.probe({ action: "click", selector: fix });
+    await until("hardware: in the file", doc, (t) => t.includes("go: { algorithm: GoAhead, hardware: { track: tracks } }"));
+    await until("the problem fixed", () => count(session, fix), (n) => n === 0);
+    await session.probe({ action: "click", selector: "#problems-button" });  // the list closed
+    // The details: each field and the entries that fit it, with the value each gives in the field's unit
+    await session.probe({ action: "click", selector: '.react-flow__node[data-id="go"] .block-name' });
+    const choice = (f: string) => `#details-hardware select[data-hardware-select="hw.${f}"]`;
+    await until("the fields' choices", () => count(session, `${choice("track")}, ${choice("wheel_radius")}`), (n) => n === 2);
+    assert.deepEqual(await session.probe({ action: "texts", selector: `${choice("track")} option` }), ["tracks = 0.34 m", "wheel_radius = 0.06 m (60 mm)"]);
+    assert.equal(await session.probe({ action: "text", selector: `${choice("track")} option:checked` }), "tracks = 0.34 m");
+    assert.equal(await session.probe({ action: "text", selector: `${choice("wheel_radius")} option:checked` }), "wheel_radius = 0.06 m (60 mm)");
+    // Another entry for a field, then its own name again: in hardware:, then out of it
+    await session.probe({ action: "select", selector: choice("wheel_radius"), value: "tracks" });
+    await until("mapped", doc, (t) => t.includes("go: { algorithm: GoAhead, hardware: { track: tracks, wheel_radius: tracks } }"));
+    await until("chosen", () => session.probe({ action: "text", selector: `${choice("wheel_radius")} option:checked` }), (t) => t === "tracks = 0.34 m");
+    await session.probe({ action: "select", selector: choice("wheel_radius"), value: "wheel_radius" });
+    await until("its own name again", doc, (t) => t.includes("go: { algorithm: GoAhead, hardware: { track: tracks } }"));
+  });
+
+  // A FW_HARDWARE input in a group (2026-11-29): only the robot's hardware feeds it and a group's tab has no robot
+  // node, so it is on the group's node (under Real too), and the line from the robot's hardware port goes to it there
+  test("a group's FW_HARDWARE input: on the group's node, a line to it from the robot's hardware, one from a block refused", async () => {
+    const robots = path.join(root, "robots_group");
+    fs.mkdirSync(path.join(robots, "rover"), { recursive: true });
+    fs.writeFileSync(path.join(robots, "rover", "robot.yaml"), ROBOT + `hardware:
+  wheel_radius: { value: 60, unit: mm }
+  track:        { value: 0.34, unit: m }
+`);
+    const { uri, session } = await open(`version: 1
+ros_distro: humble
+robots:
+  rover: { kind: rover, path: ../robots_group/rover }
+boxes:
+  ctl:
+    blocks:
+      act:    { algorithm: JsCmd }
+      wheels: { device: WheelJs }
+      go:     { algorithm: GoAhead }
+edges:
+  - act.out -> wheels.cmd
+groups:
+  loop: { period: 10ms, blocks: [wheels, go] }
+`);
+    const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
+    const pin = '.react-flow__node[data-id="loop:loop"] [data-port="go.hw"] .react-flow__handle';
+    const hardware = '[data-hardware="rover"] .react-flow__handle';
+    await until("the robot's hardware", () => count(session, "[data-hardware-entry]"), (n) => n === 2);
+    await until("its pin on the group's node", () => count(session, pin), (n) => n === 1);
+    await clickWhenThere(session, ".react-flow__controls-fitview");  // the robot's rows came after the first fit
+    await until("both ends in view", async () => (await session.probe({ action: "onCanvas", selector: pin })) &&
+      session.probe({ action: "onCanvas", selector: hardware }), (v) => v === true);
+    // From a block's output: not drawn, and why, of the group's block
+    const before = doc();
+    await session.probe({ action: "drag", from: '[data-port="act.out"] .react-flow__handle', to: pin });
+    const hint = await until("why not", () => session.probe({ action: "text", selector: ".wire-hint" }), (t) => typeof t === "string" && t.length > 0);
+    assert.match(String(hint), /^go\.hw is hardware \(FW_HARDWARE RoverGeometry\): it takes only the robot's hardware/);
+    assert.equal(doc(), before);
+    // From the robot's hardware port: the line, to the group's block
+    await session.probe({ action: "drag", from: hardware, to: pin });
+    await until("the line in the file", doc, (t) => t.includes("robot://rover/hardware -> go.hw"));
+  });
+
   // The example as it is (ekf_nav's nav_live, its robot:// lines and all, no layout file): the title bar's Real | Sim,
   // the robot node, and New block's block from the world. Its robot under a robots root of the test's own.
   test("ekf_nav's nav_live: Real | Sim, the robot node, and New block from the world", async () => {

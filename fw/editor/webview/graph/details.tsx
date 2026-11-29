@@ -1,8 +1,8 @@
-// The details panel of what is selected: a block's (its taps, numbers, settings, ROS names, binding to the world), a
-// resource's and a group's
+// The details panel of what is selected: a block's (its taps, numbers, settings, ROS names, the robot's hardware it
+// reads, binding to the world), a resource's and a group's
 import { useContext } from "react";
 import { bindable } from "../sim_bind";
-import type { FileTapKind, GraphBlock, GraphGroup, GraphResource, TapKind } from "../../shared/protocol";
+import type { FileTapKind, GraphBlock, GraphGroup, GraphResource, HardwareEntryView, HardwareField as HardwareFieldView, TapKind } from "../../shared/protocol";
 import { traceTapTarget } from "../../shared/tree_live";
 import { blockLive, formatNs, formatRate, resourceLive, tapOf } from "../../shared/live_stats";
 import type { TapSwitch } from "../../shared/live_stats";
@@ -354,6 +354,61 @@ export function Details({ block }: { block: GraphBlock }) {
           {list("resources", h.resources)}
         </div>
       ))}
+    </div>
+  );
+}
+
+// A block's FW_HARDWARE inputs (plan isaac-sim D10, sim-usability A2): each field, the robot's entry it reads and the
+// value it gets in its unit, as fw check read them. The choices are the entries that would fill it; the entry of the
+// field's own name needs no hardware:, so choosing it takes the field out of hardware:.
+export function HardwareMap({ block }: { block: GraphBlock }) {
+  const world = useContext(GraphContext)?.world;
+  const ports = block.inputs.filter((p) => (p.hardware?.length ?? 0) > 0);
+  if (ports.length === 0) return null;
+  const read = ports.some((p) => p.hardware!.some((f) => f.filled));
+  return (
+    <div id="details-hardware" className="details">
+      <div className="details-name">Hardware{world?.robotName ? ` from ${world.robotName}` : ""}</div>
+      {!read && <div className="stat-note">{world?.none ? "No robot yet: Add robot… on the robot node"
+        : "Once fw check reads the robot's robot.yaml (robots: with its path), each field shows the entry it reads"}</div>}
+      {ports.map((p) => (
+        <div key={p.name} data-hardware-port={p.name}>
+          {ports.length > 1 && <div className="details-key">{p.name}</div>}
+          {p.hardware!.map((f) => <HardwareField key={f.key} block={block} port={p.name} field={f} entries={world?.hardware ?? []} />)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function HardwareField({ block, port, field: f, entries }: { block: GraphBlock; port: string; field: HardwareFieldView; entries: HardwareEntryView[] }) {
+  const now = block.hardware?.[f.key] ?? f.key;  // the file's, at once: fw check's filled follows when it has run again
+  const filled = f.filled?.entry === now ? f.filled : undefined;
+  const fits = f.filled?.fits ?? [];
+  const unit = f.unit ? ` ${f.unit}` : "";
+  const as = (entry: string) => {  // what the robot writes, when it is in another unit: 60 mm
+    const e = entries.find((x) => x.name === entry);
+    return e && e.unit && e.unit !== f.unit ? ` (${e.value} ${e.unit})` : "";
+  };
+  const send = (entry: string) => host.postMessage({ type: "mapHardware", node: block.id, field: f.key, entry: entry === f.key ? null : entry });
+  const choices = fits.some((x) => x.entry === now) ? fits
+    : [{ entry: now, value: "" }, ...fits];  // what it reads now, though nothing comes of it: so that the choice says so
+  return (
+    <div className="stat-row hardware-field" data-hardware-field={`${port}.${f.key}`}>
+      <span className="details-key">{f.key}</span>{" "}
+      <select data-hardware-select={`${port}.${f.key}`} value={now} className={filled?.problem ? "tool-error" : undefined}
+              title={`the robot's entry that fills ${f.key}${unit}: the robot's own name for it`} onChange={(e) => send(e.target.value)}>
+        {choices.map((c) => (
+          <option key={c.entry} value={c.entry}>
+            {c.value ? `${c.entry} = ${c.value}${unit}${as(c.entry)}` : `${c.entry} (${entries.some((x) => x.name === c.entry) ? "does not fit" : "not in the robot"})`}
+          </option>
+        ))}
+      </select>
+      {filled?.problem && <div className="stat-note tool-error" data-hardware-problem={`${port}.${f.key}`}>{filled.problem}</div>}
+      {filled?.closest && (
+        <button className="tool details-change" data-hardware-closest={`${port}.${f.key}`} title={`hardware: { ${f.key}: ${filled.closest} }`}
+                onClick={() => send(filled.closest)}>Use {filled.closest}</button>
+      )}
     </div>
   );
 }

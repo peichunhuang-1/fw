@@ -15,9 +15,10 @@ export function foldedInto(graph: GraphView): Map<string, string> {
 
 // What a group's node shows, as block.port: the ports chosen in its tab, and those it cannot hide (locked): the ones a
 // line joins to outside it, and under the sim target what of its devices the world is bound to, which every device
-// output and written input is (plan isaac-sim D4), so that it is bound, and its binding drawn, at the node
-// world: locked because the world binds it, with no line to outside
-export interface Pin { port: GraphPort; locked: boolean; world?: boolean }
+// output and written input is (plan isaac-sim D4), so that it is bound, and its binding drawn, at the node; and in
+// both targets each FW_HARDWARE input, which only the robot's hardware feeds (plan isaac-sim D10), from the robot node
+// world: locked because the world binds it, with no line to outside; hardware: locked as a FW_HARDWARE input, the same
+export interface Pin { port: GraphPort; locked: boolean; world?: boolean; hardware?: boolean }
 const PORT_ROW = 34;  // about a port row's height on the canvas
 export function groupPins(graph: GraphView, group: string, exposed: Record<string, string[]>, target: Target = "real"): { inputs: Pin[]; outputs: Pin[] } {
   const owner = foldedInto(graph);
@@ -29,10 +30,12 @@ export function groupPins(graph: GraphView, group: string, exposed: Record<strin
       && owner.get(out ? e.target : e.source) !== LOOP_ID + group);
     const world = !outside && target === "sim" && b.kind === "device"
       && (b.simPorts ?? []).some((s) => s.port === p.name && s.dir === (out ? "output" : "input"));
-    const locked = outside || world;
+    // A FW_HARDWARE input (plan isaac-sim D10): the robot's hardware only feeds it, and the robot is outside every group
+    const hardware = !out && !outside && (p.hardware?.length ?? 0) > 0;
+    const locked = outside || world || hardware;
     return locked || chosen.has(`${b.id}.${p.name}`)
-      ? [{ port: { ...p, name: `${b.id}.${p.name}` }, locked, ...(world ? { world } : {}), y: b.y + i * PORT_ROW }] : [];
-  })).sort((p, q) => p.y - q.y).map(({ port, locked, world }) => (world ? { port, locked, world } : { port, locked }));
+      ? [{ port: { ...p, name: `${b.id}.${p.name}` }, locked, ...(world ? { world } : {}), ...(hardware ? { hardware } : {}), y: b.y + i * PORT_ROW }] : [];
+  })).sort((p, q) => p.y - q.y).map(({ port, locked, world, hardware }) => ({ port, locked, ...(world ? { world } : {}), ...(hardware ? { hardware } : {}) }));
   return { inputs: pins(false), outputs: pins(true) };
 }
 
