@@ -146,4 +146,4 @@ fw scaffold learn/Celsius --kind adapter --to std_msgs/msg/Float64   # 專案已
 fw scaffold Celsius --kind type --field v:double --to std_msgs/msg/Float64   # 新型別，adapter 寫在同一個標頭檔
 ```
 
-已有的型別，它的標頭檔不會被改動。指令會印出要在 struct 之後加的兩行：新檔案的 `#include`，以及把訊息當第三個參數的 `FW_REGISTER_TYPE`。`CMakeLists.txt` 與 `package.xml` 缺該訊息的套件時，也會一併補上。一個型別只會以一種訊息跨框，所以已經有 `.msg` 形式的型別會被拒絕。
+已有的型別，它的 `FW_REGISTER_TYPE` 一行寫完、從行首開始時（`--kind type` 寫的就是這樣），指令直接改它的標頭檔：在這一行之前加上新檔案的 `#include`，並把訊息加為第三個參數。寫成別的樣子時，標頭檔不會被改動，指令改為印出這兩行，要你加在 struct 之後、namespace 結束之後。`CMakeLists.txt` 與 `package.xml` 缺該訊息的套件時，也會一併補上。一個型別只會以一種訊息跨框，所以已經有 `.msg` 形式的型別會被拒絕。

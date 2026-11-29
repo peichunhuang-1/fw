@@ -205,7 +205,8 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
   imu.imu is sensor_msgs/msg/Imu, and joints is sensor_msgs/msg/JointState
   ```
 
-  原生型別缺 `.msg` 形式或 TypeAdapter 時，提示也會列出要註冊的 C++ 型別。如果那是專案自己的型別，而且還沒有 `.msg` 形式，提示會附上 **Write a TypeAdapter…**：它以 `fw scaffold --kind adapter` 產生對應到該資源訊息的 adapter，開啟新檔案和型別的標頭檔，並說明標頭檔裡要手動改什麼。填好並建置後，就能綁定。
+  原生型別缺 `.msg` 形式或 TypeAdapter 時，提示也會列出要註冊的 C++ 型別。如果那是專案自己的型別，而且還沒有 `.msg` 形式，提示會附上 **Write a TypeAdapter…**：它以 `fw scaffold --kind adapter` 產生對應到該資源訊息的 adapter，在型別的標頭檔裡 include 它並把訊息加為 `FW_REGISTER_TYPE` 的第三個參數，再開啟新檔案。標頭檔的 `FW_REGISTER_TYPE` 不是一行寫完時，標頭檔不會被改動，改為一併開啟它，並說明要手動改什麼。填好並建置後，再拉一次就能綁定。
+- group 收合成一個節點時，它的 device 可綁定的埠（每個輸出與寫入輸入）在 Sim 下一律露在節點上，不能隱藏：綁定從這裡拉，綁定線也畫在這裡。group 的分頁裡沒有 robot 節點。
 - world 節點會顯示執行中的世界（每 15 秒用 `fw sim world` 看一次，**Look again** 立即再看）：世界的名字、模式、`/clock` 的速率，以及圖能不能在裡面執行。每個綁定的資源旁有圓點：實心表示世界有在發布（或訂閱）它的 topic。世界有好幾台同種機器人時，可以從 **instance** 選單挑一台（`sim: instance:`）。
 - 選取 device 或 driver 時，詳情面板有 **Sim binding**：每個可綁定的埠一個下拉選單，只列出合適的資源。
 - 從 world 的感測器拖到畫布的空白處，會建立一個只存在於世界的 block（`targets: [sim]`），它的一個輸出綁到該感測器，例如 ground truth。**New block…** 的 **from the world (sim only)** 也能建立，它列出世界（世界沒開時是 robot.yaml）的感測器與 truth link。每張圖都有這個選項：圖還沒有機器人時，會先請你選一台，選完直接列出它的感測器。

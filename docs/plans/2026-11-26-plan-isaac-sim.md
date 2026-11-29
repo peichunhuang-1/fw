@@ -126,6 +126,7 @@ boxes:
 - 載入與 `fw check` 時檢查：埠的 wire 型別必須等於世界資源的型別，否則報錯，例如「`wheels.cmd` 的型別 `ekf_nav/MotorCommand`（wire `ekf_nav_msgs/msg/MotorCommand`）與世界的 `wheels`（`sensor_msgs/msg/JointState`）不符：替 `ekf_nav::MotorCommand` 寫一個 `TypeAdapter<…, sensor_msgs::msg::JointState>`」。
 - 沒有 msg 形式的 in-process 型別不能綁定，報錯。
 - 一個型別只能有一個 wire 形式。實機 device 和模擬共用同一個型別，所以要模擬的 device 的埠型別，它的 wire 形式就該是世界的 msg（例如 `MotorCommand` ↔ `JointState`）；文件要說明這個取捨。
+- **adapter 的註冊**（2026-11-29，使用者要求讓第 12 步的流程順暢，見 [sim-usability 計畫](2026-11-27-plan-sim-usability.md) A5）：`fw scaffold <Type> --kind adapter --to <msg>` 寫完 adapter 檔後，型別標頭裡那個 `FW_REGISTER_TYPE(<型別>, "<ID>")` 一行寫完、從行首開始且只有一個時，直接在它前一行加 adapter 的 `#include`，並把 msg 加為第三個引數（保留行尾的 `;`、註解與換行字元）；其他寫法不改標頭，照舊印出要手改的兩行。
 
 **實作**
 - 照 `--profile` 的路徑加一個 `--target real|sim` 與 `--instance`：
@@ -217,6 +218,7 @@ lossless 現有的實作不改；兩者共用新的 step barrier。
 - **world 節點**：頂層 `sim:` 在畫布上是一個 world 節點，列出世界廣告的感測器與致動器。線上時讀 `/fw_sim/world`，離線時讀機器人的 `path`（`robots:`）指的 robot.yaml（2026-11-28 改：原本是 `sim.robot`，見 D10）。節點上有 **Open robot…**（選 robot.yaml）與 instance 的下拉選單。
 - **target 切換**：圖的分頁標題列加 real / sim 切換。切到 sim 時，有 `sim:` 的 block 標上 sim 記號，並畫出從它的埠到 world 節點資源的綁定線；`targets: [sim]` 的 block 只在 sim 顯示（在 real 上淡色）。
 - **綁定**：在 sim 下從 block 的埠拖到 world 節點的資源，就寫入 `sim:`；種類、方向或型別不符時不能放下，並說明原因（例如缺 TypeAdapter）。block 詳情面板也有 **Sim binding** 一欄可以挑。
+- **group 裡的 device**（2026-11-29）：圖的分頁把 group 收合成一個節點，group 的分頁裡沒有 robot 節點，所以 group 成員的綁定只能經由節點上的 pin。sim 下，成員中 device 可綁定的埠（`simPorts`：每個輸出與寫入輸入，D4 規定都要綁）一律是鎖定的 pin，不能隱藏；綁定從這裡拉，綁定線也畫在這裡。real 下不變。
 - **New block** 可以從 world 節點的一個資源直接建立 `targets: [sim]` 的 block（例如 ground truth）。
 - **robot 節點**（D10，使用者同意，第 1b 階段，已實作 2026-11-27）：world 節點改為 **robot 節點**，兩個 target 下都在畫布上，有一個 **hardware** 輸出埠與機器人的資源（只在 sim 下可綁定）。從 hardware 埠拖到 block 的 FW_HARDWARE 輸入就寫入那條連線；對不上的欄位列在線的提示裡（對應先在 YAML 寫，表單在第 2 階段）。**Add robot…** 列出 `/robots/*/robot.yaml`；**Set robots root…** 把主機的根目錄寫進 devcontainer.json 並提議 Rebuild；**New block → from the world** 會一併寫入 `robots:`。
 - **block 存在於哪個 target**（2026-11-27 使用者同意）：有頂層 `sim:` 的圖裡，block 的型別列上有一個切換鈕，點一下依序換成 Both → Real only → Sim only → Both，並寫入（或拿掉）它的 `targets:`。只存在於世界、沒有種類的 block 不顯示這個鈕。

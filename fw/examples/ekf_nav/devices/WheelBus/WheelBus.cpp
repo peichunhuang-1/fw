@@ -1,4 +1,4 @@
-// WheelBus (step 11): the device of the motor controller, the only block that talks to it. Each cycle of the group
+// WheelBus (step 12): the device of the motor controller, the only block that talks to it. Each cycle of the group
 // drive_loop it reads the wheel speeds first; what WheelMotors sends it is written at once. Here the controller is
 // fake (types/motors.hpp); on the robot read and write are the serial link's.
 #include "fw/fw.hpp"

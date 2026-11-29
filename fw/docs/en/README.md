@@ -44,7 +44,8 @@ If you are new to fw, read [Basic concepts](concepts/basics.md) first (about ten
 8. [The mission: a behavior tree](example/08-mission.md)
 9. [Options, taps and runtime observation](example/09-options.md)
 10. [Recording, playback and replay](example/10-replay.md)
-11. [Control loop: wheel speed control](example/11-control-loop.md)
+11. [In a simulated world](example/11-sim.md)
+12. [Control loop: wheel speed control](example/12-control-loop.md)
 
 The finished project is in [`fw/examples/ekf_nav/`](../../examples/ekf_nav/).
 
@@ -98,9 +99,9 @@ The finished project is in [`fw/examples/ekf_nav/`](../../examples/ekf_nav/).
 | Define your own data types or messages | [Data types](concepts/types.md), [tutorial step 4](example/04-ekf.md#42-the-state-type-ekfstate) |
 | Share state among several blocks | [Shared resources](concepts/resources.md), [tutorial step 6](example/06-mapping.md) |
 | Store maps or other large tiled data | [Tiled maps: fw::TiledMap](concepts/tiled-map.md), [tutorial step 6](example/06-mapping.md) |
-| Drive motors, arms and other hardware | [Tutorial step 11](example/11-control-loop.md), [Devices and actuators](concepts/device.md) |
-| Run the same graph in a simulator | [Simulation](concepts/sim.md), [Simulator protocol](reference/sim-protocol.md) |
-| A control loop that runs in order at a fixed rate | [Tutorial step 11](example/11-control-loop.md), [Control loops: groups](concepts/control-loop.md) |
+| Drive motors, arms and other hardware | [Tutorial step 12](example/12-control-loop.md), [Devices and actuators](concepts/device.md) |
+| Run the same graph in a simulator | [Tutorial step 11](example/11-sim.md), [Simulation](concepts/sim.md), [Simulator protocol](reference/sim-protocol.md) |
+| A control loop that runs in order at a fixed rate | [Tutorial step 12](example/12-control-loop.md), [Control loops: groups](concepts/control-loop.md) |
 | Run a long computation without blocking other blocks | [Long computations: computing outside the lock](concepts/resources.md#long-computations-computing-outside-the-lock), [Context and parallel computation](concepts/algorithm-function.md#context-and-parallel-computation) |
 | Communicate with existing ROS nodes | [Tutorial step 5](example/05-ros.md), [Boxes and the ROS boundary](concepts/boxes-ros.md) |
 | Put blocks in different processes | [Splitting into boxes](concepts/boxes-ros.md#splitting-into-boxes) |

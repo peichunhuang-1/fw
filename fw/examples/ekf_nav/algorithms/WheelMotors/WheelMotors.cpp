@@ -1,4 +1,4 @@
-// WheelMotors (step 11): the actuator that tells the motors their speeds, within the limit. The framework calls
+// WheelMotors (step 12): the actuator that tells the motors their speeds, within the limit. The framework calls
 // safe_stop whenever commands stop: the box stops, the commands pause for longer than the watchdog, /nav/estop says so;
 // what it sends then is written to the device WheelBus at once.
 #include <algorithm>

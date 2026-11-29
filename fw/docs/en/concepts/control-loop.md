@@ -61,7 +61,7 @@ Missed periods almost always come from the thread being woken late, not from mem
 
 ## In the editor
 
-Select the group's members (devices and algorithms), then right-click or use the panel's `New group…`, and answer the name, the period, `jitter_warn`, `rt_priority` and `cpu`; blocks that cannot form a group are refused at once, with the reason. Once made, the graph's tab folds the group into one node, titled with its name and period; its ports are written `block.port`, and a line drawn from one connects that block; it shows only the ports wired to the outline's sides in the group's tab, and those already connected outside the group. Lines only between its blocks are folded inside. The graph file does not change: the blocks are still in their box's `blocks:`.
+Select the group's members (devices and algorithms), then right-click or use the panel's `New group…`, and answer the name, the period, `jitter_warn`, `rt_priority` and `cpu`; blocks that cannot form a group are refused at once, with the reason. Once made, the graph's tab folds the group into one node, titled with its name and period; its ports are written `block.port`, and a line drawn from one connects that block; it shows only the ports wired to the outline's sides in the group's tab, those already connected outside the group, and under Sim the ports of its devices that are bound to the world ([Simulation](sim.md)). Lines only between its blocks are folded inside. The graph file does not change: the blocks are still in their box's `blocks:`.
 
 - Drag the node: its blocks move together
 - Drag a block onto the node: it joins the group

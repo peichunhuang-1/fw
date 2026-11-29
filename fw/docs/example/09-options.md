@@ -111,7 +111,7 @@ taps:
   - { key: mission/cmd, record: true }
 ```
 
-完成的圖與範例專案的 [`graphs/nav_live.graph.yaml`](../../examples/ekf_nav/graphs/nav_live.graph.yaml) 中除了 `drive` 框（第 11 步）與 `sim:`、`robots:`（第 12 步）以外的部分等價，只有鍵的順序不同。
+完成的圖與範例專案的 [`graphs/nav_live.graph.yaml`](../../examples/ekf_nav/graphs/nav_live.graph.yaml) 中除了 `sim:`、`robots:`（第 11 步）與 `drive` 框（第 12 步）以外的部分等價，只有鍵的順序不同。
 
 > **限制** `cores`、框的 `workers`、`stop_timeout`、`on_crash`、`priority` 與 block 的 `input_timeout` 沒有對應的介面；`taps:` 的 `checkpoint` 與行為樹的鍵也須以文字填寫。
 

@@ -147,8 +147,8 @@ This graph has no entry point for the `reset` ROS service. This is deliberate: R
 
 ## What next
 
-[The next step](11-control-loop.md) turns the mission's velocity command into wheel speeds: a control loop at a fixed rate, and a block that moves hardware.
+[The next step](11-sim.md) puts the same graph on a rover in an Isaac Sim world: the sensor data comes from the world.
 
 ---
 
-Previous: [9. Options and observation](09-options.md)　Next: [11. Control loop](11-control-loop.md)
+Previous: [9. Options and observation](09-options.md)　Next: [11. In a simulated world](11-sim.md)

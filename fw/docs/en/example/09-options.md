@@ -111,7 +111,7 @@ taps:
   - { key: mission/cmd, record: true }
 ```
 
-The finished graph is equivalent to the example project's [`graphs/nav_live.graph.yaml`](../../../examples/ekf_nav/graphs/nav_live.graph.yaml) without the `drive` box (step 11) and `sim:` and `robots:` (step 12), differing only in the order of keys.
+The finished graph is equivalent to the example project's [`graphs/nav_live.graph.yaml`](../../../examples/ekf_nav/graphs/nav_live.graph.yaml) without `sim:` and `robots:` (step 11) and the `drive` box (step 12), differing only in the order of keys.
 
 > **Limitation** `cores`, a box's `workers`, `stop_timeout`, `on_crash` and `priority`, and a block's `input_timeout` have no interface; a trace's `checkpoint` and behavior-tree keys in `taps:` are also written in text.
 

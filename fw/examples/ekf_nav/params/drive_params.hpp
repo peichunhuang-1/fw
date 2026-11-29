@@ -1,6 +1,6 @@
 #pragma once
-// DriveParams (step 11): the motors' lag and the speed controller's gains. The wheels' geometry and top speed are
-// the robot's hardware (step 12: params/drive_geometry.hpp).
+// DriveParams (step 12): the motors' lag and the speed controller's gains. The wheels' geometry and top speed are
+// the robot's hardware (params/drive_geometry.hpp, from robot://).
 
 #include "fw/fw.hpp"
 

@@ -1,5 +1,5 @@
 #pragma once
-// Motors (step 11): what the wheels measure and are told, and the fake motor controller behind the device
+// Motors (step 12): what the wheels measure and are told, and the fake motor controller behind the device
 // WheelBus.
 
 #include <algorithm>
@@ -42,8 +42,7 @@ struct Motors {
 
 }  // namespace ekf_nav
 
-// Across boxes and to the simulated world, both are the wheels' sensor_msgs/JointState (their TypeAdapters)
 #include "types/wheel_speeds_ros.hpp"
-#include "types/motor_command_ros.hpp"
 FW_REGISTER_TYPE(ekf_nav::WheelSpeeds, "ekf_nav/WheelSpeeds", sensor_msgs::msg::JointState)
+#include "types/motor_command_ros.hpp"
 FW_REGISTER_TYPE(ekf_nav::MotorCommand, "ekf_nav/MotorCommand", sensor_msgs::msg::JointState)

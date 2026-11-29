@@ -147,8 +147,8 @@ $ fw launch graphs/nav_eval.graph.yaml
 
 ## 接下來
 
-[下一步](11-control-loop.md)讓任務的速度命令真的轉成輪子的轉速：固定頻率的控制迴圈，以及會動到實體的 block。
+[下一步](11-sim.md)把同一張圖接到 Isaac Sim 世界裡的 rover：感測器的資料改由世界送來。
 
 ---
 
-上一步：[9. 選項與觀察](09-options.md)　下一步：[11. 控制迴圈](11-control-loop.md)
+上一步：[9. 選項與觀察](09-options.md)　下一步：[11. 在模擬裡跑](11-sim.md)

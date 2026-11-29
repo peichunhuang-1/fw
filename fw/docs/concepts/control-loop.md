@@ -61,7 +61,7 @@ edges:
 
 ## 在編輯器裡建立
 
-選取 group 的成員（device 與 algorithm），右鍵或面板的 `New group…`，依序回答名稱、週期、`jitter_warn`、`rt_priority`、`cpu`；選的 block 不能組成 group 時立即說明原因。建立後，圖的分頁把 group 收合成一個節點，標題是名稱與週期；節點上的 port 寫成 `block.port`，從這裡連線就是連到該成員；只顯示在 group 分頁裡接到外框側邊的 port，以及已經連到 group 外的 port。只在成員之間的連線收在節點裡。圖檔不變，成員仍寫在 box 的 `blocks:`。
+選取 group 的成員（device 與 algorithm），右鍵或面板的 `New group…`，依序回答名稱、週期、`jitter_warn`、`rt_priority`、`cpu`；選的 block 不能組成 group 時立即說明原因。建立後，圖的分頁把 group 收合成一個節點，標題是名稱與週期；節點上的 port 寫成 `block.port`，從這裡連線就是連到該成員；只顯示在 group 分頁裡接到外框側邊的 port、已經連到 group 外的 port，以及 Sim 下 device 要綁到世界的 port（[模擬](sim.md)）。只在成員之間的連線收在節點裡。圖檔不變，成員仍寫在 box 的 `blocks:`。
 
 - 拖曳節點：成員一起移動
 - 把 block 拖到節點上：加入 group

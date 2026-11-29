@@ -4,7 +4,7 @@
 
 After this step, the project has its first block of its own: `imu_fake`, a driver faking an IMU. Its settings, such as the sampling rate, come from a parameter file, and it runs on a graph of the project's own, `nav`.
 
-This example has no real robot: `imu_fake`, `wheel_fake`, `gps_fake` and `lidar_fake` are **fake sensors** that compute a robot driving a circle in code, standing in for the robot's hardware. They belong to the real target ("on the robot"); with `--target sim` the rover's sensors in the simulated world (Isaac) take their place, see [step 12](12-sim.md).
+This example has no real robot: `imu_fake`, `wheel_fake`, `gps_fake` and `lidar_fake` are **fake sensors** that compute a robot driving a circle in code, standing in for the robot's hardware. They belong to the real target ("on the robot"); with `--target sim` the rover's sensors in the simulated world (Isaac) take their place, see [step 11](11-sim.md).
 
 The order is: define the parameter struct first, then create the driver that uses it, and finally put it on a graph. The type list shows only types that already exist, so **what is depended on must be completed first**; every later step follows this order.
 
@@ -241,7 +241,7 @@ After saving, press **Build** in the canvas toolbar (or run `colcon build` in a 
 
 ## 3.5 A graph of your own
 
-**Creating the graph file.** Run `fw: New empty graph` from the command palette and enter the name `nav`. The file is created as `graphs/nav.graph.yaml`; the extension need not be typed. The new graph has one empty box named `main`, and below it the **robot** node (dashed, `no robot yet`): the robot the graph runs on, used only from [step 12](12-sim.md); leave it for now. Every operation below is written to the graph file directly, which you can view at any time by switching to text mode with the button at the top right of the canvas.
+**Creating the graph file.** Run `fw: New empty graph` from the command palette and enter the name `nav`. The file is created as `graphs/nav.graph.yaml`; the extension need not be typed. The new graph has one empty box named `main`, and below it the **robot** node (dashed, `no robot yet`): the robot the graph runs on, used only from [step 11](11-sim.md); leave it for now. Every operation below is written to the graph file directly, which you can view at any time by switching to text mode with the button at the top right of the canvas.
 
 **The box and the block.** Double-click the box's name and change `main` to `sense`. Drag `imu_fake` from the left palette into the box; a block named `imu_fake_1` appears on the canvas, with its name already in edit mode: type `imu` and press Enter. `imu_fake` is the **type** name given at registration, `imu` the name of this **instance**; connections always use instance names.
 

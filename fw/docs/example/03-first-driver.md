@@ -4,7 +4,7 @@
 
 這一步完成後，專案有第一個自己的 block：假 IMU 的 driver `imu_fake`。其取樣率等設定來自一個參數檔，並在專案自己的圖 `nav` 上執行。
 
-這個範例沒有真的機器人：`imu_fake`、`wheel_fake`、`gps_fake`、`lidar_fake` 是**假感測器**，在程式裡算出一台繞圈的機器人，代替機器人上的硬體。它們屬於 real target（「機器人上」）；`--target sim` 時換成模擬世界（Isaac）裡 rover 的感測器，見[第 12 步](12-sim.md)。
+這個範例沒有真的機器人：`imu_fake`、`wheel_fake`、`gps_fake`、`lidar_fake` 是**假感測器**，在程式裡算出一台繞圈的機器人，代替機器人上的硬體。它們屬於 real target（「機器人上」）；`--target sim` 時換成模擬世界（Isaac）裡 rover 的感測器，見[第 11 步](11-sim.md)。
 
 順序是：先定義參數結構，再建立使用它的 driver，最後放上圖。型別清單只列出已經存在的型別，因此**被依賴的部分須先完成**；後續每一步都依此順序。
 
@@ -241,7 +241,7 @@ driver 的寫法見 [Driver](../concepts/driver.md)，`STREAM` 見[每筆都不�
 
 ## 3.5 自己的圖
 
-**建立圖檔。** 執行命令面板的 `fw: New empty graph`，輸入名稱 `nav`。檔案建立在 `graphs/nav.graph.yaml`，副檔名不必輸入。新的圖有一個名為 `main` 的空框，下方是 **robot** 節點（虛線框，`no robot yet`）：它是圖要跑的機器人，到[第 12 步](12-sim.md)才用到，現在不必理會。以下的操作都直接寫入圖檔，隨時可以用畫布右上角的按鈕切換到文字模式查看。
+**建立圖檔。** 執行命令面板的 `fw: New empty graph`，輸入名稱 `nav`。檔案建立在 `graphs/nav.graph.yaml`，副檔名不必輸入。新的圖有一個名為 `main` 的空框，下方是 **robot** 節點（虛線框，`no robot yet`）：它是圖要跑的機器人，到[第 11 步](11-sim.md)才用到，現在不必理會。以下的操作都直接寫入圖檔，隨時可以用畫布右上角的按鈕切換到文字模式查看。
 
 **框與 block。** 雙擊框的名稱，把 `main` 改成 `sense`。從左側面板把 `imu_fake` 拖進框內，畫布上出現名為 `imu_fake_1` 的 block，名稱已經在編輯狀態：直接輸入 `imu` 後按 Enter。`imu_fake` 是註冊時的**型別**名稱，`imu` 是這個**實例**的名稱；連線一律使用實例名稱。
 
