@@ -823,6 +823,37 @@ TEST_CASE(hardware_fills_a_structure_field_by_field) {
     CHECK(has(fw::hardware_differences(r.robot->hardware, hw), "'track' is 0.34 m in the file, 0.34 kg in the world"));
 }
 
+// Field by field, for the editor's mapping (plan sim-usability A2): what each field reads, its value, and what fits it
+TEST_CASE(hardware_fields_say_what_each_field_reads_and_what_fits) {
+    const auto r = fw::parse_robot_text(std::string("fw_robot: 1\nname: rover\nhardware:\n") + kHardware, "robot.yaml");
+    if (!r.robot) return;
+    const auto& schema = fw::params_schema<Geom>();
+    using Fits = std::vector<std::pair<std::string, std::string>>;
+    auto f = fw::hardware_fields(schema, r.robot->hardware, {});
+    CHECK(f.size() == 6);
+    if (f.size() != 6) return;
+    // The entry of its own name, in its unit; the entries of its dimension fit it, each with the value it would give
+    CHECK(f[0].field == "wheel_radius" && f[0].unit == "m" && f[0].entry == "wheel_radius" && !f[0].mapped && f[0].value == "0.06" &&
+          f[0].problem.empty() && f[0].closest.empty());
+    CHECK(f[0].fits == (Fits{{"track", "0.34"}, {"wheel_radius", "0.06"}}));
+    // None of its name: why, and the nearest that would fill it
+    CHECK(f[2].field == "max_speed" && f[2].value.empty() && f[2].problem == "the robot has no 'max_speed'" && f[2].closest == "max_wheel");
+    CHECK(f[2].fits == (Fits{{"max_wheel", "30"}}));
+    // A list, a bool and a string: only entries of their kind fit
+    CHECK(f[3].fits.size() == 1 && f[3].fits[0].first == "offsets" && f[3].value.rfind("[0, 1.5707", 0) == 0);
+    CHECK(f[4].fits == (Fits{{"mirrored", "true"}}) && f[4].unit.empty());
+    CHECK(f[5].fits == (Fits{{"model", "\"R-2\""}}) && f[5].value == "\"R-2\"");
+    // Mapped: the entry the block's hardware: names
+    f = fw::hardware_fields(schema, r.robot->hardware, {{"max_speed", "max_wheel"}, {"track", "wheel_radius"}});
+    CHECK(f[1].entry == "wheel_radius" && f[1].mapped && f[1].value == "0.06");
+    CHECK(f[2].entry == "max_wheel" && f[2].mapped && f[2].value == "30" && f[2].problem.empty());
+    // An entry of another dimension or kind, and one the robot has not, with none near: why
+    f = fw::hardware_fields(schema, r.robot->hardware, {{"max_speed", "track"}, {"model", "mirrored"}, {"track", "zzz_top"}});
+    CHECK(f[2].problem == "'track' is in m, the field in rad/s (m is a length, rad/s a angular speed)" && f[2].value.empty());
+    CHECK(f[5].problem == "'mirrored' is true, the field string");
+    CHECK(f[1].problem == "the robot has no 'zzz_top'" && f[1].closest.empty());
+}
+
 TEST_CASE(hardware_in_a_graph_and_its_hard_rules) {
     Project p;
     p.robot(std::string("fw_robot: 1\nname: rover\nhardware:\n") + kHardware);

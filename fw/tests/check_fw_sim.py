@@ -105,6 +105,37 @@ open(bad, "w").write(open(graph).read().replace(robots, ""))
 r = subprocess.run([fw, "check", "--json", bad], capture_output=True, text=True, env=env)
 check(r.stdout and json.loads(r.stdout).get("sim", 0) is None, "fw check --json: no sim: %s" % r.stdout[-300:])
 
+# fw check --json: a FW_HARDWARE input field by field as the robot fills it (plan sim-usability A2), for the editor's
+# mapping: what each field reads and the value it gets, or why none, and the entries that would fill it
+hw_graph = os.path.join(project, "graphs", "hw.graph.yaml")
+open(hw_graph, "w").write("""version: 1
+ros_distro: humble
+%s
+boxes:
+  ctl:
+    blocks:
+      go: { algorithm: GoAhead, hardware: { track: tracks } }
+edges:
+  - robot://rover/hardware -> go.hw
+""" % robots)
+r = subprocess.run([fw, "check", "--json", hw_graph], capture_output=True, text=True, env=env)
+doc = json.loads(r.stdout) if r.stdout else {}
+ports = [h for h in doc.get("hardware") or [] if h["block"] == "go" and h["port"] == "hw"]
+fields = {f["field"]: f for h in ports for f in h["fields"]}
+check(len(ports) == 1 and ports[0]["type"] == "RoverGeometry" and ports[0]["robot"] == "rover" and sorted(fields) == ["track", "wheel_radius"],
+      "fw check --json: go.hw's fields: %s %s" % (doc.get("hardware"), r.stderr[-300:]))
+radius, track = fields.get("wheel_radius", {}), fields.get("track", {})
+check(radius.get("entry") == "wheel_radius" and radius.get("mapped") is False and radius.get("value") == "0.06" and
+      radius.get("unit") == "m" and radius.get("fits") == [{"entry": "track", "value": "0.34"}, {"entry": "wheel_radius", "value": "0.06"}],
+      "fw check --json: the same name, in the field's unit, and what fits: %s" % radius)
+check(track.get("entry") == "tracks" and track.get("mapped") is True and track.get("value") == "" and
+      track.get("problem") == "the robot has no 'tracks'" and track.get("closest") == "track",
+      "fw check --json: a mapping to an entry the robot has not, with the one near it: %s" % track)
+# and its error, told at the port it fills, on the block's line
+check(any(d["message"] == "go.hw: hardware: track: robot 'rover' has no 'tracks' (closest: track)" and d["ports"] == ["go.hw"] and
+          d["blocks"] == ["go"] and d["line"] == 8 for d in doc.get("diagnostics", [])),
+      "fw check --json: and its error, at go.hw: %s" % [(d["message"], d["blocks"], d["ports"], d["line"]) for d in doc.get("diagnostics", [])])
+
 # fw launch --target sim: the launch arguments
 r = subprocess.run([fw, "launch", graph, "--target", "sim", "--instance", "r1", "--no-run"], capture_output=True, text=True, env=env)
 launch = os.path.join(project, "graphs", "rover.launch.py")

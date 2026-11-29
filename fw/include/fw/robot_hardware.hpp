@@ -7,6 +7,8 @@
 
 #include <map>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "fw/container.hpp"
 
@@ -40,6 +42,23 @@ inline std::string robot_fragment(const std::string& block, const std::string& p
 // the port ("speed.hw"), robot the robot ("rover").
 std::shared_ptr<void> hardware_value(const ParamsSchema& schema, const Hardware& hw, const std::map<std::string, std::string>& map,
                                      const std::string& what, const std::string& robot, std::vector<std::string>& errors);
+
+// One field of a FW_HARDWARE structure as a robot's hardware fills it (plan sim-usability A2: the editor's mapping):
+// the entry it reads (the block's hardware: names it, else the field's own name), that entry's value in the field's
+// unit or why there is none, and every entry that would fill it, with the value it would give
+struct HardwareFieldView {
+    std::string field;
+    std::string unit;   // the field's; empty for a bool or a string
+    std::string entry;  // the entry it reads
+    bool mapped = false;  // named in the block's hardware:, not the field's own name
+    std::string value;    // as YAML text, in the field's unit; empty when it has none
+    std::string problem;  // why it has no value; empty when it has one
+    std::string closest;  // when the robot has no such entry: the nearest name of an entry that would fill it, or empty
+    std::vector<std::pair<std::string, std::string>> fits;  // entry, the value it would give, by the entry's name
+};
+// Each field of the structure, in its order, as `hw` fills it with the block's hardware: `map` (field -> entry).
+// The same rules as hardware_value, one field at a time; a field of the map that the structure has not is left out.
+std::vector<HardwareFieldView> hardware_fields(const ParamsSchema& schema, const Hardware& hw, const std::map<std::string, std::string>& map);
 
 // The two descriptions of one robot's hardware, entry by entry: what differs, or empty
 std::vector<std::string> hardware_differences(const Hardware& file, const Hardware& world);

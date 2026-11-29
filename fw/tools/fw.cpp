@@ -119,6 +119,7 @@
 #include "fw/package_index.hpp"
 #include "fw/registry.hpp"
 #include "fw/robot_file.hpp"
+#include "fw/robot_hardware.hpp"
 #include "fw/sim_protocol.hpp"
 #include "fw/tree_file.hpp"
 #include "../src/bt_xml.hpp"
@@ -533,6 +534,38 @@ std::string robots_json(const fw::GraphFile& gf) {
     return out + "]";
 }
 
+// Each block's FW_HARDWARE inputs, field by field as its robot fills them (plan sim-usability A2), for the editor's
+// mapping in a block's details: the entry each field reads and the value it gets, or why none, the nearest entry that
+// would fill it when the robot has no such name, and every entry that would. Only of a robot whose robot.yaml gives
+// its hardware: one named only gets it from the world, when a box connects.
+std::string hardware_json(const fw::GraphFile& gf) {
+    std::string out;
+    for (const auto& b : gf.spec.blocks) {
+        const auto* d = b.type.empty() ? nullptr : fw::Registry::instance().find(b.type);
+        const fw::GraphSpec::Robot* robot = nullptr;
+        for (const auto& r : gf.spec.robots)
+            if (!robot && (b.robot.empty() || r.name == b.robot) && !r.file.empty() && r.described) robot = &r;
+        if (!d || !robot) continue;
+        for (const auto& in : d->inputs) {
+            if (!in.params || !in.params->hardware) continue;
+            std::string fields;
+            for (const auto& f : fw::hardware_fields(*in.params, robot->hardware, b.hardware)) {
+                std::string fits;
+                for (const auto& [entry, value] : f.fits)
+                    fits += std::string(fits.empty() ? "" : ",") + "{\"entry\":" + fw::json_string(entry) + ",\"value\":" + fw::json_string(value) + "}";
+                fields += std::string(fields.empty() ? "" : ",") + "{\"field\":" + fw::json_string(f.field) + ",\"unit\":" +
+                          fw::json_string(f.unit) + ",\"entry\":" + fw::json_string(f.entry) + ",\"mapped\":" + (f.mapped ? "true" : "false") +
+                          ",\"value\":" + fw::json_string(f.value) + ",\"problem\":" + fw::json_string(f.problem) + ",\"closest\":" +
+                          fw::json_string(f.closest) + ",\"fits\":[" + fits + "]}";
+            }
+            out += std::string(out.empty() ? "" : ",") + "{\"block\":" + fw::json_string(b.name) + ",\"port\":" + fw::json_string(in.name) +
+                   ",\"type\":" + fw::json_string(std::string(in.params->type)) + ",\"robot\":" + fw::json_string(robot->name) +
+                   ",\"fields\":[" + fields + "]}";
+        }
+    }
+    return "[" + out + "]";
+}
+
 // What fw check --json reads besides the file: the editor's unsaved text of the graph and of tree files (§4.13, K4)
 struct CheckInput {
     std::optional<std::string> graph_text;
@@ -555,14 +588,16 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
         return true;
     };
     auto finish = [&](const std::string& sha, const std::vector<fw::Diagnostic>& all, const std::string& budget,
-                      const std::string& trees, const std::string& sim = "null", const std::string& robots = "[]") {
+                      const std::string& trees, const std::string& sim = "null", const std::string& robots = "[]",
+                      const std::string& hardware = "[]") {
         bool ok = true;
         std::string out = "{\"fw_check\":1,\"sha256\":" + fw::json_string(sha) + ",\"diagnostics\":[";
         for (std::size_t i = 0; i < all.size(); ++i) {
             ok = ok && all[i].severity != fw::Severity::error;
             out += (i ? "," : "") + diagnostic_json(all[i]);
         }
-        out += "],\"budget\":" + budget + ",\"trees\":" + trees + ",\"sim\":" + sim + ",\"robots\":" + robots + ",\"ok\":" + std::string(ok ? "true" : "false") + "}\n";
+        out += "],\"budget\":" + budget + ",\"trees\":" + trees + ",\"sim\":" + sim + ",\"robots\":" + robots + ",\"hardware\":" + hardware +
+               ",\"ok\":" + std::string(ok ? "true" : "false") + "}\n";
         if (!emit(out)) return 1;
         return ok ? 0 : 1;
     };
@@ -615,7 +650,8 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
         }
     }
     return finish(sha, all, budget_json(budget), trees_json(parsed.trees, checked ? &checked->tree_keys : nullptr),
-                  parsed.graph ? sim_json(*parsed.graph) : "null", parsed.graph ? robots_json(*parsed.graph) : "[]");
+                  parsed.graph ? sim_json(*parsed.graph) : "null", parsed.graph ? robots_json(*parsed.graph) : "[]",
+                  parsed.graph ? hardware_json(*parsed.graph) : "[]");
 }
 
 // --stdin-files: {"graph": <text>, "files": {"trees/nav.tree.yaml": <text>, ...}}; graph is left out with --tree

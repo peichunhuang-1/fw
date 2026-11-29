@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 
 #include "fw/param_file.hpp"
@@ -54,6 +55,34 @@ std::string entry_text(const HardwareEntry& e) {
         case HardwareEntry::Kind::string: return "\"" + e.string + "\"";
     }
     return {};
+}
+
+// An entry's value as the field takes it: YAML text, a number in the field's unit. nullopt when it does not fit:
+// of another kind (kind_ok false), or in a unit that does not convert to the field's (why says why)
+std::optional<std::string> value_for(const ParamFieldInfo& f, const HardwareEntry& e, bool& kind_ok, std::string& why) {
+    kind_ok = true;
+    const bool want_number = !f.unit.empty();
+    const bool is_number = e.kind == HardwareEntry::Kind::number || e.kind == HardwareEntry::Kind::numbers;
+    if (want_number && is_number) {
+        std::vector<double> out;
+        for (double v : e.numbers) {
+            auto c = convert_unit(v, e.unit, f.unit, why);
+            if (!c) return std::nullopt;
+            out.push_back(*c);
+        }
+        if (e.kind == HardwareEntry::Kind::number) return number_text(out[0]);
+        std::string text = "[";
+        for (std::size_t i = 0; i < out.size(); ++i) text += (i ? ", " : "") + number_text(out[i]);
+        return text + "]";
+    }
+    if (!want_number && f.type == "bool" && e.kind == HardwareEntry::Kind::boolean) return std::string(e.boolean ? "true" : "false");
+    if (!want_number && f.type == "string" && e.kind == HardwareEntry::Kind::string) {
+        std::string q = "\"";
+        for (char c : e.string) q += (c == '"' || c == '\\') ? std::string("\\") + c : std::string(1, c);
+        return q + "\"";
+    }
+    kind_ok = false;
+    return std::nullopt;
 }
 
 // "speed/hw?max_speed=max_wheel,track=track_width" -> the map
@@ -211,47 +240,61 @@ std::shared_ptr<void> hardware_value(const ParamsSchema& schema, const Hardware&
             continue;
         }
         const HardwareEntry& e = it->second;
-        const bool want_number = !f.unit.empty();
-        const bool is_number = e.kind == HardwareEntry::Kind::number || e.kind == HardwareEntry::Kind::numbers;
-        std::string text;
-        if (want_number && is_number) {
-            std::string why;
-            std::vector<double> out;
-            for (double v : e.numbers) {
-                auto c = convert_unit(v, e.unit, f.unit, why);
-                if (!c) break;
-                out.push_back(*c);
-            }
-            if (out.size() != e.numbers.size()) {
-                errors.push_back(field + ": robot '" + robot + "' has '" + name + "' in " + e.unit + "; the field is in " + f.unit +
-                                 " (" + why + ")");
-                continue;
-            }
-            if (e.kind == HardwareEntry::Kind::number) {
-                text = number_text(out[0]);
-            } else {
-                text = "[";
-                for (std::size_t i = 0; i < out.size(); ++i) text += (i ? ", " : "") + number_text(out[i]);
-                text += "]";
-            }
-        } else if (!want_number && f.type == "bool" && e.kind == HardwareEntry::Kind::boolean) {
-            text = e.boolean ? "true" : "false";
-        } else if (!want_number && f.type == "string" && e.kind == HardwareEntry::Kind::string) {
-            std::string q = "\"";
-            for (char c : e.string) q += (c == '"' || c == '\\') ? std::string("\\") + c : std::string(1, c);
-            text = q + "\"";
-        } else {
+        bool kind_ok = true;
+        std::string why;
+        const auto text = value_for(f, e, kind_ok, why);
+        if (!text && kind_ok) {
+            errors.push_back(field + ": robot '" + robot + "' has '" + name + "' in " + e.unit + "; the field is in " + f.unit +
+                             " (" + why + ")");
+            continue;
+        }
+        if (!text) {
             errors.push_back(field + " is " + f.type + (f.unit.empty() ? "" : " in " + f.unit) + ", and robot '" + robot + "' has '" +
                              name + "' = " + entry_text(e));
             continue;
         }
-        yaml += (yaml.size() > 1 ? ", " : "") + f.key + ": " + text;
+        yaml += (yaml.size() > 1 ? ", " : "") + f.key + ": " + *text;
     }
     if (errors.size() != before) return nullptr;
     ParamDecoder dec("robot '" + robot + "' hardware");
     auto v = schema.decode(parse_param_yaml(yaml + "}", "robot '" + robot + "' hardware"), dec);
     for (const auto& e : dec.errors()) errors.push_back(what + ": " + e);
     return errors.size() == before ? v : nullptr;
+}
+
+std::vector<HardwareFieldView> hardware_fields(const ParamsSchema& schema, const Hardware& hw,
+                                               const std::map<std::string, std::string>& map) {
+    std::vector<HardwareFieldView> out;
+    for (const auto& f : schema.fields) {
+        HardwareFieldView v;
+        v.field = f.key;
+        v.unit = f.unit;
+        const auto m = map.find(f.key);
+        v.mapped = m != map.end();
+        v.entry = v.mapped ? m->second : f.key;
+        std::vector<std::string> fit;
+        for (const auto& [name, e] : hw) {
+            bool kind_ok = true;
+            std::string why;
+            if (auto text = value_for(f, e, kind_ok, why)) {
+                v.fits.push_back({name, *text});
+                fit.push_back(name);
+            }
+        }
+        auto it = hw.find(v.entry);
+        if (it == hw.end()) {
+            v.problem = "the robot has no '" + v.entry + "'";
+            v.closest = closest(v.entry, fit);  // one that would fill the field: taking it is the whole fix
+        } else {
+            bool kind_ok = true;
+            std::string why;
+            if (auto text = value_for(f, it->second, kind_ok, why)) v.value = *text;
+            else if (kind_ok) v.problem = "'" + v.entry + "' is in " + it->second.unit + ", the field in " + f.unit + " (" + why + ")";
+            else v.problem = "'" + v.entry + "' is " + entry_text(it->second) + ", the field " + f.type + (f.unit.empty() ? "" : " in " + f.unit);
+        }
+        out.push_back(std::move(v));
+    }
+    return out;
 }
 
 std::vector<std::string> hardware_differences(const Hardware& file, const Hardware& world) {

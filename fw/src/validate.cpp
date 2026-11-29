@@ -1148,8 +1148,15 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         const auto& blk = g.blocks[b];
         if (blk.uri.empty() && !ros_segment(blk.name))  // plugin instances are named by their URI and stay in their box
             report.error(at_block(blk.name), "block name '" + blk.name + "' is not a valid ROS name segment (letters, digits and _, starting with a letter)");
-        if (!blk.uri.empty() && m.desc[b]->check_source)  // a plugin's own check of its file (config:// decodes the YAML)
-            for (auto& e : m.desc[b]->check_source(*m.desc[b], blk.path, blk.fragment)) report.error(at_block(blk.name), std::move(e));
+        if (!blk.uri.empty() && m.desc[b]->check_source) {  // a plugin's own check of its file (config:// decodes the YAML)
+            // robot:// (plan isaac-sim D10) fills one block's port, and its errors are that block's mapping: told there
+            std::vector<std::string> fed;
+            if (blk.uri.rfind("robot://", 0) == 0)
+                for (const auto& e : m.edges)
+                    if (e.from.block == b) fed.push_back(g.blocks[e.to.block].name + "." + m.desc[e.to.block]->inputs[e.to.port].name);
+            for (auto& e : m.desc[b]->check_source(*m.desc[b], blk.path, blk.fragment))
+                report.error(fed.size() == 1 ? at_port(fed[0]) : at_block(blk.name), std::move(e));
+        }
         if (!g.boxes.empty() && !g.boxes.count(m.box[b])) {
             report.error(at_block(blk.name), "block '" + blk.name + "' is in box '" + m.box[b] + "', which is not declared" +
                                     (blk.box.empty() ? " (a block without a box is in the default box 'box')" : ""));
