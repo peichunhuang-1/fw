@@ -71,7 +71,8 @@ std::string types_json(const std::vector<TypeRow>& rows, const std::vector<std::
 }
 
 // What the headers under params/ and types/ declare and no built block uses yet (so no manifest has it): the first
-// argument of a FW_PARAMS, FW_HARDWARE or FW_REGISTER_TYPE that starts a line, as it is written. Read from the text:
+// argument of a FW_PARAMS, FW_HARDWARE, FW_REGISTER_TYPE or FW_ENUM (with its names: block editor plan 1.6c) that starts
+// a line, as it is written. Read from the text:
 // one declared elsewhere, or through a macro of the project's own, is not seen and is typed by hand as before.
 template <typename Add>
 void declared_types(const std::string& root, const std::string& own, Add&& add) {
@@ -87,7 +88,8 @@ void declared_types(const std::string& root, const std::string& own, Add&& add) 
             for (std::string line; std::getline(in, line);) {
                 // A robot's hardware (FW_HARDWARE, plan isaac-sim D10) is named as parameters are: by its C++ name
                 const bool params = line.rfind("FW_PARAMS(", 0) == 0 || line.rfind("FW_HARDWARE(", 0) == 0;
-                if (!params && line.rfind("FW_REGISTER_TYPE(", 0) != 0) continue;
+                const bool is_enum = line.rfind("FW_ENUM(", 0) == 0;
+                if (!params && !is_enum && line.rfind("FW_REGISTER_TYPE(", 0) != 0) continue;
                 const auto open = line.find('('), end = line.find_first_of(",)", open);
                 if (end == std::string::npos) continue;
                 auto trimmed = [](std::string v) {
@@ -97,6 +99,7 @@ void declared_types(const std::string& root, const std::string& own, Add&& add) 
                 };
                 const std::string cpp = trimmed(line.substr(open + 1, end - open - 1));
                 std::string id = cpp, wire;  // FW_PARAMS, FW_HARDWARE: the C++ name is the ID
+                std::vector<std::string> names;  // FW_ENUM's
                 if (!params) {
                     const auto q1 = line.find('"', end), q2 = q1 == std::string::npos ? q1 : line.find('"', q1 + 1);
                     if (line[end] != ',' || q2 == std::string::npos) continue;
@@ -112,7 +115,15 @@ void declared_types(const std::string& root, const std::string& own, Add&& add) 
                     }
                     third = trimmed(third);
                     if (!third.empty() && third[0] == ',') third = trimmed(third.substr(1));
-                    if (third.rfind("VIEW", 0) != 0) {
+                    if (is_enum) {  // the rest are its names
+                        for (std::size_t at = 0; at <= third.size();) {
+                            const auto comma = third.find(',', at);
+                            const std::string n = trimmed(third.substr(at, comma == std::string::npos ? comma : comma - at));
+                            if (!n.empty()) names.push_back(n);
+                            if (comma == std::string::npos) break;
+                            at = comma + 1;
+                        }
+                    } else if (third.rfind("VIEW", 0) != 0) {
                         if (third.rfind("::", 0) == 0) third.erase(0, 2);
                         const auto a = third.find("::msg::");
                         const bool msg = a != std::string::npos && is_identifier(third.substr(0, a)) && is_identifier(third.substr(a + 7));
@@ -120,7 +131,7 @@ void declared_types(const std::string& root, const std::string& own, Add&& add) 
                     }
                 }
                 if (cpp.empty() || id.empty() || id.find_first_of(" \t") != std::string::npos) continue;
-                add(TypeRow{id, "package", own + " (not built)", wire, cpp, std::string(dir) + "/" + file.filename().string(), {}, false});
+                add(TypeRow{id, "package", own + " (not built)", wire, cpp, std::string(dir) + "/" + file.filename().string(), names, is_enum});
             }
         }
     }

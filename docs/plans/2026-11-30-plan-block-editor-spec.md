@@ -443,6 +443,11 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 - **tile**：`checked` 在 namespace 內寫 `FW_TILE_TYPE`，列出每個欄位；`unchecked` 寫 `FW_TILE_UNCHECKED`。欄位的檢查交給建置。
 - **show** 讀 `FW_COW_TYPE`、`FW_TILE_*`、`VIEW`，以及標頭裡 `fw_save`、`fw_load` 的宣告。`FW_COW_TYPE` 沒有依序列出全部成員時說明原因。1.6c 之前，有 `fw_save` 或 `fw_load` 的 type 會說明原因，不會讀成沒有 store 的 type。
 
+計畫 1.6c 實作時的補充：
+- `FW_COW_TYPE(...)` 寫在 namespace 之後、`FW_REGISTER_TYPE` 之前；`FW_TILE_TYPE(...)`、`FW_TILE_UNCHECKED(...)` 寫在 namespace 內，用不加限定的名稱。三者都要加 `;`（巨集以 `static_assert` 結尾）。
+- `types/<name>.cpp` 只放 view 與 store 的函式本體（各帶 TODO），開頭 include 它自己的標頭；`derived.signatures` 列出這些函式，宣告在標頭裡。
+- show 認得這個型別的 `FW_TILE_*` 時，比對的是它的名稱（寫在 namespace 內）或完整名稱。
+
 ### 2.4 enum、msg、file validator
 
 ```json
@@ -456,6 +461,7 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 - 檔案是 `types/<name>.hpp`：namespace 內的 `enum class`，加上全域的 `FW_ENUM`；ID 是 `<套件>/<Name>`。
 - show 遇到明寫數值（`A = 3`）或指定底層型別（`: std::uint8_t`）的 enum 會說明原因，因為 spec 沒有地方放這兩項。
 - FW_ENUM 列的名稱必須和 enum 的成員依序一致。
+- 計畫 1.6c 實作時的補充：`fw types` 原本只從還沒建置的標頭讀 `FW_PARAMS`、`FW_HARDWARE`、`FW_REGISTER_TYPE`，現在也讀 `FW_ENUM`（連同名稱）。所以剛寫出的 enum 立刻就能當欄位或埠的型別，不必先建置。
 
 ```json
 { "fw_spec": "1.0", "kind": "msg", "name": "EkfStatus",

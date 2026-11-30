@@ -247,6 +247,15 @@ SPECS = [
         {"name": "gains", "type": "proj::Gains"}, {"name": "ks", "type": "float64[]", "default": [0.5, 1], "min": -1, "max": 1, "group": "motion"}],
      "groups": [{"name": "debug", "persist": "never", "apply_immediate": True}]},
     {"kind": "hardware", "name": "Rig2", "fields": [{"name": "r", "type": "float64", "unit": "m", "desc": "wheel radius", "key": "wheel_radius"}]},
+    # A type's view, cow, tile and store; an enum (1.6c): a COW map of checked tiles, with a view and a store, and the enum
+    # as a member
+    {"kind": "enum", "name": "Mode", "values": ["AUTO", "MANUAL", "OFF"]},
+    {"kind": "type", "name": "Cell", "tile": "checked", "fields": [{"name": "hits", "type": "uint16[64]"}, {"name": "seen", "type": "bool"}]},
+    {"kind": "type", "name": "Loose", "tile": "unchecked", "fields": [{"name": "names", "type": "string[]"}]},
+    {"kind": "type", "name": "Map", "cow": True, "store": True, "view": {"msg": T("geometry_msgs/msg/Point"), "fn": "map_view"},
+     "fields": [{"name": "res", "type": "float64", "init": 0.2}, {"name": "mode", "type": "proj/Mode", "init": {"cpp": "Mode::AUTO"}},
+                {"name": "fill", "type": "proj/Cell"}, {"name": "tiles", "type": {"cpp": "fw::TiledMap<std::int64_t, Cell>"}}]},
+    {"kind": "type", "name": "Saved", "store": True, "fields": [{"name": "n", "type": "uint64"}]},
     # A port's type as spelled (1.6a): fw's spelling of its ID is not kept; a service struct of the project's own by its C++
     {"kind": "algorithm", "name": "Spelt", "inputs": [{"name": "a", "type": {"id": "fw/float64", "cpp": "double"}},
                                                       {"name": "b", "type": {"id": "fw/int32", "cpp": "int"}, "role": "latest"}],
@@ -286,13 +295,19 @@ for s in SPECS:
     written = p / c["derived"]["writes"][0]
     for fn, sig in c["derived"].get("signatures", {}).items():
         check(sig in written.read_text(), f"{s['name']}: fw spec check's signature of {fn} is the one written: {sig}")
-    if "TODO_" not in written.read_text():
-        ok, err = compiles(written, p)
-        check(ok, f"{s['name']}: what fw writes compiles: {err}")
+    for each in c["derived"]["writes"]:  # a type's header, and its .cpp for a view and a store (1.6c)
+        if "TODO_" not in (p / each).read_text():
+            ok, err = compiles(p / each, p)
+            check(ok, f"{s['name']}: what fw writes compiles ({each}): {err}")
     if item and item["readable"]:
         a, b = norm(c["spec"]), norm(item["spec"])
         check(a == b, f"{s['name']}: read back as fw spec check gave it: " +
               "; ".join(f"{k}: {a.get(k)} / {b.get(k)}" for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)))
+
+# An enum fw writes is a type before the project is built (fw types reads FW_ENUM as it reads FW_REGISTER_TYPE, 1.6c)
+rows = {t["id"]: t for t in json.loads(run("types", "--json", cwd=p).stdout).get("types", [])}
+check(rows.get("proj/Mode", {}).get("enum") == ["AUTO", "MANUAL", "OFF"] and rows["proj/Mode"].get("header") == "types/mode.hpp",
+      f"fw types lists the enum, not built: {rows.get('proj/Mode')}")
 
 # ---- Oracle 3: tests/rules_pkg's and tests/sample_ros_pkg's sources as their manifests have them ----
 def params_compared(spec, mp):
@@ -318,7 +333,7 @@ HANDLER = {"data": "data", "sync": "data", "sync_timeout": "data", "emergency": 
            "activate": "activate", "deactivate": "deactivate", "cleanup": "cleanup", "read": "period", "safe_stop": "safe_stop",
            "tick": "bt_tick", "start": "bt_start", "running": "bt_running", "halted": "bt_halted"}
 BOUNDARY = ("ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out", "mcap_driver")
-read_blocks = read_params = 0
+read_blocks = read_params = read_types = 0
 for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAMPLE_ROS_MANIFEST)):
     manifest = json.loads(manifest_path.read_text())
     blocks = {b["name"]: b for b in manifest["blocks"]}
@@ -351,6 +366,12 @@ for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAM
                 # The manifest's types are its ports' and resources'; a service's request and response are its calls'
                 served = {t for x in manifest["blocks"] for c in x["calls"] + x["serves"] for t in (c["request"], c["response"])}
                 check(spec["id"] in types or spec["id"] in served, f"type {spec['id']} is in the manifest")
+                # Its view, and as a resource its cow and store (block editor plan 1.6c)
+                if spec["id"] in types:
+                    check(spec.get("view", {}).get("msg", {}).get("id") == types[spec["id"]]["view"], f"type {spec['id']}: view")
+                    read_types += 1
+                for m in (x for b_ in manifest["blocks"] for x in b_["resources"] if x["type"] == spec["id"]):
+                    check((m["cow"], m["store"]) == (spec.get("cow", False), spec.get("store", False)), f"type {spec['id']}: cow and store as a resource")
                 continue
             b = blocks.get(spec["name"])
             check(b is not None, f"{spec['name']} is in the manifest")
@@ -448,6 +469,7 @@ for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAM
                     check(spec["period"].get("catchup", False) == one["period"]["catchup"], f"{name}: the period's catchup")
 check(read_blocks >= 10, f"rules_pkg: {read_blocks} blocks read and compared")
 check(read_params >= 2, f"sample_ros_pkg: {read_params} params and hardware structs read and compared")
+check(read_types >= 2, f"{read_types} types read and compared")
 
 # ---- What is read, what is not and why; what is not a registration ----
 r_ = project("reasons")
@@ -512,7 +534,42 @@ check(items and items[0]["readable"] and items[0]["spec"]["id"] == "proj/Guarded
 items, _ = shown("types/notguard.hpp", r_)
 check(items and "#if" in (items[0]["why"] or ""), f"#ifndef with no #define is an #if: {items}")
 items, _ = shown("types/mode.hpp", r_)
-check(items and items[0]["kind"] == "enum" and items[0]["name"] == "Mode" and "1.6" in items[0]["why"], f"FW_ENUM, later: {items}")
+check(items and items[0]["readable"] and items[0]["spec"]["values"] == ["A", "B"] and items[0]["spec"]["id"] == "proj/Mode", f"FW_ENUM (1.6c): {items}")
+(r_ / "types" / "level.hpp").write_text('''#pragma once
+#include <cstdint>
+#include "fw/fw.hpp"
+namespace proj { enum class Level : std::uint8_t { LOW, HIGH }; enum class Code { OK = 0, BAD = 3 }; enum class Part { X, Y }; }
+FW_ENUM(proj::Level, "proj/Level", LOW, HIGH)
+FW_ENUM(proj::Code, "proj/Code", OK, BAD)
+FW_ENUM(proj::Part, "proj/Part", X)
+''')
+items, _ = shown("types/level.hpp", r_)
+why = {i["name"]: i["why"] or "" for i in items or []}
+check("underlying type" in why.get("Level", "") and "a value of its own" in why.get("Code", "") and "FW_ENUM lists X" in why.get("Part", ""),
+      f"an enum a spec cannot say says why: {why}")
+(r_ / "types" / "cows.hpp").write_text('''#pragma once
+#include <cstdint>
+#include "fw/fw.hpp"
+namespace proj {
+struct Swapped {
+    double res = 0;
+    std::uint64_t version = 0;
+};
+struct Short {
+    double res = 0;
+    std::uint64_t version = 0;
+};
+}  // namespace proj
+FW_COW_TYPE(proj::Swapped, version, res);
+FW_REGISTER_TYPE(proj::Swapped, "proj/Swapped")
+FW_COW_TYPE(proj::Short, res);
+FW_REGISTER_TYPE(proj::Short, "proj/Short")
+''')
+items, _ = shown("types/cows.hpp", r_)
+why = {i["name"]: i["why"] or "" for i in items or []}
+check(all("lists every member, in order" in why.get(n, "") for n in ("Swapped", "Short")), f"a FW_COW_TYPE that does not list every member in order says why: {why}")
+(r_ / "msg").mkdir(exist_ok=True)
+(r_ / "msg" / "Note.msg").write_text("string text\n")
 
 # fw's own tests' filesystem plugins (block editor plan 1.5b; no package with a manifest has one): each is read, or
 # says why (a macro of the test's own)
@@ -540,6 +597,16 @@ items, r = shown("algorithms/t/test_files.cpp", pl)
 check([(i["name"], i["readable"] and i["spec"]["function"]) for i in items or [] if i["kind"] == "file_validator"] == [("not_x", "not_x"), ("never", "never")],
       f"test_files.cpp's validators: {[(i['name'], i['why']) for i in items or [] if i['kind'] == 'file_validator']}")
 
+# fw's own tests' enums (block editor plan 1.6c; no package with a manifest has one)
+for name in ("test_bt_register", "test_bt_tree"):
+    shutil.copy(SOURCE / "tests" / (name + ".cpp"), pl / "algorithms" / "t" / (name + ".cpp"))
+enums = {}
+for name in ("test_bt_register", "test_bt_tree"):
+    items, r = shown(f"algorithms/t/{name}.cpp", pl)
+    enums.update({(name, i["name"]): (i["readable"] and i["spec"]["values"], i["why"]) for i in items or [] if i["kind"] == "enum"})
+check(enums == {("test_bt_register", "Mode"): (["IDLE_", "TRACK", "LOST"], None), ("test_bt_tree", "Mode"): (["IDLE", "TRACK", "LOST"], None)},
+      f"fw's tests' FW_ENUMs: {enums}")
+
 # #<name>, a name it does not have, and the unsaved text
 items, _ = shown("algorithms/x/x.cpp#queued", r_)
 check(items and [i["name"] for i in items] == ["queued"], "#<name> shows that one")
@@ -559,7 +626,8 @@ listed = {(i["kind"], i["name"]): i for i in json.loads(r.stdout)["items"]}
 check(("algorithm", "plain") in listed and listed[("algorithm", "plain")]["readable"] and listed[("algorithm", "plain")]["built"] is False,
       f"fw spec list has plain, read, not built: {listed.get(('algorithm', 'plain'))}")
 check(("type", "Guarded") in listed and "built" not in listed[("type", "Guarded")], "a struct has no built")
-check(("enum", "Mode") in listed and not listed[("enum", "Mode")]["readable"], "an enum is listed, not read yet")
+check(("enum", "Mode") in listed and listed[("enum", "Mode")]["readable"], "an enum is listed and read (1.6c)")
+check(("msg", "Note") in listed and "1.6d" in (listed[("msg", "Note")]["why"] or ""), "a msg is listed, not read yet (1.6d)")
 text = run("spec", "list", cwd=r_).stdout
 check("algorithms/x/x.cpp:16: algorithm macroed  not read:" in text, f"fw spec list's text: {text}")
 
@@ -593,7 +661,13 @@ check(isinstance(fields.get("Scan"), dict) and fields["Scan"]["xy"]["type"] == "
       f"Scan: {fields.get('Scan')}")
 check(isinstance(fields.get("MotorCommand"), dict) and fields["MotorCommand"]["speed"]["type"] == {"id": "ekf_nav/WheelSpeeds", "cpp": "WheelSpeeds"},
       f"MotorCommand: {fields.get('MotorCommand')}")
-check("1.6c" in str(fields.get("PoseGraph")), f"PoseGraph has fw_save and fw_load (1.6c): {fields.get('PoseGraph')}")
+items, r = shown("types/pose_graph.hpp#PoseGraph", nav)
+check(items and items[0]["readable"] and items[0]["spec"].get("store") is True, f"PoseGraph's store (1.6c): {items}")
+items, r = shown("types/grid.hpp", nav)
+grid = items[0]["spec"] if items and items[0]["readable"] else {}
+check(grid.get("cow") is True and grid.get("view") == {"msg": {"id": "ekf_nav/msg/GridSummary"}, "fn": "ekf_nav::grid_summary"} and
+      [(f["name"], f["type"]) for f in grid.get("fields", [])] == [("resolution", "float64"), ("version", "uint64"), ("tiles", {"cpp": "fw::TiledMap<std::int64_t, Tile>"})],
+      f"Grid: FW_COW_TYPE, VIEW (1.6c): {grid or (items and items[0]['why'])}")
 # ekf_nav's parameters (block editor plan 1.6b): RANGE, a DEFAULT; DESC and UNIT of FW_HARDWARE
 items, r = shown("params/ekf_params.hpp", nav)
 ek = items[0]["spec"] if items and items[0]["readable"] else {}

@@ -208,6 +208,26 @@ int scaffold_validator(StructRequest& r, bool write, SpecResult& out, Fail&& fai
     std::printf("fw scaffold: wrote %s\n", file.string().c_str());
     return 0;
 }
+// An enum (§4.13, block editor plan 1.6c): enum class Name { A, B }; in the package's namespace, and its FW_ENUM, which
+// gives it its ID and the names a tree file writes, in types/<name>.hpp
+int scaffold_enum(const StructRequest& r, bool write, const std::string& pkg, const fs::path& file) {
+    const std::string id = pkg + "/" + r.name;
+    const std::string text = "#pragma once\n// " + r.name + ": written by fw scaffold. A tree file writes its values by name (FW_ENUM, §4.13); its type is " +
+                             id + ".\n\n#include \"fw/fw.hpp\"\n\nnamespace " + pkg + " {\n\nenum class " + r.name + " { " + joined(r.values, ", ") +
+                             " };\n\n}  // namespace " + pkg + "\n\nFW_ENUM(" + pkg + "::" + r.name + ", \"" + id + "\", " + joined(r.values, ", ") + ")\n";
+    if (!write) return 0;
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    std::ofstream f(file, std::ios::binary);
+    f << text;
+    if (!f.flush()) {
+        std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
+        return 1;
+    }
+    std::printf("fw scaffold: wrote %s\n", file.string().c_str());
+    std::printf("fw scaffold: its type is %s\n", id.c_str());
+    return 0;
+}
 }  // namespace
 
 int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
@@ -248,6 +268,34 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         return fail("/namespace", "", fmt("fw scaffold writes a struct in the package's namespace, %s; another is not written by this fw yet", pkg.c_str()));
     if (!r.id.empty() && r.id != id)
         return fail("/id", "", fmt("a type of this package has the ID %s; another is not written by this fw yet", id.c_str()));
+    // A type's VIEW, FW_COW_TYPE, FW_TILE_* (block editor plan 1.6c; type_id.hpp, tiled_map.hpp)
+    std::string view_msg_cpp;
+    if (!r.view_msg.empty()) {
+        if (!r.to.empty())
+            return fail("/view", "", "VIEW and a wire are both FW_REGISTER_TYPE's third argument: a type has one or the other (§4.5)");
+        const auto a = r.view_msg.find('/'), b = r.view_msg.rfind('/');
+        if (a == std::string::npos || b == a || r.view_msg.substr(a + 1, b - a - 1) != "msg")
+            return fail(r.view_path + "/msg/id", "", fmt("%s is not a .msg type, <package>/msg/<Name>: VIEW records a .msg (§4.5)", r.view_msg.c_str()));
+        std::string fn = r.view_fn;
+        if (fn.rfind(pkg + "::", 0) == 0) fn = fn.substr(pkg.size() + 2);
+        if (!is_identifier(fn))
+            return fail(r.view_path + "/fn", "", fn.find("::") != std::string::npos
+                                                     ? fmt("fw writes the view's function in the type's namespace, %s: give fn or %s::fn", pkg.c_str(), pkg.c_str())
+                                                     : fmt("'%s' cannot be a function's name: letters, digits and _, not starting with a digit", fn.c_str()));
+        r.view_fn = pkg + "::" + fn;
+    }
+    if (r.cow) {
+        if (fields.empty()) return fail("/cow", "", "FW_COW_TYPE lists every member, in order: give its fields (§4.4)");
+        for (const auto& f : fields) {
+            FieldShape sh;
+            std::string why;
+            if (!f.type.empty() && field_shape(f.type, sh, why) &&
+                (sh.base == "string" || std::find(sh.dims.begin(), sh.dims.end(), "") != sh.dims.end()))
+                return fail(f.path + "/type", "", fmt("a FW_COW_TYPE's member is fw::TiledMap, a COW type or trivially copyable without pointers (§4.4): "
+                                                      "%s would be copied whole on every versioned write", f.type.c_str()));
+        }
+    }
+    if (r.tile == "checked" && fields.empty()) return fail("/tile", "", "FW_TILE_TYPE lists every member, in order: give its fields (§4.4)");
     std::vector<std::string> unread;
     ScaffoldTypes types;  // the fields' types: this project's are included by their header (block editor plan 1.6a)
     for (const auto& t : collect_types(root, unread)) {
@@ -264,6 +312,14 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     std::error_code ec;
     if (fs::exists(file, ec))
         return fail("/name", fmt("%s exists; nothing was written", file.string().c_str()), fmt("%s exists", out.file.c_str()));
+    // A view's function and the store's are written in a .cpp of its own (1.6c)
+    const bool source = !r.view_msg.empty() || r.store;
+    const fs::path source_rel = fs::path("types") / (message_header(name) + ".cpp");
+    if (source) {
+        out.more_files.push_back(source_rel.string());
+        if (fs::exists(fs::path(root) / source_rel, ec)) return fail("/name", "", fmt("%s exists", source_rel.string().c_str()));
+    }
+    if (kind == "enum") return scaffold_enum(r, write, pkg, file);
     // A group's fields together, where its first is (block editor plan 1.6b): the order of FW_PARAMS, and of the
     // members; each group listed, with the defaults when the spec gives none
     if (params) {
@@ -302,15 +358,15 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
                                                           shape.base.c_str())});
         decls.push_back(member_declaration(f.cpp.empty() ? c : f.cpp, f.name));
     }
-    // The standard headers its members use
-    std::string std_includes;
+    // The standard headers its members use; <filesystem> for fw_save and fw_load (1.6c)
+    std::set<std::string> std_headers;
     for (const auto& [word, header] : std::vector<std::pair<const char*, const char*>>{
-             {"std::array<", "array"}, {"std::int", "cstdint"}, {"std::uint", "cstdint"}, {"std::string", "string"}, {"std::vector<", "vector"}}) {
-        const std::string line = "#include <" + std::string(header) + ">\n";
-        if (std::any_of(decls.begin(), decls.end(), [&](const std::string& d) { return d.find(word) != std::string::npos; }) &&
-            std_includes.find(line) == std::string::npos)
-            std_includes += line;
-    }
+             {"std::array<", "array"}, {"std::int", "cstdint"}, {"std::uint", "cstdint"}, {"std::string", "string"}, {"std::vector<", "vector"}})
+        if (std::any_of(decls.begin(), decls.end(), [&](const std::string& d) { return d.find(word) != std::string::npos; })) std_headers.insert(header);
+    if (r.store) std_headers.insert("filesystem");
+    std::string std_includes;
+    for (const auto& h : std_headers) std_includes += "#include <" + h + ">\n";
+    const std::string view_msg = r.view_msg.empty() ? "" : types.cpp(r.view_msg);  // its header, its package
     // What is added by hand is said when none of it is given (1.6b)
     const bool options = std::any_of(fields.begin(), fields.end(), [](const StructField& f) {
         return !f.min.empty() || !f.desc.empty() || !f.key.empty() || !f.group.empty();
@@ -357,11 +413,40 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         declared += ",\n                " + item + (last ? ")" : "");
     }
     if (fields.empty()) text += "    // its fields\n";
-    text += "};\n\n}  // namespace " + pkg + "\n\n";
+    text += "};\n";
+    // Its view's function and the store's, declared here and written in types/<name>.cpp; FW_TILE_* in its namespace
+    // (1.6c)
+    std::vector<std::string> names;
+    for (const auto& f : fields) names.push_back(f.name);
+    const std::string view_fn = r.view_fn.substr(r.view_fn.rfind("::") == std::string::npos ? 0 : r.view_fn.rfind("::") + 2);
+    std::string bodies;
+    if (!view_fn.empty()) {
+        const std::string sig = "void " + view_fn + "(const " + name + "& t, " + view_msg + "& out)";
+        out.signatures.push_back({view_fn, sig});
+        text += "\n// What a tap records of a " + name + " (VIEW, §4.5)\n" + sig + ";\n";
+        bodies += "\n// What a tap records of a " + name + " (VIEW, §4.5)\n" + sig + " {\n    // TODO: fill out from t\n    (void)t;\n    (void)out;\n}\n";
+    }
+    if (r.store) {
+        const std::string save = "void fw_save(const " + name + "& t, const std::filesystem::path& file)",
+                          load = "void fw_load(" + name + "& t, const std::filesystem::path& file)";
+        out.signatures.push_back({"fw_save", save});
+        out.signatures.push_back({"fw_load", load});
+        text += "\n// Saved to data:// between runs (store, §4.4): fw_save writes it, fw_load reads it back\n" + save + ";\n" + load + ";\n";
+        bodies += "\n// Saved to data:// between runs (store, §4.4)\n" + save + " {\n    // TODO: write t to file\n    (void)t;\n    (void)file;\n}\n\n" +
+                  load + " {\n    // TODO: read t back from file; throw when it is not one\n    (void)t;\n    (void)file;\n}\n";
+    }
+    if (r.tile == "checked") text += "\nFW_TILE_TYPE(" + name + ", " + joined(names, ", ") + ");\n";
+    if (r.tile == "unchecked") text += "\nFW_TILE_UNCHECKED(" + name + ");\n";
+    text += "\n}  // namespace " + pkg + "\n\n";
     if (msg) text += adapter_specialization(cpp, id, *msg, members, "", msg_fields_of) + "\n";
+    if (r.cow) text += "FW_COW_TYPE(" + cpp + ", " + joined(names, ", ") + ");\n";
     text += hardware ? "FW_HARDWARE(" + cpp + declared + ")\n"
             : params ? "FW_PARAMS(" + cpp + declared + ")\n"
-                     : "FW_REGISTER_TYPE(" + cpp + ", \"" + id + "\"" + (msg ? ", " + msg->cpp() : std::string()) + ")\n";
+                     : "FW_REGISTER_TYPE(" + cpp + ", \"" + id + "\"" + (msg ? ", " + msg->cpp() : std::string()) +
+                           (view_fn.empty() ? "" : ", VIEW(" + view_msg + ", &" + r.view_fn + ")") + ")\n";
+    const std::string source_text = "// " + name + "'s " + (view_fn.empty() ? "store" : r.store ? "view and store" : "view") +
+                                    ": written by fw scaffold.\n#include \"" + rel.generic_string() + "\"\n\nnamespace " + pkg + " {\n" + bodies +
+                                    "\n}  // namespace " + pkg + "\n";
     out.packages = types.ros_packages;
     if (msg && std::find(out.packages.begin(), out.packages.end(), msg->pkg) == out.packages.end()) out.packages.push_back(msg->pkg);
     if (!write) return 0;
@@ -374,6 +459,14 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         return 1;
     }
     std::printf("fw scaffold: wrote %s\n", file.string().c_str());
+    if (source) {
+        const fs::path at = fs::path(root) / source_rel;
+        if (!(std::ofstream(at, std::ios::binary) << source_text).flush()) {
+            std::fprintf(stderr, "fw scaffold: cannot write %s\n", at.string().c_str());
+            return 1;
+        }
+        std::printf("fw scaffold: wrote %s\n", at.string().c_str());
+    }
     std::printf("fw scaffold: its type is %s%s\n", id.c_str(), msg ? (", crossing as " + msg->id()).c_str()
                                                        : hardware ? "; an input of it takes robot://<robot>/hardware only" : "");
     if (msg) adapter_build_needs(root, *msg);

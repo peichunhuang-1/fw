@@ -972,6 +972,42 @@ struct Reading {
         }
         return true;
     }
+    // FW_ENUM(T, "id", names...) and its enum class (§4.13, block editor plan 1.6c): its names only; values given in
+    // C++ (A = 3) or an underlying type have no place in a spec
+    bool enumeration(const Found& f, const std::string& cpp) {
+        const auto last = cpp.rfind("::");
+        v.kind = "enum";
+        v.name = out.name;
+        v.ns = last == std::string::npos ? "" : cpp.substr(starts_with(cpp, "::") ? 2 : 0, last - (starts_with(cpp, "::") ? 2 : 0));
+        if (f.args.size() < 3 || !unquote(trim(f.args[1].text), v.id)) return unknown(f.args.back().text);
+        for (std::size_t k = 2; k < f.args.size(); ++k) v.values.push_back(trim(f.args[k].text));
+        where("/values", f.args[2].at);
+        const std::string& s = code.text;
+        for (std::size_t i = s.find("enum class " + v.name); i != std::string::npos; i = s.find("enum class " + v.name, i + 1)) {
+            std::size_t j = i + 11 + v.name.size();
+            if (j < s.size() && (std::isalnum(uc(s[j])) || s[j] == '_')) continue;
+            const auto open = s.find_first_of("{;", j);
+            if (open == std::string::npos || s[open] == ';') continue;  // a declaration, not the definition
+            if (trim(s.substr(j, open - j)).rfind(':', 0) == 0) return no("enum class " + v.name + " names its underlying type, which a spec has no place for");
+            const auto close = s.find('}', open);
+            if (close == std::string::npos) return no("enum class " + v.name + " does not close");
+            std::vector<std::string> names;
+            std::size_t from = open + 1;
+            for (std::size_t k = open + 1; k <= close; ++k)
+                if (s[k] == ',' || k == close) {
+                    const std::string e = trim(s.substr(from, k - from));
+                    from = k + 1;
+                    if (e.empty()) continue;
+                    if (!is_identifier(e)) return no("enum class " + v.name + "'s " + e.substr(0, 30) + " has a value of its own, which a spec has no place for");
+                    names.push_back(e);
+                }
+            if (names != v.values)
+                return no("FW_ENUM lists " + joined(v.values, ", ") + ", and enum class " + v.name + " has " + joined(names, ", ") +
+                          ": a spec's values are both");
+            return true;
+        }
+        return no("enum class " + v.name + " is not in this file");
+    }
     bool structure(const Found& f) {
         const std::string& m = f.macro;
         if (m == "FW_ENUM" || m == "FW_REGISTER_FILE_VALIDATOR") {
@@ -979,7 +1015,7 @@ struct Reading {
             const auto at = first.rfind("::");
             if (m == "FW_ENUM") out.name = at == std::string::npos ? first : first.substr(at + 2);
             else if (!unquote(first, out.name)) out.name = first;
-            if (m == "FW_ENUM") return later("a FW_ENUM", "1.6c");
+            if (m == "FW_ENUM") return enumeration(f, first);
             // A file validator (1.5c): its name and its function
             v.kind = "file_validator";
             v.name = out.name;
@@ -998,8 +1034,13 @@ struct Reading {
         v.name = last == std::string::npos ? cpp : cpp.substr(last + 2);
         v.ns = last == std::string::npos ? "" : cpp.substr(starts_with(cpp, "::") ? 2 : 0, last - (starts_with(cpp, "::") ? 2 : 0));
         out.name = v.name;
+        // FW_COW_TYPE (at global scope, as cpp) and FW_TILE_* (in its namespace, by its name) of this type (1.6c)
+        std::vector<const Found*> traits;
         for (const auto& t : all)
-            if (one_of(kTraitMacros, t.macro) && !t.args.empty() && trim(t.args[0].text) == cpp) return later(t.macro, "1.6c");
+            if (one_of(kTraitMacros, t.macro) && !t.args.empty() &&
+                (trim(t.args[0].text) == cpp || trim(t.args[0].text) == v.name || "::" + trim(t.args[0].text) == cpp || trim(t.args[0].text) == "::" + cpp))
+                traits.push_back(&t);
+        if (!traits.empty() && v.kind != "type") return no(traits[0]->macro + " is a type's, not a " + v.kind + "'s");
         // A struct inside another: a service's Request or Response (§4.3); fw writes a struct in a namespace
         if (const auto outer = v.ns.rfind("::"); !v.ns.empty() && declares_struct(code.text, outer == std::string::npos ? v.ns : v.ns.substr(outer + 2)))
             return no(cpp + " is a struct inside " + v.ns + ", as a service's Request and Response are: fw writes one in a namespace, and a "
@@ -1024,11 +1065,37 @@ struct Reading {
         };
         if (v.kind == "type") {
             if (f.args.size() < 2 || !unquote(f.args[1].text, v.id)) return unknown(f.args.size() < 2 ? cpp : f.args[1].text);
-            if (stores(code.text, v.name)) return later("fw_save and fw_load (store)", "1.6c");
+            v.store = stores(code.text, v.name);  // fw_save and fw_load declared with it (1.6c)
             if (f.args.size() > 2) {
-                if (head(f.args[2]).word == "VIEW") return later("VIEW", "1.6c");
-                v.wire = types.view(f.args[2].text, scope);
-                where("/wire", f.args[2].at);
+                const Head third = head(f.args[2]);
+                if (third.word == "VIEW") {  // VIEW(msg, &fn) (1.6c)
+                    if (third.args.size() != 2) return unknown(f.args[2].text);
+                    v.view_msg = types.view(third.args[0].text, scope);
+                    std::string fn = trim(third.args[1].text);
+                    if (starts_with(fn, "&")) fn = trim(fn.substr(1));
+                    if (starts_with(fn, "::")) fn = fn.substr(2);
+                    v.view_fn = fn;
+                    where("/view", f.args[2].at);
+                } else {
+                    v.wire = types.view(f.args[2].text, scope);
+                    where("/wire", f.args[2].at);
+                }
+            }
+            // Every member, in order, as FW_COW_TYPE and FW_TILE_TYPE list them
+            std::vector<std::string> names;
+            for (const auto& mem : members) names.push_back(mem[1]);
+            for (const Found* t : traits) {
+                if (t->macro == "FW_TILE_UNCHECKED") {
+                    v.tile = "unchecked";
+                    continue;
+                }
+                std::vector<std::string> listed;
+                for (std::size_t k = 1; k < t->args.size(); ++k) listed.push_back(trim(t->args[k].text));
+                if (listed != names)
+                    return no(t->macro + " lists " + joined(listed, ", ") + ", and struct " + v.name + "'s members are " + joined(names, ", ") +
+                              ": it lists every member, in order (§4.4)");
+                if (t->macro == "FW_COW_TYPE") v.cow = true;
+                else v.tile = "checked";
             }
             for (const auto& mem : members) {
                 ViewField x{mem[1], {}, mem[2], "", "", "", "", "", ""};

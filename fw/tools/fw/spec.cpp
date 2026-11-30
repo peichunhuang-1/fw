@@ -208,7 +208,7 @@ const std::vector<std::string> kKinds = {"algorithm", "bt_action", "bt_stateful"
 // What this fw writes (block editor plan 1.2; the ROS boundary and mcap drivers 1.5a); the rest come in 1.5–1.6
 const std::vector<std::string> kWrittenKinds = {"algorithm", "bt_action", "bt_stateful", "bt_condition", "device", "driver", "mcap_driver", "fs_plugin",
                                                 "ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out",
-                                                "params", "hardware", "type", "file_validator"};
+                                                "params", "hardware", "type", "enum", "file_validator"};
 bool is_block_kind(const std::string& k) {
     return k != "params" && k != "hardware" && k != "type" && k != "enum" && k != "msg" && k != "file_validator";
 }
@@ -253,11 +253,11 @@ const Key kKeys[] = {
     {"spec", "groups", "array:group", "params", "GROUP(...)", "its groups", true, false},
     {"spec", "wire", "type", "type", "FW_REGISTER_TYPE's third argument", "the .msg it crosses boxes as", true, false},
     {"spec", "adapter", "boolean", "type", "rclcpp::TypeAdapter", "its TypeAdapter to the wire .msg: in its header when it is new", true, false},
-    {"spec", "view", "object:view", "type", "VIEW(msg, &fn)", "what a tap records of it", false, false},
-    {"spec", "cow", "boolean", "type", "FW_COW_TYPE", "copy on write: every member, in order", false, false},
-    {"spec", "tile", "enum:checked|unchecked", "type", "FW_TILE_TYPE, FW_TILE_UNCHECKED", "a tile type", false, false},
-    {"spec", "store", "boolean", "type", "fw_save, fw_load", "stored in data://", false, false},
-    {"spec", "values", "strings", "enum", "FW_ENUM's names", "its values", false, false},
+    {"spec", "view", "object:view", "type", "VIEW(msg, &fn)", "what a tap records of it", true, false},
+    {"spec", "cow", "boolean", "type", "FW_COW_TYPE", "copy on write: every member, in order", true, false},
+    {"spec", "tile", "enum:checked|unchecked", "type", "FW_TILE_TYPE, FW_TILE_UNCHECKED", "a tile type", true, false},
+    {"spec", "store", "boolean", "type", "fw_save, fw_load", "stored in data://", true, false},
+    {"spec", "values", "strings", "enum", "FW_ENUM's names", "its values", true, false},
     {"spec", "constants", "array:constant", "msg", "the .msg's constants", "its constants", false, false},
     {"spec", "function", "string", "file_validator", "FW_REGISTER_FILE_VALIDATOR's function", "the function that checks a file", true, false},
     {"spec", "derived", "any", "*", "", "what fw spec check derives; ignored when read", true, false},
@@ -342,8 +342,8 @@ const Key kKeys[] = {
     {"group", "persist", "enum:ask|never", "", "PERSIST(ask|never)", "whether a change is offered to be kept", true, false},
     {"group", "apply_immediate", "boolean", "", "APPLY(immediate)", "a proposal applies at once", true, false},
 
-    {"view", "msg", "type", "", "VIEW(msg, ...)", "the .msg a tap records", false, true},
-    {"view", "fn", "string", "", "VIEW(..., &fn)", "the function that makes it", false, true},
+    {"view", "msg", "type", "", "VIEW(msg, ...)", "the .msg a tap records", true, true},
+    {"view", "fn", "string", "", "VIEW(..., &fn)", "the function that makes it", true, true},
 
     {"constant", "name", "string", "", "the constant's name", "the constant's name", false, true},
     {"constant", "type", "string", "", "the constant's type", "the constant's type", false, true},
@@ -988,6 +988,32 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
             return true;
         }))
         return false;
+    // A type's VIEW, FW_COW_TYPE, FW_TILE_*, fw_save / fw_load; an enum's values (block editor plan 1.6c)
+    if (const YAML::Node v = doc["view"]) {
+        if (!rd.keys(v, "view", "/view") || !rd.type(v["msg"], "/view/msg", r.view_msg, nullptr, "a view's .msg") ||
+            !rd.string(v["fn"], "/view/fn", r.view_fn))
+            return false;
+        r.view_path = "/view";
+    }
+    if (doc["cow"] && !rd.boolean(doc["cow"], "/cow", r.cow)) return false;
+    if (doc["tile"]) {
+        if (!rd.string(doc["tile"], "/tile", r.tile)) return false;
+        if (r.tile != "checked" && r.tile != "unchecked") return rd.fail("/tile", "a tile is checked (FW_TILE_TYPE) or unchecked (FW_TILE_UNCHECKED)");
+    }
+    if (doc["store"] && !rd.boolean(doc["store"], "/store", r.store)) return false;
+    if (r.kind == "enum") {
+        if (!doc["values"]) return rd.fail("/values", "an enum has its values (FW_ENUM's names)");
+        if (!rd.each(doc["values"], "/values", [&](const YAML::Node& n, const std::string& at) {
+                std::string x;
+                if (!rd.string(n, at, x)) return false;
+                if (!is_identifier(x)) return rd.fail(at, fmt("'%s' cannot be a value's name: letters, digits and _, not starting with a digit", x.c_str()));
+                if (std::find(r.values.begin(), r.values.end(), x) != r.values.end()) return rd.fail(at, fmt("'%s' is given twice", x.c_str()));
+                r.values.push_back(x);
+                return true;
+            }))
+            return false;
+        if (r.values.empty() || r.values.size() > 24) return rd.fail("/values", "FW_ENUM takes 1 to 24 names (§4.13)");
+    }
     if (doc["wire"]) {
         if (!rd.type(doc["wire"], "/wire", r.to, nullptr, "a wire .msg")) return false;
         r.to_path = "/wire/id";
@@ -1079,7 +1105,9 @@ std::string derived_json(const BlockRequest& block, bool is_block, const SpecRes
         s += ",\"signatures\":{" + joined(sigs, ",") + "}";
     }
     if (is_block) s += ",\"matrix\":" + matrix_json(block);
-    return s + ",\"writes\":" + strings_json({out.file}) + ",\"build\":" + strings_json(out.packages) + "}";
+    std::vector<std::string> writes = {out.file};
+    writes.insert(writes.end(), out.more_files.begin(), out.more_files.end());  // a type's .cpp (1.6c)
+    return s + ",\"writes\":" + strings_json(writes) + ",\"build\":" + strings_json(out.packages) + "}";
 }
 }  // namespace
 
@@ -1359,6 +1387,15 @@ SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::s
     }
     if (!r.to.empty()) v.wire = {r.to, ""};
     v.groups = r.groups;  // each, as scaffold_struct_request lists them (1.6b)
+    if (!r.view_msg.empty()) v.view_msg = {r.view_msg, ""};
+    v.view_fn = r.view_fn;  // ns::fn, as scaffold_struct_request makes it (1.6c)
+    v.cow = r.cow;
+    v.tile = r.tile;
+    v.store = r.store;
+    if (r.kind == "enum") {
+        v.id = pkg + "/" + r.name;
+        v.values = r.values;
+    }
     return v;
 }
 
@@ -1450,6 +1487,11 @@ std::string spec_json(const SpecView& v) {
         s += ",\"groups\":[" + joined(items, ",") + "]";
     }
     if (!v.wire.id.empty() || !v.wire.cpp.empty()) s += ",\"wire\":" + type_json(v.wire) + ",\"adapter\":true";
+    if (!v.view_msg.id.empty() || !v.view_msg.cpp.empty()) s += ",\"view\":{\"msg\":" + type_json(v.view_msg) + ",\"fn\":" + json_string(v.view_fn) + "}";
+    if (v.cow) s += ",\"cow\":true";
+    if (!v.tile.empty()) s += ",\"tile\":" + json_string(v.tile);
+    if (v.store) s += ",\"store\":true";
+    if (!v.values.empty()) s += ",\"values\":" + strings_json(v.values);
     return s + "}";
 }
 

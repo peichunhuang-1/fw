@@ -123,6 +123,12 @@ struct SpecView {
     ViewType params, wire;
     std::vector<ViewField> fields;
     std::vector<ViewGroup> groups;  // a params struct's (1.6b)
+    // A type's VIEW(msg, &fn), FW_COW_TYPE, FW_TILE_TYPE (checked) or FW_TILE_UNCHECKED, fw_save / fw_load; an enum's
+    // values (block editor plan 1.6c)
+    ViewType view_msg;
+    std::string view_fn, tile;
+    bool cow = false, store = false;
+    std::vector<std::string> values;
 };
 
 // A block (algorithm, driver, device, bt_*), from fw scaffold's flags or from a spec
@@ -172,6 +178,10 @@ struct StructRequest {
     std::string ns, id, file;  // a spec's namespace, ID and file as written: each must be what fw writes
     std::string function;      // a file validator's (block editor plan 1.5c)
     std::vector<ViewGroup> groups;  // a params struct's GROUPs as given (1.6b); scaffold_struct_request lists each
+    // A type's view (its .msg's ID, and its function: as given, then ns::fn), cow, tile, store; an enum's values (1.6c)
+    std::string view_msg, view_fn, view_path, tile;
+    bool cow = false, store = false;
+    std::vector<std::string> values;
 };
 
 // What checking a request found, and what fw derives from it (fw spec check). A request that cannot be written has
@@ -179,6 +189,7 @@ struct StructRequest {
 struct SpecResult {
     std::string path, problem;
     std::string file;                   // the file it writes, relative to the project
+    std::vector<std::string> more_files;  // and the others: a type's .cpp for its view and store (block editor plan 1.6c)
     std::vector<std::string> packages;  // the ROS packages it needs
     bool actuator = false;              // it writes a device (§4.7)
     std::string forced_by;              // why it is a class, when a rule makes it one

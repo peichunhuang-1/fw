@@ -79,7 +79,8 @@ for o, d in schema["$defs"].items():
             check(set(p["x-fw-kinds"]) <= set(schema["x-fw-kinds"]), f"spec.{k}'s kinds are kinds")
 check(schema["$defs"]["spec"]["required"] == ["fw_spec", "kind", "name"], "a spec must have fw_spec, kind and name")
 check(schema["$defs"]["input"]["properties"]["coalesce"]["x-fw-written"] is True, "COALESCE is written (1.5b)")
-check(schema["$defs"]["spec"]["properties"]["cow"]["x-fw-written"] is False, "cow is not written yet (1.6)")
+check(schema["$defs"]["spec"]["properties"]["constants"]["x-fw-written"] is False, "a msg's constants are not written yet (1.6d)")
+check(all(schema["$defs"]["spec"]["properties"][k]["x-fw-written"] for k in ("view", "cow", "tile", "store", "values")), "a type's options and an enum's values are written (1.6c)")
 check(schema["$defs"]["input"]["properties"]["queue"]["x-fw-written"] is True, "QUEUE is written (1.4)")
 check(schema["$defs"]["input"]["properties"]["watchdog"]["x-fw-written"] is True, "WATCHDOG is written")
 check(schema["$defs"]["input"]["properties"]["optional"]["x-fw-written"] is True, "an input's optional is written (1.1)")
@@ -93,7 +94,7 @@ check(schema["$defs"]["handler"]["properties"]["call"]["x-fw-written"] is True a
 text = run("spec", "schema").stdout
 for kind in schema["x-fw-kinds"]:
     check(f"  {kind}" in text, f"fw spec schema lists {kind}")
-check("cow*" in text, "fw spec schema marks what is not written yet")
+check("constants*" in text and "msg*" in text, "fw spec schema marks what is not written yet")
 
 # ---- Reading strictly: the first problem, at its path ----
 p = project("strict")
@@ -106,7 +107,7 @@ cases = [
     (json.dumps({"fw_spec": 1.0, "kind": "algorithm", "name": "X"}), "/fw_spec", "expected a string"),
     (json.dumps({"fw_spec": "1.0", "name": "X"}), "/kind", "'kind' is missing"),
     (spec("widget", "X"), "/kind", "unknown kind 'widget'"),
-    (spec("enum", "X"), "/kind", "a enum is not written by this fw yet"),
+    (spec("msg", "X"), "/kind", "a msg is not written by this fw yet"),
     # File validators (block editor plan 1.5c)
     (spec("file_validator", "X", function=3), "/function", "expected a string"),
     (spec("file_validator", "X", fields=[]), "/fields", "'fields' does not apply to a file_validator"),
@@ -220,6 +221,28 @@ cases = [
     (spec("hardware", "H", fields=[{"name": "ok", "type": "bool", "unit": "m"}]), "/fields/0/unit", "UNIT applies to numbers"),
     (spec("hardware", "H", fields=[{"name": "r", "type": "float64", "unit": "m", "default": 1}]), "/fields/0/default", "no default"),
     (spec("type", "T", adapter=True), "/adapter", "give wire"),
+    # A type's view, cow, tile and store; an enum (block editor plan 1.6c)
+    (spec("type", "T", view={"msg": T("geometry_msgs/msg/Point"), "fn": "f"}, wire=T("sensor_msgs/msg/JointState"), adapter=True), "/view",
+     "VIEW and a wire are both FW_REGISTER_TYPE's third argument"),
+    (spec("type", "T", view={"msg": T("proj/Thing"), "fn": "f"}), "/view/msg/id", "proj/Thing is not a .msg type"),
+    (spec("type", "T", view={"msg": T("geometry_msgs/msg/Point"), "fn": "9x"}), "/view/fn", "cannot be a function's name"),
+    (spec("type", "T", view={"msg": T("geometry_msgs/msg/Point"), "fn": "other::f"}), "/view/fn", "in the type's namespace, proj"),
+    (spec("type", "T", view={"msg": T("geometry_msgs/msg/Point")}), "/view", "'fn' is missing"),
+    (spec("type", "T", view={"msg": {"id": "geometry_msgs/msg/Point", "cpp": "P"}, "fn": "f"}), "/view/msg/cpp", "fw writes a view's .msg's C++ itself"),
+    (spec("type", "T", cow=True), "/cow", "give its fields"),
+    (spec("type", "T", cow=True, fields=[{"name": "s", "type": "string"}]), "/fields/0/type", "copied whole on every versioned write"),
+    (spec("type", "T", cow=True, fields=[{"name": "v", "type": "float64[3][]"}]), "/fields/0/type", "copied whole on every versioned write"),
+    (spec("type", "T", tile="bogus"), "/tile", "checked (FW_TILE_TYPE) or unchecked (FW_TILE_UNCHECKED)"),
+    (spec("type", "T", tile="checked"), "/tile", "give its fields"),
+    (spec("type", "T", store="yes"), "/store", "expected true or false"),
+    (spec("params", "P", cow=True), "/cow", "'cow' does not apply to a params"),
+    (spec("enum", "E"), "/values", "an enum has its values"),
+    (spec("enum", "E", values=[]), "/values", "1 to 24 names"),
+    (spec("enum", "E", values=["9a"]), "/values/0", "cannot be a value's name"),
+    (spec("enum", "E", values=["A", "A"]), "/values/1", "'A' is given twice"),
+    (spec("enum", "E", values=[f"V{i}" for i in range(25)]), "/values", "1 to 24 names"),
+    (spec("enum", "E", values=["A"], fields=[]), "/fields", "'fields' does not apply to a enum"),
+    (spec("enum", "E", values=["A"], id="x/E"), "/id", "has the ID proj/E"),
     (spec("type", "T", wire=T("bad")), "/wire/id", "is not a .msg type"),
 ]
 for text, path, why in cases:
@@ -500,6 +523,17 @@ check(code == 0 and [f["name"] for f in out["spec"]["fields"]] == ["a", "d", "b"
 code, out = checked(spec("params", "Lists", fields=[{"name": "k", "type": "int16[]", "default": [-3, 4]}, {"name": "t", "type": "float64[2][]"}]), p)
 check(code == 0 and out["spec"]["fields"] == [{"name": "k", "type": "int16[]", "default": [-3, 4]}, {"name": "t", "type": "float64[2][]"}],
       f"a parameter's list and its default: {out}")
+# A type's view, cow and store (1.6c): fw's ns::fn, two files, the functions it writes; an enum
+code, out = checked(spec("type", "Map", fields=[{"name": "res", "type": "float64", "init": 0.2}, {"name": "n", "type": "uint64"}], cow=True, store=True,
+                         view={"msg": T("geometry_msgs/msg/Point"), "fn": "map_view"}), p)
+check(code == 0 and out["spec"]["view"] == {"msg": {"id": "geometry_msgs/msg/Point"}, "fn": "proj::map_view"} and out["spec"]["cow"] and out["spec"]["store"] and
+      out["derived"]["writes"] == ["types/map.hpp", "types/map.cpp"] and out["derived"]["build"] == ["geometry_msgs"] and
+      out["derived"]["signatures"] == {"map_view": "void map_view(const Map& t, geometry_msgs::msg::Point& out)",
+                                       "fw_save": "void fw_save(const Map& t, const std::filesystem::path& file)",
+                                       "fw_load": "void fw_load(Map& t, const std::filesystem::path& file)"}, f"a type's view, cow and store: {out}")
+code, out = checked(spec("enum", "Mode", values=["AUTO", "MANUAL"]), p)
+check(code == 0 and out["spec"] == {"fw_spec": "1.2", "kind": "enum", "name": "Mode", "file": "types/mode.hpp", "namespace": "proj", "id": "proj/Mode",
+                                    "values": ["AUTO", "MANUAL"]} and out["derived"]["writes"] == ["types/mode.hpp"], f"an enum: {out}")
 # A port's type as spelled (1.6a): an ID wherever fw knows one; a service struct of the project's own by its C++; what fw
 # cannot name or find a header for is a warning (BE12), not an error
 q = project("spelt")

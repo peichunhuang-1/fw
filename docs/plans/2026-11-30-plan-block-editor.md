@@ -637,3 +637,41 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
       - show 漏掉欄位所屬的群組。
     - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
     - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。
+- 2026-11-30，1.6c 完成：type 的 `view`、`cow`、`tile`、`store` 與 enum，產生與 show 一起做。
+  - **type**：
+    - `view`：`VIEW(msg, &ns::fn)`，標頭宣告 `void fn(const T& t, Msg& out)`。
+    - `store`：標頭宣告 `fw_save`、`fw_load`（加上 `<filesystem>`）。
+    - view 與 store 的函式本體都寫在 `types/<name>.cpp`，`derived.writes` 列出兩個檔。
+    - `cow`：`FW_COW_TYPE` 依序列出每個欄位。
+    - `tile`：`FW_TILE_TYPE` 或 `FW_TILE_UNCHECKED`。
+  - **enum**：`types/<name>.hpp`，namespace 內的 `enum class`，加上 `FW_ENUM`；ID 是 `<套件>/<Name>`。
+  - **規則**：照 spec §2.3、§2.4 的 1.6c 決定。
+    - view 和 wire 只能擇一；view 的 msg 是 `.msg`，函式在型別的 namespace 裡。
+    - cow 至少要有一個欄位，不收 `string` 與 `T[]`；tile 的 checked 也要有欄位。
+    - enum 有 1 到 24 個名稱，都是 C++ 識別字，不重複。
+  - **fw types**：也從還沒建置的標頭讀 `FW_ENUM` 與它的名稱，和 `FW_REGISTER_TYPE` 一樣。原本 spec 剛寫出的 enum 拿來當欄位型別時，因為 fw types 不知道它而變成 `TODO_`；這是寫測試時發現的。
+  - **show**：
+    - 讀 `VIEW`、`FW_COW_TYPE`、`FW_TILE_*`、標頭裡的 `fw_save` 與 `fw_load`，以及 `FW_ENUM` 和它的 `enum class`。
+    - 會說明原因的情況：`FW_COW_TYPE` 或 `FW_TILE_TYPE` 沒有依序列出全部成員；enum 指定了底層型別或明寫數值；FW_ENUM 列的名稱和 enum 不一致。
+  - **驗證**：
+    - 標準答案 2 增加 5 個 spec：
+      - 一個 enum；
+      - 兩個 tile（checked、unchecked）；
+      - 一個帶 view、store 的 COW map，成員包括 enum、tile 與 `fw::TiledMap`；
+      - 一個只有 store 的 type。
+      - 寫出的每個檔（含 `.cpp`）都實際編譯過。
+    - 標準答案 3：type 的 view 對 manifest 的 types，用作 resource 時的 `cow`、`store` 對 manifest 的 resource。
+    - 沒有建置出 manifest 的套件有 enum，所以改要求 show 讀出 `fw/tests` 的 2 個 FW_ENUM；另外檢查還沒建置時 `fw types` 就列出 enum。
+    - ekf_nav 重新建置後對照：28 個 block、19 個 struct 相符，0 個問題。Grid（COW、VIEW）與 PoseGraph（store）也和 resource 的 `cow`、`store` 比對過。剩下的只有 1.6d 的 2 個 msg。
+    - `fw_spec`：增加 20 條讀取案例，另把「enum 還寫不出來」的案例換成 msg；正向案例涵蓋 view、cow、store 的 check 結果，以及 enum。
+    - 故意改壞八處，測試都失敗：
+      - 沒寫 `FW_COW_TYPE`；
+      - show 把 view 的函式讀成 `&ns::fn`；
+      - show 沒看到 store；
+      - show 不檢查 `FW_COW_TYPE` 的成員順序（為此另外加了一個順序錯誤的案例）；
+      - show 不比對 FW_ENUM 與 enum 的名稱；
+      - cow 收了 `string` 欄位；
+      - fw types 不讀還沒建置的 `FW_ENUM`；
+      - checked 的 tile 寫成 `FW_TILE_UNCHECKED`。
+    - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
+    - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。
