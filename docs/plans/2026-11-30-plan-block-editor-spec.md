@@ -97,6 +97,11 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 | `ros_service_in` | `FW_REGISTER_ROS_SERVICE_IN` | 只有錯誤處理函式 | srv、on_error |
 | `ros_service_out` | `FW_REGISTER_ROS_SERVICE_OUT` | 沒有程式 | srv |
 
+- **ROS 邊界與 mcap driver**（計畫 1.5a 補充）：
+  - 只寫註冊；topic、服務名稱與檔案都寫在圖上。
+  - ROS output、TF output 的輸入都是 trigger。這些埠的 `queue`、`max_wait`、`init` 這版還寫不出來，QoS 寫在圖的 `topics:` 裡。ROS input、mcap driver 的輸出可以有 `stream`。
+  - 埠的型別要能走 ROS：`.msg`，或註冊時帶 `.msg` 形式的型別。`fw types` 列為 in-process 的不行。TF output 只接受 `geometry_msgs/msg/TransformStamped` 與 `tf2_msgs/msg/TFMessage`。
+  - `srv` 是 `.srv`。`ros_service_in` 的 `on_error` 可以不寫；不寫時外部呼叫者在圖內呼叫失敗時收不到回應，`fw check` 會警告。
 - **致動者**不是一種 kind。只要有輸出設了 `device: true`，它就是致動者（BE6 由 fw 推導），fw 會據此產生 `SAFE_STOP`。
 - **只有一個處理函式的 class**（`operator()`，例如 Keyframer）寫成 `form: "class"` 且不寫 `handlers`。這時規則和 function 形式相同，差別在成員會保留狀態。
   - 它也可以有生命週期回呼，例如 ekf_nav 的 SpeedPid 有 `ON_ACTIVATE`。這時 `handlers` 只列這些回呼，處理資料的 `operator()` 不列：觸發埠寫在 `INPUTS` 裡，就表示由 `operator()` 處理。這沒有歧義，因為有多個處理函式的 class，其 `INPUTS` 只能放 latest 埠。（1.3 讀 ekf_nav 時補上的說明。）
@@ -497,7 +502,10 @@ fs plugin 的生命週期回呼（`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVAT
 | reply、serve handler 的 `max_wait` | `calls[]`、`serves[]` 的 `max_wait_ns` |
 | `options` | `options`：`threads`（沒寫是 1）、`reentrant`、`restart_process`、`sync_exact`、`sync_slop_ns`、`max_wait_ns` |
 | `options`、`prefix`、`one_instance` | 同名 |
-| `ros_service_in.srv` | `calls[0]`，並且 `service_error_reply: true` |
+| `ros_service_in.srv` | `calls[0]`（名為 `call`），request、response 是 `<id>_Request`、`<id>_Response`；有 `on_error` 時 `ros.service_error_reply: true` |
+| `ros_service_out.srv` | `serves[0]`（名為 `serve`），request、response 同上（計畫 1.5a 補充） |
+| `tf_output` | kind `ros_output`，`ros.tf_output: true` |
+| `mcap_driver` | kind `driver`，另有一個 latest 輸入 `params`，型別 `fw::ros::McapPlay` |
 | `kind` | kind 與 `bt_kind` |
 
 ## 5. `fw spec check` 檢查的規則（摘要）
@@ -570,7 +578,7 @@ fs plugin 的生命週期回呼（`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVAT
 | 宣告在別處（測試與文件片段） | 47 |
 | 文件語法樣板裡的占位字（`Type [` 等） | 4 |
 
-「同一個檔裡」與「別處」這兩類要靠 `fw types` 依 namespace 挑出唯一的候選；挑不出來就只留 `cpp`（§0.2）。
+「同一個檔裡」與「別處」這兩類要靠 `fw types` 依 namespace 挑出唯一的候選；挑不出來就只留 `cpp`（§0.2）。（計畫 1.5a 補充：`fw types` 只讀 `params/` 與 `types/`，所以 show 另外認得同一個檔自己註冊的型別，見計畫的 1.5a 紀錄。）
 
 **這次沒有驗證到的**：
 - `#if` 包住的註冊（`compile_fail.cpp` 就是這樣）：原型不判斷 `#if`，1.3 要偵測並標成讀不懂；

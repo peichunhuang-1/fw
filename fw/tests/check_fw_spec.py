@@ -139,6 +139,11 @@ cases = [
     (spec("algorithm", "X", inputs=[{"name": "a"}], handlers=[{"kind": "data", "triggers": ["a"], "call": "c"}]), "/handlers/0/call", "only a reply handler has a call port"),
     (spec("algorithm", "X", inputs=[{"name": "a"}], handlers=[{"kind": "serve"}]), "/handlers/0", "a serve handler names its serve port"),
     (spec("algorithm", "X", options={"threads": 0}), "/options/threads", "one thread or more"),
+    # The ROS boundary and mcap drivers (block editor plan 1.5a)
+    (spec("ros_service_in", "X", srv=T("std_srvs/srv/Trigger"), on_error="9x"), "/on_error", "cannot be a function's name"),
+    (spec("ros_service_out", "X", srv=T("std_srvs/srv/Trigger"), on_error="f"), "/on_error", "'on_error' does not apply to a ros_service_out"),
+    (spec("ros_input", "X", inputs=[{"name": "a"}]), "/inputs", "'inputs' does not apply to a ros_input"),
+    (spec("mcap_driver", "X", handlers=[]), "/handlers", "'handlers' does not apply to a mcap_driver"),
     (spec("algorithm", "X", handlers=[{"kind": "eos", "uses": [{"port": "p", "optional": 1}]}]), "/handlers/0/uses/0/optional", "expected true or false"),
     (spec("bt_action", "X", inputs=[{"name": "i", "role": "inout", "optional": True}]), "/inputs/0/optional", "an inout port is fw::InOut"),
     (spec("params", "P", fields=[{"name": "x", "type": "int64"}]), "/fields/0/type", "a int64 field is not written by this fw yet"),
@@ -282,6 +287,18 @@ rules = [
     (spec("algorithm", "X", inputs=[{"name": "a"}], options={"sync_exact": True}), "/options/sync_exact", "and it has none"),
     (spec("bt_action", "X", inputs=[{"name": "a"}], options={"reentrant": True}), "/options/reentrant", "a BT leaf's OPTIONS hold only THREADS"),
     (spec("device", "X", inputs=[{"name": "cmd"}], options={"threads": 2}), "/options", "'options' does not apply to a device"),
+    # The ROS boundary and mcap drivers (block editor plan 1.5a; ros_io.hpp, service.hpp)
+    (spec("ros_service_in", "X"), "/srv", "a ROS service names its .srv"),
+    (spec("ros_service_out", "X", srv=T("proj/Plan")), "/srv/id", "proj/Plan is not a .srv type"),
+    (spec("ros_input", "X"), "/outputs", "it has the ports of its topics"),
+    (spec("ros_output", "X"), "/inputs", "it has the ports of its topics"),
+    (spec("ros_output", "X", inputs=[{"name": "a", "type": T("std_msgs/msg/Bool"), "role": "latest"}]), "/inputs/0/role", "a ROS output publishes every message"),
+    (spec("ros_output", "X", inputs=[{"name": "a", "type": T("std_msgs/msg/Bool"), "queue": {"depth": 2, "policy": "drop_oldest"}}]),
+     "/inputs/0", "a ROS output's port options are not written"),
+    (spec("tf_output", "X", inputs=[{"name": "a", "type": T("geometry_msgs/msg/Pose")}]), "/inputs/0/type", "a TF output's ports are"),
+    (spec("ros_input", "X", outputs=[{"name": "o", "type": T("fw/float64")}]), "/outputs/0/type", "fw/float64 has no .msg form"),
+    (spec("mcap_driver", "X", outputs=[{"name": "o", "type": T("fw/File")}]), "/outputs/0/type", "fw/File has no .msg form"),
+    (spec("ros_input", "X", outputs=[{"name": "o", "type": T("std_msgs/msg/Bool"), "device": True}]), "/outputs/0", "an algorithm's output"),
 ]
 for text, path, why in rules:
     got_path, got = problem(text, p)
@@ -350,6 +367,15 @@ check(out["derived"]["matrix"].get("on_x") == {"x": ["trigger"], "c": ["uses"], 
       out["derived"]["matrix"].get("on_s") == {"x": [], "c": ["uses"], "s": ["trigger"]}, f"call and serve ports in the matrix: {out['derived']['matrix']}")
 code, out = checked(spec("algorithm", "OnlySrv", serves=[{"name": "s", "srv": T("std_srvs/srv/Trigger")}]), p)
 check(code == 0 and out["derived"]["form"]["forced_by"].startswith("it calls or serves"), f"a block that only serves is a class: {out}")
+# The ROS boundary and mcap drivers (block editor plan 1.5a): no form; ROS_SERVICE_IN's function; where each goes
+code, out = checked(spec("ros_service_in", "SrvIn", srv=T("std_srvs/srv/Trigger"), on_error="failed"), p)
+check(code == 0 and "form" not in out["derived"] and out["derived"]["writes"] == ["algorithms/SrvIn/SrvIn.cpp"] and
+      out["derived"]["signatures"] == {"failed": "void failed(fw::CallStatus status, const std::string& error, std_srvs::srv::Trigger::Response& response)"} and
+      out["spec"]["srv"] == T("std_srvs/srv/Trigger") and out["spec"]["on_error"] == "failed", f"a ROS service in: {out}")
+code, out = checked(spec("mcap_driver", "Bag", outputs=[{"name": "imu", "type": T("sensor_msgs/msg/Imu"), "stream": 800}]), p)
+check(code == 0 and out["derived"]["writes"] == ["drivers/Bag/Bag.cpp"] and out["derived"]["build"] == ["sensor_msgs"], f"an mcap driver: {out}")
+code, out = checked(spec("ros_output", "Out", inputs=[{"name": "a", "type": T("std_msgs/msg/Bool")}, {"name": "b", "type": T("std_msgs/msg/Bool")}]), p)
+check(code == 0 and [i["role"] for i in out["spec"]["inputs"]] == ["trigger", "trigger"], f"a ROS output's inputs are trigger: {out['spec']}")
 r = run("spec", "check", cwd=p, stdin=spec("algorithm", "Q", inputs=[{"name": "a"}]))
 check(r.returncode == 0 and "it writes algorithms/Q/Q.cpp" in r.stdout, f"fw spec check without --json: {r.stdout}{r.stderr}")
 r = run("spec", "check", cwd=p, stdin=spec("algorithm", "Q", bad=1))

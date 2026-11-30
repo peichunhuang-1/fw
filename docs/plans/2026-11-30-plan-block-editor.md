@@ -228,6 +228,8 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
 
 1.4 拆成三步，各自提交（2026-11-30）：1.4a 埠與資源的選項；1.4b 照 spec 寫出 handler；1.4c CALLS、SERVES、OPTIONS。COALESCE 與 GUARANTEED 只用於 fs plugin，改到 1.5 和 fs plugin 一起做。
 
+1.5 也拆成三步，各自提交（2026-11-30）：1.5a ROS 邊界五種與 mcap driver；1.5b fs plugin，含 COALESCE、GUARANTEED；1.5c file validator。
+
 1.4「現有 kind 缺少的部分」：
 - 子句：
   - `CALLS`、`SERVES`，各含 reply / serve handler；
@@ -477,5 +479,33 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
       - 沒寫 `MAX_INFLIGHT`；
       - show 漏讀 `THREADS`；
       - reply handler 的 optional 從錯的參數位置讀。
+    - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
+    - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。
+- 2026-11-30，1.5a 完成：ROS 邊界五種（`ros_input`、`ros_output`、`tf_output`、`ros_service_in`、`ros_service_out`）與 mcap driver，產生與 show 一起做。規則寫在 spec 文件 §1.1 的補充。
+  - **產生**：
+    - 只有註冊，沒有程式本體。例外是 `ROS_SERVICE_IN` 的 `on_error`，寫成 `void fn(fw::CallStatus, const std::string&, Srv::Response&)` 的空殼。
+    - 檔案位置：ROS 邊界在 `algorithms/<名稱>/`，mcap driver 在 `drivers/<名稱>/`（spec §7 第 12 點）。
+    - 一定連結 `fw::ros`。原本 `fw scaffold` 只在用到外部 ROS 套件時才補上它，這兩種 kind 不管型別都需要。
+  - **規則**（照 ros_io.hpp、service.hpp）：
+    - 服務一定要有 `.srv`；
+    - 至少一個埠；
+    - ROS output 的輸入都是 trigger，埠的選項這版還寫不出來（QoS 寫在圖上）；
+    - TF output 的埠只能是 `TransformStamped` 或 `TFMessage`；
+    - 埠的型別要能走 ROS：`fw types` 列為 in-process 的型別（fw 的數字與字串）與 `fw::File` 都不行。
+  - **show**：
+    - 讀這六種註冊。
+    - 另外認得同一個檔自己註冊的型別：`FW_REGISTER_TYPE`、`FW_ENUM` 取它們寫的 ID；`FW_PARAMS`、`FW_HARDWARE` 的 ID 就是 C++ 名稱。`fw types` 只讀 `params/` 與 `types/`，寫在 `.cpp` 裡的註冊原本解析不出 ID。
+  - **驗證**：
+    - 標準答案 2 增加 7 個 spec，涵蓋六種 kind，服務有、沒有 `on_error` 各一。每個寫出的檔都實際編譯過。
+    - 標準答案 3 從 rules_pkg 擴大到 tests/sample_ros_pkg，它有五種 ROS 邊界：
+      - 增加比對 manifest 的 kind、TF、服務的 `.srv` 與 `service_error_reply`；
+      - 照 BE3「只比能解析出的部分」，show 解析不出 ID 的型別不比 ID，例如測試環境裡沒有 fw 自己 manifest 的 `fw::BtStatus`。
+      - 也因此發現上面那個型別解析的缺口，已補上。
+    - ekf_nav 重新建置後對照：28 個 block 相符，0 個問題，含 sense_bag 與 nav_ros.cpp 的四個。ekf_nav 讀不懂的只剩 1.6 的型別（18 項）。
+    - `fw_spec`：增加 4 條讀取與 10 條規則的案例，以及 ROS service in、mcap driver、ROS output 的正向案例。
+    - 故意改壞三處，測試都失敗：
+      - TF output 寫成 ROS output；
+      - show 漏讀 `on_error`；
+      - 拿掉 in-process 型別的檢查。
     - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
     - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。

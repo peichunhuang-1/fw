@@ -305,6 +305,17 @@ struct Types {
             if (t.source == "package" && !t.header.empty()) own[t.id] = {t.cpp, t.header};
         }
     }
+    // The types the file registers itself: FW_REGISTER_TYPE's and FW_ENUM's ID; FW_PARAMS's and FW_HARDWARE's C++
+    // name, which is their ID. fw types reads a project's from params/ and types/ only (block editor plan 1.5a).
+    void learn(const std::vector<Found>& found) {
+        for (const auto& f : found) {
+            if (!f.closed || f.args.empty()) continue;
+            std::string cpp = trim(f.args[0].text), id;
+            if (starts_with(cpp, "::")) cpp = cpp.substr(2);
+            if ((f.macro == "FW_REGISTER_TYPE" || f.macro == "FW_ENUM") && f.args.size() >= 2 && unquote(trim(f.args[1].text), id)) by_cpp.emplace(cpp, id);
+            else if (f.macro == "FW_PARAMS" || f.macro == "FW_HARDWARE") by_cpp.emplace(cpp, cpp);
+        }
+    }
     std::string cpp_of(const std::string& id) const {
         ScaffoldTypes s;
         s.own = own;
@@ -592,7 +603,7 @@ struct Reading {
             } else if (word == "read_write" && !w.call && std::string(list) == "resources") {
                 p.role = word;
             } else if (word == "COALESCE" || word == "GUARANTEED") {
-                return later(word, "1.5");
+                return later(word, "1.5b");
             } else {
                 return unknown(h.args[i].text);
             }
@@ -646,12 +657,27 @@ struct Reading {
         const std::string& m = f.macro;
         v.kind = m == "FW_REGISTER_DRIVER" ? "driver" : m == "FW_REGISTER_DEVICE" ? "device"
                  : starts_with(m, "FW_REGISTER_BT_ACTION") ? "bt_action" : starts_with(m, "FW_REGISTER_BT_CONDITION") ? "bt_condition"
-                 : starts_with(m, "FW_REGISTER_ALGORITHM") ? "algorithm" : "";
+                 : starts_with(m, "FW_REGISTER_ALGORITHM") ? "algorithm" : m == "FW_REGISTER_MCAP_DRIVER" ? "mcap_driver"
+                 : m == "FW_REGISTER_ROS_INPUT" ? "ros_input" : m == "FW_REGISTER_ROS_OUTPUT" ? "ros_output" : m == "FW_REGISTER_TF_OUTPUT" ? "tf_output"
+                 : m == "FW_REGISTER_ROS_SERVICE_IN" ? "ros_service_in" : m == "FW_REGISTER_ROS_SERVICE_OUT" ? "ros_service_out" : "";
         if (v.kind.empty()) {
-            out.kind = m == "FW_REGISTER_MCAP_DRIVER" ? "mcap_driver" : m == "FW_REGISTER_FS_PLUGIN" ? "fs_plugin" : m == "FW_REGISTER_ROS_INPUT" ? "ros_input"
-                       : m == "FW_REGISTER_ROS_OUTPUT" ? "ros_output" : m == "FW_REGISTER_TF_OUTPUT" ? "tf_output"
-                       : m == "FW_REGISTER_ROS_SERVICE_IN" ? "ros_service_in" : "ros_service_out";
-            return later("a " + out.kind, "1.5");
+            out.kind = "fs_plugin";
+            return later("a fs_plugin", "1.5b");
+        }
+        // A ROS service (1.5a): its .srv, and ROS_SERVICE_IN's function for a call that does not end ok
+        if (v.kind == "ros_service_in" || v.kind == "ros_service_out") {
+            if (f.args.size() < 2 || f.args.size() > (v.kind == "ros_service_in" ? 3u : 2u)) return unknown(f.args.back().text);
+            v.srv = types.srv_view(f.args[1].text, scope);
+            where("/srv", f.args[1].at);
+            if (f.args.size() == 3) {
+                std::string fn = trim(f.args[2].text);
+                if (starts_with(fn, "&")) fn = trim(fn.substr(1));
+                const auto last = fn.rfind("::");
+                v.on_error = last == std::string::npos ? fn : fn.substr(last + 2);
+                if (!is_identifier(v.on_error)) return unknown(f.args[2].text);
+                where("/on_error", f.args[2].at);
+            }
+            return true;
         }
         const bool cls = ends_with(m, "_CLASS");
         if (v.kind == "algorithm" || v.kind == "bt_action" || v.kind == "bt_condition") v.form = cls ? "class" : "function";
@@ -776,7 +802,7 @@ struct Reading {
                 }
                 where("/options", a.at);
             } else if (w == "PREFIX" || w == "ONE_INSTANCE" || w == "ON_FILE_CHANGED") {
-                return later(w, "1.5");
+                return later(w, "1.5b");
             } else {
                 return unknown(a.text);
             }
@@ -873,7 +899,7 @@ struct Reading {
             const auto at = first.rfind("::");
             if (m == "FW_ENUM") out.name = at == std::string::npos ? first : first.substr(at + 2);
             else if (!unquote(first, out.name)) out.name = first;
-            return m == "FW_ENUM" ? later("a FW_ENUM", "1.6") : later("a file validator", "1.5");
+            return m == "FW_ENUM" ? later("a FW_ENUM", "1.6") : later("a file validator", "1.5c");
         }
         v.kind = m == "FW_PARAMS" ? "params" : m == "FW_HARDWARE" ? "hardware" : "type";
         const std::string cpp = trim(f.args[0].text);
@@ -939,7 +965,8 @@ std::vector<Shown> show_file(const std::string& root, const std::string& rel, co
     const Lines lines = lines_of(code);
     const auto found = registrations(code, lines);
     if (found.empty()) return out;
-    const Types types(root);
+    Types types(root);
+    types.learn(found);
     const Scope scope = scope_of(code);
     for (const auto& f : found) {
         if (one_of(kTraitMacros, f.macro)) continue;  // read with its type

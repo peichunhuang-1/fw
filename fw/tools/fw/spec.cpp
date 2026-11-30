@@ -48,8 +48,9 @@ constexpr const char* kVersion = "1.1";  // 1.1: an input's optional (block edit
 const std::vector<std::string> kKinds = {"algorithm", "bt_action", "bt_stateful", "bt_condition", "device", "driver", "mcap_driver",
                                          "fs_plugin", "ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out",
                                          "params", "hardware", "type", "enum", "msg", "file_validator"};
-// What this fw writes (block editor plan 1.2); the rest come in 1.4–1.6
-const std::vector<std::string> kWrittenKinds = {"algorithm", "bt_action", "bt_stateful", "bt_condition", "device", "driver",
+// What this fw writes (block editor plan 1.2; the ROS boundary and mcap drivers 1.5a); the rest come in 1.5–1.6
+const std::vector<std::string> kWrittenKinds = {"algorithm", "bt_action", "bt_stateful", "bt_condition", "device", "driver", "mcap_driver",
+                                                "ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out",
                                                 "params", "hardware", "type"};
 bool is_block_kind(const std::string& k) {
     return k != "params" && k != "hardware" && k != "type" && k != "enum" && k != "msg" && k != "file_validator";
@@ -87,8 +88,8 @@ const Key kKeys[] = {
     {"spec", "params", "type", "driver,fs_plugin", "PARAMS(T)", "its parameters' structure", true, false},
     {"spec", "prefix", "string", "fs_plugin", "PREFIX(\"x\")", "the URI prefix and folder", false, false},
     {"spec", "one_instance", "boolean", "fs_plugin", "ONE_INSTANCE", "one instance of a file in the whole graph", false, false},
-    {"spec", "srv", "type", "ros_service_in,ros_service_out", "the registration's second argument", "the service type", false, false},
-    {"spec", "on_error", "string", "ros_service_in", "the registration's third argument", "the function that answers when the call fails", false, false},
+    {"spec", "srv", "type", "ros_service_in,ros_service_out", "the registration's second argument", "the service type", true, false},
+    {"spec", "on_error", "string", "ros_service_in", "the registration's third argument", "the function that answers when the call fails", true, false},
     {"spec", "hints", "object:hints", "driver", "", "what only a new file's body uses; not read back", true, false},
     {"spec", "id", "string", "type,enum", "FW_REGISTER_TYPE, FW_ENUM", "its type ID, <package>/<Name>", true, false},
     {"spec", "fields", "array:field", "params,hardware,type,msg", "FIELD(...), the struct's members", "its fields", true, false},
@@ -602,6 +603,16 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
         r.period_path = "/period/period";
         if (doc["period"]["catchup"] && !rd.boolean(doc["period"]["catchup"], "/period/catchup", r.period_catchup)) return false;
     }
+    // A ROS service's .srv, and ROS_SERVICE_IN's function that answers a call that does not end ok (1.5a)
+    if (doc["srv"]) {
+        if (!rd.type(doc["srv"], "/srv", r.srv)) return false;
+        r.srv_path = "/srv/id";
+    }
+    if (doc["on_error"]) {
+        if (!rd.string(doc["on_error"], "/on_error", r.on_error)) return false;
+        if (!is_identifier(r.on_error))
+            return rd.fail("/on_error", fmt("'%s' cannot be a function's name: letters, digits and _, not starting with a digit", r.on_error.c_str()));
+    }
     if (doc["params"]) {  // a driver's PARAMS(T): fw scaffold's input params
         std::string id;
         if (!rd.type(doc["params"], "/params", id)) return false;
@@ -749,10 +760,14 @@ std::string matrix_json(const BlockRequest& r) {
 
 std::string derived_json(const BlockRequest& block, bool is_block, const SpecResult& out) {
     std::string s = "{\"actuator\":" + std::string(out.actuator ? "true" : "false");
-    if (is_block) {
+    // The ROS boundary and mcap drivers have no code of their own, so no form (1.5a)
+    static const std::vector<std::string> formless = {"mcap_driver", "ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out"};
+    if (is_block && std::find(formless.begin(), formless.end(), block.kind) == formless.end()) {
         const bool cls = block.as_class || out.actuator || block.kind == "device" || block.kind == "bt_stateful";
         s += ",\"form\":{\"value\":\"" + std::string(block.kind == "driver" ? "function" : cls ? "class" : "function") +
              "\",\"forced_by\":" + (out.forced_by.empty() ? "null" : json_string(out.forced_by)) + "}";
+    }
+    if (is_block) {
         std::vector<std::string> sigs;
         for (const auto& [fn, sig] : out.signatures) sigs.push_back(json_string(fn) + ":" + json_string(sig));
         s += ",\"signatures\":{" + joined(sigs, ",") + "},\"matrix\":" + matrix_json(block);
@@ -992,6 +1007,8 @@ SpecView block_view(const BlockRequest& r, const SpecResult& out) {
     for (const auto& x : r.resources) v.resources.push_back(view_port(x, x.role));
     for (const auto& c : r.calls) v.calls.push_back({c.name, {c.srv, ""}, c.max_inflight, c.timeout});
     for (const auto& s : r.serves) v.serves.push_back({s.name, {s.srv, ""}, "", ""});
+    if (!r.srv.empty()) v.srv = {r.srv, ""};
+    v.on_error = r.on_error;
     v.options = r.options;
     v.handlers = r.handlers;  // as scaffold_block resolved them
     return v;
@@ -1078,6 +1095,8 @@ std::string spec_json(const SpecView& v) {
         s += ",\"options\":{" + joined(items, ",") + "}";
     }
     if (!v.params.id.empty() || !v.params.cpp.empty()) s += ",\"params\":" + type_json(v.params);
+    if (!v.srv.id.empty() || !v.srv.cpp.empty()) s += ",\"srv\":" + type_json(v.srv);
+    if (!v.on_error.empty()) s += ",\"on_error\":" + json_string(v.on_error);
     if (!v.loop_period.empty()) s += ",\"hints\":{\"loop_period\":" + duration_json(v.loop_period) + "}";
     if (!v.fields.empty()) {
         std::vector<std::string> items;

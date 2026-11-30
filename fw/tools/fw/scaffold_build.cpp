@@ -186,7 +186,7 @@ BuildNeeds add_build_needs(const std::string& root, const ScaffoldTypes& types) 
     } else {
         if (packages.size() != types.ros_packages.size() && cmake_calls(cmake_text, "rosidl_generate_interfaces").empty())
             needs.left.push_back("CMakeLists.txt was not changed for " + own + "'s own messages: it has no rosidl_generate_interfaces()");
-        const std::string now = packages.empty() ? cmake_text : cmake_with(cmake_text, packages, types.image, needs);
+        const std::string now = packages.empty() && !types.ros ? cmake_text : cmake_with(cmake_text, packages, types.image, needs);
         if (now != cmake_text && !(std::ofstream(cmake, std::ios::binary | std::ios::trunc) << now).flush())
             needs.left.push_back("CMakeLists.txt was not changed: it cannot be written");
     }

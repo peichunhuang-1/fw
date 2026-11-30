@@ -97,6 +97,8 @@ struct SpecView {
     std::vector<ViewPort> inputs, outputs, resources;
     std::vector<ViewCall> calls, serves;
     SpecOptions options;
+    ViewType srv;          // a ROS service's (1.5a)
+    std::string on_error;  // ROS_SERVICE_IN's function for a call that does not end ok
     std::vector<ViewHandler> handlers;
     std::string period, loop_period;  // std::chrono expressions, or C++ as written
     bool period_catchup = false;
@@ -114,6 +116,7 @@ struct BlockRequest {
     bool period_catchup = false;  // a spec's PERIOD(t, catchup), or its period handler's
     std::vector<ScaffoldPort> inputs, outputs, resources, inouts, emergencies;
     std::vector<CallPort> calls, serves;  // a spec's (block editor plan 1.4c)
+    std::string srv, srv_path, on_error;  // a ROS service's .srv, and ROS_SERVICE_IN's function for a call that fails (1.5a)
     SpecOptions options;
     std::string options_path;
     std::vector<std::array<std::string, 3>> watchdogs;  // port; flags: the duration as given, a spec: its std::chrono

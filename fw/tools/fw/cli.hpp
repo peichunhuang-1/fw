@@ -96,6 +96,7 @@ const std::vector<FwMessages>& fw_messages();
 struct ScaffoldTypes {
     std::vector<std::string> includes, ros_packages;
     bool image = false;  // fw::Image also links fw::image
+    bool ros = false;    // it links fw::ros whatever its types: a ROS boundary, an mcap driver (block editor plan 1.5a)
     // This project's types that a header of it declares (fw types: its C++ name and header), by type ID
     std::map<std::string, std::pair<std::string, std::string>> own;
 

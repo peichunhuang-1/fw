@@ -91,7 +91,8 @@ std::string scaffold_heading(const std::string& name, const std::string& rest) {
 }
 
 std::string ros_needs(const ScaffoldTypes& types) {
-    if (types.ros_packages.empty()) return {};
+    if (types.ros_packages.empty() && !types.ros) return {};
+    if (types.ros_packages.empty()) return "// CMakeLists.txt needs fw_add_blocks(LIBRARIES fw::ros).\n";
     std::string vars;
     for (const auto& p : types.ros_packages) vars += " ${" + p + "_TARGETS}";
     return "// CMakeLists.txt needs find_package() of " + joined(types.ros_packages, ", ") + " and fw_add_blocks(LIBRARIES fw::ros" +
@@ -571,6 +572,51 @@ std::string bt_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, SpecRe
     return scaffold_heading(name, out) + out;
 }
 
+// The ROS boundary and an mcap driver (§4.12, block editor plan 1.5a): a registration of ports and types, with no code
+// of its own but ROS_SERVICE_IN's function for a call that does not end ok. Topics, services and files are the graph's.
+std::string boundary_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, SpecResult& result) {
+    const std::string& name = r.name;
+    const std::string& kind = r.kind;
+    Ports ports{r, types, result.signatures};
+    types.ros = true;
+    std::vector<std::string> said;
+    for (const auto& i : r.inputs) said.push_back("(\"" + i.name + "\", " + types.cpp(i.type) + ", trigger" + port_options(i) + ")");
+    for (const auto& o : r.outputs) said.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + port_options(o) + ")");
+    const bool service = kind == "ros_service_in" || kind == "ros_service_out";
+    std::vector<std::string> args;
+    std::string body, about;
+    if (service) {
+        const std::string srv = types.srv(r.srv);
+        args.push_back(srv);
+        if (!r.on_error.empty()) {
+            args.push_back("&" + r.on_error);
+            body = "// Answers the outside caller when the call in the graph does not end ok (failed, timeout, busy...): a ROS service\n"
+                   "// has no channel for errors (§4.12)\n" +
+                   ports.signature("void", r.on_error, {"fw::CallStatus status", "const std::string& error", srv + "::Response& response"}) +
+                   " {\n    // TODO: fill the response from the status and the error\n    (void)status;\n    (void)error;\n    (void)response;\n}\n";
+        }
+        about = kind == "ros_service_in" ? "// The graph names the outside service and its timeout (service: {name:, timeout:}), and the SERVES it goes to.\n"
+                                         : "// The graph names the outside service (service: {name:}); a CALLS in the graph calls it.\n";
+    } else {
+        args.push_back(std::string(r.inputs.empty() ? "OUTPUTS(" : "INPUTS(") + joined(said, ", ") + ")");
+        about = kind == "mcap_driver" ? "// It plays an mcap file: the graph names the file and each port's channel (file:, topics:).\n"
+                : kind == "ros_input" ? "// Its ports bring ROS topics in: the graph names them (ros: " + name + ", topics: {<port>: <topic>}).\n"
+                : kind == "tf_output" ? "// What comes to its ports is published on /tf, or /tf_static for a port the graph marks static.\n"
+                                      : "// What comes to its ports is published on ROS topics: the graph names them (ros: " + name + ", topics: {<port>: <topic>}).\n";
+    }
+    const std::string macro = kind == "mcap_driver" ? "FW_REGISTER_MCAP_DRIVER" : kind == "ros_input" ? "FW_REGISTER_ROS_INPUT"
+                              : kind == "tf_output" ? "FW_REGISTER_TF_OUTPUT" : kind == "ros_output" ? "FW_REGISTER_ROS_OUTPUT"
+                              : kind == "ros_service_in" ? "FW_REGISTER_ROS_SERVICE_IN" : "FW_REGISTER_ROS_SERVICE_OUT";
+    std::string out = ros_needs(types);
+    out += "#include \"fw/fw.hpp\"\n#include \"" + std::string(kind == "mcap_driver" ? "fw/ros/mcap_driver.hpp" : service ? "fw/ros/service.hpp" : "fw/ros_io.hpp") + "\"\n";
+    for (const auto& i : types.includes) out += i + "\n";
+    if (!body.empty()) out += "\nnamespace {\n" + body + "}  // namespace\n";
+    out += "\n" + about + macro + "(" + name;
+    for (const auto& a : args) out += ",\n    " + a;
+    out += ");\n";
+    return scaffold_heading(name, out) + out;
+}
+
 // The handlers fw writes for a spec (block editor plan 1.4b), into r.handlers: each one the spec gives, as given (a
 // method it does not name is fw's), and fw's own for each start source none of them takes; a device's open and close
 // only when the spec gives no handlers. A class the spec says is a class, with one start source and no handler for
@@ -899,6 +945,28 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
                     "device: true is an algorithm's output, one that writes a device (§4.7)");
     if (!is_identifier(name))
         return fail("/name", fmt("'%s' cannot be a block's name: it is a C++ name (letters, digits and _, not starting with a digit)", name.c_str()), "");
+    // The ROS boundary and mcap drivers (§4.12, block editor plan 1.5a): ports and types; a ROS service's .srv
+    const bool boundary = kind == "mcap_driver" || kind == "ros_input" || kind == "ros_output" || kind == "tf_output" || kind == "ros_service_in" ||
+                          kind == "ros_service_out";
+    if (boundary) {
+        const bool service = kind == "ros_service_in" || kind == "ros_service_out";
+        if (service && r.srv.empty()) return fail("/srv", "", "a ROS service names its .srv (srv)");
+        if (service && ScaffoldTypes{}.srv(r.srv).empty())
+            return fail(r.srv_path, "", fmt("%s is not a .srv type, <package>/srv/<Name>: a ROS service carries a .srv", r.srv.c_str()));
+        if (!service && inputs.empty() && outputs.empty())
+            return fail(inputs.empty() && (kind == "ros_output" || kind == "tf_output") ? "/inputs" : "/outputs", "",
+                        "it has the ports of its topics: give one or more");
+        for (auto& i : inputs) {
+            if (!i.role.empty() && i.role != "trigger")
+                return fail(i.path + "/role", "", fmt("'%s' is %s: a ROS output publishes every message it receives, so its inputs are trigger (§4.12)",
+                                                      i.name.c_str(), i.role.c_str()));
+            i.role = "trigger";
+            if (!i.queue_depth.empty() || !i.max_wait.empty() || !i.init.empty() || i.optional)
+                return fail(i.path, "", "a ROS output's port options are not written by this fw yet; its QoS is the graph's (topics:)");
+            if (kind == "tf_output" && i.type != "geometry_msgs/msg/TransformStamped" && i.type != "tf2_msgs/msg/TFMessage")
+                return fail(i.path + "/type", "", "a TF output's ports are geometry_msgs/msg/TransformStamped or tf2_msgs/msg/TFMessage (§4.12)");
+        }
+    }
     const std::string period = !r.period_cpp.empty() ? r.period_cpp : r.period_arg.empty() ? "" : chrono_period(r.period_arg);
     if (!r.period_arg.empty() && period.empty())
         return fail(r.period_path, fmt("--period %s: a whole number above 0 and ns, us, ms or s, as 100ms", r.period_arg.c_str()), "");
@@ -1106,9 +1174,19 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     // those types unknown, which does not compile, so it is not an error here.
     ScaffoldTypes types;
     std::vector<std::string> unread;
-    for (const auto& t : collect_types(root, unread))
+    std::set<std::string> in_process;  // the types with no .msg form (fw types: in-process)
+    for (const auto& t : collect_types(root, unread)) {
         if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) types.own[t.id] = {t.cpp, t.header};
-    const fs::path rel = fs::path(driver ? "drivers" : device ? "devices" : "algorithms") / name / (name + ".cpp");
+        if (t.wire.empty()) in_process.insert(t.id);
+    }
+    // A ROS topic carries a .msg: a type with no .msg form cannot cross it (§4.5, register.hpp's all_wire)
+    if (boundary)
+        for (const auto* list : {&inputs, &outputs})
+            for (const auto& p : *list)
+                if (in_process.count(p.type) || p.type == "fw/File")
+                    return fail(p.path + "/type", "", fmt("%s has no .msg form (fw types: in-process); a ROS topic carries a .msg, or a type registered with one (§4.5)",
+                                                          p.type.c_str()));
+    const fs::path rel = fs::path(driver || kind == "mcap_driver" ? "drivers" : device ? "devices" : "algorithms") / name / (name + ".cpp");
     const fs::path file = fs::path(root) / rel;
     out.file = rel.string();
     if (!r.file.empty() && r.file != out.file)
@@ -1117,7 +1195,8 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     if (fs::exists(file, ec))
         return fail("/name", fmt("%s exists; nothing was written", file.string().c_str()),
                     fmt("%s exists: the project has a block %s already", out.file.c_str(), name.c_str()));
-    std::string text = bt         ? bt_scaffold_text(r, types, out)
+    std::string text = boundary   ? boundary_scaffold_text(r, types, out)
+                       : bt       ? bt_scaffold_text(r, types, out)
                        : actuator ? actuator_scaffold_text(r, watchdogs, types, out)
                        : device   ? device_scaffold_text(r, period, types, out)
                                   : scaffold_text(r, driver, period, types, out);
@@ -1127,7 +1206,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     // The packages its types come from: added to the build's two files; the file says what it needs only when they
     // could not be
     BuildNeeds needs;
-    if (!types.ros_packages.empty()) {
+    if (!types.ros_packages.empty() || types.ros) {
         needs = add_build_needs(root, types);
         if (needs.left.empty()) {
             const std::string said = ros_needs(types);
