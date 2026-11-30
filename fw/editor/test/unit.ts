@@ -43,7 +43,7 @@ import type { InternalNode } from "@xyflow/react";
 import { readManifest, rosNeeds } from "../src/manifest";
 import { HARDWARE_HANDLE, WORLD_ID } from "../shared/protocol";
 import { ProjectEnv } from "../src/project_env";
-import { askNewBlock, askNewStruct, buildNeeds, fieldDefaultProblem, packageName, periodProblem, readTypes, scaffoldAdded, typeIdProblem, typeLabel } from "../src/new_block";
+import { askNewBlock, askNewHardware, askNewStruct, buildNeeds, fieldDefaultProblem, hardwareField, packageName, periodProblem, readTypes, scaffoldAdded, typeIdProblem, typeLabel, UNITS } from "../src/new_block";
 import type { Asker } from "../src/new_block";
 
 const HEAD = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n";
@@ -1762,6 +1762,40 @@ test("New parameters / New type: the fields by questions, as fw scaffold --field
   assert.equal(fieldDefaultProblem("bool", "true"), null);
   assert.equal(fieldDefaultProblem("double", "-3"), null);
   assert.equal(fieldDefaultProblem("string", "a\tb"), "one line of text");
+});
+
+test("New hardware struct: the robot's entries at once in their names and units, fields by hand with a unit, as fw scaffold --kind hardware takes them", async () => {
+  const robot = { name: "rover", hardware: [
+    { name: "wheel_radius", value: "60", unit: "mm", doc: "to the tread" },
+    { name: "max_wheel", value: "30", unit: "rad/s", doc: "" },
+    { name: "has_brake", value: "true", unit: "", doc: "" },
+    { name: "model", value: "R-2", unit: "", doc: "" },
+    { name: "gears", value: "[1, 3.5]", unit: "1", doc: "" }] };
+  let a = scripted(["entry:wheel_radius", "entry:has_brake", "entry:model", "field", "track", "double", "m", "field", "poles", "int", "1",
+                    "field", "label", "string", "done"]);
+  assert.deepEqual(await askNewHardware("Chassis", robot, a),
+    ["scaffold", "Chassis", "--kind", "hardware", "--field", "wheel_radius:double:mm", "--field", "has_brake:bool", "--field", "model:string",
+     "--field", "track:double:m", "--field", "poles:int:1", "--field", "label:string"]);
+  // A list is written in the file (fw scaffold writes none); an entry taken is not offered again
+  assert.equal(a.asked[0], "pick Chassis: its fields: entry:wheel_radius|entry:max_wheel|entry:has_brake|entry:model|field|done");
+  assert.equal(a.asked[1], "pick Chassis: its fields: entry:max_wheel|entry:has_brake|entry:model|field|done");
+  assert.equal(a.asked[6], "pick The unit of track (the robot's value is converted to it): " + UNITS.map((u) => u.name).join("|"));
+  assert.equal(a.problems[1]("wheel_radius"), "'wheel_radius' is taken");
+  // With no robot (or one fw check has not read): the fields by hand only
+  a = scripted(["done"]);
+  assert.deepEqual(await askNewHardware("Bare", null, a), ["scaffold", "Bare", "--kind", "hardware"]);
+  assert.equal(a.asked[0], "pick Bare: its fields: field|done");
+  assert.equal(await askNewHardware("X", robot, scripted(["field", "r", "double", undefined])), null, "cancelling the unit writes nothing");
+  assert.equal(await askNewHardware("X", null, scripted([undefined])), null);
+  assert.deepEqual(hardwareField(robot.hardware[1]), { name: "max_wheel", type: "double", unit: "rad/s" });
+  assert.equal(hardwareField(robot.hardware[4]), null);
+});
+
+test("the units of FW_HARDWARE are fw's: src/units.cpp's table", () => {
+  const table = fs.readFileSync(path.join(path.resolve(__dirname, "../.."), "../src/units.cpp"), "utf8");
+  const cpp = [...table.matchAll(/\{"([^"]+)", "([^"]+)", [^}]+\}/g)].map((m) => ({ name: m[1], dimension: m[2] }));
+  assert.ok(cpp.length > 10, "the table was read");
+  assert.deepEqual(UNITS, cpp);
 });
 
 test("a ROS boundary block's needs: a topic for each port its type gives none, or its service", () => {

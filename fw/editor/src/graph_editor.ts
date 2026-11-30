@@ -16,7 +16,7 @@ import type { ReplaceCandidate, TreeCandidate } from "./block_ports";
 import { fwRunProblem, lastLine, runFw } from "./fw_process";
 import { buildProject, offerBuild, waitFor } from "./block_ui";
 import type { BuildSteps } from "./block_ui";
-import { askNewBlock, askNewStruct, periodProblem, readTypes, scaffoldAdded } from "./new_block";
+import { askNewBlock, askNewHardware, askNewStruct, periodProblem, readTypes, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind } from "./new_block";
 import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setHardwareMap, setTargets, setTap, setRobot, replaceRobot, setInstance, setSimKey, tapsOf } from "./graph_edits";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
@@ -165,7 +165,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
   pickUri = (title: string, uris: string[], files: string[] = []) => pickOrNew(title, uris, "New URI…", files, "a file of the project, not on the graph yet");
   confirmCreate = async (message: string, action: string) => (await vscode.window.showInformationMessage(message, action)) === action;
   // more: kinds only some graphs offer (a block from the world's resources, under sim:)
-  pickKind = (more: string[] = []) => vscode.window.showQuickPick(["algorithm", "driver", "device", "tree", "parameters", "type", ...more],
+  pickKind = (more: string[] = []) => vscode.window.showQuickPick(["algorithm", "driver", "device", "tree", "parameters", "type", "hardware", ...more],
     { title: "What kind of block" });
   openFile = async (file: string, line?: number) => {
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
@@ -328,6 +328,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
           break;
         case "setRobotsRoot":
           void this.setRobotsRoot();
+          break;
+        case "newHardware":
+          void this.newStruct("hardware");
           break;
         case "probeWorld":
           void this.probeWorld();
@@ -1330,7 +1333,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
       return;
     }
     if (kind === "tree") return this.newTree();
-    if (kind === "parameters" || kind === "type") return this.newStruct(kind === "type" ? "type" : "params");
+    if (kind === "parameters" || kind === "type" || kind === "hardware") return this.newStruct(kind === "parameters" ? "params" : kind);
     const hint = { driver: "my_camera", device: "my_motor_bus" }[kind] ?? "my_filter";
     const name = (await this.ask(`The new ${kind}'s name`, hint,
       (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.trim()) ? null : "a C++ name: letters, digits and _, not starting with a digit")))?.trim();
@@ -1350,23 +1353,31 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (written) await this.offerBuild(name, kind as GraphKind, written.file, at, written.added);
   }
 
-  // A struct that blocks use, not a block: parameters or a type, by questions. It is a header, so nothing is built; fw
-  // types lists it from the file, and the next New block can choose it.
-  private async newStruct(kind: "params" | "type") {
-    const name = (await this.ask(kind === "params" ? "The new parameters' C++ name" : "The new type's C++ name", kind === "params" ? "FilterParams" : "Goal",
+  // A struct that blocks use, not a block: parameters, a type or the robot's hardware (FW_HARDWARE, plan isaac-sim
+  // D10), by questions. It is a header, so nothing is built; fw types lists it from the file, and the next New block can
+  // choose it. The hardware's fields can be the robot's entries, as fw check read them (plan sim-usability A1).
+  private async newStruct(kind: "params" | "type" | "hardware") {
+    const what = { params: "parameters'", type: "type's", hardware: "hardware struct's" }[kind];
+    const name = (await this.ask(`The new ${what} C++ name`, { params: "FilterParams", type: "Goal", hardware: "DriveGeometry" }[kind],
       (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.trim()) ? null : "a C++ name: letters, digits and _, not starting with a digit")))?.trim();
     if (!name) return;
-    const args = await askNewStruct(kind, name, {
-      pick: (title, choices) => this.pick(title, choices),
-      ask: async (prompt, placeHolder, problem) => this.ask(prompt, placeHolder, problem),
-    });
+    const asker = {
+      pick: <T extends string>(title: string, choices: Choice<T>[]) => this.pick(title, choices),
+      ask: async (prompt: string, placeHolder: string, problem: (value: string) => string | null) => this.ask(prompt, placeHolder, problem),
+    };
+    const world = this.lastGraph?.world;
+    const robot = world?.robotName && world.hardware ? { name: world.robotName, hardware: world.hardware } : null;
+    const args = kind === "hardware" ? await askNewHardware(name, robot, asker) : await askNewStruct(kind, name, asker);
     if (!args) return;
-    const out = await this.runFwHere(args, kind === "params" ? "The parameters were not written" : "The type was not written");
+    const out = await this.runFwHere(args, { params: "The parameters were not written", type: "The type was not written",
+                                             hardware: "The hardware struct was not written" }[kind]);
     const file = out?.match(/^fw scaffold: wrote (.+)$/m)?.[1];
     if (!file) return;
     await this.openFile(file);
-    const id = out!.match(/^fw scaffold: its type is (.+)$/m)?.[1] ?? name;
-    this.tell(kind === "params" ? `${id} is written. New block… → Add parameters lists it.` : `${id} is written. New block… lists it among the port types.`);
+    const id = out!.match(/^fw scaffold: its type is ([^;\n]+)/m)?.[1] ?? name;
+    this.tell(kind === "params" ? `${id} is written. New block… → Add parameters lists it.`
+      : kind === "type" ? `${id} is written. New block… lists it among the port types.`
+        : `${id} is written. New block… lists it among the port types: an input of it takes robot://${world?.robotName ?? "<robot>"}/hardware.`);
   }
 
   // What runs, in the fw viewer: its trees and taps as they come. The viewer is another extension, and may not be there.
