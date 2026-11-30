@@ -78,7 +78,7 @@
 
 | 內容 | 位置 |
 |---|---|
-| 排程、佇列、EOS、資源、tap | `fw/src/container.cpp` |
+| 排程、佇列、EOS、資源、tap | `fw/src/container.cpp`（2026-11-30 改：這裡只剩 `Container` 本身；`Container::Core` 的型別與宣告在 `container_core.hpp`，方法依它的段落在 `container_<部分>.cpp`。refactor 計畫第 5 階段） |
 | 載入時檢查（R1–R6 等，附錄 C） | `fw/src/validate.cpp` |
 | 圖描述檔的解析 | `fw/src/graph_file.cpp` |
 | URI 與 plugin 的展開 | `fw/src/sources.cpp` |
@@ -212,5 +212,5 @@ npx vsce show <publisher>.fw-editor        # 確認版本
 | 框架的 tick 時間 | 以系統時鐘標記；測試中供 `--at` 使用的資料時間戳記也要用系統時鐘 |
 | 新增範例 block | `fw/tests/check_manifest_ros.py` 的清單要一併更新 |
 | Humble 的 `ros2 launch` | 只有 SIGINT 會依序停止子行程；SIGTERM 會留下所有框（§5「`fw launch` 的停止」） |
-| GitNexus | `fw/tools/fw.cpp` 的多數符號 impact 分析回報 UNKNOWN，要再以文字搜尋確認。標頭只索引 `.hpp` / `.hh` / `.hxx`，`.inl` 不在索引內，所以 `container.cpp` 沒有拆成 `.inl` |
+| GitNexus | `fw/tools/fw.cpp` 的多數符號 impact 分析回報 UNKNOWN，要再以文字搜尋確認。標頭只索引 `.hpp` / `.hh` / `.hxx`，`.inl` 不在索引內，所以 `container.cpp` 沒有拆成 `.inl`（2026-11-30：refactor 計畫第 5 階段拆成 `container_*.cpp`，`.cpp` 都在索引內） |
 | macOS 的檔案系統不分大小寫 | 只改大小寫的改名（`ekf/` → `Ekf/`）git 不會察覺，索引留著舊名；Linux 上取出的就是舊名。改名要用 `git mv` 分兩步，或 `git rm --cached` 後重新 `git add` |

@@ -20,6 +20,17 @@ add_library(fw_core SHARED
   src/registry.cpp
   src/validate.cpp
   src/container.cpp
+  src/container_schedule.cpp
+  src/container_trees.cpp
+  src/container_calls.cpp
+  src/container_eos.cpp
+  src/container_errors.cpp
+  src/container_sync.cpp
+  src/container_taps.cpp
+  src/container_threads.cpp
+  src/container_lifecycle.cpp
+  src/container_groups.cpp
+  src/container_build.cpp
   src/loader.cpp
   src/threads.cpp
   src/manifest.cpp
