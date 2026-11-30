@@ -69,4 +69,9 @@ private:
 // Empty when a descriptor matches this framework's (libfw_core) ABI, else how it differs
 std::string abi_mismatch(const AbiTag& tag);
 
+// The message types a simulated world sends (sim-protocol.md), as an output port of that type ("out"): a block that
+// exists only in the world has its ports from them. fw_ros adds the types of the protocol's sensor kinds.
+void add_world_type(OutputPortDesc port);
+const OutputPortDesc* world_type(const std::string& type);
+
 }  // namespace fw

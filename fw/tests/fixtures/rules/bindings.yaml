@@ -1,0 +1,62 @@
+# A block's ports bound to the simulated world's resources (sim-protocol.md, plan isaac-sim D9): what the editor's
+# bindProblem (editor/webview/sim_bind.ts) says of each binding as a line is drawn, and what fw check (the sim target,
+# src/sim_target.cpp) decides of the file with them. A case gives the block's whole sim:, every port the world serves,
+# as fw check requires. README.md says how the cases are run.
+graph: |
+  version: 1
+  ros_distro: humble
+  robots:
+    rover: { kind: rover, path: rover }
+  sim: { mode: realtime }
+  boxes:
+    main:
+      blocks:
+        motors: { device: JointDevice }
+        drive: { algorithm: JointActuator }
+        imu_drv: { driver: ImuDriver }
+        speedo: { device: SpeedDevice }
+        gain: { algorithm: Gain }
+  edges:
+    - drive.out -> motors.cmd
+cases:
+  - case: a device's output binds a sensor, and its written input an actuator
+    bind: { block: motors, sim: { joints: joints, cmd: wheels } }
+    expect: ok
+  - case: a driver's output binds a sensor
+    bind: { block: imu_drv, sim: { imu: imu } }
+    expect: ok
+  - case: an output does not bind an actuator
+    bind: { block: motors, sim: { joints: wheels, cmd: wheels } }
+    expect: refused
+    fw: "'wheels' is an actuator, which the world is written"
+    editor: "wheels is an actuator, which the world is written"
+  - case: a written input does not bind a sensor
+    bind: { block: motors, sim: { joints: joints, cmd: joints } }
+    expect: refused
+    fw: "'joints' is a sensor, which the world sends"
+    editor: "joints is a sensor, which the world sends"
+  - case: a driver's output does not bind an actuator
+    bind: { block: imu_drv, sim: { imu: base } }
+    expect: refused
+    fw: "'base' is an actuator"
+    editor: "base is an actuator"
+  - case: the port's .msg form is the resource's type
+    bind: { block: motors, sim: { joints: imu, cmd: wheels } }
+    expect: refused
+    fw: "the world's 'imu' is sensor_msgs/msg/Imu"
+    editor: "and imu is sensor_msgs/msg/Imu"
+  - case: a latest input is not a port the world serves
+    bind: { block: motors, sim: { joints: joints, cmd: wheels, params: joints } }
+    expect: refused
+    fw: "has no output or written input 'params'"
+    editor: "motors.params is not a port the world serves"
+  - case: a type of the project with no .msg form
+    bind: { block: speedo, sim: { speed: joints } }
+    expect: refused
+    fw: "(no .msg form)"
+    editor: "which has no .msg form"
+  - case: an algorithm runs as it is in both targets
+    bind: { block: gain, sim: { y: joints } }
+    expect: refused
+    fw: "has sim:, which replaces a block that touches hardware"
+    editor: "gain is an algorithm: only devices and drivers, which touch hardware, are swapped for the world"

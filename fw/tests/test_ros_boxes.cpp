@@ -275,7 +275,7 @@ TEST_CASE(envelope_layout_matches_rosidl) {
 }
 
 TEST_CASE(flow_layout_matches_rosidl) {
-    std::vector<fw::ros::FlowOutputState> outs = {{"/fw/a/b/c", true, 5, 9}, {"/fw/a/bb/cc", false, 0, 9}, {"/x", true, 77, 1}};
+    std::vector<fw::ros::FlowOutputState> outs = {{"/fw/a/b/c", true, 5, 9, true, ""}, {"/fw/a/bb/cc", false, 0, 9, true, ""}, {"/x", true, 77, 1, true, ""}};
     rclcpp::SerializedMessage m;
     fw::ros::encode_flow(m, "box1", outs);
     fw_msgs::msg::Flow f;
@@ -481,7 +481,7 @@ TEST_CASE(eos_after_the_sender_restarted) {
     for (std::uint64_t k = 1; k <= 3; ++k) send(111, k);  // the earlier process, which then crashed
     CHECK(wait_until([&] { return got_of("eos_sink").size() == 3; }));
     rclcpp::SerializedMessage f;
-    fw::ros::encode_flow(f, "xa", {{"/fw/xa/r/y", true, 3, 222}});  // the new process: ended after 3
+    fw::ros::encode_flow(f, "xa", {{"/fw/xa/r/y", true, 3, 222, true, ""}});  // the new process: ended after 3
     flow->publish(f);
     std::this_thread::sleep_for(300ms);
     CHECK(!b->box().eos_done());

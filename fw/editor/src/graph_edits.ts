@@ -3,6 +3,7 @@
 import { isMap, isScalar, isSeq, parseDocument, stringify } from "yaml";
 import type { Node, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
 import type { RosBinding } from "./manifest";
+import type { FileTap, FileTapKind, Target } from "../shared/protocol";
 
 export type EditResult = { text: string } | { error: string };
 
@@ -212,8 +213,8 @@ export function rosBoundOf(text: string, name: string): RosBound | null {
   return { topics, service };
 }
 
-// Sets `key` in the block's `topics` or `service` map: in place if it is there, added if not. Only those lines change.
-export function setRosKey(text: string, name: string, map: "topics" | "service", key: string, value: string): EditResult {
+// Sets `key` in the block's `topics`, `service` or `sim` map: in place if it is there, added if not. Only those lines change.
+export function setRosKey(text: string, name: string, map: "topics" | "service" | "sim" | "hardware", key: string, value: string): EditResult {
   const p = parse(text);
   if ("error" in p) return { error: p.error! };
   const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);
@@ -278,6 +279,199 @@ export function addResource(text: string, box: string | null, name: string, valu
   return placed(text, p.root!, ["boxes", inBox, "resources"], `${name}: { ${value} }`);
 }
 
+// A resource's option (policy, store, keep, ...; §4.4): set in place, added, or taken out (value null). Only those lines
+// change.
+export function setResourceKey(text: string, name: string, key: string, value: string | null): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const d = declared(p.root!).find((x) => x.section === "resources" && keyOf(x.pair) === name);
+  if (!d) return { error: `there is no resource '${name}' in this file` };
+  if (!isMap(d.pair.value)) return { error: `'${name}' is not written as a map: change its ${key} in the text` };
+  const at = pairOf(d.pair.value, key);
+  if (value === null) return at ? { text: apply(text, dropItems(text, d.pair.value, d.pair.key, (i) => i === at)) } : { text };
+  // A URI is written quoted, as the guide writes store: "data://..."
+  const written = value.includes("://") ? JSON.stringify(value) : scalarText(value, !!d.pair.value.flow);
+  if (at && isScalar(at.value) && at.value.value !== null) {
+    const [start, end] = (at.value as unknown as Located).range;
+    return { text: apply(text, [[start, end, written]]) };
+  }
+  if (at) return { error: `${name}.${key} is not a single value: change it in the text` };
+  const path = d.box === null ? ["resources", name] : ["boxes", d.box, "resources", name];
+  return placed(text, p.root!, path, `${key}: ${written}`);
+}
+
+// ---- The simulated world (sim-protocol.md, plan isaac-sim D9) ----
+
+// A port of a block bound to one of the robot's resources, in the block's sim: (resource null: unbound; sim: goes
+// with its last binding). Only those lines change.
+export function setSimBinding(text: string, name: string, port: string, resource: string | null): EditResult {
+  return setBlockMapKey(text, name, "sim", port, resource);
+}
+
+// A FW_HARDWARE field filled from another of the robot's entries (plan sim-usability A2): the block's hardware: field ->
+// entry. null takes the field out, so that it reads the entry of its own name, and hardware: with its last field.
+export function setHardwareMap(text: string, name: string, field: string, entry: string | null): EditResult {
+  return setBlockMapKey(text, name, "hardware", field, entry);
+}
+
+// One key of a block's map (its sim: or hardware:): set in place or added; null takes it out, and the map with its last
+function setBlockMapKey(text: string, name: string, map: "sim" | "hardware", key: string, value: string | null): EditResult {
+  if (value !== null) return setRosKey(text, name, map, key, value);
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);
+  const inner = d && isMap(d.pair.value) ? pairOf(d.pair.value, map) : undefined;
+  if (!inner || !isMap(inner.value) || !pairOf(inner.value, key)) return { text };
+  if (inner.value.items.length === 1) return dropBlockKeys(text, name, [map]);
+  return { text: apply(text, dropItems(text, inner.value, inner.key, (i) => keyOf(i as Pair) === key)) };
+}
+
+// Where a block exists (plan isaac-sim D4, D9): null in both targets (targets: taken out), else only in these
+export function setTargets(text: string, name: string, targets: Target[] | null): EditResult {
+  if (targets === null) return dropBlockKeys(text, name, ["targets"]);
+  if (targets.length === 0) return { error: `${name} would be in no target: give it real, sim or both` };
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);
+  if (!d || d.box === null) return { error: `there is no block '${name}' in a box of this file` };
+  if (!isMap(d.pair.value)) return { error: `'${name}' is not written as a map: add its targets in the text` };
+  const list = `[${targets.join(", ")}]`;
+  const at = pairOf(d.pair.value, "targets");
+  if (at && at.value) {
+    const [start, end] = (at.value as unknown as Located).range;
+    return { text: apply(text, [[start, end, list]]) };
+  }
+  return placed(text, p.root!, ["boxes", d.box, "blocks", name], `targets: ${list}`);
+}
+
+// A block only in the world (targets: [sim]), with one output bound to a resource: ground truth, say
+export function addSimBlock(text: string, box: string | null, name: string, port: string, resource: string): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  if (declared(p.root!).some((d) => keyOf(d.pair) === name)) return { error: `'${name}' is already in this graph` };
+  const inBox = boxToUse(p.root!, box);
+  if (typeof inBox !== "string") return inBox;
+  return placed(text, p.root!, ["boxes", inBox, "blocks"], `${name}: { sim: { ${port}: ${scalarText(resource, true)} }, targets: [sim] }`);
+}
+
+// sim:'s old robot and instance (plan refactor 1.2: no longer read, the robot is in robots:): their values, and the text
+// without them. sim: stays, with the world's settings (or {}).
+export function dropOldSimKeys(text: string): { text: string; robot: string | null; instance: string | null } | { error: string } {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const sim = pairOf(p.root, "sim");
+  if (!isMap(sim?.value)) return { text, robot: null, instance: null };
+  const old = (key: string) => {
+    const v = pairOf(sim!.value as YAMLMap, key)?.value;
+    return isScalar(v) && v.value !== null && String(v.value) !== "" ? String(v.value) : null;
+  };
+  const gone = (i: unknown) => keyOf(i as Pair) === "robot" || keyOf(i as Pair) === "instance";
+  return { text: apply(text, dropItems(text, sim.value, sim.key, gone)), robot: old("robot"), instance: old("instance") };
+}
+
+// The graph's robot (plan isaac-sim D10): robots: <name>: { kind, path, instance }. One for now: a graph with another
+// robot is refused. sim: with the world's mode, when the graph has none and the robot comes from the world. sim:'s old
+// robot and instance go (an instance written there stays the robot's when none is given).
+export function setRobot(text: string, name: string, kind: string, robotPath: string | null, instance: string | null,
+                         simMode: string | null = null): EditResult {
+  const cleared = dropOldSimKeys(text);
+  if ("error" in cleared) return cleared;
+  text = cleared.text;
+  instance = instance ?? cleared.instance;
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const robots = pairOf(p.root, "robots");
+  if (robots && !isEmptyValue(robots.value) && !isMap(robots.value)) return { error: "robots: is not a map: change it in the text" };
+  const others = isMap(robots?.value) ? robots.value.items.map((i) => keyOf(i as Pair)).filter((k) => k !== name) : [];
+  if (others.length > 0) return { error: `the graph has the robot ${others[0]} already: multi-robot is not supported yet` };
+  if (isMap(robots?.value) && pairOf(robots.value, name)) return { text };  // there already
+  const fields = [`kind: ${scalarText(kind, true)}`, ...(robotPath ? [`path: ${scalarText(robotPath, true)}`] : []),
+                  ...(instance ? [`instance: ${scalarText(instance, true)}`] : [])];
+  let out = placed(text, p.root, ["robots"], `${name}: { ${fields.join(", ")} }`);
+  if ("error" in out || simMode === null) return out;
+  const q = parse(out.text);
+  if ("error" in q || pairOf(q.root, "sim")) return out;
+  out = placed(out.text, q.root, ["sim"], `mode: ${scalarText(simMode, false)}`);
+  return out;
+}
+
+// The world's settings (sim-protocol.md): sim: mode or step_timeout, set in place, added, or taken out (value null).
+// A new sim: goes after robots:, as the guide writes it (sim: { mode: lockstep }). A sim: left with nothing goes too
+// when a block bound to the world still gives the graph its sim target; else it stays as sim: {}, which does.
+export function setSimKey(text: string, key: "mode" | "step_timeout", value: string | null): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const sim = pairOf(p.root, "sim");
+  if (sim && !isEmptyValue(sim.value) && !isMap(sim.value)) return { error: "sim: is not a map: change it in the text" };
+  const map = isMap(sim?.value) ? sim!.value : null;
+  const at = map ? pairOf(map, key) : undefined;
+  if (value === null) {
+    if (!at) return { text };
+    const bound = declared(p.root!).some((d) => d.section === "blocks" && !isEmptyValue(pairOf(d.pair.value, "sim")?.value));
+    if (map!.items.length > 1 || !bound || p.root!.items.length === 1) return { text: apply(text, dropItems(text, map!, sim!.key, (i) => i === at)) };
+    return { text: apply(text, dropItems(text, p.root!, null, (i) => i === sim)) };
+  }
+  const flow = map?.flow === true;
+  if (at && isScalar(at.value) && at.value.value !== null) {
+    const [start, end] = (at.value as unknown as Located).range;
+    return { text: apply(text, [[start, end, scalarText(value, flow)]]) };
+  }
+  if (at) return { error: `sim: ${key} is not a single value: change it in the text` };
+  if (sim) return placed(text, p.root, ["sim"], `${key}: ${scalarText(value, flow)}`);
+  const line = `sim: { ${key}: ${scalarText(value, true)} }`;
+  const robots = pairOf(p.root, "robots");
+  if (robots && !p.root!.flow) {
+    const column = startOf(robots.key) - lineStart(text, startOf(robots.key));
+    return { text: apply(text, [insertLine(text, contentEnd(robots.value ?? robots.key), " ".repeat(column) + line)]) };
+  }
+  return placed(text, p.root, [], line);
+}
+
+// The world's instance the graph drives (a world with several robots of its kind): in the robots: entry, its one
+// place. null takes it out.
+export function setInstance(text: string, instance: string | null): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const robots = pairOf(p.root, "robots");
+  const entry = isMap(robots?.value) ? (robots.value.items[0] as Pair | undefined) : undefined;
+  if (!entry) return { error: "the graph has no robot yet: Add robot… first (its instance is in its robots: entry)" };
+  const cleared = dropOldSimKeys(text);  // sim:'s old instance, if it is still there
+  if ("error" in cleared) return cleared;
+  const q = parse(cleared.text);
+  if ("error" in q) return { error: q.error! };
+  const r = (pairOf(q.root, "robots")!.value as YAMLMap).items[0] as Pair;
+  if (!isMap(r.value)) return { error: `robots: ${keyOf(r)} is not a map: change it in the text` };
+  const at = pairOf(r.value, "instance");
+  if (instance === null)
+    return at ? { text: apply(cleared.text, dropItems(cleared.text, r.value, r.key, (i) => keyOf(i as Pair) === "instance")) } : cleared;
+  const flow = r.value.flow === true;
+  if (at && isScalar(at.value)) {
+    const [start, end] = (at.value as unknown as Located).range;
+    return { text: apply(cleared.text, [[start, end, scalarText(instance, flow)]]) };
+  }
+  return placed(cleared.text, q.root, ["robots", String(keyOf(r))], `instance: ${scalarText(instance, flow)}`);
+}
+
+// Change robot…: the graph's one robot is another. Its name in the graph stays (the robot:// lines name it); its kind,
+// folder and instance are the new one's. A graph with no robots: entry gets one (Add robot…). sim:'s old robot and
+// instance go.
+export function replaceRobot(text: string, kind: string, robotPath: string | null, instance: string | null): EditResult {
+  const cleared = dropOldSimKeys(text);
+  if ("error" in cleared) return cleared;
+  text = cleared.text;
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const robots = pairOf(p.root, "robots");
+  const entry = isMap(robots?.value) ? (robots.value.items[0] as Pair | undefined) : undefined;
+  if (!entry) return setRobot(text, instance ?? kind, kind, robotPath, instance);
+  if (!entry.value || !(entry.value as unknown as Located).range)
+    return { error: `robots: ${keyOf(entry)} has no value to change: change it in the text` };
+  const fields = [`kind: ${scalarText(kind, true)}`, ...(robotPath ? [`path: ${scalarText(robotPath, true)}`] : []),
+                  ...(instance ? [`instance: ${scalarText(instance, true)}`] : [])];
+  const [start, end] = (entry.value as unknown as Located).range;
+  return { text: apply(text, [[start, end, `{ ${fields.join(", ")} }`]]) };
+}
+
 // Written so that YAML reads it back as the same text, in a list on lines of its own or between [ ]
 function scalarText(s: string, inFlow: boolean): string {
   const plain = !/^[\s"'&*!|>%@`{[#?-]|: |\s#|\s$/.test(s) && !(inFlow && /[,[\]{}]/.test(s));
@@ -296,15 +490,6 @@ export function addEdge(text: string, from: string, to: string): EditResult {
 
 // ---- Taps ----
 
-// A tap as the graph file's taps: writes it (§4.10): ref is what follows its kind, e.g. imu.imu, grid, mission, mission/cmd
-export type FileTapKind = "output" | "resource" | "trace" | "key";
-export interface FileTap {
-  kind: FileTapKind;
-  ref: string;
-  record: boolean;
-  publish: boolean;
-  period: string | null;
-}
 const TAP_KINDS: FileTapKind[] = ["output", "resource", "trace", "key"];
 const scalarString = (v: unknown) => (isScalar(v) && v.value !== null ? String(v.value) : null);
 

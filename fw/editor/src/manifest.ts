@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { lastLine, runFw } from "./fw_process";
 import type { ParamsSchema } from "./params_template";
-import type { PaletteItem } from "./protocol";
+import type { PaletteItem } from "../shared/protocol";
 
 interface ManifestPort {
   name: string;

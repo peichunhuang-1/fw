@@ -58,6 +58,28 @@
         "icon": "$(go-to-file)"
       },
       {
+        "command": "fw.targetSim",
+        "title": "Real: on the robot (switch to Sim)",
+        "category": "fw",
+        "icon": "$(circuit-board)"
+      },
+      {
+        "command": "fw.targetReal",
+        "title": "Sim: in the simulated world (switch to Real)",
+        "category": "fw",
+        "icon": "$(vm)"
+      },
+      {
+        "command": "fw.addRobot",
+        "title": "Add robot… / Change robot…: the robot this graph runs on (the running world, the robots root, or a robot.yaml)",
+        "category": "fw"
+      },
+      {
+        "command": "fw.setRobotsRoot",
+        "title": "Set robots root…: the host folder of the robot repositories, mounted at /robots (a Rebuild Container to change it)",
+        "category": "fw"
+      },
+      {
         "command": "fw.connectUri",
         "title": "Connect a URI...",
         "category": "fw"
@@ -106,6 +128,16 @@
     "menus": {
       "editor/title": [
         {
+          "command": "fw.targetSim",
+          "when": "activeCustomEditorId == fw.graph && fw.graphTarget != sim",
+          "group": "navigation@1"
+        },
+        {
+          "command": "fw.targetReal",
+          "when": "activeCustomEditorId == fw.graph && fw.graphTarget == sim",
+          "group": "navigation@1"
+        },
+        {
           "command": "fw.openAsText",
           "when": "activeCustomEditorId == fw.graph || activeCustomEditorId == fw.tree",
           "group": "navigation"
@@ -144,6 +176,22 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "fw.targetSim",
+          "when": "activeCustomEditorId == fw.graph && fw.graphTarget != sim"
+        },
+        {
+          "command": "fw.targetReal",
+          "when": "activeCustomEditorId == fw.graph && fw.graphTarget == sim"
+        },
+        {
+          "command": "fw.addRobot",
+          "when": "activeCustomEditorId == fw.graph"
+        },
+        {
+          "command": "fw.setRobotsRoot",
+          "when": "activeCustomEditorId == fw.graph"
+        },
         {
           "command": "fw.openAsText",
           "when": "activeCustomEditorId == fw.graph || activeCustomEditorId == fw.tree"
@@ -205,7 +253,7 @@
     "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --skip-license -o dist/fw-editor.vsix",
     "manual": "npm run build && code --extensionDevelopmentPath=\"$PWD\" \"$PWD/test/manual\"",
     "typecheck": "tsc --noEmit",
-    "test:unit": "npm run build && node --test dist/test/unit.js dist/test/unit_tree.js",
+    "test:unit": "npm run build && node --test dist/test/unit.js dist/test/unit_tree.js dist/test/unit_rules.js",
     "test:vscode": "npm run build && node dist/test/run.js",
     "test": "npm run typecheck && npm run test:unit && node dist/test/run.js"
   },

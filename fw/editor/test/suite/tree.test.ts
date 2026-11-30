@@ -6,8 +6,8 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import type { ReplaceCandidate } from "../../src/block_ports";
 import type { GraphEditor } from "../../src/graph_editor";
-import type { LiveSample } from "../../src/live_stats";
-import type { TreeStatsJson } from "../../src/tree_live";
+import type { LiveSample } from "../../shared/live_stats";
+import type { TreeStatsJson } from "../../shared/tree_live";
 import type { TreeSession } from "../../src/tree_editor";
 
 const root = vscode.workspace.workspaceFolders![0].uri.fsPath;

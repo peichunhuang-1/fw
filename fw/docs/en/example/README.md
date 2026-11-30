@@ -13,7 +13,7 @@ This tutorial starts from an empty folder and builds the complete project `ekf_n
 | [0. Design and mathematics](00-math-and-architecture.md) | Explanation only: the design rationale of the data flow and data structures, and the mathematics of the example algorithms | |
 | [1. Setting up the environment](01-setup.md) | The image and the two VS Code extensions | |
 | [2. Creating a project](02-project.md) | An empty project, running the included example graph | Project structure, building, the canvas |
-| [3. A first driver](03-first-driver.md) | A simulated IMU on a graph of your own | Parameter structs, drivers, `New block…`, `config://` |
+| [3. A first driver](03-first-driver.md) | A fake IMU on a graph of your own | Parameter structs, drivers, `New block…`, `config://` |
 | [4. Localization](04-ekf.md) | Wheel speed, GPS and the EKF | Custom types, custom messages, class-form algorithms, taps |
 | [5. Connecting to ROS](05-ros.md) | `/nav/pose`, `/nav/status`, `/nav/reset` | The ROS boundary, splitting into boxes, services |
 | [6. Lidar and the map](06-mapping.md) | Scan deskewing, matching, the occupancy grid | Shared resources, `VIEW`, feedback |
@@ -21,7 +21,8 @@ This tutorial starts from an empty folder and builds the complete project `ekf_n
 | [8. The mission](08-mission.md) | The battery and the patrol-and-charge behavior tree | Behavior trees, BT algorithms, subtrees |
 | [9. Options and observation](09-options.md) | Box options, recording settings, runtime panels | `workers`, `on_crash`, `taps:`, the parameter panel |
 | [10. Recording and replay](10-replay.md) | Playing back recordings, replay from a recording, offline evaluation | fw viewer, mcap drivers, job mode |
-| [11. Control loop](11-control-loop.md) | The mission's velocity command as wheel speeds, read back, computed and sent at a fixed rate, with an emergency stop | devices, actuators, groups |
+| [11. In a simulated world](11-sim.md) | The same graph on Isaac Sim's rover: the sensors come from the world | the robots root, `robots:`, the sim target, bindings, reset, lockstep |
+| [12. Control loop](12-control-loop.md) | The mission's velocity command as wheel speeds, read back, computed and sent at a fixed rate, with an emergency stop; a fake motor under real, the rover's wheels under sim; the wheel radius and the like come from the robot | devices, actuators, groups, `FW_HARDWARE` and `robot://`, TypeAdapters |
 
 ## The finished data flow
 
@@ -51,7 +52,7 @@ The interface's questions end by running `fw scaffold`. Each step gives the equi
 
 Every step was actually performed in VS Code in a `fw-humble:0.1.0` container, in order, starting from `fw: New project`: the questions, dragging and connecting on the canvas, Build, Run and every panel. The screenshots were taken during that run. The handwritten code is taken from the text of this tutorial itself, so the project at the end of each step has been built and run. The scripts used are in [`fw/docs/tours/`](../../tours/README.md) and can be rerun after the interface changes.
 
-Step 11 was also performed by tour scripts (`s11a`, `s11b`), including making the group, Run and the emergency stop on `/nav/estop`; its opening canvas figure was made by `canvas.sh`. This step needs a newer fw and editor than the `fw-humble:0.1.0` image has, which were installed into the container for the run (see [the tours' notes](../../tours/README.md)).
+The real part of step 12 (the control loop) was also performed by tour scripts (`s11a`, `s11b`, from when it was step 11 and the hardware was still in `DriveParams`), including making the group, Run and the emergency stop on `/nav/estop`; its opening canvas figure was made by `canvas.sh`. This step needs a newer fw and editor than the `fw-humble:0.1.0` image has, which were installed into the container for the run (see [the tours' notes](../../tours/README.md)). Step 11 (the simulated world) and step 12 as rewritten on 2026-11-29 have no tour scripts yet: the rewritten step 12 was done as its text says from the project as step 11 leaves it (every command, the builds, `fw check` of both targets, Run · real and `/nav/estop`), not through VS Code and not in the world.
 
 ---
 

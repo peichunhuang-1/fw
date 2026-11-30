@@ -1,0 +1,3 @@
+# gps_local: its origin is the mean of the first fixes (no origin is configured)
+fixes: 5
+min_status: 0

@@ -85,6 +85,26 @@ assert outside.returncode == 1 and "no package.xml" in outside.stderr, outside
 for bad in (["--bad"], ["--root", str(root)]):  # --root only with --update
     assert fw_skill(*bad).returncode == 2, bad
 
+# The robots root (plan isaac-sim D10): one read-only mount at /robots, set with fw robots root
+def robots(*args, cwd=root):
+    return subprocess.run([fw, "robots", "root", *args], cwd=cwd, capture_output=True, text=True, timeout=30)
+dc = root / ".devcontainer/devcontainer.json"
+assert '// "mounts": ["source=<host folder>,target=/robots,type=bind,readonly"]' in dc.read_text()
+shown = robots()
+assert shown.returncode == 0 and "no robots root is set" in shown.stdout, shown
+set_ = robots("/home/me/robots")
+assert set_.returncode == 0 and "mounted at /robots after Rebuild Container" in set_.stdout, set_
+t = dc.read_text()
+assert '  "mounts": ["source=/home/me/robots,target=/robots,type=bind,readonly"],\n' in t, t
+json.loads(re.sub(r"^\s*//.*$", "", t, flags=re.M))  # still JSON (with comments)
+assert robots().stdout.strip() == "/home/me/robots"
+assert robots("/srv/robots").returncode == 0 and "source=/srv/robots,target=/robots" in dc.read_text()
+assert dc.read_text().count("target=/robots") == 1
+assert robots("/a,b").returncode == 1
+dc.write_text('{\n  "name": "x"\n}\n')
+missing = robots("/srv/robots")
+assert missing.returncode == 1 and "has no mount at /robots to set" in missing.stderr, missing
+
 # A folder with something in it stays as it is
 again = new("demo")
 assert again.returncode == 1 and "nothing was written" in again.stderr, again.stderr

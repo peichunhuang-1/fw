@@ -1,5 +1,5 @@
 #pragma once
-// Motors (step 11): what the wheels measure and are told, and the simulated motor controller behind the device
+// Motors (step 12): what the wheels measure and are told, and the fake motor controller behind the device
 // WheelBus.
 
 #include <algorithm>
@@ -22,7 +22,7 @@ struct MotorCommand {
     bool brake = false;
 };
 
-// The simulated motor controller: each wheel follows its command as a first-order lag with time constant tau; braked
+// The fake motor controller: each wheel follows its command as a first-order lag with time constant tau; braked
 // holds both at 0 until a command comes. On the robot this is the controller at the end of the serial link.
 struct Motors {
     WheelSpeeds command;
@@ -42,5 +42,7 @@ struct Motors {
 
 }  // namespace ekf_nav
 
-FW_REGISTER_TYPE(ekf_nav::WheelSpeeds, "ekf_nav/WheelSpeeds")
-FW_REGISTER_TYPE(ekf_nav::MotorCommand, "ekf_nav/MotorCommand")
+#include "types/wheel_speeds_ros.hpp"
+FW_REGISTER_TYPE(ekf_nav::WheelSpeeds, "ekf_nav/WheelSpeeds", sensor_msgs::msg::JointState)
+#include "types/motor_command_ros.hpp"
+FW_REGISTER_TYPE(ekf_nav::MotorCommand, "ekf_nav/MotorCommand", sensor_msgs::msg::JointState)

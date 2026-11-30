@@ -12,7 +12,7 @@ The picture is the editor's canvas, showing only the blocks added in this step a
 
 ## 8.1 The battery
 
-The simulated battery is an ordinary algorithm: every 500 ms it increases or decreases the charge depending on whether it is charging. Create its parameters first: **New block…**, kind `parameters`, name `MissionParams`, fields `drain_per_s` and `charge_per_s` (`double`, neither with a default).
+The fake battery is an ordinary algorithm: every 500 ms it increases or decreases the charge depending on whether it is charging. Create its parameters first: **New block…**, kind `parameters`, name `MissionParams`, fields `drain_per_s` and `charge_per_s` (`double`, neither with a default).
 
 ```bash
 fw scaffold MissionParams --kind params --field drain_per_s:double --field charge_per_s:double
@@ -104,14 +104,58 @@ Trees are edited entirely in these two views, and each operation is written to t
 |---|---|---|
 | Adding a node | In the Control view, drag a control node, decorator or leaf from the palette between two children; the insertion point is marked while dragging. In an empty tree, the first node dropped becomes the root and can be placed anywhere on the canvas | `- battery_ok: { name: battery_ok }` |
 | Reordering | Drag an existing node to another position; `Cmd+Z` undoes | The order of children |
-| Adding a tree input | **+ input** in the toolbar, which asks for the name, type and `mode` (`trigger`, `latest`, `sync`, `wake`) in turn; `trigger` also asks for the queue depth, and `latest` for an initial value | `battery: { type: fw/float64, mode: latest }` |
+| Adding a tree input | **+ input** in the toolbar, which asks for the name, type and `mode` (`trigger`, `latest`, `sync`, `wake`, or `none: a SubTree's input` for a tree used as a subtree) in turn; `trigger` also asks for the queue depth, and `latest` for an initial value | `battery: { type: fw/float64, mode: latest }` |
 | Adding a tree output | **+ output** in the toolbar, which asks for the name and type | `charging: { type: fw/bool }` |
+| Adding a variable of the tree | **+ blackboard** in the toolbar, which asks for the name, type and initial value | `wp: { type: fw/int32, init: 0 }` |
 | Connecting a key to a leaf's port | In the Data view, draw from the key's endpoint to the leaf's port | `level: "{battery}"` |
+| Connecting two leaves | In the Data view, draw from one leaf's output to another leaf's input: both are connected to the key the output already writes, or to a new key named after the output | `goal: "{goal}"` (on both) |
+| A key from a port | In the Data view, let a leaf's port go over empty space: a key of the port's name, asking whether it is a key of the tree, a blackboard key, an input or an output | as chosen |
 | Changing a key | In the Data view, select a key and change its name, role, type, `mode` and initial value in the panel at the top right | The corresponding entry in `inputs:`, `outputs:` or `blackboard:` |
 
 > **Note** Dragging a node to the edge of the canvas pans the view automatically, and the tree may move out of view entirely; press Fit view at the bottom left to return to the whole tree.
 
-The contents of the three finished tree files follow. You can also create the three files directly and view them in the tree tab. Files built in the tree tab contain two more things, with the same effect: every node has a `name:` (by default the same as its kind), and inputs added with **+ input** always have a `mode:`.
+### Building the three trees in the tree tab
+
+In the order of what is depended on: first the two subtrees `patrol` and `dock`, then `mission`, which puts them together. Each tree is created from the graph's canvas with **New block…** → `tree`, typing its file name (`patrol`, `dock`, `mission`); the tree tab opens.
+
+**patrol**
+
+1. Control view: drag `Sequence` from the palette onto the canvas (it becomes the root) and `next_goal` into it; drag `RetryUntilSuccessful` after `next_goal`, `Timeout` into `RetryUntilSuccessful`, and `GoTo` into `Timeout`.
+2. Select `RetryUntilSuccessful` and enter `3` for `num_attempts` in the panel; select `Timeout` and enter `40s` for `duration`.
+3. **+ input**: name `pose`, type `geometry_msgs/msg/PoseWithCovarianceStamped`, and for the mode the last row, `none: a SubTree's input`. This tree runs as a subtree of `mission`: its ticks come from its parent, so a `mode` has no effect (`fw check` says so in a note).
+4. **+ output**: `cmd`, `geometry_msgs/msg/Twist`.
+5. **+ blackboard**: `wp`, `fw/int32`, init `0`. A variable of the tree itself (the number of the next waypoint), neither an input nor an output.
+6. Switch to the Data view and draw: from the right end of key `wp` to `next_goal.index` (`index` is inout: read, then written back to the same key, so it is drawn as two lines, there and back); `pose` → `GoTo.pose`; `GoTo.cmd` → `cmd`.
+7. Draw from `next_goal`'s output `goal` straight to `GoTo`'s input `goal`: a key `goal` appears between them (a key of this tree only, its type from the ports, marked `inferred`), and the file writes `"{goal}"` on both. Letting a port go over empty space also makes a key of the port's name, asking which kind of key it is.
+
+![patrol in the Control view](../../img/ui-tree-patrol-control.png)
+
+![patrol in the Data view: wp is a blackboard key, goal the key between next_goal and GoTo](../../img/ui-tree-patrol-data.png)
+
+**dock**
+
+1. Control: `Sequence` as the root, its children `Sleep` (`duration` `1s`) and then `Charge`.
+2. **+ input**: `level`, `fw/float64`, mode `none: a SubTree's input`. **+ output**: `charging`, `fw/bool`.
+3. Data: `level` → `Charge.level`, `Charge.charging` → `charging`.
+
+![dock in the Control view](../../img/ui-tree-dock-control.png)
+
+![dock in the Data view](../../img/ui-tree-dock-data.png)
+
+**mission**
+
+1. Control: `Fallback` as the root; its first child `ReactiveSequence`, under which come `battery_ok` and a `SubTree` (dropping it asks which tree file it runs: pick `trees/patrol.tree.yaml`, then change its `name` to `patrol` in the panel); the second child of `Fallback` is another `SubTree`, `trees/dock.tree.yaml`, named `dock`. Select `battery_ok` and enter `20` for `min`.
+2. **+ input**: `pose`, `geometry_msgs/msg/PoseWithCovarianceStamped`, mode `trigger`, queue depth `4`, `drop_oldest`; `battery`, `fw/float64`, mode `latest`, initial value `100`. This tree is a block on the graph, whose inputs really tick it, so they have a mode.
+3. **+ output**: `cmd` (`geometry_msgs/msg/Twist`) and `charging` (`fw/bool`).
+4. Data: `battery` → `battery_ok.level` and `dock.level`; `pose` → `patrol.pose`; `patrol.cmd` → `cmd`; `dock.charging` → `charging`.
+
+![mission in the Control view](../../img/ui-tree-mission-control.png)
+
+![mission in the Data view](../../img/ui-tree-mission-data.png)
+
+Finished, the three tree files should be the same as below (`name:` and the order of fields aside); where they differ, compare with the problems at the top of the tree tab and with these pictures.
+
+The contents of the three finished tree files follow. You can also create the three files directly and view them in the tree tab. Files built in the tree tab contain one more thing, with the same effect: every node has a `name:` (by default the same as its kind).
 
 **`graphs/trees/patrol.tree.yaml`**: take the next waypoint and go there; retry at most 3 times, with 40 seconds per attempt.
 
@@ -175,9 +219,9 @@ The notation `"{battery}"` connects a leaf's port to a **key** of the tree; a ke
 ## 8.4 Placing it on the graph
 
 1. The `tree` group at the bottom of the palette lists the tree files under `graphs/trees/`. Drag `trees/mission.tree.yaml` outside the boxes, choose "New box…", enter `mission`, and name it `mission`. It becomes a behavior block whose ports are the tree file's `pose`, `battery`, `cmd` and `charging`, plus a built-in output `status`.
-2. Drag `Battery` into `mission`, name it `bat`, and connect its `params` to `config://mission.yaml`.
+2. Drag `Battery` into `mission`, name it `bat`, and connect its `params` to `config://mission.yaml` (written above, so **Connect a URI...** lists it).
 3. Draw connections: `ekf.pose` → `mission.pose`, `bat.level` → `mission.battery`, `mission.charging` → `bat.charging`, `mission.cmd` → `ros.cmd`.
-4. In text mode, add `cmd: /nav/cmd_vel` to the `topics:` of `ros`.
+4. The last section gave `nav_ros_out` a `cmd` port, and `ros.cmd` has no topic yet: double-click `ros` and enter `/nav/cmd_vel` (or press **Set…** beside `cmd` in the details panel).
 
 What the graph file gains:
 
@@ -207,7 +251,13 @@ fw scaffold ChaosParams --kind params --field crash_after_s:double=0
 fw scaffold Chaos --kind algorithm --class --input params=ekf_nav::ChaosParams:latest --period 1s
 ```
 
-Replace its content with [`algorithms/Chaos/Chaos.cpp`](../../../examples/ekf_nav/algorithms/Chaos/Chaos.cpp), create `config/chaos.yaml` containing the single line `crash_after_s: 0`, build, then drag `Chaos` into `mission`, name it `chaos`, and connect its `params` to `config://chaos.yaml`. `0` means it never crashes.
+In `params/chaos_params.hpp`, add the range:
+
+```cpp
+FW_PARAMS(ekf_nav::ChaosParams, FIELD(crash_after_s, DEFAULT(0.0), RANGE(0, 1000000)))
+```
+
+Replace its content with [`algorithms/Chaos/Chaos.cpp`](../../../examples/ekf_nav/algorithms/Chaos/Chaos.cpp), create `config/chaos.yaml` containing the single line `crash_after_s: 0`, build, then drag `Chaos` into `mission`, name it `chaos`, and connect its `params` to `config://chaos.yaml` (picked from the **Connect a URI...** list). `0` means it never crashes.
 
 ## Verification
 
@@ -222,7 +272,7 @@ Press **Run**. All four boxes show `active`.
 
 All of the project's blocks are now complete. The complete graph:
 
-![The complete nav graph: 4 boxes, 19 blocks, 2 shared resources](../../img/ui-canvas-full.png)
+![The complete nav graph: 4 boxes, 20 blocks, 2 shared resources](../../img/ui-canvas-full.png)
 
 ## Further reading
 

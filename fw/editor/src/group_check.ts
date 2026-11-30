@@ -1,6 +1,6 @@
 // What fw check would refuse of a control-loop group (§4.3 groups), said while the blocks are chosen, before anything is
 // written. The same rules as validate.cpp's check_groups, from what the canvas knows (the manifest's ports and handlers).
-import type { GraphView } from "./protocol";
+import type { GraphView } from "../shared/protocol";
 
 // Why these blocks cannot be a group, or null. own: the group being changed (its blocks may stay in it)
 export function groupProblem(graph: GraphView, members: string[], own: string | null = null): string | null {

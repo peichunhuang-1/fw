@@ -21,16 +21,20 @@ using geometry_msgs::msg::PoseWithCovarianceStamped;
 
 class Ekf {
   public:
-    void on_configure(fw::Optional<const PoseWithCovarianceStamped&> last) {
-        if (last) {  // state:// from the previous run
-            s_.x = last->pose.pose.position.x;
-            s_.y = last->pose.pose.position.y;
-        } else {
-            s_.x = 10;  // where the simulated robot starts
-        }
-        s_.yaw = M_PI / 2;
+    // Every start (and a world that starts over, plan isaac-sim D6) begins at the local frame's origin, where the
+    // first GPS fixes are (GpsLocal), heading as the first IMU message says
+    void on_activate() {
+        s_ = ekf_nav::EkfState{};
+        last_t_ = 0;
+        have_yaw_ = false;
+        gps_ = corr_ = 0;
     }
     void on_imu(fw::Msg<sensor_msgs::msg::Imu> m, const ekf_nav::EkfParams& p) {
+        if (!have_yaw_) {
+            const auto& q = m->orientation;
+            s_.yaw = std::atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z));
+            have_yaw_ = true;
+        }
         const double t = static_cast<double>(m.stamp().ns) * 1e-9;
         if (last_t_ > 0 && t > last_t_) {
             const double dt = std::min(t - last_t_, 0.1);
@@ -95,9 +99,8 @@ class Ekf {
         std::fflush(stdout);
     }
     void on_reset(const std_srvs::srv::Trigger::Request&, fw::Responder<std_srvs::srv::Trigger> r) {
-        s_ = ekf_nav::EkfState{};
-        s_.x = 10;
-        s_.yaw = M_PI / 2;
+        s_ = ekf_nav::EkfState{};  // back to the local origin; the heading from the next IMU message
+        have_yaw_ = false;
         std_srvs::srv::Trigger::Response res;
         res.success = true;
         res.message = "ekf reset";
@@ -107,14 +110,15 @@ class Ekf {
   private:
     ekf_nav::EkfState s_;
     double last_t_ = 0;
+    bool have_yaw_ = false;
     std::uint64_t gps_ = 0, corr_ = 0;
 };
 }  // namespace
 
 FW_REGISTER_ALGORITHM_CLASS(Ekf,
-    INPUTS(("params", ekf_nav::EkfParams, latest), ("last", PoseWithCovarianceStamped, latest)),
+    INPUTS(("params", ekf_nav::EkfParams, latest)),
     OUTPUTS(("state", ekf_nav::EkfState), ("pose", PoseWithCovarianceStamped), ("status", EkfStatus)),
-    ON_CONFIGURE(&Ekf::on_configure, USES("last")),
+    ON_ACTIVATE(&Ekf::on_activate),
     ON(("imu", sensor_msgs::msg::Imu, trigger), &Ekf::on_imu, USES("params"), MAX_WAIT(fw::unbounded)),
     ON(("odom", nav_msgs::msg::Odometry, trigger), &Ekf::on_odom, USES("params")),
     ON(("gps", sensor_msgs::msg::NavSatFix, trigger, QUEUE(16, drop_oldest)), &Ekf::on_gps, USES("params")),

@@ -7,7 +7,12 @@ sensors:
   lidar:  { kind: lidar,       frame: lidar_link, rate: 10 }
   joints: { kind: joint_state, joints: [fl, fr, rl, rr] }
   odom:   { kind: odometry,    frame: base_link,  rate: 50 }
+  gps:    { kind: gps,         frame: gps_link,   rate: 5, noise: { horizontal: 0.5, vertical: 1.0 } }
 actuators:
   wheels: { kind: joint_velocity, joints: [fl, fr, rl, rr] }
   base:   { kind: base_twist }
 truth: [base_link]
+hardware:
+  wheel_radius: { value: 60,   unit: mm,    doc: "wheel radius, to the tread" }
+  track:        { value: 0.34, unit: m,     doc: "between the wheels' contact points" }
+  max_wheel:    { value: 30,   unit: rad/s, doc: "the motors' top speed" }

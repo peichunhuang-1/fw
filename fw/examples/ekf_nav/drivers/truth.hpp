@@ -1,5 +1,5 @@
 #pragma once
-// Ground truth shared by the simulated sensors: the robot drives a circle at constant speed
+// Ground truth shared by the fake sensors: the robot drives a circle at constant speed
 
 #include <cmath>
 #include <cstdint>

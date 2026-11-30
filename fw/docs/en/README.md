@@ -36,7 +36,7 @@ If you are new to fw, read [Basic concepts](concepts/basics.md) first (about ten
 0. [Design and mathematics](example/00-math-and-architecture.md) (explanation only: the design rationale of the data flow and data structures, the mathematics of the example algorithms)
 1. [Setting up the environment](example/01-setup.md)
 2. [Creating a project and running it](example/02-project.md)
-3. [A first driver: a simulated IMU](example/03-first-driver.md)
+3. [A first driver: a fake IMU](example/03-first-driver.md)
 4. [Localization: wheel speed, GPS and the EKF](example/04-ekf.md)
 5. [Connecting to ROS: topics and services](example/05-ros.md)
 6. [Lidar and the map: shared resources](example/06-mapping.md)
@@ -44,7 +44,8 @@ If you are new to fw, read [Basic concepts](concepts/basics.md) first (about ten
 8. [The mission: a behavior tree](example/08-mission.md)
 9. [Options, taps and runtime observation](example/09-options.md)
 10. [Recording, playback and replay](example/10-replay.md)
-11. [Control loop: wheel speed control](example/11-control-loop.md)
+11. [In a simulated world](example/11-sim.md)
+12. [Control loop: wheel speed control](example/12-control-loop.md)
 
 The finished project is in [`fw/examples/ekf_nav/`](../../examples/ekf_nav/).
 
@@ -57,6 +58,7 @@ The finished project is in [`fw/examples/ekf_nav/`](../../examples/ekf_nav/).
 | [Driver](concepts/driver.md) | Blocks that actively read sensors | [A first driver](concepts/driver.md#a-first-driver), [DriverContext](concepts/driver.md#drivercontext), [Data that must not be lost](concepts/driver.md#data-that-must-not-be-lost), [End of data](concepts/driver.md#end-of-data) |
 | [Devices and actuators](concepts/device.md) | Blocks for hardware connections and the blocks that write them: safe stop, watchdog, emergency stop, not opened during a replay | [Devices](concepts/device.md#devices), [Actuators](concepts/device.md#actuators), [SAFE_STOP](concepts/device.md#safe_stop), [Watchdog](concepts/device.md#watchdog), [Writes and reads](concepts/device.md#writes-and-reads), [Replay and job](concepts/device.md#replay-and-job) |
 | [Control loops: groups](concepts/control-loop.md) | Feedback, computation and actuation in order every period at a fixed rate, with the jitter measured | [Group](concepts/control-loop.md#group), [Jitter and overruns](concepts/control-loop.md#jitter-and-overruns), [In the editor](concepts/control-loop.md#in-the-editor) |
+| [Simulation](concepts/sim.md) | One graph on the robot and in a simulated world: the sim target, binding devices and drivers to the world, the bridges, time | [The robot and the world](concepts/sim.md#the-robot-and-the-world), [Binding blocks to the world](concepts/sim.md#binding-blocks-to-the-world), [What the bridges do](concepts/sim.md#what-the-bridges-do), [Running](concepts/sim.md#running), [When the world starts over](concepts/sim.md#when-the-world-starts-over), [Lockstep](concepts/sim.md#lockstep), [Time](concepts/sim.md#time) |
 | [Parameters](concepts/params.md) | Parameter structs, parameter files, hot reload, adjusting while running | [Declaring a parameter struct](concepts/params.md#declaring-a-parameter-struct), [Connecting parameters to a block](concepts/params.md#connecting-parameters-to-a-block), [Hot reload](concepts/params.md#hot-reload), [Adjusting parameters while running](concepts/params.md#adjusting-parameters-while-running), [Groups and persistence](concepts/params.md#groups-and-persistence), [Parameters proposed by an algorithm](concepts/params.md#parameters-proposed-by-an-algorithm) |
 | [Algorithm: function form](concepts/algorithm-function.md) | Blocks with one trigger source: registration, parameter forms, `latest`, queues, periodic execution, `sync`, parallel computation | [Registration](concepts/algorithm-function.md#registration), [Parameter order and forms](concepts/algorithm-function.md#parameter-order-and-forms), [latest ports](concepts/algorithm-function.md#latest-ports), [Queues](concepts/algorithm-function.md#queues), [Periodic execution](concepts/algorithm-function.md#periodic-execution), [sync](concepts/algorithm-function.md#sync), [Context and parallel computation](concepts/algorithm-function.md#context-and-parallel-computation), [Other options](concepts/algorithm-function.md#other-options) |
 | [Algorithm: class form](concepts/algorithm-class.md) | Blocks with several trigger sources or state: `ON`, `ON_PERIOD`, lifecycle callbacks | [A single handler](concepts/algorithm-class.md#a-single-handler), [Several handlers](concepts/algorithm-class.md#several-handlers), [Parameter order of handlers](concepts/algorithm-class.md#parameter-order-of-handlers), [ON_PERIOD](concepts/algorithm-class.md#on_period), [Detecting waiting time](concepts/algorithm-class.md#detecting-waiting-time), [Lifecycle callbacks and end of data](concepts/algorithm-class.md#lifecycle-callbacks-and-end-of-data), [ON_SYNC and SYNC_TIMEOUT](concepts/algorithm-class.md#on_sync-and-sync_timeout) |
@@ -85,7 +87,7 @@ The finished project is in [`fw/examples/ekf_nav/`](../../examples/ekf_nav/).
 | [Development tools](reference/tools.md) | Quick reference for `fw scaffold` and fw editor |
 | [Debugging](reference/debugging.md) | Where to start, log files, gdb |
 | [Known limitations](reference/limits.md) | What is not possible yet |
-| [Simulator protocol](reference/sim-protocol.md) | The robot description, control messages and time shared with a simulator (draft) |
+| [Simulator protocol](reference/sim-protocol.md) | The robot description, control messages and time shared with a simulator |
 
 ## Where to look
 
@@ -93,12 +95,13 @@ The finished project is in [`fw/examples/ekf_nav/`](../../examples/ekf_nav/).
 |---|---|
 | Create a new block | [Tutorial step 3](example/03-first-driver.md) (driver), [step 4](example/04-ekf.md) (algorithm); for the command, [fw scaffold](reference/tools.md#fw-scaffold) |
 | Add a port to an existing block | [Tutorial step 6, "Making Ekf accept corrections"](example/06-mapping.md#64-making-ekf-accept-corrections) |
-| Define parameters and adjust them while running | [Parameters](concepts/params.md), [tutorial step 9](example/09-options.md#93-adjusting-parameters-while-running) |
+| Define parameters and adjust them while running | [Parameters](concepts/params.md), [tutorial step 9](example/09-options.md#94-adjusting-parameters-while-running) |
 | Define your own data types or messages | [Data types](concepts/types.md), [tutorial step 4](example/04-ekf.md#42-the-state-type-ekfstate) |
 | Share state among several blocks | [Shared resources](concepts/resources.md), [tutorial step 6](example/06-mapping.md) |
 | Store maps or other large tiled data | [Tiled maps: fw::TiledMap](concepts/tiled-map.md), [tutorial step 6](example/06-mapping.md) |
-| Drive motors, arms and other hardware | [Tutorial step 11](example/11-control-loop.md), [Devices and actuators](concepts/device.md) |
-| A control loop that runs in order at a fixed rate | [Tutorial step 11](example/11-control-loop.md), [Control loops: groups](concepts/control-loop.md) |
+| Drive motors, arms and other hardware | [Tutorial step 12](example/12-control-loop.md), [Devices and actuators](concepts/device.md) |
+| Run the same graph in a simulator | [Tutorial step 11](example/11-sim.md), [Simulation](concepts/sim.md), [Simulator protocol](reference/sim-protocol.md) |
+| A control loop that runs in order at a fixed rate | [Tutorial step 12](example/12-control-loop.md), [Control loops: groups](concepts/control-loop.md) |
 | Run a long computation without blocking other blocks | [Long computations: computing outside the lock](concepts/resources.md#long-computations-computing-outside-the-lock), [Context and parallel computation](concepts/algorithm-function.md#context-and-parallel-computation) |
 | Communicate with existing ROS nodes | [Tutorial step 5](example/05-ros.md), [Boxes and the ROS boundary](concepts/boxes-ros.md) |
 | Put blocks in different processes | [Splitting into boxes](concepts/boxes-ros.md#splitting-into-boxes) |

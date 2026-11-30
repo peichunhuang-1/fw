@@ -51,9 +51,8 @@ A block provides a service with `SERVES`. Add three pieces to `algorithms/Ekf/Ek
 ```cpp
     // in class Ekf, after on_period
     void on_reset(const std_srvs::srv::Trigger::Request&, fw::Responder<std_srvs::srv::Trigger> r) {
-        s_ = ekf_nav::EkfState{};
-        s_.x = 10;
-        s_.yaw = M_PI / 2;
+        s_ = ekf_nav::EkfState{};  // back to the local origin; the heading from the next IMU message
+        have_yaw_ = false;
         std_srvs::srv::Trigger::Response res;
         res.success = true;
         res.message = "ekf reset";
@@ -104,7 +103,7 @@ ROS output port 'ros.pose' is not bound to a topic (ros["pose"].topic)
 ros_service_in 'reset' needs a timeout (service.timeout): external ROS clients have no default to follow, so the framework does not choose one (§4.7)
 ```
 
-To change these names later, switch to text mode and edit the graph file.
+These names are changed in the interface later: select `ros` or `reset`, and the top of the details panel lists each of its topics (or its service's `name` and `timeout`), with **Change…** to ask again; right-click the block → **ROS topics...** does the same. When the code later gives a ROS boundary block a new port (steps 6 and 8), the new port's topic shows in red as `not set` in the panel: press **Set…** beside it, or double-click the block, and the interface asks for the ones not named yet.
 
 **Why a separate `io` box.** Performance is best with all blocks in one box. External communication is separated here so that its priority can later be lowered, keeping it from competing with core computation for CPU (step 9). `ekf.pose` and `ekf.status` are both `.msg` types and can therefore cross boxes; `ekf.state` is an in-process type and must stay in `est`. For the rules and costs of splitting, see [Boxes and the ROS boundary](../concepts/boxes-ros.md).
 

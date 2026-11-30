@@ -3,9 +3,10 @@ ros_distro: humble
 boxes:
   sense:
     blocks:
-      imu:   { driver: imu_sim }
-      wheel: { driver: wheel_sim }
-      gps:   { driver: gps_sim }
+      imu:   { driver: imu_fake }
+      wheel: { driver: wheel_fake }
+      gps:   { driver: gps_fake }
+      gps_local: { algorithm: GpsLocal }
   est:
     blocks:
       ekf:   { algorithm: Ekf }
@@ -20,7 +21,11 @@ edges:
   - config://ekf.yaml           -> ekf.params
   - imu.imu    -> ekf.imu
   - wheel.odom -> ekf.odom
-  - gps.fix    -> ekf.gps
+  - gps.fix    -> gps_local.fix
+  - gps_local.local -> ekf.gps
+  - config://gps_local.yaml -> gps_local.params
+  - state://gps_origin -> gps_local.saved
+  - gps_local.origin -> state://gps_origin
   - ekf.pose   -> ros.pose
   - ekf.status -> ros.status
   - reset.call -> ekf.reset

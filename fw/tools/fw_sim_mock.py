@@ -26,6 +26,18 @@ import time
 
 PROTO = 1
 FW_ROBOT = 1
+# The protocol's topics (sim-protocol.md, control messages): name -> (latched, depth). All are reliable, and a latched
+# one is transient_local. include/fw/sim_protocol.hpp has the same table; tests/check_sim_protocol.py compares them.
+TOPICS = {
+    "/fw_sim/world": (True, 1),
+    "/fw_sim/hello": (True, 100),
+    "/fw_sim/control": (False, 10),
+    "/fw_sim/status": (False, 100),
+    "/fw_sim/step": (True, 1),
+    "/fw_sim/done": (False, 100),
+    "/clock": (False, 1),
+}
+ROBOTS_ROOT = "/robots"  # the robots root (plan isaac-sim D10): <ROBOTS_ROOT>/<name> is a robot on both sides
 ROS_DISTRO = "humble"
 NAME = re.compile(r"^[a-z0-9_]+$")
 
@@ -36,8 +48,11 @@ SENSOR_TYPES = {
     "lidar": "sensor_msgs/msg/PointCloud2",
     "joint_state": "sensor_msgs/msg/JointState",
     "odometry": "nav_msgs/msg/Odometry",
+    "gps": "sensor_msgs/msg/NavSatFix",
     "custom": None,
 }
+GEO_ORIGIN = {"lat": 47.3977, "lon": 8.5456, "alt": 488.0}  # the world's (fw_sim's fwSim.geoOrigin default)
+EARTH_R = 6378137.0
 ACTUATOR_TYPES = {
     "joint_position": "sensor_msgs/msg/JointState",
     "joint_velocity": "sensor_msgs/msg/JointState",
@@ -92,7 +107,11 @@ def load_robot(path):
     sensors = entries("sensors", SENSOR_TYPES)
     actuators = entries("actuators", ACTUATOR_TYPES)
     truth = [str(t) for t in (doc.get("truth") or [])]
-    return {"name": name, "path": os.path.abspath(path), "sensors": sensors, "actuators": actuators, "truth": truth}
+    hardware = doc.get("hardware")  # plan isaac-sim D10: forwarded as written; fw checks it
+    if hardware is not None and not isinstance(hardware, dict):
+        raise RobotError(f"{path}: hardware is a map: name -> {{value, unit, doc}}")
+    return {"name": name, "path": os.path.abspath(path), "sensors": sensors, "actuators": actuators, "truth": truth,
+            "hardware": hardware}
 
 
 def sensor_type(e):
@@ -181,6 +200,12 @@ class Instance:
 
     def step(self, dt):
         self.apply_commands(dt)
+        dd = getattr(self.world.args, "diff_drive", None)
+        if dd:  # --diff-drive: the wheels move the base, left fl / rl, right fr / rr (a joint missing counts as 0)
+            radius, track = dd
+            left = (self.joints.get("fl", [0, 0])[1] + self.joints.get("rl", [0, 0])[1]) / 2
+            right = (self.joints.get("fr", [0, 0])[1] + self.joints.get("rr", [0, 0])[1]) / 2
+            self.v, self.w = radius * (left + right) / 2, radius * (right - left) / track
         self.yaw += self.w * dt
         self.x += self.v * math.cos(self.yaw) * dt
         self.y += self.v * math.sin(self.yaw) * dt
@@ -191,8 +216,10 @@ class Instance:
         for n, (topic, pub, every, e) in self.pubs.items():
             if not self.world.due(every, k):
                 continue
-            pub.publish(self.make(n, e, stamp))
             self.world.count_sent(topic)
+            if self.world.dropped(topic):
+                continue  # --drop: counted as sent, never published (a lost message, for tests)
+            pub.publish(self.make(n, e, stamp))
         for link, pub in self.truth.items():
             pub.publish(self.odometry(stamp, "world", link))
             self.world.count_sent(f"/{self.ns}/truth/{link}")
@@ -234,6 +261,15 @@ class Instance:
             return m
         if k == "odometry":
             return self.odometry(stamp, "odom", frame)
+        if k == "gps":  # the base's position (no antenna offset, no noise), as fw_sim writes it
+            m = self.header(msg_class("sensor_msgs/msg/NavSatFix")(), stamp, frame)
+            o = GEO_ORIGIN
+            m.latitude = o["lat"] + math.degrees(self.y / EARTH_R)
+            m.longitude = o["lon"] + math.degrees(self.x / (EARTH_R * math.cos(math.radians(o["lat"]))))
+            m.altitude = o["alt"]
+            m.status.status, m.status.service = 0, 1
+            m.position_covariance_type = 2
+            return m
         if k in ("camera", "depth"):
             m = self.header(msg_class("sensor_msgs/msg/Image")(), stamp, frame)
             m.width, m.height = int(e.get("width", 64)), int(e.get("height", 48))
@@ -275,6 +311,9 @@ class Instance:
                         for n, e in r["sensors"].items()},
             "actuators": {n: {"kind": e["kind"], "topic": f"/{self.ns}/{n}/cmd", "type": actuator_type(e)} for n, e in r["actuators"].items()},
             "truth": {l: f"/{self.ns}/truth/{l}" for l in r["truth"]},
+            **({"hardware": r["hardware"]} if r["hardware"] is not None else {}),
+            # the robots root (D10): a robot read from /robots/<name> has that folder on both sides
+            **({"robot_dir": os.path.dirname(r["path"])} if os.path.dirname(os.path.dirname(r["path"])) == ROBOTS_ROOT else {}),
         }
 
 
@@ -292,36 +331,54 @@ class World:
         String = msg_class("std_msgs/msg/String")
         self.String = String
 
-        def qos(depth, latched=False):
+        n = self.node
+
+        def qos(topic):  # as TOPICS has it
+            latched, depth = TOPICS[topic]
             return QoSProfile(depth=depth, reliability=ReliabilityPolicy.RELIABLE,
                               durability=DurabilityPolicy.TRANSIENT_LOCAL if latched else DurabilityPolicy.VOLATILE)
 
-        n = self.node
-        self.world_pub = n.create_publisher(String, "/fw_sim/world", qos(1, True))
-        self.control_pub = n.create_publisher(String, "/fw_sim/control", qos(10))
-        self.step_pub = n.create_publisher(String, "/fw_sim/step", qos(1, True))
-        self.clock_pub = n.create_publisher(msg_class("rosgraph_msgs/msg/Clock"), "/clock", qos(1))
-        n.create_subscription(String, "/fw_sim/hello", self.on_hello, qos(100, True))
-        n.create_subscription(String, "/fw_sim/status", self.on_status, qos(100))
-        n.create_subscription(String, "/fw_sim/done", self.on_done, qos(100))
+        def pub(msg, topic):
+            return n.create_publisher(msg, topic, qos(topic))
+
+        def sub(msg, topic, callback):
+            return n.create_subscription(msg, topic, callback, qos(topic))
+
+        self.world_pub = pub(String, "/fw_sim/world")
+        self.control_pub = pub(String, "/fw_sim/control")
+        self.step_pub = pub(String, "/fw_sim/step")
+        self.clock_pub = pub(msg_class("rosgraph_msgs/msg/Clock"), "/clock")
+        sub(String, "/fw_sim/hello", self.on_hello)
+        sub(String, "/fw_sim/status", self.on_status)
+        sub(String, "/fw_sim/done", self.on_done)
 
         self.epoch = 0
         self.k = 0
         self.t_ns = 0
+        self.link_offset, self.cmd_offset, self.short = {}, {}, {}
+        self.drop_every = {}
+        for d in args.drop:
+            topic, _, n = d.rpartition(":")
+            self.drop_every[topic] = int(n)
         self.sent = {}
         self.cmd_received = {}
         self.launches = {}    # launch -> {"boxes": set expected, "joined": set, "ns": str}
         self.nodes = {}       # (launch, box) -> [full node name, monotonic time it was last seen]
         self.dones = {}       # (launch, box) -> done message
-        self.ready = set()    # (launch, box) ready for the pending reset
+        self.ready = {}       # (launch, box) ready for the pending reset -> the commands it sent in the epoch (lockstep)
         self.paused = False
         self.resetting = None  # wall time the reset was sent
+        self.held = []  # (wall time, hello) in the other mode whose node was not in the ROS graph yet (retry_held)
         self.waited_since = None
         self.instances = [Instance(self, r, ns) for r, ns in robots]
 
     # -- logging and bookkeeping -------------------------------------------------------------
     def log(self, text):
         print(f"[fw_sim_mock t={self.t_ns / 1e9:.3f}s k={self.k} epoch={self.epoch}] {text}", flush=True)
+
+    def dropped(self, topic):
+        n = self.drop_every.get(topic)
+        return bool(n) and self.sent.get(topic, 0) % n == 0
 
     def count_sent(self, topic):
         self.sent[topic] = self.sent.get(topic, 0) + 1
@@ -338,8 +395,8 @@ class World:
         return {(l, b) for l, info in self.launches.items() for b in info["joined"]}
 
     def publish_world(self):
-        self.send(self.world_pub, op="world", ros_distro=ROS_DISTRO, name=self.args.name, mode=self.mode,
-                  physics_dt=self.dt, epoch=self.epoch, instances=[i.describe() for i in self.instances])
+        self.send(self.world_pub, op="world", ros_distro=ROS_DISTRO, name=self.args.name, mode=self.mode, proto_minor=1,
+                  geo_origin=GEO_ORIGIN, physics_dt=self.dt, epoch=self.epoch, instances=[i.describe() for i in self.instances])
 
     # -- incoming control messages ---------------------------------------------------------
     def parse(self, msg, what):
@@ -363,11 +420,19 @@ class World:
                 self.drop(launch, box)
                 self.log(f"bye from {launch}/{box}")
             return
+        # the world runs in the mode of the launch that connects: a live box's hello in the other mode switches it
+        # when no other launch takes part (an old hello, transient_local, of a node that is gone does not)
+        others = sorted(x for x in self.launches if x != launch)
+        if m.get("mode") in ("realtime", "lockstep") and m.get("mode") != self.mode and not others and self.resetting is None:
+            if m.get("node") in self.present():
+                self.switch_mode(m["mode"], launch)
+            elif all(h[1] is not msg for h in self.held):  # its node may not be discovered yet: looked at again
+                self.held.append((time.monotonic(), msg))
         problems = []
         if m.get("ros_distro") != ROS_DISTRO:
             problems.append(f"ros_distro {m.get('ros_distro')!r}, the world uses {ROS_DISTRO}")
         if m.get("mode") != self.mode:
-            problems.append(f"mode {m.get('mode')!r}, the world runs {self.mode}")
+            problems.append(f"mode {m.get('mode')!r}, the world runs {self.mode}" + (f" for launch {', '.join(others)}" if others else ""))
         if m.get("ns") not in {i.ns for i in self.instances}:
             problems.append(f"instance {m.get('ns')!r} does not exist (there are {', '.join(i.ns for i in self.instances)})")
         if problems:
@@ -389,9 +454,23 @@ class World:
         self.dones.pop((launch, box), None)
         self.nodes.pop((launch, box), None)
 
+    def retry_held(self):
+        """A hello in the other mode whose node was not in the ROS graph yet: handled again once it is, for up to 3 s
+        (an old hello of a node that is gone never is)."""
+        held, self.held, present = self.held, [], self.present()
+        for t, msg in held:
+            if json.loads(msg.data).get("node") in present:
+                self.on_hello(msg)
+            elif time.monotonic() - t < 3:
+                self.held.append((t, msg))
+
+    def present(self):
+        """Full names of the nodes now in the ROS graph."""
+        return {(ns.rstrip("/") + "/" + n) for n, ns in self.node.get_node_names_and_namespaces()}
+
     def prune_gone(self):
         """Stop waiting for boxes whose node has been absent from the ROS graph for 3 s."""
-        present = {(ns.rstrip("/") + "/" + n) for n, ns in self.node.get_node_names_and_namespaces()}
+        present = self.present()
         now = time.monotonic()
         for key, seen in list(self.nodes.items()):
             if seen[0] in present:
@@ -403,11 +482,13 @@ class World:
     def on_status(self, msg):
         m = self.parse(msg, "status")
         if m and m.get("op") == "ready" and m.get("epoch") == self.epoch and self.resetting is not None:
-            self.ready.add((m.get("launch"), m.get("box")))
+            self.ready[(m.get("launch"), m.get("box"))] = m.get("cmds") or {}
 
     def on_done(self, msg):
         m = self.parse(msg, "done")
         if m and m.get("op") == "done" and m.get("epoch") == self.epoch:
+            if m.get("lost") and m.get("lost") != (self.dones.get((m.get("launch"), m.get("box"))) or {}).get("lost"):
+                self.log(f"{m.get('launch')}/{m.get('box')} lost {m['lost']} at step {m.get('k')} (this run is not deterministic)")
             self.dones[(m.get("launch"), m.get("box"))] = m
 
     # -- stepping ----------------------------------------------------------------------------
@@ -419,8 +500,9 @@ class World:
 
     def publish_step(self):
         stamp = self.stamp()
-        for i in self.instances:
-            i.publish(self.k, stamp)
+        if self.mode != "lockstep" or self.k > 0:  # lockstep: step 0 has no data, so no box misses any
+            for i in self.instances:
+                i.publish(self.k, stamp)
         self.clock_pub.publish(msg_class("rosgraph_msgs/msg/Clock")(clock=stamp))
         if self.mode == "lockstep":
             self.dones.clear()
@@ -460,12 +542,17 @@ class World:
                     cur[1] = r
             for topic, n in (d.get("cmds") or {}).items():
                 cmds[topic] = cmds.get(topic, 0) + n
+        self.short = {}  # what is short, for a timeout to count as arrived
         for (l, name), (s, r) in links.items():
-            if s != r:
+            r = (r or 0) + self.link_offset.get((l, name), 0)
+            if s is not None and r < s:
                 out.append(f"link {name}: {s} sent, {r} received")
+                self.short[("link", l, name)] = s - r
         for topic, n in cmds.items():
-            if self.cmd_received.get(topic, 0) < n:
-                out.append(f"{topic}: {n} commands sent, {self.cmd_received.get(topic, 0)} arrived")
+            got = self.cmd_received.get(topic, 0) + self.cmd_offset.get(topic, 0)
+            if got < n:
+                out.append(f"{topic}: {n} commands sent, {got} arrived")
+                self.short[("cmd", topic)] = n - got
         return out
 
     def next_deadline(self):
@@ -474,6 +561,16 @@ class World:
 
     def advance_lockstep(self):
         blockers = self.lockstep_blockers()
+        if blockers and time.monotonic() - self.waited_since > self.args.step_timeout and not any(
+                b.startswith("no ") for b in blockers):
+            # every box is done, but a link or a command topic is short: lost, step on anyway
+            self.log(f"step {self.k}: lost: " + "; ".join(blockers) + "; stepping on (this run is not deterministic)")
+            for key, n in self.short.items():  # counted as arrived from now on, so later steps do not wait for them
+                if key[0] == "link":
+                    self.link_offset[key[1:]] = self.link_offset.get(key[1:], 0) + n
+                else:
+                    self.cmd_offset[key[1]] = self.cmd_offset.get(key[1], 0) + n
+            blockers = []
         if blockers:
             if time.monotonic() - self.waited_since > 5:
                 self.log("waiting: " + "; ".join(blockers[:5]) + (" …" if len(blockers) > 5 else ""))
@@ -497,22 +594,51 @@ class World:
         self.send(self.control_pub, op="reset", epoch=self.epoch)
 
     def finish_reset_if_ready(self):
-        waiting = self.participants() - self.ready
-        if waiting and time.monotonic() - self.resetting < self.args.reset_timeout:
+        waiting = self.participants() - set(self.ready)
+        # lockstep: the commands the boxes sent before they stopped (their stop values) arrive in the epoch they belong
+        # to, not in the next one, where they would count and act (rule 9)
+        sent = {}
+        for cmds in self.ready.values():
+            for topic, n in cmds.items():
+                sent[topic] = sent.get(topic, 0) + n
+        short = {t: n - self.cmd_received.get(t, 0) - self.cmd_offset.get(t, 0) for t, n in sent.items()}
+        short = {t: n for t, n in short.items() if n > 0}
+        if (waiting or short) and time.monotonic() - self.resetting < self.args.reset_timeout:
             return
         if waiting:
             self.log("reset: no ready from " + ", ".join(f"{l}/{b}" for l, b in sorted(waiting)) + "; starting anyway")
+        for topic, n in sorted(short.items()):
+            self.log(f"reset: {n} command(s) on {topic} did not arrive; starting anyway (this run is not deterministic)")
+        self.start_epoch()
+
+    def start_epoch(self, announce=True):
+        """The scene back to where it was placed, the clock to 0, step 0. announce: the boxes were told of the reset
+        (op reset), so they are told of its start; a mode switch (switch_mode) tells nobody."""
         for i in self.instances:
             i.reset_state()
         self.k, self.t_ns = 0, 0
         self.sent.clear()
         self.cmd_received.clear()
+        self.cmd_offset.clear()  # commands count per epoch; links count since the boxes started
         self.dones.clear()
         self.resetting = None
         self.publish_world()
-        self.send(self.control_pub, op="start", epoch=self.epoch)
+        if announce:
+            self.send(self.control_pub, op="start", epoch=self.epoch)
         self.log("start")
         self.publish_step()
+
+    def switch_mode(self, mode, launch):
+        """Into the mode of the launch that connects (sim-protocol.md, hello); no other launch takes part. Into
+        lockstep: a new epoch from step 0 (its counts start with an epoch); no box is active yet, so none is told to
+        stop, and the boxes take the epoch from /fw_sim/world. Into realtime: on from where it is."""
+        self.log(f"mode: {self.mode} -> {mode} (launch {launch} said hello in {mode})")
+        self.mode = mode
+        if mode == "lockstep":
+            self.epoch += 1
+            self.start_epoch(announce=False)
+        else:
+            self.publish_world()
 
     # -- main loop ---------------------------------------------------------------------------
     def command(self, line):
@@ -548,6 +674,7 @@ class World:
         next_wall = start
         reset_at = start + self.args.reset_after if self.args.reset_after else None
         next_prune = start + 1
+        next_held = start
         while self.rclpy.ok():
             ex.spin_once(timeout_sec=0.0005)
             now = time.monotonic()
@@ -559,6 +686,9 @@ class World:
             if now >= next_prune:
                 next_prune = now + 1
                 self.prune_gone()
+            if self.held and now >= next_held:
+                next_held = now + 0.1
+                self.retry_held()
             if reset_at and now >= reset_at:
                 reset_at = None
                 self.begin_reset()
@@ -588,13 +718,20 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--robot", action="append", required=True, metavar="ROBOT_YAML[:NS]",
                    help="place a robot; NS defaults to r1, r2, ... in order")
-    p.add_argument("--mode", choices=["realtime", "lockstep"], default="realtime")
+    p.add_argument("--mode", choices=["realtime", "lockstep"], default="realtime",
+                   help="the mode it opens in; afterwards it runs in the mode of the fw launch that connects")
     p.add_argument("--dt", type=float, default=0.002, help="physics step in seconds (default 0.002)")
     p.add_argument("--rtf", type=float, default=1.0, help="realtime: speed relative to wall time (default 1)")
     p.add_argument("--name", default="mock", help="the world's name")
     p.add_argument("--reset-after", type=float, metavar="S", help="reset once, S wall seconds after start")
     p.add_argument("--reset-timeout", type=float, default=10.0, metavar="S", help="how long a reset waits for ready (default 10)")
+    p.add_argument("--drop", action="append", default=[], metavar="TOPIC:N",
+                   help="tests: every N-th message on TOPIC is counted as sent but not published, as if lost")
+    p.add_argument("--step-timeout", type=float, default=2.0, metavar="S",
+                   help="lockstep: how long a step waits on a short link or command topic before it steps on (default 2)")
     p.add_argument("--duration", type=float, metavar="S", help="exit after S wall seconds")
+    p.add_argument("--diff-drive", type=lambda v: tuple(float(x) for x in v.split(",")), metavar="RADIUS,TRACK",
+                   help="the wheels' speeds move the base (fl, rl left; fr, rr right), instead of base_twist")
     args = p.parse_args(argv)
     if args.dt <= 0 or args.rtf <= 0:
         p.error("--dt and --rtf must be positive")

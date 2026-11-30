@@ -156,7 +156,7 @@ fw viewer 是另一個 VS Code 擴充功能，用於回放錄製檔與檢視執�
 ```cpp
 #include "fw/ros/mcap_driver.hpp"
 
-// The same ports, types and STREAM as the four simulated sensors
+// The same ports, types and STREAM as the four fake sensors
 FW_REGISTER_MCAP_DRIVER(sense_bag,
     OUTPUTS(("imu", sensor_msgs::msg::Imu, STREAM(800)),
             ("odom", nav_msgs::msg::Odometry, STREAM(200)),

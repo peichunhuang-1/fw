@@ -284,7 +284,7 @@ bool Writer::write(const std::uint8_t* data, std::size_t size, std::string& why)
     SlotHeader* s = data_.d->slot(k);
     s->seq.store(2 * k + 1, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_release);
-    std::memcpy(s + 1, data, size);
+    std::memcpy(reinterpret_cast<std::uint8_t*>(s + 1), data, size);  // the payload, right after the header
     s->size = size;
     s->seq.store(2 * k + 2, std::memory_order_release);
     c_->written.store(k + 1, std::memory_order_release);

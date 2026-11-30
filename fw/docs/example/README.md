@@ -13,7 +13,7 @@
 | [0. 設計與數學](00-math-and-architecture.md) | 只有說明：資料流與資料結構的設計理由，範例演算法的數學 | |
 | [1. 準備環境](01-setup.md) | 映像與兩個 VS Code 擴充功能 | |
 | [2. 建立專案](02-project.md) | 空的專案，執行內附的範例圖 | 專案結構、建置、畫布 |
-| [3. 第一個 driver](03-first-driver.md) | 模擬 IMU，放上自己的圖 | 參數結構、driver、`New block…`、`config://` |
+| [3. 第一個 driver](03-first-driver.md) | 假 IMU，放上自己的圖 | 參數結構、driver、`New block…`、`config://` |
 | [4. 定位](04-ekf.md) | 輪速、GPS 與 EKF | 自訂型別、自訂訊息、class 形式的 algorithm、tap |
 | [5. 接上 ROS](05-ros.md) | `/nav/pose`、`/nav/status`、`/nav/reset` | ROS 邊界、分框、service |
 | [6. 光達與地圖](06-mapping.md) | 掃描校正、匹配、佔據格地圖 | 共享資源、`VIEW`、回饋 |
@@ -21,7 +21,8 @@
 | [8. 任務](08-mission.md) | 電池與巡邏、充電的行為樹 | 行為樹、BT algorithm、子樹 |
 | [9. 選項與觀察](09-options.md) | 框的選項、錄製設定、執行時的面板 | `workers`、`on_crash`、`taps:`、參數面板 |
 | [10. 錄製與重播](10-replay.md) | 回放錄製檔，以錄製檔重播與離線評估 | fw viewer、mcap driver、job 模式 |
-| [11. 控制迴圈](11-control-loop.md) | 任務的速度命令轉成輪速，固定頻率地讀回、計算、送出，並能緊急停止 | device、致動者、group |
+| [11. 在模擬裡跑](11-sim.md) | 同一張圖接到 Isaac Sim 的 rover：感測器改由世界送來 | robot 根目錄、`robots:`、sim target、綁定、reset、lockstep |
+| [12. 控制迴圈](12-control-loop.md) | 任務的速度命令轉成輪速，固定頻率地讀回、計算、送出，並能緊急停止；real 下推動假的馬達，sim 下推動 rover 的輪子；輪半徑等數值由機器人提供 | device、致動者、group、`FW_HARDWARE` 與 `robot://`、TypeAdapter |
 
 ## 完成後的資料流
 
@@ -51,7 +52,7 @@ fw 的開發分成兩種工作。**架構與資料流**（有哪些 block、各�
 
 每一步都在 `fw-humble:0.1.0` 的容器中，從 `fw: New project` 開始依序在 VS Code 裡實際操作過：問答、畫布上的拖放與拉線、Build、Run 與各個面板。文中的截圖取自這次操作。手寫的程式碼取自本教學的文字本身，所以每一步結束時的專案都建置並執行過。操作用的腳本在 [`fw/docs/tours/`](../tours/README.md)，介面改動後可以重跑。
 
-第 11 步同樣以 tours 的腳本操作過（`s11a`、`s11b`），包括 group 的建立、Run 與 `/nav/estop` 的緊急停止；開頭的畫布圖則由 `canvas.sh` 產生。這一步需要比 `fw-humble:0.1.0` 映像內更新的 fw 與編輯器，操作時是在容器內另外安裝的（見 [tours 的說明](../tours/README.md)）。
+第 12 步（控制迴圈）的 real 部分同樣以 tours 的腳本操作過（`s11a`、`s11b`，當時它是第 11 步，而且硬體參數還在 `DriveParams` 裡），包括 group 的建立、Run 與 `/nav/estop` 的緊急停止；開頭的畫布圖則由 `canvas.sh` 產生。這一步需要比 `fw-humble:0.1.0` 映像內更新的 fw 與編輯器，操作時是在容器內另外安裝的（見 [tours 的說明](../tours/README.md)）。第 11 步（模擬）與 2026-11-29 改寫後的第 12 步還沒有 tours 的腳本：第 12 步改寫後，是從第 11 步結束時的專案照文字做過一遍（每個指令、建置、兩個 target 的 `fw check`、Run · real 與 `/nav/estop`），沒有經過 VS Code，也沒有連上世界。
 
 ---
 

@@ -6,12 +6,12 @@ export default {
   run: guarded('s04a', async (D) => {
     await D.skip(() => waitRemote(D));
     const f = await openGraph(D);
-    for (const [name, out, type, period] of [['wheel_sim', 'odom', 'nav_msgs/msg/Odometry', '20ms'], ['gps_sim', 'fix', 'sensor_msgs/msg/NavSatFix', '200ms']]) {
+    for (const [name, out, type, period] of [['wheel_fake', 'odom', 'nav_msgs/msg/Odometry', '20ms'], ['gps_fake', 'fix', 'sensor_msgs/msg/NavSatFix', '200ms']]) {
       await newBlock(D, f, 'driver', name);
       await answer(D, 'Add parameters');
-      await D.type('ekf_nav::SimParams');
+      await D.type('ekf_nav::FakeParams');
       await D.wait(0.8);
-      if (name === 'wheel_sim') await shot(D, 's04a-a-built-group');
+      if (name === 'wheel_fake') await shot(D, 's04a-a-built-group');
       await D.key('Enter');
       await D.wait(1.2);
       await port(D, 'Add an output', out, type);

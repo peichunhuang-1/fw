@@ -833,6 +833,7 @@ private:
 }  // namespace
 
 const BlockDescriptor* descriptor_of(const GraphSpec::Block& b) {
+    if (b.bridge) return b.bridge.get();
     if (b.behavior) return b.behavior.get();
     if (b.tree || b.kind == "tree") return nullptr;
     return Registry::instance().find(b.type);

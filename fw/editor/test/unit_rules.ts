@@ -1,0 +1,67 @@
+// The editor's group and binding rules decide as fw check does (refactor plan phase 4): the cases of
+// tests/fixtures/rules (README.md there), on each graph as the canvas has it from what fw says of it (fw.json, which the
+// ctest rules keeps current). fw check's side of the same cases is tests/check_rules.py.
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import test from "node:test";
+import { parse as parseYaml } from "yaml";
+import type { RobotInfo, SimInfo } from "../src/check";
+import { parseGraph } from "../src/graph_model";
+import { groupNameProblem, groupProblem } from "../src/group_check";
+import { readManifest } from "../src/manifest";
+import { bindProblem } from "../webview/sim_bind";
+
+interface Case {
+  case: string;
+  group?: string[];
+  name?: string;
+  own?: string;
+  bind?: { block: string; sim: Record<string, string> };
+  expect: "ok" | "refused";
+  fw?: string;
+  editor?: string;
+}
+
+const dir = path.join(path.resolve(__dirname, "../.."), "../tests/fixtures/rules");
+const said = JSON.parse(fs.readFileSync(path.join(dir, "fw.json"), "utf8")) as {
+  manifest: unknown;
+  fixtures: Record<string, { sim: SimInfo | null; robots: RobotInfo[] }>;
+};
+const manifest = readManifest(JSON.stringify(said.manifest));
+const files = fs.readdirSync(dir).filter((f) => f.endsWith(".yaml")).sort();
+
+test("the rule fixtures: fw.json has the blocks and every graph", () => {
+  assert.ok(typeof manifest !== "string" && manifest.blocks.size > 0, `fw.json's manifest: ${String(manifest)}`);
+  assert.deepEqual(Object.keys(said.fixtures).sort(), files);
+});
+
+for (const file of files) {
+  test(`the rule fixtures: ${file} decides as fw check`, () => {
+    if (typeof manifest === "string") return assert.fail(manifest);
+    const fixture = parseYaml(fs.readFileSync(path.join(dir, file), "utf8")) as { graph: string; cases: Case[] };
+    const { sim, robots } = said.fixtures[file];
+    const parsed = parseGraph(fixture.graph, manifest, {}, [], sim, robots);
+    assert.ok(parsed.graph, `${file}: ${parsed.error}`);
+    const graph = parsed.graph!;
+    assert.ok(fixture.cases.length > 0);
+    for (const c of fixture.cases) {
+      const what = `${file}: ${c.case}`;
+      let problem: string | null;
+      if (c.group) {
+        problem = c.own !== undefined ? groupProblem(graph, c.group, c.own)
+          : groupNameProblem(c.name ?? "cycle", graph.groups.map((g) => g.id)) ?? groupProblem(graph, c.group);
+      } else if (c.bind) {
+        const { block, sim: bindings } = c.bind;
+        problem = Object.entries(bindings).map(([port, res]) => bindProblem(graph, block, port, res)).find((p) => p !== null) ?? null;
+      } else {
+        return assert.fail(`${what}: a case is a group or a bind`);
+      }
+      if (c.expect === "ok") assert.equal(problem, null, what);
+      else {
+        assert.equal(c.expect, "refused", what);
+        assert.ok(c.editor && problem?.includes(c.editor), `${what}: the editor says ${JSON.stringify(problem)}, not '${c.editor}'`);
+      }
+    }
+  });
+}

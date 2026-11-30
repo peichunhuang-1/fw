@@ -25,6 +25,7 @@ add_library(fw_core SHARED
   src/manifest.cpp
   src/priority.cpp
   src/params.cpp
+  src/units.cpp
   src/sources.cpp
   src/file_watch.cpp
   src/tiled_map.cpp
@@ -32,6 +33,7 @@ add_library(fw_core SHARED
   src/data_file.cpp
   src/builtin_blocks.cpp
   src/literal.cpp
+  src/sim_target.cpp
 
   src/tree_check.cpp
   src/bt_exec.cpp
@@ -45,10 +47,14 @@ target_include_directories(fw_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
 )
+# A warning fails fw's own build (docker/test.sh turns it on). Only inside this build tree: fw_core passes its warning
+# flags on (PUBLIC), and a project that uses an installed fw must not stop on its own warnings because of fw.
+option(FW_WARNINGS_AS_ERRORS "Fail the build of fw and its tests on a compiler warning" OFF)
 set(FW_WARNING_FLAGS
   -Wall -Wextra
   # __VA_OPT__ is C++20 syntax; GCC 11 and Clang both accept it in C++17 mode
   $<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-c++20-extensions>
+  $<BUILD_INTERFACE:$<$<BOOL:${FW_WARNINGS_AS_ERRORS}>:-Werror>>
 )
 target_compile_options(fw_core PUBLIC ${FW_WARNING_FLAGS})
 add_library(fw::core ALIAS fw_core)
@@ -62,7 +68,7 @@ if(TARGET yaml-cpp::yaml-cpp)
 else()
   set(FW_YAML_TARGET yaml-cpp)
 endif()
-add_library(fw_graph SHARED src/graph_file.cpp src/tree_file.cpp src/package_index.cpp src/launch_file.cpp src/param_file.cpp src/config_plugin.cpp src/yaml_edit.cpp src/pending.cpp src/agent.cpp src/stats_json.cpp)
+add_library(fw_graph SHARED src/graph_file.cpp src/robot_file.cpp src/tree_file.cpp src/package_index.cpp src/launch_file.cpp src/param_file.cpp src/config_plugin.cpp src/robot_plugin.cpp src/yaml_edit.cpp src/pending.cpp src/agent.cpp src/stats_json.cpp)
 target_link_libraries(fw_graph PUBLIC fw_core PRIVATE ${FW_YAML_TARGET})
 
 # BT.CPP XML import / export (§4.13, M8 S5): tinyxml2 (Humble's tinyxml2_vendor depends on libtinyxml2-dev; macOS:
@@ -146,14 +152,20 @@ if(rclcpp_lifecycle_FOUND)
   # Tap recording (§4.10): the mcap library of mcap_vendor, .msg definitions from the ament index
   find_package(mcap_vendor REQUIRED)
   find_package(ament_index_cpp REQUIRED)
+  find_package(sensor_msgs REQUIRED)
   add_library(fw_ros SHARED src/ros/box_node.cpp src/ros/envelope.cpp src/ros/tap_recorder.cpp src/ros/mcap_player.cpp
-                     src/ros/fs_writers.cpp src/ros/shm_ring.cpp)
+                     src/ros/fs_writers.cpp src/ros/shm_ring.cpp src/ros/sim_types.cpp
+                     src/ros/sim_world.cpp)
   target_include_directories(fw_ros PUBLIC ${rclcpp_INCLUDE_DIRS} ${rclcpp_lifecycle_INCLUDE_DIRS}
                              ${rosidl_typesupport_introspection_cpp_INCLUDE_DIRS} ${tf2_msgs_INCLUDE_DIRS}
                              ${geometry_msgs_INCLUDE_DIRS} ${diagnostic_msgs_INCLUDE_DIRS})
   fw_link_unique(fw_ros PUBLIC fw_core ${rclcpp_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES}
                         ${tf2_msgs_LIBRARIES} ${geometry_msgs_LIBRARIES} ${diagnostic_msgs_LIBRARIES})
-  fw_link_unique(fw_ros PRIVATE mcap_vendor::mcap ament_index_cpp::ament_index_cpp ${FW_YAML_TARGET})
+  fw_link_unique(fw_ros PRIVATE mcap_vendor::mcap ament_index_cpp::ament_index_cpp ${FW_YAML_TARGET} fw_graph)  # robot.yaml, robot:// (sim_world.cpp)
+  # the simulator protocol's message types (sim_types.cpp)
+  target_include_directories(fw_ros PRIVATE ${sensor_msgs_INCLUDE_DIRS} ${nav_msgs_INCLUDE_DIRS})
+  fw_link_unique(fw_ros PRIVATE ${sensor_msgs_LIBRARIES} ${nav_msgs_LIBRARIES})
+  target_compile_definitions(fw_ros PRIVATE FW_VERSION="${PROJECT_VERSION}" FW_ROS_DISTRO="$ENV{ROS_DISTRO}")  # hello (sim_world.cpp)
   # TF (§4.7): fw::TfBuffer, tf_in and tf_buffer
   add_library(fw_tf SHARED src/ros/tf.cpp)
   target_link_libraries(fw_tf PUBLIC fw_ros)
@@ -320,6 +332,9 @@ if(BUILD_TESTING)
   add_executable(test_device tests/test_device.cpp)  # §4.7
   target_link_libraries(test_device PRIVATE fw_graph)  # fw_graph: config:// (its parameters)
   add_test(NAME device COMMAND test_device)
+  add_executable(test_sim tests/test_sim.cpp)  # sim-protocol.md: the sim target and its bridges
+  target_link_libraries(test_sim PRIVATE fw_graph)
+  add_test(NAME sim COMMAND test_sim)
   add_executable(test_health tests/test_health.cpp)
   target_link_libraries(test_health PRIVATE fw_core)
   add_test(NAME health COMMAND test_health)
@@ -400,6 +415,21 @@ if(BUILD_TESTING)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_scaffold.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_scaffold_scratch ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
   set_tests_properties(fw_scaffold PROPERTIES TIMEOUT 300)
+  # Every command and option fw reads is in its usage and in commands.md, zh and en (refactor plan phase 3);
+  # fw_container's usage too, where it is built
+  set(fw_container_usage "")
+  if(TARGET fw_container)
+    set(fw_container_usage $<TARGET_FILE:fw_container>)
+  endif()
+  add_test(NAME commands_doc
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_commands_doc.py $<TARGET_FILE:fw>
+            ${CMAKE_CURRENT_SOURCE_DIR} ${fw_container_usage})
+  set_tests_properties(commands_doc PROPERTIES TIMEOUT 60)
+  # The simulator protocol's constants: sim_protocol.hpp, the mock world and sim-protocol.md, zh and en (refactor
+  # plan phase 2)
+  add_test(NAME sim_protocol
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_protocol.py ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(sim_protocol PROPERTIES TIMEOUT 60)
   add_test(NAME fw_bt
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_bt.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_bt_scratch ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -526,6 +556,10 @@ if(BUILD_TESTING)
   fw_compile_fail(device_period_without_read "PERIOD is how often a device reads; it needs ON_READ")
   fw_compile_fail(device_resources "a device takes INPUTS .latest: its parameters.")
   fw_compile_fail(on_read_in_algorithm "ON_READ belongs to devices")
+  fw_compile_fail(hardware_default "a FW_HARDWARE field has no DEFAULT")
+  fw_compile_fail(hardware_no_unit "a number field of FW_HARDWARE names its unit")
+  fw_compile_fail(hardware_group "FW_HARDWARE takes FIELDs only")
+  fw_compile_fail(hardware_unit_on_bool "UNIT applies to numbers")
 
   # .msg types (§4.5): built only with ROS 2
   if(rclcpp_lifecycle_FOUND)
@@ -643,6 +677,24 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_supervise.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_supervise_scratch)
       set_tests_properties(fw_supervise PROPERTIES TIMEOUT 300)
+      # The sim target end to end with the mock world (sim-protocol.md)
+      add_test(NAME fw_sim
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_sim.py $<TARGET_FILE:fw>
+                $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_sim_scratch
+                ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(fw_sim PROPERTIES TIMEOUT 240)
+      add_test(NAME fw_sim_lockstep
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_sim_lockstep.py $<TARGET_FILE:fw>
+                $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_sim_lockstep_scratch
+                ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(fw_sim_lockstep PROPERTIES TIMEOUT 400)
+      # The editor's group and binding rules decide as fw check does (refactor plan phase 4): the cases of
+      # tests/fixtures/rules, on the blocks of tests/rules_pkg; the editor's unit test runs the same cases
+      add_subdirectory(tests/rules_pkg)
+      add_test(NAME rules
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rules.py $<TARGET_FILE:fw>
+                ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/rules_scratch ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(rules PROPERTIES TIMEOUT 180)
       add_test(NAME fw_launch
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_launch.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_launch_scratch)

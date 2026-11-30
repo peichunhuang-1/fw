@@ -267,3 +267,432 @@ suite("the real fw launch", () => {
     await until("no process left", containers, (c) => c.length === 0);
   });
 });
+
+// The simulated world on the canvas (plan isaac-sim D9): the world node from the robot's robot.yaml as fw check read it,
+// a port bound by a line to its resource, a line that would not stand refused with why, the details' binding, and the
+// real / sim switch
+const ROBOT = `fw_robot: 1
+name: rover
+sensors:
+  imu:    { kind: imu, frame: imu_link, rate: 200 }
+  joints: { kind: joint_state, joints: [fl, fr, rl, rr] }
+actuators:
+  wheels: { kind: joint_velocity, joints: [fl, fr, rl, rr] }
+truth: [base_link]
+`;
+const SIM_GRAPH = `version: 1
+ros_distro: humble
+robots:
+  rover: { kind: rover, path: ../robots/rover }
+boxes:
+  ctl:
+    blocks:
+      act:    { algorithm: JsCmd }
+      wheels: { device: WheelJs }
+      imu:    { driver: imu_serial, sim: { imu: imu } }
+edges:
+  - act.out -> wheels.cmd
+`;
+
+suite("the simulated world on the canvas", () => {
+  suiteSetup(() => {
+    fs.mkdirSync(path.dirname(setupScript), { recursive: true });
+    fs.writeFileSync(setupScript, `export PATH="${process.env.FW_BIN_DIR}:$PATH"\nexport AMENT_PREFIX_PATH="${process.env.FW_TEST_SAMPLE}:$AMENT_PREFIX_PATH"\n`);
+    fs.mkdirSync(path.join(root, "robots", "rover"), { recursive: true });
+    fs.writeFileSync(path.join(root, "robots", "rover", "robot.yaml"), ROBOT);
+  });
+  teardown(() => vscode.commands.executeCommand("workbench.action.closeAllEditors"));
+
+  test("the world node, a binding drawn, one refused, one picked, and real again", async () => {
+    const { uri, session } = await open(SIM_GRAPH);
+    const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
+    // The switch is in the tab's title bar (plan D9): its commands, once the tab is the active one
+    await until("the sim target", async () => {
+      await vscode.commands.executeCommand("fw.targetSim");
+      return count(session, ".world");
+    }, (n) => n > 0);
+    // and on the canvas beside Run: Real | Sim, the one on Sim now
+    await until("Sim on beside Run", () => count(session, "#target-switch-sim.target-on"), (n) => n === 1);
+    // imu, joints, wheels, truth/base_link: once fw check read the robot
+    await until("the world's resources", () => count(session, ".world .world-row"), (n) => n === 4);
+    // No world runs here: the node says so, with where it looked
+    const said = await until("the running world", () => session.probe({ action: "text", selector: "#world-live" }), (t) => String(t).includes("no world running"));
+    assert.match(String(said), /ROS_DOMAIN_ID/);
+    await until("the imu's binding", () => count(session, ".react-flow__edge.edge-sim"), (n) => n === 1);
+    assert.equal(await count(session, ".block-bound"), 1);
+
+    // A device's output to a sensor of its type
+    await until("its ports", () => count(session, '[data-port="wheels.speeds"] .react-flow__handle'), (n) => n === 1);
+    await session.probe({ action: "drag", from: '[data-port="wheels.speeds"] .react-flow__handle', to: '[data-resource="joints"] .react-flow__handle' });
+    await until("the binding in the file", doc, (t) => t.includes("wheels: { device: WheelJs, sim: { speeds: joints } }"));
+    await until("its line", () => count(session, ".react-flow__edge.edge-sim"), (n) => n === 2);
+
+    // An IMU is no joint state: not drawn, and the hint says why
+    const before = doc();
+    await session.probe({ action: "drag", from: '[data-port="imu.imu"] .react-flow__handle', to: '[data-resource="joints"] .react-flow__handle' });
+    const hint = await until("why not", () => session.probe({ action: "text", selector: ".wire-hint" }), (t) => typeof t === "string" && t.length > 0);
+    assert.match(String(hint), /imu\.imu is sensor_msgs\/msg\/Imu, and joints is sensor_msgs\/msg\/JointState/);
+    assert.equal(doc(), before);
+
+    // The details: the written input to the actuator, from what fits
+    await session.probe({ action: "click", selector: '.react-flow__node[data-id="wheels"] .block-name' });
+    await until("the binding's choice", () => count(session, '#details-sim select[data-sim-port="cmd"]'), (n) => n === 1);
+    assert.deepEqual(await session.probe({ action: "texts", selector: '#details-sim select[data-sim-port="cmd"] option' }), ["— not bound", "wheels"]);
+    await session.probe({ action: "select", selector: '#details-sim select[data-sim-port="cmd"]', value: "wheels" });
+    await until("both in the file", doc, (t) => t.includes("sim: { speeds: joints, cmd: wheels }"));
+
+    // New block from the world (plan D9): a block only in the world, bound to the sensor picked
+    let kinds: string[] = [];
+    session.pickKind = async (more: string[] = []) => {
+      kinds = more;
+      return more[0];
+    };
+    session.pick = async () => "truth/base_link" as never;
+    await clickWhenThere(session, "#new-block");
+    await until("the world's block in the file", doc, (t) => /base_link(_\d+)?: \{ sim: \{ base_link: truth\/base_link \}, targets: \[sim\] \}/.test(t));
+    assert.deepEqual(kinds, ["from the world (sim only)"]);
+
+    // Where a block exists, from the toggle on it (plan D9): Both -> Real only -> Sim only -> Both
+    const toggle = '.react-flow__node[data-id="act"] .targets-toggle';
+    const state = () => session.probe({ action: "attr", selector: toggle, name: "data-targets" });
+    await until("the toggle", state, (v) => v === "real+sim");
+    await session.probe({ action: "click", selector: toggle });
+    await until("real only in the file", doc, (t) => t.includes("act:    { algorithm: JsCmd, targets: [real] }"));
+    await until("its state", state, (v) => v === "real");
+    assert.ok(await count(session, '.react-flow__node[data-id="act"] .block-elsewhere') === 1, "faint under sim");
+    await session.probe({ action: "click", selector: toggle });
+    await until("sim only in the file", doc, (t) => t.includes("act:    { algorithm: JsCmd, targets: [sim] }"));
+    await until("its state", state, (v) => v === "sim");
+    await session.probe({ action: "click", selector: toggle });
+    await until("both again", doc, (t) => t.includes("act:    { algorithm: JsCmd }"));
+    assert.equal(await count(session, '.react-flow__node[data-id^="base_link"] button.targets-toggle'), 0, "a block only in the world has no toggle");
+    assert.equal(await count(session, '.react-flow__node[data-id^="base_link"] .targets-fixed[data-targets="sim"]'), 1, "only its fixed sim chip");
+
+    // Real, by the canvas's switch: the robot with its hardware, not the world's resources; no bindings drawn
+    await session.probe({ action: "click", selector: "#target-switch-real" });
+    await until("the world's rows gone", () => count(session, ".world .world-row"), (n) => n === 0);
+    assert.equal(await count(session, ".world-real"), 1);
+    assert.equal(await count(session, ".react-flow__edge.edge-sim"), 0);
+    assert.equal(await session.probe({ action: "text", selector: "#run" }), "Run · real");
+  });
+
+  // The world's mode (sim-protocol.md, 2026-11-30): chosen on the robot node, with lockstep's step timeout, never by text
+  test("the world's mode on the robot node: lockstep, its step timeout, a wrong one refused, and realtime again", async () => {
+    const { uri, session } = await open(SIM_GRAPH);
+    const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
+    await until("the sim target", async () => {
+      await vscode.commands.executeCommand("fw.targetSim");
+      return count(session, ".world");
+    }, (n) => n > 0);
+    const mode = () => session.probe({ action: "text", selector: "#world-mode option:checked" });
+    await until("realtime, as nothing is written", mode, (t) => t === "realtime");
+    assert.equal(await count(session, "#step-timeout"), 0);  // realtime has none
+
+    // lockstep: a sim: after robots:, as the guide writes it
+    await session.probe({ action: "select", selector: "#world-mode", value: "lockstep" });
+    await until("lockstep in the file", doc, (t) => t.includes("  rover: { kind: rover, path: ../robots/rover }\nsim: { mode: lockstep }\nboxes:"));
+    await until("lockstep on the node", mode, (t) => t === "lockstep");
+    await until("its step timeout, the default", () => session.probe({ action: "text", selector: "#step-timeout" }), (t) => t === "step timeout: 2s");
+
+    // The step timeout: asked, with nothing written yet; what fw would not read is refused, and not written
+    const asked: { prompt: string; value: string | undefined }[] = [];
+    let problem: ((v: string) => string | null) | undefined;
+    const answers = ["2 s", "500ms"];
+    session.ask = async (prompt, _hint, p, value) => {
+      asked.push({ prompt, value });
+      problem = p;
+      return answers.shift();
+    };
+    const before = doc();
+    await clickWhenThere(session, "#step-timeout");
+    await until("asked", () => asked.length, (n) => n === 1);
+    assert.match(asked[0].prompt, /how long a box waits for a step's data/);
+    assert.equal(asked[0].value, undefined);
+    assert.match(String(problem!("2 s")), /a duration with a unit/);
+    assert.match(String(problem!("0s")), /greater than 0/);
+    assert.equal(problem!(""), null);  // empty: the default
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(doc(), before);
+    await clickWhenThere(session, "#step-timeout");
+    await until("the step timeout in the file", doc, (t) => t.includes("sim: { mode: lockstep, step_timeout: 500ms }"));
+    await until("on the node", () => session.probe({ action: "text", selector: "#step-timeout" }), (t) => t === "step timeout: 500ms");
+
+    // realtime again: mode goes, the step timeout stays for lockstep later, and the node has none to show
+    await session.probe({ action: "select", selector: "#world-mode", value: "realtime" });
+    await until("realtime in the file", doc, (t) => t.includes("\nsim: { step_timeout: 500ms }\n") && !t.includes("mode:"));
+    await until("realtime on the node", mode, (t) => t === "realtime");
+    await until("no step timeout", () => count(session, "#step-timeout"), (n) => n === 0);
+  });
+
+  // A device in a group (plan isaac-sim D9, 2026-11-29): the graph's tab folds the group into one node and a group's tab
+  // has no robot node, so under Sim the node shows what of its device the world binds; from there it is bound, and drawn
+  test("a group's device: its ports on the group's node under Sim, bound from there", async () => {
+    const { uri, session } = await open(SIM_GRAPH + "groups:\n  loop: { period: 10ms, blocks: [wheels, act] }\n");
+    const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
+    const pin = (port: string) => `.react-flow__node[data-id="loop:loop"] [data-port="wheels.${port}"] .react-flow__handle`;
+    // Real: act.out -> wheels.cmd is inside the group, so the node shows neither
+    await until("the group's node", () => count(session, '.react-flow__node[data-id="loop:loop"]'), (n) => n === 1);
+    await until("its blocks' ports known", () => count(session, '.react-flow__node[data-id="imu"] [data-port="imu.imu"]'), (n) => n === 1);
+    assert.deepEqual([await count(session, pin("speeds")), await count(session, pin("cmd"))], [0, 0]);
+    await until("the sim target", async () => {
+      await vscode.commands.executeCommand("fw.targetSim");
+      return count(session, ".world");
+    }, (n) => n > 0);
+    await until("the world's resources", () => count(session, ".world .world-row"), (n) => n === 4);
+    // Sim: both, and they cannot be hidden
+    await until("its device's pins", async () => [await count(session, pin("speeds")), await count(session, pin("cmd"))], (v) => v[0] === 1 && v[1] === 1);
+    // To a sensor of another type: refused from the node as from the block, with why (the rules read the group's block)
+    const before = doc();
+    await session.probe({ action: "drag", from: pin("speeds"), to: '[data-resource="imu"] .react-flow__handle' });
+    const hint = await until("why not", () => session.probe({ action: "text", selector: ".wire-hint" }), (t) => typeof t === "string" && t.length > 0);
+    assert.match(String(hint), /^wheels\.speeds is sensor_msgs\/msg\/JointState, and imu is sensor_msgs\/msg\/Imu/);
+    assert.equal(doc(), before);
+    // and on a canvas made narrower while it shows (another editor beside it), it wraps to stay within the sides
+    const width = async () => ((await session.probe({ action: "rect", selector: ".react-flow" })) as { width: number }).width;
+    const wide = await width();
+    const beside = path.join(root, "robots", "rover", "robot.yaml");
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(beside), { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true });
+    const narrow = await until("a narrower canvas", width, (w) => w < wide * 0.6);
+    const [hintAt, canvasAt] = [await session.probe({ action: "rect", selector: ".wire-hint" }), await session.probe({ action: "rect", selector: ".react-flow" })];
+    assert.equal(await session.probe({ action: "onCanvas", selector: ".wire-hint" }), true,
+                 `the why within the canvas (${wide} wide before): ${JSON.stringify(hintAt)} on ${JSON.stringify(canvasAt)}`);
+    const tab = vscode.window.tabGroups.all.flatMap((g) => g.tabs).find((x) => x.input instanceof vscode.TabInputText && x.input.uri.fsPath === beside);
+    await vscode.window.tabGroups.close(tab!);
+    await until("the canvas as wide again", width, (w) => w > narrow * 1.4);
+    // From the node to the world: the binding is written, and its line drawn from the node
+    await session.probe({ action: "drag", from: pin("speeds"), to: '[data-resource="joints"] .react-flow__handle' });
+    await until("the binding in the file", doc, (t) => t.includes("wheels: { device: WheelJs, sim: { speeds: joints } }"));
+    await until("its line, beside the imu's", () => count(session, ".react-flow__edge.edge-sim"), (n) => n === 2);
+    // Real again: the pins go, the binding stays in the file
+    await session.probe({ action: "click", selector: "#target-switch-real" });
+    await until("the pins gone", async () => [await count(session, pin("speeds")), await count(session, pin("cmd"))], (v) => v[0] === 0 && v[1] === 0);
+    assert.ok(doc().includes("sim: { speeds: joints }"));
+  });
+
+  // The robot's hardware (plan isaac-sim D10): the robot node in the real target, its one hardware port dragged to a
+  // FW_HARDWARE input, a line to another input refused with why, and Add robot… from the robots root
+  test("the robot's hardware: a line from its port, one refused, and Add robot", async () => {
+    const robots = path.join(root, "robots_root");
+    fs.mkdirSync(path.join(robots, "rover"), { recursive: true });
+    fs.writeFileSync(path.join(robots, "rover", "robot.yaml"), ROBOT + `hardware:
+  wheel_radius: { value: 60, unit: mm }
+  track:        { value: 0.34, unit: m }
+  max_wheel:    { value: 30, unit: rad/s }
+`);
+    const { uri, session } = await open(`version: 1
+ros_distro: humble
+robots:
+  rover: { kind: rover, path: ../robots_root/rover }
+boxes:
+  ctl:
+    blocks:
+      go:  { algorithm: GoAhead }
+      act: { algorithm: JsCmd }
+`);
+    const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
+    // Under the real target too: the robot, its hardware as fw check read its robot.yaml
+    await until("the robot's hardware", () => count(session, "[data-hardware-entry]"), (n) => n === 3);
+    await until("its ports", () => count(session, '[data-port="go.hw"] .react-flow__handle'), (n) => n === 1);
+    await clickWhenThere(session, ".react-flow__controls-fitview");  // the robot's rows came after the first fit
+    await until("both ends in view", async () => (await session.probe({ action: "onCanvas", selector: '[data-port="go.hw"] .react-flow__handle' })) &&
+      session.probe({ action: "onCanvas", selector: '[data-hardware="rover"] .react-flow__handle' }), (v) => v === true);
+    await session.probe({ action: "drag", from: '[data-hardware="rover"] .react-flow__handle', to: '[data-port="go.hw"] .react-flow__handle' });
+    await new Promise((r) => setTimeout(r, 1500));
+    if (!doc().includes("robot://rover/hardware -> go.hw"))  // what the canvas said, for the failure below
+      console.log("hardware drag: hint", await session.probe({ action: "text", selector: ".wire-hint" }),
+                  "edit-error", await session.probe({ action: "text", selector: "#edit-error" }),
+                  "from", JSON.stringify(await session.probe({ action: "rect", selector: '[data-hardware="rover"] .react-flow__handle' })),
+                  "to", JSON.stringify(await session.probe({ action: "rect", selector: '[data-port="go.hw"] .react-flow__handle' })),
+                  "canvas", JSON.stringify(await session.probe({ action: "rect", selector: ".react-flow" })),
+                  "handles", await count(session, '[data-hardware="rover"] .react-flow__handle'),
+                  "ports", await session.probe({ action: "texts", selector: '[data-port^="go."]' }));
+    await until("the line in the file", doc, (t) => t.includes("robot://rover/hardware -> go.hw"));
+    // Into an input that is no FW_HARDWARE: not drawn, and why
+    const before = doc();
+    await session.probe({ action: "drag", from: '[data-hardware="rover"] .react-flow__handle', to: '[data-port="act.cmd"] .react-flow__handle' });
+    const hint = await until("why not", () => session.probe({ action: "text", selector: ".wire-hint" }), (t) => typeof t === "string" && t.length > 0);
+    assert.match(String(hint), /act\.cmd is sensor_msgs\/msg\/JointState, not hardware/);
+    assert.equal(doc(), before);
+
+    // A graph with no robot: the robot node says so. New block's block from the world picks the robot first (Add
+    // robot…: the robots root's robots, written into robots:), then one of its sensors as fw check read them.
+    const second = await open(`version: 1
+ros_distro: humble
+boxes:
+  ctl:
+    blocks:
+      go: { algorithm: GoAhead }
+`);
+    const doc2 = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === second.uri.toString())!.getText();
+    second.session.robotsRoot = robots;
+    await until("no robot yet", () => count(second.session, ".world-none #add-robot"), (n) => n === 1);
+    assert.equal(await second.session.probe({ action: "text", selector: "#add-robot" }), "Add robot…");
+    const offered: string[][] = [];
+    second.session.pick = async (_title: string, choices: { value: string }[]) => {
+      offered.push(choices.map((c) => c.value));
+      return choices[0].value as never;
+    };
+    // The robot's list shows at once and takes the running world's robots as they come: here, with all of it
+    second.session.pickSoon = async (title, now, later) => second.session.pick(title, [...(await later), ...now]);
+    second.session.pickKind = async (more: string[] = []) => more[0];
+    await clickWhenThere(second.session, "#new-block");
+    await until("robots: in the file", doc2, (t) => t.includes(`rover: { kind: rover, path: ${path.join(robots, "rover")} }`));
+    assert.deepEqual(offered[0], ["root:rover", "\0file", "\0root"]);
+    await until("the sim block", doc2, (t) => /\{ sim: \{ \w+: [\w/]+ \}, targets: \[sim\] \}/.test(t));
+    assert.ok(offered[1].includes("imu") && !offered[1].includes("wheels"), `the robot's sensors, not its actuators: ${offered[1]}`);
+    await until("the robot node", () => count(second.session, ".world-real #add-robot"), (n) => n === 1);
+    assert.equal(await second.session.probe({ action: "text", selector: "#add-robot" }), "Change robot…");
+  });
+
+  // The robot's hardware mapped on the canvas (plan sim-usability A2), not in the text: a field whose name the robot
+  // has not, fixed by its problem's button with the entry near it; in the block's details each field's choices, the
+  // entries that fit it with the value each gives; another entry, and the field's own name again
+  test("the robot's hardware mapped: the problem's fix, the details' choices, and a field's own name again", async () => {
+    const robots = path.join(root, "robots_map");
+    fs.mkdirSync(path.join(robots, "rover"), { recursive: true });
+    fs.writeFileSync(path.join(robots, "rover", "robot.yaml"), ROBOT + `hardware:
+  wheel_radius: { value: 60, unit: mm }
+  tracks:       { value: 0.34, unit: m }
+  max_wheel:    { value: 30, unit: rad/s }
+`);
+    const { uri, session } = await open(`version: 1
+ros_distro: humble
+robots:
+  rover: { kind: rover, path: ../robots_map/rover }
+boxes:
+  ctl:
+    blocks:
+      go: { algorithm: GoAhead }
+edges:
+  - robot://rover/hardware -> go.hw
+`);
+    const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
+    // The robot calls track tracks: fw check says so, and its problem offers that entry
+    await clickWhenThere(session, "#problems-button");
+    const fix = '[data-problem-fix="go.track"]';
+    await until("the fix on its problem", () => session.probe({ action: "text", selector: fix }), (t) => t === "Map track to tracks");
+    await session.probe({ action: "click", selector: fix });
+    await until("hardware: in the file", doc, (t) => t.includes("go: { algorithm: GoAhead, hardware: { track: tracks } }"));
+    await until("the problem fixed", () => count(session, fix), (n) => n === 0);
+    await session.probe({ action: "click", selector: "#problems-button" });  // the list closed
+    // The details: each field and the entries that fit it, with the value each gives in the field's unit
+    await session.probe({ action: "click", selector: '.react-flow__node[data-id="go"] .block-name' });
+    const choice = (f: string) => `#details-hardware select[data-hardware-select="hw.${f}"]`;
+    await until("the fields' choices", () => count(session, `${choice("track")}, ${choice("wheel_radius")}`), (n) => n === 2);
+    assert.deepEqual(await session.probe({ action: "texts", selector: `${choice("track")} option` }), ["tracks = 0.34 m", "wheel_radius = 0.06 m (60 mm)"]);
+    assert.equal(await session.probe({ action: "text", selector: `${choice("track")} option:checked` }), "tracks = 0.34 m");
+    assert.equal(await session.probe({ action: "text", selector: `${choice("wheel_radius")} option:checked` }), "wheel_radius = 0.06 m (60 mm)");
+    // Another entry for a field, then its own name again: in hardware:, then out of it
+    await session.probe({ action: "select", selector: choice("wheel_radius"), value: "tracks" });
+    await until("mapped", doc, (t) => t.includes("go: { algorithm: GoAhead, hardware: { track: tracks, wheel_radius: tracks } }"));
+    await until("chosen", () => session.probe({ action: "text", selector: `${choice("wheel_radius")} option:checked` }), (t) => t === "tracks = 0.34 m");
+    await session.probe({ action: "select", selector: choice("wheel_radius"), value: "wheel_radius" });
+    await until("its own name again", doc, (t) => t.includes("go: { algorithm: GoAhead, hardware: { track: tracks } }"));
+  });
+
+  // A FW_HARDWARE input in a group (2026-11-29): only the robot's hardware feeds it and a group's tab has no robot
+  // node, so it is on the group's node (under Real too), and the line from the robot's hardware port goes to it there
+  test("a group's FW_HARDWARE input: on the group's node, a line to it from the robot's hardware, one from a block refused", async () => {
+    const robots = path.join(root, "robots_group");
+    fs.mkdirSync(path.join(robots, "rover"), { recursive: true });
+    fs.writeFileSync(path.join(robots, "rover", "robot.yaml"), ROBOT + `hardware:
+  wheel_radius: { value: 60, unit: mm }
+  track:        { value: 0.34, unit: m }
+`);
+    const { uri, session } = await open(`version: 1
+ros_distro: humble
+robots:
+  rover: { kind: rover, path: ../robots_group/rover }
+boxes:
+  ctl:
+    blocks:
+      act:    { algorithm: JsCmd }
+      wheels: { device: WheelJs }
+      go:     { algorithm: GoAhead }
+edges:
+  - act.out -> wheels.cmd
+groups:
+  loop: { period: 10ms, blocks: [wheels, go] }
+`);
+    const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
+    const pin = '.react-flow__node[data-id="loop:loop"] [data-port="go.hw"] .react-flow__handle';
+    const hardware = '[data-hardware="rover"] .react-flow__handle';
+    await until("the robot's hardware", () => count(session, "[data-hardware-entry]"), (n) => n === 2);
+    await until("its pin on the group's node", () => count(session, pin), (n) => n === 1);
+    await clickWhenThere(session, ".react-flow__controls-fitview");  // the robot's rows came after the first fit
+    await until("both ends in view", async () => (await session.probe({ action: "onCanvas", selector: pin })) &&
+      session.probe({ action: "onCanvas", selector: hardware }), (v) => v === true);
+    // From a block's output: not drawn, and why, of the group's block
+    const before = doc();
+    await session.probe({ action: "drag", from: '[data-port="act.out"] .react-flow__handle', to: pin });
+    const hint = await until("why not", () => session.probe({ action: "text", selector: ".wire-hint" }), (t) => typeof t === "string" && t.length > 0);
+    assert.match(String(hint), /^go\.hw is hardware \(FW_HARDWARE RoverGeometry\): it takes only the robot's hardware/);
+    assert.equal(doc(), before);
+    // From the robot's hardware port: the line, to the group's block
+    await session.probe({ action: "drag", from: hardware, to: pin });
+    await until("the line in the file", doc, (t) => t.includes("robot://rover/hardware -> go.hw"));
+  });
+
+  // The example as it is (ekf_nav's nav_live, its robot:// lines and all, no layout file): the title bar's Real | Sim,
+  // the robot node, and New block's block from the world. Its robot under a robots root of the test's own.
+  test("ekf_nav's nav_live: Real | Sim, the robot node, and New block from the world", async () => {
+    const ext = vscode.extensions.all.find((e) => e.packageJSON.name === "fw-graph-editor")!;
+    const example = path.resolve(ext.extensionPath, "..", "examples", "ekf_nav");
+    const project = path.join(root, "ekf_nav_example");
+    fs.rmSync(project, { recursive: true, force: true });
+    fs.cpSync(example, project, { recursive: true, filter: (src) => !/[\\/](build|install|log)$/.test(src) });
+    fs.rmSync(path.join(project, "graphs", "nav_live.graph.layout.json"), { force: true });
+    const robots = path.join(root, "robots_ekf");
+    fs.mkdirSync(path.join(robots, "rover"), { recursive: true });
+    fs.copyFileSync(path.resolve(ext.extensionPath, "..", "tests", "fixtures", "sim", "rover", "robot.yaml"), path.join(robots, "rover", "robot.yaml"));
+    const file = path.join(project, "graphs", "nav_live.graph.yaml");
+    const text = fs.readFileSync(file, "utf8");
+    assert.ok(text.includes("path: /robots/rover") && /robot:\/\/rover\/hardware/.test(text), "the example as this test knows it");
+    const uri = vscode.Uri.file(file);
+    await vscode.commands.executeCommand("vscode.openWith", uri, "fw.graph");
+    const api = (await ext.activate()) as GraphEditor;
+    const session = (await until("the session", () => api.session(uri)))!;
+
+    // As it is, where /robots is not mounted: the robot node says so, with Set robots root…, and a warning once
+    if (!fs.existsSync("/robots")) {
+      await until("not mounted on the robot node", () => count(session, "#robots-unmounted"), (n) => n === 1);
+      assert.match(String(await session.probe({ action: "text", selector: '[data-hardware="rover"]' })), /not mounted/);
+      assert.equal(session.unmountedWarned, true);
+      let asked = "";
+      session.ask = async (prompt: string) => {
+        asked = prompt;
+        return undefined;
+      };
+      await clickWhenThere(session, "#set-robots-root");
+      await until("Set robots root… asks for the host folder", () => asked, (a) => /host folder/.test(a));
+    }
+    // Mounted: here, a robots root of the test's own
+    const edit = new vscode.WorkspaceEdit();
+    const live = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!;
+    const at = live.getText().indexOf("path: /robots/rover");
+    edit.replace(uri, new vscode.Range(live.positionAt(at), live.positionAt(at + "path: /robots/rover".length)), `path: ${path.join(robots, "rover")}`);
+    await vscode.workspace.applyEdit(edit);
+    await live.save();
+    await until("no longer not mounted", () => count(session, "#robots-unmounted"), (n) => n === 0);
+
+    // It parsed, with its robot: Real | Sim beside Run, on Real
+    await until("Real | Sim beside Run", () => count(session, "#target-switch-real.target-on"), (n) => n === 1);
+    await until("its blocks", () => count(session, '.react-flow__node[data-id="ekf"]'), (n) => n === 1);
+    // The robot node under the real target, its hardware as fw check read the robot.yaml
+    await until("the robot node", () => count(session, ".world"), (n) => n === 1);
+    await until("the robot's hardware", () => count(session, "[data-hardware-entry]"), (n) => n === 3);
+    // New block: a block from the world is one of the kinds
+    let kinds: string[] | null = null;
+    session.pickKind = async (more: string[] = []) => {
+      kinds = more;
+      return undefined;
+    };
+    await clickWhenThere(session, "#new-block");
+    await until("the kinds offered", () => kinds, (k) => k !== null);
+    assert.deepEqual(kinds, ["from the world (sim only)"]);
+    // Sim: the world's resources on the robot node
+    await vscode.commands.executeCommand("fw.targetSim");
+    await until("the world's resources", () => count(session, ".world .world-row"), (n) => n > 0);
+    await vscode.commands.executeCommand("fw.targetReal");
+  });
+});

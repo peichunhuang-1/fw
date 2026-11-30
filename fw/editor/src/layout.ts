@@ -1,8 +1,8 @@
 // Where the nodes are on the canvas. It is kept out of the graph file; a file missing or not matching just means the
 // nodes it does not place are placed automatically (§4.9).
 import * as fs from "node:fs";
+import type { Positions } from "../shared/protocol";
 
-export type Positions = Record<string, { x: number; y: number }>;
 // An edge's line as the last automatic layout drew it, ends included; it stands only while its ends are still there
 export type Routes = Record<string, [number, number][]>;
 

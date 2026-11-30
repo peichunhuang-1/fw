@@ -37,7 +37,8 @@ double launch_stop_seconds(const BoxSpec& box) {
     return std::chrono::duration<double>(box.stop_timeout).count() + 5.0;
 }
 
-std::string launch_file(const GraphFile& graph, const std::string& launch_path, Profile profile) {
+std::string launch_file(const GraphFile& graph, const std::string& launch_path, Profile profile, const LaunchTarget& target) {
+    const bool sim = graph.spec.sim.has_value();  // it can run in a simulated world (sim-protocol.md)
     namespace fs = std::filesystem;
     const fs::path graph_abs = fs::absolute(graph.path).lexically_normal();
     const fs::path launch_dir = fs::absolute(launch_path).lexically_normal().parent_path();
@@ -65,7 +66,12 @@ std::string launch_file(const GraphFile& graph, const std::string& launch_path, 
       << "GRAPH_SHA256 = " << py(graph.sha256) << "\n"
       << "JOB = " << (job ? "True" : "False") << "  # mode: " << (job ? "job" : "service") << "\n"
       << "# fw launch --profile; ros2 launch <this file> profile:=dev|prod overrides it (fw §4.3 同機快速連線)\n"
-      << "PROFILE = " << py(to_string(profile)) << "\n"
+      << "PROFILE = " << py(to_string(profile)) << "\n";
+    if (sim)
+        o << "# fw launch --target / --instance; ros2 launch <this file> target:=real|sim instance:=<name> overrides them\n"
+          << "TARGET = " << py(to_string(target.target)) << "\n"
+          << "INSTANCE = " << py(target.instance) << "  # empty: the world's only robot of the graph's kind\n";
+    o
       << "RUNS = os.path.join(os.path.dirname(os.path.abspath(__file__)), " << py(runs) << ")\n"
       << "GRAPH_NAME = " << py(stem.string().empty() ? std::string("graph") : stem.string()) << "\n\n\n"
       << "def _session():\n"
@@ -91,7 +97,9 @@ std::string launch_file(const GraphFile& graph, const std::string& launch_path, 
       << "    # SIGINT asks the box to stop; it drains within its stop_timeout before launch escalates to SIGTERM\n"
       << "    return ExecuteProcess(\n"
       << "        cmd=[FindExecutable(name='fw_container'), '--graph', GRAPH, '--box', name, '--autostart',\n"
-      << "             '--graph-sha256', GRAPH_SHA256, '--profile', LaunchConfiguration('profile')],\n"
+      << "             '--graph-sha256', GRAPH_SHA256, '--profile', LaunchConfiguration('profile')"
+      << (sim ? ",\n             '--target', LaunchConfiguration('target'), '--instance', LaunchConfiguration('instance')" : "")
+      << "],\n"
       << "        name='fw_container_' + name, output='screen', additional_env={'FW_SESSION': session},\n"
       << "        sigterm_timeout=stop_seconds, sigkill_timeout='5.0')\n\n\n"
       << "def _exited(event, context):\n"
@@ -113,7 +121,12 @@ std::string launch_file(const GraphFile& graph, const std::string& launch_path, 
       << "    profile = DeclareLaunchArgument('profile', default_value=PROFILE, choices=['dev', 'prod'],\n"
       << "                                    description='cross-box connections without a link: dev over DDS, prod over '\n"
       << "                                                'shared memory')\n"
-      << "    return LaunchDescription([profile] + boxes +\n"
+      << (sim ? "    target = DeclareLaunchArgument('target', default_value=TARGET, choices=['real', 'sim'],\n"
+                "                                   description='real: the hardware; sim: the simulated world')\n"
+                "    instance = DeclareLaunchArgument('instance', default_value=INSTANCE,\n"
+                "                                     description='the robot in the simulated world (empty: its only one)')\n"
+              : "")
+      << "    return LaunchDescription([profile" << (sim ? ", target, instance" : "") << "] + boxes +\n"
       << "                             [RegisterEventHandler(OnProcessExit(target_action=b, on_exit=_exited)) for b in boxes])\n";
     return o.str();
 }

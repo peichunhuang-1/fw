@@ -1,0 +1,10 @@
+# The robot of the binding cases (bindings.yaml): two sensors and two actuators
+fw_robot: 1
+name: rover
+model: urdf/rover.urdf
+sensors:
+  joints: { kind: joint_state, joints: [fl, fr] }
+  imu:    { kind: imu, frame: imu_link, rate: 100 }
+actuators:
+  wheels: { kind: joint_velocity, joints: [fl, fr] }
+  base:   { kind: base_twist }

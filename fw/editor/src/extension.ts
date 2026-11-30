@@ -3,7 +3,7 @@ import { BtXml } from "./bt_xml";
 import { GraphEditor, VIEW_TYPE } from "./graph_editor";
 import { NewProject } from "./new_project";
 import { TreeEditor } from "./tree_editor";
-import { TREE_VIEW_TYPE } from "./tree_protocol";
+import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
 
 export function activate(context: vscode.ExtensionContext): GraphEditor | undefined {
   const editor = new GraphEditor(context);
@@ -39,6 +39,12 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     // The selected blocks when the one right-clicked is among them, else that one (§4.3 groups)
     vscode.commands.registerCommand("fw.newGroup", (context: { nodes: string[] }) => activeSession()?.newGroup(context.nodes)),
     vscode.commands.registerCommand("fw.exportLaunch", () => activeSession()?.exportLaunch()),
+    // The Real | Sim switch in the graph tab's title bar (plan isaac-sim D9)
+    vscode.commands.registerCommand("fw.targetSim", () => activeSession()?.chooseTarget("sim")),
+    vscode.commands.registerCommand("fw.targetReal", () => activeSession()?.chooseTarget("real")),
+    // The robot's repository (plan isaac-sim D10): from the robots root, and that root itself
+    vscode.commands.registerCommand("fw.addRobot", () => activeSession()?.addRobot()),
+    vscode.commands.registerCommand("fw.setRobotsRoot", () => activeSession()?.setRobotsRoot()),
     vscode.commands.registerCommand("fw.importBtXml", () => editor.btXml?.importXml()),
     vscode.commands.registerCommand("fw.exportBtXml", (uri?: vscode.Uri) => editor.btXml?.exportXml(uri instanceof vscode.Uri ? uri : undefined)),
     vscode.commands.registerCommand("fw.newGraph", () => editor.newGraph()),

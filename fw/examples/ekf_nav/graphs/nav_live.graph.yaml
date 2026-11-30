@@ -1,15 +1,22 @@
+# The navigation stack, live. One graph, two targets (Real | Sim beside the editor's Run, --target on fw launch):
+#   real: on the robot. This example has no robot: the *_fake drivers stand in for its sensors, a robot driving a circle.
+#   sim:  in the simulated world (Isaac Sim, fw_sim). Each block with sim: is swapped for the rover's own sensor or
+#         actuator named there; everything else runs as it is.
 version: 1
 ros_distro: humble
 cores: 10
+robots:
+  rover: { kind: rover, path: /robots/rover, instance: r1 }   # its repository, under the robots root (fw robots root); r1 in the world
 boxes:
   sense:
     workers: 1
     tap_record: true
     blocks:
-      imu:   { driver: imu_sim }
-      wheel: { driver: wheel_sim }
-      gps:   { driver: gps_sim }
-      lidar: { driver: lidar_sim }
+      imu:   { driver: imu_fake, sim: { imu: imu } }
+      wheel: { driver: wheel_fake, sim: { odom: odom } }
+      gps:   { driver: gps_fake, sim: { fix: gps } }      # NavSatFix in degrees (WGS84) under both targets
+      gps_local: { algorithm: GpsLocal }                  # a fix as the EKF reads one: metres from where the first fixes were
+      lidar: { driver: lidar_fake, sim: { cloud: lidar } }
   est:
     workers: 3
     stop_timeout: 20s
@@ -40,9 +47,11 @@ boxes:
   drive:
     workers: 1
     blocks:
-      wheels:  { device: WheelBus }
-      speed:   { algorithm: SpeedPid }
-      motors:  { algorithm: WheelMotors }
+      # In the world WheelBus is the rover's wheels: its speeds are read from joints, its commands go to wheels
+      # (WheelSpeeds and MotorCommand cross as sensor_msgs/JointState: types/*_ros.hpp)
+      wheels:  { device: WheelBus, sim: { speeds: joints, cmd: wheels } }
+      speed:   { algorithm: SpeedPid, hardware: { max_speed: max_wheel } }   # the rover calls it max_wheel
+      motors:  { algorithm: WheelMotors, hardware: { max_speed: max_wheel } }
       estop:   { ros: estop_in, topics: { stop: /nav/estop } }
   io:
     workers: 1
@@ -59,11 +68,15 @@ edges:
   - config://keyframe.yaml      -> [kfr.params, pg.params]
   - config://mission.yaml       -> bat.params
   - config://chaos.yaml         -> chaos.params
-  - config://drive.yaml         -> [wheels.params, speed.params, motors.params]
-  - state://last_pose           -> ekf.last
+  - config://drive.yaml         -> [wheels.params, speed.params]
+  - robot://rover/hardware      -> [speed.hw, motors.hw]   # the rover's wheel radius, track and top speed
   - imu.imu       -> ekf.imu
   - wheel.odom    -> ekf.odom
-  - gps.fix       -> ekf.gps
+  - gps.fix       -> gps_local.fix
+  - gps_local.local -> ekf.gps
+  - config://gps_local.yaml -> gps_local.params
+  - state://gps_origin -> gps_local.saved           # the origin of the last time GPS found one
+  - gps_local.origin -> state://gps_origin          # ... written when GPS finds one
   - lidar.cloud   -> deskew.cloud
   - ekf.state     -> [deskew.pose, kfr.state, tfm.state]
   - ekf.pose      -> [ros.pose, mission.pose, state://last_pose, out://traj/live-{start}.mcap]

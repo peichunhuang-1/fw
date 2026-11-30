@@ -45,7 +45,7 @@ edges:
 `;
 
 type Rect = { x: number; y: number; width: number; height: number };
-const NODES = ".react-flow__node:not(.react-flow__node-box):not(.react-flow__node-group)";
+const NODES = ".react-flow__node:not(.react-flow__node-box):not(.react-flow__node-group):not(.react-flow__node-world)";  // the graph's own: not the robot's, in every graph
 const EDGES = ".react-flow__edge:not(.edge-lit)";  // not the copies of those in focus
 const EDGE_LINES = `${EDGES} .react-flow__edge-path`;
 const frame = (box: string) => `.box-frame[data-box="${box}"]`;
@@ -123,7 +123,7 @@ suite("graph editor", () => {
     assert.equal(await session.probe({ action: "style", selector: ".react-flow__node", property: "position" }), "absolute",
       "the stylesheet applies");
     assert.ok((await session.probe({ action: "width", selector: ".block" }) as number) > 0, "nodes have a size");
-    assert.equal(await session.probe({ action: "text", selector: ".block-type" }), "fw/Not");
+    assert.equal(await session.probe({ action: "text", selector: ".block-type-text" }), "fw/Not");
 
     // Zooming goes through d3-zoom and the viewport's transform
     const transform = () => session.probe({ action: "style", selector: ".react-flow__viewport", property: "transform" });
@@ -897,6 +897,8 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await tick("pa.yaml", "");
     await clickWhenThere(session, "#params-commit");
     await until("the result", () => text("#params-result"), (t) => t === "1 change written");
+    assert.equal(await count(session, "#params-result-close"), 0, "done alone: it goes by itself");
+    await until("gone by itself", () => count(session, "#params-result"), (n) => n === 0, 8000);
     await until("gone from the list", () => count(session, ".params-group"), (n) => n === 4);
     assert.equal(fs.readFileSync(path.join(config, "pa.yaml"), "utf8"), "a: 10  # kept\nb: 2\nc: 3\nd: 4\n");
 
@@ -905,6 +907,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await tick("pa.yaml", "stale");
     await clickWhenThere(session, "#params-commit");
     const refused = String(await until("the refusal", () => text(".params-refused")));
+    assert.equal(await count(session, "#params-result-close"), 1, "a refusal stays until its x");
     assert.ok(refused.includes("stale") && refused.includes("the file was edited meanwhile"), refused);
     await until("gains gone", () => count(session, row("pa.yaml", "gains")), (n) => n === 0);
     assert.equal(fs.readFileSync(path.join(config, "pa.yaml"), "utf8"), "a: 10  # kept\nb: 20\nc: 3\nd: 4\n");
@@ -936,8 +939,10 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await clickWhenThere(session, "#params-discard");
     await until("the last one gone", () => count(session, ".params-group"), (n) => n === 0);
     assert.equal(await text("#params-result"), "1 change discarded");
-    await session.probe({ action: "click", selector: "#params-button" });
-    await until("nothing left to show", () => count(session, "#params-button"), (n) => n === 0);
+    // Nothing unsaved: no notice that says 0, and the list it opened is closed
+    assert.equal(await count(session, "#params-button"), 0);
+    assert.equal(await count(session, "#params-list"), 0);
+    await until("nothing left to show", () => count(session, "#params-result"), (n) => n === 0, 8000);
   });
 
   test("a pending file that cannot be read says so", async () => {
@@ -1205,14 +1210,20 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     const { uri, session } = await open(TWO_BOXES);
     await until("the frames", () => count(session, ".box-frame"), (n) => n === 2);
     await until("measured", () => session.probe({ action: "rect", selector: frame("p") }) as Promise<Rect>, (r) => r.width > 100);
-    const rect = (sel: string) => session.probe({ action: "rect", selector: sel }) as Promise<Rect>;
-    const [a0, b0, c0] = await Promise.all([rect(node("a")), rect(node("b")), rect(node("c"))]);
+    // Where each node is in the graph (its transform), not on screen: the canvas may fit itself again at any time (the
+    // first manifest, its nodes measured), and with the robot node below them at another zoom, which moves every node
+    // on screen by a different amount
+    const at = async (id: string) => {
+      const m = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(String(await session.probe({ action: "attr", selector: node(id), name: "style" })));
+      return m ? { x: Number(m[1]), y: Number(m[2]) } : { x: NaN, y: NaN };
+    };
+    const [a0, b0, c0] = await Promise.all([at("a"), at("b"), at("c")]);
     await session.probe({ action: "dragBy", from: `${frame("p")} .box-threads`, dx: 40, dy: -30 });
     // Both read at once, and again until they agree: a and b need not be drawn in the same frame
-    await until("a and b moved together", () => Promise.all([rect(node("a")), rect(node("b"))]), ([a1, b1]) =>
+    await until("a and b moved together", () => Promise.all([at("a"), at("b")]), ([a1, b1]) =>
       Math.abs(a1.x - a0.x) > 5 && Math.abs((a1.x - a0.x) - (b1.x - b0.x)) < 1 && Math.abs((a1.y - a0.y) - (b1.y - b0.y)) < 1);
-    const c1 = await rect(node("c"));
-    assert.equal(c1.x, c0.x, "the other box stays");
+    const c1 = await at("c");
+    assert.deepEqual(c1, c0, "the other box stays");
     await settled();
     assert.equal(await textOf(uri), TWO_BOXES);
     const saved = await until("the layout", () => fs.existsSync(layoutOf(uri)) && JSON.parse(fs.readFileSync(layoutOf(uri), "utf8")));
@@ -1503,6 +1514,8 @@ edges:
 
   test("a port's context menu connects a URI, which then has its node", async () => {
     const { uri, session } = await open(HEAD + "      n: { algorithm: fw/Not }\nedges: []\n");
+    session.fileUris = () => [];  // the files of the project an input reads: none here, till the last part
+    session.pickUri = async () => NEW_ONE;  // an output is offered every URI of the graph (config:// is a proposal): a new one here
     await nodesReady(session, 1);
     assert.deepEqual(JSON.parse(await session.probe({ action: "attr", selector: '[data-port="n.a"]', name: "data-vscode-context" }) as string),
       { webviewSection: "port", node: "n", port: "a", side: "in", preventDefaultContextMenuItems: true });
@@ -1515,11 +1528,14 @@ edges:
     await editedTo(uri, (t) => t.includes("  - n.out -> out://logs/n.mcap\n"));
     // A URI the graph already reads from is offered to a second input; one that is written is not
     const offered: string[][] = [];
-    session.pickUri = async (_title, uris) => { offered.push(uris); return NEW_ONE; };
+    const files: string[][] = [];
+    session.fileUris = () => ["config://n.yaml", "config://sensors/cam.yaml", "state://last"];
+    session.pickUri = async (_title, uris, more = []) => { offered.push(uris); files.push(more); return NEW_ONE; };
     session.ask = async () => "not a uri";
     await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "b", side: "in" });
     await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /not a URI/.test(String(t)));
-    assert.deepEqual(offered, [["config://n.yaml"]]);
+    assert.deepEqual(offered, [["config://n.yaml"]], "an input reads no out://");
+    assert.deepEqual(files, [["config://sensors/cam.yaml", "state://last"]], "a file on no line is offered too, once");
     session.pickUri = async (_title, uris) => uris[0];
     session.ask = async () => { throw new Error("a URI that is there is not typed again"); };
     await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "b", side: "in" });
@@ -1529,6 +1545,16 @@ edges:
     await until("selected", () => count(session, ".react-flow__node.selected"), (n) => n === 1);
     await session.probe({ action: "key", key: "Delete" });
     await editedTo(uri, (t) => !t.includes("config://"));
+    // A state:// URI an output writes is offered to an input, which reads it back at the next start; after those read already (config://n.yaml went with its node)
+    session.ask = async () => "state://kept";
+    session.pickUri = async () => NEW_ONE;
+    await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "out", side: "out" });
+    await editedTo(uri, (t) => t.includes("state://kept"));  // with n.out's other line: one edge, a list of two
+    const seen: string[][] = [];
+    session.pickUri = async (_title, uris) => { seen.push(uris); return undefined; };
+    await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "a", side: "in" });
+    await until("asked", () => seen.length, (n) => n === 1);
+    assert.deepEqual(seen[0], ["state://kept"]);
   });
 
   test("Replace lists what fits first and what does not with its reason, and changes only the block's type", async () => {
@@ -1691,6 +1717,9 @@ edges:
       };
     };
     session.pickKind = async () => "algorithm";
+    // Placed where the canvas's middle was; with the robot node below the box (every graph has one), the middle may be
+    // outside it, and then the box is asked for
+    session.pickBox = async () => "main";
     const offered: string[] = [];
     session.confirmBuild = async (m) => { offered.push(m); return "Build now"; };
     const xml = path.join(root, "package.xml");

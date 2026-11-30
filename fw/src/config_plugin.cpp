@@ -274,6 +274,11 @@ BlockDescriptor make(const InputPortDesc& target, std::string& error) {
                 std::string(target.type);
         return {};
     }
+    if (target.params->hardware) {  // plan isaac-sim D10: hardware comes from the robot only
+        error = "'" + target.name + "' is hardware (FW_HARDWARE " + std::string(target.type) +
+                "): it takes only robot://<robot>/hardware, not config://";
+        return {};
+    }
     BlockDescriptor d;
     OutputPortDesc o;
     o.name = "value";

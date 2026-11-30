@@ -9,19 +9,19 @@ import type { Connection, Edge, InternalNode, Node, NodeProps } from "@xyflow/re
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { formatNs, formatRate } from "../src/live_stats";
-import type { TapState, TapSwitch } from "../src/live_stats";
-import type { Problem } from "../src/protocol";
-import { stampText } from "../src/tree_live";
-import type { KeyLive, NodeLive, TreeLive } from "../src/tree_live";
-import { KEY_IN, KEY_OUT, RESOURCE_IN, cardRows, connectProblem, inHandle, outHandle, resHandle } from "../src/tree_data";
-import { cardLines, layoutTree, nearestSlot } from "../src/tree_layout";
-import type { Slot, TreeLayout } from "../src/tree_layout";
-import type { BindTarget, BindingOption, BuiltinView, ReplayBar, ReplayOp, DataCard, DataKey, DataPort, DataResource, DataView as DataModel, FromTreeWebview, KeyOrigin, PortField, ToTreeWebview, TreeNodeView, TreePaletteItem, TreeSettings, TreeView } from "../src/tree_protocol";
-import { INPUT_MODES, POLICIES, queued } from "../src/tree_header";
+import { formatNs, formatRate } from "../shared/live_stats";
+import type { TapState, TapSwitch } from "../shared/live_stats";
+import type { Problem } from "../shared/protocol";
+import { stampText } from "../shared/tree_live";
+import type { KeyLive, NodeLive, TreeLive } from "../shared/tree_live";
+import { KEY_IN, KEY_OUT, RESOURCE_IN, cardRows, connectProblem, inHandle, outHandle, resHandle } from "../shared/tree_data";
+import { cardLines, layoutTree, nearestSlot } from "./tree_layout";
+import type { Slot, TreeLayout } from "./tree_layout";
+import type { BindTarget, BindingOption, BuiltinView, ReplayBar, ReplayOp, DataCard, DataKey, DataPort, DataResource, DataView as DataModel, FromTreeWebview, KeyOrigin, PortField, ToTreeWebview, TreeNodeView, TreePaletteItem, TreeSettings, TreeView } from "../shared/tree_protocol";
+import { INPUT_MODES, POLICIES, queued } from "../shared/tree_inputs";
 import { answerProbe } from "./test_probe";
 import { CLICK_SLOP, useClickWait } from "./click_wait";
-import { focusOf } from "../src/edge_focus";
+import { focusOf } from "./edge_focus";
 import { keepLinesOnPress, useNodePress, withFocus } from "./edge_lift";
 import { elkLayout } from "./elk_layout";
 import { OrthoEdgeView } from "./ortho_edge";
@@ -438,7 +438,23 @@ function wireOf(c: { source: string | null; sourceHandle?: string | null; target
   return null;
 }
 
+// A card's output to another card's input: the two through a key, the one the output writes or a new one of its name
+type Through = { from: { card: string; port: string }; to: { card: string; port: string } };
+function throughOf(c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }): Through | null {
+  const { source, target, sourceHandle, targetHandle } = c;
+  if (!source || !target || source === target || source.includes(":") || target.includes(":")) return null;
+  if (!sourceHandle?.startsWith("out:") || !targetHandle?.startsWith("in:")) return null;
+  return { from: { card: source, port: sourceHandle.slice(4) }, to: { card: target, port: targetHandle.slice(3) } };
+}
+
 function wireProblem(d: DataModel, c: Connection | Edge): string | null {
+  const t = throughOf(c);
+  if (t) {
+    const out = d.cards.find((x) => x.id === t.from.card)?.ports.find((p) => p.name === t.from.port);
+    const inp = d.cards.find((x) => x.id === t.to.card)?.ports.find((p) => p.name === t.to.port);
+    if (out?.key) return connectProblem(d, t.to.card, t.to.port, out.key);
+    return out?.type && inp?.type && out.type !== inp.type ? `${t.from.port} is ${out.type}, ${t.to.port} is ${inp.type}` : null;
+  }
   const w = wireOf(c);
   if (!w) return "a port connects to a key (or a resource port to a resource), not to another port";
   if (w.resource) {
@@ -556,6 +572,8 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
             setConnecting(true);
           }}
           onConnect={(c) => {
+            const t = throughOf(c);
+            if (t) return host.postMessage({ type: "connectThrough", from: { path: pathOf(t.from.card), port: t.from.port }, to: { path: pathOf(t.to.card), port: t.to.port } });
             const w = wireOf(c);
             if (w) host.postMessage({ type: "connect", path: pathOf(w.card), port: w.port, key: w.name });
           }}
@@ -590,7 +608,7 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
         >
           <Background />
           <GlassControls />
-          {hint && <Panel position="bottom-center"><div className="wire-hint" id="wire-hint">{hint}</div></Panel>}
+          {hint && <Panel position="bottom-center" className="hint-panel"><div className="wire-hint" id="wire-hint">{hint}</div></Panel>}
         </ReactFlow>
       </KeyProblemContext.Provider>
     </ProblemContext.Provider>
@@ -676,6 +694,7 @@ function AddPorts() {
     <span className="add-ports">
       <button className="tool add-input" title="A new input of this tree: its key, type and mode" onClick={() => host.postMessage({ type: "addPort", section: "inputs" })}>+ input</button>
       <button className="tool add-output" title="A new output of this tree: its key and type" onClick={() => host.postMessage({ type: "addPort", section: "outputs" })}>+ output</button>
+      <button className="tool add-blackboard" title="A key of this tree's own (blackboard:): a variable kept between ticks, with its type and init" onClick={() => host.postMessage({ type: "addPort", section: "blackboard" })}>+ blackboard</button>
     </span>
   );
 }

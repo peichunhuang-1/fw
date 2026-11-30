@@ -92,9 +92,11 @@ RemoteEndpoint connection_qos(const Model& m, std::size_t e, Mode mode = Mode::s
 }
 
 // A ROS boundary port with its graph binding and defaults applied (§4.7 §4.12)
-RosEndpoint ros_endpoint(const GraphSpec& g, const Model& m, std::size_t b, std::size_t port) {
+// subscribed: a ROS input's port, an output (unset: the block is a ROS input; a sim device bridge has both)
+RosEndpoint ros_endpoint(const GraphSpec& g, const Model& m, std::size_t b, std::size_t port,
+                         std::optional<bool> subscribed = std::nullopt) {
     const auto& d = *m.desc[b];
-    const bool in = d.kind == BlockKind::ros_input;  // a ROS input block's ports are its outputs
+    const bool in = subscribed ? *subscribed : d.kind == BlockKind::ros_input;  // a ROS input block's ports are its outputs
     RosEndpoint r;
     r.block = m.names[b];
     if (in) {
@@ -1051,7 +1053,7 @@ void check_groups(const GraphSpec& g, const Model& m, LoadReport& report) {
 
 // Devices (§4.7): only an actuator writes one, directly, from its own box, and its SAFE_STOP sends what it writes, so
 // the device is sent a stop value whenever the actuator stops
-void check_devices(const GraphSpec& g, const Model& m, LoadReport& report) {
+void check_devices(const GraphSpec& /*g: the same arguments as the other checks*/, const Model& m, LoadReport& report) {
     for (const auto& e : m.edges) {
         const auto& to = *m.desc[e.to.block];
         if (to.kind != BlockKind::device || to.inputs[e.to.port].trigger == Trigger::latest) continue;
@@ -1081,6 +1083,42 @@ void check_devices(const GraphSpec& g, const Model& m, LoadReport& report) {
     }
 }
 
+// Lockstep (plan isaac-sim D7, sim-protocol.md): a step's data is all handled before time moves on, but outside a group
+// a box's workers handle links in parallel, so a block that reads a latest input fed by another block may see it
+// before or after that block's output of the same step. A note per box: such blocks belong in a group, or the box
+// runs with workers: 1, where it must reproduce bit for bit
+void check_lockstep_order(const GraphSpec& g, const Model& m, LoadReport& report) {
+    if (g.target != Target::sim || !g.sim || g.sim->mode != SimSpec::Mode::lockstep) return;
+    std::set<std::string> grouped;
+    for (const auto& gr : g.groups) grouped.insert(gr.blocks.begin(), gr.blocks.end());
+    std::map<std::string, std::vector<std::string>> by_box;  // box -> its blocks (block.input) that may race
+    for (const auto& e : m.edges) {
+        const auto b = e.to.block;
+        if (e.from.block == b || grouped.count(m.names[b])) continue;
+        const auto& in = m.desc[b]->inputs[e.to.port];
+        if (in.trigger != Trigger::latest) continue;
+        const auto it = g.boxes.find(m.box[b]);
+        if ((it == g.boxes.end() ? BoxSpec{}.workers : it->second.workers) < 2) continue;
+        auto& list = by_box[m.box[b]];
+        const std::string ref = m.names[b] + "." + in.name;
+        if (std::find(list.begin(), list.end(), ref) == list.end()) list.push_back(ref);
+    }
+    for (const auto& [box, refs] : by_box) {
+        std::string names;
+        Where w = at_box(box);
+        for (const auto& r : refs) {
+            names += (names.empty() ? "" : ", ") + r;
+            w.ports.push_back(r);
+        }
+        report.add({Severity::info,
+                    "lockstep: box '" + box + "' reads latest input" + (refs.size() > 1 ? "s " : " ") + names +
+                        " outside a group with several workers, so within a step it may read the value before or after "
+                        "it is written, and two runs can differ; for a bit-for-bit result put " +
+                        (refs.size() > 1 ? "them" : "it") + " in a group, or give the box workers: 1",
+                    std::move(w)});
+    }
+}
+
 void check(const GraphSpec& g, const Model& m, LoadReport& report) {
     // Boxes and names (§4.3): names are segments of /fw/<box>/<block>/<port>
     for (const auto& [name, spec] : g.boxes) {
@@ -1104,13 +1142,21 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
     }
     check_groups(g, m, report);
     check_devices(g, m, report);
+    check_lockstep_order(g, m, report);
     std::set<std::string> port_names_checked;
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         const auto& blk = g.blocks[b];
         if (blk.uri.empty() && !ros_segment(blk.name))  // plugin instances are named by their URI and stay in their box
             report.error(at_block(blk.name), "block name '" + blk.name + "' is not a valid ROS name segment (letters, digits and _, starting with a letter)");
-        if (!blk.uri.empty() && m.desc[b]->check_source)  // a plugin's own check of its file (config:// decodes the YAML)
-            for (auto& e : m.desc[b]->check_source(*m.desc[b], blk.path, blk.fragment)) report.error(at_block(blk.name), std::move(e));
+        if (!blk.uri.empty() && m.desc[b]->check_source) {  // a plugin's own check of its file (config:// decodes the YAML)
+            // robot:// (plan isaac-sim D10) fills one block's port, and its errors are that block's mapping: told there
+            std::vector<std::string> fed;
+            if (blk.uri.rfind("robot://", 0) == 0)
+                for (const auto& e : m.edges)
+                    if (e.from.block == b) fed.push_back(g.blocks[e.to.block].name + "." + m.desc[e.to.block]->inputs[e.to.port].name);
+            for (auto& e : m.desc[b]->check_source(*m.desc[b], blk.path, blk.fragment))
+                report.error(fed.size() == 1 ? at_port(fed[0]) : at_block(blk.name), std::move(e));
+        }
         if (!g.boxes.empty() && !g.boxes.count(m.box[b])) {
             report.error(at_block(blk.name), "block '" + blk.name + "' is in box '" + m.box[b] + "', which is not declared" +
                                     (blk.box.empty() ? " (a block without a box is in the default box 'box')" : ""));
@@ -1130,7 +1176,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 if (!find_output(d, port))
                     report.error(at_block(blk.name), "block '" + blk.name + "': topics binds '" + port + "', which is not a port of '" +
                                             d.name + "'");
-        } else if (d.kind == BlockKind::driver && (!blk.files.empty() || !blk.ros.empty())) {
+        } else if (d.kind == BlockKind::driver && !blk.bridge && (!blk.files.empty() || !blk.ros.empty())) {
             report.error(at_block(blk.name), "block '" + blk.name + "': file and topics apply to mcap drivers");
         }
         // on_error and input_timeout (§5)
@@ -1289,7 +1335,8 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         const auto& d = *m.desc[b];
         const auto& blk = g.blocks[b];
         if (!is_boundary(d)) {
-            if (!blk.ros.empty() && !d.mcap_player && d.kind != BlockKind::driver)  // drivers: checked above
+            // drivers: checked above; a sim device bridge's topics come from its sim: (checked by expand_target)
+            if (!blk.ros.empty() && !d.mcap_player && d.kind != BlockKind::driver && !blk.bridge)
                 report.error(at_block(blk.name), "block '" + blk.name + "': topic bindings (ros) apply to ROS input / output blocks only");
             continue;
         }
@@ -1543,6 +1590,30 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             report.error(at_block(name), "block '" + name + "': SYNC_EXACT / SYNC_SLOP need sync ports");
     }
 
+    // Hardware (plan isaac-sim D10): a FW_HARDWARE port takes its values from the robot only
+    for (std::size_t b = 0; b < m.desc.size(); ++b) {
+        const auto& d = *m.desc[b];
+        if (d.kind == BlockKind::fs_plugin) continue;
+        for (std::size_t i = 0; i < d.inputs.size(); ++i) {
+            const auto& in = d.inputs[i];
+            if (!in.params || !in.params->hardware) continue;
+            const std::string ref = g.blocks[b].name + "." + in.name;
+            for (const auto& e : m.edges)
+                if (e.to.block == b && e.to.port == i && g.blocks[e.from.block].uri.rfind("robot://", 0) != 0)
+                    report.error(at_port(ref), "'" + ref + "' is hardware (FW_HARDWARE " + std::string(in.params->type) +
+                                                   "): it takes only robot://<robot>/hardware, not '" + g.blocks[e.from.block].name + "'");
+        }
+        for (const auto& [field, entry] : g.blocks[b].hardware) {
+            (void)entry;
+            bool any = false;
+            for (const auto& in : d.inputs) any = any || (in.params && in.params->hardware);
+            if (!any)
+                report.error(at_block(g.blocks[b].name), "block '" + g.blocks[b].name + "' has hardware: (" + field +
+                                                             "), and no FW_HARDWARE input to fill");
+            break;
+        }
+    }
+
     // Unconnected inputs
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
         const auto& d = *m.desc[b];
@@ -1566,7 +1637,10 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 std::string missing;
                 for (const auto& f : in.params->fields)
                     if (!f.default_text) missing += (missing.empty() ? "" : ", ") + f.key;
-                if (!missing.empty())
+                if (in.params->hardware)
+                    report.error(at_port(ref).code("unconnected"), "hardware port '" + ref + "' is not connected; its values are the "
+                                            "robot's: connect robot://<robot>/hardware");
+                else if (!missing.empty())
                     report.error(at_port(ref).code("unconnected"), "parameter port '" + ref + "' is not connected, and " + std::string(in.params->type) +
                                             " has fields without DEFAULT (" + missing + "); connect a source (config://...)");
                 continue;
@@ -1904,7 +1978,12 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
         if (!from && !to) continue;
         const auto& out = w.desc[edge.from.block]->outputs[edge.from.port];
         const std::string topic = "/fw/" + w.box[edge.from.block] + "/" + w.names[edge.from.block] + "/" + out.name;
-        const auto q = connection_qos(w, e, g.mode);
+        auto q = connection_qos(w, e, g.mode);
+        // Lockstep (sim-protocol.md): a step waits until everything sent across has arrived, so nothing may be lost
+        if (g.target == Target::sim && g.sim && g.sim->mode == SimSpec::Mode::lockstep) {
+            q.reliability = Reliability::reliable;
+            q.depth = std::max<std::size_t>(q.depth, 100);
+        }
         // The graph's link, else the run's profile (§4.3 同機快速連線)
         const Link link = w.edge_link[e] ? *w.edge_link[e] : g.profile == Profile::prod ? Link::shm : Link::ros;
         if (from && to) {
@@ -1937,6 +2016,8 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
             auto& r = m.remote_out[*slot];
             if (!q.latest && std::find(r.receivers.begin(), r.receivers.end(), w.box[edge.to.block]) == r.receivers.end())
                 r.receivers.push_back(w.box[edge.to.block]);
+            if (std::find(r.to_boxes.begin(), r.to_boxes.end(), w.box[edge.to.block]) == r.to_boxes.end())
+                r.to_boxes.push_back(w.box[edge.to.block]);
             if (link == Link::ros) {
                 r.over_ros = true;
             } else {  // one reader per subscription the receiving box would have (§4.3)
@@ -1996,6 +2077,18 @@ Model restrict(const GraphSpec& g, const Model& w, const std::string& box) {
             for (std::size_t i = 0; i < d.inputs.size(); ++i) {
                 m.ros_out_of[*local[b]][i] = m.ros_out.size();
                 m.ros_out.push_back(ros_endpoint(g, w, b, i));
+                m.ros_out_ref.push_back({*local[b], i});
+            }
+        } else if ((d.kind == BlockKind::device || d.kind == BlockKind::driver) && g.blocks[b].bridge) {
+            // A sim bridge (sim_bridge.hpp): the world's data on its outputs; a device's, what it is written, to the world
+            for (std::size_t j = 0; j < d.outputs.size(); ++j) {
+                m.ros_in_of[*local[b]][j] = m.ros_in.size();
+                m.ros_in.push_back(ros_endpoint(g, w, b, j, true));
+                m.ros_in_ref.push_back({*local[b], j});
+            }
+            for (std::size_t i = 0; i < d.inputs.size(); ++i) {
+                m.ros_out_of[*local[b]][i] = m.ros_out.size();
+                m.ros_out.push_back(ros_endpoint(g, w, b, i, false));
                 m.ros_out_ref.push_back({*local[b], i});
             }
         }

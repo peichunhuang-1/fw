@@ -547,7 +547,7 @@ TEST_CASE(a_subscriber_sees_the_boxes_their_statistics_and_their_end) {
     fw::Container c(gained());
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
     ::setenv("FW_LAUNCH_PID", "4242", 1);
-    auto link = std::make_unique<fw::AgentLink>("seen", [](const std::string&) {}, fw::BoxControl{"/g.graph.yaml", "abc123", &c});
+    auto link = std::make_unique<fw::AgentLink>("seen", [](const std::string&) {}, fw::BoxControl{"/g.graph.yaml", "abc123", &c, {}});
     ::unsetenv("FW_LAUNCH_PID");
 
     auto sub = connected();
@@ -604,7 +604,7 @@ TEST_CASE(a_subscriber_sees_the_boxes_their_statistics_and_their_end) {
 TEST_CASE(a_tap_switch_goes_through_and_a_refusal_comes_back_as_it_is) {
     fw::Container c(gained());
     CHECK(c.configure() == fw::Result::ok);
-    fw::AgentLink link("tapped", [](const std::string&) {}, fw::BoxControl{"/g.graph.yaml", "abc", &c});
+    fw::AgentLink link("tapped", [](const std::string&) {}, fw::BoxControl{"/g.graph.yaml", "abc", &c, {}});
     auto ed = connected();
     const long me = ::getpid();
     YAML::Node r;
@@ -840,7 +840,7 @@ TEST_CASE(a_stream_queue_keeps_order_and_budgets) {
     CHECK(fw::detail::with_channel(m.raw, 9).substr(5, 4) == std::string("\x09\0\0\0", 4));
     CHECK(fw::detail::take_message(part, m) && m.line == "{\"op\":\"y\"}" && part.empty() && !m.broken);
     // A length that cannot be: said, not waited for
-    for (const std::string bad : {std::string("\0\x03\0\0\0abc", 8), std::string("\0\xff\xff\xff\xff", 5)}) {
+    for (const std::string& bad : {std::string("\0\x03\0\0\0abc", 8), std::string("\0\xff\xff\xff\xff", 5)}) {
         part = bad;
         CHECK(!fw::detail::take_message(part, m) && m.broken);
     }

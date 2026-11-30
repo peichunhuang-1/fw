@@ -6,7 +6,7 @@ export default {
     await D.skip(() => waitRemote(D));
     let f = await openGraph(D, 'example.graph.yaml');
     console.log('built', await build(D, f));
-    console.log('palette has imu_sim', (await paletteItems(f)).includes('imu_sim'));
+    console.log('palette has imu_fake', (await paletteItems(f)).includes('imu_fake'));
     await palette(D, 'fw: New empty graph');
     await D.wait(2);
     console.log('asks', await quickTitle(D));
@@ -24,7 +24,7 @@ export default {
     await D.type('sense');
     await D.key('Enter');
     await D.wait(1.5);
-    await D.drag(f.locator('.palette-item[data-item="imu_sim"]'), f.locator('.box-empty'));
+    await D.drag(f.locator('.palette-item[data-item="imu_fake"]'), f.locator('.box-empty'));
     await D.wait(1.5);
     await shot(D, 's03c-a-dropped');
     await D.type('imu');   // the new block's name is being edited

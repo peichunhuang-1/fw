@@ -61,7 +61,7 @@ $\rho<1$ 時佇列穩定；$\rho>1$ 時佇列恆滿，每秒丟掉約 $\lambda-1
 
 $$n \ge \lambda\,T$$
 
-`ekf_nav` 的三個 driver 宣告了 `STREAM(n)`：imu 是 200 Hz、`STREAM(800)`，wheel 是 50 Hz、`STREAM(200)`，兩者都是 4 秒；gps 是 5 Hz、`STREAM(16)`，約 3.2 秒（[`imu_sim.cpp`](../../examples/ekf_nav/drivers/imu_sim/imu_sim.cpp)、[`wheel_sim.cpp`](../../examples/ekf_nav/drivers/wheel_sim/wheel_sim.cpp)、[`gps_sim.cpp`](../../examples/ekf_nav/drivers/gps_sim/gps_sim.cpp)）。`Ekf` 的 imu 埠另外宣告了 `MAX_WAIT(fw::unbounded)`，關閉此埠的等待時間偵測；這一路有 4 秒的緩衝可供等待。
+`ekf_nav` 的三個 driver 宣告了 `STREAM(n)`：imu 是 200 Hz、`STREAM(800)`，wheel 是 50 Hz、`STREAM(200)`，兩者都是 4 秒；gps 是 5 Hz、`STREAM(16)`，約 3.2 秒（[`imu_fake.cpp`](../../examples/ekf_nav/drivers/imu_fake/imu_fake.cpp)、[`wheel_fake.cpp`](../../examples/ekf_nav/drivers/wheel_fake/wheel_fake.cpp)、[`gps_fake.cpp`](../../examples/ekf_nav/drivers/gps_fake/gps_fake.cpp)）。`Ekf` 的 imu 埠另外宣告了 `MAX_WAIT(fw::unbounded)`，關閉此埠的等待時間偵測；這一路有 4 秒的緩衝可供等待。
 
 **`sync` 的配對。** 設各埠佇列的第一筆時間戳記為 $t_1,\dots,t_k$，這一組的**時間差**是
 
@@ -158,7 +158,7 @@ $$c=\lfloor p/r\rfloor,\qquad \text{tile}=c\gg 3=\lfloor c/8\rfloor,\qquad \text
 
 位元運算 `>> 3` 與 `& 7` 在負數上分別是向下取整與非負的餘數（二補數），所以座標跨過原點時 tile 的邊界仍是均勻的。
 
-**這個範例的規模。** 房間的牆在 ±15 m（[`lidar_sim.cpp`](../../examples/ekf_nav/drivers/lidar_sim/lidar_sim.cpp) 的 `radius + 5`），四面牆各約 20 個 tile，整張地圖約 80 個 tile、約 10 kB（推算）。整份複製也只有這麼大，因此在本範例中 COW 的效益有限。它的價值在大地圖：寫入的成本只與這一次碰到的 tile 數有關。
+**這個範例的規模。** 房間的牆在 ±15 m（[`lidar_fake.cpp`](../../examples/ekf_nav/drivers/lidar_fake/lidar_fake.cpp) 的 `radius + 5`），四面牆各約 20 個 tile，整張地圖約 80 個 tile、約 10 kB（推算）。整份複製也只有這麼大，因此在本範例中 COW 的效益有限。它的價值在大地圖：寫入的成本只與這一次碰到的 tile 數有關。
 
 **留住的 tile。** 讀取者手上的舊版本在放開之前不會被回收，所以記憶體是「目前的 tile 數」加上「被舊版本留住的 tile 數」。資源可設 `max_retained_tiles`，超過就警告（`ekf_nav` 設為 100000）。
 
@@ -180,13 +180,13 @@ $$c=\lfloor p/r\rfloor,\qquad \text{tile}=c\gg 3=\lfloor c/8\rfloor,\qquad \text
 
 $$\omega=\frac{v}{R},\quad x=R\cos\omega t,\quad y=R\sin\omega t,\quad \psi=\omega t+\frac{\pi}{2}$$
 
-四個模擬感測器皆以此真值加上雜訊：
+四個假感測器皆以此真值加上雜訊：
 
 | 感測器 | 輸出 | 雜訊 |
 |---|---|---|
 | imu | 角速度 $\omega+n$（與離心加速度 $v\omega+n$，EKF 沒有用到） | $n\sim\mathcal N(0,0.01^2)$ |
 | wheel | 線速度 $v(1+n)$ | 乘性，$n\sim\mathcal N(0,0.01^2)$ |
-| gps | $(x,y)+n$ | $n\sim\mathcal N(0,0.5^2)$（雜訊參數的 50 倍） |
+| gps | $(x,y)+n$ 在站點 `site_lat` / `site_lon` 附近的 WGS84 fix（`GpsLocal` 再換回相對於最初幾筆 fix 的公尺） | $n\sim\mathcal N(0,0.5^2)$（雜訊參數的 50 倍） |
 | lidar | 3000 條射線，到方形房間牆面的距離 $+n$ | $n\sim\mathcal N(0,0.01^2)$ |
 
 光達射線的距離是射線與牆的交點：方向 $(d_x,d_y)$ 的射線從 $(x,y)$ 出發，打到 $x=\pm W$ 的牆需要 $(\pm W-x)/d_x$，取四面牆中最近的正值，其中 $W=R+5=15\,\text{m}$。
@@ -279,7 +279,7 @@ Fallback
 | `Ekf` 預測 | 共變異數取對角，丟掉 $F$ 的非對角項 | $P^-=FPF^\top+Q$，$F$ 含航向對位置的耦合 |
 | `Ekf` 輪速更新 | 借用 $P_{xx}$ 當速度的增益，不更新 $P$ | 把 $v$ 放進狀態與共變異數，一般的卡爾曼更新 |
 | `Ekf` 修正 | 固定增益 `corr_gain`，不動 $P$ | 把匹配結果當量測，附上它的共變異數，做卡爾曼更新 |
-| `gps_sim` | 緯度、經度欄位直接放公尺座標 | 經緯度轉成局部座標 |
+| `GpsLocal` | 以最初幾筆 fix 的平均為中心的等距圓柱投影，地球取半徑 6378137 m 的球 | WGS84 橢球上的局部 ENU 座標 |
 | `scan_deskew` | 整圈掃描一個位姿，只做座標轉換 | 依各點的取樣時間內插位姿，補償掃描期間的移動 |
 | `grid_update` | 計次數，沒有射線穿過的空格更新 | 對數勝算，沿射線更新空格 |
 | `scan_match` | 只算 $\xi=0$ 的分數，修正量恆為 0 | 在 $\xi$ 附近搜尋或以梯度求最大值 |

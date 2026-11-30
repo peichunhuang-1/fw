@@ -422,7 +422,7 @@ std::string manifest_json(const ManifestInput& in, const Registry& registry) {
     j.end();
     j.key("params").arr();
     for (const auto& [name, s] : schemas) {
-        j.obj().key("type").val(name).key("groups").arr();
+        j.obj().key("type").val(name).key("hardware").val(s->hardware).key("groups").arr();
         for (const auto& g : s->groups)
             j.obj().key("name").val(g.name).key("persist").val(g.persist == Persist::ask ? "ask" : "never")
                 .key("apply_immediate").val(g.apply_immediate).end();
@@ -434,7 +434,7 @@ std::string manifest_json(const ManifestInput& in, const Registry& registry) {
             f.min ? j.val(*f.min) : j.null();
             j.key("max");
             f.max ? j.val(*f.max) : j.null();
-            j.key("desc").val(f.desc).end();
+            j.key("desc").val(f.desc).key("unit").val(f.unit).end();
         }
         j.end().end();
     }

@@ -4,7 +4,8 @@
 import ELK from "elkjs/lib/elk.bundled.js";
 import type { ElkExtendedEdge, ElkNode, ElkPort } from "elkjs/lib/elk-api";
 import type { InternalNode } from "@xyflow/react";
-import type { GraphView } from "../src/protocol";
+import { WORLD_ID } from "../shared/protocol";
+import type { GraphView } from "../shared/protocol";
 
 // What is laid out, in the order the file has it: a node by its id, or a group of them with the room its frame takes
 // A group with an id is a node edges can end on too: ports, each on its side, in the order that crosses fewest lines
@@ -16,6 +17,15 @@ export type Layout = { nodes: { id: string; x: number; y: number }[]; routes: Re
 
 const DEFAULT_SIZE = { width: 180, height: 80 };  // a node the canvas has not measured yet
 
+// The spacing, on the graph and again on each group: ELK takes a group's own, not the graph's
+const SPACING = {
+  "elk.spacing.nodeNode": "40",
+  "elk.layered.spacing.nodeNodeBetweenLayers": "90",
+  "elk.spacing.edgeNode": "16",
+  "elk.layered.spacing.edgeNodeBetweenLayers": "20",
+  "elk.spacing.edgeEdge": "10",
+  "elk.layered.spacing.edgeEdgeBetweenLayers": "10",
+};
 const OPTIONS = {
   "elk.algorithm": "layered",
   "elk.direction": "RIGHT",
@@ -26,23 +36,20 @@ const OPTIONS = {
   // File order, unless another order crosses fewer edges, as the layout before
   "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
   "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
-  "elk.spacing.nodeNode": "40",
-  "elk.layered.spacing.nodeNodeBetweenLayers": "90",
-  "elk.spacing.edgeNode": "16",
-  "elk.layered.spacing.edgeNodeBetweenLayers": "20",
-  "elk.spacing.edgeEdge": "10",
-  "elk.layered.spacing.edgeEdgeBetweenLayers": "10",
+  ...SPACING,
   "elk.padding": "[top=20,left=20,bottom=20,right=20]",
 };
 
 let elk: InstanceType<typeof ELK> | null = null;
 
-// The graph: the URIs, the boxes, then what is in none. frame: the margin round a box's frame and the height of its
-// title, so that ELK leaves room for them; an empty box's frame sits below the others, as before.
+// The graph: the URIs, the boxes, then what is in none, and the robot's node when it is drawn. frame: the margin round a
+// box's frame and the height of its title, so that ELK leaves room for them; an empty box's frame sits below the others,
+// as before. more: lines the graph's edges do not have (the bindings to the world, under the sim target).
 export function autoLayout(
   graph: GraphView,
   internal: (id: string) => InternalNode | undefined,
   frame: { margin: number; title: number },
+  more: LayoutEdge[] = [],
 ): Promise<Layout> {
   const padding = { top: frame.margin + frame.title + 12, side: frame.margin + 12 };
   const outside = (box: string | null) => box === null || !graph.boxes.includes(box);
@@ -51,8 +58,9 @@ export function autoLayout(
     ...graph.boxes.map((box) => ({ members: [...graph.resources, ...graph.blocks].filter((n) => n.box === box).map((n) => n.id), padding })),
     ...graph.resources.filter((r) => outside(r.box)).map((r) => r.id),
     ...graph.blocks.filter((b) => outside(b.box)).map((b) => b.id),
+    ...(graph.world && internal(WORLD_ID) ? [WORLD_ID] : []),
   ];
-  const edges = graph.edges.map((e) => ({ id: e.id, source: e.source, sourceHandle: e.sourcePort, target: e.target, targetHandle: e.targetPort }));
+  const edges = [...graph.edges.map((e) => ({ id: e.id, source: e.source, sourceHandle: e.sourcePort, target: e.target, targetHandle: e.targetPort })), ...more];
   return elkLayout(items, edges, internal);
 }
 
@@ -106,7 +114,7 @@ export async function elkLayout(
       });
       if (item.id !== undefined) compound.add(item.id);
       children.push({ id: `g${i}`, children: item.members.map(leaf), ports,
-        layoutOptions: { "elk.padding": `[top=${top},left=${side},bottom=${side},right=${side}]`, ...(ports.length > 0 ? { "elk.portConstraints": "FIXED_SIDE" } : {}) } });
+        layoutOptions: { ...SPACING, "elk.padding": `[top=${top},left=${side},bottom=${side},right=${side}]`, ...(ports.length > 0 ? { "elk.portConstraints": "FIXED_SIDE" } : {}) } });
     }
   });
 
@@ -143,11 +151,22 @@ export async function elkLayout(
   const routes: Layout["routes"] = {};
   for (const e of out.edges ?? []) {
     const id = edgeOf.get(e.id);
-    const s = e.sections?.[0];
-    if (id === undefined || !s || (e.sections?.length ?? 0) > 1) continue;
-    const start = { x: s.startPoint.x + (beyond.get(e.sources[0]) ?? 0), y: s.startPoint.y };
-    const end = { x: s.endPoint.x + (beyond.get(e.targets[0]) ?? 0), y: s.endPoint.y };
-    routes[id] = [start, ...(s.bendPoints ?? []), end].map((p) => [p.x - dx, p.y - dy]);
+    const sections = e.sections ?? [];
+    if (id === undefined || sections.length === 0) continue;
+    // A line between levels (out of a box, into another) comes in sections, each after the one before it
+    const byId = new Map(sections.map((x) => [x.id, x]));
+    const first = sections.find((x) => !(x.incomingSections ?? []).some((i) => byId.has(i))) ?? sections[0];
+    const points: { x: number; y: number }[] = [];
+    const seen = new Set<string>();
+    for (let x: typeof first | undefined = first; x && !seen.has(x.id); x = byId.get(x.outgoingSections?.[0] ?? "")) {
+      seen.add(x.id);
+      points.push(...(points.length === 0 ? [x.startPoint] : []), ...(x.bendPoints ?? []), x.endPoint);
+    }
+    if (seen.size !== sections.length || points.length < 2) continue;
+    points[0] = { x: points[0].x + (beyond.get(e.sources[0]) ?? 0), y: points[0].y };
+    const last = points.length - 1;
+    points[last] = { x: points[last].x + (beyond.get(e.targets[0]) ?? 0), y: points[last].y };
+    routes[id] = points.map((p) => [p.x - dx, p.y - dy]);
   }
   return { nodes, routes };
 }

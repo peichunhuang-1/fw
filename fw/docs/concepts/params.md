@@ -6,13 +6,13 @@ fw 不使用 ROS 的參數機制。參數是 `config/` 之下的 YAML 檔，經�
 
 ## 宣告參數結構
 
-參數是一個以 `FW_PARAMS` 描述的 struct。`ekf_nav` 的每個參數結構各有一個標頭檔，例如模擬感測器共用的 `SimParams`：
+參數是一個以 `FW_PARAMS` 描述的 struct。`ekf_nav` 的每個參數結構各有一個標頭檔，例如假感測器共用的 `FakeParams`：
 
-**`params/sim_params.hpp`、`params/ekf_params.hpp`**（節錄）
+**`params/fake_params.hpp`、`params/ekf_params.hpp`**（節錄）
 
 ```cpp
 namespace ekf_nav {
-struct SimParams {
+struct FakeParams {
     double rate = 0;           // no DEFAULT: the file must give it
     double radius = 10;        // the robot drives a circle of this radius
     double speed = 1;          // m/s
@@ -30,7 +30,7 @@ struct EkfParams {
 };
 }  // namespace ekf_nav
 
-FW_PARAMS(ekf_nav::SimParams,
+FW_PARAMS(ekf_nav::FakeParams,
           FIELD(rate, RANGE(0.1, 2000), DESC("samples per second")),
           FIELD(radius, DEFAULT(10.0), RANGE(1, 1000)),
           FIELD(speed, DEFAULT(1.0), RANGE(0, 10)),
@@ -110,7 +110,7 @@ driver 則在下一次呼叫 `ctx.params<T>()` 時取得新值。`ekf_nav` 的 G
 
 ```cpp
 for (;;) {
-    const auto p = ctx.params<ekf_nav::SimParams>();  // re-read every sample: hot reload
+    const auto p = ctx.params<ekf_nav::FakeParams>();  // re-read every sample: hot reload
     // ...
 }
 ```
@@ -176,3 +176,20 @@ edges:
 ```
 
 提案不會立即生效，而是和 `fw params set` 的修改一樣列在 `fw params diff` 中，標示為 `proposed by an algorithm`，經 `fw params commit` 確認後才寫入檔案並生效。只有所屬群組宣告了 `APPLY(immediate)` 時才略過確認。
+
+## 來自機器人的硬體參數
+
+機器人的硬體（輪半徑、輪距、馬達的最高轉速）不是專案的參數，而是機器人的，寫在它的 `robot.yaml`（[模擬：機器人的硬體參數](sim.md#機器人的硬體參數)）。block 用 `FW_HARDWARE` 宣告它需要哪些，名字與單位用自己的：
+
+```cpp
+struct DriveGeometry { double wheel_radius = 0; double track = 0; double max_speed = 0; };
+FW_HARDWARE(ekf_nav::DriveGeometry,
+            FIELD(wheel_radius, UNIT("m"), DESC("wheel radius")),
+            FIELD(track, UNIT("m")),
+            FIELD(max_speed, UNIT("rad/s")))
+```
+
+- 它和參數一樣是 `latest` 輸入，只能從 `robot://<robot>/hardware` 接入；`config://` 檔案不能接它。
+- 欄位不能有 `DEFAULT` 或 `RANGE`，也沒有 `GROUP`；數字欄位一定要寫 `UNIT`（`m cm mm rad deg s ms kg m/s rad/s rpm N N*m A V Hz 1`）。違反時編譯失敗。
+- 欄位是數字、數字的 list、`bool` 或 `std::string`。fw 依欄位名稱（或 block 的 `hardware:` 指定的名稱）取機器人的項目，並換算成欄位的單位。
+- 它是唯讀的：`fw params set` 與 proposal 都不會作用在它上面。

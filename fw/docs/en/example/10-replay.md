@@ -2,9 +2,11 @@
 
 # 10. Recording, playback and replay
 
-After this step, you will have viewed the recording of a run and live data with fw viewer, and run the same algorithms again with the recorded sensor data replacing the simulated sensors: once as a replay at the original speed, and once as an offline evaluation that runs to completion as fast as possible.
+After this step, you will have viewed the recording of a run and live data with fw viewer, and run the same algorithms again with the recorded sensor data replacing the fake sensors: once as a replay at the original speed, and once as an offline evaluation that runs to completion as fast as possible.
 
 The three terms differ: **playback** means viewing a recording with the viewer; **replay** means running the graph again with a recording as its sensors; **offline evaluation** is a replay that does not wait for the clock, loses no data, and ends when it is done.
+
+> A recording made before `gps_fake` wrote WGS84 degrees (its fixes are local metres, with `status.service` 0) does not replay into these graphs: `GpsLocal` refuses such a fix with an error that says so. Record it again.
 
 ## 10.1 Playing back a recording
 
@@ -39,7 +41,7 @@ For the recording format and the other `fw rec` commands, see [Recordings](../co
 
 ## 10.2 A driver that reads recordings
 
-mcap files are read by a special kind of driver that only declares ports and types. This file is written by hand; its four outputs are the same as those of the four simulated sensors:
+mcap files are read by a special kind of driver that only declares ports and types. This file is written by hand; its four outputs are the same as those of the four fake sensors:
 
 **`drivers/sense_bag/sense_bag.cpp`**
 
@@ -51,7 +53,7 @@ mcap files are read by a special kind of driver that only declares ports and typ
 
 #include "fw/ros/mcap_driver.hpp"
 
-// The same ports, types and STREAM as the four simulated sensors
+// The same ports, types and STREAM as the four fake sensors
 FW_REGISTER_MCAP_DRIVER(sense_bag,
     OUTPUTS(("imu", sensor_msgs::msg::Imu, STREAM(800)),
             ("odom", nav_msgs::msg::Odometry, STREAM(200)),
@@ -80,7 +82,7 @@ lossless: true
 The blocks need no changes; replaying only takes another graph. Copy `graphs/nav.graph.yaml` to `graphs/nav_replay.graph.yaml`, then change it:
 
 1. Add `use_sim_time: true` at the top level: the clock follows the time in the recording.
-2. Remove the whole `sense` box and its four `config://sensors/...` connections.
+2. Move `gps_local` from the `sense` box to `est` (the recording has the receiver's WGS84 fixes; `GpsLocal` still turns them into metres). Then remove the whole `sense` box and its four `config://sensors/...` connections.
 3. Add the driver that reads the recording to the `est` box, specifying the channel in the file for each port:
 
    ```yaml
@@ -94,11 +96,11 @@ The blocks need no changes; replaying only takes another graph. Copy `graphs/nav
      - config://play.yaml -> bag.params
      - bag.imu   -> ekf.imu
      - bag.odom  -> ekf.odom
-     - bag.fix   -> ekf.gps
+     - bag.fix   -> gps_local.fix
      - bag.cloud -> deskew.cloud
    ```
 
-5. A replay must not touch the live state: remove the blocks `reset` and `chaos` with their connections, the two connections of `state://last_pose`, the `input_timeout` of `ekf` and the `on_crash` of `mission`; change the `store` of `graph` to `data://graph/replay.txt` and the `out://` file name to `traj/replay-{start}.mcap`; keep only `ekf.status` and the trace of `mission` in `taps:`.
+5. A replay must not touch the live state: remove the blocks `reset` and `chaos` with their connections, the connection to `state://last_pose`, the `input_timeout` of `ekf` and the `on_crash` of `mission`; change the `store` of `graph` to `data://graph/replay.txt` and the `out://` file name to `traj/replay-{start}.mcap`; keep only `ekf.status` and the trace of `mission` in `taps:`.
 
 The finished file is [`graphs/nav_replay.graph.yaml`](../../../examples/ekf_nav/graphs/nav_replay.graph.yaml). These changes can also be made on the canvas: remove blocks, drag `sense_bag` in from the palette, and redraw the connections.
 
@@ -145,8 +147,8 @@ This graph has no entry point for the `reset` ROS service. This is deliberate: R
 
 ## What next
 
-[The next step](11-control-loop.md) turns the mission's velocity command into wheel speeds: a control loop at a fixed rate, and a block that moves hardware.
+[The next step](11-sim.md) puts the same graph on a rover in an Isaac Sim world: the sensor data comes from the world.
 
 ---
 
-Previous: [9. Options and observation](09-options.md)　Next: [11. Control loop](11-control-loop.md)
+Previous: [9. Options and observation](09-options.md)　Next: [11. In a simulated world](11-sim.md)

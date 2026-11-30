@@ -16,6 +16,8 @@
 | `mode` | | `service`（預設，常駐）或 `job`（資料結束即結束） |
 | `use_sim_time` | | 使用模擬時間；使用 mcap driver 時必須開啟 |
 | `cores` | | 目標機器的核心數，用於執行緒預算的檢查；未設定時取本機 |
+| `robots` | | 圖的機器人，兩個 target 共用：`{ 名稱: { kind, path, instance } }`。`kind`（機器人 `robot.yaml` 的 `name:`）必填；`path` 是它的資料夾或 `robot.yaml`，相對於圖檔；`instance` 是 sim target 下世界的實例。名稱、`kind` 與 `instance` 只能用 `a-z`、`0-9` 與 `_`。目前一張圖只有一台（[模擬](../concepts/sim.md#機器人與世界)） |
+| `sim` | | 模擬世界的設定：`{ mode, step_timeout }`（[模擬](../concepts/sim.md#機器人與世界)）。圖有 `sim:`，或有 block 綁定到世界時，才有 sim target。舊的 `robot` 與 `instance` 鍵是錯誤：機器人寫在 `robots:` |
 | `groups` | | 控制迴圈的 group：`{ 名稱: { period, blocks, jitter_warn, rt_priority, cpu } }`；`period`、`blocks` 必填，`jitter_warn` 預設 10%（[控制迴圈](../concepts/control-loop.md#group)） |
 
 **框（`boxes.<名稱>`）**。名稱限英數字與底線、以字母開頭，不可為 `tap`。
@@ -35,7 +37,7 @@
 | `on_crash`、`restart_backoff`、`max_restarts`、`restart_window` | `report` | [優先權與崩潰處理](../concepts/boxes-ros.md#優先權與崩潰處理) |
 | `priority` | | [優先權與崩潰處理](../concepts/boxes-ros.md#優先權與崩潰處理) |
 
-**block 實例（`blocks.<名稱>`）**。種類鍵 `algorithm`、`driver`、`device`、`ros`、`tree` 擇一，須與註冊的方式相符。
+**block 實例（`blocks.<名稱>`）**。種類鍵 `algorithm`、`driver`、`device`、`ros`、`tree` 擇一，須與註冊的方式相符；有 `targets: [sim]` 與 `sim:` 的 block 可以不寫（[模擬](../concepts/sim.md#把-block-綁到世界)）。
 
 | 鍵 | 適用 | 意義 |
 |---|---|---|
@@ -47,6 +49,10 @@
 | `watchdog` | 致動者的命令埠 | `{ 埠: 100ms }`；取代註冊的 `WATCHDOG`，`0` 關閉（[Watchdog](../concepts/device.md#watchdog)） |
 | `actuate` | device | `true`：重播（圖上有 mcap driver）或 `mode: job` 時仍開啟並驅動（[重播與 job](../concepts/device.md#重播與-job)） |
 | `period` | group 外會讀的 device | 讀取的週期，取代註冊的 `PERIOD`（[Device](../concepts/device.md#device)） |
+| `sim` | device、driver | `{ 埠: 資源 }`：sim target 下這個 block 換成 bridge，每個埠綁到機器人的一個資源；每個輸出與寫入輸入都必須綁定（[模擬](../concepts/sim.md#把-block-綁到世界)） |
+| `targets` | | `[real]` 或 `[sim]`：block 只存在於該 target；另一個 target 下它和它的連線都會拿掉 |
+| `hardware` | 有 `FW_HARDWARE` 輸入的 block | `{ 欄位: 項目 }`：結構的欄位取機器人 `robot.yaml` 的哪一個 `hardware:` 項目；沒寫的欄位取同名的項目（[機器人的硬體參數](../concepts/sim.md#機器人的硬體參數)） |
+| `robot` | 有 `sim` 或 `hardware` 的 block | block 的 `sim:` 與 `hardware:` 屬於哪台機器人（`robots:` 的名稱），為之後的多台機器人預留；目前一張圖只有一台，不必寫。寫了的話必須是 `robots:` 裡的名稱，否則是錯誤 |
 | `restart_backoff`、`max_restarts`、`restart_window` | `on_error: restart` | 意義同框的設定；`restart_backoff` 必填 |
 | `topics` | ROS 邊界、mcap driver | [ROS topic](../concepts/boxes-ros.md#ros-topic)、[重播](../concepts/recording.md#重播) |
 | `service` | ROS service | [ROS service 與 TF](../concepts/boxes-ros.md#ros-service-與-tf) |
@@ -65,7 +71,7 @@ behavior block（`tree:`）不可寫 `queue` 與 `max_wait`，佇列寫在樹檔
 
 ROS 邊界 block 與宣告了 `RESTART_PROCESS` 的 block 不可設定 `restart`。
 
-`input_timeout` 用於監看應該持續到達的輸入。`ekf_nav` 的現場圖為 EKF 的 GPS 輸入設定了 2 秒；模擬的 GPS 每兩分鐘中斷 3 秒，中斷時與恢復後分別記錄：
+`input_timeout` 用於監看應該持續到達的輸入。`ekf_nav` 的現場圖為 EKF 的 GPS 輸入設定了 2 秒；假的 GPS 每兩分鐘中斷 3 秒，中斷時與恢復後分別記錄：
 
 ```text
 [WARN] [est]: block 'ekf' reports degraded (input): no data on 'gps' for more than 2000.0 ms
@@ -92,6 +98,7 @@ edges:
   - a.out -> [b.in, c.in]               # 一個輸出接多個輸入
   - config://x.yaml -> b.params         # 參數
   - config://x.yaml#/part -> b.params   # 檔案的一部分
+  - robot://rover/hardware -> b.hw      # 機器人的硬體參數：唯讀，只接 FW_HARDWARE 的埠
   - vocab://w.txt -> b.words            # plugin 的輸出
   - map://s.bin:snapshot -> b.map       # 多輸出的 plugin
   - a.out -> out://x.mcap               # 寫入檔案

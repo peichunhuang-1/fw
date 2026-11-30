@@ -1,0 +1,98 @@
+# A control-loop group (§4.3 groups) made of these blocks, as New group… writes it (name, period, blocks): what the
+# editor's groupProblem and groupNameProblem (editor/src/group_check.ts) decide before it is written, and what fw
+# check (check_groups, src/validate.cpp) decides of the file with it. README.md says how the cases are run.
+graph: |
+  version: 1
+  ros_distro: humble
+  boxes:
+    main:
+      blocks:
+        arm: { device: ReadingDevice }
+        pid: { algorithm: Gain }
+        motor: { algorithm: Actuator }
+        tuner: { algorithm: Periodic }
+        traj: { algorithm: Periodic }
+        sink: { algorithm: Sink }
+        idle: { algorithm: Sink }
+        drv: { driver: Counter }
+        caller: { algorithm: Caller }
+        server: { algorithm: Server }
+        syncer: { algorithm: Syncer }
+        estop: { algorithm: EstopActuator }
+        alarm: { algorithm: Alarm }
+    other:
+      blocks:
+        far: { algorithm: Periodic }
+  edges:
+    - arm.joints -> pid.x
+    - tuner.y -> pid.k
+    - pid.y -> motor.cmd
+    - motor.out -> arm.cmd
+    - traj.y -> sink.x
+    - traj.y -> caller.x
+    - caller.plan -> server.plan
+    - traj.y -> syncer.a
+    - traj.y -> syncer.b
+    - traj.y -> estop.cmd
+    - alarm.alarm -> estop.estop
+cases:
+  - case: a group has blocks (the graph file's parser says so in fw check)
+    group: []
+    expect: refused
+    fw: "needs blocks: the devices and blocks it runs"
+    editor: "a group needs blocks"
+  - case: a device that reads, the algorithm it feeds and the actuator that writes it; pid.k, a latest input, comes from outside
+    group: [arm, pid, motor]
+    expect: ok
+  - case: PERIOD starts the cycle, and the trigger input comes from inside the group
+    group: [traj, sink]
+    expect: ok
+  - case: an actuator's emergency input may come from outside the group (§4.7)
+    group: [traj, estop]
+    expect: ok
+  - case: a trigger input from outside the group
+    group: [traj, pid, motor]
+    expect: refused
+    fw: "its trigger input comes from outside it"
+    editor: "outside the group: put 'arm' in it too"
+  - case: a device in a group is written by its group only
+    group: [arm, traj]
+    expect: refused
+    fw: "'arm' runs in group 'cycle', and its trigger input comes from outside it"
+    editor: "'arm.cmd' is triggered by 'motor.out', outside the group"
+  - case: nothing runs every cycle
+    group: [idle]
+    expect: refused
+    fw: "has nothing that runs every cycle"
+    editor: "nothing here runs every cycle"
+  - case: a driver runs its own loop
+    group: [traj, drv]
+    expect: refused
+    fw: "'drv' is a driver"
+    editor: "'drv' is a driver"
+  - case: CALLS keeps its own timing
+    group: [traj, caller]
+    expect: refused
+    fw: "has CALLS"
+    editor: "has CALLS"
+  - case: SERVES keeps its own timing
+    group: [traj, server]
+    expect: refused
+    fw: "has SERVES"
+    editor: "has SERVES"
+  - case: ON_SYNC keeps its own timing
+    group: [traj, syncer]
+    expect: refused
+    fw: "has ON_SYNC"
+    editor: "has ON_SYNC"
+  - case: a group runs in one box
+    group: [traj, far]
+    expect: refused
+    fw: "spans boxes"
+    editor: "a group runs in one box"
+  - case: a group's name is a segment of a ROS name
+    group: [traj, sink]
+    name: 2nd_loop
+    expect: refused
+    fw: "its name is not a valid ROS name segment"
+    editor: "letters, digits and _, starting with a letter"

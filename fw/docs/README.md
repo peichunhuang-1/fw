@@ -36,7 +36,7 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 0. [設計與數學](example/00-math-and-architecture.md)（只有說明：資料流與資料結構的設計理由、範例演算法的數學）
 1. [準備環境](example/01-setup.md)
 2. [建立專案與第一次執行](example/02-project.md)
-3. [第一個 driver：模擬 IMU](example/03-first-driver.md)
+3. [第一個 driver：假 IMU](example/03-first-driver.md)
 4. [定位：輪速、GPS 與 EKF](example/04-ekf.md)
 5. [接上 ROS：topic 與 service](example/05-ros.md)
 6. [光達與地圖：共享資源](example/06-mapping.md)
@@ -44,7 +44,8 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 8. [任務：行為樹](example/08-mission.md)
 9. [選項、tap 與執行時的觀察](example/09-options.md)
 10. [錄製、回放與重播](example/10-replay.md)
-11. [控制迴圈：輪速控制](example/11-control-loop.md)
+11. [在模擬裡跑](example/11-sim.md)
+12. [控制迴圈：輪速控制](example/12-control-loop.md)
 
 完成後的專案在 [`fw/examples/ekf_nav/`](../examples/ekf_nav/)。
 
@@ -57,6 +58,7 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 | [Driver](concepts/driver.md) | 主動讀取感測器的 block | [第一個 driver](concepts/driver.md#第一個-driver)、[DriverContext](concepts/driver.md#drivercontext)、[每筆都不能遺失的資料](concepts/driver.md#每筆都不能遺失的資料)、[資料的結束](concepts/driver.md#資料的結束) |
 | [Device 與致動者](concepts/device.md) | 實體連線的 block 與寫它的 block：安全停止、watchdog、緊急停止、重播時不開啟 | [Device](concepts/device.md#device)、[致動者](concepts/device.md#致動者)、[SAFE_STOP](concepts/device.md#safe_stop)、[Watchdog](concepts/device.md#watchdog)、[寫入與讀取](concepts/device.md#寫入與讀取)、[重播與 job](concepts/device.md#重播與-job) |
 | [控制迴圈：group](concepts/control-loop.md) | 每週期依序、固定頻率地讀回授、計算、致動，並量測抖動 | [Group](concepts/control-loop.md#group)、[抖動與超時](concepts/control-loop.md#抖動與超時)、[在編輯器裡建立](concepts/control-loop.md#在編輯器裡建立) |
+| [模擬](concepts/sim.md) | 同一張圖在機器人上與模擬的世界裡執行：sim target、把 device 與 driver 綁到世界、bridge、時間 | [機器人與世界](concepts/sim.md#機器人與世界)、[把 block 綁到世界](concepts/sim.md#把-block-綁到世界)、[bridge 做什麼](concepts/sim.md#bridge-做什麼)、[執行](concepts/sim.md#執行)、[世界重新開始時](concepts/sim.md#世界重新開始時)、[lockstep](concepts/sim.md#lockstep)、[時間](concepts/sim.md#時間) |
 | [參數](concepts/params.md) | 參數結構、參數檔、熱更新、執行中調整 | [宣告參數結構](concepts/params.md#宣告參數結構)、[把參數接到 block](concepts/params.md#把參數接到-block)、[熱更新](concepts/params.md#熱更新)、[執行中調整參數](concepts/params.md#執行中調整參數)、[分組與持久化](concepts/params.md#分組與持久化)、[由演算法提出參數](concepts/params.md#由演算法提出參數) |
 | [Algorithm：函式形式](concepts/algorithm-function.md) | 一個觸發來源的 block：註冊、參數形式、`latest`、佇列、定時、`sync`、平行運算 | [註冊](concepts/algorithm-function.md#註冊)、[參數的順序與形式](concepts/algorithm-function.md#參數的順序與形式)、[latest 埠](concepts/algorithm-function.md#latest-埠)、[佇列](concepts/algorithm-function.md#佇列)、[定時執行](concepts/algorithm-function.md#定時執行)、[sync](concepts/algorithm-function.md#sync)、[Context 與平行運算](concepts/algorithm-function.md#context-與平行運算)、[其他選項](concepts/algorithm-function.md#其他選項) |
 | [Algorithm：class 形式](concepts/algorithm-class.md) | 多個觸發來源或需要狀態的 block：`ON`、`ON_PERIOD`、生命週期回呼 | [單一處理函式](concepts/algorithm-class.md#單一處理函式)、[多個處理函式](concepts/algorithm-class.md#多個處理函式)、[處理函式的參數順序](concepts/algorithm-class.md#處理函式的參數順序)、[ON_PERIOD](concepts/algorithm-class.md#on_period)、[等待時間的偵測](concepts/algorithm-class.md#等待時間的偵測)、[生命週期回呼與資料結束](concepts/algorithm-class.md#生命週期回呼與資料結束)、[ON_SYNC 與 SYNC_TIMEOUT](concepts/algorithm-class.md#on_sync-與-sync_timeout) |
@@ -85,7 +87,7 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 | [開發工具](reference/tools.md) | `fw scaffold` 與 fw editor 的操作對照表 |
 | [除錯](reference/debugging.md) | 從哪裡著手、紀錄檔、gdb |
 | [已知限制](reference/limits.md) | 目前做不到的事 |
-| [模擬器協定](reference/sim-protocol.md) | 與模擬器之間的機器人描述、控制訊息與時間（草稿） |
+| [模擬器協定](reference/sim-protocol.md) | 與模擬器之間的機器人描述、控制訊息與時間 |
 
 ## 我想要……
 
@@ -93,12 +95,13 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 |---|---|
 | 建立一個新的 block | [範例第 3 步](example/03-first-driver.md)（driver）、[第 4 步](example/04-ekf.md)（algorithm）；指令見 [fw scaffold](reference/tools.md#fw-scaffold) |
 | 為既有的 block 加一個埠 | [範例第 6 步「讓 Ekf 接受修正」](example/06-mapping.md#64-讓-ekf-接受修正) |
-| 定義參數並在執行中調整 | [參數](concepts/params.md)、[範例第 9 步](example/09-options.md#93-執行中調整參數) |
+| 定義參數並在執行中調整 | [參數](concepts/params.md)、[範例第 9 步](example/09-options.md#94-執行中調整參數) |
 | 定義自己的資料型別或訊息 | [資料型別](concepts/types.md)、[範例第 4 步](example/04-ekf.md#42-狀態型別-ekfstate) |
 | 讓多個 block 共用一份狀態 | [共享資源](concepts/resources.md)、[範例第 6 步](example/06-mapping.md) |
 | 存放地圖或其他分塊的大型資料 | [分塊地圖：fw::TiledMap](concepts/tiled-map.md)、[範例第 6 步](example/06-mapping.md) |
-| 驅動馬達、手臂等實體 | [範例第 11 步](example/11-control-loop.md)、[Device 與致動者](concepts/device.md) |
-| 固定頻率、依序執行的控制迴圈 | [範例第 11 步](example/11-control-loop.md)、[控制迴圈：group](concepts/control-loop.md) |
+| 驅動馬達、手臂等實體 | [範例第 12 步](example/12-control-loop.md)、[Device 與致動者](concepts/device.md) |
+| 在模擬器裡跑同一張圖 | [範例第 11 步](example/11-sim.md)、[模擬](concepts/sim.md)、[模擬器協定](reference/sim-protocol.md) |
+| 固定頻率、依序執行的控制迴圈 | [範例第 12 步](example/12-control-loop.md)、[控制迴圈：group](concepts/control-loop.md) |
 | 執行耗時的運算而不阻塞其他 block | [長時間運算：鎖外計算](concepts/resources.md#長時間運算鎖外計算)、[Context 與平行運算](concepts/algorithm-function.md#context-與平行運算) |
 | 與既有的 ROS 節點通訊 | [範例第 5 步](example/05-ros.md)、[行程框與 ROS 邊界](concepts/boxes-ros.md) |
 | 把 block 分到不同的行程 | [分框](concepts/boxes-ros.md#分框) |

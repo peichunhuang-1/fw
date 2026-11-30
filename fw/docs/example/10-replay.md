@@ -2,9 +2,11 @@
 
 # 10. 錄製、回放與重播
 
-這一步完成後，將以 fw viewer 檢視過一次執行的錄製檔與即時資料，並以錄製的感測器資料取代模擬感測器，重新執行同一套演算法：一次依原速重播，一次作為離線評估以最快速度執行完畢。
+這一步完成後，將以 fw viewer 檢視過一次執行的錄製檔與即時資料，並以錄製的感測器資料取代假感測器，重新執行同一套演算法：一次依原速重播，一次作為離線評估以最快速度執行完畢。
 
 三個名詞的區別：**回放**是以 viewer 檢視錄製檔；**重播**是將錄製檔作為感測器，重新執行圖；**離線評估**是不等待時鐘、不遺失資料、執行完畢即結束的重播。
+
+> `gps_fake` 改送 WGS84 度數之前錄製的檔案（fix 是本地公尺，`status.service` 為 0）無法重播到這些圖：`GpsLocal` 會拒絕這種 fix，並以錯誤說明原因。請重新錄製。
 
 ## 10.1 回放錄製檔
 
@@ -39,7 +41,7 @@ fw rec show <session>          # 其中的檔案與 channel
 
 ## 10.2 讀取錄製檔的 driver
 
-mcap 檔由一種特別的 driver 讀取，只需宣告埠與型別。此檔案以手寫完成；它的四個輸出與四個模擬感測器的輸出相同：
+mcap 檔由一種特別的 driver 讀取，只需宣告埠與型別。此檔案以手寫完成；它的四個輸出與四個假感測器的輸出相同：
 
 **`drivers/sense_bag/sense_bag.cpp`**
 
@@ -51,7 +53,7 @@ mcap 檔由一種特別的 driver 讀取，只需宣告埠與型別。此檔案�
 
 #include "fw/ros/mcap_driver.hpp"
 
-// The same ports, types and STREAM as the four simulated sensors
+// The same ports, types and STREAM as the four fake sensors
 FW_REGISTER_MCAP_DRIVER(sense_bag,
     OUTPUTS(("imu", sensor_msgs::msg::Imu, STREAM(800)),
             ("odom", nav_msgs::msg::Odometry, STREAM(200)),
@@ -80,7 +82,7 @@ lossless: true
 block 不需要任何修改；重播只需更換一張圖。將 `graphs/nav.graph.yaml` 複製為 `graphs/nav_replay.graph.yaml`，再修改：
 
 1. 最上層加上 `use_sim_time: true`：時鐘跟隨錄製檔中的時間。
-2. 刪除整個 `sense` 框，以及它的四條 `config://sensors/...` 連線。
+2. 把 `gps_local` 從 `sense` 框移到 `est`（錄製檔裡是接收器的 WGS84 fix，仍由 `GpsLocal` 換成公尺）。然後刪除整個 `sense` 框，以及它的四條 `config://sensors/...` 連線。
 3. 在 `est` 框加入讀取錄製檔的 driver，並指定每個埠對應檔案中的哪個 channel：
 
    ```yaml
@@ -94,11 +96,11 @@ block 不需要任何修改；重播只需更換一張圖。將 `graphs/nav.grap
      - config://play.yaml -> bag.params
      - bag.imu   -> ekf.imu
      - bag.odom  -> ekf.odom
-     - bag.fix   -> ekf.gps
+     - bag.fix   -> gps_local.fix
      - bag.cloud -> deskew.cloud
    ```
 
-5. 重播不應改動現場的狀態：刪除 `reset`、`chaos` 兩個 block 與它們的連線、`state://last_pose` 的兩條連線、`ekf` 的 `input_timeout`、`mission` 的 `on_crash`；將 `graph` 的 `store` 改為 `data://graph/replay.txt`，`out://` 的檔名改為 `traj/replay-{start}.mcap`；`taps:` 只留 `ekf.status` 與 `mission` 的 trace。
+5. 重播不應改動現場的狀態：刪除 `reset`、`chaos` 兩個 block 與它們的連線、到 `state://last_pose` 的連線、`ekf` 的 `input_timeout`、`mission` 的 `on_crash`；將 `graph` 的 `store` 改為 `data://graph/replay.txt`，`out://` 的檔名改為 `traj/replay-{start}.mcap`；`taps:` 只留 `ekf.status` 與 `mission` 的 trace。
 
 完成的檔案是 [`graphs/nav_replay.graph.yaml`](../../examples/ekf_nav/graphs/nav_replay.graph.yaml)。這些修改也可以在畫布上進行：刪除 block、從面板拖入 `sense_bag`、重新拉線。
 
@@ -145,8 +147,8 @@ $ fw launch graphs/nav_eval.graph.yaml
 
 ## 接下來
 
-[下一步](11-control-loop.md)讓任務的速度命令真的轉成輪子的轉速：固定頻率的控制迴圈，以及會動到實體的 block。
+[下一步](11-sim.md)把同一張圖接到 Isaac Sim 世界裡的 rover：感測器的資料改由世界送來。
 
 ---
 
-上一步：[9. 選項與觀察](09-options.md)　下一步：[11. 控制迴圈](11-control-loop.md)
+上一步：[9. 選項與觀察](09-options.md)　下一步：[11. 在模擬裡跑](11-sim.md)

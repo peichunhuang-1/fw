@@ -61,7 +61,7 @@ With $\rho<1$ the queue is stable; with $\rho>1$ it stays full and drops about $
 
 $$n \ge \lambda\,T$$
 
-The three drivers of `ekf_nav` declare `STREAM(n)`: imu at 200 Hz with `STREAM(800)` and wheel at 50 Hz with `STREAM(200)`, both 4 seconds; gps at 5 Hz with `STREAM(16)`, about 3.2 seconds ([`imu_sim.cpp`](../../../examples/ekf_nav/drivers/imu_sim/imu_sim.cpp), [`wheel_sim.cpp`](../../../examples/ekf_nav/drivers/wheel_sim/wheel_sim.cpp), [`gps_sim.cpp`](../../../examples/ekf_nav/drivers/gps_sim/gps_sim.cpp)). The imu port of `Ekf` also declares `MAX_WAIT(fw::unbounded)`, turning off waiting-time detection for that port; this stream has a 4-second buffer to wait in.
+The three drivers of `ekf_nav` declare `STREAM(n)`: imu at 200 Hz with `STREAM(800)` and wheel at 50 Hz with `STREAM(200)`, both 4 seconds; gps at 5 Hz with `STREAM(16)`, about 3.2 seconds ([`imu_fake.cpp`](../../../examples/ekf_nav/drivers/imu_fake/imu_fake.cpp), [`wheel_fake.cpp`](../../../examples/ekf_nav/drivers/wheel_fake/wheel_fake.cpp), [`gps_fake.cpp`](../../../examples/ekf_nav/drivers/gps_fake/gps_fake.cpp)). The imu port of `Ekf` also declares `MAX_WAIT(fw::unbounded)`, turning off waiting-time detection for that port; this stream has a 4-second buffer to wait in.
 
 **`sync` matching.** Let the first timestamps in the ports' queues be $t_1,\dots,t_k$; the **time difference** of this set is
 
@@ -158,7 +158,7 @@ $$c=\lfloor p/r\rfloor,\qquad \text{tile}=c\gg 3=\lfloor c/8\rfloor,\qquad \text
 
 For negative numbers, the bit operations `>> 3` and `& 7` are floor division and a non-negative remainder respectively (two's complement), so tile boundaries stay uniform when coordinates cross the origin.
 
-**The scale of this example.** The room's walls are at ±15 m (`radius + 5` in [`lidar_sim.cpp`](../../../examples/ekf_nav/drivers/lidar_sim/lidar_sim.cpp)); each of the four walls takes about 20 tiles, so the whole map is about 80 tiles, about 10 kB (derived). A full copy is no larger than that, so in this example COW saves little. Its value lies in large maps: the cost of a write depends only on the number of tiles it touches.
+**The scale of this example.** The room's walls are at ±15 m (`radius + 5` in [`lidar_fake.cpp`](../../../examples/ekf_nav/drivers/lidar_fake/lidar_fake.cpp)); each of the four walls takes about 20 tiles, so the whole map is about 80 tiles, about 10 kB (derived). A full copy is no larger than that, so in this example COW saves little. Its value lies in large maps: the cost of a write depends only on the number of tiles it touches.
 
 **Retained tiles.** An old version a reader holds is not freed before it is released, so memory is "the current tiles" plus "the tiles retained by old versions". A resource can set `max_retained_tiles` to warn beyond a limit (`ekf_nav` sets 100000).
 
@@ -180,13 +180,13 @@ The robot drives at constant speed $v=1\,\text{m/s}$ on a circle of radius $R=10
 
 $$\omega=\frac{v}{R},\quad x=R\cos\omega t,\quad y=R\sin\omega t,\quad \psi=\omega t+\frac{\pi}{2}$$
 
-All four simulated sensors add noise to this ground truth:
+All four fake sensors add noise to this ground truth:
 
 | Sensor | Output | Noise |
 |---|---|---|
 | imu | Angular velocity $\omega+n$ (and the centripetal acceleration $v\omega+n$, which the EKF does not use) | $n\sim\mathcal N(0,0.01^2)$ |
 | wheel | Linear velocity $v(1+n)$ | Multiplicative, $n\sim\mathcal N(0,0.01^2)$ |
-| gps | $(x,y)+n$ | $n\sim\mathcal N(0,0.5^2)$ (50 times the noise parameter) |
+| gps | A WGS84 fix of $(x,y)+n$ around the site `site_lat` / `site_lon` (`GpsLocal` turns it back into metres from the first fixes) | $n\sim\mathcal N(0,0.5^2)$ (50 times the noise parameter) |
 | lidar | 3000 rays, the distance to the walls of a square room $+n$ | $n\sim\mathcal N(0,0.01^2)$ |
 
 A lidar ray's distance is the intersection of the ray with a wall: a ray in direction $(d_x,d_y)$ from $(x,y)$ reaches the wall $x=\pm W$ after $(\pm W-x)/d_x$, taking the nearest positive value of the four walls, where $W=R+5=15\,\text{m}$.
@@ -279,7 +279,7 @@ The point of `ekf_nav` is to demonstrate the framework, not the best algorithms.
 | `Ekf` prediction | A diagonal covariance, dropping the off-diagonal terms of $F$ | $P^-=FPF^\top+Q$, with $F$ including the coupling of heading into position |
 | `Ekf` wheel update | Borrows $P_{xx}$ as the velocity gain and does not update $P$ | Put $v$ in the state and covariance, with an ordinary Kalman update |
 | `Ekf` correction | A fixed gain `corr_gain`, leaving $P$ unchanged | Treat the matching result as a measurement with its covariance, with a Kalman update |
-| `gps_sim` | Puts metric coordinates directly in the latitude and longitude fields | Convert latitude and longitude into local coordinates |
+| `GpsLocal` | An equirectangular projection about the mean of the first fixes, on a sphere of radius 6378137 m | A local ENU frame on the WGS84 ellipsoid |
 | `scan_deskew` | One pose per scan, coordinate transformation only | Interpolate the pose by each point's sampling time, compensating for motion during the scan |
 | `grid_update` | Counts hits, without updating free cells traversed by rays | Log-odds, updating free cells along the rays |
 | `scan_match` | Computes only the score at $\xi=0$; the correction is always 0 | Search around $\xi$, or maximize with gradients |

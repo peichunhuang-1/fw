@@ -139,7 +139,12 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .react-flow__edge.selected .react-flow__edge-path { stroke: var(--vscode-focusBorder); }
 .react-flow__node.selected > .block,
 .react-flow__node.selected > .uri { border-color: var(--vscode-focusBorder); }
-.wire-hint { white-space: nowrap; }
+/* Why a line was refused, under the canvas: in its middle and within its sides, a long one wrapped at about 100
+   characters to a line. The panel spans the canvas, less React Flow's margin, and lets the mouse through where the
+   hint is not. */
+.react-flow__panel.bottom.center.hint-panel { left: 0; right: 0; transform: none; display: flex; justify-content: center; pointer-events: none; }
+.wire-hint { max-width: min(100%, 100ch); box-sizing: border-box; overflow-wrap: anywhere; pointer-events: auto; }
+.wire-hint #write-adapter { margin-left: 10px; font-family: var(--vscode-font-family); }
 
 /* Boxes: only the title takes the mouse, so the canvas pans through the rest */
 .react-flow__node-box { pointer-events: none !important; }
@@ -253,7 +258,7 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: calc(100% - 30px); max-height: calc(100% - 30px); pointer-events: none; }
 .side > * { pointer-events: all; }
 .toolbar {
-  position: relative; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; max-width: 60%;
+  position: relative; display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
   padding: 4px; box-sizing: border-box;
   background: var(--glass-bg);
   -webkit-backdrop-filter: var(--glass-blur);
@@ -266,7 +271,37 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .toolbar .tool { background: var(--glass-tool); border-color: transparent; border-radius: 6px; }
 .toolbar .tool:hover { background: var(--glass-tool-hover); }
 .toolbar .tool:disabled:hover { background: var(--glass-tool); }
-.toolbar > .budget, .toolbar > .run-state, .toolbar > .run-note { padding: 0 4px; }
+.toolbar-row { display: flex; flex-wrap: nowrap; justify-content: flex-end; align-items: center; gap: 4px; white-space: nowrap; }
+.toolbar-row:empty, .run-state:empty { display: none; }
+/* Under a line, what tells and does not do: notices and the budget (see Notice in main.tsx) */
+.toolbar-notices { align-self: stretch; padding-top: 4px; border-top: 1px solid var(--glass-edge); }
+.notice {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 1px 9px 1px 7px; font-size: 12px; line-height: 18px;
+  color: var(--notice-fg); background: color-mix(in srgb, var(--notice-fg) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--notice-fg) 45%, transparent); border-radius: 999px;
+  cursor: pointer;
+}
+.notice:hover { background: color-mix(in srgb, var(--notice-fg) 24%, transparent); }
+.notice::before { font-size: 10px; }
+.notice-error::before { content: "\2715"; }
+.notice-warning::before { content: "\26A0"; }
+.notice-info::before { content: "\25CF"; }
+.params-done::before { content: "\2713  "; color: var(--vscode-testing-iconPassed, inherit); }
+.notice-error { --notice-fg: var(--vscode-errorForeground); }
+.notice-warning { --notice-fg: var(--vscode-editorWarning-foreground); }
+.notice-info { --notice-fg: var(--vscode-editorInfo-foreground, var(--vscode-textLink-foreground)); }
+/* What the last Commit or Discard did: a line of text, not a notice; done alone it fades and goes */
+.params-result { align-self: stretch; max-width: 480px; font-size: 12px; }
+.params-result-head { display: flex; justify-content: flex-end; align-items: center; gap: 6px; padding: 0 4px; }
+.params-result-going { animation: outcome-going 4s ease-in forwards; }
+@keyframes outcome-going { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+.params-result-error { color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
+.params-result-close { padding: 0 4px; color: inherit; background: none; border: none; cursor: pointer; font-size: 14px; line-height: 1; }
+.params-result-close:hover { color: var(--vscode-errorForeground); }
+.toolbar-row > .budget, .toolbar-row > .run-state, .toolbar-row > .run-note { padding: 0 4px; }
+/* Run · real, Run · sim and Stop: one width, so that nothing beside them moves */
+.run-button { min-width: 6.5em; text-align: center; }
 .budget { color: var(--vscode-descriptionForeground); font-size: 12px; white-space: nowrap; }
 .budget-over { color: var(--vscode-errorForeground); font-weight: 600; }
 .tool-error { color: var(--vscode-errorForeground); }
@@ -302,7 +337,7 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .params-tag { padding: 0 4px; font-size: 11px; font-weight: 400; border: 1px solid var(--vscode-editorWidget-border); border-radius: 3px; white-space: nowrap; }
 .params-conflict { color: var(--vscode-errorForeground); border-color: var(--vscode-errorForeground); }
 .params-never, .params-elsewhere, .params-proposal { color: var(--vscode-descriptionForeground); }
-.params-done { padding: 4px 8px; }
+.params-done { color: var(--vscode-descriptionForeground); }
 .params-result .problem { cursor: default; }
 .params-result .problem:hover { background: none; }
 .crash { display: flex; gap: 10px; padding: 4px 8px; }
@@ -313,6 +348,11 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .problem:hover { background: var(--vscode-list-hoverBackground); }
 .problem-error { border-left-color: var(--vscode-errorForeground); }
 .problem-warning { border-left-color: var(--vscode-editorWarning-foreground); }
+/* A problem one click fixes (a FW_HARDWARE field to the robot's entry near its name): the button under its text */
+.problem-fix { display: block; margin-top: 4px; font-family: var(--vscode-font-family); }
+/* A FW_HARDWARE field in a block's details: its choice, then why it has no value and the entry near its name */
+.hardware-field select { max-width: 100%; }
+.hardware-field .stat-note { margin-left: 0; }
 
 .details {
   width: 300px;
@@ -455,4 +495,72 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .group-pin-out .group-pin-name { left: 8px; }
 .group-pin-add .group-pin-name { color: var(--vscode-descriptionForeground); font-weight: 600; }
 .group-pin-locked .group-pin-name { font-style: italic; }
-.react-flow__edge.edge-pin .react-flow__edge-path { stroke: var(--vscode-terminal-ansiMagenta, #bc05bc); stroke-dasharray: 4 3; }
+/* A pin's line is a line like the others: only the outline is dashed */
+/* The simulated world (plan isaac-sim D9): its node, the lines binding ports to it, the target switch */
+.world { --kind: var(--vscode-charts-green, #388a34); min-width: 190px; border-style: double; border-width: 3px; }
+.world::before {
+  content: ""; position: absolute; pointer-events: none; top: -3px; left: -3px; right: -3px; height: 5px;
+  border-radius: 4px 4px 0 0; background: var(--kind);
+}
+.world-row { justify-content: space-between; }
+.world-row .port-in { padding-left: 10px; }
+.world-actuator .port-in { color: var(--vscode-terminal-ansiBrightCyan, #29b8db); }
+.world-kind { color: var(--vscode-descriptionForeground); font-size: 11px; padding-right: 8px; }
+.world-note { padding: 4px 10px 8px; color: var(--vscode-descriptionForeground); font-size: 11px; max-width: 220px; }
+.world-unmounted { padding: 4px 10px 6px; font-size: 11px; max-width: 240px; border-left: 3px solid var(--vscode-editorWarning-foreground, var(--vscode-errorForeground)); }
+.world-robot { margin-top: 4px; font-size: 11px; }
+.world-tools { display: flex; flex-wrap: wrap; gap: 4px; }
+.world-tools .world-robot { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.world-none { border-style: dashed; }
+/* Real | Sim beside Run: the target it runs, one of two */
+.target-switch { display: inline-flex; border: 1px solid var(--vscode-editorWidget-border); border-radius: 3px; overflow: hidden; }
+.target-switch-one {
+  padding: 3px 8px; border: none; cursor: pointer;
+  color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground);
+}
+.target-switch-one + .target-switch-one { border-left: 1px solid var(--vscode-editorWidget-border); }
+.target-switch-one:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.target-switch-one.target-on { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.sim-mark {
+  margin-left: 6px; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 600; vertical-align: middle;
+  color: var(--vscode-badge-foreground); background: var(--vscode-charts-green, #388a34);
+}
+/* Not in the target shown: faint and dashed, all but its targets chip, which stays as clear as any button */
+.block.block-elsewhere { border-style: dashed; }
+.block-elsewhere .block-title, .block-elsewhere .block-type-text, .block-elsewhere .port-row, .block-elsewhere .block-running { opacity: 0.4; }
+.block-bound { border-color: var(--vscode-charts-green, #388a34); }
+.react-flow__edge.edge-sim .react-flow__edge-path,
+.react-flow__edge.lit-edge-sim .react-flow__edge-path { stroke: var(--vscode-charts-green, #388a34); stroke-dasharray: 2 4; stroke-width: 2; }
+.world-live { margin-top: 4px; font-size: 11px; color: var(--vscode-descriptionForeground); max-width: 240px; white-space: normal; }
+.world-live .tool { margin-left: 4px; }
+.world-instance { margin-top: 4px; font-size: 11px; }
+.world-mode { margin-top: 4px; font-size: 11px; }
+.world-mode .tool { margin-left: 4px; }
+.world-mode-note { margin-top: 2px; color: var(--vscode-descriptionForeground); max-width: 240px; white-space: normal; }
+.world.world-ok { --kind: var(--vscode-charts-green, #388a34); }
+.world.world-bad { --kind: var(--vscode-charts-orange, #d18616); }
+.world-topic.world-up { color: var(--vscode-charts-green, #388a34); }
+.world-topic.world-down { color: var(--vscode-errorForeground); }
+
+/* Where a block exists (plan isaac-sim D9): a small chip on its type line, a click goes to the next */
+.targets-toggle {
+  margin-left: 6px;
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--vscode-descriptionForeground);
+  background: transparent;
+  border: 1px solid var(--vscode-panel-border, #8884);
+  border-radius: 7px;
+  cursor: pointer;
+  pointer-events: all;
+}
+.targets-toggle:hover { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); }
+.targets-toggle.targets-1, .targets-toggle.targets-2 { color: var(--vscode-foreground); }
+.targets-toggle.targets-fixed { cursor: default; border-style: dotted; }
+
+/* The robot's hardware (plan isaac-sim D10): one port, its entries listed below it */
+.world-hardware { border-top: 1px solid var(--vscode-panel-border, #8884); }
+.world-hardware .port-out { position: relative; }
+.world-hardware-entry { padding: 0 8px 0 14px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.world-real { min-width: 160px; }

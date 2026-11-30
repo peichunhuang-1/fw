@@ -68,7 +68,7 @@ TEST_CASE(commit_writes_whole_groups_keeping_comments) {
     p.write("config/g.yaml", "# tuning\nkp: 1.0   # gain\nki: 0.2\ndebug: false\n");
     fw::write_pending(p.r(), "g.yaml", {entry("/kp", "2.5", "1.0", "gains"), entry("/kd", "0.05", std::nullopt, "gains"),
                                         entry("/debug", "true", "false", "debug", "", false)});
-    const auto r = fw::commit_pending(p.r(), {"", "", "gains"});
+    const auto r = fw::commit_pending(p.r(), {"", "", "gains", std::nullopt});
     CHECK(r.refused.empty() && r.written.size() == 2);
     CHECK(p.read("config/g.yaml") == "# tuning\nkp: 2.5   # gain\nki: 0.2\ndebug: false\nkd: 0.05\n");
     // the old file is in .fw/history; the PERSIST(never) entry stays pending, never written
@@ -99,9 +99,9 @@ TEST_CASE(scopes_and_discard) {
     Project p;
     p.write("config/all.yaml", "left: {kp: 1}\nright: {kp: 1}\n");
     fw::write_pending(p.r(), "all.yaml", {entry("/left/kp", "2", "1", "gains", "/left"), entry("/right/kp", "3", "1", "gains", "/right")});
-    const auto r = fw::commit_pending(p.r(), {"all.yaml", "/left", ""});
+    const auto r = fw::commit_pending(p.r(), {"all.yaml", "/left", "", std::nullopt});
     CHECK(r.written.size() == 1 && p.read("config/all.yaml") == "left: {kp: 2}\nright: {kp: 1}\n");
-    const auto gone = fw::discard_pending(p.r(), {"all.yaml", "", "gains"});
+    const auto gone = fw::discard_pending(p.r(), {"all.yaml", "", "gains", std::nullopt});
     CHECK(gone.size() == 1 && gone[0].entry.key == "/right/kp" && fw::pending_files(p.r()).empty());
 }
 

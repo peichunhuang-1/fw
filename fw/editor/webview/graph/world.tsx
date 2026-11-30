@@ -1,0 +1,179 @@
+// The robot node, under the sim target (plan isaac-sim D9, D10): the world's resources, the robot's hardware, and
+// what is missing before it can run
+import { Handle, Position, useUpdateNodeInternals } from "@xyflow/react";
+import type { NodeProps } from "@xyflow/react";
+import { useContext, useEffect } from "react";
+import { HARDWARE_HANDLE, WORLD_ID } from "../../shared/protocol";
+import type { GraphWorld } from "../../shared/protocol";
+import { host } from "./host";
+import type { WorldNode } from "./model";
+import { OverPortContext, TargetContext, WorldLiveContext } from "./contexts";
+import { modeNote } from "../sim_bind";
+
+// The world a graph with sim: runs in: the robot's sensors and actuators. A block's output is bound to a sensor by a
+// line into it, a device's written input to an actuator by a line out of it (plan isaac-sim D9).
+export function World({ id, data: { world } }: NodeProps<WorldNode>) {
+  const target = useContext(TargetContext);
+  if (world.none) return <NoRobot world={world} />;
+  if (target === "real") return <RobotHardware world={world} />;
+  return <WorldSim id={id} world={world} />;
+}
+
+// The robots root is not mounted in this container: said on the robot node, with what to do (plan isaac-sim D10)
+function Unmounted({ world }: { world: GraphWorld }) {
+  if (!world.unmounted) return null;
+  return (
+    <div id="robots-unmounted" className="world-unmounted tool-error"
+         title="Each robot is a folder of the robots root, mounted read-only in the dev container; no folder is mounted by default">
+      not mounted: {world.unmounted} is not in this container, so the robot's robot.yaml cannot be read{" "}
+      <button id="set-robots-root" className="tool world-robot" onClick={() => host.postMessage({ type: "setRobotsRoot" })}>Set robots root…</button>
+    </div>
+  );
+}
+
+// The robot of the graph and where robots come from (plan isaac-sim D10): Add robot… (Change robot… once there is one),
+// and the robots root, the host folder mounted at /robots, which a Rebuild Container changes
+function RobotTools({ world }: { world: GraphWorld }) {
+  return (
+    <div className="world-tools">
+      <button id="add-robot" className="tool world-robot" title="The robot this graph runs on: of the running world, the robots root, or a robot.yaml"
+              onClick={() => host.postMessage({ type: "addRobot" })}>{world.none ? "Add robot…" : "Change robot…"}</button>
+      <button id="robots-root" className="tool world-robot" data-root={world.rootHost ?? ""}
+              title="The host folder of the robot repositories, mounted read-only at /robots in the dev container: click to change it (then Rebuild Container)"
+              onClick={() => host.postMessage({ type: "setRobotsRoot" })}>robots root: {world.rootHost ?? "not set"}</button>
+    </div>
+  );
+}
+
+// The robot's hardware (plan isaac-sim D10): one port, the whole of it, for a FW_HARDWARE input; its entries listed
+function HardwareRows({ world }: { world: GraphWorld }) {
+  return (
+    <>
+      <Unmounted world={world} />
+      <div className="port-row world-hardware" data-hardware={world.robotName ?? ""}
+           title={world.robotName ? `robot://${world.robotName}/hardware: drag it to a block's FW_HARDWARE input` : "add the robot to robots: to use its hardware"}>
+        <span className="port port-in">hardware</span>
+        <span className="port port-out">{world.unmounted ? "not mounted" : world.hardware ? `${world.hardware.length} entr${world.hardware.length === 1 ? "y" : "ies"}` : ""}
+          <Handle type="source" position={Position.Right} id={HARDWARE_HANDLE} /></span>
+      </div>
+      {(world.hardware ?? []).map((h) => (
+        <div className="world-hardware-entry" key={h.name} data-hardware-entry={h.name} title={h.doc || h.name}>
+          {h.name} <span className="world-kind">{h.value}{h.unit && h.unit !== "1" ? ` ${h.unit}` : ""}</span>
+        </div>
+      ))}
+    </>
+  );
+}
+
+// Under the real target: the robot, with its hardware only (its sensors and actuators are the hardware itself)
+function RobotHardware({ world }: { world: GraphWorld }) {
+  const update = useUpdateNodeInternals();
+  useEffect(() => update(WORLD_ID), [world.hardware?.length, world.unmounted, update]);
+  return (
+    <div className="block world world-real" data-world={world.robot}>
+      <div className="block-head">
+        <div className="block-title"><span className="block-name">{world.robotName ?? "robot"}</span></div>
+        <div className="block-type" title={world.robot}>{world.name ?? "?"}{world.robot ? ` · ${world.robot}` : " · named only"}</div>
+        <RobotTools world={world} />
+      </div>
+      <HardwareRows world={world} />
+    </div>
+  );
+}
+
+// No robot chosen yet: the node says so, with Add robot…; the sim target has no world to run in until then
+function NoRobot({ world }: { world: GraphWorld }) {
+  return (
+    <div className="block world world-none" data-world="">
+      <div className="block-head">
+        <div className="block-title"><span className="block-name">robot</span></div>
+        <div className="block-type">no robot yet: the sim target needs one</div>
+        <RobotTools world={world} />
+      </div>
+    </div>
+  );
+}
+
+// How the world and the graph keep time (sim: mode, sim-protocol.md): realtime, or lockstep with its step timeout; and
+// what Run does to the running world when it runs the other one
+function WorldMode({ world }: { world: GraphWorld }) {
+  const { live } = useContext(WorldLiveContext);
+  const note = modeNote(world.mode, live?.found ? live.mode : null);
+  return (
+    <div className="world-mode">
+      <span className="details-key">mode</span>{" "}
+      <select id="world-mode" value={world.mode}
+              title="sim: mode. realtime: the world runs at its own pace. lockstep: each step waits until every box has handled it, so a run gives the same results each time"
+              onChange={(e) => host.postMessage({ type: "setSimMode", mode: e.target.value === "lockstep" ? "lockstep" : "realtime" })}>
+        {[...new Set(["realtime", "lockstep", world.mode])].map((m) => <option key={m} value={m}>{m}</option>)}
+      </select>
+      {world.mode === "lockstep" && (
+        <button id="step-timeout" className="tool world-robot" title="sim: step_timeout: how long a box waits for a step's data before it goes on without them"
+                onClick={() => host.postMessage({ type: "setStepTimeout" })}>step timeout: {world.stepTimeout ?? "2s"}</button>
+      )}
+      {note && <div id="world-mode-note" className="world-mode-note">{note}</div>}
+    </div>
+  );
+}
+
+function WorldSim({ id, world }: { id: string; world: GraphWorld }) {
+  const update = useUpdateNodeInternals();
+  const { live, failure, looking } = useContext(WorldLiveContext);
+  // What moves the ports below: the rows, and the head's mode row (its step timeout, its note on the world's mode)
+  const names = (world.resources ?? []).map((r) => r.name).join() + `|${world.hardware?.length ?? 0}|${world.unmounted ?? ""}` +
+    `|${world.mode}|${live?.found ? live.mode : ""}`;
+  useEffect(() => update(id), [names, id, update]);
+  const setOverPort = useContext(OverPortContext);
+  const topic = (name: string) => live?.topics.find((t) => t.resource === name);
+  const sameKind = (live?.instances ?? []).filter((i) => world.name !== null && i.robot === world.name);
+  return (
+    <div className={`block world${live ? (live.ok ? " world-ok" : " world-bad") : ""}`} data-world={world.robot}>
+      <div className="block-head">
+        <div className="block-title"><span className="block-name">{world.robotName ?? "world"}</span> <span className="sim-mark">sim</span></div>
+        <div className="block-type" title={world.robot}>{world.name ?? (world.robot || "no robot")}{world.instance ? ` · ${world.instance}` : ""}</div>
+        <RobotTools world={world} />
+        <div id="world-live" className="world-live">
+          {failure ? <span className="tool-error">{failure}</span>
+            : !live ? <span>{looking ? "looking for the running world…" : "the running world: not looked at yet"}</span>
+            : !live.found ? <span title={live.where}>no world running ({live.where})</span>
+            : <>
+                <span title={live.where}>world {live.name || "?"} · {live.mode} · {live.clocks === 0 ? "/clock not moving" : `${Math.round(live.rate)}/s · ×${live.rtf.toFixed(2)}`}</span>
+                {live.problem ? <div className="tool-error" id="world-problem">{live.problem}</div>
+                  : <div id="world-drives">drives {live.instance}</div>}
+              </>}
+          <button id="probe-world" className="tool world-robot" disabled={looking} title="Look at the running world again (fw sim world)"
+                  onClick={() => host.postMessage({ type: "probeWorld" })}>{looking ? "…" : "Look again"}</button>
+        </div>
+        {(sameKind.length > 1 || world.instance !== null) && (
+          <div className="world-instance">
+            <span className="details-key">instance</span>{" "}
+            <select id="world-instance" value={world.instance ?? ""} title="Which of the world's robots of this kind the graph drives (sim: instance:)"
+                    onChange={(e) => host.postMessage({ type: "setInstance", instance: e.target.value || null })}>
+              <option value="">the only one</option>
+              {[...new Set([...(world.instance ? [world.instance] : []), ...sameKind.map((i) => i.ns)])].map((ns) => <option key={ns} value={ns}>{ns}</option>)}
+            </select>
+          </div>
+        )}
+        <WorldMode world={world} />
+      </div>
+      <HardwareRows world={world} />
+      {world.resources === null && <div className="world-note">What the robot offers shows once fw check has read its robot.yaml</div>}
+      {(world.resources ?? []).map((r) => (
+        <div className={`port-row world-row world-${r.actuator ? "actuator" : "sensor"}`} key={r.name} data-resource={r.name}
+             title={`${r.name}: ${r.actuator ? "an actuator, written by a device's input" : "a sensor, sent by a block's output"} (${r.kind}, ${r.type})`}
+             onMouseEnter={() => setOverPort(null)}>
+          <span className="port port-in">
+            {r.actuator
+              ? <Handle type="source" position={Position.Left} id={r.name} />
+              : <Handle type="target" position={Position.Left} id={r.name} />}
+            {r.actuator ? "← " : ""}{r.name}
+            {topic(r.name) && <span className={`world-topic ${topic(r.name)!.peers > 0 ? "world-up" : "world-down"}`}
+              title={`${topic(r.name)!.topic}: ${topic(r.name)!.peers > 0 ? (r.actuator ? "the world subscribes" : "the world publishes") : (r.actuator ? "the world does not subscribe" : "the world does not publish")}`}>
+              {topic(r.name)!.peers > 0 ? " ●" : " ○"}</span>}
+          </span>
+          <span className="world-kind">{r.kind}</span>
+        </div>
+      ))}
+    </div>
+  );
+}

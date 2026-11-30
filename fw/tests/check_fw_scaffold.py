@@ -512,11 +512,116 @@ rows = {t["id"]: t["wire"] for t in listed}
 check([rows.get("deps/" + n, "-") for n in ("Hand", "Wired", "Folded", "Alias", "After")] ==
       [None, "nav_msgs/msg/OccupancyGrid", "std_msgs/msg/Header", "GridMsg", None], "the wire of a declared type: " + str(rows))
 os.remove(os.path.join(root, "types", "by_hand.hpp"))
-r = run("user", "--kind", "algorithm", "--input", "goal=deps/Goal:trigger", "--input", "params=deps::EkfParams:latest", "--root", root)
+# A robot's hardware (FW_HARDWARE, plan isaac-sim D10) is there too, by its C++ name as parameters are
+open(os.path.join(root, "params", "geometry.hpp"), "w").write(
+    '#pragma once\n#include "fw/fw.hpp"\n\nnamespace deps {\nstruct Geometry {\n    double radius = 0;\n};\n}  // namespace deps\n\n'
+    'FW_HARDWARE(deps::Geometry, FIELD(radius, UNIT("m"), DESC("the wheels\' radius")))\n')
+listed = json.loads(subprocess.run([fw, "types", "--json", "--root", root], capture_output=True, text=True, timeout=30).stdout)["types"]
+row = next((t for t in listed if t["id"] == "deps::Geometry"), {})
+check(row.get("cpp") == "deps::Geometry" and row.get("header") == "params/geometry.hpp" and row.get("group") == "deps (not built)"
+      and row.get("wire") is None, "hardware before any build: " + str(row))
+r = run("user", "--kind", "algorithm", "--input", "goal=deps/Goal:trigger", "--input", "params=deps::EkfParams:latest",
+        "--input", "hw=deps::Geometry:latest", "--root", root)
 path = os.path.join(root, "algorithms", "user", "user.cpp")
 text = open(path).read() if os.path.exists(path) else ""
-check(r.returncode == 0 and '#include "types/goal.hpp"' in text and '#include "params/ekf_params.hpp"' in text and "TODO_" not in text, r.stderr + text)
+check(r.returncode == 0 and '#include "types/goal.hpp"' in text and '#include "params/ekf_params.hpp"' in text
+      and '#include "params/geometry.hpp"' in text and "TODO_" not in text, r.stderr + text)
 ok, err = compiles(path, root)
 check(ok, "a block of the new struct and parameters compiles as it is: " + err + text)
+
+# ---- --kind adapter: a TypeAdapter between a type of the project and a .msg (plan isaac-sim D4) ----
+def ros_includes():
+    out = []
+    for prefix in os.environ.get("AMENT_PREFIX_PATH", "").split(":"):
+        d = os.path.join(prefix, "include")
+        if prefix and os.path.isdir(d):
+            out += [os.path.join(d, x) for x in sorted(os.listdir(d)) if os.path.isdir(os.path.join(d, x))]
+    return out
+
+
+root = deps_project()
+run("Goal", "--kind", "type", "--field", "x:double=0", "--field", "label:string", "--root", root)
+r = run("deps/Goal", "--kind", "adapter", "--to", "geometry_msgs/msg/Point", "--root", root)
+path = os.path.join(root, "types", "goal_ros.hpp")
+text = open(path).read() if os.path.exists(path) else ""
+check(r.returncode == 0 and "wrote " + path in r.stdout and "types/goal.hpp includes it now" in r.stdout
+      and '    #include "types/goal_ros.hpp"\n' in r.stdout
+      and '    FW_REGISTER_TYPE(deps::Goal, "deps/Goal", geometry_msgs::msg::Point)\n' in r.stdout, r.stdout + r.stderr)
+check("struct rclcpp::TypeAdapter<deps::Goal, geometry_msgs::msg::Point> {" in text and text.count("// TODO: dst from src") == 2
+      and text.count("//     double x = 0.0;") == 2 and text.count("//     std::string label;") == 2
+      and text.count("//     float64 z") == 2 and "header.stamp" not in text, "both sides' fields, in both conversions\n" + text)
+cmake, xml = both(root)
+check("find_package(geometry_msgs REQUIRED)" in cmake and "${geometry_msgs_TARGETS}" in cmake and "<depend>geometry_msgs</depend>" in xml,
+      "the package finds and links the message: " + cmake + xml)
+# The type's header includes it, after the struct, and registers the message (plan sim-usability A5): the type crosses as
+# the message, and its header compiles with the TODO bodies
+goal = os.path.join(root, "types", "goal.hpp")
+g = open(goal).read()
+check('}  // namespace deps\n\n#include "types/goal_ros.hpp"\nFW_REGISTER_TYPE(deps::Goal, "deps/Goal", geometry_msgs::msg::Point)\n' in g
+      and g.count("#include \"types/goal_ros.hpp\"") == 1, g)
+ok, err = compiles(goal, root, *ros_includes())
+check(ok, "the type with its adapter compiles as it is: " + err)
+r = run("Goal", "--kind", "adapter", "--to", "geometry_msgs/msg/Point", "--root", root)
+check(r.returncode == 1 and "crosses as geometry_msgs/msg/Point already" in r.stderr and open(goal).read() == g, r.stderr)
+# Its header without the message again (the include kept): the adapter that is there stays, and so does the header
+unregistered = g.replace(", geometry_msgs::msg::Point)", ")")
+open(goal, "w").write(unregistered)
+r = run("Goal", "--kind", "adapter", "--to", "geometry_msgs/msg/Point", "--root", root)
+check(r.returncode == 1 and "goal_ros.hpp exists; nothing was written" in r.stderr and open(goal).read() == unregistered, r.stderr)
+# Without the adapter: written again, and the include that is there is not written twice
+os.remove(path)
+r = run("Goal", "--kind", "adapter", "--to", "geometry_msgs/msg/Point", "--root", root)
+check(r.returncode == 0 and os.path.exists(path) and open(goal).read() == g, "the include once, before it: " + r.stdout + r.stderr + open(goal).read())
+
+# Two types of one header written by hand, as the tutorial's types/motors.hpp: each registration, where it is, keeps
+# what follows it; the line endings stay the file's
+motors = os.path.join(root, "types", "motors.hpp")
+open(motors, "w", newline="").write(
+    '#pragma once\r\n#include "fw/fw.hpp"\r\n\r\nnamespace deps {\r\nstruct Speeds {\r\n    double left = 0.0;\r\n    double right = 0.0;\r\n};\r\n'
+    'struct Command {\r\n    Speeds speed;\r\n    bool brake = false;\r\n};\r\n}  // namespace deps\r\n\r\n'
+    'FW_REGISTER_TYPE(deps::Speeds, "deps/Speeds")\r\nFW_REGISTER_TYPE(::deps::Command,  "deps/Command" );  // to the motors\r\n')
+r1 = run("deps/Speeds", "--kind", "adapter", "--to", "sensor_msgs/msg/JointState", "--root", root)
+r2 = run("deps/Command", "--kind", "adapter", "--to", "sensor_msgs/msg/JointState", "--root", root)
+m = open(motors, newline="").read()
+check(r1.returncode == 0 and r2.returncode == 0 and "types/motors.hpp includes it now" in r1.stdout + r2.stdout and
+      m.endswith('}  // namespace deps\r\n\r\n#include "types/speeds_ros.hpp"\r\n'
+                 'FW_REGISTER_TYPE(deps::Speeds, "deps/Speeds", sensor_msgs::msg::JointState)\r\n#include "types/command_ros.hpp"\r\n'
+                 'FW_REGISTER_TYPE(::deps::Command,  "deps/Command" , sensor_msgs::msg::JointState);  // to the motors\r\n'),
+      r1.stdout + r2.stdout + r1.stderr + r2.stderr + m)
+ok, err = compiles(motors, root, *ros_includes())
+check(ok, "both, each with its adapter, compile as they are: " + err)
+
+# A registration in another form is left as it was, and what to do is said: one that ends on another line, one written twice
+for name, form in [("Folded", 'FW_REGISTER_TYPE(deps::Folded, "deps/Folded"\n)\n'),
+                   ("Twice", '#ifdef A\nFW_REGISTER_TYPE(deps::Twice, "deps/Twice")\n#else\nFW_REGISTER_TYPE(deps::Twice, "deps/Twice")\n#endif\n')]:
+    header = os.path.join(root, "types", name.lower() + ".hpp")
+    before = '#pragma once\n#include "fw/fw.hpp"\nnamespace deps {\nstruct %s {\n    double v = 0;\n};\n}  // namespace deps\n%s' % (name, form)
+    open(header, "w").write(before)
+    r = run("deps/" + name, "--kind", "adapter", "--to", "std_msgs/msg/Float64", "--root", root)
+    check(r.returncode == 0 and "by hand, in types/%s.hpp: include it before the type's FW_REGISTER_TYPE" % name.lower() in r.stdout
+          and '    #include "types/%s_ros.hpp"\n' % name.lower() in r.stdout and open(header).read() == before, name + ": " + r.stdout + r.stderr)
+r = run("Goal", "--kind", "adapter", "--to", "geometry_msgs/Point", "--root", root)
+check(r.returncode == 1 and "crosses as geometry_msgs/msg/Point already" in r.stderr, r.stderr)
+r = run("deps::Goal", "--kind", "adapter", "--to", "geometry_msgs/msg/Pose", "--root", root)
+check(r.returncode == 1 and "a type has one .msg form" in r.stderr, r.stderr)
+for args, said in [(["Nope", "--to", "geometry_msgs/msg/Point"], "the project has no type deps/Nope"),
+                   (["Goal", "--to", "Point"], "is written as <package>/msg/<Name>"),
+                   (["Goal", "--to", "no_such_pkg/msg/Thing"], "no prefix of AMENT_PREFIX_PATH has no_such_pkg/msg/Thing"),
+                   (["Goal"], "takes the type and the message"),
+                   (["fw/Image", "--to", "sensor_msgs/msg/Image"], "is not a type of this project's types/")]:
+    r = run(*args[:1], "--kind", "adapter", *args[1:], "--root", root)
+    check(r.returncode == 1 and said in r.stderr, "%s: %s" % (args, r.stderr))
+
+# A new type with its adapter: one header, the message's header noted
+r = run("Odo", "--kind", "type", "--field", "v:double", "--to", "nav_msgs/msg/Odometry", "--root", root)
+path = os.path.join(root, "types", "odo.hpp")
+text = open(path).read() if os.path.exists(path) else ""
+check(r.returncode == 0 and "its type is deps/Odo, crossing as nav_msgs/msg/Odometry" in r.stdout, r.stdout + r.stderr)
+check('FW_REGISTER_TYPE(deps::Odo, "deps/Odo", nav_msgs::msg::Odometry)' in text and "struct rclcpp::TypeAdapter<deps::Odo, nav_msgs::msg::Odometry>" in text
+      and "//     std_msgs/Header header   (leave header.stamp: fw writes it)" in text and "//     double v;" in text, text)
+ok, err = compiles(path, root, *ros_includes())
+check(ok, "a new type with its adapter compiles as it is: " + err)
+r = run("P", "--kind", "params", "--to", "nav_msgs/msg/Odometry", "--root", root)
+check(r.returncode == 1 and "--to is a type's" in r.stderr, r.stderr)
 
 sys.exit(1 if failures else 0)

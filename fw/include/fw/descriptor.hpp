@@ -204,6 +204,8 @@ enum class RosStamp {
     header,             // header.stamp; a zero stamp is dropped and counted (default for types with a header)
     header_or_receive,  // header.stamp; a zero stamp is replaced by the ROS clock on receipt
     receive,            // the ROS clock on receipt (the only choice for types without a header)
+    world,              // the sim target's bridges: header.stamp as the world wrote it; 0 is a time like any other (the
+                        // world's time starts at 0, and again at a reset). Not written in a graph
     // ROS output ports
     envelope,  // the envelope stamp is written to header.stamp (default for types with a header)
     message,   // header.stamp as the handler wrote it

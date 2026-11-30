@@ -6,7 +6,7 @@
 
 ![第 7 步新增的部分：kfr、pg、opt、tfm、tf 與共享資源 graph，以及它們連到的 ekf](../img/ui-canvas-stage7.png)
 
-圖是編輯器的畫布，只畫這一步新增的 block 與它們連到的 `ekf`；`ekf.last` 與 `state://`、`out://` 的連線在 [7.5](#75-放上圖) 才加入，圖中省略。`ekf.state` 同時送給 `kfr` 與 `tfm`。`pg` 與 `opt` 之間有兩條方向相反的連線（`pg.problem` → `opt.problem`、`opt.result` → `pg.result`），即圖中交叉的兩條線，這構成一個環。`graph` 是共享資源，在 7.5 設定存到 `data://`；`tfm.tf` 經 `tf` 發布為 `/tf`。
+圖是編輯器的畫布，只畫這一步新增的 block 與它們連到的 `ekf`；`ekf.pose` 與 `state://`、`out://` 的連線在 [7.5](#75-放上圖) 才加入，圖中省略。`ekf.state` 同時送給 `kfr` 與 `tfm`。`pg` 與 `opt` 之間有兩條方向相反的連線（`pg.problem` → `opt.problem`、`opt.result` → `pg.result`），即圖中交叉的兩條線，這構成一個環。`graph` 是共享資源，在 7.5 設定存到 `data://`；`tfm.tf` 經 `tf` 發布為 `/tf`。
 
 ## 7.1 型別與參數
 
@@ -92,25 +92,15 @@ fw scaffold tf_maker --kind algorithm --input state=ekf_nav/EkfState:trigger --o
 FW_REGISTER_TF_OUTPUT(nav_tf, INPUTS(("base", geometry_msgs::msg::TransformStamped, trigger)));
 ```
 
-## 7.4 讓 Ekf 記得上一次的位置
+## 7.4 Ekf 最後的位置與資料結束
 
-`state://` 是一種跨執行保留一筆資料的檔案：最後寫入的一筆可在下一次啟動時讀回。讓 EKF 在啟動時讀取它，並在資料結束時印出統計。在 `algorithms/Ekf/Ekf.cpp`：
+`state://` 是一種跨執行保留一筆資料的檔案：最後寫入的一筆在下一次啟動時還在。EKF 把它的位置寫進去，所以專案裡總有機器人停止時的位置（工具或人都可以讀）。它不會讀回來：EKF 每次啟動都從本地座標的原點出發，再由 GPS 拉到機器人實際的位置。本地座標本身在兩次執行之間不變，因為它的原點是 `GpsLocal` 存在 `state://gps_origin` 的那一個（第 4 步）。資料結束時，它印出統計。在 `algorithms/Ekf/Ekf.cpp`：
 
 ```cpp
 #include <cstdio>                            // with the other includes
 ```
 
 ```cpp
-    // replaces on_configure
-    void on_configure(fw::Optional<const PoseWithCovarianceStamped&> last) {
-        if (last) {  // state:// from the previous run
-            s_.x = last->pose.pose.position.x;
-            s_.y = last->pose.pose.position.y;
-        } else {
-            s_.x = 10;  // where the simulated robot starts
-        }
-        s_.yaw = M_PI / 2;
-    }
     // End of data (replay): the final counts, so an evaluation can compare them with the bag
     void on_eos(EkfStatus& status) {
         ekf_nav::EkfState st;
@@ -123,13 +113,13 @@ FW_REGISTER_TF_OUTPUT(nav_tf, INPUTS(("base", geometry_msgs::msg::TransformStamp
     }
 ```
 
-註冊改為（新增 `last` 輸入、`ON_CONFIGURE` 的 `USES`，以及 `ON_EOS`）：
+註冊改為（新增 `ON_EOS`）：
 
 ```cpp
 FW_REGISTER_ALGORITHM_CLASS(Ekf,
-    INPUTS(("params", ekf_nav::EkfParams, latest), ("last", PoseWithCovarianceStamped, latest)),
+    INPUTS(("params", ekf_nav::EkfParams, latest)),
     OUTPUTS(("state", ekf_nav::EkfState), ("pose", PoseWithCovarianceStamped), ("status", EkfStatus)),
-    ON_CONFIGURE(&Ekf::on_configure, USES("last")),
+    ON_ACTIVATE(&Ekf::on_activate),
     ON(("imu", sensor_msgs::msg::Imu, trigger), &Ekf::on_imu, USES("params"), MAX_WAIT(fw::unbounded)),
     ON(("odom", nav_msgs::msg::Odometry, trigger), &Ekf::on_odom, USES("params")),
     ON(("gps", sensor_msgs::msg::NavSatFix, trigger, QUEUE(16, drop_oldest)), &Ekf::on_gps, USES("params")),
@@ -149,7 +139,7 @@ FW_REGISTER_ALGORITHM_CLASS(Ekf,
 2. 把面板 `resource` 一組的 `ekf_nav/PoseGraph` 拖進 `est`，改名 `graph`，拉到 `pg.graph`。
 3. `kfr.params` 接上 `config://keyframe.yaml`。`pg.params` 要接同一個檔案：在它上面選 **Connect a URI...**，清單會列出圖上已有的 URI，選 `config://keyframe.yaml`，連線即接到畫布上既有的節點。
 4. 拉線：`ekf.state` → `kfr.state` 與 `tfm.state`、`kfr.kf` → `pg.kf`、`pg.problem` → `opt.problem`、`opt.result` → `pg.result`、`tfm.tf` → `tf.base`。
-5. **檔案。** 在 `ekf.last` 上選 **Connect a URI...**，輸入 `state://last_pose`。在輸出 `ekf.pose` 上以同樣的方式接上 `state://last_pose`（寫入）與 `out://traj/live-{start}.mcap`。
+5. **檔案。** 把輸出 `ekf.pose` 接到 `state://last_pose` 與 `out://traj/live-{start}.mcap`（在輸出上選 **Connect a URI...**：寫入）。
 
 `out://` 對應專案的 `out/` 資料夾，檔名中的 `{start}` 會換成啟動的時間；任何 `.msg` 型別的輸出接到 `.mcap` 檔即會被記錄。這些前綴見[檔案與 URI](../concepts/files.md)。
 
@@ -170,7 +160,6 @@ boxes:
       tf: { ros: nav_tf }
 edges:
   - config://keyframe.yaml -> [kfr.params, pg.params]
-  - state://last_pose -> ekf.last
   - ekf.state -> [deskew.pose, kfr.state, tfm.state]
   - ekf.pose -> [ros.pose, state://last_pose, out://traj/live-{start}.mcap]
   - graph -> pg.graph
@@ -180,19 +169,19 @@ edges:
   - tfm.tf -> tf.base
 ```
 
-`graph` 那一行的 `store:` 等選項在文字模式補上：資源在啟動時從 `data://graph/graph.txt` 載入、停止時存回，檔案不存在時建立，開啟前留備份並保留最近 3 份。
+`graph` 那一行的 `store:` 等選項在詳情面板設定：點選 `graph`，`store` 旁按 **Change…** 輸入 `data://graph/graph.txt`，`create_if_missing` 選 `true`，`backup_on_open` 選 `true`（接著問保留幾份，輸入 `3`，即 `keep`）。意思是：資源在啟動時從 `data://graph/graph.txt` 載入、停止時存回，檔案不存在時建立，開啟前留備份並保留最近 3 份。
 
 此處又有一個環（`pg.problem` → `opt` → `pg.result`）。它成立的理由與上一步不同：`on_result` 沒有 `EMITS`，因此環止於該處。
 
 ## 確認
 
-工具列此時出現 `1 warning`：`'ekf' (Ekf): ON_EOS is never called ...`。這是預期的，原因在[第 9 步](09-options.md#92-執行與統計)說明，不影響執行。
+工具列此時出現 `1 warning`：`'ekf' (Ekf): ON_EOS is never called ...`。這是預期的，原因在[第 9 步](09-options.md#93-執行與統計)說明，不影響執行。
 
 按 **Run**，執行一分鐘左右再 **Stop**。
 
 - `ros2 topic echo /tf` 有 `map` → `base_link` 的轉換。
 - 停止後，專案下出現 `data/graph/graph.txt`、`state/last_pose` 與 `out/traj/live-<時間>.mcap`。
-- 再執行一次：EKF 從上一次停止的位置開始，而不是 `(10, 0)`。
+- 再執行一次：EKF 從本地座標的原點重新開始，再由 GPS 拉回機器人的位置；`state/last_pose` 仍是上一次停止的位置，`state/gps_origin` 是 GPS 找到的原點。
 
 ## 延伸閱讀
 

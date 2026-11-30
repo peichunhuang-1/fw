@@ -55,7 +55,8 @@ export class GraphRun {
     return this.child !== null;
   }
 
-  start(env: NodeJS.ProcessEnv) {
+  // args: after the graph, e.g. --target sim
+  start(env: NodeJS.ProcessEnv, args: string[] = []) {
     this.exit = null;
     this.failure = null;
     this.stopping = false;
@@ -68,7 +69,7 @@ export class GraphRun {
       this.failure = `could not write ${this.logFile}: ${(e as Error).message}`;
       return this.changed();
     }
-    const child = spawn("fw", ["launch", this.file], { cwd: path.dirname(this.file), env, detached: true, stdio: ["ignore", fd, fd] });
+    const child = spawn("fw", ["launch", this.file, ...args], { cwd: path.dirname(this.file), env, detached: true, stdio: ["ignore", fd, fd] });
     fs.closeSync(fd);
     child.once("error", (e: NodeJS.ErrnoException) => {
       this.child = null;

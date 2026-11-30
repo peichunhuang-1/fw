@@ -2,15 +2,7 @@
 // (S5-7); fw_agent is not started from here: without it there is no running graph to watch. No VS Code here.
 import { EventEmitter } from "node:events";
 import * as net from "node:net";
-import * as os from "node:os";
-import * as path from "node:path";
-
-// The same place as agent_socket_path in fw/src/agent.cpp (and the editor's agent_client.ts)
-export function agentSocketPath(env: NodeJS.ProcessEnv = process.env): string {
-  const uid = os.userInfo().uid;
-  const dir = env.XDG_RUNTIME_DIR ? path.join(env.XDG_RUNTIME_DIR, "fw") : `/tmp/fw-${uid}`;
-  return path.join(dir, "agent.sock");
-}
+import { agentSocketPath } from "../../../shared/agent_socket";
 
 export type StreamKind = "output" | "trace" | "key" | "resource";
 

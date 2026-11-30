@@ -103,8 +103,54 @@ struct QosOverride {
 enum class Link { ros, shm };
 // The run's profile (§4.3 同機快速連線): the transport of cross-box connections without a link of their own
 enum class Profile { dev, prod };
+// The run's target (sim-protocol.md): real hardware, or a simulated world, where the blocks that touch hardware
+// (devices, drivers) are replaced by bridges to the world
+enum class Target { real, sim };
 const char* to_string(Link l);
 const char* to_string(Profile p);
+const char* to_string(Target t);
+
+// A robot's hardware parameters (plan isaac-sim D10): robot.yaml's hardware:, by the names its author chose, as
+// written (not converted). A number is kept as a double whatever YAML made of it (340 or 0.34).
+struct HardwareEntry {
+    enum class Kind { number, numbers, boolean, string };
+    Kind kind = Kind::number;
+    std::vector<double> numbers;  // number: one; numbers: the list
+    bool boolean = false;
+    std::string string;
+    std::string unit;  // numbers only (one for a whole list); empty otherwise
+    std::string doc;
+    bool operator==(const HardwareEntry& o) const {
+        return kind == o.kind && numbers == o.numbers && boolean == o.boolean && string == o.string && unit == o.unit;
+    }
+    bool operator!=(const HardwareEntry& o) const { return !(*this == o); }
+};
+using Hardware = std::map<std::string, HardwareEntry>;
+
+// What a robot offers a graph (sim-protocol.md): its robot.yaml (fw_robot: 1), or the world's description of one of
+// its instances
+struct RobotDescription {
+    // A sensor, actuator or ground truth of the robot, by the name a block's sim: binds a port to
+    struct Resource {
+        std::string kind;        // the robot.yaml kind (imu, camera, ..., joint_velocity, custom); "truth"
+        std::string type;        // its message type, e.g. sensor_msgs/msg/Imu
+        std::string topic;       // relative to the instance's namespace: imu, wheels/cmd, truth/base_link
+        bool actuator = false;   // written by fw (a command), else read
+    };
+    std::string name;  // robot.yaml's name: the robot's kind (is_robot_name)
+    // Sensors (<name>; cameras and depth also <name>/camera_info), actuators (<name>) and truth/<link>
+    std::map<std::string, Resource> resources;
+    Hardware hardware;  // robot.yaml's hardware: (D10)
+};
+
+// The world a graph connects to under the sim target (the graph file's sim:, sim-protocol.md): its settings only.
+// The robot it drives is GraphSpec::sim_robot(), from the graph's robots:.
+struct SimSpec {
+    enum class Mode { realtime, lockstep };
+    Mode mode = Mode::realtime;
+    // lockstep: how long a box waits for a step's data before it goes on without it (and reports it lost)
+    Duration step_timeout = std::chrono::seconds(2);
+};
 
 inline constexpr const char* kDefaultBox = "box";
 
@@ -204,7 +250,31 @@ struct GraphSpec {
         std::shared_ptr<const TreeSpec> tree;
         std::shared_ptr<const BlockDescriptor> behavior;
         std::shared_ptr<const internal::TreePlan> plan;
+        // The sim target (sim-protocol.md): port -> the world resource it is bound to (a key of its robot's resources).
+        // Under the sim target a block with bindings is replaced by a bridge with its ports, made when the container
+        // is created (bridge); under the real target they are not used.
+        std::map<std::string, std::string> sim;
+        std::vector<Target> targets;  // the targets it exists in; empty: all
+        std::shared_ptr<const BlockDescriptor> bridge;
+        // Its FW_HARDWARE fields under another name on the robot (plan isaac-sim D10): field -> robot.yaml hardware
+        // entry. A field it does not name takes the entry of its own name.
+        std::map<std::string, std::string> hardware;
+        std::string robot;  // the robot (GraphSpec::robots) its sim: and hardware belong to; empty: the only one
     };
+    // A robot the graph runs on (plan isaac-sim D10, the graph file's robots:), the same under both targets
+    struct Robot {
+        std::string name;      // the graph's name for it: robot://<name>/hardware
+        std::string kind;      // robot.yaml's name:
+        std::string file;      // its robot.yaml, absolute; empty when the graph names it only (robots: r: { kind: rover })
+        std::string instance;  // the world's instance (and namespace) under the sim target; empty: the only one
+        // What it offers. described: known before the world is, from its robot.yaml (read with the graph). Named
+        // only (or a robot.yaml with errors), they come from the world's description of the instance when a box
+        // connects (check_world), and fw check leaves its bindings to that.
+        bool described = false;
+        std::map<std::string, RobotDescription::Resource> resources;
+        Hardware hardware;  // robot.yaml's hardware: (D10); named only: what the world sent, when a box connects
+    };
+    std::vector<Robot> robots;  // phase 1: at most one (several: "multi-robot is not supported yet")
     struct Edge {
         // "block.output", a URI ("config://cam.yaml", "map://site.db:snapshot", §4.8), or a resource of the box
         // ("atlas", to a resource port: atlas -> tracking.atlas, §4.4)
@@ -236,6 +306,15 @@ struct GraphSpec {
     bool use_sim_time = false;  // the graph's use_sim_time (an mcap driver requires it, §4.7)
     // The run's profile (fw_container --profile, §4.3 同機快速連線); not part of the graph file
     Profile profile = Profile::dev;
+    // The run's target (fw_container --target, sim-protocol.md); not part of the graph file. Blocks whose targets
+    // leave it out are removed, with their connections, when the container is created.
+    Target target = Target::real;
+    // The world's settings (the graph file's sim:); set when the graph has a sim target: sim:, or a block bound to
+    // the world
+    std::optional<SimSpec> sim;
+    // The robot the sim target drives (phase 1: the graph's only robot); null when the graph names none
+    Robot* sim_robot() { return robots.empty() ? nullptr : &robots.front(); }
+    const Robot* sim_robot() const { return robots.empty() ? nullptr : &robots.front(); }
     // Cores of the target machine, for the thread budget check (§4.3; the graph file's cores). Unset: this machine's
     std::optional<std::size_t> cores;
     // The project root (§5): URIs name files under it (x://a.yaml -> <root>/x/a.yaml, §4.8). The graph file's
@@ -267,7 +346,12 @@ struct GraphSpec {
         throw std::out_of_range("fw: no block instance '" + name + "' in the graph");
     }
     GraphSpec& connect(std::string from, std::string to, std::optional<QosOverride> qos = {}) {
-        edges.push_back({std::move(from), std::move(to), qos, std::nullopt});
+        // By field name: Edge's optional fields are added in the middle as it grows (queue came before link)
+        Edge e;
+        e.from = std::move(from);
+        e.to = std::move(to);
+        e.qos = qos;
+        edges.push_back(std::move(e));
         return *this;
     }
     GraphSpec& tap(std::string output, bool record, bool publish) {
@@ -525,6 +609,7 @@ struct RosInStats {
     std::uint64_t malformed = 0;         // could not be deserialized
     std::uint64_t qos_incompatible = 0;  // a publisher's QoS is incompatible with the subscription
     std::uint64_t dropped = 0;           // given up while waiting for a worker: the ingress lane was full (§8)
+    std::uint64_t old_epoch = 0;         // the sim target: the world's data from before a reset, arriving after it
 };
 
 struct RosOutStats {
@@ -687,7 +772,7 @@ enum class Result {
 // Result of Container::push (M2): the cross-box receiver counts rejections by reason
 // ended: a cross-box input that already ended (§4.3 EOS: its sender's last message arrived, or eos_timeout
 // passed without it) turns away what comes after, until the next activate
-enum class PushResult { accepted, not_active, no_such_port, type_mismatch, zero_stamp, ended };
+enum class PushResult { accepted, not_active, no_such_port, type_mismatch, zero_stamp, ended, old_epoch };
 
 const char* to_string(PushResult r);
 
@@ -707,8 +792,9 @@ struct RemoteEndpoint {
     // RemoteOut only: a connection feeds a trigger / sync input. Only then is a never-ending source behind it a
     // trigger source of its box (§4.3 EOS), as for connections inside the box
     bool feeds_trigger = false;
-    // RemoteOut only: the boxes those trigger / sync connections go to
+    // RemoteOut only: the boxes those trigger / sync connections go to; and every box a connection goes to
     std::vector<std::string> receivers;
+    std::vector<std::string> to_boxes;
     // RemoteIn: how this subscription's messages come. RemoteOut: ros when some connection goes over DDS (a
     // publisher), shm_readers the ring's readers ("<box>#latest" / "<box>#stream", one per subscription a box
     // would have, §4.3); an output can have both
@@ -840,6 +926,10 @@ public:
     // Lifecycle transitions (§5)
     Result configure();
     Result activate();
+    // The sim target (plan isaac-sim D6): the world started over after a reset. The next activate drops the world's
+    // data from before it that is still on its way: stamped at or after the time the box stopped, until the first
+    // message stamped earlier (the new epoch's) on each ROS input
+    void world_started_over();
     Result deactivate();
     Result cleanup();
     Result shutdown();
@@ -880,6 +970,18 @@ public:
     std::shared_ptr<const TapRecording> tap_recording() const;
     // The ROS clock moved (simulated time: every /clock), so PERIOD is evaluated again (§4.3)
     void clock_changed();
+    // Lockstep (sim-protocol.md): with the ROS clock at t, whether everything due at or before t has run (PERIOD
+    // ticks, group cycles) and the box is idle (its work and its tap queue empty). False while not active.
+    bool settled(Time t);
+    // When something of the box is next due on the ROS clock: a PERIOD tick, a tree's deadline, a group cycle, a
+    // watchdog or an input_timeout; empty when nothing is
+    std::optional<Time> next_due();
+    // What crossed the box's boundary since configure, per index of ros_inputs(), ros_outputs(), remote_inputs()
+    // and remote_outputs(): every message that arrived (handled or not) and every one sent or tried
+    struct FlowCounts {
+        std::vector<std::uint64_t> ros_in, ros_out, remote_in, remote_out;
+    };
+    FlowCounts flow_counts() const;
     void note_remote(std::size_t remote_in, RemoteEvent e, std::uint64_t n = 1);
     // The sender of a cross-box input uses another transport than this box (§4.3 同機快速連線: the boxes run
     // different profiles): the blocks it feeds are in error with source ros (message: why); ok clears it

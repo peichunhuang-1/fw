@@ -12,13 +12,13 @@
 
 ## 6.1 光達
 
-**New block…**，種類 `driver`，名稱 `lidar_sim`，參數 `ekf_nav::SimParams`，輸出 `cloud`：`sensor_msgs/msg/PointCloud2`，週期 `100ms`。
+**New block…**，種類 `driver`，名稱 `lidar_fake`，參數 `ekf_nav::FakeParams`，輸出 `cloud`：`sensor_msgs/msg/PointCloud2`，週期 `100ms`。
 
 ```bash
-fw scaffold lidar_sim --kind driver --input params=ekf_nav::SimParams --output cloud=sensor_msgs/msg/PointCloud2 --period 100ms
+fw scaffold lidar_fake --kind driver --input params=ekf_nav::FakeParams --output cloud=sensor_msgs/msg/PointCloud2 --period 100ms
 ```
 
-把內容換成 [`drivers/lidar_sim/lidar_sim.cpp`](../../examples/ekf_nav/drivers/lidar_sim/lidar_sim.cpp)，並建立參數檔：
+把內容換成 [`drivers/lidar_fake/lidar_fake.cpp`](../../examples/ekf_nav/drivers/lidar_fake/lidar_fake.cpp)，並建立參數檔：
 
 **`config/sensors/lidar.yaml`**
 
@@ -180,11 +180,12 @@ FW_REGISTER_ROS_OUTPUT(nav_ros_out,
 
 ## 6.6 放上圖
 
-1. 把 `lidar_sim` 拖進 `sense`，命名為 `lidar`，`params` 接上 `config://sensors/lidar.yaml`。
+1. 把 `lidar_fake` 拖進 `sense`，命名為 `lidar`，`params` 接上 `config://sensors/lidar.yaml`。
 2. 把四個 algorithm 拖進 `est`，命名為 `deskew`、`match`、`paint`（`grid_update`）與 `export`（`map_export`）。
 3. **加入資源。** 面板的 `resource` 一組列出可以作為共享資源的型別。把 `ekf_nav/Grid` 拖進 `est`，改名為 `grid`，再從它標題列右側的端點拉到 `match.grid`、`paint.grid` 與 `export.grid`。讀或寫不畫在圖上，由 block 的宣告決定。
 4. 拉線：`lidar.cloud` → `deskew.cloud`、`ekf.state` → `deskew.pose`、`deskew.scan` → `match.scan` 與 `paint.scan`、`match.corr` → `ekf.corr`、`export.map` → `ros.map`。
-5. `ros` 多了一個 `map` 埠，其 topic 尚未命名。切換至文字模式，在 `ros` 那一行的 `topics:` 補上 `map: /nav/map`。
+5. `ros` 多了一個 `map` 埠，其 topic 尚未命名（`fw check` 回報 `ROS output port 'ros.map' is not bound to a topic`）。雙擊 `ros`，介面詢問 `map` 的 topic，輸入 `/nav/map`；也可以點選 `ros`，在詳情面板 `map` 旁按 **Set…**。
+6. **資源的選項。** 點選 `grid`，詳情面板列出它的選項。按 `policy` 旁的 **Change…** 選 `versioned`；之後多出的 `max_retained_tiles` 按 **Change…** 輸入 `100000`。
 
 圖檔新增的部分：
 
@@ -192,7 +193,7 @@ FW_REGISTER_ROS_OUTPUT(nav_ros_out,
 boxes:
   sense:
     blocks:
-      lidar: { driver: lidar_sim }
+      lidar: { driver: lidar_fake }
   est:
     blocks:
       deskew: { algorithm: scan_deskew }
@@ -216,7 +217,7 @@ edges:
 
 畫布把每條連線各寫成一行（`- grid -> match.grid`）；此處將同一個來源的連線合寫為清單，兩種寫法等價。
 
-`resources:` 那一行的 `policy: versioned` 與 `max_retained_tiles` 是資源的選項，畫布不會寫入，須在文字模式補上：`versioned` 使讀取者取得當下的版本而不等待寫入者，這正是 `Grid` 宣告為 copy-on-write 型別的目的。
+`resources:` 那一行的 `policy: versioned` 與 `max_retained_tiles` 是第 6 點設定的資源選項：`versioned` 使讀取者取得當下的版本而不等待寫入者，這正是 `Grid` 宣告為 copy-on-write 型別的目的；`max_retained_tiles` 是為讀取者保留的舊 tile 數量上限。
 
 這張圖有一個環：`ekf.state` → `deskew` → `match` → `ekf.corr`。此環成立的原因是 `deskew.pose` 是 `latest` 埠（位姿更新不會觸發 `deskew`），而且有 `INIT`（啟動時不會互相等待）；環的規則見[環與回饋](../concepts/feedback.md)。
 

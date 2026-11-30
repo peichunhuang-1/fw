@@ -75,7 +75,7 @@ std::string stats_json(const BoxStats& b) {
     o.raw("ros_in", list(b.ros_in, [](const RosInStats& r) {
         return Obj().str("block", r.block).str("port", r.port).str("topic", r.topic).num("received", r.received)
             .num("zero_stamp", r.zero_stamp).num("not_active", r.not_active).num("malformed", r.malformed)
-            .num("qos_incompatible", r.qos_incompatible).num("dropped", r.dropped).done();
+            .num("qos_incompatible", r.qos_incompatible).num("dropped", r.dropped).num("old_epoch", r.old_epoch).done();
     }));
     o.raw("ros_out", list(b.ros_out, [](const RosOutStats& r) {
         return Obj().str("block", r.block).str("port", r.port).str("topic", r.topic).num("sent", r.sent).num("failed", r.failed)

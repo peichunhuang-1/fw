@@ -1,0 +1,389 @@
+// What the extension host and the page in the webview say to each other
+import type { LiveSample, TapRefused, TapSwitch } from "./live_stats";
+import type { ParamsResult, ParamsUnit, PendingGroup } from "./pending_view";
+
+export type TapKind = "output" | "resource" | "trace" | "key";
+
+// Where the nodes are on the canvas, by node id (the layout file's nodes, §4.9)
+export type Positions = Record<string, { x: number; y: number }>;
+
+// A box whose connection ended without goodbye (§4.9): that is all the agent can see of it
+export interface CrashRecord {
+  box: string;
+  pid: number;
+  graph: string;  // absolute; empty when the box did not say
+  time: number;   // seconds since the epoch, when the agent saw it
+}
+
+// A tap as the graph file's taps: writes it (§4.10): ref is what follows its kind, e.g. imu.imu, grid, mission, mission/cmd
+export type FileTapKind = "output" | "resource" | "trace" | "key";
+export interface FileTap {
+  kind: FileTapKind;
+  ref: string;
+  record: boolean;
+  publish: boolean;
+  period: string | null;
+}
+
+export type PortRole = "input" | "output" | "call" | "serve" | "resource";
+
+export interface GraphPort {
+  name: string;
+  role: PortRole;
+  type: string | null;  // null: not known, so nothing can be said about it; a call or serve is "request -> response"
+  trigger: "trigger" | "latest" | "sync" | "wake" | null;  // wake: a tree's input that ticks it (§4.13)
+  generic: boolean;  // fits anything until the graph settles its T; fw check decides
+  unknown: boolean;  // an edge uses it, and the manifest says the block has no such port
+  // A FW_HARDWARE input (plan isaac-sim D10): its fields and units. It takes only the robot's hardware (robot://)
+  hardware?: HardwareField[];
+}
+
+// A FW_HARDWARE input's field (plan isaac-sim D10) and, once fw check read the robot's hardware, how the robot fills it
+// (plan sim-usability A2): the entry it reads (mapped: the block's hardware: names it), the value it gets in its unit,
+// or why none, the nearest entry that would fill it when the robot has no such name, and every entry that would
+export interface HardwareField {
+  key: string;
+  unit: string;  // empty for a bool or a string
+  filled?: {
+    entry: string;
+    mapped: boolean;
+    value: string;    // empty with problem
+    problem: string;  // empty with value
+    closest: string;
+    fits: { entry: string; value: string }[];
+  };
+}
+
+// What the block's code declares, for the details panel
+export interface GraphHandler {
+  name: string;
+  kind: string;
+  triggers: string[];
+  uses: { port: string; optional: boolean }[];
+  emits: string[];
+  calls: string[];
+  resources: string[];
+  emergency: boolean;  // an actuator's ON_EMERGENCY (§4.7)
+}
+
+export interface GraphBlock {
+  id: string;
+  label: string;
+  box: string;
+  kind: string;  // algorithm, driver, device, ros, transport, tree
+  type: string;  // the name after the kind, e.g. fw/Gate; a tree's file, relative to graphs/
+  source?: { file: string; line: number; package?: string } | null;
+  missing: boolean;  // the manifest was read and does not have this block
+  inputs: GraphPort[];
+  outputs: GraphPort[];
+  handlers: GraphHandler[];
+  threads: number | null;  // null: not known
+  reentrant: boolean;
+  onError: string | null;  // as the file writes it; null: not written, so report
+  restartBackoff: string | null;
+  canRestart: boolean;  // an algorithm, driver, device or tree without RESTART_PROCESS: one the framework can rebuild in place
+  // An actuator (§4.7): an algorithm with SAFE_STOP; each command port's watchdog as it applies (the graph's watchdog:,
+  // else its WATCHDOG; "0": off)
+  actuator: boolean;
+  watchdogs: { port: string; time: string }[];
+  actuate: boolean | null;  // a device's actuate: (null: not written)
+  // The simulated world (sim-protocol.md): its sim: as the file writes it (port -> the robot's resource), its targets:
+  // (null: both), and the ports a binding may name with their .msg form, as fw check read them (null: not known)
+  sim: Record<string, string>;
+  hardware?: Record<string, string>;  // its hardware: (plan isaac-sim D10): field -> the robot's entry
+  targets: Target[] | null;
+  simPorts: SimPort[] | null;
+  // A ROS boundary block's names, as the file writes them (value null: not written yet): a topic per port, or its
+  // service's name and timeout. Empty for any other block, and when the manifest is not known.
+  ros?: RosName[];
+  x: number;
+  y: number;
+}
+
+// One name a ROS boundary block takes in the graph: map topics (key: the port) or service (key: name or timeout)
+export interface RosName {
+  map: "topics" | "service";
+  key: string;
+  value: string | null;
+}
+
+export interface GraphResource {
+  id: string;
+  box: string | null;  // null: declared at the top of the graph
+  type: string;
+  version: boolean;  // has a version port; a fw::File does not
+  // Its options as the file writes them (policy, store, keep, ...), by key; type and plugin are not among them
+  options?: Record<string, string>;
+  x: number;
+  y: number;
+}
+
+export type Target = "real" | "sim";
+
+// A device's or driver's port that a sim: binding may name: an output binds a sensor, a written input an actuator
+export interface SimPort {
+  port: string;
+  dir: "output" | "input";
+  type: string;
+  wire: string;  // its .msg form; empty: in-process, which no binding takes
+  cpp: string;   // the C++ type, for the TypeAdapter a binding would need
+}
+
+// A sensor, actuator or ground-truth link of the robot, as its robot.yaml gives it
+export interface WorldResource {
+  name: string;
+  kind: string;
+  type: string;
+  actuator: boolean;
+}
+
+// One of the robot's hardware parameters (plan isaac-sim D10), as its robot.yaml writes it
+export interface HardwareEntryView {
+  name: string;
+  value: string;  // as text: 60, [0, 90], true, R-2
+  unit: string;   // empty for a bool or a string
+  doc: string;
+}
+
+// The graph's robot on the canvas (plan isaac-sim D9, D10): its top-level robots: (or sim:), what it offers the sim
+// target, and its hardware (a port for both targets)
+export interface GraphWorld {
+  id: string;  // WORLD_ID
+  robot: string;  // the robot.yaml (or its folder) as the file writes it; empty: named only
+  name: string | null;  // its name:, once fw check read it; the kind robots: names
+  instance: string | null;
+  mode: string;  // sim: mode, realtime when it is not written
+  stepTimeout: string | null;  // sim: step_timeout as the file writes it; null: not written, 2s (lockstep only)
+  resources: WorldResource[] | null;  // null: not read (fw check did not run, or the file did not read)
+  robotName: string | null;  // its name in the graph (robots: <name>; robot://<name>/hardware); null: sim: only, before fw check
+  inRobots: boolean;  // written in robots: (else in sim: alone)
+  none: boolean;  // no robot chosen yet: neither robots: nor sim: robot:
+  rootHost?: string | null;  // the host folder mounted at /robots (fw robots root), null: none set
+  hardware: HardwareEntryView[] | null;  // null: not known (named only, or fw check has not read it)
+  unmounted?: string | null;  // the robots root, when the robot is under it and it is not mounted in this container
+  x: number;
+  y: number;
+}
+export const WORLD_ID = "@world";
+export const HARDWARE_HANDLE = "@hardware";  // the robot node's hardware port (robot://<robot>/hardware)
+
+// The world as fw sim world found it, running (sim-protocol.md): what it is, whether the graph may run in it, its clock,
+// and the topics the graph binds there
+export interface WorldLive {
+  found: boolean;  // a world answered on /fw_sim/world
+  where: string;   // the ROS_DOMAIN_ID and RMW it looked with
+  name: string;
+  mode: string;
+  instances: { ns: string; robot: string; resources: WorldResource[]; robotDir: string }[];  // what the world built of each; robotDir: /robots/<name>, or ""
+  instance: string;  // the one the graph would drive
+  problem: string;   // why the graph may not run in it; empty: it may
+  clocks: number;
+  rate: number;
+  rtf: number;
+  topics: { resource: string; topic: string; actuator: boolean; peers: number }[];
+  ok: boolean;
+}  // no block, resource or URI has an @ in its name
+
+export interface GraphUri {
+  id: string;  // the URI as written
+  incoming: boolean;
+  outgoing: boolean;
+  x: number;
+  y: number;
+}
+
+export interface GraphEdge {
+  id: string;
+  from: string;  // the two ends as the file writes them
+  to: string;
+  source: string;
+  sourcePort: string | null;  // null: a URI or a resource, which has one handle for it
+  target: string;
+  targetPort: string | null;
+  crossesBoxes: boolean;  // both ends are in boxes, not the same one: the data is serialized
+}
+
+// fw check's result, as it gives it
+export interface Problem {
+  severity: "error" | "warning" | "info";
+  code: string;
+  message: string;
+  line: number;
+  column: number;
+  blocks: string[];
+  ports: string[];  // block.port
+  edges: { from: string; to: string }[];
+  boxes: string[];
+  resources: string[];
+  // Behavior blocks (§4.13): the file it is placed in (empty: the graph; a tree file, relative to graphs/), and where
+  // in the tree. Optional: older fw check output has none
+  file?: string;
+  tree?: string;
+  nodes?: string[];
+  keys?: string[];
+}
+
+export interface ThreadBudget {
+  cores: number;  // 0: not known
+  cores_declared: boolean;
+  total: number;
+  boxes: { name: string; workers: number; threads: number }[];
+}
+
+export interface GraphView {
+  boxes: string[];
+  blocks: GraphBlock[];
+  resources: GraphResource[];
+  uris: GraphUri[];
+  edges: GraphEdge[];
+  groups: GraphGroup[];
+  world: GraphWorld;  // its robot, for both targets; none: not chosen yet
+}
+
+// A control-loop group (§4.3 groups), as the file writes it; blocks: those of the file, in its order
+export interface GraphGroup {
+  id: string;
+  period: string | null;
+  blocks: string[];
+  jitterWarn: string | null;
+  rtPriority: number | null;
+  cpu: number | null;
+}
+
+export interface PaletteItem {
+  group: string;  // a package, built-in, or tree
+  section: string;  // algorithm, driver, ros, resource, tree
+  key: string;  // what goes in the file: algorithm, driver, ros, resource, or tree
+  name: string;  // a tree's file, relative to graphs/
+}
+
+// What the Run and Stop buttons show (§4.9)
+export interface RunView {
+  state: "idle" | "starting" | "running" | "stopping";
+  canRun: boolean;
+  canStop: boolean;
+  external: boolean;  // runs, and nothing tells how to stop it (started with ros2 launch)
+  stale: boolean;     // what runs is not the text being edited
+  exit: string | null;  // how the last run ended, when that was not asked for
+  failure: string | null;  // why the last Run or Stop did nothing
+  agentFailure: string | null;
+  crashes: CrashRecord[];  // of this graph, oldest first
+}
+
+// What both pages are sent, a graph's and a tree file's (the extension's CanvasSession sends these)
+export type CanvasToPage =
+  // Why fw check has nothing to say right now; null when it ran
+  | { type: "status"; message: string | null }
+  // Why the last change from the canvas was not made; null when it was
+  | { type: "editResult"; error: string | null }
+  | { type: "probe"; id: number; probe: Probe };  // tests only
+
+export type ToWebview =
+  | CanvasToPage
+  // Text that does not parse keeps the last graph on screen, with the reason in parseError
+  // routes: the edges' lines from the last automatic layout, by edge id, ends included
+  | { type: "graph"; graph: GraphView | null; parseError: string | null; routes: Record<string, [number, number][]>; exposed: Record<string, string[]> }
+  // What fw check said last; nothing when it did not run
+  | { type: "problems"; problems: Problem[]; budget: ThreadBudget | null }
+  // What can be dragged in, and why there is nothing if fw manifest did not run
+  | { type: "palette"; items: PaletteItem[]; failure: string | null }
+  | { type: "run"; run: RunView }
+  // A box's statistics of the last second, and a box that is gone
+  | { type: "live"; sample: LiveSample }
+  | { type: "liveGone"; pid: number }
+  // Switches refused until the box next starts; failed: the tap just asked for did not happen
+  | { type: "taps"; refused: TapRefused[]; failed: string | null }
+  // The taps the file writes, which the next run starts with, and the boxes that set tap_record: true
+  | { type: "fileTaps"; taps: FileTap[]; recording: string[] }
+  // The project's unsaved parameter changes; failure: the agent could not read them
+  | { type: "params"; groups: PendingGroup[]; failure: string | null }
+  | { type: "paramsResult"; result: ParamsResult }
+  // A node just placed from the palette: its name is edited where it is, Enter keeps the one it was given
+  | { type: "renameNow"; node: string }
+  // Which target the canvas shows, and runs (sim-protocol.md)
+  | { type: "target"; target: Target }
+  // The running world (null: not looked at yet); failure: fw sim world did not run; looking: it runs now
+  | { type: "worldLive"; live: WorldLive | null; failure: string | null; looking: boolean };
+
+export type FromWebview =
+  | { type: "ready" }
+  | { type: "csp"; directive: string; blocked: string }
+  | { type: "add"; item: PaletteItem; box: string | null; x: number; y: number }
+  | { type: "connect"; from: string; to: string }
+  | { type: "remove"; nodes: string[]; edges: { from: string; to: string }[]; boxes: string[]; groups?: string[] }
+  | { type: "openNode"; node: string }
+  | { type: "newBox" }
+  | { type: "build" }  // colcon build of this project's package
+  | { type: "openLive" }  // the fw viewer's live window of this graph, while it runs
+  // at: the middle of the canvas when it was pressed, where the block goes once built (M6 / M8 supplement B3)
+  | { type: "newBlock"; at?: { x: number; y: number; box: string | null } | null }
+  | { type: "renameBox"; from: string; to: string }
+  | { type: "moveToBox"; nodes: string[]; box: string }
+  // Control-loop groups (§4.3 groups): a new one of these blocks; blocks dragged into a group (null: out of theirs);
+  // one of its settings (null: taken out)
+  | { type: "newGroup"; nodes: string[] }
+  | { type: "groupMembers"; nodes: string[]; group: string | null }
+  | { type: "openGroup"; group: string }  // its own tab, with its blocks
+  | { type: "expose"; group: string; port: string; on: boolean }  // block.port, on the group's folded node or not
+  | { type: "setGroup"; group: string; key: "period" | "jitter_warn" | "rt_priority" | "cpu" }
+  | { type: "rename"; from: string; to: string }
+  | { type: "moved"; nodes: { id: string; x: number; y: number }[] }
+  // Every node placed again, and the edges' lines as the layout drew them
+  | { type: "autoLayout"; nodes: { id: string; x: number; y: number }[]; routes: Record<string, [number, number][]>; only?: boolean }  // only: these nodes, the rest stay (a group's tab)
+  | { type: "run" }
+  | { type: "stop" }
+  // The simulated world (plan isaac-sim D9): the target shown and run; a port bound to one of the robot's resources
+  // (null: unbound); the robot.yaml picked; a block only in the world, made from a resource
+  | { type: "setTarget"; target: Target }
+  | { type: "bind"; node: string; port: string; resource: string | null }
+  // A FW_HARDWARE field filled from another of the robot's entries (plan sim-usability A2): the block's hardware:
+  // field -> entry; null: from the entry of its own name (taken out)
+  | { type: "mapHardware"; node: string; field: string; entry: string | null }
+  | { type: "setTargets"; node: string; targets: Target[] | null }  // null: both
+  | { type: "addRobot" }  // Add robot… / Change robot…
+  | { type: "setRobotsRoot" }
+  | { type: "probeWorld" }  // look at the running world again
+  | { type: "setInstance"; instance: string | null }  // null: the world's only robot of the graph's kind
+  | { type: "setSimMode"; mode: "realtime" | "lockstep" }  // sim: mode; realtime takes it out
+  | { type: "setStepTimeout" }  // asks for sim: step_timeout (empty: the default)
+  | { type: "newSimBlock"; resource: string; at: { x: number; y: number; box: string | null } }
+  | { type: "writeAdapter"; portType: string; msg: string }  // fw scaffold --kind adapter: the type crosses as the msg
+  | { type: "clearCrashes" }
+  | { type: "refreshParams" }
+  | { type: "commitParams"; units: ParamsUnit[] }
+  | { type: "discardParams"; units: ParamsUnit[] }
+  // target as the statistics' taps name it: block.port, a resource, block._trace, block._key/<key> (S6d L8)
+  | { type: "tap"; pid: number; kind: TapKind; target: string; which: TapSwitch; record: boolean; publish: boolean }
+  // A switch of a tap in the file's taps: (ref as the file writes it: imu.imu, grid, mission)
+  | { type: "setFileTap"; kind: Exclude<TapKind, "key">; ref: string; which: TapSwitch; on: boolean }
+  // restart asks how long to wait first; backoff: what the file has now, to start from
+  | { type: "setOnError"; node: string; value: "report" | "restart" | "stop_box"; backoff: string | null }
+  // A ROS boundary block's names (the details' ROS names): the one named, or with none what is not written yet
+  | { type: "bindRos"; node: string; name: RosName | null }
+  // A resource's option from its details (§4.4): asked for by the host, as the option needs
+  | { type: "setResourceOption"; resource: string; key: string }
+  | { type: "answer"; id: number; value: unknown };  // tests only
+
+export type Probe =
+  | { action: "count"; selector: string }
+  | { action: "text"; selector: string }
+  | { action: "texts"; selector: string }
+  | { action: "style"; selector: string; property: string }
+  | { action: "attr"; selector: string; name: string }
+  | { action: "attrs"; selector: string; name: string }  // of each one found
+  | { action: "rect"; selector: string }  // where it is on the page
+  | { action: "hover"; selector: string }
+  | { action: "unhover"; selector: string }
+  | { action: "width"; selector: string }
+  | { action: "onCanvas"; selector: string }  // all of it inside the canvas's area
+  | { action: "click"; selector: string }
+  | { action: "clickAt"; selector: string }  // as a hand: on whatever is on top at its middle; says what that was
+  | { action: "dblclick"; selector: string }
+  | { action: "drag"; from: string; to: string }  // the mouse, from one element's middle to another's
+  | { action: "dragBy"; from: string; dx: number; dy: number }
+  | { action: "paletteDrop"; item: string; dx: number; dy: number }  // from the palette to this far into the canvas
+  | { action: "paletteDropOn"; item: string; on: string }  // from the palette to an element's middle
+  | { action: "key"; key: string }
+  | { action: "type"; selector: string; text: string; end: "Enter" | "Escape" | "blur" }
+  | { action: "select"; selector: string; value: string }
+  | { action: "breakPolicy" };
