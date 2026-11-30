@@ -1,0 +1,108 @@
+// fw params.
+#include "cli.hpp"
+
+namespace fw_cli {
+int params(int argc, char** argv) {
+    if (argc < 1) return usage();
+    const std::string sub = argv[0];
+    std::string root, group;
+    std::vector<std::string> rest;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--root" && i + 1 < argc) root = argv[++i];
+        else if (a == "--group" && i + 1 < argc) group = argv[++i];
+        else rest.push_back(a);
+    }
+    if (root.empty()) root = project_root_from(fs::current_path());
+    else root = fs::absolute(root).lexically_normal().string();
+    if (root.empty()) {
+        std::fprintf(stderr, "fw params: no package.xml in this folder or above; run it in the project or give --root\n");
+        return 1;
+    }
+    std::string file, scope;  // config://<file>[#<scope>]
+    auto parse_uri = [&](const std::string& u) {
+        if (u.rfind("robot://", 0) == 0) {  // plan isaac-sim D10
+            std::fprintf(stderr, "fw params: '%s': robot:// is read-only: a robot's hardware is changed in its robot.yaml\n", u.c_str());
+            return false;
+        }
+        if (u.rfind("config://", 0) != 0) {
+            std::fprintf(stderr, "fw params: '%s' is not a config:// URI\n", u.c_str());
+            return false;
+        }
+        const std::string r = u.substr(9);
+        const auto h = r.find('#');
+        file = r.substr(0, h);
+        scope = h == std::string::npos ? "" : r.substr(h + 1);
+        return !file.empty();
+    };
+    const std::string base = "\"root\":" + fw::json_string(root);
+    std::string error;
+    if (sub == "set") {
+        if (rest.size() != 2 || !parse_uri(rest[0])) return usage();
+        if (scope.empty() || scope[0] != '/') {
+            std::fprintf(stderr, "fw params set: name the key with #/... (config://%s#/key)\n", file.c_str());
+            return 2;
+        }
+        const std::string path = (fs::path(root) / "config" / file).string();
+        const auto r = agent_request("{\"op\":\"set\"," + base + ",\"path\":" + fw::json_string(path) + ",\"key\":" +
+                                         fw::json_string(scope) + ",\"value\":" + fw::json_string(rest[1]) + "}",
+                                     error);
+        if (!r) {
+            std::fprintf(stderr, "fw params set: %s\n", error.c_str());
+            return 1;
+        }
+        if (!r["ok"].as<bool>()) {
+            if (r["error"]) std::fprintf(stderr, "fw params set: %s\n", r["error"].as<std::string>().c_str());
+            for (const auto& e : r["errors"]) std::fprintf(stderr, "fw params set: %s\n", e.as<std::string>().c_str());
+            return 1;
+        }
+        const std::string g = r["group"].as<std::string>();
+        std::printf("%s = %s: applied, pending (group '%s')%s\n", rest[0].c_str(), rest[1].c_str(), g.empty() ? "(default)" : g.c_str(),
+                    r["persist"].as<bool>() ? "; fw params commit writes it to the file" : "; PERSIST(never): never written to the file");
+        return 0;
+    }
+    if (sub != "diff" && sub != "commit" && sub != "discard") return usage();
+    if (rest.size() > 1 || (rest.size() == 1 && !parse_uri(rest[0]))) return usage();
+    const std::string req = "{\"op\":" + fw::json_string(sub) + "," + base + ",\"file\":" + fw::json_string(file) +
+                            ",\"scope\":" + fw::json_string(scope) + ",\"group\":" + fw::json_string(group) + "}";
+    const auto r = agent_request(req, error);
+    if (!r) {
+        std::fprintf(stderr, "fw params %s: %s\n", sub.c_str(), error.c_str());
+        return 1;
+    }
+    if (r["error"]) {
+        std::fprintf(stderr, "fw params %s: %s\n", sub.c_str(), r["error"].as<std::string>().c_str());
+        return 1;
+    }
+    if (sub == "diff") {
+        if (r["lines"].size() == 0) std::printf("no pending changes\n");
+        std::string last;
+        for (const auto& l : r["lines"]) {
+            const std::string w = where_of(l);
+            if (w != last) std::printf("%s\n", w.c_str());
+            last = w;
+            std::printf("  %s: %s -> %s", l["key"].as<std::string>().c_str(),
+                        l["now"].IsNull() ? "(not in the file)" : l["now"].as<std::string>().c_str(), l["value"].as<std::string>().c_str());
+            if (l["conflict"].as<bool>()) std::printf("   CONFLICT: the file changed since this was set");
+            if (!l["persist"].as<bool>()) std::printf("   (PERSIST(never): not saved)");
+            if (l["applied"] && !l["applied"].as<bool>()) std::printf("   (proposed by an algorithm: takes effect when committed)");
+            std::printf("\n");
+        }
+        return 0;
+    }
+    if (sub == "commit") {
+        for (const auto& l : r["written"])
+            std::printf("written: config/%s %s = %s\n", l["file"].as<std::string>().c_str(), l["key"].as<std::string>().c_str(),
+                        l["value"].as<std::string>().c_str());
+        for (const auto& n : r["notes"]) std::printf("note: %s\n", n.as<std::string>().c_str());
+        for (const auto& e : r["refused"]) std::fprintf(stderr, "not committed: %s\n", e.as<std::string>().c_str());
+        if (r["written"].size() == 0 && r["refused"].size() == 0) std::printf("nothing to commit\n");
+        return r["refused"].size() == 0 ? 0 : 1;
+    }
+    for (const auto& l : r["lines"])
+        std::printf("discarded: config/%s %s (%s)\n", l["file"].as<std::string>().c_str(), l["key"].as<std::string>().c_str(),
+                    l["value"].as<std::string>().c_str());
+    if (r["lines"].size() == 0) std::printf("nothing to discard\n");
+    return 0;
+}
+}  // namespace fw_cli

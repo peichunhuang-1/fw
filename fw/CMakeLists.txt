@@ -118,22 +118,50 @@ add_library(fw_rec STATIC src/rec.cpp)
 set_target_properties(fw_rec PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(fw_rec PUBLIC fw_core PRIVATE ${FW_MCAP_TARGET})
 
-add_executable(fw tools/fw.cpp)
+# One file per command (tools/fw/<command>.cpp); cli.hpp has what they share
+add_executable(fw
+  tools/fw/main.cpp
+  tools/fw/cli.cpp
+  tools/fw/check.cpp
+  tools/fw/launch.cpp
+  tools/fw/manifest.cpp
+  tools/fw/new.cpp
+  tools/fw/scaffold.cpp
+  tools/fw/scaffold_build.cpp
+  tools/fw/scaffold_struct.cpp
+  tools/fw/scaffold_adapter.cpp
+  tools/fw/types.cpp
+  tools/fw/bt.cpp
+  tools/fw/data.cpp
+  tools/fw/params.cpp
+  tools/fw/docs.cpp
+  tools/fw/robots.cpp
+  tools/fw/sim_world.cpp
+)
 add_executable(fw::fw ALIAS fw)
 target_link_libraries(fw PRIVATE fw_graph fw_bt_xml fw_rec ${FW_YAML_TARGET})
 target_compile_definitions(fw PRIVATE FW_VERSION="${PROJECT_VERSION}")  # the base image fw new names (§4.9)
 target_compile_definitions(fw PRIVATE FW_DOCS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/docs")  # fw docs from a build tree
-# The Claude Code skill fw new and fw skill write: tools/templates/claude_skill.md as a C++ string (a change reconfigures)
-set(FW_CLAUDE_SKILL_MD ${CMAKE_CURRENT_SOURCE_DIR}/tools/templates/claude_skill.md)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${FW_CLAUDE_SKILL_MD})
-file(READ ${FW_CLAUDE_SKILL_MD} FW_CLAUDE_SKILL)
-string(FIND "${FW_CLAUDE_SKILL}" ")fwskill\"" FW_CLAUDE_SKILL_CLASH)
-if(NOT FW_CLAUDE_SKILL_CLASH EQUAL -1)
-  message(FATAL_ERROR "${FW_CLAUDE_SKILL_MD} contains )fwskill\", which ends the string it is embedded as")
-endif()
-file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/fw_claude_skill.inc.tmp "R\"fwskill(${FW_CLAUDE_SKILL})fwskill\"\n")
-configure_file(${CMAKE_CURRENT_BINARY_DIR}/fw_claude_skill.inc.tmp ${CMAKE_CURRENT_BINARY_DIR}/fw_generated/fw_claude_skill.inc
-               COPYONLY)  # rewritten only when it changed, so fw is not rebuilt on every configure
+# The files fw writes as they are (tools/templates/): each a C++ string, fw_generated/<name>.inc (a change reconfigures)
+function(fw_embed file name)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${file})
+  file(READ ${file} text)
+  string(FIND "${text}" ")fwembed\"" clash)
+  if(NOT clash EQUAL -1)
+    message(FATAL_ERROR "${file} contains )fwembed\", which ends the string it is embedded as")
+  endif()
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/fw_generated/${name}.inc.tmp "R\"fwembed(${text})fwembed\"\n")
+  configure_file(${CMAKE_CURRENT_BINARY_DIR}/fw_generated/${name}.inc.tmp ${CMAKE_CURRENT_BINARY_DIR}/fw_generated/${name}.inc
+                 COPYONLY)  # rewritten only when it changed, so fw is not rebuilt on every configure
+endfunction()
+# The Claude Code skill fw new and fw skill write
+fw_embed(${CMAKE_CURRENT_SOURCE_DIR}/tools/templates/claude_skill.md fw_claude_skill)
+# fw new's project (tools/templates/new/<file>.in: @NAME@, @VERSION@ and @ROBOTS@ are filled in where fw new says)
+foreach(t package.xml CMakeLists.txt gitignore Dockerfile devcontainer.json example_count.cpp example_pulse.cpp
+          example_print.cpp example.graph.yaml example_job.graph.yaml)
+  string(REPLACE "." "_" n "fw_new_${t}")
+  fw_embed(${CMAKE_CURRENT_SOURCE_DIR}/tools/templates/new/${t}.in ${n})
+endforeach()
 target_include_directories(fw PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/fw_generated)
 # fw_agent (§4.11): the parameter files' only writer; started by whoever needs it
 add_executable(fw_agent tools/fw_agent.cpp)

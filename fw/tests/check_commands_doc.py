@@ -20,7 +20,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-# command -> the functions that read its arguments (tools/fw.cpp, src/rec.cpp)
+# command -> the functions that read its arguments (tools/fw/*.cpp, src/rec.cpp)
 UNITS = {
     "manifest": ["manifest"],
     "check": ["check"],
@@ -148,15 +148,16 @@ def main():
     fw, source = sys.argv[1], Path(sys.argv[2])
     container = sys.argv[3] if len(sys.argv) == 4 else None
 
-    funcs = functions((source / "tools/fw.cpp").read_text())
-    for name, text in functions((source / "src/rec.cpp").read_text()).items():
-        funcs[name] = funcs.get(name, "") + text
+    funcs = {}
+    for path in sorted((source / "tools/fw").glob("*.cpp")) + [source / "src/rec.cpp"]:
+        for name, text in functions(path.read_text()).items():
+            funcs[name] = funcs.get(name, "") + text
     reads, subcommands = {}, {}
     for unit, names in UNITS.items():
         text = ""
         for name in names:
             if name not in funcs:
-                problems.append(f"UNITS: {command(unit)}: no function {name} in tools/fw.cpp or src/rec.cpp")
+                problems.append(f"UNITS: {command(unit)}: no function {name} in tools/fw/*.cpp or src/rec.cpp")
             text += funcs.get(name, "")
         reads[unit] = set(COMPARED.findall(text))
         subcommands[unit] = set(SUBCOMMAND.findall(text))

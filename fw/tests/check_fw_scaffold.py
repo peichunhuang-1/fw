@@ -106,7 +106,7 @@ run("cases", "--kind", "algorithm", "--input", "a=fw/int32", "--input", "b=fw/In
 text = open(os.path.join(project, "algorithms", "cases", "cases.cpp")).read()
 check("const std::int32_t& a" in text and "const fw::Int32& b" in text and "const TODO_fw_Nope& c" in text and "fw::Nope" not in text, text)
 
-# The table in fw.cpp has every port type the headers declare, in the right header and package
+# The table in tools/fw/scaffold.cpp (fw_messages) has every port type the headers declare, in the right header and package
 found = 0
 msgs = os.path.join(include, "fw", "ros", "msgs")
 for header in sorted(os.listdir(msgs)):

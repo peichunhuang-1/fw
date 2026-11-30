@@ -1,6 +1,6 @@
 # Refactor 計畫：一致性、單一來源與可維護性
 
-> 狀態：2026-11-28，branch `feat/sim`。來源是同日的全專案審查。使用者決定：「寫成計畫檔，先從第 0 和第 1 階段開始做」。**第 0、1 階段已完成、驗證並提交**：第 0 階段是 `c97f4e9`，第 1 階段和本計畫是 `85fe765`（第 1 階段含使用者對 Q1 的決定：移除舊寫法）。**第 3 階段已完成並提交**，是 `d589395`。**第 2 階段（含 Q4）已完成並提交**，是 `9b39255`。**第 4 階段已完成並提交**，是緊接在 `9b39255` 之後的 commit（§5）。第 5 階段尚未開始，等 `feat/sim` 合併後再做。
+> 狀態：2026-11-28，branch `feat/sim`。來源是同日的全專案審查。使用者決定：「寫成計畫檔，先從第 0 和第 1 階段開始做」。**第 0、1 階段已完成、驗證並提交**：第 0 階段是 `c97f4e9`，第 1 階段和本計畫是 `85fe765`（第 1 階段含使用者對 Q1 的決定：移除舊寫法）。**第 3 階段已完成並提交**，是 `d589395`。**第 2 階段（含 Q4）已完成並提交**，是 `9b39255`。**第 4 階段已完成並提交**，是緊接在 `9b39255` 之後的 commit（§5）。**第 5 階段已完成並提交**：2026-11-30 在分支 `refactor/split-big-files` 做，這個分支從 main 開出（`feat/sim` 已合併為 `0724785`）。它分成四個 commit：5.1 `b077af5`、5.4 `816f57a`、5.2 `e8f81cb`，以及緊接在後、含本紀錄的 5.3（§5）。還沒 push。
 >
 > 審查當時的基準：ctest 175/175，editor unit 152，viewer unit 29，typecheck 無誤；Release 建置有 108 則警告，分布在 18 處。
 >
@@ -449,6 +449,128 @@
     - 只看第 4 階段（`--scope compare`，基準是第 2 階段的快照）：46 個檔案、43 個符號、168 條流程，risk critical。
     - 新檔案還沒進 git，不在 diff 裡。文字輸出只列出前 15 個符號與前 10 條流程。
     - 流程大多標成 refactor 計畫或 isaac-sim 計畫的章節名稱變了，那是文件的章節和程式裡同名的東西混在一起。真正的程式流程是 `GraphSession` 的建構式與 `reparse`。
+- 2026-11-30 第 5 階段完成並提交。`feat/sim` 已經合併進 main（`0724785`），所以在 main 上開分支 `refactor/split-big-files` 做。
+  - **5.1 `container.cpp`**（7680 行）：
+    - `container_core.hpp`（1484 行）：執行期的型別、`PendingCall`、`DeferredReply`、`detail::FileAccess`，以及 `Container::Core` 的宣告。欄位與巢狀型別照原樣留著；方法只留宣告，順序和原本相同。
+      - 原本的匿名 namespace 改成 `fw::internal::rt`，再加一行 using-directive，查名的結果和匿名 namespace 時相同。改成具名的，是因為 Core 有外部連結，多個檔共用時，它的成員不能是匿名 namespace 的型別（ODR）。
+      - `ns`、`ms_text` 與 `in_parallel` 加上 `inline`，所有檔共用同一份。`in_parallel` 是 thread_local，必須只有一個。
+    - 方法本體連同上方緊貼的註解，依 Core 原有的段落分到 11 個檔：
+      - `container_schedule.cpp`：scheduling、shared resources
+      - `container_trees.cpp`：behavior blocks
+      - `container_calls.cpp`：call connections
+      - `container_eos.cpp`：EOS
+      - `container_errors.cpp`：on_error、automatic health
+      - `container_sync.cpp`：sync groups
+      - `container_taps.cpp`：tap 的 run information、taps、resource taps
+      - `container_threads.cpp`：threads、timers and blocking detection
+      - `container_lifecycle.cpp`：lifecycle callbacks、drivers
+      - `container_groups.cpp`：control-loop groups
+      - `container_build.cpp`：building the runtime
+    - 標頭裡每個段落的標題行寫出它的檔名。
+    - `container.cpp`（1550 行）只留 `Container` 本身，加上 Core 第一個段落之前的 4 個輔助函式。
+    - 巢狀類別（`InvCtx`、`TreeHostImpl`、`DriverCtx`、`PluginCtx` 等）連同本體留在標頭：只搬方法本體，型別一個都沒動。
+    - 用腳本拆：以 libclang 讀 AST，取得每個方法的確切範圍，只做必要的改寫：
+      - 名稱前加上 `Container::Core::`；
+      - 回傳型別若是巢狀型別，也加上 `Container::Core::`；
+      - 定義上拿掉 `static`、`override` 與預設參數。
+    - 驗證拆分：另一支腳本只看兩邊的解析結果，不用拆分腳本的資料。它檢查：
+      - 178 個方法各有一個定義，本體的 token 與型別都相同；
+      - Core 的 303 個成員順序相同，欄位與型別的 token 也相同；
+      - 原本匿名 namespace 的內容只多了那 3 個 `inline`；
+      - `Container` 那部分逐字相同；
+      - 每一行註解都還在。
+      - 9 種故意弄壞的版本都被它抓到。
+    - `libfw_core.so` 的 text 從 2.17 MB 變成 2.38 MB（+10%）：原本在同一檔、可以 inline 的方法，現在跨檔呼叫，各有一份。
+  - **5.2 lockstep 的等待改由 Container 通知**（`sim_world.cpp` 原本是 1 ms 的 cv 逾時、200 µs 的 sleep，以及每 10 圈的 `clock_changed()`）：
+    - 新增 `Container::wait_for_change(ready, until)` 與 `wake_waiter()`。等待的一方只有一個（stepping 執行緒）。它用 `internal::Wake`（`wake.hpp`，tap 執行緒原本就用它）：送出的一方不拿鎖也不等，所以任何優先權的 worker 都能呼叫（§5）。
+    - `ready()` 讀的東西一改變，就呼叫 `Core::changed()`：
+      - `flow_counts()` 的每個計數：`push_ros`、`push_remote`、`note_ros_in`、`note_ros_out`、`note_remote`（在 return 時，用一個 guard）、`send_ros`、`send_remote`；
+      - `settled()` 讀的：outstanding 歸零（`finished_one`）、tap 佇列清空、timer 看過 PERIOD（`ticks_seen_ns`）、群組跑完到現在為止的週期（`seen_ns`）、群組結束；
+      - `activate`、`deactivate` 的每個 return（狀態設好之後）。
+    - SimWorld 的三段等待都改用它：
+      - 下一步，或已經 done、而跨邊界的計數變了、框又 settled 時：`on_step` 與 `stop_lockstep` 會叫醒它；另有 100 ms 的後備，只為了萬一有沒通知到的改變，不會讓世界一直等。
+      - 這一步的資料到齊：只有 step_timeout 一個期限。
+      - 框 settled：每 2 ms 沒有結果就 `clock_changed()` 一次，和原本 10 圈 × 200 µs 相同。這一處讀程式時找不到會漏掉的喚醒（timer 靠 `timer_kick`，群組靠 `wakes`，都在鎖內），但保留它，行為才相同（R1）。
+    - 外層等待的條件多了一項：那一步的 epoch 要是目前的。原本遇到舊 epoch 的 step 時，1 ms 的 cv 會立刻回傳而空轉；現在不會。這一點只少了空轉，判斷結果相同。
+    - 剩下的 `sleep_for` 只有一處：第一步之前等世界的 publisher 出現（`count_publishers`）。那是 ROS graph，不是 Container 的狀態，而且一次執行只做一次。
+    - 新的 unit 測試 `wait_for_change_wakes`（`test_container.cpp`）：框做完工作時、`wake_waiter()` 時都會叫醒它，條件不成立時在期限回傳 false。
+  - **5.3 `fw.cpp`**（3370 行）：一個指令一個檔，`fw/tools/fw/` 底下 17 個 .cpp 和 `cli.hpp`。
+    - 指令各一檔：`check`、`launch`、`manifest`、`new`（含 `skill`）、`types`、`bt`、`data`、`params`、`docs`、`robots`、`sim_world`；`main.cpp` 是 `main` 與 `usage`。
+    - `scaffold` 分成四個檔：
+      - `scaffold.cpp`：block；
+      - `scaffold_struct.cpp`：params、type；
+      - `scaffold_adapter.cpp`：adapter；
+      - `scaffold_build.cpp`：改 CMakeLists.txt 與 package.xml。
+    - `cli.cpp` 放幾個指令共用的輔助函式：`print_all`、`project_root_from`、`agent_request`、`where_of`。
+    - `cli.hpp`：別的檔用到的宣告（41 項），照 `fw.cpp` 原本的順序排，每組標明定義在哪個檔；共用的 struct 定義在這裡。哪些算共用，由 AST 的引用分析算出；共用的函式用到的型別，也算共用。
+    - 原本的匿名 namespace 改成全域的 `namespace fw_cli`，各檔自己用的放在 `fw_cli` 裡的匿名 namespace。查名經過的外層 scope 和原本相同（只有全域）；改成 `fw::cli` 的話，未限定的名稱可能先找到 `fw::` 裡同名的東西。
+    - `fw.cpp` 開頭依指令寫的說明，搬到各指令檔的開頭。
+    - ROS 的 include 只放在 `main.cpp` 與 `sim_world.cpp`。
+    - 驗證拆分（同樣是只看兩邊解析結果的腳本）：
+      - 79 個函式的本體 token 與型別相同；
+      - 本體裡 20812 個名稱，每個解析到的東西都和原本相同（搬動過的宣告比對時不看 namespace）；
+      - struct、別名與 using 宣告的 token 相同，每行註解都在。
+      - 5 種故意弄壞的版本都被它抓到，包括一個沒有編譯錯誤、卻讓 `kill` 改指到別處的遮蔽。
+    - **範本在建置時嵌入**：
+      - `fw new` 的 10 個範本改成 `fw/tools/templates/new/<檔名>.in`，內容和原本的字串逐 byte 相同。
+      - CMake 的 `fw_embed()` 把每個檔寫成 `fw_generated/<名稱>.inc`，和 `claude_skill.md` 原本的做法相同（skill 也改用它）。
+      - 加上 `.in`，是為了不讓 colcon 把 `package.xml` 當成一個套件，也不讓 IDE 去編譯範本裡的 `.cpp`。
+      - `fw scaffold` 產生的程式碼由程式依選項組出來，不是固定的範本，留在程式裡。
+    - `check_commands_doc.py` 改讀 `tools/fw/*.cpp`；`check_fw_scaffold.py` 只改了註解。
+    - 新舊兩個 `fw` 執行檔在同一個資料夾跑同一串指令（`compare_fw.sh`，36 個指令），輸出、結束碼與寫出的 30 個檔都相同：
+      - usage、`fw new`；
+      - 17 種 `fw scaffold`：block 的各種 kind、params、type、type --to、adapter，以及錯誤的用法；
+      - `fw types`、`fw check`、`fw launch --no-run`、`fw docs`、`fw robots root --json`、`fw skill --update`；
+      - 各指令錯誤的用法。
+  - **5.4 `build_effector` 改名為 `build_actuator`**：
+    - GitNexus 的 rename（以 MCP 的 stdio 呼叫，先 dry run）用不了：兩個候選的 uid、種類與路徑都是空的，指定檔案後又回「找不到」。
+    - 所以照 grep 找到的 3 處（宣告、定義、唯一的呼叫）手改，編譯器確認沒有遺漏。
+  - 行為變更：沒有。
+    - lockstep 只有等待的方式變了，判斷相同：通知一到就看，不再每 200 µs 看一次；外層不再空轉。
+    - `fw` 的輸出與寫出的檔，用上面的比對確認相同。
+  - 跟著改的：框架計畫 README 的檔案表、§0.6 與 06-reviews 的 M1（原本因為 `.inl` 不在 GitNexus 的索引裡而不拆；這次拆成 `.cpp`，都在索引內）。
+  - 驗證（R3）：
+    - 只拆 container 時（還沒改 lockstep 與 `fw.cpp`），`test_all.sh` 全過：`-Werror` 建置無警告，ctest 178/178，editor unit 163，viewer unit 29。
+    - 全部改完，`test_all.sh` 全過：`-Werror` 無警告，ctest 178/178（`container` 多了 `wait_for_change_wakes`），editor unit 163，viewer unit 29。
+      - `fw_sim_lockstep`（兩個框、跨框指令、device bridge、兩次結果相同、reset、遺失的訊息）通過，耗時 40.0 s，原本 39.7 s。
+      - 這個測試在正常執行時不容許出現 "did not arrive"，所以若有通知沒送到，資料那一段會等滿 step_timeout 而失敗。
+    - `isaac_smoke.sh <stage> --mock`（測試的 volume，ROS_DOMAIN_ID 93）：
+      - s3、s5、s6、s7 都通過；
+      - s7 是 lockstep 6001 步，兩個 epoch 的指令一步一步相同。
+    - editor e2e（`test_editor.sh`，因為產生 `fw check --json` 等輸出的程式搬了位置）：editor 14、viewer 1 都通過。
+    - bench（`bench_hot`、`bench_fusion`，Release；main 的建置與最終的建置在同一台機器上交替跑：allocs 與 fusion 各 3 次，eos 與 idle 各 2 次）：
+      - 每次呼叫的配置次數相同：6.25 / 6.25 / 13.25。
+      - eos 的吞吐量（5 次中最好的）多在 ±7% 以內，快慢都有。
+      - idle 一樣每秒喚醒 1 次。
+      - 延遲的 p50 雜訊很大：同一份建置連跑，可以差到一倍。只有 `chain/16` 三次都比 main 慢（+9% 到 +30%），但 `chain/32` 沒有變慢。
+      - 結論：看不出一致的變慢，但幾個百分點的差異排除不了。若要再確認，可以試 LTO，或把熱路徑放回同一檔。
+    - 沒有驗證的：真的 Isaac、macOS、TSan。
+  - 規則檢查：
+    - R1：沒有行為變更，見上。
+    - R2：`fw check --json`、`fw sim world --json`、launch 檔與 `/fw_sim/*` 都沒有改。`fw` 的輸出由比對確認，lockstep 送給世界的訊息也沒有改。
+    - R3：見上。
+    - R4：範本只有一份，就是 `tools/templates/new` 的檔案；變化的通知只有 `Core::changed()` 一處。
+    - R5：
+      - impact：`Core` 是 UNKNOWN；`IngressLane` 有 6 個同名的候選，其中一個 CRITICAL；`build_effector` 的路徑被標成 `host.ts`（索引的錯）。
+      - 以 grep 確認：`Container::Core` 只在 `container.hpp` 有前置宣告，定義與使用都在 container 的檔裡；`IngressLane` 的公開介面沒有變（`box_node.hpp` 只持有 `shared_ptr`）；`build_effector` 只有一個呼叫者。
+      - `wait_for_change` 與 `wake_waiter` 是新加的，呼叫者只有 `sim_world.cpp`。
+      - detect-changes 的結果在下一點。
+    - R6：沒有改設計規則。
+  - 提交（使用者回「Ok」，同意照四項分開提交）：
+    - 四個 commit，每個的程式在提交前各自測過。
+      - 5.1 `b077af5`：就是只拆 container 時跑過 `test_all.sh` 的那份程式。
+      - 5.4 `816f57a` 與 5.2 `e8f81cb`：在另一個 worktree、另一個 volume 各跑一次 `test_all.sh`，都全過（ctest 178/178，editor unit 163，viewer unit 29）。
+      - 5.3：最後的那份程式，即上面的驗證。
+    - commit 物件先用另一個 index 檔建出，測過才移動分支，所以測的與提交的是同一份程式。
+    - 使用者工作目錄裡 `fw/examples/ekf_nav` 的兩個檔（devcontainer.json 的掛載、`nav_live.graph.layout.json`）不在任何 commit 裡。
+  - detect-changes（先 `analyze --index-only`）：
+    - 全部改動放進 index 之後，以 `--scope staged` 跑：51 個檔、1257 個符號、22 條流程，risk critical。
+    - 只有符號的列表被截斷（listing capped），數目與 risk 涵蓋全部。
+    - 在這之前，新檔還沒進 git，`--scope all` 看不到它們，只報 12 個檔、risk low；那個數字不能當成沒有影響。
+    - critical 是因為 `Container::Core` 與 `fw.cpp` 的程式全部換了位置。22 條流程都落在搬過的程式上：
+      - 18 條在 `fw` 的 scaffold、check、manifest、adapter、types；
+      - 4 條是 `sync_match.hpp` 的 `exact_complete` 呼叫 `Core::sync_match` 的 `count` / `stamp` lambda。
+    - 這兩部分都由上面的拆分檢查（本體 token 相同、名稱解析相同）、新舊 `fw` 的比對與測試確認。
 
 ## 6. 其他 repo 要跟著改
 

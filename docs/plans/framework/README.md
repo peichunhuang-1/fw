@@ -90,7 +90,7 @@
 | 檔案的原子寫入、資料檔的備份與還原 | `fw/src/data_file.cpp`（`data::atomic_write` 是唯一的實作，`pending.cpp` 與 `ros/fs_writers.cpp` 都呼叫它） |
 | 參數檔與 plugin 檔案的監看 | `fw/src/file_watch.cpp` |
 | 各函式庫與工具共用的文字輔助（讀檔、JSON 字串） | `fw/src/text.hpp`（只有標頭，`fw::internal`） |
-| CLI、`fw new`、`fw scaffold` | `fw/tools/fw.cpp` |
+| CLI、`fw new`、`fw scaffold` | `fw/tools/fw.cpp`（2026-11-30 改：一個指令一個檔，`fw/tools/fw/<指令>.cpp`，共用的在 `cli.hpp`；`fw new` 的範本是 `fw/tools/templates/new/*.in`，建置時嵌入。refactor 計畫第 5 階段） |
 | 註冊巨集與公開標頭 | `fw/include/fw/` |
 | 專案的建置（`fw_add_blocks`） | `fw/cmake/FwBlocks.cmake` |
 | 跨框信封等訊息 | `fw/fw_msgs/` |
@@ -154,7 +154,7 @@ docker pull $NS/fw-humble:$V && docker tag $NS/fw-humble:$V fw-humble:$V
 ```
 
 - amd64 需要 `fw-dev:humble-amd64`。在 Apple Silicon 上是模擬執行，建置與驗收都慢很多。
-- 使用者拉下來之後要 `docker tag $NS/fw-humble:$V fw-humble:$V`。原因是 `fw new` 產生的 `.devcontainer/Dockerfile` 固定寫 `FROM fw-humble:<版本>`（`fw/tools/fw.cpp` 的 `kDevDockerfile`），而 `fw.baseImage` 設定只決定由哪個映像執行 `fw new`。
+- 使用者拉下來之後要 `docker tag $NS/fw-humble:$V fw-humble:$V`。原因是 `fw new` 產生的 `.devcontainer/Dockerfile` 固定寫 `FROM fw-humble:<版本>`（`fw/tools/templates/new/Dockerfile.in`，原為 `fw/tools/fw.cpp` 的 `kDevDockerfile`），而 `fw.baseImage` 設定只決定由哪個映像執行 `fw new`。
 
 ```bash
 # Marketplace。.vsix 與 CPU 架構無關，用 arm64 那次的產物即可
