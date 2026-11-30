@@ -208,7 +208,7 @@ const std::vector<std::string> kKinds = {"algorithm", "bt_action", "bt_stateful"
 // What this fw writes (block editor plan 1.2; the ROS boundary and mcap drivers 1.5a); the rest come in 1.5–1.6
 const std::vector<std::string> kWrittenKinds = {"algorithm", "bt_action", "bt_stateful", "bt_condition", "device", "driver", "mcap_driver", "fs_plugin",
                                                 "ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out",
-                                                "params", "hardware", "type", "enum", "file_validator"};
+                                                "params", "hardware", "type", "enum", "msg", "file_validator"};
 bool is_block_kind(const std::string& k) {
     return k != "params" && k != "hardware" && k != "type" && k != "enum" && k != "msg" && k != "file_validator";
 }
@@ -258,7 +258,7 @@ const Key kKeys[] = {
     {"spec", "tile", "enum:checked|unchecked", "type", "FW_TILE_TYPE, FW_TILE_UNCHECKED", "a tile type", true, false},
     {"spec", "store", "boolean", "type", "fw_save, fw_load", "stored in data://", true, false},
     {"spec", "values", "strings", "enum", "FW_ENUM's names", "its values", true, false},
-    {"spec", "constants", "array:constant", "msg", "the .msg's constants", "its constants", false, false},
+    {"spec", "constants", "array:constant", "msg", "the .msg's constants", "its constants", true, false},
     {"spec", "function", "string", "file_validator", "FW_REGISTER_FILE_VALIDATOR's function", "the function that checks a file", true, false},
     {"spec", "derived", "any", "*", "", "what fw spec check derives; ignored when read", true, false},
 
@@ -345,9 +345,9 @@ const Key kKeys[] = {
     {"view", "msg", "type", "", "VIEW(msg, ...)", "the .msg a tap records", true, true},
     {"view", "fn", "string", "", "VIEW(..., &fn)", "the function that makes it", true, true},
 
-    {"constant", "name", "string", "", "the constant's name", "the constant's name", false, true},
-    {"constant", "type", "string", "", "the constant's type", "the constant's type", false, true},
-    {"constant", "value", "value", "", "the constant's value", "the constant's value", false, true},
+    {"constant", "name", "string", "", "the constant's name", "the constant's name", true, true},
+    {"constant", "type", "string", "", "the constant's type", "the constant's type", true, true},
+    {"constant", "value", "value", "", "the constant's value", "the constant's value", true, true},
 };
 
 const Key* find_key(const std::string& object, const std::string& name) {
@@ -882,6 +882,48 @@ bool in_range(Reader& rd, const YAML::Node& v, const std::string& at, double lo,
     return (d >= lo && d <= hi) || rd.fail(at, fmt("%s is outside RANGE(%s)", v.Scalar().c_str(), range.c_str()));
 }
 
+// A msg (block editor plan 1.6d): its fields as .msg writes them, and its constants
+bool read_msg(Reader& rd, const YAML::Node& doc, StructRequest& r) {
+    if (!rd.each(doc["fields"], "/fields", [&](const YAML::Node& p, const std::string& at) {
+            StructField f;
+            f.path = at;
+            if (!rd.keys(p, "field", at) || !rd.string(p["name"], at + "/name", f.name)) return false;
+            if (!msg_field_name(f.name))
+                return rd.fail(at + "/name", fmt("'%s' cannot be a .msg field's name: lowercase letters, digits and _, starting with a letter, "
+                                                 "with no __ and no _ at the end (rosidl)", f.name.c_str()));
+            if (std::any_of(r.fields.begin(), r.fields.end(), [&](const StructField& o) { return o.name == f.name; }))
+                return rd.fail(at + "/name", fmt("field '%s' is given twice", f.name.c_str()));
+            if (p["type"].IsMap()) return rd.fail(at + "/type", "a .msg field's type is written as .msg writes it: float64, geometry_msgs/Pose, float64[3]");
+            if (!rd.string(p["type"], at + "/type", f.type)) return false;
+            std::string package, why;
+            if (!msg_field_type(f.type, "", package, why)) return rd.fail(at + "/type", why);
+            for (const char* k : {"default", "init"})
+                if (p[k]) return rd.fail(at + "/" + k, "a .msg field's default value (float64 x 1.0) is not written by this fw");
+            for (const char* k : {"min", "max", "desc", "key", "group", "unit"})
+                if (p[k]) return rd.fail(at + "/" + k, fmt("%s is a parameter's or a FW_HARDWARE field's", k));
+            r.fields.push_back(std::move(f));
+            return true;
+        }))
+        return false;
+    return rd.each(doc["constants"], "/constants", [&](const YAML::Node& c, const std::string& at) {
+        MsgConstant x;
+        x.path = at;
+        if (!rd.keys(c, "constant", at) || !rd.string(c["name"], at + "/name", x.name) || !rd.string(c["type"], at + "/type", x.type)) return false;
+        if (!msg_constant_name(x.name))
+            return rd.fail(at + "/name", fmt("'%s' cannot be a .msg constant's name: capital letters, digits and _, starting with a letter, "
+                                             "with no __ and no _ at the end (rosidl)", x.name.c_str()));
+        if (std::any_of(r.constants.begin(), r.constants.end(), [&](const MsgConstant& o) { return o.name == x.name; }))
+            return rd.fail(at + "/name", fmt("constant '%s' is given twice", x.name.c_str()));
+        const YAML::Node v = c["value"];
+        if (!v.IsScalar()) return rd.fail(at + "/value", "a constant's value is a number, true or false, or a string");
+        std::string why;
+        x.value = msg_constant_value(x.type, v.Scalar(), Reader::quoted(v), why);
+        if (x.value.empty()) return rd.fail(why.rfind("type:", 0) == 0 ? at + "/type" : at + "/value", why.substr(why.rfind("type:", 0) == 0 ? 6 : 0));
+        r.constants.push_back(std::move(x));
+        return true;
+    });
+}
+
 bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
     r.from_spec = true;
     r.kind = rd.kind;
@@ -890,6 +932,7 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
     if (doc["namespace"] && !rd.string(doc["namespace"], "/namespace", r.ns)) return false;
     if (doc["id"] && !rd.string(doc["id"], "/id", r.id)) return false;
     if (doc["function"] && !rd.string(doc["function"], "/function", r.function)) return false;
+    if (r.kind == "msg") return read_msg(rd, doc, r);
     const bool params = r.kind == "params", hardware = r.kind == "hardware";
     if (!rd.each(doc["fields"], "/fields", [&](const YAML::Node& p, const std::string& at) {
             StructField f;
@@ -1396,6 +1439,12 @@ SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::s
         v.id = pkg + "/" + r.name;
         v.values = r.values;
     }
+    if (r.kind == "msg") {  // no namespace: a .msg is the package's (1.6d)
+        v.ns.clear();
+        v.fields.clear();
+        for (const auto& f : r.fields) v.fields.push_back({f.name, {f.type, ""}, "", "", "", "", "", "", ""});
+        v.constants = r.constants;
+    }
     return v;
 }
 
@@ -1492,6 +1541,12 @@ std::string spec_json(const SpecView& v) {
     if (!v.tile.empty()) s += ",\"tile\":" + json_string(v.tile);
     if (v.store) s += ",\"store\":true";
     if (!v.values.empty()) s += ",\"values\":" + strings_json(v.values);
+    if (!v.constants.empty()) {
+        std::vector<std::string> items;
+        for (const auto& c : v.constants)
+            items.push_back("{\"name\":" + json_string(c.name) + ",\"type\":" + json_string(c.type) + ",\"value\":" + c.value + "}");
+        s += ",\"constants\":[" + joined(items, ",") + "]";
+    }
     return s + "}";
 }
 
@@ -1572,5 +1627,80 @@ int spec(int argc, char** argv) {
         std::fprintf(stderr, "fw spec check: %s: %s\n", out.path.empty() ? "/" : out.path.c_str(), out.problem.c_str());
     }
     return ok ? 0 : 1;
+}
+
+// ---- A .msg's grammar (block editor plan 1.6d): rosidl's ----
+namespace {
+const std::vector<std::string> kMsgPrimitives = {"bool",  "byte",   "char",  "float32", "float64", "int8",   "uint8", "int16",
+                                                 "uint16", "int32", "uint32", "int64",  "uint64", "string", "wstring"};
+bool lower_word(const std::string& s) {
+    return !s.empty() && s[0] >= 'a' && s[0] <= 'z' &&
+           std::all_of(s.begin(), s.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
+}
+}  // namespace
+
+bool msg_name(const std::string& n) {
+    return !n.empty() && n[0] >= 'A' && n[0] <= 'Z' && std::all_of(n.begin(), n.end(), [](unsigned char c) { return std::isalnum(c); });
+}
+bool msg_field_name(const std::string& n) { return lower_word(n) && n.find("__") == std::string::npos && n.back() != '_'; }
+bool msg_constant_name(const std::string& n) {
+    return !n.empty() && n[0] >= 'A' && n[0] <= 'Z' && n.find("__") == std::string::npos && n.back() != '_' &&
+           std::all_of(n.begin(), n.end(), [](char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; });
+}
+bool msg_field_type(const std::string& type, const std::string& own, std::string& package, std::string& why) {
+    package.clear();
+    why = fmt("'%s' is not a .msg field's type: bool .. uint64, string, string<=N, <Name> of this package or <package>/<Name>, "
+              "then [], [N] or [<=N]", type.c_str());
+    std::string base = type;
+    if (!base.empty() && base.back() == ']') {  // a list: [], [N], [<=N]
+        const auto open = base.rfind('[');
+        if (open == std::string::npos) return false;
+        std::string n = base.substr(open + 1, base.size() - open - 2);
+        const bool bounded = n.rfind("<=", 0) == 0;
+        if (bounded) n = n.substr(2);
+        if ((bounded || !n.empty()) && (!digits_only(n) || n[0] == '0' || n.size() > 9)) return false;
+        base = base.substr(0, open);
+    }
+    for (const char* s : {"string<=", "wstring<="})
+        if (base.rfind(s, 0) == 0) {
+            const std::string n = base.substr(std::strlen(s));
+            if (!digits_only(n) || n[0] == '0' || n.size() > 9) return false;
+            base = base.substr(0, std::strlen(s) - 2);
+        }
+    if (std::find(kMsgPrimitives.begin(), kMsgPrimitives.end(), base) != kMsgPrimitives.end()) return true;
+    const auto slash = base.find('/');
+    const std::string pkg = slash == std::string::npos ? "" : base.substr(0, slash), name = slash == std::string::npos ? base : base.substr(slash + 1);
+    if ((slash != std::string::npos && !lower_word(pkg)) || !msg_name(name)) return false;
+    if (pkg != own) package = pkg;
+    return true;
+}
+std::string msg_constant_value(const std::string& type, const std::string& v, bool quoted, std::string& why) {
+    if (type == "string" || type == "wstring") {
+        if (!quoted || std::any_of(v.begin(), v.end(), [](unsigned char c) { return c < 0x20 || c == '"' || c == '\\'; })) {
+            why = "a string constant's value is a string, one line without \" or \\";
+            return {};
+        }
+        return "\"" + v + "\"";
+    }
+    if (type == "bool") {
+        if (!quoted && (v == "true" || v == "false")) return v;
+        why = "a bool constant is true or false";
+        return {};
+    }
+    if (type == "float32" || type == "float64") {
+        if (!quoted && json_number(v)) return v;
+        why = fmt("a %s constant's value is a number", type.c_str());
+        return {};
+    }
+    const bool integer = type == "byte" || type == "char" || (type.find("int") != std::string::npos &&
+                                                               std::find(kMsgPrimitives.begin(), kMsgPrimitives.end(), type) != kMsgPrimitives.end());
+    if (!integer) {
+        why = fmt("type: a constant's type is bool, byte, char, a number or string, and %s is none", type.c_str());
+        return {};
+    }
+    std::string lit = quoted ? "" : integer_literal(type == "byte" || type == "char" ? "uint8" : type, v, why);
+    if (quoted) why = fmt("a %s constant's value is a whole number", type.c_str());
+    if (!lit.empty() && lit.back() == 'u') lit.pop_back();  // integer_literal's C++ suffix
+    return lit;
 }
 }  // namespace fw_cli

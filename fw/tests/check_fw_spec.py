@@ -79,7 +79,8 @@ for o, d in schema["$defs"].items():
             check(set(p["x-fw-kinds"]) <= set(schema["x-fw-kinds"]), f"spec.{k}'s kinds are kinds")
 check(schema["$defs"]["spec"]["required"] == ["fw_spec", "kind", "name"], "a spec must have fw_spec, kind and name")
 check(schema["$defs"]["input"]["properties"]["coalesce"]["x-fw-written"] is True, "COALESCE is written (1.5b)")
-check(schema["$defs"]["spec"]["properties"]["constants"]["x-fw-written"] is False, "a msg's constants are not written yet (1.6d)")
+check(all(k["x-fw-written"] for o in schema["$defs"].values() for k in o.get("properties", {}).values()) and
+      schema["x-fw-written-kinds"] == schema["x-fw-kinds"], "every key and kind of fw_spec is written (block editor plan 1.6d)")
 check(all(schema["$defs"]["spec"]["properties"][k]["x-fw-written"] for k in ("view", "cow", "tile", "store", "values")), "a type's options and an enum's values are written (1.6c)")
 check(schema["$defs"]["input"]["properties"]["queue"]["x-fw-written"] is True, "QUEUE is written (1.4)")
 check(schema["$defs"]["input"]["properties"]["watchdog"]["x-fw-written"] is True, "WATCHDOG is written")
@@ -94,7 +95,7 @@ check(schema["$defs"]["handler"]["properties"]["call"]["x-fw-written"] is True a
 text = run("spec", "schema").stdout
 for kind in schema["x-fw-kinds"]:
     check(f"  {kind}" in text, f"fw spec schema lists {kind}")
-check("constants*" in text and "msg*" in text, "fw spec schema marks what is not written yet")
+check("*" not in "".join(text.splitlines()[1:]), f"fw spec schema marks nothing as not written yet (1.6d): {text}")
 
 # ---- Reading strictly: the first problem, at its path ----
 p = project("strict")
@@ -107,7 +108,6 @@ cases = [
     (json.dumps({"fw_spec": 1.0, "kind": "algorithm", "name": "X"}), "/fw_spec", "expected a string"),
     (json.dumps({"fw_spec": "1.0", "name": "X"}), "/kind", "'kind' is missing"),
     (spec("widget", "X"), "/kind", "unknown kind 'widget'"),
-    (spec("msg", "X"), "/kind", "a msg is not written by this fw yet"),
     # File validators (block editor plan 1.5c)
     (spec("file_validator", "X", function=3), "/function", "expected a string"),
     (spec("file_validator", "X", fields=[]), "/fields", "'fields' does not apply to a file_validator"),
@@ -221,6 +221,34 @@ cases = [
     (spec("hardware", "H", fields=[{"name": "ok", "type": "bool", "unit": "m"}]), "/fields/0/unit", "UNIT applies to numbers"),
     (spec("hardware", "H", fields=[{"name": "r", "type": "float64", "unit": "m", "default": 1}]), "/fields/0/default", "no default"),
     (spec("type", "T", adapter=True), "/adapter", "give wire"),
+    # A message of the project's own (block editor plan 1.6d): rosidl's names and types
+    (spec("msg", "status"), "/name", "cannot be a message's name"),
+    (spec("msg", "M", fields=[{"name": "X", "type": "float64"}]), "/fields/0/name", "cannot be a .msg field's name"),
+    (spec("msg", "M", fields=[{"name": "a__b", "type": "float64"}]), "/fields/0/name", "cannot be a .msg field's name"),
+    (spec("msg", "M", fields=[{"name": "a_", "type": "float64"}]), "/fields/0/name", "cannot be a .msg field's name"),
+    (spec("msg", "M", fields=[{"name": "a", "type": "float64"}, {"name": "a", "type": "bool"}]), "/fields/1/name", "field 'a' is given twice"),
+    (spec("msg", "M", fields=[{"name": "a", "type": "double"}]), "/fields/0/type", "is not a .msg field's type"),
+    (spec("msg", "M", fields=[{"name": "a", "type": "float64[0]"}]), "/fields/0/type", "is not a .msg field's type"),
+    (spec("msg", "M", fields=[{"name": "a", "type": "float64[<=]"}]), "/fields/0/type", "is not a .msg field's type"),
+    (spec("msg", "M", fields=[{"name": "a", "type": "string<=0"}]), "/fields/0/type", "is not a .msg field's type"),
+    (spec("msg", "M", fields=[{"name": "a", "type": "geometry_msgs/msg/Pose"}]), "/fields/0/type", "is not a .msg field's type"),
+    (spec("msg", "M", fields=[{"name": "a", "type": {"id": "float64"}}]), "/fields/0/type", "as .msg writes it"),
+    (spec("msg", "M", fields=[{"name": "a", "type": "float64", "default": 1}]), "/fields/0/default", "a .msg field's default value"),
+    (spec("msg", "M", fields=[{"name": "a", "type": "float64", "desc": "d"}]), "/fields/0/desc", "a parameter's or a FW_HARDWARE field's"),
+    (spec("msg", "M", fields=[{"name": "a", "type": "Missing"}]), "/fields/0/type", "msg/Missing.msg is not in this project"),
+    (spec("msg", "M", fields=[{"name": "a", "type": "M[]"}]), "/fields/0/type", "a message does not hold itself"),
+    (spec("msg", "M", constants=[{"name": "mode", "type": "int32", "value": 0}]), "/constants/0/name", "cannot be a .msg constant's name"),
+    (spec("msg", "M", constants=[{"name": "A", "type": "int32", "value": 0}, {"name": "A", "type": "int32", "value": 1}]), "/constants/1/name", "given twice"),
+    (spec("msg", "M", constants=[{"name": "A", "type": "float64[]", "value": 0}]), "/constants/0/type", "a constant's type is bool, byte, char, a number or string"),
+    (spec("msg", "M", constants=[{"name": "A", "type": "int8", "value": 300}]), "/constants/0/value", "a int8 is a whole number from -128 to 127"),
+    (spec("msg", "M", constants=[{"name": "A", "type": "int32", "value": "1"}]), "/constants/0/value", "a int32 constant's value is a whole number"),
+    (spec("msg", "M", constants=[{"name": "A", "type": "string", "value": 3}]), "/constants/0/value", "a string constant's value is a string"),
+    (spec("msg", "M", constants=[{"name": "A", "type": "string", "value": "a\"b"}]), "/constants/0/value", "a string constant's value is a string"),
+    (spec("msg", "M", constants=[{"name": "A", "type": "bool", "value": 1}]), "/constants/0/value", "a bool constant is true or false"),
+    (spec("msg", "M", constants=[{"name": "A", "type": "float64", "value": "x"}]), "/constants/0/value", "a float64 constant's value is a number"),
+    (spec("msg", "M", constants=[{"name": "A", "type": "int32", "value": {"cpp": "1"}}]), "/constants/0/value", "a number, true or false, or a string"),
+    (spec("msg", "M", constants=[{"name": "A", "type": "int32"}]), "/constants/0", "'value' is missing"),
+    (spec("msg", "M", namespace="proj"), "/namespace", "'namespace' does not apply to a msg"),
     # A type's view, cow, tile and store; an enum (block editor plan 1.6c)
     (spec("type", "T", view={"msg": T("geometry_msgs/msg/Point"), "fn": "f"}, wire=T("sensor_msgs/msg/JointState"), adapter=True), "/view",
      "VIEW and a wire are both FW_REGISTER_TYPE's third argument"),
@@ -534,6 +562,23 @@ check(code == 0 and out["spec"]["view"] == {"msg": {"id": "geometry_msgs/msg/Poi
 code, out = checked(spec("enum", "Mode", values=["AUTO", "MANUAL"]), p)
 check(code == 0 and out["spec"] == {"fw_spec": "1.2", "kind": "enum", "name": "Mode", "file": "types/mode.hpp", "namespace": "proj", "id": "proj/Mode",
                                     "values": ["AUTO", "MANUAL"]} and out["derived"]["writes"] == ["types/mode.hpp"], f"an enum: {out}")
+# A message (1.6d): this package's <package>/<Name> written <Name>; the packages it needs; one fw types does not list
+code, out = checked(spec("msg", "Status", fields=[{"name": "pose", "type": "geometry_msgs/Pose"}, {"name": "few", "type": "int32[<=4]"},
+                                                  {"name": "label", "type": "string<=16"}, {"name": "other", "type": "nope_msgs/Thing[]"}],
+                         constants=[{"name": "NAME", "type": "string", "value": "nav"}, {"name": "BIG", "type": "uint64", "value": 18446744073709551615}]), p)
+check(code == 0 and out["spec"] == {"fw_spec": "1.2", "kind": "msg", "name": "Status", "file": "msg/Status.msg",
+                                    "fields": [{"name": "pose", "type": "geometry_msgs/Pose"}, {"name": "few", "type": "int32[<=4]"},
+                                               {"name": "label", "type": "string<=16"}, {"name": "other", "type": "nope_msgs/Thing[]"}],
+                                    "constants": [{"name": "NAME", "type": "string", "value": "nav"}, {"name": "BIG", "type": "uint64", "value": 18446744073709551615}]} and
+      out["derived"]["writes"] == ["msg/Status.msg"] and out["derived"]["build"] == ["rosidl_default_generators", "geometry_msgs", "nope_msgs"] and
+      [(w["severity"], w["path"]) for w in out["problems"]] == [("warning", "/fields/3/type")], f"a message: {out}")
+(p / "msg").mkdir(exist_ok=True)
+(p / "msg" / "Other.msg").write_text("float64 x\n")
+code, out = checked(spec("msg", "Wrap", fields=[{"name": "a", "type": "proj/Other"}, {"name": "b", "type": "Other[3]"}]), p)
+check(code == 0 and [f["type"] for f in out["spec"]["fields"]] == ["Other", "Other[3]"] and out["derived"]["build"] == ["rosidl_default_generators"],
+      f"this package's message is <Name>: {out}")
+(p / "msg" / "Other.msg").unlink()
+(p / "msg").rmdir()
 # A port's type as spelled (1.6a): an ID wherever fw knows one; a service struct of the project's own by its C++; what fw
 # cannot name or find a header for is a warning (BE12), not an error
 q = project("spelt")

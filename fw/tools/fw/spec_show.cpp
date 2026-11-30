@@ -1167,7 +1167,72 @@ struct Reading {
 };
 }  // namespace
 
+// A message of the project's own (block editor plan 1.6d): its constants and its fields, as fw writes them; a field's
+// default value (float64 x 1.0), or a string constant not in quotes, has no place in a spec
+Shown show_msg(const std::string& root, const std::string& rel, const std::string& text) {
+    Shown s;
+    s.kind = "msg";
+    s.name = fs::path(rel).stem().string();
+    s.file = rel;
+    s.line = s.col = 1;
+    const std::string own = package_name(root);
+    SpecView v;
+    v.kind = "msg";
+    v.name = s.name;
+    v.file = rel;
+    auto no = [&](int line, const std::string& why) {
+        s.why = "line " + std::to_string(line) + ": " + why;
+        return s;
+    };
+    std::istringstream in(text);
+    int n = 0;
+    for (std::string line; std::getline(in, line);) {
+        ++n;
+        const std::string t = trim(line);
+        if (t.empty() || t[0] == '#') continue;
+        const auto space = t.find_first_of(" \t");
+        if (space == std::string::npos) return no(n, "'" + t + "' is a type with no name");
+        const std::string type = t.substr(0, space);
+        std::string rest = trim(t.substr(space));
+        const auto eq = rest.find('='), hash = rest.find('#');
+        if (eq != std::string::npos && (hash == std::string::npos || eq < hash)) {  // a constant: type NAME=value
+            MsgConstant c;
+            c.type = type;
+            c.name = trim(rest.substr(0, eq));
+            std::string value = trim(rest.substr(eq + 1));
+            const bool quoted = !value.empty() && value[0] == '"';
+            if (quoted) {
+                const auto close = value.find('"', 1);
+                if (close == std::string::npos) return no(n, "constant " + c.name + "'s string does not close");
+                value = value.substr(1, close - 1);
+            } else if (const auto h = value.find('#'); h != std::string::npos) {
+                value = trim(value.substr(0, h));
+            }
+            if (!msg_constant_name(c.name)) return no(n, "'" + c.name + "' is not a constant's name rosidl takes");
+            std::string why;
+            c.value = msg_constant_value(type, value, quoted, why);
+            if (c.value.empty()) return no(n, "constant " + c.name + ": " + (starts_with(why, "type: ") ? why.substr(6) : why));
+            s.where.push_back({"/constants/" + std::to_string(v.constants.size()), {n, 1}});
+            v.constants.push_back(std::move(c));
+            continue;
+        }
+        if (hash != std::string::npos) rest = trim(rest.substr(0, hash));
+        const auto sp = rest.find_first_of(" \t");
+        const std::string name = rest.substr(0, sp);
+        if (sp != std::string::npos) return no(n, "field " + name + " has a default value (" + trim(rest.substr(sp)) + "), which a spec has no place for");
+        if (!msg_field_name(name)) return no(n, "'" + name + "' is not a field's name rosidl takes");
+        std::string package, why;
+        if (!msg_field_type(type, own, package, why)) return no(n, why);
+        s.where.push_back({"/fields/" + std::to_string(v.fields.size()), {n, 1}});
+        v.fields.push_back({name, {starts_with(type, own + "/") ? type.substr(own.size() + 1) : type, ""}, "", "", "", "", "", "", ""});
+    }
+    s.readable = true;
+    s.spec = spec_json(v);
+    return s;
+}
+
 std::vector<Shown> show_file(const std::string& root, const std::string& rel, const std::string& text) {
+    if (ends_with(rel, ".msg")) return {show_msg(root, rel, text)};
     std::vector<Shown> out;
     const Code code = code_of(text);
     const Lines lines = lines_of(code);
@@ -1258,19 +1323,17 @@ std::vector<Shown> list_project(const std::string& root, const std::map<std::str
             for (auto& s : show_file(root, rel, text)) out.push_back(std::move(s));
         }
     }
-    // A project's own .msg (fw_spec's msg): listed, read from 1.6d on
+    // A project's own .msg (fw_spec's msg, block editor plan 1.6d)
     std::vector<fs::path> msgs;
     for (fs::directory_iterator it(fs::path(root) / "msg", ec), end; it != end && !ec; it.increment(ec))
         if (it->path().extension() == ".msg") msgs.push_back(it->path());
     std::sort(msgs.begin(), msgs.end());
     for (const auto& p : msgs) {
-        Shown s;
-        s.kind = "msg";
-        s.name = p.stem().string();
-        s.file = fs::relative(p, root, ec).generic_string();
-        s.line = s.col = 1;
-        s.why = "a msg is read by fw spec show from block editor plan 1.6d on";
-        out.push_back(std::move(s));
+        const std::string rel = fs::relative(p, root, ec).generic_string();
+        std::string text;
+        if (const auto it = files.find(rel); it != files.end()) text = it->second;
+        else if (!read_text(p, text)) continue;
+        out.push_back(show_msg(root, rel, text));
     }
     // Which blocks the project's built manifest has (its package, on AMENT_PREFIX_PATH)
     const std::string pkg = package_name(root);

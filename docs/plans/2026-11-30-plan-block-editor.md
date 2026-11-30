@@ -675,3 +675,38 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
       - checked 的 tile 寫成 `FW_TILE_UNCHECKED`。
     - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
     - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。
+- 2026-11-30，1.6d 完成：專案自己的 msg，產生與 show 一起做。第一階段 1.6 到此完成；fw_spec 1.2 的每個 kind 與鍵都寫得出來了。
+  - **寫出**：`msg/<Name>.msg`，先寫常數、再寫欄位。欄位型別照 `.msg` 的寫法：基本型別、`string<=N`、`T[]`、`T[N]`、`T[<=N]`，以及同一個套件的 `<Name>` 或別的套件的 `<套件>/<Name>`。
+  - **建置設定**，照 ekf_nav 的寫法：
+    - `CMakeLists.txt`：
+      - `find_package(rosidl_default_generators)` 與欄位用到的套件；
+      - `rosidl_generate_interfaces(${PROJECT_NAME} msg/... DEPENDENCIES ...)`；
+      - `rosidl_get_typesupport_target(own_msgs_target ...)`；
+      - 在 `fw_add_blocks(LIBRARIES)` 加上 `${own_msgs_target}`。
+      - 已經有 `rosidl_generate_interfaces` 時，只加檔案與 DEPENDENCIES。
+    - `package.xml`：rosidl 的三行，以及欄位用到的套件。
+    - `cmake_with` 加入 LIBRARIES 與 find_package 的兩段改成共用函式，旗標的結果不變。
+  - **規則**：照 rosidl 檢查名稱（訊息、欄位、常數）、型別，以及常數的值與型別。
+    - 同一個套件的訊息必須已經存在，訊息不能包含自己。
+    - 欄位的預設值不做。
+    - 別的套件的訊息不在 `fw types` 裡時給 warning。
+  - **show**：讀 `.msg` 的常數與欄位，略過註解。欄位有預設值、字串常數沒有引號時會說明原因。`fw spec list` 也讀 `msg/` 裡的每個檔。
+  - **驗證**：
+    - **實際建置**（驗證資料夾的 `msg_build.sh`）：在 `fw new` 的專案裡用 spec 寫出兩個 msg，再 `colcon build`。
+      - 一個 msg 含常數、`string<=16`、`int32[<=4]`、`float32[3]`、`geometry_msgs/Pose`；另一個用到前一個與 `builtin_interfaces/Time`。
+      - 同一個專案裡另有一個埠是這些 msg 的 algorithm，以及一個以它為 VIEW 的 type。
+      - 建置成功，`fw spec list` 讀懂每一個。
+    - 標準答案 2 增加 2 個 msg（寫出再讀回）。另外在 ctest 裡檢查 `CMakeLists.txt` 與 `package.xml` 加上的每一行。這一項是規劃故意改壞時發現的缺口：原本只有實際建置會抓到漏寫 DEPENDENCIES。
+    - ekf_nav 的兩個 `.msg`：show 讀出後交給 fw 再寫一次，內容和原檔相同（略過註解）。
+    - ekf_nav 重新建置後對照：28 個 block、19 個 struct、2 個 msg 全部讀得懂，0 個問題。
+    - `fw_spec`：增加 27 條讀取案例，並拿掉「msg 還寫不出來」的案例。schema 的測試改為檢查每個鍵與 kind 都寫得出來。正向案例涵蓋 msg 的 check 結果、同一個套件的寫法、warning。
+    - 故意改壞七處，測試都失敗：
+      - 自己套件的 `<套件>/<Name>` 沒改寫成 `<Name>`；
+      - show 漏掉常數；
+      - show 接受欄位的預設值；
+      - 欄位名稱可以以 `_` 結尾；
+      - 沒寫 DEPENDENCIES；
+      - `package.xml` 沒寫 `member_of_group`；
+      - `cmake_with` 拆分後漏掉加入 LIBRARIES（由 `fw_scaffold` 抓到）。
+    - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同（也驗證了 `cmake_with` 的拆分）。
+    - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。第一次跑時 `threads` 又在同一個檢查失敗一次（和 1.6a 相同，與 fw 指令無關），整個閘門重跑通過。

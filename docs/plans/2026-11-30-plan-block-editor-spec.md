@@ -484,6 +484,14 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
   - 已經有 `rosidl_generate_interfaces` 時，只把檔案與 DEPENDENCIES 加進去；不是 fw 認得的寫法時不改，並說明原因。
 - **驗證**：實際建置一次（`fw new` 的專案、一個 msg 與用到它的 block），記在驗證資料夾；常駐的建置測試放在 1.8 的差異測試。
 
+計畫 1.6d 實作時的補充：
+- 寫出的 `.msg` 第一行是 `# <Name>: written by fw scaffold.` 的註解，接著是常數、空一行、欄位。show 略過註解。
+- 欄位型別寫 `<套件>/<Name>` 而套件是自己的時，fw 寫成 `<Name>`。同一個套件的訊息必須已經在 `msg/` 裡；訊息不能包含自己。
+- 別的套件的訊息不在 `fw types` 裡時給 warning（BE12），因為只有 rosidl 建置時才找得到它。
+- `derived.build` 列出 `rosidl_default_generators` 與欄位用到的套件。
+- `package.xml` 的 rosidl 三行加在最後一個 `buildtool_depend` 之後；欄位用到的套件照現有的 `<depend>` 規則加。
+- 1.6d 之後，fw_spec 1.2 的每個 kind 與鍵都寫得出來，`fw spec schema` 不再標 `*`。
+
 ```json
 { "fw_spec": "1.0", "kind": "file_validator", "name": "sqlite", "function": "sqlite_ok" }
 ```

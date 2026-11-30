@@ -256,6 +256,13 @@ SPECS = [
      "fields": [{"name": "res", "type": "float64", "init": 0.2}, {"name": "mode", "type": "proj/Mode", "init": {"cpp": "Mode::AUTO"}},
                 {"name": "fill", "type": "proj/Cell"}, {"name": "tiles", "type": {"cpp": "fw::TiledMap<std::int64_t, Cell>"}}]},
     {"kind": "type", "name": "Saved", "store": True, "fields": [{"name": "n", "type": "uint64"}]},
+    # Messages of the project's own (1.6d): constants, bounded types, another package's message, this package's
+    {"kind": "msg", "name": "Status", "constants": [{"name": "MODE_AUTO", "type": "int32", "value": 0}, {"name": "NAME", "type": "string", "value": "nav"},
+                                                    {"name": "GAIN", "type": "float64", "value": 0.5}, {"name": "ON", "type": "bool", "value": True}],
+     "fields": [{"name": "x", "type": "float64"}, {"name": "pose", "type": "geometry_msgs/Pose"}, {"name": "counts", "type": "uint64[]"},
+                {"name": "label", "type": "string<=16"}, {"name": "few", "type": "int32[<=4]"}, {"name": "three", "type": "float32[3]"}]},
+    {"kind": "msg", "name": "Wrapper", "fields": [{"name": "status", "type": "Status"}, {"name": "history", "type": "Status[]"},
+                                                  {"name": "stamp", "type": "builtin_interfaces/Time"}]},
     # A port's type as spelled (1.6a): fw's spelling of its ID is not kept; a service struct of the project's own by its C++
     {"kind": "algorithm", "name": "Spelt", "inputs": [{"name": "a", "type": {"id": "fw/float64", "cpp": "double"}},
                                                       {"name": "b", "type": {"id": "fw/int32", "cpp": "int"}, "role": "latest"}],
@@ -295,14 +302,24 @@ for s in SPECS:
     written = p / c["derived"]["writes"][0]
     for fn, sig in c["derived"].get("signatures", {}).items():
         check(sig in written.read_text(), f"{s['name']}: fw spec check's signature of {fn} is the one written: {sig}")
-    for each in c["derived"]["writes"]:  # a type's header, and its .cpp for a view and a store (1.6c)
-        if "TODO_" not in (p / each).read_text():
+    for each in c["derived"]["writes"]:  # a type's header, and its .cpp for a view and a store (1.6c); a .msg is built in msg_build.sh
+        if each.endswith((".hpp", ".cpp")) and "TODO_" not in (p / each).read_text():
             ok, err = compiles(p / each, p)
             check(ok, f"{s['name']}: what fw writes compiles ({each}): {err}")
     if item and item["readable"]:
         a, b = norm(c["spec"]), norm(item["spec"])
         check(a == b, f"{s['name']}: read back as fw spec check gave it: " +
               "; ".join(f"{k}: {a.get(k)} / {b.get(k)}" for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)))
+
+# The project's messages in its build (1.6d), as ekf_nav has them: msg_build.sh builds this for real
+cmake, xml = (p / "CMakeLists.txt").read_text(), (p / "package.xml").read_text()
+check("rosidl_generate_interfaces(${PROJECT_NAME}\n  msg/Status.msg\n  msg/Wrapper.msg\n  DEPENDENCIES geometry_msgs builtin_interfaces)\n"
+      "rosidl_get_typesupport_target(own_msgs_target ${PROJECT_NAME} rosidl_typesupport_cpp)" in cmake and "${own_msgs_target}" in cmake and
+      all(f"find_package({x} REQUIRED)" in cmake for x in ("rosidl_default_generators", "geometry_msgs", "builtin_interfaces")) and
+      cmake.index("find_package(builtin_interfaces REQUIRED)") < cmake.index("rosidl_generate_interfaces("), f"the messages in CMakeLists.txt: {cmake}")
+check(all(x in xml for x in ("<buildtool_depend>rosidl_default_generators</buildtool_depend>", "<exec_depend>rosidl_default_runtime</exec_depend>",
+                             "<member_of_group>rosidl_interface_packages</member_of_group>", "<depend>geometry_msgs</depend>", "<depend>builtin_interfaces</depend>")),
+      f"the messages in package.xml: {xml}")
 
 # An enum fw writes is a type before the project is built (fw types reads FW_ENUM as it reads FW_REGISTER_TYPE, 1.6c)
 rows = {t["id"]: t for t in json.loads(run("types", "--json", cwd=p).stdout).get("types", [])}
@@ -569,7 +586,16 @@ items, _ = shown("types/cows.hpp", r_)
 why = {i["name"]: i["why"] or "" for i in items or []}
 check(all("lists every member, in order" in why.get(n, "") for n in ("Swapped", "Short")), f"a FW_COW_TYPE that does not list every member in order says why: {why}")
 (r_ / "msg").mkdir(exist_ok=True)
-(r_ / "msg" / "Note.msg").write_text("string text\n")
+(r_ / "msg" / "Note.msg").write_text("# a note\nstring text  # what it says\nint32 LIMIT=3  # at most\n")
+(r_ / "msg" / "Defaulted.msg").write_text("float64 x 1.0\n")
+(r_ / "msg" / "Unquoted.msg").write_text("string NAME=nav\n")
+items, _ = shown("msg/Note.msg", r_)
+check(items and items[0]["readable"] and items[0]["spec"]["fields"] == [{"name": "text", "type": "string"}] and
+      items[0]["spec"]["constants"] == [{"name": "LIMIT", "type": "int32", "value": 3}] and items[0]["where"].get("/constants/0") == {"line": 3, "col": 1},
+      f"a .msg with comments (1.6d): {items}")
+for name, why in (("Defaulted", "has a default value"), ("Unquoted", "a string constant's value is a string")):
+    items, _ = shown(f"msg/{name}.msg", r_)
+    check(items and not items[0]["readable"] and why in (items[0]["why"] or ""), f"msg/{name}.msg says why: {items}")
 
 # fw's own tests' filesystem plugins (block editor plan 1.5b; no package with a manifest has one): each is read, or
 # says why (a macro of the test's own)
@@ -627,7 +653,7 @@ check(("algorithm", "plain") in listed and listed[("algorithm", "plain")]["reada
       f"fw spec list has plain, read, not built: {listed.get(('algorithm', 'plain'))}")
 check(("type", "Guarded") in listed and "built" not in listed[("type", "Guarded")], "a struct has no built")
 check(("enum", "Mode") in listed and listed[("enum", "Mode")]["readable"], "an enum is listed and read (1.6c)")
-check(("msg", "Note") in listed and "1.6d" in (listed[("msg", "Note")]["why"] or ""), "a msg is listed, not read yet (1.6d)")
+check(("msg", "Note") in listed and listed[("msg", "Note")]["readable"] and not listed[("msg", "Defaulted")]["readable"], "a msg is listed and read (1.6d)")
 text = run("spec", "list", cwd=r_).stdout
 check("algorithms/x/x.cpp:16: algorithm macroed  not read:" in text, f"fw spec list's text: {text}")
 
@@ -679,8 +705,16 @@ dg = items[0]["spec"] if items and items[0]["readable"] else {}
 check([(f["name"], f.get("unit"), f.get("desc")) for f in dg.get("fields", [])] ==
       [("wheel_radius", "m", "wheel radius"), ("track", "m", "between the wheels' contact points"), ("max_speed", "rad/s", "the motors' top speed at a wheel")],
       f"DriveGeometry's UNIT and DESC: {dg or (items and items[0]['why'])}")
-check(len(listed) > 40 and all(i["readable"] or "block editor plan 1." in i["why"] for i in listed),
-      "every ekf_nav registration is read, or waits for a later step: " + str([(i["name"], i["why"]) for i in listed if not i["readable"] and "block editor plan 1." not in (i["why"] or "")]))
+# ekf_nav's messages (1.6d): read, and what fw writes from what show gives is the same .msg
+q = project("nav_msgs_again")
+for name in ("EkfStatus", "GridSummary"):
+    items, r = shown(f"msg/{name}.msg", nav)
+    m = items[0]["spec"] if items and items[0]["readable"] else None
+    w = run("scaffold", "--spec", "-", cwd=q, stdin=json.dumps(m)) if m else None
+    again = [x for x in (q / "msg" / f"{name}.msg").read_text().splitlines() if not x.startswith("#")] if w and w.returncode == 0 else None
+    check(again == (nav / "msg" / f"{name}.msg").read_text().splitlines(), f"ekf_nav's {name}.msg, read and written again: {again} {items and items[0]['why']}")
+check(len(listed) > 40 and all(i["readable"] for i in listed),
+      "every ekf_nav registration and message is read (1.6d): " + str([(i["name"], i["why"]) for i in listed if not i["readable"]]))
 
 print(f"{len(failures)} failure(s)" if failures else "ok")
 sys.exit(1 if failures else 0)

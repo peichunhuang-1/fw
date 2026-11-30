@@ -208,6 +208,65 @@ int scaffold_validator(StructRequest& r, bool write, SpecResult& out, Fail&& fai
     std::printf("fw scaffold: wrote %s\n", file.string().c_str());
     return 0;
 }
+// A message of the project's own (block editor plan 1.6d): msg/<Name>.msg, its constants then its fields, and rosidl
+// in the build as ekf_nav has it. A field's message of this package is written <Name>; one of another, <package>/<Name>,
+// is a DEPENDENCY.
+template <class Fail>
+int scaffold_msg(StructRequest& r, bool write, SpecResult& out, Fail&& fail) {
+    if (!msg_name(r.name))
+        return fail("/name", "", fmt("'%s' cannot be a message's name: a capital letter, then letters and digits (rosidl)", r.name.c_str()));
+    const std::string root = r.root.empty() ? project_root_from(fs::current_path()) : project_root_from(r.root);
+    if (root.empty()) return fail("", "no package.xml in this folder or above; run it in the project or give --root", "");
+    const std::string pkg = package_name(root);
+    const fs::path rel = fs::path("msg") / (r.name + ".msg");
+    out.file = rel.generic_string();
+    if (!r.file.empty() && r.file != out.file)
+        return fail("/file", "", fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
+    std::error_code ec;
+    if (fs::exists(fs::path(root) / rel, ec)) return fail("/name", "", fmt("%s exists", out.file.c_str()));
+    std::vector<std::string> unread, deps;
+    std::set<std::string> listed;  // the .msg types fw types knows (their packages are found)
+    for (const auto& t : collect_types(root, unread)) listed.insert(t.id);
+    for (auto& f : r.fields) {
+        std::string package, why;
+        msg_field_type(f.type, pkg, package, why);
+        if (f.type.rfind(pkg + "/", 0) == 0) f.type = f.type.substr(pkg.size() + 1);  // this package's: <Name>
+        std::string base = f.type.substr(0, f.type.find('['));
+        if (base.find('<') != std::string::npos) base = base.substr(0, base.find('<'));
+        const bool message = !base.empty() && base[0] >= 'A' && base[0] <= 'Z', own = message && base.find('/') == std::string::npos;
+        if (own && base == r.name) return fail(f.path + "/type", "", "a message does not hold itself");
+        if (own && !fs::exists(fs::path(root) / "msg" / (base + ".msg"), ec))
+            return fail(f.path + "/type", "", fmt("msg/%s.msg is not in this project: write that message first", base.c_str()));
+        if (!package.empty()) {
+            const std::string name = base.substr(base.find('/') + 1);
+            if (!listed.count(package + "/msg/" + name))
+                out.warnings.push_back({f.path + "/type", fmt("fw types does not list %s/msg/%s: rosidl finds it in the build, or the build fails",
+                                                              package.c_str(), name.c_str())});
+            if (std::find(deps.begin(), deps.end(), package) == deps.end()) deps.push_back(package);
+        }
+    }
+    out.packages = {"rosidl_default_generators"};
+    out.packages.insert(out.packages.end(), deps.begin(), deps.end());
+    std::string text = "# " + r.name + ": written by fw scaffold. Its type is " + pkg + "/msg/" + r.name + ".\n";
+    for (const auto& c : r.constants) text += c.type + " " + c.name + "=" + c.value + "\n";
+    if (!r.constants.empty() && !r.fields.empty()) text += "\n";
+    for (const auto& f : r.fields) text += f.type + " " + f.name + "\n";
+    if (!write) return 0;
+    for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
+    const fs::path file = fs::path(root) / rel;
+    fs::create_directories(file.parent_path(), ec);
+    if (!(std::ofstream(file, std::ios::binary) << text).flush()) {
+        std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
+        return 1;
+    }
+    std::printf("fw scaffold: wrote %s\n", file.string().c_str());
+    std::printf("fw scaffold: its type is %s/msg/%s\n", pkg.c_str(), r.name.c_str());
+    const BuildNeeds needs = add_message_build(root, out.file, deps);
+    for (const auto& a : needs.added) std::printf("fw scaffold: %s\n", a.c_str());
+    for (const auto& l : needs.left) std::printf("fw scaffold: %s\n", l.c_str());
+    return 0;
+}
+
 // An enum (§4.13, block editor plan 1.6c): enum class Name { A, B }; in the package's namespace, and its FW_ENUM, which
 // gives it its ID and the names a tree file writes, in types/<name>.hpp
 int scaffold_enum(const StructRequest& r, bool write, const std::string& pkg, const fs::path& file) {
@@ -244,6 +303,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     const std::string& name = r.name;
     const std::string& kind = r.kind;
     if (kind == "file_validator") return scaffold_validator(r, write, out, fail);
+    if (kind == "msg") return scaffold_msg(r, write, out, fail);
     std::vector<StructField>& fields = r.fields;
     const bool params = kind == "params", hardware = kind == "hardware";
     if (params && !r.to.empty())

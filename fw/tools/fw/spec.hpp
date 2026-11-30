@@ -95,6 +95,12 @@ struct ViewField {
     // A parameter's options (block editor plan 1.6b): RANGE(min, max) as JSON numbers, DESC's and KEY's text, its GROUP
     std::string min, max, desc, key, group;
 };
+// A .msg's constant (block editor plan 1.6d): `type NAME=value`; value as JSON writes it (a number, true / false, a
+// string)
+struct MsgConstant {
+    std::string name, type, value;
+    std::string path;
+};
 // A FW_PARAMS GROUP's name and options (1.6b)
 struct ViewGroup {
     std::string name;
@@ -129,6 +135,7 @@ struct SpecView {
     std::string view_fn, tile;
     bool cow = false, store = false;
     std::vector<std::string> values;
+    std::vector<MsgConstant> constants;  // a msg's (1.6d); its fields' types are as .msg writes them
 };
 
 // A block (algorithm, driver, device, bt_*), from fw scaffold's flags or from a spec
@@ -182,6 +189,7 @@ struct StructRequest {
     std::string view_msg, view_fn, view_path, tile;
     bool cow = false, store = false;
     std::vector<std::string> values;
+    std::vector<MsgConstant> constants;  // a msg's (1.6d)
 };
 
 // What checking a request found, and what fw derives from it (fw spec check). A request that cannot be written has
@@ -215,6 +223,16 @@ std::string member_declaration(const std::string& cpp, const std::string& name);
 // The FieldType of a C++ spelling, as fw spec show and check read one: int -> int32, std::vector<float> -> float32[],
 // double[9] -> float64[9]; a type through id_of; empty when it has none (long, std::size_t: only C++)
 std::string field_type_of(const std::string& spelling, const std::function<std::string(const std::string&)>& id_of);
+// A .msg's grammar (block editor plan 1.6d, rosidl's rules): a field's type (bool .. uint64, string, string<=N,
+// <Name> of this package or <package>/<Name>, then [], [N] or [<=N]); the package another message comes from
+// (empty: none, or this one); a field's, a constant's and a message's name
+bool msg_field_type(const std::string& type, const std::string& own, std::string& package, std::string& why);
+bool msg_field_name(const std::string& name);
+bool msg_constant_name(const std::string& name);
+bool msg_name(const std::string& name);
+// A primitive type a constant may have, and its value as a .msg writes it (a JSON literal: its text); empty and why
+// when it is not one
+std::string msg_constant_value(const std::string& type, const std::string& json, bool quoted, std::string& why);
 // A JSON number's text (RANGE's bounds, block editor plan 1.6b)
 bool json_number(const std::string& v);
 // The first value fw gives a member that has none: 0, false, {} for N of them; none for the rest
