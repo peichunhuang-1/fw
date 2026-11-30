@@ -140,16 +140,16 @@ const Key kKeys[] = {
      "what runs it", true, true},
     {"handler", "method", "string", "", "&Cls::method", "the member function", true, false},
     {"handler", "triggers", "strings", "", "the ports that run it", "the trigger port, or the sync group", true, false},
-    {"handler", "period", "duration", "", "ON_PERIOD(t, ...)", "its timer", false, false},
+    {"handler", "period", "duration", "", "ON_PERIOD(t, ...)", "its timer", true, false},
     {"handler", "catchup", "boolean", "", "catchup", "a missed period is run, not skipped", false, false},
     {"handler", "timeout", "duration", "", "SYNC_TIMEOUT(t, ...)", "how long a sync group waits", false, false},
-    {"handler", "uses", "array:use", "", "USES(...)", "the latest inputs, resources and call ports it uses", false, false},
-    {"handler", "emits", "strings", "", "EMITS(...)", "the outputs it may send", false, false},
+    {"handler", "uses", "array:use", "", "USES(...)", "the latest inputs, resources and call ports it uses", true, false},
+    {"handler", "emits", "strings", "", "EMITS(...)", "the outputs it may send", true, false},
     {"handler", "max_wait", "duration", "", "MAX_WAIT(t)", "how long its data may wait before a warning", false, false},
     {"handler", "call", "string", "", "CALLS", "the call port whose replies it handles", false, false},
     {"handler", "serve", "string", "", "SERVES", "the serve port whose requests it handles", false, false},
 
-    {"use", "port", "string", "", "USES(\"port\")", "a latest input, a resource or a call port", false, true},
+    {"use", "port", "string", "", "USES(\"port\")", "a latest input, a resource or a call port", true, true},
     {"use", "optional", "boolean", "", "fw::Optional", "it may run without a value", false, false},
 
     {"period", "period", "duration", "", "PERIOD(t)", "the period", true, true},
@@ -417,36 +417,60 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
             return true;
         }))
         return false;
-    // Handlers: fw writes them from the ports (one per trigger input, the sync group, the period); only an emergency
-    // input's is said here for now, as --emergency says it (block editor plan 1.4 writes each as given)
+    // Handlers: fw writes them from the ports (one per trigger input, the sync group, the period, ...). A spec may say
+    // them, as fw spec check and fw spec show give them: each must be one fw writes, in what it says (block editor
+    // plan 1.3; 1.4 writes each as given). An emergency handler also says which input is the emergency's, and a
+    // period handler a class's timer.
+    std::string period_handler;
+    r.handlers_given = static_cast<bool>(doc["handlers"]);
     if (!rd.each(doc["handlers"], "/handlers", [&](const YAML::Node& h, const std::string& at) {
-            std::string kind;
-            if (!rd.keys(h, "handler", at) || !rd.string(h["kind"], at + "/kind", kind)) return false;
-            if (kind != "emergency")
-                return rd.fail(at + "/kind", fmt("a %s handler is not written by this fw yet: fw writes the handlers from the ports (block editor plan 1.4)", kind.c_str()));
-            const YAML::Node triggers = h["triggers"];
-            if (!triggers || !triggers.IsSequence() || triggers.size() != 1)
-                return rd.fail(at + "/triggers", "an emergency handler has one trigger input");
-            std::string name;
-            if (!rd.string(triggers[0], at + "/triggers/0", name)) return false;
-            const auto in = std::find_if(r.inputs.begin(), r.inputs.end(), [&](const ScaffoldPort& p) { return p.name == name; });
-            if (in == r.inputs.end()) return rd.fail(at + "/triggers/0", fmt("'%s' is not an input", name.c_str()));
-            if (!in->role.empty() && in->role != "trigger") return rd.fail(in->path + "/role", "an emergency input is a trigger");
-            if (h["method"]) {
-                std::string method;
-                if (!rd.string(h["method"], at + "/method", method)) return false;
-                if (method != "on_" + name)
-                    return rd.fail(at + "/method", fmt("an emergency handler is on_%s; another name is not written by this fw yet (block editor plan 1.4)", name.c_str()));
+            ViewHandler v;
+            v.path = at;
+            if (!rd.keys(h, "handler", at) || !rd.string(h["kind"], at + "/kind", v.kind)) return false;
+            if (h["method"] && !(v.has_method = rd.string(h["method"], at + "/method", v.method))) return false;
+            auto names = [&](const char* key, std::vector<std::string>& out) {
+                return rd.each(h[key], at + "/" + key, [&](const YAML::Node& s, const std::string& s_at) {
+                    std::string x;
+                    if (!rd.string(s, s_at, x)) return false;
+                    out.push_back(std::move(x));
+                    return true;
+                });
+            };
+            if (h["triggers"] && !(v.has_triggers = names("triggers", v.triggers))) return false;
+            if (h["emits"] && !(v.has_emits = names("emits", v.emits))) return false;
+            if (h["uses"] && !(v.has_uses = rd.each(h["uses"], at + "/uses", [&](const YAML::Node& u, const std::string& u_at) {
+                                   std::string port;
+                                   if (!rd.keys(u, "use", u_at) || !rd.string(u["port"], u_at + "/port", port)) return false;
+                                   v.uses.push_back(std::move(port));
+                                   return true;
+                               })))
+                return false;
+            if (h["period"]) {
+                if (v.kind != "period") return rd.fail(at + "/period", "only a period handler has a period");
+                if (!(v.has_period = rd.duration(h["period"], at + "/period", v.period))) return false;
+                if (!period_handler.empty()) return rd.fail(at, "a class has one period handler");
+                period_handler = at;
+                r.period_cpp = v.period;
+                r.period_path = at + "/period";
             }
-            ScaffoldPort e = *in;
-            e.role.clear();
-            e.path = at;
-            r.inputs.erase(in);
-            r.emergencies.push_back(std::move(e));
+            if (v.kind == "emergency") {
+                if (v.triggers.size() != 1) return rd.fail(at + "/triggers", "an emergency handler has one trigger input");
+                const std::string& name = v.triggers[0];
+                const auto in = std::find_if(r.inputs.begin(), r.inputs.end(), [&](const ScaffoldPort& p) { return p.name == name; });
+                if (in == r.inputs.end()) return rd.fail(at + "/triggers/0", fmt("'%s' is not an input", name.c_str()));
+                if (!in->role.empty() && in->role != "trigger") return rd.fail(in->path + "/role", "an emergency input is a trigger");
+                ScaffoldPort e = *in;
+                e.role.clear();
+                e.path = at;
+                r.inputs.erase(in);
+                r.emergencies.push_back(std::move(e));
+            }
+            r.handlers.push_back(std::move(v));
             return true;
         }))
         return false;
     if (doc["period"]) {
+        if (!period_handler.empty()) return rd.fail("/period", "the period is given twice: here and in a period handler");
         if (!rd.keys(doc["period"], "period", "/period") || !rd.duration(doc["period"]["period"], "/period/period", r.period_cpp)) return false;
         r.period_path = "/period/period";
     }
@@ -559,88 +583,6 @@ bool read_spec(const std::string& text, BlockRequest& block, StructRequest& stru
     return is_block ? read_block(rd, doc, block) : read_struct(rd, doc, structure);
 }
 
-// ---- The spec as fw reads it (fw spec check) ----
-// A std::chrono expression fw wrote (chrono_of_ns, chrono_period) back in ns; otherwise C++ as written
-std::string duration_json(const std::string& chrono) {
-    static const std::pair<const char*, long long> units[] = {
-        {"seconds", 1000000000LL}, {"milliseconds", 1000000LL}, {"microseconds", 1000LL}, {"nanoseconds", 1LL}};
-    for (const auto& [unit, ns] : units) {
-        const std::string head = "std::chrono::" + std::string(unit) + "(";
-        if (chrono.rfind(head, 0) != 0 || chrono.back() != ')') continue;
-        const std::string n = chrono.substr(head.size(), chrono.size() - head.size() - 1);
-        if (!n.empty() && n.size() <= 12 && std::all_of(n.begin(), n.end(), [](unsigned char c) { return std::isdigit(c); }))
-            return std::to_string(std::stoll(n) * ns);
-    }
-    return "{\"cpp\":" + json_string(chrono) + "}";
-}
-std::string type_json(const std::string& id) { return "{\"id\":" + json_string(id) + "}"; }
-
-std::string block_json(const BlockRequest& r, const SpecResult& out) {
-    const bool bt = r.kind == "bt_action" || r.kind == "bt_stateful" || r.kind == "bt_condition";
-    std::string s = "{\"fw_spec\":\"" + std::string(kVersion) + "\",\"kind\":" + json_string(r.kind) + ",\"name\":" + json_string(r.name) +
-                    ",\"file\":" + json_string(out.file);
-    if (r.kind == "algorithm" || r.kind == "bt_action" || r.kind == "bt_condition")
-        s += ",\"form\":\"" + std::string(r.as_class || out.actuator ? "class" : "function") + "\"";
-    const bool driver = r.kind == "driver";
-    std::vector<std::string> ins;
-    for (const auto& i : r.inputs) {
-        if (driver) continue;  // its params, below
-        // The role fw writes: one not given is the only input's trigger, a class's trigger, a BT leaf's latest;
-        // otherwise it is left to the file (TODO_)
-        const std::string role = !i.role.empty() ? i.role : bt ? "latest" : (r.as_class || r.inputs.size() == 1) ? "trigger" : "";
-        std::string in = "{\"name\":" + json_string(i.name) + (i.type.empty() ? "" : ",\"type\":" + type_json(i.type)) +
-                         (role.empty() ? "" : ",\"role\":\"" + role + "\"");
-        for (const auto& [port, d, path] : r.watchdogs)
-            if (port == i.name) in += ",\"watchdog\":" + duration_json(d);
-        ins.push_back(in + "}");
-    }
-    for (const auto& i : r.inouts)
-        ins.push_back("{\"name\":" + json_string(i.name) + (i.type.empty() ? "" : ",\"type\":" + type_json(i.type)) + ",\"role\":\"inout\"}");
-    for (const auto& e : r.emergencies)
-        ins.push_back("{\"name\":" + json_string(e.name) + (e.type.empty() ? "" : ",\"type\":" + type_json(e.type)) + ",\"role\":\"trigger\"}");
-    if (!ins.empty()) s += ",\"inputs\":[" + joined(ins, ",") + "]";
-    std::vector<std::string> outs;
-    for (const auto& o : r.outputs)
-        outs.push_back("{\"name\":" + json_string(o.name) + (o.type.empty() ? "" : ",\"type\":" + type_json(o.type)) +
-                       (o.role == "device" ? ",\"device\":true" : "") + "}");
-    if (!outs.empty()) s += ",\"outputs\":[" + joined(outs, ",") + "]";
-    std::vector<std::string> res;
-    for (const auto& x : r.resources)
-        res.push_back("{\"name\":" + json_string(x.name) + (x.type.empty() ? "" : ",\"type\":" + type_json(x.type)) +
-                      (x.role.empty() ? "" : ",\"access\":\"" + x.role + "\"") + "}");
-    if (!res.empty()) s += ",\"resources\":[" + joined(res, ",") + "]";
-    if (!r.emergencies.empty())
-        s += ",\"handlers\":[{\"kind\":\"emergency\",\"method\":" + json_string("on_" + r.emergencies[0].name) + ",\"triggers\":[" +
-             json_string(r.emergencies[0].name) + "]}]";
-    const std::string period = !r.period_cpp.empty() ? r.period_cpp : r.period_arg.empty() ? "" : chrono_period(r.period_arg);
-    if (driver) {
-        if (!r.inputs.empty() && !r.inputs[0].type.empty()) s += ",\"params\":" + type_json(r.inputs[0].type);
-        if (!period.empty()) s += ",\"hints\":{\"loop_period\":" + duration_json(period) + "}";
-    } else if (!period.empty()) {
-        s += ",\"period\":{\"period\":" + duration_json(period) + "}";
-    }
-    return s + "}";
-}
-
-std::string struct_json(const StructRequest& r, const SpecResult& out) {
-    const std::string root = r.root.empty() ? project_root_from(fs::current_path()) : project_root_from(r.root);
-    const std::string pkg = package_name(root);
-    std::string s = "{\"fw_spec\":\"" + std::string(kVersion) + "\",\"kind\":" + json_string(r.kind) + ",\"name\":" + json_string(r.name) +
-                    ",\"file\":" + json_string(out.file) + ",\"namespace\":" + json_string(pkg);
-    if (r.kind == "type") s += ",\"id\":" + json_string(pkg + "/" + r.name);
-    std::vector<std::string> fields;
-    for (const auto& f : r.fields) {
-        const std::string type = f.type == "int" ? "int32" : f.type == "double" ? "float64" : f.type;
-        // The C++ literal fw writes is JSON too: a number, true / false, or a string with \" and \\ escaped
-        fields.push_back("{\"name\":" + json_string(f.name) + ",\"type\":\"" + type + "\"" +
-                         (f.value.empty() ? "" : std::string(",\"") + (r.kind == "params" ? "default" : "init") + "\":" + f.value) +
-                         (f.unit.empty() ? "" : ",\"unit\":" + json_string(f.unit)) + "}");
-    }
-    if (!fields.empty()) s += ",\"fields\":[" + joined(fields, ",") + "]";
-    if (!r.to.empty()) s += ",\"wire\":" + type_json(r.to) + ",\"adapter\":true";
-    return s + "}";
-}
-
 std::string derived_json(const BlockRequest& block, bool is_block, const SpecResult& out) {
     std::string s = "{\"actuator\":" + std::string(out.actuator ? "true" : "false");
     if (is_block) {
@@ -650,6 +592,237 @@ std::string derived_json(const BlockRequest& block, bool is_block, const SpecRes
     }
     return s + ",\"writes\":" + strings_json({out.file}) + ",\"build\":" + strings_json(out.packages) + "}";
 }
+}  // namespace
+
+// ---- The spec as fw derives it and shows it: SpecView, written by spec_json ----
+// A duration fw wrote or a file has: std::chrono::<unit>(n) or a literal (20ms), in ns; otherwise C++ as written
+std::string duration_json(const std::string& chrono) {
+    auto digits = [](const std::string& n) {
+        return !n.empty() && n.size() <= 12 && std::all_of(n.begin(), n.end(), [](unsigned char c) { return std::isdigit(c); });
+    };
+    static const std::pair<const char*, long long> units[] = {{"hours", 3600000000000LL}, {"minutes", 60000000000LL}, {"seconds", 1000000000LL},
+                                                              {"milliseconds", 1000000LL}, {"microseconds", 1000LL}, {"nanoseconds", 1LL}};
+    for (const auto& [unit, ns] : units) {
+        const std::string head = "std::chrono::" + std::string(unit) + "(";
+        if (chrono.rfind(head, 0) != 0 || chrono.back() != ')') continue;
+        const std::string n = chrono.substr(head.size(), chrono.size() - head.size() - 1);
+        if (digits(n)) return std::to_string(std::stoll(n) * ns);
+    }
+    // std::chrono_literals, the longest suffix first (20ms is not 20m s)
+    static const std::pair<const char*, long long> literals[] = {{"ns", 1LL}, {"us", 1000LL}, {"ms", 1000000LL}, {"min", 60000000000LL},
+                                                                 {"s", 1000000000LL}, {"h", 3600000000000LL}};
+    for (const auto& [suffix, ns] : literals) {
+        const std::string s = suffix;
+        if (chrono.size() <= s.size() || chrono.compare(chrono.size() - s.size(), s.size(), s) != 0) continue;
+        const std::string n = chrono.substr(0, chrono.size() - s.size());
+        if (digits(n)) return std::to_string(std::stoll(n) * ns);
+    }
+    return "{\"cpp\":" + json_string(chrono) + "}";
+}
+
+namespace {
+// A JSON literal as fw writes C++ ones: a number, true / false, or a string with only \" and \\ escaped
+bool json_literal(const std::string& v) {
+    if (v == "true" || v == "false") return true;
+    if (!v.empty() && v.front() == '"') {
+        if (v.size() < 2 || v.back() != '"') return false;
+        for (std::size_t i = 1; i + 1 < v.size(); ++i) {
+            const auto c = static_cast<unsigned char>(v[i]);
+            if (c < 0x20 || c == '"') return false;
+            if (c == '\\') {
+                if (i + 2 >= v.size() || (v[i + 1] != '"' && v[i + 1] != '\\')) return false;
+                ++i;
+            }
+        }
+        return true;
+    }
+    std::size_t i = v.size() > 0 && v[0] == '-' ? 1 : 0;
+    auto digit = [&](std::size_t at) { return at < v.size() && std::isdigit(static_cast<unsigned char>(v[at])); };
+    if (!digit(i)) return false;
+    if (v[i] == '0') ++i;
+    else while (digit(i)) ++i;
+    if (i < v.size() && v[i] == '.') {
+        if (!digit(++i)) return false;
+        while (digit(i)) ++i;
+    }
+    if (i < v.size() && (v[i] == 'e' || v[i] == 'E')) {
+        if (++i < v.size() && (v[i] == '+' || v[i] == '-')) ++i;
+        if (!digit(i)) return false;
+        while (digit(i)) ++i;
+    }
+    return i == v.size();
+}
+std::string value_json(const std::string& v) { return json_literal(v) ? v : "{\"cpp\":" + json_string(v) + "}"; }
+std::string type_json(const ViewType& t) {
+    if (t.id.empty()) return "{\"cpp\":" + json_string(t.cpp) + "}";
+    return "{\"id\":" + json_string(t.id) + (t.cpp.empty() ? "" : ",\"cpp\":" + json_string(t.cpp)) + "}";
+}
+std::vector<std::string> port_names(const std::vector<ScaffoldPort>& ports, const char* role = nullptr) {
+    std::vector<std::string> out;
+    for (const auto& p : ports)
+        if (!role || p.role == role) out.push_back(p.name);
+    return out;
+}
+std::vector<std::string> cat(std::vector<std::string> a, const std::vector<std::string>& b) {
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+ViewHandler handler(const char* kind, const std::string& method, std::vector<std::string> triggers, std::vector<std::string> uses,
+                    std::vector<std::string> emits, const std::string& period = "") {
+    ViewHandler h;
+    h.kind = kind;
+    h.method = method;
+    h.triggers = std::move(triggers);
+    h.uses = std::move(uses);
+    h.emits = std::move(emits);
+    h.period = period;
+    return h;
+}
+}  // namespace
+
+// What scaffold.cpp writes (scaffold_text, actuator_scaffold_text, device_scaffold_text, bt_scaffold_text), in the
+// order of its clauses
+std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, const std::string& period) {
+    std::vector<ViewHandler> out;
+    const auto outputs = port_names(r.outputs), resources = port_names(r.resources);
+    if (r.kind == "bt_action" || r.kind == "bt_condition" || r.kind == "bt_stateful") {
+        if (r.kind != "bt_stateful" && !r.as_class) return out;  // a function
+        const auto ins = cat(port_names(r.inputs), port_names(r.inouts));
+        if (r.kind != "bt_stateful") {
+            out.push_back(handler("tick", "tick", {}, cat(ins, resources), outputs));
+        } else {
+            out.push_back(handler("start", "start", {}, cat(ins, resources), outputs));
+            out.push_back(handler("running", "running", {}, cat(ins, resources), outputs));
+            out.push_back(handler("halted", "halted", {}, ins, outputs));
+        }
+        return out;
+    }
+    if (r.kind == "device") {
+        if (!r.outputs.empty()) out.push_back(handler("read", "read", {}, {}, {}));
+        for (const auto& i : r.inputs)
+            if (i.role != "latest") out.push_back(handler("data", "write_" + i.name, {i.name}, {}, {}));
+        out.push_back(handler("configure", "open", {}, port_names(r.inputs, "latest"), {}));
+        out.push_back(handler("cleanup", "close", {}, {}, {}));
+        return out;
+    }
+    if (r.kind != "algorithm") return out;
+    const auto uses = cat(port_names(r.inputs, "latest"), resources);
+    if (actuator) {
+        for (const auto& i : r.inputs)
+            if (i.role != "latest") out.push_back(handler("data", "on_" + i.name, {i.name}, uses, outputs));
+        if (!r.emergencies.empty()) out.push_back(handler("emergency", "on_" + r.emergencies[0].name, {r.emergencies[0].name}, uses, {}));
+        out.push_back(handler("safe_stop", "safe_stop", {}, uses, {}));  // what it EMITS is the outputs' device
+        return out;
+    }
+    if (!r.as_class) return out;  // a function
+    for (const auto& i : r.inputs)
+        if (i.role.empty() || i.role == "trigger") out.push_back(handler("data", "on_" + i.name, {i.name}, uses, outputs));
+    if (const auto syncs = port_names(r.inputs, "sync"); !syncs.empty()) out.push_back(handler("sync", "on_synced", syncs, uses, outputs));
+    if (!period.empty()) out.push_back(handler("period", "on_period", {}, uses, outputs, period));
+    return out;
+}
+
+// fw spec check's spec: the request as fw normalized it, with the handlers fw writes
+SpecView block_view(const BlockRequest& r, const SpecResult& out) {
+    SpecView v;
+    v.kind = r.kind;
+    v.name = r.name;
+    v.file = out.file;
+    const bool bt = r.kind == "bt_action" || r.kind == "bt_stateful" || r.kind == "bt_condition";
+    const bool cls = r.as_class || out.actuator;
+    if (r.kind == "algorithm" || r.kind == "bt_action" || r.kind == "bt_condition") v.form = cls ? "class" : "function";
+    const std::string period = !r.period_cpp.empty() ? r.period_cpp : r.period_arg.empty() ? "" : chrono_period(r.period_arg);
+    if (r.kind == "driver") {
+        if (!r.inputs.empty()) v.params = {r.inputs[0].type, ""};
+        v.loop_period = period;
+    } else {
+        for (const auto& i : r.inputs) {
+            // The role fw writes: one not given is the only input's trigger, a class's trigger, a BT leaf's latest;
+            // otherwise it is left to the file (TODO_)
+            ViewPort p;
+            p.name = i.name;
+            p.type = {i.type, ""};
+            p.role = !i.role.empty() ? i.role : bt ? "latest" : (r.as_class || r.inputs.size() == 1) ? "trigger" : "";
+            for (const auto& w : r.watchdogs)
+                if (w[0] == i.name) p.watchdog = w[1];
+            v.inputs.push_back(p);
+        }
+        for (const auto& i : r.inouts) v.inputs.push_back({i.name, {i.type, ""}, "inout", false, ""});
+        for (const auto& e : r.emergencies) v.inputs.push_back({e.name, {e.type, ""}, "trigger", false, ""});
+        // A function's or a device's timer is the block's; a class's is its period handler
+        if (!period.empty() && (!cls || r.kind == "device")) v.period = period;
+    }
+    for (const auto& o : r.outputs) v.outputs.push_back({o.name, {o.type, ""}, "", o.role == "device", ""});
+    for (const auto& x : r.resources) v.resources.push_back({x.name, {x.type, ""}, x.role, false, ""});
+    v.handlers = derived_handlers(r, out.actuator, period);
+    return v;
+}
+
+SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::string& pkg) {
+    SpecView v;
+    v.kind = r.kind;
+    v.name = r.name;
+    v.file = out.file;
+    v.ns = pkg;
+    if (r.kind == "type") v.id = pkg + "/" + r.name;
+    for (const auto& f : r.fields) {
+        ViewField x{f.name, f.type == "int" ? "int32" : f.type == "double" ? "float64" : f.type, "", f.unit};
+        // A parameter's default; a type's member's first value, which fw writes as zero when none is given
+        if (r.kind == "params") x.value = f.value;
+        if (r.kind == "type") x.value = !f.value.empty() ? f.value : f.type == "bool" ? "false" : f.type == "string" ? "" : "0";
+        v.fields.push_back(x);
+    }
+    if (!r.to.empty()) v.wire = {r.to, ""};
+    return v;
+}
+
+std::string spec_json(const SpecView& v) {
+    std::string s = "{\"fw_spec\":\"" + std::string(kVersion) + "\",\"kind\":" + json_string(v.kind) + ",\"name\":" + json_string(v.name) +
+                    ",\"file\":" + json_string(v.file);
+    if (!v.form.empty()) s += ",\"form\":" + json_string(v.form);
+    if (!v.ns.empty()) s += ",\"namespace\":" + json_string(v.ns);
+    if (!v.id.empty()) s += ",\"id\":" + json_string(v.id);
+    auto ports = [&](const char* key, const std::vector<ViewPort>& list, const char* role) {
+        if (list.empty()) return;
+        std::vector<std::string> items;
+        for (const auto& p : list)
+            items.push_back("{\"name\":" + json_string(p.name) + (p.type.id.empty() && p.type.cpp.empty() ? "" : ",\"type\":" + type_json(p.type)) +
+                            (p.role.empty() ? "" : ",\"" + std::string(role) + "\":" + json_string(p.role)) + (p.device ? ",\"device\":true" : "") +
+                            (p.watchdog.empty() ? "" : ",\"watchdog\":" + duration_json(p.watchdog)) + "}");
+        s += ",\"" + std::string(key) + "\":[" + joined(items, ",") + "]";
+    };
+    ports("inputs", v.inputs, "role");
+    ports("outputs", v.outputs, "role");
+    ports("resources", v.resources, "access");
+    if (!v.handlers.empty()) {
+        std::vector<std::string> items;
+        for (const auto& h : v.handlers) {
+            std::vector<std::string> uses;
+            for (const auto& u : h.uses) uses.push_back("{\"port\":" + json_string(u) + "}");
+            items.push_back("{\"kind\":" + json_string(h.kind) + ",\"method\":" + json_string(h.method) +
+                            (h.triggers.empty() ? "" : ",\"triggers\":" + strings_json(h.triggers)) +
+                            (uses.empty() ? "" : ",\"uses\":[" + joined(uses, ",") + "]") +
+                            (h.emits.empty() ? "" : ",\"emits\":" + strings_json(h.emits)) +
+                            (h.period.empty() ? "" : ",\"period\":" + duration_json(h.period)) + "}");
+        }
+        s += ",\"handlers\":[" + joined(items, ",") + "]";
+    }
+    if (!v.period.empty()) s += ",\"period\":{\"period\":" + duration_json(v.period) + "}";
+    if (!v.params.id.empty() || !v.params.cpp.empty()) s += ",\"params\":" + type_json(v.params);
+    if (!v.loop_period.empty()) s += ",\"hints\":{\"loop_period\":" + duration_json(v.loop_period) + "}";
+    if (!v.fields.empty()) {
+        std::vector<std::string> items;
+        for (const auto& f : v.fields)
+            items.push_back("{\"name\":" + json_string(f.name) + ",\"type\":" + json_string(f.type) +
+                            (f.value.empty() ? "" : std::string(",\"") + (v.kind == "params" ? "default" : "init") + "\":" + value_json(f.value)) +
+                            (f.unit.empty() ? "" : ",\"unit\":" + json_string(f.unit)) + "}");
+        s += ",\"fields\":[" + joined(items, ",") + "]";
+    }
+    if (!v.wire.id.empty() || !v.wire.cpp.empty()) s += ",\"wire\":" + type_json(v.wire) + ",\"adapter\":true";
+    return s + "}";
+}
+
+namespace {
 }  // namespace
 
 int scaffold_spec(int argc, char** argv) {
@@ -682,18 +855,22 @@ int scaffold_spec(int argc, char** argv) {
 
 int spec(int argc, char** argv) {
     const std::string sub = argc > 0 ? argv[0] : "";
-    bool json = false;
-    std::string root;
+    bool json = false, stdin_files = false;
+    std::string root, target;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--json") json = true;
         else if (a == "--root" && i + 1 < argc) root = argv[++i];
+        else if (a == "--stdin-files" && (sub == "show" || sub == "list")) stdin_files = true;
+        else if (!a.empty() && a[0] != '-' && sub == "show" && target.empty()) target = a;
         else return usage();
     }
     if (sub == "schema" && root.empty()) {
         std::printf("%s%s", json ? schema_json().c_str() : schema_text().c_str(), json ? "\n" : "");
         return 0;
     }
+    if (sub == "show" && !target.empty()) return spec_show(target, json, stdin_files, root);
+    if (sub == "list") return spec_list(json, stdin_files, root);
     if (sub != "check") return usage();
     const std::string text(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>{});
     BlockRequest block;
@@ -706,9 +883,10 @@ int spec(int argc, char** argv) {
         ok = (is_block ? scaffold_block(block, false, out) : scaffold_struct_request(structure, false, out)) == 0;
     }
     if (json) {
+        const std::string pkg = package_name(root.empty() ? project_root_from(fs::current_path()) : project_root_from(root));
         std::printf("{\"fw_spec_check\":1,\"problems\":[%s],\"spec\":%s,\"derived\":%s}\n",
                     ok ? "" : ("{\"severity\":\"error\",\"path\":" + json_string(out.path) + ",\"message\":" + json_string(out.problem) + "}").c_str(),
-                    !ok ? "null" : (is_block ? block_json(block, out) : struct_json(structure, out)).c_str(),
+                    !ok ? "null" : spec_json(is_block ? block_view(block, out) : struct_view(structure, out, pkg)).c_str(),
                     !ok ? "null" : derived_json(block, is_block, out).c_str());
     } else if (ok) {
         std::printf("fw spec check: it writes %s\n", out.file.c_str());

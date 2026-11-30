@@ -16,6 +16,40 @@ struct ScaffoldPort {
     std::string path;
 };
 
+// A spec as fw reads it or derives it, in the parts this fw reads (block editor plan 1.3): fw spec check's spec and
+// fw spec show's, written by spec_json, so that the two can be compared (oracle 2)
+struct ViewType {
+    std::string id, cpp;  // cpp: the file's spelling, when it is not the one fw writes for id
+};
+struct ViewPort {
+    std::string name;
+    ViewType type;
+    std::string role;      // an input's trigger / latest / sync / inout, a resource's read / write; empty: not given
+    bool device = false;   // an output SAFE_STOP sends
+    std::string watchdog;  // a command's WATCHDOG: a std::chrono expression, or C++ as written
+};
+struct ViewHandler {
+    std::string kind, method;
+    std::vector<std::string> triggers, uses, emits;
+    std::string period;  // a period handler's: a std::chrono expression, or C++ as written
+    // A spec's handler: what it says, which must be what fw writes (what it leaves out, fw writes as it does)
+    bool has_method = false, has_triggers = false, has_uses = false, has_emits = false, has_period = false;
+    std::string path;
+};
+struct ViewField {
+    std::string name, type;  // type as fw_spec writes it: bool, int32, float64, string
+    std::string value;       // the default (params) or first value (type): a C++ literal; empty: none
+    std::string unit;
+};
+struct SpecView {
+    std::string kind, name, file, form, ns, id;
+    std::vector<ViewPort> inputs, outputs, resources;
+    std::vector<ViewHandler> handlers;
+    std::string period, loop_period;  // std::chrono expressions, or C++ as written
+    ViewType params, wire;
+    std::vector<ViewField> fields;
+};
+
 // A block (algorithm, driver, device, bt_*), from fw scaffold's flags or from a spec
 struct BlockRequest {
     bool from_spec = false;
@@ -29,6 +63,8 @@ struct BlockRequest {
     bool as_class = false;    // --class, or a spec's form: class
     std::string form;         // a spec's form as written; empty when it was not given
     std::string file;         // a spec's file as written: it must be where fw writes it (spec §7.12)
+    std::vector<ViewHandler> handlers;  // a spec's handlers: each must be one fw writes (block editor plan 1.3)
+    bool handlers_given = false;
 };
 
 // A struct (params, type, hardware), from fw scaffold's flags or from a spec
@@ -69,6 +105,32 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out);
 
 // spec.cpp
 std::string chrono_of_ns(long long ns);
+// The handlers fw writes for a block: one per trigger input, the sync group's, the period's, a device's read, write,
+// open and close, an actuator's emergency and SAFE_STOP, a BT leaf's tick or start / running / halted
+std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, const std::string& period);
+SpecView block_view(const BlockRequest& r, const SpecResult& out);
+SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::string& pkg);
+std::string spec_json(const SpecView& v);
+// A std::chrono expression or literal (20ms) in ns; otherwise {"cpp": ...}
+std::string duration_json(const std::string& chrono);
 int scaffold_spec(int argc, char** argv);
 int spec(int argc, char** argv);
+
+// spec_show.cpp: a spec from the source (fw spec show, fw spec list; block editor plan 1.3). files: the unsaved
+// text of a file, by its path from the project's root
+struct Shown {
+    std::string kind, name, file;
+    int line = 0, col = 0;
+    bool readable = false;
+    int built = -1;    // fw spec list: a block in the project's manifest (1) or not (0); -1: not a block
+    std::string spec;  // JSON, when readable
+    std::string why;   // why not
+    std::vector<std::pair<std::string, std::pair<int, int>>> where;  // a path in the spec, and its line and column
+};
+std::vector<Shown> show_file(const std::string& root, const std::string& rel, const std::string& text);
+std::vector<Shown> list_project(const std::string& root, const std::map<std::string, std::string>& files);
+std::string shown_json(const Shown& s, bool with_spec);
+// fw spec show <file>[#<name>] and fw spec list: what they print (spec() reads their options)
+int spec_show(const std::string& target, bool json, bool stdin_files, const std::string& root);
+int spec_list(bool json, bool stdin_files, const std::string& root);
 }  // namespace fw_cli

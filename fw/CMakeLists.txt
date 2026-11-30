@@ -131,6 +131,7 @@ add_executable(fw
   tools/fw/scaffold_struct.cpp
   tools/fw/scaffold_adapter.cpp
   tools/fw/spec.cpp
+  tools/fw/spec_show.cpp
   tools/fw/types.cpp
   tools/fw/bt.cpp
   tools/fw/data.cpp
@@ -736,6 +737,13 @@ if(BUILD_TESTING)
       # The editor's group and binding rules decide as fw check does (refactor plan phase 4): the cases of
       # tests/fixtures/rules, on the blocks of tests/rules_pkg; the editor's unit test runs the same cases
       add_subdirectory(tests/rules_pkg)
+      # fw spec show (block editor plan 1.3): what fw scaffold --spec writes reads back as fw spec check gave it
+      # (oracle 2), and the rules package's sources as its built manifest has them (oracle 3)
+      add_test(NAME fw_spec_show
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_show.py $<TARGET_FILE:fw>
+                ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_show_scratch ${CMAKE_CURRENT_SOURCE_DIR}
+                ${CMAKE_CURRENT_BINARY_DIR}/tests/rules_pkg/fw_manifest.json)
+      set_tests_properties(fw_spec_show PROPERTIES TIMEOUT 300)
       add_test(NAME rules
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rules.py $<TARGET_FILE:fw>
                 ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/rules_scratch ${CMAKE_CURRENT_SOURCE_DIR})

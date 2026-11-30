@@ -685,6 +685,24 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
                                              syncs > 0 && std::string(fn) == "synced" ? "sync group" : "timer", w->name.c_str()), "");
         }
     }
+    // A spec's handlers: each one fw writes from the ports, in what it says (block editor plan 1.3)
+    if (r.from_spec && r.handlers_given) {
+        const auto derived = derived_handlers(r, actuator, period);
+        for (const auto& h : r.handlers) {
+            const auto same = std::find_if(derived.begin(), derived.end(), [&](const ViewHandler& d) {
+                return d.kind == h.kind && (!h.has_method || d.method == h.method) && (!h.has_triggers || d.triggers == h.triggers) &&
+                       (!h.has_uses || d.uses == h.uses) && (!h.has_emits || d.emits == h.emits) && (!h.has_period || d.period == h.period);
+            });
+            if (same != derived.end()) continue;
+            std::vector<std::string> said;
+            for (const auto& d : derived)
+                if (d.kind == h.kind)
+                    said.push_back(d.method + (d.triggers.empty() ? "" : " on " + joined(d.triggers, ", ")) +
+                                   (d.uses.empty() ? "" : ", uses " + joined(d.uses, ", ")) + (d.emits.empty() ? "" : ", emits " + joined(d.emits, ", ")));
+            return fail(h.path, "", fmt("a %s handler other than one fw writes from the ports is not written by this fw yet (block editor plan 1.4); fw writes %s",
+                                        h.kind.c_str(), said.empty() ? "none of this kind here" : joined(said, "; ").c_str()));
+        }
+    }
     const std::string root = r.root.empty() ? project_root_from(fs::current_path()) : project_root_from(r.root);
     if (root.empty()) return fail("", "no package.xml in this folder or above; run it in the project or give --root", "");
     // This project's own types (fw types): the header that declares one is included. What could not be read leaves

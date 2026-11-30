@@ -34,6 +34,8 @@ int usage() {
                  "       fw scaffold --spec <file | -> [--root <project>]   (what a spec says; fw spec schema has what it may say)\n"
                  "       fw spec schema [--json]                  (fw_spec 1.0: each kind's keys; --json: its JSON Schema)\n"
                  "       fw spec check [--json] [--root <project>]   (a spec on stdin: would fw scaffold write it; writes nothing)\n"
+                 "       fw spec show <file>[#<name>] [--json] [--stdin-files] [--root <project>]   (its registrations as specs; read-only)\n"
+                 "       fw spec list [--json] [--stdin-files] [--root <project>]   (the project's registrations and structs)\n"
                  "       fw types [--json] [--root <project>]\n"
                  "       fw bt import <file.xml> <dir under graphs/> [--force] [--json]\n"
                  "       fw bt export <tree.yaml> [-o <file.xml>] [--json]\n"

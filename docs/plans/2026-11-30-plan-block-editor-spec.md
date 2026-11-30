@@ -97,6 +97,7 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 
 - **致動者**不是一種 kind。只要有輸出設了 `device: true`，它就是致動者（BE6 由 fw 推導），fw 會據此產生 `SAFE_STOP`。
 - **只有一個處理函式的 class**（`operator()`，例如 Keyframer）寫成 `form: "class"` 且不寫 `handlers`。這時規則和 function 形式相同，差別在成員會保留狀態。
+  - 它也可以有生命週期回呼，例如 ekf_nav 的 SpeedPid 有 `ON_ACTIVATE`。這時 `handlers` 只列這些回呼，處理資料的 `operator()` 不列：觸發埠寫在 `INPUTS` 裡，就表示由 `operator()` 處理。這沒有歧義，因為有多個處理函式的 class，其 `INPUTS` 只能放 latest 埠。（1.3 讀 ekf_nav 時補上的說明。）
 
 ### 1.2 輸入
 

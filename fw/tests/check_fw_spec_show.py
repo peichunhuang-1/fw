@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""fw spec show and fw spec list (block editor plan 1.3).
+  check_fw_spec_show.py <fw> <scratch dir> <fw's source folder> <tests/rules_pkg's built fw_manifest.json>
+- oracle 2: what fw scaffold --spec writes reads back (fw spec show) as fw spec check gave the spec, for every kind
+  fw writes; and fw spec check takes back the spec it gave;
+- oracle 3: tests/rules_pkg's sources, read by fw spec show, are what its built manifest has;
+- what it does not read says why (a macro of the project's own, #if, a later step), and what is not a registration
+  (a comment, a string, a #define) is not one; an include guard is not an #if;
+- where each part is; #<name>; --stdin-files; fw spec list; a file's alias (using) keeps its spelling.
+"""
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+FW, SCRATCH, SOURCE, RULES_MANIFEST = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4])
+failures = []
+
+
+def check(cond, what):
+    if not cond:
+        failures.append(what)
+        print("FAIL:", what)
+
+
+def run(*args, cwd=None, stdin=None):
+    return subprocess.run([FW, *args], cwd=cwd, input=stdin, capture_output=True, text=True)
+
+
+def project(where):
+    parent = SCRATCH / where
+    if parent.exists():
+        shutil.rmtree(parent)
+    parent.mkdir(parents=True)
+    r = run("new", "proj", "--path", str(parent))
+    assert r.returncode == 0, r.stderr
+    return parent / "proj"
+
+
+def shown(path, cwd, *more):
+    r = run("spec", "show", str(path), "--json", *more, cwd=cwd)
+    return (json.loads(r.stdout)["items"] if r.returncode == 0 else None), r
+
+
+def norm(spec):
+    """Ports by name, handlers by kind and method, fields by name; hints are not read back (spec §0.1)"""
+    s = dict(spec)
+    s.pop("hints", None)
+    for k in ("inputs", "outputs", "resources", "fields"):
+        if k in s:
+            s[k] = {p["name"]: p for p in s[k]}
+    if "handlers" in s:
+        s["handlers"] = {(h["kind"], h["method"]): h for h in s["handlers"]}
+    return s
+
+
+T = lambda i: {"id": i}  # noqa: E731
+
+# ---- Oracle 2: written, then read back as fw spec check gave it ----
+SPECS = [
+    {"kind": "algorithm", "name": "Fn", "inputs": [{"name": "a", "type": T("fw/float64")}], "outputs": [{"name": "o", "type": T("sensor_msgs/msg/Imu")}]},
+    {"kind": "algorithm", "name": "Todo", "inputs": [{"name": "a", "type": T("fw/float64")}, {"name": "b", "type": T("fw/int32")}],
+     "resources": [{"name": "m", "type": T("fw/float64")}]},
+    {"kind": "algorithm", "name": "Tick", "inputs": [{"name": "p", "type": T("fw/int32"), "role": "latest"}],
+     "resources": [{"name": "m", "type": T("fw/float64"), "access": "write"}], "period": {"period": 2000000000}},
+    {"kind": "algorithm", "name": "Cls", "form": "class", "inputs": [{"name": "a", "type": T("fw/float64"), "role": "trigger"},
+                                                                      {"name": "s1", "type": T("fw/float64"), "role": "sync"},
+                                                                      {"name": "s2", "type": T("fw/float64"), "role": "sync"},
+                                                                      {"name": "p", "type": T("fw/int32"), "role": "latest"}],
+     "resources": [{"name": "m", "type": T("fw/float64"), "access": "read"}], "outputs": [{"name": "o", "type": T("fw/float64")}],
+     "period": {"period": 20000000}},
+    {"kind": "algorithm", "name": "Two", "inputs": [{"name": "a", "type": T("fw/float64"), "role": "trigger"},
+                                                    {"name": "b", "type": T("geometry_msgs/msg/Twist"), "role": "trigger"}],
+     "outputs": [{"name": "o", "type": T("fw/string")}]},
+    {"kind": "algorithm", "name": "Motors", "inputs": [{"name": "cmd", "type": T("fw/float64"), "watchdog": 50000000},
+                                                       {"name": "hw", "type": T("fw/int32"), "role": "latest"}, {"name": "estop", "type": T("fw/bool")}],
+     "outputs": [{"name": "out", "type": T("fw/float64"), "device": True}, {"name": "log", "type": T("fw/string")}],
+     "resources": [{"name": "m", "type": T("fw/float64"), "access": "read"}], "handlers": [{"kind": "emergency", "triggers": ["estop"]}]},
+    {"kind": "device", "name": "Bus", "inputs": [{"name": "params", "type": T("fw/int32"), "role": "latest"}, {"name": "cmd", "type": T("fw/float64")}],
+     "outputs": [{"name": "s", "type": T("sensor_msgs/msg/JointState")}], "period": {"period": 10000000}},
+    {"kind": "device", "name": "Sink", "inputs": [{"name": "cmd", "type": T("fw/float64")}]},
+    {"kind": "driver", "name": "Gen", "params": T("fw/int32"), "outputs": [{"name": "o", "type": T("nav_msgs/msg/Odometry")}], "hints": {"loop_period": 50000000}},
+    {"kind": "bt_action", "name": "Leaf", "inputs": [{"name": "a", "type": T("fw/float64")}, {"name": "i", "type": T("fw/int32"), "role": "inout"}],
+     "outputs": [{"name": "o", "type": T("fw/float64")}], "resources": [{"name": "m", "type": T("fw/float64"), "access": "read"}]},
+    {"kind": "bt_action", "name": "LeafC", "form": "class", "inputs": [{"name": "a", "type": T("fw/float64")}], "outputs": [{"name": "o", "type": T("fw/float64")}]},
+    {"kind": "bt_stateful", "name": "Go", "inputs": [{"name": "a", "type": T("fw/float64")}, {"name": "i", "type": T("fw/int32"), "role": "inout"}],
+     "outputs": [{"name": "o", "type": T("geometry_msgs/msg/Twist")}], "resources": [{"name": "m", "type": T("fw/float64"), "access": "write"}]},
+    {"kind": "bt_condition", "name": "Ok", "inputs": [{"name": "a", "type": T("fw/float64")}], "resources": [{"name": "m", "type": T("fw/float64"), "access": "read"}]},
+    {"kind": "bt_condition", "name": "OkC", "form": "class", "inputs": [{"name": "a", "type": T("fw/float64")}]},
+    {"kind": "params", "name": "Gains", "fields": [{"name": "k", "type": "float64", "default": 3}, {"name": "n", "type": "int32", "default": -4},
+                                                   {"name": "on", "type": "bool", "default": True}, {"name": "s", "type": "string", "default": "a \"b\""},
+                                                   {"name": "req", "type": "float64"}]},
+    {"kind": "type", "name": "Pose2", "fields": [{"name": "x", "type": "float64", "init": 0.5}, {"name": "id", "type": "int32"},
+                                                 {"name": "on", "type": "bool"}, {"name": "tag", "type": "string"}]},
+    {"kind": "type", "name": "Wheels", "wire": T("sensor_msgs/msg/JointState"), "fields": [{"name": "left", "type": "float64"}]},
+    {"kind": "hardware", "name": "Geom", "fields": [{"name": "r", "type": "float64", "unit": "m"}, {"name": "n", "type": "int32", "unit": "1"},
+                                                    {"name": "ok", "type": "bool"}]},
+]
+p = project("oracle2")
+for s in SPECS:
+    text = json.dumps({"fw_spec": "1.0", **s})
+    c = json.loads(run("spec", "check", "--json", cwd=p, stdin=text).stdout)
+    check(c["problems"] == [], f"{s['name']}: checked: {c['problems']}")
+    if c["problems"]:
+        continue
+    again = json.loads(run("spec", "check", "--json", cwd=p, stdin=json.dumps(c["spec"])).stdout)
+    check(again["problems"] == [] and again["spec"] == c["spec"], f"{s['name']}: fw spec check takes back its spec: {again['problems']}")
+    w = run("scaffold", "--spec", "-", cwd=p, stdin=text)
+    check(w.returncode == 0, f"{s['name']}: written: {w.stderr}")
+    items, r = shown(c["derived"]["writes"][0], p)
+    item = next((i for i in items or [] if i["name"] == s["name"]), None)
+    check(item is not None and item["readable"], f"{s['name']}: read back: {r.stderr} {item and item['why']}")
+    if item and item["readable"]:
+        a, b = norm(c["spec"]), norm(item["spec"])
+        check(a == b, f"{s['name']}: read back as fw spec check gave it: " +
+              "; ".join(f"{k}: {a.get(k)} / {b.get(k)}" for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)))
+
+# ---- Oracle 3: tests/rules_pkg's sources as its manifest has them ----
+manifest = json.loads(RULES_MANIFEST.read_text())
+blocks = {b["name"]: b for b in manifest["blocks"]}
+types = {t["name"]: t for t in manifest.get("types", [])}
+q = project("oracle3")
+for sub in ("algorithms", "drivers", "devices", "types"):
+    if (q / sub).exists():
+        shutil.rmtree(q / sub)
+    shutil.copytree(SOURCE / "tests" / "rules_pkg" / sub, q / sub)
+HANDLER = {"data": "data", "sync": "data", "emergency": "data", "period": "period", "eos": "eos", "configure": "configure",
+           "activate": "activate", "deactivate": "deactivate", "cleanup": "cleanup", "read": "period", "safe_stop": "safe_stop",
+           "tick": "bt_tick", "start": "bt_start", "running": "bt_running", "halted": "bt_halted"}
+read_blocks = 0
+for f in sorted(q.glob("*/*.cpp")) + sorted(q.glob("*/*.hpp")):
+    items, r = shown(f.relative_to(q), q)
+    check(items is not None, f"{f.name}: shown: {r.stderr}")
+    for it in items or []:
+        if not it["readable"]:
+            check("block editor plan 1." in (it["why"] or ""), f"{it['name']}: not read for a later step: {it['why']}")
+            continue
+        spec = it["spec"]
+        if spec["kind"] in ("params", "hardware", "type"):
+            if spec["kind"] == "type":
+                # The manifest's types are its ports' and resources'; a service's request and response are its calls'
+                served = {t for x in manifest["blocks"] for c in x["calls"] + x["serves"] for t in (c["request"], c["response"])}
+                check(spec["id"] in types or spec["id"] in served, f"type {spec['id']} is in the manifest")
+            continue
+        b = blocks.get(spec["name"])
+        check(b is not None, f"{spec['name']} is in the manifest")
+        if b is None:
+            continue
+        read_blocks += 1
+        name = spec["name"]
+        ins = {(i["name"], i.get("type", {}).get("id"), i.get("role")) for i in spec.get("inputs", [])}
+        mins = {(i["name"], i["type"], "inout" if i["inout"] else i["trigger"]) for i in b["inputs"] if not (spec["kind"] == "driver" and i["name"] == "params")}
+        check(ins == mins, f"{name}: inputs {sorted(ins, key=str)} / {sorted(mins, key=str)}")
+        if spec["kind"] == "driver":
+            mp = [i for i in b["inputs"] if i["name"] == "params"]
+            check((spec.get("params", {}).get("id")) == (mp[0]["type"] if mp else None), f"{name}: params")
+        outs = {(o["name"], o.get("type", {}).get("id")) for o in spec.get("outputs", [])}
+        check(outs == {(o["name"], o["type"]) for o in b["outputs"]}, f"{name}: outputs")
+        res = {(x["name"], x.get("type", {}).get("id"), x.get("access") == "write") for x in spec.get("resources", [])}
+        check(res == {(x["name"], x["type"], x["write"]) for x in b["resources"]}, f"{name}: resources")
+        for i in spec.get("inputs", []):
+            mi = next(x for x in b["inputs"] if x["name"] == i["name"])
+            check(i.get("watchdog") == mi["watchdog_ns"], f"{name}.{i['name']}: watchdog")
+        if "handlers" in spec:
+            for h in spec["handlers"]:
+                mh = next((x for x in b["handlers"] if x["name"] == h["method"] and x["kind"] == HANDLER[h["kind"]]), None)
+                check(mh is not None, f"{name}: handler {h['kind']} {h['method']} is in the manifest")
+                if mh is None:
+                    continue
+                check(h.get("triggers", []) == mh["triggers"], f"{name}.{h['method']}: triggers")
+                used = {u["port"] for u in h.get("uses", [])}
+                check(used == {u["port"] for u in mh["uses"]} | set(mh["resources"]), f"{name}.{h['method']}: uses {used}")
+                # SAFE_STOP sends the outputs that write devices; a device's ON_READ sends every output (no EMITS)
+                emits = ({o["name"] for o in spec.get("outputs", []) if o.get("device")} if h["kind"] == "safe_stop"
+                         else {o["name"] for o in spec.get("outputs", [])} if h["kind"] == "read" else set(h.get("emits", [])))
+                check(emits == set(mh["emits"]), f"{name}.{h['method']}: emits")
+                check((h["kind"] == "emergency") == mh["emergency"], f"{name}.{h['method']}: emergency")
+            # A class whose trigger inputs are in INPUTS has operator() too, which the spec does not list (spec §1.1)
+            check(len(spec["handlers"]) == len([x for x in b["handlers"] if x["name"] != "operator()"]), f"{name}: as many handlers as the manifest")
+check(read_blocks >= 10, f"rules_pkg: {read_blocks} blocks read and compared")
+
+# ---- What is read, what is not and why; what is not a registration ----
+r_ = project("reasons")
+(r_ / "algorithms" / "x").mkdir(parents=True)
+(r_ / "algorithms" / "x" / "x.cpp").write_text('''#include "fw/fw.hpp"
+// FW_REGISTER_ALGORITHM(InComment, INPUTS(("a", double, trigger)));
+static const char* s = "FW_REGISTER_ALGORITHM(InString, INPUTS((\\"a\\", double, trigger)))";
+#define MY_PORTS INPUTS(("a", double, trigger))
+#define MY_BLOCK(n) \\
+    FW_REGISTER_ALGORITHM(n, INPUTS(("a", double, trigger)))
+namespace {
+void plain(const double& a, double& o) { o = a; }
+void macroed(const double& a) {}
+void hidden(const double& a) {}
+void queued(const double& a) {}
+}  // namespace
+FW_REGISTER_ALGORITHM(plain,
+    INPUTS(("a", double, trigger)),
+    OUTPUTS(("o", double)));
+FW_REGISTER_ALGORITHM(macroed, MY_PORTS);
+#if defined(SOMETHING)
+FW_REGISTER_ALGORITHM(hidden, INPUTS(("a", double, trigger)));
+#endif
+FW_REGISTER_ALGORITHM(queued, INPUTS(("a", double, trigger, QUEUE(4, drop_oldest))));
+FW_REGISTER_FS_PLUGIN(Plug, PREFIX("p"), OUTPUTS(("w", double)));
+''')
+items, r = shown("algorithms/x/x.cpp", r_)
+got = {i["name"]: i for i in items or []}
+check(set(got) == {"plain", "macroed", "hidden", "queued", "Plug"}, f"the registrations, not a comment, a string or a #define: {sorted(got)}")
+check(got.get("plain", {}).get("readable") is True, "plain is read")
+check("macro" in (got.get("macroed", {}).get("why") or ""), f"a macro of the project's own: {got.get('macroed', {}).get('why')}")
+check("#if" in (got.get("hidden", {}).get("why") or ""), f"inside #if: {got.get('hidden', {}).get('why')}")
+check("QUEUE" in (got.get("queued", {}).get("why") or "") and "1.4" in got["queued"]["why"], f"QUEUE, later: {got.get('queued', {}).get('why')}")
+check("fs_plugin" in (got.get("Plug", {}).get("why") or "") and "1.5" in got["Plug"]["why"], f"a fs plugin, later: {got.get('Plug', {}).get('why')}")
+where = got.get("plain", {}).get("where", {})
+check(where.get("") == {"line": 13, "col": 1} and where.get("/inputs/0") == {"line": 14, "col": 12} and where.get("/outputs/0") == {"line": 15, "col": 13},
+      f"where its parts are: {where}")
+(r_ / "types" / "guarded.hpp").write_text('''#ifndef PROJ_GUARDED_HPP
+#define PROJ_GUARDED_HPP
+#include "fw/fw.hpp"
+namespace proj {
+struct Guarded {
+    double x = 0;
+};
+}  // namespace proj
+FW_REGISTER_TYPE(proj::Guarded, "proj/Guarded")
+#endif
+''')
+(r_ / "types" / "notguard.hpp").write_text('''#ifndef SOMETHING_ELSE
+#include "fw/fw.hpp"
+namespace proj { struct Hidden { double x = 0; }; }
+FW_REGISTER_TYPE(proj::Hidden, "proj/Hidden")
+#endif
+''')
+(r_ / "types" / "mode.hpp").write_text('''#pragma once
+#include "fw/fw.hpp"
+namespace proj { enum class Mode { A, B }; }
+FW_ENUM(proj::Mode, "proj/Mode", A, B)
+''')
+items, _ = shown("types/guarded.hpp", r_)
+check(items and items[0]["readable"] and items[0]["spec"]["id"] == "proj/Guarded", f"an include guard is not an #if: {items}")
+items, _ = shown("types/notguard.hpp", r_)
+check(items and "#if" in (items[0]["why"] or ""), f"#ifndef with no #define is an #if: {items}")
+items, _ = shown("types/mode.hpp", r_)
+check(items and items[0]["kind"] == "enum" and items[0]["name"] == "Mode" and "1.6" in items[0]["why"], f"FW_ENUM, later: {items}")
+
+# #<name>, a name it does not have, and the unsaved text
+items, _ = shown("algorithms/x/x.cpp#queued", r_)
+check(items and [i["name"] for i in items] == ["queued"], "#<name> shows that one")
+_, r = shown("algorithms/x/x.cpp#nothing", r_)
+check(r.returncode == 1 and "no nothing" in r.stderr, f"a name it does not register: {r.stderr}")
+unsaved = 'FW_REGISTER_ALGORITHM(fresh, INPUTS(("b", double, trigger)));\n'
+items, r = shown("algorithms/x/x.cpp", r_, "--stdin-files")
+check(items is None and r.returncode == 1, "--stdin-files reads its JSON")
+r = run("spec", "show", "algorithms/x/x.cpp", "--json", "--stdin-files", cwd=r_, stdin=json.dumps({"files": {"algorithms/x/x.cpp": unsaved}}))
+check(r.returncode == 0 and [i["name"] for i in json.loads(r.stdout)["items"]] == ["fresh"], f"the unsaved text: {r.stdout}{r.stderr}")
+r = run("spec", "show", "../outside.cpp", cwd=r_)
+check(r.returncode == 1 and "not in the project" in r.stderr, f"a file outside the project: {r.stderr}")
+
+# fw spec list: the project's registrations and structs
+r = run("spec", "list", "--json", cwd=r_)
+listed = {(i["kind"], i["name"]): i for i in json.loads(r.stdout)["items"]}
+check(("algorithm", "plain") in listed and listed[("algorithm", "plain")]["readable"] and listed[("algorithm", "plain")]["built"] is False,
+      f"fw spec list has plain, read, not built: {listed.get(('algorithm', 'plain'))}")
+check(("type", "Guarded") in listed and "built" not in listed[("type", "Guarded")], "a struct has no built")
+check(("enum", "Mode") in listed and not listed[("enum", "Mode")]["readable"], "an enum is listed, not read yet")
+text = run("spec", "list", cwd=r_).stdout
+check("algorithms/x/x.cpp:16: algorithm macroed  not read:" in text, f"fw spec list's text: {text}")
+
+# ---- ekf_nav: a file's alias (using) keeps its spelling, with the ID it names ----
+nav = SCRATCH / "nav"
+if nav.exists():
+    shutil.rmtree(nav)
+shutil.copytree(SOURCE / "examples" / "ekf_nav", nav, ignore=shutil.ignore_patterns("build", "install", "log"))
+items, r = shown("algorithms/GoTo/GoTo.cpp", nav)
+spec = items[0]["spec"] if items and items[0]["readable"] else {}
+pose = next((i for i in spec.get("inputs", []) if i["name"] == "pose"), {})
+check(pose.get("type") == {"id": "geometry_msgs/msg/PoseWithCovarianceStamped", "cpp": "PoseWithCovarianceStamped"},
+      f"GoTo's pose: the alias and its ID: {pose} {r.stderr} {items and items[0]['why']}")
+goal = next((i for i in spec.get("inputs", []) if i["name"] == "goal"), {})
+check(goal.get("type") == {"id": "ekf_nav/Goal"}, f"GoTo's goal: ekf_nav::Goal is fw's spelling of ekf_nav/Goal: {goal}")
+r = run("spec", "list", "--json", cwd=nav)
+listed = json.loads(r.stdout)["items"]
+check(len(listed) > 40 and all(i["readable"] or "block editor plan 1." in i["why"] for i in listed),
+      "every ekf_nav registration is read, or waits for a later step: " + str([(i["name"], i["why"]) for i in listed if not i["readable"] and "block editor plan 1." not in (i["why"] or "")]))
+
+print(f"{len(failures)} failure(s)" if failures else "ok")
+sys.exit(1 if failures else 0)

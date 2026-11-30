@@ -345,3 +345,29 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
     - spec 沒寫 form、而觸發來源超過一個時，fw 會把它推成 class（spec §5）；旗標則仍然要明寫 `--class`。
     - spec 寫的 `file`、`namespace`、`id` 必須和 fw 產生的一致，不同時報「這個 fw 還寫不出來」。
     - `--kind adapter` 是在改既有的型別，留到 2b 的 apply，1.2 仍然只有旗標的寫法。
+- 2026-11-30，1.3 完成：
+  - **新增指令**：`fw spec show <檔案>[#<名稱>]`、`fw spec list`，都只讀不寫，接受 `--json`、`--stdin-files`、`--root`。
+  - **讀法**：
+    - 照前置處理器的切法：只有小括號能分組，跳過字串、字元、註解、原始字串、數字分隔符。
+    - `#define` 的續行不算註冊。
+    - 在 `#if` 裡的註冊讀不懂；include guard 不算 `#if`（它的下一個 directive 是 `#define` 同一個名字）。
+    - 一個檔可以有多個註冊，用 `#name` 選其中一個。
+  - **型別的解析順序**：內建 → `.msg` → fw 的訊息 → `fw types` → `using`（含別名宣告）→ 檔案的 namespace。檔案的寫法和 fw 寫出的不同時，保留在 `cpp`。
+  - **能讀的範圍**：1.2 寫得出的 kind 與子句。handler 方面，讀所有形式相同的子句（ON、ON_SYNC、ON_PERIOD、ON_EOS、生命週期、ON_EMERGENCY、SAFE_STOP、ON_READ、BT 的四個）和它們的 USES、EMITS。
+  - **讀不懂的會說明原因和負責的步驟**：
+    - QUEUE、MAX_WAIT、INIT、STREAM、CALLS、SERVES、OPTIONS：1.4。
+    - ROS 邊界、mcap、fs plugin、validator：1.5。
+    - RANGE、DESC、GROUP、COW、TILE、ENUM、msg，以及其他欄位型別：1.6。
+  - **check 與 show 共用輸出**：兩者用同一個 `SpecView` 和同一種 JSON 寫法。
+    - check 的 spec 會列出 fw 推導出的 handlers。
+    - 讀取 spec 時，接受「和推導結果相同」的 handlers，只比對 spec 寫了的欄位；和推導結果不同的 handler 回報錯誤，要到 1.4 才寫得出來。
+  - **spec 文件的補充**：只有一個處理函式的 class 可以帶生命週期回呼，`handlers` 不列 `operator()`。這是讀 ekf_nav 的 SpeedPid 時發現的。
+  - **驗證**：
+    - 標準答案 2：18 種 spec（涵蓋每種寫得出的 kind 與形式）寫出後再讀回，結果等於 check 給的 spec；check 收回它自己給的 spec 時，結果不變。
+    - 標準答案 3：
+      - rules_pkg 的原始碼對照它建置出的 manifest，放在 ctest 裡。
+      - ekf_nav 建置後做了一次對照：11 個 block、3 個 struct 都相符；35 個讀不懂，都屬於之後的步驟。
+    - ctest `fw_spec_show` 涵蓋：標準答案 2 與 3、讀不懂的原因、不是註冊的東西、include guard、where、`#name`、`--stdin-files`、list、ekf_nav 的別名。它在兩處故意改壞的程式上都失敗過。
+    - `fw_spec` 有兩條預期依 1.3 的行為更新：handler 是否接受，改由比對推導結果決定。
+    - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
+    - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180（含新的 `fw_spec_show`），editor unit 165，viewer unit 29。

@@ -19,6 +19,10 @@ fw scaffold --spec <file | -> [--root <project>]
                                                 what a spec says (fw_spec 1.0)
 fw spec schema [--json]                         what a spec may say: each kind's keys; --json: its JSON Schema
 fw spec check [--json] [--root <project>]       a spec on stdin: would fw scaffold write it; writes nothing
+fw spec show <file>[#<name>] [--json] [--stdin-files] [--root <project>]
+                                                a file's registrations as specs; read-only
+fw spec list [--json] [--stdin-files] [--root <project>]
+                                                the project's registrations and structs
 fw types [--json]                               the types ports can have
 fw manifest                                     lists every block (JSON)
 fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] -o <file> <lib.so>...
@@ -58,6 +62,8 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 `fw robots root <host folder>` sets the robots root, the host folder that holds every robot repository: it writes a read-only mount of that folder into the project's `.devcontainer/devcontainer.json`, at `/robots` in the dev container, which takes effect after a Rebuild Container. Without a folder it prints the one set; `--json` is for the editor's robot node ([Simulation](../concepts/sim.md#the-robot-and-the-world)).
 
 `fw spec` and `fw scaffold --spec` read and write a spec: what `fw scaffold` makes, described in JSON (fw_spec 1.0). It says all the flags say, and the editor uses it. It is read strictly: a key it does not know, and one this fw cannot write yet, are errors, never skipped. `fw spec schema` lists each kind's keys, with `*` on those it cannot write yet; `--json` prints a JSON Schema. `fw spec check` reads a spec on stdin and says whether `fw scaffold --spec` would write it: if so, the spec as fw reads it and what fw derives from it (the form, whether it writes a device, the file, the ROS packages it needs); if not, where the first problem is in the spec (a JSON pointer) and why. It writes no file, and its exit code is 1 with a problem.
+
+`fw spec show` reads each registration in a file as a spec, with the line and column of each of its parts. One it cannot read says why: a macro of the project's own, an `#if` around it, or a clause or an option a later step reads. `fw spec list` lists every registration and struct of the project: its kind, name, file and line, whether a block is built, and whether show reads it. Both only read; `--stdin-files` reads `{"files": {<path>: <text>}}` on stdin, the editor's unsaved text.
 
 `fw docs` prints the folder of the documentation installed with this fw version (`share/fw/docs`; `en/` holds the English pages). The environment variable `FW_DOCS_DIR` overrides it. The Claude Code skill that `fw new` writes (`.claude/skills/fw/SKILL.md`) reads the documentation from there, so it always matches the framework the project builds against.
 
