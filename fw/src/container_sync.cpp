@@ -455,6 +455,7 @@ void Container::Core::send_remote(const BlockRt& b, std::size_t j, const AnyMsg&
                                       " (further failures are counted, not logged)");
     }
     ro.serialize.record(ns(Steady::now() - t0));
+    changed();  // flow_counts (wait_for_change)
 }
 
 // Publishes to a ROS output (§4.12) on the delivering thread
@@ -474,6 +475,7 @@ void Container::Core::send_ros(const BlockRt& b, std::size_t i, const AnyMsg& ms
                                       " (further failures are counted, not logged)");
     }
     ro.serialize.record(ns(Steady::now() - t0));
+    changed();  // flow_counts (wait_for_change)
 }
 
 // A source's output (driver, ROS input): to other boxes and to this box's inputs

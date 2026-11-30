@@ -454,6 +454,37 @@ TEST_CASE(non_reentrant_and_reentrant) {
     }
 }
 
+// Lockstep's wait (Container::wait_for_change, sim-protocol.md): woken when the box turns idle and by wake_waiter,
+// not by a deadline; false at its deadline while ready() does not hold
+TEST_CASE(wait_for_change_wakes) {
+    rec.clear();
+    Logs logs;
+    fw::GraphSpec g;
+    g.add("o", "Order");
+    fw::Container c(g, opts(logs));
+    CHECK(c.configure() == fw::Result::ok);
+    CHECK(c.activate() == fw::Result::ok);
+    const auto t0 = std::chrono::steady_clock::now();
+    c.push("o.p", msg(0));  // holds the block for 50 ms
+    // ready() reads what the handler wrote: what tells the waiter is the box turning idle afterwards
+    CHECK(c.wait_for_change([&] { return rec.get().size() == 1; }, t0 + 5s));
+    CHECK(std::chrono::steady_clock::now() - t0 < 2s);
+    std::atomic<bool> told{false};
+    std::thread other([&] {
+        std::this_thread::sleep_for(20ms);
+        told = true;
+        c.wake_waiter();
+    });
+    const auto t1 = std::chrono::steady_clock::now();
+    CHECK(c.wait_for_change([&] { return told.load(); }, t1 + 5s));
+    CHECK(std::chrono::steady_clock::now() - t1 < 2s);
+    other.join();
+    const auto t2 = std::chrono::steady_clock::now();
+    CHECK(!c.wait_for_change([] { return false; }, t2 + 30ms));
+    CHECK(std::chrono::steady_clock::now() - t2 >= 30ms);
+    c.deactivate();
+}
+
 TEST_CASE(queue_policy_and_stream) {
     rec.clear();
     Logs logs;

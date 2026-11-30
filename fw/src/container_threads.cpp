@@ -206,6 +206,7 @@ std::optional<SteadyTime> Container::Core::process_ticks(SteadyTime now) {
     const std::int64_t now_ros = clock->now().ns;
     if (now_ros <= 0) {  // simulated time before the first /clock: no ticks
         ticks_seen_ns = now_ros;
+        changed();  // settled (wait_for_change)
         return std::nullopt;
     }
     const bool back = last_ros_ns > 0 && now_ros < last_ros_ns;
@@ -279,6 +280,7 @@ std::optional<SteadyTime> Container::Core::process_ticks(SteadyTime now) {
     }
     ticks_next_ns = next_ns ? *next_ns : 0;
     ticks_seen_ns = now_ros;  // every tick due by now is posted, or pending behind work that is
+    changed();                // settled (wait_for_change)
     if (!next_ns || clock->simulated()) return std::nullopt;
     return now + std::chrono::nanoseconds(std::max<std::int64_t>(*next_ns - now_ros, 0));
 }

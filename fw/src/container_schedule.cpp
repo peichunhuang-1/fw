@@ -668,6 +668,7 @@ void Container::Core::safe_stop_done(BlockRt& b, StopReason why, bool ok, const 
 void Container::Core::finished_one() {
     if (outstanding.fetch_sub(1) == 1) {
         idle_cv.notify_all();
+        changed();  // settled (wait_for_change)
         if (eos_check) eos_check_now("the box turned idle", nullptr, 0);
         // Nothing is expected to be due here: every change is followed by its own evaluation. Should one ever be
         // missed, the end comes late instead of never (FW_EOS_CHECK aborts on it above)

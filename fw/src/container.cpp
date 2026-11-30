@@ -144,6 +144,13 @@ void Container::Core::warn_remote_loss(std::size_t remote_in) const {
 
 // ---- Container ----
 
+// What wait_for_change's ready() may read changed (flow_counts, settled, the state): its waiter looks again, on every
+// return of the function that holds it
+struct ChangedOnReturn {
+    Container::Core& c;
+    ~ChangedOnReturn() { c.changed(); }
+};
+
 Container::Container(GraphSpec graph) : Container(std::move(graph), Options{}) {}
 
 Container::Container(GraphSpec graph, Options options) : core_(std::make_shared<Core>()) {
@@ -333,6 +340,7 @@ void Container::world_started_over() { core_->started_over = true; }
 Result Container::activate() {
     auto& c = *core_;
     std::lock_guard<std::mutex> lk(c.lifecycle_mu);
+    ChangedOnReturn changed{c};  // after the state is set
     if (c.state != LifecycleState::inactive) {
         c.emit(Severity::error, "activate: the box is not inactive");
         return Result::error;
@@ -420,6 +428,7 @@ Result Container::activate() {
 Result Container::deactivate() {
     auto& c = *core_;
     std::lock_guard<std::mutex> lk(c.lifecycle_mu);
+    ChangedOnReturn changed{c};  // after the state is set
     if (c.state != LifecycleState::active) {
         c.emit(Severity::error, "deactivate: the box is not active");
         return Result::error;
@@ -613,6 +622,7 @@ PushResult Container::push_any(const std::string& port, AnyMsg msg) {
 
 PushResult Container::push_remote(std::size_t remote_in, AnyMsg msg) {
     auto& c = *core_;
+    ChangedOnReturn changed{c};
     auto count = [&c, remote_in](internal::Counter RemoteInRt::*field) {
         auto rin = std::atomic_load(&c.rin);
         if (remote_in < rin->size()) ((*rin)[remote_in].*field).add();
@@ -726,6 +736,7 @@ bool Container::post_ingress(IngressLane& lane, std::function<void()> work, std:
 Time Container::now() const { return core_->clock->now(); }
 
 void Container::note_remote(std::size_t remote_in, RemoteEvent e, std::uint64_t n) {
+    ChangedOnReturn changed{*core_};
     auto rin = std::atomic_load(&core_->rin);
     if (remote_in >= rin->size()) return;
     auto& r = (*rin)[remote_in];
@@ -749,6 +760,7 @@ void Container::remote_link_state(std::size_t remote_in, bool ok, const std::str
 PushResult Container::push_ros(std::size_t ros_in, std::shared_ptr<void> payload, std::optional<Time> header_stamp,
                                std::optional<Time> received) {
     auto& c = *core_;
+    ChangedOnReturn changed{c};
     auto stats = std::atomic_load(&c.rosin);
     auto count = [&](internal::Counter RosInRt::*field) {
         if (ros_in < stats->size()) ((*stats)[ros_in].*field).add();
@@ -806,6 +818,7 @@ PushResult Container::push_ros(std::size_t ros_in, std::shared_ptr<void> payload
 
 void Container::note_ros_in(std::size_t ros_in, RosEvent e, const std::string& detail) {
     auto& c = *core_;
+    ChangedOnReturn changed{c};
     auto s = std::atomic_load(&c.rosin);
     if (ros_in >= s->size()) return;
     auto& r = (*s)[ros_in];
@@ -829,6 +842,7 @@ void Container::note_ros_in(std::size_t ros_in, RosEvent e, const std::string& d
 
 void Container::note_ros_out(std::size_t ros_out, RosEvent e, const std::string& detail) {
     auto& c = *core_;
+    ChangedOnReturn changed{c};
     auto s = std::atomic_load(&c.rosout);
     if (ros_out >= s->size()) return;
     auto& r = (*s)[ros_out];
@@ -1022,6 +1036,18 @@ Container::FlowCounts Container::flow_counts() const {
     for (const auto& r : c.rout) f.remote_out.push_back(r.sent.get() + r.failed.get());
     return f;
 }
+
+bool Container::wait_for_change(const std::function<bool()>& ready, std::chrono::steady_clock::time_point until) {
+    auto& c = *core_;
+    for (;;) {  // after a change, wait looks at ready() again, once it marked itself asleep (wake.hpp)
+        bool r = false;
+        c.change_wake.wait([&] { return r = ready(); }, until);
+        if (r) return true;
+        if (Steady::now() >= until) return ready();
+    }
+}
+
+void Container::wake_waiter() { core_->changed(); }
 
 void Container::clock_changed() {
     core_->kick_timer();

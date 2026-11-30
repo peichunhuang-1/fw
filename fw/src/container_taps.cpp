@@ -126,7 +126,10 @@ void Container::Core::tap(TapRt& t, const AnyMsg& msg) {
 
 // An item is done (written, dropped or refused by a full queue)
 void Container::Core::finish_tap_item() {
-    if (tq_pending.fetch_sub(1) == 1) tq_idle.notify_all();  // without tq_mu, as finished_one
+    if (tq_pending.fetch_sub(1) == 1) {  // without tq_mu, as finished_one
+        tq_idle.notify_all();
+        changed();  // settled (wait_for_change)
+    }
 }
 
 void Container::Core::tap_loop() {

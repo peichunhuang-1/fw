@@ -145,6 +145,7 @@ void Container::Core::group_loop(GroupRt& gr) {
             if (now_ros > 0) next = now_ros + p;
             gr.next_ns = next;
             gr.seen_ns = now_ros;
+            changed();  // settled (wait_for_change)
             gr.cv.wait_for(lk, std::chrono::milliseconds(1), [&] { return gr.stop; });
             continue;
         }
@@ -156,6 +157,7 @@ void Container::Core::group_loop(GroupRt& gr) {
         if (now_ros < next) {
             gr.next_ns = next;
             gr.seen_ns = now_ros;  // every cycle due by now has run
+            changed();             // settled (wait_for_change)
             if (clock->simulated()) {  // the clock moves when /clock says so (clock_changed wakes us)
                 const auto w = gr.wakes;
                 gr.cv.wait_for(lk, std::chrono::milliseconds(5), [&] { return gr.stop || gr.wakes != w; });
@@ -206,6 +208,7 @@ void Container::Core::group_loop(GroupRt& gr) {
         for (BlockRt* sp : gr.devices) driver_ended(*sp);
     current_group() = nullptr;
     gr.exited = true;
+    changed();  // settled no longer waits for it (wait_for_change)
 }
 
 // One cycle: each device reads, each member's PERIOD handlers are called, and every member runs what this cycle

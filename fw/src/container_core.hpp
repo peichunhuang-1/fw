@@ -822,6 +822,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     // every one due then; and when the next tick or tree deadline is due (0: none)
     std::atomic<std::int64_t> ticks_seen_ns{std::numeric_limits<std::int64_t>::min()};
     std::atomic<std::int64_t> ticks_next_ns{0};
+    // Lockstep (Container::wait_for_change): its waiter looks again once something it may read changed. changed()
+    // never blocks (wake.hpp), so a worker of any priority calls it (§5)
+    internal::Wake change_wake;
+    void changed() { change_wake.notify(); }
     SteadyTime activated_at;
     bool clock_warned = false;
     std::atomic<bool> stop_pending{false};
