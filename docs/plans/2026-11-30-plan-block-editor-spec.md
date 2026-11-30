@@ -397,6 +397,8 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 - 沒有 `default`，也沒有 `groups`；
 - 欄位只能是數字、數字的 list（`float64[]`）、`bool` 或 `string`。
 
+計畫 1.6b 補充：hardware 也沒有 `min`、`max`（框架：「a FW_HARDWARE field has no RANGE」）；`desc` 與 `key` 和 params 相同。
+
 ### 2.3 type
 
 以 `types/grid.hpp` 為例：

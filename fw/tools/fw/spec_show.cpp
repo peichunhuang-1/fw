@@ -1020,8 +1020,7 @@ struct Reading {
             else if (field_cpp(shape, fw_names) != spelling) x.type.cpp = spelling;
             if (v.kind == "type") return true;
             if (x.type.id.empty()) return no("the " + v.kind + " field " + mem[1] + " is of C++ type " + spelling + ", which fw_spec has no FieldType for");
-            if (!shape.scalar() && shape.base.find('/') == std::string::npos) return later("a field of another FW_PARAMS struct (" + mem[1] + ")", "1.6b");
-            return shape.scalar() || no("the " + v.kind + " field " + mem[1] + " is of type " + shape.base + ", which is no parameter's");
+            return shape.scalar() || (v.kind == "params" && shape.base.find('/') == std::string::npos) || no("the " + v.kind + " field " + mem[1] + " is of type " + shape.base + ", which is no parameter's");
         };
         if (v.kind == "type") {
             if (f.args.size() < 2 || !unquote(f.args[1].text, v.id)) return unknown(f.args.size() < 2 ? cpp : f.args[1].text);
@@ -1032,21 +1031,22 @@ struct Reading {
                 where("/wire", f.args[2].at);
             }
             for (const auto& mem : members) {
-                ViewField x{mem[1], {}, mem[2], ""};
+                ViewField x{mem[1], {}, mem[2], "", "", "", "", "", ""};
                 if (!typed(mem, x)) return false;
                 v.fields.push_back(std::move(x));
             }
             return true;
         }
+        // FIELD(m, DEFAULT(v), RANGE(lo, hi), UNIT("u"), DESC("text"), KEY("k")), on its own or in a GROUP("g",
+        // PERSIST(ask|never), APPLY(immediate), FIELD...) (block editor plan 1.6b)
         std::vector<std::string> listed;
-        for (std::size_t i = 1; i < f.args.size(); ++i) {
-            const Head field = head(f.args[i]);
-            if (field.word == "GROUP") return later("GROUP", "1.6b");
-            if (field.word != "FIELD" || !field.call || field.args.empty()) return unknown(f.args[i].text);
-            const std::string name = field.args[0].text;
+        auto read_field = [&](const Arg& arg, const std::string& group) {
+            const Head field = head(arg);
+            if (field.word != "FIELD" || !field.call || field.args.empty()) return unknown(arg.text);
+            const std::string name = trim(field.args[0].text);
             const auto mem = std::find_if(members.begin(), members.end(), [&](const auto& x) { return x[1] == name; });
             if (mem == members.end()) return no("FIELD(" + name + ") is not a member of struct " + v.name);
-            ViewField x{name, {}, "", ""};
+            ViewField x{name, {}, "", "", "", "", "", "", group};
             if (!typed(*mem, x)) return false;
             for (std::size_t k = 1; k < field.args.size(); ++k) {
                 const Head o = head(field.args[k]);
@@ -1055,14 +1055,41 @@ struct Reading {
                     std::vector<std::string> parts;
                     for (const auto& a : o.args) parts.push_back(trim(a.text));
                     x.value = joined(parts, ", ");
+                } else if (o.word == "RANGE" && o.args.size() == 2 && v.kind == "params") {
+                    x.min = trim(o.args[0].text);
+                    x.max = trim(o.args[1].text);
+                    if (!json_number(x.min) || !json_number(x.max))
+                        return no("RANGE(" + x.min + ", " + x.max + ") of " + name + " is not two numbers as written: fw_spec's min and max are numbers");
+                } else if ((o.word == "UNIT" || o.word == "DESC" || o.word == "KEY") && o.args.size() == 1) {
+                    std::string& to = o.word == "UNIT" ? x.unit : o.word == "DESC" ? x.desc : x.key;
+                    if (!unquote(trim(o.args[0].text), to)) return no(o.word + "(" + o.args[0].text.substr(0, 40) + ") of " + name + " is not a string literal");
+                } else {
+                    return unknown(field.args[k].text);
                 }
-                else if (o.word == "UNIT" && o.args.size() == 1 && v.kind == "hardware" && unquote(o.args[0].text, x.unit)) {}
-                else if (o.word == "RANGE" || o.word == "DESC" || o.word == "KEY" || o.word == "UNIT") return later(o.word, "1.6b");
-                else return unknown(field.args[k].text);
             }
-            where("/fields/" + std::to_string(v.fields.size()), f.args[i].at);
+            where("/fields/" + std::to_string(v.fields.size()), arg.at);
             listed.push_back(name);
             v.fields.push_back(std::move(x));
+            return true;
+        };
+        for (std::size_t i = 1; i < f.args.size(); ++i) {
+            const Head item = head(f.args[i]);
+            if (item.word != "GROUP" || v.kind != "params") {
+                if (!read_field(f.args[i], "")) return false;
+                continue;
+            }
+            ViewGroup g;
+            if (!item.call || item.args.empty() || !unquote(trim(item.args[0].text), g.name)) return unknown(f.args[i].text);
+            for (std::size_t k = 1; k < item.args.size(); ++k) {
+                const Head o = head(item.args[k]);
+                if (o.word == "PERSIST" && o.args.size() == 1 && (trim(o.args[0].text) == "ask" || trim(o.args[0].text) == "never")) g.persist = trim(o.args[0].text);
+                else if (o.word == "APPLY" && o.args.size() == 1 && trim(o.args[0].text) == "immediate") g.apply_immediate = true;
+                else if (!read_field(item.args[k], g.name)) return false;
+            }
+            if (std::any_of(v.groups.begin(), v.groups.end(), [&](const ViewGroup& x) { return x.name == g.name; }))
+                return no("GROUP(\"" + g.name + "\") is given twice: a spec's group has its fields together");
+            where("/groups/" + std::to_string(v.groups.size()), f.args[i].at);
+            v.groups.push_back(std::move(g));
         }
         for (const auto& mem : members)
             if (std::find(listed.begin(), listed.end(), mem[1]) == listed.end())

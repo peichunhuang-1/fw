@@ -609,3 +609,31 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
       - list 的值不給成 JSON 陣列。
     - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
     - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。第一次跑時 `threads` 失敗一次（執行期的時間檢查，和 fw 指令無關）；單獨重跑 5 次都通過，整個閘門重跑也通過。
+- 2026-11-30，1.6b 完成：params 與 hardware 的選項，產生與 show 一起做。
+  - **選項**：`RANGE`（`min`、`max`）、`DESC`、`KEY`、`UNIT`（params 的 unit 是任意一行文字）、`GROUP` 與它的 `PERSIST`、`APPLY(immediate)`。
+  - **巢狀 FW_PARAMS**：欄位型別是它的 C++ 名稱，也可以是它的 list；`default` 只能是 `{cpp}`。
+  - **規則**：照 spec §2.1、§2.2 的 1.6b 決定。
+    - RANGE 兩個值一起給，`min ≤ max`，只能用在數字或數字的 list 上，`default` 要落在範圍內；hardware 沒有 RANGE，也沒有 GROUP。
+    - 每個欄位在 YAML 裡的鍵不能重複。
+    - 列了卻沒有欄位的群組是錯誤。
+  - **順序**：同一群組的欄位排在一起，位置在該群組第一個欄位處；不屬於群組的欄位位置不變。`check` 一律列出每個群組。
+  - **檔頭的說明**：「RANGE、DESC、GROUP 手寫」的提示只在 spec 沒給這些時才寫，所以旗標產生的檔不變。
+  - **show**：讀 `GROUP(...)` 內的欄位、`RANGE`（不是兩個數字時說明原因）、`DESC`、`KEY`、`UNIT`，以及巢狀 FW_PARAMS 欄位。
+  - **驗證**：
+    - 標準答案 2 增加 2 個 spec：
+      - 一個 params：兩個群組（一個帶 `PERSIST(never)`、`APPLY(immediate)`）、RANGE、UNIT、DESC、KEY、list 的預設值、巢狀的 FW_PARAMS；
+      - 一個 hardware：DESC、KEY。
+      - 寫出的檔都實際編譯過。
+    - 標準答案 3：params 與 hardware 的每個欄位都和 manifest 比對：YAML 的鍵、型別、群組、預設值（以 YAML 解讀後比較）、範圍、單位、說明，以及群組的選項。
+    - ekf_nav 重新建置後對照：28 個 block、17 個 struct 相符，0 個問題。8 個 params 與 hardware 全部讀得懂，其中的 RANGE、DEFAULT、UNIT、DESC 都和 manifest 相同。剩下 4 項屬於 1.6c（COW、store）與 1.6d（msg 2）。
+    - `fw_spec`：增加 22 條讀取案例，取代 3 條「還寫不出來」的舊案例；正向案例涵蓋群組的順序與群組的列出。
+    - 故意改壞七處，測試都失敗：
+      - 同一群組的欄位沒有排在一起（第一次寫的改法讓 fw 當掉，雖然測試也失敗，但沒有證明什麼，改成讓群組照列、只是不排在一起再做一次）；
+      - show 把 DESC 讀成 UNIT；
+      - 沒寫 RANGE；
+      - 預設值超出範圍也接受；
+      - YAML 的鍵重複也接受；
+      - 沒寫 `PERSIST(never)`；
+      - show 漏掉欄位所屬的群組。
+    - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
+    - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。

@@ -42,6 +42,25 @@ std::string chrono_of_ns(long long ns) {
     return {};
 }
 
+// A JSON number's text: -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?
+bool json_number(const std::string& v) {
+    std::size_t i = v.size() > 0 && v[0] == '-' ? 1 : 0;
+    auto digit = [&](std::size_t at) { return at < v.size() && std::isdigit(static_cast<unsigned char>(v[at])); };
+    if (!digit(i)) return false;
+    if (v[i] == '0') ++i;
+    else while (digit(i)) ++i;
+    if (i < v.size() && v[i] == '.') {
+        if (!digit(++i)) return false;
+        while (digit(i)) ++i;
+    }
+    if (i < v.size() && (v[i] == 'e' || v[i] == 'E')) {
+        if (++i < v.size() && (v[i] == '+' || v[i] == '-')) ++i;
+        if (!digit(i)) return false;
+        while (digit(i)) ++i;
+    }
+    return i == v.size();
+}
+
 // ---- Fields (spec §0.4, block editor plan 1.6a) ----
 namespace {
 const std::vector<std::string> kNumberTypes = {"int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64"};
@@ -231,7 +250,7 @@ const Key kKeys[] = {
     {"spec", "hints", "object:hints", "driver", "", "what only a new file's body uses; not read back", true, false},
     {"spec", "id", "string", "type,enum", "FW_REGISTER_TYPE, FW_ENUM", "its type ID, <package>/<Name>", true, false},
     {"spec", "fields", "array:field", "params,hardware,type,msg", "FIELD(...), the struct's members", "its fields", true, false},
-    {"spec", "groups", "array:group", "params", "GROUP(...)", "its groups", false, false},
+    {"spec", "groups", "array:group", "params", "GROUP(...)", "its groups", true, false},
     {"spec", "wire", "type", "type", "FW_REGISTER_TYPE's third argument", "the .msg it crosses boxes as", true, false},
     {"spec", "adapter", "boolean", "type", "rclcpp::TypeAdapter", "its TypeAdapter to the wire .msg: in its header when it is new", true, false},
     {"spec", "view", "object:view", "type", "VIEW(msg, &fn)", "what a tap records of it", false, false},
@@ -312,16 +331,16 @@ const Key kKeys[] = {
     {"field", "type", "field_type", "", "the member's type", "bool, string, float32, float64, int8..int64, uint8..uint64, a type ID; T[], T[N]; or {id, cpp} with the file's spelling (1.2)", true, true},
     {"field", "default", "field_value", "", "DEFAULT(v) and the member's first value", "a parameter's default", true, false},
     {"field", "init", "field_value", "", "the member's first value", "a type's member's first value", true, false},
-    {"field", "min", "number", "", "RANGE(min, ...)", "its smallest value", false, false},
-    {"field", "max", "number", "", "RANGE(..., max)", "its largest value", false, false},
-    {"field", "desc", "string", "", "DESC(\"...\")", "what it is", false, false},
-    {"field", "key", "string", "", "KEY(\"k\")", "its key in the YAML when it is not its name", false, false},
+    {"field", "min", "number", "", "RANGE(min, ...)", "its smallest value", true, false},
+    {"field", "max", "number", "", "RANGE(..., max)", "its largest value", true, false},
+    {"field", "desc", "string", "", "DESC(\"...\")", "what it is", true, false},
+    {"field", "key", "string", "", "KEY(\"k\")", "its key in the YAML when it is not its name", true, false},
     {"field", "unit", "string", "", "UNIT(\"m\")", "a number's unit (fw/units.hpp)", true, false},
-    {"field", "group", "string", "", "GROUP(\"g\", ...)", "its group", false, false},
+    {"field", "group", "string", "", "GROUP(\"g\", ...)", "its group", true, false},
 
-    {"group", "name", "string", "", "GROUP(\"g\", ...)", "the group's name", false, true},
-    {"group", "persist", "enum:ask|never", "", "PERSIST(ask|never)", "whether a change is offered to be kept", false, false},
-    {"group", "apply_immediate", "boolean", "", "APPLY(immediate)", "a proposal applies at once", false, false},
+    {"group", "name", "string", "", "GROUP(\"g\", ...)", "the group's name", true, true},
+    {"group", "persist", "enum:ask|never", "", "PERSIST(ask|never)", "whether a change is offered to be kept", true, false},
+    {"group", "apply_immediate", "boolean", "", "APPLY(immediate)", "a proposal applies at once", true, false},
 
     {"view", "msg", "type", "", "VIEW(msg, ...)", "the .msg a tap records", false, true},
     {"view", "fn", "string", "", "VIEW(..., &fn)", "the function that makes it", false, true},
@@ -443,6 +462,12 @@ struct Reader {
     bool boolean(const YAML::Node& n, const std::string& path, bool& v) {
         if (!plain(n) || (n.Scalar() != "true" && n.Scalar() != "false")) return fail(path, "expected true or false");
         v = n.Scalar() == "true";
+        return true;
+    }
+    // A JSON number, as its text (RANGE's bounds, block editor plan 1.6b)
+    bool number(const YAML::Node& n, const std::string& path, std::string& v) {
+        if (!plain(n) || !json_number(n.Scalar())) return fail(path, "expected a number");
+        v = n.Scalar();
         return true;
     }
     bool integer(const YAML::Node& n, const std::string& path, long long& v) {
@@ -841,6 +866,22 @@ bool field_value(Reader& rd, const YAML::Node& v, const std::string& at, const F
     return !out.empty() || rd.fail(at, why);
 }
 
+// A text that goes into a C++ string: one line
+bool one_line(Reader& rd, const std::string& v, const std::string& at, const char* what) {
+    return std::none_of(v.begin(), v.end(), [](unsigned char c) { return c < 0x20; }) || rd.fail(at, fmt("%s is one line of text", what));
+}
+// A default's numbers within RANGE (fw checks it when the YAML is read, so a default outside never loads)
+bool in_range(Reader& rd, const YAML::Node& v, const std::string& at, double lo, double hi, const std::string& range) {
+    if (v.IsSequence()) {
+        for (std::size_t i = 0; i < v.size(); ++i)
+            if (!in_range(rd, v[i], at + "/" + std::to_string(i), lo, hi, range)) return false;
+        return true;
+    }
+    if (!Reader::plain(v) || v.Scalar() == "true" || v.Scalar() == "false") return true;  // C++ ({cpp}) is the build's
+    const double d = std::stod(v.Scalar());
+    return (d >= lo && d <= hi) || rd.fail(at, fmt("%s is outside RANGE(%s)", v.Scalar().c_str(), range.c_str()));
+}
+
 bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
     r.from_spec = true;
     r.kind = rd.kind;
@@ -872,9 +913,8 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
             if (shaped && !field_shape(f.type, shape, why)) return rd.fail(type_at, why);
             if (params || hardware) {  // read from YAML by its type (§4.8)
                 if (!shaped) return rd.fail(at + "/type", fmt("a %s field is read from YAML by its type: give its FieldType (id)", params ? "FW_PARAMS" : "FW_HARDWARE"));
-                if (params && !shape.scalar() && shape.base.find('/') == std::string::npos)
-                    return rd.fail(type_at, "a field of another FW_PARAMS struct is written by this fw from block editor plan 1.6b on");
-                if (params && !shape.scalar())
+                // Another FW_PARAMS struct (1.6b): its ID is its C++ name, so it has no '/'
+                if (params && !shape.scalar() && shape.base.find('/') != std::string::npos)
                     return rd.fail(type_at, fmt("a FW_PARAMS field is a number, bool, string, a list of them or another FW_PARAMS struct (§4.8): %s is none",
                                                 shape.base.c_str()));
                 if (hardware && (!shape.scalar() || shape.dims.size() > 1 || (shape.dims.size() == 1 && !shape.number())))
@@ -890,8 +930,35 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
             if (const YAML::Node v = def ? def : init)
                 if (!field_value(rd, v, at + (def ? "/default" : "/init"), shaped ? &shape : nullptr, shape.dims.size(), f.value)) return false;
             if (unit) {
-                if (!hardware) return rd.fail(at + "/unit", fmt("a %s field's unit is not written by this fw yet (block editor plan 1.6b)", r.kind.c_str()));
-                if (!rd.string(unit, at + "/unit", f.unit)) return false;
+                if (!params && !hardware) return rd.fail(at + "/unit", "a unit is a parameter's or a FW_HARDWARE field's (UNIT)");
+                if (!rd.string(unit, at + "/unit", f.unit) || !one_line(rd, f.unit, at + "/unit", "a unit")) return false;
+            }
+            // A parameter's options (block editor plan 1.6b): RANGE, DESC, KEY, its GROUP
+            if (!params && !hardware)
+                for (const char* k : {"min", "max", "desc", "key", "group"})
+                    if (p[k]) return rd.fail(at + "/" + k, fmt("%s is a parameter's or a FW_HARDWARE field's", k));
+            if (hardware && (p["min"] || p["max"]))
+                return rd.fail(at + (p["min"] ? "/min" : "/max"), "a FW_HARDWARE field has no RANGE: the robot's value is what it is");
+            if (hardware && p["group"]) return rd.fail(at + "/group", "FW_HARDWARE takes FIELDs only: no GROUP (it is never persisted or set)");
+            if (p["min"] || p["max"]) {
+                if (!p["min"] || !p["max"]) return rd.fail(at, "RANGE takes both min and max");
+                if (!rd.number(p["min"], at + "/min", f.min) || !rd.number(p["max"], at + "/max", f.max)) return false;
+                if (!shaped || !shape.number()) return rd.fail(at + "/min", "RANGE applies to numbers (and lists of numbers)");
+                if (std::stod(f.min) > std::stod(f.max)) return rd.fail(at + "/min", fmt("min (%s) is above max (%s)", f.min.c_str(), f.max.c_str()));
+                if (def && !in_range(rd, def, at + "/default", std::stod(f.min), std::stod(f.max), f.min + ", " + f.max)) return false;
+            }
+            if (p["desc"] && (!rd.string(p["desc"], at + "/desc", f.desc) || !one_line(rd, f.desc, at + "/desc", "DESC"))) return false;
+            if (p["key"]) {
+                if (!rd.string(p["key"], at + "/key", f.key) || !one_line(rd, f.key, at + "/key", "a YAML key")) return false;
+                if (f.key.empty()) return rd.fail(at + "/key", "a YAML key is not empty");
+            }
+            const std::string yaml_key = f.key.empty() ? f.name : f.key;
+            for (const auto& o : r.fields)
+                if ((o.key.empty() ? o.name : o.key) == yaml_key)
+                    return rd.fail(at + (f.key.empty() ? "/name" : "/key"), fmt("the YAML key '%s' is given twice (field %s's)", yaml_key.c_str(), o.name.c_str()));
+            if (p["group"]) {
+                if (!rd.string(p["group"], at + "/group", f.group) || !one_line(rd, f.group, at + "/group", "a group's name")) return false;
+                if (f.group.empty()) return rd.fail(at + "/group", "a group has a name; a field outside one has no group");
             }
             if (hardware && number && f.unit.empty())
                 return rd.fail(at, fmt("a number of FW_HARDWARE names its unit (the units: %s)", fw::unit_names().c_str()));
@@ -899,6 +966,25 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
                 return rd.fail(at + "/unit", fmt("there is no unit '%s'; the units are %s", f.unit.c_str(), fw::unit_names().c_str()));
             if (hardware && !number && !f.unit.empty()) return rd.fail(at + "/unit", "UNIT applies to numbers, not to a bool or a string");
             r.fields.push_back(std::move(f));
+            return true;
+        }))
+        return false;
+    // FW_PARAMS's GROUPs (1.6b): each named by a field; one a field names and the list does not has the defaults
+    if (!rd.each(doc["groups"], "/groups", [&](const YAML::Node& g, const std::string& at) {
+            ViewGroup x;
+            x.path = at;
+            if (!rd.keys(g, "group", at) || !rd.string(g["name"], at + "/name", x.name) || !one_line(rd, x.name, at + "/name", "a group's name")) return false;
+            if (x.name.empty()) return rd.fail(at + "/name", "a group has a name");
+            if (std::any_of(r.groups.begin(), r.groups.end(), [&](const ViewGroup& o) { return o.name == x.name; }))
+                return rd.fail(at + "/name", fmt("group '%s' is given twice", x.name.c_str()));
+            if (g["persist"]) {
+                if (!rd.string(g["persist"], at + "/persist", x.persist)) return false;
+                if (x.persist != "ask" && x.persist != "never") return rd.fail(at + "/persist", "PERSIST is ask or never");
+            }
+            if (g["apply_immediate"] && !rd.boolean(g["apply_immediate"], at + "/apply_immediate", x.apply_immediate)) return false;
+            if (std::none_of(r.fields.begin(), r.fields.end(), [&](const StructField& f) { return f.group == x.name; }))
+                return rd.fail(at, fmt("group '%s' has no field: a GROUP lists its fields", x.name.c_str()));
+            r.groups.push_back(std::move(x));
             return true;
         }))
         return false;
@@ -1039,21 +1125,7 @@ bool json_literal(const std::string& v) {
         }
         return true;
     }
-    std::size_t i = v.size() > 0 && v[0] == '-' ? 1 : 0;
-    auto digit = [&](std::size_t at) { return at < v.size() && std::isdigit(static_cast<unsigned char>(v[at])); };
-    if (!digit(i)) return false;
-    if (v[i] == '0') ++i;
-    else while (digit(i)) ++i;
-    if (i < v.size() && v[i] == '.') {
-        if (!digit(++i)) return false;
-        while (digit(i)) ++i;
-    }
-    if (i < v.size() && (v[i] == 'e' || v[i] == 'E')) {
-        if (++i < v.size() && (v[i] == '+' || v[i] == '-')) ++i;
-        if (!digit(i)) return false;
-        while (digit(i)) ++i;
-    }
-    return i == v.size();
+    return json_number(v);
 }
 std::string value_json(const std::string& v) { return json_literal(v) ? v : "{\"cpp\":" + json_string(v) + "}"; }
 // A list's value, {1, 0, 0}, as a JSON array when each of its values is a literal (fw_spec 1.2); false otherwise
@@ -1279,13 +1351,14 @@ SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::s
     v.ns = pkg;
     if (r.kind == "type") v.id = pkg + "/" + r.name;
     for (const auto& f : r.fields) {
-        ViewField x{f.name, {f.type, f.cpp}, "", f.unit};
+        ViewField x{f.name, {f.type, f.cpp}, "", f.unit, f.min, f.max, f.desc, f.key, f.group};
         // A parameter's default; a type's member's first value, which fw writes as zero (or {}) when none is given
         if (r.kind == "params") x.value = f.value;
         if (r.kind == "type") x.value = !f.value.empty() ? f.value : zero_value(f);
         v.fields.push_back(x);
     }
     if (!r.to.empty()) v.wire = {r.to, ""};
+    v.groups = r.groups;  // each, as scaffold_struct_request lists them (1.6b)
     return v;
 }
 
@@ -1364,8 +1437,17 @@ std::string spec_json(const SpecView& v) {
         for (const auto& f : v.fields)
             items.push_back("{\"name\":" + json_string(f.name) + ",\"type\":" + (f.type.cpp.empty() ? json_string(f.type.id) : type_json(f.type)) +
                             (f.value.empty() ? "" : std::string(",\"") + (v.kind == "params" ? "default" : "init") + "\":" + field_value_json(f.value, f.type.id)) +
-                            (f.unit.empty() ? "" : ",\"unit\":" + json_string(f.unit)) + "}");
+                            (f.min.empty() ? "" : ",\"min\":" + f.min + ",\"max\":" + f.max) +
+                            (f.unit.empty() ? "" : ",\"unit\":" + json_string(f.unit)) + (f.desc.empty() ? "" : ",\"desc\":" + json_string(f.desc)) +
+                            (f.key.empty() ? "" : ",\"key\":" + json_string(f.key)) + (f.group.empty() ? "" : ",\"group\":" + json_string(f.group)) + "}");
         s += ",\"fields\":[" + joined(items, ",") + "]";
+    }
+    if (!v.groups.empty()) {
+        std::vector<std::string> items;
+        for (const auto& g : v.groups)
+            items.push_back("{\"name\":" + json_string(g.name) + ",\"persist\":" + json_string(g.persist) +
+                            ",\"apply_immediate\":" + (g.apply_immediate ? "true" : "false") + "}");
+        s += ",\"groups\":[" + joined(items, ",") + "]";
     }
     if (!v.wire.id.empty() || !v.wire.cpp.empty()) s += ",\"wire\":" + type_json(v.wire) + ",\"adapter\":true";
     return s + "}";

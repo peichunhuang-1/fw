@@ -264,6 +264,28 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     std::error_code ec;
     if (fs::exists(file, ec))
         return fail("/name", fmt("%s exists; nothing was written", file.string().c_str()), fmt("%s exists", out.file.c_str()));
+    // A group's fields together, where its first is (block editor plan 1.6b): the order of FW_PARAMS, and of the
+    // members; each group listed, with the defaults when the spec gives none
+    if (params) {
+        std::vector<StructField> ordered;
+        std::vector<ViewGroup> groups;
+        for (const auto& f : fields) {
+            if (f.group.empty()) {
+                ordered.push_back(f);
+                continue;
+            }
+            if (std::any_of(groups.begin(), groups.end(), [&](const ViewGroup& g) { return g.name == f.group; })) continue;
+            const auto given = std::find_if(r.groups.begin(), r.groups.end(), [&](const ViewGroup& g) { return g.name == f.group; });
+            ViewGroup g;
+            g.name = f.group;
+            if (given != r.groups.end()) g = *given;
+            groups.push_back(g);
+            for (const auto& o : fields)
+                if (o.group == f.group) ordered.push_back(o);
+        }
+        fields = std::move(ordered);
+        r.groups = std::move(groups);
+    }
     // Each member's C++: fw's for its FieldType, or the spec's spelling of it, as fw spec show gives it: a FieldType
     // wherever there is one, the spelling only where it is not fw's (fw_spec 1.2)
     std::vector<std::string> decls;
@@ -289,11 +311,16 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
             std_includes.find(line) == std::string::npos)
             std_includes += line;
     }
+    // What is added by hand is said when none of it is given (1.6b)
+    const bool options = std::any_of(fields.begin(), fields.end(), [](const StructField& f) {
+        return !f.min.empty() || !f.desc.empty() || !f.key.empty() || !f.group.empty();
+    });
     std::string text = "#pragma once\n// " + name + ": written by fw scaffold." +
                        (hardware ? "\n// What it needs of the robot's hardware, in its own names and units. Its values are the robot's\n"
-                                   "// (robot.yaml hardware:, robot://<robot>/hardware), never this project's, so FW_HARDWARE has no DEFAULT.\n"
-                                   "// DESC(\"text\") is added to its fields by hand (fw/params.hpp).\n"
-                        : params ? " RANGE(lo, hi), DESC(\"text\") and GROUP are added to its FW_PARAMS by hand (fw/params.hpp).\n"
+                                   "// (robot.yaml hardware:, robot://<robot>/hardware), never this project's, so FW_HARDWARE has no DEFAULT.\n" +
+                                       std::string(options ? "" : "// DESC(\"text\") is added to its fields by hand (fw/params.hpp).\n")
+                        : params ? (options ? " Its FW_PARAMS is the form of its YAML (fw/params.hpp).\n"
+                                            : " RANGE(lo, hi), DESC(\"text\") and GROUP are added to its FW_PARAMS by hand (fw/params.hpp).\n")
                                  : " It is a port's or a resource's type as " + id + ".\n") +
                        "\n" + (std_includes.empty() ? "" : std_includes + "\n") + (msg ? adapter_includes(*msg) + "\n" : "") +
                        "#include \"fw/fw.hpp\"\n";
@@ -301,6 +328,10 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     text += "\nnamespace " + pkg + " {\n\nstruct " + name + " {\n";
     std::vector<std::string> members;
     std::string declared;
+    auto quoted = [](const std::string& v) {
+        std::string why;
+        return field_literal("string", v, why);
+    };
     for (std::size_t k = 0; k < fields.size(); ++k) {
         const auto& f = fields[k];
         const std::string zero = zero_value(f);
@@ -308,8 +339,22 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
                 (params && f.value.empty() ? "  // no DEFAULT: the file must give it" : "") +
                 (f.unit.empty() ? "" : "  // " + f.unit) + "\n";
         members.push_back(decls[k] + ";");
-        declared += ",\n          FIELD(" + f.name + (f.value.empty() ? "" : ", DEFAULT(" + f.value + ")") +
-                    (f.unit.empty() ? "" : ", UNIT(\"" + f.unit + "\")") + ")";
+        // FIELD(m, DEFAULT(v), RANGE(lo, hi), UNIT("u"), DESC("text"), KEY("k")); a group's inside its GROUP(...)
+        const std::string item = "FIELD(" + f.name + (f.value.empty() ? "" : ", DEFAULT(" + f.value + ")") +
+                                 (f.min.empty() ? "" : ", RANGE(" + f.min + ", " + f.max + ")") +
+                                 (f.unit.empty() ? "" : ", UNIT(" + quoted(f.unit) + ")") + (f.desc.empty() ? "" : ", DESC(" + quoted(f.desc) + ")") +
+                                 (f.key.empty() ? "" : ", KEY(" + quoted(f.key) + ")") + ")";
+        if (f.group.empty()) {
+            declared += ",\n          " + item;
+            continue;
+        }
+        const bool first = k == 0 || fields[k - 1].group != f.group, last = k + 1 == fields.size() || fields[k + 1].group != f.group;
+        if (first) {
+            const auto g = std::find_if(r.groups.begin(), r.groups.end(), [&](const ViewGroup& x) { return x.name == f.group; });
+            declared += ",\n          GROUP(" + quoted(f.group) + (g->persist == "never" ? ", PERSIST(never)" : "") +
+                        (g->apply_immediate ? ", APPLY(immediate)" : "");
+        }
+        declared += ",\n                " + item + (last ? ")" : "");
     }
     if (fields.empty()) text += "    // its fields\n";
     text += "};\n\n}  // namespace " + pkg + "\n\n";

@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import yaml
 import subprocess
 import sys
 from pathlib import Path
@@ -238,6 +239,14 @@ SPECS = [
         {"name": "tags", "type": "string[]", "default": ["x"]}, {"name": "n", "type": {"id": "int32", "cpp": "std::int32_t"}, "default": 2}]},
     {"kind": "hardware", "name": "Rig", "fields": [{"name": "offsets", "type": "float64[]", "unit": "m"}, {"name": "ids", "type": "uint8", "unit": "1"},
                                                    {"name": "label", "type": "string"}]},
+    # A parameter's options (1.6b): RANGE, UNIT, DESC, KEY, GROUP with its options, another FW_PARAMS struct; a group's
+    # fields are put together
+    {"kind": "params", "name": "Tuned", "fields": [
+        {"name": "speed", "type": "float64", "default": 1.5, "min": 0, "max": 5, "unit": "m/s", "desc": "the \"top\" speed", "group": "motion"},
+        {"name": "verbose", "type": "bool", "default": False, "key": "verbose_log", "group": "debug"},
+        {"name": "gains", "type": "proj::Gains"}, {"name": "ks", "type": "float64[]", "default": [0.5, 1], "min": -1, "max": 1, "group": "motion"}],
+     "groups": [{"name": "debug", "persist": "never", "apply_immediate": True}]},
+    {"kind": "hardware", "name": "Rig2", "fields": [{"name": "r", "type": "float64", "unit": "m", "desc": "wheel radius", "key": "wheel_radius"}]},
     # A port's type as spelled (1.6a): fw's spelling of its ID is not kept; a service struct of the project's own by its C++
     {"kind": "algorithm", "name": "Spelt", "inputs": [{"name": "a", "type": {"id": "fw/float64", "cpp": "double"}},
                                                       {"name": "b", "type": {"id": "fw/int32", "cpp": "int"}, "role": "latest"}],
@@ -286,6 +295,25 @@ for s in SPECS:
               "; ".join(f"{k}: {a.get(k)} / {b.get(k)}" for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)))
 
 # ---- Oracle 3: tests/rules_pkg's and tests/sample_ros_pkg's sources as their manifests have them ----
+def params_compared(spec, mp):
+    """A params or hardware spec and its manifest entry, side by side (block editor plan 1.6a, 1.6b): each field's YAML
+    key, FieldType, group, default, RANGE, unit and DESC, then the named groups' options. A default in C++ is compared as
+    being there only."""
+    mine, theirs = [], []
+    for f, m in zip(spec.get("fields", []), mp["fields"] + [None] * len(spec.get("fields", []))):
+        d = f.get("default")
+        md = None if m is None or m["default"] is None else yaml.safe_load(m["default"])
+        if isinstance(d, dict):
+            d, md = "C++", "C++" if md is not None else None
+        mine.append((f.get("key", f["name"]), f["type"] if isinstance(f["type"], str) else f["type"].get("id"), f.get("group", ""), d,
+                     f.get("min"), f.get("max"), f.get("unit", ""), f.get("desc", "")))
+        if m is not None:
+            theirs.append((m["key"], m["type"], m["group"], md, m["min"], m["max"], m["unit"], m["desc"]))
+    theirs += [(m["key"],) for m in mp["fields"][len(mine):]]
+    return ((mine, [(g["name"], g["persist"], g["apply_immediate"]) for g in spec.get("groups", [])]),
+            (theirs, [(g["name"], g["persist"], g["apply_immediate"]) for g in mp["groups"] if g["name"]]))
+
+
 HANDLER = {"data": "data", "sync": "data", "sync_timeout": "data", "emergency": "data", "reply": "reply", "serve": "serve", "period": "period", "eos": "eos", "configure": "configure",
            "activate": "activate", "deactivate": "deactivate", "cleanup": "cleanup", "read": "period", "safe_stop": "safe_stop",
            "tick": "bt_tick", "start": "bt_start", "running": "bt_running", "halted": "bt_halted"}
@@ -315,9 +343,8 @@ for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAM
                 mp = next((x for x in manifest.get("params", []) if x["type"] == cpp), None)
                 check(mp is not None and mp["hardware"] == (spec["kind"] == "hardware"), f"{cpp} is in the manifest's params")
                 if mp is not None:
-                    fid = lambda t: t if isinstance(t, str) else t.get("id")  # noqa: E731
-                    check([(f["name"], fid(f["type"])) for f in spec.get("fields", [])] == [(f["key"], f["type"]) for f in mp["fields"]],
-                          f"{cpp}: fields {spec.get('fields')} / {mp['fields']}")
+                    mine, theirs = params_compared(spec, mp)
+                    check(mine == theirs, f"{cpp}: {mine} / {theirs}")
                     read_params += 1
                 continue
             if spec["kind"] == "type":
@@ -567,6 +594,17 @@ check(isinstance(fields.get("Scan"), dict) and fields["Scan"]["xy"]["type"] == "
 check(isinstance(fields.get("MotorCommand"), dict) and fields["MotorCommand"]["speed"]["type"] == {"id": "ekf_nav/WheelSpeeds", "cpp": "WheelSpeeds"},
       f"MotorCommand: {fields.get('MotorCommand')}")
 check("1.6c" in str(fields.get("PoseGraph")), f"PoseGraph has fw_save and fw_load (1.6c): {fields.get('PoseGraph')}")
+# ekf_nav's parameters (block editor plan 1.6b): RANGE, a DEFAULT; DESC and UNIT of FW_HARDWARE
+items, r = shown("params/ekf_params.hpp", nav)
+ek = items[0]["spec"] if items and items[0]["readable"] else {}
+check([(f["name"], f.get("min"), f.get("max"), f.get("default")) for f in ek.get("fields", [])] ==
+      [("q_pos", 0, 10, None), ("q_yaw", 0, 10, None), ("r_odom", 0.0001, 100, None), ("r_gps", 0.0001, 1000, None), ("corr_gain", 0, 1, 0.2)],
+      f"EkfParams' RANGEs: {ek or (items and items[0]['why'])}")
+items, r = shown("params/drive_geometry.hpp", nav)
+dg = items[0]["spec"] if items and items[0]["readable"] else {}
+check([(f["name"], f.get("unit"), f.get("desc")) for f in dg.get("fields", [])] ==
+      [("wheel_radius", "m", "wheel radius"), ("track", "m", "between the wheels' contact points"), ("max_speed", "rad/s", "the motors' top speed at a wheel")],
+      f"DriveGeometry's UNIT and DESC: {dg or (items and items[0]['why'])}")
 check(len(listed) > 40 and all(i["readable"] or "block editor plan 1." in i["why"] for i in listed),
       "every ekf_nav registration is read, or waits for a later step: " + str([(i["name"], i["why"]) for i in listed if not i["readable"] and "block editor plan 1." not in (i["why"] or "")]))
 

@@ -92,6 +92,15 @@ struct ViewField {
     ViewType type;      // id: a FieldType (spec §0.4: int32, float64[9], ekf_nav/Pose); cpp: the file's spelling (fw_spec 1.2)
     std::string value;  // the default (params) or first value (type): a C++ initializer; empty: none
     std::string unit;
+    // A parameter's options (block editor plan 1.6b): RANGE(min, max) as JSON numbers, DESC's and KEY's text, its GROUP
+    std::string min, max, desc, key, group;
+};
+// A FW_PARAMS GROUP's name and options (1.6b)
+struct ViewGroup {
+    std::string name;
+    std::string persist = "ask";  // PERSIST(ask | never)
+    bool apply_immediate = false;  // APPLY(immediate)
+    std::string path;
 };
 struct ViewCall {
     std::string name;
@@ -113,6 +122,7 @@ struct SpecView {
     bool period_catchup = false;
     ViewType params, wire;
     std::vector<ViewField> fields;
+    std::vector<ViewGroup> groups;  // a params struct's (1.6b)
 };
 
 // A block (algorithm, driver, device, bt_*), from fw scaffold's flags or from a spec
@@ -149,8 +159,10 @@ struct StructField {
     std::string type;   // a FieldType (spec §0.4): int32, float64[9], ekf_nav/Pose; the flags give bool, int32, float64, string
     std::string cpp;    // a spec's spelling of it (fw_spec 1.2), written as it is: double[9] (a C array); empty: fw's
     std::string value;  // its default (params) or first value (type) as a C++ initializer; empty: none
-    std::string unit;   // hardware: a number's unit
+    std::string unit;   // a number's unit (hardware: one of fw/units.hpp)
     std::string path;
+    // RANGE(min, max) as JSON numbers, DESC's and KEY's text, its GROUP's name (block editor plan 1.6b)
+    std::string min, max, desc, key, group;
 };
 struct StructRequest {
     bool from_spec = false;
@@ -159,6 +171,7 @@ struct StructRequest {
     std::vector<StructField> fields;
     std::string ns, id, file;  // a spec's namespace, ID and file as written: each must be what fw writes
     std::string function;      // a file validator's (block editor plan 1.5c)
+    std::vector<ViewGroup> groups;  // a params struct's GROUPs as given (1.6b); scaffold_struct_request lists each
 };
 
 // What checking a request found, and what fw derives from it (fw spec check). A request that cannot be written has
@@ -191,6 +204,8 @@ std::string member_declaration(const std::string& cpp, const std::string& name);
 // The FieldType of a C++ spelling, as fw spec show and check read one: int -> int32, std::vector<float> -> float32[],
 // double[9] -> float64[9]; a type through id_of; empty when it has none (long, std::size_t: only C++)
 std::string field_type_of(const std::string& spelling, const std::function<std::string(const std::string&)>& id_of);
+// A JSON number's text (RANGE's bounds, block editor plan 1.6b)
+bool json_number(const std::string& v);
 // The first value fw gives a member that has none: 0, false, {} for N of them; none for the rest
 std::string zero_value(const StructField& f);
 

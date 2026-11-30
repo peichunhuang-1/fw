@@ -112,7 +112,6 @@ cases = [
     (spec("file_validator", "X", fields=[]), "/fields", "'fields' does not apply to a file_validator"),
     (spec("algorithm", "X", inputz=[]), "/inputz", "unknown key 'inputz'"),
     (spec("driver", "X", form="class"), "/form", "'form' does not apply to a driver"),
-    (spec("params", "P", groups=[]), "/groups", "'groups' is not written by this fw yet"),
     (spec("algorithm", "X", inputs=[{"name": "a", "coalesce": 1}]), "/inputs/0/coalesce", "expected true or false"),
     # Filesystem plugins (block editor plan 1.5b)
     (spec("fs_plugin", "X", prefix=3), "/prefix", "expected a string"),
@@ -171,7 +170,6 @@ cases = [
     (spec("type", "T", fields=[{"name": "x", "type": {"id": "float64[x]", "cpp": "double"}}]), "/fields/0/type/id", "its sizes are [] or [N]"),
     (spec("type", "T", fields=[{"name": "x", "type": "a/b::c"}]), "/fields/0/type", "is not a FieldType"),
     (spec("params", "P", fields=[{"name": "x", "type": "proj/Thing"}]), "/fields/0/type", "a FW_PARAMS field is a number, bool, string, a list of them"),
-    (spec("params", "P", fields=[{"name": "x", "type": "proj::Inner"}]), "/fields/0/type", "another FW_PARAMS struct is written by this fw from block editor plan 1.6b"),
     (spec("params", "P", fields=[{"name": "x", "type": {"cpp": "long"}}]), "/fields/0/type", "is read from YAML by its type"),
     (spec("hardware", "H", fields=[{"name": "x", "type": "float64[3][]", "unit": "m"}]), "/fields/0/type", "a number, bool, string or a list of numbers"),
     (spec("hardware", "H", fields=[{"name": "x", "type": "bool[]"}]), "/fields/0/type", "a number, bool, string or a list of numbers"),
@@ -188,7 +186,33 @@ cases = [
     (spec("type", "T", fields=[{"name": "x", "type": "float64", "init": {"cpp": ""}}]), "/fields/0/init/cpp", "C++ as written is not empty"),
     (spec("params", "P", fields=[{"name": "x", "type": "float64", "default": "0.5"}]), "/fields/0/default", "a float64's value is a number"),
     (spec("params", "P", fields=[{"name": "x", "type": "int32", "default": 1.5}]), "/fields/0/default", "a whole number"),
-    (spec("params", "P", fields=[{"name": "x", "type": "float64", "min": 0}]), "/fields/0/min", "'min' is not written"),
+    # A parameter's options and groups (block editor plan 1.6b)
+    (spec("params", "P", fields=[{"name": "x", "type": "float64", "min": 0}]), "/fields/0", "RANGE takes both min and max"),
+    (spec("params", "P", fields=[{"name": "x", "type": "float64", "min": "0", "max": 1}]), "/fields/0/min", "expected a number"),
+    (spec("params", "P", fields=[{"name": "x", "type": "float64", "min": 2, "max": 1}]), "/fields/0/min", "min (2) is above max (1)"),
+    (spec("params", "P", fields=[{"name": "x", "type": "string", "min": 0, "max": 1}]), "/fields/0/min", "RANGE applies to numbers"),
+    (spec("params", "P", fields=[{"name": "x", "type": "proj::Inner", "min": 0, "max": 1}]), "/fields/0/min", "RANGE applies to numbers"),
+    (spec("params", "P", fields=[{"name": "x", "type": "float64", "default": 2, "min": 0, "max": 1}]), "/fields/0/default", "2 is outside RANGE(0, 1)"),
+    (spec("params", "P", fields=[{"name": "x", "type": "int32[]", "default": [0, 5], "min": 0, "max": 1}]), "/fields/0/default/1", "5 is outside RANGE(0, 1)"),
+    (spec("params", "P", fields=[{"name": "x", "type": "float64", "desc": "two\nlines"}]), "/fields/0/desc", "DESC is one line of text"),
+    (spec("params", "P", fields=[{"name": "x", "type": "float64", "key": ""}]), "/fields/0/key", "a YAML key is not empty"),
+    (spec("params", "P", fields=[{"name": "x", "type": "float64"}, {"name": "y", "type": "float64", "key": "x"}]), "/fields/1/key",
+     "the YAML key 'x' is given twice (field x's)"),
+    (spec("params", "P", fields=[{"name": "x", "type": "float64", "key": "y"}, {"name": "y", "type": "float64"}]), "/fields/1/name",
+     "the YAML key 'y' is given twice (field x's)"),
+    (spec("params", "P", fields=[{"name": "x", "type": "float64", "group": ""}]), "/fields/0/group", "a group has a name"),
+    (spec("params", "P", fields=[{"name": "x", "type": "float64", "group": "g"}], groups=[{"name": "h"}]), "/groups/0", "group 'h' has no field"),
+    (spec("params", "P", fields=[{"name": "x", "type": "float64", "group": "g"}], groups=[{"name": "g"}, {"name": "g"}]), "/groups/1/name",
+     "group 'g' is given twice"),
+    (spec("params", "P", fields=[{"name": "x", "type": "float64", "group": "g"}], groups=[{"name": "g", "persist": "always"}]), "/groups/0/persist",
+     "PERSIST is ask or never"),
+    (spec("params", "P", fields=[{"name": "x", "type": "float64", "group": "g"}], groups=[{"persist": "ask"}]), "/groups/0", "'name' is missing"),
+    (spec("params", "P", fields=[{"name": "x", "type": "proj::Inner", "default": 1}]), "/fields/0/default", "a value of proj::Inner is written in C++"),
+    (spec("hardware", "H", fields=[{"name": "r", "type": "float64", "unit": "m", "min": 0, "max": 1}]), "/fields/0/min", "a FW_HARDWARE field has no RANGE"),
+    (spec("hardware", "H", fields=[{"name": "r", "type": "float64", "unit": "m", "group": "g"}]), "/fields/0/group", "FW_HARDWARE takes FIELDs only: no GROUP"),
+    (spec("hardware", "H", groups=[]), "/groups", "'groups' does not apply to a hardware"),
+    (spec("type", "T", fields=[{"name": "x", "type": "float64", "desc": "d"}]), "/fields/0/desc", "desc is a parameter's or a FW_HARDWARE field's"),
+    (spec("type", "T", fields=[{"name": "x", "type": "float64", "unit": "m"}]), "/fields/0/unit", "a unit is a parameter's or a FW_HARDWARE field's"),
     (spec("params", "P", fields=[{"name": "x", "type": "float64", "init": 1}]), "/fields/0/init", "init is a type's"),
     (spec("type", "T", fields=[{"name": "x", "type": "float64", "default": 1}]), "/fields/0/default", "its first value is init"),
     (spec("hardware", "H", fields=[{"name": "r", "type": "float64"}]), "/fields/0", "names its unit"),
@@ -462,6 +486,17 @@ check(code == 0 and out["problems"] == [] and out["spec"]["fields"] == [
     {"name": "d", "type": "float64", "init": 0}, {"name": "q", "type": "float64[]"}, {"name": "l", "type": {"cpp": "long"}, "init": {"cpp": "3L"}},
     {"name": "g", "type": "geometry_msgs/msg/Point"}, {"name": "w", "type": "uint64", "init": {"cpp": "18446744073709551615u"}},
     {"name": "s", "type": "string[2]", "init": ["a", "b"]}] and out["derived"]["build"] == ["geometry_msgs"], f"fields as fw reads them: {out}")
+# A parameter's options (1.6b): a group's fields together where its first is, each group listed with its options;
+# another FW_PARAMS struct
+code, out = checked(spec("params", "Grouped", fields=[
+    {"name": "a", "type": "float64", "group": "motion", "min": 0, "max": 5, "default": 1, "unit": "m/s", "desc": "the \"top\" speed"},
+    {"name": "b", "type": "bool", "key": "B"}, {"name": "c", "type": "string", "group": "debug"}, {"name": "d", "type": "int32[]", "group": "motion"},
+    {"name": "inner", "type": "proj::Gains", "default": {"cpp": "proj::Gains{}"}}], groups=[{"name": "debug", "persist": "never", "apply_immediate": True}]), p)
+check(code == 0 and [f["name"] for f in out["spec"]["fields"]] == ["a", "d", "b", "c", "inner"] and
+      out["spec"]["fields"][0] == {"name": "a", "type": "float64", "default": 1.0, "min": 0, "max": 5, "unit": "m/s", "desc": "the \"top\" speed", "group": "motion"} and
+      out["spec"]["fields"][2] == {"name": "b", "type": "bool", "key": "B"} and
+      out["spec"]["groups"] == [{"name": "motion", "persist": "ask", "apply_immediate": False}, {"name": "debug", "persist": "never", "apply_immediate": True}],
+      f"a group's fields together, each group listed: {out}")
 code, out = checked(spec("params", "Lists", fields=[{"name": "k", "type": "int16[]", "default": [-3, 4]}, {"name": "t", "type": "float64[2][]"}]), p)
 check(code == 0 and out["spec"]["fields"] == [{"name": "k", "type": "int16[]", "default": [-3, 4]}, {"name": "t", "type": "float64[2][]"}],
       f"a parameter's list and its default: {out}")
