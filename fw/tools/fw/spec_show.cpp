@@ -295,7 +295,7 @@ struct Types {
         static const std::pair<const char*, const char*> builtin[] = {
             {"bool", "fw/bool"},          {"int", "fw/int32"},        {"std::int32_t", "fw/int32"}, {"int32_t", "fw/int32"},
             {"std::int64_t", "fw/int64"}, {"int64_t", "fw/int64"},    {"float", "fw/float32"},      {"double", "fw/float64"},
-            {"std::string", "fw/string"}};
+            {"std::string", "fw/string"},   {"fw::File", "fw/File"}};
         for (const auto& [cpp, id] : builtin) by_cpp[cpp] = id;
         if (root.empty()) return;
         std::vector<std::string> unread;
@@ -437,14 +437,32 @@ struct Reading {
                 p.role = word;
             } else if (!w.call && !type_only && std::string(list) == "resources" && (word == "read" || word == "write")) {
                 p.role = word;
-            } else if (word == "QUEUE" || word == "MAX_WAIT" || word == "INIT" || word == "STREAM" || word == "COALESCE" || word == "GUARANTEED" ||
-                       word == "NONBLOCKING" || word == "read_write") {
-                return later(word, "1.4");
+            } else if (word == "QUEUE" && w.call && w.args.size() == 2) {
+                if (!digits(w.args[0].text)) return no("QUEUE(" + w.args[0].text + ", ...): a depth that is not a number is not read by this fw");
+                p.queue_depth = w.args[0].text;
+                p.queue_policy = w.args[1].text;
+            } else if (word == "MAX_WAIT" && w.call && w.args.size() == 1) {
+                p.max_wait = w.args[0].text;
+            } else if (word == "INIT" && w.call) {  // variadic: INIT(Foo{1, 2}) is one value
+                const std::string& x = h.args[i].text;
+                p.init = trim(x.substr(x.find('(') + 1, x.rfind(')') - x.find('(') - 1));
+            } else if (word == "STREAM" && w.call && w.args.size() == 1) {
+                if (!digits(w.args[0].text)) return no("STREAM(" + w.args[0].text + "): a depth that is not a number is not read by this fw");
+                p.stream = w.args[0].text;
+            } else if (word == "NONBLOCKING" && !w.call && std::string(list) == "resources") {
+                p.nonblocking = true;
+            } else if (word == "read_write" && !w.call && std::string(list) == "resources") {
+                p.role = word;
+            } else if (word == "COALESCE" || word == "GUARANTEED") {
+                return later(word, "1.5");
             } else {
                 return unknown(h.args[i].text);
             }
         }
         return true;
+    }
+    static bool digits(const std::string& s) {
+        return !s.empty() && s.size() <= 9 && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); });
     }
     // USES("a", ...), EMITS("x", ...) of a handler
     bool options(const std::vector<Arg>& args, std::size_t from, ViewHandler& h, bool safe_stop = false) {

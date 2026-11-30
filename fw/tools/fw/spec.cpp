@@ -110,22 +110,22 @@ const Key kKeys[] = {
     {"input", "name", "string", "", "the port's name", "the port's name", true, true},
     {"input", "type", "type", "", "the port's type", "the type it reads", true, false},
     {"input", "role", "enum:trigger|latest|sync|inout", "", "trigger, latest, sync, inout", "trigger: runs it; latest: the newest value; sync: paired by time; inout: a BT leaf's", true, false},
-    {"input", "queue", "object:queue", "", "QUEUE(n, policy)", "its queue", false, false},
-    {"input", "max_wait", "duration", "", "MAX_WAIT(t)", "how long its data may wait before a warning", false, false},
-    {"input", "init", "value", "", "INIT(v)", "its value before any comes", false, false},
+    {"input", "queue", "object:queue", "", "QUEUE(n, policy)", "its queue", true, false},
+    {"input", "max_wait", "duration", "", "MAX_WAIT(t)", "how long its data may wait before a warning", true, false},
+    {"input", "init", "value", "", "INIT(v)", "its value before any comes", true, false},
     {"input", "coalesce", "boolean", "", "COALESCE", "only the latest matters", false, false},
     {"input", "watchdog", "duration", "", "WATCHDOG(\"port\", t)", "a command's watchdog: SAFE_STOP when none comes for this long", true, false},
 
     {"output", "name", "string", "", "the port's name", "the port's name", true, true},
     {"output", "type", "type", "", "the port's type", "the type it sends", true, false},
-    {"output", "stream", "integer", "", "STREAM(n)", "a stream: the depth of the queues it feeds", false, false},
+    {"output", "stream", "integer", "", "STREAM(n)", "a stream: the depth of the queues it feeds", true, false},
     {"output", "guaranteed", "boolean", "", "GUARANTEED", "it has a value once configure is done", false, false},
     {"output", "device", "boolean", "", "SAFE_STOP's EMITS", "what a device is written: SAFE_STOP sends its stop value", true, false},
 
     {"resource", "name", "string", "", "the port's name", "the port's name", true, true},
     {"resource", "type", "type", "", "the resource's type", "the resource's type", true, false},
     {"resource", "access", "enum:read|write|read_write", "", "read, write, read_write", "read with others, write alone; read_write is a fw::File's", true, false},
-    {"resource", "nonblocking", "boolean", "", "NONBLOCKING", "read without waiting for a writer", false, false},
+    {"resource", "nonblocking", "boolean", "", "NONBLOCKING", "read without waiting for a writer", true, false},
 
     {"call", "name", "string", "", "the call port's name", "the call port's name", false, true},
     {"call", "srv", "type", "", "the service type", "the service type", false, true},
@@ -162,8 +162,8 @@ const Key kKeys[] = {
     {"options", "sync_slop", "duration", "", "SYNC_SLOP(t)", "the widest span a sync group pairs", false, false},
     {"options", "max_wait", "duration", "", "MAX_WAIT(t)", "how long its data may wait before a warning", false, false},
 
-    {"queue", "depth", "integer", "", "QUEUE(n, ...)", "how many it holds", false, true},
-    {"queue", "policy", "enum:drop_oldest|drop_newest", "", "QUEUE(..., policy)", "what goes when it is full", false, true},
+    {"queue", "depth", "integer", "", "QUEUE(n, ...)", "how many it holds", true, true},
+    {"queue", "policy", "enum:drop_oldest|drop_newest", "", "QUEUE(..., policy)", "what goes when it is full", true, true},
 
     {"hints", "loop_period", "duration", "", "ctx.sleep_period(...) in the driver's body", "how often its loop runs", true, false},
 
@@ -334,11 +334,27 @@ struct Reader {
         return string(n["id"], path + "/id", id);
     }
     // ns above 0, as a std::chrono expression; or C++ as written ({"cpp": ...}), which only the build checks
-    bool duration(const YAML::Node& n, const std::string& path, std::string& chrono) {
+    bool duration(const YAML::Node& n, const std::string& path, std::string& chrono, bool unbounded = false) {
         if (n.IsMap()) return keys(n, "cpp", path) && string(n["cpp"], path + "/cpp", chrono);
+        if (unbounded && quoted(n) && n.Scalar() == "unbounded") {
+            chrono = "fw::unbounded";
+            return true;
+        }
         long long ns = 0;
         if (!integer(n, path, ns) || ns < 1) return fail(path, "a duration in ns above 0, or {\"cpp\": \"...\"}");
         chrono = chrono_of_ns(ns);
+        return true;
+    }
+    // A value (INIT, a default): a JSON literal as its C++ literal, or C++ as written ({"cpp": ...})
+    bool value(const YAML::Node& n, const std::string& path, std::string& cpp) {
+        if (n.IsMap()) return keys(n, "cpp", path) && string(n["cpp"], path + "/cpp", cpp);
+        if (!n.IsScalar()) return fail(path, "expected a value: a number, true or false, a string, or {\"cpp\": \"...\"}");
+        if (plain(n)) {
+            cpp = n.Scalar();
+            return true;
+        }
+        cpp = json_string(n.Scalar());  // a JSON string's escapes are C++'s (\" \\ \n \t \uXXXX aside)
+        if (cpp.find("\\u") != std::string::npos) return fail(path, "a string with \\u escapes is not written by this fw yet; give {\"cpp\": ...}");
         return true;
     }
     template <class F>
@@ -374,7 +390,7 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
         return !p["type"] || rd.type(p["type"], at + "/type", out.type);
     };
     if (!rd.each(doc["inputs"], "/inputs", [&](const YAML::Node& p, const std::string& at) {
-            ScaffoldPort in{"", "", "", ""};
+            ScaffoldPort in;
             if (!port(p, at, "input", in)) return false;
             if (p["role"]) {
                 if (!rd.string(p["role"], at + "/role", in.role)) return false;
@@ -386,6 +402,17 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
                 if (!rd.duration(p["watchdog"], at + "/watchdog", chrono)) return false;
                 r.watchdogs.push_back({in.name, chrono, at + "/watchdog"});
             }
+            if (p["queue"]) {
+                long long depth = 0;
+                if (!rd.keys(p["queue"], "queue", at + "/queue") || !rd.integer(p["queue"]["depth"], at + "/queue/depth", depth) ||
+                    !rd.string(p["queue"]["policy"], at + "/queue/policy", in.queue_policy))
+                    return false;
+                if (depth < 1) return rd.fail(at + "/queue/depth", "a queue holds one or more");
+                if (in.queue_policy != "drop_oldest" && in.queue_policy != "drop_newest") return rd.fail(at + "/queue/policy", "drop_oldest or drop_newest");
+                in.queue_depth = std::to_string(depth);
+            }
+            if (p["max_wait"] && !rd.duration(p["max_wait"], at + "/max_wait", in.max_wait, true)) return false;
+            if (p["init"] && !rd.value(p["init"], at + "/init", in.init)) return false;
             if (in.role == "inout") {
                 in.role.clear();
                 r.inouts.push_back(std::move(in));
@@ -396,23 +423,29 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
         }))
         return false;
     if (!rd.each(doc["outputs"], "/outputs", [&](const YAML::Node& p, const std::string& at) {
-            ScaffoldPort out{"", "", "", ""};
+            ScaffoldPort out;
             if (!port(p, at, "output", out)) return false;
             bool device = false;
             if (p["device"] && !rd.boolean(p["device"], at + "/device", device)) return false;
             if (device) out.role = "device";
+            if (p["stream"]) {
+                long long n = 0;
+                if (!rd.integer(p["stream"], at + "/stream", n)) return false;
+                if (n < 1) return rd.fail(at + "/stream", "a stream holds one or more");
+                out.stream = std::to_string(n);
+            }
             r.outputs.push_back(std::move(out));
             return true;
         }))
         return false;
     if (!rd.each(doc["resources"], "/resources", [&](const YAML::Node& p, const std::string& at) {
-            ScaffoldPort res{"", "", "", ""};
+            ScaffoldPort res;
             if (!port(p, at, "resource", res)) return false;
             if (p["access"]) {
                 if (!rd.string(p["access"], at + "/access", res.role)) return false;
-                if (res.role == "read_write") return rd.fail(at + "/access", "'read_write' (a fw::File's) is not written by this fw yet (block editor plan, phase 1)");
-                if (res.role != "read" && res.role != "write") return rd.fail(at + "/access", "a resource is read, write or read_write");
+                if (res.role != "read" && res.role != "write" && res.role != "read_write") return rd.fail(at + "/access", "a resource is read, write or read_write");
             }
+            if (p["nonblocking"] && !rd.boolean(p["nonblocking"], at + "/nonblocking", res.nonblocking)) return false;
             r.resources.push_back(std::move(res));
             return true;
         }))
@@ -477,7 +510,7 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
     if (doc["params"]) {  // a driver's PARAMS(T): fw scaffold's input params
         std::string id;
         if (!rd.type(doc["params"], "/params", id)) return false;
-        r.inputs.insert(r.inputs.begin(), ScaffoldPort{"params", id, "", "/params"});
+        r.inputs.insert(r.inputs.begin(), scaffold_port("params", id, "", "/params"));
     }
     if (doc["hints"]) {
         if (!rd.keys(doc["hints"], "hints", "/hints")) return false;
@@ -629,8 +662,8 @@ bool json_literal(const std::string& v) {
         for (std::size_t i = 1; i + 1 < v.size(); ++i) {
             const auto c = static_cast<unsigned char>(v[i]);
             if (c < 0x20 || c == '"') return false;
-            if (c == '\\') {
-                if (i + 2 >= v.size() || (v[i + 1] != '"' && v[i + 1] != '\\')) return false;
+            if (c == '\\') {  // the escapes JSON and C++ share
+                if (i + 2 >= v.size() || std::string("\"\\nrtbf").find(v[i + 1]) == std::string::npos) return false;
                 ++i;
             }
         }
@@ -722,6 +755,22 @@ std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, 
     return out;
 }
 
+namespace {
+ViewPort view_port(const ScaffoldPort& s, const std::string& role) {
+    ViewPort p;
+    p.name = s.name;
+    p.type = {s.type, ""};
+    p.role = role;
+    p.queue_depth = s.queue_depth;
+    p.queue_policy = s.queue_policy;
+    p.max_wait = s.max_wait;
+    p.init = s.init;
+    p.stream = s.stream;
+    p.nonblocking = s.nonblocking;
+    return p;
+}
+}  // namespace
+
 // fw spec check's spec: the request as fw normalized it, with the handlers fw writes
 SpecView block_view(const BlockRequest& r, const SpecResult& out) {
     SpecView v;
@@ -739,21 +788,22 @@ SpecView block_view(const BlockRequest& r, const SpecResult& out) {
         for (const auto& i : r.inputs) {
             // The role fw writes: one not given is the only input's trigger, a class's trigger, a BT leaf's latest;
             // otherwise it is left to the file (TODO_)
-            ViewPort p;
-            p.name = i.name;
-            p.type = {i.type, ""};
-            p.role = !i.role.empty() ? i.role : bt ? "latest" : (r.as_class || r.inputs.size() == 1) ? "trigger" : "";
+            ViewPort p = view_port(i, !i.role.empty() ? i.role : bt ? "latest" : (r.as_class || r.inputs.size() == 1) ? "trigger" : "");
             for (const auto& w : r.watchdogs)
                 if (w[0] == i.name) p.watchdog = w[1];
             v.inputs.push_back(p);
         }
-        for (const auto& i : r.inouts) v.inputs.push_back({i.name, {i.type, ""}, "inout", false, ""});
-        for (const auto& e : r.emergencies) v.inputs.push_back({e.name, {e.type, ""}, "trigger", false, ""});
+        for (const auto& i : r.inouts) v.inputs.push_back(view_port(i, "inout"));
+        for (const auto& e : r.emergencies) v.inputs.push_back(view_port(e, "trigger"));
         // A function's or a device's timer is the block's; a class's is its period handler
         if (!period.empty() && (!cls || r.kind == "device")) v.period = period;
     }
-    for (const auto& o : r.outputs) v.outputs.push_back({o.name, {o.type, ""}, "", o.role == "device", ""});
-    for (const auto& x : r.resources) v.resources.push_back({x.name, {x.type, ""}, x.role, false, ""});
+    for (const auto& o : r.outputs) {
+        ViewPort p = view_port(o, "");
+        p.device = o.role == "device";
+        v.outputs.push_back(p);
+    }
+    for (const auto& x : r.resources) v.resources.push_back(view_port(x, x.role));
     v.handlers = derived_handlers(r, out.actuator, period);
     return v;
 }
@@ -788,7 +838,11 @@ std::string spec_json(const SpecView& v) {
         for (const auto& p : list)
             items.push_back("{\"name\":" + json_string(p.name) + (p.type.id.empty() && p.type.cpp.empty() ? "" : ",\"type\":" + type_json(p.type)) +
                             (p.role.empty() ? "" : ",\"" + std::string(role) + "\":" + json_string(p.role)) + (p.device ? ",\"device\":true" : "") +
-                            (p.watchdog.empty() ? "" : ",\"watchdog\":" + duration_json(p.watchdog)) + "}");
+                            (p.watchdog.empty() ? "" : ",\"watchdog\":" + duration_json(p.watchdog)) +
+                            (p.queue_depth.empty() ? "" : ",\"queue\":{\"depth\":" + p.queue_depth + ",\"policy\":" + json_string(p.queue_policy) + "}") +
+                            (p.max_wait.empty() ? "" : ",\"max_wait\":" + (p.max_wait == "fw::unbounded" ? std::string("\"unbounded\"") : duration_json(p.max_wait))) +
+                            (p.init.empty() ? "" : ",\"init\":" + value_json(p.init)) + (p.stream.empty() ? "" : ",\"stream\":" + p.stream) +
+                            (p.nonblocking ? ",\"nonblocking\":true" : "") + "}");
         s += ",\"" + std::string(key) + "\":[" + joined(items, ",") + "]";
     };
     ports("inputs", v.inputs, "role");

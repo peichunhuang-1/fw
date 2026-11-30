@@ -226,6 +226,8 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
 | 1.8 | 測試：BE10 的完整度測試；標準答案 1–3；差異測試（所有 spec 放進一個套件，一次建置）；嚴格性 | 每個新測試都先在故意弄壞的程式上失敗一次 |
 | 1.9 | 文件：commands.md、tools.md、spec 的參考頁（中英文）；Claude skill | commands_doc |
 
+1.4 拆成三步，各自提交（2026-11-30）：1.4a 埠與資源的選項；1.4b 照 spec 寫出 handler；1.4c CALLS、SERVES、OPTIONS。COALESCE 與 GUARANTEED 只用於 fs plugin，改到 1.5 和 fs plugin 一起做。
+
 1.4「現有 kind 缺少的部分」：
 - 子句：
   - `CALLS`、`SERVES`，各含 reply / serve handler；
@@ -371,3 +373,28 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
     - `fw_spec` 有兩條預期依 1.3 的行為更新：handler 是否接受，改由比對推導結果決定。
     - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
     - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180（含新的 `fw_spec_show`），editor unit 165，viewer unit 29。
+- 2026-11-30，1.4a 完成：埠與資源的選項，產生與 show 一起做。
+  - **支援的選項**：
+    - 輸入的 `QUEUE`、`MAX_WAIT`（只寫在埠上；寫在 handler 上的是 1.4b）、`INIT`（字面值，或寫成 `{cpp}`）；
+    - 輸出的 `STREAM`；
+    - 資源的 `NONBLOCKING`；
+    - `read_write` 與 `fw::File`（參數寫成 `fw::File&` 或 `const fw::File&`；`NONBLOCKING` 的讀取寫成 `fw::Optional<fw::Read<T>>`）。
+  - **規則照 `register.hpp` 與 `ports.md`**：
+    - `QUEUE` 只能用在 trigger 或 sync 輸入；
+    - device 的輸入用 `QUEUE`，這版還寫不出來；
+    - 埠上的 `MAX_WAIT` 只能用在 algorithm 的 trigger 輸入；
+    - `INIT` 只能用在 latest 輸入；
+    - inout 埠的選項，這版還寫不出來；
+    - `NONBLOCKING` 只能用在讀取，而且不能用在 `fw::File`；
+    - `read_write` 只用於 `fw::File`，`fw::File` 不能是 write。
+  - **一併補上**：
+    - 新增規則：driver 的 `PARAMS(T)` 必須是 FW_PARAMS 結構。這是新加的編譯檢查抓到的落差：原本 `check` 會放行，產生的檔卻編譯不過。這條規則只套用在 spec，旗標的行為照舊。
+    - `fw/File` 現在對應到 `fw::File`。用旗標寫 `--resource x=fw/File` 也一樣：以前寫成 `TODO_fw_File`，現在直接寫成 `fw::File`。這是刻意的改變。
+  - **驗證**：
+    - 標準答案 2 增加 6 個帶選項的 spec。標準答案 2 寫出的每個檔，凡是沒有 `TODO_` 的，都實際編譯過。
+    - 標準答案 3 增加比對 queue、max_wait、init、stream、nonblocking、`fw::File` 是否和 manifest 一致。
+    - ekf_nav 建置後一次性對照：21 個 block 相符（1.3 時是 11 個）。還有 25 個讀不懂，原因是 handler 上的 MAX_WAIT、OPTIONS、之後的 kind，以及 1.6 的型別。
+    - `fw_spec` 增加 12 條選項規則的案例。
+    - ctest `fw_spec_show` 在兩處故意改壞的程式上失敗過：漏寫 INIT，以及 QUEUE 的策略讀錯。
+    - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
+    - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。

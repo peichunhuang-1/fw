@@ -107,7 +107,8 @@ struct ScaffoldTypes {
     std::string cpp(const std::string& type) {
         static const std::vector<std::pair<std::string, std::string>> builtin = {
             {"fw/bool", "bool"}, {"fw/int32", "std::int32_t"}, {"fw/int64", "std::int64_t"},
-            {"fw/float32", "float"}, {"fw/float64", "double"}, {"fw/string", "std::string"}};
+            {"fw/float32", "float"}, {"fw/float64", "double"}, {"fw/string", "std::string"},
+            {"fw/File", "fw::File"}};  // a file resource (§4.4); fw/fw.hpp declares it
         for (const auto& [id, name] : builtin)
             if (id == type) return name;
         if (type.rfind("fw/", 0) == 0) {

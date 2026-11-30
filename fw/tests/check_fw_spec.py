@@ -76,7 +76,8 @@ for o, d in schema["$defs"].items():
         if o == "spec":
             check(set(p["x-fw-kinds"]) <= set(schema["x-fw-kinds"]), f"spec.{k}'s kinds are kinds")
 check(schema["$defs"]["spec"]["required"] == ["fw_spec", "kind", "name"], "a spec must have fw_spec, kind and name")
-check(schema["$defs"]["input"]["properties"]["queue"]["x-fw-written"] is False, "QUEUE is not written yet")
+check(schema["$defs"]["input"]["properties"]["coalesce"]["x-fw-written"] is False, "COALESCE is not written yet")
+check(schema["$defs"]["input"]["properties"]["queue"]["x-fw-written"] is True, "QUEUE is written (1.4)")
 check(schema["$defs"]["input"]["properties"]["watchdog"]["x-fw-written"] is True, "WATCHDOG is written")
 text = run("spec", "schema").stdout
 for kind in schema["x-fw-kinds"]:
@@ -98,7 +99,7 @@ cases = [
     (spec("algorithm", "X", inputz=[]), "/inputz", "unknown key 'inputz'"),
     (spec("driver", "X", form="class"), "/form", "'form' does not apply to a driver"),
     (spec("algorithm", "X", calls=[]), "/calls", "'calls' is not written by this fw yet"),
-    (spec("algorithm", "X", inputs=[{"name": "a", "queue": {"depth": 1, "policy": "drop_oldest"}}]), "/inputs/0/queue", "'queue' is not written"),
+    (spec("algorithm", "X", inputs=[{"name": "a", "coalesce": True}]), "/inputs/0/coalesce", "'coalesce' is not written"),
     (spec("algorithm", "X", inputs=[{"name": "a", "type": {"cpp": "double"}}]), "/inputs/0/type/cpp", "'cpp' is not written"),
     (spec("algorithm", "X", inputs=[{"name": "a", "type": {}}]), "/inputs/0/type", "given by its ID"),
     (spec("algorithm", "X", inputs=[{"type": T("fw/float64")}]), "/inputs/0", "'name' is missing"),
@@ -107,7 +108,12 @@ cases = [
     (spec("algorithm", "X", inputs=[{"name": "a", "role": "bogus"}]), "/inputs/0/role", "trigger, latest, sync or inout"),
     (spec("algorithm", "X", inputs=[{"name": "a"}], outputs=[{"name": "a"}]), "/outputs/0/name", "port 'a' is given twice"),
     (spec("algorithm", "X", inputs={"name": "a"}), "/inputs", "expected a list"),
-    (spec("algorithm", "X", resources=[{"name": "m", "access": "read_write"}]), "/resources/0/access", "'read_write' (a fw::File's) is not written"),
+    (spec("algorithm", "X", inputs=[{"name": "a", "queue": {"depth": 0, "policy": "drop_oldest"}}]), "/inputs/0/queue/depth", "one or more"),
+    (spec("algorithm", "X", inputs=[{"name": "a", "queue": {"depth": 2, "policy": "drop_all"}}]), "/inputs/0/queue/policy", "drop_oldest or drop_newest"),
+    (spec("algorithm", "X", inputs=[{"name": "a", "queue": {"depth": 2}}]), "/inputs/0/queue", "'policy' is missing"),
+    (spec("algorithm", "X", inputs=[{"name": "a", "max_wait": "forever"}]), "/inputs/0/max_wait", "a duration in ns"),
+    (spec("algorithm", "X", inputs=[{"name": "a", "init": [1]}]), "/inputs/0/init", "expected a value"),
+    (spec("algorithm", "X", outputs=[{"name": "o", "stream": 0}]), "/outputs/0/stream", "one or more"),
     (spec("algorithm", "X", period={"period": 0}), "/period/period", "a duration in ns above 0"),
     (spec("algorithm", "X", period={"period": "1s"}), "/period/period", "a duration in ns above 0"),
     (spec("algorithm", "X", handlers=[{"kind": "data", "triggers": ["a"]}]), "/handlers/0", "a data handler other than one fw writes"),
@@ -146,6 +152,7 @@ rules = [
      "/inputs/1/watchdog", "'p' is latest"),
     (spec("algorithm", "X", inputs=[{"name": "cmd", "watchdog": 1000}]), "/inputs/0/watchdog", "give an output device: true"),
     (spec("driver", "X", outputs=[{"name": "o", "device": True}]), "/outputs/0", "an algorithm's output"),
+    (spec("driver", "X", params=T("fw/int32"), outputs=[{"name": "o"}]), "/params", "PARAMS(T) needs a structure declared with FW_PARAMS"),
     (spec("device", "X", inputs=[{"name": "a", "role": "sync"}], outputs=[{"name": "s"}]), "/inputs/0", "'a' is sync"),
     (spec("device", "X", inputs=[{"name": "p", "role": "latest"}]), "/outputs", "a device reads (an output)"),
     (spec("bt_action", "X", inputs=[{"name": "a", "role": "trigger"}]), "/inputs/0", "a BT leaf's inputs are latest"),
@@ -156,6 +163,25 @@ rules = [
     (spec("algorithm", "X", inputs=[{"name": "a"}], file="algorithms/Y/Y.cpp"), "/file", "fw writes it at algorithms/X/X.cpp"),
     (spec("params", "P", namespace="other"), "/namespace", "the package's namespace, proj"),
     (spec("type", "T", id="proj/U"), "/id", "has the ID proj/T"),
+    # Each option where the registration takes it (block editor plan 1.4; register.hpp, ports.md)
+    (spec("algorithm", "X", inputs=[{"name": "a", "role": "trigger"}, {"name": "p", "role": "latest", "queue": {"depth": 2, "policy": "drop_oldest"}}]),
+     "/inputs/1/queue", "QUEUE is a trigger or sync input's; 'p' is latest"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}, {"name": "b", "queue": {"depth": 2, "policy": "drop_oldest"}}]),
+     "/inputs/1/queue", "'b' is given no role"),
+    (spec("algorithm", "X", inputs=[{"name": "a", "role": "trigger", "init": 1}]), "/inputs/0/init", "INIT applies to latest ports"),
+    (spec("algorithm", "X", inputs=[{"name": "a", "role": "trigger"}, {"name": "p", "role": "latest", "max_wait": 1000}]),
+     "/inputs/1/max_wait", "MAX_WAIT on a port is an algorithm's trigger input's"),
+    (spec("device", "X", inputs=[{"name": "cmd", "queue": {"depth": 2, "policy": "drop_oldest"}}]), "/inputs/0/queue", "QUEUE on a device's input is not written"),
+    (spec("bt_action", "X", inputs=[{"name": "a", "queue": {"depth": 2, "policy": "drop_oldest"}}]), "/inputs/0/queue", "'a' is latest"),
+    (spec("bt_action", "X", inputs=[{"name": "i", "role": "inout", "init": 1}]), "/inputs/0", "an inout port's options are not written"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], resources=[{"name": "m", "access": "write", "nonblocking": True}]),
+     "/resources/0/nonblocking", "NONBLOCKING applies to read resources"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], resources=[{"name": "f", "type": {"id": "fw/File"}, "access": "read", "nonblocking": True}]),
+     "/resources/0/nonblocking", "NONBLOCKING does not apply to fw::File"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], resources=[{"name": "m", "type": {"id": "fw/float64"}, "access": "read_write"}]),
+     "/resources/0/access", "read_write is for fw::File"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], resources=[{"name": "f", "type": {"id": "fw/File"}, "access": "write"}]),
+     "/resources/0/access", "a fw::File is read or read_write"),
 ]
 for text, path, why in rules:
     got_path, got = problem(text, p)
@@ -215,8 +241,8 @@ pairs = [
       "--period", "10ms"],
      spec("device", "Bus", inputs=[{"name": "params", "type": T("fw/int32"), "role": "latest"}, {"name": "cmd", "type": T("fw/float64")}],
           outputs=[{"name": "s", "type": T("sensor_msgs/msg/JointState")}], period={"period": 10000000})),
-    (["Gen", "--kind", "driver", "--input", "params=fw/int32", "--output", "o=nav_msgs/msg/Odometry", "--period", "50ms"],
-     spec("driver", "Gen", params=T("fw/int32"), outputs=[{"name": "o", "type": T("nav_msgs/msg/Odometry")}], hints={"loop_period": 50000000})),
+    (["Gen", "--kind", "driver", "--input", "params=proj::GenParams", "--output", "o=nav_msgs/msg/Odometry", "--period", "50ms"],
+     spec("driver", "Gen", params=T("proj::GenParams"), outputs=[{"name": "o", "type": T("nav_msgs/msg/Odometry")}], hints={"loop_period": 50000000})),
     (["Leaf", "--kind", "bt_action", "--input", "a=fw/float64", "--inout", "i=fw/int32", "--output", "o=fw/float64", "--resource", "m=fw/float64:read"],
      spec("bt_action", "Leaf", inputs=[{"name": "a", "type": T("fw/float64")}, {"name": "i", "type": T("fw/int32"), "role": "inout"}],
           outputs=[{"name": "o", "type": T("fw/float64")}], resources=[{"name": "m", "type": T("fw/float64"), "access": "read"}])),

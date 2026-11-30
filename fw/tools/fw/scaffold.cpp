@@ -66,7 +66,21 @@ const std::vector<FwMessages>& fw_messages() {
 namespace {
 // A resource's parameter and how it is used, as given (M6 / M8 supplement B1); not given, they do not compile
 std::string resource_param(const ScaffoldPort& r, const std::string& t) {
+    // A fw::File takes no lock: its handle, read_write or read (§4.4); a read that does not wait may have no value
+    if (r.type == "fw/File") return (r.role == "read_write" ? "fw::File& " : "const fw::File& ") + r.name;
+    if (r.nonblocking) return "fw::Optional<fw::Read<" + t + ">> " + r.name;
     return (r.role == "read" ? "fw::Read<" : r.role == "write" ? "fw::Write<" : "TODO_Read_or_Write<") + t + "> " + r.name;
+}
+// A port's options in its tuple, as given (block editor plan 1.4; ports.md): an input's QUEUE, MAX_WAIT and INIT, an
+// output's STREAM, a read resource's NONBLOCKING. Flags give none.
+std::string port_options(const ScaffoldPort& p) {
+    std::string s;
+    if (!p.queue_depth.empty()) s += ", QUEUE(" + p.queue_depth + ", " + p.queue_policy + ")";
+    if (!p.max_wait.empty()) s += ", MAX_WAIT(" + p.max_wait + ")";
+    if (!p.init.empty()) s += ", INIT(" + p.init + ")";
+    if (!p.stream.empty()) s += ", STREAM(" + p.stream + ")";
+    if (p.nonblocking) s += ", NONBLOCKING";
+    return s;
 }
 std::string resource_use(const ScaffoldPort& r) { return r.role.empty() ? "TODO_read_or_write" : r.role; }
 
@@ -90,7 +104,7 @@ std::string scaffold_text(const std::string& name, bool driver, bool as_class, c
                           const std::string& period, ScaffoldTypes& types) {
     std::vector<std::string> clauses, outs;
     for (const auto& i : inputs) types.cpp(i.type);  // the headers in the order of the ports, inputs first
-    for (const auto& o : outputs) outs.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + ")");
+    for (const auto& o : outputs) outs.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + port_options(o) + ")");
     std::string body;
     bool chrono = driver || !period.empty();
     if (driver) {
@@ -111,11 +125,11 @@ std::string scaffold_text(const std::string& name, bool driver, bool as_class, c
         for (const auto& i : inputs) {
             const std::string t = types.cpp(i.type);
             if (i.role == "latest") {
-                ins.push_back("(\"" + i.name + "\", " + t + ", latest)");
+                ins.push_back("(\"" + i.name + "\", " + t + ", latest" + port_options(i) + ")");
                 shared_args.push_back("const " + t + "& " + i.name);
                 uses.push_back("\"" + i.name + "\"");
             } else if (i.role == "sync") {
-                synced.push_back("(\"" + i.name + "\", " + t + ")");
+                synced.push_back("(\"" + i.name + "\", " + t + port_options(i) + ")");
                 synced_args.push_back("const " + t + "& " + i.name);
             } else {
                 triggers.push_back(&i);
@@ -124,7 +138,7 @@ std::string scaffold_text(const std::string& name, bool driver, bool as_class, c
         for (const auto& r : resources) {
             const std::string t = types.cpp(r.type);
             shared_args.push_back(resource_param(r, t));
-            res.push_back("(\"" + r.name + "\", " + t + ", " + resource_use(r) + ")");
+            res.push_back("(\"" + r.name + "\", " + t + ", " + resource_use(r) + port_options(r) + ")");
             uses.push_back("\"" + r.name + "\"");
         }
         for (const auto& o : outputs) {
@@ -147,7 +161,7 @@ std::string scaffold_text(const std::string& name, bool driver, bool as_class, c
         for (const auto* i : triggers) {
             const std::string t = types.cpp(i->type);
             handler("on_" + i->name, {"const " + t + "& " + i->name});
-            clauses.push_back("ON((\"" + i->name + "\", " + t + ", trigger), &" + name + "::on_" + i->name + tail + ")");
+            clauses.push_back("ON((\"" + i->name + "\", " + t + ", trigger" + port_options(*i) + "), &" + name + "::on_" + i->name + tail + ")");
         }
         if (!synced.empty()) {
             handler("on_synced", synced_args);
@@ -167,12 +181,12 @@ std::string scaffold_text(const std::string& name, bool driver, bool as_class, c
             if (role != "latest") started = true;
             const std::string t = types.cpp(i.type);
             args.push_back("const " + t + "& " + i.name);
-            ins.push_back("(\"" + i.name + "\", " + t + ", " + role + ")");
+            ins.push_back("(\"" + i.name + "\", " + t + ", " + role + port_options(i) + ")");
         }
         for (const auto& r : resources) {
             const std::string t = types.cpp(r.type);
             args.push_back(resource_param(r, t));
-            res.push_back("(\"" + r.name + "\", " + t + ", " + resource_use(r) + ")");
+            res.push_back("(\"" + r.name + "\", " + t + ", " + resource_use(r) + port_options(r) + ")");
         }
         for (const auto& o : outputs) args.push_back(types.cpp(o.type) + "& " + o.name);
         if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
@@ -205,7 +219,7 @@ std::string actuator_scaffold_text(const std::string& name, const std::vector<Sc
     for (const auto& i : inputs) {
         const std::string t = types.cpp(i.type);
         if (i.role == "latest") {
-            ins.push_back("(\"" + i.name + "\", " + t + ", latest)");
+            ins.push_back("(\"" + i.name + "\", " + t + ", latest" + port_options(i) + ")");
             shared.push_back("const " + t + "& " + i.name);
             stop_args.push_back("fw::Optional<const " + t + "&> " + i.name);
             uses.push_back("\"" + i.name + "\"");
@@ -217,12 +231,12 @@ std::string actuator_scaffold_text(const std::string& name, const std::vector<Sc
         const std::string t = types.cpp(r.type);
         shared.push_back(resource_param(r, t));
         stop_args.push_back(resource_param(r, t));
-        res.push_back("(\"" + r.name + "\", " + t + ", " + resource_use(r) + ")");
+        res.push_back("(\"" + r.name + "\", " + t + ", " + resource_use(r) + port_options(r) + ")");
         uses.push_back("\"" + r.name + "\"");
     }
     for (const auto& o : outputs) {
         const std::string t = types.cpp(o.type);
-        outs.push_back("(\"" + o.name + "\", " + t + ")");
+        outs.push_back("(\"" + o.name + "\", " + t + port_options(o) + ")");
         out_args.push_back("fw::Optional<" + t + ">& " + o.name);
         emits.push_back("\"" + o.name + "\"");
         if (o.role == "device") {
@@ -248,14 +262,14 @@ std::string actuator_scaffold_text(const std::string& name, const std::vector<Sc
                 ") {\n        // TODO: what to send the device for this command (limits, kinematics)\n";
         for (const auto& o : outputs) body += "        // " + o.name + " = ...;\n";
         body += "    }\n";
-        clauses.push_back("ON((\"" + c->name + "\", " + t + ", trigger), &" + name + "::on_" + c->name + tail + ")");
+        clauses.push_back("ON((\"" + c->name + "\", " + t + ", trigger" + port_options(*c) + "), &" + name + "::on_" + c->name + tail + ")");
     }
     if (emergency) {
         const std::string t = types.cpp(emergency->type);
         body += "    bool on_" + emergency->name + "(" + with({"const " + t + "& " + emergency->name}, false) +
                 ") {\n        // TODO: true stops it (SAFE_STOP(emergency)); commands wait for the next activate\n"
                 "        return false;\n    }\n";
-        clauses.push_back("ON_EMERGENCY((\"" + emergency->name + "\", " + t + ", trigger), &" + name + "::on_" +
+        clauses.push_back("ON_EMERGENCY((\"" + emergency->name + "\", " + t + ", trigger" + port_options(*emergency) + "), &" + name + "::on_" +
                           emergency->name + use_tail + ")");
     }
     std::vector<std::string> all_stop = stop_args;
@@ -289,14 +303,14 @@ std::string device_scaffold_text(const std::string& name, const std::vector<Scaf
     for (const auto& i : inputs) {
         const std::string t = types.cpp(i.type);
         if (i.role == "latest") {
-            ins.push_back("(\"" + i.name + "\", " + t + ", latest)");
+            ins.push_back("(\"" + i.name + "\", " + t + ", latest" + port_options(i) + ")");
             params.push_back("const " + t + "& " + i.name);
             uses.push_back("\"" + i.name + "\"");
         } else {
             writes.push_back(&i);
         }
     }
-    for (const auto& o : outputs) outs.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + ")");
+    for (const auto& o : outputs) outs.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + port_options(o) + ")");
     if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
     if (!outs.empty()) clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
     std::string body = "class " + name + " {\n  public:\n"
@@ -317,7 +331,7 @@ std::string device_scaffold_text(const std::string& name, const std::vector<Scaf
         const std::string t = types.cpp(w->type);
         body += "    void write_" + w->name + "(const " + t + "& " + w->name + ") {\n"
                 "        // TODO: send it to the hardware\n        (void)" + w->name + ";\n    }\n";
-        clauses.push_back("ON((\"" + w->name + "\", " + t + ", trigger), &" + name + "::write_" + w->name + ")");
+        clauses.push_back("ON((\"" + w->name + "\", " + t + ", trigger" + port_options(*w) + "), &" + name + "::write_" + w->name + ")");
     }
     body += "};\n";
     clauses.push_back("ON_CONFIGURE(&" + name + "::open" + (uses.empty() ? "" : ", USES(" + joined(uses, ", ") + ")") + ")");
@@ -343,14 +357,14 @@ std::string bt_scaffold_text(const std::string& name, const std::string& kind, b
     std::vector<std::string> in_args, halted_args, res_args, out_args, opt_args;
     for (const auto& i : inputs) {
         const std::string t = types.cpp(i.type);
-        ins.push_back("(\"" + i.name + "\", " + t + ", latest)");
+        ins.push_back("(\"" + i.name + "\", " + t + ", latest" + port_options(i) + ")");
         in_args.push_back("const " + t + "& " + i.name);
         halted_args.push_back("fw::Optional<const " + t + "&> " + i.name);
         uses.push_back("\"" + i.name + "\"");
     }
     for (const auto& i : inouts) {
         const std::string t = types.cpp(i.type);
-        ins.push_back("(\"" + i.name + "\", " + t + ", inout)");
+        ins.push_back("(\"" + i.name + "\", " + t + ", inout" + port_options(i) + ")");
         in_args.push_back("fw::InOut<" + t + ">& " + i.name);
         halted_args.push_back("fw::InOut<" + t + ">& " + i.name);
         uses.push_back("\"" + i.name + "\"");
@@ -358,13 +372,13 @@ std::string bt_scaffold_text(const std::string& name, const std::string& kind, b
     std::vector<std::string> res_uses;
     for (const auto& r : resources) {
         const std::string t = types.cpp(r.type);
-        res.push_back("(\"" + r.name + "\", " + t + ", " + resource_use(r) + ")");
+        res.push_back("(\"" + r.name + "\", " + t + ", " + resource_use(r) + port_options(r) + ")");
         res_args.push_back(resource_param(r, t));
         res_uses.push_back("\"" + r.name + "\"");
     }
     for (const auto& o : outputs) {
         const std::string t = types.cpp(o.type);
-        outs.push_back("(\"" + o.name + "\", " + t + ")");
+        outs.push_back("(\"" + o.name + "\", " + t + port_options(o) + ")");
         out_args.push_back(t + "& " + o.name);
         opt_args.push_back("fw::Optional<" + t + ">& " + o.name);
         emits.push_back("\"" + o.name + "\"");
@@ -462,8 +476,8 @@ int scaffold(int argc, char** argv) {
             if (colon != std::string::npos && colon > 0 && v[colon - 1] == ':') colon = std::string::npos;
             const std::string head = v.substr(0, colon);
             const auto eq = head.find('=');
-            ScaffoldPort port{head.substr(0, eq), eq == std::string::npos ? "" : head.substr(eq + 1),
-                              colon == std::string::npos ? "" : v.substr(colon + 1), ""};
+            ScaffoldPort port = scaffold_port(head.substr(0, eq), eq == std::string::npos ? "" : head.substr(eq + 1),
+                                              colon == std::string::npos ? "" : v.substr(colon + 1), "");
             if (!is_identifier(port.name)) {
                 std::fprintf(stderr, "fw scaffold: '%s' cannot be a port's name: letters, digits and _, not starting with a digit\n", port.name.c_str());
                 return 1;
@@ -683,6 +697,36 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
                     taken && w != inputs.end())
                     return fail(w->path, fmt("the handler on_%s is the %s's; the input '%s' needs another name", fn,
                                              syncs > 0 && std::string(fn) == "synced" ? "sync group" : "timer", w->name.c_str()), "");
+        }
+    }
+    // A port's options (block editor plan 1.4): each where the registration takes it (register.hpp, ports.md)
+    if (r.from_spec) {
+        for (const auto* list : {&inputs, &emergencies})
+            for (const auto& i : *list) {
+                const std::string role = !i.role.empty() ? i.role : list == &emergencies ? "trigger" : bt ? "latest"
+                                         : (as_class || inputs.size() == 1) ? "trigger" : "";
+                if (!i.queue_depth.empty() && kind == "device")
+                    return fail(i.path + "/queue", "", "QUEUE on a device's input is not written by this fw yet: what a device is sent is written at once (§4.7)");
+                if (!i.queue_depth.empty() && role != "trigger" && role != "sync")
+                    return fail(i.path + "/queue", "", fmt("QUEUE is a trigger or sync input's; '%s' is %s", i.name.c_str(), role.empty() ? "given no role" : role.c_str()));
+                if (!i.max_wait.empty() && (role != "trigger" || kind == "device"))
+                    return fail(i.path + "/max_wait", "", "MAX_WAIT on a port is an algorithm's trigger input's");
+                if (!i.init.empty() && role != "latest")
+                    return fail(i.path + "/init", "", "INIT applies to latest ports: it is the value a handler reads before the first message (§4.3)");
+            }
+        for (const auto& i : inouts)
+            if (!i.queue_depth.empty() || !i.max_wait.empty() || !i.init.empty())
+                return fail(i.path, "", "an inout port's options are not written by this fw yet");
+        // A driver's PARAMS(T) is a FW_PARAMS structure, whose ID is its C++ name (a type ID has a '/')
+        if (kind == "driver" && !inputs.empty() && inputs[0].type.find('/') != std::string::npos)
+            return fail(inputs[0].path, "", fmt("PARAMS(T) needs a structure declared with FW_PARAMS (§4.8), and %s is not one", inputs[0].type.c_str()));
+        for (const auto& x : resources) {
+            const bool file = x.type == "fw/File";
+            if (x.nonblocking && file) return fail(x.path + "/nonblocking", "", "NONBLOCKING does not apply to fw::File: it takes no lock (§4.4)");
+            if (x.nonblocking && x.role != "read")
+                return fail(x.path + "/nonblocking", "", "NONBLOCKING applies to read resources: a writer always waits for its turn (§4.4)");
+            if (x.role == "read_write" && !file) return fail(x.path + "/access", "", "read_write is for fw::File; a shared resource is read or write (§4.4)");
+            if (file && x.role == "write") return fail(x.path + "/access", "", "a fw::File is read or read_write (§4.4)");
         }
     }
     // A spec's handlers: each one fw writes from the ports, in what it says (block editor plan 1.3)

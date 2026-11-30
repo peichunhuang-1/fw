@@ -9,12 +9,13 @@
 - where each part is; #<name>; --stdin-files; fw spec list; a file's alias (using) keeps its spelling.
 """
 import json
+import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-FW, SCRATCH, SOURCE, RULES_MANIFEST = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4])
+FW, SCRATCH, SOURCE, RULES_MANIFEST, CXX, INCLUDE = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]), sys.argv[5], sys.argv[6]
 failures = []
 
 
@@ -38,6 +39,21 @@ def project(where):
     return parent / "proj"
 
 
+def ros_includes():
+    out = []
+    for prefix in os.environ.get("AMENT_PREFIX_PATH", "").split(":"):
+        d = os.path.join(prefix, "include")
+        if prefix and os.path.isdir(d):
+            out += [os.path.join(d, x) for x in sorted(os.listdir(d)) if os.path.isdir(os.path.join(d, x))]
+    return out
+
+
+def compiles(path, root):
+    r = subprocess.run([CXX, "-std=c++17", "-fsyntax-only", "-I", INCLUDE, "-I", str(root), *["-I" + i for i in ros_includes()], str(path)],
+                       capture_output=True, text=True, timeout=180)
+    return r.returncode == 0, r.stderr[-1500:]
+
+
 def shown(path, cwd, *more):
     r = run("spec", "show", str(path), "--json", *more, cwd=cwd)
     return (json.loads(r.stdout)["items"] if r.returncode == 0 else None), r
@@ -59,6 +75,9 @@ T = lambda i: {"id": i}  # noqa: E731
 
 # ---- Oracle 2: written, then read back as fw spec check gave it ----
 SPECS = [
+    {"kind": "params", "name": "Gains", "fields": [{"name": "k", "type": "float64", "default": 3}, {"name": "n", "type": "int32", "default": -4},
+                                                   {"name": "on", "type": "bool", "default": True}, {"name": "s", "type": "string", "default": "a \"b\""},
+                                                   {"name": "req", "type": "float64"}]},
     {"kind": "algorithm", "name": "Fn", "inputs": [{"name": "a", "type": T("fw/float64")}], "outputs": [{"name": "o", "type": T("sensor_msgs/msg/Imu")}]},
     {"kind": "algorithm", "name": "Todo", "inputs": [{"name": "a", "type": T("fw/float64")}, {"name": "b", "type": T("fw/int32")}],
      "resources": [{"name": "m", "type": T("fw/float64")}]},
@@ -80,7 +99,7 @@ SPECS = [
     {"kind": "device", "name": "Bus", "inputs": [{"name": "params", "type": T("fw/int32"), "role": "latest"}, {"name": "cmd", "type": T("fw/float64")}],
      "outputs": [{"name": "s", "type": T("sensor_msgs/msg/JointState")}], "period": {"period": 10000000}},
     {"kind": "device", "name": "Sink", "inputs": [{"name": "cmd", "type": T("fw/float64")}]},
-    {"kind": "driver", "name": "Gen", "params": T("fw/int32"), "outputs": [{"name": "o", "type": T("nav_msgs/msg/Odometry")}], "hints": {"loop_period": 50000000}},
+    {"kind": "driver", "name": "Gen", "params": T("proj::Gains"), "outputs": [{"name": "o", "type": T("nav_msgs/msg/Odometry")}], "hints": {"loop_period": 50000000}},
     {"kind": "bt_action", "name": "Leaf", "inputs": [{"name": "a", "type": T("fw/float64")}, {"name": "i", "type": T("fw/int32"), "role": "inout"}],
      "outputs": [{"name": "o", "type": T("fw/float64")}], "resources": [{"name": "m", "type": T("fw/float64"), "access": "read"}]},
     {"kind": "bt_action", "name": "LeafC", "form": "class", "inputs": [{"name": "a", "type": T("fw/float64")}], "outputs": [{"name": "o", "type": T("fw/float64")}]},
@@ -88,9 +107,27 @@ SPECS = [
      "outputs": [{"name": "o", "type": T("geometry_msgs/msg/Twist")}], "resources": [{"name": "m", "type": T("fw/float64"), "access": "write"}]},
     {"kind": "bt_condition", "name": "Ok", "inputs": [{"name": "a", "type": T("fw/float64")}], "resources": [{"name": "m", "type": T("fw/float64"), "access": "read"}]},
     {"kind": "bt_condition", "name": "OkC", "form": "class", "inputs": [{"name": "a", "type": T("fw/float64")}]},
-    {"kind": "params", "name": "Gains", "fields": [{"name": "k", "type": "float64", "default": 3}, {"name": "n", "type": "int32", "default": -4},
-                                                   {"name": "on", "type": "bool", "default": True}, {"name": "s", "type": "string", "default": "a \"b\""},
-                                                   {"name": "req", "type": "float64"}]},
+    # The ports' options (block editor plan 1.4)
+    {"kind": "algorithm", "name": "Opts", "inputs": [{"name": "a", "type": T("fw/float64"), "role": "trigger", "queue": {"depth": 4, "policy": "drop_oldest"},
+                                                      "max_wait": 20000000},
+                                                     {"name": "p", "type": T("fw/float64"), "role": "latest", "init": 0.5},
+                                                     {"name": "q", "type": T("fw/string"), "role": "latest", "init": "a \"b\"\n"}],
+     "outputs": [{"name": "o", "type": T("fw/float64"), "stream": 8}], "resources": [{"name": "m", "type": T("fw/float64"), "access": "read", "nonblocking": True}]},
+    {"kind": "algorithm", "name": "OptsC", "form": "class",
+     "inputs": [{"name": "a", "type": T("fw/int32"), "role": "trigger", "queue": {"depth": 16, "policy": "drop_newest"}, "max_wait": "unbounded"},
+                {"name": "s1", "type": T("fw/float64"), "role": "sync", "queue": {"depth": 2, "policy": "drop_oldest"}},
+                {"name": "s2", "type": T("fw/float64"), "role": "sync"},
+                {"name": "p", "type": T("fw/int32"), "role": "latest", "init": {"cpp": "std::int32_t{3}"}}],
+     "outputs": [{"name": "o", "type": T("fw/int32"), "stream": 2}],
+     "resources": [{"name": "db", "type": T("fw/File"), "access": "read_write"}, {"name": "ro", "type": T("fw/File"), "access": "read"}]},
+    {"kind": "algorithm", "name": "OptsAct", "inputs": [{"name": "cmd", "type": T("fw/float64"), "queue": {"depth": 1, "policy": "drop_oldest"}, "watchdog": 100000000},
+                                                        {"name": "hw", "type": T("fw/int32"), "role": "latest", "init": 0}],
+     "outputs": [{"name": "out", "type": T("fw/float64"), "device": True, "stream": 4}]},
+    {"kind": "device", "name": "OptsDev", "inputs": [{"name": "params", "type": T("fw/int32"), "role": "latest", "init": 7}],
+     "outputs": [{"name": "s", "type": T("fw/float64"), "stream": 32}]},
+    {"kind": "driver", "name": "OptsGen", "outputs": [{"name": "o", "type": T("fw/float64"), "stream": 200}]},
+    {"kind": "bt_condition", "name": "OptsOk", "inputs": [{"name": "a", "type": T("fw/float64"), "init": 1.5}],
+     "resources": [{"name": "m", "type": T("fw/float64"), "access": "read", "nonblocking": True}]},
     {"kind": "type", "name": "Pose2", "fields": [{"name": "x", "type": "float64", "init": 0.5}, {"name": "id", "type": "int32"},
                                                  {"name": "on", "type": "bool"}, {"name": "tag", "type": "string"}]},
     {"kind": "type", "name": "Wheels", "wire": T("sensor_msgs/msg/JointState"), "fields": [{"name": "left", "type": "float64"}]},
@@ -111,6 +148,10 @@ for s in SPECS:
     items, r = shown(c["derived"]["writes"][0], p)
     item = next((i for i in items or [] if i["name"] == s["name"]), None)
     check(item is not None and item["readable"], f"{s['name']}: read back: {r.stderr} {item and item['why']}")
+    written = p / c["derived"]["writes"][0]
+    if "TODO_" not in written.read_text():
+        ok, err = compiles(written, p)
+        check(ok, f"{s['name']}: what fw writes compiles: {err}")
     if item and item["readable"]:
         a, b = norm(c["spec"]), norm(item["spec"])
         check(a == b, f"{s['name']}: read back as fw spec check gave it: " +
@@ -157,11 +198,22 @@ for f in sorted(q.glob("*/*.cpp")) + sorted(q.glob("*/*.hpp")):
             check((spec.get("params", {}).get("id")) == (mp[0]["type"] if mp else None), f"{name}: params")
         outs = {(o["name"], o.get("type", {}).get("id")) for o in spec.get("outputs", [])}
         check(outs == {(o["name"], o["type"]) for o in b["outputs"]}, f"{name}: outputs")
-        res = {(x["name"], x.get("type", {}).get("id"), x.get("access") == "write") for x in spec.get("resources", [])}
+        res = {(x["name"], x.get("type", {}).get("id"), x.get("access") in ("write", "read_write")) for x in spec.get("resources", [])}
         check(res == {(x["name"], x["type"], x["write"]) for x in b["resources"]}, f"{name}: resources")
         for i in spec.get("inputs", []):
             mi = next(x for x in b["inputs"] if x["name"] == i["name"])
             check(i.get("watchdog") == mi["watchdog_ns"], f"{name}.{i['name']}: watchdog")
+            check(i.get("queue") == mi["queue"], f"{name}.{i['name']}: queue {i.get('queue')} / {mi['queue']}")
+            if "max_wait" in i:
+                check(i["max_wait"] == mi["max_wait_ns"], f"{name}.{i['name']}: max_wait {i['max_wait']} / {mi['max_wait_ns']}")
+            check(("init" in i) == mi["init"], f"{name}.{i['name']}: init")
+        for o in spec.get("outputs", []):
+            mo = next(x for x in b["outputs"] if x["name"] == o["name"])
+            check(o.get("stream") == mo["stream"], f"{name}.{o['name']}: stream {o.get('stream')} / {mo['stream']}")
+        for x in spec.get("resources", []):
+            mx = next(y for y in b["resources"] if y["name"] == x["name"])
+            check(x.get("nonblocking", False) == mx["nonblocking"], f"{name}.{x['name']}: nonblocking")
+            check((x.get("type", {}).get("id") == "fw/File") == mx["file"], f"{name}.{x['name']}: a fw::File")
         if "handlers" in spec:
             for h in spec["handlers"]:
                 mh = next((x for x in b["handlers"] if x["name"] == h["method"] and x["kind"] == HANDLER[h["kind"]]), None)
@@ -202,7 +254,7 @@ FW_REGISTER_ALGORITHM(macroed, MY_PORTS);
 #if defined(SOMETHING)
 FW_REGISTER_ALGORITHM(hidden, INPUTS(("a", double, trigger)));
 #endif
-FW_REGISTER_ALGORITHM(queued, INPUTS(("a", double, trigger, QUEUE(4, drop_oldest))));
+FW_REGISTER_ALGORITHM(queued, INPUTS(("a", double, trigger, QUEUE(4, drop_oldest))), OPTIONS(THREADS(2)));
 FW_REGISTER_FS_PLUGIN(Plug, PREFIX("p"), OUTPUTS(("w", double)));
 ''')
 items, r = shown("algorithms/x/x.cpp", r_)
@@ -211,7 +263,7 @@ check(set(got) == {"plain", "macroed", "hidden", "queued", "Plug"}, f"the regist
 check(got.get("plain", {}).get("readable") is True, "plain is read")
 check("macro" in (got.get("macroed", {}).get("why") or ""), f"a macro of the project's own: {got.get('macroed', {}).get('why')}")
 check("#if" in (got.get("hidden", {}).get("why") or ""), f"inside #if: {got.get('hidden', {}).get('why')}")
-check("QUEUE" in (got.get("queued", {}).get("why") or "") and "1.4" in got["queued"]["why"], f"QUEUE, later: {got.get('queued', {}).get('why')}")
+check("OPTIONS" in (got.get("queued", {}).get("why") or "") and "1.4" in got["queued"]["why"], f"OPTIONS, later: {got.get('queued', {}).get('why')}")
 check("fs_plugin" in (got.get("Plug", {}).get("why") or "") and "1.5" in got["Plug"]["why"], f"a fs plugin, later: {got.get('Plug', {}).get('why')}")
 where = got.get("plain", {}).get("where", {})
 check(where.get("") == {"line": 13, "col": 1} and where.get("/inputs/0") == {"line": 14, "col": 12} and where.get("/outputs/0") == {"line": 15, "col": 13},

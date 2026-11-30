@@ -14,7 +14,20 @@ struct ScaffoldPort {
     std::string name, type;
     std::string role;
     std::string path;
+    // Its options, written in its tuple as given (block editor plan 1.4): QUEUE(n, policy), MAX_WAIT(t) (a std::chrono
+    // expression, fw::unbounded or C++), INIT(v) (C++), STREAM(n), a read resource's NONBLOCKING
+    std::string queue_depth, queue_policy, max_wait, init, stream;
+    bool nonblocking = false;
 };
+// A port with no options (an aggregate's missing members would be a -Wextra warning)
+inline ScaffoldPort scaffold_port(std::string name, std::string type, std::string role, std::string path) {
+    ScaffoldPort p;
+    p.name = std::move(name);
+    p.type = std::move(type);
+    p.role = std::move(role);
+    p.path = std::move(path);
+    return p;
+}
 
 // A spec as fw reads it or derives it, in the parts this fw reads (block editor plan 1.3): fw spec check's spec and
 // fw spec show's, written by spec_json, so that the two can be compared (oracle 2)
@@ -27,6 +40,9 @@ struct ViewPort {
     std::string role;      // an input's trigger / latest / sync / inout, a resource's read / write; empty: not given
     bool device = false;   // an output SAFE_STOP sends
     std::string watchdog;  // a command's WATCHDOG: a std::chrono expression, or C++ as written
+    // Its options (1.4), as on ScaffoldPort
+    std::string queue_depth, queue_policy, max_wait, init, stream;
+    bool nonblocking = false;
 };
 struct ViewHandler {
     std::string kind, method;
