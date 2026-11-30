@@ -7,7 +7,7 @@
 #include "fw/ros/sim_world.hpp"
 #endif
 
-#include "cli.hpp"
+#include "spec.hpp"
 
 namespace fw_cli {
 int usage() {
@@ -31,6 +31,9 @@ int usage() {
                  "       fw scaffold <Name> --kind hardware [--field <name>:int|double:<unit> | --field <name>:bool|string]... [--root <project>]\n"
                  "                   (FW_HARDWARE: what an algorithm needs of the robot's hardware; its values come from robot://)\n"
                  "       fw scaffold <Type> --kind adapter --to <msg> [--root <project>]   (a TypeAdapter: the type crosses as the .msg)\n"
+                 "       fw scaffold --spec <file | -> [--root <project>]   (what a spec says; fw spec schema has what it may say)\n"
+                 "       fw spec schema [--json]                  (fw_spec 1.0: each kind's keys; --json: its JSON Schema)\n"
+                 "       fw spec check [--json] [--root <project>]   (a spec on stdin: would fw scaffold write it; writes nothing)\n"
                  "       fw types [--json] [--root <project>]\n"
                  "       fw bt import <file.xml> <dir under graphs/> [--force] [--json]\n"
                  "       fw bt export <tree.yaml> [-o <file.xml>] [--json]\n"
@@ -65,6 +68,7 @@ int main(int argc, char** argv) {
     if (std::strcmp(argv[1], "robots") == 0) return robots(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "scaffold") == 0) return scaffold(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "types") == 0) return types(argc - 2, argv + 2);
+    if (std::strcmp(argv[1], "spec") == 0) return spec(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "params") == 0) return params(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "data") == 0) return data(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "bt") == 0) return bt(argc - 2, argv + 2);

@@ -15,6 +15,10 @@ fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<d
 fw scaffold <Name> --kind hardware [--field <name>:int|double:<unit>] [--field <name>:bool|string]
                                                 演算法要的機器人硬體（FW_HARDWARE），值來自 robot://
 fw scaffold <Type> --kind adapter --to <msg>    專案已有的型別的 TypeAdapter：以 <msg> 傳送
+fw scaffold --spec <file | -> [--root <project>]
+                                                依 spec 產生（fw_spec 1.0）
+fw spec schema [--json]                         spec 能寫什麼：每種 kind 的鍵；--json 是 JSON Schema
+fw spec check [--json] [--root <project>]       stdin 的 spec：fw scaffold 寫不寫得出來；不寫檔
 fw types [--json]                               埠可用的型別
 fw manifest                                     列出所有 block（JSON）
 fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] -o <file> <lib.so>...
@@ -52,6 +56,8 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 `fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]` 不啟動任何東西，看看執行中的模擬世界：它的名字、模式、機器人與 `/clock`（每秒幾次、與實際時間的比值）。給了圖時，還會跑框啟動前的同一套檢查，說明圖能不能在這個世界裡執行、會驅動哪一台機器人，以及圖綁定的每個 topic 世界有沒有在發布（感測器）或訂閱（致動器）。找不到世界時，會說明它是用哪個 `ROS_DOMAIN_ID` 與 RMW 找的。都沒問題時結束碼為 0。`--json` 給編輯器的 world 節點用。
 
 `fw robots root <主機資料夾>` 設定 robot 根目錄，也就是所有 robot repo 所在的主機資料夾：它把這個資料夾的唯讀掛載寫進專案的 `.devcontainer/devcontainer.json`，在 dev container 裡是 `/robots`，Rebuild Container 後生效。不給資料夾時，印出目前設定的那個；`--json` 給編輯器的 robot 節點用（[模擬](../concepts/sim.md#機器人與世界)）。
+
+`fw spec` 與 `fw scaffold --spec` 讀寫 spec：以 JSON 描述 `fw scaffold` 要產生的東西（fw_spec 1.0），旗標能說的它都能說，編輯器也用它。讀的時候很嚴格：不認得的鍵，以及這個 fw 還寫不出來的鍵，都是錯誤，不會默默略過。`fw spec schema` 列出每種 kind 的鍵，標 `*` 的是還寫不出來的；`--json` 輸出 JSON Schema。`fw spec check` 從 stdin 讀一份 spec，說明 `fw scaffold --spec` 會不會寫它：會的話列出 fw 讀到的 spec 與它推導出的東西（形式、是不是致動者、要寫的檔、需要的 ROS 套件）；不會的話指出第一個問題在 spec 的哪裡（JSON pointer）與原因。它不寫任何檔，有問題時結束碼為 1。
 
 `fw docs` 印出隨這個 fw 版本安裝的文件資料夾（`share/fw/docs`；英文版在 `en/`），環境變數 `FW_DOCS_DIR` 可以覆寫。`fw new` 產生的 Claude Code skill（`.claude/skills/fw/SKILL.md`）從這裡讀取文件，因此內容永遠與專案建置所用的框架版本一致。
 

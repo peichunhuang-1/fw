@@ -215,16 +215,19 @@ bool register_adapter(const fs::path& header, const std::string& cpp, const std:
 }  // namespace
 
 // The .msg of --to, or why not
-std::optional<AdapterMsg> adapter_target(const std::string& to, std::vector<std::string>& fields) {
+std::optional<AdapterMsg> adapter_target(const std::string& to, std::vector<std::string>& fields, std::string* why) {
     const auto m = adapter_msg(to);
     if (!m) {
-        std::fprintf(stderr, "fw scaffold: --to %s: a .msg type is written as <package>/msg/<Name>, e.g. sensor_msgs/msg/JointState\n", to.c_str());
+        if (why) *why = "'" + to + "' is not a .msg type: it is written as <package>/msg/<Name>, e.g. sensor_msgs/msg/JointState";
+        else std::fprintf(stderr, "fw scaffold: --to %s: a .msg type is written as <package>/msg/<Name>, e.g. sensor_msgs/msg/JointState\n", to.c_str());
         return std::nullopt;
     }
     const fs::path f = msg_file(*m);
     if (f.empty()) {
-        std::fprintf(stderr, "fw scaffold: no prefix of AMENT_PREFIX_PATH has %s (share/%s/msg/%s.msg): source the ROS 2 environment that builds it\n",
-                     m->id().c_str(), m->pkg.c_str(), m->name.c_str());
+        const std::string text = "no prefix of AMENT_PREFIX_PATH has " + m->id() + " (share/" + m->pkg + "/msg/" + m->name +
+                                 ".msg): source the ROS 2 environment that builds it";
+        if (why) *why = text;
+        else std::fprintf(stderr, "fw scaffold: %s\n", text.c_str());
         return std::nullopt;
     }
     fields = msg_fields(f);

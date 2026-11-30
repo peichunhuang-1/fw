@@ -171,7 +171,8 @@ std::string adapter_specialization(const std::string& cpp, const std::string& id
                                    const std::vector<std::string>& fields);
 std::string adapter_includes(const AdapterMsg& m);
 void adapter_build_needs(const std::string& root, const AdapterMsg& m);
-std::optional<AdapterMsg> adapter_target(const std::string& to, std::vector<std::string>& fields);
+// why given: what is wrong goes there instead of to stderr (a spec's problem)
+std::optional<AdapterMsg> adapter_target(const std::string& to, std::vector<std::string>& fields, std::string* why = nullptr);
 int scaffold_adapter(int argc, char** argv);
 
 // scaffold_struct.cpp

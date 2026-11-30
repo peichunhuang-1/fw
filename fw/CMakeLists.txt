@@ -130,6 +130,7 @@ add_executable(fw
   tools/fw/scaffold_build.cpp
   tools/fw/scaffold_struct.cpp
   tools/fw/scaffold_adapter.cpp
+  tools/fw/spec.cpp
   tools/fw/types.cpp
   tools/fw/bt.cpp
   tools/fw/data.cpp
@@ -454,6 +455,11 @@ if(BUILD_TESTING)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_scaffold.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_scaffold_scratch ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
   set_tests_properties(fw_scaffold PROPERTIES TIMEOUT 300)
+  # fw spec and fw scaffold --spec (block editor plan 1.2): strict reading, the flags' rules at their paths, the same files
+  add_test(NAME fw_spec
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec.py $<TARGET_FILE:fw>
+            ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_scratch)
+  set_tests_properties(fw_spec PROPERTIES TIMEOUT 300)
   # Every command and option fw reads is in its usage and in commands.md, zh and en (refactor plan phase 3);
   # fw_container's usage too, where it is built
   set(fw_container_usage "")

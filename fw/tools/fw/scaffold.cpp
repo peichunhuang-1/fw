@@ -16,7 +16,7 @@
 //       WATCHDOG, and a SAFE_STOP that EMITS its :device outputs (the stop values). A device (§4.7, devices/<name>/)
 //       is a class: --output what it reads (ON_READ), each trigger --input what it writes (ON), :latest inputs its
 //       parameters (ON_CONFIGURE opens it with them, ON_CLEANUP closes it); --period how often it reads outside a group.
-#include "cli.hpp"
+#include "spec.hpp"
 
 namespace fw_cli {
 // ---- fw scaffold (§4.9): a block's source file, with the one copy of its template here as fw new's is ----
@@ -24,12 +24,6 @@ bool is_identifier(const std::string& s) {
     if (s.empty() || std::isdigit(static_cast<unsigned char>(s[0]))) return false;
     return std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isalnum(c) || c == '_'; });
 }
-namespace {
-struct ScaffoldPort {
-    std::string name, type;
-    std::string role;  // an input's trigger / latest / sync, a resource's read / write; empty: not given
-};
-}  // namespace
 
 // The file rosidl generates for a message: PoseStamped -> pose_stamped, TFMessage -> tf_message
 std::string message_header(const std::string& name) {
@@ -430,6 +424,8 @@ std::string bt_scaffold_text(const std::string& name, const std::string& kind, b
     return scaffold_heading(name, out) + out;
 }
 
+}  // namespace
+
 // --period: a whole number and its unit, as a std::chrono expression; empty when it is not one
 std::string chrono_period(const std::string& v) {
     static const std::vector<std::pair<std::string, std::string>> units = {
@@ -443,23 +439,22 @@ std::string chrono_period(const std::string& v) {
     }
     return {};
 }
-}  // namespace
 
 int scaffold(int argc, char** argv) {
+    // --spec: what to make is a spec's (fw_spec 1.0, block editor plan 1.2), which names its kind itself
+    for (int i = 0; i < argc; ++i)
+        if (std::strcmp(argv[i], "--spec") == 0) return scaffold_spec(argc, argv);
     for (int i = 0; i + 1 < argc; ++i)
         if (std::strcmp(argv[i], "--kind") == 0 && (std::strcmp(argv[i + 1], "params") == 0 || std::strcmp(argv[i + 1], "type") == 0 ||
                                                      std::strcmp(argv[i + 1], "hardware") == 0))
             return scaffold_struct(argc, argv);
         else if (std::strcmp(argv[i], "--kind") == 0 && std::strcmp(argv[i + 1], "adapter") == 0)
             return scaffold_adapter(argc, argv);
-    std::string name, kind, root, period_arg;
-    std::vector<ScaffoldPort> inputs, outputs, resources, inouts, emergencies;
-    std::vector<std::pair<std::string, std::string>> watchdog_args;  // port, duration as given
-    bool as_class = false;
+    BlockRequest r;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
-        std::vector<ScaffoldPort>* ports = a == "--input" ? &inputs : a == "--output" ? &outputs : a == "--resource" ? &resources
-                                           : a == "--inout" ? &inouts : a == "--emergency" ? &emergencies : nullptr;
+        std::vector<ScaffoldPort>* ports = a == "--input" ? &r.inputs : a == "--output" ? &r.outputs : a == "--resource" ? &r.resources
+                                           : a == "--inout" ? &r.inouts : a == "--emergency" ? &r.emergencies : nullptr;
         if (ports && i + 1 < argc) {
             // <port>[=<type>][:<role>]: neither a port's name nor a type ID has a ':'; a C++ name's '::' is not a role
             const std::string v = argv[++i];
@@ -468,25 +463,25 @@ int scaffold(int argc, char** argv) {
             const std::string head = v.substr(0, colon);
             const auto eq = head.find('=');
             ScaffoldPort port{head.substr(0, eq), eq == std::string::npos ? "" : head.substr(eq + 1),
-                              colon == std::string::npos ? "" : v.substr(colon + 1)};
+                              colon == std::string::npos ? "" : v.substr(colon + 1), ""};
             if (!is_identifier(port.name)) {
                 std::fprintf(stderr, "fw scaffold: '%s' cannot be a port's name: letters, digits and _, not starting with a digit\n", port.name.c_str());
                 return 1;
             }
             const bool role_ok = colon == std::string::npos ||
-                                 (ports == &inputs && (port.role == "trigger" || port.role == "latest" || port.role == "sync")) ||
-                                 (ports == &outputs && port.role == "device") ||
-                                 (ports == &resources && (port.role == "read" || port.role == "write"));
+                                 (ports == &r.inputs && (port.role == "trigger" || port.role == "latest" || port.role == "sync")) ||
+                                 (ports == &r.outputs && port.role == "device") ||
+                                 (ports == &r.resources && (port.role == "read" || port.role == "write"));
             if (!role_ok) {
                 std::fprintf(stderr, "fw scaffold: '%s' of %s: %s\n", port.role.c_str(), port.name.c_str(),
-                             ports == &inputs      ? "an input is trigger, latest or sync"
-                             : ports == &resources ? "a resource is read or write"
-                             : ports == &outputs   ? "an output is :device when it writes a device, else it says nothing"
-                                                   : "only an input, an output or a resource says how it is used");
+                             ports == &r.inputs      ? "an input is trigger, latest or sync"
+                             : ports == &r.resources ? "a resource is read or write"
+                             : ports == &r.outputs   ? "an output is :device when it writes a device, else it says nothing"
+                                                     : "only an input, an output or a resource says how it is used");
                 return 1;
             }
             // Unique within the block, whatever their kind (register.hpp checks it too, in a harder message)
-            for (const auto* list : {&inputs, &outputs, &resources, &inouts, &emergencies})
+            for (const auto* list : {&r.inputs, &r.outputs, &r.resources, &r.inouts, &r.emergencies})
                 if (std::any_of(list->begin(), list->end(), [&](const ScaffoldPort& p) { return p.name == port.name; })) {
                     std::fprintf(stderr, "fw scaffold: port '%s' is given twice: a block's ports have names of their own\n", port.name.c_str());
                     return 1;
@@ -499,166 +494,155 @@ int scaffold(int argc, char** argv) {
                 std::fprintf(stderr, "fw scaffold: --watchdog %s: give the command port and its time, as cmd=200ms\n", v.c_str());
                 return 1;
             }
-            watchdog_args.push_back({v.substr(0, eq), v.substr(eq + 1)});
+            r.watchdogs.push_back({v.substr(0, eq), v.substr(eq + 1), ""});
         } else if (a == "--kind" && i + 1 < argc) {
-            kind = argv[++i];
+            r.kind = argv[++i];
         } else if (a == "--root" && i + 1 < argc) {
-            root = argv[++i];
+            r.root = argv[++i];
         } else if (a == "--period" && i + 1 < argc) {
-            period_arg = argv[++i];
+            r.period_arg = argv[++i];
         } else if (a == "--class") {
-            as_class = true;
-        } else if (!a.empty() && a[0] != '-' && name.empty()) {
-            name = a;
+            r.as_class = true;
+        } else if (!a.empty() && a[0] != '-' && r.name.empty()) {
+            r.name = a;
         } else {
             return usage();
         }
     }
+    const bool bt = r.kind == "bt_action" || r.kind == "bt_stateful" || r.kind == "bt_condition";
+    if (r.name.empty() || (r.kind != "algorithm" && r.kind != "driver" && r.kind != "device" && !bt)) return usage();
+    SpecResult out;
+    return scaffold_block(r, true, out);
+}
+
+// A block's checks and its file (§4.9, M6 / M8 supplement B1), from fw scaffold's flags or from a spec (block editor
+// plan 1.2): the same checks in the same order. Each says what it always said to the flags, and to a spec where in
+// it and in its own words (empty: the same words). write false only checks, for fw spec check: nothing is written,
+// and what fw derives goes to out.
+int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
+    auto fail = [&](const std::string& path, const std::string& flag, const std::string& message) {
+        if (!r.from_spec) {
+            std::fprintf(stderr, "fw scaffold: %s\n", flag.c_str());
+            return 1;
+        }
+        out.path = path;
+        out.problem = message.empty() ? flag : message;
+        if (write) std::fprintf(stderr, "fw scaffold: %s: %s\n", path.empty() ? "/" : path.c_str(), out.problem.c_str());
+        return 1;
+    };
+    const std::string& name = r.name;
+    const std::string& kind = r.kind;
+    auto& inputs = r.inputs;
+    auto& outputs = r.outputs;
+    auto& resources = r.resources;
+    auto& inouts = r.inouts;
+    auto& emergencies = r.emergencies;
+    bool& as_class = r.as_class;
     const bool bt = kind == "bt_action" || kind == "bt_stateful" || kind == "bt_condition";
     const bool device = kind == "device";
     // An algorithm that writes a device (an actuator, §4.7): one of its outputs is :device
-    const bool actuator = std::any_of(outputs.begin(), outputs.end(), [](const ScaffoldPort& p) { return p.role == "device"; });
-    if (name.empty() || (kind != "algorithm" && kind != "driver" && !device && !bt)) return usage();
-    if (actuator && kind != "algorithm") {
-        std::fprintf(stderr, "fw scaffold: :device is an algorithm's output, one that writes a device (§4.7)\n");
-        return 1;
-    }
-    if (!is_identifier(name)) {
-        std::fprintf(stderr, "fw scaffold: '%s' cannot be a block's name: it is a C++ name (letters, digits and _, not starting with a digit)\n", name.c_str());
-        return 1;
-    }
-    const std::string period = period_arg.empty() ? "" : chrono_period(period_arg);
-    if (!period_arg.empty() && period.empty()) {
-        std::fprintf(stderr, "fw scaffold: --period %s: a whole number above 0 and ns, us, ms or s, as 100ms\n", period_arg.c_str());
-        return 1;
-    }
-    if (!actuator && (!emergencies.empty() || !watchdog_args.empty())) {
-        std::fprintf(stderr, "fw scaffold: --emergency and --watchdog stop what writes a device: give the output it writes "
-                             "as --output <port>=<type>:device (§4.7)\n");
-        return 1;
-    }
+    const auto device_out = std::find_if(outputs.begin(), outputs.end(), [](const ScaffoldPort& p) { return p.role == "device"; });
+    const bool actuator = device_out != outputs.end();
+    out.actuator = actuator;
+    if (actuator && kind != "algorithm")
+        return fail(device_out->path, ":device is an algorithm's output, one that writes a device (§4.7)",
+                    "device: true is an algorithm's output, one that writes a device (§4.7)");
+    if (!is_identifier(name))
+        return fail("/name", fmt("'%s' cannot be a block's name: it is a C++ name (letters, digits and _, not starting with a digit)", name.c_str()), "");
+    const std::string period = !r.period_cpp.empty() ? r.period_cpp : r.period_arg.empty() ? "" : chrono_period(r.period_arg);
+    if (!r.period_arg.empty() && period.empty())
+        return fail(r.period_path, fmt("--period %s: a whole number above 0 and ns, us, ms or s, as 100ms", r.period_arg.c_str()), "");
+    if (!actuator && (!emergencies.empty() || !r.watchdogs.empty()))
+        return fail(!emergencies.empty() ? emergencies[0].path : r.watchdogs[0][2],
+                    "--emergency and --watchdog stop what writes a device: give the output it writes as --output <port>=<type>:device (§4.7)",
+                    "an emergency input and a watchdog stop what writes a device: give an output device: true (§4.7)");
     std::vector<std::pair<std::string, std::string>> watchdogs;  // port, std::chrono expression
     if (actuator) {
-        if (!period.empty() || as_class) {
-            std::fprintf(stderr, "fw scaffold: %s: an algorithm that writes a device is always a class, run by its commands (§4.7)\n",
-                         !period.empty() ? "--period" : "--class");
-            return 1;
-        }
-        if (emergencies.size() > 1) {
-            std::fprintf(stderr, "fw scaffold: one --emergency port ('%s' is a second)\n", emergencies[1].name.c_str());
-            return 1;
-        }
+        // A spec's actuator is a class by its form; the flags take no --class (§4.7)
+        if (!period.empty() || (as_class && !r.from_spec))
+            return fail(r.period_path, fmt("%s: an algorithm that writes a device is always a class, run by its commands (§4.7)",
+                                            !period.empty() ? "--period" : "--class"),
+                        "an algorithm that writes a device is run by its commands, not by a period (§4.7)");
+        if (r.form == "function") return fail("/form", "", "an algorithm that writes a device is a class (§4.7)");
+        if (emergencies.size() > 1)
+            return fail(emergencies[1].path, fmt("one --emergency port ('%s' is a second)", emergencies[1].name.c_str()),
+                        fmt("one emergency handler ('%s' is a second)", emergencies[1].name.c_str()));
         if (const auto w = std::find_if(inputs.begin(), inputs.end(), [](const ScaffoldPort& p) { return p.role == "sync"; });
-            w != inputs.end()) {
-            std::fprintf(stderr, "fw scaffold: %s:sync: an algorithm that writes a device has trigger or latest inputs (§4.7)\n", w->name.c_str());
-            return 1;
-        }
-        if (std::none_of(inputs.begin(), inputs.end(), [](const ScaffoldPort& p) { return p.role != "latest"; })) {
-            std::fprintf(stderr, "fw scaffold: an algorithm that writes a device needs a command: an --input that is not :latest\n");
-            return 1;
-        }
-        for (const auto& [port, d] : watchdog_args) {
+            w != inputs.end())
+            return fail(w->path, fmt("%s:sync: an algorithm that writes a device has trigger or latest inputs (§4.7)", w->name.c_str()),
+                        fmt("'%s' is sync: an algorithm that writes a device has trigger or latest inputs (§4.7)", w->name.c_str()));
+        if (std::none_of(inputs.begin(), inputs.end(), [](const ScaffoldPort& p) { return p.role != "latest"; }))
+            return fail("/inputs", "an algorithm that writes a device needs a command: an --input that is not :latest",
+                        "an algorithm that writes a device needs a command: an input that is not latest");
+        for (const auto& [port, d, path] : r.watchdogs) {
             const auto c = std::find_if(inputs.begin(), inputs.end(), [&](const ScaffoldPort& p) { return p.name == port; });
-            if (c == inputs.end() || c->role == "latest") {
-                std::fprintf(stderr, "fw scaffold: --watchdog %s: watches a command, an --input that is not :latest\n", port.c_str());
-                return 1;
-            }
-            const std::string chrono = chrono_period(d);
-            if (chrono.empty()) {
-                std::fprintf(stderr, "fw scaffold: --watchdog %s=%s: a whole number above 0 and ns, us, ms or s, as 200ms\n",
-                             port.c_str(), d.c_str());
-                return 1;
-            }
-            if (std::any_of(watchdogs.begin(), watchdogs.end(), [&](const auto& w) { return w.first == port; })) {
-                std::fprintf(stderr, "fw scaffold: --watchdog %s is given twice\n", port.c_str());
-                return 1;
-            }
+            if (c == inputs.end() || c->role == "latest")
+                return fail(path, fmt("--watchdog %s: watches a command, an --input that is not :latest", port.c_str()),
+                            fmt("a watchdog watches a command, and '%s' is latest", port.c_str()));
+            const std::string chrono = r.from_spec ? d : chrono_period(d);
+            if (chrono.empty())
+                return fail(path, fmt("--watchdog %s=%s: a whole number above 0 and ns, us, ms or s, as 200ms", port.c_str(), d.c_str()), "");
+            if (std::any_of(watchdogs.begin(), watchdogs.end(), [&](const auto& w) { return w.first == port; }))
+                return fail(path, fmt("--watchdog %s is given twice", port.c_str()), "");
             watchdogs.push_back({port, chrono});
         }
         for (auto& i : inputs)
             if (i.role.empty()) i.role = "trigger";  // each command has its handler
         for (auto& e : emergencies)
-            if (!e.role.empty()) {
-                std::fprintf(stderr, "fw scaffold: --emergency %s: it is a trigger port; give no role\n", e.name.c_str());
-                return 1;
-            }
+            if (!e.role.empty()) return fail(e.path, fmt("--emergency %s: it is a trigger port; give no role", e.name.c_str()), "");
+        out.forced_by = "it writes a device (§4.7)";
     }
     if (device) {
-        if (as_class) {
-            std::fprintf(stderr, "fw scaffold: --class: a device is always a class (§4.7)\n");
-            return 1;
-        }
-        if (!resources.empty()) {
-            std::fprintf(stderr, "fw scaffold: a device has no resources ('%s'): it holds its connection itself (§4.7)\n",
-                         resources[0].name.c_str());
-            return 1;
-        }
+        if (as_class) return fail("/form", "--class: a device is always a class (§4.7)", "");
+        if (!resources.empty())
+            return fail(resources[0].path, fmt("a device has no resources ('%s'): it holds its connection itself (§4.7)", resources[0].name.c_str()), "");
         if (const auto w = std::find_if(inputs.begin(), inputs.end(), [](const ScaffoldPort& p) { return p.role == "sync"; });
-            w != inputs.end()) {
-            std::fprintf(stderr, "fw scaffold: %s:sync: what a device writes is a trigger input; its parameters are latest (§4.7)\n",
-                         w->name.c_str());
-            return 1;
-        }
+            w != inputs.end())
+            return fail(w->path, fmt("%s:sync: what a device writes is a trigger input; its parameters are latest (§4.7)", w->name.c_str()),
+                        fmt("'%s' is sync: what a device writes is a trigger input; its parameters are latest (§4.7)", w->name.c_str()));
         for (auto& i : inputs)
             if (i.role.empty()) i.role = "trigger";  // each is something it writes
-        if (outputs.empty() && std::none_of(inputs.begin(), inputs.end(), [](const ScaffoldPort& p) { return p.role == "trigger"; })) {
-            std::fprintf(stderr, "fw scaffold: a device reads (--output), writes (an --input that is not :latest), or both (§4.7)\n");
-            return 1;
-        }
-        if (!period.empty() && outputs.empty()) {
-            std::fprintf(stderr, "fw scaffold: --period is how often a device reads; it needs an --output (§4.7)\n");
-            return 1;
-        }
+        if (outputs.empty() && std::none_of(inputs.begin(), inputs.end(), [](const ScaffoldPort& p) { return p.role == "trigger"; }))
+            return fail("/outputs", "a device reads (--output), writes (an --input that is not :latest), or both (§4.7)",
+                        "a device reads (an output), writes (an input that is not latest), or both (§4.7)");
+        if (!period.empty() && outputs.empty())
+            return fail(r.period_path, "--period is how often a device reads; it needs an --output (§4.7)",
+                        "period is how often a device reads; it needs an output (§4.7)");
+        out.forced_by = "a device is a class (§4.7)";
     }
-    if (!bt && !inouts.empty()) {
-        std::fprintf(stderr, "fw scaffold: --inout is a BT leaf's port (fw::InOut, §4.13); --kind bt_action or bt_stateful\n");
-        return 1;
-    }
+    if (!bt && !inouts.empty())
+        return fail(inouts[0].path, "--inout is a BT leaf's port (fw::InOut, §4.13); --kind bt_action or bt_stateful",
+                    "inout is a BT leaf's port (fw::InOut, §4.13)");
     if (kind == "bt_condition" && (!outputs.empty() || !inouts.empty())) {
-        std::fprintf(stderr, "fw scaffold: a condition writes nothing ('%s'); a leaf that writes is a bt_action\n",
-                     (!outputs.empty() ? outputs : inouts)[0].name.c_str());
-        return 1;
+        const ScaffoldPort& w = (!outputs.empty() ? outputs : inouts)[0];
+        return fail(w.path, fmt("a condition writes nothing ('%s'); a leaf that writes is a bt_action", w.name.c_str()), "");
     }
     if (bt) {
         if (const auto w = std::find_if(inputs.begin(), inputs.end(), [](const ScaffoldPort& p) { return !p.role.empty() && p.role != "latest"; });
-            w != inputs.end()) {
-            std::fprintf(stderr, "fw scaffold: %s:%s: a BT leaf's inputs are latest; its tree ticks it, not its data (§4.13)\n", w->name.c_str(), w->role.c_str());
-            return 1;
-        }
-        if (!period.empty()) {
-            std::fprintf(stderr, "fw scaffold: --period: a BT leaf is ticked by its tree (§4.13)\n");
-            return 1;
-        }
+            w != inputs.end())
+            return fail(w->path, fmt("%s:%s: a BT leaf's inputs are latest; its tree ticks it, not its data (§4.13)", w->name.c_str(), w->role.c_str()),
+                        fmt("'%s' is %s: a BT leaf's inputs are latest; its tree ticks it, not its data (§4.13)", w->name.c_str(), w->role.c_str()));
+        if (!period.empty()) return fail(r.period_path, "--period: a BT leaf is ticked by its tree (§4.13)", "");
         if (const auto w = std::find_if(resources.begin(), resources.end(), [](const ScaffoldPort& p) { return p.role == "write"; });
-            kind == "bt_condition" && w != resources.end()) {
-            std::fprintf(stderr, "fw scaffold: a condition writes nothing ('%s'); a leaf that writes is a bt_action\n", w->name.c_str());
-            return 1;
-        }
+            kind == "bt_condition" && w != resources.end())
+            return fail(w->path, fmt("a condition writes nothing ('%s'); a leaf that writes is a bt_action", w->name.c_str()), "");
+        if (kind == "bt_stateful") out.forced_by = "a stateful action is a class (§4.13)";
     }
     for (const char* reserved : {"name", "child", "children"})
         for (const auto* list : {&inputs, &outputs, &inouts})
-            if (bt && std::any_of(list->begin(), list->end(), [&](const ScaffoldPort& p) { return p.name == reserved; })) {
-                std::fprintf(stderr, "fw scaffold: '%s' is a reserved word of tree files and cannot be a BT leaf's port\n", reserved);
-                return 1;
-            }
+            if (const auto w = std::find_if(list->begin(), list->end(), [&](const ScaffoldPort& p) { return p.name == reserved; });
+                bt && w != list->end())
+                return fail(w->path, fmt("'%s' is a reserved word of tree files and cannot be a BT leaf's port", reserved), "");
     const bool driver = kind == "driver";
-    if (driver && as_class) {
-        std::fprintf(stderr, "fw scaffold: a driver is a function; --class is for an algorithm\n");
-        return 1;
-    }
-    if (driver && !resources.empty()) {
-        std::fprintf(stderr, "fw scaffold: a driver has no resources ('%s')\n", resources[0].name.c_str());
-        return 1;
-    }
+    if (driver && as_class) return fail("/form", "a driver is a function; --class is for an algorithm", "");
+    if (driver && !resources.empty())
+        return fail(resources[0].path, fmt("a driver has no resources ('%s')", resources[0].name.c_str()), "");
     if (driver && (inputs.size() > 1 || (inputs.size() == 1 && inputs[0].name != "params"))) {
         const auto wrong = std::find_if(inputs.begin(), inputs.end(), [](const ScaffoldPort& p) { return p.name != "params"; });
-        std::fprintf(stderr, "fw scaffold: a driver's only input is 'params', not '%s'\n", wrong->name.c_str());
-        return 1;
+        return fail(wrong->path, fmt("a driver's only input is 'params', not '%s'", wrong->name.c_str()), "");
     }
-    if (driver && !inputs.empty() && !inputs[0].role.empty()) {
-        std::fprintf(stderr, "fw scaffold: a driver's params are not trigger, latest or sync: it reads them when it wants\n");
-        return 1;
-    }
+    if (driver && !inputs.empty() && !inputs[0].role.empty())
+        return fail(inputs[0].path, "a driver's params are not trigger, latest or sync: it reads them when it wants", "");
     if (kind == "algorithm" && !actuator) {  // one that writes a device was checked above: a class run by its commands
         // What starts it (§4.1): the registration's rules, said before a file is written
         auto count = [&](const char* role) {
@@ -666,60 +650,66 @@ int scaffold(int argc, char** argv) {
         };
         const auto syncs = count("sync"), unset = count("");
         if (syncs == 1) {
-            std::fprintf(stderr, "fw scaffold: a sync input is paired with another by time stamp: give two or more, or make it trigger\n");
-            return 1;
+            const auto w = std::find_if(inputs.begin(), inputs.end(), [](const ScaffoldPort& p) { return p.role == "sync"; });
+            return fail(w->path, "a sync input is paired with another by time stamp: give two or more, or make it trigger", "");
+        }
+        // A spec that leaves its form out is a class when more than one thing starts it (spec §5)
+        if (r.from_spec && r.form.empty() && !as_class) {
+            const auto alone = count("trigger") + (inputs.size() == 1 ? unset : 0) + (syncs > 0 ? 1 : 0) + (period.empty() ? 0 : 1);
+            if (alone > 1) {
+                as_class = true;
+                out.forced_by = fmt("%ld things start it", static_cast<long>(alone));
+            }
         }
         // Not given: the only input triggers it; in a class each input does
         const auto triggers = count("trigger") + (as_class || inputs.size() == 1 ? unset : 0);
         const auto sources = triggers + (syncs > 0 ? 1 : 0) + (period.empty() ? 0 : 1);
-        if (as_class && sources == 0) {
-            std::fprintf(stderr, "fw scaffold: --class gives each --input a handler, and there is none to start it: a trigger or sync input, or --period\n");
-            return 1;
-        }
-        if (!as_class && sources > 1) {
-            std::fprintf(stderr, "fw scaffold: %ld things start it (trigger inputs, a sync group, --period): a function has one; --class gives each a handler\n",
-                         static_cast<long>(sources));
-            return 1;
-        }
-        if (!as_class && !period.empty() && unset > 0) {
-            std::fprintf(stderr, "fw scaffold: --period starts an algorithm that no input starts: give its inputs :latest\n");
-            return 1;
-        }
+        if (as_class && sources == 0)
+            return fail("/form", "--class gives each --input a handler, and there is none to start it: a trigger or sync input, or --period",
+                        "a class gives each trigger input a handler, and there is none to start it: a trigger or sync input, or a period");
+        if (!as_class && sources > 1)
+            return fail("/form",
+                        fmt("%ld things start it (trigger inputs, a sync group, --period): a function has one; --class gives each a handler",
+                            static_cast<long>(sources)),
+                        fmt("%ld things start it (trigger inputs, a sync group, a period): a function has one; the form class gives each a handler",
+                            static_cast<long>(sources)));
+        if (!as_class && !period.empty() && unset > 0)
+            return fail(r.period_path, "--period starts an algorithm that no input starts: give its inputs :latest",
+                        "period starts an algorithm that no input starts: give its inputs the role latest");
         if (as_class) {
             for (const auto& [fn, taken] : {std::pair<const char*, bool>{"synced", syncs > 0}, {"period", !period.empty()}})
                 if (const auto w = std::find_if(inputs.begin(), inputs.end(), [&](const ScaffoldPort& p) {
                         return p.name == fn && (p.role.empty() || p.role == "trigger"); });
-                    taken && w != inputs.end()) {
-                    std::fprintf(stderr, "fw scaffold: the handler on_%s is the %s's; the input '%s' needs another name\n", fn,
-                                 syncs > 0 && std::string(fn) == "synced" ? "sync group" : "timer", w->name.c_str());
-                    return 1;
-                }
+                    taken && w != inputs.end())
+                    return fail(w->path, fmt("the handler on_%s is the %s's; the input '%s' needs another name", fn,
+                                             syncs > 0 && std::string(fn) == "synced" ? "sync group" : "timer", w->name.c_str()), "");
         }
     }
-    root = root.empty() ? project_root_from(fs::current_path()) : project_root_from(root);
-    if (root.empty()) {
-        std::fprintf(stderr, "fw scaffold: no package.xml in this folder or above; run it in the project or give --root\n");
-        return 1;
-    }
+    const std::string root = r.root.empty() ? project_root_from(fs::current_path()) : project_root_from(r.root);
+    if (root.empty()) return fail("", "no package.xml in this folder or above; run it in the project or give --root", "");
     // This project's own types (fw types): the header that declares one is included. What could not be read leaves
     // those types unknown, which does not compile, so it is not an error here.
     ScaffoldTypes types;
     std::vector<std::string> unread;
-    for (const auto& r : collect_types(root, unread))
-        if (r.source == "package" && !r.header.empty() && !r.cpp.empty()) types.own[r.id] = {r.cpp, r.header};
-    const fs::path file =
-        fs::path(root) / (driver ? "drivers" : device ? "devices" : "algorithms") / name / (name + ".cpp");
+    for (const auto& t : collect_types(root, unread))
+        if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) types.own[t.id] = {t.cpp, t.header};
+    const fs::path rel = fs::path(driver ? "drivers" : device ? "devices" : "algorithms") / name / (name + ".cpp");
+    const fs::path file = fs::path(root) / rel;
+    out.file = rel.string();
+    if (!r.file.empty() && r.file != out.file)
+        return fail("/file", "", fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
     std::error_code ec;
-    if (fs::exists(file, ec)) {
-        std::fprintf(stderr, "fw scaffold: %s exists; nothing was written\n", file.string().c_str());
-        return 1;
-    }
-    fs::create_directories(file.parent_path(), ec);
+    if (fs::exists(file, ec))
+        return fail("/name", fmt("%s exists; nothing was written", file.string().c_str()),
+                    fmt("%s exists: the project has a block %s already", out.file.c_str(), name.c_str()));
     const std::optional<ScaffoldPort> emergency = emergencies.empty() ? std::nullopt : std::optional<ScaffoldPort>(emergencies[0]);
     std::string text = bt         ? bt_scaffold_text(name, kind, as_class, inputs, inouts, outputs, resources, types)
                        : actuator ? actuator_scaffold_text(name, inputs, outputs, emergency, watchdogs, resources, types)
                        : device   ? device_scaffold_text(name, inputs, outputs, period, types)
                                   : scaffold_text(name, driver, as_class, inputs, outputs, resources, period, types);
+    out.packages = types.ros_packages;
+    if (!write) return 0;
+    fs::create_directories(file.parent_path(), ec);
     // The packages its types come from: added to the build's two files; the file says what it needs only when they
     // could not be
     BuildNeeds needs;

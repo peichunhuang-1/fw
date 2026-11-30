@@ -317,3 +317,31 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
   - 計畫提交為 `d96af25`，README 的慣例另外提交為 `ed9dba4`，都在分支 `feat/block-editor` 上。
   - 1.1 開始：寫出 spec 的 schema 草案（[spec.md](2026-11-30-plan-block-editor-spec.md)）。用原型 tokenizer 對照 161 個檔，每個子句與選項都有對應的欄位。草案 §7 的 13 點待使用者確認。
   - 使用者確認 §7 的 13 點，schema 凍結為 `fw_spec` 1.0，指令名稱也一併確定。fs plugin 的生命週期回呼不在 manifest，改由標準答案 2 驗證（spec §4）。1.2 開始。
+  - spec 草案的兩處更正：
+    - 新型別的 TypeAdapter 寫在它自己的標頭裡（現在的 `--kind type --to` 就是如此），只有替既有型別加上時才另寫 `_ros.hpp`；草案原本寫成一律 `_ros.hpp`。
+    - `fw spec check` 的輸出加上版本鍵 `fw_spec_check`，和 list、show 一致。
+- 2026-11-30，1.2 完成：
+  - **新增指令**：`fw spec schema [--json]`、`fw spec check [--json] [--root]`（spec 從 stdin 讀入）、`fw scaffold --spec <檔案或 -> [--root]`。
+  - **一份 model、一個產生器**：旗標與 spec 都讀成同一個 request（`tools/fw/spec.hpp`），檢查與產生共用 `scaffold_block`、`scaffold_struct_request`。
+    - 每條檢查的順序不變。
+    - 對旗標，訊息逐字照舊。
+    - 對 spec，另有自己的措辭，並附上 JSON 路徑。
+  - **schema 表**：`spec.cpp` 的 `kKeys` 涵蓋 1.0 的每一個鍵，並記下 1.2 寫不寫得出來。它同時供嚴格讀取與 `fw spec schema` 使用。
+  - **驗證**：
+    - 新舊 fw 對照 103 種旗標用法，涵蓋每個 kind、每條錯誤、檔案已存在、沒有 package.xml、adapter。結果逐位元組相同；唯一的差別是 usage 多了 3 行（這是預期內的）。
+    - ctest `fw_spec` 涵蓋 schema、嚴格讀取（38 種錯誤，各自對到路徑）、旗標規則的 spec 措辭（20 條），以及 15 組「旗標與 spec 產生相同的檔案」。它在兩處故意改壞的程式上都失敗過。
+    - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 179/179（含新的 `fw_spec`），editor unit 165，viewer unit 29。
+  - **1.2 只做到這裡，其餘照計畫留到後面**：
+    - 寫得出來的 kind：algorithm、BT 三種、device、driver、params、hardware、type。
+    - handler 只接受 emergency，其他的照現在的寫法由埠推出（1.4）。
+    - 型別的 `cpp` 尚未支援（1.3）。
+    - 欄位型別只有 bool、int32、float64、string（1.6）。
+    - 時間接受 ns，或寫成 `{cpp}`。
+  - **`check` 這一版的範圍**：
+    - 只回報第一個問題，同 scaffold 的檢查順序。
+    - `derived` 有 actuator、form（含 forced_by）、writes、build；signatures 與 matrix 和 handler 一起在 1.4 做。
+    - `--stdin-files` 和 `show` 一起在 1.3 做。
+  - **行為上的差別**：
+    - spec 沒寫 form、而觸發來源超過一個時，fw 會把它推成 class（spec §5）；旗標則仍然要明寫 `--class`。
+    - spec 寫的 `file`、`namespace`、`id` 必須和 fw 產生的一致，不同時報「這個 fw 還寫不出來」。
+    - `--kind adapter` 是在改既有的型別，留到 2b 的 apply，1.2 仍然只有旗標的寫法。

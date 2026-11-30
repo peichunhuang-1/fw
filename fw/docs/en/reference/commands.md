@@ -15,6 +15,10 @@ fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<d
 fw scaffold <Name> --kind hardware [--field <name>:int|double:<unit>] [--field <name>:bool|string]
                                                 what an algorithm needs of the robot's hardware (FW_HARDWARE); its values come from robot://
 fw scaffold <Type> --kind adapter --to <msg>    a TypeAdapter for a type the project has: it crosses as <msg>
+fw scaffold --spec <file | -> [--root <project>]
+                                                what a spec says (fw_spec 1.0)
+fw spec schema [--json]                         what a spec may say: each kind's keys; --json: its JSON Schema
+fw spec check [--json] [--root <project>]       a spec on stdin: would fw scaffold write it; writes nothing
 fw types [--json]                               the types ports can have
 fw manifest                                     lists every block (JSON)
 fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] -o <file> <lib.so>...
@@ -52,6 +56,8 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 `fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]` looks at the running simulated world without starting anything: its name, mode, robots and `/clock` (how many a second, and how fast against the wall). Given a graph, it also runs the checks a box runs before it starts: whether the graph may run in this world, which robot it would drive, and whether the world publishes each sensor topic the graph binds and subscribes to each command topic. When there is no world, it says which `ROS_DOMAIN_ID` and RMW it looked with. Exit code 0 when all is well. `--json` is for the editor's world node.
 
 `fw robots root <host folder>` sets the robots root, the host folder that holds every robot repository: it writes a read-only mount of that folder into the project's `.devcontainer/devcontainer.json`, at `/robots` in the dev container, which takes effect after a Rebuild Container. Without a folder it prints the one set; `--json` is for the editor's robot node ([Simulation](../concepts/sim.md#the-robot-and-the-world)).
+
+`fw spec` and `fw scaffold --spec` read and write a spec: what `fw scaffold` makes, described in JSON (fw_spec 1.0). It says all the flags say, and the editor uses it. It is read strictly: a key it does not know, and one this fw cannot write yet, are errors, never skipped. `fw spec schema` lists each kind's keys, with `*` on those it cannot write yet; `--json` prints a JSON Schema. `fw spec check` reads a spec on stdin and says whether `fw scaffold --spec` would write it: if so, the spec as fw reads it and what fw derives from it (the form, whether it writes a device, the file, the ROS packages it needs); if not, where the first problem is in the spec (a JSON pointer) and why. It writes no file, and its exit code is 1 with a problem.
 
 `fw docs` prints the folder of the documentation installed with this fw version (`share/fw/docs`; `en/` holds the English pages). The environment variable `FW_DOCS_DIR` overrides it. The Claude Code skill that `fw new` writes (`.claude/skills/fw/SKILL.md`) reads the documentation from there, so it always matches the framework the project builds against.
 

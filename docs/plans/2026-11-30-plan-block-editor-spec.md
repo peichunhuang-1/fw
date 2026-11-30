@@ -332,7 +332,7 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 | `id` | `FW_REGISTER_TYPE(T, "pkg/Name")` |
 | `fields[].init` | 成員的初始值 |
 | `wire` | `FW_REGISTER_TYPE` 的第三個參數：跨框時改用這個 `.msg` 傳送 |
-| `adapter` | `true` 時另外寫 `types/<name>_ros.hpp` 的 TypeAdapter（同現在的 `--kind adapter`） |
+| `adapter` | `true` 時寫 TypeAdapter。新建的型別寫在它自己的標頭裡（同現在的 `--kind type --to`）；替既有的型別加上（2b，同現在的 `--kind adapter`）時，另外寫 `types/<name>_ros.hpp` |
 | `view` | `VIEW(msg, &fn)`，並產生 fn 的空殼 |
 | `cow` | `FW_COW_TYPE`：依宣告順序列出全部成員（框架規定） |
 | `tile` | `"checked"` 是 `FW_TILE_TYPE`（全部成員），`"unchecked"` 是 `FW_TILE_UNCHECKED` |
@@ -379,12 +379,13 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
   { "kind": "algorithm", "name": "Ekf", "file": "algorithms/Ekf/Ekf.cpp", "line": 118, "built": true, "readable": true, "why": null } ] }
 ```
 
-### 3.3 `fw spec check --json [--stdin-files]`
+### 3.3 `fw spec check [--json] [--stdin-files] [--root <project>]`
 
-輸入（stdin）是 `{ "spec": {...}, "files": { "<路徑>": "<未存檔的內容>" } }`。輸出如下：
+輸入從 stdin 讀：沒有 `--stdin-files` 時是一份 spec；有的話是 `{ "spec": {...}, "files": { "<路徑>": "<未存檔的內容>" } }`（1.3 和 `show` 一起做）。`--root` 指定專案，和其他指令相同。`--json` 的輸出如下：
 
 ```json
 {
+  "fw_spec_check": 1,
   "problems": [{ "severity": "error", "path": "/inputs/2/queue", "message": "QUEUE applies to a trigger or sync input" }],
   "spec": { "...": "the spec with what fw fills in" },
   "derived": {
@@ -545,7 +546,7 @@ fs plugin 的生命週期回呼（`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVAT
     | driver、mcap driver | `drivers/<name>/<name>.cpp` |
     | device | `devices/<name>/<name>.cpp` |
     | params、hardware | `params/<snake>.hpp` |
-    | type、enum | `types/<snake>.hpp`；有 store 時另有 `.cpp`，有 adapter 時另有 `_ros.hpp` |
+    | type、enum | `types/<snake>.hpp`；有 store 時另有 `.cpp`。新型別的 adapter 寫在同一個標頭；替既有型別加 adapter 時另有 `_ros.hpp` |
     | ROS 邊界 | `algorithms/<name>/<name>.cpp` |
     | fs plugin | `filesystem/plugins/<name>/<name>.cpp` |
     | file validator | `types/<snake>_validator.cpp` |
