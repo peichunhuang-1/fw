@@ -32,7 +32,7 @@ int usage() {
                  "                   (FW_HARDWARE: what an algorithm needs of the robot's hardware; its values come from robot://)\n"
                  "       fw scaffold <Type> --kind adapter --to <msg> [--root <project>]   (a TypeAdapter: the type crosses as the .msg)\n"
                  "       fw scaffold --spec <file | -> [--root <project>]   (what a spec says; fw spec schema has what it may say)\n"
-                 "       fw spec schema [--json]                  (fw_spec 1.1: each kind's keys; --json: its JSON Schema)\n"
+                 "       fw spec schema [--json]                  (fw_spec 1.2: each kind's keys; --json: its JSON Schema)\n"
                  "       fw spec check [--json] [--root <project>]   (a spec on stdin: would fw scaffold write it; writes nothing)\n"
                  "       fw spec show <file>[#<name>] [--json] [--stdin-files] [--root <project>]   (its registrations as specs; read-only)\n"
                  "       fw spec list [--json] [--stdin-files] [--root <project>]   (the project's registrations and structs)\n"

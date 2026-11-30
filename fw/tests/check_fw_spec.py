@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fw spec and fw scaffold --spec (block editor plan 1.2, 1.4; fw_spec 1.1, docs/plans/2026-11-30-plan-block-editor-spec.md).
+"""fw spec and fw scaffold --spec (block editor plan 1.2, 1.4; fw_spec 1.2, docs/plans/2026-11-30-plan-block-editor-spec.md).
   check_fw_spec.py <fw> <scratch dir>
 - fw spec schema: the JSON Schema has every object, and a key's kinds and whether it is written;
 - a spec is read strictly (BE2): a key not in the schema, of another kind, or not written yet is an error at its path;
@@ -68,7 +68,7 @@ WQ = {"depth": 8, "policy": "drop_newest"}
 r = run("spec", "schema", "--json")
 check(r.returncode == 0, "fw spec schema --json runs")
 schema = json.loads(r.stdout)
-check(schema["$schema"].endswith("2020-12/schema") and schema["x-fw-version"] == "1.1", "a JSON Schema of fw_spec 1.1")
+check(schema["$schema"].endswith("2020-12/schema") and schema["x-fw-version"] == "1.2", "a JSON Schema of fw_spec 1.2")
 for o in ("spec", "type", "cpp", "input", "output", "resource", "call", "serve", "handler", "use", "period", "options", "queue",
           "hints", "field", "group", "view", "constant", "duration", "value", "field_type"):
     check(o in schema["$defs"], f"the schema has {o}")
@@ -83,6 +83,9 @@ check(schema["$defs"]["spec"]["properties"]["cow"]["x-fw-written"] is False, "co
 check(schema["$defs"]["input"]["properties"]["queue"]["x-fw-written"] is True, "QUEUE is written (1.4)")
 check(schema["$defs"]["input"]["properties"]["watchdog"]["x-fw-written"] is True, "WATCHDOG is written")
 check(schema["$defs"]["input"]["properties"]["optional"]["x-fw-written"] is True, "an input's optional is written (1.1)")
+check(schema["$defs"]["type"]["properties"]["cpp"]["x-fw-written"] is True, "a type's spelling (cpp) is written (1.6a)")
+check({"$ref": "#/$defs/type"} in schema["$defs"]["field_type"]["oneOf"] and "array" in json.dumps(schema["$defs"]["field_value"]) and
+      schema["$defs"]["field"]["properties"]["init"]["$ref"] == "#/$defs/field_value", "a field's type as {id, cpp}, its value as a JSON array (fw_spec 1.2)")
 check(all(schema["$defs"]["handler"]["properties"][k]["x-fw-written"] for k in ("catchup", "timeout", "max_wait")) and
       schema["$defs"]["use"]["properties"]["optional"]["x-fw-written"], "a handler's catchup, timeout, max_wait and a use's optional are written (1.4b)")
 check(schema["$defs"]["handler"]["properties"]["call"]["x-fw-written"] is True and schema["$defs"]["options"]["properties"]["threads"]["x-fw-written"],
@@ -116,7 +119,12 @@ cases = [
     (spec("fs_plugin", "X", one_instance="yes"), "/one_instance", "expected true or false"),
     (spec("fs_plugin", "X", outputs=[{"name": "o", "guaranteed": 1}]), "/outputs/0/guaranteed", "expected true or false"),
     (spec("fs_plugin", "X", form="class"), "/form", "'form' does not apply to a fs_plugin"),
-    (spec("algorithm", "X", inputs=[{"name": "a", "type": {"cpp": "double"}}]), "/inputs/0/type/cpp", "'cpp' is not written"),
+    # A type's spelling (block editor plan 1.6a): written as it is where a key takes one
+    (spec("algorithm", "X", inputs=[{"name": "a", "type": {"cpp": ""}}]), "/inputs/0/type/cpp", "a type's C++ is one line"),
+    (spec("algorithm", "X", inputs=[{"name": "a", "type": {"cpp": "int; int"}}]), "/inputs/0/type/cpp", "a type's C++ is one line"),
+    (spec("algorithm", "X", inputs=[{"name": "a", "type": {"id": ""}}]), "/inputs/0/type/id", "a type ID is not empty"),
+    (spec("ros_service_out", "X", srv={"id": "std_srvs/srv/Trigger", "cpp": "Trigger"}), "/srv/cpp", "fw writes a ROS service's .srv's C++ itself"),
+    (spec("type", "T", wire={"id": "sensor_msgs/msg/JointState", "cpp": "J"}, adapter=True), "/wire/cpp", "fw writes a wire .msg's C++ itself"),
     (spec("algorithm", "X", inputs=[{"name": "a", "type": {}}]), "/inputs/0/type", "given by its ID"),
     (spec("algorithm", "X", inputs=[{"type": T("fw/float64")}]), "/inputs/0", "'name' is missing"),
     (spec("algorithm", "X", inputs=[{"name": 3}]), "/inputs/0/name", "expected a string"),
@@ -156,7 +164,28 @@ cases = [
     (spec("mcap_driver", "X", handlers=[]), "/handlers", "'handlers' does not apply to a mcap_driver"),
     (spec("algorithm", "X", handlers=[{"kind": "eos", "uses": [{"port": "p", "optional": 1}]}]), "/handlers/0/uses/0/optional", "expected true or false"),
     (spec("bt_action", "X", inputs=[{"name": "i", "role": "inout", "optional": True}]), "/inputs/0/optional", "an inout port is fw::InOut"),
-    (spec("params", "P", fields=[{"name": "x", "type": "int64"}]), "/fields/0/type", "a int64 field is not written by this fw yet"),
+    # Fields: FieldTypes and their values (block editor plan 1.6a, fw_spec 1.2)
+    (spec("type", "T", fields=[{"name": "x", "type": "double"}]), "/fields/0/type", "'double' is not a FieldType"),
+    (spec("type", "T", fields=[{"name": "x", "type": "float64[0]"}]), "/fields/0/type", "its sizes are [] or [N]"),
+    (spec("type", "T", fields=[{"name": "x", "type": "float64[3"}]), "/fields/0/type", "its sizes are [] or [N]"),
+    (spec("type", "T", fields=[{"name": "x", "type": {"id": "float64[x]", "cpp": "double"}}]), "/fields/0/type/id", "its sizes are [] or [N]"),
+    (spec("type", "T", fields=[{"name": "x", "type": "a/b::c"}]), "/fields/0/type", "is not a FieldType"),
+    (spec("params", "P", fields=[{"name": "x", "type": "proj/Thing"}]), "/fields/0/type", "a FW_PARAMS field is a number, bool, string, a list of them"),
+    (spec("params", "P", fields=[{"name": "x", "type": "proj::Inner"}]), "/fields/0/type", "another FW_PARAMS struct is written by this fw from block editor plan 1.6b"),
+    (spec("params", "P", fields=[{"name": "x", "type": {"cpp": "long"}}]), "/fields/0/type", "is read from YAML by its type"),
+    (spec("hardware", "H", fields=[{"name": "x", "type": "float64[3][]", "unit": "m"}]), "/fields/0/type", "a number, bool, string or a list of numbers"),
+    (spec("hardware", "H", fields=[{"name": "x", "type": "bool[]"}]), "/fields/0/type", "a number, bool, string or a list of numbers"),
+    (spec("params", "P", fields=[{"name": "x", "type": "int32", "default": [1]}]), "/fields/0/default", "a int32 is one value, not a list"),
+    (spec("params", "P", fields=[{"name": "x", "type": "float64[]", "default": 1}]), "/fields/0/default", "a list's value is a JSON array"),
+    (spec("params", "P", fields=[{"name": "x", "type": "float64[2]", "default": [1, 2, 3]}]), "/fields/0/default", "3 values for 2 of them"),
+    (spec("params", "P", fields=[{"name": "x", "type": "float64[][2]", "default": [[1, "a"]]}]), "/fields/0/default/0/1", "a float64's value is a number"),
+    (spec("params", "P", fields=[{"name": "x", "type": "int8", "default": 300}]), "/fields/0/default", "a int8 is a whole number from -128 to 127"),
+    (spec("params", "P", fields=[{"name": "x", "type": "uint8", "default": -1}]), "/fields/0/default", "a uint8 is a whole number from 0 to 255"),
+    (spec("params", "P", fields=[{"name": "x", "type": "int64", "default": 1.5}]), "/fields/0/default", "a int64 is a whole number"),
+    (spec("params", "P", fields=[{"name": "x", "type": "uint64", "default": 18446744073709551616}]), "/fields/0/default", "a uint64 is a whole number from 0 to 18446744073709551615"),
+    (spec("type", "T", fields=[{"name": "x", "type": {"cpp": "long"}, "init": 1}]), "/fields/0/init", "takes its value in C++"),
+    (spec("type", "T", fields=[{"name": "x", "type": "proj/Other", "init": 1}]), "/fields/0/init", "a value of proj/Other is written in C++"),
+    (spec("type", "T", fields=[{"name": "x", "type": "float64", "init": {"cpp": ""}}]), "/fields/0/init/cpp", "C++ as written is not empty"),
     (spec("params", "P", fields=[{"name": "x", "type": "float64", "default": "0.5"}]), "/fields/0/default", "a float64's value is a number"),
     (spec("params", "P", fields=[{"name": "x", "type": "int32", "default": 1.5}]), "/fields/0/default", "a whole number"),
     (spec("params", "P", fields=[{"name": "x", "type": "float64", "min": 0}]), "/fields/0/min", "'min' is not written"),
@@ -417,8 +446,58 @@ check(out["derived"]["signatures"].get("on_n") == "void on_n(fw::PluginContext& 
       out["derived"]["matrix"].get("on_n") == {"n": ["trigger"], "size": []}, f"a plugin's handler: {out['derived']}")
 # A file validator (block editor plan 1.5c): its function, named after it when not given
 code, out = checked(spec("file_validator", "site-db"), p)
-check(code == 0 and out["spec"] == {"fw_spec": "1.1", "kind": "file_validator", "name": "site-db", "file": "types/site_db_validator.cpp", "function": "site_db_ok"} and
+check(code == 0 and out["spec"] == {"fw_spec": "1.2", "kind": "file_validator", "name": "site-db", "file": "types/site_db_validator.cpp", "function": "site_db_ok"} and
       out["derived"]["signatures"] == {"site_db_ok": "std::string site_db_ok(const std::filesystem::path& file)"}, f"a file validator: {out}")
+# Fields (block editor plan 1.6a, fw_spec 1.2): any FieldType, a list's value as a JSON array; a spelling stays only where
+# it is not fw's, and one that has a FieldType is given it, as fw spec show gives them
+FIELDS = [{"name": "a", "type": "uint8", "init": 7}, {"name": "v", "type": "float32[]"}, {"name": "m", "type": "float64[3]", "init": [1, 2, 3]},
+          {"name": "c", "type": {"id": "float64[9]", "cpp": "double[9]"}, "init": [1, 0, 0]}, {"name": "n", "type": {"id": "int32", "cpp": "std::int32_t"}},
+          {"name": "d", "type": {"id": "float64", "cpp": "double"}}, {"name": "q", "type": {"cpp": "std::vector<double>"}},
+          {"name": "l", "type": {"cpp": "long"}, "init": {"cpp": "3L"}}, {"name": "g", "type": "geometry_msgs/msg/Point"},
+          {"name": "w", "type": "uint64", "init": 18446744073709551615}, {"name": "s", "type": "string[2]", "init": ["a", "b"]}]
+code, out = checked(spec("type", "Many", fields=FIELDS), p)
+check(code == 0 and out["problems"] == [] and out["spec"]["fields"] == [
+    {"name": "a", "type": "uint8", "init": 7}, {"name": "v", "type": "float32[]"}, {"name": "m", "type": "float64[3]", "init": [1.0, 2.0, 3.0]},
+    {"name": "c", "type": {"id": "float64[9]", "cpp": "double[9]"}, "init": [1.0, 0.0, 0.0]}, {"name": "n", "type": {"id": "int32", "cpp": "std::int32_t"}, "init": 0},
+    {"name": "d", "type": "float64", "init": 0}, {"name": "q", "type": "float64[]"}, {"name": "l", "type": {"cpp": "long"}, "init": {"cpp": "3L"}},
+    {"name": "g", "type": "geometry_msgs/msg/Point"}, {"name": "w", "type": "uint64", "init": {"cpp": "18446744073709551615u"}},
+    {"name": "s", "type": "string[2]", "init": ["a", "b"]}] and out["derived"]["build"] == ["geometry_msgs"], f"fields as fw reads them: {out}")
+code, out = checked(spec("params", "Lists", fields=[{"name": "k", "type": "int16[]", "default": [-3, 4]}, {"name": "t", "type": "float64[2][]"}]), p)
+check(code == 0 and out["spec"]["fields"] == [{"name": "k", "type": "int16[]", "default": [-3, 4]}, {"name": "t", "type": "float64[2][]"}],
+      f"a parameter's list and its default: {out}")
+# A port's type as spelled (1.6a): an ID wherever fw knows one; a service struct of the project's own by its C++; what fw
+# cannot name or find a header for is a warning (BE12), not an error
+q = project("spelt")
+(q / "types" / "add_srv.hpp").write_text("""#pragma once
+#include "fw/fw.hpp"
+namespace proj {
+struct AddSrv {
+    struct Request {
+        int a = 0;
+    };
+    struct Response {
+        int sum = 0;
+    };
+};
+}  // namespace proj
+FW_REGISTER_TYPE(proj::AddSrv::Request, "proj/AddSrv_Request")
+FW_REGISTER_TYPE(proj::AddSrv::Response, "proj/AddSrv_Response")
+""")
+SPELT = spec("algorithm", "Spelt", inputs=[{"name": "a", "type": {"cpp": "double"}}, {"name": "b", "type": {"id": "fw/int32", "cpp": "int"}, "role": "latest"}],
+             outputs=[{"name": "o", "type": {"cpp": "proj::Nope"}}, {"name": "x", "type": T("proj/Missing")}],
+             calls=[{"name": "add", "srv": {"cpp": "proj::AddSrv"}}], handlers=[{"kind": "data", "triggers": ["a"], "uses": [{"port": "add"}]}])
+code, out = checked(SPELT, q)
+check(code == 0 and [i["type"] for i in out["spec"]["inputs"]] == [{"id": "fw/float64"}, {"id": "fw/int32", "cpp": "int"}] and
+      out["spec"]["outputs"][0]["type"] == {"cpp": "proj::Nope"} and out["spec"]["calls"][0]["srv"] == {"cpp": "proj::AddSrv"} and
+      [(w["severity"], w["path"]) for w in out["problems"]] == [("warning", "/outputs/0/type"), ("warning", "/outputs/1/type")], f"types as spelled: {out}")
+r = run("spec", "check", cwd=q, stdin=SPELT)
+check(r.returncode == 0 and "/outputs/0/type: warning:" in r.stderr, f"fw spec check without --json says its warnings: {r.stderr}")
+r = run("scaffold", "--spec", "-", cwd=q, stdin=SPELT)
+text = (q / "algorithms" / "Spelt" / "Spelt.cpp").read_text() if r.returncode == 0 else ""
+check(r.returncode == 0 and '#include "types/add_srv.hpp"' in text and "(\"add\", proj::AddSrv)" in text and "(\"b\", int, latest)" in text and
+      "(\"o\", proj::Nope)" in text and "/outputs/1/type: warning:" in r.stderr, f"written as spelled, the service struct's header included: {r.stderr}")
+code, out = checked(spec("algorithm", "X", calls=[{"name": "c", "srv": T("proj/Thing")}]), q)
+check(code == 1 and out["problems"][0]["path"] == "/calls/0/srv/id" and "given by its C++" in out["problems"][0]["message"], f"a service's ID is a .srv's: {out}")
 r = run("spec", "check", cwd=p, stdin=spec("algorithm", "Q", inputs=[{"name": "a"}]))
 check(r.returncode == 0 and "it writes algorithms/Q/Q.cpp" in r.stdout, f"fw spec check without --json: {r.stdout}{r.stderr}")
 r = run("spec", "check", cwd=p, stdin=spec("algorithm", "Q", bad=1))

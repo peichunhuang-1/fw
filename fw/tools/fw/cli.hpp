@@ -149,6 +149,56 @@ struct ScaffoldTypes {
         needs(ros_packages, pkg);
         return pkg + "::srv::" + name;
     }
+    // A type a spec spells itself ({"cpp"}, block editor plan 1.6a): written as spelled. Its header is its ID's, or
+    // the one of this project's type with that C++ name; a service struct's is its Request's.
+    const std::pair<std::string, std::string>* own_by_cpp(std::string spelling) const {
+        if (spelling.rfind("::", 0) == 0) spelling = spelling.substr(2);
+        for (const auto& [id, row] : own) {
+            const std::string c = row.first.rfind("::", 0) == 0 ? row.first.substr(2) : row.first;
+            if (c == spelling || c == spelling + "::Request") return &row;
+        }
+        return nullptr;
+    }
+    std::string spelled(const std::string& id, const std::string& spelling) {
+        if (spelling.empty()) return cpp(id);
+        if (!id.empty()) cpp(id);  // its header
+        else if (const auto* row = own_by_cpp(spelling)) needs(includes, "#include \"" + row->second + "\"");
+        return spelling;
+    }
+    std::string srv_spelled(const std::string& id, const std::string& spelling) {
+        if (spelling.empty()) return srv(id);
+        if (!id.empty()) srv(id);
+        else if (const auto* row = own_by_cpp(spelling)) needs(includes, "#include \"" + row->second + "\"");
+        return spelling;
+    }
+    // Whether fw can name the type and include what declares it; a spec's type it cannot is a warning (BE12)
+    bool known(const std::string& id, const std::string& spelling, bool service = false) const {
+        ScaffoldTypes t = *this;
+        if (id.empty()) return own_by_cpp(spelling) != nullptr;
+        const std::string c = service ? t.srv(id) : t.cpp(id);
+        return !c.empty() && c.rfind("TODO_", 0) != 0;
+    }
+    // A type's ID from a spec's C++ spelling, as fw spec show finds one (spec §0.2): fw's own names, a .msg's, this
+    // project's types; empty when there is none
+    std::string id_of(std::string spelling) const {
+        if (spelling.rfind("::", 0) == 0) spelling = spelling.substr(2);
+        static const std::vector<std::pair<std::string, std::string>> builtin = {
+            {"bool", "fw/bool"}, {"int", "fw/int32"}, {"std::int32_t", "fw/int32"}, {"std::int64_t", "fw/int64"},
+            {"float", "fw/float32"}, {"double", "fw/float64"}, {"std::string", "fw/string"}, {"fw::File", "fw/File"}};
+        for (const auto& [c, id] : builtin)
+            if (c == spelling) return id;
+        const auto a = spelling.find("::"), b = a == std::string::npos ? a : spelling.find("::", a + 2);
+        if (b != std::string::npos && spelling.find("::", b + 2) == std::string::npos) {
+            const std::string pkg = spelling.substr(0, a), mid = spelling.substr(a + 2, b - a - 2), name = spelling.substr(b + 2);
+            if ((mid == "msg" || mid == "srv") && is_identifier(pkg) && is_identifier(name)) return pkg + "/" + mid + "/" + name;
+        }
+        if (spelling.rfind("fw::", 0) == 0)
+            for (const auto& group : fw_messages())
+                if (std::find(group.names.begin(), group.names.end(), spelling.substr(4)) != group.names.end()) return "fw/" + spelling.substr(4);
+        for (const auto& [id, row] : own)
+            if ((row.first.rfind("::", 0) == 0 ? row.first.substr(2) : row.first) == spelling) return id;
+        return {};
+    }
 };
 
 // types.cpp

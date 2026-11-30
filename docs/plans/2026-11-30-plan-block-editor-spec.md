@@ -2,7 +2,9 @@
 
 > 狀態：2026-11-30 定案。使用者確認了 §7 的全部 13 點，凍結為 `fw_spec` 1.0（BE2），之後的變更照 BE2 升版本。本文件是 [block 編輯器計畫](2026-11-30-plan-block-editor.md) 第一階段 1.1 的產出。
 >
-> 1.1（2026-11-30，計畫 1.4b，使用者確認）：輸入加上 `optional`（§1.2）。版本紀錄見 §8。
+> 1.1（2026-11-30，計畫 1.4b，使用者確認）：輸入加上 `optional`（§1.2）。
+>
+> 1.2（2026-11-30，計畫 1.6，使用者確認 1.6 的設計草案）：欄位型別可以寫成 `{id, cpp}`，欄位的值可以是 JSON 陣列（§0.4）。版本紀錄見 §8。
 >
 > 依據：
 > - `fw/include/fw/` 的註冊巨集與關鍵字（`FW_IS_*`）；
@@ -19,7 +21,7 @@
 ### 0.1 外層
 
 ```json
-{ "fw_spec": "1.1", "kind": "algorithm", "name": "Ekf", "file": "algorithms/Ekf/Ekf.cpp" }
+{ "fw_spec": "1.2", "kind": "algorithm", "name": "Ekf", "file": "algorithms/Ekf/Ekf.cpp" }
 ```
 
 | 欄位 | 意義 |
@@ -48,11 +50,18 @@
   都不成立時，只有 `cpp`。
 - FW_PARAMS 與 FW_HARDWARE 的 ID 就是 C++ 名稱，和 `fw types` 一致。
 
+計畫 1.6a 補充（`cpp` 寫得出來了）：
+- **標準形式**：check 和 show 給出同樣的寫法：fw 認得的型別一律給 `id`；只有檔案的寫法和 fw 寫出的不同時，才保留 `cpp`。所以 `{"cpp": "double"}` 讀成 `{"id": "fw/float64"}`。
+- **只給 `cpp`**：照原樣寫。include 由 `fw types` 以這個 C++ 名稱找出所在的標頭；專案自己的服務 struct（見 §1.4）用它的 `Request` 找。找不到時不加 include，`check` 給 warning（BE12）。
+- **只收 `id` 的地方**：ROS 服務的 `srv` 與 type 的 `wire`，因為 fw 要由 ID 判斷 `.srv`、`.msg`，並寫出它們的 C++。這兩處給了 `cpp` 是錯誤。
+- **warning**：fw 叫不出名字的 ID（寫成 `TODO_`），以及找不到標頭的 `cpp`。都只是 warning，檔案照寫（§3.3）。
+
 ### 0.3 數值
 
 - **字面值**：JSON 的數字、布林或字串。
 - **`{"cpp": "<原文>"}`**：讀出時遇到常數或運算式就用這種。`INIT` 的值一律是這種，因為它是一段 C++ 運算式，例如 `ekf_nav::EkfState{}`。
 - **時間**：ns 的整數，或 `{"cpp": ...}`。`MAX_WAIT` 另外可以寫 `"unbounded"`。產生程式時寫成 `std::chrono::<單位>(n)`，取能整除的最大單位。
+- **欄位的 list**（1.2）：欄位型別是 `T[]` 或 `T[N]` 時，`default` 與 `init` 可以寫成 JSON 陣列，例如 `[1, 0, 0]`，寫成 C++ 的 `{1.0, 0.0, 0.0}`。讀出時，每個值都是字面值的 `{...}` 會給成 JSON 陣列。埠的 `INIT` 不收陣列。
 
 ### 0.4 欄位的型別（FieldType）
 
@@ -69,6 +78,26 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 | `{"cpp": "..."}` | 照寫，例如 `fw::TiledMap<std::int64_t, Tile>` |
 
 `int32` 寫成 `int`、`float64` 寫成 `double`，是為了讓舊的 `--field x:int` 產生的檔案逐位元組不變（1.2 的驗證）。
+
+計畫 1.6a 補充（fw_spec 1.2，使用者確認）：
+- **`{id, cpp}`**：欄位型別也可以寫成物件，同埠的型別（§0.2）。`id` 是上表的寫法，`cpp` 是檔案的寫法，fw 寫檔時照 `cpp`。例如 ekf_nav 的 `double cov[9]` 讀成 `{"id": "float64[9]", "cpp": "double[9]"}`，寫回時仍是 C 陣列。只給 `cpp` 表示 fw_spec 沒有對應的寫法，例如 `long`、`fw::TiledMap<std::int64_t, Tile>`。
+- **其他數字**：寫成固定寬度的型別，例如 `uint8` 寫成 `std::uint8_t`；`float32` 寫成 `float`。
+- **疊起來**：後綴由左往右套，`float64[3][]` 是 `std::vector<std::array<double, 3>>`。C 陣列 `T x[A][B]` 是 A 個「B 個 T」，所以是 `T[B][A]`。
+- **值**：
+  - 照型別檢查：整數要在該寬度的範圍內（`int64` 的最小值除外，它在 C++ 沒有字面值）；`int32`、`float32`、`float64`、`bool`、`string` 的規則和旗標相同。
+  - 超過 `int64` 的 `uint64` 寫成帶 `u` 的字面值，讀出時是 `{cpp}`。
+  - 型別 ID 與只給 `cpp` 的欄位，值只能寫成 `{cpp}`。
+- **沒給值的成員**：數字寫 `= 0`、bool 寫 `= false`，N 個的陣列寫 `= {}`，其他不寫。
+- **各 kind 的限制**：
+  - params：數字、bool、string，以及它們的 list（可以疊）；巢狀 FW_PARAMS 是 1.6b。
+  - hardware：數字、bool、string，或一層數字的 list（框架的規則）。
+  - params 與 hardware 的欄位要有 `id`，因為 YAML 照型別讀。
+  - type 的欄位不限。
+- **show 的讀法**：
+  - 一行宣告多個成員（`double x = 0, y = 0;`）讀成多個欄位；fw 寫檔時一行一個。
+  - `{...}` 的初始值照讀。
+  - 只讀「本體全是成員宣告」的 struct（BE9）。
+  - 在另一個 struct 裡面的 struct（服務的 `Request`、`Response`）會說明原因，不當成 type 讀。
 
 ### 0.5 名稱與順序
 
@@ -154,6 +183,7 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 
 計畫 1.4c 補充（2026-11-30）：
 - `srv` 是 `.srv` 的 ID（`<套件>/srv/<名稱>`），C++ 寫成 `<套件>::srv::<名稱>`。專案自己定義的服務（帶 `Request`、`Response` 的 struct）在 type 的 `cpp` 能寫之後才產生（1.6）；`fw spec show` 讀到時只給 `cpp`。
+- 計畫 1.6a：專案自己的服務寫成 `{"cpp": "ekf_nav::AddSrv"}`，include 由它的 `Request` 在 `fw types` 裡的標頭決定。建立這種 struct 本身留到 2a（使用者 2026-11-30 決定：之後要能生成）。
 - `MAX_INFLIGHT` 沒寫時是 1，`TIMEOUT` 沒寫時是 1 s（`calls.md`）。fw 只寫 spec 有寫的。
 - 只有 class 能呼叫或提供服務：spec 有 `calls` 或 `serves` 而沒寫 `form` 時，form 是 class；寫明 `function` 是錯誤。
 
@@ -344,6 +374,22 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 - `default` 會同時寫進成員的初始值和 `DEFAULT(...)`（BE9）。
 - 欄位的型別照 §0.4，也可以是另一個 FW_PARAMS 結構（YAML 裡寫成巢狀的 map）。
 
+計畫 1.6b 的決定（2026-11-30，使用者確認 1.6 的設計草案）：
+- **RANGE**：
+  - `min` 與 `max` 要一起給，因為 `RANGE` 一定帶兩個值；兩者都必須是數字，且 `min ≤ max`。
+  - 只能用在數字或數字的 list 上，這是框架的規則。
+  - 有 `default` 時，它要落在範圍內。
+  - 檔案裡的 `RANGE` 不是字面值時，show 會說明原因。
+- **GROUP**：
+  - 欄位用 `group` 指定所屬的群組，`groups` 給群組的選項。
+  - 有欄位用到、但沒列在 `groups` 裡的群組，選項用預設值（`persist: ask`、不立即套用）。
+  - `check` 輸出時一律把每個群組列出來；列了卻沒有欄位的群組是錯誤。
+- **順序**：同一群組的欄位排在一起，位置在該群組第一個欄位處。struct 成員與 FW_PARAMS 都照這個順序寫，`check` 給出的 spec 也照這個順序，和 handler 一樣由 fw 定出標準順序。
+- **KEY**：每個欄位在 YAML 裡的鍵（有 `key` 就用 `key`，否則用名稱）不能重複。標準答案 3 依 YAML 的鍵和 manifest 比對。
+- **巢狀 FW_PARAMS**：欄位型別是它的 C++ 名稱；它的 `default` 只能寫成 `{cpp}`，也不能有 `RANGE`；它自己的 GROUP 不生效（框架的規則）。
+- **unit**：params 的 `unit` 可以是任意一行文字，因為框架不檢查；hardware 的照 `fw/units.hpp`。
+- **DESC**：一行文字，寫進 C++ 字串時加上跳脫。
+
 ### 2.2 hardware
 
 和 params 的寫法相同，差別如下：
@@ -381,6 +427,20 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 
 修改既有的 type（2b）只限「本體全是成員宣告」的 struct（BE9）。
 
+計畫 1.6c 的決定（2026-11-30，使用者確認 1.6 的設計草案）：
+- **view**：
+  - `{msg, fn}` 兩者都必填，和 `wire` 不能同時給（兩者都是 `FW_REGISTER_TYPE` 的第三個參數）。
+  - `msg` 是 `.msg` 的 ID，可以是專案自己的；這時需要 rosidl，寫在 `build` 裡。
+  - `fn` 的標準寫法是 `ns::fn`；只給 `fn` 時由 fw 補上 namespace。
+  - fw 在標頭宣告 `void fn(const T&, Msg&);`，並在 `types/<name>.cpp` 寫出它的空殼。
+- **store**：fw 在標頭宣告 `fw_save`、`fw_load`，空殼寫在 `types/<name>.cpp`；有 view 時兩者寫在同一個 `.cpp`，`derived.writes` 列出兩個檔。
+- **cow**：
+  - 在 namespace 之後寫 `FW_COW_TYPE`，依序列出每個欄位。
+  - `string` 與 `T[]` 欄位直接拒絕，因為框架的 `static_assert` 也會拒絕；型別 ID 與 `{cpp}` 欄位交給建置去檢查。
+  - 至少要有一個欄位。
+- **tile**：`checked` 在 namespace 內寫 `FW_TILE_TYPE`，列出每個欄位；`unchecked` 寫 `FW_TILE_UNCHECKED`。欄位的檢查交給建置。
+- **show** 讀 `FW_COW_TYPE`、`FW_TILE_*`、`VIEW`，以及標頭裡 `fw_save`、`fw_load` 的宣告。`FW_COW_TYPE` 沒有依序列出全部成員時說明原因。1.6c 之前，有 `fw_save` 或 `fw_load` 的 type 會說明原因，不會讀成沒有 store 的 type。
+
 ### 2.4 enum、msg、file validator
 
 ```json
@@ -388,6 +448,12 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 ```
 
 這會寫出 `enum class Mode { AUTO, MANUAL };` 與 `FW_ENUM`。
+
+計畫 1.6c 的決定（enum）：
+- `values` 只有名稱：C++ 識別字、不重複、1 到 24 個。
+- 檔案是 `types/<name>.hpp`：namespace 內的 `enum class`，加上全域的 `FW_ENUM`；ID 是 `<套件>/<Name>`。
+- show 遇到明寫數值（`A = 3`）或指定底層型別（`: std::uint8_t`）的 enum 會說明原因，因為 spec 沒有地方放這兩項。
+- FW_ENUM 列的名稱必須和 enum 的成員依序一致。
 
 ```json
 { "fw_spec": "1.0", "kind": "msg", "name": "EkfStatus",
@@ -398,6 +464,17 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 - msg 的欄位型別照 `.msg` 的寫法，包括 `geometry_msgs/Pose`、`float64[]`、`float64[3]`、`string<=10`。
 - 會寫出 `msg/<Name>.msg`。和 D6 一樣，必要時補上 `CMakeLists.txt` 的 `rosidl_generate_interfaces` 與 `package.xml`。
 - 套件就是專案自己的套件。
+
+計畫 1.6d 的決定：
+- **欄位型別**：基本型別；`string<=N`；`T[]`、`T[N]`、`T[<=N]`；別的套件寫成 `pkg/Name`，同一個套件只寫 `Name`。
+- **常數**：`{name, type, value}`，寫成 `int32 MODE_AUTO=0`。
+- **名稱規則**照 rosidl，在 `check` 就擋下來：msg 的名稱是 `^[A-Z][A-Za-z0-9]*$`；欄位是小寫字母開頭，只有小寫字母、數字與 `_`，不能有連續兩個 `_`，也不能以 `_` 結尾；常數全大寫。
+- **預設值**：`.msg` 欄位的預設值（`float64 x 1.0`）不做，show 遇到時說明原因。
+- **建置設定**照 ekf_nav 的寫法補上：
+  - `CMakeLists.txt`：`find_package(rosidl_default_generators REQUIRED)`、`rosidl_generate_interfaces(${PROJECT_NAME} msg/<Name>.msg [DEPENDENCIES ...])`、`rosidl_get_typesupport_target(own_msgs_target ${PROJECT_NAME} rosidl_typesupport_cpp)`，並在 `fw_add_blocks` 的 `LIBRARIES` 加上 `${own_msgs_target}`。
+  - `package.xml`：`buildtool_depend rosidl_default_generators`、`exec_depend rosidl_default_runtime`、`member_of_group rosidl_interface_packages`，用到的套件各加一個 `depend`。
+  - 已經有 `rosidl_generate_interfaces` 時，只把檔案與 DEPENDENCIES 加進去；不是 fw 認得的寫法時不改，並說明原因。
+- **驗證**：實際建置一次（`fw new` 的專案、一個 msg 與用到它的 block），記在驗證資料夾；常駐的建置測試放在 1.8 的差異測試。
 
 ```json
 { "fw_spec": "1.0", "kind": "file_validator", "name": "sqlite", "function": "sqlite_ok" }
@@ -447,6 +524,8 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 ```
 
 - `severity` 有三種：`error`、`warning`、`note`。BE12 的「型別不認得」屬於 `warning`。
+  - 計畫 1.6a 起，fw 叫不出名字的型別 ID、找不到標頭的 `cpp` 都給 `warning`。有 warning 時仍然寫檔，exit 0。
+  - `problems` 先列第一個 error（若有），再列各個 warning；沒有 `--json` 時，warning 印在 stderr。
 - `signatures` 是 fw 寫出的每個函式與成員函式，與寫進檔案的文字相同。
 - `matrix` 是每個 handler 對每個埠「可以勾的格」。編輯器照它畫，自己不判斷（BE6）。
   - 每格是這幾個字的清單：`trigger`（它自己的觸發埠）、`uses`、`optional`（latest 輸入可以寫成 `fw::Optional`）、`emits`。
@@ -632,3 +711,4 @@ fs plugin 的生命週期回呼（`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVAT
 |---|---|---|
 | 1.0 | 2026-11-30 | 凍結（§7） |
 | 1.1 | 2026-11-30 | 輸入加上 `optional`（§1.2）：function 形式與 `operator()` 的 latest 輸入寫成 `fw::Optional<const T&>`。計畫 1.4b 讀 ekf_nav 的 SpeedPid 時發現 1.0 寫不出來，使用者確認後加上。新增選填欄位，照 BE2 升次版本 |
+| 1.2 | 2026-11-30 | 欄位型別可以寫成 `{id, cpp}`，保留檔案的寫法（§0.4），例如 ekf_nav 的 C 陣列 `double cov[9]`；欄位的 `default`、`init` 可以是 JSON 陣列（§0.3）。計畫 1.6 的設計草案提出，使用者確認。新增寫法，照 BE2 升次版本 |

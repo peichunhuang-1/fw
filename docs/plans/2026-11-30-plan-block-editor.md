@@ -230,6 +230,8 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
 
 1.5 也拆成三步，各自提交（2026-11-30）：1.5a ROS 邊界五種與 mcap driver；1.5b fs plugin，含 COALESCE、GUARANTEED；1.5c file validator。
 
+1.6 拆成四步，各自提交（2026-11-30，使用者確認設計，見 spec 文件 §0.4、§2 的「計畫 1.6」補充）：1.6a 欄位型別，以及埠的型別只給 `cpp`；1.6b params 與 hardware 的選項；1.6c type 的選項與 enum；1.6d msg 與 rosidl。
+
 1.4「現有 kind 缺少的部分」：
 - 子句：
   - `CALLS`、`SERVES`，各含 reply / serve handler；
@@ -260,6 +262,7 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
   - 一張欄位表。
   - pin 的型別選「新型別…」時打開；存檔後，pin 直接帶入這個型別。
   - 如果是 params，接著可以由預設值建立 config 檔（D2）。
+  - 專案自己的服務 struct（帶巢狀 `Request`、`Response`）也要能新建（2026-11-30 使用者決定）。1.6 只讓 block 用 `{"cpp": ...}` 引用它；2a 開始時先在 spec 加上它的 kind，並讓 `fw scaffold --spec` 寫得出來，再接到型別編輯器（BE4：同一個產生器）。
 - **入口與問答**：照 BE15 遷移，e2e 證明後刪除問答。
 - **教學**：
   - 用到 New block 的步驟要重寫，中英文共 18 頁。
@@ -565,3 +568,44 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
       - 預設的函式名稱改掉。
     - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
     - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。
+- 2026-11-30，1.6 的設計：先擬草案給使用者確認（照 §0.5），使用者同意。內容併入 spec 文件（§0.2–§0.4、§2、§3.3、§8），草案檔隨後刪除。
+  - Q1：欄位型別保留檔案的寫法，寫成 `{id, cpp}`，`fw_spec` 升 1.2。
+  - Q2：專案自己的服務 struct，1.6 只讓 block 以 `{"cpp": ...}` 引用；生成這種 struct 記在 2a 的型別編輯器（使用者：之後要能生成）。
+  - 1.6 拆成四步：1.6a 欄位型別；1.6b params 與 hardware 的選項；1.6c type 的選項與 enum；1.6d msg 與 rosidl。
+- 2026-11-30，1.6a 完成：欄位型別與型別的寫法，產生與 show 一起做。`fw_spec` 升 1.2。
+  - **欄位**：
+    - §0.4 的全部寫法：各種寬度的數字、`T[]`、`T[N]`（可以疊）、型別 ID（`.msg`、專案的 type、FW_PARAMS）。
+    - `{id, cpp}` 保留檔案的寫法，例如 C 陣列 `double cov[9]`；只給 `cpp` 表示 fw_spec 沒有對應的寫法。
+    - `default`、`init` 可以是 JSON 陣列，也可以是 `{cpp}`；整數照寬度檢查範圍。
+    - 需要的標準標頭（`<array>`、`<cstdint>`、`<vector>`）與型別的標頭都會加上；`.msg` 型別的套件會補進建置檔。
+  - **埠的型別**：`{cpp}` 與 `{id, cpp}` 照原樣寫。
+    - 專案自己的服務 struct 寫成 `{"cpp": ...}`，include 由它的 `Request` 找。
+    - ROS 服務的 `srv` 與 type 的 `wire` 只收 `id`。
+  - **標準形式**：check 與 show 給出同樣的寫法。fw 認得的型別一律給 `id`；`cpp` 只在檔案的寫法和 fw 的不同時保留。
+  - **warning（BE12）**：fw 叫不出名字的型別 ID，以及找不到標頭的 `cpp`。檔案照寫，`check` 的 `problems` 列出 `severity: warning`。
+  - **show**：
+    - 讀 C 陣列、一行多個成員、`{...}` 初始值。
+    - `DEFAULT(...)` 的參數全部讀進來：`DEFAULT({1.0, 2.0})` 的逗號只有小括號能分組。這是寫測試時發現的。
+    - 在另一個 struct 裡的 struct（服務的 `Request`、`Response`）會說明原因，並指向 2a。
+    - 有 `fw_save`、`fw_load` 的 type 等 1.6c 才讀，不會讀成沒有 store 的 type。
+    - 讀不懂的原因改為指向 1.6b、1.6c、1.6d。
+  - **驗證**：
+    - 標準答案 2 增加 4 個 spec：
+      - 一個欄位齊全的 type：各寬度的數字、各種 list、兩種 C 陣列、只有 C++ 的欄位、`.msg` 與專案型別、FW_PARAMS；
+      - 一個各型別帶預設值的 params；
+      - 一個帶數字 list 的 hardware；
+      - 一個用寫法指定埠型別、並呼叫專案服務 struct 的 algorithm。
+      - 寫出的檔都實際編譯過。
+    - 標準答案 3 加上 params 與 hardware：每個欄位的 YAML 鍵與型別都和 manifest 比對（sample_ros_pkg 的 2 個）。
+    - ekf_nav 重新建置後對照：28 個 block、9 個 struct 相符，0 個問題。新讀得懂的有 EkfState、MotorCommand、KeyPose、LoopProblem、LoopResult、Scan。剩下 12 項都屬於之後的步驟：RANGE 7、DESC 1、COW 1、store 1、msg 2。
+    - `fw_spec`：增加 25 條讀取案例，取代 2 條「還寫不出來」的舊案例；正向案例涵蓋欄位的標準形式、list 的值、埠的寫法、服務 struct、warning。
+    - 故意改壞七處，測試都失敗：
+      - C 陣列寫成 `double[9] c`；
+      - C 陣列的維度順序反了；
+      - 和 fw 寫法相同的 `cpp` 沒有拿掉；
+      - show 沒看到 `fw_save`；
+      - `int8` 收不下 -128；
+      - 不給 warning；
+      - list 的值不給成 JSON 陣列。
+    - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
+    - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。第一次跑時 `threads` 失敗一次（執行期的時間檢查，和 fw 指令無關）；單獨重跑 5 次都通過，整個閘門重跑也通過。

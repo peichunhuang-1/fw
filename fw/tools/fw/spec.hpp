@@ -1,4 +1,4 @@
-// fw_spec 1.1 (block editor plan, docs/plans/2026-11-30-plan-block-editor-spec.md): what fw scaffold makes, read
+// fw_spec 1.2 (block editor plan, docs/plans/2026-11-30-plan-block-editor-spec.md): what fw scaffold makes, read
 // from its flags or from a spec into one request, which one generator writes from (BE4). What this fw cannot write
 // yet is refused when the spec is read, never dropped (BE2).
 #pragma once
@@ -12,6 +12,7 @@ namespace fw_cli {
 // write; empty when it was not given. path: where a spec has it (a JSON pointer), empty from flags.
 struct ScaffoldPort {
     std::string name, type;
+    std::string cpp;  // a spec's spelling of the type ({"cpp"}), written as it is; empty: fw's (block editor plan 1.6a)
     std::string role;
     std::string path;
     // Its options, written in its tuple as given (block editor plan 1.4): QUEUE(n, policy), MAX_WAIT(t) (a std::chrono
@@ -37,6 +38,7 @@ inline ScaffoldPort scaffold_port(std::string name, std::string type, std::strin
 // type ID, a .srv's (<package>/srv/<Name>); max_inflight and timeout (a call's): as written, empty when not given
 struct CallPort {
     std::string name, srv;
+    std::string srv_cpp;  // a spec's spelling of it: a service struct of the project's own has no ID (1.6a)
     std::string max_inflight, timeout;
     std::string path;
 };
@@ -86,8 +88,9 @@ struct ViewHandler {
     std::string path;
 };
 struct ViewField {
-    std::string name, type;  // type as fw_spec writes it: bool, int32, float64, string
-    std::string value;       // the default (params) or first value (type): a C++ literal; empty: none
+    std::string name;
+    ViewType type;      // id: a FieldType (spec §0.4: int32, float64[9], ekf_nav/Pose); cpp: the file's spelling (fw_spec 1.2)
+    std::string value;  // the default (params) or first value (type): a C++ initializer; empty: none
     std::string unit;
 };
 struct ViewCall {
@@ -124,7 +127,7 @@ struct BlockRequest {
     std::vector<CallPort> calls, serves;  // a spec's (block editor plan 1.4c)
     std::string srv, srv_path, on_error;  // a ROS service's .srv, and ROS_SERVICE_IN's function for a call that fails (1.5a)
     // A filesystem plugin's PREFIX, ONE_INSTANCE and PARAMS(T) (1.5b); its inputs are its write ports
-    std::string prefix, prefix_path, plugin_params, plugin_params_path;
+    std::string prefix, prefix_path, plugin_params, plugin_params_cpp, plugin_params_path;
     bool one_instance = false;
     SpecOptions options;
     std::string options_path;
@@ -142,9 +145,11 @@ struct BlockRequest {
 
 // A struct (params, type, hardware), from fw scaffold's flags or from a spec
 struct StructField {
-    std::string name, type;  // type as the flags name it: bool, int, double or string
-    std::string value;       // its default (params) or first value (type) as a C++ literal; empty: none
-    std::string unit;        // hardware: a number's unit
+    std::string name;
+    std::string type;   // a FieldType (spec §0.4): int32, float64[9], ekf_nav/Pose; the flags give bool, int32, float64, string
+    std::string cpp;    // a spec's spelling of it (fw_spec 1.2), written as it is: double[9] (a C array); empty: fw's
+    std::string value;  // its default (params) or first value (type) as a C++ initializer; empty: none
+    std::string unit;   // hardware: a number's unit
     std::string path;
 };
 struct StructRequest {
@@ -166,7 +171,28 @@ struct SpecResult {
     std::string forced_by;              // why it is a class, when a rule makes it one
     // Each function or member function fw writes: its name and its signature as written (block editor plan 1.4b)
     std::vector<std::pair<std::string, std::string>> signatures;
+    // What may not build (BE12, block editor plan 1.6a): a type fw cannot name or find the header of. Where, and why.
+    std::vector<std::pair<std::string, std::string>> warnings;
 };
+
+// A FieldType (spec §0.4): bool, string, int8..int64, uint8..uint64, float32, float64, a type ID; then [] (a list) or
+// [N] (N of them), applied left to right: float64[3][] is a list of 3 float64s (block editor plan 1.6a)
+struct FieldShape {
+    std::string base;
+    std::vector<std::string> dims;  // "" for [], "N" for [N]
+    bool number() const;            // the base is a number
+    bool scalar() const;            // the base is a number, bool or string
+};
+bool field_shape(const std::string& type, FieldShape& out, std::string& why);
+// Its C++ as fw writes it: int, std::vector<std::array<double, 3>>; a type ID through types (its header, its package)
+std::string field_cpp(const FieldShape& f, ScaffoldTypes& types);
+// A member's declaration: double cov[9] for a C array's spelling (double[9]), else <cpp> <name>
+std::string member_declaration(const std::string& cpp, const std::string& name);
+// The FieldType of a C++ spelling, as fw spec show and check read one: int -> int32, std::vector<float> -> float32[],
+// double[9] -> float64[9]; a type through id_of; empty when it has none (long, std::size_t: only C++)
+std::string field_type_of(const std::string& spelling, const std::function<std::string(const std::string&)>& id_of);
+// The first value fw gives a member that has none: 0, false, {} for N of them; none for the rest
+std::string zero_value(const StructField& f);
 
 // printf into a string
 std::string fmt(const char* format, ...) __attribute__((format(printf, 1, 2)));

@@ -49,6 +49,9 @@ std::string field_literal(const std::string& type, const std::string& v, std::st
     return {};
 }
 
+// A --field's type as fw_spec names it (spec §0.4): int is int32, double float64
+std::string flag_field_type(const std::string& t) { return t == "int" ? "int32" : t == "double" ? "float64" : t; }
+
 int scaffold_struct(int argc, char** argv) {
     StructRequest r;
     std::string &name = r.name, &kind = r.kind, &root = r.root, &to = r.to;
@@ -70,7 +73,8 @@ int scaffold_struct(int argc, char** argv) {
             // FW_HARDWARE's, fw/params.hpp)
             const std::string v = argv[++i];
             const auto colon = v.find(':');
-            StructField f{v.substr(0, colon), "", "", "", ""};
+            StructField f;
+            f.name = v.substr(0, colon);
             if (colon != std::string::npos) {
                 const std::string rest = v.substr(colon + 1);
                 const auto second = rest.find(':');
@@ -110,12 +114,15 @@ int scaffold_struct(int argc, char** argv) {
                 std::fprintf(stderr, "fw scaffold: field '%s' is given twice\n", f.name.c_str());
                 return 1;
             }
+            f.type = flag_field_type(f.type);
             fields.push_back(std::move(f));
         } else if (a == "--field" && i + 1 < argc) {
             // <name>:<type>[=<default>]: the default is everything after the first '='
             const std::string v = argv[++i];
             const auto colon = v.find(':'), eq = v.find('=', colon == std::string::npos ? 0 : colon);
-            StructField f{v.substr(0, colon), colon == std::string::npos ? "" : v.substr(colon + 1, eq == std::string::npos ? eq : eq - colon - 1), "", "", ""};
+            StructField f;
+            f.name = v.substr(0, colon);
+            f.type = colon == std::string::npos ? "" : v.substr(colon + 1, eq == std::string::npos ? eq : eq - colon - 1);
             if (!is_identifier(f.name)) {
                 std::fprintf(stderr, "fw scaffold: '%s' cannot be a field's name: letters, digits and _, not starting with a digit\n", f.name.c_str());
                 return 1;
@@ -137,6 +144,7 @@ int scaffold_struct(int argc, char** argv) {
                     return 1;
                 }
             }
+            f.type = flag_field_type(f.type);
             fields.push_back(std::move(f));
         } else if (!a.empty() && a[0] != '-' && name.empty()) {
             name = a;
@@ -216,7 +224,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     const std::string& name = r.name;
     const std::string& kind = r.kind;
     if (kind == "file_validator") return scaffold_validator(r, write, out, fail);
-    const std::vector<StructField>& fields = r.fields;
+    std::vector<StructField>& fields = r.fields;
     const bool params = kind == "params", hardware = kind == "hardware";
     if (params && !r.to.empty())
         return fail(r.to_path, "--to is a type's (--kind type): parameters do not cross as a message", "");
@@ -241,10 +249,13 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     if (!r.id.empty() && r.id != id)
         return fail("/id", "", fmt("a type of this package has the ID %s; another is not written by this fw yet", id.c_str()));
     std::vector<std::string> unread;
-    for (const auto& t : collect_types(root, unread))
+    ScaffoldTypes types;  // the fields' types: this project's are included by their header (block editor plan 1.6a)
+    for (const auto& t : collect_types(root, unread)) {
         if (t.id == id || t.cpp == cpp)
             return fail("/name", fmt("there is a %s already%s; nothing was written", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()),
                         fmt("there is a %s already%s", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()));
+        if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) types.own[t.id] = {t.cpp, t.header};
+    }
     const fs::path rel = fs::path(params || hardware ? "params" : "types") / (message_header(name) + ".hpp");
     const fs::path file = fs::path(root) / rel;
     out.file = rel.string();
@@ -253,24 +264,50 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     std::error_code ec;
     if (fs::exists(file, ec))
         return fail("/name", fmt("%s exists; nothing was written", file.string().c_str()), fmt("%s exists", out.file.c_str()));
-    const bool strings = std::any_of(fields.begin(), fields.end(), [](const StructField& f) { return f.type == "string"; });
+    // Each member's C++: fw's for its FieldType, or the spec's spelling of it, as fw spec show gives it: a FieldType
+    // wherever there is one, the spelling only where it is not fw's (fw_spec 1.2)
+    std::vector<std::string> decls;
+    for (auto& f : fields) {
+        if (!f.cpp.empty() && f.type.empty()) f.type = field_type_of(f.cpp, [&](const std::string& c) { return types.id_of(c); });
+        FieldShape shape;
+        std::string why;
+        const bool shaped = !f.type.empty() && field_shape(f.type, shape, why);
+        ScaffoldTypes scratch = types;
+        if (shaped && !f.cpp.empty() && field_cpp(shape, scratch) == f.cpp) f.cpp.clear();
+        const std::string c = shaped ? field_cpp(shape, types) : types.spelled("", f.cpp);
+        if (r.from_spec && shaped && c.find("TODO_") != std::string::npos)
+            out.warnings.push_back({f.path + "/type", fmt("fw cannot name %s (fw types does not list it): it is written as TODO_, which does not build",
+                                                          shape.base.c_str())});
+        decls.push_back(member_declaration(f.cpp.empty() ? c : f.cpp, f.name));
+    }
+    // The standard headers its members use
+    std::string std_includes;
+    for (const auto& [word, header] : std::vector<std::pair<const char*, const char*>>{
+             {"std::array<", "array"}, {"std::int", "cstdint"}, {"std::uint", "cstdint"}, {"std::string", "string"}, {"std::vector<", "vector"}}) {
+        const std::string line = "#include <" + std::string(header) + ">\n";
+        if (std::any_of(decls.begin(), decls.end(), [&](const std::string& d) { return d.find(word) != std::string::npos; }) &&
+            std_includes.find(line) == std::string::npos)
+            std_includes += line;
+    }
     std::string text = "#pragma once\n// " + name + ": written by fw scaffold." +
                        (hardware ? "\n// What it needs of the robot's hardware, in its own names and units. Its values are the robot's\n"
                                    "// (robot.yaml hardware:, robot://<robot>/hardware), never this project's, so FW_HARDWARE has no DEFAULT.\n"
                                    "// DESC(\"text\") is added to its fields by hand (fw/params.hpp).\n"
                         : params ? " RANGE(lo, hi), DESC(\"text\") and GROUP are added to its FW_PARAMS by hand (fw/params.hpp).\n"
                                  : " It is a port's or a resource's type as " + id + ".\n") +
-                       "\n" + (strings ? "#include <string>\n\n" : "") + (msg ? adapter_includes(*msg) + "\n" : "") +
-                       "#include \"fw/fw.hpp\"\n\nnamespace " + pkg + " {\n\nstruct " + name + " {\n";
+                       "\n" + (std_includes.empty() ? "" : std_includes + "\n") + (msg ? adapter_includes(*msg) + "\n" : "") +
+                       "#include \"fw/fw.hpp\"\n";
+    for (const auto& i : types.includes) text += i + "\n";
+    text += "\nnamespace " + pkg + " {\n\nstruct " + name + " {\n";
     std::vector<std::string> members;
     std::string declared;
-    for (const auto& f : fields) {
-        const std::string zero = f.type == "bool" ? " = false" : f.type == "string" ? "" : " = 0";
-        text += "    " + (f.type == "string" ? std::string("std::string") : f.type) + " " + f.name +
-                (f.value.empty() ? zero : " = " + f.value) + ";" +
+    for (std::size_t k = 0; k < fields.size(); ++k) {
+        const auto& f = fields[k];
+        const std::string zero = zero_value(f);
+        text += "    " + decls[k] + (!f.value.empty() ? " = " + f.value : zero.empty() ? "" : " = " + zero) + ";" +
                 (params && f.value.empty() ? "  // no DEFAULT: the file must give it" : "") +
                 (f.unit.empty() ? "" : "  // " + f.unit) + "\n";
-        members.push_back((f.type == "string" ? std::string("std::string") : f.type) + " " + f.name + ";");
+        members.push_back(decls[k] + ";");
         declared += ",\n          FIELD(" + f.name + (f.value.empty() ? "" : ", DEFAULT(" + f.value + ")") +
                     (f.unit.empty() ? "" : ", UNIT(\"" + f.unit + "\")") + ")";
     }
@@ -280,8 +317,10 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     text += hardware ? "FW_HARDWARE(" + cpp + declared + ")\n"
             : params ? "FW_PARAMS(" + cpp + declared + ")\n"
                      : "FW_REGISTER_TYPE(" + cpp + ", \"" + id + "\"" + (msg ? ", " + msg->cpp() : std::string()) + ")\n";
-    if (msg) out.packages.push_back(msg->pkg);
+    out.packages = types.ros_packages;
+    if (msg && std::find(out.packages.begin(), out.packages.end(), msg->pkg) == out.packages.end()) out.packages.push_back(msg->pkg);
     if (!write) return 0;
+    for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
     fs::create_directories(file.parent_path(), ec);
     std::ofstream f(file, std::ios::binary);
     f << text;
@@ -293,6 +332,12 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     std::printf("fw scaffold: its type is %s%s\n", id.c_str(), msg ? (", crossing as " + msg->id()).c_str()
                                                        : hardware ? "; an input of it takes robot://<robot>/hardware only" : "");
     if (msg) adapter_build_needs(root, *msg);
+    // The packages its fields' types come from (a .msg's, block editor plan 1.6a), as a block's
+    if (!types.ros_packages.empty()) {
+        const BuildNeeds needs = add_build_needs(root, types);
+        for (const auto& a : needs.added) std::printf("fw scaffold: %s\n", a.c_str());
+        for (const auto& l : needs.left) std::printf("fw scaffold: %s\n", l.c_str());
+    }
     return 0;
 }
 }  // namespace fw_cli

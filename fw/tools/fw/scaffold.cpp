@@ -166,15 +166,15 @@ struct Ports {
         return p ? *p : *find(r.emergencies, name);
     }
     std::string input_param(const ScaffoldPort& i, bool optional) {
-        const std::string t = types.cpp(i.type);
+        const std::string t = types.spelled(i.type, i.cpp);
         return optional ? "fw::Optional<const " + t + "&> " + i.name : "const " + t + "& " + i.name;
     }
     std::vector<std::string> uses(const ViewHandler& h) {
         std::vector<std::string> out;
         for (const auto& u : h.uses) {
             if (find_call(r.calls, u.port)) continue;  // a call port is a permission, not a parameter (§4.1)
-            if (const auto* x = find(r.resources, u.port)) out.push_back(resource_param(*x, types.cpp(x->type)));
-            else if (const auto* io = find(r.inouts, u.port)) out.push_back("fw::InOut<" + types.cpp(io->type) + ">& " + io->name);
+            if (const auto* x = find(r.resources, u.port)) out.push_back(resource_param(*x, types.spelled(x->type, x->cpp)));
+            else if (const auto* io = find(r.inouts, u.port)) out.push_back("fw::InOut<" + types.spelled(io->type, io->cpp) + ">& " + io->name);
             else if (const auto* in = find(r.inputs, u.port)) out.push_back(input_param(*in, u.optional));
         }
         return out;
@@ -182,7 +182,7 @@ struct Ports {
     std::vector<std::string> emits(const std::vector<std::string>& names, bool plain) {
         std::vector<std::string> out;
         for (const auto& n : names) {
-            const std::string t = types.cpp(find(r.outputs, n)->type);
+            const std::string t = types.spelled(find(r.outputs, n)->type, find(r.outputs, n)->cpp);
             out.push_back(plain ? t + "& " + n : "fw::Optional<" + t + ">& " + n);
         }
         return out;
@@ -211,7 +211,7 @@ struct Ports {
     void service(const ViewHandler& h, std::string& body, std::vector<std::string>& clauses) {
         const bool reply = h.kind == "reply";
         const CallPort& c = *find_call(reply ? r.calls : r.serves, reply ? h.call : h.serve);
-        const std::string srv = types.srv(c.srv);
+        const std::string srv = types.srv_spelled(c.srv, c.srv_cpp);
         std::string tuple = "(\"" + c.name + "\", " + srv;
         if (!c.max_inflight.empty()) tuple += ", MAX_INFLIGHT(" + c.max_inflight + ")";
         if (!c.timeout.empty()) tuple += ", TIMEOUT(" + c.timeout + ")";
@@ -250,15 +250,15 @@ std::string scaffold_text(const BlockRequest& r, bool driver, const std::string&
     const auto& outputs = r.outputs;
     const auto& resources = r.resources;
     std::vector<std::string> clauses, outs;
-    for (const auto& i : inputs) types.cpp(i.type);  // the headers in the order of the ports, inputs first
-    for (const auto& o : outputs) outs.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + port_options(o) + ")");
+    for (const auto& i : inputs) types.spelled(i.type, i.cpp);  // the headers in the order of the ports, inputs first
+    for (const auto& o : outputs) outs.push_back("(\"" + o.name + "\", " + types.spelled(o.type, o.cpp) + port_options(o) + ")");
     std::string body;
     bool chrono = driver || !period.empty() || any_chrono(r);
     Ports ports{r, types, result.signatures};
     if (driver) {
-        if (!inputs.empty()) clauses.push_back("PARAMS(" + types.cpp(inputs[0].type) + ")");
+        if (!inputs.empty()) clauses.push_back("PARAMS(" + types.spelled(inputs[0].type, inputs[0].cpp) + ")");
         clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
-        std::string params = inputs.empty() ? "" : "    // Its parameters: ctx.params<" + types.cpp(inputs[0].type) + ">()\n";
+        std::string params = inputs.empty() ? "" : "    // Its parameters: ctx.params<" + types.spelled(inputs[0].type, inputs[0].cpp) + ">()\n";
         std::string send;
         for (const auto& o : outputs) send += "    // ctx.emit(\"" + o.name + "\", value, stamp);\n";
         body = ports.signature("void", name, {"fw::DriverContext& ctx"}) + " {\n" + params + send + "    while (ctx.sleep_period(" +
@@ -271,12 +271,12 @@ std::string scaffold_text(const BlockRequest& r, bool driver, const std::string&
         // handler.
         std::vector<std::string> ins, res;
         for (const auto& i : inputs) {
-            const std::string t = types.cpp(i.type);
+            const std::string t = types.spelled(i.type, i.cpp);
             if (i.role == "latest") ins.push_back("(\"" + i.name + "\", " + t + ", latest" + port_options(i) + ")");
         }
-        for (const auto& x : resources) res.push_back("(\"" + x.name + "\", " + types.cpp(x.type) + ", " + resource_use(x) + port_options(x) + ")");
+        for (const auto& x : resources) res.push_back("(\"" + x.name + "\", " + types.spelled(x.type, x.cpp) + ", " + resource_use(x) + port_options(x) + ")");
         for (const auto* list : {&r.calls, &r.serves})
-            for (const auto& c : *list) types.srv(c.srv);  // its headers after the ports'
+            for (const auto& c : *list) types.srv_spelled(c.srv, c.srv_cpp);  // its headers after the ports'
         if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
         if (!resources.empty()) clauses.push_back("RESOURCES(" + joined(res, ", ") + ")");
         if (!outputs.empty()) clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
@@ -289,7 +289,7 @@ std::string scaffold_text(const BlockRequest& r, bool driver, const std::string&
             std::string todo = "the handler's work";
             if (h.kind == "data") {
                 const ScaffoldPort& i = ports.input(h.triggers[0]);
-                const std::string t = types.cpp(i.type);
+                const std::string t = types.spelled(i.type, i.cpp);
                 first.push_back("const " + t + "& " + i.name);
                 clauses.push_back("ON((\"" + i.name + "\", " + t + ", trigger" + port_options(i) + "), " + fn + Ports::options(h, h.emits) + ")");
             } else if (h.kind == "sync" || h.kind == "sync_timeout") {
@@ -297,7 +297,7 @@ std::string scaffold_text(const BlockRequest& r, bool driver, const std::string&
                 for (const auto& s : h.triggers) {
                     const ScaffoldPort& i = ports.input(s);
                     first.push_back(ports.input_param(i, h.kind == "sync_timeout"));  // a port may have nothing (§4.3)
-                    group.push_back("(\"" + i.name + "\", " + types.cpp(i.type) + port_options(i) + ")");
+                    group.push_back("(\"" + i.name + "\", " + types.spelled(i.type, i.cpp) + port_options(i) + ")");
                 }
                 if (h.kind == "sync") {
                     clauses.push_back("ON_SYNC((" + joined(group, ", ") + "), " + fn + Ports::options(h, h.emits) + ")");
@@ -326,16 +326,16 @@ std::string scaffold_text(const BlockRequest& r, bool driver, const std::string&
             // a class each input not given its role triggers)
             const std::string role = !i.role.empty() ? i.role : (inputs.size() == 1 || r.call_operator) ? "trigger" : "TODO_trigger_or_latest";
             if (role != "latest") started = true;
-            const std::string t = types.cpp(i.type);
+            const std::string t = types.spelled(i.type, i.cpp);
             args.push_back(ports.input_param(i, i.optional));
             ins.push_back("(\"" + i.name + "\", " + t + ", " + role + port_options(i) + ")");
         }
         for (const auto& x : resources) {
-            const std::string t = types.cpp(x.type);
+            const std::string t = types.spelled(x.type, x.cpp);
             args.push_back(resource_param(x, t));
             res.push_back("(\"" + x.name + "\", " + t + ", " + resource_use(x) + port_options(x) + ")");
         }
-        for (const auto& o : outputs) args.push_back(types.cpp(o.type) + "& " + o.name);
+        for (const auto& o : outputs) args.push_back(types.spelled(o.type, o.cpp) + "& " + o.name);
         if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
         if (!started) clauses.push_back("PERIOD(" + (period.empty() ? std::string("TODO_period") : period + (r.period_catchup ? ", catchup" : "")) + ")");
         if (!resources.empty()) clauses.push_back("RESOURCES(" + joined(res, ", ") + ")");
@@ -371,16 +371,16 @@ std::string actuator_scaffold_text(const BlockRequest& r, const std::vector<std:
     Ports ports{r, types, result.signatures};
     std::vector<std::string> clauses, ins, res, outs, stop_emits;
     for (const auto& i : r.inputs) {
-        const std::string t = types.cpp(i.type);
+        const std::string t = types.spelled(i.type, i.cpp);
         if (i.role == "latest" || r.call_operator) ins.push_back("(\"" + i.name + "\", " + t + ", " + i.role + port_options(i) + ")");
     }
-    for (const auto& x : r.resources) res.push_back("(\"" + x.name + "\", " + types.cpp(x.type) + ", " + resource_use(x) + port_options(x) + ")");
+    for (const auto& x : r.resources) res.push_back("(\"" + x.name + "\", " + types.spelled(x.type, x.cpp) + ", " + resource_use(x) + port_options(x) + ")");
     for (const auto& o : r.outputs) {
-        outs.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + port_options(o) + ")");
+        outs.push_back("(\"" + o.name + "\", " + types.spelled(o.type, o.cpp) + port_options(o) + ")");
         if (o.role == "device") stop_emits.push_back(o.name);
     }
     for (const auto* list : {&r.calls, &r.serves})
-        for (const auto& c : *list) types.srv(c.srv);
+        for (const auto& c : *list) types.srv_spelled(c.srv, c.srv_cpp);
     if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
     if (!res.empty()) clauses.push_back("RESOURCES(" + joined(res, ", ") + ")");
     clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
@@ -394,9 +394,9 @@ std::string actuator_scaffold_text(const BlockRequest& r, const std::vector<std:
     if (r.call_operator) {  // its inputs, resources and outputs in their order (§4.4)
         std::vector<std::string> args, sent;
         for (const auto& i : r.inputs) args.push_back(ports.input_param(i, i.optional));
-        for (const auto& x : r.resources) args.push_back(resource_param(x, types.cpp(x.type)));
+        for (const auto& x : r.resources) args.push_back(resource_param(x, types.spelled(x.type, x.cpp)));
         for (const auto& o : r.outputs) {
-            args.push_back(types.cpp(o.type) + "& " + o.name);
+            args.push_back(types.spelled(o.type, o.cpp) + "& " + o.name);
             sent.push_back(o.name);
         }
         command(ports.signature("void", "operator()", args), sent);
@@ -405,12 +405,12 @@ std::string actuator_scaffold_text(const BlockRequest& r, const std::vector<std:
         const std::string fn = "&" + name + "::" + h.method;
         if (h.kind == "data") {
             const ScaffoldPort& c = ports.input(h.triggers[0]);
-            const std::string t = types.cpp(c.type);
+            const std::string t = types.spelled(c.type, c.cpp);
             command(ports.signature("void", h.method, ports.params({"const " + t + "& " + c.name}, h, h.emits, false)), h.emits);
             clauses.push_back("ON((\"" + c.name + "\", " + t + ", trigger" + port_options(c) + "), " + fn + Ports::options(h, h.emits) + ")");
         } else if (h.kind == "emergency") {
             const ScaffoldPort& e = ports.input(h.triggers[0]);
-            const std::string t = types.cpp(e.type);
+            const std::string t = types.spelled(e.type, e.cpp);
             body += "    " + ports.signature("bool", h.method, ports.params({"const " + t + "& " + e.name}, h, {}, false)) +
                     " {\n        // TODO: true stops it (SAFE_STOP(emergency)); commands wait for the next activate\n"
                     "        return false;\n    }\n";
@@ -451,10 +451,10 @@ std::string device_scaffold_text(const BlockRequest& r, const std::string& perio
     Ports ports{r, types, result.signatures};
     std::vector<std::string> clauses, ins, outs;
     for (const auto& i : r.inputs) {
-        const std::string t = types.cpp(i.type);
+        const std::string t = types.spelled(i.type, i.cpp);
         if (i.role == "latest") ins.push_back("(\"" + i.name + "\", " + t + ", latest" + port_options(i) + ")");
     }
-    for (const auto& o : r.outputs) outs.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + port_options(o) + ")");
+    for (const auto& o : r.outputs) outs.push_back("(\"" + o.name + "\", " + types.spelled(o.type, o.cpp) + port_options(o) + ")");
     if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
     if (!outs.empty()) clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
     std::string lifecycle, read, writes;
@@ -470,7 +470,7 @@ std::string device_scaffold_text(const BlockRequest& r, const std::string& perio
             clauses.push_back("ON_READ(" + fn + Ports::options(h, {}) + ")");
         } else if (h.kind == "data") {
             const ScaffoldPort& w = ports.input(h.triggers[0]);
-            const std::string t = types.cpp(w.type);
+            const std::string t = types.spelled(w.type, w.cpp);
             writes += "    " + ports.signature("void", h.method, ports.params({"const " + t + "& " + w.name}, h, {}, false)) + " {\n"
                       "        // TODO: send it to the hardware\n        (void)" + w.name + ";\n" + voided + "    }\n";
             clauses.push_back("ON((\"" + w.name + "\", " + t + ", trigger" + port_options(w) + "), " + fn + Ports::options(h, {}) + ")");
@@ -504,21 +504,21 @@ std::string bt_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, SpecRe
     Ports ports{r, types, result.signatures};
     std::vector<std::string> ins, res, outs, in_args, res_args, out_args;
     for (const auto& i : r.inputs) {
-        ins.push_back("(\"" + i.name + "\", " + types.cpp(i.type) + ", latest" + port_options(i) + ")");
+        ins.push_back("(\"" + i.name + "\", " + types.spelled(i.type, i.cpp) + ", latest" + port_options(i) + ")");
         in_args.push_back(ports.input_param(i, i.optional));
     }
     for (const auto& i : r.inouts) {
-        const std::string t = types.cpp(i.type);
+        const std::string t = types.spelled(i.type, i.cpp);
         ins.push_back("(\"" + i.name + "\", " + t + ", inout" + port_options(i) + ")");
         in_args.push_back("fw::InOut<" + t + ">& " + i.name);
     }
     for (const auto& x : r.resources) {
-        const std::string t = types.cpp(x.type);
+        const std::string t = types.spelled(x.type, x.cpp);
         res.push_back("(\"" + x.name + "\", " + t + ", " + resource_use(x) + port_options(x) + ")");
         res_args.push_back(resource_param(x, t));
     }
     for (const auto& o : r.outputs) {
-        const std::string t = types.cpp(o.type);
+        const std::string t = types.spelled(o.type, o.cpp);
         outs.push_back("(\"" + o.name + "\", " + t + port_options(o) + ")");
         out_args.push_back(t + "& " + o.name);
     }
@@ -582,8 +582,8 @@ std::string boundary_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, 
     Ports ports{r, types, result.signatures};
     types.ros = true;
     std::vector<std::string> said;
-    for (const auto& i : r.inputs) said.push_back("(\"" + i.name + "\", " + types.cpp(i.type) + ", trigger" + port_options(i) + ")");
-    for (const auto& o : r.outputs) said.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + port_options(o) + ")");
+    for (const auto& i : r.inputs) said.push_back("(\"" + i.name + "\", " + types.spelled(i.type, i.cpp) + ", trigger" + port_options(i) + ")");
+    for (const auto& o : r.outputs) said.push_back("(\"" + o.name + "\", " + types.spelled(o.type, o.cpp) + port_options(o) + ")");
     const bool service = kind == "ros_service_in" || kind == "ros_service_out";
     std::vector<std::string> args;
     std::string body, about;
@@ -626,10 +626,10 @@ std::string plugin_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, Sp
     Ports ports{r, types, result.signatures};
     std::vector<std::string> clauses{"PREFIX(\"" + r.prefix + "\")"}, outs;
     if (r.one_instance) clauses.push_back("ONE_INSTANCE");
-    for (const auto& i : r.inputs) types.cpp(i.type);  // the headers in the order of the ports, inputs first
-    for (const auto& o : r.outputs) outs.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + port_options(o) + ")");
-    for (const auto& s : r.serves) types.srv(s.srv);
-    if (!r.plugin_params.empty()) clauses.push_back("PARAMS(" + types.cpp(r.plugin_params) + ")");
+    for (const auto& i : r.inputs) types.spelled(i.type, i.cpp);  // the headers in the order of the ports, inputs first
+    for (const auto& o : r.outputs) outs.push_back("(\"" + o.name + "\", " + types.spelled(o.type, o.cpp) + port_options(o) + ")");
+    for (const auto& s : r.serves) types.srv_spelled(s.srv, s.srv_cpp);
+    if (!r.plugin_params.empty() || !r.plugin_params_cpp.empty()) clauses.push_back("PARAMS(" + types.spelled(r.plugin_params, r.plugin_params_cpp) + ")");
     if (!outs.empty()) clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
     std::string body = "class " + name + " {\n  public:\n"
                        "    // A filesystem plugin (§4.8): its files are " + r.prefix + "://<file>, in the project's " + r.prefix + "/ folder. Its\n"
@@ -640,14 +640,14 @@ std::string plugin_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, Sp
         std::string todo, voided = "        (void)ctx;\n";
         if (h.kind == "data") {
             const ScaffoldPort& w = ports.input(h.triggers[0]);
-            const std::string t = types.cpp(w.type);
+            const std::string t = types.spelled(w.type, w.cpp);
             params.push_back("const " + t + "& " + w.name);
             todo = "write it to the file (ctx.path()); ctx.wrote(bytes) counts what was written";
             voided += "        (void)" + w.name + ";\n";
             clauses.push_back("ON((\"" + w.name + "\", " + t + ", trigger" + port_options(w) + "), " + fn + Ports::options(h, {}) + ")");
         } else if (h.kind == "serve") {
             const CallPort& c = *Ports::find_call(r.serves, h.serve);
-            const std::string srv = types.srv(c.srv);
+            const std::string srv = types.srv_spelled(c.srv, c.srv_cpp);
             params.push_back("const " + srv + "::Request& request");
             params.push_back("fw::Responder<" + srv + "> responder");
             todo = "answer with responder.reply(...) or responder.fail(\"why\"), now or later (keep responder)";
@@ -961,6 +961,44 @@ int scaffold(int argc, char** argv) {
 // plan 1.2): the same checks in the same order. Each says what it always said to the flags, and to a spec where in
 // it and in its own words (empty: the same words). write false only checks, for fw spec check: nothing is written,
 // and what fw derives goes to out.
+namespace {
+// A type a spec spells itself, as fw spec show gives it (spec §0.2, block editor plan 1.6a): its ID wherever fw knows
+// one, the spelling kept only where fw writes that ID otherwise
+void canonical_type(const ScaffoldTypes& types, std::string& id, std::string& cpp, bool service) {
+    if (cpp.empty()) return;
+    if (id.empty()) {
+        const std::string found = types.id_of(cpp);
+        if (service == (found.find("/srv/") != std::string::npos)) id = found;
+    }
+    ScaffoldTypes t = types;
+    if (!id.empty() && (service ? t.srv(id) : t.cpp(id)) == cpp) cpp.clear();
+}
+void canonical_types(BlockRequest& r, const ScaffoldTypes& types) {
+    for (auto* list : {&r.inputs, &r.outputs, &r.resources, &r.inouts, &r.emergencies})
+        for (auto& p : *list) canonical_type(types, p.type, p.cpp, false);
+    for (auto* list : {&r.calls, &r.serves})
+        for (auto& c : *list) canonical_type(types, c.srv, c.srv_cpp, true);
+    canonical_type(types, r.plugin_params, r.plugin_params_cpp, false);
+}
+// What may not build (BE12): a type fw cannot name (it writes TODO_), or a spelling whose header it does not know
+std::vector<std::pair<std::string, std::string>> type_warnings(const BlockRequest& r, const ScaffoldTypes& types) {
+    std::vector<std::pair<std::string, std::string>> out;
+    auto warn = [&](const std::string& path, const std::string& id, const std::string& cpp, bool service) {
+        if (types.known(id, cpp, service)) return;
+        out.push_back({path, !id.empty() ? fmt("fw cannot name %s (fw types does not list it): it is written as TODO_, which does not build", id.c_str())
+                                         : fmt("%s is written as it is, with no #include: fw types lists no type of that C++ name", cpp.c_str())});
+    };
+    for (const auto* list : {&r.inputs, &r.outputs, &r.resources, &r.inouts, &r.emergencies})
+        for (const auto& p : *list)
+            if (!p.type.empty() || !p.cpp.empty()) warn(p.path == "/params" ? p.path : p.path + "/type", p.type, p.cpp, false);
+    for (const auto* list : {&r.calls, &r.serves})
+        for (const auto& c : *list) warn(c.path + "/srv", c.srv, c.srv_cpp, true);
+    if (!r.plugin_params.empty() || !r.plugin_params_cpp.empty()) warn("/params", r.plugin_params, r.plugin_params_cpp, false);
+    if (!r.srv.empty()) warn("/srv", r.srv, "", true);
+    return out;
+}
+}  // namespace
+
 int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     auto fail = [&](const std::string& path, const std::string& flag, const std::string& message) {
         if (!r.from_spec) {
@@ -998,12 +1036,16 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
             out.forced_by = !r.handlers.empty() ? "it has handlers (spec §1.5)" : "it calls or serves: CALLS and SERVES are a class's (§4.1)";
         }
     }
-    // A service is a .srv (block editor plan 1.4c)
+    // The types a spec spells itself (block editor plan 1.6a), as fw spec show gives them: an ID wherever fw knows one, the
+    // spelling only where it is not fw's (this project's types come in when its root is known, below)
+    canonical_types(r, ScaffoldTypes{});
+    // A service is a .srv (block editor plan 1.4c), or a struct of the project's own with Request and Response given by
+    // its C++ (1.6a)
     for (const auto* list : {&r.calls, &r.serves})
         for (const auto& c : *list)
-            if (ScaffoldTypes{}.srv(c.srv).empty())
+            if (!c.srv.empty() && ScaffoldTypes{}.srv(c.srv).empty())
                 return fail(c.path + "/srv/id", "", fmt("%s is not a .srv type, <package>/srv/<Name>: a service of the project's own (a struct with Request "
-                                                        "and Response) is written from block editor plan 1.6 on", c.srv.c_str()));
+                                                        "and Response) is given by its C++, {\"cpp\": ...}", c.srv.c_str()));
     if (actuator && kind != "algorithm")
         return fail(device_out->path, ":device is an algorithm's output, one that writes a device (§4.7)",
                     "device: true is an algorithm's output, one that writes a device (§4.7)");
@@ -1047,7 +1089,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
             i.role = "trigger";
             if (i.queue_depth.empty())
                 return fail(i.path, "", fmt("the write port '%s' declares its QUEUE: dropped data is missing from the file (§4.8)", i.name.c_str()));
-            if (i.name == "params" && !r.plugin_params.empty()) return fail(i.path + "/name", "", "'params' is the name of the plugin's PARAMS port");
+            if (i.name == "params" && (!r.plugin_params.empty() || !r.plugin_params_cpp.empty())) return fail(i.path + "/name", "", "'params' is the name of the plugin's PARAMS port");
         }
         if (r.plugin_params.find('/') != std::string::npos)
             return fail(r.plugin_params_path, "", fmt("PARAMS(T) needs a structure declared with FW_PARAMS (§4.8), and %s is not one", r.plugin_params.c_str()));
@@ -1270,6 +1312,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
         if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) types.own[t.id] = {t.cpp, t.header};
         if (t.wire.empty()) in_process.insert(t.id);
     }
+    canonical_types(r, types);
     // A ROS topic carries a .msg: a type with no .msg form cannot cross it (§4.5, register.hpp's all_wire)
     if (boundary)
         for (const auto* list : {&inputs, &outputs})
@@ -1294,7 +1337,9 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
                        : device   ? device_scaffold_text(r, period, types, out)
                                   : scaffold_text(r, driver, period, types, out);
     out.packages = types.ros_packages;
+    if (r.from_spec) out.warnings = type_warnings(r, types);
     if (!write) return 0;
+    for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
     fs::create_directories(file.parent_path(), ec);
     // The packages its types come from: added to the build's two files; the file says what it needs only when they
     // could not be

@@ -1,4 +1,4 @@
-// fw spec, and fw scaffold --spec (block editor plan 1.2): fw_spec 1.1, docs/plans/2026-11-30-plan-block-editor-spec.md.
+// fw spec, and fw scaffold --spec (block editor plan 1.2): fw_spec 1.2, docs/plans/2026-11-30-plan-block-editor-spec.md.
 //
 //   fw spec schema [--json]
 //       What a spec may say: each kind's keys, what each is in the registration, and whether this fw writes it yet.
@@ -42,9 +42,147 @@ std::string chrono_of_ns(long long ns) {
     return {};
 }
 
+// ---- Fields (spec §0.4, block editor plan 1.6a) ----
+namespace {
+const std::vector<std::string> kNumberTypes = {"int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64"};
+std::string strip(const std::string& s) {
+    const auto a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
+    return a == std::string::npos ? "" : s.substr(a, b - a + 1);
+}
+bool digits_only(const std::string& s) {
+    return !s.empty() && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); });
+}
+// Where a C array's dimensions start in a spelling (double[9]): the first [ outside <...> and (...); npos: none
+std::size_t array_dims_at(const std::string& c) {
+    int depth = 0;
+    for (std::size_t i = 0; i < c.size(); ++i) {
+        if (c[i] == '<' || c[i] == '(') ++depth;
+        else if (c[i] == '>' || c[i] == ')') --depth;
+        else if (c[i] == '[' && depth == 0) return i;
+    }
+    return std::string::npos;
+}
+// The parts of a list between top-level commas: a template's arguments, a brace list's values (strings skipped)
+std::vector<std::string> top_level(const std::string& s, bool angles) {
+    std::vector<std::string> out;
+    int depth = 0;
+    std::size_t from = 0;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const char c = s[i];
+        if (c == '"' || c == '\'') {
+            for (++i; i < s.size() && s[i] != c; ++i)
+                if (s[i] == '\\') ++i;
+            continue;
+        }
+        if (c == '(' || c == '{' || c == '[' || (angles && c == '<')) ++depth;
+        else if (c == ')' || c == '}' || c == ']' || (angles && c == '>')) --depth;
+        else if (c == ',' && depth == 0) {
+            out.push_back(strip(s.substr(from, i - from)));
+            from = i + 1;
+        }
+    }
+    out.push_back(strip(s.substr(from)));
+    return out;
+}
+}  // namespace
+
+bool FieldShape::number() const { return std::find(kNumberTypes.begin(), kNumberTypes.end(), base) != kNumberTypes.end(); }
+bool FieldShape::scalar() const { return number() || base == "bool" || base == "string"; }
+
+bool field_shape(const std::string& type, FieldShape& out, std::string& why) {
+    out = FieldShape{};
+    const auto open = type.find('[');
+    out.base = type.substr(0, open);
+    for (std::size_t i = open; i != std::string::npos && i < type.size();) {
+        const auto close = type.find(']', i);
+        const std::string n = close == std::string::npos ? "" : type.substr(i + 1, close - i - 1);
+        if (type[i] != '[' || close == std::string::npos || (!n.empty() && (n.size() > 9 || n[0] == '0' || !digits_only(n)))) {
+            why = fmt("'%s' is not a FieldType: its sizes are [] or [N], N a whole number above 0 (spec §0.4)", type.c_str());
+            return false;
+        }
+        out.dims.push_back(n);
+        i = close + 1;
+    }
+    if (out.scalar()) return true;
+    // A type ID: <package>/<Name>, <package>/msg/<Name>, or a FW_PARAMS struct's C++ name, its ID (spec §0.2)
+    auto parts = [&](const std::string& sep) {
+        std::size_t at = 0, n = 0;
+        for (;; ++n) {
+            const auto next = out.base.find(sep, at);
+            if (!is_identifier(out.base.substr(at, next == std::string::npos ? next : next - at))) return false;
+            if (next == std::string::npos) return n >= 1;
+            at = next + sep.size();
+        }
+    };
+    if (out.base.find('/') != std::string::npos ? parts("/") : out.base.find("::") != std::string::npos && parts("::")) return true;
+    why = fmt("'%s' is not a FieldType: bool, string, int8..int64, uint8..uint64, float32, float64 or a type ID, then [] or [N] (spec §0.4)",
+              type.c_str());
+    return false;
+}
+
+std::string field_cpp(const FieldShape& f, ScaffoldTypes& types) {
+    static const std::map<std::string, std::string> names = {
+        {"bool", "bool"}, {"string", "std::string"}, {"int32", "int"}, {"float64", "double"}, {"float32", "float"}};
+    std::string c;
+    if (const auto it = names.find(f.base); it != names.end()) c = it->second;
+    else if (f.number()) c = "std::" + f.base + "_t";
+    else c = types.cpp(f.base);
+    for (const auto& d : f.dims) c = d.empty() ? "std::vector<" + c + ">" : "std::array<" + c + ", " + d + ">";
+    return c;
+}
+
+std::string member_declaration(const std::string& cpp, const std::string& name) {
+    const auto at = array_dims_at(cpp);
+    return at == std::string::npos ? cpp + " " + name : strip(cpp.substr(0, at)) + " " + name + cpp.substr(at);
+}
+
+std::string field_type_of(const std::string& spelling, const std::function<std::string(const std::string&)>& id_of) {
+    std::string c = strip(spelling);
+    if (c.rfind("::", 0) == 0) c = c.substr(2);
+    // A C array, T[A][B]: A of (B of T), so the FieldType is T[B][A]
+    if (const auto at = array_dims_at(c); at != std::string::npos) {
+        std::string t = field_type_of(c.substr(0, at), id_of), dims;
+        for (std::size_t i = at; i < c.size();) {
+            const auto close = c.find(']', i);
+            const std::string n = close == std::string::npos ? "" : strip(c.substr(i + 1, close - i - 1));
+            if (c[i] != '[' || close == std::string::npos || n.size() > 9 || n[0] == '0' || !digits_only(n)) return {};
+            dims = "[" + n + "]" + dims;
+            i = close + 1;
+        }
+        return t.empty() ? "" : t + dims;
+    }
+    static const std::map<std::string, std::string> names = {
+        {"bool", "bool"}, {"int", "int32"}, {"double", "float64"}, {"float", "float32"}, {"std::string", "string"}};
+    if (const auto it = names.find(c); it != names.end()) return it->second;
+    for (const auto& n : kNumberTypes)
+        if (n[0] != 'f' && (c == "std::" + n + "_t" || c == n + "_t")) return n;
+    for (const char* list : {"std::vector<", "std::array<"}) {
+        if (c.rfind(list, 0) != 0 || c.back() != '>') continue;
+        const auto args = top_level(c.substr(std::strlen(list), c.size() - std::strlen(list) - 1), true);
+        const std::string t = field_type_of(args[0], id_of);
+        if (t.empty()) return {};
+        if (list[5] == 'v') return args.size() == 1 ? t + "[]" : "";
+        return args.size() == 2 && args[1].size() <= 9 && digits_only(args[1]) && args[1][0] != '0' ? t + "[" + args[1] + "]" : "";
+    }
+    const std::string id = id_of(c);
+    FieldShape s;
+    std::string why;
+    return !id.empty() && field_shape(id, s, why) && s.dims.empty() ? id : "";
+}
+
+std::string zero_value(const StructField& f) {
+    FieldShape s;
+    std::string why;
+    if (f.type.empty() || !field_shape(f.type, s, why)) return {};
+    if (!s.dims.empty()) return s.dims.back().empty() ? "" : "{}";
+    return s.number() ? "0" : s.base == "bool" ? "false" : "";
+}
+
 namespace {
 using fw::internal::json_string;
-constexpr const char* kVersion = "1.1";  // 1.1: an input's optional (block editor plan 1.4b)
+// 1.1: an input's optional (block editor plan 1.4b). 1.2: a field's type as {id, cpp}, a field's value as a JSON
+// array (1.6a).
+constexpr const char* kVersion = "1.2";
 const std::vector<std::string> kKinds = {"algorithm", "bt_action", "bt_stateful", "bt_condition", "device", "driver", "mcap_driver",
                                          "fs_plugin", "ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out",
                                          "params", "hardware", "type", "enum", "msg", "file_validator"};
@@ -106,7 +244,7 @@ const Key kKeys[] = {
     {"spec", "derived", "any", "*", "", "what fw spec check derives; ignored when read", true, false},
 
     {"type", "id", "string", "", "", "the type ID: fw types lists them", true, false},
-    {"type", "cpp", "string", "", "", "the C++ spelling, as a file has it", false, false},
+    {"type", "cpp", "string", "", "", "the C++ spelling, as a file has it; written as it is (BE12: it may not build)", true, false},
     {"cpp", "cpp", "string", "", "", "C++ as written; only the build checks it", true, true},
 
     {"input", "name", "string", "", "the port's name", "the port's name", true, true},
@@ -171,9 +309,9 @@ const Key kKeys[] = {
     {"hints", "loop_period", "duration", "", "ctx.sleep_period(...) in the driver's body", "how often its loop runs", true, false},
 
     {"field", "name", "string", "", "FIELD(name, ...), the member", "the member's name", true, true},
-    {"field", "type", "field_type", "", "the member's type", "bool, string, float32, float64, int8..int64, uint8..uint64, T[], T[N], a type ID", true, true},
-    {"field", "default", "value", "", "DEFAULT(v) and the member's first value", "a parameter's default", true, false},
-    {"field", "init", "value", "", "the member's first value", "a type's member's first value", true, false},
+    {"field", "type", "field_type", "", "the member's type", "bool, string, float32, float64, int8..int64, uint8..uint64, a type ID; T[], T[N]; or {id, cpp} with the file's spelling (1.2)", true, true},
+    {"field", "default", "field_value", "", "DEFAULT(v) and the member's first value", "a parameter's default", true, false},
+    {"field", "init", "field_value", "", "the member's first value", "a type's member's first value", true, false},
     {"field", "min", "number", "", "RANGE(min, ...)", "its smallest value", false, false},
     {"field", "max", "number", "", "RANGE(..., max)", "its largest value", false, false},
     {"field", "desc", "string", "", "DESC(\"...\")", "what it is", false, false},
@@ -255,8 +393,11 @@ std::string schema_json() {
     s += "\"duration\":{\"description\":\"ns; MAX_WAIT also unbounded\",\"oneOf\":[{\"type\":\"integer\",\"minimum\":1},"
          "{\"$ref\":\"#/$defs/cpp\"},{\"const\":\"unbounded\"}]},"
          "\"value\":{\"oneOf\":[{\"type\":[\"number\",\"boolean\",\"string\"]},{\"$ref\":\"#/$defs/cpp\"}]},"
-         "\"field_type\":{\"description\":\"bool, string, float32, float64, int8..int64, uint8..uint64, T[], T[N], or a type ID\","
-         "\"oneOf\":[{\"type\":\"string\"},{\"$ref\":\"#/$defs/cpp\"}]}}}";
+         "\"field_type\":{\"description\":\"bool, string, float32, float64, int8..int64, uint8..uint64, or a type ID; then [] or [N]; "
+         "or {id, cpp}: the file's spelling of it (1.2)\",\"oneOf\":[{\"type\":\"string\"},{\"$ref\":\"#/$defs/type\"}]},"
+         "\"field_value\":{\"description\":\"a literal of the field's type, a list's as a JSON array (1.2), or C++\","
+         "\"oneOf\":[{\"type\":[\"number\",\"boolean\",\"string\"]},{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/field_value\"}},"
+         "{\"$ref\":\"#/$defs/cpp\"}]}}}";
     return s;
 }
 std::string schema_text() {
@@ -330,11 +471,21 @@ struct Reader {
                 return fail(path, fmt("'%s' is missing", k.name));
         return true;
     }
-    // A type: its ID (a spelling of its own, cpp, is not written by this fw yet)
-    bool type(const YAML::Node& n, const std::string& path, std::string& id) {
+    // A type: its ID, and its spelling (cpp) where a key takes one (block editor plan 1.6a): written as it is
+    bool type(const YAML::Node& n, const std::string& path, std::string& id, std::string* cpp = nullptr, const char* why_id = nullptr) {
         if (!keys(n, "type", path)) return false;
-        if (!n["id"]) return fail(path, "a type is given by its ID ('id')");
-        return string(n["id"], path + "/id", id);
+        if (n["cpp"] && !cpp) return fail(path + "/cpp", fmt("fw writes %s's C++ itself: give its ID only", why_id ? why_id : "it"));
+        if (n["cpp"] && !spelling(n["cpp"], path + "/cpp", *cpp)) return false;
+        if (!n["id"] && !(cpp && n["cpp"])) return fail(path, "a type is given by its ID ('id')");
+        if (n["id"] && !string(n["id"], path + "/id", id)) return false;
+        if (n["id"] && id.empty()) return fail(path + "/id", "a type ID is not empty");
+        return true;
+    }
+    // A C++ spelling of a type: one line, no ; or braces, which would end the declaration it goes in
+    bool spelling(const YAML::Node& n, const std::string& path, std::string& cpp) {
+        if (!string(n, path, cpp)) return false;
+        if (cpp.empty() || cpp.find_first_of("\n\r;{}") != std::string::npos) return fail(path, "a type's C++ is one line, without ; { or }");
+        return true;
     }
     // ns above 0, as a std::chrono expression; or C++ as written ({"cpp": ...}), which only the build checks
     bool duration(const YAML::Node& n, const std::string& path, std::string& chrono, bool unbounded = false) {
@@ -390,7 +541,7 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
             return rd.fail(at + "/name", fmt("port '%s' is given twice: a block's ports have names of their own", out.name.c_str()));
         names.push_back(out.name);
         out.path = at;
-        return !p["type"] || rd.type(p["type"], at + "/type", out.type);
+        return !p["type"] || rd.type(p["type"], at + "/type", out.type, &out.cpp);
     };
     if (!rd.each(doc["inputs"], "/inputs", [&](const YAML::Node& p, const std::string& at) {
             ScaffoldPort in;
@@ -454,7 +605,7 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
             return rd.fail(at + "/name", fmt("port '%s' is given twice: a block's ports have names of their own", c.name.c_str()));
         names.push_back(c.name);
         c.path = at;
-        return rd.type(p["srv"], at + "/srv", c.srv);
+        return rd.type(p["srv"], at + "/srv", c.srv, &c.srv_cpp);
     };
     if (!rd.each(doc["calls"], "/calls", [&](const YAML::Node& p, const std::string& at) {
             CallPort c;
@@ -607,7 +758,7 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
     }
     // A ROS service's .srv, and ROS_SERVICE_IN's function that answers a call that does not end ok (1.5a)
     if (doc["srv"]) {
-        if (!rd.type(doc["srv"], "/srv", r.srv)) return false;
+        if (!rd.type(doc["srv"], "/srv", r.srv, nullptr, "a ROS service's .srv")) return false;
         r.srv_path = "/srv/id";
     }
     if (doc["on_error"]) {
@@ -616,12 +767,13 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
             return rd.fail("/on_error", fmt("'%s' cannot be a function's name: letters, digits and _, not starting with a digit", r.on_error.c_str()));
     }
     if (doc["params"] && r.kind == "fs_plugin") {  // a filesystem plugin's PARAMS(T), beside its write ports (1.5b)
-        if (!rd.type(doc["params"], "/params", r.plugin_params)) return false;
+        if (!rd.type(doc["params"], "/params", r.plugin_params, &r.plugin_params_cpp)) return false;
         r.plugin_params_path = "/params/id";
     } else if (doc["params"]) {  // a driver's PARAMS(T): fw scaffold's input params
-        std::string id;
-        if (!rd.type(doc["params"], "/params", id)) return false;
+        std::string id, cpp;
+        if (!rd.type(doc["params"], "/params", id, &cpp)) return false;
         r.inputs.insert(r.inputs.begin(), scaffold_port("params", id, "", "/params"));
+        r.inputs.front().cpp = cpp;
     }
     if (doc["prefix"]) {
         if (!rd.string(doc["prefix"], "/prefix", r.prefix)) return false;
@@ -638,9 +790,55 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
     return true;
 }
 
-// A field's type as fw scaffold's flags name it, from fw_spec's (spec §0.4): what this fw writes
-std::string flag_type(const std::string& t) {
-    return t == "bool" ? "bool" : t == "int32" ? "int" : t == "float64" ? "double" : t == "string" ? "string" : "";
+// A whole number of a FieldType's width (int8..int64, uint8..uint64) as its C++ literal; empty and why when it is not
+// one. int64's smallest is left out: its literal is not one in C++.
+std::string integer_literal(const std::string& base, const std::string& v, std::string& why) {
+    const bool sign = base[0] == 'i';
+    const int bits = std::stoi(base.substr(sign ? 3 : 4));
+    const unsigned long long hi = sign ? (1ULL << (bits - 1)) - 1 : bits == 64 ? ~0ULL : (1ULL << bits) - 1;
+    const bool neg = !v.empty() && v[0] == '-';
+    const std::string d = v.substr(neg ? 1 : 0);
+    bool ok = digits_only(d) && d.size() <= 20 && (d.size() == 1 || d[0] != '0') && (sign || !neg);
+    unsigned long long n = 0;
+    if (ok) {
+        try {
+            n = std::stoull(d);
+        } catch (const std::exception&) {
+            ok = false;
+        }
+    }
+    if (ok && n <= (neg && bits < 64 ? hi + 1 : hi)) return v + (n > 9223372036854775807ULL ? "u" : "");
+    why = fmt("a %s is a whole number from %s to %llu", base.c_str(), sign ? ("-" + std::to_string(bits == 64 ? hi : hi + 1)).c_str() : "0", hi);
+    return {};
+}
+
+// A field's value (spec §0.3, fw_spec 1.2): a literal of its type, a list's as a JSON array, or C++ as written
+bool field_value(Reader& rd, const YAML::Node& v, const std::string& at, const FieldShape* shape, std::size_t dims, std::string& out) {
+    if (v.IsMap()) {
+        if (!rd.keys(v, "cpp", at) || !rd.string(v["cpp"], at + "/cpp", out)) return false;
+        return !out.empty() || rd.fail(at + "/cpp", "C++ as written is not empty");
+    }
+    if (!shape) return rd.fail(at, "a field given only in C++ takes its value in C++ ({\"cpp\": ...})");
+    if (dims > 0) {
+        if (!v.IsSequence()) return rd.fail(at, "a list's value is a JSON array, or C++ ({\"cpp\": ...})");
+        const std::string& n = shape->dims[dims - 1];
+        if (!n.empty() && v.size() > std::stoul(n)) return rd.fail(at, fmt("%zu values for %s of them", v.size(), n.c_str()));
+        std::vector<std::string> items(v.size());
+        for (std::size_t i = 0; i < v.size(); ++i)
+            if (!field_value(rd, v[i], at + "/" + std::to_string(i), shape, dims - 1, items[i])) return false;
+        out = "{" + joined(items, ", ") + "}";
+        return true;
+    }
+    const std::string& b = shape->base;
+    if (v.IsSequence()) return rd.fail(at, fmt("a %s is one value, not a list", b.c_str()));
+    if (!shape->scalar()) return rd.fail(at, fmt("a value of %s is written in C++ ({\"cpp\": ...})", b.c_str()));
+    if (b == "string" ? !Reader::quoted(v) : !Reader::plain(v))
+        return rd.fail(at, fmt("a %s's value is %s", b.c_str(), b == "string" ? "a string" : b == "bool" ? "true or false" : "a number"));
+    // bool, int32, float32, float64 and string as fw scaffold's flags write them
+    std::string why;
+    const bool flag = b == "bool" || b == "string" || b == "int32" || b == "float32" || b == "float64";
+    out = flag ? field_literal(b == "int32" ? "int" : b[0] == 'f' ? "double" : b, v.Scalar(), why) : integer_literal(b, v.Scalar(), why);
+    return !out.empty() || rd.fail(at, why);
 }
 
 bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
@@ -653,36 +851,46 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
     if (doc["function"] && !rd.string(doc["function"], "/function", r.function)) return false;
     const bool params = r.kind == "params", hardware = r.kind == "hardware";
     if (!rd.each(doc["fields"], "/fields", [&](const YAML::Node& p, const std::string& at) {
-            StructField f{"", "", "", "", at};
-            std::string type;
+            StructField f;
+            f.path = at;
             if (!rd.keys(p, "field", at) || !rd.string(p["name"], at + "/name", f.name)) return false;
             if (!is_identifier(f.name))
                 return rd.fail(at + "/name", fmt("'%s' cannot be a field's name: letters, digits and _, not starting with a digit", f.name.c_str()));
             if (std::any_of(r.fields.begin(), r.fields.end(), [&](const StructField& o) { return o.name == f.name; }))
                 return rd.fail(at + "/name", fmt("field '%s' is given twice", f.name.c_str()));
-            if (p["type"].IsMap()) return rd.fail(at + "/type", "a field's type in C++ ({\"cpp\": ...}) is not written by this fw yet (block editor plan 1.6)");
-            if (!rd.string(p["type"], at + "/type", type)) return false;
-            f.type = flag_type(type);
-            if (f.type.empty())
-                return rd.fail(at + "/type", fmt("a %s field is not written by this fw yet: bool, int32, float64 and string are (block editor plan 1.6)", type.c_str()));
-            const bool number = f.type == "int" || f.type == "double";
+            // Its type: a FieldType, or {id, cpp} with the file's spelling, written as it is (fw_spec 1.2)
+            std::string type_at = at + "/type";
+            if (p["type"].IsMap()) {
+                if (!rd.type(p["type"], type_at, f.type, &f.cpp)) return false;
+                if (!f.type.empty()) type_at += "/id";
+            } else if (!rd.string(p["type"], type_at, f.type)) {
+                return false;
+            }
+            FieldShape shape;
+            std::string why;
+            const bool shaped = !f.type.empty();
+            if (shaped && !field_shape(f.type, shape, why)) return rd.fail(type_at, why);
+            if (params || hardware) {  // read from YAML by its type (§4.8)
+                if (!shaped) return rd.fail(at + "/type", fmt("a %s field is read from YAML by its type: give its FieldType (id)", params ? "FW_PARAMS" : "FW_HARDWARE"));
+                if (params && !shape.scalar() && shape.base.find('/') == std::string::npos)
+                    return rd.fail(type_at, "a field of another FW_PARAMS struct is written by this fw from block editor plan 1.6b on");
+                if (params && !shape.scalar())
+                    return rd.fail(type_at, fmt("a FW_PARAMS field is a number, bool, string, a list of them or another FW_PARAMS struct (§4.8): %s is none",
+                                                shape.base.c_str()));
+                if (hardware && (!shape.scalar() || shape.dims.size() > 1 || (shape.dims.size() == 1 && !shape.number())))
+                    return rd.fail(type_at, "a FW_HARDWARE field is a number, bool, string or a list of numbers");
+            }
+            const bool number = shaped && shape.number();
             const YAML::Node def = p["default"], init = p["init"], unit = p["unit"];
             if (def && !params)
                 return rd.fail(at + "/default", hardware ? "a FW_HARDWARE field has no default: its value comes from the robot (robot.yaml hardware:)"
                                                          : "a type's member has no default; its first value is init");
             if (init && r.kind != "type") return rd.fail(at + "/init", fmt("init is a type's member's first value; a %s's field %s", r.kind.c_str(),
                                                                           params ? "has a default" : "has none: its value comes from the robot"));
-            if (const YAML::Node v = def ? def : init) {
-                const std::string at_v = at + (def ? "/default" : "/init");
-                if (v.IsMap()) return rd.fail(at_v, "a value in C++ ({\"cpp\": ...}) is not written by this fw yet (block editor plan 1.6)");
-                if (f.type == "string" ? !Reader::quoted(v) : !Reader::plain(v))
-                    return rd.fail(at_v, fmt("a %s's value is %s", type.c_str(), f.type == "string" ? "a string" : f.type == "bool" ? "true or false" : "a number"));
-                std::string why;
-                f.value = field_literal(f.type, v.Scalar(), why);
-                if (f.value.empty()) return rd.fail(at_v, why);
-            }
+            if (const YAML::Node v = def ? def : init)
+                if (!field_value(rd, v, at + (def ? "/default" : "/init"), shaped ? &shape : nullptr, shape.dims.size(), f.value)) return false;
             if (unit) {
-                if (!hardware) return rd.fail(at + "/unit", fmt("a %s field's unit is not written by this fw yet (block editor plan 1.6)", r.kind.c_str()));
+                if (!hardware) return rd.fail(at + "/unit", fmt("a %s field's unit is not written by this fw yet (block editor plan 1.6b)", r.kind.c_str()));
                 if (!rd.string(unit, at + "/unit", f.unit)) return false;
             }
             if (hardware && number && f.unit.empty())
@@ -695,7 +903,7 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
         }))
         return false;
     if (doc["wire"]) {
-        if (!rd.type(doc["wire"], "/wire", r.to)) return false;
+        if (!rd.type(doc["wire"], "/wire", r.to, nullptr, "a wire .msg")) return false;
         r.to_path = "/wire/id";
     }
     if (doc["adapter"]) {
@@ -848,6 +1056,27 @@ bool json_literal(const std::string& v) {
     return i == v.size();
 }
 std::string value_json(const std::string& v) { return json_literal(v) ? v : "{\"cpp\":" + json_string(v) + "}"; }
+// A list's value, {1, 0, 0}, as a JSON array when each of its values is a literal (fw_spec 1.2); false otherwise
+bool list_json(const std::string& v, std::size_t dims, std::string& out) {
+    const std::string t = strip(v);
+    if (t.size() < 2 || t.front() != '{' || t.back() != '}') return false;
+    std::vector<std::string> items;
+    if (!strip(t.substr(1, t.size() - 2)).empty())
+        for (const auto& x : top_level(t.substr(1, t.size() - 2), false)) {
+            std::string item = x;
+            if (dims > 1 ? !list_json(x, dims - 1, item) : !json_literal(x)) return false;
+            items.push_back(item);
+        }
+    out = "[" + joined(items, ",") + "]";
+    return true;
+}
+// A field's value: a list's as a JSON array, else as value_json
+std::string field_value_json(const std::string& v, const std::string& type) {
+    FieldShape s;
+    std::string why, out;
+    if (!type.empty() && field_shape(type, s, why) && !s.dims.empty() && list_json(v, s.dims.size(), out)) return out;
+    return value_json(v);
+}
 std::string type_json(const ViewType& t) {
     if (t.id.empty()) return "{\"cpp\":" + json_string(t.cpp) + "}";
     return "{\"id\":" + json_string(t.id) + (t.cpp.empty() ? "" : ",\"cpp\":" + json_string(t.cpp)) + "}";
@@ -975,7 +1204,7 @@ namespace {
 ViewPort view_port(const ScaffoldPort& s, const std::string& role) {
     ViewPort p;
     p.name = s.name;
-    p.type = {s.type, ""};
+    p.type = {s.type, s.cpp};
     p.role = role;
     p.queue_depth = s.queue_depth;
     p.queue_policy = s.queue_policy;
@@ -1001,7 +1230,7 @@ SpecView block_view(const BlockRequest& r, const SpecResult& out) {
     if (r.kind == "algorithm" || r.kind == "bt_action" || r.kind == "bt_condition") v.form = cls ? "class" : "function";
     const std::string period = !r.period_cpp.empty() ? r.period_cpp : r.period_arg.empty() ? "" : chrono_period(r.period_arg);
     if (r.kind == "driver") {
-        if (!r.inputs.empty()) v.params = {r.inputs[0].type, ""};
+        if (!r.inputs.empty()) v.params = {r.inputs[0].type, r.inputs[0].cpp};
         v.loop_period = period;
     } else {
         for (const auto& i : r.inputs) {
@@ -1026,13 +1255,13 @@ SpecView block_view(const BlockRequest& r, const SpecResult& out) {
         v.outputs.push_back(p);
     }
     for (const auto& x : r.resources) v.resources.push_back(view_port(x, x.role));
-    for (const auto& c : r.calls) v.calls.push_back({c.name, {c.srv, ""}, c.max_inflight, c.timeout});
-    for (const auto& s : r.serves) v.serves.push_back({s.name, {s.srv, ""}, "", ""});
+    for (const auto& c : r.calls) v.calls.push_back({c.name, {c.srv, c.srv_cpp}, c.max_inflight, c.timeout});
+    for (const auto& s : r.serves) v.serves.push_back({s.name, {s.srv, s.srv_cpp}, "", ""});
     if (!r.srv.empty()) v.srv = {r.srv, ""};
     v.on_error = r.on_error;
     v.prefix = r.prefix;
     v.one_instance = r.one_instance;
-    if (!r.plugin_params.empty()) v.params = {r.plugin_params, ""};
+    if (!r.plugin_params.empty() || !r.plugin_params_cpp.empty()) v.params = {r.plugin_params, r.plugin_params_cpp};
     v.options = r.options;
     v.handlers = r.handlers;  // as scaffold_block resolved them
     return v;
@@ -1050,10 +1279,10 @@ SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::s
     v.ns = pkg;
     if (r.kind == "type") v.id = pkg + "/" + r.name;
     for (const auto& f : r.fields) {
-        ViewField x{f.name, f.type == "int" ? "int32" : f.type == "double" ? "float64" : f.type, "", f.unit};
-        // A parameter's default; a type's member's first value, which fw writes as zero when none is given
+        ViewField x{f.name, {f.type, f.cpp}, "", f.unit};
+        // A parameter's default; a type's member's first value, which fw writes as zero (or {}) when none is given
         if (r.kind == "params") x.value = f.value;
-        if (r.kind == "type") x.value = !f.value.empty() ? f.value : f.type == "bool" ? "false" : f.type == "string" ? "" : "0";
+        if (r.kind == "type") x.value = !f.value.empty() ? f.value : zero_value(f);
         v.fields.push_back(x);
     }
     if (!r.to.empty()) v.wire = {r.to, ""};
@@ -1133,8 +1362,8 @@ std::string spec_json(const SpecView& v) {
     if (!v.fields.empty()) {
         std::vector<std::string> items;
         for (const auto& f : v.fields)
-            items.push_back("{\"name\":" + json_string(f.name) + ",\"type\":" + json_string(f.type) +
-                            (f.value.empty() ? "" : std::string(",\"") + (v.kind == "params" ? "default" : "init") + "\":" + value_json(f.value)) +
+            items.push_back("{\"name\":" + json_string(f.name) + ",\"type\":" + (f.type.cpp.empty() ? json_string(f.type.id) : type_json(f.type)) +
+                            (f.value.empty() ? "" : std::string(",\"") + (v.kind == "params" ? "default" : "init") + "\":" + field_value_json(f.value, f.type.id)) +
                             (f.unit.empty() ? "" : ",\"unit\":" + json_string(f.unit)) + "}");
         s += ",\"fields\":[" + joined(items, ",") + "]";
     }
@@ -1204,11 +1433,16 @@ int spec(int argc, char** argv) {
     }
     if (json) {
         const std::string pkg = package_name(root.empty() ? project_root_from(fs::current_path()) : project_root_from(root));
-        std::printf("{\"fw_spec_check\":1,\"problems\":[%s],\"spec\":%s,\"derived\":%s}\n",
-                    ok ? "" : ("{\"severity\":\"error\",\"path\":" + json_string(out.path) + ",\"message\":" + json_string(out.problem) + "}").c_str(),
+        // The first error, or what may not build (BE12: warnings, block editor plan 1.6a)
+        std::vector<std::string> problems;
+        if (!ok) problems.push_back("{\"severity\":\"error\",\"path\":" + json_string(out.path) + ",\"message\":" + json_string(out.problem) + "}");
+        for (const auto& [path, message] : ok ? out.warnings : decltype(out.warnings){})
+            problems.push_back("{\"severity\":\"warning\",\"path\":" + json_string(path) + ",\"message\":" + json_string(message) + "}");
+        std::printf("{\"fw_spec_check\":1,\"problems\":[%s],\"spec\":%s,\"derived\":%s}\n", joined(problems, ",").c_str(),
                     !ok ? "null" : spec_json(is_block ? block_view(block, out) : struct_view(structure, out, pkg)).c_str(),
                     !ok ? "null" : derived_json(block, is_block, out).c_str());
     } else if (ok) {
+        for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw spec check: %s: warning: %s\n", path.c_str(), message.c_str());
         std::printf("fw spec check: it writes %s\n", out.file.c_str());
     } else {
         std::fprintf(stderr, "fw spec check: %s: %s\n", out.path.empty() ? "/" : out.path.c_str(), out.problem.c_str());

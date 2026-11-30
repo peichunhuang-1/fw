@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fw spec show and fw spec list (block editor plan 1.3–1.5).
+"""fw spec show and fw spec list (block editor plan 1.3–1.6).
   check_fw_spec_show.py <fw> <scratch dir> <fw's source folder> <tests/rules_pkg's built fw_manifest.json> <compiler>
                         <fw's include folder> <tests/sample_ros_pkg's built fw_manifest.json>
 - oracle 2: what fw scaffold --spec writes reads back (fw spec show) as fw spec check gave the spec, for every kind
@@ -12,6 +12,7 @@
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -220,8 +221,46 @@ SPECS = [
     {"kind": "type", "name": "Wheels", "wire": T("sensor_msgs/msg/JointState"), "fields": [{"name": "left", "type": "float64"}]},
     {"kind": "hardware", "name": "Geom", "fields": [{"name": "r", "type": "float64", "unit": "m"}, {"name": "n", "type": "int32", "unit": "1"},
                                                     {"name": "ok", "type": "bool"}]},
+    # Fields (block editor plan 1.6a, fw_spec 1.2): every number, lists of N and lists, C arrays as spelled, C++ only,
+    # .msg and project types, a FW_PARAMS struct; list values
+    {"kind": "type", "name": "Many", "fields": [
+        {"name": "i8", "type": "int8", "init": -128}, {"name": "u16", "type": "uint16", "init": 65535}, {"name": "i64", "type": "int64", "init": -5},
+        {"name": "u64", "type": "uint64", "init": 18446744073709551615}, {"name": "f", "type": "float32", "init": 0.5},
+        {"name": "v", "type": "float32[]"}, {"name": "m", "type": "float64[3]", "init": [1, 2, 3]}, {"name": "mm", "type": "int32[2][]"},
+        {"name": "c", "type": {"id": "float64[9]", "cpp": "double[9]"}, "init": [1, 0, 0, 0, 1, 0, 0, 0, 1]},
+        {"name": "c2", "type": {"id": "int32[3][2]", "cpp": "int[2][3]"}},
+        {"name": "n", "type": {"id": "int32", "cpp": "std::int32_t"}, "init": 4}, {"name": "l", "type": {"cpp": "long"}, "init": {"cpp": "3L"}},
+        {"name": "g", "type": "geometry_msgs/msg/Point"}, {"name": "pose", "type": "proj/Pose2"}, {"name": "gains", "type": "proj::Gains"},
+        {"name": "names", "type": "string[2]", "init": ["a", "b \"c\""]}, {"name": "flags", "type": "bool[]", "init": [True, False]}]},
+    {"kind": "params", "name": "Wide", "fields": [
+        {"name": "i8", "type": "int8", "default": -3}, {"name": "u32", "type": "uint32", "default": 4000000000}, {"name": "f", "type": "float32", "default": 1.5},
+        {"name": "ks", "type": "float64[]", "default": [1, 2]}, {"name": "arr", "type": "int32[3]", "default": [1, 2, 3]}, {"name": "grid", "type": "float64[2][]"},
+        {"name": "tags", "type": "string[]", "default": ["x"]}, {"name": "n", "type": {"id": "int32", "cpp": "std::int32_t"}, "default": 2}]},
+    {"kind": "hardware", "name": "Rig", "fields": [{"name": "offsets", "type": "float64[]", "unit": "m"}, {"name": "ids", "type": "uint8", "unit": "1"},
+                                                   {"name": "label", "type": "string"}]},
+    # A port's type as spelled (1.6a): fw's spelling of its ID is not kept; a service struct of the project's own by its C++
+    {"kind": "algorithm", "name": "Spelt", "inputs": [{"name": "a", "type": {"id": "fw/float64", "cpp": "double"}},
+                                                      {"name": "b", "type": {"id": "fw/int32", "cpp": "int"}, "role": "latest"}],
+     "outputs": [{"name": "o", "type": {"cpp": "proj::Pose2"}}], "calls": [{"name": "add", "srv": {"cpp": "proj::AddSrv"}}],
+     "handlers": [{"kind": "data", "triggers": ["a"], "uses": [{"port": "add"}], "emits": ["o"]}]},
 ]
 p = project("oracle2")
+# A service struct of the project's own (§4.3), which Spelt calls by its C++
+(p / "types" / "add_srv.hpp").write_text("""#pragma once
+#include "fw/fw.hpp"
+namespace proj {
+struct AddSrv {
+    struct Request {
+        int a = 0;
+    };
+    struct Response {
+        int sum = 0;
+    };
+};
+}  // namespace proj
+FW_REGISTER_TYPE(proj::AddSrv::Request, "proj/AddSrv_Request")
+FW_REGISTER_TYPE(proj::AddSrv::Response, "proj/AddSrv_Response")
+""")
 for s in SPECS:
     text = json.dumps({"fw_spec": "1.0", **s})
     c = json.loads(run("spec", "check", "--json", cwd=p, stdin=text).stdout)
@@ -251,7 +290,7 @@ HANDLER = {"data": "data", "sync": "data", "sync_timeout": "data", "emergency": 
            "activate": "activate", "deactivate": "deactivate", "cleanup": "cleanup", "read": "period", "safe_stop": "safe_stop",
            "tick": "bt_tick", "start": "bt_start", "running": "bt_running", "halted": "bt_halted"}
 BOUNDARY = ("ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out", "mcap_driver")
-read_blocks = 0
+read_blocks = read_params = 0
 for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAMPLE_ROS_MANIFEST)):
     manifest = json.loads(manifest_path.read_text())
     blocks = {b["name"]: b for b in manifest["blocks"]}
@@ -267,14 +306,24 @@ for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAM
         check(items is not None, f"{f.name}: shown: {r.stderr}")
         for it in items or []:
             if not it["readable"]:
-                check("block editor plan 1." in (it["why"] or ""), f"{it['name']}: not read for a later step: {it['why']}")
+                check(re.search(r"block editor plan (1\.|2a)", it["why"] or ""), f"{it['name']}: not read for a later step: {it['why']}")
                 continue
             spec = it["spec"]
-            if spec["kind"] in ("params", "hardware", "type"):
-                if spec["kind"] == "type":
-                    # The manifest's types are its ports' and resources'; a service's request and response are its calls'
-                    served = {t for x in manifest["blocks"] for c in x["calls"] + x["serves"] for t in (c["request"], c["response"])}
-                    check(spec["id"] in types or spec["id"] in served, f"type {spec['id']} is in the manifest")
+            if spec["kind"] in ("params", "hardware"):
+                # Its fields as the manifest's params have them (block editor plan 1.6a): each YAML key and its FieldType
+                cpp = (spec["namespace"] + "::" if spec.get("namespace") else "") + spec["name"]
+                mp = next((x for x in manifest.get("params", []) if x["type"] == cpp), None)
+                check(mp is not None and mp["hardware"] == (spec["kind"] == "hardware"), f"{cpp} is in the manifest's params")
+                if mp is not None:
+                    fid = lambda t: t if isinstance(t, str) else t.get("id")  # noqa: E731
+                    check([(f["name"], fid(f["type"])) for f in spec.get("fields", [])] == [(f["key"], f["type"]) for f in mp["fields"]],
+                          f"{cpp}: fields {spec.get('fields')} / {mp['fields']}")
+                    read_params += 1
+                continue
+            if spec["kind"] == "type":
+                # The manifest's types are its ports' and resources'; a service's request and response are its calls'
+                served = {t for x in manifest["blocks"] for c in x["calls"] + x["serves"] for t in (c["request"], c["response"])}
+                check(spec["id"] in types or spec["id"] in served, f"type {spec['id']} is in the manifest")
                 continue
             b = blocks.get(spec["name"])
             check(b is not None, f"{spec['name']} is in the manifest")
@@ -371,6 +420,7 @@ for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAM
                 if "period" in spec:
                     check(spec["period"].get("catchup", False) == one["period"]["catchup"], f"{name}: the period's catchup")
 check(read_blocks >= 10, f"rules_pkg: {read_blocks} blocks read and compared")
+check(read_params >= 2, f"sample_ros_pkg: {read_params} params and hardware structs read and compared")
 
 # ---- What is read, what is not and why; what is not a registration ----
 r_ = project("reasons")
@@ -500,6 +550,23 @@ goal = next((i for i in spec.get("inputs", []) if i["name"] == "goal"), {})
 check(goal.get("type") == {"id": "ekf_nav/Goal"}, f"GoTo's goal: ekf_nav::Goal is fw's spelling of ekf_nav/Goal: {goal}")
 r = run("spec", "list", "--json", cwd=nav)
 listed = json.loads(r.stdout)["items"]
+# ekf_nav's types (block editor plan 1.6a): a C array as spelled, members declared together, lists, types of the project
+fields = {}
+for path in ("types/ekf_state.hpp", "types/pose_graph.hpp", "types/scan.hpp", "types/motors.hpp"):
+    items, r = shown(path, nav)
+    for it in items or []:
+        fields[it["name"]] = {f["name"]: f for f in it["spec"]["fields"]} if it["readable"] else it["why"]
+check(fields.get("EkfState", {}).get("cov") == {"name": "cov", "type": {"id": "float64[9]", "cpp": "double[9]"}, "init": [1, 0, 0, 0, 1, 0, 0, 0, 1]} and
+      fields["EkfState"].get("updates") == {"name": "updates", "type": "uint64", "init": 0}, f"EkfState: {fields.get('EkfState')}")
+check(isinstance(fields.get("KeyPose"), dict) and [(n, f["type"], f["init"]) for n, f in fields["KeyPose"].items()] ==
+      [("id", "uint64", 0), ("x", "float64", 0), ("y", "float64", 0), ("yaw", "float64", 0)], f"KeyPose: {fields.get('KeyPose')}")
+check(isinstance(fields.get("LoopProblem"), dict) and fields["LoopProblem"]["poses"]["type"] == {"id": "ekf_nav/KeyPose[]", "cpp": "std::vector<KeyPose>"},
+      f"LoopProblem: {fields.get('LoopProblem')}")
+check(isinstance(fields.get("Scan"), dict) and fields["Scan"]["xy"]["type"] == "float32[]" and fields["Scan"]["at"]["type"] == {"id": "ekf_nav/EkfState", "cpp": "EkfState"},
+      f"Scan: {fields.get('Scan')}")
+check(isinstance(fields.get("MotorCommand"), dict) and fields["MotorCommand"]["speed"]["type"] == {"id": "ekf_nav/WheelSpeeds", "cpp": "WheelSpeeds"},
+      f"MotorCommand: {fields.get('MotorCommand')}")
+check("1.6c" in str(fields.get("PoseGraph")), f"PoseGraph has fw_save and fw_load (1.6c): {fields.get('PoseGraph')}")
 check(len(listed) > 40 and all(i["readable"] or "block editor plan 1." in i["why"] for i in listed),
       "every ekf_nav registration is read, or waits for a later step: " + str([(i["name"], i["why"]) for i in listed if not i["readable"] and "block editor plan 1." not in (i["why"] or "")]))
 

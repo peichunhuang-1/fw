@@ -365,15 +365,100 @@ struct Types {
     }
 };
 
-// The members of `struct <name> { ... }`: each `T member [= init];` directly inside its braces; false and why when it
-// has something else (a method, a nested type, a base), which fw reads from block editor plan 1.6 on (BE9)
+// Whether the file declares fw_save or fw_load of a type <name> (store: §4.4)
+bool stores(const std::string& s, const std::string& name) {
+    auto word = [](char c) { return std::isalnum(uc(c)) || c == '_'; };
+    for (const char* fn : {"fw_save(", "fw_load("})
+        for (std::size_t i = s.find(fn); i != std::string::npos; i = s.find(fn, i + 1)) {
+            const std::string args = s.substr(i, s.find(')', i) - i);
+            for (std::size_t j = args.find(name); j != std::string::npos; j = args.find(name, j + 1))
+                if ((j == 0 || !word(args[j - 1])) && (j + name.size() >= args.size() || !word(args[j + name.size()]))) return true;
+        }
+    return false;
+}
+
+// Whether the file defines struct <name> { (a struct a registered one is inside)
+bool declares_struct(const std::string& s, const std::string& name) {
+    for (std::size_t i = s.find("struct " + name); i != std::string::npos; i = s.find("struct " + name, i + 1)) {
+        std::size_t j = i + 7 + name.size();
+        if (j < s.size() && (std::isalnum(uc(s[j])) || s[j] == '_')) continue;
+        while (j < s.size() && std::isspace(uc(s[j]))) ++j;
+        if (j < s.size() && s[j] == '{') return true;
+    }
+    return false;
+}
+
+// One member declaration's members: T a [= init], b[N] [= {...}], c{...}: each its type (a C array's with its sizes,
+// double[9]), its name and its first value as written; false when it is something else (a method, a nested type)
+bool member_declarators(const std::string& d, std::vector<std::array<std::string, 3>>& out) {
+    for (const char* w : {"static ", "using ", "typedef ", "friend ", "struct ", "class ", "enum ", "union ", "template", "operator", "virtual "})
+        if (d.find(w) != std::string::npos) return false;
+    // The type and the first name: up to the first =, ',', [ or { outside <...>
+    std::size_t i = 0;
+    int angle = 0;
+    for (; i < d.size(); ++i) {
+        const char c = d[i];
+        if (c == '(' || c == ')' || c == '*' || c == '&') return false;
+        if (c == '<') ++angle;
+        else if (c == '>') --angle;
+        else if (angle == 0 && (c == '=' || c == ',' || c == '[' || c == '{')) break;
+    }
+    const std::string head = trim(d.substr(0, i));
+    std::size_t n = head.size();
+    while (n > 0 && (std::isalnum(uc(head[n - 1])) || head[n - 1] == '_')) --n;
+    const std::string type = trim(head.substr(0, n));
+    std::string name = head.substr(n);
+    if (type.empty() || name.empty() || std::isdigit(uc(name[0]))) return false;
+    for (;;) {
+        std::string dims, init;
+        while (i < d.size() && d[i] == '[') {
+            const auto close = d.find(']', i);
+            if (close == std::string::npos) return false;
+            dims += d.substr(i, close - i + 1);
+            i = close + 1;
+            while (i < d.size() && std::isspace(uc(d[i]))) ++i;
+        }
+        // Its first value: = up to the next ',' outside (), {} and [], or a {...} of its own
+        const bool brace = i < d.size() && d[i] == '{';
+        if (i < d.size() && (d[i] == '=' || brace)) {
+            std::size_t k = brace ? i : i + 1;
+            int depth = 0;
+            for (; k < d.size(); ++k) {
+                if ((d[k] == '"' || d[k] == '\'') && !separator(d, k)) {
+                    k = after_literal(d, k) - 1;
+                    continue;
+                }
+                if (d[k] == '(' || d[k] == '{' || d[k] == '[') ++depth;
+                else if (d[k] == ')' || d[k] == '}' || d[k] == ']') --depth;
+                if (depth == 0 && (d[k] == ',' || (brace && d[k] == '}'))) break;
+            }
+            if (brace && k < d.size()) ++k;  // past its }
+            init = trim(d.substr(brace ? i : i + 1, k - (brace ? i : i + 1)));
+            i = k;
+        }
+        out.push_back({type + dims, name, init});
+        while (i < d.size() && std::isspace(uc(d[i]))) ++i;
+        if (i >= d.size()) return true;
+        if (d[i] != ',') return false;
+        std::size_t j = ++i;
+        while (j < d.size() && std::isspace(uc(d[j]))) ++j;
+        i = j;
+        while (i < d.size() && (std::isalnum(uc(d[i])) || d[i] == '_')) ++i;
+        name = d.substr(j, i - j);
+        if (name.empty() || std::isdigit(uc(name[0]))) return false;
+        while (i < d.size() && std::isspace(uc(d[i]))) ++i;
+    }
+}
+
+// The members of `struct <name> { ... }`: each declaration's (member_declarators) directly inside its braces; false
+// and why when it has something else (a method, a nested type, a base), which fw does not read (BE9)
 bool struct_members(const std::string& s, const std::string& name, std::vector<std::array<std::string, 3>>& out, std::string& why) {
     for (std::size_t i = s.find("struct " + name); i != std::string::npos; i = s.find("struct " + name, i + 1)) {
         std::size_t j = i + 7 + name.size();
         if (j < s.size() && (std::isalnum(uc(s[j])) || s[j] == '_')) continue;
         while (j < s.size() && std::isspace(uc(s[j]))) ++j;
         if (j < s.size() && s[j] == ':') {
-            why = "struct " + name + " has a base, which fw reads from block editor plan 1.6 on";
+            why = "struct " + name + " has a base: fw reads a struct whose body is its members only (BE9)";
             return false;
         }
         if (j >= s.size() || s[j] != '{') continue;  // a declaration, not the definition
@@ -392,20 +477,9 @@ bool struct_members(const std::string& s, const std::string& name, std::vector<s
                 from = k + 1;
                 for (const char* label : {"public:", "private:", "protected:"})
                     if (starts_with(d, label)) d = trim(d.substr(std::strlen(label)));
-                if (!d.empty()) {
-                    const auto eq = d.find('=');
-                    const std::string lhs = trim(d.substr(0, eq)), init = eq == std::string::npos ? "" : trim(d.substr(eq + 1));
-                    std::size_t n = lhs.size();
-                    while (n > 0 && (std::isalnum(uc(lhs[n - 1])) || lhs[n - 1] == '_')) --n;
-                    const std::string member = lhs.substr(n), type = trim(lhs.substr(0, n));
-                    bool plain = !member.empty() && !type.empty() && lhs.find_first_of("({[") == std::string::npos;
-                    for (const char* w : {"static ", "using ", "typedef ", "friend ", "struct ", "class ", "enum ", "union ", "template", "operator"})
-                        if (lhs.find(w) != std::string::npos) plain = false;
-                    if (!plain) {
-                        why = "struct " + name + " has more than members (\"" + d.substr(0, 40) + "\"), which fw reads from block editor plan 1.6 on";
-                        return false;
-                    }
-                    out.push_back({type, member, init});
+                if (!d.empty() && !member_declarators(d, out)) {
+                    why = "struct " + name + " has more than members (\"" + d.substr(0, 40) + "\"): fw reads a struct whose body is its members only (BE9)";
+                    return false;
                 }
                 if (c == '}') return true;
             }
@@ -550,10 +624,6 @@ std::vector<std::vector<std::string>> declarations(const std::string& s, const s
 }
 
 // A field's C++ type as fw_spec writes it: what 1.3 reads (fw scaffold's bool, int, double, std::string)
-std::string field_type(const std::string& cpp) {
-    return cpp == "bool" ? "bool" : cpp == "int" ? "int32" : cpp == "double" ? "float64" : cpp == "std::string" ? "string" : "";
-}
-
 // ---- One registration as a spec ----
 struct Reading {
     const Code& code;
@@ -909,7 +979,7 @@ struct Reading {
             const auto at = first.rfind("::");
             if (m == "FW_ENUM") out.name = at == std::string::npos ? first : first.substr(at + 2);
             else if (!unquote(first, out.name)) out.name = first;
-            if (m == "FW_ENUM") return later("a FW_ENUM", "1.6");
+            if (m == "FW_ENUM") return later("a FW_ENUM", "1.6c");
             // A file validator (1.5c): its name and its function
             v.kind = "file_validator";
             v.name = out.name;
@@ -929,23 +999,40 @@ struct Reading {
         v.ns = last == std::string::npos ? "" : cpp.substr(starts_with(cpp, "::") ? 2 : 0, last - (starts_with(cpp, "::") ? 2 : 0));
         out.name = v.name;
         for (const auto& t : all)
-            if (one_of(kTraitMacros, t.macro) && !t.args.empty() && trim(t.args[0].text) == cpp) return later(t.macro, "1.6");
+            if (one_of(kTraitMacros, t.macro) && !t.args.empty() && trim(t.args[0].text) == cpp) return later(t.macro, "1.6c");
+        // A struct inside another: a service's Request or Response (§4.3); fw writes a struct in a namespace
+        if (const auto outer = v.ns.rfind("::"); !v.ns.empty() && declares_struct(code.text, outer == std::string::npos ? v.ns : v.ns.substr(outer + 2)))
+            return no(cpp + " is a struct inside " + v.ns + ", as a service's Request and Response are: fw writes one in a namespace, and a "
+                      "service struct of the project's own from block editor plan 2a on");
         std::vector<std::array<std::string, 3>> members;
         std::string why;
         if (!struct_members(code.text, v.name, members, why)) return no(why);
+        // A member's type: its FieldType, with the file's spelling where fw writes that otherwise; only its C++ when it
+        // has none (fw_spec 1.2, block editor plan 1.6a). A parameter's is read from YAML by its FieldType.
         auto typed = [&](const std::array<std::string, 3>& mem, ViewField& x) {
-            x.type = field_type(mem[0]);
-            return !x.type.empty() || later("a field of C++ type " + mem[0], "1.6");
+            const std::string& spelling = mem[0];
+            x.type = {field_type_of(spelling, [&](const std::string& c) { return types.id_of(c, scope); }), ""};
+            FieldShape shape;
+            std::string bad;
+            ScaffoldTypes fw_names;
+            fw_names.own = types.own;
+            if (x.type.id.empty() || !field_shape(x.type.id, shape, bad)) x.type = {"", spelling};
+            else if (field_cpp(shape, fw_names) != spelling) x.type.cpp = spelling;
+            if (v.kind == "type") return true;
+            if (x.type.id.empty()) return no("the " + v.kind + " field " + mem[1] + " is of C++ type " + spelling + ", which fw_spec has no FieldType for");
+            if (!shape.scalar() && shape.base.find('/') == std::string::npos) return later("a field of another FW_PARAMS struct (" + mem[1] + ")", "1.6b");
+            return shape.scalar() || no("the " + v.kind + " field " + mem[1] + " is of type " + shape.base + ", which is no parameter's");
         };
         if (v.kind == "type") {
             if (f.args.size() < 2 || !unquote(f.args[1].text, v.id)) return unknown(f.args.size() < 2 ? cpp : f.args[1].text);
+            if (stores(code.text, v.name)) return later("fw_save and fw_load (store)", "1.6c");
             if (f.args.size() > 2) {
-                if (head(f.args[2]).word == "VIEW") return later("VIEW", "1.6");
+                if (head(f.args[2]).word == "VIEW") return later("VIEW", "1.6c");
                 v.wire = types.view(f.args[2].text, scope);
                 where("/wire", f.args[2].at);
             }
             for (const auto& mem : members) {
-                ViewField x{mem[1], "", mem[2], ""};
+                ViewField x{mem[1], {}, mem[2], ""};
                 if (!typed(mem, x)) return false;
                 v.fields.push_back(std::move(x));
             }
@@ -954,18 +1041,23 @@ struct Reading {
         std::vector<std::string> listed;
         for (std::size_t i = 1; i < f.args.size(); ++i) {
             const Head field = head(f.args[i]);
-            if (field.word == "GROUP") return later("GROUP", "1.6");
+            if (field.word == "GROUP") return later("GROUP", "1.6b");
             if (field.word != "FIELD" || !field.call || field.args.empty()) return unknown(f.args[i].text);
             const std::string name = field.args[0].text;
             const auto mem = std::find_if(members.begin(), members.end(), [&](const auto& x) { return x[1] == name; });
             if (mem == members.end()) return no("FIELD(" + name + ") is not a member of struct " + v.name);
-            ViewField x{name, "", "", ""};
+            ViewField x{name, {}, "", ""};
             if (!typed(*mem, x)) return false;
             for (std::size_t k = 1; k < field.args.size(); ++k) {
                 const Head o = head(field.args[k]);
-                if (o.word == "DEFAULT" && o.args.size() == 1 && v.kind == "params") x.value = o.args[0].text;
+                if (o.word == "DEFAULT" && !o.args.empty() && v.kind == "params") {
+                    // DEFAULT(...) takes all its arguments: a list's {1.0, 2.0} has a comma only parentheses would group
+                    std::vector<std::string> parts;
+                    for (const auto& a : o.args) parts.push_back(trim(a.text));
+                    x.value = joined(parts, ", ");
+                }
                 else if (o.word == "UNIT" && o.args.size() == 1 && v.kind == "hardware" && unquote(o.args[0].text, x.unit)) {}
-                else if (o.word == "RANGE" || o.word == "DESC" || o.word == "KEY" || o.word == "UNIT") return later(o.word, "1.6");
+                else if (o.word == "RANGE" || o.word == "DESC" || o.word == "KEY" || o.word == "UNIT") return later(o.word, "1.6b");
                 else return unknown(field.args[k].text);
             }
             where("/fields/" + std::to_string(v.fields.size()), f.args[i].at);
@@ -974,7 +1066,8 @@ struct Reading {
         }
         for (const auto& mem : members)
             if (std::find(listed.begin(), listed.end(), mem[1]) == listed.end())
-                return later("a member " + v.kind + " does not list (" + mem[1] + ")", "1.6");
+                return no("struct " + v.name + " has a member its " + (v.kind == "params" ? "FW_PARAMS" : "FW_HARDWARE") + " does not list (" + mem[1] +
+                          "): a spec's fields are all its members");
         return true;
     }
 };
@@ -1071,7 +1164,7 @@ std::vector<Shown> list_project(const std::string& root, const std::map<std::str
             for (auto& s : show_file(root, rel, text)) out.push_back(std::move(s));
         }
     }
-    // A project's own .msg (fw_spec's msg): listed, read from 1.6 on
+    // A project's own .msg (fw_spec's msg): listed, read from 1.6d on
     std::vector<fs::path> msgs;
     for (fs::directory_iterator it(fs::path(root) / "msg", ec), end; it != end && !ec; it.increment(ec))
         if (it->path().extension() == ".msg") msgs.push_back(it->path());
@@ -1082,7 +1175,7 @@ std::vector<Shown> list_project(const std::string& root, const std::map<std::str
         s.name = p.stem().string();
         s.file = fs::relative(p, root, ec).generic_string();
         s.line = s.col = 1;
-        s.why = "a msg is read by fw spec show from block editor plan 1.6 on";
+        s.why = "a msg is read by fw spec show from block editor plan 1.6d on";
         out.push_back(std::move(s));
     }
     // Which blocks the project's built manifest has (its package, on AMENT_PREFIX_PATH)
