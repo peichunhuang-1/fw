@@ -102,6 +102,11 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
   - ROS output、TF output 的輸入都是 trigger。這些埠的 `queue`、`max_wait`、`init` 這版還寫不出來，QoS 寫在圖的 `topics:` 裡。ROS input、mcap driver 的輸出可以有 `stream`。
   - 埠的型別要能走 ROS：`.msg`，或註冊時帶 `.msg` 形式的型別。`fw types` 列為 in-process 的不行。TF output 只接受 `geometry_msgs/msg/TransformStamped` 與 `tf2_msgs/msg/TFMessage`。
   - `srv` 是 `.srv`。`ros_service_in` 的 `on_error` 可以不寫；不寫時外部呼叫者在圖內呼叫失敗時收不到回應，`fw check` 會警告。
+- **fs plugin**（計畫 1.5b 補充）：
+  - 固定是 class，回呼的第一個參數都是 `fw::PluginContext&`，沒有 `uses`、`emits`，由 `ctx.emit` 送出。
+  - `inputs` 是寫入埠（trigger），每個都要有 `queue`。
+  - `params` 是 plugin 自己的 FW_PARAMS 結構，和 driver 一樣不算 `inputs`。
+  - spec 沒寫 handler 時，fw 補上每個寫入埠、每個服務埠各一個，有輸出時再加 `on_configure`。
 - **致動者**不是一種 kind。只要有輸出設了 `device: true`，它就是致動者（BE6 由 fw 推導），fw 會據此產生 `SAFE_STOP`。
 - **只有一個處理函式的 class**（`operator()`，例如 Keyframer）寫成 `form: "class"` 且不寫 `handlers`。這時規則和 function 形式相同，差別在成員會保留狀態。
   - 它也可以有生命週期回呼，例如 ekf_nav 的 SpeedPid 有 `ON_ACTIVATE`。這時 `handlers` 只列這些回呼，處理資料的 `operator()` 不列：觸發埠寫在 `INPUTS` 裡，就表示由 `operator()` 處理。這沒有歧義，因為有多個處理函式的 class，其 `INPUTS` 只能放 latest 埠。（1.3 讀 ekf_nav 時補上的說明。）

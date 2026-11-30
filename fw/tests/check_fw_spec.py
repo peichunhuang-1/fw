@@ -62,6 +62,7 @@ def problem(text, cwd):
 
 T = lambda i: {"id": i}  # noqa: E731
 CALL = {"name": "c", "srv": T("std_srvs/srv/Trigger")}
+WQ = {"depth": 8, "policy": "drop_newest"}
 
 # ---- fw spec schema ----
 r = run("spec", "schema", "--json")
@@ -77,7 +78,8 @@ for o, d in schema["$defs"].items():
         if o == "spec":
             check(set(p["x-fw-kinds"]) <= set(schema["x-fw-kinds"]), f"spec.{k}'s kinds are kinds")
 check(schema["$defs"]["spec"]["required"] == ["fw_spec", "kind", "name"], "a spec must have fw_spec, kind and name")
-check(schema["$defs"]["input"]["properties"]["coalesce"]["x-fw-written"] is False, "COALESCE is not written yet")
+check(schema["$defs"]["input"]["properties"]["coalesce"]["x-fw-written"] is True, "COALESCE is written (1.5b)")
+check(schema["$defs"]["spec"]["properties"]["cow"]["x-fw-written"] is False, "cow is not written yet (1.6)")
 check(schema["$defs"]["input"]["properties"]["queue"]["x-fw-written"] is True, "QUEUE is written (1.4)")
 check(schema["$defs"]["input"]["properties"]["watchdog"]["x-fw-written"] is True, "WATCHDOG is written")
 check(schema["$defs"]["input"]["properties"]["optional"]["x-fw-written"] is True, "an input's optional is written (1.1)")
@@ -88,7 +90,7 @@ check(schema["$defs"]["handler"]["properties"]["call"]["x-fw-written"] is True a
 text = run("spec", "schema").stdout
 for kind in schema["x-fw-kinds"]:
     check(f"  {kind}" in text, f"fw spec schema lists {kind}")
-check("coalesce*" in text, "fw spec schema marks what is not written yet")
+check("cow*" in text, "fw spec schema marks what is not written yet")
 
 # ---- Reading strictly: the first problem, at its path ----
 p = project("strict")
@@ -101,11 +103,16 @@ cases = [
     (json.dumps({"fw_spec": 1.0, "kind": "algorithm", "name": "X"}), "/fw_spec", "expected a string"),
     (json.dumps({"fw_spec": "1.0", "name": "X"}), "/kind", "'kind' is missing"),
     (spec("widget", "X"), "/kind", "unknown kind 'widget'"),
-    (spec("fs_plugin", "X"), "/kind", "a fs_plugin is not written by this fw yet"),
+    (spec("file_validator", "X"), "/kind", "a file_validator is not written by this fw yet"),
     (spec("algorithm", "X", inputz=[]), "/inputz", "unknown key 'inputz'"),
     (spec("driver", "X", form="class"), "/form", "'form' does not apply to a driver"),
     (spec("params", "P", groups=[]), "/groups", "'groups' is not written by this fw yet"),
-    (spec("algorithm", "X", inputs=[{"name": "a", "coalesce": True}]), "/inputs/0/coalesce", "'coalesce' is not written"),
+    (spec("algorithm", "X", inputs=[{"name": "a", "coalesce": 1}]), "/inputs/0/coalesce", "expected true or false"),
+    # Filesystem plugins (block editor plan 1.5b)
+    (spec("fs_plugin", "X", prefix=3), "/prefix", "expected a string"),
+    (spec("fs_plugin", "X", one_instance="yes"), "/one_instance", "expected true or false"),
+    (spec("fs_plugin", "X", outputs=[{"name": "o", "guaranteed": 1}]), "/outputs/0/guaranteed", "expected true or false"),
+    (spec("fs_plugin", "X", form="class"), "/form", "'form' does not apply to a fs_plugin"),
     (spec("algorithm", "X", inputs=[{"name": "a", "type": {"cpp": "double"}}]), "/inputs/0/type/cpp", "'cpp' is not written"),
     (spec("algorithm", "X", inputs=[{"name": "a", "type": {}}]), "/inputs/0/type", "given by its ID"),
     (spec("algorithm", "X", inputs=[{"type": T("fw/float64")}]), "/inputs/0", "'name' is missing"),
@@ -299,6 +306,23 @@ rules = [
     (spec("ros_input", "X", outputs=[{"name": "o", "type": T("fw/float64")}]), "/outputs/0/type", "fw/float64 has no .msg form"),
     (spec("mcap_driver", "X", outputs=[{"name": "o", "type": T("fw/File")}]), "/outputs/0/type", "fw/File has no .msg form"),
     (spec("ros_input", "X", outputs=[{"name": "o", "type": T("std_msgs/msg/Bool"), "device": True}]), "/outputs/0", "an algorithm's output"),
+    # Filesystem plugins (block editor plan 1.5b; plugin.hpp, registry.cpp)
+    (spec("fs_plugin", "X", outputs=[{"name": "o"}]), "/prefix", "a filesystem plugin has its PREFIX"),
+    (spec("fs_plugin", "X", prefix="Maps", outputs=[{"name": "o"}]), "/prefix", "PREFIX(\"Maps\") is not a folder name"),
+    (spec("fs_plugin", "X", prefix="bags", outputs=[{"name": "o"}]), "/prefix", "bags:// is built in"),
+    (spec("fs_plugin", "X", prefix="p"), "/outputs", "a filesystem plugin has an output, a write port"),
+    (spec("fs_plugin", "X", prefix="p", inputs=[{"name": "n", "role": "latest", "queue": WQ}]), "/inputs/0/role", "a plugin's inputs are its write ports"),
+    (spec("fs_plugin", "X", prefix="p", inputs=[{"name": "n"}]), "/inputs/0", "the write port 'n' declares its QUEUE"),
+    (spec("fs_plugin", "X", prefix="p", params=T("proj::Gains"), inputs=[{"name": "params", "queue": WQ}]), "/inputs/0/name", "the name of the plugin's PARAMS port"),
+    (spec("fs_plugin", "X", prefix="p", params=T("fw/int32"), outputs=[{"name": "o"}]), "/params/id", "PARAMS(T) needs a structure declared with FW_PARAMS"),
+    (spec("algorithm", "X", inputs=[{"name": "a", "coalesce": True}]), "/inputs/0/coalesce", "COALESCE is a filesystem plugin's write port's"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], outputs=[{"name": "o", "guaranteed": True}]), "/outputs/0/guaranteed", "GUARANTEED is a filesystem plugin's output's"),
+    (spec("fs_plugin", "X", prefix="p", inputs=[{"name": "n", "queue": WQ}], handlers=[{"kind": "data", "triggers": ["n"], "emits": ["n"]}]),
+     "/handlers/0/emits", "a filesystem plugin's handlers have no uses or emits"),
+    (spec("fs_plugin", "X", prefix="p", outputs=[{"name": "o"}], handlers=[{"kind": "eos"}]), "/handlers/0/kind", "a plugin's ON_EOS goes with its write ports"),
+    (spec("fs_plugin", "X", prefix="p", outputs=[{"name": "o"}], handlers=[{"kind": "tick"}]), "/handlers/0/kind", "a filesystem plugin has no tick handler"),
+    (spec("fs_plugin", "X", prefix="p", outputs=[{"name": "o"}], handlers=[{"kind": "file_changed"}, {"kind": "file_changed", "method": "again"}]),
+     "/handlers/1", "a block has one file_changed handler"),
 ]
 for text, path, why in rules:
     got_path, got = problem(text, p)
@@ -376,6 +400,14 @@ code, out = checked(spec("mcap_driver", "Bag", outputs=[{"name": "imu", "type": 
 check(code == 0 and out["derived"]["writes"] == ["drivers/Bag/Bag.cpp"] and out["derived"]["build"] == ["sensor_msgs"], f"an mcap driver: {out}")
 code, out = checked(spec("ros_output", "Out", inputs=[{"name": "a", "type": T("std_msgs/msg/Bool")}, {"name": "b", "type": T("std_msgs/msg/Bool")}]), p)
 check(code == 0 and [i["role"] for i in out["spec"]["inputs"]] == ["trigger", "trigger"], f"a ROS output's inputs are trigger: {out['spec']}")
+# Filesystem plugins (block editor plan 1.5b): a class; its handlers take fw::PluginContext& and send with ctx.emit
+code, out = checked(spec("fs_plugin", "Traj", prefix="traj", inputs=[{"name": "n", "type": T("fw/int32"), "queue": WQ}],
+                         outputs=[{"name": "size", "type": T("fw/int32"), "guaranteed": True}]), p)
+check(code == 0 and out["derived"]["form"] == {"value": "class", "forced_by": "a filesystem plugin is a class (§4.8)"} and
+      out["derived"]["writes"] == ["filesystem/plugins/Traj/Traj.cpp"] and [(h["kind"], h["method"]) for h in out["spec"]["handlers"]] == [("data", "on_n"), ("configure", "on_configure")],
+      f"a plugin: fw writes a handler per write port, and on_configure for what it reads: {out}")
+check(out["derived"]["signatures"].get("on_n") == "void on_n(fw::PluginContext& ctx, const std::int32_t& n)" and
+      out["derived"]["matrix"].get("on_n") == {"n": ["trigger"], "size": []}, f"a plugin's handler: {out['derived']}")
 r = run("spec", "check", cwd=p, stdin=spec("algorithm", "Q", inputs=[{"name": "a"}]))
 check(r.returncode == 0 and "it writes algorithms/Q/Q.cpp" in r.stdout, f"fw spec check without --json: {r.stdout}{r.stderr}")
 r = run("spec", "check", cwd=p, stdin=spec("algorithm", "Q", bad=1))

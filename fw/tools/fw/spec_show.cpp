@@ -602,8 +602,10 @@ struct Reading {
                 p.nonblocking = true;
             } else if (word == "read_write" && !w.call && std::string(list) == "resources") {
                 p.role = word;
-            } else if (word == "COALESCE" || word == "GUARANTEED") {
-                return later(word, "1.5b");
+            } else if (word == "COALESCE" && !w.call && std::string(list) == "inputs") {  // a filesystem plugin's (1.5b)
+                p.coalesce = true;
+            } else if (word == "GUARANTEED" && !w.call && std::string(list) == "outputs") {
+                p.guaranteed = true;
             } else {
                 return unknown(h.args[i].text);
             }
@@ -659,11 +661,7 @@ struct Reading {
                  : starts_with(m, "FW_REGISTER_BT_ACTION") ? "bt_action" : starts_with(m, "FW_REGISTER_BT_CONDITION") ? "bt_condition"
                  : starts_with(m, "FW_REGISTER_ALGORITHM") ? "algorithm" : m == "FW_REGISTER_MCAP_DRIVER" ? "mcap_driver"
                  : m == "FW_REGISTER_ROS_INPUT" ? "ros_input" : m == "FW_REGISTER_ROS_OUTPUT" ? "ros_output" : m == "FW_REGISTER_TF_OUTPUT" ? "tf_output"
-                 : m == "FW_REGISTER_ROS_SERVICE_IN" ? "ros_service_in" : m == "FW_REGISTER_ROS_SERVICE_OUT" ? "ros_service_out" : "";
-        if (v.kind.empty()) {
-            out.kind = "fs_plugin";
-            return later("a fs_plugin", "1.5b");
-        }
+                 : m == "FW_REGISTER_ROS_SERVICE_IN" ? "ros_service_in" : m == "FW_REGISTER_ROS_SERVICE_OUT" ? "ros_service_out" : "fs_plugin";
         // A ROS service (1.5a): its .srv, and ROS_SERVICE_IN's function for a call that does not end ok
         if (v.kind == "ros_service_in" || v.kind == "ros_service_out") {
             if (f.args.size() < 2 || f.args.size() > (v.kind == "ros_service_in" ? 3u : 2u)) return unknown(f.args.back().text);
@@ -686,6 +684,11 @@ struct Reading {
             const Arg& a = f.args[i];
             const Head c = head(a);
             const std::string& w = c.word;
+            if (w == "ONE_INSTANCE" && !c.call && v.kind == "fs_plugin") {  // the one clause without parentheses (1.5b)
+                v.one_instance = true;
+                where("/one_instance", a.at);
+                continue;
+            }
             if (!c.call) return unknown(a.text);
             if (w == "INPUTS" || w == "OUTPUTS" || w == "RESOURCES") {
                 const char* list = w == "INPUTS" ? "inputs" : w == "OUTPUTS" ? "outputs" : "resources";
@@ -801,8 +804,15 @@ struct Reading {
                     else return unknown(x.text);
                 }
                 where("/options", a.at);
-            } else if (w == "PREFIX" || w == "ONE_INSTANCE" || w == "ON_FILE_CHANGED") {
-                return later(w, "1.5b");
+            } else if (w == "PREFIX" && c.args.size() == 1 && v.kind == "fs_plugin") {
+                if (!unquote(c.args[0].text, v.prefix)) return unknown(c.args[0].text);
+                where("/prefix", c.args[0].at);
+            } else if (w == "ON_FILE_CHANGED" && c.args.size() == 1 && v.kind == "fs_plugin") {
+                ViewHandler h;
+                h.kind = "file_changed";
+                if (!method(c.args[0], h)) return false;
+                where("/handlers/" + std::to_string(v.handlers.size()), a.at);
+                v.handlers.push_back(std::move(h));
             } else {
                 return unknown(a.text);
             }

@@ -509,3 +509,40 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
       - 拿掉 in-process 型別的檢查。
     - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
     - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。
+- 2026-11-30，1.5b 完成：fs plugin，含 `COALESCE`、`GUARANTEED`，產生與 show 一起做。規則寫在 spec 文件 §1.1 的補充。
+  - **產生**：
+    - fs plugin 一定是 class，寫在 `filesystem/plugins/<名稱>/`。
+    - 子句：`PREFIX`、`ONE_INSTANCE`、`PARAMS`、`OUTPUTS`（含 `GUARANTEED`）、寫入埠的 `ON`（含 `QUEUE`、`COALESCE`）、`SERVES`、`ON_EOS`、生命週期、`ON_FILE_CHANGED`。
+    - 每個回呼的第一個參數是 `fw::PluginContext&`，沒有 `USES`、`EMITS`，靠 `ctx.emit` 送出。
+    - spec 沒寫 handler 時，fw 補上：每個寫入埠一個、每個服務埠一個；有輸出時再加一個 `on_configure`，在那裡讀檔並送出。和 device 的 open、close 一樣，`on_configure` 只在 spec 完全沒寫 handlers 時補。
+  - **規則**（照 plugin.hpp、registry.cpp）：
+    - `PREFIX` 必填，限小寫字母、數字與底線、以字母開頭，`bags` 是內建的；
+    - 至少有一個輸出、寫入埠或服務埠；
+    - 寫入埠是 trigger，而且要有 `QUEUE`；
+    - `PARAMS(T)` 是 FW_PARAMS 結構，寫入埠不能叫 `params`；
+    - handler 沒有 uses、emits；`ON_EOS` 要有寫入埠或服務埠；
+    - `COALESCE` 只用於 plugin 的寫入埠，`GUARANTEED` 只用於 plugin 的輸出。
+  - **show**：讀 `FW_REGISTER_FS_PLUGIN` 與上面每個子句。`ONE_INSTANCE` 是唯一沒有括號的子句。
+  - **驗證**：
+    - 標準答案 2 增加 4 個 spec：
+      - 讀檔的 plugin，含 `GUARANTEED` 與 `ON_FILE_CHANGED`；
+      - 寫檔的 plugin，含 `COALESCE`、`ONE_INSTANCE`、`PARAMS`、handler 的 `MAX_WAIT`、`ON_EOS` 與生命週期；
+      - 只有服務埠與輸出、由 fw 補上 handler 的；
+      - 只有寫入埠的。
+      - 每個寫出的檔都實際編譯過。
+    - 沒有任何建置出 manifest 的套件有 fs plugin，所以標準答案 3 沒有對象。改用 fw/tests 裡 5 個檔的 10 個 plugin 註冊：
+      - show 要讀得懂每一個，或說明原因。`test_eos_fuzz.cpp` 的 FzRec 用了測試自己的巨集 `FUZZ_WQ`，show 說明了這點。
+      - MapPlugin 與 Watched 逐項比對寫法。
+      - manifest 的 `coalesce`、`watches_file` 在 1.7 才加上（BE13），所以這兩項目前只靠標準答案 2 驗證。
+    - `fw_spec`：
+      - 增加 5 條讀取與 14 條規則的案例；
+      - 增加 plugin 的正向案例：derived、簽名、矩陣；
+      - 先前有 4 條預期依新語意更新：fs plugin 與 `COALESCE` 現在寫得出來，「還寫不出來」改由 file validator 與 `cow` 代表。
+    - show 的「說明原因」測試：原本拿 `COALESCE` 與 fs plugin 當「之後的步驟」，現在兩者都讀得懂；「之後的步驟」改由 FW_ENUM（1.6）代表。
+    - 故意改壞四處，測試都失敗：
+      - 沒寫 `COALESCE`；
+      - show 漏讀 `GUARANTEED`；
+      - 拿掉寫入埠要有 `QUEUE` 的規則；
+      - show 讀不懂 `ONE_INSTANCE`。
+    - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
+    - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。

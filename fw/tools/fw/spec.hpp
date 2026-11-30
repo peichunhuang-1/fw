@@ -20,6 +20,8 @@ struct ScaffoldPort {
     bool nonblocking = false;
     // A latest input that the one handler of a function or of operator() takes as fw::Optional (fw_spec 1.1)
     bool optional = false;
+    // A filesystem plugin's write port's COALESCE, its output's GUARANTEED (block editor plan 1.5b)
+    bool coalesce = false, guaranteed = false;
 };
 // A port with no options (an aggregate's missing members would be a -Wextra warning)
 inline ScaffoldPort scaffold_port(std::string name, std::string type, std::string role, std::string path) {
@@ -60,6 +62,7 @@ struct ViewPort {
     // Its options (1.4), as on ScaffoldPort
     std::string queue_depth, queue_policy, max_wait, init, stream;
     bool nonblocking = false, optional = false;
+    bool coalesce = false, guaranteed = false;  // a filesystem plugin's (1.5b)
 };
 // A port a handler uses: a latest input (optional: its parameter is fw::Optional<const T&>), an inout port, a resource
 struct ViewUse {
@@ -99,6 +102,8 @@ struct SpecView {
     SpecOptions options;
     ViewType srv;          // a ROS service's (1.5a)
     std::string on_error;  // ROS_SERVICE_IN's function for a call that does not end ok
+    std::string prefix;    // a filesystem plugin's (1.5b); its PARAMS(T) is params
+    bool one_instance = false;
     std::vector<ViewHandler> handlers;
     std::string period, loop_period;  // std::chrono expressions, or C++ as written
     bool period_catchup = false;
@@ -117,6 +122,9 @@ struct BlockRequest {
     std::vector<ScaffoldPort> inputs, outputs, resources, inouts, emergencies;
     std::vector<CallPort> calls, serves;  // a spec's (block editor plan 1.4c)
     std::string srv, srv_path, on_error;  // a ROS service's .srv, and ROS_SERVICE_IN's function for a call that fails (1.5a)
+    // A filesystem plugin's PREFIX, ONE_INSTANCE and PARAMS(T) (1.5b); its inputs are its write ports
+    std::string prefix, prefix_path, plugin_params, plugin_params_path;
+    bool one_instance = false;
     SpecOptions options;
     std::string options_path;
     std::vector<std::array<std::string, 3>> watchdogs;  // port; flags: the duration as given, a spec: its std::chrono

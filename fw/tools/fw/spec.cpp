@@ -49,7 +49,7 @@ const std::vector<std::string> kKinds = {"algorithm", "bt_action", "bt_stateful"
                                          "fs_plugin", "ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out",
                                          "params", "hardware", "type", "enum", "msg", "file_validator"};
 // What this fw writes (block editor plan 1.2; the ROS boundary and mcap drivers 1.5a); the rest come in 1.5–1.6
-const std::vector<std::string> kWrittenKinds = {"algorithm", "bt_action", "bt_stateful", "bt_condition", "device", "driver", "mcap_driver",
+const std::vector<std::string> kWrittenKinds = {"algorithm", "bt_action", "bt_stateful", "bt_condition", "device", "driver", "mcap_driver", "fs_plugin",
                                                 "ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out",
                                                 "params", "hardware", "type"};
 bool is_block_kind(const std::string& k) {
@@ -86,8 +86,8 @@ const Key kKeys[] = {
     {"spec", "period", "object:period", "algorithm,device", "PERIOD(t, catchup)", "a timer: what starts a function with no trigger input; how often a device reads outside a group", true, false},
     {"spec", "options", "object:options", "algorithm,bt_action", "OPTIONS(...)", "the block's options", true, false},
     {"spec", "params", "type", "driver,fs_plugin", "PARAMS(T)", "its parameters' structure", true, false},
-    {"spec", "prefix", "string", "fs_plugin", "PREFIX(\"x\")", "the URI prefix and folder", false, false},
-    {"spec", "one_instance", "boolean", "fs_plugin", "ONE_INSTANCE", "one instance of a file in the whole graph", false, false},
+    {"spec", "prefix", "string", "fs_plugin", "PREFIX(\"x\")", "the URI prefix and folder", true, false},
+    {"spec", "one_instance", "boolean", "fs_plugin", "ONE_INSTANCE", "one instance of a file in the whole graph", true, false},
     {"spec", "srv", "type", "ros_service_in,ros_service_out", "the registration's second argument", "the service type", true, false},
     {"spec", "on_error", "string", "ros_service_in", "the registration's third argument", "the function that answers when the call fails", true, false},
     {"spec", "hints", "object:hints", "driver", "", "what only a new file's body uses; not read back", true, false},
@@ -115,14 +115,14 @@ const Key kKeys[] = {
     {"input", "queue", "object:queue", "", "QUEUE(n, policy)", "its queue", true, false},
     {"input", "max_wait", "duration", "", "MAX_WAIT(t)", "how long its data may wait before a warning", true, false},
     {"input", "init", "value", "", "INIT(v)", "its value before any comes", true, false},
-    {"input", "coalesce", "boolean", "", "COALESCE", "only the latest matters", false, false},
+    {"input", "coalesce", "boolean", "", "COALESCE", "only the latest matters", true, false},
     {"input", "optional", "boolean", "", "fw::Optional<const T&>", "a latest input the one handler of a function or operator() may run without (1.1)", true, false},
     {"input", "watchdog", "duration", "", "WATCHDOG(\"port\", t)", "a command's watchdog: SAFE_STOP when none comes for this long", true, false},
 
     {"output", "name", "string", "", "the port's name", "the port's name", true, true},
     {"output", "type", "type", "", "the port's type", "the type it sends", true, false},
     {"output", "stream", "integer", "", "STREAM(n)", "a stream: the depth of the queues it feeds", true, false},
-    {"output", "guaranteed", "boolean", "", "GUARANTEED", "it has a value once configure is done", false, false},
+    {"output", "guaranteed", "boolean", "", "GUARANTEED", "it has a value once configure is done", true, false},
     {"output", "device", "boolean", "", "SAFE_STOP's EMITS", "what a device is written: SAFE_STOP sends its stop value", true, false},
 
     {"resource", "name", "string", "", "the port's name", "the port's name", true, true},
@@ -417,6 +417,7 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
             if (p["max_wait"] && !rd.duration(p["max_wait"], at + "/max_wait", in.max_wait, true)) return false;
             if (p["init"] && !rd.value(p["init"], at + "/init", in.init)) return false;
             if (p["optional"] && !rd.boolean(p["optional"], at + "/optional", in.optional)) return false;
+            if (p["coalesce"] && !rd.boolean(p["coalesce"], at + "/coalesce", in.coalesce)) return false;
             if (in.optional && in.role == "inout") return rd.fail(at + "/optional", "optional is a latest input's; an inout port is fw::InOut<T>&");
             if (in.role == "inout") {
                 in.role.clear();
@@ -433,6 +434,7 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
             bool device = false;
             if (p["device"] && !rd.boolean(p["device"], at + "/device", device)) return false;
             if (device) out.role = "device";
+            if (p["guaranteed"] && !rd.boolean(p["guaranteed"], at + "/guaranteed", out.guaranteed)) return false;
             if (p["stream"]) {
                 long long n = 0;
                 if (!rd.integer(p["stream"], at + "/stream", n)) return false;
@@ -613,11 +615,19 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
         if (!is_identifier(r.on_error))
             return rd.fail("/on_error", fmt("'%s' cannot be a function's name: letters, digits and _, not starting with a digit", r.on_error.c_str()));
     }
-    if (doc["params"]) {  // a driver's PARAMS(T): fw scaffold's input params
+    if (doc["params"] && r.kind == "fs_plugin") {  // a filesystem plugin's PARAMS(T), beside its write ports (1.5b)
+        if (!rd.type(doc["params"], "/params", r.plugin_params)) return false;
+        r.plugin_params_path = "/params/id";
+    } else if (doc["params"]) {  // a driver's PARAMS(T): fw scaffold's input params
         std::string id;
         if (!rd.type(doc["params"], "/params", id)) return false;
         r.inputs.insert(r.inputs.begin(), scaffold_port("params", id, "", "/params"));
     }
+    if (doc["prefix"]) {
+        if (!rd.string(doc["prefix"], "/prefix", r.prefix)) return false;
+        r.prefix_path = "/prefix";
+    }
+    if (doc["one_instance"] && !rd.boolean(doc["one_instance"], "/one_instance", r.one_instance)) return false;
     if (doc["hints"]) {
         if (!rd.keys(doc["hints"], "hints", "/hints")) return false;
         if (doc["hints"]["loop_period"]) {
@@ -730,7 +740,8 @@ std::string matrix_json(const BlockRequest& r) {
     std::vector<std::string> rows;
     for (const auto& h : r.handlers) {
         const bool lifecycle = h.kind == "configure" || h.kind == "activate" || h.kind == "deactivate" || h.kind == "cleanup";
-        const bool sends = !lifecycle && h.kind != "emergency" && h.kind != "safe_stop" && h.kind != "read" && !(device && h.kind == "data");
+        const bool sends = !lifecycle && h.kind != "emergency" && h.kind != "safe_stop" && h.kind != "read" && !(device && h.kind == "data") &&
+                           r.kind != "fs_plugin";  // a plugin's handlers send with ctx.emit (§4.8)
         std::vector<std::string> cells;
         auto cell = [&](const std::string& port, std::vector<std::string> can) { cells.push_back(json_string(port) + ":" + strings_json(can)); };
         auto mine = [&](const std::string& port) { return std::find(h.triggers.begin(), h.triggers.end(), port) != h.triggers.end(); };
@@ -763,7 +774,7 @@ std::string derived_json(const BlockRequest& block, bool is_block, const SpecRes
     // The ROS boundary and mcap drivers have no code of their own, so no form (1.5a)
     static const std::vector<std::string> formless = {"mcap_driver", "ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out"};
     if (is_block && std::find(formless.begin(), formless.end(), block.kind) == formless.end()) {
-        const bool cls = block.as_class || out.actuator || block.kind == "device" || block.kind == "bt_stateful";
+        const bool cls = block.as_class || out.actuator || block.kind == "device" || block.kind == "bt_stateful" || block.kind == "fs_plugin";
         s += ",\"form\":{\"value\":\"" + std::string(block.kind == "driver" ? "function" : cls ? "class" : "function") +
              "\",\"forced_by\":" + (out.forced_by.empty() ? "null" : json_string(out.forced_by)) + "}";
     }
@@ -919,6 +930,12 @@ std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, 
         }
         return out;
     }
+    if (r.kind == "fs_plugin") {  // a write per write port, a serve per serve port; what reads its file sends at configure
+        for (const auto& i : r.inputs) out.push_back(handler("data", "on_" + i.name, {i.name}, {}, {}));
+        services(r, {}, {}, out);
+        if (!r.outputs.empty()) out.push_back(handler("configure", "on_configure", {}, {}, {}));
+        return out;
+    }
     if (r.kind == "device") {
         if (!r.outputs.empty()) out.push_back(handler("read", "read", {}, {}, {}));
         for (const auto& i : r.inputs)
@@ -965,6 +982,8 @@ ViewPort view_port(const ScaffoldPort& s, const std::string& role) {
     p.stream = s.stream;
     p.nonblocking = s.nonblocking;
     p.optional = s.optional;
+    p.coalesce = s.coalesce;
+    p.guaranteed = s.guaranteed;
     return p;
 }
 }  // namespace
@@ -1009,6 +1028,9 @@ SpecView block_view(const BlockRequest& r, const SpecResult& out) {
     for (const auto& s : r.serves) v.serves.push_back({s.name, {s.srv, ""}, "", ""});
     if (!r.srv.empty()) v.srv = {r.srv, ""};
     v.on_error = r.on_error;
+    v.prefix = r.prefix;
+    v.one_instance = r.one_instance;
+    if (!r.plugin_params.empty()) v.params = {r.plugin_params, ""};
     v.options = r.options;
     v.handlers = r.handlers;  // as scaffold_block resolved them
     return v;
@@ -1048,7 +1070,8 @@ std::string spec_json(const SpecView& v) {
                             (p.queue_depth.empty() ? "" : ",\"queue\":{\"depth\":" + p.queue_depth + ",\"policy\":" + json_string(p.queue_policy) + "}") +
                             (p.max_wait.empty() ? "" : ",\"max_wait\":" + (p.max_wait == "fw::unbounded" ? std::string("\"unbounded\"") : duration_json(p.max_wait))) +
                             (p.init.empty() ? "" : ",\"init\":" + value_json(p.init)) + (p.stream.empty() ? "" : ",\"stream\":" + p.stream) +
-                            (p.nonblocking ? ",\"nonblocking\":true" : "") + (p.optional ? ",\"optional\":true" : "") + "}");
+                            (p.nonblocking ? ",\"nonblocking\":true" : "") + (p.optional ? ",\"optional\":true" : "") +
+                            (p.coalesce ? ",\"coalesce\":true" : "") + (p.guaranteed ? ",\"guaranteed\":true" : "") + "}");
         s += ",\"" + std::string(key) + "\":[" + joined(items, ",") + "]";
     };
     ports("inputs", v.inputs, "role");
@@ -1097,6 +1120,8 @@ std::string spec_json(const SpecView& v) {
     if (!v.params.id.empty() || !v.params.cpp.empty()) s += ",\"params\":" + type_json(v.params);
     if (!v.srv.id.empty() || !v.srv.cpp.empty()) s += ",\"srv\":" + type_json(v.srv);
     if (!v.on_error.empty()) s += ",\"on_error\":" + json_string(v.on_error);
+    if (!v.prefix.empty()) s += ",\"prefix\":" + json_string(v.prefix);
+    if (v.one_instance) s += ",\"one_instance\":true";
     if (!v.loop_period.empty()) s += ",\"hints\":{\"loop_period\":" + duration_json(v.loop_period) + "}";
     if (!v.fields.empty()) {
         std::vector<std::string> items;

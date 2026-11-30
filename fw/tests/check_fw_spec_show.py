@@ -202,6 +202,16 @@ SPECS = [
     {"kind": "ros_service_out", "name": "SrvOut", "srv": T("std_srvs/srv/Trigger")},
     {"kind": "mcap_driver", "name": "Bag", "outputs": [{"name": "imu", "type": T("sensor_msgs/msg/Imu"), "stream": 800},
                                                       {"name": "fix", "type": T("sensor_msgs/msg/NavSatFix")}]},
+    # Filesystem plugins (block editor plan 1.5b)
+    {"kind": "fs_plugin", "name": "Words", "prefix": "vocab", "outputs": [{"name": "words", "type": T("fw/string"), "guaranteed": True}],
+     "handlers": [{"kind": "configure"}, {"kind": "file_changed", "method": "reload"}]},
+    {"kind": "fs_plugin", "name": "Traj", "prefix": "traj", "one_instance": True, "params": T("proj::Gains"),
+     "inputs": [{"name": "n", "type": T("fw/int32"), "queue": {"depth": 1, "policy": "drop_oldest"}, "coalesce": True},
+                {"name": "pose", "type": T("geometry_msgs/msg/Pose"), "queue": {"depth": 64, "policy": "drop_newest"}}],
+     "handlers": [{"kind": "data", "triggers": ["n"], "method": "write_n", "max_wait": 5000000}, {"kind": "eos"}, {"kind": "configure"}, {"kind": "cleanup"}]},
+    {"kind": "fs_plugin", "name": "SrvPlug", "prefix": "svc", "serves": [{"name": "save", "srv": T("std_srvs/srv/Trigger")}],
+     "outputs": [{"name": "o", "type": T("fw/float64"), "stream": 4}]},
+    {"kind": "fs_plugin", "name": "FillPlug", "prefix": "fill", "inputs": [{"name": "a", "type": T("fw/float64"), "queue": {"depth": 8, "policy": "drop_newest"}}]},
     {"kind": "type", "name": "Pose2", "fields": [{"name": "x", "type": "float64", "init": 0.5}, {"name": "id", "type": "int32"},
                                                  {"name": "on", "type": "bool"}, {"name": "tag", "type": "string"}]},
     {"kind": "type", "name": "Wheels", "wire": T("sensor_msgs/msg/JointState"), "fields": [{"name": "left", "type": "float64"}]},
@@ -381,7 +391,7 @@ FW_REGISTER_ALGORITHM(macroed, MY_PORTS);
 #if defined(SOMETHING)
 FW_REGISTER_ALGORITHM(hidden, INPUTS(("a", double, trigger)));
 #endif
-FW_REGISTER_ALGORITHM(queued, INPUTS(("a", double, trigger, QUEUE(4, drop_oldest), COALESCE)));
+FW_REGISTER_ALGORITHM(queued, INPUTS(("a", double, trigger, QUEUE(4, drop_oldest))));
 FW_REGISTER_FS_PLUGIN(Plug, PREFIX("p"), OUTPUTS(("w", double)));
 ''')
 items, r = shown("algorithms/x/x.cpp", r_)
@@ -390,8 +400,8 @@ check(set(got) == {"plain", "macroed", "hidden", "queued", "Plug"}, f"the regist
 check(got.get("plain", {}).get("readable") is True, "plain is read")
 check("macro" in (got.get("macroed", {}).get("why") or ""), f"a macro of the project's own: {got.get('macroed', {}).get('why')}")
 check("#if" in (got.get("hidden", {}).get("why") or ""), f"inside #if: {got.get('hidden', {}).get('why')}")
-check("COALESCE" in (got.get("queued", {}).get("why") or "") and "1.5" in got["queued"]["why"], f"COALESCE, later: {got.get('queued', {}).get('why')}")
-check("fs_plugin" in (got.get("Plug", {}).get("why") or "") and "1.5" in got["Plug"]["why"], f"a fs plugin, later: {got.get('Plug', {}).get('why')}")
+check(got.get("queued", {}).get("readable") is True, f"queued is read: {got.get('queued', {}).get('why')}")
+check(got.get("Plug", {}).get("readable") is True and got["Plug"]["spec"]["prefix"] == "p", f"a fs plugin is read (1.5b): {got.get('Plug', {}).get('why')}")
 where = got.get("plain", {}).get("where", {})
 check(where.get("") == {"line": 13, "col": 1} and where.get("/inputs/0") == {"line": 14, "col": 12} and where.get("/outputs/0") == {"line": 15, "col": 13},
       f"where its parts are: {where}")
@@ -423,6 +433,27 @@ items, _ = shown("types/notguard.hpp", r_)
 check(items and "#if" in (items[0]["why"] or ""), f"#ifndef with no #define is an #if: {items}")
 items, _ = shown("types/mode.hpp", r_)
 check(items and items[0]["kind"] == "enum" and items[0]["name"] == "Mode" and "1.6" in items[0]["why"], f"FW_ENUM, later: {items}")
+
+# fw's own tests' filesystem plugins (block editor plan 1.5b; no package with a manifest has one): each is read, or
+# says why (a macro of the test's own)
+pl = project("plugins")
+(pl / "algorithms" / "t").mkdir(parents=True)
+for name in ("test_working_set", "test_sources", "test_reload", "test_eos_fuzz", "test_plugin_writes"):
+    shutil.copy(SOURCE / "tests" / (name + ".cpp"), pl / "algorithms" / "t" / (name + ".cpp"))
+plugins = {}
+for f in sorted((pl / "algorithms" / "t").glob("*.cpp")):
+    items, r = shown(f.relative_to(pl), pl)
+    for it in items or []:
+        if it["kind"] == "fs_plugin":
+            plugins[it["name"]] = it
+check(len(plugins) == 10 and all(i["readable"] or "a macro of the project's own" in (i["why"] or "") for i in plugins.values()),
+      f"fw's tests' plugins: {[(n, i['why']) for n, i in plugins.items() if not i['readable']]}")
+mp = (plugins.get("MapPlugin") or {}).get("spec") or {}
+check(mp.get("prefix") == "maps" and mp.get("one_instance") is True and mp.get("params", {}).get("id") == "WsParams" and
+      [(i["name"], i.get("coalesce", False)) for i in mp.get("inputs", [])] == [("focus", True), ("edits", False)] and
+      [h["kind"] for h in mp.get("handlers", [])] == ["data", "data", "eos", "configure", "cleanup"], f"MapPlugin as written: {mp}")
+check([(h["kind"], h["method"]) for h in ((plugins.get("Watched") or {}).get("spec") or {}).get("handlers", [])] == [("configure", "on_configure"), ("file_changed", "on_changed")],
+      "Watched's ON_FILE_CHANGED")
 
 # #<name>, a name it does not have, and the unsaved text
 items, _ = shown("algorithms/x/x.cpp#queued", r_)

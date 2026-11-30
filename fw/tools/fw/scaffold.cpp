@@ -80,6 +80,8 @@ std::string port_options(const ScaffoldPort& p) {
     if (!p.init.empty()) s += ", INIT(" + p.init + ")";
     if (!p.stream.empty()) s += ", STREAM(" + p.stream + ")";
     if (p.nonblocking) s += ", NONBLOCKING";
+    if (p.coalesce) s += ", COALESCE";  // a filesystem plugin's write port's, its output's (1.5b)
+    if (p.guaranteed) s += ", GUARANTEED";
     return s;
 }
 std::string resource_use(const ScaffoldPort& r) { return r.role.empty() ? "TODO_read_or_write" : r.role; }
@@ -106,7 +108,7 @@ bool is_lifecycle(const std::string& kind) {
 std::string clause_of(const std::string& kind) {
     return kind == "eos" ? "ON_EOS" : kind == "configure" ? "ON_CONFIGURE" : kind == "activate" ? "ON_ACTIVATE" : kind == "deactivate" ? "ON_DEACTIVATE"
          : kind == "cleanup" ? "ON_CLEANUP" : kind == "tick" ? "ON_TICK" : kind == "start" ? "ON_START" : kind == "running" ? "ON_RUNNING"
-         : "ON_HALTED";
+         : kind == "file_changed" ? "ON_FILE_CHANGED" : "ON_HALTED";
 }
 // What a new handler of the end of the data or of the lifecycle is for (§4.1)
 std::string lifecycle_todo(const std::string& kind) {
@@ -617,6 +619,59 @@ std::string boundary_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, 
     return scaffold_heading(name, out) + out;
 }
 
+// A filesystem plugin (§4.8, block editor plan 1.5b): a class whose handlers take fw::PluginContext& first and no USES or
+// EMITS (they send with ctx.emit); its files are <prefix>://<file>, in the project's <prefix>/ folder
+std::string plugin_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, SpecResult& result) {
+    const std::string& name = r.name;
+    Ports ports{r, types, result.signatures};
+    std::vector<std::string> clauses{"PREFIX(\"" + r.prefix + "\")"}, outs;
+    if (r.one_instance) clauses.push_back("ONE_INSTANCE");
+    for (const auto& i : r.inputs) types.cpp(i.type);  // the headers in the order of the ports, inputs first
+    for (const auto& o : r.outputs) outs.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + port_options(o) + ")");
+    for (const auto& s : r.serves) types.srv(s.srv);
+    if (!r.plugin_params.empty()) clauses.push_back("PARAMS(" + types.cpp(r.plugin_params) + ")");
+    if (!outs.empty()) clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
+    std::string body = "class " + name + " {\n  public:\n"
+                       "    // A filesystem plugin (§4.8): its files are " + r.prefix + "://<file>, in the project's " + r.prefix + "/ folder. Its\n"
+                       "    // handlers run one at a time, each with the file's fw::PluginContext: ctx.path(), ctx.emit(), ctx.params<T>().\n";
+    for (const auto& h : r.handlers) {
+        const std::string fn = "&" + name + "::" + h.method;
+        std::vector<std::string> params{"fw::PluginContext& ctx"};
+        std::string todo, voided = "        (void)ctx;\n";
+        if (h.kind == "data") {
+            const ScaffoldPort& w = ports.input(h.triggers[0]);
+            const std::string t = types.cpp(w.type);
+            params.push_back("const " + t + "& " + w.name);
+            todo = "write it to the file (ctx.path()); ctx.wrote(bytes) counts what was written";
+            voided += "        (void)" + w.name + ";\n";
+            clauses.push_back("ON((\"" + w.name + "\", " + t + ", trigger" + port_options(w) + "), " + fn + Ports::options(h, {}) + ")");
+        } else if (h.kind == "serve") {
+            const CallPort& c = *Ports::find_call(r.serves, h.serve);
+            const std::string srv = types.srv(c.srv);
+            params.push_back("const " + srv + "::Request& request");
+            params.push_back("fw::Responder<" + srv + "> responder");
+            todo = "answer with responder.reply(...) or responder.fail(\"why\"), now or later (keep responder)";
+            voided += "        (void)request;\n        (void)responder;\n";
+            clauses.push_back("SERVES((\"" + c.name + "\", " + srv + "), " + fn + Ports::options(h, {}) + ")");
+        } else {
+            todo = h.kind == "configure" ? (r.outputs.empty() ? "open the file (ctx.path())" : "read the file (ctx.path()) and send what it holds: ctx.emit(\"" + r.outputs[0].name + "\", value)")
+                   : h.kind == "file_changed" ? "the file changed: read it again and send it"
+                   : h.kind == "eos" ? "the end of the data: write what is left and close the file"
+                                     : lifecycle_todo(h.kind);
+            clauses.push_back(clause_of(h.kind) + "(" + fn + ")");
+        }
+        body += "    " + ports.signature("void", h.method, params) + " {\n        // TODO: " + todo + "\n" + voided + "    }\n";
+    }
+    body += "};\n";
+    std::string out = ros_needs(types);
+    out += "#include \"fw/fw.hpp\"\n";
+    for (const auto& i : types.includes) out += i + "\n";
+    out += "\nnamespace {\n" + body + "}  // namespace\n\nFW_REGISTER_FS_PLUGIN(" + name;
+    for (const auto& c : clauses) out += ",\n    " + c;
+    out += ");\n";
+    return scaffold_heading(name, out) + out;
+}
+
 // The handlers fw writes for a spec (block editor plan 1.4b), into r.handlers: each one the spec gives, as given (a
 // method it does not name is fw's), and fw's own for each start source none of them takes; a device's open and close
 // only when the spec gives no handlers. A class the spec says is a class, with one start source and no handler for
@@ -635,13 +690,15 @@ bool resolve_handlers(BlockRequest& r, bool actuator, const std::string& period,
     // An input's role as fw writes it: one not given triggers a class; a BT leaf's is latest
     auto role = [&](const ScaffoldPort& p) { return !p.role.empty() ? p.role : bt ? std::string("latest") : std::string("trigger"); };
     // The handlers each kind has (spec §1.1; register.hpp, device.hpp)
+    const bool plugin = kind == "fs_plugin";
     const std::vector<std::string> kinds =
-        device     ? std::vector<std::string>{"read", "data", "configure", "activate", "deactivate", "cleanup"}
+        plugin     ? std::vector<std::string>{"data", "serve", "eos", "configure", "activate", "deactivate", "cleanup", "file_changed"}
+        : device   ? std::vector<std::string>{"read", "data", "configure", "activate", "deactivate", "cleanup"}
         : stateful ? std::vector<std::string>{"start", "running", "halted", "configure", "activate", "deactivate", "cleanup"}
         : bt       ? std::vector<std::string>{"tick", "configure", "activate", "deactivate", "cleanup"}
         : actuator ? std::vector<std::string>{"data", "reply", "serve", "emergency", "safe_stop", "configure", "activate", "deactivate", "cleanup"}
                    : std::vector<std::string>{"data", "sync", "sync_timeout", "period", "reply", "serve", "eos", "configure", "activate", "deactivate", "cleanup"};
-    const std::string what = device ? "a device" : stateful ? "a stateful action" : bt ? "a BT leaf" : actuator ? "an algorithm that writes a device" : "an algorithm";
+    const std::string what = plugin ? "a filesystem plugin" : device ? "a device" : stateful ? "a stateful action" : bt ? "a BT leaf" : actuator ? "an algorithm that writes a device" : "an algorithm";
     std::vector<std::string> group;  // the sync inputs
     for (const auto& i : r.inputs)
         if (i.role == "sync") group.push_back(i.name);
@@ -651,6 +708,12 @@ bool resolve_handlers(BlockRequest& r, bool actuator, const std::string& period,
             return no(h.path + "/kind", "an algorithm that writes a device ends with SAFE_STOP(eos), called in place of ON_EOS: it has no eos handler (§4.7)");
         if (std::find(kinds.begin(), kinds.end(), h.kind) == kinds.end())
             return no(h.path + "/kind", fmt("%s has no %s handler; its handlers are %s (spec §1.1)", what.c_str(), h.kind.c_str(), joined(kinds, ", ").c_str()));
+        // A plugin's handlers take fw::PluginContext& and send with ctx.emit; its ON_EOS ends its writes (§4.8)
+        if (plugin && (!h.uses.empty() || !h.emits.empty()))
+            return no(h.path + (h.uses.empty() ? "/emits" : "/uses"), "a filesystem plugin's handlers have no uses or emits: they take fw::PluginContext& and "
+                                                                      "send with ctx.emit (§4.8)");
+        if (plugin && h.kind == "eos" && r.inputs.empty() && r.serves.empty())
+            return no(h.path + "/kind", "a plugin's ON_EOS goes with its write ports (inputs) or its serve ports (§4.8)");
         // A reply handler's call port, a serve handler's serve port (block editor plan 1.4c)
         if (h.kind == "reply" && !Ports::find_call(r.calls, h.call)) return no(h.path + "/call", fmt("'%s' is not a call port", h.call.c_str()));
         if (h.kind == "serve" && !Ports::find_call(r.serves, h.serve)) return no(h.path + "/serve", fmt("'%s' is not a serve port", h.serve.c_str()));
@@ -749,11 +812,12 @@ bool resolve_handlers(BlockRequest& r, bool actuator, const std::string& period,
     for (auto& d : derived_handlers(r, actuator, period)) {
         const bool taken = std::any_of(r.handlers.begin(), r.handlers.end(), [&](const ViewHandler& h) {
                                return h.kind == d.kind && (d.kind != "data" || h.triggers == d.triggers) && h.call == d.call && h.serve == d.serve;
-                           }) || (device && r.handlers_given && (d.kind == "configure" || d.kind == "cleanup"));
+                           }) || ((device || plugin) && r.handlers_given && (d.kind == "configure" || d.kind == "cleanup"));
         if (!taken) all.push_back(std::move(d));
     }
     const std::vector<std::string> order =
-        device ? std::vector<std::string>{"read", "data", "configure", "activate", "deactivate", "cleanup"}
+        plugin   ? std::vector<std::string>{"data", "serve", "eos", "configure", "activate", "deactivate", "cleanup", "file_changed"}
+        : device ? std::vector<std::string>{"read", "data", "configure", "activate", "deactivate", "cleanup"}
         : bt   ? std::vector<std::string>{"tick", "start", "running", "halted", "configure", "activate", "deactivate", "cleanup"}
                : std::vector<std::string>{"data", "sync", "sync_timeout", "period", "reply", "serve", "emergency", "safe_stop", "eos", "configure", "activate", "deactivate", "cleanup"};
     auto place = [&](const ViewHandler& h) {
@@ -967,6 +1031,33 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
                 return fail(i.path + "/type", "", "a TF output's ports are geometry_msgs/msg/TransformStamped or tf2_msgs/msg/TFMessage (§4.12)");
         }
     }
+    // A filesystem plugin (§4.8, block editor plan 1.5b): its PREFIX, its write ports (each with a QUEUE), its PARAMS
+    const bool plugin = kind == "fs_plugin";
+    if (plugin) {
+        if (r.prefix.empty()) return fail("/prefix", "", "a filesystem plugin has its PREFIX: its URIs' prefix and its folder (§4.8)");
+        const bool folder = r.prefix[0] >= 'a' && r.prefix[0] <= 'z' &&
+                            std::all_of(r.prefix.begin(), r.prefix.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
+        if (!folder) return fail(r.prefix_path, "", fmt("PREFIX(\"%s\") is not a folder name: lowercase letters, digits and _, starting with a letter (§4.8)", r.prefix.c_str()));
+        if (r.prefix == "bags") return fail(r.prefix_path, "", "bags:// is built in (mcap files, §4.7)");
+        if (inputs.empty() && outputs.empty() && r.serves.empty())
+            return fail("/outputs", "", "a filesystem plugin has an output, a write port (an input) or a serve port (§4.8)");
+        for (auto& i : inputs) {
+            if (!i.role.empty() && i.role != "trigger")
+                return fail(i.path + "/role", "", fmt("'%s' is %s: a plugin's inputs are its write ports, trigger (§4.8)", i.name.c_str(), i.role.c_str()));
+            i.role = "trigger";
+            if (i.queue_depth.empty())
+                return fail(i.path, "", fmt("the write port '%s' declares its QUEUE: dropped data is missing from the file (§4.8)", i.name.c_str()));
+            if (i.name == "params" && !r.plugin_params.empty()) return fail(i.path + "/name", "", "'params' is the name of the plugin's PARAMS port");
+        }
+        if (r.plugin_params.find('/') != std::string::npos)
+            return fail(r.plugin_params_path, "", fmt("PARAMS(T) needs a structure declared with FW_PARAMS (§4.8), and %s is not one", r.plugin_params.c_str()));
+        out.forced_by = "a filesystem plugin is a class (§4.8)";
+    }
+    for (const auto& i : inputs)
+        if (i.coalesce && !plugin) return fail(i.path + "/coalesce", "", "COALESCE is a filesystem plugin's write port's (§4.8)");
+    for (const auto& o : outputs)
+        if (o.guaranteed && !plugin)
+            return fail(o.path + "/guaranteed", "", "GUARANTEED is a filesystem plugin's output's: it has a value once configure is done (§4.8)");
     const std::string period = !r.period_cpp.empty() ? r.period_cpp : r.period_arg.empty() ? "" : chrono_period(r.period_arg);
     if (!r.period_arg.empty() && period.empty())
         return fail(r.period_path, fmt("--period %s: a whole number above 0 and ns, us, ms or s, as 100ms", r.period_arg.c_str()), "");
@@ -1186,7 +1277,8 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
                 if (in_process.count(p.type) || p.type == "fw/File")
                     return fail(p.path + "/type", "", fmt("%s has no .msg form (fw types: in-process); a ROS topic carries a .msg, or a type registered with one (§4.5)",
                                                           p.type.c_str()));
-    const fs::path rel = fs::path(driver || kind == "mcap_driver" ? "drivers" : device ? "devices" : "algorithms") / name / (name + ".cpp");
+    const fs::path rel = (plugin ? fs::path("filesystem") / "plugins" : fs::path(driver || kind == "mcap_driver" ? "drivers" : device ? "devices" : "algorithms")) /
+                         name / (name + ".cpp");
     const fs::path file = fs::path(root) / rel;
     out.file = rel.string();
     if (!r.file.empty() && r.file != out.file)
@@ -1195,7 +1287,8 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     if (fs::exists(file, ec))
         return fail("/name", fmt("%s exists; nothing was written", file.string().c_str()),
                     fmt("%s exists: the project has a block %s already", out.file.c_str(), name.c_str()));
-    std::string text = boundary   ? boundary_scaffold_text(r, types, out)
+    std::string text = plugin     ? plugin_scaffold_text(r, types, out)
+                       : boundary ? boundary_scaffold_text(r, types, out)
                        : bt       ? bt_scaffold_text(r, types, out)
                        : actuator ? actuator_scaffold_text(r, watchdogs, types, out)
                        : device   ? device_scaffold_text(r, period, types, out)
