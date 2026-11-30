@@ -1,0 +1,555 @@
+# Block 編輯器計畫：spec 的 schema（1.1 草案）
+
+> 狀態：2026-11-30 定案。使用者確認了 §7 的全部 13 點，凍結為 `fw_spec` 1.0（BE2），之後的變更照 BE2 升版本。本文件是 [block 編輯器計畫](2026-11-30-plan-block-editor.md) 第一階段 1.1 的產出。
+>
+> 依據：
+> - `fw/include/fw/` 的註冊巨集與關鍵字（`FW_IS_*`）；
+> - `fw/docs/reference/macros.md`、`ports.md`，以及 concepts 各頁；
+> - manifest 的 `write_block`（`fw/src/manifest.cpp`）；
+> - params 的型別名稱（`fw/include/fw/params.hpp` 的 `type_name_of`）。
+>
+> 驗證（§6）：用一個原型 tokenizer 讀了 161 個檔。每個子句與選項都對應得到本草案的欄位。
+>
+> §7 是本草案自己做的決定，使用者已確認。
+
+## 0. 共通的寫法
+
+### 0.1 外層
+
+```json
+{ "fw_spec": "1.0", "kind": "algorithm", "name": "Ekf", "file": "algorithms/Ekf/Ekf.cpp" }
+```
+
+| 欄位 | 意義 |
+|---|---|
+| `fw_spec` | 版本，寫成「主.次」（BE2、BE11） |
+| `kind` | 種類，見 §1.1 與 §2 |
+| `name` | block：註冊名稱，也就是函式或 class 的名稱。struct：C++ 名稱，不含 namespace |
+| `namespace` | 只有 struct 有。block 照現在 scaffold 的寫法放在匿名 namespace |
+| `file` | 新建時選填，預設位置依 kind 決定（§7 第 12 點）。讀出時一定有 |
+| `hints` | 只在建立新檔時使用的提示，不寫進註冊；目前只有 driver 迴圈的週期。`fw spec show` 讀不回來，不列入標準答案 2 的比對 |
+| `derived` | `fw spec check` 推導出的結果（§3.3）。送回 fw 時會被忽略 |
+
+### 0.2 型別
+
+```json
+{ "id": "sensor_msgs/msg/Imu", "cpp": "sensor_msgs::msg::Imu" }
+```
+
+- **輸入**：只給 `id` 就夠了，C++ 名稱與 `#include` 由 `fw types` 決定。只給 `cpp` 時照原樣寫，不加 include；這種情況可能編譯不過（BE12）。
+- **讀出**：`cpp` 是檔案裡的寫法。`id` 依序用以下方式求得，前一種不成立才試下一種：
+  1. 內建型別；
+  2. 完整名稱，查 `fw types`；
+  3. 檔案裡的 `using X::Y;` 或 `using Y = X::Y;`；
+  4. 沒有加限定的名稱：用檔案所在的 namespace 與 `using namespace` 篩選，`fw types` 裡只剩一個候選時採用。
+
+  都不成立時，只有 `cpp`。
+- FW_PARAMS 與 FW_HARDWARE 的 ID 就是 C++ 名稱，和 `fw types` 一致。
+
+### 0.3 數值
+
+- **字面值**：JSON 的數字、布林或字串。
+- **`{"cpp": "<原文>"}`**：讀出時遇到常數或運算式就用這種。`INIT` 的值一律是這種，因為它是一段 C++ 運算式，例如 `ekf_nav::EkfState{}`。
+- **時間**：ns 的整數，或 `{"cpp": ...}`。`MAX_WAIT` 另外可以寫 `"unbounded"`。產生程式時寫成 `std::chrono::<單位>(n)`，取能整除的最大單位。
+
+### 0.4 欄位的型別（FieldType）
+
+params、hardware、type、msg 的欄位共用同一種寫法，也就是 manifest 的 params 已經在用的名稱（`type_name_of`）：
+
+| 寫法 | C++ |
+|---|---|
+| `bool`、`string` | `bool`、`std::string` |
+| `float32`、`float64` | `float`、`double` |
+| `int8`…`int64`、`uint8`…`uint64` | `int32` 寫成 `int`；其他寫成 `std::int64_t` 這類 |
+| `T[]` | `std::vector<T>` |
+| `T[N]` | `std::array<T, N>` |
+| 型別 ID | 另一個 struct、`.msg` 或列舉，C++ 名稱由 `fw types` 決定 |
+| `{"cpp": "..."}` | 照寫，例如 `fw::TiledMap<std::int64_t, Tile>` |
+
+`int32` 寫成 `int`、`float64` 寫成 `double`，是為了讓舊的 `--field x:int` 產生的檔案逐位元組不變（1.2 的驗證）。
+
+### 0.5 名稱與順序
+
+- **名稱**：一律是 C++ 識別字。
+- **同一個 block 內**：輸入、輸出、資源、呼叫、服務的埠名彼此不能重複。
+- **BT leaf**：埠不能叫 `name`、`child` 或 `children`。
+- **陣列的順序**：就是註冊裡的順序，也是參數的順序。
+- **比對時**：埠一般依名稱比對；但順序有意義的地方照順序比，包括 function 形式的參數、`ON_SYNC` 的那一組埠、`USES` 和 `EMITS`。
+
+## 1. block
+
+### 1.1 種類與形式
+
+| `kind` | 註冊 | `form` | 可以有的部分 |
+|---|---|---|---|
+| `algorithm` | `FW_REGISTER_ALGORITHM`、`_CLASS` | `function` 或 `class` | inputs、outputs、resources、calls、serves、handlers、period、options |
+| `bt_action` | `FW_REGISTER_BT_ACTION`、`_CLASS` | `function` 或 `class` | inputs（latest、inout）、outputs、resources、options（threads）；class 時有 handlers（tick） |
+| `bt_stateful` | `FW_REGISTER_BT_ACTION_CLASS`，帶 `ON_START`、`ON_RUNNING`、`ON_HALTED` | 固定 `class` | 同 `bt_action`；handlers 是 start、running、halted |
+| `bt_condition` | `FW_REGISTER_BT_CONDITION`、`_CLASS` | `function` 或 `class` | inputs（latest）、resources（read）；class 時有 handlers（tick） |
+| `device` | `FW_REGISTER_DEVICE` | 固定 `class` | inputs（latest 是參數、trigger 是它要寫的）、outputs（它讀的）、handlers（read、data、生命週期）、period |
+| `driver` | `FW_REGISTER_DRIVER` | 固定 `function` | params、outputs、`hints.loop_period` |
+| `mcap_driver` | `FW_REGISTER_MCAP_DRIVER` | 沒有程式 | outputs |
+| `fs_plugin` | `FW_REGISTER_FS_PLUGIN` | 固定 `class` | prefix、one_instance、params、inputs（trigger，即寫入的埠）、outputs、handlers（data、eos、生命週期、file_changed） |
+| `ros_input` | `FW_REGISTER_ROS_INPUT` | 沒有程式 | outputs |
+| `ros_output`、`tf_output` | `FW_REGISTER_ROS_OUTPUT`、`FW_REGISTER_TF_OUTPUT` | 沒有程式 | inputs（trigger） |
+| `ros_service_in` | `FW_REGISTER_ROS_SERVICE_IN` | 只有錯誤處理函式 | srv、on_error |
+| `ros_service_out` | `FW_REGISTER_ROS_SERVICE_OUT` | 沒有程式 | srv |
+
+- **致動者**不是一種 kind。只要有輸出設了 `device: true`，它就是致動者（BE6 由 fw 推導），fw 會據此產生 `SAFE_STOP`。
+- **只有一個處理函式的 class**（`operator()`，例如 Keyframer）寫成 `form: "class"` 且不寫 `handlers`。這時規則和 function 形式相同，差別在成員會保留狀態。
+
+### 1.2 輸入
+
+```json
+{ "name": "gps", "type": { "id": "sensor_msgs/msg/NavSatFix" }, "role": "trigger",
+  "queue": { "depth": 16, "policy": "drop_oldest" } }
+```
+
+| 欄位 | 對應的註冊 | 限制 |
+|---|---|---|
+| `role` | `trigger`、`latest`、`sync`、`inout` | `inout` 只用於 BT leaf |
+| `queue` | `QUEUE(n, drop_oldest)` 或 `drop_newest` | 只用於 trigger 與 sync；fs plugin 的寫入埠一定要有 |
+| `max_wait` | 埠上的 `MAX_WAIT(t)`，或 `fw::unbounded` | 只用於 trigger |
+| `init` | `INIT(v)` | 只用於 latest |
+| `coalesce` | `COALESCE` | 只用於 fs plugin 的 trigger |
+| `watchdog` | `WATCHDOG("埠", t)` | 只用於致動者的命令埠 |
+
+觸發埠也列在 `inputs` 裡，handler 用名稱指到它（§7 第 1 點）。產生註冊時由 fw 決定每個埠放在哪裡：
+
+| 形式 | 埠放在哪裡 |
+|---|---|
+| function 形式、只有一個處理函式的 class | 全部放 `INPUTS` |
+| 有多個 handler 的 class | latest 放 `INPUTS`，trigger 放 `ON`，sync 放 `ON_SYNC` |
+| 緊急停止的輸入 | 放 `ON_EMERGENCY` |
+
+### 1.3 輸出
+
+| 欄位 | 對應的註冊 | 限制 |
+|---|---|---|
+| `stream` | `STREAM(n)` | |
+| `guaranteed` | `GUARANTEED` | 只用於 fs plugin |
+| `device` | 由 `SAFE_STOP` 送出的停止值，也就是寫 device 的輸出 | 只用於 algorithm（class） |
+
+### 1.4 資源、呼叫、服務
+
+| 部分 | 欄位 | 對應的註冊 |
+|---|---|---|
+| `resources[]` | `name`、`type`、`access`（`read`、`write`、`read_write`）、`nonblocking` | `RESOURCES((埠, T, read, NONBLOCKING))`。`read_write` 只用於 `fw::File`；`nonblocking` 只能搭配 `read` |
+| `calls[]` | `name`、`srv`、`max_inflight`、`timeout` | `CALLS((埠, Srv, MAX_INFLIGHT(n), TIMEOUT(t)), &C::fn, ...)`，同時要有一個 `reply` handler |
+| `serves[]` | `name`、`srv` | `SERVES((埠, Srv), &C::fn, ...)`，同時要有一個 `serve` handler |
+
+### 1.5 handler（class 形式）
+
+```json
+{ "kind": "data", "method": "on_imu", "triggers": ["imu"], "uses": [{ "port": "params" }], "max_wait": "unbounded" }
+```
+
+每一種 handler 都有這幾個共通欄位：
+- `method`：成員函式的名稱；
+- `uses`：`[{ "port", "optional" }]`，可以是 latest 輸入、資源或呼叫埠；`optional` 只用於 latest，表示參數是 `fw::Optional`；
+- `emits`：會送出的輸出；
+- `max_wait`。
+
+產生的簽名，參數照下表的順序排。
+
+| `kind` | 子句 | 專屬欄位 | 參數順序 |
+|---|---|---|---|
+| `data` | `ON` | `triggers`（一個 trigger 埠） | 觸發 → USES → EMITS |
+| `sync` | `ON_SYNC` | `triggers`（一組 sync 埠） | 每個 sync 埠 → USES → EMITS |
+| `sync_timeout` | `SYNC_TIMEOUT(t, ...)` | `timeout` | 每個 sync 埠的 `fw::Optional` → USES → EMITS |
+| `period` | `ON_PERIOD(t, ...)` | `period`、`catchup` | USES → EMITS |
+| `eos` | `ON_EOS` | | USES → EMITS |
+| `configure`、`activate`、`deactivate`、`cleanup` | `ON_CONFIGURE` 等 | | USES |
+| `reply` | `CALLS` | `call` | `const fw::Reply<Srv>&` → USES → EMITS |
+| `serve` | `SERVES` | `serve` | Request → `fw::Responder<Srv>` → USES → EMITS |
+| `emergency` | `ON_EMERGENCY` | `triggers`（一個） | 觸發 → USES；回傳 `bool` |
+| `safe_stop` | `SAFE_STOP` | 不寫 `emits`：由輸出的 `device` 決定 | `fw::StopReason` → USES → EMITS |
+| `read` | device 的 `ON_READ` | | `fw::ReadContext&` → USES |
+| `tick` | BT 的 `ON_TICK` | | USES → EMITS；回傳 `fw::bt::Status` |
+| `start`、`running`、`halted` | `ON_START` 等 | | USES → EMITS |
+| `file_changed` | fs plugin 的 `ON_FILE_CHANGED` | | `fw::PluginContext&` |
+
+另外：
+- **fs plugin** 的回呼，第一個參數都是 `fw::PluginContext&`，而且不接受 `USES`、`EMITS`。
+- **handler 用到呼叫埠時**，產生的簽名第一個參數是 `fw::Context&`（§7 第 9 點）。
+- **function 形式**沒有 `handlers`。它唯一的函式參數依序是 `[fw::Context&]` → inputs → resources → outputs。觸發它的來源只能有一個：一個 trigger 輸入、一組 sync 輸入，或者 `period`。
+
+### 1.6 block 層級的其他欄位
+
+| 欄位 | 對應的註冊 | 說明 |
+|---|---|---|
+| `period` | `PERIOD(t, catchup)` | `{ "period": ns, "catchup": bool }`。用於沒有觸發輸入的 function 形式，以及 device 在 group 外讀取的預設週期 |
+| `options` | `OPTIONS(...)` | `threads`、`reentrant`（即 `FW_REENTRANT`）、`restart_process`、`sync_exact`、`sync_slop`、`max_wait` |
+| `params` | driver 與 fs plugin 的 `PARAMS(T)` | 一個型別 |
+| `prefix`、`one_instance` | fs plugin 的 `PREFIX("x")`、`ONE_INSTANCE` | |
+| `srv`、`on_error` | ROS service 的第二、第三個參數 | `on_error` 會產生 `void fn(fw::CallStatus, const std::string&, Srv::Response&)` |
+| `hints.loop_period` | 不是註冊，而是 driver 函式本體裡 `ctx.sleep_period(...)` 的值 | |
+
+### 1.7 例子（取自 ekf_nav 實際的檔案）
+
+**Ekf**（`algorithms/Ekf/Ekf.cpp`）。`pose`、`status` 的 `cpp` 是檔案裡的別名，靠檔案裡的 `using` 解析出 `id`：
+
+```json
+{
+  "fw_spec": "1.0", "kind": "algorithm", "name": "Ekf", "form": "class",
+  "inputs": [
+    { "name": "params", "type": { "id": "ekf_nav::EkfParams" }, "role": "latest" },
+    { "name": "imu", "type": { "id": "sensor_msgs/msg/Imu" }, "role": "trigger" },
+    { "name": "odom", "type": { "id": "nav_msgs/msg/Odometry" }, "role": "trigger" },
+    { "name": "gps", "type": { "id": "sensor_msgs/msg/NavSatFix" }, "role": "trigger",
+      "queue": { "depth": 16, "policy": "drop_oldest" } },
+    { "name": "corr", "type": { "id": "ekf_nav/Correction" }, "role": "trigger",
+      "queue": { "depth": 8, "policy": "drop_oldest" } }
+  ],
+  "outputs": [
+    { "name": "state", "type": { "id": "ekf_nav/EkfState" } },
+    { "name": "pose", "type": { "id": "geometry_msgs/msg/PoseWithCovarianceStamped", "cpp": "PoseWithCovarianceStamped" } },
+    { "name": "status", "type": { "id": "ekf_nav/msg/EkfStatus", "cpp": "EkfStatus" } }
+  ],
+  "serves": [{ "name": "reset", "srv": { "id": "std_srvs/srv/Trigger" } }],
+  "handlers": [
+    { "kind": "activate", "method": "on_activate" },
+    { "kind": "data", "method": "on_imu", "triggers": ["imu"], "uses": [{ "port": "params" }], "max_wait": "unbounded" },
+    { "kind": "data", "method": "on_odom", "triggers": ["odom"], "uses": [{ "port": "params" }] },
+    { "kind": "data", "method": "on_gps", "triggers": ["gps"], "uses": [{ "port": "params" }] },
+    { "kind": "data", "method": "on_corr", "triggers": ["corr"], "uses": [{ "port": "params" }] },
+    { "kind": "period", "method": "on_period", "period": 20000000, "emits": ["state", "pose", "status"] },
+    { "kind": "eos", "method": "on_eos", "emits": ["status"] },
+    { "kind": "serve", "method": "on_reset", "serve": "reset" }
+  ]
+}
+```
+
+**WheelMotors**（致動者）。`hw` 是 FW_HARDWARE；`WATCHDOG("cmd", std::chrono::milliseconds(50))` 寫成 50000000 ns：
+
+```json
+{
+  "fw_spec": "1.0", "kind": "algorithm", "name": "WheelMotors", "form": "class",
+  "inputs": [
+    { "name": "hw", "type": { "id": "ekf_nav::DriveGeometry" }, "role": "latest" },
+    { "name": "cmd", "type": { "id": "ekf_nav/WheelSpeeds" }, "role": "trigger", "watchdog": 50000000 },
+    { "name": "estop", "type": { "id": "std_msgs/msg/Bool" }, "role": "trigger" }
+  ],
+  "outputs": [{ "name": "out", "type": { "id": "ekf_nav/MotorCommand" }, "device": true }],
+  "handlers": [
+    { "kind": "data", "method": "on_cmd", "triggers": ["cmd"], "uses": [{ "port": "hw" }], "emits": ["out"] },
+    { "kind": "emergency", "method": "on_estop", "triggers": ["estop"] },
+    { "kind": "safe_stop", "method": "safe_stop" }
+  ]
+}
+```
+
+**WheelBus**（device）：
+
+```json
+{
+  "fw_spec": "1.0", "kind": "device", "name": "WheelBus",
+  "inputs": [
+    { "name": "params", "type": { "id": "ekf_nav::DriveParams" }, "role": "latest" },
+    { "name": "cmd", "type": { "id": "ekf_nav/MotorCommand" }, "role": "trigger" }
+  ],
+  "outputs": [{ "name": "speeds", "type": { "id": "ekf_nav/WheelSpeeds" } }],
+  "handlers": [
+    { "kind": "read", "method": "read", "uses": [{ "port": "params" }] },
+    { "kind": "data", "method": "write", "triggers": ["cmd"] }
+  ]
+}
+```
+
+**GoTo**（`bt_stateful`）與 **nav_reset_in**（`ros_service_in`）：
+
+```json
+{
+  "fw_spec": "1.0", "kind": "bt_stateful", "name": "GoTo",
+  "inputs": [
+    { "name": "pose", "type": { "id": "geometry_msgs/msg/PoseWithCovarianceStamped", "cpp": "PoseWithCovarianceStamped" }, "role": "latest" },
+    { "name": "goal", "type": { "id": "ekf_nav/Goal" }, "role": "latest" }
+  ],
+  "outputs": [{ "name": "cmd", "type": { "id": "geometry_msgs/msg/Twist", "cpp": "Twist" } }],
+  "handlers": [
+    { "kind": "start", "method": "start", "uses": [{ "port": "pose" }, { "port": "goal" }], "emits": ["cmd"] },
+    { "kind": "running", "method": "running", "uses": [{ "port": "pose" }, { "port": "goal" }], "emits": ["cmd"] },
+    { "kind": "halted", "method": "halted", "emits": ["cmd"] }
+  ]
+}
+```
+
+```json
+{ "fw_spec": "1.0", "kind": "ros_service_in", "name": "nav_reset_in",
+  "srv": { "id": "std_srvs/srv/Trigger" }, "on_error": "reset_failed" }
+```
+
+## 2. 型別與其他註冊
+
+### 2.1 params
+
+```json
+{
+  "fw_spec": "1.0", "kind": "params", "name": "ControllerParams", "namespace": "app",
+  "groups": [
+    { "name": "motion", "persist": "ask", "apply_immediate": false },
+    { "name": "debug", "persist": "never", "apply_immediate": false }
+  ],
+  "fields": [
+    { "name": "mode", "type": "string", "group": "motion", "desc": "slow or fast" },
+    { "name": "max_speed", "type": "float64", "group": "motion", "min": 0, "max": 500 },
+    { "name": "verbose", "type": "bool", "group": "debug", "default": false },
+    { "name": "scale", "type": "float64", "default": 1.0 }
+  ]
+}
+```
+
+- 欄位的名稱和 manifest 的 params 相同：`key`（即 `KEY`）、`group`、`default`、`min`、`max`（即 `RANGE`）、`desc`、`unit`。群組有 `persist`、`apply_immediate`。
+- `default` 會同時寫進成員的初始值和 `DEFAULT(...)`（BE9）。
+- 欄位的型別照 §0.4，也可以是另一個 FW_PARAMS 結構（YAML 裡寫成巢狀的 map）。
+
+### 2.2 hardware
+
+和 params 的寫法相同，差別如下：
+- 數字一定要有 `unit`；
+- 沒有 `default`，也沒有 `groups`；
+- 欄位只能是數字、數字的 list（`float64[]`）、`bool` 或 `string`。
+
+### 2.3 type
+
+以 `types/grid.hpp` 為例：
+
+```json
+{
+  "fw_spec": "1.0", "kind": "type", "name": "Grid", "namespace": "ekf_nav", "id": "ekf_nav/Grid",
+  "fields": [
+    { "name": "resolution", "type": "float64", "init": 0.2 },
+    { "name": "version", "type": "uint64", "init": 0 },
+    { "name": "tiles", "type": { "cpp": "fw::TiledMap<std::int64_t, Tile>" } }
+  ],
+  "view": { "msg": { "id": "ekf_nav/msg/GridSummary" }, "fn": "ekf_nav::grid_summary" },
+  "cow": true
+}
+```
+
+| 欄位 | 對應的註冊 |
+|---|---|
+| `id` | `FW_REGISTER_TYPE(T, "pkg/Name")` |
+| `fields[].init` | 成員的初始值 |
+| `wire` | `FW_REGISTER_TYPE` 的第三個參數：跨框時改用這個 `.msg` 傳送 |
+| `adapter` | `true` 時另外寫 `types/<name>_ros.hpp` 的 TypeAdapter（同現在的 `--kind adapter`） |
+| `view` | `VIEW(msg, &fn)`，並產生 fn 的空殼 |
+| `cow` | `FW_COW_TYPE`：依宣告順序列出全部成員（框架規定） |
+| `tile` | `"checked"` 是 `FW_TILE_TYPE`（全部成員），`"unchecked"` 是 `FW_TILE_UNCHECKED` |
+| `store` | `true` 時在 `types/<name>.cpp` 寫 `fw_save` / `fw_load` 的空殼 |
+
+修改既有的 type（2b）只限「本體全是成員宣告」的 struct（BE9）。
+
+### 2.4 enum、msg、file validator
+
+```json
+{ "fw_spec": "1.0", "kind": "enum", "name": "Mode", "namespace": "learn", "id": "learn/Mode", "values": ["AUTO", "MANUAL"] }
+```
+
+這會寫出 `enum class Mode { AUTO, MANUAL };` 與 `FW_ENUM`。
+
+```json
+{ "fw_spec": "1.0", "kind": "msg", "name": "EkfStatus",
+  "fields": [{ "name": "x", "type": "float64" }, { "name": "updates", "type": "uint64" }],
+  "constants": [] }
+```
+
+- msg 的欄位型別照 `.msg` 的寫法，包括 `geometry_msgs/Pose`、`float64[]`、`float64[3]`、`string<=10`。
+- 會寫出 `msg/<Name>.msg`。和 D6 一樣，必要時補上 `CMakeLists.txt` 的 `rosidl_generate_interfaces` 與 `package.xml`。
+- 套件就是專案自己的套件。
+
+```json
+{ "fw_spec": "1.0", "kind": "file_validator", "name": "sqlite", "function": "sqlite_ok" }
+```
+
+這會寫出 `std::string sqlite_ok(const std::filesystem::path&)` 的空殼，以及 `FW_REGISTER_FILE_VALIDATOR("sqlite", &sqlite_ok)`。
+
+## 3. 指令的輸入與輸出
+
+### 3.1 `fw spec schema --json`
+
+- 輸出標準的 JSON Schema（draft 2020-12）。
+- 每個欄位另外帶 fw 的註記：對應的註冊、適用的 kind，以及一行說明。屬性面板照這些畫（BE11）。
+- 結構由 JSON Schema 檢查；語意上的規則由 `check` 負責。
+
+### 3.2 `fw spec list --json`
+
+```json
+{ "fw_spec_list": 1, "items": [
+  { "kind": "algorithm", "name": "Ekf", "file": "algorithms/Ekf/Ekf.cpp", "line": 118, "built": true, "readable": true, "why": null } ] }
+```
+
+### 3.3 `fw spec check --json [--stdin-files]`
+
+輸入（stdin）是 `{ "spec": {...}, "files": { "<路徑>": "<未存檔的內容>" } }`。輸出如下：
+
+```json
+{
+  "problems": [{ "severity": "error", "path": "/inputs/2/queue", "message": "QUEUE applies to a trigger or sync input" }],
+  "spec": { "...": "the spec with what fw fills in" },
+  "derived": {
+    "actuator": false,
+    "form": { "value": "class", "forced_by": "two trigger inputs" },
+    "signatures": { "on_imu": "void on_imu(const sensor_msgs::msg::Imu& imu, const ekf_nav::EkfParams& params)" },
+    "matrix": { "on_imu": { "params": ["uses"], "state": [] } },
+    "writes": ["algorithms/Ekf/Ekf.cpp"],
+    "build": ["CMakeLists.txt: find_package(sensor_msgs REQUIRED)"]
+  }
+}
+```
+
+- `severity` 有三種：`error`、`warning`、`note`。BE12 的「型別不認得」屬於 `warning`。
+- `matrix` 是每個 handler 對每個埠「可以勾的格」。編輯器照它畫，自己不判斷（BE6）。
+
+### 3.4 `fw spec show <檔案>[#<名稱>] --json [--stdin-files]`
+
+```json
+{ "fw_spec_show": 1, "file": "algorithms/io/nav_ros.cpp", "items": [
+  { "name": "nav_ros_out", "spec": { "...": "..." }, "why": null,
+    "where": { "": { "line": 22, "col": 1 }, "/inputs/0": { "line": 23, "col": 12 } } } ] }
+```
+
+- `where` 是 spec 裡每個路徑在檔案中的位置，給編輯器跳到原始碼用。它不放在 spec 裡面，所以 spec 可以原封不動送回 fw。
+- 讀不懂的註冊，`spec` 是 `null`，`why` 說明原因。
+
+### 3.5 `fw scaffold --spec <檔案或 -> [--json]`
+
+- 寫檔，並照現在的格式印出 `fw scaffold: wrote ...`、`added ...`。
+- 加 `--json` 時改輸出 `{ "wrote": [...], "added": [...], "left": [...] }`。
+
+### 3.6 `fw spec apply`（2b）
+
+- 輸入：spec，加上要改的「檔案＋名稱」，以及 `--stdin-files`。
+- 輸出：一組修改 `{ "edits": [{ "file", "range": [start, end], "text" }], "level": "auto | listed | refused", "todo": [...] }`。
+- 只用指令時，直接寫檔。
+- 細節在 2b 開始時定。
+
+## 4. manifest_view：spec 對到 manifest
+
+用於標準答案 1。下表沒有列到的不比對：`{cpp}` 的值、`hints`、`form`、`on_error` 的名稱。
+
+fs plugin 的生命週期回呼（`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVATE`、`ON_CLEANUP`）也不比對。原因：它們存在 plugin 自己的 thunk 表裡（`plugin.hpp` 的 `hooks`），不在 descriptor 的 `handlers`。要讓 manifest 看得到，就得改 descriptor，那會升 ABI（BE13）。所以這幾個回呼靠標準答案 2 驗證。fs plugin 的 `ON`、`SERVES`、`ON_EOS` 有在 `handlers` 裡，照常比對。
+
+| spec | manifest（`write_block`） |
+|---|---|
+| `inputs[]` 的 name、`type.id`、role | `inputs[]` 的 name、type、trigger。inout 寫成 `trigger: latest` 加 `inout: true` |
+| `inputs[].queue`、`watchdog` | `inputs[].queue`、`watchdog_ns` |
+| `inputs[].max_wait`；data handler 的 `max_wait` | 觸發埠的 `inputs[].max_wait_ns` |
+| `inputs[].init` | `inputs[].init: true` |
+| `inputs[].coalesce` | `inputs[].coalesce`（BE13 新增） |
+| 型別是 FW_PARAMS 的 latest 輸入 | `inputs[].params` 是該型別 |
+| `outputs[]` 的 stream、guaranteed | `outputs[]` 的 stream、guaranteed |
+| `outputs[].device` | 在 `safe_stop` handler 的 `emits` 裡 |
+| `resources[]` | name、type；`write` 對應 access 不是 read；`nonblocking`；`file` 對應型別是 `fw::File` |
+| `calls[]`、`serves[]` | `calls[]`（request、response、max_inflight、timeout_ns）、`serves[]` |
+| handler：data、period、eos、configure、activate、deactivate、cleanup、reply、serve、safe_stop | 同名的 kind |
+| handler：sync | 一個 data handler，triggers 是那一組 sync 埠 |
+| handler：sync_timeout | 一個 data handler，帶 `sync_timeout_ns` |
+| handler：emergency | 一個 data handler，帶 `emergency: true` |
+| handler：read | device 的 handler 0，kind 是 period |
+| handler：tick、start、running、halted | bt_tick、bt_start、bt_running、bt_halted |
+| handler：file_changed | block 的 `watches_file`（BE13 新增） |
+| function 形式與 `operator()` | 隱含的那一個 handler：名稱是 block 名稱或 `operator()`，USES 全部 latest 與資源，EMITS 全部輸出 |
+| `options`、`prefix`、`one_instance` | 同名 |
+| `ros_service_in.srv` | `calls[0]`，並且 `service_error_reply: true` |
+| `kind` | kind 與 `bt_kind` |
+
+## 5. `fw spec check` 檢查的規則（摘要）
+
+完整的規則以 `register.hpp` 為準，差異測試（1.8）保證兩邊一致。這裡只列骨幹。
+
+- **每種 kind**：只能有 §1.1 表上列的部分。
+- **function 形式**：只能有一個觸發來源；有兩個以上時，form 被迫是 class（記在 `derived`）。
+- **有多個 handler 的 class**：
+  - 每個 latest 輸入至少要被一個 handler USES；
+  - 每個輸出至少要被一個 handler EMITS。
+  - 少了在 C++ 是編譯錯誤，這裡會先說出來。
+- **輸入選項**：sync 至少要有兩個；`INIT` 只用於 latest；`QUEUE` 只用於 trigger 與 sync。
+- **致動者**：
+  - 要有命令（trigger）輸入；
+  - `watchdog` 只能設在命令埠；
+  - 不能有 `ON_EOS`；
+  - `emergency` 至多一個。
+- **device**：沒有資源；輸入只有 latest（參數）或 trigger（它要寫的）；有輸出就要有 `read` handler。
+- **driver**：只有 params 與輸出。
+- **fs plugin**：
+  - 寫入埠要有 `QUEUE`；
+  - 回呼不接受 USES、EMITS；
+  - `prefix` 只能用小寫字母、數字與底線。
+- **BT leaf**：
+  - 輸入只能是 latest 或 inout；
+  - condition 不寫東西：沒有輸出，資源只能讀；
+  - 不能用保留字當埠名。
+- **選項之間**：
+  - `FW_REENTRANT` 只用於只有一個處理函式的 block；
+  - `SYNC_EXACT` 與 `SYNC_SLOP` 互斥；
+  - `NONBLOCKING` 只能搭配 read；
+  - `read_write` 只用於 `fw::File`。
+- **不歸 check 管的**：只能從圖上判斷的規則（例如生命週期用到的 latest 要接到有初值的來源）仍由 `fw check` 負責。
+
+## 6. 驗證：與實際檔案對照
+
+原型 tokenizer（scratchpad 的 `spec_probe.py`，是 1.3 的雛形）的做法：照前置處理器的切法讀每個註冊（只有小括號能分組，跳過字串與註解），再把每個子句與選項對到本草案的欄位。
+
+**範圍**：共 161 個檔，涵蓋了每一種註冊。
+- ekf_nav；
+- `fw/tests` 全部；
+- `fw/docs` concepts 與 reference 裡 45 段 C++ 範例。
+
+各類的數量：algorithm（class 216、function 197）、BT（action 62、condition 19）、device 22、driver 61、mcap 5、fs plugin 16、ROS 邊界 33、params 27、hardware 9、type 85（cow 13、tile 11）、enum 5、validator 3。
+
+**對不上的有 68 處，全部屬於預期之內**：
+
+| 來源 | 為什麼對不上 | 處理 |
+|---|---|---|
+| `tests/compile_fail.cpp` | 本來就是故意寫錯的：`triger`、`QUEU`、`INPUT`、`REENTRANT`、`EMIT`、`RETRIES`；另外有含逗號的型別被切開成 `int>`，正好證實「只有小括號能分組」 | 讀不懂，照實報出 |
+| `tests/test_eos_fuzz.cpp`、`test_ros_eos_fuzz.cpp` | 註冊裡用了測試自己的巨集（`FUZZ_Q`、`ZQ`、`ZOUT`） | 這正是 BE7 說的唯讀情況 |
+| 文件裡的語法樣板 | 含 `[...]`、`...` 這類占位寫法 | 不是真的程式 |
+
+**型別寫法的解析**：
+
+| 解析方式 | 數量 |
+|---|---|
+| 內建型別 | 722 |
+| 完整名稱 | 177 |
+| 靠檔案裡的 `using` | 93 |
+| 名稱宣告在同一個檔裡（33 個不同的名稱都逐一確認過） | 94 |
+| 宣告在別處（測試與文件片段） | 47 |
+| 文件語法樣板裡的占位字（`Type [` 等） | 4 |
+
+「同一個檔裡」與「別處」這兩類要靠 `fw types` 依 namespace 挑出唯一的候選；挑不出來就只留 `cpp`（§0.2）。
+
+**這次沒有驗證到的**：
+- `#if` 包住的註冊（`compile_fail.cpp` 就是這樣）：原型不判斷 `#if`，1.3 要偵測並標成讀不懂；
+- handler 的簽名：2b；
+- 語意規則：1.8。
+
+## 7. 本草案自己做的決定（2026-11-30 使用者確認）
+
+1. 觸發埠也列在 `inputs` 裡（role 是 trigger），handler 用名稱指到它。註冊裡 trigger 埠寫在 `ON` 內、sync 埠寫在 `ON_SYNC` 內，這個位置由 fw 決定，不必寫在 spec 裡。
+2. 寫 device 的輸出，就是在輸出上設 `device: true`。`SAFE_STOP` 的 EMITS 由它決定，不另外寫。
+3. `bt_stateful` 保留為一種 kind，因為框架裡有 `BtKind::stateful`，CLI 也有這個 kind。
+4. 型別一律寫成物件 `{ id, cpp }`，不提供字串簡寫。
+5. 時間用 ns 表示；產生程式時寫成 `std::chrono::...(n)`，取能整除的最大單位。
+6. 欄位型別與 params 的欄位名稱都照 manifest 的寫法（§0.4、§2.1）。`int32` 寫成 `int`、`float64` 寫成 `double`。
+7. `cow: true`、`tile` 都依宣告順序列出全部成員（框架規定）。
+8. 只寫在函式本體、不在註冊裡的東西放在 `hints`，不讀回；目前只有 driver 的迴圈週期。
+9. handler 用到呼叫埠時，產生的簽名第一個參數是 `fw::Context&`。spec 不記錄 handler 有沒有 `fw::Context&`。
+10. `fw spec schema` 輸出標準的 JSON Schema，再加上 fw 的註記。
+11. 2a 每次新建只寫一個註冊、一個檔。一個檔裡有多個註冊（例如 `nav_ros.cpp`）的情況，只會在讀取和 2b 修改時出現。
+12. 預設的檔案位置。前五項照 scaffold 現在的寫法：
+
+    | 種類 | 位置 |
+    |---|---|
+    | algorithm、BT leaf | `algorithms/<name>/<name>.cpp` |
+    | driver、mcap driver | `drivers/<name>/<name>.cpp` |
+    | device | `devices/<name>/<name>.cpp` |
+    | params、hardware | `params/<snake>.hpp` |
+    | type、enum | `types/<snake>.hpp`；有 store 時另有 `.cpp`，有 adapter 時另有 `_ros.hpp` |
+    | ROS 邊界 | `algorithms/<name>/<name>.cpp` |
+    | fs plugin | `filesystem/plugins/<name>/<name>.cpp` |
+    | file validator | `types/<snake>_validator.cpp` |
+    | msg | `msg/<Name>.msg` |
+
+    `fw_add_blocks()` 只收 `drivers/`、`algorithms/`、`devices/`、`types/`、`params/`、`filesystem/plugins/` 這幾個資料夾。
+13. 指令名稱：`fw spec schema | list | check | show | apply`，以及 `fw scaffold --spec`（BE4）。

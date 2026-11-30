@@ -87,7 +87,7 @@
 
 manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗證。不為了 spec 去改 descriptor：一改就要升 ABI，每個專案都得重建。
 
-**BE4 指令。** 指令名稱還只是提案，1.1 時和 schema 一起確認。
+**BE4 指令。** 指令名稱 2026-11-30 和 schema 一起確認。
 
 | 指令 | 作用 |
 |---|---|
@@ -212,11 +212,11 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
 
 ### 第一階段：指令完整（約 17–28 天）
 
-1.1 開頭先核對一件事：fs plugin 的回呼（`ON_CONFIGURE` 等）在 manifest 裡有沒有。沒有的話照 BE13 加上。
+1.1 已核對：fs plugin 的生命週期回呼不在 manifest 裡（存在 thunk 表），改由標準答案 2 驗證，見 spec 草案 §4。`ON_FILE_CHANGED` 照 BE13 以 `watches_file` 加上。
 
 | 步 | 內容 | 驗證 |
 |---|---|---|
-| 1.1 | spec 的 schema 草案（全部 kind、子句、選項）、`manifest_view`、指令名稱。經使用者確認後凍結，2a 之前不再升主版本 | 把 ekf_nav 的每個註冊都手寫成 spec，確認都表達得出來 |
+| 1.1 | spec 的 schema 草案（全部 kind、子句、選項）、`manifest_view`、指令名稱，見 [2026-11-30-plan-block-editor-spec.md](2026-11-30-plan-block-editor-spec.md)。經使用者確認後凍結，2a 之前不再升主版本 | 每個註冊都要表達得出來。範圍是 ekf_nav、`fw/tests` 與文件的範例，用原型 tokenizer 逐一對照（草案 §6） |
 | 1.2 | `fw spec schema`、`check`，`fw scaffold --spec`；旗標轉成 spec | 舊旗標的輸出逐位元組不變（做法同 refactor 5.3 的新舊比對） |
 | 1.3 | `fw spec show` 與 `list`（唯讀），先處理 scaffold 現在寫得出的子句：照前置處理器的切法、解析 `using`、`{cpp}`、一檔多個註冊、讀不懂時說明原因。放在產生之前，讓 1.4–1.6 每一步都有標準答案 2 | 標準答案 2、3，範圍是 ekf_nav、`tests/rules_pkg`、fixtures |
 | 1.4 | 現有 kind 缺少的部分（見下方清單），產生與 `show` 一起做 | 標準答案 1、2；差異測試 |
@@ -302,8 +302,7 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
 
 ## 5. 待確認
 
-- 指令名稱（BE4）：1.1 時和 schema 一起確認。
-- fs plugin 的回呼在 manifest 裡怎麼表示：1.1 開頭核對。
+目前沒有。
 
 ## 6. 進度紀錄
 
@@ -315,3 +314,6 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
   - 寫成本計畫，尚未提交。
   - 使用者確認 Q7，並問參照怎麼判斷：BE8 補上找參照的方法、確認找齊的檢查，以及只列出不改的項目。
   - 使用者同意欄位改名也納入（Q8）。BE8 補上欄位改名，另外寫入兩點：靠同名對應的 hardware 欄位改名時要補上明確的對應；改型別本身的名稱屬於拒絕。
+  - 計畫提交為 `d96af25`，README 的慣例另外提交為 `ed9dba4`，都在分支 `feat/block-editor` 上。
+  - 1.1 開始：寫出 spec 的 schema 草案（[spec.md](2026-11-30-plan-block-editor-spec.md)）。用原型 tokenizer 對照 161 個檔，每個子句與選項都有對應的欄位。草案 §7 的 13 點待使用者確認。
+  - 使用者確認 §7 的 13 點，schema 凍結為 `fw_spec` 1.0，指令名稱也一併確定。fs plugin 的生命週期回呼不在 manifest，改由標準答案 2 驗證（spec §4）。1.2 開始。
