@@ -1,0 +1,317 @@
+# Block 編輯器：取代 New block 的問答
+
+> 狀態：2026-11-30 定案，尚未動工。決定見 §1，使用者已逐點同意，包含一次矛盾檢查後的修正。
+>
+> 本計畫照 device 計畫的慣例：
+> - 設計規則（§2）在實作期間以本計畫為準；
+> - 實作後寫回框架計畫 §4.9（[04-09-editor.md](framework/04-09-editor.md)）；
+> - 實作的紀錄記入 §6。
+>
+> 推翻的既有定案：
+> - 附錄 F（[appendix-f-ui-improvement.md](framework/appendix-f-ui-improvement.md)）§6 的 A7：New block 不表達 timer、service、佇列、`ON_CONFIGURE`；
+> - 附錄 F §6 的 A8：不對既有的 block 加埠；
+> - 附錄 F §1.1：「`FW_COW_TYPE` 與 `fw_save` / `fw_load` 不產生」。
+>
+> 附錄 F §4.2 列的「還要從空檔開始手寫的」，全部列入第一階段。
+
+## 0. 目標
+
+- New block 的問答已經不適合，因為種類越來越多。這些問答是 `editor/src/new_block.ts` 的 `askNewBlock`、`askNewStruct`、`askNewHardware`。
+- 改成 **block 編輯器**：外觀像 KiCad 的 symbol editor，左右兩側是輸入與輸出，可以 +/-，每個 pin 有自己的屬性。
+- 埠的型別是新型別時，進入**型別編輯器**，由它產生 params、type、hardware 等。
+- 編輯器完全取代問答，也能**修改既有的 block**。
+- 指令先要完整：註冊巨集的每個子句與選項、每種註冊，都要能由 `fw` 產生。編輯器建構在指令之上。
+- 不在範圍內：
+  - 圖檔的選填項目，仍在文字模式處理（附錄 F §4.2 末段）：框的 `workers`、`tap_record`、`on_crash`；資源的 `policy`、`store`；圖的 `cores`、`taps:`。
+  - robot.yaml：它屬於機器人的 repo。
+
+## 1. 決定（2026-11-30）
+
+**Q1 可以修改既有的 block。** 分成 2a（新建）與 2b（修改）兩段。推翻附錄 F §6 的 A8。
+
+**Q2 涵蓋所有子句與選項。**
+- 推翻 A7：佇列、service、生命週期等成為 pin 或 block 的屬性。
+- 附錄 F §4.2 的整種註冊一併列入：ROS 邊界、專案自己的 `.msg`、mcap driver、fs plugin、`FW_ENUM`、`FW_TILE_TYPE`、file validator、有容器欄位的型別。
+- 推翻 §1.1：`FW_COW_TYPE`、`fw_save` / `fw_load` 也產生。
+
+**Q3 `fw` 讀寫 JSON 規格（spec）。** 以下是矛盾檢查後的形式：
+- spec 是 fw 以使用者的概念定義的模型，不是 manifest 的形狀。
+- 只有和 manifest 意義相同的欄位才和它同名。
+- 建置後 manifest 應有的樣子，由 fw 的對映算出（BE3）。
+- 時間一律用 ns；數值是字面值或 `{cpp}`；型別是 `{id?, cpp?}`。
+
+**Q4 介面的位置。**
+- 符號編輯器開在 WebviewPanel 分頁。
+- 側邊欄放原生的 TreeView 當作「庫」，列出專案的 block、type、params、hardware。
+
+**Q5 唯讀的 `fw spec show` 放在第一階段。** 它從原始碼讀出 spec；寫回（`fw spec apply`）留在 2b。
+
+**Q6 2b 的修改分三級（BE7）**，而且永遠不刪 method 的本體。
+
+**Q7 改埠名時，fw 連同圖檔與樹檔裡的參照一起改（BE8）。** 使用者 2026-11-30 確認。
+
+**Q8 型別編輯器改欄位名時，也照同一套方法更新參照（BE8）。** 使用者 2026-11-30 同意。
+
+## 2. 規則
+
+**BE1 C++ 只由 fw 讀寫。**
+- 編輯器不解讀、也不產生 C++。
+- 它只和 fw 交換 spec，畫出 fw 回傳的結果，並原樣套用 fw 算出的修改。
+- 顯示 fw 產生的文字（預覽、diff）不算解讀。
+
+**BE2 spec 的形式。**
+- **名稱與版本**：名稱 `fw_spec`，版本寫成「主.次」，從 `1.0` 起。新增選填欄位升次版本；改名、改意義、刪欄位升主版本。
+- **範圍**：一份 spec 描述一個註冊或一個 struct：
+  - block（各種 kind）；
+  - params、hardware；
+  - type，含 `VIEW`、TypeAdapter、`FW_COW_TYPE`、`FW_TILE_TYPE`、`fw_save` / `fw_load`；
+  - enum、`.msg`、file validator。
+- **用使用者的概念**：
+  - 輸入的角色：trigger、latest、sync、inout；
+  - 寫 device 的輸出；
+  - 寫成 function 還是 class；
+  - 每個 handler 用到（USES）與送出（EMITS）哪些埠。
+- **值的寫法**：
+  - 時間是 ns 整數。
+  - 數值欄位是字面值，或 `{"cpp": "<原文>"}`。後者用在讀原始碼時遇到常數、運算式或 `INIT` 的值。
+  - 型別是 `{"id": ..., "cpp": ...}`，兩者至少要有一個。讀原始碼時，只有能從檔案裡的 `using` 把別名解析成 ID，才會有 `id`。例如 Ekf 的 `using geometry_msgs::msg::PoseWithCovarianceStamped;`。
+- **不收的欄位**：只出現在 manifest 的輸出欄位：`wire`、`stamped`、`view`、`cow`、`store`、`generic`、`source`。
+- **嚴格**：不認得的 key 一律是錯誤，訊息寫出 key 的名字。
+
+**BE3 對映與標準答案。** fw 提供 `manifest_view(spec)`：算出建置後 manifest 裡這個 block 應有的內容，例如「寫 device 的輸出」對映到 `safe_stop` handler 的 `emits`。標準答案有四條：
+
+1. 產生 → 建置 → manifest，要等於 `manifest_view(spec)`。`{cpp}` 的值不比對。
+2. `fw spec show` 讀回產生的檔案，要等於原 spec。
+3. 專案裡每一個註冊，`fw spec show` 讀原始碼的結果都要和建置後的 manifest 一致（只比能解析出的部分）。
+4. （2b）對每一個註冊套用「沒有變動」的 spec，檔案要逐位元組不變。
+
+manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗證。不為了 spec 去改 descriptor：一改就要升 ABI，每個專案都得重建。
+
+**BE4 指令。** 指令名稱還只是提案，1.1 時和 schema 一起確認。
+
+| 指令 | 作用 |
+|---|---|
+| `fw spec schema [--json]` | spec 的 schema：版本、欄位、各 kind 可用的子句與選項。屬性面板照它生成 |
+| `fw spec list [--json]` | 專案原始碼裡的每個註冊與 struct：檔案、行、kind、名稱、是否已建置 |
+| `fw spec check --json [--stdin-files]` | 只檢查、不寫檔。回傳問題（指到 spec 的路徑）與推導後的 spec：是否被迫成為 class、哪些輸出寫 device、handler 矩陣哪些格可用 |
+| `fw spec show <檔案>[#<名稱>] [--json] [--stdin-files]` | 從原始碼讀出 spec；讀不懂時說明原因 |
+| `fw scaffold --spec <檔案或 ->` | 依 spec 建立新檔 |
+| `fw spec apply ...`（2b） | 依 spec 修改既有的檔案 |
+
+現有的 `fw scaffold <Name> --kind ... --input ...` 保留：旗標先轉成 spec 再產生。產生程式碼的程式只有一份。
+
+**BE5 修改的傳遞方式。**
+- 編輯器呼叫 fw 時，一律用 `--stdin-files` 送上未存檔的內容，做法同 `fw check`。
+- fw 回傳一組跨檔的修改。extension 先比對文件版本，再用一個 WorkspaceEdit 套用；版本變了就重算。
+- 只用指令（沒有編輯器）時，fw 直接寫檔。
+- 現有兩條直接寫檔的路，在編輯器裡也改成這樣：
+  - D6 修改 `CMakeLists.txt`、`package.xml`；
+  - adapter 修改型別的標頭（把 msg 加到 `FW_REGISTER_TYPE`）。
+
+**BE6 編輯器不放規則。**
+- 以下都來自 `fw spec check` 的推導：是否被迫成為 class、寫 device 的輸出、handler 矩陣可勾的格、從介面推出的角色（例如致動者）。
+- 編輯器裡只有呈現用的對應，例如各種角色要畫成什麼符號。
+
+**BE7 2b 的三級。** 永遠不刪 method 的本體。
+
+| 級 | 修改 | fw 做的 |
+|---|---|---|
+| 自動 | 只動註冊的修改（選項、屬性、型別）；加埠；加 handler | 改註冊；替會用到新埠的 handler 加參數；為新 handler 加 method 空殼；補 `#include` 與建置檔 |
+| 改註冊，並列出要手改的地方 | 刪掉本體有用到的埠；class 裡 trigger 與 latest 互換 | 改註冊與簽名，method 保留；列出位置，編譯器會指出用到的地方 |
+| 拒絕，並說明做法 | function 與 class 互轉；改 kind；改 block 名稱 | 不改檔 |
+
+另外：
+- **只改有變動的段落**：一個埠的 tuple 或一個子句，其餘位元組不動。
+- **新子句的位置**：插在同類子句的最後一個之後；沒有同類子句時，照標準順序找相鄰的位置。原因是 Ekf 這類檔案有自己的子句順序。
+- **只在認得時改**（D6 的規則）：handler 的簽名只有在 class 內恰好有一個宣告、而且參數個數和舊的註冊對得上時才改。否則列出應有的簽名。
+- **tokenizer 照前置處理器的切法**，逐個巨集處理，只有小括號能分組：
+  - `std::map<int, double>` 放在型別的位置會被切開；
+  - `INIT` 是 variadic，所以 `INIT(Foo{1, 2})` 是合法的。
+- **讀不懂的註冊一律唯讀**，改由 manifest 顯示：使用者自己的巨集、被 `#if` 包住的子句、產生出來的檔案。
+- **一個檔案可以有多個註冊**（`nav_ros.cpp` 有 4 個），用「檔案＋名稱」指定。
+
+**BE8 改名。**
+- 改埠名時，註冊裡的字串、`USES` / `EMITS`，以及下面所說的參照，在同一組修改裡一起改。
+- C++ 的參數名不改，不重構本體。
+- **參照由 fw 的解析器找**（和 `fw check` 同一個），依 block 的**型別**找，不用文字搜尋：
+  - 範圍：專案裡每一個 `*.graph.yaml` 與 `*.tree.yaml`。
+  - 實例：圖裡的實例名稱是使用者取的（`ekf`），型別寫在種類鍵裡（`algorithm: Ekf`）。block 名稱全域唯一，所以「型別相同」是精確的判斷。別的型別即使也有同名的埠，也不會被碰到。
+  - 位置：在型別相同的實例上，參照只會出現在以下幾處：
+    - 連線的端點，三種寫法都算，也包含 plugin 埠的 `scheme://...:port`；
+    - taps 的 `output`；
+    - block 底下以埠為鍵的設定：`queue`、`max_wait`、`input_timeout`、`watchdog`、`sim`、`topics`；
+    - 樹檔裡 BT leaf 的鍵。
+  - 每個參照記下精確的範圍，只替換埠名那一段，不重新輸出 YAML。做法同編輯器的 `rename`（`graph_edits.ts`），但端點改用 fw 的文法切。
+- **確認找齊**：fw 先在記憶體裡套用修改，再重新解析一次。把舊名換成新名後，前後兩份解析結果（實例、連線、設定、綁定）必須完全相同，否則不改。只要有一個圖檔或樹檔解析不了，就拒絕改名，並指出是哪個檔。
+- **layout 檔**（`*.graph.layout.json`）裡有兩處用到埠名：線的路徑以 `a.port -> b.port` 為鍵；group 露出的 pin 是 `blk.port` 清單。
+  - 這個檔屬於編輯器，由編輯器照 fw 給的對照表更新。
+  - 只用指令時不改：線會自動重排，露出的 pin 要重選，fw 會說明這一點。
+- **只列出、不改**：
+  - 舊的錄製檔：tap 的 topic 是 `/fw/tap/<框>/<block>/<埠>`；
+  - viewer 存的面板：它以 topic 指向資料；
+  - 專案外的圖檔，例如同一個 workspace 裡其他套件的圖檔。
+- **改欄位名**（型別編輯器，2b）用同一套方法：依型別找、記精確範圍、重新解析確認。
+  - **params 的欄位**：改 `config://` 檔裡的鍵。
+    - 要改哪些檔，由連到這個型別的 params 埠的 `config://` 連線決定；`#/<路徑>` 也算在內。
+    - 有 `KEY("k")` 的欄位，YAML 的鍵是 `k`，改 C++ 名稱時不必動 config 檔。
+  - **hardware 的欄位**：改用到這個 struct 的 block 在圖裡的 `hardware: { 欄位: 項目 }`。
+    - 原本靠同名對到 robot.yaml 項目的欄位，沒有寫出對應。改名時要在圖裡補上 `hardware: { 新名: 舊名 }`，讓對應保持不變；重新解析的比對會確認這一點。
+  - **type 的欄位**：`data://` 裡存的檔案改不了，只能列出。
+- 改 block 名稱，以及改型別本身的名稱（C++ 名稱或型別 ID），都屬於 BE7 的「拒絕」：這兩種都要動到許多檔案的 C++。
+
+**BE9 型別編輯器。**
+- 新建時涵蓋所有選項：
+  - FW_PARAMS 的 `GROUP`、`PERSIST`、`APPLY`、`RANGE`、`DESC`、`KEY`、`UNIT`；
+  - `VIEW`、enum；
+  - COW / TILE 的成員；
+  - `fw_save` / `fw_load` 的空殼；
+  - 容器與巢狀的欄位。
+- 修改既有的 struct（2b）只限本體全是 `T name [= init];` 的形式，也就是 `fw scaffold` 寫出的形式；其餘一律唯讀。
+- FW_PARAMS 的預設值寫在兩處：成員的初始值與 `DEFAULT(...)`。兩處一起改；兩處原本就不一致時，不改。
+
+**BE10 完整度測試。**
+- 一個 ctest 讀 `include/fw/` 裡的每一個註冊巨集與關鍵字：
+  - 子句；
+  - 埠、handler、block、呼叫、週期的選項；
+  - resource 的 `NONBLOCKING`；
+  - 每一個 `FW_REGISTER_*` 與型別巨集。
+- 每一個都要對應到 spec 的某個欄位。
+- 依 Q2，例外只剩函式的本體：handler、`fw_save` / `fw_load`、validator、TypeAdapter 的轉換。這些由產生的空殼加 `// TODO:` 表示。
+- 框架新增子句時，這個測試會失敗，直到 spec 與編輯器跟上。做法同 commands_doc。
+
+**BE11 版本相容。**
+- 編輯器打開時讀 `fw spec schema` 的版本：
+  - 主版本不同：停用，並說明要更新 fw 或 Rebuild Container；
+  - 次版本較新：照常使用，不認得的選填欄位由屬性面板照 schema 畫出。
+- 編輯器只送 schema 裡列出的欄位。fw 拒收未知的 key（BE2）是最後一道防線。
+
+**BE12 不完整的 spec。**
+- 遇到不認得的型別，照 B1 寫成 `TODO_`，`fw spec check` 給警告（「X 存在之前編譯不過」），不算錯誤。
+- `{cpp}` 的值只有建置時才檢查得到，面板上要標明。
+- 差異測試（1.8）只對完整的 spec 要求：`check` 的判定等於「產生、編譯、載入」的判定。有未知型別的 spec，預期會剛好在 `TODO_` 那裡失敗。
+
+**BE13 manifest 只加欄位。**
+- `coalesce`（輸入）與 `watches_file`（fs plugin）寫進 manifest。descriptor 裡本來就有，只是 JSON 沒寫出來。
+- `fw_manifest` 仍是 1，ABI 不變。
+
+**BE14 畫布不變。**
+- 畫布只放建置過的 block。附錄 F §4 的原則與 §6「草稿 block 不做」都不變。
+- 編輯器裡還沒存檔的內容不是畫布上的草稿。
+- 新建後照舊走 `Build now`，再放上畫布。
+
+**BE15 移除問答的條件。** 每個入口在編輯器裡都有對應、並且在 e2e（真的 VS Code）裡證明過，才刪掉 `askNewBlock`、`askNewStruct`、`askNewHardware`。入口有：
+- 圖的 New block…：algorithm、driver、device、parameters、type、hardware。不產生 C++ 的 tree、from the world 留在畫布的動作裡，不經過 block 編輯器。
+- 樹的 New block…（BT leaf）。
+- robot 節點的 New struct…。
+- Create this block's source file：由連線預先填好埠。
+- Write a TypeAdapter…。
+
+## 3. 階段
+
+每一步各自一個 commit，該 commit 的樹自己測過（照現行做法）。天數都是粗估，每個階段開始時重估。
+
+### 第一階段：指令完整（約 17–28 天）
+
+1.1 開頭先核對一件事：fs plugin 的回呼（`ON_CONFIGURE` 等）在 manifest 裡有沒有。沒有的話照 BE13 加上。
+
+| 步 | 內容 | 驗證 |
+|---|---|---|
+| 1.1 | spec 的 schema 草案（全部 kind、子句、選項）、`manifest_view`、指令名稱。經使用者確認後凍結，2a 之前不再升主版本 | 把 ekf_nav 的每個註冊都手寫成 spec，確認都表達得出來 |
+| 1.2 | `fw spec schema`、`check`，`fw scaffold --spec`；旗標轉成 spec | 舊旗標的輸出逐位元組不變（做法同 refactor 5.3 的新舊比對） |
+| 1.3 | `fw spec show` 與 `list`（唯讀），先處理 scaffold 現在寫得出的子句：照前置處理器的切法、解析 `using`、`{cpp}`、一檔多個註冊、讀不懂時說明原因。放在產生之前，讓 1.4–1.6 每一步都有標準答案 2 | 標準答案 2、3，範圍是 ekf_nav、`tests/rules_pkg`、fixtures |
+| 1.4 | 現有 kind 缺少的部分（見下方清單），產生與 `show` 一起做 | 標準答案 1、2；差異測試 |
+| 1.5 | 新的 kind：fs plugin（`PREFIX`、`ONE_INSTANCE`、`ON_FILE_CHANGED`、`PARAMS`）；ROS 邊界 5 種，其中 `ROS_SERVICE_IN` 要有錯誤處理函式；mcap driver；file validator | 同上 |
+| 1.6 | 型別：FW_PARAMS 的全部選項、`VIEW`、`FW_ENUM`、`FW_TILE_TYPE` / `FW_TILE_UNCHECKED`、`FW_COW_TYPE`、`fw_save` / `fw_load`（`.cpp`）；容器與巢狀欄位（需要一套型別文法）；專案自己的 `.msg`，含 `rosidl_generate_interfaces` 與 `package.xml` | 同上；`.msg` 要實際建置 |
+| 1.7 | manifest 加上 `coalesce`、`watches_file`（BE13） | 讀取端（editor、`package_index`）照常運作 |
+| 1.8 | 測試：BE10 的完整度測試；標準答案 1–3；差異測試（所有 spec 放進一個套件，一次建置）；嚴格性 | 每個新測試都先在故意弄壞的程式上失敗一次 |
+| 1.9 | 文件：commands.md、tools.md、spec 的參考頁（中英文）；Claude skill | commands_doc |
+
+1.4「現有 kind 缺少的部分」：
+- 子句：
+  - `CALLS`、`SERVES`，各含 reply / serve handler；
+  - `OPTIONS` 的 6 項；
+  - `SYNC_TIMEOUT`、`ON_EOS`、`ON_ACTIVATE`、`ON_DEACTIVATE`；
+  - algorithm 的 `ON_CONFIGURE` / `ON_CLEANUP`。
+- 埠的選項：`QUEUE`、`MAX_WAIT`、`INIT`、`STREAM`、`COALESCE`、`GUARANTEED`。
+- 其他選項：
+  - resource 的 `NONBLOCKING`；
+  - 週期的 `catchup`；
+  - handler 的 `MAX_WAIT`；
+  - 呼叫的 `MAX_INFLIGHT`、`TIMEOUT`。
+- handler 的關係：`USES` 寫成 Optional；每個 handler 各自的 `USES` / `EMITS`。
+
+### 2a：編輯器，新建（約 15–22 天）
+
+- **側邊欄 TreeView（庫）**：
+  - 列出 block、type、params、hardware，每一類都有 +。
+  - block 的來源：建置過的取自 manifest，還沒建置的取自 `fw spec list`。
+- **符號編輯器（WebviewPanel）**：
+  - 輸入在左、輸出在右，不同角色用不同符號；寫 device 的輸出另外標示。
+  - resource、call、serve 放在另一區。
+  - class 的 handler 矩陣：handler × 埠，每格是 trigger / uses / emits。
+  - 屬性面板照 `fw spec schema` 生成。
+  - 每次修改都用 `fw spec check` 即時檢查（實測一次約 13 ms），並預覽將要寫出的檔案。
+  - 流程：建立 → `fw scaffold --spec` → `Build now` → 放上畫布。
+- **型別編輯器**：
+  - 一張欄位表。
+  - pin 的型別選「新型別…」時打開；存檔後，pin 直接帶入這個型別。
+  - 如果是 params，接著可以由預設值建立 config 檔（D2）。
+- **入口與問答**：照 BE15 遷移，e2e 證明後刪除問答。
+- **教學**：
+  - 用到 New block 的步驟要重寫，中英文共 18 頁。
+  - 照「每一步顯示當時的檔案」的規則實際走一遍。
+  - 截圖與 tours 重做。
+
+### 2b：編輯器，修改（約 14–21 天）
+
+- **`fw spec apply`**：
+  - 實作 BE7、BE8。
+  - 跨檔修改：`.cpp`、建置檔、型別標頭、圖檔、樹檔。
+  - adapter 與 D6 在編輯器裡改用修改組（BE5）。
+- **編輯器**：
+  - 打開既有 block 的入口：畫布節點選單的 Edit block…、`FW_REGISTER_*` 上方的 CodeLens、庫。
+  - 文件一有變動就重新 `show`。
+  - 套用前顯示 diff；第二、三級要顯示說明訊息。
+- **型別編輯器的修改**：照 BE9。
+- **測試**：
+  - 標準答案 4；
+  - 三級各自的案例；
+  - 被拒絕情況的 mutation 測試；
+  - e2e，其中包含一次被拒絕的修改。
+
+### 第三階段：驗證（約 2–3 天）
+
+- 跑 `docker/test_all.sh --e2e`、`docker/test_editor.sh --all`、`isaac_smoke.sh s3/s5/s6/s7 --mock`。
+- 教學裡所有受影響的步驟，在全新的容器裡從前一步的狀態走一遍。
+- 重建 `fw-humble` 映像，並請使用者 Rebuild Container。
+- 逐條核對 BE1–BE15，標成完成、偏離或缺少。偏離要經使用者同意。
+
+## 4. 風險與對策
+
+來源：2026-11-30 的風險報告與矛盾檢查。
+
+| 風險 | 等級 | 對策 |
+|---|---|---|
+| manifest 不是註冊的無損紀錄：`INIT` 的值、`COALESCE`、`ON_FILE_CHANGED`、function / class、別名、時間的寫法、`USES` 的簡寫，以及預設值分不出有沒有寫 | 高 | BE2、BE3、BE13 |
+| 編輯器與容器裡的 fw 版本錯開，新欄位被舊的 fw 默默忽略 | 高 | BE2 的嚴格、BE11 |
+| `fw spec check` 與 `register.hpp` 各有一份 C++ 規則 | 中 | 差異測試（BE12、1.8） |
+| 2b 改寫時保不住原文：子句順序、別名、註解 | 高 | BE7 只改有變動的段落；標準答案 4 |
+| 型別編輯器要讀真正的 C++ struct | 高 | BE9 只接受簡單的形式 |
+| 範圍大：第一階段最大；拿掉問答會牽動 unit 測試 29 處、e2e，以及教學 18 頁 | 中 | 每一步各自提交；schema 在 2a 之前凍結 |
+| 延遲 | 不是風險 | 在 fw-humble:0.1.0 裡實測：fw 啟動約 10 ms，`fw types --json` 與 `fw scaffold` 約 13 ms |
+
+## 5. 待確認
+
+- 指令名稱（BE4）：1.1 時和 schema 一起確認。
+- fs plugin 的回呼在 manifest 裡怎麼表示：1.1 開頭核對。
+
+## 6. 進度紀錄
+
+- 2026-11-30：
+  - 討論開始：New block 的問答已經不適合。
+  - 使用者決定 Q1–Q4。
+  - 完成風險報告。
+  - 矛盾檢查找出 6 個矛盾、3 處錯誤、4 件未定義的事。使用者同意全部的修正：Q3 的修正、Q5–Q7，以及納入 §4.2、推翻 §1.1。
+  - 寫成本計畫，尚未提交。
+  - 使用者確認 Q7，並問參照怎麼判斷：BE8 補上找參照的方法、確認找齊的檢查，以及只列出不改的項目。
+  - 使用者同意欄位改名也納入（Q8）。BE8 補上欄位改名，另外寫入兩點：靠同名對應的 hardware 欄位改名時要補上明確的對應；改型別本身的名稱屬於拒絕。

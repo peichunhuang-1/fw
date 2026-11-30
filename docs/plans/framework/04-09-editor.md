@@ -82,6 +82,7 @@ extension host（Node；extensionKind: workspace，跑在專案所在的機器�
   - 能確定 C++ 名稱的型別只有內建 `fw/bool`、`fw/int32`、`fw/int64`、`fw/float32`、`fw/float64`、`fw/string` 與 `<pkg>/msg/<Name>`（一併 include，並以註解說明 CMake 與 `package.xml` 要補的項目，不改這兩個檔）；其他寫成 `TODO_<型別>`，沒有型別時為 `TODO_type`，`FW_REGISTER_TYPE` 的 C++ 名稱與標頭無從得知，不猜
   - 同樣不猜、寫成無法編譯的 TODO：兩個以上輸入各自的 `trigger` / `latest`（只有一個輸入時為 `trigger`）、資源的讀寫模式、沒有輸入時的 `PERIOD`。呼叫埠不產生 `CALLS` / `SERVES`，當成型別未知的一般埠，由使用者改寫
   - 拒絕且不寫檔：名稱不是 C++ 識別字、同一 block 的埠同名（框架本來就禁止）、driver 有 `params` 以外的輸入或有資源、檔案已存在。右鍵選單只在 manifest 找不到該 block 時出現；`ros` 與 `transport` 沒有自己的原始檔，按下時說明。面板的「New block…」問種類與名稱，以 `in` / `out` 兩個 TODO 型別的埠示範寫法（driver 只有 `out`），名稱已在 manifest 就拒絕（block 名稱全域唯一）；成功後在旁邊開啟檔案
+  - 2026-11-30：問答由 block 編輯器取代，指令涵蓋所有子句與註冊，既有的 block 也能修改。設計與分期見 [2026-11-30-plan-block-editor.md](../2026-11-30-plan-block-editor.md)；實作後的規則寫回本節
 - **端對端測試**（S6 定案）：macOS 建置沒有 ROS 與 `fw_container`，VS Code 整合測試以真的 `fw_agent` 配假的框與假的 `fw launch`；另有 `docker/Dockerfile.editor`（`fw-dev` 加 Node、xvfb 與 VS Code 需要的函式庫）與 `docker/test_editor.sh`，跑少量真實端對端測試（真的 `fw launch`、統計、tap、`kill -9` 留下崩潰紀錄、Stop），`--all` 另跑有替身的那套
 - **開發環境**：`fw new` 產生 `.devcontainer/`：薄 Dockerfile（`FROM` 基底映像）與 `devcontainer.json`，`runArgs` 預設 `--network=host --ipc=host --cap-add SYS_NICE --ulimit rtprio=99`，裝置由使用者自行加入。基底映像每個 fw 版本一份（ROS 2 + fw，arm64 / amd64）。本機沒有 fw 時，extension 以 `docker run <基底映像> fw new` 建立專案（`--user` 為本機使用者），範本只有一份
   - devcontainer 是預設而非必要：Remote-SSH 連到原生安裝的機器同樣可用，找不到 `fw` 時明確報錯。macOS 的 Docker 在 VM 內，host network 碰不到實體感測器，只用於開發與重播；接硬體時 Remote-SSH 到機器人
