@@ -222,8 +222,17 @@ block 在 reset 前後是同一個物件（它被 deactivate 再 activate，不�
 
 到目前為止是 realtime：世界照自己的速度跑，圖在一步之內能做完多少取決於電腦有多快，所以每次結果略有不同。lockstep 時世界與圖輪流進行：每個框都處理完這一步，世界才推進下一步，同一個場景每次結果都相同。
 
-1. 圖的最外層加上 `sim: { mode: lockstep }`。世界照連進來的圖的 mode 跑：框連上時，世界切到 lockstep，從第 0 步重新開始（如同 reset）。另一個 realtime 的 launch 還連在世界上時，框不會啟動。
-2. `fw check` 這時會為某些框給一則 note：有多個 worker 平行處理同一步的資料時，讀 `latest` 輸入的 block 看到它們的先後可能不同。需要逐位元重現的部分，讓那個框 `workers: 1`（第 12 步的 group 也是一種做法）。`sense` 框已經是 `workers: 1`。
+1. 編輯器切到 **Sim**，在 robot 節點的 **mode** 選 `lockstep`。圖檔在 `robots:` 那一項的下一行多了：
+
+   ```yaml
+   sim: { mode: lockstep }
+   ```
+
+   世界照連進來的圖的 mode 跑：框連上時，世界切到 lockstep，從第 0 步重新開始（如同 reset）。世界開著、正以 realtime 執行時，robot 節點的 mode 下方會先寫出這件事。另一個 realtime 的 launch 還連在世界上時，框不會啟動。
+2. mode 旁邊多了 **step timeout: 2s**：世界掉了一筆資料時，框每一步最多等這麼久，之後不再等並發出警告，這次執行就不是決定性的。按它可以改，例如 `500ms`；留空是預設的 2s。圖檔那一行變成 `sim: { mode: lockstep, step_timeout: 500ms }`。
+3. `fw check` 這時會為某些框給一則 note：有多個 worker 平行處理同一步的資料時，讀 `latest` 輸入的 block 看到它們的先後可能不同。需要逐位元重現的部分，讓那個框 `workers: 1`（第 12 步的 group 也是一種做法）。`sense` 框已經是 `workers: 1`。
+
+要回到 realtime，mode 選 `realtime`：`mode` 從圖檔拿掉。寫了 `step_timeout` 的話它留著，下次選 lockstep 時沿用；沒寫的話整行 `sim:` 都拿掉。
 
 lockstep 的框都結束後，世界留在 lockstep、停在那一步，所以 `fw sim world` 看到 `/clock` 不動是正常的；下一個 realtime 的圖連上時，世界再切回 realtime。
 

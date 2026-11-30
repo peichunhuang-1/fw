@@ -31,6 +31,8 @@ sim: { mode: lockstep }
 | `mode` | `realtime`（預設）或 `lockstep`（[lockstep](#lockstep)） |
 | `step_timeout` | lockstep：框等待一步的資料多久，之後就不再等；預設 2s |
 
+編輯器在 **Sim** 下由 robot 節點寫這兩個鍵：**mode** 選單，以及 lockstep 時的 **step timeout**。選回 `realtime` 會拿掉 `mode`；`sim:` 因此空了時，有 block 綁定到世界就整個拿掉，沒有的話留下 `sim: {}`，讓圖保有 sim target。
+
 圖有 `sim:`，或有 block 綁定到世界（block 的 `sim:`）時，才有 sim target；只有 `robots:` 的圖沒有。目前一張圖只有一台機器人；第二台會報錯「multi-robot is not supported yet」。
 
 `sim:` 不再指名機器人：舊的 `robot` 與 `instance` 鍵是錯誤，訊息會寫出 `robots:` 裡該怎麼寫。編輯器的 **Add robot…** 會把機器人寫進 `robots:`，並拿掉舊鍵。

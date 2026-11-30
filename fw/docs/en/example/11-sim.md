@@ -223,8 +223,17 @@ A block is the same object before and after a reset (deactivated and activated a
 
 So far it was realtime: the world runs at its own pace, and how much the graph does within a step depends on how fast the computer is, so each run differs a little. In lockstep the world and the graph take turns: the world steps only when every box has handled the step, and a scene gives the same result every time.
 
-1. Add `sim: { mode: lockstep }` at the graph's top level. The world runs in the mode of the graph that connects: when the boxes connect, it switches to lockstep and starts over from step 0 (as at a reset). While another, realtime, launch is connected to the world, the boxes do not start.
-2. `fw check` now gives some boxes a note: with several workers handling one step's data in parallel, a block reading `latest` inputs may see them in another order. What must reproduce bit for bit gets `workers: 1` on its box (step 12's group is another way). The `sense` box is `workers: 1` already.
+1. With the editor on **Sim**, choose `lockstep` in the robot node's **mode**. The graph file gets a new line right after the `robots:` entry:
+
+   ```yaml
+   sim: { mode: lockstep }
+   ```
+
+   The world runs in the mode of the graph that connects: when the boxes connect, it switches to lockstep and starts over from step 0 (as at a reset). When the world is open and running realtime, the robot node says so below the mode first. While another, realtime, launch is connected to the world, the boxes do not start.
+2. Beside the mode is now **step timeout: 2s**: when the world drops a message, a box waits this long in each step, then goes on without it and warns, and that run is no longer deterministic. Click it to change it, to `500ms` for example; empty is the default, 2s. The line becomes `sim: { mode: lockstep, step_timeout: 500ms }`.
+3. `fw check` now gives some boxes a note: with several workers handling one step's data in parallel, a block reading `latest` inputs may see them in another order. What must reproduce bit for bit gets `workers: 1` on its box (step 12's group is another way). The `sense` box is `workers: 1` already.
+
+To go back to realtime, choose `realtime` in the mode: `mode` goes from the graph file. A `step_timeout` you wrote stays, for the next time you choose lockstep; without one, the whole `sim:` line goes.
 
 Once the lockstep boxes have ended, the world stays in lockstep at that step, so `fw sim world` seeing a still `/clock` is as it should be; when a realtime graph connects next, the world switches back to realtime.
 

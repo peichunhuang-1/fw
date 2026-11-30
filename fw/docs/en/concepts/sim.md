@@ -31,6 +31,8 @@ With a `path`, the `robot.yaml` is read with the graph, so `fw check` checks the
 | `mode` | `realtime` (default) or `lockstep` ([Lockstep](#lockstep)) |
 | `step_timeout` | lockstep: how long a box waits for a step's data before it goes on without it; 2s by default |
 
+Under **Sim**, the editor writes these two from the robot node: its **mode** choice and, in lockstep, its **step timeout**. Choosing `realtime` again takes `mode` out. If that leaves `sim:` empty, it goes too when a block is bound to the world; otherwise `sim: {}` stays, so that the graph keeps its sim target.
+
 A graph has a sim target when it has `sim:` or a block bound to the world (a block's `sim:`); a graph with `robots:` and neither has none. A graph has one robot for now; a second gives "multi-robot is not supported yet".
 
 `sim:` no longer names the robot: its old keys `robot` and `instance` are errors, and the message says what to write in `robots:` instead. The editor's **Add robot…** writes the robot into `robots:` and takes the old keys out.
