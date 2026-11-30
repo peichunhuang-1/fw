@@ -32,9 +32,12 @@ It can also generate parameter structs and simple data types:
 ```bash
 fw scaffold FilterParams --kind params --field gain:double=0.5 --field window:int
 fw scaffold Goal --kind type --field x:double=0 --field y:double=0
+fw scaffold DriveGeometry --kind hardware --field wheel_radius:double:m --field max_speed:double:rad/s
 ```
 
-The former writes `params/filter_params.hpp` with its `FW_PARAMS`, the latter `types/goal.hpp` with its `FW_REGISTER_TYPE` (type ID `<package>/Goal`); the struct is placed in a namespace named after the package. Field types are `bool`, `int`, `double` or `string`; add other types in the file yourself. When a parameter field has no default, the parameter file must provide it.
+The first writes `params/filter_params.hpp` with its `FW_PARAMS`, the second `types/goal.hpp` with its `FW_REGISTER_TYPE` (type ID `<package>/Goal`); the struct is placed in a namespace named after the package. Field types are `bool`, `int`, `double` or `string`; add other types in the file yourself. When a parameter field has no default, the parameter file must provide it.
+
+The third writes `params/drive_geometry.hpp` with its `FW_HARDWARE` ([Hardware from the robot](../concepts/params.md#hardware-from-the-robot)). Its values come from the robot, so a field has no default. An `int` or a `double` is written `<name>:<type>:<unit>`, the unit one of `m cm mm rad deg s ms kg m/s rad/s rpm N N*m A V Hz 1`; a `bool` or a `string` has none.
 
 ## fw editor
 
@@ -49,7 +52,7 @@ Opening a `*.graph.yaml` inside the container shows the canvas by default; the b
 | Deleting, renaming | Select and press Delete; double-click a name to rename it, and related connections are updated as well |
 | Connecting a URI | Right-click a port and choose `Connect a URI...` |
 | Replacing a block | Right-click a block and choose `Replace block...` |
-| Creating a new block | `New block…` in the palette: answer the kind, the name, and each port's name and type in turn; when done it runs `fw scaffold`, opens the generated file, and offers to build immediately. An algorithm's ports menu has "Add an output to a device" (what a device writes); after one, an emergency input is offered, and each command's watchdog is asked at the end; when the file is written from the canvas, an output wired to a device is one of these; a device asks only for the outputs it reads, the inputs it writes and its parameters, then for how often it reads |
+| Creating a new block | `New block…` in the palette: answer the kind, the name, and each port's name and type in turn; when done it runs `fw scaffold`, opens the generated file, and offers to build immediately. An algorithm's ports menu has "Add an output to a device" (what a device writes); after one, an emergency input is offered, and each command's watchdog is asked at the end; when the file is written from the canvas, an output wired to a device is one of these; a device asks only for the outputs it reads, the inputs it writes and its parameters, then for how often it reads. The kinds parameters, type and hardware write a struct's header, which is not built; hardware's fields can be the robot's entries, and the robot node's `New struct…` asks the same |
 | Creating a control-loop group | Select the group's members (devices and algorithms), then right-click or the toolbar's `New group`, and answer the name, the period and the optional settings; blocks that cannot form a group are refused at once, with the reason. The group is folded into one node on the graph: drag it to move its blocks, drop a block on it to add it, click it for its details panel, double-click it for a tab with only its blocks, where `Take out` in a block's details panel takes it out ([Control loops](../concepts/control-loop.md#in-the-editor)) |
 | Adding a behavior tree | The "tree" group of the palette lists the tree files under `graphs/`; drag one into a box. Double-click a tree block to open its tree tab |
 | Viewing problems | The Problems panel, or the problem list at the top right of the canvas |

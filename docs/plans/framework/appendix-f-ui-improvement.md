@@ -110,6 +110,22 @@
 
 做完這一層，從空專案到「圖能通過 `fw check`、能建置、能執行」的過程中，要手寫的只剩型別的欄位與函式的內容。
 
+### 4.2 還要從空檔開始手寫的（2026-11-30 盤點）
+
+上面說「要手寫的只剩型別的欄位與函式的內容」，對參數、型別與一般的 block 成立；下列幾種仍然沒有指令或介面可以產生，要開一個空檔從零寫（使用者問「是否有指令還不能覆蓋的部分」時，對照註冊巨集、範例專案與教學查出）。指令的形式都還沒定，待使用者決定要補哪些。
+
+| 要手寫的 | 範例與教學 | 註 |
+|---|---|---|
+| ROS 邊界的 block：`FW_REGISTER_ROS_INPUT` / `ROS_OUTPUT` / `TF_OUTPUT` / `ROS_SERVICE_IN` / `ROS_SERVICE_OUT`，連同 `CMakeLists.txt` 與 `package.xml` 的相依 | `algorithms/io/nav_ros.cpp`，第 5 步寫「`New block…` 沒有 ROS 邊界這個種類，因此此檔案以手寫完成」 | D3 只處理放上畫布後的 topic、service |
+| 專案自己的 `.msg`，連同 `CMakeLists.txt` 的 `rosidl_generate_interfaces` 與 `package.xml` | `msg/EkfStatus.msg`，第 4 步「介面沒有對應的操作，此部分全部手寫」 | |
+| mcap 回放的 driver：`FW_REGISTER_MCAP_DRIVER` | `drivers/sense_bag/sense_bag.cpp`，第 10 步 | 只宣告埠與型別 |
+| 有容器或其他型別欄位的型別：`--kind type` 只有 bool、int、double、string | `Scan`（第 6 步）、`PoseGraph`（第 7 步） | 可以先 scaffold 再改欄位，教學是整個手寫 |
+| 型別的 `fw_save` / `fw_load`（`.cpp`）與 `FW_COW_TYPE` | `types/pose_graph.cpp`、`types/grid.hpp`、`grid.cpp` | 1.1 已定「另外的選配，不產生」 |
+| 檔案系統 plugin：`FW_REGISTER_FS_PLUGIN`（固定的資料夾 `filesystem/plugins/`） | 範例與教學沒有 | |
+| `FW_ENUM`、`FW_TILE_TYPE`、`FW_REGISTER_FILE_VALIDATOR` | 範例與教學沒有 | |
+
+robot.yaml 屬於機器人的 repo，不在 fw 的範圍。已經有入口、不必手寫的：各種 block、`--kind params|type|hardware|adapter`、圖檔（`fw: New empty graph`）、樹檔（New block 的 tree）、參數檔（雙擊 URI 以預設值建立）、群組、`robots:`。
+
 **仍然要在文字模式處理的**（本計畫不處理）：框的 `workers`、`tap_record`、`on_crash` 等選填選項，資源的 `policy`、`store` 等，圖的 `cores`、`taps:`。它們都有預設值，不填也能執行。日後要做的話，樹分頁的設定面板（`tree.tsx` 的 `Field`、`Choose`）是現成的做法。
 
 ## 5. 第 3 層：回放的直觀性

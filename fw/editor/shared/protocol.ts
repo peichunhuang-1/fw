@@ -342,6 +342,7 @@ export type FromWebview =
   | { type: "setTargets"; node: string; targets: Target[] | null }  // null: both
   | { type: "addRobot" }  // Add robot… / Change robot…
   | { type: "setRobotsRoot" }
+  | { type: "newHardware" }  // New struct… on the robot node: a FW_HARDWARE struct from its entries (plan sim-usability A1)
   | { type: "probeWorld" }  // look at the running world again
   | { type: "setInstance"; instance: string | null }  // null: the world's only robot of the graph's kind
   | { type: "setSimMode"; mode: "realtime" | "lockstep" }  // sim: mode; realtime takes it out

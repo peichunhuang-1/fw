@@ -635,6 +635,66 @@ groups:
 
   // The example as it is (ekf_nav's nav_live, its robot:// lines and all, no layout file): the title bar's Real | Sim,
   // the robot node, and New block's block from the world. Its robot under a robots root of the test's own.
+  // A FW_HARDWARE struct by questions (plan sim-usability A1): the robot node's New struct… offers the robot's entries,
+  // each in its name and unit (not a list: written in the file); New block's kind hardware asks the same; the file is
+  // fw scaffold's, and the message says where its input connects
+  test("a FW_HARDWARE struct from the robot's entries: the robot node's New struct…, and New block's kind hardware", async () => {
+    const robots = path.join(root, "robots_new_hw");
+    fs.mkdirSync(path.join(robots, "rover"), { recursive: true });
+    fs.writeFileSync(path.join(robots, "rover", "robot.yaml"), ROBOT + `hardware:
+  wheel_radius: { value: 60, unit: mm, doc: "to the tread" }
+  track:        { value: 0.34, unit: m }
+  has_brake:    { value: true }
+  gears:        { value: [1, 3.5], unit: "1" }
+`);
+    const xml = path.join(root, "package.xml");
+    const xmlBefore = fs.readFileSync(xml, "utf8");
+    fs.writeFileSync(xml, "<package><name>hw_pkg</name></package>\n");
+    const chassis = path.join(root, "params", "chassis.hpp"), bare = path.join(root, "params", "bare_hw.hpp");
+    try {
+      const { session } = await open(`version: 1
+ros_distro: humble
+robots:
+  rover: { kind: rover, path: ../robots_new_hw/rover }
+boxes:
+  ctl:
+    blocks:
+      go: { algorithm: GoAhead }
+`);
+      await until("the robot's hardware", () => count(session, "[data-hardware-entry]"), (n) => n === 4);
+      const opened: string[] = [], told: string[] = [], offered: string[][] = [];
+      session.openFile = async (f) => { opened.push(f); return undefined as never; };
+      session.tell = (m) => void told.push(m);
+      let names = ["Chassis", "poles"], picks = ["entry:wheel_radius", "entry:has_brake", "field", "int", "1", "done"];
+      session.ask = async () => names.shift();
+      session.pick = async (_title: string, choices: { value: string }[]) => { offered.push(choices.map((c) => c.value)); return picks.shift() as never; };
+      await clickWhenThere(session, "#new-hardware");
+      await until("the file opens", () => opened.length, (n) => n === 1);
+      assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(chassis));
+      // As the robot node lists them (fw check's order, by name); the list is not offered, one taken is not again
+      assert.deepEqual(offered[0], ["entry:has_brake", "entry:track", "entry:wheel_radius", "field", "done"]);
+      assert.deepEqual(offered[1], ["entry:has_brake", "entry:track", "field", "done"]);
+      assert.match(fs.readFileSync(chassis, "utf8"), /struct Chassis \{\n    double wheel_radius = 0;  \/\/ mm\n    bool has_brake = false;\n    int poles = 0;  \/\/ 1\n\};[^]*FW_HARDWARE\(hw_pkg::Chassis,\n          FIELD\(wheel_radius, UNIT\("mm"\)\),\n          FIELD\(has_brake\),\n          FIELD\(poles, UNIT\("1"\)\)\)/);
+      await until("told", () => told.length, (n) => n === 1);
+      assert.match(told[0], /hw_pkg::Chassis is written\. .*an input of it takes robot:\/\/rover\/hardware/);
+
+      // New block's kind hardware: the same questions; one there is stays as it is
+      names = ["BareHw"], picks = ["done"];
+      session.pickKind = async () => "hardware";
+      await clickWhenThere(session, "#new-block");
+      await until("the file opens", () => opened.length, (n) => n === 2);
+      assert.match(fs.readFileSync(bare, "utf8"), /FW_HARDWARE\(hw_pkg::BareHw\)/);
+      names = ["Chassis"], picks = ["done"];
+      await clickWhenThere(session, "#new-block");
+      await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }),
+        (t) => /The hardware struct was not written: .*there is a hw_pkg::Chassis already/.test(String(t)));
+    } finally {
+      fs.writeFileSync(xml, xmlBefore);
+      fs.rmSync(chassis, { force: true });
+      fs.rmSync(bare, { force: true });
+    }
+  });
+
   test("ekf_nav's nav_live: Real | Sim, the robot node, and New block from the world", async () => {
     const ext = vscode.extensions.all.find((e) => e.packageJSON.name === "fw-graph-editor")!;
     const example = path.resolve(ext.extensionPath, "..", "examples", "ekf_nav");

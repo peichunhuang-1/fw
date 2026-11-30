@@ -214,6 +214,7 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
 - 從 world 的感測器拖到畫布的空白處，會建立一個只存在於世界的 block（`targets: [sim]`），它的一個輸出綁到該感測器，例如 ground truth。**New block…** 的 **from the world (sim only)** 也能建立，它列出世界（世界沒開時是 robot.yaml）的感測器與 truth link。每張圖都有這個選項：圖還沒有機器人時，會先請你選一台，選完直接列出它的感測器。
 - 只存在於另一個 target 的 block 顯示為淡色。
 - 機器人的硬體參數：有 `robots:` 時，robot 節點在兩個 target 下都在畫布上（Real 下只有硬體參數）。它的 **hardware** 埠就是機器人全部的硬體參數：拖到 block 的 `FW_HARDWARE` 輸入，就寫入 `robot://<robot>/hardware -> block.port`；block 在 group 裡時，這個輸入一律露在 group 的節點上，拖到那裡。機器人命名不同的欄位，在 block 的 `hardware:` 裡對應：選取 block，詳情面板的 **Hardware** 每個欄位一個選單，只列單位相容的項目並附上換算後的值；機器人沒有同名項目時，問題列表裡那一則有 **Map <欄位> to <項目>**，一鍵寫入名字最接近的那個。從它拉到其他輸入，或從別處拉進 `FW_HARDWARE` 輸入，都會被拒絕並說明原因。
+- robot 節點的 **New struct…** 寫出一個 `FW_HARDWARE` 結構：逐一點選機器人的項目，每個欄位用它的名字與單位（名字相同，block 就不必寫 `hardware:`），也可以自己加欄位；值是 list 的項目要在檔案裡自己寫。**New block…** 的種類 **hardware** 問的是同樣的問題。產生的是 `fw scaffold --kind hardware` 的檔案（[工具](../reference/tools.md#fw-scaffold)）。
 - 每張圖的畫布上都有 robot 節點。還沒選機器人時，它寫 no robot yet。節點上有兩個按鈕：
   - **Add robot…**（已有機器人時是 **Change robot…**）：列出執行中世界的機器人、robot 根目錄裡的機器人（`/robots/<kind>`，裡面有同名的 `robot.yaml`）、任意位置的 `robot.yaml`，選的那一台寫進 `robots:`。換機器人時，圖裡的名字不變（`robot://<名字>/` 的線照樣成立），只換 kind、路徑與 instance；`sim:` 舊的 `robot` 與 `instance` 會拿掉（寫在那裡的 instance 留給這台機器人）。從執行中的世界選時，機器人名字取世界的 instance，這一側也有它的資料夾時一併寫入，並切到 Sim。
   - **robots root: <主機資料夾>**：目前掛在 `/robots` 的主機資料夾，按下去可以改（同 **fw: Set robots root…**）：寫入掛載（`fw robots root`），並提議 Rebuild Container。

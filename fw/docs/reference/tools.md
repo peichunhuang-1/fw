@@ -32,9 +32,12 @@ algorithm 有 `:device` 的輸出時是寫 device 的 algorithm（致動者）�
 ```bash
 fw scaffold FilterParams --kind params --field gain:double=0.5 --field window:int
 fw scaffold Goal --kind type --field x:double=0 --field y:double=0
+fw scaffold DriveGeometry --kind hardware --field wheel_radius:double:m --field max_speed:double:rad/s
 ```
 
-前者寫出 `params/filter_params.hpp` 與它的 `FW_PARAMS`，後者寫出 `types/goal.hpp` 與它的 `FW_REGISTER_TYPE`（型別 ID 為 `<package>/Goal`）；結構放在以 package 為名的命名空間。欄位的型別是 `bool`、`int`、`double` 或 `string`，其他型別請在檔案中自行補上。參數欄位未指定預設值時，參數檔必須提供該值。
+第一行寫出 `params/filter_params.hpp` 與它的 `FW_PARAMS`，第二行寫出 `types/goal.hpp` 與它的 `FW_REGISTER_TYPE`（型別 ID 為 `<package>/Goal`）；結構放在以 package 為名的命名空間。欄位的型別是 `bool`、`int`、`double` 或 `string`，其他型別請在檔案中自行補上。參數欄位未指定預設值時，參數檔必須提供該值。
+
+第三行寫出 `params/drive_geometry.hpp` 與它的 `FW_HARDWARE`（[來自機器人的硬體參數](../concepts/params.md#來自機器人的硬體參數)）。值來自機器人，所以欄位沒有預設值。`int` 與 `double` 寫成 `<名稱>:<型別>:<單位>`，單位是 `m cm mm rad deg s ms kg m/s rad/s rpm N N*m A V Hz 1` 之一；`bool` 與 `string` 沒有單位。
 
 ## fw editor
 
@@ -49,7 +52,7 @@ fw scaffold Goal --kind type --field x:double=0 --field y:double=0
 | 刪除、改名 | 選取後按 Delete；雙擊名稱改名，相關的連線一併更新 |
 | 接上 URI | 在埠上按右鍵，選 `Connect a URI...` |
 | 替換 block | 在 block 上按右鍵，選 `Replace block...` |
-| 建立新 block | 面板的 `New block…`，依序回答種類、名稱、各埠的名稱與型別；完成後執行 `fw scaffold` 並開啟產生的檔案，可選擇立即建置。algorithm 的加埠選單有「Add an output to a device」（送給 device 寫的值），加了之後才出現緊急停止的輸入，最後問各命令的 watchdog；在畫布上從連線產生檔案時，接到 device 的輸出自動算是這種輸出；device 只問它讀的輸出、它寫的輸入與參數，再問讀取的預設週期 |
+| 建立新 block | 面板的 `New block…`，依序回答種類、名稱、各埠的名稱與型別；完成後執行 `fw scaffold` 並開啟產生的檔案，可選擇立即建置。algorithm 的加埠選單有「Add an output to a device」（送給 device 寫的值），加了之後才出現緊急停止的輸入，最後問各命令的 watchdog；在畫布上從連線產生檔案時，接到 device 的輸出自動算是這種輸出；device 只問它讀的輸出、它寫的輸入與參數，再問讀取的預設週期。種類 parameters、type 與 hardware 寫出結構的標頭，不建置；hardware 的欄位可以直接選機器人的項目，robot 節點的 `New struct…` 也是同一組問題 |
 | 建立控制迴圈的 group | 選取 group 的成員（device 與 algorithm），右鍵或工具列的 `New group`，回答名稱、週期與選填的設定；不能組成 group 時立即說明原因。group 在圖上收合成一個節點：拖曳它一起移動成員，把 block 拖到它上面即加入，點它開啟詳情面板，雙擊開啟只有成員的分頁，在那裡的詳情面板按 `Take out` 移出（[控制迴圈](../concepts/control-loop.md#在編輯器裡建立)） |
 | 加入行為樹 | 面板的「tree」一組列出 `graphs/` 下的樹檔，拖入框內。雙擊 tree block 開啟樹分頁 |
 | 檢視問題 | Problems 面板，或畫布右上角的問題清單 |

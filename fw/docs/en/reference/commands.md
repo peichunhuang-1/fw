@@ -12,6 +12,8 @@ fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condi
             [--resource p=T[:read|write]] [--period <n>ns|us|ms|s] [--class]
             [--emergency p=T] [--watchdog p=<n>ns|us|ms|s]
 fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]] [--to <msg>]
+fw scaffold <Name> --kind hardware [--field <name>:int|double:<unit>] [--field <name>:bool|string]
+                                                what an algorithm needs of the robot's hardware (FW_HARDWARE); its values come from robot://
 fw scaffold <Type> --kind adapter --to <msg>    a TypeAdapter for a type the project has: it crosses as <msg>
 fw types [--json]                               the types ports can have
 fw manifest                                     lists every block (JSON)

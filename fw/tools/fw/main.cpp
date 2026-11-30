@@ -28,6 +28,8 @@ int usage() {
                  "                   [--inout <port>[=<type>]]... [--resource <port>[=<type>][:read|write]]... [--period <n>ns|us|ms|s]\n"
                  "                   [--class] [--root <project>] [--emergency <port>[=<type>]] [--watchdog <port>=<n>ns|us|ms|s]...\n"
                  "       fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]]... [--to <msg>] [--root <project>]\n"
+                 "       fw scaffold <Name> --kind hardware [--field <name>:int|double:<unit> | --field <name>:bool|string]... [--root <project>]\n"
+                 "                   (FW_HARDWARE: what an algorithm needs of the robot's hardware; its values come from robot://)\n"
                  "       fw scaffold <Type> --kind adapter --to <msg> [--root <project>]   (a TypeAdapter: the type crosses as the .msg)\n"
                  "       fw types [--json] [--root <project>]\n"
                  "       fw bt import <file.xml> <dir under graphs/> [--force] [--json]\n"

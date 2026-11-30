@@ -333,7 +333,7 @@ robots:
 **分階段**
 - **1a（CLI，不含編輯器）**：robot.yaml 的 `hardware:` 與驗證；`robots:`（一台，舊的 `sim: { robot }` 照舊）；`robot://<name>/hardware`；FW_HARDWARE、`UNIT`、manifest；欄位對應、單位換算、硬規則 1–6；sim 下取自世界的 `instances[].hardware` 並與檔案比對；`fw robots root`；`fw new` 的 mounts 範例；ekf_nav 的遷移（`DriveParams` 拆成 `DriveGeometry` 與 `DriveGains`；rover 的 robot.yaml（fw 的 fixture 與 fw_sim 的 examples/rover）加 `hardware:`；nav_live 改接）與測試套件 `GoAhead` 改用 FW_HARDWARE、s5–s7 照接；文件（中英）。估計 fw 約 5.5 天（FW_HARDWARE 與 manifest 1、`robots:`、解析、對應與換算 2、協定比對 0.5、`fw robots root` 與 `fw new` 0.25、遷移 1、文件 0.5）；fw_sim 約 1 天（掛載根目錄、`hardware` 與 `robot_dir` 欄位、驗證）。
 - **1b（編輯器）**：robot 節點與 hardware 埠、拖曳寫入連線、拒絕的原因、線上提示列出對不上的欄位、Add robot…、Set robots root…、New block from the world 寫入 `robots:`。約 2 天。
-- **2**：New block 勾選要用的硬體項目並產生 FW_HARDWARE 結構；欄位對應的表單（下拉選單只列單位相容的項目）。約 1.5 天。欄位對應的表單已做（2026-11-29，[sim-usability 計畫](2026-11-27-plan-sim-usability.md) A2）：選單只列填得進去的項目，由 `fw check --json` 的 `hardware` 給出，編輯器不再判斷單位；New block 產生 FW_HARDWARE 結構（A1）還沒做。
+- **2**：New block 勾選要用的硬體項目並產生 FW_HARDWARE 結構；欄位對應的表單（下拉選單只列單位相容的項目）。約 1.5 天。欄位對應的表單已做（2026-11-29，[sim-usability 計畫](2026-11-27-plan-sim-usability.md) A2）：選單只列填得進去的項目，由 `fw check --json` 的 `hardware` 給出，編輯器不再判斷單位；`fw scaffold <Name> --kind hardware` 與 New block 產生 FW_HARDWARE 結構（New block 的種類 hardware、robot 節點的 New struct…，可點選機器人的項目）已做（2026-11-30，sim-usability A1）。
 
 ---
 

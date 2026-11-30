@@ -61,6 +61,13 @@ function HardwareRows({ world }: { world: GraphWorld }) {
           {h.name} <span className="world-kind">{h.value}{h.unit && h.unit !== "1" ? ` ${h.unit}` : ""}</span>
         </div>
       ))}
+      {world.robotName && world.hardware && (
+        <div className="world-tools">
+          <button id="new-hardware" className="tool world-robot"
+                  title="Write a FW_HARDWARE struct of the entries you pick, in their names and units: an algorithm's input that this port fills"
+                  onClick={() => host.postMessage({ type: "newHardware" })}>New struct…</button>
+        </div>
+      )}
     </>
   );
 }

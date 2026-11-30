@@ -310,6 +310,72 @@ export async function askNewStruct(kind: StructKind, name: string, asker: Pick<A
   }
 }
 
+// The units of FW_HARDWARE (fw/units.hpp): src/units.cpp has the table, and a unit test holds this one to it
+export const UNITS: { name: string; dimension: string }[] = [
+  { name: "m", dimension: "length" }, { name: "cm", dimension: "length" }, { name: "mm", dimension: "length" },
+  { name: "rad", dimension: "angle" }, { name: "deg", dimension: "angle" }, { name: "s", dimension: "time" },
+  { name: "ms", dimension: "time" }, { name: "kg", dimension: "mass" }, { name: "m/s", dimension: "speed" },
+  { name: "rad/s", dimension: "angular speed" }, { name: "rpm", dimension: "angular speed" }, { name: "N", dimension: "force" },
+  { name: "N*m", dimension: "torque" }, { name: "A", dimension: "current" }, { name: "V", dimension: "voltage" },
+  { name: "Hz", dimension: "frequency" }, { name: "1", dimension: "no unit" },
+];
+
+// One of the robot's hardware entries, as fw check read its robot.yaml (HardwareEntryView)
+export type HardwareEntry = { name: string; value: string; unit: string; doc: string };
+
+// A robot's entry as a FW_HARDWARE field of its own name and unit (plan isaac-sim D10: a field of the robot's name needs
+// no hardware: on the block). robot.yaml gives a number its unit, a bool or a string none; a list is null: fw scaffold
+// writes no list, it is written in the file.
+export function hardwareField(e: HardwareEntry): { name: string; type: "double" | "bool" | "string"; unit: string } | null {
+  const v = e.value.trim();
+  if (v.startsWith("[")) return null;
+  if (e.unit !== "") return { name: e.name, type: "double", unit: e.unit };
+  return { name: e.name, type: v === "true" || v === "false" ? "bool" : "string", unit: "" };
+}
+
+// A FW_HARDWARE struct by questions (plan sim-usability A1): the robot's entries, each picked at once with its name and
+// unit, and fields by hand, a number with its unit; no defaults (the values are the robot's). fw scaffold's rules.
+export async function askNewHardware(name: string, robot: { name: string; hardware: HardwareEntry[] } | null,
+                                     asker: Pick<Asker, "pick" | "ask">): Promise<string[] | null> {
+  const args = ["scaffold", name, "--kind", "hardware"];
+  const names: string[] = [];
+  for (;;) {
+    const entries = (robot?.hardware ?? []).filter((e) => !names.includes(e.name) && hardwareField(e) !== null);
+    const step = await asker.pick<string>(`${name}: its fields`, [
+      ...entries.map((e) => ({ value: `entry:${e.name}`, label: e.name,
+        description: `${robot!.name}'s: ${e.value}${e.unit && e.unit !== "1" ? ` ${e.unit}` : ""}${e.doc ? ` · ${e.doc}` : ""}` })),
+      { value: "field", label: "Add a field", description: "a double or an int with its unit, a bool or a string; other types are written in the file" },
+      { value: "done", label: "Done", description: names.length === 0 ? "no fields" : names.join(", ") }]);
+    if (step === undefined) return null;
+    if (step === "done") return args;
+    const entry = entries.find((e) => `entry:${e.name}` === step);
+    if (entry) {
+      const f = hardwareField(entry)!;
+      names.push(f.name);
+      args.push("--field", f.unit ? `${f.name}:${f.type}:${f.unit}` : `${f.name}:${f.type}`);
+      continue;
+    }
+    const n = (await asker.ask("The field's name", "wheel_radius", (v) => {
+      const t = v.trim();
+      if (!IDENTIFIER.test(t)) return "letters, digits and _, not starting with a digit";
+      return names.includes(t) ? `'${t}' is taken` : null;
+    }))?.trim();
+    if (!n || !IDENTIFIER.test(n) || names.includes(n)) return null;
+    const type = await asker.pick<FieldType>(`The type of ${n}`, [
+      { value: "double", label: "double" }, { value: "int", label: "int" }, { value: "bool", label: "bool" }, { value: "string", label: "string" }]);
+    if (type === undefined) return null;
+    let unit = "";
+    if (type === "double" || type === "int") {
+      const u = await asker.pick<string>(`The unit of ${n} (the robot's value is converted to it)`,
+        UNITS.map((x) => ({ value: x.name, label: x.name, description: x.dimension })));
+      if (u === undefined) return null;
+      unit = u;
+    }
+    names.push(n);
+    args.push("--field", unit ? `${n}:${type}:${unit}` : `${n}:${type}`);
+  }
+}
+
 const askForm = (name: string, asker: Asker) => asker.pick(`${name} as`, [
   { value: "function" as const, label: "a function", description: "no state between runs" },
   { value: "class" as const, label: "a class", description: "members keep state between runs" }]);

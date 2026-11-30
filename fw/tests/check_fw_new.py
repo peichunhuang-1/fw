@@ -54,7 +54,7 @@ docs = subprocess.run([fw, "docs", "--path"], capture_output=True, text=True, ti
 assert docs.returncode == 0, docs.stderr
 folder = pathlib.Path(docs.stdout.strip())
 assert (folder / "README.md").is_file() and (folder / "en/README.md").is_file(), folder
-for rel in ["en/reference/errors.md", "en/reference/tools.md"]:  # the pages the skill names
+for rel in ["en/reference/errors.md", "en/reference/tools.md", "en/concepts/params.md"]:  # the pages the skill names
     assert (folder / rel).is_file(), rel
 assert subprocess.run([fw, "docs"], capture_output=True, text=True, timeout=30).stdout == docs.stdout
 assert subprocess.run([fw, "docs", "--bad"], capture_output=True, text=True, timeout=30).returncode == 2
