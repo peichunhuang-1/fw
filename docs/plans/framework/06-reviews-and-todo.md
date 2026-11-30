@@ -101,7 +101,7 @@ M9 結案後對整個框架做了一次審視，並以 `ekf_nav`（4 框 19 bloc
 | B4 | 長度欄位不合理的 frame 會讓連線卡住，緩衝累積到 16 MiB 才斷線 | 已修（§4.11） |
 | B5 | `std::sto*` 遇到過長的數字會丟例外（`fw rec` 的時間參數、備份檔名等 5 處） | 決定不改：要刻意的輸入才會發生 |
 | B6 | `fw launch` 的子行程 pid 由訊號處理函式讀取，卻不是 atomic | 改為 `std::atomic<pid_t>`，與 `fw_container` 一致 |
-| M1 | `container.cpp` 約 6400 行 | 不拆：拆成 `.inl` 會讓約 200 個成員函式離開 GitNexus 的索引（§0.6） |
+| M1 | `container.cpp` 約 6400 行 | 不拆：拆成 `.inl` 會讓約 200 個成員函式離開 GitNexus 的索引（§0.6）。2026-11-30 改：refactor 計畫第 5 階段拆成 `container_core.hpp` 與 `container_*.cpp`，`.cpp` 在索引內 |
 | M2 | `fw_agent` 的訊息欄位在 C++、editor、viewer 三處各寫一次，改一邊時另外兩邊不會報錯 | 不改原始碼的結構，改以測試檢查：`fw/tests/fixtures/agent_messages.json` 記下實際送出的欄位，C++ 的 `agent` 測試與 editor、viewer 的單元測試各自與它比對（§0.4）。`fw_agent` 的 `handle()` 另改為查表分派（19 個 op） |
 | M3 | Python 測試腳本只有一支有 shebang；`docs/tours/` 有 4 支 `.sh` 沒有 `set -e` | 拿掉那一個 shebang（都以 `python3 <檔>` 執行）；4 支補上 `set -e` |
 

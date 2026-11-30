@@ -247,6 +247,8 @@ struct SimWorld::Impl {
     // count then), for ready: the world waits for them before it starts over (sim-protocol.md rule 9)
     Container* stepped = nullptr;
     std::vector<std::tuple<std::size_t, std::string, std::uint64_t>> cmd_base;
+    // The box the stepping thread waits on (Container::wait_for_change): a step and stop_lockstep wake it
+    Container* waiting = nullptr;
 
     void on_step(const std::string& text) {
         YAML::Node m;
@@ -270,6 +272,7 @@ struct SimWorld::Impl {
         step = std::move(st);
         ++steps;
         cv.notify_all();
+        if (waiting) waiting->wake_waiter();
     }
 
     void lockstep(Container& box, std::shared_ptr<StepClock> clock, std::set<std::string> bridges, Duration timeout);
@@ -504,10 +507,12 @@ void SimWorld::stop_lockstep() {
     {
         std::lock_guard<std::mutex> l(im.mu);
         im.cv.notify_all();
+        if (im.waiting) im.waiting->wake_waiter();
     }
     im.stepper.join();
     std::lock_guard<std::mutex> l(im.mu);
     im.stepped = nullptr;  // the box goes
+    im.waiting = nullptr;
 }
 
 bool SimWorld::has_step(std::chrono::milliseconds timeout) {
@@ -537,7 +542,7 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
     std::vector<RemoteEndpoint> remote_in, remote_out;
     std::int64_t epoch_in = -1;  // the epoch the counts start in
     bool matched = false;        // the world's publishers of its topics are known
-    std::int64_t done_epoch = -1, done_k = -1;
+    std::int64_t done_epoch = -1, done_k = -1, done_t_ns = 0;
     std::string last_done;
     std::optional<Container::FlowCounts> at_done;
 
@@ -564,12 +569,33 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
         done_pub->publish(m);
     };
 
+    {
+        std::lock_guard<std::mutex> l(mu);
+        waiting = &box;
+    }
+    // What crossed the box's boundary changed since it said done
+    auto moved_since_done = [&](const Container::FlowCounts& f) {
+        return at_done && (f.remote_in != at_done->remote_in || f.remote_out != at_done->remote_out ||
+                           f.ros_out != at_done->ros_out);
+    };
+    // The box wakes this thread when what these read changes (Container::wait_for_change), a step and stop_lockstep
+    // too. The waits' deadlines: the step timeout; while the box settles, its 2 ms nudge; between steps, 100 ms, only
+    // so that a change no one told of cannot hold the world forever
+    auto next = [&] {
+        if (!stepping) return true;
+        if (box.state() != LifecycleState::active) return epoch_in != -1;  // it stopped: noted once (below)
+        {
+            std::lock_guard<std::mutex> l(mu);
+            if (step && step->epoch == epoch && (step->epoch != done_epoch || step->k != done_k)) return true;
+        }
+        return moved_since_done(box.flow_counts()) && box.settled(Time{done_t_ns});
+    };
     while (stepping) {
         std::optional<Step> st;
+        box.wait_for_change(next, steady_clock::now() + milliseconds(100));
+        if (!stepping) return;
         {
-            std::unique_lock<std::mutex> l(mu);
-            cv.wait_for(l, milliseconds(1), [&] { return !stepping || (step && (step->epoch != done_epoch || step->k != done_k)); });
-            if (!stepping) return;
+            std::lock_guard<std::mutex> l(mu);
             if (step && step->epoch == epoch) st = step;
         }
         if (box.state() != LifecycleState::active) {
@@ -580,9 +606,7 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
         if (st->epoch == done_epoch && st->k == done_k) {
             // Done already: say it again when what crossed the boundary changed, once the box settled again
             const auto f = box.flow_counts();
-            if (at_done && (f.remote_in != at_done->remote_in || f.remote_out != at_done->remote_out ||
-                            f.ros_out != at_done->ros_out) &&
-                box.settled(Time{st->t_ns})) {
+            if (moved_since_done(f) && box.settled(Time{st->t_ns})) {
                 at_done = f;
                 last_done = done_json(*st, f, {});
                 publish_done(last_done);
@@ -622,44 +646,41 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
         // 1. The step's data has arrived
         std::map<std::string, std::uint64_t> lost;
         const auto end = steady_clock::now() + timeout;
-        for (;;) {
+        auto arrived = [&] {
             const auto f = box.flow_counts();
-            bool all = true;
             for (const auto& in : ins) {
                 const std::uint64_t want = (st->sent.count(in.topic) ? st->sent.at(in.topic) : 0) - in.sent0;
                 const std::uint64_t got = (in.index < f.ros_in.size() ? f.ros_in[in.index] : 0) - in.arrived0;
-                if (got < want) all = false;
+                if (got < want) return false;
             }
-            if (all || !stepping) break;
-            if (steady_clock::now() >= end) {
-                for (auto& in : ins) {
-                    const std::uint64_t want = (st->sent.count(in.topic) ? st->sent.at(in.topic) : 0) - in.sent0;
-                    const std::uint64_t got = (in.index < f.ros_in.size() ? f.ros_in[in.index] : 0) - in.arrived0;
-                    if (got >= want) continue;
-                    lost[in.topic] += want - got;
-                    in.arrived0 -= want - got;  // counted as arrived from now on
-                    log("warning: lockstep: step " + std::to_string(st->k) + ": " + std::to_string(want - got) +
-                        " message(s) on " + in.topic + " did not arrive within " +
-                        std::to_string(duration_cast<milliseconds>(timeout).count()) +
-                        " ms; going on without them (this run is not deterministic)");
-                }
-                break;
+            return true;
+        };
+        if (!box.wait_for_change([&] { return !stepping || arrived(); }, end) && stepping) {
+            const auto f = box.flow_counts();
+            for (auto& in : ins) {
+                const std::uint64_t want = (st->sent.count(in.topic) ? st->sent.at(in.topic) : 0) - in.sent0;
+                const std::uint64_t got = (in.index < f.ros_in.size() ? f.ros_in[in.index] : 0) - in.arrived0;
+                if (got >= want) continue;
+                lost[in.topic] += want - got;
+                in.arrived0 -= want - got;  // counted as arrived from now on
+                log("warning: lockstep: step " + std::to_string(st->k) + ": " + std::to_string(want - got) +
+                    " message(s) on " + in.topic + " did not arrive within " +
+                    std::to_string(duration_cast<milliseconds>(timeout).count()) +
+                    " ms; going on without them (this run is not deterministic)");
             }
-            std::this_thread::sleep_for(microseconds(200));
         }
         if (!stepping) return;
         // 2. The box's time moves to the step's, and what is due by then runs
         clock->set(Time{st->t_ns});
         box.clock_changed();
         auto warn_at = steady_clock::now() + seconds(5);
-        unsigned spins = 0;
-        while (stepping && box.state() == LifecycleState::active && !box.settled(Time{st->t_ns})) {
+        auto settled = [&] { return !stepping || box.state() != LifecycleState::active || box.settled(Time{st->t_ns}); };
+        while (!box.wait_for_change(settled, steady_clock::now() + milliseconds(2))) {
             if (steady_clock::now() >= warn_at) {
                 log("lockstep: step " + std::to_string(st->k) + " is still running after 5 s");
                 warn_at = steady_clock::now() + seconds(5);
             }
-            std::this_thread::sleep_for(microseconds(200));
-            if (++spins % 10 == 0) box.clock_changed();  // a wake the timer or a group may have missed
+            box.clock_changed();  // every 2 ms until it settled: a wake the timer or a group may have missed
         }
         if (!stepping) return;
         if (box.state() != LifecycleState::active) continue;
@@ -668,6 +689,7 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
         last_done = done_json(*st, *at_done, lost);
         done_epoch = st->epoch;
         done_k = st->k;
+        done_t_ns = st->t_ns;
         publish_done(last_done);
     }
 }

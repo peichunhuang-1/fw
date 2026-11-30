@@ -1,0 +1,204 @@
+// What the files of fw (tools/fw/<command>.cpp) share: each declaration in the order fw.cpp had, under the file
+// that defines it; the types they share are defined here.
+#pragma once
+
+#include <fcntl.h>
+#include <spawn.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <cerrno>
+#include <csignal>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <yaml-cpp/yaml.h>
+
+#include "fw/agent.hpp"
+#include "fw/container.hpp"
+#include "fw/data_file.hpp"
+#include "fw/graph_file.hpp"
+#include "fw/launch_file.hpp"
+#include "fw/loader.hpp"
+#include "fw/manifest.hpp"
+#include "fw/package_index.hpp"
+#include "fw/registry.hpp"
+#include "fw/robot_file.hpp"
+#include "fw/robot_hardware.hpp"
+#include "fw/sim_protocol.hpp"
+#include "fw/tree_file.hpp"
+#include "../../src/bt_xml.hpp"
+#include "../../src/rec.hpp"
+#include "../../src/text.hpp"
+
+namespace fw_cli {
+using fw::internal::joined;
+using fw::internal::read_text;
+using fw::internal::strings_json;
+namespace fs = std::filesystem;
+// main.cpp
+int usage();
+
+// cli.cpp
+void print_all(const char* prefix, const std::vector<std::string>& lines);
+
+// manifest.cpp
+int merged();
+
+// check.cpp
+bool target_arg(const char* v, fw::Target& t);
+std::optional<fw::GraphFile> checked_graph(const std::string& path, std::optional<fw::Target> target = std::nullopt);
+bool profile_arg(const char* v, fw::Profile& p);
+int check(int argc, char** argv);
+
+// launch.cpp
+int launch(int argc, char** argv);
+
+// new.cpp
+int new_project(int argc, char** argv);
+
+// manifest.cpp
+int manifest(int argc, char** argv);
+
+// cli.cpp
+std::string project_root_from(const fs::path& start);
+YAML::Node agent_request(const std::string& request, std::string& error);
+std::string where_of(const YAML::Node& l);
+
+// scaffold.cpp
+bool is_identifier(const std::string& s);
+std::string message_header(const std::string& name);
+// The port types of include/fw/ros/msgs. This tool does not link ROS, so it cannot ask them; check_fw_scaffold.py
+// compares this table with those headers.
+struct FwMessages {
+    std::string header, package;
+    std::vector<std::string> names;
+};
+const std::vector<FwMessages>& fw_messages();
+struct ScaffoldTypes {
+    std::vector<std::string> includes, ros_packages;
+    bool image = false;  // fw::Image also links fw::image
+    // This project's types that a header of it declares (fw types: its C++ name and header), by type ID
+    std::map<std::string, std::pair<std::string, std::string>> own;
+
+    void needs(std::vector<std::string>& list, const std::string& item) {
+        if (std::find(list.begin(), list.end(), item) == list.end()) list.push_back(item);
+    }
+
+    // Only a name that says what it is in C++; the rest would be a guess, so it does not compile
+    std::string cpp(const std::string& type) {
+        static const std::vector<std::pair<std::string, std::string>> builtin = {
+            {"fw/bool", "bool"}, {"fw/int32", "std::int32_t"}, {"fw/int64", "std::int64_t"},
+            {"fw/float32", "float"}, {"fw/float64", "double"}, {"fw/string", "std::string"}};
+        for (const auto& [id, name] : builtin)
+            if (id == type) return name;
+        if (type.rfind("fw/", 0) == 0) {
+            const std::string message = type.substr(3);
+            for (const auto& group : fw_messages())
+                if (std::find(group.names.begin(), group.names.end(), message) != group.names.end()) {
+                    needs(includes, "#include \"fw/ros/msgs/" + group.header + ".hpp\"");
+                    needs(ros_packages, group.package);
+                    if (group.header == "image") image = true;
+                    return "fw::" + message;
+                }
+        }
+        if (const auto it = own.find(type); it != own.end()) {
+            needs(includes, "#include \"" + it->second.second + "\"");
+            return it->second.first;
+        }
+        const auto first = type.find('/'), last = type.rfind('/');
+        if (first != std::string::npos && last != first && type.substr(first + 1, last - first - 1) == "msg") {
+            const std::string pkg = type.substr(0, first), name = type.substr(last + 1);
+            if (is_identifier(pkg) && is_identifier(name)) {
+                needs(includes, "#include <" + pkg + "/msg/" + message_header(name) + ".hpp>");
+                needs(ros_packages, pkg);
+                return pkg + "::msg::" + name;
+            }
+        }
+        std::string todo = "TODO_";
+        for (const char c : type.empty() ? std::string("type") : type) todo += std::isalnum(static_cast<unsigned char>(c)) ? c : '_';
+        return todo;
+    }
+};
+
+// types.cpp
+struct TypeRow {
+    std::string id, source, group, wire, cpp, header;  // empty wire: in-process (cannot cross boxes)
+    std::vector<std::string> enum_names;
+    bool is_enum = false;
+};
+std::string package_name(const std::string& root);
+std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::string>& errors);
+int types(int argc, char** argv);
+
+// scaffold_build.cpp
+// The file would not build until its packages are found and linked, so they are added where the two files say such
+// things already. Only what is missing is added, so a second run changes nothing; a file whose form is not the one
+// fw new writes is left as it is, and what it needs is said instead.
+struct BuildNeeds {
+    std::vector<std::string> added;  // "CMakeLists.txt: added find_package(sensor_msgs REQUIRED)"
+    std::vector<std::string> left;   // what was not added, and why
+};
+BuildNeeds add_build_needs(const std::string& root, const ScaffoldTypes& types);
+
+// scaffold_adapter.cpp
+struct AdapterMsg {
+    std::string pkg, name;  // sensor_msgs, JointState
+    std::string id() const { return pkg + "/msg/" + name; }
+    std::string cpp() const { return pkg + "::msg::" + name; }
+    std::string include() const { return pkg + "/msg/" + message_header(name) + ".hpp"; }
+};
+std::string adapter_specialization(const std::string& cpp, const std::string& id, const AdapterMsg& m,
+                                   const std::vector<std::string>& members, const std::string& where,
+                                   const std::vector<std::string>& fields);
+std::string adapter_includes(const AdapterMsg& m);
+void adapter_build_needs(const std::string& root, const AdapterMsg& m);
+std::optional<AdapterMsg> adapter_target(const std::string& to, std::vector<std::string>& fields);
+int scaffold_adapter(int argc, char** argv);
+
+// scaffold_struct.cpp
+int scaffold_struct(int argc, char** argv);
+
+// scaffold.cpp
+int scaffold(int argc, char** argv);
+
+// bt.cpp
+std::string under_graphs(const fs::path& p, std::string& graphs, const char* what, const char* tool);
+int bt(int argc, char** argv);
+
+// data.cpp
+int data(int argc, char** argv);
+
+// params.cpp
+int params(int argc, char** argv);
+
+// docs.cpp
+int docs(int argc, char** argv);
+
+// robots.cpp
+int robots(int argc, char** argv);
+
+// new.cpp
+int skill(int argc, char** argv);
+
+// sim_world.cpp
+int sim_world(int argc, char** argv);
+}  // namespace fw_cli

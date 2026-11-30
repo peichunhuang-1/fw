@@ -6,6 +6,7 @@
 // M1 builds the graph in code (GraphSpec); the graph file parser of M3 produces the same structure.
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -982,6 +983,13 @@ public:
         std::vector<std::uint64_t> ros_in, ros_out, remote_in, remote_out;
     };
     FlowCounts flow_counts() const;
+    // Lockstep, for one waiting thread at a time (the sim target's stepping thread): waits until ready() holds or
+    // until `until`, without polling. ready() is looked at again whenever what it reads may have changed: a count of
+    // flow_counts(), the timer's PERIOD ticks or a group's cycles (settled, next_due), the box turned idle or its tap
+    // queue emptied, or the box activated or deactivated; and after wake_waiter(). Returns ready()'s last value.
+    bool wait_for_change(const std::function<bool()>& ready, std::chrono::steady_clock::time_point until);
+    // Another thread changed what the waiter's ready() reads (a new step came, the stepping thread stops)
+    void wake_waiter();
     void note_remote(std::size_t remote_in, RemoteEvent e, std::uint64_t n = 1);
     // The sender of a cross-box input uses another transport than this box (§4.3 同機快速連線: the boxes run
     // different profiles): the blocks it feeds are in error with source ros (message: why); ok clears it

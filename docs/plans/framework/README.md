@@ -78,7 +78,7 @@
 
 | 內容 | 位置 |
 |---|---|
-| 排程、佇列、EOS、資源、tap | `fw/src/container.cpp` |
+| 排程、佇列、EOS、資源、tap | `fw/src/container.cpp`（2026-11-30 改：這裡只剩 `Container` 本身；`Container::Core` 的型別與宣告在 `container_core.hpp`，方法依它的段落在 `container_<部分>.cpp`。refactor 計畫第 5 階段） |
 | 載入時檢查（R1–R6 等，附錄 C） | `fw/src/validate.cpp` |
 | 圖描述檔的解析 | `fw/src/graph_file.cpp` |
 | URI 與 plugin 的展開 | `fw/src/sources.cpp` |
@@ -90,7 +90,7 @@
 | 檔案的原子寫入、資料檔的備份與還原 | `fw/src/data_file.cpp`（`data::atomic_write` 是唯一的實作，`pending.cpp` 與 `ros/fs_writers.cpp` 都呼叫它） |
 | 參數檔與 plugin 檔案的監看 | `fw/src/file_watch.cpp` |
 | 各函式庫與工具共用的文字輔助（讀檔、JSON 字串） | `fw/src/text.hpp`（只有標頭，`fw::internal`） |
-| CLI、`fw new`、`fw scaffold` | `fw/tools/fw.cpp` |
+| CLI、`fw new`、`fw scaffold` | `fw/tools/fw.cpp`（2026-11-30 改：一個指令一個檔，`fw/tools/fw/<指令>.cpp`，共用的在 `cli.hpp`；`fw new` 的範本是 `fw/tools/templates/new/*.in`，建置時嵌入。refactor 計畫第 5 階段） |
 | 註冊巨集與公開標頭 | `fw/include/fw/` |
 | 專案的建置（`fw_add_blocks`） | `fw/cmake/FwBlocks.cmake` |
 | 跨框信封等訊息 | `fw/fw_msgs/` |
@@ -154,7 +154,7 @@ docker pull $NS/fw-humble:$V && docker tag $NS/fw-humble:$V fw-humble:$V
 ```
 
 - amd64 需要 `fw-dev:humble-amd64`。在 Apple Silicon 上是模擬執行，建置與驗收都慢很多。
-- 使用者拉下來之後要 `docker tag $NS/fw-humble:$V fw-humble:$V`。原因是 `fw new` 產生的 `.devcontainer/Dockerfile` 固定寫 `FROM fw-humble:<版本>`（`fw/tools/fw.cpp` 的 `kDevDockerfile`），而 `fw.baseImage` 設定只決定由哪個映像執行 `fw new`。
+- 使用者拉下來之後要 `docker tag $NS/fw-humble:$V fw-humble:$V`。原因是 `fw new` 產生的 `.devcontainer/Dockerfile` 固定寫 `FROM fw-humble:<版本>`（`fw/tools/templates/new/Dockerfile.in`，原為 `fw/tools/fw.cpp` 的 `kDevDockerfile`），而 `fw.baseImage` 設定只決定由哪個映像執行 `fw new`。
 
 ```bash
 # Marketplace。.vsix 與 CPU 架構無關，用 arm64 那次的產物即可
@@ -212,5 +212,5 @@ npx vsce show <publisher>.fw-editor        # 確認版本
 | 框架的 tick 時間 | 以系統時鐘標記；測試中供 `--at` 使用的資料時間戳記也要用系統時鐘 |
 | 新增範例 block | `fw/tests/check_manifest_ros.py` 的清單要一併更新 |
 | Humble 的 `ros2 launch` | 只有 SIGINT 會依序停止子行程；SIGTERM 會留下所有框（§5「`fw launch` 的停止」） |
-| GitNexus | `fw/tools/fw.cpp` 的多數符號 impact 分析回報 UNKNOWN，要再以文字搜尋確認。標頭只索引 `.hpp` / `.hh` / `.hxx`，`.inl` 不在索引內，所以 `container.cpp` 沒有拆成 `.inl` |
+| GitNexus | `fw/tools/fw.cpp` 的多數符號 impact 分析回報 UNKNOWN，要再以文字搜尋確認。標頭只索引 `.hpp` / `.hh` / `.hxx`，`.inl` 不在索引內，所以 `container.cpp` 沒有拆成 `.inl`（2026-11-30：refactor 計畫第 5 階段拆成 `container_*.cpp`，`.cpp` 都在索引內） |
 | macOS 的檔案系統不分大小寫 | 只改大小寫的改名（`ekf/` → `Ekf/`）git 不會察覺，索引留著舊名；Linux 上取出的就是舊名。改名要用 `git mv` 分兩步，或 `git rm --cached` 後重新 `git add` |

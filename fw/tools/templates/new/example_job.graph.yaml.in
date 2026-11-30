@@ -1,0 +1,11 @@
+# Ends by itself once every block has ended (mode: job, §4.3 EOS); exit code 0 when all went well
+version: 1
+ros_distro: humble
+mode: job
+boxes:
+  main:
+    blocks:
+      count: { driver: example_count }
+      print: { algorithm: ExamplePrint }
+edges:
+  - count.n -> print.n

@@ -1,0 +1,16 @@
+{
+  "name": "@NAME@",
+  "build": { "dockerfile": "Dockerfile" },
+  "remoteUser": "fw",
+  "runArgs": [
+    // Add this robot's devices here, for example "--device=/dev/ttyUSB0"
+    "--network=host",
+    "--ipc=host",
+    "--cap-add=SYS_NICE",
+    "--ulimit=rtprio=99"
+  ],
+  // The robots root (plan isaac-sim D10): every robot repository, each in a folder named as its robot.yaml name, read
+  // at @ROBOTS@. Set it with fw robots root <host folder> (then Rebuild Container).
+  // "mounts": ["source=<host folder>,target=@ROBOTS@,type=bind,readonly"],
+  "customizations": { "vscode": { "extensions": ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix", "anthropic.claude-code"] } }
+}
