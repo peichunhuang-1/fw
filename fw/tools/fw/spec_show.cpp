@@ -909,7 +909,18 @@ struct Reading {
             const auto at = first.rfind("::");
             if (m == "FW_ENUM") out.name = at == std::string::npos ? first : first.substr(at + 2);
             else if (!unquote(first, out.name)) out.name = first;
-            return m == "FW_ENUM" ? later("a FW_ENUM", "1.6") : later("a file validator", "1.5c");
+            if (m == "FW_ENUM") return later("a FW_ENUM", "1.6");
+            // A file validator (1.5c): its name and its function
+            v.kind = "file_validator";
+            v.name = out.name;
+            if (f.args.size() != 2 || !unquote(first, v.name)) return unknown(f.args.back().text);
+            std::string fn = trim(f.args[1].text);
+            if (starts_with(fn, "&")) fn = trim(fn.substr(1));
+            if (starts_with(fn, "::")) fn = fn.substr(2);
+            if (!is_identifier(fn)) return no("its function '" + fn + "' is not a C++ name fw reads (a qualified name is not)");
+            v.function = fn;
+            where("/function", f.args[1].at);
+            return true;
         }
         v.kind = m == "FW_PARAMS" ? "params" : m == "FW_HARDWARE" ? "hardware" : "type";
         const std::string cpp = trim(f.args[0].text);

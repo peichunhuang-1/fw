@@ -546,3 +546,22 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
       - show 讀不懂 `ONE_INSTANCE`。
     - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
     - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。
+- 2026-11-30，1.5c 完成：file validator，產生與 show 一起做。第一階段 1.5 到此完成。
+  - **產生**：
+    - 寫出 `std::string fn(const std::filesystem::path& file)` 的空殼（回傳空字串表示檔案沒問題），以及 `FW_REGISTER_FILE_VALIDATOR("名稱", &fn)`。
+    - 檔案位置是 `types/<名稱>_validator.cpp`（spec §7 第 12 點）。
+  - **規則**：
+    - 名稱是圖上 `validate:` 寫的名字，也會寫進 C++ 字串與檔名，所以限字母、數字、`_`、`-`、`.`。框架本身沒有限制名稱。
+    - `function` 沒寫時用「名稱（`-`、`.` 換成 `_`，轉小寫）加 `_ok`」；那不是 C++ 名稱時要寫明。
+  - **show**：讀 `FW_REGISTER_FILE_VALIDATOR` 的名稱與函式。
+  - `fw spec check` 的 `derived.signatures` 也給非 block 的 validator。
+  - **驗證**：
+    - 標準答案 2 增加 2 個 spec，一個寫明函式、一個用預設；寫出的檔都實際編譯過。
+    - manifest 沒有記 validator，所以沒有標準答案 3。改要求 show 讀出 `fw/tests/test_files.cpp` 的兩個 validator。
+    - `fw_spec`：增加 2 條讀取與 3 條規則的案例，以及預設函式名稱的正向案例。
+    - 故意改壞三處，測試都失敗：
+      - 註冊寫成另一個函式：編譯檢查抓到；
+      - show 漏讀函式；
+      - 預設的函式名稱改掉。
+    - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
+    - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。

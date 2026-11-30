@@ -103,7 +103,10 @@ cases = [
     (json.dumps({"fw_spec": 1.0, "kind": "algorithm", "name": "X"}), "/fw_spec", "expected a string"),
     (json.dumps({"fw_spec": "1.0", "name": "X"}), "/kind", "'kind' is missing"),
     (spec("widget", "X"), "/kind", "unknown kind 'widget'"),
-    (spec("file_validator", "X"), "/kind", "a file_validator is not written by this fw yet"),
+    (spec("enum", "X"), "/kind", "a enum is not written by this fw yet"),
+    # File validators (block editor plan 1.5c)
+    (spec("file_validator", "X", function=3), "/function", "expected a string"),
+    (spec("file_validator", "X", fields=[]), "/fields", "'fields' does not apply to a file_validator"),
     (spec("algorithm", "X", inputz=[]), "/inputz", "unknown key 'inputz'"),
     (spec("driver", "X", form="class"), "/form", "'form' does not apply to a driver"),
     (spec("params", "P", groups=[]), "/groups", "'groups' is not written by this fw yet"),
@@ -323,6 +326,10 @@ rules = [
     (spec("fs_plugin", "X", prefix="p", outputs=[{"name": "o"}], handlers=[{"kind": "tick"}]), "/handlers/0/kind", "a filesystem plugin has no tick handler"),
     (spec("fs_plugin", "X", prefix="p", outputs=[{"name": "o"}], handlers=[{"kind": "file_changed"}, {"kind": "file_changed", "method": "again"}]),
      "/handlers/1", "a block has one file_changed handler"),
+    # File validators (block editor plan 1.5c)
+    (spec("file_validator", "a b"), "/name", "'a b' cannot be a validator's name"),
+    (spec("file_validator", "9lives"), "/function", "give the function's name (function): 9lives_ok is not a C++ name"),
+    (spec("file_validator", "x", function="9x"), "/function", "'9x' cannot be a function's name"),
 ]
 for text, path, why in rules:
     got_path, got = problem(text, p)
@@ -408,6 +415,10 @@ check(code == 0 and out["derived"]["form"] == {"value": "class", "forced_by": "a
       f"a plugin: fw writes a handler per write port, and on_configure for what it reads: {out}")
 check(out["derived"]["signatures"].get("on_n") == "void on_n(fw::PluginContext& ctx, const std::int32_t& n)" and
       out["derived"]["matrix"].get("on_n") == {"n": ["trigger"], "size": []}, f"a plugin's handler: {out['derived']}")
+# A file validator (block editor plan 1.5c): its function, named after it when not given
+code, out = checked(spec("file_validator", "site-db"), p)
+check(code == 0 and out["spec"] == {"fw_spec": "1.1", "kind": "file_validator", "name": "site-db", "file": "types/site_db_validator.cpp", "function": "site_db_ok"} and
+      out["derived"]["signatures"] == {"site_db_ok": "std::string site_db_ok(const std::filesystem::path& file)"}, f"a file validator: {out}")
 r = run("spec", "check", cwd=p, stdin=spec("algorithm", "Q", inputs=[{"name": "a"}]))
 check(r.returncode == 0 and "it writes algorithms/Q/Q.cpp" in r.stdout, f"fw spec check without --json: {r.stdout}{r.stderr}")
 r = run("spec", "check", cwd=p, stdin=spec("algorithm", "Q", bad=1))

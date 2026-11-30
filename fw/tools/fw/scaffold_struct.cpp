@@ -155,6 +155,53 @@ int scaffold_struct(int argc, char** argv) {
 // A struct's checks and its file, from fw scaffold's flags or from a spec (block editor plan 1.2), as
 // scaffold_block does for a block: the same checks in the same order, each said to the flags as it always was and
 // to a spec with where in it. write false only checks (fw spec check).
+namespace {
+// A file validator (§4.4, block editor plan 1.5c): std::string fn(const std::filesystem::path&), empty when the file is
+// fine, else why not, and FW_REGISTER_FILE_VALIDATOR("name", &fn), in types/<name>_validator.cpp. Its name is what the
+// graph's validate: says.
+template <class Fail>
+int scaffold_validator(StructRequest& r, bool write, SpecResult& out, Fail&& fail) {
+    const std::string& name = r.name;
+    const auto named = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '.'; };
+    if (name.empty() || !std::all_of(name.begin(), name.end(), named))
+        return fail("/name", "", fmt("'%s' cannot be a validator's name: letters, digits, _, - and . (the graph's validate: names it)", name.c_str()));
+    std::string stem;  // the file's: lowercase, - and . as _
+    for (const char c : name) stem += c == '-' || c == '.' ? '_' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (r.function.empty()) {
+        r.function = stem + "_ok";
+        if (!is_identifier(r.function)) return fail("/function", "", fmt("give the function's name (function): %s is not a C++ name", r.function.c_str()));
+    }
+    if (!is_identifier(r.function))
+        return fail("/function", "", fmt("'%s' cannot be a function's name: letters, digits and _, not starting with a digit", r.function.c_str()));
+    const std::string root = r.root.empty() ? project_root_from(fs::current_path()) : project_root_from(r.root);
+    if (root.empty()) return fail("", "no package.xml in this folder or above; run it in the project or give --root", "");
+    const fs::path rel = fs::path("types") / (stem + "_validator.cpp");
+    const fs::path file = fs::path(root) / rel;
+    out.file = rel.string();
+    if (!r.file.empty() && r.file != out.file)
+        return fail("/file", "", fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
+    std::error_code ec;
+    if (fs::exists(file, ec)) return fail("/name", "", fmt("%s exists", out.file.c_str()));
+    const std::string signature = "std::string " + r.function + "(const std::filesystem::path& file)";
+    out.signatures.push_back({r.function, signature});
+    const std::string text = "// " + name + ": written by fw scaffold.\n#include <filesystem>\n#include <string>\n\n#include \"fw/fw.hpp\"\n\nnamespace {\n"
+                             "// Checks a file's content for the data:// plugin (validate: " + name + " in the graph): empty when the file is fine,\n"
+                             "// else why not. restore_last_clean picks the backup it restores with it (§4.4).\n" +
+                             signature + " {\n    // TODO: open the file and check it\n    (void)file;\n    return {};\n}\n}  // namespace\n\n"
+                             "FW_REGISTER_FILE_VALIDATOR(\"" + name + "\", &" + r.function + ")\n";
+    if (!write) return 0;
+    fs::create_directories(file.parent_path(), ec);
+    std::ofstream f(file, std::ios::binary);
+    f << text;
+    if (!f.flush()) {
+        std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
+        return 1;
+    }
+    std::printf("fw scaffold: wrote %s\n", file.string().c_str());
+    return 0;
+}
+}  // namespace
+
 int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     auto fail = [&](const std::string& path, const std::string& flag, const std::string& message) {
         if (!r.from_spec) {
@@ -168,6 +215,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     };
     const std::string& name = r.name;
     const std::string& kind = r.kind;
+    if (kind == "file_validator") return scaffold_validator(r, write, out, fail);
     const std::vector<StructField>& fields = r.fields;
     const bool params = kind == "params", hardware = kind == "hardware";
     if (params && !r.to.empty())

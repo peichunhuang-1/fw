@@ -104,6 +104,7 @@ struct SpecView {
     std::string on_error;  // ROS_SERVICE_IN's function for a call that does not end ok
     std::string prefix;    // a filesystem plugin's (1.5b); its PARAMS(T) is params
     bool one_instance = false;
+    std::string function;  // a file validator's (1.5c)
     std::vector<ViewHandler> handlers;
     std::string period, loop_period;  // std::chrono expressions, or C++ as written
     bool period_catchup = false;
@@ -152,6 +153,7 @@ struct StructRequest {
     std::string to, to_path;  // a type's .msg: --to, or a spec's wire
     std::vector<StructField> fields;
     std::string ns, id, file;  // a spec's namespace, ID and file as written: each must be what fw writes
+    std::string function;      // a file validator's (block editor plan 1.5c)
 };
 
 // What checking a request found, and what fw derives from it (fw spec check). A request that cannot be written has

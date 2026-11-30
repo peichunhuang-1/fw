@@ -405,6 +405,12 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 
 這會寫出 `std::string sqlite_ok(const std::filesystem::path&)` 的空殼，以及 `FW_REGISTER_FILE_VALIDATOR("sqlite", &sqlite_ok)`。
 
+計畫 1.5c 補充：
+- 檔案位置是 `types/<名稱>_validator.cpp`。
+- `name` 限字母、數字、`_`、`-`、`.`，因為它會寫進 C++ 字串與檔名。
+- `function` 可以不寫，預設是「名稱（`-`、`.` 換成 `_`，轉小寫）加 `_ok`」。
+- manifest 不記 validator，所以它只靠標準答案 2 驗證。
+
 ## 3. 指令的輸入與輸出
 
 ### 3.1 `fw spec schema --json`

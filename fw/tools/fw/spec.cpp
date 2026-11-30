@@ -51,7 +51,7 @@ const std::vector<std::string> kKinds = {"algorithm", "bt_action", "bt_stateful"
 // What this fw writes (block editor plan 1.2; the ROS boundary and mcap drivers 1.5a); the rest come in 1.5–1.6
 const std::vector<std::string> kWrittenKinds = {"algorithm", "bt_action", "bt_stateful", "bt_condition", "device", "driver", "mcap_driver", "fs_plugin",
                                                 "ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out",
-                                                "params", "hardware", "type"};
+                                                "params", "hardware", "type", "file_validator"};
 bool is_block_kind(const std::string& k) {
     return k != "params" && k != "hardware" && k != "type" && k != "enum" && k != "msg" && k != "file_validator";
 }
@@ -102,7 +102,7 @@ const Key kKeys[] = {
     {"spec", "store", "boolean", "type", "fw_save, fw_load", "stored in data://", false, false},
     {"spec", "values", "strings", "enum", "FW_ENUM's names", "its values", false, false},
     {"spec", "constants", "array:constant", "msg", "the .msg's constants", "its constants", false, false},
-    {"spec", "function", "string", "file_validator", "FW_REGISTER_FILE_VALIDATOR's function", "the function that checks a file", false, false},
+    {"spec", "function", "string", "file_validator", "FW_REGISTER_FILE_VALIDATOR's function", "the function that checks a file", true, false},
     {"spec", "derived", "any", "*", "", "what fw spec check derives; ignored when read", true, false},
 
     {"type", "id", "string", "", "", "the type ID: fw types lists them", true, false},
@@ -650,6 +650,7 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
     if (doc["file"] && !rd.string(doc["file"], "/file", r.file)) return false;
     if (doc["namespace"] && !rd.string(doc["namespace"], "/namespace", r.ns)) return false;
     if (doc["id"] && !rd.string(doc["id"], "/id", r.id)) return false;
+    if (doc["function"] && !rd.string(doc["function"], "/function", r.function)) return false;
     const bool params = r.kind == "params", hardware = r.kind == "hardware";
     if (!rd.each(doc["fields"], "/fields", [&](const YAML::Node& p, const std::string& at) {
             StructField f{"", "", "", "", at};
@@ -778,11 +779,12 @@ std::string derived_json(const BlockRequest& block, bool is_block, const SpecRes
         s += ",\"form\":{\"value\":\"" + std::string(block.kind == "driver" ? "function" : cls ? "class" : "function") +
              "\",\"forced_by\":" + (out.forced_by.empty() ? "null" : json_string(out.forced_by)) + "}";
     }
-    if (is_block) {
+    if (is_block || !out.signatures.empty()) {  // a file validator's function too (1.5c)
         std::vector<std::string> sigs;
         for (const auto& [fn, sig] : out.signatures) sigs.push_back(json_string(fn) + ":" + json_string(sig));
-        s += ",\"signatures\":{" + joined(sigs, ",") + "},\"matrix\":" + matrix_json(block);
+        s += ",\"signatures\":{" + joined(sigs, ",") + "}";
     }
+    if (is_block) s += ",\"matrix\":" + matrix_json(block);
     return s + ",\"writes\":" + strings_json({out.file}) + ",\"build\":" + strings_json(out.packages) + "}";
 }
 }  // namespace
@@ -1041,6 +1043,10 @@ SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::s
     v.kind = r.kind;
     v.name = r.name;
     v.file = out.file;
+    if (r.kind == "file_validator") {  // a function and its registration, no struct (1.5c)
+        v.function = r.function;
+        return v;
+    }
     v.ns = pkg;
     if (r.kind == "type") v.id = pkg + "/" + r.name;
     for (const auto& f : r.fields) {
@@ -1122,6 +1128,7 @@ std::string spec_json(const SpecView& v) {
     if (!v.on_error.empty()) s += ",\"on_error\":" + json_string(v.on_error);
     if (!v.prefix.empty()) s += ",\"prefix\":" + json_string(v.prefix);
     if (v.one_instance) s += ",\"one_instance\":true";
+    if (!v.function.empty()) s += ",\"function\":" + json_string(v.function);
     if (!v.loop_period.empty()) s += ",\"hints\":{\"loop_period\":" + duration_json(v.loop_period) + "}";
     if (!v.fields.empty()) {
         std::vector<std::string> items;

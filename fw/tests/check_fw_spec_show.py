@@ -212,6 +212,9 @@ SPECS = [
     {"kind": "fs_plugin", "name": "SrvPlug", "prefix": "svc", "serves": [{"name": "save", "srv": T("std_srvs/srv/Trigger")}],
      "outputs": [{"name": "o", "type": T("fw/float64"), "stream": 4}]},
     {"kind": "fs_plugin", "name": "FillPlug", "prefix": "fill", "inputs": [{"name": "a", "type": T("fw/float64"), "queue": {"depth": 8, "policy": "drop_newest"}}]},
+    # File validators (block editor plan 1.5c)
+    {"kind": "file_validator", "name": "sqlite", "function": "sqlite_ok"},
+    {"kind": "file_validator", "name": "site-db"},
     {"kind": "type", "name": "Pose2", "fields": [{"name": "x", "type": "float64", "init": 0.5}, {"name": "id", "type": "int32"},
                                                  {"name": "on", "type": "bool"}, {"name": "tag", "type": "string"}]},
     {"kind": "type", "name": "Wheels", "wire": T("sensor_msgs/msg/JointState"), "fields": [{"name": "left", "type": "float64"}]},
@@ -454,6 +457,11 @@ check(mp.get("prefix") == "maps" and mp.get("one_instance") is True and mp.get("
       [h["kind"] for h in mp.get("handlers", [])] == ["data", "data", "eos", "configure", "cleanup"], f"MapPlugin as written: {mp}")
 check([(h["kind"], h["method"]) for h in ((plugins.get("Watched") or {}).get("spec") or {}).get("handlers", [])] == [("configure", "on_configure"), ("file_changed", "on_changed")],
       "Watched's ON_FILE_CHANGED")
+# fw's own tests' file validators (block editor plan 1.5c; the manifest has none)
+shutil.copy(SOURCE / "tests" / "test_files.cpp", pl / "algorithms" / "t" / "test_files.cpp")
+items, r = shown("algorithms/t/test_files.cpp", pl)
+check([(i["name"], i["readable"] and i["spec"]["function"]) for i in items or [] if i["kind"] == "file_validator"] == [("not_x", "not_x"), ("never", "never")],
+      f"test_files.cpp's validators: {[(i['name'], i['why']) for i in items or [] if i['kind'] == 'file_validator']}")
 
 # #<name>, a name it does not have, and the unsaved text
 items, _ = shown("algorithms/x/x.cpp#queued", r_)
