@@ -138,6 +138,16 @@ struct ScaffoldTypes {
         for (const char c : type.empty() ? std::string("type") : type) todo += std::isalnum(static_cast<unsigned char>(c)) ? c : '_';
         return todo;
     }
+    // A service of CALLS or SERVES (block editor plan 1.4c): a .srv's ID, <package>/srv/<Name>; empty when it is not one
+    std::string srv(const std::string& type) {
+        const auto first = type.find('/'), last = type.rfind('/');
+        if (first == std::string::npos || last == first || type.substr(first + 1, last - first - 1) != "srv") return {};
+        const std::string pkg = type.substr(0, first), name = type.substr(last + 1);
+        if (!is_identifier(pkg) || !is_identifier(name)) return {};
+        needs(includes, "#include <" + pkg + "/srv/" + message_header(name) + ".hpp>");
+        needs(ros_packages, pkg);
+        return pkg + "::srv::" + name;
+    }
 };
 
 // types.cpp

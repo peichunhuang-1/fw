@@ -339,6 +339,13 @@ struct Types {
         }
         return {};
     }
+    // A service's type (CALLS, SERVES): a .srv's ID, and the file's spelling when fw writes it otherwise
+    ViewType srv_view(const std::string& spelling, const Scope& scope) const {
+        ViewType t{id_of(spelling, scope), ""};
+        ScaffoldTypes s;
+        if (t.id.empty() || s.srv(t.id) != trim(spelling)) t.cpp = trim(spelling);
+        return t;
+    }
     // A port's type: its ID, and the file's spelling when fw writes it otherwise
     ViewType view(const std::string& spelling, const Scope& scope) const {
         ViewType t{id_of(spelling, scope), ""};
@@ -611,7 +618,7 @@ struct Reading {
                         h.uses.push_back(std::move(u));
                     }
                 }
-            } else if (o.word == "MAX_WAIT" && o.call && o.args.size() == 1 && (h.kind == "data" || h.kind == "sync")) {
+            } else if (o.word == "MAX_WAIT" && o.call && o.args.size() == 1 && (h.kind == "data" || h.kind == "sync" || h.kind == "reply" || h.kind == "serve")) {
                 h.max_wait = o.args[0].text;
             } else if (o.word == "catchup" && !o.call && h.kind == "period") {
                 h.catchup = true;
@@ -733,8 +740,41 @@ struct Reading {
                 std::string port;
                 if (!unquote(c.args[0].text, port)) return unknown(c.args[0].text);
                 watchdogs.push_back({port, c.args[1].text});
-            } else if (w == "CALLS" || w == "SERVES" || w == "OPTIONS") {
-                return later(w, "1.4c");
+            } else if ((w == "CALLS" || w == "SERVES") && c.args.size() >= 2) {
+                // (port, Srv[, MAX_INFLIGHT(n)][, TIMEOUT(t)]), &C::fn, options (block editor plan 1.4c)
+                const Head t = head(c.args[0]);
+                ViewCall call;
+                if (!t.word.empty() || !t.call || t.args.size() < 2) return unknown(c.args[0].text);
+                if (!unquote(t.args[0].text, call.name) || !is_identifier(call.name)) return no("a port's name is a string of a C++ name: " + t.args[0].text);
+                call.srv = types.srv_view(t.args[1].text, scope);
+                for (std::size_t k = 2; k < t.args.size(); ++k) {
+                    const Head o = head(t.args[k]);
+                    if (w == "CALLS" && o.word == "MAX_INFLIGHT" && o.call && o.args.size() == 1 && digits(o.args[0].text)) call.max_inflight = o.args[0].text;
+                    else if (w == "CALLS" && o.word == "TIMEOUT" && o.call && o.args.size() == 1) call.timeout = o.args[0].text;
+                    else return unknown(t.args[k].text);
+                }
+                ViewHandler h;
+                h.kind = w == "CALLS" ? "reply" : "serve";
+                (w == "CALLS" ? h.call : h.serve) = call.name;
+                if (!method(c.args[1], h) || !options(c.args, 2, h)) return false;
+                auto& list = w == "CALLS" ? v.calls : v.serves;
+                where(std::string(w == "CALLS" ? "/calls/" : "/serves/") + std::to_string(list.size()), c.args[0].at);
+                where("/handlers/" + std::to_string(v.handlers.size()), a.at);
+                list.push_back(std::move(call));
+                v.handlers.push_back(std::move(h));
+            } else if (w == "OPTIONS") {
+                for (const auto& x : c.args) {
+                    const Head o = head(x);
+                    SpecOptions& op = v.options;
+                    if (o.word == "THREADS" && o.call && o.args.size() == 1 && digits(o.args[0].text)) op.threads = o.args[0].text;
+                    else if (o.word == "FW_REENTRANT" && !o.call) op.reentrant = true;
+                    else if (o.word == "RESTART_PROCESS" && !o.call) op.restart_process = true;
+                    else if (o.word == "SYNC_EXACT" && !o.call) op.sync_exact = true;
+                    else if (o.word == "SYNC_SLOP" && o.call && o.args.size() == 1) op.sync_slop = o.args[0].text;
+                    else if (o.word == "MAX_WAIT" && o.call && o.args.size() == 1) op.max_wait = o.args[0].text;
+                    else return unknown(x.text);
+                }
+                where("/options", a.at);
             } else if (w == "PREFIX" || w == "ONE_INSTANCE" || w == "ON_FILE_CHANGED") {
                 return later(w, "1.5");
             } else {
@@ -804,16 +844,25 @@ struct Reading {
             if (!params(v.name, h.method, first->port, ps)) return false;
             // Before its USES: its trigger's (§4.1): a data or emergency handler's port, a sync group's, SAFE_STOP's
             // fw::StopReason, a device's fw::ReadContext&
-            const std::size_t lead = h.kind == "data" || h.kind == "emergency" || h.kind == "safe_stop" || h.kind == "read" ? 1
-                                     : h.kind == "sync" || h.kind == "sync_timeout"                                         ? h.triggers.size()
-                                                                                                                            : 0;
+            const std::size_t lead = h.kind == "data" || h.kind == "emergency" || h.kind == "safe_stop" || h.kind == "read" || h.kind == "reply" ? 1
+                                     : h.kind == "serve"                                                                                        ? 2
+                                     : h.kind == "sync" || h.kind == "sync_timeout"                                                             ? h.triggers.size()
+                                                                                                                                                : 0;
+            // A call port in USES is a permission to call, not a parameter (§4.1)
+            auto calls = [&](const std::string& port) {
+                return std::any_of(v.calls.begin(), v.calls.end(), [&](const ViewCall& c) { return c.name == port; });
+            };
+            const std::size_t bound = static_cast<std::size_t>(std::count_if(h.uses.begin(), h.uses.end(), [&](const ViewUse& u) { return !calls(u.port); }));
             const std::size_t sent = h.kind == "safe_stop" ? static_cast<std::size_t>(std::count_if(v.outputs.begin(), v.outputs.end(), [](const ViewPort& o) { return o.device; }))
                                                            : h.emits.size();
-            if (ps.size() != lead + h.uses.size() + sent)
-                return no(h.method + " has " + std::to_string(ps.size()) + " parameters for " + std::to_string(lead + h.uses.size() + sent) +
+            if (ps.size() != lead + bound + sent)
+                return no(h.method + " has " + std::to_string(ps.size()) + " parameters for " + std::to_string(lead + bound + sent) +
                           " (§4.1: its trigger, then USES, then EMITS)");
-            for (std::size_t k = 0; k < h.uses.size(); ++k)
-                if (latest(h.uses[k].port)) h.uses[k].optional = optional_param(ps[lead + k]);
+            for (std::size_t k = 0, at = lead; k < h.uses.size(); ++k) {
+                if (calls(h.uses[k].port)) continue;
+                if (latest(h.uses[k].port)) h.uses[k].optional = optional_param(ps[at]);
+                ++at;
+            }
         }
         return true;
     }

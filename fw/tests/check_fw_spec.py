@@ -61,6 +61,7 @@ def problem(text, cwd):
 
 
 T = lambda i: {"id": i}  # noqa: E731
+CALL = {"name": "c", "srv": T("std_srvs/srv/Trigger")}
 
 # ---- fw spec schema ----
 r = run("spec", "schema", "--json")
@@ -82,11 +83,12 @@ check(schema["$defs"]["input"]["properties"]["watchdog"]["x-fw-written"] is True
 check(schema["$defs"]["input"]["properties"]["optional"]["x-fw-written"] is True, "an input's optional is written (1.1)")
 check(all(schema["$defs"]["handler"]["properties"][k]["x-fw-written"] for k in ("catchup", "timeout", "max_wait")) and
       schema["$defs"]["use"]["properties"]["optional"]["x-fw-written"], "a handler's catchup, timeout, max_wait and a use's optional are written (1.4b)")
-check(schema["$defs"]["handler"]["properties"]["call"]["x-fw-written"] is False, "a reply handler's call is not written yet (1.4c)")
+check(schema["$defs"]["handler"]["properties"]["call"]["x-fw-written"] is True and schema["$defs"]["options"]["properties"]["threads"]["x-fw-written"],
+      "a reply handler's call and the options are written (1.4c)")
 text = run("spec", "schema").stdout
 for kind in schema["x-fw-kinds"]:
     check(f"  {kind}" in text, f"fw spec schema lists {kind}")
-check("calls*" in text, "fw spec schema marks what is not written yet")
+check("coalesce*" in text, "fw spec schema marks what is not written yet")
 
 # ---- Reading strictly: the first problem, at its path ----
 p = project("strict")
@@ -102,7 +104,7 @@ cases = [
     (spec("fs_plugin", "X"), "/kind", "a fs_plugin is not written by this fw yet"),
     (spec("algorithm", "X", inputz=[]), "/inputz", "unknown key 'inputz'"),
     (spec("driver", "X", form="class"), "/form", "'form' does not apply to a driver"),
-    (spec("algorithm", "X", calls=[]), "/calls", "'calls' is not written by this fw yet"),
+    (spec("params", "P", groups=[]), "/groups", "'groups' is not written by this fw yet"),
     (spec("algorithm", "X", inputs=[{"name": "a", "coalesce": True}]), "/inputs/0/coalesce", "'coalesce' is not written"),
     (spec("algorithm", "X", inputs=[{"name": "a", "type": {"cpp": "double"}}]), "/inputs/0/type/cpp", "'cpp' is not written"),
     (spec("algorithm", "X", inputs=[{"name": "a", "type": {}}]), "/inputs/0/type", "given by its ID"),
@@ -129,7 +131,14 @@ cases = [
     (spec("algorithm", "X", handlers=[{"kind": "data", "triggers": ["a"], "catchup": True}]), "/handlers/0/catchup", "only a period handler has catchup"),
     (spec("algorithm", "X", handlers=[{"kind": "period", "period": 1000, "timeout": 1000}]), "/handlers/0/timeout", "only a sync_timeout handler has a timeout"),
     (spec("algorithm", "X", handlers=[{"kind": "sync_timeout"}]), "/handlers/0", "gives its timeout"),
-    (spec("algorithm", "X", handlers=[{"kind": "period", "period": 1000, "max_wait": 1000}]), "/handlers/0/max_wait", "MAX_WAIT is a data or sync handler's"),
+    (spec("algorithm", "X", handlers=[{"kind": "period", "period": 1000, "max_wait": 1000}]), "/handlers/0/max_wait", "MAX_WAIT is a data, sync, reply or serve handler's"),
+    # Calls, serves and options (block editor plan 1.4c)
+    (spec("algorithm", "X", calls=[{"name": "c"}]), "/calls/0", "'srv' is missing"),
+    (spec("algorithm", "X", calls=[{"name": "c", "srv": T("std_srvs/srv/Trigger"), "max_inflight": 0}]), "/calls/0/max_inflight", "one call or more"),
+    (spec("algorithm", "X", inputs=[{"name": "c"}], calls=[{"name": "c", "srv": T("std_srvs/srv/Trigger")}]), "/calls/0/name", "port 'c' is given twice"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], handlers=[{"kind": "data", "triggers": ["a"], "call": "c"}]), "/handlers/0/call", "only a reply handler has a call port"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], handlers=[{"kind": "serve"}]), "/handlers/0", "a serve handler names its serve port"),
+    (spec("algorithm", "X", options={"threads": 0}), "/options/threads", "one thread or more"),
     (spec("algorithm", "X", handlers=[{"kind": "eos", "uses": [{"port": "p", "optional": 1}]}]), "/handlers/0/uses/0/optional", "expected true or false"),
     (spec("bt_action", "X", inputs=[{"name": "i", "role": "inout", "optional": True}]), "/inputs/0/optional", "an inout port is fw::InOut"),
     (spec("params", "P", fields=[{"name": "x", "type": "int64"}]), "/fields/0/type", "a int64 field is not written by this fw yet"),
@@ -200,7 +209,7 @@ rules = [
     (spec("device", "X", inputs=[{"name": "cmd"}], handlers=[{"kind": "tick"}]), "/handlers/0/kind", "a device has no tick handler"),
     (spec("algorithm", "X", inputs=[{"name": "cmd"}], outputs=[{"name": "o", "device": True}], handlers=[{"kind": "eos"}]),
      "/handlers/0/kind", "it has no eos handler"),
-    (spec("algorithm", "X", inputs=[{"name": "a"}], handlers=[{"kind": "reply"}]), "/handlers/0/kind", "from block editor plan 1.4c on"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], handlers=[{"kind": "reply"}]), "/handlers/0", "a reply handler names its call port"),
     (spec("algorithm", "X", inputs=[{"name": "a"}], handlers=[{"kind": "eos"}, {"kind": "eos"}]), "/handlers/1", "a block has one eos handler"),
     (spec("algorithm", "X", inputs=[{"name": "a"}, {"name": "b"}], handlers=[{"kind": "data", "triggers": ["a"]}, {"kind": "data", "triggers": ["a"], "method": "x"}]),
      "/handlers/1/triggers/0", "'a' has a data handler already"),
@@ -253,6 +262,26 @@ rules = [
     (spec("algorithm", "X", inputs=[{"name": "a"}, {"name": "p", "role": "latest", "optional": True}], handlers=[{"kind": "data", "triggers": ["a"], "uses": [{"port": "p"}]}]),
      "/inputs/1/optional", "an input's optional is the one handler's of a function or of operator()"),
     (spec("algorithm", "X", inputs=[{"name": "a", "optional": True}]), "/inputs/0/optional", "and 'a' is trigger"),
+    # Calls, serves and options as the registration takes them (block editor plan 1.4c)
+    (spec("algorithm", "X", form="function", inputs=[{"name": "a"}], calls=[CALL]), "/calls", "a function neither calls nor serves"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], calls=[{"name": "c", "srv": T("proj/Plan")}]), "/calls/0/srv/id", "proj/Plan is not a .srv type"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], calls=[CALL], handlers=[{"kind": "reply", "call": "z"}]), "/handlers/0/call", "'z' is not a call port"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], calls=[CALL],
+          handlers=[{"kind": "reply", "call": "c"}, {"kind": "reply", "call": "c", "method": "again"}]), "/handlers/1/call", "'c' has a reply handler already"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], serves=[{"name": "s", "srv": T("std_srvs/srv/Trigger")}],
+          handlers=[{"kind": "data", "triggers": ["a"], "uses": [{"port": "s"}]}]), "/handlers/0/uses/0/port", "'s' is a serve port"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], calls=[CALL], handlers=[{"kind": "eos", "uses": [{"port": "c"}]}]),
+     "/handlers/0/uses/0/port", "cannot use a call port"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], calls=[CALL], handlers=[{"kind": "data", "triggers": ["a"], "uses": [{"port": "c", "optional": True}]}]),
+     "/handlers/0/uses/0/optional", "a call port is a permission to call"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], calls=[CALL]), "/calls/0", "'c' is used by no handler: add it to the uses of the handler that calls it"),
+    (spec("algorithm", "X", inputs=[{"name": "a", "role": "trigger"}, {"name": "b", "role": "trigger"}], options={"reentrant": True}),
+     "/options/reentrant", "FW_REENTRANT is a block's with one data handler"),
+    (spec("algorithm", "X", inputs=[{"name": "s1", "role": "sync"}, {"name": "s2", "role": "sync"}], options={"sync_exact": True, "sync_slop": 1000}),
+     "/options/sync_slop", "SYNC_EXACT has no slop"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], options={"sync_exact": True}), "/options/sync_exact", "and it has none"),
+    (spec("bt_action", "X", inputs=[{"name": "a"}], options={"reentrant": True}), "/options/reentrant", "a BT leaf's OPTIONS hold only THREADS"),
+    (spec("device", "X", inputs=[{"name": "cmd"}], options={"threads": 2}), "/options", "'options' does not apply to a device"),
 ]
 for text, path, why in rules:
     got_path, got = problem(text, p)
@@ -307,6 +336,20 @@ check(code == 0 and [(h["kind"], h["method"]) for h in out["spec"]["handlers"]] 
       f"a device given handlers: fw writes its write, not open and close: {out}")
 check(out["derived"]["matrix"].get("read") == {"params": ["uses", "optional"], "cmd": [], "s": []} and
       out["derived"]["signatures"].get("write_cmd") == "void write_cmd(const double& cmd)", f"a device's read sends with ctx.emit: {out['derived']}")
+# Calls and serves (block editor plan 1.4c): a reply and a serve handler of fw's own; fw::Context& for what calls
+code, out = checked(spec("algorithm", "SvcCheck", inputs=[{"name": "x", "type": T("fw/float64")}], calls=[CALL],
+                         serves=[{"name": "s", "srv": T("std_srvs/srv/Trigger")}], handlers=[{"kind": "data", "triggers": ["x"], "uses": [{"port": "c"}]}]), p)
+check(code == 0 and [(h["kind"], h["method"]) for h in out["spec"]["handlers"]] == [("data", "on_x"), ("reply", "on_c_reply"), ("serve", "on_s")] and
+      out["derived"]["form"]["forced_by"] == "it has handlers (spec §1.5)" and out["derived"]["build"] == ["std_srvs"], f"calls and serves: {out}")
+check(out["derived"]["signatures"] == {"on_x": "void on_x(fw::Context& ctx, const double& x)",
+                                       "on_c_reply": "void on_c_reply(const fw::Reply<std_srvs::srv::Trigger>& reply)",
+                                       "on_s": "void on_s(const std_srvs::srv::Trigger::Request& request, fw::Responder<std_srvs::srv::Trigger> responder)"},
+      f"what calls takes fw::Context& first; a reply and a request: {out['derived']['signatures']}")
+check(out["derived"]["matrix"].get("on_x") == {"x": ["trigger"], "c": ["uses"], "s": []} and
+      out["derived"]["matrix"].get("on_c_reply") == {"x": [], "c": ["trigger", "uses"], "s": []} and
+      out["derived"]["matrix"].get("on_s") == {"x": [], "c": ["uses"], "s": ["trigger"]}, f"call and serve ports in the matrix: {out['derived']['matrix']}")
+code, out = checked(spec("algorithm", "OnlySrv", serves=[{"name": "s", "srv": T("std_srvs/srv/Trigger")}]), p)
+check(code == 0 and out["derived"]["form"]["forced_by"].startswith("it calls or serves"), f"a block that only serves is a class: {out}")
 r = run("spec", "check", cwd=p, stdin=spec("algorithm", "Q", inputs=[{"name": "a"}]))
 check(r.returncode == 0 and "it writes algorithms/Q/Q.cpp" in r.stdout, f"fw spec check without --json: {r.stdout}{r.stderr}")
 r = run("spec", "check", cwd=p, stdin=spec("algorithm", "Q", bad=1))

@@ -31,6 +31,21 @@ inline ScaffoldPort scaffold_port(std::string name, std::string type, std::strin
     return p;
 }
 
+// A call port (CALLS) or a serve port (SERVES), as fw scaffold writes it (block editor plan 1.4c). srv: the service's
+// type ID, a .srv's (<package>/srv/<Name>); max_inflight and timeout (a call's): as written, empty when not given
+struct CallPort {
+    std::string name, srv;
+    std::string max_inflight, timeout;
+    std::string path;
+};
+// A block's OPTIONS(...) (block editor plan 1.4c): each as written, empty or false when not given
+struct SpecOptions {
+    std::string threads, sync_slop, max_wait;  // THREADS(n), SYNC_SLOP(t), MAX_WAIT(t): a number, C++ (std::chrono, fw::unbounded)
+    bool reentrant = false, restart_process = false, sync_exact = false;
+    bool given = false;
+    bool any() const { return !threads.empty() || !sync_slop.empty() || !max_wait.empty() || reentrant || restart_process || sync_exact; }
+};
+
 // A spec as fw reads it or derives it, in the parts this fw reads (block editor plan 1.3): fw spec check's spec and
 // fw spec show's, written by spec_json, so that the two can be compared (oracle 2)
 struct ViewType {
@@ -60,7 +75,8 @@ struct ViewHandler {
     std::string period;    // a period handler's: a std::chrono expression, or C++ as written
     bool catchup = false;  // a period handler's catchup: a missed period is run, not skipped
     std::string timeout;   // a sync_timeout handler's SYNC_TIMEOUT(t, ...)
-    std::string max_wait;  // a data or sync handler's MAX_WAIT(t): a std::chrono expression, fw::unbounded or C++
+    std::string max_wait;  // a data, sync, reply or serve handler's MAX_WAIT(t): std::chrono, fw::unbounded or C++
+    std::string call, serve;  // a reply handler's call port, a serve handler's serve port
     // A spec's handler (block editor plan 1.4b): what it leaves out is none, but a method it does not name is fw's,
     // and a sync handler's triggers are the sync group
     bool has_method = false, has_triggers = false;
@@ -71,9 +87,16 @@ struct ViewField {
     std::string value;       // the default (params) or first value (type): a C++ literal; empty: none
     std::string unit;
 };
+struct ViewCall {
+    std::string name;
+    ViewType srv;
+    std::string max_inflight, timeout;  // a call's
+};
 struct SpecView {
     std::string kind, name, file, form, ns, id;
     std::vector<ViewPort> inputs, outputs, resources;
+    std::vector<ViewCall> calls, serves;
+    SpecOptions options;
     std::vector<ViewHandler> handlers;
     std::string period, loop_period;  // std::chrono expressions, or C++ as written
     bool period_catchup = false;
@@ -90,6 +113,9 @@ struct BlockRequest {
     std::string period_path;
     bool period_catchup = false;  // a spec's PERIOD(t, catchup), or its period handler's
     std::vector<ScaffoldPort> inputs, outputs, resources, inouts, emergencies;
+    std::vector<CallPort> calls, serves;  // a spec's (block editor plan 1.4c)
+    SpecOptions options;
+    std::string options_path;
     std::vector<std::array<std::string, 3>> watchdogs;  // port; flags: the duration as given, a spec: its std::chrono
                                                         // expression; path
     bool as_class = false;    // --class, or a spec's form: class

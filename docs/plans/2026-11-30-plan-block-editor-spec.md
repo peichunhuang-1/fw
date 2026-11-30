@@ -142,6 +142,11 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 | `calls[]` | `name`、`srv`、`max_inflight`、`timeout` | `CALLS((埠, Srv, MAX_INFLIGHT(n), TIMEOUT(t)), &C::fn, ...)`，同時要有一個 `reply` handler |
 | `serves[]` | `name`、`srv` | `SERVES((埠, Srv), &C::fn, ...)`，同時要有一個 `serve` handler |
 
+計畫 1.4c 補充（2026-11-30）：
+- `srv` 是 `.srv` 的 ID（`<套件>/srv/<名稱>`），C++ 寫成 `<套件>::srv::<名稱>`。專案自己定義的服務（帶 `Request`、`Response` 的 struct）在 type 的 `cpp` 能寫之後才產生（1.6）；`fw spec show` 讀到時只給 `cpp`。
+- `MAX_INFLIGHT` 沒寫時是 1，`TIMEOUT` 沒寫時是 1 s（`calls.md`）。fw 只寫 spec 有寫的。
+- 只有 class 能呼叫或提供服務：spec 有 `calls` 或 `serves` 而沒寫 `form` 時，form 是 class；寫明 `function` 是錯誤。
+
 ### 1.5 handler（class 形式）
 
 ```json
@@ -193,13 +198,19 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 - **form**：spec 有 `handlers` 而沒寫 `form` 時，form 是 class；寫明 `function` 則是錯誤。
 - **`operator()`**（§1.1）：`form` 寫明 `class`、只有一個觸發來源、而且沒有 data、sync、sync_timeout、period、emergency handler 時，處理函式是 `operator()`。致動者只有一個命令時也可以這樣寫。沒寫 `form` 而被規則迫成 class 的，照上面補上 fw 的 handler。
 - **生命週期回呼**：algorithm、致動者、device、BT leaf 都可以有（register.hpp 接受）。致動者沒有 `eos`。生命週期回呼不能用 BT 的 inout 埠。
+- **reply 與 serve**（計畫 1.4c）：
+  - reply handler 用 `call` 指到它的呼叫埠，serve handler 用 `serve` 指到它的服務埠。每個呼叫埠、服務埠各一個。spec 沒寫時 fw 補上：`on_<埠>_reply`、`on_<埠>`，用到全部 latest 與資源、送出全部輸出。
+  - handler 用到呼叫埠，就是它要呼叫（`ctx.call`）。這個埠不產生參數；簽名的第一個參數是 `fw::Context&`（§7 第 9 點）。資料結束、生命週期與 `SAFE_STOP` 不能用呼叫埠；服務埠只屬於它的 serve handler。
+  - 每個呼叫埠都要有 handler 用到它，否則沒有人會呼叫（register.hpp 的 `all_calls_used`）。fw 補上的 handler 不用呼叫埠。
+  - `max_wait` 也可以寫在 reply、serve handler 上，對應到呼叫埠、服務埠的 `MAX_WAIT`。
+  - 有呼叫埠或服務埠的 class 不寫成 `operator()`。
 
 ### 1.6 block 層級的其他欄位
 
 | 欄位 | 對應的註冊 | 說明 |
 |---|---|---|
 | `period` | `PERIOD(t, catchup)` | `{ "period": ns, "catchup": bool }`。用於沒有觸發輸入的 function 形式，以及 device 在 group 外讀取的預設週期 |
-| `options` | `OPTIONS(...)` | `threads`、`reentrant`（即 `FW_REENTRANT`）、`restart_process`、`sync_exact`、`sync_slop`、`max_wait` |
+| `options` | `OPTIONS(...)` | `threads`、`reentrant`（即 `FW_REENTRANT`）、`restart_process`、`sync_exact`、`sync_slop`、`max_wait`。規則（計畫 1.4c）：`threads` 至少 1；`reentrant` 只用於只有一個處理函式的 block（function 形式、`operator()`）；`sync_exact` 與 `sync_slop` 互斥，而且 block 要有 sync 輸入（`fw check` 的規則，提前說）；BT leaf 只有 `threads`。fw 把 `OPTIONS` 寫在註冊的最後 |
 | `params` | driver 與 fs plugin 的 `PARAMS(T)` | 一個型別 |
 | `prefix`、`one_instance` | fs plugin 的 `PREFIX("x")`、`ONE_INSTANCE` | |
 | `srv`、`on_error` | ROS service 的第二、第三個參數 | `on_error` 會產生 `void fn(fw::CallStatus, const std::string&, Srv::Response&)` |
@@ -424,7 +435,7 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 - `matrix` 是每個 handler 對每個埠「可以勾的格」。編輯器照它畫，自己不判斷（BE6）。
   - 每格是這幾個字的清單：`trigger`（它自己的觸發埠）、`uses`、`optional`（latest 輸入可以寫成 `fw::Optional`）、`emits`。
   - 不能勾的格是空清單：別的 handler 的觸發埠；不送東西的 handler（緊急停止、`SAFE_STOP`、device 的 read 與 data、生命週期）的輸出；生命週期的 inout 埠。
-  - 計畫 1.4b 先寫 handler 的格，呼叫埠與服務埠在 1.4c 加上。
+  - 呼叫埠：reply handler 自己的那個是 `trigger`；會呼叫的 handler 可以 `uses`，資料結束、生命週期與 `SAFE_STOP` 不行。服務埠：只有它的 serve handler 是 `trigger`。（1.4c）
 
 ### 3.4 `fw spec show <檔案>[#<名稱>] --json [--stdin-files]`
 
@@ -479,6 +490,12 @@ fs plugin 的生命週期回呼（`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVAT
 | handler 的 `uses[].optional` | 同名 handler 的 `uses[].optional`（只比 latest 輸入；manifest 把 inout 埠也記成 optional） |
 | `period.catchup`、period handler 的 `catchup` | handler 的 `period.catchup` |
 | sync handler 的 `max_wait` | sync 那一組第一個埠的 `inputs[].max_wait_ns` |
+| `calls[].srv`、`serves[].srv`（`.srv`） | `request` 是 `<id>_Request`，`response` 是 `<id>_Response` |
+| `calls[].max_inflight`、`timeout` | 同名欄位；沒寫時是 1 與 1 s |
+| reply、serve handler 的 `call`、`serve` | handler 的 `call_port`、`serve_port` |
+| handler `uses` 裡的呼叫埠 | handler 的 `calls` |
+| reply、serve handler 的 `max_wait` | `calls[]`、`serves[]` 的 `max_wait_ns` |
+| `options` | `options`：`threads`（沒寫是 1）、`reentrant`、`restart_process`、`sync_exact`、`sync_slop_ns`、`max_wait_ns` |
 | `options`、`prefix`、`one_instance` | 同名 |
 | `ros_service_in.srv` | `calls[0]`，並且 `service_error_reply: true` |
 | `kind` | kind 與 `bt_kind` |
@@ -514,6 +531,8 @@ fs plugin 的生命週期回呼（`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVAT
   - `uses` 只能是 latest 輸入、BT 的 inout、資源；`emits` 只能是輸出，而且不送東西的 handler 不能有；
   - handler 的 `max_wait` 只用於 algorithm 的 data、sync handler，不能和觸發埠上的 `max_wait` 同時寫；
   - method 不能重複；有 handler 的 class，每個資源也要有 handler 用到。
+- **呼叫與服務**（計畫 1.4c）：`srv` 是 `.srv`；reply、serve handler 指到存在的埠，每埠一個；每個呼叫埠都有 handler 用到。
+- **options**（計畫 1.4c）：見 §1.6。
 - **選項之間**：
   - `FW_REENTRANT` 只用於只有一個處理函式的 block；
   - `SYNC_EXACT` 與 `SYNC_SLOP` 互斥；

@@ -15,6 +15,7 @@
 #include "spec.hpp"
 
 #include <cstdarg>
+#include <tuple>
 
 #include "fw/units.hpp"
 
@@ -78,11 +79,11 @@ const Key kKeys[] = {
     {"spec", "inputs", "array:input", "algorithm,bt_action,bt_stateful,bt_condition,device,fs_plugin,ros_output,tf_output", "INPUTS, ON, ON_SYNC, ON_EMERGENCY", "what it reads", true, false},
     {"spec", "outputs", "array:output", "algorithm,bt_action,bt_stateful,device,driver,mcap_driver,fs_plugin,ros_input", "OUTPUTS", "what it sends", true, false},
     {"spec", "resources", "array:resource", "algorithm,bt_action,bt_stateful,bt_condition", "RESOURCES", "the shared state it uses", true, false},
-    {"spec", "calls", "array:call", "algorithm", "CALLS", "the services it calls", false, false},
-    {"spec", "serves", "array:serve", "algorithm,fs_plugin", "SERVES", "the services it provides", false, false},
+    {"spec", "calls", "array:call", "algorithm", "CALLS", "the services it calls", true, false},
+    {"spec", "serves", "array:serve", "algorithm,fs_plugin", "SERVES", "the services it provides", true, false},
     {"spec", "handlers", "array:handler", "algorithm,bt_action,bt_stateful,bt_condition,device,fs_plugin", "ON, ON_PERIOD, ON_EOS, ON_CONFIGURE, ...", "a class's handlers", true, false},
     {"spec", "period", "object:period", "algorithm,device", "PERIOD(t, catchup)", "a timer: what starts a function with no trigger input; how often a device reads outside a group", true, false},
-    {"spec", "options", "object:options", "algorithm,bt_action", "OPTIONS(...)", "the block's options", false, false},
+    {"spec", "options", "object:options", "algorithm,bt_action", "OPTIONS(...)", "the block's options", true, false},
     {"spec", "params", "type", "driver,fs_plugin", "PARAMS(T)", "its parameters' structure", true, false},
     {"spec", "prefix", "string", "fs_plugin", "PREFIX(\"x\")", "the URI prefix and folder", false, false},
     {"spec", "one_instance", "boolean", "fs_plugin", "ONE_INSTANCE", "one instance of a file in the whole graph", false, false},
@@ -128,13 +129,13 @@ const Key kKeys[] = {
     {"resource", "access", "enum:read|write|read_write", "", "read, write, read_write", "read with others, write alone; read_write is a fw::File's", true, false},
     {"resource", "nonblocking", "boolean", "", "NONBLOCKING", "read without waiting for a writer", true, false},
 
-    {"call", "name", "string", "", "the call port's name", "the call port's name", false, true},
-    {"call", "srv", "type", "", "the service type", "the service type", false, true},
-    {"call", "max_inflight", "integer", "", "MAX_INFLIGHT(n)", "calls at once", false, false},
-    {"call", "timeout", "duration", "", "TIMEOUT(t)", "how long a reply may take", false, false},
+    {"call", "name", "string", "", "the call port's name", "the call port's name", true, true},
+    {"call", "srv", "type", "", "the service type", "the service type", true, true},
+    {"call", "max_inflight", "integer", "", "MAX_INFLIGHT(n)", "calls at once", true, false},
+    {"call", "timeout", "duration", "", "TIMEOUT(t)", "how long a reply may take", true, false},
 
-    {"serve", "name", "string", "", "the serve port's name", "the serve port's name", false, true},
-    {"serve", "srv", "type", "", "the service type", "the service type", false, true},
+    {"serve", "name", "string", "", "the serve port's name", "the serve port's name", true, true},
+    {"serve", "srv", "type", "", "the service type", "the service type", true, true},
 
     {"handler", "kind", "enum:data|sync|sync_timeout|period|eos|configure|activate|deactivate|cleanup|reply|serve|emergency|safe_stop|read|tick|start|running|halted|file_changed",
      "", "ON, ON_SYNC, SYNC_TIMEOUT, ON_PERIOD, ON_EOS, ON_CONFIGURE, ON_ACTIVATE, ON_DEACTIVATE, ON_CLEANUP, CALLS, SERVES, ON_EMERGENCY, SAFE_STOP, ON_READ, ON_TICK, ON_START, ON_RUNNING, ON_HALTED, ON_FILE_CHANGED",
@@ -147,8 +148,8 @@ const Key kKeys[] = {
     {"handler", "uses", "array:use", "", "USES(...)", "the latest inputs, resources and call ports it uses", true, false},
     {"handler", "emits", "strings", "", "EMITS(...)", "the outputs it may send", true, false},
     {"handler", "max_wait", "duration", "", "MAX_WAIT(t)", "how long its data may wait before a warning", true, false},
-    {"handler", "call", "string", "", "CALLS", "the call port whose replies it handles", false, false},
-    {"handler", "serve", "string", "", "SERVES", "the serve port whose requests it handles", false, false},
+    {"handler", "call", "string", "", "CALLS", "the call port whose replies it handles", true, false},
+    {"handler", "serve", "string", "", "SERVES", "the serve port whose requests it handles", true, false},
 
     {"use", "port", "string", "", "USES(\"port\")", "a latest input, a resource or a call port", true, true},
     {"use", "optional", "boolean", "", "fw::Optional", "it may run without a value", true, false},
@@ -156,12 +157,12 @@ const Key kKeys[] = {
     {"period", "period", "duration", "", "PERIOD(t)", "the period", true, true},
     {"period", "catchup", "boolean", "", "catchup", "a missed period is run, not skipped", true, false},
 
-    {"options", "threads", "integer", "", "THREADS(n)", "its thread budget", false, false},
-    {"options", "reentrant", "boolean", "", "FW_REENTRANT", "it may run more than once at a time", false, false},
-    {"options", "restart_process", "boolean", "", "RESTART_PROCESS", "a restart restarts the whole process", false, false},
-    {"options", "sync_exact", "boolean", "", "SYNC_EXACT", "a sync group pairs equal times only", false, false},
-    {"options", "sync_slop", "duration", "", "SYNC_SLOP(t)", "the widest span a sync group pairs", false, false},
-    {"options", "max_wait", "duration", "", "MAX_WAIT(t)", "how long its data may wait before a warning", false, false},
+    {"options", "threads", "integer", "", "THREADS(n)", "its thread budget", true, false},
+    {"options", "reentrant", "boolean", "", "FW_REENTRANT", "it may run more than once at a time", true, false},
+    {"options", "restart_process", "boolean", "", "RESTART_PROCESS", "a restart restarts the whole process", true, false},
+    {"options", "sync_exact", "boolean", "", "SYNC_EXACT", "a sync group pairs equal times only", true, false},
+    {"options", "sync_slop", "duration", "", "SYNC_SLOP(t)", "the widest span a sync group pairs", true, false},
+    {"options", "max_wait", "duration", "", "MAX_WAIT(t)", "how long its data may wait before a warning", true, false},
 
     {"queue", "depth", "integer", "", "QUEUE(n, ...)", "how many it holds", true, true},
     {"queue", "policy", "enum:drop_oldest|drop_newest", "", "QUEUE(..., policy)", "what goes when it is full", true, true},
@@ -441,6 +442,55 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
             return true;
         }))
         return false;
+    // Call and serve ports (block editor plan 1.4c): a name of their own, and a .srv
+    auto service = [&](const YAML::Node& p, const std::string& at, const char* object, CallPort& c) {
+        if (!rd.keys(p, object, at) || !rd.string(p["name"], at + "/name", c.name)) return false;
+        if (!is_identifier(c.name))
+            return rd.fail(at + "/name", fmt("'%s' cannot be a port's name: letters, digits and _, not starting with a digit", c.name.c_str()));
+        if (std::find(names.begin(), names.end(), c.name) != names.end())
+            return rd.fail(at + "/name", fmt("port '%s' is given twice: a block's ports have names of their own", c.name.c_str()));
+        names.push_back(c.name);
+        c.path = at;
+        return rd.type(p["srv"], at + "/srv", c.srv);
+    };
+    if (!rd.each(doc["calls"], "/calls", [&](const YAML::Node& p, const std::string& at) {
+            CallPort c;
+            if (!service(p, at, "call", c)) return false;
+            if (p["max_inflight"]) {
+                long long n = 0;
+                if (!rd.integer(p["max_inflight"], at + "/max_inflight", n)) return false;
+                if (n < 1) return rd.fail(at + "/max_inflight", "MAX_INFLIGHT is one call or more");
+                c.max_inflight = std::to_string(n);
+            }
+            if (p["timeout"] && !rd.duration(p["timeout"], at + "/timeout", c.timeout)) return false;
+            r.calls.push_back(std::move(c));
+            return true;
+        }))
+        return false;
+    if (!rd.each(doc["serves"], "/serves", [&](const YAML::Node& p, const std::string& at) {
+            CallPort c;
+            if (!service(p, at, "serve", c)) return false;
+            r.serves.push_back(std::move(c));
+            return true;
+        }))
+        return false;
+    if (const YAML::Node o = doc["options"]) {
+        SpecOptions& x = r.options;
+        if (!rd.keys(o, "options", "/options")) return false;
+        x.given = true;
+        r.options_path = "/options";
+        if (o["threads"]) {
+            long long n = 0;
+            if (!rd.integer(o["threads"], "/options/threads", n)) return false;
+            if (n < 1) return rd.fail("/options/threads", "THREADS is one thread or more");
+            x.threads = std::to_string(n);
+        }
+        if (o["reentrant"] && !rd.boolean(o["reentrant"], "/options/reentrant", x.reentrant)) return false;
+        if (o["restart_process"] && !rd.boolean(o["restart_process"], "/options/restart_process", x.restart_process)) return false;
+        if (o["sync_exact"] && !rd.boolean(o["sync_exact"], "/options/sync_exact", x.sync_exact)) return false;
+        if (o["sync_slop"] && !rd.duration(o["sync_slop"], "/options/sync_slop", x.sync_slop)) return false;
+        if (o["max_wait"] && !rd.duration(o["max_wait"], "/options/max_wait", x.max_wait, true)) return false;
+    }
     if (!rd.each(doc["resources"], "/resources", [&](const YAML::Node& p, const std::string& at) {
             ScaffoldPort res;
             if (!port(p, at, "resource", res)) return false;
@@ -516,8 +566,19 @@ bool read_block(Reader& rd, const YAML::Node& doc, BlockRequest& r) {
                 return rd.fail(at, "a sync_timeout handler gives its timeout");
             }
             if (h["max_wait"]) {
-                if (v.kind != "data" && v.kind != "sync") return rd.fail(at + "/max_wait", "MAX_WAIT is a data or sync handler's (ON, ON_SYNC)");
+                if (v.kind != "data" && v.kind != "sync" && v.kind != "reply" && v.kind != "serve")
+                    return rd.fail(at + "/max_wait", "MAX_WAIT is a data, sync, reply or serve handler's (ON, ON_SYNC, CALLS, SERVES)");
                 if (!rd.duration(h["max_wait"], at + "/max_wait", v.max_wait, true)) return false;
+            }
+            // A reply handler's call port, a serve handler's serve port (block editor plan 1.4c)
+            for (const auto& [key, kind, port] : {std::tuple<const char*, const char*, std::string*>{"call", "reply", &v.call},
+                                                  std::tuple<const char*, const char*, std::string*>{"serve", "serve", &v.serve}}) {
+                if (h[key]) {
+                    if (v.kind != kind) return rd.fail(at + "/" + key, fmt("only a %s handler has a %s port", kind, key));
+                    if (!rd.string(h[key], at + "/" + key, *port)) return false;
+                } else if (v.kind == kind) {
+                    return rd.fail(at, fmt("a %s handler names its %s port (%s)", kind, key, key));
+                }
             }
             if (v.kind == "emergency") {
                 if (v.triggers.size() != 1) return rd.fail(at + "/triggers", "an emergency handler has one trigger input");
@@ -670,6 +731,16 @@ std::string matrix_json(const BlockRequest& r) {
         for (const auto& e : r.emergencies) cell(e.name, mine(e.name) ? std::vector<std::string>{"trigger"} : std::vector<std::string>{});
         for (const auto& i : r.inouts) cell(i.name, lifecycle ? std::vector<std::string>{} : std::vector<std::string>{"uses"});
         for (const auto& x : r.resources) cell(x.name, {"uses"});
+        // A call port: the reply handler's trigger; used by what calls it, not by the end of the data, the lifecycle or
+        // SAFE_STOP (§4.1). A serve port: its serve handler's trigger only.
+        const bool calls = !lifecycle && h.kind != "eos" && h.kind != "safe_stop";
+        for (const auto& c : r.calls) {
+            std::vector<std::string> can;
+            if (h.kind == "reply" && h.call == c.name) can.push_back("trigger");
+            if (calls) can.push_back("uses");
+            cell(c.name, can);
+        }
+        for (const auto& x : r.serves) cell(x.name, h.kind == "serve" && h.serve == x.name ? std::vector<std::string>{"trigger"} : std::vector<std::string>{});
         for (const auto& o : r.outputs) cell(o.name, sends ? std::vector<std::string>{"emits"} : std::vector<std::string>{});
         rows.push_back(json_string(h.method) + ":{" + joined(cells, ",") + "}");
     }
@@ -787,12 +858,28 @@ ViewHandler handler(const char* kind, const std::string& method, std::vector<std
 }
 }  // namespace
 
+namespace {
+// A reply handler for each call port, a serve handler for each serve port (block editor plan 1.4c)
+void services(const BlockRequest& r, const std::vector<std::string>& uses, const std::vector<std::string>& outputs, std::vector<ViewHandler>& out) {
+    for (const auto& c : r.calls) {
+        out.push_back(handler("reply", "on_" + c.name + "_reply", {}, use_list(uses), outputs));
+        out.back().call = c.name;
+    }
+    for (const auto& s : r.serves) {
+        out.push_back(handler("serve", "on_" + s.name, {}, use_list(uses), outputs));
+        out.back().serve = s.name;
+    }
+}
+}  // namespace
+
 std::string handler_method(const std::string& block_kind, const ViewHandler& h) {
     const std::string& k = h.kind;
     const std::string trigger = h.triggers.empty() ? "" : h.triggers[0];
     if (k == "data") return (block_kind == "device" ? "write_" : "on_") + trigger;
     if (k == "emergency") return "on_" + trigger;
     if (k == "sync") return "on_synced";
+    if (k == "reply") return "on_" + h.call + "_reply";
+    if (k == "serve") return "on_" + h.serve;
     if (block_kind == "device" && k == "configure") return "open";
     if (block_kind == "device" && k == "cleanup") return "close";
     if (k == "safe_stop" || k == "read" || k == "tick" || k == "start" || k == "running" || k == "halted") return k;
@@ -831,6 +918,7 @@ std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, 
         if (!r.call_operator)  // operator() takes its one command
             for (const auto& i : r.inputs)
                 if (i.role != "latest") out.push_back(handler("data", "on_" + i.name, {i.name}, use_list(uses), outputs));
+        services(r, uses, outputs, out);
         if (!r.emergencies.empty())
             out.push_back(handler("emergency", "on_" + r.emergencies[0].name, {r.emergencies[0].name}, use_list(uses), {}));
         // It may come before any command: its latest inputs are Optional (§4.7); what it EMITS is the outputs' device
@@ -845,6 +933,7 @@ std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, 
         out.push_back(handler("period", "on_period", {}, use_list(uses), outputs, period));
         out.back().catchup = r.period_catchup;
     }
+    services(r, uses, outputs, out);
     return out;
 }
 
@@ -901,6 +990,9 @@ SpecView block_view(const BlockRequest& r, const SpecResult& out) {
         v.outputs.push_back(p);
     }
     for (const auto& x : r.resources) v.resources.push_back(view_port(x, x.role));
+    for (const auto& c : r.calls) v.calls.push_back({c.name, {c.srv, ""}, c.max_inflight, c.timeout});
+    for (const auto& s : r.serves) v.serves.push_back({s.name, {s.srv, ""}, "", ""});
+    v.options = r.options;
     v.handlers = r.handlers;  // as scaffold_block resolved them
     return v;
 }
@@ -945,6 +1037,17 @@ std::string spec_json(const SpecView& v) {
     ports("inputs", v.inputs, "role");
     ports("outputs", v.outputs, "role");
     ports("resources", v.resources, "access");
+    auto service_list = [&](const char* key, const std::vector<ViewCall>& list) {
+        if (list.empty()) return;
+        std::vector<std::string> items;
+        for (const auto& c : list)
+            items.push_back("{\"name\":" + json_string(c.name) + ",\"srv\":" + type_json(c.srv) +
+                            (c.max_inflight.empty() ? "" : ",\"max_inflight\":" + c.max_inflight) +
+                            (c.timeout.empty() ? "" : ",\"timeout\":" + duration_json(c.timeout)) + "}");
+        s += ",\"" + std::string(key) + "\":[" + joined(items, ",") + "]";
+    };
+    service_list("calls", v.calls);
+    service_list("serves", v.serves);
     if (!v.handlers.empty()) {
         std::vector<std::string> items;
         for (const auto& h : v.handlers) {
@@ -957,11 +1060,23 @@ std::string spec_json(const SpecView& v) {
                             (h.period.empty() ? "" : ",\"period\":" + duration_json(h.period)) + (h.catchup ? ",\"catchup\":true" : "") +
                             (h.timeout.empty() ? "" : ",\"timeout\":" + duration_json(h.timeout)) +
                             (h.max_wait.empty() ? "" : ",\"max_wait\":" + (h.max_wait == "fw::unbounded" ? std::string("\"unbounded\"") : duration_json(h.max_wait))) +
+                            (h.call.empty() ? "" : ",\"call\":" + json_string(h.call)) + (h.serve.empty() ? "" : ",\"serve\":" + json_string(h.serve)) +
                             "}");
         }
         s += ",\"handlers\":[" + joined(items, ",") + "]";
     }
     if (!v.period.empty()) s += ",\"period\":{\"period\":" + duration_json(v.period) + (v.period_catchup ? ",\"catchup\":true" : "") + "}";
+    if (v.options.any()) {
+        const SpecOptions& o = v.options;
+        std::vector<std::string> items;
+        if (!o.threads.empty()) items.push_back("\"threads\":" + o.threads);
+        if (o.reentrant) items.push_back("\"reentrant\":true");
+        if (o.restart_process) items.push_back("\"restart_process\":true");
+        if (o.sync_exact) items.push_back("\"sync_exact\":true");
+        if (!o.sync_slop.empty()) items.push_back("\"sync_slop\":" + duration_json(o.sync_slop));
+        if (!o.max_wait.empty()) items.push_back("\"max_wait\":" + (o.max_wait == "fw::unbounded" ? std::string("\"unbounded\"") : duration_json(o.max_wait)));
+        s += ",\"options\":{" + joined(items, ",") + "}";
+    }
     if (!v.params.id.empty() || !v.params.cpp.empty()) s += ",\"params\":" + type_json(v.params);
     if (!v.loop_period.empty()) s += ",\"hints\":{\"loop_period\":" + duration_json(v.loop_period) + "}";
     if (!v.fields.empty()) {

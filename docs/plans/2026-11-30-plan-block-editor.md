@@ -450,3 +450,32 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
       - device 的 read 被當成可以送出。
     - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
     - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。
+- 2026-11-30，1.4c 完成：`CALLS`、`SERVES`、`OPTIONS`，產生與 show 一起做。第一階段 1.4 到此完成。規則寫在 spec 文件 §1.4、§1.5、§1.6 的補充。
+  - **呼叫與服務**：
+    - `calls[]` 的 `name`、`srv`、`max_inflight`、`timeout`，`serves[]` 的 `name`、`srv`，handler 的 `call`、`serve` 都照寫。
+    - `srv` 是 `.srv`；專案自己定義的服務 struct 要等 type 的 `cpp` 能寫（1.6）。
+    - 每個呼叫埠、服務埠沒有 handler 時，fw 補上 `on_<埠>_reply`、`on_<埠>`。
+    - handler 用到呼叫埠時，簽名第一個參數是 `fw::Context&`（spec §7 第 9 點），呼叫埠本身不產生參數。
+    - 有 `calls` 或 `serves` 的 spec 是 class。
+  - **`OPTIONS`** 的六項都照寫，放在註冊最後。規則：
+    - `threads` 至少 1；
+    - `FW_REENTRANT` 只用於 function 形式與 `operator()`；
+    - `SYNC_EXACT` 與 `SYNC_SLOP` 互斥，而且要有 sync 輸入；
+    - BT leaf 只有 `THREADS`。
+  - **矩陣**加上呼叫埠與服務埠兩種欄。
+  - **show**：讀 `CALLS`、`SERVES`、`OPTIONS`。reply、serve handler 的參數位置照 §1.5；`USES` 裡的呼叫埠不佔參數。
+  - **驗證**：
+    - 標準答案 2 增加 5 個 spec：呼叫與服務、fw 補上的 reply、function 形式與 class 的各項 options、BT 的 threads。每個寫出的檔都實際編譯過。
+    - 標準答案 3 增加比對 calls、serves（`.srv` 的 request、response、`MAX_INFLIGHT`、`TIMEOUT`）、options、handler 的呼叫埠與服務埠、handler 的 `calls`。tests/rules_pkg 的 Caller 與 Server 也比對到了。
+    - ekf_nav 重新建置後對照：23 個 block 相符，0 個問題；Ekf（`SERVES`）與 optimize（`OPTIONS`）現在也讀得懂。ekf_nav 剩下讀不懂的只有 1.5 的 kind 與 1.6 的型別。
+    - `fw_spec`：
+      - 增加 19 條呼叫、服務與 options 的規則與讀取案例；
+      - 增加呼叫與服務的正向案例：簽名含 `fw::Context&`，矩陣含呼叫埠與服務埠；
+      - 先前有 5 條預期依 1.4c 更新：calls、reply handler 的 call、options 現在寫得出來，MAX_WAIT 的訊息也多了 reply、serve。
+    - 故意改壞四處，測試都失敗：
+      - 會呼叫的 handler 少了 `fw::Context&`；
+      - 沒寫 `MAX_INFLIGHT`；
+      - show 漏讀 `THREADS`；
+      - reply handler 的 optional 從錯的參數位置讀。
+    - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
+    - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。

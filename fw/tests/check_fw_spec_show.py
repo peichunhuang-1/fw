@@ -171,6 +171,24 @@ SPECS = [
      "handlers": [{"kind": "start", "uses": [{"port": "a"}, {"port": "m"}], "emits": ["o"]}, {"kind": "running", "uses": [{"port": "a"}]},
                   {"kind": "halted", "method": "stop", "uses": [{"port": "a"}]}, {"kind": "cleanup", "uses": [{"port": "m"}]}]},
     {"kind": "bt_condition", "name": "OkOpt", "inputs": [{"name": "a", "type": T("fw/float64"), "optional": True}]},
+    # Calls, serves and options (block editor plan 1.4c)
+    {"kind": "algorithm", "name": "Svc", "inputs": [{"name": "x", "type": T("fw/int32")}, {"name": "p", "type": T("fw/float64"), "role": "latest"}],
+     "outputs": [{"name": "o", "type": T("fw/float64")}],
+     "calls": [{"name": "flip", "srv": T("std_srvs/srv/SetBool"), "max_inflight": 4, "timeout": 2000000000}],
+     "serves": [{"name": "reset", "srv": T("std_srvs/srv/Trigger")}],
+     "handlers": [{"kind": "data", "triggers": ["x"], "uses": [{"port": "p"}, {"port": "flip"}], "emits": ["o"]},
+                  {"kind": "reply", "call": "flip", "method": "flipped", "uses": [{"port": "p", "optional": True}], "emits": ["o"], "max_wait": 3000000},
+                  {"kind": "serve", "serve": "reset", "uses": [{"port": "flip"}], "max_wait": "unbounded"}],
+     "options": {"threads": 2, "restart_process": True, "max_wait": "unbounded"}},
+    {"kind": "algorithm", "name": "SvcFill", "inputs": [{"name": "a", "type": T("fw/float64")}], "outputs": [{"name": "o", "type": T("fw/float64")}],
+     "calls": [{"name": "ask", "srv": T("std_srvs/srv/Trigger")}], "handlers": [{"kind": "data", "triggers": ["a"], "uses": [{"port": "ask"}], "emits": ["o"]}]},
+    {"kind": "algorithm", "name": "OptFn", "inputs": [{"name": "s1", "type": T("fw/float64"), "role": "sync"}, {"name": "s2", "type": T("fw/float64"), "role": "sync"},
+                                                      {"name": "p", "type": T("fw/int32"), "role": "latest"}],
+     "outputs": [{"name": "o", "type": T("fw/float64")}], "options": {"threads": 3, "reentrant": True, "sync_exact": True}},
+    {"kind": "algorithm", "name": "OptCls", "inputs": [{"name": "a", "type": T("fw/float64"), "role": "trigger"}, {"name": "s1", "type": T("fw/float64"), "role": "sync"},
+                                                       {"name": "s2", "type": T("fw/float64"), "role": "sync"}],
+     "options": {"sync_slop": 50000000, "max_wait": 10000000}},
+    {"kind": "bt_action", "name": "OptBt", "inputs": [{"name": "a", "type": T("fw/float64")}], "outputs": [{"name": "o", "type": T("fw/float64")}], "options": {"threads": 2}},
     {"kind": "type", "name": "Pose2", "fields": [{"name": "x", "type": "float64", "init": 0.5}, {"name": "id", "type": "int32"},
                                                  {"name": "on", "type": "bool"}, {"name": "tag", "type": "string"}]},
     {"kind": "type", "name": "Wheels", "wire": T("sensor_msgs/msg/JointState"), "fields": [{"name": "left", "type": "float64"}]},
@@ -211,7 +229,7 @@ for sub in ("algorithms", "drivers", "devices", "types"):
     if (q / sub).exists():
         shutil.rmtree(q / sub)
     shutil.copytree(SOURCE / "tests" / "rules_pkg" / sub, q / sub)
-HANDLER = {"data": "data", "sync": "data", "sync_timeout": "data", "emergency": "data", "period": "period", "eos": "eos", "configure": "configure",
+HANDLER = {"data": "data", "sync": "data", "sync_timeout": "data", "emergency": "data", "reply": "reply", "serve": "serve", "period": "period", "eos": "eos", "configure": "configure",
            "activate": "activate", "deactivate": "deactivate", "cleanup": "cleanup", "read": "period", "safe_stop": "safe_stop",
            "tick": "bt_tick", "start": "bt_start", "running": "bt_running", "halted": "bt_halted"}
 read_blocks = 0
@@ -267,7 +285,8 @@ for f in sorted(q.glob("*/*.cpp")) + sorted(q.glob("*/*.hpp")):
                     continue
                 check(h.get("triggers", []) == mh["triggers"], f"{name}.{h['method']}: triggers")
                 used = {u["port"] for u in h.get("uses", [])}
-                check(used == {u["port"] for u in mh["uses"]} | set(mh["resources"]), f"{name}.{h['method']}: uses {used}")
+                check(used == {u["port"] for u in mh["uses"]} | set(mh["resources"]) | set(mh["calls"]), f"{name}.{h['method']}: uses {used}")
+                check(h.get("call") == mh["call_port"] and h.get("serve") == mh["serve_port"], f"{name}.{h['method']}: its call or serve port")
                 # SAFE_STOP sends the outputs that write devices; a device's ON_READ sends every output (no EMITS)
                 emits = ({o["name"] for o in spec.get("outputs", []) if o.get("device")} if h["kind"] == "safe_stop"
                          else {o["name"] for o in spec.get("outputs", [])} if h["kind"] == "read" else set(h.get("emits", [])))
@@ -278,14 +297,31 @@ for f in sorted(q.glob("*/*.cpp")) + sorted(q.glob("*/*.hpp")):
                 latest = {i["name"] for i in spec.get("inputs", []) if i.get("role") == "latest"}
                 check({u["port"]: u.get("optional", False) for u in h.get("uses", []) if u["port"] in latest} ==
                       {u["port"]: u["optional"] for u in mh["uses"] if u["port"] in latest}, f"{name}.{h['method']}: optional {h.get('uses')} / {mh['uses']}")
-                if "max_wait" in h:
-                    first = next(x for x in b["inputs"] if x["name"] == h["triggers"][0])
+                if "max_wait" in h:  # on its first trigger port, its call port or its serve port
+                    port = (h.get("triggers") or [h.get("call") or h.get("serve")])[0]
+                    first = next(x for x in b["inputs"] + b["calls"] + b["serves"] if x["name"] == port)
                     check(h["max_wait"] == first["max_wait_ns"], f"{name}.{h['method']}: max_wait {h['max_wait']} / {first['max_wait_ns']}")
                 check(h.get("timeout") == mh["sync_timeout_ns"], f"{name}.{h['method']}: sync_timeout")
                 if h["kind"] == "period":
                     check(h.get("catchup", False) == mh["period"]["catchup"], f"{name}.{h['method']}: catchup")
             # A class whose trigger inputs are in INPUTS has operator() too, which the spec does not list (spec §1.1)
             check(len(spec["handlers"]) == len([x for x in b["handlers"] if x["name"] != "operator()"]), f"{name}: as many handlers as the manifest")
+        # Calls, serves and options (block editor plan 1.4c): a .srv's request and response are <id>_Request and
+        # <id>_Response; a call's MAX_INFLIGHT is 1 and its TIMEOUT 1 s when not given
+        for key in ("calls", "serves"):
+            mine, theirs = {c["name"]: c for c in spec.get(key, [])}, {c["name"]: c for c in b[key]}
+            check(set(mine) == set(theirs), f"{name}: {key} {sorted(mine)} / {sorted(theirs)}")
+            for n_, c in mine.items():
+                m = theirs.get(n_)
+                if m is None:
+                    continue
+                if c["srv"].get("id"):
+                    check((m["request"], m["response"]) == (c["srv"]["id"] + "_Request", c["srv"]["id"] + "_Response"), f"{name}.{n_}: srv")
+                if key == "calls":
+                    check(c.get("max_inflight", 1) == m["max_inflight"] and c.get("timeout", 1000000000) == m["timeout_ns"], f"{name}.{n_}: MAX_INFLIGHT, TIMEOUT")
+        o, mo = spec.get("options", {}), b["options"]
+        check((o.get("threads", 1), o.get("reentrant", False), o.get("restart_process", False), o.get("sync_exact", False), o.get("sync_slop"), o.get("max_wait")) ==
+              (mo["threads"], mo["reentrant"], mo["restart_process"], mo["sync_exact"], mo["sync_slop_ns"], mo["max_wait_ns"]), f"{name}: options {o} / {mo}")
         # A function's or operator()'s one handler: its latest inputs' optional (fw_spec 1.1), its period's catchup
         one = next((x for x in b["handlers"] if x["name"] in (name, "operator()")), None)
         if one is not None:
@@ -317,7 +353,7 @@ FW_REGISTER_ALGORITHM(macroed, MY_PORTS);
 #if defined(SOMETHING)
 FW_REGISTER_ALGORITHM(hidden, INPUTS(("a", double, trigger)));
 #endif
-FW_REGISTER_ALGORITHM(queued, INPUTS(("a", double, trigger, QUEUE(4, drop_oldest))), OPTIONS(THREADS(2)));
+FW_REGISTER_ALGORITHM(queued, INPUTS(("a", double, trigger, QUEUE(4, drop_oldest), COALESCE)));
 FW_REGISTER_FS_PLUGIN(Plug, PREFIX("p"), OUTPUTS(("w", double)));
 ''')
 items, r = shown("algorithms/x/x.cpp", r_)
@@ -326,7 +362,7 @@ check(set(got) == {"plain", "macroed", "hidden", "queued", "Plug"}, f"the regist
 check(got.get("plain", {}).get("readable") is True, "plain is read")
 check("macro" in (got.get("macroed", {}).get("why") or ""), f"a macro of the project's own: {got.get('macroed', {}).get('why')}")
 check("#if" in (got.get("hidden", {}).get("why") or ""), f"inside #if: {got.get('hidden', {}).get('why')}")
-check("OPTIONS" in (got.get("queued", {}).get("why") or "") and "1.4" in got["queued"]["why"], f"OPTIONS, later: {got.get('queued', {}).get('why')}")
+check("COALESCE" in (got.get("queued", {}).get("why") or "") and "1.5" in got["queued"]["why"], f"COALESCE, later: {got.get('queued', {}).get('why')}")
 check("fs_plugin" in (got.get("Plug", {}).get("why") or "") and "1.5" in got["Plug"]["why"], f"a fs plugin, later: {got.get('Plug', {}).get('why')}")
 where = got.get("plain", {}).get("where", {})
 check(where.get("") == {"line": 13, "col": 1} and where.get("/inputs/0") == {"line": 14, "col": 12} and where.get("/outputs/0") == {"line": 15, "col": 13},
