@@ -32,9 +32,12 @@ It can also generate parameter structs and simple data types:
 ```bash
 fw scaffold FilterParams --kind params --field gain:double=0.5 --field window:int
 fw scaffold Goal --kind type --field x:double=0 --field y:double=0
+fw scaffold DriveGeometry --kind hardware --field wheel_radius:double:m --field max_speed:double:rad/s
 ```
 
-The former writes `params/filter_params.hpp` with its `FW_PARAMS`, the latter `types/goal.hpp` with its `FW_REGISTER_TYPE` (type ID `<package>/Goal`); the struct is placed in a namespace named after the package. Field types are `bool`, `int`, `double` or `string`; add other types in the file yourself. When a parameter field has no default, the parameter file must provide it.
+The first writes `params/filter_params.hpp` with its `FW_PARAMS`, the second `types/goal.hpp` with its `FW_REGISTER_TYPE` (type ID `<package>/Goal`); the struct is placed in a namespace named after the package. Field types are `bool`, `int`, `double` or `string`; add other types in the file yourself. When a parameter field has no default, the parameter file must provide it.
+
+The third writes `params/drive_geometry.hpp` with its `FW_HARDWARE` ([Hardware from the robot](../concepts/params.md#hardware-from-the-robot)). Its values come from the robot, so a field has no default. An `int` or a `double` is written `<name>:<type>:<unit>`, the unit one of `m cm mm rad deg s ms kg m/s rad/s rpm N N*m A V Hz 1`; a `bool` or a `string` has none.
 
 ## fw editor
 

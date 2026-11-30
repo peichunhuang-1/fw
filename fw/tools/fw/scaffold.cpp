@@ -447,7 +447,8 @@ std::string chrono_period(const std::string& v) {
 
 int scaffold(int argc, char** argv) {
     for (int i = 0; i + 1 < argc; ++i)
-        if (std::strcmp(argv[i], "--kind") == 0 && (std::strcmp(argv[i + 1], "params") == 0 || std::strcmp(argv[i + 1], "type") == 0))
+        if (std::strcmp(argv[i], "--kind") == 0 && (std::strcmp(argv[i + 1], "params") == 0 || std::strcmp(argv[i + 1], "type") == 0 ||
+                                                     std::strcmp(argv[i + 1], "hardware") == 0))
             return scaffold_struct(argc, argv);
         else if (std::strcmp(argv[i], "--kind") == 0 && std::strcmp(argv[i + 1], "adapter") == 0)
             return scaffold_adapter(argc, argv);

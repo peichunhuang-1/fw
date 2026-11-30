@@ -1,4 +1,4 @@
-// fw scaffold --kind params|type: a struct of the project and what declares it.
+// fw scaffold --kind params|type|hardware: a struct of the project and what declares it.
 //
 //   fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]]... [--to <msg>] [--root <project>]
 //       A struct of the project with what declares it: params/<name>.hpp with its FW_PARAMS (a field without a default
@@ -6,13 +6,20 @@
 //       package's namespace and compiles as it is; RANGE, DESC, groups and fields of other types are added by hand.
 //       A type --to a .msg crosses boxes (and the sim bridges) as that message: its header has the
 //       rclcpp::TypeAdapter too, as --kind adapter writes it.
+//
+//   fw scaffold <Name> --kind hardware [--field <name>:int|double:<unit> | --field <name>:bool|string]... [--root <project>]
+//       What an algorithm needs of the robot's hardware, in its own names and units (plan isaac-sim D10):
+//       params/<name>.hpp with its FW_HARDWARE. Its values are the robot's (robot://<robot>/hardware), so a field has
+//       no default; a number names its unit (fw/units.hpp). DESC and fields of other types are added by hand.
 #include "cli.hpp"
+#include "fw/units.hpp"
 
 namespace fw_cli {
 namespace {
 // ---- fw scaffold --kind params|type: a struct of the project and what declares it ----
 struct ScaffoldField {
     std::string name, type, value;  // value: a C++ literal; empty when no default was given
+    std::string unit;               // --kind hardware: a number's UNIT
 };
 
 // The C++ literal of a field's default, or empty and why it cannot be one
@@ -52,6 +59,10 @@ std::string field_literal(const std::string& type, const std::string& v, std::st
 int scaffold_struct(int argc, char** argv) {
     std::string name, kind, root, to;
     std::vector<ScaffoldField> fields;
+    // The kind decides how a --field reads, and it may come after them
+    bool hardware = false;
+    for (int i = 0; i + 1 < argc; ++i)
+        if (std::strcmp(argv[i], "--kind") == 0) hardware = std::strcmp(argv[i + 1], "hardware") == 0;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--kind" && i + 1 < argc) {
@@ -60,11 +71,57 @@ int scaffold_struct(int argc, char** argv) {
             to = argv[++i];
         } else if (a == "--root" && i + 1 < argc) {
             root = argv[++i];
+        } else if (a == "--field" && i + 1 < argc && hardware) {
+            // <name>:<type>[:<unit>]: the robot's value, so no default (plan isaac-sim D10; the same rules as
+            // FW_HARDWARE's, fw/params.hpp)
+            const std::string v = argv[++i];
+            const auto colon = v.find(':');
+            ScaffoldField f{v.substr(0, colon), "", "", ""};
+            if (colon != std::string::npos) {
+                const std::string rest = v.substr(colon + 1);
+                const auto second = rest.find(':');
+                f.type = rest.substr(0, second);
+                if (second != std::string::npos) f.unit = rest.substr(second + 1);
+            }
+            const bool number = f.type == "int" || f.type == "double";
+            if (!is_identifier(f.name)) {
+                std::fprintf(stderr, "fw scaffold: '%s' cannot be a field's name: letters, digits and _, not starting with a digit\n", f.name.c_str());
+                return 1;
+            }
+            if (v.find('=') != std::string::npos) {
+                std::fprintf(stderr, "fw scaffold: --field %s: a FW_HARDWARE field has no default: its value comes from the robot "
+                                     "(robot.yaml hardware:)\n", v.c_str());
+                return 1;
+            }
+            if (!number && f.type != "bool" && f.type != "string") {
+                std::fprintf(stderr, "fw scaffold: --field %s: its type is int, double, bool or string, as %s:double:m; another type is "
+                                     "written by hand\n", v.c_str(), f.name.c_str());
+                return 1;
+            }
+            if (number && f.unit.empty()) {
+                std::fprintf(stderr, "fw scaffold: --field %s: a number of FW_HARDWARE names its unit, as %s:%s:m (the units: %s)\n",
+                             v.c_str(), f.name.c_str(), f.type.c_str(), fw::unit_names().c_str());
+                return 1;
+            }
+            if (number && !fw::find_unit(f.unit)) {
+                std::fprintf(stderr, "fw scaffold: --field %s: there is no unit '%s'; the units are %s\n", v.c_str(), f.unit.c_str(),
+                             fw::unit_names().c_str());
+                return 1;
+            }
+            if (!number && !f.unit.empty()) {
+                std::fprintf(stderr, "fw scaffold: --field %s: UNIT applies to numbers, not to a bool or a string\n", v.c_str());
+                return 1;
+            }
+            if (std::any_of(fields.begin(), fields.end(), [&](const ScaffoldField& o) { return o.name == f.name; })) {
+                std::fprintf(stderr, "fw scaffold: field '%s' is given twice\n", f.name.c_str());
+                return 1;
+            }
+            fields.push_back(std::move(f));
         } else if (a == "--field" && i + 1 < argc) {
             // <name>:<type>[=<default>]: the default is everything after the first '='
             const std::string v = argv[++i];
             const auto colon = v.find(':'), eq = v.find('=', colon == std::string::npos ? 0 : colon);
-            ScaffoldField f{v.substr(0, colon), colon == std::string::npos ? "" : v.substr(colon + 1, eq == std::string::npos ? eq : eq - colon - 1), ""};
+            ScaffoldField f{v.substr(0, colon), colon == std::string::npos ? "" : v.substr(colon + 1, eq == std::string::npos ? eq : eq - colon - 1), "", ""};
             if (!is_identifier(f.name)) {
                 std::fprintf(stderr, "fw scaffold: '%s' cannot be a field's name: letters, digits and _, not starting with a digit\n", f.name.c_str());
                 return 1;
@@ -102,6 +159,10 @@ int scaffold_struct(int argc, char** argv) {
         std::fprintf(stderr, "fw scaffold: --to is a type's (--kind type): parameters do not cross as a message\n");
         return 1;
     }
+    if (hardware && !to.empty()) {
+        std::fprintf(stderr, "fw scaffold: --to is a type's (--kind type): the robot's hardware does not cross as a message\n");
+        return 1;
+    }
     std::vector<std::string> msg_fields_of;
     std::optional<AdapterMsg> msg;
     if (!to.empty() && !(msg = adapter_target(to, msg_fields_of))) return 1;
@@ -119,7 +180,7 @@ int scaffold_struct(int argc, char** argv) {
         std::fprintf(stderr, "fw scaffold: the package's name '%s' (package.xml) cannot be the struct's namespace\n", pkg.c_str());
         return 1;
     }
-    const std::string cpp = pkg + "::" + name, id = params ? cpp : pkg + "/" + name;
+    const std::string cpp = pkg + "::" + name, id = params || hardware ? cpp : pkg + "/" + name;  // FW_PARAMS, FW_HARDWARE: its C++ name
     std::vector<std::string> unread;
     for (const auto& r : collect_types(root, unread))
         if (r.id == id || r.cpp == cpp) {
@@ -127,7 +188,7 @@ int scaffold_struct(int argc, char** argv) {
                          r.header.empty() ? "" : (" (" + r.header + ")").c_str());
             return 1;
         }
-    const fs::path file = fs::path(root) / (params ? "params" : "types") / (message_header(name) + ".hpp");
+    const fs::path file = fs::path(root) / (params || hardware ? "params" : "types") / (message_header(name) + ".hpp");
     std::error_code ec;
     if (fs::exists(file, ec)) {
         std::fprintf(stderr, "fw scaffold: %s exists; nothing was written\n", file.string().c_str());
@@ -135,8 +196,11 @@ int scaffold_struct(int argc, char** argv) {
     }
     const bool strings = std::any_of(fields.begin(), fields.end(), [](const ScaffoldField& f) { return f.type == "string"; });
     std::string text = "#pragma once\n// " + name + ": written by fw scaffold." +
-                       (params ? " RANGE(lo, hi), DESC(\"text\") and GROUP are added to its FW_PARAMS by hand (fw/params.hpp).\n"
-                               : " It is a port's or a resource's type as " + id + ".\n") +
+                       (hardware ? "\n// What it needs of the robot's hardware, in its own names and units. Its values are the robot's\n"
+                                   "// (robot.yaml hardware:, robot://<robot>/hardware), never this project's, so FW_HARDWARE has no DEFAULT.\n"
+                                   "// DESC(\"text\") is added to its fields by hand (fw/params.hpp).\n"
+                        : params ? " RANGE(lo, hi), DESC(\"text\") and GROUP are added to its FW_PARAMS by hand (fw/params.hpp).\n"
+                                 : " It is a port's or a resource's type as " + id + ".\n") +
                        "\n" + (strings ? "#include <string>\n\n" : "") + (msg ? adapter_includes(*msg) + "\n" : "") +
                        "#include \"fw/fw.hpp\"\n\nnamespace " + pkg + " {\n\nstruct " + name + " {\n";
     std::vector<std::string> members;
@@ -145,15 +209,18 @@ int scaffold_struct(int argc, char** argv) {
         const std::string zero = f.type == "bool" ? " = false" : f.type == "string" ? "" : " = 0";
         text += "    " + (f.type == "string" ? std::string("std::string") : f.type) + " " + f.name +
                 (f.value.empty() ? zero : " = " + f.value) + ";" +
-                (params && f.value.empty() ? "  // no DEFAULT: the file must give it" : "") + "\n";
+                (params && f.value.empty() ? "  // no DEFAULT: the file must give it" : "") +
+                (f.unit.empty() ? "" : "  // " + f.unit) + "\n";
         members.push_back((f.type == "string" ? std::string("std::string") : f.type) + " " + f.name + ";");
-        declared += ",\n          FIELD(" + f.name + (f.value.empty() ? "" : ", DEFAULT(" + f.value + ")") + ")";
+        declared += ",\n          FIELD(" + f.name + (f.value.empty() ? "" : ", DEFAULT(" + f.value + ")") +
+                    (f.unit.empty() ? "" : ", UNIT(\"" + f.unit + "\")") + ")";
     }
     if (fields.empty()) text += "    // its fields\n";
     text += "};\n\n}  // namespace " + pkg + "\n\n";
     if (msg) text += adapter_specialization(cpp, id, *msg, members, "", msg_fields_of) + "\n";
-    text += params ? "FW_PARAMS(" + cpp + declared + ")\n"
-                   : "FW_REGISTER_TYPE(" + cpp + ", \"" + id + "\"" + (msg ? ", " + msg->cpp() : std::string()) + ")\n";
+    text += hardware ? "FW_HARDWARE(" + cpp + declared + ")\n"
+            : params ? "FW_PARAMS(" + cpp + declared + ")\n"
+                     : "FW_REGISTER_TYPE(" + cpp + ", \"" + id + "\"" + (msg ? ", " + msg->cpp() : std::string()) + ")\n";
     fs::create_directories(file.parent_path(), ec);
     std::ofstream f(file, std::ios::binary);
     f << text;
@@ -162,7 +229,8 @@ int scaffold_struct(int argc, char** argv) {
         return 1;
     }
     std::printf("fw scaffold: wrote %s\n", file.string().c_str());
-    std::printf("fw scaffold: its type is %s%s\n", id.c_str(), msg ? (", crossing as " + msg->id()).c_str() : "");
+    std::printf("fw scaffold: its type is %s%s\n", id.c_str(), msg ? (", crossing as " + msg->id()).c_str()
+                                                       : hardware ? "; an input of it takes robot://<robot>/hardware only" : "");
     if (msg) adapter_build_needs(root, *msg);
     return 0;
 }

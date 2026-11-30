@@ -32,9 +32,12 @@ algorithm 有 `:device` 的輸出時是寫 device 的 algorithm（致動者）�
 ```bash
 fw scaffold FilterParams --kind params --field gain:double=0.5 --field window:int
 fw scaffold Goal --kind type --field x:double=0 --field y:double=0
+fw scaffold DriveGeometry --kind hardware --field wheel_radius:double:m --field max_speed:double:rad/s
 ```
 
-前者寫出 `params/filter_params.hpp` 與它的 `FW_PARAMS`，後者寫出 `types/goal.hpp` 與它的 `FW_REGISTER_TYPE`（型別 ID 為 `<package>/Goal`）；結構放在以 package 為名的命名空間。欄位的型別是 `bool`、`int`、`double` 或 `string`，其他型別請在檔案中自行補上。參數欄位未指定預設值時，參數檔必須提供該值。
+第一行寫出 `params/filter_params.hpp` 與它的 `FW_PARAMS`，第二行寫出 `types/goal.hpp` 與它的 `FW_REGISTER_TYPE`（型別 ID 為 `<package>/Goal`）；結構放在以 package 為名的命名空間。欄位的型別是 `bool`、`int`、`double` 或 `string`，其他型別請在檔案中自行補上。參數欄位未指定預設值時，參數檔必須提供該值。
+
+第三行寫出 `params/drive_geometry.hpp` 與它的 `FW_HARDWARE`（[來自機器人的硬體參數](../concepts/params.md#來自機器人的硬體參數)）。值來自機器人，所以欄位沒有預設值。`int` 與 `double` 寫成 `<名稱>:<型別>:<單位>`，單位是 `m cm mm rad deg s ms kg m/s rad/s rpm N N*m A V Hz 1` 之一；`bool` 與 `string` 沒有單位。
 
 ## fw editor
 

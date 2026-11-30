@@ -529,6 +529,58 @@ check(r.returncode == 0 and '#include "types/goal.hpp"' in text and '#include "p
 ok, err = compiles(path, root)
 check(ok, "a block of the new struct and parameters compiles as it is: " + err + text)
 
+# ---- --kind hardware: FW_HARDWARE, what an algorithm needs of the robot's hardware (plan isaac-sim D10) ----
+r = run("Chassis", "--kind", "hardware", "--field", "wheel_radius:double:mm", "--field", "max_speed:double:rad/s",
+        "--field", "poles:int:1", "--field", "has_brake:bool", "--field", "model:string", "--root", root)
+path = os.path.join(root, "params", "chassis.hpp")
+text = open(path).read() if os.path.exists(path) else ""
+check(r.returncode == 0 and "wrote " + path in r.stdout
+      and "its type is deps::Chassis; an input of it takes robot://<robot>/hardware only" in r.stdout, r.stdout + r.stderr)
+check("#include <string>" in text and "namespace deps {" in text and
+      "struct Chassis {\n    double wheel_radius = 0;  // mm\n    double max_speed = 0;  // rad/s\n    int poles = 0;  // 1\n"
+      "    bool has_brake = false;\n    std::string model;\n};" in text, text)
+check('FW_HARDWARE(deps::Chassis,\n          FIELD(wheel_radius, UNIT("mm")),\n          FIELD(max_speed, UNIT("rad/s")),\n'
+      '          FIELD(poles, UNIT("1")),\n          FIELD(has_brake),\n          FIELD(model))\n' in text and "DEFAULT(" not in text, text)
+# FW_HARDWARE's rules are static_asserts (fw/params.hpp): compiling is the check that the file keeps them
+ok, err = compiles(path)
+check(ok, "the hardware header compiles as it is: " + err)
+check(both(root) == (NEW_CMAKE, NEW_XML), "a hardware header needs nothing of the build's files")
+r = run("Late", "--field", "r:double:m", "--kind", "hardware", "--root", root)
+check(r.returncode == 0 and 'FIELD(r, UNIT("m"))' in open(os.path.join(root, "params", "late.hpp")).read(),
+      "--kind after --field: " + r.stderr)
+r = run("Bare", "--kind", "hardware", "--root", root)
+ok, err = compiles(os.path.join(root, "params", "bare.hpp"))
+check(r.returncode == 0 and ok, "hardware with no field yet compiles: " + r.stderr + err)
+r = run("Chassis", "--kind", "hardware", "--root", root)
+check(r.returncode == 1 and "there is a deps::Chassis already (params/chassis.hpp)" in r.stderr, r.stderr)
+for args, said in [(["--field", "r:double:m=0.06"], "a FW_HARDWARE field has no default: its value comes from the robot"),
+                   (["--field", "r:double"], "a number of FW_HARDWARE names its unit, as r:double:m (the units: m, cm, mm"),
+                   (["--field", "n:int"], "a number of FW_HARDWARE names its unit, as n:int:m"),
+                   (["--field", "r:double:inch"], "there is no unit 'inch'; the units are m, cm, mm"),
+                   (["--field", "on:bool:m"], "UNIT applies to numbers, not to a bool or a string"),
+                   (["--field", "r:float:m"], "its type is int, double, bool or string"),
+                   (["--field", "r"], "its type is int, double, bool or string"),
+                   (["--field", "9r:double:m"], "cannot be a field's name"),
+                   (["--field", "r:double:m", "--field", "r:double:mm"], "is given twice"),
+                   (["--to", "sensor_msgs/msg/JointState"], "the robot's hardware does not cross as a message"),
+                   (["--input", "a=fw/Imu"], "--input is a block's; --kind hardware takes --field")]:
+    r = run("BadHw", "--kind", "hardware", *args, "--root", root)
+    check(r.returncode == 1 and said in r.stderr and not os.path.exists(os.path.join(root, "params", "bad_hw.hpp")),
+          "%s: %s" % (args, r.stderr))
+# fw types has it before a build, and a block that takes it compiles as it is
+listed = json.loads(subprocess.run([fw, "types", "--json", "--root", root], capture_output=True, text=True, timeout=30).stdout)["types"]
+row = next((t for t in listed if t["id"] == "deps::Chassis"), {})
+check(row.get("cpp") == "deps::Chassis" and row.get("header") == "params/chassis.hpp" and row.get("group") == "deps (not built)",
+      "scaffolded hardware before any build: " + str(row))
+r = run("wheels", "--kind", "algorithm", "--input", "cmd=fw/float64:trigger", "--input", "hw=deps::Chassis:latest",
+        "--output", "speed=fw/float64", "--root", root)
+path = os.path.join(root, "algorithms", "wheels", "wheels.cpp")
+text = open(path).read() if os.path.exists(path) else ""
+check(r.returncode == 0 and '#include "params/chassis.hpp"' in text and "const deps::Chassis& hw" in text and "TODO_" not in text,
+      r.stderr + text)
+ok, err = compiles(path, root)
+check(ok, "a block of the scaffolded hardware compiles as it is: " + err + text)
+
 # ---- --kind adapter: a TypeAdapter between a type of the project and a .msg (plan isaac-sim D4) ----
 def ros_includes():
     out = []

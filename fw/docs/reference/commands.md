@@ -12,6 +12,8 @@ fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condi
             [--resource p=T[:read|write]] [--period <n>ns|us|ms|s] [--class]
             [--emergency p=T] [--watchdog p=<n>ns|us|ms|s]
 fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<default>]] [--to <msg>]
+fw scaffold <Name> --kind hardware [--field <name>:int|double:<unit>] [--field <name>:bool|string]
+                                                演算法要的機器人硬體（FW_HARDWARE），值來自 robot://
 fw scaffold <Type> --kind adapter --to <msg>    專案已有的型別的 TypeAdapter：以 <msg> 傳送
 fw types [--json]                               埠可用的型別
 fw manifest                                     列出所有 block（JSON）

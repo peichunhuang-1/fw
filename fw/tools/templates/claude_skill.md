@@ -21,8 +21,12 @@ pages the task needs. If `fw` is not on PATH, run `source install/setup.bash` (o
 - Blocks are declared in C++ with the registration macros of `fw/fw.hpp` (`FW_REGISTER_DRIVER`,
   `FW_REGISTER_ALGORITHM`, `FW_REGISTER_ALGORITHM_CLASS`, `FW_REGISTER_DEVICE`, `FW_PARAMS`, `FW_REGISTER_TYPE`, ...). A block's ports are
   declared in its source; a graph file only connects existing ports.
-- Start a new block, parameter struct or type with `fw scaffold` (see `en/reference/tools.md`); it writes the
-  registration and updates `CMakeLists.txt` and `package.xml` for the message packages it uses.
+- Start a new block, parameter struct, type or hardware struct with `fw scaffold` (see `en/reference/tools.md`); it
+  writes the registration and updates `CMakeLists.txt` and `package.xml` for the message packages it uses.
+- A robot's hardware (a wheel's radius, the track, a motor's top speed) is the robot's: written once, in its robot.yaml
+  `hardware:`. A block takes it as a `FW_HARDWARE` struct (`fw scaffold <Name> --kind hardware`) connected from
+  `robot://<robot>/hardware`. Never put such a value in a `FW_PARAMS` struct, a `config://` file or a C++ constant:
+  fw cannot tell that a number is hardware (see `en/concepts/params.md`, "Hardware from the robot").
 - The folders are fixed: `drivers/<name>/`, `algorithms/`, `devices/`, `types/`, `params/`, `filesystem/plugins/`, `config/`,
   `bags/`, `data/`, `graphs/`, `graphs/trees/`. `fw_add_blocks()` collects every `.cpp` under the block folders, so
   a new file needs no CMake change. Put a file's handler functions in an anonymous namespace.
