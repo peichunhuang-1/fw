@@ -1470,7 +1470,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
 
     // ---- building the runtime ---- container_build.cpp
     void build_tree(BlockRt& b, const GraphSpec::Block& spec);
-    void build_effector(BlockRt& b, const GraphSpec::Block* spec);
+    void build_actuator(BlockRt& b, const GraphSpec::Block* spec);
     void build_device(BlockRt& b, const GraphSpec::Block* spec);
     void build_device_writers();
     const GraphSpec::Group* in_group(const std::string& block) const;

@@ -83,7 +83,7 @@ void Container::Core::build_tree(BlockRt& b, const GraphSpec::Block& spec) {
 }
 
 // An actuator (§4.7): its SAFE_STOP and its watchdogs (the graph's override, zero: none)
-void Container::Core::build_effector(BlockRt& b, const GraphSpec::Block* spec) {
+void Container::Core::build_actuator(BlockRt& b, const GraphSpec::Block* spec) {
     b.actuator = std::make_unique<ActuatorRt>();
     b.actuator->safe_stop = *b.desc->safe_stop_handler();
     for (std::size_t i = 0; i < b.desc->inputs.size(); ++i) {
@@ -245,7 +245,7 @@ void Container::Core::build() {
                 }
             }
         }
-        if (b->desc->safe_stop_handler()) build_effector(*b, spec);
+        if (b->desc->safe_stop_handler()) build_actuator(*b, spec);
         if (b->desc->kind == BlockKind::device) build_device(*b, spec);
         if (behavior && spec && spec->plan) build_tree(*b, *spec);
         if (b->desc->kind == BlockKind::ros_service_in) b->calls = std::vector<CallRt>(b->desc->calls.size());
