@@ -98,194 +98,287 @@ std::string ros_needs(const ScaffoldTypes& types) {
            (types.image ? " fw::image" : "") + vars + ");\n// package.xml needs its <depend>.\n";
 }
 
-// period: a std::chrono expression (--period), empty when not given
-std::string scaffold_text(const std::string& name, bool driver, bool as_class, const std::vector<ScaffoldPort>& inputs,
-                          const std::vector<ScaffoldPort>& outputs, const std::vector<ScaffoldPort>& resources,
-                          const std::string& period, ScaffoldTypes& types) {
+bool is_lifecycle(const std::string& kind) {
+    return kind == "configure" || kind == "activate" || kind == "deactivate" || kind == "cleanup";
+}
+// The clause of a handler that takes only its method and options
+std::string clause_of(const std::string& kind) {
+    return kind == "eos" ? "ON_EOS" : kind == "configure" ? "ON_CONFIGURE" : kind == "activate" ? "ON_ACTIVATE" : kind == "deactivate" ? "ON_DEACTIVATE"
+         : kind == "cleanup" ? "ON_CLEANUP" : kind == "tick" ? "ON_TICK" : kind == "start" ? "ON_START" : kind == "running" ? "ON_RUNNING"
+         : "ON_HALTED";
+}
+// What a new handler of the end of the data or of the lifecycle is for (§4.1)
+std::string lifecycle_todo(const std::string& kind) {
+    return kind == "eos" ? "the end of the data: what to send last (live sources never end; a stop is deactivate)"
+         : kind == "configure" ? "once, before the data flows: load, open, allocate"
+         : kind == "activate" ? "before each start: reset the state"
+         : kind == "deactivate" ? "when it stops"
+         : "last: release what configure took";
+}
+// A C++ expression a block's file uses std::chrono for: it includes <chrono>
+bool chrono_in(const std::string& s) { return s.find("std::chrono") != std::string::npos; }
+bool any_chrono(const BlockRequest& r) {
+    for (const auto* list : {&r.inputs, &r.emergencies})
+        for (const auto& p : *list)
+            if (chrono_in(p.max_wait)) return true;
+    return std::any_of(r.handlers.begin(), r.handlers.end(), [](const ViewHandler& h) {
+        return chrono_in(h.period) || chrono_in(h.timeout) || chrono_in(h.max_wait);
+    });
+}
+
+// A handler's parameters and its clause's options, from the ports it names (§4.1): a latest input is const T& or
+// fw::Optional<const T&>, an inout port fw::InOut<T>&, a resource as resource_param; an output fw::Optional<T>&, or
+// T& when it is written whatever the handler does (a BT leaf's tick)
+struct Ports {
+    const BlockRequest& r;
+    ScaffoldTypes& types;
+    std::vector<std::pair<std::string, std::string>>& signatures;
+
+    // A function's or member function's signature as written, kept for fw spec check's derived signatures
+    std::string signature(const std::string& ret, const std::string& fn, const std::vector<std::string>& params) {
+        std::string s = ret + " " + fn + "(" + joined(params, ", ") + ")";
+        signatures.push_back({fn, s});
+        return s;
+    }
+
+    static const ScaffoldPort* find(const std::vector<ScaffoldPort>& list, const std::string& name) {
+        for (const auto& p : list)
+            if (p.name == name) return &p;
+        return nullptr;
+    }
+    const ScaffoldPort& input(const std::string& name) const {  // a trigger, sync or emergency input
+        const ScaffoldPort* p = find(r.inputs, name);
+        return p ? *p : *find(r.emergencies, name);
+    }
+    std::string input_param(const ScaffoldPort& i, bool optional) {
+        const std::string t = types.cpp(i.type);
+        return optional ? "fw::Optional<const " + t + "&> " + i.name : "const " + t + "& " + i.name;
+    }
+    std::vector<std::string> uses(const ViewHandler& h) {
+        std::vector<std::string> out;
+        for (const auto& u : h.uses) {
+            if (const auto* x = find(r.resources, u.port)) out.push_back(resource_param(*x, types.cpp(x->type)));
+            else if (const auto* io = find(r.inouts, u.port)) out.push_back("fw::InOut<" + types.cpp(io->type) + ">& " + io->name);
+            else if (const auto* in = find(r.inputs, u.port)) out.push_back(input_param(*in, u.optional));
+        }
+        return out;
+    }
+    std::vector<std::string> emits(const std::vector<std::string>& names, bool plain) {
+        std::vector<std::string> out;
+        for (const auto& n : names) {
+            const std::string t = types.cpp(find(r.outputs, n)->type);
+            out.push_back(plain ? t + "& " + n : "fw::Optional<" + t + ">& " + n);
+        }
+        return out;
+    }
+    // Its trigger's parameters, then USES, then EMITS (§4.1)
+    std::vector<std::string> params(std::vector<std::string> first, const ViewHandler& h, const std::vector<std::string>& sent, bool plain) {
+        const auto u = uses(h), e = emits(sent, plain);
+        first.insert(first.end(), u.begin(), u.end());
+        first.insert(first.end(), e.begin(), e.end());
+        return first;
+    }
+    // After the method: catchup, USES, EMITS, MAX_WAIT
+    static std::string options(const ViewHandler& h, const std::vector<std::string>& sent) {
+        std::string s;
+        if (h.catchup) s += ", catchup";
+        std::vector<std::string> u, e;
+        for (const auto& x : h.uses) u.push_back("\"" + x.port + "\"");
+        for (const auto& x : sent) e.push_back("\"" + x + "\"");
+        if (!u.empty()) s += ", USES(" + joined(u, ", ") + ")";
+        if (!e.empty()) s += ", EMITS(" + joined(e, ", ") + ")";
+        if (!h.max_wait.empty()) s += ", MAX_WAIT(" + h.max_wait + ")";
+        return s;
+    }
+    // A handler of the end of the data or of the lifecycle: its method and its clause (§4.1)
+    void lifecycle(const ViewHandler& h, std::string& body, std::vector<std::string>& clauses) {
+        body += "    " + signature("void", h.method, params({}, h, h.emits, false)) + " {\n        // TODO: " + lifecycle_todo(h.kind) + "\n    }\n";
+        clauses.push_back(clause_of(h.kind) + "(&" + r.name + "::" + h.method + options(h, h.emits) + ")");
+    }
+};
+
+// An algorithm or a driver. period: a std::chrono expression (--period), empty when not given. A class has the
+// handlers r.handlers holds; operator() is the one of a class with one start source (spec §1.1).
+std::string scaffold_text(const BlockRequest& r, bool driver, const std::string& period, ScaffoldTypes& types, SpecResult& result) {
+    const std::string& name = r.name;
+    const auto& inputs = r.inputs;
+    const auto& outputs = r.outputs;
+    const auto& resources = r.resources;
     std::vector<std::string> clauses, outs;
     for (const auto& i : inputs) types.cpp(i.type);  // the headers in the order of the ports, inputs first
     for (const auto& o : outputs) outs.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + port_options(o) + ")");
     std::string body;
-    bool chrono = driver || !period.empty();
+    bool chrono = driver || !period.empty() || any_chrono(r);
+    Ports ports{r, types, result.signatures};
     if (driver) {
         if (!inputs.empty()) clauses.push_back("PARAMS(" + types.cpp(inputs[0].type) + ")");
         clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
         std::string params = inputs.empty() ? "" : "    // Its parameters: ctx.params<" + types.cpp(inputs[0].type) + ">()\n";
         std::string send;
         for (const auto& o : outputs) send += "    // ctx.emit(\"" + o.name + "\", value, stamp);\n";
-        body = "void " + name + "(fw::DriverContext& ctx) {\n" + params + send + "    while (ctx.sleep_period(" +
+        body = ports.signature("void", name, {"fw::DriverContext& ctx"}) + " {\n" + params + send + "    while (ctx.sleep_period(" +
                (period.empty() ? "std::chrono::milliseconds(100)" : period) +
                ")) {\n        // TODO: read the source and send what it gives\n    }\n}\n";
-    } else if (as_class) {
-        // Every trigger input has its own handler, a sync group one, --period one. Which handler sends what is the
-        // block's design, so each may send every output, as an Optional: a handler left as it is sends nothing rather
-        // than a default-constructed value. Latest inputs and resources are used by every handler.
-        std::vector<std::string> shared_args, ins, res, uses, emits, synced, synced_args;
-        std::vector<const ScaffoldPort*> triggers;
+    } else if (r.as_class && !r.call_operator) {
+        // Every trigger input has its own handler, a sync group one, the period one (or the spec's handlers). Which
+        // handler sends what is the block's design, so each may send every output, as an Optional: a handler left as
+        // it is sends nothing rather than a default-constructed value. Latest inputs and resources are used by every
+        // handler.
+        std::vector<std::string> ins, res;
         for (const auto& i : inputs) {
             const std::string t = types.cpp(i.type);
-            if (i.role == "latest") {
-                ins.push_back("(\"" + i.name + "\", " + t + ", latest" + port_options(i) + ")");
-                shared_args.push_back("const " + t + "& " + i.name);
-                uses.push_back("\"" + i.name + "\"");
-            } else if (i.role == "sync") {
-                synced.push_back("(\"" + i.name + "\", " + t + port_options(i) + ")");
-                synced_args.push_back("const " + t + "& " + i.name);
-            } else {
-                triggers.push_back(&i);
-            }
+            if (i.role == "latest") ins.push_back("(\"" + i.name + "\", " + t + ", latest" + port_options(i) + ")");
         }
-        for (const auto& r : resources) {
-            const std::string t = types.cpp(r.type);
-            shared_args.push_back(resource_param(r, t));
-            res.push_back("(\"" + r.name + "\", " + t + ", " + resource_use(r) + port_options(r) + ")");
-            uses.push_back("\"" + r.name + "\"");
-        }
-        for (const auto& o : outputs) {
-            shared_args.push_back("fw::Optional<" + types.cpp(o.type) + ">& " + o.name);
-            emits.push_back("\"" + o.name + "\"");
-        }
+        for (const auto& x : resources) res.push_back("(\"" + x.name + "\", " + types.cpp(x.type) + ", " + resource_use(x) + port_options(x) + ")");
         if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
         if (!resources.empty()) clauses.push_back("RESOURCES(" + joined(res, ", ") + ")");
         if (!outputs.empty()) clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
-        std::string tail;
-        if (!uses.empty()) tail += ", USES(" + joined(uses, ", ") + ")";
-        if (!emits.empty()) tail += ", EMITS(" + joined(emits, ", ") + ")";
-        auto handler = [&](const std::string& fn, std::vector<std::string> args) {
-            args.insert(args.end(), shared_args.begin(), shared_args.end());
-            body += "    void " + fn + "(" + joined(args, ", ") + ") {\n        // TODO: the handler's work\n    }\n";
-        };
         body = "class " + name + " {\n  public:\n"
                "    // One handler of a block runs at a time, so members need no lock. Parameters: its trigger, then USES, then EMITS.\n"
                "    // An Optional output sends nothing while it stays empty; a handler that never sends one drops it here and from EMITS.\n";
-        for (const auto* i : triggers) {
-            const std::string t = types.cpp(i->type);
-            handler("on_" + i->name, {"const " + t + "& " + i->name});
-            clauses.push_back("ON((\"" + i->name + "\", " + t + ", trigger" + port_options(*i) + "), &" + name + "::on_" + i->name + tail + ")");
-        }
-        if (!synced.empty()) {
-            handler("on_synced", synced_args);
-            clauses.push_back("ON_SYNC((" + joined(synced, ", ") + "), &" + name + "::on_synced" + tail + ")");
-        }
-        if (!period.empty()) {
-            handler("on_period", {});
-            clauses.push_back("ON_PERIOD(" + period + ", &" + name + "::on_period" + tail + ")");
+        for (const auto& h : r.handlers) {
+            const std::string fn = "&" + name + "::" + h.method;
+            std::vector<std::string> first;
+            std::string todo = "the handler's work";
+            if (h.kind == "data") {
+                const ScaffoldPort& i = ports.input(h.triggers[0]);
+                const std::string t = types.cpp(i.type);
+                first.push_back("const " + t + "& " + i.name);
+                clauses.push_back("ON((\"" + i.name + "\", " + t + ", trigger" + port_options(i) + "), " + fn + Ports::options(h, h.emits) + ")");
+            } else if (h.kind == "sync" || h.kind == "sync_timeout") {
+                std::vector<std::string> group;
+                for (const auto& s : h.triggers) {
+                    const ScaffoldPort& i = ports.input(s);
+                    first.push_back(ports.input_param(i, h.kind == "sync_timeout"));  // a port may have nothing (§4.3)
+                    group.push_back("(\"" + i.name + "\", " + types.cpp(i.type) + port_options(i) + ")");
+                }
+                if (h.kind == "sync") {
+                    clauses.push_back("ON_SYNC((" + joined(group, ", ") + "), " + fn + Ports::options(h, h.emits) + ")");
+                } else {
+                    clauses.push_back("SYNC_TIMEOUT(" + h.timeout + ", " + fn + Ports::options(h, h.emits) + ")");
+                    todo = "the group did not pair in time: each port has its value or none";
+                }
+            } else if (h.kind == "period") {
+                clauses.push_back("ON_PERIOD(" + h.period + ", " + fn + Ports::options(h, h.emits) + ")");
+            } else {
+                ports.lifecycle(h, body, clauses);
+                continue;
+            }
+            body += "    " + ports.signature("void", h.method, ports.params(first, h, h.emits, false)) + " {\n        // TODO: " + todo + "\n    }\n";
         }
         body += "};\n";
     } else {
+        // A function, or operator() (spec §1.1): its inputs, resources and outputs in their order (§4.4)
         std::vector<std::string> args, ins, res;
         bool started = false;  // by an input; none (all latest, or no input) is a PERIOD
         for (const auto& i : inputs) {
-            // One input can only be what starts it; of several, which ones do is the block's design unless given
-            const std::string role = !i.role.empty() ? i.role : inputs.size() == 1 ? "trigger" : "TODO_trigger_or_latest";
+            // One input can only be what starts it; of several, which ones do is the block's design unless given (in
+            // a class each input not given its role triggers)
+            const std::string role = !i.role.empty() ? i.role : (inputs.size() == 1 || r.call_operator) ? "trigger" : "TODO_trigger_or_latest";
             if (role != "latest") started = true;
             const std::string t = types.cpp(i.type);
-            args.push_back("const " + t + "& " + i.name);
+            args.push_back(ports.input_param(i, i.optional));
             ins.push_back("(\"" + i.name + "\", " + t + ", " + role + port_options(i) + ")");
         }
-        for (const auto& r : resources) {
-            const std::string t = types.cpp(r.type);
-            args.push_back(resource_param(r, t));
-            res.push_back("(\"" + r.name + "\", " + t + ", " + resource_use(r) + port_options(r) + ")");
+        for (const auto& x : resources) {
+            const std::string t = types.cpp(x.type);
+            args.push_back(resource_param(x, t));
+            res.push_back("(\"" + x.name + "\", " + t + ", " + resource_use(x) + port_options(x) + ")");
         }
         for (const auto& o : outputs) args.push_back(types.cpp(o.type) + "& " + o.name);
         if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
-        if (!started) clauses.push_back("PERIOD(" + (period.empty() ? std::string("TODO_period") : period) + ")");
+        if (!started) clauses.push_back("PERIOD(" + (period.empty() ? std::string("TODO_period") : period + (r.period_catchup ? ", catchup" : "")) + ")");
         if (!resources.empty()) clauses.push_back("RESOURCES(" + joined(res, ", ") + ")");
         if (!outputs.empty()) clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
-        body = "void " + name + "(" + joined(args, ", ") + ") {\n    // TODO: the block's work\n}\n";
+        if (!r.call_operator) {
+            body = ports.signature("void", name, args) + " {\n    // TODO: the block's work\n}\n";
+        } else {
+            body = "class " + name + " {\n  public:\n"
+                   "    // One call runs at a time, so members need no lock; they keep their values from one call to the next.\n"
+                   "    " + ports.signature("void", "operator()", args) + " {\n        // TODO: the block's work\n    }\n";
+            for (const auto& h : r.handlers) ports.lifecycle(h, body, clauses);
+            body += "};\n";
+        }
     }
     std::string out = ros_needs(types);
     if (chrono) out += "#include <chrono>\n\n";
     out += "#include \"fw/fw.hpp\"\n";
     for (const auto& i : types.includes) out += i + "\n";
     out += "\nnamespace {\n" + body + "}  // namespace\n\n";
-    out += std::string(driver ? "FW_REGISTER_DRIVER(" : as_class ? "FW_REGISTER_ALGORITHM_CLASS(" : "FW_REGISTER_ALGORITHM(") + name;
+    out += std::string(driver ? "FW_REGISTER_DRIVER(" : r.as_class ? "FW_REGISTER_ALGORITHM_CLASS(" : "FW_REGISTER_ALGORITHM(") + name;
     for (const auto& c : clauses) out += ",\n    " + c;
     out += ");\n";
     return scaffold_heading(name, out) + out;
 }
 
-// An algorithm that writes devices (an actuator, §4.7): a class with an ON handler per trigger input, ON_EMERGENCY,
-// WATCHDOG, and SAFE_STOP, which EMITS the :device outputs (the stop values its devices are sent). Latest inputs and resources are used
-// by every handler; SAFE_STOP takes the latest inputs as Optional (it may come before any value).
-std::string actuator_scaffold_text(const std::string& name, const std::vector<ScaffoldPort>& inputs,
-                                   const std::vector<ScaffoldPort>& outputs, const std::optional<ScaffoldPort>& emergency,
-                                   const std::vector<std::pair<std::string, std::string>>& watchdogs,
-                                   const std::vector<ScaffoldPort>& resources, ScaffoldTypes& types) {
-    std::vector<std::string> clauses, shared, stop_args{"fw::StopReason why"}, ins, res, outs, uses, emits, out_args,
-        stop_emits, stop_outs;
-    std::vector<const ScaffoldPort*> commands;
-    for (const auto& i : inputs) {
+// An algorithm that writes devices (an actuator, §4.7): a class with an ON handler per trigger input (or operator()
+// for its one command), ON_EMERGENCY, WATCHDOG, and SAFE_STOP, which EMITS the :device outputs (the stop values its
+// devices are sent). SAFE_STOP takes the latest inputs it uses as Optional (it may come before any value).
+std::string actuator_scaffold_text(const BlockRequest& r, const std::vector<std::pair<std::string, std::string>>& watchdogs, ScaffoldTypes& types,
+                                   SpecResult& result) {
+    const std::string& name = r.name;
+    Ports ports{r, types, result.signatures};
+    std::vector<std::string> clauses, ins, res, outs, stop_emits;
+    for (const auto& i : r.inputs) {
         const std::string t = types.cpp(i.type);
-        if (i.role == "latest") {
-            ins.push_back("(\"" + i.name + "\", " + t + ", latest" + port_options(i) + ")");
-            shared.push_back("const " + t + "& " + i.name);
-            stop_args.push_back("fw::Optional<const " + t + "&> " + i.name);
-            uses.push_back("\"" + i.name + "\"");
-        } else {
-            commands.push_back(&i);
-        }
+        if (i.role == "latest" || r.call_operator) ins.push_back("(\"" + i.name + "\", " + t + ", " + i.role + port_options(i) + ")");
     }
-    for (const auto& r : resources) {
-        const std::string t = types.cpp(r.type);
-        shared.push_back(resource_param(r, t));
-        stop_args.push_back(resource_param(r, t));
-        res.push_back("(\"" + r.name + "\", " + t + ", " + resource_use(r) + port_options(r) + ")");
-        uses.push_back("\"" + r.name + "\"");
-    }
-    for (const auto& o : outputs) {
-        const std::string t = types.cpp(o.type);
-        outs.push_back("(\"" + o.name + "\", " + t + port_options(o) + ")");
-        out_args.push_back("fw::Optional<" + t + ">& " + o.name);
-        emits.push_back("\"" + o.name + "\"");
-        if (o.role == "device") {
-            stop_outs.push_back("fw::Optional<" + t + ">& " + o.name);
-            stop_emits.push_back("\"" + o.name + "\"");
-        }
+    for (const auto& x : r.resources) res.push_back("(\"" + x.name + "\", " + types.cpp(x.type) + ", " + resource_use(x) + port_options(x) + ")");
+    for (const auto& o : r.outputs) {
+        outs.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + port_options(o) + ")");
+        if (o.role == "device") stop_emits.push_back(o.name);
     }
     if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
     if (!res.empty()) clauses.push_back("RESOURCES(" + joined(res, ", ") + ")");
     clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
-    const std::string use_tail = uses.empty() ? "" : ", USES(" + joined(uses, ", ") + ")";
-    const std::string tail = use_tail + ", EMITS(" + joined(emits, ", ") + ")";
-    auto with = [&](std::vector<std::string> args, bool out) {
-        args.insert(args.end(), shared.begin(), shared.end());
-        if (out) args.insert(args.end(), out_args.begin(), out_args.end());
-        return joined(args, ", ");
-    };
     std::string body = "class " + name + " {\n  public:\n"
                        "    // One handler of a block runs at a time, SAFE_STOP included, so members need no lock.\n";
-    for (const auto* c : commands) {
-        const std::string t = types.cpp(c->type);
-        body += "    void on_" + c->name + "(" + with({"const " + t + "& " + c->name}, true) +
-                ") {\n        // TODO: what to send the device for this command (limits, kinematics)\n";
-        for (const auto& o : outputs) body += "        // " + o.name + " = ...;\n";
+    auto command = [&](const std::string& signature, const std::vector<std::string>& sent) {
+        body += "    " + signature + " {\n        // TODO: what to send the device for this command (limits, kinematics)\n";
+        for (const auto& o : sent) body += "        // " + o + " = ...;\n";
         body += "    }\n";
-        clauses.push_back("ON((\"" + c->name + "\", " + t + ", trigger" + port_options(*c) + "), &" + name + "::on_" + c->name + tail + ")");
+    };
+    if (r.call_operator) {  // its inputs, resources and outputs in their order (§4.4)
+        std::vector<std::string> args, sent;
+        for (const auto& i : r.inputs) args.push_back(ports.input_param(i, i.optional));
+        for (const auto& x : r.resources) args.push_back(resource_param(x, types.cpp(x.type)));
+        for (const auto& o : r.outputs) {
+            args.push_back(types.cpp(o.type) + "& " + o.name);
+            sent.push_back(o.name);
+        }
+        command(ports.signature("void", "operator()", args), sent);
     }
-    if (emergency) {
-        const std::string t = types.cpp(emergency->type);
-        body += "    bool on_" + emergency->name + "(" + with({"const " + t + "& " + emergency->name}, false) +
-                ") {\n        // TODO: true stops it (SAFE_STOP(emergency)); commands wait for the next activate\n"
-                "        return false;\n    }\n";
-        clauses.push_back("ON_EMERGENCY((\"" + emergency->name + "\", " + t + ", trigger" + port_options(*emergency) + "), &" + name + "::on_" +
-                          emergency->name + use_tail + ")");
+    for (const auto& h : r.handlers) {
+        const std::string fn = "&" + name + "::" + h.method;
+        if (h.kind == "data") {
+            const ScaffoldPort& c = ports.input(h.triggers[0]);
+            const std::string t = types.cpp(c.type);
+            command(ports.signature("void", h.method, ports.params({"const " + t + "& " + c.name}, h, h.emits, false)), h.emits);
+            clauses.push_back("ON((\"" + c.name + "\", " + t + ", trigger" + port_options(c) + "), " + fn + Ports::options(h, h.emits) + ")");
+        } else if (h.kind == "emergency") {
+            const ScaffoldPort& e = ports.input(h.triggers[0]);
+            const std::string t = types.cpp(e.type);
+            body += "    " + ports.signature("bool", h.method, ports.params({"const " + t + "& " + e.name}, h, {}, false)) +
+                    " {\n        // TODO: true stops it (SAFE_STOP(emergency)); commands wait for the next activate\n"
+                    "        return false;\n    }\n";
+            clauses.push_back("ON_EMERGENCY((\"" + e.name + "\", " + t + ", trigger" + port_options(e) + "), " + fn + Ports::options(h, {}) + ")");
+        } else if (h.kind == "safe_stop") {
+            body += "    // Called whenever commands stop: deactivate, a handler that threw, the watchdog, an emergency, the end of the\n"
+                    "    // data (why says which), once each time. What it emits is written to the devices at once. It may come before\n"
+                    "    // any command: make it safe to call at any time.\n"
+                    "    " + ports.signature("void", h.method, ports.params({"fw::StopReason why"}, h, stop_emits, false)) + " {\n"
+                    "        // TODO: the stop values: zero speed, brake\n";
+            for (const auto& o : stop_emits) body += "        // " + o + " = ...;\n";
+            body += "        (void)why;\n    }\n";
+            clauses.push_back("SAFE_STOP(" + fn + Ports::options(h, stop_emits) + ")");
+        } else {
+            ports.lifecycle(h, body, clauses);
+        }
     }
-    std::vector<std::string> all_stop = stop_args;
-    all_stop.insert(all_stop.end(), stop_outs.begin(), stop_outs.end());
-    body += "    // Called whenever commands stop: deactivate, a handler that threw, the watchdog, an emergency, the end of the\n"
-            "    // data (why says which), once each time. What it emits is written to the devices at once. It may come before\n"
-            "    // any command: make it safe to call at any time.\n"
-            "    void safe_stop(" + joined(all_stop, ", ") + ") {\n"
-            "        // TODO: the stop values: zero speed, brake\n";
-    for (const auto& o : outputs)
-        if (o.role == "device") body += "        // " + o.name + " = ...;\n";
-    body += "        (void)why;\n    }\n};\n";
-    clauses.push_back("SAFE_STOP(&" + name + "::safe_stop" + use_tail + ", EMITS(" + joined(stop_emits, ", ") + "))");
+    body += "};\n";
     for (const auto& [port, period] : watchdogs) clauses.push_back("WATCHDOG(\"" + port + "\", " + period + ")");
     std::string out = ros_needs(types);
-    if (!watchdogs.empty()) out += "#include <chrono>\n\n";
+    if (!watchdogs.empty() || any_chrono(r)) out += "#include <chrono>\n\n";
     out += "#include \"fw/fw.hpp\"\n";
     for (const auto& i : types.includes) out += i + "\n";
     out += "\nnamespace {\n" + body + "}  // namespace\n\nFW_REGISTER_ALGORITHM_CLASS(" + name;
@@ -295,48 +388,48 @@ std::string actuator_scaffold_text(const std::string& name, const std::vector<Sc
 }
 
 // A device (§4.7): a class; ON_READ emits its outputs (what it reads), an ON handler per trigger input writes it,
-// ON_CONFIGURE opens it with its latest inputs (its parameters), ON_CLEANUP closes it
-std::string device_scaffold_text(const std::string& name, const std::vector<ScaffoldPort>& inputs,
-                                 const std::vector<ScaffoldPort>& outputs, const std::string& period, ScaffoldTypes& types) {
-    std::vector<std::string> clauses, params, ins, outs, uses;
-    std::vector<const ScaffoldPort*> writes;
-    for (const auto& i : inputs) {
+// ON_CONFIGURE opens it with its latest inputs (its parameters), ON_CLEANUP closes it. Its methods: the lifecycle,
+// then read, then the writes; its clauses in fw's order.
+std::string device_scaffold_text(const BlockRequest& r, const std::string& period, ScaffoldTypes& types, SpecResult& result) {
+    const std::string& name = r.name;
+    Ports ports{r, types, result.signatures};
+    std::vector<std::string> clauses, ins, outs;
+    for (const auto& i : r.inputs) {
         const std::string t = types.cpp(i.type);
-        if (i.role == "latest") {
-            ins.push_back("(\"" + i.name + "\", " + t + ", latest" + port_options(i) + ")");
-            params.push_back("const " + t + "& " + i.name);
-            uses.push_back("\"" + i.name + "\"");
-        } else {
-            writes.push_back(&i);
-        }
+        if (i.role == "latest") ins.push_back("(\"" + i.name + "\", " + t + ", latest" + port_options(i) + ")");
     }
-    for (const auto& o : outputs) outs.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + port_options(o) + ")");
+    for (const auto& o : r.outputs) outs.push_back("(\"" + o.name + "\", " + types.cpp(o.type) + port_options(o) + ")");
     if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
     if (!outs.empty()) clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
-    std::string body = "class " + name + " {\n  public:\n"
-                       "    // None of a device's calls overlap, so members need no lock. It is the only code that calls the\n"
-                       "    // hardware; while the graph replays it is not opened at all.\n"
-                       "    void open(" + joined(params, ", ") + ") {\n        // TODO: open the connection; throw if it cannot be\n";
-    for (const auto& i : inputs)
-        if (i.role == "latest") body += "        (void)" + i.name + ";\n";
-    body += "    }\n    void close() {\n        // TODO: close the connection\n    }\n";
-    if (!outputs.empty()) {
-        body += "    void read(fw::ReadContext& ctx) {\n"
-                "        // TODO: read once and send it; return soon: it is called again next cycle\n";
-        for (const auto& o : outputs) body += "        // ctx.emit(\"" + o.name + "\", value, ctx.now());  // or the reading's own time\n";
-        body += "        (void)ctx;\n    }\n";
-        clauses.push_back("ON_READ(&" + name + "::read)");
+    std::string lifecycle, read, writes;
+    for (const auto& h : r.handlers) {
+        const std::string fn = "&" + name + "::" + h.method;
+        std::string voided;
+        for (const auto& u : h.uses) voided += "        (void)" + u.port + ";\n";
+        if (h.kind == "read") {
+            read += "    " + ports.signature("void", h.method, ports.params({"fw::ReadContext& ctx"}, h, {}, false)) + " {\n"
+                    "        // TODO: read once and send it; return soon: it is called again next cycle\n";
+            for (const auto& o : r.outputs) read += "        // ctx.emit(\"" + o.name + "\", value, ctx.now());  // or the reading's own time\n";
+            read += "        (void)ctx;\n" + voided + "    }\n";
+            clauses.push_back("ON_READ(" + fn + Ports::options(h, {}) + ")");
+        } else if (h.kind == "data") {
+            const ScaffoldPort& w = ports.input(h.triggers[0]);
+            const std::string t = types.cpp(w.type);
+            writes += "    " + ports.signature("void", h.method, ports.params({"const " + t + "& " + w.name}, h, {}, false)) + " {\n"
+                      "        // TODO: send it to the hardware\n        (void)" + w.name + ";\n" + voided + "    }\n";
+            clauses.push_back("ON((\"" + w.name + "\", " + t + ", trigger" + port_options(w) + "), " + fn + Ports::options(h, {}) + ")");
+        } else {
+            const std::string todo = h.kind == "configure" ? "open the connection; throw if it cannot be"
+                                     : h.kind == "cleanup" ? "close the connection" : lifecycle_todo(h.kind);
+            lifecycle += "    " + ports.signature("void", h.method, ports.params({}, h, {}, false)) + " {\n        // TODO: " + todo + "\n" + voided + "    }\n";
+            clauses.push_back(clause_of(h.kind) + "(" + fn + Ports::options(h, {}) + ")");
+        }
     }
-    for (const auto* w : writes) {
-        const std::string t = types.cpp(w->type);
-        body += "    void write_" + w->name + "(const " + t + "& " + w->name + ") {\n"
-                "        // TODO: send it to the hardware\n        (void)" + w->name + ";\n    }\n";
-        clauses.push_back("ON((\"" + w->name + "\", " + t + ", trigger" + port_options(*w) + "), &" + name + "::write_" + w->name + ")");
-    }
-    body += "};\n";
-    clauses.push_back("ON_CONFIGURE(&" + name + "::open" + (uses.empty() ? "" : ", USES(" + joined(uses, ", ") + ")") + ")");
-    clauses.push_back("ON_CLEANUP(&" + name + "::close)");
-    if (!period.empty()) clauses.push_back("PERIOD(" + period + ")");
+    const std::string body = "class " + name + " {\n  public:\n"
+                             "    // None of a device's calls overlap, so members need no lock. It is the only code that calls the\n"
+                             "    // hardware; while the graph replays it is not opened at all.\n" +
+                             lifecycle + read + writes + "};\n";
+    if (!period.empty()) clauses.push_back("PERIOD(" + period + (r.period_catchup ? ", catchup" : "") + ")");
     std::string out = ros_needs(types);
     if (!period.empty()) out += "#include <chrono>\n\n";
     out += "#include \"fw/fw.hpp\"\n";
@@ -349,80 +442,67 @@ std::string device_scaffold_text(const std::string& name, const std::vector<Scaf
 
 // A BT leaf (§4.13, M8 S5): action, stateful action or condition. Latest inputs are const T& (FAILURE without a value),
 // inout ports fw::InOut<T>&; the stateful handlers send outputs as fw::Optional, so a handler that leaves one sends nothing.
-std::string bt_scaffold_text(const std::string& name, const std::string& kind, bool as_class,
-                             const std::vector<ScaffoldPort>& inputs, const std::vector<ScaffoldPort>& inouts,
-                             const std::vector<ScaffoldPort>& outputs, const std::vector<ScaffoldPort>& resources,
-                             ScaffoldTypes& types) {
-    std::vector<std::string> ins, res, outs, uses, emits;
-    std::vector<std::string> in_args, halted_args, res_args, out_args, opt_args;
-    for (const auto& i : inputs) {
-        const std::string t = types.cpp(i.type);
-        ins.push_back("(\"" + i.name + "\", " + t + ", latest" + port_options(i) + ")");
-        in_args.push_back("const " + t + "& " + i.name);
-        halted_args.push_back("fw::Optional<const " + t + "&> " + i.name);
-        uses.push_back("\"" + i.name + "\"");
+std::string bt_scaffold_text(const BlockRequest& r, ScaffoldTypes& types, SpecResult& result) {
+    const std::string& name = r.name;
+    const std::string& kind = r.kind;
+    Ports ports{r, types, result.signatures};
+    std::vector<std::string> ins, res, outs, in_args, res_args, out_args;
+    for (const auto& i : r.inputs) {
+        ins.push_back("(\"" + i.name + "\", " + types.cpp(i.type) + ", latest" + port_options(i) + ")");
+        in_args.push_back(ports.input_param(i, i.optional));
     }
-    for (const auto& i : inouts) {
+    for (const auto& i : r.inouts) {
         const std::string t = types.cpp(i.type);
         ins.push_back("(\"" + i.name + "\", " + t + ", inout" + port_options(i) + ")");
         in_args.push_back("fw::InOut<" + t + ">& " + i.name);
-        halted_args.push_back("fw::InOut<" + t + ">& " + i.name);
-        uses.push_back("\"" + i.name + "\"");
     }
-    std::vector<std::string> res_uses;
-    for (const auto& r : resources) {
-        const std::string t = types.cpp(r.type);
-        res.push_back("(\"" + r.name + "\", " + t + ", " + resource_use(r) + port_options(r) + ")");
-        res_args.push_back(resource_param(r, t));
-        res_uses.push_back("\"" + r.name + "\"");
+    for (const auto& x : r.resources) {
+        const std::string t = types.cpp(x.type);
+        res.push_back("(\"" + x.name + "\", " + t + ", " + resource_use(x) + port_options(x) + ")");
+        res_args.push_back(resource_param(x, t));
     }
-    for (const auto& o : outputs) {
+    for (const auto& o : r.outputs) {
         const std::string t = types.cpp(o.type);
         outs.push_back("(\"" + o.name + "\", " + t + port_options(o) + ")");
         out_args.push_back(t + "& " + o.name);
-        opt_args.push_back("fw::Optional<" + t + ">& " + o.name);
-        emits.push_back("\"" + o.name + "\"");
     }
-    auto cat = [](std::vector<std::string> a, const std::vector<std::string>& b) {
-        a.insert(a.end(), b.begin(), b.end());
-        return a;
-    };
     std::vector<std::string> clauses;
     if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
     if (!res.empty()) clauses.push_back("RESOURCES(" + joined(res, ", ") + ")");
     if (!outs.empty()) clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
-    auto handler = [&](const std::string& clause, const std::string& fn, bool with_resources) {
-        std::string h = clause + "(&" + name + "::" + fn;
-        const auto u = with_resources ? cat(uses, res_uses) : uses;
-        if (!u.empty()) h += ", USES(" + joined(u, ", ") + ")";
-        if (!emits.empty()) h += ", EMITS(" + joined(emits, ", ") + ")";
-        return h + ")";
-    };
     const bool condition = kind == "bt_condition";
     const std::string what = condition ? "the condition" : "the action";
+    const bool cls = r.as_class || kind == "bt_stateful";
     std::string body;
-    if (kind == "bt_stateful") {
-        const auto args = cat(cat(in_args, res_args), opt_args);
-        body = "class " + name + " {\n  public:\n"
-               "    // A stateful action (§4.13): start on the first tick, running on the next ones until it is done, halted\n"
-               "    // when its parent no longer needs it. One handler runs at a time, so members need no lock.\n"
-               "    fw::bt::Status start(" + joined(args, ", ") + ") {\n"
-               "        // TODO: begin the work\n        return fw::bt::Status::RUNNING;\n    }\n"
-               "    fw::bt::Status running(" + joined(args, ", ") + ") {\n"
-               "        // TODO: SUCCESS or FAILURE when done, RUNNING until then\n        return fw::bt::Status::SUCCESS;\n    }\n"
-               "    void halted(" + joined(cat(halted_args, opt_args), ", ") + ") {\n"
-               "        // TODO: stop the work (its inputs may have no value here)\n    }\n};\n";
-        clauses.push_back(handler("ON_START", "start", true));
-        clauses.push_back(handler("ON_RUNNING", "running", true));
-        clauses.push_back(handler("ON_HALTED", "halted", false));
-    } else if (as_class) {
-        body = "class " + name + " {\n  public:\n"
-               "    // One handler runs at a time, so members need no lock. Outputs are written whatever it returns.\n"
-               "    fw::bt::Status tick(" + joined(cat(cat(in_args, res_args), out_args), ", ") + ") {\n"
-               "        // TODO: " + what + "'s work\n        return fw::bt::Status::SUCCESS;\n    }\n};\n";
-        clauses.push_back(handler("ON_TICK", "tick", true));
+    if (cls) {
+        body = "class " + name + " {\n  public:\n" +
+               (kind == "bt_stateful"
+                    ? "    // A stateful action (§4.13): start on the first tick, running on the next ones until it is done, halted\n"
+                      "    // when its parent no longer needs it. One handler runs at a time, so members need no lock.\n"
+                    : "    // One handler runs at a time, so members need no lock. Outputs are written whatever it returns.\n");
+        for (const auto& h : r.handlers) {
+            if (is_lifecycle(h.kind)) {
+                ports.lifecycle(h, body, clauses);
+                continue;
+            }
+            // A tick's outputs are written whatever it returns; a stateful handler's are Optional
+            const std::string sig = ports.signature(h.kind == "halted" ? "void" : "fw::bt::Status", h.method, ports.params({}, h, h.emits, h.kind == "tick"));
+            if (h.kind == "tick")
+                body += "    " + sig + " {\n        // TODO: " + what + "'s work\n        return fw::bt::Status::SUCCESS;\n    }\n";
+            else if (h.kind == "start")
+                body += "    " + sig + " {\n        // TODO: begin the work\n        return fw::bt::Status::RUNNING;\n    }\n";
+            else if (h.kind == "running")
+                body += "    " + sig + " {\n        // TODO: SUCCESS or FAILURE when done, RUNNING until then\n        return fw::bt::Status::SUCCESS;\n    }\n";
+            else
+                body += "    " + sig + " {\n        // TODO: stop the work (its inputs may have no value here)\n    }\n";
+            clauses.push_back(clause_of(h.kind) + "(&" + name + "::" + h.method + Ports::options(h, h.emits) + ")");
+        }
+        body += "};\n";
     } else {
-        body = "fw::bt::Status " + name + "(" + joined(cat(cat(in_args, res_args), out_args), ", ") + ") {\n"
+        std::vector<std::string> args = in_args;
+        args.insert(args.end(), res_args.begin(), res_args.end());
+        args.insert(args.end(), out_args.begin(), out_args.end());
+        body = ports.signature("fw::bt::Status", name, args) + " {\n"
                "    // TODO: " + what + "'s work" + (outs.empty() ? "" : "; the outputs are written whatever it returns") +
                "\n    return fw::bt::Status::SUCCESS;\n}\n";
     }
@@ -430,7 +510,6 @@ std::string bt_scaffold_text(const std::string& name, const std::string& kind, b
     out += "#include \"fw/fw.hpp\"\n";
     for (const auto& i : types.includes) out += i + "\n";
     out += "\nnamespace {\n" + body + "}  // namespace\n\n";
-    const bool cls = as_class || kind == "bt_stateful";
     out += std::string(condition ? (cls ? "FW_REGISTER_BT_CONDITION_CLASS(" : "FW_REGISTER_BT_CONDITION(")
                                  : (cls ? "FW_REGISTER_BT_ACTION_CLASS(" : "FW_REGISTER_BT_ACTION(")) + name;
     for (const auto& c : clauses) out += ",\n    " + c;
@@ -438,6 +517,174 @@ std::string bt_scaffold_text(const std::string& name, const std::string& kind, b
     return scaffold_heading(name, out) + out;
 }
 
+// The handlers fw writes for a spec (block editor plan 1.4b), into r.handlers: each one the spec gives, as given (a
+// method it does not name is fw's), and fw's own for each start source none of them takes; a device's open and close
+// only when the spec gives no handlers. A class the spec says is a class, with one start source and no handler for
+// it, is operator() (spec §1.1). In fw's order: what starts it, then the end of the data and the lifecycle. False,
+// with where and why, when one cannot be written.
+bool resolve_handlers(BlockRequest& r, bool actuator, const std::string& period, std::string& at, std::string& why) {
+    auto no = [&](const std::string& path, const std::string& message) {
+        at = path;
+        why = message;
+        return false;
+    };
+    const std::string& kind = r.kind;
+    const bool device = kind == "device", stateful = kind == "bt_stateful";
+    const bool bt = stateful || kind == "bt_action" || kind == "bt_condition";
+    const auto find = Ports::find;
+    // An input's role as fw writes it: one not given triggers a class; a BT leaf's is latest
+    auto role = [&](const ScaffoldPort& p) { return !p.role.empty() ? p.role : bt ? std::string("latest") : std::string("trigger"); };
+    // The handlers each kind has (spec §1.1; register.hpp, device.hpp)
+    const std::vector<std::string> kinds =
+        device     ? std::vector<std::string>{"read", "data", "configure", "activate", "deactivate", "cleanup"}
+        : stateful ? std::vector<std::string>{"start", "running", "halted", "configure", "activate", "deactivate", "cleanup"}
+        : bt       ? std::vector<std::string>{"tick", "configure", "activate", "deactivate", "cleanup"}
+        : actuator ? std::vector<std::string>{"data", "emergency", "safe_stop", "configure", "activate", "deactivate", "cleanup"}
+                   : std::vector<std::string>{"data", "sync", "sync_timeout", "period", "eos", "configure", "activate", "deactivate", "cleanup"};
+    const std::string what = device ? "a device" : stateful ? "a stateful action" : bt ? "a BT leaf" : actuator ? "an algorithm that writes a device" : "an algorithm";
+    std::vector<std::string> group;  // the sync inputs
+    for (const auto& i : r.inputs)
+        if (i.role == "sync") group.push_back(i.name);
+    for (std::size_t n = 0; n < r.handlers.size(); ++n) {
+        ViewHandler& h = r.handlers[n];
+        if (h.kind == "reply" || h.kind == "serve")
+            return no(h.path + "/kind", fmt("a %s handler comes with %s, which this fw writes from block editor plan 1.4c on", h.kind.c_str(),
+                                            h.kind == "reply" ? "CALLS" : "SERVES"));
+        if (actuator && h.kind == "eos")
+            return no(h.path + "/kind", "an algorithm that writes a device ends with SAFE_STOP(eos), called in place of ON_EOS: it has no eos handler (§4.7)");
+        if (std::find(kinds.begin(), kinds.end(), h.kind) == kinds.end())
+            return no(h.path + "/kind", fmt("%s has no %s handler; its handlers are %s (spec §1.1)", what.c_str(), h.kind.c_str(), joined(kinds, ", ").c_str()));
+        for (std::size_t m = 0; m < n; ++m)
+            if (r.handlers[m].kind == h.kind && (h.kind != "data" || r.handlers[m].triggers == h.triggers))
+                return no(h.kind == "data" ? h.path + "/triggers/0" : h.path,
+                          h.kind == "data" ? fmt("'%s' has a data handler already", h.triggers[0].c_str()) : fmt("a block has one %s handler", h.kind.c_str()));
+        // Its triggers: a data handler's trigger input, a sync or sync_timeout handler's group
+        if (h.kind == "data") {
+            if (h.triggers.size() != 1) return no(h.path + "/triggers", "a data handler has one trigger input");
+            const std::string& t = h.triggers[0];
+            const ScaffoldPort* in = find(r.inputs, t);
+            if (!in) return no(h.path + "/triggers/0", find(r.emergencies, t) ? fmt("'%s' is the emergency's input", t.c_str()) : fmt("'%s' is not an input", t.c_str()));
+            if (role(*in) != "trigger")
+                return no(h.path + "/triggers/0", fmt("'%s' is %s: a data handler's trigger is a trigger input", t.c_str(), role(*in).c_str()));
+        } else if (h.kind == "sync" || h.kind == "sync_timeout") {
+            if (group.empty()) return no(h.path, fmt("a %s handler is the sync group's, and there is no sync input", h.kind.c_str()));
+            if (h.has_triggers && h.triggers != group)
+                return no(h.path + "/triggers", fmt("a %s handler's triggers are the sync inputs, in their order: %s", h.kind.c_str(), joined(group, ", ").c_str()));
+            h.triggers = group;
+        } else if (h.kind != "emergency" && h.has_triggers) {
+            return no(h.path + "/triggers", "only a data, sync, sync_timeout or emergency handler has triggers");
+        }
+        if (!h.has_method) h.method = handler_method(kind, h);
+        // What it uses: latest inputs, a BT leaf's inout ports, resources (§4.1)
+        for (std::size_t k = 0; k < h.uses.size(); ++k) {
+            ViewUse& u = h.uses[k];
+            const std::string port_at = u.path + "/port";
+            for (std::size_t j = 0; j < k; ++j)
+                if (h.uses[j].port == u.port) return no(port_at, fmt("'%s' is used twice", u.port.c_str()));
+            const ScaffoldPort* in = find(r.inputs, u.port);
+            const bool latest = in && role(*in) == "latest", inout = find(r.inouts, u.port) != nullptr, resource = find(r.resources, u.port) != nullptr;
+            if (in && !latest)
+                return no(port_at, fmt("'%s' is %s: a handler uses latest inputs and resources, and a trigger is its own handler's (§4.1)", u.port.c_str(),
+                                       role(*in).c_str()));
+            if (find(r.emergencies, u.port)) return no(port_at, fmt("'%s' is the emergency's input: a handler uses latest inputs and resources (§4.1)", u.port.c_str()));
+            if (!latest && !inout && !resource)
+                return no(port_at, find(r.outputs, u.port) ? fmt("'%s' is an output: a handler emits it", u.port.c_str())
+                                                           : fmt("'%s' is not a port of this block", u.port.c_str()));
+            if (inout && is_lifecycle(h.kind)) return no(port_at, "a lifecycle handler cannot use an inout port: only a tick writes its key (§4.13)");
+            if (u.optional && !latest) return no(u.path + "/optional", "optional is a latest input's: an inout port and a resource have forms of their own");
+            if (latest && (h.kind == "safe_stop" || h.kind == "halted")) {
+                if (u.has_optional && !u.optional)
+                    return no(u.path + "/optional", h.kind == "safe_stop"
+                                                        ? "SAFE_STOP may come before any command: it takes each latest input as fw::Optional (§4.7)"
+                                                        : "ON_HALTED is called whether its inputs have values or not: it takes each latest input as fw::Optional (§4.13)");
+                u.optional = true;
+            }
+        }
+        // What it sends: outputs, from a handler that sends (§4.1)
+        if (!h.emits.empty()) {
+            const char* not_here = h.kind == "emergency" ? "an emergency handler returns whether to stop; SAFE_STOP sends the stop values (§4.7)"
+                                   : h.kind == "safe_stop" ? "SAFE_STOP sends the outputs that write a device: their device: true says which (spec §1.3)"
+                                   : h.kind == "read"      ? "a device's read sends every output with ctx.emit (§4.7)"
+                                   : device                ? "a device's data handler writes the hardware and sends nothing (§4.7)"
+                                   : is_lifecycle(h.kind)  ? "a lifecycle handler sends nothing (§4.1); what is sent at the end of the data is the eos handler's"
+                                                           : nullptr;
+            if (not_here) return no(h.path + "/emits", not_here);
+        }
+        for (std::size_t k = 0; k < h.emits.size(); ++k) {
+            const std::string emit_at = h.path + "/emits/" + std::to_string(k);
+            if (!find(r.outputs, h.emits[k])) return no(emit_at, fmt("'%s' is not an output", h.emits[k].c_str()));
+            for (std::size_t j = 0; j < k; ++j)
+                if (h.emits[j] == h.emits[k]) return no(emit_at, fmt("'%s' is emitted twice", h.emits[k].c_str()));
+        }
+        // MAX_WAIT: an algorithm's data or sync handler's, or its trigger port's, not both
+        if (!h.max_wait.empty()) {
+            if (device) return no(h.path + "/max_wait", "MAX_WAIT is an algorithm's data or sync handler's");
+            for (const auto& t : h.triggers)
+                if (const ScaffoldPort* in = find(r.inputs, t); in && !in->max_wait.empty())
+                    return no(h.path + "/max_wait", fmt("max_wait is given twice: on the input '%s' and on its handler", t.c_str()));
+        }
+    }
+    // operator(): a class the spec says is a class, whose one start source no given handler takes (spec §1.1)
+    std::size_t sources = group.empty() ? 0 : 1;
+    sources += period.empty() ? 0 : 1;
+    for (const auto& i : r.inputs) sources += role(i) == "trigger" ? 1 : 0;
+    const bool source_given = std::any_of(r.handlers.begin(), r.handlers.end(), [](const ViewHandler& h) {
+        return h.kind == "data" || h.kind == "sync" || h.kind == "sync_timeout" || h.kind == "period" || h.kind == "emergency";
+    });
+    r.call_operator = kind == "algorithm" && r.form == "class" && sources == 1 && !source_given;
+    // fw's own for each start source none of them takes
+    std::vector<ViewHandler> all = r.handlers;
+    for (auto& d : derived_handlers(r, actuator, period)) {
+        const bool taken = std::any_of(r.handlers.begin(), r.handlers.end(), [&](const ViewHandler& h) {
+                               return h.kind == d.kind && (d.kind != "data" || h.triggers == d.triggers);
+                           }) || (device && r.handlers_given && (d.kind == "configure" || d.kind == "cleanup"));
+        if (!taken) all.push_back(std::move(d));
+    }
+    const std::vector<std::string> order =
+        device ? std::vector<std::string>{"read", "data", "configure", "activate", "deactivate", "cleanup"}
+        : bt   ? std::vector<std::string>{"tick", "start", "running", "halted", "configure", "activate", "deactivate", "cleanup"}
+               : std::vector<std::string>{"data", "sync", "sync_timeout", "period", "emergency", "safe_stop", "eos", "configure", "activate", "deactivate", "cleanup"};
+    auto place = [&](const ViewHandler& h) {
+        const auto rank = std::find(order.begin(), order.end(), h.kind) - order.begin();
+        long input = 0;
+        if (h.kind == "data")
+            for (std::size_t i = 0; i < r.inputs.size(); ++i)
+                if (r.inputs[i].name == h.triggers[0]) input = static_cast<long>(i);
+        return std::make_pair(static_cast<long>(rank), input);
+    };
+    std::stable_sort(all.begin(), all.end(), [&](const ViewHandler& a, const ViewHandler& b) { return place(a) < place(b); });
+    for (std::size_t n = 0; n < all.size(); ++n)
+        for (std::size_t m = 0; m < n; ++m)
+            if (all[n].method == all[m].method) {
+                const ViewHandler& given = all[n].path.empty() ? all[m] : all[n];
+                return no(given.path + (given.has_method ? "/method" : ""),
+                          fmt("'%s' is the method of another handler: each handler is a member function of its own", given.method.c_str()));
+            }
+    // Each latest input, inout port and resource is used, and each output sent, by a handler (register.hpp:
+    // all_latest_used, all_resources_used, all_outputs_emitted); operator() and a function take them all
+    const bool multi = !r.call_operator && (kind == "algorithm" ? r.as_class || actuator : bt ? r.as_class || stateful : device);
+    if (multi) {
+        auto used = [&](const std::string& port) {
+            return std::any_of(all.begin(), all.end(), [&](const ViewHandler& h) {
+                return std::any_of(h.uses.begin(), h.uses.end(), [&](const ViewUse& u) { return u.port == port; });
+            });
+        };
+        auto sent = [&](const ScaffoldPort& o) {
+            return std::any_of(all.begin(), all.end(), [&](const ViewHandler& h) {
+                return h.kind == "safe_stop" ? o.role == "device" : std::find(h.emits.begin(), h.emits.end(), o.name) != h.emits.end();
+            });
+        };
+        for (const auto* list : {&r.inputs, &r.inouts, &r.resources})
+            for (const auto& p : *list)
+                if ((list != &r.inputs || role(p) == "latest") && (list != &r.resources || !device) && !used(p.name))
+                    return no(p.path, fmt("'%s' is used by no handler: add it to a handler's uses, or remove it (§4.1)", p.name.c_str()));
+        if (!device)
+            for (const auto& o : r.outputs)
+                if (!sent(o)) return no(o.path, fmt("'%s' is sent by no handler: add it to a handler's emits, or remove it (§4.1)", o.name.c_str()));
+    }
+    r.handlers = std::move(all);
+    return true;
+}
 }  // namespace
 
 // --period: a whole number and its unit, as a std::chrono expression; empty when it is not one
@@ -558,6 +805,14 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     const auto device_out = std::find_if(outputs.begin(), outputs.end(), [](const ScaffoldPort& p) { return p.role == "device"; });
     const bool actuator = device_out != outputs.end();
     out.actuator = actuator;
+    // A spec with handlers is a class: a function has none (spec §1.5)
+    if (r.from_spec && !r.handlers.empty() && (kind == "algorithm" || kind == "bt_action" || kind == "bt_condition")) {
+        if (r.form == "function") return fail("/handlers", "", "a function has no handlers: give the form class (spec §1.5)");
+        if (!as_class) {
+            as_class = true;
+            out.forced_by = "it has handlers (spec §1.5)";
+        }
+    }
     if (actuator && kind != "algorithm")
         return fail(device_out->path, ":device is an algorithm's output, one that writes a device (§4.7)",
                     "device: true is an algorithm's output, one that writes a device (§4.7)");
@@ -729,23 +984,25 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
             if (file && x.role == "write") return fail(x.path + "/access", "", "a fw::File is read or read_write (§4.4)");
         }
     }
-    // A spec's handlers: each one fw writes from the ports, in what it says (block editor plan 1.3)
-    if (r.from_spec && r.handlers_given) {
-        const auto derived = derived_handlers(r, actuator, period);
-        for (const auto& h : r.handlers) {
-            const auto same = std::find_if(derived.begin(), derived.end(), [&](const ViewHandler& d) {
-                return d.kind == h.kind && (!h.has_method || d.method == h.method) && (!h.has_triggers || d.triggers == h.triggers) &&
-                       (!h.has_uses || d.uses == h.uses) && (!h.has_emits || d.emits == h.emits) && (!h.has_period || d.period == h.period);
-            });
-            if (same != derived.end()) continue;
-            std::vector<std::string> said;
-            for (const auto& d : derived)
-                if (d.kind == h.kind)
-                    said.push_back(d.method + (d.triggers.empty() ? "" : " on " + joined(d.triggers, ", ")) +
-                                   (d.uses.empty() ? "" : ", uses " + joined(d.uses, ", ")) + (d.emits.empty() ? "" : ", emits " + joined(d.emits, ", ")));
-            return fail(h.path, "", fmt("a %s handler other than one fw writes from the ports is not written by this fw yet (block editor plan 1.4); fw writes %s",
-                                        h.kind.c_str(), said.empty() ? "none of this kind here" : joined(said, "; ").c_str()));
+    // The handlers fw writes: a spec's as given, and fw's own for each start source none of them takes (block editor
+    // plan 1.4b); the flags give none
+    if (r.from_spec) {
+        std::string at, why;
+        if (!resolve_handlers(r, actuator, period, at, why)) return fail(at, "", why);
+        // An input's optional: a latest input of the one handler of a function or of operator() (fw_spec 1.1)
+        const bool single = (kind == "algorithm" && (!as_class || r.call_operator)) || ((kind == "bt_action" || kind == "bt_condition") && !as_class);
+        for (const auto& i : inputs) {
+            if (!i.optional) continue;
+            if (!single)
+                return fail(i.path + "/optional", "", "an input's optional is the one handler's of a function or of operator(); a class with "
+                                                      "handlers says it in a handler's uses (uses[].optional)");
+            const std::string role = !i.role.empty() ? i.role : bt ? "latest" : (as_class || inputs.size() == 1) ? "trigger" : "";
+            if (role != "latest")
+                return fail(i.path + "/optional", "", fmt("optional is a latest input's (fw::Optional<const T&>), and '%s' is %s", i.name.c_str(),
+                                                          role.empty() ? "given no role" : role.c_str()));
         }
+    } else {
+        r.handlers = derived_handlers(r, actuator, period);
     }
     const std::string root = r.root.empty() ? project_root_from(fs::current_path()) : project_root_from(r.root);
     if (root.empty()) return fail("", "no package.xml in this folder or above; run it in the project or give --root", "");
@@ -764,11 +1021,10 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     if (fs::exists(file, ec))
         return fail("/name", fmt("%s exists; nothing was written", file.string().c_str()),
                     fmt("%s exists: the project has a block %s already", out.file.c_str(), name.c_str()));
-    const std::optional<ScaffoldPort> emergency = emergencies.empty() ? std::nullopt : std::optional<ScaffoldPort>(emergencies[0]);
-    std::string text = bt         ? bt_scaffold_text(name, kind, as_class, inputs, inouts, outputs, resources, types)
-                       : actuator ? actuator_scaffold_text(name, inputs, outputs, emergency, watchdogs, resources, types)
-                       : device   ? device_scaffold_text(name, inputs, outputs, period, types)
-                                  : scaffold_text(name, driver, as_class, inputs, outputs, resources, period, types);
+    std::string text = bt         ? bt_scaffold_text(r, types, out)
+                       : actuator ? actuator_scaffold_text(r, watchdogs, types, out)
+                       : device   ? device_scaffold_text(r, period, types, out)
+                                  : scaffold_text(r, driver, period, types, out);
     out.packages = types.ros_packages;
     if (!write) return 0;
     fs::create_directories(file.parent_path(), ec);

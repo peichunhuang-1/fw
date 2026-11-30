@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fw spec show and fw spec list (block editor plan 1.3).
+"""fw spec show and fw spec list (block editor plan 1.3, 1.4).
   check_fw_spec_show.py <fw> <scratch dir> <fw's source folder> <tests/rules_pkg's built fw_manifest.json>
 - oracle 2: what fw scaffold --spec writes reads back (fw spec show) as fw spec check gave the spec, for every kind
   fw writes; and fw spec check takes back the spec it gave;
@@ -128,6 +128,49 @@ SPECS = [
     {"kind": "driver", "name": "OptsGen", "outputs": [{"name": "o", "type": T("fw/float64"), "stream": 200}]},
     {"kind": "bt_condition", "name": "OptsOk", "inputs": [{"name": "a", "type": T("fw/float64"), "init": 1.5}],
      "resources": [{"name": "m", "type": T("fw/float64"), "access": "read", "nonblocking": True}]},
+    # Handlers as given (block editor plan 1.4b): methods, uses (optional), emits, MAX_WAIT, catchup, SYNC_TIMEOUT, the
+    # end of the data and the lifecycle; fw's own for a start source none takes; operator(); an input's optional (1.1)
+    {"kind": "algorithm", "name": "Hand", "inputs": [{"name": "a", "type": T("fw/float64"), "role": "trigger"}, {"name": "b", "type": T("fw/int32"), "role": "trigger"},
+                                                     {"name": "s1", "type": T("fw/float64"), "role": "sync"}, {"name": "s2", "type": T("fw/float64"), "role": "sync"},
+                                                     {"name": "p", "type": T("fw/int32"), "role": "latest"}, {"name": "q", "type": T("fw/string"), "role": "latest"}],
+     "resources": [{"name": "m", "type": T("fw/float64"), "access": "write"}],
+     "outputs": [{"name": "o", "type": T("fw/float64")}, {"name": "x", "type": T("geometry_msgs/msg/Twist")}],
+     "handlers": [{"kind": "data", "triggers": ["a"], "method": "take", "uses": [{"port": "p", "optional": True}], "emits": ["o"], "max_wait": 5000000},
+                  {"kind": "sync", "uses": [{"port": "q"}], "emits": ["x"], "max_wait": "unbounded"},
+                  {"kind": "sync_timeout", "method": "lonely", "timeout": 200000000, "emits": ["x"]},
+                  {"kind": "period", "period": 20000000, "catchup": True, "uses": [{"port": "m"}], "emits": ["o"]},
+                  {"kind": "eos", "emits": ["o", "x"]}, {"kind": "configure", "uses": [{"port": "p", "optional": True}, {"port": "m"}]},
+                  {"kind": "activate"}, {"kind": "deactivate", "method": "pause"}, {"kind": "cleanup", "uses": [{"port": "m"}]}]},
+    {"kind": "algorithm", "name": "Op", "form": "class", "inputs": [{"name": "a", "type": T("fw/float64")}, {"name": "p", "type": T("fw/int32"), "role": "latest", "optional": True}],
+     "resources": [{"name": "m", "type": T("fw/float64"), "access": "read"}], "outputs": [{"name": "o", "type": T("fw/float64")}],
+     "handlers": [{"kind": "activate"}, {"kind": "eos", "uses": [{"port": "p", "optional": True}], "emits": ["o"]}]},
+    {"kind": "algorithm", "name": "OpTimer", "form": "class", "inputs": [{"name": "p", "type": T("fw/int32"), "role": "latest"}],
+     "outputs": [{"name": "o", "type": T("fw/int32")}], "period": {"period": 10000000, "catchup": True}},
+    {"kind": "algorithm", "name": "FnOpt", "inputs": [{"name": "a", "type": T("fw/float64"), "role": "trigger"}, {"name": "p", "type": T("fw/int32"), "role": "latest", "optional": True}],
+     "outputs": [{"name": "o", "type": T("fw/float64")}]},
+    {"kind": "algorithm", "name": "FnTimer", "inputs": [{"name": "p", "type": T("fw/int32"), "role": "latest"}], "period": {"period": 3000000000, "catchup": True}},
+    {"kind": "algorithm", "name": "ActH", "inputs": [{"name": "cmd", "type": T("fw/float64"), "watchdog": 100000000}, {"name": "hw", "type": T("fw/int32"), "role": "latest"},
+                                                     {"name": "estop", "type": T("fw/bool")}],
+     "outputs": [{"name": "out", "type": T("fw/float64"), "device": True}, {"name": "log", "type": T("fw/string")}],
+     "handlers": [{"kind": "data", "triggers": ["cmd"], "method": "drive", "uses": [{"port": "hw"}], "emits": ["out", "log"], "max_wait": 1000000},
+                  {"kind": "emergency", "triggers": ["estop"], "uses": [{"port": "hw"}]}, {"kind": "safe_stop", "method": "stop_now", "uses": [{"port": "hw"}]},
+                  {"kind": "activate", "uses": [{"port": "hw", "optional": True}]}]},
+    {"kind": "algorithm", "name": "ActOp", "form": "class", "inputs": [{"name": "cmd", "type": T("fw/float64")}, {"name": "hw", "type": T("fw/int32"), "role": "latest", "optional": True}],
+     "outputs": [{"name": "out", "type": T("fw/float64"), "device": True}]},
+    {"kind": "device", "name": "DevH", "inputs": [{"name": "params", "type": T("fw/int32"), "role": "latest"}, {"name": "cmd", "type": T("fw/float64")}],
+     "outputs": [{"name": "s", "type": T("fw/float64")}], "period": {"period": 5000000, "catchup": True},
+     "handlers": [{"kind": "read", "uses": [{"port": "params", "optional": True}]}, {"kind": "data", "triggers": ["cmd"], "method": "send", "uses": [{"port": "params"}]},
+                  {"kind": "activate", "method": "connect", "uses": [{"port": "params"}]}, {"kind": "deactivate"}]},
+    {"kind": "bt_action", "name": "LeafH", "form": "class", "inputs": [{"name": "a", "type": T("fw/float64")}, {"name": "b", "type": T("fw/int32")},
+                                                                    {"name": "i", "type": T("fw/int32"), "role": "inout"}],
+     "outputs": [{"name": "o", "type": T("fw/float64")}],
+     "handlers": [{"kind": "tick", "method": "step", "uses": [{"port": "b"}, {"port": "a", "optional": True}, {"port": "i"}], "emits": ["o"]},
+                  {"kind": "configure", "uses": [{"port": "a", "optional": True}]}]},
+    {"kind": "bt_stateful", "name": "GoH", "inputs": [{"name": "a", "type": T("fw/float64")}], "resources": [{"name": "m", "type": T("fw/float64"), "access": "write"}],
+     "outputs": [{"name": "o", "type": T("geometry_msgs/msg/Twist")}],
+     "handlers": [{"kind": "start", "uses": [{"port": "a"}, {"port": "m"}], "emits": ["o"]}, {"kind": "running", "uses": [{"port": "a"}]},
+                  {"kind": "halted", "method": "stop", "uses": [{"port": "a"}]}, {"kind": "cleanup", "uses": [{"port": "m"}]}]},
+    {"kind": "bt_condition", "name": "OkOpt", "inputs": [{"name": "a", "type": T("fw/float64"), "optional": True}]},
     {"kind": "type", "name": "Pose2", "fields": [{"name": "x", "type": "float64", "init": 0.5}, {"name": "id", "type": "int32"},
                                                  {"name": "on", "type": "bool"}, {"name": "tag", "type": "string"}]},
     {"kind": "type", "name": "Wheels", "wire": T("sensor_msgs/msg/JointState"), "fields": [{"name": "left", "type": "float64"}]},
@@ -149,6 +192,8 @@ for s in SPECS:
     item = next((i for i in items or [] if i["name"] == s["name"]), None)
     check(item is not None and item["readable"], f"{s['name']}: read back: {r.stderr} {item and item['why']}")
     written = p / c["derived"]["writes"][0]
+    for fn, sig in c["derived"].get("signatures", {}).items():
+        check(sig in written.read_text(), f"{s['name']}: fw spec check's signature of {fn} is the one written: {sig}")
     if "TODO_" not in written.read_text():
         ok, err = compiles(written, p)
         check(ok, f"{s['name']}: what fw writes compiles: {err}")
@@ -166,7 +211,7 @@ for sub in ("algorithms", "drivers", "devices", "types"):
     if (q / sub).exists():
         shutil.rmtree(q / sub)
     shutil.copytree(SOURCE / "tests" / "rules_pkg" / sub, q / sub)
-HANDLER = {"data": "data", "sync": "data", "emergency": "data", "period": "period", "eos": "eos", "configure": "configure",
+HANDLER = {"data": "data", "sync": "data", "sync_timeout": "data", "emergency": "data", "period": "period", "eos": "eos", "configure": "configure",
            "activate": "activate", "deactivate": "deactivate", "cleanup": "cleanup", "read": "period", "safe_stop": "safe_stop",
            "tick": "bt_tick", "start": "bt_start", "running": "bt_running", "halted": "bt_halted"}
 read_blocks = 0
@@ -228,8 +273,26 @@ for f in sorted(q.glob("*/*.cpp")) + sorted(q.glob("*/*.hpp")):
                          else {o["name"] for o in spec.get("outputs", [])} if h["kind"] == "read" else set(h.get("emits", [])))
                 check(emits == set(mh["emits"]), f"{name}.{h['method']}: emits")
                 check((h["kind"] == "emergency") == mh["emergency"], f"{name}.{h['method']}: emergency")
+                # A use's optional (a latest input's; the manifest calls an inout port optional too), MAX_WAIT on its
+                # first trigger port, SYNC_TIMEOUT, catchup (block editor plan 1.4b)
+                latest = {i["name"] for i in spec.get("inputs", []) if i.get("role") == "latest"}
+                check({u["port"]: u.get("optional", False) for u in h.get("uses", []) if u["port"] in latest} ==
+                      {u["port"]: u["optional"] for u in mh["uses"] if u["port"] in latest}, f"{name}.{h['method']}: optional {h.get('uses')} / {mh['uses']}")
+                if "max_wait" in h:
+                    first = next(x for x in b["inputs"] if x["name"] == h["triggers"][0])
+                    check(h["max_wait"] == first["max_wait_ns"], f"{name}.{h['method']}: max_wait {h['max_wait']} / {first['max_wait_ns']}")
+                check(h.get("timeout") == mh["sync_timeout_ns"], f"{name}.{h['method']}: sync_timeout")
+                if h["kind"] == "period":
+                    check(h.get("catchup", False) == mh["period"]["catchup"], f"{name}.{h['method']}: catchup")
             # A class whose trigger inputs are in INPUTS has operator() too, which the spec does not list (spec §1.1)
             check(len(spec["handlers"]) == len([x for x in b["handlers"] if x["name"] != "operator()"]), f"{name}: as many handlers as the manifest")
+        # A function's or operator()'s one handler: its latest inputs' optional (fw_spec 1.1), its period's catchup
+        one = next((x for x in b["handlers"] if x["name"] in (name, "operator()")), None)
+        if one is not None:
+            latest = {i["name"]: i.get("optional", False) for i in spec.get("inputs", []) if i.get("role") == "latest"}
+            check(latest == {u["port"]: u["optional"] for u in one["uses"] if u["port"] in latest}, f"{name}: the inputs' optional {latest} / {one['uses']}")
+            if "period" in spec:
+                check(spec["period"].get("catchup", False) == one["period"]["catchup"], f"{name}: the period's catchup")
 check(read_blocks >= 10, f"rules_pkg: {read_blocks} blocks read and compared")
 
 # ---- What is read, what is not and why; what is not a registration ----

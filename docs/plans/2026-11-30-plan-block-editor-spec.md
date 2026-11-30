@@ -2,6 +2,8 @@
 
 > 狀態：2026-11-30 定案。使用者確認了 §7 的全部 13 點，凍結為 `fw_spec` 1.0（BE2），之後的變更照 BE2 升版本。本文件是 [block 編輯器計畫](2026-11-30-plan-block-editor.md) 第一階段 1.1 的產出。
 >
+> 1.1（2026-11-30，計畫 1.4b，使用者確認）：輸入加上 `optional`（§1.2）。版本紀錄見 §8。
+>
 > 依據：
 > - `fw/include/fw/` 的註冊巨集與關鍵字（`FW_IS_*`）；
 > - `fw/docs/reference/macros.md`、`ports.md`，以及 concepts 各頁；
@@ -17,12 +19,12 @@
 ### 0.1 外層
 
 ```json
-{ "fw_spec": "1.0", "kind": "algorithm", "name": "Ekf", "file": "algorithms/Ekf/Ekf.cpp" }
+{ "fw_spec": "1.1", "kind": "algorithm", "name": "Ekf", "file": "algorithms/Ekf/Ekf.cpp" }
 ```
 
 | 欄位 | 意義 |
 |---|---|
-| `fw_spec` | 版本，寫成「主.次」（BE2、BE11） |
+| `fw_spec` | 版本，寫成「主.次」（BE2、BE11）。讀的時候接受任何 1.x |
 | `kind` | 種類，見 §1.1 與 §2 |
 | `name` | block：註冊名稱，也就是函式或 class 的名稱。struct：C++ 名稱，不含 namespace |
 | `namespace` | 只有 struct 有。block 照現在 scaffold 的寫法放在匿名 namespace |
@@ -114,6 +116,7 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 | `init` | `INIT(v)` | 只用於 latest |
 | `coalesce` | `COALESCE` | 只用於 fs plugin 的 trigger |
 | `watchdog` | `WATCHDOG("埠", t)` | 只用於致動者的命令埠 |
+| `optional` | 參數寫成 `fw::Optional<const T&>`（1.1） | 只用於 latest，而且只用於只有一個處理函式的 block：function 形式與 `operator()`。有 handler 的 class 改寫在 handler 的 `uses[].optional` |
 
 觸發埠也列在 `inputs` 裡，handler 用名稱指到它（§7 第 1 點）。產生註冊時由 fw 決定每個埠放在哪裡：
 
@@ -174,6 +177,22 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 - **fs plugin** 的回呼，第一個參數都是 `fw::PluginContext&`，而且不接受 `USES`、`EMITS`。
 - **handler 用到呼叫埠時**，產生的簽名第一個參數是 `fw::Context&`（§7 第 9 點）。
 - **function 形式**沒有 `handlers`。它唯一的函式參數依序是 `[fw::Context&]` → inputs → resources → outputs。觸發它的來源只能有一個：一個 trigger 輸入、一組 sync 輸入，或者 `period`。
+
+照 spec 寫出 handler 的規則（計畫 1.4b 實作時補上，2026-11-30）：
+- **沒寫的就是沒有**：handler 沒寫 `uses`、`emits`，就是不用、不送。§1.7 的例子就是這樣寫的；`fw spec check` 輸出的 spec 也省略空的清單，所以送回 fw 時意思不變。
+- **fw 補上的**：
+  - 沒寫 `method` 時用 fw 的名稱：`on_<觸發埠>`、`on_synced`、`on_sync_timeout`、`on_period`、`on_eos`、`on_configure` 等；device 是 `write_<埠>`、`read`、`open`（configure）、`close`（cleanup）；致動者是 `safe_stop`；BT 是 `tick`、`start`、`running`、`halted`。
+  - sync 與 sync_timeout 的 `triggers` 就是 sync 那一組，可以不寫；寫了就要照輸入的順序。
+  - 某個觸發來源（trigger 輸入、sync 那一組、period）沒有 handler 時，fw 寫上自己的：用到全部 latest 與資源、送出全部輸出（1.2 起旗標的寫法）。致動者的 `SAFE_STOP`、device 的 `read` 與寫入、BT 的 `tick` 或 `start`、`running`、`halted` 也一樣。
+  - device 的 `open`、`close` 只在 spec 完全沒寫 `handlers` 時補上。
+  - `SAFE_STOP` 與 `ON_HALTED` 用到的 latest 輸入一定是 `fw::Optional`：沒寫 `optional` 時 fw 補上，寫 `false` 是錯誤。
+- **順序由 fw 決定**，和 spec 裡的順序無關：
+  - algorithm：data（照觸發埠在 inputs 的順序）、sync、sync_timeout、period、emergency、safe_stop、eos，然後生命週期（configure、activate、deactivate、cleanup）；
+  - device：read、data、生命週期；
+  - BT：tick 或 start、running、halted，然後生命週期。
+- **form**：spec 有 `handlers` 而沒寫 `form` 時，form 是 class；寫明 `function` 則是錯誤。
+- **`operator()`**（§1.1）：`form` 寫明 `class`、只有一個觸發來源、而且沒有 data、sync、sync_timeout、period、emergency handler 時，處理函式是 `operator()`。致動者只有一個命令時也可以這樣寫。沒寫 `form` 而被規則迫成 class 的，照上面補上 fw 的 handler。
+- **生命週期回呼**：algorithm、致動者、device、BT leaf 都可以有（register.hpp 接受）。致動者沒有 `eos`。生命週期回呼不能用 BT 的 inout 埠。
 
 ### 1.6 block 層級的其他欄位
 
@@ -393,7 +412,7 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
     "actuator": false,
     "form": { "value": "class", "forced_by": "two trigger inputs" },
     "signatures": { "on_imu": "void on_imu(const sensor_msgs::msg::Imu& imu, const ekf_nav::EkfParams& params)" },
-    "matrix": { "on_imu": { "params": ["uses"], "state": [] } },
+    "matrix": { "on_imu": { "imu": ["trigger"], "odom": [], "params": ["uses", "optional"], "state": ["emits"] } },
     "writes": ["algorithms/Ekf/Ekf.cpp"],
     "build": ["CMakeLists.txt: find_package(sensor_msgs REQUIRED)"]
   }
@@ -401,7 +420,11 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 ```
 
 - `severity` 有三種：`error`、`warning`、`note`。BE12 的「型別不認得」屬於 `warning`。
+- `signatures` 是 fw 寫出的每個函式與成員函式，與寫進檔案的文字相同。
 - `matrix` 是每個 handler 對每個埠「可以勾的格」。編輯器照它畫，自己不判斷（BE6）。
+  - 每格是這幾個字的清單：`trigger`（它自己的觸發埠）、`uses`、`optional`（latest 輸入可以寫成 `fw::Optional`）、`emits`。
+  - 不能勾的格是空清單：別的 handler 的觸發埠；不送東西的 handler（緊急停止、`SAFE_STOP`、device 的 read 與 data、生命週期）的輸出；生命週期的 inout 埠。
+  - 計畫 1.4b 先寫 handler 的格，呼叫埠與服務埠在 1.4c 加上。
 
 ### 3.4 `fw spec show <檔案>[#<名稱>] --json [--stdin-files]`
 
@@ -452,6 +475,10 @@ fs plugin 的生命週期回呼（`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVAT
 | handler：tick、start、running、halted | bt_tick、bt_start、bt_running、bt_halted |
 | handler：file_changed | block 的 `watches_file`（BE13 新增） |
 | function 形式與 `operator()` | 隱含的那一個 handler：名稱是 block 名稱或 `operator()`，USES 全部 latest 與資源，EMITS 全部輸出 |
+| `inputs[].optional`（function 形式與 `operator()`，1.1） | 隱含的那一個 handler 的 `uses[].optional` |
+| handler 的 `uses[].optional` | 同名 handler 的 `uses[].optional`（只比 latest 輸入；manifest 把 inout 埠也記成 optional） |
+| `period.catchup`、period handler 的 `catchup` | handler 的 `period.catchup` |
+| sync handler 的 `max_wait` | sync 那一組第一個埠的 `inputs[].max_wait_ns` |
 | `options`、`prefix`、`one_instance` | 同名 |
 | `ros_service_in.srv` | `calls[0]`，並且 `service_error_reply: true` |
 | `kind` | kind 與 `bt_kind` |
@@ -482,6 +509,11 @@ fs plugin 的生命週期回呼（`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVAT
   - 輸入只能是 latest 或 inout；
   - condition 不寫東西：沒有輸出，資源只能讀；
   - 不能用保留字當埠名。
+- **handler**（計畫 1.4b）：
+  - 每種 block 能有的 handler 種類（§1.1、§1.5）；每種至多一個，data 每個觸發埠一個；
+  - `uses` 只能是 latest 輸入、BT 的 inout、資源；`emits` 只能是輸出，而且不送東西的 handler 不能有；
+  - handler 的 `max_wait` 只用於 algorithm 的 data、sync handler，不能和觸發埠上的 `max_wait` 同時寫；
+  - method 不能重複；有 handler 的 class，每個資源也要有 handler 用到。
 - **選項之間**：
   - `FW_REENTRANT` 只用於只有一個處理函式的 block；
   - `SYNC_EXACT` 與 `SYNC_SLOP` 互斥；
@@ -555,3 +587,10 @@ fs plugin 的生命週期回呼（`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVAT
 
     `fw_add_blocks()` 只收 `drivers/`、`algorithms/`、`devices/`、`types/`、`params/`、`filesystem/plugins/` 這幾個資料夾。
 13. 指令名稱：`fw spec schema | list | check | show | apply`，以及 `fw scaffold --spec`（BE4）。
+
+## 8. 版本紀錄
+
+| 版本 | 日期 | 變更 |
+|---|---|---|
+| 1.0 | 2026-11-30 | 凍結（§7） |
+| 1.1 | 2026-11-30 | 輸入加上 `optional`（§1.2）：function 形式與 `operator()` 的 latest 輸入寫成 `fw::Optional<const T&>`。計畫 1.4b 讀 ekf_nav 的 SpeedPid 時發現 1.0 寫不出來，使用者確認後加上。新增選填欄位，照 BE2 升次版本 |

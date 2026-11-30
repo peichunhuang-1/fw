@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fw spec and fw scaffold --spec (block editor plan 1.2; fw_spec 1.0, docs/plans/2026-11-30-plan-block-editor-spec.md).
+"""fw spec and fw scaffold --spec (block editor plan 1.2, 1.4; fw_spec 1.1, docs/plans/2026-11-30-plan-block-editor-spec.md).
   check_fw_spec.py <fw> <scratch dir>
 - fw spec schema: the JSON Schema has every object, and a key's kinds and whether it is written;
 - a spec is read strictly (BE2): a key not in the schema, of another kind, or not written yet is an error at its path;
@@ -66,7 +66,7 @@ T = lambda i: {"id": i}  # noqa: E731
 r = run("spec", "schema", "--json")
 check(r.returncode == 0, "fw spec schema --json runs")
 schema = json.loads(r.stdout)
-check(schema["$schema"].endswith("2020-12/schema") and schema["x-fw-version"] == "1.0", "a JSON Schema of fw_spec 1.0")
+check(schema["$schema"].endswith("2020-12/schema") and schema["x-fw-version"] == "1.1", "a JSON Schema of fw_spec 1.1")
 for o in ("spec", "type", "cpp", "input", "output", "resource", "call", "serve", "handler", "use", "period", "options", "queue",
           "hints", "field", "group", "view", "constant", "duration", "value", "field_type"):
     check(o in schema["$defs"], f"the schema has {o}")
@@ -79,6 +79,10 @@ check(schema["$defs"]["spec"]["required"] == ["fw_spec", "kind", "name"], "a spe
 check(schema["$defs"]["input"]["properties"]["coalesce"]["x-fw-written"] is False, "COALESCE is not written yet")
 check(schema["$defs"]["input"]["properties"]["queue"]["x-fw-written"] is True, "QUEUE is written (1.4)")
 check(schema["$defs"]["input"]["properties"]["watchdog"]["x-fw-written"] is True, "WATCHDOG is written")
+check(schema["$defs"]["input"]["properties"]["optional"]["x-fw-written"] is True, "an input's optional is written (1.1)")
+check(all(schema["$defs"]["handler"]["properties"][k]["x-fw-written"] for k in ("catchup", "timeout", "max_wait")) and
+      schema["$defs"]["use"]["properties"]["optional"]["x-fw-written"], "a handler's catchup, timeout, max_wait and a use's optional are written (1.4b)")
+check(schema["$defs"]["handler"]["properties"]["call"]["x-fw-written"] is False, "a reply handler's call is not written yet (1.4c)")
 text = run("spec", "schema").stdout
 for kind in schema["x-fw-kinds"]:
     check(f"  {kind}" in text, f"fw spec schema lists {kind}")
@@ -116,10 +120,18 @@ cases = [
     (spec("algorithm", "X", outputs=[{"name": "o", "stream": 0}]), "/outputs/0/stream", "one or more"),
     (spec("algorithm", "X", period={"period": 0}), "/period/period", "a duration in ns above 0"),
     (spec("algorithm", "X", period={"period": "1s"}), "/period/period", "a duration in ns above 0"),
-    (spec("algorithm", "X", handlers=[{"kind": "data", "triggers": ["a"]}]), "/handlers/0", "a data handler other than one fw writes"),
     (spec("algorithm", "X", inputs=[{"name": "e"}], handlers=[{"kind": "emergency", "triggers": ["f"]}]), "/handlers/0/triggers/0", "'f' is not an input"),
-    (spec("algorithm", "X", inputs=[{"name": "cmd"}, {"name": "e"}], outputs=[{"name": "o", "device": True}],
-          handlers=[{"kind": "emergency", "triggers": ["e"], "method": "stop"}]), "/handlers/0", "fw writes on_e on e"),
+    # A handler as given (block editor plan 1.4b)
+    (spec("algorithm", "X", handlers=[{"kind": "bogus"}]), "/handlers/0/kind", "unknown handler kind 'bogus'"),
+    (spec("algorithm", "X", handlers=[{"kind": "data", "triggers": ["a"], "method": "9x"}]), "/handlers/0/method", "cannot be a method's name"),
+    (spec("algorithm", "X", handlers=[{"kind": "data"}]), "/handlers/0", "a data handler names its trigger input"),
+    (spec("algorithm", "X", handlers=[{"kind": "period"}]), "/handlers/0", "a period handler gives its period"),
+    (spec("algorithm", "X", handlers=[{"kind": "data", "triggers": ["a"], "catchup": True}]), "/handlers/0/catchup", "only a period handler has catchup"),
+    (spec("algorithm", "X", handlers=[{"kind": "period", "period": 1000, "timeout": 1000}]), "/handlers/0/timeout", "only a sync_timeout handler has a timeout"),
+    (spec("algorithm", "X", handlers=[{"kind": "sync_timeout"}]), "/handlers/0", "gives its timeout"),
+    (spec("algorithm", "X", handlers=[{"kind": "period", "period": 1000, "max_wait": 1000}]), "/handlers/0/max_wait", "MAX_WAIT is a data or sync handler's"),
+    (spec("algorithm", "X", handlers=[{"kind": "eos", "uses": [{"port": "p", "optional": 1}]}]), "/handlers/0/uses/0/optional", "expected true or false"),
+    (spec("bt_action", "X", inputs=[{"name": "i", "role": "inout", "optional": True}]), "/inputs/0/optional", "an inout port is fw::InOut"),
     (spec("params", "P", fields=[{"name": "x", "type": "int64"}]), "/fields/0/type", "a int64 field is not written by this fw yet"),
     (spec("params", "P", fields=[{"name": "x", "type": "float64", "default": "0.5"}]), "/fields/0/default", "a float64's value is a number"),
     (spec("params", "P", fields=[{"name": "x", "type": "int32", "default": 1.5}]), "/fields/0/default", "a whole number"),
@@ -182,6 +194,65 @@ rules = [
      "/resources/0/access", "read_write is for fw::File"),
     (spec("algorithm", "X", inputs=[{"name": "a"}], resources=[{"name": "f", "type": {"id": "fw/File"}, "access": "write"}]),
      "/resources/0/access", "a fw::File is read or read_write"),
+    # Handlers as given (block editor plan 1.4b; register.hpp, device.hpp): each where the registration takes it
+    (spec("algorithm", "X", form="function", inputs=[{"name": "a"}], handlers=[{"kind": "eos"}]), "/handlers", "a function has no handlers"),
+    (spec("algorithm", "X", inputs=[{"name": "b"}], handlers=[{"kind": "data", "triggers": ["a"]}]), "/handlers/0/triggers/0", "'a' is not an input"),
+    (spec("device", "X", inputs=[{"name": "cmd"}], handlers=[{"kind": "tick"}]), "/handlers/0/kind", "a device has no tick handler"),
+    (spec("algorithm", "X", inputs=[{"name": "cmd"}], outputs=[{"name": "o", "device": True}], handlers=[{"kind": "eos"}]),
+     "/handlers/0/kind", "it has no eos handler"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], handlers=[{"kind": "reply"}]), "/handlers/0/kind", "from block editor plan 1.4c on"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], handlers=[{"kind": "eos"}, {"kind": "eos"}]), "/handlers/1", "a block has one eos handler"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}, {"name": "b"}], handlers=[{"kind": "data", "triggers": ["a"]}, {"kind": "data", "triggers": ["a"], "method": "x"}]),
+     "/handlers/1/triggers/0", "'a' has a data handler already"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}, {"name": "p", "role": "latest"}], handlers=[{"kind": "data", "triggers": ["p"]}]),
+     "/handlers/0/triggers/0", "'p' is latest: a data handler's trigger is a trigger input"),
+    (spec("algorithm", "X", inputs=[{"name": "cmd"}, {"name": "e"}], outputs=[{"name": "o", "device": True}],
+          handlers=[{"kind": "emergency", "triggers": ["e"]}, {"kind": "data", "triggers": ["e"]}]), "/handlers/1/triggers/0", "'e' is the emergency's input"),
+    (spec("algorithm", "X", inputs=[{"name": "s1", "role": "sync"}, {"name": "s2", "role": "sync"}], handlers=[{"kind": "sync", "triggers": ["s2", "s1"]}]),
+     "/handlers/0/triggers", "in their order: s1, s2"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], handlers=[{"kind": "sync_timeout", "timeout": 1000}]), "/handlers/0", "there is no sync input"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], handlers=[{"kind": "eos", "triggers": ["a"]}]), "/handlers/0/triggers", "only a data, sync"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}, {"name": "b"}], handlers=[{"kind": "data", "triggers": ["a"], "uses": [{"port": "b"}]}]),
+     "/handlers/0/uses/0/port", "'b' is trigger: a handler uses latest inputs and resources"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], outputs=[{"name": "o"}], handlers=[{"kind": "eos", "uses": [{"port": "o"}]}]),
+     "/handlers/0/uses/0/port", "'o' is an output: a handler emits it"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], handlers=[{"kind": "eos", "uses": [{"port": "z"}]}]), "/handlers/0/uses/0/port", "'z' is not a port"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}, {"name": "p", "role": "latest"}], handlers=[{"kind": "eos", "uses": [{"port": "p"}, {"port": "p"}]}]),
+     "/handlers/0/uses/1/port", "'p' is used twice"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], resources=[{"name": "m", "access": "read"}],
+          handlers=[{"kind": "eos", "uses": [{"port": "m", "optional": True}]}]), "/handlers/0/uses/0/optional", "optional is a latest input's"),
+    (spec("algorithm", "X", inputs=[{"name": "cmd"}, {"name": "hw", "role": "latest"}], outputs=[{"name": "o", "device": True}],
+          handlers=[{"kind": "safe_stop", "uses": [{"port": "hw", "optional": False}]}]), "/handlers/0/uses/0/optional", "SAFE_STOP may come before any command"),
+    (spec("bt_stateful", "X", inputs=[{"name": "a"}], handlers=[{"kind": "halted", "uses": [{"port": "a", "optional": False}]}]),
+     "/handlers/0/uses/0/optional", "ON_HALTED is called whether"),
+    (spec("bt_action", "X", form="class", inputs=[{"name": "i", "role": "inout"}], handlers=[{"kind": "configure", "uses": [{"port": "i"}]}]),
+     "/handlers/0/uses/0/port", "a lifecycle handler cannot use an inout port"),
+    (spec("algorithm", "X", inputs=[{"name": "cmd"}, {"name": "e"}], outputs=[{"name": "o", "device": True}],
+          handlers=[{"kind": "emergency", "triggers": ["e"], "emits": ["o"]}]), "/handlers/0/emits", "an emergency handler returns whether to stop"),
+    (spec("algorithm", "X", inputs=[{"name": "cmd"}], outputs=[{"name": "o", "device": True}], handlers=[{"kind": "safe_stop", "emits": ["o"]}]),
+     "/handlers/0/emits", "SAFE_STOP sends the outputs that write a device"),
+    (spec("device", "X", outputs=[{"name": "s"}], handlers=[{"kind": "read", "emits": ["s"]}]), "/handlers/0/emits", "a device's read sends every output"),
+    (spec("device", "X", inputs=[{"name": "cmd"}], outputs=[{"name": "s"}], handlers=[{"kind": "data", "triggers": ["cmd"], "emits": ["s"]}]),
+     "/handlers/0/emits", "a device's data handler writes the hardware"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], outputs=[{"name": "o"}], handlers=[{"kind": "activate", "emits": ["o"]}]),
+     "/handlers/0/emits", "a lifecycle handler sends nothing"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], handlers=[{"kind": "eos", "emits": ["z"]}]), "/handlers/0/emits/0", "'z' is not an output"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], outputs=[{"name": "o"}], handlers=[{"kind": "eos", "emits": ["o", "o"]}]), "/handlers/0/emits/1", "'o' is emitted twice"),
+    (spec("device", "X", inputs=[{"name": "cmd"}], handlers=[{"kind": "data", "triggers": ["cmd"], "max_wait": 1000}]), "/handlers/0/max_wait", "MAX_WAIT is an algorithm's"),
+    (spec("algorithm", "X", form="class", inputs=[{"name": "a", "role": "trigger", "max_wait": 1000}], handlers=[{"kind": "data", "triggers": ["a"], "max_wait": 2000}]),
+     "/handlers/0/max_wait", "max_wait is given twice: on the input 'a' and on its handler"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}, {"name": "b"}], handlers=[{"kind": "data", "triggers": ["a"], "method": "on_b"}]),
+     "/handlers/0/method", "'on_b' is the method of another handler"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}, {"name": "p", "role": "latest"}], handlers=[{"kind": "data", "triggers": ["a"]}]),
+     "/inputs/1", "'p' is used by no handler"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], outputs=[{"name": "o"}], handlers=[{"kind": "data", "triggers": ["a"]}]), "/outputs/0", "'o' is sent by no handler"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}], resources=[{"name": "m", "access": "read"}], handlers=[{"kind": "data", "triggers": ["a"]}]),
+     "/resources/0", "'m' is used by no handler"),
+    (spec("device", "X", inputs=[{"name": "p", "role": "latest"}, {"name": "cmd"}], handlers=[{"kind": "data", "triggers": ["cmd"]}]),
+     "/inputs/0", "'p' is used by no handler"),
+    (spec("algorithm", "X", inputs=[{"name": "a"}, {"name": "p", "role": "latest", "optional": True}], handlers=[{"kind": "data", "triggers": ["a"], "uses": [{"port": "p"}]}]),
+     "/inputs/1/optional", "an input's optional is the one handler's of a function or of operator()"),
+    (spec("algorithm", "X", inputs=[{"name": "a", "optional": True}]), "/inputs/0/optional", "and 'a' is trigger"),
 ]
 for text, path, why in rules:
     got_path, got = problem(text, p)
@@ -208,6 +279,34 @@ check(out["spec"]["inputs"][0]["watchdog"] == 200000000, f"a watchdog in ns: {ou
 code, out = checked(spec("params", "Gains", fields=[{"name": "k", "type": "float64", "default": 3}]), p)
 check(out["spec"]["fields"] == [{"name": "k", "type": "float64", "default": 3.0}] and out["spec"]["namespace"] == "proj",
       f"a params spec as fw reads it: {out['spec']}")
+# Handlers as given (block editor plan 1.4b): what a handler leaves out is none; fw's own for each start source none takes
+code, out = checked(spec("algorithm", "Hand", inputs=[{"name": "a", "type": T("fw/float64")}, {"name": "b", "type": T("fw/float64")},
+                                                     {"name": "p", "type": T("fw/int32"), "role": "latest"}],
+                         outputs=[{"name": "o", "type": T("fw/float64")}],
+                         handlers=[{"kind": "data", "triggers": ["a"], "method": "take", "uses": [{"port": "p", "optional": True}], "max_wait": "unbounded"},
+                                   {"kind": "activate"}]), p)
+hs = {h["method"]: h for h in out["spec"]["handlers"]} if out["spec"] else {}
+check(code == 0 and list(hs) == ["take", "on_b", "on_activate"] and out["derived"]["form"]["forced_by"] == "it has handlers (spec §1.5)",
+      f"given handlers in fw's order, and fw's own for b: {out}")
+check(hs.get("take") == {"kind": "data", "method": "take", "triggers": ["a"], "uses": [{"port": "p", "optional": True}], "max_wait": "unbounded"},
+      f"a handler as given, emits none: {hs.get('take')}")
+check(hs.get("on_b", {}).get("uses") == [{"port": "p"}] and hs.get("on_b", {}).get("emits") == ["o"], f"fw's handler for b uses and sends all: {hs.get('on_b')}")
+# What fw derives for the editor (spec §3.3): each signature as written, and the matrix's cells that may be ticked
+check(out["derived"]["signatures"].get("take") == "void take(const double& a, fw::Optional<const std::int32_t&> p)",
+      f"the signature fw writes: {out['derived']['signatures']}")
+check(out["derived"]["matrix"].get("take") == {"a": ["trigger"], "b": [], "p": ["uses", "optional"], "o": ["emits"]} and
+      out["derived"]["matrix"].get("on_activate") == {"a": [], "b": [], "p": ["uses", "optional"], "o": []},
+      f"the handler matrix: a data handler sends, a lifecycle one does not: {out['derived']['matrix']}")
+code, out = checked(spec("algorithm", "Op", form="class", inputs=[{"name": "a", "type": T("fw/float64")}, {"name": "p", "type": T("fw/int32"), "role": "latest", "optional": True}],
+                         handlers=[{"kind": "activate"}]), p)
+check(code == 0 and [h["kind"] for h in out["spec"]["handlers"]] == ["activate"] and out["spec"]["inputs"][1].get("optional") is True,
+      f"a class with one start source and no handler for it is operator() (spec §1.1): {out}")
+code, out = checked(spec("device", "DevH", inputs=[{"name": "params", "type": T("fw/int32"), "role": "latest"}, {"name": "cmd", "type": T("fw/float64")}],
+                         outputs=[{"name": "s", "type": T("fw/float64")}], handlers=[{"kind": "read", "uses": [{"port": "params"}]}]), p)
+check(code == 0 and [(h["kind"], h["method"]) for h in out["spec"]["handlers"]] == [("read", "read"), ("data", "write_cmd")],
+      f"a device given handlers: fw writes its write, not open and close: {out}")
+check(out["derived"]["matrix"].get("read") == {"params": ["uses", "optional"], "cmd": [], "s": []} and
+      out["derived"]["signatures"].get("write_cmd") == "void write_cmd(const double& cmd)", f"a device's read sends with ctx.emit: {out['derived']}")
 r = run("spec", "check", cwd=p, stdin=spec("algorithm", "Q", inputs=[{"name": "a"}]))
 check(r.returncode == 0 and "it writes algorithms/Q/Q.cpp" in r.stdout, f"fw spec check without --json: {r.stdout}{r.stderr}")
 r = run("spec", "check", cwd=p, stdin=spec("algorithm", "Q", bad=1))
@@ -236,7 +335,7 @@ pairs = [
                                         {"name": "hw", "type": T("fw/int32"), "role": "latest"},
                                         {"name": "estop", "type": T("fw/bool")}],
           outputs=[{"name": "out", "type": T("fw/float64"), "device": True}, {"name": "log", "type": T("fw/string")}],
-          handlers=[{"kind": "emergency", "method": "on_estop", "triggers": ["estop"]}])),
+          handlers=[{"kind": "emergency", "method": "on_estop", "triggers": ["estop"], "uses": [{"port": "hw"}]}])),
     (["Bus", "--kind", "device", "--input", "params=fw/int32:latest", "--input", "cmd=fw/float64", "--output", "s=sensor_msgs/msg/JointState",
       "--period", "10ms"],
      spec("device", "Bus", inputs=[{"name": "params", "type": T("fw/int32"), "role": "latest"}, {"name": "cmd", "type": T("fw/float64")}],

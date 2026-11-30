@@ -1,4 +1,4 @@
-// fw_spec 1.0 (block editor plan, docs/plans/2026-11-30-plan-block-editor-spec.md): what fw scaffold makes, read
+// fw_spec 1.1 (block editor plan, docs/plans/2026-11-30-plan-block-editor-spec.md): what fw scaffold makes, read
 // from its flags or from a spec into one request, which one generator writes from (BE4). What this fw cannot write
 // yet is refused when the spec is read, never dropped (BE2).
 #pragma once
@@ -18,6 +18,8 @@ struct ScaffoldPort {
     // expression, fw::unbounded or C++), INIT(v) (C++), STREAM(n), a read resource's NONBLOCKING
     std::string queue_depth, queue_policy, max_wait, init, stream;
     bool nonblocking = false;
+    // A latest input that the one handler of a function or of operator() takes as fw::Optional (fw_spec 1.1)
+    bool optional = false;
 };
 // A port with no options (an aggregate's missing members would be a -Wextra warning)
 inline ScaffoldPort scaffold_port(std::string name, std::string type, std::string role, std::string path) {
@@ -42,14 +44,26 @@ struct ViewPort {
     std::string watchdog;  // a command's WATCHDOG: a std::chrono expression, or C++ as written
     // Its options (1.4), as on ScaffoldPort
     std::string queue_depth, queue_policy, max_wait, init, stream;
-    bool nonblocking = false;
+    bool nonblocking = false, optional = false;
+};
+// A port a handler uses: a latest input (optional: its parameter is fw::Optional<const T&>), an inout port, a resource
+struct ViewUse {
+    std::string port;
+    bool optional = false;
+    bool has_optional = false;  // a spec's: it says optional
+    std::string path;
 };
 struct ViewHandler {
     std::string kind, method;
-    std::vector<std::string> triggers, uses, emits;
-    std::string period;  // a period handler's: a std::chrono expression, or C++ as written
-    // A spec's handler: what it says, which must be what fw writes (what it leaves out, fw writes as it does)
-    bool has_method = false, has_triggers = false, has_uses = false, has_emits = false, has_period = false;
+    std::vector<std::string> triggers, emits;
+    std::vector<ViewUse> uses;
+    std::string period;    // a period handler's: a std::chrono expression, or C++ as written
+    bool catchup = false;  // a period handler's catchup: a missed period is run, not skipped
+    std::string timeout;   // a sync_timeout handler's SYNC_TIMEOUT(t, ...)
+    std::string max_wait;  // a data or sync handler's MAX_WAIT(t): a std::chrono expression, fw::unbounded or C++
+    // A spec's handler (block editor plan 1.4b): what it leaves out is none, but a method it does not name is fw's,
+    // and a sync handler's triggers are the sync group
+    bool has_method = false, has_triggers = false;
     std::string path;
 };
 struct ViewField {
@@ -62,6 +76,7 @@ struct SpecView {
     std::vector<ViewPort> inputs, outputs, resources;
     std::vector<ViewHandler> handlers;
     std::string period, loop_period;  // std::chrono expressions, or C++ as written
+    bool period_catchup = false;
     ViewType params, wire;
     std::vector<ViewField> fields;
 };
@@ -73,14 +88,18 @@ struct BlockRequest {
     std::string period_arg;   // --period as given (100ms); empty: none
     std::string period_cpp;   // a spec's period (or a driver's hints.loop_period) as a std::chrono expression
     std::string period_path;
+    bool period_catchup = false;  // a spec's PERIOD(t, catchup), or its period handler's
     std::vector<ScaffoldPort> inputs, outputs, resources, inouts, emergencies;
     std::vector<std::array<std::string, 3>> watchdogs;  // port; flags: the duration as given, a spec: its std::chrono
                                                         // expression; path
     bool as_class = false;    // --class, or a spec's form: class
     std::string form;         // a spec's form as written; empty when it was not given
     std::string file;         // a spec's file as written: it must be where fw writes it (spec §7.12)
-    std::vector<ViewHandler> handlers;  // a spec's handlers: each must be one fw writes (block editor plan 1.3)
+    // A spec's handlers as given; scaffold_block puts in their place the ones fw writes: these, and fw's own for each
+    // start source none of them takes (block editor plan 1.4b)
+    std::vector<ViewHandler> handlers;
     bool handlers_given = false;
+    bool call_operator = false;  // a class whose one handler is operator() (spec §1.1): set by scaffold_block
 };
 
 // A struct (params, type, hardware), from fw scaffold's flags or from a spec
@@ -106,6 +125,8 @@ struct SpecResult {
     std::vector<std::string> packages;  // the ROS packages it needs
     bool actuator = false;              // it writes a device (§4.7)
     std::string forced_by;              // why it is a class, when a rule makes it one
+    // Each function or member function fw writes: its name and its signature as written (block editor plan 1.4b)
+    std::vector<std::pair<std::string, std::string>> signatures;
 };
 
 // printf into a string
@@ -121,9 +142,11 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out);
 
 // spec.cpp
 std::string chrono_of_ns(long long ns);
-// The handlers fw writes for a block: one per trigger input, the sync group's, the period's, a device's read, write,
-// open and close, an actuator's emergency and SAFE_STOP, a BT leaf's tick or start / running / halted
+// The handlers fw writes for a block of its own: one per trigger input, the sync group's, the period's, a device's
+// read, write, open and close, an actuator's emergency and SAFE_STOP, a BT leaf's tick or start / running / halted
 std::vector<ViewHandler> derived_handlers(const BlockRequest& r, bool actuator, const std::string& period);
+// A handler's member function when a spec does not name it, as derived_handlers names it
+std::string handler_method(const std::string& block_kind, const ViewHandler& h);
 SpecView block_view(const BlockRequest& r, const SpecResult& out);
 SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::string& pkg);
 std::string spec_json(const SpecView& v);

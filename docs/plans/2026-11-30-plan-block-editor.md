@@ -398,3 +398,55 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
     - ctest `fw_spec_show` 在兩處故意改壞的程式上失敗過：漏寫 INIT，以及 QUEUE 的策略讀錯。
     - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
     - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。
+- 2026-11-30，1.4b 完成：照 spec 寫出 handler，產生與 show 一起做。規則寫在 spec 文件 §1.5 的補充。
+  - **handler 照 spec 寫**：
+    - method、triggers、uses（含 `optional`）、emits、`max_wait`、`catchup` 都照 spec 寫。
+    - 沒寫的 uses、emits 就是沒有；沒寫 method 時用 fw 的名稱。
+    - 沒有 handler 的觸發來源，fw 寫上自己的（1.2 起旗標的寫法）。device 的 open、close 只在 spec 完全沒寫 handlers 時補上。
+    - handler 的順序由 fw 決定，與 spec 裡的順序無關。
+  - **新增的子句與選項**：
+    - algorithm 的 `ON_EOS`、`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVATE`、`ON_CLEANUP`、`SYNC_TIMEOUT`；
+    - device、致動者、BT leaf 的生命週期回呼；
+    - `PERIOD` 與 `ON_PERIOD` 的 `catchup`；
+    - handler 的 `MAX_WAIT`。
+  - **`operator()`**（spec §1.1）：`form` 寫明 class、只有一個觸發來源、而且沒有為它寫 handler 時，寫成 `operator()`，致動者也可以。1.3 在這種情況會生出 `on_<埠>`，與 spec §1.1 不合，這次改正。
+  - **fw_spec 1.1**（使用者確認）：輸入加上 `optional`，給 function 形式與 `operator()` 的 latest 輸入用。原因是 ekf_nav 的 SpeedPid 以 `fw::Optional` 接 `target`，1.0 寫不出來。
+  - **`fw spec check` 的 derived**：
+    - 加上 `signatures`，即寫進檔案的每個函式簽名；
+    - 加上 `matrix`，即每個 handler 對每個埠可以勾的格。1.2 的紀錄說這兩項和 handler 一起做。
+  - **show**：
+    - 讀 handler 的宣告，判斷 latest 輸入是不是 `fw::Optional`。
+    - 找不到宣告，或宣告有兩種寫法（overload）時，說明讀不懂的原因。
+    - `CALLS`、`SERVES`、`OPTIONS` 標為 1.4c 才讀。
+  - **規則**（照 register.hpp、device.hpp）：
+    - 每種 block 能有的 handler 種類；每種至多一個，data 每個觸發埠一個；
+    - uses 只能是 latest 輸入、BT 的 inout、資源；optional 只用於 latest；生命週期回呼不能用 inout；
+    - `SAFE_STOP` 與 `ON_HALTED` 的 latest 一定是 Optional：沒寫時 fw 補上，寫 false 是錯誤；
+    - 不送東西的 handler 不能 emits：緊急停止、`SAFE_STOP`、device 的 read 與 data、生命週期；
+    - handler 的 `max_wait` 只用於 algorithm 的 data、sync handler，不能和埠上的同時寫；
+    - method 不能重複；每個 latest 輸入、資源都要有 handler 用到，每個輸出都要有 handler 送出；
+    - spec 有 handlers 而沒寫 form 時，form 是 class；寫明 function 則是錯誤。
+  - **驗證**：
+    - 標準答案 2 增加 11 個 spec，涵蓋上述每一項。
+      - 每個寫出的檔都實際編譯過。
+      - check 給的每個簽名都在寫出的檔裡。
+    - 標準答案 3 增加比對：
+      - uses 的 optional、handler 的 `MAX_WAIT`、`SYNC_TIMEOUT`、`catchup`；
+      - function 與 `operator()` 輸入的 optional。
+      - tests/rules_pkg 的 JointDevice 的 read 以 `fw::Optional` 接 params，這次也比對到了。
+    - ekf_nav 重新建置後對照：
+      - 21 個 block 相符，0 個問題。
+      - SpeedPid 的 `target`（1.1）與 GpsLocal 的 `saved` 都讀成 Optional，和 manifest 一致。
+      - Ekf 現在只剩 `SERVES`（1.4c）讀不懂。
+    - `fw_spec`：
+      - 增加 46 條 handler 規則與讀取的案例，以及 handler 照寫、`operator()`、device、簽名、矩陣的正向案例。
+      - 1.3 有兩條預期依新語意更新。
+      - Motors 的「旗標與 spec 相同」補上 uses。
+    - 故意改壞五處，測試都失敗：
+      - `SYNC_TIMEOUT` 的埠沒寫成 Optional：編譯檢查抓到；
+      - optional 從錯的參數位置讀；
+      - catchup 沒寫；
+      - 簽名與寫出的不同；
+      - device 的 read 被當成可以送出。
+    - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
+    - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。
