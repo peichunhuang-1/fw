@@ -18,8 +18,9 @@ import { buildProject, offerBuild, waitFor } from "./block_ui";
 import type { BuildSteps } from "./block_ui";
 import { askNewBlock, askNewStruct, periodProblem, readTypes, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind } from "./new_block";
-import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setHardwareMap, setTargets, setTap, setRobot, replaceRobot, setInstance, tapsOf } from "./graph_edits";
+import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setHardwareMap, setTargets, setTap, setRobot, replaceRobot, setInstance, setSimKey, tapsOf } from "./graph_edits";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
+import { durationProblem } from "./tree_header";
 import type { EditResult, OnError } from "./graph_edits";
 
 type RosKey = { map: "topics" | "service"; key: string };  // a binding of a ROS boundary block: topics.<port>, service.name
@@ -336,6 +337,12 @@ export class GraphSession extends CanvasSession<ToWebview> {
           void this.edit((text) => setInstance(text, m.instance)).then((done) => {
             if (done) void this.probeWorld(true);
           });
+          break;
+        case "setSimMode":
+          void this.edit((text) => setSimKey(text, "mode", m.mode === "realtime" ? null : m.mode));
+          break;
+        case "setStepTimeout":
+          void this.setStepTimeout();
           break;
         case "newSimBlock":
           void this.newSimBlock(m.resource, m.at);
@@ -773,6 +780,16 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const v = (await this.ask(ask.prompt, ask.hint, (x) => (ask.optional && x.trim() === "" ? null : ask.problem(x)), ask.now ?? undefined))?.trim();
     if (v === undefined || (v === "" && !ask.optional) || (v !== "" && ask.problem(v))) return;
     await this.edit((text) => setGroupKey(text, group, key, v === "" ? null : v));
+  }
+
+  // In lockstep, how long a box waits for a step's data before it goes on without them (sim: step_timeout; empty: 2s)
+  async setStepTimeout() {
+    const now = this.lastGraph?.world.stepTimeout ?? undefined;
+    const problem = (x: string) => (x.trim() === "" ? null : durationProblem(x));
+    const v = (await this.ask("In lockstep, how long a box waits for a step's data before it goes on without them (empty: 2s)",
+                              "2s", problem, now))?.trim();
+    if (v === undefined || problem(v)) return;
+    await this.edit((text) => setSimKey(text, "step_timeout", v === "" ? null : v));
   }
 
   // A group runs in one box: what moves to another leaves its group (fw check would refuse it there)

@@ -114,6 +114,7 @@ function worldOf(root: Record<string, unknown>, sim: SimInfo | null, robots: Rob
     name: str(rmap.kind) ?? sim?.name ?? info?.kind ?? null,
     instance: str(rmap.instance),
     mode: str(s?.mode) ?? "realtime",
+    stepTimeout: s?.step_timeout === undefined || s?.step_timeout === null ? null : String(s.step_timeout),
     resources: sim?.resources ?? null,
     robotName: rname ?? info?.name ?? null,
     inRobots: rname !== null,

@@ -8,9 +8,9 @@ import test from "node:test";
 import { readCheckOutput, runCheck } from "../src/check";
 import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
-import { addSimBlock, replaceRobot, setHardwareMap, setInstance, setResourceKey, setRobot, setSimBinding, setTargets , dropOldSimKeys } from "../src/graph_edits";
+import { addSimBlock, replaceRobot, setHardwareMap, setInstance, setResourceKey, setRobot, setSimBinding, setSimKey, setTargets , dropOldSimKeys } from "../src/graph_edits";
 import { readWorldProbe, worldResources } from "../src/sim_world";
-import { bindProblem, hardwareFix, hardwareProblem, missingAdapter, unmappedFields } from "../webview/sim_bind";
+import { bindProblem, hardwareFix, hardwareProblem, missingAdapter, modeNote, unmappedFields } from "../webview/sim_bind";
 import type { SimInfo } from "../src/check";
 import type { EditResult } from "../src/graph_edits";
 import { parseGraph, treePortsOf } from "../src/graph_model";
@@ -2179,7 +2179,7 @@ test("a group folds into one node with the ports chosen for it and those joined 
     blocks: [block("e", 100, 50, [], ["angle", "spare"]), block("a", 300, 40, ["joint", "stop"], []), block("x", 0, 0, ["in"], ["out"])],
     edges: [edge("e", "angle", "a", "joint"), edge("x", "out", "a", "stop"), edge("e", "angle", "x", "in")],
     groups: [{ id: "loop", period: "2ms", blocks: ["e", "a"], jitterWarn: null, rtPriority: null, cpu: null }],
-    world: { id: WORLD_ID, robot: "", name: null, instance: null, mode: "realtime", resources: null, robotName: null, inRobots: false,
+    world: { id: WORLD_ID, robot: "", name: null, instance: null, mode: "realtime", stepTimeout: null, resources: null, robotName: null, inRobots: false,
              none: true, hardware: null, x: 0, y: 0 },
   };
   const folded = foldGroups(graph);
@@ -2253,7 +2253,7 @@ edges: []
 test("sim: the world node, the blocks' bindings and targets, and a block only in the world", () => {
   const g = parseGraph(SIM_GRAPH, null, { "@world": { x: 900, y: 10 } }, [], SIM).graph!;
   assert.deepEqual({ ...g.world!, resources: g.world!.resources!.length },
-    { id: "@world", robot: "../rover", name: "rover", instance: null, mode: "lockstep", resources: 4, robotName: "rover", inRobots: true, none: false,
+    { id: "@world", robot: "../rover", name: "rover", instance: null, mode: "lockstep", stepTimeout: null, resources: 4, robotName: "rover", inRobots: true, none: false,
       hardware: null, x: 900, y: 10 });
   const b = (id: string) => g.blocks.find((x) => x.id === id)!;
   assert.deepEqual(b("wheels").sim, { speeds: "joints" });
@@ -2449,6 +2449,45 @@ test("the world's instance goes in the robots: entry, and sim:'s old one goes", 
   assert.match(String((setInstance(old, "r1") as { error: string }).error), /no robot yet: Add robot… first/);
 });
 
+test("sim: mode and step_timeout from the robot node: written after robots:, set in place, and taken out", () => {
+  const head = "version: 1\nros_distro: humble\nrobots:\n  rover: { kind: rover, path: /robots/rover }\nboxes:\n  main:\n    blocks:\n      a: { algorithm: fw/Not }\nedges: []\n";
+  // lockstep: a new sim: after robots:, as the guide writes it
+  const lock = ok(setSimKey(head, "mode", "lockstep"));
+  assert.equal(lock, head.replace("/robots/rover }\n", "/robots/rover }\nsim: { mode: lockstep }\n"));
+  assert.deepEqual([parseGraph(lock).graph!.world.mode, parseGraph(lock).graph!.world.stepTimeout], ["lockstep", null]);
+  // its step timeout goes in beside it, and is changed in place
+  const timed = ok(setSimKey(lock, "step_timeout", "500ms"));
+  assert.match(timed, /^sim: \{ mode: lockstep, step_timeout: 500ms \}$/m);
+  assert.equal(parseGraph(timed).graph!.world.stepTimeout, "500ms");
+  assert.match(ok(setSimKey(timed, "step_timeout", "3s")), /^sim: \{ mode: lockstep, step_timeout: 3s \}$/m);
+  // realtime takes mode out; the step timeout stays for lockstep again
+  const real = ok(setSimKey(timed, "mode", null));
+  assert.match(real, /^sim: \{ step_timeout: 500ms \}$/m);
+  assert.deepEqual([parseGraph(real).graph!.world.mode, parseGraph(real).graph!.world.stepTimeout], ["realtime", "500ms"]);
+  assert.equal(ok(setSimKey(real, "mode", null)), real);  // realtime already
+  // a sim: left with nothing stays as sim: {}, the graph's sim target, while no block is bound to the world
+  assert.equal(ok(setSimKey(lock, "mode", null)), head.replace("/robots/rover }\n", "/robots/rover }\nsim: {}\n"));
+  // with one bound, sim: goes, and only its line
+  const bound = head.replace("a: { algorithm: fw/Not }", "a: { driver: Imu, sim: { imu: imu } }");
+  assert.equal(ok(setSimKey(ok(setSimKey(bound, "mode", "lockstep")), "mode", null)), bound);
+  // a block sim: is set in place, its other lines and comments kept
+  const block = head.replace("boxes:", "sim:\n  mode: realtime  # the world's pace\n  step_timeout: 1.5s\nboxes:");
+  const set = ok(setSimKey(block, "mode", "lockstep"));
+  assert.equal(set, block.replace("mode: realtime", "mode: lockstep"));
+  assert.equal(ok(setSimKey(set, "step_timeout", null)), set.replace("  step_timeout: 1.5s\n", ""));
+  assert.equal(ok(setSimKey(set, "mode", null)), set.replace("  mode: lockstep  # the world's pace\n", ""));
+  // no robots: yet: at the end; a sim: that is not a map is the text's to change
+  assert.match(ok(setSimKey("version: 1\nboxes: {}\n", "mode", "lockstep")), /^boxes: \{\}\nsim: \{ mode: lockstep \}\n$/m);
+  assert.match(String((setSimKey("version: 1\nsim: lockstep\n", "mode", "lockstep") as { error: string }).error), /sim: is not a map/);
+});
+
+test("sim: what Run does to a running world of the other mode", () => {
+  assert.equal(modeNote("lockstep", "lockstep"), null);
+  assert.equal(modeNote("lockstep", null), null);  // no world known
+  assert.match(String(modeNote("lockstep", "realtime")), /^the world runs realtime: Run switches it to lockstep, and it starts over from step 0/);
+  assert.match(String(modeNote("realtime", "lockstep")), /^the world runs lockstep: Run switches it to realtime, and it goes on from where it is/);
+});
+
 test("hardware: Change robot keeps the robot's name in the graph; a graph with sim:'s old robot gets robots:", () => {
   const head = "version: 1\nros_distro: humble\nrobots:\n  rover: { kind: rover, path: /robots/rover, instance: r1 }\nboxes:\n  main:\n    blocks:\n      a: { algorithm: fw/Not }\n" +
     "edges:\n  - robot://rover/hardware -> a.hw\n";
@@ -2490,7 +2529,7 @@ test("sim: a group's device shows on the group's node what the world binds, so t
     edges: [{ id: "wheels.speeds -> speed.speeds", from: "wheels.speeds", to: "speed.speeds", source: "wheels", sourcePort: "speeds",
               target: "speed", targetPort: "speeds", crossesBoxes: false }],
     groups: [{ id: "drive_loop", period: "10ms", blocks: ["wheels", "speed"], jitterWarn: null, rtPriority: null, cpu: null }],
-    world: { id: WORLD_ID, robot: "/r/rover/robot.yaml", name: "rover", instance: null, mode: "realtime", resources: SIM.resources,
+    world: { id: WORLD_ID, robot: "/r/rover/robot.yaml", name: "rover", instance: null, mode: "realtime", stepTimeout: null, resources: SIM.resources,
              robotName: "rover", inRobots: true, none: false, hardware: null, x: 0, y: 0 },
   };
   const loop = (g: GraphView) => g.blocks.find((b) => b.id === "loop:drive_loop")!;

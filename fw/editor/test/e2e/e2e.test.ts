@@ -376,6 +376,54 @@ suite("the simulated world on the canvas", () => {
     assert.equal(await session.probe({ action: "text", selector: "#run" }), "Run · real");
   });
 
+  // The world's mode (sim-protocol.md, 2026-11-30): chosen on the robot node, with lockstep's step timeout, never by text
+  test("the world's mode on the robot node: lockstep, its step timeout, a wrong one refused, and realtime again", async () => {
+    const { uri, session } = await open(SIM_GRAPH);
+    const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
+    await until("the sim target", async () => {
+      await vscode.commands.executeCommand("fw.targetSim");
+      return count(session, ".world");
+    }, (n) => n > 0);
+    const mode = () => session.probe({ action: "text", selector: "#world-mode option:checked" });
+    await until("realtime, as nothing is written", mode, (t) => t === "realtime");
+    assert.equal(await count(session, "#step-timeout"), 0);  // realtime has none
+
+    // lockstep: a sim: after robots:, as the guide writes it
+    await session.probe({ action: "select", selector: "#world-mode", value: "lockstep" });
+    await until("lockstep in the file", doc, (t) => t.includes("  rover: { kind: rover, path: ../robots/rover }\nsim: { mode: lockstep }\nboxes:"));
+    await until("lockstep on the node", mode, (t) => t === "lockstep");
+    await until("its step timeout, the default", () => session.probe({ action: "text", selector: "#step-timeout" }), (t) => t === "step timeout: 2s");
+
+    // The step timeout: asked, with nothing written yet; what fw would not read is refused, and not written
+    const asked: { prompt: string; value: string | undefined }[] = [];
+    let problem: ((v: string) => string | null) | undefined;
+    const answers = ["2 s", "500ms"];
+    session.ask = async (prompt, _hint, p, value) => {
+      asked.push({ prompt, value });
+      problem = p;
+      return answers.shift();
+    };
+    const before = doc();
+    await clickWhenThere(session, "#step-timeout");
+    await until("asked", () => asked.length, (n) => n === 1);
+    assert.match(asked[0].prompt, /how long a box waits for a step's data/);
+    assert.equal(asked[0].value, undefined);
+    assert.match(String(problem!("2 s")), /a duration with a unit/);
+    assert.match(String(problem!("0s")), /greater than 0/);
+    assert.equal(problem!(""), null);  // empty: the default
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(doc(), before);
+    await clickWhenThere(session, "#step-timeout");
+    await until("the step timeout in the file", doc, (t) => t.includes("sim: { mode: lockstep, step_timeout: 500ms }"));
+    await until("on the node", () => session.probe({ action: "text", selector: "#step-timeout" }), (t) => t === "step timeout: 500ms");
+
+    // realtime again: mode goes, the step timeout stays for lockstep later, and the node has none to show
+    await session.probe({ action: "select", selector: "#world-mode", value: "realtime" });
+    await until("realtime in the file", doc, (t) => t.includes("\nsim: { step_timeout: 500ms }\n") && !t.includes("mode:"));
+    await until("realtime on the node", mode, (t) => t === "realtime");
+    await until("no step timeout", () => count(session, "#step-timeout"), (n) => n === 0);
+  });
+
   // A device in a group (plan isaac-sim D9, 2026-11-29): the graph's tab folds the group into one node and a group's tab
   // has no robot node, so under Sim the node shows what of its device the world binds; from there it is bound, and drawn
   test("a group's device: its ports on the group's node under Sim, bound from there", async () => {

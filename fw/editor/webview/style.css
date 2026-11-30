@@ -534,6 +534,9 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .world-live { margin-top: 4px; font-size: 11px; color: var(--vscode-descriptionForeground); max-width: 240px; white-space: normal; }
 .world-live .tool { margin-left: 4px; }
 .world-instance { margin-top: 4px; font-size: 11px; }
+.world-mode { margin-top: 4px; font-size: 11px; }
+.world-mode .tool { margin-left: 4px; }
+.world-mode-note { margin-top: 2px; color: var(--vscode-descriptionForeground); max-width: 240px; white-space: normal; }
 .world.world-ok { --kind: var(--vscode-charts-green, #388a34); }
 .world.world-bad { --kind: var(--vscode-charts-orange, #d18616); }
 .world-topic.world-up { color: var(--vscode-charts-green, #388a34); }

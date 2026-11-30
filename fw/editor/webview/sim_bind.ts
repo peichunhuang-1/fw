@@ -22,6 +22,16 @@ export function bindProblem(graph: GraphView, node: string, port: string, res: s
   return null;
 }
 
+// What Run does to the running world when its mode is not the graph's (sim-protocol.md, hello): the world takes the
+// mode of the graph that connects, unless another launch is in it. null: the same, or no world known
+export function modeNote(graphMode: string, worldMode: string | null | undefined): string | null {
+  if (!worldMode || worldMode === graphMode) return null;
+  const busy = " (not while another fw launch runs in it)";
+  if (graphMode === "lockstep") return `the world runs ${worldMode}: Run switches it to lockstep, and it starts over from step 0, as a reset${busy}`;
+  if (graphMode === "realtime") return `the world runs ${worldMode}: Run switches it to realtime, and it goes on from where it is${busy}`;
+  return null;
+}
+
 // The TypeAdapter a refused binding lacks: the port's type is one of the project's (a C++ name, not fw's) with no .msg
 // form yet, so fw scaffold --kind adapter can write one to the resource's message. null: not that refusal
 export function missingAdapter(graph: GraphView, node: string, port: string, res: string): { portType: string; msg: string } | null {

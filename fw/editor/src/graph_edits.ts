@@ -395,6 +395,38 @@ export function setRobot(text: string, name: string, kind: string, robotPath: st
   return out;
 }
 
+// The world's settings (sim-protocol.md): sim: mode or step_timeout, set in place, added, or taken out (value null).
+// A new sim: goes after robots:, as the guide writes it (sim: { mode: lockstep }). A sim: left with nothing goes too
+// when a block bound to the world still gives the graph its sim target; else it stays as sim: {}, which does.
+export function setSimKey(text: string, key: "mode" | "step_timeout", value: string | null): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const sim = pairOf(p.root, "sim");
+  if (sim && !isEmptyValue(sim.value) && !isMap(sim.value)) return { error: "sim: is not a map: change it in the text" };
+  const map = isMap(sim?.value) ? sim!.value : null;
+  const at = map ? pairOf(map, key) : undefined;
+  if (value === null) {
+    if (!at) return { text };
+    const bound = declared(p.root!).some((d) => d.section === "blocks" && !isEmptyValue(pairOf(d.pair.value, "sim")?.value));
+    if (map!.items.length > 1 || !bound || p.root!.items.length === 1) return { text: apply(text, dropItems(text, map!, sim!.key, (i) => i === at)) };
+    return { text: apply(text, dropItems(text, p.root!, null, (i) => i === sim)) };
+  }
+  const flow = map?.flow === true;
+  if (at && isScalar(at.value) && at.value.value !== null) {
+    const [start, end] = (at.value as unknown as Located).range;
+    return { text: apply(text, [[start, end, scalarText(value, flow)]]) };
+  }
+  if (at) return { error: `sim: ${key} is not a single value: change it in the text` };
+  if (sim) return placed(text, p.root, ["sim"], `${key}: ${scalarText(value, flow)}`);
+  const line = `sim: { ${key}: ${scalarText(value, true)} }`;
+  const robots = pairOf(p.root, "robots");
+  if (robots && !p.root!.flow) {
+    const column = startOf(robots.key) - lineStart(text, startOf(robots.key));
+    return { text: apply(text, [insertLine(text, contentEnd(robots.value ?? robots.key), " ".repeat(column) + line)]) };
+  }
+  return placed(text, p.root, [], line);
+}
+
 // The world's instance the graph drives (a world with several robots of its kind): in the robots: entry, its one
 // place. null takes it out.
 export function setInstance(text: string, instance: string | null): EditResult {

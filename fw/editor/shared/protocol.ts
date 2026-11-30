@@ -152,7 +152,8 @@ export interface GraphWorld {
   robot: string;  // the robot.yaml (or its folder) as the file writes it; empty: named only
   name: string | null;  // its name:, once fw check read it; the kind robots: names
   instance: string | null;
-  mode: string;
+  mode: string;  // sim: mode, realtime when it is not written
+  stepTimeout: string | null;  // sim: step_timeout as the file writes it; null: not written, 2s (lockstep only)
   resources: WorldResource[] | null;  // null: not read (fw check did not run, or the file did not read)
   robotName: string | null;  // its name in the graph (robots: <name>; robot://<name>/hardware); null: sim: only, before fw check
   inRobots: boolean;  // written in robots: (else in sim: alone)
@@ -343,6 +344,8 @@ export type FromWebview =
   | { type: "setRobotsRoot" }
   | { type: "probeWorld" }  // look at the running world again
   | { type: "setInstance"; instance: string | null }  // null: the world's only robot of the graph's kind
+  | { type: "setSimMode"; mode: "realtime" | "lockstep" }  // sim: mode; realtime takes it out
+  | { type: "setStepTimeout" }  // asks for sim: step_timeout (empty: the default)
   | { type: "newSimBlock"; resource: string; at: { x: number; y: number; box: string | null } }
   | { type: "writeAdapter"; portType: string; msg: string }  // fw scaffold --kind adapter: the type crosses as the msg
   | { type: "clearCrashes" }

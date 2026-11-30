@@ -8,6 +8,7 @@ import type { GraphWorld } from "../../shared/protocol";
 import { host } from "./host";
 import type { WorldNode } from "./model";
 import { OverPortContext, TargetContext, WorldLiveContext } from "./contexts";
+import { modeNote } from "../sim_bind";
 
 // The world a graph with sim: runs in: the robot's sensors and actuators. A block's output is bound to a sensor by a
 // line into it, a device's written input to an actuator by a line out of it (plan isaac-sim D9).
@@ -93,19 +94,43 @@ function NoRobot({ world }: { world: GraphWorld }) {
   );
 }
 
+// How the world and the graph keep time (sim: mode, sim-protocol.md): realtime, or lockstep with its step timeout; and
+// what Run does to the running world when it runs the other one
+function WorldMode({ world }: { world: GraphWorld }) {
+  const { live } = useContext(WorldLiveContext);
+  const note = modeNote(world.mode, live?.found ? live.mode : null);
+  return (
+    <div className="world-mode">
+      <span className="details-key">mode</span>{" "}
+      <select id="world-mode" value={world.mode}
+              title="sim: mode. realtime: the world runs at its own pace. lockstep: each step waits until every box has handled it, so a run gives the same results each time"
+              onChange={(e) => host.postMessage({ type: "setSimMode", mode: e.target.value === "lockstep" ? "lockstep" : "realtime" })}>
+        {[...new Set(["realtime", "lockstep", world.mode])].map((m) => <option key={m} value={m}>{m}</option>)}
+      </select>
+      {world.mode === "lockstep" && (
+        <button id="step-timeout" className="tool world-robot" title="sim: step_timeout: how long a box waits for a step's data before it goes on without them"
+                onClick={() => host.postMessage({ type: "setStepTimeout" })}>step timeout: {world.stepTimeout ?? "2s"}</button>
+      )}
+      {note && <div id="world-mode-note" className="world-mode-note">{note}</div>}
+    </div>
+  );
+}
+
 function WorldSim({ id, world }: { id: string; world: GraphWorld }) {
   const update = useUpdateNodeInternals();
-  const names = (world.resources ?? []).map((r) => r.name).join() + `|${world.hardware?.length ?? 0}|${world.unmounted ?? ""}`;
+  const { live, failure, looking } = useContext(WorldLiveContext);
+  // What moves the ports below: the rows, and the head's mode row (its step timeout, its note on the world's mode)
+  const names = (world.resources ?? []).map((r) => r.name).join() + `|${world.hardware?.length ?? 0}|${world.unmounted ?? ""}` +
+    `|${world.mode}|${live?.found ? live.mode : ""}`;
   useEffect(() => update(id), [names, id, update]);
   const setOverPort = useContext(OverPortContext);
-  const { live, failure, looking } = useContext(WorldLiveContext);
   const topic = (name: string) => live?.topics.find((t) => t.resource === name);
   const sameKind = (live?.instances ?? []).filter((i) => world.name !== null && i.robot === world.name);
   return (
     <div className={`block world${live ? (live.ok ? " world-ok" : " world-bad") : ""}`} data-world={world.robot}>
       <div className="block-head">
         <div className="block-title"><span className="block-name">{world.robotName ?? "world"}</span> <span className="sim-mark">sim</span></div>
-        <div className="block-type" title={world.robot}>{world.name ?? (world.robot || "no robot")}{world.instance ? ` · ${world.instance}` : ""} · {world.mode}</div>
+        <div className="block-type" title={world.robot}>{world.name ?? (world.robot || "no robot")}{world.instance ? ` · ${world.instance}` : ""}</div>
         <RobotTools world={world} />
         <div id="world-live" className="world-live">
           {failure ? <span className="tool-error">{failure}</span>
@@ -129,6 +154,7 @@ function WorldSim({ id, world }: { id: string; world: GraphWorld }) {
             </select>
           </div>
         )}
+        <WorldMode world={world} />
       </div>
       <HardwareRows world={world} />
       {world.resources === null && <div className="world-note">What the robot offers shows once fw check has read its robot.yaml</div>}
