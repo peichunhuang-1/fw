@@ -1,6 +1,6 @@
 # Block 編輯器：取代 New block 的問答
 
-> 狀態：2026-11-30 定案，尚未動工。決定見 §1，使用者已逐點同意，包含一次矛盾檢查後的修正。
+> 狀態：第一階段（1.1–1.9）已於 2026-12-01 完成；2026-12-01 補入 2a、2b 完整實作計畫，使用者逐點同意 D1–D5，進入 2a 實作。決定見 §1，使用者已逐點同意，包含一次矛盾檢查後的修正。
 >
 > 本計畫照 device 計畫的慣例：
 > - 設計規則（§2）在實作期間以本計畫為準；
@@ -51,6 +51,14 @@
 **Q7 改埠名時，fw 連同圖檔與樹檔裡的參照一起改（BE8）。** 使用者 2026-11-30 確認。
 
 **Q8 型別編輯器改欄位名時，也照同一套方法更新參照（BE8）。** 使用者 2026-11-30 同意。
+
+### 2a / 2b 設計決定（2026-12-01 使用者確認）
+
+- **D1（2a.1）**：`fw_spec` 升 `1.3` 新增 `kind: "service"`（鍵 `name`、`namespace`、`file`、`request`、`response`，產生 `types/<snake>.hpp` 含 `struct Request` / `struct Response` 與兩筆 `FW_REGISTER_TYPE`；`fw spec show`/`list` 讀回為單一 `service`）；`fw types --json` 補列尚未建置的 `msg/*.msg`，並新增 `"services": [...]`（ROS `.srv` 與專案服務 struct）。
+- **D2（2a.1 / 2b.1）**：2a.1 為 `fw spec check --json` 補上 `--stdin-files` 與 `derived.files` 檔案預覽、`fw scaffold --spec` 補上 `--json`、`fw types` 補上 `--stdin-files`；2b.1 為 `fw spec check` 新增 `--edit <檔案>[#<名稱>]` 並回報 BE7 `level`。
+- **D3（2a.2 / 2a.3）**：側邊欄註冊 `fw.library` TreeView，頂層四組 **Blocks**、**Types**、**Parameters**、**Hardware**，各附行內 `+`；符號編輯器與型別編輯器共用同一個 Webview bundle（`dist/spec_editor.js`），從 pin 點「New type…」在同一面板內推入子視圖並建好回填。
+- **D4（2a.5 / 2a.6）**：新型別 `wire` + `adapter: true` 直接於型別編輯器建立；畫布對既有型別的 `Write a TypeAdapter…` 在 2a 保留既有行為並納入 e2e，2b.3 改走 `fw spec apply` 的 `WorkspaceEdit`；2a.5 e2e 通過後刪除 `askNewBlock`、`askNewStruct`、`askNewHardware`；2a.6 重寫 18 頁範例教學，原先因問答限制而手寫的註冊全部改由新編輯器建立。
+- **D5（2b.1 / 2b.4）**：不猜改名，編輯器明確送 `renames`（CLI `--rename <舊>=<新>`）；`edits` 以 1-based `{line, col}`（UTF-8 byte 欄號，extension 以 `Buffer` 換算 UTF-16 `Position`）傳遞，測試固定覆蓋中文註解。
 
 ## 2. 規則
 
@@ -253,43 +261,100 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
 
 ### 2a：編輯器，新建（約 15–22 天）
 
-- **側邊欄 TreeView（庫）**：
-  - 列出 block、type、params、hardware，每一類都有 +。
-  - block 的來源：建置過的取自 manifest，還沒建置的取自 `fw spec list`。
-- **符號編輯器（WebviewPanel）**：
-  - 輸入在左、輸出在右，不同角色用不同符號；寫 device 的輸出另外標示。
-  - resource、call、serve 放在另一區。
-  - class 的 handler 矩陣：handler × 埠，每格是 trigger / uses / emits。
-  - 屬性面板照 `fw spec schema` 生成。
-  - 每次修改都用 `fw spec check` 即時檢查（實測一次約 13 ms），並預覽將要寫出的檔案。
-  - 流程：建立 → `fw scaffold --spec` → `Build now` → 放上畫布。
-- **型別編輯器**：
-  - 一張欄位表。
-  - pin 的型別選「新型別…」時打開；存檔後，pin 直接帶入這個型別。
-  - 如果是 params，接著可以由預設值建立 config 檔（D2）。
-  - 專案自己的服務 struct（帶巢狀 `Request`、`Response`）也要能新建（2026-11-30 使用者決定）。1.6 只讓 block 用 `{"cpp": ...}` 引用它；2a 開始時先在 spec 加上它的 kind，並讓 `fw scaffold --spec` 寫得出來，再接到型別編輯器（BE4：同一個產生器）。
-- **入口與問答**：照 BE15 遷移，e2e 證明後刪除問答。
-- **教學**：
-  - 用到 New block 的步驟要重寫，中英文共 18 頁。
-  - 照「每一步顯示當時的檔案」的規則實際走一遍。
-  - 截圖與 tours 重做。
+#### 2a 現況盤點與前置缺口（對照 1.9 實作結果）
+
+第一階段完成後（`fw_spec` `1.2`，19 種 kind、18 個物件、102 個鍵），在進入編輯器介面之前，核對 `fw/tools/fw/` 與 `fw/editor/` 現況，有以下前置缺口需在 `2a.1` 一併補齊：
+
+1. **專案自己的服務 struct（`kind: "service"`）**：本節原已約定在 2a 開頭補入 spec（帶巢狀 `Request`、`Response`，註冊兩筆 `FW_REGISTER_TYPE`），依 BE2 升次版本為 `fw_spec` `1.3`，並讓 `fw spec show` 與 `list` 將成對註冊讀回為單一 `service` 項目（取代 1.6a 暫標為讀不懂的處理）。
+2. **`fw spec check` 的即時檔案預覽與 `--stdin-files`**：
+   - `spec.cpp` 目前只對 `show` 與 `list` 開放 `--stdin-files`，`check` 尚未支援（spec §3.3、BE5 原定支援）；當使用者剛修改未存檔的 `params/`、`types/`、`msg/` 時，`check` 需要讀到未存檔內容。
+   - `derived` 目前只有檔名清單 `writes`，沒有產生的檔案文字；由 `fw` 把記憶體中已組好的檔案文字放進 `derived.files`（`{ "<相對路徑>": "<內容>" }`），編輯器即可在同一次 `fw spec check`（約 13 ms）拿到即時預覽，嚴守 BE1（編輯器不產生 C++）。
+3. **`fw scaffold --spec` 的 `--json`**：spec §3.5 定了 `{ "wrote": [...], "added": [...], "left": [...] }`，`spec.cpp` 的 `scaffold_spec` 目前尚未解析 `--json`。
+4. **`fw types --json` 的未建置 `.msg` 與服務型別清單**：
+   - `types.cpp` 目前掃描未建置的 `params/*.hpp` 與 `types/*.hpp`，但未掃描專案尚未建置的 `msg/*.msg`；補上後，在型別編輯器剛建好的 `.msg` 不必先 `colcon build` 就能在埠型別選單選到。
+   - `calls[].srv`、`serves[].srv`、`ros_service_in.srv`、`ros_service_out.srv` 需要服務型別選單，但 `fw types --json` 目前完全不列 `.srv` 與專案的 `service` struct；需在 `fw types --json` 補上 `services` 清單（`AMENT_PREFIX_PATH` 下 `share/<pkg>/srv/*.srv` 與專案自己的服務 struct）。
+
+#### 2a 影響範圍（GitNexus impact 與原始碼盤點）
+
+- **編輯器既有問答與入口**（GitNexus `impact("askNewBlock")` 為 `CRITICAL`，直接關聯 `GraphSession`、`TreeSession` 及測試套件）：
+  - `fw/editor/src/new_block.ts`：`askNewBlock`、`askNewStruct`、`askNewHardware`、`scaffoldArgsOf` 將在 `2a.5` e2e 通過後移除；共用的純函式（`readTypes`、`typeLabel`、`UNITS`、`packageName`、`scaffoldAdded`、`buildNeeds`）保留並移至適當模組。
+  - `fw/editor/src/block_ports.ts`：`scaffoldArgs(graph, block)` 改為輸出預填埠與 `device: true` 的初始 spec（`scaffoldSpec`）。
+  - `fw/editor/src/graph_editor.ts`（`newBlock`、`newStruct`、`scaffoldNode`、`writeAdapter`）與 `tree_editor.ts`（`newBlock`）：改為開啟符號／型別編輯器面板。
+  - 測試遷移：`test/unit.ts` 28 處（`askNewBlock` / `askNewStruct` / `askNewHardware` 25 處、`scaffoldArgs` 3 處）、`test/suite/editor.test.ts` 11 處、`test/suite/tree.test.ts` 7 處、`test/e2e/e2e.test.ts` 5 處。
+  - 文件與腳本：`fw/docs/example/` 與 `fw/docs/en/example/` 共 18 頁（第 3、4、5、6、7、8、11、12 章與 `README.md`），外加 `concepts/` 3 頁、`reference/` 2 頁（中英對稱），以及 `fw/docs/tours/` 的 `lib.mjs` 與 `s03a`–`s11a` 腳本及 `ui-wizard-*.png` 截圖。
+
+#### 2a 架構與模組設計
+
+- **新增檔案（`fw/editor/`，不新增任何外部 npm 相依套件）**：
+  - `shared/spec_protocol.ts`：extension host 與 spec 編輯器 webview 的雙向訊息型別（`ToSpecWebview`、`FromSpecWebview`）、JSON Schema 型別註記（`x-fw-version`、`x-fw-kinds`、`x-fw-clause`）、`fw spec check` / `list` / `show` 回傳結構。
+  - `src/spec_client.ts`：封裝子行程呼叫 `fw spec schema --json`（快取並依 BE11 檢查主次版本）、`fw spec list --json --stdin-files`、`fw spec check --json --stdin-files`（帶 `AbortController` 取消過期請求）、`fw scaffold --spec - --json`、`fw types --json`。
+  - `src/library_view.ts`：側邊欄原生 `vscode.TreeDataProvider`（視圖 ID `fw.library`，註冊於 `explorer`，做法同 viewer 的 `RecordingsView`）。
+  - `src/spec_editor.ts`：管理符號編輯器與型別編輯器的 `WebviewPanel` 分頁、未存檔工作區文字收集（`--stdin-files`）、從符號編輯器切入「New type…」並在建好型別後回填該 pin、寫檔後的 `offerBuild`、D2 建立 `config/<name>.yaml`、以及建置後自動放上畫布（`addFromPalette`）。
+  - `webview/spec_editor.tsx` 與 `webview/spec_editor.css`（打包為 `dist/spec_editor.js`、`dist/spec_editor.css`，加進 `esbuild.mjs` 與 `.vscodeignore` 允許清單）：
+    - **符號畫面（Symbol View）**：頂端列（`kind`、`name`、`form` 切換與 `forced_by` 鎖定說明、致動者標記、目標路徑、Create / Create & Build）；中央 KiCad 式符號框（左側 `inputs` 依 `trigger` / `latest` / `sync` / `inout` 畫不同 pin 記號，右側 `outputs` 標示 `device` / `stream` / `guaranteed`，兩側皆可 `+` / `-` / 上下調整順序；下方外圍區放 `resources`、`calls`、`serves`、`params`、`srv`）；下方 `class` 專屬的 **Handler 矩陣**（列為 handlers、欄為埠，每格可勾項目完全取自 `derived.matrix`（BE6），並即時顯示 `derived.signatures`）。
+    - **型別畫面（Type View）**：依 `kind`（`params`、`hardware`、`type`、`enum`、`msg`、`service`、`file_validator`）呈現欄位表（支援基本型別、多維 `T[]`/`T[N]`、型別 ID、`{id, cpp}`、陣列預設值、`{cpp}`）、`params` 群組表、`hardware` 從這張圖 `robot.yaml` 一鍵帶入項目（含數字 list）、`type` 的 `wire`/`adapter`/`view`/`cow`/`tile`/`store`、`msg` 常數與欄位表、`service` 的 `Request`/`Response` 雙欄位表。
+    - **Schema 驅動屬性面板（Property Panel）**：選取 block 本體、pin、resource、call、serve、handler 或欄位時，依 `fw spec schema --json` 的 `$defs` 與 `x-fw-*` 繪出對應控制項（時間支援填 `20ms` 轉 ns 或切換 `{cpp}` 並標註「建置時才檢查」BE12；次版本多出的未知選填欄位自動依 schema 型別畫出，送出時只帶 schema 列出的鍵 BE11）。
+    - **問題與檔案預覽區（Problems & Preview）**：`fw spec check` 的 `problems` 依 JSON pointer 直接標在對應 pin、矩陣格與欄位上（error 紅、BE12 warning 黃），右側／下方分頁顯示 `derived.files` 的完整預覽與 `derived.build` 建置變更。
+
+#### 2a 分步與提交計畫
+
+| 步 | 內容 | 驗證 |
+|---|---|---|
+| 2a.1 | CLI 準備：`fw_spec` 升 `1.3` 加入 `kind: "service"`（產生與 `show`/`list`）；`fw spec check --json` 補 `--stdin-files` 與 `derived.files` 檔案預覽；`fw scaffold --spec` 補 `--json`；`fw types --json` 補專案未建置 `msg/*.msg` 與 `services` 清單；同步更新 `spec.md`（中英） | `fw_spec`、`fw_spec_show`（標準答案 2）、`fw_spec_build`（標準答案 1）、`fw_spec_complete`、`spec_doc`；故意改壞測試 |
+| 2a.2 | `spec_client`、BE11 版本相容檢查、側邊欄「庫（`fw.library`）」TreeView：列出 Blocks（合併 `fw manifest` 與 `fw spec list`，標明未建置／唯讀）、Types、Parameters、Hardware，各類提供 `+` 與點擊跳原始碼；建置與檔案變動時自動更新 | editor unit（主版本不符停用、次版本較新保留未知選填鍵、manifest + `spec list` 合併去重）；VS Code suite 驗證 TreeView 項目與跳轉 |
+| 2a.3 | 符號編輯器（WebviewPanel）：13 種 block kind、左右 pin 圖形與順序調整、外圍 `resources`/`calls`/`serves`、照 `derived.matrix` 繪製的 class handler 矩陣與 `derived.signatures`、照 `fw spec schema` 生成的屬性面板、`fw spec check` 即時檢查與檔案預覽、建立 → `Build now` → 放上畫布（BE14） | editor unit（schema 控制項對映、時間單位 ↔ ns、問題路徑定位、CSP 零違規）；VS Code suite 以探針驗證各 kind 新建、被迫成為 class、矩陣勾選與寫檔 |
+| 2a.4 | 型別編輯器（WebviewPanel / 巢狀子視圖）：`params`（含 `groups` 與建立後銜接 D2 寫 `config/<name>.yaml`）、`hardware`（含勾選 `robot.yaml` 項目）、`type`（`wire`/`adapter`/`view`/`cow`/`tile`/`store`）、`enum`、`msg`、`service`、`file_validator`；從符號編輯器 pin 選「New type…」建立後直接回填該 pin | editor unit 與 VS Code suite：7 種型別各自新建、從 pin 切入新建型別並回填、`params` 接續產生 YAML |
+| 2a.5 | BE15 入口遷移與刪除舊問答：遷移圖的 `New block…`（保留 `tree` 與 `from the world` 在畫布動作）、樹的 `New block…`、robot 節點 `New struct…`、`Create this block's source file`（由 `wiredPorts` 預填埠與 `device: true` 開進符號編輯器）；補齊真實 VS Code e2e 證明每個入口後，刪除 `askNewBlock`、`askNewStruct`、`askNewHardware` 與舊問答單元測試 | `docker/test_all.sh --e2e`、`docker/test_editor.sh --all` 全部通過；確認 `new_block.ts` 不再有任何問答函式 |
+| 2a.6 | 教學與截圖重做：重寫中英文範例教學共 18 頁及相關 `concepts/`、`reference/` 頁；更新 `fw/docs/tours/` 腳本與 `code.py`；在容器裡照「每一步顯示當時的檔案」實際走過並重截 `ui-*.png` | `spec_doc`、`commands_doc`、連結檢查；`tours` 全流程跑通且產出與 `examples/ekf_nav` 一致 |
 
 ### 2b：編輯器，修改（約 14–21 天）
 
-- **`fw spec apply`**：
-  - 實作 BE7、BE8。
-  - 跨檔修改：`.cpp`、建置檔、型別標頭、圖檔、樹檔。
-  - adapter 與 D6 在編輯器裡改用修改組（BE5）。
-- **編輯器**：
-  - 打開既有 block 的入口：畫布節點選單的 Edit block…、`FW_REGISTER_*` 上方的 CodeLens、庫。
-  - 文件一有變動就重新 `show`。
-  - 套用前顯示 diff；第二、三級要顯示說明訊息。
-- **型別編輯器的修改**：照 BE9。
-- **測試**：
-  - 標準答案 4；
-  - 三級各自的案例；
-  - 被拒絕情況的 mutation 測試；
-  - e2e，其中包含一次被拒絕的修改。
+#### 2b 設計要點與技術細節
+
+1. **`fw spec check --edit` 與 `fw spec apply` 的協定（BE5、BE7、spec §3.6）**：
+   - **既有檔案的即時檢查**：新增 `fw spec check --json [--stdin-files] --edit <檔案>[#<名稱>]`。相較於新建模式，它不因目標檔已存在而報 `/name: ... exists`，也接受一檔多註冊（如 `algorithms/io/nav_ros.cpp#nav_ros_out` 的 `file`），並對照原檔裡的舊註冊回報本次修改屬於 BE7 的哪一級（`level: "auto" | "listed" | "refused"`）與說明（`todo`），讓編輯器在按下套用前就能即時提示。
+   - **套用指令**：`fw spec apply <檔案>[#<名稱>] [--json] [--stdin-files] [--edits] [--rename <舊>=<新>]... [--root <專案>]`：
+     - 編輯器一律帶 `--edits --json --stdin-files`：stdin 送 `{ "spec": {...}, "renames": [...], "files": {...} }`，`fw` **不直接寫磁碟**，回傳 `{ "fw_spec_apply": 1, "level": "auto|listed|refused", "edits": [{ "file", "start": {"line", "col"}, "end": {"line", "col"}, "text" }], "creates": [{ "file", "text" }], "renames": {...}, "todo": [...], "unmodified_notes": [...], "problems": [...] }`。
+     - **座標與編碼**：`edits` 以 1-based 行號與該行 UTF-8 byte 欄號（或同時附 UTF-8 byte offset）表示，extension 以 `Buffer` 換算成 VS Code 的 UTF-16 `Position`，避免檔案內含中文註解時位移錯位。
+     - **版本比對與原子套用（BE5）**：extension 先核對所有受影響開啟文件的 `TextDocument.version` 與送出時一致，一致則組合成單一 `vscode.WorkspaceEdit` 一次套用（一次 Undo 即可跨檔還原 `.cpp`、`CMakeLists.txt`、`package.xml`、`*.graph.yaml`、`*.tree.yaml`、`config/*.yaml`）；若期間文件版本變了則重算。只在命令列單獨執行（不帶 `--edits`）時，`fw` 才直接以 `data::atomic_write` 寫檔。
+2. **不猜改名（BE8 與 §0.5「框架不猜」）**：
+   - 單純比對新舊 spec 無法區分「把 `imu` 改名為 `imu_raw`」與「刪掉 `imu`、新增 `imu_raw`」。編輯器為每個載入的既有埠與欄位保留原始名稱，使用者在該列改名時明確產生 `renames` 送給 `fw spec apply`（CLI 則用 `--rename old=new`）；沒列在 `renames` 的一律視為刪除與新增。
+3. **局部改寫與標準答案 4（BE7、BE9）**：
+   - 擴充 `spec_show.cpp` 的前置處理器 tokenizer，記錄每個註冊子句與每個埠 tuple、struct 每個成員與 `FIELD(...)` 的精確起訖範圍。
+   - **未變動的子句、tuple、別名寫法（`cpp`）、時間寫法與註解逐位元組不動**；新增子句插在同類子句最後一個之後，無同類時依標準順序找相鄰位置。
+   - Handler 簽名與空殼（BE7）：只在 class 內恰好找到唯一宣告且參數個數與舊註冊一致時自動更新簽名（第 1 級），否則不動簽名並在 `todo` 列出應有簽名與行號（第 2 級）；新增 handler 在 class 結尾 `};` 前插入帶 `// TODO:` 的空殼；**永遠不刪任何既有 method 的本體**。
+   - 型別修改（BE9）：只接受本體全是 `T name [= init];` 的 struct（其餘唯讀）；`FW_PARAMS` 預設值同步改成員初始值與 `DEFAULT(...)`（兩處原本不一致時拒絕改該預設值）；`FW_COW_TYPE` 與 `FW_TILE_TYPE` 隨欄位增刪重排同步更新。
+4. **跨檔參照搜尋與重新解析驗證（BE8）**：
+   - 共用 `graph_file.cpp`、`tree_file.cpp`、`param_file.cpp` 解析器，新增參照範圍收集：
+     - **埠改名**：掃描專案全部 `*.graph.yaml` 與 `*.tree.yaml`（任一檔解析失敗即拒絕改名並指出該檔）。只針對型別為該 block（或該 `fs_plugin` prefix、該 BT leaf）的實例，收集連線端點（含三種寫法與 `scheme://...:port`）、`taps` 的 `output`、實例下以埠為鍵的設定（`queue`、`max_wait`、`input_timeout`、`watchdog`、`sim`、`topics`）與樹節點的埠鍵。在記憶體套用替換後重新解析，驗證舊名代換成新名後的 `GraphSpec` / `TreeSpec` 完全相等；編輯器另依 `renames` 同步更新 `*.graph.layout.json` 的 `edges` 與 `exposed`。
+     - **欄位改名**：`params`（無 `KEY` 覆寫時）依圖檔連到該型別埠的 `config://<path>[#/<scope>]` 更新對應 YAML 鍵並重解析確認；`hardware` 更新用到該型別 block 的 `hardware:` 鍵，若原本靠同名未寫對應則自動補上 `hardware: { 新名: 舊名 }` 並重解析確認；`type` 若有 `data://` 則列入 `unmodified_notes`。
+
+#### 2b 分步與提交計畫
+
+| 步 | 內容 | 驗證 |
+|---|---|---|
+| 2b.1 | `fw spec check --edit` 與 `fw spec apply` 骨架、BE7 第 3 級（拒絕）判定、局部範圍紀錄與**標準答案 4**（對無變動的 spec 套用後 0 edits、逐位元組不變） | 新 ctest `fw_spec_apply`：標準答案 4 跑過 `ekf_nav`、`rules_pkg`、`sample_ros_pkg`、`spec_cases.py` 全部可讀註冊；第 3 級拒絕案例與 mutation 測試 |
+| 2b.2 | BE7 第 1、2 級（block 的局部改寫）：只改變動的子句與 tuple、新子句插入位置、唯一 handler 簽名更新、新 handler 加 method 空殼、刪埠保留本體並列 `todo`、補 `#include` 與建置檔 | `fw_spec_apply` 擴充第 1、2 級案例（含 `Ekf` 自定子句順序、overload 不誤改、刪埠與 trigger↔latest 互換），改後實際編譯確認 |
+| 2b.3 | BE9 型別修改與 BE5 修改組統一：`params`（雙處預設值同步）、`hardware`、`type`（含加 `view`/`store` 寫 `.cpp`、既有型別加 `wire`+`adapter` 寫 `_ros.hpp`）、`enum`、`msg`；編輯器內的 D6 與畫布 `Write a TypeAdapter…` 全面改走 `WorkspaceEdit` 修改組 | `fw_spec_apply` 型別修改案例；editor unit 與 VS Code suite 驗證跨檔 `WorkspaceEdit` 與單步 Undo |
+| 2b.4 | BE8 改埠名與改欄位名：`graph_file` / `tree_file` / `param_file` 精確範圍替換、記憶體重解析等價確認、解析失敗拒絕改名、`hardware` 同名補寫 `{ 新名: 舊名 }`、`unmodified_notes`、以及編輯器同步更新 `*.graph.layout.json` | 新 ctest `fw_spec_rename`（涵蓋三種連線寫法、`scheme://...:port`、同名埠不同 block 不誤改、壞圖檔拒絕、`params` `#/scope` 與 `KEY`、`hardware` 補對應）＋ editor layout 更新單元測試 |
+| 2b.5 | 編輯器修改介面與入口：畫布右鍵 `Edit block…`、原始碼 `FW_REGISTER_*` / `FW_PARAMS` / `FW_HARDWARE` / `FW_ENUM` 上方 CodeLens、庫 TreeView 點擊開啟；讀不懂或外部套件時唯讀顯示（block 改用 manifest 呈現）並說明 `why`；利用 `where` 跳原始碼；外部文字變動時重跑 `show`；套用前顯示跨檔 Diff 與第 2、3 級說明 | editor unit 與 VS Code suite（三種入口、唯讀橫幅、外部改檔同步、Diff 與 `todo` 跳轉） |
+| 2b.6 | 2b 端對端驗證與補齊測試：真實 VS Code e2e 涵蓋修改既有 block 並重編、跨檔改埠名、第 2 級提醒與一次第 3 級被拒絕的修改 | `docker/test_all.sh --e2e`、`docker/test_editor.sh --all` 全部通過 |
+
+#### 安全性驗證計畫（Webview 與擴充功能安全準則）
+
+2a 與 2b 新增 Webview 畫面與跨檔編輯路徑，實作與測試須逐項驗證以下安全要求：
+
+- **XSS 防護與 DOM 渲染**：
+  - Webview 一律使用 React JSX 自動跳脫呈現所有外部與使用者資料（名稱、`{cpp}` 運算式、原始碼預覽、Diff、`fw` 錯誤訊息、`robot.yaml` 說明）；**禁止**使用 `dangerouslySetInnerHTML`、`innerHTML`、`outerHTML`、`document.write`、`insertAdjacentHTML`。
+  - 符號與 pin 圖示一律以 JSX `<svg>` 元件繪製；**禁止**在生產程式呼叫原生 `alert()`、`confirm()`、`prompt()`，或以 `console.log` 印出結構化工作區資料。
+- **嚴格 CSP 與資產完整性**：
+  - `spec_editor` 頁面沿用每次渲染隨機產生密碼學 `nonce` 的嚴格 CSP：`default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'; img-src ${webview.cspSource} data:; object-src 'none'; frame-ancestors 'none'`，不使用 `unsafe-inline` 或 `unsafe-eval`，不載入任何外部 CDN 資源（全數由 `esbuild` 本地打包）；VS Code suite 以 CSP 違規監聽（同 `cspViolations` / `breakPolicy` 探針）驗證 0 違規。
+- **子行程執行安全**：
+  - Extension host 一律透過既有的 `runFw`（`execFile` / `spawn`，不開 shell）搭配固定子命令清單執行 `fw`；spec 與未存檔文字一律經 `stdin` JSON（`--stdin-files`）傳遞，絕不拼接進命令列字串。
+- **路徑邊界與防目錄穿越**：
+  - `fw` CLI（`spec.cpp`、`spec_show.cpp`、`spec_apply`）與 extension host（`spec_editor.ts`）處理任何相對路徑（`spec.file`、`derived.writes`、`edits[].file`、`creates[].file`、`config://`）時，均須正規化後嚴格驗證位於 `<projectRoot> + path.sep` 之下（含結尾路徑分隔符，防止 `/ws/pkg-other` 前綴繞過），越界一律拒絕寫入。
+- **不適用之獨立網頁後端項目說明**：
+  - 編輯器為純 VS Code extension（§4.9：不開任何網路連接埠、無 HTTP 伺服器、無資料庫、無帳號密碼／Cookie／JWT 登入與檔案上傳端點），通訊僅限 VS Code `postMessage` 與本機子行程 stdio；若未來衍生獨立網頁後端，須另行補齊驗證、CSRF、TLS 與速率限制（程式碼保留 `TODO(security)` 註記備查）。
 
 ### 第三階段：驗證（約 2–3 天）
 
@@ -310,11 +375,14 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
 | 2b 改寫時保不住原文：子句順序、別名、註解 | 高 | BE7 只改有變動的段落；標準答案 4 |
 | 型別編輯器要讀真正的 C++ struct | 高 | BE9 只接受簡單的形式 |
 | 範圍大：第一階段最大；拿掉問答會牽動 unit 測試 29 處、e2e，以及教學 18 頁 | 中 | 每一步各自提交；schema 在 2a 之前凍結 |
+| 2b 即時檢查時目標檔已存在（或一檔多註冊），一般新建用的 `fw spec check` 會直接報 `/name: ... exists` | 中 | `fw spec check` 新增 `--edit <檔案>[#<名稱>]`，略過自身存在檢查並接受原檔路徑 |
+| 2b 單靠比對新舊 spec 分不出「改名」與「刪舊埠＋加新埠」 | 高 | 不猜：編輯器保留每個載入項目的原名，明確以 `renames`（CLI `--rename old=new`）傳遞 |
+| C++ 以 UTF-8 byte offset 計算範圍，VS Code `TextDocument` 以 UTF-16 code unit 計算，檔案含中文註解時直接套用會錯位 | 高 | `edits` 回傳 1-based 行與 UTF-8 欄號（或由 extension 以 `Buffer` 換算 UTF-16 `Position`），測試必含中文註解案例 |
 | 延遲 | 不是風險 | 在 fw-humble:0.1.0 裡實測：fw 啟動約 10 ms，`fw types --json` 與 `fw scaffold` 約 13 ms |
 
 ## 5. 待確認
 
-目前沒有。
+目前沒有。（2026-12-01 D1–D5 已全部確認，移入 §1。）
 
 ## 6. 進度紀錄
 
@@ -921,3 +989,24 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
     - 故意改壞 2 處都失敗：永遠不給、自己的 `msg/` 也給。
     - 新舊 fw 對照 103 種旗標用法，0 個不同。
     - `docker/test_all.sh` 全部通過：ctest 184/184，editor unit 165，viewer unit 29（第一次就通過）。
+- 2026-12-01，2a 與 2b 完整計畫擬定：
+  - 盤點 1.9 完成後的 `fw/tools/fw/` 與 `fw/editor/` 現況，找出 4 項 2a 前置 CLI 缺口（`kind: "service"`、`fw spec check` 的 `--stdin-files` 與 `derived.files` 預覽、`fw scaffold --spec --json`、`fw types --json` 的未建置 `.msg` 與 `services` 清單）與 3 項 2b 技術風險（`check --edit`、不猜改名的明確 `renames`、UTF-8 與 VS Code UTF-16 座標轉換）。
+  - 以 GitNexus 與原始碼統計確認影響範圍：`askNewBlock` / `askNewStruct` / `askNewHardware` / `scaffoldArgs` 牽動 `unit.ts` 28 處、`suite` 18 處、`e2e` 5 處，以及中英範例教學 18 頁與 `tours` 腳本。
+  - 將 2a 拆為 `2a.1`–`2a.6` 六步、2b 拆為 `2b.1`–`2b.6` 六步（含 Webview 與跨檔路徑安全性驗證計畫），補入 §3、§4，並將 5 點設計細節列於 §5（D1–D5）待使用者確認後動工。
+- 2026-12-01，2a.1 完成：CLI 前置準備（`fw_spec` `1.3`）。
+  - **設計確認**：使用者逐點確認 D1–D5，已寫入 §1 並同步更新 spec 文件（`1.3`）。
+  - **`kind: "service"`（D1）**：
+    - `fw_spec` 升 `1.3`，加入 `kind: "service"`（鍵 `name`、`namespace`、`file`、`request`、`response`），於 `types/<snake>.hpp` 寫出帶巢狀 `struct Request` / `struct Response` 與兩筆 `FW_REGISTER_TYPE` 的服務 struct，並依欄位用到的 ROS 套件更新建置檔。
+    - `fw spec show` 與 `fw spec list` 將成對的 `<Outer>::Request` 與 `<Outer>::Response` 註冊讀回為單一 `service` 項目（要求 ID 符合 `<pkg>/<Name>_Request` / `_Response`、無 wire/VIEW/trait、本體僅含 Request/Response 成員，BE9），`list` 不設 `built`。
+    - `spec_cases.py` 的 `AddSrv` 與 `PingSrv` 改由 `kind: "service"` 生成（`FILES` 清空），`Spelt` 直接呼叫生成的 `proj::AddSrv` 並通過標準答案 1（`fw_spec_build`）與標準答案 2（`fw_spec_show`）；標準答案 3（`rules_pkg`）亦驗證 `rules::Plan` 為可讀的 `service`。
+  - **`derived.files`、`--stdin-files` 與 `--json`（D2）**：
+    - `fw spec check --json` 新增 `--stdin-files`（stdin 讀 `{"spec": {...}, "files": {...}}`）與 `derived.files: { "<相對路徑>": "<內容>" }` 預覽；`add_build_needs` 支援 dry-run（`write=false`），使預覽與實際寫出的檔案逐位元組一致（含移除已寫入的 `ros_needs` 註解）。
+    - `fw scaffold --spec` 新增 `--json`，靜音 prose 並輸出 `{"wrote": [...], "added": [...], "left": [...]}`。
+    - `cli.cpp` 新增 `is_under_root` 與 `read_files_map`（正規化並含結尾路徑分隔符檢查），套用於 `spec check`、`spec show`、`spec list`、`types` 的所有 `--stdin-files` 路徑。
+  - **`fw types --json` 補齊（D1）**：
+    - 新增 `--stdin-files`；補列專案未建置的 `msg/*.msg`（`source: "ros"`、`group: "<own> (not built)"`、`wire` 齊全，位於 `ros_message_types` 之後以免覆蓋已建置項目）；新增 `"services": [...]`（專案 `types/*.hpp` 成對服務 struct 與 `AMENT_PREFIX_PATH` 下 `share/<pkg>/srv/*.srv`）。
+  - **文件同步**：更新 `main.cpp` usage、`fw/docs/reference/{spec,commands}.md` 與 `fw/docs/en/reference/{spec,commands}.md`。
+  - **驗證**：
+    - 4 項故意改壞（破壞 `show_file` service 配對、省略 `derived.files`、略過未建置 `msg/*.msg`、放寬 `is_under_root` 路徑檢查）全數被測試抓到。
+    - `compare_scaffold.py` 103 種旗標用法中 98 項非用法輸出逐位元組相同（5 項用法錯誤僅為 `fw types` 新增 `[--stdin-files]` 之預期差異）。
+    - `fw/docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 184/184（含 `fw_spec` 677 項嚴格性、`fw_spec_show`、`fw_spec_build`、`fw_spec_complete`、`fw_spec_diff`、`commands_doc`、`spec_doc`、`manifest`、`fw_scaffold`），editor unit 165/165，viewer unit 29/29。

@@ -70,7 +70,7 @@ WQ = {"depth": 8, "policy": "drop_newest"}
 r = run("spec", "schema", "--json")
 check(r.returncode == 0, "fw spec schema --json runs")
 schema = json.loads(r.stdout)
-check(schema["$schema"].endswith("2020-12/schema") and schema["x-fw-version"] == "1.2", "a JSON Schema of fw_spec 1.2")
+check(schema["$schema"].endswith("2020-12/schema") and schema["x-fw-version"] == "1.3", "a JSON Schema of fw_spec 1.3")
 for o in ("spec", "type", "cpp", "input", "output", "resource", "call", "serve", "handler", "use", "period", "options", "queue",
           "hints", "field", "group", "view", "constant", "duration", "value", "field_type"):
     check(o in schema["$defs"], f"the schema has {o}")
@@ -636,7 +636,7 @@ check(out["derived"]["signatures"].get("on_n") == "void on_n(fw::PluginContext& 
       out["derived"]["matrix"].get("on_n") == {"n": ["trigger"], "size": []}, f"a plugin's handler: {out['derived']}")
 # A file validator (block editor plan 1.5c): its function, named after it when not given
 code, out = checked(spec("file_validator", "site-db"), p)
-check(code == 0 and out["spec"] == {"fw_spec": "1.2", "kind": "file_validator", "name": "site-db", "file": "types/site_db_validator.cpp", "function": "site_db_ok"} and
+check(code == 0 and out["spec"] == {"fw_spec": "1.3", "kind": "file_validator", "name": "site-db", "file": "types/site_db_validator.cpp", "function": "site_db_ok"} and
       out["derived"]["signatures"] == {"site_db_ok": "std::string site_db_ok(const std::filesystem::path& file)"}, f"a file validator: {out}")
 # Fields (block editor plan 1.6a, fw_spec 1.2): any FieldType, a list's value as a JSON array; a spelling stays only where
 # it is not fw's, and one that has a FieldType is given it, as fw spec show gives them
@@ -675,13 +675,13 @@ check(code == 0 and out["spec"]["view"] == {"msg": {"id": "geometry_msgs/msg/Poi
                                        "fw_save": "void fw_save(const Map& t, const std::filesystem::path& file)",
                                        "fw_load": "void fw_load(Map& t, const std::filesystem::path& file)"}, f"a type's view, cow and store: {out}")
 code, out = checked(spec("enum", "Mode", values=["AUTO", "MANUAL"]), p)
-check(code == 0 and out["spec"] == {"fw_spec": "1.2", "kind": "enum", "name": "Mode", "file": "types/mode.hpp", "namespace": "proj", "id": "proj/Mode",
+check(code == 0 and out["spec"] == {"fw_spec": "1.3", "kind": "enum", "name": "Mode", "file": "types/mode.hpp", "namespace": "proj", "id": "proj/Mode",
                                     "values": ["AUTO", "MANUAL"]} and out["derived"]["writes"] == ["types/mode.hpp"], f"an enum: {out}")
 # A message (1.6d): this package's <package>/<Name> written <Name>; the packages it needs; one fw types does not list
 code, out = checked(spec("msg", "Status", fields=[{"name": "pose", "type": "geometry_msgs/Pose"}, {"name": "few", "type": "int32[<=4]"},
                                                   {"name": "label", "type": "string<=16"}, {"name": "other", "type": "nope_msgs/Thing[]"}],
                          constants=[{"name": "NAME", "type": "string", "value": "nav"}, {"name": "BIG", "type": "uint64", "value": 18446744073709551615}]), p)
-check(code == 0 and out["spec"] == {"fw_spec": "1.2", "kind": "msg", "name": "Status", "file": "msg/Status.msg",
+check(code == 0 and out["spec"] == {"fw_spec": "1.3", "kind": "msg", "name": "Status", "file": "msg/Status.msg",
                                     "fields": [{"name": "pose", "type": "geometry_msgs/Pose"}, {"name": "few", "type": "int32[<=4]"},
                                                {"name": "label", "type": "string<=16"}, {"name": "other", "type": "nope_msgs/Thing[]"}],
                                     "constants": [{"name": "NAME", "type": "string", "value": "nav"}, {"name": "BIG", "type": "uint64", "value": 18446744073709551615}]} and
@@ -840,6 +840,115 @@ r = run("scaffold", "--spec", "-", "--kind", "algorithm", cwd=q, stdin="{}")
 check(r.returncode == 2, "--spec with other flags is a usage error")
 r = run("scaffold", "--spec", "-", cwd=q, stdin=spec("algorithm", "Bad", inputz=1))
 check(r.returncode == 1 and "fw scaffold: /inputz: unknown key 'inputz'" in r.stderr, f"fw scaffold --spec says the problem: {r.stderr}")
+
+# ---- fw_spec 1.3 (block editor plan 2a.1): service, derived.files, check --stdin-files, scaffold --json, types services & unbuilt msg ----
+s2 = project("v13")
+# 1. kind: "service" strictness and positive cases
+for bad_spec, at, why in (
+    (spec("service", "9Bad"), "/name", "cannot be a struct's name"),
+    (spec("service", "S", namespace="other"), "/namespace", "the package's namespace, proj"),
+    (spec("service", "S", file="types/other.hpp"), "/file", "fw writes it at types/s.hpp"),
+    (spec("service", "S", request=[{"name": "a", "type": "int32"}, {"name": "a", "type": "float64"}]), "/request/1/name", "field 'a' is given twice"),
+    (spec("service", "S", response=[{"name": "x", "type": "float64", "default": 1.0}]), "/response/0/default", "has no default"),
+    (spec("service", "S", request=[{"name": "x", "type": "float64", "unit": "m"}]), "/request/0/unit", "UNIT"),
+    (spec("service", "S", fields=[]), "/fields", "'fields' does not apply to a service"),
+):
+    got_path, got = problem(bad_spec, s2)
+    check(got_path == at and got is not None and why in got, f"service strict ({why}): at {at}, got {got_path}: {got}")
+
+srv_spec = spec("service", "CalcSrv",
+                request=[{"name": "x", "type": "float64", "init": 1.5}, {"name": "n", "type": "int32"}],
+                response=[{"name": "x", "type": "float64"}, {"name": "pt", "type": "geometry_msgs/msg/Point"}])
+code, out = checked(srv_spec, s2)
+check(code == 0 and out["spec"] == {"fw_spec": "1.3", "kind": "service", "name": "CalcSrv", "file": "types/calc_srv.hpp", "namespace": "proj",
+                                    "request": [{"name": "x", "type": "float64", "init": 1.5}, {"name": "n", "type": "int32", "init": 0}],
+                                    "response": [{"name": "x", "type": "float64", "init": 0}, {"name": "pt", "type": "geometry_msgs/msg/Point"}]} and
+      out["derived"]["writes"] == ["types/calc_srv.hpp"] and out["derived"]["build"] == ["geometry_msgs"] and
+      "types/calc_srv.hpp" in out["derived"]["files"], f"service check: {out}")
+preview_srv = out["derived"]["files"]["types/calc_srv.hpp"]
+
+# 2. fw scaffold --spec --json writes files matching derived.files preview byte-for-byte
+r = run("scaffold", "--spec", "-", "--json", cwd=s2, stdin=srv_spec)
+check(r.returncode == 0, f"scaffold --spec --json service: {r.stderr}")
+sc = json.loads(r.stdout) if r.returncode == 0 else {}
+check(sc.get("wrote") == ["types/calc_srv.hpp"] and any("geometry_msgs" in x for x in sc.get("added", [])) and sc.get("left") == [],
+      f"scaffold --spec --json output: {sc}")
+check((s2 / "types/calc_srv.hpp").read_text() == preview_srv, "derived.files preview matches written service header byte-for-byte")
+
+# Collision on existing service name
+got_path, got = problem(spec("service", "CalcSrv"), s2)
+check(got_path == "/name" and got is not None and "already" in got, f"duplicate service refused: {got_path}: {got}")
+
+# Block with ROS package: derived.files matches written file (including ros_needs stripped) and scaffold --json works
+blk_spec = spec("algorithm", "UseSrv", inputs=[{"name": "imu", "type": T("sensor_msgs/msg/Imu")}],
+                calls=[{"name": "calc", "srv": {"cpp": "proj::CalcSrv"}}],
+                handlers=[{"kind": "data", "triggers": ["imu"], "uses": [{"port": "calc"}]}])
+code, out = checked(blk_spec, s2)
+check(code == 0 and "algorithms/UseSrv/UseSrv.cpp" in out["derived"]["files"] and not out["problems"], f"block using service: {out['problems']}")
+preview_blk = out["derived"]["files"]["algorithms/UseSrv/UseSrv.cpp"]
+r = run("scaffold", "--spec", "-", "--json", cwd=s2, stdin=blk_spec)
+check(r.returncode == 0, f"scaffold --spec --json block: {r.stderr}")
+sc = json.loads(r.stdout) if r.returncode == 0 else {}
+check(sc.get("wrote") == ["algorithms/UseSrv/UseSrv.cpp"] and any("sensor_msgs" in x for x in sc.get("added", [])), f"block scaffold --json: {sc}")
+check((s2 / "algorithms/UseSrv/UseSrv.cpp").read_text() == preview_blk, "derived.files preview matches written ROS block byte-for-byte")
+
+# 3. fw scaffold --spec --json for msg, and fw types --json lists unbuilt msg + services
+msg_spec = spec("msg", "Telemetry", fields=[{"name": "v", "type": "float64"}])
+code, out = checked(msg_spec, s2)
+preview_msg = out["derived"]["files"]["msg/Telemetry.msg"]
+r = run("scaffold", "--spec", "-", "--json", cwd=s2, stdin=msg_spec)
+sc = json.loads(r.stdout) if r.returncode == 0 else {}
+check(r.returncode == 0 and sc.get("wrote") == ["msg/Telemetry.msg"] and any("rosidl" in x for x in sc.get("added", [])), f"msg scaffold --json: {sc}")
+check((s2 / "msg/Telemetry.msg").read_text() == preview_msg, "derived.files preview matches written .msg")
+
+tr = run("types", "--json", cwd=s2)
+check(tr.returncode == 0, f"fw types --json: {tr.stderr}")
+td = json.loads(tr.stdout)
+tmap = {x["id"]: x for x in td["types"]}
+check(tmap.get("proj/msg/Telemetry") == {"id": "proj/msg/Telemetry", "source": "ros", "group": "proj (not built)",
+                                         "wire": "proj/msg/Telemetry", "cpp": "proj::msg::Telemetry",
+                                         "header": "proj/msg/telemetry.hpp", "enum": None},
+      f"fw types lists unbuilt project .msg: {tmap.get('proj/msg/Telemetry')}")
+slist = td.get("services", [])
+own_srv = next((x for x in slist if x.get("cpp") == "proj::CalcSrv"), None)
+ros_srv = next((x for x in slist if x.get("id") == "std_srvs/srv/Trigger"), None)
+check(own_srv == {"id": None, "source": "package", "group": "proj (not built)", "cpp": "proj::CalcSrv",
+                  "header": "types/calc_srv.hpp", "request": "proj/CalcSrv_Request", "response": "proj/CalcSrv_Response"},
+      f"fw types lists project service struct: {own_srv}")
+check(ros_srv == {"id": "std_srvs/srv/Trigger", "source": "ros", "group": "std_srvs", "cpp": "std_srvs::srv::Trigger",
+                  "header": "std_srvs/srv/trigger.hpp", "request": "std_srvs/srv/Trigger_Request", "response": "std_srvs/srv/Trigger_Response"},
+      f"fw types lists ROS .srv: {ros_srv}")
+
+# 4. --stdin-files on fw spec check and fw types (sees unsaved headers & .msg; blocks path traversal)
+unsaved_payload = {
+    "spec": {"fw_spec": "1.3", "kind": "algorithm", "name": "DraftUse",
+             "inputs": [{"name": "a", "type": T("proj/DraftType"), "role": "trigger"}, {"name": "m", "type": T("proj/msg/DraftMsg"), "role": "latest"}]},
+    "files": {
+        "types/draft_type.hpp": '#pragma once\nnamespace proj { struct DraftType { int x = 0; }; }\nFW_REGISTER_TYPE(proj::DraftType, "proj/DraftType")\n',
+        "msg/DraftMsg.msg": "float64 v\n",
+    },
+}
+r = run("spec", "check", "--json", "--stdin-files", cwd=s2, stdin=json.dumps(unsaved_payload))
+out = json.loads(r.stdout)
+check(r.returncode == 0 and not out["problems"] and '#include "types/draft_type.hpp"' in out["derived"]["files"]["algorithms/DraftUse/DraftUse.cpp"] and
+      "#include <proj/msg/draft_msg.hpp>" in out["derived"]["files"]["algorithms/DraftUse/DraftUse.cpp"],
+      f"spec check --stdin-files resolves unsaved type & msg: {out}")
+
+# Without --stdin-files the same spec warns about missing DraftType & DraftMsg
+code, out_plain = checked(json.dumps(unsaved_payload["spec"]), s2)
+check(code == 0 and len(out_plain["problems"]) == 2, f"without --stdin-files, unsaved types warn: {out_plain['problems']}")
+
+# Path traversal rejected in --stdin-files on both check and types
+r_esc = run("spec", "check", "--json", "--stdin-files", cwd=s2,
+            stdin=json.dumps({"spec": unsaved_payload["spec"], "files": {"../outside.hpp": ""}}))
+check(r_esc.returncode == 1 and "outside the project root" in json.loads(r_esc.stdout)["problems"][0]["message"],
+      f"spec check --stdin-files blocks path traversal: {r_esc.stdout}")
+r_tesc = run("types", "--json", "--stdin-files", cwd=s2, stdin=json.dumps({"files": {"../outside.hpp": ""}}))
+check(r_tesc.returncode == 1 and "outside the project root" in r_tesc.stderr, f"fw types --stdin-files blocks path traversal: {r_tesc.stderr}")
+r_tok = run("types", "--json", "--stdin-files", cwd=s2, stdin=json.dumps({"files": unsaved_payload["files"]}))
+td_u = json.loads(r_tok.stdout) if r_tok.returncode == 0 else {}
+check(r_tok.returncode == 0 and any(x["id"] == "proj/DraftType" for x in td_u.get("types", [])) and
+      any(x["id"] == "proj/msg/DraftMsg" for x in td_u.get("types", [])), f"fw types --stdin-files sees unsaved types & msg: {r_tok.stderr}")
 
 print(f"{len(failures)} failure(s)" if failures else "ok")
 sys.exit(1 if failures else 0)

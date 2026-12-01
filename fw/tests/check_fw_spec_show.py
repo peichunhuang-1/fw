@@ -72,7 +72,7 @@ def norm(spec):
     """Ports by name, handlers by kind and method, fields by name; hints are not read back (spec §0.1)"""
     s = dict(spec)
     s.pop("hints", None)
-    for k in ("inputs", "outputs", "resources", "fields"):
+    for k in ("inputs", "outputs", "resources", "fields", "request", "response"):
         if k in s:
             s[k] = {p["name"]: p for p in s[k]}
     if "handlers" in s:
@@ -95,6 +95,9 @@ for s in SPECS:
     check(again["problems"] == c["problems"] and again["spec"] == c["spec"], f"{s['name']}: fw spec check takes back its spec: {again['problems']}")
     w = run("scaffold", "--spec", "-", cwd=p, stdin=text)
     check(w.returncode == 0, f"{s['name']}: written: {w.stderr}")
+    for each in c["derived"]["writes"]:
+        check(c["derived"].get("files", {}).get(each) == (p / each).read_text(),
+              f"{s['name']}: derived.files[{each}] matches written file byte-for-byte")
     items, r = shown(c["derived"]["writes"][0], p)
     item = next((i for i in items or [] if i["name"] == s["name"]), None)
     check(item is not None and item["readable"], f"{s['name']}: read back: {r.stderr} {item and item['why']}")
@@ -150,7 +153,7 @@ def params_compared(spec, mp):
 
 
 checker = project("oracle3_check")  # fw spec check of what show reads (1.8b)
-read_blocks = read_params = read_types = read_plugins = 0
+read_blocks = read_params = read_types = read_plugins = read_services = 0
 for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAMPLE_ROS_MANIFEST)):
     manifest = json.loads(manifest_path.read_text())
     blocks = {b["name"]: b for b in manifest["blocks"]}
@@ -191,6 +194,13 @@ for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAM
                 for m in (x for b_ in manifest["blocks"] for x in b_["resources"] if x["type"] == spec["id"]):
                     check((m["cow"], m["store"]) == (spec.get("cow", False), spec.get("store", False)), f"type {spec['id']}: cow and store as a resource")
                 continue
+            if spec["kind"] == "service":
+                served = {t for x in manifest["blocks"] for c in x["calls"] + x["serves"] for t in (c["request"], c["response"])}
+                ns = spec.get("namespace", "")
+                check(f"{ns}/{spec['name']}_Request" in served and f"{ns}/{spec['name']}_Response" in served,
+                      f"service {ns}::{spec['name']} is in the manifest")
+                read_services += 1
+                continue
             b = blocks.get(spec["name"])
             check(b is not None, f"{spec['name']} is in the manifest")
             if b is None:
@@ -211,6 +221,7 @@ check(read_blocks >= 10, f"rules_pkg: {read_blocks} blocks read and compared")
 check(read_params >= 2, f"sample_ros_pkg: {read_params} params and hardware structs read and compared")
 check(read_types >= 2, f"{read_types} types read and compared")
 check(read_plugins >= 1, f"sample_ros_pkg: {read_plugins} filesystem plugins read and compared (block editor plan 1.7)")
+check(read_services >= 1, f"rules_pkg: {read_services} service structs read and compared (block editor plan 2a.1)")
 
 # ---- What is read, what is not and why; what is not a registration ----
 r_ = project("reasons")
@@ -310,6 +321,28 @@ items, _ = shown("types/cows.hpp", r_)
 why = {i["name"]: i["why"] or "" for i in items or []}
 check(all("lists every member, in order" in why.get(n, "") for n in ("Swapped", "Short")), f"a FW_COW_TYPE that does not list every member in order says why: {why}")
 (r_ / "msg").mkdir(exist_ok=True)
+(r_ / "types" / "bad_srv.hpp").write_text('''#pragma once
+#include "fw/fw.hpp"
+namespace proj {
+struct BadId { struct Request { int a = 0; }; struct Response { int b = 0; }; };
+struct Extra { struct Request { int a = 0; }; struct Response { int b = 0; }; int stray = 0; };
+struct GoodSrv { struct Request { int a = 0; }; struct Response { int b = 0; }; };
+}  // namespace proj
+FW_REGISTER_TYPE(proj::BadId::Request, "proj/Other_Request")
+FW_REGISTER_TYPE(proj::BadId::Response, "proj/Other_Response")
+FW_REGISTER_TYPE(proj::Extra::Request, "proj/Extra_Request")
+FW_REGISTER_TYPE(proj::Extra::Response, "proj/Extra_Response")
+FW_REGISTER_TYPE(proj::GoodSrv::Request, "proj/GoodSrv_Request")
+FW_REGISTER_TYPE(proj::GoodSrv::Response, "proj/GoodSrv_Response")
+''')
+items, _ = shown("types/bad_srv.hpp", r_)
+srv_by = {i["name"]: i for i in items or []}
+check(set(srv_by) == {"BadId", "Extra", "GoodSrv"} and all(i["kind"] == "service" for i in srv_by.values()), f"service pairs shown as one item each: {srv_by}")
+check(not srv_by["BadId"]["readable"] and "Request and Response IDs" in (srv_by["BadId"]["why"] or ""), f"mismatched service IDs rejected: {srv_by['BadId']}")
+check(not srv_by["Extra"]["readable"] and "Request and Response only" in (srv_by["Extra"]["why"] or ""), f"extra member in service struct rejected: {srv_by['Extra']}")
+check(srv_by["GoodSrv"]["readable"] and srv_by["GoodSrv"]["spec"]["request"] == [{"name": "a", "type": "int32", "init": 0}] and
+      srv_by["GoodSrv"]["spec"]["response"] == [{"name": "b", "type": "int32", "init": 0}] and
+      "/request/0" in srv_by["GoodSrv"]["where"] and "/response/0" in srv_by["GoodSrv"]["where"], f"GoodSrv read back: {srv_by['GoodSrv']}")
 (r_ / "msg" / "Note.msg").write_text("# a note\nstring text  # what it says\nint32 LIMIT=3  # at most\n")
 (r_ / "msg" / "Defaulted.msg").write_text("float64 x 1.0\n")
 (r_ / "msg" / "Unquoted.msg").write_text("string NAME=nav\n")
@@ -378,6 +411,8 @@ check(("algorithm", "plain") in listed and listed[("algorithm", "plain")]["reada
 check(("type", "Guarded") in listed and "built" not in listed[("type", "Guarded")], "a struct has no built")
 check(("enum", "Mode") in listed and listed[("enum", "Mode")]["readable"], "an enum is listed and read (1.6c)")
 check(("msg", "Note") in listed and listed[("msg", "Note")]["readable"] and not listed[("msg", "Defaulted")]["readable"], "a msg is listed and read (1.6d)")
+check(("service", "GoodSrv") in listed and listed[("service", "GoodSrv")]["readable"] and "built" not in listed[("service", "GoodSrv")],
+      "a service is listed as one item without built (2a.1)")
 text = run("spec", "list", cwd=r_).stdout
 check("algorithms/x/x.cpp:16: algorithm macroed  not read:" in text, f"fw spec list's text: {text}")
 

@@ -15,15 +15,16 @@ fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<d
 fw scaffold <Name> --kind hardware [--field <name>:int|double:<unit>] [--field <name>:bool|string]
                                                 what an algorithm needs of the robot's hardware (FW_HARDWARE); its values come from robot://
 fw scaffold <Type> --kind adapter --to <msg>    a TypeAdapter for a type the project has: it crosses as <msg>
-fw scaffold --spec <file | -> [--root <project>]
-                                                what a spec says (fw_spec 1.2)
+fw scaffold --spec <file | -> [--json] [--root <project>]
+                                                what a spec says (fw_spec 1.3)
 fw spec schema [--json]                         what a spec may say: each kind's keys; --json: its JSON Schema
-fw spec check [--json] [--root <project>]       a spec on stdin: would fw scaffold write it; writes nothing
+fw spec check [--json] [--stdin-files] [--root <project>]
+                                                a spec on stdin: would fw scaffold write it; writes nothing
 fw spec show <file>[#<name>] [--json] [--stdin-files] [--root <project>]
                                                 a file's registrations as specs; read-only
 fw spec list [--json] [--stdin-files] [--root <project>]
                                                 the project's registrations and structs
-fw types [--json]                               the types ports can have
+fw types [--json] [--stdin-files]               the types and services ports can have
 fw manifest                                     lists every block (JSON)
 fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] -o <file> <lib.so>...
                                                 writes a package's manifest (fw_add_blocks() calls it in the build)
@@ -61,7 +62,7 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 
 `fw robots root <host folder>` sets the robots root, the host folder that holds every robot repository: it writes a read-only mount of that folder into the project's `.devcontainer/devcontainer.json`, at `/robots` in the dev container, which takes effect after a Rebuild Container. Without a folder it prints the one set; `--json` is for the editor's robot node ([Simulation](../concepts/sim.md#the-robot-and-the-world)).
 
-`fw spec` and `fw scaffold --spec` read and write a spec: what `fw scaffold` makes, described in JSON (fw_spec 1.2). It says all the flags say, and the handlers and options they cannot; the editor and Claude Code use it, and [spec](spec.md) has all of it. It is read strictly: a key it does not know, and one on another kind, are errors, never skipped. `fw spec schema` lists each kind's keys; `--json` prints a JSON Schema. `fw spec check` reads a spec on stdin and says whether `fw scaffold --spec` would write it: if so, the spec as fw reads it and what fw derives from it (the form, whether it writes a device, the file, the ROS packages it needs, each function's signature, for a class which of each handler's ports may be ticked, and a block's entry in its manifest once built); if not, where the first problem is in the spec (a JSON pointer) and why. What fw writes as a `TODO_` (a role, an access or a type not given, a function nothing starts, a type fw cannot name), a spelling of a type whose header it cannot find, and a `.msg` `fw types` does not list, are only warnings: `fw scaffold --spec` writes the file all the same. It writes no file, and its exit code is 1 with an error.
+`fw spec` and `fw scaffold --spec` read and write a spec: what `fw scaffold` makes, described in JSON (fw_spec 1.3). It says all the flags say, and the handlers and options they cannot; the editor and Claude Code use it, and [spec](spec.md) has all of it. It is read strictly: a key it does not know, and one on another kind, are errors, never skipped. `fw spec schema` lists each kind's keys; `--json` prints a JSON Schema. `fw spec check` reads a spec on stdin (or `{"spec": {...}, "files": {<path>: <text>}}` with `--stdin-files`) and says whether `fw scaffold --spec` would write it: if so, the spec as fw reads it and what fw derives from it (the form, whether it writes a device, the files and their full preview `files`, the ROS packages it needs, each function's signature, for a class which of each handler's ports may be ticked, and a block's entry in its manifest once built); if not, where the first problem is in the spec (a JSON pointer) and why. What fw writes as a `TODO_` (a role, an access or a type not given, a function nothing starts, a type fw cannot name), a spelling of a type whose header it cannot find, and a `.msg` `fw types` does not list, are only warnings: `fw scaffold --spec` writes the file all the same. It writes no file, and its exit code is 1 with an error. `fw scaffold --spec` with `--json` prints `{"wrote": [...], "added": [...], "left": [...]}`.
 
 `fw spec show` reads each registration in a file as a spec, with the line and column of each of its parts. One it cannot read says why: a macro of the project's own, an `#if` around it, or something a spec has no place for. `fw spec list` lists every registration and struct of the project: its kind, name, file and line, whether a block is built, and whether show reads it. Both only read; `--stdin-files` reads `{"files": {<path>: <text>}}` on stdin, the editor's unsaved text.
 

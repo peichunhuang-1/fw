@@ -291,7 +291,7 @@ struct Types {
     std::map<std::string, std::string> by_cpp;                       // a C++ name (no leading ::) -> its ID
     std::map<std::string, std::pair<std::string, std::string>> own;  // as ScaffoldTypes::own
 
-    explicit Types(const std::string& root) {
+    explicit Types(const std::string& root, const std::map<std::string, std::string>& unsaved = {}) {
         static const std::pair<const char*, const char*> builtin[] = {
             {"bool", "fw/bool"},          {"int", "fw/int32"},        {"std::int32_t", "fw/int32"}, {"int32_t", "fw/int32"},
             {"std::int64_t", "fw/int64"}, {"int64_t", "fw/int64"},    {"float", "fw/float32"},      {"double", "fw/float64"},
@@ -299,7 +299,7 @@ struct Types {
         for (const auto& [cpp, id] : builtin) by_cpp[cpp] = id;
         if (root.empty()) return;
         std::vector<std::string> unread;
-        for (const auto& t : collect_types(root, unread)) {
+        for (const auto& t : collect_types(root, unread, unsaved)) {
             if (t.cpp.empty()) continue;
             by_cpp.emplace(starts_with(t.cpp, "::") ? t.cpp.substr(2) : t.cpp, t.id);
             if (t.source == "package" && !t.header.empty()) own[t.id] = {t.cpp, t.header};
@@ -450,10 +450,52 @@ bool member_declarators(const std::string& d, std::vector<std::array<std::string
     }
 }
 
+// Members directly inside braces starting at `open` ('{'); records closing brace offset and each member's byte offset.
+bool struct_body_members(const std::string& s, std::size_t open, const std::string& name, std::vector<std::array<std::string, 3>>& out,
+                         std::string& why, std::size_t* close_out = nullptr, std::vector<std::size_t>* offsets = nullptr) {
+    int depth = 0;
+    std::size_t from = open + 1;
+    for (std::size_t k = open; k < s.size();) {
+        if ((s[k] == '"' || s[k] == '\'') && !separator(s, k)) {
+            k = after_literal(s, k);
+            continue;
+        }
+        const char c = s[k];
+        if (c == '{' || c == '(' || c == '[') ++depth;
+        if (c == '}' || c == ')' || c == ']') --depth;
+        if ((c == ';' && depth == 1) || (c == '}' && depth == 0)) {
+            const std::string raw = s.substr(from, k - from);
+            const std::size_t first_ns = raw.find_first_not_of(" \t\r\n");
+            const std::size_t decl_at = from + (first_ns == std::string::npos ? 0 : first_ns);
+            std::string d = trim(raw);
+            from = k + 1;
+            for (const char* label : {"public:", "private:", "protected:"})
+                if (starts_with(d, label)) d = trim(d.substr(std::strlen(label)));
+            if (!d.empty()) {
+                const std::size_t before = out.size();
+                if (!member_declarators(d, out)) {
+                    why = "struct " + name + " has more than members (\"" + d.substr(0, 40) + "\"): fw reads a struct whose body is its members only (BE9)";
+                    return false;
+                }
+                if (offsets)
+                    for (std::size_t n = before; n < out.size(); ++n) offsets->push_back(decl_at);
+            }
+            if (c == '}') {
+                if (close_out) *close_out = k;
+                return true;
+            }
+        }
+        ++k;
+    }
+    why = "struct " + name + " does not close";
+    return false;
+}
+
 // The members of `struct <name> { ... }`: each declaration's (member_declarators) directly inside its braces; false
 // and why when it has something else (a method, a nested type, a base), which fw does not read (BE9)
 bool struct_members(const std::string& s, const std::string& name, std::vector<std::array<std::string, 3>>& out, std::string& why) {
     for (std::size_t i = s.find("struct " + name); i != std::string::npos; i = s.find("struct " + name, i + 1)) {
+        if (i > 0 && (std::isalnum(uc(s[i - 1])) || s[i - 1] == '_')) continue;
         std::size_t j = i + 7 + name.size();
         if (j < s.size() && (std::isalnum(uc(s[j])) || s[j] == '_')) continue;
         while (j < s.size() && std::isspace(uc(s[j]))) ++j;
@@ -462,31 +504,98 @@ bool struct_members(const std::string& s, const std::string& name, std::vector<s
             return false;
         }
         if (j >= s.size() || s[j] != '{') continue;  // a declaration, not the definition
-        int depth = 0;
-        std::size_t from = j + 1;
-        for (std::size_t k = j; k < s.size();) {
-            if ((s[k] == '"' || s[k] == '\'') && !separator(s, k)) {
-                k = after_literal(s, k);
-                continue;
+        return struct_body_members(s, j, name, out, why);
+    }
+    why = "struct " + name + " is not in this file";
+    return false;
+}
+
+// A service struct's nested Request and Response structs (fw_spec 1.3, block editor plan 2a.1):
+// `struct <name> { struct Request { ... }; struct Response { ... }; };` — nothing else inside its braces (BE9).
+bool service_members(const std::string& s, const std::string& name, std::vector<std::array<std::string, 3>>& req_out,
+                     std::vector<std::array<std::string, 3>>& res_out, std::vector<std::size_t>& req_at, std::vector<std::size_t>& res_at,
+                     std::size_t& req_struct_at, std::size_t& res_struct_at, std::string& why) {
+    for (std::size_t i = s.find("struct " + name); i != std::string::npos; i = s.find("struct " + name, i + 1)) {
+        if (i > 0 && (std::isalnum(uc(s[i - 1])) || s[i - 1] == '_')) continue;
+        std::size_t j = i + 7 + name.size();
+        if (j < s.size() && (std::isalnum(uc(s[j])) || s[j] == '_')) continue;
+        while (j < s.size() && std::isspace(uc(s[j]))) ++j;
+        if (j < s.size() && s[j] == ':') {
+            why = "struct " + name + " has a base: fw reads a service struct whose body has Request and Response only (BE9)";
+            return false;
+        }
+        if (j >= s.size() || s[j] != '{') continue;
+        bool has_req = false, has_res = false;
+        std::size_t k = j + 1;
+        auto skip_ws = [&] {
+            while (k < s.size() && std::isspace(uc(s[k]))) ++k;
+        };
+        for (;;) {
+            skip_ws();
+            while (k < s.size() && s[k] == ';') {
+                ++k;
+                skip_ws();
             }
-            const char c = s[k];
-            if (c == '{' || c == '(' || c == '[') ++depth;
-            if (c == '}' || c == ')' || c == ']') --depth;
-            if ((c == ';' && depth == 1) || (c == '}' && depth == 0)) {
-                std::string d = trim(s.substr(from, k - from));
-                from = k + 1;
-                for (const char* label : {"public:", "private:", "protected:"})
-                    if (starts_with(d, label)) d = trim(d.substr(std::strlen(label)));
-                if (!d.empty() && !member_declarators(d, out)) {
-                    why = "struct " + name + " has more than members (\"" + d.substr(0, 40) + "\"): fw reads a struct whose body is its members only (BE9)";
+            for (const char* label : {"public:", "private:", "protected:"}) {
+                const std::size_t n = std::strlen(label);
+                if (s.compare(k, n, label) == 0) {
+                    k += n;
+                    skip_ws();
+                }
+            }
+            if (k >= s.size()) {
+                why = "struct " + name + " does not close";
+                return false;
+            }
+            if (s[k] == '}') {
+                if (!has_req || !has_res) {
+                    why = "struct " + name + " must define both struct Request and struct Response";
                     return false;
                 }
-                if (c == '}') return true;
+                return true;
+            }
+            const std::size_t item_at = k;
+            if (s.compare(k, 6, "struct") != 0 || k + 6 >= s.size() || !std::isspace(uc(s[k + 6]))) {
+                why = "struct " + name + " has more than Request and Response (\"" + trim(s.substr(k, 40)) + "\"): fw reads Request and Response only (BE9)";
+                return false;
+            }
+            k += 6;
+            skip_ws();
+            const std::size_t w0 = k;
+            while (k < s.size() && (std::isalnum(uc(s[k])) || s[k] == '_')) ++k;
+            const std::string inner = s.substr(w0, k - w0);
+            skip_ws();
+            if (k < s.size() && s[k] == ':') {
+                why = "struct " + name + "::" + inner + " has a base: fw reads a struct whose body is its members only (BE9)";
+                return false;
+            }
+            if ((inner != "Request" && inner != "Response") || k >= s.size() || s[k] != '{') {
+                why = "struct " + name + " has more than Request and Response (\"" + trim(s.substr(item_at, 40)) + "\"): fw reads Request and Response only (BE9)";
+                return false;
+            }
+            const bool is_req = inner == "Request";
+            if ((is_req && has_req) || (!is_req && has_res)) {
+                why = "struct " + name + " defines " + inner + " twice";
+                return false;
+            }
+            if (is_req) {
+                has_req = true;
+                req_struct_at = item_at;
+            } else {
+                has_res = true;
+                res_struct_at = item_at;
+            }
+            std::size_t inner_close = 0;
+            if (!struct_body_members(s, k, name + "::" + inner, is_req ? req_out : res_out, why, &inner_close, is_req ? &req_at : &res_at))
+                return false;
+            k = inner_close + 1;
+            skip_ws();
+            if (k >= s.size() || s[k] != ';') {
+                why = "struct " + name + "::" + inner + " has no ';' after its '}'";
+                return false;
             }
             ++k;
         }
-        why = "struct " + name + " does not close";
-        return false;
     }
     why = "struct " + name + " is not in this file";
     return false;
@@ -1011,6 +1120,60 @@ struct Reading {
         }
         return no("enum class " + v.name + " is not in this file");
     }
+    // A service struct (fw_spec 1.3, block editor plan 2a.1): paired FW_REGISTER_TYPE(<Outer>::Request, "<pkg>/<Name>_Request")
+    // and FW_REGISTER_TYPE(<Outer>::Response, "<pkg>/<Name>_Response"), with `struct <Name> { struct Request{...}; struct Response{...}; };`.
+    bool service(const Found& req_f, const Found& res_f, const std::string& outer_cpp) {
+        const std::string clean = starts_with(outer_cpp, "::") ? outer_cpp.substr(2) : outer_cpp;
+        const auto last = clean.rfind("::");
+        v.kind = "service";
+        v.name = last == std::string::npos ? clean : clean.substr(last + 2);
+        v.ns = last == std::string::npos ? "" : clean.substr(0, last);
+        out.kind = "service";
+        out.name = v.name;
+        if (req_f.args.size() != 2 || res_f.args.size() != 2)
+            return no("a service's Request or Response has a third argument (wire or VIEW), which fw_spec's service has no place for");
+        std::string req_id, res_id;
+        if (!unquote(req_f.args[1].text, req_id)) return unknown(req_f.args[1].text);
+        if (!unquote(res_f.args[1].text, res_id)) return unknown(res_f.args[1].text);
+        const std::string req_suffix = "/" + v.name + "_Request", res_suffix = "/" + v.name + "_Response";
+        if (!ends_with(req_id, req_suffix) || !ends_with(res_id, res_suffix) ||
+            req_id.substr(0, req_id.size() - 8) != res_id.substr(0, res_id.size() - 9))
+            return no("its Request and Response IDs (" + req_id + ", " + res_id + ") are not <pkg>/" + v.name + "_Request and _Response");
+        const std::string req_cpp = clean + "::Request", res_cpp = clean + "::Response";
+        for (const auto& t : all) {
+            if (!one_of(kTraitMacros, t.macro) || t.args.empty()) continue;
+            std::string arg = trim(t.args[0].text);
+            if (starts_with(arg, "::")) arg = arg.substr(2);
+            if (arg == req_cpp || arg == res_cpp || arg == clean || arg == v.name)
+                return no(t.macro + " on a service's Request or Response has no place in fw_spec's service");
+        }
+        std::vector<std::array<std::string, 3>> req_members, res_members;
+        std::vector<std::size_t> req_at, res_at;
+        std::size_t req_struct_at = 0, res_struct_at = 0;
+        std::string why;
+        if (!service_members(code.text, v.name, req_members, res_members, req_at, res_at, req_struct_at, res_struct_at, why)) return no(why);
+        auto fill = [&](const char* key, const std::vector<std::array<std::string, 3>>& mems, const std::vector<std::size_t>& offs,
+                        std::size_t struct_at, std::vector<ViewField>& dst) {
+            where(std::string("/") + key, struct_at);
+            for (std::size_t i = 0; i < mems.size(); ++i) {
+                const auto& mem = mems[i];
+                ViewField x{mem[1], {}, mem[2], "", "", "", "", "", ""};
+                const std::string& spelling = mem[0];
+                x.type = {field_type_of(spelling, [&](const std::string& c) { return types.id_of(c, scope); }), ""};
+                FieldShape shape;
+                std::string bad;
+                ScaffoldTypes fw_names;
+                fw_names.own = types.own;
+                if (x.type.id.empty() || !field_shape(x.type.id, shape, bad)) x.type = {"", spelling};
+                else if (field_cpp(shape, fw_names) != spelling) x.type.cpp = spelling;
+                if (i < offs.size()) where(std::string("/") + key + "/" + std::to_string(i), offs[i]);
+                dst.push_back(std::move(x));
+            }
+        };
+        fill("request", req_members, req_at, req_struct_at, v.request);
+        fill("response", res_members, res_at, res_struct_at, v.response);
+        return true;
+    }
     bool structure(const Found& f) {
         const std::string& m = f.macro;
         if (m == "FW_ENUM" || m == "FW_REGISTER_FILE_VALIDATOR") {
@@ -1234,18 +1397,61 @@ Shown show_msg(const std::string& root, const std::string& rel, const std::strin
     return s;
 }
 
-std::vector<Shown> show_file(const std::string& root, const std::string& rel, const std::string& text) {
+std::vector<Shown> show_file(const std::string& root, const std::string& rel, const std::string& text,
+                             const std::map<std::string, std::string>& unsaved) {
     if (ends_with(rel, ".msg")) return {show_msg(root, rel, text)};
     std::vector<Shown> out;
     const Code code = code_of(text);
     const Lines lines = lines_of(code);
     const auto found = registrations(code, lines);
     if (found.empty()) return out;
-    Types types(root);
+    Types types(root, unsaved);
     types.learn(found);
     const Scope scope = scope_of(code);
-    for (const auto& f : found) {
+    std::vector<bool> consumed(found.size(), false);
+    for (std::size_t idx = 0; idx < found.size(); ++idx) {
+        if (consumed[idx]) continue;
+        const auto& f = found[idx];
         if (one_of(kTraitMacros, f.macro)) continue;  // read with its type
+        // Pair FW_REGISTER_TYPE(<Outer>::Request, ...) and FW_REGISTER_TYPE(<Outer>::Response, ...) into one service (2a.1)
+        if (f.macro == "FW_REGISTER_TYPE" && f.closed && !f.in_if && !f.args.empty()) {
+            std::string first = trim(f.args[0].text);
+            if (starts_with(first, "::")) first = first.substr(2);
+            const bool is_req = ends_with(first, "::Request"), is_res = ends_with(first, "::Response");
+            if (is_req || is_res) {
+                const std::string outer = first.substr(0, first.size() - (is_req ? 9 : 10));
+                const std::string want = outer + (is_req ? "::Response" : "::Request");
+                if (!outer.empty()) {
+                    std::size_t mate = found.size();
+                    for (std::size_t j = idx + 1; j < found.size(); ++j) {
+                        if (consumed[j] || found[j].macro != "FW_REGISTER_TYPE" || !found[j].closed || found[j].in_if || found[j].args.empty()) continue;
+                        std::string other = trim(found[j].args[0].text);
+                        if (starts_with(other, "::")) other = other.substr(2);
+                        if (other == want) {
+                            mate = j;
+                            break;
+                        }
+                    }
+                    if (mate < found.size()) {
+                        consumed[mate] = true;
+                        Shown s;
+                        s.file = rel;
+                        std::tie(s.line, s.col) = code.at(f.at);
+                        s.kind = "service";
+                        Reading rd{code, types, scope, found, s, {}};
+                        s.where.push_back({"", code.at(f.at)});
+                        const bool ok = rd.service(is_req ? f : found[mate], is_req ? found[mate] : f, outer);
+                        s.readable = ok && s.why.empty();
+                        if (s.readable) {
+                            rd.v.file = rel;
+                            s.spec = spec_json(rd.v);
+                        }
+                        out.push_back(std::move(s));
+                        continue;
+                    }
+                }
+            }
+        }
         Shown s;
         s.file = rel;
         std::tie(s.line, s.col) = code.at(f.at);
@@ -1323,7 +1529,7 @@ std::vector<Shown> list_project(const std::string& root, const std::map<std::str
             std::string text;
             if (const auto it = files.find(rel); it != files.end()) text = it->second;
             else if (!read_text(p, text)) continue;
-            for (auto& s : show_file(root, rel, text)) out.push_back(std::move(s));
+            for (auto& s : show_file(root, rel, text, files)) out.push_back(std::move(s));
         }
     }
     // A project's own .msg (fw_spec's msg, block editor plan 1.6d)
@@ -1345,7 +1551,8 @@ std::vector<Shown> list_project(const std::string& root, const std::map<std::str
         if (m.package == pkg)
             for (const auto& [name, lib] : m.blocks) built.insert(name);
     for (auto& s : out)
-        if (s.kind != "params" && s.kind != "hardware" && s.kind != "type" && s.kind != "enum" && s.kind != "msg" && s.kind != "file_validator")
+        if (s.kind != "params" && s.kind != "hardware" && s.kind != "type" && s.kind != "enum" && s.kind != "msg" && s.kind != "service" &&
+            s.kind != "file_validator")
             s.built = built.count(s.name) ? 1 : 0;
     return out;
 }
@@ -1353,7 +1560,7 @@ std::vector<Shown> list_project(const std::string& root, const std::map<std::str
 namespace {
 // The unsaved text of files ({"files": {<path from the project's root>: <text>}} on stdin); false and why when it
 // cannot be read
-bool stdin_files_of(std::map<std::string, std::string>& files, std::string& why) {
+bool stdin_files_of(const std::string& root, std::map<std::string, std::string>& files, std::string& why) {
     const std::string text(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>{});
     try {
         const YAML::Node doc = YAML::Load(text);
@@ -1361,12 +1568,11 @@ bool stdin_files_of(std::map<std::string, std::string>& files, std::string& why)
             why = "--stdin-files reads {\"files\": {<path>: <text>}}";
             return false;
         }
-        for (const auto& kv : doc["files"]) files[kv.first.Scalar()] = kv.second.Scalar();
+        return read_files_map(doc["files"], root, files, why);
     } catch (const YAML::Exception& e) {
         why = std::string("--stdin-files: not JSON: ") + e.what();
         return false;
     }
-    return true;
 }
 std::string root_of(const std::string& root) { return root.empty() ? project_root_from(fs::current_path()) : project_root_from(root); }
 }  // namespace
@@ -1388,7 +1594,7 @@ int spec_show(const std::string& target, bool json, bool stdin_files, const std:
     }
     std::map<std::string, std::string> files;
     std::string why, text;
-    if (stdin_files && !stdin_files_of(files, why)) {
+    if (stdin_files && !stdin_files_of(root, files, why)) {
         std::fprintf(stderr, "fw spec show: %s\n", why.c_str());
         return 1;
     }
@@ -1398,7 +1604,7 @@ int spec_show(const std::string& target, bool json, bool stdin_files, const std:
         std::fprintf(stderr, "fw spec show: cannot read %s\n", path.c_str());
         return 1;
     }
-    auto shown = show_file(root, rel, text);
+    auto shown = show_file(root, rel, text, files);
     if (!name.empty()) shown.erase(std::remove_if(shown.begin(), shown.end(), [&](const Shown& s) { return s.name != name; }), shown.end());
     if (shown.empty()) {
         std::fprintf(stderr, "fw spec show: %s registers %s\n", rel.c_str(), name.empty() ? "nothing" : ("no " + name).c_str());
@@ -1426,7 +1632,7 @@ int spec_list(bool json, bool stdin_files, const std::string& root_arg) {
     }
     std::map<std::string, std::string> files;
     std::string why;
-    if (stdin_files && !stdin_files_of(files, why)) {
+    if (stdin_files && !stdin_files_of(root, files, why)) {
         std::fprintf(stderr, "fw spec list: %s\n", why.c_str());
         return 1;
     }

@@ -136,12 +136,15 @@ std::string adapter_includes(const AdapterMsg& m) {
 }
 
 // The package finds and links the message's package (CMakeLists.txt, package.xml), as a block's scaffold does
-void adapter_build_needs(const std::string& root, const AdapterMsg& m) {
+BuildNeeds adapter_build_needs(const std::string& root, const AdapterMsg& m, bool quiet) {
     ScaffoldTypes t;
     t.ros_packages.push_back(m.pkg);
     const BuildNeeds needs = add_build_needs(root, t);
-    for (const auto& x : needs.added) std::printf("fw scaffold: %s\n", x.c_str());
-    for (const auto& x : needs.left) std::printf("fw scaffold: %s\n", x.c_str());
+    if (!quiet) {
+        for (const auto& x : needs.added) std::printf("fw scaffold: %s\n", x.c_str());
+        for (const auto& x : needs.left) std::printf("fw scaffold: %s\n", x.c_str());
+    }
+    return needs;
 }
 namespace {
 // The type's registration, for its new adapter (plan sim-usability A5): in its header, the one

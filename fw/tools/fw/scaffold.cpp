@@ -1348,7 +1348,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     std::vector<std::string> unread;
     std::set<std::string> in_process;  // the types with no .msg form (fw types: in-process)
     std::set<std::string> listed;      // every ID fw types lists
-    for (const auto& t : collect_types(root, unread)) {
+    for (const auto& t : collect_types(root, unread, r.unsaved_files)) {
         listed.insert(t.id);
         if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) types.own[t.id] = {t.cpp, t.header};
         if (t.wire.empty()) in_process.insert(t.id);
@@ -1364,7 +1364,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     const fs::path rel = (plugin ? fs::path("filesystem") / "plugins" : fs::path(driver || kind == "mcap_driver" ? "drivers" : device ? "devices" : "algorithms")) /
                          name / (name + ".cpp");
     const fs::path file = fs::path(root) / rel;
-    out.file = rel.string();
+    out.file = rel.generic_string();
     if (!r.file.empty() && r.file != out.file)
         return fail("/file", "", fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
     std::error_code ec;
@@ -1382,30 +1382,36 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
         out.warnings = type_warnings(r, types, listed, root);
         for (auto& w : todo_warnings(r, text, !out.warnings.empty())) out.warnings.push_back(std::move(w));
     }
-    if (!write) return 0;
-    for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
-    fs::create_directories(file.parent_path(), ec);
-    // The packages its types come from: added to the build's two files; the file says what it needs only when they
-    // could not be
+    // The packages its types come from: added to the build's two files (dry-run when !write so preview matches);
+    // the file says what it needs only when they could not be
     BuildNeeds needs;
     if (!types.ros_packages.empty() || types.ros) {
-        needs = add_build_needs(root, types);
+        needs = add_build_needs(root, types, write);
         if (needs.left.empty()) {
             const std::string said = ros_needs(types);
             if (const auto at = text.find(said); at != std::string::npos) text.erase(at, said.size());
         }
     }
+    out.files.push_back({out.file, text});
+    if (!write) return 0;
+    for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
+    fs::create_directories(file.parent_path(), ec);
     std::ofstream f(file, std::ios::binary);
     f << text;
     if (!f.flush()) {
         std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
         return 1;
     }
-    std::printf("fw scaffold: wrote %s\n", file.string().c_str());
-    if (device && !outputs.empty() && period.empty())
-        std::printf("fw scaffold: it has no PERIOD: the graph says how often it reads (period:), or it runs in a group\n");
-    for (const auto& a : needs.added) std::printf("fw scaffold: %s\n", a.c_str());
-    for (const auto& l : needs.left) std::printf("fw scaffold: %s\n", l.c_str());
+    out.wrote.push_back(out.file);
+    out.added = needs.added;
+    out.left = needs.left;
+    if (!r.json_out) {
+        std::printf("fw scaffold: wrote %s\n", file.string().c_str());
+        if (device && !outputs.empty() && period.empty())
+            std::printf("fw scaffold: it has no PERIOD: the graph says how often it reads (period:), or it runs in a group\n");
+        for (const auto& a : needs.added) std::printf("fw scaffold: %s\n", a.c_str());
+        for (const auto& l : needs.left) std::printf("fw scaffold: %s\n", l.c_str());
+    }
     return 0;
 }
 }  // namespace fw_cli

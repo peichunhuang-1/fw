@@ -1,4 +1,4 @@
-// fw_spec 1.2 (block editor plan, docs/plans/2026-11-30-plan-block-editor-spec.md): what fw scaffold makes, read
+// fw_spec 1.3 (block editor plan, docs/plans/2026-11-30-plan-block-editor-spec.md): what fw scaffold makes, read
 // from its flags or from a spec into one request, which one generator writes from (BE4). What this fw cannot write
 // yet is refused when the spec is read, never dropped (BE2).
 #pragma once
@@ -129,6 +129,7 @@ struct SpecView {
     bool period_catchup = false;
     ViewType params, wire;
     std::vector<ViewField> fields;
+    std::vector<ViewField> request, response;  // a service's nested Request and Response structs (fw_spec 1.3, 2a.1)
     std::vector<ViewGroup> groups;  // a params struct's (1.6b)
     // A type's VIEW(msg, &fn), FW_COW_TYPE, FW_TILE_TYPE (checked) or FW_TILE_UNCHECKED, fw_save / fw_load; an enum's
     // values (block editor plan 1.6c)
@@ -165,6 +166,8 @@ struct BlockRequest {
     std::vector<ViewHandler> handlers;
     bool handlers_given = false;
     bool call_operator = false;  // a class whose one handler is operator() (spec §1.1): set by scaffold_block
+    bool json_out = false;       // fw scaffold --spec --json: silence stdout prose and fill SpecResult::wrote/added/left
+    std::map<std::string, std::string> unsaved_files;  // fw spec check --stdin-files (block editor plan 2a.1)
 };
 
 // A struct (params, type, hardware), from fw scaffold's flags or from a spec
@@ -183,6 +186,7 @@ struct StructRequest {
     std::string name, kind, root;
     std::string to, to_path;  // a type's .msg: --to, or a spec's wire
     std::vector<StructField> fields;
+    std::vector<StructField> request, response;  // a service's Request and Response structs (fw_spec 1.3, 2a.1)
     std::string ns, id, file;  // a spec's namespace, ID and file as written: each must be what fw writes
     std::string function;      // a file validator's (block editor plan 1.5c)
     std::vector<ViewGroup> groups;  // a params struct's GROUPs as given (1.6b); scaffold_struct_request lists each
@@ -191,6 +195,8 @@ struct StructRequest {
     bool cow = false, store = false;
     std::vector<std::string> values;
     std::vector<MsgConstant> constants;  // a msg's (1.6d)
+    bool json_out = false;               // fw scaffold --spec --json
+    std::map<std::string, std::string> unsaved_files;  // fw spec check --stdin-files (block editor plan 2a.1)
 };
 
 // What checking a request found, and what fw derives from it (fw spec check). A request that cannot be written has
@@ -206,6 +212,10 @@ struct SpecResult {
     std::vector<std::pair<std::string, std::string>> signatures;
     // What may not build (BE12, block editor plan 1.6a): a type fw cannot name or find the header of. Where, and why.
     std::vector<std::pair<std::string, std::string>> warnings;
+    // Generated file texts ({relative path, content}) for derived.files preview (2a.1)
+    std::vector<std::pair<std::string, std::string>> files;
+    // Written relative files and build changes, for fw scaffold --spec --json (2a.1)
+    std::vector<std::string> wrote, added, left;
 };
 
 // A FieldType (spec §0.4): bool, string, int8..int64, uint8..uint64, float32, float64, a type ID; then [] (a list) or
@@ -280,7 +290,8 @@ struct Shown {
     std::string why;   // why not
     std::vector<std::pair<std::string, std::pair<int, int>>> where;  // a path in the spec, and its line and column
 };
-std::vector<Shown> show_file(const std::string& root, const std::string& rel, const std::string& text);
+std::vector<Shown> show_file(const std::string& root, const std::string& rel, const std::string& text,
+                             const std::map<std::string, std::string>& unsaved = {});
 std::vector<Shown> list_project(const std::string& root, const std::map<std::string, std::string>& files);
 std::string shown_json(const Shown& s, bool with_spec);
 // fw spec show <file>[#<name>] and fw spec list: what they print (spec() reads their options)

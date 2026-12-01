@@ -2,16 +2,16 @@
 
 # spec：以 JSON 描述 block 與型別
 
-spec 是 `fw scaffold` 要產生的東西的 JSON 寫法（`fw_spec` 1.2）：一份 spec 描述一個註冊或一個 struct，例如一個 block 的種類、埠、handler 與選項，或一個參數結構的欄位。旗標能說的它都能說，旗標說不了的（handler、埠與 block 的選項、型別的選項）它也能說。fw editor 與 Claude Code 都用它。
+spec 是 `fw scaffold` 要產生的東西的 JSON 寫法（`fw_spec` 1.3）：一份 spec 描述一個註冊或一個 struct，例如一個 block 的種類、埠、handler 與選項，或一個參數結構的欄位。旗標能說的它都能說，旗標說不了的（handler、埠與 block 的選項、型別的選項）它也能說。fw editor 與 Claude Code 都用它。
 
 這些指令讀寫 spec：
 
 | 指令 | 作用 |
 |---|---|
-| `fw scaffold --spec <檔案 \| ->` | 依 spec 建立新檔 |
-| `fw spec check [--json]` | 從 stdin 讀一份 spec，說明 fw 會怎麼寫它、寫不寫得出來；不寫檔 |
-| `fw spec show <檔案>[#<名稱>] [--json]` | 把檔案裡的註冊讀成 spec；唯讀 |
-| `fw spec list [--json]` | 列出專案裡每個註冊與 struct |
+| `fw scaffold --spec <檔案 \| -> [--json]` | 依 spec 建立新檔 |
+| `fw spec check [--json] [--stdin-files]` | 從 stdin 讀一份 spec，說明 fw 會怎麼寫它、寫不寫得出來；不寫檔 |
+| `fw spec show <檔案>[#<名稱>] [--json] [--stdin-files]` | 把檔案裡的註冊讀成 spec；唯讀 |
+| `fw spec list [--json] [--stdin-files]` | 列出專案裡每個註冊與 struct |
 | `fw spec schema [--json]` | 每種 kind 能用的鍵；`--json` 是 JSON Schema |
 
 spec 目前只用來**建立新檔**與**讀出既有的檔**；依 spec 修改既有的檔還不支援。
@@ -52,11 +52,11 @@ FW_REGISTER_ALGORITHM(Smooth,
 
 | 鍵 | 用於 | 意義 |
 |---|---|---|
-| `fw_spec` | 全部 | 版本，寫成「主.次」，例如 `"1.2"`。fw 讀任何 1.x |
+| `fw_spec` | 全部 | 版本，寫成「主.次」，例如 `"1.3"`。fw 讀任何 1.x |
 | `kind` | 全部 | 種類，見[種類](#種類kind) |
 | `name` | 全部 | block：函式或 class 的名稱，也是註冊的名稱。struct：C++ 名稱，不含 namespace |
 | `file` | 全部 | 檔案的位置。新建時可以不寫；寫了就必須是 fw 放的位置（見下表）。讀出時一定有 |
-| `namespace` | params、hardware、type、enum | struct 的 namespace；新建的一律是套件的 namespace |
+| `namespace` | params、hardware、type、enum、service | struct 的 namespace；新建的一律是套件的 namespace |
 | `form` | algorithm、bt_action、bt_condition | `function` 或 `class`。不寫時由 fw 決定，見[形式](#形式) |
 | `inputs` | algorithm、BT leaf、device、fs_plugin、ros_output、tf_output | 輸入，見[輸入](#輸入input) |
 | `outputs` | algorithm、bt_action、bt_stateful、device、driver、mcap_driver、fs_plugin、ros_input | 輸出，見[輸出](#輸出output) |
@@ -83,6 +83,8 @@ FW_REGISTER_ALGORITHM(Smooth,
 | `store` | type | `true`：可以存進 `data://`，寫出 `fw_save`、`fw_load` 的空殼 |
 | `values` | enum | 列舉的名稱，依序 |
 | `constants` | msg | `.msg` 的常數，見[常數](#常數constant) |
+| `request` | service | 服務的 `struct Request` 欄位，見[欄位](#欄位field) |
+| `response` | service | 服務的 `struct Response` 欄位，見[欄位](#欄位field) |
 | `function` | file_validator | 檢查檔案的函式；不寫時是名稱加 `_ok` |
 | `derived` | 全部 | `fw spec check` 推導出的結果；送回 fw 時忽略 |
 
@@ -95,7 +97,7 @@ FW_REGISTER_ALGORITHM(Smooth,
 | device | `devices/<name>/<name>.cpp` |
 | fs_plugin | `filesystem/plugins/<name>/<name>.cpp` |
 | params、hardware | `params/<snake>.hpp` |
-| type、enum | `types/<snake>.hpp`；有 `view` 或 `store` 時另有 `types/<snake>.cpp` |
+| type、enum、service | `types/<snake>.hpp`；有 `view` 或 `store` 時另有 `types/<snake>.cpp` |
 | file_validator | `types/<snake>_validator.cpp` |
 | msg | `msg/<Name>.msg` |
 
@@ -120,6 +122,7 @@ FW_REGISTER_ALGORITHM(Smooth,
 | `type` | `FW_REGISTER_TYPE` | struct | namespace、id、fields、wire、adapter、view、cow、tile、store |
 | `enum` | `FW_ENUM` | `enum class` | namespace、id、values |
 | `msg` | `rosidl_generate_interfaces` | `.msg` 檔 | fields、constants |
+| `service` | 兩筆 `FW_REGISTER_TYPE`（`Request`、`Response`） | 巢狀 struct | namespace、request、response |
 | `file_validator` | `FW_REGISTER_FILE_VALIDATOR` | 一個函式 | function |
 
 - **致動者**不是一種 kind：algorithm 有輸出設了 `device: true`，或有 `safe_stop` handler，就是致動者（[Device 與致動者](../concepts/device.md)）。它一律是 class，fw 為它寫 `SAFE_STOP`。
@@ -412,9 +415,10 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 | `derived.matrix` | 每個 handler 對每個埠「可以勾的格」：`trigger`、`uses`、`optional`、`emits` 的清單；不能勾的是空清單 |
 | `derived.manifest` | 這個 block 建置後在套件 manifest 裡的那一筆（`fw manifest` 的 `blocks[]` 的形狀），只給 spec 決定得了的部分：只給 `cpp` 的型別、資源的 `cow` 與 `store`、`source`、ROS 埠的預設值不給；`{cpp}` 的值照原樣放。只有 block 有 |
 | `derived.writes` | 它會寫的檔 |
+| `derived.files` | 各個將寫出檔案的完整文字預覽（`{ "<相對路徑>": "<內容>" }`） |
 | `derived.build` | 型別需要的 ROS 套件，`fw scaffold` 會補進 `CMakeLists.txt` 與 `package.xml` |
 
-有錯誤時結束碼是 1，只有 warning 時是 0。沒有 `--json` 時，warning 印在 stderr，最後一行說明它會寫哪個檔，或第一個錯誤在哪裡。`fw spec check` 不寫任何檔。
+有錯誤時結束碼是 1，只有 warning 時是 0。加 `--stdin-files` 時，從 stdin 讀 `{"spec": {...}, "files": {"<路徑>": "<內容>"}}` 以一併讀入編輯器尚未存檔的標頭與 `.msg`。沒有 `--json` 時，warning 印在 stderr，最後一行說明它會寫哪個檔，或第一個錯誤在哪裡。`fw spec check` 不寫任何檔。
 
 ### fw spec show 與 fw spec list
 
@@ -434,7 +438,7 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 
 ### fw scaffold --spec
 
-`fw scaffold --spec <檔案>` 或 `--spec -`（stdin）依 spec 寫檔，輸出和旗標的 `fw scaffold` 相同（`wrote ...`、`added ...`），warning 印在 stderr。spec 有錯誤時不寫任何檔，結束碼為 1。可以加 `--root <專案>`；和其他旗標一起給是用法錯誤。
+`fw scaffold --spec <檔案>` 或 `--spec -`（stdin）依 spec 寫檔，輸出和旗標的 `fw scaffold` 相同（`wrote ...`、`added ...`），warning 印在 stderr；加 `--json` 時改輸出 `{"wrote": [...], "added": [...], "left": [...]}`。spec 有錯誤時不寫任何檔，結束碼為 1。可以加 `--root <專案>`；和其他旗標一起給是用法錯誤。
 
 ### fw spec schema
 
@@ -462,6 +466,7 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 | 1.0 | 第一版 |
 | 1.1 | 輸入加上 `optional` |
 | 1.2 | 欄位型別可以寫成 `{id, cpp}`；欄位的值可以是 JSON 陣列 |
+| 1.3 | 新增 `service` 種類（`request`、`response`）；`check` 支援 `--stdin-files` 與 `derived.files` 預覽；`scaffold --spec` 支援 `--json` |
 
 新增選填的鍵升次版本，改名、改意義或刪除鍵升主版本。fw 讀任何 1.x；主版本不同時拒絕。
 

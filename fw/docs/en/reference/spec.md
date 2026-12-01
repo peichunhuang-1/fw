@@ -2,16 +2,16 @@
 
 # spec: blocks and types as JSON
 
-A spec is what `fw scaffold` makes, written as JSON (`fw_spec` 1.2): one spec describes one registration or one struct, such as a block's kind, ports, handlers and options, or the fields of a parameter structure. It says everything the flags say, and what they cannot (handlers, port and block options, a type's options). fw editor and Claude Code both use it.
+A spec is what `fw scaffold` makes, written as JSON (`fw_spec` 1.3): one spec describes one registration or one struct, such as a block's kind, ports, handlers and options, or the fields of a parameter structure. It says everything the flags say, and what they cannot (handlers, port and block options, a type's options). fw editor and Claude Code both use it.
 
 These commands read and write specs:
 
 | Command | What it does |
 |---|---|
-| `fw scaffold --spec <file \| ->` | Writes new files from a spec |
-| `fw spec check [--json]` | Reads a spec from stdin and says how fw would write it, and whether it can; writes nothing |
-| `fw spec show <file>[#<name>] [--json]` | Reads a file's registrations as specs; read only |
-| `fw spec list [--json]` | Lists every registration and struct of the project |
+| `fw scaffold --spec <file \| -> [--json]` | Writes new files from a spec |
+| `fw spec check [--json] [--stdin-files]` | Reads a spec from stdin and says how fw would write it, and whether it can; writes nothing |
+| `fw spec show <file>[#<name>] [--json] [--stdin-files]` | Reads a file's registrations as specs; read only |
+| `fw spec list [--json] [--stdin-files]` | Lists every registration and struct of the project |
 | `fw spec schema [--json]` | The keys each kind can have; `--json` gives the JSON Schema |
 
 A spec is used to **create new files** and to **read existing ones**; changing an existing file from a spec is not supported yet.
@@ -52,11 +52,11 @@ A spec is one JSON object. Each kind can have the keys below; a key on another k
 
 | Key | For | Meaning |
 |---|---|---|
-| `fw_spec` | all | The version, major.minor, such as `"1.2"`. fw reads any 1.x |
+| `fw_spec` | all | The version, major.minor, such as `"1.3"`. fw reads any 1.x |
 | `kind` | all | What it is; see [Kinds](#kinds-kind) |
 | `name` | all | A block: its function's or class's name, which is also its registered name. A struct: its C++ name, without the namespace |
 | `file` | all | Where it is. May be left out for a new one; when given, it must be where fw puts it (table below). Always there when read |
-| `namespace` | params, hardware, type, enum | The struct's namespace; a new one is always the package's |
+| `namespace` | params, hardware, type, enum, service | The struct's namespace; a new one is always the package's |
 | `form` | algorithm, bt_action, bt_condition | `function` or `class`. Left out, fw decides; see [Form](#form) |
 | `inputs` | algorithm, BT leaves, device, fs_plugin, ros_output, tf_output | Inputs; see [Inputs](#inputs-input) |
 | `outputs` | algorithm, bt_action, bt_stateful, device, driver, mcap_driver, fs_plugin, ros_input | Outputs; see [Outputs](#outputs-output) |
@@ -83,6 +83,8 @@ A spec is one JSON object. Each kind can have the keys below; a key on another k
 | `store` | type | `true`: it can be stored in `data://`; fw writes stubs of `fw_save` and `fw_load` |
 | `values` | enum | The enum's names, in order |
 | `constants` | msg | The `.msg`'s constants; see [Constants](#constants-constant) |
+| `request` | service | The service's `struct Request` fields; see [Fields](#fields-field) |
+| `response` | service | The service's `struct Response` fields; see [Fields](#fields-field) |
 | `function` | file_validator | The function that checks a file; left out, its name plus `_ok` |
 | `derived` | all | What `fw spec check` derives; ignored when given back to fw |
 
@@ -95,7 +97,7 @@ A new file goes where fw puts its kind:
 | device | `devices/<name>/<name>.cpp` |
 | fs_plugin | `filesystem/plugins/<name>/<name>.cpp` |
 | params, hardware | `params/<snake>.hpp` |
-| type, enum | `types/<snake>.hpp`; with `view` or `store`, also `types/<snake>.cpp` |
+| type, enum, service | `types/<snake>.hpp`; with `view` or `store`, also `types/<snake>.cpp` |
 | file_validator | `types/<snake>_validator.cpp` |
 | msg | `msg/<Name>.msg` |
 
@@ -120,6 +122,7 @@ A new file goes where fw puts its kind:
 | `type` | `FW_REGISTER_TYPE` | struct | namespace, id, fields, wire, adapter, view, cow, tile, store |
 | `enum` | `FW_ENUM` | `enum class` | namespace, id, values |
 | `msg` | `rosidl_generate_interfaces` | a `.msg` file | fields, constants |
+| `service` | paired `FW_REGISTER_TYPE` (`Request`, `Response`) | nested structs | namespace, request, response |
 | `file_validator` | `FW_REGISTER_FILE_VALIDATOR` | a function | function |
 
 - **An actuator** is not a kind: an algorithm with an output `device: true`, or with a `safe_stop` handler, is one ([Devices and actuators](../concepts/device.md)). It is always a class, and fw writes its `SAFE_STOP`.
@@ -412,9 +415,10 @@ Reads a spec from stdin. With `--json`, it prints:
 | `derived.matrix` | For each handler and each port, the cells that may be ticked: a list of `trigger`, `uses`, `optional`, `emits`; an empty list where none may |
 | `derived.manifest` | The block's entry in its package's manifest once built (shaped as `fw manifest`'s `blocks[]`), for what the spec decides: a type given as `cpp` only, a resource's `cow` and `store`, `source` and a ROS port's defaults are left out; a `{cpp}` value is given as it is. Blocks only |
 | `derived.writes` | The files it writes |
+| `derived.files` | Full text preview of each file it writes (`{ "<relative path>": "<content>" }`) |
 | `derived.build` | The ROS packages its types need, which `fw scaffold` adds to `CMakeLists.txt` and `package.xml` |
 
-The exit code is 1 with an error, 0 with warnings only. Without `--json`, the warnings go to stderr, and the last line says which file it writes, or where the first error is. `fw spec check` writes no file.
+The exit code is 1 with an error, 0 with warnings only. With `--stdin-files`, stdin reads `{"spec": {...}, "files": {"<path>": "<text>"}}` so unsaved headers and `.msg` files in the editor are included. Without `--json`, the warnings go to stderr, and the last line says which file it writes, or where the first error is. `fw spec check` writes no file.
 
 ### fw spec show and fw spec list
 
@@ -434,7 +438,7 @@ The exit code is 1 with an error, 0 with warnings only. Without `--json`, the wa
 
 ### fw scaffold --spec
 
-`fw scaffold --spec <file>`, or `--spec -` for stdin, writes the files of a spec and prints what the flags' `fw scaffold` prints (`wrote ...`, `added ...`), with the warnings on stderr. A spec with an error writes nothing, with exit code 1. It takes `--root <project>`; with any other flag it is a usage error.
+`fw scaffold --spec <file>`, or `--spec -` for stdin, writes the files of a spec and prints what the flags' `fw scaffold` prints (`wrote ...`, `added ...`), with the warnings on stderr; with `--json`, it prints `{"wrote": [...], "added": [...], "left": [...]}` instead. A spec with an error writes nothing, with exit code 1. It takes `--root <project>`; with any other flag it is a usage error.
 
 ### fw spec schema
 
@@ -462,6 +466,7 @@ Lists the keys each kind can have; `--json` prints the JSON Schema (draft 2020-1
 | 1.0 | The first |
 | 1.1 | An input's `optional` |
 | 1.2 | A field's type as `{id, cpp}`; a field's value as a JSON array |
+| 1.3 | `service` kind (`request`, `response`); `check --stdin-files` and `derived.files` preview; `scaffold --spec --json` |
 
 A new optional key raises the minor version; renaming, changing the meaning of or removing a key raises the major version. fw reads any 1.x and refuses another major version.
 

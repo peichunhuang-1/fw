@@ -292,8 +292,8 @@ std::string package_xml_with_message(const std::string& before, const std::vecto
 }  // namespace
 
 // Both files, for what the scaffolded file uses. This package's own messages are generated in it, which is more than a
-// line to add: they are left to be said.
-BuildNeeds add_build_needs(const std::string& root, const ScaffoldTypes& types) {
+// line to add: they are left to be said. write: false computes needs without modifying disk (for fw spec check preview).
+BuildNeeds add_build_needs(const std::string& root, const ScaffoldTypes& types, bool write) {
     BuildNeeds needs;
     const std::string own = package_name(root);
     std::vector<std::string> packages;
@@ -307,7 +307,7 @@ BuildNeeds add_build_needs(const std::string& root, const ScaffoldTypes& types) 
         if (packages.size() != types.ros_packages.size() && cmake_calls(cmake_text, "rosidl_generate_interfaces").empty())
             needs.left.push_back("CMakeLists.txt was not changed for " + own + "'s own messages: it has no rosidl_generate_interfaces()");
         const std::string now = packages.empty() && !types.ros ? cmake_text : cmake_with(cmake_text, packages, types.image, needs);
-        if (now != cmake_text && !(std::ofstream(cmake, std::ios::binary | std::ios::trunc) << now).flush())
+        if (write && now != cmake_text && !(std::ofstream(cmake, std::ios::binary | std::ios::trunc) << now).flush())
             needs.left.push_back("CMakeLists.txt was not changed: it cannot be written");
     }
     if (packages.empty()) return needs;
@@ -315,7 +315,7 @@ BuildNeeds add_build_needs(const std::string& root, const ScaffoldTypes& types) 
         needs.left.push_back("package.xml was not changed: it cannot be read");
     } else {
         const std::string now = package_xml_with(xml_text, packages, needs);
-        if (now != xml_text && !(std::ofstream(xml, std::ios::binary | std::ios::trunc) << now).flush())
+        if (write && now != xml_text && !(std::ofstream(xml, std::ios::binary | std::ios::trunc) << now).flush())
             needs.left.push_back("package.xml was not changed: it cannot be written");
     }
     return needs;

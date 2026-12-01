@@ -6,6 +6,8 @@
 >
 > 1.2（2026-11-30，計畫 1.6，使用者確認 1.6 的設計草案）：欄位型別可以寫成 `{id, cpp}`，欄位的值可以是 JSON 陣列（§0.4）。版本紀錄見 §8。
 >
+> 1.3（2026-12-01，計畫 2a.1，使用者確認 D1–D2）：新增 `kind: "service"`（`request`、`response`）；`fw spec check --json` 補上 `--stdin-files` 與 `derived.files` 檔案預覽；`fw scaffold --spec` 補上 `--json`。版本紀錄見 §8。
+>
 > 依據：
 > - `fw/include/fw/` 的註冊巨集與關鍵字（`FW_IS_*`）；
 > - `fw/docs/reference/macros.md`、`ports.md`，以及 concepts 各頁；
@@ -505,6 +507,19 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 - `function` 可以不寫，預設是「名稱（`-`、`.` 換成 `_`，轉小寫）加 `_ok`」。
 - manifest 不記 validator，所以它只靠標準答案 2 驗證。
 
+### 2.5 service（1.3，計畫 2a.1）
+
+```json
+{ "fw_spec": "1.3", "kind": "service", "name": "AddSrv", "namespace": "proj",
+  "request": [{ "name": "a", "type": "int32" }, { "name": "b", "type": "float64", "init": 1.5 }],
+  "response": [{ "name": "sum", "type": "float64" }] }
+```
+
+- 描述專案自己的行程內服務 struct（§4.3）：在 `types/<snake>.hpp` 寫出 `struct <Name> { struct Request { ... }; struct Response { ... }; };`，並以 `FW_REGISTER_TYPE(<ns>::<Name>::Request, "<pkg>/<Name>_Request")` 與 `_Response` 註冊兩筆型別。
+- `request` 與 `response` 各自是 `array:field`，欄位規則與 `type` 相同（`name`、`type`、選填 `init`；不收參數專用欄位），兩邊的欄位名稱彼此獨立。
+- 沒有 `id` 鍵：在 `CALLS` / `SERVES` 裡寫成 `{"cpp": "<pkg>::<Name>"}`。
+- `fw spec show` 與 `fw spec list` 將成對的 `<Outer>::Request` 與 `<Outer>::Response` 註冊讀回為單一 `kind: "service"` 項目（要求兩個 ID 符合 `<pkg>/<Name>_Request` / `_Response` 且無 `wire`、`VIEW` 或 trait，外層 struct 只含 `Request` 與 `Response`，兩者本體全是成員宣告）。
+
 ## 3. 指令的輸入與輸出
 
 ### 3.1 `fw spec schema --json`
@@ -535,6 +550,7 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
     "signatures": { "on_imu": "void on_imu(const sensor_msgs::msg::Imu& imu, const ekf_nav::EkfParams& params)" },
     "matrix": { "on_imu": { "imu": ["trigger"], "odom": [], "params": ["uses", "optional"], "state": ["emits"] } },
     "writes": ["algorithms/Ekf/Ekf.cpp"],
+    "files": { "algorithms/Ekf/Ekf.cpp": "// Ekf: written by fw scaffold.\n..." },
     "build": ["CMakeLists.txt: find_package(sensor_msgs REQUIRED)"],
     "manifest": { "name": "Ekf", "kind": "algorithm", "inputs": ["..."], "handlers": ["..."], "...": "..." }
   }
@@ -747,3 +763,4 @@ fs plugin 的生命週期回呼（`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVAT
 | 1.0 | 2026-11-30 | 凍結（§7） |
 | 1.1 | 2026-11-30 | 輸入加上 `optional`（§1.2）：function 形式與 `operator()` 的 latest 輸入寫成 `fw::Optional<const T&>`。計畫 1.4b 讀 ekf_nav 的 SpeedPid 時發現 1.0 寫不出來，使用者確認後加上。新增選填欄位，照 BE2 升次版本 |
 | 1.2 | 2026-11-30 | 欄位型別可以寫成 `{id, cpp}`，保留檔案的寫法（§0.4），例如 ekf_nav 的 C 陣列 `double cov[9]`；欄位的 `default`、`init` 可以是 JSON 陣列（§0.3）。計畫 1.6 的設計草案提出，使用者確認。新增寫法，照 BE2 升次版本 |
+| 1.3 | 2026-12-01 | 新增 `kind: "service"`（鍵 `request`、`response`），產生並讀回專案自己的服務 struct（§2.5）；`fw spec check --json` 補上 `--stdin-files` 與 `derived.files` 檔案預覽；`fw scaffold --spec` 補上 `--json`。計畫 2a.1 使用者確認 D1–D2。新增選填欄位與 kind，照 BE2 升次版本 |

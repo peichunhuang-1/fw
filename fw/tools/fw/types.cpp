@@ -1,11 +1,12 @@
 // fw types.
 //
-//   fw types [--json] [--root <project>]
+//   fw types [--json] [--stdin-files] [--root <project>]
 //       Every type a port can have, for the editor's type picker (§6 M6 / M8 supplement A1): fw's built-in types,
-//       the fw types of the common .msg, the types the blocks of built packages use, and the .msg types of the ROS
-//       environment (share/<pkg>/msg under AMENT_PREFIX_PATH). Each with its group, its .msg form (none: it cannot
-//       cross boxes), and its C++ name and header when known; a type of this project's package has its header only
-//       when it is registered in a header file.
+//       the fw types of the common .msg, the types the blocks of built packages use, unbuilt project headers and
+//       msg/*.msg, and the .msg types of the ROS environment (share/<pkg>/msg under AMENT_PREFIX_PATH). With --json,
+//       also lists services (ROS share/<pkg>/srv/*.srv and the project's own service structs with Request/Response).
+//       Each with its group, its .msg form (none: it cannot cross boxes), and its C++ name and header when known; a
+//       type of this project's package has its header only when it is registered in a header file.
 #include "cli.hpp"
 
 namespace fw_cli {
@@ -58,7 +59,36 @@ void ros_message_types(std::vector<TypeRow>& rows, std::set<std::string>& seen) 
     rows.insert(rows.end(), found.begin(), found.end());
 }
 
-std::string types_json(const std::vector<TypeRow>& rows, const std::vector<std::string>& errors) {
+// .srv types of the ROS environment: share/<pkg>/srv/*.srv under each AMENT_PREFIX_PATH prefix; the first wins
+void ros_service_types(std::vector<ServiceRow>& rows, std::set<std::string>& seen) {
+    const char* env = std::getenv("AMENT_PREFIX_PATH");
+    std::stringstream prefixes(env ? env : "");
+    std::vector<ServiceRow> found;
+    for (std::string prefix; std::getline(prefixes, prefix, ':');) {
+        std::error_code ec;
+        const fs::path share = fs::path(prefix) / "share";
+        if (prefix.empty() || !fs::is_directory(share, ec)) continue;
+        for (const auto& pkg : fs::directory_iterator(share, ec)) {
+            const fs::path srv = pkg.path() / "srv";
+            if (!fs::is_directory(srv, ec)) continue;
+            const std::string p = pkg.path().filename().string();
+            for (const auto& f : fs::directory_iterator(srv, ec)) {
+                if (f.path().extension() != ".srv") continue;
+                const std::string name = f.path().stem().string();
+                if (!is_identifier(p) || !is_identifier(name)) continue;
+                const std::string id = p + "/srv/" + name;
+                if (!seen.insert(id).second) continue;
+                found.push_back({id, "ros", p, p + "::srv::" + name, p + "/srv/" + message_header(name) + ".hpp",
+                                 id + "_Request", id + "_Response"});
+            }
+        }
+    }
+    std::sort(found.begin(), found.end(), [](const ServiceRow& a, const ServiceRow& b) { return a.id < b.id; });
+    rows.insert(rows.end(), found.begin(), found.end());
+}
+
+std::string types_json(const std::vector<TypeRow>& rows, const std::vector<ServiceRow>& services,
+                       const std::vector<std::string>& errors) {
     auto opt = [](const std::string& s) { return s.empty() ? std::string("null") : fw::json_string(s); };
     std::string out = "{\"fw_types\":1,\"types\":[";
     for (std::size_t i = 0; i < rows.size(); ++i) {
@@ -67,24 +97,37 @@ std::string types_json(const std::vector<TypeRow>& rows, const std::vector<std::
                ",\"group\":" + fw::json_string(r.group) + ",\"wire\":" + opt(r.wire) + ",\"cpp\":" + opt(r.cpp) +
                ",\"header\":" + opt(r.header) + ",\"enum\":" + (r.is_enum ? strings_json(r.enum_names) : std::string("null")) + "}";
     }
+    out += "\n],\"services\":[";
+    for (std::size_t i = 0; i < services.size(); ++i) {
+        const auto& s = services[i];
+        out += std::string(i ? ",\n" : "\n") + "{\"id\":" + opt(s.id) + ",\"source\":" + fw::json_string(s.source) +
+               ",\"group\":" + fw::json_string(s.group) + ",\"cpp\":" + opt(s.cpp) + ",\"header\":" + opt(s.header) +
+               ",\"request\":" + opt(s.request) + ",\"response\":" + opt(s.response) + "}";
+    }
     return out + "\n],\"errors\":" + strings_json(errors) + "}\n";
 }
 
 // What the headers under params/ and types/ declare and no built block uses yet (so no manifest has it): the first
 // argument of a FW_PARAMS, FW_HARDWARE, FW_REGISTER_TYPE or FW_ENUM (with its names: block editor plan 1.6c) that starts
-// a line, as it is written. Read from the text:
+// a line, as it is written. Read from the text (unsaved text overrides disk, and adds unsaved headers):
 // one declared elsewhere, or through a macro of the project's own, is not seen and is typed by hand as before.
 template <typename Add>
-void declared_types(const std::string& root, const std::string& own, Add&& add) {
+void declared_types(const std::string& root, const std::string& own, const std::map<std::string, std::string>& unsaved, Add&& add) {
     if (root.empty()) return;
     std::error_code ec;
     for (const char* dir : {"params", "types"}) {
-        std::vector<fs::path> files;
+        const std::string prefix = std::string(dir) + "/";
+        std::map<std::string, std::optional<std::string>> sources;
         for (const auto& f : fs::directory_iterator(fs::path(root) / dir, ec))
-            if (f.is_regular_file(ec) && is_header_file(f.path().string())) files.push_back(f.path());
-        std::sort(files.begin(), files.end());
-        for (const auto& file : files) {
-            std::ifstream in(file);
+            if (f.is_regular_file(ec) && is_header_file(f.path().string()))
+                sources.emplace(prefix + f.path().filename().string(), std::nullopt);
+        for (const auto& [rel, text] : unsaved)
+            if (rel.rfind(prefix, 0) == 0 && rel.find('/', prefix.size()) == std::string::npos && is_header_file(rel))
+                sources[rel] = text;
+        for (const auto& [rel, override_text] : sources) {
+            std::string disk;
+            if (!override_text && !read_text(fs::path(root) / rel, disk)) continue;
+            std::istringstream in(override_text ? *override_text : disk);
             for (std::string line; std::getline(in, line);) {
                 // A robot's hardware (FW_HARDWARE, plan isaac-sim D10) is named as parameters are: by its C++ name
                 const bool params = line.rfind("FW_PARAMS(", 0) == 0 || line.rfind("FW_HARDWARE(", 0) == 0;
@@ -93,9 +136,10 @@ void declared_types(const std::string& root, const std::string& own, Add&& add) 
                 const auto open = line.find('('), end = line.find_first_of(",)", open);
                 if (end == std::string::npos) continue;
                 auto trimmed = [](std::string v) {
-                    v.erase(0, v.find_first_not_of(" \t"));
-                    v.erase(v.find_last_not_of(" \t") + 1);
-                    return v;
+                    const auto a = v.find_first_not_of(" \t\r");
+                    if (a == std::string::npos) return std::string();
+                    const auto b = v.find_last_not_of(" \t\r");
+                    return v.substr(a, b - a + 1);
                 };
                 const std::string cpp = trimmed(line.substr(open + 1, end - open - 1));
                 std::string id = cpp, wire;  // FW_PARAMS, FW_HARDWARE: the C++ name is the ID
@@ -131,15 +175,39 @@ void declared_types(const std::string& root, const std::string& own, Add&& add) 
                     }
                 }
                 if (cpp.empty() || id.empty() || id.find_first_of(" \t") != std::string::npos) continue;
-                add(TypeRow{id, "package", own + " (not built)", wire, cpp, std::string(dir) + "/" + file.filename().string(), names, is_enum});
+                add(TypeRow{id, "package", own + " (not built)", wire, cpp, rel, names, is_enum});
             }
         }
+    }
+}
+
+// The project's own msg/*.msg not built yet (block editor plan 2a.1): listed as ROS messages under "<own> (not built)"
+// after ros_message_types so built ones keep "<own>".
+template <typename Add>
+void declared_messages(const std::string& root, const std::string& own, const std::map<std::string, std::string>& unsaved, Add&& add) {
+    if (root.empty() || own.empty() || !is_identifier(own)) return;
+    std::set<std::string> names;
+    std::error_code ec;
+    const fs::path msg_dir = fs::path(root) / "msg";
+    if (fs::is_directory(msg_dir, ec)) {
+        for (const auto& f : fs::directory_iterator(msg_dir, ec))
+            if (f.is_regular_file(ec) && f.path().extension() == ".msg") names.insert(f.path().stem().string());
+    }
+    for (const auto& [rel, _] : unsaved) {
+        if (rel.rfind("msg/", 0) == 0 && rel.find('/', 4) == std::string::npos && fs::path(rel).extension() == ".msg")
+            names.insert(fs::path(rel).stem().string());
+    }
+    for (const auto& name : names) {
+        if (!is_identifier(name)) continue;
+        const std::string id = own + "/msg/" + name;
+        add(TypeRow{id, "ros", own + " (not built)", id, own + "::msg::" + name, own + "/msg/" + message_header(name) + ".hpp", {}, false});
     }
 }
 }  // namespace
 
 // Every row of fw types for the project at root (empty: none), in its order; what could not be read goes to errors
-std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::string>& errors) {
+std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::string>& errors,
+                                   const std::map<std::string, std::string>& unsaved) {
     const std::string own = package_name(root);
     std::vector<TypeRow> rows;
     std::set<std::string> seen;
@@ -192,7 +260,7 @@ std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::str
     std::map<std::string, std::size_t> headerless;
     for (std::size_t i = 0; i < rows.size(); ++i)
         if (rows[i].source == "package" && rows[i].group == own && rows[i].header.empty()) headerless[rows[i].id] = i;
-    declared_types(root, own, [&](TypeRow r) {
+    declared_types(root, own, unsaved, [&](TypeRow r) {
         if (const auto it = headerless.find(r.id); it != headerless.end()) {
             TypeRow& built = rows[it->second];
             if (built.cpp.empty()) built.cpp = r.cpp;
@@ -208,23 +276,106 @@ std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::str
         const std::string p = id.substr(0, first), name = id.substr(last + 1);
         add({id, "ros", p, id, p + "::msg::" + name, p + "/msg/" + message_header(name) + ".hpp", {}, false});
     }
+    declared_messages(root, own, unsaved, add);
+    return rows;
+}
+
+// Every service for CALLS, SERVES and ROS service boundaries (block editor plan 2a.1): the project's own service
+// structs (paired Request/Response in types/*.hpp), then ROS share/<pkg>/srv/*.srv under AMENT_PREFIX_PATH.
+std::vector<ServiceRow> collect_services(const std::string& root, std::vector<std::string>& errors,
+                                         const std::map<std::string, std::string>& unsaved) {
+    const std::string own = package_name(root);
+    std::vector<ServiceRow> rows;
+    std::set<std::string> seen_srv;
+    std::set<std::pair<std::string, std::string>> built_own;
+    std::vector<std::string> later_srv;
+
+    const auto idx = fw::read_package_index();
+    for (const auto& p : idx.packages) {
+        YAML::Node m;
+        try {
+            m = YAML::Load(p.json);
+        } catch (const std::exception&) {
+            continue;
+        }
+        for (const auto& b : m["blocks"]) {
+            for (const char* key : {"calls", "serves"}) {
+                if (!b[key] || !b[key].IsSequence()) continue;
+                for (const auto& c : b[key]) {
+                    const std::string req = c["request"].as<std::string>(""), res = c["response"].as<std::string>("");
+                    if (req.empty() || res.empty()) continue;
+                    if (p.package == own) built_own.insert({req, res});
+                    if (req.find("/srv/") != std::string::npos && req.size() > 8 && req.compare(req.size() - 8, 8, "_Request") == 0)
+                        later_srv.push_back(req.substr(0, req.size() - 8));
+                }
+            }
+        }
+    }
+
+    // Paired FW_REGISTER_TYPE(<Outer>::Request, ...) and <Outer>::Response in types/
+    std::map<std::string, std::pair<std::string, std::string>> reqs, ress;
+    declared_types(root, own, unsaved, [&](TypeRow r) {
+        if (r.is_enum || r.header.rfind("types/", 0) != 0) return;
+        std::string c = r.cpp;
+        if (c.rfind("::", 0) == 0) c.erase(0, 2);
+        if (c.size() > 9 && c.compare(c.size() - 9, 9, "::Request") == 0)
+            reqs.emplace(c.substr(0, c.size() - 9), std::make_pair(r.id, r.header));
+        else if (c.size() > 10 && c.compare(c.size() - 10, 10, "::Response") == 0)
+            ress.emplace(c.substr(0, c.size() - 10), std::make_pair(r.id, r.header));
+    });
+    for (const auto& [outer, rq] : reqs) {
+        const auto it = ress.find(outer);
+        if (it == ress.end()) continue;
+        const bool built = built_own.count({rq.first, it->second.first}) > 0;
+        const std::string group = own.empty() ? "package" : built ? own : (own + " (not built)");
+        rows.push_back({"", "package", group, outer, rq.second, rq.first, it->second.first});
+    }
+
+    ros_service_types(rows, seen_srv);
+    for (const auto& id : later_srv) {
+        if (!seen_srv.insert(id).second) continue;
+        const auto first = id.find('/'), last = id.rfind('/');
+        if (first == std::string::npos || last == first) continue;
+        const std::string p = id.substr(0, first), name = id.substr(last + 1);
+        if (!is_identifier(p) || !is_identifier(name)) continue;
+        rows.push_back({id, "ros", p, p + "::srv::" + name, p + "/srv/" + message_header(name) + ".hpp",
+                        id + "_Request", id + "_Response"});
+    }
+    (void)errors;
     return rows;
 }
 
 int types(int argc, char** argv) {
-    bool json = false;
+    bool json = false, stdin_files = false;
     std::string root;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--json") json = true;
+        else if (a == "--stdin-files") stdin_files = true;
         else if (a == "--root" && i + 1 < argc) root = argv[++i];
         else return usage();
     }
     if (root.empty()) root = project_root_from(fs::current_path());
+    std::map<std::string, std::string> unsaved;
+    if (stdin_files) {
+        const std::string text(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>{});
+        try {
+            const YAML::Node doc = YAML::Load(text);
+            std::string why;
+            if (!doc.IsMap() || !read_files_map(doc["files"], root, unsaved, why)) {
+                std::fprintf(stderr, "fw types: --stdin-files: %s\n", why.empty() ? "reads {\"files\": {<path>: <text>}}" : why.c_str());
+                return 1;
+            }
+        } catch (const YAML::Exception& e) {
+            std::fprintf(stderr, "fw types: --stdin-files: not JSON: %s\n", e.what());
+            return 1;
+        }
+    }
     std::vector<std::string> errors;
-    const auto rows = collect_types(root, errors);
+    const auto rows = collect_types(root, errors, unsaved);
     if (json) {
-        std::fputs(types_json(rows, errors).c_str(), stdout);
+        const auto services = collect_services(root, errors, unsaved);
+        std::fputs(types_json(rows, services, errors).c_str(), stdout);
         return 0;
     }
     print_all("fw types: ", errors);

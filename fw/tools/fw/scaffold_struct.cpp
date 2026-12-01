@@ -197,6 +197,7 @@ int scaffold_validator(StructRequest& r, bool write, SpecResult& out, Fail&& fai
                              "// else why not. restore_last_clean picks the backup it restores with it (§4.4).\n" +
                              signature + " {\n    // TODO: open the file and check it\n    (void)file;\n    return {};\n}\n}  // namespace\n\n"
                              "FW_REGISTER_FILE_VALIDATOR(\"" + name + "\", &" + r.function + ")\n";
+    out.files.push_back({out.file, text});
     if (!write) return 0;
     fs::create_directories(file.parent_path(), ec);
     std::ofstream f(file, std::ios::binary);
@@ -205,7 +206,8 @@ int scaffold_validator(StructRequest& r, bool write, SpecResult& out, Fail&& fai
         std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
         return 1;
     }
-    std::printf("fw scaffold: wrote %s\n", file.string().c_str());
+    out.wrote.push_back(out.file);
+    if (!r.json_out) std::printf("fw scaffold: wrote %s\n", file.string().c_str());
     return 0;
 }
 // A message of the project's own (block editor plan 1.6d): msg/<Name>.msg, its constants then its fields, and rosidl
@@ -226,7 +228,7 @@ int scaffold_msg(StructRequest& r, bool write, SpecResult& out, Fail&& fail) {
     if (fs::exists(fs::path(root) / rel, ec)) return fail("/name", "", fmt("%s exists", out.file.c_str()));
     std::vector<std::string> unread, deps;
     std::set<std::string> listed;  // the .msg types fw types knows (their packages are found)
-    for (const auto& t : collect_types(root, unread)) listed.insert(t.id);
+    for (const auto& t : collect_types(root, unread, r.unsaved_files)) listed.insert(t.id);
     for (auto& f : r.fields) {
         std::string package, why;
         msg_field_type(f.type, pkg, package, why);
@@ -235,7 +237,8 @@ int scaffold_msg(StructRequest& r, bool write, SpecResult& out, Fail&& fail) {
         if (base.find('<') != std::string::npos) base = base.substr(0, base.find('<'));
         const bool message = !base.empty() && base[0] >= 'A' && base[0] <= 'Z', own = message && base.find('/') == std::string::npos;
         if (own && base == r.name) return fail(f.path + "/type", "", "a message does not hold itself");
-        if (own && !fs::exists(fs::path(root) / "msg" / (base + ".msg"), ec))
+        const std::string own_msg = "msg/" + base + ".msg";
+        if (own && !r.unsaved_files.count(own_msg) && !fs::exists(fs::path(root) / own_msg, ec))
             return fail(f.path + "/type", "", fmt("msg/%s.msg is not in this project: write that message first", base.c_str()));
         if (!package.empty()) {
             const std::string name = base.substr(base.find('/') + 1);
@@ -251,6 +254,7 @@ int scaffold_msg(StructRequest& r, bool write, SpecResult& out, Fail&& fail) {
     for (const auto& c : r.constants) text += c.type + " " + c.name + "=" + c.value + "\n";
     if (!r.constants.empty() && !r.fields.empty()) text += "\n";
     for (const auto& f : r.fields) text += f.type + " " + f.name + "\n";
+    out.files.push_back({out.file, text});
     if (!write) return 0;
     for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
     const fs::path file = fs::path(root) / rel;
@@ -259,21 +263,27 @@ int scaffold_msg(StructRequest& r, bool write, SpecResult& out, Fail&& fail) {
         std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
         return 1;
     }
-    std::printf("fw scaffold: wrote %s\n", file.string().c_str());
-    std::printf("fw scaffold: its type is %s/msg/%s\n", pkg.c_str(), r.name.c_str());
     const BuildNeeds needs = add_message_build(root, out.file, deps);
-    for (const auto& a : needs.added) std::printf("fw scaffold: %s\n", a.c_str());
-    for (const auto& l : needs.left) std::printf("fw scaffold: %s\n", l.c_str());
+    out.wrote.push_back(out.file);
+    out.added = needs.added;
+    out.left = needs.left;
+    if (!r.json_out) {
+        std::printf("fw scaffold: wrote %s\n", file.string().c_str());
+        std::printf("fw scaffold: its type is %s/msg/%s\n", pkg.c_str(), r.name.c_str());
+        for (const auto& a : needs.added) std::printf("fw scaffold: %s\n", a.c_str());
+        for (const auto& l : needs.left) std::printf("fw scaffold: %s\n", l.c_str());
+    }
     return 0;
 }
 
 // An enum (§4.13, block editor plan 1.6c): enum class Name { A, B }; in the package's namespace, and its FW_ENUM, which
 // gives it its ID and the names a tree file writes, in types/<name>.hpp
-int scaffold_enum(const StructRequest& r, bool write, const std::string& pkg, const fs::path& file) {
+int scaffold_enum(const StructRequest& r, bool write, const std::string& pkg, const fs::path& file, SpecResult& out) {
     const std::string id = pkg + "/" + r.name;
     const std::string text = "#pragma once\n// " + r.name + ": written by fw scaffold. A tree file writes its values by name (FW_ENUM, §4.13); its type is " +
                              id + ".\n\n#include \"fw/fw.hpp\"\n\nnamespace " + pkg + " {\n\nenum class " + r.name + " { " + joined(r.values, ", ") +
                              " };\n\n}  // namespace " + pkg + "\n\nFW_ENUM(" + pkg + "::" + r.name + ", \"" + id + "\", " + joined(r.values, ", ") + ")\n";
+    out.files.push_back({out.file, text});
     if (!write) return 0;
     std::error_code ec;
     fs::create_directories(file.parent_path(), ec);
@@ -283,8 +293,122 @@ int scaffold_enum(const StructRequest& r, bool write, const std::string& pkg, co
         std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
         return 1;
     }
-    std::printf("fw scaffold: wrote %s\n", file.string().c_str());
-    std::printf("fw scaffold: its type is %s\n", id.c_str());
+    out.wrote.push_back(out.file);
+    if (!r.json_out) {
+        std::printf("fw scaffold: wrote %s\n", file.string().c_str());
+        std::printf("fw scaffold: its type is %s\n", id.c_str());
+    }
+    return 0;
+}
+
+// A service struct of the project's own (§4.3, fw_spec 1.3, block editor plan 2a.1): struct <Name> with nested
+// Request and Response structs and paired FW_REGISTER_TYPE registrations in types/<snake>.hpp.
+template <class Fail>
+int scaffold_service(StructRequest& r, bool write, SpecResult& out, Fail&& fail) {
+    const std::string& name = r.name;
+    if (!is_identifier(name))
+        return fail("/name", fmt("'%s' cannot be a struct's name: it is a C++ name (letters, digits and _, not starting with a digit)", name.c_str()), "");
+    const std::string root = r.root.empty() ? project_root_from(fs::current_path()) : project_root_from(r.root);
+    if (root.empty()) return fail("", "no package.xml in this folder or above; run it in the project or give --root", "");
+    const std::string pkg = package_name(root);
+    if (!is_identifier(pkg))
+        return fail("", fmt("the package's name '%s' (package.xml) cannot be the struct's namespace", pkg.c_str()), "");
+    if (!r.ns.empty() && r.ns != pkg)
+        return fail("/namespace", "", fmt("fw scaffold writes a struct in the package's namespace, %s; another is not written by this fw yet", pkg.c_str()));
+    const std::string cpp = pkg + "::" + name;
+    const std::string req_cpp = cpp + "::Request", res_cpp = cpp + "::Response";
+    const std::string req_id = pkg + "/" + name + "_Request", res_id = pkg + "/" + name + "_Response";
+    const std::string outer_id = pkg + "/" + name;
+    std::vector<std::string> unread;
+    ScaffoldTypes types;
+    std::set<std::string> listed;
+    for (const auto& t : collect_types(root, unread, r.unsaved_files)) {
+        listed.insert(t.id);
+        if (t.id == req_id || t.id == res_id || t.id == outer_id || t.cpp == req_cpp || t.cpp == res_cpp || t.cpp == cpp)
+            return fail("/name", fmt("there is a %s already%s; nothing was written", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()),
+                        fmt("there is a %s already%s", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()));
+        if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) types.own[t.id] = {t.cpp, t.header};
+    }
+    const fs::path rel = fs::path("types") / (message_header(name) + ".hpp");
+    const fs::path file = fs::path(root) / rel;
+    out.file = rel.generic_string();
+    if (!r.file.empty() && r.file != out.file)
+        return fail("/file", "", fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
+    std::error_code ec;
+    if (fs::exists(file, ec))
+        return fail("/name", fmt("%s exists; nothing was written", file.string().c_str()), fmt("%s exists", out.file.c_str()));
+    auto resolve_decls = [&](std::vector<StructField>& list) {
+        std::vector<std::string> decls;
+        for (auto& f : list) {
+            if (!f.cpp.empty() && f.type.empty()) f.type = field_type_of(f.cpp, [&](const std::string& c) { return types.id_of(c); });
+            FieldShape shape;
+            std::string why;
+            const bool shaped = !f.type.empty() && field_shape(f.type, shape, why);
+            ScaffoldTypes scratch = types;
+            if (shaped && !f.cpp.empty() && field_cpp(shape, scratch) == f.cpp) f.cpp.clear();
+            const std::string c = shaped ? field_cpp(shape, types) : types.spelled("", f.cpp);
+            if (r.from_spec && shaped && c.find("TODO_") != std::string::npos)
+                out.warnings.push_back({f.path + "/type", fmt("fw cannot name %s (fw types does not list it): it is written as TODO_, which does not build",
+                                                              shape.base.c_str())});
+            else if (r.from_spec && shaped && unlisted_message(shape.base, listed, root))
+                out.warnings.push_back({f.path + "/type", fmt("fw types does not list %s: it is written as its C++ name, with its #include; the build "
+                                                              "finds it, or fails", shape.base.c_str())});
+            decls.push_back(member_declaration(f.cpp.empty() ? c : f.cpp, f.name));
+        }
+        return decls;
+    };
+    const auto req_decls = resolve_decls(r.request);
+    const auto res_decls = resolve_decls(r.response);
+    std::set<std::string> std_headers;
+    for (const auto& [word, header] : std::vector<std::pair<const char*, const char*>>{
+             {"std::array<", "array"}, {"std::int", "cstdint"}, {"std::uint", "cstdint"}, {"std::string", "string"}, {"std::vector<", "vector"}}) {
+        auto uses_word = [&](const std::vector<std::string>& ds) {
+            return std::any_of(ds.begin(), ds.end(), [&](const std::string& d) { return d.find(word) != std::string::npos; });
+        };
+        if (uses_word(req_decls) || uses_word(res_decls)) std_headers.insert(header);
+    }
+    std::string std_includes;
+    for (const auto& h : std_headers) std_includes += "#include <" + h + ">\n";
+    auto write_inner = [&](const char* inner, const std::vector<StructField>& list, const std::vector<std::string>& decls) {
+        std::string s = "    struct " + std::string(inner) + " {\n";
+        for (std::size_t k = 0; k < list.size(); ++k) {
+            const auto& f = list[k];
+            const std::string zero = zero_value(f);
+            s += "        " + decls[k] + (!f.value.empty() ? " = " + f.value : zero.empty() ? "" : " = " + zero) + ";\n";
+        }
+        if (list.empty()) s += "        // its fields\n";
+        return s + "    };\n";
+    };
+    std::string text = "#pragma once\n// " + name + ": written by fw scaffold. It is a service's request and response (CALLS, SERVES: " + cpp + ").\n\n" +
+                       (std_includes.empty() ? "" : std_includes + "\n") + "#include \"fw/fw.hpp\"\n";
+    for (const auto& i : types.includes) text += i + "\n";
+    text += "\nnamespace " + pkg + " {\n\nstruct " + name + " {\n" + write_inner("Request", r.request, req_decls) +
+            write_inner("Response", r.response, res_decls) + "};\n\n}  // namespace " + pkg + "\n\n" +
+            "FW_REGISTER_TYPE(" + req_cpp + ", \"" + req_id + "\")\n" +
+            "FW_REGISTER_TYPE(" + res_cpp + ", \"" + res_id + "\")\n";
+    out.packages = types.ros_packages;
+    out.files.push_back({out.file, text});
+    if (!write) return 0;
+    for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
+    fs::create_directories(file.parent_path(), ec);
+    if (!(std::ofstream(file, std::ios::binary) << text).flush()) {
+        std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
+        return 1;
+    }
+    out.wrote.push_back(out.file);
+    if (!r.json_out) {
+        std::printf("fw scaffold: wrote %s\n", file.string().c_str());
+        std::printf("fw scaffold: its service is %s\n", cpp.c_str());
+    }
+    if (!types.ros_packages.empty()) {
+        const BuildNeeds needs = add_build_needs(root, types);
+        out.added = needs.added;
+        out.left = needs.left;
+        if (!r.json_out) {
+            for (const auto& a : needs.added) std::printf("fw scaffold: %s\n", a.c_str());
+            for (const auto& l : needs.left) std::printf("fw scaffold: %s\n", l.c_str());
+        }
+    }
     return 0;
 }
 }  // namespace
@@ -304,6 +428,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     const std::string& kind = r.kind;
     if (kind == "file_validator") return scaffold_validator(r, write, out, fail);
     if (kind == "msg") return scaffold_msg(r, write, out, fail);
+    if (kind == "service") return scaffold_service(r, write, out, fail);
     std::vector<StructField>& fields = r.fields;
     const bool params = kind == "params", hardware = kind == "hardware";
     if (params && !r.to.empty())
@@ -359,7 +484,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     std::vector<std::string> unread;
     ScaffoldTypes types;  // the fields' types: this project's are included by their header (block editor plan 1.6a)
     std::set<std::string> listed;  // every ID fw types lists
-    for (const auto& t : collect_types(root, unread)) {
+    for (const auto& t : collect_types(root, unread, r.unsaved_files)) {
         listed.insert(t.id);
         if (t.id == id || t.cpp == cpp)
             return fail("/name", fmt("there is a %s already%s; nothing was written", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()),
@@ -368,7 +493,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     }
     const fs::path rel = fs::path(params || hardware ? "params" : "types") / (message_header(name) + ".hpp");
     const fs::path file = fs::path(root) / rel;
-    out.file = rel.string();
+    out.file = rel.generic_string();
     if (!r.file.empty() && r.file != out.file)
         return fail("/file", "", fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
     std::error_code ec;
@@ -378,10 +503,10 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     const bool source = !r.view_msg.empty() || r.store;
     const fs::path source_rel = fs::path("types") / (message_header(name) + ".cpp");
     if (source) {
-        out.more_files.push_back(source_rel.string());
-        if (fs::exists(fs::path(root) / source_rel, ec)) return fail("/name", "", fmt("%s exists", source_rel.string().c_str()));
+        out.more_files.push_back(source_rel.generic_string());
+        if (fs::exists(fs::path(root) / source_rel, ec)) return fail("/name", "", fmt("%s exists", source_rel.generic_string().c_str()));
     }
-    if (kind == "enum") return scaffold_enum(r, write, pkg, file);
+    if (kind == "enum") return scaffold_enum(r, write, pkg, file, out);
     // A group's fields together, where its first is (block editor plan 1.6b): the order of FW_PARAMS, and of the
     // members; each group listed, with the defaults when the spec gives none
     if (params) {
@@ -514,6 +639,8 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
                                     "\n}  // namespace " + pkg + "\n";
     out.packages = types.ros_packages;
     if (msg && std::find(out.packages.begin(), out.packages.end(), msg->pkg) == out.packages.end()) out.packages.push_back(msg->pkg);
+    out.files.push_back({out.file, text});
+    if (source) out.files.push_back({source_rel.generic_string(), source_text});
     if (!write) return 0;
     for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
     fs::create_directories(file.parent_path(), ec);
@@ -523,23 +650,34 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         std::fprintf(stderr, "fw scaffold: cannot write %s\n", file.string().c_str());
         return 1;
     }
-    std::printf("fw scaffold: wrote %s\n", file.string().c_str());
+    out.wrote.push_back(out.file);
+    if (!r.json_out) std::printf("fw scaffold: wrote %s\n", file.string().c_str());
     if (source) {
         const fs::path at = fs::path(root) / source_rel;
         if (!(std::ofstream(at, std::ios::binary) << source_text).flush()) {
             std::fprintf(stderr, "fw scaffold: cannot write %s\n", at.string().c_str());
             return 1;
         }
-        std::printf("fw scaffold: wrote %s\n", at.string().c_str());
+        out.wrote.push_back(source_rel.generic_string());
+        if (!r.json_out) std::printf("fw scaffold: wrote %s\n", at.string().c_str());
     }
-    std::printf("fw scaffold: its type is %s%s\n", id.c_str(), msg ? (", crossing as " + msg->id()).c_str()
-                                                       : hardware ? "; an input of it takes robot://<robot>/hardware only" : "");
-    if (msg) adapter_build_needs(root, *msg);
+    if (!r.json_out)
+        std::printf("fw scaffold: its type is %s%s\n", id.c_str(), msg ? (", crossing as " + msg->id()).c_str()
+                                                           : hardware ? "; an input of it takes robot://<robot>/hardware only" : "");
+    if (msg) {
+        const BuildNeeds needs = adapter_build_needs(root, *msg, r.json_out);
+        out.added.insert(out.added.end(), needs.added.begin(), needs.added.end());
+        out.left.insert(out.left.end(), needs.left.begin(), needs.left.end());
+    }
     // The packages its fields' types come from (a .msg's, block editor plan 1.6a), as a block's
     if (!types.ros_packages.empty()) {
         const BuildNeeds needs = add_build_needs(root, types);
-        for (const auto& a : needs.added) std::printf("fw scaffold: %s\n", a.c_str());
-        for (const auto& l : needs.left) std::printf("fw scaffold: %s\n", l.c_str());
+        out.added.insert(out.added.end(), needs.added.begin(), needs.added.end());
+        out.left.insert(out.left.end(), needs.left.begin(), needs.left.end());
+        if (!r.json_out) {
+            for (const auto& a : needs.added) std::printf("fw scaffold: %s\n", a.c_str());
+            for (const auto& l : needs.left) std::printf("fw scaffold: %s\n", l.c_str());
+        }
     }
     return 0;
 }

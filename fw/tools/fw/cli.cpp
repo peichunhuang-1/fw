@@ -16,6 +16,45 @@ std::string project_root_from(const fs::path& start) {
     }
 }
 
+bool is_under_root(const std::string& root, const std::string& rel) {
+    if (rel.empty() || rel.find('\0') != std::string::npos) return false;
+    const fs::path p(rel);
+    if (p.is_absolute()) return false;
+    const fs::path norm = p.lexically_normal();
+    const std::string ns = norm.generic_string();
+    if (ns.empty() || ns == "." || ns == ".." || ns.rfind("../", 0) == 0) return false;
+    if (root.empty()) return true;
+    std::error_code ec;
+    const fs::path base = fs::weakly_canonical(fs::path(root), ec);
+    if (ec) return false;
+    const fs::path target = fs::weakly_canonical(base / norm, ec);
+    if (ec) return false;
+    std::string b = base.generic_string();
+    const std::string t = target.generic_string();
+    if (!b.empty() && b.back() != '/') b += '/';
+    return t.size() > b.size() && t.compare(0, b.size(), b) == 0;
+}
+
+bool read_files_map(const YAML::Node& node, const std::string& root, std::map<std::string, std::string>& files, std::string& why) {
+    if (!node || !node.IsMap()) {
+        why = "files must be an object mapping relative paths to text";
+        return false;
+    }
+    for (const auto& kv : node) {
+        if (!kv.first.IsScalar() || !kv.second.IsScalar()) {
+            why = "each entry of files must map a path string to file text";
+            return false;
+        }
+        const std::string key = kv.first.Scalar();
+        if (!is_under_root(root, key)) {
+            why = "file path '" + key + "' is outside the project root";
+            return false;
+        }
+        files[fs::path(key).lexically_normal().generic_string()] = kv.second.Scalar();
+    }
+    return true;
+}
+
 // No answer: an undefined node (a default YAML::Node is a defined null, which !r would not catch), and error says why
 YAML::Node agent_request(const std::string& request, std::string& error) {
     const YAML::Node none(YAML::NodeType::Undefined);

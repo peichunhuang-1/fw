@@ -80,6 +80,10 @@ int manifest(int argc, char** argv);
 
 // cli.cpp
 std::string project_root_from(const fs::path& start);
+// True when rel is a relative path staying strictly inside root (normalized, trailing separator check)
+bool is_under_root(const std::string& root, const std::string& rel);
+// Reads a JSON map {"<rel>": "<text>"} and validates every key stays under root
+bool read_files_map(const YAML::Node& node, const std::string& root, std::map<std::string, std::string>& files, std::string& why);
 YAML::Node agent_request(const std::string& request, std::string& error);
 std::string where_of(const YAML::Node& l);
 
@@ -207,8 +211,15 @@ struct TypeRow {
     std::vector<std::string> enum_names;
     bool is_enum = false;
 };
+struct ServiceRow {
+    std::string id;        // ROS .srv ID (<pkg>/srv/<Name>); empty for a project service struct (named by cpp)
+    std::string source, group, cpp, header, request, response;
+};
 std::string package_name(const std::string& root);
-std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::string>& errors);
+std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::string>& errors,
+                                   const std::map<std::string, std::string>& unsaved = {});
+std::vector<ServiceRow> collect_services(const std::string& root, std::vector<std::string>& errors,
+                                         const std::map<std::string, std::string>& unsaved = {});
 int types(int argc, char** argv);
 
 // scaffold_build.cpp
@@ -219,7 +230,7 @@ struct BuildNeeds {
     std::vector<std::string> added;  // "CMakeLists.txt: added find_package(sensor_msgs REQUIRED)"
     std::vector<std::string> left;   // what was not added, and why
 };
-BuildNeeds add_build_needs(const std::string& root, const ScaffoldTypes& types);
+BuildNeeds add_build_needs(const std::string& root, const ScaffoldTypes& types, bool write = true);
 // The project's own message, msg/<Name>.msg, in CMakeLists.txt and package.xml, with the packages its fields use (block
 // editor plan 1.6d)
 BuildNeeds add_message_build(const std::string& root, const std::string& msg, const std::vector<std::string>& deps);
@@ -235,7 +246,7 @@ std::string adapter_specialization(const std::string& cpp, const std::string& id
                                    const std::vector<std::string>& members, const std::string& where,
                                    const std::vector<std::string>& fields);
 std::string adapter_includes(const AdapterMsg& m);
-void adapter_build_needs(const std::string& root, const AdapterMsg& m);
+BuildNeeds adapter_build_needs(const std::string& root, const AdapterMsg& m, bool quiet = false);
 // why given: what is wrong goes there instead of to stderr (a spec's problem)
 std::optional<AdapterMsg> adapter_target(const std::string& to, std::vector<std::string>& fields, std::string* why = nullptr);
 int scaffold_adapter(int argc, char** argv);

@@ -1,13 +1,14 @@
-// fw spec, and fw scaffold --spec (block editor plan 1.2): fw_spec 1.2, docs/plans/2026-11-30-plan-block-editor-spec.md.
+// fw spec, and fw scaffold --spec (block editor plan 1.2): fw_spec 1.3, docs/plans/2026-11-30-plan-block-editor-spec.md.
 //
 //   fw spec schema [--json]
 //       What a spec may say: each kind's keys, what each is in the registration, and whether this fw writes it yet.
 //       --json: a JSON Schema (draft 2020-12) with fw's notes (x-fw-*), which the editor's property panel is drawn from.
-//   fw spec check [--json] [--root <project>]
-//       Reads a spec on stdin and says whether fw scaffold --spec would write it: the first problem (where in the
-//       spec, as a JSON pointer, and why), or the spec as fw reads it and what fw derives from it (the form, whether
-//       it writes a device, the file, the ROS packages). Writes nothing; exit 1 with a problem.
-//   fw scaffold --spec <file | -> [--root <project>]
+//   fw spec check [--json] [--stdin-files] [--root <project>]
+//       Reads a spec on stdin (or {"spec": {...}, "files": {...}} with --stdin-files) and says whether fw scaffold --spec
+//       would write it: the first problem (where in the spec, as a JSON pointer, and why), or the spec as fw reads it
+//       and what fw derives from it (the form, whether it writes a device, the files and their previews, the ROS
+//       packages). Writes nothing; exit 1 with a problem.
+//   fw scaffold --spec <file | -> [--json] [--root <project>]
 //       Writes what the spec says, through the code that writes fw scaffold's flags (BE4).
 //
 // Every key of fw_spec 1.0 is in kKeys. A spec is read strictly (BE2): a key not there is an error, and so is one
@@ -200,17 +201,17 @@ std::string zero_value(const StructField& f) {
 namespace {
 using fw::internal::json_string;
 // 1.1: an input's optional (block editor plan 1.4b). 1.2: a field's type as {id, cpp}, a field's value as a JSON
-// array (1.6a).
-constexpr const char* kVersion = "1.2";
+// array (1.6a). 1.3: kind "service" with request and response fields (2a.1).
+constexpr const char* kVersion = "1.3";
 const std::vector<std::string> kKinds = {"algorithm", "bt_action", "bt_stateful", "bt_condition", "device", "driver", "mcap_driver",
                                          "fs_plugin", "ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out",
-                                         "params", "hardware", "type", "enum", "msg", "file_validator"};
-// What this fw writes (block editor plan 1.2; the ROS boundary and mcap drivers 1.5a); the rest come in 1.5–1.6
+                                         "params", "hardware", "type", "enum", "msg", "service", "file_validator"};
+// What this fw writes (block editor plan 1.2; the ROS boundary and mcap drivers 1.5a); the rest come in 1.5–1.6, 2a.1
 const std::vector<std::string> kWrittenKinds = {"algorithm", "bt_action", "bt_stateful", "bt_condition", "device", "driver", "mcap_driver", "fs_plugin",
                                                 "ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out",
-                                                "params", "hardware", "type", "enum", "msg", "file_validator"};
+                                                "params", "hardware", "type", "enum", "msg", "service", "file_validator"};
 bool is_block_kind(const std::string& k) {
-    return k != "params" && k != "hardware" && k != "type" && k != "enum" && k != "msg" && k != "file_validator";
+    return k != "params" && k != "hardware" && k != "type" && k != "enum" && k != "msg" && k != "service" && k != "file_validator";
 }
 
 // One key of fw_spec 1.0. value: string, integer, number, boolean, strings, any, type, cpp, duration, value,
@@ -228,11 +229,11 @@ struct Key {
 };
 const Key kKeys[] = {
     {"spec", "fw_spec", "string", "*", "", "the version the spec is written in, major.minor", true, true},
-    {"spec", "kind", "enum:algorithm|bt_action|bt_stateful|bt_condition|device|driver|mcap_driver|fs_plugin|ros_input|ros_output|tf_output|ros_service_in|ros_service_out|params|hardware|type|enum|msg|file_validator",
+    {"spec", "kind", "enum:algorithm|bt_action|bt_stateful|bt_condition|device|driver|mcap_driver|fs_plugin|ros_input|ros_output|tf_output|ros_service_in|ros_service_out|params|hardware|type|enum|msg|service|file_validator",
      "*", "FW_REGISTER_*, FW_PARAMS, FW_HARDWARE, FW_ENUM", "what it registers", true, true},
     {"spec", "name", "string", "*", "the registration's first argument", "a block: its function or class; a struct: its C++ name", true, true},
     {"spec", "file", "string", "*", "", "where it is; a new one goes where fw puts its kind", true, false},
-    {"spec", "namespace", "string", "params,hardware,type,enum", "", "the struct's namespace", true, false},
+    {"spec", "namespace", "string", "params,hardware,type,enum,service", "", "the struct's namespace", true, false},
     {"spec", "form", "enum:function|class", "algorithm,bt_action,bt_condition", "FW_REGISTER_*(_CLASS)", "a function, or a class whose members keep state", true, false},
     {"spec", "inputs", "array:input", "algorithm,bt_action,bt_stateful,bt_condition,device,fs_plugin,ros_output,tf_output", "INPUTS, ON, ON_SYNC, ON_EMERGENCY", "what it reads", true, false},
     {"spec", "outputs", "array:output", "algorithm,bt_action,bt_stateful,device,driver,mcap_driver,fs_plugin,ros_input", "OUTPUTS", "what it sends", true, false},
@@ -259,6 +260,8 @@ const Key kKeys[] = {
     {"spec", "store", "boolean", "type", "fw_save, fw_load", "stored in data://", true, false},
     {"spec", "values", "strings", "enum", "FW_ENUM's names", "its values", true, false},
     {"spec", "constants", "array:constant", "msg", "the .msg's constants", "its constants", true, false},
+    {"spec", "request", "array:field", "service", "struct Request's members", "the service's request fields", true, false},
+    {"spec", "response", "array:field", "service", "struct Response's members", "the service's response fields", true, false},
     {"spec", "function", "string", "file_validator", "FW_REGISTER_FILE_VALIDATOR's function", "the function that checks a file", true, false},
     {"spec", "derived", "any", "*", "", "what fw spec check derives; ignored when read", true, false},
 
@@ -933,14 +936,15 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
     if (doc["id"] && !rd.string(doc["id"], "/id", r.id)) return false;
     if (doc["function"] && !rd.string(doc["function"], "/function", r.function)) return false;
     if (r.kind == "msg") return read_msg(rd, doc, r);
-    const bool params = r.kind == "params", hardware = r.kind == "hardware";
-    if (!rd.each(doc["fields"], "/fields", [&](const YAML::Node& p, const std::string& at) {
+    const bool params = r.kind == "params", hardware = r.kind == "hardware", service = r.kind == "service";
+    auto read_fields = [&](const YAML::Node& list, const std::string& list_path, std::vector<StructField>& dst) {
+        return rd.each(list, list_path, [&](const YAML::Node& p, const std::string& at) {
             StructField f;
             f.path = at;
             if (!rd.keys(p, "field", at) || !rd.string(p["name"], at + "/name", f.name)) return false;
             if (!is_identifier(f.name))
                 return rd.fail(at + "/name", fmt("'%s' cannot be a field's name: letters, digits and _, not starting with a digit", f.name.c_str()));
-            if (std::any_of(r.fields.begin(), r.fields.end(), [&](const StructField& o) { return o.name == f.name; }))
+            if (std::any_of(dst.begin(), dst.end(), [&](const StructField& o) { return o.name == f.name; }))
                 return rd.fail(at + "/name", fmt("field '%s' is given twice", f.name.c_str()));
             // Its type: a FieldType, or {id, cpp} with the file's spelling, written as it is (fw_spec 1.2)
             std::string type_at = at + "/type";
@@ -968,8 +972,8 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
             if (def && !params)
                 return rd.fail(at + "/default", hardware ? "a FW_HARDWARE field has no default: its value comes from the robot (robot.yaml hardware:)"
                                                          : "a type's member has no default; its first value is init");
-            if (init && r.kind != "type") return rd.fail(at + "/init", fmt("init is a type's member's first value; a %s's field %s", r.kind.c_str(),
-                                                                          params ? "has a default" : "has none: its value comes from the robot"));
+            if (init && r.kind != "type" && !service) return rd.fail(at + "/init", fmt("init is a type's member's first value; a %s's field %s", r.kind.c_str(),
+                                                                                       params ? "has a default" : "has none: its value comes from the robot"));
             if (const YAML::Node v = def ? def : init)
                 if (!field_value(rd, v, at + (def ? "/default" : "/init"), shaped ? &shape : nullptr, shape.dims.size(), f.value)) return false;
             if (unit) {
@@ -996,7 +1000,7 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
                 if (f.key.empty()) return rd.fail(at + "/key", "a YAML key is not empty");
             }
             const std::string yaml_key = f.key.empty() ? f.name : f.key;
-            for (const auto& o : r.fields)
+            for (const auto& o : dst)
                 if ((o.key.empty() ? o.name : o.key) == yaml_key)
                     return rd.fail(at + (f.key.empty() ? "/name" : "/key"), fmt("the YAML key '%s' is given twice (field %s's)", yaml_key.c_str(), o.name.c_str()));
             if (p["group"]) {
@@ -1008,10 +1012,12 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
             if (hardware && number && !fw::find_unit(f.unit))
                 return rd.fail(at + "/unit", fmt("there is no unit '%s'; the units are %s", f.unit.c_str(), fw::unit_names().c_str()));
             if (hardware && !number && !f.unit.empty()) return rd.fail(at + "/unit", "UNIT applies to numbers, not to a bool or a string");
-            r.fields.push_back(std::move(f));
+            dst.push_back(std::move(f));
             return true;
-        }))
-        return false;
+        });
+    };
+    if (service) return read_fields(doc["request"], "/request", r.request) && read_fields(doc["response"], "/response", r.response);
+    if (!read_fields(doc["fields"], "/fields", r.fields)) return false;
     // FW_PARAMS's GROUPs (1.6b): each named by a field; one a field names and the list does not has the defaults
     if (!rd.each(doc["groups"], "/groups", [&](const YAML::Node& g, const std::string& at) {
             ViewGroup x;
@@ -1070,16 +1076,10 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
     return true;
 }
 
-// The spec's text as a request; false and the first problem when it cannot be
-bool read_spec(const std::string& text, BlockRequest& block, StructRequest& structure, bool& is_block, SpecResult& out) {
+// A parsed JSON node as a request; false and the first problem when it cannot be
+bool read_spec_node(const YAML::Node& doc, BlockRequest& block, StructRequest& structure, bool& is_block, SpecResult& out) {
     Reader rd{out, ""};
-    YAML::Node doc;
-    try {
-        doc = YAML::Load(text);
-    } catch (const YAML::Exception& e) {
-        return rd.fail("", fmt("the spec is not JSON: %s", e.what()));
-    }
-    if (!doc.IsMap()) return rd.fail("", "a spec is a JSON object");
+    if (!doc || !doc.IsMap()) return rd.fail("", "a spec is a JSON object");
     std::string version;
     if (!doc["fw_spec"]) return rd.fail("/fw_spec", "'fw_spec' is missing: the version the spec is written in, as \"1.0\"");
     if (!rd.string(doc["fw_spec"], "/fw_spec", version)) return false;
@@ -1094,6 +1094,18 @@ bool read_spec(const std::string& text, BlockRequest& block, StructRequest& stru
     if (!rd.keys(doc, "spec", "")) return false;
     is_block = is_block_kind(rd.kind);
     return is_block ? read_block(rd, doc, block) : read_struct(rd, doc, structure);
+}
+
+// The spec's text as a request; false and the first problem when it cannot be
+bool read_spec(const std::string& text, BlockRequest& block, StructRequest& structure, bool& is_block, SpecResult& out) {
+    Reader rd{out, ""};
+    YAML::Node doc;
+    try {
+        doc = YAML::Load(text);
+    } catch (const YAML::Exception& e) {
+        return rd.fail("", fmt("the spec is not JSON: %s", e.what()));
+    }
+    return read_spec_node(doc, block, structure, is_block, out);
 }
 
 // The cells of a class's handler matrix that may be ticked (spec §3.3; BE6: the editor draws them, it decides none):
@@ -1299,7 +1311,9 @@ std::string derived_json(const BlockRequest& block, bool is_block, const SpecRes
     if (is_block) s += ",\"matrix\":" + matrix_json(block) + ",\"manifest\":" + manifest_view(block_view(block, out), block.call_operator);
     std::vector<std::string> writes = {out.file};
     writes.insert(writes.end(), out.more_files.begin(), out.more_files.end());  // a type's .cpp (1.6c)
-    return s + ",\"writes\":" + strings_json(writes) + ",\"build\":" + strings_json(out.packages) + "}";
+    std::vector<std::string> files_kv;
+    for (const auto& [rel, content] : out.files) files_kv.push_back(json_string(rel) + ":" + json_string(content));
+    return s + ",\"writes\":" + strings_json(writes) + ",\"files\":{" + joined(files_kv, ",") + "},\"build\":" + strings_json(out.packages) + "}";
 }
 }  // namespace
 
@@ -1594,6 +1608,16 @@ SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::s
         for (const auto& f : r.fields) v.fields.push_back({f.name, {f.type, ""}, "", "", "", "", "", "", ""});
         v.constants = r.constants;
     }
+    if (r.kind == "service") {  // nested Request and Response structs (fw_spec 1.3, 2a.1)
+        auto conv = [](const std::vector<StructField>& src) {
+            std::vector<ViewField> dst;
+            for (const auto& f : src)
+                dst.push_back({f.name, {f.type, f.cpp}, !f.value.empty() ? f.value : zero_value(f), "", "", "", "", "", ""});
+            return dst;
+        };
+        v.request = conv(r.request);
+        v.response = conv(r.response);
+    }
     return v;
 }
 
@@ -1667,16 +1691,20 @@ std::string spec_json(const SpecView& v) {
     if (v.one_instance) s += ",\"one_instance\":true";
     if (!v.function.empty()) s += ",\"function\":" + json_string(v.function);
     if (!v.loop_period.empty()) s += ",\"hints\":{\"loop_period\":" + duration_json(v.loop_period) + "}";
-    if (!v.fields.empty()) {
+    auto fields_json = [&](const char* key, const std::vector<ViewField>& list) {
+        if (list.empty()) return;
         std::vector<std::string> items;
-        for (const auto& f : v.fields)
+        for (const auto& f : list)
             items.push_back("{\"name\":" + json_string(f.name) + ",\"type\":" + (f.type.cpp.empty() ? json_string(f.type.id) : type_json(f.type)) +
                             (f.value.empty() ? "" : std::string(",\"") + (v.kind == "params" ? "default" : "init") + "\":" + field_value_json(f.value, f.type.id)) +
                             (f.min.empty() ? "" : ",\"min\":" + f.min + ",\"max\":" + f.max) +
                             (f.unit.empty() ? "" : ",\"unit\":" + json_string(f.unit)) + (f.desc.empty() ? "" : ",\"desc\":" + json_string(f.desc)) +
                             (f.key.empty() ? "" : ",\"key\":" + json_string(f.key)) + (f.group.empty() ? "" : ",\"group\":" + json_string(f.group)) + "}");
-        s += ",\"fields\":[" + joined(items, ",") + "]";
-    }
+        s += ",\"" + std::string(key) + "\":[" + joined(items, ",") + "]";
+    };
+    fields_json("fields", v.fields);
+    fields_json("request", v.request);
+    fields_json("response", v.response);
     if (!v.groups.empty()) {
         std::vector<std::string> items;
         for (const auto& g : v.groups)
@@ -1704,9 +1732,11 @@ namespace {
 
 int scaffold_spec(int argc, char** argv) {
     std::string spec_file, root;
+    bool json = false;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--spec" && i + 1 < argc) spec_file = argv[++i];
+        else if (a == "--json") json = true;
         else if (a == "--root" && i + 1 < argc) root = argv[++i];
         else return usage();
     }
@@ -1727,7 +1757,12 @@ int scaffold_spec(int argc, char** argv) {
         return 1;
     }
     block.root = structure.root = root;
-    return is_block ? scaffold_block(block, true, out) : scaffold_struct_request(structure, true, out);
+    block.json_out = structure.json_out = json;
+    const int rc = is_block ? scaffold_block(block, true, out) : scaffold_struct_request(structure, true, out);
+    if (rc == 0 && json)
+        std::printf("{\"wrote\":%s,\"added\":%s,\"left\":%s}\n", strings_json(out.wrote).c_str(), strings_json(out.added).c_str(),
+                    strings_json(out.left).c_str());
+    return rc;
 }
 
 int spec(int argc, char** argv) {
@@ -1738,7 +1773,7 @@ int spec(int argc, char** argv) {
         const std::string a = argv[i];
         if (a == "--json") json = true;
         else if (a == "--root" && i + 1 < argc) root = argv[++i];
-        else if (a == "--stdin-files" && (sub == "show" || sub == "list")) stdin_files = true;
+        else if (a == "--stdin-files" && (sub == "show" || sub == "list" || sub == "check")) stdin_files = true;
         else if (!a.empty() && a[0] != '-' && sub == "show" && target.empty()) target = a;
         else return usage();
     }
@@ -1754,13 +1789,38 @@ int spec(int argc, char** argv) {
     StructRequest structure;
     bool is_block = false;
     SpecResult out;
-    bool ok = read_spec(text, block, structure, is_block, out);
+    bool ok = false;
+    const std::string resolved_root = root.empty() ? project_root_from(fs::current_path()) : project_root_from(root);
+    if (stdin_files) {
+        YAML::Node env;
+        bool parsed = true;
+        try {
+            env = YAML::Load(text);
+        } catch (const YAML::Exception& e) {
+            out.problem = fmt("--stdin-files: not JSON: %s", e.what());
+            parsed = false;
+        }
+        if (parsed) {
+            std::map<std::string, std::string> unsaved;
+            std::string why;
+            if (!env.IsMap() || !env["spec"] || !env["files"]) {
+                out.problem = "--stdin-files reads {\"spec\": {...}, \"files\": {<path>: <text>}}";
+            } else if (!read_files_map(env["files"], resolved_root, unsaved, why)) {
+                out.problem = "--stdin-files: " + why;
+            } else {
+                block.unsaved_files = structure.unsaved_files = std::move(unsaved);
+                ok = read_spec_node(env["spec"], block, structure, is_block, out);
+            }
+        }
+    } else {
+        ok = read_spec(text, block, structure, is_block, out);
+    }
     if (ok) {
         block.root = structure.root = root;
         ok = (is_block ? scaffold_block(block, false, out) : scaffold_struct_request(structure, false, out)) == 0;
     }
     if (json) {
-        const std::string pkg = package_name(root.empty() ? project_root_from(fs::current_path()) : project_root_from(root));
+        const std::string pkg = package_name(resolved_root);
         // The first error, or what may not build (BE12: warnings, block editor plan 1.6a)
         std::vector<std::string> problems;
         if (!ok) problems.push_back("{\"severity\":\"error\",\"path\":" + json_string(out.path) + ",\"message\":" + json_string(out.problem) + "}");
