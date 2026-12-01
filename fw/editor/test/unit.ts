@@ -6,7 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
 import { readCheckOutput, runCheck } from "../src/check";
-import { replaceCandidates, scaffoldArgs, wiredPorts } from "../src/block_ports";
+import { replaceCandidates, scaffoldSpec, wiredPorts } from "../src/block_ports";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
 import { addSimBlock, replaceRobot, setHardwareMap, setInstance, setResourceKey, setRobot, setSimBinding, setSimKey, setTargets , dropOldSimKeys } from "../src/graph_edits";
 import { readWorldProbe, worldResources } from "../src/sim_world";
@@ -43,8 +43,9 @@ import type { InternalNode } from "@xyflow/react";
 import { readManifest, rosNeeds } from "../src/manifest";
 import { HARDWARE_HANDLE, WORLD_ID } from "../shared/protocol";
 import { ProjectEnv } from "../src/project_env";
-import { askNewBlock, askNewHardware, askNewStruct, buildNeeds, fieldDefaultProblem, hardwareField, packageName, periodProblem, readTypes, scaffoldAdded, typeIdProblem, typeLabel, UNITS } from "../src/new_block";
+import { buildNeeds, packageName, periodProblem, readTypes, scaffoldAdded, typeIdProblem, typeLabel, UNITS } from "../src/new_block";
 import type { Asker } from "../src/new_block";
+import { FW_UNITS } from "../shared/spec_model";
 
 const HEAD = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n";
 const names = (ports: { name: string }[]) => ports.map((p) => p.name);
@@ -1264,16 +1265,40 @@ edges:
   - m.two -> [f.a, n.a]
 `);
   const m = g.blocks.find((b) => b.id === "m")!;
-  assert.deepEqual(scaffoldArgs(g, m), ["scaffold", "gone", "--kind", "algorithm",
-    "--input", "image=x/Image", "--input", "k", "--resource", "store=x/Store", "--output", "o=x/Image", "--output", "free", "--output", "two=x/Image"]);
+  assert.deepEqual(scaffoldSpec(g, m), {
+    fw_spec: "1.3",
+    kind: "algorithm",
+    name: "gone",
+    inputs: [{ name: "image", type: { id: "x/Image" } }, { name: "k" }],
+    outputs: [{ name: "o", type: { id: "x/Image" } }, { name: "free" }, { name: "two", type: { id: "x/Image" } }],
+    resources: [{ name: "store", type: { id: "x/Store" }, access: "read" }],
+  });
   const call = replaceGraph(HEAD + "      a: { algorithm: ask }\n      m: { algorithm: gone }\nedges:\n  - a.plan -> m.plan\n");
-  assert.deepEqual(scaffoldArgs(call, call.blocks.find((b) => b.id === "m")!), ["scaffold", "gone", "--kind", "algorithm", "--input", "plan"]);
+  assert.deepEqual(scaffoldSpec(call, call.blocks.find((b) => b.id === "m")!), {
+    fw_spec: "1.3",
+    kind: "algorithm",
+    name: "gone",
+    inputs: [{ name: "plan" }],
+  });
   const clash = replaceGraph(HEAD + "      m: { algorithm: gone }\n      a: { algorithm: sink }\n      b: { algorithm: fuse }\n      c: { driver: cam_gray }\nedges:\n  - m.x -> a.image\n  - c.image -> m.y\n");
   assert.deepEqual(wiredPorts(clash, "m").map((w) => w.types), [["x/Image"], ["x/Gray"]]);
   // An algorithm's output wired to a device is what the device writes: its file has SAFE_STOP (§4.7)
   const dev = replaceGraph(HEAD + "      m: { algorithm: gone }\n      w: { device: bus }\n      s: { algorithm: sink }\nedges:\n  - m.out -> w.cmd\n  - m.o -> s.image\n");
-  assert.deepEqual(scaffoldArgs(dev, dev.blocks.find((b) => b.id === "m")!),
-    ["scaffold", "gone", "--kind", "algorithm", "--output", "out:device", "--output", "o=x/Image"]);
+  assert.deepEqual(scaffoldSpec(dev, dev.blocks.find((b) => b.id === "m")!), {
+    fw_spec: "1.3",
+    kind: "algorithm",
+    name: "gone",
+    outputs: [{ name: "out", device: true }, { name: "o", type: { id: "x/Image" } }],
+  });
+  // A driver's wired `params` input maps to top-level `params` rather than `inputs` (fw_spec 1.3 driver schema)
+  const drv = replaceGraph(HEAD + "      p: { driver: cam_live }\n      d: { driver: my_drv }\n      s: { algorithm: sink }\nedges:\n  - p.image -> d.params\n  - d.out -> s.image\n");
+  assert.deepEqual(scaffoldSpec(drv, drv.blocks.find((b) => b.id === "d")!), {
+    fw_spec: "1.3",
+    kind: "driver",
+    name: "my_drv",
+    params: { id: "x/Image" },
+    outputs: [{ name: "out", type: { id: "x/Image" } }],
+  });
 });
 
 test("replacing changes the kind and the type, and nothing else on the line", () => {
@@ -1477,151 +1502,6 @@ function scripted(answers: (string | undefined)[]): Asker & { asked: string[]; p
   };
 }
 
-test("New block's questions for an algorithm that writes a device: an output to a device gives SAFE_STOP, an emergency input, watchdogs; always a class (§4.7)", async () => {
-  // An output to a device is a port of its own; then the emergency input is offered, once; a command is needed; its
-  // watchdog is asked; nothing is asked at the end of whether it writes a device
-  let a = scripted(["device", "out", "demo/MotorCommand", "done", "again", "input", "cmd", "geometry_msgs/msg/Twist",
-                    "emergency", "estop", "std_msgs/msg/Bool", "output", "seen", "fw/int32", "resource", "bus", "demo/Bus",
-                    "params", "demo::WheelParams", "done", "200ms", "write"]);
-  assert.deepEqual(await askNewBlock("algorithm", "wheels", a),
-    ["scaffold", "wheels", "--kind", "algorithm", "--input", "cmd=geometry_msgs/msg/Twist:trigger",
-     "--input", "params=demo::WheelParams:latest", "--output", "out=demo/MotorCommand:device", "--output", "seen=fw/int32",
-     "--resource", "bus=demo/Bus:write", "--emergency", "estop=std_msgs/msg/Bool", "--watchdog", "cmd=200ms"]);
-  assert.deepEqual(a.asked.slice(0, 4), [
-    "pick wheels: its ports: input|output|device|resource|params|done", "ask The output's name",
-    "type The type of out", "pick wheels: its ports: input|output|device|emergency|resource|params|done"]);
-  assert.ok(a.asked.includes("pick What writes a device is run by a command: add an input: again"), a.asked.join("\n"));
-  assert.ok(a.asked.includes("pick wheels: its ports: input|output|device|resource|done"), "the emergency input and the parameters once: " + a.asked.join("\n"));
-  assert.ok(!a.asked.some((q) => q.includes(" as: function|class")), "it is a class");
-  const watchdog = a.problems[a.problems.length - 1];
-  assert.equal(watchdog(""), null, "empty: no watchdog");
-  assert.match(watchdog("fast")!, /whole number/);
-
-  // Two inputs: each says trigger or latest (no sync); no watchdog when left empty
-  a = scripted(["input", "cmd", "fw/float64", "input", "limit", "fw/float64", "device", "level", "fw/float64", "done", "trigger", "latest", ""]);
-  assert.deepEqual(await askNewBlock("algorithm", "lamp", a),
-    ["scaffold", "lamp", "--kind", "algorithm", "--input", "cmd=fw/float64:trigger", "--input", "limit=fw/float64:latest",
-     "--output", "level=fw/float64:device"]);
-  assert.ok(a.asked.includes("pick How cmd is used: trigger|latest"));
-
-  // Without an output to a device it is an ordinary algorithm: no emergency input offered, no watchdog asked
-  a = scripted(["input", "x", "fw/float64", "output", "y", "fw/float64", "done", "function"]);
-  assert.deepEqual(await askNewBlock("algorithm", "plain", a),
-    ["scaffold", "plain", "--kind", "algorithm", "--input", "x=fw/float64:trigger", "--output", "y=fw/float64"]);
-  assert.ok(!a.asked.some((q) => q.includes("emergency") || q.startsWith("ask How long")), a.asked.join("\n"));
-});
-
-test("New block's questions for a device: what it reads and writes, its parameters, how often it reads (§4.7)", async () => {
-  let a = scripted(["done", "again", "output", "joints", "demo/Joints", "input", "cmd", "demo/Cmd", "params", "demo::BusParams",
-                    "done", "2ms"]);
-  assert.deepEqual(await askNewBlock("device", "bus", a),
-    ["scaffold", "bus", "--kind", "device", "--input", "cmd=demo/Cmd:trigger", "--input", "params=demo::BusParams:latest",
-     "--output", "joints=demo/Joints", "--period", "2ms"]);
-  assert.equal(a.asked[0], "pick bus: its ports: output|input|params|done");
-  assert.equal(a.asked[1], "pick A device reads (an output), writes (an input), or both: add one: again");
-  assert.ok(!a.asked.some((q) => q.startsWith("pick How cmd is used") || q.includes(" as: function|class")),
-    "what a device is written is a trigger input, and a device is a class: " + a.asked.join("\n"));
-  // It only writes: no period is asked
-  a = scripted(["input", "open", "fw/bool", "done"]);
-  assert.deepEqual(await askNewBlock("device", "valve", a), ["scaffold", "valve", "--kind", "device", "--input", "open=fw/bool:trigger"]);
-  assert.ok(!a.asked.some((q) => q.includes("How often")));
-});
-
-test("New block's questions: the ports, how each input and resource is used, and what follows from it", async () => {
-  // One input triggers it, so the only question left is function or class
-  let a = scripted(["input", "pose", "fw/Imu", "output", "cmd", "fw/Twist", "done", "function"]);
-  assert.deepEqual(await askNewBlock("algorithm", "follow", a),
-    ["scaffold", "follow", "--kind", "algorithm", "--input", "pose=fw/Imu:trigger", "--output", "cmd=fw/Twist"]);
-  assert.deepEqual(a.asked, [
-    "pick follow: its ports: input|output|device|resource|params|done", "ask The input's name", "type The type of pose",
-    "pick follow: its ports: input|output|device|resource|params|done", "ask The output's name", "type The type of cmd",
-    "pick follow: its ports: input|output|device|resource|params|done", "pick follow as: function|class"]);
-  assert.equal(a.problems[1]("speed"), null);
-  assert.match(a.problems[1]("pose")!, /taken/, "a name already given");
-  assert.match(a.problems[0]("1x")!, /letters/);
-
-  // Two inputs: each says; a resource says read or write; two triggers make it a class with no question
-  a = scripted(["input", "a", "fw/int32", "input", "b", "fw/int32", "resource", "map", "demo/Grid", "done",
-                "trigger", "trigger", "write"]);
-  assert.deepEqual(await askNewBlock("algorithm", "two", a),
-    ["scaffold", "two", "--kind", "algorithm", "--input", "a=fw/int32:trigger", "--input", "b=fw/int32:trigger",
-     "--resource", "map=demo/Grid:write", "--class"]);
-
-  // A sync input alone is asked again; all latest asks for a period
-  a = scripted(["input", "a", "fw/int32", "input", "b", "fw/int32", "done", "sync", "latest", "again", "latest", "latest",
-                "50ms", "class"]);
-  assert.deepEqual(await askNewBlock("algorithm", "poll", a),
-    ["scaffold", "poll", "--kind", "algorithm", "--input", "a=fw/int32:latest", "--input", "b=fw/int32:latest",
-     "--period", "50ms", "--class"]);
-  assert.equal(a.asked.filter((q) => q.startsWith("pick A sync input")).length, 1);
-
-  // No input at all: a timer, as a function
-  a = scripted(["output", "y", "fw/float64", "done", "1s", "function"]);
-  assert.deepEqual(await askNewBlock("algorithm", "clock", a),
-    ["scaffold", "clock", "--kind", "algorithm", "--output", "y=fw/float64", "--period", "1s"]);
-
-  // An algorithm's parameters: a latest input called params, offered once and never asked how it is used
-  a = scripted(["input", "scan", "fw/LaserScan", "params", "demo/Limits", "done", "trigger", "function"]);
-  assert.deepEqual(await askNewBlock("algorithm", "limit", a),
-    ["scaffold", "limit", "--kind", "algorithm", "--input", "scan=fw/LaserScan:trigger", "--input", "params=demo/Limits:latest"]);
-  assert.equal(a.asked.at(-3), "pick limit: its ports: input|output|device|resource|done", "parameters only once");
-  assert.ok(!a.asked.some((q) => q.startsWith("pick How params is used")), a.asked.join("\n"));
-  // With nothing but its parameters, a timer runs it
-  a = scripted(["params", "demo/Limits", "done", "1s", "function"]);
-  assert.deepEqual(await askNewBlock("algorithm", "tick", a),
-    ["scaffold", "tick", "--kind", "algorithm", "--input", "params=demo/Limits:latest", "--period", "1s"]);
-
-  // A driver: parameters once, outputs, its loop's period (empty: its own 100ms)
-  a = scripted(["params", "demo/CamParams", "output", "image", "fw/Image", "done", ""]);
-  assert.deepEqual(await askNewBlock("driver", "cam", a),
-    ["scaffold", "cam", "--kind", "driver", "--input", "params=demo/CamParams", "--output", "image=fw/Image"]);
-  assert.ok(a.asked.includes("pick cam: its ports: output|done"), "parameters only once");
-  assert.equal(a.problems.at(-1)!(""), null, "a driver's period may be left empty");
-  a = scripted(["output", "n", "fw/int32", "done", "20ms"]);
-  assert.deepEqual((await askNewBlock("driver", "src", a))!.slice(-2), ["--period", "20ms"]);
-
-  // Any cancel writes nothing
-  for (const n of [0, 1, 2, 3, 4]) {
-    const answers: (string | undefined)[] = ["input", "a", "fw/int32", "done", "function"];
-    answers.length = n;
-    answers.push(undefined);
-    assert.equal(await askNewBlock("algorithm", "x", scripted(answers)), null, `a cancel at question ${n + 1}`);
-  }
-});
-
-test("New block's questions for a BT leaf (B4): latest inputs, no roles or period; a condition writes nothing", async () => {
-  // An action: inputs, outputs, inouts and a resource, which says read or write; then function or class
-  let a = scripted(["input", "goal", "fw/Pose", "output", "cmd", "fw/Twist", "inout", "path", "fw/Path",
-                    "resource", "map", "demo/Grid", "done", "write", "function"]);
-  assert.deepEqual(await askNewBlock("bt_action", "drive", a),
-    ["scaffold", "drive", "--kind", "bt_action", "--input", "goal=fw/Pose:latest", "--output", "cmd=fw/Twist",
-     "--inout", "path=fw/Path", "--resource", "map=demo/Grid:write"]);
-  assert.ok(a.asked.includes("pick drive: its ports: input|output|inout|resource|done"));
-  assert.ok(!a.asked.some((q) => q.startsWith("pick How goal")), "a leaf's inputs are latest: not asked");
-  assert.ok(!a.asked.some((q) => q.startsWith("ask") && /often|timer/.test(q)), "its tree ticks it: no period");
-  assert.match(a.problems[0]("name")!, /tree file's own key/);
-  assert.match(a.problems[0]("children")!, /tree file's own key/);
-  assert.equal(a.problems[0]("goal2"), null);
-
-  // A condition: inputs and resources only, read without asking
-  a = scripted(["input", "x", "fw/float64", "resource", "map", "demo/Grid", "done", "class"]);
-  assert.deepEqual(await askNewBlock("bt_condition", "is_near", a),
-    ["scaffold", "is_near", "--kind", "bt_condition", "--input", "x=fw/float64:latest", "--resource", "map=demo/Grid:read", "--class"]);
-  assert.ok(a.asked.includes("pick is_near: its ports: input|resource|done"));
-  assert.ok(!a.asked.some((q) => q.startsWith("pick How map")));
-
-  // A stateful action is a class of start / running / halted: no form question
-  a = scripted(["output", "done_", "fw/bool", "done"]);
-  assert.deepEqual(await askNewBlock("bt_stateful", "wait_for", a),
-    ["scaffold", "wait_for", "--kind", "bt_stateful", "--output", "done_=fw/bool"]);
-  assert.equal(a.asked.at(-1), "pick wait_for: its ports: input|output|inout|resource|done");
-
-  // A leaf of no ports at all, and a cancel at the form
-  a = scripted(["done", "function"]);
-  assert.deepEqual(await askNewBlock("bt_action", "noop", a), ["scaffold", "noop", "--kind", "bt_action"]);
-  assert.equal(await askNewBlock("bt_action", "noop", scripted(["done", undefined])), null);
-});
-
 test("periods, the fw types rows, and what a written file still needs", () => {
   assert.equal(periodProblem("100ms"), null);
   assert.equal(periodProblem(" 2s "), null);
@@ -1741,61 +1621,12 @@ test("a parameter file's first text: each field with its default, what it is in 
   assert.ok(typeof m !== "string" && m.params.get("nav::Noise")?.fields[0].key === "gps");
 });
 
-test("New parameters / New type: the fields by questions, as fw scaffold --field takes them", async () => {
-  let a = scripted(["field", "gain", "double", "0.5", "field", "name", "string", " a b ", "field", "must", "int", "", "done"]);
-  assert.deepEqual(await askNewStruct("params", "FilterParams", a),
-    ["scaffold", "FilterParams", "--kind", "params", "--field", "gain:double=0.5", "--field", "name:string= a b ", "--field", "must:int"]);
-  assert.equal(a.asked[0], "pick FilterParams: its fields: field|done");
-  assert.equal(a.asked[3], "ask The default of gain (empty: the config file must give it)");
-  assert.equal(a.problems[0]("9x"), "letters, digits and _, not starting with a digit");
-  assert.equal(a.problems[2]("gain"), "'gain' is taken");
-  assert.equal(a.problems[1]("1e3"), "a decimal number, as 0.5 or -3");
-  a = scripted(["done"]);
-  assert.deepEqual(await askNewStruct("type", "Goal", a), ["scaffold", "Goal", "--kind", "type"]);
-  a = scripted(["field", "x", "bool", "yes"]);
-  assert.equal(await askNewStruct("type", "Goal", a), null, "an answer the rule refuses writes nothing");
-  assert.equal(a.asked[3], "ask The default of x (empty: none)");
-  assert.equal(await askNewStruct("type", "Goal", scripted(["field", "x", undefined])), null);
-  assert.equal(await askNewStruct("type", "Goal", scripted([undefined])), null);
-  assert.equal(fieldDefaultProblem("int", "-12"), null);
-  assert.equal(fieldDefaultProblem("int", "1.5"), "a whole number of at most 9 digits");
-  assert.equal(fieldDefaultProblem("bool", "true"), null);
-  assert.equal(fieldDefaultProblem("double", "-3"), null);
-  assert.equal(fieldDefaultProblem("string", "a\tb"), "one line of text");
-});
-
-test("New hardware struct: the robot's entries at once in their names and units, fields by hand with a unit, as fw scaffold --kind hardware takes them", async () => {
-  const robot = { name: "rover", hardware: [
-    { name: "wheel_radius", value: "60", unit: "mm", doc: "to the tread" },
-    { name: "max_wheel", value: "30", unit: "rad/s", doc: "" },
-    { name: "has_brake", value: "true", unit: "", doc: "" },
-    { name: "model", value: "R-2", unit: "", doc: "" },
-    { name: "gears", value: "[1, 3.5]", unit: "1", doc: "" }] };
-  let a = scripted(["entry:wheel_radius", "entry:has_brake", "entry:model", "field", "track", "double", "m", "field", "poles", "int", "1",
-                    "field", "label", "string", "done"]);
-  assert.deepEqual(await askNewHardware("Chassis", robot, a),
-    ["scaffold", "Chassis", "--kind", "hardware", "--field", "wheel_radius:double:mm", "--field", "has_brake:bool", "--field", "model:string",
-     "--field", "track:double:m", "--field", "poles:int:1", "--field", "label:string"]);
-  // A list is written in the file (fw scaffold writes none); an entry taken is not offered again
-  assert.equal(a.asked[0], "pick Chassis: its fields: entry:wheel_radius|entry:max_wheel|entry:has_brake|entry:model|field|done");
-  assert.equal(a.asked[1], "pick Chassis: its fields: entry:max_wheel|entry:has_brake|entry:model|field|done");
-  assert.equal(a.asked[6], "pick The unit of track (the robot's value is converted to it): " + UNITS.map((u) => u.name).join("|"));
-  assert.equal(a.problems[1]("wheel_radius"), "'wheel_radius' is taken");
-  // With no robot (or one fw check has not read): the fields by hand only
-  a = scripted(["done"]);
-  assert.deepEqual(await askNewHardware("Bare", null, a), ["scaffold", "Bare", "--kind", "hardware"]);
-  assert.equal(a.asked[0], "pick Bare: its fields: field|done");
-  assert.equal(await askNewHardware("X", robot, scripted(["field", "r", "double", undefined])), null, "cancelling the unit writes nothing");
-  assert.equal(await askNewHardware("X", null, scripted([undefined])), null);
-  assert.deepEqual(hardwareField(robot.hardware[1]), { name: "max_wheel", type: "double", unit: "rad/s" });
-  assert.equal(hardwareField(robot.hardware[4]), null);
-});
-
 test("the units of FW_HARDWARE are fw's: src/units.cpp's table", () => {
   const table = fs.readFileSync(path.join(path.resolve(__dirname, "../.."), "../src/units.cpp"), "utf8");
   const cpp = [...table.matchAll(/\{"([^"]+)", "([^"]+)", [^}]+\}/g)].map((m) => ({ name: m[1], dimension: m[2] }));
   assert.ok(cpp.length > 10, "the table was read");
   assert.deepEqual(UNITS, cpp);
+  assert.deepEqual(FW_UNITS, cpp);
 });
 
 test("a ROS boundary block's needs: a topic for each port its type gives none, or its service", () => {

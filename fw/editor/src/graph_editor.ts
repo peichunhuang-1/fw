@@ -11,12 +11,12 @@ import type { CrashRecord } from "../shared/protocol";
 import { runCheck, runGraphCheckFiles, runTreeCheck } from "./check";
 import type { CheckDiagnostic, HardwareInfo, RobotInfo, SimInfo } from "./check";
 import type { TreeInfo } from "../shared/tree_info";
-import { replaceCandidates, scaffoldArgs } from "./block_ports";
+import { replaceCandidates, scaffoldSpec } from "./block_ports";
 import type { ReplaceCandidate, TreeCandidate } from "./block_ports";
 import { fwRunProblem, lastLine, runFw } from "./fw_process";
-import { buildProject, offerBuild, waitFor } from "./block_ui";
+import { buildProject, waitFor } from "./block_ui";
 import type { BuildSteps } from "./block_ui";
-import { askNewBlock, askNewHardware, askNewStruct, periodProblem, readTypes, scaffoldAdded } from "./new_block";
+import { periodProblem, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind } from "./new_block";
 import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setHardwareMap, setTargets, setTap, setRobot, replaceRobot, setInstance, setSimKey, tapsOf } from "./graph_edits";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
@@ -45,8 +45,10 @@ import { readWorldProbe } from "./sim_world";
 import { runView } from "./run_state";
 import type { BtXml } from "./bt_xml";
 import type { LibraryView } from "./library_view";
-import type { SpecEditorManager } from "./spec_editor";
-import type { LibraryGroupId } from "../shared/spec_protocol";
+import { readPackageName } from "./library_model";
+import type { SpecEditorManager, SpecEditorSession } from "./spec_editor";
+import { createdTypeRef } from "../shared/spec_model";
+import type { LibraryGroupId, RobotHardwareCandidate } from "../shared/spec_protocol";
 import { SpecClient } from "./spec_client";
 import type { TreeEditor } from "./tree_editor";
 import { treeRelative } from "./tree_editor";
@@ -1306,17 +1308,40 @@ export class GraphSession extends CanvasSession<ToWebview> {
     return out;
   }
 
-  // From what is around it. A block's name is global, so a second one would stop the build of its package.
+  private wireSpecSession(session: SpecEditorSession): SpecEditorSession {
+    session.confirmBuild = (m, actions) => this.confirmBuild(m, actions);
+    session.build = (w, pkg, env, signal) => this.build(w, pkg, env, signal);
+    session.tell = (m) => this.tell(m);
+    session.openFile = async (f, line) => {
+      await this.openFile(f, line);
+    };
+    return session;
+  }
+
+  // From what is around it (BE15): opens the Symbol Editor prefilled with wired ports and device: true.
   async scaffoldNode(node: string) {
     const block = this.lastGraph?.blocks.find((b) => b.id === node);
     if (!block) return;
     if (!["algorithm", "driver", "device"].includes(block.kind))
       return this.post({ type: "editResult", error: `'${node}' is a ${block.kind || "block of no kind"}: only an algorithm, a driver or a device has a source file of its own` });
-    await this.scaffold(scaffoldArgs(this.lastGraph!, block));
+    const root = projectRoot(this.doc.uri.fsPath);
+    const initialSpec = scaffoldSpec(this.lastGraph!, block);
+    const specSession = this.editor.specEditor?.openNewBlock(root, {
+      initialKind: block.kind as GraphKind,
+      initialSpec,
+      title: `Create ${block.type}`,
+      viewColumn: this.besideColumn(),
+      firstEnv: () => this.firstBuildEnv(),
+      onError: (error) => this.post({ type: "editResult", error }),
+      onBuilt: async () => {
+        void this.loadProject();
+      },
+    });
+    if (specSession) this.wireSpecSession(specSession);
   }
 
-  // M6 / M8 supplement B1-B3: the ports by questions, a file that builds as it is, then the build and the block placed
-  // where the canvas was when New block was pressed
+  // BE15: tree and from-the-world stay on the canvas; C++ blocks open the Symbol Editor and structs open the Type Editor.
+  // Blocks are placed on the canvas only after building (BE14).
   private async newBlock(at: { x: number; y: number; box: string | null } | null) {
     // plan isaac-sim D9: a block only in the world (targets: [sim]), from one of the world's sensors or truth links. Every
     // graph offers it: one with no robot yet picks it first, and goes on with what fw check reads of its robot.yaml.
@@ -1338,50 +1363,63 @@ export class GraphSession extends CanvasSession<ToWebview> {
     }
     if (kind === "tree") return this.newTree();
     if (kind === "parameters" || kind === "type" || kind === "hardware") return this.newStruct(kind === "parameters" ? "params" : kind);
-    const hint = { driver: "my_camera", device: "my_motor_bus" }[kind] ?? "my_filter";
-    const name = (await this.ask(`The new ${kind}'s name`, hint,
-      (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.trim()) ? null : "a C++ name: letters, digits and _, not starting with a digit")))?.trim();
-    if (!name) return;
-    if (this.manifest?.blocks.has(name)) return this.post({ type: "editResult", error: `There is a block '${name}' already` });
-    const listed = await this.runFwHere(["types", "--json"], "The port types were not listed");
-    if (listed === null) return;
-    const types = readTypes(listed);
-    if (typeof types === "string") return this.post({ type: "editResult", error: `The port types were not listed: ${types}` });
-    const args = await askNewBlock(kind as GraphKind, name, {
-      pick: (title, choices) => this.pick(title, choices),
-      ask: async (prompt, placeHolder, problem) => this.ask(prompt, placeHolder, problem),
-      pickType: (title) => this.pickType(title, types),
+    const root = projectRoot(this.doc.uri.fsPath);
+    const specSession = this.editor.specEditor?.openNewBlock(root, {
+      initialKind: kind as GraphKind,
+      viewColumn: this.besideColumn(),
+      canPlaceOnCanvas: at !== null,
+      firstEnv: () => this.firstBuildEnv(),
+      onError: (error) => this.post({ type: "editResult", error }),
+      onBuilt: async (spec) => {
+        const name = typeof spec.name === "string" ? spec.name : "";
+        const createdKind = typeof spec.kind === "string" ? spec.kind : kind;
+        if (!name) return;
+        void this.loadProject();
+        await waitFor(() => this.manifest?.blocks.has(name) ?? false);
+        const item = this.manifest?.palette.find((i) => i.name === name && i.key === createdKind);
+        if (!item) return this.tell(`${name}'s package is built, but its manifest has no ${name}: see Output (fw build).`);
+        if (at) await this.addFromPalette(item, at.box, at.x, at.y);
+      },
     });
-    if (!args) return;
-    const written = await this.scaffold(args);
-    if (written) await this.offerBuild(name, kind as GraphKind, written.file, at, written.added);
+    if (specSession) this.wireSpecSession(specSession);
   }
 
-  // A struct that blocks use, not a block: parameters, a type or the robot's hardware (FW_HARDWARE, plan isaac-sim
-  // D10), by questions. It is a header, so nothing is built; fw types lists it from the file, and the next New block can
-  // choose it. The hardware's fields can be the robot's entries, as fw check read them (plan sim-usability A1).
+  // Opens the Type Editor for parameters, types, or robot hardware (BE15), preloading robot.yaml hardware entries (incl. lists).
   private async newStruct(kind: "params" | "type" | "hardware") {
-    const what = { params: "parameters'", type: "type's", hardware: "hardware struct's" }[kind];
-    const name = (await this.ask(`The new ${what} C++ name`, { params: "FilterParams", type: "Goal", hardware: "DriveGeometry" }[kind],
-      (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.trim()) ? null : "a C++ name: letters, digits and _, not starting with a digit")))?.trim();
-    if (!name) return;
-    const asker = {
-      pick: <T extends string>(title: string, choices: Choice<T>[]) => this.pick(title, choices),
-      ask: async (prompt: string, placeHolder: string, problem: (value: string) => string | null) => this.ask(prompt, placeHolder, problem),
-    };
+    const root = projectRoot(this.doc.uri.fsPath);
     const world = this.lastGraph?.world;
-    const robot = world?.robotName && world.hardware ? { name: world.robotName, hardware: world.hardware } : null;
-    const args = kind === "hardware" ? await askNewHardware(name, robot, asker) : await askNewStruct(kind, name, asker);
-    if (!args) return;
-    const out = await this.runFwHere(args, { params: "The parameters were not written", type: "The type was not written",
-                                             hardware: "The hardware struct was not written" }[kind]);
-    const file = out?.match(/^fw scaffold: wrote (.+)$/m)?.[1];
-    if (!file) return;
-    await this.openFile(file);
-    const id = out!.match(/^fw scaffold: its type is ([^;\n]+)/m)?.[1] ?? name;
-    this.tell(kind === "params" ? `${id} is written. New block… → Add parameters lists it.`
-      : kind === "type" ? `${id} is written. New block… lists it among the port types.`
-        : `${id} is written. New block… lists it among the port types: an input of it takes robot://${world?.robotName ?? "<robot>"}/hardware.`);
+    const robotHardware: RobotHardwareCandidate[] | undefined =
+      kind === "hardware" && world?.hardware
+        ? world.hardware.map((e) => ({
+            key: e.name,
+            value: e.value,
+            unit: e.unit || undefined,
+            isList: e.value.trim().startsWith("["),
+          }))
+        : undefined;
+    const title = kind === "params" ? "New Parameters" : kind === "hardware" ? "New Hardware" : "New Type";
+    const specSession = this.editor.specEditor?.openNewType(root, {
+      initialKind: kind,
+      title,
+      viewColumn: this.besideColumn(),
+      robotHardware,
+      firstEnv: () => this.firstBuildEnv(),
+      onError: (error) => this.post({ type: "editResult", error }),
+      onCreated: async (spec) => {
+        const pkg = readPackageName(root);
+        const ref = createdTypeRef(spec, pkg);
+        const id = ref?.id ?? ref?.cpp ?? String(spec.name ?? "");
+        const k = String(spec.kind ?? kind);
+        this.tell(
+          k === "params"
+            ? `${id} is written. Symbol Editor lists it among parameters and port types.`
+            : k === "hardware"
+              ? `${id} is written. Symbol Editor lists it among port types: an input of it takes robot://${world?.robotName ?? "<robot>"}/hardware.`
+              : `${id} is written. Symbol Editor lists it among port types.`,
+        );
+      },
+    });
+    if (specSession) this.wireSpecSession(specSession);
   }
 
   // What runs, in the fw viewer: its trees and taps as they come. The viewer is another extension, and may not be there.
@@ -1435,17 +1473,6 @@ export class GraphSession extends CanvasSession<ToWebview> {
     }
   }
 
-  // B2, B3: built when asked, then placed once the manifest has it
-  private async offerBuild(name: string, kind: GraphKind, file: string, at: { x: number; y: number; box: string | null } | null, added: string[]) {
-    const built = await offerBuild(name, file, this.buildSteps(), added);
-    if (!built) return;
-    void this.loadProject();
-    await waitFor(() => this.manifest?.blocks.has(name) ?? false);
-    const item = this.manifest?.palette.find((i) => i.name === name && i.key === kind);
-    if (!item) return this.tell(`${name}'s package is built, but its manifest has no ${name}: see Output (fw build).`);
-    if (at) await this.addFromPalette(item, at.box, at.x, at.y);
-  }
-
   // A behavior block's tree (§4.13): an empty file under graphs/trees/, opened in the tree editor to be filled in
   private async newTree() {
     const name = (await this.ask("The new tree's name: its file is graphs/trees/<name>.tree.yaml", "my_tree"))?.trim();
@@ -1462,14 +1489,6 @@ export class GraphSession extends CanvasSession<ToWebview> {
     }
     this.post({ type: "editResult", error: null });
     await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), TREE_VIEW_TYPE);
-  }
-
-  private async scaffold(args: string[]): Promise<{ file: string; added: string[] } | null> {
-    const out = await this.runFwHere(args, "The block's file was not written");
-    const file = out?.match(/^fw scaffold: wrote (.+)$/m)?.[1];
-    if (!file) return null;
-    await this.openFile(file);
-    return { file, added: scaffoldAdded(out!) };
   }
 
   private paletteMessage(): ToWebview {

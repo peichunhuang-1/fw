@@ -1648,6 +1648,7 @@ edges:
 
   test("New block of the kind parameters or type writes a header by questions, and the next block can choose it", async () => {
     const { session } = await open(GOOD);
+    const api = await editorApi();
     await nodesReady(session, 2);
     const opened: string[] = [];
     session.openFile = async (f) => { opened.push(f); return undefined as never; };
@@ -1658,41 +1659,81 @@ edges:
     const xmlBefore = fs.readFileSync(xml, "utf8");
     fs.writeFileSync(xml, "<package><name>fresh_pkg</name></package>\n");
     const params = path.join(root, "params", "filter_params.hpp"), type = path.join(root, "types", "goal.hpp");
+    const openSpecFromCanvas = async (kind: string) => {
+      const prev = api.specEditor!.lastSession;
+      session.pickKind = async () => kind;
+      assert.equal(await session.probe({ action: "click", selector: "#new-block" }), true);
+      const sp = (await until("spec editor opened", () => api.specEditor!.lastSession, (s) => s !== null && s !== prev))!;
+      await until("spec editor ready", () => sp.isReady);
+      await until("name input ready", () => sp.probe({ action: "count", selector: '[data-testid="name-input"]' }), (n) => n === 1);
+      return sp;
+    };
+    const waitCreateReady = async (sp: NonNullable<typeof api.specEditor>["lastSession"], needle: string) => {
+      await until(
+        `preview has ${needle}`,
+        async () => ({
+          preview: await sp!.probe({ action: "text", selector: '[data-testid="preview-code"]' }),
+          disabled: await sp!.probe({ action: "disabled", selector: '[data-testid="btn-create"]' }),
+        }),
+        (s) => typeof s.preview === "string" && s.preview.includes(needle) && s.disabled === false,
+      );
+    };
     try {
-      let names = ["FilterParams", "gain", "0.5"], picks = ["field", "double", "done"];
-      session.pickKind = async () => "parameters";
-      session.ask = async () => names.shift();
-      session.pick = async () => picks.shift() as never;
-      await session.probe({ action: "click", selector: "#new-block" });
-      await until("the file opens", () => opened.length, (n) => n === 1);
-      assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(params));
-      assert.match(fs.readFileSync(params, "utf8"), /struct FilterParams \{\n    double gain = 0\.5;\n\};[^]*FW_PARAMS\(fresh_pkg::FilterParams,\n          FIELD\(gain, DEFAULT\(0\.5\)\)\)/);
-      await until("told", () => told.length, (n) => n === 1);
-      assert.match(told[0], /fresh_pkg::FilterParams is written/);
+      // 1) parameters -> opens Type Editor
+      const spParams = await openSpecFromCanvas("parameters");
+      try {
+        await spParams.probe({ action: "input", selector: '[data-testid="name-input"]', value: "FilterParams" });
+        await spParams.probe({ action: "input", selector: '[data-testid="cell-fields-0-default"]', value: "0.5" });
+        await waitCreateReady(spParams, "FW_PARAMS(fresh_pkg::FilterParams");
+        await spParams.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+        await until("the file opens", () => opened.length, (n) => n === 1);
+        assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(params));
+        assert.match(fs.readFileSync(params, "utf8"), /struct FilterParams \{\n    double gain = 0\.5;\n\};[^]*FW_PARAMS\(fresh_pkg::FilterParams,\n          FIELD\(gain, DEFAULT\(0\.5\)\)\)/);
+        await until("told", () => told.length, (n) => n === 1);
+        assert.match(told[0], /fresh_pkg::FilterParams is written/);
+      } finally {
+        spParams.panel.dispose();
+      }
 
-      names = ["Goal"], picks = ["done"];
-      session.pickKind = async () => "type";
-      await session.probe({ action: "click", selector: "#new-block" });
-      await until("the file opens", () => opened.length, (n) => n === 2);
-      assert.match(fs.readFileSync(type, "utf8"), /FW_REGISTER_TYPE\(fresh_pkg::Goal, "fresh_pkg\/Goal"\)/);
+      // 2) type -> opens Type Editor
+      const spType = await openSpecFromCanvas("type");
+      try {
+        await spType.probe({ action: "input", selector: '[data-testid="name-input"]', value: "Goal" });
+        await waitCreateReady(spType, 'FW_REGISTER_TYPE(fresh_pkg::Goal, "fresh_pkg/Goal")');
+        await spType.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+        await until("the file opens", () => opened.length, (n) => n === 2);
+        assert.match(fs.readFileSync(type, "utf8"), /FW_REGISTER_TYPE\(fresh_pkg::Goal, "fresh_pkg\/Goal"\)/);
+      } finally {
+        spType.panel.dispose();
+      }
 
-      // Nothing is built, and they are among the types of the next block
-      let listed: string[] = [];
-      session.pickKind = async () => "algorithm";
-      session.ask = async () => "uses_them";
-      session.pick = async () => "params" as never;
-      session.pickType = async (_title, rows) => { listed = rows.map((r) => `${r.id} | ${r.group}`); return undefined; };
-      await session.probe({ action: "click", selector: "#new-block" });
-      await until("the types are listed", () => listed.length, (n) => n > 0);
-      assert.ok(listed.includes("fresh_pkg::FilterParams | fresh_pkg (not built)") && listed.includes("fresh_pkg/Goal | fresh_pkg (not built)"), listed.filter((l) => l.includes("fresh")).join(", "));
+      // Nothing is built, and both freshly created structs appear in Symbol Editor's type picker!
+      const spAlg = await openSpecFromCanvas("algorithm");
+      try {
+        await spAlg.probe({ action: "click", selector: '[data-testid="add-input"]' });
+        await until("type select shown", () => spAlg.probe({ action: "count", selector: '[data-testid="prop-input-type-select"]' }), (n) => n === 1);
+        const options = (await spAlg.probe({ action: "attrs", selector: '[data-testid="prop-input-type-select"] option', name: "value" })) as string[];
+        assert.ok(options.includes("fresh_pkg::FilterParams") && options.includes("fresh_pkg/Goal"), `expected fresh types in ${options.join(", ")}`);
+      } finally {
+        spAlg.panel.dispose();
+      }
 
-      // One there is stays as it is
-      names = ["Goal"], picks = ["done"];
-      session.pickKind = async () => "type";
-      session.ask = async () => names.shift();
-      session.pick = async () => picks.shift() as never;
-      await session.probe({ action: "click", selector: "#new-block" });
-      await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /was not written: .*there is a fresh_pkg\/Goal already/.test(String(t)));
+      // One there is stays as it is: Type Editor catches duplicate live via fw spec check and disables Create!
+      const spDup = await openSpecFromCanvas("type");
+      try {
+        await spDup.probe({ action: "input", selector: '[data-testid="name-input"]', value: "Goal" });
+        await spDup.probe({ action: "click", selector: '[data-testid="tab-problems"]' });
+        await until(
+          "duplicate Goal reported as error and Create disabled",
+          async () => ({
+            text: await spDup.probe({ action: "text", selector: '[data-testid="problems-list"]' }),
+            disabled: await spDup.probe({ action: "disabled", selector: '[data-testid="btn-create"]' }),
+          }),
+          (s) => /there is a fresh_pkg\/Goal already/.test(String(s.text)) && s.disabled === true,
+        );
+      } finally {
+        spDup.panel.dispose();
+      }
     } finally {
       fs.writeFileSync(xml, xmlBefore);
       fs.rmSync(params, { force: true });
@@ -1700,23 +1741,15 @@ edges:
     }
   });
 
-  test("New block asks for the ports, writes a file that builds, builds it when asked and places it", async () => {
+  test("New block opens Symbol Editor, writes a file that builds, builds it when asked and places it", async () => {
     const { uri, session } = await open(GOOD);
+    const api = await editorApi();
     await nodesReady(session, 2);
     await paletteReady(session);
     const opened: string[] = [];
     session.openFile = async (f) => { opened.push(f); return undefined as never; };
     const told: string[] = [];
     session.tell = (m) => void told.push(m);
-    const answer = (names: string[], picks: string[], types: string[]) => {
-      session.ask = async () => names.shift();
-      session.pick = async () => picks.shift() as never;
-      session.pickType = async (_title, rows) => {
-        assert.ok(rows.some((r) => r.id === "fw/int32") && rows.some((r) => r.id === "fw/Imu"), "the types are fw types'");
-        return types.shift();
-      };
-    };
-    session.pickKind = async () => "algorithm";
     // Placed where the canvas's middle was; with the robot node below the box (every graph has one), the middle may be
     // outside it, and then the box is asked for
     session.pickBox = async () => "main";
@@ -1741,54 +1774,116 @@ edges:
         JSON.stringify({ fw_manifest: 1, package: "fresh_pkg", abi, libraries: [], types: [], blocks: [block], params: [] }));
       return { kind: "ended", code: 0, signal: null, stdout: "Summary: 1 package finished\n", stderr: "" };
     };
-    try {
-      // B1: every answer given, so nothing is left to fill in; B2: built when asked; B3: placed on the canvas
-      answer(["my_filter", "x", "y", "side"], ["input", "output", "done", "function"], ["fw/int32", "fw/float64"]);
+    const openBlockEditor = async (kind: string) => {
+      const prev = api.specEditor!.lastSession;
+      session.pickKind = async () => kind;
       assert.equal(await session.probe({ action: "click", selector: "#new-block" }), true);
-      const file = path.join(root, "algorithms", "my_filter", "my_filter.cpp");
-      await until("the file opens", () => opened.length, (n) => n === 1);
-      assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(file));
-      const text = fs.readFileSync(file, "utf8");
-      assert.match(text, /INPUTS\(\("x", std::int32_t, trigger\)\),\s+OUTPUTS\(\("y", double\)\)/);
-      assert.doesNotMatch(text, /TODO_/);
-      await editedTo(uri, (t) => /my_filter_1: \{ algorithm: my_filter \}/.test(t));
-      assert.deepEqual(built, [[root, "fresh_pkg"]]);
-      assert.match(offered[0], /my_filter is written\. Build fresh_pkg now\?/);
+      const sp = (await until("symbol editor opened", () => api.specEditor!.lastSession, (s) => s !== null && s !== prev))!;
+      await until("symbol editor ready", () => sp.isReady);
+      await until("name input ready", () => sp.probe({ action: "count", selector: '[data-testid="name-input"]' }), (n) => n === 1);
+      return sp;
+    };
+    const waitCreateReady = async (sp: NonNullable<typeof api.specEditor>["lastSession"], needle: string) => {
+      await until(
+        `preview has ${needle}`,
+        async () => ({
+          preview: await sp!.probe({ action: "text", selector: '[data-testid="preview-code"]' }),
+          disabled: await sp!.probe({ action: "disabled", selector: '[data-testid="btn-create"]' }),
+        }),
+        (s) => typeof s.preview === "string" && s.preview.includes(needle) && s.disabled === false,
+      );
+    };
+    try {
+      // B1/BE14: create via Symbol Editor, build when asked, placed on the canvas!
+      const sp1 = await openBlockEditor("algorithm");
+      try {
+        await sp1.probe({ action: "input", selector: '[data-testid="name-input"]', value: "my_filter" });
+        await sp1.probe({ action: "click", selector: '[data-testid="add-input"]' });
+        await sp1.probe({ action: "input", selector: '[data-testid="prop-input-name"]', value: "x" });
+        await sp1.probe({ action: "select", selector: '[data-testid="prop-input-type-select"]', value: "fw/int32" });
+        await sp1.probe({ action: "click", selector: '[data-testid="add-output"]' });
+        await sp1.probe({ action: "input", selector: '[data-testid="prop-output-name"]', value: "y" });
+        await sp1.probe({ action: "select", selector: '[data-testid="prop-output-type-select"]', value: "fw/float64" });
+        await waitCreateReady(sp1, 'INPUTS(("x", std::int32_t, trigger))');
+        await sp1.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+        const file = path.join(root, "algorithms", "my_filter", "my_filter.cpp");
+        await until("the file opens", () => opened.length, (n) => n === 1);
+        assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(file));
+        const text = fs.readFileSync(file, "utf8");
+        assert.match(text, /INPUTS\(\("x", std::int32_t, trigger\)\),\s+OUTPUTS\(\("y", double\)\)/);
+        assert.doesNotMatch(text, /TODO_/);
+        await editedTo(uri, (t) => /my_filter_1: \{ algorithm: my_filter \}/.test(t));
+        assert.deepEqual(built, [[root, "fresh_pkg"]]);
+        assert.match(offered[0], /my_filter is written\. Build fresh_pkg now\?/);
+        await until("placed in graph", () => count(session, node("my_filter_1")), (n) => n === 1);
+      } finally {
+        sp1.panel.dispose();
+      }
       await until("on the canvas", () => session.probe({ action: "onCanvas", selector: node("my_filter_1") }), (v) => v === true);
 
-      // A type it cannot name leaves a TODO_: no build is offered
-      answer(["my_other", "x"], ["input", "done", "class"], ["demo/Unknown"]);
-      await session.probe({ action: "click", selector: "#new-block" });
-      await until("told", () => told.length, (n) => n === 1);
-      assert.match(told[0], /my_other: fill in its TODO_ names/);
-      assert.match(fs.readFileSync(path.join(root, "algorithms", "my_other", "my_other.cpp"), "utf8"), /TODO_demo_Unknown/);
-      assert.equal(offered.length, 1);
+      // BE12: A type it cannot name leaves a TODO_: warning allows Create, no build is offered
+      const sp2 = await openBlockEditor("algorithm");
+      try {
+        await sp2.probe({ action: "input", selector: '[data-testid="name-input"]', value: "my_other" });
+        await sp2.probe({ action: "click", selector: '[data-testid="add-input"]' });
+        await sp2.probe({ action: "input", selector: '[data-testid="prop-input-name"]', value: "x" });
+        await sp2.probe({ action: "select", selector: '[data-testid="prop-input-type-select"]', value: "__custom__" });
+        await sp2.probe({ action: "input", selector: '[data-testid="prop-input-type-custom-id"]', value: "demo/Unknown" });
+        await sp2.probe({ action: "click", selector: '[data-testid="form-class"]' });
+        await waitCreateReady(sp2, "TODO_demo_Unknown");
+        await sp2.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+        await until("told", () => told.length, (n) => n === 1);
+        assert.match(told[0], /my_other: fill in its TODO_ names/);
+        assert.match(fs.readFileSync(path.join(root, "algorithms", "my_other", "my_other.cpp"), "utf8"), /TODO_demo_Unknown/);
+        assert.equal(offered.length, 1);
+      } finally {
+        sp2.panel.dispose();
+      }
 
-      // A file that exists stays; a name in the manifest is refused before any question
+      // A file that exists stays untouched: fw spec check disables Create with error!
+      const file = path.join(root, "algorithms", "my_filter", "my_filter.cpp");
       const before = fs.readFileSync(file, "utf8");
-      answer(["my_filter2"], ["done"], []);
       fs.mkdirSync(path.join(root, "algorithms", "my_filter2"), { recursive: true });
       fs.writeFileSync(path.join(root, "algorithms", "my_filter2", "my_filter2.cpp"), "mine\n");
-      session.ask = async (prompt) => (prompt.includes("name") ? "my_filter2" : "1s");
-      session.pick = (async (title: string) => (title.endsWith("its ports") ? "done" : "function")) as never;
-      await session.probe({ action: "click", selector: "#new-block" });
-      await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /was not written: .*exists/.test(String(t)));
-      assert.equal(fs.readFileSync(path.join(root, "algorithms", "my_filter2", "my_filter2.cpp"), "utf8"), "mine\n");
-      assert.equal(fs.readFileSync(file, "utf8"), before);
-      session.ask = async () => "scale";
-      await session.probe({ action: "click", selector: "#new-block" });
-      await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /a block 'scale' already/.test(String(t)));
-      assert.equal(fs.existsSync(path.join(root, "algorithms", "scale")), false);
+      const sp3 = await openBlockEditor("algorithm");
+      try {
+        await sp3.probe({ action: "input", selector: '[data-testid="name-input"]', value: "my_filter2" });
+        await sp3.probe({ action: "click", selector: '[data-testid="add-input"]' });
+        await sp3.probe({ action: "click", selector: '[data-testid="tab-problems"]' });
+        await until(
+          "existing file refused by check",
+          async () => ({
+            text: await sp3.probe({ action: "text", selector: '[data-testid="problems-list"]' }),
+            disabled: await sp3.probe({ action: "disabled", selector: '[data-testid="btn-create"]' }),
+          }),
+          (s) => /exists/.test(String(s.text)) && s.disabled === true,
+        );
+        assert.equal(fs.readFileSync(path.join(root, "algorithms", "my_filter2", "my_filter2.cpp"), "utf8"), "mine\n");
+        assert.equal(fs.readFileSync(file, "utf8"), before);
+      } finally {
+        sp3.panel.dispose();
+      }
 
-      // A driver: parameters and outputs, its loop's period; a build that fails says so
-      session.pickKind = async () => "driver";
+      // A driver: outputs + loop_period hint; a build that fails reports it
       buildFails = true;
-      answer(["my_source", "n", "250us"], ["output", "done"], ["fw/int32"]);
-      await session.probe({ action: "click", selector: "#new-block" });
-      await until("the build's failure", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /fresh_pkg did not build: .*Failed/.test(String(t)));
-      assert.match(fs.readFileSync(path.join(root, "drivers", "my_source", "my_source.cpp"), "utf8"),
-        /ctx\.sleep_period\(std::chrono::microseconds\(250\)\)[\s\S]*FW_REGISTER_DRIVER\(my_source,\s+OUTPUTS\(\("n", std::int32_t\)\)\)/);
-      assert.equal(built.length, 2);
+      const sp4 = await openBlockEditor("driver");
+      try {
+        await sp4.probe({ action: "input", selector: '[data-testid="name-input"]', value: "my_source" });
+        await sp4.probe({ action: "click", selector: '[data-testid="pin-out-0"]' });
+        await sp4.probe({ action: "input", selector: '[data-testid="prop-output-name"]', value: "n" });
+        await sp4.probe({ action: "select", selector: '[data-testid="prop-output-type-select"]', value: "fw/int32" });
+        await sp4.probe({ action: "click", selector: '[data-testid="symbol-header"]' });
+        await sp4.probe({ action: "input", selector: '[data-testid="prop-block-hints-loop_period-amount"]', value: "250" });
+        await sp4.probe({ action: "select", selector: '[data-testid="prop-block-hints-loop_period-unit"]', value: "us" });
+        await waitCreateReady(sp4, "std::chrono::microseconds(250)");
+        await sp4.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+        await until("the build's failure", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /fresh_pkg did not build: .*Failed/.test(String(t)));
+        assert.match(fs.readFileSync(path.join(root, "drivers", "my_source", "my_source.cpp"), "utf8"),
+          /ctx\.sleep_period\(std::chrono::microseconds\(250\)\)[\s\S]*FW_REGISTER_DRIVER\(my_source,\s+OUTPUTS\(\("n", std::int32_t\)\)\)/);
+        assert.equal(built.length, 2);
+      } finally {
+        sp4.panel.dispose();
+      }
 
       // The toolbar's Build is the same build, of the project's package, with nothing asked first
       const asked = offered.length;
@@ -1827,19 +1922,39 @@ edges:
     }
   });
 
-  test("a block not in the manifest gets its file from its connections", async () => {
+  test("a block not in the manifest opens Symbol Editor prefilled from its connections", async () => {
     const { session } = await open(HEAD + "      t: { driver: ticker }\n      m: { algorithm: wanted }\n      s: { algorithm: scale }\n      r: { ros: gone_ros }\nedges:\n  - t.tick -> m.x\n  - m.y -> s.x\n  - config://w.yaml -> m.k\n");
+    const api = await editorApi();
     await nodesReady(session, 5);
     await until("marked", () => count(session, ".block-missing"), (n) => n === 2);
     assert.equal(JSON.parse(await session.probe({ action: "attr", selector: ".block-missing", name: "data-vscode-context" }) as string).missing, true);
     const opened: string[] = [];
     session.openFile = async (f) => { opened.push(f); return undefined as never; };
+    session.confirmBuild = async () => undefined;
+    const prev = api.specEditor!.lastSession;
     await vscode.commands.executeCommand("fw.scaffoldBlock", { node: "m" });
-    await until("the file opens", () => opened.length, (n) => n === 1);
-    const text = fs.readFileSync(path.join(root, "algorithms", "wanted", "wanted.cpp"), "utf8");
-    assert.match(text, /\("x", std::int32_t, TODO_trigger_or_latest\)/);
-    assert.match(text, /\("k", TODO_type, TODO_trigger_or_latest\)/);
-    assert.match(text, /\("y", std::int32_t\)/);
+    const sp = (await until("symbol editor opened for wanted", () => api.specEditor!.lastSession, (s) => s !== null && s !== prev))!;
+    try {
+      await until("symbol editor ready", () => sp.isReady);
+      await until(
+        "prefilled preview ready",
+        async () => ({
+          preview: await sp.probe({ action: "text", selector: '[data-testid="preview-code"]' }),
+          disabled: await sp.probe({ action: "disabled", selector: '[data-testid="btn-create"]' }),
+        }),
+        (s) => typeof s.preview === "string" && s.preview.includes('("x", std::int32_t, TODO_trigger_or_latest)') && s.disabled === false,
+      );
+      await sp.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+      await until("the file opens", () => opened.length, (n) => n === 1);
+      const text = fs.readFileSync(path.join(root, "algorithms", "wanted", "wanted.cpp"), "utf8");
+      assert.match(text, /\("x", std::int32_t, TODO_trigger_or_latest\)/);
+      assert.match(text, /\("k", TODO_type, TODO_trigger_or_latest\)/);
+      assert.match(text, /\("y", std::int32_t\)/);
+    } finally {
+      sp.panel.dispose();
+      fs.rmSync(path.join(root, "algorithms", "wanted"), { recursive: true, force: true });
+    }
+    await until("graph active again", () => session.hasActivePanel);
     await vscode.commands.executeCommand("fw.scaffoldBlock", { node: "r" });
     await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /only an algorithm, a driver or a device/.test(String(t)));
   });

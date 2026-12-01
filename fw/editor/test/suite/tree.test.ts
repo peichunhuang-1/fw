@@ -681,21 +681,13 @@ root:
     await gs.probe({ action: "click", selector: "#new-block" });
     await until("refused", () => gs.probe({ action: "text", selector: "#edit-error" }), (t) => /cannot be a tree file's name/.test(String(t)));
 
-    // B4: a BT leaf by the same questions, built when asked; it is then in the palette (where it goes is a drop's)
+    // BE15: the tree's New block opens the Symbol Editor on the chosen BT leaf kind; built when asked, then in the palette
     const { session } = await openTree(TREE);
     await paletteReady(session);
     const opened: string[] = [];
     session.openFile = async (f) => void opened.push(f);
     const told: string[] = [];
     session.tell = (m) => void told.push(m);
-    const answer = (names: string[], picks: string[], types: string[]) => {
-      session.askChecked = async () => names.shift();
-      session.pick = async () => picks.shift() as never;
-      session.pickType = async (_title, rows) => {
-        assert.ok(rows.some((r) => r.id === "fw/int32"), "the types are fw types'");
-        return types.shift();
-      };
-    };
     const offered: string[] = [];
     session.confirmBuild = async (m) => { offered.push(m); return "Build now"; };
     const xml = path.join(root, "package.xml");
@@ -717,37 +709,75 @@ root:
       return { kind: "ended", code: 0, signal: null, stdout: "", stderr: "" };
     };
     const leaf = path.join(root, "algorithms", "is_clear", "is_clear.cpp");
-    try {
-      session.pickLeafKind = async () => "bt_condition";
-      answer(["is_clear", "range"], ["input", "done", "function"], ["fw/float64"]);
+    const openLeafEditor = async (kind: "bt_action" | "bt_stateful" | "bt_condition") => {
+      const prev = a.specEditor!.lastSession;
+      session.pickLeafKind = async () => kind;
       assert.equal(await session.probe({ action: "click", selector: "#new-block" }), true);
-      await until("the file opens", () => opened.length, (n) => n === 1);
-      assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(leaf));
-      const text = fs.readFileSync(leaf, "utf8");
-      assert.match(text, /FW_REGISTER_BT_CONDITION\(is_clear,\s+INPUTS\(\("range", double, latest\)\)\);/);
-      assert.doesNotMatch(text, /TODO_/);
-      await until("built and told", () => told.length, (n) => n === 1);
-      assert.deepEqual(built, [[root, "leaf_pkg"]]);
-      assert.match(offered[0], /is_clear is written\. Build leaf_pkg now\?/);
-      assert.match(told[0], /is_clear is built: drag it from the palette/);
-      await until("in the palette", () => session.probe({ action: "count", selector: '[data-item="is_clear"]' }), (n) => Number(n) >= 1);
+      const sp = (await until("the leaf's Symbol Editor", () => a.specEditor!.lastSession, (s) => s !== null && s !== prev))!;
+      await until("its Symbol Editor ready", () => sp.isReady);
+      await until("its name input", () => sp.probe({ action: "count", selector: '[data-testid="name-input"]' }), (n) => n === 1);
+      return sp;
+    };
+    type Spec = NonNullable<NonNullable<typeof a.specEditor>["lastSession"]>;
+    const createReady = async (sp: Spec, needle: string) => {
+      await until(`the preview has ${needle}`, async () => ({
+        preview: await sp.probe({ action: "text", selector: '[data-testid="preview-code"]' }),
+        disabled: await sp.probe({ action: "disabled", selector: '[data-testid="btn-create"]' }),
+      }), (s) => typeof s.preview === "string" && s.preview.includes(needle) && s.disabled === false);
+    };
+    try {
+      const sp1 = await openLeafEditor("bt_condition");
+      try {
+        await sp1.probe({ action: "input", selector: '[data-testid="name-input"]', value: "is_clear" });
+        await sp1.probe({ action: "click", selector: '[data-testid="add-input"]' });
+        await sp1.probe({ action: "input", selector: '[data-testid="prop-input-name"]', value: "range" });
+        await createReady(sp1, '("range", double, latest)');
+        await sp1.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+        await until("the file opens", () => opened.length, (n) => n === 1);
+        assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(leaf));
+        const text = fs.readFileSync(leaf, "utf8");
+        assert.match(text, /FW_REGISTER_BT_CONDITION\(is_clear,\s+INPUTS\(\("range", double, latest\)\)\);/);
+        assert.doesNotMatch(text, /TODO_/);
+        await until("built and told", () => told.length, (n) => n === 1);
+        assert.deepEqual(built, [[root, "leaf_pkg"]]);
+        assert.match(offered[0], /is_clear is written\. Build leaf_pkg now\?/);
+        assert.match(told[0], /is_clear is built: drag it from the palette/);
+        await until("in the palette", () => session.probe({ action: "count", selector: '[data-item="is_clear"]' }), (n) => Number(n) >= 1);
+      } finally {
+        sp1.panel.dispose();
+      }
 
-      // An action with an inout, as a class: written as asked, not built when not asked; the file exists the second time
-      session.pickLeafKind = async () => "bt_action";
+      // An action with an inout, as a class: written as asked, not built when not asked
       session.confirmBuild = async (m) => { offered.push(m); return undefined; };
-      answer(["follow", "path"], ["inout", "done", "class"], ["fw/int32"]);
-      await session.probe({ action: "click", selector: "#new-block" });
-      await until("the file opens", () => opened.length, (n) => n === 2);
-      assert.match(fs.readFileSync(path.join(root, "algorithms", "follow", "follow.cpp"), "utf8"),
-        /fw::InOut<std::int32_t>& path[\s\S]*FW_REGISTER_BT_ACTION_CLASS\(follow,\s+INPUTS\(\("path", std::int32_t, inout\)\)/);
-      answer(["follow"], ["done", "function"], []);
-      await session.probe({ action: "click", selector: "#new-block" });
-      await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /was not written: .*exists/.test(String(t)));
+      const sp2 = await openLeafEditor("bt_action");
+      try {
+        await sp2.probe({ action: "input", selector: '[data-testid="name-input"]', value: "follow" });
+        await sp2.probe({ action: "click", selector: '[data-testid="add-input"]' });
+        await sp2.probe({ action: "input", selector: '[data-testid="prop-input-name"]', value: "path" });
+        await sp2.probe({ action: "select", selector: '[data-testid="prop-input-type-select"]', value: "fw/int32" });
+        await sp2.probe({ action: "select", selector: '[data-testid="prop-input-role"]', value: "inout" });
+        await sp2.probe({ action: "click", selector: '[data-testid="form-class"]' });
+        await createReady(sp2, "FW_REGISTER_BT_ACTION_CLASS(follow");
+        await sp2.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+        await until("the file opens", () => opened.length, (n) => n === 2);
+        assert.match(fs.readFileSync(path.join(root, "algorithms", "follow", "follow.cpp"), "utf8"),
+          /fw::InOut<std::int32_t>& path[\s\S]*FW_REGISTER_BT_ACTION_CLASS\(follow,\s+INPUTS\(\("path", std::int32_t, inout\)\)/);
+      } finally {
+        sp2.panel.dispose();
+      }
 
-      // In the manifest: a second one would stop the build, so no question is asked
-      answer(["positive"], [], []);
-      await session.probe({ action: "click", selector: "#new-block" });
-      await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }), (t) => /a block 'positive' already/.test(String(t)));
+      // The file exists the second time: fw spec check refuses it before anything is written
+      const sp3 = await openLeafEditor("bt_action");
+      try {
+        await sp3.probe({ action: "input", selector: '[data-testid="name-input"]', value: "follow" });
+        await sp3.probe({ action: "click", selector: '[data-testid="tab-problems"]' });
+        await until("refused", async () => ({
+          text: await sp3.probe({ action: "text", selector: '[data-testid="problems-list"]' }),
+          disabled: await sp3.probe({ action: "disabled", selector: '[data-testid="btn-create"]' }),
+        }), (s) => /exists/.test(String(s.text)) && s.disabled === true);
+      } finally {
+        sp3.panel.dispose();
+      }
       assert.equal(opened.length, 2);
       assert.equal(offered.length, 2);
       assert.equal(built.length, 1, "follow was not built: not asked to");

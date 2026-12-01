@@ -635,9 +635,8 @@ groups:
 
   // The example as it is (ekf_nav's nav_live, its robot:// lines and all, no layout file): the title bar's Real | Sim,
   // the robot node, and New block's block from the world. Its robot under a robots root of the test's own.
-  // A FW_HARDWARE struct by questions (plan sim-usability A1): the robot node's New struct… offers the robot's entries,
-  // each in its name and unit (not a list: written in the file); New block's kind hardware asks the same; the file is
-  // fw scaffold's, and the message says where its input connects
+  // BE15 real VS Code e2e: robot node's New struct… and New block's hardware open Type Editor with robot.yaml entries
+  // (including numeric lists!), plus Graph/Tree New block, Create this block's source file, and Write a TypeAdapter…
   test("a FW_HARDWARE struct from the robot's entries: the robot node's New struct…, and New block's kind hardware", async () => {
     const robots = path.join(root, "robots_new_hw");
     fs.mkdirSync(path.join(robots, "rover"), { recursive: true });
@@ -652,7 +651,7 @@ groups:
     fs.writeFileSync(xml, "<package><name>hw_pkg</name></package>\n");
     const chassis = path.join(root, "params", "chassis.hpp"), bare = path.join(root, "params", "bare_hw.hpp");
     try {
-      const { session } = await open(`version: 1
+      const { session, api } = await open(`version: 1
 ros_distro: humble
 robots:
   rover: { kind: rover, path: ../robots_new_hw/rover }
@@ -662,36 +661,192 @@ boxes:
       go: { algorithm: GoAhead }
 `);
       await until("the robot's hardware", () => count(session, "[data-hardware-entry]"), (n) => n === 4);
-      const opened: string[] = [], told: string[] = [], offered: string[][] = [];
+      const opened: string[] = [], told: string[] = [];
       session.openFile = async (f) => { opened.push(f); return undefined as never; };
       session.tell = (m) => void told.push(m);
-      let names = ["Chassis", "poles"], picks = ["entry:wheel_radius", "entry:has_brake", "field", "int", "1", "done"];
-      session.ask = async () => names.shift();
-      session.pick = async (_title: string, choices: { value: string }[]) => { offered.push(choices.map((c) => c.value)); return picks.shift() as never; };
-      await clickWhenThere(session, "#new-hardware");
-      await until("the file opens", () => opened.length, (n) => n === 1);
-      assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(chassis));
-      // As the robot node lists them (fw check's order, by name); the list is not offered, one taken is not again
-      assert.deepEqual(offered[0], ["entry:has_brake", "entry:track", "entry:wheel_radius", "field", "done"]);
-      assert.deepEqual(offered[1], ["entry:has_brake", "entry:track", "field", "done"]);
-      assert.match(fs.readFileSync(chassis, "utf8"), /struct Chassis \{\n    double wheel_radius = 0;  \/\/ mm\n    bool has_brake = false;\n    int poles = 0;  \/\/ 1\n\};[^]*FW_HARDWARE\(hw_pkg::Chassis,\n          FIELD\(wheel_radius, UNIT\("mm"\)\),\n          FIELD\(has_brake\),\n          FIELD\(poles, UNIT\("1"\)\)\)/);
-      await until("told", () => told.length, (n) => n === 1);
-      assert.match(told[0], /hw_pkg::Chassis is written\. .*an input of it takes robot:\/\/rover\/hardware/);
+      const waitCreateReady = async (sp: NonNullable<typeof api.specEditor>["lastSession"], needle: string) => {
+        await until(
+          `preview has ${needle}`,
+          async () => ({
+            preview: await sp!.probe({ action: "text", selector: '[data-testid="preview-code"]' }),
+            disabled: await sp!.probe({ action: "disabled", selector: '[data-testid="btn-create"]' }),
+          }),
+          (s) => typeof s.preview === "string" && s.preview.includes(needle) && s.disabled === false,
+        );
+      };
 
-      // New block's kind hardware: the same questions; one there is stays as it is
-      names = ["BareHw"], picks = ["done"];
+      // 1) Robot node #new-hardware -> opens Type Editor preloaded with robot.yaml entries (incl. numeric list gears!)
+      const prev1 = api.specEditor!.lastSession;
+      await clickWhenThere(session, "#new-hardware");
+      const sp1 = (await until("hardware Type Editor opened", () => api.specEditor!.lastSession, (s) => s !== null && s !== prev1))!;
+      try {
+        await until("type editor ready", () => sp1.isReady);
+        await until("robot hardware chips rendered", () => sp1.probe({ action: "count", selector: '[data-testid="robot-hw-gears"]' }), (n) => n === 1);
+        await sp1.probe({ action: "input", selector: '[data-testid="name-input"]', value: "Chassis" });
+        // Remove starter wheel_radius field so we import robot.yaml's mm-unit wheel_radius, has_brake, and gears list cleanly!
+        await sp1.probe({ action: "click", selector: '[data-testid="row-fields-0"] td.se-table-act button:last-child' });
+        await sp1.probe({ action: "click", selector: '[data-testid="robot-hw-wheel_radius"]' });
+        await sp1.probe({ action: "click", selector: '[data-testid="robot-hw-has_brake"]' });
+        await sp1.probe({ action: "click", selector: '[data-testid="robot-hw-gears"]' });
+        await waitCreateReady(sp1, "std::vector<double> gears");
+        await sp1.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+        await until("the file opens", () => opened.length, (n) => n === 1);
+        assert.equal(fs.realpathSync(opened[0]), fs.realpathSync(chassis));
+        assert.match(fs.readFileSync(chassis, "utf8"), /double wheel_radius = 0;.*bool has_brake = false;.*std::vector<double> gears;[^]*FW_HARDWARE\(hw_pkg::Chassis/s);
+        await until("told", () => told.length, (n) => n === 1);
+        assert.match(told[0], /hw_pkg::Chassis is written\. .*an input of it takes robot:\/\/rover\/hardware/);
+        assert.equal(sp1.cspViolations.length, 0);
+      } finally {
+        sp1.panel.dispose();
+      }
+
+      // 2) New block's kind hardware -> opens Type Editor and creates BareHw; duplicate Chassis is refused by check
+      const prev2 = api.specEditor!.lastSession;
       session.pickKind = async () => "hardware";
       await clickWhenThere(session, "#new-block");
-      await until("the file opens", () => opened.length, (n) => n === 2);
-      assert.match(fs.readFileSync(bare, "utf8"), /FW_HARDWARE\(hw_pkg::BareHw\)/);
-      names = ["Chassis"], picks = ["done"];
-      await clickWhenThere(session, "#new-block");
-      await until("refused", () => session.probe({ action: "text", selector: "#edit-error" }),
-        (t) => /The hardware struct was not written: .*there is a hw_pkg::Chassis already/.test(String(t)));
+      const sp2 = (await until("hardware Type Editor opened from New block", () => api.specEditor!.lastSession, (s) => s !== null && s !== prev2))!;
+      try {
+        await until("type editor ready", () => sp2.isReady);
+        await until("name input ready", () => sp2.probe({ action: "count", selector: '[data-testid="name-input"]' }), (n) => n === 1);
+        await sp2.probe({ action: "input", selector: '[data-testid="name-input"]', value: "BareHw" });
+        await sp2.probe({ action: "click", selector: '[data-testid="row-fields-0"] td.se-table-act button:last-child' });
+        await waitCreateReady(sp2, "FW_HARDWARE(hw_pkg::BareHw)");
+        await sp2.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+        await until("the file opens", () => opened.length, (n) => n === 2);
+        assert.match(fs.readFileSync(bare, "utf8"), /FW_HARDWARE\(hw_pkg::BareHw\)/);
+
+        // Duplicate name shows live error and disables Create
+        await sp2.probe({ action: "input", selector: '[data-testid="name-input"]', value: "Chassis" });
+        await sp2.probe({ action: "click", selector: '[data-testid="tab-problems"]' });
+        await until(
+          "duplicate Chassis refused",
+          async () => ({
+            text: await sp2.probe({ action: "text", selector: '[data-testid="problems-list"]' }),
+            disabled: await sp2.probe({ action: "disabled", selector: '[data-testid="btn-create"]' }),
+          }),
+          (s) => /there is a hw_pkg::Chassis already/.test(String(s.text)) && s.disabled === true,
+        );
+      } finally {
+        sp2.panel.dispose();
+      }
     } finally {
       fs.writeFileSync(xml, xmlBefore);
       fs.rmSync(chassis, { force: true });
       fs.rmSync(bare, { force: true });
+    }
+  });
+
+  // BE15 e2e coverage for all remaining entry points in real VS Code + real fw:
+  // Graph New block (algorithm), Tree New block (bt_condition), Create this block's source file (device: true prefill),
+  // and canvas Write a TypeAdapter… (D4).
+  test("BE15 entry points in real VS Code: Graph/Tree New block, Create source file with device prefill, and Write a TypeAdapter", async () => {
+    const xml = path.join(root, "package.xml");
+    const xmlBefore = fs.readFileSync(xml, "utf8");
+    fs.writeFileSync(xml, "<package><name>be15_pkg</name></package>\n");
+    const cmake = path.join(root, "CMakeLists.txt");
+    const hadCmake = fs.existsSync(cmake);
+    if (!hadCmake) fs.writeFileSync(cmake, "cmake_minimum_required(VERSION 3.16)\nproject(be15_pkg)\n");
+    const customHdr = path.join(root, "types", "my_custom.hpp");
+    fs.mkdirSync(path.dirname(customHdr), { recursive: true });
+    fs.writeFileSync(customHdr, '#pragma once\n#include "fw/fw.hpp"\nnamespace be15_pkg { struct MyCustom { double x = 0; }; }\nFW_REGISTER_TYPE(be15_pkg::MyCustom, "be15_pkg/MyCustom")\n');
+    const createdDirs = [
+      path.join(root, "algorithms", "E2eAlg"),
+      path.join(root, "algorithms", "E2eWired"),
+      path.join(root, "algorithms", "E2eLeaf"),
+      customHdr,
+      path.join(root, "types", "my_custom_ros.hpp"),
+    ];
+    try {
+      const { uri, session, api } = await open(`version: 1
+ros_distro: humble
+boxes:
+  ctl:
+    blocks:
+      act:    { algorithm: E2eWired }
+      wheels: { device: WheelJs }
+      t:      { driver: ticker }
+edges:
+  - t.tick -> act.cmd
+  - act.out -> wheels.cmd
+`);
+      session.confirmBuild = async () => undefined;
+      session.tell = () => {};
+      const waitCreateReady = async (sp: NonNullable<typeof api.specEditor>["lastSession"], needle: string) => {
+        await until(
+          `preview has ${needle}`,
+          async () => ({
+            preview: await sp!.probe({ action: "text", selector: '[data-testid="preview-code"]' }),
+            disabled: await sp!.probe({ action: "disabled", selector: '[data-testid="btn-create"]' }),
+          }),
+          (s) => typeof s.preview === "string" && s.preview.includes(needle) && s.disabled === false,
+        );
+      };
+
+      // 1) Graph #new-block -> algorithm opens Symbol Editor and writes E2eAlg
+      const prev1 = api.specEditor!.lastSession;
+      session.pickKind = async () => "algorithm";
+      await clickWhenThere(session, "#new-block");
+      const sp1 = (await until("graph New block Symbol Editor", () => api.specEditor!.lastSession, (s) => s !== null && s !== prev1))!;
+      try {
+        await until("sp1 ready", () => sp1.isReady);
+        await sp1.probe({ action: "input", selector: '[data-testid="name-input"]', value: "E2eAlg" });
+        await sp1.probe({ action: "click", selector: '[data-testid="add-input"]' });
+        await waitCreateReady(sp1, "FW_REGISTER_ALGORITHM(E2eAlg");
+        await sp1.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+        await until("E2eAlg written", () => fs.existsSync(path.join(root, "algorithms", "E2eAlg", "E2eAlg.cpp")));
+        assert.equal(sp1.cspViolations.length, 0);
+      } finally {
+        sp1.panel.dispose();
+      }
+
+      // 2) Create this block's source file (fw.scaffoldBlock) prefills wired cmd & device: true out -> SAFE_STOP!
+      await vscode.commands.executeCommand("vscode.openWith", uri, "fw.graph");
+      await until("graph active", () => session.hasActivePanel);
+      await until("missing E2eWired marked", () => count(session, ".block-missing"), (n) => n >= 1);
+      const prev2 = api.specEditor!.lastSession;
+      await vscode.commands.executeCommand("fw.scaffoldBlock", { node: "act" });
+      const sp2 = (await until("scaffoldBlock Symbol Editor", () => api.specEditor!.lastSession, (s) => s !== null && s !== prev2))!;
+      try {
+        await until("sp2 ready", () => sp2.isReady);
+        await waitCreateReady(sp2, "SAFE_STOP");
+        assert.equal(await sp2.probe({ action: "count", selector: '[data-testid="actuator-badge"]' }), 1);
+        await sp2.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+        await until("E2eWired written", () => fs.existsSync(path.join(root, "algorithms", "E2eWired", "E2eWired.cpp")));
+        assert.match(fs.readFileSync(path.join(root, "algorithms", "E2eWired", "E2eWired.cpp"), "utf8"), /FW_REGISTER_ALGORITHM_CLASS\(E2eWired[\s\S]*SAFE_STOP/);
+      } finally {
+        sp2.panel.dispose();
+      }
+
+      // 3) Tree #new-block -> bt_condition opens Symbol Editor on bt_condition and writes E2eLeaf
+      const treePath = path.join(root, "graphs", "trees", "be15_e2e.tree.yaml");
+      fs.mkdirSync(path.dirname(treePath), { recursive: true });
+      fs.writeFileSync(treePath, BT_TREE);
+      await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(treePath), "fw.tree");
+      const ts = (await until("tree session", () => api.trees!.session(vscode.Uri.file(treePath))))!;
+      ts.confirmBuild = async () => undefined;
+      ts.tell = () => {};
+      const prev3 = api.specEditor!.lastSession;
+      ts.pickLeafKind = async () => "bt_condition";
+      await clickWhenThere(ts, "#new-block");
+      const sp3 = (await until("tree New block Symbol Editor", () => api.specEditor!.lastSession, (s) => s !== null && s !== prev3))!;
+      try {
+        await until("sp3 ready", () => sp3.isReady);
+        await sp3.probe({ action: "input", selector: '[data-testid="name-input"]', value: "E2eLeaf" });
+        await waitCreateReady(sp3, "FW_REGISTER_BT_CONDITION(E2eLeaf");
+        await sp3.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+        await until("E2eLeaf written", () => fs.existsSync(path.join(root, "algorithms", "E2eLeaf", "E2eLeaf.cpp")));
+      } finally {
+        sp3.panel.dispose();
+      }
+
+      // 4) Canvas Write a TypeAdapter… (D4: kept working in 2a until 2b.3 moves it to fw spec apply)
+      await session.writeAdapter("be15_pkg/MyCustom", "std_msgs/msg/Float64");
+      assert.ok(fs.existsSync(path.join(root, "types", "my_custom_ros.hpp")), "TypeAdapter header written");
+      assert.match(fs.readFileSync(customHdr, "utf8"), /my_custom_ros\.hpp/);
+    } finally {
+      fs.writeFileSync(xml, xmlBefore);
+      if (!hadCmake) fs.rmSync(cmake, { force: true });
+      for (const p of createdDirs) fs.rmSync(p, { recursive: true, force: true });
     }
   });
 

@@ -1047,3 +1047,18 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
     - `tsc --noEmit` 0 錯誤；editor unit 182/182 通過（含 `unit_spec.ts` 17 項測試與 3 個 webview 檔靜態安全掃描）。
     - 3 項故意改壞（破壞 `hardwareFieldFromRobotEntry` 數字 list 推導、破壞 `createdTypeRef` service `{cpp}` 格式、弱化 `paramsConfigYamlFromSpec` 檔名驗證）全數被 `unit_spec.js` 抓到。
     - 真實 VS Code 套件測試（`fw-dev-editor:humble` + 真實 `fw`、`test/suite/spec.test.ts`）6/6 通過（5s）：7 種非 block kind 實際建檔 + `config/filter_params.yaml` 寫出 + `robot.yaml` 數字 list 匯入，以及符號編輯器 pin 內嵌子視圖新建 `NavPose` 後自動回填並即時更新 `#include "types/nav_pose.hpp"` 預覽，0 CSP 違規。
+- 2026-12-01，2a.5 完成：BE15 所有建立入口遷移至符號／型別編輯器，並移除舊問答精靈。
+  - **預填規格與共用流程（`src/block_ports.ts`、`src/spec_editor.ts`）**：
+    - `block_ports.ts` 以 `scaffoldSpec(graph, block)` 取代 `scaffoldArgs`，直接輸出 `fw_spec 1.3`（帶已知型別的 `inputs`/`outputs`/`resources`、algorithm 接至 device 的 `device: true` 與 driver `params` 對應）。
+    - `spec_editor.ts` 新增 `viewColumn`（從畫布開啟時以 `besideColumn()` 開在側欄，保持畫布可見且即時呈現新建方塊）、可覆寫的 `openFile`、`firstEnv` 與 `onError` 回呼，建檔後自動開啟主檔案並依 BE14 銜接建置與回呼。
+  - **BE15 入口遷移（`src/graph_editor.ts`、`src/tree_editor.ts`）**：
+    - Graph 畫布 `New block` 保留 `tree` 與 `from the world (sim only)` 於畫布；C++ block 開啟符號編輯器（建置完成後依 BE14 自動置入畫布）；`parameters`/`type`/`hardware` 開啟型別編輯器（`hardware` 帶入 `robot.yaml` 項目含數字 list）。
+    - Graph 畫布 `Create this block's source file`（`fw.scaffoldBlock`）以 `scaffoldSpec` 預填開啟符號編輯器；`Write a TypeAdapter…` 依 D4 保留原行為至 2b.3 統一遷移。
+    - Tree 畫布 `New block` 保留 `pickLeafKind()` 選擇 `bt_action`/`bt_stateful`/`bt_condition` 後開啟符號編輯器，建置完成後更新 palette 並通知拖曳。
+  - **移除舊問答精靈（`src/new_block.ts`）**：
+    - 刪除 `askNewBlock`、`askNewStruct`、`askNewHardware`、`scaffoldArgsOf` 及相關問答輔助函式（397 行縮減至 83 行，僅留 `tree_header.ts`/畫布共用的型別、單位、期間與建置輔助函式）；同步移除 `graph_editor.ts` 舊 `offerBuild`/`scaffold` 私有方法。
+  - **測試遷移與驗證**：
+    - `test/unit.ts` 遷移 `scaffoldSpec` 測試（含 `device: true` 與 driver `params`）並同步比對 `FW_UNITS` 與 `src/units.cpp`；`test/suite/editor.test.ts` 與 `test/suite/tree.test.ts` 全面遷移至以 probe 驅動符號／型別編輯器；`test/e2e/e2e.test.ts` 遷移 `hardware`（含 `robot.yaml` 數字 list）並新增涵蓋全部 BE15 入口與 `writeAdapter`（D4）的真實 VS Code e2e 測試。
+    - 3 項故意改壞（停用 `scaffoldSpec` 的 `writesDevice`、停用 driver `params` 映射、自 `FW_UNITS` 移除 `"Hz"`）全數被 `unit.js` 抓到（並在第二項順勢補上 driver `params` 單元測試）。
+    - `fw/docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 184/184，editor unit 176/176，viewer unit 29/29。
+    - `fw/docker/test_editor.sh --all` 全部通過：editor `--e2e` 16/16（54s）、viewer `--e2e --vsix` 1/1（4s）、viewer suite 8/8（5s）、editor suite 98/98（3m），0 CSP 違規。

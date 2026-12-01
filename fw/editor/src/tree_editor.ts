@@ -6,8 +6,8 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { runTreeCheck } from "./check";
 import { fwRunProblem, runFw } from "./fw_process";
-import { offerBuild, waitFor } from "./block_ui";
-import { askNewBlock, readTypes, scaffoldAdded } from "./new_block";
+import { waitFor } from "./block_ui";
+import { readTypes } from "./new_block";
 import type { Asker, LeafKind, TypeRow } from "./new_block";
 import { askPortFields, askQueue, askSync, depthProblem, durationProblem, keyKinds, queueText } from "./tree_header";
 import { isInputMode, queued } from "../shared/tree_inputs";
@@ -1039,60 +1039,36 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     return out;
   }
 
-  // A double-click: a SubTree opens its tree file, a BT algorithm its source
-  // B4: a BT algorithm by the graph's New block questions (fw scaffold), built when asked: it shows in the palette then.
-  // Not placed: where it goes in the tree is a parent's, which the palette's drop says.
+  // BE15: opens the Symbol Editor defaulted to the chosen BT leaf kind (bt_action / bt_stateful / bt_condition).
+  // Built when asked (BE14): once the manifest has it, it shows in the tree palette.
   private async newBlock() {
     const kind = await this.pickLeafKind();
     if (!kind) return;
-    const name = (await this.askChecked("The new BT algorithm's name", kind === "bt_condition" ? "is_ready" : "my_action",
-      (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.trim()) ? null : "a C++ name: letters, digits and _, not starting with a digit")))?.trim();
-    if (!name) return;
-    const fail = (why: string) => this.post({ type: "editResult", error: `The block's file was not written: ${why}` });
-    if (this.manifest?.blocks.has(name)) return this.post({ type: "editResult", error: `There is a block '${name}' already` });
-    const env = await this.env();
-    if (typeof env === "string") return fail(env);
-    const cwd = path.dirname(this.doc.uri.fsPath);
-    const fw = async (args: string[], what: string): Promise<string | null> => {
-      const run = await runFw(args, { cwd, env, signal: new AbortController().signal });
-      const why = fwRunProblem(args, run);
-      if (why !== null || run.kind !== "ended") {
-        this.post({ type: "editResult", error: `${what}: ${why ?? ""}` });
-        return null;
-      }
-      return run.stdout;
-    };
-    const listed = await fw(["types", "--json"], "The port types were not listed");
-    if (listed === null) return;
-    const types = readTypes(listed);
-    if (typeof types === "string") return this.post({ type: "editResult", error: `The port types were not listed: ${types}` });
-    const args = await askNewBlock(kind, name, {
-      pick: (title, choices) => this.pick(title, choices),
-      ask: async (prompt, placeHolder, problem) => this.askChecked(prompt, placeHolder, problem),
-      pickType: (title) => this.pickType(title, types),
+    const root = projectRoot(this.doc.uri.fsPath);
+    const specSession = this.editor.specEditor?.openNewBlock(root, {
+      initialKind: kind,
+      title: `New ${kind}`,
+      viewColumn: this.besideColumn(),
+      onError: (error) => this.post({ type: "editResult", error }),
+      onBuilt: async (spec) => {
+        const name = typeof spec.name === "string" ? spec.name : "";
+        if (!name) return;
+        void this.loadProject();
+        if (await waitFor(() => this.manifest?.blocks.has(name) ?? false)) {
+          this.tell(`${name} is built: drag it from the palette into the tree.`);
+        } else {
+          this.tell(`${name}'s package is built, but its manifest has no ${name}: see Output (fw build).`);
+        }
+      },
     });
-    if (!args) return;
-    const out = await fw(args, "The block's file was not written");
-    if (out === null) return;
-    this.post({ type: "editResult", error: null });
-    const file = out.match(/^fw scaffold: wrote (.+)$/m)?.[1];
-    if (!file) return;
-    await this.openFile(file);
-    const built = await offerBuild(name, file, {
-      root: projectRoot(this.doc.uri.fsPath),
-      setupScript: this.editor.setupScript(this.doc.uri),
-      env: () => this.env(),
-      output: this.editor.buildOutput,
-      confirmBuild: (m, actions) => this.confirmBuild(m, actions),
-      build: (w, pkg, e, signal) => this.build(w, pkg, e, signal),
-      tell: (m) => this.tell(m),
-      openFile: (f) => this.openFile(f),
-      fail: (error) => this.post({ type: "editResult", error }),
-    }, scaffoldAdded(out));
-    if (!built) return;
-    void this.loadProject();
-    if (await waitFor(() => this.manifest?.blocks.has(name) ?? false)) this.tell(`${name} is built: drag it from the palette into the tree.`);
-    else this.tell(`${name}'s package is built, but its manifest has no ${name}: see Output (fw build).`);
+    if (specSession) {
+      specSession.confirmBuild = (m, actions) => this.confirmBuild(m, actions);
+      specSession.build = (w, pkg, e, signal) => this.build(w, pkg, e, signal);
+      specSession.tell = (m) => this.tell(m);
+      specSession.openFile = async (f) => {
+        await this.openFile(f);
+      };
+    }
   }
 
   async open(nodePath: number[]) {

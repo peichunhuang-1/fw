@@ -39,10 +39,13 @@ export interface OpenSpecOptions {
   initialKind?: SpecKind;
   initialSpec?: Record<string, unknown>;
   title?: string;
+  viewColumn?: vscode.ViewColumn;
   robotHardware?: RobotHardwareCandidate[];
   canPlaceOnCanvas?: boolean;
   onCreated?: (spec: Record<string, unknown>, result: SpecScaffoldResult) => void | Promise<void>;
   onBuilt?: (spec: Record<string, unknown>, result: SpecScaffoldResult) => void | Promise<void>;
+  onError?: (error: string) => void;
+  firstEnv?: () => Promise<NodeJS.ProcessEnv | string>;
 }
 
 const PROBE_TIMEOUT_MS = 10_000;
@@ -63,6 +66,16 @@ export class SpecEditorSession {
   confirmBuild = async (message: string, actions: string[]) => vscode.window.showInformationMessage(message, ...actions);
   build = (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<FwRun> =>
     runFw(["build", "--packages-select", pkg], { cwd: workspace, env, signal, program: "colcon", timeoutMs: BUILD_TIMEOUT_MS });
+  openFile = async (absPath: string, line?: number, col?: number): Promise<void> => {
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(absPath));
+    const ln = Math.max(0, (line ?? 1) - 1);
+    const ch = Math.max(0, (col ?? 1) - 1);
+    const pos = new vscode.Position(Math.min(ln, Math.max(0, doc.lineCount - 1)), ch);
+    await vscode.window.showTextDocument(doc, {
+      selection: new vscode.Range(pos, pos),
+      viewColumn: vscode.ViewColumn.Beside,
+    });
+  };
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -75,7 +88,7 @@ export class SpecEditorSession {
     this.panel = vscode.window.createWebviewPanel(
       SPEC_VIEW_TYPE,
       title,
-      vscode.ViewColumn.Active,
+      options.viewColumn ?? vscode.ViewColumn.Active,
       {
         enableScripts: true,
         retainContextWhenHidden: true,
@@ -257,14 +270,7 @@ export class SpecEditorSession {
       return;
     }
     const full = path.resolve(this.options.root, rel);
-    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(full));
-    const ln = Math.max(0, (line ?? 1) - 1);
-    const ch = Math.max(0, (col ?? 1) - 1);
-    const pos = new vscode.Position(Math.min(ln, Math.max(0, doc.lineCount - 1)), ch);
-    await vscode.window.showTextDocument(doc, {
-      selection: new vscode.Range(pos, pos),
-      viewColumn: vscode.ViewColumn.Beside,
-    });
+    await this.openFile(full, line, col);
   }
 
   private async runCreate(rawSpec: Record<string, unknown>, buildAfter: boolean, subView: boolean): Promise<void> {
@@ -294,6 +300,7 @@ export class SpecEditorSession {
     const primaryRel = res.data.wrote[0];
     if (primaryRel && isUnderProjectRoot(this.options.root, primaryRel)) {
       const primaryAbs = path.resolve(this.options.root, primaryRel);
+      await this.openFile(primaryAbs);
       const name = typeof spec.name === "string" && spec.name ? spec.name : path.basename(primaryRel);
       const kind = typeof spec.kind === "string" ? spec.kind : "";
 
@@ -360,16 +367,15 @@ export class SpecEditorSession {
         const r = await this.editor.env.get(setupScript);
         return r.env ?? r.failure ?? "failed to source setup script";
       },
+      firstEnv: this.options.firstEnv,
       output: this.editor.buildOutput,
       confirmBuild: this.confirmBuild,
       build: this.build,
       tell: this.tell,
-      openFile: async (absPath: string) => {
-        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(absPath));
-        await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside });
-      },
+      openFile: async (absPath: string) => this.openFile(absPath),
       fail: (error: string) => {
         this.post({ type: "error", message: error });
+        this.options.onError?.(error);
         this.tell(error);
       },
     };

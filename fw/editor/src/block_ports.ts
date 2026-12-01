@@ -1,5 +1,6 @@
 // A block's connections and what follows from them: what can replace it, and what a source file for it declares (§4.9)
 import type { TreeInfo } from "../shared/tree_info";
+import { SPEC_VERSION } from "../shared/spec_protocol";
 import type { Manifest } from "./manifest";
 import { portsOf, treePortsOf } from "./graph_model";
 import type { GraphBlock, GraphPort, GraphView } from "../shared/protocol";
@@ -92,14 +93,40 @@ export function replaceCandidates(graph: GraphView, manifest: Manifest, id: stri
   return [...all.filter((c) => c.why === null), ...all.filter((c) => c.why !== null)];
 }
 
-// Only a type it can be sure of: a call's "request -> response" is not one port type. An algorithm's output wired to a
-// device is what the device writes, so its file has SAFE_STOP (§4.7).
-export function scaffoldArgs(graph: GraphView, block: GraphBlock): string[] {
-  const args = ["scaffold", block.type, "--kind", block.kind];
+// Prefills a fw_spec 1.3 object for a missing block from its wired connections in the graph (BE15, block editor plan 2a.5).
+// Only includes a type it can be sure of (not a call's "request -> response"). An algorithm's output wired to a device gets
+// `device: true`, which forces class + SAFE_STOP (§4.7).
+export function scaffoldSpec(graph: GraphView, block: GraphBlock): Record<string, unknown> {
+  const inputs: Record<string, unknown>[] = [];
+  const outputs: Record<string, unknown>[] = [];
+  const resources: Record<string, unknown>[] = [];
+  let params: { id: string } | undefined;
+
   for (const w of wiredPorts(graph, block.id)) {
     const sure = w.types.length === 1 && !w.types[0].includes(" -> ");
-    const writes = block.kind === "algorithm" && w.side === "out" && w.device ? ":device" : "";
-    args.push(w.resource ? "--resource" : w.side === "in" ? "--input" : "--output", (sure ? `${w.name}=${w.types[0]}` : w.name) + writes);
+    const typeObj = sure ? { id: w.types[0] } : undefined;
+    if (w.resource) {
+      resources.push({ name: w.name, ...(typeObj ? { type: typeObj } : {}), access: "read" });
+    } else if (w.side === "in") {
+      if (block.kind === "driver" && w.name === "params" && typeObj) {
+        params = typeObj;
+      } else {
+        inputs.push({ name: w.name, ...(typeObj ? { type: typeObj } : {}) });
+      }
+    } else {
+      const writesDevice = block.kind === "algorithm" && w.device;
+      outputs.push({ name: w.name, ...(typeObj ? { type: typeObj } : {}), ...(writesDevice ? { device: true } : {}) });
+    }
   }
-  return args;
+
+  const spec: Record<string, unknown> = {
+    fw_spec: SPEC_VERSION,
+    kind: block.kind,
+    name: block.type,
+  };
+  if (params) spec.params = params;
+  if (inputs.length > 0) spec.inputs = inputs;
+  if (outputs.length > 0) spec.outputs = outputs;
+  if (resources.length > 0) spec.resources = resources;
+  return spec;
 }
