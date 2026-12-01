@@ -424,6 +424,9 @@ rules = [
     (spec("algorithm", "X", inputs=[{"name": "a", "role": "trigger"}, {"name": "p", "role": "latest", "max_wait": 1000}]),
      "/inputs/1/max_wait", "MAX_WAIT on a port is an algorithm's trigger input's"),
     (spec("device", "X", inputs=[{"name": "cmd", "queue": {"depth": 2, "policy": "drop_oldest"}}]), "/inputs/0/queue", "QUEUE on a device's input is not written"),
+    # device.hpp refuses it at load; oracle 1 found check let it through (block editor plan 1.8b)
+    (spec("device", "X", outputs=[{"name": "s", "type": T("fw/float64")}], period={"period": 1000000, "catchup": True}), "/period/catchup",
+     "a device's period has no catchup"),
     (spec("bt_action", "X", inputs=[{"name": "a", "queue": {"depth": 2, "policy": "drop_oldest"}}]), "/inputs/0/queue", "'a' is latest"),
     (spec("bt_action", "X", inputs=[{"name": "i", "role": "inout", "init": 1}]), "/inputs/0", "an inout port's options are not written"),
     (spec("algorithm", "X", inputs=[{"name": "a"}], resources=[{"name": "m", "access": "write", "nonblocking": True}]),

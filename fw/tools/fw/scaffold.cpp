@@ -1159,6 +1159,8 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
         if (!period.empty() && outputs.empty())
             return fail(r.period_path, "--period is how often a device reads; it needs an --output (§4.7)",
                         "period is how often a device reads; it needs an output (§4.7)");
+        // device.hpp refuses it when the library is loaded (oracle 1 found check let it through, block editor plan 1.8b)
+        if (r.period_catchup) return fail("/period/catchup", "", "a device's period has no catchup: a reading is taken now, a missed one is gone (§4.7)");
         out.forced_by = "a device is a class (§4.7)";
     }
     if (!bt && !inouts.empty())

@@ -1133,6 +1133,155 @@ std::string matrix_json(const BlockRequest& r) {
     return "{" + joined(rows, ",") + "}";
 }
 
+// ---- manifest_view (BE3, spec §4, block editor plan 1.8b) ----
+// The block's entry in its package's built manifest, as write_block writes it, for what the spec decides: fw spec
+// check's derived.manifest. Oracle 1 compares it with the manifest of what fw scaffold writes, built; oracle 3 with a
+// package's own sources, built. What only the build knows is left out: a type given as C++ only (and so whether it is
+// a FW_PARAMS structure), a resource's cow and store, the source line, a ROS port's defaults. A value given as C++
+// is {"cpp": ...}, which is not compared.
+std::string count_json(const std::string& n) {
+    const bool digits = !n.empty() && n.size() <= 18 && std::all_of(n.begin(), n.end(), [](unsigned char c) { return std::isdigit(c); });
+    return digits ? n : "{\"cpp\":" + json_string(n) + "}";
+}
+std::string wait_json(const std::string& chrono) {
+    return chrono.empty() ? "null" : chrono == "fw::unbounded" ? "\"unbounded\"" : duration_json(chrono);
+}
+std::string manifest_view(const SpecView& v, bool call_operator) {
+    const std::string& k = v.kind;
+    const bool bt = k == "bt_action" || k == "bt_stateful" || k == "bt_condition";
+    const bool boundary = k == "ros_input" || k == "ros_output" || k == "tf_output" || k == "ros_service_in" || k == "ros_service_out";
+    auto b = [](bool x) { return std::string(x ? "true" : "false"); };
+    auto type = [](const ViewType& t) { return t.id.empty() ? std::string() : "\"type\":" + json_string(t.id) + ","; };
+    auto find = [](const std::vector<ViewPort>& ports, const std::string& n) -> const ViewPort* {
+        for (const auto& p : ports)
+            if (p.name == n) return &p;
+        return nullptr;
+    };
+    std::vector<std::string> syncs, outputs, devices;
+    for (const auto& p : v.inputs)
+        if (p.role == "sync") syncs.push_back(p.name);
+    for (const auto& o : v.outputs) {
+        outputs.push_back(o.name);
+        if (o.device) devices.push_back(o.name);
+    }
+    // MAX_WAIT: on a port's tuple; a data or sync handler's is on its first trigger port, a reply or serve handler's
+    // on its call or serve port (§4.3)
+    std::map<std::string, std::string> waits;
+    for (const auto& h : v.handlers) {
+        if (h.max_wait.empty()) continue;
+        if (h.kind == "data" || h.kind == "sync") {
+            const auto& t = h.triggers.empty() && h.kind == "sync" ? syncs : h.triggers;
+            if (!t.empty()) waits[t[0]] = h.max_wait;
+        }
+        if (h.kind == "reply") waits["call " + h.call] = h.max_wait;
+        if (h.kind == "serve") waits["serve " + h.serve] = h.max_wait;
+    }
+    // An input; params: its FW_PARAMS structure, whose ID is its C++ name (a type ID has a '/'); "?" when its type is
+    // C++ only
+    std::vector<std::string> inputs;
+    auto input = [&](const std::string& name, const ViewType& t, const std::string& trigger, bool inout, const ViewPort* p) {
+        const std::string params = t.id.empty() ? "?" : t.id.find('/') == std::string::npos ? t.id : "";
+        std::string s = "{\"name\":" + json_string(name) + "," + type(t) + (trigger.empty() ? "" : "\"trigger\":\"" + trigger + "\",") + "\"inout\":" + b(inout);
+        s += ",\"queue\":" + (p && !p->queue_depth.empty() ? "{\"depth\":" + count_json(p->queue_depth) + ",\"policy\":" + json_string(p->queue_policy) + "}"
+                                                           : std::string("null"));
+        s += ",\"coalesce\":" + b(p && p->coalesce);
+        s += ",\"max_wait_ns\":" + wait_json(p && !p->max_wait.empty() ? p->max_wait : waits.count(name) ? waits[name] : "");
+        s += ",\"init\":" + b(p && !p->init.empty());
+        if (params != "?") s += ",\"params\":" + (params.empty() ? std::string("null") : json_string(params));
+        s += ",\"generic\":false,\"watchdog_ns\":" + wait_json(p ? p->watchdog : "") + "}";
+        inputs.push_back(s);
+    };
+    for (const auto& p : v.inputs) input(p.name, p.type, p.role == "inout" ? "latest" : p.role, p.role == "inout", &p);
+    // A driver's or a plugin's PARAMS(T); an mcap driver's play settings (spec §4)
+    if (k == "mcap_driver") input("params", {"fw::ros::McapPlay", ""}, "latest", false, nullptr);
+    else if (!v.params.id.empty() || !v.params.cpp.empty()) input("params", v.params, "latest", false, nullptr);
+    std::vector<std::string> outs, calls, serves, resources;
+    for (const auto& o : v.outputs)
+        outs.push_back("{\"name\":" + json_string(o.name) + "," + type(o.type) + "\"stream\":" + (o.stream.empty() ? "null" : count_json(o.stream)) +
+                       ",\"guaranteed\":" + b(o.guaranteed) + ",\"generic\":false}");
+    // A service's request and response are <id>_Request and <id>_Response; a call's MAX_INFLIGHT is 1 and its TIMEOUT 1 s
+    // when not given
+    auto srv = [](const ViewType& t) {
+        return t.id.empty() ? std::string() : "\"request\":" + json_string(t.id + "_Request") + ",\"response\":" + json_string(t.id + "_Response") + ",";
+    };
+    for (const auto& c : v.calls)
+        calls.push_back("{\"name\":" + json_string(c.name) + "," + srv(c.srv) + "\"max_inflight\":" + (c.max_inflight.empty() ? "1" : count_json(c.max_inflight)) +
+                        ",\"timeout_ns\":" + (c.timeout.empty() ? "1000000000" : wait_json(c.timeout)) + ",\"max_wait_ns\":" + wait_json(waits["call " + c.name]) + "}");
+    if (k == "ros_service_in") calls.push_back("{\"name\":\"call\"," + srv(v.srv) + "\"max_inflight\":1,\"timeout_ns\":1000000000,\"max_wait_ns\":null}");
+    for (const auto& s : v.serves)
+        serves.push_back("{\"name\":" + json_string(s.name) + "," + srv(s.srv) + "\"max_wait_ns\":" + wait_json(waits["serve " + s.name]) + "}");
+    if (k == "ros_service_out") serves.push_back("{\"name\":\"serve\"," + srv(v.srv) + "\"max_wait_ns\":null}");
+    for (const auto& x : v.resources)
+        resources.push_back("{\"name\":" + json_string(x.name) + "," + type(x.type) + "\"write\":" + b(x.role == "write" || x.role == "read_write") +
+                            ",\"nonblocking\":" + b(x.nonblocking) + (x.type.id.empty() ? "" : ",\"file\":" + b(x.type.id == "fw/File")) + "}");
+    // The handlers: what each uses, split as the manifest has it (inputs, resources, call ports); an inout port is
+    // optional there (§4.13)
+    std::vector<std::string> handlers;
+    auto handler = [&](const std::string& name, const std::string& kind, const std::vector<std::string>& triggers, const std::vector<ViewUse>& uses,
+                       const std::vector<std::string>& emits, const std::string& period, bool catchup, const std::string& timeout, bool emergency,
+                       const std::string& call, const std::string& serve) {
+        std::vector<std::string> in, res, called;
+        for (const auto& u : uses) {
+            if (const ViewPort* p = find(v.inputs, u.port)) in.push_back("{\"port\":" + json_string(u.port) + ",\"optional\":" + b(p->role == "inout" || u.optional) + "}");
+            else if (find(v.resources, u.port)) res.push_back(u.port);
+            else called.push_back(u.port);
+        }
+        handlers.push_back("{\"name\":" + json_string(name) + ",\"kind\":\"" + kind + "\",\"triggers\":" + strings_json(triggers) +
+                           ",\"sync_timeout_ns\":" + wait_json(timeout) + ",\"period\":" +
+                           (period.empty() ? std::string("null") : "{\"period_ns\":" + wait_json(period) + ",\"catchup\":" + b(catchup) + "}") + ",\"uses\":[" +
+                           joined(in, ",") + "],\"emits\":" + strings_json(emits) + ",\"calls\":" + strings_json(called) + ",\"resources\":" + strings_json(res) +
+                           ",\"call_port\":" + (call.empty() ? "null" : json_string(call)) + ",\"serve_port\":" + (serve.empty() ? "null" : json_string(serve)) +
+                           ",\"emergency\":" + b(emergency) + "}");
+    };
+    // A function's or operator()'s one handler: named after the block or operator(); it USES every latest input and
+    // resource, EMITS every output; a BT leaf's ticks, an algorithm's runs on its trigger inputs, its sync group or its
+    // timer (spec §4)
+    if (v.form == "function" || call_operator) {
+        std::vector<ViewUse> uses;
+        std::vector<std::string> triggers;
+        for (const auto& p : v.inputs) {
+            if (p.role == "latest" || p.role == "inout") uses.push_back({p.name, p.optional, true, ""});
+            if (p.role == "trigger") triggers.push_back(p.name);
+        }
+        for (const auto& x : v.resources) uses.push_back({x.name, false, false, ""});
+        const std::string name = call_operator ? "operator()" : v.name;
+        if (bt) handler(name, "bt_tick", {}, uses, outputs, "", false, "", false, "", "");
+        else if (!triggers.empty() || !syncs.empty()) handler(name, "data", triggers.empty() ? syncs : triggers, uses, outputs, "", false, "", false, "", "");
+        else handler(name, "period", {}, uses, outputs, v.period, v.period_catchup, "", false, "", "");
+    }
+    static const std::map<std::string, std::string> kinds = {
+        {"data", "data"},       {"sync", "data"},         {"sync_timeout", "data"}, {"emergency", "data"}, {"period", "period"},   {"read", "period"},
+        {"eos", "eos"},         {"configure", "configure"}, {"activate", "activate"}, {"deactivate", "deactivate"}, {"cleanup", "cleanup"},
+        {"reply", "reply"},     {"serve", "serve"},       {"safe_stop", "safe_stop"}, {"tick", "bt_tick"},   {"start", "bt_start"},
+        {"running", "bt_running"}, {"halted", "bt_halted"}};
+    bool watches = false;
+    for (const auto& h : v.handlers) {
+        if (h.kind == "file_changed") {
+            watches = true;  // the block's watches_file (BE13)
+            continue;
+        }
+        const bool lifecycle = h.kind == "configure" || h.kind == "activate" || h.kind == "deactivate" || h.kind == "cleanup";
+        if (k == "fs_plugin" && lifecycle) continue;  // in the plugin's own thunk table, not the handlers (spec §4)
+        const auto kind = kinds.find(h.kind);
+        if (kind == kinds.end()) continue;
+        // SAFE_STOP sends what writes a device; a device's read sends every output (no EMITS)
+        const auto& emits = h.kind == "safe_stop" ? devices : h.kind == "read" ? outputs : h.emits;
+        const auto& triggers = h.kind == "sync" && h.triggers.empty() ? syncs : h.triggers;
+        handler(h.method, kind->second, triggers, h.uses, emits, h.kind == "period" ? h.period : h.kind == "read" ? v.period : "",
+                h.kind == "period" ? h.catchup : h.kind == "read" && v.period_catchup, h.kind == "sync_timeout" ? h.timeout : "", h.kind == "emergency",
+                h.kind == "reply" ? h.call : "", h.kind == "serve" ? h.serve : "");
+    }
+    const auto& o = v.options;
+    return "{\"name\":" + json_string(v.name) + ",\"kind\":\"" + (bt ? "algorithm" : k == "mcap_driver" ? "driver" : k == "tf_output" ? "ros_output" : k) +
+           "\",\"bt_kind\":\"" + (k == "bt_action" ? "action" : k == "bt_stateful" ? "stateful" : k == "bt_condition" ? "condition" : "none") +
+           "\",\"inputs\":[" + joined(inputs, ",") + "],\"outputs\":[" + joined(outs, ",") + "],\"calls\":[" + joined(calls, ",") + "],\"resources\":[" +
+           joined(resources, ",") + "],\"serves\":[" + joined(serves, ",") + "],\"handlers\":[" + joined(handlers, ",") + "],\"options\":{\"reentrant\":" +
+           b(o.reentrant) + ",\"threads\":" + (o.threads.empty() ? "1" : count_json(o.threads)) + ",\"restart_process\":" + b(o.restart_process) +
+           ",\"sync_exact\":" + b(o.sync_exact) + ",\"sync_slop_ns\":" + wait_json(o.sync_slop) + ",\"max_wait_ns\":" + wait_json(o.max_wait) +
+           "},\"prefix\":" + (k == "fs_plugin" ? json_string(v.prefix) : "null") + ",\"one_instance\":" + b(v.one_instance) + ",\"watches_file\":" + b(watches) +
+           ",\"ros\":" + (boundary ? "{\"tf_output\":" + b(k == "tf_output") + ",\"service_error_reply\":" + b(!v.on_error.empty()) + "}" : std::string("null")) + "}";
+}
+
 std::string derived_json(const BlockRequest& block, bool is_block, const SpecResult& out) {
     std::string s = "{\"actuator\":" + std::string(out.actuator ? "true" : "false");
     // The ROS boundary and mcap drivers have no code of their own, so no form (1.5a)
@@ -1147,7 +1296,7 @@ std::string derived_json(const BlockRequest& block, bool is_block, const SpecRes
         for (const auto& [fn, sig] : out.signatures) sigs.push_back(json_string(fn) + ":" + json_string(sig));
         s += ",\"signatures\":{" + joined(sigs, ",") + "}";
     }
-    if (is_block) s += ",\"matrix\":" + matrix_json(block);
+    if (is_block) s += ",\"matrix\":" + matrix_json(block) + ",\"manifest\":" + manifest_view(block_view(block, out), block.call_operator);
     std::vector<std::string> writes = {out.file};
     writes.insert(writes.end(), out.more_files.begin(), out.more_files.end());  // a type's .cpp (1.6c)
     return s + ",\"writes\":" + strings_json(writes) + ",\"build\":" + strings_json(out.packages) + "}";

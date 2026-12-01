@@ -534,7 +534,8 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
     "signatures": { "on_imu": "void on_imu(const sensor_msgs::msg::Imu& imu, const ekf_nav::EkfParams& params)" },
     "matrix": { "on_imu": { "imu": ["trigger"], "odom": [], "params": ["uses", "optional"], "state": ["emits"] } },
     "writes": ["algorithms/Ekf/Ekf.cpp"],
-    "build": ["CMakeLists.txt: find_package(sensor_msgs REQUIRED)"]
+    "build": ["CMakeLists.txt: find_package(sensor_msgs REQUIRED)"],
+    "manifest": { "name": "Ekf", "kind": "algorithm", "inputs": ["..."], "handlers": ["..."], "...": "..." }
   }
 }
 ```
@@ -544,6 +545,7 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
   - `problems` 先列第一個 error（若有），再列各個 warning；沒有 `--json` 時，warning 印在 stderr。
 - `signatures` 是 fw 寫出的每個函式與成員函式，與寫進檔案的文字相同。
 - `matrix` 是每個 handler 對每個埠「可以勾的格」。編輯器照它畫，自己不判斷（BE6）。
+- `manifest` 是 `manifest_view(spec)`：這個 block 建置後在 manifest 裡的那一筆，見 §4。只有 block 才有（計畫 1.8b）。
   - 每格是這幾個字的清單：`trigger`（它自己的觸發埠）、`uses`、`optional`（latest 輸入可以寫成 `fw::Optional`）、`emits`。
   - 不能勾的格是空清單：別的 handler 的觸發埠；不送東西的 handler（緊急停止、`SAFE_STOP`、device 的 read 與 data、生命週期）的輸出；生命週期的 inout 埠。
   - 呼叫埠：reply handler 自己的那個是 `trigger`；會呼叫的 handler 可以 `uses`，資料結束、生命週期與 `SAFE_STOP` 不行。服務埠：只有它的 serve handler 是 `trigger`。（1.4c）
@@ -574,6 +576,16 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 ## 4. manifest_view：spec 對到 manifest
 
 用於標準答案 1。下表沒有列到的不比對：`{cpp}` 的值、`hints`、`form`、`on_error` 的名稱。
+
+計畫 1.8b 的決定與實作（使用者決定放在 fw）：
+- `manifest_view` 在 fw 裡，是 `fw spec check --json` 的 `derived.manifest`。形狀和 manifest 的 `blocks[]` 一筆相同（`write_block` 寫的鍵），由 check 推導後的 spec 算出，所以 fw 補上的 handler 也在裡面。
+- 只給 spec 決定得了的部分。以下不給：
+  - 只給 `cpp` 的型別：沒有 `type` 鍵，也不知道它是不是 FW_PARAMS 的 struct，所以沒有 `params` 鍵；
+  - resource 的 `cow`、`store`：取決於型別本身；
+  - `source`（檔案與行）、ROS 埠的 `defaults`。
+- 以 `{cpp}` 給的值照原樣放成 `{"cpp": ...}`，不比對。
+- 比對（`fw/tests/spec_cases.py` 的 `manifest_differences`）只比 `derived.manifest` 有的鍵：埠、呼叫、服務依名稱，handler 依 kind 與名稱，handler 的 uses 依埠，名稱的清單不管順序。
+- 標準答案 1（ctest `fw_spec_build`）：語料寫進一個專案，用 colcon 建置一次並載入，比對每個 block。標準答案 3（ctest `fw_spec_show`，以及驗證資料夾的 ekf_nav）：show 讀出的 spec 拿掉 `file`、`namespace` 後交給 check，比對它的 `derived.manifest`。原本測試裡手寫的 block 對照已刪掉；params、hardware 與 type 仍照原樣比。
 
 fs plugin 的生命週期回呼（`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVATE`、`ON_CLEANUP`）也不比對。原因：它們存在 plugin 自己的 thunk 表裡（`plugin.hpp` 的 `hooks`），不在 descriptor 的 `handlers`。要讓 manifest 看得到，就得改 descriptor，那會升 ABI（BE13）。所以這幾個回呼靠標準答案 2 驗證。fs plugin 的 `ON`、`SERVES`、`ON_EOS` 有在 `handlers` 裡，照常比對。
 
@@ -632,7 +644,7 @@ fs plugin 的生命週期回呼（`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVAT
   - `watchdog` 只能設在命令埠；
   - 不能有 `ON_EOS`；
   - `emergency` 至多一個。
-- **device**：沒有資源；輸入只有 latest（參數）或 trigger（它要寫的）；有輸出就要有 `read` handler。
+- **device**：沒有資源；輸入只有 latest（參數）或 trigger（它要寫的）；有輸出就要有 `read` handler；`period` 不能有 `catchup`（`device.hpp` 在載入時拒絕，計畫 1.8b 的標準答案 1 找到 check 原本放行）。
 - **driver**：只有 params 與輸出。
 - **fs plugin**：
   - 寫入埠要有 `QUEUE`；

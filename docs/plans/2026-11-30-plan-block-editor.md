@@ -800,3 +800,41 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
       - group 接受不認得的 key、use 的 `optional` 不檢查型別、enum 接受任何 spec 層的 key：`fw_spec` 失敗。group 這一處，原本手寫的情況抓不到。
     - fw 的程式沒有改，所以這一步沒有重跑新舊旗標對照與 ekf_nav 的標準答案 3。
     - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 181/181（多了 `fw_spec_complete`），editor unit 165，viewer unit 29（第一次就通過）。
+- 2026-12-01，1.8b 完成：`manifest_view` 與標準答案 1。語料寫進一個套件，建置一次。
+  - **`manifest_view`**（`fw/tools/fw/spec.cpp`，照使用者的決定放在 fw）：`fw spec check --json` 的 `derived` 多了 `manifest`。
+    - 內容是這個 block 建置後在 manifest 裡的那一筆，形狀和 `write_block` 寫的相同；由 check 推導後的 spec 算出，所以 fw 補上的 handler 也在裡面。
+    - 照 spec §4 的表對映，例如：
+      - function 與 `operator()` 隱含的那個 handler；
+      - sync、`SYNC_TIMEOUT`、緊急停止都是 data handler；
+      - device 的 read 是 period handler，週期是 device 的；
+      - `SAFE_STOP` 送出寫 device 的輸出；
+      - BT 的 inout 埠在 uses 裡記成 optional；
+      - fs plugin 的生命週期回呼不列，`ON_FILE_CHANGED` 寫成 `watches_file`；
+      - mcap driver 有一個 `params` 輸入，型別是 `fw::ros::McapPlay`；
+      - 呼叫沒寫時，`max_inflight` 是 1、`timeout_ns` 是 1 s。
+    - 只給 spec 決定得了的部分：只給 `cpp` 的型別、resource 的 `cow` 與 `store`、`source`、ROS 埠的 `defaults` 都不給；以 `{cpp}` 給的值照原樣放，不比對（spec §4 的 1.8b 補充）。
+  - **比對**：`spec_cases.py` 的 `manifest_differences` 只比 `derived.manifest` 有的鍵。埠、呼叫、服務依名稱比，handler 依 kind 與名稱比，handler 的 uses 依埠比，名稱的清單不管順序。
+  - **標準答案 1**（新的 ctest `fw_spec_build`，`check_fw_spec_build.py`）：
+    - 把建置目錄的 fw 安裝到暫存資料夾，專案照常用 `find_package(fw)` 找到它；
+    - 語料寫進一個 `fw new` 的專案，用 colcon 建置一次，包含專案自己的兩個 msg（rosidl）。這就是 spec §2.4 說的常駐建置測試；
+    - 寫出 `TODO_` 的 spec 不放進建置（BE12），目前只有 Todo；
+    - 建置時 `fw_add_blocks` 會載入函式庫寫出 manifest，所以註冊不起來的 block 會讓建置失敗；
+    - 47 個 block 全部和寫檔前 check 給的 `derived.manifest` 相同；block 的埠用到的 params struct（Gains）也在 manifest 的 params 裡，欄位相同。
+    - 約 17 秒。
+  - **標準答案 1 第一次跑就找到一個差異**：語料的 DevH 是 period 帶 `catchup` 的 device。check 接受、檔案也能編譯，但載入時 `device.hpp` 拒絕：「PERIOD has no catchup: a reading is taken now, a missed one is gone」。
+    - check 現在也拒絕，路徑是 `/period/catchup`（`scaffold.cpp` 的 device 規則）；`fw_spec` 加了這個情況；
+    - DevH 改成不帶 `catchup`；
+    - spec §5 的 device 規則補上這一條。
+    - 這正是 BE12 說的「check 的判定等於產生、編譯、載入的判定」。1.8c 的差異測試會再從另外兩組語料找。
+  - **標準答案 3 改用 `derived.manifest`**（`fw_spec_show`）：
+    - show 讀出的 spec 拿掉 `file`、`namespace`，在另一個空專案裡交給 check（原始碼所在的專案裡可能已經有同名的檔），再比對 `derived.manifest` 和建置後的 manifest；
+    - 原本測試裡手寫的 block 對照（約 100 行）刪掉了。params、hardware 與 type 照原樣比；
+    - rules_pkg 15 個、sample_ros_pkg 28 個 block 第一次就全部相同。
+  - **驗證**：
+    - ekf_nav 的標準答案 3（驗證資料夾的 `oracle3_nav.py` 也加上 `derived.manifest`）：28 個 block 經 `derived.manifest` 比對全部相同，0 個問題。
+    - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。旗標寫不出 `catchup`，所以新的 device 規則不影響旗標。
+    - 故意改壞 3 處，都失敗：
+      - `manifest_view` 把 inout 的 use 記成不是 optional：`fw_spec_build` 失敗（Leaf、Go、LeafH）。測試套件沒有 inout 埠，所以只有標準答案 1 抓得到；
+      - 呼叫沒寫 `TIMEOUT` 時給 2 s：`fw_spec_build` 失敗（SvcFill、Spelt）。測試套件唯一的呼叫（rules_pkg 的 Caller）寫了 `TIMEOUT(100ms)`，所以標準答案 3 沒抓到；
+      - device 的 `catchup` 又放行：`fw_spec` 失敗。
+    - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 182/182（多了 `fw_spec_build`），editor unit 165，viewer unit 29（第一次就通過）。

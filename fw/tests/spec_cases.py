@@ -1,7 +1,8 @@
 """The specs fw's tests write, read back and build (block editor plan 1.8a): one corpus for oracle 2
 (check_fw_spec_show.py), the completeness test (check_fw_spec_complete.py, BE10) and, from 1.8b, the one package built
 once. Each is a spec without its envelope ("fw_spec"); a project of fw new named proj holds them all, with FILES.
-Each group's comment says which step of the block editor plan added it.
+Each group's comment says which step of the block editor plan added it. manifest_differences compares fw spec check's
+derived.manifest with a built manifest (oracles 1 and 3, 1.8b).
 """
 
 T = lambda i: {"id": i}  # noqa: E731
@@ -90,7 +91,7 @@ SPECS = [
     {"kind": "algorithm", "name": "ActOp", "form": "class", "inputs": [{"name": "cmd", "type": T("fw/float64")}, {"name": "hw", "type": T("fw/int32"), "role": "latest", "optional": True}],
      "outputs": [{"name": "out", "type": T("fw/float64"), "device": True}]},
     {"kind": "device", "name": "DevH", "inputs": [{"name": "params", "type": T("fw/int32"), "role": "latest"}, {"name": "cmd", "type": T("fw/float64")}],
-     "outputs": [{"name": "s", "type": T("fw/float64")}], "period": {"period": 5000000, "catchup": True},
+     "outputs": [{"name": "s", "type": T("fw/float64")}], "period": {"period": 5000000},
      "handlers": [{"kind": "read", "uses": [{"port": "params", "optional": True}]}, {"kind": "data", "triggers": ["cmd"], "method": "send", "uses": [{"port": "params"}]},
                   {"kind": "activate", "method": "connect", "uses": [{"port": "params"}]}, {"kind": "deactivate"}]},
     {"kind": "bt_action", "name": "LeafH", "form": "class", "inputs": [{"name": "a", "type": T("fw/float64")}, {"name": "b", "type": T("fw/int32")},
@@ -213,3 +214,23 @@ struct AddSrv {
 FW_REGISTER_TYPE(proj::AddSrv::Request, "proj/AddSrv_Request")
 FW_REGISTER_TYPE(proj::AddSrv::Response, "proj/AddSrv_Response")
 """}
+
+
+def manifest_differences(view, built, at=""):
+    """Where fw spec check's derived.manifest (manifest_view, BE3) and a block's entry in a built manifest differ
+    (oracles 1 and 3, block editor plan 1.8b). Only what the view gives is compared: a key it leaves out, or a value it
+    gives as {"cpp": ...}, only the build knows. Ports, calls and serves are matched by name, handlers by kind and
+    name, a handler's uses by port; lists of names in any order."""
+    if isinstance(view, dict) and set(view) == {"cpp"}:
+        return []
+    if isinstance(view, list) and isinstance(built, list) and (view or built) and all(isinstance(i, dict) for i in view + built):
+        def key(i):
+            return f"{i['kind']} {i['name']}" if "triggers" in i else i.get("name", i.get("port"))
+        mine, theirs = {key(i): i for i in view}, {key(i): i for i in built}
+        out = [f"{at}: {sorted(set(mine) - set(theirs))} only in the view, {sorted(set(theirs) - set(mine))} only in the manifest"] if set(mine) != set(theirs) else []
+        return out + [d for n in mine if n in theirs for d in manifest_differences(mine[n], theirs[n], f"{at}/{n}")]
+    if isinstance(view, list) and isinstance(built, list):
+        return [] if sorted(map(str, view)) == sorted(map(str, built)) else [f"{at}: {view} / {built}"]
+    if isinstance(view, dict) and isinstance(built, dict):
+        return [d for k, x in view.items() for d in (manifest_differences(x, built[k], f"{at}/{k}") if k in built else [f"{at}/{k}: not in the manifest"])]
+    return [] if view == built else [f"{at}: {view} / {built}"]

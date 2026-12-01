@@ -751,6 +751,12 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_complete.py $<TARGET_FILE:fw>
                 ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_complete_scratch ${CMAKE_CURRENT_SOURCE_DIR})
       set_tests_properties(fw_spec_complete PROPERTIES TIMEOUT 120)
+      # Oracle 1 (block editor plan 1.8b): the corpus written into one project, built once with colcon against fw
+      # installed from this build, loaded; each block's manifest entry is fw spec check's derived.manifest
+      add_test(NAME fw_spec_build
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_build.py $<TARGET_FILE:fw>
+                ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_build_scratch ${CMAKE_CURRENT_BINARY_DIR})
+      set_tests_properties(fw_spec_build PROPERTIES TIMEOUT 1200)
       add_test(NAME rules
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rules.py $<TARGET_FILE:fw>
                 ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/rules_scratch ${CMAKE_CURRENT_SOURCE_DIR})

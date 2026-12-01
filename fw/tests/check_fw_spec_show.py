@@ -5,7 +5,8 @@
 - oracle 2: what fw scaffold --spec writes reads back (fw spec show) as fw spec check gave the spec, for every kind
   fw writes; and fw spec check takes back the spec it gave. The specs are spec_cases.py's (1.8a);
 - oracle 3: tests/rules_pkg's and tests/sample_ros_pkg's sources, read by fw spec show, are what their built manifests
-  have;
+  have: a block as fw spec check's derived.manifest of what show read (manifest_view, 1.8b), a params or hardware
+  structure field by field, a type's view, cow and store;
 - what it does not read says why (a macro of the project's own, #if, a later step), and what is not a registration
   (a comment, a string, a #define) is not one; an include guard is not an #if;
 - where each part is; #<name>; --stdin-files; fw spec list; a file's alias (using) keeps its spelling.
@@ -20,7 +21,7 @@ import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # spec_cases.py is imported from the source tree: no __pycache__ there
-from spec_cases import FILES, SPECS  # noqa: E402
+from spec_cases import FILES, SPECS, manifest_differences  # noqa: E402
 
 FW, SCRATCH, SOURCE, RULES_MANIFEST, CXX, INCLUDE = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]), sys.argv[5], sys.argv[6]
 SAMPLE_ROS_MANIFEST = Path(sys.argv[7])
@@ -143,10 +144,7 @@ def params_compared(spec, mp):
             (theirs, [(g["name"], g["persist"], g["apply_immediate"]) for g in mp["groups"] if g["name"]]))
 
 
-HANDLER = {"data": "data", "sync": "data", "sync_timeout": "data", "emergency": "data", "reply": "reply", "serve": "serve", "period": "period", "eos": "eos", "configure": "configure",
-           "activate": "activate", "deactivate": "deactivate", "cleanup": "cleanup", "read": "period", "safe_stop": "safe_stop",
-           "tick": "bt_tick", "start": "bt_start", "running": "bt_running", "halted": "bt_halted"}
-BOUNDARY = ("ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out", "mcap_driver")
+checker = project("oracle3_check")  # fw spec check of what show reads (1.8b)
 read_blocks = read_params = read_types = read_plugins = 0
 for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAMPLE_ROS_MANIFEST)):
     manifest = json.loads(manifest_path.read_text())
@@ -193,103 +191,17 @@ for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAM
             if b is None:
                 continue
             read_blocks += 1
-            name = spec["name"]
-            # A type is compared when show gives its ID; one it gives only as C++ is not (BE3: what can be read)
-            ids = {x["name"]: x.get("type", {}).get("id") for k in ("inputs", "outputs", "resources") for x in spec.get(k, [])}
-            known = lambda n, t: t if ids.get(n) else None  # noqa: E731
-            ins = {(i["name"], i.get("type", {}).get("id"), i.get("role")) for i in spec.get("inputs", [])}
-            mins = {(i["name"], known(i["name"], i["type"]), "inout" if i["inout"] else i["trigger"]) for i in b["inputs"] if not (spec["kind"] in ("driver", "mcap_driver", "fs_plugin") and i["name"] == "params")}
-            check(ins == mins, f"{name}: inputs {sorted(ins, key=str)} / {sorted(mins, key=str)}")
-            if spec["kind"] in ("driver", "fs_plugin"):
-                mp = [i for i in b["inputs"] if i["name"] == "params"]
-                check((spec.get("params", {}).get("id")) == (mp[0]["type"] if mp else None), f"{name}: params")
-            outs = {(o["name"], o.get("type", {}).get("id")) for o in spec.get("outputs", [])}
-            check(outs == {(o["name"], known(o["name"], o["type"])) for o in b["outputs"]}, f"{name}: outputs {outs}")
-            res = {(x["name"], x.get("type", {}).get("id"), x.get("access") in ("write", "read_write")) for x in spec.get("resources", [])}
-            check(res == {(x["name"], known(x["name"], x["type"]), x["write"]) for x in b["resources"]}, f"{name}: resources")
-            for i in spec.get("inputs", []):
-                mi = next(x for x in b["inputs"] if x["name"] == i["name"])
-                check(i.get("watchdog") == mi["watchdog_ns"], f"{name}.{i['name']}: watchdog")
-                check(i.get("queue") == mi["queue"], f"{name}.{i['name']}: queue {i.get('queue')} / {mi['queue']}")
-                if "max_wait" in i:
-                    check(i["max_wait"] == mi["max_wait_ns"], f"{name}.{i['name']}: max_wait {i['max_wait']} / {mi['max_wait_ns']}")
-                check(("init" in i) == mi["init"], f"{name}.{i['name']}: init")
-                check(i.get("coalesce", False) == mi["coalesce"], f"{name}.{i['name']}: coalesce")  # block editor plan 1.7
-            for o in spec.get("outputs", []):
-                mo = next(x for x in b["outputs"] if x["name"] == o["name"])
-                check(o.get("stream") == mo["stream"], f"{name}.{o['name']}: stream {o.get('stream')} / {mo['stream']}")
-            for x in spec.get("resources", []):
-                mx = next(y for y in b["resources"] if y["name"] == x["name"])
-                check(x.get("nonblocking", False) == mx["nonblocking"], f"{name}.{x['name']}: nonblocking")
-                check((x.get("type", {}).get("id") == "fw/File") == mx["file"], f"{name}.{x['name']}: a fw::File")
-            # A filesystem plugin (block editor plan 1.7, BE13): PREFIX, ONE_INSTANCE, and ON_FILE_CHANGED as watches_file.
-            # Its lifecycle callbacks are in its own thunk table, not the manifest's handlers (spec §4): not compared
-            check((spec.get("prefix"), spec.get("one_instance", False)) == (b["prefix"], b["one_instance"]), f"{name}: prefix, one_instance")
-            check(any(h["kind"] == "file_changed" for h in spec.get("handlers", [])) == b["watches_file"], f"{name}: watches_file")
-            hooks = ("configure", "activate", "deactivate", "cleanup", "file_changed") if spec["kind"] == "fs_plugin" else ()
             read_plugins += spec["kind"] == "fs_plugin"
-            if "handlers" in spec:
-                for h in (h for h in spec["handlers"] if h["kind"] not in hooks):
-                    mh = next((x for x in b["handlers"] if x["name"] == h["method"] and x["kind"] == HANDLER[h["kind"]]), None)
-                    check(mh is not None, f"{name}: handler {h['kind']} {h['method']} is in the manifest")
-                    if mh is None:
-                        continue
-                    check(h.get("triggers", []) == mh["triggers"], f"{name}.{h['method']}: triggers")
-                    used = {u["port"] for u in h.get("uses", [])}
-                    check(used == {u["port"] for u in mh["uses"]} | set(mh["resources"]) | set(mh["calls"]), f"{name}.{h['method']}: uses {used}")
-                    check(h.get("call") == mh["call_port"] and h.get("serve") == mh["serve_port"], f"{name}.{h['method']}: its call or serve port")
-                    # SAFE_STOP sends the outputs that write devices; a device's ON_READ sends every output (no EMITS)
-                    emits = ({o["name"] for o in spec.get("outputs", []) if o.get("device")} if h["kind"] == "safe_stop"
-                             else {o["name"] for o in spec.get("outputs", [])} if h["kind"] == "read" else set(h.get("emits", [])))
-                    check(emits == set(mh["emits"]), f"{name}.{h['method']}: emits")
-                    check((h["kind"] == "emergency") == mh["emergency"], f"{name}.{h['method']}: emergency")
-                    # A use's optional (a latest input's; the manifest calls an inout port optional too), MAX_WAIT on its
-                    # first trigger port, SYNC_TIMEOUT, catchup (block editor plan 1.4b)
-                    latest = {i["name"] for i in spec.get("inputs", []) if i.get("role") == "latest"}
-                    check({u["port"]: u.get("optional", False) for u in h.get("uses", []) if u["port"] in latest} ==
-                          {u["port"]: u["optional"] for u in mh["uses"] if u["port"] in latest}, f"{name}.{h['method']}: optional {h.get('uses')} / {mh['uses']}")
-                    if "max_wait" in h:  # on its first trigger port, its call port or its serve port
-                        port = (h.get("triggers") or [h.get("call") or h.get("serve")])[0]
-                        first = next(x for x in b["inputs"] + b["calls"] + b["serves"] if x["name"] == port)
-                        check(h["max_wait"] == first["max_wait_ns"], f"{name}.{h['method']}: max_wait {h['max_wait']} / {first['max_wait_ns']}")
-                    check(h.get("timeout") == mh["sync_timeout_ns"], f"{name}.{h['method']}: sync_timeout")
-                    if h["kind"] == "period":
-                        check(h.get("catchup", False) == mh["period"]["catchup"], f"{name}.{h['method']}: catchup")
-                # A class whose trigger inputs are in INPUTS has operator() too, which the spec does not list (spec §1.1)
-                check(len([h for h in spec["handlers"] if h["kind"] not in hooks]) == len([x for x in b["handlers"] if x["name"] != "operator()"]),
-                      f"{name}: as many handlers as the manifest")
-            # Calls, serves and options (block editor plan 1.4c): a .srv's request and response are <id>_Request and
-            # <id>_Response; a call's MAX_INFLIGHT is 1 and its TIMEOUT 1 s when not given
-            # The ROS boundary and mcap drivers (block editor plan 1.5a): the manifest's kind, TF, a ROS service's port
-            if spec["kind"] in BOUNDARY:
-                check(b["kind"] == {"tf_output": "ros_output", "mcap_driver": "driver"}.get(spec["kind"], spec["kind"]), f"{name}: kind {b['kind']}")
-                check((b.get("ros") or {}).get("tf_output", False) == (spec["kind"] == "tf_output"), f"{name}: TF")
-                if spec["kind"].startswith("ros_service"):
-                    port = b["calls"] if spec["kind"] == "ros_service_in" else b["serves"]
-                    srv = spec["srv"].get("id", "")
-                    check(len(port) == 1 and (port[0]["request"], port[0]["response"]) == (srv + "_Request", srv + "_Response"), f"{name}: srv {srv}")
-                    check((b.get("ros") or {}).get("service_error_reply", False) == ("on_error" in spec), f"{name}: on_error")
-            for key in ("calls", "serves") if not spec["kind"].startswith("ros_service") else ():
-                mine, theirs = {c["name"]: c for c in spec.get(key, [])}, {c["name"]: c for c in b[key]}
-                check(set(mine) == set(theirs), f"{name}: {key} {sorted(mine)} / {sorted(theirs)}")
-                for n_, c in mine.items():
-                    m = theirs.get(n_)
-                    if m is None:
-                        continue
-                    if c["srv"].get("id"):
-                        check((m["request"], m["response"]) == (c["srv"]["id"] + "_Request", c["srv"]["id"] + "_Response"), f"{name}.{n_}: srv")
-                    if key == "calls":
-                        check(c.get("max_inflight", 1) == m["max_inflight"] and c.get("timeout", 1000000000) == m["timeout_ns"], f"{name}.{n_}: MAX_INFLIGHT, TIMEOUT")
-            o, mo = spec.get("options", {}), b["options"]
-            check((o.get("threads", 1), o.get("reentrant", False), o.get("restart_process", False), o.get("sync_exact", False), o.get("sync_slop"), o.get("max_wait")) ==
-                  (mo["threads"], mo["reentrant"], mo["restart_process"], mo["sync_exact"], mo["sync_slop_ns"], mo["max_wait_ns"]), f"{name}: options {o} / {mo}")
-            # A function's or operator()'s one handler: its latest inputs' optional (fw_spec 1.1), its period's catchup
-            one = next((x for x in b["handlers"] if x["name"] in (name, "operator()")), None)
-            if one is not None:
-                latest = {i["name"]: i.get("optional", False) for i in spec.get("inputs", []) if i.get("role") == "latest"}
-                check(latest == {u["port"]: u["optional"] for u in one["uses"] if u["port"] in latest}, f"{name}: the inputs' optional {latest} / {one['uses']}")
-                if "period" in spec:
-                    check(spec["period"].get("catchup", False) == one["period"]["catchup"], f"{name}: the period's catchup")
+            # Through manifest_view (block editor plan 1.8b): fw spec check's derived.manifest of what show read is the
+            # block's entry in the built manifest, for all it gives (spec §4). The file and namespace are where show
+            # found it; check runs in a project of its own, where no file has the block's name yet
+            mine = {k: v for k, v in spec.items() if k not in ("file", "namespace")}
+            c = json.loads(run("spec", "check", "--json", cwd=checker, stdin=json.dumps(mine)).stdout)
+            errors = [x for x in c["problems"] if x["severity"] == "error"]
+            check(not errors, f"{spec['name']}: fw spec check takes what show read: {errors}")
+            if not errors:
+                d = manifest_differences(c["derived"]["manifest"], b)
+                check(not d, f"{spec['name']}: derived.manifest / the built manifest: " + "; ".join(d))
 check(read_blocks >= 10, f"rules_pkg: {read_blocks} blocks read and compared")
 check(read_params >= 2, f"sample_ros_pkg: {read_params} params and hardware structs read and compared")
 check(read_types >= 2, f"{read_types} types read and compared")
