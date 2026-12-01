@@ -67,3 +67,66 @@ export function configTarget(uri: string): { file: string; scope: string } | nul
   const [file, rest = ""] = uri.slice("config://".length).split("#", 2);
   return file ? { file, scope: rest.split(":", 1)[0].replace(/^\//, "") } : null;
 }
+
+function yamlDefaultText(v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v === "boolean" || typeof v === "number") return String(v);
+  if (typeof v === "string") return JSON.stringify(v);
+  if (Array.isArray(v)) return JSON.stringify(v);
+  if (typeof v === "object" && typeof (v as { cpp?: unknown }).cpp === "string") {
+    return null; // C++ expression cannot be assumed as a YAML scalar
+  }
+  return null;
+}
+
+function toSnakeName(name: string): string {
+  let out = "";
+  for (let i = 0; i < name.length; i++) {
+    const c = name[i];
+    if (c >= "A" && c <= "Z") {
+      if (i > 0 && name[i - 1] !== "_" && !(name[i - 1] >= "A" && name[i - 1] <= "Z")) out += "_";
+      out += c.toLowerCase();
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
+// Builds a starter `config/<snake>.yaml` for a newly created FW_PARAMS spec (block editor plan 2a.4, D2).
+export function paramsConfigYamlFromSpec(
+  spec: Record<string, unknown>,
+  packageName: string,
+): { rel: string; text: string } | null {
+  if (spec.kind !== "params") return null;
+  const name = typeof spec.name === "string" ? spec.name.trim() : "";
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return null;
+  const ns = (typeof spec.namespace === "string" && spec.namespace.trim()) || packageName;
+  const typeId = ns ? `${ns}::${name}` : name;
+  const rawFields = Array.isArray(spec.fields) ? (spec.fields as Record<string, unknown>[]) : [];
+  const fields: ParamsField[] = rawFields
+    .filter((f) => typeof f.name === "string" && f.name.trim().length > 0)
+    .map((f) => {
+      const fName = String(f.name).trim();
+      const key = typeof f.key === "string" && f.key.trim() ? f.key.trim() : fName;
+      const typeStr =
+        typeof f.type === "string"
+          ? f.type
+          : typeof f.type === "object" && f.type !== null
+            ? String((f.type as { id?: string; cpp?: string }).id ?? (f.type as { cpp?: string }).cpp ?? "auto")
+            : "auto";
+      return {
+        key,
+        group: typeof f.group === "string" ? f.group : "",
+        type: typeStr,
+        default: yamlDefaultText(f.default),
+        min: typeof f.min === "number" ? f.min : null,
+        max: typeof f.max === "number" ? f.max : null,
+        desc: typeof f.desc === "string" ? f.desc : "",
+      };
+    });
+  const schema: ParamsSchema = { type: typeId, fields };
+  const text = paramsFileText([{ scope: "", type: typeId }], new Map([[typeId, schema]]));
+  if (text === null) return null;
+  return { rel: `config/${toSnakeName(name)}.yaml`, text };
+}

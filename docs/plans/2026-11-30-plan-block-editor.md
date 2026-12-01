@@ -1031,3 +1031,19 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
     - `tsc --noEmit` 0 錯誤；editor unit 179/179 通過（含 `unit_spec.ts` 新增 6 項測試與 Webview 靜態安全掃描、資料夾分層規則）。
     - 3 項故意改壞（放寬 `parseDurationText` `unbounded` 檢查、破壞 `toggleHandlerMatrix` `optional` 切換、破壞 `selectionFromPointer` `handlers` 對應）全數被 `unit_spec.js` 抓到。
     - 真實 VS Code 套件測試（`fw-dev-editor:humble` + 真實 `fw`、`test/suite/spec.test.ts`）4/4 通過（2s）：0 CSP 違規（含負向 `breakPolicy` 驗證 CSP 監視生效）、即時預覽與寫出 `GainFilter.cpp` 逐位元組一致、`MotorAct` 致動者被迫 class + 矩陣取消 `USES("in1")` 即時更新預覽並寫檔、`ros_service_in`/`fs_plugin` 切換與 BE12 error 停用 / warning 放行驗證。
+- 2026-12-01，2a.4 完成：型別編輯器（7 種非 block kind）與符號編輯器 pin 內嵌「New type…」子視圖。
+  - **共享模型與工具（`shared/spec_model.ts`、`shared/spec_protocol.ts`、`src/params_template.ts`）**：
+    - 新增 `TYPE_EDITOR_KINDS`、`FIELD_SCALAR_TYPES`、`MSG_SCALAR_TYPES`、`FW_UNITS`、`snakeCase`、`parseFieldValueInput`/`formatFieldValueInput`（支援 JSON 陣列預設值／初始值 `fw_spec 1.2`）、`hardwareFieldFromRobotEntry`（支援將 `robot.yaml` 標量與數字 list 如 `[0.0, 0.0, 1.57]` 轉為 `float64[]` + `unit`）、`createdTypeRef`（依種類計算回填至 pin 的 `{id}` 或服務的 `{cpp}`）。
+    - `switchSpecKind` 切換型別種類時自動清理各種類不相容的欄位鍵（`sanitizeFieldsForKind`）。
+    - `params_template.ts` 新增純函式 `paramsConfigYamlFromSpec`，依新建的 `params` spec 透過 `paramsFileText` 產生 `config/<snake>.yaml`（D2）。
+  - **Extension Host（`src/spec_editor.ts`、`src/extension.ts`）**：
+    - 接通側邊欄 `fw.library` 全部四組（`Blocks`/`Types`/`Parameters`/`Hardware`）的行內 `+` 按鈕至 `SpecEditorManager.openForLibraryGroup`。
+    - 處理 `createParamsYaml`（經 `isUnderProjectRoot` 邊界驗證後以 `wx` 寫出 `config/<snake>.yaml` 並於側欄開啟）及子視圖建立完成時先刷新 `fw types` 再通知回填。
+  - **Webview UI（`webview/spec_type_view.tsx`、`webview/spec_widgets.tsx`、`webview/spec_editor.tsx`、`webview/spec_editor.css`）**：
+    - `FieldTypeEditor`（支援基本型別、多維 `T[]`/`T[N]`、專案與 ROS 型別 ID、`{id, cpp}` 切換、`.msg` rosidl 語法）、`FieldValueEditor`（標量、JSON 陣列與 `{cpp}` 標註 BE12）、`UnitSelect`。
+    - `TypeEditorStage` 涵蓋全部 7 種非 block kind：`params`（欄位表 + 群組表 + 建後一鍵產生 `config/<snake>.yaml`）、`hardware`（`robot.yaml` 一鍵帶入列，含數字 list）、`type`（`wire` + `adapter`、`view`、`cow`、`tile`、`store`）、`enum`（值清單）、`msg`（常數表 + 欄位表）、`service`（`Request` / `Response` 雙欄位表）、`file_validator`（函式名與衍生簽章）。
+    - 符號編輯器所有 pin / resource / call / serve / `params` / `srv` 的型別選單提供 `+ New type…` / `+ New service…`，點擊於同一面板推入內嵌型別編輯器子視圖（D3），按下 `Create & Use` 建檔、刷新 `fw types` 後自動回填該 pin 並立即更新符號編輯器即時預覽。
+  - **驗證**：
+    - `tsc --noEmit` 0 錯誤；editor unit 182/182 通過（含 `unit_spec.ts` 17 項測試與 3 個 webview 檔靜態安全掃描）。
+    - 3 項故意改壞（破壞 `hardwareFieldFromRobotEntry` 數字 list 推導、破壞 `createdTypeRef` service `{cpp}` 格式、弱化 `paramsConfigYamlFromSpec` 檔名驗證）全數被 `unit_spec.js` 抓到。
+    - 真實 VS Code 套件測試（`fw-dev-editor:humble` + 真實 `fw`、`test/suite/spec.test.ts`）6/6 通過（5s）：7 種非 block kind 實際建檔 + `config/filter_params.yaml` 寫出 + `robot.yaml` 數字 list 匯入，以及符號編輯器 pin 內嵌子視圖新建 `NavPose` 後自動回填並即時更新 `#include "types/nav_pose.hpp"` 預覽，0 CSP 違規。

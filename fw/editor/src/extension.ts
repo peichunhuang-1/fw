@@ -16,11 +16,7 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
   const specEditor = new SpecEditorManager(context, editor);
   editor.specEditor = specEditor;
   editor.onLibraryAdd = (group, root) => {
-    if (group === "blocks") {
-      specEditor.openNewBlock(root);
-    } else {
-      void vscode.window.showInformationMessage(`Type Editor (${group}) is coming in the next step.`);
-    }
+    specEditor.openForLibraryGroup(group, root);
   };
   const library = new LibraryView(editor);
   editor.library = library;

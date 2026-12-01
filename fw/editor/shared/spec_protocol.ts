@@ -291,6 +291,10 @@ export type ToSpecWebview =
       subView: boolean;
     }
   | {
+      type: "paramsYamlCreated";
+      file: string;
+    }
+  | {
       type: "error";
       message: string;
     }
@@ -304,6 +308,7 @@ export type FromSpecWebview =
   | { type: "ready" }
   | { type: "check"; seq: number; spec: Record<string, unknown> }
   | { type: "create"; spec: Record<string, unknown>; buildAfter: boolean; subView?: boolean }
+  | { type: "createParamsYaml"; spec: Record<string, unknown> }
   | { type: "refreshTypes" }
   | { type: "openFile"; file: string; line?: number; col?: number }
   | { type: "answer"; id: number; value: unknown }

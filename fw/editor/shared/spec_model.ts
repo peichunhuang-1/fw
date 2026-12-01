@@ -2,11 +2,76 @@
 // Zero Node or VS Code imports; imports only ./spec_protocol so folder architecture rules stay intact.
 import { filterSpecBySchema, SPEC_VERSION } from "./spec_protocol";
 import type {
+  RobotHardwareCandidate,
   SchemaProperty,
   SpecKind,
   SpecProblem,
   SpecSchema,
 } from "./spec_protocol";
+
+export const TYPE_EDITOR_KINDS: readonly SpecKind[] = [
+  "type",
+  "params",
+  "hardware",
+  "enum",
+  "msg",
+  "service",
+  "file_validator",
+] as const;
+
+export const FIELD_SCALAR_TYPES: readonly string[] = [
+  "float64",
+  "float32",
+  "int32",
+  "int64",
+  "int16",
+  "int8",
+  "uint32",
+  "uint64",
+  "uint16",
+  "uint8",
+  "bool",
+  "string",
+] as const;
+
+export const MSG_SCALAR_TYPES: readonly string[] = [
+  "float64",
+  "float32",
+  "int32",
+  "int64",
+  "int16",
+  "int8",
+  "uint32",
+  "uint64",
+  "uint16",
+  "uint8",
+  "bool",
+  "byte",
+  "char",
+  "string",
+  "wstring",
+] as const;
+
+// Units matching fw/src/units.cpp (FW_HARDWARE UNIT(...))
+export const FW_UNITS: readonly { name: string; dimension: string }[] = [
+  { name: "m", dimension: "length" },
+  { name: "cm", dimension: "length" },
+  { name: "mm", dimension: "length" },
+  { name: "rad", dimension: "angle" },
+  { name: "deg", dimension: "angle" },
+  { name: "s", dimension: "time" },
+  { name: "ms", dimension: "time" },
+  { name: "kg", dimension: "mass" },
+  { name: "m/s", dimension: "speed" },
+  { name: "rad/s", dimension: "angular speed" },
+  { name: "rpm", dimension: "angular speed" },
+  { name: "N", dimension: "force" },
+  { name: "N*m", dimension: "torque" },
+  { name: "A", dimension: "current" },
+  { name: "V", dimension: "voltage" },
+  { name: "Hz", dimension: "frequency" },
+  { name: "1", dimension: "no unit" },
+];
 
 export type DurationUnit = "ns" | "us" | "ms" | "s" | "min" | "h";
 
@@ -304,6 +369,29 @@ export function defaultSpecForKind(kind: SpecKind, packageName = ""): Record<str
   }
 }
 
+function sanitizeFieldsForKind(rawFields: unknown, targetKind: SpecKind): Record<string, unknown>[] | null {
+  if (!Array.isArray(rawFields) || rawFields.length === 0) return null;
+  if (targetKind === "msg") return null; // rosidl .msg uses its own type syntax; start fresh from defaults
+  const allowed: Record<string, Set<string>> = {
+    params: new Set(["name", "type", "default", "min", "max", "unit", "desc", "key", "group"]),
+    hardware: new Set(["name", "type", "unit"]),
+    type: new Set(["name", "type", "init"]),
+    service: new Set(["name", "type", "init"]),
+  };
+  const keep = allowed[targetKind];
+  if (!keep) return null;
+  return (rawFields as Record<string, unknown>[]).map((f) => {
+    const out: Record<string, unknown> = {};
+    for (const [fk, fv] of Object.entries(f)) {
+      if (keep.has(fk) && fv !== undefined) out[fk] = fv;
+    }
+    if (targetKind === "hardware" && !out.unit && typeof out.type === "string" && /^(float|int|uint)/.test(out.type)) {
+      out.unit = "1";
+    }
+    return out;
+  });
+}
+
 export function switchSpecKind(
   current: Record<string, unknown>,
   newKind: SpecKind,
@@ -313,9 +401,9 @@ export function switchSpecKind(
   const defaults = defaultSpecForKind(newKind, packageName);
   const next: Record<string, unknown> = { ...defaults };
   const props = schema.$defs?.spec?.properties ?? {};
-  // Keep user-entered compatible fields (except kind and stale handlers/form/file)
+  // Keep user-entered compatible fields (except kind and stale handlers/form/file/id)
   for (const [k, v] of Object.entries(current)) {
-    if (k === "kind" || k === "fw_spec" || k === "derived" || k === "handlers" || k === "file") continue;
+    if (k === "kind" || k === "fw_spec" || k === "derived" || k === "handlers" || k === "file" || k === "id") continue;
     const def = props[k];
     if (!def) continue;
     const kinds = def["x-fw-kinds"];
@@ -323,6 +411,9 @@ export function switchSpecKind(
     if (k === "inputs" || k === "outputs") {
       // Preserve non-empty ports, otherwise keep kind's starter ports (e.g. ros_input/ros_output)
       if (Array.isArray(v) && v.length > 0) next[k] = v;
+    } else if (k === "fields") {
+      const cleaned = sanitizeFieldsForKind(v, newKind);
+      if (cleaned) next.fields = cleaned;
     } else if (v !== undefined && v !== "") {
       next[k] = v;
     }
@@ -463,4 +554,92 @@ export function nextPortName(prefix: string, existing: readonly string[]): strin
     const candidate = `${prefix}${i}`;
     if (!used.has(candidate)) return candidate;
   }
+}
+
+// ---- 2a.4 Type Editor helpers ----
+
+// PascalCase / camelCase -> snake_case (matches fw scaffold's header/config naming)
+export function snakeCase(name: string): string {
+  let out = "";
+  for (let i = 0; i < name.length; i++) {
+    const c = name[i];
+    if (c >= "A" && c <= "Z") {
+      if (i > 0 && name[i - 1] !== "_" && !(name[i - 1] >= "A" && name[i - 1] <= "Z")) out += "_";
+      out += c.toLowerCase();
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
+// Converts a robot.yaml hardware entry (including numeric lists like `[0.1, 0.2]`) into a FW_HARDWARE spec field.
+export function hardwareFieldFromRobotEntry(entry: RobotHardwareCandidate): Record<string, unknown> {
+  const raw = entry.value.trim();
+  const unit = entry.unit?.trim() || "";
+  const isList = entry.isList || (raw.startsWith("[") && raw.endsWith("]"));
+  if (isList) {
+    const inner = raw.startsWith("[") && raw.endsWith("]") ? raw.slice(1, -1).trim() : "";
+    const parts = inner ? inner.split(",").map((p) => p.trim()).filter(Boolean) : [];
+    const allBool = parts.length > 0 && parts.every((p) => p === "true" || p === "false");
+    const allNum = parts.length === 0 || parts.every((p) => /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(p));
+    if (allBool) return { name: entry.key, type: "bool[]" };
+    if (allNum || unit) return { name: entry.key, type: "float64[]", unit: unit || "1" };
+    return { name: entry.key, type: "string[]" };
+  }
+  if (unit) return { name: entry.key, type: "float64", unit };
+  if (raw === "true" || raw === "false") return { name: entry.key, type: "bool" };
+  if (/^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(raw)) return { name: entry.key, type: "float64", unit: "1" };
+  return { name: entry.key, type: "string" };
+}
+
+// Parses a field_value string: scalar literal (bool/number/string) OR JSON array literal (`[1, 0, 0]`).
+export function parseFieldValueInput(raw: string): unknown {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+  if (/^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(trimmed)) return Number(trimmed);
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      // fall through as raw string while editing
+    }
+  }
+  return raw;
+}
+
+export function formatFieldValueInput(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  if (isCppExpr(value)) return value.cpp;
+  if (Array.isArray(value)) return JSON.stringify(value);
+  return String(value);
+}
+
+// Computes the type/service reference for backfilling a Symbol Editor pin after creating a type in the inline sub-view (D3).
+export function createdTypeRef(
+  spec: Record<string, unknown>,
+  packageName: string,
+): { id?: string; cpp?: string } | null {
+  const kind = String(spec.kind ?? "");
+  const name = String(spec.name ?? "").trim();
+  if (!name) return null;
+  const ns = (typeof spec.namespace === "string" && spec.namespace.trim()) || packageName;
+  if (kind === "type" || kind === "enum") {
+    const id = typeof spec.id === "string" && spec.id.trim() ? spec.id.trim() : ns ? `${ns}/${name}` : name;
+    return { id };
+  }
+  if (kind === "params" || kind === "hardware") {
+    return { id: ns ? `${ns}::${name}` : name };
+  }
+  if (kind === "msg") {
+    return { id: packageName ? `${packageName}/msg/${name}` : name };
+  }
+  if (kind === "service") {
+    // Project service structs are referenced by C++ spelling `{ cpp: "pkg::ServiceName" }` (spec §0.2 / scaffold.cpp)
+    return { cpp: ns ? `${ns}::${name}` : name };
+  }
+  return null;
 }

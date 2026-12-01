@@ -28,6 +28,7 @@ import type { FwRun } from "./fw_process";
 import type { GraphEditor } from "./graph_editor";
 import { readPackageName } from "./library_model";
 import { buildNeeds } from "./new_block";
+import { paramsConfigYamlFromSpec } from "./params_template";
 import { collectUnsavedProjectFiles, isUnderProjectRoot } from "./spec_client";
 
 export const SPEC_VIEW_TYPE = "fw.specEditor";
@@ -187,6 +188,10 @@ export class SpecEditorSession {
       await this.runCreate(msg.spec, msg.buildAfter, Boolean(msg.subView));
       return;
     }
+    if (msg.type === "createParamsYaml") {
+      await this.runCreateParamsYaml(msg.spec);
+      return;
+    }
   }
 
   private async initializeWebview(): Promise<void> {
@@ -277,12 +282,12 @@ export class SpecEditorSession {
     }
     this.lastResult = res.data;
     this.editor.library?.refresh();
-    this.post({ type: "created", result: res.data, spec, subView });
-
     if (subView) {
       await this.refreshTypes();
+      this.post({ type: "created", result: res.data, spec, subView: true });
       return;
     }
+    this.post({ type: "created", result: res.data, spec, subView: false });
 
     await this.options.onCreated?.(spec, res.data);
 
@@ -317,6 +322,33 @@ export class SpecEditorSession {
         }
       }
     }
+  }
+
+  private async runCreateParamsYaml(spec: Record<string, unknown>): Promise<void> {
+    const pkg = readPackageName(this.options.root);
+    const built = paramsConfigYamlFromSpec(spec, pkg);
+    if (!built) {
+      this.post({ type: "error", message: "Cannot generate config YAML for this params spec." });
+      return;
+    }
+    if (!isUnderProjectRoot(this.options.root, built.rel)) {
+      this.post({ type: "error", message: `Refused to write path outside project root: ${built.rel}` });
+      return;
+    }
+    const full = path.resolve(this.options.root, built.rel);
+    if (fs.existsSync(full)) {
+      this.post({ type: "error", message: `${built.rel} already exists.` });
+      return;
+    }
+    try {
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, built.text, { flag: "wx" });
+    } catch (err) {
+      this.post({ type: "error", message: `Failed to write ${built.rel}: ${(err as Error).message}` });
+      return;
+    }
+    this.post({ type: "paramsYamlCreated", file: built.rel });
+    await this.openProjectFile(built.rel);
   }
 
   private buildSteps(setupScript: string | null): BuildSteps {

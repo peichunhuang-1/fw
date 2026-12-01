@@ -337,3 +337,191 @@ suite("Symbol Editor WebviewPanel (2a.3)", () => {
     }
   });
 });
+
+suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
+  const createdFiles: string[] = [];
+  let origPackageXml: string | null = null;
+  let origCmake: string | null = null;
+
+  suiteSetup(() => {
+    writeSetup();
+    const pkgPath = path.join(root, "package.xml");
+    if (fs.existsSync(pkgPath)) origPackageXml = fs.readFileSync(pkgPath, "utf8");
+    fs.writeFileSync(
+      pkgPath,
+      `<package format="3"><name>ws_pkg</name><version>0.1.0</version><description>t</description><maintainer email="a@b.c">t</maintainer><license>MIT</license><buildtool_depend>ament_cmake</buildtool_depend></package>\n`,
+    );
+    const cmakePath = path.join(root, "CMakeLists.txt");
+    if (fs.existsSync(cmakePath)) origCmake = fs.readFileSync(cmakePath, "utf8");
+    else fs.writeFileSync(cmakePath, "cmake_minimum_required(VERSION 3.16)\nproject(ws_pkg)\n");
+  });
+
+  suiteTeardown(async () => {
+    await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    for (const f of createdFiles) {
+      try {
+        fs.rmSync(f, { recursive: true, force: true });
+      } catch {
+        // already cleaned
+      }
+    }
+    if (origPackageXml !== null) fs.writeFileSync(path.join(root, "package.xml"), origPackageXml);
+    if (origCmake !== null) fs.writeFileSync(path.join(root, "CMakeLists.txt"), origCmake);
+    else {
+      try {
+        fs.unlinkSync(path.join(root, "CMakeLists.txt"));
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  test("Type Editor creates all 7 non-block kinds, D2 params YAML, and imports robot.yaml hardware lists", async () => {
+    const api = await editorApi();
+    assert.ok(api.specEditor);
+    const session = api.specEditor.openNewType(root, {
+      initialKind: "params",
+      robotHardware: [
+        { key: "wheel_radius", value: "0.08", unit: "m" },
+        { key: "imu_rpy", value: "[0.0, 0.0, 1.57]", unit: "rad", isList: true },
+      ],
+    });
+    session.confirmBuild = async () => undefined;
+    session.tell = () => {};
+    try {
+      await until("type editor ready", () => session.isReady);
+      await until("kind select ready", () => session.probe({ action: "count", selector: '[data-testid="kind-select"]' }), (n) => n === 1);
+
+      const waitReadyCreate = async (expectedSubstring: string) => {
+        await until(
+          `preview includes ${expectedSubstring}`,
+          async () => ({
+            preview: await session.probe({ action: "text", selector: '[data-testid="preview-code"]' }),
+            disabled: await session.probe({ action: "disabled", selector: '[data-testid="btn-create"]' }),
+          }),
+          (s) => typeof s.preview === "string" && s.preview.includes(expectedSubstring) && s.disabled === false,
+        );
+      };
+
+      // 1) params + group + D2 config/<name>.yaml
+      await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "FilterParams" });
+      await session.probe({ action: "click", selector: '[data-testid="add-group"]' });
+      await session.probe({ action: "click", selector: '[data-testid="row-fields-0"]' });
+      await session.probe({ action: "input", selector: '[data-testid="prop-field-group"]', value: "tuning" });
+      await waitReadyCreate('GROUP("tuning"');
+      await session.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+      await until("params created", () => session.probe({ action: "count", selector: '[data-testid="btn-create-params-yaml"]' }), (n) => n === 1);
+      createdFiles.push(path.join(root, "params/filter_params.hpp"));
+      assert.ok(fs.existsSync(path.join(root, "params/filter_params.hpp")));
+
+      await session.probe({ action: "click", selector: '[data-testid="btn-create-params-yaml"]' });
+      await until("params yaml created", () => fs.existsSync(path.join(root, "config/filter_params.yaml")));
+      createdFiles.push(path.join(root, "config/filter_params.yaml"));
+      assert.match(fs.readFileSync(path.join(root, "config/filter_params.yaml"), "utf8"), /gain: 1/);
+
+      // 2) hardware + robot.yaml one-click import including numeric list
+      await session.probe({ action: "select", selector: '[data-testid="kind-select"]', value: "hardware" });
+      await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "BotGeom" });
+      await until("robot hardware import bar shown", () => session.probe({ action: "count", selector: '[data-testid="import-all-robot-hw"]' }), (n) => n === 1);
+      await session.probe({ action: "click", selector: '[data-testid="import-all-robot-hw"]' });
+      await waitReadyCreate("std::vector<double> imu_rpy");
+      await session.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+      await until("hardware written", () => fs.existsSync(path.join(root, "params/bot_geom.hpp")));
+      createdFiles.push(path.join(root, "params/bot_geom.hpp"));
+      assert.match(fs.readFileSync(path.join(root, "params/bot_geom.hpp"), "utf8"), /FW_HARDWARE\(ws_pkg::BotGeom/);
+
+      // 3) type with cow + store (switch from enum so fields don't carry vector imu_rpy which FW_COW_TYPE rejects!)
+      await session.probe({ action: "select", selector: '[data-testid="kind-select"]', value: "enum" });
+      await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "NavMode" });
+      await waitReadyCreate("FW_ENUM(ws_pkg::NavMode");
+      await session.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+      await until("enum written", () => fs.existsSync(path.join(root, "types/nav_mode.hpp")));
+      createdFiles.push(path.join(root, "types/nav_mode.hpp"));
+
+      await session.probe({ action: "select", selector: '[data-testid="kind-select"]', value: "type" });
+      await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "TrackState" });
+      await session.probe({ action: "click", selector: '[data-testid="type-cow"]' });
+      await session.probe({ action: "click", selector: '[data-testid="type-store"]' });
+      await waitReadyCreate("FW_COW_TYPE(ws_pkg::TrackState");
+      await session.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+      await until("type hpp & cpp written", () => fs.existsSync(path.join(root, "types/track_state.hpp")) && fs.existsSync(path.join(root, "types/track_state.cpp")));
+      createdFiles.push(path.join(root, "types/track_state.hpp"), path.join(root, "types/track_state.cpp"));
+
+      // 5) msg with constant
+      await session.probe({ action: "select", selector: '[data-testid="kind-select"]', value: "msg" });
+      await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "EkfState" });
+      await session.probe({ action: "click", selector: '[data-testid="add-constant"]' });
+      await waitReadyCreate("uint8 MODE=0");
+      await session.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+      await until("msg written", () => fs.existsSync(path.join(root, "msg/EkfState.msg")));
+      createdFiles.push(path.join(root, "msg/EkfState.msg"));
+
+      // 6) service (fw_spec 1.3)
+      await session.probe({ action: "select", selector: '[data-testid="kind-select"]', value: "service" });
+      await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "ComputePath" });
+      await waitReadyCreate("struct Request");
+      await session.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+      await until("service written", () => fs.existsSync(path.join(root, "types/compute_path.hpp")));
+      createdFiles.push(path.join(root, "types/compute_path.hpp"));
+      assert.match(fs.readFileSync(path.join(root, "types/compute_path.hpp"), "utf8"), /FW_REGISTER_TYPE\(ws_pkg::ComputePath::Response/);
+
+      // 7) file_validator
+      await session.probe({ action: "select", selector: '[data-testid="kind-select"]', value: "file_validator" });
+      await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "sqlite_fmt" });
+      await waitReadyCreate('FW_REGISTER_FILE_VALIDATOR("sqlite_fmt"');
+      await session.probe({ action: "click", selector: '[data-testid="btn-create"]' });
+      await until("validator written", () => fs.existsSync(path.join(root, "types/sqlite_fmt_validator.cpp")));
+      createdFiles.push(path.join(root, "types/sqlite_fmt_validator.cpp"));
+
+      assert.equal(session.cspViolations.length, 0);
+    } finally {
+      session.panel.dispose();
+    }
+  });
+
+  test("Symbol Editor pin 'New type…' pushes inline Type Editor sub-view and auto-fills pin upon creation (D3)", async () => {
+    const api = await editorApi();
+    assert.ok(api.specEditor);
+    const session = api.specEditor.openNewBlock(root);
+    session.confirmBuild = async () => undefined;
+    session.tell = () => {};
+    try {
+      await until("symbol editor ready", () => session.isReady);
+      await until("name input ready", () => session.probe({ action: "count", selector: '[data-testid="name-input"]' }), (n) => n === 1);
+
+      await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "PoseFilter" });
+      await session.probe({ action: "click", selector: '[data-testid="add-input"]' });
+      await until("input type picker ready", () => session.probe({ action: "count", selector: '[data-testid="prop-input-type-select"]' }), (n) => n === 1);
+
+      // Pick "+ New type…" -> enters inline sub-view in the same panel!
+      await session.probe({ action: "select", selector: '[data-testid="prop-input-type-select"]', value: "__new__" });
+      await until("inline sub-view active", () => session.probe({ action: "count", selector: '[data-testid="subview-bar"]' }), (n) => n === 1);
+
+      await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "NavPose" });
+      await until(
+        "sub-view preview ready",
+        async () => ({
+          preview: await session.probe({ action: "text", selector: '[data-testid="preview-code"]' }),
+          disabled: await session.probe({ action: "disabled", selector: '[data-testid="btn-subview-create"]' }),
+        }),
+        (s) => typeof s.preview === "string" && s.preview.includes("FW_REGISTER_TYPE(ws_pkg::NavPose") && s.disabled === false,
+      );
+
+      // Click "Create & Use" -> writes types/nav_pose.hpp, pops back, and backfills PoseFilter's input pin!
+      await session.probe({ action: "click", selector: '[data-testid="btn-subview-create"]' });
+      await until("returned from sub-view to Symbol Editor", () => session.probe({ action: "count", selector: '[data-testid="subview-bar"]' }), (n) => n === 0);
+
+      createdFiles.push(path.join(root, "types/nav_pose.hpp"));
+      assert.ok(fs.existsSync(path.join(root, "types/nav_pose.hpp")));
+
+      await until(
+        "parent Symbol Editor backfilled ws_pkg/NavPose into pin and updated preview",
+        () => session.probe({ action: "text", selector: '[data-testid="preview-code"]' }),
+        (t) => typeof t === "string" && t.includes("PoseFilter") && t.includes("ws_pkg::NavPose") && t.includes('#include "types/nav_pose.hpp"'),
+      );
+      assert.equal(session.cspViolations.length, 0);
+    } finally {
+      session.panel.dispose();
+    }
+  });
+});

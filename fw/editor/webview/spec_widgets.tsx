@@ -2,9 +2,14 @@
 // Security: 100% React JSX auto-escaping; zero dangerouslySetInnerHTML / innerHTML; zero alert/confirm/prompt/console.log.
 import { useEffect, useMemo, useState } from "react";
 import {
+  FIELD_SCALAR_TYPES,
   formatDurationValue,
+  formatFieldValueInput,
+  FW_UNITS,
   isCppExpr,
+  MSG_SCALAR_TYPES,
   parseDurationText,
+  parseFieldValueInput,
   schemaFieldsFor,
   splitDurationNs,
   UNIT_NS,
@@ -463,6 +468,231 @@ export function ScalarValueEditor({
   );
 }
 
+// ---- Field Type Editor (`#/$defs/field_type`: scalars, T[], T[N], type IDs, or {id, cpp}) ----
+
+export function FieldTypeEditor({
+  value,
+  onChange,
+  types,
+  msgMode = false,
+  testId,
+}: {
+  value: unknown;
+  onChange: (next: unknown) => void;
+  types: readonly SpecTypeRow[];
+  msgMode?: boolean;
+  testId?: string;
+}) {
+  const isObj = typeof value === "object" && value !== null && !Array.isArray(value);
+  const objVal = isObj ? (value as { id?: string; cpp?: string }) : null;
+  const strVal = typeof value === "string" ? value : "";
+  const [spellingMode, setSpellingMode] = useState(isObj);
+
+  useEffect(() => {
+    setSpellingMode(typeof value === "object" && value !== null && !Array.isArray(value));
+  }, [value]);
+
+  const scalarList = msgMode ? MSG_SCALAR_TYPES : FIELD_SCALAR_TYPES;
+
+  if (!msgMode && spellingMode) {
+    return (
+      <div className="se-field">
+        <div className="se-field-row">
+          <input
+            type="text"
+            className="se-input se-input-mono"
+            data-testid={testId ? `${testId}-id` : undefined}
+            placeholder="type ID (optional, e.g. my_pkg/Pose)"
+            value={objVal?.id ?? ""}
+            onChange={(e) => {
+              const id = e.target.value.trim();
+              const cpp = objVal?.cpp ?? "";
+              const next: Record<string, string> = {};
+              if (id) next.id = id;
+              if (cpp) next.cpp = cpp;
+              onChange(Object.keys(next).length > 0 ? next : "float64");
+            }}
+          />
+          <button
+            type="button"
+            className="se-btn se-btn-xs se-btn-primary"
+            title="Switch back to FieldType string"
+            onClick={() => {
+              setSpellingMode(false);
+              onChange(objVal?.id || "float64");
+            }}
+          >
+            {"{cpp}"}
+          </button>
+        </div>
+        <input
+          type="text"
+          className="se-input se-input-mono"
+          data-testid={testId ? `${testId}-cpp` : undefined}
+          placeholder="C++ spelling (e.g. Eigen::Vector3d)"
+          value={objVal?.cpp ?? ""}
+          onChange={(e) => {
+            const cpp = e.target.value;
+            const id = objVal?.id ?? "";
+            const next: Record<string, string> = {};
+            if (id) next.id = id;
+            if (cpp) next.cpp = cpp;
+            onChange(Object.keys(next).length > 0 ? next : "float64");
+          }}
+        />
+        <span className="se-pill se-pill-cpp">C++ spelling — checked at build time (BE12)</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="se-field">
+      <div className="se-field-row">
+        <input
+          type="text"
+          className="se-input se-input-mono"
+          data-testid={testId}
+          placeholder={msgMode ? "float64, string<=32, geometry_msgs/Point[]" : "float64, float64[3], pkg/Type[]"}
+          value={strVal}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <select
+          className="se-select"
+          aria-label="Quick field type"
+          value=""
+          onChange={(e) => {
+            if (e.target.value) onChange(e.target.value);
+          }}
+        >
+          <option value="">pick…</option>
+          <optgroup label="Scalars">
+            {scalarList.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </optgroup>
+          {!msgMode && types.length > 0 && (
+            <optgroup label="Project / ROS Types">
+              {types
+                .filter((t) => t.source !== "fw")
+                .slice(0, 60)
+                .map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.id}
+                  </option>
+                ))}
+            </optgroup>
+          )}
+        </select>
+        {!msgMode && (
+          <button
+            type="button"
+            className="se-btn se-btn-xs"
+            title="Use {id, cpp} explicit C++ spelling (fw_spec 1.2)"
+            data-testid={testId ? `${testId}-cpp-toggle` : undefined}
+            onClick={() => {
+              setSpellingMode(true);
+              onChange({ cpp: strVal || "double" });
+            }}
+          >
+            {"{cpp}"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---- Field Value Editor (`#/$defs/field_value`: scalar, JSON array `[1, 0, 0]`, or `{cpp}`) ----
+
+export function FieldValueEditor({
+  value,
+  onChange,
+  testId,
+}: {
+  value: unknown;
+  onChange: (next: unknown) => void;
+  testId?: string;
+}) {
+  const cppMode = isCppExpr(value);
+  const [rawText, setRawText] = useState(formatFieldValueInput(value));
+
+  useEffect(() => {
+    const formatted = formatFieldValueInput(value);
+    if (formatted !== rawText && parseFieldValueInput(rawText) !== value) {
+      setRawText(formatted);
+    }
+  }, [value]);
+
+  return (
+    <div className="se-field">
+      <div className="se-field-row">
+        <input
+          type="text"
+          className="se-input se-input-mono"
+          data-testid={testId}
+          placeholder={cppMode ? "C++ expression" : "literal or JSON array, e.g. 1.0, [1, 0, 0]"}
+          value={cppMode ? value.cpp : rawText}
+          onChange={(e) => {
+            const v = e.target.value;
+            setRawText(v);
+            if (cppMode) onChange(v ? { cpp: v } : undefined);
+            else onChange(parseFieldValueInput(v));
+          }}
+        />
+        <button
+          type="button"
+          className={`se-btn se-btn-xs ${cppMode ? "se-btn-primary" : ""}`}
+          title="Toggle C++ expression (checked at build time)"
+          data-testid={testId ? `${testId}-cpp-toggle` : undefined}
+          onClick={() => {
+            if (cppMode) {
+              setRawText("");
+              onChange(undefined);
+            } else {
+              onChange({ cpp: rawText || "" });
+            }
+          }}
+        >
+          {"{cpp}"}
+        </button>
+      </div>
+      {cppMode && (
+        <span className="se-pill se-pill-cpp">C++ expression — checked at build time (BE12)</span>
+      )}
+    </div>
+  );
+}
+
+// ---- Unit Selector (FW_HARDWARE / FW_PARAMS `unit`) ----
+
+export function UnitSelect({
+  value,
+  onChange,
+  testId,
+}: {
+  value: string;
+  onChange: (next: string | undefined) => void;
+  testId?: string;
+}) {
+  return (
+    <select
+      className="se-select se-input-mono"
+      data-testid={testId}
+      value={value}
+      onChange={(e) => onChange(e.target.value || undefined)}
+    >
+      <option value="">— none —</option>
+      {FW_UNITS.map((u) => (
+        <option key={u.name} value={u.name}>
+          {u.name} ({u.dimension})
+        </option>
+      ))}
+    </select>
+  );
+}
+
 // ---- Generic Schema Field Renderer (also handles BE11 newer-minor unknown optional keys!) ----
 
 export function SchemaFieldControl({
@@ -547,6 +777,14 @@ export function SchemaFieldControl({
     );
   }
 
+  if (field.name === "unit" && field.widget === "string") {
+    return (
+      <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
+        <UnitSelect value={typeof value === "string" ? value : ""} onChange={onChange} testId={testId} />
+      </FieldShell>
+    );
+  }
+
   if (field.widget === "string") {
     return (
       <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
@@ -600,6 +838,22 @@ export function SchemaFieldControl({
     return (
       <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
         <ScalarValueEditor value={value} onChange={onChange} testId={testId} />
+      </FieldShell>
+    );
+  }
+
+  if (field.widget === "field_type") {
+    return (
+      <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
+        <FieldTypeEditor value={value} onChange={onChange} types={types} testId={testId} />
+      </FieldShell>
+    );
+  }
+
+  if (field.widget === "field_value") {
+    return (
+      <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
+        <FieldValueEditor value={value} onChange={onChange} testId={testId} />
       </FieldShell>
     );
   }
@@ -666,7 +920,13 @@ export function SchemaFieldControl({
     );
   }
 
-  if (field.widget === "period" || field.widget === "options" || field.widget === "hints" || (field.widget === "object" && field.refName)) {
+  if (
+    field.widget === "period" ||
+    field.widget === "options" ||
+    field.widget === "hints" ||
+    field.widget === "view" ||
+    (field.widget === "object" && field.refName)
+  ) {
     const subObjName = field.refName ?? field.widget;
     const subFields = schemaFieldsFor(schema, subObjName);
     const obj = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};

@@ -17,24 +17,31 @@ import {
 import type { SpecListItem, SpecProblem, SpecSchema } from "../shared/spec_protocol";
 import {
   cleanupSpecForSend,
+  createdTypeRef,
   decodeJsonPointer,
   defaultSpecForKind,
   formatDurationValue,
+  formatFieldValueInput,
   handlerEmitsPort,
   handlerUsesPort,
+  hardwareFieldFromRobotEntry,
   kindApplies,
   materializeHandlers,
   moveItem,
   nextPortName,
   parseDurationText,
+  parseFieldValueInput,
   problemsAtPath,
   schemaFieldsFor,
   selectionFromPointer,
+  snakeCase,
   splitDurationNs,
   switchSpecKind,
   toggleHandlerMatrix,
+  TYPE_EDITOR_KINDS,
   unknownOptionalSchemaFields,
 } from "../shared/spec_model";
+import { paramsConfigYamlFromSpec } from "../src/params_template";
 import {
   collectUnsavedProjectFiles,
   isUnderProjectRoot,
@@ -492,7 +499,7 @@ test("Handler Matrix helpers materialize checked handlers and toggle uses/option
 
 test("security: spec editor webview sources contain zero unsafe DOM sinks or native popups", () => {
   const editorDir = path.resolve(__dirname, "../..");
-  const webviewFiles = ["webview/spec_editor.tsx", "webview/spec_widgets.tsx"];
+  const webviewFiles = ["webview/spec_editor.tsx", "webview/spec_widgets.tsx", "webview/spec_type_view.tsx"];
   const forbidden = [
     /dangerouslySetInnerHTML/,
     /\.innerHTML\b/,
@@ -512,4 +519,70 @@ test("security: spec editor webview sources contain zero unsafe DOM sinks or nat
       assert.equal(pat.test(src), false, `${rel} must not match forbidden pattern ${pat}`);
     }
   }
+});
+
+// ---- 2a.4 Type Editor & Pin Sub-View unit tests ----
+
+test("hardwareFieldFromRobotEntry converts scalars, units, and numeric/bool lists from robot.yaml", () => {
+  assert.deepEqual(
+    hardwareFieldFromRobotEntry({ key: "wheel_radius", value: "0.08", unit: "m" }),
+    { name: "wheel_radius", type: "float64", unit: "m" },
+  );
+  assert.deepEqual(
+    hardwareFieldFromRobotEntry({ key: "imu_rpy", value: "[0.0, 0.0, 1.57]", unit: "rad", isList: true }),
+    { name: "imu_rpy", type: "float64[]", unit: "rad" },
+  );
+  assert.deepEqual(
+    hardwareFieldFromRobotEntry({ key: "flags", value: "[true, false]" }),
+    { name: "flags", type: "bool[]" },
+  );
+  assert.deepEqual(
+    hardwareFieldFromRobotEntry({ key: "has_lidar", value: "true" }),
+    { name: "has_lidar", type: "bool" },
+  );
+  assert.deepEqual(
+    hardwareFieldFromRobotEntry({ key: "frame_id", value: "base_link" }),
+    { name: "frame_id", type: "string" },
+  );
+});
+
+test("createdTypeRef computes exact backfill references for all 6 instantiable non-block kinds (D3)", () => {
+  assert.deepEqual(createdTypeRef({ kind: "type", name: "Pose" }, "ekf_nav"), { id: "ekf_nav/Pose" });
+  assert.deepEqual(createdTypeRef({ kind: "type", name: "Pose", id: "custom/Pose" }, "ekf_nav"), { id: "custom/Pose" });
+  assert.deepEqual(createdTypeRef({ kind: "enum", name: "Mode" }, "ekf_nav"), { id: "ekf_nav/Mode" });
+  assert.deepEqual(createdTypeRef({ kind: "params", name: "EkfParams" }, "ekf_nav"), { id: "ekf_nav::EkfParams" });
+  assert.deepEqual(createdTypeRef({ kind: "hardware", name: "DriveGeom", namespace: "bot" }, "ekf_nav"), { id: "bot::DriveGeom" });
+  assert.deepEqual(createdTypeRef({ kind: "msg", name: "Status" }, "ekf_nav"), { id: "ekf_nav/msg/Status" });
+  assert.deepEqual(createdTypeRef({ kind: "service", name: "Compute" }, "ekf_nav"), { cpp: "ekf_nav::Compute" });
+  assert.equal(createdTypeRef({ kind: "file_validator", name: "sqlite" }, "ekf_nav"), null);
+});
+
+test("field_value parsing/formatting and D2 paramsConfigYamlFromSpec generate valid config YAML", () => {
+  assert.deepEqual(parseFieldValueInput("[1, 0, 0]"), [1, 0, 0]);
+  assert.deepEqual(parseFieldValueInput("[[1, 0], [0, 1]]"), [[1, 0], [0, 1]]);
+  assert.equal(parseFieldValueInput("true"), true);
+  assert.equal(parseFieldValueInput("2.5"), 2.5);
+  assert.equal(formatFieldValueInput([1, 2]), "[1,2]");
+  assert.equal(snakeCase("EkfParams"), "ekf_params");
+  for (const k of TYPE_EDITOR_KINDS) {
+    assert.equal(defaultSpecForKind(k, "ws_pkg").kind, k);
+  }
+
+  const out = paramsConfigYamlFromSpec(
+    {
+      kind: "params",
+      name: "FilterParams",
+      fields: [
+        { name: "gain", type: "float64", default: 1.5, min: 0, max: 10, desc: "loop gain" },
+        { name: "mode", type: "string", key: "run_mode", default: "fast" },
+      ],
+    },
+    "ws_pkg",
+  );
+  assert.ok(out);
+  assert.equal(out.rel, "config/filter_params.yaml");
+  assert.match(out.text, /ws_pkg::FilterParams/);
+  assert.match(out.text, /gain: 1\.5\s+# float64, 0 \.\. 10: loop gain/);
+  assert.match(out.text, /run_mode: "fast"/);
+  assert.equal(paramsConfigYamlFromSpec({ kind: "params", name: "../evil" }, "ws_pkg"), null);
 });
