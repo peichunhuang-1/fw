@@ -3,6 +3,8 @@
   check_fw_spec.py <fw> <scratch dir>
 - fw spec schema: the JSON Schema has every object, and a key's kinds and whether it is written;
 - a spec is read strictly (BE2): a key not in the schema, of another kind, or not written yet is an error at its path;
+  besides the cases by hand, every key of the schema is tried (1.8a): each object's unknown key, each key's value of
+  another JSON type, each required key left out, each spec key on every kind it does not apply to;
 - fw spec check writes nothing, and gives the spec as fw reads it and what fw derives;
 - the rules are the flags' own, said for the spec at the path they are about;
 - the same block or struct from the flags and from the spec is the same file, and the same CMakeLists.txt and
@@ -276,6 +278,116 @@ cases = [
 for text, path, why in cases:
     got_path, got = problem(text, p)
     check(got_path == path and got is not None and why in got, f"{why}: at {path}, got {got_path}: {got}")
+
+# ---- Strictly, on every key of the schema (block editor plan 1.8a) ----
+# Drawn from fw spec schema --json, so a key the schema gains is tried too: each object's unknown key, each key's
+# value of another JSON type, each required key left out, and each spec key on every kind it does not apply to.
+D = schema["$defs"]
+# What each object must have, to be read up to the key tried
+NEEDS = {"spec": {}, "type": {"id": "fw/float64"}, "cpp": {"cpp": "1"}, "input": {"name": "a"}, "output": {"name": "o"},
+         "resource": {"name": "m"}, "call": {"name": "c", "srv": T("std_srvs/srv/Trigger")}, "serve": {"name": "s", "srv": T("std_srvs/srv/Trigger")},
+         "handler": {"kind": "eos"}, "use": {"port": "a"}, "period": {"period": 1000000}, "options": {}, "queue": {"depth": 1, "policy": "drop_oldest"},
+         "hints": {}, "field": {"name": "x", "type": "float64"}, "group": {"name": "g"}, "view": {"msg": T("geometry_msgs/msg/Point"), "fn": "f"},
+         "constant": {"name": "A", "type": "int32", "value": 1}}
+check(set(NEEDS) == {o for o, d in D.items() if "properties" in d}, f"every object of the schema is tried: {sorted(o for o, d in D.items() if 'properties' in d)}")
+# What a key needs besides, to be read: the handler it belongs to, RANGE's other bound; a type's field for init
+BESIDES = {("handler", "period"): {"kind": "period"}, ("handler", "catchup"): {"kind": "period", "period": 1000000},
+           ("handler", "timeout"): {"kind": "sync_timeout"}, ("handler", "max_wait"): {"kind": "data", "triggers": ["a"]}, ("handler", "call"): {"kind": "reply"}, ("handler", "serve"): {"kind": "serve"},
+           ("field", "min"): {"max": 1}, ("field", "max"): {"min": 0}}
+
+
+def place(obj, o, kind=None):
+    """A spec with o where the object goes, in a kind it applies to; and o's path"""
+    def a(k, **rest):
+        return json.dumps({"fw_spec": "1.0", "kind": k, "name": "X", **rest})
+    return {
+        "spec": lambda: (json.dumps({"fw_spec": "1.0", "kind": kind or "algorithm", "name": "X", **o}), ""),
+        "type": lambda: (a("algorithm", inputs=[{"name": "a", "type": o}]), "/inputs/0/type"),
+        "cpp": lambda: (a("algorithm", inputs=[{"name": "a", "role": "latest", "init": o}]), "/inputs/0/init"),
+        "input": lambda: (a("algorithm", inputs=[o]), "/inputs/0"),
+        "output": lambda: (a("algorithm", outputs=[o]), "/outputs/0"),
+        "resource": lambda: (a("algorithm", resources=[o]), "/resources/0"),
+        "call": lambda: (a("algorithm", calls=[o]), "/calls/0"),
+        "serve": lambda: (a("algorithm", serves=[o]), "/serves/0"),
+        "handler": lambda: (a("algorithm", form="class", handlers=[o]), "/handlers/0"),
+        "use": lambda: (a("algorithm", form="class", handlers=[{"kind": "eos", "uses": [o]}]), "/handlers/0/uses/0"),
+        "period": lambda: (a("algorithm", period=o), "/period"),
+        "options": lambda: (a("algorithm", options=o), "/options"),
+        "queue": lambda: (a("algorithm", inputs=[{"name": "a", "queue": o}]), "/inputs/0/queue"),
+        "hints": lambda: (a("driver", hints=o), "/hints"),
+        "field": lambda: (a(kind or "params", fields=[o]), "/fields/0"),
+        "group": lambda: (a("params", groups=[o]), "/groups/0"),
+        "view": lambda: (a("type", view=o), "/view"),
+        "constant": lambda: (a("msg", constants=[o]), "/constants/0"),
+    }[obj]()
+
+
+def wrong(prop):
+    """A value of another JSON type than the key takes, and what fw says (None: the key's own words, at its path)"""
+    ref = prop.get("$ref", "").rsplit("/", 1)[-1]
+    kind = prop.get("type")
+    if "enum" in prop:
+        return "zz", None
+    if kind in ("string", "boolean", "integer", "number"):
+        return ({"string": 3, "boolean": 1, "integer": "x", "number": "x"}[kind],
+                {"string": "expected a string", "boolean": "expected true or false", "integer": "expected a whole number", "number": "expected a number"}[kind])
+    if kind == "array":
+        return {}, "expected a list"
+    if "properties" in D.get(ref, {}):
+        return [], "expected an object"
+    if ref == "duration":
+        return "x", "a duration in ns"
+    if ref in ("value", "field_type"):
+        return [], None
+    if ref == "field_value":
+        return {"zz": 1}, "unknown key 'zz'"
+    return None, None  # any: derived, which is ignored when read
+
+
+strict = 0
+for obj, d in D.items():
+    if "properties" not in d:
+        continue
+    # A key it does not have
+    text, at = place(obj, {**NEEDS[obj], "zz": 1})
+    got_path, got = problem(text, p)
+    check(got_path == at + "/zz" and got == "unknown key 'zz'", f"{obj}: an unknown key at {at}/zz: {got_path}: {got}")
+    strict += 1
+    # Each required key left out
+    for k in d.get("required", []) if obj != "spec" else []:
+        text, at = place(obj, {x: v for x, v in NEEDS[obj].items() if x != k})
+        got_path, got = problem(text, p)
+        check(got_path == at and got == f"'{k}' is missing", f"{obj}.{k} left out: at {at}, got {got_path}: {got}")
+        strict += 1
+    # Each key with a value of another type, in a kind it applies to
+    for k, prop in d["properties"].items():
+        bad, why = wrong(prop)
+        if bad is None:
+            continue
+        kinds = prop.get("x-fw-kinds", ["*"])
+        host = "type" if (obj, k) == ("field", "init") else kinds[0] if kinds[0] != "*" else None
+        text, at = place(obj, {**NEEDS[obj], **BESIDES.get((obj, k), {}), k: bad}, host)
+        got_path, got = problem(text, p)
+        where = at + "/" + k
+        check(got is not None and (got_path == where if why != "unknown key 'zz'" else got_path == where + "/zz") and
+              (why is None and "unknown key" not in got and "does not apply" not in got or why is not None and got.startswith(why)),
+              f"{obj}.{k} = {json.dumps(bad)}: at {where}, got {got_path}: {got}")
+        strict += 1
+        if prop.get("type") == "array" and prop.get("items", {}).get("type") == "string":
+            text, at = place(obj, {**NEEDS[obj], **BESIDES.get((obj, k), {}), k: [3]}, host)
+            got_path, got = problem(text, p)
+            check(got_path == where + "/0" and got == "expected a string", f"{obj}.{k} = [3]: at {where}/0, got {got_path}: {got}")
+            strict += 1
+# Each spec key on every kind it does not apply to
+for k, prop in D["spec"]["properties"].items():
+    for kind in schema["x-fw-kinds"]:
+        if kind in prop["x-fw-kinds"]:
+            continue
+        got_path, got = problem(json.dumps({"fw_spec": "1.0", "kind": kind, "name": "X", k: 1}), p)
+        check(got_path == "/" + k and got == f"'{k}' does not apply to a {kind}", f"{k} on a {kind}: {got_path}: {got}")
+        strict += 1
+check(strict > 500, f"{strict} cases tried strictly")
+print(f"{strict} cases tried strictly, from the schema")
 check(files(p) == before, "fw spec check writes nothing")
 
 # ---- The flags' rules, said for the spec where they are about ----

@@ -745,6 +745,12 @@ if(BUILD_TESTING)
                 ${CMAKE_CURRENT_BINARY_DIR}/tests/rules_pkg/fw_manifest.json ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include
                 ${CMAKE_CURRENT_BINARY_DIR}/tests/sample_ros_pkg/fw_manifest.json)
       set_tests_properties(fw_spec_show PROPERTIES TIMEOUT 600)
+      # Every clause, option and keyword of include/fw is written by fw scaffold --spec for a spec of the corpus
+      # (tests/spec_cases.py), or is a listed default fw spec show reads (BE10, block editor plan 1.8a)
+      add_test(NAME fw_spec_complete
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_complete.py $<TARGET_FILE:fw>
+                ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_complete_scratch ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(fw_spec_complete PROPERTIES TIMEOUT 120)
       add_test(NAME rules
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rules.py $<TARGET_FILE:fw>
                 ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/rules_scratch ${CMAKE_CURRENT_SOURCE_DIR})

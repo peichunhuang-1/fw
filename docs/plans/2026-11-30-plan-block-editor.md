@@ -232,6 +232,11 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
 
 1.6 拆成四步，各自提交（2026-11-30，使用者確認設計，見 spec 文件 §0.4、§2 的「計畫 1.6」補充）：1.6a 欄位型別，以及埠的型別只給 `cpp`；1.6b params 與 hardware 的選項；1.6c type 的選項與 enum；1.6d msg 與 rosidl。
 
+1.8 拆成三步，各自提交（2026-12-01，使用者決定，見 §6 的 1.8a 紀錄）：
+- 1.8a：嚴格性，以及 BE10 的完整度測試；
+- 1.8b：`manifest_view` 與標準答案 1，所有 spec 放進一個套件，一次建置；
+- 1.8c：差異測試，並修正它找到的差異。
+
 1.4「現有 kind 缺少的部分」：
 - 子句：
   - `CALLS`、`SERVES`，各含 reply / serve handler；
@@ -742,3 +747,56 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
     - `docker/test_editor.sh --all` 全部通過：e2e 的 editor 15、viewer 1，VS Code 裡的 viewer 8、editor 92。
       - 前兩次跑時，e2e 的「a group's device」在同一步失敗。原因是 `fw-editor-cache` 裡留著舊的增量建置，不是程式：main 的樹完整重建後通過；1.7 的樹複製一份、把每個檔的時間更新後完整重建，全部通過。
       - 用 `git archive` 或改寫檔案做對照時，檔案時間比快取裡的目的檔舊，ninja 不會重新編譯，結果會混用兩棵樹。做對照要用時間更新過的副本。
+- 2026-12-01，1.8a 完成：嚴格性與 BE10 的完整度測試。這一步只加測試，fw 的程式沒有改。
+  - **1.8 的決定**（使用者，2026-12-01）：
+    - 拆成三步，見 §3。
+    - `manifest_view` 放在 fw 裡，是 `fw spec check --json` 的 `derived.manifest`，內容是這個 block 在建置後的 manifest 裡應有的樣子（1.8b）。
+      - 標準答案 1 與 3 都拿它和實際建置的 manifest 比。
+      - 2a 的 symbol 預覽也可以用它，照 canvas 的畫法畫出還沒建置的 block。
+    - 差異測試只是測試，fw 裡不加測試專用的路。使用者先問了「這是測試而已？」才選。它用三組語料（1.8c）：
+      1. check 接受、沒有 `TODO_` 的 spec，全部放進一個專案，用 colcon 實際建置一次並載入，再做標準答案 1；
+      2. 已經能編譯的註冊（fw/tests、測試套件、ekf_nav），經 show 讀出後，check 不得報錯；
+      3. compile_fail 的每個案例，show 讀得懂的，check 必須報錯。
+    - 試跑第 2 組時，找到四處 check 與 `register.hpp` 不一致。四處都在 1.8c 修：
+      - ① test_bt_register 的 MoveTo：`bt_stateful` 加上 `OPTIONS(THREADS(4))` 能編譯，但 check 說 options 不適用於 `bt_stateful`；
+      - ② test_device 的 Lamp：algorithm 有 `SAFE_STOP`，卻沒有寫 device 的輸出，能編譯也能執行，spec 卻寫不出來。改成：algorithm 可以有 safe_stop handler 而沒有 device 輸出，算是不寫 device 的致動者，`SAFE_STOP` 的 EMITS 是空的；
+      - ③ 用 `using Trigger = std_srvs::srv::Trigger` 寫的 ROS service：show 給出 srv 的 `cpp`，check 卻拒收。改成：ID 已經解析出來時，show 只給 ID；
+      - ④ 只有 latest 輸入的 function：check 沒有任何警告，fw 卻寫出 `PERIOD(TODO_period)`。改成：check 給 warning（BE12）。
+    - 試跑時也看到：
+      - show 給的 spec 帶著 `file` 與 `namespace`，要先拿掉再送 check；
+      - 寫著「not written by this fw yet」的錯誤，是產生程式還寫不出來，不是規則；
+      - test_bt_register 的 bt_queue、test_sync 的 SyncOnly 能編譯，但載入時被 `validate.cpp` 擋下，check 也拒絕，兩邊一致。
+  - **spec 的語料**：標準答案 2 的 66 個 spec 從 `check_fw_spec_show.py` 搬到 `fw/tests/spec_cases.py`。
+    - 標準答案 2 與完整度測試共用這份語料，1.8b 的建置也會用到。
+    - `T` 跟著搬過去。兩支腳本都設了 `sys.dont_write_bytecode`，避免在原始碼樹留下 `__pycache__`。
+  - **完整度測試**（新的 ctest `fw_spec_complete`，`check_fw_spec_complete.py`）：
+    - 從 `include/fw` 依類別讀出關鍵字，`detail` 底下的標頭除外。共 18 類、95 個：
+      - 子句 28 個；
+      - 埠的選項 6 個、block 的選項 6 個、呼叫的選項 2 個、handler 的選項 4 個、週期的選項 1 個；
+      - 觸發方式 4 種；
+      - resource 的存取 3 種、`NONBLOCKING`；
+      - QUEUE 的兩種 policy、MAX_WAIT 的 `fw::unbounded`；
+      - FW_PARAMS 的項目，欄位與 group 的選項，以及它們的值（`PERSIST`、`APPLY`）；
+      - type 的 `VIEW`；
+      - 專案會寫的 `FW_` 巨集 23 個。
+    - 巨集自己的輔助（`FW_DETAIL_`、`FW_PP`、`FW_IS_` 等）、ABI 標記與功能偵測不算關鍵字。
+    - **規則**：每一個關鍵字，都要出現在 `fw scaffold --spec` 替語料裡某個 spec 寫出的註冊裡（註解與字串不算）。寫出的檔再由標準答案 2 讀回，所以 spec 寫得出、show 也讀得回。
+    - fw 不寫出的預設值列在清單裡，目前只有 `PERSIST(ask)`：group 的 persist 預設就是 ask。
+      - 測試確認 show 讀得出手寫的 `PERSIST(ask)`。
+      - 若之後有 spec 寫出它，測試會要求把它從清單拿掉。
+    - 每一類至少要讀到一個關鍵字，否則代表讀標頭的寫法已經對不上。
+    - 函式本體（handler、`fw_save` / `fw_load`、validator、TypeAdapter 的轉換）不是巨集也不是關鍵字，照 Q2 由空殼的 `// TODO:` 表示。
+  - **嚴格性**（`fw_spec` 新增一段）：情況依 `fw spec schema --json` 產生，schema 多了 key 也會跟著試。
+    - 試四類，共 611 個情況，每個都要在正確的路徑、說出正確的原因：
+      - 每種物件放一個不認得的 key；
+      - 每個 key 給另一種 JSON 型別的值；字串清單另外試 `[3]`；
+      - 每個必要的 key 拿掉；
+      - spec 層的每個 key，放到每一種不適用的 kind。
+    - 有些 key 只在特定情況才讀，測試替它們補上情況：handler 的 `period` 屬於 period handler，`init` 屬於 type 的欄位，RANGE 兩端都要給。
+  - **驗證**：
+    - 故意改壞 6 處，新測試都失敗：
+      - include/fw 多一個子句、多一個埠的選項：`fw_spec_complete` 失敗；
+      - scaffold 不再寫 `ONE_INSTANCE`：`fw_spec_complete` 失敗；
+      - group 接受不認得的 key、use 的 `optional` 不檢查型別、enum 接受任何 spec 層的 key：`fw_spec` 失敗。group 這一處，原本手寫的情況抓不到。
+    - fw 的程式沒有改，所以這一步沒有重跑新舊旗標對照與 ekf_nav 的標準答案 3。
+    - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 181/181（多了 `fw_spec_complete`），editor unit 165，viewer unit 29（第一次就通過）。
