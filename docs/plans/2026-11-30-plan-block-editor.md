@@ -1018,3 +1018,16 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
     - `tsc --noEmit` 0 錯誤；editor unit 173/173 通過（含新增 `unit_spec.ts` 8 項測試與資料夾分層規則）。
     - 3 項故意改壞（停用 BE11 主版本檢查、弱化 `isUnderProjectRoot` 路徑分隔符邊界、移除 `buildLibraryGroups` 去重）全數被 `unit_spec.js` 抓到。
     - 真實 VS Code 套件測試（`fw-dev-editor:humble` + 真實 `fw`、`test/suite/spec.test.ts`）通過：4 分組列出 `LibAlg`（標示 `(not built)`）、`LibPose`、`LibSrv`、`LibParams`、`LibHw`，點擊跳轉至 `algorithms/LibAlg/LibAlg.cpp` 精確註冊行號。
+- 2026-12-01，2a.3 完成：符號編輯器（Symbol Editor `WebviewPanel`）。
+  - **共享模型（`shared/spec_model.ts`、`shared/spec_protocol.ts`）**：時間單位解析與格式化（`ns`/`us`/`ms`/`s`/`min`/`h`/`unbounded` ↔ ns）、JSON Schema 控制項推導與 BE11 次版本未知選填鍵偵測（`schemaFieldsFor`、`unknownOptionalSchemaFields`、`kindApplies`）、JSON Pointer 解碼與選取定位（`selectionFromPointer`、`problemsAtPath`）、13 種 block kind 初始規格與切換（`algorithm`/`bt_*` 預設省略 `form` 由 `fw` 自動推導並回報 `forced_by`）、以及完全由 `derived.matrix` 驅動的 Handler Matrix 操作函式（`materializeHandlers`、`toggleHandlerMatrix`，BE6）。
+  - **Extension Host（`src/spec_editor.ts`、`src/extension.ts`、`src/graph_editor.ts`、`esbuild.mjs`、`.vscodeignore`）**：
+    - `SpecEditorManager` / `SpecEditorSession` 建立獨立 `WebviewPanel`（嚴格 per-render nonce CSP：`default-src 'none'`、`style-src`、`script-src 'nonce-...'`、`object-src 'none'`、`frame-ancestors 'none'`）；將 `dist/spec_editor.js` 與 `dist/spec_editor.css` 加入建置與 `.vscodeignore` 允許清單。
+    - 接上 `fw.library` Blocks 的行內 `+` 按鈕；送出 `check`（帶 `AbortController` 取消過期請求與 `--stdin-files`）與 `scaffold` 前一律經 `filterSpecBySchema` 過濾（BE11）；所有開檔路徑經 `isUnderProjectRoot` 驗證；新建後依 BE14 銜接 `offerBuild` / `buildProject` 與 `onBuilt` 回呼。
+  - **Webview UI（`webview/spec_editor.tsx`、`webview/spec_widgets.tsx`、`webview/spec_editor.css`）**：
+    - 頂端列涵蓋全部 13 種 block kind、名稱、form 切換與 `forced_by` 鎖定標記、致動者標記、目標路徑、`Create` / `Create & Build`（error 停用、BE12 warning 放行）。
+    - KiCad 式符號框：左側 `inputs`（內嵌 JSX `<svg>` 依 `trigger`/`latest`/`sync`/`inout` 區分 pin 圖示）、右側 `outputs`（標示 `device`/`stream`/`guaranteed`）、上下移序與刪增、下方外圍 `resources`/`calls`/`serves`。
+    - Class **Handler 矩陣**完全由 `derived.matrix` 決定每格可勾項目（`TRIG`/`U`/`?`/`E`）並即時顯示 `derived.signatures`；右側屬性面板動態讀自 `fw spec schema`（含 `x-fw-clause`、`{cpp}` 標註「建置時才檢查」BE12 與次版本未知欄位回退編輯 BE11）；底部 Problems / Live Preview / Build 抽屜全採 React JSX 自動跳脫，零 `dangerouslySetInnerHTML` 與不安全 DOM sink。
+  - **驗證**：
+    - `tsc --noEmit` 0 錯誤；editor unit 179/179 通過（含 `unit_spec.ts` 新增 6 項測試與 Webview 靜態安全掃描、資料夾分層規則）。
+    - 3 項故意改壞（放寬 `parseDurationText` `unbounded` 檢查、破壞 `toggleHandlerMatrix` `optional` 切換、破壞 `selectionFromPointer` `handlers` 對應）全數被 `unit_spec.js` 抓到。
+    - 真實 VS Code 套件測試（`fw-dev-editor:humble` + 真實 `fw`、`test/suite/spec.test.ts`）4/4 通過（2s）：0 CSP 違規（含負向 `breakPolicy` 驗證 CSP 監視生效）、即時預覽與寫出 `GainFilter.cpp` 逐位元組一致、`MotorAct` 致動者被迫 class + 矩陣取消 `USES("in1")` 即時更新預覽並寫檔、`ros_service_in`/`fs_plugin` 切換與 BE12 error 停用 / warning 放行驗證。

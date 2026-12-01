@@ -244,6 +244,20 @@ export interface RobotHardwareCandidate {
 
 export type SpecEditorMode = "symbol" | "type";
 
+export type SpecProbe =
+  | { action: "count"; selector: string }
+  | { action: "text"; selector: string }
+  | { action: "texts"; selector: string }
+  | { action: "attr"; selector: string; name: string }
+  | { action: "attrs"; selector: string; name: string }
+  | { action: "value"; selector: string }
+  | { action: "checked"; selector: string }
+  | { action: "disabled"; selector: string }
+  | { action: "click"; selector: string }
+  | { action: "input"; selector: string; value: string }
+  | { action: "select"; selector: string; value: string }
+  | { action: "breakPolicy" };
+
 export type ToSpecWebview =
   | {
       type: "init";
@@ -279,6 +293,11 @@ export type ToSpecWebview =
   | {
       type: "error";
       message: string;
+    }
+  | {
+      type: "probe";
+      id: number;
+      probe: SpecProbe;
     };
 
 export type FromSpecWebview =
@@ -286,4 +305,6 @@ export type FromSpecWebview =
   | { type: "check"; seq: number; spec: Record<string, unknown> }
   | { type: "create"; spec: Record<string, unknown>; buildAfter: boolean; subView?: boolean }
   | { type: "refreshTypes" }
-  | { type: "openFile"; file: string; line?: number; col?: number };
+  | { type: "openFile"; file: string; line?: number; col?: number }
+  | { type: "answer"; id: number; value: unknown }
+  | { type: "cspViolation"; detail: string };

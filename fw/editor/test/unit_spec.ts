@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
 import {
+  BLOCK_KINDS,
   checkSpecVersion,
   filterSpecBySchema,
   groupOfKind,
@@ -13,7 +14,27 @@ import {
   SPEC_MAJOR,
   SPEC_MINOR,
 } from "../shared/spec_protocol";
-import type { SpecListItem, SpecSchema } from "../shared/spec_protocol";
+import type { SpecListItem, SpecProblem, SpecSchema } from "../shared/spec_protocol";
+import {
+  cleanupSpecForSend,
+  decodeJsonPointer,
+  defaultSpecForKind,
+  formatDurationValue,
+  handlerEmitsPort,
+  handlerUsesPort,
+  kindApplies,
+  materializeHandlers,
+  moveItem,
+  nextPortName,
+  parseDurationText,
+  problemsAtPath,
+  schemaFieldsFor,
+  selectionFromPointer,
+  splitDurationNs,
+  switchSpecKind,
+  toggleHandlerMatrix,
+  unknownOptionalSchemaFields,
+} from "../shared/spec_model";
 import {
   collectUnsavedProjectFiles,
   isUnderProjectRoot,
@@ -316,5 +337,179 @@ test("discoverProjectRoots finds single package and src/ subpackages", () => {
     assert.deepEqual(found, ["p1", "p2"]);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ---- 2a.3 Symbol Editor model & security tests ----
+
+function sampleSchema(version: string): SpecSchema {
+  return { ...(JSON.parse(JSON.stringify(SAMPLE_SCHEMA)) as SpecSchema), "x-fw-version": version };
+}
+
+test("duration parsing and formatting convert units <-> ns cleanly and respect unbounded", () => {
+  assert.equal(parseDurationText("20ms"), 20_000_000);
+  assert.equal(parseDurationText("500us"), 500_000);
+  assert.equal(parseDurationText("1.5s"), 1_500_000_000);
+  assert.equal(parseDurationText("2min"), 120_000_000_000);
+  assert.equal(parseDurationText("1h"), 3_600_000_000_000);
+  assert.equal(parseDurationText("100"), 100);
+  assert.equal(parseDurationText("0ms"), null);
+  assert.equal(parseDurationText("-5ms"), null);
+  assert.equal(parseDurationText("abc"), null);
+  assert.equal(parseDurationText("unbounded", false), null);
+  assert.equal(parseDurationText("unbounded", true), "unbounded");
+
+  assert.deepEqual(splitDurationNs(20_000_000), { amount: 20, unit: "ms" });
+  assert.deepEqual(splitDurationNs(1_000_000_000), { amount: 1, unit: "s" });
+  assert.equal(formatDurationValue(500_000), "500us");
+  assert.equal(formatDurationValue("unbounded"), "unbounded");
+  assert.equal(formatDurationValue({ cpp: "kPeriod" }), "kPeriod");
+});
+
+test("schemaFieldsFor maps schema definitions to widgets and surfaces newer-minor optional fields (BE11)", () => {
+  const schema = sampleSchema("1.5");
+  schema.$defs.spec.properties!.future_flag = {
+    type: "boolean",
+    "x-fw-kinds": ["algorithm"],
+    description: "added in 1.5",
+  };
+  schema.$defs.input = {
+    type: "object",
+    properties: {
+      name: { type: "string" },
+      type: { $ref: "#/$defs/type" },
+      role: { enum: ["trigger", "latest", "sync", "inout"] },
+      watchdog: { $ref: "#/$defs/duration" },
+      queue: { $ref: "#/$defs/queue" },
+      init: { $ref: "#/$defs/value" },
+      optional: { type: "boolean" },
+    },
+    required: ["name"],
+  };
+
+  assert.equal(kindApplies(schema, "inputs", "algorithm"), true);
+  assert.equal(kindApplies(schema, "inputs", "type"), false);
+
+  const inputFields = schemaFieldsFor(schema, "input");
+  const byName = new Map(inputFields.map((f) => [f.name, f.widget]));
+  assert.equal(byName.get("type"), "type");
+  assert.equal(byName.get("role"), "enum");
+  assert.equal(byName.get("watchdog"), "duration");
+  assert.equal(byName.get("queue"), "queue");
+  assert.equal(byName.get("init"), "value");
+  assert.equal(byName.get("optional"), "boolean");
+
+  const unknown = unknownOptionalSchemaFields(
+    schema,
+    "spec",
+    new Set(["fw_spec", "kind", "name", "inputs", "outputs", "fields", "future_opt"]),
+    "algorithm",
+  );
+  assert.deepEqual(unknown.map((f) => [f.name, f.widget]), [["future_flag", "boolean"]]);
+});
+
+test("JSON pointer navigation maps problem paths to selection and prefix matches child errors", () => {
+  assert.deepEqual(decodeJsonPointer("/inputs/0/queue/depth"), ["inputs", "0", "queue", "depth"]);
+  assert.deepEqual(decodeJsonPointer("/a~1b/c~0d"), ["a/b", "c~d"]);
+
+  const problems: SpecProblem[] = [
+    { severity: "error", path: "/inputs/0/watchdog", message: "bad watchdog" },
+    { severity: "warning", path: "/outputs/1/type", message: "unknown msg" },
+    { severity: "error", path: "/handlers/2/method", message: "bad method" },
+    { severity: "error", path: "/name", message: "bad name" },
+  ];
+  assert.equal(problemsAtPath(problems, "/inputs/0").length, 1);
+  assert.equal(problemsAtPath(problems, "/inputs/1").length, 0);
+  assert.equal(problemsAtPath(problems, "/inputs/0", true).length, 0);
+  assert.equal(problemsAtPath(problems, "/inputs/0/watchdog", true).length, 1);
+
+  assert.deepEqual(selectionFromPointer("/inputs/0/watchdog"), { kind: "input", index: 0 });
+  assert.deepEqual(selectionFromPointer("/outputs/1/type"), { kind: "output", index: 1 });
+  assert.deepEqual(selectionFromPointer("/handlers/2/method"), { kind: "handler", index: 2 });
+  assert.deepEqual(selectionFromPointer("/calls/0/srv"), { kind: "call", index: 0 });
+  assert.deepEqual(selectionFromPointer("/name"), { kind: "block" });
+});
+
+test("defaultSpecForKind covers all 13 block kinds and switchSpecKind preserves compatible fields", () => {
+  const schema = sampleSchema("1.3");
+  for (const kind of BLOCK_KINDS) {
+    const s = defaultSpecForKind(kind, "my_pkg");
+    assert.equal(s.kind, kind);
+    assert.ok(typeof s.name === "string" && s.name.length > 0);
+  }
+  const cur = {
+    fw_spec: "1.3",
+    kind: "algorithm",
+    name: "KeepMe",
+    inputs: [{ name: "a", type: { id: "fw/float64" }, role: "trigger" }],
+    outputs: [{ name: "o", type: { id: "fw/float64" } }],
+    handlers: [{ kind: "eos", method: "on_eos" }],
+  };
+  const switched = switchSpecKind(cur, "type", schema, "my_pkg");
+  assert.equal(switched.kind, "type");
+  assert.equal(switched.name, "KeepMe");
+  assert.equal(switched.inputs, undefined, "block-only inputs stripped when switching to type");
+  assert.equal(switched.handlers, undefined, "stale handlers dropped on kind switch");
+});
+
+test("Handler Matrix helpers materialize checked handlers and toggle uses/optional/emits cleanly (BE6)", () => {
+  const checkedSpec = {
+    handlers: [
+      { kind: "data", method: "on_cmd", triggers: ["cmd"], uses: [{ port: "cfg" }], emits: ["torque"] },
+      { kind: "safe_stop", method: "safe_stop", uses: [{ port: "cfg", optional: true }] },
+    ],
+  };
+  const handlers = materializeHandlers({ kind: "algorithm" }, checkedSpec);
+  assert.equal(handlers.length, 2);
+  assert.deepEqual(handlerUsesPort(handlers[0], "cfg"), { used: true, optional: false });
+  assert.deepEqual(handlerUsesPort(handlers[1], "cfg"), { used: true, optional: true });
+  assert.equal(handlerEmitsPort(handlers[0], "torque"), true);
+
+  // Toggle optional on handler 0 cfg -> becomes optional: true
+  const h1 = toggleHandlerMatrix(handlers, 0, "cfg", "optional");
+  assert.deepEqual(handlerUsesPort(h1[0], "cfg"), { used: true, optional: true });
+
+  // Toggle uses off on handler 0 cfg -> removes cfg from uses
+  const h2 = toggleHandlerMatrix(h1, 0, "cfg", "uses");
+  assert.deepEqual(handlerUsesPort(h2[0], "cfg"), { used: false, optional: false });
+
+  // Toggle optional on an unused port -> adds it as optional: true
+  const h3 = toggleHandlerMatrix(h2, 0, "cfg", "optional");
+  assert.deepEqual(handlerUsesPort(h3[0], "cfg"), { used: true, optional: true });
+
+  // Toggle emits off and back on
+  const h4 = toggleHandlerMatrix(h3, 0, "torque", "emits");
+  assert.equal(handlerEmitsPort(h4[0], "torque"), false);
+  const h5 = toggleHandlerMatrix(h4, 0, "torque", "emits");
+  assert.equal(handlerEmitsPort(h5[0], "torque"), true);
+
+  assert.deepEqual(moveItem(["a", "b", "c"], 1, -1), ["b", "a", "c"]);
+  assert.equal(nextPortName("in", ["in", "in1"]), "in2");
+  const cleaned = cleanupSpecForSend({ fw_spec: "1.3", kind: "algorithm", name: "X", inputs: [], derived: { bad: 1 } }, sampleSchema("1.3"));
+  assert.equal(cleaned.inputs, undefined);
+  assert.equal(cleaned.derived, undefined);
+});
+
+test("security: spec editor webview sources contain zero unsafe DOM sinks or native popups", () => {
+  const editorDir = path.resolve(__dirname, "../..");
+  const webviewFiles = ["webview/spec_editor.tsx", "webview/spec_widgets.tsx"];
+  const forbidden = [
+    /dangerouslySetInnerHTML/,
+    /\.innerHTML\b/,
+    /\.outerHTML\b/,
+    /document\.write\b/,
+    /insertAdjacentHTML\b/,
+    /\beval\s*\(/,
+    /\balert\s*\(/,
+    /\bconfirm\s*\(/,
+    /\bprompt\s*\(/,
+    /console\.log\s*\(/,
+  ];
+  for (const rel of webviewFiles) {
+    const raw = fs.readFileSync(path.join(editorDir, rel), "utf8");
+    const src = raw.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+    for (const pat of forbidden) {
+      assert.equal(pat.test(src), false, `${rel} must not match forbidden pattern ${pat}`);
+    }
   }
 });

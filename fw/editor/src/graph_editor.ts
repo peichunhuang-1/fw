@@ -45,6 +45,8 @@ import { readWorldProbe } from "./sim_world";
 import { runView } from "./run_state";
 import type { BtXml } from "./bt_xml";
 import type { LibraryView } from "./library_view";
+import type { SpecEditorManager } from "./spec_editor";
+import type { LibraryGroupId } from "../shared/spec_protocol";
 import { SpecClient } from "./spec_client";
 import type { TreeEditor } from "./tree_editor";
 import { treeRelative } from "./tree_editor";
@@ -1838,6 +1840,8 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
   trees?: TreeEditor;  // the tree files' editor (§4.13), here so that tests reach it
   btXml?: BtXml;  // BehaviorTree.CPP XML in and out (S6e E4 E5), here so that tests reach it
   library?: LibraryView;  // sidebar fw Library TreeView (block editor plan 2a.2)
+  specEditor?: SpecEditorManager;  // Symbol & Type Editor WebviewPanel manager (block editor plan 2a.3 / 2a.4)
+  onLibraryAdd?: (group: LibraryGroupId, root: string) => void | Promise<void>;
   readonly agent: AgentClient;
   private sessions = new Map<string, GraphSession>();
   private runs = new Map<string, GraphRun>();
