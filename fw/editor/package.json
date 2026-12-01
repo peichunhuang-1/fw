@@ -18,6 +18,14 @@
   ],
   "activationEvents": [],
   "contributes": {
+    "views": {
+      "explorer": [
+        {
+          "id": "fw.library",
+          "name": "fw Library"
+        }
+      ]
+    },
     "customEditors": [
       {
         "viewType": "fw.graph",
@@ -123,9 +131,40 @@
         "command": "fw.tree.openReplay",
         "title": "Show a replay's tree",
         "category": "fw"
+      },
+      {
+        "command": "fw.library.refresh",
+        "title": "Refresh fw Library",
+        "category": "fw",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "fw.library.add",
+        "title": "New…",
+        "category": "fw",
+        "icon": "$(add)"
+      },
+      {
+        "command": "fw.library.openItem",
+        "title": "Open source",
+        "category": "fw"
       }
     ],
     "menus": {
+      "view/title": [
+        {
+          "command": "fw.library.refresh",
+          "when": "view == fw.library",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "fw.library.add",
+          "when": "view == fw.library && viewItem =~ /^fw\\.library\\.group\\./",
+          "group": "inline"
+        }
+      ],
       "editor/title": [
         {
           "command": "fw.targetSim",
@@ -227,6 +266,14 @@
         {
           "command": "fw.tree.openReplay",
           "when": "false"
+        },
+        {
+          "command": "fw.library.add",
+          "when": "false"
+        },
+        {
+          "command": "fw.library.openItem",
+          "when": "false"
         }
       ]
     },
@@ -253,7 +300,7 @@
     "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --skip-license -o dist/fw-editor.vsix",
     "manual": "npm run build && code --extensionDevelopmentPath=\"$PWD\" \"$PWD/test/manual\"",
     "typecheck": "tsc --noEmit",
-    "test:unit": "npm run build && node --test dist/test/unit.js dist/test/unit_tree.js dist/test/unit_rules.js",
+    "test:unit": "npm run build && node --test dist/test/unit.js dist/test/unit_tree.js dist/test/unit_rules.js dist/test/unit_spec.js",
     "test:vscode": "npm run build && node dist/test/run.js",
     "test": "npm run typecheck && npm run test:unit && node dist/test/run.js"
   },

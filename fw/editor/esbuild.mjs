@@ -29,7 +29,7 @@ await esbuild.build({  // the tree editor's page (§4.13): tree.js and tree.css
 });
 await esbuild.build({
   ...node,
-  entryPoints: ["test/run.ts", "test/unit.ts", "test/unit_tree.ts", "test/unit_rules.ts", ...globSync("test/suite/*.ts"), ...globSync("test/e2e/*.ts")],
+  entryPoints: ["test/run.ts", "test/unit.ts", "test/unit_tree.ts", "test/unit_rules.ts", "test/unit_spec.ts", ...globSync("test/suite/*.ts"), ...globSync("test/e2e/*.ts")],
   outdir: "dist/test",
   outbase: "test",
 });

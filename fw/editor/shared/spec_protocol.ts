@@ -1,0 +1,289 @@
+// Shared protocol and schema types between the extension host and the spec editor webview (block editor plan 2a.2).
+// Pure TypeScript: no Node or VS Code imports so both extension host and browser webview can share it.
+
+export const SPEC_MAJOR = 1;
+export const SPEC_MINOR = 3;
+export const SPEC_VERSION = `${SPEC_MAJOR}.${SPEC_MINOR}`;
+
+export const BLOCK_KINDS = [
+  "algorithm",
+  "bt_action",
+  "bt_stateful",
+  "bt_condition",
+  "device",
+  "driver",
+  "mcap_driver",
+  "fs_plugin",
+  "ros_input",
+  "ros_output",
+  "tf_output",
+  "ros_service_in",
+  "ros_service_out",
+] as const;
+
+export const TYPE_KINDS = ["type", "enum", "msg", "service", "file_validator"] as const;
+export const PARAM_KINDS = ["params"] as const;
+export const HARDWARE_KINDS = ["hardware"] as const;
+
+export type BlockKind = (typeof BLOCK_KINDS)[number];
+export type TypeKind = (typeof TYPE_KINDS)[number];
+export type SpecKind = BlockKind | TypeKind | "params" | "hardware";
+export type LibraryGroupId = "blocks" | "types" | "params" | "hardware";
+
+const BLOCK_KIND_SET = new Set<string>(BLOCK_KINDS);
+const TYPE_KIND_SET = new Set<string>(TYPE_KINDS);
+
+export function isBlockKind(kind: string): kind is BlockKind {
+  return BLOCK_KIND_SET.has(kind);
+}
+
+export function isTypeKind(kind: string): kind is TypeKind {
+  return TYPE_KIND_SET.has(kind);
+}
+
+export function groupOfKind(kind: string): LibraryGroupId {
+  if (kind === "params") return "params";
+  if (kind === "hardware") return "hardware";
+  if (isTypeKind(kind)) return "types";
+  return "blocks";
+}
+
+// ---- JSON Schema from `fw spec schema --json` (BE11) ----
+
+export interface SchemaProperty {
+  type?: string | string[];
+  enum?: string[];
+  const?: unknown;
+  $ref?: string;
+  items?: SchemaProperty;
+  oneOf?: SchemaProperty[];
+  minimum?: number;
+  description?: string;
+  "x-fw-clause"?: string;
+  "x-fw-kinds"?: string[];
+  "x-fw-written"?: boolean;
+}
+
+export interface SchemaObject {
+  type?: string;
+  additionalProperties?: boolean;
+  minProperties?: number;
+  properties?: Record<string, SchemaProperty>;
+  required?: string[];
+  description?: string;
+  oneOf?: SchemaProperty[];
+}
+
+export interface SpecSchema {
+  $schema: string;
+  $id?: string;
+  title?: string;
+  description?: string;
+  "x-fw-version": string;
+  "x-fw-kinds": string[];
+  "x-fw-written-kinds": string[];
+  $ref?: string;
+  $defs: Record<string, SchemaObject>;
+}
+
+export type VersionCheck =
+  | { ok: true; major: number; minor: number; newerMinor: boolean }
+  | { ok: false; message: string };
+
+export function parseSpecVersion(version: string): { major: number; minor: number } | null {
+  const m = /^(\d+)\.(\d+)$/.exec(version.trim());
+  if (!m) return null;
+  return { major: Number(m[1]), minor: Number(m[2]) };
+}
+
+// BE11: different major version disables the spec editor; newer minor version stays usable (unknown optional keys preserved)
+export function checkSpecVersion(version: string): VersionCheck {
+  const parsed = parseSpecVersion(version);
+  if (!parsed) {
+    return {
+      ok: false,
+      message: `fw reported an invalid fw_spec version ${JSON.stringify(version)}; update the extension or fw.`,
+    };
+  }
+  if (parsed.major !== SPEC_MAJOR) {
+    return {
+      ok: false,
+      message: `This editor speaks fw_spec ${SPEC_MAJOR}.x, but fw speaks ${version}. Update the extension or fw.`,
+    };
+  }
+  return {
+    ok: true,
+    major: parsed.major,
+    minor: parsed.minor,
+    newerMinor: parsed.minor > SPEC_MINOR,
+  };
+}
+
+// BE11: keep only keys declared in the schema for this spec's kind (never send derived or unrecognized keys),
+// while preserving newer-minor optional keys that the schema lists.
+export function filterSpecBySchema(spec: Record<string, unknown>, schema: SpecSchema): Record<string, unknown> {
+  const props = schema.$defs?.spec?.properties;
+  if (!props) return { ...spec };
+  const kind = typeof spec.kind === "string" ? spec.kind : "";
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(spec)) {
+    if (k === "derived") continue;
+    const def = props[k];
+    if (!def) continue;
+    const kinds = def["x-fw-kinds"];
+    if (kind && Array.isArray(kinds) && !kinds.includes(kind)) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+// ---- `fw spec check / list / show`, `fw scaffold --spec --json`, `fw types --json` ----
+
+export interface SpecProblem {
+  severity: "error" | "warning" | "note";
+  path: string;
+  message: string;
+}
+
+export interface SpecFormDerived {
+  value: "function" | "class";
+  forced_by: string | null;
+}
+
+export interface SpecDerived {
+  actuator: boolean;
+  form?: SpecFormDerived;
+  signatures?: Record<string, string>;
+  matrix?: Record<string, Record<string, string[]>>;
+  manifest?: Record<string, unknown>;
+  writes: string[];
+  files: Record<string, string>;
+  build: string[];
+}
+
+export interface SpecCheckResult {
+  fw_spec_check: number;
+  problems: SpecProblem[];
+  spec: Record<string, unknown> | null;
+  derived: SpecDerived | null;
+}
+
+export interface SourcePos {
+  line: number;
+  col: number;
+}
+
+export interface SpecListItem {
+  kind: string;
+  name: string;
+  file: string;
+  line: number;
+  col: number;
+  readable: boolean;
+  why: string | null;
+  built?: boolean;
+}
+
+export interface SpecListResult {
+  fw_spec_list: number;
+  items: SpecListItem[];
+}
+
+export interface SpecShowItem extends SpecListItem {
+  spec: Record<string, unknown> | null;
+  where: Record<string, SourcePos>;
+}
+
+export interface SpecShowResult {
+  fw_spec_show: number;
+  file: string;
+  items: SpecShowItem[];
+}
+
+export interface SpecScaffoldResult {
+  wrote: string[];
+  added: string[];
+  left: string[];
+}
+
+export interface SpecTypeRow {
+  id: string;
+  source: string;
+  group: string;
+  wire: string | null;
+  cpp: string | null;
+  header: string | null;
+  enum: string[] | null;
+}
+
+export interface SpecServiceRow {
+  id: string | null;
+  source: string;
+  group: string;
+  cpp: string | null;
+  header: string | null;
+  request: string | null;
+  response: string | null;
+}
+
+export interface SpecTypesResult {
+  fw_types: number;
+  types: SpecTypeRow[];
+  services: SpecServiceRow[];
+  errors: string[];
+}
+
+// ---- Extension <-> Spec Editor Webview protocol (used in 2a.3 / 2a.4 / 2b.5) ----
+
+export interface RobotHardwareCandidate {
+  key: string;
+  value: string;
+  unit?: string;
+  isList?: boolean;
+}
+
+export type SpecEditorMode = "symbol" | "type";
+
+export type ToSpecWebview =
+  | {
+      type: "init";
+      mode: SpecEditorMode;
+      schema: SpecSchema;
+      spec: Record<string, unknown>;
+      types: SpecTypeRow[];
+      services: SpecServiceRow[];
+      packageName: string;
+      newerMinor: boolean;
+      robotHardware?: RobotHardwareCandidate[];
+      canPlaceOnCanvas?: boolean;
+      readOnly?: boolean;
+      readOnlyReason?: string | null;
+    }
+  | {
+      type: "checked";
+      seq: number;
+      result: SpecCheckResult | null;
+      error: string | null;
+    }
+  | {
+      type: "types";
+      types: SpecTypeRow[];
+      services: SpecServiceRow[];
+    }
+  | {
+      type: "created";
+      result: SpecScaffoldResult;
+      spec: Record<string, unknown>;
+      subView: boolean;
+    }
+  | {
+      type: "error";
+      message: string;
+    };
+
+export type FromSpecWebview =
+  | { type: "ready" }
+  | { type: "check"; seq: number; spec: Record<string, unknown> }
+  | { type: "create"; spec: Record<string, unknown>; buildAfter: boolean; subView?: boolean }
+  | { type: "refreshTypes" }
+  | { type: "openFile"; file: string; line?: number; col?: number };

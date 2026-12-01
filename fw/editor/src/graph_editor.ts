@@ -44,6 +44,8 @@ import { HARDWARE_HANDLE } from "../shared/protocol";
 import { readWorldProbe } from "./sim_world";
 import { runView } from "./run_state";
 import type { BtXml } from "./bt_xml";
+import type { LibraryView } from "./library_view";
+import { SpecClient } from "./spec_client";
 import type { TreeEditor } from "./tree_editor";
 import { treeRelative } from "./tree_editor";
 import { blockTrees, tapRequest, treeInstances } from "../shared/tree_live";
@@ -1831,9 +1833,11 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
     return (this.buildChannel ??= vscode.window.createOutputChannel("fw build"));
   }
   readonly env = new ProjectEnv();
+  readonly specClient = new SpecClient();
   newProject?: NewProject;  // here so that tests reach it
   trees?: TreeEditor;  // the tree files' editor (§4.13), here so that tests reach it
   btXml?: BtXml;  // BehaviorTree.CPP XML in and out (S6e E4 E5), here so that tests reach it
+  library?: LibraryView;  // sidebar fw Library TreeView (block editor plan 2a.2)
   readonly agent: AgentClient;
   private sessions = new Map<string, GraphSession>();
   private runs = new Map<string, GraphRun>();
@@ -1885,6 +1889,7 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (!e.affectsConfiguration("fw.setupScript")) return;
         for (const s of this.sessions.values()) s.setupChanged();
+        this.library?.refresh();
       }),
       { dispose: () => { for (const s of this.sessions.values()) s.dispose(); } },
     );

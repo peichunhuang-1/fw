@@ -1,0 +1,320 @@
+// Unit tests for block editor 2a (spec_protocol, spec_client, library_model) — no VS Code required.
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import test from "node:test";
+import {
+  checkSpecVersion,
+  filterSpecBySchema,
+  groupOfKind,
+  isBlockKind,
+  parseSpecVersion,
+  SPEC_MAJOR,
+  SPEC_MINOR,
+} from "../shared/spec_protocol";
+import type { SpecListItem, SpecSchema } from "../shared/spec_protocol";
+import {
+  collectUnsavedProjectFiles,
+  isUnderProjectRoot,
+  normalizeProjectRel,
+  parseCheckOutput,
+  parseScaffoldOutput,
+  parseSchemaOutput,
+  parseTypesOutput,
+  SpecClient,
+} from "../src/spec_client";
+import type { FwRunner } from "../src/spec_client";
+import { buildLibraryGroups, discoverProjectRoots } from "../src/library_model";
+import type { ManifestBlock } from "../src/manifest";
+
+const SAMPLE_SCHEMA: SpecSchema = {
+  $schema: "https://json-schema.org/draft/2020-12/schema",
+  "x-fw-version": `${SPEC_MAJOR}.${SPEC_MINOR}`,
+  "x-fw-kinds": ["algorithm", "type", "service", "params", "hardware"],
+  "x-fw-written-kinds": ["algorithm", "type", "service", "params", "hardware"],
+  $defs: {
+    spec: {
+      type: "object",
+      properties: {
+        fw_spec: { type: "string", "x-fw-kinds": ["algorithm", "type", "service", "params", "hardware"], "x-fw-written": true },
+        kind: { type: "string", "x-fw-kinds": ["algorithm", "type", "service", "params", "hardware"], "x-fw-written": true },
+        name: { type: "string", "x-fw-kinds": ["algorithm", "type", "service", "params", "hardware"], "x-fw-written": true },
+        inputs: { type: "array", "x-fw-kinds": ["algorithm"], "x-fw-written": true },
+        fields: { type: "array", "x-fw-kinds": ["type", "params", "hardware"], "x-fw-written": true },
+        request: { type: "array", "x-fw-kinds": ["service"], "x-fw-written": true },
+        future_opt: { type: "boolean", "x-fw-kinds": ["algorithm"], "x-fw-written": true },
+        derived: { "x-fw-kinds": ["algorithm", "type", "service", "params", "hardware"], "x-fw-written": true },
+      },
+      required: ["fw_spec", "kind", "name"],
+    },
+  },
+};
+
+test("BE11 version check accepts matching and newer minor, rejects different major or malformed", () => {
+  assert.deepEqual(parseSpecVersion("1.3"), { major: 1, minor: 3 });
+  assert.equal(parseSpecVersion("1.3.0"), null);
+  assert.equal(parseSpecVersion("v1.3"), null);
+
+  const exact = checkSpecVersion(`${SPEC_MAJOR}.${SPEC_MINOR}`);
+  assert.equal(exact.ok, true);
+  if (exact.ok) assert.equal(exact.newerMinor, false);
+
+  const older = checkSpecVersion("1.0");
+  assert.equal(older.ok, true);
+  if (older.ok) assert.equal(older.newerMinor, false);
+
+  const newer = checkSpecVersion(`${SPEC_MAJOR}.${SPEC_MINOR + 2}`);
+  assert.equal(newer.ok, true);
+  if (newer.ok) {
+    assert.equal(newer.minor, SPEC_MINOR + 2);
+    assert.equal(newer.newerMinor, true);
+  }
+
+  const wrongMajor = checkSpecVersion("2.0");
+  assert.equal(wrongMajor.ok, false);
+  if (!wrongMajor.ok) assert.match(wrongMajor.message, /speaks fw_spec 1\.x.*2\.0/);
+
+  const zeroMajor = checkSpecVersion("0.9");
+  assert.equal(zeroMajor.ok, false);
+
+  const bogus = checkSpecVersion("invalid");
+  assert.equal(bogus.ok, false);
+});
+
+test("BE11 filterSpecBySchema preserves newer-minor schema keys and strips derived/invalid/other-kind keys", () => {
+  const raw = {
+    fw_spec: "1.4",
+    kind: "algorithm",
+    name: "Filt",
+    inputs: [{ name: "x" }],
+    future_opt: true,
+    fields: [{ name: "nope" }], // belongs to type/params, not algorithm
+    unknown_key: 123,
+    derived: { writes: ["algorithms/Filt/Filt.cpp"] },
+  };
+  const filtered = filterSpecBySchema(raw, SAMPLE_SCHEMA);
+  assert.deepEqual(filtered, {
+    fw_spec: "1.4",
+    kind: "algorithm",
+    name: "Filt",
+    inputs: [{ name: "x" }],
+    future_opt: true,
+  });
+});
+
+test("path boundary checks reject traversal, absolute paths, null bytes, and sibling prefix bypasses", () => {
+  const root = "/ws/my_pkg";
+  assert.equal(isUnderProjectRoot(root, "types/pose.hpp"), true);
+  assert.equal(isUnderProjectRoot(root, "algorithms/Ekf/Ekf.cpp"), true);
+  assert.equal(isUnderProjectRoot(root, "msg/Status.msg"), true);
+
+  // Security edge cases
+  assert.equal(isUnderProjectRoot(root, ""), false);
+  assert.equal(isUnderProjectRoot(root, "."), false);
+  assert.equal(isUnderProjectRoot(root, ".."), false);
+  assert.equal(isUnderProjectRoot(root, "../my_pkg_other/types/x.hpp"), false);
+  assert.equal(isUnderProjectRoot(root, "types/../../etc/passwd"), false);
+  assert.equal(isUnderProjectRoot(root, "/ws/my_pkg/types/x.hpp"), false);
+  assert.equal(isUnderProjectRoot(root, "types/a\0.hpp"), false);
+
+  assert.equal(normalizeProjectRel(root, "/ws/my_pkg/types/pose.hpp"), "types/pose.hpp");
+  assert.equal(normalizeProjectRel(root, "/ws/my_pkg_other/types/pose.hpp"), null);
+  assert.equal(normalizeProjectRel(root, "/ws/my_pkg"), null);
+});
+
+test("collectUnsavedProjectFiles selects only dirty source files inside project dirs", () => {
+  const root = "/ws/demo";
+  const doc = (fsPath: string, isDirty: boolean, text: string, scheme = "file") => ({
+    uri: { scheme, fsPath },
+    isDirty,
+    getText: () => text,
+  });
+  const got = collectUnsavedProjectFiles(root, [
+    doc("/ws/demo/types/pose.hpp", true, "// unsaved header"),
+    doc("/ws/demo/msg/Status.msg", true, "float64 x\n"),
+    doc("/ws/demo/algorithms/Ekf/Ekf.cpp", false, "// clean"),
+    doc("/ws/demo/graphs/nav.graph.yaml", true, "version: 1"),
+    doc("/ws/demo_other/types/escape.hpp", true, "// sibling prefix"),
+    doc("/ws/demo/types/virtual.hpp", true, "// untitled", "untitled"),
+  ]);
+  assert.deepEqual(got, {
+    "types/pose.hpp": "// unsaved header",
+    "msg/Status.msg": "float64 x\n",
+  });
+});
+
+test("SpecClient caches schema, disables on major mismatch, and guards unsaved paths", async () => {
+  const calls: { args: string[]; stdin?: string }[] = [];
+  let schemaVersion = "1.3";
+  const runner: FwRunner = async (args, opts) => {
+    calls.push({ args, stdin: opts.stdin });
+    if (args[0] === "spec" && args[1] === "schema") {
+      return {
+        kind: "ended",
+        code: 0,
+        signal: null,
+        stdout: JSON.stringify({ ...SAMPLE_SCHEMA, "x-fw-version": schemaVersion }),
+        stderr: "",
+      };
+    }
+    if (args[0] === "spec" && args[1] === "check") {
+      return {
+        kind: "ended",
+        code: 1,
+        signal: null,
+        stdout: JSON.stringify({
+          fw_spec_check: 1,
+          problems: [{ severity: "error", path: "/name", message: "bad name" }],
+          spec: null,
+          derived: null,
+        }),
+        stderr: "",
+      };
+    }
+    if (args[0] === "scaffold") {
+      return {
+        kind: "ended",
+        code: 0,
+        signal: null,
+        stdout: JSON.stringify({ wrote: ["algorithms/A/A.cpp"], added: [], left: [] }),
+        stderr: "",
+      };
+    }
+    return { kind: "ended", code: 0, signal: null, stdout: "{}", stderr: "" };
+  };
+
+  const client = new SpecClient(runner);
+  const ac = new AbortController();
+  const s1 = await client.schema("/ws/p", { PATH: "/bin" }, ac.signal);
+  const s2 = await client.schema("/ws/p", { PATH: "/bin" }, ac.signal);
+  assert.equal(s1.ok, true);
+  assert.equal(s2.ok, true);
+  assert.equal(calls.length, 1, "schema is cached per PATH and root");
+
+  // Major version mismatch disables editor and is not cached as ok
+  client.clearCache();
+  schemaVersion = "2.0";
+  const bad = await client.schema("/ws/p", { PATH: "/bin" }, ac.signal);
+  assert.equal(bad.ok, false);
+  if (!bad.ok) assert.match(bad.error, /fw_spec 1\.x/);
+
+  // check parses exit code 1 with structured problems
+  const chk = await client.check("/ws/p", {}, { fw_spec: "1.3", kind: "algorithm", name: "9Bad" }, undefined, ac.signal);
+  assert.equal(chk.ok, true);
+  if (chk.ok) assert.equal(chk.data.problems[0].path, "/name");
+
+  // Traversal in unsaved files rejected before spawning fw
+  const beforeCalls = calls.length;
+  const esc = await client.check("/ws/p", {}, { fw_spec: "1.3", kind: "algorithm", name: "A" }, { "../p2/a.hpp": "" }, ac.signal);
+  assert.equal(esc.ok, false);
+  assert.equal(calls.length, beforeCalls, "fw must not be spawned for escaping unsaved path");
+
+  const escShow = await client.show("/ws/p", {}, "../p2/a.hpp", undefined, ac.signal);
+  assert.equal(escShow.ok, false);
+  assert.equal(calls.length, beforeCalls, "fw must not be spawned for escaping show target");
+
+  // scaffold --spec --json
+  const sc = await client.scaffold("/ws/p", {}, { fw_spec: "1.3", kind: "algorithm", name: "A" }, ac.signal);
+  assert.equal(sc.ok, true);
+  if (sc.ok) assert.deepEqual(sc.data.wrote, ["algorithms/A/A.cpp"]);
+});
+
+test("JSON parsers handle valid and malformed outputs", () => {
+  assert.equal(parseSchemaOutput("{").ok, false);
+  assert.equal(parseCheckOutput('{"fw_spec_check":2,"problems":[]}').ok, false);
+  assert.equal(parseScaffoldOutput('{"wrote":["a"],"added":[],"left":[]}').ok, true);
+  assert.equal(parseScaffoldOutput('{"wrote":"bad"}').ok, false);
+  const t = parseTypesOutput(
+    JSON.stringify({
+      fw_types: 1,
+      types: [{ id: "fw/int32", source: "fw", group: "fw", wire: null, cpp: "std::int32_t", header: null, enum: null }],
+      services: [{ id: "std_srvs/srv/Trigger", source: "ros", group: "std_srvs", cpp: "std_srvs::srv::Trigger", header: "std_srvs/srv/trigger.hpp", request: "std_srvs/srv/Trigger_Request", response: "std_srvs/srv/Trigger_Response" }],
+      errors: [],
+    }),
+  );
+  assert.equal(t.ok, true);
+  if (t.ok) assert.equal(t.data.services.length, 1);
+});
+
+test("buildLibraryGroups merges spec list and manifest without duplicates and labels badges", () => {
+  const specItems: SpecListItem[] = [
+    { kind: "algorithm", name: "Ekf", file: "algorithms/Ekf/Ekf.cpp", line: 42, col: 1, readable: true, why: null, built: true },
+    { kind: "device", name: "WheelBus", file: "devices/WheelBus/WheelBus.cpp", line: 10, col: 1, readable: true, why: null, built: false },
+    { kind: "algorithm", name: "MacroAlg", file: "algorithms/MacroAlg/MacroAlg.cpp", line: 5, col: 1, readable: false, why: "custom macro", built: false },
+    { kind: "type", name: "Pose", file: "types/pose.hpp", line: 12, col: 1, readable: true, why: null },
+    { kind: "service", name: "AddSrv", file: "types/add_srv.hpp", line: 18, col: 1, readable: true, why: null },
+    { kind: "msg", name: "EkfStatus", file: "msg/EkfStatus.msg", line: 1, col: 1, readable: true, why: null },
+    { kind: "enum", name: "Mode", file: "types/mode.hpp", line: 6, col: 1, readable: false, why: "explicit values" },
+    { kind: "file_validator", name: "sqlite", file: "types/sqlite_validator.cpp", line: 9, col: 1, readable: true, why: null },
+    { kind: "params", name: "EkfParams", file: "params/ekf_params.hpp", line: 20, col: 1, readable: true, why: null },
+    { kind: "hardware", name: "DriveGeometry", file: "params/drive_geometry.hpp", line: 15, col: 1, readable: true, why: null },
+  ];
+  const mkBlock = (name: string, pkg: string, kind = "algorithm", bt_kind = "none"): ManifestBlock => ({
+    name,
+    kind,
+    bt_kind,
+    package: pkg,
+    inputs: [],
+    outputs: [],
+    calls: [],
+    serves: [],
+    resources: [],
+    source: { file: `algorithms/${name}/${name}.cpp`, line: 7 },
+  });
+  const manifestBlocks: ManifestBlock[] = [
+    mkBlock("Ekf", "ekf_nav"),                  // duplicate with spec list -> deduplicated
+    mkBlock("WheelBus", "ekf_nav", "device"),   // manifest proves it is built -> overrides built:false
+    mkBlock("HiddenGen", "ekf_nav", "algorithm", "action"), // only in manifest -> read-only bt_action
+    mkBlock("OtherPkgBlock", "other_pkg"),      // external package -> excluded from own project library
+    mkBlock("fw/Not", "built-in"),              // built-in -> excluded from own project library
+  ];
+
+  const groups = buildLibraryGroups(specItems, manifestBlocks, "ekf_nav", "/ws/ekf_nav");
+  assert.deepEqual(groups.map((g) => g.id), ["blocks", "types", "params", "hardware"]);
+
+  const blocks = groups[0].items;
+  assert.deepEqual(blocks.map((b) => b.name), ["Ekf", "HiddenGen", "MacroAlg", "WheelBus"]);
+  assert.equal(blocks[0].description, "algorithm");
+  assert.equal(blocks[0].built, true);
+  assert.equal(blocks[1].description, "bt_action (read-only)");
+  assert.equal(blocks[1].manifestOnly, true);
+  assert.equal(blocks[2].description, "algorithm (not built) (read-only)");
+  assert.equal(blocks[2].built, false);
+  assert.equal(blocks[3].description, "device");
+  assert.equal(blocks[3].built, true);
+
+  const types = groups[1].items;
+  assert.deepEqual(types.map((t) => [t.name, t.kind, t.description]), [
+    ["AddSrv", "service", "service"],
+    ["EkfStatus", "msg", "msg"],
+    ["Mode", "enum", "enum (read-only)"],
+    ["Pose", "type", "type"],
+    ["sqlite", "file_validator", "file_validator"],
+  ]);
+  assert.deepEqual(groups[2].items.map((p) => p.name), ["EkfParams"]);
+  assert.deepEqual(groups[3].items.map((h) => h.name), ["DriveGeometry"]);
+  assert.equal(isBlockKind("fs_plugin"), true);
+  assert.equal(isBlockKind("service"), false);
+  assert.equal(groupOfKind("service"), "types");
+});
+
+test("discoverProjectRoots finds single package and src/ subpackages", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fw-lib-roots-"));
+  try {
+    const single = path.join(tmp, "dir_a");
+    fs.mkdirSync(single, { recursive: true });
+    fs.writeFileSync(path.join(single, "package.xml"), "<package><name>pkg_a</name></package>");
+    assert.deepEqual(discoverProjectRoots([single]), [{ root: single, name: "pkg_a" }]);
+
+    const ws = path.join(tmp, "ws");
+    fs.mkdirSync(path.join(ws, "src", "p1"), { recursive: true });
+    fs.mkdirSync(path.join(ws, "src", "p2"), { recursive: true });
+    fs.writeFileSync(path.join(ws, "src", "p1", "package.xml"), "<package><name>p1</name></package>");
+    fs.writeFileSync(path.join(ws, "src", "p2", "package.xml"), "<package><name>p2</name></package>");
+    const found = discoverProjectRoots([ws]).map((x) => x.name).sort();
+    assert.deepEqual(found, ["p1", "p2"]);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

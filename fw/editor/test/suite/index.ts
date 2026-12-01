@@ -6,6 +6,7 @@ export function run(): Promise<void> {
   mocha.addFile(path.join(__dirname, "editor.test.js"));
   mocha.addFile(path.join(__dirname, "tree.test.js"));
   mocha.addFile(path.join(__dirname, "replay.test.js"));
+  mocha.addFile(path.join(__dirname, "spec.test.js"));
   return new Promise((resolve, reject) => {
     mocha.run((failures) => (failures ? reject(new Error(`${failures} test(s) failed`)) : resolve()));
   });

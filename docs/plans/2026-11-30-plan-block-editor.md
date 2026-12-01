@@ -1010,3 +1010,11 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
     - 4 項故意改壞（破壞 `show_file` service 配對、省略 `derived.files`、略過未建置 `msg/*.msg`、放寬 `is_under_root` 路徑檢查）全數被測試抓到。
     - `compare_scaffold.py` 103 種旗標用法中 98 項非用法輸出逐位元組相同（5 項用法錯誤僅為 `fw types` 新增 `[--stdin-files]` 之預期差異）。
     - `fw/docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 184/184（含 `fw_spec` 677 項嚴格性、`fw_spec_show`、`fw_spec_build`、`fw_spec_complete`、`fw_spec_diff`、`commands_doc`、`spec_doc`、`manifest`、`fw_scaffold`），editor unit 165/165，viewer unit 29/29。
+- 2026-12-01，2a.2 完成：`spec_client`、BE11 版本相容檢查與側邊欄 `fw.library` TreeView。
+  - **共享協定與 BE11（`shared/spec_protocol.ts`）**：定義 `SPEC_MAJOR=1` / `SPEC_MINOR=3`、全部 20 種 kind 與 4 個庫分類（`blocks`/`types`/`params`/`hardware`）、`checkSpecVersion`（主版本不符停用、次版本較新照常啟用並保留未知選填鍵）、`filterSpecBySchema`（剔除 `derived` 與非本 kind 鍵，保留次版本新選填鍵），以及 2a.3/2a.4 webview 雙向協定型別。
+  - **子行程用戶端（`src/spec_client.ts`）**：透過 `runFw`（無 shell、固定參數、stdin JSON）封裝 `fw spec schema`（含快取與 BE11 檢查）、`check`、`list`、`show`、`scaffold --spec - --json`、`types --json`；新增 `isUnderProjectRoot`、`normalizeProjectRel`（嚴格 `<root> + path.sep` 邊界檢查，擋下路徑穿越與前綴繞過）及 `collectUnsavedProjectFiles`（收集未存檔的 `drivers/`、`algorithms/`、`devices/`、`types/`、`params/`、`filesystem/plugins/`、`msg/` 給 `--stdin-files`）。
+  - **側邊欄庫（`src/library_model.ts`、`src/library_view.ts`、`package.json`、`extension.ts`、`graph_editor.ts`）**：於 Explorer 註冊原生 TreeView `fw.library`（「fw Library」），合併 `fw spec list` 與 `fw manifest`（去重並只納本套件 block），標記 `(not built)` 與 `(read-only)`，四群組各附行內 `+` 按鈕（`fw.library.add`），點擊項目跳轉至對應原始檔與行號（`fw.library.openItem`），監看原始檔與 `manifestStamp` 變動自動刷新；抽出純 Node 模組 `library_model.ts`（含 `readPackageName` 讀取 `package.xml` `<name>`）供單元測試直接驗證。
+  - **驗證**：
+    - `tsc --noEmit` 0 錯誤；editor unit 173/173 通過（含新增 `unit_spec.ts` 8 項測試與資料夾分層規則）。
+    - 3 項故意改壞（停用 BE11 主版本檢查、弱化 `isUnderProjectRoot` 路徑分隔符邊界、移除 `buildLibraryGroups` 去重）全數被 `unit_spec.js` 抓到。
+    - 真實 VS Code 套件測試（`fw-dev-editor:humble` + 真實 `fw`、`test/suite/spec.test.ts`）通過：4 分組列出 `LibAlg`（標示 `(not built)`）、`LibPose`、`LibSrv`、`LibParams`、`LibHw`，點擊跳轉至 `algorithms/LibAlg/LibAlg.cpp` 精確註冊行號。

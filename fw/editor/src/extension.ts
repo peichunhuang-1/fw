@@ -1,6 +1,8 @@
 import * as vscode from "vscode";
 import { BtXml } from "./bt_xml";
 import { GraphEditor, VIEW_TYPE } from "./graph_editor";
+import { LibraryView } from "./library_view";
+import type { LibraryEntry, LibraryNode } from "./library_view";
 import { NewProject } from "./new_project";
 import { TreeEditor } from "./tree_editor";
 import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
@@ -10,17 +12,26 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
   editor.newProject = new NewProject(context.extension.packageJSON.version);
   editor.trees = new TreeEditor(context, editor);
   editor.btXml = new BtXml(editor);
+  const library = new LibraryView(editor);
+  editor.library = library;
   const activeSession = () => {
     const tab = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
     if (tab instanceof vscode.TabInputCustom) return editor.session(tab.uri);
     return tab instanceof vscode.TabInputWebview ? editor.graphSessions.find((s) => s.hasActivePanel) : undefined;  // a group's tab
   };
   context.subscriptions.push(
+    library,
+    vscode.window.registerTreeDataProvider("fw.library", library),
     vscode.window.registerCustomEditorProvider(VIEW_TYPE, editor, {
       supportsMultipleEditorsPerDocument: true,
     }),
     vscode.window.registerCustomEditorProvider(TREE_VIEW_TYPE, editor.trees, {
       supportsMultipleEditorsPerDocument: true,
+    }),
+    vscode.commands.registerCommand("fw.library.refresh", () => library.refresh()),
+    vscode.commands.registerCommand("fw.library.add", (node?: LibraryNode) => library.addToGroup(node)),
+    vscode.commands.registerCommand("fw.library.openItem", (item?: LibraryEntry) => {
+      if (item) return library.openItem(item);
     }),
     // Problems lands on the canvas, which has no lines; this is where the line of a problem can be read
     vscode.commands.registerCommand("fw.openAsText", (uri?: vscode.Uri) => {
