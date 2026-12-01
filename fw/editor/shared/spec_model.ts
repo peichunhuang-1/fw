@@ -218,7 +218,7 @@ export function schemaFieldsFor(schema: SpecSchema, objectName: string, kind?: s
   const out: SchemaFieldDescriptor[] = [];
   for (const [name, prop] of Object.entries(obj.properties)) {
     if (objectName === "spec" && name === "derived") continue;
-    if (objectName === "spec" && kind && Array.isArray(prop["x-fw-kinds"]) && !prop["x-fw-kinds"].includes(kind)) {
+    if (kind && Array.isArray(prop["x-fw-kinds"]) && !prop["x-fw-kinds"].includes(kind)) {
       continue;
     }
     out.push({

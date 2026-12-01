@@ -950,5 +950,17 @@ td_u = json.loads(r_tok.stdout) if r_tok.returncode == 0 else {}
 check(r_tok.returncode == 0 and any(x["id"] == "proj/DraftType" for x in td_u.get("types", [])) and
       any(x["id"] == "proj/msg/DraftMsg" for x in td_u.get("types", [])), f"fw types --stdin-files sees unsaved types & msg: {r_tok.stderr}")
 
+# 5. Sub-object x-fw-kinds in schema and partial derived.matrix on unused-call/unused-port errors (BE6)
+check(schema["$defs"]["output"]["properties"]["guaranteed"].get("x-fw-kinds") == ["fs_plugin"] and
+      schema["$defs"]["input"]["properties"]["coalesce"].get("x-fw-kinds") == ["fs_plugin"] and
+      schema["$defs"]["output"]["properties"]["device"].get("x-fw-kinds") == ["algorithm"],
+      f"sub-object x-fw-kinds emitted by schema: {schema['$defs']['output']['properties']['guaranteed']}")
+code_u, out_u = checked(spec("algorithm", "UnwiredCall", inputs=[{"name": "x", "type": T("fw/float64")}], calls=[CALL]), p)
+check(code_u == 1 and out_u["problems"] and "used by no handler" in out_u["problems"][0]["message"] and
+      out_u["derived"] is not None and out_u["derived"]["writes"] == [] and
+      out_u["derived"]["matrix"].get("on_x") == {"x": ["trigger"], "c": ["uses"]} and
+      out_u["derived"]["matrix"].get("on_c_reply") == {"x": [], "c": ["trigger", "uses"]},
+      f"unused call still returns derived.matrix so editor can tick U: {out_u}")
+
 print(f"{len(failures)} failure(s)" if failures else "ok")
 sys.exit(1 if failures else 0)

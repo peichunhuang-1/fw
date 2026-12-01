@@ -336,6 +336,42 @@ suite("Symbol Editor WebviewPanel (2a.3)", () => {
       session.panel.dispose();
     }
   });
+
+  test("Symbol Editor hides fs_plugin-only port options on algorithm and lets +Call tick USES in Handler Matrix", async () => {
+    const api = await editorApi();
+    const session = await openSymbolEditor(api);
+    try {
+      await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "CallerAlg" });
+      await session.probe({ action: "click", selector: '[data-testid="add-input"]' });
+      assert.equal(await session.probe({ action: "count", selector: '[data-testid="prop-input-coalesce"]' }), 0);
+      await session.probe({ action: "click", selector: '[data-testid="add-output"]' });
+      assert.equal(await session.probe({ action: "count", selector: '[data-testid="prop-output-guaranteed"]' }), 0);
+
+      // Adding a call port initially reports "used by no handler", yet Handler Matrix MUST still show its U checkbox!
+      await session.probe({ action: "click", selector: '[data-testid="add-call"]' });
+      await until(
+        "Handler Matrix shows call U checkbox even during unused-call error",
+        () => session.probe({ action: "count", selector: '[data-testid="cell-on_in-call-uses"]' }),
+        (n) => n === 1,
+      );
+      await session.probe({ action: "click", selector: '[data-testid="cell-on_in-call-uses"]' });
+      await until(
+        "ticking U clears unused-call error and generates fw::Context& + CALLS",
+        async () => ({
+          preview: await session.probe({ action: "text", selector: '[data-testid="preview-code"]' }),
+          disabled: await session.probe({ action: "disabled", selector: '[data-testid="btn-create"]' }),
+        }),
+        (s) =>
+          typeof s.preview === "string" &&
+          s.preview.includes("fw::Context& ctx") &&
+          s.preview.includes("CALLS(") &&
+          s.disabled === false,
+      );
+      assert.equal(session.cspViolations.length, 0);
+    } finally {
+      session.panel.dispose();
+    }
+  });
 });
 
 suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {

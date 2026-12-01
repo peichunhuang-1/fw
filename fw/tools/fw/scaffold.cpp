@@ -839,6 +839,9 @@ bool resolve_handlers(BlockRequest& r, bool actuator, const std::string& period,
                 return no(given.path + (given.has_method ? "/method" : ""),
                           fmt("'%s' is the method of another handler: each handler is a member function of its own", given.method.c_str()));
             }
+    // Keep the resolved handlers on `r` even if a later uses/emits check fails, so `fw spec check --json`
+    // can still return `derived.matrix` for the editor to tick the missing uses/emits cell (BE6).
+    r.handlers = all;
     // Each latest input, inout port and resource is used, and each output sent, by a handler (register.hpp:
     // all_latest_used, all_resources_used, all_outputs_emitted); operator() and a function take them all
     const bool multi = !r.call_operator && (kind == "algorithm" ? r.as_class || actuator : bt ? r.as_class || stateful : device);
@@ -863,7 +866,6 @@ bool resolve_handlers(BlockRequest& r, bool actuator, const std::string& period,
         for (const auto& c : r.calls)
             if (!used(c.name)) return no(c.path, fmt("'%s' is used by no handler: add it to the uses of the handler that calls it (§4.1)", c.name.c_str()));
     }
-    r.handlers = std::move(all);
     return true;
 }
 }  // namespace

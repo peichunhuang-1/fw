@@ -586,3 +586,33 @@ test("field_value parsing/formatting and D2 paramsConfigYamlFromSpec generate va
   assert.match(out.text, /run_mode: "fast"/);
   assert.equal(paramsConfigYamlFromSpec({ kind: "params", name: "../evil" }, "ws_pkg"), null);
 });
+
+test("schemaFieldsFor filters sub-object fields by x-fw-kinds (guaranteed/coalesce hidden on algorithm)", () => {
+  const subSchema: SpecSchema = {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    "x-fw-version": "1.3",
+    "x-fw-kinds": ["algorithm", "fs_plugin"],
+    "x-fw-written-kinds": ["algorithm", "fs_plugin"],
+    $defs: {
+      output: {
+        properties: {
+          name: { type: "string" },
+          guaranteed: { type: "boolean", "x-fw-kinds": ["fs_plugin"] },
+          device: { type: "boolean", "x-fw-kinds": ["algorithm"] },
+        },
+        required: ["name"],
+      },
+      input: {
+        properties: {
+          name: { type: "string" },
+          coalesce: { type: "boolean", "x-fw-kinds": ["fs_plugin"] },
+        },
+        required: ["name"],
+      },
+    },
+  };
+  assert.deepEqual(schemaFieldsFor(subSchema, "output", "algorithm").map((f) => f.name), ["name", "device"]);
+  assert.deepEqual(schemaFieldsFor(subSchema, "output", "fs_plugin").map((f) => f.name), ["name", "guaranteed"]);
+  assert.deepEqual(schemaFieldsFor(subSchema, "input", "algorithm").map((f) => f.name), ["name"]);
+  assert.deepEqual(schemaFieldsFor(subSchema, "input", "fs_plugin").map((f) => f.name), ["name", "coalesce"]);
+});

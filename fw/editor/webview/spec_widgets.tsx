@@ -700,6 +700,7 @@ export function SchemaFieldControl({
   value,
   onChange,
   schema,
+  kind,
   types,
   services,
   problems,
@@ -710,6 +711,7 @@ export function SchemaFieldControl({
   value: unknown;
   onChange: (next: unknown) => void;
   schema: SpecSchema;
+  kind?: string;
   types: readonly SpecTypeRow[];
   services: readonly SpecServiceRow[];
   problems?: readonly SpecProblem[];
@@ -928,7 +930,7 @@ export function SchemaFieldControl({
     (field.widget === "object" && field.refName)
   ) {
     const subObjName = field.refName ?? field.widget;
-    const subFields = schemaFieldsFor(schema, subObjName);
+    const subFields = schemaFieldsFor(schema, subObjName, kind);
     const obj = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
     return (
       <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
@@ -945,6 +947,7 @@ export function SchemaFieldControl({
                 onChange(Object.keys(next).length > 0 ? next : undefined);
               }}
               schema={schema}
+              kind={kind}
               types={types}
               services={services}
               testId={testId ? `${testId}-${sf.name}` : undefined}

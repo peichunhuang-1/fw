@@ -552,6 +552,22 @@ function App() {
     };
     if (hKind === "period") newHandler.period = 100_000_000;
     if (hKind === "sync_timeout") newHandler.timeout = 100_000_000;
+    if (hKind === "reply" && calls.length > 0) {
+      const bound = new Set(effectiveHandlers.filter((h) => h.kind === "reply" && h.call).map((h) => h.call));
+      const target = calls.map((c) => String(c.name ?? "")).find((n) => n && !bound.has(n)) ?? String(calls[0].name ?? "");
+      if (target) {
+        newHandler.call = target;
+        newHandler.method = `on_${target}_reply`;
+      }
+    }
+    if (hKind === "serve" && serves.length > 0) {
+      const bound = new Set(effectiveHandlers.filter((h) => h.kind === "serve" && h.serve).map((h) => h.serve));
+      const target = serves.map((s) => String(s.name ?? "")).find((n) => n && !bound.has(n)) ?? String(serves[0].name ?? "");
+      if (target) {
+        newHandler.serve = target;
+        newHandler.method = `on_${target}`;
+      }
+    }
     const nextIdx = effectiveHandlers.length;
     updateActiveSpec((prev) => {
       const materialized = materializeHandlers(prev, checkedSpec);
@@ -588,7 +604,7 @@ function App() {
     if (activeSelection.kind === "input") {
       const item = inputs[activeSelection.index];
       if (!item) return <div className="se-muted">Select an element to edit its properties.</div>;
-      const fields = schemaFieldsFor(schema, "input");
+      const fields = schemaFieldsFor(schema, "input", kind);
       const basePath = `/inputs/${activeSelection.index}`;
       return (
         <>
@@ -636,7 +652,7 @@ function App() {
     if (activeSelection.kind === "output") {
       const item = outputs[activeSelection.index];
       if (!item) return <div className="se-muted">Select an element to edit its properties.</div>;
-      const fields = schemaFieldsFor(schema, "output");
+      const fields = schemaFieldsFor(schema, "output", kind);
       const basePath = `/outputs/${activeSelection.index}`;
       return (
         <>
@@ -686,7 +702,7 @@ function App() {
       const list = activeSelection.kind === "resource" ? resources : activeSelection.kind === "call" ? calls : serves;
       const item = list[activeSelection.index];
       if (!item) return <div className="se-muted">Select an element to edit its properties.</div>;
-      const fields = schemaFieldsFor(schema, activeSelection.kind);
+      const fields = schemaFieldsFor(schema, activeSelection.kind, kind);
       const basePath = `/${key}/${activeSelection.index}`;
       return (
         <>
@@ -742,7 +758,7 @@ function App() {
     if (activeSelection.kind === "handler") {
       const item = effectiveHandlers[activeSelection.index];
       if (!item) return <div className="se-muted">Select a handler to edit its properties.</div>;
-      const fields = schemaFieldsFor(schema, "handler").filter((f) => f.name !== "uses" && f.name !== "emits");
+      const fields = schemaFieldsFor(schema, "handler", kind).filter((f) => f.name !== "uses" && f.name !== "emits");
       const basePath = `/handlers/${activeSelection.index}`;
       return (
         <>
@@ -835,7 +851,7 @@ function App() {
       const list = (Array.isArray(activeSpec[listKey]) ? activeSpec[listKey] : []) as Record<string, unknown>[];
       const item = list[activeSelection.index];
       if (!item) return <div className="se-muted">Select an entry to edit its properties.</div>;
-      const fields = schemaFieldsFor(schema, activeSelection.kind);
+      const fields = schemaFieldsFor(schema, activeSelection.kind, kind);
       const basePath = `/${listKey}/${activeSelection.index}`;
       return (
         <>
@@ -896,6 +912,7 @@ function App() {
                 })
               }
               schema={schema}
+              kind={kind}
               types={types}
               services={services}
               problems={problemsAtPath(problems, `/${f.name}`)}

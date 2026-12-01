@@ -271,19 +271,19 @@ const Key kKeys[] = {
 
     {"input", "name", "string", "", "the port's name", "the port's name", true, true},
     {"input", "type", "type", "", "the port's type", "the type it reads", true, false},
-    {"input", "role", "enum:trigger|latest|sync|inout", "", "trigger, latest, sync, inout", "trigger: runs it; latest: the newest value; sync: paired by time; inout: a BT leaf's", true, false},
-    {"input", "queue", "object:queue", "", "QUEUE(n, policy)", "its queue", true, false},
-    {"input", "max_wait", "duration", "", "MAX_WAIT(t)", "how long its data may wait before a warning", true, false},
-    {"input", "init", "value", "", "INIT(v)", "its value before any comes", true, false},
-    {"input", "coalesce", "boolean", "", "COALESCE", "only the latest matters", true, false},
-    {"input", "optional", "boolean", "", "fw::Optional<const T&>", "a latest input the one handler of a function or operator() may run without (1.1)", true, false},
-    {"input", "watchdog", "duration", "", "WATCHDOG(\"port\", t)", "a command's watchdog: SAFE_STOP when none comes for this long", true, false},
+    {"input", "role", "enum:trigger|latest|sync|inout", "algorithm,bt_action,bt_stateful,bt_condition,device", "trigger, latest, sync, inout", "trigger: runs it; latest: the newest value; sync: paired by time; inout: a BT leaf's", true, false},
+    {"input", "queue", "object:queue", "algorithm,fs_plugin", "QUEUE(n, policy)", "its queue", true, false},
+    {"input", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning", true, false},
+    {"input", "init", "value", "algorithm,bt_action,bt_stateful,bt_condition,device", "INIT(v)", "its value before any comes", true, false},
+    {"input", "coalesce", "boolean", "fs_plugin", "COALESCE", "only the latest matters", true, false},
+    {"input", "optional", "boolean", "algorithm,bt_action,bt_condition", "fw::Optional<const T&>", "a latest input the one handler of a function or operator() may run without (1.1)", true, false},
+    {"input", "watchdog", "duration", "algorithm", "WATCHDOG(\"port\", t)", "a command's watchdog: SAFE_STOP when none comes for this long", true, false},
 
     {"output", "name", "string", "", "the port's name", "the port's name", true, true},
     {"output", "type", "type", "", "the port's type", "the type it sends", true, false},
     {"output", "stream", "integer", "", "STREAM(n)", "a stream: the depth of the queues it feeds", true, false},
-    {"output", "guaranteed", "boolean", "", "GUARANTEED", "it has a value once configure is done", true, false},
-    {"output", "device", "boolean", "", "SAFE_STOP's EMITS", "what a device is written: SAFE_STOP sends its stop value", true, false},
+    {"output", "guaranteed", "boolean", "fs_plugin", "GUARANTEED", "it has a value once configure is done", true, false},
+    {"output", "device", "boolean", "algorithm", "SAFE_STOP's EMITS", "what a device is written: SAFE_STOP sends its stop value", true, false},
 
     {"resource", "name", "string", "", "the port's name", "the port's name", true, true},
     {"resource", "type", "type", "", "the resource's type", "the resource's type", true, false},
@@ -303,14 +303,14 @@ const Key kKeys[] = {
      "what runs it", true, true},
     {"handler", "method", "string", "", "&Cls::method", "the member function", true, false},
     {"handler", "triggers", "strings", "", "the ports that run it", "the trigger port, or the sync group", true, false},
-    {"handler", "period", "duration", "", "ON_PERIOD(t, ...)", "its timer", true, false},
-    {"handler", "catchup", "boolean", "", "catchup", "a missed period is run, not skipped", true, false},
-    {"handler", "timeout", "duration", "", "SYNC_TIMEOUT(t, ...)", "how long a sync group waits", true, false},
+    {"handler", "period", "duration", "algorithm", "ON_PERIOD(t, ...)", "its timer", true, false},
+    {"handler", "catchup", "boolean", "algorithm", "catchup", "a missed period is run, not skipped", true, false},
+    {"handler", "timeout", "duration", "algorithm", "SYNC_TIMEOUT(t, ...)", "how long a sync group waits", true, false},
     {"handler", "uses", "array:use", "", "USES(...)", "the latest inputs, resources and call ports it uses", true, false},
     {"handler", "emits", "strings", "", "EMITS(...)", "the outputs it may send", true, false},
-    {"handler", "max_wait", "duration", "", "MAX_WAIT(t)", "how long its data may wait before a warning", true, false},
-    {"handler", "call", "string", "", "CALLS", "the call port whose replies it handles", true, false},
-    {"handler", "serve", "string", "", "SERVES", "the serve port whose requests it handles", true, false},
+    {"handler", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning", true, false},
+    {"handler", "call", "string", "algorithm", "CALLS", "the call port whose replies it handles", true, false},
+    {"handler", "serve", "string", "algorithm,fs_plugin", "SERVES", "the serve port whose requests it handles", true, false},
 
     {"use", "port", "string", "", "USES(\"port\")", "a latest input, a resource or a call port", true, true},
     {"use", "optional", "boolean", "", "fw::Optional", "it may run without a value", true, false},
@@ -319,11 +319,11 @@ const Key kKeys[] = {
     {"period", "catchup", "boolean", "", "catchup", "a missed period is run, not skipped", true, false},
 
     {"options", "threads", "integer", "", "THREADS(n)", "its thread budget", true, false},
-    {"options", "reentrant", "boolean", "", "FW_REENTRANT", "it may run more than once at a time", true, false},
-    {"options", "restart_process", "boolean", "", "RESTART_PROCESS", "a restart restarts the whole process", true, false},
-    {"options", "sync_exact", "boolean", "", "SYNC_EXACT", "a sync group pairs equal times only", true, false},
-    {"options", "sync_slop", "duration", "", "SYNC_SLOP(t)", "the widest span a sync group pairs", true, false},
-    {"options", "max_wait", "duration", "", "MAX_WAIT(t)", "how long its data may wait before a warning", true, false},
+    {"options", "reentrant", "boolean", "algorithm", "FW_REENTRANT", "it may run more than once at a time", true, false},
+    {"options", "restart_process", "boolean", "algorithm", "RESTART_PROCESS", "a restart restarts the whole process", true, false},
+    {"options", "sync_exact", "boolean", "algorithm", "SYNC_EXACT", "a sync group pairs equal times only", true, false},
+    {"options", "sync_slop", "duration", "algorithm", "SYNC_SLOP(t)", "the widest span a sync group pairs", true, false},
+    {"options", "max_wait", "duration", "algorithm", "MAX_WAIT(t)", "how long its data may wait before a warning", true, false},
 
     {"queue", "depth", "integer", "", "QUEUE(n, ...)", "how many it holds", true, true},
     {"queue", "policy", "enum:drop_oldest|drop_newest", "", "QUEUE(..., policy)", "what goes when it is full", true, true},
@@ -391,7 +391,7 @@ std::string schema_property(const Key& k) {
     else if (v.rfind("array:", 0) == 0) s += "\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/" + v.substr(6) + "\"},";
     else if (v != "any") s += "\"$ref\":\"#/$defs/" + v + "\",";
     s += "\"description\":" + json_string(k.doc) + ",\"x-fw-clause\":" + json_string(k.clause);
-    if (std::string(k.object) == "spec") s += ",\"x-fw-kinds\":" + strings_json(kinds_of(k));
+    if (k.kinds[0] != '\0') s += ",\"x-fw-kinds\":" + strings_json(kinds_of(k));
     return s + ",\"x-fw-written\":" + (k.written ? "true" : "false") + "}";
 }
 std::string schema_json() {
@@ -1309,7 +1309,8 @@ std::string derived_json(const BlockRequest& block, bool is_block, const SpecRes
         s += ",\"signatures\":{" + joined(sigs, ",") + "}";
     }
     if (is_block) s += ",\"matrix\":" + matrix_json(block) + ",\"manifest\":" + manifest_view(block_view(block, out), block.call_operator);
-    std::vector<std::string> writes = {out.file};
+    std::vector<std::string> writes;
+    if (!out.file.empty()) writes.push_back(out.file);
     writes.insert(writes.end(), out.more_files.begin(), out.more_files.end());  // a type's .cpp (1.6c)
     std::vector<std::string> files_kv;
     for (const auto& [rel, content] : out.files) files_kv.push_back(json_string(rel) + ":" + json_string(content));
@@ -1826,9 +1827,10 @@ int spec(int argc, char** argv) {
         if (!ok) problems.push_back("{\"severity\":\"error\",\"path\":" + json_string(out.path) + ",\"message\":" + json_string(out.problem) + "}");
         for (const auto& [path, message] : ok ? out.warnings : decltype(out.warnings){})
             problems.push_back("{\"severity\":\"warning\",\"path\":" + json_string(path) + ",\"message\":" + json_string(message) + "}");
+        const bool partial_matrix = !ok && is_block && !block.handlers.empty();
         std::printf("{\"fw_spec_check\":1,\"problems\":[%s],\"spec\":%s,\"derived\":%s}\n", joined(problems, ",").c_str(),
-                    !ok ? "null" : spec_json(is_block ? block_view(block, out) : struct_view(structure, out, pkg)).c_str(),
-                    !ok ? "null" : derived_json(block, is_block, out).c_str());
+                    (!ok && !partial_matrix) ? "null" : spec_json(is_block ? block_view(block, out) : struct_view(structure, out, pkg)).c_str(),
+                    (!ok && !partial_matrix) ? "null" : derived_json(block, is_block, out).c_str());
     } else if (ok) {
         for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw spec check: %s: warning: %s\n", path.c_str(), message.c_str());
         std::printf("fw spec check: it writes %s\n", out.file.c_str());
