@@ -39,6 +39,17 @@ fw scaffold DriveGeometry --kind hardware --field wheel_radius:double:m --field 
 
 第三行寫出 `params/drive_geometry.hpp` 與它的 `FW_HARDWARE`（[來自機器人的硬體參數](../concepts/params.md#來自機器人的硬體參數)）。值來自機器人，所以欄位沒有預設值。`int` 與 `double` 寫成 `<名稱>:<型別>:<單位>`，單位是 `m cm mm rad deg s ms kg m/s rad/s rpm N N*m A V Hz 1` 之一；`bool` 與 `string` 沒有單位。
 
+### 以 spec 產生
+
+旗標說不了的部分（class 的 handler、埠與 block 的選項、型別的選項、列舉、`.msg`、fs plugin、ROS 邊界）以 spec 描述：一份 JSON，`fw scaffold --spec` 依它寫檔，寫法與規則見 [spec](spec.md)。先用 `fw spec check` 確認，它不寫檔：
+
+```bash
+echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MANUAL"]}' | fw spec check
+echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MANUAL"]}' | fw scaffold --spec -
+```
+
+旗標的 `fw scaffold` 也是先把旗標轉成 spec 再產生，兩者寫出的檔案相同。spec 留下沒給的部分（角色、存取方式、型別）時，fw 一樣寫上 `TODO_` 開頭的名稱，`fw spec check` 對每一處給 warning。
+
 ## fw editor
 
 本節是編輯器操作的對照表；完整的操作流程與畫面見[範例教學](../example/README.md)；編輯器依據什麼、執行中如何經 `fw_agent` 與各框連線，見[編輯器、統計與 fw_agent](../concepts/tools-agent.md)。

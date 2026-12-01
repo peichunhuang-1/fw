@@ -39,6 +39,17 @@ The first writes `params/filter_params.hpp` with its `FW_PARAMS`, the second `ty
 
 The third writes `params/drive_geometry.hpp` with its `FW_HARDWARE` ([Hardware from the robot](../concepts/params.md#hardware-from-the-robot)). Its values come from the robot, so a field has no default. An `int` or a `double` is written `<name>:<type>:<unit>`, the unit one of `m cm mm rad deg s ms kg m/s rad/s rpm N N*m A V Hz 1`; a `bool` or a `string` has none.
 
+### From a spec
+
+What the flags cannot say (a class's handlers, port and block options, a type's options, enums, `.msg` files, filesystem plugins, the ROS boundary) is said by a spec: a JSON document `fw scaffold --spec` writes from, described in [spec](spec.md). Check it first with `fw spec check`, which writes nothing:
+
+```bash
+echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MANUAL"]}' | fw spec check
+echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MANUAL"]}' | fw scaffold --spec -
+```
+
+The flags' `fw scaffold` turns its flags into a spec first, and both write the same files. Where a spec leaves a part out (a role, an access, a type), fw writes a name starting with `TODO_` as well, and `fw spec check` warns of each.
+
 ## fw editor
 
 This section is a quick reference for the editor's operations. For complete walkthroughs with screenshots, see the [example tutorial](../example/README.md); for what the editor is based on and how it connects to boxes through `fw_agent` while running, see [The editor, statistics and fw_agent](../concepts/tools-agent.md).

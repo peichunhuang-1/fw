@@ -85,6 +85,7 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 | [指令](reference/commands.md) | `fw` 的所有指令 |
 | [錯誤訊息](reference/errors.md) | 常見的錯誤訊息與處理方式 |
 | [開發工具](reference/tools.md) | `fw scaffold` 與 fw editor 的操作對照表 |
+| [spec](reference/spec.md) | 以 JSON 描述 block 與型別：`fw spec`、`fw scaffold --spec` |
 | [除錯](reference/debugging.md) | 從哪裡著手、紀錄檔、gdb |
 | [已知限制](reference/limits.md) | 目前做不到的事 |
 | [模擬器協定](reference/sim-protocol.md) | 與模擬器之間的機器人描述、控制訊息與時間 |
@@ -93,7 +94,7 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 
 | 目的 | 看這裡 |
 |---|---|
-| 建立一個新的 block | [範例第 3 步](example/03-first-driver.md)（driver）、[第 4 步](example/04-ekf.md)（algorithm）；指令見 [fw scaffold](reference/tools.md#fw-scaffold) |
+| 建立一個新的 block | [範例第 3 步](example/03-first-driver.md)（driver）、[第 4 步](example/04-ekf.md)（algorithm）；指令見 [fw scaffold](reference/tools.md#fw-scaffold)，以 JSON 描述見 [spec](reference/spec.md) |
 | 為既有的 block 加一個埠 | [範例第 6 步「讓 Ekf 接受修正」](example/06-mapping.md#64-讓-ekf-接受修正) |
 | 定義參數並在執行中調整 | [參數](concepts/params.md)、[範例第 9 步](example/09-options.md#94-執行中調整參數) |
 | 定義自己的資料型別或訊息 | [資料型別](concepts/types.md)、[範例第 4 步](example/04-ekf.md#42-狀態型別-ekfstate) |

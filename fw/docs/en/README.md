@@ -85,6 +85,7 @@ The finished project is in [`fw/examples/ekf_nav/`](../../examples/ekf_nav/).
 | [Commands](reference/commands.md) | Every `fw` command |
 | [Error messages](reference/errors.md) | Common error messages and their remedies |
 | [Development tools](reference/tools.md) | Quick reference for `fw scaffold` and fw editor |
+| [spec](reference/spec.md) | Blocks and types as JSON: `fw spec`, `fw scaffold --spec` |
 | [Debugging](reference/debugging.md) | Where to start, log files, gdb |
 | [Known limitations](reference/limits.md) | What is not possible yet |
 | [Simulator protocol](reference/sim-protocol.md) | The robot description, control messages and time shared with a simulator |
@@ -93,7 +94,7 @@ The finished project is in [`fw/examples/ekf_nav/`](../../examples/ekf_nav/).
 
 | Goal | See |
 |---|---|
-| Create a new block | [Tutorial step 3](example/03-first-driver.md) (driver), [step 4](example/04-ekf.md) (algorithm); for the command, [fw scaffold](reference/tools.md#fw-scaffold) |
+| Create a new block | [Tutorial step 3](example/03-first-driver.md) (driver), [step 4](example/04-ekf.md) (algorithm); for the command, [fw scaffold](reference/tools.md#fw-scaffold); as JSON, [spec](reference/spec.md) |
 | Add a port to an existing block | [Tutorial step 6, "Making Ekf accept corrections"](example/06-mapping.md#64-making-ekf-accept-corrections) |
 | Define parameters and adjust them while running | [Parameters](concepts/params.md), [tutorial step 9](example/09-options.md#94-adjusting-parameters-while-running) |
 | Define your own data types or messages | [Data types](concepts/types.md), [tutorial step 4](example/04-ekf.md#42-the-state-type-ekfstate) |

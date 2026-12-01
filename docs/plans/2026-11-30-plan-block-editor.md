@@ -877,3 +877,29 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
     - ekf_nav 重新建置後，標準答案 3 經 `derived.manifest` 比對 28 個 block，0 個問題。
     - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
     - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 183/183（多了 `fw_spec_diff`），editor unit 165，viewer unit 29（第一次就通過）。
+- 2026-12-01，1.9 完成：文件與 Claude skill。**第一階段完成。**
+  - **使用者的決定**（2026-12-01）：
+    - 參考頁寫完整，另加一個 ctest 確認它跟得上 schema；
+    - Claude skill 以 spec 為新建的主要方式，簡單的情況仍可用旗標。
+  - **spec 的參考頁**（新增 `fw/docs/reference/spec.md` 與 `fw/docs/en/reference/spec.md`）：
+    - spec 是什麼、五個指令、一個從寫 spec 到產生檔案的例子；
+    - 外層的每個鍵、它適用的 kind、新檔的位置；
+    - 每種 kind 的註冊、形式與可以有的部分，致動者、ROS 邊界、fs plugin、msg 的說明，以及形式怎麼決定；
+    - 型別與數值、欄位的型別；
+    - 輸入、輸出、資源、呼叫、服務、handler、uses、週期、選項、佇列、提示、欄位、群組、view、常數，各一張鍵的表；
+    - 四個指令的輸入與輸出，包括 check 的 `derived`（其中的 `manifest`）、show 的 `where` 與 `why`；
+    - 嚴格與不完整（每一種 `TODO_` 的 warning 在哪裡）、版本、ekf_nav 的 WheelMotors。
+    - 例子的輸出都是當下的 fw 實際跑出來的。
+  - **新的 ctest `spec_doc`**（`check_spec_doc.py`）：`fw spec schema --json` 的每個物件，在中英兩頁各有一個以反引號寫出它的標題，下面「鍵／Key」表的第一欄剛好是它的鍵，不多不少；kind 的表剛好是全部的 kind；兩個 README 都連到這一頁。18 個物件、102 個鍵、19 種 kind。
+  - **commands.md**（中英）：`fw spec` 那兩段更新。拿掉 1.6d 以後已經不成立的「標 `*` 的還寫不出來」與「之後的步驟才讀」，加上 `derived` 的 manifest、`TODO_` 的 warning，並連到參考頁。
+  - **tools.md**（中英）：`fw scaffold` 底下加「以 spec 產生」一節，用 enum 當例子。例子實際跑過。
+  - **README**（中英）：參考的表多一列；「建立一個新的 block」那一列也指到 spec。
+  - **Claude skill**（`tools/templates/claude_skill.md`，`fw new` 與 `fw skill --update` 寫進專案）：
+    - 新建 block、params、hardware、type、enum、msg 時先寫 spec，用 `fw spec check --json` 依 JSON pointer 修正，再 `fw scaffold --spec -`；
+    - warning 表示那裡會寫出 `TODO_`；
+    - 簡單的 block 仍可用旗標；讀檔案裡的註冊用 `fw spec show --json`。
+    - description 也加上 `fw spec`。`check_fw_new.py` 確認 skill 提到的頁存在，清單加上 `en/reference/spec.md`。
+  - **驗證**：
+    - 故意改壞 3 處，`spec_doc` 都失敗：schema 多一個鍵、英文頁少一列、中文頁多一個 schema 沒有的鍵。
+    - 第一次跑時，後兩處報出的是第一處的 `latch`：`spec_doc` 只要 0.03 秒，放回的 `spec.cpp` 和改壞時編出的目的檔落在同一秒，而 tar 只保留到秒，ninja 就沒有重新編譯，跑到的是改壞的 fw。驗證資料夾的 `build_fw.sh` 改用 `tar --format=posix`，保留到 ns，再跑一次，三處各自失敗。之前各步的測試都要幾秒以上，不受影響。
+    - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 184/184（多了 `spec_doc`），editor unit 165，viewer unit 29（第一次就通過）。

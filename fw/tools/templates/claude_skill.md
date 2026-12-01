@@ -1,6 +1,6 @@
 ---
 name: fw
-description: How to build robot software with the fw framework (C++17 on ROS 2 Humble) in this project. Use when writing or changing blocks (drivers, algorithms, behavior-tree leaves), parameter structs or types, graph files (graphs/*.graph.yaml) or tree files, when running fw commands (fw scaffold, fw check, fw launch, fw params, fw rec), or when reading an fw error message.
+description: How to build robot software with the fw framework (C++17 on ROS 2 Humble) in this project. Use when writing or changing blocks (drivers, algorithms, behavior-tree leaves), parameter structs or types, graph files (graphs/*.graph.yaml) or tree files, when running fw commands (fw scaffold, fw spec, fw check, fw launch, fw params, fw rec), or when reading an fw error message.
 ---
 
 # fw @VERSION@
@@ -21,8 +21,13 @@ pages the task needs. If `fw` is not on PATH, run `source install/setup.bash` (o
 - Blocks are declared in C++ with the registration macros of `fw/fw.hpp` (`FW_REGISTER_DRIVER`,
   `FW_REGISTER_ALGORITHM`, `FW_REGISTER_ALGORITHM_CLASS`, `FW_REGISTER_DEVICE`, `FW_PARAMS`, `FW_REGISTER_TYPE`, ...). A block's ports are
   declared in its source; a graph file only connects existing ports.
-- Start a new block, parameter struct, type or hardware struct with `fw scaffold` (see `en/reference/tools.md`); it
-  writes the registration and updates `CMakeLists.txt` and `package.xml` for the message packages it uses.
+- Start a new block, parameter or hardware struct, type, enum or message from a spec (see `en/reference/spec.md`):
+  write it as JSON, run `fw spec check --json` on it (stdin) and fix each problem at its JSON pointer, then write the
+  files with `fw scaffold --spec -`. A spec says a class's handlers, port and block options and a type's options,
+  which the flags cannot; fw writes the registration, the stubs, and the `CMakeLists.txt` and `package.xml` lines for
+  the message packages. A warning means fw writes a `TODO_` there, which does not build: give that part. For a simple
+  block, `fw scaffold <Name> --kind ...` with flags (see `en/reference/tools.md`) writes the same files. To see what a
+  file registers, run `fw spec show <file> --json`.
 - A robot's hardware (a wheel's radius, the track, a motor's top speed) is the robot's: written once, in its robot.yaml
   `hardware:`. A block takes it as a `FW_HARDWARE` struct (`fw scaffold <Name> --kind hardware`) connected from
   `robot://<robot>/hardware`. Never put such a value in a `FW_PARAMS` struct, a `config://` file or a C++ constant:

@@ -471,6 +471,10 @@ if(BUILD_TESTING)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_commands_doc.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_SOURCE_DIR} ${fw_container_usage})
   set_tests_properties(commands_doc PROPERTIES TIMEOUT 60)
+  # The spec reference page has every kind and key of fw spec schema, zh and en (block editor plan 1.9)
+  add_test(NAME spec_doc
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_spec_doc.py $<TARGET_FILE:fw> ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(spec_doc PROPERTIES TIMEOUT 60)
   # The simulator protocol's constants: sim_protocol.hpp, the mock world and sim-protocol.md, zh and en (refactor
   # plan phase 2)
   add_test(NAME sim_protocol
