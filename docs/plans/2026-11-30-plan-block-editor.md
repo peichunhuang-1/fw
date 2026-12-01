@@ -710,3 +710,35 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
       - `cmake_with` 拆分後漏掉加入 LIBRARIES（由 `fw_scaffold` 抓到）。
     - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同（也驗證了 `cmake_with` 的拆分）。
     - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29。第一次跑時 `threads` 又在同一個檢查失敗一次（和 1.6a 相同，與 fw 指令無關），整個閘門重跑通過。
+- 2026-12-01，1.7 完成：manifest 加上 `coalesce` 與 `watches_file`（BE13）。`fw_manifest` 仍是 1，ABI 不變。
+  - **寫出**（`fw/src/manifest.cpp` 的 `write_block`）：
+    - 每個輸入在 `queue` 之後多一個 `coalesce`（`true` / `false`）；
+    - 每個 block 在 `one_instance` 之後多一個 `watches_file`，即 fs plugin 有沒有 `ON_FILE_CHANGED`。
+    - descriptor 本來就有這兩項，只是 JSON 沒寫出來。
+  - **測試用的 fs plugin**：建置出 manifest 的套件原本都沒有 fs plugin，內建的 manifest 也沒有（`config://` 是工廠，不是註冊的 block）。`COALESCE` 只用於 fs plugin，所以兩個欄位原本都不會出現 `true`。使用者決定放在 tests/sample_ros_pkg（它本來就是給 manifest 測試用的）：
+    - `filesystem/plugins/notes/notes.cpp` 的 `Notes`：`PREFIX("notes")`，寫入埠 `line`（`QUEUE(1, drop_oldest)`、`COALESCE`）與 `mark`（沒有 `COALESCE`），輸出 `count`（`GUARANTEED`），`ON_CONFIGURE`、`ON_FILE_CHANGED`。
+    - 形狀照 `fw scaffold --spec` 產生的空殼，再填上本體：寫入時把一行附加到檔案，送出行數。
+  - **讀取端照常運作**（計畫 1.7 的驗證）：
+    - editor（`manifest.ts`）只讀它認得的欄位，不必改。editor unit 與 `test_editor.sh --all` 照常通過（見下）。
+    - `package_index` 只讀 `kind`、`prefix`、`name`、`libraries`，不受影響。
+    - `test_builtin`、`test_bt_register` 比的是子字串，不受影響。
+  - **測試**：
+    - `manifest`（`check_manifest.py`）：比整個輸入的地方加上 `coalesce: false`，`watches_file: false`。
+    - `manifest_ros`（`check_manifest_ros.py`）：block 清單多了 `Notes`；它的 `prefix`、`watches_file: true`、`line` 與 `mark` 的 `coalesce` 分別是 `true`、`false`；其他 block 與內建的 block 都是 `false`。
+    - `fw_spec_show` 的標準答案 3：
+      - 也讀 `filesystem/` 底下（原本只讀 `algorithms`、`drivers`、`devices`、`types` 的第一層）；
+      - 比對輸入的 `coalesce`、`prefix`、`one_instance`，以及有沒有 `file_changed` handler 對到 `watches_file`；
+      - fs plugin 的生命週期回呼與 `file_changed` 不在 manifest 的 `handlers` 裡（spec §4），不比；
+      - fs plugin 的 `PARAMS` 照 driver 的方式比；
+      - 至少要比到一個 fs plugin。
+    - `rules`：`tests/fixtures/rules/fw.json` 存的是整份 `fw manifest`，用 `check_rules.py --write` 重寫。差異只有新增的 13 個 `coalesce: false` 與 15 個 `watches_file: false`。
+  - **驗證**：
+    - 故意改壞兩處，測試都失敗。manifest 的改動要等測試套件重新建置才看得到，所以驗證資料夾的執行器多了 `TARGETS`，這兩處都整個重新建置：
+      - `coalesce` 永遠寫 `false`：`manifest_ros` 與 `fw_spec_show`（標準答案 3 的 `Notes.line: coalesce`）失敗；
+      - `watches_file` 永遠寫 `false`：`manifest_ros` 與 `fw_spec_show`（`Notes: watches_file`）失敗。
+    - ekf_nav 重新建置後對照：28 個 block、19 個 struct、2 個 msg，0 個問題。`oracle3_nav.py` 也比對 `coalesce` 與 `watches_file`（ekf_nav 沒有 fs plugin，全部是 `false`）。
+    - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
+    - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 180/180，editor unit 165，viewer unit 29（第一次就通過）。
+    - `docker/test_editor.sh --all` 全部通過：e2e 的 editor 15、viewer 1，VS Code 裡的 viewer 8、editor 92。
+      - 前兩次跑時，e2e 的「a group's device」在同一步失敗。原因是 `fw-editor-cache` 裡留著舊的增量建置，不是程式：main 的樹完整重建後通過；1.7 的樹複製一份、把每個檔的時間更新後完整重建，全部通過。
+      - 用 `git archive` 或改寫檔案做對照時，檔案時間比快取裡的目的檔舊，ninja 不會重新編譯，結果會混用兩棵樹。做對照要用時間更新過的副本。

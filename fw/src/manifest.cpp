@@ -223,6 +223,7 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
         } else {
             j.null();
         }
+        j.key("coalesce").val(p.coalesce);  // COALESCE (§4.8): an item replaced in the queue is superseded, not lost
         max_wait(j, p.max_wait);
         j.key("init").val(p.init.has_value());
         j.key("params");  // a parameter port: its structure (the manifest's "params")
@@ -295,6 +296,7 @@ void write_block(Json& j, const BlockDescriptor& d, const std::string& source_di
     j.key("prefix");  // filesystem plugins (§4.8): x:// -> <project root>/x/
     d.kind == BlockKind::fs_plugin ? j.val(d.prefix) : j.null();
     j.key("one_instance").val(d.one_instance);  // ONE_INSTANCE: one instance per file in the graph (§4.8)
+    j.key("watches_file").val(d.watches_file);  // ON_FILE_CHANGED: the box watches its file (hot reload, §4.8)
     j.key("ros");
     if (runs_handlers(d.kind) || d.kind == BlockKind::driver || d.kind == BlockKind::fs_plugin ||
         d.kind == BlockKind::resource) {

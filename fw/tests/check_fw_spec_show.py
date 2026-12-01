@@ -350,18 +350,19 @@ HANDLER = {"data": "data", "sync": "data", "sync_timeout": "data", "emergency": 
            "activate": "activate", "deactivate": "deactivate", "cleanup": "cleanup", "read": "period", "safe_stop": "safe_stop",
            "tick": "bt_tick", "start": "bt_start", "running": "bt_running", "halted": "bt_halted"}
 BOUNDARY = ("ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out", "mcap_driver")
-read_blocks = read_params = read_types = 0
+read_blocks = read_params = read_types = read_plugins = 0
 for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAMPLE_ROS_MANIFEST)):
     manifest = json.loads(manifest_path.read_text())
     blocks = {b["name"]: b for b in manifest["blocks"]}
     types = {t["name"]: t for t in manifest.get("types", [])}
     q = project("oracle3_" + pkg)
-    for sub in ("algorithms", "drivers", "devices", "types"):
+    subs = ("algorithms", "drivers", "devices", "types", "filesystem")
+    for sub in subs:
         if (q / sub).exists():
             shutil.rmtree(q / sub)
         if (SOURCE / "tests" / pkg / sub).exists():
             shutil.copytree(SOURCE / "tests" / pkg / sub, q / sub)
-    for f in sorted(q.glob("*/*.cpp")) + sorted(q.glob("*/*.hpp")):
+    for f in [f for ext in ("*.cpp", "*.hpp") for sub in subs for f in sorted((q / sub).rglob(ext))]:
         items, r = shown(f.relative_to(q), q)
         check(items is not None, f"{f.name}: shown: {r.stderr}")
         for it in items or []:
@@ -400,9 +401,9 @@ for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAM
             ids = {x["name"]: x.get("type", {}).get("id") for k in ("inputs", "outputs", "resources") for x in spec.get(k, [])}
             known = lambda n, t: t if ids.get(n) else None  # noqa: E731
             ins = {(i["name"], i.get("type", {}).get("id"), i.get("role")) for i in spec.get("inputs", [])}
-            mins = {(i["name"], known(i["name"], i["type"]), "inout" if i["inout"] else i["trigger"]) for i in b["inputs"] if not (spec["kind"] in ("driver", "mcap_driver") and i["name"] == "params")}
+            mins = {(i["name"], known(i["name"], i["type"]), "inout" if i["inout"] else i["trigger"]) for i in b["inputs"] if not (spec["kind"] in ("driver", "mcap_driver", "fs_plugin") and i["name"] == "params")}
             check(ins == mins, f"{name}: inputs {sorted(ins, key=str)} / {sorted(mins, key=str)}")
-            if spec["kind"] == "driver":
+            if spec["kind"] in ("driver", "fs_plugin"):
                 mp = [i for i in b["inputs"] if i["name"] == "params"]
                 check((spec.get("params", {}).get("id")) == (mp[0]["type"] if mp else None), f"{name}: params")
             outs = {(o["name"], o.get("type", {}).get("id")) for o in spec.get("outputs", [])}
@@ -416,6 +417,7 @@ for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAM
                 if "max_wait" in i:
                     check(i["max_wait"] == mi["max_wait_ns"], f"{name}.{i['name']}: max_wait {i['max_wait']} / {mi['max_wait_ns']}")
                 check(("init" in i) == mi["init"], f"{name}.{i['name']}: init")
+                check(i.get("coalesce", False) == mi["coalesce"], f"{name}.{i['name']}: coalesce")  # block editor plan 1.7
             for o in spec.get("outputs", []):
                 mo = next(x for x in b["outputs"] if x["name"] == o["name"])
                 check(o.get("stream") == mo["stream"], f"{name}.{o['name']}: stream {o.get('stream')} / {mo['stream']}")
@@ -423,8 +425,14 @@ for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAM
                 mx = next(y for y in b["resources"] if y["name"] == x["name"])
                 check(x.get("nonblocking", False) == mx["nonblocking"], f"{name}.{x['name']}: nonblocking")
                 check((x.get("type", {}).get("id") == "fw/File") == mx["file"], f"{name}.{x['name']}: a fw::File")
+            # A filesystem plugin (block editor plan 1.7, BE13): PREFIX, ONE_INSTANCE, and ON_FILE_CHANGED as watches_file.
+            # Its lifecycle callbacks are in its own thunk table, not the manifest's handlers (spec §4): not compared
+            check((spec.get("prefix"), spec.get("one_instance", False)) == (b["prefix"], b["one_instance"]), f"{name}: prefix, one_instance")
+            check(any(h["kind"] == "file_changed" for h in spec.get("handlers", [])) == b["watches_file"], f"{name}: watches_file")
+            hooks = ("configure", "activate", "deactivate", "cleanup", "file_changed") if spec["kind"] == "fs_plugin" else ()
+            read_plugins += spec["kind"] == "fs_plugin"
             if "handlers" in spec:
-                for h in spec["handlers"]:
+                for h in (h for h in spec["handlers"] if h["kind"] not in hooks):
                     mh = next((x for x in b["handlers"] if x["name"] == h["method"] and x["kind"] == HANDLER[h["kind"]]), None)
                     check(mh is not None, f"{name}: handler {h['kind']} {h['method']} is in the manifest")
                     if mh is None:
@@ -451,7 +459,8 @@ for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAM
                     if h["kind"] == "period":
                         check(h.get("catchup", False) == mh["period"]["catchup"], f"{name}.{h['method']}: catchup")
                 # A class whose trigger inputs are in INPUTS has operator() too, which the spec does not list (spec §1.1)
-                check(len(spec["handlers"]) == len([x for x in b["handlers"] if x["name"] != "operator()"]), f"{name}: as many handlers as the manifest")
+                check(len([h for h in spec["handlers"] if h["kind"] not in hooks]) == len([x for x in b["handlers"] if x["name"] != "operator()"]),
+                      f"{name}: as many handlers as the manifest")
             # Calls, serves and options (block editor plan 1.4c): a .srv's request and response are <id>_Request and
             # <id>_Response; a call's MAX_INFLIGHT is 1 and its TIMEOUT 1 s when not given
             # The ROS boundary and mcap drivers (block editor plan 1.5a): the manifest's kind, TF, a ROS service's port
@@ -487,6 +496,7 @@ for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAM
 check(read_blocks >= 10, f"rules_pkg: {read_blocks} blocks read and compared")
 check(read_params >= 2, f"sample_ros_pkg: {read_params} params and hardware structs read and compared")
 check(read_types >= 2, f"{read_types} types read and compared")
+check(read_plugins >= 1, f"sample_ros_pkg: {read_plugins} filesystem plugins read and compared (block editor plan 1.7)")
 
 # ---- What is read, what is not and why; what is not a registration ----
 r_ = project("reasons")

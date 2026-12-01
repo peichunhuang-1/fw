@@ -17,6 +17,7 @@
         "trigger": "trigger",
         "inout": false,
         "queue": null,
+        "coalesce": false,
         "max_wait_ns": null,
         "init": false,
         "params": null,
@@ -82,6 +83,7 @@
       },
       "prefix": null,
       "one_instance": false,
+      "watches_file": false,
       "ros": null
      },
      {
@@ -132,6 +134,7 @@
       },
       "prefix": null,
       "one_instance": false,
+      "watches_file": false,
       "ros": null
      },
      {
@@ -145,6 +148,7 @@
         "trigger": "trigger",
         "inout": false,
         "queue": null,
+        "coalesce": false,
         "max_wait_ns": null,
         "init": false,
         "params": null,
@@ -209,6 +213,7 @@
       },
       "prefix": null,
       "one_instance": false,
+      "watches_file": false,
       "ros": null
      },
      {
@@ -239,6 +244,7 @@
       },
       "prefix": null,
       "one_instance": false,
+      "watches_file": false,
       "ros": null
      },
      {
@@ -252,6 +258,7 @@
         "trigger": "trigger",
         "inout": false,
         "queue": null,
+        "coalesce": false,
         "max_wait_ns": null,
         "init": false,
         "params": null,
@@ -264,6 +271,7 @@
         "trigger": "trigger",
         "inout": false,
         "queue": null,
+        "coalesce": false,
         "max_wait_ns": null,
         "init": false,
         "params": null,
@@ -345,6 +353,7 @@
       },
       "prefix": null,
       "one_instance": false,
+      "watches_file": false,
       "ros": null
      },
      {
@@ -358,6 +367,7 @@
         "trigger": "trigger",
         "inout": false,
         "queue": null,
+        "coalesce": false,
         "max_wait_ns": null,
         "init": false,
         "params": null,
@@ -370,6 +380,7 @@
         "trigger": "latest",
         "inout": false,
         "queue": null,
+        "coalesce": false,
         "max_wait_ns": null,
         "init": false,
         "params": null,
@@ -424,6 +435,7 @@
       },
       "prefix": null,
       "one_instance": false,
+      "watches_file": false,
       "ros": null
      },
      {
@@ -454,6 +466,7 @@
       },
       "prefix": null,
       "one_instance": false,
+      "watches_file": false,
       "ros": null
      },
      {
@@ -467,6 +480,7 @@
         "trigger": "trigger",
         "inout": false,
         "queue": null,
+        "coalesce": false,
         "max_wait_ns": null,
         "init": false,
         "params": null,
@@ -532,6 +546,7 @@
       },
       "prefix": null,
       "one_instance": false,
+      "watches_file": false,
       "ros": null
      },
      {
@@ -545,6 +560,7 @@
         "trigger": "latest",
         "inout": false,
         "queue": null,
+        "coalesce": false,
         "max_wait_ns": null,
         "init": false,
         "params": null,
@@ -557,6 +573,7 @@
         "trigger": "trigger",
         "inout": false,
         "queue": null,
+        "coalesce": false,
         "max_wait_ns": null,
         "init": false,
         "params": null,
@@ -628,6 +645,7 @@
       },
       "prefix": null,
       "one_instance": false,
+      "watches_file": false,
       "ros": null
      },
      {
@@ -678,6 +696,7 @@
       },
       "prefix": null,
       "one_instance": false,
+      "watches_file": false,
       "ros": null
      },
      {
@@ -691,6 +710,7 @@
         "trigger": "trigger",
         "inout": false,
         "queue": null,
+        "coalesce": false,
         "max_wait_ns": null,
         "init": false,
         "params": null,
@@ -757,6 +777,7 @@
       },
       "prefix": null,
       "one_instance": false,
+      "watches_file": false,
       "ros": null
      },
      {
@@ -801,6 +822,7 @@
       },
       "prefix": null,
       "one_instance": false,
+      "watches_file": false,
       "ros": null
      },
      {
@@ -814,6 +836,7 @@
         "trigger": "trigger",
         "inout": false,
         "queue": null,
+        "coalesce": false,
         "max_wait_ns": null,
         "init": false,
         "params": null,
@@ -853,6 +876,7 @@
       },
       "prefix": null,
       "one_instance": false,
+      "watches_file": false,
       "ros": null
      },
      {
@@ -903,6 +927,7 @@
       },
       "prefix": null,
       "one_instance": false,
+      "watches_file": false,
       "ros": null
      },
      {
@@ -916,6 +941,7 @@
         "trigger": "sync",
         "inout": false,
         "queue": null,
+        "coalesce": false,
         "max_wait_ns": null,
         "init": false,
         "params": null,
@@ -928,6 +954,7 @@
         "trigger": "sync",
         "inout": false,
         "queue": null,
+        "coalesce": false,
         "max_wait_ns": null,
         "init": false,
         "params": null,
@@ -968,6 +995,7 @@
       },
       "prefix": null,
       "one_instance": false,
+      "watches_file": false,
       "ros": null
      }
     ],

@@ -577,13 +577,15 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 
 fs plugin 的生命週期回呼（`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVATE`、`ON_CLEANUP`）也不比對。原因：它們存在 plugin 自己的 thunk 表裡（`plugin.hpp` 的 `hooks`），不在 descriptor 的 `handlers`。要讓 manifest 看得到，就得改 descriptor，那會升 ABI（BE13）。所以這幾個回呼靠標準答案 2 驗證。fs plugin 的 `ON`、`SERVES`、`ON_EOS` 有在 `handlers` 裡，照常比對。
 
+標準答案 3 比對 fs plugin 用的是 tests/sample_ros_pkg 的 `Notes`（計畫 1.7 加上）：比 `prefix`、`one_instance`、輸入的 `coalesce`，以及 `ON_FILE_CHANGED` 對到 `watches_file`。
+
 | spec | manifest（`write_block`） |
 |---|---|
 | `inputs[]` 的 name、`type.id`、role | `inputs[]` 的 name、type、trigger。inout 寫成 `trigger: latest` 加 `inout: true` |
 | `inputs[].queue`、`watchdog` | `inputs[].queue`、`watchdog_ns` |
 | `inputs[].max_wait`；data handler 的 `max_wait` | 觸發埠的 `inputs[].max_wait_ns` |
 | `inputs[].init` | `inputs[].init: true` |
-| `inputs[].coalesce` | `inputs[].coalesce`（BE13 新增） |
+| `inputs[].coalesce` | `inputs[].coalesce`（BE13，計畫 1.7 加上） |
 | 型別是 FW_PARAMS 的 latest 輸入 | `inputs[].params` 是該型別 |
 | `outputs[]` 的 stream、guaranteed | `outputs[]` 的 stream、guaranteed |
 | `outputs[].device` | 在 `safe_stop` handler 的 `emits` 裡 |
@@ -595,7 +597,7 @@ fs plugin 的生命週期回呼（`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVAT
 | handler：emergency | 一個 data handler，帶 `emergency: true` |
 | handler：read | device 的 handler 0，kind 是 period |
 | handler：tick、start、running、halted | bt_tick、bt_start、bt_running、bt_halted |
-| handler：file_changed | block 的 `watches_file`（BE13 新增） |
+| handler：file_changed | block 的 `watches_file`（BE13，計畫 1.7 加上） |
 | function 形式與 `operator()` | 隱含的那一個 handler：名稱是 block 名稱或 `operator()`，USES 全部 latest 與資源，EMITS 全部輸出 |
 | `inputs[].optional`（function 形式與 `operator()`，1.1） | 隱含的那一個 handler 的 `uses[].optional` |
 | handler 的 `uses[].optional` | 同名 handler 的 `uses[].optional`（只比 latest 輸入；manifest 把 inout 埠也記成 optional） |

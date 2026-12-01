@@ -40,12 +40,13 @@ check(s["kind"] == "algorithm" and s["bt_kind"] == "none" and s["source"]["file"
       "scale source: %s" % s["source"])
 check(s["inputs"] == [
     {"name": "x", "type": "fw/int32", "trigger": "trigger", "inout": False, "queue": {"depth": 4, "policy": "drop_newest"},
-     "max_wait_ns": None, "init": False, "params": None, "generic": False, "watchdog_ns": None},
-    {"name": "gain", "type": "fw/float64", "trigger": "latest", "inout": False, "queue": None, "max_wait_ns": None, "init": True,
-     "params": None, "generic": False, "watchdog_ns": None},
+     "coalesce": False, "max_wait_ns": None, "init": False, "params": None, "generic": False, "watchdog_ns": None},
+    {"name": "gain", "type": "fw/float64", "trigger": "latest", "inout": False, "queue": None, "coalesce": False,
+     "max_wait_ns": None, "init": True, "params": None, "generic": False, "watchdog_ns": None},
 ], "scale inputs: %s" % s["inputs"])
 check(s["outputs"] == [{"name": "y", "type": "fw/float64", "stream": 8, "guaranteed": False, "generic": False}], "scale outputs")
-check(s["prefix"] is None and s["one_instance"] is False and m["params"] == [], "no filesystem plugins, no parameter structures")
+check(s["prefix"] is None and s["one_instance"] is False and s["watches_file"] is False and m["params"] == [],
+      "no filesystem plugins, no parameter structures")
 check(s["resources"] == [] and s["handlers"][0]["resources"] == [], "no resources")
 check(s["options"] == {"reentrant": False, "threads": 2, "restart_process": False, "sync_exact": False, "sync_slop_ns": None,
                        "max_wait_ns": "unbounded"}, "scale options: %s" % s["options"])

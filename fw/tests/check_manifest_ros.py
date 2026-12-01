@@ -17,7 +17,7 @@ def check(cond, what):
 
 m = json.load(open(sys.argv[1]))
 blocks = {b["name"]: b for b in m["blocks"]}
-check(sorted(blocks) == ["GoAhead", "JsCmd", "JsWave", "PoseCount", "PoseGlobal", "PoseTally", "StatusTally", "WheelJs", "flatten", "imu_out",
+check(sorted(blocks) == ["GoAhead", "JsCmd", "JsWave", "Notes", "PoseCount", "PoseGlobal", "PoseTally", "StatusTally", "WheelJs", "flatten", "imu_out",
                          "imu_serial", "js_in", "js_out", "odom_out", "pose_burst", "pose_crash", "pose_drip", "pose_in",
                          "pose_offset", "pose_ok", "pose_out", "pose_relay", "scan_in",
                          "slow_relay", "tf_pub", "trigger_in", "trigger_out"],
@@ -46,10 +46,21 @@ to = blocks["trigger_out"]
 check(to["kind"] == "ros_service_out" and not to["ros"]["service_error_reply"] and to["serves"][0]["name"] == "serve",
       "trigger_out")
 
+# A filesystem plugin (§4.8): COALESCE on a write port, ON_FILE_CHANGED as watches_file (block editor plan 1.7, BE13)
+n = blocks["Notes"]
+check(n["kind"] == "fs_plugin" and n["prefix"] == "notes" and n["one_instance"] is False and n["watches_file"] is True,
+      "Notes: %s" % {k: n.get(k) for k in ("kind", "prefix", "one_instance", "watches_file")})
+check([(i["name"], i["coalesce"]) for i in n["inputs"]] == [("line", True), ("mark", False)], "Notes coalesce: %s" % n["inputs"])
+check(all(b["watches_file"] is False for name, b in blocks.items() if name != "Notes")
+      and all(i["coalesce"] is False for name, b in blocks.items() if name != "Notes" for i in b["inputs"]),
+      "no other block watches a file or coalesces")
+
 b = json.load(open(sys.argv[2]))
 check(b["package"] == "fw" and b["libraries"][0]["path"] == "lib/libfw_tf.so", "built-in header")
 bb = {x["name"]: x for x in b["blocks"]}
 check({"tf_in", "tf_buffer"} <= set(bb), "built-in blocks: %s" % sorted(bb))
+check(all(x["watches_file"] is False and all(i["coalesce"] is False for i in x["inputs"]) for x in bb.values()),
+      "built-in blocks carry watches_file and coalesce too")
 tf = bb["tf_in"]["ros"]["defaults"]
 check(tf["tf"] == {"topic": "/tf", "stamp": None,
                    "qos": {"reliability": "reliable", "depth": 100, "durability": "volatile"}, "static": False}
