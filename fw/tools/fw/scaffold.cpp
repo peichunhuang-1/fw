@@ -383,7 +383,7 @@ std::string actuator_scaffold_text(const BlockRequest& r, const std::vector<std:
         for (const auto& c : *list) types.srv_spelled(c.srv, c.srv_cpp);
     if (!ins.empty()) clauses.push_back("INPUTS(" + joined(ins, ", ") + ")");
     if (!res.empty()) clauses.push_back("RESOURCES(" + joined(res, ", ") + ")");
-    clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");
+    if (!outs.empty()) clauses.push_back("OUTPUTS(" + joined(outs, ", ") + ")");  // none: a SAFE_STOP that writes no device
     std::string body = "class " + name + " {\n  public:\n"
                        "    // One handler of a block runs at a time, SAFE_STOP included, so members need no lock.\n";
     auto command = [&](const std::string& signature, const std::vector<std::string>& sent) {
@@ -997,6 +997,26 @@ std::vector<std::pair<std::string, std::string>> type_warnings(const BlockReques
     if (!r.srv.empty()) warn("/srv", r.srv, "", true);
     return out;
 }
+// What else fw writes as a TODO_ (BE12, block editor plan 1.8c): a function nothing starts, an input given no role
+// among several, a resource given no access, a port given no type. Each stops the build as an unknown type does, so
+// fw spec check says so too: it warns when, and only when, the file it writes has a TODO_.
+std::vector<std::pair<std::string, std::string>> todo_warnings(const BlockRequest& r, const std::string& text, bool warned) {
+    std::vector<std::pair<std::string, std::string>> out;
+    auto has = [&](const char* todo) { return text.find(todo) != std::string::npos; };
+    const bool period = has("PERIOD(TODO_period)"), role = has("TODO_trigger_or_latest"), access = has("TODO_read_or_write"), type = has("TODO_type");
+    if (period) out.push_back({"/period", "nothing starts it: no trigger or sync input, and no period; fw writes PERIOD(TODO_period), which does not build"});
+    for (const auto& i : r.inputs)
+        if (role && i.role.empty())
+            out.push_back({i.path + "/role", fmt("'%s' is given no role: fw writes TODO_trigger_or_latest, which does not build", i.name.c_str())});
+    for (const auto& x : r.resources)
+        if (access && x.role.empty()) out.push_back({x.path + "/access", fmt("'%s' is given no access: fw writes TODO_read_or_write, which does not build", x.name.c_str())});
+    for (const auto* list : {&r.inputs, &r.outputs, &r.resources, &r.inouts, &r.emergencies})
+        for (const auto& p : *list)
+            if (type && p.type.empty() && p.cpp.empty() && p.path != "/params")
+                out.push_back({p.path + "/type", fmt("'%s' is given no type: fw writes TODO_type, which does not build", p.name.c_str())});
+    if (out.empty() && !warned && has("TODO_")) out.push_back({"", "fw writes a TODO_, which does not build until it is replaced"});
+    return out;
+}
 }  // namespace
 
 int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
@@ -1020,9 +1040,13 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     bool& as_class = r.as_class;
     const bool bt = kind == "bt_action" || kind == "bt_stateful" || kind == "bt_condition";
     const bool device = kind == "device";
-    // An algorithm that writes a device (an actuator, §4.7): one of its outputs is :device
+    // An algorithm that writes a device (an actuator, §4.7): one of its outputs is :device; or, in a spec, one with a
+    // safe_stop handler, which may write no device: its SAFE_STOP sends nothing (test_device's Lamp; the difference test
+    // found the spec could not say it, block editor plan 1.8c)
     const auto device_out = std::find_if(outputs.begin(), outputs.end(), [](const ScaffoldPort& p) { return p.role == "device"; });
-    const bool actuator = device_out != outputs.end();
+    const bool stops = r.from_spec && kind == "algorithm" &&
+                       std::any_of(r.handlers.begin(), r.handlers.end(), [](const ViewHandler& h) { return h.kind == "safe_stop"; });
+    const bool actuator = device_out != outputs.end() || stops;
     out.actuator = actuator;
     // A spec with handlers is a class: a function has none (spec §1.5); nor does one call or serve (§4.1)
     const bool services = !r.calls.empty() || !r.serves.empty();
@@ -1106,7 +1130,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     if (!actuator && (!emergencies.empty() || !r.watchdogs.empty()))
         return fail(!emergencies.empty() ? emergencies[0].path : r.watchdogs[0][2],
                     "--emergency and --watchdog stop what writes a device: give the output it writes as --output <port>=<type>:device (§4.7)",
-                    "an emergency input and a watchdog stop what writes a device: give an output device: true (§4.7)");
+                    "an emergency input and a watchdog stop what writes a device: give an output device: true, or a safe_stop handler (§4.7)");
     std::vector<std::pair<std::string, std::string>> watchdogs;  // port, std::chrono expression
     if (actuator) {
         // A spec's actuator is a class by its form; the flags take no --class (§4.7)
@@ -1141,7 +1165,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
             if (i.role.empty()) i.role = "trigger";  // each command has its handler
         for (auto& e : emergencies)
             if (!e.role.empty()) return fail(e.path, fmt("--emergency %s: it is a trigger port; give no role", e.name.c_str()), "");
-        out.forced_by = "it writes a device (§4.7)";
+        out.forced_by = device_out != outputs.end() ? "it writes a device (§4.7)" : "it has a safe_stop handler (§4.7)";
     }
     if (device) {
         if (as_class) return fail("/form", "--class: a device is always a class (§4.7)", "");
@@ -1339,7 +1363,10 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
                        : device   ? device_scaffold_text(r, period, types, out)
                                   : scaffold_text(r, driver, period, types, out);
     out.packages = types.ros_packages;
-    if (r.from_spec) out.warnings = type_warnings(r, types);
+    if (r.from_spec) {
+        out.warnings = type_warnings(r, types);
+        for (auto& w : todo_warnings(r, text, !out.warnings.empty())) out.warnings.push_back(std::move(w));
+    }
     if (!write) return 0;
     for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
     fs::create_directories(file.parent_path(), ec);

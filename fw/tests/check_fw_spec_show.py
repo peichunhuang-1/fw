@@ -87,11 +87,12 @@ for path, text in FILES.items():
 for s in SPECS:
     text = json.dumps({"fw_spec": "1.0", **s})
     c = json.loads(run("spec", "check", "--json", cwd=p, stdin=text).stdout)
-    check(c["problems"] == [], f"{s['name']}: checked: {c['problems']}")
-    if c["problems"]:
+    errors = [x for x in c["problems"] if x["severity"] == "error"]
+    check(not errors, f"{s['name']}: checked: {errors}")
+    if errors:
         continue
     again = json.loads(run("spec", "check", "--json", cwd=p, stdin=json.dumps(c["spec"])).stdout)
-    check(again["problems"] == [] and again["spec"] == c["spec"], f"{s['name']}: fw spec check takes back its spec: {again['problems']}")
+    check(again["problems"] == c["problems"] and again["spec"] == c["spec"], f"{s['name']}: fw spec check takes back its spec: {again['problems']}")
     w = run("scaffold", "--spec", "-", cwd=p, stdin=text)
     check(w.returncode == 0, f"{s['name']}: written: {w.stderr}")
     items, r = shown(c["derived"]["writes"][0], p)
@@ -100,6 +101,9 @@ for s in SPECS:
     written = p / c["derived"]["writes"][0]
     for fn, sig in c["derived"].get("signatures", {}).items():
         check(sig in written.read_text(), f"{s['name']}: fw spec check's signature of {fn} is the one written: {sig}")
+    # BE12 (block editor plan 1.8c): check warns when, and only when, what fw writes has a TODO_
+    todo = any("TODO_" in (p / each).read_text() for each in c["derived"]["writes"] if each.endswith((".hpp", ".cpp")))
+    check(todo == bool(c["problems"]), f"{s['name']}: a TODO_ written {todo}, warned of: {c['problems']}")
     for each in c["derived"]["writes"]:  # a type's header, and its .cpp for a view and a store (1.6c); a .msg is built in msg_build.sh
         if each.endswith((".hpp", ".cpp")) and "TODO_" not in (p / each).read_text():
             ok, err = compiles(p / each, p)

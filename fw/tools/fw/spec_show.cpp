@@ -736,6 +736,9 @@ struct Reading {
         if (v.kind == "ros_service_in" || v.kind == "ros_service_out") {
             if (f.args.size() < 2 || f.args.size() > (v.kind == "ros_service_in" ? 3u : 2u)) return unknown(f.args.back().text);
             v.srv = types.srv_view(f.args[1].text, scope);
+            // fw writes a ROS service's C++ itself, so check takes its ID only: a file's own spelling (using Trigger =
+            // std_srvs::srv::Trigger) is not kept once the ID is known (the difference test, block editor plan 1.8c)
+            if (!v.srv.id.empty()) v.srv.cpp.clear();
             where("/srv", f.args[1].at);
             if (f.args.size() == 3) {
                 std::string fn = trim(f.args[2].text);

@@ -757,6 +757,13 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_build.py $<TARGET_FILE:fw>
                 ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_build_scratch ${CMAKE_CURRENT_BINARY_DIR})
       set_tests_properties(fw_spec_build PROPERTIES TIMEOUT 1200)
+      # The difference test (BE12, block editor plan 1.8c): fw spec check decides as building and loading do; what
+      # compiles (fw's tests, the test packages, ekf_nav) it takes, what compile_fail has it refuses
+      add_test(NAME fw_spec_diff
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_diff.py $<TARGET_FILE:fw>
+                ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_diff_scratch ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CXX_COMPILER}
+                ${CMAKE_CURRENT_SOURCE_DIR}/include)
+      set_tests_properties(fw_spec_diff PROPERTIES TIMEOUT 600)
       add_test(NAME rules
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rules.py $<TARGET_FILE:fw>
                 ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/rules_scratch ${CMAKE_CURRENT_SOURCE_DIR})

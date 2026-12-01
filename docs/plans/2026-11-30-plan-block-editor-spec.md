@@ -137,6 +137,7 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
   - `params` 是 plugin 自己的 FW_PARAMS 結構，和 driver 一樣不算 `inputs`。
   - spec 沒寫 handler 時，fw 補上每個寫入埠、每個服務埠各一個，有輸出時再加 `on_configure`。
 - **致動者**不是一種 kind。只要有輸出設了 `device: true`，它就是致動者（BE6 由 fw 推導），fw 會據此產生 `SAFE_STOP`。
+  - 計畫 1.8c 補充：algorithm 給了 `safe_stop` handler、卻沒有寫 device 的輸出，也是致動者，只是 `SAFE_STOP` 不送東西（例如 test_device 的 Lamp）。`register.hpp` 接受這種寫法；差異測試發現 spec 原本寫不出來。
 - **只有一個處理函式的 class**（`operator()`，例如 Keyframer）寫成 `form: "class"` 且不寫 `handlers`。這時規則和 function 形式相同，差別在成員會保留狀態。
   - 它也可以有生命週期回呼，例如 ekf_nav 的 SpeedPid 有 `ON_ACTIVATE`。這時 `handlers` 只列這些回呼，處理資料的 `operator()` 不列：觸發埠寫在 `INPUTS` 裡，就表示由 `operator()` 處理。這沒有歧義，因為有多個處理函式的 class，其 `INPUTS` 只能放 latest 埠。（1.3 讀 ekf_nav 時補上的說明。）
 
@@ -542,6 +543,7 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 
 - `severity` 有三種：`error`、`warning`、`note`。BE12 的「型別不認得」屬於 `warning`。
   - 計畫 1.6a 起，fw 叫不出名字的型別 ID、找不到標頭的 `cpp` 都給 `warning`。有 warning 時仍然寫檔，exit 0。
+  - 計畫 1.8c 起，fw 寫出的每個 `TODO_` 都有 warning：function 沒有東西啟動它（`PERIOD(TODO_period)`，路徑 `/period`）、幾個輸入裡沒給角色的（`/inputs/N/role`）、沒給存取的 resource（`/resources/N/access`）、沒給型別的埠（`.../type`）。check 給 warning，若且唯若寫出的檔有 `TODO_`；這樣的 spec 編譯時只會在 `TODO_` 那裡失敗（BE12，差異測試確認）。
   - `problems` 先列第一個 error（若有），再列各個 warning；沒有 `--json` 時，warning 印在 stderr。
 - `signatures` 是 fw 寫出的每個函式與成員函式，與寫進檔案的文字相同。
 - `matrix` 是每個 handler 對每個埠「可以勾的格」。編輯器照它畫，自己不判斷（BE6）。
@@ -560,6 +562,7 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 
 - `where` 是 spec 裡每個路徑在檔案中的位置，給編輯器跳到原始碼用。它不放在 spec 裡面，所以 spec 可以原封不動送回 fw。
 - 讀不懂的註冊，`spec` 是 `null`，`why` 說明原因。
+- ROS service 的 `srv` 解析出 ID 時只給 ID，不留檔案的寫法（例如 `using Trigger = std_srvs::srv::Trigger;`）：它的 C++ 由 fw 寫，check 只收 ID（計畫 1.8c，差異測試找到）。
 
 ### 3.5 `fw scaffold --spec <檔案或 -> [--json]`
 
@@ -632,6 +635,8 @@ fs plugin 的生命週期回呼（`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVAT
 
 完整的規則以 `register.hpp` 為準，差異測試（1.8）保證兩邊一致。這裡只列骨幹。
 
+差異測試是 ctest `fw_spec_diff`（計畫 1.8c，只是測試）：fw 的測試、測試套件與 ekf_nav 裡能編譯的註冊，經 show 讀出後 check 都要接受；compile_fail 的案例，show 讀得懂的 check 都要拒絕（錯誤，或 `TODO_` 的 warning），只有失敗之處是 fw 自己寫的 C++（簽名、成員函式、埠寫在哪個子句）時例外，而且同一份 spec 由 fw 寫出的檔要能編譯。check 接受的完整 spec 能建置並載入，由 `fw_spec_build`（標準答案 1）確認。
+
 - **每種 kind**：只能有 §1.1 表上列的部分。
 - **function 形式**：只能有一個觸發來源；有兩個以上時，form 被迫是 class（記在 `derived`）。
 - **有多個 handler 的 class**：
@@ -639,7 +644,7 @@ fs plugin 的生命週期回呼（`ON_CONFIGURE`、`ON_ACTIVATE`、`ON_DEACTIVAT
   - 每個輸出至少要被一個 handler EMITS。
   - 少了在 C++ 是編譯錯誤，這裡會先說出來。
 - **輸入選項**：sync 至少要有兩個；`INIT` 只用於 latest；`QUEUE` 只用於 trigger 與 sync。
-- **致動者**：
+- **致動者**（有寫 device 的輸出，或有 `safe_stop` handler 的 algorithm，計畫 1.8c）：
   - 要有命令（trigger）輸入；
   - `watchdog` 只能設在命令埠；
   - 不能有 `ON_EOS`；

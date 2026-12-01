@@ -732,6 +732,26 @@ check(r.returncode == 0 and "it writes algorithms/Q/Q.cpp" in r.stdout, f"fw spe
 r = run("spec", "check", cwd=p, stdin=spec("algorithm", "Q", bad=1))
 check(r.returncode == 1 and "/bad: unknown key 'bad'" in r.stderr, f"a problem without --json: {r.stderr}")
 
+# What the difference test found (block editor plan 1.8c): a stateful leaf's OPTIONS; SAFE_STOP on an algorithm that
+# writes no device, an actuator still; every TODO_ fw writes is a warning (BE12), at the part not given
+code, out = checked(spec("bt_stateful", "S", inputs=[{"name": "a", "type": T("fw/int32")}], options={"threads": 2}), p)
+check(code == 0 and out["spec"].get("options") == {"threads": 2}, f"a stateful leaf's OPTIONS(THREADS): {out['problems']}")
+code, out = checked(spec("bt_stateful", "S", inputs=[{"name": "a", "type": T("fw/int32")}], options={"reentrant": True}), p)
+check(code == 1 and out["problems"][0]["path"] == "/options/reentrant", f"a stateful leaf's OPTIONS hold only THREADS: {out['problems']}")
+code, out = checked(spec("algorithm", "Lamp", form="class", inputs=[{"name": "v", "type": T("fw/int32")}, {"name": "limit", "type": T("fw/int32"), "role": "latest"}],
+                         handlers=[{"kind": "safe_stop", "uses": [{"port": "limit", "optional": True}]}]), p)
+stop = [h for h in (out["derived"] or {}).get("manifest", {}).get("handlers", []) if h["kind"] == "safe_stop"]
+check(code == 0 and out["derived"]["actuator"] is True and len(stop) == 1 and stop[0]["emits"] == [], f"SAFE_STOP that writes no device: {out['problems']}")
+code, out = checked(spec("algorithm", "W", form="class", inputs=[{"name": "cmd", "type": T("fw/int32"), "watchdog": 1000000}], handlers=[{"kind": "safe_stop"}]), p)
+check(code == 0, f"a watchdog on an algorithm with a safe_stop handler and no device output: {out['problems']}")
+for text, where in ((spec("algorithm", "Idle", inputs=[{"name": "p", "type": T("fw/int32"), "role": "latest"}]), ["/period"]),
+                    (spec("algorithm", "Todo", inputs=[{"name": "a", "type": T("fw/int32")}, {"name": "b", "type": T("fw/int32")}],
+                          resources=[{"name": "m", "type": T("fw/float64")}]), ["/inputs/0/role", "/inputs/1/role", "/resources/0/access"]),
+                    (spec("algorithm", "Bare", inputs=[{"name": "a"}]), ["/inputs/0/type"])):
+    code, out = checked(text, p)
+    check(code == 0 and [(w["severity"], w["path"]) for w in out["problems"]] == [("warning", x) for x in where] and
+          all("TODO_" in w["message"] for w in out["problems"]), f"every TODO_ fw writes is a warning (BE12): {where} / {out['problems']}")
+
 # ---- The flags and the spec: the same files ----
 pairs = [
     (["Filt", "--kind", "algorithm", "--input", "a=fw/float64", "--output", "o=sensor_msgs/msg/Imu"],

@@ -196,6 +196,14 @@ SPECS = [
                                                       {"name": "b", "type": {"id": "fw/int32", "cpp": "int"}, "role": "latest"}],
      "outputs": [{"name": "o", "type": {"cpp": "proj::Pose2"}}], "calls": [{"name": "add", "srv": {"cpp": "proj::AddSrv"}}],
      "handlers": [{"kind": "data", "triggers": ["a"], "uses": [{"port": "add"}], "emits": ["o"]}]},
+    # What the difference test found the spec could not say, or said without a warning (block editor plan 1.8c): a
+    # stateful leaf's OPTIONS; SAFE_STOP on an algorithm that writes no device (test_device's Lamp); a function nothing
+    # starts, which fw writes with PERIOD(TODO_period) and check warns of (BE12)
+    {"kind": "bt_stateful", "name": "MoveOpt", "inputs": [{"name": "goal", "type": T("fw/int32")}], "outputs": [{"name": "cmd", "type": T("fw/int32")}],
+     "options": {"threads": 4}},
+    {"kind": "algorithm", "name": "Lamp", "form": "class", "inputs": [{"name": "v", "type": T("fw/int32")}, {"name": "limit", "type": T("fw/int32"), "role": "latest"}],
+     "handlers": [{"kind": "safe_stop", "uses": [{"port": "limit", "optional": True}]}]},
+    {"kind": "algorithm", "name": "Idle", "inputs": [{"name": "p", "type": T("fw/int32"), "role": "latest"}]},
 ]
 
 # The project's own files the specs use: a service struct of the project's own (§4.3), which Spelt calls by its C++

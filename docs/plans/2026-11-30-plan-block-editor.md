@@ -838,3 +838,42 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
       - 呼叫沒寫 `TIMEOUT` 時給 2 s：`fw_spec_build` 失敗（SvcFill、Spelt）。測試套件唯一的呼叫（rules_pkg 的 Caller）寫了 `TIMEOUT(100ms)`，所以標準答案 3 沒抓到；
       - device 的 `catchup` 又放行：`fw_spec` 失敗。
     - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 182/182（多了 `fw_spec_build`），editor unit 165，viewer unit 29（第一次就通過）。
+- 2026-12-01，1.8c 完成：差異測試，並修正它找到的差異。**1.8 完成。**
+  - **差異測試**（新的 ctest `fw_spec_diff`，`check_fw_spec_diff.py`）照使用者的決定只是測試，fw 裡沒有為它加任何東西。三組語料：
+    1. **check 接受的，能建置並載入**：由 1.8b 的 `fw_spec_build` 建置整份語料。這裡另外確認 check 給 warning 的 spec（Todo、Idle）編譯失敗，而且每個錯誤都在 `TODO_` 那裡：訊息提到 `TODO_`，或指到寫出的檔裡有 `TODO_` 的那一行（BE12）。
+    2. **能編譯、能載入的，check 接受**：fw 的測試、三個測試套件與 ekf_nav 的每個註冊，經 show 讀出（拿掉 `file`、`namespace`）後交給 check。
+       - 每個套件在以它命名的專案裡讀與查（rules、sample、ekf_nav），所以它們的型別 ID 也真的查到；fw 的測試在 `proj` 裡。
+       - 506 個接受；23 個是「not written by this fw yet」，全部是 fw 測試裡不屬於任何套件的型別 ID；56 個 show 讀不懂；2 個能編譯但載入時被拒（test_bt_register 的 bt_queue、test_sync 的 SyncOnly），check 也拒絕。
+    3. **不能編譯的，check 拒絕**：compile_fail.cpp 與 ros_compile_fail.cpp 的 106 個案例，每個只留它自己的分支（其他案例的行變成空行），show 讀得懂的交給 check。
+       - 56 個案例（57 個註冊）拒絕：錯誤，或 `TODO_` 的 warning；
+       - 26 個 show 讀不懂並說明原因（拼錯的字、自己的巨集、只有 FW_COW_TYPE 或 tile 成員的案例等）；
+       - 24 個失敗之處是 fw 自己寫的 C++，check 接受，列在 `FW_WRITES` 並寫明原因：簽名或回傳型別、handler 是 class 的成員、`operator()`、fw 補上的 handler（tick、halted、read）與 halted 的 Optional、埠寫在 INPUTS 還是 ON（spec §7.1）、型別本身不能複製。其中 22 個再由 fw 從同一份 spec 寫出檔案並編譯，全部通過；另外 2 個有不認得的型別（warning），不編譯。
+  - **修正 1.8a 試跑找到的四處**：
+    - ① `options` 也適用於 `bt_stateful`（`kKeys`）。spec §1.1 本來就寫「同 bt_action」，是程式漏了；產生程式本來就會寫。
+    - ② algorithm 給了 `safe_stop` handler、卻沒有寫 device 的輸出，也是致動者，`SAFE_STOP` 不送東西（test_device 的 Lamp）。
+      - check 照致動者的規則檢查它：要有命令，可以有 `watchdog`、`emergency`，不能有 `eos`；
+      - 產生程式沒有輸出時不寫空的 `OUTPUTS()`；
+      - 「emergency 與 watchdog」的錯誤訊息也說明可以給 `safe_stop` handler。
+      - 只有 spec 會這樣，旗標不受影響。
+    - ③ show 讀 ROS service 時，`srv` 解析出 ID 就只給 ID，不留檔案的寫法（test_ros_services 用 `using Trigger = ...`）。它的 C++ 由 fw 寫，check 只收 ID。
+    - ④ fw 寫出的每個 `TODO_` 都有 warning，在沒給的那一處（spec §3.3 的 1.8c 補充）：
+      - function 沒有東西啟動它，路徑 `/period`；
+      - 幾個輸入裡沒給角色的，`/inputs/N/role`；
+      - 沒給存取的 resource，`/resources/N/access`；
+      - 沒給型別的埠，`.../type`；
+      - 其他 `TODO_` 一律在 `""`。
+      - 原本只有 ④ 的 `TODO_period`，同一類的其他三處一起做了。
+      - 只有 spec 會給 warning，旗標的輸出不變。
+  - **語料**多了三個 spec：MoveOpt（`bt_stateful` 的 options）、Lamp（不寫 device 的 SAFE_STOP）、Idle（沒有東西啟動的 function，寫出 `PERIOD(TODO_period)`，不放進建置）。
+    - 標準答案 2 改成：check 不能有錯誤；有 warning 若且唯若寫出的檔有 `TODO_`。
+    - `fw_spec_build` 現在建置 49 個 block，MoveOpt、Lamp 也和 `derived.manifest` 相同。
+  - `fw_spec` 加上手寫的情況：`bt_stateful` 的 `OPTIONS(THREADS)` 可以、`reentrant` 不行；Lamp 是致動者，SAFE_STOP 不送東西；只有 safe_stop 的 algorithm 可以有 watchdog；三種 `TODO_` 的 warning 與路徑。嚴格性的情況變成 610 個，因為 `options` 多適用一種 kind。
+  - **驗證**：
+    - 故意改壞 6 處，`fw_spec_diff` 都失敗，而且是三組語料各自的檢查失敗：
+      - 拿掉四項修正中的任一項：①（MoveOpt 與 test_bt_register 的 MoveTo）、②（Lamp 與 test_device 的 Lamp；另外兩個 FW_WRITES 案例 emergency_returns_void、safe_stop_signature 也被拒）、③（test_ros_services 的三個）、④（Todo、Idle 不再有 warning；compile_fail 的 no_trigger 被接受）；
+      - check 太鬆：只有一個 sync 輸入也接受（compile_fail 的 on_sync_one_port）；
+      - check 太嚴：每個 `INIT` 都拒絕。語料的 5 個 spec 與 fw 測試裡能編譯的註冊都報出失敗（輸出只看前 12 行，fw 測試的至少 7 個）。
+    - 第一次改壞時，有三處讓第 1 組在 check 拒絕語料後讀不存在的 `derived` 而中止，第 2、3 組沒跑到。中止不算數：改成記下錯誤、繼續跑，再改壞一次，三組都報出失敗。
+    - ekf_nav 重新建置後，標準答案 3 經 `derived.manifest` 比對 28 個 block，0 個問題。
+    - 新舊 fw 對照 103 種旗標用法，仍然逐位元組相同。
+    - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 183/183（多了 `fw_spec_diff`），editor unit 165，viewer unit 29（第一次就通過）。

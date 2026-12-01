@@ -241,7 +241,7 @@ const Key kKeys[] = {
     {"spec", "serves", "array:serve", "algorithm,fs_plugin", "SERVES", "the services it provides", true, false},
     {"spec", "handlers", "array:handler", "algorithm,bt_action,bt_stateful,bt_condition,device,fs_plugin", "ON, ON_PERIOD, ON_EOS, ON_CONFIGURE, ...", "a class's handlers", true, false},
     {"spec", "period", "object:period", "algorithm,device", "PERIOD(t, catchup)", "a timer: what starts a function with no trigger input; how often a device reads outside a group", true, false},
-    {"spec", "options", "object:options", "algorithm,bt_action", "OPTIONS(...)", "the block's options", true, false},
+    {"spec", "options", "object:options", "algorithm,bt_action,bt_stateful", "OPTIONS(...)", "the block's options", true, false},
     {"spec", "params", "type", "driver,fs_plugin", "PARAMS(T)", "its parameters' structure", true, false},
     {"spec", "prefix", "string", "fs_plugin", "PREFIX(\"x\")", "the URI prefix and folder", true, false},
     {"spec", "one_instance", "boolean", "fs_plugin", "ONE_INSTANCE", "one instance of a file in the whole graph", true, false},
