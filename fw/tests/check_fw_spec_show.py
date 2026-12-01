@@ -101,7 +101,8 @@ for s in SPECS:
     written = p / c["derived"]["writes"][0]
     for fn, sig in c["derived"].get("signatures", {}).items():
         check(sig in written.read_text(), f"{s['name']}: fw spec check's signature of {fn} is the one written: {sig}")
-    # BE12 (block editor plan 1.8c): check warns when, and only when, what fw writes has a TODO_
+    # BE12 (block editor plan 1.8c): check warns when, and only when, what fw writes has a TODO_ (the corpus names only
+    # types fw types lists, so no other warning comes)
     todo = any("TODO_" in (p / each).read_text() for each in c["derived"]["writes"] if each.endswith((".hpp", ".cpp")))
     check(todo == bool(c["problems"]), f"{s['name']}: a TODO_ written {todo}, warned of: {c['problems']}")
     for each in c["derived"]["writes"]:  # a type's header, and its .cpp for a view and a store (1.6c); a .msg is built in msg_build.sh

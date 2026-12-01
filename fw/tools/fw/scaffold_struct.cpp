@@ -358,7 +358,9 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     if (r.tile == "checked" && fields.empty()) return fail("/tile", "", "FW_TILE_TYPE lists every member, in order: give its fields (§4.4)");
     std::vector<std::string> unread;
     ScaffoldTypes types;  // the fields' types: this project's are included by their header (block editor plan 1.6a)
+    std::set<std::string> listed;  // every ID fw types lists
     for (const auto& t : collect_types(root, unread)) {
+        listed.insert(t.id);
         if (t.id == id || t.cpp == cpp)
             return fail("/name", fmt("there is a %s already%s; nothing was written", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()),
                         fmt("there is a %s already%s", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()));
@@ -416,6 +418,9 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         if (r.from_spec && shaped && c.find("TODO_") != std::string::npos)
             out.warnings.push_back({f.path + "/type", fmt("fw cannot name %s (fw types does not list it): it is written as TODO_, which does not build",
                                                           shape.base.c_str())});
+        else if (r.from_spec && shaped && unlisted_message(shape.base, listed, root))  // 1.9
+            out.warnings.push_back({f.path + "/type", fmt("fw types does not list %s: it is written as its C++ name, with its #include; the build "
+                                                          "finds it, or fails", shape.base.c_str())});
         decls.push_back(member_declaration(f.cpp.empty() ? c : f.cpp, f.name));
     }
     // The standard headers its members use; <filesystem> for fw_save and fw_load (1.6c)

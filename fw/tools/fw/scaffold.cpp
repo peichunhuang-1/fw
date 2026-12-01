@@ -980,11 +980,17 @@ void canonical_types(BlockRequest& r, const ScaffoldTypes& types) {
         for (auto& c : *list) canonical_type(types, c.srv, c.srv_cpp, true);
     canonical_type(types, r.plugin_params, r.plugin_params_cpp, false);
 }
-// What may not build (BE12): a type fw cannot name (it writes TODO_), or a spelling whose header it does not know
-std::vector<std::pair<std::string, std::string>> type_warnings(const BlockRequest& r, const ScaffoldTypes& types) {
+// What may not build (BE12): a type fw cannot name (it writes TODO_), a spelling whose header it does not know, a .msg
+// fw types does not list (1.9)
+std::vector<std::pair<std::string, std::string>> type_warnings(const BlockRequest& r, const ScaffoldTypes& types, const std::set<std::string>& listed,
+                                                               const std::string& root) {
     std::vector<std::pair<std::string, std::string>> out;
     auto warn = [&](const std::string& path, const std::string& id, const std::string& cpp, bool service) {
-        if (types.known(id, cpp, service)) return;
+        if (types.known(id, cpp, service)) {
+            if (!service && unlisted_message(id, listed, root))
+                out.push_back({path, fmt("fw types does not list %s: it is written as its C++ name, with its #include; the build finds it, or fails", id.c_str())});
+            return;
+        }
         out.push_back({path, !id.empty() ? fmt("fw cannot name %s (fw types does not list it): it is written as TODO_, which does not build", id.c_str())
                                          : fmt("%s is written as it is, with no #include: fw types lists no type of that C++ name", cpp.c_str())});
     };
@@ -1018,6 +1024,13 @@ std::vector<std::pair<std::string, std::string>> todo_warnings(const BlockReques
     return out;
 }
 }  // namespace
+
+bool unlisted_message(const std::string& id, const std::set<std::string>& listed, const std::string& root) {
+    const auto first = id.find('/'), last = id.rfind('/');
+    if (first == std::string::npos || last == first || id.substr(first + 1, last - first - 1) != "msg" || listed.count(id)) return false;
+    std::error_code ec;
+    return !(id.substr(0, first) == package_name(root) && fs::exists(fs::path(root) / "msg" / (id.substr(last + 1) + ".msg"), ec));
+}
 
 int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     auto fail = [&](const std::string& path, const std::string& flag, const std::string& message) {
@@ -1334,7 +1347,9 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     ScaffoldTypes types;
     std::vector<std::string> unread;
     std::set<std::string> in_process;  // the types with no .msg form (fw types: in-process)
+    std::set<std::string> listed;      // every ID fw types lists
     for (const auto& t : collect_types(root, unread)) {
+        listed.insert(t.id);
         if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) types.own[t.id] = {t.cpp, t.header};
         if (t.wire.empty()) in_process.insert(t.id);
     }
@@ -1364,7 +1379,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
                                   : scaffold_text(r, driver, period, types, out);
     out.packages = types.ros_packages;
     if (r.from_spec) {
-        out.warnings = type_warnings(r, types);
+        out.warnings = type_warnings(r, types, listed, root);
         for (auto& w : todo_warnings(r, text, !out.warnings.empty())) out.warnings.push_back(std::move(w));
     }
     if (!write) return 0;

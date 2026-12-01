@@ -450,9 +450,9 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 | `/period` | 沒有東西啟動的 function：`PERIOD(TODO_period)` |
 | `/inputs/N/role` | 幾個輸入裡沒給角色的：`TODO_trigger_or_latest` |
 | `/resources/N/access` | 沒給存取方式的資源：`TODO_read_or_write` |
-| `.../type` | 沒給型別的埠：`TODO_type`；`fw types` 沒列出的型別 ID：寫成 `TODO_` 加上 ID，`.msg` 的 ID 則照它的 C++ 名稱寫，建置時才知道找不找得到 |
+| `.../type` | 沒給型別的埠：`TODO_type`；fw 叫不出名字的型別 ID：`TODO_` 加上 ID |
 
-  只給 `cpp` 而找不到標頭的型別也給 warning，因為它照原樣寫、沒有 `#include`。warning 不擋寫檔，結束碼為 0；檔案只會在這些地方編譯失敗。
+  另外兩種 warning 不寫 `TODO_`：只給 `cpp` 而找不到標頭的型別，照原樣寫、沒有 `#include`；`fw types` 沒列出的 `.msg` ID（例如拼錯的名稱），照它的 C++ 名稱與 `#include` 寫，套件裡沒有它時建置失敗。專案自己在 `msg/` 裡的訊息不算，rosidl 會建置它。warning 不擋寫檔，結束碼為 0；檔案只會在這些地方編譯失敗。
 - 只能從圖上判斷的規則（例如生命週期用到的 latest 要接到有初值的來源）不歸 spec 管，仍由 `fw check` 負責。
 
 ## 版本

@@ -903,3 +903,21 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
     - 故意改壞 3 處，`spec_doc` 都失敗：schema 多一個鍵、英文頁少一列、中文頁多一個 schema 沒有的鍵。
     - 第一次跑時，後兩處報出的是第一處的 `latch`：`spec_doc` 只要 0.03 秒，放回的 `spec.cpp` 和改壞時編出的目的檔落在同一秒，而 tar 只保留到秒，ninja 就沒有重新編譯，跑到的是改壞的 fw。驗證資料夾的 `build_fw.sh` 改用 `tar --format=posix`，保留到 ns，再跑一次，三處各自失敗。之前各步的測試都要幾秒以上，不受影響。
     - `docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 184/184（多了 `spec_doc`），editor unit 165，viewer unit 29（第一次就通過）。
+- 2026-12-01，1.9 的補正：`fw types` 沒列出的 `.msg` 也給 warning。
+  - **起因**：1.9 的報告說「fw types 沒列出、形狀是 `.msg` 的型別 ID，warning 卻說寫成 `TODO_`」，使用者說修一下。動手前查證，發現那個判斷是錯的：那個 warning 只在 fw 真的寫出 `TODO_` 時出現，訊息正確。真正的缺口相反：
+    - block 的埠或 type 的欄位用了 `fw types` 沒列出的 `.msg` ID（例如拼錯的 `sensor_msgs/msg/Imuu`）時，check **完全沒有 warning**；
+    - fw 照它的 C++ 名稱與 `#include` 寫，建置時才在 include 那裡失敗；
+    - msg 自己的欄位從 1.6d 起就會給這個 warning。BE12 說不認得的型別要給 warning，所以補上。
+  - **改了什麼**：
+    - `scaffold.cpp` 新增 `unlisted_message`：`.msg` 形狀、不在 `fw types` 列出的 ID 裡，而且不是專案自己在 `msg/` 裡的訊息（rosidl 會建置它）。
+    - 埠的 warning（`type_warnings`）與 type 欄位的 warning（`scaffold_struct.cpp`）都用它。訊息是「fw types does not list X: it is written as its C++ name, with its #include; the build finds it, or fails」。
+    - `.srv` 不在 `fw types` 裡，fw 無從判斷，這次不處理。
+    - 只有 spec 會給這個 warning，旗標的輸出不變。
+  - **文件**：
+    - 參考頁（中英）、commands.md（中英）照實際行為改寫：`TODO_` 的表只列寫出 `TODO_` 的情況，另一段說明不寫 `TODO_` 的兩種 warning；
+    - spec §3.3 原本寫「check 給 warning，若且唯若寫出的檔有 `TODO_`」，改成「有 `TODO_` 時一定有 warning」，再列出另外兩種。
+  - **驗證**：
+    - `fw_spec` 加上四個情況：沒列出的 `.msg` 在埠上、在 type 的欄位上都給 warning；列出的（`sensor_msgs/msg/Imu`）與專案自己在 `msg/` 的不給。
+    - 故意改壞 2 處都失敗：永遠不給、自己的 `msg/` 也給。
+    - 新舊 fw 對照 103 種旗標用法，0 個不同。
+    - `docker/test_all.sh` 全部通過：ctest 184/184，editor unit 165，viewer unit 29（第一次就通過）。

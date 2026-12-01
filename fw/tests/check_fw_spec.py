@@ -751,6 +751,19 @@ for text, where in ((spec("algorithm", "Idle", inputs=[{"name": "p", "type": T("
     code, out = checked(text, p)
     check(code == 0 and [(w["severity"], w["path"]) for w in out["problems"]] == [("warning", x) for x in where] and
           all("TODO_" in w["message"] for w in out["problems"]), f"every TODO_ fw writes is a warning (BE12): {where} / {out['problems']}")
+# A .msg fw types does not list is a warning too (block editor plan 1.9): fw writes its C++ name and #include, and the
+# build finds it or fails; one fw types lists, and this project's own message in msg/, are not
+for text, where in ((spec("algorithm", "M", inputs=[{"name": "a", "type": T("no_pkg/msg/Such")}]), ["/inputs/0/type"]),
+                    (spec("algorithm", "M", inputs=[{"name": "a", "type": T("sensor_msgs/msg/Imu")}]), []),
+                    (spec("type", "M", fields=[{"name": "a", "type": "no_pkg/msg/Such"}]), ["/fields/0/type"]),
+                    (spec("algorithm", "M", inputs=[{"name": "a", "type": T("proj/msg/Note")}]), [])):
+    (p / "msg").mkdir(exist_ok=True)
+    (p / "msg" / "Note.msg").write_text("string text\n")
+    code, out = checked(text, p)
+    (p / "msg" / "Note.msg").unlink()
+    (p / "msg").rmdir()
+    check(code == 0 and [w["path"] for w in out["problems"]] == where and all("fw types does not list" in w["message"] for w in out["problems"]),
+          f"a .msg fw types does not list: {where} / {out['problems']}")
 
 # ---- The flags and the spec: the same files ----
 pairs = [

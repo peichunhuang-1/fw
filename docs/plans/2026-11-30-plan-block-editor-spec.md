@@ -543,7 +543,7 @@ params、hardware、type、msg 的欄位共用同一種寫法，也就是 manife
 
 - `severity` 有三種：`error`、`warning`、`note`。BE12 的「型別不認得」屬於 `warning`。
   - 計畫 1.6a 起，fw 叫不出名字的型別 ID、找不到標頭的 `cpp` 都給 `warning`。有 warning 時仍然寫檔，exit 0。
-  - 計畫 1.8c 起，fw 寫出的每個 `TODO_` 都有 warning：function 沒有東西啟動它（`PERIOD(TODO_period)`，路徑 `/period`）、幾個輸入裡沒給角色的（`/inputs/N/role`）、沒給存取的 resource（`/resources/N/access`）、沒給型別的埠（`.../type`）。check 給 warning，若且唯若寫出的檔有 `TODO_`；這樣的 spec 編譯時只會在 `TODO_` 那裡失敗（BE12，差異測試確認）。
+  - 計畫 1.8c 起，fw 寫出的每個 `TODO_` 都有 warning：function 沒有東西啟動它（`PERIOD(TODO_period)`，路徑 `/period`）、幾個輸入裡沒給角色的（`/inputs/N/role`）、沒給存取的 resource（`/resources/N/access`）、沒給型別的埠（`.../type`）。寫出的檔有 `TODO_` 時一定有 warning；這樣的 spec 編譯時只會在 `TODO_` 那裡失敗（BE12，差異測試確認）。不寫 `TODO_` 的 warning 另有兩種：找不到標頭的 `cpp`，以及計畫 1.9 補上的 `fw types` 沒列出的 `.msg` ID（照 C++ 名稱與 `#include` 寫，套件裡沒有它時建置失敗；專案自己在 `msg/` 裡的不算）。
   - `problems` 先列第一個 error（若有），再列各個 warning；沒有 `--json` 時，warning 印在 stderr。
 - `signatures` 是 fw 寫出的每個函式與成員函式，與寫進檔案的文字相同。
 - `matrix` 是每個 handler 對每個埠「可以勾的格」。編輯器照它畫，自己不判斷（BE6）。

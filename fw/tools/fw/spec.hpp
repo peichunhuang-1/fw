@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <set>
 
 #include "cli.hpp"
 
@@ -242,6 +243,10 @@ std::string zero_value(const StructField& f);
 std::string fmt(const char* format, ...) __attribute__((format(printf, 1, 2)));
 
 // scaffold.cpp: a block's checks and file. write: false only checks, for fw spec check.
+// A .msg type ID fw types does not list: fw writes its C++ name and #include all the same, and only the build finds
+// out whether its package has it (a misspelled name, a package not built). This project's own message in msg/ is
+// not one: rosidl builds it (block editor plan 1.9)
+bool unlisted_message(const std::string& id, const std::set<std::string>& listed, const std::string& root);
 std::string chrono_period(const std::string& v);
 int scaffold_block(BlockRequest& r, bool write, SpecResult& out);
 

@@ -450,9 +450,9 @@ Lists the keys each kind can have; `--json` prints the JSON Schema (draft 2020-1
 | `/period` | a function nothing starts: `PERIOD(TODO_period)` |
 | `/inputs/N/role` | an input given no role among several: `TODO_trigger_or_latest` |
 | `/resources/N/access` | a resource given no access: `TODO_read_or_write` |
-| `.../type` | a port given no type: `TODO_type`; a type ID `fw types` does not list: `TODO_` and the ID, or, for a `.msg`'s ID, its C++ name, which the build finds or not |
+| `.../type` | a port given no type: `TODO_type`; a type ID fw cannot name: `TODO_` and the ID |
 
-  A type given as `cpp` whose header fw cannot find is a warning too: it is written as it is, with no `#include`. Warnings do not stop the file from being written, and the exit code is 0; the file fails to build only at those places.
+  Two more warnings write no `TODO_`: a type given as `cpp` whose header fw cannot find, written as it is with no `#include`; and a `.msg` ID `fw types` does not list (a misspelled name, for example), written as its C++ name with its `#include`, which fails to build when the package has no such message. A message of the project's own in `msg/` is not one: rosidl builds it. Warnings do not stop the file from being written, and the exit code is 0; the file fails to build only at those places.
 - Rules only a graph can decide (such as a latest input a lifecycle callback uses being connected to a source with a first value) are not the spec's; `fw check` has them.
 
 ## Versions
