@@ -43,6 +43,7 @@ import {
   InputPinIcon,
   OutputPinIcon,
   SchemaFieldControl,
+  SearchableSelect,
 } from "./spec_widgets";
 
 interface VsCodeApi {
@@ -74,6 +75,7 @@ async function runSpecProbe(probe: SpecProbe): Promise<unknown> {
     case "attrs":
       return Array.from(all, (e) => e.getAttribute(probe.name));
     case "value":
+      if (first?.hasAttribute("data-searchable-select")) return first.getAttribute("data-value") ?? "";
       return first && "value" in first ? (first as HTMLInputElement).value : null;
     case "checked":
       return first && "checked" in first ? (first as HTMLInputElement).checked : null;
@@ -94,8 +96,12 @@ async function runSpecProbe(probe: SpecProbe): Promise<unknown> {
       return true;
     }
     case "select": {
-      const sel = first as HTMLSelectElement | undefined;
-      if (!sel) return false;
+      if (!first) return false;
+      if (first.hasAttribute("data-searchable-select")) {
+        first.dispatchEvent(new CustomEvent("fw-probe-select", { detail: { value: probe.value } }));
+        return true;
+      }
+      const sel = first as HTMLSelectElement;
       const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
       if (!setter) return false;
       setter.call(sel, probe.value);
@@ -1015,12 +1021,27 @@ function App() {
       <div className="se-topbar">
         <div className="se-top-group">
           <span className="se-top-label">Kind</span>
-          <select
-            className="se-select"
-            data-testid="kind-select"
+          <SearchableSelect
+            testId="kind-select"
             value={kind}
-            onChange={(e) => {
-              const nextKind = e.target.value as SpecKind;
+            includeEmptyOption={false}
+            searchPlaceholder="Search kinds…"
+            minMenuWidth={200}
+            groups={
+              activeMode === "symbol"
+                ? BLOCK_KIND_GROUPS.map((g) => ({
+                    label: g.label,
+                    options: g.kinds.map((k) => ({ value: k, label: k })),
+                  }))
+                : undefined
+            }
+            options={
+              activeMode === "type"
+                ? TYPE_EDITOR_KINDS.map((k) => ({ value: k, label: k }))
+                : undefined
+            }
+            onChange={(nextVal) => {
+              const nextKind = nextVal as SpecKind;
               setActiveSelection({ kind: "block" });
               if (!inSubView) {
                 setCreated(null);
@@ -1028,25 +1049,7 @@ function App() {
               }
               updateActiveSpec((prev) => switchSpecKind(prev, nextKind, schema, packageName));
             }}
-          >
-            {activeMode === "symbol" ? (
-              BLOCK_KIND_GROUPS.map((g) => (
-                <optgroup key={g.label} label={g.label}>
-                  {g.kinds.map((k) => (
-                    <option key={k} value={k}>
-                      {k}
-                    </option>
-                  ))}
-                </optgroup>
-              ))
-            ) : (
-              TYPE_EDITOR_KINDS.map((k) => (
-                <option key={k} value={k}>
-                  {k}
-                </option>
-              ))
-            )}
-          </select>
+          />
         </div>
 
         <div className="se-top-group">

@@ -49,6 +49,7 @@ export interface OpenSpecOptions {
 }
 
 const PROBE_TIMEOUT_MS = 10_000;
+const INIT_TYPES_WAIT_MS = 250;
 
 export class SpecEditorSession {
   readonly panel: vscode.WebviewPanel;
@@ -56,6 +57,7 @@ export class SpecEditorSession {
   private disposed = false;
   private ready = false;
   private schema: SpecSchema | null = null;
+  private initAc: AbortController | undefined;
   private checking: AbortController | undefined;
   private probes = new Map<number, (value: unknown) => void>();
   private nextProbe = 1;
@@ -113,6 +115,7 @@ export class SpecEditorSession {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.initAc?.abort();
     this.checking?.abort();
     for (const resolve of this.probes.values()) resolve(null);
     this.probes.clear();
@@ -208,17 +211,45 @@ export class SpecEditorSession {
   }
 
   private async initializeWebview(): Promise<void> {
-    const { env } = await this.resolveEnv();
+    this.initAc?.abort();
     const ac = new AbortController();
-    const schemaRes = await this.editor.specClient.schema(this.options.root, env, ac.signal);
+    this.initAc = ac;
+    const { env } = await this.resolveEnv();
+    if (this.disposed || ac.signal.aborted) return;
+
+    const unsaved = this.unsavedFiles();
+    const cachedTypes = Object.keys(unsaved).length === 0 ? this.editor.specClient.cachedTypes(this.options.root, env) : null;
+    const schemaPromise = this.editor.specClient.schema(this.options.root, env, ac.signal);
+    const typesPromise = this.editor.specClient.types(this.options.root, env, unsaved, ac.signal);
+
+    const schemaRes = await schemaPromise;
+    if (this.disposed || ac.signal.aborted) return;
     if (!schemaRes.ok) {
       this.post({ type: "error", message: schemaRes.error });
       this.ready = true;
       return;
     }
     this.schema = schemaRes.data.schema;
-    const unsaved = this.unsavedFiles();
-    const typesRes = await this.editor.specClient.types(this.options.root, env, unsaved, ac.signal);
+
+    let initialTypes = cachedTypes?.types ?? [];
+    let initialServices = cachedTypes?.services ?? [];
+    let typesResolvedInInit = false;
+
+    if (!cachedTypes) {
+      const raced = await Promise.race([
+        typesPromise.then((res) => ({ kind: "done" as const, res })),
+        new Promise<{ kind: "timeout" }>((resolve) => setTimeout(() => resolve({ kind: "timeout" }), INIT_TYPES_WAIT_MS)),
+      ]);
+      if (this.disposed || ac.signal.aborted) return;
+      if (raced.kind === "done") {
+        typesResolvedInInit = true;
+        if (raced.res.ok) {
+          initialTypes = raced.res.data.types;
+          initialServices = raced.res.data.services;
+        }
+      }
+    }
+
     const pkg = readPackageName(this.options.root);
     const defaultKind: SpecKind = this.options.initialKind ?? (this.options.mode === "symbol" ? "algorithm" : "type");
     const initialSpec = this.options.initialSpec ?? defaultSpecForKind(defaultKind, pkg);
@@ -227,14 +258,21 @@ export class SpecEditorSession {
       mode: this.options.mode,
       schema: this.schema,
       spec: initialSpec,
-      types: typesRes.ok ? typesRes.data.types : [],
-      services: typesRes.ok ? typesRes.data.services : [],
+      types: initialTypes,
+      services: initialServices,
       packageName: pkg,
       newerMinor: schemaRes.data.version.newerMinor,
       robotHardware: this.options.robotHardware,
       canPlaceOnCanvas: this.options.canPlaceOnCanvas,
     });
     this.ready = true;
+
+    if (!typesResolvedInInit) {
+      void typesPromise.then((res) => {
+        if (this.disposed || ac.signal.aborted || !res.ok) return;
+        this.post({ type: "types", types: res.data.types, services: res.data.services });
+      });
+    }
     await this.runCheck(0, initialSpec);
   }
 

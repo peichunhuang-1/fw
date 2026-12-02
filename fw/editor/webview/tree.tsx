@@ -850,29 +850,66 @@ function PaletteEntry({ item }: { item: TreePaletteItem }) {
 }
 
 function Palette({ items }: { items: TreePaletteItem[] }) {
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
   const groups = useMemo(() => {
     const out = new Map<string, Map<string, TreePaletteItem[]>>();
     for (const item of items) {
+      if (q && !item.kind.toLowerCase().includes(q) && !item.section.toLowerCase().includes(q) && !item.group.toLowerCase().includes(q)) {
+        continue;
+      }
       const sections = out.get(item.group) ?? new Map<string, TreePaletteItem[]>();
       out.set(item.group, sections);
       sections.set(item.section, [...(sections.get(item.section) ?? []), item]);
     }
     return [...out];
-  }, [items]);
+  }, [items, q]);
   return (
     <div className="palette" id="palette">
       <button id="new-block" className="tool palette-new" title="Write a new BT algorithm's source file: it shows here once it is built" onClick={() => host.postMessage({ type: "newBlock" })}>New block…</button>
-      {groups.map(([group, sections]) => (
-        <details key={group} open>
-          <summary>{group}</summary>
-          {[...sections].map(([section, list]) => (
-            <div key={section}>
-              <div className="palette-section">{section}</div>
-              {list.map((item) => <PaletteEntry key={item.kind} item={item} />)}
-            </div>
-          ))}
-        </details>
-      ))}
+      <div className="palette-search-wrap">
+        <input
+          type="text"
+          className="palette-search"
+          id="palette-search"
+          aria-label="Search nodes"
+          placeholder="Search nodes…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && query) {
+              setQuery("");
+              e.stopPropagation();
+            }
+          }}
+        />
+        {query && (
+          <button
+            type="button"
+            className="palette-search-clear"
+            aria-label="Clear search"
+            title="Clear search"
+            onClick={() => setQuery("")}
+          >
+            ×
+          </button>
+        )}
+      </div>
+      {groups.length === 0 && q ? (
+        <div className="palette-empty">No matching nodes</div>
+      ) : (
+        groups.map(([group, sections]) => (
+          <details key={group} open>
+            <summary>{group}</summary>
+            {[...sections].map(([section, list]) => (
+              <div key={section}>
+                <div className="palette-section">{section}</div>
+                {list.map((item) => <PaletteEntry key={item.kind} item={item} />)}
+              </div>
+            ))}
+          </details>
+        ))
+      )}
     </div>
   );
 }

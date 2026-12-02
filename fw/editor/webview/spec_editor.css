@@ -806,3 +806,168 @@ html, body, #root {
   flex-direction: column;
   gap: 10px;
 }
+
+/* ---- Searchable Select Combobox ---- */
+.se-combo {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.se-top-group .se-combo {
+  flex: 0 0 auto;
+}
+
+.se-field-row > .se-combo:has(.se-field-type-pick) {
+  flex: 0 0 auto;
+}
+
+.se-combo-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+  color: var(--vscode-dropdown-foreground, var(--vscode-editor-foreground));
+  background: var(--vscode-dropdown-background, var(--vscode-input-background));
+  border: 1px solid var(--vscode-dropdown-border, var(--vscode-input-border, var(--vscode-editorWidget-border)));
+}
+
+.se-combo-trigger:hover {
+  border-color: var(--vscode-focusBorder);
+}
+
+.se-combo-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.se-combo-caret {
+  flex: 0 0 auto;
+  font-size: 10px;
+  opacity: 0.8;
+}
+
+.se-combo-menu {
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  background: var(--vscode-dropdown-listBackground, var(--vscode-editorWidget-background, var(--vscode-editor-background)));
+  color: var(--vscode-dropdown-foreground, var(--vscode-editor-foreground));
+  border: 1px solid var(--vscode-focusBorder, var(--vscode-editorWidget-border));
+  border-radius: 4px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+
+.se-combo-search-wrap {
+  position: relative;
+  padding: 6px;
+  border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-editorWidget-border));
+  flex-shrink: 0;
+}
+
+.se-combo-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 22px 4px 7px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--vscode-input-foreground, var(--vscode-editor-foreground));
+  background: var(--vscode-input-background, var(--vscode-editor-background));
+  border: 1px solid var(--vscode-input-border, var(--vscode-editorWidget-border));
+  border-radius: 3px;
+  outline: none;
+}
+
+.se-combo-search:focus {
+  border-color: var(--vscode-focusBorder);
+}
+
+.se-combo-search-clear {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  background: transparent;
+  color: var(--vscode-descriptionForeground);
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.se-combo-search-clear:hover {
+  color: var(--vscode-editor-foreground);
+}
+
+.se-combo-list {
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 4px 0;
+}
+
+.se-combo-group-label {
+  padding: 5px 10px 2px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--vscode-descriptionForeground);
+}
+
+.se-combo-opt {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--vscode-dropdown-foreground, var(--vscode-editor-foreground));
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.se-combo-opt:hover,
+.se-combo-opt-active {
+  background: var(--vscode-list-hoverBackground);
+  color: var(--vscode-list-hoverForeground, var(--vscode-editor-foreground));
+}
+
+.se-combo-opt-selected {
+  background: var(--vscode-list-activeSelectionBackground, var(--vscode-list-hoverBackground));
+  color: var(--vscode-list-activeSelectionForeground, var(--vscode-editor-foreground));
+  font-weight: 600;
+}
+
+.se-combo-empty {
+  padding: 10px;
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground);
+  font-style: italic;
+  text-align: center;
+}
+
+.se-combo-footer {
+  border-top: 1px solid var(--vscode-panel-border, var(--vscode-editorWidget-border));
+  padding: 4px 0;
+  flex-shrink: 0;
+}
+
+.se-combo-opt-action {
+  color: var(--vscode-textLink-foreground, var(--vscode-editor-foreground));
+}

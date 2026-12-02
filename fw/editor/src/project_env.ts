@@ -48,7 +48,10 @@ export class ProjectEnv {
     const stamp = `${stat.mtimeMs}:${stat.size}`;
     const hit = this.cached.get(script);
     if (hit && hit.stamp === stamp) return hit.result;
-    const result = source(script);
+    const result = source(script).then((res) => {
+      if (!res.env && this.cached.get(script)?.result === result) this.cached.delete(script);
+      return res;
+    });
     this.cached.set(script, { stamp, result });
     return result;
   }

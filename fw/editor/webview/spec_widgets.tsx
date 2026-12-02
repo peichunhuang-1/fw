@@ -1,6 +1,6 @@
 // Reusable schema-driven controls and inline JSX SVG pin glyphs for the Spec Editor (block editor plan 2a.3 / 2a.4).
 // Security: 100% React JSX auto-escaping; zero dangerouslySetInnerHTML / innerHTML; zero alert/confirm/prompt/console.log.
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FIELD_SCALAR_TYPES,
   fieldTypeCandidatesForKind,
@@ -109,6 +109,417 @@ export function FieldShell({
   );
 }
 
+// ---- Searchable Select Combobox (auto-enables search when options exceed threshold, default 10) ----
+
+export interface SearchableSelectOption {
+  value: string;
+  label: string;
+  searchText?: string;
+}
+
+export interface SearchableSelectGroup {
+  label: string;
+  options: readonly SearchableSelectOption[];
+}
+
+export function SearchableSelect({
+  value,
+  onChange,
+  groups,
+  options,
+  emptyLabel,
+  includeEmptyOption = true,
+  footerActions,
+  placeholder,
+  searchPlaceholder = "Search…",
+  searchThreshold = 10,
+  triggerClassName,
+  ariaLabel,
+  testId,
+  minMenuWidth = 220,
+  alignRight = false,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  groups?: readonly SearchableSelectGroup[];
+  options?: readonly SearchableSelectOption[];
+  emptyLabel?: string;
+  includeEmptyOption?: boolean;
+  footerActions?: readonly SearchableSelectOption[];
+  placeholder?: string;
+  searchPlaceholder?: string;
+  searchThreshold?: number;
+  triggerClassName?: string;
+  ariaLabel?: string;
+  testId?: string;
+  minMenuWidth?: number;
+  alignRight?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [activeIdx, setActiveIdx] = useState(-1);
+  const [menuStyle, setMenuStyle] = useState<React.CSSProperties>({});
+
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  const totalOptions = useMemo(() => {
+    let count = options?.length ?? 0;
+    if (groups) {
+      for (const g of groups) count += g.options.length;
+    }
+    return count;
+  }, [groups, options]);
+
+  const showSearch = totalOptions > searchThreshold;
+
+  const selectedLabel = useMemo(() => {
+    if (!value) return placeholder ?? emptyLabel ?? "— select —";
+    if (options) {
+      const hit = options.find((o) => o.value === value);
+      if (hit) return hit.label;
+    }
+    if (groups) {
+      for (const g of groups) {
+        const hit = g.options.find((o) => o.value === value);
+        if (hit) return hit.label;
+      }
+    }
+    if (footerActions) {
+      const hit = footerActions.find((o) => o.value === value);
+      if (hit) return hit.label;
+    }
+    return value;
+  }, [value, options, groups, footerActions, placeholder, emptyLabel]);
+
+  const tokens = useMemo(
+    () =>
+      query
+        .trim()
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(Boolean),
+    [query],
+  );
+
+  const matchesOption = useCallback(
+    (opt: SearchableSelectOption, groupLabel = ""): boolean => {
+      if (tokens.length === 0) return true;
+      const hay = `${opt.label} ${opt.value} ${opt.searchText ?? ""} ${groupLabel}`.toLowerCase();
+      return tokens.every((tok) => hay.includes(tok));
+    },
+    [tokens],
+  );
+
+  const filteredFlat = useMemo(
+    () => (options ?? []).filter((o) => matchesOption(o)),
+    [options, matchesOption],
+  );
+
+  const filteredGroups = useMemo(() => {
+    if (!groups) return [];
+    const out: SearchableSelectGroup[] = [];
+    for (const g of groups) {
+      const opts = g.options.filter((o) => matchesOption(o, g.label));
+      if (opts.length > 0) out.push({ label: g.label, options: opts });
+    }
+    return out;
+  }, [groups, matchesOption]);
+
+  const visibleItems = useMemo(() => {
+    const items: SearchableSelectOption[] = [];
+    if (emptyLabel && includeEmptyOption && tokens.length === 0) {
+      items.push({ value: "", label: emptyLabel });
+    }
+    for (const o of filteredFlat) items.push(o);
+    for (const g of filteredGroups) {
+      for (const o of g.options) items.push(o);
+    }
+    if (footerActions) {
+      for (const a of footerActions) items.push(a);
+    }
+    return items;
+  }, [emptyLabel, includeEmptyOption, tokens.length, filteredFlat, filteredGroups, footerActions]);
+
+  const computePosition = useCallback(() => {
+    const el = triggerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const width = Math.min(vw - 16, Math.max(rect.width, minMenuWidth));
+    let left = alignRight ? rect.right - width : rect.left;
+    if (left + width > vw - 8) left = Math.max(8, vw - width - 8);
+    if (left < 8) left = 8;
+
+    const spaceBelow = vh - rect.bottom - 8;
+    const spaceAbove = rect.top - 8;
+    if (spaceBelow >= 200 || spaceBelow >= spaceAbove) {
+      setMenuStyle({
+        position: "fixed",
+        top: rect.bottom + 2,
+        left,
+        width,
+        maxHeight: Math.min(340, Math.max(120, spaceBelow)),
+      });
+    } else {
+      setMenuStyle({
+        position: "fixed",
+        bottom: vh - rect.top + 2,
+        left,
+        width,
+        maxHeight: Math.min(340, Math.max(120, spaceAbove)),
+      });
+    }
+  }, [minMenuWidth, alignRight]);
+
+  const closeMenu = useCallback(() => {
+    setOpen(false);
+    setQuery("");
+    setActiveIdx(-1);
+  }, []);
+
+  const selectValue = useCallback(
+    (nextVal: string) => {
+      closeMenu();
+      onChangeRef.current(nextVal);
+      triggerRef.current?.focus();
+    },
+    [closeMenu],
+  );
+
+  // Support test probe `action: "select"` via CustomEvent("fw-probe-select")
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ value?: string }>).detail;
+      if (detail && typeof detail.value === "string") {
+        onChangeRef.current(detail.value);
+      }
+    };
+    el.addEventListener("fw-probe-select", handler);
+    return () => el.removeEventListener("fw-probe-select", handler);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    computePosition();
+    if (showSearch) {
+      requestAnimationFrame(() => searchRef.current?.focus());
+    }
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      closeMenu();
+    };
+    const onResize = () => computePosition();
+    window.addEventListener("mousedown", onPointerDown, true);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown, true);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [open, showSearch, computePosition, closeMenu]);
+
+  useEffect(() => {
+    setActiveIdx(tokens.length > 0 && visibleItems.length > 0 ? 0 : -1);
+  }, [tokens.length, visibleItems.length]);
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenu();
+      triggerRef.current?.focus();
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveIdx((prev) => {
+        const next = visibleItems.length === 0 ? -1 : (prev + 1) % visibleItems.length;
+        return next;
+      });
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveIdx((prev) => {
+        if (visibleItems.length === 0) return -1;
+        return prev <= 0 ? visibleItems.length - 1 : prev - 1;
+      });
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const idx = activeIdx >= 0 ? activeIdx : visibleItems.length > 0 ? 0 : -1;
+      if (idx >= 0 && visibleItems[idx]) {
+        selectValue(visibleItems[idx].value);
+      }
+    }
+  };
+
+  let flatCursor = 0;
+
+  return (
+    <div
+      ref={rootRef}
+      className="se-combo"
+      data-testid={testId}
+      data-searchable-select="true"
+      data-value={value}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`se-combo-trigger ${triggerClassName ?? "se-select"}`}
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title={selectedLabel}
+        onClick={() => {
+          if (open) closeMenu();
+          else setOpen(true);
+        }}
+        onKeyDown={(e) => {
+          if (!open && (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            setOpen(true);
+          } else if (open) {
+            handleKeyDown(e);
+          }
+        }}
+      >
+        <span className="se-combo-label">{selectedLabel}</span>
+        <span className="se-combo-caret" aria-hidden="true">▾</span>
+      </button>
+
+      {open && (
+        <div
+          ref={menuRef}
+          className="se-combo-menu"
+          style={menuStyle}
+          role="listbox"
+          onKeyDown={handleKeyDown}
+        >
+          {showSearch && (
+            <div className="se-combo-search-wrap">
+              <input
+                ref={searchRef}
+                type="text"
+                className="se-combo-search"
+                aria-label={searchPlaceholder}
+                placeholder={searchPlaceholder}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="se-combo-search-clear"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setQuery("");
+                    searchRef.current?.focus();
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="se-combo-list">
+            {emptyLabel && includeEmptyOption && tokens.length === 0 && (() => {
+              const idx = flatCursor++;
+              return (
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={value === ""}
+                  className={`se-combo-opt ${value === "" ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
+                  onMouseEnter={() => setActiveIdx(idx)}
+                  onClick={() => selectValue("")}
+                >
+                  {emptyLabel}
+                </button>
+              );
+            })()}
+
+            {filteredFlat.map((opt) => {
+              const idx = flatCursor++;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="option"
+                  aria-selected={value === opt.value}
+                  className={`se-combo-opt ${value === opt.value ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
+                  onMouseEnter={() => setActiveIdx(idx)}
+                  onClick={() => selectValue(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+
+            {filteredGroups.map((g) => (
+              <div key={g.label} className="se-combo-group">
+                <div className="se-combo-group-label">{g.label}</div>
+                {g.options.map((opt) => {
+                  const idx = flatCursor++;
+                  return (
+                    <button
+                      key={`${g.label}:${opt.value}`}
+                      type="button"
+                      role="option"
+                      aria-selected={value === opt.value}
+                      className={`se-combo-opt ${value === opt.value ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
+                      onMouseEnter={() => setActiveIdx(idx)}
+                      onClick={() => selectValue(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+
+            {filteredFlat.length === 0 && filteredGroups.length === 0 && tokens.length > 0 && (
+              <div className="se-combo-empty">No matching options</div>
+            )}
+          </div>
+
+          {footerActions && footerActions.length > 0 && (
+            <div className="se-combo-footer">
+              {footerActions.map((act) => {
+                const idx = flatCursor++;
+                return (
+                  <button
+                    key={act.value}
+                    type="button"
+                    role="option"
+                    aria-selected={value === act.value}
+                    className={`se-combo-opt se-combo-opt-action ${value === act.value ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
+                    onMouseEnter={() => setActiveIdx(idx)}
+                    onClick={() => selectValue(act.value)}
+                  >
+                    {act.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---- Type / Service Picker (`#/$defs/type`) ----
 
 export function TypeValueEditor({
@@ -172,16 +583,29 @@ export function TypeValueEditor({
 
   const selectValue = customIdMode ? "__custom__" : currentId;
 
+  const selectGroups: SearchableSelectGroup[] = useMemo(
+    () => groups.map(([label, opts]) => ({ label, options: opts })),
+    [groups],
+  );
+  const footerActions: SearchableSelectOption[] = useMemo(() => {
+    const acts: SearchableSelectOption[] = [{ value: "__custom__", label: "Other type ID…" }];
+    if (onNewType) acts.push({ value: "__new__", label: `+ New ${isService ? "service" : "type"}…` });
+    return acts;
+  }, [onNewType, isService]);
+
   return (
     <div className="se-field">
       <div className="se-field-row">
         {!cppMode ? (
-          <select
-            className="se-select"
-            data-testid={testId ? `${testId}-select` : undefined}
+          <SearchableSelect
+            testId={testId ? `${testId}-select` : undefined}
             value={selectValue}
-            onChange={(e) => {
-              const v = e.target.value;
+            groups={selectGroups}
+            emptyLabel={isService ? "— choose service —" : "— choose type —"}
+            searchPlaceholder={isService ? "Search services…" : "Search types…"}
+            footerActions={footerActions}
+            minMenuWidth={280}
+            onChange={(v) => {
               if (v === "__new__") {
                 onNewType?.();
                 return;
@@ -194,20 +618,7 @@ export function TypeValueEditor({
               if (!v) onChange(undefined);
               else onChange({ id: v });
             }}
-          >
-            <option value="">{isService ? "— choose service —" : "— choose type —"}</option>
-            {groups.map(([group, items]) => (
-              <optgroup key={group} label={group}>
-                {items.map((item) => (
-                  <option key={item.value} value={item.value}>
-                    {item.label}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-            <option value="__custom__">Other type ID…</option>
-            {onNewType && <option value="__new__">+ New {isService ? "service" : "type"}…</option>}
-          </select>
+          />
         ) : (
           <input
             type="text"
@@ -575,6 +986,19 @@ export function FieldTypeEditor({
     );
   }
 
+  const pickGroups: SearchableSelectGroup[] = useMemo(() => {
+    const out: SearchableSelectGroup[] = [
+      { label: "Scalars", options: scalarList.map((t) => ({ value: t, label: t })) },
+    ];
+    if (listPresets.length > 0) {
+      out.push({ label: "Lists", options: listPresets.map((t) => ({ value: t, label: t })) });
+    }
+    if (candidates) {
+      out.push({ label: candidates.label, options: candidates.ids.map((id) => ({ value: id, label: id })) });
+    }
+    return out;
+  }, [scalarList, listPresets, candidates]);
+
   return (
     <div className="se-field">
       <div className="se-field-row">
@@ -586,41 +1010,20 @@ export function FieldTypeEditor({
           value={strVal}
           onChange={(e) => onChange(e.target.value)}
         />
-        <select
-          className="se-select se-field-type-pick"
-          aria-label="Quick field type"
+        <SearchableSelect
+          triggerClassName="se-select se-field-type-pick"
+          ariaLabel="Quick field type"
           value=""
-          onChange={(e) => {
-            if (e.target.value) onChange(e.target.value);
+          placeholder="pick…"
+          includeEmptyOption={false}
+          groups={pickGroups}
+          searchPlaceholder="Search field types…"
+          minMenuWidth={240}
+          alignRight
+          onChange={(v) => {
+            if (v) onChange(v);
           }}
-        >
-          <option value="">pick…</option>
-          <optgroup label="Scalars">
-            {scalarList.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </optgroup>
-          {listPresets.length > 0 && (
-            <optgroup label="Lists">
-              {listPresets.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </optgroup>
-          )}
-          {candidates && (
-            <optgroup label={candidates.label}>
-              {candidates.ids.map((id) => (
-                <option key={id} value={id}>
-                  {id}
-                </option>
-              ))}
-            </optgroup>
-          )}
-        </select>
+        />
         {allowCppToggle && (
           <button
             type="button"
@@ -703,6 +1106,12 @@ export function FieldValueEditor({
 
 // ---- Unit Selector (FW_HARDWARE / FW_PARAMS `unit`) ----
 
+const UNIT_OPTIONS: readonly SearchableSelectOption[] = FW_UNITS.map((u) => ({
+  value: u.name,
+  label: `${u.name} (${u.dimension})`,
+  searchText: u.dimension,
+}));
+
 export function UnitSelect({
   value,
   onChange,
@@ -713,19 +1122,16 @@ export function UnitSelect({
   testId?: string;
 }) {
   return (
-    <select
-      className="se-select se-input-mono"
-      data-testid={testId}
+    <SearchableSelect
+      triggerClassName="se-select se-input-mono"
+      testId={testId}
       value={value}
-      onChange={(e) => onChange(e.target.value || undefined)}
-    >
-      <option value="">— none —</option>
-      {FW_UNITS.map((u) => (
-        <option key={u.name} value={u.name}>
-          {u.name} ({u.dimension})
-        </option>
-      ))}
-    </select>
+      options={UNIT_OPTIONS}
+      emptyLabel="— none —"
+      searchPlaceholder="Search units…"
+      minMenuWidth={180}
+      onChange={(v) => onChange(v || undefined)}
+    />
   );
 }
 
@@ -773,6 +1179,21 @@ export function SchemaFieldControl({
   }
 
   if (field.widget === "enum" && field.enumValues) {
+    if (field.enumValues.length > 10) {
+      return (
+        <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
+          <SearchableSelect
+            testId={testId}
+            value={typeof value === "string" ? value : ""}
+            options={field.enumValues.map((opt) => ({ value: opt, label: opt }))}
+            emptyLabel={!field.required ? "— default —" : undefined}
+            includeEmptyOption={!field.required}
+            searchPlaceholder={`Search ${label}…`}
+            onChange={(v) => onChange(v || undefined)}
+          />
+        </FieldShell>
+      );
+    }
     return (
       <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
         <select

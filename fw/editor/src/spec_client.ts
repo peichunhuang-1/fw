@@ -202,15 +202,35 @@ function validateUnsaved(root: string, files?: Record<string, string>): Outcome<
 
 export class SpecClient {
   private schemaCache = new Map<string, Promise<Outcome<SchemaData>>>();
+  private typesCache = new Map<string, SpecTypesResult>();
+  private typesInFlight = new Map<string, Promise<Outcome<SpecTypesResult>>>();
 
   constructor(private runner: FwRunner = runFw) {}
 
   clearCache(): void {
     this.schemaCache.clear();
+    this.typesCache.clear();
+    this.typesInFlight.clear();
+  }
+
+  private cacheKey(root: string, env: NodeJS.ProcessEnv): string {
+    return `${env.PATH ?? ""}\0${root}`;
+  }
+
+  cachedTypes(root: string, env: NodeJS.ProcessEnv): SpecTypesResult | null {
+    return this.typesCache.get(this.cacheKey(root, env)) ?? null;
+  }
+
+  warm(root: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): void {
+    void this.schema(root, env, signal);
+    const key = this.cacheKey(root, env);
+    if (!this.typesCache.has(key) && !this.typesInFlight.has(key)) {
+      void this.types(root, env, undefined, signal ?? new AbortController().signal);
+    }
   }
 
   schema(root: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<Outcome<SchemaData>> {
-    const key = `${env.PATH ?? ""}\0${root}`;
+    const key = this.cacheKey(root, env);
     const hit = this.schemaCache.get(key);
     if (hit) return hit;
     const p = this.loadSchema(root, env, signal ?? new AbortController().signal).then((res) => {
@@ -315,12 +335,31 @@ export class SpecClient {
     const validated = validateUnsaved(root, unsavedFiles);
     if (!validated.ok) return validated;
     const hasFiles = Object.keys(validated.data).length > 0;
-    const args = ["types", "--json", ...(hasFiles ? ["--stdin-files"] : []), "--root", root];
-    const stdin = hasFiles ? JSON.stringify({ files: validated.data }) : "";
-    const run = await this.runner(args, { cwd: root, env, signal, stdin });
-    const bad = fwRunProblem(args, run);
-    if (bad) return { ok: false, error: bad };
-    if (run.kind !== "ended") return { ok: false, error: "fw types did not finish" };
-    return parseTypesOutput(run.stdout);
+    const key = this.cacheKey(root, env);
+    if (!hasFiles) {
+      const inflight = this.typesInFlight.get(key);
+      if (inflight) return inflight;
+    }
+    const runFetch = async (): Promise<Outcome<SpecTypesResult>> => {
+      const args = ["types", "--json", ...(hasFiles ? ["--stdin-files"] : []), "--root", root];
+      const stdin = hasFiles ? JSON.stringify({ files: validated.data }) : "";
+      const run = await this.runner(args, { cwd: root, env, signal, stdin });
+      const bad = fwRunProblem(args, run);
+      if (bad) return { ok: false, error: bad };
+      if (run.kind !== "ended") return { ok: false, error: "fw types did not finish" };
+      const parsed = parseTypesOutput(run.stdout);
+      if (parsed.ok && !hasFiles) {
+        this.typesCache.set(key, parsed.data);
+      }
+      return parsed;
+    };
+    const p = runFetch();
+    if (!hasFiles) {
+      this.typesInFlight.set(key, p);
+      void p.finally(() => {
+        if (this.typesInFlight.get(key) === p) this.typesInFlight.delete(key);
+      });
+    }
+    return p;
   }
 }

@@ -638,3 +638,36 @@ test("fieldTypeCandidatesForKind excludes fw/* and ROS message types for params 
     ids: ["fw/Float64MultiArray", "std_msgs/msg/Float64MultiArray", "my_pkg/Pose", "my_pkg/Mode", "PidGains"],
   });
 });
+
+test("SpecClient caches types results and deduplicates concurrent clean types fetches", async () => {
+  let calls = 0;
+  const client = new SpecClient(async (args) => {
+    calls++;
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(args[0], "types");
+    return {
+      kind: "ended",
+      code: 0,
+      signal: null,
+      stdout: JSON.stringify({
+        fw_types: 1,
+        types: [{ id: "fw/float64", source: "fw", wire: null, enum: null }],
+        services: [],
+        errors: [],
+      }),
+      stderr: "",
+    };
+  });
+  const env = { PATH: "/usr/bin" };
+  assert.equal(client.cachedTypes("/ws/pkg", env), null);
+  const [a, b] = await Promise.all([
+    client.types("/ws/pkg", env, undefined, new AbortController().signal),
+    client.types("/ws/pkg", env, undefined, new AbortController().signal),
+  ]);
+  assert.equal(calls, 1);
+  assert.equal(a.ok, true);
+  assert.equal(b.ok, true);
+  assert.equal(client.cachedTypes("/ws/pkg", env)?.types.length, 1);
+  client.clearCache();
+  assert.equal(client.cachedTypes("/ws/pkg", env), null);
+});

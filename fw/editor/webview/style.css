@@ -72,7 +72,39 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
   font-family: var(--vscode-font-family);
   font-size: 12px;
 }
-.palette-new { width: 100%; margin-bottom: 4px; }
+.palette-new { width: 100%; margin-bottom: 6px; }
+.palette-search-wrap { position: relative; margin-bottom: 6px; }
+.palette-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 3px 22px 3px 6px;
+  font: inherit;
+  color: var(--vscode-input-foreground, var(--vscode-foreground));
+  background: var(--vscode-input-background, var(--vscode-editor-background));
+  border: 1px solid var(--vscode-input-border, var(--vscode-editorWidget-border));
+  border-radius: 3px;
+  outline: none;
+}
+.palette-search:focus { border-color: var(--vscode-focusBorder); }
+.palette-search-clear {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  background: transparent;
+  color: var(--vscode-descriptionForeground);
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 13px;
+  line-height: 1;
+}
+.palette-search-clear:hover { color: var(--vscode-foreground); }
+.palette-empty {
+  padding: 8px 4px;
+  color: var(--vscode-descriptionForeground);
+  font-style: italic;
+}
 .palette summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
 .palette-section { margin-top: 4px; color: var(--vscode-descriptionForeground); }
 .palette-item {

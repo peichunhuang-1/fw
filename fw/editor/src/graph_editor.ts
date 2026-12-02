@@ -1706,6 +1706,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const script = this.editor.setupScript(this.doc.uri);
     const env = script === null ? null : await this.editor.env.get(script);
     if (loading.signal.aborted) return;
+    if (env?.env) this.editor.specClient.warm(projectRoot(this.doc.uri.fsPath), env.env, loading.signal);
     // With no environment the check's banner already says why
     const outcome = env?.env ? await runManifest(path.dirname(this.doc.uri.fsPath), env.env, loading.signal) : null;
     if (loading.signal.aborted) return;
