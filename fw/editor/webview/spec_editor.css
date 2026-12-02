@@ -432,11 +432,16 @@ html, body, #root {
   border-radius: 4px;
   border: 1px solid var(--vscode-editorWidget-border);
   background: var(--vscode-editor-background);
+  color: var(--vscode-editor-foreground);
   font-family: var(--vscode-editor-font-family);
   font-size: 11px;
   cursor: pointer;
 }
-.se-periph-chip:hover { background: var(--vscode-list-hoverBackground); }
+.se-periph-chip:hover:not(:disabled) { background: var(--vscode-list-hoverBackground); }
+.se-periph-chip:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
 .se-periph-chip.selected {
   background: var(--vscode-list-activeSelectionBackground);
   color: var(--vscode-list-activeSelectionForeground);
