@@ -22,6 +22,7 @@ html, body, #root {
 
 /* ---- Banners ---- */
 .se-banner {
+  flex-shrink: 0;
   padding: 6px 12px;
   font-size: 12px;
   display: flex;
@@ -54,6 +55,7 @@ html, body, #root {
 
 /* ---- Top Bar ---- */
 .se-topbar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -238,6 +240,9 @@ html, body, #root {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+.se-stage > * {
+  flex-shrink: 0;
 }
 
 /* ---- KiCad-style Symbol Box ---- */
@@ -559,11 +564,15 @@ html, body, #root {
 }
 .se-props-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.se-props-body > * {
+  flex-shrink: 0;
 }
 .se-field {
   display: flex;
@@ -736,6 +745,7 @@ html, body, #root {
 
 /* ---- Type Editor tables & sub-view bar (2a.4) ---- */
 .se-subview-bar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 10px;
