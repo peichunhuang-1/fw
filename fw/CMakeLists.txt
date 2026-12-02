@@ -132,6 +132,7 @@ add_executable(fw
   tools/fw/scaffold_adapter.cpp
   tools/fw/spec.cpp
   tools/fw/spec_show.cpp
+  tools/fw/spec_apply.cpp
   tools/fw/types.cpp
   tools/fw/bt.cpp
   tools/fw/data.cpp
@@ -781,6 +782,11 @@ if(BUILD_TESTING)
                 ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_diff_scratch ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CXX_COMPILER}
                 ${CMAKE_CURRENT_SOURCE_DIR}/include)
       set_tests_properties(fw_spec_diff PROPERTIES TIMEOUT 600)
+
+      add_test(NAME fw_spec_apply
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_apply.py $<TARGET_FILE:fw>
+                ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_apply_scratch ${CMAKE_CURRENT_SOURCE_DIR})
+      set_tests_properties(fw_spec_apply PROPERTIES TIMEOUT 300)
       add_test(NAME rules
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rules.py $<TARGET_FILE:fw>
                 ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/rules_scratch ${CMAKE_CURRENT_SOURCE_DIR})

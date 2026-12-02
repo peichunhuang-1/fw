@@ -1363,16 +1363,20 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
                 if (in_process.count(p.type) || p.type == "fw/File")
                     return fail(p.path + "/type", "", fmt("%s has no .msg form (fw types: in-process); a ROS topic carries a .msg, or a type registered with one (§4.5)",
                                                           p.type.c_str()));
-    const fs::path rel = (plugin ? fs::path("filesystem") / "plugins" : fs::path(driver || kind == "mcap_driver" ? "drivers" : device ? "devices" : "algorithms")) /
-                         name / (name + ".cpp");
+    const fs::path rel = r.edit_mode && !r.edit_file.empty()
+                             ? fs::path(r.edit_file)
+                             : (plugin ? fs::path("filesystem") / "plugins" : fs::path(driver || kind == "mcap_driver" ? "drivers" : device ? "devices" : "algorithms")) /
+                                   name / (name + ".cpp");
     const fs::path file = fs::path(root) / rel;
     out.file = rel.generic_string();
-    if (!r.file.empty() && r.file != out.file)
-        return fail("/file", "", fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
-    std::error_code ec;
-    if (fs::exists(file, ec))
-        return fail("/name", fmt("%s exists; nothing was written", file.string().c_str()),
-                    fmt("%s exists: the project has a block %s already", out.file.c_str(), name.c_str()));
+    if (!r.edit_mode) {
+        if (!r.file.empty() && r.file != out.file)
+            return fail("/file", "", fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
+        std::error_code ec;
+        if (fs::exists(file, ec))
+            return fail("/name", fmt("%s exists; nothing was written", file.string().c_str()),
+                        fmt("%s exists: the project has a block %s already", out.file.c_str(), name.c_str()));
+    }
     std::string text = plugin     ? plugin_scaffold_text(r, types, out)
                        : boundary ? boundary_scaffold_text(r, types, out)
                        : bt       ? bt_scaffold_text(r, types, out)
@@ -1396,6 +1400,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     }
     out.files.push_back({out.file, text});
     if (!write) return 0;
+    std::error_code ec;
     for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw scaffold: %s: warning: %s\n", path.c_str(), message.c_str());
     fs::create_directories(file.parent_path(), ec);
     std::ofstream f(file, std::ios::binary);

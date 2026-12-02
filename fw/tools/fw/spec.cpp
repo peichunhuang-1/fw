@@ -1583,8 +1583,8 @@ SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::s
         v.function = r.function;
         return v;
     }
-    v.ns = pkg;
-    if (r.kind == "type") v.id = pkg + "/" + r.name;
+    v.ns = r.edit_mode ? r.ns : (!r.ns.empty() ? r.ns : pkg);
+    if (r.kind == "type") v.id = !r.id.empty() ? r.id : (pkg + "/" + r.name);
     for (const auto& f : r.fields) {
         ViewField x{f.name, {f.type, f.cpp}, "", f.unit, f.min, f.max, f.desc, f.key, f.group};
         // A parameter's default; a type's member's first value, which fw writes as zero (or {}) when none is given
@@ -1600,7 +1600,7 @@ SpecView struct_view(const StructRequest& r, const SpecResult& out, const std::s
     v.tile = r.tile;
     v.store = r.store;
     if (r.kind == "enum") {
-        v.id = pkg + "/" + r.name;
+        v.id = !r.id.empty() ? r.id : (pkg + "/" + r.name);
         v.values = r.values;
     }
     if (r.kind == "msg") {  // no namespace: a .msg is the package's (1.6d)
@@ -1731,6 +1731,10 @@ std::string spec_json(const SpecView& v) {
 namespace {
 }  // namespace
 
+bool parse_spec_node(const YAML::Node& doc, BlockRequest& block, StructRequest& structure, bool& is_block, SpecResult& out) {
+    return read_spec_node(doc, block, structure, is_block, out);
+}
+
 int scaffold_spec(int argc, char** argv) {
     std::string spec_file, root;
     bool json = false;
@@ -1768,14 +1772,22 @@ int scaffold_spec(int argc, char** argv) {
 
 int spec(int argc, char** argv) {
     const std::string sub = argc > 0 ? argv[0] : "";
-    bool json = false, stdin_files = false;
-    std::string root, target;
+    bool json = false, stdin_files = false, edits_only = false;
+    std::string root, target, edit_target;
+    std::vector<RenamePair> cli_renames;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--json") json = true;
         else if (a == "--root" && i + 1 < argc) root = argv[++i];
-        else if (a == "--stdin-files" && (sub == "show" || sub == "list" || sub == "check")) stdin_files = true;
-        else if (!a.empty() && a[0] != '-' && sub == "show" && target.empty()) target = a;
+        else if (a == "--stdin-files" && (sub == "show" || sub == "list" || sub == "check" || sub == "apply")) stdin_files = true;
+        else if (a == "--edit" && sub == "check" && i + 1 < argc) edit_target = argv[++i];
+        else if (a == "--edits" && sub == "apply") edits_only = true;
+        else if (a == "--rename" && (sub == "apply" || sub == "check") && i + 1 < argc) {
+            const std::string pair = argv[++i];
+            const auto eq = pair.find('=');
+            if (eq == std::string::npos || eq == 0 || eq + 1 >= pair.size()) return usage();
+            cli_renames.push_back({pair.substr(0, eq), pair.substr(eq + 1)});
+        } else if (!a.empty() && a[0] != '-' && (sub == "show" || sub == "apply") && target.empty()) target = a;
         else return usage();
     }
     if (sub == "schema" && root.empty()) {
@@ -1784,6 +1796,7 @@ int spec(int argc, char** argv) {
     }
     if (sub == "show" && !target.empty()) return spec_show(target, json, stdin_files, root);
     if (sub == "list") return spec_list(json, stdin_files, root);
+    if (sub == "apply" && !target.empty()) return spec_apply(target, json, stdin_files, edits_only, cli_renames, root);
     if (sub != "check") return usage();
     const std::string text(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>{});
     BlockRequest block;
@@ -1791,6 +1804,8 @@ int spec(int argc, char** argv) {
     bool is_block = false;
     SpecResult out;
     bool ok = false;
+    std::map<std::string, std::string> unsaved;
+    std::vector<RenamePair> renames = cli_renames;
     const std::string resolved_root = root.empty() ? project_root_from(fs::current_path()) : project_root_from(root);
     if (stdin_files) {
         YAML::Node env;
@@ -1802,40 +1817,79 @@ int spec(int argc, char** argv) {
             parsed = false;
         }
         if (parsed) {
-            std::map<std::string, std::string> unsaved;
             std::string why;
             if (!env.IsMap() || !env["spec"] || !env["files"]) {
                 out.problem = "--stdin-files reads {\"spec\": {...}, \"files\": {<path>: <text>}}";
             } else if (!read_files_map(env["files"], resolved_root, unsaved, why)) {
                 out.problem = "--stdin-files: " + why;
             } else {
-                block.unsaved_files = structure.unsaved_files = std::move(unsaved);
+                if (env["renames"] && env["renames"].IsSequence()) {
+                    for (const auto& rn : env["renames"]) {
+                        if (rn.IsMap() && rn["from"] && rn["to"])
+                            renames.push_back({rn["from"].as<std::string>(), rn["to"].as<std::string>()});
+                    }
+                }
+                block.unsaved_files = structure.unsaved_files = unsaved;
                 ok = read_spec_node(env["spec"], block, structure, is_block, out);
             }
         }
     } else {
         ok = read_spec(text, block, structure, is_block, out);
     }
+
+    const bool has_edit = !edit_target.empty();
+    Shown old_shown;
+    EditPlan edit_plan;
+    if (has_edit && ok) {
+        std::string rel_file, file_text, why;
+        if (!load_edit_target(resolved_root, edit_target, unsaved, old_shown, rel_file, file_text, why)) {
+            ok = false;
+            out.path = "/file";
+            out.problem = why;
+            edit_plan.level = "refused";
+        } else {
+            block.edit_mode = structure.edit_mode = true;
+            block.edit_file = structure.edit_file = rel_file;
+        }
+    }
     if (ok) {
         block.root = structure.root = root;
         ok = (is_block ? scaffold_block(block, false, out) : scaffold_struct_request(structure, false, out)) == 0;
     }
+    const std::string pkg = package_name(resolved_root);
+    if (has_edit && ok) {
+        const SpecView new_view = is_block ? block_view(block, out) : struct_view(structure, out, pkg);
+        bool is_noop = false;
+        classify_edit(old_shown, new_view, renames, edit_plan, is_noop);
+        if (edit_plan.level == "refused") ok = false;
+    }
     if (json) {
-        const std::string pkg = package_name(resolved_root);
         // The first error, or what may not build (BE12: warnings, block editor plan 1.6a)
         std::vector<std::string> problems;
-        if (!ok) problems.push_back("{\"severity\":\"error\",\"path\":" + json_string(out.path) + ",\"message\":" + json_string(out.problem) + "}");
-        for (const auto& [path, message] : ok ? out.warnings : decltype(out.warnings){})
+        if (!ok && !out.problem.empty())
+            problems.push_back("{\"severity\":\"error\",\"path\":" + json_string(out.path) + ",\"message\":" + json_string(out.problem) + "}");
+        for (const auto& p : edit_plan.problems)
+            problems.push_back("{\"severity\":" + json_string(p.severity) + ",\"path\":" + json_string(p.path) + ",\"message\":" + json_string(p.message) + "}");
+        for (const auto& [path, message] : (ok || edit_plan.level == "refused") ? out.warnings : decltype(out.warnings){})
             problems.push_back("{\"severity\":\"warning\",\"path\":" + json_string(path) + ",\"message\":" + json_string(message) + "}");
         const bool partial_matrix = !ok && is_block && !block.handlers.empty();
-        std::printf("{\"fw_spec_check\":1,\"problems\":[%s],\"spec\":%s,\"derived\":%s}\n", joined(problems, ",").c_str(),
-                    (!ok && !partial_matrix) ? "null" : spec_json(is_block ? block_view(block, out) : struct_view(structure, out, pkg)).c_str(),
-                    (!ok && !partial_matrix) ? "null" : derived_json(block, is_block, out).c_str());
+        const bool emit_spec = ok || partial_matrix || (has_edit && edit_plan.level == "refused" && out.problem.empty());
+        std::string extra;
+        if (has_edit) {
+            extra = ",\"level\":" + json_string(edit_plan.level) + ",\"todo\":" + todos_json(edit_plan.todo);
+        }
+        std::printf("{\"fw_spec_check\":1,\"problems\":[%s],\"spec\":%s,\"derived\":%s%s}\n", joined(problems, ",").c_str(),
+                    !emit_spec ? "null" : spec_json(is_block ? block_view(block, out) : struct_view(structure, out, pkg)).c_str(),
+                    !emit_spec ? "null" : derived_json(block, is_block, out).c_str(), extra.c_str());
     } else if (ok) {
         for (const auto& [path, message] : out.warnings) std::fprintf(stderr, "fw spec check: %s: warning: %s\n", path.c_str(), message.c_str());
-        std::printf("fw spec check: it writes %s\n", out.file.c_str());
+        if (has_edit) std::printf("fw spec check: %s (%s)\n", out.file.c_str(), edit_plan.level.c_str());
+        else std::printf("fw spec check: it writes %s\n", out.file.c_str());
     } else {
-        std::fprintf(stderr, "fw spec check: %s: %s\n", out.path.empty() ? "/" : out.path.c_str(), out.problem.c_str());
+        if (!out.problem.empty())
+            std::fprintf(stderr, "fw spec check: %s: %s\n", out.path.empty() ? "/" : out.path.c_str(), out.problem.c_str());
+        for (const auto& p : edit_plan.problems)
+            std::fprintf(stderr, "fw spec check: %s: %s\n", p.path.empty() ? "/" : p.path.c_str(), p.message.c_str());
     }
     return ok ? 0 : 1;
 }

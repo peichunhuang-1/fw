@@ -77,10 +77,10 @@ Code code_of(const std::string& raw) {
     return c;
 }
 
-// One argument of a macro, trimmed, and where it starts in the file
+// One argument of a macro, trimmed, and where it starts and ends in the file
 struct Arg {
     std::string text;
-    std::size_t at = 0;
+    std::size_t at = 0, end = 0;
 };
 // The arguments of the call whose '(' is at open, cut at the commas outside parentheses; false when it does not close
 bool args_at(const std::string& s, std::size_t open, std::vector<Arg>& out, std::size_t* close = nullptr) {
@@ -88,7 +88,10 @@ bool args_at(const std::string& s, std::size_t open, std::vector<Arg>& out, std:
     auto push = [&](std::size_t from, std::size_t to) {
         const std::string raw = s.substr(from, to - from);
         const auto first = raw.find_first_not_of(" \t\r\n");
-        out.push_back({trim(raw), from + (first == std::string::npos ? 0 : first)});
+        const auto last = raw.find_last_not_of(" \t\r\n");
+        const std::size_t at = from + (first == std::string::npos ? 0 : first);
+        const std::size_t end = first == std::string::npos ? at : from + last + 1;
+        out.push_back({trim(raw), at, end});
     };
     int depth = 0;
     std::size_t start = open + 1;
@@ -130,7 +133,10 @@ Head head(const Arg& a) {
     std::size_t close = 0;
     if (j < t.size() && t[j] == '(' && args_at(t, j, h.args, &close) && trim(t.substr(close + 1)).empty()) {
         h.call = true;
-        for (auto& x : h.args) x.at += a.at;
+        for (auto& x : h.args) {
+            x.at += a.at;
+            x.end += a.at;
+        }
     } else {
         h.args.clear();
     }
@@ -208,7 +214,7 @@ bool one_of(const std::vector<std::string>& list, const std::string& w) { return
 
 struct Found {
     std::string macro;
-    std::size_t at = 0, open = 0;
+    std::size_t at = 0, open = 0, end = 0;
     std::vector<Arg> args;
     bool closed = false, in_if = false;
 };
@@ -238,6 +244,7 @@ std::vector<Found> registrations(const Code& c, const Lines& l) {
             f.in_if = l.in_if[line];
             std::size_t close = k;
             f.closed = args_at(s, k, f.args, &close);
+            f.end = f.closed ? close + 1 : j;
             out.push_back(std::move(f));
             i = f.closed ? close + 1 : j;
             continue;
@@ -1393,6 +1400,9 @@ Shown show_msg(const std::string& root, const std::string& rel, const std::strin
         v.fields.push_back({name, {starts_with(type, own + "/") ? type.substr(own.size() + 1) : type, ""}, "", "", "", "", "", "", ""});
     }
     s.readable = true;
+    s.reg_span = {0, text.size()};
+    s.spans[""] = s.reg_span;
+    s.view = v;
     s.spec = spec_json(v);
     return s;
 }
@@ -1438,12 +1448,18 @@ std::vector<Shown> show_file(const std::string& root, const std::string& rel, co
                         s.file = rel;
                         std::tie(s.line, s.col) = code.at(f.at);
                         s.kind = "service";
+                        const auto& req_f = is_req ? f : found[mate];
+                        const auto& res_f = is_req ? found[mate] : f;
+                        s.reg_span = {req_f.at, req_f.end};
+                        s.second_reg_span = {res_f.at, res_f.end};
+                        s.spans[""] = s.reg_span;
                         Reading rd{code, types, scope, found, s, {}};
                         s.where.push_back({"", code.at(f.at)});
-                        const bool ok = rd.service(is_req ? f : found[mate], is_req ? found[mate] : f, outer);
+                        const bool ok = rd.service(req_f, res_f, outer);
                         s.readable = ok && s.why.empty();
                         if (s.readable) {
                             rd.v.file = rel;
+                            s.view = rd.v;
                             s.spec = spec_json(rd.v);
                         }
                         out.push_back(std::move(s));
@@ -1455,6 +1471,16 @@ std::vector<Shown> show_file(const std::string& root, const std::string& rel, co
         Shown s;
         s.file = rel;
         std::tie(s.line, s.col) = code.at(f.at);
+        s.reg_span = {f.at, f.end};
+        s.spans[""] = s.reg_span;
+        if (f.closed) {
+            for (std::size_t ci = 1; ci < f.args.size(); ++ci) {
+                const Head ch = head(f.args[ci]);
+                ClauseSpan cs{ch.word, {f.args[ci].at, f.args[ci].end}, {}};
+                for (const auto& ca : ch.args) cs.args.push_back({ca.at, ca.end});
+                s.clauses.push_back(std::move(cs));
+            }
+        }
         s.kind = one_of(kBlockMacros, f.macro) ? "" : f.macro == "FW_PARAMS" ? "params" : f.macro == "FW_HARDWARE" ? "hardware"
                  : f.macro == "FW_ENUM" ? "enum" : f.macro == "FW_REGISTER_FILE_VALIDATOR" ? "file_validator" : "type";
         // Its name, read or not: a block's first argument; a struct's C++ name without its namespace; a validator's string
@@ -1463,6 +1489,7 @@ std::vector<Shown> show_file(const std::string& root, const std::string& rel, co
             const auto at = first.rfind("::");
             s.name = one_of(kBlockMacros, f.macro) ? first : at == std::string::npos ? first : first.substr(at + 2);
             if (f.macro == "FW_REGISTER_FILE_VALIDATOR" && !unquote(first, s.name)) s.name = first;
+            s.spans["/name"] = {f.args[0].at, f.args[0].end};
         }
         Reading rd{code, types, scope, found, s, {}};
         s.where.push_back({"", code.at(f.at)});
@@ -1490,6 +1517,7 @@ std::vector<Shown> show_file(const std::string& root, const std::string& rel, co
         s.readable = ok && s.why.empty();
         if (s.readable) {
             rd.v.file = rel;
+            s.view = rd.v;
             s.spec = spec_json(rd.v);
         }
         out.push_back(std::move(s));

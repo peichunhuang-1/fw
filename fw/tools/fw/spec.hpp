@@ -167,6 +167,8 @@ struct BlockRequest {
     bool handlers_given = false;
     bool call_operator = false;  // a class whose one handler is operator() (spec §1.1): set by scaffold_block
     bool json_out = false;       // fw scaffold --spec --json: silence stdout prose and fill SpecResult::wrote/added/left
+    bool edit_mode = false;      // fw spec check --edit / fw spec apply: allow existing target file and multi-reg files (2b.1)
+    std::string edit_file;       // target relative file path when edit_mode is true
     std::map<std::string, std::string> unsaved_files;  // fw spec check --stdin-files (block editor plan 2a.1)
 };
 
@@ -196,6 +198,8 @@ struct StructRequest {
     std::vector<std::string> values;
     std::vector<MsgConstant> constants;  // a msg's (1.6d)
     bool json_out = false;               // fw scaffold --spec --json
+    bool edit_mode = false;              // fw spec check --edit / fw spec apply: allow existing target file (2b.1)
+    std::string edit_file;               // target relative file path when edit_mode is true
     std::map<std::string, std::string> unsaved_files;  // fw spec check --stdin-files (block editor plan 2a.1)
 };
 
@@ -279,16 +283,29 @@ std::string duration_json(const std::string& chrono);
 int scaffold_spec(int argc, char** argv);
 int spec(int argc, char** argv);
 
-// spec_show.cpp: a spec from the source (fw spec show, fw spec list; block editor plan 1.3). files: the unsaved
+// spec_show.cpp: a spec from the source (fw spec show, fw spec list; block editor plan 1.3 / 2b.1). files: the unsaved
 // text of a file, by its path from the project's root
+struct SourceSpan {
+    std::size_t start = 0, end = 0;  // UTF-8 byte offsets [start, end) into the source file
+};
+struct ClauseSpan {
+    std::string word;
+    SourceSpan span;
+    std::vector<SourceSpan> args;
+};
 struct Shown {
     std::string kind, name, file;
     int line = 0, col = 0;
     bool readable = false;
     int built = -1;    // fw spec list: a block in the project's manifest (1) or not (0); -1: not a block
     std::string spec;  // JSON, when readable
+    SpecView view;     // structured view, when readable (2b.1)
     std::string why;   // why not
     std::vector<std::pair<std::string, std::pair<int, int>>> where;  // a path in the spec, and its line and column
+    SourceSpan reg_span;                                             // whole registration macro (or .msg file) byte span
+    SourceSpan second_reg_span;                                      // second macro span for service (Response)
+    std::vector<ClauseSpan> clauses;                                 // top-level registration clauses in file order
+    std::map<std::string, SourceSpan> spans;                         // JSON pointer -> exact byte span in source
 };
 std::vector<Shown> show_file(const std::string& root, const std::string& rel, const std::string& text,
                              const std::map<std::string, std::string>& unsaved = {});
@@ -297,4 +314,54 @@ std::string shown_json(const Shown& s, bool with_spec);
 // fw spec show <file>[#<name>] and fw spec list: what they print (spec() reads their options)
 int spec_show(const std::string& target, bool json, bool stdin_files, const std::string& root);
 int spec_list(bool json, bool stdin_files, const std::string& root);
+
+// spec_apply.cpp: BE7 edit classification & partial rewrite (block editor plan 2b.1–2b.4)
+struct RenamePair {
+    std::string from, to;
+};
+struct TextPos {
+    int line = 1, col = 1;  // 1-based line, 1-based UTF-8 byte column (D5)
+};
+struct TextEdit {
+    std::string file;
+    TextPos start, end;
+    std::string text;
+};
+struct FileCreate {
+    std::string file, text;
+};
+struct ApplyTodo {
+    std::string file;
+    int line = 0;
+    std::string message;
+};
+struct ApplyProblem {
+    std::string severity = "error";
+    std::string path, message;
+};
+struct EditPlan {
+    std::string level = "auto";  // "auto" | "listed" | "refused"
+    std::vector<TextEdit> edits;
+    std::vector<FileCreate> creates;
+    std::vector<RenamePair> port_renames, field_renames;
+    std::vector<ApplyTodo> todo;
+    std::vector<std::string> unmodified_notes;
+    std::vector<ApplyProblem> problems;
+};
+// Resolve <file>[#<name>] against project root + unsaved files and load its single Shown registration.
+bool load_edit_target(const std::string& root, const std::string& target, const std::map<std::string, std::string>& unsaved,
+                      Shown& out, std::string& rel_file, std::string& file_text, std::string& why);
+// Classify an edit (old_shown -> new_view) under BE7 (auto / listed / refused) and check semantic equality (Oracle 4).
+void classify_edit(const Shown& old_shown, const SpecView& new_view, const std::vector<RenamePair>& renames,
+                   EditPlan& plan, bool& is_noop);
+// Compute edits for fw spec apply (2b.1: Oracle 4 no-op + BE7 Level 3 refusal; 2b.2–2b.4: partial rewrites & renames).
+EditPlan plan_spec_apply(const std::string& root, const Shown& old_shown, const std::string& file_text,
+                         const SpecView& new_view, const std::vector<RenamePair>& renames,
+                         const std::map<std::string, std::string>& unsaved);
+std::string apply_plan_json(const EditPlan& plan);
+std::string todos_json(const std::vector<ApplyTodo>& todos);
+// Shared spec parser helper (spec.cpp -> spec_apply.cpp)
+bool parse_spec_node(const YAML::Node& doc, BlockRequest& block, StructRequest& structure, bool& is_block, SpecResult& out);
+int spec_apply(const std::string& target, bool json, bool stdin_files, bool edits_only,
+               const std::vector<RenamePair>& cli_renames, const std::string& root);
 }  // namespace fw_cli

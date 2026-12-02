@@ -183,13 +183,15 @@ int scaffold_validator(StructRequest& r, bool write, SpecResult& out, Fail&& fai
         return fail("/function", "", fmt("'%s' cannot be a function's name: letters, digits and _, not starting with a digit", r.function.c_str()));
     const std::string root = r.root.empty() ? project_root_from(fs::current_path()) : project_root_from(r.root);
     if (root.empty()) return fail("", "no package.xml in this folder or above; run it in the project or give --root", "");
-    const fs::path rel = fs::path("types") / (stem + "_validator.cpp");
+    const fs::path rel = r.edit_mode && !r.edit_file.empty() ? fs::path(r.edit_file) : fs::path("types") / (stem + "_validator.cpp");
     const fs::path file = fs::path(root) / rel;
-    out.file = rel.string();
-    if (!r.file.empty() && r.file != out.file)
-        return fail("/file", "", fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
+    out.file = rel.generic_string();
     std::error_code ec;
-    if (fs::exists(file, ec)) return fail("/name", "", fmt("%s exists", out.file.c_str()));
+    if (!r.edit_mode) {
+        if (!r.file.empty() && r.file != out.file)
+            return fail("/file", "", fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
+        if (fs::exists(file, ec)) return fail("/name", "", fmt("%s exists", out.file.c_str()));
+    }
     const std::string signature = "std::string " + r.function + "(const std::filesystem::path& file)";
     out.signatures.push_back({r.function, signature});
     const std::string text = "// " + name + ": written by fw scaffold.\n#include <filesystem>\n#include <string>\n\n#include \"fw/fw.hpp\"\n\nnamespace {\n"
@@ -220,12 +222,14 @@ int scaffold_msg(StructRequest& r, bool write, SpecResult& out, Fail&& fail) {
     const std::string root = r.root.empty() ? project_root_from(fs::current_path()) : project_root_from(r.root);
     if (root.empty()) return fail("", "no package.xml in this folder or above; run it in the project or give --root", "");
     const std::string pkg = package_name(root);
-    const fs::path rel = fs::path("msg") / (r.name + ".msg");
+    const fs::path rel = r.edit_mode && !r.edit_file.empty() ? fs::path(r.edit_file) : fs::path("msg") / (r.name + ".msg");
     out.file = rel.generic_string();
-    if (!r.file.empty() && r.file != out.file)
-        return fail("/file", "", fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
     std::error_code ec;
-    if (fs::exists(fs::path(root) / rel, ec)) return fail("/name", "", fmt("%s exists", out.file.c_str()));
+    if (!r.edit_mode) {
+        if (!r.file.empty() && r.file != out.file)
+            return fail("/file", "", fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
+        if (fs::exists(fs::path(root) / rel, ec)) return fail("/name", "", fmt("%s exists", out.file.c_str()));
+    }
     std::vector<std::string> unread, deps;
     std::set<std::string> listed;  // the .msg types fw types knows (their packages are found)
     for (const auto& t : collect_types(root, unread, r.unsaved_files)) listed.insert(t.id);
@@ -313,7 +317,7 @@ int scaffold_service(StructRequest& r, bool write, SpecResult& out, Fail&& fail)
     const std::string pkg = package_name(root);
     if (!is_identifier(pkg))
         return fail("", fmt("the package's name '%s' (package.xml) cannot be the struct's namespace", pkg.c_str()), "");
-    if (!r.ns.empty() && r.ns != pkg)
+    if (!r.edit_mode && !r.ns.empty() && r.ns != pkg)
         return fail("/namespace", "", fmt("fw scaffold writes a struct in the package's namespace, %s; another is not written by this fw yet", pkg.c_str()));
     const std::string cpp = pkg + "::" + name;
     const std::string req_cpp = cpp + "::Request", res_cpp = cpp + "::Response";
@@ -324,19 +328,21 @@ int scaffold_service(StructRequest& r, bool write, SpecResult& out, Fail&& fail)
     std::set<std::string> listed;
     for (const auto& t : collect_types(root, unread, r.unsaved_files)) {
         listed.insert(t.id);
-        if (t.id == req_id || t.id == res_id || t.id == outer_id || t.cpp == req_cpp || t.cpp == res_cpp || t.cpp == cpp)
+        if (!r.edit_mode && (t.id == req_id || t.id == res_id || t.id == outer_id || t.cpp == req_cpp || t.cpp == res_cpp || t.cpp == cpp))
             return fail("/name", fmt("there is a %s already%s; nothing was written", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()),
                         fmt("there is a %s already%s", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()));
         if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) types.own[t.id] = {t.cpp, t.header};
     }
-    const fs::path rel = fs::path("types") / (message_header(name) + ".hpp");
+    const fs::path rel = r.edit_mode && !r.edit_file.empty() ? fs::path(r.edit_file) : fs::path("types") / (message_header(name) + ".hpp");
     const fs::path file = fs::path(root) / rel;
     out.file = rel.generic_string();
-    if (!r.file.empty() && r.file != out.file)
-        return fail("/file", "", fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
     std::error_code ec;
-    if (fs::exists(file, ec))
-        return fail("/name", fmt("%s exists; nothing was written", file.string().c_str()), fmt("%s exists", out.file.c_str()));
+    if (!r.edit_mode) {
+        if (!r.file.empty() && r.file != out.file)
+            return fail("/file", "", fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
+        if (fs::exists(file, ec))
+            return fail("/name", fmt("%s exists; nothing was written", file.string().c_str()), fmt("%s exists", out.file.c_str()));
+    }
     auto resolve_decls = [&](std::vector<StructField>& list) {
         std::vector<std::string> decls;
         for (auto& f : list) {
@@ -449,10 +455,12 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     if (!is_identifier(pkg))
         return fail("", fmt("the package's name '%s' (package.xml) cannot be the struct's namespace", pkg.c_str()), "");
     const std::string cpp = pkg + "::" + name, id = params || hardware ? cpp : pkg + "/" + name;  // FW_PARAMS, FW_HARDWARE: its C++ name
-    if (!r.ns.empty() && r.ns != pkg)
-        return fail("/namespace", "", fmt("fw scaffold writes a struct in the package's namespace, %s; another is not written by this fw yet", pkg.c_str()));
-    if (!r.id.empty() && r.id != id)
-        return fail("/id", "", fmt("a type of this package has the ID %s; another is not written by this fw yet", id.c_str()));
+    if (!r.edit_mode) {
+        if (!r.ns.empty() && r.ns != pkg)
+            return fail("/namespace", "", fmt("fw scaffold writes a struct in the package's namespace, %s; another is not written by this fw yet", pkg.c_str()));
+        if (!r.id.empty() && r.id != id)
+            return fail("/id", "", fmt("a type of this package has the ID %s; another is not written by this fw yet", id.c_str()));
+    }
     // A type's VIEW, FW_COW_TYPE, FW_TILE_* (block editor plan 1.6c; type_id.hpp, tiled_map.hpp)
     std::string view_msg_cpp;
     if (!r.view_msg.empty()) {
@@ -461,13 +469,17 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         const auto a = r.view_msg.find('/'), b = r.view_msg.rfind('/');
         if (a == std::string::npos || b == a || r.view_msg.substr(a + 1, b - a - 1) != "msg")
             return fail(r.view_path + "/msg/id", "", fmt("%s is not a .msg type, <package>/msg/<Name>: VIEW records a .msg (§4.5)", r.view_msg.c_str()));
-        std::string fn = r.view_fn;
-        if (fn.rfind(pkg + "::", 0) == 0) fn = fn.substr(pkg.size() + 2);
-        if (!is_identifier(fn))
-            return fail(r.view_path + "/fn", "", fn.find("::") != std::string::npos
-                                                     ? fmt("fw writes the view's function in the type's namespace, %s: give fn or %s::fn", pkg.c_str(), pkg.c_str())
-                                                     : fmt("'%s' cannot be a function's name: letters, digits and _, not starting with a digit", fn.c_str()));
-        r.view_fn = pkg + "::" + fn;
+        if (!r.edit_mode) {
+            std::string fn = r.view_fn;
+            if (fn.rfind(pkg + "::", 0) == 0) fn = fn.substr(pkg.size() + 2);
+            if (!is_identifier(fn))
+                return fail(r.view_path + "/fn", "", fn.find("::") != std::string::npos
+                                                         ? fmt("fw writes the view's function in the type's namespace, %s: give fn or %s::fn", pkg.c_str(), pkg.c_str())
+                                                         : fmt("'%s' cannot be a function's name: letters, digits and _, not starting with a digit", fn.c_str()));
+            r.view_fn = pkg + "::" + fn;
+        } else if (r.view_fn.empty()) {
+            return fail(r.view_path + "/fn", "", "view function name is empty");
+        }
     }
     if (r.cow) {
         if (fields.empty()) return fail("/cow", "", "FW_COW_TYPE lists every member, in order: give its fields (§4.4)");
@@ -486,25 +498,27 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
     std::set<std::string> listed;  // every ID fw types lists
     for (const auto& t : collect_types(root, unread, r.unsaved_files)) {
         listed.insert(t.id);
-        if (t.id == id || t.cpp == cpp)
+        if (!r.edit_mode && (t.id == id || t.cpp == cpp))
             return fail("/name", fmt("there is a %s already%s; nothing was written", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()),
                         fmt("there is a %s already%s", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()));
         if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) types.own[t.id] = {t.cpp, t.header};
     }
-    const fs::path rel = fs::path(params || hardware ? "params" : "types") / (message_header(name) + ".hpp");
+    const fs::path rel = r.edit_mode && !r.edit_file.empty() ? fs::path(r.edit_file) : fs::path(params || hardware ? "params" : "types") / (message_header(name) + ".hpp");
     const fs::path file = fs::path(root) / rel;
     out.file = rel.generic_string();
-    if (!r.file.empty() && r.file != out.file)
-        return fail("/file", "", fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
     std::error_code ec;
-    if (fs::exists(file, ec))
-        return fail("/name", fmt("%s exists; nothing was written", file.string().c_str()), fmt("%s exists", out.file.c_str()));
+    if (!r.edit_mode) {
+        if (!r.file.empty() && r.file != out.file)
+            return fail("/file", "", fmt("fw writes it at %s; another place is not written by this fw yet", out.file.c_str()));
+        if (fs::exists(file, ec))
+            return fail("/name", fmt("%s exists; nothing was written", file.string().c_str()), fmt("%s exists", out.file.c_str()));
+    }
     // A view's function and the store's are written in a .cpp of its own (1.6c)
     const bool source = !r.view_msg.empty() || r.store;
     const fs::path source_rel = fs::path("types") / (message_header(name) + ".cpp");
     if (source) {
         out.more_files.push_back(source_rel.generic_string());
-        if (fs::exists(fs::path(root) / source_rel, ec)) return fail("/name", "", fmt("%s exists", source_rel.generic_string().c_str()));
+        if (!r.edit_mode && fs::exists(fs::path(root) / source_rel, ec)) return fail("/name", "", fmt("%s exists", source_rel.generic_string().c_str()));
     }
     if (kind == "enum") return scaffold_enum(r, write, pkg, file, out);
     // A group's fields together, where its first is (block editor plan 1.6b): the order of FW_PARAMS, and of the

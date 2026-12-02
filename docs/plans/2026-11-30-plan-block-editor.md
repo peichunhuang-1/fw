@@ -1062,3 +1062,19 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
     - 3 項故意改壞（停用 `scaffoldSpec` 的 `writesDevice`、停用 driver `params` 映射、自 `FW_UNITS` 移除 `"Hz"`）全數被 `unit.js` 抓到（並在第二項順勢補上 driver `params` 單元測試）。
     - `fw/docker/test_all.sh` 全部通過：`-Werror` 建置乾淨，ctest 184/184，editor unit 176/176，viewer unit 29/29。
     - `fw/docker/test_editor.sh --all` 全部通過：editor `--e2e` 16/16（54s）、viewer `--e2e --vsix` 1/1（4s）、viewer suite 8/8（5s）、editor suite 98/98（3m），0 CSP 違規。
+
+- 2026-12-02，2b.1 完成：`fw spec check --edit`、`fw spec apply` 骨架、局部範圍紀錄、BE7 第 2/3 級判定與標準答案 4。
+  - **局部範圍紀錄（`fw/tools/fw/spec.hpp`、`fw/tools/fw/spec_show.cpp`）**：
+    - `Arg` 與 `Found` 補齊結尾 byte offset；`Shown` 新增 `view`、`reg_span`、`second_reg_span`、`clauses`（依原始碼順序記錄每個子句與參數起訖 byte 範圍）與 `spans`（JSON pointer 對應精確範圍）。
+  - **編輯模式與 `fw spec check --edit`（`fw/tools/fw/scaffold.cpp`、`fw/tools/fw/scaffold_struct.cpp`、`fw/tools/fw/spec.cpp`）**：
+    - `BlockRequest` / `StructRequest` 新增 `edit_mode` 與 `edit_file`：允許既有檔案、一檔多註冊（如 `algorithms/io/nav_ros.cpp#nav_ros_out`）與既有 `namespace`/`id`/`view_fn`。
+    - `fw spec check --json [--stdin-files] --edit <file>[#<name>] [--rename <old>=<new>]...` 回報 BE7 `level`（`auto` / `listed` / `refused`）與 `todo`。
+  - **`fw spec apply` 骨架、BE7 判定與 Oracle 4（`fw/tools/fw/spec_apply.cpp`）**：
+    - 實作 `fw spec apply <file>[#<name>] [--json] [--stdin-files] [--edits] [--rename <old>=<new>]... [--root <project>]`，嚴格驗證所有目標與輸出路徑位於 `<projectRoot>` 下（`is_under_root`）。
+    - BE7 第 3 級拒絕：`kind` 變更、block/type `name` 變更、type `id` 變更、block `function`↔`class` 互換均回傳 `level: "refused"`、0 edits、非零結束碼。
+    - BE7 第 2 級分類：刪埠與 class block `trigger`↔`latest` 互換回報 `level: "listed"` 與 `todo`。
+    - Oracle 4 語意無變動判定：無改名且正規化 spec 語意相同時回傳 `level: "auto"`、0 edits、0 creates，直接寫檔模式下檔案逐位元組不變。
+  - **驗證（新 ctest `fw_spec_apply`：`fw/tests/check_fw_spec_apply.py`）**：
+    - Oracle 4 涵蓋全部 171 個可讀註冊（`ekf_nav=49`、`rules_pkg=17`、`sample_ros_pkg=31`、`spec_cases.py=74`）全數 0 edits，含繁體中文註解之檔案直接套用逐位元組不變。
+    - 涵蓋 BE7 第 3 級拒絕、第 2 級分類、一檔多註冊 `#<name>` 消歧、`--stdin-files` 與目錄穿越拒絕；刻意停用 `form` 切換拒絕的 mutation 測試被 `fw_spec_apply` 立即抓到。
+    - `fw_spec`、`fw_spec_complete`、`fw_spec_apply` 與 editor/viewer unit tests 全數通過。
