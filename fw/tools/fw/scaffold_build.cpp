@@ -320,6 +320,40 @@ BuildNeeds add_build_needs(const std::string& root, const ScaffoldTypes& types, 
     }
     return needs;
 }
+BuildNeeds plan_build_needs(const std::string& root, const ScaffoldTypes& types,
+                            const std::map<std::string, std::string>& unsaved,
+                            std::vector<BuildFileChange>& changes) {
+    BuildNeeds needs;
+    const std::string own = package_name(root);
+    std::vector<std::string> packages;
+    for (const auto& p : types.ros_packages)
+        if (p != own) packages.push_back(p);
+    auto load_file = [&](const std::string& rel, std::string& out) -> bool {
+        if (const auto it = unsaved.find(rel); it != unsaved.end()) {
+            out = it->second;
+            return true;
+        }
+        return read_text(fs::path(root) / rel, out);
+    };
+    std::string cmake_text;
+    if (!load_file("CMakeLists.txt", cmake_text)) {
+        needs.left.push_back("CMakeLists.txt was not changed: it cannot be read");
+    } else {
+        if (packages.size() != types.ros_packages.size() && cmake_calls(cmake_text, "rosidl_generate_interfaces").empty())
+            needs.left.push_back("CMakeLists.txt was not changed for " + own + "'s own messages: it has no rosidl_generate_interfaces()");
+        const std::string now = packages.empty() && !types.ros ? cmake_text : cmake_with(cmake_text, packages, types.image, needs);
+        if (now != cmake_text) changes.push_back({"CMakeLists.txt", cmake_text, now});
+    }
+    if (packages.empty()) return needs;
+    std::string xml_text;
+    if (!load_file("package.xml", xml_text)) {
+        needs.left.push_back("package.xml was not changed: it cannot be read");
+    } else {
+        const std::string now = package_xml_with(xml_text, packages, needs);
+        if (now != xml_text) changes.push_back({"package.xml", xml_text, now});
+    }
+    return needs;
+}
 // The project's own message in both files (block editor plan 1.6d)
 BuildNeeds add_message_build(const std::string& root, const std::string& msg, const std::vector<std::string>& deps) {
     BuildNeeds needs;

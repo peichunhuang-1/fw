@@ -14,6 +14,7 @@ Verifies:
 """
 import copy
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -23,7 +24,30 @@ sys.dont_write_bytecode = True
 from spec_cases import FILES, SPECS  # noqa: E402
 
 FW, SCRATCH, SOURCE = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+CXX = sys.argv[4] if len(sys.argv) > 4 else None
+INCLUDE = sys.argv[5] if len(sys.argv) > 5 else None
 failures = []
+
+
+def ros_includes():
+    out = []
+    for prefix in os.environ.get("AMENT_PREFIX_PATH", "").split(":"):
+        d = os.path.join(prefix, "include")
+        if prefix and os.path.isdir(d):
+            out += [os.path.join(d, x) for x in sorted(os.listdir(d)) if os.path.isdir(os.path.join(d, x))]
+    return out
+
+
+def compiles(path, root):
+    if not CXX or not INCLUDE:
+        return True, ""
+    r = subprocess.run(
+        [CXX, "-std=c++17", "-fsyntax-only", "-I", INCLUDE, "-I", str(root), *["-I" + i for i in ros_includes()], str(path)],
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    return r.returncode == 0, r.stderr[-1500:]
 
 
 def check(cond, what):
@@ -256,6 +280,216 @@ def main():
     # Path traversal rejection
     tr_esc = run("spec", "apply", "../escape.cpp", "--edits", "--json", "--root", str(p_utf8), stdin=json.dumps(shown_spec))
     check(tr_esc.returncode != 0 and json.loads(tr_esc.stdout)["level"] == "refused", f"path traversal should be refused: {tr_esc.stdout}")
+
+    # ---- 7. 2b.2: Ekf custom clause order, alias preservation, param-name preservation, public stub insertion ----
+    ekf_copy = SCRATCH / "ekf_edit"
+    if ekf_copy.exists():
+        shutil.rmtree(ekf_copy)
+    shutil.copytree(ekf_root, ekf_copy)
+    ekf_rel = "algorithms/Ekf/Ekf.cpp"
+    ekf_path = ekf_copy / ekf_rel
+    ekf_before = ekf_path.read_text(encoding="utf-8")
+    ekf_spec = json.loads(run("spec", "show", f"{ekf_rel}#Ekf", "--json", cwd=ekf_copy).stdout)["items"][0]["spec"]
+    ekf_new = copy.deepcopy(ekf_spec)
+    ekf_new["inputs"].append({"name": "bias", "type": {"id": "fw/float64"}, "role": "latest"})
+    for h in ekf_new["handlers"]:
+        if h["method"] == "on_odom":
+            h.setdefault("uses", []).append({"port": "bias"})
+    ekf_new["handlers"].append({"kind": "cleanup", "method": "on_cleanup"})
+    ekf_new["options"] = {"threads": 2}
+
+    er = run("spec", "apply", f"{ekf_rel}#Ekf", "--json", cwd=ekf_copy, stdin=json.dumps(ekf_new))
+    check(er.returncode == 0, f"Ekf apply failed: out={er.stdout} err={er.stderr}")
+    if er.returncode == 0:
+        edata = json.loads(er.stdout)
+        check(edata["level"] == "auto", f"Ekf edit should be auto, got {edata}")
+        ekf_after = ekf_path.read_text(encoding="utf-8")
+        # Custom clause order: ON_ACTIVATE still precedes ON("imu")
+        check(ekf_after.index("ON_ACTIVATE(&Ekf::on_activate)") < ekf_after.index('ON(("imu"'), "Ekf custom clause order broken")
+        # Untouched aliases, chrono literal, and clauses preserved byte-for-byte
+        check('("pose", PoseWithCovarianceStamped)' in ekf_after, "Ekf PoseWithCovarianceStamped alias lost")
+        check('("status", EkfStatus)' in ekf_after, "Ekf EkfStatus alias lost")
+        check("ON_PERIOD(20ms, &Ekf::on_period, EMITS(\"state\", \"pose\", \"status\"))" in ekf_after, "Ekf ON_PERIOD(20ms) changed")
+        check('ON(("gps", sensor_msgs::msg::NavSatFix, trigger, QUEUE(16, drop_oldest)), &Ekf::on_gps, USES("params"))' in ekf_after,
+              "Ekf untouched ON(gps) changed")
+        # Preserved user param names (o, p) in on_odom + appended bias
+        check("void on_odom(const nav_msgs::msg::Odometry& o, const ekf_nav::EkfParams& p, const double& bias)" in ekf_after,
+              f"Ekf on_odom signature should preserve user param names: {ekf_after}")
+        # New on_cleanup stub inserted BEFORE private: so it is public
+        check("void on_cleanup()" in ekf_after and ekf_after.index("void on_cleanup()") < ekf_after.index("  private:"),
+              "Ekf on_cleanup stub not inserted in public section before private:")
+        check("ON_CLEANUP(&Ekf::on_cleanup)" in ekf_after and "OPTIONS(THREADS(2))" in ekf_after,
+              "Ekf new clauses missing")
+        # Re-show + Oracle 4 no-op on edited Ekf
+        ekf_re = json.loads(run("spec", "show", f"{ekf_rel}#Ekf", "--json", cwd=ekf_copy).stdout)["items"][0]["spec"]
+        ekf_noop = json.loads(run("spec", "apply", f"{ekf_rel}#Ekf", "--edits", "--json", cwd=ekf_copy, stdin=json.dumps(ekf_re)).stdout)
+        check(ekf_noop["edits"] == [], f"Oracle 4 failed after editing Ekf: {ekf_noop}")
+
+    # ---- 8. 2b.2: Function block Level 1 edit + new ROS type (#include + CMakeLists.txt + package.xml) + compile ----
+    p_fn = make_project("fn_edit")
+    fn_spec = {
+        "fw_spec": "1.3",
+        "kind": "algorithm",
+        "name": "ScaleFn",
+        "form": "function",
+        "inputs": [{"name": "x", "type": {"id": "fw/float64"}, "role": "trigger"}],
+        "outputs": [{"name": "y", "type": {"id": "fw/float64"}}],
+    }
+    r = run("scaffold", "--spec", "-", "--json", cwd=p_fn, stdin=json.dumps(fn_spec))
+    assert r.returncode == 0, r.stderr
+    fn_rel = json.loads(r.stdout)["wrote"][0]
+    fn_path = p_fn / fn_rel
+    # Customize param name and add UTF-8 Traditional Chinese comment
+    fn_src = "// 繁體中文註解：測試 UTF-8 欄號換算\n" + fn_path.read_text(encoding="utf-8").replace("const double& x", "const double& val")
+    fn_src = fn_src.replace("// TODO: the block's work", "y = val * 2.0;")
+    fn_path.write_text(fn_src, encoding="utf-8")
+
+    fn_shown = json.loads(run("spec", "show", f"{fn_rel}#ScaleFn", "--json", cwd=p_fn).stdout)["items"][0]["spec"]
+    fn_new = copy.deepcopy(fn_shown)
+    fn_new["inputs"].append({"name": "imu", "type": {"id": "sensor_msgs/msg/Imu"}, "role": "latest"})
+    fn_new["outputs"].append({"name": "dbg", "type": {"id": "fw/float64"}})
+    fr = run("spec", "apply", f"{fn_rel}#ScaleFn", "--json", cwd=p_fn, stdin=json.dumps(fn_new))
+    check(fr.returncode == 0, f"ScaleFn apply failed: out={fr.stdout} err={fr.stderr}")
+    if fr.returncode == 0:
+        fdata = json.loads(fr.stdout)
+        check(fdata["level"] == "auto", f"ScaleFn edit should be auto: {fdata}")
+        fn_after = fn_path.read_text(encoding="utf-8")
+        check("// 繁體中文註解：測試 UTF-8 欄號換算" in fn_after, "ScaleFn Chinese comment lost")
+        check("void ScaleFn(const double& val, const sensor_msgs::msg::Imu& imu, double& y, double& dbg)" in fn_after,
+              f"ScaleFn signature did not preserve 'val' or add new params: {fn_after}")
+        check("#include <sensor_msgs/msg/imu.hpp>" in fn_after, "ScaleFn missing auto-added #include <sensor_msgs/msg/imu.hpp>")
+        check("find_package(sensor_msgs REQUIRED)" in (p_fn / "CMakeLists.txt").read_text(encoding="utf-8"),
+              "ScaleFn did not update CMakeLists.txt with sensor_msgs")
+        check("<depend>sensor_msgs</depend>" in (p_fn / "package.xml").read_text(encoding="utf-8"),
+              "ScaleFn did not update package.xml with sensor_msgs")
+        ok, err = compiles(fn_path, p_fn)
+        check(ok, f"edited ScaleFn failed to compile: {err}")
+
+    # ---- 9. 2b.2: Class block add trigger input + ON_PERIOD handler (<chrono> + stubs) + compile ----
+    p_cls = make_project("cls_edit")
+    cls_spec = {
+        "fw_spec": "1.3",
+        "kind": "algorithm",
+        "name": "GainCls",
+        "form": "class",
+        "inputs": [{"name": "in", "type": {"id": "fw/float64"}, "role": "trigger"}],
+        "outputs": [{"name": "out", "type": {"id": "fw/float64"}}],
+        "handlers": [{"kind": "data", "method": "on_in", "triggers": ["in"], "emits": ["out"]}],
+    }
+    r = run("scaffold", "--spec", "-", "--json", cwd=p_cls, stdin=json.dumps(cls_spec))
+    assert r.returncode == 0, r.stderr
+    cls_rel = json.loads(r.stdout)["wrote"][0]
+    cls_path = p_cls / cls_rel
+    cls_shown = json.loads(run("spec", "show", f"{cls_rel}#GainCls", "--json", cwd=p_cls).stdout)["items"][0]["spec"]
+    cls_new = copy.deepcopy(cls_shown)
+    cls_new["inputs"].append({"name": "aux", "type": {"id": "fw/float64"}, "role": "trigger"})
+    cls_new.setdefault("handlers", []).append({"kind": "data", "method": "on_aux", "triggers": ["aux"], "emits": ["out"]})
+    cls_new["handlers"].append({"kind": "period", "method": "on_period", "period": 50_000_000, "emits": ["out"]})
+    cr2 = run("spec", "apply", f"{cls_rel}#GainCls", "--json", cwd=p_cls, stdin=json.dumps(cls_new))
+    check(cr2.returncode == 0, f"GainCls apply failed: out={cr2.stdout} err={cr2.stderr}")
+    if cr2.returncode == 0:
+        cls_after = cls_path.read_text(encoding="utf-8")
+        check("#include <chrono>" in cls_after, "GainCls missing auto-added #include <chrono>")
+        check("void on_aux(const double& aux, fw::Optional<double>& out)" in cls_after, f"GainCls missing on_aux stub: {cls_after}")
+        check("void on_period(fw::Optional<double>& out)" in cls_after, f"GainCls missing on_period stub: {cls_after}")
+        ok, err = compiles(cls_path, p_cls)
+        check(ok, f"edited GainCls failed to compile: {err}")
+        cls_re = json.loads(run("spec", "show", f"{cls_rel}#GainCls", "--json", cwd=p_cls).stdout)["items"][0]["spec"]
+        cls_noop = json.loads(run("spec", "apply", f"{cls_rel}#GainCls", "--edits", "--json", cwd=p_cls, stdin=json.dumps(cls_re)).stdout)
+        check(cls_noop["edits"] == [], f"Oracle 4 failed after editing GainCls: {cls_noop}")
+
+    # ---- 10. 2b.2: BE7 Level 2 overload protection (never touch overloaded method) ----
+    p_ov = make_project("overload_edit")
+    ov_dir = p_ov / "algorithms" / "Overloaded"
+    ov_dir.mkdir(parents=True)
+    ov_rel = "algorithms/Overloaded/Overloaded.cpp"
+    ov_path = p_ov / ov_rel
+    ov_src = """#include "fw/fw.hpp"
+
+namespace {
+class Overloaded {
+  public:
+    void on_in(const double& in, fw::Optional<double>& out) { out = in; }
+    void on_in(int helper) { (void)helper; }
+};
+}  // namespace
+
+FW_REGISTER_ALGORITHM_CLASS(Overloaded,
+    OUTPUTS(("out", double)),
+    ON(("in", double, trigger), &Overloaded::on_in, EMITS("out")));
+"""
+    ov_path.write_text(ov_src, encoding="utf-8")
+    ov_shown = json.loads(run("spec", "show", f"{ov_rel}#Overloaded", "--json", cwd=p_ov).stdout)["items"][0]["spec"]
+    ov_new = copy.deepcopy(ov_shown)
+    ov_new["inputs"].append({"name": "k", "type": {"id": "fw/float64"}, "role": "latest"})
+    ov_new["handlers"][0]["uses"] = [{"port": "k"}]
+    ovr = run("spec", "apply", f"{ov_rel}#Overloaded", "--json", cwd=p_ov, stdin=json.dumps(ov_new))
+    check(ovr.returncode == 0, f"Overloaded apply failed: out={ovr.stdout} err={ovr.stderr}")
+    if ovr.returncode == 0:
+        ovdata = json.loads(ovr.stdout)
+        check(ovdata["level"] == "listed", f"Overloaded method must downgrade to listed: {ovdata}")
+        check(any("overloaded" in t["message"] for t in ovdata["todo"]), f"Overloaded todo missing reason: {ovdata['todo']}")
+        ov_after = ov_path.read_text(encoding="utf-8")
+        # Both overloaded declarations must be completely untouched!
+        check("void on_in(const double& in, fw::Optional<double>& out) { out = in; }" in ov_after,
+              "Overloaded on_in(double) was unexpectedly modified!")
+        check("void on_in(int helper) { (void)helper; }" in ov_after,
+              "Overloaded on_in(int) was unexpectedly modified!")
+
+    # ---- 11. 2b.2: BE7 Level 2 port deletion keeps method body + trigger<->latest swap compiles ----
+    p_l2 = make_project("level2_edit")
+    l2_spec = {
+        "fw_spec": "1.3",
+        "kind": "algorithm",
+        "name": "SwapAlg",
+        "form": "class",
+        "inputs": [
+            {"name": "in", "type": {"id": "fw/float64"}, "role": "trigger"},
+            {"name": "gain", "type": {"id": "fw/float64"}, "role": "latest"},
+        ],
+        "outputs": [{"name": "out", "type": {"id": "fw/float64"}}],
+        "handlers": [{"kind": "data", "method": "on_in", "triggers": ["in"], "uses": [{"port": "gain"}], "emits": ["out"]}],
+    }
+    r = run("scaffold", "--spec", "-", "--json", cwd=p_l2, stdin=json.dumps(l2_spec))
+    assert r.returncode == 0, r.stderr
+    l2_rel = json.loads(r.stdout)["wrote"][0]
+    l2_path = p_l2 / l2_rel
+    # Put a distinctive marker inside on_in body to verify BE7 never deletes method bodies
+    l2_path.write_text(l2_path.read_text(encoding="utf-8").replace("// TODO: the handler's work", "// KEEP_THIS_BODY_MARKER"), encoding="utf-8")
+    l2_shown = json.loads(run("spec", "show", f"{l2_rel}#SwapAlg", "--json", cwd=p_l2).stdout)["items"][0]["spec"]
+
+    # 11a) Swap gain latest -> trigger (and drop gain from on_in's uses)
+    l2_swap = copy.deepcopy(l2_shown)
+    for inp in l2_swap["inputs"]:
+        if inp["name"] == "gain":
+            inp["role"] = "trigger"
+    l2_swap["handlers"][0]["uses"] = []
+    l2_swap["handlers"].append({"kind": "data", "method": "on_gain", "triggers": ["gain"], "emits": ["out"]})
+    sr_swap = run("spec", "apply", f"{l2_rel}#SwapAlg", "--json", cwd=p_l2, stdin=json.dumps(l2_swap))
+    check(sr_swap.returncode == 0, f"SwapAlg trigger<->latest apply failed: out={sr_swap.stdout} err={sr_swap.stderr}")
+    if sr_swap.returncode == 0:
+        sdata = json.loads(sr_swap.stdout)
+        check(sdata["level"] == "listed" and len(sdata["todo"]) >= 1, f"SwapAlg swap should be listed with todo: {sdata}")
+        l2_after = l2_path.read_text(encoding="utf-8")
+        check("// KEEP_THIS_BODY_MARKER" in l2_after, "SwapAlg method body marker was lost!")
+        check("void on_gain(const double& gain, fw::Optional<double>& out)" in l2_after, "SwapAlg missing on_gain stub")
+        ok, err = compiles(l2_path, p_l2)
+        check(ok, f"SwapAlg after latest->trigger swap failed to compile: {err}")
+
+    # 11b) Delete trigger port 'gain' -> handler clause removed, method body KEPT, level == listed
+    l2_del = copy.deepcopy(json.loads(run("spec", "show", f"{l2_rel}#SwapAlg", "--json", cwd=p_l2).stdout)["items"][0]["spec"])
+    l2_del["inputs"] = [i for i in l2_del["inputs"] if i["name"] != "gain"]
+    l2_del["handlers"] = [h for h in l2_del["handlers"] if h["method"] != "on_gain"]
+    sr_del = run("spec", "apply", f"{l2_rel}#SwapAlg", "--json", cwd=p_l2, stdin=json.dumps(l2_del))
+    check(sr_del.returncode == 0, f"SwapAlg delete port apply failed: out={sr_del.stdout} err={sr_del.stderr}")
+    if sr_del.returncode == 0:
+        ddata = json.loads(sr_del.stdout)
+        check(ddata["level"] == "listed" and len(ddata["todo"]) >= 1, f"SwapAlg delete should be listed: {ddata}")
+        l2_del_after = l2_path.read_text(encoding="utf-8")
+        check("void on_gain(" in l2_del_after, "BE7 violated: deleting handler/port must NEVER delete method body!")
+        check("ON((\"gain\"" not in l2_del_after, "Removed ON(gain) clause still present")
+        ok, err = compiles(l2_path, p_l2)
+        check(ok, f"SwapAlg after deleting gain port failed to compile: {err}")
 
     if failures:
         print(f"\n{len(failures)} failure(s)")

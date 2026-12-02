@@ -785,7 +785,8 @@ if(BUILD_TESTING)
 
       add_test(NAME fw_spec_apply
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_apply.py $<TARGET_FILE:fw>
-                ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_apply_scratch ${CMAKE_CURRENT_SOURCE_DIR})
+                ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_apply_scratch ${CMAKE_CURRENT_SOURCE_DIR}
+                ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
       set_tests_properties(fw_spec_apply PROPERTIES TIMEOUT 300)
       add_test(NAME rules
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rules.py $<TARGET_FILE:fw>

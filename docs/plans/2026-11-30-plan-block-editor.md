@@ -1078,3 +1078,14 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
     - Oracle 4 涵蓋全部 171 個可讀註冊（`ekf_nav=49`、`rules_pkg=17`、`sample_ros_pkg=31`、`spec_cases.py=74`）全數 0 edits，含繁體中文註解之檔案直接套用逐位元組不變。
     - 涵蓋 BE7 第 3 級拒絕、第 2 級分類、一檔多註冊 `#<name>` 消歧、`--stdin-files` 與目錄穿越拒絕；刻意停用 `form` 切換拒絕的 mutation 測試被 `fw_spec_apply` 立即抓到。
     - `fw_spec`、`fw_spec_complete`、`fw_spec_apply` 與 editor/viewer unit tests 全數通過。
+
+- 2026-12-02，2b.2 完成：BE7 第 1、2 級 block 局部改寫（子句與埠 tuple 局部替換、標準順序插入、唯一 handler 簽名更新、新 handler 空殼、`#include` 與建置檔 `TextEdit`）。
+  - **建置檔修改組計算（`fw/tools/fw/cli.hpp`、`fw/tools/fw/scaffold_build.cpp`）**：
+    - 新增 `plan_build_needs()` 與 `BuildFileChange`，不更動既有 `add_build_needs()` 介面，支援從 `--stdin-files` 讀取未存檔之 `CMakeLists.txt` / `package.xml` 並回傳變更前後內容，再以最小前綴／後綴 diff 產生 1-based `{line, col}` `TextEdit`。
+  - **Block 局部改寫引擎（`fw/tools/fw/spec_apply.cpp`）**：
+    - **註冊巨集局部替換**：`INPUTS`/`OUTPUTS`/`RESOURCES` 以單一埠 tuple 粒度局部增刪改（未變動埠保留原檔位元組，含 `using` 別名與時間寫法）；連續刪除多個 tuple 確保零重疊範圍。handler 子句與標量子句（`PARAMS`/`PREFIX`/`ONE_INSTANCE`/`PERIOD`/`OPTIONS`/`WATCHDOG`/`SERVICE`/`ON_ERROR`）僅替換變動子句；新子句依「同類子句最後一個之後 → 標準子句順序」插入，保留如 `Ekf` 之自訂子句順序。
+    - **Handler 簽名與空殼（BE7）**：實作 C++ 類別與自由函式宣告掃描器，僅在恰好找到唯一宣告且參數個數與舊註冊一致時才更新參數列表（並保留未變動參數之既有寫法與參數名，如 `fw::Msg<T> m`、`const EkfParams& p`），否則降級 `level: "listed"` 並於 `todo` 列出應有簽名與行號（overload 不誤改）；新增 handler 自動在 `private:`/`protected:` 前（確保 `public` 可見）或 `};` 前插入帶 `// TODO:` 空殼；刪除埠／handler 永遠保留 method 本體。
+    - **自動補 `#include` 與建置檔**：比對新介面所需標頭（含 `<chrono>` 與新 ROS 訊息標頭）插入既有 `#include` 區尾端，並同步輸出 `CMakeLists.txt` 與 `package.xml` 之 `TextEdit`。
+  - **驗證（`fw/tests/check_fw_spec_apply.py`、`fw/CMakeLists.txt`）**：
+    - 涵蓋 `Ekf` 自訂子句順序與別名保留＋改後 Oracle 4 驗證、`ScaleFn`（function block＋中文註解＋新增 ROS `sensor_msgs/msg/Imu` 補 `#include`/`CMakeLists.txt`/`package.xml`）、`GainCls`（新增 `trigger` 與 `ON_PERIOD` 補 `<chrono>` 與空殼）、`Overloaded`（overload 不誤改）、`SwapAlg`（`latest`↔`trigger` 互換與刪埠保留本體），所有修改後檔案均以真實 `g++ -std=c++17 -fsyntax-only` 編譯通過。
+    - 刻意弱化 overload 唯一性檢查的 mutation 測試（`matches.size() >= 1`）立即被 `fw_spec_apply` 抓到 3 處錯誤；還原後 `fw_spec`、`fw_spec_complete`、`fw_spec_apply` 3/3 通過。
