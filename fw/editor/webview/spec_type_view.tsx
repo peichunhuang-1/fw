@@ -3,6 +3,7 @@
 // Security: pure React JSX auto-escaping; zero unsafe DOM sinks; zero native popups.
 import {
   cloneJson,
+  fieldKindCapabilities,
   formatFieldValueInput,
   hardwareFieldFromRobotEntry,
   highestSeverity,
@@ -46,7 +47,6 @@ function FieldTable({
   onSelect: (sel: SpecSelection) => void;
   onUpdateList: (next: Record<string, unknown>[]) => void;
 }) {
-  const isMsg = specKind === "msg";
   const isParams = specKind === "params";
   const isHardware = specKind === "hardware";
   const showInit = specKind === "type" || specKind === "service";
@@ -54,11 +54,7 @@ function FieldTable({
   const addField = () => {
     const existing = fields.map((f) => String(f.name ?? ""));
     const newName = nextPortName("field", existing);
-    const entry: Record<string, unknown> = isHardware
-      ? { name: newName, type: "float64", unit: "m" }
-      : isParams
-        ? { name: newName, type: "float64", default: 0 }
-        : { name: newName, type: "float64" };
+    const entry = fieldKindCapabilities(specKind).defaultFieldEntry(newName);
     const next = [...cloneJson(fields), entry];
     onUpdateList(next);
     onSelect({ kind: selKind, index: next.length - 1 });
@@ -152,7 +148,6 @@ function FieldTable({
                         onChange={(nextType) => updateRow(idx, { type: nextType })}
                         types={types}
                         specKind={specKind}
-                        msgMode={isMsg}
                         testId={`cell-${listKey}-${idx}-type`}
                       />
                     </td>

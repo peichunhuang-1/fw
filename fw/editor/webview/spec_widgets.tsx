@@ -3,13 +3,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  FIELD_SCALAR_TYPES,
+  fieldKindCapabilities,
   fieldTypeCandidatesForKind,
   formatDurationValue,
   formatFieldValueInput,
   FW_UNITS,
   isCppExpr,
-  MSG_SCALAR_TYPES,
   parseDurationText,
   parseFieldValueInput,
   schemaFieldsFor,
@@ -918,9 +917,7 @@ export function FieldTypeEditor({
   testId?: string;
 }) {
   const effectiveKind: SpecKind | undefined = specKind ?? (msgMode ? "msg" : undefined);
-  const isMsg = effectiveKind === "msg";
-  const isParams = effectiveKind === "params";
-  const isHardware = effectiveKind === "hardware";
+  const cap = fieldKindCapabilities(effectiveKind);
   const isObj = typeof value === "object" && value !== null && !Array.isArray(value);
   const objVal = isObj ? (value as { id?: string; cpp?: string }) : null;
   const strVal = typeof value === "string" ? value : "";
@@ -930,24 +927,13 @@ export function FieldTypeEditor({
     setSpellingMode(typeof value === "object" && value !== null && !Array.isArray(value));
   }, [value]);
 
-  const scalarList = isMsg ? MSG_SCALAR_TYPES : FIELD_SCALAR_TYPES;
-  const listPresets = isParams
-    ? ["float64[]", "float64[3]", "int32[]", "string[]", "bool[]"]
-    : isHardware
-      ? ["float64[]", "float64[3]"]
-      : [];
+  const scalarList = cap.scalars;
+  const listPresets = cap.listPresets;
   const candidates = fieldTypeCandidatesForKind(types, effectiveKind);
-  const placeholder = isMsg
-    ? "float64, string<=32, geometry_msgs/Point[]"
-    : isParams
-      ? "float64, float64[], float64[3], MySubParams"
-      : isHardware
-        ? "float64, float64[3], string, bool"
-        : "float64, float64[3], pkg/Type[]";
+  const placeholder = cap.placeholder;
+  const allowCppToggle = cap.allowCpp;
 
-  const allowCppToggle = !isMsg && !isParams && !isHardware;
-
-  if (!isMsg && spellingMode) {
+  if (effectiveKind !== "msg" && spellingMode) {
     const hasId = Boolean(objVal?.id);
     return (
       <div className="se-field">

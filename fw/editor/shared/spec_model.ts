@@ -52,13 +52,65 @@ export const MSG_SCALAR_TYPES: readonly string[] = [
   "wstring",
 ] as const;
 
+export interface FieldKindCapabilities {
+  readonly scalars: readonly string[];
+  readonly listPresets: readonly string[];
+  readonly allowCpp: boolean;
+  readonly placeholder: string;
+  readonly typeSource: "none" | "params_only" | "all";
+  readonly defaultFieldEntry: (name: string) => Record<string, unknown>;
+}
+
+const DEFAULT_FIELD_CAPABILITIES: FieldKindCapabilities = {
+  scalars: FIELD_SCALAR_TYPES,
+  listPresets: [],
+  allowCpp: true,
+  placeholder: "float64, float64[3], pkg/Type[]",
+  typeSource: "all",
+  defaultFieldEntry: (name) => ({ name, type: "float64" }),
+};
+
+// Single declarative table for struct field type/entry capabilities per SpecKind.
+// Field column visibility itself is driven by `$defs.field.properties[*]["x-fw-kinds"]` from `fw spec schema --json`.
+const FIELD_KIND_CAPABILITIES: Partial<Record<SpecKind, FieldKindCapabilities>> = {
+  msg: {
+    scalars: MSG_SCALAR_TYPES,
+    listPresets: [],
+    allowCpp: false,
+    placeholder: "float64, string<=32, geometry_msgs/Point[]",
+    typeSource: "none",
+    defaultFieldEntry: (name) => ({ name, type: "float64" }),
+  },
+  params: {
+    scalars: FIELD_SCALAR_TYPES,
+    listPresets: ["float64[]", "float64[3]", "int32[]", "string[]", "bool[]"],
+    allowCpp: false,
+    placeholder: "float64, float64[], float64[3], MySubParams",
+    typeSource: "params_only",
+    defaultFieldEntry: (name) => ({ name, type: "float64", default: 0 }),
+  },
+  hardware: {
+    scalars: FIELD_SCALAR_TYPES,
+    listPresets: ["float64[]", "float64[3]"],
+    allowCpp: false,
+    placeholder: "float64, float64[3], string, bool",
+    typeSource: "none",
+    defaultFieldEntry: (name) => ({ name, type: "float64", unit: "m" }),
+  },
+};
+
+export function fieldKindCapabilities(kind?: SpecKind): FieldKindCapabilities {
+  return (kind ? FIELD_KIND_CAPABILITIES[kind] : undefined) ?? DEFAULT_FIELD_CAPABILITIES;
+}
+
 /** Non-scalar type IDs allowed in the quick field-type picker for a given struct kind. */
 export function fieldTypeCandidatesForKind(
   types: readonly { id: string; source: string; wire: string | null; enum: string[] | null }[],
   kind?: SpecKind,
 ): { label: string; ids: string[] } | null {
-  if (kind === "msg" || kind === "hardware") return null;
-  if (kind === "params") {
+  const source = fieldKindCapabilities(kind).typeSource;
+  if (source === "none") return null;
+  if (source === "params_only") {
     // FW_PARAMS fields accept scalars, lists of them, or another FW_PARAMS struct (C++ name with no '/').
     const ids = types
       .filter((t) => t.source === "package" && !t.id.includes("/") && !t.enum && !t.wire)

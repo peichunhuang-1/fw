@@ -17,7 +17,6 @@ import {
   moveItem,
   nextPortName,
   problemsAtPath,
-  schemaFieldsFor,
   selectionFromPointer,
   switchSpecKind,
   toggleHandlerMatrix,
@@ -38,11 +37,12 @@ import type {
   SpecTypeRow,
   ToSpecWebview,
 } from "../shared/spec_protocol";
+import { SpecPropertyPanel } from "./spec_property_panel";
+import type { SubViewTarget } from "./spec_property_panel";
 import { TypeEditorStage } from "./spec_type_view";
 import {
   InputPinIcon,
   OutputPinIcon,
-  SchemaFieldControl,
   SearchableSelect,
 } from "./spec_widgets";
 
@@ -116,41 +116,6 @@ const BLOCK_KIND_GROUPS: { label: string; kinds: SpecKind[] }[] = [
   { label: "Behavior Tree", kinds: ["bt_action", "bt_stateful", "bt_condition"] },
   { label: "ROS Boundary", kinds: ["ros_input", "ros_output", "tf_output", "ros_service_in", "ros_service_out"] },
 ];
-
-const BLOCK_TOP_HANDLED_KEYS = new Set([
-  "fw_spec",
-  "kind",
-  "name",
-  "file",
-  "form",
-  "inputs",
-  "outputs",
-  "resources",
-  "calls",
-  "serves",
-  "handlers",
-  "derived",
-]);
-
-const TYPE_TOP_HANDLED_KEYS = new Set([
-  "fw_spec",
-  "kind",
-  "name",
-  "file",
-  "fields",
-  "groups",
-  "values",
-  "constants",
-  "request",
-  "response",
-  "function",
-  "derived",
-]);
-
-// Target on the Symbol Editor spec to backfill when the inline "New type…" sub-view completes (D3).
-type SubViewTarget =
-  | { scope: "array"; arrayKey: "inputs" | "outputs" | "resources" | "calls" | "serves"; index: number; propKey: "type" | "srv"; label: string }
-  | { scope: "block"; propKey: "params" | "srv"; label: string };
 
 function applySubViewRef(
   parentSpec: Record<string, unknown>,
@@ -605,359 +570,6 @@ function App() {
     setActionError(null);
     const cleaned = cleanupSpecForSend(activeSpec, schema);
     vscodeApi.postMessage({ type: "create", spec: cleaned, buildAfter, subView: inSubView });
-  };
-
-  // ---- Property Panel rendering ----
-  const renderPropertyPanel = () => {
-    if (activeSelection.kind === "input") {
-      const item = inputs[activeSelection.index];
-      if (!item) return <div className="se-muted">Select an element to edit its properties.</div>;
-      const fields = schemaFieldsFor(schema, "input", kind);
-      const basePath = `/inputs/${activeSelection.index}`;
-      return (
-        <>
-          <div className="se-props-head">
-            <span>Input: {String(item.name ?? "")}</span>
-            <button type="button" className="se-btn se-btn-xs" onClick={() => setActiveSelection({ kind: "block" })}>
-              Block
-            </button>
-          </div>
-          <div className="se-props-body">
-            {fields.map((f) => (
-              <SchemaFieldControl
-                key={f.name}
-                field={f}
-                value={item[f.name]}
-                onChange={(v) =>
-                  updateArrayItem("inputs", activeSelection.index, (cur) => {
-                    const next = { ...cur };
-                    if (v === undefined) delete next[f.name];
-                    else next[f.name] = v;
-                    return next;
-                  })
-                }
-                schema={schema}
-                types={types}
-                services={services}
-                problems={problemsAtPath(problems, `${basePath}/${f.name}`)}
-                onNewType={
-                  f.name === "type" && !inSubView
-                    ? () =>
-                        openSubViewForPin(
-                          { scope: "array", arrayKey: "inputs", index: activeSelection.index, propKey: "type", label: `input "${String(item.name ?? "")}"` },
-                          "type",
-                        )
-                    : undefined
-                }
-                testId={`prop-input-${f.name}`}
-              />
-            ))}
-          </div>
-        </>
-      );
-    }
-
-    if (activeSelection.kind === "output") {
-      const item = outputs[activeSelection.index];
-      if (!item) return <div className="se-muted">Select an element to edit its properties.</div>;
-      const fields = schemaFieldsFor(schema, "output", kind);
-      const basePath = `/outputs/${activeSelection.index}`;
-      return (
-        <>
-          <div className="se-props-head">
-            <span>Output: {String(item.name ?? "")}</span>
-            <button type="button" className="se-btn se-btn-xs" onClick={() => setActiveSelection({ kind: "block" })}>
-              Block
-            </button>
-          </div>
-          <div className="se-props-body">
-            {fields.map((f) => (
-              <SchemaFieldControl
-                key={f.name}
-                field={f}
-                value={item[f.name]}
-                onChange={(v) =>
-                  updateArrayItem("outputs", activeSelection.index, (cur) => {
-                    const next = { ...cur };
-                    if (v === undefined) delete next[f.name];
-                    else next[f.name] = v;
-                    return next;
-                  })
-                }
-                schema={schema}
-                types={types}
-                services={services}
-                problems={problemsAtPath(problems, `${basePath}/${f.name}`)}
-                onNewType={
-                  f.name === "type" && !inSubView
-                    ? () =>
-                        openSubViewForPin(
-                          { scope: "array", arrayKey: "outputs", index: activeSelection.index, propKey: "type", label: `output "${String(item.name ?? "")}"` },
-                          "type",
-                        )
-                    : undefined
-                }
-                testId={`prop-output-${f.name}`}
-              />
-            ))}
-          </div>
-        </>
-      );
-    }
-
-    if (activeSelection.kind === "resource" || activeSelection.kind === "call" || activeSelection.kind === "serve") {
-      const key = activeSelection.kind === "resource" ? "resources" : activeSelection.kind === "call" ? "calls" : "serves";
-      const list = activeSelection.kind === "resource" ? resources : activeSelection.kind === "call" ? calls : serves;
-      const item = list[activeSelection.index];
-      if (!item) return <div className="se-muted">Select an element to edit its properties.</div>;
-      const fields = schemaFieldsFor(schema, activeSelection.kind, kind);
-      const basePath = `/${key}/${activeSelection.index}`;
-      return (
-        <>
-          <div className="se-props-head">
-            <span>
-              {activeSelection.kind}: {String(item.name ?? "")}
-            </span>
-            <button type="button" className="se-btn se-btn-xs" onClick={() => setActiveSelection({ kind: "block" })}>
-              Block
-            </button>
-          </div>
-          <div className="se-props-body">
-            {fields.map((f) => (
-              <SchemaFieldControl
-                key={f.name}
-                field={f}
-                value={item[f.name]}
-                onChange={(v) =>
-                  updateArrayItem(key, activeSelection.index, (cur) => {
-                    const next = { ...cur };
-                    if (v === undefined) delete next[f.name];
-                    else next[f.name] = v;
-                    return next;
-                  })
-                }
-                schema={schema}
-                types={types}
-                services={services}
-                problems={problemsAtPath(problems, `${basePath}/${f.name}`)}
-                onNewType={
-                  (f.name === "type" || f.name === "srv") && !inSubView
-                    ? () =>
-                        openSubViewForPin(
-                          {
-                            scope: "array",
-                            arrayKey: key,
-                            index: activeSelection.index,
-                            propKey: f.name as "type" | "srv",
-                            label: `${activeSelection.kind} "${String(item.name ?? "")}"`,
-                          },
-                          f.name === "srv" ? "service" : "type",
-                        )
-                    : undefined
-                }
-                testId={`prop-${activeSelection.kind}-${f.name}`}
-              />
-            ))}
-          </div>
-        </>
-      );
-    }
-
-    if (activeSelection.kind === "handler") {
-      const item = effectiveHandlers[activeSelection.index];
-      if (!item) return <div className="se-muted">Select a handler to edit its properties.</div>;
-      const fields = schemaFieldsFor(schema, "handler", kind).filter((f) => f.name !== "uses" && f.name !== "emits");
-      const basePath = `/handlers/${activeSelection.index}`;
-      return (
-        <>
-          <div className="se-props-head">
-            <span>Handler: {String(item.method ?? item.kind)}</span>
-            <button type="button" className="se-btn se-btn-xs" onClick={() => setActiveSelection({ kind: "block" })}>
-              Block
-            </button>
-          </div>
-          <div className="se-props-body">
-            {fields.map((f) => (
-              <SchemaFieldControl
-                key={f.name}
-                field={f}
-                value={item[f.name]}
-                onChange={(v) =>
-                  updateActiveSpec((prev) => {
-                    const materialized = materializeHandlers(prev, checkedSpec);
-                    if (!materialized[activeSelection.index]) return prev;
-                    const nextH = { ...materialized[activeSelection.index] };
-                    if (v === undefined) delete nextH[f.name];
-                    else nextH[f.name] = v;
-                    materialized[activeSelection.index] = nextH;
-                    return { ...prev, handlers: materialized };
-                  })
-                }
-                schema={schema}
-                types={types}
-                services={services}
-                problems={problemsAtPath(problems, `${basePath}/${f.name}`)}
-                testId={`prop-handler-${f.name}`}
-              />
-            ))}
-          </div>
-        </>
-      );
-    }
-
-    // Type Editor item selections (field / request / response / group / constant)
-    if (activeSelection.kind === "field" || activeSelection.kind === "request" || activeSelection.kind === "response") {
-      const listKey = activeSelection.kind === "field" ? "fields" : activeSelection.kind;
-      const list = (Array.isArray(activeSpec[listKey]) ? activeSpec[listKey] : []) as Record<string, unknown>[];
-      const item = list[activeSelection.index];
-      if (!item) return <div className="se-muted">Select a field to edit its properties.</div>;
-      const allFields = schemaFieldsFor(schema, "field");
-      const visibleFields = allFields.filter((f) => {
-        if (kind === "msg") return f.name === "name" || f.name === "type";
-        if (kind === "hardware") return f.name === "name" || f.name === "type" || f.name === "unit";
-        if (kind === "type" || kind === "service") return f.name === "name" || f.name === "type" || f.name === "init";
-        if (kind === "params") return f.name !== "init";
-        return true;
-      });
-      const basePath = `/${listKey}/${activeSelection.index}`;
-      return (
-        <>
-          <div className="se-props-head">
-            <span>Field: {String(item.name ?? "")}</span>
-            <div className="se-banner-actions">
-              <button
-                type="button"
-                className="se-btn se-btn-xs"
-                data-testid="prop-field-remove"
-                onClick={() => {
-                  const idx = activeSelection.index;
-                  updateActiveSpec((prev) => {
-                    const cur = Array.isArray(prev[listKey]) ? cloneJson(prev[listKey] as unknown[]) : [];
-                    cur.splice(idx, 1);
-                    return { ...prev, [listKey]: cur };
-                  });
-                  setActiveSelection({ kind: "block" });
-                }}
-              >
-                Remove
-              </button>
-              <button type="button" className="se-btn se-btn-xs" onClick={() => setActiveSelection({ kind: "block" })}>
-                {kind}
-              </button>
-            </div>
-          </div>
-          <div className="se-props-body">
-            {visibleFields.map((f) => (
-              <SchemaFieldControl
-                key={f.name}
-                field={f}
-                value={item[f.name]}
-                onChange={(v) =>
-                  updateArrayItem(listKey, activeSelection.index, (cur) => {
-                    const next = { ...cur };
-                    if (v === undefined) delete next[f.name];
-                    else next[f.name] = v;
-                    return next;
-                  })
-                }
-                schema={schema}
-                kind={kind}
-                types={types}
-                services={services}
-                problems={problemsAtPath(problems, `${basePath}/${f.name}`)}
-                testId={`prop-field-${f.name}`}
-              />
-            ))}
-          </div>
-        </>
-      );
-    }
-
-    if (activeSelection.kind === "group" || activeSelection.kind === "constant") {
-      const listKey = activeSelection.kind === "group" ? "groups" : "constants";
-      const list = (Array.isArray(activeSpec[listKey]) ? activeSpec[listKey] : []) as Record<string, unknown>[];
-      const item = list[activeSelection.index];
-      if (!item) return <div className="se-muted">Select an entry to edit its properties.</div>;
-      const fields = schemaFieldsFor(schema, activeSelection.kind, kind);
-      const basePath = `/${listKey}/${activeSelection.index}`;
-      return (
-        <>
-          <div className="se-props-head">
-            <span>
-              {activeSelection.kind}: {String(item.name ?? "")}
-            </span>
-            <button type="button" className="se-btn se-btn-xs" onClick={() => setActiveSelection({ kind: "block" })}>
-              {kind}
-            </button>
-          </div>
-          <div className="se-props-body">
-            {fields.map((f) => (
-              <SchemaFieldControl
-                key={f.name}
-                field={f}
-                value={item[f.name]}
-                onChange={(v) =>
-                  updateArrayItem(listKey, activeSelection.index, (cur) => {
-                    const next = { ...cur };
-                    if (v === undefined) delete next[f.name];
-                    else next[f.name] = v;
-                    return next;
-                  })
-                }
-                schema={schema}
-                types={types}
-                services={services}
-                problems={problemsAtPath(problems, `${basePath}/${f.name}`)}
-                testId={`prop-${activeSelection.kind}-${f.name}`}
-              />
-            ))}
-          </div>
-        </>
-      );
-    }
-
-    // Default: Block or Type body properties (driven 100% by schema, automatically includes BE11 newer-minor optional keys!)
-    const skip = activeMode === "symbol" ? BLOCK_TOP_HANDLED_KEYS : TYPE_TOP_HANDLED_KEYS;
-    const bodyFields = schemaFieldsFor(schema, "spec", kind).filter((f) => !skip.has(f.name));
-    return (
-      <>
-        <div className="se-props-head">
-          <span>{activeMode === "symbol" ? `Block Properties (${kind})` : `Type Properties (${kind})`}</span>
-        </div>
-        <div className="se-props-body">
-          {bodyFields.map((f) => (
-            <SchemaFieldControl
-              key={f.name}
-              field={f}
-              value={activeSpec[f.name]}
-              onChange={(v) =>
-                updateActiveSpec((prev) => {
-                  const next = { ...prev };
-                  if (v === undefined) delete next[f.name];
-                  else next[f.name] = v;
-                  return next;
-                })
-              }
-              schema={schema}
-              kind={kind}
-              types={types}
-              services={services}
-              problems={problemsAtPath(problems, `/${f.name}`)}
-              onNewType={
-                activeMode === "symbol" && (f.name === "params" || f.name === "srv")
-                  ? () =>
-                      openSubViewForPin(
-                        { scope: "block", propKey: f.name as "params" | "srv", label: `${kind}.${f.name}` },
-                        f.name === "srv" ? "service" : "params",
-                      )
-                  : undefined
-              }
-              testId={`prop-block-${f.name}`}
-            />
-          ))}
-        </div>
-      </>
-    );
   };
 
   const nameProblems = problemsAtPath(problems, "/name");
@@ -1769,7 +1381,23 @@ function App() {
 
         {/* ---- Right Sidebar: Schema-driven Property Panel ---- */}
         <aside className="se-props" data-testid="property-panel">
-          {renderPropertyPanel()}
+          <SpecPropertyPanel
+            activeMode={activeMode}
+            activeSpec={activeSpec}
+            activeSelection={activeSelection}
+            kind={kind}
+            schema={schema}
+            types={types}
+            services={services}
+            problems={problems}
+            effectiveHandlers={effectiveHandlers}
+            checkedSpec={checkedSpec}
+            inSubView={inSubView}
+            onSelect={setActiveSelection}
+            onUpdateSpec={updateActiveSpec}
+            onUpdateArrayItem={updateArrayItem}
+            onOpenSubViewForPin={openSubViewForPin}
+          />
         </aside>
       </div>
     </div>

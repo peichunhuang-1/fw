@@ -12,6 +12,7 @@ html, body, #root {
 }
 
 * { box-sizing: border-box; }
+button, input, select, textarea { color: inherit; font: inherit; }
 
 .se-root {
   display: flex;

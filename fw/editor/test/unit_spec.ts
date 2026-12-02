@@ -500,7 +500,12 @@ test("Handler Matrix helpers materialize checked handlers and toggle uses/option
 
 test("security: spec editor webview sources contain zero unsafe DOM sinks or native popups", () => {
   const editorDir = path.resolve(__dirname, "../..");
-  const webviewFiles = ["webview/spec_editor.tsx", "webview/spec_widgets.tsx", "webview/spec_type_view.tsx"];
+  const webviewFiles = [
+    "webview/spec_editor.tsx",
+    "webview/spec_property_panel.tsx",
+    "webview/spec_widgets.tsx",
+    "webview/spec_type_view.tsx",
+  ];
   const forbidden = [
     /dangerouslySetInnerHTML/,
     /\.innerHTML\b/,
