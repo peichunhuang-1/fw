@@ -1,6 +1,7 @@
 // Reusable schema-driven controls and inline JSX SVG pin glyphs for the Spec Editor (block editor plan 2a.3 / 2a.4).
 // Security: 100% React JSX auto-escaping; zero dangerouslySetInnerHTML / innerHTML; zero alert/confirm/prompt/console.log.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   FIELD_SCALAR_TYPES,
   fieldTypeCandidatesForKind,
@@ -277,6 +278,11 @@ export function SearchableSelect({
     }
   }, [minMenuWidth, alignRight]);
 
+  const openMenu = useCallback(() => {
+    computePosition();
+    setOpen(true);
+  }, [computePosition]);
+
   const closeMenu = useCallback(() => {
     setOpen(false);
     setQuery("");
@@ -287,7 +293,7 @@ export function SearchableSelect({
     (nextVal: string) => {
       closeMenu();
       onChangeRef.current(nextVal);
-      triggerRef.current?.focus();
+      triggerRef.current?.focus({ preventScroll: true });
     },
     [closeMenu],
   );
@@ -306,22 +312,33 @@ export function SearchableSelect({
     return () => el.removeEventListener("fw-probe-select", handler);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     computePosition();
+  }, [open, computePosition]);
+
+  useEffect(() => {
+    if (!open) return;
     if (showSearch) {
-      requestAnimationFrame(() => searchRef.current?.focus());
+      requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true }));
     }
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node | null;
       if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return;
       closeMenu();
     };
+    const onScroll = (e: Event) => {
+      const target = e.target as Node | null;
+      if (target && menuRef.current?.contains(target)) return;
+      computePosition();
+    };
     const onResize = () => computePosition();
     window.addEventListener("mousedown", onPointerDown, true);
+    window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", onResize);
     return () => {
       window.removeEventListener("mousedown", onPointerDown, true);
+      window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onResize);
     };
   }, [open, showSearch, computePosition, closeMenu]);
@@ -383,12 +400,12 @@ export function SearchableSelect({
         title={selectedLabel}
         onClick={() => {
           if (open) closeMenu();
-          else setOpen(true);
+          else openMenu();
         }}
         onKeyDown={(e) => {
           if (!open && (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ")) {
             e.preventDefault();
-            setOpen(true);
+            openMenu();
           } else if (open) {
             handleKeyDown(e);
           }
@@ -398,14 +415,15 @@ export function SearchableSelect({
         <span className="se-combo-caret" aria-hidden="true">▾</span>
       </button>
 
-      {open && (
-        <div
-          ref={menuRef}
-          className="se-combo-menu"
-          style={menuStyle}
-          role="listbox"
-          onKeyDown={handleKeyDown}
-        >
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="se-combo-menu"
+            style={menuStyle}
+            role="listbox"
+            onKeyDown={handleKeyDown}
+          >
           {showSearch && (
             <div className="se-combo-search-wrap">
               <input
@@ -514,8 +532,9 @@ export function SearchableSelect({
               })}
             </div>
           )}
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
     </div>
   );
 }
