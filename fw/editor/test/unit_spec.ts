@@ -14,7 +14,7 @@ import {
   SPEC_MAJOR,
   SPEC_MINOR,
 } from "../shared/spec_protocol";
-import type { SpecListItem, SpecProblem, SpecSchema } from "../shared/spec_protocol";
+import type { SpecApplyResult, SpecListItem, SpecProblem, SpecSchema } from "../shared/spec_protocol";
 import {
   cleanupSpecForSend,
   createdTypeRef,
@@ -47,6 +47,7 @@ import {
   collectUnsavedProjectFiles,
   isUnderProjectRoot,
   normalizeProjectRel,
+  parseApplyOutput,
   parseCheckOutput,
   parseScaffoldOutput,
   parseSchemaOutput,
@@ -54,6 +55,12 @@ import {
   SpecClient,
 } from "../src/spec_client";
 import type { FwRunner } from "../src/spec_client";
+import {
+  snapshotProjectDocs,
+  utf8ColToUtf16,
+  validatePlanPaths,
+  verifyDocumentVersions,
+} from "../src/spec_edits_pure";
 import { buildLibraryGroups, discoverProjectRoots } from "../src/library_model";
 import type { ManifestBlock } from "../src/manifest";
 
@@ -675,4 +682,131 @@ test("SpecClient caches types results and deduplicates concurrent clean types fe
   assert.equal(client.cachedTypes("/ws/pkg", env)?.types.length, 1);
   client.clearCache();
   assert.equal(client.cachedTypes("/ws/pkg", env), null);
+});
+
+// ---- 2b.3 BE5 / D5 WorkspaceEdit pure helpers & SpecClient apply/scaffoldEdits ----
+
+test("utf8ColToUtf16 converts 1-based UTF-8 byte columns to 0-based UTF-16 positions across CJK and emoji (D5)", () => {
+  // Pure ASCII
+  assert.equal(utf8ColToUtf16("double x = 0.5;", 1), 0);
+  assert.equal(utf8ColToUtf16("double x = 0.5;", 8), 7);
+  assert.equal(utf8ColToUtf16("double x = 0.5;", 999), 15);
+
+  // Traditional Chinese (each CJK char = 3 UTF-8 bytes, 1 UTF-16 code unit)
+  const cjkLine = "/* 濾波 */ double alpha = 0.5;";
+  // "/* " = 3 bytes, "濾波" = 6 bytes, " */ " = 4 bytes -> "double" starts at byte 13 (1-based col 14)
+  const doubleByteCol = Buffer.byteLength("/* 濾波 */ ", "utf8") + 1;
+  assert.equal(doubleByteCol, 14);
+  const doubleUtf16 = utf8ColToUtf16(cjkLine, doubleByteCol);
+  assert.equal(cjkLine.slice(doubleUtf16, doubleUtf16 + 6), "double");
+
+  // 4-byte astral emoji (4 UTF-8 bytes, 2 UTF-16 code units / surrogate pair)
+  const emojiLine = "// 🚀 gain";
+  const gainByteCol = Buffer.byteLength("// 🚀 ", "utf8") + 1;
+  assert.equal(gainByteCol, 9);
+  const gainUtf16 = utf8ColToUtf16(emojiLine, gainByteCol);
+  assert.equal(emojiLine.slice(gainUtf16), "gain");
+});
+
+test("validatePlanPaths rejects escaping paths and verifyDocumentVersions catches stale buffers (BE5)", () => {
+  const basePlan: SpecApplyResult = {
+    fw_spec_apply: 1,
+    level: "auto",
+    edits: [{ file: "types/pose.hpp", start: { line: 1, col: 1 }, end: { line: 1, col: 1 }, text: "" }],
+    creates: [{ file: "types/pose_ros.hpp", text: "#pragma once\n" }],
+    renames: { ports: [], fields: [] },
+    todo: [],
+    added: [],
+    unmodified_notes: [],
+    problems: [],
+  };
+  assert.equal(validatePlanPaths("/ws/pkg", basePlan), null);
+  assert.match(
+    validatePlanPaths("/ws/pkg", { ...basePlan, edits: [{ ...basePlan.edits[0], file: "../other/pose.hpp" }] }) ?? "",
+    /outside project root/,
+  );
+  assert.match(
+    validatePlanPaths("/ws/pkg", { ...basePlan, creates: [{ file: "/etc/passwd", text: "" }] }) ?? "",
+    /outside project root/,
+  );
+
+  // Version check: matching versions pass; bumped version or newly opened doc fails
+  const exp = new Map([["types/pose.hpp", 3], ["CMakeLists.txt", 1]]);
+  const curOk = new Map([["types/pose.hpp", 3], ["CMakeLists.txt", 1]]);
+  assert.equal(verifyDocumentVersions(["types/pose.hpp", "CMakeLists.txt"], exp, curOk), null);
+  const curBumped = new Map([["types/pose.hpp", 4], ["CMakeLists.txt", 1]]);
+  assert.match(verifyDocumentVersions(["types/pose.hpp"], exp, curBumped) ?? "", /changed while computing edits/);
+  const curOpened = new Map([["types/pose.hpp", 3], ["CMakeLists.txt", 1], ["package.xml", 1]]);
+  assert.match(verifyDocumentVersions(["package.xml"], exp, curOpened) ?? "", /was opened/);
+});
+
+test("snapshotProjectDocs captures dirty CMakeLists.txt and package.xml alongside source files (BE5)", () => {
+  const snap = snapshotProjectDocs("/ws/pkg", [
+    { uri: { scheme: "file", fsPath: "/ws/pkg/CMakeLists.txt" }, version: 2, isDirty: true, getText: () => "# dirty cmake" },
+    { uri: { scheme: "file", fsPath: "/ws/pkg/package.xml" }, version: 5, isDirty: false, getText: () => "<package/>" },
+    { uri: { scheme: "file", fsPath: "/ws/pkg/types/pose.hpp" }, version: 7, isDirty: true, getText: () => "struct Pose {};" },
+    { uri: { scheme: "file", fsPath: "/ws/pkg-other/types/evil.hpp" }, version: 1, isDirty: true, getText: () => "nope" },
+  ]);
+  assert.deepEqual(snap.unsaved, {
+    "CMakeLists.txt": "# dirty cmake",
+    "types/pose.hpp": "struct Pose {};",
+  });
+  assert.equal(snap.versions.get("CMakeLists.txt"), 2);
+  assert.equal(snap.versions.get("package.xml"), 5);
+  assert.equal(snap.versions.get("types/pose.hpp"), 7);
+  assert.equal(snap.versions.has("../pkg-other/types/evil.hpp"), false);
+  assert.equal(snap.dirtyBefore.has("CMakeLists.txt"), true);
+  assert.equal(snap.dirtyBefore.has("package.xml"), false);
+});
+
+test("parseApplyOutput and SpecClient.apply / scaffoldEdits enforce root bounds and parse BE5 responses", async () => {
+  const sampleOut = JSON.stringify({
+    fw_spec_apply: 1,
+    level: "auto",
+    edits: [{ file: "types/p.hpp", start: { line: 4, col: 1 }, end: { line: 4, col: 10 }, text: "ok" }],
+    creates: [{ file: "types/p_ros.hpp", text: "#pragma once\n" }],
+    renames: { ports: [], fields: [] },
+    todo: [],
+    added: ["CMakeLists.txt: added find_package(std_msgs REQUIRED)"],
+    unmodified_notes: [],
+    problems: [],
+  });
+  const parsed = parseApplyOutput(sampleOut);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.data.creates.length, 1);
+    assert.equal(parsed.data.added.length, 1);
+  }
+  assert.equal(parseApplyOutput("not json").ok, false);
+
+  const calls: { args: string[]; stdin?: string }[] = [];
+  const client = new SpecClient(async (args, opts) => {
+    calls.push({ args, stdin: opts.stdin });
+    return { kind: "ended", code: 0, signal: null, stdout: sampleOut, stderr: "" };
+  });
+  const bad = await client.apply("/ws/pkg", {}, "../escape.hpp#Foo", {}, [], {}, new AbortController().signal);
+  assert.equal(bad.ok, false);
+  assert.equal(calls.length, 0);
+
+  const okApply = await client.apply(
+    "/ws/pkg",
+    {},
+    "types/p.hpp#P",
+    { fw_spec: "1.3", kind: "type", name: "P" },
+    [],
+    { "types/p.hpp": "struct P {};" },
+    new AbortController().signal,
+  );
+  assert.equal(okApply.ok, true);
+  assert.deepEqual(calls[0].args, ["spec", "apply", "types/p.hpp#P", "--edits", "--json", "--stdin-files", "--root", "/ws/pkg"]);
+
+  const okScaff = await client.scaffoldEdits(
+    "/ws/pkg",
+    {},
+    { fw_spec: "1.3", kind: "algorithm", name: "A" },
+    { "CMakeLists.txt": "# unsaved" },
+    new AbortController().signal,
+  );
+  assert.equal(okScaff.ok, true);
+  assert.deepEqual(calls[1].args, ["scaffold", "--spec", "-", "--edits", "--json", "--stdin-files", "--root", "/ws/pkg"]);
 });

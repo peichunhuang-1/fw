@@ -6,8 +6,11 @@ import { fwRunProblem, lastLine, runFw } from "./fw_process";
 import type { FwRun } from "./fw_process";
 import { checkSpecVersion } from "../shared/spec_protocol";
 import type {
+  SpecApplyResult,
   SpecCheckResult,
+  SpecEditLevel,
   SpecListResult,
+  SpecRenamePair,
   SpecScaffoldResult,
   SpecSchema,
   SpecShowResult,
@@ -58,7 +61,7 @@ export function normalizeProjectRel(root: string, absPath: string): string | nul
   return path.relative(resolvedRoot, resolved).split(path.sep).join("/");
 }
 
-// Collects dirty project source files (headers, C++, .msg) for `--stdin-files`.
+// Collects dirty project source and build files (headers, C++, .msg, CMakeLists.txt, package.xml) for `--stdin-files`.
 export function collectUnsavedProjectFiles(
   root: string,
   docs: readonly { uri: { scheme: string; fsPath: string }; isDirty: boolean; getText(): string }[],
@@ -68,6 +71,10 @@ export function collectUnsavedProjectFiles(
     if (!doc.isDirty || doc.uri.scheme !== "file") continue;
     const rel = normalizeProjectRel(root, doc.uri.fsPath);
     if (!rel) continue;
+    if (rel === "CMakeLists.txt" || rel === "package.xml") {
+      files[rel] = doc.getText();
+      continue;
+    }
     if (!PROJECT_SOURCE_DIRS.some((d) => rel.startsWith(d))) continue;
     if (!/\.(cpp|cc|hpp|h|hh|hxx|msg)$/.test(rel)) continue;
     files[rel] = doc.getText();
@@ -113,6 +120,8 @@ export function parseCheckOutput(stdout: string): Outcome<SpecCheckResult> {
         build: Array.isArray(c.derived.build) ? c.derived.build : [],
       }
     : null;
+  const level: SpecEditLevel | undefined =
+    c.level === "auto" || c.level === "listed" || c.level === "refused" ? c.level : undefined;
   return {
     ok: true,
     data: {
@@ -120,6 +129,45 @@ export function parseCheckOutput(stdout: string): Outcome<SpecCheckResult> {
       problems: c.problems,
       spec: c.spec ?? null,
       derived,
+      ...(level ? { level } : {}),
+      ...(Array.isArray(c.todo) ? { todo: c.todo } : {}),
+    },
+  };
+}
+
+export function parseApplyOutput(stdout: string): Outcome<SpecApplyResult> {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(stdout);
+  } catch {
+    return { ok: false, error: "fw spec apply returned invalid JSON" };
+  }
+  const r = doc as Partial<SpecApplyResult>;
+  if (
+    !r ||
+    typeof r !== "object" ||
+    r.fw_spec_apply !== 1 ||
+    (r.level !== "auto" && r.level !== "listed" && r.level !== "refused") ||
+    !Array.isArray(r.edits) ||
+    !Array.isArray(r.creates)
+  ) {
+    return { ok: false, error: `unexpected fw spec apply format: ${JSON.stringify(r?.fw_spec_apply)}` };
+  }
+  return {
+    ok: true,
+    data: {
+      fw_spec_apply: 1,
+      level: r.level,
+      edits: r.edits,
+      creates: r.creates,
+      renames: {
+        ports: Array.isArray(r.renames?.ports) ? r.renames.ports : [],
+        fields: Array.isArray(r.renames?.fields) ? r.renames.fields : [],
+      },
+      todo: Array.isArray(r.todo) ? r.todo : [],
+      added: Array.isArray(r.added) ? r.added : [],
+      unmodified_notes: Array.isArray(r.unmodified_notes) ? r.unmodified_notes : [],
+      problems: Array.isArray(r.problems) ? r.problems : [],
     },
   };
 }
@@ -213,6 +261,11 @@ export class SpecClient {
     this.typesInFlight.clear();
   }
 
+  invalidateTypes(): void {
+    this.typesCache.clear();
+    this.typesInFlight.clear();
+  }
+
   private cacheKey(root: string, env: NodeJS.ProcessEnv): string {
     return `${env.PATH ?? ""}\0${root}`;
   }
@@ -256,18 +309,83 @@ export class SpecClient {
     spec: Record<string, unknown>,
     unsavedFiles: Record<string, string> | undefined,
     signal: AbortSignal,
+    edit?: { target: string; renames?: SpecRenamePair[] },
   ): Promise<Outcome<SpecCheckResult>> {
+    if (edit) {
+      const hash = edit.target.indexOf("#");
+      const relFile = hash >= 0 ? edit.target.slice(0, hash) : edit.target;
+      if (!isUnderProjectRoot(root, relFile)) {
+        return { ok: false, error: `target path '${relFile}' escapes the project root` };
+      }
+    }
     const validated = validateUnsaved(root, unsavedFiles);
     if (!validated.ok) return validated;
     const hasFiles = Object.keys(validated.data).length > 0;
-    const args = ["spec", "check", "--json", ...(hasFiles ? ["--stdin-files"] : []), "--root", root];
-    const stdin = hasFiles ? JSON.stringify({ spec, files: validated.data }) : JSON.stringify(spec);
+    const hasRenames = Boolean(edit?.renames && edit.renames.length > 0);
+    const useStdinEnvelope = hasFiles || hasRenames;
+    const args = [
+      "spec",
+      "check",
+      "--json",
+      ...(edit ? ["--edit", edit.target] : []),
+      ...(useStdinEnvelope ? ["--stdin-files"] : []),
+      "--root",
+      root,
+    ];
+    const stdin = useStdinEnvelope
+      ? JSON.stringify({ spec, files: validated.data, ...(hasRenames ? { renames: edit!.renames } : {}) })
+      : JSON.stringify(spec);
     const run = await this.runner(args, { cwd: root, env, signal, stdin });
     if (run.kind !== "ended") return { ok: false, error: fwRunProblem(args, run) ?? "fw spec check failed" };
     if (run.signal || (run.code !== 0 && run.code !== 1)) {
       return { ok: false, error: fwRunProblem(args, run) ?? lastLine(run.stderr) };
     }
     return parseCheckOutput(run.stdout);
+  }
+
+  async apply(
+    root: string,
+    env: NodeJS.ProcessEnv,
+    target: string,
+    spec: Record<string, unknown>,
+    renames: SpecRenamePair[],
+    unsavedFiles: Record<string, string> | undefined,
+    signal: AbortSignal,
+  ): Promise<Outcome<SpecApplyResult>> {
+    const hash = target.indexOf("#");
+    const relFile = hash >= 0 ? target.slice(0, hash) : target;
+    if (!isUnderProjectRoot(root, relFile)) {
+      return { ok: false, error: `target path '${relFile}' escapes the project root` };
+    }
+    const validated = validateUnsaved(root, unsavedFiles);
+    if (!validated.ok) return validated;
+    const args = ["spec", "apply", target, "--edits", "--json", "--stdin-files", "--root", root];
+    const stdin = JSON.stringify({ spec, files: validated.data, renames });
+    const run = await this.runner(args, { cwd: root, env, signal, stdin });
+    if (run.kind !== "ended") return { ok: false, error: fwRunProblem(args, run) ?? "fw spec apply failed" };
+    if (run.signal || (run.code !== 0 && run.code !== 1)) {
+      return { ok: false, error: fwRunProblem(args, run) ?? lastLine(run.stderr) };
+    }
+    return parseApplyOutput(run.stdout);
+  }
+
+  async scaffoldEdits(
+    root: string,
+    env: NodeJS.ProcessEnv,
+    spec: Record<string, unknown>,
+    unsavedFiles: Record<string, string> | undefined,
+    signal: AbortSignal,
+  ): Promise<Outcome<SpecApplyResult>> {
+    const validated = validateUnsaved(root, unsavedFiles);
+    if (!validated.ok) return validated;
+    const args = ["scaffold", "--spec", "-", "--edits", "--json", "--stdin-files", "--root", root];
+    const stdin = JSON.stringify({ spec, files: validated.data });
+    const run = await this.runner(args, { cwd: root, env, signal, stdin });
+    if (run.kind !== "ended") return { ok: false, error: fwRunProblem(args, run) ?? "fw scaffold failed" };
+    if (run.signal || (run.code !== 0 && run.code !== 1)) {
+      return { ok: false, error: fwRunProblem(args, run) ?? lastLine(run.stderr) };
+    }
+    return parseApplyOutput(run.stdout);
   }
 
   async list(

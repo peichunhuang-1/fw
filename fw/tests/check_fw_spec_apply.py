@@ -41,8 +41,9 @@ def ros_includes():
 def compiles(path, root):
     if not CXX or not INCLUDE:
         return True, ""
+    extra = ["-x", "c++"] if str(path).endswith((".hpp", ".h")) else []
     r = subprocess.run(
-        [CXX, "-std=c++17", "-fsyntax-only", "-I", INCLUDE, "-I", str(root), *["-I" + i for i in ros_includes()], str(path)],
+        [CXX, "-std=c++17", "-fsyntax-only", "-I", INCLUDE, "-I", str(root), *["-I" + i for i in ros_includes()], *extra, str(path)],
         capture_output=True,
         text=True,
         timeout=180,
@@ -490,6 +491,289 @@ FW_REGISTER_ALGORITHM_CLASS(Overloaded,
         check("ON((\"gain\"" not in l2_del_after, "Removed ON(gain) clause still present")
         ok, err = compiles(l2_path, p_l2)
         check(ok, f"SwapAlg after deleting gain port failed to compile: {err}")
+
+    # =========================================================================
+    # 2b.3: BE9 struct partial rewrites (params, hardware, type, enum, msg, service, file_validator)
+    #       + fw scaffold --spec - --edits --json --stdin-files
+    # =========================================================================
+    p_st = make_project("struct_edits_2b3")
+
+    # 12) params: sync dual defaults (member initializer + DEFAULT), add grouped field, preserve Chinese comment + compile + Oracle 4
+    r = run("scaffold", "--spec", "-", "--json", cwd=p_st, stdin=json.dumps({
+        "fw_spec": "1.3", "kind": "params", "name": "FilterParams",
+        "fields": [
+            {"name": "alpha", "type": "float64", "default": 0.5, "min": 0.0, "max": 1.0, "desc": "smoothing"},
+            {"name": "enabled", "type": "bool", "default": True},
+        ],
+    }))
+    check(r.returncode == 0, f"scaffold FilterParams failed: {r.stderr}")
+    fp_rel = "params/filter_params.hpp"
+    fp_path = p_st / fp_rel
+    fp_orig = fp_path.read_text(encoding="utf-8")
+    # Inject a UTF-8 Chinese inline comment on the untouched 'enabled' member
+    fp_path.write_text(fp_orig.replace("bool enabled = true;", "bool enabled = true;  // 啟用濾波器"), encoding="utf-8")
+    fp_spec = json.loads(run("spec", "show", f"{fp_rel}#FilterParams", "--json", cwd=p_st).stdout)["items"][0]["spec"]
+    fp_spec["fields"][0]["default"] = 0.25
+    fp_spec["fields"].append({
+        "name": "cutoff_hz", "type": "float64", "default": 10.0, "min": 1.0, "max": 100.0,
+        "unit": "Hz", "desc": "cutoff frequency", "key": "cutoff", "group": "tuning",
+    })
+    fp_spec["groups"] = [{"name": "tuning", "persist": "never", "apply_immediate": True}]
+    sr_fp = run("spec", "apply", f"{fp_rel}#FilterParams", "--json", cwd=p_st, stdin=json.dumps(fp_spec))
+    check(sr_fp.returncode == 0, f"FilterParams apply failed: out={sr_fp.stdout} err={sr_fp.stderr}")
+    if sr_fp.returncode == 0:
+        fp_after = fp_path.read_text(encoding="utf-8")
+        check("double alpha = 0.25;" in fp_after, f"FilterParams member default not updated: {fp_after}")
+        check("DEFAULT(0.25)" in fp_after, f"FilterParams DEFAULT not updated: {fp_after}")
+        check("bool enabled = true;  // 啟用濾波器" in fp_after, "FilterParams Chinese comment on untouched member was lost")
+        check('GROUP("tuning", PERSIST(never), APPLY(immediate)' in fp_after, "FilterParams GROUP missing")
+        check('KEY("cutoff")' in fp_after and 'UNIT("Hz")' in fp_after, "FilterParams KEY/UNIT missing")
+        ok, err = compiles(fp_path, p_st)
+        check(ok, f"FilterParams failed to compile: {err}")
+        # Oracle 4 round-trip after edit
+        fp_round = json.loads(run("spec", "show", f"{fp_rel}#FilterParams", "--json", cwd=p_st).stdout)["items"][0]["spec"]
+        rr = run("spec", "apply", f"{fp_rel}#FilterParams", "--edits", "--json", cwd=p_st, stdin=json.dumps(fp_round))
+        check(rr.returncode == 0 and json.loads(rr.stdout)["edits"] == [], f"FilterParams post-edit Oracle 4 failed: {rr.stdout}")
+
+    # 13) params BE9 dual-default mismatch: refuse editing mismatched default; allow editing unrelated desc
+    mis_rel = "params/mismatch_params.hpp"
+    mis_path = p_st / mis_rel
+    mis_text = (
+        "#pragma once\n"
+        "#include \"fw/fw.hpp\"\n"
+        "namespace proj {\n"
+        "struct MismatchParams {\n"
+        "    double gain = 1.0;\n"
+        "    int mode = 0;\n"
+        "};\n"
+        "}  // namespace proj\n\n"
+        "FW_PARAMS(proj::MismatchParams,\n"
+        "          FIELD(gain, DEFAULT(2.0)),\n"
+        "          FIELD(mode, DEFAULT(0)))\n"
+    )
+    mis_path.write_text(mis_text, encoding="utf-8")
+    mis_spec = json.loads(run("spec", "show", f"{mis_rel}#MismatchParams", "--json", cwd=p_st).stdout)["items"][0]["spec"]
+    mis_bad = copy.deepcopy(mis_spec)
+    mis_bad["fields"][0]["default"] = 3.0
+    chk_bad = run("spec", "check", "--json", "--edit", f"{mis_rel}#MismatchParams", cwd=p_st, stdin=json.dumps(mis_bad))
+    check(chk_bad.returncode != 0 and json.loads(chk_bad.stdout)["level"] == "refused",
+          f"BE9 dual-default mismatch check should refuse: {chk_bad.stdout}")
+    ap_bad = run("spec", "apply", f"{mis_rel}#MismatchParams", "--json", cwd=p_st, stdin=json.dumps(mis_bad))
+    check(ap_bad.returncode != 0 and json.loads(ap_bad.stdout)["level"] == "refused",
+          f"BE9 dual-default mismatch apply should refuse: {ap_bad.stdout}")
+    check(mis_path.read_text(encoding="utf-8") == mis_text, "Refused BE9 dual-default mismatch modified file!")
+    # Editing only desc of mismatched field (default unchanged) MUST succeed and preserve both values
+    mis_ok = copy.deepcopy(mis_spec)
+    mis_ok["fields"][0]["desc"] = "kept mismatch"
+    ap_ok = run("spec", "apply", f"{mis_rel}#MismatchParams", "--json", cwd=p_st, stdin=json.dumps(mis_ok))
+    check(ap_ok.returncode == 0 and json.loads(ap_ok.stdout)["level"] == "auto",
+          f"Editing desc of mismatched field should succeed: out={ap_ok.stdout} err={ap_ok.stderr}")
+    check("double gain = 1.0;" in mis_path.read_text(encoding="utf-8") and "DEFAULT(2.0)" in mis_path.read_text(encoding="utf-8"),
+          "Unchanged mismatched default was altered when only desc changed!")
+
+    # 14) hardware: add field with UNIT/DESC, remove field, preserve Chinese comment + compile + Oracle 4
+    r = run("scaffold", "--spec", "-", "--json", cwd=p_st, stdin=json.dumps({
+        "fw_spec": "1.3", "kind": "hardware", "name": "DriveHw",
+        "fields": [
+            {"name": "wheel_radius", "type": "float64", "unit": "m"},
+            {"name": "old_limit", "type": "float64", "unit": "m/s"},
+        ],
+    }))
+    check(r.returncode == 0, f"scaffold DriveHw failed: {r.stderr}")
+    hw_rel = "params/drive_hw.hpp"
+    hw_path = p_st / hw_rel
+    hw_path.write_text(hw_path.read_text(encoding="utf-8").replace("// m", "// 輪半徑 (m)"), encoding="utf-8")
+    hw_spec = json.loads(run("spec", "show", f"{hw_rel}#DriveHw", "--json", cwd=p_st).stdout)["items"][0]["spec"]
+    hw_spec["fields"] = [
+        hw_spec["fields"][0],
+        {"name": "max_omega", "type": "float64", "unit": "rad/s", "desc": "max wheel rate"},
+    ]
+    sr_hw = run("spec", "apply", f"{hw_rel}#DriveHw", "--json", cwd=p_st, stdin=json.dumps(hw_spec))
+    check(sr_hw.returncode == 0, f"DriveHw apply failed: out={sr_hw.stdout} err={sr_hw.stderr}")
+    if sr_hw.returncode == 0:
+        hw_after = hw_path.read_text(encoding="utf-8")
+        check("// 輪半徑 (m)" in hw_after, "DriveHw Chinese comment on surviving member was lost")
+        check("old_limit" not in hw_after and "max_omega" in hw_after and 'UNIT("rad/s")' in hw_after, f"DriveHw edit mismatch: {hw_after}")
+        ok, err = compiles(hw_path, p_st)
+        check(ok, f"DriveHw failed to compile: {err}")
+
+    # 15) type: FW_COW_TYPE + FW_TILE_TYPE sync on reorder/add + adding view & store creates types/<snake>.cpp + compile
+    r = run("scaffold", "--spec", "-", "--json", cwd=p_st, stdin=json.dumps({
+        "fw_spec": "1.3", "kind": "type", "name": "GridTile", "cow": True, "tile": "checked",
+        "fields": [
+            {"name": "x", "type": "float64", "init": 0.0},
+            {"name": "y", "type": "float64", "init": 0.0},
+        ],
+    }))
+    check(r.returncode == 0, f"scaffold GridTile failed: {r.stderr}")
+    gt_rel = "types/grid_tile.hpp"
+    gt_path = p_st / gt_rel
+    gt_spec = json.loads(run("spec", "show", f"{gt_rel}#GridTile", "--json", cwd=p_st).stdout)["items"][0]["spec"]
+    gt_spec["fields"] = [
+        gt_spec["fields"][1],
+        gt_spec["fields"][0],
+        {"name": "z", "type": "float64", "init": 1.0},
+    ]
+    gt_spec["store"] = True
+    gt_spec["view"] = {"msg": {"id": "std_msgs/msg/Float64"}, "fn": "proj::tile_view"}
+    sr_gt = run("spec", "apply", f"{gt_rel}#GridTile", "--json", cwd=p_st, stdin=json.dumps(gt_spec))
+    check(sr_gt.returncode == 0, f"GridTile apply failed: out={sr_gt.stdout} err={sr_gt.stderr}")
+    if sr_gt.returncode == 0:
+        gt_after = gt_path.read_text(encoding="utf-8")
+        check("FW_COW_TYPE(proj::GridTile, y, x, z)" in gt_after, f"GridTile FW_COW_TYPE not synced: {gt_after}")
+        check("FW_TILE_TYPE(GridTile, y, x, z)" in gt_after, f"GridTile FW_TILE_TYPE not synced: {gt_after}")
+        check("VIEW(std_msgs::msg::Float64, &proj::tile_view)" in gt_after, f"GridTile VIEW missing: {gt_after}")
+        check("#include <filesystem>" in gt_after and "void fw_save(" in gt_after, f"GridTile store decl missing: {gt_after}")
+        gt_cpp = p_st / "types/grid_tile.cpp"
+        check(gt_cpp.exists(), "GridTile types/grid_tile.cpp was not created!")
+        if gt_cpp.exists():
+            cpp_txt = gt_cpp.read_text(encoding="utf-8")
+            check("void tile_view(" in cpp_txt and "void fw_save(" in cpp_txt and "void fw_load(" in cpp_txt,
+                  f"GridTile .cpp missing stubs: {cpp_txt}")
+            ok, err = compiles(gt_cpp, p_st)
+            check(ok, f"GridTile types/grid_tile.cpp failed to compile: {err}")
+        # Removing store -> Level 2 listed with todo (BE7: keeps .cpp bodies)
+        gt_nostore = copy.deepcopy(json.loads(run("spec", "show", f"{gt_rel}#GridTile", "--json", cwd=p_st).stdout)["items"][0]["spec"])
+        gt_nostore.pop("store", None)
+        sr_ns = run("spec", "apply", f"{gt_rel}#GridTile", "--edits", "--json", cwd=p_st, stdin=json.dumps(gt_nostore))
+        check(sr_ns.returncode == 0 and json.loads(sr_ns.stdout)["level"] == "listed" and len(json.loads(sr_ns.stdout)["todo"]) >= 1,
+              f"Removing store should be listed with todo: {sr_ns.stdout}")
+
+    # 16) type: adding wire + adapter: true to existing type creates types/<snake>_ros.hpp, updates header + build files, compiles!
+    r = run("scaffold", "--spec", "-", "--json", cwd=p_st, stdin=json.dumps({
+        "fw_spec": "1.3", "kind": "type", "name": "MyPose",
+        "fields": [{"name": "x", "type": "float64", "init": 0.0}],
+    }))
+    check(r.returncode == 0, f"scaffold MyPose failed: {r.stderr}")
+    mp_rel = "types/my_pose.hpp"
+    mp_path = p_st / mp_rel
+    mp_spec = json.loads(run("spec", "show", f"{mp_rel}#MyPose", "--json", cwd=p_st).stdout)["items"][0]["spec"]
+    mp_spec["wire"] = {"id": "geometry_msgs/msg/Point"}
+    mp_spec["adapter"] = True
+    # First inspect --edits --json (dry run)
+    sr_mp_dry = run("spec", "apply", f"{mp_rel}#MyPose", "--edits", "--json", cwd=p_st, stdin=json.dumps(mp_spec))
+    check(sr_mp_dry.returncode == 0, f"MyPose wire+adapter --edits failed: out={sr_mp_dry.stdout} err={sr_mp_dry.stderr}")
+    if sr_mp_dry.returncode == 0:
+        d = json.loads(sr_mp_dry.stdout)
+        check(any(c["file"] == "types/my_pose_ros.hpp" for c in d["creates"]), f"MyPose missing _ros.hpp create: {d}")
+        check(any(e["file"] == mp_rel for e in d["edits"]), f"MyPose missing header edit: {d}")
+        check(any(e["file"] == "CMakeLists.txt" for e in d["edits"]), f"MyPose missing CMakeLists.txt edit: {d}")
+        check(any(e["file"] == "package.xml" for e in d["edits"]), f"MyPose missing package.xml edit: {d}")
+        check(not (p_st / "types/my_pose_ros.hpp").exists(), "--edits must not write to disk!")
+    # Now apply directly & compile
+    sr_mp = run("spec", "apply", f"{mp_rel}#MyPose", "--json", cwd=p_st, stdin=json.dumps(mp_spec))
+    check(sr_mp.returncode == 0, f"MyPose wire+adapter apply failed: out={sr_mp.stdout} err={sr_mp.stderr}")
+    if sr_mp.returncode == 0:
+        check((p_st / "types/my_pose_ros.hpp").exists(), "types/my_pose_ros.hpp not created")
+        mp_after = mp_path.read_text(encoding="utf-8")
+        check('#include "types/my_pose_ros.hpp"' in mp_after, f"MyPose missing _ros.hpp include: {mp_after}")
+        check("FW_REGISTER_TYPE(proj::MyPose, \"proj/MyPose\", geometry_msgs::msg::Point)" in mp_after,
+              f"MyPose FW_REGISTER_TYPE not updated: {mp_after}")
+        ok, err = compiles(mp_path, p_st)
+        check(ok, f"MyPose with generated TypeAdapter failed to compile: {err}")
+
+    # 17) enum: add/reorder enumerators, preserve Chinese comment + compile + Oracle 4
+    r = run("scaffold", "--spec", "-", "--json", cwd=p_st, stdin=json.dumps({
+        "fw_spec": "1.3", "kind": "enum", "name": "DriveMode", "values": ["Idle", "Auto"],
+    }))
+    check(r.returncode == 0, f"scaffold DriveMode failed: {r.stderr}")
+    en_rel = "types/drive_mode.hpp"
+    en_path = p_st / en_rel
+    en_path.write_text(en_path.read_text(encoding="utf-8").replace("enum class DriveMode", "// 駕駛模式\nenum class DriveMode"), encoding="utf-8")
+    en_spec = json.loads(run("spec", "show", f"{en_rel}#DriveMode", "--json", cwd=p_st).stdout)["items"][0]["spec"]
+    en_spec["values"] = ["Idle", "Manual", "Auto", "EStop"]
+    sr_en = run("spec", "apply", f"{en_rel}#DriveMode", "--json", cwd=p_st, stdin=json.dumps(en_spec))
+    check(sr_en.returncode == 0, f"DriveMode apply failed: out={sr_en.stdout} err={sr_en.stderr}")
+    if sr_en.returncode == 0:
+        en_after = en_path.read_text(encoding="utf-8")
+        check("// 駕駛模式" in en_after and "Idle, Manual, Auto, EStop" in en_after, f"DriveMode edit mismatch: {en_after}")
+        ok, err = compiles(en_path, p_st)
+        check(ok, f"DriveMode failed to compile: {err}")
+
+    # 18) msg: edit fields & constants, preserve Chinese comments, update CMakeLists.txt & package.xml + Oracle 4
+    r = run("scaffold", "--spec", "-", "--json", cwd=p_st, stdin=json.dumps({
+        "fw_spec": "1.3", "kind": "msg", "name": "Telemetry",
+        "constants": [{"name": "OK", "type": "uint8", "value": 0}],
+        "fields": [{"name": "voltage", "type": "float64"}],
+    }))
+    check(r.returncode == 0, f"scaffold Telemetry.msg failed: {r.stderr}")
+    mg_rel = "msg/Telemetry.msg"
+    mg_path = p_st / mg_rel
+    mg_path.write_text("# 遙測訊息\nuint8 OK=0\n\nfloat64 voltage  # 電池電壓\n", encoding="utf-8")
+    mg_spec = json.loads(run("spec", "show", f"{mg_rel}#Telemetry", "--json", cwd=p_st).stdout)["items"][0]["spec"]
+    mg_spec["constants"].append({"name": "WARN", "type": "uint8", "value": 1})
+    mg_spec["fields"].append({"name": "imu", "type": "sensor_msgs/Imu"})
+    sr_mg = run("spec", "apply", f"{mg_rel}#Telemetry", "--json", cwd=p_st, stdin=json.dumps(mg_spec))
+    check(sr_mg.returncode == 0, f"Telemetry.msg apply failed: out={sr_mg.stdout} err={sr_mg.stderr}")
+    if sr_mg.returncode == 0:
+        mg_after = mg_path.read_text(encoding="utf-8")
+        check("# 遙測訊息" in mg_after and "float64 voltage  # 電池電壓" in mg_after, f"Telemetry.msg comments lost: {mg_after}")
+        check("uint8 WARN=1" in mg_after and "sensor_msgs/Imu imu" in mg_after, f"Telemetry.msg edits missing: {mg_after}")
+        check("sensor_msgs" in (p_st / "CMakeLists.txt").read_text(encoding="utf-8"), "Telemetry.msg didn't update CMakeLists.txt")
+        check("<depend>sensor_msgs</depend>" in (p_st / "package.xml").read_text(encoding="utf-8"), "Telemetry.msg didn't update package.xml")
+
+    # 19) service: edit nested Request & Response fields + compile + Oracle 4
+    r = run("scaffold", "--spec", "-", "--json", cwd=p_st, stdin=json.dumps({
+        "fw_spec": "1.3", "kind": "service", "name": "Calibrate",
+        "request": [{"name": "samples", "type": "int32", "init": 10}],
+        "response": [{"name": "ok", "type": "bool", "init": False}],
+    }))
+    check(r.returncode == 0, f"scaffold Calibrate service failed: {r.stderr}")
+    sv_rel = "types/calibrate.hpp"
+    sv_path = p_st / sv_rel
+    sv_spec = json.loads(run("spec", "show", f"{sv_rel}#Calibrate", "--json", cwd=p_st).stdout)["items"][0]["spec"]
+    sv_spec["request"].append({"name": "label", "type": "string"})
+    sv_spec["response"].append({"name": "score", "type": "float64", "init": 1.0})
+    sr_sv = run("spec", "apply", f"{sv_rel}#Calibrate", "--json", cwd=p_st, stdin=json.dumps(sv_spec))
+    check(sr_sv.returncode == 0, f"Calibrate service apply failed: out={sr_sv.stdout} err={sr_sv.stderr}")
+    if sr_sv.returncode == 0:
+        sv_after = sv_path.read_text(encoding="utf-8")
+        check("#include <string>" in sv_after and "std::string label;" in sv_after and "double score = 1.0;" in sv_after,
+              f"Calibrate edit mismatch: {sv_after}")
+        ok, err = compiles(sv_path, p_st)
+        check(ok, f"Calibrate service failed to compile: {err}")
+
+    # 20) file_validator: changing function updates macro, inserts stub, keeps old body (BE7), level == listed, compiles
+    r = run("scaffold", "--spec", "-", "--json", cwd=p_st, stdin=json.dumps({
+        "fw_spec": "1.3", "kind": "file_validator", "name": "map_v1", "function": "check_v1",
+    }))
+    check(r.returncode == 0, f"scaffold file_validator failed: {r.stderr}")
+    fv_rel = "types/map_v1_validator.cpp"
+    fv_path = p_st / fv_rel
+    fv_spec = json.loads(run("spec", "show", f"{fv_rel}#map_v1", "--json", cwd=p_st).stdout)["items"][0]["spec"]
+    fv_spec["function"] = "check_v2"
+    sr_fv = run("spec", "apply", f"{fv_rel}#map_v1", "--json", cwd=p_st, stdin=json.dumps(fv_spec))
+    check(sr_fv.returncode == 0, f"file_validator apply failed: out={sr_fv.stdout} err={sr_fv.stderr}")
+    if sr_fv.returncode == 0:
+        fv_data = json.loads(sr_fv.stdout)
+        check(fv_data["level"] == "listed" and len(fv_data["todo"]) >= 1, f"file_validator change should be listed: {fv_data}")
+        fv_after = fv_path.read_text(encoding="utf-8")
+        check("check_v1(" in fv_after and "check_v2(" in fv_after and 'FW_REGISTER_FILE_VALIDATOR("map_v1", &check_v2)' in fv_after,
+              f"file_validator edit mismatch: {fv_after}")
+        ok, err = compiles(fv_path, p_st)
+        check(ok, f"file_validator failed to compile: {err}")
+
+    # 21) fw scaffold --spec - --edits --json --stdin-files (BE5 D6 unification: no disk write, emits creates + build edits)
+    p_sc = make_project("scaffold_edits_2b3")
+    unsaved_cmake = (p_sc / "CMakeLists.txt").read_text(encoding="utf-8") + "\n# unsaved comment\n"
+    sc_env = {
+        "spec": {
+            "fw_spec": "1.3", "kind": "algorithm", "name": "ImuNorm",
+            "inputs": [{"name": "imu", "type": {"id": "sensor_msgs/msg/Imu"}, "role": "trigger"}],
+            "outputs": [{"name": "norm", "type": {"id": "fw/float64"}}],
+        },
+        "files": {"CMakeLists.txt": unsaved_cmake},
+    }
+    sr_sc = run("scaffold", "--spec", "-", "--edits", "--json", "--stdin-files", "--root", str(p_sc), stdin=json.dumps(sc_env))
+    check(sr_sc.returncode == 0, f"scaffold --edits failed: out={sr_sc.stdout} err={sr_sc.stderr}")
+    if sr_sc.returncode == 0:
+        scd = json.loads(sr_sc.stdout)
+        check(scd["fw_spec_apply"] == 1 and scd["level"] == "auto", f"scaffold --edits format wrong: {scd}")
+        check(any(c["file"] == "algorithms/ImuNorm/ImuNorm.cpp" for c in scd["creates"]), f"scaffold --edits missing create: {scd}")
+        check(any(e["file"] == "CMakeLists.txt" for e in scd["edits"]), f"scaffold --edits missing CMakeLists.txt edit: {scd}")
+        check(any(e["file"] == "package.xml" for e in scd["edits"]), f"scaffold --edits missing package.xml edit: {scd}")
+        check(len(scd.get("added", [])) >= 2, f"scaffold --edits missing added summary: {scd}")
+        check(not (p_sc / "algorithms/ImuNorm/ImuNorm.cpp").exists(), "scaffold --edits must NOT write to disk!")
 
     if failures:
         print(f"\n{len(failures)} failure(s)")

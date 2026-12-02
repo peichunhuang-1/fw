@@ -1737,11 +1737,13 @@ bool parse_spec_node(const YAML::Node& doc, BlockRequest& block, StructRequest& 
 
 int scaffold_spec(int argc, char** argv) {
     std::string spec_file, root;
-    bool json = false;
+    bool json = false, edits_only = false, stdin_files = false;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--spec" && i + 1 < argc) spec_file = argv[++i];
         else if (a == "--json") json = true;
+        else if (a == "--edits") edits_only = true;
+        else if (a == "--stdin-files") stdin_files = true;
         else if (a == "--root" && i + 1 < argc) root = argv[++i];
         else return usage();
     }
@@ -1753,16 +1755,77 @@ int scaffold_spec(int argc, char** argv) {
         std::fprintf(stderr, "fw scaffold: cannot read %s\n", spec_file.c_str());
         return 1;
     }
+    const std::string resolved_root = root.empty() ? project_root_from(fs::current_path()) : project_root_from(root);
     BlockRequest block;
     StructRequest structure;
     bool is_block = false;
     SpecResult out;
-    if (!read_spec(text, block, structure, is_block, out)) {
-        std::fprintf(stderr, "fw scaffold: %s: %s\n", out.path.empty() ? "/" : out.path.c_str(), out.problem.c_str());
+    std::map<std::string, std::string> unsaved;
+    bool parsed = false;
+    if (stdin_files) {
+        YAML::Node env;
+        try {
+            env = YAML::Load(text);
+            std::string why;
+            if (!env.IsMap() || !env["spec"]) {
+                out.problem = "--stdin-files reads {\"spec\": {...}, \"files\": {<path>: <text>}}";
+            } else if (env["files"] && !read_files_map(env["files"], resolved_root, unsaved, why)) {
+                out.problem = "--stdin-files: " + why;
+            } else {
+                block.unsaved_files = structure.unsaved_files = unsaved;
+                parsed = read_spec_node(env["spec"], block, structure, is_block, out);
+            }
+        } catch (const YAML::Exception& e) {
+            out.problem = fmt("--stdin-files: not JSON: %s", e.what());
+        }
+    } else {
+        parsed = read_spec(text, block, structure, is_block, out);
+    }
+    if (!parsed) {
+        if (edits_only) {
+            EditPlan plan;
+            plan.level = "refused";
+            plan.problems.push_back({"error", out.path, out.problem});
+            std::printf("%s\n", apply_plan_json(plan).c_str());
+        } else {
+            std::fprintf(stderr, "fw scaffold: %s: %s\n", out.path.empty() ? "/" : out.path.c_str(), out.problem.c_str());
+        }
         return 1;
     }
     block.root = structure.root = root;
-    block.json_out = structure.json_out = json;
+    block.json_out = structure.json_out = json || edits_only;
+    if (edits_only) {
+        EditPlan plan;
+        const int rc = is_block ? scaffold_block(block, false, out) : scaffold_struct_request(structure, false, out);
+        if (rc != 0) {
+            plan.level = "refused";
+            plan.problems.push_back({"error", out.path, out.problem});
+            std::printf("%s\n", apply_plan_json(plan).c_str());
+            return 1;
+        }
+        for (const auto& [rel, content] : out.files) {
+            plan.creates.push_back({rel, content});
+        }
+        std::vector<BuildFileChange> build_changes;
+        BuildNeeds needs;
+        if (!is_block && structure.kind == "msg") {
+            std::vector<std::string> deps;
+            for (const auto& p : out.packages)
+                if (p != "rosidl_default_generators") deps.push_back(p);
+            needs = plan_message_build(resolved_root, out.file, deps, unsaved, build_changes);
+        } else if (!out.packages.empty() || out.ros_build) {
+            ScaffoldTypes st;
+            st.ros_packages = out.packages;
+            st.ros = out.ros_build;
+            st.image = out.image_build;
+            needs = plan_build_needs(resolved_root, st, unsaved, build_changes);
+        }
+        for (const auto& ch : build_changes) plan.edits.push_back(diff_to_text_edit(ch.rel, ch.before, ch.after));
+        plan.added = needs.added;
+        plan.unmodified_notes = needs.left;
+        std::printf("%s\n", apply_plan_json(plan).c_str());
+        return 0;
+    }
     const int rc = is_block ? scaffold_block(block, true, out) : scaffold_struct_request(structure, true, out);
     if (rc == 0 && json)
         std::printf("{\"wrote\":%s,\"added\":%s,\"left\":%s}\n", strings_json(out.wrote).c_str(), strings_json(out.added).c_str(),
@@ -1840,9 +1903,10 @@ int spec(int argc, char** argv) {
     const bool has_edit = !edit_target.empty();
     Shown old_shown;
     EditPlan edit_plan;
+    std::string edit_file_text;
     if (has_edit && ok) {
-        std::string rel_file, file_text, why;
-        if (!load_edit_target(resolved_root, edit_target, unsaved, old_shown, rel_file, file_text, why)) {
+        std::string rel_file, why;
+        if (!load_edit_target(resolved_root, edit_target, unsaved, old_shown, rel_file, edit_file_text, why)) {
             ok = false;
             out.path = "/file";
             out.problem = why;
@@ -1860,7 +1924,7 @@ int spec(int argc, char** argv) {
     if (has_edit && ok) {
         const SpecView new_view = is_block ? block_view(block, out) : struct_view(structure, out, pkg);
         bool is_noop = false;
-        classify_edit(old_shown, new_view, renames, edit_plan, is_noop);
+        classify_edit(old_shown, edit_file_text, new_view, renames, edit_plan, is_noop);
         if (edit_plan.level == "refused") ok = false;
     }
     if (json) {

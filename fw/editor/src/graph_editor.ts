@@ -49,7 +49,8 @@ import { readPackageName } from "./library_model";
 import type { SpecEditorManager, SpecEditorSession } from "./spec_editor";
 import { createdTypeRef } from "../shared/spec_model";
 import type { LibraryGroupId, RobotHardwareCandidate } from "../shared/spec_protocol";
-import { SpecClient } from "./spec_client";
+import { SpecClient, isUnderProjectRoot } from "./spec_client";
+import { applySpecPlan, snapshotOpenProjectDocs } from "./spec_workspace_edit";
 import type { TreeEditor } from "./tree_editor";
 import { treeRelative } from "./tree_editor";
 import { blockTrees, tapRequest, treeInstances } from "../shared/tree_live";
@@ -1201,17 +1202,86 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   // A block only in the world, from one of the robot's resources (ground truth, say): one output bound to it
-  // A binding refused for a missing TypeAdapter (plan isaac-sim D4, D9): fw scaffold --kind adapter writes it, and
-  // registers it in the type's header (plan sim-usability A5); a header it cannot change is opened beside it, with what
-  // to change there by hand (an include, FW_REGISTER_TYPE's third argument)
+  // A binding refused for a missing TypeAdapter (plan isaac-sim D4, D9; block editor plan 2b.3 / BE5):
+  // uses `fw spec show` + `fw spec apply --edits --json --stdin-files` and applies the cross-file edits
+  // (`types/<snake>_ros.hpp`, type header, `CMakeLists.txt`, `package.xml`) via ONE atomic `WorkspaceEdit`.
+  // Falls back to `fw scaffold --kind adapter` only if the type header is non-BE9 (unreadable by `fw spec show`).
   async writeAdapter(portType: string, msg: string) {
+    this.post({ type: "editResult", error: null });
+    const fail = (why: string) => {
+      this.post({ type: "editResult", error: `The TypeAdapter was not written: ${why}` });
+    };
+    const root = projectRoot(this.doc.uri.fsPath);
+    const env = await this.fwEnv();
+    if (typeof env === "string") return fail(env);
+
+    const pkg = readPackageName(root);
+    const targetId = !portType.includes("/") && !portType.includes("::") && pkg ? `${pkg}/${portType}` : portType;
+    const snap0 = snapshotOpenProjectDocs(root);
+    const ac = new AbortController();
+    const typesRes = await this.editor.specClient.types(root, env, snap0.unsaved, ac.signal);
+    const row = typesRes.ok
+      ? typesRes.data.types.find((r) => r.id === targetId || r.cpp === portType || r.cpp === `::${portType}`)
+      : undefined;
+
+    if (row && row.source === "package" && row.header && row.cpp) {
+      const typeName = row.cpp.split("::").pop() ?? "";
+      const target = `${row.header}#${typeName}`;
+      const showRes = await this.editor.specClient.show(root, env, target, snap0.unsaved, ac.signal);
+      const item = showRes.ok ? showRes.data.items[0] : undefined;
+      if (item && item.readable && item.spec && item.spec.kind === "type") {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const snap = attempt === 0 ? snap0 : snapshotOpenProjectDocs(root);
+          const updatedSpec: Record<string, unknown> = {
+            ...item.spec,
+            wire: { id: msg },
+            adapter: true,
+          };
+          const applyRes = await this.editor.specClient.apply(
+            root,
+            env,
+            target,
+            updatedSpec,
+            [],
+            snap.unsaved,
+            new AbortController().signal,
+          );
+          if (!applyRes.ok) return fail(applyRes.error);
+          const applied = await applySpecPlan(root, applyRes.data, snap.versions, snap.dirtyBefore);
+          if (!applied.ok) {
+            if (applied.stale && attempt === 0) continue;
+            return fail(applied.error);
+          }
+          this.editor.specClient.invalidateTypes();
+          this.editor.library?.refresh();
+          const createdRel = applied.created[0];
+          if (createdRel && isUnderProjectRoot(root, createdRel)) {
+            await this.openFile(path.resolve(root, createdRel));
+          } else if (isUnderProjectRoot(root, row.header)) {
+            await this.openFile(path.resolve(root, row.header));
+          }
+          const registered = applied.edited.includes(row.header)
+            ? ` (${row.header} includes it and registers ${portType} with ${msg})`
+            : "";
+          const added = applyRes.data.added;
+          this.tell(
+            `Fill in its two conversions${registered}.` +
+              (added.length > 0 ? ` ${added.join("; ")}.` : "") +
+              ` Build, then draw the binding again: ${portType} crosses as ${msg} then.`,
+          );
+          return;
+        }
+      }
+    }
+
+    // Fallback for non-BE9 hand-written headers (e.g. structs with methods) where `fw spec show` is read-only
     const out = await this.runFwHere(["scaffold", portType, "--kind", "adapter", "--to", msg], "The TypeAdapter was not written");
     const file = out?.match(/^fw scaffold: wrote (.+)$/m)?.[1];
     if (!file) return;
     const registered = out!.match(/^fw scaffold: (.+?) includes it now/m)?.[1];
     const header = out!.match(/^fw scaffold: by hand, in (.+?): /m)?.[1];
     const lines = [...out!.matchAll(/^ {4}(.+)$/gm)].map((x) => x[1]);
-    if (header) await this.openFile(path.join(projectRoot(this.doc.uri.fsPath), header));
+    if (header) await this.openFile(path.join(root, header));
     await this.openFile(file);
     const added = scaffoldAdded(out!);
     const where = header ? `; in ${header}, before its FW_REGISTER_TYPE (after the namespace closes): ${lines.join("  and  ")}`

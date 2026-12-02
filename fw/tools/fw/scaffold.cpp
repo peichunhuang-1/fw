@@ -1390,9 +1390,16 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     }
     // The packages its types come from: added to the build's two files (dry-run when !write so preview matches);
     // the file says what it needs only when they could not be
+    out.ros_build = types.ros;
+    out.image_build = types.image;
     BuildNeeds needs;
     if (!types.ros_packages.empty() || types.ros) {
-        needs = add_build_needs(root, types, write);
+        if (write) {
+            needs = add_build_needs(root, types, true);
+        } else {
+            std::vector<BuildFileChange> ignored;
+            needs = plan_build_needs(root, types, r.unsaved_files, ignored);
+        }
         if (needs.left.empty()) {
             const std::string said = ros_needs(types);
             if (const auto at = text.find(said); at != std::string::npos) text.erase(at, said.size());

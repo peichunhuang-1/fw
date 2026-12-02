@@ -370,4 +370,21 @@ BuildNeeds add_message_build(const std::string& root, const std::string& msg, co
     }
     return needs;
 }
+BuildNeeds plan_message_build(const std::string& root, const std::string& msg, const std::vector<std::string>& deps,
+                              const std::map<std::string, std::string>& unsaved, std::vector<BuildFileChange>& changes) {
+    BuildNeeds needs;
+    for (const bool cmake : {true, false}) {
+        const std::string rel = cmake ? "CMakeLists.txt" : "package.xml";
+        std::string text;
+        if (const auto it = unsaved.find(rel); it != unsaved.end()) {
+            text = it->second;
+        } else if (!read_text(fs::path(root) / rel, text)) {
+            needs.left.push_back(rel + " was not changed: it cannot be read");
+            continue;
+        }
+        const std::string now = cmake ? cmake_with_message(text, msg, deps, needs) : package_xml_with_message(text, deps, needs);
+        if (now != text) changes.push_back({rel, text, now});
+    }
+    return needs;
+}
 }  // namespace fw_cli

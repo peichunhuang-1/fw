@@ -1712,8 +1712,12 @@ edges:
       try {
         await spAlg.probe({ action: "click", selector: '[data-testid="add-input"]' });
         await until("type select shown", () => spAlg.probe({ action: "count", selector: '[data-testid="prop-input-type-select"]' }), (n) => n === 1);
-        const options = (await spAlg.probe({ action: "attrs", selector: '[data-testid="prop-input-type-select"] option', name: "value" })) as string[];
-        assert.ok(options.includes("fresh_pkg::FilterParams") && options.includes("fresh_pkg/Goal"), `expected fresh types in ${options.join(", ")}`);
+        await spAlg.probe({ action: "click", selector: '[data-testid="prop-input-type-select"] .se-combo-trigger' });
+        await until(
+          "fresh types in searchable type picker",
+          async () => (await spAlg.probe({ action: "attrs", selector: ".se-combo-menu .se-combo-opt", name: "data-value" })) as string[],
+          (opts) => Array.isArray(opts) && opts.includes("fresh_pkg::FilterParams") && opts.includes("fresh_pkg/Goal"),
+        );
       } finally {
         spAlg.panel.dispose();
       }

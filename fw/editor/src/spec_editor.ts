@@ -30,6 +30,7 @@ import { readPackageName } from "./library_model";
 import { buildNeeds } from "./new_block";
 import { paramsConfigYamlFromSpec } from "./params_template";
 import { collectUnsavedProjectFiles, isUnderProjectRoot } from "./spec_client";
+import { applySpecPlan, snapshotOpenProjectDocs } from "./spec_workspace_edit";
 
 export const SPEC_VIEW_TYPE = "fw.specEditor";
 
@@ -318,24 +319,47 @@ export class SpecEditorSession {
     }
     const spec = filterSpecBySchema(rawSpec, this.schema);
     const { env, setupScript } = await this.resolveEnv();
-    const ac = new AbortController();
-    const res = await this.editor.specClient.scaffold(this.options.root, env, spec, ac.signal);
-    if (!res.ok) {
-      this.post({ type: "error", message: res.error });
-      return;
+
+    // BE5: compute cross-file creates + build edits (`CMakeLists.txt`, `package.xml`) against open docs and apply
+    // atomically in ONE `vscode.WorkspaceEdit` (retrying once if a document version changed mid-flight).
+    let appliedResult: SpecScaffoldResult | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const snap = snapshotOpenProjectDocs(this.options.root);
+      const ac = new AbortController();
+      const planRes = await this.editor.specClient.scaffoldEdits(this.options.root, env, spec, snap.unsaved, ac.signal);
+      if (!planRes.ok) {
+        this.post({ type: "error", message: planRes.error });
+        return;
+      }
+      const applied = await applySpecPlan(this.options.root, planRes.data, snap.versions, snap.dirtyBefore);
+      if (applied.ok) {
+        appliedResult = {
+          wrote: applied.created,
+          added: planRes.data.added,
+          left: planRes.data.unmodified_notes,
+        };
+        break;
+      }
+      if (!applied.stale || attempt === 1) {
+        this.post({ type: "error", message: applied.error });
+        return;
+      }
     }
-    this.lastResult = res.data;
+    if (!appliedResult) return;
+
+    this.lastResult = appliedResult;
+    this.editor.specClient.invalidateTypes();
     this.editor.library?.refresh();
     if (subView) {
       await this.refreshTypes();
-      this.post({ type: "created", result: res.data, spec, subView: true });
+      this.post({ type: "created", result: appliedResult, spec, subView: true });
       return;
     }
-    this.post({ type: "created", result: res.data, spec, subView: false });
+    this.post({ type: "created", result: appliedResult, spec, subView: false });
 
-    await this.options.onCreated?.(spec, res.data);
+    await this.options.onCreated?.(spec, appliedResult);
 
-    const primaryRel = res.data.wrote[0];
+    const primaryRel = appliedResult.wrote[0];
     if (primaryRel && isUnderProjectRoot(this.options.root, primaryRel)) {
       const primaryAbs = path.resolve(this.options.root, primaryRel);
       await this.openFile(primaryAbs);
@@ -354,16 +378,16 @@ export class SpecEditorSession {
           }
           const needs = buildNeeds(text);
           if (needs.todo || needs.cmake) {
-            built = await offerBuild(name, primaryAbs, steps, res.data.added);
+            built = await offerBuild(name, primaryAbs, steps, appliedResult.added);
           } else {
             built = await buildProject(steps);
           }
         } else if (isBlockKind(kind)) {
-          built = await offerBuild(name, primaryAbs, steps, res.data.added);
+          built = await offerBuild(name, primaryAbs, steps, appliedResult.added);
         }
         if (built) {
           this.editor.library?.refresh();
-          await this.options.onBuilt?.(spec, res.data);
+          await this.options.onBuilt?.(spec, appliedResult);
         }
       }
     }

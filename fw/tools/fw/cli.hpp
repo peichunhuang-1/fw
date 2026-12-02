@@ -242,6 +242,8 @@ BuildNeeds plan_build_needs(const std::string& root, const ScaffoldTypes& types,
 // The project's own message, msg/<Name>.msg, in CMakeLists.txt and package.xml, with the packages its fields use (block
 // editor plan 1.6d)
 BuildNeeds add_message_build(const std::string& root, const std::string& msg, const std::vector<std::string>& deps);
+BuildNeeds plan_message_build(const std::string& root, const std::string& msg, const std::vector<std::string>& deps,
+                              const std::map<std::string, std::string>& unsaved, std::vector<BuildFileChange>& changes);
 
 // scaffold_adapter.cpp
 struct AdapterMsg {

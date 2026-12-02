@@ -137,6 +137,24 @@ struct RawEdit {
     std::string text;
 };
 
+// Sort and coalesce adjacent/same-position RawEdits so emitted TextEdits never touch the same boundary (VS Code safe).
+void finalize_raw_edits(std::vector<RawEdit>& edits) {
+    std::sort(edits.begin(), edits.end(), [](const RawEdit& a, const RawEdit& b) {
+        return a.start != b.start ? a.start < b.start : a.end < b.end;
+    });
+    std::vector<RawEdit> merged;
+    merged.reserve(edits.size());
+    for (auto& e : edits) {
+        if (!merged.empty() && merged.back().end == e.start) {
+            merged.back().end = e.end;
+            merged.back().text += e.text;
+        } else {
+            merged.push_back(std::move(e));
+        }
+    }
+    edits = std::move(merged);
+}
+
 TextEdit diff_to_edit(const std::string& rel, const std::string& before, const std::string& after) {
     std::size_t p = 0;
     const std::size_t min_len = std::min(before.size(), after.size());
@@ -1392,9 +1410,7 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
     }
 
     // Merge / sort raw_edits for the target file and convert to 1-based UTF-8 byte TextEdits (D5)
-    std::sort(raw_edits.begin(), raw_edits.end(), [](const RawEdit& a, const RawEdit& b) {
-        return a.start != b.start ? a.start < b.start : a.end < b.end;
-    });
+    finalize_raw_edits(raw_edits);
     for (const auto& re : raw_edits) {
         plan.edits.push_back({old_shown.file, idx.pos(re.start), idx.pos(re.end), re.text});
     }
@@ -1406,9 +1422,1114 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
         for (const auto& ch : build_changes) {
             plan.edits.push_back(diff_to_edit(ch.rel, ch.before, ch.after));
         }
+        for (const auto& a : needs.added) plan.added.push_back(a);
         for (const auto& l : needs.left) {
             plan.unmodified_notes.push_back(l);
         }
+    }
+}
+
+// =================================================================================================
+// 2b.3: BE9 struct partial rewrites (params, hardware, type, enum, msg, service, file_validator)
+// =================================================================================================
+
+bool values_equivalent(const std::string& a_in, const std::string& b_in) {
+    const std::string a = trim(a_in), b = trim(b_in);
+    if (a == b) return true;
+    if (a.empty() || b.empty()) return false;
+    if (json_number(a) && json_number(b)) {
+        try {
+            return std::stod(a) == std::stod(b);
+        } catch (...) {
+        }
+    }
+    // Compare brace-enclosed initializer lists element-by-element ({0, 0} == {0.0, 0.0})
+    if (a.size() >= 2 && a.front() == '{' && a.back() == '}' && b.size() >= 2 && b.front() == '{' && b.back() == '}') {
+        auto split_top = [](const std::string& inner) {
+            std::vector<std::string> parts;
+            int depth = 0;
+            std::size_t start = 0;
+            for (std::size_t i = 0; i < inner.size(); ++i) {
+                if ((inner[i] == '"' || inner[i] == '\'') && !is_digit_sep(inner, i)) {
+                    i = skip_literal(inner, i) - 1;
+                    continue;
+                }
+                if (inner[i] == '{' || inner[i] == '(' || inner[i] == '[') ++depth;
+                else if (inner[i] == '}' || inner[i] == ')' || inner[i] == ']') --depth;
+                else if (inner[i] == ',' && depth == 0) {
+                    parts.push_back(trim(inner.substr(start, i - start)));
+                    start = i + 1;
+                }
+            }
+            const std::string tail = trim(inner.substr(start));
+            if (!tail.empty() || !parts.empty()) parts.push_back(tail);
+            return parts;
+        };
+        const auto pa = split_top(a.substr(1, a.size() - 2));
+        const auto pb = split_top(b.substr(1, b.size() - 2));
+        if (pa.size() != pb.size()) return false;
+        for (std::size_t i = 0; i < pa.size(); ++i)
+            if (!values_equivalent(pa[i], pb[i])) return false;
+        return true;
+    }
+    return false;
+}
+
+bool field_same(const ViewField& a, const ViewField& b, bool compare_value) {
+    return a.name == b.name && type_same(a.type, b.type) &&
+           (!compare_value || values_equivalent(a.value, b.value)) && a.unit == b.unit &&
+           values_equivalent(a.min, b.min) && values_equivalent(a.max, b.max) && a.desc == b.desc &&
+           a.key == b.key && a.group == b.group;
+}
+
+bool group_same(const ViewGroup& a, const ViewGroup& b) {
+    return a.name == b.name && a.persist == b.persist && a.apply_immediate == b.apply_immediate;
+}
+
+// Find `struct <name> { ... }` inside [from, to) of blanked code.
+bool find_struct_body_in(const std::string& blanked, std::size_t from, std::size_t to, const std::string& name,
+                         std::size_t& open_brace, std::size_t& close_brace) {
+    const std::string pat = "struct " + name;
+    for (std::size_t i = blanked.find(pat, from); i != std::string::npos && i < to; i = blanked.find(pat, i + 1)) {
+        if (i > 0 && (std::isalnum(uc(blanked[i - 1])) || blanked[i - 1] == '_')) continue;
+        std::size_t j = i + pat.size();
+        if (j < to && (std::isalnum(uc(blanked[j])) || blanked[j] == '_')) continue;
+        while (j < to && std::isspace(uc(blanked[j]))) ++j;
+        if (j >= to || blanked[j] != '{') continue;
+        int depth = 0;
+        for (std::size_t k = j; k < to;) {
+            if ((blanked[k] == '"' || blanked[k] == '\'') && !is_digit_sep(blanked, k)) {
+                k = skip_literal(blanked, k);
+                continue;
+            }
+            if (blanked[k] == '{') ++depth;
+            else if (blanked[k] == '}') {
+                --depth;
+                if (depth == 0) {
+                    open_brace = j;
+                    close_brace = k;
+                    return true;
+                }
+            }
+            ++k;
+        }
+        return false;
+    }
+    return false;
+}
+
+struct ParsedMember {
+    std::string name;
+    std::string type_spelling;
+    std::string init_expr;
+    bool brace_init = false;
+    bool multi_decl = false;
+    std::size_t line_start = 0;   // byte offset of start of line
+    std::size_t line_end = 0;     // byte offset past '\n' (or end of statement if shared line)
+    std::size_t decl_start = 0;   // first non-ws byte of statement
+    std::size_t semi_pos = 0;     // byte offset of ';'
+    std::size_t init_start = 0;   // byte offset of '=' or '{' (0 if none)
+    std::size_t init_end = 0;     // byte offset after initializer (0 if none)
+    std::string indent;
+};
+
+// Parse simple BE9 member declarations directly inside struct `{ ... }`.
+std::vector<ParsedMember> parse_struct_members(const std::string& raw, const std::string& blanked,
+                                               std::size_t open_brace, std::size_t close_brace) {
+    std::vector<ParsedMember> out;
+    int depth = 0;
+    std::size_t from = open_brace + 1;
+    for (std::size_t k = open_brace + 1; k < close_brace;) {
+        if ((blanked[k] == '"' || blanked[k] == '\'') && !is_digit_sep(blanked, k)) {
+            k = skip_literal(blanked, k);
+            continue;
+        }
+        const char c = blanked[k];
+        if (c == '{' || c == '(' || c == '[') ++depth;
+        else if (c == '}' || c == ')' || c == ']') --depth;
+        if (c == ';' && depth == 0) {
+            const std::size_t semi = k;
+            std::size_t ds = from;
+            while (ds < semi && std::isspace(uc(blanked[ds]))) ++ds;
+            // Skip optional access label (`public:`, etc.)
+            for (const char* label : {"public:", "private:", "protected:"}) {
+                const std::size_t ln = std::strlen(label);
+                if (blanked.compare(ds, ln, label) == 0) {
+                    ds += ln;
+                    while (ds < semi && std::isspace(uc(blanked[ds]))) ++ds;
+                }
+            }
+            const std::string d = trim(blanked.substr(ds, semi - ds));
+            from = k + 1;
+            if (!d.empty()) {
+                // Find enclosing line boundaries (safe when statement owns its line)
+                std::size_t ls = ds;
+                while (ls > open_brace + 1 && raw[ls - 1] != '\n') --ls;
+                std::size_t le = semi + 1;
+                while (le < close_brace && raw[le] != '\n') ++le;
+                if (le < close_brace && raw[le] == '\n') ++le;
+                // Check if another statement follows on the same line after ';'
+                const bool trailing_code = !trim(blanked.substr(semi + 1, le - (semi + 1))).empty();
+                if (trailing_code) le = semi + 1;
+                std::string indent;
+                for (std::size_t p = ls; p < ds && (raw[p] == ' ' || raw[p] == '\t'); ++p) indent += raw[p];
+
+                // Parse declarators matching spec_show.cpp's member_declarators
+                std::size_t i = 0;
+                int angle = 0;
+                for (; i < d.size(); ++i) {
+                    const char ch = d[i];
+                    if (ch == '<') ++angle;
+                    else if (ch == '>') --angle;
+                    else if (angle == 0 && (ch == '=' || ch == ',' || ch == '[' || ch == '{')) break;
+                }
+                const std::string head = trim(d.substr(0, i));
+                std::size_t n = head.size();
+                while (n > 0 && (std::isalnum(uc(head[n - 1])) || head[n - 1] == '_')) --n;
+                const std::string base_type = trim(head.substr(0, n));
+                std::string mname = head.substr(n);
+                const std::size_t before = out.size();
+                for (;;) {
+                    std::string dims, init;
+                    bool brace_init = false;
+                    std::size_t init_s = 0, init_e = 0;
+                    while (i < d.size() && d[i] == '[') {
+                        const auto close_b = d.find(']', i);
+                        if (close_b == std::string::npos) break;
+                        dims += d.substr(i, close_b - i + 1);
+                        i = close_b + 1;
+                        while (i < d.size() && std::isspace(uc(d[i]))) ++i;
+                    }
+                    const bool brace = i < d.size() && d[i] == '{';
+                    if (i < d.size() && (d[i] == '=' || brace)) {
+                        brace_init = brace;
+                        init_s = ds + i;
+                        std::size_t j = brace ? i : i + 1;
+                        int id = 0;
+                        for (; j < d.size(); ++j) {
+                            if ((d[j] == '"' || d[j] == '\'') && !is_digit_sep(d, j)) {
+                                j = skip_literal(d, j) - 1;
+                                continue;
+                            }
+                            if (d[j] == '(' || d[j] == '{' || d[j] == '[') ++id;
+                            else if (d[j] == ')' || d[j] == '}' || d[j] == ']') --id;
+                            if (id == 0 && (d[j] == ',' || (brace && d[j] == '}'))) break;
+                        }
+                        if (brace && j < d.size()) ++j;
+                        init_e = ds + j;
+                        init = trim(d.substr(brace ? i : i + 1, j - (brace ? i : i + 1)));
+                        i = j;
+                    }
+                    ParsedMember pm;
+                    pm.name = mname;
+                    pm.type_spelling = base_type + dims;
+                    pm.init_expr = init;
+                    pm.brace_init = brace_init;
+                    pm.line_start = ls;
+                    pm.line_end = le;
+                    pm.decl_start = ds;
+                    pm.semi_pos = semi;
+                    pm.init_start = init_s;
+                    pm.init_end = init_e;
+                    pm.indent = indent.empty() ? "    " : indent;
+                    out.push_back(std::move(pm));
+                    while (i < d.size() && std::isspace(uc(d[i]))) ++i;
+                    if (i >= d.size() || d[i] != ',') break;
+                    std::size_t j = ++i;
+                    while (j < d.size() && std::isspace(uc(d[j]))) ++j;
+                    i = j;
+                    while (i < d.size() && (std::isalnum(uc(d[i])) || d[i] == '_')) ++i;
+                    mname = d.substr(j, i - j);
+                    while (i < d.size() && std::isspace(uc(d[i]))) ++i;
+                }
+                if (out.size() - before > 1) {
+                    for (std::size_t idx = before; idx < out.size(); ++idx) out[idx].multi_decl = true;
+                }
+            }
+        }
+        ++k;
+    }
+    return out;
+}
+
+// BE9 dual-default verification for FW_PARAMS: refuse changing a field's default if its struct member initializer and
+// DEFAULT(...) originally disagreed.
+void check_params_dual_defaults(const Shown& old_shown, const std::string& file_text, const SpecView& new_view,
+                                const std::vector<RenamePair>& renames, EditPlan& plan) {
+    if (old_shown.view.kind != "params" || file_text.empty()) return;
+    const std::string blanked = blank_comments(file_text);
+    std::size_t ob = 0, cb = 0;
+    if (!find_struct_body_in(blanked, 0, blanked.size(), old_shown.view.name, ob, cb)) return;
+    const auto members = parse_struct_members(file_text, blanked, ob, cb);
+    std::map<std::string, ParsedMember> mem_by_name;
+    for (const auto& m : members) mem_by_name[m.name] = m;
+
+    std::map<std::string, const ViewField*> old_by_name;
+    for (const auto& f : old_shown.view.fields) old_by_name[f.name] = &f;
+    std::map<std::string, std::string> renamed_from;
+    for (const auto& rn : renames) renamed_from[rn.to] = rn.from;
+
+    for (std::size_t i = 0; i < new_view.fields.size(); ++i) {
+        const auto& nf = new_view.fields[i];
+        const std::string orig_name = renamed_from.count(nf.name) ? renamed_from[nf.name] : nf.name;
+        const auto oit = old_by_name.find(orig_name);
+        if (oit == old_by_name.end()) continue;
+        const ViewField& of = *oit->second;
+        if (of.value.empty()) continue;  // had no DEFAULT(...): no disagreement possible
+        if (values_equivalent(of.value, nf.value)) continue;  // default unchanged
+        const auto mit = mem_by_name.find(orig_name);
+        if (mit == mem_by_name.end()) continue;
+        const std::string& mem_init = mit->second.init_expr;
+        if (mem_init.empty() || !values_equivalent(mem_init, of.value)) {
+            plan.level = "refused";
+            plan.problems.push_back(
+                {"error", "/fields/" + std::to_string(i) + "/default",
+                 fmt("default of '%s' differs between struct member initializer (%s) and DEFAULT(%s) (BE9): reconcile them manually before changing this default",
+                     nf.name.c_str(), mem_init.empty() ? "none" : mem_init.c_str(), of.value.c_str())});
+        }
+    }
+}
+
+void collect_missing_includes(const std::string& raw, std::size_t limit_pos, const std::vector<std::string>& wanted,
+                              std::vector<RawEdit>& raw_edits) {
+    std::vector<std::string> missing;
+    std::set<std::string> seen;
+    for (const auto& inc : wanted) {
+        if (inc.empty() || seen.count(inc)) continue;
+        seen.insert(inc);
+        if (raw.find(inc) == std::string::npos) missing.push_back(inc);
+    }
+    if (missing.empty()) return;
+    std::size_t insert_at = 0;
+    std::size_t pos = 0;
+    while (pos < limit_pos) {
+        const std::size_t nl = raw.find('\n', pos);
+        const std::size_t end = nl == std::string::npos ? raw.size() : nl + 1;
+        const std::string line = trim(raw.substr(pos, end - pos));
+        if (line.rfind("#include", 0) == 0) insert_at = end;
+        if (nl == std::string::npos) break;
+        pos = end;
+    }
+    std::string block;
+    for (const auto& m : missing) block += m + "\n";
+    raw_edits.push_back({insert_at, insert_at, block});
+}
+
+// Find matching closing '}' of the innermost namespace enclosing `pos`, or npos if global scope.
+std::size_t find_enclosing_ns_close(const std::string& blanked, std::size_t pos) {
+    std::vector<std::pair<std::size_t, bool>> stack;  // (open_brace, is_namespace)
+    for (std::size_t i = 0; i < pos;) {
+        if ((blanked[i] == '"' || blanked[i] == '\'') && !is_digit_sep(blanked, i)) {
+            i = skip_literal(blanked, i);
+            continue;
+        }
+        if (blanked[i] == '{') {
+            // Look backwards to check if preceded by `namespace ...`
+            std::size_t b = i;
+            while (b > 0 && blanked[b - 1] != ';' && blanked[b - 1] != '{' && blanked[b - 1] != '}') --b;
+            const std::string hdr = trim(blanked.substr(b, i - b));
+            const bool is_ns = hdr.rfind("namespace", 0) == 0 && (hdr.size() == 9 || std::isspace(uc(hdr[9])) || hdr[9] == '{');
+            stack.push_back({i, is_ns});
+        } else if (blanked[i] == '}' && !stack.empty()) {
+            stack.pop_back();
+        }
+        ++i;
+    }
+    std::size_t ns_open = std::string::npos;
+    for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
+        if (it->second) {
+            ns_open = it->first;
+            break;
+        }
+    }
+    if (ns_open == std::string::npos) return std::string::npos;
+    int depth = 0;
+    for (std::size_t k = ns_open; k < blanked.size();) {
+        if ((blanked[k] == '"' || blanked[k] == '\'') && !is_digit_sep(blanked, k)) {
+            k = skip_literal(blanked, k);
+            continue;
+        }
+        if (blanked[k] == '{') ++depth;
+        else if (blanked[k] == '}') {
+            --depth;
+            if (depth == 0) return k;
+        }
+        ++k;
+    }
+    return std::string::npos;
+}
+
+// Extract the raw argument spans of a top-level macro invocation starting at `macro_pos` (e.g. FW_REGISTER_TYPE(...)).
+std::vector<SourceSpan> macro_arg_spans(const std::string& blanked, std::size_t macro_start, std::size_t macro_end) {
+    std::vector<SourceSpan> out;
+    const std::size_t open = blanked.find('(', macro_start);
+    if (open == std::string::npos || open >= macro_end) return out;
+    int depth = 0;
+    std::size_t arg_s = open + 1;
+    for (std::size_t i = open + 1; i < macro_end;) {
+        if ((blanked[i] == '"' || blanked[i] == '\'') && !is_digit_sep(blanked, i)) {
+            i = skip_literal(blanked, i);
+            continue;
+        }
+        const char c = blanked[i];
+        if (c == '(') ++depth;
+        else if (c == ')') {
+            if (depth == 0) {
+                std::size_t s = arg_s, e = i;
+                while (s < e && std::isspace(uc(blanked[s]))) ++s;
+                while (e > s && std::isspace(uc(blanked[e - 1]))) --e;
+                if (s < e) out.push_back({s, e});
+                break;
+            }
+            --depth;
+        } else if (c == ',' && depth == 0) {
+            std::size_t s = arg_s, e = i;
+            while (s < e && std::isspace(uc(blanked[s]))) ++s;
+            while (e > s && std::isspace(uc(blanked[e - 1]))) --e;
+            out.push_back({s, e});
+            arg_s = i + 1;
+        }
+        ++i;
+    }
+    return out;
+}
+
+struct TraitMacroHit {
+    std::string macro;
+    std::size_t call_start = 0, call_end = 0;  // FW_...(...)
+    std::size_t line_start = 0, line_end = 0;  // full line including trailing ';' and '\n'
+    std::string arg0;
+};
+
+// Locate FW_COW_TYPE / FW_TILE_TYPE / FW_TILE_UNCHECKED for this struct in blanked code.
+std::vector<TraitMacroHit> find_trait_macros(const std::string& raw, const std::string& blanked,
+                                             const std::string& name, const std::string& cpp_full) {
+    std::vector<TraitMacroHit> hits;
+    auto bare = [](std::string s) {
+        s = trim(s);
+        if (s.rfind("::", 0) == 0) s = s.substr(2);
+        return s;
+    };
+    const std::string target_cpp = bare(cpp_full);
+    for (const char* macro : {"FW_COW_TYPE", "FW_TILE_TYPE", "FW_TILE_UNCHECKED"}) {
+        const std::size_t mlen = std::strlen(macro);
+        for (std::size_t i = blanked.find(macro); i != std::string::npos; i = blanked.find(macro, i + 1)) {
+            if (i > 0 && (std::isalnum(uc(blanked[i - 1])) || blanked[i - 1] == '_')) continue;
+            std::size_t j = i + mlen;
+            while (j < blanked.size() && std::isspace(uc(blanked[j]))) ++j;
+            if (j >= blanked.size() || blanked[j] != '(') continue;
+            int depth = 0;
+            std::size_t close = std::string::npos;
+            for (std::size_t k = j; k < blanked.size();) {
+                if ((blanked[k] == '"' || blanked[k] == '\'') && !is_digit_sep(blanked, k)) {
+                    k = skip_literal(blanked, k);
+                    continue;
+                }
+                if (blanked[k] == '(') ++depth;
+                else if (blanked[k] == ')') {
+                    --depth;
+                    if (depth == 0) {
+                        close = k;
+                        break;
+                    }
+                }
+                ++k;
+            }
+            if (close == std::string::npos) continue;
+            const auto args = macro_arg_spans(blanked, i, close + 1);
+            if (args.empty()) continue;
+            const std::string a0 = raw.substr(args[0].start, args[0].end - args[0].start);
+            const std::string b0 = bare(a0);
+            if (b0 != name && b0 != target_cpp) continue;
+            std::size_t ls = i;
+            while (ls > 0 && raw[ls - 1] != '\n') --ls;
+            std::size_t le = close + 1;
+            while (le < blanked.size() && (blanked[le] == ' ' || blanked[le] == '\t')) ++le;
+            if (le < blanked.size() && blanked[le] == ';') ++le;
+            while (le < raw.size() && raw[le] != '\n') ++le;
+            if (le < raw.size() && raw[le] == '\n') ++le;
+            hits.push_back({macro, i, close + 1, ls, le, a0});
+        }
+    }
+    return hits;
+}
+
+std::string quoted_cpp_string(const std::string& v) {
+    std::string why;
+    return field_literal("string", v, why);
+}
+
+std::string format_member_decl(const ViewField& f, ScaffoldTypes& types, std::set<std::string>& std_headers) {
+    FieldShape shape;
+    std::string why;
+    const bool shaped = !f.type.id.empty() && field_shape(f.type.id, shape, why);
+    const std::string c = shaped ? field_cpp(shape, types) : types.spelled("", f.type.cpp);
+    const std::string decl = member_declaration(f.type.cpp.empty() ? c : f.type.cpp, f.name);
+    for (const auto& [word, header] : std::vector<std::pair<const char*, const char*>>{
+             {"std::array<", "array"}, {"std::int", "cstdint"}, {"std::uint", "cstdint"}, {"std::string", "string"}, {"std::vector<", "vector"}})
+        if (decl.find(word) != std::string::npos) std_headers.insert(header);
+    return decl;
+}
+
+std::string format_new_member_line(const ViewField& f, const std::string& kind, const std::string& indent,
+                                   ScaffoldTypes& types, std::set<std::string>& std_headers) {
+    const std::string decl = format_member_decl(f, types, std_headers);
+    StructField sf;
+    sf.name = f.name;
+    sf.type = f.type.id;
+    sf.cpp = f.type.cpp;
+    sf.value = f.value;
+    const std::string zero = zero_value(sf);
+    const bool params = (kind == "params");
+    return indent + decl + (!f.value.empty() ? " = " + f.value : zero.empty() ? "" : " = " + zero) + ";" +
+           (params && f.value.empty() ? "  // no DEFAULT: the file must give it" : "") +
+           (f.unit.empty() ? "" : "  // " + f.unit) + "\n";
+}
+
+// Patch a struct body's members between `{` and `}`, preserving untouched lines/comments verbatim.
+void patch_struct_body(const std::string& raw, const std::string& blanked, std::size_t open_brace,
+                       std::size_t close_brace, const std::vector<ViewField>& old_fields,
+                       const std::vector<ViewField>& new_fields, const std::string& kind,
+                       const std::string& default_indent, ScaffoldTypes& types,
+                       std::set<std::string>& std_headers, std::vector<RawEdit>& raw_edits) {
+    const auto members = parse_struct_members(raw, blanked, open_brace, close_brace);
+    std::map<std::string, const ViewField*> old_map;
+    for (const auto& f : old_fields) old_map[f.name] = &f;
+    std::map<std::string, const ParsedMember*> mem_map;
+    bool any_multi = false;
+    std::string indent = default_indent;
+    for (const auto& m : members) {
+        mem_map[m.name] = &m;
+        if (m.multi_decl) any_multi = true;
+        if (!m.indent.empty()) indent = m.indent;
+    }
+
+    // Resolve all new fields' declarations/includes/std_headers first
+    auto build_updated_line = [&](const ViewField& nf) -> std::string {
+        const auto oit = old_map.find(nf.name);
+        const auto mit = mem_map.find(nf.name);
+        // Always run format_member_decl so types.includes / types.ros_packages / std_headers stay accurate
+        const std::string formatted = format_new_member_line(nf, kind, indent, types, std_headers);
+        if (oit == old_map.end() || mit == mem_map.end() || mit->second->multi_decl) return formatted;
+        const ViewField& of = *oit->second;
+        const ParsedMember& pm = *mit->second;
+        const bool type_unchanged = type_same(of.type, nf.type);
+        const bool val_unchanged = values_equivalent(of.value, nf.value);
+        if (type_unchanged && val_unchanged) {
+            return raw.substr(pm.line_start, pm.line_end - pm.line_start);
+        }
+        if (type_unchanged && !val_unchanged) {
+            // Preserve user's C++ type spelling and any custom trailing comment; update only initializer
+            StructField sf;
+            sf.name = nf.name;
+            sf.type = nf.type.id;
+            sf.cpp = nf.type.cpp;
+            sf.value = nf.value;
+            const std::string zero = zero_value(sf);
+            const std::string new_val = !nf.value.empty() ? nf.value : zero;
+            std::string line = raw.substr(pm.line_start, pm.line_end - pm.line_start);
+            const std::size_t rel_semi = pm.semi_pos - pm.line_start;
+            if (pm.init_start > 0 && pm.init_end >= pm.init_start && pm.init_end <= pm.semi_pos) {
+                const std::size_t rel_is = pm.init_start - pm.line_start;
+                const std::size_t rel_ie = pm.init_end - pm.line_start;
+                const std::string rep = new_val.empty() ? "" : (pm.brace_init && !new_val.empty() && new_val.front() == '{' ? new_val : "= " + new_val);
+                if (new_val.empty()) {
+                    std::size_t trim_s = rel_is;
+                    while (trim_s > 0 && (line[trim_s - 1] == ' ' || line[trim_s - 1] == '\t')) --trim_s;
+                    line.replace(trim_s, rel_ie - trim_s, "");
+                } else {
+                    line.replace(rel_is, rel_ie - rel_is, rep);
+                }
+            } else if (!new_val.empty()) {
+                line.insert(rel_semi, " = " + new_val);
+            }
+            // Strip scaffold's "// no DEFAULT: the file must give it" when a default was added
+            if (kind == "params" && !nf.value.empty()) {
+                const std::string marker = "  // no DEFAULT: the file must give it";
+                if (const auto mp = line.find(marker); mp != std::string::npos) line.erase(mp, marker.size());
+            }
+            return line;
+        }
+        return formatted;
+    };
+
+    // Check if member list is completely unchanged (same names, types, values, order)
+    bool body_unchanged = (old_fields.size() == new_fields.size());
+    for (std::size_t i = 0; body_unchanged && i < old_fields.size(); ++i) {
+        if (old_fields[i].name != new_fields[i].name || !type_same(old_fields[i].type, new_fields[i].type) ||
+            !values_equivalent(old_fields[i].value, new_fields[i].value))
+            body_unchanged = false;
+    }
+    if (body_unchanged) {
+        // Still collect includes/packages from surviving fields if needed (none new)
+        return;
+    }
+
+    // Check if surgical per-line edits are possible (no multi_decl, surviving order preserved, additions only at end)
+    std::vector<std::string> surviving_old, surviving_new;
+    std::set<std::string> old_names, new_names;
+    for (const auto& m : members) old_names.insert(m.name);
+    for (const auto& nf : new_fields) new_names.insert(nf.name);
+    for (const auto& m : members)
+        if (new_names.count(m.name)) surviving_old.push_back(m.name);
+    for (const auto& nf : new_fields)
+        if (old_names.count(nf.name)) surviving_new.push_back(nf.name);
+
+    bool can_line_patch = !any_multi && (surviving_old == surviving_new);
+    if (can_line_patch) {
+        bool seen_new = false;
+        for (const auto& nf : new_fields) {
+            if (!old_names.count(nf.name)) seen_new = true;
+            else if (seen_new) {
+                can_line_patch = false;
+                break;
+            }
+        }
+    }
+
+    if (can_line_patch && !members.empty()) {
+        std::map<std::string, const ViewField*> new_map;
+        for (const auto& nf : new_fields) new_map[nf.name] = &nf;
+        std::size_t append_at = members.back().line_end;
+        for (const auto& m : members) {
+            const auto nit = new_map.find(m.name);
+            if (nit == new_map.end()) {
+                raw_edits.push_back({m.line_start, m.line_end, ""});
+            } else {
+                const std::string orig_line = raw.substr(m.line_start, m.line_end - m.line_start);
+                const std::string updated = build_updated_line(*nit->second);
+                if (updated != orig_line) {
+                    raw_edits.push_back({m.line_start, m.line_end, updated});
+                }
+            }
+        }
+        std::string appended;
+        for (const auto& nf : new_fields) {
+            if (!old_names.count(nf.name)) appended += build_updated_line(nf);
+        }
+        if (!appended.empty()) {
+            raw_edits.push_back({append_at, append_at, appended});
+        }
+        return;
+    }
+
+    // Reordered, inserted in middle, empty struct, or multi-declarator: replace body inside `{ ... }`
+    std::size_t body_start = open_brace + 1;
+    if (body_start < close_brace && raw[body_start] == '\r') ++body_start;
+    if (body_start < close_brace && raw[body_start] == '\n') ++body_start;
+    std::size_t body_end = close_brace;
+    while (body_end > body_start && (raw[body_end - 1] == ' ' || raw[body_end - 1] == '\t')) --body_end;
+
+    std::string rebuilt;
+    if (new_fields.empty()) {
+        rebuilt = indent + "// its fields\n";
+    } else {
+        for (const auto& nf : new_fields) rebuilt += build_updated_line(nf);
+    }
+    raw_edits.push_back({body_start, body_end, rebuilt});
+}
+
+std::string format_params_or_hw_macro(const std::string& macro_name, const std::string& arg0,
+                                      const SpecView& v) {
+    std::string declared;
+    for (std::size_t k = 0; k < v.fields.size(); ++k) {
+        const auto& f = v.fields[k];
+        const std::string item =
+            "FIELD(" + f.name + (f.value.empty() ? "" : ", DEFAULT(" + f.value + ")") +
+            (f.min.empty() ? "" : ", RANGE(" + f.min + ", " + f.max + ")") +
+            (f.unit.empty() ? "" : ", UNIT(" + quoted_cpp_string(f.unit) + ")") +
+            (f.desc.empty() ? "" : ", DESC(" + quoted_cpp_string(f.desc) + ")") +
+            (f.key.empty() ? "" : ", KEY(" + quoted_cpp_string(f.key) + ")") + ")";
+        if (f.group.empty()) {
+            declared += ",\n          " + item;
+            continue;
+        }
+        const bool first = (k == 0 || v.fields[k - 1].group != f.group);
+        const bool last = (k + 1 == v.fields.size() || v.fields[k + 1].group != f.group);
+        if (first) {
+            const auto g = std::find_if(v.groups.begin(), v.groups.end(), [&](const ViewGroup& x) { return x.name == f.group; });
+            const std::string persist = (g != v.groups.end()) ? g->persist : "ask";
+            const bool immediate = (g != v.groups.end()) ? g->apply_immediate : false;
+            declared += ",\n          GROUP(" + quoted_cpp_string(f.group) +
+                        (persist == "never" ? ", PERSIST(never)" : "") +
+                        (immediate ? ", APPLY(immediate)" : "");
+        }
+        declared += ",\n                " + item + (last ? ")" : "");
+    }
+    return macro_name + "(" + arg0 + declared + ")";
+}
+
+void plan_struct_edits(const std::string& root, const Shown& old_shown, const std::string& raw,
+                       const SpecView& new_view, const std::map<std::string, std::string>& unsaved, EditPlan& plan) {
+    const SpecView& old_v = old_shown.view;
+    const std::string pkg = package_name(root);
+    const PosIndex idx(raw);
+
+    // ---- 1) .msg files (msg/<Name>.msg + CMakeLists.txt + package.xml) ----
+    if (old_v.kind == "msg") {
+        // Parse existing lines preserving leading comment block and per-item trailing comments
+        struct MsgLine {
+            std::string raw_line;
+            std::string kind;  // "other", "const", "field"
+            std::string name, type, value;
+        };
+        std::vector<MsgLine> lines;
+        std::istringstream in(raw);
+        for (std::string line; std::getline(in, line);) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            MsgLine ml{line, "other", "", "", ""};
+            const std::string t = trim(line);
+            if (!t.empty() && t[0] != '#') {
+                const auto sp = t.find_first_of(" \t");
+                if (sp != std::string::npos) {
+                    const std::string typ = t.substr(0, sp);
+                    std::string rest = trim(t.substr(sp));
+                    const auto eq = rest.find('='), hash = rest.find('#');
+                    if (eq != std::string::npos && (hash == std::string::npos || eq < hash)) {
+                        ml.kind = "const";
+                        ml.type = typ;
+                        ml.name = trim(rest.substr(0, eq));
+                        std::string val = trim(rest.substr(eq + 1));
+                        const bool q = !val.empty() && val[0] == '"';
+                        if (q) {
+                            const auto c2 = val.find('"', 1);
+                            if (c2 != std::string::npos) val = val.substr(1, c2 - 1);
+                        } else if (const auto h = val.find('#'); h != std::string::npos) {
+                            val = trim(val.substr(0, h));
+                        }
+                        std::string why;
+                        ml.value = msg_constant_value(typ, val, q, why);
+                    } else {
+                        if (hash != std::string::npos) rest = trim(rest.substr(0, hash));
+                        ml.kind = "field";
+                        ml.type = typ;
+                        ml.name = rest.substr(0, rest.find_first_of(" \t"));
+                    }
+                }
+            }
+            lines.push_back(std::move(ml));
+        }
+
+        // Preserve leading header comments
+        std::string updated;
+        std::size_t header_end = 0;
+        while (header_end < lines.size() && lines[header_end].kind == "other") {
+            const std::string t = trim(lines[header_end].raw_line);
+            if (t.empty() && header_end > 0) break;
+            updated += lines[header_end].raw_line + "\n";
+            ++header_end;
+        }
+        std::map<std::string, const MsgLine*> old_consts, old_fields_l;
+        for (const auto& ml : lines) {
+            if (ml.kind == "const") old_consts[ml.name] = &ml;
+            else if (ml.kind == "field") old_fields_l[ml.name] = &ml;
+        }
+        for (const auto& c : new_view.constants) {
+            const auto it = old_consts.find(c.name);
+            if (it != old_consts.end() && it->second->type == c.type && it->second->value == c.value) {
+                updated += it->second->raw_line + "\n";
+            } else {
+                updated += c.type + " " + c.name + "=" + c.value + "\n";
+            }
+        }
+        if (!new_view.constants.empty() && !new_view.fields.empty()) updated += "\n";
+        std::vector<std::string> deps;
+        for (const auto& f : new_view.fields) {
+            std::string ftype = f.type.id;
+            if (ftype.rfind(pkg + "/", 0) == 0) ftype = ftype.substr(pkg.size() + 1);
+            std::string dep_pkg, why;
+            msg_field_type(ftype, pkg, dep_pkg, why);
+            if (!dep_pkg.empty() && std::find(deps.begin(), deps.end(), dep_pkg) == deps.end()) deps.push_back(dep_pkg);
+
+            const auto it = old_fields_l.find(f.name);
+            if (it != old_fields_l.end() && (it->second->type == ftype || it->second->type == pkg + "/" + ftype)) {
+                updated += it->second->raw_line + "\n";
+            } else {
+                updated += ftype + " " + f.name + "\n";
+            }
+        }
+        if (updated != raw) {
+            plan.edits.push_back(diff_to_edit(old_shown.file, raw, updated));
+        }
+        std::vector<BuildFileChange> build_changes;
+        const BuildNeeds needs = plan_message_build(root, old_shown.file, deps, unsaved, build_changes);
+        for (const auto& ch : build_changes) plan.edits.push_back(diff_to_edit(ch.rel, ch.before, ch.after));
+        for (const auto& a : needs.added) plan.added.push_back(a);
+        for (const auto& l : needs.left) plan.unmodified_notes.push_back(l);
+        return;
+    }
+
+    const std::string blanked = blank_comments(raw);
+    std::vector<RawEdit> raw_edits;
+
+    // ---- 2) enum (enum class + FW_ENUM) ----
+    if (old_v.kind == "enum") {
+        // Update enum class <Name> { ... }
+        const std::string pat = "enum class " + old_v.name;
+        for (std::size_t i = blanked.find(pat); i != std::string::npos; i = blanked.find(pat, i + 1)) {
+            std::size_t j = i + pat.size();
+            if (j < blanked.size() && (std::isalnum(uc(blanked[j])) || blanked[j] == '_')) continue;
+            const auto open = blanked.find_first_of("{;", j);
+            if (open == std::string::npos || blanked[open] == ';') continue;
+            const auto close = blanked.find('}', open);
+            if (close != std::string::npos) {
+                raw_edits.push_back({open + 1, close, " " + joined_sep(new_view.values, ", ") + " "});
+                break;
+            }
+        }
+        // Update FW_ENUM(arg0, arg1, values...)
+        const auto args = macro_arg_spans(blanked, old_shown.reg_span.start, old_shown.reg_span.end);
+        if (args.size() >= 2) {
+            const std::string a0 = raw.substr(args[0].start, args[0].end - args[0].start);
+            const std::string a1 = raw.substr(args[1].start, args[1].end - args[1].start);
+            raw_edits.push_back({old_shown.reg_span.start, old_shown.reg_span.end,
+                                 "FW_ENUM(" + a0 + ", " + a1 + ", " + joined_sep(new_view.values, ", ") + ")"});
+        }
+        std::sort(raw_edits.begin(), raw_edits.end(), [](const RawEdit& a, const RawEdit& b) {
+            return a.start != b.start ? a.start < b.start : a.end < b.end;
+        });
+        for (const auto& re : raw_edits) plan.edits.push_back({old_shown.file, idx.pos(re.start), idx.pos(re.end), re.text});
+        return;
+    }
+
+    // ---- 3) file_validator (FW_REGISTER_FILE_VALIDATOR) ----
+    if (old_v.kind == "file_validator") {
+        if (old_v.function != new_view.function) {
+            const auto args = macro_arg_spans(blanked, old_shown.reg_span.start, old_shown.reg_span.end);
+            if (args.size() >= 1) {
+                const std::string a0 = raw.substr(args[0].start, args[0].end - args[0].start);
+                raw_edits.push_back({old_shown.reg_span.start, old_shown.reg_span.end,
+                                     "FW_REGISTER_FILE_VALIDATOR(" + a0 + ", &" + new_view.function + ")"});
+            }
+            // Insert stub if new function is not declared yet (keep old function body intact, BE7)
+            const auto fns = scan_methods_in_range(raw, blanked, idx, 0, old_shown.reg_span.start, true);
+            const bool has_fn = std::any_of(fns.begin(), fns.end(), [&](const MethodDecl& m) { return m.name == new_view.function; });
+            if (!has_fn) {
+                std::size_t insert_at = old_shown.reg_span.start;
+                while (insert_at > 0 && raw[insert_at - 1] != '\n') --insert_at;
+                // Prefer before closing anon namespace if present before registration
+                const auto ns_close = blanked.rfind('}', insert_at);
+                if (ns_close != std::string::npos) {
+                    std::size_t ns_line = ns_close;
+                    while (ns_line > 0 && raw[ns_line - 1] != '\n') --ns_line;
+                    insert_at = ns_line;
+                }
+                const std::string stub =
+                    "\nstd::string " + new_view.function + "(const std::filesystem::path& file) {\n"
+                    "    // TODO: open the file and check it\n"
+                    "    (void)file;\n"
+                    "    return {};\n"
+                    "}\n";
+                raw_edits.push_back({insert_at, insert_at, stub});
+            }
+        }
+        std::sort(raw_edits.begin(), raw_edits.end(), [](const RawEdit& a, const RawEdit& b) {
+            return a.start != b.start ? a.start < b.start : a.end < b.end;
+        });
+        for (const auto& re : raw_edits) plan.edits.push_back({old_shown.file, idx.pos(re.start), idx.pos(re.end), re.text});
+        return;
+    }
+
+    // ---- Shared setup for C++ struct kinds: params, hardware, type, service ----
+    ScaffoldTypes types;
+    std::vector<std::string> unread;
+    for (const auto& t : collect_types(root, unread, unsaved)) {
+        if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) types.own[t.id] = {t.cpp, t.header};
+    }
+    std::set<std::string> std_headers;
+    auto load_existing_file = [&](const std::string& rel, std::string& content) -> bool {
+        if (const auto it = unsaved.find(rel); it != unsaved.end()) {
+            content = it->second;
+            return true;
+        }
+        return read_text(fs::path(root) / rel, content);
+    };
+
+    // ---- 4) service (nested struct Request + struct Response) ----
+    if (old_v.kind == "service") {
+        std::size_t outer_o = 0, outer_c = 0;
+        if (!find_struct_body_in(blanked, 0, blanked.size(), old_v.name, outer_o, outer_c)) {
+            plan.level = "refused";
+            plan.problems.push_back({"error", "/name", fmt("struct %s not found in %s", old_v.name.c_str(), old_shown.file.c_str())});
+            return;
+        }
+        std::size_t req_o = 0, req_c = 0, res_o = 0, res_c = 0;
+        if (find_struct_body_in(blanked, outer_o + 1, outer_c, "Request", req_o, req_c)) {
+            patch_struct_body(raw, blanked, req_o, req_c, old_v.request, new_view.request, "service", "        ",
+                              types, std_headers, raw_edits);
+        }
+        if (find_struct_body_in(blanked, outer_o + 1, outer_c, "Response", res_o, res_c)) {
+            patch_struct_body(raw, blanked, res_o, res_c, old_v.response, new_view.response, "service", "        ",
+                              types, std_headers, raw_edits);
+        }
+        std::vector<std::string> wanted_inc;
+        for (const auto& h : std_headers) wanted_inc.push_back("#include <" + h + ">");
+        for (const auto& inc : types.includes) wanted_inc.push_back(inc);
+        collect_missing_includes(raw, outer_o, wanted_inc, raw_edits);
+
+        std::sort(raw_edits.begin(), raw_edits.end(), [](const RawEdit& a, const RawEdit& b) {
+            return a.start != b.start ? a.start < b.start : a.end < b.end;
+        });
+        for (const auto& re : raw_edits) plan.edits.push_back({old_shown.file, idx.pos(re.start), idx.pos(re.end), re.text});
+        if (!types.ros_packages.empty()) {
+            std::vector<BuildFileChange> build_changes;
+            const BuildNeeds needs = plan_build_needs(root, types, unsaved, build_changes);
+            for (const auto& ch : build_changes) plan.edits.push_back(diff_to_edit(ch.rel, ch.before, ch.after));
+            for (const auto& a : needs.added) plan.added.push_back(a);
+            for (const auto& l : needs.left) plan.unmodified_notes.push_back(l);
+        }
+        return;
+    }
+
+    // ---- 5) params, hardware, type ----
+    std::size_t ob = 0, cb = 0;
+    if (!find_struct_body_in(blanked, 0, blanked.size(), old_v.name, ob, cb)) {
+        plan.level = "refused";
+        plan.problems.push_back({"error", "/name", fmt("struct %s not found in %s", old_v.name.c_str(), old_shown.file.c_str())});
+        return;
+    }
+    patch_struct_body(raw, blanked, ob, cb, old_v.fields, new_view.fields, old_v.kind, "    ",
+                      types, std_headers, raw_edits);
+
+    const auto reg_args = macro_arg_spans(blanked, old_shown.reg_span.start, old_shown.reg_span.end);
+    const std::string cpp_arg0 = !reg_args.empty() ? raw.substr(reg_args[0].start, reg_args[0].end - reg_args[0].start)
+                                                   : (!new_view.ns.empty() ? new_view.ns + "::" + new_view.name : new_view.name);
+
+    if (old_v.kind == "params" || old_v.kind == "hardware") {
+        bool macro_same = (old_v.fields.size() == new_view.fields.size() && old_v.groups.size() == new_view.groups.size());
+        for (std::size_t i = 0; macro_same && i < old_v.fields.size(); ++i)
+            if (!field_same(old_v.fields[i], new_view.fields[i], old_v.kind == "params")) macro_same = false;
+        for (std::size_t i = 0; macro_same && i < old_v.groups.size(); ++i)
+            if (!group_same(old_v.groups[i], new_view.groups[i])) macro_same = false;
+        if (!macro_same) {
+            const std::string macro_name = old_v.kind == "params" ? "FW_PARAMS" : "FW_HARDWARE";
+            raw_edits.push_back({old_shown.reg_span.start, old_shown.reg_span.end,
+                                 format_params_or_hw_macro(macro_name, cpp_arg0, new_view)});
+        }
+    } else if (old_v.kind == "type") {
+        const std::string cpp_full = !new_view.ns.empty() ? (new_view.ns + "::" + new_view.name) : new_view.name;
+        const std::string id_str = !new_view.id.empty() ? new_view.id : (pkg + "/" + new_view.name);
+        const std::string id_arg1 = reg_args.size() >= 2 ? raw.substr(reg_args[1].start, reg_args[1].end - reg_args[1].start)
+                                                         : ("\"" + id_str + "\"");
+        const std::string snake = message_header(new_view.name);
+        const std::string ns_name = !new_view.ns.empty() ? new_view.ns : pkg;
+
+        // Insertion positions: (a) before enclosing namespace close (or after struct `;`), (b) line before FW_REGISTER_TYPE
+        std::size_t ns_insert_at = find_enclosing_ns_close(blanked, ob);
+        if (ns_insert_at != std::string::npos) {
+            while (ns_insert_at > 0 && raw[ns_insert_at - 1] != '\n') --ns_insert_at;
+        } else {
+            // Global namespace: right after `struct Name { ... };\n`
+            std::size_t after = cb + 1;
+            while (after < blanked.size() && blanked[after] != ';') ++after;
+            if (after < blanked.size()) ++after;
+            while (after < raw.size() && raw[after] != '\n') ++after;
+            if (after < raw.size() && raw[after] == '\n') ++after;
+            ns_insert_at = after;
+        }
+        std::size_t reg_line_start = old_shown.reg_span.start;
+        while (reg_line_start > 0 && raw[reg_line_start - 1] != '\n') --reg_line_start;
+
+        std::string ns_insert_text;
+        std::string before_reg_text;
+        std::string cpp_bodies;  // new stubs for types/<snake>.cpp
+
+        // (a) wire + adapter: create types/<snake>_ros.hpp, add #include before FW_REGISTER_TYPE, add ROS build deps
+        std::string wire_cpp;
+        const bool wire_changed = !type_same(old_v.wire, new_view.wire);
+        if (!new_view.wire.id.empty() || !new_view.wire.cpp.empty()) {
+            if (!new_view.wire.id.empty()) {
+                std::vector<std::string> msg_fields;
+                std::string why;
+                const auto m = adapter_target(new_view.wire.id, msg_fields, &why);
+                if (m) {
+                    wire_cpp = m->cpp();
+                    if (std::find(types.ros_packages.begin(), types.ros_packages.end(), m->pkg) == types.ros_packages.end())
+                        types.ros_packages.push_back(m->pkg);
+                    if (wire_changed) {
+                        const std::string ros_rel = "types/" + snake + "_ros.hpp";
+                        const std::string ros_inc = "#include \"" + ros_rel + "\"";
+                        std::string existing_ros;
+                        const bool ros_exists = load_existing_file(ros_rel, existing_ros);
+                        if (!ros_exists && raw.find("rclcpp::TypeAdapter") == std::string::npos) {
+                            std::vector<std::string> member_lines;
+                            ScaffoldTypes scratch = types;
+                            std::set<std::string> scratch_std;
+                            for (const auto& f : new_view.fields) {
+                                member_lines.push_back(format_member_decl(f, scratch, scratch_std) + ";");
+                            }
+                            const std::string ros_text =
+                                "#pragma once\n// The TypeAdapter of " + id_str + ": written by fw scaffold --kind adapter.\n"
+                                "// " + old_shown.file + " includes it after the struct, before its FW_REGISTER_TYPE (which names " + m->cpp() + "):\n"
+                                "// it needs " + cpp_full + " declared, and does not include its header.\n\n" +
+                                adapter_includes(*m) + "\n" +
+                                adapter_specialization(cpp_full, id_str, *m, member_lines, old_shown.file, msg_fields);
+                            plan.creates.push_back({ros_rel, ros_text});
+                            if (raw.find(ros_inc) == std::string::npos) {
+                                before_reg_text += ros_inc + "\n";
+                            }
+                        } else if (ros_exists) {
+                            if (raw.find(ros_inc) == std::string::npos) {
+                                before_reg_text += ros_inc + "\n";
+                            }
+                            plan.level = "listed";
+                            plan.todo.push_back({ros_rel, 1,
+                                                 fmt("wire changed to %s: existing %s was kept; update its TypeAdapter conversions",
+                                                     m->id().c_str(), ros_rel.c_str())});
+                        }
+                    }
+                } else {
+                    wire_cpp = !new_view.wire.cpp.empty() ? new_view.wire.cpp : types.cpp(new_view.wire.id);
+                }
+            } else {
+                wire_cpp = new_view.wire.cpp;
+            }
+        }
+
+        // (b) VIEW(msg, &fn)
+        const bool had_view = !old_v.view_fn.empty();
+        const bool has_view = !new_view.view_fn.empty();
+        const bool view_changed = (old_v.view_fn != new_view.view_fn) || !type_same(old_v.view_msg, new_view.view_msg);
+        std::string view_msg_cpp;
+        std::string full_view_fn = new_view.view_fn;
+        if (has_view) {
+            view_msg_cpp = !new_view.view_msg.cpp.empty() ? new_view.view_msg.cpp : types.cpp(new_view.view_msg.id);
+            if (!new_view.view_msg.id.empty()) types.cpp(new_view.view_msg.id);  // ensure include + ros_package
+            if (full_view_fn.find("::") == std::string::npos && !new_view.ns.empty())
+                full_view_fn = new_view.ns + "::" + full_view_fn;
+            const std::string bare_vfn = full_view_fn.substr(full_view_fn.rfind("::") == std::string::npos ? 0 : full_view_fn.rfind("::") + 2);
+            if (!had_view) {
+                const std::string sig = "void " + bare_vfn + "(const " + new_view.name + "& t, " + view_msg_cpp + "& out)";
+                ns_insert_text += "\n// What a tap records of a " + new_view.name + " (VIEW, §4.5)\n" + sig + ";\n";
+                cpp_bodies += "\n// What a tap records of a " + new_view.name + " (VIEW, §4.5)\n" + sig +
+                              " {\n    // TODO: fill out from t\n    (void)t;\n    (void)out;\n}\n";
+            } else if (view_changed) {
+                plan.level = "listed";
+                plan.todo.push_back({old_shown.file, old_shown.line,
+                                     fmt("VIEW changed to VIEW(%s, &%s): update view declaration and implementation",
+                                         view_msg_cpp.c_str(), full_view_fn.c_str())});
+            }
+        }
+
+        // (c) store (fw_save / fw_load)
+        if (!old_v.store && new_view.store) {
+            std_headers.insert("filesystem");
+            const std::string save = "void fw_save(const " + new_view.name + "& t, const std::filesystem::path& file)";
+            const std::string load = "void fw_load(" + new_view.name + "& t, const std::filesystem::path& file)";
+            ns_insert_text += "\n// Saved to data:// between runs (store, §4.4): fw_save writes it, fw_load reads it back\n" +
+                              save + ";\n" + load + ";\n";
+            cpp_bodies += "\n// Saved to data:// between runs (store, §4.4)\n" + save +
+                          " {\n    // TODO: write t to file\n    (void)t;\n    (void)file;\n}\n\n" + load +
+                          " {\n    // TODO: read t back from file; throw when it is not one\n    (void)t;\n    (void)file;\n}\n";
+        }
+
+        // Create or append types/<snake>.cpp for new view / store stubs
+        if (!cpp_bodies.empty()) {
+            const std::string src_rel = "types/" + snake + ".cpp";
+            std::string existing_src;
+            if (!load_existing_file(src_rel, existing_src)) {
+                const std::string label = (!has_view) ? "store" : (new_view.store ? "view and store" : "view");
+                std::string src_text = "// " + new_view.name + "'s " + label + ": written by fw scaffold.\n#include \"" +
+                                       old_shown.file + "\"\n\n";
+                if (!new_view.ns.empty()) {
+                    src_text += "namespace " + ns_name + " {\n" + cpp_bodies + "\n}  // namespace " + ns_name + "\n";
+                } else {
+                    src_text += cpp_bodies;
+                }
+                plan.creates.push_back({src_rel, src_text});
+            } else {
+                // Append stubs before closing namespace (or EOF)
+                std::size_t at = existing_src.size();
+                if (!new_view.ns.empty()) {
+                    const auto ns_end = existing_src.rfind("}  // namespace");
+                    const auto brace_end = ns_end != std::string::npos ? ns_end : existing_src.rfind('}');
+                    if (brace_end != std::string::npos) {
+                        at = brace_end;
+                        while (at > 0 && existing_src[at - 1] != '\n') --at;
+                    }
+                }
+                std::string after_src = existing_src;
+                after_src.insert(at, cpp_bodies + "\n");
+                plan.edits.push_back(diff_to_edit(src_rel, existing_src, after_src));
+            }
+        }
+
+        // (d) FW_REGISTER_TYPE update
+        if (wire_changed || view_changed) {
+            std::string reg = "FW_REGISTER_TYPE(" + cpp_arg0 + ", " + id_arg1;
+            if (!wire_cpp.empty()) reg += ", " + wire_cpp;
+            else if (has_view) reg += ", VIEW(" + view_msg_cpp + ", &" + full_view_fn + ")";
+            reg += ")";
+            raw_edits.push_back({old_shown.reg_span.start, old_shown.reg_span.end, reg});
+        }
+
+        // (e) Trait macros: FW_COW_TYPE, FW_TILE_TYPE, FW_TILE_UNCHECKED
+        std::vector<std::string> old_fnames, new_fnames;
+        for (const auto& f : old_v.fields) old_fnames.push_back(f.name);
+        for (const auto& f : new_view.fields) new_fnames.push_back(f.name);
+        const bool fnames_changed = (old_fnames != new_fnames);
+        const auto traits = find_trait_macros(raw, blanked, new_view.name, cpp_full);
+        const TraitMacroHit* cow_hit = nullptr;
+        const TraitMacroHit* tile_hit = nullptr;
+        for (const auto& t : traits) {
+            if (t.macro == "FW_COW_TYPE") cow_hit = &t;
+            else tile_hit = &t;
+        }
+        if (new_view.cow) {
+            const std::string cow_a0 = cow_hit ? cow_hit->arg0 : cpp_full;
+            const std::string cow_call = "FW_COW_TYPE(" + cow_a0 + ", " + joined_sep(new_fnames, ", ") + ")";
+            if (cow_hit) {
+                if (fnames_changed) raw_edits.push_back({cow_hit->call_start, cow_hit->call_end, cow_call});
+            } else {
+                before_reg_text += cow_call + ";\n";
+            }
+        } else if (cow_hit) {
+            raw_edits.push_back({cow_hit->line_start, cow_hit->line_end, ""});
+        }
+
+        if (!new_view.tile.empty()) {
+            const std::string tile_a0 = tile_hit ? tile_hit->arg0 : new_view.name;
+            const std::string tile_call = new_view.tile == "checked"
+                                              ? ("FW_TILE_TYPE(" + tile_a0 + ", " + joined_sep(new_fnames, ", ") + ")")
+                                              : ("FW_TILE_UNCHECKED(" + tile_a0 + ")");
+            if (tile_hit) {
+                if (old_v.tile != new_view.tile || (new_view.tile == "checked" && fnames_changed)) {
+                    raw_edits.push_back({tile_hit->call_start, tile_hit->call_end, tile_call});
+                }
+            } else {
+                ns_insert_text += "\n" + tile_call + ";\n";
+            }
+        } else if (tile_hit) {
+            raw_edits.push_back({tile_hit->line_start, tile_hit->line_end, ""});
+        }
+
+        if (!ns_insert_text.empty()) {
+            raw_edits.push_back({ns_insert_at, ns_insert_at, ns_insert_text + "\n"});
+        }
+        if (!before_reg_text.empty()) {
+            raw_edits.push_back({reg_line_start, reg_line_start, before_reg_text});
+        }
+    }
+
+    // Missing #include lines in header
+    std::vector<std::string> wanted_inc;
+    for (const auto& h : std_headers) wanted_inc.push_back("#include <" + h + ">");
+    for (const auto& inc : types.includes) wanted_inc.push_back(inc);
+    collect_missing_includes(raw, ob, wanted_inc, raw_edits);
+
+    // Sort, coalesce & emit non-overlapping TextEdits for the header
+    finalize_raw_edits(raw_edits);
+    for (const auto& re : raw_edits) {
+        plan.edits.push_back({old_shown.file, idx.pos(re.start), idx.pos(re.end), re.text});
+    }
+
+    // Build file updates (CMakeLists.txt & package.xml)
+    if (!types.ros_packages.empty() || types.ros) {
+        std::vector<BuildFileChange> build_changes;
+        const BuildNeeds needs = plan_build_needs(root, types, unsaved, build_changes);
+        for (const auto& ch : build_changes) plan.edits.push_back(diff_to_edit(ch.rel, ch.before, ch.after));
+        for (const auto& a : needs.added) plan.added.push_back(a);
+        for (const auto& l : needs.left) plan.unmodified_notes.push_back(l);
     }
 }
 
@@ -1523,8 +2644,8 @@ bool load_edit_target(const std::string& root, const std::string& target, const 
     return true;
 }
 
-void classify_edit(const Shown& old_shown, const SpecView& new_view, const std::vector<RenamePair>& renames,
-                   EditPlan& plan, bool& is_noop) {
+void classify_edit(const Shown& old_shown, const std::string& file_text, const SpecView& new_view,
+                   const std::vector<RenamePair>& renames, EditPlan& plan, bool& is_noop) {
     is_noop = false;
     const SpecView& old_v = old_shown.view;
 
@@ -1566,8 +2687,35 @@ void classify_edit(const Shown& old_shown, const SpecView& new_view, const std::
         }
     }
 
+    // BE9: refuse editing a FW_PARAMS field's default if its member initializer and DEFAULT(...) disagreed
+    check_params_dual_defaults(old_shown, file_text, new_view, renames, plan);
+    if (plan.level == "refused") return;
+
     // BE7 Level 2: Listed edits (method body kept; compiler flags remaining references)
     plan.level = "auto";
+    if (!is_block_kind(old_v.kind)) {
+        if (old_v.kind == "type") {
+            const std::string snake = message_header(old_v.name);
+            if (old_v.store && !new_view.store) {
+                plan.level = "listed";
+                plan.todo.push_back({old_shown.file, old_shown.line,
+                                     fmt("removed store (fw_save / fw_load): existing declarations and types/%s.cpp bodies are kept",
+                                         snake.c_str())});
+            }
+            if (!old_v.view_fn.empty() && new_view.view_fn.empty()) {
+                plan.level = "listed";
+                plan.todo.push_back({old_shown.file, old_shown.line,
+                                     fmt("removed VIEW(&%s): existing declaration and types/%s.cpp body are kept",
+                                         old_v.view_fn.c_str(), snake.c_str())});
+            }
+        } else if (old_v.kind == "file_validator" && old_v.function != new_view.function) {
+            plan.level = "listed";
+            plan.todo.push_back({old_shown.file, old_shown.line,
+                                 fmt("validator function changed %s -> %s: previous function body is kept",
+                                     old_v.function.c_str(), new_view.function.c_str())});
+        }
+        return;
+    }
     if (is_block_kind(old_v.kind)) {
         std::map<std::string, std::string> renamed_to;
         for (const auto& rn : renames) renamed_to[rn.from] = rn.to;
@@ -1625,7 +2773,7 @@ EditPlan plan_spec_apply(const std::string& root, const Shown& old_shown, const 
                          const std::map<std::string, std::string>& unsaved) {
     EditPlan plan;
     bool is_noop = false;
-    classify_edit(old_shown, new_view, renames, plan, is_noop);
+    classify_edit(old_shown, file_text, new_view, renames, plan, is_noop);
     if (plan.level == "refused" || is_noop) return plan;
 
     if (!renames.empty()) {
@@ -1638,9 +2786,12 @@ EditPlan plan_spec_apply(const std::string& root, const Shown& old_shown, const 
         return plan;
     }
 
-    // Struct editing (params, hardware, type, enum, msg, service, file_validator) is implemented in 2b.3.
-    plan.problems.push_back({"error", "", "struct partial rewrite is implemented in 2b.3"});
+    plan_struct_edits(root, old_shown, file_text, new_view, unsaved, plan);
     return plan;
+}
+
+TextEdit diff_to_text_edit(const std::string& rel, const std::string& before, const std::string& after) {
+    return diff_to_edit(rel, before, after);
 }
 
 std::string todos_json(const std::vector<ApplyTodo>& todos) {
@@ -1670,6 +2821,8 @@ std::string apply_plan_json(const EditPlan& plan) {
         for (const auto& p : pairs) out.push_back("{\"from\":" + json_string(p.from) + ",\"to\":" + json_string(p.to) + "}");
         return "[" + joined_csv(out) + "]";
     };
+    std::vector<std::string> added;
+    for (const auto& a : plan.added) added.push_back(json_string(a));
     std::vector<std::string> notes;
     for (const auto& n : plan.unmodified_notes) notes.push_back(json_string(n));
     std::vector<std::string> probs;
@@ -1682,7 +2835,8 @@ std::string apply_plan_json(const EditPlan& plan) {
            "],\"creates\":[" + joined_csv(creates) +
            "],\"renames\":{\"ports\":" + pairs_json(plan.port_renames) + ",\"fields\":" + pairs_json(plan.field_renames) +
            "},\"todo\":" + todos_json(plan.todo) +
-           ",\"unmodified_notes\":[" + joined_csv(notes) +
+           ",\"added\":[" + joined_csv(added) +
+           "],\"unmodified_notes\":[" + joined_csv(notes) +
            "],\"problems\":[" + joined_csv(probs) + "]}";
 }
 

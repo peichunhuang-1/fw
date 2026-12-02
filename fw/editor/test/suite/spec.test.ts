@@ -6,6 +6,7 @@ import * as vscode from "vscode";
 import type { GraphEditor } from "../../src/graph_editor";
 import type { LibraryNode } from "../../src/library_view";
 import type { SpecEditorSession } from "../../src/spec_editor";
+import { applySpecPlan, snapshotOpenProjectDocs } from "../../src/spec_workspace_edit";
 
 const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
 const setupScript = path.join(root, "install/setup.bash");
@@ -559,6 +560,103 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
       assert.equal(session.cspViolations.length, 0);
     } finally {
       session.panel.dispose();
+    }
+  });
+
+  test("BE5 atomic WorkspaceEdit applies cross-file edits with Chinese UTF-8 columns, checks versions, and supports single Undo (2b.3)", async () => {
+    const api = await editorApi();
+    const cjkHdr = path.join(root, "params", "cjk_params.hpp");
+    const extraFile = path.join(root, "types", "cjk_extra.hpp");
+    const cmakePath = path.join(root, "CMakeLists.txt");
+    const hadCmake = fs.existsSync(cmakePath);
+    const origCmake = hadCmake ? fs.readFileSync(cmakePath, "utf8") : null;
+    fs.mkdirSync(path.dirname(cjkHdr), { recursive: true });
+    const origHdr = [
+      "#pragma once",
+      '#include "fw/fw.hpp"',
+      "namespace ws_pkg {",
+      "struct CjkParams {",
+      "    /* 濾波係數 */ double alpha = 0.5;",
+      "    bool enabled = true;  // 啟用",
+      "};",
+      "}  // namespace ws_pkg",
+      "",
+      "FW_PARAMS(ws_pkg::CjkParams,",
+      "          FIELD(alpha, DEFAULT(0.5)),",
+      "          FIELD(enabled, DEFAULT(true)))",
+      "",
+    ].join("\n");
+    fs.writeFileSync(cjkHdr, origHdr, "utf8");
+    if (!hadCmake) fs.writeFileSync(cmakePath, "cmake_minimum_required(VERSION 3.16)\nproject(ws_pkg)\n", "utf8");
+    createdFiles.push(cjkHdr, extraFile);
+
+    try {
+      const hdrDoc = await vscode.workspace.openTextDocument(vscode.Uri.file(cjkHdr));
+      await vscode.window.showTextDocument(hdrDoc);
+      const cmakeDoc = await vscode.workspace.openTextDocument(vscode.Uri.file(cmakePath));
+
+      // Snapshot open docs & compute real `fw spec apply --edits --json --stdin-files`
+      const envRes = await api.env.get(setupScript);
+      assert.ok(envRes.env, envRes.failure ?? "env failed");
+      const snap = snapshotOpenProjectDocs(root);
+      const showRes = await api.specClient.show(root, envRes.env!, "params/cjk_params.hpp#CjkParams", snap.unsaved, new AbortController().signal);
+      assert.equal(showRes.ok, true);
+      if (!showRes.ok) return;
+      const spec = structuredClone(showRes.data.items[0].spec!);
+      (spec.fields as Record<string, unknown>[])[0].default = 0.25;
+      const applyRes = await api.specClient.apply(
+        root,
+        envRes.env!,
+        "params/cjk_params.hpp#CjkParams",
+        spec,
+        [],
+        snap.unsaved,
+        new AbortController().signal,
+      );
+      assert.equal(applyRes.ok, true);
+      if (!applyRes.ok) return;
+
+      // 1) Stale version check: simulate doc version mismatch -> MUST refuse with stale: true
+      const staleVersions = new Map(snap.versions);
+      staleVersions.set("params/cjk_params.hpp", (snap.versions.get("params/cjk_params.hpp") ?? 1) + 99);
+      const staleOutcome = await applySpecPlan(root, applyRes.data, staleVersions, snap.dirtyBefore);
+      assert.equal(staleOutcome.ok, false);
+      if (!staleOutcome.ok) assert.equal(staleOutcome.stale, true);
+
+      // 2) Cross-file atomic WorkspaceEdit: header edit (with CJK comment on same line!) + CMakeLists edit + create file
+      const combinedPlan = {
+        ...applyRes.data,
+        edits: [
+          ...applyRes.data.edits,
+          {
+            file: "CMakeLists.txt",
+            start: { line: 1, col: 1 },
+            end: { line: 1, col: 1 },
+            text: "# BE5 cross-file marker\n",
+          },
+        ],
+        creates: [{ file: "types/cjk_extra.hpp", text: "#pragma once\n// created atomically\n" }],
+      };
+      const applied = await applySpecPlan(root, combinedPlan, snap.versions, snap.dirtyBefore);
+      assert.equal(applied.ok, true, applied.ok ? "" : applied.error);
+
+      // Verify exact UTF-16 alignment (Chinese comment preserved, both member default & DEFAULT updated!)
+      const hdrAfter = hdrDoc.getText();
+      assert.ok(hdrAfter.includes("/* 濾波係數 */ double alpha = 0.25;"), `CJK line corrupted: ${hdrAfter}`);
+      assert.ok(hdrAfter.includes("DEFAULT(0.25)"), `DEFAULT not updated: ${hdrAfter}`);
+      assert.ok(hdrAfter.includes("bool enabled = true;  // 啟用"), `untouched CJK line lost: ${hdrAfter}`);
+      assert.ok(cmakeDoc.getText().startsWith("# BE5 cross-file marker\n"), "CMakeLists.txt edit not applied");
+      assert.ok(fs.existsSync(extraFile), "atomic createFile not written");
+
+      // 3) Single Undo reverts the header edit in VS Code cleanly
+      await vscode.window.showTextDocument(hdrDoc);
+      await vscode.commands.executeCommand("undo");
+      await until("header reverted by undo", () => hdrDoc.getText().includes("double alpha = 0.5;"));
+      assert.ok(hdrDoc.getText().includes("DEFAULT(0.5)"));
+    } finally {
+      if (hadCmake && origCmake !== null) fs.writeFileSync(cmakePath, origCmake, "utf8");
+      else if (!hadCmake) fs.rmSync(cmakePath, { force: true });
+      fs.rmSync(extraFile, { force: true });
     }
   });
 });

@@ -220,6 +220,8 @@ struct SpecResult {
     std::vector<std::pair<std::string, std::string>> files;
     // Written relative files and build changes, for fw scaffold --spec --json (2a.1)
     std::vector<std::string> wrote, added, left;
+    // Whether the scaffolded block needs ROS / image build linkage (for --edits, 2b.3)
+    bool ros_build = false, image_build = false;
 };
 
 // A FieldType (spec §0.4): bool, string, int8..int64, uint8..uint64, float32, float64, a type ID; then [] (a list) or
@@ -345,19 +347,21 @@ struct EditPlan {
     std::vector<FileCreate> creates;
     std::vector<RenamePair> port_renames, field_renames;
     std::vector<ApplyTodo> todo;
+    std::vector<std::string> added;
     std::vector<std::string> unmodified_notes;
     std::vector<ApplyProblem> problems;
 };
 // Resolve <file>[#<name>] against project root + unsaved files and load its single Shown registration.
 bool load_edit_target(const std::string& root, const std::string& target, const std::map<std::string, std::string>& unsaved,
                       Shown& out, std::string& rel_file, std::string& file_text, std::string& why);
-// Classify an edit (old_shown -> new_view) under BE7 (auto / listed / refused) and check semantic equality (Oracle 4).
-void classify_edit(const Shown& old_shown, const SpecView& new_view, const std::vector<RenamePair>& renames,
-                   EditPlan& plan, bool& is_noop);
+// Classify an edit (old_shown -> new_view) under BE7/BE9 (auto / listed / refused) and check semantic equality (Oracle 4).
+void classify_edit(const Shown& old_shown, const std::string& file_text, const SpecView& new_view,
+                   const std::vector<RenamePair>& renames, EditPlan& plan, bool& is_noop);
 // Compute edits for fw spec apply (2b.1: Oracle 4 no-op + BE7 Level 3 refusal; 2b.2–2b.4: partial rewrites & renames).
 EditPlan plan_spec_apply(const std::string& root, const Shown& old_shown, const std::string& file_text,
                          const SpecView& new_view, const std::vector<RenamePair>& renames,
                          const std::map<std::string, std::string>& unsaved);
+TextEdit diff_to_text_edit(const std::string& rel, const std::string& before, const std::string& after);
 std::string apply_plan_json(const EditPlan& plan);
 std::string todos_json(const std::vector<ApplyTodo>& todos);
 // Shared spec parser helper (spec.cpp -> spec_apply.cpp)

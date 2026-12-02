@@ -161,16 +161,58 @@ export interface SpecDerived {
   build: string[];
 }
 
+export type SpecEditLevel = "auto" | "listed" | "refused";
+
+export interface SpecApplyTodo {
+  file: string;
+  line: number;
+  message: string;
+}
+
 export interface SpecCheckResult {
   fw_spec_check: number;
   problems: SpecProblem[];
   spec: Record<string, unknown> | null;
   derived: SpecDerived | null;
+  level?: SpecEditLevel;
+  todo?: SpecApplyTodo[];
 }
 
 export interface SourcePos {
   line: number;
   col: number;
+}
+
+export interface SpecTextEdit {
+  file: string;
+  start: SourcePos;
+  end: SourcePos;
+  text: string;
+}
+
+export interface SpecCreateFile {
+  file: string;
+  text: string;
+}
+
+export interface SpecRenamePair {
+  from: string;
+  to: string;
+}
+
+export interface SpecApplyResult {
+  fw_spec_apply: number;
+  level: SpecEditLevel;
+  edits: SpecTextEdit[];
+  creates: SpecCreateFile[];
+  renames: {
+    ports: SpecRenamePair[];
+    fields: SpecRenamePair[];
+  };
+  todo: SpecApplyTodo[];
+  added: string[];
+  unmodified_notes: string[];
+  problems: SpecProblem[];
 }
 
 export interface SpecListItem {

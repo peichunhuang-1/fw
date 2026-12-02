@@ -1089,3 +1089,20 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
   - **驗證（`fw/tests/check_fw_spec_apply.py`、`fw/CMakeLists.txt`）**：
     - 涵蓋 `Ekf` 自訂子句順序與別名保留＋改後 Oracle 4 驗證、`ScaleFn`（function block＋中文註解＋新增 ROS `sensor_msgs/msg/Imu` 補 `#include`/`CMakeLists.txt`/`package.xml`）、`GainCls`（新增 `trigger` 與 `ON_PERIOD` 補 `<chrono>` 與空殼）、`Overloaded`（overload 不誤改）、`SwapAlg`（`latest`↔`trigger` 互換與刪埠保留本體），所有修改後檔案均以真實 `g++ -std=c++17 -fsyntax-only` 編譯通過。
     - 刻意弱化 overload 唯一性檢查的 mutation 測試（`matches.size() >= 1`）立即被 `fw_spec_apply` 抓到 3 處錯誤；還原後 `fw_spec`、`fw_spec_complete`、`fw_spec_apply` 3/3 通過。
+
+- 2026-12-02，2b.3 完成：BE9 型別局部修改、BE5 原子 `WorkspaceEdit` 修改組統一，以及畫布 `Write a TypeAdapter…` 遷移。
+  - **C++ 型別局部改寫與建置修改組（`fw/tools/fw/spec_apply.cpp`、`scaffold_build.cpp`、`scaffold.cpp`、`spec.cpp`、`spec.hpp`、`cli.hpp`）**：
+    - `scaffold_build.cpp` 新增 `plan_message_build()`（保留既有 HIGH 風險 `add_message_build()` 不變），支援對未存檔 `CMakeLists.txt` / `package.xml` 計算 `.msg` 建置差異；`fw scaffold --spec -` 支援 `--edits --stdin-files`，改以 `EditPlan` 回傳新建檔與建置檔修改組而不直接寫磁碟（BE5 D6 統一）。
+    - `spec_apply.cpp` 完整實作 7 種非 block 型別之局部改寫（未變動成員與中文註解逐行保留、相鄰 `RawEdit` 合併以相容 VS Code `WorkspaceEdit`）：
+      - `params`（`FW_PARAMS`）：同步更新 struct 成員初始值與 `DEFAULT(...)`、`RANGE`/`UNIT`/`DESC`/`KEY`/`GROUP`（`PERSIST`/`APPLY`）；依 BE9 於 `classify_edit` 與 `spec check --edit` 即時比對成員初始值與 `DEFAULT(...)`，兩處原本不一致時拒絕修改該預設值（但允許改同一欄位的其他屬性）。
+      - `hardware`（`FW_HARDWARE`）：更新成員與 `FIELD`/`UNIT`/`DESC`/`KEY`。
+      - `type`（`FW_REGISTER_TYPE`）：同步更新 `FW_COW_TYPE` 與 `FW_TILE_TYPE` / `FW_TILE_UNCHECKED` 成員清單；新增 `view` 或 `store` 自動在命名空間內補宣告並產生／附加 `types/<snake>.cpp` 空殼；既有型別新增 `wire` + `adapter: true` 自動產生 `types/<snake>_ros.hpp`、於 `FW_REGISTER_TYPE` 前補 `#include`、更新第 3 參數並計算 `CMakeLists.txt` / `package.xml` 修改組；移除 `view` 或 `store` 保留 `.cpp` 本體並以 `level: "listed"` 列出 `todo`（BE7）。
+      - `enum`（`FW_ENUM`）、`msg`（`.msg` 保留 `#` 註解並更新 `rosidl_generate_interfaces` / `package.xml`）、`service`（巢狀 `Request`/`Response` 同步改寫與補標頭）、`file_validator`（更新巨集與補新函式空殼，保留舊函式本體）。
+  - **編輯器 BE5 原子 `WorkspaceEdit` 與入口遷移（`fw/editor/shared/spec_protocol.ts`、`src/spec_client.ts`、`src/spec_edits_pure.ts`、`src/spec_workspace_edit.ts`、`src/spec_editor.ts`、`src/graph_editor.ts`）**：
+    - 新增純函式模組 `spec_edits_pure.ts` 與 VS Code 套用器 `spec_workspace_edit.ts`：實作 D5 的 1-based UTF-8 byte 欄號 → 0-based UTF-16 `Position` 換算（支援繁體中文與 4-byte emoji）、所有 `edits`/`creates` 嚴格 `<projectRoot> + path.sep` 路徑檢查、以及 BE5 的 `TextDocument.version` 漂移檢查與單一原子 `vscode.WorkspaceEdit` 套用（單步 Undo 跨檔還原）。
+    - `SpecEditorSession.runCreate` 全面改走 `fw scaffold --spec - --edits --json --stdin-files` + `applySpecPlan`（並在建檔後呼叫 `specClient.invalidateTypes()` 清除舊型別快取）；畫布 `GraphSession.writeAdapter` 改走 `fw spec show` → `fw spec apply --edits --json --stdin-files` → `applySpecPlan`（非 BE9 手寫 struct 仍安全回退至 `fw scaffold --kind adapter`）。
+    - 同步為 `SearchableSelect` 選項補上 `data-value` 屬性並更新 `editor.test.ts` 查詢。
+  - **驗證**：
+    - `fw_spec_apply` 擴充 10 組 2b.3 測試（涵蓋 7 種型別、雙處預設值不一致拒絕、`FW_COW_TYPE`/`FW_TILE_TYPE` 同步、`wire`+`adapter`、`scaffold --edits` 與 `g++ -std=c++17 -fsyntax-only` 編譯）；弱化 BE9 雙處預設值保護的 mutation 測試立即抓出 4 處失敗；還原後 `fw_spec`、`fw_spec_complete`、`fw_spec_apply` 3/3 通過。
+    - `tsc --noEmit` 0 錯誤；editor unit 183/183 通過（含 D5 CJK/emoji 欄號換算、BE5 版本比對與路徑越界測試）。
+    - 真實 VS Code 驗證全數通過：editor `--e2e` 16/16（含改走 `fw spec apply` 的 `writeAdapter`）、viewer `--e2e` 1/1、viewer suite 8/8、editor suite 96 passing / 0 failing（含 `BE5 atomic WorkspaceEdit` 含繁體中文註解之跨檔套用、版本檢查與單步 Undo）。

@@ -474,6 +474,7 @@ export function SearchableSelect({
                   key={opt.value}
                   type="button"
                   role="option"
+                  data-value={opt.value}
                   aria-selected={value === opt.value}
                   className={`se-combo-opt ${value === opt.value ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
                   onMouseEnter={() => setActiveIdx(idx)}
@@ -494,6 +495,7 @@ export function SearchableSelect({
                       key={`${g.label}:${opt.value}`}
                       type="button"
                       role="option"
+                      data-value={opt.value}
                       aria-selected={value === opt.value}
                       className={`se-combo-opt ${value === opt.value ? "se-combo-opt-selected" : ""} ${activeIdx === idx ? "se-combo-opt-active" : ""}`}
                       onMouseEnter={() => setActiveIdx(idx)}
