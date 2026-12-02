@@ -56,11 +56,13 @@ import {
 } from "../src/spec_client";
 import type { FwRunner } from "../src/spec_client";
 import {
+  renameLayoutText,
   snapshotProjectDocs,
   utf8ColToUtf16,
   validatePlanPaths,
   verifyDocumentVersions,
 } from "../src/spec_edits_pure";
+import { readLayoutExposed, readLayoutRoutes, readLayoutText, writeLayoutText } from "../src/layout";
 import { buildLibraryGroups, discoverProjectRoots } from "../src/library_model";
 import type { ManifestBlock } from "../src/manifest";
 
@@ -809,4 +811,92 @@ test("parseApplyOutput and SpecClient.apply / scaffoldEdits enforce root bounds 
   );
   assert.equal(okScaff.ok, true);
   assert.deepEqual(calls[1].args, ["scaffold", "--spec", "-", "--edits", "--json", "--stdin-files", "--root", "/ws/pkg"]);
+});
+
+test("renameLayoutText updates edges and exposed pins only for matching instances and fs_plugin prefix (BE8)", () => {
+  const layout = writeLayoutText(
+    { proc: { x: 100, y: 200 }, other: { x: 300, y: 400 } },
+    {
+      "src.pose -> proc.imu": [[10, 20], [30, 40]],
+      "proc.pose -> sink.in": [[50, 60], [70, 80]],
+      "src.pose -> other.imu": [[1, 2], [3, 4]],
+      "other.pose -> sink.in": [[5, 6], [7, 8]],
+    },
+    {
+      nav_group: ["proc.imu", "proc.pose", "other.imu", "other.pose"],
+    },
+  );
+
+  const updated = renameLayoutText(
+    layout,
+    new Set(["proc"]),
+    [
+      { from: "imu", to: "imu_raw" },
+      { from: "pose", to: "pose_est" },
+    ],
+  );
+  assert.notEqual(updated, null);
+  assert.deepEqual(readLayoutText(updated!), { proc: { x: 100, y: 200 }, other: { x: 300, y: 400 } });
+  const routes = readLayoutRoutes(updated!);
+  assert.deepEqual(routes["src.pose -> proc.imu_raw"], [[10, 20], [30, 40]]);
+  assert.deepEqual(routes["proc.pose_est -> sink.in"], [[50, 60], [70, 80]]);
+  assert.equal(routes["src.pose -> proc.imu"], undefined);
+  assert.equal(routes["proc.pose -> sink.in"], undefined);
+  // Same-named ports on unrelated instance `other` MUST stay untouched!
+  assert.deepEqual(routes["src.pose -> other.imu"], [[1, 2], [3, 4]]);
+  assert.deepEqual(routes["other.pose -> sink.in"], [[5, 6], [7, 8]]);
+
+  const exposed = readLayoutExposed(updated!);
+  assert.deepEqual(exposed.nav_group, ["other.imu", "other.pose", "proc.imu_raw", "proc.pose_est"]);
+
+  // fs_plugin prefix URI endpoints
+  const fsLayout = writeLayoutText(
+    { a: { x: 10, y: 20 } },
+    {
+      "map://site.db:snapshot -> a.in": [[0, 0], [10, 10]],
+      "a.out -> map://site.db#/layer:tile": [[10, 10], [20, 20]],
+      "other://site.db:snapshot -> a.other": [[1, 1], [2, 2]],
+    },
+  );
+  const fsUpdated = renameLayoutText(
+    fsLayout,
+    new Set(),
+    [
+      { from: "snapshot", to: "full_map" },
+      { from: "tile", to: "patch" },
+    ],
+    "map",
+  );
+  assert.notEqual(fsUpdated, null);
+  const fsRoutes = readLayoutRoutes(fsUpdated!);
+  assert.deepEqual(fsRoutes["map://site.db:full_map -> a.in"], [[0, 0], [10, 10]]);
+  assert.deepEqual(fsRoutes["a.out -> map://site.db#/layer:patch"], [[10, 10], [20, 20]]);
+  assert.deepEqual(fsRoutes["other://site.db:snapshot -> a.other"], [[1, 1], [2, 2]]);
+
+  // No-op when nothing matches or invalid JSON
+  assert.equal(renameLayoutText(layout, new Set(["nobody"]), [{ from: "imu", to: "imu_raw" }]), null);
+  assert.equal(renameLayoutText("{not json", new Set(["proc"]), [{ from: "imu", to: "imu_raw" }]), null);
+
+  // parseApplyOutput retains instances and prefix metadata from fw spec apply
+  const parsed = parseApplyOutput(JSON.stringify({
+    fw_spec_apply: 1,
+    level: "auto",
+    edits: [],
+    creates: [],
+    renames: {
+      ports: [{ from: "imu", to: "imu_raw" }],
+      fields: [],
+      instances: { "graphs/nav.graph.yaml": ["proc"] },
+      prefix: "map",
+    },
+    todo: [],
+    added: [],
+    unmodified_notes: [],
+    problems: [],
+  }));
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.deepEqual(parsed.data.renames.instances, { "graphs/nav.graph.yaml": ["proc"] });
+    assert.equal(parsed.data.renames.prefix, "map");
+  }
 });

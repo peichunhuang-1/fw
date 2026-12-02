@@ -1,6 +1,7 @@
 // Real VS Code integration tests for block editor 2a (fw.library TreeView and spec_client against real fw).
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { GraphEditor } from "../../src/graph_editor";
@@ -657,6 +658,109 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
       if (hadCmake && origCmake !== null) fs.writeFileSync(cmakePath, origCmake, "utf8");
       else if (!hadCmake) fs.rmSync(cmakePath, { force: true });
       fs.rmSync(extraFile, { force: true });
+    }
+  });
+
+  test("BE8 port rename via applySpecPlan atomically updates .cpp, *.graph.yaml, and *.graph.layout.json", async () => {
+    const api = await editorApi();
+    // Use an isolated project root so intentionally broken test graphs left by earlier suites do not block BE8 rename
+    const proj = fs.mkdtempSync(path.join(os.tmpdir(), "fw-be8-rename-"));
+    try {
+      const algDir = path.join(proj, "algorithms");
+      const graphDir = path.join(proj, "graphs");
+      const typesDir = path.join(proj, "types");
+      fs.mkdirSync(algDir, { recursive: true });
+      fs.mkdirSync(graphDir, { recursive: true });
+      fs.mkdirSync(typesDir, { recursive: true });
+      fs.writeFileSync(path.join(proj, "package.xml"), '<package format="3"><name>ws_pkg</name></package>\n', "utf8");
+
+      const vecFile = path.join(typesDir, "ren_vec.hpp");
+      const algoFile = path.join(algDir, "ren_algo.cpp");
+      const graphFile = path.join(graphDir, "ren_test.graph.yaml");
+      const layoutFile = path.join(graphDir, "ren_test.graph.layout.json");
+
+      fs.writeFileSync(
+        vecFile,
+        '#pragma once\n#include <fw/fw.hpp>\nnamespace ws_pkg { struct RenVec { double v = 0; }; }\nFW_REGISTER_TYPE(ws_pkg::RenVec, "ws_pkg/RenVec");\n',
+        "utf8",
+      );
+      fs.writeFileSync(
+        algoFile,
+        '#include <fw/fw.hpp>\n#include "types/ren_vec.hpp"\n' +
+          'void RenAlgo(const ws_pkg::RenVec& in_sig, ws_pkg::RenVec& out_sig) { out_sig = in_sig; }\n' +
+          'FW_REGISTER_ALGORITHM(RenAlgo, INPUTS(("in_sig", ws_pkg::RenVec, trigger)), OUTPUTS(("out_sig", ws_pkg::RenVec)));\n',
+        "utf8",
+      );
+      fs.writeFileSync(
+        graphFile,
+        "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n      r1: { algorithm: RenAlgo }\n      other: { algorithm: Unrelated }\n" +
+          "edges:\n  - other.out_sig -> r1.in_sig\n  - r1.out_sig -> other.in_sig\n",
+        "utf8",
+      );
+      fs.writeFileSync(
+        layoutFile,
+        JSON.stringify(
+          {
+            version: 1,
+            nodes: { r1: { x: 10, y: 20 }, other: { x: 100, y: 20 } },
+            exposed: { g1: ["other.in_sig", "r1.in_sig", "r1.out_sig"] },
+            edges: {
+              "other.out_sig -> r1.in_sig": [[10, 20], [100, 20]],
+              "r1.out_sig -> other.in_sig": [[20, 30], [110, 30]],
+            },
+          },
+          null,
+          2,
+        ) + "\n",
+        "utf8",
+      );
+
+      const envRes = await api.env.get(setupScript);
+      assert.ok(envRes.env, envRes.failure ?? "env failed");
+      const snap = snapshotOpenProjectDocs(proj);
+      const showRes = await api.specClient.show(proj, envRes.env!, "algorithms/ren_algo.cpp#RenAlgo", snap.unsaved, new AbortController().signal);
+      assert.equal(showRes.ok, true);
+      if (!showRes.ok) return;
+
+      const spec = structuredClone(showRes.data.items[0].spec!);
+      (spec.inputs as Record<string, unknown>[])[0].name = "sig_in";
+      (spec.outputs as Record<string, unknown>[])[0].name = "sig_out";
+
+      const applyRes = await api.specClient.apply(
+        proj,
+        envRes.env!,
+        "algorithms/ren_algo.cpp#RenAlgo",
+        spec,
+        [
+          { from: "in_sig", to: "sig_in" },
+          { from: "out_sig", to: "sig_out" },
+        ],
+        snap.unsaved,
+        new AbortController().signal,
+      );
+      assert.equal(applyRes.ok, true, applyRes.ok ? "" : applyRes.error);
+      if (!applyRes.ok) return;
+      assert.equal(applyRes.data.level, "auto", JSON.stringify(applyRes.data.problems));
+      assert.deepEqual(applyRes.data.renames.instances, { "graphs/ren_test.graph.yaml": ["r1"] });
+
+      const outcome = await applySpecPlan(proj, applyRes.data, snap.versions, snap.dirtyBefore);
+      assert.equal(outcome.ok, true, outcome.ok ? "" : outcome.error);
+
+      const cppAfter = fs.readFileSync(algoFile, "utf8");
+      const graphAfter = fs.readFileSync(graphFile, "utf8");
+      const layoutAfter = JSON.parse(fs.readFileSync(layoutFile, "utf8")) as {
+        edges: Record<string, unknown>;
+        exposed: Record<string, string[]>;
+      };
+      assert.ok(cppAfter.includes('"sig_in"') && cppAfter.includes('"sig_out"'), cppAfter);
+      assert.ok(graphAfter.includes("other.out_sig -> r1.sig_in"), graphAfter);
+      assert.ok(graphAfter.includes("r1.sig_out -> other.in_sig"), graphAfter);
+      assert.ok("other.out_sig -> r1.sig_in" in layoutAfter.edges, JSON.stringify(layoutAfter.edges));
+      assert.ok("r1.sig_out -> other.in_sig" in layoutAfter.edges, JSON.stringify(layoutAfter.edges));
+      assert.deepEqual(layoutAfter.exposed.g1, ["other.in_sig", "r1.sig_in", "r1.sig_out"]);
+    } finally {
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      fs.rmSync(proj, { recursive: true, force: true });
     }
   });
 });

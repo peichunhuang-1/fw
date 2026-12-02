@@ -153,6 +153,16 @@ export function parseApplyOutput(stdout: string): Outcome<SpecApplyResult> {
   ) {
     return { ok: false, error: `unexpected fw spec apply format: ${JSON.stringify(r?.fw_spec_apply)}` };
   }
+  const rawInstances = r.renames?.instances;
+  let instances: Record<string, string[]> | undefined;
+  if (rawInstances && typeof rawInstances === "object" && !Array.isArray(rawInstances)) {
+    const clean: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(rawInstances)) {
+      if (Array.isArray(v)) clean[k] = v.filter((x): x is string => typeof x === "string");
+    }
+    if (Object.keys(clean).length > 0) instances = clean;
+  }
+  const prefix = typeof r.renames?.prefix === "string" && r.renames.prefix.length > 0 ? r.renames.prefix : undefined;
   return {
     ok: true,
     data: {
@@ -163,6 +173,8 @@ export function parseApplyOutput(stdout: string): Outcome<SpecApplyResult> {
       renames: {
         ports: Array.isArray(r.renames?.ports) ? r.renames.ports : [],
         fields: Array.isArray(r.renames?.fields) ? r.renames.fields : [],
+        ...(instances ? { instances } : {}),
+        ...(prefix ? { prefix } : {}),
       },
       todo: Array.isArray(r.todo) ? r.todo : [],
       added: Array.isArray(r.added) ? r.added : [],

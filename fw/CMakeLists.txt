@@ -133,6 +133,7 @@ add_executable(fw
   tools/fw/spec.cpp
   tools/fw/spec_show.cpp
   tools/fw/spec_apply.cpp
+  tools/fw/spec_rename.cpp
   tools/fw/types.cpp
   tools/fw/bt.cpp
   tools/fw/data.cpp
@@ -788,6 +789,11 @@ if(BUILD_TESTING)
                 ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_apply_scratch ${CMAKE_CURRENT_SOURCE_DIR}
                 ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
       set_tests_properties(fw_spec_apply PROPERTIES TIMEOUT 300)
+      add_test(NAME fw_spec_rename
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_spec_rename.py $<TARGET_FILE:fw>
+                ${CMAKE_CURRENT_BINARY_DIR}/fw_spec_rename_scratch ${CMAKE_CURRENT_SOURCE_DIR}
+                ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)
+      set_tests_properties(fw_spec_rename PROPERTIES TIMEOUT 300)
       add_test(NAME rules
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rules.py $<TARGET_FILE:fw>
                 ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/rules_scratch ${CMAKE_CURRENT_SOURCE_DIR})

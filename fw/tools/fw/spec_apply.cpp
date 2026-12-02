@@ -243,33 +243,98 @@ bool type_same(const ViewType& a, const ViewType& b) {
     return a.id == b.id && a.cpp == b.cpp;
 }
 
-bool port_same(const ViewPort& a, const ViewPort& b) {
-    return a.name == b.name && type_same(a.type, b.type) && a.role == b.role && a.device == b.device &&
+bool port_same_ignoring_name(const ViewPort& a, const ViewPort& b) {
+    return type_same(a.type, b.type) && a.role == b.role && a.device == b.device &&
            duration_same(a.watchdog, b.watchdog) && a.queue_depth == b.queue_depth && a.queue_policy == b.queue_policy &&
            duration_same(a.max_wait, b.max_wait) && a.init == b.init && a.stream == b.stream &&
            a.nonblocking == b.nonblocking && a.optional == b.optional && a.coalesce == b.coalesce &&
            a.guaranteed == b.guaranteed;
 }
 
-bool call_same(const ViewCall& a, const ViewCall& b) {
-    return a.name == b.name && type_same(a.srv, b.srv) && a.max_inflight == b.max_inflight &&
-           duration_same(a.timeout, b.timeout);
+bool port_same(const ViewPort& a, const ViewPort& b) {
+    return a.name == b.name && port_same_ignoring_name(a, b);
 }
 
-bool use_same(const ViewUse& a, const ViewUse& b) {
-    return a.port == b.port && a.optional == b.optional;
+bool call_same_ignoring_name(const ViewCall& a, const ViewCall& b) {
+    return type_same(a.srv, b.srv) && a.max_inflight == b.max_inflight && duration_same(a.timeout, b.timeout);
 }
 
-bool handler_same(const ViewHandler& a, const ViewHandler& b) {
-    if (a.kind != b.kind || a.method != b.method || a.triggers != b.triggers || a.emits != b.emits ||
-        a.catchup != b.catchup || a.call != b.call || a.serve != b.serve ||
+std::string map_rename(const std::string& name, const std::map<std::string, std::string>& renamed_to) {
+    const auto it = renamed_to.find(name);
+    return it != renamed_to.end() ? it->second : name;
+}
+
+bool use_same_renamed(const ViewUse& a, const ViewUse& b, const std::map<std::string, std::string>& renamed_to) {
+    return map_rename(a.port, renamed_to) == b.port && a.optional == b.optional;
+}
+
+bool handler_same_renamed(const ViewHandler& a, const ViewHandler& b, const std::map<std::string, std::string>& renamed_to) {
+    if (a.kind != b.kind || a.method != b.method || a.triggers.size() != b.triggers.size() ||
+        a.emits.size() != b.emits.size() || a.catchup != b.catchup ||
+        map_rename(a.call, renamed_to) != b.call || map_rename(a.serve, renamed_to) != b.serve ||
         !duration_same(a.period, b.period) || !duration_same(a.timeout, b.timeout) ||
         !duration_same(a.max_wait, b.max_wait) || a.uses.size() != b.uses.size()) {
         return false;
     }
+    for (std::size_t i = 0; i < a.triggers.size(); ++i)
+        if (map_rename(a.triggers[i], renamed_to) != b.triggers[i]) return false;
+    for (std::size_t i = 0; i < a.emits.size(); ++i)
+        if (map_rename(a.emits[i], renamed_to) != b.emits[i]) return false;
     for (std::size_t i = 0; i < a.uses.size(); ++i)
-        if (!use_same(a.uses[i], b.uses[i])) return false;
+        if (!use_same_renamed(a.uses[i], b.uses[i], renamed_to)) return false;
     return true;
+}
+
+// Surgically replace quoted port name literals inside [span.start, span.end), skipping INIT(...) arguments!
+void patch_quoted_port_names(const std::string& raw, const std::string& blanked, const SourceSpan& span,
+                             const std::map<std::string, std::string>& renamed_to, std::vector<RawEdit>& raw_edits) {
+    if (renamed_to.empty()) return;
+    for (std::size_t i = span.start; i < span.end;) {
+        // Skip INIT(...) completely so string default values are never confused with port names
+        if (blanked.compare(i, 4, "INIT") == 0 &&
+            (i == span.start || (!std::isalnum(uc(blanked[i - 1])) && blanked[i - 1] != '_'))) {
+            std::size_t j = i + 4;
+            while (j < span.end && std::isspace(uc(blanked[j]))) ++j;
+            if (j < span.end && blanked[j] == '(') {
+                int depth = 0;
+                for (std::size_t k = j; k < span.end;) {
+                    if ((blanked[k] == '"' || blanked[k] == '\'') && !is_digit_sep(blanked, k)) {
+                        k = skip_literal(blanked, k);
+                        continue;
+                    }
+                    if (blanked[k] == '(') ++depth;
+                    else if (blanked[k] == ')' && --depth == 0) {
+                        i = k + 1;
+                        break;
+                    }
+                    ++k;
+                }
+                if (depth == 0) continue;
+            }
+        }
+        if (blanked[i] == '"' && !is_digit_sep(blanked, i)) {
+            const std::size_t end = skip_literal(blanked, i);
+            if (end > i + 1 && end <= span.end && raw[end - 1] == '"') {
+                const std::string val = raw.substr(i + 1, end - i - 2);
+                const auto it = renamed_to.find(val);
+                if (it != renamed_to.end()) {
+                    raw_edits.push_back({i + 1, end - 1, it->second});
+                }
+            }
+            i = end;
+            continue;
+        }
+        if (blanked[i] == '\'' && !is_digit_sep(blanked, i)) {
+            i = skip_literal(blanked, i);
+            continue;
+        }
+        ++i;
+    }
+}
+
+bool handler_same(const ViewHandler& a, const ViewHandler& b) {
+    static const std::map<std::string, std::string> none;
+    return handler_same_renamed(a, b, none);
 }
 
 bool options_same(const SpecOptions& a, const SpecOptions& b) {
@@ -605,6 +670,18 @@ bool slots_equal(const std::vector<ParamSlot>& a, const std::vector<ParamSlot>& 
     return true;
 }
 
+std::vector<ParamSlot> rename_slots(std::vector<ParamSlot> slots, const std::map<std::string, std::string>& renamed_to) {
+    if (renamed_to.empty()) return slots;
+    for (auto& s : slots) {
+        const auto col = s.key.find(':');
+        if (col == std::string::npos) continue;
+        const std::string port = s.key.substr(col + 1);
+        const auto it = renamed_to.find(port);
+        if (it != renamed_to.end()) s.key = s.key.substr(0, col + 1) + it->second;
+    }
+    return slots;
+}
+
 std::string format_signature(const std::string& ret, const std::string& name, const std::vector<ParamSlot>& slots) {
     std::vector<std::string> ps;
     for (const auto& s : slots) ps.push_back(s.formatted);
@@ -909,6 +986,11 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
     const SpecView& old_v = old_shown.view;
     const std::string blanked = blank_comments(raw);
     const PosIndex idx(raw);
+    std::map<std::string, std::string> renamed_to, renamed_from;
+    for (const auto& rn : plan.port_renames) {
+        renamed_to[rn.from] = rn.to;
+        renamed_from[rn.to] = rn.from;
+    }
 
     // 1) Collect types for formatting new/modified ports, calls, serves, and missing #includes / build files
     ScaffoldTypes types;
@@ -1024,23 +1106,25 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
             }
         }
 
-        // Check if surviving ports preserve their original relative order
+        // Check if surviving ports preserve their original relative order (mapping explicit renames)
         std::vector<std::string> surviving_old, surviving_new;
-        std::set<std::string> new_names, old_names;
+        std::set<std::string> new_names, old_mapped_names;
         for (const auto& p : new_list) new_names.insert(p.name);
-        for (const auto& n : old_order) old_names.insert(n);
-        for (const auto& n : old_order)
-            if (new_names.count(n)) surviving_old.push_back(n);
+        for (const auto& n : old_order) old_mapped_names.insert(map_rename(n, renamed_to));
+        for (const auto& n : old_order) {
+            const std::string mn = map_rename(n, renamed_to);
+            if (new_names.count(mn)) surviving_old.push_back(mn);
+        }
         for (const auto& p : new_list)
-            if (old_names.count(p.name)) surviving_new.push_back(p.name);
+            if (old_mapped_names.count(p.name)) surviving_new.push_back(p.name);
 
-        // If pure in-order modifications / additions at end / deletions without reordering, emit tuple-level edits!
+        // If pure in-order modifications / renames / additions at end / deletions without reordering, emit tuple-level edits!
         bool can_tuple_patch = (surviving_old == surviving_new) && !cs.args.empty();
-        // Also verify all new ports are either replacing existing or appended at the end
+        // Also verify all new ports are either replacing/renaming existing or appended at the end
         if (can_tuple_patch) {
             bool seen_new = false;
             for (const auto& p : new_list) {
-                if (!old_names.count(p.name)) seen_new = true;
+                if (!old_mapped_names.count(p.name)) seen_new = true;
                 else if (seen_new) {
                     can_tuple_patch = false;
                     break;
@@ -1048,13 +1132,14 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
             }
         }
         if (can_tuple_patch && !surviving_old.empty()) {
-            // Patch modified tuples, delete removed tuples (zero overlap for any deleted subset), append new tuples
+            // Patch modified/renamed tuples, delete removed tuples (zero overlap for any deleted subset), append new tuples
             std::size_t last_surviving_end = 0;
             bool seen_surviving = false;
             for (std::size_t i = 0; i < cs.args.size(); ++i) {
                 std::string pname;
                 extract_first_quoted(raw.substr(cs.args[i].start, cs.args[i].end - cs.args[i].start), pname);
-                const ViewPort* np = find_port(new_list, pname);
+                const std::string mapped = map_rename(pname, renamed_to);
+                const ViewPort* np = find_port(new_list, mapped);
                 const ViewPort* op = find_port(old_list, pname);
                 if (!np) {
                     if (seen_surviving) {
@@ -1068,14 +1153,19 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
                 } else {
                     seen_surviving = true;
                     last_surviving_end = cs.args[i].end;
-                    if (!op || !port_same(*op, *np)) {
+                    if (op && port_same_ignoring_name(*op, *np)) {
+                        if (pname != mapped) {
+                            // Pure port rename: surgically replace only the quoted port name inside the tuple!
+                            patch_quoted_port_names(raw, blanked, cs.args[i], {{pname, mapped}}, raw_edits);
+                        }
+                    } else if (!op || !port_same(*op, *np)) {
                         raw_edits.push_back({cs.args[i].start, cs.args[i].end, fmt_tuple(*np)});
                     }
                 }
             }
             std::vector<std::string> added;
             for (const auto& p : new_list)
-                if (!old_names.count(p.name)) added.push_back(fmt_tuple(p));
+                if (!old_mapped_names.count(p.name)) added.push_back(fmt_tuple(p));
             if (!added.empty()) {
                 raw_edits.push_back({last_surviving_end, last_surviving_end, ", " + joined_sep(added, ", ")});
             }
@@ -1085,7 +1175,8 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
         // Reordered or all-replaced: rewrite inner tuple list while preserving verbatim bytes of unchanged tuples!
         std::vector<std::string> tups;
         for (const auto& np : new_list) {
-            const auto it = old_map.find(np.name);
+            const std::string orig_name = renamed_from.count(np.name) ? renamed_from[np.name] : np.name;
+            const auto it = old_map.find(orig_name);
             if (it != old_map.end() && it->second.first && port_same(*it->second.first, np)) {
                 tups.push_back(raw.substr(it->second.second.start, it->second.second.end - it->second.second.start));
             } else {
@@ -1158,19 +1249,24 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
             if (!i.watchdog.empty()) old_wd[i.name] = i.watchdog;
         for (const auto& i : new_view.inputs)
             if (!i.watchdog.empty()) new_wd[i.name] = i.watchdog;
+        std::set<std::string> old_wd_mapped;
+        for (const auto& [pname, _] : old_wd) old_wd_mapped.insert(map_rename(pname, renamed_to));
         for (std::size_t ci = 0; ci < old_shown.clauses.size(); ++ci) {
             if (old_shown.clauses[ci].word != "WATCHDOG") continue;
             std::string pname;
             extract_first_quoted(raw.substr(old_shown.clauses[ci].span.start, old_shown.clauses[ci].span.end - old_shown.clauses[ci].span.start), pname);
-            if (!new_wd.count(pname)) {
+            const std::string mapped = map_rename(pname, renamed_to);
+            if (!new_wd.count(mapped)) {
                 raw_edits.push_back(remove_clause_edit(raw, blanked, prev_end_of_clause(ci), old_shown.clauses[ci].span));
-            } else if (!duration_same(old_wd[pname], new_wd[pname])) {
+            } else if (!duration_same(old_wd[pname], new_wd[mapped])) {
                 raw_edits.push_back({old_shown.clauses[ci].span.start, old_shown.clauses[ci].span.end,
-                                     "WATCHDOG(\"" + pname + "\", " + new_wd[pname] + ")"});
+                                     "WATCHDOG(\"" + mapped + "\", " + new_wd[mapped] + ")"});
+            } else if (pname != mapped) {
+                patch_quoted_port_names(raw, blanked, old_shown.clauses[ci].span, {{pname, mapped}}, raw_edits);
             }
         }
         for (const auto& [pname, wd] : new_wd) {
-            if (!old_wd.count(pname)) schedule_insert_clause("WATCHDOG", "WATCHDOG(\"" + pname + "\", " + wd + ")");
+            if (!old_wd_mapped.count(pname)) schedule_insert_clause("WATCHDOG", "WATCHDOG(\"" + pname + "\", " + wd + ")");
         }
     }
 
@@ -1192,33 +1288,37 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
         return nullptr;
     };
 
-    auto embedded_tuple_unchanged = [&](const ViewHandler& oh, const ViewHandler& nh) -> bool {
+    auto embedded_tuple_unchanged_renamed = [&](const ViewHandler& oh, const ViewHandler& nh) -> bool {
         if ((nh.kind == "data" || nh.kind == "emergency") && new_view.kind != "fs_plugin") {
-            if (oh.triggers != nh.triggers || nh.triggers.empty()) return false;
+            if (oh.triggers.size() != nh.triggers.size() || nh.triggers.empty()) return false;
+            if (map_rename(oh.triggers[0], renamed_to) != nh.triggers[0]) return false;
             const ViewPort* op = find_port(old_v.inputs, oh.triggers[0]);
             const ViewPort* np = find_port(new_view.inputs, nh.triggers[0]);
-            return op && np && port_same(*op, *np);
+            return op && np && port_same_ignoring_name(*op, *np);
         }
         if (nh.kind == "sync") {
-            if (oh.triggers != nh.triggers) return false;
-            for (const auto& tn : nh.triggers) {
-                const ViewPort* op = find_port(old_v.inputs, tn);
-                const ViewPort* np = find_port(new_view.inputs, tn);
-                if (!op || !np || !port_same(*op, *np)) return false;
+            if (oh.triggers.size() != nh.triggers.size()) return false;
+            for (std::size_t i = 0; i < nh.triggers.size(); ++i) {
+                if (map_rename(oh.triggers[i], renamed_to) != nh.triggers[i]) return false;
+                const ViewPort* op = find_port(old_v.inputs, oh.triggers[i]);
+                const ViewPort* np = find_port(new_view.inputs, nh.triggers[i]);
+                if (!op || !np || !port_same_ignoring_name(*op, *np)) return false;
             }
             return true;
         }
         if (nh.kind == "period") return duration_same(oh.period, nh.period);
         if (nh.kind == "sync_timeout") return duration_same(oh.timeout, nh.timeout);
         if (nh.kind == "reply") {
+            if (map_rename(oh.call, renamed_to) != nh.call) return false;
             const ViewCall* oc = find_call(old_v.calls, oh.call);
             const ViewCall* nc = find_call(new_view.calls, nh.call);
-            return oc && nc && call_same(*oc, *nc);
+            return oc && nc && call_same_ignoring_name(*oc, *nc);
         }
         if (nh.kind == "serve") {
+            if (map_rename(oh.serve, renamed_to) != nh.serve) return false;
             const ViewCall* oc = find_call(old_v.serves, oh.serve);
             const ViewCall* nc = find_call(new_view.serves, nh.serve);
-            return oc && nc && call_same(*oc, *nc);
+            return oc && nc && call_same_ignoring_name(*oc, *nc);
         }
         return true;
     };
@@ -1244,13 +1344,42 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
         }
         matched_new_handlers.insert(match_idx);
         const ViewHandler& nh = new_view.handlers[match_idx];
-        const bool tup_same = embedded_tuple_unchanged(*oh, nh);
-        if (handler_same(*oh, nh) && tup_same) continue;  // Byte-identical!
+        const bool tup_same = embedded_tuple_unchanged_renamed(*oh, nh);
+        if (handler_same(*oh, nh) && tup_same) {
+            // Check if embedded port itself (or SAFE_STOP's device outputs) had a name rename
+            bool any_renamed_here = false;
+            for (const auto& t : oh->triggers)
+                if (renamed_to.count(t)) any_renamed_here = true;
+            if (renamed_to.count(oh->call) || renamed_to.count(oh->serve)) any_renamed_here = true;
+            if (nh.kind == "safe_stop") {
+                for (const auto& o : old_v.outputs)
+                    if (o.device && renamed_to.count(o.name)) any_renamed_here = true;
+            }
+            if (!any_renamed_here) continue;  // Byte-identical!
+            patch_quoted_port_names(raw, blanked, cs.span, renamed_to, raw_edits);
+            continue;
+        }
+        if (handler_same_renamed(*oh, nh, renamed_to) && tup_same) {
+            // Pure port rename(s) inside this handler clause: surgically patch quoted port strings!
+            patch_quoted_port_names(raw, blanked, cs.span, renamed_to, raw_edits);
+            continue;
+        }
         std::string preserved_first;
         if (tup_same && !cs.args.empty() &&
             (nh.kind == "data" || nh.kind == "emergency" || nh.kind == "sync" || nh.kind == "period" ||
              nh.kind == "sync_timeout" || nh.kind == "reply" || nh.kind == "serve")) {
             preserved_first = raw.substr(cs.args[0].start, cs.args[0].end - cs.args[0].start);
+            if (!renamed_to.empty()) {
+                // Apply port renames inside preserved_first copy
+                std::vector<RawEdit> tmp;
+                patch_quoted_port_names(raw, blanked, cs.args[0], renamed_to, tmp);
+                if (!tmp.empty()) {
+                    std::sort(tmp.begin(), tmp.end(), [](const RawEdit& a, const RawEdit& b) { return a.start > b.start; });
+                    for (const auto& re : tmp) {
+                        preserved_first.replace(re.start - cs.args[0].start, re.end - re.start, re.text);
+                    }
+                }
+            }
         }
         raw_edits.push_back({cs.span.start, cs.span.end, format_handler_clause(new_view, nh, types, preserved_first)});
     }
@@ -1271,9 +1400,9 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
         raw_edits.push_back({anchor, anchor, ins});
     }
 
-    // 5) Method signatures & new handler stubs (BE7 Level 1 & Level 2; NEVER delete method bodies!)
+    // 5) Method signatures & new handler stubs (BE7 Level 1 & Level 2; NEVER delete method bodies; BE8: do NOT rename C++ params!)
     if (old_v.form == "function") {
-        const auto old_slots = function_or_operator_slots(old_v, types);
+        const auto old_slots = rename_slots(function_or_operator_slots(old_v, types), renamed_to);
         const auto new_slots = function_or_operator_slots(new_view, types);
         if (!slots_equal(old_slots, new_slots)) {
             const auto fns = scan_methods_in_range(raw, blanked, idx, 0, old_shown.reg_span.start, true);
@@ -1323,7 +1452,7 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
         };
 
         if (is_call_operator) {
-            update_class_method("operator()", "void", function_or_operator_slots(old_v, types),
+            update_class_method("operator()", "void", rename_slots(function_or_operator_slots(old_v, types), renamed_to),
                                 function_or_operator_slots(new_view, types));
         }
 
@@ -1340,7 +1469,7 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
                 }
             const auto new_slots = handler_param_slots(new_view, nh, types);
             if (oh) {
-                const auto old_slots = handler_param_slots(old_v, *oh, types);
+                const auto old_slots = rename_slots(handler_param_slots(old_v, *oh, types), renamed_to);
                 update_class_method(nh.method, handler_return_type(new_view, nh), old_slots, new_slots);
             } else {
                 // Brand-new handler: insert stub if method does not already exist in class
@@ -1528,6 +1657,8 @@ struct ParsedMember {
     std::size_t line_end = 0;     // byte offset past '\n' (or end of statement if shared line)
     std::size_t decl_start = 0;   // first non-ws byte of statement
     std::size_t semi_pos = 0;     // byte offset of ';'
+    std::size_t name_start = 0;   // exact byte offset of member identifier start
+    std::size_t name_end = 0;     // exact byte offset of member identifier end
     std::size_t init_start = 0;   // byte offset of '=' or '{' (0 if none)
     std::size_t init_end = 0;     // byte offset after initializer (0 if none)
     std::string indent;
@@ -1588,6 +1719,8 @@ std::vector<ParsedMember> parse_struct_members(const std::string& raw, const std
                 while (n > 0 && (std::isalnum(uc(head[n - 1])) || head[n - 1] == '_')) --n;
                 const std::string base_type = trim(head.substr(0, n));
                 std::string mname = head.substr(n);
+                std::size_t mname_s = ds + n;
+                std::size_t mname_e = ds + head.size();
                 const std::size_t before = out.size();
                 for (;;) {
                     std::string dims, init;
@@ -1629,6 +1762,8 @@ std::vector<ParsedMember> parse_struct_members(const std::string& raw, const std
                     pm.line_end = le;
                     pm.decl_start = ds;
                     pm.semi_pos = semi;
+                    pm.name_start = mname_s;
+                    pm.name_end = mname_e;
                     pm.init_start = init_s;
                     pm.init_end = init_e;
                     pm.indent = indent.empty() ? "    " : indent;
@@ -1640,6 +1775,8 @@ std::vector<ParsedMember> parse_struct_members(const std::string& raw, const std
                     i = j;
                     while (i < d.size() && (std::isalnum(uc(d[i])) || d[i] == '_')) ++i;
                     mname = d.substr(j, i - j);
+                    mname_s = ds + j;
+                    mname_e = ds + i;
                     while (i < d.size() && std::isspace(uc(d[i]))) ++i;
                 }
                 if (out.size() - before > 1) {
@@ -1886,13 +2023,16 @@ std::string format_new_member_line(const ViewField& f, const std::string& kind, 
            (f.unit.empty() ? "" : "  // " + f.unit) + "\n";
 }
 
-// Patch a struct body's members between `{` and `}`, preserving untouched lines/comments verbatim.
+// Patch a struct body's members between `{` and `}`, preserving untouched lines/comments verbatim (and surgical renames).
 void patch_struct_body(const std::string& raw, const std::string& blanked, std::size_t open_brace,
                        std::size_t close_brace, const std::vector<ViewField>& old_fields,
                        const std::vector<ViewField>& new_fields, const std::string& kind,
-                       const std::string& default_indent, ScaffoldTypes& types,
-                       std::set<std::string>& std_headers, std::vector<RawEdit>& raw_edits) {
+                       const std::string& default_indent, const std::map<std::string, std::string>& renamed_to,
+                       ScaffoldTypes& types, std::set<std::string>& std_headers, std::vector<RawEdit>& raw_edits) {
     const auto members = parse_struct_members(raw, blanked, open_brace, close_brace);
+    std::map<std::string, std::string> renamed_from;
+    for (const auto& [from, to] : renamed_to) renamed_from[to] = from;
+
     std::map<std::string, const ViewField*> old_map;
     for (const auto& f : old_fields) old_map[f.name] = &f;
     std::map<std::string, const ParsedMember*> mem_map;
@@ -1906,8 +2046,9 @@ void patch_struct_body(const std::string& raw, const std::string& blanked, std::
 
     // Resolve all new fields' declarations/includes/std_headers first
     auto build_updated_line = [&](const ViewField& nf) -> std::string {
-        const auto oit = old_map.find(nf.name);
-        const auto mit = mem_map.find(nf.name);
+        const std::string orig_name = renamed_from.count(nf.name) ? renamed_from[nf.name] : nf.name;
+        const auto oit = old_map.find(orig_name);
+        const auto mit = mem_map.find(orig_name);
         // Always run format_member_decl so types.includes / types.ros_packages / std_headers stay accurate
         const std::string formatted = format_new_member_line(nf, kind, indent, types, std_headers);
         if (oit == old_map.end() || mit == mem_map.end() || mit->second->multi_decl) return formatted;
@@ -1916,10 +2057,15 @@ void patch_struct_body(const std::string& raw, const std::string& blanked, std::
         const bool type_unchanged = type_same(of.type, nf.type);
         const bool val_unchanged = values_equivalent(of.value, nf.value);
         if (type_unchanged && val_unchanged) {
-            return raw.substr(pm.line_start, pm.line_end - pm.line_start);
+            std::string line = raw.substr(pm.line_start, pm.line_end - pm.line_start);
+            if (orig_name != nf.name && pm.name_start >= pm.line_start && pm.name_end <= pm.line_end &&
+                raw.substr(pm.name_start, pm.name_end - pm.name_start) == orig_name) {
+                line.replace(pm.name_start - pm.line_start, pm.name_end - pm.name_start, nf.name);
+            }
+            return line;
         }
         if (type_unchanged && !val_unchanged) {
-            // Preserve user's C++ type spelling and any custom trailing comment; update only initializer
+            // Preserve user's C++ type spelling and any custom trailing comment; update initializer (and renamed name)
             StructField sf;
             sf.name = nf.name;
             sf.type = nf.type.id;
@@ -1943,6 +2089,10 @@ void patch_struct_body(const std::string& raw, const std::string& blanked, std::
             } else if (!new_val.empty()) {
                 line.insert(rel_semi, " = " + new_val);
             }
+            if (orig_name != nf.name && pm.name_start >= pm.line_start && pm.name_end <= pm.semi_pos &&
+                raw.substr(pm.name_start, pm.name_end - pm.name_start) == orig_name) {
+                line.replace(pm.name_start - pm.line_start, pm.name_end - pm.name_start, nf.name);
+            }
             // Strip scaffold's "// no DEFAULT: the file must give it" when a default was added
             if (kind == "params" && !nf.value.empty()) {
                 const std::string marker = "  // no DEFAULT: the file must give it";
@@ -1961,25 +2111,26 @@ void patch_struct_body(const std::string& raw, const std::string& blanked, std::
             body_unchanged = false;
     }
     if (body_unchanged) {
-        // Still collect includes/packages from surviving fields if needed (none new)
         return;
     }
 
     // Check if surgical per-line edits are possible (no multi_decl, surviving order preserved, additions only at end)
     std::vector<std::string> surviving_old, surviving_new;
-    std::set<std::string> old_names, new_names;
-    for (const auto& m : members) old_names.insert(m.name);
+    std::set<std::string> old_mapped_names, new_names;
+    for (const auto& m : members) old_mapped_names.insert(map_rename(m.name, renamed_to));
     for (const auto& nf : new_fields) new_names.insert(nf.name);
-    for (const auto& m : members)
-        if (new_names.count(m.name)) surviving_old.push_back(m.name);
+    for (const auto& m : members) {
+        const std::string mn = map_rename(m.name, renamed_to);
+        if (new_names.count(mn)) surviving_old.push_back(mn);
+    }
     for (const auto& nf : new_fields)
-        if (old_names.count(nf.name)) surviving_new.push_back(nf.name);
+        if (old_mapped_names.count(nf.name)) surviving_new.push_back(nf.name);
 
     bool can_line_patch = !any_multi && (surviving_old == surviving_new);
     if (can_line_patch) {
         bool seen_new = false;
         for (const auto& nf : new_fields) {
-            if (!old_names.count(nf.name)) seen_new = true;
+            if (!old_mapped_names.count(nf.name)) seen_new = true;
             else if (seen_new) {
                 can_line_patch = false;
                 break;
@@ -1992,7 +2143,8 @@ void patch_struct_body(const std::string& raw, const std::string& blanked, std::
         for (const auto& nf : new_fields) new_map[nf.name] = &nf;
         std::size_t append_at = members.back().line_end;
         for (const auto& m : members) {
-            const auto nit = new_map.find(m.name);
+            const std::string mapped = map_rename(m.name, renamed_to);
+            const auto nit = new_map.find(mapped);
             if (nit == new_map.end()) {
                 raw_edits.push_back({m.line_start, m.line_end, ""});
             } else {
@@ -2005,7 +2157,7 @@ void patch_struct_body(const std::string& raw, const std::string& blanked, std::
         }
         std::string appended;
         for (const auto& nf : new_fields) {
-            if (!old_names.count(nf.name)) appended += build_updated_line(nf);
+            if (!old_mapped_names.count(nf.name)) appended += build_updated_line(nf);
         }
         if (!appended.empty()) {
             raw_edits.push_back({append_at, append_at, appended});
@@ -2134,6 +2286,8 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
         }
         if (!new_view.constants.empty() && !new_view.fields.empty()) updated += "\n";
         std::vector<std::string> deps;
+        std::map<std::string, std::string> msg_renamed_from;
+        for (const auto& rn : plan.field_renames) msg_renamed_from[rn.to] = rn.from;
         for (const auto& f : new_view.fields) {
             std::string ftype = f.type.id;
             if (ftype.rfind(pkg + "/", 0) == 0) ftype = ftype.substr(pkg.size() + 1);
@@ -2141,9 +2295,18 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
             msg_field_type(ftype, pkg, dep_pkg, why);
             if (!dep_pkg.empty() && std::find(deps.begin(), deps.end(), dep_pkg) == deps.end()) deps.push_back(dep_pkg);
 
-            const auto it = old_fields_l.find(f.name);
+            const std::string orig_fname = msg_renamed_from.count(f.name) ? msg_renamed_from[f.name] : f.name;
+            const auto it = old_fields_l.find(orig_fname);
             if (it != old_fields_l.end() && (it->second->type == ftype || it->second->type == pkg + "/" + ftype)) {
-                updated += it->second->raw_line + "\n";
+                std::string line_out = it->second->raw_line;
+                if (orig_fname != f.name) {
+                    const auto sp = line_out.find_first_of(" \t");
+                    if (sp != std::string::npos) {
+                        const auto pos = line_out.find(orig_fname, sp);
+                        if (pos != std::string::npos) line_out.replace(pos, orig_fname.size(), f.name);
+                    }
+                }
+                updated += line_out + "\n";
             } else {
                 updated += ftype + " " + f.name + "\n";
             }
@@ -2247,6 +2410,17 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
 
     // ---- 4) service (nested struct Request + struct Response) ----
     if (old_v.kind == "service") {
+        std::map<std::string, std::string> req_renames, res_renames;
+        for (const auto& rn : plan.field_renames) {
+            if (rn.from.rfind("Request.", 0) == 0 && rn.to.rfind("Request.", 0) == 0) {
+                req_renames[rn.from.substr(8)] = rn.to.substr(8);
+            } else if (rn.from.rfind("Response.", 0) == 0 && rn.to.rfind("Response.", 0) == 0) {
+                res_renames[rn.from.substr(9)] = rn.to.substr(9);
+            } else {
+                req_renames[rn.from] = rn.to;
+                res_renames[rn.from] = rn.to;
+            }
+        }
         std::size_t outer_o = 0, outer_c = 0;
         if (!find_struct_body_in(blanked, 0, blanked.size(), old_v.name, outer_o, outer_c)) {
             plan.level = "refused";
@@ -2256,11 +2430,11 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
         std::size_t req_o = 0, req_c = 0, res_o = 0, res_c = 0;
         if (find_struct_body_in(blanked, outer_o + 1, outer_c, "Request", req_o, req_c)) {
             patch_struct_body(raw, blanked, req_o, req_c, old_v.request, new_view.request, "service", "        ",
-                              types, std_headers, raw_edits);
+                              req_renames, types, std_headers, raw_edits);
         }
         if (find_struct_body_in(blanked, outer_o + 1, outer_c, "Response", res_o, res_c)) {
             patch_struct_body(raw, blanked, res_o, res_c, old_v.response, new_view.response, "service", "        ",
-                              types, std_headers, raw_edits);
+                              res_renames, types, std_headers, raw_edits);
         }
         std::vector<std::string> wanted_inc;
         for (const auto& h : std_headers) wanted_inc.push_back("#include <" + h + ">");
@@ -2282,6 +2456,8 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
     }
 
     // ---- 5) params, hardware, type ----
+    std::map<std::string, std::string> field_renamed_to;
+    for (const auto& rn : plan.field_renames) field_renamed_to[rn.from] = rn.to;
     std::size_t ob = 0, cb = 0;
     if (!find_struct_body_in(blanked, 0, blanked.size(), old_v.name, ob, cb)) {
         plan.level = "refused";
@@ -2289,7 +2465,7 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
         return;
     }
     patch_struct_body(raw, blanked, ob, cb, old_v.fields, new_view.fields, old_v.kind, "    ",
-                      types, std_headers, raw_edits);
+                      field_renamed_to, types, std_headers, raw_edits);
 
     const auto reg_args = macro_arg_spans(blanked, old_shown.reg_span.start, old_shown.reg_span.end);
     const std::string cpp_arg0 = !reg_args.empty() ? raw.substr(reg_args[0].start, reg_args[0].end - reg_args[0].start)
@@ -2687,6 +2863,9 @@ void classify_edit(const Shown& old_shown, const std::string& file_text, const S
         }
     }
 
+    // BE8: validate explicit renames (never guess renames)
+    if (!validate_and_record_renames(old_v, new_view, renames, plan)) return;
+
     // BE9: refuse editing a FW_PARAMS field's default if its member initializer and DEFAULT(...) disagreed
     check_params_dual_defaults(old_shown, file_text, new_view, renames, plan);
     if (plan.level == "refused") return;
@@ -2776,17 +2955,16 @@ EditPlan plan_spec_apply(const std::string& root, const Shown& old_shown, const 
     classify_edit(old_shown, file_text, new_view, renames, plan, is_noop);
     if (plan.level == "refused" || is_noop) return plan;
 
-    if (!renames.empty()) {
-        plan.problems.push_back({"error", "", "cross-file port/field rename is implemented in 2b.4"});
-        return plan;
-    }
-
     if (is_block_kind(old_shown.view.kind)) {
         plan_block_edits(root, old_shown, file_text, new_view, unsaved, plan);
-        return plan;
+    } else {
+        plan_struct_edits(root, old_shown, file_text, new_view, unsaved, plan);
     }
+    if (plan.level == "refused") return plan;
 
-    plan_struct_edits(root, old_shown, file_text, new_view, unsaved, plan);
+    if (!plan.port_renames.empty() || !plan.field_renames.empty()) {
+        plan_cross_file_renames(root, old_shown, new_view, unsaved, plan);
+    }
     return plan;
 }
 
@@ -2830,10 +3008,24 @@ std::string apply_plan_json(const EditPlan& plan) {
         probs.push_back("{\"severity\":" + json_string(p.severity) + ",\"path\":" + json_string(p.path) +
                         ",\"message\":" + json_string(p.message) + "}");
     }
+    std::string rename_extra;
+    if (!plan.rename_instances.empty()) {
+        std::vector<std::string> inst_entries;
+        for (const auto& [grel, insts] : plan.rename_instances) {
+            std::vector<std::string> quoted;
+            for (const auto& nm : insts) quoted.push_back(json_string(nm));
+            inst_entries.push_back(json_string(grel) + ":[" + joined_csv(quoted) + "]");
+        }
+        rename_extra += ",\"instances\":{" + joined_csv(inst_entries) + "}";
+    }
+    if (!plan.rename_prefix.empty()) {
+        rename_extra += ",\"prefix\":" + json_string(plan.rename_prefix);
+    }
     return "{\"fw_spec_apply\":1,\"level\":" + json_string(plan.level) +
            ",\"edits\":[" + joined_csv(edits) +
            "],\"creates\":[" + joined_csv(creates) +
            "],\"renames\":{\"ports\":" + pairs_json(plan.port_renames) + ",\"fields\":" + pairs_json(plan.field_renames) +
+           rename_extra +
            "},\"todo\":" + todos_json(plan.todo) +
            ",\"added\":[" + joined_csv(added) +
            "],\"unmodified_notes\":[" + joined_csv(notes) +
@@ -2865,6 +3057,8 @@ int spec_apply(const std::string& target, bool json, bool stdin_files, bool edit
             }
             for (const auto& t : plan.todo)
                 std::fprintf(stderr, "fw spec apply: todo: %s:%d: %s\n", t.file.c_str(), t.line, t.message.c_str());
+            for (const auto& n : plan.unmodified_notes)
+                std::fprintf(stderr, "fw spec apply: note: %s\n", n.c_str());
         } else {
             for (const auto& p : plan.problems)
                 std::fprintf(stderr, "fw spec apply: %s: %s\n", p.path.empty() ? "/" : p.path.c_str(), p.message.c_str());
@@ -2948,6 +3142,12 @@ int spec_apply(const std::string& target, bool json, bool stdin_files, bool edit
     for (const auto& p : plan.problems)
         if (p.severity == "error") has_error = true;
     if (has_error) return emit(1);
+
+    // BE8: CLI direct mode does not modify *.graph.layout.json (editor updates them via --edits); explain to the user.
+    if (!edits_only && !plan.port_renames.empty()) {
+        plan.unmodified_notes.push_back(
+            "*.graph.layout.json files are not updated by the CLI; edge routes will re-layout automatically and exposed group pins must be re-selected in the editor.");
+    }
 
     // Direct CLI write mode (when --edits is NOT given): validate every path strictly under root and write atomically.
     if (!edits_only && (!plan.edits.empty() || !plan.creates.empty())) {

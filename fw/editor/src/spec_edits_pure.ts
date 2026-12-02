@@ -2,7 +2,8 @@
 // Zero VS Code imports so pure Node unit tests can test UTF-8 byte -> UTF-16 column conversion,
 // document version guards, and project-root path boundary checks directly.
 import * as path from "node:path";
-import type { SpecApplyResult } from "../shared/spec_protocol";
+import type { SpecApplyResult, SpecRenamePair } from "../shared/spec_protocol";
+import { readLayoutExposed, readLayoutRoutes, readLayoutText, writeLayoutText } from "./layout";
 import { isUnderProjectRoot, normalizeProjectRel } from "./spec_client";
 
 // Convert a 1-based UTF-8 byte column (D5, emitted by C++ `fw spec apply`) on `lineText` into a
@@ -110,4 +111,90 @@ export function snapshotProjectDocs(root: string, docs: readonly OpenDocLike[]):
 export function resolveSafeProjectPath(root: string, rel: string): string | null {
   if (!isUnderProjectRoot(root, rel)) return null;
   return path.resolve(root, rel);
+}
+
+// Rewrite a single layout endpoint (`blk.port` or `scheme://path[#frag]:port`) using fw's BE8 rename map.
+function rewriteLayoutEndpoint(
+  endpoint: string,
+  instances: ReadonlySet<string>,
+  renameMap: ReadonlyMap<string, string>,
+  pluginPrefix: string,
+): string {
+  const sep = endpoint.indexOf("://");
+  if (sep >= 0) {
+    if (!pluginPrefix) return endpoint;
+    const scheme = endpoint.slice(0, sep);
+    if (scheme !== pluginPrefix) return endpoint;
+    const rest = endpoint.slice(sep + 3);
+    const colon = rest.lastIndexOf(":");
+    if (colon < 0 || rest.slice(0, colon).includes(":")) return endpoint;
+    const port = rest.slice(colon + 1);
+    const next = renameMap.get(port);
+    return next ? `${endpoint.slice(0, sep + 3 + colon + 1)}${next}` : endpoint;
+  }
+  const dot = endpoint.indexOf(".");
+  if (dot <= 0 || dot + 1 >= endpoint.length || endpoint.indexOf(".", dot + 1) >= 0) return endpoint;
+  const blk = endpoint.slice(0, dot);
+  const port = endpoint.slice(dot + 1);
+  if (!instances.has(blk)) return endpoint;
+  const next = renameMap.get(port);
+  return next ? `${blk}.${next}` : endpoint;
+}
+
+// BE8: update `edges` route keys (`a.port -> b.port`) and group `exposed` pins (`blk.port`) in a
+// `*.graph.layout.json` file using the exact matching instances and rename map from `fw spec apply`.
+// Returns updated JSON text, or null if no entries changed or the layout text is not a valid v1 layout.
+export function renameLayoutText(
+  layoutText: string,
+  instances: ReadonlySet<string>,
+  portRenames: readonly SpecRenamePair[],
+  pluginPrefix = "",
+): string | null {
+  if (portRenames.length === 0 || (instances.size === 0 && !pluginPrefix)) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(layoutText);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || (parsed as { version?: unknown }).version !== 1) return null;
+
+  const renameMap = new Map<string, string>();
+  for (const rn of portRenames) {
+    if (rn.from && rn.to && rn.from !== rn.to) renameMap.set(rn.from, rn.to);
+  }
+  if (renameMap.size === 0) return null;
+
+  const nodes = readLayoutText(layoutText);
+  const routes = readLayoutRoutes(layoutText);
+  const exposed = readLayoutExposed(layoutText);
+  let changed = false;
+
+  const nextRoutes: typeof routes = {};
+  for (const [edgeKey, pts] of Object.entries(routes)) {
+    const arrow = edgeKey.indexOf(" -> ");
+    if (arrow < 0) {
+      nextRoutes[edgeKey] = pts;
+      continue;
+    }
+    const lhs = edgeKey.slice(0, arrow);
+    const rhs = edgeKey.slice(arrow + 4);
+    const nextLhs = rewriteLayoutEndpoint(lhs, instances, renameMap, pluginPrefix);
+    const nextRhs = rewriteLayoutEndpoint(rhs, instances, renameMap, pluginPrefix);
+    const nextKey = `${nextLhs} -> ${nextRhs}`;
+    if (nextKey !== edgeKey) changed = true;
+    nextRoutes[nextKey] = pts;
+  }
+
+  const nextExposed: typeof exposed = {};
+  for (const [group, pins] of Object.entries(exposed)) {
+    nextExposed[group] = pins.map((pin) => {
+      const nextPin = rewriteLayoutEndpoint(pin, instances, renameMap, "");
+      if (nextPin !== pin) changed = true;
+      return nextPin;
+    });
+  }
+
+  if (!changed) return null;
+  return writeLayoutText(nodes, nextRoutes, nextExposed);
 }

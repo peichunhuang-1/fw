@@ -346,6 +346,9 @@ struct EditPlan {
     std::vector<TextEdit> edits;
     std::vector<FileCreate> creates;
     std::vector<RenamePair> port_renames, field_renames;
+    // Per-graph matching instance names (and fs_plugin prefix) for editor *.graph.layout.json sync (BE8, 2b.4)
+    std::map<std::string, std::vector<std::string>> rename_instances;
+    std::string rename_prefix;
     std::vector<ApplyTodo> todo;
     std::vector<std::string> added;
     std::vector<std::string> unmodified_notes;
@@ -361,6 +364,11 @@ void classify_edit(const Shown& old_shown, const std::string& file_text, const S
 EditPlan plan_spec_apply(const std::string& root, const Shown& old_shown, const std::string& file_text,
                          const SpecView& new_view, const std::vector<RenamePair>& renames,
                          const std::map<std::string, std::string>& unsaved);
+// spec_rename.cpp: BE8 cross-file port & field rename across *.graph.yaml, *.tree.yaml, config:// YAML (2b.4)
+bool validate_and_record_renames(const SpecView& old_v, const SpecView& new_view,
+                                 const std::vector<RenamePair>& renames, EditPlan& plan);
+void plan_cross_file_renames(const std::string& root, const Shown& old_shown, const SpecView& new_view,
+                             const std::map<std::string, std::string>& unsaved, EditPlan& plan);
 TextEdit diff_to_text_edit(const std::string& rel, const std::string& before, const std::string& after);
 std::string apply_plan_json(const EditPlan& plan);
 std::string todos_json(const std::vector<ApplyTodo>& todos);

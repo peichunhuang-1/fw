@@ -1106,3 +1106,21 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
     - `fw_spec_apply` 擴充 10 組 2b.3 測試（涵蓋 7 種型別、雙處預設值不一致拒絕、`FW_COW_TYPE`/`FW_TILE_TYPE` 同步、`wire`+`adapter`、`scaffold --edits` 與 `g++ -std=c++17 -fsyntax-only` 編譯）；弱化 BE9 雙處預設值保護的 mutation 測試立即抓出 4 處失敗；還原後 `fw_spec`、`fw_spec_complete`、`fw_spec_apply` 3/3 通過。
     - `tsc --noEmit` 0 錯誤；editor unit 183/183 通過（含 D5 CJK/emoji 欄號換算、BE5 版本比對與路徑越界測試）。
     - 真實 VS Code 驗證全數通過：editor `--e2e` 16/16（含改走 `fw spec apply` 的 `writeAdapter`）、viewer `--e2e` 1/1、viewer suite 8/8、editor suite 96 passing / 0 failing（含 `BE5 atomic WorkspaceEdit` 含繁體中文註解之跨檔套用、版本檢查與單步 Undo）。
+
+- 2026-12-02，2b.4 完成：BE8 跨檔埠名與欄位名修改（精確範圍替換、記憶體重解析等價驗證、壞檔拒絕、`hardware` 隱式對應補寫、以及編輯器 `*.graph.layout.json` 同步）。
+  - **跨檔改名引擎（新增 `fw/tools/fw/spec_rename.cpp`，連結至 `fw/CMakeLists.txt` 與 `fw/tools/fw/spec.hpp`）**：
+    - 嚴格驗證顯式 `renames`（不猜改名，檢查來源存在、目標存在、同類埠匹配與無重複），記錄 `port_renames`/`field_renames` 及每個圖檔符合型別的實例清單 `rename_instances`（與 `fs_plugin` 的 `rename_prefix`），透過 `apply_plan_json` 回傳給編輯器。
+    - **埠改名**：掃描專案全部 `*.graph.yaml` 與 `*.tree.yaml`（支援 `--stdin-files` 未存檔內容，嚴格驗證 `is_under_root`），共用 `fw::parse_graph_text` 與 `fw::parse_tree_file` 解析——只要任一圖檔或樹檔解析失敗即拒絕改名並指出檔名與錯誤。僅對符合 block 型別的實例（或符合 `fs_plugin` prefix 之 URI、符合 BT leaf 型別之樹節點）以精確 YAML byte 範圍替換連線三種寫法（含 `scheme://path[#frag]:port`）、`taps[].output`、6 種以埠為鍵之設定（`queue`、`max_wait`、`input_timeout`、`watchdog`、`sim`、`topics`）與樹節點埠鍵；修改後在記憶體重解析並逐欄比對結構等價，不符即拒絕；列出錄製檔（`/fw/tap/...`）、viewer 面板、專案外套件於 `unmodified_notes`（CLI 直寫模式另說明不改 `*.graph.layout.json`）。
+    - **欄位改名**：
+      - `params`（`FW_PARAMS`）：跳過帶 `KEY("...")` 覆寫之欄位；透過 `list_project` 找出所有使用該參數型別的 block，從專案圖檔收集 `config://<path>[#/<scope>]` 連線（含 JSON Pointer `#/scope`），檢查鍵衝突、精確替換目標 YAML 鍵，並以 `fw::parse_param_yaml` + `fw::param_canonical` 重解析驗證等價。
+      - `hardware`（`FW_HARDWARE`）：找出使用該硬體型別的 block 實例，更新既有 `hardware:` 鍵，並對原本靠同名對應未寫出的欄位自動補入 `hardware: { 新名: 舊名 }`（支援 flow 與 block map 縮排），並以 `fw::parse_graph_text` 重解析驗證等價。
+      - `type` / `msg` / `service`：同步更新成員與 `FW_COW_TYPE`/`FW_TILE_TYPE`，並於 `unmodified_notes` 說明既有 `data://` 檔或外部 C++ 參照不自動遷移。
+  - **目標原始碼局部改名（`fw/tools/fw/spec_apply.cpp`）**：
+    - `plan_block_edits` 針對純埠改名僅局部替換 `INPUTS`/`OUTPUTS`/`RESOURCES`/`WATCHDOG` 及 handler 子句（含 `ON`/`ON_SYNC`/`ON_EMERGENCY`/`SAFE_STOP`/`CALLS`/`SERVES` 的 `USES`/`EMITS`，並跳過 `INIT(...)` 內字串）中的埠字串，透過 `rename_slots` 確保純埠改名完全不動 C++ 參數名與方法本體（BE8）。
+    - `patch_struct_body` 記錄成員識別字精確範圍 `name_start`/`name_end`，純欄位改名僅替換識別字保留型別拼法與中文註解；支援 `.msg` 與 `service`（`Request`/`Response`）欄位改名。
+  - **編輯器 `*.graph.layout.json` 同步（`fw/editor/shared/spec_protocol.ts`、`src/spec_client.ts`、`src/spec_edits_pure.ts`、`src/spec_workspace_edit.ts`）**：
+    - `spec_edits_pure.ts` 新增純函式 `renameLayoutText()`，依 `fw` 回傳之 `renames.instances` / `renames.prefix` 僅更新符合實例與 prefix 的 `edges` 路由鍵與 group `exposed` pins（同名不同實例不動）。
+    - `applySpecPlan` 將受影響的 `*.graph.layout.json` 納入同一筆原子 `vscode.WorkspaceEdit` 套用。
+  - **驗證**：
+    - 新 ctest `fw_spec_rename`（`fw/tests/check_fw_spec_rename.py`）涵蓋 3 種連線寫法、`scheme://...:port`、`ros_output` `topics`、BT leaf `*.tree.yaml`、同名不同 block 隔離、壞圖檔與壞樹檔拒絕、`params` `#/scope` + `KEY` + 鍵衝突、`hardware` 顯式更新＋隱式 `{ 新名: 舊名 }` 補寫、`type` `FW_COW_TYPE` 與同時交換（`a↔b`）、繁體中文註解保留及 `g++ -std=c++17 -fsyntax-only` 編譯檢查；弱化壞圖檔拒絕保護的 mutation 測試立即抓到 6 處失敗；還原後 `fw_spec`、`fw_spec_complete`、`fw_spec_apply`、`fw_spec_rename` 4/4 通過。
+    - `tsc --noEmit` 0 錯誤；editor unit 184/184 通過（含 `renameLayoutText` 與 `parseApplyOutput` 測試）；真實 VS Code 驗證：editor `--e2e` 16/16、viewer `--e2e` 1/1、viewer suite 8/8、editor suite 100/100＋新增 `BE8 port rename via applySpecPlan` 原子更新 `.cpp` + `*.graph.yaml` + `*.graph.layout.json` 通過。

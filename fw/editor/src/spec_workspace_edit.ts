@@ -1,9 +1,12 @@
 // Atomic cross-file VS Code WorkspaceEdit applier for BE5 (`fw spec apply --edits` and `fw scaffold --spec --edits`).
 // Security: validates every target path strictly under `<projectRoot> + path.sep` before building the edit.
+import * as fs from "node:fs";
 import * as vscode from "vscode";
 import type { SpecApplyResult, SpecTextEdit } from "../shared/spec_protocol";
+import { layoutPath } from "./layout";
 import { normalizeProjectRel } from "./spec_client";
 import {
+  renameLayoutText,
   resolveSafeProjectPath,
   snapshotProjectDocs,
   utf8ColToUtf16,
@@ -12,7 +15,7 @@ import {
 } from "./spec_edits_pure";
 import type { ProjectDocSnapshot } from "./spec_edits_pure";
 
-export { utf8ColToUtf16, validatePlanPaths, verifyDocumentVersions, snapshotProjectDocs };
+export { utf8ColToUtf16, validatePlanPaths, verifyDocumentVersions, snapshotProjectDocs, renameLayoutText };
 export type { ProjectDocSnapshot };
 
 export type ApplyWorkspaceOutcome =
@@ -70,8 +73,43 @@ export async function applySpecPlan(
     list.push(ed);
     editsByFile.set(ed.file, list);
   }
+
+  // BE8: compute synchronized *.graph.layout.json updates for port renames (edges & exposed pins)
+  const layoutUpdates = new Map<string, string>();
+  if (plan.renames.ports.length > 0 && plan.renames.instances) {
+    const openByRel = new Map<string, vscode.TextDocument>();
+    for (const doc of vscode.workspace.textDocuments) {
+      if (doc.uri.scheme !== "file") continue;
+      const rel = normalizeProjectRel(root, doc.uri.fsPath);
+      if (rel) openByRel.set(rel, doc);
+    }
+    const prefix = plan.renames.prefix ?? "";
+    for (const [graphRel, instList] of Object.entries(plan.renames.instances)) {
+      const layoutRel = layoutPath(graphRel);
+      const absLayout = resolveSafeProjectPath(root, layoutRel);
+      if (!absLayout) continue;
+      let currentText: string | null = null;
+      const openDoc = openByRel.get(layoutRel);
+      if (openDoc) {
+        currentText = openDoc.getText();
+      } else {
+        try {
+          currentText = fs.readFileSync(absLayout, "utf8");
+        } catch {
+          currentText = null;
+        }
+      }
+      if (currentText === null) continue;
+      const nextText = renameLayoutText(currentText, new Set(instList), plan.renames.ports, prefix);
+      if (nextText !== null && nextText !== currentText) {
+        layoutUpdates.set(layoutRel, nextText);
+      }
+    }
+  }
+
   const affected = new Set<string>([
     ...editsByFile.keys(),
+    ...layoutUpdates.keys(),
     ...plan.creates.map((c) => c.file),
   ]);
 
@@ -83,9 +121,9 @@ export async function applySpecPlan(
   const beforeVerErr = verifyDocumentVersions(affected, expectedVersions, currentProjectDocVersions(root));
   if (beforeVerErr) return { ok: false, stale: true, error: beforeVerErr };
 
-  // Open target documents for all edited files so we can convert UTF-8 byte columns accurately via lineAt()
+  // Open target documents for all edited files (including synced layouts) so we can apply ONE atomic WorkspaceEdit
   const openedDocs = new Map<string, vscode.TextDocument>();
-  for (const rel of editsByFile.keys()) {
+  for (const rel of new Set([...editsByFile.keys(), ...layoutUpdates.keys()])) {
     const abs = resolveSafeProjectPath(root, rel);
     if (!abs) return { ok: false, stale: false, error: `refused to edit path outside project root: ${rel}` };
     try {
@@ -123,6 +161,13 @@ export async function applySpecPlan(
       wsEdit.replace(doc.uri, new vscode.Range(start, end), ed.text);
     }
     edited.push(rel);
+  }
+
+  for (const [layoutRel, nextText] of layoutUpdates.entries()) {
+    const doc = openedDocs.get(layoutRel)!;
+    const fullEnd = doc.positionAt(doc.getText().length);
+    wsEdit.replace(doc.uri, new vscode.Range(new vscode.Position(0, 0), fullEnd), nextText);
+    if (!edited.includes(layoutRel)) edited.push(layoutRel);
   }
 
   const applied = await vscode.workspace.applyEdit(wsEdit);

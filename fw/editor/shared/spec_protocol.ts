@@ -208,6 +208,8 @@ export interface SpecApplyResult {
   renames: {
     ports: SpecRenamePair[];
     fields: SpecRenamePair[];
+    instances?: Record<string, string[]>;
+    prefix?: string;
   };
   todo: SpecApplyTodo[];
   added: string[];
