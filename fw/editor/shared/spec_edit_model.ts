@@ -143,6 +143,45 @@ export function syncHandlersOnPortRename(
   return { ...spec, handlers: nextHandlers };
 }
 
+// When a user removes a port in the UI, prune stale references from `handlers` (`triggers`, `uses`, `emits`, `call`,
+// `serve`) so the removed port cannot strand an un-uncheckable dangling reference in the Handler Matrix.
+export function pruneHandlersOnPortRemove(
+  spec: Record<string, unknown>,
+  removedName: string,
+): Record<string, unknown> {
+  if (!removedName || !Array.isArray(spec.handlers)) return spec;
+  const nextHandlers: Record<string, unknown>[] = [];
+  for (const h of spec.handlers as Record<string, unknown>[]) {
+    if (!h || typeof h !== "object") continue;
+    if (h.call === removedName || h.serve === removedName) continue;
+    const copy: Record<string, unknown> = { ...h };
+    if (Array.isArray(copy.triggers)) {
+      const remaining = (copy.triggers as unknown[]).filter((t) => t !== removedName);
+      if (remaining.length === 0) continue;
+      copy.triggers = remaining;
+    }
+    if (Array.isArray(copy.emits)) {
+      const remaining = (copy.emits as unknown[]).filter((e) => e !== removedName);
+      if (remaining.length > 0) copy.emits = remaining;
+      else delete copy.emits;
+    }
+    if (Array.isArray(copy.uses)) {
+      const remaining = (copy.uses as unknown[]).filter((u) => {
+        if (typeof u === "string") return u !== removedName;
+        if (u && typeof u === "object") return (u as Record<string, unknown>).port !== removedName;
+        return true;
+      });
+      if (remaining.length > 0) copy.uses = remaining;
+      else delete copy.uses;
+    }
+    nextHandlers.push(copy);
+  }
+  const out: Record<string, unknown> = { ...spec };
+  if (nextHandlers.length > 0) out.handlers = nextHandlers;
+  else delete out.handlers;
+  return out;
+}
+
 // ---- Manifest -> Read-Only SpecView Fallback (Plan 2b.5) ----
 
 export function manifestBlockToSpec(block: ManifestBlockLike): Record<string, unknown> {

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   computeExplicitRenames,
+  pruneHandlersOnPortRemove,
   stampOriginalNames,
   syncHandlersOnPortRename,
 } from "../shared/spec_edit_model";
@@ -652,9 +653,19 @@ function App() {
   const removeFromArray = (key: string, index: number) => {
     updateActiveSpec((prev) => {
       const list = Array.isArray(prev[key]) ? [...(prev[key] as unknown[])] : [];
-      list.splice(index, 1);
-      const next = { ...prev, [key]: list };
+      const [removed] = list.splice(index, 1);
+      let next: Record<string, unknown> = { ...prev, [key]: list };
       if (list.length === 0) delete next[key];
+      if (
+        (key === "inputs" || key === "outputs" || key === "resources" || key === "calls" || key === "serves") &&
+        removed &&
+        typeof removed === "object"
+      ) {
+        const removedName = typeof (removed as Record<string, unknown>).name === "string"
+          ? ((removed as Record<string, unknown>).name as string)
+          : "";
+        if (removedName) next = pruneHandlersOnPortRemove(next, removedName);
+      }
       return next;
     });
     setActiveSelection({ kind: "block" });

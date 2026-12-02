@@ -22,6 +22,7 @@ import {
   findRegistrationMacros,
   manifestBlockToSpec,
   ORIGIN_KEY,
+  pruneHandlersOnPortRemove,
   stampOriginalNames,
   syncHandlersOnPortRename,
 } from "../shared/spec_edit_model";
@@ -946,6 +947,12 @@ test("2b.5 explicit rename tracking stamps origins, never guesses delete+add, sy
   for (const inp of (cleaned.inputs as Record<string, unknown>[]) ?? []) {
     assert.equal(ORIGIN_KEY in inp, false);
   }
+
+  // Removing a port prunes stale `uses`/`emits`/`triggers`/`call`/`serve` references cleanly
+  const prunedUses = pruneHandlersOnPortRemove(renamed, "cfg");
+  assert.equal("uses" in (prunedUses.handlers as Record<string, unknown>[])[0], false);
+  const prunedTrig = pruneHandlersOnPortRemove(prunedUses, "imu_raw");
+  assert.equal("handlers" in prunedTrig, false);
 
   // Service struct Request / Response field renames
   const srv = stampOriginalNames({
