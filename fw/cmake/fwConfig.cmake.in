@@ -1,5 +1,5 @@
 # find_package(fw) (§5): the installed framework. Targets fw::core, fw::graph, fw::fw (the CLI) and, built with
-# ROS 2, fw::ros and fw::tf (and fw::image with OpenCV / cv_bridge); fw_add_blocks() builds a package's blocks.
+# ROS 2, fw::ros and fw::tf (and fw::image with OpenCV core); fw_add_blocks() builds a package's blocks.
 include(CMakeFindDependencyMacro)
 find_dependency(Threads)
 if(@FW_HAS_ROS@)
@@ -8,8 +8,22 @@ if(@FW_HAS_ROS@)
   endforeach()
 endif()
 if(@FW_HAS_IMAGE@)
-  find_dependency(cv_bridge)
-  find_dependency(OpenCV COMPONENTS core)
+  find_package(OpenCV QUIET COMPONENTS core)
+  if(NOT (OpenCV_FOUND AND TARGET opencv_core))
+    find_path(_fw_opencv_inc opencv2/core/mat.hpp PATH_SUFFIXES opencv4)
+    find_library(_fw_opencv_core opencv_core)
+    if(NOT _fw_opencv_inc OR NOT _fw_opencv_core)
+      set(fw_FOUND FALSE)
+      set(fw_NOT_FOUND_MESSAGE "fw::image needs OpenCV core headers and library (e.g. libopencv-core-dev)")
+      return()
+    endif()
+    if(NOT TARGET opencv_core)
+      add_library(opencv_core UNKNOWN IMPORTED)
+      set_target_properties(opencv_core PROPERTIES
+        IMPORTED_LOCATION "${_fw_opencv_core}"
+        INTERFACE_INCLUDE_DIRECTORIES "${_fw_opencv_inc}")
+    endif()
+  endif()
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/fwTargets.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/FwBlocks.cmake")

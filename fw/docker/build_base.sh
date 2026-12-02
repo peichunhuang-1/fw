@@ -2,6 +2,9 @@
 # Builds the base image fw-humble:<version>, fw-editor.vsix and fw-viewer.vsix for one architecture (§4.9), locally:
 #   docker/build_base.sh [arm64|amd64]        default: this Docker's own architecture
 # Needs fw-dev:humble (amd64: fw-dev:humble-amd64) and Node. Writes to <fw>/build-base/<arch>/.
+# Optional environment variables:
+#   FW_PKG_VOLUME=<name>  incremental C++ build volume for package.sh (default fw-pkg-<arch>-<hash>; empty = clean build)
+#   APT_MIRROR=<url>      Ubuntu mirror URL for apt during docker build (e.g. http://free.nchc.org.tw/ubuntu)
 set -eo pipefail
 FW=$(cd "$(dirname "$0")/.." && pwd)
 ARCH=${1:-$(docker version --format '{{.Server.Arch}}')}
@@ -23,9 +26,13 @@ for pkg in editor viewer; do
 done
 OUT=$FW/build-base/$ARCH
 rm -rf "$OUT" && mkdir -p "$OUT"
+PKG_VOL_DEFAULT="fw-pkg-${ARCH}-$(printf %s "$FW" | (sha1sum 2>/dev/null || shasum) | cut -c1-8)"
+PKG_VOL=${FW_PKG_VOLUME-$PKG_VOL_DEFAULT}
+CACHE_ARGS=()
+[ -n "$PKG_VOL" ] && CACHE_ARGS=(-v "$PKG_VOL:/cache")
 
 echo "== .deb ($ARCH)"
-docker run --rm --platform "linux/$ARCH" -v "$FW:/src:ro" -v "$OUT:/out" "$DEV" bash /src/docker/package.sh > "$OUT/package.log" 2>&1 \
+docker run --rm --platform "linux/$ARCH" "${CACHE_ARGS[@]}" -v "$FW:/src:ro" -v "$OUT:/out" "$DEV" bash /src/docker/package.sh > "$OUT/package.log" 2>&1 \
     || { tail -30 "$OUT/package.log"; exit 1; }
 mv "$OUT/fw-humble_${VERSION}_$ARCH.deb" "$OUT/fw-humble.deb"
 
@@ -47,6 +54,8 @@ cp "$FW/docker/Dockerfile.base" "$FW/docker/base_entrypoint.sh" "$OUT/"
 chmod +x "$OUT/base_entrypoint.sh"
 
 echo "== image fw-humble:$VERSION ($ARCH)"
-docker build --platform "linux/$ARCH" --build-arg "VERSION=$VERSION" -t "fw-humble:$VERSION" -f "$OUT/Dockerfile.base" "$OUT" > "$OUT/image.log" 2>&1 \
+BUILD_ARGS=(--build-arg "VERSION=$VERSION")
+[ -n "${APT_MIRROR:-}" ] && BUILD_ARGS+=(--build-arg "APT_MIRROR=$APT_MIRROR")
+docker build --platform "linux/$ARCH" "${BUILD_ARGS[@]}" -t "fw-humble:$VERSION" -f "$OUT/Dockerfile.base" "$OUT" > "$OUT/image.log" 2>&1 \
     || { tail -30 "$OUT/image.log"; exit 1; }
 echo "built fw-humble:$VERSION, $OUT/fw-editor.vsix and $OUT/fw-viewer.vsix"

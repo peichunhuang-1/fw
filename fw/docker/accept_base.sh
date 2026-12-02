@@ -15,7 +15,7 @@ step() { echo "== $*"; }
 
 step "fw new, from the image, as $(id -un)"
 docker run --rm --platform "$PLATFORM" --user "$(id -u):$(id -g)" --volume "$WORK:/w" --workdir /w "$IMAGE" fw new demo > /dev/null
-[ "$(stat -f %u "$WORK/demo/package.xml" 2>/dev/null || stat -c %u "$WORK/demo/package.xml")" = "$(id -u)" ] || { echo "the files are not this user's"; exit 1; }
+[ "$(stat -c %u "$WORK/demo/package.xml" 2>/dev/null || stat -f %u "$WORK/demo/package.xml")" = "$(id -u)" ] || { echo "the files are not this user's"; exit 1; }
 
 step "the project's Dockerfile"
 docker build -q --platform "$PLATFORM" -t "$THIN" "$WORK/demo/.devcontainer" > /dev/null

@@ -4,8 +4,7 @@ FROM ros:humble-ros-base
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ninja-build \
         libtinyxml2-dev \
-        libopencv-dev \
-        ros-humble-cv-bridge \
+        libopencv-core-dev \
         ros-humble-sensor-msgs \
         ros-humble-std-srvs \
         ros-humble-rosbag2-cpp \

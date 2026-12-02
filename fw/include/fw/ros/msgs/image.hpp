@@ -1,8 +1,8 @@
 #pragma once
 
 // fw::Image (§4.5): a cv::Mat with the fields sensor_msgs/Image needs. Inside a box it is passed as is
-// (zero copy); across boxes it travels as sensor_msgs/msg/Image through a rclcpp::TypeAdapter (REP 2007),
-// converted by cv_bridge. The envelope stamp goes into header.stamp when sent (§4.3), not stored here.
+// (zero copy); across boxes it travels as sensor_msgs/msg/Image through a rclcpp::TypeAdapter (REP 2007).
+// The envelope stamp goes into header.stamp when sent (§4.3), not stored here.
 
 #include <string>
 #include <type_traits>

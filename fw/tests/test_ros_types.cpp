@@ -1,5 +1,6 @@
 // .msg type IDs and port type information (§4.5); built only with ROS 2.
 
+#include <algorithm>
 #include <cstdio>
 #include <set>
 #include <string>
@@ -338,6 +339,48 @@ TEST_CASE(image_round_trip) {
     fw::Image e;
     A::convert_to_custom(m, e);
     CHECK(e.mat.type() == CV_16UC1 && e.mat.at<std::uint16_t>(3, 3) == 1234);
+
+    // Non-contiguous ROI mat and padded ROS row stride
+    cv::Mat big(6, 6, CV_8UC3, cv::Scalar(1, 2, 3));
+    cv::Mat roi = big(cv::Rect(1, 2, 3, 2));
+    CHECK(!roi.isContinuous());
+    roi.at<cv::Vec3b>(1, 2) = cv::Vec3b(9, 8, 7);
+    A::convert_to_ros_message(fw::Image{roi, "rgb8", "roi"}, m);
+    CHECK(m.width == 3 && m.height == 2 && m.step == 9);
+    sensor_msgs::msg::Image padded = m;
+    padded.step = 12;
+    padded.data.assign(padded.height * padded.step, 0xFF);
+    for (std::uint32_t r = 0; r < m.height; ++r)
+        std::copy_n(m.data.data() + r * m.step, m.step, padded.data.data() + r * padded.step);
+    fw::Image from_padded;
+    A::convert_to_custom(padded, from_padded);
+    CHECK(from_padded.mat.type() == CV_8UC3 && cv::norm(roi, from_padded.mat, cv::NORM_INF) == 0);
+
+    // Big-endian 16-bit and abstract encodings (8UC, 32FC2) + empty image
+    sensor_msgs::msg::Image be;
+    be.height = 1;
+    be.width = 2;
+    be.encoding = "mono16";
+    be.is_bigendian = 1;
+    be.step = 4;
+    be.data = {0x12, 0x34, 0xAB, 0xCD};
+    fw::Image from_be;
+    A::convert_to_custom(be, from_be);
+    CHECK(from_be.mat.type() == CV_16UC1 && from_be.mat.at<std::uint16_t>(0, 0) == 0x1234 &&
+          from_be.mat.at<std::uint16_t>(0, 1) == 0xABCD);
+
+    fw::Image f32{cv::Mat(1, 2, CV_32FC2, cv::Scalar(1.5f, -2.5f)), "32FC2", "f"};
+    A::convert_to_ros_message(f32, m);
+    fw::Image f32_back;
+    A::convert_to_custom(m, f32_back);
+    CHECK(f32_back.mat.type() == CV_32FC2 && cv::norm(f32.mat, f32_back.mat, cv::NORM_INF) == 0);
+
+    fw::Image empty_img{cv::Mat(0, 0, CV_8UC1), "8UC", "empty"};
+    A::convert_to_ros_message(empty_img, m);
+    CHECK(m.width == 0 && m.height == 0 && m.data.empty());
+    fw::Image empty_back;
+    A::convert_to_custom(m, empty_back);
+    CHECK(empty_back.mat.empty() && empty_back.mat.type() == CV_8UC1);
 }
 
 TEST_CASE(image_encoding_must_match) {
@@ -355,6 +398,39 @@ TEST_CASE(image_encoding_must_match) {
         A::convert_to_ros_message(fw::Image{cv::Mat(2, 2, CV_8UC1), "", ""}, m);
     } catch (const std::invalid_argument& e) {
         threw = std::string(e.what()).find("the encoding is empty") != std::string::npos;
+    }
+    CHECK(threw);
+    for (const char* bad : {"not_an_encoding", "8UC0", "8UC3x"}) {
+        threw = false;
+        try {
+            A::convert_to_ros_message(fw::Image{cv::Mat(1, 1, CV_8UC1), bad, ""}, m);
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        CHECK(threw);
+    }
+    // Truncated data and undersized step are rejected
+    sensor_msgs::msg::Image bad_msg;
+    bad_msg.height = 2;
+    bad_msg.width = 2;
+    bad_msg.encoding = "bgr8";
+    bad_msg.step = 3;
+    bad_msg.data.resize(6);
+    fw::Image out;
+    threw = false;
+    try {
+        A::convert_to_custom(bad_msg, out);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);
+    bad_msg.step = 6;
+    bad_msg.data.resize(11);
+    threw = false;
+    try {
+        A::convert_to_custom(bad_msg, out);
+    } catch (const std::invalid_argument&) {
+        threw = true;
     }
     CHECK(threw);
 }

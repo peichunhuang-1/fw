@@ -1,16 +1,51 @@
 # The base image of a fw version (§4.9): ROS 2 Humble, fw, the editor's and the viewer's .vsix (§6 M9 S6-5). Every project's .devcontainer starts FROM it.
-# Built by docker/build_base.sh, which puts the .deb and both .vsix in the context.
+# Built by docker/build_base.sh, which puts the .deb, its dependency list, and both .vsix in the context.
 FROM ros:humble-ros-base
+ARG TARGETARCH
+ARG APT_MIRROR=""
+
+# Stable layer: install only missing apt dependencies of fw-humble.deb + user/shell setup.
+# Cached across rebuilds as long as fw-humble.deps does not change; apt caches stay out of the image layer.
+RUN --mount=type=bind,source=fw-humble.deps,target=/tmp/fw-humble.deps \
+    --mount=type=cache,id=fw-apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=fw-apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
+    set -eu; \
+    MISSING=""; \
+    while IFS= read -r pkg; do \
+        [ -n "$pkg" ] || continue; \
+        if ! dpkg-query -W -f='${Status}\n' "$pkg" 2>/dev/null | grep -qx 'install ok installed'; then \
+            MISSING="$MISSING $pkg"; \
+        fi; \
+    done < /tmp/fw-humble.deps; \
+    if [ -n "$MISSING" ]; then \
+        if [ -n "$APT_MIRROR" ]; then \
+            cp /etc/apt/sources.list /tmp/sources.list.orig; \
+            sed -i "s|http://archive\.ubuntu\.com/ubuntu|${APT_MIRROR}|g; s|http://security\.ubuntu\.com/ubuntu|${APT_MIRROR}|g" /etc/apt/sources.list; \
+        fi; \
+        if [ -f /etc/apt/apt.conf.d/docker-clean ]; then \
+            mv /etc/apt/apt.conf.d/docker-clean /tmp/docker-clean; \
+        fi; \
+        restore() { \
+            [ -f /tmp/docker-clean ] && mv /tmp/docker-clean /etc/apt/apt.conf.d/docker-clean || true; \
+            [ -f /tmp/sources.list.orig ] && mv /tmp/sources.list.orig /etc/apt/sources.list || true; \
+        }; \
+        trap restore EXIT; \
+        apt-get update; \
+        apt-get install -y --no-install-recommends $MISSING; \
+        rm -rf /var/log/apt/* /var/log/dpkg.log; \
+    fi; \
+    printf 'source /opt/ros/humble/setup.bash\nsource /opt/fw/setup.bash\n' >> /etc/bash.bashrc; \
+    useradd --create-home --shell /bin/bash --uid 1000 fw; \
+    echo 'fw ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/fw; \
+    chmod 0440 /etc/sudoers.d/fw
+
+# Fast-changing layers: install fw-humble.deb offline (bind-mounted so the .deb is never left in a layer), then .vsix and entrypoint.
 ARG VERSION
-COPY fw-humble.deb /tmp/fw-humble.deb
+RUN --mount=type=bind,source=fw-humble.deb,target=/tmp/fw-humble.deb \
+    dpkg -i /tmp/fw-humble.deb \
+    && test "$(dpkg-query -W -f='${Version}' fw-humble)" = "$VERSION" \
+    && rm -rf /var/log/dpkg.log
 COPY fw-editor.vsix fw-viewer.vsix /usr/local/share/fw/
 COPY base_entrypoint.sh /fw_entrypoint.sh
-RUN apt-get update && apt-get install -y --no-install-recommends /tmp/fw-humble.deb \
-    && rm -rf /var/lib/apt/lists/* /tmp/fw-humble.deb \
-    && test "$(dpkg-query -W -f='${Version}' fw-humble)" = "$VERSION" \
-    && printf 'source /opt/ros/humble/setup.bash\nsource /opt/fw/setup.bash\n' >> /etc/bash.bashrc \
-    && useradd --create-home --shell /bin/bash --uid 1000 fw \
-    && echo 'fw ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/fw \
-    && chmod 0440 /etc/sudoers.d/fw
 ENTRYPOINT ["/fw_entrypoint.sh"]
 CMD ["bash"]

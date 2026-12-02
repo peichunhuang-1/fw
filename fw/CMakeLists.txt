@@ -234,16 +234,29 @@ if(rclcpp_lifecycle_FOUND)
   target_link_libraries(ros_box_demo PRIVATE fw_ros)
   message(STATUS "fw: building the ROS 2 boundary (fw_ros)")
 
-  # fw::Image and its TypeAdapter to sensor_msgs/Image (§4.5): only when OpenCV and cv_bridge are found
+  # fw::Image and its TypeAdapter to sensor_msgs/Image (§4.5): needs only OpenCV core (libopencv-core-dev on Ubuntu,
+  # which does not ship OpenCVConfig.cmake; fall back to header + library lookup so we do not pull libopencv-dev)
   find_package(sensor_msgs REQUIRED)
-  find_package(cv_bridge QUIET)
   find_package(OpenCV QUIET COMPONENTS core)
-  if(cv_bridge_FOUND AND OpenCV_FOUND)
+  if(OpenCV_FOUND AND TARGET opencv_core)
+    set(FW_OPENCV_CORE_TARGET opencv_core)
+  else()
+    find_path(FW_OPENCV_INCLUDE_DIR opencv2/core/mat.hpp PATH_SUFFIXES opencv4)
+    find_library(FW_OPENCV_CORE_LIB opencv_core)
+    if(FW_OPENCV_INCLUDE_DIR AND FW_OPENCV_CORE_LIB)
+      if(NOT TARGET opencv_core)
+        add_library(opencv_core UNKNOWN IMPORTED)
+        set_target_properties(opencv_core PROPERTIES
+          IMPORTED_LOCATION "${FW_OPENCV_CORE_LIB}"
+          INTERFACE_INCLUDE_DIRECTORIES "${FW_OPENCV_INCLUDE_DIR}")
+      endif()
+      set(FW_OPENCV_CORE_TARGET opencv_core)
+    endif()
+  endif()
+  if(FW_OPENCV_CORE_TARGET)
     add_library(fw_image SHARED src/ros/image.cpp)
-    target_include_directories(fw_image PUBLIC ${OpenCV_INCLUDE_DIRS} ${sensor_msgs_INCLUDE_DIRS}
-                               ${rclcpp_INCLUDE_DIRS})
-    # cv_bridge exports a CMake target (Humble) rather than include / library variables
-    fw_link_unique(fw_image PUBLIC fw_core ${OpenCV_LIBS} ${sensor_msgs_LIBRARIES} cv_bridge::cv_bridge)
+    target_include_directories(fw_image PUBLIC ${sensor_msgs_INCLUDE_DIRS} ${rclcpp_INCLUDE_DIRS})
+    fw_link_unique(fw_image PUBLIC fw_core ${FW_OPENCV_CORE_TARGET} ${sensor_msgs_LIBRARIES})
     add_library(fw::image ALIAS fw_image)
     set_target_properties(fw_image PROPERTIES EXPORT_NAME image)
     message(STATUS "fw: building fw::Image (fw_image)")
