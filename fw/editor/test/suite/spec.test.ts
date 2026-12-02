@@ -342,6 +342,7 @@ suite("Symbol Editor WebviewPanel (2a.3)", () => {
     const session = await openSymbolEditor(api);
     try {
       await session.probe({ action: "input", selector: '[data-testid="name-input"]', value: "CallerAlg" });
+      assert.equal(await session.probe({ action: "count", selector: '[data-testid="prop-block-file"]' }), 0);
       await session.probe({ action: "click", selector: '[data-testid="add-input"]' });
       assert.equal(await session.probe({ action: "count", selector: '[data-testid="prop-input-coalesce"]' }), 0);
       await session.probe({ action: "click", selector: '[data-testid="add-output"]' });
