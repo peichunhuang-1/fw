@@ -20,6 +20,7 @@ import {
   createdTypeRef,
   decodeJsonPointer,
   defaultSpecForKind,
+  fieldTypeCandidatesForKind,
   formatDurationValue,
   formatFieldValueInput,
   handlerEmitsPort,
@@ -615,4 +616,25 @@ test("schemaFieldsFor filters sub-object fields by x-fw-kinds (guaranteed/coales
   assert.deepEqual(schemaFieldsFor(subSchema, "output", "fs_plugin").map((f) => f.name), ["name", "guaranteed"]);
   assert.deepEqual(schemaFieldsFor(subSchema, "input", "algorithm").map((f) => f.name), ["name"]);
   assert.deepEqual(schemaFieldsFor(subSchema, "input", "fs_plugin").map((f) => f.name), ["name", "coalesce"]);
+});
+
+test("fieldTypeCandidatesForKind excludes fw/* and ROS message types for params and hardware", () => {
+  const sampleTypes = [
+    { id: "fw/float64", source: "fw", wire: null, enum: null },
+    { id: "fw/Float64MultiArray", source: "fw_messages", wire: "std_msgs/msg/Float64MultiArray", enum: null },
+    { id: "std_msgs/msg/Float64MultiArray", source: "ros", wire: "std_msgs/msg/Float64MultiArray", enum: null },
+    { id: "my_pkg/Pose", source: "package", wire: null, enum: null },
+    { id: "my_pkg/Mode", source: "package", wire: null, enum: ["IDLE", "RUN"] },
+    { id: "PidGains", source: "package", wire: null, enum: null },
+  ];
+  assert.deepEqual(fieldTypeCandidatesForKind(sampleTypes, "params"), {
+    label: "Params Structs",
+    ids: ["PidGains"],
+  });
+  assert.equal(fieldTypeCandidatesForKind(sampleTypes, "hardware"), null);
+  assert.equal(fieldTypeCandidatesForKind(sampleTypes, "msg"), null);
+  assert.deepEqual(fieldTypeCandidatesForKind(sampleTypes, "type"), {
+    label: "Project / ROS Types",
+    ids: ["fw/Float64MultiArray", "std_msgs/msg/Float64MultiArray", "my_pkg/Pose", "my_pkg/Mode", "PidGains"],
+  });
 });

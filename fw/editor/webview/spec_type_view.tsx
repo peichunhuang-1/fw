@@ -151,6 +151,7 @@ function FieldTable({
                         value={f.type}
                         onChange={(nextType) => updateRow(idx, { type: nextType })}
                         types={types}
+                        specKind={specKind}
                         msgMode={isMsg}
                         testId={`cell-${listKey}-${idx}-type`}
                       />

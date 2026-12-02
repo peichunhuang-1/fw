@@ -837,6 +837,7 @@ function App() {
                   })
                 }
                 schema={schema}
+                kind={kind}
                 types={types}
                 services={services}
                 problems={problemsAtPath(problems, `${basePath}/${f.name}`)}

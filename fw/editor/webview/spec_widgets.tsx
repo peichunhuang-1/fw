@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   FIELD_SCALAR_TYPES,
+  fieldTypeCandidatesForKind,
   formatDurationValue,
   formatFieldValueInput,
   FW_UNITS,
@@ -16,6 +17,7 @@ import {
 } from "../shared/spec_model";
 import type { DurationUnit, SchemaFieldDescriptor } from "../shared/spec_model";
 import type {
+  SpecKind,
   SpecProblem,
   SpecSchema,
   SpecServiceRow,
@@ -474,15 +476,21 @@ export function FieldTypeEditor({
   value,
   onChange,
   types,
+  specKind,
   msgMode = false,
   testId,
 }: {
   value: unknown;
   onChange: (next: unknown) => void;
   types: readonly SpecTypeRow[];
+  specKind?: SpecKind;
   msgMode?: boolean;
   testId?: string;
 }) {
+  const effectiveKind: SpecKind | undefined = specKind ?? (msgMode ? "msg" : undefined);
+  const isMsg = effectiveKind === "msg";
+  const isParams = effectiveKind === "params";
+  const isHardware = effectiveKind === "hardware";
   const isObj = typeof value === "object" && value !== null && !Array.isArray(value);
   const objVal = isObj ? (value as { id?: string; cpp?: string }) : null;
   const strVal = typeof value === "string" ? value : "";
@@ -492,9 +500,22 @@ export function FieldTypeEditor({
     setSpellingMode(typeof value === "object" && value !== null && !Array.isArray(value));
   }, [value]);
 
-  const scalarList = msgMode ? MSG_SCALAR_TYPES : FIELD_SCALAR_TYPES;
+  const scalarList = isMsg ? MSG_SCALAR_TYPES : FIELD_SCALAR_TYPES;
+  const listPresets = isParams
+    ? ["float64[]", "float64[3]", "int32[]", "string[]", "bool[]"]
+    : isHardware
+      ? ["float64[]", "float64[3]"]
+      : [];
+  const candidates = fieldTypeCandidatesForKind(types, effectiveKind);
+  const placeholder = isMsg
+    ? "float64, string<=32, geometry_msgs/Point[]"
+    : isParams
+      ? "float64, float64[], float64[3], MySubParams"
+      : isHardware
+        ? "float64, float64[3], string, bool"
+        : "float64, float64[3], pkg/Type[]";
 
-  if (!msgMode && spellingMode) {
+  if (!isMsg && spellingMode) {
     return (
       <div className="se-field">
         <div className="se-field-row">
@@ -552,7 +573,7 @@ export function FieldTypeEditor({
           type="text"
           className="se-input se-input-mono"
           data-testid={testId}
-          placeholder={msgMode ? "float64, string<=32, geometry_msgs/Point[]" : "float64, float64[3], pkg/Type[]"}
+          placeholder={placeholder}
           value={strVal}
           onChange={(e) => onChange(e.target.value)}
         />
@@ -572,20 +593,26 @@ export function FieldTypeEditor({
               </option>
             ))}
           </optgroup>
-          {!msgMode && types.length > 0 && (
-            <optgroup label="Project / ROS Types">
-              {types
-                .filter((t) => t.source !== "fw")
-                .slice(0, 60)
-                .map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.id}
-                  </option>
-                ))}
+          {listPresets.length > 0 && (
+            <optgroup label="Lists">
+              {listPresets.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {candidates && (
+            <optgroup label={candidates.label}>
+              {candidates.ids.map((id) => (
+                <option key={id} value={id}>
+                  {id}
+                </option>
+              ))}
             </optgroup>
           )}
         </select>
-        {!msgMode && (
+        {!isMsg && (
           <button
             type="button"
             className="se-btn se-btn-xs"
@@ -593,7 +620,7 @@ export function FieldTypeEditor({
             data-testid={testId ? `${testId}-cpp-toggle` : undefined}
             onClick={() => {
               setSpellingMode(true);
-              onChange({ cpp: strVal || "double" });
+              onChange(isParams || isHardware ? { id: strVal || "float64", cpp: "" } : { cpp: strVal || "double" });
             }}
           >
             {"{cpp}"}
@@ -847,7 +874,13 @@ export function SchemaFieldControl({
   if (field.widget === "field_type") {
     return (
       <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
-        <FieldTypeEditor value={value} onChange={onChange} types={types} testId={testId} />
+        <FieldTypeEditor
+          value={value}
+          onChange={onChange}
+          types={types}
+          specKind={kind as SpecKind | undefined}
+          testId={testId}
+        />
       </FieldShell>
     );
   }

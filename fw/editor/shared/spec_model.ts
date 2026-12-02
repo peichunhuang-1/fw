@@ -52,6 +52,27 @@ export const MSG_SCALAR_TYPES: readonly string[] = [
   "wstring",
 ] as const;
 
+/** Non-scalar type IDs allowed in the quick field-type picker for a given struct kind. */
+export function fieldTypeCandidatesForKind(
+  types: readonly { id: string; source: string; wire: string | null; enum: string[] | null }[],
+  kind?: SpecKind,
+): { label: string; ids: string[] } | null {
+  if (kind === "msg" || kind === "hardware") return null;
+  if (kind === "params") {
+    // FW_PARAMS fields accept scalars, lists of them, or another FW_PARAMS struct (C++ name with no '/').
+    const ids = types
+      .filter((t) => t.source === "package" && !t.id.includes("/") && !t.enum && !t.wire)
+      .slice(0, 60)
+      .map((t) => t.id);
+    return ids.length > 0 ? { label: "Params Structs", ids } : null;
+  }
+  const ids = types
+    .filter((t) => t.source !== "fw")
+    .slice(0, 60)
+    .map((t) => t.id);
+  return ids.length > 0 ? { label: "Project / ROS Types", ids } : null;
+}
+
 // Units matching fw/src/units.cpp (FW_HARDWARE UNIT(...))
 export const FW_UNITS: readonly { name: string; dimension: string }[] = [
   { name: "m", dimension: "length" },
