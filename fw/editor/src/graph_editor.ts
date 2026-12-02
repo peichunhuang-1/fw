@@ -44,7 +44,7 @@ import { HARDWARE_HANDLE } from "../shared/protocol";
 import { readWorldProbe } from "./sim_world";
 import { runView } from "./run_state";
 import type { BtXml } from "./bt_xml";
-import type { LibraryView } from "./library_view";
+import type { LibraryEntry, LibraryView } from "./library_view";
 import { readPackageName } from "./library_model";
 import type { SpecEditorManager, SpecEditorSession } from "./spec_editor";
 import { createdTypeRef } from "../shared/spec_model";
@@ -1410,6 +1410,84 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (specSession) this.wireSpecSession(specSession);
   }
 
+  // Canvas context menu `Edit block…` (plan 2b.5): opens the Block Editor in edit mode for project blocks,
+  // or read-only manifest view for external / built-in / unreadable blocks.
+  async editNode(node: string) {
+    const block = this.lastGraph?.blocks.find((b) => b.id === node);
+    if (!block || !block.type || block.kind === "tree") return;
+    const root = projectRoot(this.doc.uri.fsPath);
+    const specEditor = this.editor.specEditor;
+    if (!specEditor) return;
+
+    const mblock = this.manifest?.blocks.get(block.type);
+    const srcFile = mblock?.source?.file;
+    if (srcFile) {
+      const rel = path.isAbsolute(srcFile) ? path.relative(root, srcFile).split(path.sep).join("/") : srcFile;
+      if (isUnderProjectRoot(root, rel)) {
+        const s = specEditor.openEditTarget(root, `${rel}#${block.type}`, {
+          fallbackManifest: mblock,
+          viewColumn: this.besideColumn(),
+          firstEnv: () => this.firstBuildEnv(),
+          onError: (error) => this.post({ type: "editResult", error }),
+          onBuilt: async () => {
+            void this.loadProject();
+          },
+        });
+        this.wireSpecSession(s);
+        return;
+      }
+      // External or built-in package block -> read-only manifest view
+      const pkgLabel = mblock.package ? `package '${mblock.package}'` : "external package";
+      const s = specEditor.openReadOnlyManifest(
+        root,
+        mblock,
+        `Block '${block.type}' belongs to ${pkgLabel} outside this project (read-only).`,
+        {
+          viewColumn: this.besideColumn(),
+          externalSource: { file: srcFile, line: mblock.source?.line ?? 1 },
+        },
+      );
+      this.wireSpecSession(s);
+      return;
+    }
+
+    // Fallback when manifest has no source (e.g. not built yet): locate via `fw spec list`
+    let setup = this.editor.setupScript(this.doc.uri);
+    if (!setup) {
+      const localSetup = path.join(root, "install", "setup.bash");
+      if (fs.existsSync(localSetup)) setup = localSetup;
+    }
+    const envRes = setup ? await this.editor.env.get(setup) : { env: process.env };
+    const env = envRes.env ?? process.env;
+    const snap = snapshotOpenProjectDocs(root);
+    const listed = await this.editor.specClient.list(root, env, snap.unsaved, new AbortController().signal);
+    const hit = listed.ok ? listed.data.items.find((it) => it.name === block.type && isUnderProjectRoot(root, it.file)) : undefined;
+    if (hit) {
+      const s = specEditor.openEditTarget(root, `${hit.file}#${hit.name}`, {
+        fallbackManifest: mblock,
+        viewColumn: this.besideColumn(),
+        firstEnv: () => this.firstBuildEnv(),
+        onError: (error) => this.post({ type: "editResult", error }),
+        onBuilt: async () => {
+          void this.loadProject();
+        },
+      });
+      this.wireSpecSession(s);
+      return;
+    }
+    if (mblock) {
+      const s = specEditor.openReadOnlyManifest(
+        root,
+        mblock,
+        `Source file for '${block.type}' was not found in this project (read-only manifest view).`,
+        { viewColumn: this.besideColumn() },
+      );
+      this.wireSpecSession(s);
+      return;
+    }
+    this.post({ type: "editResult", error: `Cannot locate source or manifest entry for '${block.type}'.` });
+  }
+
   // BE15: tree and from-the-world stay on the canvas; C++ blocks open the Symbol Editor and structs open the Type Editor.
   // Blocks are placed on the canvas only after building (BE14).
   private async newBlock(at: { x: number; y: number; box: string | null } | null) {
@@ -1932,6 +2010,7 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
   library?: LibraryView;  // sidebar fw Library TreeView (block editor plan 2a.2)
   specEditor?: SpecEditorManager;  // Symbol & Type Editor WebviewPanel manager (block editor plan 2a.3 / 2a.4)
   onLibraryAdd?: (group: LibraryGroupId, root: string) => void | Promise<void>;
+  onLibraryOpen?: (item: LibraryEntry) => void | Promise<void>;
   readonly agent: AgentClient;
   private sessions = new Map<string, GraphSession>();
   private runs = new Map<string, GraphRun>();

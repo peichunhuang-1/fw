@@ -16,6 +16,16 @@ import {
 } from "../shared/spec_protocol";
 import type { SpecApplyResult, SpecListItem, SpecProblem, SpecSchema } from "../shared/spec_protocol";
 import {
+  applyTextEditsInMemory,
+  buildEditPlanDiffs,
+  computeExplicitRenames,
+  findRegistrationMacros,
+  manifestBlockToSpec,
+  ORIGIN_KEY,
+  stampOriginalNames,
+  syncHandlersOnPortRename,
+} from "../shared/spec_edit_model";
+import {
   cleanupSpecForSend,
   createdTypeRef,
   decodeJsonPointer,
@@ -899,4 +909,130 @@ test("renameLayoutText updates edges and exposed pins only for matching instance
     assert.deepEqual(parsed.data.renames.instances, { "graphs/nav.graph.yaml": ["proc"] });
     assert.equal(parsed.data.renames.prefix, "map");
   }
+});
+
+test("2b.5 explicit rename tracking stamps origins, never guesses delete+add, syncs handlers, and strips origin keys", () => {
+  const loaded: Record<string, unknown> = {
+    fw_spec: "1.3",
+    kind: "algorithm",
+    name: "Ekf",
+    form: "class",
+    inputs: [
+      { name: "imu", type: { id: "fw/float64" }, role: "trigger" },
+      { name: "cfg", type: { id: "fw/float64" }, role: "latest" },
+    ],
+    outputs: [{ name: "pose", type: { id: "fw/float64" } }],
+    handlers: [{ kind: "data", method: "on_imu", triggers: ["imu"], uses: ["cfg"], emits: ["pose"] }],
+  };
+  const stamped = stampOriginalNames(loaded);
+  assert.deepEqual(computeExplicitRenames(stamped), []);
+
+  // Rename `imu` -> `imu_raw` in place + sync handlers
+  const inputs = [...(stamped.inputs as Record<string, unknown>[])];
+  inputs[0] = { ...inputs[0], name: "imu_raw" };
+  const renamed = syncHandlersOnPortRename({ ...stamped, inputs }, "imu", "imu_raw");
+  assert.deepEqual(computeExplicitRenames(renamed), [{ from: "imu", to: "imu_raw" }]);
+  assert.deepEqual((renamed.handlers as Record<string, unknown>[])[0].triggers, ["imu_raw"]);
+
+  // Delete `cfg` and add a brand-new `cfg2` (no ORIGIN_KEY) -> MUST NOT guess a rename!
+  const deletedAndAdded = {
+    ...renamed,
+    inputs: [inputs[0], { name: "cfg2", type: { id: "fw/float64" }, role: "latest" }],
+  };
+  assert.deepEqual(computeExplicitRenames(deletedAndAdded), [{ from: "imu", to: "imu_raw" }]);
+
+  // cleanupSpecForSend strips private ORIGIN_KEY before sending to fw
+  const cleaned = cleanupSpecForSend(deletedAndAdded, SAMPLE_SCHEMA);
+  for (const inp of (cleaned.inputs as Record<string, unknown>[]) ?? []) {
+    assert.equal(ORIGIN_KEY in inp, false);
+  }
+
+  // Service struct Request / Response field renames
+  const srv = stampOriginalNames({
+    fw_spec: "1.3",
+    kind: "service",
+    name: "Calib",
+    request: [{ name: "mode", type: { id: "int32" } }],
+    response: [{ name: "ok", type: { id: "bool" } }],
+  });
+  (srv.request as Record<string, unknown>[])[0].name = "calib_mode";
+  (srv.response as Record<string, unknown>[])[0].name = "success";
+  assert.deepEqual(computeExplicitRenames(srv), [
+    { from: "Request.mode", to: "Request.calib_mode" },
+    { from: "Response.ok", to: "Response.success" },
+  ]);
+});
+
+test("2b.5 findRegistrationMacros finds registrations cleanly while skipping comments, strings, and #defines", () => {
+  const src = [
+    "// FW_REGISTER_ALGORITHM(CommentedOut, INPUTS())",
+    "/* FW_PARAMS(BlockCommented, FIELD(x)) */",
+    '#define MY_MACRO FW_REGISTER_ALGORITHM(InDefine, INPUTS())',
+    'const char* s = "FW_REGISTER_ALGORITHM(InString, INPUTS())";',
+    "FW_PARAMS(ekf_nav::EkfParams, FIELD(gain))",
+    "FW_HARDWARE(ekf_nav::DriveGeom, FIELD(radius))",
+    "FW_ENUM(ekf_nav::Mode, \"ekf_nav/Mode\", Idle, Run)",
+    "FW_REGISTER_ALGORITHM_CLASS(Ekf,",
+    '  INPUTS(("imu", double, trigger)));',
+    'FW_REGISTER_TYPE(ekf_nav::Reset::Request, "ekf_nav/Reset_Request")',
+    'FW_REGISTER_TYPE(ekf_nav::Reset::Response, "ekf_nav/Reset_Response")',
+  ].join("\n");
+  const hits = findRegistrationMacros(src);
+  assert.deepEqual(hits, [
+    { macro: "FW_PARAMS", name: "EkfParams", line: 4 },
+    { macro: "FW_HARDWARE", name: "DriveGeom", line: 5 },
+    { macro: "FW_ENUM", name: "Mode", line: 6 },
+    { macro: "FW_REGISTER_ALGORITHM_CLASS", name: "Ekf", line: 7 },
+    { macro: "FW_REGISTER_TYPE", name: "Reset", line: 9 },
+  ]);
+});
+
+test("2b.5 manifestBlockToSpec and buildEditPlanDiffs handle manifest fallback and UTF-8 cross-file diffs", () => {
+  const mspec = manifestBlockToSpec({
+    name: "ExtAlg",
+    kind: "algorithm",
+    package: "other_pkg",
+    inputs: [{ name: "x", type: "fw/float64", trigger: "trigger" }],
+    outputs: [{ name: "y", type: "fw/float64" }],
+    resources: [],
+    calls: [],
+    serves: [],
+    handlers: [{ name: "on_x", kind: "data", triggers: ["x"], uses: [], emits: ["y"], calls: [], resources: [] }],
+    options: { reentrant: true, threads: 2 },
+  });
+  assert.equal(mspec.kind, "algorithm");
+  assert.equal(mspec.form, "class");
+  assert.equal((mspec.inputs as unknown[]).length, 1);
+  assert.equal((mspec.handlers as unknown[]).length, 1);
+
+  const orig = "// 中文註解\ndouble gain = 1.0;\n";
+  const byteCol = Buffer.byteLength("double ", "utf8") + 1;
+  const patched = applyTextEditsInMemory(orig, [
+    { file: "params/p.hpp", start: { line: 2, col: byteCol }, end: { line: 2, col: byteCol + 4 }, text: "k_gain" },
+  ]);
+  assert.equal(patched, "// 中文註解\ndouble k_gain = 1.0;\n");
+
+  const diffs = buildEditPlanDiffs(
+    {
+      fw_spec_apply: 1,
+      level: "auto",
+      edits: [{ file: "params/p.hpp", start: { line: 2, col: byteCol }, end: { line: 2, col: byteCol + 4 }, text: "k_gain" }],
+      creates: [{ file: "types/new.hpp", text: "#pragma once\nstruct N {};\n" }],
+      renames: { ports: [], fields: [] },
+      todo: [],
+      added: [],
+      unmodified_notes: [],
+      problems: [],
+    },
+    (rel) => (rel === "params/p.hpp" ? orig : null),
+    new Map([["graphs/g.graph.layout.json", { before: "{\n  \"a\": 1\n}\n", after: "{\n  \"b\": 1\n}\n" }]]),
+  );
+  assert.equal(diffs.length, 3);
+  assert.equal(diffs[0].file, "types/new.hpp");
+  assert.equal(diffs[0].kind, "create");
+  assert.equal(diffs[1].file, "params/p.hpp");
+  assert.equal(diffs[1].added, 1);
+  assert.equal(diffs[1].removed, 1);
+  assert.ok(diffs[1].lines.some((l) => l.kind === "add" && l.text.includes("k_gain")));
+  assert.equal(diffs[2].file, "graphs/g.graph.layout.json");
 });

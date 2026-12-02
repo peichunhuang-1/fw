@@ -198,6 +198,10 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
       await this.host.onLibraryOpen(item);
       return;
     }
+    await this.openSource(item);
+  }
+
+  async openSource(item: LibraryEntry): Promise<void> {
     if (!item.file || !isUnderProjectRoot(item.root, item.file)) {
       void vscode.window.showWarningMessage(`Cannot open '${item.name}': no source file inside the project.`);
       return;

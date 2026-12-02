@@ -1,6 +1,7 @@
 // Pure spec editor data model and helpers shared between webview UI and Node unit tests (block editor plan 2a.3).
 // Zero Node or VS Code imports; imports only ./spec_protocol so folder architecture rules stay intact.
 import { filterSpecBySchema, SPEC_VERSION } from "./spec_protocol";
+import { stripOriginKeys } from "./spec_edit_model";
 import type {
   RobotHardwareCandidate,
   SchemaProperty,
@@ -585,7 +586,7 @@ function isEmptyRecord(v: unknown): boolean {
 }
 
 export function cleanupSpecForSend(spec: Record<string, unknown>, schema: SpecSchema): Record<string, unknown> {
-  const filtered = filterSpecBySchema(spec, schema);
+  const filtered = filterSpecBySchema(stripOriginKeys(spec), schema);
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(filtered)) {
     if (v === undefined || v === null) continue;

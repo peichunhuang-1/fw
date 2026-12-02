@@ -302,6 +302,19 @@ export type SpecProbe =
   | { action: "select"; selector: string; value: string }
   | { action: "breakPolicy" };
 
+export interface FileDiffLine {
+  kind: "ctx" | "add" | "del" | "hunk";
+  text: string;
+}
+
+export interface FileDiffPreviewMsg {
+  file: string;
+  kind: "edit" | "create";
+  added: number;
+  removed: number;
+  lines: FileDiffLine[];
+}
+
 export type ToSpecWebview =
   | {
       type: "init";
@@ -314,14 +327,47 @@ export type ToSpecWebview =
       newerMinor: boolean;
       robotHardware?: RobotHardwareCandidate[];
       canPlaceOnCanvas?: boolean;
+      editMode?: boolean;
+      editTarget?: string | null;
+      sourceFile?: string | null;
+      sourceLine?: number;
+      where?: Record<string, SourcePos>;
       readOnly?: boolean;
       readOnlyReason?: string | null;
+      fromManifest?: boolean;
+    }
+  | {
+      type: "reloaded";
+      spec: Record<string, unknown>;
+      where: Record<string, SourcePos>;
+      readOnly: boolean;
+      readOnlyReason: string | null;
+      fromManifest?: boolean;
+    }
+  | {
+      type: "externalChange";
+      file: string;
     }
   | {
       type: "checked";
       seq: number;
       result: SpecCheckResult | null;
       error: string | null;
+    }
+  | {
+      type: "applyPreview";
+      seq: number;
+      plan: SpecApplyResult | null;
+      diffs: FileDiffPreviewMsg[];
+      error: string | null;
+    }
+  | {
+      type: "applied";
+      edited: string[];
+      created: string[];
+      plan: SpecApplyResult;
+      spec: Record<string, unknown>;
+      where: Record<string, SourcePos>;
     }
   | {
       type: "types";
@@ -350,10 +396,15 @@ export type ToSpecWebview =
 
 export type FromSpecWebview =
   | { type: "ready" }
-  | { type: "check"; seq: number; spec: Record<string, unknown> }
+  | { type: "check"; seq: number; spec: Record<string, unknown>; renames?: SpecRenamePair[]; subView?: boolean }
+  | { type: "previewApply"; seq: number; spec: Record<string, unknown>; renames?: SpecRenamePair[] }
+  | { type: "apply"; spec: Record<string, unknown>; renames?: SpecRenamePair[]; buildAfter: boolean }
+  | { type: "reloadFromSource" }
+  | { type: "dirtyState"; dirty: boolean }
   | { type: "create"; spec: Record<string, unknown>; buildAfter: boolean; subView?: boolean }
   | { type: "createParamsYaml"; spec: Record<string, unknown> }
   | { type: "refreshTypes" }
   | { type: "openFile"; file: string; line?: number; col?: number }
+  | { type: "openSource" }
   | { type: "answer"; id: number; value: unknown }
   | { type: "cspViolation"; detail: string };

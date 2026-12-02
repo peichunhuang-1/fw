@@ -1561,7 +1561,7 @@ edges:
     const { uri, session } = await open(HEAD + "      t: { driver: ticker }  # keep me\n      s: { algorithm: scale }\nedges:\n  - t.tick -> s.x\n");
     await nodesReady(session, 2);
     assert.deepEqual(JSON.parse(await session.probe({ action: "attr", selector: ".block", name: "data-vscode-context" }) as string),
-      { webviewSection: "block", node: "t", missing: false, ros: false, nodes: ["t"], preventDefaultContextMenuItems: true });
+      { webviewSection: "block", node: "t", missing: false, editable: true, ros: false, nodes: ["t"], preventDefaultContextMenuItems: true });
     await until("the manifest's ports", () => count(session, '[data-port="s.gain"]'), (n) => n === 1);
     let offered: ReplaceCandidate[] = [];
     let title = "";

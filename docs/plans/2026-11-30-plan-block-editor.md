@@ -1124,3 +1124,20 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
   - **驗證**：
     - 新 ctest `fw_spec_rename`（`fw/tests/check_fw_spec_rename.py`）涵蓋 3 種連線寫法、`scheme://...:port`、`ros_output` `topics`、BT leaf `*.tree.yaml`、同名不同 block 隔離、壞圖檔與壞樹檔拒絕、`params` `#/scope` + `KEY` + 鍵衝突、`hardware` 顯式更新＋隱式 `{ 新名: 舊名 }` 補寫、`type` `FW_COW_TYPE` 與同時交換（`a↔b`）、繁體中文註解保留及 `g++ -std=c++17 -fsyntax-only` 編譯檢查；弱化壞圖檔拒絕保護的 mutation 測試立即抓到 6 處失敗；還原後 `fw_spec`、`fw_spec_complete`、`fw_spec_apply`、`fw_spec_rename` 4/4 通過。
     - `tsc --noEmit` 0 錯誤；editor unit 184/184 通過（含 `renameLayoutText` 與 `parseApplyOutput` 測試）；真實 VS Code 驗證：editor `--e2e` 16/16、viewer `--e2e` 1/1、viewer suite 8/8、editor suite 100/100＋新增 `BE8 port rename via applySpecPlan` 原子更新 `.cpp` + `*.graph.yaml` + `*.graph.layout.json` 通過。
+
+- 2026-12-02，2b.5 完成：編輯器修改介面與入口（畫布右鍵 `Edit block…`、原始碼 CodeLens、庫 TreeView 點擊開啟）、讀不懂／外部套件唯讀顯示、`where` 跳原始碼、外部改檔自動同步、以及套用前跨檔 Diff 與 BE7 第 2／3 級提示。
+  - **修改模式純邏輯與跨檔 Diff（新增 `fw/editor/shared/spec_edit_model.ts`、`fw/editor/shared/spec_model.ts`、`fw/editor/shared/spec_protocol.ts`）**：
+    - 顯式改名追蹤（`stampOriginalNames`、`computeExplicitRenames`、`syncHandlersOnPortRename`、`stripOriginKeys`）：每個載入的既有埠／欄位保留 `__fwOrigin`，只在該列改名時產生 `renames`（不猜改名，BE8），送出 spec 前自動剝除內部鍵。
+    - 新增 `manifestBlockToSpec()`，供外部／內建套件或無法由 `fw spec show` 讀取的 block 以 manifest 結構呈現唯讀符號畫面。
+    - 新增 `findRegistrationMacros()`，掃描 C++ `FW_REGISTER_*`、`FW_PARAMS`、`FW_HARDWARE`、`FW_ENUM`（略過註解、`#define`、字串，並將成對 `::Request`+`::Response` 合併為單一 service 鏡頭）。
+    - 新增 `applyTextEditsInMemory()`（UTF-8 byte 欄號換算）與 `computeUnifiedDiffLines()` / `buildEditPlanDiffs()`，以純文字行結構產生跨檔 unified diff 供 React JSX 安全渲染（0 不安全 DOM sink）。
+  - **三種入口與原始碼 CodeLens（新增 `fw/editor/src/spec_codelens.ts`，更新 `package.json`、`extension.ts`、`library_view.ts`、`graph_editor.ts`、`webview/graph/nodes.tsx`）**：
+    - 原始碼 CodeLens：於 ROS 套件內 C++/C 與 `msg/*.msg` 的註冊巨集上方提供 `Edit in Block Editor`（觸發 `fw.openSpecEditor`）。
+    - 畫布右鍵 `Edit block…`（`fw.editBlock`，於 `nodes.tsx` 輸出 `editable` 情境旗標，排除缺檔／tree 節點）：專案 block 直接開啟修改模式（含未建置時退回 `fw spec list`），外部／內建套件 block 以 manifest 唯讀開啟。
+    - 庫 TreeView（`fw.library`）：點擊條目改由 `SpecEditorManager.openForLibraryEntry` 開啟編輯器（專案可編輯、外部唯讀），並新增行內按鈕 `fw.library.openSource` 保留直接跳原始碼能力。
+  - **修改模式 Session 與 Webview UI（`fw/editor/src/spec_editor.ts`、`webview/spec_editor.tsx`、`webview/spec_property_panel.tsx`、`webview/spec_editor.css`）**：
+    - `SpecEditorSession` 支援載入 `fw spec show`、讀不懂時附 `why` 並回退唯讀（block 以 manifest 顯示）、監聽原檔外部修改（未修改自動重跑 `show` 重載、已修改顯示 `external-change-banner` 與 `Reload from source` 按鈕）、即時 `fw spec check --edit`（BE6，不寫死規則）並顯示 BE7 第 3 級紅橫幅（停用 Apply）與第 2 級黃橫幅（含可點擊 `todo` 跳轉行號）。
+    - 屬性面板依 `where` 提供 `Line L ↗` 跳原始碼按鈕；底部新增跨檔 `Diff` 分頁（含 `renames` 摘要、包含 `*.graph.layout.json` 的全部修改預覽與 `unmodified_notes`）；套用走 BE5 原子 `applySpecPlan`（支援 `Apply` 與 `Apply & Build`）。
+  - **驗證**：
+    - 新增 3 組單元測試（`fw/editor/test/unit_spec.ts`）涵蓋顯式改名追蹤與 handler 同步、CodeLens 巨集掃描、manifest 唯讀轉換與 UTF-8 跨檔 Diff；刻意停用 `computeExplicitRenames` 的 mutation 測試立即被 `unit_spec.js` 抓到；還原後 `tsc --noEmit` 0 錯誤，editor unit 187/187 通過。
+    - 真實 VS Code 套件新增 3 組 2b.5 測試並更新 `fw.library.openItem` 與 `editor.test.ts` context 測試：全套 `test_editor.sh --all`（editor `--e2e` 16/16、viewer `--e2e` 1/1、viewer suite 8/8、editor suite 104/104）與 0 CSP 違規全部通過。

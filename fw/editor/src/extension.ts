@@ -4,6 +4,8 @@ import { GraphEditor, VIEW_TYPE } from "./graph_editor";
 import { LibraryView } from "./library_view";
 import type { LibraryEntry, LibraryNode } from "./library_view";
 import { NewProject } from "./new_project";
+import { SpecCodeLensProvider } from "./spec_codelens";
+import type { OpenSpecEditorArgs } from "./spec_codelens";
 import { SpecEditorManager } from "./spec_editor";
 import { TreeEditor } from "./tree_editor";
 import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
@@ -18,8 +20,12 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
   editor.onLibraryAdd = (group, root) => {
     specEditor.openForLibraryGroup(group, root);
   };
+  editor.onLibraryOpen = (item) => {
+    void specEditor.openForLibraryEntry(item);
+  };
   const library = new LibraryView(editor);
   editor.library = library;
+  const codeLensProvider = new SpecCodeLensProvider();
   const activeSession = () => {
     const tab = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
     if (tab instanceof vscode.TabInputCustom) return editor.session(tab.uri);
@@ -35,10 +41,26 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     vscode.window.registerCustomEditorProvider(TREE_VIEW_TYPE, editor.trees, {
       supportsMultipleEditorsPerDocument: true,
     }),
+    vscode.languages.registerCodeLensProvider(
+      [
+        { scheme: "file", language: "cpp" },
+        { scheme: "file", language: "c" },
+        { scheme: "file", pattern: "**/*.{cpp,cc,cxx,hpp,h,hh,hxx,msg}" },
+      ],
+      codeLensProvider,
+    ),
     vscode.commands.registerCommand("fw.library.refresh", () => library.refresh()),
     vscode.commands.registerCommand("fw.library.add", (node?: LibraryNode) => library.addToGroup(node)),
     vscode.commands.registerCommand("fw.library.openItem", (item?: LibraryEntry) => {
       if (item) return library.openItem(item);
+    }),
+    vscode.commands.registerCommand("fw.library.openSource", (node?: LibraryNode | LibraryEntry) => {
+      if (!node) return;
+      const item = "nodeKind" in node ? (node.nodeKind === "item" ? node.item : undefined) : node;
+      if (item) return library.openSource(item);
+    }),
+    vscode.commands.registerCommand("fw.openSpecEditor", (args?: OpenSpecEditorArgs) => {
+      if (args?.root && args?.target) return specEditor.openEditTarget(args.root, args.target);
     }),
     // Problems lands on the canvas, which has no lines; this is where the line of a problem can be read
     vscode.commands.registerCommand("fw.openAsText", (uri?: vscode.Uri) => {
@@ -54,6 +76,7 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     vscode.commands.registerCommand("fw.replaceBlock", (context: { node: string }) => activeSession()?.replaceNode(context.node)),
     vscode.commands.registerCommand("fw.bindRos", (context: { node: string }) => activeSession()?.bindRos(context.node)),
     vscode.commands.registerCommand("fw.scaffoldBlock", (context: { node: string }) => activeSession()?.scaffoldNode(context.node)),
+    vscode.commands.registerCommand("fw.editBlock", (context: { node: string }) => activeSession()?.editNode(context.node)),
     // The selected blocks when the one right-clicked is among them, else that one (§4.3 groups)
     vscode.commands.registerCommand("fw.newGroup", (context: { nodes: string[] }) => activeSession()?.newGroup(context.nodes)),
     vscode.commands.registerCommand("fw.exportLaunch", () => activeSession()?.exportLaunch()),

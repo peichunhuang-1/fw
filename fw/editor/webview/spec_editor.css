@@ -973,3 +973,89 @@ button, input, select, textarea { color: inherit; font: inherit; }
 .se-combo-opt-action {
   color: var(--vscode-textLink-foreground, var(--vscode-editor-foreground));
 }
+
+/* ---- 2b.5 Edit Mode: Read-Only, BE7 Banners, Todo Jump Links, Cross-File Unified Diff ---- */
+.se-banner-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.se-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.se-todo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.se-todo-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+}
+.se-link-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--vscode-textLink-foreground);
+  font-family: var(--vscode-editor-font-family);
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+  white-space: nowrap;
+}
+.se-link-btn:hover {
+  color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground));
+}
+.se-readonly-body input,
+.se-readonly-body select,
+.se-readonly-body textarea,
+.se-readonly-body button {
+  pointer-events: none;
+  opacity: 0.72;
+}
+.se-readonly-stage .se-btn,
+.se-readonly-stage input,
+.se-readonly-stage select {
+  pointer-events: none;
+  opacity: 0.72;
+}
+.se-rename-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.se-diff-code {
+  padding: 6px 0;
+}
+.se-diff-line {
+  padding: 0 10px;
+  white-space: pre;
+  font-family: var(--vscode-editor-font-family);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.se-diff-add {
+  background: var(--vscode-diffEditor-insertedLineBackground, rgba(46, 160, 67, 0.2));
+}
+.se-diff-del {
+  background: var(--vscode-diffEditor-removedLineBackground, rgba(248, 81, 73, 0.2));
+}
+.se-diff-hunk {
+  color: var(--vscode-textLink-foreground);
+  background: var(--vscode-editorWidget-background);
+}
+.se-notes-box {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--vscode-editorWidget-border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}

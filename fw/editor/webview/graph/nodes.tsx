@@ -183,6 +183,7 @@ export function Block({ id, selected, data: { block } }: NodeProps<BlockNode>) {
         : block.kind === "ros" ? "Double-click: bind the topics its code added, or open source. Right-click: ROS topics…"
         : block.source ? "Double-click to open source" : undefined}
       data-vscode-context={JSON.stringify({ webviewSection: "block", node: block.id, missing: block.missing, ros: block.kind === "ros",
+        editable: !block.missing && block.kind !== "tree" && Boolean(block.type),
         nodes: selected && selection.includes(block.id) ? selection : [block.id], preventDefaultContextMenuItems: true })}
       onDoubleClick={() => host.postMessage({ type: "openNode", node: block.id })}
     >

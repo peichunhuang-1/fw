@@ -125,8 +125,16 @@ FW_HARDWARE(ws_pkg::LibHw, FIELD(wheel, UNIT("m")))
     const hwNodes = await api.library.getChildren(byId.get("hardware")!);
     assert.ok(hwNodes.some((n) => n.nodeKind === "item" && n.item.name === "LibHw"), "Hardware lists LibHw");
 
-    // Clicking an item opens its source file at the registration line
+    // Clicking an item opens it in the Block Editor (2b.5), and `fw.library.openSource` jumps straight to source
     await vscode.commands.executeCommand("fw.library.openItem", libAlg.item);
+    const editSession = api.specEditor!.lastSession;
+    assert.ok(editSession, "clicking library item opened Block Editor session");
+    await until("library edit session ready", () => editSession!.isReady);
+    assert.equal(await editSession!.probe({ action: "attr", selector: ".se-root", name: "data-editmode" }), "true");
+    assert.equal(await editSession!.probe({ action: "value", selector: '[data-testid="name-input"]' }), "LibAlg");
+    editSession!.panel.dispose();
+
+    await vscode.commands.executeCommand("fw.library.openSource", libAlg.item);
     const active = vscode.window.activeTextEditor;
     assert.ok(active, "source file opened in editor");
     assert.equal(path.resolve(active.document.uri.fsPath), path.resolve(root, "algorithms/LibAlg/LibAlg.cpp"));
@@ -761,6 +769,242 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
     } finally {
       await vscode.commands.executeCommand("workbench.action.closeAllEditors");
       fs.rmSync(proj, { recursive: true, force: true });
+    }
+  });
+});
+
+suite("Block Editor Modify Mode & Entry Points (2b.5)", () => {
+  let proj = "";
+  const setupScriptLocal = () => path.join(proj, "install/setup.bash");
+
+  suiteSetup(() => {
+    writeSetup();
+    proj = fs.mkdtempSync(path.join(os.tmpdir(), "fw-2b5-"));
+    fs.mkdirSync(path.join(proj, "install"), { recursive: true });
+    fs.mkdirSync(path.join(proj, "algorithms"), { recursive: true });
+    fs.mkdirSync(path.join(proj, "graphs"), { recursive: true });
+    const prefixes = [process.env.FW_TEST_SAMPLE].filter(Boolean).join(":");
+    fs.writeFileSync(
+      setupScriptLocal(),
+      `export PATH="${process.env.FW_BIN_DIR}:$PATH"\nexport AMENT_PREFIX_PATH="${prefixes}"\n`,
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(proj, "package.xml"),
+      '<package format="3"><name>edit_pkg</name><version>0.1.0</version><description>t</description><maintainer email="a@b.c">t</maintainer><license>MIT</license></package>\n',
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(proj, "CMakeLists.txt"),
+      "cmake_minimum_required(VERSION 3.16)\nproject(edit_pkg)\nfind_package(fw REQUIRED)\n",
+      "utf8",
+    );
+  });
+
+  suiteTeardown(async () => {
+    await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    if (proj) fs.rmSync(proj, { recursive: true, force: true });
+  });
+
+  test("CodeLens opens edit mode, where jumps to source, external change reloads, and Diff/BE7 banners work", async () => {
+    const api = await editorApi();
+    const algRel = "algorithms/gain.cpp";
+    const algPath = path.join(proj, algRel);
+    fs.writeFileSync(
+      algPath,
+      [
+        "#include <fw/fw.hpp>",
+        "void Gain(const double& in_x, double& out_y) { out_y = in_x * 2.0; }",
+        'FW_REGISTER_ALGORITHM(Gain, INPUTS(("in_x", double, trigger)), OUTPUTS(("out_y", double)));',
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(algPath));
+    await vscode.window.showTextDocument(doc);
+
+    // 1) CodeLens entry point above FW_REGISTER_ALGORITHM
+    const lenses = await until(
+      "CodeLens above FW_REGISTER_ALGORITHM",
+      async () => await vscode.commands.executeCommand<vscode.CodeLens[]>("vscode.executeCodeLensProvider", doc.uri),
+      (ls) => Array.isArray(ls) && ls.some((l) => l.command?.command === "fw.openSpecEditor"),
+    );
+    const lens = lenses!.find((l) => l.command?.command === "fw.openSpecEditor")!;
+    assert.equal(lens.range.start.line, 2);
+
+    await vscode.commands.executeCommand(lens.command!.command, ...(lens.command!.arguments ?? []));
+    const session = api.specEditor!.lastSession;
+    assert.ok(session, "CodeLens opened edit session");
+    try {
+      await until("edit session ready", () => session!.isReady);
+      assert.equal(await session!.probe({ action: "attr", selector: ".se-root", name: "data-editmode" }), "true");
+      assert.equal(await session!.probe({ action: "attr", selector: ".se-root", name: "data-readonly" }), "false");
+      assert.equal(await session!.probe({ action: "value", selector: '[data-testid="name-input"]' }), "Gain");
+      assert.equal(await session!.probe({ action: "count", selector: '[data-testid^="pin-in-"]' }), 1);
+
+      // 2) `where` jump button opens source at the input's line
+      await session!.probe({ action: "click", selector: '[data-testid="pin-in-0"]' });
+      await until(
+        "jump-where button visible",
+        () => session!.probe({ action: "count", selector: '[data-testid="btn-jump-where"]' }),
+        (n) => Number(n) === 1,
+      );
+      let jumpedLine = 0;
+      session!.openFile = async (_f, line) => {
+        jumpedLine = line ?? 0;
+      };
+      await session!.probe({ action: "click", selector: '[data-testid="btn-jump-where"]' });
+      await until("where jumped to line 3", () => jumpedLine === 3);
+
+      // 3) External edit in text editor auto-reloads `show` when webview is clean
+      const wsEdit = new vscode.WorkspaceEdit();
+      wsEdit.replace(
+        doc.uri,
+        new vscode.Range(new vscode.Position(1, 0), new vscode.Position(3, 0)),
+        [
+          "void Gain(const double& in_x, const double& bias, double& out_y) { out_y = in_x * 2.0 + bias; }",
+          'FW_REGISTER_ALGORITHM(Gain, INPUTS(("in_x", double, trigger), ("bias", double, latest)), OUTPUTS(("out_y", double)));',
+          "",
+        ].join("\n"),
+      );
+      await vscode.workspace.applyEdit(wsEdit);
+      await until(
+        "external edit reflected as 2 inputs",
+        () => session!.probe({ action: "count", selector: '[data-testid^="pin-in-"]' }),
+        (n) => Number(n) === 2,
+      );
+
+      // 4) BE7 Level 3 refused banner when toggling form function -> class
+      await session!.probe({ action: "click", selector: '[data-testid="form-class"]' });
+      await until(
+        "BE7 Level 3 refused banner shown",
+        () => session!.probe({ action: "count", selector: '[data-testid="level-refused-banner"]' }),
+        (n) => Number(n) === 1,
+      );
+      assert.equal(await session!.probe({ action: "disabled", selector: '[data-testid="btn-apply"]' }), true);
+
+      // Switch back to function, remove `bias` input -> BE7 Level 2 listed banner + todo jump + Diff preview
+      await session!.probe({ action: "click", selector: '[data-testid="form-function"]' });
+      await session!.probe({ action: "click", selector: '[data-testid="remove-input-1"]' });
+      await until(
+        "BE7 Level 2 listed banner shown",
+        () => session!.probe({ action: "count", selector: '[data-testid="level-listed-banner"]' }),
+        (n) => Number(n) === 1,
+      );
+      await until(
+        "Diff tab shows diff for algorithms/gain.cpp",
+        () => session!.probe({ action: "text", selector: '[data-testid="diff-code"]' }),
+        (t) => typeof t === "string" && t.includes("bias"),
+      );
+
+      // Click todo jump button
+      let todoLine = 0;
+      session!.openFile = async (_f, line) => {
+        todoLine = line ?? 0;
+      };
+      await session!.probe({ action: "click", selector: '[data-testid="todo-jump-0"]' });
+      await until("todo jump fired", () => todoLine >= 1);
+
+      // 5) Apply edits atomically via `btn-apply`
+      await session!.probe({ action: "click", selector: '[data-testid="btn-apply"]' });
+      await until(
+        "applied banner shown",
+        () => session!.probe({ action: "count", selector: '[data-testid="applied-banner"]' }),
+        (n) => Number(n) === 1,
+      );
+      assert.ok(!doc.getText().includes('"bias"'), `expected bias removed:\n${doc.getText()}`);
+      assert.equal(session!.cspViolations.length, 0);
+    } finally {
+      session!.panel.dispose();
+    }
+  });
+
+  test("Unreadable registration and external manifest block open in read-only mode with banner and why", async () => {
+    const api = await editorApi();
+    const badPath = path.join(proj, "algorithms/macroed.cpp");
+    fs.writeFileSync(
+      badPath,
+      "#include <fw/fw.hpp>\n#define MY_PORTS INPUTS()\nFW_REGISTER_ALGORITHM(Macroed, MY_PORTS);\n",
+      "utf8",
+    );
+    const roSession = api.specEditor!.openEditTarget(proj, "algorithms/macroed.cpp#Macroed");
+    try {
+      await until("unreadable session ready", () => roSession.isReady);
+      assert.equal(await roSession.probe({ action: "attr", selector: ".se-root", name: "data-readonly" }), "true");
+      const banner = String(await roSession.probe({ action: "text", selector: '[data-testid="readonly-banner"]' }) ?? "");
+      assert.match(banner, /Read-only/i);
+      assert.match(banner, /MY_PORTS|macro/i);
+      assert.equal(await roSession.probe({ action: "count", selector: '[data-testid="btn-apply"]' }), 0);
+    } finally {
+      roSession.panel.dispose();
+    }
+
+    // External manifest read-only fallback (e.g. canvas `Edit block…` on an external package block)
+    const extSession = api.specEditor!.openReadOnlyManifest(
+      proj,
+      {
+        name: "ExternalFilter",
+        kind: "algorithm",
+        package: "other_pkg",
+        inputs: [{ name: "raw", type: "fw/float64", trigger: "trigger" }],
+        outputs: [{ name: "clean", type: "fw/float64" }],
+        resources: [],
+        calls: [],
+        serves: [],
+      },
+      "Block 'ExternalFilter' belongs to package 'other_pkg' outside this project (read-only).",
+    );
+    try {
+      await until("external manifest session ready", () => extSession.isReady);
+      assert.equal(await extSession.probe({ action: "attr", selector: ".se-root", name: "data-readonly" }), "true");
+      const banner = String(await extSession.probe({ action: "text", selector: '[data-testid="readonly-banner"]' }) ?? "");
+      assert.match(banner, /from manifest/i);
+      assert.match(banner, /other_pkg/);
+      assert.equal(await extSession.probe({ action: "count", selector: '[data-testid^="pin-in-"]' }), 1);
+      assert.equal(await extSession.probe({ action: "count", selector: '[data-testid^="pin-out-"]' }), 1);
+      assert.equal(extSession.cspViolations.length, 0);
+    } finally {
+      extSession.panel.dispose();
+    }
+  });
+
+  test("Canvas Edit block… (fw.editBlock) opens project block in edit mode from an open graph", async () => {
+    const api = await editorApi();
+    const gPath = path.join(proj, "graphs/edit_entry.graph.yaml");
+    fs.writeFileSync(
+      gPath,
+      [
+        "version: 1",
+        "ros_distro: humble",
+        "boxes:",
+        "  main:",
+        "    blocks:",
+        "      g1: { algorithm: Gain }",
+        "edges: []",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const uri = vscode.Uri.file(gPath);
+    await vscode.commands.executeCommand("vscode.openWith", uri, "fw.graph");
+    const graphSession = (await until("graph session opened", () => api.session(uri)))!;
+    await until(
+      "canvas rendered node g1",
+      () => graphSession.probe({ action: "count", selector: '[data-id="g1"]' }),
+      (n) => Number(n) >= 1,
+    );
+
+    await vscode.commands.executeCommand("fw.editBlock", { node: "g1" });
+    const editSession = api.specEditor!.lastSession;
+    assert.ok(editSession, "fw.editBlock opened Block Editor session");
+    try {
+      await until("canvas edit session ready", () => editSession!.isReady);
+      assert.equal(await editSession!.probe({ action: "attr", selector: ".se-root", name: "data-editmode" }), "true");
+      assert.equal(await editSession!.probe({ action: "value", selector: '[data-testid="name-input"]' }), "Gain");
+      assert.equal(editSession!.cspViolations.length, 0);
+    } finally {
+      editSession!.panel.dispose();
     }
   });
 });

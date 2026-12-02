@@ -108,6 +108,16 @@
         "category": "fw"
       },
       {
+        "command": "fw.editBlock",
+        "title": "Edit block…",
+        "category": "fw"
+      },
+      {
+        "command": "fw.openSpecEditor",
+        "title": "Edit in fw Block Editor",
+        "category": "fw"
+      },
+      {
         "command": "fw.newGroup",
         "title": "New group…",
         "category": "fw"
@@ -146,8 +156,14 @@
       },
       {
         "command": "fw.library.openItem",
-        "title": "Open source",
+        "title": "Edit in fw Block Editor",
         "category": "fw"
+      },
+      {
+        "command": "fw.library.openSource",
+        "title": "Open source",
+        "category": "fw",
+        "icon": "$(go-to-file)"
       }
     ],
     "menus": {
@@ -162,6 +178,11 @@
         {
           "command": "fw.library.add",
           "when": "view == fw.library && viewItem =~ /^fw\\.library\\.group\\./",
+          "group": "inline"
+        },
+        {
+          "command": "fw.library.openSource",
+          "when": "view == fw.library && viewItem =~ /^fw\\.library\\.item\\./",
           "group": "inline"
         }
       ],
@@ -210,6 +231,10 @@
           "when": "webviewId == 'fw.graph' && webviewSection == 'block' && missing"
         },
         {
+          "command": "fw.editBlock",
+          "when": "webviewId == 'fw.graph' && webviewSection == 'block' && editable"
+        },
+        {
           "command": "fw.newGroup",
           "when": "webviewId == 'fw.graph' && webviewSection == 'block'"
         }
@@ -252,6 +277,14 @@
           "when": "false"
         },
         {
+          "command": "fw.editBlock",
+          "when": "false"
+        },
+        {
+          "command": "fw.openSpecEditor",
+          "when": "false"
+        },
+        {
           "command": "fw.newGroup",
           "when": "false"
         },
@@ -273,6 +306,10 @@
         },
         {
           "command": "fw.library.openItem",
+          "when": "false"
+        },
+        {
+          "command": "fw.library.openSource",
           "when": "false"
         }
       ]

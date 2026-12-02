@@ -8,6 +8,7 @@ import {
 } from "../shared/spec_model";
 import type { SpecHandlerItem, SpecSelection } from "../shared/spec_model";
 import type {
+  SourcePos,
   SpecEditorMode,
   SpecKind,
   SpecProblem,
@@ -79,6 +80,9 @@ export interface SpecPropertyPanelProps {
   effectiveHandlers: readonly SpecHandlerItem[];
   checkedSpec: Record<string, unknown> | null;
   inSubView: boolean;
+  readOnly?: boolean;
+  wherePos?: SourcePos | null;
+  onJumpToSource?: (pos: SourcePos) => void;
   onSelect: (sel: SpecSelection) => void;
   onUpdateSpec: (updater: (prev: Record<string, unknown>) => Record<string, unknown>) => void;
   onUpdateArrayItem: (key: string, index: number, updater: (item: Record<string, unknown>) => Record<string, unknown>) => void;
@@ -97,11 +101,28 @@ export function SpecPropertyPanel({
   effectiveHandlers,
   checkedSpec,
   inSubView,
+  readOnly = false,
+  wherePos = null,
+  onJumpToSource,
   onSelect,
   onUpdateSpec,
   onUpdateArrayItem,
   onOpenSubViewForPin,
 }: SpecPropertyPanelProps) {
+  const jumpBtn =
+    wherePos && onJumpToSource ? (
+      <button
+        type="button"
+        className="se-btn se-btn-xs"
+        data-testid="btn-jump-where"
+        title={`Jump to source line ${wherePos.line}`}
+        onClick={() => onJumpToSource(wherePos)}
+      >
+        Line {wherePos.line} ↗
+      </button>
+    ) : null;
+  const bodyClass = `se-props-body${readOnly ? " se-readonly-body" : ""}`;
+
   // 1) Array-item selections for Block pins (input / output / resource / call / serve) and Type entries (group / constant)
   if (activeSelection.kind !== "block" && activeSelection.kind in SELECTION_ARRAY_META) {
     const selKind = activeSelection.kind as keyof typeof SELECTION_ARRAY_META;
@@ -119,11 +140,14 @@ export function SpecPropertyPanel({
           <span>
             {meta.titlePrefix}: {String(item.name ?? "")}
           </span>
-          <button type="button" className="se-btn se-btn-xs" onClick={() => onSelect({ kind: "block" })}>
-            {backLabel}
-          </button>
+          <div className="se-banner-actions">
+            {jumpBtn}
+            <button type="button" className="se-btn se-btn-xs" onClick={() => onSelect({ kind: "block" })}>
+              {backLabel}
+            </button>
+          </div>
         </div>
-        <div className="se-props-body">
+        <div className={bodyClass}>
           {fields.map((f) => (
             <SchemaFieldControl
               key={f.name}
@@ -175,11 +199,14 @@ export function SpecPropertyPanel({
       <>
         <div className="se-props-head">
           <span>Handler: {String(item.method ?? item.kind)}</span>
-          <button type="button" className="se-btn se-btn-xs" onClick={() => onSelect({ kind: "block" })}>
-            Block
-          </button>
+          <div className="se-banner-actions">
+            {jumpBtn}
+            <button type="button" className="se-btn se-btn-xs" onClick={() => onSelect({ kind: "block" })}>
+              Block
+            </button>
+          </div>
         </div>
-        <div className="se-props-body">
+        <div className={bodyClass}>
           {fields.map((f) => (
             <SchemaFieldControl
               key={f.name}
@@ -222,28 +249,31 @@ export function SpecPropertyPanel({
         <div className="se-props-head">
           <span>Field: {String(item.name ?? "")}</span>
           <div className="se-banner-actions">
-            <button
-              type="button"
-              className="se-btn se-btn-xs"
-              data-testid="prop-field-remove"
-              onClick={() => {
-                const idx = activeSelection.index;
-                onUpdateSpec((prev) => {
-                  const cur = Array.isArray(prev[listKey]) ? cloneJson(prev[listKey] as unknown[]) : [];
-                  cur.splice(idx, 1);
-                  return { ...prev, [listKey]: cur };
-                });
-                onSelect({ kind: "block" });
-              }}
-            >
-              Remove
-            </button>
+            {jumpBtn}
+            {!readOnly && (
+              <button
+                type="button"
+                className="se-btn se-btn-xs"
+                data-testid="prop-field-remove"
+                onClick={() => {
+                  const idx = activeSelection.index;
+                  onUpdateSpec((prev) => {
+                    const cur = Array.isArray(prev[listKey]) ? cloneJson(prev[listKey] as unknown[]) : [];
+                    cur.splice(idx, 1);
+                    return { ...prev, [listKey]: cur };
+                  });
+                  onSelect({ kind: "block" });
+                }}
+              >
+                Remove
+              </button>
+            )}
             <button type="button" className="se-btn se-btn-xs" onClick={() => onSelect({ kind: "block" })}>
               {kind}
             </button>
           </div>
         </div>
-        <div className="se-props-body">
+        <div className={bodyClass}>
           {visibleFields.map((f) => (
             <SchemaFieldControl
               key={f.name}
@@ -277,8 +307,9 @@ export function SpecPropertyPanel({
     <>
       <div className="se-props-head">
         <span>{activeMode === "symbol" ? `Block Properties (${kind})` : `Type Properties (${kind})`}</span>
+        {jumpBtn}
       </div>
-      <div className="se-props-body">
+      <div className={bodyClass}>
         {bodyFields.map((f) => (
           <SchemaFieldControl
             key={f.name}

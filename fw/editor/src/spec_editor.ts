@@ -5,6 +5,10 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import {
+  buildEditPlanDiffs,
+  manifestBlockToSpec,
+} from "../shared/spec_edit_model";
 import { defaultSpecForKind } from "../shared/spec_model";
 import {
   filterSpecBySchema,
@@ -14,9 +18,12 @@ import type {
   FromSpecWebview,
   LibraryGroupId,
   RobotHardwareCandidate,
+  SourcePos,
+  SpecApplyResult,
   SpecEditorMode,
   SpecKind,
   SpecProbe,
+  SpecRenamePair,
   SpecScaffoldResult,
   SpecSchema,
   ToSpecWebview,
@@ -26,11 +33,16 @@ import type { BuildSteps } from "./block_ui";
 import { runFw } from "./fw_process";
 import type { FwRun } from "./fw_process";
 import type { GraphEditor } from "./graph_editor";
+import { layoutPath } from "./layout";
 import { readPackageName } from "./library_model";
+import type { LibraryEntry } from "./library_view";
+import { runManifest } from "./manifest";
+import type { ManifestBlock } from "./manifest";
 import { buildNeeds } from "./new_block";
 import { paramsConfigYamlFromSpec } from "./params_template";
-import { collectUnsavedProjectFiles, isUnderProjectRoot } from "./spec_client";
-import { applySpecPlan, snapshotOpenProjectDocs } from "./spec_workspace_edit";
+import { collectUnsavedProjectFiles, isUnderProjectRoot, normalizeProjectRel } from "./spec_client";
+import { applySpecPlan, renameLayoutText, snapshotOpenProjectDocs } from "./spec_workspace_edit";
+import { resolveSafeProjectPath } from "./spec_edits_pure";
 
 export const SPEC_VIEW_TYPE = "fw.specEditor";
 
@@ -43,7 +55,13 @@ export interface OpenSpecOptions {
   viewColumn?: vscode.ViewColumn;
   robotHardware?: RobotHardwareCandidate[];
   canPlaceOnCanvas?: boolean;
+  // 2b.5 edit mode / read-only manifest view options
+  editTarget?: string;
+  fallbackManifest?: ManifestBlock;
+  readOnlyReason?: string;
+  externalSource?: { file: string; line: number };
   onCreated?: (spec: Record<string, unknown>, result: SpecScaffoldResult) => void | Promise<void>;
+  onApplied?: (spec: Record<string, unknown>, plan: SpecApplyResult) => void | Promise<void>;
   onBuilt?: (spec: Record<string, unknown>, result: SpecScaffoldResult) => void | Promise<void>;
   onError?: (error: string) => void;
   firstEnv?: () => Promise<NodeJS.ProcessEnv | string>;
@@ -51,6 +69,18 @@ export interface OpenSpecOptions {
 
 const PROBE_TIMEOUT_MS = 10_000;
 const INIT_TYPES_WAIT_MS = 250;
+const RELOAD_DEBOUNCE_MS = 250;
+
+interface LoadedEditState {
+  mode: SpecEditorMode;
+  spec: Record<string, unknown>;
+  where: Record<string, SourcePos>;
+  sourceFile: string | null;
+  sourceLine: number;
+  readOnly: boolean;
+  readOnlyReason: string | null;
+  fromManifest: boolean;
+}
 
 export class SpecEditorSession {
   readonly panel: vscode.WebviewPanel;
@@ -60,9 +90,17 @@ export class SpecEditorSession {
   private schema: SpecSchema | null = null;
   private initAc: AbortController | undefined;
   private checking: AbortController | undefined;
+  private previewing: AbortController | undefined;
   private probes = new Map<number, (value: unknown) => void>();
   private nextProbe = 1;
   private lastResult: SpecScaffoldResult | null = null;
+  // Edit-mode state (2b.5)
+  private editSourceFile: string | null = null;
+  private editSourceLine = 1;
+  private webviewDirty = false;
+  private applying = false;
+  private reloadTimer: NodeJS.Timeout | undefined;
+  private disposables: vscode.Disposable[] = [];
 
   // Test overrides (same pattern as CanvasSession)
   tell = (message: string): void => void vscode.window.showInformationMessage(message);
@@ -103,6 +141,22 @@ export class SpecEditorSession {
       void this.handleMessage(msg);
     });
     this.panel.onDidDispose(() => this.dispose());
+
+    if (options.editTarget) {
+      const hash = options.editTarget.indexOf("#");
+      this.editSourceFile = hash >= 0 ? options.editTarget.slice(0, hash) : options.editTarget;
+      const onDocEvent = (doc: vscode.TextDocument) => {
+        if (this.disposed || this.applying || !this.editSourceFile || doc.uri.scheme !== "file") return;
+        const rel = normalizeProjectRel(this.options.root, doc.uri.fsPath);
+        if (rel === this.editSourceFile) {
+          this.scheduleExternalReload();
+        }
+      };
+      this.disposables.push(
+        vscode.workspace.onDidChangeTextDocument((e) => onDocEvent(e.document)),
+        vscode.workspace.onDidSaveTextDocument((doc) => onDocEvent(doc)),
+      );
+    }
   }
 
   get createdResult(): SpecScaffoldResult | null {
@@ -113,11 +167,19 @@ export class SpecEditorSession {
     return this.ready;
   }
 
+  get editKey(): string | null {
+    return this.options.editTarget ? `${this.options.root}::${this.options.editTarget}` : null;
+  }
+
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.reloadTimer) clearTimeout(this.reloadTimer);
     this.initAc?.abort();
     this.checking?.abort();
+    this.previewing?.abort();
+    for (const d of this.disposables) d.dispose();
+    this.disposables = [];
     for (const resolve of this.probes.values()) resolve(null);
     this.probes.clear();
     this.onClose(this);
@@ -159,7 +221,11 @@ export class SpecEditorSession {
   }
 
   private async resolveEnv(): Promise<{ env: NodeJS.ProcessEnv; setupScript: string | null }> {
-    const setupScript = this.editor.setupScript(vscode.Uri.file(path.join(this.options.root, "package.xml")));
+    let setupScript = this.editor.setupScript(vscode.Uri.file(path.join(this.options.root, "package.xml")));
+    if (!setupScript) {
+      const localSetup = path.join(this.options.root, "install", "setup.bash");
+      if (fs.existsSync(localSetup)) setupScript = localSetup;
+    }
     if (setupScript) {
       const res = await this.editor.env.get(setupScript);
       if (res.env) return { env: res.env, setupScript };
@@ -190,7 +256,23 @@ export class SpecEditorSession {
       return;
     }
     if (msg.type === "check") {
-      await this.runCheck(msg.seq, msg.spec);
+      await this.runCheck(msg.seq, msg.spec, msg.renames, Boolean(msg.subView));
+      return;
+    }
+    if (msg.type === "previewApply") {
+      await this.runPreviewApply(msg.seq, msg.spec, msg.renames ?? []);
+      return;
+    }
+    if (msg.type === "apply") {
+      await this.runApply(msg.spec, msg.renames ?? [], msg.buildAfter);
+      return;
+    }
+    if (msg.type === "reloadFromSource") {
+      await this.reloadFromSource();
+      return;
+    }
+    if (msg.type === "dirtyState") {
+      this.webviewDirty = msg.dirty;
       return;
     }
     if (msg.type === "refreshTypes") {
@@ -201,6 +283,10 @@ export class SpecEditorSession {
       await this.openProjectFile(msg.file, msg.line, msg.col);
       return;
     }
+    if (msg.type === "openSource") {
+      await this.openPrimarySource();
+      return;
+    }
     if (msg.type === "create") {
       await this.runCreate(msg.spec, msg.buildAfter, Boolean(msg.subView));
       return;
@@ -208,6 +294,121 @@ export class SpecEditorSession {
     if (msg.type === "createParamsYaml") {
       await this.runCreateParamsYaml(msg.spec);
       return;
+    }
+  }
+
+  private scheduleExternalReload(): void {
+    if (this.reloadTimer) clearTimeout(this.reloadTimer);
+    this.reloadTimer = setTimeout(() => {
+      this.reloadTimer = undefined;
+      if (this.disposed || this.applying) return;
+      if (this.webviewDirty) {
+        if (this.editSourceFile) this.post({ type: "externalChange", file: this.editSourceFile });
+      } else {
+        void this.reloadFromSource();
+      }
+    }, RELOAD_DEBOUNCE_MS);
+  }
+
+  private async loadEditTargetFromShow(env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<LoadedEditState | null> {
+    const target = this.options.editTarget;
+    if (!target) return null;
+    const hash = target.indexOf("#");
+    const relFile = hash >= 0 ? target.slice(0, hash) : target;
+    const wantName = hash >= 0 ? target.slice(hash + 1) : "";
+    const unsaved = this.unsavedFiles();
+    const showRes = await this.editor.specClient.show(this.options.root, env, target, unsaved, signal);
+    if (!showRes.ok) {
+      // Fall back to manifest if available (e.g. file moved or unreadable)
+      if (this.options.fallbackManifest) {
+        return {
+          mode: "symbol",
+          spec: manifestBlockToSpec(this.options.fallbackManifest),
+          where: {},
+          sourceFile: isUnderProjectRoot(this.options.root, relFile) ? relFile : null,
+          sourceLine: this.options.fallbackManifest.source?.line ?? 1,
+          readOnly: true,
+          readOnlyReason: showRes.error,
+          fromManifest: true,
+        };
+      }
+      this.post({ type: "error", message: showRes.error });
+      return null;
+    }
+    const items = wantName ? showRes.data.items.filter((i) => i.name === wantName) : showRes.data.items;
+    const item = items[0] ?? showRes.data.items[0];
+    if (!item) {
+      if (this.options.fallbackManifest) {
+        return {
+          mode: "symbol",
+          spec: manifestBlockToSpec(this.options.fallbackManifest),
+          where: {},
+          sourceFile: isUnderProjectRoot(this.options.root, relFile) ? relFile : null,
+          sourceLine: this.options.fallbackManifest.source?.line ?? 1,
+          readOnly: true,
+          readOnlyReason: `No registration found in ${target}.`,
+          fromManifest: true,
+        };
+      }
+      this.post({ type: "error", message: `No registration found for ${target}.` });
+      return null;
+    }
+
+    const mode: SpecEditorMode = isBlockKind(item.kind) ? "symbol" : "type";
+    this.editSourceFile = item.file || relFile;
+    this.editSourceLine = item.line || 1;
+
+    if (item.readable && item.spec) {
+      return {
+        mode,
+        spec: item.spec,
+        where: item.where ?? {},
+        sourceFile: this.editSourceFile,
+        sourceLine: this.editSourceLine,
+        readOnly: false,
+        readOnlyReason: null,
+        fromManifest: false,
+      };
+    }
+
+    // Unreadable registration -> read-only fallback with `why` (and manifest view for blocks!)
+    let mblock = this.options.fallbackManifest;
+    if (!mblock && isBlockKind(item.kind)) {
+      const mres = await runManifest(this.options.root, env, signal);
+      mblock = mres.manifest?.blocks.get(item.name);
+    }
+    const fallbackSpec: Record<string, unknown> = mblock
+      ? manifestBlockToSpec(mblock)
+      : { fw_spec: "1.3", kind: item.kind, name: item.name, file: item.file };
+    return {
+      mode,
+      spec: fallbackSpec,
+      where: item.where ?? {},
+      sourceFile: this.editSourceFile,
+      sourceLine: this.editSourceLine,
+      readOnly: true,
+      readOnlyReason: item.why ?? "This registration is read-only.",
+      fromManifest: Boolean(mblock),
+    };
+  }
+
+  async reloadFromSource(): Promise<void> {
+    if (this.disposed || !this.options.editTarget) return;
+    const { env } = await this.resolveEnv();
+    const ac = new AbortController();
+    const loaded = await this.loadEditTargetFromShow(env, ac.signal);
+    if (!loaded || this.disposed) return;
+    this.webviewDirty = false;
+    this.post({
+      type: "reloaded",
+      spec: loaded.spec,
+      where: loaded.where,
+      readOnly: loaded.readOnly,
+      readOnlyReason: loaded.readOnlyReason,
+      fromManifest: loaded.fromManifest,
+    });
+    if (!loaded.readOnly) {
+      await this.runCheck(0, loaded.spec, []);
     }
   }
 
@@ -232,6 +433,28 @@ export class SpecEditorSession {
     }
     this.schema = schemaRes.data.schema;
 
+    // Load edit target (or read-only external manifest) BEFORE posting `init`
+    let loadedEdit: LoadedEditState | null = null;
+    if (this.options.editTarget) {
+      loadedEdit = await this.loadEditTargetFromShow(env, ac.signal);
+      if (this.disposed || ac.signal.aborted) return;
+      if (!loadedEdit) {
+        this.ready = true;
+        return;
+      }
+    } else if (this.options.fallbackManifest && this.options.readOnlyReason) {
+      loadedEdit = {
+        mode: "symbol",
+        spec: manifestBlockToSpec(this.options.fallbackManifest),
+        where: {},
+        sourceFile: null,
+        sourceLine: this.options.externalSource?.line ?? 1,
+        readOnly: true,
+        readOnlyReason: this.options.readOnlyReason,
+        fromManifest: true,
+      };
+    }
+
     let initialTypes = cachedTypes?.types ?? [];
     let initialServices = cachedTypes?.services ?? [];
     let typesResolvedInInit = false;
@@ -253,10 +476,17 @@ export class SpecEditorSession {
 
     const pkg = readPackageName(this.options.root);
     const defaultKind: SpecKind = this.options.initialKind ?? (this.options.mode === "symbol" ? "algorithm" : "type");
-    const initialSpec = this.options.initialSpec ?? defaultSpecForKind(defaultKind, pkg);
+    const effectiveMode: SpecEditorMode = loadedEdit ? loadedEdit.mode : this.options.mode;
+    const initialSpec = loadedEdit ? loadedEdit.spec : (this.options.initialSpec ?? defaultSpecForKind(defaultKind, pkg));
+
+    if (loadedEdit && !this.options.title) {
+      const nm = typeof initialSpec.name === "string" && initialSpec.name ? initialSpec.name : "Block";
+      this.panel.title = loadedEdit.readOnly ? `${nm} (Read-only)` : `Edit ${nm}`;
+    }
+
     this.post({
       type: "init",
-      mode: this.options.mode,
+      mode: effectiveMode,
       schema: this.schema,
       spec: initialSpec,
       types: initialTypes,
@@ -265,6 +495,14 @@ export class SpecEditorSession {
       newerMinor: schemaRes.data.version.newerMinor,
       robotHardware: this.options.robotHardware,
       canPlaceOnCanvas: this.options.canPlaceOnCanvas,
+      editMode: Boolean(loadedEdit),
+      editTarget: this.options.editTarget ?? null,
+      sourceFile: loadedEdit?.sourceFile ?? this.options.externalSource?.file ?? null,
+      sourceLine: loadedEdit?.sourceLine ?? this.options.externalSource?.line ?? 1,
+      where: loadedEdit?.where ?? {},
+      readOnly: loadedEdit?.readOnly ?? false,
+      readOnlyReason: loadedEdit?.readOnlyReason ?? null,
+      fromManifest: loadedEdit?.fromManifest ?? false,
     });
     this.ready = true;
 
@@ -274,10 +512,17 @@ export class SpecEditorSession {
         this.post({ type: "types", types: res.data.types, services: res.data.services });
       });
     }
-    await this.runCheck(0, initialSpec);
+    if (!loadedEdit?.readOnly) {
+      await this.runCheck(0, initialSpec, []);
+    }
   }
 
-  private async runCheck(seq: number, rawSpec: Record<string, unknown>): Promise<void> {
+  private async runCheck(
+    seq: number,
+    rawSpec: Record<string, unknown>,
+    renames?: SpecRenamePair[],
+    subView = false,
+  ): Promise<void> {
     if (!this.schema) return;
     this.checking?.abort();
     const ac = new AbortController();
@@ -285,13 +530,162 @@ export class SpecEditorSession {
     const { env } = await this.resolveEnv();
     const spec = filterSpecBySchema(rawSpec, this.schema);
     const unsaved = this.unsavedFiles();
-    const res = await this.editor.specClient.check(this.options.root, env, spec, unsaved, ac.signal);
+    const editArg = this.options.editTarget && !subView ? { target: this.options.editTarget, renames: renames ?? [] } : undefined;
+    const res = await this.editor.specClient.check(this.options.root, env, spec, unsaved, ac.signal, editArg);
     if (ac.signal.aborted || this.disposed) return;
     if (res.ok) {
       this.post({ type: "checked", seq, result: res.data, error: null });
     } else {
       this.post({ type: "checked", seq, result: null, error: res.error });
     }
+  }
+
+  private async runPreviewApply(seq: number, rawSpec: Record<string, unknown>, renames: SpecRenamePair[]): Promise<void> {
+    if (!this.schema || !this.options.editTarget) return;
+    this.previewing?.abort();
+    const ac = new AbortController();
+    this.previewing = ac;
+    const { env } = await this.resolveEnv();
+    const spec = filterSpecBySchema(rawSpec, this.schema);
+    const snap = snapshotOpenProjectDocs(this.options.root);
+    const res = await this.editor.specClient.apply(
+      this.options.root,
+      env,
+      this.options.editTarget,
+      spec,
+      renames,
+      snap.unsaved,
+      ac.signal,
+    );
+    if (ac.signal.aborted || this.disposed) return;
+    if (!res.ok) {
+      this.post({ type: "applyPreview", seq, plan: null, diffs: [], error: res.error });
+      return;
+    }
+    const readFile = (rel: string): string | null => {
+      if (rel in snap.unsaved) return snap.unsaved[rel];
+      const abs = resolveSafeProjectPath(this.options.root, rel);
+      if (!abs) return null;
+      try {
+        return fs.readFileSync(abs, "utf8");
+      } catch {
+        return null;
+      }
+    };
+    // Also preview synchronized *.graph.layout.json diffs (BE8)
+    const layoutReplacements = new Map<string, { before: string; after: string }>();
+    if (res.data.renames.ports.length > 0 && res.data.renames.instances) {
+      const prefix = res.data.renames.prefix ?? "";
+      for (const [graphRel, insts] of Object.entries(res.data.renames.instances)) {
+        const layoutRel = layoutPath(graphRel);
+        const before = readFile(layoutRel);
+        if (before === null) continue;
+        const after = renameLayoutText(before, new Set(insts), res.data.renames.ports, prefix);
+        if (after !== null && after !== before) {
+          layoutReplacements.set(layoutRel, { before, after });
+        }
+      }
+    }
+    const diffs = buildEditPlanDiffs(res.data, readFile, layoutReplacements);
+    this.post({ type: "applyPreview", seq, plan: res.data, diffs, error: null });
+  }
+
+  private async runApply(rawSpec: Record<string, unknown>, renames: SpecRenamePair[], buildAfter: boolean): Promise<void> {
+    if (!this.schema || !this.options.editTarget) {
+      this.post({ type: "error", message: "Edit target is not loaded." });
+      return;
+    }
+    const spec = filterSpecBySchema(rawSpec, this.schema);
+    const { env, setupScript } = await this.resolveEnv();
+
+    this.applying = true;
+    try {
+      let appliedPlan: SpecApplyResult | null = null;
+      let appliedEdited: string[] = [];
+      let appliedCreated: string[] = [];
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const snap = snapshotOpenProjectDocs(this.options.root);
+        const ac = new AbortController();
+        const planRes = await this.editor.specClient.apply(
+          this.options.root,
+          env,
+          this.options.editTarget,
+          spec,
+          renames,
+          snap.unsaved,
+          ac.signal,
+        );
+        if (!planRes.ok) {
+          this.post({ type: "error", message: planRes.error });
+          return;
+        }
+        const applied = await applySpecPlan(this.options.root, planRes.data, snap.versions, snap.dirtyBefore);
+        if (applied.ok) {
+          appliedPlan = planRes.data;
+          appliedEdited = applied.edited;
+          appliedCreated = applied.created;
+          break;
+        }
+        if (!applied.stale || attempt === 1) {
+          this.post({ type: "error", message: applied.error });
+          return;
+        }
+      }
+      if (!appliedPlan) return;
+
+      this.webviewDirty = false;
+      this.editor.specClient.invalidateTypes();
+      this.editor.library?.refresh();
+
+      // Reload fresh spec & `where` coordinates from disk/open buffers so rename origins reset cleanly
+      const reloaded = await this.loadEditTargetFromShow(env, new AbortController().signal);
+      const nextSpec = reloaded?.spec ?? spec;
+      const nextWhere = reloaded?.where ?? {};
+      this.post({
+        type: "applied",
+        edited: appliedEdited,
+        created: appliedCreated,
+        plan: appliedPlan,
+        spec: nextSpec,
+        where: nextWhere,
+      });
+
+      await this.options.onApplied?.(nextSpec, appliedPlan);
+      await this.runCheck(0, nextSpec, []);
+
+      if (buildAfter) {
+        const steps = this.buildSteps(setupScript);
+        const primaryAbs = this.editSourceFile ? resolveSafeProjectPath(this.options.root, this.editSourceFile) : null;
+        const name = typeof nextSpec.name === "string" && nextSpec.name ? nextSpec.name : "Block";
+        const built =
+          appliedPlan.level === "listed" && primaryAbs
+            ? await offerBuild(name, primaryAbs, steps, appliedPlan.added)
+            : await buildProject(steps);
+        if (built) {
+          this.editor.library?.refresh();
+          await this.options.onBuilt?.(nextSpec, {
+            wrote: [...appliedCreated, ...appliedEdited],
+            added: appliedPlan.added,
+            left: appliedPlan.unmodified_notes,
+          });
+        }
+      }
+    } finally {
+      this.applying = false;
+    }
+  }
+
+  private async openPrimarySource(): Promise<void> {
+    if (this.editSourceFile && isUnderProjectRoot(this.options.root, this.editSourceFile)) {
+      await this.openProjectFile(this.editSourceFile, this.editSourceLine, 1);
+      return;
+    }
+    if (this.options.externalSource?.file && fs.existsSync(this.options.externalSource.file)) {
+      await this.openFile(this.options.externalSource.file, this.options.externalSource.line, 1);
+      return;
+    }
+    this.post({ type: "error", message: "No source file available for this item." });
   }
 
   private async refreshTypes(): Promise<void> {
@@ -510,6 +904,55 @@ export class SpecEditorManager implements vscode.Disposable {
     if (group === "params") return this.openNewType(root, { initialKind: "params", title: "New Parameters" });
     if (group === "hardware") return this.openNewType(root, { initialKind: "hardware", title: "New Hardware" });
     return this.openNewType(root, { initialKind: "type", title: "New Type" });
+  }
+
+  openEditTarget(
+    root: string,
+    target: string,
+    extra?: Partial<Omit<OpenSpecOptions, "root" | "mode" | "editTarget">>,
+  ): SpecEditorSession {
+    const key = `${root}::${target}`;
+    for (const s of this.openSessions) {
+      if (s.editKey === key) {
+        s.reveal();
+        return s;
+      }
+    }
+    const hash = target.indexOf("#");
+    const name = hash >= 0 ? target.slice(hash + 1) : path.basename(target);
+    return this.open({
+      root,
+      mode: "symbol",
+      editTarget: target,
+      title: extra?.title ?? `Edit ${name}`,
+      ...extra,
+    });
+  }
+
+  openReadOnlyManifest(
+    root: string,
+    block: ManifestBlock,
+    reason: string,
+    extra?: Partial<Omit<OpenSpecOptions, "root" | "mode" | "fallbackManifest" | "readOnlyReason">>,
+  ): SpecEditorSession {
+    return this.open({
+      root,
+      mode: "symbol",
+      fallbackManifest: block,
+      readOnlyReason: reason,
+      title: extra?.title ?? `${block.name} (Read-only)`,
+      ...extra,
+    });
+  }
+
+  openForLibraryEntry(item: LibraryEntry): SpecEditorSession | null {
+    if (!item.file || !isUnderProjectRoot(item.root, item.file)) {
+      void vscode.window.showWarningMessage(`Cannot open '${item.name}': no source file inside the project.`);
+      return null;
+    }
+    return this.openEditTarget(item.root, `${item.file}#${item.name}`, {
+      title: item.readable ? `Edit ${item.name}` : `${item.name} (Read-only)`,
+    });
   }
 
   dispose() {

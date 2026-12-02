@@ -4,6 +4,11 @@ import "./spec_editor.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  computeExplicitRenames,
+  stampOriginalNames,
+  syncHandlersOnPortRename,
+} from "../shared/spec_edit_model";
+import {
   cleanupSpecForSend,
   cloneJson,
   createdTypeRef,
@@ -24,8 +29,11 @@ import {
 } from "../shared/spec_model";
 import type { SpecHandlerItem, SpecSelection } from "../shared/spec_model";
 import type {
+  FileDiffPreviewMsg,
   FromSpecWebview,
   RobotHardwareCandidate,
+  SourcePos,
+  SpecApplyResult,
   SpecCheckResult,
   SpecEditorMode,
   SpecKind,
@@ -150,6 +158,35 @@ function defaultHandlerMethod(kind: string, specKind: string): string {
   return `on_${kind}`;
 }
 
+function selectionToPointer(sel: SpecSelection): string {
+  switch (sel.kind) {
+    case "block":
+      return "";
+    case "input":
+      return `/inputs/${sel.index}`;
+    case "output":
+      return `/outputs/${sel.index}`;
+    case "resource":
+      return `/resources/${sel.index}`;
+    case "call":
+      return `/calls/${sel.index}`;
+    case "serve":
+      return `/serves/${sel.index}`;
+    case "handler":
+      return `/handlers/${sel.index}`;
+    case "field":
+      return `/fields/${sel.index}`;
+    case "request":
+      return `/request/${sel.index}`;
+    case "response":
+      return `/response/${sel.index}`;
+    case "group":
+      return `/groups/${sel.index}`;
+    case "constant":
+      return `/constants/${sel.index}`;
+  }
+}
+
 function App() {
   const [mode, setMode] = useState<SpecEditorMode>("symbol");
   const [schema, setSchema] = useState<SpecSchema | null>(null);
@@ -161,6 +198,23 @@ function App() {
   const [robotHardware, setRobotHardware] = useState<RobotHardwareCandidate[]>([]);
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  // Edit mode & read-only fallback state (2b.5)
+  const [editMode, setEditMode] = useState(false);
+  const [editTarget, setEditTarget] = useState<string | null>(null);
+  const [sourceFile, setSourceFile] = useState<string | null>(null);
+  const [sourceLine, setSourceLine] = useState<number>(1);
+  const [whereMap, setWhereMap] = useState<Record<string, SourcePos>>({});
+  const [readOnly, setReadOnly] = useState(false);
+  const [readOnlyReason, setReadOnlyReason] = useState<string | null>(null);
+  const [fromManifest, setFromManifest] = useState(false);
+  const [externalChangeFile, setExternalChangeFile] = useState<string | null>(null);
+  const [applyPlan, setApplyPlan] = useState<SpecApplyResult | null>(null);
+  const [applyDiffs, setApplyDiffs] = useState<FileDiffPreviewMsg[]>([]);
+  const [applyPreviewError, setApplyPreviewError] = useState<string | null>(null);
+  const [applying, setApplying] = useState(false);
+  const [appliedInfo, setAppliedInfo] = useState<{ edited: string[]; created: string[]; plan: SpecApplyResult } | null>(null);
+  const [activeDiffFile, setActiveDiffFile] = useState<string>("");
 
   // Inline "New type…" sub-view pushed from a Symbol Editor pin (D3)
   const [subViewTarget, setSubViewTarget] = useState<SubViewTarget | null>(null);
@@ -175,17 +229,20 @@ function App() {
   const [paramsYamlCreated, setParamsYamlCreated] = useState<string | null>(null);
 
   const [selection, setSelection] = useState<SpecSelection>({ kind: "block" });
-  const [bottomTab, setBottomTab] = useState<"problems" | "preview" | "build">("preview");
+  const [bottomTab, setBottomTab] = useState<"problems" | "preview" | "diff" | "build">("preview");
   const [activePreviewFile, setActivePreviewFile] = useState<string>("");
   const [addHandlerKind, setAddHandlerKind] = useState<string>("eos");
 
   const seqRef = useRef(0);
   const latestAppliedSeq = useRef(-1);
+  const latestPreviewSeq = useRef(-1);
   const debounceRef = useRef<number | undefined>(undefined);
   const initializedRef = useRef(false);
   const schemaRef = useRef<SpecSchema | null>(null);
   const packageNameRef = useRef("");
   const subViewTargetRef = useRef<SubViewTarget | null>(null);
+  const editModeRef = useRef(false);
+  const readOnlyRef = useRef(false);
 
   useEffect(() => {
     schemaRef.current = schema;
@@ -196,18 +253,32 @@ function App() {
   useEffect(() => {
     subViewTargetRef.current = subViewTarget;
   }, [subViewTarget]);
+  useEffect(() => {
+    editModeRef.current = editMode;
+  }, [editMode]);
+  useEffect(() => {
+    readOnlyRef.current = readOnly;
+  }, [readOnly]);
 
-  const scheduleCheck = useCallback((nextSpec: Record<string, unknown>, currentSchema: SpecSchema | null) => {
-    if (!currentSchema) return;
-    if (debounceRef.current !== undefined) window.clearTimeout(debounceRef.current);
-    setChecking(true);
-    setActionError(null);
-    const seq = ++seqRef.current;
-    const cleaned = cleanupSpecForSend(nextSpec, currentSchema);
-    debounceRef.current = window.setTimeout(() => {
-      vscodeApi.postMessage({ type: "check", seq, spec: cleaned });
-    }, 90);
-  }, []);
+  const scheduleCheck = useCallback(
+    (nextSpec: Record<string, unknown>, currentSchema: SpecSchema | null, isSubView = false) => {
+      if (!currentSchema) return;
+      if (readOnlyRef.current && !isSubView) return;
+      if (debounceRef.current !== undefined) window.clearTimeout(debounceRef.current);
+      setChecking(true);
+      setActionError(null);
+      const seq = ++seqRef.current;
+      const cleaned = cleanupSpecForSend(nextSpec, currentSchema);
+      const renames = editModeRef.current && !isSubView ? computeExplicitRenames(nextSpec) : [];
+      debounceRef.current = window.setTimeout(() => {
+        vscodeApi.postMessage({ type: "check", seq, spec: cleaned, renames, subView: isSubView });
+        if (editModeRef.current && !isSubView) {
+          vscodeApi.postMessage({ type: "previewApply", seq, spec: cleaned, renames });
+        }
+      }, 90);
+    },
+    [],
+  );
 
   useEffect(() => {
     const probing = document.body.hasAttribute("data-probe");
@@ -222,25 +293,69 @@ function App() {
     }
     const onMessage = ({ data }: MessageEvent<ToSpecWebview>) => {
       if (data.type === "init") {
+        const isEdit = Boolean(data.editMode);
+        const isRo = Boolean(data.readOnly);
         setMode(data.mode);
         setSchema(data.schema);
-        setSpec(data.spec);
+        setSpec(isEdit && !isRo ? stampOriginalNames(data.spec) : data.spec);
         setTypes(data.types);
         setServices(data.services);
         setPackageName(data.packageName);
         setNewerMinor(data.newerMinor);
         setRobotHardware(data.robotHardware ?? []);
+        setEditMode(isEdit);
+        setEditTarget(data.editTarget ?? null);
+        setSourceFile(data.sourceFile ?? null);
+        setSourceLine(data.sourceLine ?? 1);
+        setWhereMap(data.where ?? {});
+        setReadOnly(isRo);
+        setReadOnlyReason(data.readOnlyReason ?? null);
+        setFromManifest(Boolean(data.fromManifest));
+        setExternalChangeFile(null);
+        setApplyPlan(null);
+        setApplyDiffs([]);
+        setApplyPreviewError(null);
+        setAppliedInfo(null);
         setFatalError(null);
         setSelection({ kind: "block" });
         setSubViewTarget(null);
         setSubViewSpec(null);
+        if (isEdit && !isRo) setBottomTab("diff");
         initializedRef.current = true;
+      } else if (data.type === "reloaded") {
+        setSpec(data.readOnly ? data.spec : stampOriginalNames(data.spec));
+        setWhereMap(data.where);
+        setReadOnly(data.readOnly);
+        setReadOnlyReason(data.readOnlyReason);
+        setFromManifest(Boolean(data.fromManifest));
+        setExternalChangeFile(null);
+        setApplyPlan(null);
+        setApplyDiffs([]);
+        setApplyPreviewError(null);
+        setAppliedInfo(null);
+      } else if (data.type === "externalChange") {
+        setExternalChangeFile(data.file);
       } else if (data.type === "checked") {
         if (data.seq < latestAppliedSeq.current) return;
         latestAppliedSeq.current = data.seq;
         setChecking(false);
         setCheckResult(data.result);
         setCheckError(data.error);
+      } else if (data.type === "applyPreview") {
+        if (data.seq < latestPreviewSeq.current) return;
+        latestPreviewSeq.current = data.seq;
+        setApplyPlan(data.plan);
+        setApplyDiffs(data.diffs);
+        setApplyPreviewError(data.error);
+      } else if (data.type === "applied") {
+        setApplying(false);
+        setActionError(null);
+        setExternalChangeFile(null);
+        setSpec(stampOriginalNames(data.spec));
+        setWhereMap(data.where);
+        setApplyPlan(null);
+        setApplyDiffs([]);
+        setAppliedInfo({ edited: data.edited, created: data.created, plan: data.plan });
       } else if (data.type === "types") {
         setTypes(data.types);
         setServices(data.services);
@@ -257,12 +372,12 @@ function App() {
             setSpec((prev) => {
               if (!prev) return prev;
               const updated = applySubViewRef(prev, target, ref);
-              scheduleCheck(updated, schemaRef.current);
+              scheduleCheck(updated, schemaRef.current, false);
               return updated;
             });
           } else {
             setSpec((prev) => {
-              if (prev) scheduleCheck(prev, schemaRef.current);
+              if (prev) scheduleCheck(prev, schemaRef.current, false);
               return prev;
             });
           }
@@ -274,6 +389,7 @@ function App() {
         setParamsYamlCreated(data.file);
       } else if (data.type === "error") {
         setCreating(false);
+        setApplying(false);
         setChecking(false);
         if (!initializedRef.current) setFatalError(data.message);
         else setActionError(data.message);
@@ -297,38 +413,43 @@ function App() {
   const activeSpec = inSubView ? subViewSpec : spec;
   const activeSelection = inSubView ? subViewSelection : selection;
   const setActiveSelection = inSubView ? setSubViewSelection : setSelection;
+  const isReadOnlyActive = readOnly && !inSubView;
 
   const updateActiveSpec = useCallback(
     (updater: (prev: Record<string, unknown>) => Record<string, unknown>) => {
+      if (readOnly && !inSubView) return;
       if (inSubView) {
         setSubViewSpec((prev) => {
           if (!prev) return prev;
           const next = updater(prev);
-          scheduleCheck(next, schema);
+          scheduleCheck(next, schema, true);
           return next;
         });
       } else {
+        setAppliedInfo(null);
+        if (editMode) vscodeApi.postMessage({ type: "dirtyState", dirty: true });
         setSpec((prev) => {
           if (!prev) return prev;
           const next = updater(prev);
-          scheduleCheck(next, schema);
+          scheduleCheck(next, schema, false);
           return next;
         });
       }
     },
-    [inSubView, schema, scheduleCheck],
+    [inSubView, readOnly, editMode, schema, scheduleCheck],
   );
 
   const openSubViewForPin = useCallback(
     (target: SubViewTarget, initialKind: SpecKind) => {
+      if (readOnly) return;
       const starter = defaultSpecForKind(initialKind, packageName);
       setSubViewTarget(target);
       setSubViewSpec(starter);
       setSubViewSelection({ kind: "block" });
       setActionError(null);
-      scheduleCheck(starter, schema);
+      scheduleCheck(starter, schema, true);
     },
-    [packageName, schema, scheduleCheck],
+    [packageName, readOnly, schema, scheduleCheck],
   );
 
   const cancelSubView = useCallback(() => {
@@ -336,15 +457,40 @@ function App() {
     setSubViewSpec(null);
     setSubViewSelection({ kind: "block" });
     setActionError(null);
-    if (spec) scheduleCheck(spec, schema);
+    if (spec) scheduleCheck(spec, schema, false);
   }, [spec, schema, scheduleCheck]);
 
-  const problems: SpecProblem[] = checkResult?.problems ?? [];
+  const problems: SpecProblem[] = useMemo(() => {
+    const base = checkResult?.problems ?? [];
+    if (!editMode || inSubView || !applyPlan?.problems.length) return base;
+    const seen = new Set(base.map((p) => `${p.severity}|${p.path}|${p.message}`));
+    const merged = [...base];
+    for (const p of applyPlan.problems) {
+      const k = `${p.severity}|${p.path}|${p.message}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        merged.push(p);
+      }
+    }
+    return merged;
+  }, [checkResult, applyPlan, editMode, inSubView]);
+
   const derived = checkResult?.derived ?? null;
   const checkedSpec = checkResult?.spec ?? null;
   const errors = useMemo(() => problems.filter((p) => p.severity === "error"), [problems]);
   const warnings = useMemo(() => problems.filter((p) => p.severity === "warning"), [problems]);
-  const hasErrors = errors.length > 0 || checkError !== null;
+  const effectiveLevel = !inSubView && editMode ? (applyPlan?.level ?? checkResult?.level ?? "auto") : "auto";
+  const effectiveTodos = useMemo(() => {
+    if (!editMode || inSubView) return [];
+    if (applyPlan && applyPlan.todo.length > 0) return applyPlan.todo;
+    return checkResult?.todo ?? [];
+  }, [editMode, inSubView, applyPlan, checkResult]);
+  const pendingRenames = useMemo(
+    () => (editMode && !inSubView && spec ? computeExplicitRenames(spec) : []),
+    [editMode, inSubView, spec],
+  );
+  const hasErrors = errors.length > 0 || checkError !== null || effectiveLevel === "refused";
+  const hasEditChanges = applyDiffs.length > 0 || (applyPlan ? applyPlan.edits.length + applyPlan.creates.length > 0 : false);
 
   const previewFiles = useMemo(() => Object.entries(derived?.files ?? {}), [derived]);
   useEffect(() => {
@@ -352,6 +498,11 @@ function App() {
       setActivePreviewFile(previewFiles[0][0]);
     }
   }, [previewFiles, activePreviewFile]);
+  useEffect(() => {
+    if (applyDiffs.length > 0 && !applyDiffs.some((d) => d.file === activeDiffFile)) {
+      setActiveDiffFile(applyDiffs[0].file);
+    }
+  }, [applyDiffs, activeDiffFile]);
 
   if (fatalError) {
     return (
@@ -415,8 +566,19 @@ function App() {
     updateActiveSpec((prev) => {
       const list = Array.isArray(prev[key]) ? cloneJson(prev[key] as Record<string, unknown>[]) : [];
       if (!list[index]) return prev;
+      const oldName = typeof list[index].name === "string" ? list[index].name : "";
       list[index] = mutator(list[index]);
-      return { ...prev, [key]: list };
+      const newName = typeof list[index].name === "string" ? list[index].name : "";
+      let next: Record<string, unknown> = { ...prev, [key]: list };
+      if (
+        oldName &&
+        newName &&
+        oldName !== newName &&
+        (key === "inputs" || key === "outputs" || key === "resources" || key === "calls" || key === "serves")
+      ) {
+        next = syncHandlersOnPortRename(next, oldName, newName);
+      }
+      return next;
     });
   };
 
@@ -572,12 +734,35 @@ function App() {
     vscodeApi.postMessage({ type: "create", spec: cleaned, buildAfter, subView: inSubView });
   };
 
+  const triggerApply = (buildAfter: boolean) => {
+    if (!editMode || isReadOnlyActive || hasErrors || checking || applying || !hasEditChanges) return;
+    setApplying(true);
+    setActionError(null);
+    const cleaned = cleanupSpecForSend(activeSpec, schema);
+    vscodeApi.postMessage({ type: "apply", spec: cleaned, renames: pendingRenames, buildAfter });
+  };
+
+  const selectedWherePos: SourcePos | null =
+    editMode && !inSubView && sourceFile ? (whereMap[selectionToPointer(activeSelection)] ?? whereMap[""] ?? null) : null;
+
+  const jumpToSourcePos = (pos: SourcePos) => {
+    if (!sourceFile) return;
+    vscodeApi.postMessage({ type: "openFile", file: sourceFile, line: pos.line, col: pos.col });
+  };
+
   const nameProblems = problemsAtPath(problems, "/name");
   const nameSev = highestSeverity(nameProblems);
   const sigEntries = Object.entries(derived?.signatures ?? {});
 
   return (
-    <div className="se-root" data-mode={activeMode} data-subview={inSubView ? "true" : "false"}>
+    <div
+      className="se-root"
+      data-mode={activeMode}
+      data-subview={inSubView ? "true" : "false"}
+      data-editmode={editMode && !inSubView ? "true" : "false"}
+      data-readonly={isReadOnlyActive ? "true" : "false"}
+      data-level={effectiveLevel}
+    >
       {inSubView && subViewTarget && (
         <div className="se-subview-bar" data-testid="subview-bar">
           <button
@@ -589,6 +774,101 @@ function App() {
             ← Back to {String(spec?.name ?? "Block")}
           </button>
           <span>New type for {subViewTarget.label}</span>
+        </div>
+      )}
+      {isReadOnlyActive && (
+        <div className="se-banner se-banner-warn" data-testid="readonly-banner">
+          <span>
+            <strong>Read-only{fromManifest ? " (from manifest)" : ""}:</strong>{" "}
+            {readOnlyReason || "This registration cannot be edited automatically."}
+          </span>
+          {sourceFile && (
+            <button
+              type="button"
+              className="se-btn se-btn-xs"
+              data-testid="btn-readonly-open-source"
+              onClick={() => vscodeApi.postMessage({ type: "openSource" })}
+            >
+              Open source
+            </button>
+          )}
+        </div>
+      )}
+      {!inSubView && editMode && externalChangeFile && (
+        <div className="se-banner se-banner-warn" data-testid="external-change-banner">
+          <span>{externalChangeFile} changed externally. Reload to pick up source edits?</span>
+          <div className="se-banner-actions">
+            <button
+              type="button"
+              className="se-btn se-btn-xs se-btn-primary"
+              data-testid="btn-reload-source"
+              onClick={() => vscodeApi.postMessage({ type: "reloadFromSource" })}
+            >
+              Reload from source
+            </button>
+            <button type="button" className="se-btn se-btn-xs" onClick={() => setExternalChangeFile(null)}>
+              Keep edits
+            </button>
+          </div>
+        </div>
+      )}
+      {!inSubView && editMode && !isReadOnlyActive && effectiveLevel === "refused" && (
+        <div className="se-banner se-banner-error" data-testid="level-refused-banner">
+          <span>
+            <strong>Edit refused (BE7 Level 3):</strong>{" "}
+            {errors.map((e) => e.message).join("; ") || "This structural change must be performed manually."}
+          </span>
+        </div>
+      )}
+      {!inSubView && editMode && !isReadOnlyActive && effectiveLevel === "listed" && effectiveTodos.length > 0 && (
+        <div className="se-banner se-banner-warn se-banner-stack" data-testid="level-listed-banner">
+          <div className="se-banner-head">
+            <strong>Manual follow-up required (BE7 Level 2 — existing method bodies are kept):</strong>
+          </div>
+          <div className="se-todo-list">
+            {effectiveTodos.map((t, i) => (
+              <div key={i} className="se-todo-item" data-testid={`todo-item-${i}`}>
+                <button
+                  type="button"
+                  className="se-link-btn"
+                  data-testid={`todo-jump-${i}`}
+                  onClick={() => vscodeApi.postMessage({ type: "openFile", file: t.file, line: Math.max(1, t.line), col: 1 })}
+                >
+                  {t.file}:{Math.max(1, t.line)}
+                </button>
+                <span>{t.message}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {!inSubView && appliedInfo && (
+        <div className="se-banner se-banner-success se-banner-stack" data-testid="applied-banner">
+          <div className="se-banner-head">
+            <span>
+              Applied changes ({appliedInfo.edited.length} edited
+              {appliedInfo.created.length > 0 ? `, ${appliedInfo.created.length} created` : ""}).
+            </span>
+            <button type="button" className="se-btn se-btn-xs" onClick={() => setAppliedInfo(null)}>
+              Dismiss
+            </button>
+          </div>
+          {appliedInfo.plan.todo.length > 0 && (
+            <div className="se-todo-list">
+              {appliedInfo.plan.todo.map((t, i) => (
+                <div key={i} className="se-todo-item" data-testid={`applied-todo-${i}`}>
+                  <button
+                    type="button"
+                    className="se-link-btn"
+                    onClick={() => vscodeApi.postMessage({ type: "openFile", file: t.file, line: Math.max(1, t.line), col: 1 })}
+                  >
+                    {t.file}:{Math.max(1, t.line)}
+                  </button>
+                  <span>{t.message}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
       {newerMinor && (
@@ -631,7 +911,7 @@ function App() {
 
       {/* ---- Top Bar ---- */}
       <div className="se-topbar">
-        <div className="se-top-group">
+        <div className={`se-top-group${isReadOnlyActive ? " se-readonly-body" : ""}`}>
           <span className="se-top-label">Kind</span>
           <SearchableSelect
             testId="kind-select"
@@ -671,6 +951,7 @@ function App() {
             className={`se-input se-input-mono ${nameSev === "error" ? "se-input-error" : nameSev === "warning" ? "se-input-warn" : ""}`}
             data-testid="name-input"
             value={name}
+            disabled={isReadOnlyActive}
             placeholder={activeMode === "symbol" ? "BlockName" : "TypeName"}
             onChange={(e) => updateActiveSpec((prev) => ({ ...prev, name: e.target.value }))}
           />
@@ -684,7 +965,7 @@ function App() {
                 type="button"
                 data-testid="form-function"
                 className={effectiveForm === "function" ? "active" : ""}
-                disabled={Boolean(forcedBy) || !kindApplies(schema, "form", kind)}
+                disabled={isReadOnlyActive || Boolean(forcedBy) || !kindApplies(schema, "form", kind)}
                 onClick={() =>
                   updateActiveSpec((prev) => {
                     const next: Record<string, unknown> = { ...prev };
@@ -700,7 +981,7 @@ function App() {
                 type="button"
                 data-testid="form-class"
                 className={effectiveForm === "class" ? "active" : ""}
-                disabled={!kindApplies(schema, "form", kind) && effectiveForm !== "class"}
+                disabled={isReadOnlyActive || (!kindApplies(schema, "form", kind) && effectiveForm !== "class")}
                 onClick={() => updateActiveSpec((prev) => ({ ...prev, form: "class" }))}
               >
                 class
@@ -722,10 +1003,26 @@ function App() {
 
         <div className="se-top-spacer" />
 
-        {derived?.writes && derived.writes.length > 0 && (
+        {!inSubView && editMode && editTarget ? (
+          <span className="se-target-path" data-testid="target-path" title={editTarget}>
+            {editTarget}
+          </span>
+        ) : derived?.writes && derived.writes.length > 0 ? (
           <span className="se-target-path" data-testid="target-path" title={derived.writes.join(", ")}>
             {derived.writes.join(", ")}
           </span>
+        ) : null}
+
+        {!inSubView && editMode && sourceFile && (
+          <button
+            type="button"
+            className="se-btn"
+            data-testid="btn-open-source"
+            title={`Open ${sourceFile}:${sourceLine}`}
+            onClick={() => vscodeApi.postMessage({ type: "openSource" })}
+          >
+            Open source
+          </button>
         )}
 
         {inSubView ? (
@@ -738,6 +1035,29 @@ function App() {
           >
             {creating ? "Creating…" : "Create & Use"}
           </button>
+        ) : editMode ? (
+          !isReadOnlyActive && (
+            <>
+              <button
+                type="button"
+                className="se-btn"
+                data-testid="btn-apply"
+                disabled={hasErrors || checking || applying || !hasEditChanges}
+                onClick={() => triggerApply(false)}
+              >
+                {applying ? "Applying…" : hasEditChanges ? `Apply (${applyDiffs.length})` : "No changes"}
+              </button>
+              <button
+                type="button"
+                className="se-btn se-btn-primary"
+                data-testid="btn-apply-build"
+                disabled={hasErrors || checking || applying || !hasEditChanges}
+                onClick={() => triggerApply(true)}
+              >
+                Apply &amp; Build
+              </button>
+            </>
+          )
         ) : (
           <>
             <button
@@ -765,7 +1085,7 @@ function App() {
       {/* ---- Main Workspace ---- */}
       <div className="se-main">
         <div className="se-left">
-          <div className="se-stage">
+          <div className={`se-stage${isReadOnlyActive ? " se-readonly-stage" : ""}`}>
             {activeMode === "type" ? (
               <TypeEditorStage
                 spec={activeSpec}
@@ -869,6 +1189,7 @@ function App() {
                                   <button
                                     type="button"
                                     className="se-btn se-btn-xs se-btn-ghost"
+                                    data-testid={`remove-input-${idx}`}
                                     title="Remove input"
                                     onClick={() => removeFromArray("inputs", idx)}
                                   >
@@ -958,6 +1279,7 @@ function App() {
                                   <button
                                     type="button"
                                     className="se-btn se-btn-xs se-btn-ghost"
+                                    data-testid={`remove-output-${idx}`}
                                     title="Remove output"
                                     onClick={() => removeFromArray("outputs", idx)}
                                   >
@@ -1277,6 +1599,19 @@ function App() {
                   {errors.length}E / {warnings.length}W
                 </span>
               </button>
+              {editMode && !inSubView && !isReadOnlyActive && (
+                <button
+                  type="button"
+                  className={`se-tab ${bottomTab === "diff" ? "active" : ""}`}
+                  data-testid="tab-diff"
+                  onClick={() => setBottomTab("diff")}
+                >
+                  <span>Diff</span>
+                  <span className="se-pill" data-testid="diff-count">
+                    {applyDiffs.length}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 className={`se-tab ${bottomTab === "preview" ? "active" : ""}`}
@@ -1315,6 +1650,65 @@ function App() {
                         <span>{p.message}</span>
                       </div>
                     ))
+                  )}
+                </div>
+              )}
+
+              {bottomTab === "diff" && editMode && !inSubView && !isReadOnlyActive && (
+                <div data-testid="diff-pane">
+                  {pendingRenames.length > 0 && (
+                    <div className="se-rename-strip" data-testid="rename-strip">
+                      <span className="se-field-label">Explicit renames:</span>
+                      {pendingRenames.map((rn) => (
+                        <span key={`${rn.from}->${rn.to}`} className="se-pill">
+                          {rn.from} → {rn.to}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {applyPreviewError ? (
+                    <div className="se-muted">{applyPreviewError}</div>
+                  ) : applyDiffs.length === 0 ? (
+                    <div className="se-muted">
+                      {effectiveLevel === "refused"
+                        ? "Edit refused (BE7 Level 3): no files will be modified."
+                        : hasErrors
+                          ? "Fix errors above to preview cross-file diff."
+                          : "No pending edits (byte-identical to source)."}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="se-preview-tabs">
+                        {applyDiffs.map((d) => (
+                          <button
+                            key={d.file}
+                            type="button"
+                            className={`se-btn se-btn-xs ${activeDiffFile === d.file ? "se-btn-primary" : ""}`}
+                            data-testid={`diff-file-tab-${d.file}`}
+                            onClick={() => setActiveDiffFile(d.file)}
+                          >
+                            {d.file} {d.kind === "create" ? "(new)" : `(+${d.added} -${d.removed})`}
+                          </button>
+                        ))}
+                      </div>
+                      <pre className="se-code se-diff-code" data-testid="diff-code">
+                        {(applyDiffs.find((d) => d.file === activeDiffFile) ?? applyDiffs[0])?.lines.map((ln, idx) => (
+                          <div key={idx} className={`se-diff-line se-diff-${ln.kind}`}>
+                            {ln.kind === "add" ? `+ ${ln.text}` : ln.kind === "del" ? `- ${ln.text}` : ln.kind === "hunk" ? ln.text : `  ${ln.text}`}
+                          </div>
+                        ))}
+                      </pre>
+                    </>
+                  )}
+                  {applyPlan && applyPlan.unmodified_notes.length > 0 && (
+                    <div className="se-notes-box" data-testid="unmodified-notes">
+                      <span className="se-field-label">Not modified automatically:</span>
+                      {applyPlan.unmodified_notes.map((n, i) => (
+                        <div key={i} className="se-muted">
+                          • {n}
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
               )}
@@ -1393,6 +1787,9 @@ function App() {
             effectiveHandlers={effectiveHandlers}
             checkedSpec={checkedSpec}
             inSubView={inSubView}
+            readOnly={isReadOnlyActive}
+            wherePos={selectedWherePos}
+            onJumpToSource={jumpToSourcePos}
             onSelect={setActiveSelection}
             onUpdateSpec={updateActiveSpec}
             onUpdateArrayItem={updateArrayItem}
