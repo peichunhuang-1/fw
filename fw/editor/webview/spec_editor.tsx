@@ -818,9 +818,27 @@ function App() {
         <>
           <div className="se-props-head">
             <span>Field: {String(item.name ?? "")}</span>
-            <button type="button" className="se-btn se-btn-xs" onClick={() => setActiveSelection({ kind: "block" })}>
-              {kind}
-            </button>
+            <div className="se-banner-actions">
+              <button
+                type="button"
+                className="se-btn se-btn-xs"
+                data-testid="prop-field-remove"
+                onClick={() => {
+                  const idx = activeSelection.index;
+                  updateActiveSpec((prev) => {
+                    const cur = Array.isArray(prev[listKey]) ? cloneJson(prev[listKey] as unknown[]) : [];
+                    cur.splice(idx, 1);
+                    return { ...prev, [listKey]: cur };
+                  });
+                  setActiveSelection({ kind: "block" });
+                }}
+              >
+                Remove
+              </button>
+              <button type="button" className="se-btn se-btn-xs" onClick={() => setActiveSelection({ kind: "block" })}>
+                {kind}
+              </button>
+            </div>
           </div>
           <div className="se-props-body">
             {visibleFields.map((f) => (

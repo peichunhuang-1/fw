@@ -515,29 +515,33 @@ export function FieldTypeEditor({
         ? "float64, float64[3], string, bool"
         : "float64, float64[3], pkg/Type[]";
 
+  const allowCppToggle = !isMsg && !isParams && !isHardware;
+
   if (!isMsg && spellingMode) {
+    const hasId = Boolean(objVal?.id);
     return (
       <div className="se-field">
         <div className="se-field-row">
           <input
             type="text"
             className="se-input se-input-mono"
-            data-testid={testId ? `${testId}-id` : undefined}
-            placeholder="type ID (optional, e.g. my_pkg/Pose)"
-            value={objVal?.id ?? ""}
+            data-testid={testId ? `${testId}-cpp` : undefined}
+            placeholder="C++ spelling (e.g. Eigen::Vector3d)"
+            value={objVal?.cpp ?? ""}
             onChange={(e) => {
-              const id = e.target.value.trim();
-              const cpp = objVal?.cpp ?? "";
+              const cpp = e.target.value;
+              const id = objVal?.id ?? "";
               const next: Record<string, string> = {};
               if (id) next.id = id;
               if (cpp) next.cpp = cpp;
-              onChange(Object.keys(next).length > 0 ? next : "float64");
+              onChange(Object.keys(next).length > 0 ? next : { cpp: "" });
             }}
           />
           <button
             type="button"
             className="se-btn se-btn-xs se-btn-primary"
             title="Switch back to FieldType string"
+            data-testid={testId ? `${testId}-cpp-toggle` : undefined}
             onClick={() => {
               setSpellingMode(false);
               onChange(objVal?.id || "float64");
@@ -546,21 +550,26 @@ export function FieldTypeEditor({
             {"{cpp}"}
           </button>
         </div>
-        <input
-          type="text"
-          className="se-input se-input-mono"
-          data-testid={testId ? `${testId}-cpp` : undefined}
-          placeholder="C++ spelling (e.g. Eigen::Vector3d)"
-          value={objVal?.cpp ?? ""}
-          onChange={(e) => {
-            const cpp = e.target.value;
-            const id = objVal?.id ?? "";
-            const next: Record<string, string> = {};
-            if (id) next.id = id;
-            if (cpp) next.cpp = cpp;
-            onChange(Object.keys(next).length > 0 ? next : "float64");
-          }}
-        />
+        {hasId && (
+          <div className="se-field-row">
+            <span className="se-muted">id:</span>
+            <input
+              type="text"
+              className="se-input se-input-mono"
+              data-testid={testId ? `${testId}-id` : undefined}
+              placeholder="FieldType id (e.g. float64)"
+              value={objVal?.id ?? ""}
+              onChange={(e) => {
+                const id = e.target.value.trim();
+                const cpp = objVal?.cpp ?? "";
+                const next: Record<string, string> = {};
+                if (id) next.id = id;
+                if (cpp) next.cpp = cpp;
+                onChange(Object.keys(next).length > 0 ? next : "float64");
+              }}
+            />
+          </div>
+        )}
         <span className="se-pill se-pill-cpp">C++ spelling — checked at build time (BE12)</span>
       </div>
     );
@@ -578,7 +587,7 @@ export function FieldTypeEditor({
           onChange={(e) => onChange(e.target.value)}
         />
         <select
-          className="se-select"
+          className="se-select se-field-type-pick"
           aria-label="Quick field type"
           value=""
           onChange={(e) => {
@@ -612,15 +621,15 @@ export function FieldTypeEditor({
             </optgroup>
           )}
         </select>
-        {!isMsg && (
+        {allowCppToggle && (
           <button
             type="button"
             className="se-btn se-btn-xs"
-            title="Use {id, cpp} explicit C++ spelling (fw_spec 1.2)"
+            title="Use {cpp} raw C++ type spelling (fw_spec 1.2)"
             data-testid={testId ? `${testId}-cpp-toggle` : undefined}
             onClick={() => {
               setSpellingMode(true);
-              onChange(isParams || isHardware ? { id: strVal || "float64", cpp: "" } : { cpp: strVal || "double" });
+              onChange({ cpp: strVal || "double" });
             }}
           >
             {"{cpp}"}

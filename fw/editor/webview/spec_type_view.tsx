@@ -220,6 +220,8 @@ function FieldTable({
                       <button
                         type="button"
                         className="se-btn se-btn-xs se-btn-ghost"
+                        title="Remove field"
+                        data-testid={`remove-${listKey}-${idx}`}
                         onClick={() => removeRow(idx)}
                       >
                         ×

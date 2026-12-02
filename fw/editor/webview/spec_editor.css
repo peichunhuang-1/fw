@@ -766,6 +766,15 @@ html, body, #root {
   text-align: left;
   vertical-align: middle;
 }
+.se-table .se-input {
+  width: 100%;
+  min-width: 72px;
+}
+.se-field-type-pick {
+  flex: 0 0 auto !important;
+  width: 68px;
+  max-width: 68px;
+}
 .se-table th {
   font-size: 11px;
   font-weight: 600;
@@ -779,6 +788,12 @@ html, body, #root {
   white-space: nowrap;
   width: 1%;
   text-align: right !important;
+  position: sticky;
+  right: 0;
+  background: var(--vscode-editorWidget-background);
+}
+.se-table th.se-table-act {
+  background: var(--vscode-editor-background);
 }
 .se-type-opts-grid {
   padding: 10px 12px;
