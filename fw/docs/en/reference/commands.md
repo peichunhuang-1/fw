@@ -5,6 +5,15 @@
 ```text
 fw new <name> [--path <dir>]                    creates a project
 fw docs [--path]                                the documentation folder of this fw version
+fw docs generate [--root <project>] [--out <dir>] [--format md|html|json|all]
+                                                generates ROS Message Wiki docs (Markdown / HTML / JSON) via Doxygen
+fw docs list [--types] [--blocks] [--subgraphs] [--trees] [--package <pkg>] [--root <project>] [--json]
+                                                lists documented types/blocks across project, installed packages, and built-in fw
+fw docs show <id-or-name> [--expand] [--root <project>] [--json]
+                                                shows a type's ROS Message Wiki card (--expand unfolds nested structs)
+fw doctor [--root <project>] [--json]           checks ROS 2, AMENT_PREFIX_PATH, doxygen, docs, and fw packages
+fw completion bash|zsh                          prints a shell completion script
+fw help [<command>]                             prints command help (or --help / -h on any command; fw --version)
 fw skill [--update]                             the Claude Code skill of this fw version; --update writes it to the project
 fw robots root [<host folder> | --json]         the robots root, at /robots in the dev container; without a folder, the one set
 fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condition
@@ -68,7 +77,9 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 
 `fw spec show` reads each registration in a file as a spec, with the line and column of each of its parts. One it cannot read says why: a macro of the project's own, an `#if` around it, or something a spec has no place for. `fw spec list` lists every registration and struct of the project: its kind, name, file and line, whether a block is built, and whether show reads it. Both only read; `--stdin-files` reads `{"files": {<path>: <text>}}` on stdin, the editor's unsaved text.
 
-`fw docs` prints the folder of the documentation installed with this fw version (`share/fw/docs`; `en/` holds the English pages). The environment variable `FW_DOCS_DIR` overrides it. The Claude Code skill that `fw new` writes (`.claude/skills/fw/SKILL.md`) reads the documentation from there, so it always matches the framework the project builds against.
+`fw docs` (or `fw docs --path`) prints the folder of the documentation installed with this fw version (`share/fw/docs`; `en/` holds the English pages). The environment variable `FW_DOCS_DIR` overrides it. The Claude Code skill that `fw new` writes (`.claude/skills/fw/SKILL.md`) reads the documentation from there, so it always matches the framework the project builds against. `fw docs generate` combines Doxygen XML with `FW_REGISTER_TYPE`, `FW_PARAMS`, `FW_HARDWARE`, `FW_ENUM`, and the built manifest (when present) to generate ROS Message Wiki Markdown, offline searchable HTML, and `docs_index.json` from `types/` and `params/` (default output: `.fw/docs`). `fw docs list` and `fw docs show <id-or-name> [--expand]` query the current project, installed packages' `share/<pkg>/docs/docs_index.json` along `AMENT_PREFIX_PATH`, and built-in `fw` API docs (`share/fw/docs/api/`), with `--json` for AI agents and tools.
+
+`fw doctor [--json]` checks `ROS_DISTRO`, `AMENT_PREFIX_PATH` order, `doxygen` availability, documentation paths, and discovered `fw` packages. `fw completion bash|zsh` prints a shell completion script (`/opt/fw/setup.bash` loads bash completion automatically in interactive shells). Every command accepts `--help` / `-h` and `fw help <command>` (exit code 0).
 
 `fw skill` prints the skill of this fw version; `fw skill --update` writes it to the project's `.claude/skills/fw/SKILL.md`, replacing the version an older fw wrote, and changes nothing when the content is the same. Run it once after upgrading fw. The file is managed by fw, and `--update` overwrites manual changes; put the project's own instructions for Claude Code in `CLAUDE.md`.
 

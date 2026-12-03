@@ -5,6 +5,15 @@
 ```text
 fw new <name> [--path <dir>]                    建立專案
 fw docs [--path]                                這個 fw 版本的文件資料夾
+fw docs generate [--root <project>] [--out <dir>] [--format md|html|json|all]
+                                                以 Doxygen 產生專案型別／參數的 ROS Message Wiki（Markdown / HTML / JSON）
+fw docs list [--types] [--blocks] [--subgraphs] [--trees] [--package <pkg>] [--root <project>] [--json]
+                                                列出本專案、已安裝套件與官方內建型別文件索引
+fw docs show <id-or-name> [--expand] [--root <project>] [--json]
+                                                查看型別 Wiki 卡片（--expand 遞迴展開巢狀型別）
+fw doctor [--root <project>] [--json]           檢查 ROS 2、AMENT_PREFIX_PATH、doxygen 與已發現的 fw 套件
+fw completion bash|zsh                          輸出 shell 自動補全腳本
+fw help [<command>]                             顯示指令說明（任何指令支援 --help / -h；版本用 --version）
 fw skill [--update]                             這個 fw 版本的 Claude Code skill；--update 寫入專案
 fw robots root [<host folder> | --json]         robot 根目錄，在 dev container 裡掛在 /robots；不給資料夾時顯示目前的設定
 fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condition
@@ -68,7 +77,9 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 
 `fw spec show` 把檔案裡的每個註冊讀成 spec，並附上每個部分在檔案中的行與欄。讀不懂的會說明原因：專案自己的巨集、被 `#if` 包住，或是 spec 沒有地方放的寫法。`fw spec list` 列出專案的每個註冊與 struct：種類、名稱、檔案與行，block 是否已建置，以及 show 讀不讀得懂。兩者都只讀不寫；`--stdin-files` 從 stdin 讀 `{"files": {<路徑>: <內容>}}`，也就是編輯器還沒存檔的內容。
 
-`fw docs` 印出隨這個 fw 版本安裝的文件資料夾（`share/fw/docs`；英文版在 `en/`），環境變數 `FW_DOCS_DIR` 可以覆寫。`fw new` 產生的 Claude Code skill（`.claude/skills/fw/SKILL.md`）從這裡讀取文件，因此內容永遠與專案建置所用的框架版本一致。
+`fw docs`（或 `fw docs --path`）印出隨這個 fw 版本安裝的文件資料夾（`share/fw/docs`；英文版在 `en/`），環境變數 `FW_DOCS_DIR` 可以覆寫。`fw new` 產生的 Claude Code skill（`.claude/skills/fw/SKILL.md`）從這裡讀取文件，因此內容永遠與專案建置所用的框架版本一致。`fw docs generate` 以 Doxygen XML 融合 `FW_REGISTER_TYPE`、`FW_PARAMS`、`FW_HARDWARE`、`FW_ENUM` 與已建置的 manifest，將專案 `types/` 與 `params/` 產生為 ROS Message Wiki 風格的 Markdown、離線可搜尋 HTML 與 `docs_index.json`（預設輸出於 `.fw/docs`）。`fw docs list` 與 `fw docs show <id-or-name> [--expand]` 依序搜尋本專案、`AMENT_PREFIX_PATH` 下各套件的 `share/<pkg>/docs/docs_index.json` 與官方內建型別文件（`share/fw/docs/api/`），並支援 `--json` 供 AI Agent 與工具查詢。
+
+`fw doctor [--json]` 一鍵檢查 `ROS_DISTRO`、`AMENT_PREFIX_PATH` 順序、`doxygen` 是否可用、文件路徑與 `fw` 套件索引。`fw completion bash|zsh` 輸出自動補全腳本（`/opt/fw/setup.bash` 於互動式 bash 會自動載入）。所有指令皆支援 `--help` / `-h` 與 `fw help <command>`（結束碼 0）。
 
 `fw skill` 印出這個 fw 版本的 skill；`fw skill --update` 將它寫入專案的 `.claude/skills/fw/SKILL.md`，取代較舊的 fw 所寫入的版本，內容相同時不作變更。升級 fw 後執行一次即可。這個檔案由 fw 管理，`--update` 會覆寫手動的修改；專案自己要給 Claude Code 的說明請寫在 `CLAUDE.md`。
 

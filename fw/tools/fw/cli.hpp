@@ -278,7 +278,14 @@ int data(int argc, char** argv);
 int params(int argc, char** argv);
 
 // docs.cpp
+std::optional<fs::path> user_docs_dir();
+std::optional<fs::path> builtin_api_docs_dir();
 int docs(int argc, char** argv);
+
+// doctor.cpp
+int doctor(int argc, char** argv);
+int completion(int argc, char** argv);
+int print_command_help(const std::string& cmd);
 
 // robots.cpp
 int robots(int argc, char** argv);

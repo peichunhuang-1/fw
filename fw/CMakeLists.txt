@@ -94,6 +94,47 @@ target_include_directories(fw_bt_xml PRIVATE ${FW_TINYXML2_INCLUDE_DIR})
 target_link_libraries(fw_bt_xml PUBLIC fw_graph PRIVATE ${FW_YAML_TARGET} ${FW_TINYXML2_LIBRARY})
 target_compile_options(fw_bt_xml PRIVATE ${FW_WARNING_FLAGS})
 
+# Stage 1: standalone Doxygen XML + registration doc engine and host generator (zero circular dependency with fw CLI).
+find_program(FW_DOXYGEN_EXECUTABLE doxygen)
+if(NOT FW_DOXYGEN_EXECUTABLE)
+  message(FATAL_ERROR "fw needs doxygen (type documentation and builtin_types.inc generation): apt install doxygen, or brew install doxygen")
+endif()
+add_library(fw_doc_engine STATIC src/doc_engine.cpp)
+target_include_directories(fw_doc_engine PRIVATE ${FW_TINYXML2_INCLUDE_DIR})
+target_link_libraries(fw_doc_engine PRIVATE ${FW_TINYXML2_LIBRARY})
+target_compile_options(fw_doc_engine PRIVATE ${FW_WARNING_FLAGS})
+target_compile_definitions(fw_doc_engine PRIVATE FW_DOXYGEN_EXECUTABLE="${FW_DOXYGEN_EXECUTABLE}")
+
+add_executable(fw_docgen tools/fw_docgen.cpp)
+target_link_libraries(fw_docgen PRIVATE fw_doc_engine)
+target_compile_options(fw_docgen PRIVATE ${FW_WARNING_FLAGS})
+
+file(GLOB FW_BUILTIN_MSG_HEADERS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/fw/ros/msgs/*.hpp")
+set(FW_BUILTIN_DOC_HEADERS
+  ${FW_BUILTIN_MSG_HEADERS}
+  ${CMAKE_CURRENT_SOURCE_DIR}/include/fw/bt_msgs.hpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/include/fw/bt.hpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/include/fw/time.hpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/include/fw/file.hpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/include/fw/write_file.hpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/include/fw/ros/tf.hpp
+)
+set(FW_BUILTIN_TYPES_INC "${CMAKE_CURRENT_BINARY_DIR}/fw_generated/builtin_types.inc")
+set(FW_GENERATED_API_DOCS_DIR "${CMAKE_CURRENT_BINARY_DIR}/fw_generated/api_docs")
+add_custom_command(
+  OUTPUT "${FW_GENERATED_API_DOCS_DIR}/docs_index.json"
+  BYPRODUCTS "${FW_BUILTIN_TYPES_INC}"
+  COMMAND fw_docgen --builtin
+          --include-dir "${CMAKE_CURRENT_SOURCE_DIR}/include"
+          --out-inc "${FW_BUILTIN_TYPES_INC}"
+          --out-docs "${FW_GENERATED_API_DOCS_DIR}"
+          --fw-version "${PROJECT_VERSION}"
+  DEPENDS fw_docgen ${FW_BUILTIN_DOC_HEADERS}
+  COMMENT "Generating builtin_types.inc and fw API documentation via Doxygen"
+  VERBATIM
+)
+add_custom_target(fw_builtin_docs DEPENDS "${FW_GENERATED_API_DOCS_DIR}/docs_index.json")
+
 # Recordings (§6 M9 S1b-1): fw rec and fw bt trace read mcap files; with ROS 2 through mcap_vendor, without it
 # through the same upstream version in third_party/mcap (zstd and lz4 from the system)
 find_package(mcap_vendor QUIET)
@@ -139,13 +180,16 @@ add_executable(fw
   tools/fw/data.cpp
   tools/fw/params.cpp
   tools/fw/docs.cpp
+  tools/fw/doctor.cpp
   tools/fw/robots.cpp
   tools/fw/sim_world.cpp
 )
 add_executable(fw::fw ALIAS fw)
-target_link_libraries(fw PRIVATE fw_graph fw_bt_xml fw_rec ${FW_YAML_TARGET})
+add_dependencies(fw fw_builtin_docs)
+target_link_libraries(fw PRIVATE fw_graph fw_bt_xml fw_rec fw_doc_engine ${FW_YAML_TARGET})
 target_compile_definitions(fw PRIVATE FW_VERSION="${PROJECT_VERSION}")  # the base image fw new names (§4.9)
 target_compile_definitions(fw PRIVATE FW_DOCS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/docs")  # fw docs from a build tree
+target_compile_definitions(fw PRIVATE FW_GENERATED_DOCS_DIR="${FW_GENERATED_API_DOCS_DIR}")   # generated API docs in build tree
 # The files fw writes as they are (tools/templates/): each a C++ string, fw_generated/<name>.inc (a change reconfigures)
 function(fw_embed file name)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${file})
@@ -297,6 +341,7 @@ endif()
 # The user documentation, matching this build (fw docs --path; the skill fw new writes reads it). tours/ is the
 # maintainers' UI scripts, not documentation.
 install(DIRECTORY docs/ DESTINATION share/fw/docs PATTERN tours EXCLUDE)
+install(DIRECTORY ${FW_GENERATED_API_DOCS_DIR}/ DESTINATION share/fw/docs/api)
 install(FILES docker/setup.bash DESTINATION .)
 install(FILES docker/setup.bash DESTINATION . RENAME local_setup.bash)  # colcon looks for local_setup.* in each AMENT_PREFIX_PATH entry
 
@@ -467,6 +512,11 @@ if(BUILD_TESTING)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_new.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_new_scratch ${PROJECT_VERSION})
   set_tests_properties(fw_new PROPERTIES TIMEOUT 60)
+  add_test(NAME fw_docs
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_docs.py $<TARGET_FILE:fw>
+            $<TARGET_FILE:fw_docgen> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_docs_scratch
+            ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(fw_docs PROPERTIES TIMEOUT 120)
   add_test(NAME fw_scaffold
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_scaffold.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_scaffold_scratch ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)

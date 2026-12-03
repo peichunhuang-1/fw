@@ -21,6 +21,12 @@ int usage() {
                  "                    the graph may run in it; starts nothing)\n"
                  "       fw new <name> [--path <dir>]\n"
                  "       fw docs [--path]                         (the documentation of this fw version)\n"
+                 "       fw docs generate [--root <project>] [--out <dir>] [--format md|html|json|all]\n"
+                 "       fw docs list [--types] [--blocks] [--subgraphs] [--trees] [--package <pkg>] [--root <project>] [--json]\n"
+                 "       fw docs show <id-or-name> [--expand] [--root <project>] [--json]\n"
+                 "       fw doctor [--root <project>] [--json]    (check ROS 2, doxygen, docs, and fw packages)\n"
+                 "       fw completion bash|zsh                   (shell completion script)\n"
+                 "       fw help [<command>]                      (or --help / -h on any command; fw --version)\n"
                  "       fw robots root [<host folder> | --json] [--root <project>]   (the robot repositories, at %s in the dev container)\n"
                  "       fw skill [--update [--root <project>]]   (the Claude Code skill; --update writes it to the project)\n"
                  "       fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condition\n"
@@ -59,14 +65,36 @@ int main(int argc, char** argv) {
     fw::ros::register_fs_writers();  // out://, state:// (§4.8)
 #endif
     if (argc < 2) return usage();
+    if (std::strcmp(argv[1], "--help") == 0 || std::strcmp(argv[1], "-h") == 0) return print_command_help("");
+    if (std::strcmp(argv[1], "--version") == 0) {
+        std::printf("fw %s\n", FW_VERSION);
+        return 0;
+    }
+    if (std::strcmp(argv[1], "help") == 0) return print_command_help(argc >= 3 ? argv[2] : "");
+    // Subcommand --help / -h returns exit 0 for every command
+    if (argc >= 3 && (std::strcmp(argv[2], "--help") == 0 || std::strcmp(argv[2], "-h") == 0))
+        return print_command_help(argv[1]);
     if (std::strcmp(argv[1], "manifest") == 0) return argc == 2 ? merged() : manifest(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "check") == 0) return check(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "launch") == 0) return launch(argc - 2, argv + 2);
 #ifdef FW_WITH_ROS_WRITERS
-    if (std::strcmp(argv[1], "sim") == 0 && argc >= 3 && std::strcmp(argv[2], "world") == 0) return sim_world(argc - 3, argv + 3);
+    if (std::strcmp(argv[1], "sim") == 0 && argc >= 3 && std::strcmp(argv[2], "world") == 0)
+        return sim_world(argc - 3, argv + 3);
 #endif
     if (std::strcmp(argv[1], "new") == 0) return new_project(argc - 2, argv + 2);
-    if (std::strcmp(argv[1], "docs") == 0) return docs(argc - 2, argv + 2);
+    if (std::strcmp(argv[1], "docs") == 0) {
+        for (int i = 2; i < argc; ++i)
+            if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0)
+                return print_command_help("docs");
+        return docs(argc - 2, argv + 2);
+    }
+    if (std::strcmp(argv[1], "doctor") == 0) {
+        for (int i = 2; i < argc; ++i)
+            if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0)
+                return print_command_help("doctor");
+        return doctor(argc - 2, argv + 2);
+    }
+    if (std::strcmp(argv[1], "completion") == 0) return completion(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "skill") == 0) return skill(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "robots") == 0) return robots(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "scaffold") == 0) return scaffold(argc - 2, argv + 2);

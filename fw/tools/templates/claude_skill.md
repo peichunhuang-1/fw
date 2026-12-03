@@ -9,7 +9,12 @@ This project is an fw project: one ament_cmake package whose blocks are compiled
 together by graph files. The full documentation of this fw version is installed with the framework:
 
 ```bash
-fw docs --path        # prints the folder; English pages are under en/
+fw --help             # list all commands (pass --help to any subcommand)
+fw doctor --json      # verify ROS_DISTRO, AMENT_PREFIX_PATH, doxygen, and fw packages
+fw docs --path        # prints the user docs folder; English pages are under en/
+fw docs list --json   # list all documented built-in, installed, and project types
+fw docs show <type> --expand --json  # inspect any type's fields, wire .msg, header, and units
+fw docs generate      # generate ROS Message Wiki (MD/HTML/JSON) for this project's types/ and params/
 ```
 
 Read `<that folder>/en/README.md` first; it indexes every page and has a "Where to look" table by task. Open only the

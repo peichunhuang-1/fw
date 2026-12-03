@@ -21,5 +21,8 @@ _fw_prepend CMAKE_PREFIX_PATH "$_fw_prefix"
 if [ -d "$_fw_prefix/local/lib/python3.10/dist-packages" ]; then
     _fw_prepend PYTHONPATH "$_fw_prefix/local/lib/python3.10/dist-packages"
 fi
+if [ -n "${BASH_VERSION:-}" ] && [[ $- == *i* ]] && [ -x "$_fw_prefix/bin/fw" ]; then
+    eval "$("$_fw_prefix/bin/fw" completion bash 2>/dev/null)" || true
+fi
 unset -f _fw_prepend
 unset _fw_prefix

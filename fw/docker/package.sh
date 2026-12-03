@@ -49,7 +49,7 @@ Package: fw-humble
 Version: $VERSION
 Architecture: $ARCH
 Maintainer: fw maintainers <noreply@example.com>
-Depends: ros-humble-ros-base, ${DEVDEPS:+${DEVDEPS}, }${ROSDEPS:+${ROSDEPS}, }${SHLIBS}
+Depends: ros-humble-ros-base, doxygen, ${DEVDEPS:+${DEVDEPS}, }${ROSDEPS:+${ROSDEPS}, }${SHLIBS}
 Section: devel
 Priority: optional
 Description: fw robot framework for ROS 2 Humble
