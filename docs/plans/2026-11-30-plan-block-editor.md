@@ -1,6 +1,6 @@
 # Block 編輯器：取代 New block 的問答
 
-> 狀態：第一階段（1.1–1.9）已於 2026-12-01 完成；2026-12-01 補入 2a、2b 完整實作計畫，使用者逐點同意 D1–D5，進入 2a 實作。決定見 §1，使用者已逐點同意，包含一次矛盾檢查後的修正。
+> 狀態：第一階段（1.1–1.9）、2a.1–2a.5、2b.1–2b.6 與第三階段總驗證皆已於 2026-12-03 完成（`2a.6` 教學文件與截圖重做依使用者決定保留給使用者自行重寫）。決定見 §1，使用者已逐點同意，包含一次矛盾檢查後的修正。
 >
 > 本計畫照 device 計畫的慣例：
 > - 設計規則（§2）在實作期間以本計畫為準；
@@ -1156,3 +1156,32 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
     - `pruneHandlersOnPortRemove` 故意改壞 mutation 測試立即被 `unit_spec.js` 抓到；`spec_workspace_edit.ts` 存檔順序競態亦已由 2b.6 e2e 實測驗證。
     - `fw/docker/test_all.sh` 全數通過：`-Werror` 建置乾淨，ctest **186/186**（含 `commands_doc`、`spec_doc`、`fw_spec_apply`、`fw_spec_rename`），editor typecheck 0 錯誤＋unit **187/187**，viewer typecheck 0 錯誤＋unit **29/29**。
     - `fw/docker/test_editor.sh --all` 全數通過：editor `--e2e` **17/17**（1m，含 2b.6 12s）、viewer `--e2e --vsix` **1/1**（4s）、viewer suite **8/8**（5s）、editor suite **104/104**（3m），0 CSP 違規。
+
+- 2026-12-03，第三階段總驗證完成（2a.6 依使用者決定留待使用者自行重寫教學）：
+  - **全套自動化測試與模擬煙霧測試**：
+    - `fw/docker/test_all.sh`：`-Werror` 編譯乾淨，CTest **186/186** 通過（含 `fw_spec`、`fw_spec_show`、`fw_spec_complete`、`fw_spec_build`、`fw_spec_diff`、`fw_spec_apply`、`fw_spec_rename`、`commands_doc`、`spec_doc`），editor typecheck 0 錯誤＋unit **187/187**，viewer typecheck 0 錯誤＋unit **29/29**。
+    - `fw/docker/test_editor.sh --all`（真實 VS Code）：editor `--e2e` **17/17**、viewer `--e2e --vsix` **1/1**、viewer suite **8/8**、editor suite **104/104**，0 CSP 違規。
+    - `fw/docker/isaac_smoke.sh s3 / s5 / s6 / s7 --mock`：4/4 全數 `ok`（含 `s7` 兩輪 6001 步 lockstep 完全一致）。
+  - **基底映像重建與驗收**：
+    - `fw/docker/build_base.sh amd64`：成功重建 `fw-humble:0.1.0`、`fw-editor.vsix` 與 `fw-viewer.vsix`，並通過 `.vscodeignore` 完整資產檢查（含 `spec_editor.js` / `spec_editor.css`）。
+    - `fw/docker/accept_base.sh fw-humble:0.1.0`：`ACCEPTED`（`fw new`、專案 thin Dockerfile、`.vsix` 存在、`colcon build`、`fw check`、`fw launch` 服務與 job 全數通過）。
+  - **安全性核對**：
+    - `fw/editor/webview/` 0 處 `dangerouslySetInnerHTML`/`innerHTML`/`outerHTML`/`document.write`/`insertAdjacentHTML`/`alert`/`confirm`/`prompt`；`spec_editor` 使用每渲染隨機密碼學 `nonce` 嚴格 CSP，0 CSP 違規；0 新增外部 npm 相依；所有檔案讀寫與子行程路徑均受 `isUnderProjectRoot` / `is_under_root` 保護。
+  - **BE1–BE15 逐條核對**：
+    - **BE1（C++ 只由 fw 讀寫）**：**完成**（所有 spec 讀取、檢查、產生、局部改寫均由 `fw` 執行；`spec_codelens.ts` / `findRegistrationMacros` 僅定位巨集行號以顯示 CodeLens，不解讀子句與語意）。
+    - **BE2（spec 形式與嚴格檢查）**：**完成**（`fw_spec` 1.3，涵蓋全部 13 種 block 與 7 種非 block kind，拒收未知鍵與 manifest 專用鍵，由 `fw_spec` 與 `fw_spec_diff` 驗證）。
+    - **BE3（對映與標準答案 1–4）**：**完成**（標準答案 1 `fw_spec_build`、2 `fw_spec_show`、3 `fw_spec_show` vs manifest、4 `fw_spec_apply` 171 個可讀註冊 0 edits 全數通過）。
+    - **BE4（指令與舊旗標相容）**：**完成**（`fw spec schema/list/check/show/apply`、`fw scaffold --spec`，舊旗標沿用同一份產生器且輸出不變，`commands_doc` / `spec_doc` 通過）。
+    - **BE5（修改組與單步 Undo）**：**完成**（一律 `--stdin-files`，編輯器新建、修改、D6 建置檔與 `writeAdapter` 全面走單一原子 `WorkspaceEdit` 並做 `TextDocument.version` 比對與 layout 存檔順序保護）。
+    - **BE6（編輯器不放規則）**：**完成**（`form`/`forced_by`/致動者/Handler 矩陣格/BE7 level 全由 `fw spec check` 回傳，編輯器僅負責呈現）。
+    - **BE7（2b 三級與保留本體）**：**完成**（第 1/2/3 級、局部子句／埠改寫、自定子句順序保留、唯一簽名更新、永不刪 method 本體、讀不懂唯讀回退與一檔多註冊皆通過單元、CTest 與真實 VS Code e2e）。
+    - **BE8（跨檔改埠名與欄位名）**：**完成**（顯式 `renames` 不猜、解析器精確範圍替換＋記憶體重解析等價確認、壞檔拒絕、`hardware` 隱式補 `{ 新名: 舊名 }`、`params` `#/scope` 與 `KEY` 保護、`*.graph.layout.json` 原子同步與 `unmodified_notes`）。
+    - **BE9（型別編輯器）**：**完成**（7 種非 block kind 完整建立與簡易 struct 局部修改、`FW_PARAMS` 雙處預設值同步與不一致拒絕、`FW_COW_TYPE`/`FW_TILE_TYPE`/`view`/`store`/`wire+adapter` 同步更新）。
+    - **BE10（完整度測試）**：**完成**（`fw_spec_complete` ctest 掃描 `include/fw/` 所有註冊巨集與子句並對照 schema，通過）。
+    - **BE11（版本相容）**：**完成**（主版本不符停用並提示更新／Rebuild Container；次版本較新保留未知選填鍵並由屬性面板自動繪出）。
+    - **BE12（不完整的 spec）**：**完成**（未知型別以 `TODO_` 給 warning、面板標註 `{cpp}` 僅於建置時檢查、`fw_spec_diff` 差異測試通過）。
+    - **BE13（manifest 只加欄位）**：**完成**（`fw_manifest` 維持 `kManifestVersion = 1`，補出 `coalesce` 與 `watches_file`）。
+    - **BE14（畫布不變）**：**完成**（畫布仍僅放建置過的 block，新建／修改完畢走 `Build now` / `Apply & Build` 後上畫布）。
+    - **BE15（移除舊問答與入口遷移）**：**完成**（全部 5 個入口均在真實 VS Code e2e 證明，`askNewBlock`、`askNewStruct`、`askNewHardware`、`scaffoldArgsOf` 已完全刪除）。
+    - **計畫範圍備註（已獲使用者同意）**：`2a.6`（18 頁教學與 `tours` 截圖重做）依使用者 2026-12-03 決定保留由使用者自行重寫，因此略過第三階段「教學步驟重走」項目。
+  - 已將實作後的規則寫回框架計畫 §4.9（[04-09-editor.md](framework/04-09-editor.md)）。
