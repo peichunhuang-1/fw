@@ -177,7 +177,14 @@ export async function applySpecPlan(
 
   // Flush edited files that were NOT dirty beforehand so external tools (`colcon build`, `fw`) see them immediately,
   // while keeping VS Code's single-step undo stack intact and preserving user-dirty buffers.
-  for (const rel of edited) {
+  // Save companion `*.graph.layout.json` BEFORE `*.graph.yaml` so an open CanvasSession reloads the renamed routes
+  // before its `onDidSaveTextDocument(graph)` prunes stale routes and races with `doc.save()`.
+  const saveOrder = [...edited].sort((a, b) => {
+    const aLayout = a.endsWith(".graph.layout.json") ? 0 : 1;
+    const bLayout = b.endsWith(".graph.layout.json") ? 0 : 1;
+    return aLayout - bLayout;
+  });
+  for (const rel of saveOrder) {
     if (dirtyBefore?.has(rel)) continue;
     const doc = openedDocs.get(rel);
     if (doc && doc.isDirty) {

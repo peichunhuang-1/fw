@@ -15,15 +15,17 @@ fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<d
 fw scaffold <Name> --kind hardware [--field <name>:int|double:<unit>] [--field <name>:bool|string]
                                                 what an algorithm needs of the robot's hardware (FW_HARDWARE); its values come from robot://
 fw scaffold <Type> --kind adapter --to <msg>    a TypeAdapter for a type the project has: it crosses as <msg>
-fw scaffold --spec <file | -> [--json] [--root <project>]
-                                                what a spec says (fw_spec 1.3)
+fw scaffold --spec <file | -> [--json] [--edits] [--stdin-files] [--root <project>]
+                                                what a spec says (fw_spec 1.3); --edits returns edits without writing disk
 fw spec schema [--json]                         what a spec may say: each kind's keys; --json: its JSON Schema
-fw spec check [--json] [--stdin-files] [--root <project>]
-                                                a spec on stdin: would fw scaffold write it; writes nothing
+fw spec check [--json] [--stdin-files] [--edit <file>[#<name>]] [--rename <old>=<new>]... [--root <project>]
+                                                a spec on stdin: would fw scaffold write it, or --edit to check an edit; writes nothing
 fw spec show <file>[#<name>] [--json] [--stdin-files] [--root <project>]
                                                 a file's registrations as specs; read-only
 fw spec list [--json] [--stdin-files] [--root <project>]
                                                 the project's registrations and structs
+fw spec apply <file>[#<name>] [--json] [--stdin-files] [--edits] [--rename <old>=<new>]... [--root <project>]
+                                                surgically apply a spec on stdin to an existing registration or struct, with explicit renames
 fw types [--json] [--stdin-files]               the types and services ports can have
 fw manifest                                     lists every block (JSON)
 fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] -o <file> <lib.so>...

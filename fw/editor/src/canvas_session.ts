@@ -70,9 +70,13 @@ export abstract class CanvasSession<ToPage> {
     this.layoutWatcher.onDidCreate(reload);
     this.layoutWatcher.onDidChange(reload);
     this.layoutWatcher.onDidDelete(reload);
-    // An undo brings a deleted node back to its place, so names leave the layout file only when the file is saved
+    // An undo brings a deleted node back to its place, so names leave the layout file only when the file is saved.
+    // Reload the companion layout immediately when it is saved in VS Code (e.g. atomic BE8 rename) so a graph save
+    // immediately afterward does not prune against stale in-memory routes before the OS watcher fires.
+    const layoutUri = vscode.Uri.file(this.layoutFile).toString();
     this.saved = vscode.workspace.onDidSaveTextDocument((d) => {
       if (d.uri.toString() === doc.uri.toString()) this.pruneLayout();
+      else if (d.uri.toString() === layoutUri) this.layoutChangedOutside();
     });
   }
 

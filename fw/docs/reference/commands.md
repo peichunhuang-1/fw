@@ -15,15 +15,17 @@ fw scaffold <Name> --kind params|type [--field <name>:bool|int|double|string[=<d
 fw scaffold <Name> --kind hardware [--field <name>:int|double:<unit>] [--field <name>:bool|string]
                                                 演算法要的機器人硬體（FW_HARDWARE），值來自 robot://
 fw scaffold <Type> --kind adapter --to <msg>    專案已有的型別的 TypeAdapter：以 <msg> 傳送
-fw scaffold --spec <file | -> [--json] [--root <project>]
-                                                依 spec 產生（fw_spec 1.3）
+fw scaffold --spec <file | -> [--json] [--edits] [--stdin-files] [--root <project>]
+                                                依 spec 產生（fw_spec 1.3）；--edits 回傳修改組而不寫磁碟
 fw spec schema [--json]                         spec 能寫什麼：每種 kind 的鍵；--json 是 JSON Schema
-fw spec check [--json] [--stdin-files] [--root <project>]
-                                                stdin 的 spec：fw scaffold 寫不寫得出來；不寫檔
+fw spec check [--json] [--stdin-files] [--edit <file>[#<name>]] [--rename <old>=<new>]... [--root <project>]
+                                                stdin 的 spec：fw scaffold 寫不寫得出來，或 --edit 檢查既有修改；不寫檔
 fw spec show <file>[#<name>] [--json] [--stdin-files] [--root <project>]
                                                 檔案裡的註冊讀成 spec；唯讀
 fw spec list [--json] [--stdin-files] [--root <project>]
                                                 專案的註冊與 struct
+fw spec apply <file>[#<name>] [--json] [--stdin-files] [--edits] [--rename <old>=<new>]... [--root <project>]
+                                                依 stdin 的 spec 局部改寫既有註冊或 struct，含跨檔改名
 fw types [--json] [--stdin-files]               埠可用的型別與服務
 fw manifest                                     列出所有 block（JSON）
 fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] -o <file> <lib.so>...

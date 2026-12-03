@@ -1141,3 +1141,18 @@ manifest 沒有的欄位（`INIT` 的原文、function / class）靠第 2 條驗
   - **驗證**：
     - 新增 3 組單元測試（`fw/editor/test/unit_spec.ts`）涵蓋顯式改名追蹤與 handler 同步、CodeLens 巨集掃描、manifest 唯讀轉換與 UTF-8 跨檔 Diff；刻意停用 `computeExplicitRenames` 的 mutation 測試立即被 `unit_spec.js` 抓到；還原後 `tsc --noEmit` 0 錯誤，editor unit 187/187 通過。
     - 真實 VS Code 套件新增 3 組 2b.5 測試並更新 `fw.library.openItem` 與 `editor.test.ts` context 測試：全套 `test_editor.sh --all`（editor `--e2e` 16/16、viewer `--e2e` 1/1、viewer suite 8/8、editor suite 104/104）與 0 CSP 違規全部通過。
+
+- 2026-12-03，2b.6 完成：真實 VS Code 2b 端對端驗證、跨檔改名開啟畫布時之 `*.graph.layout.json` 存檔競態修正，以及 2b CLI 旗標與中英文 `commands.md` 同步。
+  - **真實 VS Code 2b 端對端測試（`fw/editor/test/e2e/e2e.test.ts`）**：
+    - 建立隔離之真實 ROS 2 套件（`e2e_edit_pkg`，安裝 `fw` 並實際執行 `colcon build` 與 `fw check`），以畫布右鍵 `Edit block…`（`fw.editBlock`）開啟已建置 block `Filter`，連續驗證四項情境：
+      1. **修改既有 block 並實際重編（BE7 第 1 級）**：新增 `latest` 輸入 `scale` 並於 Handler 矩陣勾選 `on_raw` 的 `USES` → `Apply & Build` 局部更新 `Filter.cpp`（自動更新 `on_raw` 簽名並保留既有方法本體與繁體中文註解）、實際執行 `colcon build` 重建 `.so` 與 manifest、活畫布自動出現 `filt.scale` 且 `fw check` 通過。
+      2. **跨檔埠改名與重編（BE8）**：將 `raw` 改名為 `sample`，`Diff` 分頁預覽跨 3 檔變更（`Filter.cpp`、`graphs/main.graph.yaml`、`graphs/main.graph.layout.json`）→ `Apply & Build` 原子更新 3 檔並重編，畫布以 `filt.sample` 取代 `filt.raw`、`queue` 鍵與 layout 路由鍵同步更新、`fw check` 通過。
+      3. **BE7 第 2 級提醒（`listed`）**：刪除 `bias` 輸入（同步驗證 `pruneHandlersOnPortRemove` 清理 `USES`）→ 顯示黃橫幅與 `todo` 跳轉至 `Filter.cpp`；套用後移除註冊埠但完整保留 `on_raw` 本體與中文註解。
+      4. **BE7 第 3 級拒絕（`refused`）**：將 `class` 切為 `function` → 顯示紅橫幅、`Apply` 與 `Apply & Build` 皆停用、`Filter.cpp` 逐位元組未動、0 CSP 違規。
+  - **端對端測試揭露並修正之真實問題**：
+    - **開啟畫布下 BE8 改名之 layout 存檔競態（`fw/editor/src/spec_workspace_edit.ts`、`fw/editor/src/canvas_session.ts`）**：先前 `applySpecPlan` 先存 `*.graph.yaml` 再存 `*.graph.layout.json`，導致開啟中的 `CanvasSession` 於 `onDidSaveTextDocument(graph)` 觸發 `pruneLayout()` 覆寫磁碟上的 layout 並引發 VS Code `File Modified Since` 錯誤。改為先存 `*.graph.layout.json` 再存 `*.graph.yaml`，並於 `CanvasSession` 監聽 companion layout 存檔事件立即同步 `layoutChangedOutside()`。
+    - **2b CLI 文件與用法同步（`fw/tools/fw/main.cpp`、`fw/docs/reference/commands.md`、`fw/docs/en/reference/commands.md`）**：補齊 `fw scaffold --spec` 之 `--edits` / `--stdin-files`、`fw spec check` 之 `--edit` / `--rename` 及 `fw spec apply` 子命令，使 `commands_doc` 100% 通過。
+  - **驗證**：
+    - `pruneHandlersOnPortRemove` 故意改壞 mutation 測試立即被 `unit_spec.js` 抓到；`spec_workspace_edit.ts` 存檔順序競態亦已由 2b.6 e2e 實測驗證。
+    - `fw/docker/test_all.sh` 全數通過：`-Werror` 建置乾淨，ctest **186/186**（含 `commands_doc`、`spec_doc`、`fw_spec_apply`、`fw_spec_rename`），editor typecheck 0 錯誤＋unit **187/187**，viewer typecheck 0 錯誤＋unit **29/29**。
+    - `fw/docker/test_editor.sh --all` 全數通過：editor `--e2e` **17/17**（1m，含 2b.6 12s）、viewer `--e2e --vsix` **1/1**（4s）、viewer suite **8/8**（5s）、editor suite **104/104**（3m），0 CSP 違規。

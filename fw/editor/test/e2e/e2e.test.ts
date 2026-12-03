@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { GraphEditor, GraphSession } from "../../src/graph_editor";
@@ -909,5 +910,283 @@ edges:
     await vscode.commands.executeCommand("fw.targetSim");
     await until("the world's resources", () => count(session, ".world .world-row"), (n) => n > 0);
     await vscode.commands.executeCommand("fw.targetReal");
+  });
+
+  // Plan 2b.6 real VS Code e2e: edit an existing built block + real colcon rebuild, cross-file BE8 port rename
+  // (.cpp + *.graph.yaml + *.graph.layout.json) + rebuild + fw check, BE7 Level 2 listed todo jump & body
+  // preservation, and BE7 Level 3 refused structural change.
+  test("2b.6 modify existing built block, rebuild, BE8 cross-file port rename, BE7 Level 2 listed, and Level 3 refused", async () => {
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "fw-e2e-2b6-"));
+    const fwPrefix = path.join(tmpBase, "fw_install");
+    const proj = path.join(tmpBase, "e2e_edit_pkg");
+    const fwCfg = vscode.workspace.getConfiguration("fw");
+    const prevSetupInspected = fwCfg.inspect<string>("setupScript");
+    const prevSetupGlobal = prevSetupInspected?.globalValue;
+
+    try {
+      // Install fw from FW_BIN_DIR so colcon build finds fw::fw and FwBlocks.cmake cleanly
+      execFileSync("cmake", ["--install", process.env.FW_BIN_DIR!, "--component", "Unspecified", "--prefix", fwPrefix], {
+        stdio: "pipe",
+      });
+
+      fs.mkdirSync(path.join(proj, "drivers", "Src"), { recursive: true });
+      fs.mkdirSync(path.join(proj, "algorithms", "Filter"), { recursive: true });
+      fs.mkdirSync(path.join(proj, "graphs"), { recursive: true });
+
+      fs.writeFileSync(
+        path.join(proj, "package.xml"),
+        [
+          '<?xml version="1.0"?>',
+          '<package format="3">',
+          "  <name>e2e_edit_pkg</name>",
+          "  <version>0.1.0</version>",
+          "  <description>2b.6 e2e package</description>",
+          '  <maintainer email="dev@example.com">dev</maintainer>',
+          "  <license>MIT</license>",
+          "  <buildtool_depend>ament_cmake</buildtool_depend>",
+          "  <export><build_type>ament_cmake</build_type></export>",
+          "</package>",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      fs.writeFileSync(
+        path.join(proj, "CMakeLists.txt"),
+        [
+          "cmake_minimum_required(VERSION 3.16)",
+          "project(e2e_edit_pkg LANGUAGES CXX)",
+          "set(CMAKE_CXX_STANDARD 17)",
+          "set(CMAKE_CXX_STANDARD_REQUIRED ON)",
+          "find_package(ament_cmake REQUIRED)",
+          "find_package(fw REQUIRED)",
+          "fw_add_blocks()",
+          "ament_package()",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      fs.writeFileSync(
+        path.join(proj, "drivers", "Src", "Src.cpp"),
+        [
+          '#include "fw/fw.hpp"',
+          "namespace {",
+          "void Src(fw::DriverContext& ctx) {",
+          "    (void)ctx;",
+          "}",
+          "}  // namespace",
+          'FW_REGISTER_DRIVER(Src, OUTPUTS(("tick", double)));',
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      const filterPath = path.join(proj, "algorithms", "Filter", "Filter.cpp");
+      fs.writeFileSync(
+        filterPath,
+        [
+          '#include "fw/fw.hpp"',
+          "namespace {",
+          "class Filter {",
+          "public:",
+          "    void on_raw(const double& r, const double& b, double& clean) {",
+          "        // 保留既有演算法本體與中文註解",
+          "        clean = r + b;",
+          "    }",
+          "};",
+          "}  // namespace",
+          "FW_REGISTER_ALGORITHM_CLASS(",
+          "    Filter,",
+          '    INPUTS(("bias", double, latest)),',
+          '    OUTPUTS(("clean", double)),',
+          '    ON(("raw", double, trigger), &Filter::on_raw, USES("bias"), EMITS("clean"))',
+          ");",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      const graphPath = path.join(proj, "graphs", "main.graph.yaml");
+      fs.writeFileSync(
+        graphPath,
+        [
+          "version: 1",
+          "ros_distro: humble",
+          "boxes:",
+          "  main:",
+          "    blocks:",
+          "      src: { driver: Src }",
+          "      filt: { algorithm: Filter, queue: { raw: { depth: 8 } } }",
+          "edges:",
+          "  - src.tick -> filt.raw",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      const layoutPath = path.join(proj, "graphs", "main.graph.layout.json");
+      fs.writeFileSync(
+        layoutPath,
+        JSON.stringify(
+          {
+            version: 1,
+            nodes: { src: { x: 0, y: 0 }, filt: { x: 320, y: 0 } },
+            edges: { "src.tick -> filt.raw": [[120, 40], [260, 40]] },
+          },
+          null,
+          2,
+        ) + "\n",
+        "utf8",
+      );
+
+      // Initial real colcon build so e2e_edit_pkg has real .so, fw_manifest.json, and install/setup.bash
+      execFileSync(
+        "bash",
+        [
+          "-c",
+          'set -eo pipefail; source /opt/ros/humble/setup.bash; source "$1/setup.bash"; cd "$2"; colcon build --base-paths . --cmake-args -GNinja',
+          "_",
+          fwPrefix,
+          proj,
+        ],
+        { stdio: "pipe" },
+      );
+
+      const projSetup = path.join(proj, "install", "setup.bash");
+      const runFwCheck = () =>
+        execFileSync(
+          "bash",
+          ["-c", 'set -eo pipefail; source /opt/ros/humble/setup.bash; source "$1"; fw check "$2"', "_", projSetup, graphPath],
+          { encoding: "utf8", stdio: "pipe" },
+        );
+      runFwCheck();
+
+      await fwCfg.update("setupScript", projSetup, vscode.ConfigurationTarget.Global);
+
+      // Open main.graph.yaml in real Graph Editor and confirm built ports appear
+      const graphUri = vscode.Uri.file(graphPath);
+      await vscode.commands.executeCommand("vscode.openWith", graphUri, "fw.graph");
+      const ext = vscode.extensions.all.find((e) => e.packageJSON.name === "fw-graph-editor")!;
+      const api = (await ext.activate()) as GraphEditor;
+      const gSession = (await until("graph session", () => api.session(graphUri)))!;
+      await until("built filt.raw pin rendered on graph canvas", () => count(gSession, '[data-port="filt.raw"]'), (n) => n === 1);
+
+      // Open existing built block via canvas `Edit block…` (fw.editBlock)
+      const prevSp = api.specEditor!.lastSession;
+      await vscode.commands.executeCommand("fw.editBlock", { node: "filt" });
+      const sp = (await until("Symbol Editor opened in edit mode", () => api.specEditor!.lastSession, (s) => s !== null && s !== prevSp))!;
+      try {
+        await until("edit session ready", () => sp.isReady);
+        assert.equal(await sp.probe({ action: "attr", selector: ".se-root", name: "data-editmode" }), "true");
+        assert.equal(await sp.probe({ action: "attr", selector: ".se-root", name: "data-readonly" }), "false");
+        assert.equal(await sp.probe({ action: "value", selector: '[data-testid="name-input"]' }), "Filter");
+
+        // 1) Modify existing built block (add latest input `scale`, bind in Handler Matrix) and run real `Apply & Build` (colcon build)
+        await sp.probe({ action: "click", selector: '[data-testid="add-input"]' });
+        await until("new input prop controls ready", () => sp.probe({ action: "count", selector: '[data-testid="prop-input-role"]' }), (n) => Number(n) === 1);
+        await sp.probe({ action: "select", selector: '[data-testid="prop-input-role"]', value: "latest" });
+        await sp.probe({ action: "input", selector: '[data-testid="prop-input-name"]', value: "scale" });
+        await until(
+          "Handler Matrix cell for on_raw uses scale ready",
+          () => sp.probe({ action: "count", selector: '[data-testid="cell-on_raw-scale-uses"]' }),
+          (n) => Number(n) === 1,
+        );
+        await sp.probe({ action: "click", selector: '[data-testid="cell-on_raw-scale-uses"]' });
+        await until(
+          "Apply & Build enabled for adding scale",
+          () => sp.probe({ action: "disabled", selector: '[data-testid="btn-apply-build"]' }),
+          (d) => d === false,
+        );
+        await sp.probe({ action: "click", selector: '[data-testid="btn-apply-build"]' });
+        await until("applied banner shown after adding scale", () => sp.probe({ action: "count", selector: '[data-testid="applied-banner"]' }), (n) => Number(n) === 1);
+        const afterAdd = fs.readFileSync(filterPath, "utf8");
+        assert.ok(afterAdd.includes('("scale", double, latest)') && afterAdd.includes('USES("bias", "scale")'), `expected scale added & used:\n${afterAdd}`);
+        assert.ok(afterAdd.includes("const double& scale"), `expected BE7 Level 1 handler signature updated:\n${afterAdd}`);
+        assert.ok(afterAdd.includes("// 保留既有演算法本體與中文註解") && afterAdd.includes("clean = r + b;"), `body preserved:\n${afterAdd}`);
+
+        // Real colcon rebuild updates manifest and live graph canvas shows the new `filt.scale` port!
+        await until("rebuilt manifest exposes filt.scale on graph canvas", () => count(gSession, '[data-port="filt.scale"]'), (n) => n === 1, 90_000);
+        runFwCheck();
+
+        // 2) Cross-file BE8 port rename (`raw` -> `sample`) updating .cpp, *.graph.yaml, and *.graph.layout.json + rebuild
+        await sp.probe({ action: "click", selector: '[data-testid="pin-in-2"]' });
+        await until("raw input selected", () => sp.probe({ action: "value", selector: '[data-testid="prop-input-name"]' }), (v) => v === "raw");
+        await sp.probe({ action: "input", selector: '[data-testid="prop-input-name"]', value: "sample" });
+        await sp.probe({ action: "click", selector: '[data-testid="tab-diff"]' });
+        await until(
+          "Diff previews cross-file rename across .cpp, .graph.yaml, and .graph.layout.json",
+          async () => ({
+            strip: String(await sp.probe({ action: "text", selector: '[data-testid="rename-strip"]' }) ?? ""),
+            pane: String(await sp.probe({ action: "text", selector: '[data-testid="diff-pane"]' }) ?? ""),
+            disabled: await sp.probe({ action: "disabled", selector: '[data-testid="btn-apply-build"]' }),
+          }),
+          (s) =>
+            s.strip.includes("raw") &&
+            s.strip.includes("sample") &&
+            s.pane.includes("Filter.cpp") &&
+            s.pane.includes("graphs/main.graph.yaml") &&
+            s.pane.includes("graphs/main.graph.layout.json") &&
+            s.disabled === false,
+        );
+        await sp.probe({ action: "click", selector: '[data-testid="btn-apply-build"]' });
+        await until(
+          "rebuilt manifest replaces filt.raw with filt.sample on graph canvas",
+          async () => ({
+            raw: await count(gSession, '[data-port="filt.raw"]'),
+            sample: await count(gSession, '[data-port="filt.sample"]'),
+          }),
+          (s) => s.raw === 0 && s.sample === 1,
+          90_000,
+        );
+        const afterRenameCpp = fs.readFileSync(filterPath, "utf8");
+        const afterRenameGraph = fs.readFileSync(graphPath, "utf8");
+        const afterRenameLayout = JSON.parse(fs.readFileSync(layoutPath, "utf8")) as { edges: Record<string, unknown> };
+        assert.ok(afterRenameCpp.includes('ON(("sample", double, trigger), &Filter::on_raw'), afterRenameCpp);
+        assert.ok(afterRenameCpp.includes("const double& r") && afterRenameCpp.includes("// 保留既有演算法本體與中文註解"), afterRenameCpp);
+        assert.ok(afterRenameGraph.includes("src.tick -> filt.sample") && afterRenameGraph.includes("queue: { sample: { depth: 8 } }"), afterRenameGraph);
+        assert.ok("src.tick -> filt.sample" in afterRenameLayout.edges && !("src.tick -> filt.raw" in afterRenameLayout.edges), JSON.stringify(afterRenameLayout.edges));
+        runFwCheck();
+
+        // 3) BE7 Level 2 `listed` edit (remove `bias` input): banner + todo jump + body preserved on Apply
+        await sp.probe({ action: "click", selector: '[data-testid="remove-input-0"]' });
+        await until(
+          "BE7 Level 2 listed banner and Apply ready",
+          async () => ({
+            listed: Number(await sp.probe({ action: "count", selector: '[data-testid="level-listed-banner"]' })),
+            todo: Number(await sp.probe({ action: "count", selector: '[data-testid="todo-jump-0"]' })),
+            disabled: await sp.probe({ action: "disabled", selector: '[data-testid="btn-apply"]' }),
+          }),
+          (s) => s.listed === 1 && s.todo === 1 && s.disabled === false,
+        );
+        let jumpedFile = "";
+        let jumpedLine = 0;
+        sp.openFile = async (f, line) => {
+          jumpedFile = f;
+          jumpedLine = line ?? 0;
+        };
+        await sp.probe({ action: "click", selector: '[data-testid="todo-jump-0"]' });
+        await until("todo jump navigated to Filter.cpp", () => jumpedFile.endsWith("Filter.cpp") && jumpedLine >= 1);
+
+        await sp.probe({ action: "click", selector: '[data-testid="btn-apply"]' });
+        await until(
+          "bias removed from Filter.cpp while method body preserved",
+          () => !fs.readFileSync(filterPath, "utf8").includes('"bias"'),
+        );
+        const afterRemove = fs.readFileSync(filterPath, "utf8");
+        assert.ok(afterRemove.includes("// 保留既有演算法本體與中文註解") && afterRemove.includes("clean = r + b;"), `BE7 must never delete method body:\n${afterRemove}`);
+
+        // 4) BE7 Level 3 `refused` edit (switch class -> function): red banner, Apply disabled, file untouched
+        const beforeRefused = fs.readFileSync(filterPath, "utf8");
+        await until("form-function button enabled", () => sp.probe({ action: "disabled", selector: '[data-testid="form-function"]' }), (d) => d === false);
+        await sp.probe({ action: "click", selector: '[data-testid="form-function"]' });
+        await until("BE7 Level 3 refused banner shown", () => sp.probe({ action: "count", selector: '[data-testid="level-refused-banner"]' }), (n) => Number(n) === 1);
+        assert.equal(await sp.probe({ action: "disabled", selector: '[data-testid="btn-apply"]' }), true);
+        assert.equal(await sp.probe({ action: "disabled", selector: '[data-testid="btn-apply-build"]' }), true);
+        assert.equal(fs.readFileSync(filterPath, "utf8"), beforeRefused);
+        assert.equal(sp.cspViolations.length, 0);
+      } finally {
+        sp.panel.dispose();
+      }
+    } finally {
+      await fwCfg.update("setupScript", prevSetupGlobal, vscode.ConfigurationTarget.Global);
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      fs.rmSync(tmpBase, { recursive: true, force: true });
+    }
   });
 });
