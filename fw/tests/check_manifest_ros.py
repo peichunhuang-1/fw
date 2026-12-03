@@ -26,7 +26,8 @@ check(blocks["pose_ok"].get("bt_kind") == "condition", "a BT condition in the ma
 types = {t["name"]: t for t in m["types"]}
 check(types["sample/Pose2"] == {"name": "sample/Pose2", "wire": None, "stamped": False,
                                 "view": "geometry_msgs/msg/Point", "cpp": "sample::Pose2",
-                                "file": "algorithms/boundary.cpp", "enum": None}, "view type: %s" % types.get("sample/Pose2"))
+                                "file": "algorithms/boundary.cpp", "public_header": None, "enum": None},
+      "view type: %s" % types.get("sample/Pose2"))
 check(types["geometry_msgs/msg/PoseStamped"]["cpp"] is None and types["geometry_msgs/msg/PoseStamped"]["file"] is None,
       ".msg types: C++ name and header follow from the ID")
 check(types["geometry_msgs/msg/PoseStamped"]["wire"] == "geometry_msgs/msg/PoseStamped"

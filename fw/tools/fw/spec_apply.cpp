@@ -996,7 +996,10 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
     ScaffoldTypes types;
     std::vector<std::string> unread;
     for (const auto& t : collect_types(root, unread, unsaved)) {
-        if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) types.own[t.id] = {t.cpp, t.header};
+        if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) {
+            types.own[t.id] = {t.cpp, t.header};
+            if (!t.cmake_package.empty()) types.own_pkg[t.id] = {t.cmake_package, t.cmake_target};
+        }
     }
     if (new_view.kind == "ros_input" || new_view.kind == "ros_output" || new_view.kind == "tf_output" ||
         new_view.kind == "ros_service_in" || new_view.kind == "ros_service_out") {
@@ -1545,7 +1548,7 @@ void plan_block_edits(const std::string& root, const Shown& old_shown, const std
     }
 
     // 7) Build file updates (CMakeLists.txt & package.xml) as surgical TextEdits
-    if (!types.ros_packages.empty() || types.ros) {
+    if (!types.ros_packages.empty() || !types.fw_packages.empty() || types.ros) {
         std::vector<BuildFileChange> build_changes;
         const BuildNeeds needs = plan_build_needs(root, types, unsaved, build_changes);
         for (const auto& ch : build_changes) {
@@ -2397,7 +2400,10 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
     ScaffoldTypes types;
     std::vector<std::string> unread;
     for (const auto& t : collect_types(root, unread, unsaved)) {
-        if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) types.own[t.id] = {t.cpp, t.header};
+        if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) {
+            types.own[t.id] = {t.cpp, t.header};
+            if (!t.cmake_package.empty()) types.own_pkg[t.id] = {t.cmake_package, t.cmake_target};
+        }
     }
     std::set<std::string> std_headers;
     auto load_existing_file = [&](const std::string& rel, std::string& content) -> bool {
@@ -2445,7 +2451,7 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
             return a.start != b.start ? a.start < b.start : a.end < b.end;
         });
         for (const auto& re : raw_edits) plan.edits.push_back({old_shown.file, idx.pos(re.start), idx.pos(re.end), re.text});
-        if (!types.ros_packages.empty()) {
+        if (!types.ros_packages.empty() || !types.fw_packages.empty()) {
             std::vector<BuildFileChange> build_changes;
             const BuildNeeds needs = plan_build_needs(root, types, unsaved, build_changes);
             for (const auto& ch : build_changes) plan.edits.push_back(diff_to_edit(ch.rel, ch.before, ch.after));
@@ -2700,7 +2706,7 @@ void plan_struct_edits(const std::string& root, const Shown& old_shown, const st
     }
 
     // Build file updates (CMakeLists.txt & package.xml)
-    if (!types.ros_packages.empty() || types.ros) {
+    if (!types.ros_packages.empty() || !types.fw_packages.empty() || types.ros) {
         std::vector<BuildFileChange> build_changes;
         const BuildNeeds needs = plan_build_needs(root, types, unsaved, build_changes);
         for (const auto& ch : build_changes) plan.edits.push_back(diff_to_edit(ch.rel, ch.before, ch.after));

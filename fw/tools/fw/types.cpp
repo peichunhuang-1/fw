@@ -95,7 +95,10 @@ std::string types_json(const std::vector<TypeRow>& rows, const std::vector<Servi
         const auto& r = rows[i];
         out += std::string(i ? ",\n" : "\n") + "{\"id\":" + fw::json_string(r.id) + ",\"source\":" + fw::json_string(r.source) +
                ",\"group\":" + fw::json_string(r.group) + ",\"wire\":" + opt(r.wire) + ",\"cpp\":" + opt(r.cpp) +
-               ",\"header\":" + opt(r.header) + ",\"enum\":" + (r.is_enum ? strings_json(r.enum_names) : std::string("null")) + "}";
+               ",\"header\":" + opt(r.header) + ",\"enum\":" + (r.is_enum ? strings_json(r.enum_names) : std::string("null"));
+        if (!r.cmake_package.empty())
+            out += ",\"cmake_package\":" + fw::json_string(r.cmake_package) + ",\"cmake_target\":" + opt(r.cmake_target);
+        out += "}";
     }
     out += "\n],\"services\":[";
     for (std::size_t i = 0; i < services.size(); ++i) {
@@ -245,9 +248,16 @@ std::vector<TypeRow> collect_types(const std::string& root, std::vector<std::str
                 continue;
             }
             auto str = [&](const char* k) { return t[k] && !t[k].IsNull() ? t[k].as<std::string>() : std::string(); };
-            TypeRow r{id, "package", p.package, str("wire"), str("cpp"), "", {}, false};
+            TypeRow r{id, "package", p.package, str("wire"), str("cpp"), "", {}, false, "", ""};
             const std::string file = str("file");
-            if (p.package == own && !file.empty() && !fs::path(file).is_absolute() && is_header_file(file)) r.header = file;
+            const std::string pub_hdr = str("public_header");
+            if (p.package == own && !file.empty() && !fs::path(file).is_absolute() && is_header_file(file)) {
+                r.header = file;
+            } else if (p.package != own && !pub_hdr.empty() && is_header_file(pub_hdr)) {
+                r.header = pub_hdr;
+                r.cmake_package = p.cmake_package.empty() ? p.package : p.cmake_package;
+                r.cmake_target = p.cmake_types_target.empty() ? (r.cmake_package + "::types") : p.cmake_types_target;
+            }
             if (t["enum"] && t["enum"].IsSequence()) {
                 r.is_enum = true;
                 for (const auto& v : t["enum"]) r.enum_names.push_back(v.as<std::string>());

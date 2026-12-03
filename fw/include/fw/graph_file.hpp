@@ -21,6 +21,7 @@ struct GraphFile {
     GraphSpec spec;
     std::string path;          // the file as given
     std::string project_root;  // nearest folder above the file with a package.xml (§5 project structure)
+    std::string runtime_root;  // writable runtime directory (FW_RUNTIME_DIR); equals project_root in dev workspaces
     std::string sha256;        // of the file's bytes: a generated launch file names the graph it was made from
     int version = 0;
     std::string ros_distro;

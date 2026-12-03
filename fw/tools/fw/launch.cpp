@@ -7,6 +7,7 @@
 //       the project; with --no-run, or outside a project, it is <name>.launch.py next to the graph. Exits with the worst exit code of the boxes (0 when all
 //       are 0).
 #include "cli.hpp"
+#include "fw/runtime_dir.hpp"
 
 extern char** environ;
 
@@ -123,8 +124,8 @@ int run_launch(const std::string& file) {
 }  // namespace
 
 int launch(int argc, char** argv) {
-    std::string graph, out;
-    bool run = true;
+    std::string graph, out, runtime_dir;
+    bool run = true, for_install = false;
     fw::Profile profile = fw::Profile::dev;
     fw::LaunchTarget target;
     for (int i = 0; i < argc; ++i) {
@@ -135,6 +136,11 @@ int launch(int argc, char** argv) {
             if (!target_arg(argv[++i], target.target)) return 2;
         } else if (a == "--instance" && i + 1 < argc) {
             target.instance = argv[++i];
+        } else if (a == "--runtime-dir" && i + 1 < argc) {
+            runtime_dir = argv[++i];
+        } else if (a == "--for-install") {
+            for_install = true;
+            run = false;
         } else if (a == "-o" && i + 1 < argc) out = argv[++i];
         else if (a == "--no-run") run = false;
         else if (!a.empty() && a[0] != '-' && graph.empty()) graph = a;
@@ -145,8 +151,17 @@ int launch(int argc, char** argv) {
         std::fprintf(stderr, "fw launch: --instance names a robot in the simulated world; it goes with --target sim\n");
         return 2;
     }
-    const auto gf = checked_graph(graph, target.target);
-    if (!gf) return 1;
+    std::optional<fw::GraphFile> gf;
+    if (for_install) {
+        auto parsed = fw::parse_graph_file(graph);
+        print_all("warning: ", parsed.warnings);
+        print_all("error: ", parsed.errors);
+        if (!parsed.graph) return 1;
+        gf = std::move(*parsed.graph);
+    } else {
+        gf = checked_graph(graph, target.target);
+        if (!gf) return 1;
+    }
     if (out.empty()) {
         std::string stem = std::filesystem::path(graph).filename().string();
         for (const char* ext : {".graph.yaml", ".yaml"})
@@ -161,18 +176,32 @@ int launch(int argc, char** argv) {
         // Under it the graph's folder as it is in the project: graphs of one name in two folders keep their own files.
         const fs::path folder = fs::absolute(graph, ec).parent_path().lexically_normal();
         const std::string root = run ? project_root_from(folder) : std::string();
+        const std::string rw_root = run ? fw::resolve_runtime_dir(root, runtime_dir) : std::string();
         fs::path dir = fs::path(graph).parent_path();
-        if (!root.empty()) {
-            const fs::path top = fs::path(root) / ".fw" / "launch";
-            dir = top / folder.lexically_relative(root);
+        if (!rw_root.empty()) {
+            const fs::path top = fs::path(rw_root) / ".fw" / "launch";
+            const fs::path rel = !root.empty() ? folder.lexically_relative(root) : fs::path();
+            dir = (!rel.empty() && *rel.begin() != "..") ? (top / rel) : top;
             fs::create_directories(dir, ec);
             if (!fs::exists(top / ".gitignore", ec)) std::ofstream(top / ".gitignore") << "*\n";
         }
         out = (dir / (stem + ".launch.py")).string();
     }
+    if (!runtime_dir.empty()) {
+        std::string rt_err;
+        if (!fw::ensure_writable_runtime_dir(runtime_dir, rt_err)) {
+            std::fprintf(stderr, "fw launch: %s\n", rt_err.c_str());
+            return 1;
+        }
+        setenv("FW_RUNTIME_DIR", fs::absolute(runtime_dir).lexically_normal().c_str(), 1);
+    }
     {
+        const std::string layout_path =
+            for_install && !gf->project_root.empty()
+                ? (fs::path(gf->project_root) / "launch" / fs::path(out).filename()).string()
+                : out;
         std::ofstream f(out, std::ios::binary | std::ios::trunc);
-        f << fw::launch_file(*gf, out, profile, target);
+        f << fw::launch_file(*gf, layout_path, profile, target);
         if (!f) {
             std::fprintf(stderr, "fw launch: cannot write '%s'\n", out.c_str());
             return 1;

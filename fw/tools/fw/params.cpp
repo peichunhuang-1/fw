@@ -1,16 +1,18 @@
 // fw params.
 #include "cli.hpp"
+#include "fw/runtime_dir.hpp"
 
 namespace fw_cli {
 int params(int argc, char** argv) {
     if (argc < 1) return usage();
     const std::string sub = argv[0];
-    std::string root, group;
+    std::string root, group, runtime_dir;
     std::vector<std::string> rest;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--root" && i + 1 < argc) root = argv[++i];
         else if (a == "--group" && i + 1 < argc) group = argv[++i];
+        else if (a == "--runtime-dir" && i + 1 < argc) runtime_dir = argv[++i];
         else rest.push_back(a);
     }
     if (root.empty()) root = project_root_from(fs::current_path());
@@ -19,6 +21,7 @@ int params(int argc, char** argv) {
         std::fprintf(stderr, "fw params: no package.xml in this folder or above; run it in the project or give --root\n");
         return 1;
     }
+    const std::string rw_root = fw::resolve_runtime_dir(root, runtime_dir);
     std::string file, scope;  // config://<file>[#<scope>]
     auto parse_uri = [&](const std::string& u) {
         if (u.rfind("robot://", 0) == 0) {  // plan isaac-sim D10
@@ -35,7 +38,7 @@ int params(int argc, char** argv) {
         scope = h == std::string::npos ? "" : r.substr(h + 1);
         return !file.empty();
     };
-    const std::string base = "\"root\":" + fw::json_string(root);
+    const std::string base = "\"root\":" + fw::json_string(rw_root);
     std::string error;
     if (sub == "set") {
         if (rest.size() != 2 || !parse_uri(rest[0])) return usage();
@@ -43,7 +46,15 @@ int params(int argc, char** argv) {
             std::fprintf(stderr, "fw params set: name the key with #/... (config://%s#/key)\n", file.c_str());
             return 2;
         }
-        const std::string path = (fs::path(root) / "config" / file).string();
+        if (rw_root != root) {
+            std::string rt_err;
+            if (!fw::ensure_writable_runtime_dir(rw_root, rt_err) ||
+                !fw::seed_runtime_file(root, rw_root, "config", file, rt_err)) {
+                std::fprintf(stderr, "fw params set: %s\n", rt_err.c_str());
+                return 1;
+            }
+        }
+        const std::string path = (fs::path(rw_root) / "config" / file).string();
         const auto r = agent_request("{\"op\":\"set\"," + base + ",\"path\":" + fw::json_string(path) + ",\"key\":" +
                                          fw::json_string(scope) + ",\"value\":" + fw::json_string(rest[1]) + "}",
                                      error);

@@ -63,7 +63,8 @@ std::shared_ptr<const TapRecording> Container::Core::make_recording(const std::s
     namespace fs = std::filesystem;
     auto r = std::make_shared<TapRecording>();
     r->session = session;
-    r->path = (fs::path(internal::session_dir(g.root, session)) / internal::next_recording_name(box_name)).string();
+    const std::string& rw_root = g.runtime_root.empty() ? g.root : g.runtime_root;
+    r->path = (fs::path(internal::session_dir(rw_root, session)) / internal::next_recording_name(box_name)).string();
     char run[17];
     std::snprintf(run, sizeof run, "%016llx", static_cast<unsigned long long>(process_run_id()));
     bool dirty = false;

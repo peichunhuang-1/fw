@@ -49,6 +49,15 @@ std::string under_graphs(const fs::path& p, std::string& graphs, const char* wha
     graphs = (fs::path(root) / "graphs").string();
     std::string rel = abs.lexically_relative(fs::path(graphs)).generic_string();
     if (rel.empty() || rel == ".." || rel.rfind("../", 0) == 0) {
+        // Installed package layout: share/<pkg>/trees/<rel>.tree.yaml (alongside share/<pkg>/fw_manifest.json)
+        if (fs::is_regular_file(fs::path(root) / "fw_manifest.json", ec)) {
+            const fs::path installed_trees = fs::path(root) / "trees";
+            const std::string trel = abs.lexically_relative(installed_trees).generic_string();
+            if (!trel.empty() && trel != ".." && trel.rfind("../", 0) != 0) {
+                graphs = installed_trees.string();
+                return trel;
+            }
+        }
         std::fprintf(stderr, "%s: %s is not under %s; %s is in the project's graphs/ folder\n", tool, abs.string().c_str(),
                      graphs.c_str(), what);
         return {};

@@ -76,12 +76,18 @@ std::string scaffold_heading(const std::string& name, const std::string& rest) {
 }
 
 std::string ros_needs(const ScaffoldTypes& types) {
-    if (types.ros_packages.empty() && !types.ros) return {};
-    if (types.ros_packages.empty()) return "// CMakeLists.txt needs fw_add_blocks(LIBRARIES fw::ros).\n";
+    if (types.ros_packages.empty() && types.fw_packages.empty() && !types.ros) return {};
+    if (types.ros_packages.empty() && types.fw_packages.empty()) return "// CMakeLists.txt needs fw_add_blocks(LIBRARIES fw::ros).\n";
+    std::vector<std::string> all_pkgs = types.ros_packages;
+    for (const auto& [p, _] : types.fw_packages)
+        if (std::find(all_pkgs.begin(), all_pkgs.end(), p) == all_pkgs.end()) all_pkgs.push_back(p);
     std::string vars;
+    if (types.ros || !types.ros_packages.empty()) vars += " fw::ros";
+    if (types.image) vars += " fw::image";
     for (const auto& p : types.ros_packages) vars += " ${" + p + "_TARGETS}";
-    return "// CMakeLists.txt needs find_package() of " + joined(types.ros_packages, ", ") + " and fw_add_blocks(LIBRARIES fw::ros" +
-           (types.image ? " fw::image" : "") + vars + ");\n// package.xml needs its <depend>.\n";
+    for (const auto& [_, target] : types.fw_packages) vars += " " + target;
+    return "// CMakeLists.txt needs find_package() of " + joined(all_pkgs, ", ") + " and fw_add_blocks(LIBRARIES" +
+           vars + ");\n// package.xml needs its <depend>.\n";
 }
 
 bool is_lifecycle(const std::string& kind) {
@@ -1335,7 +1341,10 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     std::set<std::string> listed;      // every ID fw types lists
     for (const auto& t : collect_types(root, unread, r.unsaved_files)) {
         listed.insert(t.id);
-        if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) types.own[t.id] = {t.cpp, t.header};
+        if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) {
+            types.own[t.id] = {t.cpp, t.header};
+            if (!t.cmake_package.empty()) types.own_pkg[t.id] = {t.cmake_package, t.cmake_target};
+        }
         if (t.wire.empty()) in_process.insert(t.id);
     }
     canonical_types(r, types);
@@ -1376,7 +1385,7 @@ int scaffold_block(BlockRequest& r, bool write, SpecResult& out) {
     out.ros_build = types.ros;
     out.image_build = types.image;
     BuildNeeds needs;
-    if (!types.ros_packages.empty() || types.ros) {
+    if (!types.ros_packages.empty() || !types.fw_packages.empty() || types.ros) {
         if (write) {
             needs = add_build_needs(root, types, true);
         } else {

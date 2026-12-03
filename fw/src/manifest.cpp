@@ -197,7 +197,17 @@ struct TypeEntry {
     bool stamped = false;
     std::string view;
     std::string cpp, file;  // FW_REGISTER_TYPE / FW_PARAMS: C++ spelling, registration file (M6 / M8 supplement A2)
+    std::string public_header;  // installed public include path (<pkg>/types/... or <pkg>/params/...)
+    std::vector<std::string> enum_names;
+    bool has_declared_enum = false;
 };
+
+std::string derive_public_header(const std::string& package, const std::string& rel_file) {
+    if (package.empty() || rel_file.empty()) return {};
+    if (rel_file.rfind("types/", 0) == 0 || rel_file.rfind("params/", 0) == 0)
+        return package + "/" + rel_file;
+    return {};
+}
 
 void write_block(Json& j, const BlockDescriptor& d, const std::string& source_dir) {
     auto in_name = [&](std::size_t i) { return d.inputs.at(i).name; };
@@ -376,6 +386,23 @@ std::string manifest_json(const ManifestInput& in, const Registry& registry) {
         }
     }
 
+    for (const auto& dt : in.declared_types) {
+        auto& t = types[dt.name];
+        if (t.wire.empty()) t.wire = dt.wire;
+        if (!t.stamped && dt.stamped) t.stamped = true;
+        if (t.view.empty()) t.view = dt.view;
+        if (t.cpp.empty()) t.cpp = dt.cpp;
+        if (t.file.empty()) t.file = dt.file;
+        if (!dt.public_header.empty()) t.public_header = dt.public_header;
+        if (dt.is_enum && !dt.enum_names.empty()) {
+            t.has_declared_enum = true;
+            t.enum_names = dt.enum_names;
+        }
+    }
+    for (auto& [_, t] : types) {
+        if (t.public_header.empty()) t.public_header = derive_public_header(in.package, t.file);
+    }
+
     // Parameter structures of the ports (§4.8), nested ones too: the editor's forms
     std::map<std::string, const ParamsSchema*> schemas;
     std::function<void(const ParamsSchema*)> add_schema = [&](const ParamsSchema* s) {
@@ -389,8 +416,12 @@ std::string manifest_json(const ManifestInput& in, const Registry& registry) {
     j.obj();
     j.key("fw_manifest").val(kManifestVersion);
     j.key("package").val(in.package);
+    j.key("version").val(in.version);
     j.key("abi").obj().key("version").val(static_cast<long long>(kAbiTag.version));
     j.key("arch").val(kAbiTag.arch).key("compiler").val(kAbiTag.compiler).end();
+    j.key("cmake").obj().key("package").val(in.package).key("types_target");
+    in.types_target.empty() ? j.null() : j.val(in.types_target);
+    j.end();
     j.key("libraries").arr();
     for (const auto& lib : in.libraries) {
         auto names = lib.blocks;
@@ -408,11 +439,15 @@ std::string manifest_json(const ManifestInput& in, const Registry& registry) {
         type_or_null(j, t.cpp);
         j.key("file");
         type_or_null(j, t.file);
+        j.key("public_header");
+        type_or_null(j, t.public_header);
         j.key("enum");  // a FW_ENUM type: its names, in declaration order (§4.13)
         if (const auto* e = registry.find_enum(name)) {
             std::vector<std::string> names;
             for (const auto& v : e->values) names.push_back(v.first);
             j.names(names);
+        } else if (t.has_declared_enum) {
+            j.names(t.enum_names);
         } else {
             j.null();
         }
@@ -441,6 +476,20 @@ std::string manifest_json(const ManifestInput& in, const Registry& registry) {
         j.end().end();
     }
     j.end();
+    auto sorted_copy = [](std::vector<std::string> v) {
+        std::sort(v.begin(), v.end());
+        v.erase(std::unique(v.begin(), v.end()), v.end());
+        return v;
+    };
+    j.key("subgraphs").names(sorted_copy(in.subgraphs));
+    j.key("trees").names(sorted_copy(in.trees));
+    j.key("graphs").names(sorted_copy(in.graphs));
+    j.key("docs");
+    if (in.docs_index.empty()) {
+        j.null();
+    } else {
+        j.obj().key("index").val(in.docs_index).end();
+    }
     j.end();
     return j.str();
 }

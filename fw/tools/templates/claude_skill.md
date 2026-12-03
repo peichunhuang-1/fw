@@ -11,10 +11,12 @@ together by graph files. The full documentation of this fw version is installed 
 ```bash
 fw --help             # list all commands (pass --help to any subcommand)
 fw doctor --json      # verify ROS_DISTRO, AMENT_PREFIX_PATH, doxygen, and fw packages
+fw packages --json    # inspect AMENT_PREFIX_PATH overlay order, shadowed packages, and ABI status
 fw docs --path        # prints the user docs folder; English pages are under en/
 fw docs list --json   # list all documented built-in, installed, and project types
 fw docs show <type> --expand --json  # inspect any type's fields, wire .msg, header, and units
 fw docs generate      # generate ROS Message Wiki (MD/HTML/JSON) for this project's types/ and params/
+fw pack --verify      # export this project as an apt-installable .deb under /opt/ros/<distro>
 ```
 
 Read `<that folder>/en/README.md` first; it indexes every page and has a "Where to look" table by task. Open only the

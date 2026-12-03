@@ -15,17 +15,36 @@
 
 namespace fw {
 
-inline constexpr int kManifestVersion = 1;
+inline constexpr int kManifestVersion = 2;
 
 struct ManifestLibrary {
     std::string path;                 // relative to the install prefix: lib/<pkg>/<file>
     std::vector<std::string> blocks;  // the blocks it registers
 };
 
+struct ManifestDeclaredType {
+    std::string name;
+    std::string wire;
+    bool stamped = false;
+    std::string view;
+    std::string cpp;
+    std::string file;           // relative to source_dir (e.g. types/motors.hpp)
+    std::string public_header;  // installed include path (e.g. <pkg>/types/motors.hpp)
+    std::vector<std::string> enum_names;
+    bool is_enum = false;
+};
+
 struct ManifestInput {
     std::string package;
-    std::string source_dir;  // source files under it are recorded relative to it
+    std::string version;       // package version (from package.xml or --version)
+    std::string source_dir;    // source files under it are recorded relative to it
+    std::string types_target;  // exported CMake target for types (e.g. "<pkg>::types"), empty if none
     std::vector<ManifestLibrary> libraries;
+    std::vector<ManifestDeclaredType> declared_types;  // types from headers (including unused ones)
+    std::vector<std::string> subgraphs;  // relative paths installed under share/<pkg>/subgraphs/
+    std::vector<std::string> trees;      // relative paths installed under share/<pkg>/trees/
+    std::vector<std::string> graphs;     // relative paths installed under share/<pkg>/graphs/
+    std::string docs_index;              // relative path to docs_index.json (e.g. share/<pkg>/docs/docs_index.json)
 };
 
 // The manifest of the given libraries' blocks, which must be in the registry

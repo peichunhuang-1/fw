@@ -411,8 +411,11 @@ TEST_CASE(launch_file_text) {
     CHECK(has_text("GRAPH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'live.graph.yaml')"));
     CHECK(has_text("GRAPH_SHA256 = '" + r.graph->sha256 + "'"));
     CHECK(has_text("_box('io', '10.0', session),\n        _box('slam', '65.0', session),"));  // stop_timeout + 5 s
-    // Sessions (§6 M9 R1, S1-10): out/runs relative to the launch file, made with an atomic mkdir
-    CHECK(has_text("RUNS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../out/runs')"));
+    // Sessions (§6 M9 R1, S1-10) & RO/RW runtime_dir split: PROJECT_ROOT relative to the launch file, RUNS under runtime_dir
+    CHECK(has_text("PROJECT_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))"));
+    CHECK(has_text("RUNS = os.path.join(_default_runtime_dir(), 'out', 'runs')"));
+    CHECK(has_text("'--runtime-dir', LaunchConfiguration('runtime_dir')") &&
+          has_text("DeclareLaunchArgument('runtime_dir', default_value=''"));
     CHECK(has_text("GRAPH_NAME = 'live'") && has_text("os.mkdir(os.path.join(RUNS, name))") &&
           has_text("additional_env={'FW_SESSION': session}") && has_text("atexit.register(_remove_if_empty"));
     CHECK(has_text("JOB = False") && has_text("FW_LAUNCH_STATUS"));  // exit codes recorded in both modes

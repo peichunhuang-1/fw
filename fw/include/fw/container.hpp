@@ -321,6 +321,9 @@ struct GraphSpec {
     // The project root (§5): URIs name files under it (x://a.yaml -> <root>/x/a.yaml, §4.8). The graph file's
     // folder upwards to the first package.xml; graphs built in code set it when they use URIs.
     std::string root;
+    // Writable runtime directory (FW_RUNTIME_DIR) when `root` is a read-only installed package directory; empty or
+    // equal to `root` in development workspaces.
+    std::string runtime_root;
     // The graph file it was read from (absolute) and its text and sha256, for recordings (§6 M9 D4); empty for
     // graphs built in code
     std::string file, file_text, file_sha256;

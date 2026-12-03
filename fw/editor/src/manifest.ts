@@ -94,8 +94,8 @@ export function readManifest(stdout: string): Manifest | string {
   } catch {
     return "fw manifest gave no result";
   }
-  if (doc.fw_manifest !== 1 || !Array.isArray(doc.packages) || !Array.isArray(doc.builtin))
-    return `this editor reads fw manifest format 1, fw gave ${JSON.stringify(doc.fw_manifest)}; update the extension or fw`;
+  if ((doc.fw_manifest !== 1 && doc.fw_manifest !== 2) || !Array.isArray(doc.packages) || !Array.isArray(doc.builtin))
+    return `this editor reads fw manifest format 1 or 2, fw gave ${JSON.stringify(doc.fw_manifest)}; update the extension or fw`;
 
   const blocks = new Map<string, ManifestBlock>();
   const palette: PaletteItem[] = [];

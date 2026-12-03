@@ -23,6 +23,8 @@ from pathlib import Path
 # command -> the functions that read its arguments (tools/fw/*.cpp, src/rec.cpp)
 UNITS = {
     "manifest": ["manifest"],
+    "packages": ["packages"],
+    "pack": ["pack"],
     "check": ["check"],
     "launch": ["launch"],
     "sim world": ["sim_world"],

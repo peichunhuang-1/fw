@@ -1408,7 +1408,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
                 for (const auto& t : tl) return core_->blocks[t.block]->desc->inputs[t.port];
             throw std::logic_error("fw: plugin '" + b_->name + "' feeds no input");  // every instance comes from a connection
         }
-        const std::string& root() const override { return core_->g.root; }
+        const std::string& root() const override { return core_->g.runtime_root.empty() ? core_->g.root : core_->g.runtime_root; }
         void report(Health h, std::string message) override {
             core_->set_health(*b_, HealthSource::report, h, std::move(message));
         }

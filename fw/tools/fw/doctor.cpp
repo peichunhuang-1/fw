@@ -35,6 +35,8 @@ int print_command_help(const std::string& cmd) {
             "  check [options] <graph>            Validate a graph or behavior tree (--tree)\n"
             "  launch [options] <graph>           Launch a graph (real or sim target)\n"
             "  manifest [...]                     Build or inspect merged fw package manifests\n"
+            "  packages [--json]                  Show AMENT_PREFIX_PATH overlay order, shadowed packages & ABI\n"
+            "  pack [...]                         Export this project as an installable .deb package\n"
             "  types [--json] [--root <project>]  List port types and services\n"
             "  scaffold [...]                     Scaffold blocks, params, hardware, types, or adapters\n"
             "  spec schema|check|show|list|apply  Inspect and edit block/type specs\n"
@@ -100,8 +102,24 @@ int print_command_help(const std::string& cmd) {
     }
     if (cmd == "manifest") {
         std::printf(
-            "usage: fw manifest\n"
-            "       fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] -o <file> <lib.so>...\n");
+            "usage: fw manifest [--all] [--json]\n"
+            "       fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] [--version <ver>]\n"
+            "                   [--types-target <target>] [--docs-index <path>] -o <file> <lib.so>...\n");
+        return 0;
+    }
+    if (cmd == "packages") {
+        std::printf(
+            "usage: fw packages [--json]\n\n"
+            "Lists AMENT_PREFIX_PATH search order, discovered fw packages, active prefix,\n"
+            "shadowed lower-priority prefixes, ABI compatibility status, and exported asset counts.\n");
+        return 0;
+    }
+    if (cmd == "pack") {
+        std::printf(
+            "usage: fw pack [--root <project>] [-o <out-dir>] [--prefix /opt/ros/$ROS_DISTRO]\n"
+            "               [--version <ver>] [--no-build] [--allow-todo] [--verify]\n\n"
+            "Builds and packages an fw project into a reproducible Debian package (.deb) installing under\n"
+            "/opt/ros/<ROS_DISTRO>, complete with headers, libraries, subgraphs, trees, launch files, and docs.\n");
         return 0;
     }
     if (cmd == "new") {
@@ -267,7 +285,7 @@ int completion(int argc, char** argv) {
             "  cur=\"${COMP_WORDS[COMP_CWORD]}\"\n"
             "  prev=\"${COMP_WORDS[COMP_CWORD-1]}\"\n"
             "  cmd=\"${COMP_WORDS[1]:-}\"\n"
-            "  local cmds=\"new check launch manifest types scaffold spec docs doctor completion skill params data bt rec robots sim help\"\n"
+            "  local cmds=\"new check launch manifest packages pack types scaffold spec docs doctor completion skill params data bt rec robots sim help\"\n"
             "  if [[ $COMP_CWORD -eq 1 ]]; then\n"
             "    COMPREPLY=( $(compgen -W \"$cmds --help --version\" -- \"$cur\") )\n"
             "    return\n"
@@ -311,6 +329,8 @@ int completion(int argc, char** argv) {
             "    'check:Validate a graph or behavior tree'\n"
             "    'launch:Launch a graph'\n"
             "    'manifest:Inspect or generate package manifest'\n"
+            "    'packages:List discovered fw packages, overlay order, and ABI status'\n"
+            "    'pack:Export an fw project as a .deb package'\n"
             "    'types:List port types and services'\n"
             "    'scaffold:Scaffold blocks, params, hardware, or types'\n"
             "    'spec:Inspect and edit block/type specs'\n"

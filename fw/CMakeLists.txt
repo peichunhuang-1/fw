@@ -36,6 +36,7 @@ add_library(fw_core SHARED
   src/manifest.cpp
   src/priority.cpp
   src/params.cpp
+  src/runtime_dir.cpp
   src/units.cpp
   src/sources.cpp
   src/file_watch.cpp
@@ -181,6 +182,8 @@ add_executable(fw
   tools/fw/params.cpp
   tools/fw/docs.cpp
   tools/fw/doctor.cpp
+  tools/fw/packages.cpp
+  tools/fw/pack.cpp
   tools/fw/robots.cpp
   tools/fw/sim_world.cpp
 )
@@ -852,6 +855,10 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_launch.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_launch_scratch)
       set_tests_properties(fw_launch PROPERTIES TIMEOUT 180)
+      add_test(NAME fw_pack
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_pack.py $<TARGET_FILE:fw>
+                $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_pack_scratch)
+      set_tests_properties(fw_pack PROPERTIES TIMEOUT 300)
       add_test(NAME fw_job
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_job.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_job_scratch)

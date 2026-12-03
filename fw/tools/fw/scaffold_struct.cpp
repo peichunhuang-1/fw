@@ -331,7 +331,10 @@ int scaffold_service(StructRequest& r, bool write, SpecResult& out, Fail&& fail)
         if (!r.edit_mode && (t.id == req_id || t.id == res_id || t.id == outer_id || t.cpp == req_cpp || t.cpp == res_cpp || t.cpp == cpp))
             return fail("/name", fmt("there is a %s already%s; nothing was written", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()),
                         fmt("there is a %s already%s", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()));
-        if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) types.own[t.id] = {t.cpp, t.header};
+        if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) {
+            types.own[t.id] = {t.cpp, t.header};
+            if (!t.cmake_package.empty()) types.own_pkg[t.id] = {t.cmake_package, t.cmake_target};
+        }
     }
     const fs::path rel = r.edit_mode && !r.edit_file.empty() ? fs::path(r.edit_file) : fs::path("types") / (message_header(name) + ".hpp");
     const fs::path file = fs::path(root) / rel;
@@ -406,7 +409,7 @@ int scaffold_service(StructRequest& r, bool write, SpecResult& out, Fail&& fail)
         std::printf("fw scaffold: wrote %s\n", file.string().c_str());
         std::printf("fw scaffold: its service is %s\n", cpp.c_str());
     }
-    if (!types.ros_packages.empty()) {
+    if (!types.ros_packages.empty() || !types.fw_packages.empty()) {
         const BuildNeeds needs = add_build_needs(root, types);
         out.added = needs.added;
         out.left = needs.left;
@@ -501,7 +504,10 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         if (!r.edit_mode && (t.id == id || t.cpp == cpp))
             return fail("/name", fmt("there is a %s already%s; nothing was written", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()),
                         fmt("there is a %s already%s", t.id.c_str(), t.header.empty() ? "" : (" (" + t.header + ")").c_str()));
-        if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) types.own[t.id] = {t.cpp, t.header};
+        if (t.source == "package" && !t.header.empty() && !t.cpp.empty()) {
+            types.own[t.id] = {t.cpp, t.header};
+            if (!t.cmake_package.empty()) types.own_pkg[t.id] = {t.cmake_package, t.cmake_target};
+        }
     }
     const fs::path rel = r.edit_mode && !r.edit_file.empty() ? fs::path(r.edit_file) : fs::path(params || hardware ? "params" : "types") / (message_header(name) + ".hpp");
     const fs::path file = fs::path(root) / rel;
@@ -684,7 +690,7 @@ int scaffold_struct_request(StructRequest& r, bool write, SpecResult& out) {
         out.left.insert(out.left.end(), needs.left.begin(), needs.left.end());
     }
     // The packages its fields' types come from (a .msg's, block editor plan 1.6a), as a block's
-    if (!types.ros_packages.empty()) {
+    if (!types.ros_packages.empty() || !types.fw_packages.empty()) {
         const BuildNeeds needs = add_build_needs(root, types);
         out.added.insert(out.added.end(), needs.added.begin(), needs.added.end());
         out.left.insert(out.left.end(), needs.left.begin(), needs.left.end());

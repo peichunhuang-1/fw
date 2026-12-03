@@ -13,6 +13,7 @@
 #include "fw/data_file.hpp"
 #include "fw/registry.hpp"
 #include "fw/robot_hardware.hpp"
+#include "fw/runtime_dir.hpp"
 #include "model.hpp"
 
 namespace fw::internal {
@@ -320,7 +321,7 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
             b.type = u.plugin->name;
             b.box = u.box == kDefaultBox && g.boxes.empty() ? std::string() : u.box;
             b.uri = u.uri.text();
-            b.path = g.root + "/" + u.uri.prefix + "/" + u.uri.path;
+            b.path = resolve_uri_path(g.root, g.runtime_root, u.uri.prefix, u.uri.path, u.write);
             if (u.uri.prefix == "robot") {  // its robot.yaml; named only: what the world sends (sim), or nothing (real)
                 const std::string robot = u.uri.path.substr(0, u.uri.path.find('/'));
                 for (const auto& r : g.robots)

@@ -22,6 +22,24 @@ namespace {
 
 namespace fs = std::filesystem;
 
+void check_manifest_abi(const YAML::Node& m, int mf_ver, std::string& status, std::string& detail) {
+    if (!m["abi"] || !m["abi"].IsMap()) {
+        status = (mf_ver <= 1) ? "v1-legacy" : "unknown";
+        return;
+    }
+    const auto abi = m["abi"];
+    const long long ver = abi["version"] ? abi["version"].as<long long>(-1) : -1;
+    const std::string arch = abi["arch"] ? abi["arch"].as<std::string>("") : "";
+    const std::string comp = abi["compiler"] ? abi["compiler"].as<std::string>("") : "";
+    if (ver == static_cast<long long>(kAbiTag.version) && arch == kAbiTag.arch && comp == kAbiTag.compiler) {
+        status = (mf_ver <= 1) ? "v1-legacy" : "ok";
+        return;
+    }
+    status = "mismatch";
+    detail = "manifest ABI (" + std::to_string(ver) + "/" + arch + "/" + comp + ") != current fw ABI (" +
+             std::to_string(kAbiTag.version) + "/" + kAbiTag.arch + "/" + kAbiTag.compiler + ")";
+}
+
 }  // namespace
 
 PackageIndex read_package_index(const std::string* prefixes) {
@@ -33,7 +51,7 @@ PackageIndex read_package_index(const std::string* prefixes) {
     for (std::string p; std::getline(ss, p, ':');)
         if (!p.empty()) idx.prefixes.push_back(p);
 
-    std::set<std::string> seen_packages;
+    std::map<std::string, std::size_t> pkg_index;    // package -> index in idx.packages
     std::map<std::string, std::string> block_owner;  // block -> package
     std::map<std::string, std::string> prefix_owner; // filesystem plugin prefix -> package
     for (const auto& prefix : idx.prefixes) {
@@ -44,16 +62,64 @@ PackageIndex read_package_index(const std::string* prefixes) {
         for (const auto& e : fs::directory_iterator(dir, ec)) names.push_back(e.path().filename().string());
         std::sort(names.begin(), names.end());
         for (const auto& pkg : names) {
-            if (!seen_packages.insert(pkg).second) continue;  // an earlier prefix (an overlay) has it
+            const std::string mf_path = (fs::path(prefix) / "share" / pkg / "fw_manifest.json").string();
+            if (auto seen_it = pkg_index.find(pkg); seen_it != pkg_index.end()) {
+                // Record shadowed package entry for observability (`fw packages`)
+                ShadowedPackage sh;
+                sh.package = pkg;
+                sh.prefix = prefix;
+                sh.manifest_path = mf_path;
+                sh.abi_status = "unknown";
+                std::string raw;
+                if (internal::read_text(mf_path, raw)) {
+                    try {
+                        const YAML::Node sm = YAML::Load(raw);
+                        if (sm.IsMap()) {
+                            const int sv = sm["fw_manifest"] ? sm["fw_manifest"].as<int>(1) : 1;
+                            if (sm["version"] && sm["version"].IsScalar()) sh.version = sm["version"].as<std::string>();
+                            std::string detail;
+                            check_manifest_abi(sm, sv, sh.abi_status, detail);
+                        }
+                    } catch (const std::exception&) {
+                    }
+                }
+                idx.packages[seen_it->second].shadowed.push_back(std::move(sh));
+                continue;
+            }
             PackageManifest pm;
             pm.package = pkg;
             pm.prefix = prefix;
-            pm.manifest_path = (fs::path(prefix) / "share" / pkg / "fw_manifest.json").string();
+            pm.manifest_path = mf_path;
             internal::read_text(pm.manifest_path, pm.json);  // not there: empty, an error below
             try {
                 const YAML::Node m = YAML::Load(pm.json);
                 if (!m.IsMap() || !m["libraries"] || !m["libraries"].IsSequence())
                     throw std::runtime_error("not an fw manifest");
+                pm.manifest_version = m["fw_manifest"] ? m["fw_manifest"].as<int>(1) : 1;
+                if (m["version"] && m["version"].IsScalar()) pm.version = m["version"].as<std::string>();
+                check_manifest_abi(m, pm.manifest_version, pm.abi_status, pm.abi_detail);
+                if (m["cmake"] && m["cmake"].IsMap()) {
+                    if (m["cmake"]["package"] && m["cmake"]["package"].IsScalar())
+                        pm.cmake_package = m["cmake"]["package"].as<std::string>();
+                    if (m["cmake"]["types_target"] && m["cmake"]["types_target"].IsScalar())
+                        pm.cmake_types_target = m["cmake"]["types_target"].as<std::string>();
+                }
+                if (m["types"] && m["types"].IsSequence()) pm.type_count = m["types"].size();
+                auto read_str_seq = [&](const char* key, std::vector<std::string>& dst) {
+                    if (m[key] && m[key].IsSequence())
+                        for (const auto& item : m[key])
+                            if (item.IsScalar()) dst.push_back(item.as<std::string>());
+                };
+                read_str_seq("subgraphs", pm.subgraphs);
+                read_str_seq("trees", pm.trees);
+                read_str_seq("graphs", pm.graphs);
+                if (m["docs"] && m["docs"].IsMap() && m["docs"]["index"] && m["docs"]["index"].IsScalar()) {
+                    const fs::path dp = fs::path(prefix) / m["docs"]["index"].as<std::string>();
+                    if (fs::is_regular_file(dp, ec)) pm.docs_index = dp.string();
+                } else {
+                    const fs::path dp = fs::path(prefix) / "share" / pkg / "docs" / "docs_index.json";
+                    if (fs::is_regular_file(dp, ec)) pm.docs_index = dp.string();
+                }
                 for (const auto& lib : m["libraries"]) {
                     const std::string path = (fs::path(prefix) / lib["path"].as<std::string>()).string();
                     for (const auto& b : lib["blocks"]) {
@@ -69,11 +135,11 @@ PackageIndex read_package_index(const std::string* prefixes) {
                     for (const auto& b : m["blocks"]) {
                         if (!b["kind"] || b["kind"].as<std::string>() != "fs_plugin" || !b["prefix"] || !b["prefix"].IsScalar())
                             continue;
-                        const std::string prefix = b["prefix"].as<std::string>(), name = b["name"].as<std::string>();
-                        if (auto lib = pm.blocks.find(name); lib != pm.blocks.end()) pm.plugins[prefix] = lib->second;
-                        auto [it, fresh] = prefix_owner.emplace(prefix, pkg);
+                        const std::string plug_prefix = b["prefix"].as<std::string>(), name = b["name"].as<std::string>();
+                        if (auto lib = pm.blocks.find(name); lib != pm.blocks.end()) pm.plugins[plug_prefix] = lib->second;
+                        auto [it, fresh] = prefix_owner.emplace(plug_prefix, pkg);
                         if (!fresh && it->second != pkg)
-                            idx.errors.push_back("filesystem plugin prefix " + prefix + ":// is declared by two packages, '" +
+                            idx.errors.push_back("filesystem plugin prefix " + plug_prefix + ":// is declared by two packages, '" +
                                                  it->second + "' and '" + pkg + "'");
                     }
             } catch (const std::exception& e) {
@@ -81,10 +147,52 @@ PackageIndex read_package_index(const std::string* prefixes) {
                                      e.what() + "); rebuild the package");
                 continue;
             }
+            pkg_index[pkg] = idx.packages.size();
             idx.packages.push_back(std::move(pm));
         }
     }
     return idx;
+}
+
+std::optional<std::string> resolve_pkg_uri(const PackageIndex& index, const std::string& uri,
+                                           const std::string& asset_dir, std::string& error) {
+    if (uri.rfind("pkg://", 0) != 0) {
+        error = "not a pkg:// URI";
+        return std::nullopt;
+    }
+    const std::string rest = uri.substr(6);
+    const auto slash = rest.find('/');
+    if (slash == std::string::npos || slash == 0 || slash + 1 >= rest.size()) {
+        error = "invalid pkg:// URI '" + uri + "' (expected pkg://<package>/<relative-path>)";
+        return std::nullopt;
+    }
+    const std::string pkg = rest.substr(0, slash);
+    const std::string rel = rest.substr(slash + 1);
+    if (rel.front() == '/' || rel.find("..") != std::string::npos || rel.find('\\') != std::string::npos) {
+        error = "invalid path in '" + uri + "' (must be relative, without '..')";
+        return std::nullopt;
+    }
+    std::error_code ec;
+    // 1. Check discovered fw packages first (respects AMENT_PREFIX_PATH overlay priority)
+    for (const auto& p : index.packages) {
+        if (p.package != pkg) continue;
+        const fs::path cand = fs::path(p.prefix) / "share" / pkg / asset_dir / rel;
+        if (fs::is_regular_file(cand, ec)) return cand.lexically_normal().string();
+        // Fallback: graphs/<rel> for packages that installed directly under graphs/
+        const fs::path fb = fs::path(p.prefix) / "share" / pkg / "graphs" / rel;
+        if (fs::is_regular_file(fb, ec)) return fb.lexically_normal().string();
+        error = "asset '" + rel + "' not found in package '" + pkg + "' (looked in " + cand.string() + ")";
+        return std::nullopt;
+    }
+    // 2. Fallback: scan AMENT_PREFIX_PATH directly in case it is a pure asset/tree/subgraph package without blocks
+    for (const auto& prefix : index.prefixes) {
+        const fs::path cand = fs::path(prefix) / "share" / pkg / asset_dir / rel;
+        if (fs::is_regular_file(cand, ec)) return cand.lexically_normal().string();
+        const fs::path fb = fs::path(prefix) / "share" / pkg / "graphs" / rel;
+        if (fs::is_regular_file(fb, ec)) return fb.lexically_normal().string();
+    }
+    error = "package '" + pkg + "' not found on AMENT_PREFIX_PATH (for '" + uri + "')";
+    return std::nullopt;
 }
 
 namespace {

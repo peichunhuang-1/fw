@@ -1,4 +1,5 @@
 #include "fw/graph_file.hpp"
+#include "fw/runtime_dir.hpp"
 #include "fw/param_file.hpp"
 #include "fw/robot_hardware.hpp"
 
@@ -46,7 +47,9 @@ public:
             return finish(std::move(gf));
         }
         gf.project_root = root_ = find_project_root();
+        gf.runtime_root = resolve_runtime_dir(root_);
         gf.spec.root = root_;  // URIs name files under it (§4.8)
+        gf.spec.runtime_root = gf.runtime_root;
         gf.spec.file = fs::absolute(path_).lexically_normal().string();  // recordings carry it (§6 M9 D4)
         gf.spec.file_text = text;
         gf.spec.file_sha256 = gf.sha256;

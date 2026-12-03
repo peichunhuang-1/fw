@@ -1,6 +1,7 @@
 // Container::Core: lifecycle callbacks, the files blocks open, plugins and hot reload. Its methods in the sections
 // "lifecycle callbacks" and "drivers", which container_core.hpp declares in this order.
 #include "container_core.hpp"
+#include "fw/runtime_dir.hpp"
 
 namespace fw {
 
@@ -15,7 +16,16 @@ bool Container::Core::open_files(const std::string& start) {
         if (!r || (!r->file && r->spec.store.empty())) continue;
         const bool store = !r->file;
         const std::string uri = store ? r->spec.store : r->spec.plugin;
-        const std::string path = data::data_path(g.root, uri);
+        const std::string& rw_root = g.runtime_root.empty() ? g.root : g.runtime_root;
+        if (!g.root.empty() && rw_root != g.root && uri.rfind("data://", 0) == 0) {
+            std::string seed_err;
+            if (!seed_runtime_file(g.root, rw_root, "data", uri.substr(7), seed_err)) {
+                emit(Severity::error, "resource '" + r->name + "' (" + uri + "): " + seed_err);
+                ok = false;
+                continue;
+            }
+        }
+        const std::string path = data::data_path(rw_root, uri);
         const std::string what = "resource '" + r->name + "' (" + uri + ")";
         auto opened = data::open_data_file(path, r->spec, store || r->data_writer, store, box_name, start);
         for (const auto& n : opened.notes) emit(Severity::info, what + ": " + n);

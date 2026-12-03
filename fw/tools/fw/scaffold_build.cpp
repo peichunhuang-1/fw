@@ -50,7 +50,7 @@ std::vector<Token> tokens_of(const std::string& text, std::size_t from, std::siz
 // fw_add_blocks(LIBRARIES ...) with each of libraries it lacks: after its last, on a line of their own when they are
 void with_libraries(std::string& text, const CMakeCall& call, const std::vector<std::string>& libraries, std::vector<std::string>& linked) {
     const auto tokens = tokens_of(text, call.inner, call.close);
-    static const std::set<std::string> keywords = {"PACKAGE", "SOURCE_DIR", "INSTALL_COMPONENT", "LIBRARIES"};
+    static const std::set<std::string> keywords = {"PACKAGE", "SOURCE_DIR", "INSTALL_COMPONENT", "LIBRARIES", "NO_LAUNCH", "NO_DOCS"};
     std::size_t first = tokens.size(), last = tokens.size();  // the LIBRARIES keyword, and the last of its values
     for (std::size_t i = 0; i < tokens.size(); ++i)
         if (tokens[i].text == "LIBRARIES") {
@@ -114,7 +114,9 @@ bool with_finds(std::string& text, std::size_t before, const std::vector<std::st
 
 // CMakeLists.txt with the packages found and linked; as it was, with the reason in `needs.left`, when it has not one
 // fw_add_blocks() to add them to or no find_package() to put theirs after
-std::string cmake_with(const std::string& before, const std::vector<std::string>& packages, bool image, BuildNeeds& needs) {
+std::string cmake_with(const std::string& before, const std::vector<std::string>& ros_packages,
+                       const std::vector<std::pair<std::string, std::string>>& fw_packages, bool need_ros, bool image,
+                       BuildNeeds& needs) {
     std::string text = before;
     std::vector<std::string> found, linked;  // what was added, in the file's order
     const auto leave = [&](const std::string& why) {
@@ -125,12 +127,17 @@ std::string cmake_with(const std::string& before, const std::vector<std::string>
     if (calls.size() != 1) return leave(calls.empty() ? "it has no fw_add_blocks() call" : "it has more than one fw_add_blocks() call");
     const CMakeCall call = calls[0];
 
-    std::vector<std::string> libraries = {"fw::ros"};
+    std::vector<std::string> libraries;
+    if (need_ros || !ros_packages.empty()) libraries.push_back("fw::ros");
     if (image) libraries.push_back("fw::image");
-    for (const auto& p : packages) libraries.push_back("${" + p + "_TARGETS}");
+    for (const auto& p : ros_packages) libraries.push_back("${" + p + "_TARGETS}");
+    for (const auto& [_, target] : fw_packages) libraries.push_back(target);
     with_libraries(text, call, libraries, linked);
+    std::vector<std::string> find_pkgs = ros_packages;
+    for (const auto& [p, _] : fw_packages)
+        if (std::find(find_pkgs.begin(), find_pkgs.end(), p) == find_pkgs.end()) find_pkgs.push_back(p);
     // find_package(): after the last one before fw_add_blocks(), which is above the insertion just made
-    if (!with_finds(text, call.at, packages, found)) return leave("it has no find_package() before fw_add_blocks() to put the others after");
+    if (!with_finds(text, call.at, find_pkgs, found)) return leave("it has no find_package() before fw_add_blocks() to put the others after");
     needs.added.insert(needs.added.end(), found.begin(), found.end());
     needs.added.insert(needs.added.end(), linked.begin(), linked.end());
     return text;
@@ -299,6 +306,12 @@ BuildNeeds add_build_needs(const std::string& root, const ScaffoldTypes& types, 
     std::vector<std::string> packages;
     for (const auto& p : types.ros_packages)
         if (p != own) packages.push_back(p);
+    std::vector<std::pair<std::string, std::string>> fw_pkgs;
+    for (const auto& kv : types.fw_packages)
+        if (kv.first != own) fw_pkgs.push_back(kv);
+    std::vector<std::string> xml_pkgs = packages;
+    for (const auto& [p, _] : fw_pkgs)
+        if (std::find(xml_pkgs.begin(), xml_pkgs.end(), p) == xml_pkgs.end()) xml_pkgs.push_back(p);
     const fs::path cmake = fs::path(root) / "CMakeLists.txt", xml = fs::path(root) / "package.xml";
     std::string cmake_text, xml_text;
     if (!read_text(cmake, cmake_text)) {
@@ -306,15 +319,17 @@ BuildNeeds add_build_needs(const std::string& root, const ScaffoldTypes& types, 
     } else {
         if (packages.size() != types.ros_packages.size() && cmake_calls(cmake_text, "rosidl_generate_interfaces").empty())
             needs.left.push_back("CMakeLists.txt was not changed for " + own + "'s own messages: it has no rosidl_generate_interfaces()");
-        const std::string now = packages.empty() && !types.ros ? cmake_text : cmake_with(cmake_text, packages, types.image, needs);
+        const std::string now = packages.empty() && fw_pkgs.empty() && !types.ros
+                                    ? cmake_text
+                                    : cmake_with(cmake_text, packages, fw_pkgs, types.ros, types.image, needs);
         if (write && now != cmake_text && !(std::ofstream(cmake, std::ios::binary | std::ios::trunc) << now).flush())
             needs.left.push_back("CMakeLists.txt was not changed: it cannot be written");
     }
-    if (packages.empty()) return needs;
+    if (xml_pkgs.empty()) return needs;
     if (!read_text(xml, xml_text)) {
         needs.left.push_back("package.xml was not changed: it cannot be read");
     } else {
-        const std::string now = package_xml_with(xml_text, packages, needs);
+        const std::string now = package_xml_with(xml_text, xml_pkgs, needs);
         if (write && now != xml_text && !(std::ofstream(xml, std::ios::binary | std::ios::trunc) << now).flush())
             needs.left.push_back("package.xml was not changed: it cannot be written");
     }
@@ -328,6 +343,12 @@ BuildNeeds plan_build_needs(const std::string& root, const ScaffoldTypes& types,
     std::vector<std::string> packages;
     for (const auto& p : types.ros_packages)
         if (p != own) packages.push_back(p);
+    std::vector<std::pair<std::string, std::string>> fw_pkgs;
+    for (const auto& kv : types.fw_packages)
+        if (kv.first != own) fw_pkgs.push_back(kv);
+    std::vector<std::string> xml_pkgs = packages;
+    for (const auto& [p, _] : fw_pkgs)
+        if (std::find(xml_pkgs.begin(), xml_pkgs.end(), p) == xml_pkgs.end()) xml_pkgs.push_back(p);
     auto load_file = [&](const std::string& rel, std::string& out) -> bool {
         if (const auto it = unsaved.find(rel); it != unsaved.end()) {
             out = it->second;
@@ -341,15 +362,17 @@ BuildNeeds plan_build_needs(const std::string& root, const ScaffoldTypes& types,
     } else {
         if (packages.size() != types.ros_packages.size() && cmake_calls(cmake_text, "rosidl_generate_interfaces").empty())
             needs.left.push_back("CMakeLists.txt was not changed for " + own + "'s own messages: it has no rosidl_generate_interfaces()");
-        const std::string now = packages.empty() && !types.ros ? cmake_text : cmake_with(cmake_text, packages, types.image, needs);
+        const std::string now = packages.empty() && fw_pkgs.empty() && !types.ros
+                                    ? cmake_text
+                                    : cmake_with(cmake_text, packages, fw_pkgs, types.ros, types.image, needs);
         if (now != cmake_text) changes.push_back({"CMakeLists.txt", cmake_text, now});
     }
-    if (packages.empty()) return needs;
+    if (xml_pkgs.empty()) return needs;
     std::string xml_text;
     if (!load_file("package.xml", xml_text)) {
         needs.left.push_back("package.xml was not changed: it cannot be read");
     } else {
-        const std::string now = package_xml_with(xml_text, packages, needs);
+        const std::string now = package_xml_with(xml_text, xml_pkgs, needs);
         if (now != xml_text) changes.push_back({"package.xml", xml_text, now});
     }
     return needs;

@@ -1,4 +1,5 @@
 #include "fw/tree_file.hpp"
+#include "fw/package_index.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -26,12 +27,22 @@ bool identifier(const std::string& s) {
     return std::all_of(s.begin(), s.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
 }
 
-// A tree file's path (B1): relative to graphs/, ends with .tree.yaml, no .. and not absolute; empty when it is usable
+// A tree file's path (B1): relative to graphs/ or pkg://<pkg>/<rel>.tree.yaml, ends with .tree.yaml, no ..
 std::string path_problem(const std::string& p) {
     const std::string ext = ".tree.yaml";
+    if (p.rfind("pkg://", 0) == 0) {
+        const std::string rest = p.substr(6);
+        const auto slash = rest.find('/');
+        if (slash == std::string::npos || slash == 0 || slash + 1 >= rest.size() ||
+            rest.find("..") != std::string::npos || rest.find('\\') != std::string::npos)
+            return "a pkg:// tree URI has the form pkg://<package>/<rel>.tree.yaml, without ..";
+        if (p.size() <= ext.size() || p.compare(p.size() - ext.size(), ext.size(), ext) != 0)
+            return "a tree file's name ends with .tree.yaml";
+        return {};
+    }
     if (p.empty() || p.front() == '/' || p.find("..") != std::string::npos || p.find('\\') != std::string::npos)
-        return "a tree file is named relative to the project's graphs/ folder (trees/nav.tree.yaml), without .. or a "
-               "leading /";
+        return "a tree file is named relative to the project's graphs/ folder (trees/nav.tree.yaml) or "
+               "pkg://<package>/<rel>.tree.yaml, without .. or a leading /";
     if (p.size() <= ext.size() || p.compare(p.size() - ext.size(), ext.size(), ext) != 0)
         return "a tree file's name ends with .tree.yaml";
     return {};
@@ -46,10 +57,27 @@ std::string chain_text(const std::vector<std::string>& stack, std::size_t from, 
 struct Shared {
     std::string graphs_dir;
     const TreeTexts* unsaved = nullptr;  // read instead of these files
+    std::optional<PackageIndex> pkg_index;
     const std::string* text_of(const std::string& rel) const {
         if (!unsaved) return nullptr;
         auto it = unsaved->find(rel);
         return it == unsaved->end() ? nullptr : &it->second;
+    }
+    std::string disk_path(const std::string& rel, std::string& err) {
+        if (rel.rfind("pkg://", 0) == 0) {
+            if (!pkg_index) pkg_index = read_package_index();
+            auto resolved = resolve_pkg_uri(*pkg_index, rel, "trees", err);
+            return resolved ? *resolved : std::string();
+        }
+        std::error_code ec;
+        const fs::path primary = (fs::path(graphs_dir) / rel).lexically_normal();
+        if (fs::is_regular_file(primary, ec)) return primary.string();
+        // Installed package layout: graphs/trees/foo.tree.yaml is installed at share/<pkg>/trees/foo.tree.yaml
+        if (rel.rfind("trees/", 0) == 0) {
+            const fs::path installed = (fs::path(graphs_dir).parent_path() / "trees" / rel.substr(6)).lexically_normal();
+            if (fs::is_regular_file(installed, ec)) return installed.string();
+        }
+        return primary.string();
     }
     std::map<std::string, std::shared_ptr<const TreeSpec>> done;  // parsed without errors
     std::set<std::string> failed;                                 // parsed, with errors (reported once)
@@ -60,13 +88,15 @@ struct Shared {
 class TreeParser : public internal::YamlReader {
 public:
     TreeParser(Shared& sh, const std::string& rel)
-        : YamlReader("graphs/" + rel, rel), sh_(sh), rel_(rel) {}
+        : YamlReader(rel.rfind("pkg://", 0) == 0 ? rel : ("graphs/" + rel), rel), sh_(sh), rel_(rel) {}
 
     // The parsed tree, null when it (or a SubTree) has errors
     std::shared_ptr<const TreeSpec> run(const std::string& text) {
         auto t = std::make_shared<TreeSpec>();
         t->path = rel_;
-        t->file = (fs::path(sh_.graphs_dir) / rel_).lexically_normal().string();
+        std::string derr;
+        const std::string dp = sh_.disk_path(rel_, derr);
+        t->file = dp.empty() ? rel_ : dp;
         t->sha256 = internal::sha256_hex(text);
         t->text = text;
         YAML::Node root;
@@ -502,9 +532,10 @@ private:
             return;
         }
         if (!sh_.failed.count(t.tree_path)) {
-            const auto file = (fs::path(sh_.graphs_dir) / t.tree_path).lexically_normal().string();
-            if (!sh_.text_of(t.tree_path) && !std::ifstream(file, std::ios::binary)) {
-                error(at, "SubTree '" + t.tree_path + "': cannot read " + file);
+            std::string derr;
+            const std::string file = sh_.disk_path(t.tree_path, derr);
+            if (!sh_.text_of(t.tree_path) && (file.empty() || !std::ifstream(file, std::ios::binary))) {
+                error(at, "SubTree '" + t.tree_path + "': " + (derr.empty() ? ("cannot read " + file) : derr));
                 return;
             }
             if ((t.subtree = parse(sh_, t.tree_path))) return;
@@ -542,7 +573,8 @@ public:
         if (text) {
             body = *text;
         } else {
-            const auto file = (fs::path(sh.graphs_dir) / rel).lexically_normal();
+            std::string derr;
+            const std::string file = sh.disk_path(rel, derr);
             std::ifstream f(file, std::ios::binary);
             if (!f) return nullptr;  // the caller reports it where the file is named
             std::stringstream ss;
@@ -572,10 +604,11 @@ TreeFileResult run(const std::string& graphs_dir, const std::string& path, const
         return std::move(sh.out);
     }
     if (!text) {
-        const auto file = (fs::path(graphs_dir) / path).lexically_normal().string();
+        std::string derr;
+        const std::string file = sh.disk_path(path, derr);
         std::ifstream f(file, std::ios::binary);
         if (!f) {
-            sh.out.errors.push_back(file + ": cannot read the tree file");
+            sh.out.errors.push_back(derr.empty() ? (file + ": cannot read the tree file") : derr);
             sh.out.diagnostics.push_back({Severity::error, sh.out.errors.back(), {}, 0, 0, path});
             return std::move(sh.out);
         }

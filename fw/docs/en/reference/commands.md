@@ -36,19 +36,23 @@ fw spec list [--json] [--stdin-files] [--root <project>]
 fw spec apply <file>[#<name>] [--json] [--stdin-files] [--edits] [--rename <old>=<new>]... [--root <project>]
                                                 surgically apply a spec on stdin to an existing registration or struct, with explicit renames
 fw types [--json] [--stdin-files]               the types and services ports can have
-fw manifest                                     lists every block (JSON)
-fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] -o <file> <lib.so>...
-                                                writes a package's manifest (fw_add_blocks() calls it in the build)
+fw manifest [--all] [--json]                    lists every block (JSON)
+fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] [--version <ver>]
+            [--types-target <target>] [--docs-index <path>] -o <file> <lib.so>...
+                                                writes a package's manifest v2 (fw_add_blocks() calls it in the build)
+fw packages [--json]                            shows AMENT_PREFIX_PATH overlay order, discovered fw packages, shadowed prefixes & ABI
+fw pack [--root <project>] [-o <out-dir>] [--prefix <dir>] [--version <ver>] [--no-build] [--allow-todo] [--verify]
+                                                exports a project as an apt-installable .deb (default prefix /opt/ros/$ROS_DISTRO)
 fw check [--json [--stdin | --stdin-files]] [--profile dev|prod] [--target real|sim] <graph>
                                                 checks without running
 fw check --json [--stdin-files] --tree <tree.yaml>
                                                 checks one tree file
-fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod] [--target real|sim] [--instance <name>]
+fw launch <graph> [-o <file>] [--no-run] [--for-install] [--profile dev|prod] [--target real|sim] [--instance <name>] [--runtime-dir <dir>]
                                                 generates a launch file and runs it
 fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]
                                                 looks at the running simulated world; starts nothing
-fw params set 'config://<file>#/<key>' <value>
-fw params diff | commit | discard [--group <g>] [config://<file>]
+fw params set [--runtime-dir <dir>] 'config://<file>#/<key>' <value>
+fw params diff | commit | discard [--runtime-dir <dir>] [--group <g>] [config://<file>]
 fw data backups data://<file>
 fw data restore data://<file> --backup <n>
 fw rec list [--graph <g>] [--since <t>] [--json]
@@ -61,7 +65,7 @@ fw bt import <file.xml> <dir under graphs/> [--force] [--json]
 fw bt export <tree.yaml> [-o <file.xml>] [--json]
 fw bt trace <file.mcap> [--block <b>] [--at <seconds>] [--json]
 fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [--profile dev|prod]
-             [--target real|sim] [--instance <name>]
+             [--target real|sim] [--instance <name>] [--runtime-dir <dir>]
                                                 runs one box on its own
 ```
 
@@ -79,7 +83,7 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 
 `fw docs` (or `fw docs --path`) prints the folder of the documentation installed with this fw version (`share/fw/docs`; `en/` holds the English pages). The environment variable `FW_DOCS_DIR` overrides it. The Claude Code skill that `fw new` writes (`.claude/skills/fw/SKILL.md`) reads the documentation from there, so it always matches the framework the project builds against. `fw docs generate` combines Doxygen XML with `FW_REGISTER_TYPE`, `FW_PARAMS`, `FW_HARDWARE`, `FW_ENUM`, and the built manifest (when present) to generate ROS Message Wiki Markdown, offline searchable HTML, and `docs_index.json` from `types/` and `params/` (default output: `.fw/docs`). `fw docs list` and `fw docs show <id-or-name> [--expand]` query the current project, installed packages' `share/<pkg>/docs/docs_index.json` along `AMENT_PREFIX_PATH`, and built-in `fw` API docs (`share/fw/docs/api/`), with `--json` for AI agents and tools.
 
-`fw doctor [--json]` checks `ROS_DISTRO`, `AMENT_PREFIX_PATH` order, `doxygen` availability, documentation paths, and discovered `fw` packages. `fw completion bash|zsh` prints a shell completion script (`/opt/fw/setup.bash` loads bash completion automatically in interactive shells). Every command accepts `--help` / `-h` and `fw help <command>` (exit code 0).
+`fw doctor [--json]` checks `ROS_DISTRO`, `AMENT_PREFIX_PATH` order, `doxygen` availability, documentation paths, and discovered `fw` packages. `fw packages [--json]` prints the `AMENT_PREFIX_PATH` overlay precedence, every discovered `fw` package's version and ABI status, and any shadowed lower-priority installations. `fw pack` builds in Release mode and exports a reproducible Debian package (`ros-<distro>-<pkg-kebab>_<ver>_<arch>.deb`, default prefix `/opt/ros/<distro>`) containing headers, `<pkg>::types`, block libraries, subgraphs, behavior trees, root graphs, launch files, read-only default `config/`, and Doxygen docs; when running an installed package standalone, writable state (`out://`, `state://`, `data://`, `config://` overlay, `.fw/`) is separated into `FW_RUNTIME_DIR` (default `${XDG_DATA_HOME:-$HOME/.local/share}/fw/<pkg>`, overridable via `--runtime-dir` or `runtime_dir:=`). `fw completion bash|zsh` prints a shell completion script (`/opt/fw/setup.bash` loads bash completion automatically in interactive shells). Every command accepts `--help` / `-h` and `fw help <command>` (exit code 0).
 
 `fw skill` prints the skill of this fw version; `fw skill --update` writes it to the project's `.claude/skills/fw/SKILL.md`, replacing the version an older fw wrote, and changes nothing when the content is the same. Run it once after upgrading fw. The file is managed by fw, and `--update` overwrites manual changes; put the project's own instructions for Claude Code in `CLAUDE.md`.
 

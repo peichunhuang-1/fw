@@ -99,13 +99,22 @@ struct FwMessages {
 const std::vector<FwMessages>& fw_messages();
 struct ScaffoldTypes {
     std::vector<std::string> includes, ros_packages;
+    std::vector<std::pair<std::string, std::string>> fw_packages;  // installed fw packages: {cmake_package, cmake_target}
     bool image = false;  // fw::Image also links fw::image
     bool ros = false;    // it links fw::ros whatever its types: a ROS boundary, an mcap driver (block editor plan 1.5a)
-    // This project's types that a header of it declares (fw types: its C++ name and header), by type ID
+    // This project's and installed fw packages' types (C++ name and header), by type ID
     std::map<std::string, std::pair<std::string, std::string>> own;
+    // External installed fw package metadata by type ID: {cmake_package, cmake_target}
+    std::map<std::string, std::pair<std::string, std::string>> own_pkg;
 
     void needs(std::vector<std::string>& list, const std::string& item) {
         if (std::find(list.begin(), list.end(), item) == list.end()) list.push_back(item);
+    }
+    void needs_fw_pkg(const std::string& pkg, const std::string& target) {
+        if (pkg.empty()) return;
+        for (const auto& [p, _] : fw_packages)
+            if (p == pkg) return;
+        fw_packages.emplace_back(pkg, target.empty() ? (pkg + "::types") : target);
     }
 
     // Only a name that says what it is in C++; the rest would be a guess, so it does not compile
@@ -128,6 +137,8 @@ struct ScaffoldTypes {
         }
         if (const auto it = own.find(type); it != own.end()) {
             needs(includes, "#include \"" + it->second.second + "\"");
+            if (const auto pit = own_pkg.find(type); pit != own_pkg.end())
+                needs_fw_pkg(pit->second.first, pit->second.second);
             return it->second.first;
         }
         const auto first = type.find('/'), last = type.rfind('/');
@@ -210,6 +221,7 @@ struct TypeRow {
     std::string id, source, group, wire, cpp, header;  // empty wire: in-process (cannot cross boxes)
     std::vector<std::string> enum_names;
     bool is_enum = false;
+    std::string cmake_package = {}, cmake_target = {};  // non-empty for installed external fw packages
 };
 struct ServiceRow {
     std::string id;        // ROS .srv ID (<pkg>/srv/<Name>); empty for a project service struct (named by cpp)
@@ -276,6 +288,12 @@ int data(int argc, char** argv);
 
 // params.cpp
 int params(int argc, char** argv);
+
+// packages.cpp
+int packages(int argc, char** argv);
+
+// pack.cpp
+int pack(int argc, char** argv);
 
 // docs.cpp
 std::optional<fs::path> user_docs_dir();

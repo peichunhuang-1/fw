@@ -12,11 +12,14 @@
 namespace fw_cli {
 int usage() {
     std::fprintf(stderr,
-                 "usage: fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] -o <file> <lib.so>...\n"
-                 "       fw manifest\n"
+                 "usage: fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] [--version <ver>]\n"
+                 "                   [--types-target <target>] [--docs-index <path>] -o <file> <lib.so>...\n"
+                 "       fw manifest [--all] [--json]\n"
+                 "       fw packages [--json]                     (discovered fw packages, AMENT_PREFIX_PATH order, shadowed & ABI)\n"
+                 "       fw pack [--root <project>] [-o <out-dir>] [--prefix <dir>] [--version <ver>] [--no-build] [--allow-todo] [--verify]\n"
                  "       fw check [--json [--stdin | --stdin-files]] [--profile dev|prod] [--target real|sim] <graph>\n"
                  "       fw check --json [--stdin-files] --tree <tree.yaml>\n"
-                 "       fw launch <graph> [-o <file>] [--no-run] [--profile dev|prod] [--target real|sim] [--instance <name>]\n"
+                 "       fw launch <graph> [-o <file>] [--no-run] [--for-install] [--profile dev|prod] [--target real|sim] [--instance <name>] [--runtime-dir <dir>]\n"
                  "       fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]   (the simulated world, and whether\n"
                  "                    the graph may run in it; starts nothing)\n"
                  "       fw new <name> [--path <dir>]\n"
@@ -48,8 +51,8 @@ int usage() {
                  "       fw bt export <tree.yaml> [-o <file.xml>] [--json]\n"
                  "       fw bt trace <file.mcap> [--block <name>] [--at <seconds>] [--json]\n"
                  "       fw rec list|show|note|recover|rm|prune ...   (fw rec for its usage)\n"
-                 "       fw params set config://<file>#/<key> <value>   (YAML: 2.5, true, [1, 2], \"text\")\n"
-                 "       fw params diff|commit|discard [--group <g>] [config://<file>[#/<scope>]]\n"
+                 "       fw params set [--runtime-dir <dir>] config://<file>#/<key> <value>   (YAML: 2.5, true, [1, 2], \"text\")\n"
+                 "       fw params diff|commit|discard [--runtime-dir <dir>] [--group <g>] [config://<file>[#/<scope>]]\n"
                  "       fw data backups data://<file>\n"
                  "       fw data restore data://<file> --backup <n>   (n from fw data backups; the boxes using it are stopped)\n"
                  "         (options: --root <project>; default: the package.xml above this folder)\n",
@@ -75,6 +78,8 @@ int main(int argc, char** argv) {
     if (argc >= 3 && (std::strcmp(argv[2], "--help") == 0 || std::strcmp(argv[2], "-h") == 0))
         return print_command_help(argv[1]);
     if (std::strcmp(argv[1], "manifest") == 0) return argc == 2 ? merged() : manifest(argc - 2, argv + 2);
+    if (std::strcmp(argv[1], "packages") == 0) return packages(argc - 2, argv + 2);
+    if (std::strcmp(argv[1], "pack") == 0) return pack(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "check") == 0) return check(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "launch") == 0) return launch(argc - 2, argv + 2);
 #ifdef FW_WITH_ROS_WRITERS

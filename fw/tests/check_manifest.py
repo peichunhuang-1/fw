@@ -24,7 +24,9 @@ with open(manifest_path, "rb") as f:
     raw = f.read()
 m = json.loads(raw)
 
-check(m["fw_manifest"] == 1 and m["package"] == "fw_sample", "header")
+check(m["fw_manifest"] == 2 and m["package"] == "fw_sample", "header")
+check(m["cmake"] == {"package": "fw_sample", "types_target": "fw_sample::types"}, "cmake: %s" % m.get("cmake"))
+check("subgraphs" in m and "trees" in m and "graphs" in m and "docs" in m, "manifest v2 asset keys")
 check(m["abi"]["version"] == 12 and m["abi"]["arch"] in ("arm64", "amd64"), "abi")
 lib_name = os.path.basename(lib)
 check(m["libraries"] == [{"path": "lib/fw_sample/" + lib_name, "blocks": ["Arm", "Encoder", "Planner", "positive", "scale", "tally", "ticker"]}],
@@ -107,7 +109,8 @@ types = {x["name"]: x for x in m["types"]}
 check(list(types) == sorted(types), "types sorted")
 # The C++ name and registration file (M6 / M8 supplement A2): relative to the package when it is in it
 check(types["sample/Path"] == {"name": "sample/Path", "wire": None, "stamped": False, "view": None, "cpp": "sample::Path",
-                               "file": "types/plan.hpp", "enum": None}, "Path type: %s" % types.get("sample/Path"))
+                               "file": "types/plan.hpp", "public_header": "fw_sample/types/plan.hpp", "enum": None},
+      "Path type: %s" % types.get("sample/Path"))
 check(types["sample/Counts"]["cpp"] == "sample::Counts" and types["sample/Counts"]["file"] == "algorithms/tally/tally.cpp",
       "a type registered in a .cpp: %s" % types.get("sample/Counts"))
 check(types["fw/int32"]["cpp"] == "std::int32_t" and types["fw/int32"]["file"].endswith("fw/type_id.hpp")
@@ -185,7 +188,10 @@ other = os.path.join(scratch, "other")
 os.makedirs(other, exist_ok=True)
 open(os.path.join(other, "package.xml"), "w").write("<package><name>other</name></package>\n")
 ty = {x["id"]: x for x in fw_types(scratch, "--root", other)["types"]}
-check(ty.get("sample/Path", {}).get("header") is None, "another package's type: no header (its include path is unknown)")
+check(ty.get("sample/Path", {}).get("header") == "fw_sample/types/plan.hpp"
+      and ty.get("sample/Path", {}).get("cmake_package") == "fw_sample"
+      and ty.get("sample/Path", {}).get("cmake_target") == "fw_sample::types",
+      "another package's type exposes its installed public_header and cmake target: %s" % ty.get("sample/Path"))
 r = subprocess.run([fw, "types", "--bogus"], capture_output=True, text=True, env=env)
 check(r.returncode == 2 and "fw types" in r.stderr, "fw types usage")
 

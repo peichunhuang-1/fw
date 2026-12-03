@@ -57,6 +57,7 @@
 #include "fw/graph_file.hpp"
 #include "fw/package_index.hpp"
 #include "fw/priority.hpp"
+#include "fw/runtime_dir.hpp"
 #include "fw/ros/box_node.hpp"
 #include "fw/ros/sim_world.hpp"
 #include "fw/ros/tap_recorder.hpp"
@@ -248,7 +249,7 @@ const char* state_name(std::uint8_t id) {
 
 int usage() {
     std::fprintf(stderr, "usage: fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] "
-                         "[--profile dev|prod] [--target real|sim] [--instance <name>]\n");
+                         "[--profile dev|prod] [--target real|sim] [--instance <name>] [--runtime-dir <dir>]\n");
     return 2;
 }
 
@@ -303,7 +304,7 @@ int main(int argc, char** argv) {
     bool autostart = false, child = false;
     fw::Profile profile = fw::Profile::dev;
     fw::Target target = fw::Target::real;
-    std::string instance;
+    std::string instance, runtime_dir;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--child" && i + 1 < argc) {  // internal: the inner process, with the outer process's socket
@@ -330,6 +331,8 @@ int main(int argc, char** argv) {
             target = t == "sim" ? fw::Target::sim : fw::Target::real;
         } else if (a == "--instance" && i + 1 < argc) {
             instance = argv[++i];  // empty: the world's only robot of the graph's kind
+        } else if (a == "--runtime-dir" && i + 1 < argc) {
+            runtime_dir = argv[++i];  // empty: resolve via FW_RUNTIME_DIR or default
         } else if (a == "--ros-args") break;  // ROS arguments follow (remapping, log level)
         else return usage();
     }
@@ -388,6 +391,30 @@ int main(int argc, char** argv) {
     auto spec = gf.spec;
     spec.profile = profile;
     spec.target = target;
+    spec.runtime_root = fw::resolve_runtime_dir(gf.project_root, runtime_dir);
+    if (!spec.runtime_root.empty() && spec.runtime_root != gf.project_root) {
+        std::string rt_err;
+        if (!fw::ensure_writable_runtime_dir(spec.runtime_root, rt_err)) {
+            std::fprintf(stderr, "error: fw_container: %s\n", rt_err.c_str());
+            rclcpp::shutdown();
+            return 1;
+        }
+        // Seed any referenced config:// files via copy-on-write so hot reload and fw params commit never touch RO install
+        for (const auto& e : spec.edges) {
+            for (const std::string* ep : {&e.from, &e.to}) {
+                if (ep->rfind("config://", 0) != 0) continue;
+                std::string rel = ep->substr(9);
+                const auto cut = rel.find_first_of("#:");
+                if (cut != std::string::npos) rel.resize(cut);
+                std::string seed_err;
+                if (!fw::seed_runtime_file(gf.project_root, spec.runtime_root, "config", rel, seed_err)) {
+                    std::fprintf(stderr, "error: fw_container: %s\n", seed_err.c_str());
+                    rclcpp::shutdown();
+                    return 1;
+                }
+            }
+        }
+    }
     std::unique_ptr<fw::ros::SimWorld> world;  // the sim target's world (sim-protocol.md)
     rclcpp::NodeOptions options;
     if (target == fw::Target::sim) {  // sim-protocol.md: the world's time, and the robot's namespace
