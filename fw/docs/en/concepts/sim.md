@@ -4,7 +4,23 @@
 
 One graph runs both on the robot and in a simulated world. Only the blocks that touch hardware (devices and drivers) are swapped: under the **sim target** the framework replaces each of them with a **bridge** to the world, with the same ports. Every other block, including actuators with their `SAFE_STOP` and `WATCHDOG`, runs as it is in both targets.
 
-The world is a separate program: a simulator such as Isaac Sim with the robot placed in it. It speaks the [simulator protocol](../reference/sim-protocol.md). For tests without a simulator, `tools/fw_sim_mock.py` is a world that speaks the same protocol.
+The world is a separate program: a simulator such as Isaac Sim with the robot placed in it. It speaks the [simulator protocol](../reference/sim-protocol.md). For tests without a simulator, `fw_sim_mock` (installed with fw; its source is `tools/fw_sim_mock.py`) is a world that speaks the same protocol.
+
+`fw_sim_mock` places robots from their `robot.yaml`, moves them with a kinematic model, and sends synthetic sensor data (a camera's images are a synthetic pattern). These options bring it closer to real motors:
+
+```bash
+fw_sim_mock --robot robots/diffbot/robot.yaml:r1 --mode lockstep \
+    --motor 0.01,0.02,0.05,1.5 --encoder-cpr 4096 --diff-drive 0.05,0.3
+```
+
+| Option | Meaning |
+|---|---|
+| `--motor J,B,FC,TMAX` | `joint_effort` joints are motors: each holds the last torque it was sent (limited to `TMAX` N·m) and turns the inertia `J` (kg·m²) against viscous damping `B` (N·m·s/rad) and Coulomb friction `FC` (N·m); at rest it does not move while the torque does not overcome the friction. Without it, a torque command adds effort × dt to the joint's speed once |
+| `--encoder-cpr N` | `joint_state` is an encoder's: positions in whole counts of `N` per turn, and no velocity (the robot's side estimates it) |
+| `--diff-drive RADIUS,TRACK` | The left and right wheels' speeds (`left`, `right`, or `fl`/`rl` and `fr`/`rr`) move the base, instead of `base_twist` |
+| `--dt`, `--rtf`, `--reset-after`, `--duration` | The physics step (0.002 s by default), realtime's speed relative to wall time, a reset once that many seconds after start, exit after that many seconds |
+
+`fw_sim_mock --help` lists every option; while it runs it reads `reset`, `pause`, `resume`, `status` and `quit` from stdin.
 
 > Status: the realtime and lockstep modes, and a reset of the world. One launch drives one robot of the world. Launching one graph twice, for two robots, is not supported yet, because fw's own topics (`/fw/...`) would clash.
 

@@ -4,7 +4,23 @@
 
 同一張圖既能在機器人上跑，也能在模擬的世界裡跑。抽換的只有碰到硬體的 block（device 與 driver）：在 **sim target** 下，框架把它們各自換成一個連到世界的 **bridge**，埠完全相同。其他 block，包括致動者和它的 `SAFE_STOP`、`WATCHDOG`，在兩個 target 下都是同一份程式。
 
-世界是另一個程式：放了機器人的模擬器，例如 Isaac Sim。它遵守[模擬器協定](../reference/sim-protocol.md)。沒有模擬器時可以用 `tools/fw_sim_mock.py` 測試，它是一個遵守同一份協定的世界。
+世界是另一個程式：放了機器人的模擬器，例如 Isaac Sim。它遵守[模擬器協定](../reference/sim-protocol.md)。沒有模擬器時可以用 `fw_sim_mock`（隨 fw 安裝；原始碼在 `tools/fw_sim_mock.py`） 測試，它是一個遵守同一份協定的世界。
+
+`fw_sim_mock` 依 `robot.yaml` 放置機器人，以運動學模型移動它，感測器送出合成的資料（相機影像是合成的圖樣）。以下選項讓它更接近實際的馬達：
+
+```bash
+fw_sim_mock --robot robots/diffbot/robot.yaml:r1 --mode lockstep \
+    --motor 0.01,0.02,0.05,1.5 --encoder-cpr 4096 --diff-drive 0.05,0.3
+```
+
+| 選項 | 意思 |
+|---|---|
+| `--motor J,B,FC,TMAX` | `joint_effort` 的關節是馬達：保持最後收到的力矩（限制在 `TMAX` N·m 內），轉動慣量 `J`（kg·m²），受黏滯阻尼 `B`（N·m·s/rad）與庫倫摩擦 `FC`（N·m）；靜止時力矩不超過摩擦就不動。沒有這個選項時，一個力矩命令只把 effort × dt 加到速度上一次 |
+| `--encoder-cpr N` | `joint_state` 是編碼器：位置以每圈 `N` 格取整，不給速度（由機器人端估測） |
+| `--diff-drive RADIUS,TRACK` | 左右輪（`left`、`right`，或 `fl`／`rl` 與 `fr`／`rr`）的轉速推動車體，而不是 `base_twist` |
+| `--dt`、`--rtf`、`--reset-after`、`--duration` | 物理步長（預設 0.002 s）、realtime 的速度倍率、啟動後幾秒重置一次、幾秒後結束 |
+
+`fw_sim_mock --help` 列出全部選項；執行中可從標準輸入下 `reset`、`pause`、`resume`、`status`、`quit`。
 
 > 現況：支援 realtime 與 lockstep 兩種模式，以及世界的 reset。一次啟動只驅動世界裡的一台機器人。同一張圖為兩台機器人各啟動一次還不支援，因為 fw 自己的 topic（`/fw/...`）會撞名。
 

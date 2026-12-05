@@ -102,7 +102,24 @@ function(_fw_add_blocks_impl)
       $<BUILD_INTERFACE:${fw_inc_stage}>
       $<INSTALL_INTERFACE:include>
     )
-    fw_link_unique(${types_lib} PUBLIC fw::core ${FW_LIBRARIES})
+    # A library of this project's own (add_library before fw_add_blocks, e.g. a static solver) is in no export set:
+    # the installed <pkg>::types cannot name it, so it links only while building (a static one is inside the .so)
+    set(types_links "")
+    foreach(l IN LISTS FW_LIBRARIES)
+      if(TARGET ${l})
+        set(l_real ${l})
+        get_target_property(l_aliased ${l} ALIASED_TARGET)
+        if(l_aliased)
+          set(l_real ${l_aliased})
+        endif()
+        get_target_property(l_imported ${l_real} IMPORTED)
+        if(NOT l_imported)
+          set(l "$<BUILD_INTERFACE:${l}>")
+        endif()
+      endif()
+      list(APPEND types_links ${l})
+    endforeach()
+    fw_link_unique(${types_lib} PUBLIC fw::core ${types_links})
     set_target_properties(${types_lib} PROPERTIES
       EXPORT_NAME types
       INSTALL_RPATH "$ORIGIN;$ORIGIN/.."

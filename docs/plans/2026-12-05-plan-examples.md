@@ -120,4 +120,9 @@ E1 與 E2 互不相依，可並行；E3 需要兩者；E5 在 E4 之後。
 
 ## 7. 進度紀錄
 
-（尚未開始）
+- **E0**（2026-12-05）：`.gitmodules` 與兩個 submodule（a589f06）；`docker/package.sh` 排除它們。以當時的 fw `.deb` 建置：`diffbot_fw` 骨架通過；`orb_slam3_fw` 失敗於 `install(EXPORT)`：`fw_add_blocks(LIBRARIES nls …)` 把專案自己的靜態函式庫 `nls` 連到匯出的 `<pkg>_fw_types`，而 `nls` 不在任何 export set。修正在 fw 的 `FwBlocks.cmake`：`LIBRARIES` 中專案自己的（非 imported）目標以 `$<BUILD_INTERFACE:…>` 連到 types 函式庫。GitHub 上的 `peichunhuang-1/diffbot_fw` 尚待使用者建立並 push（本機無 GitHub 認證）。
+- **E2**（2026-12-05）：
+  - fw：`fw_sim_mock.py` 的 `--motor`、`--encoder-cpr`、`--diff-drive` 左右輪（32b6162）；mock 隨 fw 安裝為 `fw_sim_mock`，文件（`concepts/sim.md` 中英文）列出選項。
+  - `diffbot_fw`（9b6c8a5）：`robots/diffbot/`（robot.yaml、URDF；硬體項目 `wheel_radius`、`track`、`max_speed`、`max_torque`、`encoder_cpr`）；型別 `WheelAngles`／`WheelSpeeds`／`WheelTorques`，各以 `JointState` 的 position／velocity／effort 為 `.msg` 形式；device `Motors`（實機目標下是與 mock 相同的馬達模型）；group `wheel_loop`（2 ms：`motors` → `SpeedEstimator` → `WheelPid`）；`WheelPid` 是寫 device 的 actuator（PI＋量測的 D＋摩擦前饋、抗積分飽和、力矩限幅、`/estop`、watchdog 50 ms；設定值過期視為停止）；`kinematics`、`WheelOdom`；控制器子圖 `controller.subgraph.yaml`（`GoToGoal`）；圖 `drive.graph.yaml`（`/cmd_vel`）與 `diffbot.graph.yaml`（`/goal_pose`）。
+  - 介面調整：控制器子圖的介面先定為 `pose`、`goal` → `cmd`；`map` 留待進階版本（nav2 式）加入時再定，避免簡單版本帶一個不用的輸入。
+  - 驗證（`tests/check_wheel_loop.py`，mock lockstep）：兩個圖 `fw check` 皆 ok；0.4 m/s 的階躍：上升 0.062 s、超越 8.4%、穩態誤差 0.00%；`/estop` 後送出 0 力矩且之後不再送出、車體靜止；go-to-goal 在 4.3 s（模擬時間）停在距目標 0.048 m。

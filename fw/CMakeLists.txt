@@ -346,6 +346,8 @@ endif()
 # maintainers' UI scripts, not documentation.
 install(DIRECTORY docs/ DESTINATION share/fw/docs PATTERN tours EXCLUDE)
 install(DIRECTORY ${FW_GENERATED_API_DOCS_DIR}/ DESTINATION share/fw/docs/api)
+# The test world (a simulator protocol world without a simulator): projects' tests run their robots in it
+install(PROGRAMS tools/fw_sim_mock.py DESTINATION bin RENAME fw_sim_mock)
 install(FILES docker/setup.bash DESTINATION .)
 install(FILES docker/setup.bash DESTINATION . RENAME local_setup.bash)  # colcon looks for local_setup.* in each AMENT_PREFIX_PATH entry
 
