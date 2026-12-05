@@ -24,7 +24,13 @@
 // container gives only when asked (Docker: --shm-size=1g); a smaller /dev/shm is noted in the report.
 //
 // Per case: latency (p50 / p95 / p99 / p99.9 / max), inter-arrival jitter (|gap - period|), messages sent in the
-// window and received (the loss ratio), and throughput (MB/s received). quick runs a subset (one size of each order,
+// window and received (the loss ratio), and throughput (MB/s received). Memory (Suite 2A, §3.2): each process's PSS
+// at the end of the window, and /dev/shm/fw.* (files and kB) sampled every 100 ms through the window. memory_kb is
+// sum(PSS): PSS already holds each process's share of the /dev/shm segments it maps, so the shared memory ring is in
+// it once (shm_kb_highest says how much of it is the ring). memory_amplification_<transport> compares each case of one sender and one receiver
+// with size_64b_1000hz of the same transport: (memory_kb - its memory_kb) / the message size, the copies of a message
+// the transport keeps alive. shm_files_highest against shm_files_at_end of a varying size shows whether the ring's
+// old segments are released when it grows. quick runs a subset (one size of each order,
 // no restart_sender) for 3 s each; standard every case for 15 s each.
 //
 //   bench_crossbox [--profile quick|standard] [--seconds S] [--cases name,...] [--transports shm,ros,rclcpp]
@@ -217,6 +223,8 @@ fw::GraphSpec case_graph() {
     return g;
 }
 
+std::int64_t pss_at_end = -1;  // this process's PSS when the parent said stop, before the box shut down
+
 void write_result() {
     std::lock_guard<std::mutex> lk(S.mu);
     const std::int64_t span = win_to.load() - win_from.load();
@@ -229,6 +237,7 @@ void write_result() {
         .raw("latency", S.latency.json())
         .raw("jitter", S.jitter.json())
         .add("longest_gap_ns", S.longest_gap)
+        .add("pss_kb", pss_at_end)
         .add("reconnect_ns", S.first_any && R.spawned ? S.first_any - R.spawned : std::int64_t(0));
     std::ofstream(R.dir + "/" + R.name + ".json") << o.str() << "\n";
 }
@@ -272,6 +281,7 @@ int run_process() {
         } else {
             while (!stopped()) std::this_thread::sleep_for(20ms);
         }
+        pss_at_end = fb::probe_memory().pss_kb;
         exec.cancel();
         spin.join();
     } else {
@@ -285,6 +295,7 @@ int run_process() {
         node->configure();
         node->activate();
         while (!stopped()) std::this_thread::sleep_for(20ms);
+        pss_at_end = fb::probe_memory().pss_kb;
         node->shutdown();
         exec.cancel();
         spin.join();
@@ -424,6 +435,15 @@ std::string run_case(const char* self, const Case& c, const std::string& transpo
         else start("send", again, 0);
         procs.erase(victim);
     }
+    // /dev/shm through the window (fw's rings), every 100 ms
+    std::int64_t shm_kb_highest = 0, shm_files_highest = 0, shm_files_end = 0;
+    while (fb::mono_ns() < to) {
+        const fb::MemoryProbe p = fb::probe_memory();
+        shm_kb_highest = std::max(shm_kb_highest, p.shm_fw_kb);
+        shm_files_highest = std::max(shm_files_highest, p.shm_fw_files);
+        shm_files_end = p.shm_fw_files;
+        std::this_thread::sleep_for(100ms);
+    }
     fb::sleep_until_ns(to + 300'000'000);
     finish();
     // What the processes report
@@ -431,7 +451,7 @@ std::string run_case(const char* self, const Case& c, const std::string& transpo
     m.add("transport", transport).add("size", std::uint64_t(c.size)).add("rate_hz", c.rate).add("seconds", seconds);
     if (c.size2) m.add("size2", std::uint64_t(c.size2));
     m.add("receivers", c.receivers).add("chain", c.chain);
-    double sent = 0, received = 0;
+    double sent = 0, received = 0, pss_kb = 0;
     std::vector<std::string> recvs;
     for (const auto& [name, pid] : procs) {
         (void)pid;
@@ -440,6 +460,7 @@ std::string run_case(const char* self, const Case& c, const std::string& transpo
             if (error.empty()) error = name + " wrote no result";
             continue;
         }
+        pss_kb += std::max(0.0, field(j, "pss_kb"));
         if (name.rfind("send", 0) == 0) {
             sent += field(j, "sent");
             m.raw(name, j);
@@ -449,6 +470,11 @@ std::string run_case(const char* self, const Case& c, const std::string& transpo
         }
     }
     m.raw("receivers_results", fb::Json::array(recvs));
+    m.add("pss_kb_sum", pss_kb)
+        .add("shm_kb_highest", shm_kb_highest)
+        .add("shm_files_highest", shm_files_highest)
+        .add("shm_files_at_end", shm_files_end)
+        .add("memory_kb", pss_kb);
     // The first receiver's latency, at the top (the files are this program's: latency comes right before jitter)
     if (!recvs.empty()) {
         const std::string& j = recvs.front();
@@ -538,6 +564,7 @@ int parent(const char* self, int argc, char** argv) {
         rep.note("/dev/shm is smaller than 512 MB: the shm link cannot hold rings for multi-MB messages (Docker: "
                  "--shm-size=1g)");
     int failed = 0, serial = 0;
+    std::map<std::string, double> memory;  // case_transport -> memory_kb
     for (const auto& c : cases) {
         if (only.empty() ? (!standard && !c.quick) : std::find(only.begin(), only.end(), c.name) == only.end())
             continue;
@@ -562,7 +589,22 @@ int parent(const char* self, int argc, char** argv) {
                         error.empty() ? "" : ("  (" + error + ")").c_str());
             std::fflush(stdout);
             rep.add_case(name, m, "crossbox");
+            memory[name] = field(m.substr(m.find("\"memory_kb\":")), "memory_kb");
         }
+    }
+    // Memory amplification per transport, against its 64 B case (one sender, one receiver)
+    for (const auto& t : transports) {
+        const auto base = memory.find("size_64b_1000hz_" + t);
+        if (base == memory.end()) continue;
+        fb::Json::Object a;
+        for (const auto& c : cases) {
+            if (c.receivers != 1 || c.chain || !c.restart.empty() || c.size <= 64) continue;
+            const auto it = memory.find(c.name + "_" + t);
+            if (it == memory.end()) continue;
+            const double size = double(c.size2 ? std::max(c.size, c.size2) : c.size);
+            a.add(c.name, (it->second - base->second) * 1024.0 / size);
+        }
+        if (!a.empty()) rep.add_case("memory_amplification_" + t, a.str(), "crossbox");
     }
     rep.emit();
     return failed ? 1 : 0;

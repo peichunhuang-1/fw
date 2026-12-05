@@ -365,6 +365,15 @@ if(BUILD_TESTING)
   target_link_libraries(bench_group_rt PRIVATE fw_core)
   add_executable(bench_intrabox bench/bench_intrabox.cpp)  # Suite 1B: connections inside one box
   target_link_libraries(bench_intrabox PRIVATE fw_core)
+  # Suite 2A: memory of large data inside one box; with fw::Image when fw_image is built
+  add_executable(bench_memory_soak bench/bench_memory_soak.cpp)  # Suite 2B: the long run and its leak regression
+  target_link_libraries(bench_memory_soak PRIVATE fw_core)
+  add_executable(bench_memory_audit bench/bench_memory_audit.cpp)
+  target_link_libraries(bench_memory_audit PRIVATE fw_core)
+  if(TARGET fw_image AND TARGET fw_ros)
+    fw_link_unique(bench_memory_audit PRIVATE fw_ros fw_image)
+    target_compile_definitions(bench_memory_audit PRIVATE FW_BENCH_IMAGE)
+  endif()
   add_executable(test_register tests/test_register.cpp)
   target_link_libraries(test_register PRIVATE fw_core)
   add_test(NAME register COMMAND test_register)
