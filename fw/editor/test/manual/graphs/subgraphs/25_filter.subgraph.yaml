@@ -1,0 +1,15 @@
+# Expect (opened on its own): one box "subgraph" with scale and gate, and the ports on its edge:
+# port://x feeds scale.x, gate.out goes to port://y
+version: 1
+description: scale a value, and pass it on only when told
+blocks:
+  scale: { algorithm: scale }
+  gate: { algorithm: fw/Gate }
+edges:
+  - scale.y -> gate.in
+ports:
+  inputs:
+    x: { to: scale.x }
+    when: { to: gate.when }
+  outputs:
+    y: { from: gate.out }

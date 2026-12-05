@@ -182,3 +182,17 @@ npm run manual
 6. **執行中**：Run 之後外框標題出現 `late … · n over`；在 `scale` 裡人為加長時間不會影響 group（它在外面）。外框在有新的遲到或超時時變成實線的警告色。
 7. **New block**：選 algorithm，種類清單沒有 actuator；加埠選單有「Add an output to a device」，加了之後才出現「Add an emergency input」（只出現一次）；這時 Done 沒有命令會要求補上，不問 function / class，每個命令問 watchdog，留空即不設；最後不另外問它寫不寫 device。在畫布上對一個接到 device 的未建置 algorithm 產生檔案，產生的檔案有 `SAFE_STOP`。選 device，加埠選單只有 output（它讀的）、input（它寫的）與參數，沒有 resource；兩者都沒有時 Done 會要求補上；有 output 時最後問讀取的週期，可留空；不問 function / class。
 8. **詳情面板**：點 `arm`，列出 actuator、watchdog `joint 500ms`；點 `enc`，執行中顯示 `opened` 與寫入、讀取的次數。
+
+## UX Phase 3：子圖、已安裝套件與型別卡（UX 計畫 §2.4、§3.3、§4.4）
+
+開 `25_subgraph`。
+
+1. **折疊節點**：`left`、`right` 是綠色的折疊節點，各有 `x`、`when` 輸入與 `y` 輸出，埠上顯示型別；滑鼠停在節點上，提示列出檔案與內部 block 數。
+2. **多實例命名**：從 Palette 的 `sub-graphs` 拖 `subgraphs/25_filter.subgraph.yaml` 進 `main`，新節點叫 `25_filter` 不合法時改為 `sub_25_filter`，再拖一次得到 `_2` 結尾。
+3. **開啟子圖**：雙擊 `left`，旁邊開出 `25_filter.subgraph.yaml` 的畫布：一個叫 `subgraph` 的框，內有 `scale`、`gate`；框外有 `port://x`、`port://when`、`port://y` 三個節點連到內部埠。標題列沒有 Real | Sim 切換；按 Run 時說明子圖要在放置它的圖裡執行；Problems 不列出這個檔案。
+4. **在子圖裡改**：拖一個 `fw/Not` 進框，文字在最上層的 `blocks:` 多一行（不是 `boxes:` 底下），其他行（含註解）不動。右鍵 `fw/Not` 的輸出埠 → `Expose as Sub-graph Port…`，輸入 `inv`，文字多出 `ports: outputs: inv: { from: ….out }`，框外多一個 `port://inv`。從 `port://x` 拉線到 `fw/Not` 的輸入，`x` 的 `to:` 變成清單。刪掉 `port://inv` 節點，`inv` 從 `ports:` 消失；把 `fw/Not` 改名，`ports:` 裡的引用跟著改。回到 `25_subgraph`，兩個折疊節點的埠跟著更新。
+5. **Extract to Subgraph…**：在 `01_ok_pipeline` 選取 `above`、`gate`，右鍵 `Extract to Subgraph…`，命名後原圖改成一個實例，跨越邊界的連線都經過埠；新檔案在 `graphs/subgraphs/`。
+6. **fw Library**：側欄有 `Sub-graphs`、`Trees` 與 `Installed Packages`；點子圖在畫布開啟、點樹在樹編輯器開啟。已安裝套件的節點列出版本、ABI 狀態與遮蔽的同名套件；展開後有 `Types`（點一個型別開出 Wiki 卡片）、子圖與樹（唯讀開啟，右鍵 `Copy to Project` 複製到 `graphs/subgraphs/` 或 `graphs/trees/` 並開啟）。`apt-get install` / `remove` 一個 fw 套件後幾秒內清單更新。
+7. **型別卡**：右鍵畫布上一個非泛型的埠 → `Show Type Doc…`，旁邊開出 Markdown 預覽：說明、Header、CMake、ROS wire、欄位表、定義；`fw: Show Type Doc…`（命令面板或 Library 標題列）可從所有型別挑一個。
+8. **已安裝的樹**：Palette 在套件名稱下列出它的樹（`pkg://<pkg>/…`），拖進圖寫成 `tree: pkg://…`；雙擊唯讀開啟。樹編輯器加 `SubTree` 時，選單在專案的樹之後列出已安裝的樹。
+9. **Export Package**：Library 標題列 `…` → `Export Package (.deb)`，開出終端機執行 `fw pack --root <專案> -o <專案>/dist --verify`。

@@ -1,0 +1,19 @@
+# Expect: no problems. One sub-graph placed twice: two green folded nodes, each with inputs x, when and output y
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      ticker: { driver: ticker }
+      scale: { algorithm: scale }
+      above: { algorithm: fw/Compare, op: gt }
+      left: { subgraph: subgraphs/25_filter.subgraph.yaml }
+      right: { subgraph: subgraphs/25_filter.subgraph.yaml }
+      sum: { algorithm: fw/Add }
+edges:
+  - config://above.yaml -> above.k
+  - ticker.tick -> [scale.x, left.x, right.x]
+  - scale.y -> above.a
+  - above.out -> [left.when, right.when]
+  - left.y -> sum.a
+  - right.y -> sum.b
