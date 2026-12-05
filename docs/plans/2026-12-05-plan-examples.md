@@ -1,0 +1,123 @@
+# 設計與分期計畫：以子專案（git submodule）重建範例
+
+> 狀態：2026-12-05 草案。依使用者 2026-12-05 的決定：範例改為數個獨立的 fw 專案，各自是一個 GitHub repo，以 git submodule 掛在 `fw/examples/` 下；`orb_slam3_fw` 採用使用者既有、已基本驗證的專案（`git@github.com:peichunhuang-1/orb_slam3_fw.git`），資料沿用它的 `bags://` EuRoC／TUM-VI mcap；新建雙輪機器人控制專案；`ekf_nav` 在遷移完成後刪除。本計畫取代 [UX 與打包計畫](2026-12-03-plan-ux-and-packaging.md) Phase 4 第 3 項（`ekf_nav` 的 `drive_loop`），該計畫 Phase 4 的其餘項目（recipes、試點指南、雙語文件）改以這裡的範例為素材。
+
+## 1. 為什麼改
+
+- `ekf_nav` 是一個把所有機制塞進同一個專案的範例：假感測器、圓周軌跡、玩具 EKF 與地圖。它示範了每個機制，卻沒有示範**一個真實演算法如何變成 fw 專案**，也沒有示範**專案之間如何重用**（子圖、`.deb`、`pkg://`）——而這正是 UX 計畫 Phase 1–3 做出來的能力。
+- 真實的機器人系統是幾個團隊各自維護的元件組成的：感知（SLAM）不碰機器人，控制碰馬達。範例應該照這個切分，各自可以單獨建置、測試、打包，再在系統層組合。
+
+## 2. 範例的組成
+
+| 子專案 | repo | 角色 | 示範的重點 |
+|---|---|---|---|
+| `orb_slam3_fw` | `peichunhuang-1/orb_slam3_fw`（既有） | 基礎教學；機器人系統中的**回饋來源** | 讀 mcap、執行演算法（driver、algorithm、自訂型別、資源、行為樹、job 模式、tap、離線評估），最後把演算法**匯出成子圖**並打包 |
+| `diffbot_fw` | `peichunhuang-1/diffbot_fw`（新建） | 雙輪機器人的控制 | 模擬給的介面是兩顆馬達（`joint_effort`）與幾個感測器（馬達的 encoder 由 `joint_state` 提供、IMU、相機）；自己實作到**馬達轉速的 PID**；外部回饋（ORB 的位姿、地圖）由輸入埠接入；進階控制以**子圖插槽**保留 |
+
+兩者以 submodule 掛在 `fw/examples/orb_slam3_fw`、`fw/examples/diffbot_fw`，各自固定在一個 commit。fw 的測試與教學以 submodule 的固定 commit 為準。
+
+### 2.1 `orb_slam3_fw` 的範圍
+
+既有的內容（截至 4bdafa6）：EuRoC mcap driver、ORB 特徵擷取（含 GPU）、雙目匹配、IMU 預積分、tracking 與 local mapping 的行為樹、BA／全域 BA、loop closing、`map/Atlas` versioned 資源、`slam_job.graph.yaml`（job 模式，tap 錄下軌跡與真值）、`tools/ate.py`（ATE 評估）、單元測試、效能文件。
+
+要補的：
+
+1. **對齊目前的 fw**：manifest v2、ABI 12、device 取代 effector（若有用到）、`fw check` 無錯誤、在 `fw-dev` 映像內建置（它的相依：OpenCV、Eigen、`mcap_vendor`、GPU 為選用）。
+2. **匯出子圖** `graphs/subgraphs/stereo_inertial_slam.subgraph.yaml`：把 extractor 到 loop closing 收進子圖（可用編輯器的 Extract to Subgraph…）。介面：
+   - `inputs`：`left`、`right`（影像）、`imu`、`calib`；
+   - `outputs`：`pose`（機體在地圖座標的位姿，供控制回饋）、`map`（地圖點的快照，供規劃）、`status`（tracking 狀態：ok／lost／relocalized）；
+   - 子圖內的 `atlas`、`gpu` 等資源為私有資源。
+   `slam_job.graph.yaml` 改為 mcap driver ＋ 一個子圖實例，結果（ATE）與改寫前相同。
+3. **打包**：`package.xml` 的 maintainer／license 填好（見 §6 待決），`fw pack --verify` 產生 `.deb`，安裝後 `fw packages` 列出它的子圖與型別、`fw docs show` 有型別文件。
+4. **資料**：`bags/` 不進 git；README 與教學給出下載與轉換的指令（EuRoC 的官方 bag 轉 mcap、`tools/tumvi_to_mcap.py`），教學只用 `MH_01_easy`（約 1.5 GB 原始資料）。ORB 字典維持 `.tar.gz` 進 git、建置時解開。
+
+### 2.2 `diffbot_fw` 的設計
+
+**機器人（`robots/diffbot/robot.yaml`，給模擬與實機共用）**：
+
+| 項目 | kind | 說明 |
+|---|---|---|
+| `motors` | `joint_effort`，joints `[left, right]` | 兩顆馬達的力矩命令 |
+| `encoders` | `joint_state`，joints `[left, right]` | 輪子的角度與角速度（encoder） |
+| `imu` | `imu` | |
+| `cam_left`、`cam_right` | `camera` | 給 ORB 用（只在 Isaac Sim 有意義的影像） |
+| `hardware` | | 輪半徑、輪距、馬達力矩上限、encoder 解析度、最高轉速 |
+
+**資料流**（一個 box `drive`，一個 group `wheel_loop`）：
+
+```
+目標 / 進階規劃（子圖插槽）
+        │ cmd (v, ω)
+   ┌────▼─────┐   wheel setpoints   ┌──────────── group wheel_loop（500 Hz）────────────┐
+   │ kinematics├───────────────────►│ encoder → 速度估測 → PID（每輪一個）→ motors device │
+   └────▲─────┘                     └───────────────────────┬────────────────────────────┘
+        │ pose（回饋）                                        │ wheel speeds
+   ┌────┴─────────┐                                   ┌───────▼──────┐
+   │ pose_select  │◄── ORB 子圖的 pose（外部回饋）       │ wheel_odom   │
+   └──────────────┘◄── 輪速里程計 ──────────────────────┘              │
+```
+
+- **motors（device）**：寫兩顆馬達的力矩；`SAFE_STOP` 送 0；`WATCHDOG` 每個命令埠；`estop` 輸入。
+- **wheel_loop（group）**：固定頻率依序讀 encoder、估測轉速（差分＋低通）、每輪一個 PID（含抗積分飽和、力矩限幅）、寫 motors。PID 參數走 `config://`，可執行中調整。這是本專案的核心教學。
+- **kinematics**：`(v, ω)` → 左右輪轉速設定值（硬體參數經 `robot://diffbot/hardware`）。
+- **wheel_odom**：輪速 → 里程計位姿。
+- **回饋**：控制器的 `pose` 輸入是一個普通的輸入埠：預設接輪速里程計；系統圖（§2.3）改接 ORB 子圖的 `pose`。也接受地圖（`map`）給規劃用。
+- **控制器與子圖插槽**：`graphs/subgraphs/controller.subgraph.yaml` 定義控制器的介面（`inputs: pose, map, goal`；`outputs: cmd`），內附一個簡單的 go-to-goal（比例控制）實作。進階的控制（類似 nav2 的 costmap、全域規劃、局部規劃，但以 fw 的 block 與子圖實作，不是 ROS topic）以**符合同一介面的另一個子圖**替換，不需要改圖的其他部分。本計畫只實作簡單版本並寫出介面契約；nav2 式的進階版本列為後續範例。
+- **行為樹**（選用，教學最後一章）：巡航點任務，示範 BT 與子樹。
+
+**模擬**：
+- Isaac Sim：完整（相機影像可供 ORB）。
+- `fw_sim_mock.py`（自動測試用）：目前的 `joint_effort` 是無摩擦的單位慣量。要加入**馬達模型**（轉動慣量、黏滯阻尼、庫倫摩擦、力矩上限、encoder 量化），並以 `--diff-drive` 由左右輪推動車體，讓 PID 的調整有實際意義。mock 的相機影像是合成的，ORB 不能在 mock 上跑。
+
+### 2.3 系統組合（兩個專案一起）
+
+`diffbot_fw/graphs/diffbot_slam.graph.yaml`：放置 `pkg://orb_slam3_fw/stereo_inertial_slam.subgraph.yaml`（由安裝的 `.deb` 或 overlay 提供），由模擬的雙目相機與 IMU 餵入（`rgb8` → `mono8` 的轉換 block 在 diffbot 端），子圖的 `pose` 接到控制器的回饋。這同時是 UX 計畫的驗收情境「打包 → 安裝 → 獨立 `ros2 launch` → 跨專案重用」。
+
+## 3. 教學的新結構（`fw/docs/example/`，中英文）
+
+| 章 | 專案 | 內容 | 首次使用的機制（對照 `ekf_nav` 教學，確保不遺漏） |
+|---|---|---|---|
+| A0 | — | 環境、兩個子專案的關係、資料下載 | 映像、擴充功能、submodule |
+| A1 | orb | 建立專案、mcap driver 讀 EuRoC | 專案結構、driver、參數、`config://`、`bags://` |
+| A2 | orb | 特徵擷取與匹配 | 自訂型別、class 形式 algorithm、`sync`、GPU 資源 |
+| A3 | orb | tracking、local mapping | 行為樹、BT algorithm、versioned 資源、`VIEW`、鎖外計算（BA） |
+| A4 | orb | loop closing、全域 BA | 回饋（環）、資源存檔、`state://` |
+| A5 | orb | job 模式、tap、ATE 評估、fw viewer | 錄製、重播、離線評估 |
+| A6 | orb | 匯出子圖、打包 `.deb` | 子圖、Extract to Subgraph、`fw pack`、`fw packages`、型別文件 |
+| B1 | diffbot | 機器人描述、模擬、在 mock 上跑起來 | `robots:`、sim target、`FW_HARDWARE`、`robot://` |
+| B2 | diffbot | 馬達 device、緊急停止 | device、`SAFE_STOP`、watchdog |
+| B3 | diffbot | 轉速 PID 的控制迴圈 | group、抖動統計、參數熱更新與執行中調整 |
+| B4 | diffbot | 運動學、輪速里程計、ROS 邊界（`/odom`、`/tf`、`/cmd_vel`、`/estop`） | ROS 邊界、分框、service、TF |
+| B5 | diffbot | 控制器子圖與插槽 | 子圖介面、Expose、替換實作 |
+| B6 | 系統 | 接上 ORB 的回饋（Isaac Sim） | `pkg://` 子圖、跨專案重用、安裝的套件 |
+| B7 | diffbot | （選用）巡航任務的行為樹 | 子樹、`SubTree` |
+
+每章結束時專案都能建置與執行；`fw/docs/tours/` 的腳本隨章節改寫。
+
+## 4. 分期
+
+| Phase | 內容 | 驗證 |
+|---|---|---|
+| **E0** | 建立 `diffbot_fw` GitHub repo（`fw new` 的骨架）；兩個 submodule 掛到 `fw/examples/`；`docker/test.sh` 與 CI 取得 submodule；`.gitmodules` | `git submodule update --init` 後兩個專案在 `fw-dev` 內 `colcon build` 成功 |
+| **E1** | `orb_slam3_fw` 對齊目前的 fw；匯出子圖；`slam_job` 改用子圖；打包 | `fw check` 無錯誤；`MH_01_easy` 的 ATE 與改寫前相同（容許誤差記入報告）；`.deb` 安裝後 `fw packages`、`fw docs list` 列出它的內容 |
+| **E2** | `fw_sim_mock.py` 的馬達模型；`diffbot_fw` 的 robot.yaml、motors device、wheel_loop PID、運動學、里程計、ROS 邊界、控制器子圖 | mock 上：階躍響應的上升時間／超越量／穩態誤差在門檻內；`/estop` 在一個週期內讓力矩歸零；go-to-goal 到達目標；`fw check --target real|sim` 皆無錯誤 |
+| **E3** | 系統組合 `diffbot_slam.graph.yaml` | 自動：`fw check` 通過（ORB 子圖來自安裝的 `.deb`）；手動：Isaac Sim 上以 ORB 回饋完成 go-to-goal |
+| **E4** | 教學改寫（中英文）、tours 腳本、`fw/docs/README.md` 的連結 | 依文字從空資料夾做一遍；`check_fw_docs.py` 的連結檢查 |
+| **E5** | 刪除 `ekf_nav`：把依賴它的測試（`CMakeLists.txt` 的整合測試、`check_fw_spec_*.py`、`check_fw_docs.py`、編輯器的 unit／e2e、`docker/package.sh`、`doc_engine` 的 fixture）改用新範例或專用的小 fixture；84 個文件頁的連結改指新章節 | 全部 Docker 測試、編輯器測試通過；`grep -r ekf_nav` 只剩歷史計畫文件 |
+
+E1 與 E2 互不相依，可並行；E3 需要兩者；E5 在 E4 之後。
+
+## 5. 對其他計畫的影響
+
+- UX 計畫 Phase 4：第 2 項（recipes、試點指南）以這裡的範例為素材，在 E4 之後寫；第 3 項由本計畫 E1＋E3 取代。
+- 框架計畫：範例的規則（範例以 submodule 管理、測試以固定 commit 為準）在實作後寫回。
+
+## 6. 待決
+
+1. **授權**：`orb_slam3_fw` 若有沿用 ORB-SLAM3 原始碼（GPLv3），本身須為 GPLv3；若是重寫，可自選。`diffbot_fw` 的授權。fw 本身目前沒有 LICENSE 檔。`fw pack` 要求兩者的 `package.xml` 填寫授權。
+2. **Isaac Sim 的驗證**：E3 的手動驗證需要能執行 Isaac Sim 的機器；本機（Docker Desktop on macOS）只能用 mock。
+3. **`orb_slam3_fw` 未提交的修改**：`config/euroc_mcap_driver.yaml` 的 `lossless: false`，由使用者決定是否保留。
+
+## 7. 進度紀錄
+
+（尚未開始）
