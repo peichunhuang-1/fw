@@ -26,6 +26,7 @@ UNITS = {
     "packages": ["packages"],
     "pack": ["pack"],
     "check": ["check"],
+    "explain": ["explain"],
     "launch": ["launch"],
     "sim world": ["sim_world"],
     "new": ["new_project"],

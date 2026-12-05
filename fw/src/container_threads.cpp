@@ -22,7 +22,7 @@ void Container::Core::parallel(BlockRt& b, std::size_t begin, std::size_t end, s
         std::lock_guard<std::mutex> lk(b.pool_mu);
         if (!b.pool) {
             b.pool = std::make_unique<WorkerPool>();
-            b.pool->start(n - 1);
+            b.pool->start(n - 1, {}, false, "fw:par");
             b.pool_size = n - 1;
             fw_threads += static_cast<std::int64_t>(n - 1);
         }
@@ -386,6 +386,7 @@ void Container::Core::start_timer() {
     clock_warned = false;
     timer_stop = false;
     timer = std::thread([this] {
+        internal::set_thread_name("fw:timer");
         apply_box_priority("timer");
         timer_loop();
     });

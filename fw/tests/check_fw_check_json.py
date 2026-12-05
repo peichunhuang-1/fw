@@ -209,5 +209,36 @@ check(plain.returncode == 0 and "ok (1 box(es), 2 block(s))" in plain.stdout, "p
 check(subprocess.run([fw, "check", "--stdin", graph], capture_output=True, timeout=60).returncode != 0,
       "--stdin needs --json")
 
+# Sub-graphs (plan 2026-12-03 UX §2, Phase 2A): a diagnostic about an inner block names its instance path and file,
+# at the instance's line in the graph; the result lists the instances with their ports
+os.makedirs(os.path.join(project, "graphs", "subgraphs"), exist_ok=True)
+open(os.path.join(project, "graphs", "subgraphs", "pair.subgraph.yaml"), "w").write(
+    "version: 1\ndescription: two nots\nblocks:\n  p: { algorithm: fw/Not }\n  q: { algorithm: fw/Not }\n"
+    "edges:\n  - p.out -> q.a\nports:\n  inputs:\n    in: { to: p.a }\n  outputs:\n    out: { from: q.out }\n")
+placed = HEAD + "      a: { algorithm: fw/Not }\n      left: { subgraph: subgraphs/pair.subgraph.yaml }\n" \
+                "      right: { subgraph: subgraphs/pair.subgraph.yaml }\nedges:\n  - a.out -> left.in\n  - left.out -> a.a\n"
+code, doc = run("--stdin", text=placed)
+inst = {s["name"]: s for s in doc.get("subgraphs", [])}
+check(set(inst) == {"left", "right"} and inst["left"]["inputs"] == {"in": ["left__p.a"]} and
+      inst["left"]["outputs"] == {"out": "left__q.out"} and inst["left"]["description"] == "two nots" and
+      inst["right"]["box"] == "main", "the instances: %s" % doc.get("subgraphs"))
+unconnected = [d for d in doc["diagnostics"] if d["code"] == "unconnected" and d["blocks"] == ["right__p"]]
+check(unconnected and unconnected[0].get("instance_path") == ["right"] and unconnected[0].get("inner_name") == "p" and
+      unconnected[0].get("subgraph") == "subgraphs/pair.subgraph.yaml" and unconnected[0]["line"] == 8,
+      "an inner block's diagnostic: %s" % doc["diagnostics"])
+plain_diag = [d for d in doc["diagnostics"] if d["blocks"] == ["a"]]
+check(all("instance_path" not in d for d in plain_diag), "a graph block's diagnostic has no instance: %s" % plain_diag)
+check(doc.get("targets_checked") == ["real"], "the targets checked: %s" % doc.get("targets_checked"))
+code, doc = run("--stdin", text=placed.replace("left.out -> a.a", "left.nope -> a.a"))
+port = [d for d in doc["diagnostics"] if d["code"] == "subgraph_port"]
+check(code == 1 and port and port[0]["line"] == 11 and "has no output 'nope'" in port[0]["message"],
+      "a connection to a port the instance does not have: %s" % doc["diagnostics"])
+open(os.path.join(project, "graphs", "subgraphs", "pair.subgraph.yaml"), "a").write("boxes: {}\n")
+code, doc = run("--stdin", text=placed)
+bad = [d for d in doc["diagnostics"] if "a sub-graph runs in the box of its instance" in d["message"]]
+check(code == 1 and bad and bad[0]["file"] == "subgraphs/pair.subgraph.yaml" and bad[0]["line"] == 13 and
+      bad[0]["code"] == "subgraph_parent_key",
+      "an error in the sub-graph file is placed in that file: %s" % doc["diagnostics"])
+
 print("FAILED" if failures else "ok")
 sys.exit(1 if failures else 0)

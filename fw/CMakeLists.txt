@@ -80,7 +80,7 @@ if(TARGET yaml-cpp::yaml-cpp)
 else()
   set(FW_YAML_TARGET yaml-cpp)
 endif()
-add_library(fw_graph SHARED src/graph_file.cpp src/robot_file.cpp src/tree_file.cpp src/package_index.cpp src/launch_file.cpp src/param_file.cpp src/config_plugin.cpp src/robot_plugin.cpp src/yaml_edit.cpp src/pending.cpp src/agent.cpp src/stats_json.cpp)
+add_library(fw_graph SHARED src/graph_file.cpp src/subgraph_file.cpp src/robot_file.cpp src/tree_file.cpp src/package_index.cpp src/launch_file.cpp src/param_file.cpp src/config_plugin.cpp src/robot_plugin.cpp src/yaml_edit.cpp src/pending.cpp src/agent.cpp src/stats_json.cpp)
 target_link_libraries(fw_graph PUBLIC fw_core PRIVATE ${FW_YAML_TARGET})
 
 # BT.CPP XML import / export (§4.13, M8 S5): tinyxml2 (Humble's tinyxml2_vendor depends on libtinyxml2-dev; macOS:
@@ -182,6 +182,7 @@ add_executable(fw
   tools/fw/params.cpp
   tools/fw/docs.cpp
   tools/fw/doctor.cpp
+  tools/fw/explain.cpp
   tools/fw/packages.cpp
   tools/fw/pack.cpp
   tools/fw/robots.cpp
@@ -356,6 +357,10 @@ if(BUILD_TESTING)
   target_link_libraries(bench_hot PRIVATE fw_core)
   add_executable(bench_tap bench/bench_tap.cpp)  # what a tap costs the box and fw_agent; not a ctest: run in a Release build
   target_link_libraries(bench_tap PRIVATE fw_graph)
+  # The benchmark suite (plan 2026-12-03 benchmark): bench/run_bench.py runs them; not ctests (their numbers are the
+  # machine's). bench_calibrate checks the instruments of bench/bench_common.hpp on this machine first.
+  add_executable(bench_calibrate bench/bench_calibrate.cpp)
+  target_link_libraries(bench_calibrate PRIVATE Threads::Threads)
   add_executable(test_register tests/test_register.cpp)
   target_link_libraries(test_register PRIVATE fw_core)
   add_test(NAME register COMMAND test_register)
@@ -396,6 +401,10 @@ if(BUILD_TESTING)
   add_executable(test_threads tests/test_threads.cpp)
   target_link_libraries(test_threads PRIVATE fw_core)
   add_test(NAME threads COMMAND test_threads)
+
+  add_executable(test_bench_common tests/test_bench_common.cpp)  # the benchmark suite's instruments (bench/bench_common.hpp)
+  target_link_libraries(test_bench_common PRIVATE fw_core)
+  add_test(NAME bench_common COMMAND test_bench_common)
 
   add_executable(test_taps tests/test_taps.cpp)
   target_link_libraries(test_taps PRIVATE fw_core)
@@ -456,6 +465,9 @@ if(BUILD_TESTING)
   add_executable(test_graph_file tests/test_graph_file.cpp)
   target_link_libraries(test_graph_file PRIVATE fw_graph)
   add_test(NAME graph_file COMMAND test_graph_file)
+  add_executable(test_subgraph tests/test_subgraph.cpp)  # sub-graphs (plan 2026-12-03 UX §2, Phase 2A)
+  target_link_libraries(test_subgraph PRIVATE fw_graph)
+  add_test(NAME subgraph COMMAND test_subgraph)
   add_executable(test_params tests/test_params.cpp)
   target_link_libraries(test_params PRIVATE fw_graph)
   add_test(NAME params COMMAND test_params)
@@ -511,6 +523,9 @@ if(BUILD_TESTING)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_check_json.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_check_json_scratch)
   set_tests_properties(fw_check_json PROPERTIES TIMEOUT 120)
+  add_test(NAME fw_explain
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_explain.py $<TARGET_FILE:fw> ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(fw_explain PROPERTIES TIMEOUT 60)
   add_test(NAME fw_new
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_new.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_new_scratch ${PROJECT_VERSION})

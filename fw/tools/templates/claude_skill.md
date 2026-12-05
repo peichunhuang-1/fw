@@ -44,7 +44,13 @@ pages the task needs. If `fw` is not on PATH, run `source install/setup.bash` (o
   a new file needs no CMake change. Put a file's handler functions in an anonymous namespace.
 - After changing C++: `colcon build && source install/setup.bash`. After changing a graph: `fw check <graph>`, then
   `fw launch <graph>`. A parameter file (`config/*.yaml`) applies when saved.
-- Unknown keys in graph and parameter files are errors, never ignored. Look an error message up in
+- A set of blocks used more than once (two wheel loops, two cameras' pipelines) is a sub-graph: a
+  `graphs/subgraphs/<name>.subgraph.yaml` with `blocks`, `edges` and `ports`, placed as
+  `<instance>: { subgraph: subgraphs/<name>.subgraph.yaml }` in a box (or `pkg://<pkg>/<name>.subgraph.yaml` from an
+  installed package); connect `<instance>.<port>`, never the inner `<instance>__<block>` names (see
+  `en/reference/graph-file.md`).
+- Unknown keys in graph and parameter files are errors, never ignored. `fw check --json` gives each diagnostic a
+  `code`; `fw explain <code>` says why and how to fix it. Look an error message up in
   `en/reference/errors.md`. A `§` number in a message refers to the framework's design plan, not to these pages.
 - `.fw/` belongs to the tools (pending parameters, history, run output); do not edit it by hand.
 - After an fw upgrade, delete `build install log` and build again; a library built against another fw ABI is

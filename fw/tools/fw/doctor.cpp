@@ -33,6 +33,7 @@ int print_command_help(const std::string& cmd) {
             "Core Commands:\n"
             "  new <name> [--path <dir>]          Create a new fw project\n"
             "  check [options] <graph>            Validate a graph or behavior tree (--tree)\n"
+            "  explain <code> | --list [--json]   Explain a fw check diagnostic code and how to fix it\n"
             "  launch [options] <graph>           Launch a graph (real or sim target)\n"
             "  manifest [...]                     Build or inspect merged fw package manifests\n"
             "  packages [--json]                  Show AMENT_PREFIX_PATH overlay order, shadowed packages & ABI\n"
@@ -93,6 +94,14 @@ int print_command_help(const std::string& cmd) {
         std::printf(
             "usage: fw check [--json [--stdin | --stdin-files]] [--profile dev|prod] [--target real|sim] <graph>\n"
             "       fw check --json [--stdin-files] --tree <tree.yaml>\n");
+        return 0;
+    }
+    if (cmd == "explain") {
+        std::printf(
+            "usage: fw explain <code> [--json]\n"
+            "       fw explain --list [--json]\n\n"
+            "What a diagnostic's code in fw check --json means (R1, type_mismatch, subgraph_port, ...), when it\n"
+            "happens, and the smallest change that fixes it. --list lists every code.\n");
         return 0;
     }
     if (cmd == "launch") {
@@ -285,7 +294,7 @@ int completion(int argc, char** argv) {
             "  cur=\"${COMP_WORDS[COMP_CWORD]}\"\n"
             "  prev=\"${COMP_WORDS[COMP_CWORD-1]}\"\n"
             "  cmd=\"${COMP_WORDS[1]:-}\"\n"
-            "  local cmds=\"new check launch manifest packages pack types scaffold spec docs doctor completion skill params data bt rec robots sim help\"\n"
+            "  local cmds=\"new check explain launch manifest packages pack types scaffold spec docs doctor completion skill params data bt rec robots sim help\"\n"
             "  if [[ $COMP_CWORD -eq 1 ]]; then\n"
             "    COMPREPLY=( $(compgen -W \"$cmds --help --version\" -- \"$cur\") )\n"
             "    return\n"
@@ -304,6 +313,11 @@ int completion(int argc, char** argv) {
             "      ;;\n"
             "    doctor)\n"
             "      COMPREPLY=( $(compgen -W \"--root --json --help\" -- \"$cur\") )\n"
+            "      ;;\n"
+            "    explain)\n"
+            "      local codes\n"
+            "      codes=$(fw explain --list 2>/dev/null | awk '{print $1}')\n"
+            "      COMPREPLY=( $(compgen -W \"$codes --list --json --help\" -- \"$cur\") )\n"
             "      ;;\n"
             "    completion)\n"
             "      COMPREPLY=( $(compgen -W \"bash zsh --help\" -- \"$cur\") )\n"
@@ -327,6 +341,7 @@ int completion(int argc, char** argv) {
             "  cmds=(\n"
             "    'new:Create a new fw project'\n"
             "    'check:Validate a graph or behavior tree'\n"
+            "    'explain:Explain a fw check diagnostic code'\n"
             "    'launch:Launch a graph'\n"
             "    'manifest:Inspect or generate package manifest'\n"
             "    'packages:List discovered fw packages, overlay order, and ABI status'\n"

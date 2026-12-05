@@ -417,7 +417,10 @@ void Container::Core::start_taps() {
         tq_stop = false;
     }
     auto self = shared_from_this();
-    tap_thread = std::thread([self] { self->tap_loop(); });
+    tap_thread = std::thread([self] {
+        internal::set_thread_name("fw:tap");
+        self->tap_loop();
+    });
 }
 
 void Container::Core::stop_taps() {

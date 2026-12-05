@@ -1,4 +1,5 @@
 #include "file_watch.hpp"
+#include "threads.hpp"
 
 #include <atomic>
 #include <cerrno>
@@ -178,13 +179,19 @@ FileWatcher::FileWatcher(std::vector<std::string> paths, std::function<void(cons
     if (i->inotify >= 0 && i->wake >= 0) {
         i->watch_linux();
         for (const auto& p : i->polled) i->seen[p] = stamp_of(p);  // the baseline, before the constructor returns
-        i->thread = std::thread([i] { i->run_linux(); });
+        i->thread = std::thread([i] {
+            internal::set_thread_name("fw:watch");
+            i->run_linux();
+        });
         return;
     }
 #endif
     i->polled = i->paths;
     for (const auto& p : i->polled) i->seen[p] = stamp_of(p);  // the baseline, before the constructor returns
-    i->thread = std::thread([i] { i->run_poll(); });
+    i->thread = std::thread([i] {
+        internal::set_thread_name("fw:watch");
+        i->run_poll();
+    });
 }
 
 FileWatcher::~FileWatcher() {

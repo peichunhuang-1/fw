@@ -1,4 +1,5 @@
 #include "fw/agent.hpp"
+#include "threads.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -529,8 +530,14 @@ AgentLink::AgentLink(std::string box, std::function<void(const std::string&)> re
     impl_->box = std::move(box);
     impl_->reload = std::move(reload);
     Impl* i = impl_.get();
-    impl_->thread = std::thread([i] { i->run(); });
-    impl_->streamer = std::thread([i] { i->stream_loop(); });
+    impl_->thread = std::thread([i] {
+        fw::internal::set_thread_name("fw:agent");
+        i->run();
+    });
+    impl_->streamer = std::thread([i] {
+        fw::internal::set_thread_name("fw:stream");
+        i->stream_loop();
+    });
     if (i->control.container) i->control.container->set_stream_sink([i](const Container::StreamItem& it) { i->streamed(it); });
     config_set_proposer([i](const std::string& root, const std::string& path, const std::vector<ProposalEntry>& e) {
         return i->propose(root, path, e);

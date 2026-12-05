@@ -15,6 +15,7 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include "fw/package_index.hpp"
 #include "fw/robot_file.hpp"
 #include "fw/sim_protocol.hpp"
 #include "fw/tree_file.hpp"
@@ -85,7 +86,7 @@ public:
                 has_boxes = true;
                 boxes(v, gf.spec);
             } else if (k == "edges") {
-                edges(v, gf.spec);
+                edges(v, gf.spec, &edge_src_);
             } else if (k == "taps") {
                 taps(v, gf.spec);
             } else if (k == "resources") {
@@ -98,6 +99,14 @@ public:
                 robots(v, gf.spec);
             }
         }
+        expand_instance_ports(root, gf.spec);
+        if (!sub_files_.empty()) {  // the launch file's graph is the graph and the sub-graphs it places (§2.3 Phase 2A)
+            std::string all = text;
+            for (const auto& [file, sha] : sub_files_) all += "\n" + file + "\n" + sha;
+            gf.sha256 = internal::sha256_hex(all);
+        }
+        for (auto& [n, inst] : instances_) gf.subgraphs.push_back(std::move(inst));
+        gf.origins = std::move(origins_);
         reconcile_robots(root, gf.spec);
         sim_blocks(root, gf.spec);
         if (!has_version) error(root, "version is required (version: 1)");
@@ -116,6 +125,49 @@ private:
     std::map<std::string, YAML::Node> sim_at_;  // where each block's sim: is written
     std::map<std::string, YAML::Node> robot_at_;  // where each block's robot: is written
     bool sim_old_keys_ = false;  // sim: names its robot the old way: reported, with the robots: entry to write
+
+    // ---- sub-graphs (plan 2026-12-03 UX §2, Phase 2A) ----
+    // The sub-graph file being expanded: its names, and where its instance is written in the graph file
+    struct SubCtx {
+        std::string prefix;                   // "left__", "nav__left__"
+        std::vector<std::string> path;        // instance path, outermost first
+        std::string ref, file, dir;           // as written, the file read, its folder
+        YAML::Node anchor;                    // the outermost instance's entry in the graph file
+        std::set<std::string> blocks;         // as written in the file
+        std::set<std::string> instances;      // nested sub-graph instances, as written
+        std::set<std::string> resources;      // private resources, as written
+    };
+    // Where an edge was written: errors about it are told in that file
+    struct EdgeSrc {
+        std::string path, file;
+        YAML::Node at;
+    };
+    SubCtx* sub_ = nullptr;
+    std::vector<std::string> sub_stack_;                    // files being expanded (cycles)
+    std::vector<std::pair<std::string, std::string>> sub_files_;  // every file read and its sha256, in order
+    std::map<std::string, SubgraphInstance> instances_;     // by flattened name
+    std::map<std::string, SubgraphOrigin> origins_;
+    std::vector<EdgeSrc> edge_src_;                         // one per gf.spec.edges entry
+    std::optional<PackageIndex> pkg_index_;
+
+    // Positions are of the graph file: inside a sub-graph, its blocks are placed at their outermost instance
+    void written_at(const std::string& item, const YAML::Node& n) {
+        if (!sub_) return YamlReader::written_at(item, n);
+        if (item.rfind("block:", 0) == 0 || item.rfind("resource:", 0) == 0) YamlReader::written_at(item, sub_->anchor);
+    }
+    // The stable code of the diagnostic just reported (fw explain <code>)
+    void code(const char* c) {
+        if (!diagnostics_.empty()) diagnostics_.back().where.rule = c;
+    }
+    // An error about something written in another file than the one being read (an edge, in the post-pass)
+    void error_in(const EdgeSrc& src, const std::string& msg) {
+        const std::string p = path_, f = file_;
+        path_ = src.path;
+        file_ = src.file;
+        error(src.at, msg);
+        path_ = p;
+        file_ = f;
+    }
 
     // A behavior block's tree (§4.13): read once per file; its errors are the graph's, each in its own file
     std::shared_ptr<const TreeSpec> tree(const YAML::Node& at, const std::string& path, const std::string& block) {
@@ -219,15 +271,32 @@ private:
 
     // ---- blocks ----
     void blocks(const YAML::Node& n, const std::string& box, GraphSpec& g) {
-        for (const auto& [name, v] : entries(n, "box '" + box + "' blocks", all_keys(n))) {
+        for (const auto& [name, v] : entries(n, sub_ ? std::string("the sub-graph's blocks") : "box '" + box + "' blocks", all_keys(n))) {
             const std::string what = "block '" + name + "'";
-            if (!block_names_.insert(name).second) {
-                error(v, what + " is declared twice; block names are unique in the whole graph");
+            const std::string full = sub_ ? sub_->prefix + name : name;
+            if (!block_names_.insert(full).second) {
+                error(v, what + (sub_ ? " is named " + full + " in the graph, which declares that name already"
+                                      : " is declared twice; block names are unique in the whole graph"));
                 continue;
             }
+            if (sub_ && name.find(kSubgraphSeparator) != std::string::npos) {
+                error(v, what + ": inside a sub-graph a name has no '__' (it joins an instance's name to its blocks')");
+                continue;
+            }
+            if (v.IsMap() && v["subgraph"]) {
+                instance(name, v, box, g);
+                continue;
+            }
+            if (sub_)
+                for (const char* k : {"hardware", "sim", "robot"})
+                    if (v.IsMap() && v[k])
+                        error(v[k], what + ": " + k + " belongs to the parent graph; a sub-graph's block cannot set it "
+                                    "yet (sub-graph hardware and sim: are plan 2026-12-03 Phase 2B)"),
+                            code("subgraph_parent_key");
+            if (sub_) origins_[full] = {sub_->path, sub_->ref, sub_->file, name};
             GraphSpec::Block b;
-            b.name = name;
-            written_at("block:" + name, v);
+            b.name = full;
+            written_at("block:" + full, v);
             b.box = box;
             const auto items = entries(v, what, {"algorithm", "driver", "device", "ros", "tree", "transport", "threads",
                                                  "queue", "max_wait", "topics", "service", "file", "on_error",
@@ -362,6 +431,364 @@ private:
             }
             g.blocks.push_back(std::move(b));
         }
+    }
+
+    // ---- sub-graphs (plan 2026-12-03 UX §2, Phase 2A) ----
+    // A block entry { subgraph: <file> }: the file's blocks, resources, groups and edges join box, named
+    // <instance>__<name>; its ports are kept for expand_instance_ports
+    void instance(const std::string& name, const YAML::Node& v, const std::string& box, GraphSpec& g) {
+        const std::string what = "sub-graph instance '" + name + "'";
+        const std::string full = sub_ ? sub_->prefix + name : name;
+        if (!sub_) YamlReader::written_at("block:" + full, v);
+        std::string ref;
+        for (const auto& [k, x] : entries(v, what, {"subgraph", "hardware", "sim"})) {
+            if (k == "subgraph") {
+                if (auto s = scalar(x, what + " subgraph")) ref = *s;
+            } else {
+                error(x, what + ": " + k + " on a sub-graph instance is not supported yet (plan 2026-12-03 Phase 2B); "
+                                "connect robot://<robot>/hardware or the inner blocks' ports through the sub-graph's ports");
+            }
+        }
+        if (ref.empty()) return;
+        const YAML::Node at = v["subgraph"];
+        if (const auto problem = subgraph_path_problem(ref); !problem.empty()) {
+            error(at, what + ": " + problem);
+            code("subgraph_path");
+            return;
+        }
+        const std::string graphs_dir = root_.empty() ? std::string() : (fs::path(root_) / "graphs").string();
+        std::string why;
+        const auto file = resolve_subgraph_path(ref, graphs_dir, sub_ ? sub_->dir : std::string(), pkg_index_, why);
+        if (!file) {
+            error(at, what + ": " + why);
+            code("subgraph_path");
+            return;
+        }
+        if (std::find(sub_stack_.begin(), sub_stack_.end(), *file) != sub_stack_.end()) {
+            std::string chain;
+            for (const auto& f : sub_stack_) chain += f + " -> ";
+            error(at, what + ": the sub-graph places itself (" + chain + *file + ")");
+            code("subgraph_cycle");
+            return;
+        }
+        // Messages name a project's sub-graph as graphs/<rel> (Diagnostic::file: <rel>, as a tree file's), another
+        // by its path
+        std::string rel;
+        if (!graphs_dir.empty()) {
+            const auto r = fs::path(*file).lexically_relative(fs::path(graphs_dir).lexically_normal());
+            if (!r.empty() && r.string().rfind("..", 0) != 0) rel = r.generic_string();
+        }
+        std::string text;
+        if (auto it = unsaved_.find(rel); !rel.empty() && it != unsaved_.end()) {
+            text = it->second;
+        } else {
+            std::ifstream f(*file, std::ios::binary);
+            if (!f) {
+                error(at, what + ": cannot read " + *file);
+                return;
+            }
+            std::stringstream ss;
+            ss << f.rdbuf();
+            text = ss.str();
+        }
+        SubgraphInstance inst;
+        inst.name = full;
+        inst.instance_path = sub_ ? sub_->path : std::vector<std::string>{};
+        inst.instance_path.push_back(name);
+        inst.box = box;
+        inst.subgraph = ref;
+        inst.subgraph_file = *file;
+        inst.sha256 = internal::sha256_hex(text);
+        sub_files_.emplace_back(*file, inst.sha256);
+
+        SubCtx ctx;
+        ctx.prefix = full + kSubgraphSeparator;
+        ctx.path = inst.instance_path;
+        ctx.ref = ref;
+        ctx.file = *file;
+        ctx.dir = fs::path(*file).parent_path().string();
+        ctx.anchor = sub_ ? sub_->anchor : v;
+        const std::string saved_path = path_, saved_file = file_;
+        SubCtx* const saved = sub_;
+        path_ = rel.empty() ? *file : "graphs/" + rel;
+        file_ = rel.empty() ? *file : rel;
+        sub_ = &ctx;
+        sub_stack_.push_back(*file);
+        const std::size_t errors_before = errors_.size();
+        expand(text, inst, g);
+        sub_stack_.pop_back();
+        sub_ = saved;
+        path_ = saved_path;
+        file_ = saved_file;
+        if (errors_.size() > errors_before) note(at, what + ": " + ref + " has errors; they are reported in that file");
+        instances_[full] = std::move(inst);
+    }
+
+    // The sub-graph file's content, read with sub_ set: forbidden keys, then blocks, resources, groups, ports, edges
+    void expand(const std::string& text, SubgraphInstance& inst, GraphSpec& g) {
+        YAML::Node root;
+        try {
+            root = YAML::Load(text);
+        } catch (const YAML::ParserException& e) {
+            error_at(e.mark, e.msg);
+            return;
+        }
+        if (!root.IsMap()) {
+            error(root, "a sub-graph file is a YAML mapping (version, description, blocks, resources, groups, edges, ports)");
+            return;
+        }
+        static const std::vector<std::string> parents = {"boxes", "robots", "sim", "mode", "cores", "use_sim_time",
+                                                         "ros_distro", "taps"};
+        std::vector<std::string> known = {"version", "description", "blocks", "resources", "groups", "edges", "ports"};
+        known.insert(known.end(), parents.begin(), parents.end());
+        std::map<std::string, YAML::Node> at;
+        for (const auto& [k, x] : entries(root, "the sub-graph", known)) {
+            if (std::find(parents.begin(), parents.end(), k) != parents.end()) {
+                error(x, k == "boxes" ? "a sub-graph runs in the box of its instance: it has blocks:, not boxes:"
+                     : k == "robots" || k == "sim" ? k + " belongs to the parent graph: a sub-graph drives no robot of its own"
+                                                   : k + " belongs to the parent graph, not to a sub-graph");
+                code("subgraph_parent_key");
+                continue;
+            }
+            at[k] = x;
+        }
+        if (!at.count("version")) {
+            error(root, "version is required (version: 1)");
+        } else if (auto n = integer(at["version"], "version"); n && *n != 1) {
+            error(at["version"], "version " + std::to_string(*n) + " is not supported; this fw reads sub-graph version 1");
+        }
+        if (at.count("description"))
+            if (auto d = scalar(at["description"], "description")) inst.description = *d;
+        if (!at.count("blocks") || !at["blocks"].IsMap() || at["blocks"].size() == 0) {
+            error(at.count("blocks") ? at["blocks"] : root, "a sub-graph declares its blocks (blocks: <name>: { algorithm: <type> })");
+            return;
+        }
+        for (const auto& kv : at["blocks"]) {
+            const auto& v = kv.second;
+            (v.IsMap() && v["subgraph"] ? sub_->instances : sub_->blocks).insert(kv.first.Scalar());
+        }
+        blocks(at["blocks"], inst.box, g);
+        if (at.count("resources")) {
+            BoxSpec tmp;
+            resources(at["resources"], "the sub-graph", tmp);
+            BoxSpec& box = g.box(inst.box);
+            for (auto& [name, spec] : tmp.resources) {
+                const std::string full = sub_->prefix + name;
+                sub_->resources.insert(name);
+                if (box.resources.count(full)) {
+                    error(at["resources"][name], "resource '" + name + "' is named " + full + " in box '" + inst.box +
+                                                     "', which declares that name already");
+                    continue;
+                }
+                box.resources[full] = std::move(spec);
+                origins_[full] = {sub_->path, sub_->ref, sub_->file, name};
+                YamlReader::written_at("resource:" + full, sub_->anchor);
+            }
+        }
+        if (at.count("groups")) {
+            GraphSpec tmp;
+            groups(at["groups"], tmp);
+            for (auto& gr : tmp.groups) {
+                const YAML::Node gat = at["groups"][gr.name];
+                for (auto& b : gr.blocks) {
+                    if (sub_->instances.count(b))
+                        error(gat, "group '" + gr.name + "' names the sub-graph instance '" + b + "': its blocks are in "
+                                   "that sub-graph's own groups"),
+                            code("subgraph_group");
+                    else if (!sub_->blocks.count(b))
+                        error(gat, "group '" + gr.name + "' names '" + b + "', which is not a block of this sub-graph");
+                    b = sub_->prefix + b;
+                }
+                origins_[sub_->prefix + gr.name] = {sub_->path, sub_->ref, sub_->file, gr.name};
+                gr.name = sub_->prefix + gr.name;
+                g.groups.push_back(std::move(gr));
+            }
+        }
+        if (at.count("ports")) ports(at["ports"], inst);
+        if (at.count("edges")) {
+            GraphSpec tmp;
+            std::vector<EdgeSrc> srcs;
+            edges(at["edges"], tmp, &srcs);
+            for (std::size_t i = 0; i < tmp.edges.size(); ++i) {
+                auto e = tmp.edges[i];
+                const EdgeSrc& src = srcs[i];
+                const auto from = inner_ref(e.from, true), to = inner_ref(e.to, false);
+                if (!from.second.empty() || !to.second.empty()) {
+                    error(src.at, "edge '" + e.from + " -> " + e.to + "': " + (from.second.empty() ? to.second : from.second));
+                    continue;
+                }
+                e.from = from.first;
+                e.to = to.first;
+                YamlReader::written_at("edge:" + e.from + " -> " + e.to, sub_->anchor);
+                g.edges.push_back(std::move(e));
+                edge_src_.push_back(src);
+            }
+        }
+    }
+
+    // An end of an edge inside the sub-graph, in flattened names; second: what is wrong with it
+    std::pair<std::string, std::string> inner_ref(const std::string& ref, bool source) const {
+        if (ref.find("://") != std::string::npos) return {ref, {}};  // the parent project's URI (config://, ...)
+        const auto dot = ref.find('.');
+        if (dot == std::string::npos) {
+            if (source && sub_->resources.count(ref)) return {sub_->prefix + ref, {}};
+            return {ref, "'" + ref + "' is not a resource of this sub-graph (one of the parent's box comes in through "
+                         "ports: resources:)"};
+        }
+        const std::string b = ref.substr(0, dot);
+        if (sub_->blocks.count(b) || sub_->instances.count(b)) return {sub_->prefix + ref, {}};
+        return {ref, "'" + b + "' is not a block of this sub-graph"};
+    }
+
+    // ports: inputs / outputs / resources: name -> { to: block.port | [..] } or { from: block.port }
+    void ports(const YAML::Node& n, SubgraphInstance& inst) {
+        auto inner = [&](const YAML::Node& x, const std::string& what) -> std::optional<std::string> {
+            auto s = scalar(x, what);
+            if (!s) return std::nullopt;
+            const auto dot = s->find('.');
+            if (dot == std::string::npos || dot == 0 || dot + 1 == s->size() || s->find('.', dot + 1) != std::string::npos) {
+                error(x, what + ": '" + *s + "' is not block.port");
+                return std::nullopt;
+            }
+            const std::string b = s->substr(0, dot);
+            if (!sub_->blocks.count(b) && !sub_->instances.count(b)) {
+                error(x, what + ": '" + b + "' is not a block of this sub-graph");
+                return std::nullopt;
+            }
+            return sub_->prefix + *s;
+        };
+        std::set<std::string> names;
+        for (const auto& [k, x] : entries(n, "ports", {"inputs", "outputs", "resources", "calls", "serves", "sim"})) {
+            if (k == "calls" || k == "serves" || k == "sim") {
+                if (x.IsMap() && x.size() == 0) continue;  // calls: {} as a placeholder
+                error(x, "ports " + k + " is not supported yet (plan 2026-12-03 Phase 2B)");
+                continue;
+            }
+            if (x.IsNull()) continue;
+            for (const auto& [port, p] : entries(x, "ports " + k, all_keys(x))) {
+                const std::string pw = "ports " + k + " '" + port + "'";
+                if (!names.insert(port).second) {
+                    error(p, pw + ": a port name is used once across inputs, outputs and resources");
+                    continue;
+                }
+                if (port.find('.') != std::string::npos || port.find(kSubgraphSeparator) != std::string::npos) {
+                    error(p, pw + ": a port's name has no '.' or '__'");
+                    continue;
+                }
+                const bool out = k == "outputs";
+                for (const auto& [pk, px] : entries(p, pw, {out ? "from" : "to"})) {
+                    if (out) {
+                        if (auto r = inner(px, pw + " from")) inst.outputs[port] = *r;
+                        continue;
+                    }
+                    auto& list = k == "inputs" ? inst.inputs[port] : inst.resources[port];
+                    if (px.IsSequence()) {
+                        for (const auto& t : px)
+                            if (auto r = inner(t, pw + " to")) list.push_back(*r);
+                    } else if (auto r = inner(px, pw + " to")) {
+                        list.push_back(*r);
+                    }
+                    if (list.empty() && px.IsSequence()) error(px, pw + " to names at least one inner port");
+                }
+                if (p.IsMap() && !p[out ? "from" : "to"]) error(p, pw + " needs " + (out ? "from: block.port" : "to: block.port"));
+            }
+        }
+    }
+
+    // An end of an edge that may be an instance's port, as the inner ports it stands for (several for an input
+    // or resource port); the error says what is wrong. Nested instances resolve in turn.
+    std::vector<std::string> instance_port(const std::string& ref, bool source, std::string& err, int depth = 0) const {
+        if (ref.find("://") != std::string::npos) return {ref};
+        const auto dot = ref.find('.');
+        if (dot == std::string::npos) return {ref};  // a resource
+        const auto it = instances_.find(ref.substr(0, dot));
+        if (it == instances_.end() || depth > 64) return {ref};
+        const auto& inst = it->second;
+        const std::string port = ref.substr(dot + 1);
+        auto list = [](const auto& m) {
+            std::string s;
+            for (const auto& [k, v] : m) s += (s.empty() ? "" : ", ") + k;
+            return s.empty() ? std::string("none") : s;
+        };
+        if (source) {
+            if (auto o = inst.outputs.find(port); o != inst.outputs.end()) return instance_port(o->second, true, err, depth + 1);
+            err = inst.inputs.count(port) || inst.resources.count(port)
+                      ? "'" + ref + "' is an input of the sub-graph instance '" + inst.name + "'; connect from one of its outputs (" + list(inst.outputs) + ")"
+                      : "the sub-graph instance '" + inst.name + "' (" + inst.subgraph + ") has no output '" + port + "' (its outputs: " + list(inst.outputs) + ")";
+            return {};
+        }
+        const std::vector<std::string>* to = nullptr;
+        if (auto i = inst.inputs.find(port); i != inst.inputs.end()) to = &i->second;
+        if (auto r = inst.resources.find(port); r != inst.resources.end()) to = &r->second;
+        if (!to) {
+            err = inst.outputs.count(port)
+                      ? "'" + ref + "' is an output of the sub-graph instance '" + inst.name + "'; connect into one of its inputs (" + list(inst.inputs) + ")"
+                      : "the sub-graph instance '" + inst.name + "' (" + inst.subgraph + ") has no input '" + port + "' (its inputs: " +
+                            list(inst.inputs) + (inst.resources.empty() ? "" : "; resources: " + list(inst.resources)) + ")";
+            return {};
+        }
+        std::vector<std::string> out;
+        for (const auto& t : *to) {
+            auto r = instance_port(t, false, err, depth + 1);
+            if (!err.empty()) return {};
+            out.insert(out.end(), r.begin(), r.end());
+        }
+        return out;
+    }
+
+    // After the whole graph is read: connections to an instance's ports become connections to its inner ports, taps
+    // of its outputs tap the inner output, and a group of the graph cannot name an instance. Nothing changes in a
+    // graph without sub-graphs.
+    void expand_instance_ports(const YAML::Node& root, GraphSpec& g) {
+        if (instances_.empty()) return;
+        std::vector<GraphSpec::Edge> out;
+        for (std::size_t i = 0; i < g.edges.size(); ++i) {
+            const auto& e = g.edges[i];
+            const EdgeSrc src = i < edge_src_.size() ? edge_src_[i] : EdgeSrc{path_, file_, root};
+            std::string err;
+            const auto from = instance_port(e.from, true, err);
+            const auto to = err.empty() ? instance_port(e.to, false, err) : std::vector<std::string>{};
+            if (!err.empty()) {
+                error_in(src, "edge '" + e.from + " -> " + e.to + "': " + err);
+                code("subgraph_port");
+                continue;
+            }
+            const bool resource_port = [&] {
+                const auto dot = e.to.find('.');
+                if (dot == std::string::npos) return false;
+                auto it = instances_.find(e.to.substr(0, dot));
+                return it != instances_.end() && it->second.resources.count(e.to.substr(dot + 1)) > 0;
+            }();
+            if (resource_port && e.from.find('.') != std::string::npos) {
+                error_in(src, "edge '" + e.from + " -> " + e.to + "': '" + e.to + "' takes a resource of the box: connect a "
+                              "resource's name (map -> " + e.to + ")");
+                code("subgraph_port");
+                continue;
+            }
+            const auto pos = positions_.find("edge:" + e.from + " -> " + e.to);
+            for (const auto& t : to) {
+                auto ne = e;
+                ne.from = from.front();
+                ne.to = t;
+                if (pos != positions_.end()) positions_.emplace("edge:" + ne.from + " -> " + ne.to, pos->second);
+                out.push_back(std::move(ne));
+            }
+        }
+        g.edges = std::move(out);
+        edge_src_.clear();
+        for (auto& t : g.taps) {
+            if (t.output.empty()) continue;
+            std::string err;
+            const auto r = instance_port(t.output, true, err);
+            if (!err.empty()) error(root["taps"] ? root["taps"] : root, "tap output: " + err), code("subgraph_port");
+            else if (!r.empty()) t.output = r.front();
+        }
+        for (const auto& gr : g.groups)
+            for (const auto& b : gr.blocks)
+                if (instances_.count(b) && !origins_.count(gr.name))
+                    error(root["groups"] ? root["groups"] : root, "group '" + gr.name + "' names the sub-graph instance '" + b +
+                                                                     "': its blocks are in that sub-graph's own groups"),
+                        code("subgraph_group");
     }
 
     // The world under the sim target (sim-protocol.md): its settings { mode, step_timeout }. The robot it drives is
@@ -708,7 +1135,7 @@ private:
         return s.substr(b, e - b + 1);
     }
 
-    void edges(const YAML::Node& n, GraphSpec& g) {
+    void edges(const YAML::Node& n, GraphSpec& g, std::vector<EdgeSrc>* srcs = nullptr) {
         if (!n.IsSequence()) {
             error(n, "edges is a list: '- a.out -> b.in', '- a.out -> [b.in, c.in]' or '- { from, to, qos }'");
             return;
@@ -780,6 +1207,7 @@ private:
             for (const auto& t : to) {
                 if (!port_ref(e, t, "edge")) continue;
                 g.connect(from, t, qos);
+                if (srcs) srcs->push_back({path_, file_, e});
                 written_at("edge:" + from + " -> " + t, e);
                 if (queue && t.find("://") == std::string::npos)
                     error(e, "edge '" + from + " -> " + t + "': queue applies to a connection into a URI (a plugin's "
@@ -895,6 +1323,26 @@ void GraphFile::locate(Diagnostic& d) const {
     for (const auto& b : d.where.blocks) at("block:" + b);
     for (const auto& r : d.where.resources) at("resource:" + r);
     for (const auto& b : d.where.boxes) at("box:" + b);
+}
+
+const SubgraphOrigin* GraphFile::origin_of(const Diagnostic& d) const {
+    if (origins.empty()) return nullptr;
+    auto find = [&](const std::string& name) -> const SubgraphOrigin* {
+        const auto it = origins.find(name);
+        return it == origins.end() ? nullptr : &it->second;
+    };
+    // What the diagnostic is about: its blocks, else its ports and resources; an edge only when it names nothing else
+    // (a diagnostic about a graph block whose edge comes from a sub-graph is the graph block's)
+    if (!d.where.blocks.empty()) return find(d.where.blocks.front());
+    for (const auto& p : d.where.ports)
+        if (auto o = find(p.substr(0, p.find('.')))) return o;
+    for (const auto& r : d.where.resources)
+        if (auto o = find(r)) return o;
+    if (!d.where.ports.empty() || !d.where.resources.empty()) return nullptr;
+    for (const auto& [from, to] : d.where.edges)
+        for (const auto& end : {from, to})
+            if (auto o = find(end.substr(0, end.find('.')))) return o;
+    return nullptr;
 }
 
 GraphFileResult parse_graph_file(const std::string& path) {

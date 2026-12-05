@@ -79,3 +79,4 @@
 | 報告 | 現象 | 狀態 |
 |---|---|---|
 | [2026-11-20-tree-eos-reader-hang](../issues/2026-11-20-tree-eos-reader-hang.md) | job 模式中，讀資源 R 的行為樹經 `trigger` 送資料給 R 的寫入者時，框不結束；`fw check` 回報 ok | 已修正（2026-11-20）：§6「樹的 EOS 狀態機」 |
+| [2026-12-05-sim-lockstep-flaky](../issues/2026-12-05-sim-lockstep-flaky.md) | 測試 `fw_sim_lockstep` 間歇失敗：lockstep 下某則訊息未在 `step_timeout` 內到達，被判為遺失，兩次執行讀值不同；未修改的 HEAD 同樣重現（單獨執行 3 次失敗 2 次） | 未處理 |

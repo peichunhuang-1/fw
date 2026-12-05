@@ -3,6 +3,7 @@
 // Process threads (§4.3 thread budget): the count the configure-time detection and the process check read.
 
 #include <cstdint>
+#include <string>
 
 namespace fw::internal {
 
@@ -18,5 +19,9 @@ void box_deactivated();
 int containers();
 void container_created();
 void container_destroyed();
+
+// Names the calling thread for perf, top -H and /proc/<pid>/task/*/comm (the benchmarks' burst attribution): the
+// framework's own threads are "fw:<role>". Linux keeps 15 characters, the rest is cut. Costs nothing after start.
+void set_thread_name(const std::string& name);
 
 }  // namespace fw::internal

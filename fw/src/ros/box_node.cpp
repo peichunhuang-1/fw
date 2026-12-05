@@ -6,6 +6,8 @@
 #include <set>
 #include <thread>
 
+#include "../threads.hpp"
+
 #include <lifecycle_msgs/msg/state.hpp>
 #include <rcl/error_handling.h>
 #include <rclcpp/serialization.hpp>
@@ -630,7 +632,10 @@ void BoxNode::open_remote() {
         ins_.push_back(in);
     }
     // The shm thread runs from here to cleanup, a thread of the framework like the tap thread (§4.3)
-    if (bell_) shm_thread_ = std::thread([this] { shm_loop(); });
+    if (bell_) shm_thread_ = std::thread([this] {
+        fw::internal::set_thread_name("fw:shm-rx");
+        shm_loop();
+    });
     // Latest inputs subscribe while active (on_activate), a job's others as it starts (before_start)
     for (const auto& in : ins_)
         if (!in->ep.latest && box_.mode() != Mode::job) subscribe(in);

@@ -19,6 +19,7 @@ int usage() {
                  "       fw pack [--root <project>] [-o <out-dir>] [--prefix <dir>] [--version <ver>] [--no-build] [--allow-todo] [--verify]\n"
                  "       fw check [--json [--stdin | --stdin-files]] [--profile dev|prod] [--target real|sim] <graph>\n"
                  "       fw check --json [--stdin-files] --tree <tree.yaml>\n"
+                 "       fw explain <code> [--json] | fw explain --list [--json]   (what a fw check diagnostic's code means and how to fix it)\n"
                  "       fw launch <graph> [-o <file>] [--no-run] [--for-install] [--profile dev|prod] [--target real|sim] [--instance <name>] [--runtime-dir <dir>]\n"
                  "       fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]   (the simulated world, and whether\n"
                  "                    the graph may run in it; starts nothing)\n"
@@ -81,6 +82,7 @@ int main(int argc, char** argv) {
     if (std::strcmp(argv[1], "packages") == 0) return packages(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "pack") == 0) return pack(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "check") == 0) return check(argc - 2, argv + 2);
+    if (std::strcmp(argv[1], "explain") == 0) return explain(argc - 2, argv + 2);
     if (std::strcmp(argv[1], "launch") == 0) return launch(argc - 2, argv + 2);
 #ifdef FW_WITH_ROS_WRITERS
     if (std::strcmp(argv[1], "sim") == 0 && argc >= 3 && std::strcmp(argv[2], "world") == 0)

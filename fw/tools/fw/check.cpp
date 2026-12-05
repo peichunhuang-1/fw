@@ -86,7 +86,12 @@ std::optional<fw::GraphFile> checked_graph(const std::string& path, std::optiona
 }
 namespace {
 // ---- fw check --json (§4.9): what the editor reads ----
-std::string diagnostic_json(const fw::Diagnostic& d) {
+// gf: the graph, when it parsed: a diagnostic about a block of a sub-graph names its instance path and file
+std::string diagnostic_json(const fw::Diagnostic& d, const fw::GraphFile* gf = nullptr) {
+    std::string origin;
+    if (const fw::SubgraphOrigin* o = gf ? gf->origin_of(d) : nullptr)
+        origin = ",\"instance_path\":" + strings_json(o->instance_path) + ",\"subgraph\":" + fw::json_string(o->subgraph) +
+                 ",\"subgraph_file\":" + fw::json_string(o->subgraph_file) + ",\"inner_name\":" + fw::json_string(o->inner_name);
     std::string edges = "[";
     for (std::size_t i = 0; i < d.where.edges.size(); ++i)
         edges += (i ? ",{\"from\":" : "{\"from\":") + fw::json_string(d.where.edges[i].first) + ",\"to\":" +
@@ -98,7 +103,27 @@ std::string diagnostic_json(const fw::Diagnostic& d) {
            ",\"blocks\":" + strings_json(d.where.blocks) + ",\"ports\":" + strings_json(d.where.ports) + ",\"edges\":" + edges + "]" +
            ",\"boxes\":" + strings_json(d.where.boxes) + ",\"resources\":" + strings_json(d.where.resources) +
            ",\"file\":" + fw::json_string(d.file) + ",\"tree\":" + fw::json_string(d.where.tree) +
-           ",\"nodes\":" + strings_json(d.where.nodes) + ",\"keys\":" + strings_json(d.where.keys) + "}";
+           ",\"nodes\":" + strings_json(d.where.nodes) + ",\"keys\":" + strings_json(d.where.keys) + origin + "}";
+}
+
+// The sub-graph instances the graph places (plan 2026-12-03 UX §2): name, path, file and ports in flattened names
+std::string subgraphs_json(const fw::GraphFile& gf) {
+    auto lists = [](const std::map<std::string, std::vector<std::string>>& m) {
+        std::string o = "{";
+        for (const auto& [k, v] : m) o += (o.size() > 1 ? "," : "") + fw::json_string(k) + ":" + strings_json(v);
+        return o + "}";
+    };
+    std::string out = "[";
+    for (const auto& s : gf.subgraphs) {
+        std::string outs = "{";
+        for (const auto& [k, v] : s.outputs) outs += (outs.size() > 1 ? "," : "") + fw::json_string(k) + ":" + fw::json_string(v);
+        out += (out.size() > 1 ? "," : "") + std::string("{\"name\":") + fw::json_string(s.name) + ",\"instance_path\":" +
+               strings_json(s.instance_path) + ",\"box\":" + fw::json_string(s.box) + ",\"subgraph\":" + fw::json_string(s.subgraph) +
+               ",\"file\":" + fw::json_string(s.subgraph_file) + ",\"sha256\":" + fw::json_string(s.sha256) +
+               ",\"description\":" + fw::json_string(s.description) + ",\"inputs\":" + lists(s.inputs) + ",\"outputs\":" + outs +
+               "},\"resources\":" + lists(s.resources) + "}";
+    }
+    return out + "]";
 }
 
 std::string budget_json(const std::optional<fw::ThreadBudget>& b) {
@@ -307,6 +332,8 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
         }
         return true;
     };
+    const fw::GraphFile* graph = nullptr;  // set once the graph parsed
+    std::vector<std::string> targets_checked;  // set once the load-time checks ran
     auto finish = [&](const std::string& sha, const std::vector<fw::Diagnostic>& all, const std::string& budget,
                       const std::string& trees, const std::string& sim = "null", const std::string& robots = "[]",
                       const std::string& hardware = "[]") {
@@ -314,9 +341,11 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
         std::string out = "{\"fw_check\":1,\"sha256\":" + fw::json_string(sha) + ",\"diagnostics\":[";
         for (std::size_t i = 0; i < all.size(); ++i) {
             ok = ok && all[i].severity != fw::Severity::error;
-            out += (i ? "," : "") + diagnostic_json(all[i]);
+            out += (i ? "," : "") + diagnostic_json(all[i], graph);
         }
         out += "],\"budget\":" + budget + ",\"trees\":" + trees + ",\"sim\":" + sim + ",\"robots\":" + robots + ",\"hardware\":" + hardware +
+               ",\"subgraphs\":" + (graph ? subgraphs_json(*graph) : std::string("[]")) +
+               ",\"targets_checked\":" + strings_json(targets_checked) +
                ",\"ok\":" + std::string(ok ? "true" : "false") + "}\n";
         if (!emit(out)) return 1;
         return ok ? 0 : 1;
@@ -341,6 +370,7 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
     std::optional<fw::ThreadBudget> budget;
     if (parsed.graph) {
         const auto& gf = *parsed.graph;
+        graph = &gf;
         sha = gf.sha256;
         bool ready = true;
 #ifdef FW_ROS_DISTRO
@@ -361,6 +391,8 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
         }
         if (ready) {
             auto report = checked_targets(gf, target);
+            if (target) targets_checked = {*target == fw::Target::sim ? "sim" : "real"};
+            else targets_checked = gf.spec.sim ? std::vector<std::string>{"real", "sim"} : std::vector<std::string>{"real"};
             budget = report.budget;
             for (auto& d : report.diagnostics) {
                 gf.locate(d);

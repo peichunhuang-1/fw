@@ -47,6 +47,8 @@ fw check [--json [--stdin | --stdin-files]] [--profile dev|prod] [--target real|
                                                 只檢查，不執行
 fw check --json [--stdin-files] --tree <tree.yaml>
                                                 只檢查一個樹檔
+fw explain <code> [--json] | fw explain --list [--json]
+                                                fw check 診斷碼（code）的成因、常見情境與最小修正範例
 fw launch <graph> [-o <file>] [--no-run] [--for-install] [--profile dev|prod] [--target real|sim] [--instance <name>] [--runtime-dir <dir>]
                                                 產生 launch 檔並執行
 fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]
@@ -89,6 +91,7 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 
 給工具用的選項：
 - `fw check --json` 是編輯器讀的格式。`--stdin` 從 stdin 讀圖檔未存檔的內容；`--stdin-files` 讀 `{"graph": <內容>, "files": {"trees/nav.tree.yaml": <內容>}}`，連同未存檔的樹檔；`--tree` 只檢查一個樹檔與它的 SubTree。這時仍要給檔案的路徑，fw 用它找專案的根目錄。
+- 每筆診斷的 `code` 是穩定的診斷碼，`fw explain <code>` 說明成因、常見情境與最小修正範例（`fw explain --list` 列出全部）。圖放了子圖（`*.subgraph.yaml`）時，結果的 `subgraphs` 列出每個實例的名稱、所在 box、檔案與展平後的接腳；關於子圖內部 block 的診斷另有 `instance_path`（如 `["left_ctrl"]`）、`subgraph`、`subgraph_file` 與 `inner_name`，行號指向母圖中該實例那一行；子圖檔本身的錯誤以 `file` 標出該檔（相對 `graphs/`）。
 - `fw manifest --package` 由 CMake 的 `fw_add_blocks()` 在建置時呼叫，寫出套件的 manifest。
 - `fw_container --graph-sha256` 由 `fw launch` 寫進 launch 檔：圖檔和產生 launch 檔時不同時，框不啟動，以免之後才加進圖的框默默沒有執行。
 

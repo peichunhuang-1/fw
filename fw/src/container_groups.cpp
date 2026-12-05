@@ -84,7 +84,10 @@ void Container::Core::start_groups() {
         gr.next_ns = 0;
         gr.ended = false;
         gr.exited = false;
-        gr.thread = std::thread([this, &gr] { group_loop(gr); });
+        gr.thread = std::thread([this, &gr] {
+            internal::set_thread_name("fw:grp-" + gr.name);
+            group_loop(gr);
+        });
     }
 }
 
@@ -339,6 +342,7 @@ void Container::Core::start_driver(BlockRt& block) {
     }
     auto self = shared_from_this();
     b->driver = std::thread([self, b] {
+        internal::set_thread_name("fw:drv-" + b->name);
         self->apply_box_priority("driver '" + b->name + "'");
         DriverCtx ctx(self, b);
         std::string why;

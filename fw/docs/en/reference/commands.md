@@ -47,6 +47,8 @@ fw check [--json [--stdin | --stdin-files]] [--profile dev|prod] [--target real|
                                                 checks without running
 fw check --json [--stdin-files] --tree <tree.yaml>
                                                 checks one tree file
+fw explain <code> [--json] | fw explain --list [--json]
+                                                what a fw check diagnostic code means, when it happens, and a minimal fix
 fw launch <graph> [-o <file>] [--no-run] [--for-install] [--profile dev|prod] [--target real|sim] [--instance <name>] [--runtime-dir <dir>]
                                                 generates a launch file and runs it
 fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]
@@ -89,6 +91,7 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 
 Options for tools:
 - `fw check --json` is the form the editor reads. `--stdin` reads the graph file's unsaved text from stdin; `--stdin-files` reads `{"graph": <text>, "files": {"trees/nav.tree.yaml": <text>}}`, with unsaved tree files too; `--tree` checks one tree file and its SubTrees only. The file's path is still given: fw finds the project root from it.
+- Each diagnostic's `code` is a stable diagnostic code; `fw explain <code>` gives its cause, typical situations and a minimal fix (`fw explain --list` lists them all). When the graph places sub-graphs (`*.subgraph.yaml`), the result's `subgraphs` lists each instance's name, box, file and ports in flattened names; a diagnostic about a block inside a sub-graph also has `instance_path` (e.g. `["left_ctrl"]`), `subgraph`, `subgraph_file` and `inner_name`, and its line is the instance's line in the parent graph; an error in a sub-graph file itself names that file in `file` (relative to `graphs/`).
 - `fw manifest --package` is what CMake's `fw_add_blocks()` calls in the build, to write a package's manifest.
 - `fw_container --graph-sha256` is written into the launch file by `fw launch`: when the graph file is no longer the one the launch file was made from, the box does not start, so a box added to the graph since then is not silently left out.
 

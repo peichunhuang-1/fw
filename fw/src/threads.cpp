@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <fstream>
+#include <pthread.h>
 #include <string>
 
 #if defined(__APPLE__)
@@ -39,5 +40,15 @@ void box_deactivated() { --active; }
 int containers() { return alive.load(); }
 void container_created() { ++alive; }
 void container_destroyed() { --alive; }
+
+void set_thread_name(const std::string& name) {
+#if defined(__linux__)
+    pthread_setname_np(pthread_self(), name.substr(0, 15).c_str());
+#elif defined(__APPLE__)
+    pthread_setname_np(name.substr(0, 63).c_str());
+#else
+    (void)name;
+#endif
+}
 
 }  // namespace fw::internal

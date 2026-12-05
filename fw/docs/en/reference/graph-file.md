@@ -24,7 +24,7 @@ Unknown keys are always errors. Times must have a unit (`ns`, `us`, `ms`, `s`, `
 
 | Key | Default | Meaning |
 |---|---|---|
-| `blocks` | | Block instances; names are unique within the whole graph |
+| `blocks` | | Block instances and sub-graph instances; names are unique within the whole graph |
 | `resources` | | Shared resources |
 | `workers` | 2 | The number of threads running handlers; deserialization of cross-box and ROS inputs also runs on them ([Receiving threads](../concepts/boxes-ros.md#receiving-threads)) |
 | `stop_timeout` | 5s | The limit on waiting when stopping; exceeding it gives exit code 3 ([Stopping](../concepts/health.md#stopping)) |
@@ -60,6 +60,31 @@ Unknown keys are always errors. Times must have a unit (`ns`, `us`, `ms`, `s`, `
 | `init`, `op` | Built-in blocks | [Built-in blocks](../concepts/builtin-blocks.md) |
 
 A behavior block (`tree:`) must not have `queue` or `max_wait`; its queues are written in the tree file.
+
+**Sub-graph instances (`blocks.<instance name>: { subgraph: <file> }`)**. A sub-graph (`*.subgraph.yaml`) is a reusable set of blocks within one box. The key is the instance's name, unique in the whole graph; `subgraph:` is the sub-graph's file, which is its identity, so one file may be placed several times, in one box or in several. The file is named relative to the project's `graphs/` (or to the sub-graph that places it), or as `pkg://<package>/<relative path>.subgraph.yaml` (an installed package's `share/<package>/subgraphs/`).
+
+```yaml
+boxes:
+  drive:
+    blocks:
+      left_ctrl:  { subgraph: subgraphs/drive_loop.subgraph.yaml }
+      right_ctrl: { subgraph: pkg://ekf_nav/drive_loop.subgraph.yaml }
+edges:
+  - mission.left_cmd -> left_ctrl.target     # into an input port of the instance
+  - left_ctrl.speeds -> telemetry.left       # out of an output port of the instance
+  - shared_map -> left_ctrl.grid             # a resource of the box into a resource port
+```
+
+A sub-graph file's top level may have `version` (required, `1`), `description`, `blocks` (required), `resources`, `groups`, `edges` and `ports`. A sub-graph runs in the box of its instance and drives no robot of its own, so `boxes`, `robots`, `sim`, `mode`, `cores`, `use_sim_time`, `ros_distro` and `taps` are errors; an inner block's `hardware`, `sim` and `robot` are not allowed yet either. `ports` declares the ports the parent graph connects to; their types are those of the inner ports:
+
+```yaml
+ports:
+  inputs:    { target: { to: speed.target }, cfg: { to: [wheels.params, speed.params] } }   # may fan out to several inner ports
+  outputs:   { speeds: { from: wheels.speeds } }
+  resources: { grid: { to: [match.grid, paint.grid] } }    # takes a shared resource of the parent's box
+```
+
+On loading, sub-graphs are expanded into an ordinary graph: the inner block `b` of instance `i` becomes the block `i__b` of the box (`i__j__b` when nested), groups and private resources take the same prefix, and a connection to `i.<port>` becomes connections to the inner ports that port names. Every check, the scheduling and the run are therefore those of the same graph written by hand. Names inside a sub-graph have no `__`; an expanded name that the graph already declares is an error. The parent's `groups` cannot list an instance (the loop is written in the sub-graph's own `groups`); `taps` may name `output: <instance>.<output port>`. `fw check --json` lists each instance and its ports under `subgraphs`, and a diagnostic about an inner block carries `instance_path`; the error codes are in [Commands](commands.md) (`fw explain`). The sub-graph files' content also counts in the graph's sha256 that a launch file written by `fw launch` records.
 
 `on_error` specifies what happens when a block enters the **error** state. An exception thrown by a handler counts only as degraded; error arises only from: calling `ctx.report(fw::Health::error, ...)`, a driver returning without calling `ctx.eos()` or throwing, and `ON_DEACTIVATE` or `ON_CLEANUP` throwing.
 

@@ -302,6 +302,8 @@ int docs(int argc, char** argv);
 
 // doctor.cpp
 int doctor(int argc, char** argv);
+// explain.cpp
+int explain(int argc, char** argv);
 int completion(int argc, char** argv);
 int print_command_help(const std::string& cmd);
 

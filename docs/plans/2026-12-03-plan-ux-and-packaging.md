@@ -1,6 +1,6 @@
 # 設計與分期計畫：使用者體驗、套件管理與文件永續架構
 
-> 狀態：2026-12-03，已完成人類視角與容器內 AI Agent 視角（無框架源碼環境實測）的雙向審查並定案，**尚未開始實作**。
+> 狀態：2026-12-03 定案（已完成人類視角與容器內 AI Agent 視角的雙向審查）。**實作進度（2026-12-05）**：Phase 0（commit 56894ab）、Phase 1（commit 6b286f0）已完成；Phase 2A 已完成——`*.subgraph.yaml` 解析與展平（`fw/include/fw/subgraph_file.hpp`、`fw/src/subgraph_file.cpp`、`fw/src/graph_file.cpp`）、同圖多實例 `<inst>__` 前綴、巢狀與循環偵測、`ports.inputs/outputs/resources`、子圖內 `groups` 與私有 `resources`、`SubgraphOrigin` 溯源與 SHA-256 涵蓋、`fw check --json` 的 `subgraphs` / `instance_path` / `targets_checked`、子圖診斷碼與 `fw explain`（`tests/test_subgraph.cpp`、`tests/check_fw_check_json.py`、`tests/check_fw_explain.py`）。尚未實作：診斷的 `cause` / `suggestion` 欄位與 `fw check --explain`（併入 Phase 2B）、Phase 2B、3、4。
 >
 > **已定案的核心設計決策**：
 > 1. **`.deb` 預設安裝於 `/opt/ros/<ROS_DISTRO>`（如 `/opt/ros/humble`）**，套件命名採 ROS 慣例 `ros-<distro>-<pkg-kebab>`；安裝目錄（唯讀）與執行期寫入目錄（可寫 `FW_RUNTIME_DIR`）明確分離，讓一般 ROS 使用者環境只要 `source /opt/ros/humble/setup.bash` 即可獨立 `ros2 launch <pkg> ...`，同時由 `fw` 與編輯器自動探索。

@@ -1,6 +1,6 @@
 # 設計與分期計畫：效能基準測試與執行期定量評估（Benchmark Suite）
 
-> 狀態：2026-12-03，設計草案（尚未開始實作）。
+> 狀態：2026-12-03 設計草案。**實作進度（2026-12-05）**：Phase 0 已完成——框架執行緒命名（`fw:worker-N`、`fw:par-N`、`fw:grp-<g>`、`fw:drv-<b>`、`fw:timer`、`fw:tap`、`fw:watch`、`fw:shm-rx`、`fw:agent`、`fw:stream`，`fw/src/threads.cpp` `set_thread_name`）、`fw/bench/bench_common.hpp`（HDR 式延遲直方圖 p50–p99.99、`/proc` PSS/RSS/Private_Dirty/`/dev/shm`、執行緒微視窗 Burst 偵測器、JSON 報告）、`fw/bench/bench_calibrate.cpp`（§6.1 量測自檢：OS 基線、2.0 ms 注入、Burst 歸因）、`fw/bench/run_bench.py`（環境指紋、Release 檢查、`quick/standard/soak`）與 `fw/bench/compare_bench.py`；單元測試 `tests/test_bench_common.cpp`。Phase 1–4 尚未開始。
 >
 > **核心原則：先量測、再優化（Measure First, Optimize Second）**。
 > 現有測試（`fw/tests/`）著重於功能正確性與回歸除錯，既有 `fw/bench/`（`bench_hot`、`bench_fusion`、`bench_send`、`bench_tap`）則僅針對個別歷史審查項目（E7–E10）做點狀量測。本計畫旨在建立一套**系統化、可重現、含對照組**的基準測試套件，定量回答三個決定框架能否承載正式機器人系統的核心問題：

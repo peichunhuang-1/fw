@@ -1,0 +1,80 @@
+#pragma once
+
+// Sub-graphs (plan 2026-12-03 UX §2, Phase 2A): a *.subgraph.yaml is a reusable piece of one box: blocks, private
+// resources, control-loop groups and edges, with ports: naming the inner ports its parent graph connects to. A
+// graph places it as a block entry of a box:
+//
+//   boxes:
+//     drive:
+//       blocks:
+//         left_ctrl:  { subgraph: pkg://ekf_nav/drive_loop.subgraph.yaml }
+//         right_ctrl: { subgraph: subgraphs/drive_loop.subgraph.yaml }
+//   edges:
+//     - mission.left_cmd -> left_ctrl.target
+//
+// The key is the instance's name (unique in the graph); the file is the sub-graph's identity, so one file may be
+// placed any number of times, in one box or several. parse_graph_file expands every instance before anything else
+// sees the graph: an inner block b of instance i becomes the block i__b in the instance's box (i__j__b when nested),
+// its groups and private resources the same, and a connection to i.port becomes connections to the inner ports
+// that port names. Validation, scheduling and the containers see an ordinary GraphSpec, and every rule they apply
+// holds inside sub-graphs without being written twice.
+//
+// A sub-graph file has version: 1 and blocks:, and may have description, resources, groups, edges and ports:
+//
+//   ports:
+//     inputs:    { target: { to: speed.target }, drive_cfg: { to: [wheels.params, speed.params] } }
+//     outputs:   { speeds: { from: wheels.speeds } }
+//     resources: { grid: { to: [match.grid, paint.grid] } }      # a resource of the parent's box comes in
+//
+// It runs in one process and drives no robot of its own: boxes, robots, sim, mode, cores, use_sim_time, ros_distro
+// and taps belong to the parent graph and are errors here. Hardware mapping, sim: bindings, calls / serves and taps
+// into an instance are Phase 2B.
+
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace fw {
+
+struct PackageIndex;
+
+// Between an instance's name and an inner name in the flattened graph: left_ctrl__speed
+inline constexpr const char* kSubgraphSeparator = "__";
+
+// Where a flattened block, group or resource was written
+struct SubgraphOrigin {
+    std::vector<std::string> instance_path;  // outermost first: {"left_ctrl"}, or {"nav", "left_ctrl"} when nested
+    std::string subgraph;                    // the file as its instance names it: pkg://... or relative
+    std::string subgraph_file;               // the file read (absolute)
+    std::string inner_name;                  // the name in that file
+};
+
+// One placed sub-graph, after expansion: its ports in flattened names
+struct SubgraphInstance {
+    std::string name;  // flattened (nav__left_ctrl when nested)
+    std::vector<std::string> instance_path;
+    std::string box;
+    std::string subgraph;       // as written
+    std::string subgraph_file;  // absolute
+    std::string sha256;         // of the file's bytes
+    std::string description;
+    std::map<std::string, std::vector<std::string>> inputs;     // port -> inner block.port (flattened)
+    std::map<std::string, std::string> outputs;                 // port -> inner block.port (flattened)
+    std::map<std::string, std::vector<std::string>> resources;  // port -> inner block.port (flattened)
+};
+
+// Empty when ref names a sub-graph file the right way: pkg://<package>/<rel>.subgraph.yaml, or a path relative to
+// the project's graphs/ folder (or to the sub-graph that places it), ending in .subgraph.yaml, without .. or a
+// leading /; otherwise what is wrong
+std::string subgraph_path_problem(const std::string& ref);
+
+// The file a sub-graph reference names. Relative: next to the sub-graph that places it (including_dir), then under
+// graphs/, then graphs/subgraphs/, then an installed package's share/<pkg>/subgraphs/ (a graph installed in
+// share/<pkg>/graphs/). pkg://: share/<pkg>/subgraphs/<rel> of the package on AMENT_PREFIX_PATH (index read when
+// first needed). nullopt with error set when there is none.
+std::optional<std::string> resolve_subgraph_path(const std::string& ref, const std::string& graphs_dir,
+                                                 const std::string& including_dir, std::optional<PackageIndex>& index,
+                                                 std::string& error);
+
+}  // namespace fw

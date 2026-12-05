@@ -24,7 +24,7 @@
 
 | 鍵 | 預設 | 意義 |
 |---|---|---|
-| `blocks` | | block 實例；名稱在整張圖中唯一 |
+| `blocks` | | block 實例與子圖實例；名稱在整張圖中唯一 |
 | `resources` | | 共享資源 |
 | `workers` | 2 | 執行處理函式的執行緒數；跨框與 ROS 輸入的反序列化也在這些執行緒上（[接收的執行緒](../concepts/boxes-ros.md#接收的執行緒)） |
 | `stop_timeout` | 5s | 停止時等待的上限，超過時結束碼為 3（[停止](../concepts/health.md#停止)） |
@@ -60,6 +60,31 @@
 | `init`、`op` | 內建 block | [內建 block](../concepts/builtin-blocks.md) |
 
 behavior block（`tree:`）不可寫 `queue` 與 `max_wait`，佇列寫在樹檔中。
+
+**子圖實例（`blocks.<實例名稱>: { subgraph: <檔案> }`）**。子圖（`*.subgraph.yaml`）是一個框內可重複使用的一組 block。鍵為實例名稱，在整張圖中唯一；`subgraph:` 為子圖的檔案，即其識別碼，因此同一個檔案可在同一個框或不同框中放置多次。檔案以相對於專案 `graphs/` 的路徑（亦可相對於放置它的子圖）或 `pkg://<套件>/<相對路徑>.subgraph.yaml`（已安裝套件的 `share/<套件>/subgraphs/`）指定。
+
+```yaml
+boxes:
+  drive:
+    blocks:
+      left_ctrl:  { subgraph: subgraphs/drive_loop.subgraph.yaml }
+      right_ctrl: { subgraph: pkg://ekf_nav/drive_loop.subgraph.yaml }
+edges:
+  - mission.left_cmd -> left_ctrl.target     # 接到實例的輸入接腳
+  - left_ctrl.speeds -> telemetry.left       # 由實例的輸出接腳接出
+  - shared_map -> left_ctrl.grid             # 框的資源接到資源接腳
+```
+
+子圖檔的最外層可寫 `version`（必填，固定為 `1`）、`description`、`blocks`（必填）、`resources`、`groups`、`edges` 與 `ports`。子圖在其實例所在的框內執行，不驅動自己的機器人，因此 `boxes`、`robots`、`sim`、`mode`、`cores`、`use_sim_time`、`ros_distro` 與 `taps` 皆為錯誤；內部 block 的 `hardware`、`sim`、`robot` 目前亦不可寫。`ports` 宣告母圖可連接的接腳，型別由內部的埠決定：
+
+```yaml
+ports:
+  inputs:    { target: { to: speed.target }, cfg: { to: [wheels.params, speed.params] } }   # 可扇出至多個內部埠
+  outputs:   { speeds: { from: wheels.speeds } }
+  resources: { grid: { to: [match.grid, paint.grid] } }    # 接收母圖框內的共享資源
+```
+
+載入時子圖即展開為一般的圖：實例 `i` 的內部 block `b` 成為框內的 block `i__b`（巢狀時為 `i__j__b`），group 與私有資源同樣加上前綴；連到 `i.<接腳>` 的連線改為連到該接腳所指的內部埠。因此所有檢查、排程與執行皆與手寫的同一張圖相同。子圖內的名稱不可含 `__`；展開後的名稱若與圖中既有的名稱相同則為錯誤。母圖的 `groups` 不可列出實例（迴圈寫在子圖自己的 `groups`），`taps` 可以 `output: <實例>.<輸出接腳>` 指定。`fw check --json` 的 `subgraphs` 列出每個實例與其接腳，關於內部 block 的診斷附有 `instance_path`；錯誤碼見 [指令](commands.md)（`fw explain`）。子圖檔的內容也計入 `fw launch` 產生的 launch 檔所記錄的圖的 sha256。
 
 `on_error` 指定 block 進入 **error** 狀態時的處置。處理函式拋出例外只算 degraded；下列情況才是 error：呼叫 `ctx.report(fw::Health::error, ...)`、driver 未呼叫 `ctx.eos()` 即返回或拋出例外、`ON_DEACTIVATE` 或 `ON_CLEANUP` 拋出例外。
 

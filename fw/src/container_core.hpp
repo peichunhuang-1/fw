@@ -100,13 +100,16 @@ public:
     }
     // init runs first on each worker (the box priority, §5). stand_ins: a worker that has to wait for something
     // another task holds gets a stand-in (below); not for a pool whose tasks must stay on one thread.
-    void start(std::size_t n, std::function<void()> init = {}, bool stand_ins = false) {
+    // name: the threads' name, "<name>-<i>" (set_thread_name; the benchmarks tell the framework's threads apart by it)
+    void start(std::size_t n, std::function<void()> init = {}, bool stand_ins = false, std::string name = "fw:worker") {
         std::lock_guard<std::mutex> lk(mu_);
         stop_ = false;
         init_ = init;
         stand_ins_allowed_ = stand_ins;
+        name_ = name;
         for (std::size_t i = 0; i < std::max<std::size_t>(n, 1); ++i)
-            threads_.emplace_back([this, init] {
+            threads_.emplace_back([this, init, tn = name + "-" + std::to_string(threads_.size())] {
+                internal::set_thread_name(tn);
                 if (init) init();
                 loop();
             });
@@ -145,7 +148,8 @@ public:
             }
         auto gone = std::make_shared<std::atomic<bool>>(false);
         ++p->stand_ins_;
-        p->stand_in_threads_.emplace_back(std::thread([p, over = s->over, gone, init = p->init_] {
+        p->stand_in_threads_.emplace_back(std::thread([p, over = s->over, gone, init = p->init_, tn = p->name_ + "-si"] {
+            internal::set_thread_name(tn);
             if (init) init();
             p->loop([&] { return over->load(); });
             --p->stand_ins_;
@@ -207,6 +211,7 @@ private:
     std::condition_variable cv_;
     std::deque<std::function<void()>> tasks_;
     std::vector<std::thread> threads_;
+    std::string name_ = "fw:worker";
     std::vector<std::pair<std::thread, std::shared_ptr<std::atomic<bool>>>> stand_in_threads_;
     std::function<void()> init_;
     bool stand_ins_allowed_ = false;

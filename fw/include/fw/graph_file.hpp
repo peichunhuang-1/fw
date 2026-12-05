@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "fw/container.hpp"
+#include "fw/subgraph_file.hpp"
 
 namespace fw {
 
@@ -22,7 +23,9 @@ struct GraphFile {
     std::string path;          // the file as given
     std::string project_root;  // nearest folder above the file with a package.xml (§5 project structure)
     std::string runtime_root;  // writable runtime directory (FW_RUNTIME_DIR); equals project_root in dev workspaces
-    std::string sha256;        // of the file's bytes: a generated launch file names the graph it was made from
+    // of the file's bytes, and of every sub-graph file it places when it places any: a generated launch file names
+    // the graph it was made from (spec.file_sha256 stays the graph file's own)
+    std::string sha256;
     int version = 0;
     std::string ros_distro;
     bool use_sim_time = false;
@@ -30,6 +33,12 @@ struct GraphFile {
     // Where the graph's items are written, for diagnostics: "block:<name>", "box:<name>", "resource:<name>",
     // "edge:<from> -> <to>"; line and column are 1-based
     std::map<std::string, std::pair<int, int>> positions;
+    // Sub-graphs placed in the graph (plan 2026-12-03 UX §2), expanded into spec: each instance with its ports, and
+    // where each flattened block, group and resource was written (by its flattened name)
+    std::vector<SubgraphInstance> subgraphs;
+    std::map<std::string, SubgraphOrigin> origins;
+    // The origin of the first block, resource or group a diagnostic names that comes from a sub-graph; null when none
+    const SubgraphOrigin* origin_of(const Diagnostic& d) const;
     // Fills the diagnostic's line and column from the first item it names that is written in the file
     void locate(Diagnostic& d) const;
 };

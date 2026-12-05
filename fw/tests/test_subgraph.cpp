@@ -1,0 +1,381 @@
+// Sub-graphs (plan 2026-12-03 UX §2, Phase 2A): a *.subgraph.yaml placed as a block of a box is expanded into the
+// graph before anything else sees it. Two instances of one file in one box, ports that fan out, nested sub-graphs,
+// cycles, the keys a sub-graph cannot have, pkg:// files, taps and groups, where errors are told, the graph's sha256,
+// and that the expanded graph runs exactly as the same graph written out by hand.
+
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "check.hpp"
+#include "fw/fw.hpp"
+#include "fw/graph_file.hpp"
+#include "../src/sha256.hpp"
+
+using namespace std::chrono_literals;
+
+namespace {
+
+void inc(const int& x, int& y) { y = x + 1; }
+void dbl(const int& x, int& y) { y = x * 2; }
+std::mutex mu;
+std::vector<std::pair<std::string, int>> seen;
+void left_sink(const int& x) {
+    std::lock_guard<std::mutex> lk(mu);
+    seen.emplace_back("left", x);
+}
+void right_sink(const int& x) {
+    std::lock_guard<std::mutex> lk(mu);
+    seen.emplace_back("right", x);
+}
+
+namespace fs = std::filesystem;
+
+struct Project {
+    fs::path root = fs::temp_directory_path() / ("fw_subgraph_test_" + std::to_string(getpid()));
+    Project() {
+        fs::create_directories(root / "graphs" / "subgraphs");
+        std::ofstream(root / "package.xml") << "<package/>";
+    }
+    ~Project() { fs::remove_all(root); }
+    std::string graph(const std::string& name = "g.graph.yaml") const { return (root / "graphs" / name).string(); }
+    void write(const std::string& rel, const std::string& text) const {
+        fs::create_directories((root / "graphs" / rel).parent_path());
+        std::ofstream(root / "graphs" / rel) << text;
+    }
+};
+
+bool has(const std::vector<std::string>& v, const std::string& part) {
+    for (const auto& s : v)
+        if (s.find(part) != std::string::npos) return true;
+    std::printf("  missing: %s\n", part.c_str());
+    for (const auto& s : v) std::printf("    have: %s\n", s.c_str());
+    return false;
+}
+
+std::set<std::string> edge_set(const fw::GraphSpec& g) {
+    std::set<std::string> s;
+    for (const auto& e : g.edges) s.insert(e.from + " -> " + e.to);
+    return s;
+}
+
+const fw::GraphSpec::Block* block(const fw::GraphSpec& g, const std::string& name) {
+    for (const auto& b : g.blocks)
+        if (b.name == name) return &b;
+    return nullptr;
+}
+
+// inc -> dbl: out = (in + 1) * 2; the input fans out to a second inc whose output is unused
+const char* kChain = R"(version: 1
+description: "inc then dbl"
+blocks:
+  a: { algorithm: inc }
+  b: { algorithm: dbl }
+  c: { algorithm: inc }
+edges:
+  - a.y -> b.x
+ports:
+  inputs:
+    in: { to: [a.x, c.x] }
+  outputs:
+    out: { from: b.y }
+)";
+
+const char* kParent = R"(version: 1
+ros_distro: humble
+boxes:
+  box:
+    blocks:
+      feed: { algorithm: inc }
+      left:  { subgraph: subgraphs/chain.subgraph.yaml }
+      right: { subgraph: subgraphs/chain.subgraph.yaml }
+      ls: { algorithm: left_sink }
+      rs: { algorithm: right_sink }
+edges:
+  - feed.y -> [left.in, right.in]
+  - left.out -> ls.x
+  - right.out -> rs.x
+)";
+
+}  // namespace
+
+FW_REGISTER_ALGORITHM(inc, INPUTS(("x", int, trigger)), OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM(dbl, INPUTS(("x", int, trigger)), OUTPUTS(("y", int)));
+FW_REGISTER_ALGORITHM(left_sink, INPUTS(("x", int, trigger)));
+FW_REGISTER_ALGORITHM(right_sink, INPUTS(("x", int, trigger)));
+
+TEST_CASE(two_instances_of_one_file_in_one_box) {
+    Project p;
+    p.write("subgraphs/chain.subgraph.yaml", kChain);
+    const auto r = fw::parse_graph_text(kParent, p.graph());
+    CHECK(r.errors.empty());
+    for (const auto& e : r.errors) std::printf("  %s\n", e.c_str());
+    if (!r.graph) return;
+    const auto& gf = *r.graph;
+    const auto& g = gf.spec;
+    for (const char* n : {"left__a", "left__b", "left__c", "right__a", "right__b", "right__c"}) {
+        const auto* b = block(g, n);
+        CHECK(b && b->box == "box");
+    }
+    CHECK(!block(g, "left") && !block(g, "right"));  // an instance is not a block
+    CHECK(block(g, "left__b")->type == "dbl");
+    const std::set<std::string> want = {
+        "left__a.y -> left__b.x",  "right__a.y -> right__b.x", "feed.y -> left__a.x", "feed.y -> left__c.x",
+        "feed.y -> right__a.x",    "feed.y -> right__c.x",     "left__b.y -> ls.x",   "right__b.y -> rs.x"};
+    CHECK(edge_set(g) == want);
+    // Instances and origins
+    CHECK(gf.subgraphs.size() == 2);
+    for (const auto& s : gf.subgraphs) {
+        CHECK(s.subgraph == "subgraphs/chain.subgraph.yaml");
+        CHECK(s.description == "inc then dbl");
+        CHECK(s.box == "box");
+        CHECK(s.outputs.at("out") == s.name + "__b.y");
+        CHECK(s.inputs.at("in").size() == 2);
+        CHECK(s.sha256 == fw::internal::sha256_hex(kChain));
+    }
+    const auto& o = gf.origins.at("right__b");
+    CHECK(o.instance_path == std::vector<std::string>{"right"});
+    CHECK(o.inner_name == "b");
+    CHECK(fs::path(o.subgraph_file).filename() == "chain.subgraph.yaml");
+    // Diagnostics about a flattened block point at its instance's line in the graph file
+    fw::Diagnostic d;
+    d.where.blocks = {"right__b"};
+    gf.locate(d);
+    CHECK(d.line == 8);  // right: { subgraph: ... }
+    CHECK(gf.origin_of(d) == &o);
+    // The graph's sha256 covers its sub-graphs; spec keeps the file's own
+    CHECK(gf.spec.file_sha256 == fw::internal::sha256_hex(kParent));
+    CHECK(gf.sha256 != gf.spec.file_sha256);
+    CHECK(fw::Container(g).validate().ok());
+}
+
+TEST_CASE(expanded_graph_equals_the_graph_written_by_hand) {
+    Project p;
+    p.write("subgraphs/chain.subgraph.yaml", kChain);
+    const auto sub = fw::parse_graph_text(kParent, p.graph());
+    const auto hand = fw::parse_graph_text(R"(version: 1
+ros_distro: humble
+boxes:
+  box:
+    blocks:
+      feed: { algorithm: inc }
+      left__a: { algorithm: inc }
+      left__b: { algorithm: dbl }
+      left__c: { algorithm: inc }
+      right__a: { algorithm: inc }
+      right__b: { algorithm: dbl }
+      right__c: { algorithm: inc }
+      ls: { algorithm: left_sink }
+      rs: { algorithm: right_sink }
+edges:
+  - left__a.y -> left__b.x
+  - right__a.y -> right__b.x
+  - feed.y -> [left__a.x, left__c.x, right__a.x, right__c.x]
+  - left__b.y -> ls.x
+  - right__b.y -> rs.x
+)",
+                                           p.graph("hand.graph.yaml"));
+    CHECK(sub.graph && hand.graph);
+    if (!sub.graph || !hand.graph) return;
+    CHECK(edge_set(sub.graph->spec) == edge_set(hand.graph->spec));
+    std::set<std::string> bs, bh;
+    for (const auto& b : sub.graph->spec.blocks) bs.insert(b.name + ":" + b.kind + ":" + b.type + ":" + b.box);
+    for (const auto& b : hand.graph->spec.blocks) bh.insert(b.name + ":" + b.kind + ":" + b.type + ":" + b.box);
+    CHECK(bs == bh);
+    // And both run the same: feed(1) = 2; each chain: (2 + 1) * 2 = 6
+    for (const auto* spec : {&sub.graph->spec, &hand.graph->spec}) {
+        seen.clear();
+        fw::Container c(*spec);
+        CHECK(c.configure() == fw::Result::ok);
+        CHECK(c.activate() == fw::Result::ok);
+        c.push("feed.x", fw::make_msg(1, fw::Time{1}));
+        CHECK(c.wait_quiescent(5s));
+        c.shutdown();
+        std::lock_guard<std::mutex> lk(mu);
+        auto got = seen;
+        std::sort(got.begin(), got.end());
+        CHECK((got == std::vector<std::pair<std::string, int>>{{"left", 6}, {"right", 6}}));
+    }
+}
+
+TEST_CASE(nested_sub_graphs_and_groups_resources_taps) {
+    Project p;
+    p.write("subgraphs/chain.subgraph.yaml", kChain);
+    // outer places chain twice and adds its own group and a private resource; nested ports pass through
+    p.write("subgraphs/outer.subgraph.yaml", R"(version: 1
+blocks:
+  one: { subgraph: chain.subgraph.yaml }
+  two: { subgraph: subgraphs/chain.subgraph.yaml }
+  tail: { algorithm: inc }
+resources:
+  pad: { type: test/Pad }
+groups:
+  loop: { period: 10ms, blocks: [tail] }
+edges:
+  - one.out -> two.in
+  - two.out -> tail.x
+ports:
+  inputs:
+    in: { to: one.in }
+  outputs:
+    out: { from: tail.y }
+)");
+    const auto r = fw::parse_graph_text(R"(version: 1
+ros_distro: humble
+boxes:
+  b1:
+    blocks:
+      feed: { algorithm: inc }
+      nav: { subgraph: subgraphs/outer.subgraph.yaml }
+      ls: { algorithm: left_sink }
+edges:
+  - feed.y -> nav.in
+  - nav.out -> ls.x
+taps:
+  - { output: nav.out, record: true }
+)",
+                                        p.graph());
+    CHECK(r.errors.empty());
+    for (const auto& e : r.errors) std::printf("  %s\n", e.c_str());
+    if (!r.graph) return;
+    const auto& g = r.graph->spec;
+    CHECK(block(g, "nav__one__a") && block(g, "nav__two__b") && block(g, "nav__tail"));
+    const auto es = edge_set(g);
+    CHECK(es.count("feed.y -> nav__one__a.x") && es.count("feed.y -> nav__one__c.x"));
+    CHECK(es.count("nav__one__b.y -> nav__two__a.x") && es.count("nav__one__b.y -> nav__two__c.x"));
+    CHECK(es.count("nav__two__b.y -> nav__tail.x") && es.count("nav__tail.y -> ls.x"));
+    CHECK(g.groups.size() == 1 && g.groups[0].name == "nav__loop" && g.groups[0].blocks == std::vector<std::string>{"nav__tail"});
+    CHECK(g.boxes.at("b1").resources.count("nav__pad") == 1);
+    CHECK(g.taps.size() == 1 && g.taps[0].output == "nav__tail.y");
+    CHECK(r.graph->origins.at("nav__two__a").instance_path == (std::vector<std::string>{"nav", "two"}));
+    CHECK(r.graph->origins.at("nav__loop").inner_name == "loop");
+    CHECK(r.graph->subgraphs.size() == 3);
+}
+
+TEST_CASE(cycles_and_parent_only_keys_are_errors_in_the_sub_graph_file) {
+    Project p;
+    p.write("subgraphs/a.subgraph.yaml", "version: 1\nblocks:\n  x: { subgraph: b.subgraph.yaml }\n");
+    p.write("subgraphs/b.subgraph.yaml", "version: 1\nblocks:\n  y: { subgraph: a.subgraph.yaml }\n");
+    auto r = fw::parse_graph_text("version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      s: { subgraph: subgraphs/a.subgraph.yaml }\n",
+                                  p.graph());
+    CHECK(!r.graph);
+    CHECK(has(r.errors, "the sub-graph places itself"));
+    p.write("subgraphs/bad.subgraph.yaml", R"(version: 1
+boxes: {}
+robots: {}
+taps: []
+blocks:
+  a: { algorithm: inc, hardware: { max: m } }
+ports:
+  calls: { svc: { to: a.svc } }
+  inputs:
+    in: { to: nope.x }
+)");
+    r = fw::parse_graph_text("version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      s: { subgraph: subgraphs/bad.subgraph.yaml }\n",
+                             p.graph());
+    CHECK(!r.graph);
+    CHECK(has(r.errors, "graphs/subgraphs/bad.subgraph.yaml:2:8: a sub-graph runs in the box of its instance"));
+    CHECK(has(r.errors, "bad.subgraph.yaml:3:9: robots belongs to the parent graph"));
+    CHECK(has(r.errors, "bad.subgraph.yaml:4:7: taps belongs to the parent graph"));
+    CHECK(has(r.errors, "block 'a': hardware belongs to the parent graph"));
+    CHECK(has(r.errors, "ports calls is not supported yet"));
+    CHECK(has(r.errors, "'nope' is not a block of this sub-graph"));
+    bool in_file = false;
+    for (const auto& d : r.diagnostics) in_file = in_file || d.file == "subgraphs/bad.subgraph.yaml";
+    CHECK(in_file);
+    // A missing file, a wrong name
+    r = fw::parse_graph_text("version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      s: { subgraph: nope.subgraph.yaml }\n"
+                             "      t: { subgraph: ../x.subgraph.yaml }\n      u: { subgraph: x.graph.yaml }\n",
+                             p.graph());
+    CHECK(has(r.errors, "no sub-graph file 'nope.subgraph.yaml'"));
+    CHECK(has(r.errors, "without .. or a leading /"));
+    CHECK(has(r.errors, "ends with .subgraph.yaml"));
+}
+
+TEST_CASE(connections_to_ports_that_do_not_exist) {
+    Project p;
+    p.write("subgraphs/chain.subgraph.yaml", kChain);
+    const auto r = fw::parse_graph_text(R"(version: 1
+ros_distro: humble
+boxes:
+  box:
+    blocks:
+      feed: { algorithm: inc }
+      left: { subgraph: subgraphs/chain.subgraph.yaml }
+      ls: { algorithm: left_sink }
+groups:
+  g: { period: 10ms, blocks: [left] }
+edges:
+  - feed.y -> left.nope
+  - left.in -> ls.x
+  - feed.y -> left.out
+)",
+                                        p.graph());
+    CHECK(!r.graph);
+    CHECK(has(r.errors, "g.graph.yaml:12:5: edge 'feed.y -> left.nope': the sub-graph instance 'left' (subgraphs/chain.subgraph.yaml) has no input 'nope' (its inputs: in)"));
+    CHECK(has(r.errors, "'left.in' is an input of the sub-graph instance 'left'; connect from one of its outputs (out)"));
+    CHECK(has(r.errors, "'left.out' is an output of the sub-graph instance 'left'"));
+    CHECK(has(r.errors, "group 'g' names the sub-graph instance 'left'"));
+}
+
+TEST_CASE(pkg_uri_and_unsaved_text) {
+    Project p;
+    const fs::path prefix = p.root / "install";
+    fs::create_directories(prefix / "share" / "provider" / "subgraphs");
+    std::ofstream(prefix / "share" / "provider" / "subgraphs" / "chain.subgraph.yaml") << kChain;
+    const char* old = std::getenv("AMENT_PREFIX_PATH");
+    const std::string saved = old ? old : "";
+    setenv("AMENT_PREFIX_PATH", prefix.string().c_str(), 1);
+    const auto r = fw::parse_graph_text(R"(version: 1
+ros_distro: humble
+boxes:
+  box:
+    blocks:
+      feed: { algorithm: inc }
+      left: { subgraph: pkg://provider/chain.subgraph.yaml }
+      ls: { algorithm: left_sink }
+edges:
+  - feed.y -> left.in
+  - left.out -> ls.x
+)",
+                                        p.graph());
+    if (old) setenv("AMENT_PREFIX_PATH", saved.c_str(), 1);
+    else unsetenv("AMENT_PREFIX_PATH");
+    CHECK(r.errors.empty());
+    for (const auto& e : r.errors) std::printf("  %s\n", e.c_str());
+    if (r.graph) {
+        CHECK(block(r.graph->spec, "left__b") != nullptr);
+        CHECK(r.graph->subgraphs.at(0).subgraph_file == (prefix / "share/provider/subgraphs/chain.subgraph.yaml").lexically_normal().string());
+    }
+    // The editor's unsaved text of a project sub-graph is read instead of the file
+    p.write("subgraphs/chain.subgraph.yaml", kChain);
+    const std::string edited = std::string(kChain) + "  # edited\n";
+    const auto u = fw::parse_graph_text(kParent, p.graph(), {{"subgraphs/chain.subgraph.yaml", edited}});
+    CHECK(u.graph && u.graph->subgraphs.at(0).sha256 == fw::internal::sha256_hex(edited));
+}
+
+TEST_CASE(a_graph_without_sub_graphs_is_unchanged) {
+    Project p;
+    const std::string text = "version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      a: { algorithm: inc }\n      b: { algorithm: dbl }\n"
+                             "edges:\n  - a.y -> b.x\n";
+    const auto r = fw::parse_graph_text(text, p.graph());
+    CHECK(r.graph && r.graph->sha256 == fw::internal::sha256_hex(text));
+    CHECK(r.graph && r.graph->subgraphs.empty() && r.graph->origins.empty());
+    // A name with __ is still allowed in a graph, and an instance's flattened name cannot be taken twice
+    p.write("subgraphs/chain.subgraph.yaml", kChain);
+    const auto c = fw::parse_graph_text("version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      x__a: { algorithm: inc }\n"
+                                        "      x: { subgraph: subgraphs/chain.subgraph.yaml }\n",
+                                        p.graph());
+    CHECK(has(c.errors, "block 'a' is named x__a in the graph, which declares that name already"));
+}
+
+int main() { return fwtest::run_all(); }
