@@ -147,7 +147,8 @@ export abstract class CanvasSession<ToPage> {
   // The canvas asks; the document is what changes, and everything else follows from that as with any other edit
   protected async edit(change: (text: string) => EditResult): Promise<boolean> {
     const before = this.doc.getText();
-    const result = change(before);
+    const changed = change(this.viewText());
+    const result = "error" in changed ? changed : this.toFile(changed.text);
     if ("error" in result) {
       this.post({ type: "editResult", error: result.error });
       return false;
@@ -160,6 +161,15 @@ export abstract class CanvasSession<ToPage> {
     const edit = new vscode.WorkspaceEdit();
     edit.replace(this.doc.uri, new vscode.Range(this.doc.positionAt(replace.start), this.doc.positionAt(replace.end)), replace.text);
     return vscode.workspace.applyEdit(edit);
+  }
+
+  // The text the canvas reads and edits, and what an edit of it makes of the file: the file's own, unless the canvas
+  // shows it as something else (a sub-graph's, as a graph: subgraph_view.ts)
+  protected viewText(): string {
+    return this.doc.getText();
+  }
+  protected toFile(text: string): EditResult {
+    return { text };
   }
 
   // ---- The layout file ----

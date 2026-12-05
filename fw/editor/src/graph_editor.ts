@@ -18,13 +18,13 @@ import { buildProject, waitFor } from "./block_ui";
 import type { BuildSteps } from "./block_ui";
 import { periodProblem, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind } from "./new_block";
-import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setHardwareMap, setTargets, setTap, setRobot, replaceRobot, setInstance, setSimKey, tapsOf } from "./graph_edits";
+import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setHardwareMap, setTargets, setTap, setRobot, replaceRobot, setInstance, setSimKey, tapsOf, addSubgraphPort, dropSubgraphPortEnds, renameSubgraphPortEnds, subgraphPortSide, nodeOf } from "./graph_edits";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
 import { durationProblem } from "./tree_header";
 import type { EditResult, OnError } from "./graph_edits";
 
 type RosKey = { map: "topics" | "service"; key: string };  // a binding of a ROS boundary block: topics.<port>, service.name
-import { parseGraph, positionsOf } from "./graph_model";
+import { parseGraph, PORT_SCHEME, positionsOf } from "./graph_model";
 import { GraphRun, projectRoot } from "./graph_run";
 import type { Exposed } from "./layout";
 import type { Routes } from "./layout";
@@ -32,6 +32,7 @@ import type { Positions } from "../shared/protocol";
 import { amentPrefixes, FILE_RESOURCE, manifestStamp, rosNeeds, runManifest } from "./manifest";
 import { graphSubgraphs, listSubgraphRefs, subgraphInstanceName, subgraphPaletteItems } from "./subgraph_files";
 import { extractSubgraph } from "./subgraph_extract";
+import { graphToSubgraph, isSubgraphFile, subgraphToGraph } from "./subgraph_view";
 import type { SubgraphInfo } from "../shared/subgraph_info";
 import type { RosBinding } from "./manifest";
 import type { LiveSample, TapRefused, TapSwitch } from "../shared/live_stats";
@@ -114,6 +115,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private treeInfos: TreeInfo[] = [];        // and the tree files it read (K5)
   private prefixes: string[] = [];           // AMENT_PREFIX_PATH but the project's install: pkg:// sub-graphs, installed packages
   private subgraphInfos: SubgraphInfo[] = [];  // the sub-graphs the graph places, as last read (UX plan §2.4)
+  // A *.subgraph.yaml: shown and edited as a graph of one box (subgraph_view.ts); fw check and Run take the graphs that
+  // place it, not the file itself
+  readonly subgraphMode: boolean;
   private simInfo: SimInfo | null = null;    // and the world its robot.yaml offers (plan isaac-sim D9)
   private robotInfos: RobotInfo[] = [];      // the graph's robots and their hardware, as fw check read them (plan isaac-sim D10)
   private hardwareInfos: HardwareInfo[] = [];  // how the robot fills each FW_HARDWARE input, as fw check read it (plan sim-usability A2)
@@ -192,6 +196,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   constructor(doc: vscode.TextDocument, editor: GraphEditor) {
     super(doc, editor, true);
+    this.subgraphMode = isSubgraphFile(doc.uri.fsPath);
     const graphs = path.join(projectRoot(doc.uri.fsPath), "graphs");
     this.treeFiles = listTreeFiles(graphs);
     this.treeWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(graphs), "**/*.tree.yaml"));
@@ -278,10 +283,11 @@ export class GraphSession extends CanvasSession<ToWebview> {
           void this.addFromPalette(m.item, m.box, m.x, m.y);
           break;
         case "connect":
-          void this.edit((text) => addEdge(text, m.from, m.to));
+          if (this.subgraphMode && (m.from.startsWith(PORT_SCHEME) || m.to.startsWith(PORT_SCHEME))) void this.connectPort(m.from, m.to);
+          else void this.edit((text) => addEdge(text, m.from, m.to));
           break;
         case "remove":
-          void this.edit((text) => remove(text, { nodes: m.nodes, edges: m.edges, boxes: m.boxes, groups: m.groups }));
+          void this.edit((text) => this.removeFrom(text, { nodes: m.nodes, edges: m.edges, boxes: m.boxes, groups: m.groups }));
           break;
         case "newGroup":
           void this.newGroup(m.nodes);
@@ -330,7 +336,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
           else this.autoLayout(m.nodes, m.routes);
           break;
         case "run":
-          void this.startRun();
+          if (this.subgraphMode) this.tell("A sub-graph runs in a graph that places it: run that graph.");
+          else void this.startRun();
           break;
         case "setTarget":
           this.setTarget(m.target);
@@ -432,7 +439,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   // The instances of behavior blocks in this graph, SubTrees included (S6d L1)
   get treeInstances(): TreeInstance[] {
-    return treeInstances(blockTrees(this.doc.getText()), this.treeInfos);
+    return treeInstances(blockTrees(this.viewText()), this.treeInfos);
   }
 
   // What the last check said of a tree file (relative to graphs/), load-time checks included; null: it has not run
@@ -450,6 +457,54 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   // A right click on a port. The URI's node exists through the edge, so there is nothing else to add.
+  // ---- A sub-graph file's ports (UX plan §2.4): its boundary, drawn as port:// nodes ----
+
+  // What goes, and in a sub-graph the ports' ends that named it: a port:// node is the port, an edge to one is an end
+  private removeFrom(text: string, what: { nodes: string[]; edges: { from: string; to: string }[]; boxes?: string[]; groups?: string[] }): EditResult {
+    if (!this.subgraphMode) return remove(text, what);
+    const isPort = (n: string) => n.startsWith(PORT_SCHEME);
+    const portName = (n: string) => n.slice(PORT_SCHEME.length);
+    const ports = new Set(what.nodes.filter(isPort).map(portName));
+    const portEdges = what.edges.filter((e) => isPort(e.from) || isPort(e.to));
+    const nodes = what.nodes.filter((n) => !isPort(n));
+    const rest = remove(text, { ...what, nodes, edges: what.edges.filter((e) => !portEdges.includes(e)) });
+    if ("error" in rest) return rest;
+    const going = new Set(nodes);
+    return dropSubgraphPortEnds(rest.text, (_side, name, end) =>
+      ports.has(name) || going.has(nodeOf(end)) ||
+      portEdges.some((e) => (portName(e.from) === name && e.to === end) || (portName(e.to) === name && e.from === end)));
+  }
+
+  // A line drawn from a port:// node to an inner port: one more block that input feeds (an output names one)
+  private async connectPort(from: string, to: string) {
+    const fromPort = from.startsWith(PORT_SCHEME);
+    const name = (fromPort ? from : to).slice(PORT_SCHEME.length);
+    const end = fromPort ? to : from;
+    await this.edit((text) => {
+      const side = subgraphPortSide(text, name);
+      if (side === null) return { error: `the sub-graph has no port '${name}'` };
+      if (fromPort !== ["inputs", "resources", "serves"].includes(side))
+        return { error: `port '${name}' is one of the sub-graph's ${side}: ${fromPort ? "it takes data out of a block, it does not give any" : "it feeds blocks, nothing feeds it"}` };
+      if (!fromPort) return { error: `an output port names one inner port: '${name}' has one already` };
+      return addSubgraphPort(text, side, name, end);
+    });
+  }
+
+  // Expose: an inner block's port becomes one of the sub-graph's (its name asked for, the port's own offered)
+  async exposePort(node: string, port: string, side: "in" | "out") {
+    if (!this.subgraphMode) return this.tell("Expose is for a sub-graph file (*.subgraph.yaml): its ports are what the graph that places it connects.");
+    const block = this.lastGraph?.blocks.find((b) => b.id === node);
+    const p = [...(block?.inputs ?? []), ...(block?.outputs ?? [])].find((x) => x.name === port);
+    const portSide = p?.role === "resource" ? "resources" : p?.role === "call" ? "calls" : p?.role === "serve" ? "serves" : side === "in" ? "inputs" : "outputs";
+    const taken = (n: string) => subgraphPortSide(this.viewText(), n) !== null;
+    let suggestion = taken(port) ? `${node}_${port}` : port;
+    for (let i = 2; taken(suggestion); i++) suggestion = `${node}_${port}_${i}`;
+    const name = (await this.ask(`The sub-graph's ${portSide.slice(0, -1)} port for ${node}.${port}`, port,
+      (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v) ? null : "letters, digits and _, not starting with a digit"), suggestion))?.trim();
+    if (!name) return;
+    await this.edit((text) => addSubgraphPort(text, portSide, name, `${node}.${port}`));
+  }
+
   async connectUri(node: string, port: string, side: "in" | "out") {
     // A URI's node takes no wire, so one already in the graph is chosen here: it reads into inputs, or is written by outputs
     const title = `The URI to connect to ${node}.${port}`;
@@ -503,7 +558,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private treeOf(node: string): string | null {
     let doc: unknown;
     try {
-      doc = parseYaml(this.doc.getText());
+      doc = parseYaml(this.viewText());
     } catch {
       return null;
     }
@@ -528,7 +583,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (block?.kind === "subgraph") {  // a placed sub-graph opens its file (UX plan §2.4); an installed one is read-only
       const info = this.subgraphInfos.find((s) => s.ref === block.type);
       if (!info?.file) return this.tell(info?.problem ?? `Sub-graph file not found: ${block.type}`);
-      return vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(info.file)), { preview: info.package !== null });
+      if (info.package === null) return vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(info.file), VIEW_TYPE, this.besideColumn());
+      return vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(info.file)), { preview: true });
     }
     if (block?.kind === "ros" && this.rosMissing(node).length > 0) return this.bindRos(node);  // code changed: bind what is new
     if (block) {
@@ -600,11 +656,22 @@ export class GraphSession extends CanvasSession<ToWebview> {
     return this.probePage(panel, probe);
   }
 
+  protected override viewText(): string {
+    return this.subgraphMode ? subgraphToGraph(this.doc.getText()) : this.doc.getText();
+  }
+  protected override toFile(text: string): EditResult {
+    if (!this.subgraphMode) return { text };
+    const back = graphToSubgraph(text);
+    return typeof back === "string" ? { text: back } : back;
+  }
+
   protected reparse() {
-    const text = this.doc.getText();
-    this.subgraphInfos = graphSubgraphs(text, path.join(projectRoot(this.doc.uri.fsPath), "graphs"), this.prefixes, this.manifest);
+    const text = this.viewText();
+    // A sub-graph's own relative references are looked for next to it first, as fw does
+    this.subgraphInfos = graphSubgraphs(text, path.join(projectRoot(this.doc.uri.fsPath), "graphs"), this.prefixes, this.manifest,
+                                        this.subgraphMode ? path.dirname(this.doc.uri.fsPath) : null);
     const parsed = parseGraph(text, this.manifest, this.layout, this.treeInfos, this.worldNow(), this.robotInfos, this.hardwareInfos,
-                              this.subgraphInfos);
+                              this.subgraphInfos, this.subgraphMode);
     if (parsed.graph) {
       this.markUnmounted(parsed.graph);
       parsed.graph.world.rootHost = this.rootHost;
@@ -734,13 +801,13 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   private fileTapsMessage(): ToWebview {
-    return { type: "fileTaps", ...tapsOf(this.doc.getText()) };
+    return { type: "fileTaps", ...tapsOf(this.viewText()) };
   }
 
   // A tap written in taps:, so every run has it (§4.10). A new resource tap asks how often; Esc writes nothing.
   async setFileTap(kind: "output" | "resource" | "trace", ref: string, which: TapSwitch, on: boolean) {
     let period: string | null = null;
-    if (kind === "resource" && on && !tapsOf(this.doc.getText()).taps.some((t) => t.kind === kind && t.ref === ref)) {
+    if (kind === "resource" && on && !tapsOf(this.viewText()).taps.some((t) => t.kind === kind && t.ref === ref)) {
       period = (await this.ask(`How often to sample ${ref} (period)`, "1s", periodProblem, "1s"))?.trim() ?? null;
       if (!period || periodProblem(period)) return this.post(this.fileTapsMessage());  // the switch goes back
     }
@@ -793,14 +860,14 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const description = (await this.ask("What it does, in a line (empty: none)", "the wheels' speed loop", () => null))?.trim();
     if (description === undefined) return;
     const ref = `subgraphs/${name}.subgraph.yaml`;
-    const taken = declaredNames(this.doc.getText());
+    const taken = declaredNames(this.viewText());
     for (const b of blocks) taken.delete(b);
     const instance = subgraphInstanceName(ref, taken);
     const roleOf = (block: string, port: string) => {
       const b = graph.blocks.find((x) => x.id === block);
       return [...(b?.inputs ?? []), ...(b?.outputs ?? [])].find((p) => p.name === port)?.role ?? null;
     };
-    const out = extractSubgraph(this.doc.getText(), blocks, instance, ref, roleOf, description);
+    const out = extractSubgraph(this.viewText(), blocks, instance, ref, roleOf, description);
     if ("error" in out) return this.post({ type: "editResult", error: `Extract to Subgraph: ${out.error}` });
     const file = fileOf(name);
     try {
@@ -1026,6 +1093,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private showTitleTarget() {
     if (!this.hasActivePanel) return;
     void vscode.commands.executeCommand("setContext", "fw.graphTarget", this.target);
+    void vscode.commands.executeCommand("setContext", "fw.subgraphTab", this.subgraphMode);
   }
 
   private setTarget(target: Target) {
@@ -1257,7 +1325,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
   // The robot a world instance is, as the graph's robots: entry: named as the instance, its folder when this side has
   // it too (the robots root), null when the graph has a robot already
   private robotFromWorld(ns: string): { name: string; kind: string; dir: string | null } | null {
-    if (/^\s*robots\s*:/m.test(this.doc.getText())) return null;
+    if (/^\s*robots\s*:/m.test(this.viewText())) return null;
     const live = this.worldLive.live;
     const inst = live?.instances.find((i) => i.ns === ns);
     if (!inst) return null;
@@ -1357,7 +1425,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private async newSimBlock(resource: string, at: { x: number; y: number; box: string | null }) {
     let box = at.box;
     if (box === null) {
-      const boxes = boxNames(this.doc.getText());
+      const boxes = boxNames(this.viewText());
       if (boxes.length === 0) return this.post({ type: "editResult", error: "The graph has no box to put the block in: make one first" });
       const chosen = boxes.length === 1 ? boxes[0] : await this.pickBox(boxes);
       if (chosen === undefined || chosen === NEW_ONE) return;
@@ -1365,7 +1433,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     }
     const last = resource.split("/").pop() ?? resource;
     const port = /^[A-Za-z_][A-Za-z0-9_]*$/.test(last) ? last : `r_${last.replace(/[^A-Za-z0-9_]/g, "_")}`;
-    const name = freshName(last, declaredNames(this.doc.getText()));
+    const name = freshName(last, declaredNames(this.viewText()));
     this.placeNew(name, at.x, at.y);
     const inBox = box;
     // From the running world, into a graph with no robots: yet: the robot comes along (D10)
@@ -1705,7 +1773,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   private paletteMessage(): ToWebview {
     const root = projectRoot(this.doc.uri.fsPath);
-    const subgraphs = subgraphPaletteItems(listSubgraphRefs(path.join(root, "graphs"), this.prefixes, readPackageName(root)));
+    // A sub-graph cannot place itself
+    const own = this.subgraphMode ? path.relative(path.join(root, "graphs"), this.doc.uri.fsPath).split(path.sep).join("/") : null;
+    const subgraphs = subgraphPaletteItems(listSubgraphRefs(path.join(root, "graphs"), this.prefixes, readPackageName(root)).filter((r) => r.ref !== own));
     return { type: "palette", items: [...(this.manifest?.palette ?? []), ...treePaletteItems(this.treeFiles), ...subgraphs], failure: this.manifestFailure };
   }
 
@@ -1720,14 +1790,14 @@ export class GraphSession extends CanvasSession<ToWebview> {
     let box = dropped;
     let newBox = box === null;
     if (box === null) {
-      const boxes = boxNames(this.doc.getText());
+      const boxes = boxNames(this.viewText());
       const chosen = boxes.length === 0 ? "main" : await this.pickBox(boxes);
       if (chosen === undefined) return;
       box = chosen === NEW_ONE ? (await this.ask("Dropped outside the boxes: the name of a new box for it", "sensing"))?.trim() ?? "" : chosen;
       if (!box) return;
       newBox = boxes.length === 0 || chosen === NEW_ONE;
     }
-    const taken = declaredNames(this.doc.getText());
+    const taken = declaredNames(this.viewText());
     const name = item.key === "tree"
       ? treeBlockName(item.name, taken) ?? freshName(path.posix.basename(item.name, ".tree.yaml"), taken)
       : item.key === "subgraph" ? subgraphInstanceName(item.name, taken)  // drive_loop, drive_loop_2, ... (UX plan §2.2)
@@ -1776,7 +1846,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
   // What a ROS boundary block placed in the graph must still be given: its code may have changed since it was dropped
   private rosMissing(node: string): RosKey[] {
     const block = this.lastGraph?.blocks.find((b) => b.id === node);
-    const bound = rosBoundOf(this.doc.getText(), node);
+    const bound = rosBoundOf(this.viewText(), node);
     if (block?.kind !== "ros" || !bound) return [];
     const needs = rosNeeds(this.manifest?.blocks.get(block.type));
     const out: RosKey[] = [];
@@ -1792,7 +1862,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const block = this.lastGraph?.blocks.find((b) => b.id === node);
     if (block?.kind !== "ros") return this.post({ type: "editResult", error: `'${node}' is not a ROS boundary block` });
     if (!this.manifest) return this.post({ type: "editResult", error: `What it needs is not known: ${this.manifestFailure ?? "fw manifest has not run"}` });
-    const bound = rosBoundOf(this.doc.getText(), node);
+    const bound = rosBoundOf(this.viewText(), node);
     if (!bound) return this.post({ type: "editResult", error: `'${node}' was not found in the file` });
     let keys = only ? [{ map: only.map, key: only.key }] : this.rosMissing(node);
     if (keys.length === 0) {
@@ -1834,7 +1904,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   private async renameNode(from: string, to: string) {
     const moved = this.layout[from] ?? (this.lastGraph ? positionsOf(this.lastGraph)[from] : undefined);
-    const done = await this.edit((text) => rename(text, from, to));
+    const done = await this.edit((text) => {
+      const renamed = rename(text, from, to);
+      return this.subgraphMode && !("error" in renamed) ? renameSubgraphPortEnds(renamed.text, from, to) : renamed;
+    });
     // The old name stays until the graph is saved, for an undo
     if (done && moved && from !== to) {
       this.layout[to] = moved;
@@ -1960,6 +2033,14 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   private async check() {
     this.running?.abort();
+    if (this.subgraphMode) {
+      // fw check reads graphs: a sub-graph's problems are told in the graphs that place it, where its ports are fed
+      this.checked = null;
+      this.setProblems([], null);
+      this.setStatus("A sub-graph is checked in the graphs that place it: open one of them to see its problems.");
+      this.checkEnded();
+      return;
+    }
     const running = (this.running = new AbortController());
     const fail = (why: string) => {
       this.editor.diagnostics.delete(this.doc.uri);  // what an earlier run said may no longer hold

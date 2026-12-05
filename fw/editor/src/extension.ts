@@ -78,6 +78,10 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
       const tab = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
       if (tab instanceof vscode.TabInputCustom) return editor.session(tab.uri)?.connectUri(context.node, context.port, context.side);
     }),
+    vscode.commands.registerCommand("fw.exposePort", (context: { node: string; port: string; side: "in" | "out" }) => {
+      const tab = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+      if (tab instanceof vscode.TabInputCustom) return editor.session(tab.uri)?.exposePort(context.node, context.port, context.side);
+    }),
     vscode.commands.registerCommand("fw.replaceBlock", (context: { node: string }) => activeSession()?.replaceNode(context.node)),
     vscode.commands.registerCommand("fw.bindRos", (context: { node: string }) => activeSession()?.bindRos(context.node)),
     vscode.commands.registerCommand("fw.scaffoldBlock", (context: { node: string }) => activeSession()?.scaffoldNode(context.node)),

@@ -342,6 +342,35 @@ suite("graph editor", () => {
     }
   });
 
+  // UX plan §2.4: a *.subgraph.yaml on the canvas, its blocks shown in one box and written at the file's top
+  test("a sub-graph file opens on the canvas: a drop and Expose write its own blocks: and ports:", async () => {
+    const SUB = "version: 1\nblocks:\n  a:   { algorithm: fw/Not }   # aligned by hand\nedges: []\n";
+    const dir = path.join(root, "graphs", "subgraphs");
+    fs.mkdirSync(dir, { recursive: true });
+    const uri = vscode.Uri.file(path.join(dir, `s${++counter}.subgraph.yaml`));
+    fs.writeFileSync(uri.fsPath, SUB);
+    await vscode.commands.executeCommand("vscode.open", uri);
+    const input = await until("the tab", () => vscode.window.tabGroups.activeTabGroup.activeTab?.input);
+    assert.ok(input instanceof vscode.TabInputCustom && input.viewType === "fw.graph", "it opens on the canvas");
+    const api = await editorApi();
+    const session = (await until("the session", () => api.session(uri)))!;
+    assert.ok(session.subgraphMode);
+    await paletteReady(session);
+    await until("its box", () => count(session, frame("subgraph")), (n) => n === 1);
+    assert.ok(!(await session.probe({ action: "texts", selector: ".palette-item" }) as string[]).includes(`subgraphs/${path.basename(uri.fsPath)}`),
+              "it cannot place itself");
+
+    await session.probe({ action: "paletteDropOn", item: '.palette-item[data-item="ticker"]', on: frame("subgraph") });
+    await editedTo(uri, (t) => t === "version: 1\nblocks:\n  a:   { algorithm: fw/Not }   # aligned by hand\n  ticker_1: { driver: ticker }\nedges: []\n");
+
+    session.ask = async () => "result";
+    await session.exposePort("a", "out", "out");
+    await editedTo(uri, (t) => t.endsWith("edges: []\nports:\n  outputs:\n    result: { from: a.out }\n"));
+    await until("its port on the boundary", () => count(session, node("port://result")), (n) => n === 1);
+    // No check of its own, and no problems from one: the graphs that place it say what is wrong
+    assert.equal(errorsOf(uri).length, 0);
+  });
+
   test("a drop goes in the box it lands in; outside of them it asks for a new box", async () => {
     const TWO = "version: 1\nros_distro: humble\nboxes:\n  one:\n    blocks: {}\n  two:\n    blocks:\n      a: { algorithm: fw/Not }\n";
     const { uri, session } = await open(TWO);
@@ -1518,7 +1547,7 @@ edges:
     session.pickUri = async () => NEW_ONE;  // an output is offered every URI of the graph (config:// is a proposal): a new one here
     await nodesReady(session, 1);
     assert.deepEqual(JSON.parse(await session.probe({ action: "attr", selector: '[data-port="n.a"]', name: "data-vscode-context" }) as string),
-      { webviewSection: "port", node: "n", port: "a", side: "in", preventDefaultContextMenuItems: true });
+      { webviewSection: "port", node: "n", port: "a", side: "in", type: "fw/bool", preventDefaultContextMenuItems: true });
     session.ask = async () => "config://n.yaml";
     await vscode.commands.executeCommand("fw.connectUri", { node: "n", port: "a", side: "in" });
     await editedTo(uri, (t) => t.includes("  - config://n.yaml -> n.a\n"));

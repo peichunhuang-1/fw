@@ -152,7 +152,7 @@ export function subgraphPortsOf(info: SubgraphInfo | undefined): { inputs: Graph
 // subgraphs: the sub-graph files the instances place, as the extension read them (subgraph_files.ts)
 export function parseGraph(text: string, manifest: Manifest | null = null, layout: Positions = {}, trees: TreeInfo[] = [],
                            sim: SimInfo | null = null, robots: RobotInfo[] = [], hardware: HardwareInfo[] = [],
-                           subgraphs: SubgraphInfo[] = []): ParsedGraph {
+                           subgraphs: SubgraphInfo[] = [], subgraphPorts = false): ParsedGraph {
   const doc = parseDocument(text);
   if (doc.errors.length > 0) return { graph: null, error: doc.errors[0].message };
   let root: unknown;
@@ -261,7 +261,10 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
     e.node.includes("://") || (e.port !== null && blocks.has(e.node)) ||
     (resources.has(e.node) && (e.port === null || (e.port === "version" && resources.get(e.node)!.version)));
   const knownTarget = (e: { node: string; port: string | null }) => e.node.includes("://") || (e.port !== null && blocks.has(e.node));
-  for (const e of Array.isArray(edgeList) ? edgeList : []) {
+  // A sub-graph file's own ports (UX plan §2.4), drawn as its boundary: each a port:// node, joined to the inner ports it
+  // names by edges that are not in edges: (the session keeps them out of edits: they are the file's ports:)
+  const portEdges = subgraphPorts ? portRail((root as Record<string, unknown>).ports) : [];
+  for (const e of [...(Array.isArray(edgeList) ? edgeList : []), ...portEdges]) {
     const ends = edgeEnds(e);
     if (!ends) continue;
     const from = endpoint(ends.from);
@@ -510,4 +513,24 @@ function orderColumns(
   }
   best.forEach((band, i) => { bands[i] = band; });
   place();
+}
+
+export const PORT_SCHEME = "port://";
+// The sides of a sub-graph's ports, and which way their data goes: into the sub-graph (to inner ports) or out of it
+export const PORT_SIDES = { inputs: "to", resources: "to", serves: "to", outputs: "from", calls: "from" } as const;
+export type PortSide = keyof typeof PORT_SIDES;
+
+// A sub-graph's ports: as edges between port://<name> and the inner block.port(s) each names
+export function portRail(ports: unknown): string[] {
+  const out: string[] = [];
+  if (!isMap(ports)) return out;
+  for (const [side, key] of Object.entries(PORT_SIDES)) {
+    const entries = ports[side];
+    for (const [name, spec] of Object.entries(isMap(entries) ? entries : {})) {
+      const v = isMap(spec) ? spec[key] : spec;
+      const ends = typeof v === "string" ? [v] : Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+      for (const end of ends) out.push(key === "to" ? `${PORT_SCHEME}${name} -> ${end}` : `${end} -> ${PORT_SCHEME}${name}`);
+    }
+  }
+  return out;
 }

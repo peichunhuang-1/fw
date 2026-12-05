@@ -33,6 +33,9 @@
         "selector": [
           {
             "filenamePattern": "*.graph.yaml"
+          },
+          {
+            "filenamePattern": "*.subgraph.yaml"
           }
         ],
         "priority": "default"
@@ -133,6 +136,11 @@
         "category": "fw"
       },
       {
+        "command": "fw.exposePort",
+        "title": "Expose as Sub-graph Port…",
+        "category": "fw"
+      },
+      {
         "command": "fw.showTypeDoc",
         "title": "Show Type Doc…",
         "category": "fw",
@@ -225,7 +233,7 @@
       "editor/title": [
         {
           "command": "fw.targetSim",
-          "when": "activeCustomEditorId == fw.graph && fw.graphTarget != sim",
+          "when": "activeCustomEditorId == fw.graph && fw.graphTarget != sim && !fw.subgraphTab",
           "group": "navigation@1"
         },
         {
@@ -257,6 +265,10 @@
         {
           "command": "fw.showTypeDoc",
           "when": "webviewId == 'fw.graph' && webviewSection == 'port' && type"
+        },
+        {
+          "command": "fw.exposePort",
+          "when": "webviewId == 'fw.graph' && webviewSection == 'port' && fw.subgraphTab"
         },
         {
           "command": "fw.replaceBlock",
@@ -362,6 +374,10 @@
         },
         {
           "command": "fw.library.openAsset",
+          "when": "false"
+        },
+        {
+          "command": "fw.exposePort",
           "when": "false"
         }
       ]

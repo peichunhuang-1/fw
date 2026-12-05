@@ -9,12 +9,14 @@ import { readCheckOutput, runCheck } from "../src/check";
 import { replaceCandidates, scaffoldSpec, wiredPorts } from "../src/block_ports";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
 import { addSimBlock, replaceRobot, setHardwareMap, setInstance, setResourceKey, setRobot, setSimBinding, setSimKey, setTargets , dropOldSimKeys } from "../src/graph_edits";
+import { addSubgraphPort, dropSubgraphPortEnds, renameSubgraphPortEnds, subgraphPortSide } from "../src/graph_edits";
 import { readWorldProbe, worldResources } from "../src/sim_world";
 import { bindProblem, hardwareFix, hardwareProblem, missingAdapter, modeNote, unmappedFields } from "../webview/sim_bind";
 import type { SimInfo } from "../src/check";
 import type { EditResult } from "../src/graph_edits";
 import { parseGraph, treePortsOf } from "../src/graph_model";
 import { extractSubgraph } from "../src/subgraph_extract";
+import { graphToSubgraph, subgraphToGraph } from "../src/subgraph_view";
 import { parse as parseYaml } from "yaml";
 import type { PortRole } from "../shared/protocol";
 import { blockSubgraphs, graphSubgraphs, listSubgraphRefs, readSubgraphInfo, resolveSubgraphRef, subgraphInstanceName, subgraphPaletteItems } from "../src/subgraph_files";
@@ -2728,4 +2730,105 @@ test("Extract to Subgraph moves blocks of one box into a file and routes every c
   const c = extractSubgraph(clash, ["a", "b"], "pair", "pair.subgraph.yaml", roleOf);
   assert.ok(!("error" in c));
   assert.deepEqual(c.ports.inputs, { x: ["a.x"], b_x: ["b.x"] });
+});
+
+// A sub-graph on the canvas (UX plan §2.4): its blocks and resources go under one box and come back, text and all
+test("subgraphToGraph / graphToSubgraph move a sub-graph's blocks into one box and back, line for line", () => {
+  const file = [
+    "# drive loop",
+    "version: 1",
+    "description: a loop",
+    "blocks:",
+    "  # the controller",
+    "  ctl: { algorithm: Pid, params: { kp: 1 } }",
+    "  motor:",
+    "    driver: Motor",
+    "",
+    "resources:",
+    "  map: { type: Map }",
+    "edges:",
+    "  - ctl.cmd -> motor.cmd",
+    "ports:",
+    "  inputs:",
+    "    goal: { to: ctl.goal }",
+    "",
+  ].join("\n");
+  const view = subgraphToGraph(file);
+  assert.equal(view, [
+    "# drive loop",
+    "version: 1",
+    "description: a loop",
+    "boxes:",
+    "  subgraph:",
+    "    blocks:",
+    "      # the controller",
+    "      ctl: { algorithm: Pid, params: { kp: 1 } }",
+    "      motor:",
+    "        driver: Motor",
+    "",
+    "    resources:",
+    "      map: { type: Map }",
+    "edges:",
+    "  - ctl.cmd -> motor.cmd",
+    "ports:",
+    "  inputs:",
+    "    goal: { to: ctl.goal }",
+    "",
+  ].join("\n"));
+  assert.equal(graphToSubgraph(view), file);
+  // An edit on the canvas: a block added in the box comes back at the top
+  const added = view.replace("        driver: Motor\n", "        driver: Motor\n      odom: { algorithm: Odom }\n");
+  assert.equal(graphToSubgraph(added), file.replace("    driver: Motor\n", "    driver: Motor\n  odom: { algorithm: Odom }\n"));
+  // Things a sub-graph cannot have
+  assert.ok("error" in (graphToSubgraph(view.replace("  subgraph:\n", "  subgraph:\n    tap_record: true\n")) as object));
+  assert.ok("error" in (graphToSubgraph(view.replace("edges:", "  other:\n    blocks: {}\nedges:")) as object));
+  // A new file has neither: an empty box at the end, which comes back as an empty blocks:
+  assert.equal(subgraphToGraph("version: 1\n"), "version: 1\nboxes:\n  subgraph:\n    blocks: {}\n");
+  assert.equal(graphToSubgraph(subgraphToGraph("version: 1\n")), "version: 1\nblocks: {}\n");
+  // A graph is left as it is
+  const graph = "version: 1\nboxes:\n  main:\n    blocks: {}\n";
+  assert.equal(subgraphToGraph(graph), graph);
+});
+
+test("a sub-graph's ports: exposed, fed to one more block, renamed with their block, taken out, drawn as port:// nodes", () => {
+  const file = [
+    "version: 1",
+    "blocks:",
+    "  ctl: { algorithm: Pid }",
+    "  motor: { driver: Motor }",
+    "edges:",
+    "  - ctl.cmd -> motor.cmd",
+    "ports:",
+    "  inputs:",
+    "    goal: { to: ctl.goal }",
+    "",
+  ].join("\n");
+  const ok = (r: EditResult) => {
+    assert.ok(!("error" in r), "error" in r ? r.error : "");
+    return (r as { text: string }).text;
+  };
+  // A new output goes under ports.outputs; a second end of an input makes its to: a list
+  let t = ok(addSubgraphPort(file, "outputs", "torque", "motor.torque"));
+  assert.ok(t.includes("    goal: { to: ctl.goal }\n  outputs:\n    torque: { from: motor.torque }\n"));
+  t = ok(addSubgraphPort(t, "inputs", "goal", "motor.goal"));
+  assert.ok(t.includes("    goal: { to: [ctl.goal, motor.goal] }\n"));
+  assert.equal(subgraphPortSide(t, "torque"), "outputs");
+  assert.equal(subgraphPortSide(t, "nope"), null);
+  assert.ok("error" in addSubgraphPort(t, "outputs", "goal", "ctl.x"));       // taken by an input
+  assert.ok("error" in addSubgraphPort(t, "outputs", "torque", "ctl.x"));     // an output names one end
+  assert.ok("error" in addSubgraphPort(t, "inputs", "2bad", "ctl.x"));
+  // The canvas draws them: port://goal feeds both, motor.torque feeds port://torque
+  const view = parseGraph(t.replace("blocks:", "boxes:\n  subgraph:\n    blocks:").replace("  ctl:", "      ctl:").replace("  motor:", "      motor:"),
+                          null, {}, [], null, [], [], [], true).graph!;
+  assert.deepEqual(view.uris.map((u) => [u.id, u.incoming, u.outgoing]).sort(), [["port://goal", false, true], ["port://torque", true, false]]);
+  assert.deepEqual(view.edges.map((e) => e.id).sort(), ["ctl.cmd -> motor.cmd", "motor.torque -> port://torque", "port://goal -> ctl.goal", "port://goal -> motor.goal"]);
+  // Renaming a block renames the ends that name it
+  const renamed = ok(renameSubgraphPortEnds(t, "motor", "wheel"));
+  assert.ok(renamed.includes("goal: { to: [ctl.goal, wheel.goal] }") && renamed.includes("torque: { from: wheel.torque }"));
+  // One end out of the list; the port whose last end goes, goes
+  let d = ok(dropSubgraphPortEnds(t, (_s, n, e) => n === "goal" && e === "motor.goal"));
+  assert.ok(d.includes("goal: { to: [ctl.goal] }"));
+  d = ok(dropSubgraphPortEnds(t, (_s, _n, e) => e.startsWith("motor.")));
+  assert.ok(d.includes("goal: { to: [ctl.goal] }") && d.includes("  outputs: {}") && !d.includes("torque"));
+  assert.equal(ok(dropSubgraphPortEnds(file, () => false)), file);
 });

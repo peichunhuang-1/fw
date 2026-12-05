@@ -335,12 +335,13 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
     await this.openSource(item);
   }
 
-  // A tree opens in the tree editor; a sub-graph as text until the graph editor has its sub-graph mode. An installed one
-  // is under a prefix the user does not own: VS Code opens it read-only
+  // A tree opens in the tree editor, a project's sub-graph on the graph canvas (its sub-graph mode). An installed sub-graph
+  // is under a prefix the user does not own: it opens as text, read-only
   async openAsset(asset: AssetEntry): Promise<void> {
     const uri = vscode.Uri.file(asset.file);
     if (asset.kind === "tree") await vscode.commands.executeCommand("vscode.openWith", uri, "fw.tree");
-    else await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri), { preview: !asset.readOnly });
+    else if (!asset.readOnly) await vscode.commands.executeCommand("vscode.openWith", uri, "fw.graph");
+    else await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri), { preview: true });
   }
 
   async openSource(item: LibraryEntry): Promise<void> {

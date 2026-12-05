@@ -955,3 +955,106 @@ export function minimalChange(before: string, after: string): { start: number; e
   while (tail < shorter - start && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
   return { start, end: before.length - tail, text: after.slice(start, after.length - tail) };
 }
+
+// ---- A sub-graph file's ports (UX plan §2.4) ----
+
+// Which key of a port names its inner ends: data goes in to them, or out from them
+const PORT_KEY: Record<string, "to" | "from"> = { inputs: "to", resources: "to", serves: "to", outputs: "from", calls: "from" };
+
+// The value that lists a port's inner ends (a scalar or a list), and the key it is under
+function portEnds(item: Pair, side: string): { value: unknown; key: unknown } {
+  const spec = item.value;
+  if (isMap(spec)) {
+    const pair = pairOf(spec, PORT_KEY[side]);
+    return { value: pair?.value, key: pair?.key };
+  }
+  return { value: spec, key: item.key };
+}
+
+// Expose an inner block.port as a port of the sub-graph (side: inputs, outputs, resources, calls or serves). A name
+// taken by an input, resource or serve of the same side gets one more inner end: one input can feed several blocks.
+export function addSubgraphPort(text: string, side: string, name: string, end: string): EditResult {
+  const key = PORT_KEY[side];
+  if (!key) return { error: `a sub-graph has no '${side}' ports` };
+  if (!NAME.test(name)) return { error: `'${name}' cannot be a port's name: letters, digits and _, not starting with a digit` };
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const ports = pairOf(p.root, "ports")?.value;
+  for (const s of Object.keys(PORT_KEY)) {
+    const item = pairOf(pairOf(ports, s)?.value, name);
+    if (!item) continue;
+    if (s !== side || key !== "to") return { error: `the sub-graph has a port '${name}' already (${s})` };
+    const { value } = portEnds(item, side);
+    if (isScalar(value)) {
+      if (String(value.value) === end) return { text };
+      const r = (value as unknown as Located).range;
+      return { text: apply(text, [[r[0], r[1], `[${text.slice(r[0], r[1])}, ${scalarText(end, true)}]`]]) };
+    }
+    if (isSeq(value)) {
+      if (value.items.some((i) => isScalar(i) && String(i.value) === end)) return { text };
+      return { text: apply(text, [insertInto(text, value, { path: [], line: `- ${scalarText(end, value.flow === true)}` })]) };
+    }
+    return { error: `port '${name}' is not written as the canvas can add to` };
+  }
+  return placed(text, p.root!, ["ports", side], `${name}: { ${key}: ${scalarText(end, true)} }`);
+}
+
+// Takes inner ends out of the sub-graph's ports, and a port whose every end goes with them
+export function dropSubgraphPortEnds(text: string, drop: (side: string, name: string, end: string) => boolean): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const ports = pairOf(p.root, "ports")?.value;
+  const splices: Splice[] = [];
+  for (const side of Object.keys(PORT_KEY)) {
+    const sidePair = pairOf(ports, side);
+    if (!sidePair || !isMap(sidePair.value)) continue;
+    const whole = new Set<unknown>();
+    for (const item of sidePair.value.items) {
+      const name = keyOf(item);
+      const { value, key } = portEnds(item, side);
+      const goes = (i: unknown) => isScalar(i) && drop(side, name, String(i.value));
+      if (isScalar(value)) {
+        if (goes(value)) whole.add(item);
+      } else if (isSeq(value)) {
+        const kept = value.items.filter((i) => !goes(i));
+        if (kept.length === 0) whole.add(item);
+        else if (kept.length < value.items.length) splices.push(...dropItems(text, value, key, goes));
+      }
+    }
+    splices.push(...dropItems(text, sidePair.value, sidePair.key, (i) => whole.has(i)));
+  }
+  return { text: splices.length ? apply(text, splices) : text };
+}
+
+// The ports' inner ends that name a block renamed from `from` to `to`
+export function renameSubgraphPortEnds(text: string, from: string, to: string): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const ports = pairOf(p.root, "ports")?.value;
+  const splices: Splice[] = [];
+  const fix = (i: unknown, inFlow: boolean) => {
+    if (!isScalar(i)) return;
+    const end = String(i.value);
+    if (nodeOf(end) !== from) return;
+    const r = (i as unknown as Located).range;
+    splices.push([r[0], r[1], scalarText(to + end.slice(from.length), inFlow)]);
+  };
+  for (const side of Object.keys(PORT_KEY)) {
+    const sidePair = pairOf(ports, side);
+    if (!sidePair || !isMap(sidePair.value)) continue;
+    for (const item of sidePair.value.items) {
+      const { value } = portEnds(item, side);
+      if (isSeq(value)) for (const i of value.items) fix(i, value.flow === true);
+      else fix(value, true);
+    }
+  }
+  return { text: splices.length ? apply(text, splices) : text };
+}
+
+// The side a port of the sub-graph is on; null when there is none of that name
+export function subgraphPortSide(text: string, name: string): string | null {
+  const p = parse(text);
+  if ("error" in p) return null;
+  const ports = pairOf(p.root, "ports")?.value;
+  return Object.keys(PORT_KEY).find((s) => pairOf(pairOf(ports, s)?.value, name)) ?? null;
+}

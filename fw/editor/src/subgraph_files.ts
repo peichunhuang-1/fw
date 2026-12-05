@@ -145,10 +145,12 @@ export function readSubgraphInfo(ref: string, graphsDir: string, includingDir: s
   };
 }
 
-// Every sub-graph a graph places, read once per reference
-export function graphSubgraphs(graphText: string, graphsDir: string, prefixes: readonly string[], manifest: Manifest | null): SubgraphInfo[] {
+// Every sub-graph a graph places, read once per reference. includingDir: the folder of the sub-graph file whose blocks
+// these are (a relative reference is looked for there first); null for a graph
+export function graphSubgraphs(graphText: string, graphsDir: string, prefixes: readonly string[], manifest: Manifest | null,
+                               includingDir: string | null = null): SubgraphInfo[] {
   const refs = [...new Set(blockSubgraphs(graphText).map((s) => s.ref))];
-  return refs.map((ref) => readSubgraphInfo(ref, graphsDir, null, prefixes, manifest));
+  return refs.map((ref) => readSubgraphInfo(ref, graphsDir, includingDir, prefixes, manifest));
 }
 
 // Every sub-graph a graph can place (UX plan §2.4, §4.4): the project's own under graphs/ (written relative to it), then
