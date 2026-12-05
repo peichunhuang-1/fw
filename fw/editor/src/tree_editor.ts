@@ -18,6 +18,8 @@ import { CanvasSession } from "./canvas_session";
 import { projectRoot } from "./graph_run";
 import type { Positions } from "../shared/protocol";
 import { amentPrefixes, manifestStamp, runManifest } from "./manifest";
+import { listInstalledTrees } from "./tree_files";
+import { readPackageName } from "./library_model";
 import type { LiveSample, TapSwitch } from "../shared/live_stats";
 import type { Probe, Problem } from "../shared/protocol";
 import { addEntry, chain, connectPort, dropStaleSync, freeName, insertNode, moveEntry, moveNode, newNodeText, removeKey, removeNodes,
@@ -721,11 +723,16 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
   }
 
   private async pickSubtree(): Promise<string | undefined> {
-    const graphs = path.join(projectRoot(this.doc.uri.fsPath), "graphs");
+    const root = projectRoot(this.doc.uri.fsPath);
+    const graphs = path.join(root, "graphs");
     const found = await vscode.workspace.findFiles(new vscode.RelativePattern(vscode.Uri.file(graphs), "**/*.tree.yaml"));
-    const choices = found.map((u) => path.relative(graphs, u.fsPath).split(path.sep).join("/")).filter((r) => r !== this.rel).sort();
+    // Then the installed packages' trees (UX plan §4.4), by pkg://, once the setup script's environment is known
+    const script = this.editor.setupScript(this.doc.uri);
+    const env = await this.env();
+    const installed = typeof env === "string" ? [] : listInstalledTrees(amentPrefixes(env, script === null ? "" : path.dirname(script)), readPackageName(root));
+    const choices = [...found.map((u) => path.relative(graphs, u.fsPath).split(path.sep).join("/")).filter((r) => r !== this.rel).sort(), ...installed];
     if (choices.length === 0) {
-      this.tell("There is no other tree file under graphs/ for a SubTree to run.");
+      this.tell("There is no other tree file under graphs/, or in an installed package, for a SubTree to run.");
       return undefined;
     }
     return this.pickTree(choices);

@@ -22,7 +22,7 @@ import type { PortRole } from "../shared/protocol";
 import { blockSubgraphs, graphSubgraphs, listSubgraphRefs, readSubgraphInfo, resolveSubgraphRef, subgraphInstanceName, subgraphPaletteItems } from "../src/subgraph_files";
 import type { TreeInfo } from "../shared/tree_info";
 import { graphsFolders, readBtReport, reportLines } from "../src/bt_report";
-import { listTreeFiles, treeBlockName, treePaletteItems } from "../src/tree_files";
+import { listInstalledTrees, listTreeFiles, treeBlockName, treePaletteItems } from "../src/tree_files";
 import { treeRootLive } from "../shared/tree_live";
 import { manifestStamp } from "../src/manifest";
 import { AgentClient } from "../src/agent_client";
@@ -2831,4 +2831,30 @@ test("a sub-graph's ports: exposed, fed to one more block, renamed with their bl
   d = ok(dropSubgraphPortEnds(t, (_s, _n, e) => e.startsWith("motor.")));
   assert.ok(d.includes("goal: { to: [ctl.goal] }") && d.includes("  outputs: {}") && !d.includes("torque"));
   assert.equal(ok(dropSubgraphPortEnds(file, () => false)), file);
+});
+
+test("listInstalledTrees offers installed packages' trees by pkg://, the first prefix winning, not the project's own", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fw-trees-"));
+  try {
+    const pkgDir = (prefix: string, pkg: string, trees: string[]) => {
+      const share = path.join(tmp, prefix, "share", pkg);
+      fs.mkdirSync(share, { recursive: true });
+      fs.writeFileSync(path.join(share, "fw_manifest.json"), "{}");
+      for (const t of trees) {
+        fs.mkdirSync(path.dirname(path.join(share, "trees", t)), { recursive: true });
+        fs.writeFileSync(path.join(share, "trees", t), "version: 1\n");
+      }
+    };
+    pkgDir("ws", "nav", ["patrol.tree.yaml", "sub/dock.tree.yaml"]);
+    pkgDir("opt", "nav", ["old.tree.yaml"]);  // shadowed by ws
+    pkgDir("opt", "mine", ["x.tree.yaml"]);   // the project's own
+    fs.mkdirSync(path.join(tmp, "opt", "share", "plain"), { recursive: true });  // not an fw package
+    const refs = listInstalledTrees([path.join(tmp, "ws"), path.join(tmp, "opt")], "mine");
+    assert.deepEqual(refs, ["pkg://nav/patrol.tree.yaml", "pkg://nav/sub/dock.tree.yaml"]);
+    assert.deepEqual(treePaletteItems(["local.tree.yaml", refs[0]]).map((i) => [i.group, i.name]),
+                     [["tree", "local.tree.yaml"], ["nav", "pkg://nav/patrol.tree.yaml"]]);
+    assert.equal(treeBlockName(refs[1], new Set()), "dock");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

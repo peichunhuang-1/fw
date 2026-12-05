@@ -29,7 +29,30 @@ export function listTreeFiles(graphsDir: string): string[] {
 }
 
 export function treePaletteItems(files: string[]): PaletteItem[] {
-  return files.map((name) => ({ group: "tree", section: "tree", key: "tree", name }));
+  return files.map((name) => (name.startsWith("pkg://")
+    ? { group: name.slice(6, name.indexOf("/", 6)), section: "tree", key: "tree", name }  // an installed one, under its package
+    : { group: "tree", section: "tree", key: "tree", name }));
+}
+
+// The trees installed packages offer (UX plan §4.4), as pkg://<pkg>/<rel>.tree.yaml: share/<pkg>/trees/ of each prefix
+// that has an fw package, the first prefix with a package winning as fw resolves it; not the project's own package
+export function listInstalledTrees(prefixes: readonly string[], ownPackage: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>([ownPackage]);
+  for (const prefix of prefixes) {
+    let pkgs: string[];
+    try {
+      pkgs = fs.readdirSync(path.join(prefix, "share"));
+    } catch {
+      continue;
+    }
+    for (const pkg of pkgs.sort()) {
+      if (seen.has(pkg) || !fs.existsSync(path.join(prefix, "share", pkg, "fw_manifest.json"))) continue;
+      seen.add(pkg);
+      for (const rel of listTreeFiles(path.join(prefix, "share", pkg, "trees"))) out.push(`pkg://${pkg}/${rel}`);
+    }
+  }
+  return out;
 }
 
 // The file's name without .tree.yaml when it can be a block's name and is free; otherwise null, and freshName decides

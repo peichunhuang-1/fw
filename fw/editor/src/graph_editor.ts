@@ -60,7 +60,7 @@ import { treeRelative } from "./tree_editor";
 import { blockTrees, tapRequest, treeInstances } from "../shared/tree_live";
 import type { TreeInstance } from "../shared/tree_live";
 import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
-import { TREE_SUFFIX, listTreeFiles, treeBlockName, treePaletteItems } from "./tree_files";
+import { TREE_SUFFIX, listInstalledTrees, listTreeFiles, treeBlockName, treePaletteItems } from "./tree_files";
 import { parse as parseYaml } from "yaml";
 
 const CHECK_DEBOUNCE_MS = 300;
@@ -572,6 +572,14 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   async openNode(node: string) {
     const tree = this.treeOf(node);
+    if (tree !== null && tree.startsWith("pkg://")) {  // an installed package's tree: read-only, as text (UX plan §4.4)
+      const rest = tree.slice("pkg://".length);
+      const pkg = rest.slice(0, rest.indexOf("/"));
+      const prefix = this.prefixes.find((p) => fs.existsSync(path.join(p, "share", pkg)));
+      const file = prefix ? path.join(prefix, "share", pkg, "trees", ...rest.slice(pkg.length + 1).split("/")) : null;
+      if (!file || !fs.existsSync(file)) return this.tell(`Tree file not found: ${tree}`);
+      return vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(file)), { preview: true });
+    }
     if (tree !== null) {  // a behavior block opens its tree file in the tree editor (K1)
       const file = path.join(projectRoot(this.doc.uri.fsPath), "graphs", tree);
       if (!fs.existsSync(file)) return this.tell(`Tree file not found: ${file}`);
@@ -1776,7 +1784,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     // A sub-graph cannot place itself
     const own = this.subgraphMode ? path.relative(path.join(root, "graphs"), this.doc.uri.fsPath).split(path.sep).join("/") : null;
     const subgraphs = subgraphPaletteItems(listSubgraphRefs(path.join(root, "graphs"), this.prefixes, readPackageName(root)).filter((r) => r.ref !== own));
-    return { type: "palette", items: [...(this.manifest?.palette ?? []), ...treePaletteItems(this.treeFiles), ...subgraphs], failure: this.manifestFailure };
+    return { type: "palette", items: [...(this.manifest?.palette ?? []), ...treePaletteItems([...this.treeFiles, ...listInstalledTrees(this.prefixes, readPackageName(root))]), ...subgraphs], failure: this.manifestFailure };
   }
 
   private async newBox() {
