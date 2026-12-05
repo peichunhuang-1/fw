@@ -159,6 +159,19 @@ function TargetsToggle({ block }: { block: GraphBlock }) {
   );
 }
 
+// A placed sub-graph's folded node (UX plan §2.4): where it comes from and how many blocks it holds
+function subgraphLabel(block: GraphBlock): string {
+  const s = block.subgraph;
+  if (!s || s.problem) return `${block.type} · not found`;
+  const name = block.type.split("/").pop()!.replace(/\.subgraph\.yaml$/, "");
+  return [s.package ?? "", name, `${s.blocks} block${s.blocks === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
+}
+function subgraphTitle(block: GraphBlock): string {
+  const s = block.subgraph;
+  if (!s || s.problem) return s?.problem ?? `${block.type}: the sub-graph file is not there`;
+  return `${block.type}${s.description ? `\n${s.description}` : ""}\nDouble-click to open the sub-graph`;
+}
+
 export function Block({ id, selected, data: { block } }: NodeProps<BlockNode>) {
   const rows = Math.max(block.inputs.length, block.outputs.length);
   // Handles are only found by measuring; ports can change with the node's size staying the same
@@ -179,7 +192,8 @@ export function Block({ id, selected, data: { block } }: NodeProps<BlockNode>) {
     <div
       className={`block${block.kind ? ` block-kind-${block.kind}` : ""}${block.actuator ? " block-actuator" : ""}${block.missing ? " block-missing" : ""}${tree ? " block-tree" : ""}${root ? ` block-live block-live-${root.status}` : ""}${elsewhere ? " block-elsewhere" : ""}${bound ? " block-bound" : ""}${markClass(marks)}`}
       data-root={root?.status}
-      title={block.missing ? `${block.type} is not in the manifest: is it built?` : tree ? "Double-click to open the tree"
+      title={block.kind === "subgraph" ? subgraphTitle(block)
+        : block.missing ? `${block.type} is not in the manifest: is it built?` : tree ? "Double-click to open the tree"
         : block.kind === "ros" ? "Double-click: bind the topics its code added, or open source. Right-click: ROS topics…"
         : block.source ? "Double-click to open source" : undefined}
       data-vscode-context={JSON.stringify({ webviewSection: "block", node: block.id, missing: block.missing, ros: block.kind === "ros",
@@ -196,7 +210,8 @@ export function Block({ id, selected, data: { block } }: NodeProps<BlockNode>) {
           {root?.last && <span className={`root-dot root-dot-${root.last}`} data-last={root.last} title={`last result: ${root.last}`} />}
           {bound && <span className="sim-mark" title="Under the sim target this block is a bridge to the world: its hardware is not opened">sim</span>}
         </div>
-        <div className="block-type"><span className="block-type-text">{block.type || (Object.keys(block.sim).length > 0 ? "only in the world" : "?")}{block.missing && " · not in manifest"}
+        <div className="block-type"><span className="block-type-text">{block.kind === "subgraph" ? subgraphLabel(block)
+          : block.type || (Object.keys(block.sim).length > 0 ? "only in the world" : "?")}{block.missing && block.kind !== "subgraph" && " · not in manifest"}
           {elsewhere && ` · not under ${target}`}</span>
           {graph?.world && (block.type || Object.keys(block.sim).length > 0) && <TargetsToggle block={block} />}</div>
         {root?.running && <div className="block-running" id={`running-${block.id}`}>{root.running}</div>}

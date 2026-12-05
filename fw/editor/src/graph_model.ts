@@ -4,12 +4,13 @@ import { parseDocument } from "yaml";
 import type { HardwareInfo, RobotInfo, SimInfo } from "./check";
 import type { Positions } from "../shared/protocol";
 import type { TreeInfo } from "../shared/tree_info";
+import type { SubgraphInfo } from "../shared/subgraph_info";
 import { FILE_RESOURCE, rosNeeds } from "./manifest";
 import type { Manifest, ManifestBlock } from "./manifest";
 import { HARDWARE_HANDLE, WORLD_ID } from "../shared/protocol";
 import type { GraphBlock, GraphEdge, GraphGroup, GraphPort, GraphResource, GraphUri, GraphView, GraphWorld, PortRole, RosName, Target } from "../shared/protocol";
 
-const KINDS = ["algorithm", "driver", "device", "ros", "transport", "tree"];
+const KINDS = ["algorithm", "driver", "device", "ros", "transport", "tree", "subgraph"];
 export const TREE_STATUS = "fw/BtStatus";  // what a behavior block's built-in status output carries (§4.13)
 const COLUMN = 300;
 const ROW_GAP = 40;
@@ -131,11 +132,27 @@ export function robotHardwareUri(text: string): string | null {
   return m ? m[1] : null;
 }
 
+// A placed sub-graph's ports, from its file's ports: (UX plan §2.4): drawn on its folded node as a block's
+export function subgraphPortsOf(info: SubgraphInfo | undefined): { inputs: GraphPort[]; outputs: GraphPort[] } {
+  if (!info) return { inputs: [], outputs: [] };
+  const port = (name: string, role: PortRole, type: string | null): GraphPort => ({ name, role, type, trigger: null, generic: false, unknown: false });
+  return {
+    inputs: [
+      ...info.inputs.map((p) => port(p.name, "input", p.type)),
+      ...info.serves.map((p) => port(p.name, "serve", p.type)),
+      ...info.resources.map((p) => port(p.name, "resource", p.type)),
+    ],
+    outputs: [...info.outputs.map((p) => port(p.name, "output", p.type)), ...info.calls.map((p) => port(p.name, "call", p.type))],
+  };
+}
+
 // trees: the tree files fw check read (K5); a behavior block whose file is not among them has no ports yet
 // sim: what fw check read of the world (its robot.yaml) and of the ports a binding may name
 // hardware: how the robot fills each FW_HARDWARE input, field by field, as fw check read it
+// subgraphs: the sub-graph files the instances place, as the extension read them (subgraph_files.ts)
 export function parseGraph(text: string, manifest: Manifest | null = null, layout: Positions = {}, trees: TreeInfo[] = [],
-                           sim: SimInfo | null = null, robots: RobotInfo[] = [], hardware: HardwareInfo[] = []): ParsedGraph {
+                           sim: SimInfo | null = null, robots: RobotInfo[] = [], hardware: HardwareInfo[] = [],
+                           subgraphs: SubgraphInfo[] = []): ParsedGraph {
   const doc = parseDocument(text);
   if (doc.errors.length > 0) return { graph: null, error: doc.errors[0].message };
   let root: unknown;
@@ -169,7 +186,8 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
       const kind = isMap(b) ? KINDS.find((k) => typeof b[k] === "string") : undefined;
       const type = kind && isMap(b) ? String(b[kind]) : "";
       const tree = kind === "tree" ? trees.find((t) => t.path === type) : undefined;
-      const inManifest = kind === "tree" ? undefined : manifest?.blocks.get(type);
+      const sub = kind === "subgraph" ? subgraphs.find((s) => s.ref === type) : undefined;
+      const inManifest = kind === "tree" || kind === "subgraph" ? undefined : manifest?.blocks.get(type);
       const set = isMap(b) && typeof b.threads === "number" ? b.threads : null;
       const bindings = simOf(b);
       // A block only in the world names no kind: its ports are its bindings, with the world's types
@@ -187,8 +205,11 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
         type,
         source: inManifest?.source ? { ...inManifest.source, package: inManifest.package } : null,
         // Transports and trees are not blocks a package registers, and with no manifest nothing can be said
-        missing: manifest !== null && kind !== undefined && kind !== "transport" && kind !== "tree" && !inManifest,
-        ...(simOnly ?? (kind === "tree" ? treePortsOf(tree) : portsOf(inManifest))),
+        // A sub-graph: when its file is not there (or cannot be read)
+        missing: kind === "subgraph" ? sub === undefined || sub.problem !== null
+          : manifest !== null && kind !== undefined && kind !== "transport" && kind !== "tree" && !inManifest,
+        ...(simOnly ?? (kind === "tree" ? treePortsOf(tree) : kind === "subgraph" ? subgraphPortsOf(sub) : portsOf(inManifest))),
+        ...(sub ? { subgraph: { package: sub.package, description: sub.description, blocks: sub.blocks, problem: sub.problem } } : {}),
         handlers: (inManifest?.handlers ?? []).map((h) => ({
           name: h.name, kind: h.kind, triggers: h.triggers, uses: h.uses, emits: h.emits, calls: h.calls, resources: h.resources,
           emergency: h.emergency === true,

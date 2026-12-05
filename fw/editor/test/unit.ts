@@ -14,6 +14,7 @@ import { bindProblem, hardwareFix, hardwareProblem, missingAdapter, modeNote, un
 import type { SimInfo } from "../src/check";
 import type { EditResult } from "../src/graph_edits";
 import { parseGraph, treePortsOf } from "../src/graph_model";
+import { blockSubgraphs, graphSubgraphs, listSubgraphRefs, readSubgraphInfo, resolveSubgraphRef, subgraphInstanceName, subgraphPaletteItems } from "../src/subgraph_files";
 import type { TreeInfo } from "../shared/tree_info";
 import { graphsFolders, readBtReport, reportLines } from "../src/bt_report";
 import { listTreeFiles, treeBlockName, treePaletteItems } from "../src/tree_files";
@@ -2523,4 +2524,118 @@ test("every ekf_nav graph parses and is placed, with no layout file", () => {
       assert.ok(parsed.graph.edges.some((e) => e.sourcePort === "@hardware" && e.target === "speed"), "its robot:// line");
     }
   }
+});
+
+// ---- Placed sub-graphs on the canvas (UX plan §2.4) ----
+
+test("a placed sub-graph is one folded node with the ports its file exposes, typed from the inner blocks", () => {
+  const m = readManifest(MANIFEST);
+  assert.ok(typeof m !== "string");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fw-sub-"));
+  try {
+    const graphs = path.join(dir, "ws", "graphs");
+    const prefix = path.join(dir, "opt");
+    fs.mkdirSync(path.join(graphs, "subgraphs"), { recursive: true });
+    fs.writeFileSync(path.join(graphs, "subgraphs", "planner.subgraph.yaml"),
+      "version: 1\ndescription: plans\nblocks:\n  p: { algorithm: Plan }\n  n: { algorithm: fw/Not }\n" +
+      "ports:\n  inputs: { goal: { to: [p.g] } }\n  outputs: { route: { from: p.o } }\n  resources: { map: { to: p.m } }\n" +
+      "  calls: { ask: { from: p.c } }\n  serves: { answer: { to: p.s } }\n  sim: { joints: { bind: p.o } }\n");
+    // An installed one that places the project-style one inside it (nested), and one that places itself
+    fs.mkdirSync(path.join(prefix, "share", "nav_pkg", "subgraphs"), { recursive: true });
+    fs.copyFileSync(path.join(graphs, "subgraphs", "planner.subgraph.yaml"), path.join(prefix, "share", "nav_pkg", "subgraphs", "planner.subgraph.yaml"));
+    fs.writeFileSync(path.join(prefix, "share", "nav_pkg", "subgraphs", "outer.subgraph.yaml"),
+      "version: 1\nblocks:\n  inner: { subgraph: planner.subgraph.yaml }\nports:\n  outputs: { out: { from: inner.route } }\n");
+    fs.writeFileSync(path.join(graphs, "loop.subgraph.yaml"), "version: 1\nblocks:\n  me: { subgraph: loop.subgraph.yaml }\n");
+
+    assert.deepEqual(resolveSubgraphRef("planner.subgraph.yaml", graphs, null, []), { file: path.join(graphs, "subgraphs", "planner.subgraph.yaml"), package: null });
+    assert.deepEqual(resolveSubgraphRef("pkg://nav_pkg/planner.subgraph.yaml", graphs, null, [prefix]),
+      { file: path.join(prefix, "share", "nav_pkg", "subgraphs", "planner.subgraph.yaml"), package: "nav_pkg" });
+    assert.equal(resolveSubgraphRef("pkg://nav_pkg/../x.subgraph.yaml", graphs, null, [prefix]), null);
+    assert.equal(resolveSubgraphRef("pkg://other/planner.subgraph.yaml", graphs, null, [prefix]), null);
+    assert.equal(resolveSubgraphRef("subgraphs/planner.yaml", graphs, null, []), null);
+
+    const info = readSubgraphInfo("subgraphs/planner.subgraph.yaml", graphs, null, [], m);
+    assert.equal(info.problem, null);
+    assert.equal(info.description, "plans");
+    assert.equal(info.blocks, 2);
+    const typed = (ps: { name: string; type: string | null }[]) => ps.map((p) => `${p.name}:${p.type}`);
+    assert.deepEqual(typed(info.inputs), ["goal:a/G"]);
+    assert.deepEqual(typed(info.outputs), ["route:a/O"]);
+    assert.deepEqual(typed(info.resources), ["map:a/M"]);
+    assert.deepEqual(typed(info.calls), ["ask:a/Q -> a/R"]);
+    assert.deepEqual(typed(info.serves), ["answer:a/Q -> a/R"]);
+    assert.deepEqual(info.sim, ["joints"]);
+    const outer = readSubgraphInfo("pkg://nav_pkg/outer.subgraph.yaml", graphs, null, [prefix], m);
+    assert.equal(outer.package, "nav_pkg");
+    assert.deepEqual(typed(outer.outputs), ["out:a/O"]);  // through the nested one, found next to it
+    assert.match(readSubgraphInfo("loop.subgraph.yaml", graphs, null, [], m).problem ?? "", /^$/);  // the file itself reads
+    const loopInner = readSubgraphInfo("loop.subgraph.yaml", graphs, null, [], m, new Set([path.join(graphs, "loop.subgraph.yaml")]));
+    assert.match(loopInner.problem ?? "", /places itself/);
+    assert.match(readSubgraphInfo("subgraphs/none.subgraph.yaml", graphs, null, [], m).problem ?? "", /not found/);
+
+    const text = "boxes:\n  main:\n    blocks:\n      left: { subgraph: subgraphs/planner.subgraph.yaml }\n" +
+      "      right: { subgraph: subgraphs/planner.subgraph.yaml }\n      far: { subgraph: pkg://nav_pkg/outer.subgraph.yaml }\n" +
+      "      gone: { subgraph: subgraphs/none.subgraph.yaml }\n      a: { algorithm: Plan }\n" +
+      "edges:\n  - a.o -> left.goal\n  - left.route -> right.goal\n";
+    assert.deepEqual(blockSubgraphs(text).map((s) => s.block), ["left", "right", "far", "gone"]);
+    const infos = graphSubgraphs(text, graphs, [prefix], m);
+    assert.equal(infos.length, 3);  // one read per file
+    const parsed = parseGraph(text, m, {}, [], null, [], [], infos);
+    assert.ok(parsed.graph);
+    const block = (id: string) => parsed.graph!.blocks.find((b) => b.id === id)!;
+    assert.equal(block("left").kind, "subgraph");
+    assert.equal(block("left").missing, false);
+    assert.deepEqual(block("left").inputs.map((p) => `${p.role} ${p.name}:${p.type}`), ["input goal:a/G", "serve answer:a/Q -> a/R", "resource map:a/M"]);
+    assert.deepEqual(block("left").outputs.map((p) => `${p.role} ${p.name}`), ["output route", "call ask"]);
+    assert.deepEqual(block("left").subgraph, { package: null, description: "plans", blocks: 2, problem: null });
+    assert.equal(block("far").subgraph?.package, "nav_pkg");
+    assert.equal(block("gone").missing, true);
+    assert.deepEqual(block("gone").inputs, []);
+    assert.equal(parsed.graph!.edges.filter((e) => e.target === "left" || e.target === "right").length, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the palette lists the project's sub-graphs and installed ones; drops name instances drive_loop, drive_loop_2", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fw-subpal-"));
+  try {
+    const graphs = path.join(dir, "ws", "graphs");
+    const a = path.join(dir, "a");
+    const b = path.join(dir, "b");
+    fs.mkdirSync(path.join(graphs, "subgraphs", "nav"), { recursive: true });
+    fs.writeFileSync(path.join(graphs, "subgraphs", "drive_loop.subgraph.yaml"), "version: 1\nblocks: {}\n");
+    fs.writeFileSync(path.join(graphs, "subgraphs", "nav", "Plan-2.subgraph.yaml"), "version: 1\nblocks: {}\n");
+    fs.writeFileSync(path.join(graphs, "main.graph.yaml"), "boxes: {}\n");
+    const pkg = (prefix: string, name: string, files: string[], fwPackage = true) => {
+      fs.mkdirSync(path.join(prefix, "share", name, "subgraphs"), { recursive: true });
+      if (fwPackage) fs.writeFileSync(path.join(prefix, "share", name, "fw_manifest.json"), "{}");
+      for (const f of files) fs.writeFileSync(path.join(prefix, "share", name, "subgraphs", f), "version: 1\nblocks: {}\n");
+    };
+    pkg(a, "arm_pkg", ["arm.subgraph.yaml"]);
+    pkg(b, "arm_pkg", ["old.subgraph.yaml"]);           // shadowed by a
+    pkg(b, "ekf_nav", ["self.subgraph.yaml"]);          // the project's own package, installed: left out
+    pkg(b, "rclcpp_like", ["x.subgraph.yaml"], false);  // not an fw package
+    const refs = listSubgraphRefs(graphs, [a, b], "ekf_nav");
+    assert.deepEqual(refs, [
+      { ref: "subgraphs/drive_loop.subgraph.yaml", package: null },
+      { ref: "subgraphs/nav/Plan-2.subgraph.yaml", package: null },
+      { ref: "pkg://arm_pkg/arm.subgraph.yaml", package: "arm_pkg" },
+    ]);
+    assert.deepEqual(subgraphPaletteItems(refs).map((i) => `${i.group}|${i.section}|${i.key}|${i.name}`), [
+      "sub-graphs|subgraph|subgraph|subgraphs/drive_loop.subgraph.yaml",
+      "sub-graphs|subgraph|subgraph|subgraphs/nav/Plan-2.subgraph.yaml",
+      "arm_pkg|subgraph|subgraph|pkg://arm_pkg/arm.subgraph.yaml",
+    ]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  assert.equal(subgraphInstanceName("subgraphs/drive_loop.subgraph.yaml", new Set()), "drive_loop");
+  assert.equal(subgraphInstanceName("pkg://p/drive_loop.subgraph.yaml", new Set(["drive_loop"])), "drive_loop_2");
+  assert.equal(subgraphInstanceName("drive_loop.subgraph.yaml", new Set(["drive_loop", "drive_loop_2"])), "drive_loop_3");
+  assert.equal(subgraphInstanceName("nav/Plan-2.subgraph.yaml", new Set()), "plan_2");
+  assert.equal(subgraphInstanceName("2d.subgraph.yaml", new Set()), "sub_2d");
+  const placed = addBlock("boxes:\n  main:\n    blocks:\n      a: { algorithm: Plan }\n", "main", "drive_loop", "subgraph", "pkg://p/drive_loop.subgraph.yaml");
+  assert.ok(!("error" in placed));
+  assert.match(placed.text, /drive_loop: \{ subgraph: pkg:\/\/p\/drive_loop\.subgraph\.yaml \}/);
 });

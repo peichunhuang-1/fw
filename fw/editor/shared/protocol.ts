@@ -70,7 +70,9 @@ export interface GraphBlock {
   id: string;
   label: string;
   box: string;
-  kind: string;  // algorithm, driver, device, ros, transport, tree
+  kind: string;  // algorithm, driver, device, ros, transport, tree, subgraph
+  // A placed sub-graph (kind subgraph): where it comes from and what it holds (UX plan §2.4)
+  subgraph?: { package: string | null; description: string; blocks: number; problem: string | null };
   type: string;  // the name after the kind, e.g. fw/Gate; a tree's file, relative to graphs/
   source?: { file: string; line: number; package?: string } | null;
   missing: boolean;  // the manifest was read and does not have this block

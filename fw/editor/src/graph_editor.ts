@@ -30,6 +30,8 @@ import type { Exposed } from "./layout";
 import type { Routes } from "./layout";
 import type { Positions } from "../shared/protocol";
 import { amentPrefixes, FILE_RESOURCE, manifestStamp, rosNeeds, runManifest } from "./manifest";
+import { graphSubgraphs, listSubgraphRefs, subgraphInstanceName, subgraphPaletteItems } from "./subgraph_files";
+import type { SubgraphInfo } from "../shared/subgraph_info";
 import type { RosBinding } from "./manifest";
 import type { LiveSample, TapRefused, TapSwitch } from "../shared/live_stats";
 import { configFilesOf, pendingGroups } from "../shared/pending_view";
@@ -109,6 +111,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private treeUris = new Set<string>();  // tree files this graph's check placed diagnostics in (§4.13)
   private checked: Problem[] | null = null;  // the last check's diagnostics; null: it has not run
   private treeInfos: TreeInfo[] = [];        // and the tree files it read (K5)
+  private prefixes: string[] = [];           // AMENT_PREFIX_PATH but the project's install: pkg:// sub-graphs, installed packages
+  private subgraphInfos: SubgraphInfo[] = [];  // the sub-graphs the graph places, as last read (UX plan §2.4)
   private simInfo: SimInfo | null = null;    // and the world its robot.yaml offers (plan isaac-sim D9)
   private robotInfos: RobotInfo[] = [];      // the graph's robots and their hardware, as fw check read them (plan isaac-sim D10)
   private hardwareInfos: HardwareInfo[] = [];  // how the robot fills each FW_HARDWARE input, as fw check read it (plan sim-usability A2)
@@ -118,6 +122,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private probing: AbortController | undefined;
   private treeFiles: string[];                // every tree file of the project, for the palette (S6e E1)
   private treeWatcher: vscode.FileSystemWatcher;
+  private subgraphWatcher: vscode.FileSystemWatcher;  // the project's sub-graph files: the palette, and placed ones' ports
   private shown: ToWebview = { type: "graph", graph: null, parseError: null, routes: {}, exposed: {} };
   private lastGraph: GraphView | null = null;
   private rootWatcher: vscode.FileSystemWatcher;  // the project's devcontainer.json: its robots root mount
@@ -197,6 +202,14 @@ export class GraphSession extends CanvasSession<ToWebview> {
     };
     this.treeWatcher.onDidCreate(relist);
     this.treeWatcher.onDidDelete(relist);
+    this.subgraphWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(graphs), "**/*.subgraph.yaml"));
+    const subgraphsChanged = () => {
+      this.post(this.paletteMessage());
+      this.reparse();
+    };
+    this.subgraphWatcher.onDidCreate(subgraphsChanged);
+    this.subgraphWatcher.onDidChange(subgraphsChanged);
+    this.subgraphWatcher.onDidDelete(subgraphsChanged);
     this.rootWatcher = vscode.workspace.createFileSystemWatcher(
       new vscode.RelativePattern(vscode.Uri.file(path.join(projectRoot(doc.uri.fsPath), ".devcontainer")), "devcontainer.json"));
     const reread = () => void this.refreshRobotsRoot();
@@ -511,6 +524,11 @@ export class GraphSession extends CanvasSession<ToWebview> {
       return;
     }
     const block = this.lastGraph?.blocks.find((candidate) => candidate.id === node);
+    if (block?.kind === "subgraph") {  // a placed sub-graph opens its file (UX plan §2.4); an installed one is read-only
+      const info = this.subgraphInfos.find((s) => s.ref === block.type);
+      if (!info?.file) return this.tell(info?.problem ?? `Sub-graph file not found: ${block.type}`);
+      return vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(info.file)), { preview: info.package !== null });
+    }
     if (block?.kind === "ros" && this.rosMissing(node).length > 0) return this.bindRos(node);  // code changed: bind what is new
     if (block) {
       const source = block.source;
@@ -567,6 +585,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     clearTimeout(this.paramsTimer);
     this.watcher?.dispose();
     this.treeWatcher.dispose();
+    this.subgraphWatcher.dispose();
     this.rootWatcher.dispose();
     this.stopFollowing.dispose();
     this.editor.diagnostics.delete(this.doc.uri);
@@ -581,7 +600,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   protected reparse() {
-    const parsed = parseGraph(this.doc.getText(), this.manifest, this.layout, this.treeInfos, this.worldNow(), this.robotInfos, this.hardwareInfos);
+    const text = this.doc.getText();
+    this.subgraphInfos = graphSubgraphs(text, path.join(projectRoot(this.doc.uri.fsPath), "graphs"), this.prefixes, this.manifest);
+    const parsed = parseGraph(text, this.manifest, this.layout, this.treeInfos, this.worldNow(), this.robotInfos, this.hardwareInfos,
+                              this.subgraphInfos);
     if (parsed.graph) {
       this.markUnmounted(parsed.graph);
       parsed.graph.world.rootHost = this.rootHost;
@@ -1640,7 +1662,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   private paletteMessage(): ToWebview {
-    return { type: "palette", items: [...(this.manifest?.palette ?? []), ...treePaletteItems(this.treeFiles)], failure: this.manifestFailure };
+    const root = projectRoot(this.doc.uri.fsPath);
+    const subgraphs = subgraphPaletteItems(listSubgraphRefs(path.join(root, "graphs"), this.prefixes, readPackageName(root)));
+    return { type: "palette", items: [...(this.manifest?.palette ?? []), ...treePaletteItems(this.treeFiles), ...subgraphs], failure: this.manifestFailure };
   }
 
   private async newBox() {
@@ -1664,6 +1688,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const taken = declaredNames(this.doc.getText());
     const name = item.key === "tree"
       ? treeBlockName(item.name, taken) ?? freshName(path.posix.basename(item.name, ".tree.yaml"), taken)
+      : item.key === "subgraph" ? subgraphInstanceName(item.name, taken)  // drive_loop, drive_loop_2, ... (UX plan §2.2)
       : freshName(item.name, taken);
     if (item.key !== "resource") {
       const bind = item.key === "ros" ? await this.askRosBinding(item.name, name) : null;
@@ -1840,6 +1865,11 @@ export class GraphSession extends CanvasSession<ToWebview> {
       if (this.watching !== script) return;
       prefixes = amentPrefixes(r.env ?? undefined, install);
       last = manifestStamp(install, prefixes);
+      if (prefixes.join(":") !== this.prefixes.join(":")) {  // pkg:// sub-graphs can be found now
+        this.prefixes = prefixes;
+        this.reparse();
+        this.post(this.paletteMessage());
+      }
     });
     let settling = false;
     this.manifestTimer = setInterval(() => {
