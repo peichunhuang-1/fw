@@ -609,6 +609,10 @@ if(BUILD_TESTING)
   add_test(NAME sim_protocol
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_protocol.py ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(sim_protocol PROPERTIES TIMEOUT 60)
+  # The mock world's motors and encoders (examples plan E2): no ROS
+  add_test(NAME sim_mock_motor
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_sim_mock_motor.py ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(sim_mock_motor PROPERTIES TIMEOUT 60)
   add_test(NAME fw_bt
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_bt.py $<TARGET_FILE:fw>
             ${CMAKE_CURRENT_BINARY_DIR}/fw_bt_scratch ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_SOURCE_DIR}/include)

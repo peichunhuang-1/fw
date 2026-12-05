@@ -16,7 +16,8 @@ cp -a "$W/fw_msgs" "$W/tests/fw_test_msgs" "$WS/src/"
 (cd "$WS" && colcon build --packages-select fw_msgs fw_test_msgs > "$WS/colcon.log" 2>&1) || { cat "$WS/colcon.log"; exit 1; }
 set +u
 source "$WS/install/setup.bash"
-cmake -S "$W" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE="${BUILD_TYPE:-Release}" -DFW_WARNINGS_AS_ERRORS=ON | grep "fw:" || true
+# BUILD_TESTING set every time: docker/package.sh builds in the same /cache/b with it off
+cmake -S "$W" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE="${BUILD_TYPE:-Release}" -DBUILD_TESTING=ON -DFW_WARNINGS_AS_ERRORS=ON | grep "fw:" || true
 # The build's own exit code: with a kept build, the programs of an earlier build are there even when this one failed
 if ! cmake --build "$B" > "$B/build.log" 2>&1; then
     grep -E "error|warning:|FAILED|required from" "$B/build.log" | head -60 || tail -40 "$B/build.log"

@@ -10,6 +10,12 @@ realtime or lockstep, including reset.
     fw_sim_mock.py --robot tests/fixtures/sim/rover/robot.yaml:r1 [--robot other.yaml:r2]
                    [--mode realtime|lockstep] [--dt 0.002] [--rtf 1.0]
                    [--reset-after S] [--duration S]
+                   [--diff-drive RADIUS,TRACK] [--motor J,B,FC,TMAX] [--encoder-cpr N]
+
+--motor gives a joint_effort joint a motor's dynamics: the last torque command is held, limited to TMAX, and turns
+the inertia J (kg m^2) against viscous damping B (N m s/rad) and Coulomb friction FC (N m). Without it a torque command
+adds effort * dt to the joint's speed once (unit inertia). --encoder-cpr makes joint_state an encoder's: positions in
+whole counts of N per turn, and no velocity (the robot's side estimates it).
 
 While it runs it reads commands from stdin: reset, pause, resume, status, quit.
 """
@@ -166,6 +172,7 @@ class Instance:
         for j in self.joints.values():
             j[0] = j[1] = 0.0
         self.pending = {}
+        self.torque = {}  # --motor: the torque each joint_effort joint holds, till the next command
 
     def on_cmd(self, name, e, topic, m):
         self.world.cmd_received[topic] = self.world.cmd_received.get(topic, 0) + 1
@@ -194,17 +201,39 @@ class Instance:
                         self.joints[j][1] = 0.0
                     elif k == "joint_velocity":
                         self.joints[j][1] = values[i]
+                    elif getattr(self.world.args, "motor", None):
+                        self.torque[j] = values[i]  # held: a motor driver keeps the last current it was given
                     else:
                         self.joints[j][1] += values[i] * dt  # unit inertia
         self.pending = {}
+        if getattr(self.world.args, "motor", None):
+            self.motors(dt)
+
+    def motors(self, dt):
+        inertia, damping, friction, limit = self.world.args.motor
+        for j, tau in self.torque.items():
+            w = self.joints[j][1]
+            drive = max(-limit, min(limit, tau)) - damping * w
+            if abs(w) < 1e-9:
+                if abs(drive) <= friction:  # at rest, and static friction holds it
+                    self.joints[j][1] = 0.0
+                    continue
+                net = drive - math.copysign(friction, drive)
+            else:
+                net = drive - math.copysign(friction, w)
+            w_next = w + net / inertia * dt
+            # Crossing zero within a step: it stops there, and the next step starts it from rest
+            self.joints[j][1] = 0.0 if abs(w) >= 1e-9 and w_next * w < 0 else w_next
 
     def step(self, dt):
         self.apply_commands(dt)
         dd = getattr(self.world.args, "diff_drive", None)
         if dd:  # --diff-drive: the wheels move the base, left fl / rl, right fr / rr (a joint missing counts as 0)
             radius, track = dd
-            left = (self.joints.get("fl", [0, 0])[1] + self.joints.get("rl", [0, 0])[1]) / 2
-            right = (self.joints.get("fr", [0, 0])[1] + self.joints.get("rr", [0, 0])[1]) / 2
+            def side(names):  # the mean speed of the wheels of one side the robot has (none: 0)
+                ws = [self.joints[n][1] for n in names if n in self.joints]
+                return sum(ws) / len(ws) if ws else 0.0
+            left, right = side(("fl", "rl", "left")), side(("fr", "rr", "right"))
             self.v, self.w = radius * (left + right) / 2, radius * (right - left) / track
         self.yaw += self.w * dt
         self.x += self.v * math.cos(self.yaw) * dt
@@ -256,8 +285,13 @@ class Instance:
         if k == "joint_state":
             m = self.header(msg_class("sensor_msgs/msg/JointState")(), stamp, frame)
             m.name = list(e["joints"])
-            m.position = [self.joints[j][0] for j in e["joints"]]
-            m.velocity = [self.joints[j][1] for j in e["joints"]]
+            cpr = getattr(self.world.args, "encoder_cpr", None)
+            if cpr:  # an encoder: whole counts, no velocity
+                step = 2 * math.pi / cpr
+                m.position = [math.floor(self.joints[j][0] / step) * step for j in e["joints"]]
+            else:
+                m.position = [self.joints[j][0] for j in e["joints"]]
+                m.velocity = [self.joints[j][1] for j in e["joints"]]
             return m
         if k == "odometry":
             return self.odometry(stamp, "odom", frame)
@@ -731,10 +765,22 @@ def main(argv=None):
                    help="lockstep: how long a step waits on a short link or command topic before it steps on (default 2)")
     p.add_argument("--duration", type=float, metavar="S", help="exit after S wall seconds")
     p.add_argument("--diff-drive", type=lambda v: tuple(float(x) for x in v.split(",")), metavar="RADIUS,TRACK",
-                   help="the wheels' speeds move the base (fl, rl left; fr, rr right), instead of base_twist")
+                   help="the wheels' speeds move the base (fl, rl or left; fr, rr or right), instead of base_twist")
+    def four_numbers(v):
+        parts = v.split(",")
+        if len(parts) != 4:
+            raise argparse.ArgumentTypeError("four numbers, separated by commas")
+        return tuple(float(x) for x in parts)
+    p.add_argument("--motor", type=four_numbers, metavar="J,B,FC,TMAX",
+                   help="joint_effort joints are motors: inertia, viscous damping, Coulomb friction, torque limit")
+    p.add_argument("--encoder-cpr", type=int, metavar="N", help="joint_state gives encoder counts (N per turn), no velocity")
     args = p.parse_args(argv)
     if args.dt <= 0 or args.rtf <= 0:
         p.error("--dt and --rtf must be positive")
+    if args.motor and (args.motor[0] <= 0 or min(args.motor[1:]) < 0):
+        p.error("--motor: the inertia must be positive, damping, friction and the torque limit not negative")
+    if args.encoder_cpr is not None and args.encoder_cpr <= 0:
+        p.error("--encoder-cpr must be positive")
 
     robots, used = [], set()
     for k, spec in enumerate(args.robot, 1):
