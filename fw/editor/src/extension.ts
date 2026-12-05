@@ -56,6 +56,9 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     vscode.commands.registerCommand("fw.library.openItem", (item?: LibraryEntry) => {
       if (item) return library.openItem(item);
     }),
+    vscode.commands.registerCommand("fw.library.copyToProject", (node?: LibraryNode) => {
+      if (node?.nodeKind === "asset") return library.copyToProject(node.asset);
+    }),
     vscode.commands.registerCommand("fw.library.openAsset", (asset?: AssetEntry) => {
       if (asset) return library.openAsset(asset);
     }),

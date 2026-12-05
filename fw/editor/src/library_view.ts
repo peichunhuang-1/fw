@@ -1,6 +1,7 @@
 // Native VS Code TreeView ("fw Library", view id `fw.library`) in the Explorer sidebar (block editor plan Q4, 2a.2, D3).
 // Lists project Blocks, Types, Parameters, and Hardware by merging `fw spec list` with `fw manifest`, each group with an inline `+`;
 // then the project's Sub-graphs and Trees, and the Installed Packages `fw packages --json` finds (UX plan §2.4, §4.4).
+import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { LibraryGroupId } from "../shared/spec_protocol";
@@ -342,6 +343,31 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
     if (asset.kind === "tree") await vscode.commands.executeCommand("vscode.openWith", uri, "fw.tree");
     else if (!asset.readOnly) await vscode.commands.executeCommand("vscode.openWith", uri, "fw.graph");
     else await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri), { preview: true });
+  }
+
+  // An installed sub-graph or tree, copied into the project (graphs/subgraphs/ or graphs/trees/) to be changed there,
+  // and opened in its editor. Placing the copy means writing its path, not pkg://: the two are different files.
+  async copyToProject(asset: AssetEntry, root?: string): Promise<void> {
+    const project = root ?? discoverProjectRoots((vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath))[0]?.root;
+    if (!project) {
+      void vscode.window.showWarningMessage("Open a ROS package folder (package.xml) to copy it into.");
+      return;
+    }
+    const dir = path.join(project, "graphs", asset.kind === "subgraph" ? "subgraphs" : "trees");
+    const target = path.join(dir, path.basename(asset.file));
+    if (fs.existsSync(target)) {
+      void vscode.window.showWarningMessage(`${path.relative(project, target)} is there already: rename or remove it first.`);
+      return;
+    }
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.copyFileSync(asset.file, target, fs.constants.COPYFILE_EXCL);
+    } catch (e) {
+      void vscode.window.showErrorMessage(`Cannot copy ${asset.ref}: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    this.refresh();
+    await this.openAsset({ ...asset, file: target, ref: path.relative(path.join(project, "graphs"), target).split(path.sep).join("/"), package: readPackageName(project), readOnly: false });
   }
 
   async openSource(item: LibraryEntry): Promise<void> {

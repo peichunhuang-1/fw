@@ -189,6 +189,11 @@
         "category": "fw"
       },
       {
+        "command": "fw.library.copyToProject",
+        "title": "Copy to Project",
+        "category": "fw"
+      },
+      {
         "command": "fw.library.openSource",
         "title": "Open source",
         "category": "fw",
@@ -228,6 +233,10 @@
           "command": "fw.showTypeDoc",
           "when": "view == fw.library && viewItem == fw.library.item.types",
           "group": "inline"
+        },
+        {
+          "command": "fw.library.copyToProject",
+          "when": "view == fw.library && viewItem =~ /^fw\\.library\\.asset\\..*\\.installed$/"
         }
       ],
       "editor/title": [
@@ -378,6 +387,10 @@
         },
         {
           "command": "fw.exposePort",
+          "when": "false"
+        },
+        {
+          "command": "fw.library.copyToProject",
           "when": "false"
         }
       ]
