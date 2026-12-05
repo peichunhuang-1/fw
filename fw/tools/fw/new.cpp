@@ -68,6 +68,11 @@ const char* kExampleGraph =  // tools/templates/new/example.graph.yaml.in
 const char* kExampleJobGraph =  // tools/templates/new/example_job.graph.yaml.in
 #include "fw_new_example_job_graph_yaml.inc"
     ;
+
+// The project's README (UX plan §5.3): how to build, check and run it, on the robot safely, and after an fw upgrade
+const char* kReadme =  // tools/templates/new/README.md.in
+#include "fw_new_README_md.inc"
+    ;
 }  // namespace
 
 int new_project(int argc, char** argv) {
@@ -101,6 +106,7 @@ int new_project(int argc, char** argv) {
         return t;
     };
     const std::vector<std::pair<std::string, std::string>> files = {
+        {"README.md", subst(kReadme)},
         {"package.xml", subst(kPackageXml)},
         {"CMakeLists.txt", subst(kCMakeLists)},
         {".gitignore", kGitignore},

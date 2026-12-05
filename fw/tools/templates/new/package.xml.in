@@ -4,9 +4,12 @@
   <name>@NAME@</name>
   <version>0.0.1</version>
   <description>@NAME@: blocks and graphs for fw</description>
+  <!-- fw pack refuses this file while the maintainer or the license say TODO: they go into the .deb -->
   <maintainer email="you@example.com">TODO</maintainer>
   <license>TODO</license>
 
+  <!-- fw itself comes from /opt/fw (fw @VERSION@), sourced before building: it is not a dependency rosdep installs.
+       fw scaffold adds a depend below for each installed fw package whose types or blocks this project uses. -->
   <buildtool_depend>ament_cmake</buildtool_depend>
 
   <export>

@@ -26,6 +26,16 @@ for rel in ["package.xml", "CMakeLists.txt", ".gitignore", "graphs/example.graph
             "drivers/example_count/example_count.cpp", "algorithms/example/example_print.cpp", "types/.gitkeep", "graphs/trees/.gitkeep"]:
     assert (root / rel).exists(), rel
 
+# The project's README: its name and this fw version, how to check, run in the world, and rebuild after an upgrade
+readme = (root / "README.md").read_text()
+assert readme.startswith("# demo\n") and f"fw {version}" in readme, readme[:200]
+for needed in ["fw doctor", "colcon build", "fw check graphs/example.graph.yaml", "--target sim", "estop", "WATCHDOG",
+               "rm -rf build install log", "fw skill --update", "fw pack"]:
+    assert needed in readme, needed
+package_xml = (root / "package.xml").read_text()
+assert "fw pack refuses this file while the maintainer or the license say TODO" in package_xml, package_xml
+assert f"fw {version}" in package_xml, package_xml
+
 ignored = (root / ".gitignore").read_text().splitlines()
 for entry in ["build/", "install/", "log/", ".fw/", "graphs/*.launch.py", "graphs/__pycache__/"]:
     assert entry in ignored, entry

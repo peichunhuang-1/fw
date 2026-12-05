@@ -1,0 +1,95 @@
+# @NAME@
+
+Blocks and graphs for fw @VERSION@ on ROS 2 humble. `fw new` wrote this file; change it as the
+project grows.
+
+## What you need
+
+- ROS 2 humble and fw @VERSION@, both sourced in every shell that builds or runs this project:
+
+  ```bash
+  source /opt/ros/humble/setup.bash
+  source /opt/fw/setup.bash
+  ```
+
+  The development container (`.devcontainer/`, opened with VS Code's **Reopen in Container**) has both, at this fw
+  version, with the graph editor.
+- `fw doctor` says what is missing, and how to get it: run it first on a new machine.
+
+## Build
+
+From this folder, in a clean shell with the two scripts above sourced:
+
+```bash
+colcon build
+source install/setup.bash
+```
+
+Each new shell sources `install/setup.bash` again (after the two above). A block that is not built is not in
+`fw manifest`, and `fw check` says so.
+
+## Check and run
+
+```bash
+fw check graphs/example.graph.yaml        # what is wrong with the graph, before anything runs
+fw launch graphs/example.graph.yaml       # runs until Ctrl-C
+fw packages                               # the fw packages this project can use, and where each comes from
+fw docs list --types                      # the types they offer; fw docs show <type> for one
+```
+
+The documentation of this fw version is in `fw docs --path` (`README.md` there, and `en/` for English).
+
+### In the simulated world
+
+A graph that names a robot (`robots:`) runs in the robot's world with `--target sim`: no hardware is opened, and
+blocks marked `targets: [real]` are left out.
+
+```bash
+fw check graphs/<graph>.graph.yaml --target sim
+fw launch graphs/<graph>.graph.yaml --target sim
+```
+
+### On the robot
+
+Before the first run on real hardware, and after every change to what drives it:
+
+1. The robot's `robot.yaml` is the one for this robot: its hardware entries, limits and units match the machine.
+   `fw check --target real` passes with no warnings you have not read.
+2. Every actuator has an emergency-stop input (`estop`) wired to something that can stop it, and a `WATCHDOG` on each
+   command port, so a block that stops sending stops the motor.
+3. The motors can be cut off by hand (power switch or hardware e-stop) by someone watching the robot, and the robot
+   is lifted or has room to move.
+4. Run it in the simulated world first; then on the robot at low limits.
+
+## After upgrading fw
+
+A new fw version can change the ABI the built blocks need: a package built against another fw is refused when it is
+loaded, and `fw packages` marks it `mismatch`. After `apt-get install` of a new fw:
+
+```bash
+rm -rf build install log
+colcon build
+fw check graphs/example.graph.yaml
+```
+
+and `fw skill --update` renews `.claude/skills/fw/SKILL.md` for the new version. See `concepts/versioning.md` in
+`fw docs --path` for what changes the ABI.
+
+## Packaging
+
+`fw pack` makes a `.deb` of this project that `apt-get install` puts under `/opt/ros/humble`. It refuses a
+`package.xml` whose maintainer or license still say `TODO`: fill them in first.
+
+```bash
+fw pack -o dist --verify
+```
+
+## Layout
+
+| Folder | What goes there |
+|---|---|
+| `algorithms/`, `drivers/`, `devices/` | blocks, one folder each (`fw scaffold` or the editor's **New block…** writes them) |
+| `types/`, `params/` | message types and parameter structures |
+| `graphs/` | `*.graph.yaml`, sub-graphs (`graphs/subgraphs/*.subgraph.yaml`) and trees (`graphs/trees/*.tree.yaml`) |
+| `config/` | the parameter files graphs read by `config://` |
+| `bags/`, `data/` | recordings and data files |

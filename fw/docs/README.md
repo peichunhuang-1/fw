@@ -74,6 +74,7 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 | [內建 block](concepts/builtin-blocks.md) | `fw/Merge` 等內建的 block |  |
 | [健康狀態與錯誤處置](concepts/health.md) | ok / degraded / error 的來源、`input_timeout`、`/diagnostics`、`on_error`、停止的順序 | [狀態的來源](concepts/health.md#狀態的來源)、[input_timeout](concepts/health.md#input_timeout)、[對外發布：/diagnostics](concepts/health.md#對外發布diagnostics)、[on_error](concepts/health.md#on_error進入-error-之後)、[停止](concepts/health.md#停止) |
 | [編輯器、統計與 fw_agent](concepts/tools-agent.md) | 工具依據的 manifest、畫布與執行中的圖、統計的內容、`fw_agent` 的角色、擴充功能的設定 | [manifest](concepts/tools-agent.md#manifest工具看到的-block)、[圖檔與畫布](concepts/tools-agent.md#圖檔與畫布)、[執行時的統計](concepts/tools-agent.md#執行時的統計)、[fw_agent](concepts/tools-agent.md#fw_agent)、[擴充功能的設定](concepts/tools-agent.md#擴充功能的設定) |
+| [版本與 ABI](concepts/versioning.md) | fw 版本與 ABI 標記、載入時的檢查、`fw packages` 的狀態、`.deb` 的版本綁定、升級 fw 之後的重建 | [載入時的檢查](concepts/versioning.md#載入時的檢查)、[什麼變更會提升 ABI](concepts/versioning.md#什麼變更會提升-abi)、[.deb 套件的相依](concepts/versioning.md#deb-套件的相依)、[升級 fw 之後](concepts/versioning.md#升級-fw-之後) |
 
 ## 參考
 
@@ -104,6 +105,7 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 | 驅動馬達、手臂等實體 | [範例第 12 步](example/12-control-loop.md)、[Device 與致動者](concepts/device.md) |
 | 在模擬器裡跑同一張圖 | [範例第 11 步](example/11-sim.md)、[模擬](concepts/sim.md)、[模擬器協定](reference/sim-protocol.md) |
 | 固定頻率、依序執行的控制迴圈 | [範例第 12 步](example/12-control-loop.md)、[控制迴圈：group](concepts/control-loop.md) |
+| 升級 fw 之後重新建置專案 | [版本與 ABI](concepts/versioning.md#升級-fw-之後) |
 | 執行耗時的運算而不阻塞其他 block | [長時間運算：鎖外計算](concepts/resources.md#長時間運算鎖外計算)、[Context 與平行運算](concepts/algorithm-function.md#context-與平行運算) |
 | 與既有的 ROS 節點通訊 | [範例第 5 步](example/05-ros.md)、[行程框與 ROS 邊界](concepts/boxes-ros.md) |
 | 把 block 分到不同的行程 | [分框](concepts/boxes-ros.md#分框) |

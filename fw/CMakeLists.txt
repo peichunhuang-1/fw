@@ -210,7 +210,7 @@ endfunction()
 fw_embed(${CMAKE_CURRENT_SOURCE_DIR}/tools/templates/claude_skill.md fw_claude_skill)
 # fw new's project (tools/templates/new/<file>.in: @NAME@, @VERSION@ and @ROBOTS@ are filled in where fw new says)
 foreach(t package.xml CMakeLists.txt gitignore Dockerfile devcontainer.json example_count.cpp example_pulse.cpp
-          example_print.cpp example.graph.yaml example_job.graph.yaml)
+          example_print.cpp example.graph.yaml example_job.graph.yaml README.md)
   string(REPLACE "." "_" n "fw_new_${t}")
   fw_embed(${CMAKE_CURRENT_SOURCE_DIR}/tools/templates/new/${t}.in ${n})
 endforeach()
