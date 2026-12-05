@@ -82,6 +82,7 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     vscode.commands.registerCommand("fw.editBlock", (context: { node: string }) => activeSession()?.editNode(context.node)),
     // The selected blocks when the one right-clicked is among them, else that one (§4.3 groups)
     vscode.commands.registerCommand("fw.newGroup", (context: { nodes: string[] }) => activeSession()?.newGroup(context.nodes)),
+    vscode.commands.registerCommand("fw.extractSubgraph", (context: { nodes: string[] }) => activeSession()?.extractSubgraph(context.nodes)),
     vscode.commands.registerCommand("fw.exportLaunch", () => activeSession()?.exportLaunch()),
     // The Real | Sim switch in the graph tab's title bar (plan isaac-sim D9)
     vscode.commands.registerCommand("fw.targetSim", () => activeSession()?.chooseTarget("sim")),

@@ -123,6 +123,11 @@
         "category": "fw"
       },
       {
+        "command": "fw.extractSubgraph",
+        "title": "Extract to Subgraph…",
+        "category": "fw"
+      },
+      {
         "command": "fw.exportLaunch",
         "title": "Export the launch file",
         "category": "fw"
@@ -242,6 +247,10 @@
         {
           "command": "fw.newGroup",
           "when": "webviewId == 'fw.graph' && webviewSection == 'block'"
+        },
+        {
+          "command": "fw.extractSubgraph",
+          "when": "webviewId == 'fw.graph' && webviewSection == 'block'"
         }
       ],
       "commandPalette": [
@@ -291,6 +300,10 @@
         },
         {
           "command": "fw.newGroup",
+          "when": "false"
+        },
+        {
+          "command": "fw.extractSubgraph",
           "when": "false"
         },
         {

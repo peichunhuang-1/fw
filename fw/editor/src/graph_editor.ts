@@ -31,6 +31,7 @@ import type { Routes } from "./layout";
 import type { Positions } from "../shared/protocol";
 import { amentPrefixes, FILE_RESOURCE, manifestStamp, rosNeeds, runManifest } from "./manifest";
 import { graphSubgraphs, listSubgraphRefs, subgraphInstanceName, subgraphPaletteItems } from "./subgraph_files";
+import { extractSubgraph } from "./subgraph_extract";
 import type { SubgraphInfo } from "../shared/subgraph_info";
 import type { RosBinding } from "./manifest";
 import type { LiveSample, TapRefused, TapSwitch } from "../shared/live_stats";
@@ -773,6 +774,47 @@ export class GraphSession extends CanvasSession<ToWebview> {
     await this.edit((text) => addGroup(text, name, ordered, {
       period, jitterWarn: jitter === "" ? null : jitter, rtPriority: rt === "" ? null : Number(rt), cpu: cpu === "" ? null : Number(cpu),
     }));
+  }
+
+  // Extract to Subgraph… (UX plan §2.4): the chosen blocks of one box go into graphs/subgraphs/<name>.subgraph.yaml,
+  // and the graph places it once in their stead, every crossing connection through a port (subgraph_extract.ts)
+  async extractSubgraph(nodes: string[]) {
+    const graph = this.lastGraph;
+    if (!graph) return;
+    const blocks = graph.blocks.filter((b) => nodes.includes(b.id)).map((b) => b.id);  // in the file's order
+    if (blocks.length === 0) return this.post({ type: "editResult", error: "Extract to Subgraph: choose blocks, not resources or URIs" });
+    const dir = path.join(projectRoot(this.doc.uri.fsPath), "graphs", "subgraphs");
+    const fileOf = (name: string) => path.join(dir, `${name}.subgraph.yaml`);
+    const nameProblem = (v: string) => (!/^[a-z_][a-z0-9_]*$/.test(v) ? "lower-case letters, digits and _"
+      : fs.existsSync(fileOf(v)) ? `graphs/subgraphs/${v}.subgraph.yaml is there already` : null);
+    const name = (await this.ask("The sub-graph's name (its file: graphs/subgraphs/<name>.subgraph.yaml)", "drive_loop",
+      (v) => nameProblem(v.trim()), blocks.length === 1 ? blocks[0] : undefined))?.trim();
+    if (!name || nameProblem(name)) return;
+    const description = (await this.ask("What it does, in a line (empty: none)", "the wheels' speed loop", () => null))?.trim();
+    if (description === undefined) return;
+    const ref = `subgraphs/${name}.subgraph.yaml`;
+    const taken = declaredNames(this.doc.getText());
+    for (const b of blocks) taken.delete(b);
+    const instance = subgraphInstanceName(ref, taken);
+    const roleOf = (block: string, port: string) => {
+      const b = graph.blocks.find((x) => x.id === block);
+      return [...(b?.inputs ?? []), ...(b?.outputs ?? [])].find((p) => p.name === port)?.role ?? null;
+    };
+    const out = extractSubgraph(this.doc.getText(), blocks, instance, ref, roleOf, description);
+    if ("error" in out) return this.post({ type: "editResult", error: `Extract to Subgraph: ${out.error}` });
+    const file = fileOf(name);
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(file, out.subgraph, { flag: "wx" });
+    } catch (e) {
+      return this.post({ type: "editResult", error: `Extract to Subgraph: cannot write ${file}: ${e instanceof Error ? e.message : String(e)}` });
+    }
+    if (!(await this.edit(() => ({ text: out.graph })))) {
+      fs.rmSync(file, { force: true });  // the graph did not change: nothing refers to the file
+      return;
+    }
+    this.post(this.paletteMessage());
+    this.reparse();
   }
 
   // Dragged into a group, or out of theirs (group null). Joining is checked as the whole group would be.

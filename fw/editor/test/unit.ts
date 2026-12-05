@@ -14,6 +14,9 @@ import { bindProblem, hardwareFix, hardwareProblem, missingAdapter, modeNote, un
 import type { SimInfo } from "../src/check";
 import type { EditResult } from "../src/graph_edits";
 import { parseGraph, treePortsOf } from "../src/graph_model";
+import { extractSubgraph } from "../src/subgraph_extract";
+import { parse as parseYaml } from "yaml";
+import type { PortRole } from "../shared/protocol";
 import { blockSubgraphs, graphSubgraphs, listSubgraphRefs, readSubgraphInfo, resolveSubgraphRef, subgraphInstanceName, subgraphPaletteItems } from "../src/subgraph_files";
 import type { TreeInfo } from "../shared/tree_info";
 import { graphsFolders, readBtReport, reportLines } from "../src/bt_report";
@@ -2638,4 +2641,91 @@ test("the palette lists the project's sub-graphs and installed ones; drops name 
   const placed = addBlock("boxes:\n  main:\n    blocks:\n      a: { algorithm: Plan }\n", "main", "drive_loop", "subgraph", "pkg://p/drive_loop.subgraph.yaml");
   assert.ok(!("error" in placed));
   assert.match(placed.text, /drive_loop: \{ subgraph: pkg:\/\/p\/drive_loop\.subgraph\.yaml \}/);
+});
+
+test("Extract to Subgraph moves blocks of one box into a file and routes every crossing connection through a port", () => {
+  const text = [
+    "version: 1",
+    "boxes:",
+    "  main:",
+    "    resources:",
+    "      grid: { type: a/M }",
+    "    blocks:",
+    "      src: { driver: cam }",
+    "      plan: { algorithm: Plan, threads: 2 }",
+    "      act: { algorithm: fw/Not }",
+    "      sink: { algorithm: fw/Not }",
+    "      prov: { algorithm: Plan }",
+    "      other: { algorithm: Plan, hardware: { max: m } }",
+    "groups:",
+    "  loop: { period: 2ms, blocks: [plan, act] }",
+    "edges:",
+    "  - src.out -> plan.g",
+    "  - config://plan.yaml -> plan.params",
+    "  - grid -> plan.m",
+    "  - plan.o -> act.a",
+    "  - act.out -> [sink.a, prov.g]",
+    "  - plan.c -> prov.s",
+    "  - prov.c -> plan.s",
+    "",
+  ].join("\n");
+  const roles: Record<string, PortRole> = { "plan.m": "resource", "plan.c": "call", "plan.s": "serve", "prov.s": "serve", "prov.c": "call" };
+  const roleOf = (b: string, p: string) => roles[`${b}.${p}`] ?? (["out", "o"].includes(p) ? "output" : "input");
+  const r = extractSubgraph(text, ["plan", "act"], "planner", "subgraphs/planner.subgraph.yaml", roleOf, "plans and acts");
+  assert.ok(!("error" in r), "error" in r ? r.error : "");
+  assert.deepEqual(r.ports, {
+    inputs: { g: ["plan.g"], params: ["plan.params"] },
+    outputs: { out: "act.out" },
+    resources: { grid: ["plan.m"] },
+    calls: { c: "plan.c" },
+    serves: { s: "plan.s" },
+  });
+  // The file: the blocks as written, the edge among them, the group, the ports
+  const sub = parseYaml(r.subgraph) as Record<string, unknown>;
+  assert.deepEqual(sub, {
+    version: 1,
+    description: "plans and acts",
+    blocks: { plan: { algorithm: "Plan", threads: 2 }, act: { algorithm: "fw/Not" } },
+    groups: { loop: { period: "2ms", blocks: ["plan", "act"] } },
+    edges: ["plan.o -> act.a"],
+    ports: {
+      inputs: { g: { to: "plan.g" }, params: { to: "plan.params" } },
+      outputs: { out: { from: "act.out" } },
+      resources: { grid: { to: "plan.m" } },
+      calls: { c: { from: "plan.c" } },
+      serves: { s: { to: "plan.s" } },
+    },
+  });
+  assert.match(r.subgraph, /^ {2}plan: \{ algorithm: Plan, threads: 2 \}$/m);
+  // The graph: the instance in their place, every crossing edge to its port; the rest as it was
+  const g = parseYaml(r.graph) as { boxes: { main: { blocks: Record<string, unknown> } }; edges: string[]; groups?: unknown };
+  assert.deepEqual(Object.keys(g.boxes.main.blocks), ["src", "sink", "prov", "other", "planner"]);
+  assert.deepEqual(g.boxes.main.blocks.planner, { subgraph: "subgraphs/planner.subgraph.yaml" });
+  assert.equal(g.groups === undefined || Object.keys(g.groups as object).length === 0, true);
+  assert.deepEqual([...g.edges].sort(), [
+    "config://plan.yaml -> planner.params", "grid -> planner.grid", "planner.c -> prov.s", "planner.out -> prov.g",
+    "planner.out -> sink.a", "prov.c -> planner.s", "src.out -> planner.g",
+  ]);
+  assert.match(r.graph, /^ {6}grid: \{ type: a\/M \}$/m);  // the resource stays in the box
+  // What it refuses
+  const err = (names: string[], inst = "x") => {
+    const e = extractSubgraph(text, names, inst, "s.subgraph.yaml", roleOf);
+    return "error" in e ? e.error : "";
+  };
+  assert.match(err(["plan"]), /group 'loop' has blocks inside and outside/);
+  assert.match(err(["other"]), /has hardware/);
+  assert.match(err(["nope"]), /not a block/);
+  assert.match(err(["grid"]), /not a block/);
+  assert.match(err(["sink"], "Bad"), /cannot be an instance's name/);
+  assert.match(err(["sink"], "src"), /already in this graph/);
+  assert.match(err([]), /choose the blocks/);
+  const twoBoxes = "boxes:\n  a:\n    blocks:\n      x: { algorithm: fw/Not }\n  b:\n    blocks:\n      y: { algorithm: fw/Not }\n";
+  const e2 = extractSubgraph(twoBoxes, ["x", "y"], "s", "s.subgraph.yaml", roleOf);
+  assert.match("error" in e2 ? e2.error : "", /different boxes/);
+  // The same name for two crossing ports: block_port for the second
+  const clash = "boxes:\n  m:\n    blocks:\n      a: { algorithm: fw/Not }\n      b: { algorithm: fw/Not }\n      s: { driver: cam }\n" +
+    "edges:\n  - s.out -> a.x\n  - s.out -> b.x\n";
+  const c = extractSubgraph(clash, ["a", "b"], "pair", "pair.subgraph.yaml", roleOf);
+  assert.ok(!("error" in c));
+  assert.deepEqual(c.ports.inputs, { x: ["a.x"], b_x: ["b.x"] });
 });
