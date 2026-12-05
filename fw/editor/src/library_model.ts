@@ -320,3 +320,12 @@ export function packageTooltip(pkg: InstalledPackage): string {
   for (const sh of pkg.shadowed) lines.push(`hides ${sh.version ?? "?"} in ${sh.prefix} (ABI: ${sh.abiStatus})`);
   return lines.join("\n");
 }
+
+const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+// fw: Export Package (.deb): the shell line, the project's environment first when it has been built, then fw pack with
+// its own checks (--verify); the .deb lands in <project>/dist/
+export function packCommand(root: string, setup: string | null, setupExists: boolean): string {
+  const pack = `fw pack --root ${shellQuote(root)} -o ${shellQuote(path.join(root, "dist"))} --verify`;
+  return setup && setupExists ? `source ${shellQuote(setup)} && ${pack}` : pack;
+}

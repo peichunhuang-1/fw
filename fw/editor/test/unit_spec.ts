@@ -80,6 +80,7 @@ import {
   installedAssets,
   otherPackages,
   packageTooltip,
+  packCommand,
   projectAssets,
   readInstalledPackages,
 } from "../src/library_model";
@@ -1153,4 +1154,11 @@ test("manifestStamp also sees packages installed in other prefixes; amentPrefixe
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("Export Package runs fw pack for the project, in its environment once it has been built", () => {
+  assert.equal(packCommand("/ws/src/ekf_nav", "/ws/install/setup.bash", true),
+    "source '/ws/install/setup.bash' && fw pack --root '/ws/src/ekf_nav' -o '/ws/src/ekf_nav/dist' --verify");
+  assert.equal(packCommand("/ws/it's", "/ws/install/setup.bash", false), "fw pack --root '/ws/it'\\''s' -o '/ws/it'\\''s/dist' --verify");
+  assert.equal(packCommand("/p", null, false), "fw pack --root '/p' -o '/p/dist' --verify");
 });

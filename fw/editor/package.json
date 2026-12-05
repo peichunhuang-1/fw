@@ -128,6 +128,11 @@
         "category": "fw"
       },
       {
+        "command": "fw.exportPackage",
+        "title": "Export Package (.deb)",
+        "category": "fw"
+      },
+      {
         "command": "fw.exportLaunch",
         "title": "Export the launch file",
         "category": "fw"
@@ -182,6 +187,11 @@
           "command": "fw.library.refresh",
           "when": "view == fw.library",
           "group": "navigation"
+        },
+        {
+          "command": "fw.exportPackage",
+          "when": "view == fw.library",
+          "group": "1_fw"
         }
       ],
       "view/item/context": [
