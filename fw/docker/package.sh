@@ -13,6 +13,7 @@ if [ -d /cache ]; then W=/cache/w B_MSGS=/cache/b_msgs B_FW=/cache/b; else W=/w 
 rm -rf "$W" "$STAGE" && mkdir -p "$W" "$STAGE"
 tar -C /src --format=posix --exclude=./build --exclude=./build-tsan --exclude=./build-base \
     --exclude=./editor --exclude=./viewer --exclude=./docs/tours --exclude=./examples/ekf_nav \
+    --exclude=./examples/orb_slam3_fw --exclude=./examples/diffbot_fw \
     -cf - . | tar -C "$W" -xf -
 
 # fw_msgs (the cross-box envelope and EOS state), into the same prefix

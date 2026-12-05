@@ -1,0 +1,6 @@
+[submodule "fw/examples/orb_slam3_fw"]
+	path = fw/examples/orb_slam3_fw
+	url = ../orb_slam3_fw.git
+[submodule "fw/examples/diffbot_fw"]
+	path = fw/examples/diffbot_fw
+	url = ../diffbot_fw.git
