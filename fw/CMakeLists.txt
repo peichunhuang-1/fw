@@ -361,6 +361,10 @@ if(BUILD_TESTING)
   # machine's). bench_calibrate checks the instruments of bench/bench_common.hpp on this machine first.
   add_executable(bench_calibrate bench/bench_calibrate.cpp)
   target_link_libraries(bench_calibrate PRIVATE Threads::Threads)
+  add_executable(bench_group_rt bench/bench_group_rt.cpp)  # Suite 1A: control-loop groups and their priorities
+  target_link_libraries(bench_group_rt PRIVATE fw_core)
+  add_executable(bench_intrabox bench/bench_intrabox.cpp)  # Suite 1B: connections inside one box
+  target_link_libraries(bench_intrabox PRIVATE fw_core)
   add_executable(test_register tests/test_register.cpp)
   target_link_libraries(test_register PRIVATE fw_core)
   add_test(NAME register COMMAND test_register)
@@ -722,6 +726,10 @@ if(BUILD_TESTING)
     find_package(fw_msgs QUIET)
     find_package(geometry_msgs QUIET)
     if(fw_msgs_FOUND AND geometry_msgs_FOUND)
+      # Suite 1C (plan 2026-12-03 benchmark): boxes in processes of their own, shm vs ros vs plain rclcpp; not a ctest
+      add_executable(bench_crossbox bench/bench_crossbox.cpp)
+      target_include_directories(bench_crossbox PRIVATE ${sensor_msgs_INCLUDE_DIRS})
+      fw_link_unique(bench_crossbox PRIVATE fw_ros ${sensor_msgs_LIBRARIES})
       add_executable(test_ros_boxes tests/test_ros_boxes.cpp)
       target_include_directories(test_ros_boxes PRIVATE ${FW_TEST_MSG_INCLUDES} ${fw_msgs_INCLUDE_DIRS}
                                  ${geometry_msgs_INCLUDE_DIRS})
