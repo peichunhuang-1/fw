@@ -129,7 +129,7 @@ int main(int argc, char** argv) {
         fb::BurstMonitor::Options o;
         o.window = std::chrono::milliseconds(5);
         fb::BurstMonitor mon(o);
-        std::atomic<bool> go{false}, done{false};
+        std::atomic<bool> go{false}, done{false}, release{false};
         std::int64_t burned_at = 0;
         std::thread t([&] {
             fb::name_thread("fw:calib");
@@ -137,6 +137,9 @@ int main(int argc, char** argv) {
             burned_at = fb::mono_ns();
             fb::burn_cpu(5'000'000);
             done = true;
+            // Stays until the monitor has stopped: the CPU of a thread that has ended is no longer sampled, so its
+            // last window would be lost
+            while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         });
         mon.start();
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
@@ -145,6 +148,7 @@ int main(int argc, char** argv) {
         while (!done) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         mon.stop();
+        release = true;
         t.join();
         std::int64_t found = 0, first = 0;
         for (const auto& e : mon.events())

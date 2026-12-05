@@ -13,7 +13,8 @@
 //
 // Every second: RSS, PSS, Private_Dirty (Linux /proc), the heap in use (glibc mallinfo2: uordblks + hblkhd) and what
 // the allocator holds from the OS (arena + hblkhd), fds, threads and /dev/shm/fw.*. After a warm-up (the first 10% of
-// the run, at least 60 s; 10 s in the self-check), each series is reduced to its lowest value per 10 s (the floor
+// the run, at least 60 s; 10 s in the self-check), each series is reduced to its lowest value per 10 s (3 s in the
+// self-check; the floor
 // under the frames that happen to be in flight, 6 MB each) and gets a least-squares slope in MB per hour and its R^2.
 // A leak is memory that keeps rising (slope above 10 MB/h with R^2 above 0.6, and more than 2 MB over the analysed
 // span, so that a short run does not report a fraction of a MB) in
@@ -25,10 +26,10 @@
 // would read that as a leak.
 //
 // What it can see depends on the run's length: frames in flight move the heap by 6 MB at a time, so a leak shows once
-// it outgrows that. The 45 s self-check sees about 1 GB/h; a few minutes, a few hundred MB/h; an hour, about 10 MB/h.
+// it outgrows that. In 45 s a clean run's slopes still wander by a few hundred MB/h; an hour, about 10 MB/h.
 //
 // Before the soak, a self-check (plan §6.1) in a forked child process: 45 s of the same load with a leak injected (one
-// fresh 1 MB block kept every 100 frames, about 1 GB/h) must be reported a leak, and 45 s without must not. The report
+// fresh 1 MB block kept every 100 frames by each of the 4 holders, about 4 GB/h) must be reported a leak, and 45 s without must not. The report
 // says whether it passed (calibration_ok); --no-self-check skips it.
 //
 //   bench_memory_soak [--hours H | --minutes M] [--cycle S] [--inject-leak MB_PER_100_FRAMES] [--no-self-check]
@@ -267,8 +268,8 @@ Fit fit(const std::vector<Sample>& s, double warm_s, Get get) {
 }
 constexpr double kLeakMbPerH = 10, kLeakR2 = 0.6;
 constexpr double kLeakMinMb = 2;
-bool leaking(const Fit& f) {
-    return f.slope_per_h > kLeakMbPerH && f.r2 > kLeakR2 && f.slope_per_h * f.span_h > kLeakMinMb;
+bool leaking(const Fit& f, double min_mb = kLeakMinMb) {
+    return f.slope_per_h > kLeakMbPerH && f.r2 > kLeakR2 && f.slope_per_h * f.span_h > min_mb;
 }
 
 struct Run {
@@ -368,10 +369,13 @@ std::vector<Sample> floors(const std::vector<Sample>& in, double bucket_s) {
     return out;
 }
 
-Verdict judge(const Run& run, double warm_s) {
+// bucket_s: the floors' width; min_mb: the growth over the analysed span below which nothing is a leak. The soak uses
+// 10 s and 2 MB; the 45 s self-check 3 s (still 90 frames a bucket) and 5 MB, so that its line has a dozen points
+// rather than three, and a few MB of allocator settling is not read as a leak (the injected one adds about 10 MB)
+Verdict judge(const Run& run, double warm_s, double bucket_s = 10, double min_mb = kLeakMinMb) {
     Verdict v;
     Run r;
-    r.samples = floors(run.samples, 10);
+    r.samples = floors(run.samples, bucket_s);
     v.rss = fit(r.samples, warm_s, [](const Sample& s) { return s.rss_mb; });
     v.pss = fit(r.samples, warm_s, [](const Sample& s) { return s.pss_mb; });
     v.dirty = fit(r.samples, warm_s, [](const Sample& s) { return s.dirty_mb; });
@@ -391,8 +395,8 @@ Verdict judge(const Run& run, double warm_s) {
         v.threads_grew = r.samples.back().threads - first->threads;
         v.fds_grew = r.samples.back().fds - first->fds;
     }
-    if (v.heap.n) v.leak = leaking(v.heap) || leaking(v.outside);
-    else v.leak = v.pss.n ? leaking(v.pss) : leaking(v.rss);  // no mallinfo2 here: the process's memory decides
+    if (v.heap.n) v.leak = leaking(v.heap, min_mb) || leaking(v.outside, min_mb);
+    else v.leak = v.pss.n ? leaking(v.pss, min_mb) : leaking(v.rss, min_mb);  // no mallinfo2 here: the process's memory decides
     v.leak = v.leak || v.threads_grew > 0 || v.fds_grew > 0;
     return v;
 }
@@ -423,7 +427,13 @@ bool self_check_run(double mb_per_100, double seconds, bool& leak_seen) {
         close(fd[0]);
         leak_mb_per_100 = mb_per_100;
         const Run r = soak(seconds, 1e9, true);
-        const char c = !r.error.empty() ? 'E' : judge(r, 10).leak ? 'L' : 'N';
+        const Verdict v = judge(r, 10, 3, 5);
+        const char c = !r.error.empty() ? 'E' : v.leak ? 'L' : 'N';
+        std::printf("self-check run, %.1f MB leaked per 100 frames: heap %+.1f MB/h (R^2 %.2f), outside the heap %+.1f "
+                    "MB/h (R^2 %.2f): %s\n",
+                    mb_per_100, v.heap.slope_per_h, v.heap.r2, v.outside.slope_per_h, v.outside.r2,
+                    v.leak ? "leak" : "no leak");
+        std::fflush(stdout);
         (void)!write(fd[1], &c, 1);
         _exit(0);
     }

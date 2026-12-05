@@ -87,6 +87,7 @@ The finished project is in [`fw/examples/ekf_nav/`](../../examples/ekf_nav/).
 | [Development tools](reference/tools.md) | Quick reference for `fw scaffold` and fw editor |
 | [spec](reference/spec.md) | Blocks and types as JSON: `fw spec`, `fw scaffold --spec` |
 | [Debugging](reference/debugging.md) | Where to start, log files, gdb |
+| [Benchmarks](reference/benchmarks.md) | Running the benchmarks, comparing two runs, reading the real-time, memory, CPU and burst reports |
 | [Known limitations](reference/limits.md) | What is not possible yet |
 | [Simulator protocol](reference/sim-protocol.md) | The robot description, control messages and time shared with a simulator |
 
@@ -112,6 +113,7 @@ The finished project is in [`fw/examples/ekf_nav/`](../../examples/ekf_nav/).
 | Record, play back, replay from a recording | [Tutorial step 10](example/10-replay.md), [Recording, playback and replay](concepts/recording.md) |
 | Restart or stop a block automatically on error | [on_error](concepts/health.md#on_error-after-entering-error), [Priority and crash handling](concepts/boxes-ros.md#priority-and-crash-handling) |
 | Understand the statistics in the details panel | [Runtime statistics](concepts/tools-agent.md#runtime-statistics) |
+| Measure the framework's latency, memory and CPU cost | [Benchmarks](reference/benchmarks.md) |
 | A handler never runs; the build or check fails | [Debugging](reference/debugging.md), [Error messages](reference/errors.md) |
 | Look up a key of the graph file | [Graph file](reference/graph-file.md) |
 | Let Claude Code read this documentation | `fw docs --path`, [Commands](reference/commands.md) |

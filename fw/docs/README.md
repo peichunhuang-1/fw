@@ -87,6 +87,7 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 | [開發工具](reference/tools.md) | `fw scaffold` 與 fw editor 的操作對照表 |
 | [spec](reference/spec.md) | 以 JSON 描述 block 與型別：`fw spec`、`fw scaffold --spec` |
 | [除錯](reference/debugging.md) | 從哪裡著手、紀錄檔、gdb |
+| [基準測試](reference/benchmarks.md) | 執行基準測試、比較兩次結果、判讀即時性／記憶體／CPU 與 Burst 報告 |
 | [已知限制](reference/limits.md) | 目前做不到的事 |
 | [模擬器協定](reference/sim-protocol.md) | 與模擬器之間的機器人描述、控制訊息與時間 |
 
@@ -112,6 +113,7 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 | 錄製、回放、以錄製檔重播 | [範例第 10 步](example/10-replay.md)、[錄製、回放與重播](concepts/recording.md) |
 | block 出錯時自動重啟或停止 | [on_error](concepts/health.md#on_error進入-error-之後)、[優先權與崩潰處理](concepts/boxes-ros.md#優先權與崩潰處理) |
 | 解讀詳情面板的統計 | [執行時的統計](concepts/tools-agent.md#執行時的統計) |
+| 量測框架的延遲、記憶體與 CPU 成本 | [基準測試](reference/benchmarks.md) |
 | 處理函式未執行、建置或檢查失敗 | [除錯](reference/debugging.md)、[錯誤訊息](reference/errors.md) |
 | 讓 Claude Code 讀取本文件 | `fw docs --path`、[指令](reference/commands.md) |
 | 查圖檔某個鍵的意思 | [圖檔](reference/graph-file.md) |
