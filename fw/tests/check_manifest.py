@@ -27,6 +27,12 @@ m = json.loads(raw)
 check(m["fw_manifest"] == 2 and m["package"] == "fw_sample", "header")
 check(m["cmake"] == {"package": "fw_sample", "types_target": "fw_sample::types"}, "cmake: %s" % m.get("cmake"))
 check("subgraphs" in m and "trees" in m and "graphs" in m and "docs" in m, "manifest v2 asset keys")
+# A sub-graph's interface (UX Phase 2B): what a parent graph connects to, as the file writes it
+check(m["subgraphs"] == ["double_scale.subgraph.yaml"], "subgraphs: %s" % m["subgraphs"])
+check(m["subgraph_interfaces"] == [{"path": "double_scale.subgraph.yaml", "description": "two scale stages; the first sets the second's gain",
+                                    "blocks": {"first": "algorithm: scale", "second": "algorithm: scale"},
+                                    "ports": {"inputs": {"value": ["first.x", "second.x"]}, "outputs": {"scaled": ["second.y"]}}}],
+      "subgraph_interfaces: %s" % m.get("subgraph_interfaces"))
 check(m["abi"]["version"] == 12 and m["abi"]["arch"] in ("arm64", "amd64"), "abi")
 lib_name = os.path.basename(lib)
 check(m["libraries"] == [{"path": "lib/fw_sample/" + lib_name, "blocks": ["Arm", "Encoder", "Planner", "positive", "scale", "tally", "ticker"]}],

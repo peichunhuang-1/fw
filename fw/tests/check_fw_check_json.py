@@ -229,6 +229,15 @@ check(unconnected and unconnected[0].get("instance_path") == ["right"] and uncon
 plain_diag = [d for d in doc["diagnostics"] if d["blocks"] == ["a"]]
 check(all("instance_path" not in d for d in plain_diag), "a graph block's diagnostic has no instance: %s" % plain_diag)
 check(doc.get("targets_checked") == ["real"], "the targets checked: %s" % doc.get("targets_checked"))
+check(unconnected and "never runs its handler" in unconnected[0].get("cause", "") and unconnected[0].get("suggestion"),
+      "a coded diagnostic carries its cause and a fix: %s" % unconnected)
+# fw check --explain: the cause and fix after the messages, with the sub-graph instance
+open(graph, "w").write(placed)
+ex = subprocess.run([fw, "check", "--explain", graph], capture_output=True, text=True, timeout=60)
+check("[unconnected]" in ex.stderr and "in sub-graph instance right, block 'p' of subgraphs/pair.subgraph.yaml" in ex.stderr and
+      "fix: Connect it" in ex.stderr and "checked target(s): real" in ex.stderr, "fw check --explain: %s" % ex.stderr[-1500:])
+check(subprocess.run([fw, "check", "--json", "--explain", graph], capture_output=True, timeout=60).returncode != 0,
+      "--explain is not with --json")
 code, doc = run("--stdin", text=placed.replace("left.out -> a.a", "left.nope -> a.a"))
 port = [d for d in doc["diagnostics"] if d["code"] == "subgraph_port"]
 check(code == 1 and port and port[0]["line"] == 11 and "has no output 'nope'" in port[0]["message"],

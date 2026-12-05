@@ -43,7 +43,7 @@ fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] [--versio
 fw packages [--json]                            列出 AMENT_PREFIX_PATH 搜尋順序、已發現的 fw 套件、被遮蔽前綴與 ABI 狀態
 fw pack [--root <project>] [-o <out-dir>] [--prefix <dir>] [--version <ver>] [--no-build] [--allow-todo] [--verify]
                                                 將專案匯出成可 apt-get install 的 .deb（預設安裝於 /opt/ros/$ROS_DISTRO）
-fw check [--json [--stdin | --stdin-files]] [--profile dev|prod] [--target real|sim] <graph>
+fw check [--json [--stdin | --stdin-files] | --explain] [--profile dev|prod] [--target real|sim] <graph>
                                                 只檢查，不執行
 fw check --json [--stdin-files] --tree <tree.yaml>
                                                 只檢查一個樹檔
@@ -91,8 +91,8 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 
 給工具用的選項：
 - `fw check --json` 是編輯器讀的格式。`--stdin` 從 stdin 讀圖檔未存檔的內容；`--stdin-files` 讀 `{"graph": <內容>, "files": {"trees/nav.tree.yaml": <內容>}}`，連同未存檔的樹檔；`--tree` 只檢查一個樹檔與它的 SubTree。這時仍要給檔案的路徑，fw 用它找專案的根目錄。
-- 每筆診斷的 `code` 是穩定的診斷碼，`fw explain <code>` 說明成因、常見情境與最小修正範例（`fw explain --list` 列出全部）。圖放了子圖（`*.subgraph.yaml`）時，結果的 `subgraphs` 列出每個實例的名稱、所在 box、檔案與展平後的接腳；關於子圖內部 block 的診斷另有 `instance_path`（如 `["left_ctrl"]`）、`subgraph`、`subgraph_file` 與 `inner_name`，行號指向母圖中該實例那一行；子圖檔本身的錯誤以 `file` 標出該檔（相對 `graphs/`）。
-- `fw manifest --package` 由 CMake 的 `fw_add_blocks()` 在建置時呼叫，寫出套件的 manifest。
+- 每筆診斷的 `code` 是穩定的診斷碼；有說明的碼另附 `cause`（成因）與 `suggestion`（最小修正範例），`fw explain <code>` 另列常見情境（`fw explain --list` 列出全部）。不加 `--json` 時，`fw check --explain` 在訊息之後逐條附上成因與修正方式，並註明子圖實例與本次檢查的 target。圖放了子圖（`*.subgraph.yaml`）時，結果的 `subgraphs` 列出每個實例的名稱、所在 box、檔案與展平後的接腳；關於子圖內部 block 的診斷另有 `instance_path`（如 `["left_ctrl"]`）、`subgraph`、`subgraph_file` 與 `inner_name`，行號指向母圖中該實例那一行；子圖檔本身的錯誤以 `file` 標出該檔（相對 `graphs/`）。
+- `fw manifest --package` 由 CMake 的 `fw_add_blocks()` 在建置時呼叫，寫出套件的 manifest。`subgraphs` 列出套件安裝的子圖檔（`pkg://<pkg>/<路徑>`）；`subgraph_interfaces` 依檔案寫法列出每個子圖的介面：`description`、內部 block（名稱 → `<種類>: <型別>`）與 `ports`（種類 → 埠 → 它所指的內部 `block.port`）。無法以子圖讀取的檔案只列在 `subgraphs`。
 - `fw_container --graph-sha256` 由 `fw launch` 寫進 launch 檔：圖檔和產生 launch 檔時不同時，框不啟動，以免之後才加進圖的框默默沒有執行。
 
 `fw scaffold`、`fw types`、`fw skill --update`、`fw robots root`、`fw params`、`fw data` 與 `fw rec` 都接受 `--root <project>`，指定專案的根目錄；未指定時取目前資料夾往上第一個含有 `package.xml` 的資料夾。`fw params diff | commit | discard` 的 URI 可以加上 `#/<路徑>` 只處理檔案的一部分。不帶參數執行 `fw` 或 `fw rec` 會列出完整的用法。

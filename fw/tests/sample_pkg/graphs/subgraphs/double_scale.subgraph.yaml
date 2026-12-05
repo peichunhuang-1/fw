@@ -1,0 +1,11 @@
+# Installed as pkg://fw_sample/double_scale.subgraph.yaml; the manifest test reads its interface.
+version: 1
+description: two scale stages; the first sets the second's gain
+blocks:
+  first:  { algorithm: scale }
+  second: { algorithm: scale }
+edges:
+  - first.y -> second.gain
+ports:
+  inputs:  { value: { to: [first.x, second.x] } }
+  outputs: { scaled: { from: second.y } }

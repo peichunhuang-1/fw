@@ -290,8 +290,8 @@ private:
             if (sub_)
                 for (const char* k : {"hardware", "sim", "robot"})
                     if (v.IsMap() && v[k])
-                        error(v[k], what + ": " + k + " belongs to the parent graph; a sub-graph's block cannot set it "
-                                    "yet (sub-graph hardware and sim: are plan 2026-12-03 Phase 2B)"),
+                        error(v[k], what + ": " + k + " belongs to the parent graph: it writes hardware: and sim: on the "
+                                    "instance, through the sub-graph's ports (ports: sim:, an input fed by robot://<robot>/hardware)"),
                             code("subgraph_parent_key");
             if (sub_) origins_[full] = {sub_->path, sub_->ref, sub_->file, name};
             GraphSpec::Block b;
@@ -441,12 +441,19 @@ private:
         const std::string full = sub_ ? sub_->prefix + name : name;
         if (!sub_) YamlReader::written_at("block:" + full, v);
         std::string ref;
+        std::map<std::string, std::string> hardware, sim;
+        YAML::Node sim_at;
         for (const auto& [k, x] : entries(v, what, {"subgraph", "hardware", "sim"})) {
             if (k == "subgraph") {
                 if (auto s = scalar(x, what + " subgraph")) ref = *s;
+            } else if (sub_) {  // a world's resource or a robot's entry is the parent graph's to name
+                error(x, what + ": " + k + " belongs to the parent graph; the sub-graph passes it on through its ports "
+                                "(ports: sim:, or an input fed by robot://<robot>/hardware)");
+                code("subgraph_parent_key");
             } else {
-                error(x, what + ": " + k + " on a sub-graph instance is not supported yet (plan 2026-12-03 Phase 2B); "
-                                "connect robot://<robot>/hardware or the inner blocks' ports through the sub-graph's ports");
+                for (const auto& [name, e] : entries(x, what + " " + k, all_keys(x)))
+                    if (auto t = scalar(e, what + " " + k + " '" + name + "'")) (k == "sim" ? sim : hardware)[name] = *t;
+                if (k == "sim") sim_at = x;
             }
         }
         if (ref.empty()) return;
@@ -521,6 +528,32 @@ private:
         path_ = saved_path;
         file_ = saved_file;
         if (errors_.size() > errors_before) note(at, what + ": " + ref + " has errors; they are reported in that file");
+        inst.hardware = std::move(hardware);
+        for (const auto& [port, res] : sim) {  // the world's resource onto the inner device / driver port
+            std::string bind = inst.sim.count(port) ? inst.sim.at(port) : std::string();
+            for (int depth = 0; !bind.empty() && depth < 64; ++depth) {  // through nested instances' ports: sim:
+                const auto dot = bind.find('.');
+                const auto n = instances_.find(bind.substr(0, dot));
+                if (n == instances_.end()) break;
+                const auto b2 = n->second.sim.find(bind.substr(dot + 1));
+                bind = b2 == n->second.sim.end() ? std::string() : b2->second;
+            }
+            GraphSpec::Block* blk = nullptr;
+            if (!bind.empty())
+                for (auto& b : g.blocks)
+                    if (b.name == bind.substr(0, bind.find('.'))) blk = &b;
+            if (!blk) {
+                std::string list;
+                for (const auto& [n, b] : inst.sim) list += (list.empty() ? "" : ", ") + n;
+                error(sim_at[port] ? sim_at[port] : sim_at, what + " sim '" + port + "': " + ref + " has no ports: sim: '" + port +
+                                                                "' (it has " + (list.empty() ? std::string("none") : list) + ")");
+                code("subgraph_port");
+                continue;
+            }
+            blk->sim[bind.substr(bind.find('.') + 1)] = res;
+            sim_at_[blk->name] = sim_at;
+            inst.sim_bindings[port] = res;
+        }
         instances_[full] = std::move(inst);
     }
 
@@ -659,26 +692,24 @@ private:
         };
         std::set<std::string> names;
         for (const auto& [k, x] : entries(n, "ports", {"inputs", "outputs", "resources", "calls", "serves", "sim"})) {
-            if (k == "calls" || k == "serves" || k == "sim") {
-                if (x.IsMap() && x.size() == 0) continue;  // calls: {} as a placeholder
-                error(x, "ports " + k + " is not supported yet (plan 2026-12-03 Phase 2B)");
-                continue;
-            }
             if (x.IsNull()) continue;
             for (const auto& [port, p] : entries(x, "ports " + k, all_keys(x))) {
                 const std::string pw = "ports " + k + " '" + port + "'";
                 if (!names.insert(port).second) {
-                    error(p, pw + ": a port name is used once across inputs, outputs and resources");
+                    error(p, pw + ": a port name is used once across inputs, outputs, resources, calls, serves and sim");
                     continue;
                 }
                 if (port.find('.') != std::string::npos || port.find(kSubgraphSeparator) != std::string::npos) {
                     error(p, pw + ": a port's name has no '.' or '__'");
                     continue;
                 }
-                const bool out = k == "outputs";
-                for (const auto& [pk, px] : entries(p, pw, {out ? "from" : "to"})) {
-                    if (out) {
-                        if (auto r = inner(px, pw + " from")) inst.outputs[port] = *r;
+                // One inner port: outputs and calls (from), serves (to), sim (bind); inputs and resources: one or more (to)
+                const std::string key = k == "outputs" || k == "calls" ? "from" : k == "sim" ? "bind" : "to";
+                const bool single = k != "inputs" && k != "resources";
+                for (const auto& [pk, px] : entries(p, pw, {key})) {
+                    if (single) {
+                        if (auto r = inner(px, pw + " " + key))
+                            (k == "outputs" ? inst.outputs : k == "calls" ? inst.calls : k == "serves" ? inst.serves : inst.sim)[port] = *r;
                         continue;
                     }
                     auto& list = k == "inputs" ? inst.inputs[port] : inst.resources[port];
@@ -690,7 +721,7 @@ private:
                     }
                     if (list.empty() && px.IsSequence()) error(px, pw + " to names at least one inner port");
                 }
-                if (p.IsMap() && !p[out ? "from" : "to"]) error(p, pw + " needs " + (out ? "from: block.port" : "to: block.port"));
+                if (p.IsMap() && !p[key]) error(p, pw + " needs " + key + ": block.port");
             }
         }
     }
@@ -712,19 +743,24 @@ private:
         };
         if (source) {
             if (auto o = inst.outputs.find(port); o != inst.outputs.end()) return instance_port(o->second, true, err, depth + 1);
-            err = inst.inputs.count(port) || inst.resources.count(port)
+            if (auto c = inst.calls.find(port); c != inst.calls.end()) return instance_port(c->second, true, err, depth + 1);
+            err = inst.inputs.count(port) || inst.resources.count(port) || inst.serves.count(port)
                       ? "'" + ref + "' is an input of the sub-graph instance '" + inst.name + "'; connect from one of its outputs (" + list(inst.outputs) + ")"
-                      : "the sub-graph instance '" + inst.name + "' (" + inst.subgraph + ") has no output '" + port + "' (its outputs: " + list(inst.outputs) + ")";
+                      : "the sub-graph instance '" + inst.name + "' (" + inst.subgraph + ") has no output '" + port + "' (its outputs: " +
+                            list(inst.outputs) + (inst.calls.empty() ? "" : "; calls: " + list(inst.calls)) + ")";
             return {};
         }
         const std::vector<std::string>* to = nullptr;
+        std::vector<std::string> served;
         if (auto i = inst.inputs.find(port); i != inst.inputs.end()) to = &i->second;
         if (auto r = inst.resources.find(port); r != inst.resources.end()) to = &r->second;
+        if (auto v = inst.serves.find(port); v != inst.serves.end()) to = &(served = {v->second});
         if (!to) {
-            err = inst.outputs.count(port)
+            err = inst.outputs.count(port) || inst.calls.count(port)
                       ? "'" + ref + "' is an output of the sub-graph instance '" + inst.name + "'; connect into one of its inputs (" + list(inst.inputs) + ")"
                       : "the sub-graph instance '" + inst.name + "' (" + inst.subgraph + ") has no input '" + port + "' (its inputs: " +
-                            list(inst.inputs) + (inst.resources.empty() ? "" : "; resources: " + list(inst.resources)) + ")";
+                            list(inst.inputs) + (inst.resources.empty() ? "" : "; resources: " + list(inst.resources)) +
+                            (inst.serves.empty() ? "" : "; serves: " + list(inst.serves)) + ")";
             return {};
         }
         std::vector<std::string> out;
@@ -776,7 +812,46 @@ private:
         }
         g.edges = std::move(out);
         edge_src_.clear();
+        // An instance's hardware: onto each inner block that robot://<robot>/hardware reaches through it
+        for (const auto& e : g.edges) {
+            if (e.from.rfind("robot://", 0) != 0) continue;
+            const std::string to = e.to.substr(0, e.to.find('.'));
+            const auto o = origins_.find(to);
+            if (o == origins_.end() || o->second.instance_path.empty()) continue;
+            const auto inst = instances_.find(o->second.instance_path.front());
+            if (inst == instances_.end() || inst->second.hardware.empty()) continue;
+            for (auto& b : g.blocks)
+                if (b.name == to)
+                    for (const auto& [field, entry] : inst->second.hardware) b.hardware.emplace(field, entry);
+        }
+        for (const auto& [n, inst] : instances_) {  // a hardware: that reaches no block is a mistake
+            if (inst.hardware.empty() || inst.instance_path.size() != 1) continue;
+            bool used = false;
+            for (const auto& e : g.edges)
+                if (e.from.rfind("robot://", 0) == 0 && e.to.rfind(n + kSubgraphSeparator, 0) == 0) used = true;
+            if (!used) {
+                error(root, "sub-graph instance '" + n + "' has hardware:, and no robot://<robot>/hardware connection reaches "
+                            "its blocks (connect it to the input of its ports that takes the hardware)");
+                code("subgraph_port");
+            }
+        }
+        // A tap of an inner block's output or trace: <instance>/<block>.<port>, <instance>/<block>
+        auto inner_block = [&](std::string& ref) {
+            if (ref.find('/') == std::string::npos) return true;
+            const auto dot = ref.find('.');
+            std::string b = ref.substr(0, dot);
+            for (std::size_t i; (i = b.find('/')) != std::string::npos;) b.replace(i, 1, kSubgraphSeparator);
+            if (!origins_.count(b)) return false;
+            ref = b + (dot == std::string::npos ? std::string() : ref.substr(dot));
+            return true;
+        };
         for (auto& t : g.taps) {
+            if ((!t.output.empty() && !inner_block(t.output)) || (!t.trace.empty() && !inner_block(t.trace))) {
+                error(root["taps"] ? root["taps"] : root, "tap '" + (t.output.empty() ? t.trace : t.output) +
+                                                             "': no such block inside a sub-graph instance (<instance>/<block>.<port>)");
+                code("subgraph_port");
+                continue;
+            }
             if (t.output.empty()) continue;
             std::string err;
             const auto r = instance_port(t.output, true, err);

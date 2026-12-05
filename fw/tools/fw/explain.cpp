@@ -93,8 +93,8 @@ const std::vector<Explanation>& explanations() {
          "Remove the instance that closes the ring; the message lists the files on it."},
         {"subgraph_parent_key", "error", "a key a sub-graph cannot have",
          "A sub-graph runs inside one box of its parent and drives no robot of its own: boxes, robots, sim, mode, cores, "
-         "use_sim_time, ros_distro and taps belong to the parent graph, and so do an inner block's hardware, sim and robot "
-         "(Phase 2B).",
+         "use_sim_time, ros_distro and taps belong to the parent graph, and so do an inner block's (or a nested instance's) "
+         "hardware, sim and robot: the parent writes hardware: and sim: on the instance.",
          {"a graph file renamed to .subgraph.yaml", "a device's hardware: mapping inside the sub-graph"},
          "Keep version, description, blocks, resources, groups, edges and ports; move the rest to the parent graph."},
         {"subgraph_port", "error", "a connection to a sub-graph port that does not exist or goes the wrong way",
@@ -110,6 +110,21 @@ const std::vector<Explanation>& explanations() {
     };
     return all;
 }
+
+}  // namespace
+
+const char* explanation_cause(const std::string& code) {
+    for (const auto& e : explanations())
+        if (code == e.code) return e.cause;
+    return nullptr;
+}
+const char* explanation_fix(const std::string& code) {
+    for (const auto& e : explanations())
+        if (code == e.code) return e.fix;
+    return nullptr;
+}
+
+namespace {
 
 std::string json_of(const Explanation& e) {
     std::vector<std::string> when(e.when.begin(), e.when.end());

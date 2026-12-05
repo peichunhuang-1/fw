@@ -26,9 +26,21 @@
 //     outputs:   { speeds: { from: wheels.speeds } }
 //     resources: { grid: { to: [match.grid, paint.grid] } }      # a resource of the parent's box comes in
 //
+//     calls:     { plan: { from: planner.plan } }     # a call the sub-graph makes: <instance>.plan -> provider.svc
+//     serves:    { pose: { to: loc.pose } }           # a service it provides: caller.ask -> <instance>.pose
+//     sim:       { wheel_speeds: { bind: wheels.speeds } }   # a device / driver port the parent binds to the world
+//
 // It runs in one process and drives no robot of its own: boxes, robots, sim, mode, cores, use_sim_time, ros_distro
-// and taps belong to the parent graph and are errors here. Hardware mapping, sim: bindings, calls / serves and taps
-// into an instance are Phase 2B.
+// and taps belong to the parent graph and are errors here, and so are an inner block's hardware, sim and robot. The
+// parent writes them on the instance (Phase 2B):
+//
+//     left_ctrl:
+//       subgraph: subgraphs/drive_loop.subgraph.yaml
+//       hardware: { max_speed: left_max_wheel }           # FW_HARDWARE field -> the robot's hardware entry
+//       sim: { wheel_speeds: left_joints }                # ports: sim: name -> the world's resource
+//
+// hardware applies to every inner block a robot://<robot>/hardware connection reaches through the instance; taps
+// name an instance's output port (<instance>.<port>) or an inner output (<instance>/<block>.<port>).
 
 #include <map>
 #include <optional>
@@ -62,6 +74,13 @@ struct SubgraphInstance {
     std::map<std::string, std::vector<std::string>> inputs;     // port -> inner block.port (flattened)
     std::map<std::string, std::string> outputs;                 // port -> inner block.port (flattened)
     std::map<std::string, std::vector<std::string>> resources;  // port -> inner block.port (flattened)
+    std::map<std::string, std::string> calls;                   // port -> inner block.call port (flattened): a caller
+    std::map<std::string, std::string> serves;                  // port -> inner block.serve port (flattened): a provider
+    std::map<std::string, std::string> sim;                     // port -> inner device / driver block.port (flattened)
+    // As the parent writes them on the instance (a top-level one only): the world's resource per sim port, and the
+    // robot's hardware entry per FW_HARDWARE field of the inner blocks robot://<robot>/hardware reaches through it
+    std::map<std::string, std::string> sim_bindings;
+    std::map<std::string, std::string> hardware;
 };
 
 // Empty when ref names a sub-graph file the right way: pkg://<package>/<rel>.subgraph.yaml, or a path relative to

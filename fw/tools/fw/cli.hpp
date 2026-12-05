@@ -65,7 +65,9 @@ int merged();
 
 // check.cpp
 bool target_arg(const char* v, fw::Target& t);
-std::optional<fw::GraphFile> checked_graph(const std::string& path, std::optional<fw::Target> target = std::nullopt);
+// explain: after the messages, each coded diagnostic's cause and fix (fw check --explain)
+std::optional<fw::GraphFile> checked_graph(const std::string& path, std::optional<fw::Target> target = std::nullopt,
+                                           bool explain = false);
 bool profile_arg(const char* v, fw::Profile& p);
 int check(int argc, char** argv);
 
@@ -304,6 +306,9 @@ int docs(int argc, char** argv);
 int doctor(int argc, char** argv);
 // explain.cpp
 int explain(int argc, char** argv);
+// A diagnostic code's cause and minimal fix (fw explain); null for a code it does not know
+const char* explanation_cause(const std::string& code);
+const char* explanation_fix(const std::string& code);
 int completion(int argc, char** argv);
 int print_command_help(const std::string& cmd);
 

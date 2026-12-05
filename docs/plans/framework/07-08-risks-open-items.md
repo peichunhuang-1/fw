@@ -80,3 +80,4 @@
 |---|---|---|
 | [2026-11-20-tree-eos-reader-hang](../issues/2026-11-20-tree-eos-reader-hang.md) | job 模式中，讀資源 R 的行為樹經 `trigger` 送資料給 R 的寫入者時，框不結束；`fw check` 回報 ok | 已修正（2026-11-20）：§6「樹的 EOS 狀態機」 |
 | [2026-12-05-sim-lockstep-flaky](../issues/2026-12-05-sim-lockstep-flaky.md) | 測試 `fw_sim_lockstep` 間歇失敗：lockstep 下某則訊息未在 `step_timeout` 內到達，被判為遺失，兩次執行讀值不同；未修改的 HEAD 同樣重現（單獨執行 3 次失敗 2 次） | 未處理 |
+| [2026-12-05-ros-boundary-qos-flaky](../issues/2026-12-05-ros-boundary-qos-flaky.md) | 測試 `ros_boundary` 的 `qos_mismatch_is_reported` 間歇失敗：`qos_incompatible` 已計入後，block 健康狀態尚未轉為 `degraded`；完整 ctest（`-j6`）中失敗 1 次，單獨執行 8 次皆通過 | 未處理 |

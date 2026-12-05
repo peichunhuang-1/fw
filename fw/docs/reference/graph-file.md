@@ -75,16 +75,30 @@ edges:
   - shared_map -> left_ctrl.grid             # 框的資源接到資源接腳
 ```
 
-子圖檔的最外層可寫 `version`（必填，固定為 `1`）、`description`、`blocks`（必填）、`resources`、`groups`、`edges` 與 `ports`。子圖在其實例所在的框內執行，不驅動自己的機器人，因此 `boxes`、`robots`、`sim`、`mode`、`cores`、`use_sim_time`、`ros_distro` 與 `taps` 皆為錯誤；內部 block 的 `hardware`、`sim`、`robot` 目前亦不可寫。`ports` 宣告母圖可連接的接腳，型別由內部的埠決定：
+子圖檔的最外層可寫 `version`（必填，固定為 `1`）、`description`、`blocks`（必填）、`resources`、`groups`、`edges` 與 `ports`。子圖在其實例所在的框內執行，不驅動自己的機器人，因此 `boxes`、`robots`、`sim`、`mode`、`cores`、`use_sim_time`、`ros_distro` 與 `taps` 皆為錯誤；內部 block 與巢狀實例亦不可寫 `hardware`、`sim`、`robot`，這些由母圖寫在實例上。`ports` 宣告母圖可連接的接腳，型別由內部的埠決定：
 
 ```yaml
 ports:
   inputs:    { target: { to: speed.target }, cfg: { to: [wheels.params, speed.params] } }   # 可扇出至多個內部埠
   outputs:   { speeds: { from: wheels.speeds } }
   resources: { grid: { to: [match.grid, paint.grid] } }    # 接收母圖框內的共享資源
+  calls:     { plan: { from: planner.plan } }              # 子圖發出的呼叫：<實例>.plan -> 提供者.svc
+  serves:    { pose: { to: loc.pose } }                    # 子圖提供的 service：呼叫者.ask -> <實例>.pose
+  sim:       { wheel_speeds: { bind: wheels.speeds } }     # 由母圖綁定到模擬世界的 device / driver 埠
 ```
 
-載入時子圖即展開為一般的圖：實例 `i` 的內部 block `b` 成為框內的 block `i__b`（巢狀時為 `i__j__b`），group 與私有資源同樣加上前綴；連到 `i.<接腳>` 的連線改為連到該接腳所指的內部埠。因此所有檢查、排程與執行皆與手寫的同一張圖相同。子圖內的名稱不可含 `__`；展開後的名稱若與圖中既有的名稱相同則為錯誤。母圖的 `groups` 不可列出實例（迴圈寫在子圖自己的 `groups`），`taps` 可以 `output: <實例>.<輸出接腳>` 指定。`fw check --json` 的 `subgraphs` 列出每個實例與其接腳，關於內部 block 的診斷附有 `instance_path`；錯誤碼見 [指令](commands.md)（`fw explain`）。子圖檔的內容也計入 `fw launch` 產生的 launch 檔所記錄的圖的 sha256。
+母圖在實例上寫 `hardware` 與 `sim`：
+
+```yaml
+left_ctrl:
+  subgraph: subgraphs/drive_loop.subgraph.yaml
+  hardware: { max_speed: left_max_wheel }    # FW_HARDWARE 欄位 -> robot.yaml 的 hardware 項目
+  sim: { wheel_speeds: left_joints }         # ports.sim 的名稱 -> 世界的資源
+```
+
+`hardware` 套用到經由此實例被 `robot://<機器人>/hardware` 連到的每個內部 block（與 block 的 `hardware` 意義相同），因此必須有一條 `robot://<機器人>/hardware -> <實例>.<接腳>` 的連線；`sim` 依 `ports.sim` 綁定內部的埠，規則與 block 的 `sim` 相同。
+
+載入時子圖即展開為一般的圖：實例 `i` 的內部 block `b` 成為框內的 block `i__b`（巢狀時為 `i__j__b`），group 與私有資源同樣加上前綴；連到 `i.<接腳>` 的連線改為連到該接腳所指的內部埠。因此所有檢查、排程與執行皆與手寫的同一張圖相同。子圖內的名稱不可含 `__`；展開後的名稱若與圖中既有的名稱相同則為錯誤。母圖的 `groups` 不可列出實例（迴圈寫在子圖自己的 `groups`）；`taps` 可以 `output: <實例>.<輸出接腳>` 指定實例的輸出接腳，或以 `output: <實例>/<block>.<埠>`、`trace: <實例>/<block>` 指定子圖內部的 block（巢狀時為 `<實例>/<實例>/<block>`）。`fw check --json` 的 `subgraphs` 列出每個實例與其接腳，關於內部 block 的診斷附有 `instance_path`；錯誤碼見 [指令](commands.md)（`fw explain`）。子圖檔的內容也計入 `fw launch` 產生的 launch 檔所記錄的圖的 sha256。
 
 `on_error` 指定 block 進入 **error** 狀態時的處置。處理函式拋出例外只算 degraded；下列情況才是 error：呼叫 `ctx.report(fw::Health::error, ...)`、driver 未呼叫 `ctx.eos()` 即返回或拋出例外、`ON_DEACTIVATE` 或 `ON_CLEANUP` 拋出例外。
 

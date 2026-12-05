@@ -43,7 +43,7 @@ fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] [--versio
 fw packages [--json]                            shows AMENT_PREFIX_PATH overlay order, discovered fw packages, shadowed prefixes & ABI
 fw pack [--root <project>] [-o <out-dir>] [--prefix <dir>] [--version <ver>] [--no-build] [--allow-todo] [--verify]
                                                 exports a project as an apt-installable .deb (default prefix /opt/ros/$ROS_DISTRO)
-fw check [--json [--stdin | --stdin-files]] [--profile dev|prod] [--target real|sim] <graph>
+fw check [--json [--stdin | --stdin-files] | --explain] [--profile dev|prod] [--target real|sim] <graph>
                                                 checks without running
 fw check --json [--stdin-files] --tree <tree.yaml>
                                                 checks one tree file
@@ -91,8 +91,8 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 
 Options for tools:
 - `fw check --json` is the form the editor reads. `--stdin` reads the graph file's unsaved text from stdin; `--stdin-files` reads `{"graph": <text>, "files": {"trees/nav.tree.yaml": <text>}}`, with unsaved tree files too; `--tree` checks one tree file and its SubTrees only. The file's path is still given: fw finds the project root from it.
-- Each diagnostic's `code` is a stable diagnostic code; `fw explain <code>` gives its cause, typical situations and a minimal fix (`fw explain --list` lists them all). When the graph places sub-graphs (`*.subgraph.yaml`), the result's `subgraphs` lists each instance's name, box, file and ports in flattened names; a diagnostic about a block inside a sub-graph also has `instance_path` (e.g. `["left_ctrl"]`), `subgraph`, `subgraph_file` and `inner_name`, and its line is the instance's line in the parent graph; an error in a sub-graph file itself names that file in `file` (relative to `graphs/`).
-- `fw manifest --package` is what CMake's `fw_add_blocks()` calls in the build, to write a package's manifest.
+- Each diagnostic's `code` is a stable diagnostic code; a code with an explanation also carries `cause` and `suggestion` (a minimal fix), and `fw explain <code>` adds its typical situations (`fw explain --list` lists them all). Without `--json`, `fw check --explain` follows the messages with each one's cause and fix, naming the sub-graph instance and the targets checked. When the graph places sub-graphs (`*.subgraph.yaml`), the result's `subgraphs` lists each instance's name, box, file and ports in flattened names; a diagnostic about a block inside a sub-graph also has `instance_path` (e.g. `["left_ctrl"]`), `subgraph`, `subgraph_file` and `inner_name`, and its line is the instance's line in the parent graph; an error in a sub-graph file itself names that file in `file` (relative to `graphs/`).
+- `fw manifest --package` is what CMake's `fw_add_blocks()` calls in the build, to write a package's manifest. `subgraphs` lists the sub-graph files the package installs (`pkg://<pkg>/<path>`); `subgraph_interfaces` gives each one's interface as the file writes it: `description`, the inner blocks (name → `<kind>: <type>`) and `ports` (kind → port → the inner `block.port`s it names). A file that does not read as a sub-graph is listed in `subgraphs` only.
 - `fw_container --graph-sha256` is written into the launch file by `fw launch`: when the graph file is no longer the one the launch file was made from, the box does not start, so a box added to the graph since then is not silently left out.
 
 `fw scaffold`, `fw types`, `fw skill --update`, `fw robots root`, `fw params`, `fw data` and `fw rec` accept `--root <project>` to specify the project root; otherwise it is the first folder upward from the current one that contains a `package.xml`. The URI of `fw params diff | commit | discard` can take `#/<path>` to handle only part of a file. Running `fw` or `fw rec` without arguments prints the full usage.

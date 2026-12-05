@@ -482,6 +482,21 @@ std::string manifest_json(const ManifestInput& in, const Registry& registry) {
         return v;
     };
     j.key("subgraphs").names(sorted_copy(in.subgraphs));
+    auto interfaces = in.subgraph_interfaces;
+    std::sort(interfaces.begin(), interfaces.end(), [](const ManifestSubgraph& a, const ManifestSubgraph& b) { return a.path < b.path; });
+    j.key("subgraph_interfaces").arr();
+    for (const auto& s : interfaces) {
+        j.obj().key("path").val(s.path).key("description").val(s.description).key("blocks").obj();
+        for (const auto& [name, what] : s.blocks) j.key(name).val(what);
+        j.end().key("ports").obj();
+        for (const auto& [kind, ports] : s.ports) {
+            j.key(kind).obj();
+            for (const auto& [port, inner] : ports) j.key(port).names(inner);
+            j.end();
+        }
+        j.end().end();
+    }
+    j.end();
     j.key("trees").names(sorted_copy(in.trees));
     j.key("graphs").names(sorted_copy(in.graphs));
     j.key("docs");

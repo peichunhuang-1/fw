@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string>
@@ -287,7 +288,7 @@ ports:
     CHECK(has(r.errors, "bad.subgraph.yaml:3:9: robots belongs to the parent graph"));
     CHECK(has(r.errors, "bad.subgraph.yaml:4:7: taps belongs to the parent graph"));
     CHECK(has(r.errors, "block 'a': hardware belongs to the parent graph"));
-    CHECK(has(r.errors, "ports calls is not supported yet"));
+    CHECK(has(r.errors, "unknown key 'to' in ports calls 'svc'"));  // a call goes out: from:
     CHECK(has(r.errors, "'nope' is not a block of this sub-graph"));
     bool in_file = false;
     for (const auto& d : r.diagnostics) in_file = in_file || d.file == "subgraphs/bad.subgraph.yaml";
@@ -376,6 +377,121 @@ TEST_CASE(a_graph_without_sub_graphs_is_unchanged) {
                                         "      x: { subgraph: subgraphs/chain.subgraph.yaml }\n",
                                         p.graph());
     CHECK(has(c.errors, "block 'a' is named x__a in the graph, which declares that name already"));
+}
+
+TEST_CASE(hardware_sim_calls_serves_and_inner_taps) {
+    Project p;
+    // A drive loop with a device bound to the world, two blocks taking the robot's hardware, a call out and a service in
+    p.write("subgraphs/drive.subgraph.yaml", R"(version: 1
+blocks:
+  wheels: { device: Wheels }
+  speed: { algorithm: Speed }
+  motors: { algorithm: Motors }
+  loc: { algorithm: Loc }
+edges:
+  - wheels.speeds -> speed.speeds
+ports:
+  inputs:
+    hw: { to: [speed.hw, motors.hw] }
+  outputs:
+    speeds: { from: wheels.speeds }
+  calls:
+    plan: { from: speed.plan }
+  serves:
+    pose: { to: loc.pose }
+  sim:
+    wheel_speeds: { bind: wheels.speeds }
+    wheel_cmd: { bind: wheels.cmd }
+)");
+    // Nested: the outer passes its ports on to the inner instance
+    p.write("subgraphs/outer.subgraph.yaml", R"(version: 1
+blocks:
+  d: { subgraph: drive.subgraph.yaml }
+ports:
+  inputs:
+    hw: { to: d.hw }
+  sim:
+    joints: { bind: d.wheel_speeds }
+    cmd: { bind: d.wheel_cmd }
+)");
+    const auto r = fw::parse_graph_text(R"(version: 1
+ros_distro: humble
+robots:
+  r1: { kind: rover }
+boxes:
+  box:
+    blocks:
+      left:
+        subgraph: subgraphs/drive.subgraph.yaml
+        hardware: { max_speed: left_max_wheel }
+        sim: { wheel_speeds: left_joints, wheel_cmd: left_wheels }
+      nav:
+        subgraph: subgraphs/outer.subgraph.yaml
+        hardware: { max_speed: right_max_wheel }
+        sim: { joints: right_joints, cmd: right_wheels }
+      planner: { algorithm: Planner }
+      asker: { algorithm: Asker }
+edges:
+  - robot://r1/hardware -> [left.hw, nav.hw]
+  - left.plan -> planner.plan
+  - asker.pose -> left.pose
+taps:
+  - { output: left/speed.cmd, record: true }
+  - { trace: nav/d/loc, record: true }
+)",
+                                        p.graph());
+    CHECK(r.errors.empty());
+    for (const auto& e : r.errors) std::printf("  %s\n", e.c_str());
+    if (!r.graph) return;
+    const auto& g = r.graph->spec;
+    // hardware: on the blocks robot:// reaches through the instance, and not on the others
+    CHECK(block(g, "left__speed")->hardware == (std::map<std::string, std::string>{{"max_speed", "left_max_wheel"}}));
+    CHECK(block(g, "left__motors")->hardware.at("max_speed") == "left_max_wheel");
+    CHECK(block(g, "left__wheels")->hardware.empty() && block(g, "left__loc")->hardware.empty());
+    CHECK(block(g, "nav__d__speed")->hardware.at("max_speed") == "right_max_wheel");
+    // sim: through ports: sim:, nested too; the graph has a sim target since a block is bound
+    CHECK(block(g, "left__wheels")->sim == (std::map<std::string, std::string>{{"speeds", "left_joints"}, {"cmd", "left_wheels"}}));
+    CHECK(block(g, "nav__d__wheels")->sim == (std::map<std::string, std::string>{{"speeds", "right_joints"}, {"cmd", "right_wheels"}}));
+    CHECK(g.sim.has_value());
+    // calls out, service in
+    const auto es = edge_set(g);
+    CHECK(es.count("left__speed.plan -> planner.plan") && es.count("asker.pose -> left__loc.pose"));
+    CHECK(es.count("robot://r1/hardware -> left__speed.hw") && es.count("robot://r1/hardware -> nav__d__motors.hw"));
+    // taps of inner blocks
+    CHECK(g.taps.size() == 2 && g.taps[0].output == "left__speed.cmd" && g.taps[1].trace == "nav__d__loc");
+    const auto& inst = r.graph->subgraphs;
+    const auto left = std::find_if(inst.begin(), inst.end(), [](const fw::SubgraphInstance& i) { return i.name == "left"; });
+    CHECK(left != inst.end() && left->calls.at("plan") == "left__speed.plan" && left->serves.at("pose") == "left__loc.pose" &&
+          left->sim_bindings.at("wheel_cmd") == "left_wheels");
+}
+
+TEST_CASE(hardware_and_sim_mistakes) {
+    Project p;
+    p.write("subgraphs/chain.subgraph.yaml", kChain);
+    p.write("subgraphs/nested.subgraph.yaml", "version: 1\nblocks:\n  x: { subgraph: chain.subgraph.yaml, sim: { a: b } }\n");
+    const auto r = fw::parse_graph_text(R"(version: 1
+ros_distro: humble
+boxes:
+  box:
+    blocks:
+      left:
+        subgraph: subgraphs/chain.subgraph.yaml
+        hardware: { max_speed: m }
+        sim: { nope: res }
+      n: { subgraph: subgraphs/nested.subgraph.yaml }
+      feed: { algorithm: inc }
+edges:
+  - feed.y -> left.in
+taps:
+  - { output: left/zz.y }
+)",
+                                        p.graph());
+    CHECK(!r.graph);
+    CHECK(has(r.errors, "sub-graph instance 'left' sim 'nope': subgraphs/chain.subgraph.yaml has no ports: sim: 'nope' (it has none)"));
+    CHECK(has(r.errors, "has hardware:, and no robot://<robot>/hardware connection reaches its blocks"));
+    CHECK(has(r.errors, "nested.subgraph.yaml:3:"));
+    CHECK(has(r.errors, "sub-graph instance 'x': sim belongs to the parent graph"));
+    CHECK(has(r.errors, "tap 'left/zz.y': no such block inside a sub-graph instance"));
 }
 
 int main() { return fwtest::run_all(); }

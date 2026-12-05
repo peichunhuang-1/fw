@@ -92,7 +92,7 @@ int print_command_help(const std::string& cmd) {
     }
     if (cmd == "check") {
         std::printf(
-            "usage: fw check [--json [--stdin | --stdin-files]] [--profile dev|prod] [--target real|sim] <graph>\n"
+            "usage: fw check [--json [--stdin | --stdin-files] | --explain] [--profile dev|prod] [--target real|sim] <graph>\n"
             "       fw check --json [--stdin-files] --tree <tree.yaml>\n");
         return 0;
     }

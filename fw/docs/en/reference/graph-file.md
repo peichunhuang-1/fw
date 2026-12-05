@@ -75,16 +75,30 @@ edges:
   - shared_map -> left_ctrl.grid             # a resource of the box into a resource port
 ```
 
-A sub-graph file's top level may have `version` (required, `1`), `description`, `blocks` (required), `resources`, `groups`, `edges` and `ports`. A sub-graph runs in the box of its instance and drives no robot of its own, so `boxes`, `robots`, `sim`, `mode`, `cores`, `use_sim_time`, `ros_distro` and `taps` are errors; an inner block's `hardware`, `sim` and `robot` are not allowed yet either. `ports` declares the ports the parent graph connects to; their types are those of the inner ports:
+A sub-graph file's top level may have `version` (required, `1`), `description`, `blocks` (required), `resources`, `groups`, `edges` and `ports`. A sub-graph runs in the box of its instance and drives no robot of its own, so `boxes`, `robots`, `sim`, `mode`, `cores`, `use_sim_time`, `ros_distro` and `taps` are errors; inner blocks and nested instances cannot have `hardware`, `sim` or `robot` either: the parent graph writes them on the instance. `ports` declares the ports the parent graph connects to; their types are those of the inner ports:
 
 ```yaml
 ports:
   inputs:    { target: { to: speed.target }, cfg: { to: [wheels.params, speed.params] } }   # may fan out to several inner ports
   outputs:   { speeds: { from: wheels.speeds } }
   resources: { grid: { to: [match.grid, paint.grid] } }    # takes a shared resource of the parent's box
+  calls:     { plan: { from: planner.plan } }              # a call the sub-graph makes: <instance>.plan -> provider.svc
+  serves:    { pose: { to: loc.pose } }                    # a service it provides: caller.ask -> <instance>.pose
+  sim:       { wheel_speeds: { bind: wheels.speeds } }     # a device / driver port the parent binds to the simulated world
 ```
 
-On loading, sub-graphs are expanded into an ordinary graph: the inner block `b` of instance `i` becomes the block `i__b` of the box (`i__j__b` when nested), groups and private resources take the same prefix, and a connection to `i.<port>` becomes connections to the inner ports that port names. Every check, the scheduling and the run are therefore those of the same graph written by hand. Names inside a sub-graph have no `__`; an expanded name that the graph already declares is an error. The parent's `groups` cannot list an instance (the loop is written in the sub-graph's own `groups`); `taps` may name `output: <instance>.<output port>`. `fw check --json` lists each instance and its ports under `subgraphs`, and a diagnostic about an inner block carries `instance_path`; the error codes are in [Commands](commands.md) (`fw explain`). The sub-graph files' content also counts in the graph's sha256 that a launch file written by `fw launch` records.
+The parent writes `hardware` and `sim` on the instance:
+
+```yaml
+left_ctrl:
+  subgraph: subgraphs/drive_loop.subgraph.yaml
+  hardware: { max_speed: left_max_wheel }    # FW_HARDWARE field -> the hardware entry of robot.yaml
+  sim: { wheel_speeds: left_joints }         # a ports.sim name -> the world's resource
+```
+
+`hardware` applies to every inner block that `robot://<robot>/hardware` reaches through the instance (as a block's `hardware` does), so a `robot://<robot>/hardware -> <instance>.<port>` connection is required; `sim` binds the inner ports through `ports.sim`, by the rules of a block's `sim`.
+
+On loading, sub-graphs are expanded into an ordinary graph: the inner block `b` of instance `i` becomes the block `i__b` of the box (`i__j__b` when nested), groups and private resources take the same prefix, and a connection to `i.<port>` becomes connections to the inner ports that port names. Every check, the scheduling and the run are therefore those of the same graph written by hand. Names inside a sub-graph have no `__`; an expanded name that the graph already declares is an error. The parent's `groups` cannot list an instance (the loop is written in the sub-graph's own `groups`); `taps` may name an instance's output port as `output: <instance>.<output port>`, or an inner block as `output: <instance>/<block>.<port>` or `trace: <instance>/<block>` (`<instance>/<instance>/<block>` when nested). `fw check --json` lists each instance and its ports under `subgraphs`, and a diagnostic about an inner block carries `instance_path`; the error codes are in [Commands](commands.md) (`fw explain`). The sub-graph files' content also counts in the graph's sha256 that a launch file written by `fw launch` records.
 
 `on_error` specifies what happens when a block enters the **error** state. An exception thrown by a handler counts only as degraded; error arises only from: calling `ctx.report(fw::Health::error, ...)`, a driver returning without calling `ctx.eos()` or throwing, and `ON_DEACTIVATE` or `ON_CLEANUP` throwing.
 

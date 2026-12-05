@@ -111,6 +111,44 @@ void scan_declared_package_types(const fs::path& source_dir, const std::string& 
     }
 }
 
+// A sub-graph file's interface for the manifest: description, blocks and ports as written. A file that does not read
+// as a sub-graph is listed without one (fw check reports what is wrong with it).
+std::optional<fw::ManifestSubgraph> subgraph_interface(const fs::path& file, const std::string& rel) {
+    YAML::Node root;
+    try {
+        root = YAML::LoadFile(file.string());
+    } catch (const YAML::Exception&) {
+        return std::nullopt;
+    }
+    if (!root.IsMap() || !root["blocks"] || !root["blocks"].IsMap()) return std::nullopt;
+    fw::ManifestSubgraph s;
+    s.path = rel;
+    if (root["description"] && root["description"].IsScalar()) s.description = root["description"].Scalar();
+    for (const auto& kv : root["blocks"]) {
+        std::string what;
+        if (kv.second.IsMap())
+            for (const char* k : {"algorithm", "driver", "device", "ros", "tree", "subgraph"})
+                if (kv.second[k] && kv.second[k].IsScalar()) what = std::string(k) + ": " + kv.second[k].Scalar();
+        s.blocks.emplace_back(kv.first.Scalar(), what);
+    }
+    if (root["ports"] && root["ports"].IsMap())
+        for (const auto& kind : root["ports"]) {
+            if (!kind.second.IsMap()) continue;
+            auto& ports = s.ports[kind.first.Scalar()];
+            for (const auto& p : kind.second) {
+                auto& inner = ports[p.first.Scalar()];
+                if (!p.second.IsMap()) continue;
+                for (const auto& f : p.second) {
+                    if (f.second.IsScalar()) inner.push_back(f.second.Scalar());
+                    else if (f.second.IsSequence())
+                        for (const auto& t : f.second)
+                            if (t.IsScalar()) inner.push_back(t.Scalar());
+                }
+            }
+        }
+    return s;
+}
+
 void scan_package_assets(const fs::path& source_dir, fw::ManifestInput& in) {
     std::error_code ec;
     const fs::path graphs_dir = source_dir / "graphs";
@@ -121,6 +159,7 @@ void scan_package_assets(const fs::path& source_dir, fw::ManifestInput& in) {
         if (has_suffix(rel, ".subgraph.yaml")) {
             const std::string sub_rel = rel.rfind("subgraphs/", 0) == 0 ? rel.substr(10) : rel;
             in.subgraphs.push_back(sub_rel);
+            if (auto s = subgraph_interface(e.path(), sub_rel)) in.subgraph_interfaces.push_back(std::move(*s));
         } else if (has_suffix(rel, ".tree.yaml")) {
             const std::string tree_rel = rel.rfind("trees/", 0) == 0 ? rel.substr(6) : rel;
             in.trees.push_back(tree_rel);

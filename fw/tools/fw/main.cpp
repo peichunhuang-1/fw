@@ -17,7 +17,7 @@ int usage() {
                  "       fw manifest [--all] [--json]\n"
                  "       fw packages [--json]                     (discovered fw packages, AMENT_PREFIX_PATH order, shadowed & ABI)\n"
                  "       fw pack [--root <project>] [-o <out-dir>] [--prefix <dir>] [--version <ver>] [--no-build] [--allow-todo] [--verify]\n"
-                 "       fw check [--json [--stdin | --stdin-files]] [--profile dev|prod] [--target real|sim] <graph>\n"
+                 "       fw check [--json [--stdin | --stdin-files] | --explain] [--profile dev|prod] [--target real|sim] <graph>\n"
                  "       fw check --json [--stdin-files] --tree <tree.yaml>\n"
                  "       fw explain <code> [--json] | fw explain --list [--json]   (what a fw check diagnostic's code means and how to fix it)\n"
                  "       fw launch <graph> [-o <file>] [--no-run] [--for-install] [--profile dev|prod] [--target real|sim] [--instance <name>] [--runtime-dir <dir>]\n"

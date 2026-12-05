@@ -48,10 +48,15 @@ bool target_arg(const char* v, fw::Target& t) {
     return true;
 }
 
-std::optional<fw::GraphFile> checked_graph(const std::string& path, std::optional<fw::Target> target) {
+std::optional<fw::GraphFile> checked_graph(const std::string& path, std::optional<fw::Target> target, bool explain) {
     auto parsed = fw::parse_graph_file(path);
     print_all("warning: ", parsed.warnings);
     print_all("error: ", parsed.errors);
+    if (explain && !parsed.graph)
+        for (const auto& d : parsed.diagnostics)
+            if (const char* cause = explanation_cause(d.where.rule))
+                std::fprintf(stderr, "\n[%s] %s\n  why: %s\n  fix: %s\n", d.where.rule.c_str(), d.message.c_str(), cause,
+                             explanation_fix(d.where.rule));
     for (const auto& d : parsed.diagnostics)
         if (d.severity == fw::Severity::info) std::fprintf(stderr, "note: %s\n", d.message.c_str());
     if (!parsed.graph) return std::nullopt;
@@ -81,6 +86,24 @@ std::optional<fw::GraphFile> checked_graph(const std::string& path, std::optiona
     print_all("note: ", report.notes);
     print_all("warning: ", report.warnings);
     print_all("error: ", report.errors);
+    if (explain) {  // --explain: each diagnostic with a code, what it means here and how to fix it
+        std::set<std::string> told;
+        auto tell = [&](const fw::Diagnostic& d) {
+            const char* cause = explanation_cause(d.where.rule);
+            if (!cause) return;
+            std::string where;
+            if (const auto* o = gf.origin_of(d)) {
+                for (const auto& p : o->instance_path) where += (where.empty() ? "" : "/") + p;
+                where = " (in sub-graph instance " + where + ", block '" + o->inner_name + "' of " + o->subgraph + ")";
+            }
+            std::fprintf(stderr, "\n[%s] %s%s\n  why: %s\n", d.where.rule.c_str(), d.message.c_str(), where.c_str(), cause);
+            if (told.insert(d.where.rule).second) std::fprintf(stderr, "  fix: %s\n", explanation_fix(d.where.rule));
+        };
+        for (const auto& d : parsed.diagnostics) tell(d);
+        for (const auto& d : report.diagnostics) tell(d);
+        std::fprintf(stderr, "\nchecked target(s): %s\n", target ? (*target == fw::Target::sim ? "sim" : "real")
+                                                                    : gf.spec.sim ? "real, sim" : "real");
+    }
     if (!report.ok()) return std::nullopt;
     return parsed.graph;
 }
@@ -89,8 +112,11 @@ namespace {
 // gf: the graph, when it parsed: a diagnostic about a block of a sub-graph names its instance path and file
 std::string diagnostic_json(const fw::Diagnostic& d, const fw::GraphFile* gf = nullptr) {
     std::string origin;
+    // The code's cause and a minimal fix (fw explain <code>): the same for every diagnostic of that code
+    if (const char* cause = explanation_cause(d.where.rule))
+        origin = ",\"cause\":" + fw::json_string(cause) + ",\"suggestion\":" + fw::json_string(explanation_fix(d.where.rule));
     if (const fw::SubgraphOrigin* o = gf ? gf->origin_of(d) : nullptr)
-        origin = ",\"instance_path\":" + strings_json(o->instance_path) + ",\"subgraph\":" + fw::json_string(o->subgraph) +
+        origin += ",\"instance_path\":" + strings_json(o->instance_path) + ",\"subgraph\":" + fw::json_string(o->subgraph) +
                  ",\"subgraph_file\":" + fw::json_string(o->subgraph_file) + ",\"inner_name\":" + fw::json_string(o->inner_name);
     std::string edges = "[";
     for (std::size_t i = 0; i < d.where.edges.size(); ++i)
@@ -470,7 +496,7 @@ void print_links(const fw::GraphFile& gf, fw::Profile profile) {
 }  // namespace
 
 int check(int argc, char** argv) {
-    bool json = false, from_stdin = false, stdin_files = false;
+    bool json = false, from_stdin = false, stdin_files = false, explain = false;
     CheckInput in;
     std::string path;
     std::optional<fw::Profile> profile;
@@ -486,13 +512,15 @@ int check(int argc, char** argv) {
             if (!target_arg(argv[++i], t)) return 2;
             target = t;
         } else if (a == "--json") json = true;
+        else if (a == "--explain") explain = true;
         else if (a == "--stdin") from_stdin = true;
         else if (a == "--stdin-files") stdin_files = true;
         else if (a == "--tree") in.tree_only = true;
         else if (!a.empty() && a[0] != '-' && path.empty()) path = a;
         else return usage();
     }
-    if (path.empty() || ((from_stdin || stdin_files || in.tree_only) && !json) || (from_stdin && (stdin_files || in.tree_only)))
+    if (path.empty() || ((from_stdin || stdin_files || in.tree_only) && !json) || (from_stdin && (stdin_files || in.tree_only)) ||
+        (explain && json))
         return usage();
     if (json) {
         if (from_stdin) {
@@ -507,7 +535,7 @@ int check(int argc, char** argv) {
         }
         return check_json(path, in, target);
     }
-    const auto gf = checked_graph(path, target);
+    const auto gf = checked_graph(path, target, explain);
     if (!gf) return 1;
     std::printf("%s: ok (%zu box(es), %zu block(s))\n", path.c_str(), gf->spec.boxes.size(), gf->spec.blocks.size());
     if (profile) print_links(*gf, *profile);
