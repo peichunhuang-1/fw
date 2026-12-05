@@ -126,3 +126,13 @@ E1 與 E2 互不相依，可並行；E3 需要兩者；E5 在 E4 之後。
   - `diffbot_fw`（9b6c8a5）：`robots/diffbot/`（robot.yaml、URDF；硬體項目 `wheel_radius`、`track`、`max_speed`、`max_torque`、`encoder_cpr`）；型別 `WheelAngles`／`WheelSpeeds`／`WheelTorques`，各以 `JointState` 的 position／velocity／effort 為 `.msg` 形式；device `Motors`（實機目標下是與 mock 相同的馬達模型）；group `wheel_loop`（2 ms：`motors` → `SpeedEstimator` → `WheelPid`）；`WheelPid` 是寫 device 的 actuator（PI＋量測的 D＋摩擦前饋、抗積分飽和、力矩限幅、`/estop`、watchdog 50 ms；設定值過期視為停止）；`kinematics`、`WheelOdom`；控制器子圖 `controller.subgraph.yaml`（`GoToGoal`）；圖 `drive.graph.yaml`（`/cmd_vel`）與 `diffbot.graph.yaml`（`/goal_pose`）。
   - 介面調整：控制器子圖的介面先定為 `pose`、`goal` → `cmd`；`map` 留待進階版本（nav2 式）加入時再定，避免簡單版本帶一個不用的輸入。
   - 驗證（`tests/check_wheel_loop.py`，mock lockstep）：兩個圖 `fw check` 皆 ok；0.4 m/s 的階躍：上升 0.062 s、超越 8.4%、穩態誤差 0.00%；`/estop` 後送出 0 力矩且之後不再送出、車體靜止；go-to-goal 在 4.3 s（模擬時間）停在距目標 0.048 m。
+- **E1**（2026-12-06，部分）：`orb_slam3_fw` 8109792：`graphs/subgraphs/stereo_inertial_slam.subgraph.yaml`（`left`、`right`、`imu`、`calib` → `pose`、`map_to_odom`、`status`；`gpu`、`atlas`、`tracker`、`local_mapper` 為私有資源）；`slam_job`、`slam_merge_job` 改為 driver ＋ 子圖實例；`tools/ate.py` 也讀實例的 tap topic（`/fw/tap/main/slam__tracking/pose`）。MH_01_easy、lossless（rate 0）：改寫前後 ATE SE3 rmse 皆為 0.2013 m、3660 個位姿，步進誤差相同。
+  - 介面調整：子圖沒有 `map` 輸出（目前沒有地圖快照的 block）；有 `map_to_odom`。
+  - 未做：`fw pack`（`package.xml` 的 maintainer／license 待使用者決定，§6）；舊的 `slam_job.graph.layout.json` 已刪，編輯器會重新排版。
+- **E3**（2026-12-06，自動部分）：
+  - `orb_slam3_fw` c3c5396：`StereoRig`（`algorithms/stereo_rig`）由兩個 `camera_info` 與參數（外參、IMU 雜訊）產生 `calib/StereoImuRig`，供模擬器或相機 driver 餵入子圖。
+  - `diffbot_fw` 5660159、14de398：`systems/diffbot_slam.graph.yaml`（不是 `graphs/`：`graphs/` 的圖會安裝並在建置時產生 launch 檔，會使 `orb_slam3_fw` 成為建置相依）；`stereo_camera`、`imu` driver（型別為 `fw::Image`／`fw::CameraInfo`／`fw::Imu`，以 `sim:` 綁到世界）；SLAM 的參數由放置的專案提供（`config/orb_*.yaml`、`stereo_rig.yaml`，自 `orb_slam3_fw` 複製）。
+  - fw 的修正（c758850）：已安裝套件的子圖中，相對於 `graphs/` 的 `tree:` 與其 `SubTree` 讀該套件的樹（`pkg://<pkg>/<rel>`），而非放置它的專案的。
+  - 發現但未改 fw：只存在於世界的 block（不寫 kind）的埠是世界的訊息型別，與 fw 原生型別（`fw/Image` 等）的輸入不相容（同框或跨框皆是精確比對），所以這裡改用有型別的 driver ＋ `sim:`。是否讓相同 `.msg` 形式的連線相容，留待決定。
+  - 驗證：兩個專案一起建置（orb 79 blocks、37 types、1 子圖、9 樹；diffbot 13 blocks），`fw check systems/diffbot_slam.graph.yaml` 兩個目標皆 ok（4 框、20 blocks）。Isaac Sim 上以 ORB 回饋完成 go-to-goal 的手動驗證待有 Isaac Sim 的機器。
+
