@@ -133,6 +133,12 @@
         "category": "fw"
       },
       {
+        "command": "fw.showTypeDoc",
+        "title": "Show Type Doc…",
+        "category": "fw",
+        "icon": "$(book)"
+      },
+      {
         "command": "fw.exportLaunch",
         "title": "Export the launch file",
         "category": "fw"
@@ -192,6 +198,11 @@
           "command": "fw.exportPackage",
           "when": "view == fw.library",
           "group": "1_fw"
+        },
+        {
+          "command": "fw.showTypeDoc",
+          "when": "view == fw.library",
+          "group": "1_fw"
         }
       ],
       "view/item/context": [
@@ -203,6 +214,11 @@
         {
           "command": "fw.library.openSource",
           "when": "view == fw.library && viewItem =~ /^fw\\.library\\.item\\./",
+          "group": "inline"
+        },
+        {
+          "command": "fw.showTypeDoc",
+          "when": "view == fw.library && viewItem == fw.library.item.types",
           "group": "inline"
         }
       ],
@@ -237,6 +253,10 @@
         {
           "command": "fw.connectUri",
           "when": "webviewId == 'fw.graph' && webviewSection == 'port'"
+        },
+        {
+          "command": "fw.showTypeDoc",
+          "when": "webviewId == 'fw.graph' && webviewSection == 'port' && type"
         },
         {
           "command": "fw.replaceBlock",

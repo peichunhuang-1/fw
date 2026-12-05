@@ -90,7 +90,9 @@ function portTitle(p: GraphPort, tree = false): string {
 // Only ports that carry data can come from or go to a URI
 function portContext(node: string, p: GraphPort): string | undefined {
   if (p.role !== "input" && p.role !== "output") return undefined;
-  return JSON.stringify({ webviewSection: "port", node, port: p.name, side: p.role === "input" ? "in" : "out", preventDefaultContextMenuItems: true });
+  // type: what Show Type Doc reads (UX plan §3.3); none while generic, or not known
+  return JSON.stringify({ webviewSection: "port", node, port: p.name, side: p.role === "input" ? "in" : "out",
+                          type: p.generic || !p.type ? undefined : p.type, preventDefaultContextMenuItems: true });
 }
 
 // at: the block.port it stands for, when that is not node.port (a folded group's)

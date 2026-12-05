@@ -5,6 +5,8 @@ import { groupOfKind, isBlockKind } from "../shared/spec_protocol";
 import type { LibraryGroupId, SpecListItem } from "../shared/spec_protocol";
 import type { ManifestBlock } from "./manifest";
 import { packageName } from "./new_block";
+import { readTypeList } from "./type_doc_model";
+import type { TypeSummary } from "./type_doc_model";
 
 export interface LibraryEntry {
   group: LibraryGroupId;
@@ -207,6 +209,7 @@ export interface InstalledPackage {
   counts: { blocks: number; types: number; subgraphs: number; trees: number };
   subgraphs: string[];  // relative to share/<pkg>/subgraphs/
   trees: string[];      // relative to share/<pkg>/trees/
+  docsIndex: string | null;  // its share/<pkg>/docs/docs_index.json: the types it documents; none when it has none
   shadowed: { prefix: string; version: string | null; abiStatus: string }[];
 }
 
@@ -242,6 +245,7 @@ export function readInstalledPackages(stdout: string): { packages: InstalledPack
       counts: { blocks: num(counts.blocks), types: num(counts.types), subgraphs: num(counts.subgraphs), trees: num(counts.trees) },
       subgraphs: strings(raw.subgraphs),
       trees: strings(raw.trees),
+      docsIndex: typeof raw.docs_index === "string" ? raw.docs_index : null,
       shadowed: (Array.isArray(raw.shadowed) ? raw.shadowed : []).map((sh: Record<string, unknown>) => ({
         prefix: typeof sh?.prefix === "string" ? sh.prefix : "",
         version: typeof sh?.version === "string" ? sh.version : null,
@@ -328,4 +332,18 @@ const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 export function packCommand(root: string, setup: string | null, setupExists: boolean): string {
   const pack = `fw pack --root ${shellQuote(root)} -o ${shellQuote(path.join(root, "dist"))} --verify`;
   return setup && setupExists ? `source ${shellQuote(setup)} && ${pack}` : pack;
+}
+
+// An installed package's types, from the docs_index.json fw packages names (UX plan §3.3, §4.4): what the Library lists
+// under it, each opening its wiki card. A string says why there are none
+export function installedTypes(pkg: InstalledPackage): TypeSummary[] | string {
+  if (!pkg.docsIndex) return "No type docs installed";
+  let text: string;
+  try {
+    text = fs.readFileSync(pkg.docsIndex, "utf8");
+  } catch {
+    return `Cannot read ${pkg.docsIndex}`;
+  }
+  const list = readTypeList(text);
+  return typeof list === "string" ? list : list.sort((a, b) => a.id.localeCompare(b.id));
 }

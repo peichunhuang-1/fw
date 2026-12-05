@@ -78,6 +78,7 @@ import {
   buildLibraryGroups,
   discoverProjectRoots,
   installedAssets,
+  installedTypes,
   otherPackages,
   packageTooltip,
   packCommand,
@@ -85,6 +86,7 @@ import {
   readInstalledPackages,
 } from "../src/library_model";
 import { amentPrefixes, manifestStamp } from "../src/manifest";
+import { readTypeList, typeDocMarkdown } from "../src/type_doc_model";
 import type { ManifestBlock } from "../src/manifest";
 
 const SAMPLE_SCHEMA: SpecSchema = {
@@ -1088,6 +1090,8 @@ test("readInstalledPackages reads fw packages --json and refuses anything else",
   assert.equal(p.abiStatus, "mismatch");
   assert.deepEqual(p.counts, { blocks: 3, types: 1, subgraphs: 2, trees: 1 });
   assert.deepEqual(p.shadowed, [{ prefix: "/opt/fw", version: "0.1.0", abiStatus: "ok" }]);
+  assert.equal(p.docsIndex, "/opt/ros/humble/share/pkg_provider/docs/docs_index.json");
+  assert.equal(read.packages[0].docsIndex, null);
   assert.equal(typeof readInstalledPackages("not json"), "string");
   assert.equal(typeof readInstalledPackages("{\"packages\":[]}"), "string");
 });
@@ -1161,4 +1165,78 @@ test("Export Package runs fw pack for the project, in its environment once it ha
     "source '/ws/install/setup.bash' && fw pack --root '/ws/src/ekf_nav' -o '/ws/src/ekf_nav/dist' --verify");
   assert.equal(packCommand("/ws/it's", "/ws/install/setup.bash", false), "fw pack --root '/ws/it'\\''s' -o '/ws/it'\\''s/dist' --verify");
   assert.equal(packCommand("/p", null, false), "fw pack --root '/p' -o '/p/dist' --verify");
+});
+
+// The type wiki card (UX plan §3.3), from what fw docs show --json --expand printed for fw/Pose2D
+test("typeDocMarkdown lays out fw docs show --json as a card, and says why there is none", () => {
+  const pose = {
+    fw_docs: 1,
+    type: {
+      id: "fw/Pose2D", name: "Pose2D", package: "fw", group: "geometry", kind: "message", cpp: "fw::Pose2D",
+      header: "fw/ros/msgs/geometry.hpp", cmake_target: "fw::ros", ros_package: "geometry_msgs", wire: "geometry_msgs/msg/Pose2D",
+      view: null, stamped: false, cross_box: true, cow: false, tile: false, description: "A pose | in the plane.",
+      fields: [
+        { name: "x", cpp_type: "double", default: "0", ref_cpp: null, description: "", unit: "m", range: null, key: null, group: null, persist: null, apply_immediate: false },
+        { name: "theta", cpp_type: "double", default: null, ref_cpp: null, description: "heading,\ncounter-clockwise", unit: null, range: ["-3.14", "3.14"], key: null, group: null, persist: null, apply_immediate: false },
+      ],
+      nested_enums: [{ name: "Frame", cpp: "fw::Pose2D::Frame", underlying_type: "uint8_t", strong: true, description: "", values: [{ name: "kMap", value: "0", description: "the map" }] }],
+      nested_types: [], methods: [], param_groups: [], enum_values: [], used_by: ["nav/Planner"],
+    },
+    compact: "double x = 0\ndouble theta\n",
+    expanded: "double x = 0\ndouble theta\n",
+  };
+  const card = typeDocMarkdown(JSON.stringify(pose));
+  assert.ok(!("error" in card));
+  if ("error" in card) return;
+  assert.equal(card.id, "fw/Pose2D");
+  const md = card.markdown;
+  assert.ok(md.startsWith("# `fw/Pose2D`\n\nA pose | in the plane.\n"));
+  assert.ok(md.includes("| **Header** | `#include \"fw/ros/msgs/geometry.hpp\"` |"));
+  assert.ok(md.includes("| **ROS wire** | `geometry_msgs/msg/Pose2D` |"));
+  assert.ok(md.includes("| **Cross-box** | yes |"));
+  // A unit or range on any field adds their columns; a cell stays on one line, its | escaped
+  assert.ok(md.includes("| Field | Type | Default | Unit | Range | Description |"));
+  assert.ok(md.includes("| `x` | `double` | `0` | m | — |  |"));
+  assert.ok(md.includes("| `theta` | `double` | — | — | -3.14 … 3.14 | heading, counter-clockwise |"));
+  assert.ok(md.includes("## enum `Frame` : `uint8_t`"));
+  assert.ok(md.includes("| `kMap` | 0 | the map |"));
+  assert.ok(md.includes("## Definition\n\n```\ndouble x = 0\ndouble theta\n```"));
+  assert.ok(md.includes("## Used by\n\n- `nav/Planner`"));
+  assert.ok(!md.includes("\n\n\n"));
+
+  assert.deepEqual(typeDocMarkdown('{"fw_docs":1,"error":"type not found: Nope"}'), { error: "type not found: Nope" });
+  assert.deepEqual(typeDocMarkdown(""), { error: "fw docs show gave no result" });
+  assert.ok("error" in typeDocMarkdown('{"fw_docs":2,"type":{}}'));
+});
+
+test("readTypeList reads fw docs list --types --json", () => {
+  const out = JSON.stringify({ fw_docs: 1, package: "", types: [
+    { id: "fw/Pose2D", kind: "message", package: "fw", wire: "geometry_msgs/msg/Pose2D", description: "pose" },
+    { id: "fw/int32", kind: "primitive", package: "fw", wire: null, description: "" },
+    { kind: "broken" },
+  ] });
+  assert.deepEqual(readTypeList(out), [
+    { id: "fw/Pose2D", kind: "message", package: "fw", wire: "geometry_msgs/msg/Pose2D", description: "pose" },
+    { id: "fw/int32", kind: "primitive", package: "fw", wire: null, description: "" },
+  ]);
+  assert.equal(readTypeList("nope"), "fw docs list gave no result");
+});
+
+test("installedTypes lists an installed package's documented types, sorted, and says why there are none", () => {
+  const read = readInstalledPackages(PACKAGES_JSON);
+  assert.ok(typeof read !== "string");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fw-types-"));
+  try {
+    const index = path.join(dir, "docs_index.json");
+    fs.writeFileSync(index, JSON.stringify({ fw_docs: 1, package: "pkg_provider", types: [
+      { id: "pkg_provider/Wheel", kind: "struct", package: "pkg_provider", wire: null, description: "a wheel" },
+      { id: "pkg_provider/Arm", kind: "message", package: "pkg_provider", wire: "pkg_provider/msg/Arm", description: "" },
+    ] }));
+    const pkg = { ...read.packages[1], docsIndex: index };
+    assert.deepEqual((installedTypes(pkg) as { id: string }[]).map((t) => t.id), ["pkg_provider/Arm", "pkg_provider/Wheel"]);
+    assert.equal(installedTypes(read.packages[0]), "No type docs installed");
+    assert.match(installedTypes({ ...pkg, docsIndex: path.join(dir, "missing.json") }) as string, /^Cannot read /);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

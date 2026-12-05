@@ -9,6 +9,7 @@ import {
   buildLibraryGroups,
   discoverProjectRoots,
   installedAssets,
+  installedTypes,
   otherPackages,
   packageTooltip,
   projectAssets,
@@ -17,6 +18,7 @@ import {
 } from "./library_model";
 import type { AssetEntry, InstalledPackage, LibraryEntry, LibraryGroupData } from "./library_model";
 import { amentPrefixes, manifestStamp, runManifest } from "./manifest";
+import type { TypeSummary } from "./type_doc_model";
 import type { ProjectEnv } from "./project_env";
 import { collectUnsavedProjectFiles, isUnderProjectRoot, SpecClient } from "./spec_client";
 
@@ -29,8 +31,10 @@ export type LibraryNode =
   | { nodeKind: "item"; item: LibraryEntry }
   | { nodeKind: "assets"; label: string; kind: AssetEntry["kind"]; items: AssetEntry[] }
   | { nodeKind: "asset"; asset: AssetEntry }
-  | { nodeKind: "installed"; packages: InstalledPackage[]; error: string | null }
-  | { nodeKind: "package"; pkg: InstalledPackage }
+  | { nodeKind: "installed"; root: string; packages: InstalledPackage[]; error: string | null }
+  | { nodeKind: "package"; root: string; pkg: InstalledPackage }
+  | { nodeKind: "types"; root: string; pkg: InstalledPackage }
+  | { nodeKind: "type"; root: string; type: TypeSummary }
   | { nodeKind: "message"; text: string };
 
 interface ProjectData {
@@ -193,7 +197,7 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
       return [
         ...data.groups.map((group): LibraryNode => ({ nodeKind: "group", group })),
         ...assets,
-        { nodeKind: "installed", packages: data.installed, error: data.installedError },
+        { nodeKind: "installed", root: element.root, packages: data.installed, error: data.installedError },
       ];
     }
     if (element.nodeKind === "assets") {
@@ -206,12 +210,19 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
     if (element.nodeKind === "installed") {
       if (element.error) return [{ nodeKind: "message", text: element.error }];
       if (element.packages.length === 0) return [{ nodeKind: "message", text: "No other fw packages on AMENT_PREFIX_PATH" }];
-      return element.packages.map((pkg) => ({ nodeKind: "package", pkg }));
+      return element.packages.map((pkg) => ({ nodeKind: "package", root: element.root, pkg }));
     }
     if (element.nodeKind === "package") {
-      const assets = installedAssets(element.pkg);
-      if (assets.length === 0) return [{ nodeKind: "message", text: "No sub-graphs or trees" }];
-      return assets.map((asset) => ({ nodeKind: "asset", asset }));
+      const assets: LibraryNode[] = installedAssets(element.pkg).map((asset) => ({ nodeKind: "asset", asset }));
+      const types: LibraryNode[] = element.pkg.docsIndex ? [{ nodeKind: "types", root: element.root, pkg: element.pkg }] : [];
+      if (assets.length + types.length === 0) return [{ nodeKind: "message", text: "No types, sub-graphs or trees" }];
+      return [...types, ...assets];
+    }
+    if (element.nodeKind === "types") {
+      const types = installedTypes(element.pkg);
+      if (typeof types === "string") return [{ nodeKind: "message", text: types }];
+      if (types.length === 0) return [{ nodeKind: "message", text: "No types" }];
+      return types.map((type) => ({ nodeKind: "type", root: element.root, type }));
     }
     if (element.nodeKind === "group") {
       if (element.group.items.length === 0) {
@@ -283,6 +294,22 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
       t.description = element.error ? "unavailable" : String(element.packages.length);
       t.contextValue = "fw.library.installed";
       t.iconPath = new vscode.ThemeIcon("library");
+      return t;
+    }
+    if (element.nodeKind === "types") {
+      const t = new vscode.TreeItem("Types", vscode.TreeItemCollapsibleState.Collapsed);
+      t.description = String(element.pkg.counts.types);
+      t.iconPath = new vscode.ThemeIcon("symbol-struct");
+      return t;
+    }
+    if (element.nodeKind === "type") {
+      const ty = element.type;
+      const t = new vscode.TreeItem(ty.id, vscode.TreeItemCollapsibleState.None);
+      t.description = [ty.kind, ty.wire ?? ""].filter(Boolean).join(" · ");
+      t.tooltip = ty.description || ty.id;
+      t.contextValue = "fw.library.type";
+      t.iconPath = new vscode.ThemeIcon("symbol-interface");
+      t.command = { command: "fw.showTypeDoc", title: "Show Type Doc", arguments: [ty.id, element.root] };
       return t;
     }
     if (element.nodeKind === "package") {

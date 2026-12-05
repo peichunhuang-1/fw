@@ -4,6 +4,7 @@ import { GraphEditor, VIEW_TYPE } from "./graph_editor";
 import { LibraryView } from "./library_view";
 import type { AssetEntry, LibraryEntry, LibraryNode } from "./library_view";
 import { exportPackage } from "./package_export";
+import { showTypeDoc, TYPE_DOC_SCHEME, TypeDocProvider } from "./type_doc";
 import { NewProject } from "./new_project";
 import { SpecCodeLensProvider } from "./spec_codelens";
 import type { OpenSpecEditorArgs } from "./spec_codelens";
@@ -84,6 +85,14 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     // The selected blocks when the one right-clicked is among them, else that one (§4.3 groups)
     vscode.commands.registerCommand("fw.newGroup", (context: { nodes: string[] }) => activeSession()?.newGroup(context.nodes)),
     vscode.commands.registerCommand("fw.exportPackage", (root?: string) => exportPackage((uri) => editor.setupScript(uri), typeof root === "string" ? root : undefined)),
+    vscode.workspace.registerTextDocumentContentProvider(TYPE_DOC_SCHEME, new TypeDocProvider(editor)),
+    // From a project type in the fw Library (its entry), an installed one (id and project root), a port's type on the
+    // canvas (its context), or picked from all of them
+    vscode.commands.registerCommand("fw.showTypeDoc", (arg?: string | LibraryEntry | { type: string }, root?: string) => {
+      if (typeof arg === "string") return showTypeDoc(editor, arg, typeof root === "string" ? root : undefined);
+      if (arg && "group" in arg) return showTypeDoc(editor, arg.name, arg.root);
+      return showTypeDoc(editor, arg && "type" in arg ? arg.type : undefined);
+    }),
     vscode.commands.registerCommand("fw.extractSubgraph", (context: { nodes: string[] }) => activeSession()?.extractSubgraph(context.nodes)),
     vscode.commands.registerCommand("fw.exportLaunch", () => activeSession()?.exportLaunch()),
     // The Real | Sim switch in the graph tab's title bar (plan isaac-sim D9)
