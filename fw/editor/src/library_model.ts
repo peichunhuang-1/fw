@@ -183,3 +183,140 @@ export function discoverProjectRoots(workspaceFolders: readonly string[]): { roo
   }
   return out;
 }
+
+// ---- Sub-graphs, trees and installed packages (UX plan §2.4, §4.4) ----
+
+// A sub-graph or tree file the library lists: the project's own (a path under the project, editable) or an installed
+// package's (under <prefix>/share/<pkg>/, read-only, written in a graph as pkg://<pkg>/<rel>)
+export interface AssetEntry {
+  kind: "subgraph" | "tree";
+  name: string;    // the file's name without .subgraph.yaml / .tree.yaml
+  file: string;    // absolute path
+  ref: string;     // how a graph refers to it: project-relative path, or pkg://<pkg>/<rel>
+  package: string;
+  readOnly: boolean;
+}
+
+// One package as `fw packages --json` reports it
+export interface InstalledPackage {
+  package: string;
+  version: string | null;
+  prefix: string;
+  abiStatus: string;  // ok / mismatch / v1-legacy
+  abiDetail: string | null;
+  counts: { blocks: number; types: number; subgraphs: number; trees: number };
+  subgraphs: string[];  // relative to share/<pkg>/subgraphs/
+  trees: string[];      // relative to share/<pkg>/trees/
+  shadowed: { prefix: string; version: string | null; abiStatus: string }[];
+}
+
+const SUBGRAPH_EXT = ".subgraph.yaml";
+const TREE_EXT = ".tree.yaml";
+
+function assetName(file: string): string {
+  const base = path.basename(file);
+  return base.endsWith(SUBGRAPH_EXT) ? base.slice(0, -SUBGRAPH_EXT.length) : base.endsWith(TREE_EXT) ? base.slice(0, -TREE_EXT.length) : base;
+}
+
+// Reads `fw packages --json`; a message when it is not that
+export function readInstalledPackages(stdout: string): { packages: InstalledPackage[]; prefixes: string[] } | string {
+  let doc: { fw_packages?: unknown; prefixes?: unknown; packages?: unknown };
+  try {
+    doc = JSON.parse(stdout);
+  } catch {
+    return "fw packages --json did not print JSON";
+  }
+  if (doc?.fw_packages === undefined || !Array.isArray(doc.packages)) return "fw packages --json printed something else";
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  const num = (v: unknown) => (typeof v === "number" ? v : 0);
+  const packages: InstalledPackage[] = [];
+  for (const raw of doc.packages as Record<string, unknown>[]) {
+    if (typeof raw?.package !== "string") continue;
+    const counts = (raw.counts ?? {}) as Record<string, unknown>;
+    packages.push({
+      package: raw.package,
+      version: typeof raw.version === "string" ? raw.version : null,
+      prefix: typeof raw.prefix === "string" ? raw.prefix : "",
+      abiStatus: typeof raw.abi_status === "string" ? raw.abi_status : "",
+      abiDetail: typeof raw.abi_detail === "string" ? raw.abi_detail : null,
+      counts: { blocks: num(counts.blocks), types: num(counts.types), subgraphs: num(counts.subgraphs), trees: num(counts.trees) },
+      subgraphs: strings(raw.subgraphs),
+      trees: strings(raw.trees),
+      shadowed: (Array.isArray(raw.shadowed) ? raw.shadowed : []).map((sh: Record<string, unknown>) => ({
+        prefix: typeof sh?.prefix === "string" ? sh.prefix : "",
+        version: typeof sh?.version === "string" ? sh.version : null,
+        abiStatus: typeof sh?.abi_status === "string" ? sh.abi_status : "",
+      })),
+    });
+  }
+  return { packages, prefixes: strings(doc.prefixes) };
+}
+
+// The project's own sub-graphs and trees: every *.subgraph.yaml / *.tree.yaml under <root>/graphs/ (where fw new and
+// the editor put them), sorted by path
+export function projectAssets(root: string, ownPackage: string): { subgraphs: AssetEntry[]; trees: AssetEntry[] } {
+  const subgraphs: AssetEntry[] = [];
+  const trees: AssetEntry[] = [];
+  const walk = (dir: string, depth: number) => {
+    if (depth > 8) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (e.name.startsWith(".")) continue;
+      const file = path.join(dir, e.name);
+      if (e.isDirectory()) walk(file, depth + 1);
+      else if (e.isFile() && (e.name.endsWith(SUBGRAPH_EXT) || e.name.endsWith(TREE_EXT))) {
+        const kind = e.name.endsWith(SUBGRAPH_EXT) ? "subgraph" : "tree";
+        const entry: AssetEntry = {
+          kind,
+          name: assetName(file),
+          file,
+          ref: path.relative(root, file).split(path.sep).join("/"),
+          package: ownPackage,
+          readOnly: false,
+        };
+        (kind === "subgraph" ? subgraphs : trees).push(entry);
+      }
+    }
+  };
+  walk(path.join(root, "graphs"), 0);
+  const byRef = (a: AssetEntry, b: AssetEntry) => a.ref.localeCompare(b.ref);
+  return { subgraphs: subgraphs.sort(byRef), trees: trees.sort(byRef) };
+}
+
+// An installed package's sub-graphs and trees, as files and as the pkg:// references a graph uses
+export function installedAssets(pkg: InstalledPackage): AssetEntry[] {
+  const share = path.join(pkg.prefix, "share", pkg.package);
+  const entry = (kind: AssetEntry["kind"], dir: string, rel: string): AssetEntry => ({
+    kind,
+    name: assetName(rel),
+    file: path.join(share, dir, ...rel.split("/")),
+    ref: `pkg://${pkg.package}/${rel}`,
+    package: pkg.package,
+    readOnly: true,
+  });
+  return [
+    ...[...pkg.subgraphs].sort().map((rel) => entry("subgraph", "subgraphs", rel)),
+    ...[...pkg.trees].sort().map((rel) => entry("tree", "trees", rel)),
+  ];
+}
+
+// The packages other than the project's own, by name; the tooltip says where each comes from and what it hides
+export function otherPackages(pkgs: readonly InstalledPackage[], ownPackage: string): InstalledPackage[] {
+  return pkgs.filter((p) => p.package !== ownPackage).sort((a, b) => a.package.localeCompare(b.package));
+}
+
+export function packageTooltip(pkg: InstalledPackage): string {
+  const lines = [
+    `${pkg.package} ${pkg.version ?? "(no version)"}`,
+    `from ${pkg.prefix}`,
+    `ABI: ${pkg.abiStatus}${pkg.abiDetail ? ` (${pkg.abiDetail})` : ""}`,
+    `${pkg.counts.blocks} blocks, ${pkg.counts.types} types, ${pkg.counts.subgraphs} sub-graphs, ${pkg.counts.trees} trees`,
+  ];
+  for (const sh of pkg.shadowed) lines.push(`hides ${sh.version ?? "?"} in ${sh.prefix} (ABI: ${sh.abiStatus})`);
+  return lines.join("\n");
+}

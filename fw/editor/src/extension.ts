@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { BtXml } from "./bt_xml";
 import { GraphEditor, VIEW_TYPE } from "./graph_editor";
 import { LibraryView } from "./library_view";
-import type { LibraryEntry, LibraryNode } from "./library_view";
+import type { AssetEntry, LibraryEntry, LibraryNode } from "./library_view";
 import { NewProject } from "./new_project";
 import { SpecCodeLensProvider } from "./spec_codelens";
 import type { OpenSpecEditorArgs } from "./spec_codelens";
@@ -53,6 +53,9 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     vscode.commands.registerCommand("fw.library.add", (node?: LibraryNode) => library.addToGroup(node)),
     vscode.commands.registerCommand("fw.library.openItem", (item?: LibraryEntry) => {
       if (item) return library.openItem(item);
+    }),
+    vscode.commands.registerCommand("fw.library.openAsset", (asset?: AssetEntry) => {
+      if (asset) return library.openAsset(asset);
     }),
     vscode.commands.registerCommand("fw.library.openSource", (node?: LibraryNode | LibraryEntry) => {
       if (!node) return;

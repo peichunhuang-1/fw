@@ -17,7 +17,7 @@ import { toVscodeDiagnostic } from "./graph_editor";
 import { CanvasSession } from "./canvas_session";
 import { projectRoot } from "./graph_run";
 import type { Positions } from "../shared/protocol";
-import { manifestStamp, runManifest } from "./manifest";
+import { amentPrefixes, manifestStamp, runManifest } from "./manifest";
 import type { LiveSample, TapSwitch } from "../shared/live_stats";
 import type { Probe, Problem } from "../shared/protocol";
 import { addEntry, chain, connectPort, dropStaleSync, freeName, insertNode, moveEntry, moveNode, newNodeText, removeKey, removeNodes,
@@ -257,10 +257,17 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     this.polling = install;
     clearInterval(this.manifestTimer);
     if (!install) return;
+    // Installed packages too (apt-get install / remove), once the setup script's environment is known
+    let prefixes: string[] = [];
     let last = manifestStamp(install);
+    void this.env().then((env) => {
+      if (this.polling !== install || typeof env === "string") return;
+      prefixes = amentPrefixes(env, install);
+      last = manifestStamp(install, prefixes);
+    });
     let settling = false;
     this.manifestTimer = setInterval(() => {
-      const now = manifestStamp(install);
+      const now = manifestStamp(install, prefixes);
       if (now !== last) {
         last = now;
         settling = true;

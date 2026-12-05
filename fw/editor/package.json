@@ -160,6 +160,11 @@
         "category": "fw"
       },
       {
+        "command": "fw.library.openAsset",
+        "title": "Open sub-graph or tree",
+        "category": "fw"
+      },
+      {
         "command": "fw.library.openSource",
         "title": "Open source",
         "category": "fw",
@@ -310,6 +315,10 @@
         },
         {
           "command": "fw.library.openSource",
+          "when": "false"
+        },
+        {
+          "command": "fw.library.openAsset",
           "when": "false"
         }
       ]

@@ -1,22 +1,46 @@
 // Native VS Code TreeView ("fw Library", view id `fw.library`) in the Explorer sidebar (block editor plan Q4, 2a.2, D3).
-// Lists project Blocks, Types, Parameters, and Hardware by merging `fw spec list` with `fw manifest`, each group with an inline `+`.
+// Lists project Blocks, Types, Parameters, and Hardware by merging `fw spec list` with `fw manifest`, each group with an inline `+`;
+// then the project's Sub-graphs and Trees, and the Installed Packages `fw packages --json` finds (UX plan §2.4, §4.4).
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { LibraryGroupId } from "../shared/spec_protocol";
-import { buildLibraryGroups, discoverProjectRoots, readPackageName } from "./library_model";
-import type { LibraryEntry, LibraryGroupData } from "./library_model";
-import { manifestStamp, runManifest } from "./manifest";
+import { fwRunProblem, runFw } from "./fw_process";
+import {
+  buildLibraryGroups,
+  discoverProjectRoots,
+  installedAssets,
+  otherPackages,
+  packageTooltip,
+  projectAssets,
+  readInstalledPackages,
+  readPackageName,
+} from "./library_model";
+import type { AssetEntry, InstalledPackage, LibraryEntry, LibraryGroupData } from "./library_model";
+import { amentPrefixes, manifestStamp, runManifest } from "./manifest";
 import type { ProjectEnv } from "./project_env";
 import { collectUnsavedProjectFiles, isUnderProjectRoot, SpecClient } from "./spec_client";
 
-export type { LibraryEntry, LibraryGroupData };
+export type { AssetEntry, InstalledPackage, LibraryEntry, LibraryGroupData };
 export { buildLibraryGroups, discoverProjectRoots };
 
 export type LibraryNode =
   | { nodeKind: "project"; root: string; name: string }
   | { nodeKind: "group"; group: LibraryGroupData }
   | { nodeKind: "item"; item: LibraryEntry }
+  | { nodeKind: "assets"; label: string; kind: AssetEntry["kind"]; items: AssetEntry[] }
+  | { nodeKind: "asset"; asset: AssetEntry }
+  | { nodeKind: "installed"; packages: InstalledPackage[]; error: string | null }
+  | { nodeKind: "package"; pkg: InstalledPackage }
   | { nodeKind: "message"; text: string };
+
+interface ProjectData {
+  groups: LibraryGroupData[];
+  subgraphs: AssetEntry[];
+  trees: AssetEntry[];
+  installed: InstalledPackage[];
+  installedError: string | null;
+  error: string | null;
+}
 
 const POLL_MS = 2000;
 const REFRESH_DEBOUNCE_MS = 250;
@@ -33,14 +57,15 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
   private readonly changed = new vscode.EventEmitter<LibraryNode | undefined | void>();
   readonly onDidChangeTreeData = this.changed.event;
 
-  private cache = new Map<string, Promise<{ groups: LibraryGroupData[]; error: string | null }>>();
+  private cache = new Map<string, Promise<ProjectData>>();
   private stamps = new Map<string, string>();
+  private prefixes = new Map<string, string[]>();  // per workspace folder: its AMENT_PREFIX_PATH, once known
   private disposables: vscode.Disposable[] = [];
   private debounceTimer: NodeJS.Timeout | undefined;
   private pollTimer: NodeJS.Timeout | undefined;
 
   constructor(private host: LibraryHost) {
-    const watcher = vscode.workspace.createFileSystemWatcher("**/*.{cpp,cc,hpp,h,msg}");
+    const watcher = vscode.workspace.createFileSystemWatcher("**/*.{cpp,cc,hpp,h,msg,subgraph.yaml,tree.yaml}");
     const schedule = () => this.scheduleRefresh();
     this.disposables.push(
       watcher,
@@ -80,7 +105,7 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
     const folders = (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
     let dirty = false;
     for (const folder of folders) {
-      const next = manifestStamp(path.join(folder, "install"));
+      const next = manifestStamp(path.join(folder, "install"), this.prefixes.get(folder) ?? []);
       const prev = this.stamps.get(folder);
       if (prev !== undefined && prev !== next) dirty = true;
       this.stamps.set(folder, next);
@@ -97,7 +122,7 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
     return process.env;
   }
 
-  private loadProject(root: string): Promise<{ groups: LibraryGroupData[]; error: string | null }> {
+  private loadProject(root: string): Promise<ProjectData> {
     const hit = this.cache.get(root);
     if (hit) return hit;
     const p = this.fetchProject(root);
@@ -105,25 +130,45 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
     return p;
   }
 
-  private async fetchProject(root: string): Promise<{ groups: LibraryGroupData[]; error: string | null }> {
+  private async fetchProject(root: string): Promise<ProjectData> {
     const env = await this.resolveEnv(root);
+    for (const f of vscode.workspace.workspaceFolders ?? []) {
+      const folder = f.uri.fsPath;
+      if (root === folder || root.startsWith(folder + path.sep)) this.prefixes.set(folder, amentPrefixes(env, path.join(folder, "install")));
+    }
+    const own = readPackageName(root);
+    const { subgraphs, trees } = projectAssets(root, own);
+    const failed = (error: string): ProjectData => ({ groups: [], subgraphs, trees, installed: [], installedError: null, error });
     const ac = new AbortController();
     // BE11: check fw_spec schema compatibility first
     const schemaRes = await this.host.specClient.schema(root, env, ac.signal);
-    if (!schemaRes.ok) {
-      return { groups: [], error: schemaRes.error };
-    }
+    if (!schemaRes.ok) return failed(schemaRes.error);
     const unsaved = collectUnsavedProjectFiles(root, vscode.workspace.textDocuments);
-    const [listed, manifestRes] = await Promise.all([
+    const [listed, manifestRes, packagesRun] = await Promise.all([
       this.host.specClient.list(root, env, unsaved, ac.signal),
       runManifest(root, env, ac.signal),
+      runFw(["packages", "--json"], { cwd: root, env, signal: ac.signal }),
     ]);
-    if (!listed.ok) {
-      return { groups: [], error: listed.error };
-    }
+    if (!listed.ok) return failed(listed.error);
     const manifestBlocks = manifestRes.manifest ? [...manifestRes.manifest.blocks.values()] : [];
-    const own = readPackageName(root);
-    return { groups: buildLibraryGroups(listed.data.items, manifestBlocks, own, root), error: null };
+    // fw packages exits 1 when it found a problem (two packages registering one block, ...) but still prints them all
+    let installed: InstalledPackage[] = [];
+    let installedError: string | null = null;
+    if (packagesRun.kind === "ended" && packagesRun.stdout.trim()) {
+      const read = readInstalledPackages(packagesRun.stdout);
+      if (typeof read === "string") installedError = read;
+      else installed = otherPackages(read.packages, own);
+    } else {
+      installedError = fwRunProblem(["packages"], packagesRun) ?? "fw packages printed nothing";
+    }
+    return {
+      groups: buildLibraryGroups(listed.data.items, manifestBlocks, own, root),
+      subgraphs,
+      trees,
+      installed,
+      installedError,
+      error: null,
+    };
   }
 
   async getChildren(element?: LibraryNode): Promise<LibraryNode[]> {
@@ -140,8 +185,33 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
     }
     if (element.nodeKind === "project") {
       const data = await this.loadProject(element.root);
-      if (data.error) return [{ nodeKind: "message", text: data.error }];
-      return data.groups.map((group) => ({ nodeKind: "group", group }));
+      const assets: LibraryNode[] = [
+        { nodeKind: "assets", label: "Sub-graphs", kind: "subgraph", items: data.subgraphs },
+        { nodeKind: "assets", label: "Trees", kind: "tree", items: data.trees },
+      ];
+      if (data.error) return [{ nodeKind: "message", text: data.error }, ...assets];
+      return [
+        ...data.groups.map((group): LibraryNode => ({ nodeKind: "group", group })),
+        ...assets,
+        { nodeKind: "installed", packages: data.installed, error: data.installedError },
+      ];
+    }
+    if (element.nodeKind === "assets") {
+      if (element.items.length === 0) {
+        const where = element.kind === "subgraph" ? "graphs/**/*.subgraph.yaml" : "graphs/**/*.tree.yaml";
+        return [{ nodeKind: "message", text: `None yet (${where})` }];
+      }
+      return element.items.map((asset) => ({ nodeKind: "asset", asset }));
+    }
+    if (element.nodeKind === "installed") {
+      if (element.error) return [{ nodeKind: "message", text: element.error }];
+      if (element.packages.length === 0) return [{ nodeKind: "message", text: "No other fw packages on AMENT_PREFIX_PATH" }];
+      return element.packages.map((pkg) => ({ nodeKind: "package", pkg }));
+    }
+    if (element.nodeKind === "package") {
+      const assets = installedAssets(element.pkg);
+      if (assets.length === 0) return [{ nodeKind: "message", text: "No sub-graphs or trees" }];
+      return assets.map((asset) => ({ nodeKind: "asset", asset }));
     }
     if (element.nodeKind === "group") {
       if (element.group.items.length === 0) {
@@ -188,6 +258,43 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
       };
       return t;
     }
+    if (element.nodeKind === "assets") {
+      const t = new vscode.TreeItem(
+        element.label,
+        element.items.length > 0 ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed,
+      );
+      t.description = String(element.items.length);
+      t.contextValue = `fw.library.assets.${element.kind}`;
+      t.iconPath = new vscode.ThemeIcon(element.kind === "subgraph" ? "type-hierarchy" : "list-tree");
+      return t;
+    }
+    if (element.nodeKind === "asset") {
+      const a = element.asset;
+      const t = new vscode.TreeItem(a.name, vscode.TreeItemCollapsibleState.None);
+      t.description = a.readOnly ? a.ref : path.dirname(a.ref) === "." ? "" : path.dirname(a.ref);
+      t.tooltip = `${a.ref}\n${a.file}${a.readOnly ? "\n(installed: read-only)" : ""}`;
+      t.contextValue = `fw.library.asset.${a.kind}${a.readOnly ? ".installed" : ""}`;
+      t.iconPath = new vscode.ThemeIcon(a.readOnly ? "lock" : a.kind === "subgraph" ? "type-hierarchy" : "list-tree");
+      t.command = { command: "fw.library.openAsset", title: "Open", arguments: [a] };
+      return t;
+    }
+    if (element.nodeKind === "installed") {
+      const t = new vscode.TreeItem("Installed Packages", vscode.TreeItemCollapsibleState.Collapsed);
+      t.description = element.error ? "unavailable" : String(element.packages.length);
+      t.contextValue = "fw.library.installed";
+      t.iconPath = new vscode.ThemeIcon("library");
+      return t;
+    }
+    if (element.nodeKind === "package") {
+      const p = element.pkg;
+      const t = new vscode.TreeItem(p.package, vscode.TreeItemCollapsibleState.Collapsed);
+      const flags = [p.abiStatus !== "ok" ? `ABI ${p.abiStatus}` : "", p.shadowed.length > 0 ? `hides ${p.shadowed.length}` : ""].filter(Boolean);
+      t.description = [p.version ?? "", ...flags].filter(Boolean).join(" · ");
+      t.tooltip = packageTooltip(p);
+      t.contextValue = "fw.library.package";
+      t.iconPath = new vscode.ThemeIcon(p.abiStatus === "ok" ? "package" : "warning");
+      return t;
+    }
     const msg = new vscode.TreeItem(element.text, vscode.TreeItemCollapsibleState.None);
     msg.iconPath = new vscode.ThemeIcon("info");
     return msg;
@@ -199,6 +306,14 @@ export class LibraryView implements vscode.TreeDataProvider<LibraryNode>, vscode
       return;
     }
     await this.openSource(item);
+  }
+
+  // A tree opens in the tree editor; a sub-graph as text until the graph editor has its sub-graph mode. An installed one
+  // is under a prefix the user does not own: VS Code opens it read-only
+  async openAsset(asset: AssetEntry): Promise<void> {
+    const uri = vscode.Uri.file(asset.file);
+    if (asset.kind === "tree") await vscode.commands.executeCommand("vscode.openWith", uri, "fw.tree");
+    else await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri), { preview: !asset.readOnly });
   }
 
   async openSource(item: LibraryEntry): Promise<void> {

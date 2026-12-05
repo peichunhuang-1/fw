@@ -715,7 +715,8 @@ test("the manifest gives the palette: blocks by the key they are written with, a
     "p resource resource a/M", "p resource resource fw/File",
   ]);
   assert.match(readManifest("nope") as string, /no result/);
-  assert.match(readManifest('{"fw_manifest":2,"packages":[],"builtin":[]}') as string, /format 1, fw gave 2/);
+  assert.match(readManifest('{"fw_manifest":3,"packages":[],"builtin":[]}') as string, /format 1 or 2, fw gave 3/);
+  assert.equal(typeof readManifest('{"fw_manifest":2,"packages":[],"builtin":[]}'), "object");  // manifest v2 (UX plan Phase 1)
 });
 
 test("ports: the manifest's first, then what edges use; types and what is not known", () => {

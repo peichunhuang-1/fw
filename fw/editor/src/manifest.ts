@@ -135,9 +135,24 @@ export async function runManifest(cwd: string, env: NodeJS.ProcessEnv, signal: A
   return typeof read === "string" ? fail(read) : { manifest: read, failure: null };
 }
 
-// What a build leaves, by where colcon puts it: install/share/<pkg>/ when merged, install/<pkg>/share/<pkg>/ when not.
+// The prefixes of AMENT_PREFIX_PATH other than the project's own install folder (which manifestStamp reads by its own
+// layouts): /opt/fw, /opt/ros/<distro> and other overlays, where apt-get install / remove adds or takes a package
+export function amentPrefixes(env: NodeJS.ProcessEnv | undefined, install = ""): string[] {
+  const own = install ? path.resolve(install) : "";
+  const out: string[] = [];
+  for (const p of (env?.AMENT_PREFIX_PATH ?? "").split(":")) {
+    if (!p) continue;
+    const abs = path.resolve(p);
+    if (own && (abs === own || abs.startsWith(own + path.sep))) continue;
+    if (!out.includes(abs)) out.push(abs);
+  }
+  return out;
+}
+
+// What a build leaves, by where colcon puts it: install/share/<pkg>/ when merged, install/<pkg>/share/<pkg>/ when not;
+// and, for each of `prefixes` (amentPrefixes), <prefix>/share/<pkg>/: an installed package (UX plan §4.4).
 // Read by asking every so often: VS Code's recursive file watcher did not fire on Linux in a container (§4.9).
-export function manifestStamp(install: string): string {
+export function manifestStamp(install: string, prefixes: readonly string[] = []): string {
   const entries = (dir: string) => {
     try {
       return fs.readdirSync(dir);
@@ -145,7 +160,11 @@ export function manifestStamp(install: string): string {
       return [];
     }
   };
-  const shares = [path.join(install, "share"), ...entries(install).map((p) => path.join(install, p, "share"))];
+  const shares = [
+    path.join(install, "share"),
+    ...entries(install).map((p) => path.join(install, p, "share")),
+    ...prefixes.map((p) => path.join(p, "share")),
+  ];
   const stamps: string[] = [];
   for (const share of shares) {
     for (const pkg of entries(share)) {

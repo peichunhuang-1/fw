@@ -74,7 +74,16 @@ import {
   verifyDocumentVersions,
 } from "../src/spec_edits_pure";
 import { readLayoutExposed, readLayoutRoutes, readLayoutText, writeLayoutText } from "../src/layout";
-import { buildLibraryGroups, discoverProjectRoots } from "../src/library_model";
+import {
+  buildLibraryGroups,
+  discoverProjectRoots,
+  installedAssets,
+  otherPackages,
+  packageTooltip,
+  projectAssets,
+  readInstalledPackages,
+} from "../src/library_model";
+import { amentPrefixes, manifestStamp } from "../src/manifest";
 import type { ManifestBlock } from "../src/manifest";
 
 const SAMPLE_SCHEMA: SpecSchema = {
@@ -1042,4 +1051,106 @@ test("2b.5 manifestBlockToSpec and buildEditPlanDiffs handle manifest fallback a
   assert.equal(diffs[1].removed, 1);
   assert.ok(diffs[1].lines.some((l) => l.kind === "add" && l.text.includes("k_gain")));
   assert.equal(diffs[2].file, "graphs/g.graph.layout.json");
+});
+
+// ---- Sub-graphs, trees and installed packages in fw Library (UX plan §2.4, §4.4) ----
+
+const PACKAGES_JSON = JSON.stringify({
+  fw_packages: 1,
+  abi: { version: 12, arch: "aarch64", compiler: "gcc" },
+  prefixes: ["/ws/install", "/opt/ros/humble"],
+  packages: [
+    {
+      package: "ekf_nav", version: "0.1.0", manifest_version: 2, prefix: "/ws/install", manifest: "m", abi_status: "ok",
+      abi_detail: null, counts: { blocks: 5, types: 2, subgraphs: 0, trees: 1, graphs: 2, docs: 0 },
+      subgraphs: [], trees: ["mission.tree.yaml"], graphs: [], docs_index: null, shadowed: [],
+    },
+    {
+      package: "pkg_provider", version: "0.2.0", manifest_version: 2, prefix: "/opt/ros/humble", manifest: "m",
+      abi_status: "mismatch", abi_detail: "abi 11, this fw 12",
+      counts: { blocks: 3, types: 1, subgraphs: 2, trees: 1, graphs: 0, docs: 1 },
+      subgraphs: ["drive/loop.subgraph.yaml", "arm.subgraph.yaml"], trees: ["patrol.tree.yaml"], graphs: [],
+      docs_index: "/opt/ros/humble/share/pkg_provider/docs/docs_index.json",
+      shadowed: [{ prefix: "/opt/fw", version: "0.1.0", abi_status: "ok", manifest: "m" }],
+    },
+  ],
+  errors: [],
+});
+
+test("readInstalledPackages reads fw packages --json and refuses anything else", () => {
+  const read = readInstalledPackages(PACKAGES_JSON);
+  assert.ok(typeof read !== "string");
+  assert.deepEqual(read.prefixes, ["/ws/install", "/opt/ros/humble"]);
+  assert.equal(read.packages.length, 2);
+  const p = read.packages[1];
+  assert.equal(p.version, "0.2.0");
+  assert.equal(p.abiStatus, "mismatch");
+  assert.deepEqual(p.counts, { blocks: 3, types: 1, subgraphs: 2, trees: 1 });
+  assert.deepEqual(p.shadowed, [{ prefix: "/opt/fw", version: "0.1.0", abiStatus: "ok" }]);
+  assert.equal(typeof readInstalledPackages("not json"), "string");
+  assert.equal(typeof readInstalledPackages("{\"packages\":[]}"), "string");
+});
+
+test("otherPackages leaves out the project's own; installedAssets gives pkg:// references and files", () => {
+  const read = readInstalledPackages(PACKAGES_JSON);
+  assert.ok(typeof read !== "string");
+  const others = otherPackages(read.packages, "ekf_nav");
+  assert.deepEqual(others.map((p) => p.package), ["pkg_provider"]);
+  const assets = installedAssets(others[0]);
+  assert.deepEqual(assets.map((a) => [a.kind, a.name, a.ref]), [
+    ["subgraph", "arm", "pkg://pkg_provider/arm.subgraph.yaml"],
+    ["subgraph", "loop", "pkg://pkg_provider/drive/loop.subgraph.yaml"],
+    ["tree", "patrol", "pkg://pkg_provider/patrol.tree.yaml"],
+  ]);
+  assert.equal(assets[1].file, path.join("/opt/ros/humble", "share", "pkg_provider", "subgraphs", "drive", "loop.subgraph.yaml"));
+  assert.ok(assets.every((a) => a.readOnly && a.package === "pkg_provider"));
+  const tip = packageTooltip(others[0]);
+  assert.match(tip, /from \/opt\/ros\/humble/);
+  assert.match(tip, /ABI: mismatch \(abi 11, this fw 12\)/);
+  assert.match(tip, /hides 0\.1\.0 in \/opt\/fw/);
+});
+
+test("projectAssets finds the project's sub-graphs and trees under graphs/", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "fw-assets-"));
+  try {
+    fs.mkdirSync(path.join(root, "graphs", "subgraphs"), { recursive: true });
+    fs.mkdirSync(path.join(root, "graphs", ".hidden"), { recursive: true });
+    fs.writeFileSync(path.join(root, "graphs", "subgraphs", "double_scale.subgraph.yaml"), "blocks: {}\n");
+    fs.writeFileSync(path.join(root, "graphs", "mission.tree.yaml"), "root: {}\n");
+    fs.writeFileSync(path.join(root, "graphs", "nav.graph.yaml"), "boxes: {}\n");
+    fs.writeFileSync(path.join(root, "graphs", ".hidden", "x.subgraph.yaml"), "\n");
+    fs.writeFileSync(path.join(root, "top.subgraph.yaml"), "\n");  // outside graphs/: not listed
+    const { subgraphs, trees } = projectAssets(root, "ekf_nav");
+    assert.deepEqual(subgraphs.map((a) => [a.name, a.ref, a.readOnly]), [["double_scale", "graphs/subgraphs/double_scale.subgraph.yaml", false]]);
+    assert.deepEqual(trees.map((a) => a.ref), ["graphs/mission.tree.yaml"]);
+    assert.equal(trees[0].package, "ekf_nav");
+    assert.deepEqual(projectAssets(path.join(root, "missing"), ""), { subgraphs: [], trees: [] });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("manifestStamp also sees packages installed in other prefixes; amentPrefixes leaves the project's install out", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fw-stamp-"));
+  try {
+    const install = path.join(dir, "ws", "install");
+    const opt = path.join(dir, "opt", "ros");
+    fs.mkdirSync(path.join(install, "share", "ekf_nav"), { recursive: true });
+    fs.writeFileSync(path.join(install, "share", "ekf_nav", "fw_manifest.json"), "{}");
+    fs.mkdirSync(path.join(opt, "share", "rclcpp"), { recursive: true });  // not an fw package
+    const prefixes = amentPrefixes({ AMENT_PREFIX_PATH: [install, path.join(install, "ekf_nav"), opt, opt, ""].join(":") }, install);
+    assert.deepEqual(prefixes, [opt]);
+    assert.deepEqual(amentPrefixes({}), []);
+    const before = manifestStamp(install, prefixes);
+    assert.equal(before, manifestStamp(install));  // nothing of fw's under opt yet
+    fs.mkdirSync(path.join(opt, "share", "pkg_provider"), { recursive: true });
+    fs.writeFileSync(path.join(opt, "share", "pkg_provider", "fw_manifest.json"), "{}");  // apt-get install
+    const after = manifestStamp(install, prefixes);
+    assert.notEqual(after, before);
+    assert.equal(manifestStamp(install), before);  // without the prefixes, as before
+    fs.rmSync(path.join(opt, "share", "pkg_provider"), { recursive: true });  // apt-get remove
+    assert.equal(manifestStamp(install, prefixes), before);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

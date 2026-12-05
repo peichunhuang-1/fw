@@ -29,7 +29,7 @@ import { GraphRun, projectRoot } from "./graph_run";
 import type { Exposed } from "./layout";
 import type { Routes } from "./layout";
 import type { Positions } from "../shared/protocol";
-import { FILE_RESOURCE, manifestStamp, rosNeeds, runManifest } from "./manifest";
+import { amentPrefixes, FILE_RESOURCE, manifestStamp, rosNeeds, runManifest } from "./manifest";
 import type { RosBinding } from "./manifest";
 import type { LiveSample, TapRefused, TapSwitch } from "../shared/live_stats";
 import { configFilesOf, pendingGroups } from "../shared/pending_view";
@@ -1833,10 +1833,17 @@ export class GraphSession extends CanvasSession<ToWebview> {
     // so it counts when they have stopped changing
     clearInterval(this.manifestTimer);
     const install = path.dirname(script);
+    // Installed packages too (apt-get install / remove): the prefixes once the setup script's environment is known
+    let prefixes: string[] = [];
     let last = manifestStamp(install);
+    void this.editor.env.get(script).then((r) => {
+      if (this.watching !== script) return;
+      prefixes = amentPrefixes(r.env ?? undefined, install);
+      last = manifestStamp(install, prefixes);
+    });
     let settling = false;
     this.manifestTimer = setInterval(() => {
-      const now = manifestStamp(install);
+      const now = manifestStamp(install, prefixes);
       if (now !== last) {
         last = now;
         settling = true;
