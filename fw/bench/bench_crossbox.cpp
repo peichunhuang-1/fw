@@ -30,7 +30,8 @@
 // it once (shm_kb_highest says how much of it is the ring). memory_amplification_<transport> compares each case of one sender and one receiver
 // with size_64b_1000hz of the same transport: (memory_kb - its memory_kb) / the message size, the copies of a message
 // the transport keeps alive. shm_files_highest against shm_files_at_end of a varying size shows whether the ring's
-// old segments are released when it grows. quick runs a subset (one size of each order,
+// old segments are released when it grows. CPU (Suite 3B, §4.2): each process's CPU time over the window, per second
+// and per message it sent or received (sender_cpu_us_per_msg, receiver_cpu_us_per_msg). quick runs a subset (one size of each order,
 // no restart_sender) for 3 s each; standard every case for 15 s each.
 //
 //   bench_crossbox [--profile quick|standard] [--seconds S] [--cases name,...] [--transports shm,ros,rclcpp]
@@ -224,10 +225,23 @@ fw::GraphSpec case_graph() {
 }
 
 std::int64_t pss_at_end = -1;  // this process's PSS when the parent said stop, before the box shut down
+std::atomic<std::int64_t> cpu_window_ns{-1};  // this process's CPU time over the window
+
+// Samples the process's CPU at the window's start and end
+void watch_cpu() {
+    while (!win_from.load()) std::this_thread::sleep_for(5ms);
+    fb::sleep_until_ns(win_from.load());
+    const auto a = fb::probe_rusage();
+    fb::sleep_until_ns(win_to.load());
+    const auto b = fb::probe_rusage() - a;
+    cpu_window_ns = b.user_ns + b.system_ns;
+}
 
 void write_result() {
     std::lock_guard<std::mutex> lk(S.mu);
     const std::int64_t span = win_to.load() - win_from.load();
+    const std::int64_t cpu = cpu_window_ns.load();
+    const double msgs = double(R.role == "send" ? S.sent : S.received);
     fb::Json::Object o;
     o.add("role", R.role)
         .add("sent", S.sent)
@@ -238,6 +252,8 @@ void write_result() {
         .raw("jitter", S.jitter.json())
         .add("longest_gap_ns", S.longest_gap)
         .add("pss_kb", pss_at_end)
+        .add("cpu_ms_per_s", cpu >= 0 && span > 0 ? double(cpu) / 1e6 / (double(span) / 1e9) : -1.0)
+        .add("cpu_us_per_msg", cpu >= 0 && msgs > 0 ? double(cpu) / 1e3 / msgs : -1.0)
         .add("reconnect_ns", S.first_any && R.spawned ? S.first_any - R.spawned : std::int64_t(0));
     std::ofstream(R.dir + "/" + R.name + ".json") << o.str() << "\n";
 }
@@ -247,6 +263,8 @@ int run_process() {
     rclcpp::init(0, nullptr);
     std::thread window(watch_window);
     window.detach();
+    std::thread cpu(watch_cpu);
+    cpu.detach();
     std::string box;
     if (R.role == "send") box = box_name("tx");
     else if (R.role == "relay") box = box_name("mid");
@@ -461,6 +479,8 @@ std::string run_case(const char* self, const Case& c, const std::string& transpo
             continue;
         }
         pss_kb += std::max(0.0, field(j, "pss_kb"));
+        if (name == "send") m.add("sender_cpu_us_per_msg", field(j, "cpu_us_per_msg"));
+        if (name == "recv0") m.add("receiver_cpu_us_per_msg", field(j, "cpu_us_per_msg"));
         if (name.rfind("send", 0) == 0) {
             sent += field(j, "sent");
             m.raw(name, j);

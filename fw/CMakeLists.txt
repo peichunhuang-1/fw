@@ -366,6 +366,39 @@ if(BUILD_TESTING)
   add_executable(bench_intrabox bench/bench_intrabox.cpp)  # Suite 1B: connections inside one box
   target_link_libraries(bench_intrabox PRIVATE fw_core)
   # Suite 2A: memory of large data inside one box; with fw::Image when fw_image is built
+  # Suite 3A: a box's start, stage by stage; it loads block libraries of 1, 10 and 50 blocks made here
+  foreach(n 1 10 50)
+    set(fw_gen "#include \"fw/fw.hpp\"\n")
+    foreach(i RANGE 1 ${n})
+      string(APPEND fw_gen "void bg${n}_${i}(const int& x, int& y) { y = x + ${i}; }\n"
+             "FW_REGISTER_ALGORITHM(bg${n}_${i}, INPUTS((\"x\", int, trigger)), OUTPUTS((\"y\", int)));\n")
+    endforeach()
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/bench_gen/blocks_${n}.cpp.in "${fw_gen}")
+    configure_file(${CMAKE_CURRENT_BINARY_DIR}/bench_gen/blocks_${n}.cpp.in
+                   ${CMAKE_CURRENT_BINARY_DIR}/bench_gen/blocks_${n}.cpp COPYONLY)  # touched only when it changes
+    add_library(fw_bench_blocks_${n} SHARED ${CMAKE_CURRENT_BINARY_DIR}/bench_gen/blocks_${n}.cpp)
+    target_link_libraries(fw_bench_blocks_${n} PRIVATE fw_core)
+  endforeach()
+  add_executable(bench_cpu_preload bench/bench_cpu_preload.cpp)
+  target_link_libraries(bench_cpu_preload PRIVATE fw_graph)
+  add_dependencies(bench_cpu_preload fw_bench_blocks_1 fw_bench_blocks_10 fw_bench_blocks_50)
+  # Suite 3B: fw's own sustained CPU; with fw_ros: the real TapRecorder and mcap writers with each compression
+  add_executable(bench_cpu_sustained bench/bench_cpu_sustained.cpp)
+  target_link_libraries(bench_cpu_sustained PRIVATE fw_graph)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 11)
+    target_compile_options(bench_cpu_sustained PRIVATE -Wno-mismatched-new-delete)  # its operator new / delete pair
+  endif()
+  if(TARGET fw_ros)
+    fw_link_unique(bench_cpu_sustained PRIVATE fw_ros ${FW_MCAP_TARGET})
+    target_compile_definitions(bench_cpu_sustained PRIVATE FW_BENCH_ROS)
+  endif()
+  # Suite 4: CPU bursts and what they do to a 1 kHz control loop; with fw_ros: B2 records through the TapRecorder
+  add_executable(bench_cpu_burst bench/bench_cpu_burst.cpp)
+  target_link_libraries(bench_cpu_burst PRIVATE fw_graph)
+  if(TARGET fw_ros)
+    fw_link_unique(bench_cpu_burst PRIVATE fw_ros ${FW_MCAP_TARGET})
+    target_compile_definitions(bench_cpu_burst PRIVATE FW_BENCH_ROS)
+  endif()
   add_executable(bench_memory_soak bench/bench_memory_soak.cpp)  # Suite 2B: the long run and its leak regression
   target_link_libraries(bench_memory_soak PRIVATE fw_core)
   add_executable(bench_memory_audit bench/bench_memory_audit.cpp)
