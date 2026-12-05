@@ -400,7 +400,7 @@ private:
                     if (k == "tree") {
                         if (auto s = scalar(x, what + " tree")) {
                             if (auto why = path_problem(*s); !why.empty()) error(x, what + " tree '" + *s + "': " + why);
-                            else t.tree_path = *s;
+                            else t.tree_path = in_package(*s);
                         }
                     } else {
                         t.ports.emplace_back(k, value(x, what + " " + k));
@@ -518,6 +518,15 @@ private:
             if (t.cases.size() < i) t.cases.resize(i);
             t.cases[i - 1] = std::move(v);
         }
+    }
+
+    // A tree of an installed package (pkg://<pkg>/...) names its SubTrees as its project did, relative to graphs/:
+    // they are the package's too (graphs/trees/x.tree.yaml is installed at pkg://<pkg>/x.tree.yaml)
+    std::string in_package(const std::string& path) const {
+        if (rel_.rfind("pkg://", 0) != 0 || path.rfind("pkg://", 0) == 0) return path;
+        const std::string pkg = rel_.substr(6, rel_.find('/', 6) - 6);
+        const std::string trees = "trees/";
+        return "pkg://" + pkg + "/" + (path.rfind(trees, 0) == 0 ? path.substr(trees.size()) : path);
     }
 
     void subtree(TreeNode& t, const YAML::Node& at) {

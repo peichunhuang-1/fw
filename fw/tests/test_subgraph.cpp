@@ -113,6 +113,13 @@ FW_REGISTER_ALGORITHM(inc, INPUTS(("x", int, trigger)), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(dbl, INPUTS(("x", int, trigger)), OUTPUTS(("y", int)));
 FW_REGISTER_ALGORITHM(left_sink, INPUTS(("x", int, trigger)));
 FW_REGISTER_ALGORITHM(right_sink, INPUTS(("x", int, trigger)));
+namespace {
+fw::bt::Status sg_twice(const int& x, int& out) {
+    out = 2 * x;
+    return fw::bt::Status::SUCCESS;
+}
+}  // namespace
+FW_REGISTER_BT_ACTION(sg_twice, INPUTS(("x", int, latest)), OUTPUTS(("out", int)));
 
 TEST_CASE(two_instances_of_one_file_in_one_box) {
     Project p;
@@ -362,6 +369,67 @@ edges:
     const std::string edited = std::string(kChain) + "  # edited\n";
     const auto u = fw::parse_graph_text(kParent, p.graph(), {{"subgraphs/chain.subgraph.yaml", edited}});
     CHECK(u.graph && u.graph->subgraphs.at(0).sha256 == fw::internal::sha256_hex(edited));
+}
+
+// A tree an installed package's sub-graph names relative to graphs/ is that package's (share/<pkg>/trees/), not the
+// placing project's, and so are its SubTrees: orb_slam3_fw's SLAM sub-graph, placed from diffbot_fw, names
+// trees/tracking/tracking.tree.yaml, which names trees/tracking/track_frame.tree.yaml
+TEST_CASE(trees_of_a_pkg_sub_graph_are_the_package_s) {
+    Project p;
+    const fs::path prefix = p.root / "install";
+    const fs::path share = prefix / "share" / "provider";
+    fs::create_directories(share / "subgraphs");
+    fs::create_directories(share / "trees" / "inner");
+    std::ofstream(share / "subgraphs" / "treed.subgraph.yaml") << R"(version: 1
+blocks:
+  t: { tree: trees/inner/t.tree.yaml }
+ports:
+  inputs:
+    in: { to: t.x }
+  outputs:
+    out: { from: t.out }
+)";
+    std::ofstream(share / "trees" / "inner" / "t.tree.yaml") << R"(version: 1
+inputs:
+  x: { type: fw/int32, mode: trigger, queue: { depth: 2, policy: drop_oldest } }
+outputs:
+  out: { type: fw/int32 }
+root:
+  SubTree: { tree: trees/inner/leaf.tree.yaml, x: "{x}", out: "{out}" }
+)";
+    // ... whose SubTree, named relative to graphs/ as its project did, is the package's too
+    std::ofstream(share / "trees" / "inner" / "leaf.tree.yaml") << R"(version: 1
+inputs:
+  x: { type: fw/int32 }
+outputs:
+  out: { type: fw/int32 }
+root:
+  sg_twice: { x: "{x}", out: "{out}" }
+)";
+    const char* old = std::getenv("AMENT_PREFIX_PATH");
+    const std::string saved = old ? old : "";
+    setenv("AMENT_PREFIX_PATH", prefix.string().c_str(), 1);
+    const auto r = fw::parse_graph_text(R"(version: 1
+ros_distro: humble
+boxes:
+  box:
+    blocks:
+      feed: { algorithm: inc }
+      left: { subgraph: pkg://provider/treed.subgraph.yaml }
+      ls: { algorithm: left_sink }
+edges:
+  - feed.y -> left.in
+  - left.out -> ls.x
+)",
+                                        p.graph());
+    if (old) setenv("AMENT_PREFIX_PATH", saved.c_str(), 1);
+    else unsetenv("AMENT_PREFIX_PATH");
+    CHECK(r.errors.empty());
+    for (const auto& e : r.errors) std::printf("  %s\n", e.c_str());
+    if (r.graph) {
+        const auto* t = block(r.graph->spec, "left__t");
+        CHECK(t != nullptr && t->type == "pkg://provider/inner/t.tree.yaml" && t->tree != nullptr);
+    }
 }
 
 TEST_CASE(a_graph_without_sub_graphs_is_unchanged) {

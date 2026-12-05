@@ -61,7 +61,7 @@ Unknown keys are always errors. Times must have a unit (`ns`, `us`, `ms`, `s`, `
 
 A behavior block (`tree:`) must not have `queue` or `max_wait`; its queues are written in the tree file.
 
-**Sub-graph instances (`blocks.<instance name>: { subgraph: <file> }`)**. A sub-graph (`*.subgraph.yaml`) is a reusable set of blocks within one box. The key is the instance's name, unique in the whole graph; `subgraph:` is the sub-graph's file, which is its identity, so one file may be placed several times, in one box or in several. The file is named relative to the project's `graphs/` (or to the sub-graph that places it), or as `pkg://<package>/<relative path>.subgraph.yaml` (an installed package's `share/<package>/subgraphs/`).
+**Sub-graph instances (`blocks.<instance name>: { subgraph: <file> }`)**. A sub-graph (`*.subgraph.yaml`) is a reusable set of blocks within one box. The key is the instance's name, unique in the whole graph; `subgraph:` is the sub-graph's file, which is its identity, so one file may be placed several times, in one box or in several. The file is named relative to the project's `graphs/` (or to the sub-graph that places it), or as `pkg://<package>/<relative path>.subgraph.yaml` (an installed package's `share/<package>/subgraphs/`). Inside a sub-graph from an installed package, a behavior block's `tree:` named relative to `graphs/` is the package's own tree (`trees/nav.tree.yaml` is read as `pkg://<package>/nav.tree.yaml`, from `share/<package>/trees/`), so the sub-graph works the same placed from any project.
 
 ```yaml
 boxes:

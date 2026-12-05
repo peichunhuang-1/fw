@@ -61,7 +61,7 @@
 
 behavior block（`tree:`）不可寫 `queue` 與 `max_wait`，佇列寫在樹檔中。
 
-**子圖實例（`blocks.<實例名稱>: { subgraph: <檔案> }`）**。子圖（`*.subgraph.yaml`）是一個框內可重複使用的一組 block。鍵為實例名稱，在整張圖中唯一；`subgraph:` 為子圖的檔案，即其識別碼，因此同一個檔案可在同一個框或不同框中放置多次。檔案以相對於專案 `graphs/` 的路徑（亦可相對於放置它的子圖）或 `pkg://<套件>/<相對路徑>.subgraph.yaml`（已安裝套件的 `share/<套件>/subgraphs/`）指定。
+**子圖實例（`blocks.<實例名稱>: { subgraph: <檔案> }`）**。子圖（`*.subgraph.yaml`）是一個框內可重複使用的一組 block。鍵為實例名稱，在整張圖中唯一；`subgraph:` 為子圖的檔案，即其識別碼，因此同一個檔案可在同一個框或不同框中放置多次。檔案以相對於專案 `graphs/` 的路徑（亦可相對於放置它的子圖）或 `pkg://<套件>/<相對路徑>.subgraph.yaml`（已安裝套件的 `share/<套件>/subgraphs/`）指定。來自已安裝套件的子圖中，行為 block 以相對於 `graphs/` 寫的 `tree:` 是該套件自己的樹（`trees/nav.tree.yaml` 讀為 `pkg://<套件>/nav.tree.yaml`，位於 `share/<套件>/trees/`），因此子圖從任何專案放置都相同。
 
 ```yaml
 boxes:

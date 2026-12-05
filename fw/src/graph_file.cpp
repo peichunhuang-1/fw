@@ -132,6 +132,7 @@ private:
         std::string prefix;                   // "left__", "nav__left__"
         std::vector<std::string> path;        // instance path, outermost first
         std::string ref, file, dir;           // as written, the file read, its folder
+        std::string package;                  // the installed package it came from (pkg://, or nested in one)
         YAML::Node anchor;                    // the outermost instance's entry in the graph file
         std::set<std::string> blocks;         // as written in the file
         std::set<std::string> instances;      // nested sub-graph instances, as written
@@ -167,6 +168,16 @@ private:
         error(src.at, msg);
         path_ = p;
         file_ = f;
+    }
+
+    // A tree named relative to graphs/ inside an installed package's sub-graph is that package's: its graphs/trees/
+    // are installed at share/<pkg>/trees/, pkg://<pkg>/<rel> (graphs/x.tree.yaml at pkg://<pkg>/x.tree.yaml)
+    std::string package_tree(const std::string& path) const {
+        if (!sub_ || sub_->package.empty() || path.rfind("pkg://", 0) == 0 || path.empty() ||
+            path.front() == '/' || path.find("..") != std::string::npos)  // a bad name is reported as written
+            return path;
+        const std::string trees = "trees/";
+        return "pkg://" + sub_->package + "/" + (path.rfind(trees, 0) == 0 ? path.substr(trees.size()) : path);
     }
 
     // A behavior block's tree (§4.13): read once per file; its errors are the graph's, each in its own file
@@ -314,8 +325,8 @@ private:
                     if (k == "tree") {  // a behavior block (§4.13): its tree file, relative to graphs/
                         if (auto s = scalar(x, what + " tree")) {
                             b.kind = k;
-                            b.type = *s;
-                            b.tree = tree(x, *s, name);
+                            b.type = package_tree(*s);
+                            b.tree = tree(x, b.type, name);
                         }
                         continue;
                     }
@@ -514,6 +525,8 @@ private:
         ctx.ref = ref;
         ctx.file = *file;
         ctx.dir = fs::path(*file).parent_path().string();
+        if (ref.rfind("pkg://", 0) == 0) ctx.package = ref.substr(6, ref.find('/', 6) - 6);
+        else if (sub_) ctx.package = sub_->package;
         ctx.anchor = sub_ ? sub_->anchor : v;
         const std::string saved_path = path_, saved_file = file_;
         SubCtx* const saved = sub_;
