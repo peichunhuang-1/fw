@@ -11,7 +11,7 @@
 | A | `docker/test_all.sh --e2e`：C++ 建置與全部 ctest、編輯器與 viewer 的型別檢查與單元測試、真的 VS Code 中的 e2e | ctest 192/192；單元測試全過；e2e 先是 9 個失敗，原因是 `fw-dev-editor` 映像沒有 doxygen，設定失敗後腳本沿用快取中舊的 `fw_container`（4dc9d4b 改為設定或建置失敗即停止）；重建映像後 e2e 全過 |
 | B | 全部 ctest 各跑三次，`-j6` | 576/576 |
 | C | `fw pack` 的 .deb 安裝後，`ekf_nav`（`tests/fixtures/ekf_nav`）8 輪：現場 3 分鐘並錄製、線上改參數與復原、熱重載 GPS 設定、呼叫 reset 服務、兩次 `lossless` 評估逐筆比對、一般重播、行為樹追蹤、SIGKILL 後 `fw rec recover`、注入崩潰（結束碼 5、自動重啟）；同時 1 小時的 `bench_memory_soak` | 154/154；每輪兩次評估的軌跡逐筆相同；框的 RSS 每輪約 227–230 MB，不隨輪數增加；記憶體長測 heap −0.1 MB/h、PSS +14 MB/h（R² 0.13），無洩漏 |
-| D | `orb_slam3_fw` A5 三次、A6 一次（MH_01_easy、lossless）；`diffbot_fw` 與它一起建置後 `fw check --target sim` | ATE SE3 皆 0.2013 m；B6 ok（4 框、22 blocks） |
+| D | `orb_slam3_fw` A5 三次、A6 一次（MH_01_easy、lossless）；`diffbot_fw` 與它一起建置後 `fw check --target sim` | ATE SE3 皆 0.2013 m；A5 每次 230 秒，加速修正後重跑三次每次 120 秒、ATE 不變；B6 ok（4 框、22 blocks） |
 
 長測前與長測中修正的：lockstep 在 reset 後 `PERIOD` 晚一步、第一則跨框訊息在 DDS 配對前遺失、QoS 健康狀態的競速、U1–U3（68c7140）；長測發現 `lossless` 重播時 `PERIOD` 取樣的輸出兩次不同（`ekf_nav` 的 `ekf.pose`），改為時鐘到 t 時先執行到期的 tick 再送出 t 的資料（65a285a），隨後把逐筆 1 ms 的輪詢改為等待變更通知（一次評估由約 44 秒回到約 6 秒）。
 
