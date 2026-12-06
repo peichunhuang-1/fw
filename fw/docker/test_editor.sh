@@ -13,9 +13,11 @@ set +u
 source /ws/install/setup.bash
 cd /w
 # In /cache too: only what changed is built again (tar keeps the files' times)
-cmake -S . -B /cache/build -G Ninja -DCMAKE_BUILD_TYPE=Release | grep "fw:" || true
-cmake --build /cache/build 2>&1 | grep -E "error|FAILED" || true
-test -x /cache/build/fw_container || { echo "build failed"; cmake --build /cache/build 2>&1 | tail -40; exit 1; }
+# A failed configure or build stops here: an fw_container left in /cache from an earlier build would test old code
+cmake -S . -B /cache/build -G Ninja -DCMAKE_BUILD_TYPE=Release > /cache/configure.log 2>&1 ||
+    { echo "configure failed"; tail -40 /cache/configure.log; exit 1; }
+grep "fw:" /cache/configure.log || true
+cmake --build /cache/build > /cache/build.log 2>&1 || { echo "build failed"; grep -E "error|FAILED" /cache/build.log | head -40; exit 1; }
 cd editor
 mkdir -p /cache/npm /cache/vscode-test
 npm ci --cache /cache/npm --no-audit --no-fund > /dev/null
