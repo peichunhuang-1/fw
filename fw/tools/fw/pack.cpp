@@ -549,6 +549,19 @@ int pack(int argc, char** argv) {
             }
         }
         if (!ros_sos.empty()) {
+            // What fw's own package depends on comes with it: libraries reached through libfw (rclcpp, ...) are
+            // not this package's to declare
+            std::set<std::string> fw_deps;
+            {
+                const auto q = run_cmd({"dpkg-query", "-W", "-f=${Depends}", "fw-" + distro});
+                std::istringstream ss(q.out);
+                for (std::string item; std::getline(ss, item, ',');) {
+                    std::string name = trim_ws(item);
+                    const auto cut = name.find_first_of(" (:");
+                    if (cut != std::string::npos) name.resize(cut);
+                    if (!name.empty()) fw_deps.insert(name);
+                }
+            }
             std::vector<std::string> dp_args = {"dpkg", "-S"};
             for (const auto& so : ros_sos) dp_args.push_back(so);
             const auto dp = run_cmd(dp_args);
@@ -558,7 +571,7 @@ int pack(int argc, char** argv) {
                 if (colon == std::string::npos) continue;
                 const std::string pkg = trim_ws(line.substr(0, colon));
                 if (pkg.empty() || pkg == "ros-" + distro + "-ros-base" || pkg == "fw-" + distro || pkg == deb_pkg) continue;
-                if (!xml_deb_names.count(pkg) && !dep_names_bare.count(pkg)) {
+                if (!xml_deb_names.count(pkg) && !dep_names_bare.count(pkg) && !fw_deps.count(pkg)) {
                     std::fprintf(stderr, "fw pack: warning: implicit runtime dependency '%s' found via ldd (not listed in package.xml)\n",
                                  pkg.c_str());
                 }
