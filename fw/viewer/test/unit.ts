@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 import type { LiveBox, Tappable } from "../src/core/agent_stream";
-import { BtBlock, stateJson, SUCCESS, FAILURE, type BtEvent, type BtEventStore } from "../src/core/bt";
+import { BtBlock, stateJson, SUCCESS, FAILURE, IDLE, RUNNING, SKIPPED, type BtEvent, type BtEventStore } from "../src/core/bt";
 import { decompressReady } from "../src/core/decompress";
 import { McapFile, readSummary } from "../src/core/mcap";
 import { Replay } from "../src/core/replay";
@@ -936,4 +936,27 @@ test("a raw image is sent in its own channels, a byte each, its rows without the
   const half = imagePixels(big, imageScale(1280, 720, { width: 640, height: 400 }));
   assert.ok(half.kind === "pixels");
   assert.deepEqual([half.width, half.height, half.data.length, half.of], [640, 360, 640 * 360 * 3, [1280, 720]]);
+});
+
+test("a SKIPPED entry in a trace: what the node returned, its status unchanged", () => {
+  const info: BtEvent = { kind: "info", stamp: 0n, msg: { block: "nav", tree: "t", sha256: "", path: ["s", "s/f", "s/b"], kind: ["Sequence", "ForceSuccess", "b"], parent: [-1, 0, 0] } };
+  const cp = (tick: bigint, status: number[], result: number[], last: bigint[], reason: number): BtEvent =>
+    ({ kind: "checkpoint", stamp: 100n + tick, msg: { tick_seq: tick, stamp: 100n + tick, reason, status, result, last_tick: last, root_since: 0n } });
+  const tr = (tick: bigint, changes: [number, number][], ticked: number[]): BtEvent =>
+    ({ kind: "trace", stamp: 100n + tick, msg: { tick_seq: tick, stamp: 100n + tick, node: changes.map((c) => c[0]), status: changes.map((c) => c[1]), ticked } });
+  const b = new BtBlock("box", "nav", [
+    info,
+    cp(0n, [IDLE, IDLE, IDLE], [IDLE, IDLE, IDLE], [0n, 0n, 0n], 0),
+    tr(1n, [[0, RUNNING], [1, RUNNING], [1, SKIPPED], [2, SUCCESS], [0, SUCCESS], [0, IDLE], [1, IDLE], [2, IDLE]], [0, 1, 2]),
+    cp(1n, [IDLE, IDLE, IDLE], [SUCCESS, SKIPPED, SUCCESS], [1n, 1n, 1n], 1),
+    tr(2n, [[1, RUNNING], [1, SKIPPED]], [0, 1]),
+  ], true);
+  let s = b.stateAt(101n);
+  assert.equal(s.mismatched, 0);
+  assert.equal(s.checked, 1);
+  assert.deepEqual(s.result, [SUCCESS, SKIPPED, SUCCESS]);
+  s = b.stateAt();
+  assert.deepEqual(s.status, [IDLE, RUNNING, IDLE]);
+  assert.equal(s.result[1], SKIPPED);
+  assert.equal(b.nextChange(1, 100n), 101n);
 });

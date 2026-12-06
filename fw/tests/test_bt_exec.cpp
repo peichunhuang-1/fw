@@ -4,6 +4,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -699,6 +700,26 @@ TEST_CASE(stats_and_trace) {
     CHECK(t.ex->stats(t.node("act")).last_tick.load() == 1);  // not ticked in the second one (G3)
     t.host.trace = false;
     CHECK(t.tick() == S && t.ex->take_trace().empty());
+}
+
+// A decorator sets itself RUNNING before ticking its child; when it then returns SKIPPED the trace says so (§6 M9
+// S1b-2: a replay would otherwise take the RUNNING for what it returned)
+TEST_CASE(trace_says_skipped) {
+    Run t("Sequence: { children: [ ForceSuccess: { child: { SkipUnlessUpdated: { entry: g, child: { act: { id: a } } } } }, "
+          "act: { id: b } ] }",
+          "  g: { type: fw/int32 }\n");
+    if (!t) return;
+    t.host.trace = true;
+    CHECK(t.tick() == S && log_is("b"));
+    const auto tr = t.ex->take_trace();
+    const auto fs = static_cast<std::uint32_t>(t.node("ForceSuccess"));
+    const auto su = static_cast<std::uint32_t>(t.node("SkipUnlessUpdated"));
+    auto at = [&](std::uint32_t n, Status s) {
+        return std::find(tr.begin(), tr.end(), std::make_pair(n, s)) - tr.begin();
+    };
+    const auto n = static_cast<std::ptrdiff_t>(tr.size());
+    CHECK(at(su, Status::SKIPPED) < n && at(fs, Status::RUNNING) < at(fs, Status::SKIPPED) && at(fs, Status::SKIPPED) < n);
+    CHECK(t.ex->stats(fs).last_result.load() == static_cast<std::uint8_t>(Status::SKIPPED));
 }
 
 int main() { return fwtest::run_all(); }

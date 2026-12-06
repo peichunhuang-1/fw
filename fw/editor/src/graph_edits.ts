@@ -715,7 +715,11 @@ export function remove(text: string, what: Removal): EditResult {
     splices.push(...dropItems(text, taps.value, taps.key, (t) => {
       const output = pairOf(t, "output")?.value;
       const resource = pairOf(t, "resource")?.value;
+      const trace = pairOf(t, "trace")?.value;  // a tree's trace: the block
+      const key = pairOf(t, "key")?.value;  // a tree's key: block/key
       if (isScalar(output) && nodes.has(nodeOf(String(output.value)))) return true;
+      if (isScalar(trace) && nodes.has(String(trace.value))) return true;
+      if (isScalar(key) && nodes.has(String(key.value).split("/")[0])) return true;
       return isScalar(resource) && nodes.has(String(resource.value));
     }));
   }

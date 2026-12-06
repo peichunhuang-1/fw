@@ -135,7 +135,7 @@
 - S1b-10 `fw rec note <session> "<文字>"`：附加到 `notes.md`，格式 `- 2026-11-11 14:03 <文字>`，不覆蓋；session 資料夾不存在為錯誤
 - S1b-11 測試：macOS / TSan 以 fixture writer 測重建（checkpoint 接續、斷鏈、多段 activate）、list / show / rm / prune / note / recover（截斷的 `.partial`）與鎖；Linux 在 `check_fw_launch` 加 `tap_record: true` 的 behavior block，launch 結束後實際跑 `fw rec list`、`fw rec show`、`fw bt trace`
 - 實作時另定（2026-11-11，待使用者確認）：
-  - 最後結果的推得：被 tick 的節點，取該 tick 內它最後一次被設成的非 IDLE 狀態；沒有變化時取 tick 前的狀態（例如再回 RUNNING），tick 前是 IDLE 則為 SKIPPED（執行器回 SKIPPED 時不改狀態）。halt 的 trace 與前一個 tick 同 `tick_seq`，不算斷鏈
+  - 最後結果的推得：被 tick 的節點，取該 tick 內它最後一次被設成的非 IDLE 狀態；沒有變化時取 tick 前的狀態（例如再回 RUNNING），tick 前是 IDLE 則為 SKIPPED（執行器回 SKIPPED 時不改狀態）。**補（E4 驗證時發現）**：decorator 在 tick 子節點前先把自己設成 RUNNING，子節點回 SKIPPED 時它也回 SKIPPED，狀態卻留在 RUNNING，上述規則會把結果推成 RUNNING（ORB-SLAM3 的 local_mapping 中 `ForceSuccess` 包 `SkipUnlessUpdated`，每個 checkpoint 都與重建不符）。因此節點回 SKIPPED 時，執行器在 trace 的變化清單加一筆 `(node, SKIPPED)`：它代表「回了 SKIPPED」，不改狀態；重建時與其他非 IDLE 狀態一樣參與「最後一次」的判斷。舊檔沒有這種項目，照原規則halt 的 trace 與前一個 tick 同 `tick_seq`，不算斷鏈
   - 自我檢查：重建途中遇到 checkpoint（activate 以外、狀態已知、`tick_seq` 相同）就比對，`--json` 輸出 `checked` / `mismatched`，文字輸出在不符時警示；之後以 checkpoint 為準
   - `--at` 選段：取第一筆 trace 不晚於該時刻的最後一段；checkpoint 不以 stamp 篩選（非資料觸發的 checkpoint 用系統時鐘，S1 實作時另定），依檔內順序套用到停下的那筆 trace 為止；同一 tick 的 checkpoint 保留該 tick 的 `ticked`
   - 第一個 checkpoint 之前的 trace（tap 執行中才打開）狀態未知，不視為斷鏈

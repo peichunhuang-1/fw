@@ -501,6 +501,12 @@ test("removing an edge written with others leaves the others", () => {
   assert.equal(ok(remove("edges: [a.b -> c.d, e.f -> g.h]\n", { nodes: [], edges: [{ from: "a.b", to: "c.d" }] })), "edges: [e.f -> g.h]\n");
 });
 
+test("a block's trace and key taps go with it", () => {
+  const g = "boxes:\n  m:\n    blocks:\n      a: { block: t }\n      b: { block: t }\ntaps:\n  - { trace: a, record: true }\n  - { key: a/goal }\n  - { trace: b }\n  - { key: b/goal }\n";
+  assert.equal(ok(remove(g, { nodes: ["a"], edges: [] })),
+    "boxes:\n  m:\n    blocks:\n      b: { block: t }\ntaps:\n  - { trace: b }\n  - { key: b/goal }\n");
+});
+
 test("what is left empty is still the right kind for fw check", () => {
   assert.equal(ok(remove("boxes:\n  m:\n    blocks:\n      a: { driver: x }\nedges:\n  - a.b -> c.d\ntaps:\n  - { output: a.b }\n", { nodes: ["a"], edges: [] })),
     "boxes:\n  m:\n    blocks: {}\nedges: []\ntaps: []\n");

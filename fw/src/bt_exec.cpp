@@ -224,6 +224,9 @@ Status TreeExec::exec(std::size_t n) {
     }
     s.last_result.store(static_cast<std::uint8_t>(r), std::memory_order_relaxed);
     if (r != Status::SKIPPED) set(n, r);
+    // SKIPPED sets no status, but a node may have set its own (a decorator RUNNING before ticking its child): the
+    // trace says what it returned, or a replay would take that status for its result (§6 M9 S1b-2)
+    else if (tracing_) trace_.emplace_back(static_cast<std::uint32_t>(n), Status::SKIPPED);
     const auto& p = plan_->nodes[n];
     if (is_decorator(p.kind) && r != Status::RUNNING && completed(st_[p.children[0]].status)) reset(p.children[0]);
     return r;

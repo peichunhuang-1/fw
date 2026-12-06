@@ -99,8 +99,9 @@ function applyCheckpoint(s: TreeState, c: CheckpointMsg) {
   s.gap_after = 0n;
 }
 
-// The executor's rules: a ticked node returned the last non-IDLE status it was set to in the tick; without one the
-// status it had, or SKIPPED while still IDLE
+// The executor's rules: a ticked node returned the last non-IDLE status it was set to in the tick, a SKIPPED entry
+// meaning it returned SKIPPED (its status unchanged); without one the status it had, or SKIPPED while still IDLE
+// (recordings before the SKIPPED entries)
 function applyTrace(s: TreeState, t: TraceMsg): boolean {
   const n = s.status.length;
   const ticked = t.ticked ?? [];
@@ -110,12 +111,12 @@ function applyTrace(s: TreeState, t: TraceMsg): boolean {
   const before = [...s.status];
   const set = new Map<number, number>();
   for (let k = 0; k < t.node.length; k++) {
-    s.status[t.node[k]] = t.status[k];
+    if (t.status[k] !== SKIPPED) s.status[t.node[k]] = t.status[k];
     if (t.status[k] !== IDLE) set.set(t.node[k], t.status[k]);
   }
   s.ticked = new Array(n).fill(false);
   s.changed = new Array(n).fill(false);
-  for (let k = 0; k < t.node.length; k++) s.changed[t.node[k]] = true;
+  for (let k = 0; k < t.node.length; k++) if (t.status[k] !== SKIPPED) s.changed[t.node[k]] = true;
   for (let k = 0; k < ticked.length; k++) {
     const i = ticked[k];
     s.ticked[i] = true;
@@ -543,7 +544,9 @@ export class BtBlock {
   nextChange(node: number, t: bigint, dir: 1 | -1 = 1): bigint | undefined {
     const changes = (k: number) => {
       const e = this.#store.at(this.ticks[k].event);
-      return e.kind === "trace" && Array.prototype.includes.call(e.msg.node, node);
+      if (e.kind !== "trace") return false;
+      for (let i = 0; i < e.msg.node.length; i++) if (e.msg.node[i] === node && e.msg.status[i] !== SKIPPED) return true;
+      return false;
     };
     if (dir > 0) {
       for (let k = 0; k < this.ticks.length; k++) if (this.ticks[k].stamp > t && changes(k)) return this.ticks[k].stamp;

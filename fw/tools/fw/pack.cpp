@@ -7,9 +7,11 @@
 #include <sys/stat.h>
 #include <utime.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <ctime>
+#include <thread>
 
 extern char** environ;
 
@@ -400,7 +402,13 @@ int pack(int argc, char** argv) {
             return 1;
         }
         std::printf("fw pack: building %s...\n", meta.name.c_str());
-        const auto bld = run_cmd({"cmake", "--build", build_dir.string(), "--parallel"});
+        // As many jobs as cores (colcon's default): a bare --parallel is make -j, no limit, and a package with
+        // many Release translation units runs the machine out of memory. CMAKE_BUILD_PARALLEL_LEVEL overrides it.
+        std::vector<std::string> build_cmd{"cmake", "--build", build_dir.string()};
+        if (const char* level = std::getenv("CMAKE_BUILD_PARALLEL_LEVEL"); !level || !*level)
+            build_cmd.insert(build_cmd.end(),
+                             {"--parallel", std::to_string(std::max(1u, std::thread::hardware_concurrency()))});
+        const auto bld = run_cmd(build_cmd);
         if (bld.code != 0) {
             std::fprintf(stderr, "fw pack: cmake build failed:\n%s\n%s\n", bld.out.c_str(), bld.err.c_str());
             return 1;

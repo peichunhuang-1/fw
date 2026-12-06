@@ -290,8 +290,9 @@ void apply(TreeState& s, const BtCheckpoint& c) {
     s.gap_after = 0;
 }
 
-// The executor's rules (bt_exec.cpp): a ticked node returned the last non-IDLE status it was set to in the tick;
-// without one it returned the status it had (RUNNING again, say) or, still IDLE, SKIPPED (which sets no status)
+// The executor's rules (bt_exec.cpp): a ticked node returned the last non-IDLE status it was set to in the tick, a
+// SKIPPED entry meaning it returned SKIPPED (its status unchanged); without one it returned the status it had
+// (RUNNING again, say) or, still IDLE, SKIPPED (recordings before the SKIPPED entries)
 bool apply(TreeState& s, const BtTrace& t) {
     const std::size_t n = s.status.size();
     for (auto i : t.node)
@@ -302,7 +303,7 @@ bool apply(TreeState& s, const BtTrace& t) {
     const std::vector<Status> before = s.status;
     std::unordered_map<std::uint32_t, Status> set;
     for (std::size_t k = 0; k < t.node.size(); ++k) {
-        s.status[t.node[k]] = t.status[k];
+        if (t.status[k] != Status::SKIPPED) s.status[t.node[k]] = t.status[k];
         if (t.status[k] != Status::IDLE) set[t.node[k]] = t.status[k];
     }
     s.ticked.assign(n, false);

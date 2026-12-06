@@ -210,6 +210,24 @@ TEST_CASE(rebuilds_from_checkpoints_and_traces) {
     CHECK(!s.known && s.gap_after == 5 && s.tick_seq == 7);
     s = at(std::nullopt);
     CHECK(s.known && s.tick_seq == 9 && s.checked == 3 && s.mismatched == 1 && s.root_since == 0);
+    {
+        // A SKIPPED entry: what the node returned, its status unchanged (a decorator RUNNING before its child)
+        const std::string p2 = (scratch() / "skipped.mcap").string();
+        {
+            Fixture f(p2);
+            f.info();
+            f.checkpoint(R::activate, 0, 50 * kS, {I, I, I}, {I, I, I}, {0, 0, 0}, 0);
+            f.trace(1, 100 * kS, {{0, RUN}, {1, RUN}, {1, SK}, {2, OK}, {0, OK}, {0, I}, {1, I}, {2, I}}, {0, 1, 2});
+            f.checkpoint(R::period, 1, 100 * kS, {I, I, I}, {OK, SK, OK}, {1, 1, 1}, 0);
+            f.trace(2, 101 * kS, {{1, RUN}, {1, SK}}, {0, 1});
+            f.close();
+        }
+        auto v = fw::rec::trace_at(p2, "", 0.0, &err);
+        CHECK(v.size() == 1 && v[0].checked == 1 && v[0].mismatched == 0);
+        CHECK(v.size() == 1 && (v[0].result == std::vector<Status>{OK, SK, OK}));
+        v = fw::rec::trace_at(p2, "", std::nullopt, &err);
+        CHECK(v.size() == 1 && (v[0].status == std::vector<Status>{I, RUN, I}) && v[0].result[1] == SK);
+    }
     CHECK((s.result == std::vector<Status>{OK, NO, OK}));  // the checkpoint's: it is what the executor kept
     // The command: text and JSON
     std::vector<std::string> args{path, "--at", "2"};
