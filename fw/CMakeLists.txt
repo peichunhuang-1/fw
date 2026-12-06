@@ -271,7 +271,8 @@ if(rclcpp_lifecycle_FOUND)
   # Installed in lib/ with fw's other libraries (fw_container links fw_tf), hence --install-dir lib.
   add_dependencies(fw_tf fw)
   add_custom_command(TARGET fw_tf POST_BUILD
-    COMMAND $<TARGET_FILE:fw> manifest --package fw --install-dir lib -o ${CMAKE_CURRENT_BINARY_DIR}/fw_manifest.json
+    COMMAND $<TARGET_FILE:fw> manifest --package fw --install-dir lib --version ${PROJECT_VERSION}
+            -o ${CMAKE_CURRENT_BINARY_DIR}/fw_manifest.json
             $<TARGET_FILE:fw_tf>
     BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/fw_manifest.json
     COMMENT "fw: manifest of the built-in blocks"
