@@ -130,7 +130,7 @@ LOAD_FAILS = {
 # in a project of its package's name
 PACKAGES = {"rules_pkg": "rules", "sample_pkg": "sample", "sample_ros_pkg": "sample", "ekf_nav": "ekf_nav"}
 sources = [(f, "proj") for f in sorted((SOURCE / "tests").glob("*.cpp")) if f.name not in ("compile_fail.cpp", "ros_compile_fail.cpp")]
-for root in [SOURCE / "tests" / x for x in ("rules_pkg", "sample_pkg", "sample_ros_pkg")] + [SOURCE / "examples" / "ekf_nav"]:
+for root in [SOURCE / "tests" / x for x in ("rules_pkg", "sample_pkg", "sample_ros_pkg")] + [SOURCE / "tests" / "fixtures" / "ekf_nav"]:
     for sub in ("algorithms", "drivers", "devices", "types", "params", "filesystem"):
         if (root / sub).exists():
             sources += [(f, PACKAGES[root.name]) for f in sorted((root / sub).rglob("*")) if f.suffix in (".cpp", ".hpp")]

@@ -3,7 +3,7 @@
 # put-ext.sh [editor] [viewer]   (after npm run package in fw/editor or fw/viewer)
 set -e
 cd "$(dirname "$0")"
-C=$(docker ps -a --filter "label=devcontainer.local_folder=${FW_TOUR_WORK:-$PWD/work}/ui/ws/ekf_nav" --format '{{.Names}}' | head -1)
+C=$(docker ps -a --filter "label=devcontainer.local_folder=${FW_TOUR_WORK:-$PWD/work}/ui/ws/${FW_TOUR_PROJECT:-diffbot_fw}" --format '{{.Names}}' | head -1)
 docker start "$C" > /dev/null
 for e in "${@:-editor viewer}"; do
   docker cp "../../$e/dist/fw-$e.vsix" "$C:/tmp/fw-$e.vsix"

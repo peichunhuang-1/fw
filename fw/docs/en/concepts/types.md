@@ -105,7 +105,7 @@ fw_add_blocks(LIBRARIES
   ${std_srvs_TARGETS})
 ```
 
-`package.xml` needs `rosidl_default_generators`, `rosidl_default_runtime` and the `rosidl_interface_packages` group; see the example project for the full file. The message is then included with `#include <ekf_nav/msg/ekf_status.hpp>`, and its type ID is `ekf_nav/msg/EkfStatus`.
+`package.xml` needs `rosidl_default_generators`, `rosidl_default_runtime` and the `rosidl_interface_packages` group; see [`fw/tests/fixtures/ekf_nav/package.xml`](../../../tests/fixtures/ekf_nav/package.xml) for the full file. The message is then included with `#include <ekf_nav/msg/ekf_status.hpp>`, and its type ID is `ekf_nav/msg/EkfStatus`.
 
 ## VIEW
 

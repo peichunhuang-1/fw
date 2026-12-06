@@ -420,7 +420,7 @@ check("algorithms/x/x.cpp:16: algorithm macroed  not read:" in text, f"fw spec l
 nav = SCRATCH / "nav"
 if nav.exists():
     shutil.rmtree(nav)
-shutil.copytree(SOURCE / "examples" / "ekf_nav", nav, ignore=shutil.ignore_patterns("build", "install", "log"))
+shutil.copytree(SOURCE / "tests" / "fixtures" / "ekf_nav", nav, ignore=shutil.ignore_patterns("build", "install", "log"))
 items, r = shown("algorithms/GoTo/GoTo.cpp", nav)
 spec = items[0]["spec"] if items and items[0]["readable"] else {}
 pose = next((i for i in spec.get("inputs", []) if i["name"] == "pose"), {})

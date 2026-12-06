@@ -189,7 +189,7 @@ edges:
 - `file:` 可以是清單，多個檔案依時間合併播放。
 - 播放的行為由 driver 的參數控制：`rate`（播放速度，預設 1.0）與 `lossless`（預設 `false`）。
 
-要重播 `ekf_nav`，先執行現場的圖錄下一段感測器資料，再把 `sense` 框的錄製檔複製到 `bags/`：
+要重播 `ekf_nav`（[`fw/tests/fixtures/ekf_nav/`](../../tests/fixtures/ekf_nav/)），先執行現場的圖錄下一段感測器資料，再把 `sense` 框的錄製檔複製到 `bags/`：
 
 ```bash
 fw launch graphs/nav_live.graph.yaml          # 執行一段時間後 Ctrl-C

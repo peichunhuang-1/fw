@@ -84,4 +84,4 @@ A `*.tree.yaml` opens in a tree tab with two views sharing selection and undo: t
 
 While a graph runs, both the canvas and the tree tab are colored by status, and a tree block's title shows how long its root has been RUNNING.
 
-Both extensions are already installed in the Dev Container of a new project. To use them outside the container (for example only to play back recordings locally), install them with `code --install-extension`; the commands to install, update, verify and remove them are in "Installing the extensions" of [Setting up the environment](../example/01-setup.md).
+Both extensions are already installed in the Dev Container of a new project. To use them outside the container (for example only to play back recordings locally), install them with `code --install-extension`; the commands to install, update, verify and remove them are in [A0.2 The extensions](../example/a0-start.md#a02-the-extensions).

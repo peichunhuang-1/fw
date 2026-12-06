@@ -189,7 +189,7 @@ Compared with the live graph, `nav_replay.graph.yaml` only replaces the `sense` 
 - `file:` can be a list; several files are played merged by time.
 - Playback is controlled by the driver's parameters: `rate` (playback speed, 1.0 by default) and `lossless` (`false` by default).
 
-To replay `ekf_nav`, first run the live graph to record some sensor data, then copy the `sense` box's recording to `bags/`:
+To replay `ekf_nav` ([`fw/tests/fixtures/ekf_nav/`](../../../tests/fixtures/ekf_nav/)), first run the live graph to record some sensor data, then copy the `sense` box's recording to `bags/`:
 
 ```bash
 fw launch graphs/nav_live.graph.yaml          # Ctrl-C after a while

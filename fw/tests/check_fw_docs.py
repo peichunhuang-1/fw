@@ -244,7 +244,7 @@ check(img_j["wire"] == "sensor_msgs/msg/Image" and img_j["stamped"] and "fw::ima
 # ---------------------------------------------------------------------------
 # 4. User project `fw docs generate`, `list`, `show` + AMENT_PREFIX_PATH overlay
 # ---------------------------------------------------------------------------
-ekf_root = os.path.join(source_dir, "examples", "ekf_nav")
+ekf_root = os.path.join(source_dir, "tests", "fixtures", "ekf_nav")
 ekf_out = os.path.join(scratch, "ekf_docs")
 r = run([fw_bin, "docs", "generate", "--root", ekf_root, "--out", ekf_out, "--format", "all"])
 check(r.returncode == 0, f"fw docs generate on ekf_nav failed: {r.stderr}")

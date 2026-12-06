@@ -29,10 +29,12 @@ export async function palette(D, text) {
 }
 
 const hex = (s) => Buffer.from(s).toString('hex');
-export const PROJECT = `${S}/ui/ws/ekf_nav`;
+// The project a tour builds: FW_TOUR_PROJECT (diffbot_fw by default, track B of the tutorial)
+export const NAME = process.env.FW_TOUR_PROJECT || 'diffbot_fw';
+export const PROJECT = `${S}/ui/ws/${NAME}`;
 // The project folder as the Dev Containers extension names it: straight into the container.
 export function inContainer(window) {
-  return app([`--folder-uri=vscode-remote://dev-container+${hex(PROJECT)}/workspaces/ekf_nav`], window);
+  return app([`--folder-uri=vscode-remote://dev-container+${hex(PROJECT)}/workspaces/${NAME}`], window);
 }
 export async function quickOpen(D, name) {
   await D.key('Meta+P');
@@ -53,7 +55,7 @@ export async function frameWith(D, selector, timeout = 20000) {
   }
 }
 export async function waitRemote(D) {
-  await D.page.locator('.statusbar-item[id="status.host"]', { hasText: 'Dev Container: ekf_nav' }).waitFor({ timeout: 180000 });
+  await D.page.locator('.statusbar-item[id="status.host"]', { hasText: `Dev Container: ${NAME}` }).waitFor({ timeout: 180000 });
   await D.page.waitForTimeout(4000);
 }
 

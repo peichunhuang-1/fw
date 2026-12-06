@@ -53,6 +53,8 @@ The two projects are in [`fw/examples/orb_slam3_fw/`](../../examples/orb_slam3_f
 
 ## Concepts
 
+Most code snippets in the concept pages come from [`fw/tests/fixtures/ekf_nav/`](../../tests/fixtures/ekf_nav/): a test project that does EKF localization, mapping, a pose graph and a mission tree with fake sensors. It exists to test the framework and is not a tutorial; to follow along step by step, use the example tutorial above.
+
 | Topic | Content | Sections |
 |---|---|---|
 | [Basic concepts](concepts/basics.md) | Blocks, ports, graphs, boxes, triggers, timestamps, threads, errors, lifecycle. Every other page builds on it | [Blocks, ports and graphs](concepts/basics.md#blocks-ports-and-graphs), [Boxes](concepts/basics.md#boxes), [Data ownership and zero copy](concepts/basics.md#data-ownership-and-zero-copy), [Triggers](concepts/basics.md#triggers), [Timestamps](concepts/basics.md#timestamps), [Threads and reentrancy](concepts/basics.md#threads-and-reentrancy), [Error handling](concepts/basics.md#error-handling), [Lifecycle](concepts/basics.md#lifecycle) |
@@ -98,23 +100,23 @@ The two projects are in [`fw/examples/orb_slam3_fw/`](../../examples/orb_slam3_f
 
 | Goal | See |
 |---|---|
-| Create a new block | [Tutorial step 3](example/03-first-driver.md) (driver), [step 4](example/04-ekf.md) (algorithm); for the command, [fw scaffold](reference/tools.md#fw-scaffold); as JSON, [spec](reference/spec.md) |
-| Add a port to an existing block | [Tutorial step 6, "Making Ekf accept corrections"](example/06-mapping.md#64-making-ekf-accept-corrections) |
-| Define parameters and adjust them while running | [Parameters](concepts/params.md), [tutorial step 9](example/09-options.md#94-adjusting-parameters-while-running) |
-| Define your own data types or messages | [Data types](concepts/types.md), [tutorial step 4](example/04-ekf.md#42-the-state-type-ekfstate) |
-| Share state among several blocks | [Shared resources](concepts/resources.md), [tutorial step 6](example/06-mapping.md) |
-| Store maps or other large tiled data | [Tiled maps: fw::TiledMap](concepts/tiled-map.md), [tutorial step 6](example/06-mapping.md) |
-| Drive motors, arms and other hardware | [Tutorial step 12](example/12-control-loop.md), [Devices and actuators](concepts/device.md) |
-| Run the same graph in a simulator | [Tutorial step 11](example/11-sim.md), [Simulation](concepts/sim.md), [Simulator protocol](reference/sim-protocol.md) |
-| A control loop that runs in order at a fixed rate | [Tutorial step 12](example/12-control-loop.md), [Control loops: groups](concepts/control-loop.md) |
+| Create a new block | [A1](example/a1-bag-driver.md) (driver), [A2](example/a2-features.md) (algorithm), [B2](example/b2-motors.md) (device); for the command, [fw scaffold](reference/tools.md#fw-scaffold); as JSON, [spec](reference/spec.md) |
+| Add a port to an existing block | [fw scaffold](reference/tools.md#fw-scaffold) |
+| Define parameters and adjust them while running | [Parameters](concepts/params.md), [running B3](example/b3-wheel-loop.md#b35-running) |
+| Define your own data types or messages | [Data types](concepts/types.md), [A2.1](example/a2-features.md#a21-the-type), [B2.1](example/b2-motors.md#b21-the-wheels-types) |
+| Share state among several blocks | [Shared resources](concepts/resources.md), [A3.4](example/a3-tracking-mapping.md#a34-two-trees-sharing-a-map-versioned) |
+| Store maps or other large tiled data | [Tiled maps: fw::TiledMap](concepts/tiled-map.md), [A3.4](example/a3-tracking-mapping.md#a34-two-trees-sharing-a-map-versioned) |
+| Drive motors, arms and other hardware | [B2](example/b2-motors.md), [B3](example/b3-wheel-loop.md), [Devices and actuators](concepts/device.md) |
+| Run the same graph in a simulator | [B1](example/b1-robot-sim.md), [Simulation](concepts/sim.md), [Simulator protocol](reference/sim-protocol.md) |
+| A control loop that runs in order at a fixed rate | [B3](example/b3-wheel-loop.md#b34-the-group-and-the-graph), [Control loops: groups](concepts/control-loop.md) |
 | Rebuild a project after upgrading fw | [Versions and the ABI](concepts/versioning.md#after-upgrading-fw) |
 | Run a long computation without blocking other blocks | [Long computations: computing outside the lock](concepts/resources.md#long-computations-computing-outside-the-lock), [Context and parallel computation](concepts/algorithm-function.md#context-and-parallel-computation) |
-| Communicate with existing ROS nodes | [Tutorial step 5](example/05-ros.md), [Boxes and the ROS boundary](concepts/boxes-ros.md) |
+| Communicate with existing ROS nodes | [B4](example/b4-odom-ros.md), [Boxes and the ROS boundary](concepts/boxes-ros.md) |
 | Put blocks in different processes | [Splitting into boxes](concepts/boxes-ros.md#splitting-into-boxes) |
-| Write mission flows | [Tutorial step 8](example/08-mission.md), [Behavior trees](concepts/behavior-tree.md) |
-| Read and write files, keep data across runs | [Files and URIs](concepts/files.md), [tutorial step 7](example/07-pose-graph.md) |
-| Observe data inside the graph | [tap](concepts/recording.md#tap), [verification in tutorial step 4](example/04-ekf.md#verification) |
-| Record, play back, replay from a recording | [Tutorial step 10](example/10-replay.md), [Recording, playback and replay](concepts/recording.md) |
+| Write mission flows | [A3.2](example/a3-tracking-mapping.md#a32-the-tracking-behavior-tree), [Behavior trees](concepts/behavior-tree.md) |
+| Read and write files, keep data across runs | [Files and URIs](concepts/files.md), [A3.6](example/a3-tracking-mapping.md#a36-the-vocabulary-an-fs-plugin) |
+| Observe data inside the graph | [tap](concepts/recording.md#tap), [B1.5](example/b1-robot-sim.md#b15-running-in-the-world) |
+| Record, play back, replay from a recording | [A5](example/a5-job-evaluation.md), [Recording, playback and replay](concepts/recording.md) |
 | Restart or stop a block automatically on error | [on_error](concepts/health.md#on_error-after-entering-error), [Priority and crash handling](concepts/boxes-ros.md#priority-and-crash-handling) |
 | Understand the statistics in the details panel | [Runtime statistics](concepts/tools-agent.md#runtime-statistics) |
 | Measure the framework's latency, memory and CPU cost | [Benchmarks](reference/benchmarks.md) |

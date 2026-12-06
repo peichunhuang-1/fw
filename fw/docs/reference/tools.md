@@ -84,4 +84,4 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 
 圖執行時，畫布與樹分頁都依狀態著色，tree block 的標題顯示根節點已經 RUNNING 的時間。
 
-兩個擴充功能在新專案的 Dev Container 中已經安裝。在容器之外使用時（例如只在本機回放錄製檔），以 `code --install-extension` 安裝；安裝、更新、確認與移除的指令見 [準備環境](../example/01-setup.md)「安裝擴充功能」。
+兩個擴充功能在新專案的 Dev Container 中已經安裝。在容器之外使用時（例如只在本機回放錄製檔），以 `code --install-extension` 安裝；安裝、更新、確認與移除的指令見 [A0.2 擴充功能](../example/a0-start.md#a02-擴充功能)。

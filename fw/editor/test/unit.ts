@@ -2523,9 +2523,9 @@ test("sim: what the world built of a robot, as resources", () => {
   assert.deepEqual(worldResources({ ns: "r1", robot: "rover" }), []);  // nothing built yet
 });
 
-// The examples as they are: robot://<robot>/hardware lines from the robot node, which the layout places on its own
+// The fixture ekf_nav (once the tutorial's example) as it is: robot://<robot>/hardware lines from the robot node, which the layout places on its own
 test("every ekf_nav graph parses and is placed, with no layout file", () => {
-  const graphs = path.resolve(__dirname, "../../../examples/ekf_nav/graphs");
+  const graphs = path.resolve(__dirname, "../../../tests/fixtures/ekf_nav/graphs");
   for (const f of fs.readdirSync(graphs).filter((n) => n.endsWith(".graph.yaml"))) {
     const parsed = parseGraph(fs.readFileSync(path.join(graphs, f), "utf8"));
     assert.equal(parsed.error, null, f);

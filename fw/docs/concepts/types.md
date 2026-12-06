@@ -105,7 +105,7 @@ fw_add_blocks(LIBRARIES
   ${std_srvs_TARGETS})
 ```
 
-`package.xml` 需加入 `rosidl_default_generators`、`rosidl_default_runtime` 與 `rosidl_interface_packages` 群組，完整內容見範例專案。之後以 `#include <ekf_nav/msg/ekf_status.hpp>` 引用，型別 ID 為 `ekf_nav/msg/EkfStatus`。
+`package.xml` 需加入 `rosidl_default_generators`、`rosidl_default_runtime` 與 `rosidl_interface_packages` 群組，完整內容見 [`fw/tests/fixtures/ekf_nav/package.xml`](../../tests/fixtures/ekf_nav/package.xml)。之後以 `#include <ekf_nav/msg/ekf_status.hpp>` 引用，型別 ID 為 `ekf_nav/msg/EkfStatus`。
 
 ## VIEW
 

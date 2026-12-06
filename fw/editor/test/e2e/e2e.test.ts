@@ -853,7 +853,7 @@ edges:
 
   test("ekf_nav's nav_live: Real | Sim, the robot node, and New block from the world", async () => {
     const ext = vscode.extensions.all.find((e) => e.packageJSON.name === "fw-graph-editor")!;
-    const example = path.resolve(ext.extensionPath, "..", "examples", "ekf_nav");
+    const example = path.resolve(ext.extensionPath, "..", "tests", "fixtures", "ekf_nav");
     const project = path.join(root, "ekf_nav_example");
     fs.rmSync(project, { recursive: true, force: true });
     fs.cpSync(example, project, { recursive: true, filter: (src) => !/[\\/](build|install|log)$/.test(src) });

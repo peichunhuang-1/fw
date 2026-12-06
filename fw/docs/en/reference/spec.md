@@ -470,7 +470,7 @@ Lists the keys each kind can have; `--json` prints the JSON Schema (draft 2020-1
 
 A new optional key raises the minor version; renaming, changing the meaning of or removing a key raises the major version. fw reads any 1.x and refuses another major version.
 
-## An example from ekf_nav
+## Example: WheelMotors from ekf_nav
 
 The actuator `fw spec show algorithms/WheelMotors/WheelMotors.cpp` reads (its `spec`):
 

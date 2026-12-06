@@ -470,7 +470,7 @@ handler 沒寫 `uses`、`emits`，就是不用、不送。產生的成員函式�
 
 新增選填的鍵升次版本，改名、改意義或刪除鍵升主版本。fw 讀任何 1.x；主版本不同時拒絕。
 
-## ekf_nav 的例子
+## 例子：ekf_nav 的 WheelMotors
 
 `fw spec show algorithms/WheelMotors/WheelMotors.cpp` 讀出的致動者（`spec`）：
 

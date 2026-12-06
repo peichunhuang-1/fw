@@ -12,7 +12,7 @@ This property lets one map be shared between blocks in three ways, none of which
 | `versioned` resource | Several blocks, taking exclusive turns | Never wait; get the latest complete version | [As a versioned resource](#as-a-versioned-resource) |
 | Working set `fw::WorkingSet` | A file plugin, with the data on disk | Receive the tiles currently in memory | [Larger than memory: fw::WorkingSet](#larger-than-memory-fwworkingset) |
 
-Using the occupancy map of `ekf_nav` as the example, this page covers in turn the design of tiles and keys, the basic operations, the declaration of COW types, and the three uses above. For the design rationale and cost analysis, see [Design and mathematics](../example/00-math-and-architecture.md#a-persistent-hash-trie-fwtiledmap).
+Using the occupancy map of `ekf_nav` as the example, this page covers in turn the design of tiles and keys, the basic operations, the declaration of COW types, and the three uses above.
 
 ## Designing tiles and keys
 

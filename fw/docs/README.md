@@ -53,6 +53,8 @@ A 線（ORB-SLAM3，在完成的專案中逐章組一張圖）與 B 線（雙輪
 
 ## 概念
 
+概念篇的程式片段大多取自 [`fw/tests/fixtures/ekf_nav/`](../tests/fixtures/ekf_nav/)：一個以假感測器做 EKF 定位、建圖、位姿圖與任務樹的測試專案。它是框架測試用的，不是教學；照著做請看上面的範例教學。
+
 | 主題 | 內容 | 小節 |
 |---|---|---|
 | [基本概念](concepts/basics.md) | block、埠、圖、行程框、觸發、時間戳記、執行緒、錯誤、生命週期。其他各篇都以它為基礎 | [block、埠與圖](concepts/basics.md#block埠與圖)、[行程框](concepts/basics.md#行程框)、[資料的所有權與零複製](concepts/basics.md#資料的所有權與零複製)、[觸發](concepts/basics.md#觸發)、[時間戳記](concepts/basics.md#時間戳記)、[執行緒與重入](concepts/basics.md#執行緒與重入)、[錯誤處理](concepts/basics.md#錯誤處理)、[生命週期](concepts/basics.md#生命週期) |
@@ -98,23 +100,23 @@ A 線（ORB-SLAM3，在完成的專案中逐章組一張圖）與 B 線（雙輪
 
 | 目的 | 看這裡 |
 |---|---|
-| 建立一個新的 block | [範例第 3 步](example/03-first-driver.md)（driver）、[第 4 步](example/04-ekf.md)（algorithm）；指令見 [fw scaffold](reference/tools.md#fw-scaffold)，以 JSON 描述見 [spec](reference/spec.md) |
-| 為既有的 block 加一個埠 | [範例第 6 步「讓 Ekf 接受修正」](example/06-mapping.md#64-讓-ekf-接受修正) |
-| 定義參數並在執行中調整 | [參數](concepts/params.md)、[範例第 9 步](example/09-options.md#94-執行中調整參數) |
-| 定義自己的資料型別或訊息 | [資料型別](concepts/types.md)、[範例第 4 步](example/04-ekf.md#42-狀態型別-ekfstate) |
-| 讓多個 block 共用一份狀態 | [共享資源](concepts/resources.md)、[範例第 6 步](example/06-mapping.md) |
-| 存放地圖或其他分塊的大型資料 | [分塊地圖：fw::TiledMap](concepts/tiled-map.md)、[範例第 6 步](example/06-mapping.md) |
-| 驅動馬達、手臂等實體 | [範例第 12 步](example/12-control-loop.md)、[Device 與致動者](concepts/device.md) |
-| 在模擬器裡跑同一張圖 | [範例第 11 步](example/11-sim.md)、[模擬](concepts/sim.md)、[模擬器協定](reference/sim-protocol.md) |
-| 固定頻率、依序執行的控制迴圈 | [範例第 12 步](example/12-control-loop.md)、[控制迴圈：group](concepts/control-loop.md) |
+| 建立一個新的 block | [A1](example/a1-bag-driver.md)（driver）、[A2](example/a2-features.md)（algorithm）、[B2](example/b2-motors.md)（device）；指令見 [fw scaffold](reference/tools.md#fw-scaffold)，以 JSON 描述見 [spec](reference/spec.md) |
+| 為既有的 block 加一個埠 | [fw scaffold](reference/tools.md#fw-scaffold) |
+| 定義參數並在執行中調整 | [參數](concepts/params.md)、[B3 的執行](example/b3-wheel-loop.md#b35-執行) |
+| 定義自己的資料型別或訊息 | [資料型別](concepts/types.md)、[A2.1](example/a2-features.md#a21-型別)、[B2.1](example/b2-motors.md#b21-兩輪的型別) |
+| 讓多個 block 共用一份狀態 | [共享資源](concepts/resources.md)、[A3.4](example/a3-tracking-mapping.md#a34-兩棵樹共用地圖versioned) |
+| 存放地圖或其他分塊的大型資料 | [分塊地圖：fw::TiledMap](concepts/tiled-map.md)、[A3.4](example/a3-tracking-mapping.md#a34-兩棵樹共用地圖versioned) |
+| 驅動馬達、手臂等實體 | [B2](example/b2-motors.md)、[B3](example/b3-wheel-loop.md)、[Device 與致動者](concepts/device.md) |
+| 在模擬器裡跑同一張圖 | [B1](example/b1-robot-sim.md)、[模擬](concepts/sim.md)、[模擬器協定](reference/sim-protocol.md) |
+| 固定頻率、依序執行的控制迴圈 | [B3](example/b3-wheel-loop.md#b34-group-與圖)、[控制迴圈：group](concepts/control-loop.md) |
 | 升級 fw 之後重新建置專案 | [版本與 ABI](concepts/versioning.md#升級-fw-之後) |
 | 執行耗時的運算而不阻塞其他 block | [長時間運算：鎖外計算](concepts/resources.md#長時間運算鎖外計算)、[Context 與平行運算](concepts/algorithm-function.md#context-與平行運算) |
-| 與既有的 ROS 節點通訊 | [範例第 5 步](example/05-ros.md)、[行程框與 ROS 邊界](concepts/boxes-ros.md) |
+| 與既有的 ROS 節點通訊 | [B4](example/b4-odom-ros.md)、[行程框與 ROS 邊界](concepts/boxes-ros.md) |
 | 把 block 分到不同的行程 | [分框](concepts/boxes-ros.md#分框) |
-| 撰寫任務流程 | [範例第 8 步](example/08-mission.md)、[行為樹](concepts/behavior-tree.md) |
-| 讀寫檔案、跨執行保留資料 | [檔案與 URI](concepts/files.md)、[範例第 7 步](example/07-pose-graph.md) |
-| 觀察圖內的資料 | [tap](concepts/recording.md#tap)、[範例第 4 步的確認](example/04-ekf.md#確認) |
-| 錄製、回放、以錄製檔重播 | [範例第 10 步](example/10-replay.md)、[錄製、回放與重播](concepts/recording.md) |
+| 撰寫任務流程 | [A3.2](example/a3-tracking-mapping.md#a32-tracking-的行為樹)、[行為樹](concepts/behavior-tree.md) |
+| 讀寫檔案、跨執行保留資料 | [檔案與 URI](concepts/files.md)、[A3.6](example/a3-tracking-mapping.md#a36-詞彙檔fs-plugin) |
+| 觀察圖內的資料 | [tap](concepts/recording.md#tap)、[B1.5](example/b1-robot-sim.md#b15-在世界裡執行) |
+| 錄製、回放、以錄製檔重播 | [A5](example/a5-job-evaluation.md)、[錄製、回放與重播](concepts/recording.md) |
 | block 出錯時自動重啟或停止 | [on_error](concepts/health.md#on_error進入-error-之後)、[優先權與崩潰處理](concepts/boxes-ros.md#優先權與崩潰處理) |
 | 解讀詳情面板的統計 | [執行時的統計](concepts/tools-agent.md#執行時的統計) |
 | 量測框架的延遲、記憶體與 CPU 成本 | [基準測試](reference/benchmarks.md) |

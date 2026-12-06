@@ -132,7 +132,7 @@ def main():
     SCRATCH.mkdir(parents=True)
 
     # ---- 1. Oracle 4 across ekf_nav, rules_pkg, sample_ros_pkg ----
-    ekf_count = check_oracle4_project(SOURCE / "examples" / "ekf_nav", "ekf_nav")
+    ekf_count = check_oracle4_project(SOURCE / "tests" / "fixtures" / "ekf_nav", "ekf_nav")
     rules_count = check_oracle4_project(copy_test_pkg("rules_pkg"), "rules_pkg")
     ros_count = check_oracle4_project(copy_test_pkg("sample_ros_pkg"), "sample_ros_pkg")
     print(f"Oracle 4 real projects: ekf_nav={ekf_count}, rules_pkg={rules_count}, sample_ros_pkg={ros_count}")
@@ -260,7 +260,7 @@ def main():
     check(len(data.get("todo", [])) >= 1, f"latest->trigger swap should report todo: {data}")
 
     # ---- 6. Multi-registration disambiguation, --stdin-files, and path-traversal security ----
-    ekf_root = SOURCE / "examples" / "ekf_nav"
+    ekf_root = SOURCE / "tests" / "fixtures" / "ekf_nav"
     nav_ros = "algorithms/io/nav_ros.cpp"
     nav_items = json.loads(run("spec", "show", nav_ros, "--json", cwd=ekf_root).stdout)["items"]
     check(len(nav_items) > 1, "expected nav_ros.cpp to have multiple registrations")

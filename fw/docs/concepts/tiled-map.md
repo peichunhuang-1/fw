@@ -12,7 +12,7 @@
 | `versioned` 資源 | 多個 block，輪流獨占 | 從不等待，拿到最近一個完整的版本 | [作為 versioned 資源](#作為-versioned-資源) |
 | 工作集 `fw::WorkingSet` | 檔案 plugin，資料放在磁碟上 | 收到目前在記憶體中的 tile | [大於記憶體：fw::WorkingSet](#大於記憶體fwworkingset) |
 
-本篇以 `ekf_nav` 的佔據地圖為例，依序說明如何設計 tile 與鍵、基本操作、COW 型別的宣告，以及上面三種用法。設計理由與成本分析見[設計與數學](../example/00-math-and-architecture.md#持久化的-hash-triefwtiledmap)。
+本篇以 `ekf_nav` 的佔據地圖為例，依序說明如何設計 tile 與鍵、基本操作、COW 型別的宣告，以及上面三種用法。
 
 ## 設計 tile 與鍵
 
