@@ -1200,6 +1200,10 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     bool restart_allowed(BlockRt& b, SteadyTime now);
     void schedule_restart(BlockRt& b);
     void kick_timer();
+    // Simulated time (lockstep, lossless replay): whether the timer and every running group have looked at the
+    // clock at t or later, and not past the clock now (a look past now was before the clock went back)
+    bool seen_time(std::int64_t t);
+    void wake_clock();  // the timer and the groups look at the clock again (Container::clock_changed)
     void process_restarts(SteadyTime now);
     std::optional<SteadyTime> next_restart_event();
     void post_restart(BlockRt& b);
@@ -1361,6 +1365,16 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         void publish_clock(Time t) override {
             if (core_->clock_sink) core_->clock_sink(t);
             core_->kick_timer();  // in this box at once (PERIOD, input_timeout)
+            // lossless (§4.7): what is due by t (PERIOD, group cycles) runs before the data stamped t, as at a
+            // lockstep step; otherwise a tick and the next message race, and two replays sample different states.
+            // Only when this box's clock took t (it is the box's own /clock).
+            if (!core_->replay_lossless || core_->clock->now().ns != t.ns) return;
+            while (ok() && !core_->seen_time(t.ns)) {
+                core_->wake_clock();
+                std::unique_lock<std::mutex> lk(core_->stop_mu);
+                core_->stop_cv.wait_for(lk, std::chrono::milliseconds(1), [this] { return !core_->sources_on.load(); });
+            }
+            wait_idle();
         }
         void set_lossless(bool on) override {
             core_->replay_lossless = on;

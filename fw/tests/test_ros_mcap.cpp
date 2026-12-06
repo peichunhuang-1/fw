@@ -77,6 +77,12 @@ struct EosStamp {  // its ON_EOS output carries the ON_EOS stamp
     void on_eos(Int32& out) { out = Int32(); }
 };
 void eos_stamp_sink(fw::Msg<Int32> x) { rec("eos_stamp", 0, x.stamp().ns); }
+struct Sampler {  // a running sum of the data, sampled by PERIOD (what ekf_nav's Ekf does with its pose)
+    void on_x(const Int32& x) { sum += x.data; }
+    void on_tick(Int32& out) { out.data = sum; }  // stamped with the tick's time
+    int sum = 0;
+};
+void sample_sink(fw::Msg<Int32> x) { rec("sample", x->data, x.stamp().ns); }
 
 // A settable simulated clock for containers without the ROS boundary; the sink moves it as /clock would
 class ReplayClock final : public fw::Clock {
@@ -203,6 +209,9 @@ FW_REGISTER_ALGORITHM_CLASS(SlowSink, ON(("x", Int32, trigger), &SlowSink::on_x)
 FW_REGISTER_ALGORITHM_CLASS(EosStamp, ON(("x", Int32, trigger, QUEUE(256, drop_oldest)), &EosStamp::on_x),
                             ON_EOS(&EosStamp::on_eos, EMITS("out")), OUTPUTS(("out", Int32)));
 FW_REGISTER_ALGORITHM(eos_stamp_sink, INPUTS(("x", Int32, trigger)));
+FW_REGISTER_ALGORITHM_CLASS(Sampler, ON(("x", Int32, trigger, QUEUE(256, drop_oldest)), &Sampler::on_x),
+                            ON_PERIOD(10ms, &Sampler::on_tick, EMITS("out")), OUTPUTS(("out", Int32)));
+FW_REGISTER_ALGORITHM(sample_sink, INPUTS(("x", Int32, trigger, QUEUE(256, drop_oldest))));
 
 TEST_CASE(stamps_order_and_eos) {
     clear();
@@ -378,6 +387,43 @@ TEST_CASE(lossless_drops_nothing_and_stamps_on_eos) {
     CHECK(eos_stamp >= 0 && x[static_cast<std::size_t>(eos_stamp)].stamp == static_cast<std::int64_t>(50 * S / 1000));
     for (const auto& p : r.c->stats().ports) CHECK(p.dropped == 0);
     r.c->shutdown();
+}
+
+TEST_CASE(lossless_runs_what_is_due_before_the_data) {
+    // A PERIOD due at the time of the next message runs before that message: a tick at t sees exactly the data
+    // stamped before t, so two replays sample the same states (§4.7)
+    const auto f = dir() + "/sampled.mcap";
+    {
+        Bag b(f);
+        const auto num = b.channel("/num", "std_msgs/msg/Int32");
+        for (int k = 1; k <= 200; ++k) b.add(num, i32(k), k * S / 1000, k * S / 1000);  // k at k ms
+    }
+    std::vector<std::vector<std::pair<int, std::int64_t>>> runs;
+    for (int run = 0; run < 2; ++run) {
+        clear();
+        fw::GraphSpec g;
+        g.use_sim_time = true;
+        g.root = dir();
+        g.add("bag", "other_bag").add("s", "Sampler").add("k", "sample_sink");
+        g.block("bag").files = {f};
+        g.connect(settings("lossless7", "lossless: true\n"), "bag.params");
+        g.block("bag").ros["num"].topic = "/num";
+        g.connect("bag.num", "s.x").connect("s.out", "k.x");
+        Run r(g);
+        CHECK(r.c->configure() == fw::Result::ok && r.c->activate() == fw::Result::ok);
+        CHECK(r.done(10000ms));
+        std::vector<std::pair<int, std::int64_t>> samples;
+        for (const auto& x : all())
+            if (x.what == "sample") samples.emplace_back(x.value, x.stamp);
+        CHECK(samples.size() >= 19);
+        for (const auto& [sum, t] : samples) {
+            const std::int64_t k = t / static_cast<std::int64_t>(S / 1000);  // the tick at k ms: 1 .. k-1 are in
+            CHECK(t % static_cast<std::int64_t>(S / 1000) == 0 && sum == (k - 1) * k / 2);
+        }
+        runs.push_back(samples);
+        r.c->shutdown();
+    }
+    CHECK(runs[0] == runs[1]);
 }
 
 TEST_CASE(real_time_rate) {

@@ -987,19 +987,7 @@ void Container::reload_file(const std::string& path) { core_->file_changed(path)
 
 bool Container::settled(Time t) {
     auto& c = *core_;
-    // What the timer and the groups have seen counts only between t and the clock now: a time past now was seen
-    // before the clock went back (a world that started over, its box activated on the old time), not this step's
-    const std::int64_t now_ros = c.clock->now().ns;
-    auto seen = [&](std::int64_t s) { return s >= t.ns && s <= now_ros; };
-    if (!c.sources_on || !seen(c.ticks_seen_ns.load())) return false;
-    {
-        std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
-        for (auto& gp : c.groups) {
-            std::lock_guard<std::mutex> gl(gp->mu);
-            if (gp->stop || gp->ended || gp->exited) continue;
-            if (!seen(gp->seen_ns.load())) return false;
-        }
-    }
+    if (!c.sources_on || !c.seen_time(t.ns)) return false;
     const SteadyTime now = Steady::now();
     return c.wait_quiescent_until(now) && c.wait_taps_until(now) && c.wait_quiescent_until(now);
 }
@@ -1060,11 +1048,28 @@ bool Container::wait_for_change(const std::function<bool()>& ready, std::chrono:
 
 void Container::wake_waiter() { core_->changed(); }
 
-void Container::clock_changed() {
-    core_->kick_timer();
-    std::shared_lock<std::shared_timed_mutex> lk(core_->blocks_mu, std::try_to_lock);  // groups poll anyway
+void Container::clock_changed() { core_->wake_clock(); }
+
+void Container::Core::wake_clock() {
+    kick_timer();
+    std::shared_lock<std::shared_timed_mutex> lk(blocks_mu, std::try_to_lock);  // groups poll anyway
     if (lk.owns_lock())
-        for (auto& gp : core_->groups) gp->wake();  // a cycle may be due on the simulated clock (§4.3 groups)
+        for (auto& gp : groups) gp->wake();  // a cycle may be due on the simulated clock (§4.3 groups)
+}
+
+bool Container::Core::seen_time(std::int64_t t) {
+    // A time past now was seen before the clock went back (a world that started over, its box activated on the
+    // old time; a replay played again): not this one
+    const std::int64_t now_ros = clock->now().ns;
+    auto seen = [&](std::int64_t s) { return s >= t && s <= now_ros; };
+    if (!seen(ticks_seen_ns.load())) return false;
+    std::shared_lock<std::shared_timed_mutex> lk(blocks_mu);
+    for (auto& gp : groups) {
+        std::lock_guard<std::mutex> gl(gp->mu);
+        if (gp->stop || gp->ended || gp->exited) continue;
+        if (!seen(gp->seen_ns.load())) return false;
+    }
+    return true;
 }
 
 bool Container::wait_quiescent(Duration timeout) {
