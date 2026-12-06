@@ -117,7 +117,7 @@ boxes:
 - An output binds a sensor, and a written input of a device binds an actuator.
 - Every output and every written input of the block must be bound. An unbound one is an error that names it, because in the world it would silently have no data.
 - A block's parameters (its `latest` inputs) are not used by the bridge. Their connections are dropped under the sim target.
-- `targets: [sim]` makes a block exist only in the world, and `targets: [real]` only on the robot. Under the other target, the block and its connections are removed. A block only in the world names no kind: its ports are its bindings, with the world's message types.
+- `targets: [sim]` makes a block exist only in the world, and `targets: [real]` only on the robot. Under the other target, the block and its connections are removed. A block only in the world names no kind: its ports are its bindings, with the world's message types. When every input a port feeds wants the same fw type, and that type's `.msg` form is the world's message type (`fw::Image` for `sensor_msgs/msg/Image`, for example), the port takes that type instead, so it connects straight to inputs of fw's native types; when the inputs want different types, the port keeps the world's message type and `fw check` names the mismatched connection.
 
 Under the real target, `sim:` is not used.
 
