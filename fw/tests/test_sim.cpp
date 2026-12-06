@@ -154,6 +154,14 @@ struct Wired {
         wire(u, "test_msgs/msg/Int");
         in.outputs = {u};
         reg.add(in);
+        // OdomN, OdomM: algorithms taking native odometry types whose .msg form is nav_msgs/msg/Odometry (as fw/Odometry)
+        for (const char* n : {"OdomN", "OdomM"}) {
+            fw::BlockDescriptor odom = *reg.find("inc");
+            odom.name = n;
+            odom.inputs[0].type = std::string(n) == "OdomN" ? "test/Odom" : "test/OtherOdom";
+            wire(odom.inputs[0], "nav_msgs/msg/Odometry");
+            reg.add(odom);
+        }
         fw::OutputPortDesc o;
         o.type = "nav_msgs/msg/Odometry";
         wire(o, "nav_msgs/msg/Odometry");
@@ -469,6 +477,33 @@ TEST_CASE(targets_remove_blocks_and_their_connections) {
     const auto ins = sim.ros_inputs();
     CHECK(ins.size() == 1 && ins[0].topic == "truth/base_link" && ins[0].wire == fw::TypeId("nav_msgs/msg/Odometry"));
     CHECK(sim.cleanup() == fw::Result::ok);
+}
+
+// A block only in the world feeding a native type whose .msg form is the world's message: the port takes that type
+// (the bridge decodes through its adapter); fed to two native types that differ, it keeps the world's, and says so
+TEST_CASE(a_block_only_in_the_world_takes_its_inputs_native_type) {
+    fw::GraphSpec g;
+    g.add("truth", "").add("n", "OdomN");
+    g.block("truth").targets = {fw::Target::sim};
+    g.block("truth").sim = {{"pose", "truth/base_link"}};
+    g.connect("truth.pose", "n.x");
+    on_rover(g);
+    g.target = fw::Target::sim;
+    {
+        fw::Container sim(g, {std::make_shared<FakeClock>(), nullptr});
+        const auto r = sim.validate();
+        CHECK(r.ok());
+        if (!r.ok()) has(r.errors, "");
+        CHECK(sim.configure() == fw::Result::ok);
+        const auto ins = sim.ros_inputs();
+        CHECK(ins.size() == 1 && ins[0].wire == fw::TypeId("nav_msgs/msg/Odometry"));
+        CHECK(sim.cleanup() == fw::Result::ok);
+    }
+    g.add("m", "OdomM");
+    g.connect("truth.pose", "m.x");
+    fw::Container two(g, {std::make_shared<FakeClock>(), nullptr});
+    const auto r = two.validate();
+    CHECK(!r.ok() && has(r.errors, "type nav_msgs/msg/Odometry does not match input type test/Odom"));
 }
 
 TEST_CASE(a_reset_drops_the_worlds_data_from_before) {

@@ -274,6 +274,39 @@ private:
         b.bridge = std::move(d);
     }
 
+    // A port of a block only in the world takes the type of the inputs it feeds when that type's .msg form is the
+    // world's message (fw/Image for sensor_msgs/msg/Image): the bridge decodes into it through its TypeAdapter, as a
+    // driver's bridge does. With no such input, or inputs of different types, it keeps the world's type.
+    void take_consumers_type(const GraphSpec::Block& b, const std::string& port, const std::string& world,
+                             OutputPortDesc& o) {
+        const std::string from = b.name + "." + port;
+        const InputPortDesc* taken = nullptr;
+        for (const auto& e : g_.edges) {
+            if (e.from != from) continue;
+            const auto dot = e.to.find('.');
+            if (dot == std::string::npos || e.to.find("://") != std::string::npos) continue;
+            const std::string to_block = e.to.substr(0, dot), to_port = e.to.substr(dot + 1);
+            const GraphSpec::Block* cb = nullptr;
+            for (const auto& x : g_.blocks)
+                if (x.name == to_block) cb = &x;
+            const BlockDescriptor* cd = cb ? descriptor_of(*cb) : nullptr;
+            if (!cd) continue;
+            for (const auto& in : cd->inputs) {
+                if (in.name != to_port || in.generic || std::string(in.type) == world) continue;
+                if (std::string(in.wire) != world || !in.codec) continue;
+                if (taken && std::string(taken->type) != std::string(in.type)) return;  // they differ: the world's type
+                taken = &in;
+            }
+        }
+        if (!taken) return;
+        o.type = taken->type;
+        o.wire = taken->wire;
+        o.stamped = taken->stamped;
+        o.codec = taken->codec;
+        o.type_cpp = taken->type_cpp;
+        o.type_file = taken->type_file;
+    }
+
     void sim_only(GraphSpec::Block& b) {
         auto d = std::make_shared<BlockDescriptor>();
         d->name = kSimSource;
@@ -299,6 +332,7 @@ private:
             }
             OutputPortDesc o = *t;
             o.name = port;
+            take_consumers_type(b, port, r->type, o);
             d->outputs.push_back(std::move(o));
         }
         if (!ok) return;
