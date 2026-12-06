@@ -23,7 +23,7 @@ made = new("demo")
 assert made.returncode == 0, made.stderr
 root = scratch / "demo"
 for rel in ["package.xml", "CMakeLists.txt", ".gitignore", "graphs/example.graph.yaml", "graphs/example_job.graph.yaml",
-            "drivers/example_count/example_count.cpp", "algorithms/example/example_print.cpp", "types/.gitkeep", "graphs/trees/.gitkeep"]:
+            "drivers/example_count/example_count.cpp", "algorithms/example/example_print.cpp", "types/.gitkeep", "graphs/trees/.gitkeep", "systems/.gitkeep"]:
     assert (root / rel).exists(), rel
 
 # The project's README: its name and this fw version, how to check, run in the world, and rebuild after an upgrade
@@ -37,7 +37,7 @@ assert "fw pack refuses this file while the maintainer or the license say TODO" 
 assert f"fw {version}" in package_xml, package_xml
 
 ignored = (root / ".gitignore").read_text().splitlines()
-for entry in ["build/", "install/", "log/", ".fw/", "graphs/*.launch.py", "graphs/__pycache__/"]:
+for entry in ["build/", "install/", "log/", ".fw/", "graphs/*.launch.py", "graphs/__pycache__/", "systems/*.launch.py"]:
     assert entry in ignored, entry
 
 # The base image of this very version, and nothing of @...@ left

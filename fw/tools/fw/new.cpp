@@ -119,8 +119,8 @@ int new_project(int argc, char** argv) {
         {"graphs/example.graph.yaml", kExampleGraph},
         {"graphs/example_job.graph.yaml", kExampleJobGraph},
     };
-    for (const char* d : {"drivers", "algorithms", "types", "params", "config", "bags", "data", "graphs", "graphs/trees"}) fs::create_directories(root / d, ec);
-    for (const char* d : {"types", "params", "config", "bags", "graphs/trees"}) std::ofstream(root / d / ".gitkeep");  // trees: §4.13
+    for (const char* d : {"drivers", "algorithms", "types", "params", "config", "bags", "data", "graphs", "graphs/trees", "systems"}) fs::create_directories(root / d, ec);
+    for (const char* d : {"types", "params", "config", "bags", "graphs/trees", "systems"}) std::ofstream(root / d / ".gitkeep");  // trees: §4.13; systems: graphs run from source only
     for (const auto& [rel, text] : files) {
         fs::create_directories((root / rel).parent_path(), ec);
         std::ofstream f(root / rel, std::ios::binary);

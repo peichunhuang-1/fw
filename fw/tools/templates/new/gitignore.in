@@ -6,3 +6,5 @@ log/
 # written by fw launch from the graphs
 graphs/*.launch.py
 graphs/__pycache__/
+systems/*.launch.py
+systems/__pycache__/

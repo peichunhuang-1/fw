@@ -91,5 +91,6 @@ fw pack -o dist --verify
 | `algorithms/`, `drivers/`, `devices/` | blocks, one folder each (`fw scaffold` or the editor's **New block…** writes them) |
 | `types/`, `params/` | message types and parameter structures |
 | `graphs/` | `*.graph.yaml`, sub-graphs (`graphs/subgraphs/*.subgraph.yaml`) and trees (`graphs/trees/*.tree.yaml`) |
+| `systems/` | graphs that place other packages' sub-graphs (`pkg://`); not installed, run from the source with `fw launch` or the editor's Run |
 | `config/` | the parameter files graphs read by `config://` |
 | `bags/`, `data/` | recordings and data files |

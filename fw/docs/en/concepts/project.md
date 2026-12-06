@@ -19,6 +19,7 @@ demo/
 ├── config/  bags/  data/          the folders of config://, bags:// and data://
 ├── graphs/*.graph.yaml            graph files
 ├── graphs/trees/*.tree.yaml       behavior-tree files
+├── systems/*.graph.yaml           system graphs that place other packages' sub-graphs (not installed; see below)
 └── .fw/                           pending parameters, history and run output (not version-controlled)
 ```
 
@@ -29,6 +30,8 @@ demo/
 - A block's registered name must be unique within the project. A duplicate fails the last step of the build with `duplicate block name`.
 - `#include` paths start from the project root, for example `#include "types/ekf_state.hpp"`.
 - Code in other folders (by convention `libs/`) is not collected; write its CMake yourself and link it with `fw_add_blocks(LIBRARIES ...)`. Keeping the fw-independent core of an algorithm there, with the block as a thin adapter, is recommended: the core can then be tested on its own and is easy to keep up to date with upstream. A static library needs `POSITION_INDEPENDENT_CODE ON`; otherwise linking fails with `recompile with -fPIC`.
+
+`graphs/` and `systems/` differ in installation. At build time the root graphs in `graphs/` are installed and their launch files generated, so every other package they reference with `pkg://` must already exist when the project builds. A graph that assembles a whole robot from other packages' sub-graphs (SLAM or navigation, for example) belongs in `systems/`. Graphs there are not installed and get no launch file at build time; they run from the source with `fw launch systems/<name>.graph.yaml` or the editor's Run. A graph in `systems/` that references this project's sub-graphs also gives their paths relative to `graphs/`.
 
 ## Build and run
 

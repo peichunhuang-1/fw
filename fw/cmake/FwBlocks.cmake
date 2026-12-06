@@ -24,6 +24,7 @@
 #   share/<name>/config/**                                     (read-only default templates, when present)
 #   share/<name>/docs/**                                       (Doxygen Wiki MD/HTML/JSON, when headers exist)
 #   share/ament_index/resource_index/fw_blocks/<name>          (empty marker for PackageIndex)
+#   (systems/*.graph.yaml is never installed: graphs that place other packages' sub-graphs, run from source)
 
 # target_link_libraries without repeated libraries. ament's <pkg>_LIBRARIES lists repeat the same message type
 # support libraries many times; GNU ld then takes minutes over a link that needs a fraction of a second.

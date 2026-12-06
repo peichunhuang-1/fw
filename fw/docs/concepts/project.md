@@ -19,6 +19,7 @@ demo/
 ├── config/  bags/  data/          config://、bags://、data:// 對應的資料夾
 ├── graphs/*.graph.yaml            圖檔
 ├── graphs/trees/*.tree.yaml       行為樹的樹檔
+├── systems/*.graph.yaml           組合其他 package 子圖的系統圖（不安裝，見下）
 └── .fw/                           待確認的參數、歷史紀錄與執行輸出（不進版本控制）
 ```
 
@@ -29,6 +30,8 @@ demo/
 - block 的註冊名稱在整個專案內必須唯一。重複時建置的最後一步會失敗，訊息為 `duplicate block name`。
 - `#include` 的路徑從專案根目錄起算，例如 `#include "types/ekf_state.hpp"`。
 - 放在其他資料夾（慣例為 `libs/`）的程式碼不會被收集，需要自行撰寫 CMake，再以 `fw_add_blocks(LIBRARIES ...)` 連結。建議將與 fw 無關的演算法核心置於此處，block 僅作為一層轉接；核心因而可以單獨測試，也易於跟隨上游更新。靜態函式庫要設定 `POSITION_INDEPENDENT_CODE ON`，否則連結時會出現 `recompile with -fPIC`。
+
+`graphs/` 與 `systems/` 的差別在安裝：建置時 `graphs/` 的根圖會安裝並產生啟動檔，因此其中以 `pkg://` 引用的其他 package 必須在建置時已經存在。把其他 package（例如 SLAM、導航）的子圖組合成一整台機器人的圖，放在 `systems/`：這裡的圖不安裝、建置時不產生啟動檔，只從原始碼以 `fw launch systems/<name>.graph.yaml` 或編輯器的 Run 執行。`systems/` 裡的圖引用本專案的子圖時，路徑同樣從 `graphs/` 起算。
 
 ## 建置與執行
 

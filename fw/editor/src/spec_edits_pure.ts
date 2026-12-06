@@ -83,6 +83,7 @@ const TRACKED_SOURCE_DIRS = [
   "filesystem/plugins/",
   "msg/",
   "graphs/",
+  "systems/",
   "config/",
 ];
 
