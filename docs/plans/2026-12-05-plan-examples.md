@@ -114,7 +114,7 @@ E1 與 E2 互不相依，可並行；E3 需要兩者；E5 在 E4 之後。
 
 ## 6. 待決
 
-1. **授權**：`orb_slam3_fw` 若有沿用 ORB-SLAM3 原始碼（GPLv3），本身須為 GPLv3；若是重寫，可自選。`diffbot_fw` 的授權。fw 本身目前沒有 LICENSE 檔。`fw pack` 要求兩者的 `package.xml` 填寫授權。
+1. **授權**：`orb_slam3_fw` 已定為 GPL-3.0（db5d222，因為 ORB 詞彙檔）。`diffbot_fw` 的授權待定（`fw pack` 要求 `package.xml` 填寫）。fw 本身目前沒有 LICENSE 檔。
 2. **Isaac Sim 的驗證**：E3 的手動驗證需要能執行 Isaac Sim 的機器；本機（Docker Desktop on macOS）只能用 mock。
 3. **`orb_slam3_fw` 未提交的修改**：`config/euroc_mcap_driver.yaml` 的 `lossless: false`，由使用者決定是否保留。
 
@@ -136,3 +136,10 @@ E1 與 E2 互不相依，可並行；E3 需要兩者；E5 在 E4 之後。
   - 發現但未改 fw：只存在於世界的 block（不寫 kind）的埠是世界的訊息型別，與 fw 原生型別（`fw/Image` 等）的輸入不相容（同框或跨框皆是精確比對），所以這裡改用有型別的 driver ＋ `sim:`。是否讓相同 `.msg` 形式的連線相容，留待決定。
   - 驗證：兩個專案一起建置（orb 79 blocks、37 types、1 子圖、9 樹；diffbot 13 blocks），`fw check systems/diffbot_slam.graph.yaml` 兩個目標皆 ok（4 框、20 blocks）。Isaac Sim 上以 ORB 回饋完成 go-to-goal 的手動驗證待有 Isaac Sim 的機器。
 
+- **E1 完成**（2026-12-06）：`orb_slam3_fw` db5d222 授權 GPL-3.0（ORB 詞彙檔來自 ORB-SLAM 的發行，`NOTICE.md`）、maintainer；c8df5e7 `tools/euroc_to_mcap.py`（EuRoC 的 zip 轉成 driver 讀的 mcap；MH_01_easy 的 topic、筆數、校正與舊的 bag 相同，ATE 同為 0.2013 m）。`fw pack` 在 Docker（14 GB、8 核）內原本因記憶體不足失敗：`cmake --build --parallel` 不帶數字即 `make -j` 不設上限；fw 94900b0 改為核心數（`CMAKE_BUILD_PARALLEL_LEVEL` 可覆寫）。之後 `fw pack` 約 10 分鐘產生 `ros-humble-orb-slam3-fw_0.0.1_arm64.deb`，安裝後 `fw packages` 列出 `/opt/ros/humble` 下的 orb_slam3_fw（79 blocks、37 types、1 子圖、9 樹）與 fw v0.1.0（adc3a8c 之前顯示為 `v?`）。fw 2cede8f：不再對 fw 自己的相依（rclcpp 等 21 個）提出「implicit runtime dependency」警告。
+- **E4**（2026-12-06，文字部分）：
+  - `fw/docs/example/` 新章節（中英文）：A0 開始、A1–A6（orb_slam3_fw：driver、特徵、tracking 與 local mapping、loop closing、job 與評估、子圖與打包）、B1–B6（diffbot_fw：機器人與模擬、馬達、輪速迴路、里程計與 ROS、控制器子圖、系統組合）；`fw/docs/README.md`、`example/README.md` 改為新的目錄。舊的 00–12 章仍在，E5 刪除。
+  - 驗證：B 線在 fw-dev 容器內依文字從空資料夾做一遍（E2、E3 的數字）。A 線每章的圖寫出後 `fw check`（A1–A4 的 block 數、A4 的 R1 錯誤訊息）；A3 即時執行 100 s；A5 job 模式自己結束、ATE SE3 0.2013 m、兩次相同；在 16 個忙迴圈的負載下（慢 6 倍）結果仍完全相同；A6 抽成子圖後 ATE 相同；`fw pack`、安裝與 `fw packages`。B6 以 f4deeaf 與 c8df5e7 一起建置後 `fw check --target sim`：4 框、22 blocks（原文的 21 少算了 `/reset_odom` 的 block）；`--target real` 因相機與 IMU 只存在於世界而報錯，B6 已說明。
+  - 驗證時找到並修正的：`fw bt trace` 與 viewer 的回放把「decorator 先設 RUNNING、再回 SKIPPED」重建成 RUNNING，local_mapping 每個 checkpoint 都不符（94900b0，執行器在 trace 加 SKIPPED 項目，M9 S1b-2 補記）；編輯器刪除或抽出 block 時沒有刪掉它的 trace／key tap（94900b0）；`fw pack` 的平行度與警告（見 E1）；只存在於世界的 block 的型別（25bade3）；fw 自己的 manifest 沒有版本（adc3a8c）；`systems/`（945ae32）。文字中原本不實的敘述（未連接輸出的警告、A3 的 IMU 初始化記錄、A2 的 GPU、A5「tap_record 會錄 trace」）都依實測改寫。
+  - 發現但未改 fw：同一個 ROS domain 同時跑兩個 `use_sim_time` 的 job，兩者都少了約 860 對影像、ATE 不同（兩邊都發布並訂閱 `/clock`）。各用一個 `ROS_DOMAIN_ID` 時兩者都與單獨執行完全相同。A5 加了一段說明；是否讓 lossless 的 job 不受別的 `/clock` 影響，留待決定。
+  - 未做：VS Code 自動化（tours）與截圖；Isaac Sim 上的 B6。

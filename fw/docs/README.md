@@ -25,29 +25,31 @@ fw 是建立在 ROS 2 Humble 之上的 C++17 機器人開發框架。開發者�
 
 | 部分 | 讀法 | 內容 |
 |---|---|---|
-| [範例教學](example/README.md) | **依序**閱讀 | 從空資料夾逐步完成專案 `ekf_nav`；每一步都能建置、執行並確認結果 |
+| [範例教學](example/README.md) | **依序**閱讀 | 兩個專案：在完成的 ORB-SLAM3 中逐章組圖，從空資料夾做出雙輪機器人；每一章都能建置、執行並確認結果 |
 | [概念](#概念) | 依需要查閱 | 每個機制的完整規則與理由；可以先讀[基本概念](concepts/basics.md)取得全貌 |
 | [參考](#參考) | 查表 | 圖檔的鍵、註冊巨集、指令、錯誤訊息 |
 
-第一次接觸 fw 時，建議先讀[基本概念](concepts/basics.md)（約十分鐘），再從[範例教學](example/README.md)的第 1 步做起。範例教學的每一步都會連到它用到的概念。
+第一次接觸 fw 時，建議先讀[基本概念](concepts/basics.md)（約十分鐘），再從[範例教學](example/README.md)的 A0 做起。範例教學的每一章都會連到它用到的概念。
 
 ## 範例教學
 
-0. [設計與數學](example/00-math-and-architecture.md)（只有說明：資料流與資料結構的設計理由、範例演算法的數學）
-1. [準備環境](example/01-setup.md)
-2. [建立專案與第一次執行](example/02-project.md)
-3. [第一個 driver：假 IMU](example/03-first-driver.md)
-4. [定位：輪速、GPS 與 EKF](example/04-ekf.md)
-5. [接上 ROS：topic 與 service](example/05-ros.md)
-6. [光達與地圖：共享資源](example/06-mapping.md)
-7. [位姿圖：鎖外計算、存檔與檔案](example/07-pose-graph.md)
-8. [任務：行為樹](example/08-mission.md)
-9. [選項、tap 與執行時的觀察](example/09-options.md)
-10. [錄製、回放與重播](example/10-replay.md)
-11. [在模擬裡跑](example/11-sim.md)
-12. [控制迴圈：輪速控制](example/12-control-loop.md)
+A 線（ORB-SLAM3，在完成的專案中逐章組一張圖）與 B 線（雙輪機器人，從空資料夾做起）互不相依，兩條都做完再讀 B6。說明與閱讀順序見[範例教學](example/README.md)。
 
-完成後的專案在 [`fw/examples/ekf_nav/`](../examples/ekf_nav/)。
+- [A0. 環境與資料](example/a0-start.md)
+- [A1. 讀取錄製檔](example/a1-bag-driver.md)
+- [A2. 特徵擷取與匹配](example/a2-features.md)
+- [A3. Tracking 與 local mapping](example/a3-tracking-mapping.md)
+- [A4. Loop closing](example/a4-loop-closing.md)
+- [A5. Job 模式與評估](example/a5-job-evaluation.md)
+- [A6. 子圖與打包](example/a6-subgraph-package.md)
+- [B1. 機器人與測試世界](example/b1-robot-sim.md)
+- [B2. 馬達與編碼器](example/b2-motors.md)
+- [B3. 輪速控制迴圈與緊急停止](example/b3-wheel-loop.md)
+- [B4. 里程計與 ROS](example/b4-odom-ros.md)
+- [B5. 控制器的插槽](example/b5-controller-slot.md)
+- [B6. 系統組合](example/b6-system.md)
+
+兩個專案在 [`fw/examples/orb_slam3_fw/`](../examples/orb_slam3_fw/) 與 [`fw/examples/diffbot_fw/`](../examples/diffbot_fw/)。
 
 ## 概念
 

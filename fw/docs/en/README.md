@@ -25,29 +25,31 @@ The documentation has three parts, each in its own files, cross-referenced by li
 
 | Part | How to read | Content |
 |---|---|---|
-| [Example tutorial](example/README.md) | **In order** | Builds the project `ekf_nav` from an empty folder; every step builds, runs, and verifies its result |
+| [Example tutorial](example/README.md) | **In order** | Two projects: a graph built chapter by chapter in the finished ORB-SLAM3, and a two-wheeled robot from an empty folder; every chapter builds, runs, and verifies its result |
 | [Concepts](#concepts) | As needed | The complete rules and rationale of each mechanism; start with [Basic concepts](concepts/basics.md) for an overview |
 | [Reference](#reference) | Lookup | Graph-file keys, registration macros, commands, error messages |
 
-If you are new to fw, read [Basic concepts](concepts/basics.md) first (about ten minutes), then start from step 1 of the [example tutorial](example/README.md). Each step of the tutorial links to the concepts it uses.
+If you are new to fw, read [Basic concepts](concepts/basics.md) first (about ten minutes), then start from A0 of the [example tutorial](example/README.md). Each chapter of the tutorial links to the concepts it uses.
 
 ## Example tutorial
 
-0. [Design and mathematics](example/00-math-and-architecture.md) (explanation only: the design rationale of the data flow and data structures, the mathematics of the example algorithms)
-1. [Setting up the environment](example/01-setup.md)
-2. [Creating a project and running it](example/02-project.md)
-3. [A first driver: a fake IMU](example/03-first-driver.md)
-4. [Localization: wheel speed, GPS and the EKF](example/04-ekf.md)
-5. [Connecting to ROS: topics and services](example/05-ros.md)
-6. [Lidar and the map: shared resources](example/06-mapping.md)
-7. [The pose graph: computing outside the lock, saving and files](example/07-pose-graph.md)
-8. [The mission: a behavior tree](example/08-mission.md)
-9. [Options, taps and runtime observation](example/09-options.md)
-10. [Recording, playback and replay](example/10-replay.md)
-11. [In a simulated world](example/11-sim.md)
-12. [Control loop: wheel speed control](example/12-control-loop.md)
+Track A (ORB-SLAM3: a graph of your own, chapter by chapter, in the finished project) and track B (a two-wheeled robot, from an empty folder) do not depend on each other; read B6 after both. The [example tutorial](example/README.md) explains the order.
 
-The finished project is in [`fw/examples/ekf_nav/`](../../examples/ekf_nav/).
+- [A0. Environment and data](example/a0-start.md)
+- [A1. Reading a recording](example/a1-bag-driver.md)
+- [A2. Feature extraction and matching](example/a2-features.md)
+- [A3. Tracking and local mapping](example/a3-tracking-mapping.md)
+- [A4. Loop closing](example/a4-loop-closing.md)
+- [A5. Job mode and evaluation](example/a5-job-evaluation.md)
+- [A6. Sub-graph and packaging](example/a6-subgraph-package.md)
+- [B1. The robot and the test world](example/b1-robot-sim.md)
+- [B2. Motors and encoders](example/b2-motors.md)
+- [B3. The wheel-speed loop and the emergency stop](example/b3-wheel-loop.md)
+- [B4. Odometry and ROS](example/b4-odom-ros.md)
+- [B5. The controller's slot](example/b5-controller-slot.md)
+- [B6. Putting the system together](example/b6-system.md)
+
+The two projects are in [`fw/examples/orb_slam3_fw/`](../../examples/orb_slam3_fw/) and [`fw/examples/diffbot_fw/`](../../examples/diffbot_fw/).
 
 ## Concepts
 

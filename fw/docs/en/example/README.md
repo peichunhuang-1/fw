@@ -1,59 +1,59 @@
-[fw documentation](../README.md) › Example tutorial
+[fw documentation](../README.md) › Example
 
-# Example tutorial: building ekf_nav from an empty folder
+# Example tutorial: ORB-SLAM3 and a two-wheeled robot
 
-This tutorial starts from an empty folder and builds the complete project `ekf_nav` step by step. Each step uses only what earlier steps have completed; at the end of every step the project builds and runs, and the step explains how to verify the result. Read the steps in order (chapter 0 is explanation only and can be read now or consulted later); when you need the full explanation of a mechanism, follow the links in the text to the [concepts](../README.md#concepts).
+This tutorial explains fw through two projects, both git submodules of the fw repo:
 
-`ekf_nav` is a simulated robot driving at constant speed on a circle of radius 10 m. It localizes by fusing IMU, wheel speed and GPS with an EKF, builds an occupancy grid with a lidar, maintains a pose graph, and runs a patrol-and-charge mission with a behavior tree. The finished project is in [`fw/examples/ekf_nav/`](../../../examples/ekf_nav/); it is identical to what this tutorial produces and can be consulted at any time.
+| Project | Where | What it is | How this tutorial uses it |
+|---|---|---|---|
+| `orb_slam3_fw` | [`fw/examples/orb_slam3_fw/`](../../../examples/orb_slam3_fw/) | The stereo + IMU version of ORB-SLAM3, rewritten with fw's blocks, behavior trees and shared resources: it reads EuRoC's `.mcap` and outputs the body's pose; the whole SLAM is exported as a sub-graph | **Track A**: the project is finished (about twenty thousand lines of C++); in it, the reader builds a graph of their own chapter by chapter, adding a piece, running it and looking at it each time; of the algorithms' code, only the parts that concern fw are walked through |
+| `diffbot_fw` | [`fw/examples/diffbot_fw/`](../../../examples/diffbot_fw/) | The control of a two-wheeled differential-drive robot, from the motors' torque to reaching a goal: a wheel-speed PID, kinematics, odometry, the ROS boundary, and a replaceable controller sub-graph | **Track B**: the whole project is made from an empty folder and runs in a test world that needs no simulator (`fw_sim_mock`) |
 
-## Steps
+The two tracks meet in B6: the two-wheeled robot's controller takes ORB-SLAM3's pose as its feedback, and ORB-SLAM3 is placed in the robot's graph as a sub-graph of an installed package.
 
-| Step | What it completes | Mechanisms used for the first time |
-|---|---|---|
-| [0. Design and mathematics](00-math-and-architecture.md) | Explanation only: the design rationale of the data flow and data structures, and the mathematics of the example algorithms | |
-| [1. Setting up the environment](01-setup.md) | The image and the two VS Code extensions | |
-| [2. Creating a project](02-project.md) | An empty project, running the included example graph | Project structure, building, the canvas |
-| [3. A first driver](03-first-driver.md) | A fake IMU on a graph of your own | Parameter structs, drivers, `New block…`, `config://` |
-| [4. Localization](04-ekf.md) | Wheel speed, GPS and the EKF | Custom types, custom messages, class-form algorithms, taps |
-| [5. Connecting to ROS](05-ros.md) | `/nav/pose`, `/nav/status`, `/nav/reset` | The ROS boundary, splitting into boxes, services |
-| [6. Lidar and the map](06-mapping.md) | Scan deskewing, matching, the occupancy grid | Shared resources, `VIEW`, feedback |
-| [7. The pose graph](07-pose-graph.md) | Keyframes, the pose graph, optimization, TF | Computing outside the lock, saving resources, `state://`, `out://` |
-| [8. The mission](08-mission.md) | The battery and the patrol-and-charge behavior tree | Behavior trees, BT algorithms, subtrees |
-| [9. Options and observation](09-options.md) | Box options, recording settings, runtime panels | `workers`, `on_crash`, `taps:`, the parameter panel |
-| [10. Recording and replay](10-replay.md) | Playing back recordings, replay from a recording, offline evaluation | fw viewer, mcap drivers, job mode |
-| [11. In a simulated world](11-sim.md) | The same graph on Isaac Sim's rover: the sensors come from the world | the robots root, `robots:`, the sim target, bindings, reset, lockstep |
-| [12. Control loop](12-control-loop.md) | The mission's velocity command as wheel speeds, read back, computed and sent at a fixed rate, with an emergency stop; a fake motor under real, the rover's wheels under sim; the wheel radius and the like come from the robot | devices, actuators, groups, `FW_HARDWARE` and `robot://`, TypeAdapters |
+## How to read it
 
-## The finished data flow
+Read A0 (environment and data) first. After that, tracks A and B do not depend on each other and either can come first, but read B6 only after both. For a first look at fw, track B is the better start: the project is small, every line of code is written by you, and you see blocks, graphs and running as a whole sooner; track A shows how a large algorithm is split into blocks, behavior trees and shared resources.
 
-![The finished ekf_nav: five process boxes sense, est, mission, io and drive, and the data flow between them](../../img/ui-canvas-flow.png)
+Each chapter explains only what it uses; for the full rules of a mechanism, follow the links in the text to the [concepts](../README.md#concepts).
 
-The picture is the editor's canvas (open the image file to enlarge it). Solid lines are connections within a box; dashed lines cross boxes. `ros` publishes `/nav/pose`, `/nav/status`, `/nav/map` and `/nav/cmd_vel`, `tf` publishes `/tf`, and `reset` connects the `/nav/reset` service to `ekf`. The dashed magenta node in the box `drive` is the control loop `drive_loop` (step 11), its three blocks folded into it by the canvas, and `estop` takes `/nav/estop`. For clarity, the picture omits the parameter files connected to each block's `params`, the `state://` and `out://` connections of `ekf.last`, and `chaos`, which only demonstrates crashes.
+| Chapter | Project | What gets done | Mechanisms used for the first time |
+|---|---|---|---|
+| [A0. Environment and data](a0-start.md) | — | Image, extensions, the two projects, EuRoC data | Dev container, submodules |
+| [A1. Reading a recording](a1-bag-driver.md) | orb | Building the project; a first graph of your own: the mcap driver and taps | Project layout, drivers, parameters, `config://`, `bags://`, taps |
+| [A2. Feature extraction and matching](a2-features.md) | orb | ORB features and stereo matching after the driver | Types of your own, the class form of algorithms, `sync`, queues, the GPU resource |
+| [A3. Tracking and local mapping](a3-tracking-mapping.md) | orb | IMU preintegration, the tracking and local mapping behavior trees, the first trajectory | Behavior trees, BT algorithms, sub-trees, `versioned` resources, computing outside the lock, `wake`, fs plugins, `on_error` |
+| [A4. Loop closing](a4-loop-closing.md) | orb | Loop detection, correction and the global BA | A single writer, the rules for cycles, iterating in steps |
+| [A5. Job mode and evaluation](a5-job-evaluation.md) | orb | Running a whole sequence, comparing it with the ground truth (ATE), playing it back in the viewer | lossless, job mode, recording, `fw rec`, `fw bt trace`, playback in fw viewer |
+| [A6. Sub-graph and packaging](a6-subgraph-package.md) | orb | The whole SLAM extracted as a sub-graph, packaged as a `.deb`, installed | A sub-graph's interface and private resources, Extract to Subgraph, `fw pack`, `fw packages` |
+| [B1. The robot and the test world](b1-robot-sim.md) | diffbot | A new project, the robot's description, starting in the test world | `fw new`, `robot.yaml`, `robots:`, the sim target, `fw_sim_mock` |
+| [B2. Motors and encoders](b2-motors.md) | diffbot | The wheels' types, the motors' device, binding it in the test world | Types of your own and TypeAdapters, devices, `FW_HARDWARE` and `robot://`, `sim:` bindings |
+| [B3. The wheel-speed loop and the emergency stop](b3-wheel-loop.md) | diffbot | Reading, estimating, PID and writing every 2 ms; kinematics; `/cmd_vel` and `/estop` | Actuators and `SAFE_STOP`, watchdogs, groups, ROS inputs, lockstep, adjusting parameters while running |
+| [B4. Odometry and ROS](b4-odom-ros.md) | diffbot | `/odom`, `/tf`; a service that resets the odometry | Several handlers, `SERVES`, ROS outputs, TF, services, splitting into boxes |
+| [B5. The controller's slot](b5-controller-slot.md) | diffbot | A controller that goes to `/goal_pose`, placed as a sub-graph | A sub-graph's interface, Extract to Subgraph, replacing the implementation, `ctx.report` |
+| [B6. Putting the system together](b6-system.md) | both | The controller takes ORB-SLAM3's pose as its feedback | `pkg://` sub-graphs, installed packages, `systems/`, blocks that exist only in the world |
 
-## Division of work between the interface and code
+## What the UI does and what the code does
 
-Development with fw consists of two kinds of work. **Architecture and data flow** (which blocks exist, what ports each has, how many processes there are, how data flows) are decided on the VS Code canvas; only **the details of functions** (what a handler does with the data it receives) are written in C++.
+fw development has two kinds of work. **The architecture and the data flow** (which blocks there are, what ports each has, how they are split into processes, how data flows) are decided on the canvas in VS Code; only **the details of the functions** (what a handler does with the data it receives) are written in C++.
 
-| What is decided | Where | Files created or changed |
+| What to decide | Where | Files it creates or changes |
 |---|---|---|
 | Creating a project | `fw: New project` in the command palette | The whole project folder |
-| Parameter structs, simple data types | `New block…` on the canvas, with kind `parameters` or `type` | Headers under `params/` and `types/` |
-| A new block's kind, name, ports, types and triggering | The questions of `New block…` on the canvas | `.cpp` skeletons under `drivers/` and `algorithms/` |
-| Handler bodies; types with arrays or containers; custom messages; ROS boundary blocks | The C++ editor | `.cpp`, `.hpp`, `msg/`, `CMakeLists.txt` |
-| Process boxes, block instances, connections, URIs, shared resources | The canvas | `graphs/*.graph.yaml` |
+| Parameter structs, simple data types | `New block…` on the canvas, kind `parameters` or `type` | Headers under `params/` and `types/` |
+| A new block's kind, name, ports, types and triggers | The `New block…` questions on the canvas | `.cpp` skeletons under `drivers/`, `algorithms/` and `devices/` |
+| The bodies of handlers; types with arrays or containers; blocks of the ROS boundary | The C++ editor | `.cpp`, `.hpp`, `CMakeLists.txt` |
+| Boxes, block instances, connections, URIs, shared resources, sub-graphs | The canvas | `graphs/*.graph.yaml`, `graphs/subgraphs/*.subgraph.yaml` |
 | The structure and interface of behavior trees | The tree tab | `graphs/trees/*.tree.yaml` |
-| Options of boxes and resources, taps to record | Text mode of the graph file | `graphs/*.graph.yaml` |
-| Parameter values | A YAML editor, or `fw params` while running | `config/*.yaml` |
+| Parameter values | The YAML editor, or while running, the parameter panel and `fw params` | `config/*.yaml` |
 | Running, stopping, observing | The canvas and fw viewer | Recordings under `out/runs/` |
 
-The interface's questions end by running `fw scaffold`. Each step gives the equivalent command after its table of answers; without the interface, run it directly in a terminal, and the generated files are the same.
+What the UI's questions finally run is `fw scaffold`. After each set of questions, the chapters give the equivalent command, which you can run in a terminal instead of using the UI; the files it makes are the same.
 
 ## How this tutorial was verified
 
-Every step was actually performed in VS Code in a `fw-humble:0.1.0` container, in order, starting from `fw: New project`: the questions, dragging and connecting on the canvas, Build, Run and every panel. The screenshots were taken during that run. The handwritten code is taken from the text of this tutorial itself, so the project at the end of each step has been built and run. The scripts used are in [`fw/docs/tours/`](../../tours/README.md) and can be rerun after the interface changes.
-
-The real part of step 12 (the control loop) was also performed by tour scripts (`s11a`, `s11b`, from when it was step 11 and the hardware was still in `DriveParams`), including making the group, Run and the emergency stop on `/nav/estop`; its opening canvas figure was made by `canvas.sh`. This step needs a newer fw and editor than the `fw-humble:0.1.0` image has, which were installed into the container for the run (see [the tours' notes](../../tours/README.md)). Step 11 (the simulated world) and step 12 as rewritten on 2026-11-29 have no tour scripts yet: the rewritten step 12 was done as its text says from the project as step 11 leaves it (every command, the builds, `fw check` of both targets, Run · real and `/nav/estop`), not through VS Code and not in the world.
+Every command, build, `fw check` and run in the test world of track B was done once, from an empty folder, following this text, in fw's development container; the finished project is the same as [`fw/examples/diffbot_fw/`](../../../examples/diffbot_fw/), and you can compare with it at any time. Every graph of track A was built and run on `orb_slam3_fw`, and A5's ATE is an actual result. Neither track has been through VS Code automation (tours): the steps on the canvas were written from the [editor reference](../reference/tools.md#fw-editor), and the screenshots are still to come. B6 only gets as far as `fw check`: driving to a goal in Isaac Sim with ORB-SLAM3's feedback needs a machine that runs Isaac Sim, and has not been verified.
 
 ---
 
-Next: [1. Setting up the environment](01-setup.md)
+Next: [A0. Environment and data](a0-start.md)
