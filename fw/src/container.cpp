@@ -830,14 +830,18 @@ void Container::note_ros_in(std::size_t ros_in, RosEvent e, const std::string& d
         r.dropped.add();
         return;
     }
+    // Health first, then the count: whoever has seen the count sees the block degraded
+    {
+        std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
+        if (ros_in < c.model.ros_in.size() && c.model.ros_in_ref[ros_in].block < c.blocks.size()) {
+            const auto& ep = c.model.ros_in[ros_in];
+            c.set_health(*c.blocks[c.model.ros_in_ref[ros_in].block], HealthSource::ros, Health::degraded,
+                         "ROS input '" + ep.block + "." + ep.port + "' (" + ep.topic +
+                             "): a publisher's QoS is incompatible with the subscription" +
+                             (detail.empty() ? "" : " (" + detail + ")") + "; its messages are not received");
+        }
+    }
     r.qos_incompatible.add();
-    std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
-    if (ros_in >= c.model.ros_in.size() || c.model.ros_in_ref[ros_in].block >= c.blocks.size()) return;
-    const auto& ep = c.model.ros_in[ros_in];
-    c.set_health(*c.blocks[c.model.ros_in_ref[ros_in].block], HealthSource::ros, Health::degraded,
-                 "ROS input '" + ep.block + "." + ep.port + "' (" + ep.topic +
-                     "): a publisher's QoS is incompatible with the subscription" +
-                     (detail.empty() ? "" : " (" + detail + ")") + "; its messages are not received");
 }
 
 void Container::note_ros_out(std::size_t ros_out, RosEvent e, const std::string& detail) {
@@ -850,14 +854,17 @@ void Container::note_ros_out(std::size_t ros_out, RosEvent e, const std::string&
         r.failed.add();
         return;
     }
+    {  // health first, then the count (as note_ros_in)
+        std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
+        if (ros_out < c.model.ros_out.size() && c.model.ros_out_ref[ros_out].block < c.blocks.size()) {
+            const auto& ep = c.model.ros_out[ros_out];
+            c.set_health(*c.blocks[c.model.ros_out_ref[ros_out].block], HealthSource::ros, Health::degraded,
+                         "ROS output '" + ep.block + "." + ep.port + "' (" + ep.topic +
+                             "): a subscriber's QoS is incompatible with the publisher" +
+                             (detail.empty() ? "" : " (" + detail + ")") + "; it receives nothing");
+        }
+    }
     r.qos_incompatible.add();
-    std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
-    if (ros_out >= c.model.ros_out.size() || c.model.ros_out_ref[ros_out].block >= c.blocks.size()) return;
-    const auto& ep = c.model.ros_out[ros_out];
-    c.set_health(*c.blocks[c.model.ros_out_ref[ros_out].block], HealthSource::ros, Health::degraded,
-                 "ROS output '" + ep.block + "." + ep.port + "' (" + ep.topic +
-                     "): a subscriber's QoS is incompatible with the publisher" +
-                     (detail.empty() ? "" : " (" + detail + ")") + "; it receives nothing");
 }
 
 PushResult Container::call_ros(std::size_t service_in, std::shared_ptr<void> request, RosCallDone done) {
@@ -980,13 +987,17 @@ void Container::reload_file(const std::string& path) { core_->file_changed(path)
 
 bool Container::settled(Time t) {
     auto& c = *core_;
-    if (!c.sources_on || c.ticks_seen_ns.load() < t.ns) return false;
+    // What the timer and the groups have seen counts only between t and the clock now: a time past now was seen
+    // before the clock went back (a world that started over, its box activated on the old time), not this step's
+    const std::int64_t now_ros = c.clock->now().ns;
+    auto seen = [&](std::int64_t s) { return s >= t.ns && s <= now_ros; };
+    if (!c.sources_on || !seen(c.ticks_seen_ns.load())) return false;
     {
         std::shared_lock<std::shared_timed_mutex> lk(c.blocks_mu);
         for (auto& gp : c.groups) {
             std::lock_guard<std::mutex> gl(gp->mu);
             if (gp->stop || gp->ended || gp->exited) continue;
-            if (gp->seen_ns.load() < t.ns) return false;
+            if (!seen(gp->seen_ns.load())) return false;
         }
     }
     const SteadyTime now = Steady::now();

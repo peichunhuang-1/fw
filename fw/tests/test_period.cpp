@@ -68,6 +68,16 @@ void clear() {
 
 constexpr std::int64_t ms_ns = 1000000;
 
+template <class F>
+bool wait_until(F f, std::chrono::milliseconds limit) {
+    const auto end = std::chrono::steady_clock::now() + limit;
+    while (!f()) {
+        if (std::chrono::steady_clock::now() > end) return false;
+        std::this_thread::sleep_for(1ms);
+    }
+    return true;
+}
+
 
 // Wall time: what a 200 Hz loop really gives
 std::atomic<int> rate_n{0}, wall_n{0};
@@ -202,6 +212,35 @@ TEST_CASE(backward_jump_starts_again) {
     b.set(back + 10 * ms_ns);
     b.settle();
     CHECK(got(plain).size() == 2 && got(plain)[1] == back + 10 * ms_ns);
+    b.c->shutdown();
+}
+
+TEST_CASE(settled_after_a_reset_waits_for_the_new_time) {
+    // A world that started over (lockstep): the box activates again while its clock still has the old epoch's
+    // time, and the timer looks at it. That look is not one of the new epoch's: settled(t) waits until the timer
+    // has seen the new time, so PERIOD starts from the epoch's first step and not one later
+    clear();
+    Box b(graph());
+    CHECK(b.c->configure() == fw::Result::ok && b.c->activate() == fw::Result::ok);
+    const std::int64_t old_t = 1000 * ms_ns;
+    b.set(old_t);
+    b.settle();
+    CHECK(b.c->deactivate() == fw::Result::ok && b.c->activate() == fw::Result::ok);
+    b.c->clock_changed();
+    CHECK(wait_until([&] { return b.c->settled(fw::Time{old_t}); }, 2000ms));  // the timer saw the old time
+    clear();
+    b.clock->t = 0;  // the new epoch's step 0, not yet told to the box
+    CHECK(!b.c->settled(fw::Time{0}));
+    for (std::int64_t t = 0; t <= 12 * ms_ns; t += 2 * ms_ns) {  // as the lockstep loop steps
+        b.set(t);
+        CHECK(wait_until([&] {
+            b.c->clock_changed();
+            return b.c->settled(fw::Time{t});
+        }, 2000ms));
+    }
+    b.settle();
+    const auto p = got(plain);
+    CHECK(p.size() == 1 && p[0] == 12 * ms_ns);  // from step 1 (2 ms) one 10 ms period on
     b.c->shutdown();
 }
 

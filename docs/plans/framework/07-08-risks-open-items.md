@@ -44,9 +44,9 @@
 
 | 編號 | 內容 | 狀態 |
 |---|---|---|
-| U1 | 載入警示洗版：每個框各印一次整張圖的警示，stderr 與 ROS log 各一次（4 個框的 `nav_live` 啟動時約一半的輸出是 `ON_EOS is never called`）。建議每個框只印屬於自己 block 的、只走一個管道；`ON_EOS is never called` 在 service 模式是否降為 `fw check --verbose` 才顯示，待決定 | 部分完成（2026-11-16）：由 `fw launch` 啟動的框（環境變數 `FW_LAUNCH_PID` 存在）只印與自己有關的警示，因為 `fw launch` 啟動前已印過整張圖的；單獨執行 `fw_container` 時照舊全印，錯誤一律全印。判斷依診斷的 `Where`：提到本框的 block（含埠、連線的任一端）、本框、本框的資源，或本框有行為樹時的樹檔診斷；什麼都沒指到的算整張圖的，只由 `fw launch` 印；分不清的 URI 算自己的（寧可多印）。跨框連線兩端的框各印一次、指到所有框的（執行緒總數）每框都印。測試 `boxes` 的 `a_launched_box_repeats_only_its_own_warnings`。**尚未做**：stderr 與 ROS log 各印一次、`ON_EOS is never called` 是否降級 |
-| U2 | `fw launch` 啟動與結束時都不顯示錄到哪個 session。建議啟動時印 `recording to out/runs/<session>`，結束時印各檔大小與 `fw rec show` 的提示 | 未做 |
-| U3 | `fw rec show` 把樹檔顯示成 `trees/trees/mission.tree.yaml`：attachment 名稱是 `trees/` 加上相對 `graphs/` 的路徑（M9 S1-11），而樹檔慣例放在 `graphs/trees/`。建議檔內名稱不動，顯示時還原成專案內的路徑 `graphs/trees/...` | 未做 |
+| U1 | 載入警示洗版：每個框各印一次整張圖的警示，stderr 與 ROS log 各一次（4 個框的 `nav_live` 啟動時約一半的輸出是 `ON_EOS is never called`）。建議每個框只印屬於自己 block 的、只走一個管道；`ON_EOS is never called` 在 service 模式是否降為 `fw check --verbose` 才顯示，待決定 | 部分完成（2026-11-16）：由 `fw launch` 啟動的框（環境變數 `FW_LAUNCH_PID` 存在）只印與自己有關的警示，因為 `fw launch` 啟動前已印過整張圖的；單獨執行 `fw_container` 時照舊全印，錯誤一律全印。判斷依診斷的 `Where`：提到本框的 block（含埠、連線的任一端）、本框、本框的資源，或本框有行為樹時的樹檔診斷；什麼都沒指到的算整張圖的，只由 `fw launch` 印；分不清的 URI 算自己的（寧可多印）。跨框連線兩端的框各印一次、指到所有框的（執行緒總數）每框都印。測試 `boxes` 的 `a_launched_box_repeats_only_its_own_warnings`。**2026-12-06**：`fw_container` 不再自己把整張圖的警示印到 stderr（`validate()` 只印錯誤；圖檔解析的警示在 `fw launch` 啟動時不印），警示只由 `configure` 經框的 log 說一次。**尚未決定**：`ON_EOS is never called` 是否降級 |
+| U2 | `fw launch` 啟動與結束時都不顯示錄到哪個 session。建議啟動時印 `recording to out/runs/<session>`，結束時印各檔大小與 `fw rec show` 的提示 | 已做（2026-12-06）：產生的 launch 檔在建立 session 時印 `fw: session <id>, recording to <dir>`，結束時若有錄到東西印總大小與 `fw rec show <id>`（空的 session 照舊刪除、不印）。`check_fw_job.py` 檢查兩行 |
+| U3 | `fw rec show` 把樹檔顯示成 `trees/trees/mission.tree.yaml`：attachment 名稱是 `trees/` 加上相對 `graphs/` 的路徑（M9 S1-11），而樹檔慣例放在 `graphs/trees/`。建議檔內名稱不動，顯示時還原成專案內的路徑 `graphs/trees/...` | 已做（2026-12-06）：`fw rec show` 的文字輸出把 `trees/<x>` 顯示為 `graphs/<x>`；`--json` 與檔內名稱不變 |
 | U4 | 處理函式參數順序寫錯時，一個錯誤觸發 4 個 `static_assert` 與一長串樣板訊息。建議第一個斷言失敗後讓後續的實例化短路 | 未做，優先度低 |
 | E7、E8、E10 | 處理函式每次呼叫的小配置、跨框信封的多一次複製、閒置喚醒 | 已量測，暫不處理（§6「審視與長測」） |
 | — | `PERIOD` 的時間戳記：沒有漏拍時是否改用排定的時間，讓模擬時間下的結果可重現（P8 的另一個選項，會改 §4.3 的時間戳記表） | 待決 |
@@ -79,5 +79,5 @@
 | 報告 | 現象 | 狀態 |
 |---|---|---|
 | [2026-11-20-tree-eos-reader-hang](../issues/2026-11-20-tree-eos-reader-hang.md) | job 模式中，讀資源 R 的行為樹經 `trigger` 送資料給 R 的寫入者時，框不結束；`fw check` 回報 ok | 已修正（2026-11-20）：§6「樹的 EOS 狀態機」 |
-| [2026-12-05-sim-lockstep-flaky](../issues/2026-12-05-sim-lockstep-flaky.md) | 測試 `fw_sim_lockstep` 間歇失敗：lockstep 下某則訊息未在 `step_timeout` 內到達，被判為遺失，兩次執行讀值不同；未修改的 HEAD 同樣重現（單獨執行 3 次失敗 2 次） | 未處理 |
-| [2026-12-05-ros-boundary-qos-flaky](../issues/2026-12-05-ros-boundary-qos-flaky.md) | 測試 `ros_boundary` 的 `qos_mismatch_is_reported` 間歇失敗：`qos_incompatible` 已計入後，block 健康狀態尚未轉為 `degraded`；完整 ctest（`-j6`）中失敗 1 次，單獨執行 8 次皆通過 | 未處理 |
+| [2026-12-05-sim-lockstep-flaky](../issues/2026-12-05-sim-lockstep-flaky.md) | 測試 `fw_sim_lockstep` 間歇失敗：lockstep 下某則訊息未在 `step_timeout` 內到達，被判為遺失，兩次執行讀值不同；未修改的 HEAD 同樣重現（單獨執行 3 次失敗 2 次） | 已修正（2026-12-06）：三個原因（reset 後 `settled` 認了舊 epoch 的時間、第一則跨框訊息在 DDS 配對前送出、測試收到 reset 前的讀值），見報告 |
+| [2026-12-05-ros-boundary-qos-flaky](../issues/2026-12-05-ros-boundary-qos-flaky.md) | 測試 `ros_boundary` 的 `qos_mismatch_is_reported` 間歇失敗：`qos_incompatible` 已計入後，block 健康狀態尚未轉為 `degraded`；完整 ctest（`-j6`）中失敗 1 次，單獨執行 8 次皆通過 | 已修正（2026-12-06）：框架先計數後設健康狀態，見報告 |

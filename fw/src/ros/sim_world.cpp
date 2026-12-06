@@ -275,7 +275,8 @@ struct SimWorld::Impl {
         if (waiting) waiting->wake_waiter();
     }
 
-    void lockstep(Container& box, std::shared_ptr<StepClock> clock, std::set<std::string> bridges, Duration timeout);
+    void lockstep(Container& box, std::shared_ptr<StepClock> clock, std::set<std::string> bridges, Duration timeout,
+                  const std::function<std::string()>& links_missing);
     std::mutex mu;
     std::condition_variable cv;
     std::string world;
@@ -491,12 +492,13 @@ std::int64_t SimWorld::epoch() const {
 namespace fw::ros {
 
 void SimWorld::start_lockstep(Container& box, std::shared_ptr<StepClock> clock, std::set<std::string> bridges,
-                              Duration step_timeout) {
+                              Duration step_timeout, std::function<std::string()> links_missing) {
     auto& im = *impl_;
     stop_lockstep();
     im.stepping = true;
-    im.stepper = std::thread([&im, &box, clock = std::move(clock), bridges = std::move(bridges), step_timeout] {
-        im.lockstep(box, clock, bridges, step_timeout);
+    im.stepper = std::thread([&im, &box, clock = std::move(clock), bridges = std::move(bridges), step_timeout,
+                              links_missing = std::move(links_missing)] {
+        im.lockstep(box, clock, bridges, step_timeout, links_missing);
     });
 }
 
@@ -522,7 +524,7 @@ bool SimWorld::has_step(std::chrono::milliseconds timeout) {
 }
 
 void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, std::set<std::string> bridges,
-                              Duration timeout) {
+                              Duration timeout, const std::function<std::string()>& links_missing) {
     using namespace std::chrono;
     auto log = [&](const std::string& m) { std::fprintf(stderr, "[fw:%s] %s\n", this->box.c_str(), m.c_str()); };
     auto abs = [&](const std::string& topic) { return topic.empty() || topic[0] == '/' ? topic : "/" + ns + "/" + topic; };
@@ -641,6 +643,16 @@ void SimWorld::Impl::lockstep(Container& box, std::shared_ptr<StepClock> clock, 
                     std::this_thread::sleep_for(milliseconds(1));
             for (const auto& in : ins)
                 if (node->count_publishers(in.topic) == 0) log("lockstep: the world does not publish " + in.topic);
+            // And the other boxes take what this one sends them: a message sent before discovery matched them is
+            // lost, and the step that waits for it with it (this run would not be deterministic)
+            if (links_missing) {
+                std::string missing = links_missing();
+                while (stepping && !missing.empty() && steady_clock::now() < end) {
+                    std::this_thread::sleep_for(milliseconds(1));
+                    missing = links_missing();
+                }
+                if (!missing.empty()) log("lockstep: not connected yet: " + missing);
+            }
             matched = true;
         }
         // 1. The step's data has arrived

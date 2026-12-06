@@ -912,7 +912,10 @@ int rec_show(const Project& p, const std::string& arg, bool json) {
     }
     if (!recorded.empty()) {
         std::printf("\ngraph and trees (against the project now):\n");
-        for (const auto& [n, c] : recorded) std::printf("  %-48s %s\n", n.c_str(), c.c_str());
+        for (const auto& [n, c] : recorded) {  // a tree as its path in the project (trees/<x> is graphs/<x>)
+            const std::string shown = n.rfind("trees/", 0) == 0 ? "graphs/" + n.substr(6) : n;
+            std::printf("  %-48s %s\n", shown.c_str(), c.c_str());
+        }
     }
     if (!s->notes.empty()) std::printf("\nnotes:\n%s%s", s->notes.c_str(), s->notes.back() == '\n' ? "" : "\n");
     return 0;

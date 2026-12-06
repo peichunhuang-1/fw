@@ -89,8 +89,12 @@ def spin_until(pred, seconds):
     return pred()
 
 
+def stamp(m):
+    return m.header.stamp.sec * 1000000000 + m.header.stamp.nanosec
+
+
 def readings(msgs):
-    return [(m.header.stamp.sec * 1000000000 + m.header.stamp.nanosec, tuple(round(p, 9) for p in m.position))
+    return [(stamp(m), tuple(round(p, 9) for p in m.position))
             for m in msgs[:N]]
 
 
@@ -116,12 +120,24 @@ def run(tag, reset=False, jitter=False, drop=None, opens="lockstep"):
         check(any(any(p != 0 for p in r[1]) for r in first), "%s: the wheels moved: %s" % (tag, first[-3:]))
         check(len(got["imu"]) > 0, "%s: imu through the driver's bridge" % tag)
         if reset:
+            # Readings of the steps before the reset may still be queued here (not yet spun) when it is sent: the new
+            # epoch starts at the first reading whose stamp goes back
+            last = stamp(got["speeds"][-1])
             got["speeds"].clear()
             world.stdin.write("reset\n")
             world.stdin.flush()
-            check(spin_until(lambda: len(got["speeds"]) >= N and got["speeds"][0].header.stamp.sec == 0, 90),
-                  "%s: readings again after the reset: %d" % (tag, len(got["speeds"])))
-            after = readings(got["speeds"])
+
+            def new_epoch():
+                prev = last
+                for i, m in enumerate(got["speeds"]):
+                    if stamp(m) < prev:
+                        return got["speeds"][i:]
+                    prev = stamp(m)
+                return []
+
+            check(spin_until(lambda: len(new_epoch()) >= N, 90),
+                  "%s: readings again after the reset: %d" % (tag, len(new_epoch())))
+            after = readings(new_epoch())
         for b in boxes:
             check(b.poll() is None, "%s: box still runs" % tag)
     finally:

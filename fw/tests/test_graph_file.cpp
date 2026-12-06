@@ -417,7 +417,7 @@ TEST_CASE(launch_file_text) {
     CHECK(has_text("'--runtime-dir', LaunchConfiguration('runtime_dir')") &&
           has_text("DeclareLaunchArgument('runtime_dir', default_value=''"));
     CHECK(has_text("GRAPH_NAME = 'live'") && has_text("os.mkdir(os.path.join(RUNS, name))") &&
-          has_text("additional_env={'FW_SESSION': session}") && has_text("atexit.register(_remove_if_empty"));
+          has_text("additional_env={'FW_SESSION': session}") && has_text("atexit.register(_remove_if_empty") && has_text("recording to") && has_text("see it with: fw rec show"));
     CHECK(has_text("JOB = False") && has_text("FW_LAUNCH_STATUS"));  // exit codes recorded in both modes
     CHECK(has_text("FindExecutable(name='fw_container')"));
     CHECK(launch.find(p.root.string()) == std::string::npos);  // no absolute path

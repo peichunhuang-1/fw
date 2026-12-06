@@ -1,6 +1,6 @@
 # 測試 `ros_boundary` 的 `qos_mismatch_is_reported` 間歇失敗（健康狀態尚未轉為 degraded）
 
-> 狀態：**未處理（2026-12-05 記錄）**。於 UX Phase 2B 的完整測試中首次觀察到；失敗的案例只涉及 ROS 邊界的 QoS 統計與健康狀態，與 Phase 2B 修改的檔案（子圖解析、`fw check`、`fw manifest`）無關；尚未定位原因。
+> 狀態：**已修正（2026-12-06）**：框架的一致性問題。`Container::note_ros_in`／`note_ros_out` 先把 `qos_incompatible` 加一、之後才 `set_health(degraded)`，讀統計的人可能落在兩者之間。改為先設健康狀態再計數：看到計數的人一定看到 degraded。
 
 ## 現象
 

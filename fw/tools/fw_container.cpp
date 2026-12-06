@@ -358,7 +358,8 @@ int main(int argc, char** argv) {
     const bool activate = child_target == "active";
 
     auto parsed = fw::parse_graph_file(graph_path);
-    print_all("warning: ", parsed.warnings);
+    // The graph file's warnings: fw launch (FW_LAUNCH_PID) said them once before it started the boxes
+    if (!std::getenv("FW_LAUNCH_PID")) print_all("warning: ", parsed.warnings);
     print_all("error: ", parsed.errors);
     if (!parsed.graph) return 1;
     const auto& gf = *parsed.graph;
@@ -459,10 +460,12 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    if (lockstep) world->start_lockstep(node->box(), step_clock, bridges, step_timeout);
+    if (lockstep)
+        world->start_lockstep(node->box(), step_clock, bridges, step_timeout, [n = node.get()] { return n->receivers_missing(); });
     {
-        const auto report = node->box().validate();  // the whole graph (appendix C)
-        print_all("warning: ", report.warnings);
+        // The whole graph (appendix C): its errors stop the box here; its warnings are said once, by configure
+        // (in the box's log, only this box's own when fw launch started it)
+        const auto report = node->box().validate();
         print_all("error: ", report.errors);
         if (!report.ok()) {
             node.reset();

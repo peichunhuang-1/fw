@@ -366,7 +366,7 @@ TEST_CASE(sessions_on_a_project) {
     // show: by a unique prefix; an ambiguous one lists the candidates
     out = captured([&] { return rec(root.string(), {"show", "20261110"}); }, &code);
     CHECK(code == 0 && has(out, "session  20261110-080000_g") && has(out, "front-aa-2.mcap") &&
-          has(out, "graph/g.graph.yaml") && has(out, "same") && has(out, "trees/trees/t.tree.yaml") && has(out, "changed") &&
+          has(out, "graph/g.graph.yaml") && has(out, "same") && has(out, "graphs/trees/t.tree.yaml") && !has(out, "trees/trees/") && has(out, "changed") &&
           has(out, "/fw/tap/box/nav/_trace") && has(out, "with uncommitted changes"));
     CHECK(rec(root.string(), {"show", "2026111"}) == 1);
     CHECK(rec(root.string(), {"show", "nothing"}) == 1);

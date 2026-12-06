@@ -129,7 +129,7 @@ recordings:
 
 graph and trees (against the project now):
   graph/my_slam_job.graph.yaml                     same
-  trees/trees/local_mapping/correct_map.tree.yaml  same
+  graphs/trees/local_mapping/correct_map.tree.yaml same
   ...
 ```
 

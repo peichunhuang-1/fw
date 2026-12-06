@@ -71,9 +71,11 @@ public:
     // goes): for each step, waits until the data the world sent arrived (at most step_timeout, then reports it lost),
     // moves clock to the step's time, waits until the box settled and says done; again when what crossed the box's
     // boundary changes before the next step. Only while the box is active. bridges: the box's blocks bound to the
-    // world (whose ROS inputs carry the world's sensor topics, relative to the robot's namespace).
+    // world (whose ROS inputs carry the world's sensor topics, relative to the robot's namespace). links_missing:
+    // the box's connections to other boxes whose receivers are not there yet ("" once all are); the first done
+    // waits for them (at most step_timeout), so the first message between boxes is not lost to discovery.
     void start_lockstep(Container& box, std::shared_ptr<StepClock> clock, std::set<std::string> bridges,
-                        Duration step_timeout);
+                        Duration step_timeout, std::function<std::string()> links_missing = {});
     void stop_lockstep();
     // Lockstep: whether a step came within timeout
     bool has_step(std::chrono::milliseconds timeout);

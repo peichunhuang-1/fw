@@ -236,7 +236,8 @@ In realtime too, the world publishes its sensor and truth topics **reliable**: f
 
 2. Each fw box that is active publishes done once all of these hold:
    - for each sim topic it subscribes to, everything in `sent` has arrived. A box counts from the first step it sees in an epoch: one that activates in the middle of an epoch did not receive what came before, and it does not wait for it;
-   - then, with its time at `t`: every `PERIOD` and group cycle due at or before `t` has run, and all its work and its tap queue are empty.
+   - then, with its time at `t`: every `PERIOD` and group cycle due at or before `t` has run, and all its work and its tap queue are empty. After a reset the box activates again on the old epoch's time; what it saw before does not count, and `PERIOD` starts from the new epoch's first step;
+   - before its first done, its connections to other boxes have matched their receivers (at most `step_timeout`), so the first message between boxes is not sent before DDS matched them and lost.
 
    ```json
    { "proto": 1, "op": "done", "launch": "7f3a9c", "box": "ctl", "epoch": 0, "k": 1500,

@@ -161,6 +161,8 @@ sessions = sorted(os.listdir(runs)) if os.path.isdir(runs) else []
 check(len(sessions) == 1 and sessions[0].endswith("_tree"), "one session, the others were empty: %s" % sessions)
 sid = sessions[0] if sessions else "none"
 files = os.listdir(os.path.join(runs, sid)) if sessions else []
+check("fw: session %s, recording to " % sid in log and "see it with: fw rec show %s" % sid in log,
+      "fw launch says where it records, and at the end what:\n" + log[-3000:])
 check(len(files) == 1 and re.fullmatch(r"front-[0-9a-f]{8}\.mcap", files[0]), "the front box's recording: %s" % files)
 
 
@@ -174,7 +176,7 @@ s0 = (listed.get("sessions") or [{}])[0]
 check(s0.get("session") == sid and s0.get("boxes") == {"front": 1} and s0.get("state") == "done" and
       s0.get("graph") == "tree" and s0.get("changed") is False, "fw rec list: %s %s" % (r.stdout, r.stderr))
 r = fw_run("rec", "show", sid[:15])
-check(r.returncode == 0 and "graph/tree.graph.yaml" in r.stdout and "trees/trees/check.tree.yaml" in r.stdout and
+check(r.returncode == 0 and "graph/tree.graph.yaml" in r.stdout and "graphs/trees/check.tree.yaml" in r.stdout and
       "changed" not in r.stdout and "/fw/tap/front/nav/_checkpoint" in r.stdout, "fw rec show:\n" + r.stdout + r.stderr)
 mcap = os.path.join(runs, sid, files[0]) if files else "none"
 r = fw_run("bt", "trace", mcap, "--json")

@@ -80,6 +80,10 @@ public:
     // to its sender's ring: what the sender writes from here on arrives (DDS connections: see count_publishers)
     bool links_attached();
 
+    // The boxes that receive from this one and are not connected yet: "box (topic), ..."; empty when every
+    // receiver is there (mode: job before it starts; lockstep before its first done)
+    std::string receivers_missing();
+
 private:
     struct Prepared {
         bool restart_process;  // a block of the box declares RESTART_PROCESS
@@ -208,7 +212,6 @@ private:
     void on_flow(const std::string& source, const rclcpp::SerializedMessage& m);
     // mode: job (§4.3): subscribes, then waits for the boxes that receive from this one; false: do not start
     bool before_start();
-    std::string receivers_missing();  // "box (topic), ..."; empty when every receiver is there
     void wait_acknowledged();         // what was sent is received, before the publishers close
     std::function<bool()> stop_check_;
     // flow_mu_ held; the inputs that ended are reported after it is released (that may end our outputs)
