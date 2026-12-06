@@ -1368,11 +1368,14 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             // lossless (§4.7): what is due by t (PERIOD, group cycles) runs before the data stamped t, as at a
             // lockstep step; otherwise a tick and the next message race, and two replays sample different states.
             // Only when this box's clock took t (it is the box's own /clock).
+            // Woken when the timer or a group has looked (changed()); the only waiter in a replay's box, lockstep's
+            // being for the sim target. 50 ms: a wake no one gave cannot hold it, and stopping is seen.
             if (!core_->replay_lossless || core_->clock->now().ns != t.ns) return;
+            core_->wake_clock();
             while (ok() && !core_->seen_time(t.ns)) {
-                core_->wake_clock();
-                std::unique_lock<std::mutex> lk(core_->stop_mu);
-                core_->stop_cv.wait_for(lk, std::chrono::milliseconds(1), [this] { return !core_->sources_on.load(); });
+                core_->change_wake.wait([&] { return !ok() || core_->seen_time(t.ns); },
+                                        Steady::now() + std::chrono::milliseconds(50));
+                if (!core_->seen_time(t.ns)) core_->wake_clock();
             }
             wait_idle();
         }

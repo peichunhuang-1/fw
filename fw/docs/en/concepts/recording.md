@@ -229,7 +229,7 @@ The end of data propagates step by step. The mcap driver calls `eos()` after rea
 fw launch graphs/nav_eval.graph.yaml
 ```
 
-`lossless` playback does not wait for the clock; it plays as fast as the box can process. The 50 seconds of data recorded in the previous section are processed in about 2 seconds. The EKF's `ON_EOS` prints a line of statistics at the end, the boxes then report that they have ended, and `fw launch` returns exit code 0:
+`lossless` playback does not wait for the clock; it plays as fast as the box can process. The 50 seconds of data recorded in the previous section are processed in a few seconds. The EKF's `ON_EOS` prints a line of statistics at the end, the boxes then report that they have ended, and `fw launch` returns exit code 0:
 
 ```text
 [fw_container_est-1] ekf: end of data, 2597 update(s), 233 gps, 486 correction(s), at 2.577889782 -9.511066259 6.557989892

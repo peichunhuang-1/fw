@@ -229,7 +229,7 @@ use_sim_time: true
 fw launch graphs/nav_eval.graph.yaml
 ```
 
-`lossless` 的播放不等待時鐘，播放速度僅受框的處理速度限制；上一節錄下的 50 秒資料約 2 秒即處理完畢。EKF 的 `ON_EOS` 在結束時印出一行統計，各框隨後回報結束，`fw launch` 以結束碼 0 返回：
+`lossless` 的播放不等待時鐘，播放速度僅受框的處理速度限制；上一節錄下的 50 秒資料數秒即處理完畢。EKF 的 `ON_EOS` 在結束時印出一行統計，各框隨後回報結束，`fw launch` 以結束碼 0 返回：
 
 ```text
 [fw_container_est-1] ekf: end of data, 2597 update(s), 233 gps, 486 correction(s), at 2.577889782 -9.511066259 6.557989892
