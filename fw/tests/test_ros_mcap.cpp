@@ -22,6 +22,9 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp/serialization.hpp>
 #include <rosgraph_msgs/msg/clock.hpp>
+#include <rcutils/logging.h>
+#include <cstdarg>
+#include <cstdio>
 #include <std_msgs/msg/int32.hpp>
 
 #include "check.hpp"
@@ -521,6 +524,65 @@ TEST_CASE(clock_reaches_ros) {
     const auto wait = std::chrono::steady_clock::now() + 3s;
     while (last != static_cast<std::int64_t>(505 * S) && std::chrono::steady_clock::now() < wait) std::this_thread::sleep_for(5ms);
     CHECK(last == static_cast<std::int64_t>(505 * S));
+    box->shutdown();
+    exec.cancel();
+    th.join();
+}
+
+// Another /clock on the domain (a second replay, say): the box says so once, naming who publishes it
+std::mutex g_log_mu;
+std::string g_log;
+void keep_log(const rcutils_log_location_t*, int, const char*, rcutils_time_point_value_t, const char* format, va_list* args) {
+    char b[1024];
+    va_list a;
+    va_copy(a, *args);
+    std::vsnprintf(b, sizeof b, format, a);
+    va_end(a);
+    std::lock_guard<std::mutex> lk(g_log_mu);
+    g_log += b;
+    g_log += "\n";
+}
+
+TEST_CASE(another_clock_is_said) {
+    clear();
+    const auto f = dir() + "/clock2.mcap";
+    {
+        Bag b(f);
+        const auto num = b.channel("/num", "std_msgs/msg/Int32");
+        for (int k = 1; k <= 5; ++k) b.add(num, i32(k), 600 * S + k * S, 0);
+    }
+    fw::GraphSpec g;
+    g.use_sim_time = true;
+    g.root = dir();
+    g.box("rc");
+    g.add("bag", "other_bag", "rc").add("n", "num_sink", "rc");
+    g.block("bag").files = {f};
+    g.connect(settings("lossless6", "lossless: true\n"), "bag.params");
+    g.block("bag").ros["num"].topic = "/num";
+    g.connect("bag.num", "n.x");
+    rclcpp::NodeOptions o;
+    o.parameter_overrides({rclcpp::Parameter("use_sim_time", true)});
+    auto box = std::make_shared<fw::ros::BoxNode>(g, "rc", o);
+    auto other = std::make_shared<rclcpp::Node>("other_replay");
+    auto pub = other->create_publisher<rosgraph_msgs::msg::Clock>("/clock", rclcpp::ClockQoS());
+    const auto old = rcutils_logging_get_output_handler();
+    rcutils_logging_set_output_handler(keep_log);
+    rclcpp::executors::MultiThreadedExecutor exec(rclcpp::ExecutorOptions(), 2);
+    exec.add_node(box->get_node_base_interface());
+    exec.add_node(other);
+    std::thread th([&] { exec.spin(); });
+    std::this_thread::sleep_for(2100ms);  // discovery, and the 2 s between looks (clock_reaches_ros looked last)
+    CHECK(box->configure().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+    CHECK(box->activate().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
+    const auto end = std::chrono::steady_clock::now() + 5s;
+    while (!box->box().eos_done() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(5ms);
+    CHECK(box->box().eos_done());
+    rcutils_logging_set_output_handler(old);
+    {
+        std::lock_guard<std::mutex> lk(g_log_mu);
+        CHECK(g_log.find("another node publishes /clock on this ROS domain (/other_replay)") != std::string::npos);
+        if (g_log.find("another node publishes /clock") == std::string::npos) std::printf("    log: %s\n", g_log.c_str());
+    }
     box->shutdown();
     exec.cancel();
     th.join();

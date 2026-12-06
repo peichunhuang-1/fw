@@ -1,6 +1,7 @@
 #include "fw/ros/box_node.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <map>
 #include <set>
@@ -192,6 +193,30 @@ void BoxNode::publish_clock(Time t) {
     rosgraph_msgs::msg::Clock m;
     m.clock = rclcpp::Time(t.ns);
     clock_pub_->publish(m);
+    // Another /clock on this ROS domain (a second replay, a simulator, ros2 bag play --clock): every use_sim_time
+    // node, this box's included, takes both, and a lossless replay is no longer the same run twice. Looked for
+    // every 2 s of wall time (discovery takes a while), said once. One box per process: the state is the file's.
+    static std::chrono::steady_clock::time_point next_look{};
+    static bool said = false;
+    const auto now = std::chrono::steady_clock::now();
+    if (!said && now >= next_look) {
+        next_look = now + std::chrono::seconds(2);
+        std::string others;
+        try {
+            for (const auto& e : get_publishers_info_by_topic("/clock"))
+                if (e.node_name() != get_name() || e.node_namespace() != get_namespace())
+                    others += (others.empty() ? "" : ", ") + e.node_namespace() + (e.node_namespace() == "/" ? "" : "/") + e.node_name();
+        } catch (const std::exception&) {  // the graph is being updated: looked at again
+        }
+        if (!others.empty()) {
+            said = true;
+            RCLCPP_WARN(get_logger(),
+                        "another node publishes /clock on this ROS domain (%s): the boxes on simulated time take both "
+                        "clocks, so this replay may drop data and differ from the same run alone; run each replay on "
+                        "its own ROS_DOMAIN_ID",
+                        others.c_str());
+        }
+    }
     if (get_clock()->ros_time_is_active() &&
         rcl_set_ros_time_override(get_clock()->get_clock_handle(), t.ns) != RCL_RET_OK) {
         RCLCPP_WARN_ONCE(get_logger(), "this box's own clock did not take the recording's time: %s", rcl_get_error_string().str);

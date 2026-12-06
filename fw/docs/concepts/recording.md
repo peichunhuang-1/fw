@@ -210,6 +210,8 @@ lossless: true
 
 `lossless` 模式下，driver 每送出一筆就等到框內把它處理完才送下一筆，不會遺失資料。這項保證只及於 driver 所在的框：跨框的連線經由 ROS topic，沒有背壓。因此評估用的圖應把 mcap driver 與處理資料的 block 放在同一個框，`nav_eval.graph.yaml` 即把 `bag` 放在 `est` 框內。`lossless` 的 driver 若有輸出接到其他框，啟動時會提出警告；接收框在該輸入結束時回報遺失的筆數。
 
+播放的時間經由 `/clock` 發布，同一個 ROS domain 中所有 `use_sim_time` 的節點都會收到。同時跑兩個重播（或重播時另有模擬器、`ros2 bag play --clock`）時，兩邊的框都會收到兩個時鐘，資料可能被丟掉，結果也不再與單獨執行相同。每個重播請用自己的 `ROS_DOMAIN_ID`。框發現同一個 domain 中另有節點發布 `/clock` 時，會警告一次並列出那些節點。
+
 評估時通常要求程式在資料播放完畢後自行結束，這由圖檔的 `mode: job` 達成：
 
 ```yaml
