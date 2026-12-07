@@ -17,15 +17,27 @@ bool Container::Core::open_files(const std::string& start) {
         const bool store = !r->file;
         const std::string uri = store ? r->spec.store : r->spec.plugin;
         const std::string& rw_root = g.runtime_root.empty() ? g.root : g.runtime_root;
-        if (!g.root.empty() && rw_root != g.root && uri.rfind("data://", 0) == 0) {
+        std::string path;
+        if (!r->spec.scope.instance.empty() && uri.rfind("data://", 0) == 0) {
+            // A sub-graph's private resource: the instance's own file, first copied from the shared default (§6.1)
             std::string seed_err;
-            if (!seed_runtime_file(g.root, rw_root, "data", uri.substr(7), seed_err)) {
+            path = seed_instance_data(g.root, rw_root, uri.substr(7), r->spec.scope, seed_err);
+            if (!seed_err.empty()) {
                 emit(Severity::error, "resource '" + r->name + "' (" + uri + "): " + seed_err);
                 ok = false;
                 continue;
             }
+        } else {
+            if (!g.root.empty() && rw_root != g.root && uri.rfind("data://", 0) == 0) {
+                std::string seed_err;
+                if (!seed_runtime_file(g.root, rw_root, "data", uri.substr(7), seed_err)) {
+                    emit(Severity::error, "resource '" + r->name + "' (" + uri + "): " + seed_err);
+                    ok = false;
+                    continue;
+                }
+            }
+            path = data::data_path(rw_root, uri);
         }
-        const std::string path = data::data_path(rw_root, uri);
         const std::string what = "resource '" + r->name + "' (" + uri + ")";
         auto opened = data::open_data_file(path, r->spec, store || r->data_writer, store, box_name, start);
         for (const auto& n : opened.notes) emit(Severity::info, what + ": " + n);

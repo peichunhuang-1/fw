@@ -13,6 +13,7 @@
 #include "fw/data_file.hpp"
 #include "fw/registry.hpp"
 #include "fw/robot_hardware.hpp"
+#include "fw/subgraph_file.hpp"
 #include "fw/runtime_dir.hpp"
 #include "model.hpp"
 
@@ -59,6 +60,28 @@ const InputPortDesc* find_input(const BlockDescriptor& d, const std::string& nam
     for (const auto& in : d.inputs)
         if (in.name == name) return &in;
     return nullptr;
+}
+
+// Where a URI of a connection resolves (plan 2026-12-07 §1.3 A, §6.1): the connection's sub-graph scope, kept for
+// the instance's own prefixes (out, state, data) or an installed package's files; empty: the graph's own
+UriScope scope_of(const Uri& u, const GraphSpec::Edge& e) {
+    UriScope s;
+    if (uri_prefix_per_instance(u.prefix)) s.instance = e.scope.instance;
+    s.package_root = e.scope.package_root;
+    return s;
+}
+
+// A plugin instance's name for a URI in a scope: the URI; <instance>:<URI> when it is an instance's own (its
+// instance path with '__', as its blocks are named); <package>:<URI> for an installed package's shared file
+std::string scoped_name(const Uri& u, const UriScope& s) {
+    if (!s.instance.empty()) {
+        std::string inst = s.instance;
+        for (std::size_t i = inst.find('/'); i != std::string::npos; i = inst.find('/', i))
+            inst.replace(i, 1, kSubgraphSeparator);
+        return inst + ":" + u.text();
+    }
+    if (!s.package_root.empty()) return fs::path(s.package_root).filename().string() + ":" + u.text();
+    return u.text();
 }
 
 }  // namespace
@@ -276,8 +299,9 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
             continue;
         }
         std::vector<std::pair<std::string, const BlockDescriptor*>> at;  // box, plugin
+        const std::string to_name = scoped_name(to, scope_of(to, edge));
         for (const auto& u : uses)
-            if (u.uri.text() == to.text() &&
+            if (scoped_name(u.uri, scope_of(u.uri, g.edges[u.edge])) == to_name &&
                 std::none_of(at.begin(), at.end(), [&](const auto& a) { return a.first == u.box; }))
                 at.emplace_back(u.box, u.plugin);
         if (at.empty()) {
@@ -298,30 +322,33 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
                 break;
             }
             g.edges.push_back(edge);
-            params_edges.push_back({g.edges.size() - 1, to.text(), box, to.port});
+            params_edges.push_back({g.edges.size() - 1, to_name, box, to.port});
             // Before the uses of the plugin it feeds: its instance comes first, so it configures first (its value is
             // there for the plugin's ON_CONFIGURE)
             uses.insert(uses.begin(), Use{g.edges.size() - 1, from, box, p, target});
         }
     }
 
-    // One instance per (URI, box); the box joins its name only when the URI is used in several boxes
+    // One instance per (URI, box), in its scope (a sub-graph's own URI, an installed package's file); the box joins
+    // its name only when the URI is used in several boxes
+    auto name_of = [&](const Use& u) { return scoped_name(u.uri, scope_of(u.uri, g.edges[u.edge])); };
     std::map<std::string, std::set<std::string>> boxes_of;
-    for (const auto& u : uses) boxes_of[u.uri.text()].insert(u.box);
-    std::map<std::pair<std::string, std::string>, std::size_t> instance;  // (uri, box) -> index in g.blocks
+    for (const auto& u : uses) boxes_of[name_of(u)].insert(u.box);
+    std::map<std::pair<std::string, std::string>, std::size_t> instance;  // (scoped uri, box) -> index in g.blocks
     std::set<std::size_t> written;  // instances a connection writes into (single writer per file, §4.8)
     std::map<std::size_t, Where> written_by;  // ... the connections, as the graph writes them
     for (const auto& u : uses) {
         const std::string what = "connection '" + g.edges[u.edge].from + " -> " + g.edges[u.edge].to + "'";
-        const auto key = std::make_pair(u.uri.text(), u.box);
+        const std::string scoped = name_of(u);
+        const auto key = std::make_pair(scoped, u.box);
         auto it = instance.find(key);
         if (it == instance.end()) {
             GraphSpec::Block b;
-            b.name = u.uri.text() + (boxes_of[u.uri.text()].size() > 1 ? "@" + u.box : "");
+            b.name = scoped + (boxes_of[scoped].size() > 1 ? "@" + u.box : "");
             b.type = u.plugin->name;
             b.box = u.box == kDefaultBox && g.boxes.empty() ? std::string() : u.box;
             b.uri = u.uri.text();
-            b.path = resolve_uri_path(g.root, g.runtime_root, u.uri.prefix, u.uri.path, u.write);
+            b.path = resolve_uri_path(g.root, g.runtime_root, u.uri.prefix, u.uri.path, u.write, scope_of(u.uri, g.edges[u.edge]));
             if (u.uri.prefix == "robot") {  // its robot.yaml; named only: what the world sends (sim), or nothing (real)
                 const std::string robot = u.uri.path.substr(0, u.uri.path.find('/'));
                 for (const auto& r : g.robots)
@@ -594,9 +621,13 @@ void expand_resources(GraphSpec& g, LoadReport& report) {
         if (!s.store.empty() && !p->second->save)
             report.error(at_resource(name), what + ": store: needs fw_save(const " + s.type + "&, const std::filesystem::path&) and "
                                            "fw_load(" + s.type + "&, const std::filesystem::path&), found by ADL (§4.4)");
+        // A sub-graph's private resource writes the instance's own file (plan 2026-12-07 §6.1)
+        auto file_of = [&](const std::string& uri) {
+            return s.scope.instance.empty() ? data::data_path(g.root, uri) : g.root + "/data/" + s.scope.instance + "/" + uri.substr(7);
+        };
         if (!g.root.empty() && !s.plugin.empty() && written.count(name) && !s.copy_on_open)
-            one_file_writer(g, report, data::data_path(g.root, s.plugin), "resource " + name, at_resource(name));
-        if (!g.root.empty() && !s.store.empty()) one_file_writer(g, report, data::data_path(g.root, s.store), "resource " + name + " store:", at_resource(name));
+            one_file_writer(g, report, file_of(s.plugin), "resource " + name, at_resource(name));
+        if (!g.root.empty() && !s.store.empty()) one_file_writer(g, report, file_of(s.store), "resource " + name + " store:", at_resource(name));
         GraphSpec::Block b;
         b.name = name;
         b.type = Registry::instance().resource_block(*p->second)->name;

@@ -51,15 +51,11 @@ The port types of `cameras` and `imu`: a block that exists only in the world tak
 
 ## B6.3 Parameters
 
-A `config://` in a sub-graph resolves in **the project that places it**: `orb_slam3_fw`'s sub-graph reads four files such as `config://orb_extractor.yaml`, and `diffbot_fw` has to provide them. Copy them from `orb_slam3_fw` and adjust them to this robot's cameras:
-
-```bash
-cp <fw>/examples/orb_slam3_fw/config/{orb_extractor,orb_matcher,orb_tracking,orb_loop_closing}.yaml config/
-```
+An installed sub-graph reads **its own package's** files: the four files `orb_slam3_fw`'s sub-graph reads, such as `config://orb_extractor.yaml`, and the vocabulary `orb_vocabulary://ORBvoc.bin` are the ones installed with `orb_slam3_fw` in `share/orb_slam3_fw/`; `diffbot_fw` does not provide them ([Graph file: URIs in a sub-graph](../reference/graph-file.md)).
 
 `StereoRig`'s parameter file `config/stereo_rig.yaml` holds this robot's extrinsics and IMU noise; its contents are in the example's [`config/stereo_rig.yaml`](../../../examples/diffbot_fw/config/stereo_rig.yaml). Connect it to `rig.params`.
 
-If any file is missing, `fw check` names the instance and port, for example `slam__orb_extractor.params: config://orb_extractor.yaml: no such file`.
+Without `config/stereo_rig.yaml`, `fw check` names the port, for example `rig.params: config://stereo_rig.yaml: no such file`.
 
 ## B6.4 Check
 

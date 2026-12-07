@@ -100,6 +100,12 @@ left_ctrl:
 
 載入時子圖即展開為一般的圖：實例 `i` 的內部 block `b` 成為框內的 block `i__b`（巢狀時為 `i__j__b`），group 與私有資源同樣加上前綴；連到 `i.<接腳>` 的連線改為連到該接腳所指的內部埠。因此所有檢查、排程與執行皆與手寫的同一張圖相同。子圖內的名稱不可含 `__`；展開後的名稱若與圖中既有的名稱相同則為錯誤。母圖的 `groups` 不可列出實例（迴圈寫在子圖自己的 `groups`）；`taps` 可以 `output: <實例>.<輸出接腳>` 指定實例的輸出接腳，或以 `output: <實例>/<block>.<埠>`、`trace: <實例>/<block>` 指定子圖內部的 block（巢狀時為 `<實例>/<實例>/<block>`）。`fw check --json` 的 `subgraphs` 列出每個實例與其接腳，關於內部 block 的診斷附有 `instance_path`；錯誤碼見 [指令](commands.md)（`fw explain`）。子圖檔的內容也計入 `fw launch` 產生的 launch 檔所記錄的圖的 sha256。
 
+**子圖裡的 URI**。子圖裡連線寫的 URI 依實例與子圖的來源解析：
+
+- `out://`、`state://`、`data://` 是實例自己的：實例 `i` 的 `out://traj.mcap` 寫到 `out/i/traj.mcap`（巢狀時為 `out/i/j/traj.mcap`），`state://`、`data://` 同理，因此同一個子圖放兩個實例時不會寫到同一個檔案。讀取的 `data://` 先找實例自己的檔案，再找共用的 `data/<路徑>`；子圖私有資源的 `store:` 與 `plugin:`（`data://`）在第一次使用時由共用的檔案複製一份到實例的路徑。
+- 以 `pkg://P/…` 放置、且 P 不是放置它的專案本身的子圖（已安裝的子圖）讀自己套件的檔案：`config://` 只讀 P 安裝的 `share/P/config/`（唯讀的預設，放置它的專案中同名的檔案不會被讀到）；其他前綴（例如 plugin 讀的 `orb_vocabulary://`）先找放置它的圖的執行期資料夾，再找 `share/P/`；寫入一律在放置它的圖的執行期資料夾。
+- 這些 URI 各自是一個 plugin 實例，名稱為 `<實例>:<URI>`（例如 `slam:out://traj.mcap`，巢狀時實例以 `__` 相連），已安裝的子圖中不屬於實例的檔案為 `<套件>:<URI>`（例如 `orb_slam3_fw:orb_vocabulary://ORBvoc.bin`，同一個套件的實例共用）；統計、健康狀態與診斷都用這個名稱。專案內子圖的 `config://` 與其他檔案仍與母圖共用同一個 plugin 實例。
+
 `on_error` 指定 block 進入 **error** 狀態時的處置。處理函式拋出例外只算 degraded；下列情況才是 error：呼叫 `ctx.report(fw::Health::error, ...)`、driver 未呼叫 `ctx.eos()` 即返回或拋出例外、`ON_DEACTIVATE` 或 `ON_CLEANUP` 拋出例外。
 
 | 值 | 行為 |

@@ -27,7 +27,7 @@
 這是機械式的結果。作為給別人用的介面，要再改四處：
 
 1. **資源改成子圖私有**。把四個資源的宣告從母圖搬進子圖的 `resources:`，刪除 `ports.resources` 與母圖上對應的連線。地圖是這個 SLAM 自己的狀態：放兩個實例時（例如兩台相機各跑一個 SLAM），每個實例應各有一份 `atlas`，而不是共用。
-2. **參數檔與詞彙檔搬進子圖**。刪除這些輸入接腳，把 `config://…` 與 `orb_vocabulary://…` 的連線寫在子圖裡。子圖裡的 `config://` 在放置它的專案的 `config/` 中解析，所以使用者仍然可以在自己的專案調參數，只是不必逐一接線。
+2. **參數檔與詞彙檔搬進子圖**。刪除這些輸入接腳，把 `config://…` 與 `orb_vocabulary://…` 的連線寫在子圖裡。在這個專案裡放置時，子圖裡的 `config://` 讀專案的 `config/`；別的專案安裝這個 package 後放置它時，讀的是隨 package 安裝的 `config/`（唯讀的預設），詞彙檔則由 `CMakeLists.txt` 的 `install()` 一起安裝（[圖檔：子圖裡的 URI](../reference/graph-file.md)）。使用者不必逐一接線。
 3. **三個 `calib` 接腳合成一個**：`calib: { to: [orb_matcher.calib, imu_preintegration.calib, tracking.calib] }`。
 4. **加上輸出**：`pose`、`map_to_odom`，以及每幀的追蹤狀態 `status`。
 

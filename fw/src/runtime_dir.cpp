@@ -80,13 +80,11 @@ bool ensure_writable_runtime_dir(const std::string& dir, std::string& error) {
     return true;
 }
 
-bool seed_runtime_file(const std::string& package_root, const std::string& runtime_root,
-                       const std::string& subdir, const std::string& rel_path, std::string& error) {
-    if (package_root.empty() || runtime_root.empty() || package_root == runtime_root || rel_path.empty()) return true;
+namespace {
+
+// Copy a default file or folder to dst (made owner-writable), creating dst's folders
+bool copy_default(const fs::path& src, const fs::path& dst, std::string& error) {
     std::error_code ec;
-    const fs::path src = fs::path(package_root) / subdir / rel_path;
-    const fs::path dst = fs::path(runtime_root) / subdir / rel_path;
-    if (fs::exists(dst, ec) || !fs::exists(src, ec)) return true;
     if (dst.has_parent_path()) {
         fs::create_directories(dst.parent_path(), ec);
         if (ec) {
@@ -110,8 +108,68 @@ bool seed_runtime_file(const std::string& package_root, const std::string& runti
     return true;
 }
 
+}  // namespace
+
+bool seed_runtime_file(const std::string& package_root, const std::string& runtime_root,
+                       const std::string& subdir, const std::string& rel_path, std::string& error) {
+    if (package_root.empty() || runtime_root.empty() || package_root == runtime_root || rel_path.empty()) return true;
+    std::error_code ec;
+    const fs::path src = fs::path(package_root) / subdir / rel_path;
+    const fs::path dst = fs::path(runtime_root) / subdir / rel_path;
+    if (fs::exists(dst, ec) || !fs::exists(src, ec)) return true;
+    return copy_default(src, dst, error);
+}
+
+bool uri_prefix_per_instance(const std::string& prefix) {
+    return prefix == "out" || prefix == "state" || prefix == "data";
+}
+
+namespace {
+
+std::string resolve_scoped(const std::string& package_root, const std::string& runtime_root, const std::string& prefix,
+                           const std::string& rel_path, bool for_write, const UriScope& scope) {
+    std::error_code ec;
+    const fs::path rw_base = fs::path(runtime_root.empty() ? package_root : runtime_root) / prefix;
+    const std::string& shared_ro = scope.package_root.empty() ? package_root : scope.package_root;
+    if (!scope.instance.empty() && uri_prefix_per_instance(prefix)) {
+        const fs::path own = rw_base / scope.instance / rel_path;
+        if (prefix != "data" || for_write || fs::exists(own, ec)) return own.string();
+        for (const fs::path& p : {rw_base / rel_path, fs::path(shared_ro) / prefix / rel_path})
+            if (fs::exists(p, ec)) return p.string();
+        return own.string();
+    }
+    // An installed package's file, outside the instance's own: config:// is the package's only
+    if (prefix == "config") return (fs::path(scope.package_root) / prefix / rel_path).string();
+    if (prefix == "out" || prefix == "state" || prefix == "bags") return (rw_base / rel_path).string();
+    const fs::path rw = rw_base / rel_path;
+    if (for_write || fs::exists(rw, ec)) return rw.string();
+    const fs::path ro = fs::path(scope.package_root) / prefix / rel_path;
+    return fs::exists(ro, ec) ? ro.string() : rw.string();
+}
+
+}  // namespace
+
+std::string seed_instance_data(const std::string& project_root, const std::string& runtime_root, const std::string& rel,
+                               const UriScope& scope, std::string& error) {
+    const fs::path rw = fs::path(runtime_root.empty() ? project_root : runtime_root) / "data";
+    std::string own_rel = rel;
+    if (!own_rel.empty() && own_rel.back() == '/') own_rel.pop_back();
+    const fs::path own = rw / scope.instance / own_rel;
+    std::error_code ec;
+    if (scope.instance.empty() || fs::exists(own, ec)) return (rw / scope.instance / rel).string();
+    for (const fs::path& base : {rw, fs::path(scope.package_root.empty() ? project_root : scope.package_root) / "data"}) {
+        const fs::path src = base / own_rel;
+        if (!fs::exists(src, ec)) continue;
+        if (!copy_default(src, own, error)) return {};
+        break;
+    }
+    return (rw / scope.instance / rel).string();
+}
+
 std::string resolve_uri_path(const std::string& package_root, const std::string& runtime_root,
-                             const std::string& prefix, const std::string& rel_path, bool for_write) {
+                             const std::string& prefix, const std::string& rel_path, bool for_write, const UriScope& scope) {
+    if ((!scope.instance.empty() && uri_prefix_per_instance(prefix)) || !scope.package_root.empty())
+        return resolve_scoped(package_root, runtime_root, prefix, rel_path, for_write, scope);
     if (runtime_root.empty() || runtime_root == package_root) return package_root + "/" + prefix + "/" + rel_path;
     if (prefix == "out" || prefix == "state" || prefix == "bags") return runtime_root + "/" + prefix + "/" + rel_path;
     std::error_code ec;

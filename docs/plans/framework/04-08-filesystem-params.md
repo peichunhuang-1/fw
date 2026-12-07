@@ -7,7 +7,11 @@
   - **資料來源型**（參數、標定、地圖）：圖上為輸出埠，演算法當一般輸入使用
   - **輸入驅動型**（如依 pose 提供周邊地圖）：有輸入埠的資料來源，見下方 disk–RAM 共構
 - **請求 / 回應**：使用呼叫連線（§4.3）。定期執行、只需讀最新結果的請求者，也可用一般連線表達，其中一條須為 `latest`（否則違反 R1）
-- **執行期形式**：每個 (URI, 行程框) 一個框內節點，統計與健康狀態照一般 block 處理，名稱為 URI（同一 URI 用在多個框時為 `URI@框名`）；輸出不計資料年齡（參數與檔案不是感測資料）。plugin 在所有 block configure 之前 configure、activate 之前 activate，deactivate / cleanup 在 block 之後。只接 latest 埠的來源不是觸發源頭，不影響框的結束（§4.3）
+- **執行期形式**：每個 (URI, 行程框) 一個框內節點，統計與健康狀態照一般 block 處理，名稱為 URI（同一 URI 用在多個框時為 `URI@框名`；子圖裡的 URI 見下一點）；輸出不計資料年齡（參數與檔案不是感測資料）。plugin 在所有 block configure 之前 configure、activate 之前 activate，deactivate / cleanup 在 block 之後。只接 latest 埠的來源不是觸發源頭，不影響框的結束（§4.3）
+- **子圖裡的 URI**（[子圖後續計畫](../2026-12-07-plan-subgraph-followup.md) §1.3 A、§6.1）：
+  - `out://`、`state://`、`data://` 是實例自己的：寫到 `<前綴>/<實例>/…`；讀取的 `data://` 先找實例的檔案，再找共用的檔案；私有資源的 `data://` 第一次使用時由共用的檔案複製到實例的路徑。節點名稱 `<實例>:<URI>`。
+  - 已安裝的子圖（`pkg://P/…`，P 不是放置它的專案）：`config://` 只讀 `share/P/config/`；其他前綴先找放置它的圖的執行期資料夾，再找 `share/P/`；寫入在執行期資料夾。不屬於實例的檔案的節點名稱為 `P:<URI>`，同一個套件的實例共用。
+  - 套件自有、plugin 要讀的檔案由專案以 `install()` 安裝到 `share/<套件>/<前綴>/`，fw 不另設機制。
 - **plugin 的寫法**（M4 定案）：比照 algorithm 的 class 形式，生命週期回呼相同；`config://` 為框架內建
 
   ```cpp

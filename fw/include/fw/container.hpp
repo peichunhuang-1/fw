@@ -20,6 +20,7 @@
 #include "fw/bt.hpp"
 #include "fw/call.hpp"
 #include "fw/descriptor.hpp"
+#include "fw/runtime_dir.hpp"
 #include "fw/time.hpp"
 
 namespace fw {
@@ -54,6 +55,7 @@ struct ResourceSpec {
     AfterCrash after_crash = AfterCrash::unset;  // unset: use_as_is
     bool copy_on_open = false;  // the users get a copy; the file itself is only read
     std::string validate;       // a validator registered with FW_REGISTER_FILE_VALIDATOR
+    UriScope scope;             // a sub-graph's private resource: its data:// is the instance's own (plan 2026-12-07 §6.1)
 };
 
 struct BoxSpec {
@@ -284,6 +286,7 @@ struct GraphSpec {
         std::optional<QosOverride> qos;  // cross-box connections only
         std::optional<QueueOverride> queue;  // into a URI only: the write port's queue (a block's is in its queue:)
         std::optional<Link> link;            // cross-box connections only; unset: the run's profile decides
+        UriScope scope;  // written in a sub-graph: where its URIs resolve (plan 2026-12-07 §1.3 A, §6.1)
     };
 
     // Declared boxes. Undeclared, the default box "box" has default settings; once any box is declared,

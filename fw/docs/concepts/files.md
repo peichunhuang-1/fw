@@ -97,6 +97,14 @@ edges:
 
 plugin 的回呼都以 `fw::PluginContext&` 為參數，它提供 `path()`（實際的檔案路徑）、`uri()`、`fragment()`、`root()`、`emit()`、`report()`、`warn()` 與 `params<T>()`。plugin 有多個輸出時，連線要指明埠：`map://site.bin:snapshot -> loc.map`。
 
+plugin 讀的檔案若屬於套件本身（例如 `orb_slam3_fw` 的詞彙檔 `orb_vocabulary://ORBvoc.bin`），由專案自己在 `CMakeLists.txt` 以一般的 `install()` 安裝到 `share/<套件>/<前綴>/`：
+
+```cmake
+install(FILES orb_vocabulary/ORBvoc.bin DESTINATION share/${PROJECT_NAME}/orb_vocabulary)
+```
+
+`fw pack` 打包的是安裝的內容，所以這些檔案也會進 `.deb`。別的專案放置這個套件的子圖時，子圖讀的就是這份（[圖檔：子圖裡的 URI](../reference/graph-file.md)）。`fw` 會自動安裝的只有 `config/`、子圖、行為樹與根圖。
+
 資料量大於記憶體、需要依位置載入局部的情況，框架另有 `fw::WorkingSet`，用法見[大於記憶體：fw::WorkingSet](tiled-map.md#大於記憶體fwworkingset)。
 
 ## 寫入檔案的 plugin

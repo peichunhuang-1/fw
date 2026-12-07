@@ -20,6 +20,8 @@
 #include "check.hpp"
 #include "fw/fw.hpp"
 #include "fw/graph_file.hpp"
+#include "fw/runtime_dir.hpp"
+#include "../src/model.hpp"
 #include "../src/sha256.hpp"
 
 using namespace std::chrono_literals;
@@ -120,6 +122,21 @@ fw::bt::Status sg_twice(const int& x, int& out) {
 }
 }  // namespace
 FW_REGISTER_BT_ACTION(sg_twice, INPUTS(("x", int, latest)), OUTPUTS(("out", int)));
+namespace {
+struct SgOut {  // out://: a write port
+    void on_x(fw::PluginContext&, const int&) {}
+    void on_configure(fw::PluginContext&) {}
+};
+struct SgData {  // data://: a file read
+    void on_configure(fw::PluginContext& ctx) { ctx.emit("v", 1); }
+};
+struct SgVoc {  // voc://: a plugin's own file, as orb's vocabulary
+    void on_configure(fw::PluginContext& ctx) { ctx.emit("v", 1); }
+};
+}  // namespace
+FW_REGISTER_FS_PLUGIN(SgOut, PREFIX("out"), ON(("x", int, trigger, QUEUE(8, drop_newest)), &SgOut::on_x), ON_CONFIGURE(&SgOut::on_configure));
+FW_REGISTER_FS_PLUGIN(SgData, PREFIX("data"), OUTPUTS(("v", int, GUARANTEED)), ON_CONFIGURE(&SgData::on_configure));
+FW_REGISTER_FS_PLUGIN(SgVoc, PREFIX("voc"), OUTPUTS(("v", int, GUARANTEED)), ON_CONFIGURE(&SgVoc::on_configure));
 
 TEST_CASE(two_instances_of_one_file_in_one_box) {
     Project p;
@@ -616,6 +633,126 @@ taps:
     CHECK(has(r.errors, "nested.subgraph.yaml:3:"));
     CHECK(has(r.errors, "sub-graph instance 'x': sim belongs to the parent graph"));
     CHECK(has(r.errors, "tap 'left/zz.y': no such block inside a sub-graph instance"));
+}
+
+// Where a sub-graph's URIs resolve (plan 2026-12-07 §1.3 A, §6.1): out/state/data are the instance's own; a data://
+// read falls back to the shared file, then the installed package's; an installed package's config:// is its own only
+TEST_CASE(uri_paths_in_a_sub_graph_scope) {
+    Project p;
+    const std::string root = p.root.string(), rt = (p.root / "rt").string();
+    const std::string share = (p.root / "install" / "share" / "provider").string();
+    fs::create_directories(share + "/config");
+    fs::create_directories(share + "/voc");
+    fs::create_directories(share + "/data");
+    std::ofstream(share + "/config/k.yaml") << "k: 1\n";
+    std::ofstream(share + "/voc/v.bin") << "v";
+    std::ofstream(share + "/data/seed.txt") << "package";
+    fs::create_directories(root + "/config");
+    std::ofstream(root + "/config/k.yaml") << "k: 2\n";  // the placing project's file of that name is not read
+    const fw::UriScope own{"left", ""}, nested{"nav/left", ""}, installed{"slam", share};
+    // A project's sub-graph, dev workspace (runtime = root)
+    CHECK(fw::resolve_uri_path(root, root, "out", "traj.txt", true, own) == root + "/out/left/traj.txt");
+    CHECK(fw::resolve_uri_path(root, root, "state", "s.yaml", false, nested) == root + "/state/nav/left/s.yaml");
+    CHECK(fw::resolve_uri_path(root, root, "data", "seed.txt", false, own) == root + "/data/left/seed.txt");  // none yet
+    fs::create_directories(root + "/data");
+    std::ofstream(root + "/data/seed.txt") << "shared";
+    CHECK(fw::resolve_uri_path(root, root, "data", "seed.txt", false, own) == root + "/data/seed.txt");
+    CHECK(fw::resolve_uri_path(root, root, "data", "seed.txt", true, own) == root + "/data/left/seed.txt");
+    fs::create_directories(root + "/data/left");
+    std::ofstream(root + "/data/left/seed.txt") << "own";
+    CHECK(fw::resolve_uri_path(root, root, "data", "seed.txt", false, own) == root + "/data/left/seed.txt");
+    CHECK(fw::resolve_uri_path(root, root, "config", "k.yaml", false, own) == root + "/config/k.yaml");  // shared
+    // An installed package's sub-graph: its config only, its files after the runtime folder's, writes in the runtime
+    CHECK(fw::resolve_uri_path(root, rt, "config", "k.yaml", false, installed) == share + "/config/k.yaml");
+    CHECK(fw::resolve_uri_path(root, root, "config", "k.yaml", false, installed) == share + "/config/k.yaml");
+    CHECK(fw::resolve_uri_path(root, rt, "voc", "v.bin", false, installed) == share + "/voc/v.bin");
+    fs::create_directories(rt + "/voc");
+    std::ofstream(rt + "/voc/v.bin") << "mine";
+    CHECK(fw::resolve_uri_path(root, rt, "voc", "v.bin", false, installed) == rt + "/voc/v.bin");
+    CHECK(fw::resolve_uri_path(root, rt, "data", "seed.txt", false, installed) == share + "/data/seed.txt");
+    CHECK(fw::resolve_uri_path(root, rt, "out", "traj.txt", true, installed) == rt + "/out/slam/traj.txt");
+    // A resource's data:// file: the instance's own, first copied from the shared default
+    std::string err;
+    const std::string seeded = fw::seed_instance_data(root, rt, "seed.txt", installed, err);
+    CHECK(err.empty() && seeded == rt + "/data/slam/seed.txt");
+    std::ifstream in(seeded);
+    std::string text;
+    in >> text;
+    CHECK(text == "package");
+    // Without a scope, nothing changes
+    CHECK(fw::resolve_uri_path(root, root, "out", "traj.txt", true) == root + "/out/traj.txt");
+}
+
+// Two instances of one sub-graph write their own files, and an installed package's file is a plugin instance of its
+// own beside the placing project's of the same URI
+TEST_CASE(sub_graph_uris_are_the_instance_s_and_the_package_s) {
+    Project p;
+    const fs::path prefix = p.root / "install";
+    const fs::path share = prefix / "share" / "provider";
+    const char* kWriter = R"(version: 1
+blocks:
+  a: { algorithm: inc }
+  r: { algorithm: left_sink }
+  w: { algorithm: right_sink }
+edges:
+  - a.y -> out://traj.txt
+  - data://seed.txt:v -> r.x
+  - voc://v.bin -> w.x
+ports:
+  inputs:
+    in: { to: a.x }
+)";
+    p.write("subgraphs/writer.subgraph.yaml", kWriter);
+    fs::create_directories(share / "subgraphs");
+    std::ofstream(share / "subgraphs" / "writer.subgraph.yaml") << kWriter;
+    const char* old = std::getenv("AMENT_PREFIX_PATH");
+    const std::string saved = old ? old : "";
+    setenv("AMENT_PREFIX_PATH", prefix.string().c_str(), 1);
+    const auto r = fw::parse_graph_text(R"(version: 1
+ros_distro: humble
+boxes:
+  box:
+    blocks:
+      feed: { algorithm: inc }
+      left:  { subgraph: subgraphs/writer.subgraph.yaml }
+      right: { subgraph: subgraphs/writer.subgraph.yaml }
+      slam:  { subgraph: pkg://provider/writer.subgraph.yaml }
+      top: { algorithm: inc }
+      sink: { algorithm: left_sink }
+edges:
+  - feed.y -> [left.in, right.in, slam.in]
+  - voc://v.bin -> sink.x
+  - top.y -> out://traj.txt
+)",
+                                        p.graph());
+    if (old) setenv("AMENT_PREFIX_PATH", saved.c_str(), 1);
+    else unsetenv("AMENT_PREFIX_PATH");
+    CHECK(r.errors.empty());
+    for (const auto& e : r.errors) std::printf("  %s\n", e.c_str());
+    if (!r.graph) return;
+    auto g = r.graph->spec;
+    fw::LoadReport report;
+    fw::internal::expand_sources(g, report);
+    CHECK(report.ok());
+    for (const auto& e : report.errors) std::printf("  %s\n", e.c_str());
+    const std::string root = p.root.string();
+    auto path_of = [&](const std::string& name) {
+        const auto* b = block(g, name);
+        if (!b) std::printf("  no plugin instance %s\n", name.c_str());
+        return b ? b->path : std::string("(none)");
+    };
+    CHECK(path_of("out://traj.txt") == root + "/out/traj.txt");
+    CHECK(path_of("left:out://traj.txt") == root + "/out/left/traj.txt");
+    CHECK(path_of("right:out://traj.txt") == root + "/out/right/traj.txt");
+    CHECK(path_of("slam:out://traj.txt") == root + "/out/slam/traj.txt");
+    CHECK(path_of("left:data://seed.txt") == root + "/data/left/seed.txt");
+    // voc:// is shared by the project's instances and the graph; the installed package's is its own
+    CHECK(path_of("voc://v.bin") == root + "/voc/v.bin");
+    CHECK(path_of("provider:voc://v.bin") == root + "/voc/v.bin");  // not in its share either: where it would be written
+    CHECK(block(g, "left:voc://v.bin") == nullptr);
+    CHECK(edge_set(g).count("left__a.y -> left:out://traj.txt.x") == 1);
+    CHECK(edge_set(g).count("provider:voc://v.bin.v -> slam__w.x") == 1);
+    CHECK(edge_set(g).count("voc://v.bin.v -> left__w.x") == 1);
 }
 
 int main() { return fwtest::run_all(); }

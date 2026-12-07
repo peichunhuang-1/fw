@@ -402,6 +402,7 @@ int main(int argc, char** argv) {
         }
         // Seed any referenced config:// files via copy-on-write so hot reload and fw params commit never touch RO install
         for (const auto& e : spec.edges) {
+            if (!e.scope.package_root.empty()) continue;  // an installed sub-graph's config is its package's, read-only
             for (const std::string* ep : {&e.from, &e.to}) {
                 if (ep->rfind("config://", 0) != 0) continue;
                 std::string rel = ep->substr(9);

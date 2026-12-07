@@ -133,6 +133,7 @@ private:
         std::vector<std::string> path;        // instance path, outermost first
         std::string ref, file, dir;           // as written, the file read, its folder
         std::string package;                  // the installed package it came from (pkg://, or nested in one)
+        UriScope scope;                       // where its URIs resolve: the instance, an installed package's share
         YAML::Node anchor;                    // the outermost instance's entry in the graph file
         std::set<std::string> blocks;         // as written in the file
         std::set<std::string> instances;      // nested sub-graph instances, as written
@@ -535,6 +536,17 @@ private:
         ctx.dir = fs::path(*file).parent_path().string();
         if (ref.rfind("pkg://", 0) == 0) ctx.package = ref.substr(6, ref.find('/', 6) - 6);
         else if (sub_) ctx.package = sub_->package;
+        for (const auto& p : ctx.path) ctx.scope.instance += (ctx.scope.instance.empty() ? "" : "/") + p;
+        if (ref.rfind("pkg://", 0) == 0) {  // another package's sub-graph reads that package's files (§1.3 A)
+            if (ctx.package != package_name_from_root(root_)) {
+                // share/<package>/subgraphs/<rel>: the package's share folder
+                const std::string share = "/share/" + ctx.package;
+                const auto at_share = file->rfind(share + "/subgraphs/");
+                if (at_share != std::string::npos) ctx.scope.package_root = file->substr(0, at_share + share.size());
+            }
+        } else if (sub_) {
+            ctx.scope.package_root = sub_->scope.package_root;
+        }
         ctx.anchor = sub_ ? sub_->anchor : v;
         const std::string saved_path = path_, saved_file = file_;
         SubCtx* const saved = sub_;
@@ -634,6 +646,7 @@ private:
                                                      "', which declares that name already");
                     continue;
                 }
+                spec.scope = sub_->scope;
                 box.resources[full] = std::move(spec);
                 origins_[full] = {sub_->path, sub_->ref, sub_->file, name};
                 YamlReader::written_at("resource:" + full, sub_->anchor);
@@ -681,6 +694,7 @@ private:
                 }
                 e.from = from.first;
                 e.to = to.first;
+                e.scope = sub_->scope;
                 YamlReader::written_at("edge:" + e.from + " -> " + e.to, sub_->anchor);
                 g.edges.push_back(std::move(e));
                 edge_src_.push_back(src);

@@ -27,7 +27,7 @@ The connections inside the selection move into the sub-graph. The taps on the ex
 That is the mechanical result. As an interface for others to use, change four things:
 
 1. **Make the resources the sub-graph's own**. Move the four resources' declarations from the parent graph into the sub-graph's `resources:`, and delete `ports.resources` and the matching connections in the parent graph. The map is this SLAM's own state: with two instances (one SLAM per camera, say), each instance should have its own `atlas` rather than share one.
-2. **Move the parameter files and the vocabulary into the sub-graph**. Delete these input ports and write the `config://…` and `orb_vocabulary://…` connections inside the sub-graph. A `config://` in a sub-graph resolves in the `config/` of the project that places it, so users can still tune the parameters in their own project, without wiring each one.
+2. **Move the parameter files and the vocabulary into the sub-graph**. Delete these input ports and write the `config://…` and `orb_vocabulary://…` connections inside the sub-graph. Placed in this project, a `config://` in the sub-graph reads the project's `config/`; placed by another project that installed this package, it reads the `config/` installed with the package (the read-only defaults), and the vocabulary is installed with it by an `install()` in `CMakeLists.txt` ([Graph file: URIs in a sub-graph](../reference/graph-file.md)). Users do not wire each one.
 3. **Merge the three `calib` ports into one**: `calib: { to: [orb_matcher.calib, imu_preintegration.calib, tracking.calib] }`.
 4. **Add the outputs**: `pose`, `map_to_odom`, and each frame's tracking state `status`.
 

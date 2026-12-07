@@ -51,15 +51,11 @@ orb_slam3_fw        v0.0.1     abi=ok         blocks=79  types=37  subgraphs=1  
 
 ## B6.3 參數
 
-子圖裡的 `config://` 在**放置它的專案**中解析：`orb_slam3_fw` 的子圖讀 `config://orb_extractor.yaml` 等四個檔案，`diffbot_fw` 要提供它們。從 `orb_slam3_fw` 複製，並依這台機器人的相機調整：
-
-```bash
-cp <fw>/examples/orb_slam3_fw/config/{orb_extractor,orb_matcher,orb_tracking,orb_loop_closing}.yaml config/
-```
+已安裝的子圖讀**自己套件**的檔案：`orb_slam3_fw` 的子圖讀的 `config://orb_extractor.yaml` 等四個檔案與詞彙檔 `orb_vocabulary://ORBvoc.bin`，都是隨 `orb_slam3_fw` 安裝在 `share/orb_slam3_fw/` 的那一份，`diffbot_fw` 不必提供（[圖檔：子圖裡的 URI](../reference/graph-file.md)）。
 
 `StereoRig` 的參數檔 `config/stereo_rig.yaml` 寫這台機器人的外參與 IMU 的雜訊；內容見範例的 [`config/stereo_rig.yaml`](../../examples/diffbot_fw/config/stereo_rig.yaml)。`rig.params` 接上它。
 
-缺了任何一個檔案，`fw check` 會指出是哪個實例的哪個埠，例如 `slam__orb_extractor.params: config://orb_extractor.yaml: no such file`。
+缺了 `config/stereo_rig.yaml`，`fw check` 會指出是哪個埠，例如 `rig.params: config://stereo_rig.yaml: no such file`。
 
 ## B6.4 確認
 
