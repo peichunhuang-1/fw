@@ -1,6 +1,6 @@
 # 子圖後續：參數與檔案的來源、接腳的編輯、檢查的 target、錄製的管理
 
-> 狀態：2026-12-07 草案，待決事項見 §6。承接 [UX 與打包計畫](2026-12-03-plan-ux-and-packaging.md) 的子圖（§2）。本計畫處理使用 `orb_slam3_fw` 與 `diffbot_fw` 時發現的四件事：
+> 狀態：2026-12-07 定案（待決事項已決定，見 §6）。承接 [UX 與打包計畫](2026-12-03-plan-ux-and-packaging.md) 的子圖（§2）。本計畫處理使用 `orb_slam3_fw` 與 `diffbot_fw` 時發現的四件事：
 >
 > 1. 已安裝套件的子圖，哪些檔案來自套件、哪些來自放置它的專案，使用者看不出來，有一部分根本找不到。同一個子圖的兩個實例也無法用不同的參數。
 > 2. 子圖的接腳在畫布上只能新增，不能合併或改名；改了之後，放置它的圖也不會跟著改。
@@ -57,7 +57,8 @@
   - 展開時記下每個實例內部 block 的來源套件（`SubgraphOrigin` 已有 `package`）；
   - `resolve_uri_path` 對這些 block 以 P 的 share 為讀取的 root；
   - `fw check` 的 config 檢查也套用同一個規則。
-- orb 那邊要另外修：把 `orb_vocabulary/ORBvoc.bin` 安裝到 `share/orb_slam3_fw/orb_vocabulary/`（46 MB，壓縮後 32 MB，見 §6 待決 3）。
+- plugin 讀的套件自有檔案（例如 orb 的詞彙檔）由專案自己在 `CMakeLists.txt` 以一般的 `install()` 安裝到 `share/<套件>/<scheme>/`；`fw pack` 打包的是暫存安裝的內容，所以會一起進 `.deb`。`fw/docs` 的 plugin 一節寫明這個慣例（§6 決定 3）。
+- orb：`CMakeLists.txt` 加上 `install(FILES orb_vocabulary/ORBvoc.bin DESTINATION share/${PROJECT_NAME}/orb_vocabulary)`，與本階段一起做。
 - 移轉：diffbot 的 `config/orb_*.yaml` 改為一個覆寫檔 `config/slam.yaml`，只留與 orb 預設不同的值。
 
 **B. 實例的 `config` 接腳：一個覆寫檔**
@@ -211,10 +212,7 @@
    - Problems 與畫布標記只顯示目前 target 的診斷，以及兩者都有的；
    - Real | Sim 切換鈕上，另一個 target 有錯誤時顯示數字，例如 `Real ⚠2`，滑鼠移上去說明「切到 Real 才會看到」，避免把問題完全藏起來。
 3. **沒有 sim target 的圖**：不變，只有 real。
-4. **只在模擬中執行的系統**（待決，§6 待決 1）：
-   - 圖的頂層可以寫 `targets: [sim]`；
-   - `fw check` 不檢查 real target，`fw launch --target real` 拒絕，編輯器隱藏 Real；
-   - `diffbot_slam` 這種感測器只在世界中的系統適用。
+4. **只在模擬中執行的系統**：不另加圖的 `targets: [sim]`（§6 決定 1）。`diffbot_slam` 在 real target 下確實有錯誤，切到 Sim 時看不到就夠了。
 
 ### 3.3 驗證
 
@@ -268,7 +266,7 @@
    - 每個 session 顯示圖、開始時間、長度、大小、註記的第一行，以及是否異常結束（可 recover）；
    - 右鍵：
      - **Rename…**（`fw rec mv`）；
-     - **Delete**（`fw rec rm`，確認後移到系統的垃圾桶；可多選）；
+     - **Delete**（`fw rec rm`，確認後直接刪除，不經垃圾桶；可多選）；
      - **Add Note…**（`fw rec note`）；
      - **Recover**（`fw rec recover`，只在異常結束時出現）；
      - **Reveal in Finder / File Explorer**、**Copy Path**。
@@ -293,7 +291,7 @@
 |---|---|---|
 | 1 | §1.3 A：已安裝的子圖讀自己套件的檔案；orb 安裝詞彙檔。這是目前 `diffbot_slam` 啟動會失敗的根因，先做 | fw `runtime_dir`、`sources`、`graph_file`；orb 的 CMake |
 | 2 | §1.3 B：實例的 `config` 接腳與覆寫檔（fw 的解析、合併、檢查、`fw params`；編輯器的接腳、Create Config Overrides…、唯讀畫布）；diffbot 改用覆寫檔 | fw `graph_file`、`config_plugin`、`check`、`params`；editor；diffbot |
-| 3 | §3 全部（若決定採用 `targets: [sim]`，一併做） | fw `check`；editor |
+| 3 | §3 第 1 至 3 點 | fw `check`；editor |
 | 4 | §4 與 §1.3 C：`fw rec` 找得到每一份錄製、`mv`；viewer 成為錄製的總管；Live 與 Run 顯示錄製的資料夾 | fw `rec`、`agent`；viewer；editor |
 | 5 | §2.2：Extract 同源合併、`config://` 留在子圖、Merge／Rename、外層圖跟著改 | editor |
 
@@ -304,12 +302,9 @@
   - A6、B6 教學（A6 的第 2 步與 B6 的 config 改為覆寫檔）。
 - 完成後跑全套 ctest 與編輯器、viewer 的 e2e。
 
-## 6. 待決
+## 6. 決定（2026-12-07）
 
-1. 圖的頂層 `targets: [sim]`（§3.2 第 4 點）：要不要加。
-   - 不加：`diffbot_slam` 在 Real 下一直有錯誤，只能靠篩選隱藏。
-2. 已安裝的子圖不再讀放置它的專案的同名 config（§1.2）。這是行為的改變：diffbot 現有的 `config/orb_*.yaml` 會變成沒有作用，要改成覆寫檔（計畫中已包含）。另一個選擇是同名檔仍然優先、只加上 `fw check` 的提示，但這樣「哪裡會生效」就又有兩條規則。
-3. orb 的 `ORBvoc.bin`（46 MB，壓縮後 32 MB）要不要隨 `.deb` 安裝：
-   - 隨 `.deb` 安裝：開箱即用；
-   - 改成由使用者下載：`.deb` 保持小，但每個放置它的專案都要自己放一份，與 §1.2「已安裝的子圖讀自己套件的檔案」不一致。
-4. viewer 的 Delete 是移到垃圾桶，還是直接刪除。容器裡通常沒有垃圾桶；沒有時改為直接刪除並先確認。
+1. 不加圖的頂層 `targets: [sim]`。Problems 依目前的 target 篩選即可；`diffbot_slam` 在 real target 下確實有錯誤。
+2. 已安裝的子圖不再讀放置它的專案的同名 config（§1.2）。尚未部署到其他地方，不需要相容舊專案；本 repo 的範例（diffbot 的 `config/orb_*.yaml` 改為覆寫檔、A6 與 B6 教學）與實作同步改好。
+3. 詞彙檔是 orb 的特例：套件要安裝哪些檔案由專案自己在 CMake 寫（`install()`），fw 不另設機制。orb 的安裝於第 1 階段一起改。
+4. viewer 的 Delete 在確認後直接刪除，不經垃圾桶。
