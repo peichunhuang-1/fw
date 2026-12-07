@@ -176,6 +176,7 @@ In a container with 8 cores it takes about 10 minutes: a Release build of the wh
 - While `package.xml`'s `maintainer` or `license` is still the template's `TODO`, `fw pack` refuses to package.
 - The package depends on the **exact version** of the fw it was built with: on a machine with another fw version, `apt-get install` refuses at once, rather than installing and failing at load time ([Versions and the ABI](../concepts/versioning.md#a-debs-dependencies)).
 - `package.xml`'s dependencies become apt package names through `rosdep` (`eigen` is `libeigen3-dev`). While rosdep has not been initialized, `fw pack` stops before building: run `sudo rosdep init` (once per machine) and `rosdep update` first.
+- When a file under `graphs/` uses another installed package, through `pkg://` or a block type, and `package.xml` does not name it, `fw pack` stops before building ([.deb dependencies](../concepts/versioning.md#a-debs-dependencies)). This sub-graph uses only `orb_slam3_fw`'s own blocks.
 
 Install it in another container (or machine):
 

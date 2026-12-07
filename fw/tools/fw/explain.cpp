@@ -91,6 +91,15 @@ const std::vector<Explanation>& explanations() {
          "Expanding the sub-graph would never end: the file places itself, directly or through other sub-graphs.",
          {"a.subgraph.yaml places b.subgraph.yaml, which places a.subgraph.yaml"},
          "Remove the instance that closes the ring; the message lists the files on it."},
+        {"package_depend", "warning", "an installed package the project uses that its package.xml does not name",
+         "A block type, a pkg:// file (a sub-graph, a tree) or a URI prefix of another installed fw package is used in a "
+         "file under graphs/, which the package installs, but package.xml has no dependency on that package: the .deb fw "
+         "pack makes would install without it, and fw pack refuses to make one. What another package's sub-graph uses is "
+         "that package's dependency, installed with it. A graph under systems/ is not installed and is not checked.",
+         {"a sub-graph placed as pkg://<package>/... of a package the project does not link against",
+          "a block type of another package written only in a graph file"},
+         "<exec_depend>orb_slam3_fw</exec_depend> in package.xml (<depend> when the project also builds against it), or "
+         "move a graph that combines packages to systems/"},
         {"subgraph_parent_key", "error", "a key a sub-graph cannot have",
          "A sub-graph runs inside one box of its parent and drives no robot of its own: boxes, robots, sim, mode, cores, "
          "use_sim_time, ros_distro and taps belong to the parent graph, and so do an inner block's (or a nested instance's) "

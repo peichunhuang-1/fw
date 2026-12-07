@@ -3,6 +3,8 @@
 //   fw pack [--root <project>] [-o <out-dir>] [--prefix /opt/ros/$ROS_DISTRO] [--version <ver>]
 //           [--no-build] [--allow-todo] [--verify]
 #include "cli.hpp"
+#include "fw/package_deps.hpp"
+#include "fw/package_index.hpp"
 
 #include <sys/stat.h>
 #include <utime.h>
@@ -322,6 +324,38 @@ void normalize_mtimes(const fs::path& dir, std::time_t epoch) {
     }
 }
 
+// The uses of installed packages package.xml does not name, in every graph, sub-graph and tree file under graphs/ (what
+// the package installs; systems/ is not), one line per package; empty when there are none
+std::string undeclared_in_project(const std::string& root) {
+    const auto xml = fw::read_package_xml((fs::path(root) / "package.xml").string());
+    if (!xml) return {};
+    const auto index = fw::read_package_index();
+    std::map<std::string, std::vector<std::string>> by_package;  // package -> "file: what (block)"
+    std::error_code ec;
+    for (auto it = fs::recursive_directory_iterator(fs::path(root) / "graphs", ec); !ec && it != fs::recursive_directory_iterator();
+         it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (it->is_directory(ec)) continue;
+        const auto ends = [&](const std::string& suffix) {
+            return name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
+        };
+        const bool tree = ends(".tree.yaml");
+        if (!tree && !ends(".graph.yaml") && !ends(".subgraph.yaml")) continue;
+        std::string text;
+        if (!read_text(it->path(), text)) continue;
+        const std::string rel = fs::relative(it->path(), root, ec).string();
+        for (const auto& u : fw::undeclared_uses(fw::package_uses(text, tree, index), *xml))
+            by_package[u.package].push_back(rel + ": " + u.what + (u.block.empty() ? "" : " (" + u.block + ")"));
+    }
+    std::string out;
+    for (const auto& [pkg, wheres] : by_package) {
+        out += "  " + pkg + ":";
+        for (std::size_t i = 0; i < wheres.size(); ++i) out += (i ? "; " : " ") + wheres[i];
+        out += "\n";
+    }
+    return out;
+}
+
 }  // namespace
 
 int pack(int argc, char** argv) {
@@ -367,6 +401,16 @@ int pack(int argc, char** argv) {
             std::fprintf(stderr, "fw pack: fill in package.xml metadata before packaging (or pass --allow-todo for local testing)\n");
             return 1;
         }
+    }
+
+    // The installed fw packages the graph, sub-graph and tree files under graphs/ use must be package.xml dependencies:
+    // a pkg:// sub-graph or a block type written only in YAML is linked by nothing, so the build would not tell
+    if (const auto undeclared = undeclared_in_project(root); !undeclared.empty()) {
+        std::fprintf(stderr, "fw pack: package.xml does not name these installed packages, which the project uses; the .deb "
+                             "would install without them:\n%s(add <exec_depend>..</exec_depend> for each, <depend> when the "
+                             "project also builds against it; fw explain package_depend)\n",
+                     undeclared.c_str());
+        return 1;
     }
 
     std::string distro = "humble";

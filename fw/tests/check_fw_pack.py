@@ -417,6 +417,35 @@ cons_env["AMENT_PREFIX_PATH"] = cons_i + ":" + installed_env["AMENT_PREFIX_PATH"
 r = run([fw_bin, "check", cons_graph], env=cons_env)
 check(r.returncode == 0, f"fw check with pkg:// tree failed:\n{r.stdout}\n{r.stderr}")
 
+check("package.xml does not name" not in r.stderr, f"a named dependency warned:\n{r.stderr}")
+
+# 4b. An installed package used only in YAML (here a pkg:// tree; a sub-graph or a block type alike) must be a
+# package.xml dependency: nothing links it, so the .deb would install without it. fw check warns, fw pack refuses.
+xml_path = os.path.join(cons, "package.xml")
+open(xml_path, "w").write(xml_txt.replace("<depend>pkg_provider</depend>", ""))
+r = run([fw_bin, "check", cons_graph], env=cons_env)
+check(r.returncode == 0 and "package.xml does not name pkg_provider, which this graph uses: "
+      "pkg://pkg_provider/check.tree.yaml (remote_bt)" in r.stderr, f"fw check without the depend:\n{r.stderr}")
+r = run([fw_bin, "check", "--json", cons_graph], env=cons_env)
+diags = json.loads(r.stdout)["diagnostics"] if r.stdout.strip() else []
+dep = [d for d in diags if d.get("code") == "package_depend"]
+check(len(dep) == 1 and dep[0]["severity"] == "warning" and dep[0]["blocks"] == ["remote_bt"] and dep[0]["line"] == 6,
+      f"fw check --json without the depend: {r.stdout}")
+r = run([fw_bin, "pack", "--root", cons, "--allow-todo", "-o", os.path.join(scratch, "cons_deb")], env=cons_env)
+check(r.returncode != 0 and "pkg_provider: graphs/main.graph.yaml: pkg://pkg_provider/check.tree.yaml (remote_bt)" in r.stderr
+      and not os.path.isdir(os.path.join(scratch, "cons_deb")), f"fw pack without the depend:\n{r.stdout}\n{r.stderr}")
+# A graph under systems/ is not installed: it may use packages the project does not depend on
+os.makedirs(os.path.join(cons, "systems"), exist_ok=True)
+sys_graph = os.path.join(cons, "systems", "main.graph.yaml")
+shutil.copy(cons_graph, sys_graph)
+r = run([fw_bin, "check", sys_graph], env=cons_env)
+check(r.returncode == 0 and "package.xml does not name" not in r.stderr, f"a systems/ graph warned:\n{r.stderr}")
+os.remove(sys_graph)
+open(xml_path, "w").write(xml_txt.replace("<depend>pkg_provider</depend>", "<exec_depend>pkg_provider</exec_depend>"))
+r = run([fw_bin, "check", cons_graph], env=cons_env)
+check(r.returncode == 0 and "package.xml does not name" not in r.stderr, f"an exec_depend still warned:\n{r.stderr}")
+open(xml_path, "w").write(xml_txt)
+
 make_writable_tree(scratch)
 if failures:
     print(f"{len(failures)} failure(s)", file=sys.stderr)

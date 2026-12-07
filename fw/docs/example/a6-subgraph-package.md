@@ -176,6 +176,7 @@ Depends: fw-humble (= 0.1.0), libc6 (>= 2.35), …, ros-humble-mcap-vendor, …
 - `package.xml` 的 `maintainer` 或 `license` 還是範本的 `TODO` 時，`fw pack` 拒絕打包。
 - 套件的相依寫入建置時的 fw 的**精確版本**：裝了另一版 fw 的機器上，`apt-get install` 直接拒絕，而不是裝上之後載入時失敗（[版本與 ABI](../concepts/versioning.md#deb-套件的相依)）。
 - `package.xml` 的相依以 `rosdep` 換成 apt 套件名稱（`eigen` 是 `libeigen3-dev`）。rosdep 還沒初始化時 `fw pack` 會在建置前停下，先執行 `sudo rosdep init`（每台機器一次）與 `rosdep update`。
+- `graphs/` 下的檔案以 `pkg://` 或 block 型別用到另一個已安裝的 package，而 `package.xml` 沒有寫它時，`fw pack` 在建置前停下（[.deb 套件的相依](../concepts/versioning.md#deb-套件的相依)）。這個子圖只用 `orb_slam3_fw` 自己的 block。
 
 在另一個容器（或機器）安裝：
 

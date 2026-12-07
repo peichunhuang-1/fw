@@ -24,6 +24,8 @@ orb_slam3_fw        v0.0.1     abi=ok         blocks=79  types=37  subgraphs=1  
 
 組合多個 package 的圖因此放在 `systems/`：不安裝、建置時不產生 launch 檔，只從原始碼以 `fw launch systems/<name>.graph.yaml` 或編輯器的 Run 執行。`fw new` 建立的專案已經有這個資料夾（[專案的結構](../concepts/project.md#專案的結構)）。
 
+`orb_slam3_fw` 因此不是 `diffbot_fw` 的相依，`package.xml` 不寫它。若把這張圖放進 `graphs/`，`fw check` 會警告 `package.xml` 沒有寫 `orb_slam3_fw`（`package_depend`），`fw pack` 也會拒絕打包，因為安裝後的圖會用到它（[.deb 套件的相依](../concepts/versioning.md#deb-套件的相依)）。
+
 ## B6.2 圖
 
 把 `graphs/diffbot.graph.yaml` 複製成 `systems/diffbot_slam.graph.yaml`，以畫布開啟，切到 **Sim**：

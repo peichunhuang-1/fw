@@ -21,6 +21,8 @@
 #include "fw/fw.hpp"
 #include "fw/config_source.hpp"
 #include "fw/graph_file.hpp"
+#include "fw/package_deps.hpp"
+#include "fw/package_index.hpp"
 #include "fw/param_file.hpp"
 #include "fw/runtime_dir.hpp"
 #include "../src/model.hpp"
@@ -847,6 +849,64 @@ edges:
     CHECK(has(fw::parse_graph_text("version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      a: { subgraph: subgraphs/pinned.subgraph.yaml }\n",
                                    p.graph()).errors,
               "'config' is every instance's own input"));
+}
+
+// What a project's files use of installed packages (package.xml must name them, fw pack's .deb depends on them): a
+// block type another package lists, a pkg:// file and a plugin's URI prefix, each at the block it is in; a tree's node
+// names; not what an installed sub-graph uses inside it, which is that package's
+TEST_CASE(package_uses_and_package_xml) {
+    fw::PackageIndex idx;
+    fw::PackageManifest prov;
+    prov.package = "provider";
+    prov.blocks = {{"ProvAlgo", "/x/libprov.so"}, {"ProvLeaf", "/x/libprov.so"}};
+    prov.plugins = {{"provmap", "/x/libprov.so"}};
+    fw::PackageManifest own;
+    own.package = "me";
+    own.blocks = {{"MyAlgo", "/x/libme.so"}};
+    idx.packages = {prov, own};
+    const auto uses = fw::package_uses(R"(version: 1
+boxes:
+  b:
+    blocks:
+      a: { algorithm: ProvAlgo }
+      m: { algorithm: MyAlgo }
+      s: { subgraph: pkg://other/deep.subgraph.yaml }
+      u: { algorithm: Unknown }
+edges:
+  - provmap://x.yaml -> a.map
+  - config://a.yaml -> a.params
+)",
+                                       false, idx);
+    auto has_use = [&](const std::vector<fw::PackageUse>& us, const std::string& pkg, const std::string& block, const std::string& what) {
+        for (const auto& u : us)
+            if (u.package == pkg && u.block == block && u.what == what) return true;
+        return false;
+    };
+    CHECK(uses.size() == 4);
+    CHECK(has_use(uses, "provider", "a", "block type 'ProvAlgo'"));
+    CHECK(has_use(uses, "me", "m", "block type 'MyAlgo'"));
+    CHECK(has_use(uses, "other", "s", "pkg://other/deep.subgraph.yaml"));
+    CHECK(has_use(uses, "provider", "", "provmap://"));
+    const auto in_tree = fw::package_uses("version: 1\ninputs:\n  ProvAlgo: { type: fw/int }\nroot:\n  Sequence:\n    children:\n"
+                                          "      - ProvLeaf: { x: \"{x}\" }\n      - SubTree: { tree: pkg://other/t.tree.yaml }\n",
+                                          true, idx);
+    CHECK(in_tree.size() == 2 && has_use(in_tree, "provider", "", "block type 'ProvLeaf'") &&
+          has_use(in_tree, "other", "", "pkg://other/t.tree.yaml"));
+
+    Project p;
+    const fs::path xml = p.root / "package.xml";
+    std::ofstream(xml) << "<package format=\"3\">\n  <name>me</name>\n  <!-- <depend>other</depend> -->\n"
+                          "  <exec_depend>provider</exec_depend>\n  <depend> fw </depend>\n</package>\n";
+    const auto px = fw::read_package_xml(xml.string());
+    CHECK(px && px->name == "me" && px->depends == (std::set<std::string>{"provider", "fw"}));
+    const auto missing = fw::undeclared_uses(uses, *px);
+    CHECK(missing.size() == 1 && missing[0].package == "other");
+    const auto w = fw::package_depend_warnings(missing);
+    CHECK(w.size() == 1 && w[0].severity == fw::Severity::warning && w[0].where.rule == "package_depend" &&
+          w[0].where.blocks == std::vector<std::string>{"s"});
+    CHECK(w.size() == 1 && w[0].message.find("package.xml does not name other, which this graph uses: "
+                                             "pkg://other/deep.subgraph.yaml (s)") == 0);
+    CHECK(!fw::read_package_xml((p.root / "none.xml").string()));
 }
 
 int main() {

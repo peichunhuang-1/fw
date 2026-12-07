@@ -24,6 +24,8 @@ The root graphs in `graphs/` are installed at build time, and a launch file is g
 
 Graphs that combine several packages therefore go in `systems/`: they are not installed, no launch file is generated for them at build time, and they run from the source only, with `fw launch systems/<name>.graph.yaml` or the editor's Run. A project made by `fw new` already has this folder ([Project layout](../concepts/project.md#project-structure)).
 
+`orb_slam3_fw` is therefore not a dependency of `diffbot_fw`, and `package.xml` does not name it. Were this graph put in `graphs/`, `fw check` would warn that `package.xml` does not name `orb_slam3_fw` (`package_depend`), and `fw pack` would refuse to pack, since the installed graph would use it ([A .deb's dependencies](../concepts/versioning.md#a-debs-dependencies)).
+
 ## B6.2 The graph
 
 Copy `graphs/diffbot.graph.yaml` to `systems/diffbot_slam.graph.yaml`, open it on the canvas, and switch to **Sim**:

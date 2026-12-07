@@ -65,6 +65,8 @@ ABI 標記是三者一起比較的：`FW_ABI_VERSION`、架構（`arm64`、`x86_
 - 執行檔與函式庫連結到的系統函式庫（例如 `libopencv-core4.5d`），由 `dpkg-shlibdeps` 決定。
 - `package.xml` 的 `<depend>`，由 `rosdep` 換成 apt 套件名稱（`eigen` 是 `libeigen3-dev`）。rosdep 沒有答案時，只有在這台機器上裝有同名的 ROS 套件（`/opt/ros/humble` 或 `AMENT_PREFIX_PATH` 中有 `share/<名稱>/package.xml`）才寫成 `ros-humble-<名稱>`。其他的情況下，`fw pack` 會在建置之前停下，列出這些相依。原因通常是 rosdep 還沒有初始化，執行 `sudo rosdep init`（每台機器一次）與 `rosdep update` 之後再打包即可。
 
+只寫在 YAML 裡的使用，沒有任何函式庫連結到，建置也看不出來：`graphs/` 下的圖、子圖與樹檔放置另一個已安裝 package 的子圖（`pkg://<package>/...`）、使用它的 block 型別、它的樹檔或它的 URI 前綴。這些 package 必須是 `package.xml` 的相依（只在執行時需要時寫 `<exec_depend>`，同時建置於其上時寫 `<depend>`）。少了的話，`fw check` 會給出警告（`package_depend`），`fw pack` 會在建置前停下並列出用到它們的地方。只計入專案自己的檔案直接寫出的使用：另一個 package 的子圖內部用到的 package，是那個 package 的相依，apt 會隨它一起安裝，所以子圖不論巢狀幾層，每個 package 只需寫出自己直接用到的。`systems/` 下的圖不會安裝，不在檢查之列（[B6](../example/b6-system.md#b61-為何放在-systems)）。
+
 安裝 `.deb` 的機器要能從 apt 的來源取得這些套件。在新的容器裡，先執行 `sudo apt-get update`，否則 apt 的套件清單是空的，所有尚未安裝的相依都會顯示為「not installable」。
 
 ## 升級 fw 之後

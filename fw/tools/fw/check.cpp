@@ -6,6 +6,7 @@
 //       --json: the result for the editor; --stdin: the graph's text on stdin; --stdin-files: {"graph": text,
 //       "files": {path under graphs/: text}} on stdin; --tree <tree.yaml>: parse a tree file alone (§4.13)
 #include "cli.hpp"
+#include "fw/package_deps.hpp"
 #include "fw/param_file.hpp"
 #include "fw/runtime_dir.hpp"
 
@@ -52,6 +53,43 @@ fw::LoadReport checked_targets(const fw::GraphFile& gf, std::optional<fw::Target
         if (!in_real.count(d.message)) add(d, "sim");
     return report;
 }
+
+// The installed packages the project's own files use that its package.xml does not name (code package_depend): the
+// graph file (graph_text), its sub-graphs that are the project's files, and its tree files (unsaved text in trees). Only
+// for a graph under the project's graphs/, which is installed with the package: one under systems/ is run from source
+// and may use packages the project does not depend on. Nothing when the graph is in no project with a package.xml.
+std::vector<fw::Diagnostic> package_depends(const fw::GraphFile& gf, const fw::PackageIndex& idx, const std::string& graph_text,
+                                            const std::map<std::string, std::shared_ptr<const fw::TreeSpec>>& trees,
+                                            const fw::TreeTexts& unsaved = {}) {
+    if (gf.project_root.empty()) return {};
+    const auto xml = fw::read_package_xml((std::filesystem::path(gf.project_root) / "package.xml").string());
+    if (!xml) return {};
+    auto read = [](const std::filesystem::path& p) {
+        std::ifstream in(p);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        return ss.str();
+    };
+    const std::string root = (std::filesystem::path(gf.project_root) / "graphs" / "").string();
+    if (std::filesystem::absolute(gf.path).lexically_normal().string().rfind(root, 0) != 0) return {};
+    auto uses = fw::package_uses(graph_text, false, idx);
+    for (const auto& s : gf.subgraphs) {
+        if (s.subgraph_file.rfind(root, 0) != 0) continue;  // another package's: its own package.xml names what it uses
+        for (auto u : fw::package_uses(read(s.subgraph_file), false, idx)) {
+            if (!u.block.empty()) u.block = s.name + fw::kSubgraphSeparator + u.block;
+            uses.push_back(std::move(u));
+        }
+    }
+    for (const auto& [rel, _] : trees) {
+        if (rel.rfind("pkg://", 0) == 0) continue;
+        const auto it = unsaved.find(rel);
+        auto in_tree = fw::package_uses(it != unsaved.end() ? it->second : read(std::filesystem::path(gf.project_root) / "graphs" / rel),
+                                        true, idx);
+        for (auto& u : in_tree) u.what += " in " + rel;
+        uses.insert(uses.end(), in_tree.begin(), in_tree.end());
+    }
+    return fw::package_depend_warnings(fw::undeclared_uses(uses, *xml));
+}
 }  // namespace
 
 // --target real|sim (sim-protocol.md); false on another value
@@ -94,6 +132,14 @@ std::optional<fw::GraphFile> checked_graph(const std::string& path, std::optiona
     errors.insert(errors.end(), load.begin(), load.end());
     print_all("error: ", errors);
     if (!errors.empty()) return std::nullopt;
+    {
+        std::ifstream file(path);
+        std::stringstream text;
+        text << file.rdbuf();
+        std::vector<std::string> undeclared;
+        for (const auto& d : package_depends(gf, idx, text.str(), parsed.trees)) undeclared.push_back(path + ": " + d.message);
+        print_all("warning: ", undeclared);
+    }
     if (target == fw::Target::sim && !gf.spec.sim) {
         std::fprintf(stderr, "error: %s: --target sim: the graph has no sim target (sim:, or a block bound to the world; "
                              "its robot in robots: <name>: { kind, path })\n", path.c_str());
@@ -477,6 +523,19 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
             auto load = fw::load_graph_libraries_located(idx, gf.spec);
             ready = idx.errors.empty() && load.empty();
             for (auto& d : load) {
+                gf.locate(d);
+                all.push_back(std::move(d));
+            }
+            std::string text;
+            if (in.graph_text) {
+                text = *in.graph_text;
+            } else {
+                std::ifstream file(path);
+                std::stringstream ss;
+                ss << file.rdbuf();
+                text = ss.str();
+            }
+            for (auto& d : package_depends(gf, idx, text, parsed.trees, in.tree_texts)) {
                 gf.locate(d);
                 all.push_back(std::move(d));
             }
