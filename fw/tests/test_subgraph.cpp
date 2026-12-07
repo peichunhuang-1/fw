@@ -19,7 +19,9 @@
 
 #include "check.hpp"
 #include "fw/fw.hpp"
+#include "fw/config_source.hpp"
 #include "fw/graph_file.hpp"
+#include "fw/param_file.hpp"
 #include "fw/runtime_dir.hpp"
 #include "../src/model.hpp"
 #include "../src/sha256.hpp"
@@ -134,6 +136,16 @@ struct SgVoc {  // voc://: a plugin's own file, as orb's vocabulary
     void on_configure(fw::PluginContext& ctx) { ctx.emit("v", 1); }
 };
 }  // namespace
+namespace {
+struct SgGain {
+    double k = 0;
+};
+}  // namespace
+FW_PARAMS(SgGain, FIELD(k))
+namespace {
+void sg_gained(const int&, const SgGain&) {}
+}  // namespace
+FW_REGISTER_ALGORITHM(sg_gained, INPUTS(("x", int, trigger), ("gain", SgGain, latest)));
 FW_REGISTER_FS_PLUGIN(SgOut, PREFIX("out"), ON(("x", int, trigger, QUEUE(8, drop_newest)), &SgOut::on_x), ON_CONFIGURE(&SgOut::on_configure));
 FW_REGISTER_FS_PLUGIN(SgData, PREFIX("data"), OUTPUTS(("v", int, GUARANTEED)), ON_CONFIGURE(&SgData::on_configure));
 FW_REGISTER_FS_PLUGIN(SgVoc, PREFIX("voc"), OUTPUTS(("v", int, GUARANTEED)), ON_CONFIGURE(&SgVoc::on_configure));
@@ -649,7 +661,7 @@ TEST_CASE(uri_paths_in_a_sub_graph_scope) {
     std::ofstream(share + "/data/seed.txt") << "package";
     fs::create_directories(root + "/config");
     std::ofstream(root + "/config/k.yaml") << "k: 2\n";  // the placing project's file of that name is not read
-    const fw::UriScope own{"left", ""}, nested{"nav/left", ""}, installed{"slam", share};
+    const fw::UriScope own{"left", "", ""}, nested{"nav/left", "", ""}, installed{"slam", share, ""};
     // A project's sub-graph, dev workspace (runtime = root)
     CHECK(fw::resolve_uri_path(root, root, "out", "traj.txt", true, own) == root + "/out/left/traj.txt");
     CHECK(fw::resolve_uri_path(root, root, "state", "s.yaml", false, nested) == root + "/state/nav/left/s.yaml");
@@ -755,4 +767,89 @@ edges:
     CHECK(edge_set(g).count("voc://v.bin.v -> left__w.x") == 1);
 }
 
-int main() { return fwtest::run_all(); }
+// Every top-level instance has a config pin (plan 2026-12-07 §1.3 B): config://<file> -> <instance>.config. Its file's
+// keys are the config files the sub-graph reads (d/g.yaml for a nested instance d's); its config:// become the
+// instance's own plugin instances with the overrides; mistakes are told at the pin
+TEST_CASE(an_instance_s_config_pin) {
+    Project p;
+    fs::create_directories(p.root / "config");
+    std::ofstream(p.root / "config" / "g.yaml") << "k: 1\n";
+    p.write("subgraphs/inner.subgraph.yaml", R"(version: 1
+blocks:
+  s: { algorithm: sg_gained }
+edges:
+  - config://g.yaml -> s.gain
+ports:
+  inputs:
+    in: { to: s.x }
+)");
+    p.write("subgraphs/outer.subgraph.yaml", R"(version: 1
+blocks:
+  s: { algorithm: sg_gained }
+  d: { subgraph: subgraphs/inner.subgraph.yaml }
+edges:
+  - config://g.yaml -> s.gain
+ports:
+  inputs:
+    in: { to: [s.x, d.in] }
+)");
+    const char* kGraph = R"(version: 1
+ros_distro: humble
+boxes:
+  box:
+    blocks:
+      feed: { algorithm: inc }
+      left:  { subgraph: subgraphs/outer.subgraph.yaml }
+      right: { subgraph: subgraphs/outer.subgraph.yaml }
+edges:
+  - feed.y -> [left.in, right.in]
+  - config://over.yaml#/left -> left.config
+)";
+    std::ofstream(p.root / "config" / "over.yaml") << "left:\n  g.yaml: { k: 5 }\n  d/g.yaml: { k: 6 }\n";
+    auto r = fw::parse_graph_text(kGraph, p.graph());
+    CHECK(r.errors.empty());
+    for (const auto& e : r.errors) std::printf("  %s\n", e.c_str());
+    if (!r.graph) return;
+    const fw::SubgraphInstance* left = nullptr;
+    for (const auto& i : r.graph->subgraphs)
+        if (i.name == "left") left = &i;
+    CHECK(left && left->config == "config://over.yaml#/left");
+    CHECK(left && left->config_files.size() == 2 && left->config_files[0].key == "d/g.yaml" &&
+          left->config_files[0].file == "g.yaml" && left->config_files[1].key == "g.yaml");
+    auto g = r.graph->spec;
+    fw::LoadReport report;
+    fw::internal::expand_sources(g, report);
+    CHECK(report.ok());
+    for (const auto& e : report.errors) std::printf("  %s\n", e.c_str());
+    const auto* own = block(g, "left:config://g.yaml");
+    const auto* nested = block(g, "left__d:config://g.yaml");
+    CHECK(own && own->overrides && own->overrides->pointer == "/left/g.yaml" && own->overrides->instance == "left" &&
+          own->overrides->path == (p.root / "config" / "over.yaml").string());
+    CHECK(nested && nested->overrides && nested->overrides->pointer == "/left/d~1g.yaml");
+    CHECK(block(g, "config://g.yaml") != nullptr);  // right: no pin, the file shared
+    CHECK(fw::Container(r.graph->spec).validate().ok());
+    // Mistakes
+    auto errors_of = [&](const std::string& graph, const std::string& over) {
+        std::ofstream(p.root / "config" / "over.yaml") << over;
+        return fw::parse_graph_text(graph, p.graph()).errors;
+    };
+    CHECK(has(errors_of(kGraph, "left:\n  gg.yaml: { k: 5 }\n"),
+              "over.yaml:2:3: 'gg.yaml' is not a config file that subgraphs/outer.subgraph.yaml reads (it reads d/g.yaml, g.yaml)"));
+    std::string other = kGraph;
+    const std::string pin = "config://over.yaml#/left -> left.config";
+    other.replace(other.find(pin), pin.size(), "feed.y -> left.config");
+    CHECK(has(errors_of(other, "left: {}\n"), "an instance's config pin takes a config overrides file"));
+    std::string twice = kGraph;
+    twice += "  - config://over.yaml#/left -> right__s.gain\n";
+    CHECK(has(errors_of(twice, "left: {}\n"), "a config overrides file feeds only config pins"));
+    CHECK(has(errors_of(kGraph, "left: [1]\n"), "the overrides are a mapping of the config files"));
+    p.write("subgraphs/pinned.subgraph.yaml", "version: 1\nblocks:\n  s: { algorithm: sg_gained }\nports:\n  inputs:\n    config: { to: s.x }\n");
+    CHECK(has(fw::parse_graph_text("version: 1\nros_distro: humble\nboxes:\n  box:\n    blocks:\n      a: { subgraph: subgraphs/pinned.subgraph.yaml }\n",
+                                   p.graph()).errors,
+              "'config' is every instance's own input"));
+}
+
+int main() {
+    fw::register_config_source();
+    return fwtest::run_all();
+}

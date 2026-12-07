@@ -6,6 +6,8 @@
 //       --json: the result for the editor; --stdin: the graph's text on stdin; --stdin-files: {"graph": text,
 //       "files": {path under graphs/: text}} on stdin; --tree <tree.yaml>: parse a tree file alone (§4.13)
 #include "cli.hpp"
+#include "fw/param_file.hpp"
+#include "fw/runtime_dir.hpp"
 
 namespace fw_cli {
 namespace {
@@ -142,6 +144,51 @@ std::string diagnostic_json(const fw::Diagnostic& d, const fw::GraphFile* gf = n
            ",\"nodes\":" + strings_json(d.where.nodes) + ",\"keys\":" + strings_json(d.where.keys) + origin + "}";
 }
 
+// The leaf keys under a node, as JSON Pointers relative to it ("/nfeatures", "/lens/k1")
+void leaf_keys(const fw::ParamNode& n, const std::string& at, std::vector<std::string>& out) {
+    if (n.kind != fw::ParamNode::Kind::map || n.keys.empty()) {
+        if (!at.empty()) out.push_back(at);
+        return;
+    }
+    for (std::size_t i = 0; i < n.keys.size() && i < n.items.size(); ++i) {
+        std::string k = n.keys[i].name;
+        for (std::size_t p = 0; (p = k.find_first_of("~/", p)) != std::string::npos; p += 2) k.replace(p, 1, k[p] == '~' ? "~0" : "~1");
+        leaf_keys(n.items[i], at + "/" + k, out);
+    }
+}
+
+// An instance's config pin (plan 2026-12-07 §1.3 B): the overrides URI, and each config file it reads, where its
+// defaults are and which of its keys the overrides file sets
+std::string instance_config_json(const fw::GraphFile& gf, const fw::SubgraphInstance& s) {
+    if (s.instance_path.size() != 1) return "null";
+    const fw::ParamNode* part = nullptr;
+    fw::ParamNode doc;
+    if (s.config.rfind("config://", 0) == 0) {
+        std::string rel = s.config.substr(9), frag;
+        if (const auto h = rel.find('#'); h != std::string::npos) frag = rel.substr(h + 1), rel.resize(h);
+        try {
+            doc = fw::load_param_file(fw::resolve_uri_path(gf.project_root, gf.runtime_root, "config", rel, false));
+            std::string why;
+            part = fw::param_pointer(doc, frag, why);
+        } catch (const std::exception&) {  // fw check reports it
+        }
+    }
+    std::string files = "[";
+    for (const auto& f : s.config_files) {
+        std::vector<std::string> overridden;
+        if (part && part->kind == fw::ParamNode::Kind::map)
+            for (std::size_t i = 0; i < part->keys.size() && i < part->items.size(); ++i)
+                if (part->keys[i].name == f.key) leaf_keys(part->items[i], "", overridden);
+        const std::string default_path =
+            fw::resolve_uri_path(gf.project_root, gf.runtime_root, "config", f.file, false, fw::UriScope{"", f.package_root, ""});
+        files += (files.size() > 1 ? "," : "") + std::string("{\"key\":") + fw::json_string(f.key) + ",\"uri\":" +
+                 fw::json_string("config://" + f.file) + ",\"default_path\":" + fw::json_string(default_path) +
+                 ",\"read_only\":" + (f.package_root.empty() ? "false" : "true") +
+                 ",\"overridden_keys\":" + strings_json(overridden) + "}";
+    }
+    return "{\"overrides\":" + (s.config.empty() ? std::string("null") : fw::json_string(s.config)) + ",\"files\":" + files + "]}";
+}
+
 // The sub-graph instances the graph places (plan 2026-12-03 UX §2): name, path, file and ports in flattened names
 std::string subgraphs_json(const fw::GraphFile& gf) {
     auto lists = [](const std::map<std::string, std::vector<std::string>>& m) {
@@ -157,7 +204,7 @@ std::string subgraphs_json(const fw::GraphFile& gf) {
                strings_json(s.instance_path) + ",\"box\":" + fw::json_string(s.box) + ",\"subgraph\":" + fw::json_string(s.subgraph) +
                ",\"file\":" + fw::json_string(s.subgraph_file) + ",\"sha256\":" + fw::json_string(s.sha256) +
                ",\"description\":" + fw::json_string(s.description) + ",\"inputs\":" + lists(s.inputs) + ",\"outputs\":" + outs +
-               "},\"resources\":" + lists(s.resources) + "}";
+               "},\"resources\":" + lists(s.resources) + ",\"config\":" + instance_config_json(gf, s) + "}";
     }
     return out + "]";
 }

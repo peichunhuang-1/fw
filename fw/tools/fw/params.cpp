@@ -23,7 +23,12 @@ int params(int argc, char** argv) {
     }
     const std::string rw_root = fw::resolve_runtime_dir(root, runtime_dir);
     std::string file, scope;  // config://<file>[#<scope>]
-    auto parse_uri = [&](const std::string& u) {
+    std::string instance;     // <instance>:config://...: a sub-graph instance's file, set in its overrides (§1.3 B)
+    auto parse_uri = [&](std::string u) {
+        if (const auto c = u.find(":config://"); c != std::string::npos && c > 0) {
+            instance = u.substr(0, c);
+            u = u.substr(c + 1);
+        }
         if (u.rfind("robot://", 0) == 0) {  // plan isaac-sim D10
             std::fprintf(stderr, "fw params: '%s': robot:// is read-only: a robot's hardware is changed in its robot.yaml\n", u.c_str());
             return false;
@@ -45,6 +50,26 @@ int params(int argc, char** argv) {
         if (scope.empty() || scope[0] != '/') {
             std::fprintf(stderr, "fw params set: name the key with #/... (config://%s#/key)\n", file.c_str());
             return 2;
+        }
+        if (!instance.empty()) {  // fw_agent finds the instance's overrides file and the key in it
+            const auto r = agent_request("{\"op\":\"set\"," + base + ",\"path\":\"\",\"instance\":" + fw::json_string(instance) +
+                                             ",\"file\":" + fw::json_string("config://" + file) + ",\"key\":" + fw::json_string(scope) +
+                                             ",\"value\":" + fw::json_string(rest[1]) + "}",
+                                         error);
+            if (!r) {
+                std::fprintf(stderr, "fw params set: %s\n", error.c_str());
+                return 1;
+            }
+            if (!r["ok"].as<bool>()) {
+                if (r["error"]) std::fprintf(stderr, "fw params set: %s\n", r["error"].as<std::string>().c_str());
+                for (const auto& e : r["errors"]) std::fprintf(stderr, "fw params set: %s\n", e.as<std::string>().c_str());
+                return 1;
+            }
+            const std::string g = r["group"].as<std::string>();
+            std::printf("%s = %s: applied, pending (group '%s')%s\n", rest[0].c_str(), rest[1].c_str(), g.empty() ? "(default)" : g.c_str(),
+                        r["persist"].as<bool>() ? "; fw params commit writes it to the instance's overrides file"
+                                                : "; PERSIST(never): never written to the file");
+            return 0;
         }
         if (rw_root != root) {
             std::string rt_err;
@@ -74,6 +99,11 @@ int params(int argc, char** argv) {
     }
     if (sub != "diff" && sub != "commit" && sub != "discard") return usage();
     if (rest.size() > 1 || (rest.size() == 1 && !parse_uri(rest[0]))) return usage();
+    if (!instance.empty()) {
+        std::fprintf(stderr, "fw params %s: name the overrides file itself (config://<file>.yaml); an instance's changes are "
+                             "pending there\n", sub.c_str());
+        return 2;
+    }
     const std::string req = "{\"op\":" + fw::json_string(sub) + "," + base + ",\"file\":" + fw::json_string(file) +
                             ",\"scope\":" + fw::json_string(scope) + ",\"group\":" + fw::json_string(group) + "}";
     const auto r = agent_request(req, error);

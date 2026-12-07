@@ -19,7 +19,8 @@ import { extractSubgraph } from "../src/subgraph_extract";
 import { graphToSubgraph, subgraphToGraph } from "../src/subgraph_view";
 import { parse as parseYaml } from "yaml";
 import type { PortRole } from "../shared/protocol";
-import { blockSubgraphs, graphSubgraphs, listSubgraphRefs, readSubgraphInfo, resolveSubgraphRef, subgraphInstanceName, subgraphPaletteItems } from "../src/subgraph_files";
+import { overridesTemplate } from "../src/config_overrides";
+import { blockSubgraphs, graphSubgraphs, installedPackageOf, listSubgraphRefs, readSubgraphInfo, resolveSubgraphRef, subgraphInstanceName, subgraphPaletteItems } from "../src/subgraph_files";
 import type { TreeInfo } from "../shared/tree_info";
 import { graphsFolders, readBtReport, reportLines } from "../src/bt_report";
 import { listInstalledTrees, listTreeFiles, treeBlockName, treePaletteItems } from "../src/tree_files";
@@ -989,9 +990,14 @@ test("auto layout: the robot's node with the rest, and room between the blocks o
 });
 
 test("reading fw check's output", () => {
-  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null, trees: [], sim: null, robots: [], hardware: [] });
+  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null, trees: [], sim: null, robots: [], hardware: [], subgraphs: [] });
   const budget = { cores: 4, cores_declared: true, total: 2, boxes: [{ name: "p", workers: 2, threads: 2 }] };
-  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget, trees: [], sim: null, robots: [], hardware: [] });
+  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget, trees: [], sim: null, robots: [], hardware: [], subgraphs: [] });
+  // A top-level instance's config pin (plan 2026-12-07 §1.3 B); a nested one has none (config: null)
+  const files = [{ key: "g.yaml", uri: "config://g.yaml", default_path: "/p/config/g.yaml", read_only: false, overridden_keys: ["/k"] }];
+  const read = readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], subgraphs: [
+    { name: "left", config: { overrides: "config://over.yaml#/left", files } }, { name: "left__d", config: null }] }));
+  assert.deepEqual(typeof read === "string" ? read : read.subgraphs, [{ name: "left", overrides: "config://over.yaml#/left", files }]);
   assert.match(readCheckOutput("nonsense") as string, /no result/);
   assert.match(readCheckOutput('{"fw_check":2,"diagnostics":[]}') as string, /format 1, fw gave 2/);
 });
@@ -2596,16 +2602,66 @@ test("a placed sub-graph is one folded node with the ports its file exposes, typ
     const block = (id: string) => parsed.graph!.blocks.find((b) => b.id === id)!;
     assert.equal(block("left").kind, "subgraph");
     assert.equal(block("left").missing, false);
-    assert.deepEqual(block("left").inputs.map((p) => `${p.role} ${p.name}:${p.type}`), ["input goal:a/G", "serve answer:a/Q -> a/R", "resource map:a/M"]);
+    // its built-in config pin first (plan 2026-12-07 §1.3 B)
+    assert.deepEqual(block("left").inputs.map((p) => `${p.role} ${p.name}:${p.type}`), ["input config:null", "input goal:a/G", "serve answer:a/Q -> a/R", "resource map:a/M"]);
+    assert.equal(block("left").inputs[0].config, true);
     assert.deepEqual(block("left").outputs.map((p) => `${p.role} ${p.name}`), ["output route", "call ask"]);
     assert.deepEqual(block("left").subgraph, { package: null, description: "plans", blocks: 2, problem: null });
     assert.equal(block("far").subgraph?.package, "nav_pkg");
     assert.equal(block("gone").missing, true);
-    assert.deepEqual(block("gone").inputs, []);
+    assert.deepEqual(block("gone").inputs.map((p) => p.name), ["config"]);  // its config pin only
     assert.equal(parsed.graph!.edges.filter((e) => e.target === "left" || e.target === "right").length, 2);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a nested instance in a sub-graph file has no config pin; an installed sub-graph file is its package's", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fw-subcfg-"));
+  try {
+    const graphs = path.join(dir, "ws", "graphs");
+    fs.mkdirSync(path.join(graphs, "subgraphs"), { recursive: true });
+    fs.writeFileSync(path.join(graphs, "subgraphs", "inner.subgraph.yaml"), "version: 1\nblocks: { a: { algorithm: A } }\n");
+    const text = "boxes:\n  main:\n    blocks:\n      d: { subgraph: subgraphs/inner.subgraph.yaml }\n";
+    const infos = graphSubgraphs(text, graphs, [], null);
+    const inFile = parseGraph(text, null, {}, [], null, [], [], infos, true);
+    assert.deepEqual(inFile.graph!.blocks[0].inputs.map((p) => p.name), []);
+    const inGraph = parseGraph(text, null, {}, [], null, [], [], infos, false);
+    assert.deepEqual(inGraph.graph!.blocks[0].inputs.map((p) => p.name), ["config"]);
+    const share = path.join(dir, "opt", "share", "orb_pkg");
+    fs.mkdirSync(path.join(share, "subgraphs", "x"), { recursive: true });
+    fs.writeFileSync(path.join(share, "fw_manifest.json"), "{}");
+    assert.equal(installedPackageOf(path.join(share, "subgraphs", "x", "slam.subgraph.yaml")), "orb_pkg");
+    assert.equal(installedPackageOf(path.join(graphs, "subgraphs", "inner.subgraph.yaml")), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Create Config Overrides writes every file the instance reads, commented out", () => {
+  const text = overridesTemplate("slam", "pkg://orb/slam.subgraph.yaml", [
+    { key: "orb_extractor.yaml", defaultPath: "/opt/share/orb/config/orb_extractor.yaml", text: "# features\nnfeatures: 1200\n\nscale: 1.2\n" },
+    { key: "d/drive.yaml", defaultPath: "/p/config/drive.yaml", text: null },
+  ]);
+  assert.equal(text, [
+    "# Config overrides of sub-graph instance 'slam' (pkg://orb/slam.subgraph.yaml).",
+    "# Each top-level key is a config file the sub-graph reads. Uncomment a key and the values under it to change them;",
+    "# whatever is left out keeps its default. Maps are merged key by key; a list or a value is replaced whole.",
+    "#",
+    "# orb_extractor.yaml:   # defaults: /opt/share/orb/config/orb_extractor.yaml",
+    "#   # features",
+    "#   nfeatures: 1200",
+    "#",
+    "#   scale: 1.2",
+    "#",
+    "# d/drive.yaml:   # defaults: /p/config/drive.yaml",
+    "#   (the defaults could not be read)",
+    "",
+  ].join("\n"));
+  // Uncommenting a key and a value ("# " taken away) gives a valid override
+  const line = (l: string) => l.replace(/^# ?/, "");
+  const lines = text.split("\n");
+  assert.deepEqual(parseYaml([lines[4], lines[6]].map(line).join("\n")), { "orb_extractor.yaml": { nfeatures: 1200 } });
 });
 
 test("the palette lists the project's sub-graphs and installed ones; drops name instances drive_loop, drive_loop_2", () => {

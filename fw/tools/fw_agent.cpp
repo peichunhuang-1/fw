@@ -13,7 +13,8 @@
 // files {files}, checked {id, held, errors, scope, group, persist, base}, stats {box, pid, state, stats}, tapped {id,
 // error}, bye; its hello also has graph, sha256, launch_pid. To a box: check {id, path, key, value}, overlay {path,
 // entries}, stats_on, stats_off, tap {id, output | resource, record, publish, period_s}. Requests (fw params, the
-// editor): set {root, path, key, value}, diff / commit / discard {root, file, scope, group} or {root, units: [{file,
+// editor): set {root, path, key, value} (or {root, instance, file, key, value}: a sub-graph instance's config://
+// file, set in its overrides file; a box's hello and files also have overrides: [{instance, file, path, pointer}]), diff / commit / discard {root, file, scope, group} or {root, units: [{file,
 // scope, group}]} (exactly those groups; the other form takes an empty field as all), tap {pid, output |
 // resource, record, publish, period_s}, subscribe, unsubscribe, clear_crashes {graph}; each gets one reply {ok, ...}, in order; subscribe's
 // has boxes: [{box, pid, graph, sha256, launch_pid}] and crashes: [{box, pid, graph, time}], oldest first, time in
@@ -111,6 +112,8 @@ struct Client {
     std::map<std::string, std::map<std::string, std::string>> applied;  // canonical file -> key -> value it applied
     std::map<std::string, std::string> path_as_sent;                    // canonical file -> the box's own spelling
     std::set<std::string> data;                                         // data files it holds (§4.4), canonical
+    // Sub-graph instances' config overrides (plan 2026-12-07 §1.3 B): (instance, inner file URI) -> (path, pointer)
+    std::map<std::pair<std::string, std::string>, std::pair<std::string, std::string>> overrides;
     // Streams (§6 M9 S5). A box: what it can stream, and the channels it announced (by its tap index). A viewer:
     // what it watches (box pid, kind, name), its channel ids, and its frames, each channel within its budget (L4)
     struct Channel {
@@ -722,6 +725,7 @@ private:
         c.pid = m["pid"] ? m["pid"].as<long>() : 0;
         if (m["files"]) take_files(c, m["files"]);
         if (m["data"]) take_data(c, m["data"]);
+        take_overrides(c, m["overrides"]);
         c.graph = m["graph"] ? m["graph"].as<std::string>() : "";
         c.sha256 = m["sha256"] ? m["sha256"].as<std::string>() : "";
         c.launch_pid = m["launch_pid"] && !m["launch_pid"].IsNull() ? m["launch_pid"].as<long>() : 0;
@@ -735,6 +739,15 @@ private:
     void files(Client& c, const YAML::Node& m) {
         take_files(c, m["files"]);
         if (m["data"]) take_data(c, m["data"]);
+        take_overrides(c, m["overrides"]);
+    }
+
+    static void take_overrides(Client& c, const YAML::Node& list) {
+        c.overrides.clear();
+        if (list)
+            for (const auto& o : list)
+                c.overrides[{o["instance"].as<std::string>(), o["file"].as<std::string>()}] = {o["path"].as<std::string>(),
+                                                                                                o["pointer"].as<std::string>()};
     }
 
     void bye(Client& c, const YAML::Node&) { c.bye = true; }
@@ -872,6 +885,22 @@ private:
         s->root = m["root"].as<std::string>();
         s->path = m["path"].as<std::string>();
         s->key = m["key"].as<std::string>();
+        if (m["instance"]) {  // instance:config://<file>#/key: the key in that instance's overrides file (§1.3 B)
+            const std::string inst = m["instance"].as<std::string>(), file = m["file"].as<std::string>();
+            const Client* box = nullptr;
+            for (const auto& b : clients_)
+                if (b->role == "box" && b->fd >= 0 && b->overrides.count({inst, file})) box = b.get();
+            if (!box) {
+                send(c, "{\"ok\":false,\"error\":" + json_string("no running box has sub-graph instance '" + inst + "' reading " + file +
+                                                                  " with a config overrides file; connect one to its config pin "
+                                                                  "(config://<file>.yaml -> " + inst + ".config): an installed "
+                                                                  "sub-graph's defaults are read-only") + "}");
+                return;
+            }
+            const auto& [path, pointer] = box->overrides.at({inst, file});
+            s->path = path;
+            s->key = pointer + s->key;
+        }
         s->value = m["value"].as<std::string>();
         s->file = canon(s->path);
         s->deadline = std::chrono::steady_clock::now() + kCheckTimeout;

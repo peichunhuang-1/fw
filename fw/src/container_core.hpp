@@ -576,6 +576,7 @@ struct BlockRt {
     // Filesystem plugins (§4.8): the instance, its URI, file and fragment, and which outputs sent a value
     std::unique_ptr<PluginInstance> plugin;
     std::string uri, path, fragment;
+    std::optional<ConfigOverrides> overrides;  // config:// of a sub-graph instance with its config pin connected
     std::string path_pattern;  // path as the graph wrote it: {box} and {start} are filled in at each configure
     std::vector<std::atomic<bool>> plugin_sent;
     std::mutex plugin_mu;  // its callbacks never overlap: lifecycle, ON_FILE_CHANGED, write handlers (§4.8)
@@ -1424,6 +1425,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
         const std::string& uri() const override { return b_->uri; }
         const std::string& path() const override { return b_->path; }
         const std::string& fragment() const override { return b_->fragment; }
+        const ConfigOverrides* overrides() const override { return b_->overrides ? &*b_->overrides : nullptr; }
         const BlockDescriptor& descriptor() const override { return *b_->desc; }
         const InputPortDesc& target() const override {
             for (const auto& tl : b_->targets)

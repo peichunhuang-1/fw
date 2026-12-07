@@ -143,6 +143,18 @@ discarded: config/ekf.yaml /r_gps (2.5)
 
 Quote the URI with single quotes, because `#` has a special meaning in the shell. Writing back preserves the file's comments; the previous file is kept in `.fw/history/`, and changes not yet confirmed are kept in `.fw/pending/`. A restart reads only the YAML files; pending changes are not applied automatically.
 
+For a config file read by a sub-graph instance whose config pin takes an overrides file ([Graph file](../reference/graph-file.md)), name the instance by putting `<instance>:` before the URI. The change is pending in that instance's overrides file, and `fw params commit` writes it to the overrides file, not to the default file the sub-graph reads:
+
+```text
+$ fw params set slam:'config://orb_extractor.yaml#/nfeatures' 1000
+slam:config://orb_extractor.yaml#/nfeatures = 1000: applied, pending (group '(default)'); fw params commit writes it to the instance's overrides file
+$ fw params diff
+config/slam.yaml group '(default)'
+  /orb_extractor.yaml/nfeatures: (not in the file) -> 1000
+```
+
+`fw params diff`, `commit` and `discard` name the overrides file itself (`config://slam.yaml`) and do not take the `<instance>:` form. When the instance has no overrides file, `fw params set` says to connect one first.
+
 ## Groups and persistence
 
 `GROUP` puts fields into groups. A group is the smallest unit written back to the file: its fields are written back or discarded together. For example, the rotation and translation of an extrinsic calibration belong in one group, so that only half of it is never saved:

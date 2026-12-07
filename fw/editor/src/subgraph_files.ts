@@ -208,3 +208,16 @@ export function subgraphInstanceName(ref: string, taken: ReadonlySet<string>): s
   if (!taken.has(base)) return base;
   for (let i = 2; ; i++) if (!taken.has(`${base}_${i}`)) return `${base}_${i}`;
 }
+
+// The installed package a sub-graph file belongs to (share/<package>/subgraphs/..., with the package's fw_manifest.json
+// and no CMakeLists.txt, as fw's is_installed_package_root), or null: a project's own file (plan 2026-12-07 §1.3 B)
+export function installedPackageOf(file: string): string | null {
+  for (let dir = path.dirname(file); path.dirname(dir) !== dir; dir = path.dirname(dir)) {
+    if (path.basename(dir) !== "subgraphs") continue;
+    const share = path.dirname(dir);
+    if (path.basename(path.dirname(share)) === "share" && fs.existsSync(path.join(share, "fw_manifest.json")) &&
+        !fs.existsSync(path.join(share, "CMakeLists.txt")))
+      return path.basename(share);
+  }
+  return null;
+}

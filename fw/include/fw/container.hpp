@@ -244,6 +244,7 @@ struct GraphSpec {
         // Filesystem plugin instances (§4.8), made from the graph's URI connections when the container is created:
         // the URI (without :port), the file it names (absolute) and its fragment (JSON Pointer, without #)
         std::string uri, path, fragment;
+        std::optional<ConfigOverrides> overrides;  // config:// of a sub-graph instance with its config pin connected
         // Shared resources (§4.4), from the graph's resource connections when the container is created: resource
         // port -> the box's resource it uses
         std::map<std::string, std::string> resources;

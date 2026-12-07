@@ -53,6 +53,15 @@ The port types of `cameras` and `imu`: a block that exists only in the world tak
 
 An installed sub-graph reads **its own package's** files: the four files `orb_slam3_fw`'s sub-graph reads, such as `config://orb_extractor.yaml`, and the vocabulary `orb_vocabulary://ORBvoc.bin` are the ones installed with `orb_slam3_fw` in `share/orb_slam3_fw/`; `diffbot_fw` does not provide them ([Graph file: URIs in a sub-graph](../reference/graph-file.md)).
 
+These defaults are read-only. To change their values for this robot, right-click `slam`'s `config` pin (the first pin on the node, in italics) and choose **Create or Open Config Overrides…**: the editor writes `config/slam.yaml`, listing every config file the sub-graph reads with its defaults (all commented out), and connects `config://slam.yaml -> slam.config`. Uncomment and change the values you want to change; the values left out keep their defaults. For example, to extract 1000 features per eye:
+
+```yaml
+orb_extractor.yaml:
+  nfeatures: 1000
+```
+
+While running, you can also try a value with `fw params set slam:'config://orb_extractor.yaml#/nfeatures' 1000`, and `fw params commit` writes it to `config/slam.yaml` ([Parameters](../concepts/params.md#adjusting-parameters-while-running)). The overrides file's format is in [Graph file: an instance's config pin](../reference/graph-file.md).
+
 `StereoRig`'s parameter file `config/stereo_rig.yaml` holds this robot's extrinsics and IMU noise; its contents are in the example's [`config/stereo_rig.yaml`](../../../examples/diffbot_fw/config/stereo_rig.yaml). Connect it to `rig.params`.
 
 Without `config/stereo_rig.yaml`, `fw check` names the port, for example `rig.params: config://stereo_rig.yaml: no such file`.

@@ -132,12 +132,16 @@ export function robotHardwareUri(text: string): string | null {
   return m ? m[1] : null;
 }
 
-// A placed sub-graph's ports, from its file's ports: (UX plan §2.4): drawn on its folded node as a block's
-export function subgraphPortsOf(info: SubgraphInfo | undefined): { inputs: GraphPort[]; outputs: GraphPort[] } {
-  if (!info) return { inputs: [], outputs: [] };
+// A placed sub-graph's ports, from its file's ports: (UX plan §2.4): drawn on its folded node as a block's. A top-level
+// instance (configPin) also has its built-in config pin first (plan 2026-12-07 §1.3 B): it takes a config overrides file
+export function subgraphPortsOf(info: SubgraphInfo | undefined, configPin = false): { inputs: GraphPort[]; outputs: GraphPort[] } {
+  const config: GraphPort[] = configPin
+    ? [{ name: "config", role: "input", type: null, trigger: null, generic: false, unknown: false, config: true }] : [];
+  if (!info) return { inputs: config, outputs: [] };
   const port = (name: string, role: PortRole, type: string | null): GraphPort => ({ name, role, type, trigger: null, generic: false, unknown: false });
   return {
     inputs: [
+      ...config,
       ...info.inputs.map((p) => port(p.name, "input", p.type)),
       ...info.serves.map((p) => port(p.name, "serve", p.type)),
       ...info.resources.map((p) => port(p.name, "resource", p.type)),
@@ -208,7 +212,7 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
         // A sub-graph: when its file is not there (or cannot be read)
         missing: kind === "subgraph" ? sub === undefined || sub.problem !== null
           : manifest !== null && kind !== undefined && kind !== "transport" && kind !== "tree" && !inManifest,
-        ...(simOnly ?? (kind === "tree" ? treePortsOf(tree) : kind === "subgraph" ? subgraphPortsOf(sub) : portsOf(inManifest))),
+        ...(simOnly ?? (kind === "tree" ? treePortsOf(tree) : kind === "subgraph" ? subgraphPortsOf(sub, !subgraphPorts) : portsOf(inManifest))),
         ...(sub ? { subgraph: { package: sub.package, description: sub.description, blocks: sub.blocks, problem: sub.problem } } : {}),
         handlers: (inManifest?.handlers ?? []).map((h) => ({
           name: h.name, kind: h.kind, triggers: h.triggers, uses: h.uses, emits: h.emits, calls: h.calls, resources: h.resources,

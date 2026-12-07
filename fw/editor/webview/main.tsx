@@ -110,6 +110,7 @@ function App() {
   }, []);
   return (
     <div className="page">
+      {graph?.readOnly && <div className="banner" id="read-only">{graph.readOnly}</div>}
       {parseError && <div className="banner banner-error" id="parse-error">This text is not a graph yet, so the last good one is shown: {parseError}</div>}
       {status && <div className="banner" id="check-status">{status}</div>}
       {palette.failure && <div className="banner" id="manifest-status">{palette.failure}</div>}

@@ -9,7 +9,8 @@ import { CanvasSession } from "./canvas_session";
 import type { BoxInfo } from "./agent_client";
 import type { CrashRecord } from "../shared/protocol";
 import { runCheck, runGraphCheckFiles, runTreeCheck } from "./check";
-import type { CheckDiagnostic, HardwareInfo, RobotInfo, SimInfo } from "./check";
+import type { CheckDiagnostic, HardwareInfo, InstanceConfig, RobotInfo, SimInfo } from "./check";
+import { overridesTemplate } from "./config_overrides";
 import type { TreeInfo } from "../shared/tree_info";
 import { replaceCandidates, scaffoldSpec } from "./block_ports";
 import type { ReplaceCandidate, TreeCandidate } from "./block_ports";
@@ -30,7 +31,7 @@ import type { Exposed } from "./layout";
 import type { Routes } from "./layout";
 import type { Positions } from "../shared/protocol";
 import { amentPrefixes, FILE_RESOURCE, manifestStamp, rosNeeds, runManifest } from "./manifest";
-import { graphSubgraphs, listSubgraphRefs, subgraphInstanceName, subgraphPaletteItems } from "./subgraph_files";
+import { graphSubgraphs, installedPackageOf, listSubgraphRefs, subgraphInstanceName, subgraphPaletteItems } from "./subgraph_files";
 import { extractSubgraph } from "./subgraph_extract";
 import { graphToSubgraph, isSubgraphFile, subgraphToGraph } from "./subgraph_view";
 import type { SubgraphInfo } from "../shared/subgraph_info";
@@ -126,6 +127,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
   readonly subgraphMode: boolean;
   private simInfo: SimInfo | null = null;    // and the world its robot.yaml offers (plan isaac-sim D9)
   private robotInfos: RobotInfo[] = [];      // the graph's robots and their hardware, as fw check read them (plan isaac-sim D10)
+  private instanceConfigs: InstanceConfig[] = [];  // the instances' config pins, as fw check read them (plan 2026-12-07 §1.3 B)
   private hardwareInfos: HardwareInfo[] = [];  // how the robot fills each FW_HARDWARE input, as fw check read it (plan sim-usability A2)
   private target: Target = "real";           // what the canvas shows and Run runs
   private worldLive: WorldLiveMessage = { type: "worldLive", live: null, failure: null, looking: false };  // the running world, under sim
@@ -203,6 +205,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
   constructor(doc: vscode.TextDocument, editor: GraphEditor) {
     super(doc, editor, true);
     this.subgraphMode = isSubgraphFile(doc.uri.fsPath);
+    const pkg = installedPackageOf(doc.uri.fsPath);
+    if (pkg !== null)
+      this.viewOnly = `From the installed package ${pkg} (read-only). To change its parameters, connect a config overrides ` +
+        "file to the instance's config pin in the graph that places it.";
     const graphs = path.join(projectRoot(doc.uri.fsPath), "graphs");
     this.treeFiles = listTreeFiles(graphs);
     this.treeWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(graphs), "**/*.tree.yaml"));
@@ -306,6 +312,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
           break;
         case "openNode":
           void this.openNode(m.node);
+          break;
+        case "configPin":
+          void this.configOverrides(m.node);
           break;
         case "openGroup":
           this.openGroup(m.group);
@@ -576,6 +585,44 @@ export class GraphSession extends CanvasSession<ToWebview> {
     return null;
   }
 
+  // A sub-graph instance's config pin (plan 2026-12-07 §1.3 B): its overrides file opens; with nothing connected, one
+  // is written (config/<instance>.yaml, or a name asked for when that is taken) listing every config file the
+  // instance reads with its defaults, all commented out, and connected
+  async configOverrides(node: string) {
+    if (this.viewOnly !== null) return this.tell(this.viewOnly);
+    const connected = this.lastGraph?.edges.find((e) => e.target === node && e.targetPort === "config" && e.source.startsWith("config://"));
+    if (connected) return this.openNode(connected.source);
+    const config = this.instanceConfigs.find((c) => c.name === node);
+    if (!config) return this.tell(`fw check has not told which config files '${node}' reads yet; save the graph and try again.`);
+    const root = projectRoot(this.doc.uri.fsPath);
+    const fileOf = (rel: string) => path.join(root, "config", ...rel.split("/"));
+    let rel = `${node}.yaml`;
+    if (fs.existsSync(fileOf(rel))) {
+      const valid = (v: string) => (!/^[A-Za-z0-9_][A-Za-z0-9_./-]*\.ya?ml$/.test(v) || v.includes("..") ? "a path under config/, ending in .yaml"
+        : fs.existsSync(fileOf(v)) ? `config/${v} is there already` : null);
+      const asked = (await this.ask(`config/${rel} is there already. The overrides file of '${node}' (under config/)`, `${node}_overrides.yaml`,
+                                    valid, `${node}_overrides.yaml`))?.trim();
+      if (!asked) return;
+      rel = asked;
+    }
+    const block = this.lastGraph?.blocks.find((b) => b.id === node);
+    const read = (file: string) => {
+      try {
+        return fs.readFileSync(file, "utf8");
+      } catch {
+        return null;
+      }
+    };
+    const text = overridesTemplate(node, block?.type ?? "", config.files.map((f) => ({ key: f.key, defaultPath: f.default_path, text: read(f.default_path) })));
+    fs.mkdirSync(path.dirname(fileOf(rel)), { recursive: true });
+    try {
+      fs.writeFileSync(fileOf(rel), text, { flag: "wx" });
+    } catch (e) {
+      return this.tell(`Could not write config/${rel}: ${String(e)}`);
+    }
+    if (await this.edit((t) => addEdge(t, `config://${rel}`, `${node}.config`))) await this.openFile(fileOf(rel));
+  }
+
   async openNode(node: string) {
     const tree = this.treeOf(node);
     if (tree !== null && tree.startsWith("pkg://")) {  // an installed package's tree: read-only, as text (UX plan §4.4)
@@ -597,8 +644,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (block?.kind === "subgraph") {  // a placed sub-graph opens its file (UX plan §2.4); an installed one is read-only
       const info = this.subgraphInfos.find((s) => s.ref === block.type);
       if (!info?.file) return this.tell(info?.problem ?? `Sub-graph file not found: ${block.type}`);
-      if (info.package === null) return vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(info.file), VIEW_TYPE, this.besideColumn());
-      return vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(info.file)), { preview: true });
+      // an installed one opens read-only (plan 2026-12-07 §1.3 B)
+      return vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(info.file), VIEW_TYPE, this.besideColumn());
     }
     if (block?.kind === "ros" && this.rosMissing(node).length > 0) return this.bindRos(node);  // code changed: bind what is new
     if (block) {
@@ -687,6 +734,13 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const parsed = parseGraph(text, this.manifest, this.layout, this.treeInfos, this.worldNow(), this.robotInfos, this.hardwareInfos,
                               this.subgraphInfos, this.subgraphMode);
     if (parsed.graph) {
+      if (this.viewOnly !== null) parsed.graph.readOnly = this.viewOnly;
+      for (const b of parsed.graph.blocks) {  // an instance's config, as fw check last read it
+        const c = b.subgraph ? this.instanceConfigs.find((x) => x.name === b.id) : undefined;
+        if (b.subgraph && c)
+          b.subgraph.config = { overrides: c.overrides, files: c.files.map((f) => ({ key: f.key, uri: f.uri, defaultPath: f.default_path,
+                                                                                     readOnly: f.read_only, overridden: f.overridden_keys })) };
+      }
       this.markUnmounted(parsed.graph);
       parsed.graph.world.rootHost = this.rootHost;
       this.lastGraph = parsed.graph;
@@ -2112,11 +2166,13 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.checked = outcome.diagnostics;
     const portsChanged = JSON.stringify(outcome.trees) !== JSON.stringify(this.treeInfos) ||
       JSON.stringify(outcome.sim) !== JSON.stringify(this.simInfo) || JSON.stringify(outcome.robots) !== JSON.stringify(this.robotInfos) ||
-      JSON.stringify(outcome.hardware) !== JSON.stringify(this.hardwareInfos);
+      JSON.stringify(outcome.hardware) !== JSON.stringify(this.hardwareInfos) ||
+      JSON.stringify(outcome.subgraphs) !== JSON.stringify(this.instanceConfigs);
     this.treeInfos = outcome.trees;
     this.simInfo = outcome.sim;
     this.robotInfos = outcome.robots;
     this.hardwareInfos = outcome.hardware;
+    this.instanceConfigs = outcome.subgraphs;
     // A behavior block's ports come from its tree file (K10); the world's resources, the ports a binding may name and the
     // robot's hardware from what fw check read
     if (portsChanged) this.reparse();

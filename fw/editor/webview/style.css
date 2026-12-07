@@ -56,6 +56,7 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .port-row { display: flex; justify-content: space-between; gap: 16px; height: 22px; line-height: 22px; }
 .port { position: relative; padding: 0 10px; font-family: var(--vscode-editor-font-family); }
 .port-out { text-align: right; }
+.port.port-config { font-style: italic; color: var(--vscode-charts-red, #e51400); cursor: pointer; }
 .uri { padding: 6px 10px; font-family: var(--vscode-editor-font-family); }
 
 .workspace { flex: 1; min-height: 0; display: flex; }

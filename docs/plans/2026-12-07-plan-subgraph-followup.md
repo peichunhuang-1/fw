@@ -1,6 +1,6 @@
 # 子圖後續：參數與檔案的來源、接腳的編輯、檢查的 target、錄製的管理
 
-> 狀態：2026-12-07 定案（待決事項已決定，見 §6）；第 1 階段已完成（§5）。承接 [UX 與打包計畫](2026-12-03-plan-ux-and-packaging.md) 的子圖（§2）。本計畫處理使用 `orb_slam3_fw` 與 `diffbot_fw` 時發現的四件事：
+> 狀態：2026-12-07 定案（待決事項已決定，見 §6）；第 1、2 階段已完成（§5；第 2 階段與本節的差異見 §1.5）。承接 [UX 與打包計畫](2026-12-03-plan-ux-and-packaging.md) 的子圖（§2）。本計畫處理使用 `orb_slam3_fw` 與 `diffbot_fw` 時發現的四件事：
 >
 > 1. 已安裝套件的子圖，哪些檔案來自套件、哪些來自放置它的專案，使用者看不出來，有一部分根本找不到。同一個子圖的兩個實例也無法用不同的參數。
 > 2. 子圖的接腳在畫布上只能新增，不能合併或改名；改了之後，放置它的圖也不會跟著改。
@@ -156,6 +156,15 @@
   - 打開已安裝的子圖時是唯讀畫布並有說明條；
   - 執行中 Live 與 Run 面板顯示錄製的資料夾。
 
+### 1.5 第 2 階段的實作與上文的差異（2026-12-07）
+
+- `config` 接腳只在最外層的實例上；巢狀實例的 `config` 接腳是錯誤（`subgraph_port`），巢狀子圖的檔案以 `<實例>/<檔>` 寫在最外層實例的覆寫檔裡。
+- Create Config Overrides… 的範本以預設檔的內容逐行加註解列出，不用 `params_template` 的格式：預設檔就是實例讀到的值，且不必為每個檔案找出參數結構；單位與說明要看預設檔本身的註解。
+- `fw params` 只有 `set` 接受 `<實例>:'config://…'`；`diff`、`commit`、`discard` 以覆寫檔本身指定，`diff` 列出的鍵是覆寫檔裡的路徑（`/orb_extractor.yaml/nfeatures`），不是實例的寫法。
+- 唯讀畫布上雙擊 `config://` 節點，以一般的文字分頁開啟套件安裝的預設檔（安裝的資料夾通常不可寫）。
+- diffbot：第 1 階段已刪除與 orb 預設相同的 `config/orb_*.yaml`，沒有要遷移的值，因此不另加覆寫檔；B6.3 說明如何以 `config/slam.yaml` 覆寫。
+- §1.4 的整合項目（乾淨容器安裝 orb 的 `.deb`、以 `config/slam.yaml` 啟動 `diffbot_slam`）本階段未跑；單元、兩個實例、熱更新、`fw params` 與 e2e（Create Config Overrides…、唯讀畫布）已有測試。
+
 ## 2. 子圖接腳的編輯
 
 ### 2.1 現狀
@@ -298,7 +307,7 @@
 | 階段 | 內容 | 涉及 |
 |---|---|---|
 | 1（完成） | §1.3 A：已安裝的子圖讀自己套件的檔案；orb 安裝詞彙檔。這是目前 `diffbot_slam` 啟動會失敗的根因，先做。§6.1：子圖裡寫入的 URI 依實例分開。diffbot 刪除與 orb 預設相同的 `config/orb_*.yaml` | fw `runtime_dir`、`sources`、`graph_file`；orb 的 CMake；diffbot |
-| 2 | §1.3 B：實例的 `config` 接腳與覆寫檔（fw 的解析、合併、檢查、`fw params`；編輯器的接腳、Create Config Overrides…、唯讀畫布）；diffbot 改用覆寫檔 | fw `graph_file`、`config_plugin`、`check`、`params`；editor；diffbot |
+| 2（完成） | §1.3 B：實例的 `config` 接腳與覆寫檔（fw 的解析、合併、檢查、`fw params`；編輯器的接腳、Create Config Overrides…、唯讀畫布）；diffbot 改用覆寫檔 | fw `graph_file`、`config_plugin`、`check`、`params`；editor；diffbot |
 | 3 | §3 第 1 至 3 點 | fw `check`；editor |
 | 4 | §4 與 §1.3 C：`fw rec` 找得到每一份錄製、`mv`；viewer 成為錄製的總管；Live 與 Run 顯示錄製的資料夾 | fw `rec`、`agent`；viewer；editor |
 | 5 | §2.2：Extract 同源合併、`config://` 留在子圖、Merge／Rename、外層圖跟著改 | editor |

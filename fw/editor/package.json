@@ -141,6 +141,11 @@
         "category": "fw"
       },
       {
+        "command": "fw.configOverrides",
+        "title": "Create or Open Config Overrides…",
+        "category": "fw"
+      },
+      {
         "command": "fw.showTypeDoc",
         "title": "Show Type Doc…",
         "category": "fw",
@@ -280,6 +285,10 @@
           "when": "webviewId == 'fw.graph' && webviewSection == 'port' && fw.subgraphTab"
         },
         {
+          "command": "fw.configOverrides",
+          "when": "webviewId == 'fw.graph' && webviewSection == 'configPin'"
+        },
+        {
           "command": "fw.replaceBlock",
           "when": "webviewId == 'fw.graph' && webviewSection == 'block'"
         },
@@ -387,6 +396,10 @@
         },
         {
           "command": "fw.exposePort",
+          "when": "false"
+        },
+        {
+          "command": "fw.configOverrides",
           "when": "false"
         },
         {

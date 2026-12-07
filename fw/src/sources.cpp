@@ -66,9 +66,17 @@ const InputPortDesc* find_input(const BlockDescriptor& d, const std::string& nam
 // the instance's own prefixes (out, state, data) or an installed package's files; empty: the graph's own
 UriScope scope_of(const Uri& u, const GraphSpec::Edge& e) {
     UriScope s;
-    if (uri_prefix_per_instance(u.prefix)) s.instance = e.scope.instance;
+    // config:// is the instance's own when its config pin is connected: the overrides are merged on top (§1.3 B)
+    if (uri_prefix_per_instance(u.prefix) || (u.prefix == "config" && !e.scope.overrides.empty())) s.instance = e.scope.instance;
     s.package_root = e.scope.package_root;
+    if (u.prefix == "config") s.overrides = e.scope.overrides;
     return s;
+}
+
+// JSON Pointer token: ~ and / escaped
+std::string pointer_token(std::string k) {
+    for (std::size_t p = 0; (p = k.find_first_of("~/", p)) != std::string::npos; p += 2) k.replace(p, 1, k[p] == '~' ? "~0" : "~1");
+    return k;
 }
 
 // A plugin instance's name for a URI in a scope: the URI; <instance>:<URI> when it is an instance's own (its
@@ -355,6 +363,22 @@ void expand_sources(GraphSpec& g, LoadReport& report) {
                     if (r.name == robot) b.path = !r.file.empty() ? r.file : g.target == Target::sim ? world_hardware_path(robot) : "";
             }
             b.fragment = u.uri.fragment;
+            if (const UriScope sc = scope_of(u.uri, g.edges[u.edge]); !sc.overrides.empty()) {
+                // The outermost instance's overrides file; the key is this file's, after the nested instances' names
+                Uri ov;
+                parse_uri(sc.overrides, ov);
+                const auto slash = sc.instance.find('/');
+                const std::string nested = slash == std::string::npos ? "" : sc.instance.substr(slash + 1) + "/";
+                std::string inst = sc.instance;
+                for (std::size_t i = inst.find('/'); i != std::string::npos; i = inst.find('/', i)) inst.replace(i, 1, kSubgraphSeparator);
+                b.overrides = ConfigOverrides{inst, "config://" + u.uri.path,
+                                              resolve_uri_path(g.root, g.runtime_root, "config", ov.path, false),
+                                              ov.fragment + "/" + pointer_token(nested + u.uri.path)};
+            } else if (u.uri.prefix == "config" && u.write && !sc.package_root.empty()) {
+                report.warning(at_edge(g.edges[u.edge].from, g.edges[u.edge].to),
+                               what + ": an installed sub-graph's config is read-only; its proposals cannot be committed until "
+                                      "the instance's config pin takes an overrides file (config://<file>.yaml -> <instance>.config)");
+            }
             g.blocks.push_back(std::move(b));
             it = instance.emplace(key, g.blocks.size() - 1).first;
         }

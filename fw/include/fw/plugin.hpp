@@ -83,6 +83,9 @@ public:
     virtual void warn(const std::string& message) = 0;
     // The same context for the plugin's own threads, valid until its ON_CLEANUP returned
     virtual std::shared_ptr<PluginContext> keep() const = 0;
+    // config:// in a sub-graph instance whose config pin is connected: its overrides (plan 2026-12-07 §1.3 B); null
+    // when none
+    virtual const ConfigOverrides* overrides() const { return nullptr; }
 
     // The current value of the PARAMS port (§4.8)
     template <class T>

@@ -380,6 +380,13 @@ struct ReplayBinding {
     std::map<std::string, std::string> topics;
 };
 
+// A sub-graph instance's config overrides (its config pin, plan 2026-12-07 §1.3 B), for one config:// inside it: the
+// overrides file (absolute) and the JSON Pointer of the part that overrides this file; instance: the instance's
+// flattened name (nav__left), file: the inner URI without its fragment (config://orb_tracking.yaml)
+struct ConfigOverrides {
+    std::string instance, file, path, pointer;
+};
+
 struct BlockDescriptor {
     AbiTag abi = kAbiTag;
     std::string name;
@@ -423,6 +430,10 @@ struct BlockDescriptor {
     std::function<std::unique_ptr<PluginInstance>()> create_plugin;
     std::vector<std::string> (*check_source)(const BlockDescriptor&, const std::string& path, const std::string& fragment) =
         nullptr;
+    // The same for a file read with a sub-graph instance's config overrides merged on top (config://, plan 2026-12-07
+    // §1.3 B); null: the plugin takes none
+    std::vector<std::string> (*check_overridden)(const BlockDescriptor&, const std::string& path, const std::string& fragment,
+                                                 const ConfigOverrides& overrides) = nullptr;
 
     // A filesystem plugin that only provides values (no write port): a source that never ends (§4.3). One with write
     // ports ends like an algorithm, once its upstreams ended and its writes are done (§4.8)

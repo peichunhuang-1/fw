@@ -18,6 +18,10 @@ void ParamDecoder::error_at(int line, int column, const std::string& message) {
     std::string path;
     for (const auto& k : path_) path += "/" + k;
     std::string where = file_;
+    if (line >= kParamSecondFileLine) {
+        where = second_file_;
+        line -= kParamSecondFileLine;
+    }
     if (line > 0) where += ":" + std::to_string(line) + ":" + std::to_string(column);
     errors_.push_back(where + ": " + (path.empty() ? "" : path + ": ") + message);
 }

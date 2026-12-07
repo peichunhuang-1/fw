@@ -375,6 +375,73 @@ TEST_CASE(a_file_whose_folder_cannot_be_watched_is_polled) {
     fs::remove_all(dir);
 }
 
+// A sub-graph instance's config overrides (plan 2026-12-07 §1.3 B): its config:// is its own plugin instance, the
+// overrides merged key by key on the file; a change of either file reloads; a mistake in the overrides is told at
+// the overrides file's line; fw params' check takes keys of the overrides file
+TEST_CASE(a_sub_graph_instance_s_config_overrides) {
+    clear();
+    Project p;
+    p.write("config/g.yaml", "k: 1\n");
+    p.write("config/over.yaml", "left:\n  g.yaml:\n    k: 5\n");
+    fw::GraphSpec g;
+    g.root = p.root.string();
+    g.add("left__s", "scaled").add("right__s", "scaled");
+    fw::GraphSpec::Edge e;
+    e.from = "config://g.yaml";
+    e.to = "left__s.gain";
+    e.scope.instance = "left";
+    e.scope.overrides = "config://over.yaml#/left";
+    g.edges.push_back(e);
+    e.to = "right__s.gain";  // no pin: the file's own value
+    e.scope = {};
+    e.scope.instance = "right";
+    g.edges.push_back(e);
+    auto left_sees = [&](fw::Container& c, double want) {
+        return wait_until([&] {
+            c.push("left__s.x", fw::make_msg(1, fw::Time{1}));
+            std::this_thread::sleep_for(10ms);
+            return last_k() == want;
+        });
+    };
+    {
+        fw::Container c(g);
+        CHECK(c.validate().ok());
+        for (const auto& x : c.validate().errors) std::printf("  %s\n", x.c_str());
+        CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+        CHECK(left_sees(c, 5));
+        CHECK(sent(c, "left:config://g.yaml") > 0 && sent(c, "config://g.yaml") > 0);
+        settle();
+        p.write("config/over.yaml", "left:\n  g.yaml:\n    k: 7\n");
+        CHECK(left_sees(c, 7));
+        settle();
+        p.write("config/over.yaml", "left: {}\n");  // nothing overridden: the file's value
+        CHECK(left_sees(c, 1));
+        settle();
+        p.write("config/g.yaml", "k: 3\n");
+        CHECK(left_sees(c, 3));
+        // fw params set left:'config://g.yaml#/k': the key of the overrides file, checked on the merged value
+        const std::string over = p.file("config/over.yaml");
+        auto r = fw::config_check_set(over, "/left/g.yaml/k", "9");
+        CHECK(r.held && r.errors.empty() && r.scope == "/left/g.yaml");
+        for (const auto& x : r.errors) std::printf("  %s\n", x.c_str());
+        r = fw::config_check_set(over, "/left/g.yaml/k", "fast");
+        CHECK(r.held && !r.errors.empty() && r.errors[0].find("over.yaml") != std::string::npos);
+        bool listed = false;
+        for (const auto& o : fw::config_held_overrides())
+            listed = listed || (o.instance == "left" && o.file == "config://g.yaml" && o.path == over && o.pointer == "/left/g.yaml");
+        CHECK(listed);
+        c.deactivate();
+        c.cleanup();
+    }
+    // A wrong type in the overrides: told at the overrides file's line
+    p.write("config/over.yaml", "left:\n  g.yaml:\n    k: fast\n");
+    const auto report = fw::Container(g).validate();
+    bool at_line = false;
+    for (const auto& x : report.errors) at_line = at_line || x.find("over.yaml:3:") != std::string::npos;
+    CHECK(at_line);
+    for (const auto& x : report.errors) std::printf("  %s\n", x.c_str());
+}
+
 int main() {
     fw::register_config_source();
     return fwtest::run_all();

@@ -150,6 +150,7 @@ private:
     std::map<std::string, SubgraphInstance> instances_;     // by flattened name
     std::map<std::string, SubgraphOrigin> origins_;
     std::vector<EdgeSrc> edge_src_;                         // one per gf.spec.edges entry
+    std::map<std::string, EdgeSrc> pin_src_;                // a config pin's connection, by instance
     std::optional<PackageIndex> pkg_index_;
 
     // Positions are of the graph file: inside a sub-graph, its blocks are placed at their outermost instance
@@ -746,6 +747,12 @@ private:
                     error(p, pw + ": a port's name has no '.' or '__'");
                     continue;
                 }
+                if (port == kSubgraphConfigPin) {
+                    error(p, pw + ": 'config' is every instance's own input for its config overrides file (connect "
+                                 "config://<file> -> <instance>.config); name this port otherwise");
+                    code("subgraph_port");
+                    continue;
+                }
                 // One inner port: outputs and calls (from), serves (to), sim (bind); inputs and resources: one or more (to)
                 const std::string key = k == "outputs" || k == "calls" ? "from" : k == "sim" ? "bind" : "to";
                 const bool single = k != "inputs" && k != "resources";
@@ -766,6 +773,80 @@ private:
                 }
                 if (p.IsMap() && !p[key]) error(p, pw + " needs " + key + ": block.port");
             }
+        }
+    }
+
+    // An instance's overrides file (§1.3 B): it exists and reads; its top-level keys are files the instance reads; and
+    // its URI feeds nothing else (it is no parameter structure of its own)
+    void check_overrides(const SubgraphInstance& inst, const GraphSpec& g) {
+        const EdgeSrc& src = pin_src_.at(inst.name);
+        const std::string what = "sub-graph instance '" + inst.name + "' config overrides " + inst.config;
+        for (const auto& e : g.edges)
+            if (e.scope.instance.empty() && (e.from == inst.config || e.from.rfind(inst.config + ":", 0) == 0)) {
+                error_in(src, what + ": a config overrides file feeds only config pins; it is no parameter structure "
+                                     "(it also feeds " + e.to + ")");
+                code("subgraph_config");
+                return;
+            }
+        std::string rel = inst.config.substr(9), frag;
+        if (const auto h = rel.find('#'); h != std::string::npos) frag = rel.substr(h + 1), rel.resize(h);
+        if (g.root.empty()) return;
+        const std::string path = resolve_uri_path(g.root, g.runtime_root, "config", rel, false);
+        ParamNode doc;
+        try {
+            doc = load_param_file(path);
+        } catch (const std::exception& x) {
+            error_in(src, what + ": " + x.what());
+            code("subgraph_config");
+            return;
+        }
+        std::string why;
+        const ParamNode* part = param_pointer(doc, frag, why);
+        if (!part) {
+            error_in(src, what + ": " + path + ": #" + frag + ": " + why);
+            code("subgraph_config");
+            return;
+        }
+        if (part->kind == ParamNode::Kind::null) return;  // nothing overridden yet
+        std::string known;
+        for (const auto& f : inst.config_files) known += (known.empty() ? "" : ", ") + f.key;
+        if (part->kind != ParamNode::Kind::map) {
+            error_in(src, what + ": " + path + ":" + std::to_string(part->line) + ": the overrides are a mapping of the config "
+                                 "files the instance reads (" + (known.empty() ? "it reads none" : known) + ")");
+            code("subgraph_config");
+            return;
+        }
+        for (const auto& k : part->keys)
+            if (std::none_of(inst.config_files.begin(), inst.config_files.end(), [&](const auto& f) { return f.key == k.name; })) {
+                error_in(src, what + ": " + path + ":" + std::to_string(k.line) + ":" + std::to_string(k.column) + ": '" + k.name +
+                                     "' is not a config file that " + inst.subgraph + " reads (" +
+                                     (known.empty() ? "it reads none" : "it reads " + known) + ")");
+                code("subgraph_config");
+            }
+    }
+
+    // config://<file> -> <instance>.config: the instance's overrides file (§1.3 B). Only config://, and only where the
+    // outermost instance is placed: a nested instance's files are keys of the outermost one's (d/drive.yaml)
+    void config_pin(const GraphSpec::Edge& e, const EdgeSrc& src) {
+        const std::string what = "edge '" + e.from + " -> " + e.to + "'";
+        auto& inst = instances_.at(e.to.substr(0, e.to.find('.')));
+        if (inst.instance_path.size() != 1) {
+            error_in(src, what + ": the config pin is connected where the outermost instance is placed; a nested instance's "
+                              "config files are keys of that instance's overrides file (<instance>/<file>.yaml:)");
+            code("subgraph_port");
+        } else if (e.from.rfind("config://", 0) != 0) {
+            error_in(src, what + ": an instance's config pin takes a config overrides file: config://<file>.yaml[#/part]");
+            code("subgraph_port");
+        } else if (e.from.find(':', 9) != std::string::npos) {
+            error_in(src, what + ": a config overrides file has no port (config://<file>.yaml[#/part])");
+            code("subgraph_port");
+        } else if (!inst.config.empty()) {
+            error_in(src, what + ": '" + inst.name + ".config' is connected already (to " + inst.config + "); an instance takes one "
+                              "overrides file");
+            code("subgraph_port");
+        } else {
+            inst.config = e.from;
+            pin_src_[inst.name] = src;
         }
     }
 
@@ -824,6 +905,12 @@ private:
         for (std::size_t i = 0; i < g.edges.size(); ++i) {
             const auto& e = g.edges[i];
             const EdgeSrc src = i < edge_src_.size() ? edge_src_[i] : EdgeSrc{path_, file_, root};
+            if (const auto dot = e.to.find('.'); dot != std::string::npos && e.to.find("://") == std::string::npos &&
+                                                 instances_.count(e.to.substr(0, dot)) &&
+                                                 e.to.substr(dot + 1) == kSubgraphConfigPin) {
+                config_pin(e, src);
+                continue;
+            }
             std::string err;
             const auto from = instance_port(e.from, true, err);
             const auto to = err.empty() ? instance_port(e.to, false, err) : std::vector<std::string>{};
@@ -855,6 +942,31 @@ private:
         }
         g.edges = std::move(out);
         edge_src_.clear();
+        // A config pin's overrides reach every config:// inside its instance, nested ones too (§1.3 B)
+        for (const auto& [n, inst] : instances_) {
+            if (inst.config.empty()) continue;
+            std::string path;
+            for (const auto& p : inst.instance_path) path += (path.empty() ? "" : "/") + p;
+            for (auto& e : g.edges)
+                if (e.scope.instance == path || e.scope.instance.rfind(path + "/", 0) == 0) e.scope.overrides = inst.config;
+        }
+        // The config files each top-level instance reads: the keys its overrides file may have
+        for (auto& [n, inst] : instances_) {
+            if (inst.instance_path.size() != 1) continue;
+            std::map<std::string, SubgraphInstance::ConfigFile> files;
+            for (const auto& e : g.edges)
+                for (const std::string* end : {&e.from, &e.to}) {
+                    if (end->rfind("config://", 0) != 0) continue;
+                    if (e.scope.instance != n && e.scope.instance.rfind(n + "/", 0) != 0) continue;
+                    std::string file = end->substr(9);
+                    file = file.substr(0, file.find_first_of("#:"));
+                    const std::string nested = e.scope.instance.size() > n.size() ? e.scope.instance.substr(n.size() + 1) + "/" : "";
+                    files[nested + file] = {nested + file, file, e.scope.package_root};
+                }
+            inst.config_files.clear();
+            for (auto& [k, f] : files) inst.config_files.push_back(std::move(f));
+            if (!inst.config.empty()) check_overrides(inst, g);
+        }
         // An instance's hardware: onto each inner block that robot://<robot>/hardware reaches through it
         for (const auto& e : g.edges) {
             if (e.from.rfind("robot://", 0) != 0) continue;

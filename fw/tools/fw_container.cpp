@@ -402,6 +402,15 @@ int main(int argc, char** argv) {
         }
         // Seed any referenced config:// files via copy-on-write so hot reload and fw params commit never touch RO install
         for (const auto& e : spec.edges) {
+            if (e.scope.overrides.rfind("config://", 0) == 0) {  // a sub-graph instance's overrides file (§1.3 B)
+                std::string rel = e.scope.overrides.substr(9), seed_err;
+                rel.resize(std::min(rel.size(), rel.find('#')));
+                if (!fw::seed_runtime_file(gf.project_root, spec.runtime_root, "config", rel, seed_err)) {
+                    std::fprintf(stderr, "error: fw_container: %s\n", seed_err.c_str());
+                    rclcpp::shutdown();
+                    return 1;
+                }
+            }
             if (!e.scope.package_root.empty()) continue;  // an installed sub-graph's config is its package's, read-only
             for (const std::string* ep : {&e.from, &e.to}) {
                 if (ep->rfind("config://", 0) != 0) continue;

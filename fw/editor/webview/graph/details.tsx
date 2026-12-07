@@ -326,6 +326,32 @@ function RosNames({ block }: { block: GraphBlock }) {
   );
 }
 
+// A sub-graph instance's config (plan 2026-12-07 §1.3 B): the overrides file on its config pin, or the defaults; each
+// config file it reads, where its defaults are, and the keys the overrides set
+function InstanceConfig({ block }: { block: GraphBlock }) {
+  const c = block.subgraph?.config;
+  if (!c) return null;
+  return (
+    <div id="details-config" className="details-live">
+      <div className="details-name">Config</div>
+      <div className="stat-row">
+        <span className="details-key">overrides</span>{" "}
+        {c.overrides ?? <span className="block-type">none: every file reads its defaults</span>}{" "}
+        <button className="tool details-change" id="config-overrides" onClick={() => host.postMessage({ type: "configPin", node: block.id })}>
+          {c.overrides ? "Open" : "Create…"}</button>
+      </div>
+      {c.files.length === 0 && <div className="block-type">The sub-graph reads no config file.</div>}
+      {c.files.map((f) => (
+        <div className="stat-row" key={f.key} title={`defaults: ${f.defaultPath}${f.readOnly ? " (an installed package's, read-only)" : ""}`}>
+          <span className="details-key">{f.key}</span>{" "}
+          {f.overridden.length > 0 ? `overrides ${f.overridden.join(", ")}` : <span className="block-type">defaults</span>}
+          {f.readOnly && <span className="block-type"> · read-only defaults</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function Details({ block }: { block: GraphBlock }) {
   const list = (label: string, items: string[]) => (items.length > 0 ? <div><span className="details-key">{label}</span> {items.join(", ")}</div> : null);
   return (
@@ -336,6 +362,7 @@ export function Details({ block }: { block: GraphBlock }) {
         {block.reentrant && <span> · reentrant</span>}
       </div>
       {block.kind !== "transport" && <OnErrorChoice block={block} />}
+      {block.kind === "subgraph" && <InstanceConfig block={block} />}
       {(block.ros?.length ?? 0) > 0 && <RosNames block={block} />}
       {block.actuator && <ActuatorDetails block={block} />}
       {block.kind === "device" && <DeviceDetails block={block} />}

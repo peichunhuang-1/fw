@@ -58,10 +58,15 @@ struct ParamNode {
     int line = 0, column = 0;
 };
 
+// Lines at or past this one come from a second file merged in (a sub-graph instance's config overrides, plan
+// 2026-12-07 §1.3 B): line - kParamSecondFileLine in ParamDecoder's second file
+inline constexpr int kParamSecondFileLine = 1 << 29;
+
 // Collects every error of one decode: "<file>:<line>:<col>: <path>: <message>"
 class ParamDecoder {
 public:
-    explicit ParamDecoder(std::string file) : file_(std::move(file)) {}
+    explicit ParamDecoder(std::string file, std::string second_file = {})
+        : file_(std::move(file)), second_file_(std::move(second_file)) {}
     void error(const ParamNode& at, const std::string& message);
     void error_at(int line, int column, const std::string& message);
     // The YAML path of what is being decoded, for the messages ("/intrinsic/fx")
@@ -70,7 +75,7 @@ public:
     const std::vector<std::string>& errors() const { return errors_; }
 
 private:
-    std::string file_;
+    std::string file_, second_file_;
     std::vector<std::string> path_;
     std::vector<std::string> errors_;
 };

@@ -103,7 +103,7 @@ When a file a plugin reads belongs to the package itself (such as `orb_slam3_fw`
 install(FILES orb_vocabulary/ORBvoc.bin DESTINATION share/${PROJECT_NAME}/orb_vocabulary)
 ```
 
-`fw pack` packs what is installed, so these files go into the `.deb` too. When another project places this package's sub-graph, that is the file the sub-graph reads ([Graph file: URIs in a sub-graph](../reference/graph-file.md)). `fw` installs only `config/`, sub-graphs, behavior trees and root graphs by itself.
+`fw pack` packs what is installed, so these files go into the `.deb` too. When another project places this package's sub-graph, that is the file the sub-graph reads ([Graph file: URIs in a sub-graph](../reference/graph-file.md)); the values in its `config/` are changed by the placing project with an overrides file on the instance's `config` pin. `fw` installs only `config/`, sub-graphs, behavior trees and root graphs by itself.
 
 For data larger than memory, where parts must be loaded by location, the framework provides `fw::WorkingSet`; see [Larger than memory: fw::WorkingSet](tiled-map.md#larger-than-memory-fwworkingset).
 

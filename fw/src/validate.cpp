@@ -1154,8 +1154,10 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             if (blk.uri.rfind("robot://", 0) == 0)
                 for (const auto& e : m.edges)
                     if (e.from.block == b) fed.push_back(g.blocks[e.to.block].name + "." + m.desc[e.to.block]->inputs[e.to.port].name);
-            for (auto& e : m.desc[b]->check_source(*m.desc[b], blk.path, blk.fragment))
-                report.error(fed.size() == 1 ? at_port(fed[0]) : at_block(blk.name), std::move(e));
+            auto errors = blk.overrides && m.desc[b]->check_overridden
+                              ? m.desc[b]->check_overridden(*m.desc[b], blk.path, blk.fragment, *blk.overrides)
+                              : m.desc[b]->check_source(*m.desc[b], blk.path, blk.fragment);
+            for (auto& e : errors) report.error(fed.size() == 1 ? at_port(fed[0]) : at_block(blk.name), std::move(e));
         }
         if (!g.boxes.empty() && !g.boxes.count(m.box[b])) {
             report.error(at_block(blk.name), "block '" + blk.name + "' is in box '" + m.box[b] + "', which is not declared" +

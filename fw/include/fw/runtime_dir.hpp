@@ -43,10 +43,9 @@ struct UriScope {
     // An installed sub-graph's package (share/<package>), when it is not the placing project: config:// is read
     // there only; data:// and a plugin's files are read from the runtime directory first, then there
     std::string package_root;
-    bool operator==(const UriScope& o) const { return instance == o.instance && package_root == o.package_root; }
-    bool operator<(const UriScope& o) const {
-        return instance != o.instance ? instance < o.instance : package_root < o.package_root;
-    }
+    // The outermost instance's config pin (plan 2026-12-07 §1.3 B): the overrides URI connected to it
+    // ("config://slam.yaml#/left"); empty: none. A config:// inside is then the instance's own.
+    std::string overrides;
 };
 
 // Whether a URI prefix is an instance's own inside a sub-graph (out, state, data)

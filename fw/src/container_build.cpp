@@ -283,6 +283,7 @@ void Container::Core::build() {
                 b->path = spec->path;
                 b->path_pattern = spec->path;
                 b->fragment = spec->fragment;
+                b->overrides = spec->overrides;
             }
         }
         // An unconnected parameter port takes its DEFAULTs (§4.8; check() made sure every field has one)

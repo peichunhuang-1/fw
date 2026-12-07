@@ -47,6 +47,8 @@ export abstract class CanvasSession<ToPage> {
   // group's folded node shows (§4.3 groups). layoutText is what the file holds as far as we know, to tell our writes
   // from someone else's.
   protected layoutFile: string;
+  // Why this file is not changed from the canvas (an installed package's); null: it is
+  protected viewOnly: string | null = null;
   protected layout: Positions;
   protected routes: Routes;
   protected exposed: Exposed = {};
@@ -146,6 +148,10 @@ export abstract class CanvasSession<ToPage> {
 
   // The canvas asks; the document is what changes, and everything else follows from that as with any other edit
   protected async edit(change: (text: string) => EditResult): Promise<boolean> {
+    if (this.viewOnly !== null) {  // an installed package's file (plan 2026-12-07 §1.3 B): shown, not changed
+      this.post({ type: "editResult", error: this.viewOnly });
+      return false;
+    }
     const before = this.doc.getText();
     const changed = change(this.viewText());
     const result = "error" in changed ? changed : this.toFile(changed.text);
@@ -215,6 +221,7 @@ export abstract class CanvasSession<ToPage> {
   }
 
   protected keepLayout() {
+    if (this.viewOnly !== null) return;  // where the nodes are stays in this view: the package's folder is not ours
     const text = writeLayoutText(this.layout, this.routes, this.exposed);
     if (text === this.layoutText) return;
     this.layoutText = text;

@@ -375,6 +375,70 @@ suite("graph editor", () => {
     assert.equal(errorsOf(uri).length, 0);
   });
 
+  // plan 2026-12-07 §1.3 B: an installed package's sub-graph is shown, never changed; its parameters change through
+  // the instance's config overrides file
+  test("an installed sub-graph opens on the canvas read-only: a drop is refused and nothing is written", async () => {
+    const share = path.join(extraPrefix, "share", `ro_pkg${++counter}`);
+    fs.mkdirSync(path.join(share, "subgraphs"), { recursive: true });
+    fs.writeFileSync(path.join(share, "fw_manifest.json"), "{}");
+    const SUB = "version: 1\nblocks:\n  a: { algorithm: fw/Not }\nedges: []\n";
+    const uri = vscode.Uri.file(path.join(share, "subgraphs", "x.subgraph.yaml"));
+    fs.writeFileSync(uri.fsPath, SUB);
+    try {
+      await vscode.commands.executeCommand("vscode.openWith", uri, "fw.graph");
+      const api = await editorApi();
+      const session = (await until("the session", () => api.session(uri)))!;
+      await until("the read-only banner", () => count(session, "#read-only"), (n) => n === 1);
+      await paletteReady(session);
+      await until("its box", () => count(session, frame("subgraph")), (n) => n === 1);
+      await session.probe({ action: "paletteDropOn", item: '.palette-item[data-item="ticker"]', on: frame("subgraph") });
+      await new Promise((r) => setTimeout(r, 500));
+      assert.equal((await vscode.workspace.openTextDocument(uri)).getText(), SUB, "the text is as it was");
+      assert.equal(fs.readFileSync(uri.fsPath, "utf8"), SUB);
+      assert.ok(!fs.existsSync(layoutOf(uri)), "no layout file in the package's folder");
+    } finally {
+      await closeAll();
+      fs.rmSync(share, { recursive: true, force: true });
+    }
+  });
+
+  test("Create Config Overrides on a sub-graph instance's config pin writes a template of what it reads, and connects it", async () => {
+    const sub = `c${++counter}.subgraph.yaml`;
+    const dir = path.join(root, "graphs", "subgraphs");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, sub), "version: 1\nblocks:\n  cam: { driver: stereo_camera }\nedges:\n  - config://cam.yaml -> cam.params\n");
+    const cam = path.join(root, "config", "cam.yaml");
+    fs.mkdirSync(path.dirname(cam), { recursive: true });
+    fs.writeFileSync(cam, "fps: 30\n");
+    const name = `rig${counter}`;
+    const overrides = path.join(root, "config", `${name}.yaml`);
+    try {
+      const { uri, session } = await open(HEAD + `      ${name}: { subgraph: subgraphs/${sub} }\n`);
+      await until("the config pin", () => count(session, ".port-config"), (n) => n === 1);
+      const told: string[] = [];
+      const opened: string[] = [];
+      session.tell = (m) => void told.push(m);
+      session.openFile = async (file) => { opened.push(file); };
+      // fw check says which files it reads; until it has, it is asked again
+      await until("the overrides file", async () => {
+        if (!fs.existsSync(overrides)) await session.configOverrides(name);
+        return fs.existsSync(overrides);
+      });
+      const text = fs.readFileSync(overrides, "utf8");
+      assert.match(text, /^# cam\.yaml:   # defaults: /m, "each file it reads, commented out");
+      assert.match(text, /^#   fps: 30$/m, "with its defaults");
+      await editedTo(uri, (t) => t.includes(`  - config://${name}.yaml -> ${name}.config\n`));
+      await until("it opens", () => opened.length, (n) => n === 1);
+      assert.equal(opened[0], overrides);
+      // connected now: the pin opens what is there
+      await session.configOverrides(name);
+      await until("it opens again", () => opened.length, (n) => n === 2);
+      assert.equal(opened[1], overrides);
+    } finally {
+      for (const f of [cam, overrides, path.join(dir, sub)]) fs.rmSync(f, { force: true });
+    }
+  });
+
   test("a drop goes in the box it lands in; outside of them it asks for a new box", async () => {
     const TWO = "version: 1\nros_distro: humble\nboxes:\n  one:\n    blocks: {}\n  two:\n    blocks:\n      a: { algorithm: fw/Not }\n";
     const { uri, session } = await open(TWO);

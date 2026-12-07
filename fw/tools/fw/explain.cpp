@@ -107,6 +107,15 @@ const std::vector<Explanation>& explanations() {
          {"a misspelled port", "an output used as a target", "a block's port connected to a resources: port"},
          "edges: [ mission.cmd -> left.target, left.speeds -> telemetry.left ]   (ports as the sub-graph's ports: lists "
          "them; fw check --json lists each instance's ports under subgraphs)"},
+        {"subgraph_config", "error", "an instance's config overrides file that cannot be used",
+         "Every top-level sub-graph instance has a config pin: config://<file>.yaml[#/part] -> <instance>.config. The "
+         "file's top-level keys are the config files the sub-graph reads, written as in the sub-graph (orb_tracking.yaml; "
+         "d/drive.yaml for nested instance d's), and their values override those files' defaults key by key. The "
+         "overrides file is no parameter structure, so it feeds config pins only.",
+         {"a misspelled file key (orb_traking.yaml:)", "an overrides file that does not exist or does not parse",
+          "config://slam.yaml connected to the config pin and to a block's params port"},
+         "Keep the keys fw check --json lists under subgraphs[].config.files; the editor's Create Config Overrides... "
+         "writes them all, commented out."},
         {"subgraph_group", "error", "a group that names a sub-graph instance",
          "An instance is not a block: its blocks run in the groups its sub-graph declares.",
          {"groups: { loop: { blocks: [left_ctrl] } } in the parent graph"},

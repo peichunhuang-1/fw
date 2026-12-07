@@ -6,6 +6,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -83,6 +84,7 @@ Parsed parse_file(const std::string& path) {
 struct Held {
     std::string path, fragment, root;
     const ParamsSchema* schema = nullptr;
+    std::optional<ConfigOverrides> overrides;  // a sub-graph instance's config pin (plan 2026-12-07 §1.3 B)
 };
 std::mutex held_mu;
 std::mutex proposer_mu;
@@ -104,9 +106,67 @@ std::shared_ptr<const ParamNode> effective(const std::string& path, const Parsed
     return doc;
 }
 
+// The overrides' lines, marked as the second file's (ParamDecoder: kParamSecondFileLine)
+void mark_second(ParamNode& n) {
+    if (n.line > 0) n.line += kParamSecondFileLine;
+    for (auto& k : n.keys)
+        if (k.line > 0) k.line += kParamSecondFileLine;
+    for (auto& i : n.items) mark_second(i);
+}
+
+// over merged onto base (plan 2026-12-07 §1.3 B): maps key by key, anything else replaced whole
+void merge_into(ParamNode& base, const ParamNode& over) {
+    if (base.kind != ParamNode::Kind::map || over.kind != ParamNode::Kind::map) {
+        base = over;
+        return;
+    }
+    for (std::size_t i = 0; i < over.keys.size() && i < over.items.size(); ++i) {
+        bool found = false;
+        for (std::size_t j = 0; j < base.keys.size() && j < base.items.size(); ++j)
+            if (base.keys[j].name == over.keys[i].name) {
+                merge_into(base.items[j], over.items[i]);
+                found = true;
+                break;
+            }
+        if (!found) {
+            base.keys.push_back(over.keys[i]);
+            base.items.push_back(over.items[i]);
+        }
+    }
+}
+
+// The document a config:// reads (held_mu held): the file with its pending overlay, and the instance's overrides
+// (with their own overlay) merged on top. ov_doc: the overrides file to use instead of the file's own content (a
+// trial value); null when there is none or it is read here.
+std::shared_ptr<const ParamNode> document(const std::string& path, const Parsed& p, const ConfigOverrides* ov,
+                                          std::vector<std::string>& errors, const ParamNode* ov_doc = nullptr) {
+    std::shared_ptr<const ParamNode> doc = effective(path, p);
+    if (!ov || !doc) return doc;
+    std::shared_ptr<const ParamNode> odoc;
+    if (ov_doc) {
+        odoc = std::shared_ptr<const ParamNode>(std::shared_ptr<const ParamNode>{}, ov_doc);
+    } else {
+        const Parsed q = parse_file(ov->path);
+        if (!q.root) {
+            errors.push_back(q.error + " (the config overrides of sub-graph instance '" + ov->instance + "')");
+            return nullptr;
+        }
+        odoc = effective(ov->path, q);
+    }
+    std::string why;
+    const ParamNode* part = param_pointer(*odoc, ov->pointer, why);
+    if (!part) return doc;  // nothing overridden in this file
+    ParamNode over = *part;
+    mark_second(over);
+    auto merged = std::make_shared<ParamNode>(*doc);
+    merge_into(*merged, over);
+    return merged;
+}
+
 // Every problem of one file for one structure; the value when there is none. canonical: the fragment's content.
 std::shared_ptr<void> read(const ParamsSchema& schema, const std::string& path, const std::string& fragment,
-                           std::vector<std::string>& errors, std::string* canonical = nullptr) {
+                           std::vector<std::string>& errors, std::string* canonical = nullptr,
+                           const ConfigOverrides* ov = nullptr) {
     const Parsed p = parse_file(path);
     if (!p.root) {
         errors.push_back(p.error);
@@ -115,8 +175,9 @@ std::shared_ptr<void> read(const ParamsSchema& schema, const std::string& path, 
     std::shared_ptr<const ParamNode> doc;
     {
         std::lock_guard<std::mutex> lk(held_mu);
-        doc = effective(path, p);
+        doc = document(path, p, ov, errors);
     }
+    if (!doc) return nullptr;
     std::string why;
     const ParamNode* n = param_pointer(*doc, fragment, why);
     if (!n) {
@@ -124,7 +185,7 @@ std::shared_ptr<void> read(const ParamsSchema& schema, const std::string& path, 
         return nullptr;
     }
     if (canonical) *canonical = param_canonical(*n);
-    ParamDecoder dec(path);
+    ParamDecoder dec(path, ov ? ov->path : std::string());
     auto v = schema.decode(*n, dec);
     errors = dec.errors();
     return v;
@@ -144,10 +205,11 @@ public:
     void call(HandlerKind kind, PluginContext& ctx) override {
         if (kind != HandlerKind::configure) return;
         std::vector<std::string> errors;
-        auto v = read(*ctx.descriptor().outputs[0].params, ctx.path(), ctx.fragment(), errors, &sent_);
+        auto v = read(*ctx.descriptor().outputs[0].params, ctx.path(), ctx.fragment(), errors, &sent_, ctx.overrides());
         if (!v) throw std::runtime_error(internal::joined(errors, "; "));
         ctx.emit_payload(0, std::move(v));
-        me_ = Held{ctx.path(), ctx.fragment(), ctx.root(), ctx.descriptor().outputs[0].params};
+        me_ = Held{ctx.path(), ctx.fragment(), ctx.root(), ctx.descriptor().outputs[0].params, {}};
+        if (ctx.overrides()) me_.overrides = *ctx.overrides();
         {
             std::lock_guard<std::mutex> lk(held_mu);
             if (std::find(held.begin(), held.end(), &me_) == held.end()) held.push_back(&me_);
@@ -159,7 +221,7 @@ public:
     void file_changed(PluginContext& ctx) override {
         std::vector<std::string> errors;
         std::string text;
-        auto v = read(*ctx.descriptor().outputs[0].params, ctx.path(), ctx.fragment(), errors, &text);
+        auto v = read(*ctx.descriptor().outputs[0].params, ctx.path(), ctx.fragment(), errors, &text, ctx.overrides());
         if (!v) {
             ctx.report(Health::degraded, internal::joined(errors, "; ") + "; keeping the last value");
             return;
@@ -174,11 +236,14 @@ private:
     // A restart reads the YAML only (§4.8): say that changes are waiting for review
     void notice_pending(PluginContext& ctx) {
         const std::string config = ctx.root() + "/config/";
-        if (ctx.path().rfind(config, 0) != 0) return;
+        const ConfigOverrides* ov = ctx.overrides();
+        const std::string& file = ov ? ov->path : ctx.path();  // with overrides, changes are made in that file
+        const std::string scope = ov ? ov->pointer + ctx.fragment() : ctx.fragment();
+        if (file.rfind(config, 0) != 0) return;
         try {
             std::size_t n = 0;
-            for (const auto& e : read_pending(ctx.root(), ctx.path().substr(config.size())))
-                n += under(e.key, ctx.fragment()) ? 1 : 0;
+            for (const auto& e : read_pending(ctx.root(), file.substr(config.size())))
+                n += under(e.key, scope) ? 1 : 0;
             if (n)
                 ctx.warn(std::to_string(n) + " pending change(s) of this file are not applied (a start reads the YAML "
                          "file only); review them with fw params diff");
@@ -199,7 +264,7 @@ public:
         std::string text;
         try {
             text = schema.text(inv.inputs[0]->data.get());
-            entries = proposal(schema, ctx.path(), ctx.fragment(), parse_param_yaml(text, "the proposal"));
+            entries = proposal(schema, ctx.path(), ctx.fragment(), parse_param_yaml(text, "the proposal"), ctx.overrides());
         } catch (const std::exception& e) {
             ctx.report(Health::degraded, std::string("a proposal could not be read: ") + e.what());
             return;
@@ -210,7 +275,8 @@ public:
             std::lock_guard<std::mutex> lk(proposer_mu);
             p = proposer;
         }
-        const std::string why = p ? p(ctx.root(), ctx.path(), entries) : "there is no fw_agent (run the box with fw_container)";
+        const std::string& file = ctx.overrides() ? ctx.overrides()->path : ctx.path();  // proposed into the overrides
+        const std::string why = p ? p(ctx.root(), file, entries) : "there is no fw_agent (run the box with fw_container)";
         if (!why.empty()) {
             std::string all;
             for (const auto& e : entries) all += (all.empty() ? "" : ", ") + e.key + ": " + e.value;
@@ -221,14 +287,19 @@ public:
 
 private:
     // The fields whose proposed value differs from the effective one, with what fw_agent needs to keep them
+    // With a sub-graph instance's overrides, the keys are the overrides file's: <pointer><fragment>/<field>
     static std::vector<ProposalEntry> proposal(const ParamsSchema& schema, const std::string& path,
-                                               const std::string& fragment, const ParamNode& proposed) {
+                                               const std::string& fragment, const ParamNode& proposed,
+                                               const ConfigOverrides* ov) {
         const Parsed p = parse_file(path);
+        const Parsed file_p = ov ? parse_file(ov->path) : p;  // where the change is written
         std::shared_ptr<const ParamNode> doc;
         {
             std::lock_guard<std::mutex> lk(held_mu);
-            doc = p.root ? effective(path, p) : nullptr;
+            std::vector<std::string> ignored;
+            doc = p.root ? document(path, p, ov, ignored) : nullptr;
         }
+        const std::string prefix = ov ? ov->pointer : std::string();
         std::vector<ProposalEntry> out;
         for (const auto& f : schema.fields) {
             const ParamNode* v = nullptr;
@@ -236,17 +307,18 @@ private:
                 if (proposed.keys[i].name == f.key) v = &proposed.items[i];
             if (!v) continue;
             ProposalEntry e;
-            e.key = fragment + "/" + f.key;
+            const std::string in_doc = fragment + "/" + f.key;
+            e.key = prefix + in_doc;
             e.value = param_flow(*v);
             std::string why;
-            const ParamNode* now = doc ? param_pointer(*doc, e.key, why) : nullptr;
+            const ParamNode* now = doc ? param_pointer(*doc, in_doc, why) : nullptr;
             if (now && param_flow(*now) == e.value) continue;
-            if (p.root)
-                if (const ParamNode* in_file = param_pointer(*p.root, e.key, why)) {
+            if (file_p.root)
+                if (const ParamNode* in_file = param_pointer(*file_p.root, e.key, why)) {
                     e.base = param_flow(*in_file);
                     e.has_base = true;
                 }
-            e.scope = fragment;
+            e.scope = prefix + fragment;
             e.group = f.group;
             for (const auto& g : schema.groups)
                 if (g.name == f.group) {
@@ -265,6 +337,13 @@ BlockDescriptor make_propose(TypeId type, const OutputPortDesc* source, std::str
 std::vector<std::string> check(const BlockDescriptor& d, const std::string& path, const std::string& fragment) {
     std::vector<std::string> errors;
     read(*d.outputs[0].params, path, fragment, errors);
+    return errors;
+}
+
+std::vector<std::string> check_overridden(const BlockDescriptor& d, const std::string& path, const std::string& fragment,
+                                          const ConfigOverrides& ov) {
+    std::vector<std::string> errors;
+    read(*d.outputs[0].params, path, fragment, errors, nullptr, &ov);
     return errors;
 }
 
@@ -289,6 +368,7 @@ BlockDescriptor make(const InputPortDesc& target, std::string& error) {
     d.create_plugin = [] { return std::unique_ptr<PluginInstance>(new ConfigSource); };
     d.watches_file = true;  // hot reload (§4.8)
     d.check_source = &check;
+    d.check_overridden = &check_overridden;
     return d;
 }
 
@@ -314,10 +394,14 @@ ConfigSetCheck config_check_set(const std::string& path, const std::string& key,
     }
     std::shared_ptr<const ParamNode> doc = p.root ? effective(path, p) : nullptr;
     for (const Held* h : held) {
-        if (h->path != path || !under(key, h->fragment)) continue;
+        // path is the file read, or the overrides file of a sub-graph instance (its keys: <pointer><fragment>/...)
+        // (a change of the file itself reaches an instance with overrides too: what they leave out is the file's)
+        const bool via_overrides = h->overrides && h->overrides->path == path;
+        const std::string scope = via_overrides ? h->overrides->pointer + h->fragment : h->fragment;
+        if ((!via_overrides && h->path != path) || !under(key, scope)) continue;
         r.held = true;
-        r.scope = h->fragment;
-        const std::string rel = key.substr(h->fragment.size());  // "/kp" or "/lens/k1"
+        r.scope = scope;
+        const std::string rel = key.substr(scope.size());  // "/kp" or "/lens/k1"
         const std::string field = rel.size() > 1 ? rel.substr(1, rel.find('/', 1) == std::string::npos ? std::string::npos : rel.find('/', 1) - 1) : "";
         if (field.empty()) {
             r.errors.push_back(key + " is the whole structure; set its keys one by one");
@@ -340,9 +424,31 @@ ConfigSetCheck config_check_set(const std::string& path, const std::string& key,
             r.errors.push_back(key + ": " + e.what());
             continue;
         }
+        std::shared_ptr<const ParamNode> read_doc(std::shared_ptr<const ParamNode>{}, &trial);
+        if (via_overrides) {  // the trial overrides merged onto the file the instance reads
+            const Parsed f = parse_file(h->path);
+            if (!f.root) {
+                r.errors.push_back(f.error);
+                continue;
+            }
+            read_doc = document(h->path, f, &*h->overrides, r.errors, &trial);
+            if (!read_doc) continue;
+        } else if (h->overrides) {  // the trial file with the instance's overrides on top
+            const Parsed q = parse_file(h->overrides->path);
+            if (q.root) {
+                std::string why;
+                if (const ParamNode* part = param_pointer(*effective(h->overrides->path, q), h->overrides->pointer, why)) {
+                    ParamNode over = *part;
+                    mark_second(over);
+                    auto merged = std::make_shared<ParamNode>(trial);
+                    merge_into(*merged, over);
+                    read_doc = merged;
+                }
+            }
+        }
         std::string why;
-        const ParamNode* n = param_pointer(trial, h->fragment, why);
-        ParamDecoder dec(path);
+        const ParamNode* n = param_pointer(*read_doc, h->fragment, why);
+        ParamDecoder dec(h->path, h->overrides ? h->overrides->path : std::string());
         if (n) h->schema->decode(*n, dec);
         for (const auto& e : dec.errors()) r.errors.push_back(e);
     }
@@ -373,8 +479,23 @@ std::vector<std::pair<std::string, std::string>> config_overlay(const std::strin
 std::vector<std::pair<std::string, std::string>> config_held_files() {
     std::lock_guard<std::mutex> lk(held_mu);
     std::vector<std::pair<std::string, std::string>> out;
+    auto add = [&](const std::string& path, const std::string& root) {
+        if (std::find(out.begin(), out.end(), std::make_pair(path, root)) == out.end()) out.emplace_back(path, root);
+    };
+    for (const Held* h : held) {
+        add(h->path, h->root);
+        if (h->overrides) add(h->overrides->path, h->root);  // its changes are made there
+    }
+    return out;
+}
+
+std::vector<ConfigOverrides> config_held_overrides() {
+    std::lock_guard<std::mutex> lk(held_mu);
+    std::vector<ConfigOverrides> out;
     for (const Held* h : held)
-        if (std::find(out.begin(), out.end(), std::make_pair(h->path, h->root)) == out.end()) out.emplace_back(h->path, h->root);
+        if (h->overrides &&
+            std::none_of(out.begin(), out.end(), [&](const ConfigOverrides& o) { return o.instance == h->overrides->instance && o.file == h->overrides->file; }))
+            out.push_back(*h->overrides);
     return out;
 }
 

@@ -143,6 +143,18 @@ discarded: config/ekf.yaml /r_gps (2.5)
 
 URI 要以單引號包住，因為 `#` 在 shell 中有特殊意義。寫回檔案時保留原有的註解；寫回前的舊檔存於 `.fw/history/`，尚未確認的修改存於 `.fw/pending/`。重新啟動時只讀取 YAML 檔，暫存的修改不會自動套用。
 
+子圖實例讀取的 config 檔，若實例的 config 接腳連接了覆寫檔（[圖檔](../reference/graph-file.md)），以 `<實例>:` 加在 URI 前指定實例；修改暫存於該實例的覆寫檔，`fw params commit` 寫回覆寫檔，而不是子圖讀取的預設檔：
+
+```text
+$ fw params set slam:'config://orb_extractor.yaml#/nfeatures' 1000
+slam:config://orb_extractor.yaml#/nfeatures = 1000: applied, pending (group '(default)'); fw params commit writes it to the instance's overrides file
+$ fw params diff
+config/slam.yaml group '(default)'
+  /orb_extractor.yaml/nfeatures: (not in the file) -> 1000
+```
+
+`fw params diff`、`commit` 與 `discard` 以覆寫檔本身指定（`config://slam.yaml`），不接受 `<實例>:` 的寫法。實例未連接覆寫檔時，`fw params set` 會指出應先連接一個覆寫檔。
+
 ## 分組與持久化
 
 `GROUP` 把欄位分組，一組是寫回檔案的最小單位，必須一起寫回或一起放棄。例如外參的旋轉與平移應放在同一組，以免只存了一半：

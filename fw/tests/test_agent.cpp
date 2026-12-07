@@ -206,6 +206,50 @@ TEST_CASE(set_diff_commit_discard_through_the_agent) {
     c.shutdown();
 }
 
+// fw params set <instance>:'config://<file>#/key' (plan 2026-12-07 §1.3 B): the change goes to the instance's
+// overrides file, under the key of that file; the file itself is not touched
+TEST_CASE(an_instance_s_parameters_through_its_overrides) {
+    std::ofstream(project / "config" / "ig.yaml") << "k: 1\n";
+    std::ofstream(project / "config" / "slam.yaml") << "# overrides of left\n";
+    fw::GraphSpec g;
+    g.root = project.string();
+    g.add("left__s", "scaled");
+    fw::GraphSpec::Edge e;
+    e.from = "config://ig.yaml";
+    e.to = "left__s.gain";
+    e.scope.instance = "left";
+    e.scope.overrides = "config://slam.yaml";
+    g.edges.push_back(e);
+    fw::Container c(g);
+    CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
+    fw::AgentLink link("box", [&](const std::string& path) { c.reload_file(path); });
+    auto left_sees = [&](double k) {
+        return wait_until([&] {
+            c.push("left__s.x", fw::make_msg(1, fw::Time{1}));
+            std::this_thread::sleep_for(10ms);
+            return k_now() == k;
+        });
+    };
+    CHECK(left_sees(1));
+    Out o;
+    CHECK(wait_until([&] { return (o = params("set left:'config://ig.yaml#/k' 6")).code == 0; }));
+    CHECK(has(o.text, "left:config://ig.yaml#/k = 6: applied, pending (group '(default)'); fw params commit writes it to the "
+                      "instance's overrides file"));
+    CHECK(left_sees(6));
+    o = params("set left:'config://ig.yaml#/k' fast");
+    CHECK(o.code == 1 && has(o.text, "slam.yaml"));
+    o = params("set right:'config://ig.yaml#/k' 2");
+    CHECK(o.code == 1 && has(o.text, "no running box has sub-graph instance 'right' reading config://ig.yaml"));
+    o = params("diff");
+    CHECK(o.code == 0 && has(o.text, "/ig.yaml/k: (not in the file) -> 6"));
+    o = params("commit");
+    CHECK(o.code == 0 && has(o.text, "written: config/slam.yaml /ig.yaml/k = 6"));
+    CHECK(read(project / "config" / "slam.yaml") == "# overrides of left\nig.yaml:\n  k: 6\n");
+    CHECK(read(project / "config" / "ig.yaml") == "k: 1\n");
+    CHECK(left_sees(6));
+    c.shutdown();
+}
+
 TEST_CASE(algorithm_proposals) {
     std::ofstream(project / "config" / "cal.yaml") << "ext: 1\nbias: 0\n";
     auto graph = [] {

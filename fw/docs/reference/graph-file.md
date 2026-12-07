@@ -103,8 +103,20 @@ left_ctrl:
 **子圖裡的 URI**。子圖裡連線寫的 URI 依實例與子圖的來源解析：
 
 - `out://`、`state://`、`data://` 是實例自己的：實例 `i` 的 `out://traj.mcap` 寫到 `out/i/traj.mcap`（巢狀時為 `out/i/j/traj.mcap`），`state://`、`data://` 同理，因此同一個子圖放兩個實例時不會寫到同一個檔案。讀取的 `data://` 先找實例自己的檔案，再找共用的 `data/<路徑>`；子圖私有資源的 `store:` 與 `plugin:`（`data://`）在第一次使用時由共用的檔案複製一份到實例的路徑。
-- 以 `pkg://P/…` 放置、且 P 不是放置它的專案本身的子圖（已安裝的子圖）讀自己套件的檔案：`config://` 只讀 P 安裝的 `share/P/config/`（唯讀的預設，放置它的專案中同名的檔案不會被讀到）；其他前綴（例如 plugin 讀的 `orb_vocabulary://`）先找放置它的圖的執行期資料夾，再找 `share/P/`；寫入一律在放置它的圖的執行期資料夾。
+- 以 `pkg://P/…` 放置、且 P 不是放置它的專案本身的子圖（已安裝的子圖）讀自己套件的檔案：`config://` 只讀 P 安裝的 `share/P/config/`（唯讀的預設，放置它的專案中同名的檔案不會被讀到；要改其中的值，見下方的 config 接腳）；其他前綴（例如 plugin 讀的 `orb_vocabulary://`）先找放置它的圖的執行期資料夾，再找 `share/P/`；寫入一律在放置它的圖的執行期資料夾。
 - 這些 URI 各自是一個 plugin 實例，名稱為 `<實例>:<URI>`（例如 `slam:out://traj.mcap`，巢狀時實例以 `__` 相連），已安裝的子圖中不屬於實例的檔案為 `<套件>:<URI>`（例如 `orb_slam3_fw:orb_vocabulary://ORBvoc.bin`，同一個套件的實例共用）；統計、健康狀態與診斷都用這個名稱。專案內子圖的 `config://` 與其他檔案仍與母圖共用同一個 plugin 實例。
+
+**實例的 config 接腳**。每個最外層的子圖實例都有一個內建的接腳 `config`（因此子圖的 `ports` 不可宣告名為 `config` 的接腳），接受一個 config 覆寫檔：`config://<檔案>[#/<路徑>] -> <實例>.config`。覆寫檔位於放置它的專案的 `config/`，與其他 `config://` 一樣在執行期資料夾中讀寫。它的最外層鍵是子圖讀取的 config 檔，寫法與子圖中相同（`cam.yaml`；巢狀實例 `d` 讀的 `drive.yaml` 寫作 `d/drive.yaml`），每個鍵下只寫與預設不同的值：
+
+```yaml
+# config/slam.yaml：連線 config://slam.yaml -> slam.config
+orb_extractor.yaml:
+  nfeatures: 1000     # 只改這個值；其餘沿用預設
+```
+
+覆寫依序合併於預設之上：mapping 逐鍵合併，list 與純量整個取代，未寫的鍵保留預設。預設是子圖讀到的檔案：已安裝的子圖為 `share/P/config/`，專案內的子圖為專案的 `config/`。以 `#/<路徑>` 指定檔案中的一部分，即可讓多個實例共用一個覆寫檔（例如 `config://robots.yaml#/left -> left.config`）。連接了覆寫檔的實例，其讀取的每個 config 檔都是實例自己的 plugin 實例 `<實例>:config://<檔案>`，各實例看到的值互不相同；執行中修改覆寫檔與修改 config 檔一樣會重新載入，`fw params set <實例>:'config://<檔案>#/<鍵>' <值>` 的修改寫入覆寫檔（見 [參數](../concepts/params.md#執行中調整參數)）。
+
+下列情況為錯誤，參數的錯誤附有覆寫檔中的行號：巢狀實例的 `config` 接腳、來源不是 `config://`、同一個實例連接兩次、或連接已宣告的接腳（錯誤碼 `subgraph_port`）；同一個 URI 也連到其他地方、檔案不存在或缺少指定的路徑、覆寫不是 mapping、或最外層鍵不是子圖讀取的檔案（錯誤碼 `subgraph_config`）。未連接覆寫檔時，已安裝子圖的 config 為唯讀：其中的 block 提出的參數修改無法提交，`fw check` 會提出警告。`fw check --json` 的 `subgraphs[].config` 列出覆寫檔與實例讀取的每個 config 檔（見 [指令](commands.md)）。
 
 `on_error` 指定 block 進入 **error** 狀態時的處置。處理函式拋出例外只算 degraded；下列情況才是 error：呼叫 `ctx.report(fw::Health::error, ...)`、driver 未呼叫 `ctx.eos()` 即返回或拋出例外、`ON_DEACTIVATE` 或 `ON_CLEANUP` 拋出例外。
 

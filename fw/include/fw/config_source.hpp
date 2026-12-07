@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+#include "fw/descriptor.hpp"
+
 namespace fw {
 
 // What a config:// instance of this process says to setting `key` (file-level JSON Pointer) of `path` (absolute)
@@ -31,6 +33,10 @@ std::vector<std::pair<std::string, std::string>> config_overlay(const std::strin
 
 // The files the config:// instances of this process read (absolute), and their project roots
 std::vector<std::pair<std::string, std::string>> config_held_files();
+
+// The config overrides of the sub-graph instances this process reads (plan 2026-12-07 §1.3 B): fw params names a
+// parameter by instance and inner URI, and fw_agent finds its key in the overrides file here
+std::vector<ConfigOverrides> config_held_overrides();
 
 // An algorithm's proposal (§4.8): the keys whose value differs from the effective one
 struct ProposalEntry {

@@ -81,7 +81,20 @@ struct SubgraphInstance {
     // robot's hardware entry per FW_HARDWARE field of the inner blocks robot://<robot>/hardware reaches through it
     std::map<std::string, std::string> sim_bindings;
     std::map<std::string, std::string> hardware;
+    // Its built-in config pin (plan 2026-12-07 §1.3 B; a top-level instance only): the overrides URI connected to it
+    // ("config://slam.yaml#/left"), empty when not connected; and the config files it reads, as the keys of that
+    // file ("orb_tracking.yaml", "d/drive.yaml" for a nested instance's)
+    std::string config;
+    struct ConfigFile {
+        std::string key;           // in the overrides file: orb_tracking.yaml, d/drive.yaml
+        std::string file;          // under config/: orb_tracking.yaml, drive.yaml
+        std::string package_root;  // an installed sub-graph's share/<package>, where its default is; empty: the project's
+    };
+    std::vector<ConfigFile> config_files;
 };
+
+// An instance's built-in input: its config overrides file
+inline constexpr const char* kSubgraphConfigPin = "config";
 
 // Empty when ref names a sub-graph file the right way: pkg://<package>/<rel>.subgraph.yaml, or a path relative to
 // the project's graphs/ folder (or to the sub-graph that places it), ending in .subgraph.yaml, without .. or a

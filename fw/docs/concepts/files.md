@@ -103,7 +103,7 @@ plugin 讀的檔案若屬於套件本身（例如 `orb_slam3_fw` 的詞彙檔 `o
 install(FILES orb_vocabulary/ORBvoc.bin DESTINATION share/${PROJECT_NAME}/orb_vocabulary)
 ```
 
-`fw pack` 打包的是安裝的內容，所以這些檔案也會進 `.deb`。別的專案放置這個套件的子圖時，子圖讀的就是這份（[圖檔：子圖裡的 URI](../reference/graph-file.md)）。`fw` 會自動安裝的只有 `config/`、子圖、行為樹與根圖。
+`fw pack` 打包的是安裝的內容，所以這些檔案也會進 `.deb`。別的專案放置這個套件的子圖時，子圖讀的就是這份（[圖檔：子圖裡的 URI](../reference/graph-file.md)）；其中 `config/` 的值由放置它的專案以實例的 `config` 接腳接上覆寫檔來改。`fw` 會自動安裝的只有 `config/`、子圖、行為樹與根圖。
 
 資料量大於記憶體、需要依位置載入局部的情況，框架另有 `fw::WorkingSet`，用法見[大於記憶體：fw::WorkingSet](tiled-map.md#大於記憶體fwworkingset)。
 

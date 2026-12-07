@@ -53,6 +53,15 @@ orb_slam3_fw        v0.0.1     abi=ok         blocks=79  types=37  subgraphs=1  
 
 已安裝的子圖讀**自己套件**的檔案：`orb_slam3_fw` 的子圖讀的 `config://orb_extractor.yaml` 等四個檔案與詞彙檔 `orb_vocabulary://ORBvoc.bin`，都是隨 `orb_slam3_fw` 安裝在 `share/orb_slam3_fw/` 的那一份，`diffbot_fw` 不必提供（[圖檔：子圖裡的 URI](../reference/graph-file.md)）。
 
+這些預設是唯讀的。要為這台機器人改其中的值，在 `slam` 的 `config` 接腳（節點上第一個、斜體的接腳）按右鍵選 **Create or Open Config Overrides…**：編輯器寫出 `config/slam.yaml`，列出子圖讀取的每個 config 檔與其預設值（全部註解掉），並接上 `config://slam.yaml -> slam.config`。取消註解並修改要改的值即可，未寫的值沿用預設；例如每眼擷取 1000 個特徵：
+
+```yaml
+orb_extractor.yaml:
+  nfeatures: 1000
+```
+
+執行中也可以 `fw params set slam:'config://orb_extractor.yaml#/nfeatures' 1000` 試用，`fw params commit` 寫回 `config/slam.yaml`（[參數](../concepts/params.md#執行中調整參數)）。覆寫檔的格式見[圖檔：實例的 config 接腳](../reference/graph-file.md)。
+
 `StereoRig` 的參數檔 `config/stereo_rig.yaml` 寫這台機器人的外參與 IMU 的雜訊；內容見範例的 [`config/stereo_rig.yaml`](../../examples/diffbot_fw/config/stereo_rig.yaml)。`rig.params` 接上它。
 
 缺了 `config/stereo_rig.yaml`，`fw check` 會指出是哪個埠，例如 `rig.params: config://stereo_rig.yaml: no such file`。

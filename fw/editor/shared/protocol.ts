@@ -36,6 +36,8 @@ export interface GraphPort {
   unknown: boolean;  // an edge uses it, and the manifest says the block has no such port
   // A FW_HARDWARE input (plan isaac-sim D10): its fields and units. It takes only the robot's hardware (robot://)
   hardware?: HardwareField[];
+  // A sub-graph instance's built-in config pin (plan 2026-12-07 §1.3 B): it takes a config overrides file
+  config?: boolean;
 }
 
 // A FW_HARDWARE input's field (plan isaac-sim D10) and, once fw check read the robot's hardware, how the robot fills it
@@ -66,13 +68,20 @@ export interface GraphHandler {
   emergency: boolean;  // an actuator's ON_EMERGENCY (§4.7)
 }
 
+// A top-level sub-graph instance's config (plan 2026-12-07 §1.3 B), as fw check read it: the overrides file on its
+// config pin (null: the defaults), and each config file it reads with the keys the overrides set
+export interface InstanceConfigView {
+  overrides: string | null;
+  files: { key: string; uri: string; defaultPath: string; readOnly: boolean; overridden: string[] }[];
+}
+
 export interface GraphBlock {
   id: string;
   label: string;
   box: string;
   kind: string;  // algorithm, driver, device, ros, transport, tree, subgraph
   // A placed sub-graph (kind subgraph): where it comes from and what it holds (UX plan §2.4)
-  subgraph?: { package: string | null; description: string; blocks: number; problem: string | null };
+  subgraph?: { package: string | null; description: string; blocks: number; problem: string | null; config?: InstanceConfigView };
   type: string;  // the name after the kind, e.g. fw/Gate; a tree's file, relative to graphs/
   source?: { file: string; line: number; package?: string } | null;
   missing: boolean;  // the manifest was read and does not have this block
@@ -242,6 +251,8 @@ export interface GraphView {
   world: GraphWorld;  // its robot, for both targets; none: not chosen yet
   // A sub-graph file (UX plan §2.4): it drives no robot of its own, so no robot node; the graph that places it does
   subgraph?: boolean;
+  // Why this file is shown only (an installed package's sub-graph, plan 2026-12-07 §1.3 B); absent: it can be edited
+  readOnly?: string;
 }
 
 // A control-loop group (§4.3 groups), as the file writes it; blocks: those of the file, in its order
@@ -316,6 +327,7 @@ export type FromWebview =
   | { type: "connect"; from: string; to: string }
   | { type: "remove"; nodes: string[]; edges: { from: string; to: string }[]; boxes: string[]; groups?: string[] }
   | { type: "openNode"; node: string }
+  | { type: "configPin"; node: string }  // a sub-graph instance's config pin: open its overrides, or create them
   | { type: "newBox" }
   | { type: "build" }  // colcon build of this project's package
   | { type: "openLive" }  // the fw viewer's live window of this graph, while it runs

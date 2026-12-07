@@ -158,7 +158,7 @@ int print_command_help(const std::string& cmd) {
     }
     if (cmd == "params") {
         std::printf(
-            "usage: fw params set config://<file>#/<key> <value>\n"
+            "usage: fw params set [<instance>:]config://<file>#/<key> <value>\n"
             "       fw params diff|commit|discard [--group <g>] [config://<file>[#/<scope>]]\n");
         return 0;
     }

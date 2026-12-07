@@ -87,13 +87,18 @@ function portTitle(p: GraphPort, tree = false): string {
   return `${p.name} (${ROLE_WORDS[p.role]})${p.type ? `: ${p.type}` : ""}${p.trigger ? `; policy: ${p.trigger}` : ""}`;
 }
 
-// Only ports that carry data can come from or go to a URI
+// Only ports that carry data can come from or go to a URI; a sub-graph instance's config pin has its own menu
 function portContext(node: string, p: GraphPort): string | undefined {
+  if (p.config) return JSON.stringify({ webviewSection: "configPin", node, preventDefaultContextMenuItems: true });
   if (p.role !== "input" && p.role !== "output") return undefined;
   // type: what Show Type Doc reads (UX plan §3.3); none while generic, or not known
   return JSON.stringify({ webviewSection: "port", node, port: p.name, side: p.role === "input" ? "in" : "out",
                           type: p.generic || !p.type ? undefined : p.type, preventDefaultContextMenuItems: true });
 }
+
+const CONFIG_PIN_TITLE = "config: this instance's config overrides file (config://<file>.yaml). Its keys are the config " +
+  "files the sub-graph reads; what it sets replaces their defaults, the rest stays. Double-click to open it, or to " +
+  "create it when nothing is connected.";
 
 // at: the block.port it stands for, when that is not node.port (a folded group's)
 function PortCell({ node, port, side, tree = false, at }: { node: string; port: GraphPort | undefined; side: "in" | "out"; tree?: boolean; at?: string }) {
@@ -106,8 +111,9 @@ function PortCell({ node, port, side, tree = false, at }: { node: string; port: 
     : <Handle type="source" position={Position.Right} id={port.name} />;
   return (
     <span
-      className={`port port-${side} port-${port.role}${port.unknown ? " port-unknown" : ""}${markClass(marks)}`}
-      title={[portTitle(port, tree), ...(marks?.messages ?? [])].join("\n")}
+      className={`port port-${side} port-${port.role}${port.config ? " port-config" : ""}${port.unknown ? " port-unknown" : ""}${markClass(marks)}`}
+      title={[port.config ? CONFIG_PIN_TITLE : portTitle(port, tree), ...(marks?.messages ?? [])].join("\n")}
+      onDoubleClick={port.config ? (e) => { e.stopPropagation(); host.postMessage({ type: "configPin", node }); } : undefined}
       data-port={where}
       data-vscode-context={at ? portContext(at.slice(0, at.indexOf(".")), { ...port, name: at.slice(at.indexOf(".") + 1) }) : portContext(node, port)}
       onMouseEnter={() => setOverPort({ kind: "port", node, port: port.name, side })}

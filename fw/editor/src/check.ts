@@ -40,6 +40,15 @@ export interface HardwareInfo {
             fits: { entry: string; value: string }[] }[];
 }
 
+// A top-level sub-graph instance's config pin (plan 2026-12-07 §1.3 B), as fw check read it: the overrides file
+// connected to it (null: none, the defaults), and each config file the instance reads: its key in the overrides file,
+// where its default is, whether that default is an installed package's (read-only), and the keys the overrides set
+export interface InstanceConfig {
+  name: string;
+  overrides: string | null;
+  files: { key: string; uri: string; default_path: string; read_only: boolean; overridden_keys: string[] }[];
+}
+
 export interface CheckResult {
   diagnostics: CheckDiagnostic[];
   budget: ThreadBudget | null;  // none when the graph does not resolve
@@ -47,12 +56,13 @@ export interface CheckResult {
   sim: SimInfo | null;  // none without sim:, when its robot.yaml did not read, or from an fw before the sim target
   robots: RobotInfo[];  // none from an fw before D10
   hardware: HardwareInfo[];  // none from an fw before plan sim-usability A2, or without a robot whose hardware is read
+  subgraphs: InstanceConfig[];  // the top-level instances' config; none from an fw before plan 2026-12-07 phase 2
 }
-export type CheckOutcome = (CheckResult & { failure: null }) | { diagnostics: null; budget: null; trees: null; sim: null; robots: null; hardware: null; failure: string };
+export type CheckOutcome = (CheckResult & { failure: null }) | { diagnostics: null; budget: null; trees: null; sim: null; robots: null; hardware: null; subgraphs: null; failure: string };
 
 export function readCheckOutput(stdout: string): CheckResult | string {
   let doc: { fw_check?: unknown; diagnostics?: CheckDiagnostic[]; budget?: ThreadBudget | null; trees?: TreeInfo[]; sim?: SimInfo | null; robots?: RobotInfo[];
-             hardware?: HardwareInfo[] };
+             hardware?: HardwareInfo[]; subgraphs?: { name: string; config?: { overrides: string | null; files: InstanceConfig["files"] } | null }[] };
   try {
     doc = JSON.parse(stdout);
   } catch {
@@ -62,7 +72,9 @@ export function readCheckOutput(stdout: string): CheckResult | string {
     return `this editor reads fw check format 1, fw gave ${JSON.stringify(doc.fw_check)}; update the extension or fw`;
   const sim = doc.sim && Array.isArray(doc.sim.resources) ? { ...doc.sim, ports: doc.sim.ports ?? {} } : null;
   return { diagnostics: doc.diagnostics, budget: doc.budget ?? null, trees: Array.isArray(doc.trees) ? doc.trees : [], sim,
-           robots: Array.isArray(doc.robots) ? doc.robots : [], hardware: Array.isArray(doc.hardware) ? doc.hardware : [] };
+           robots: Array.isArray(doc.robots) ? doc.robots : [], hardware: Array.isArray(doc.hardware) ? doc.hardware : [],
+           subgraphs: (Array.isArray(doc.subgraphs) ? doc.subgraphs : []).flatMap((s) =>
+             (s.config ? [{ name: s.name, overrides: s.config.overrides ?? null, files: Array.isArray(s.config.files) ? s.config.files : [] }] : [])) };
 }
 
 export async function runCheck(file: string, text: string, env: NodeJS.ProcessEnv, signal: AbortSignal,
@@ -88,7 +100,7 @@ export async function runTreeCheck(file: string, unsaved: Record<string, string>
 async function runCheckWith(args: string[], file: string, stdin: string, env: NodeJS.ProcessEnv, signal: AbortSignal,
                             timeoutMs: number): Promise<CheckOutcome> {
   const run = await runFw(args, { cwd: path.dirname(file), env, signal, stdin, timeoutMs });
-  const fail = (failure: string): CheckOutcome => ({ diagnostics: null, budget: null, trees: null, sim: null, robots: null, hardware: null, failure });
+  const fail = (failure: string): CheckOutcome => ({ diagnostics: null, budget: null, trees: null, sim: null, robots: null, hardware: null, subgraphs: null, failure });
   switch (run.kind) {
     case "timeout": return fail(`fw check did not finish within ${timeoutMs / 1000} s`);
     case "not_found": return fail("fw is not on the PATH after sourcing the setup script");

@@ -387,6 +387,13 @@ struct AgentLink::Impl {
             out += "]}";
             first = false;
         }
+        out += "],\"overrides\":[";  // sub-graph instances' config overrides (plan 2026-12-07 §1.3 B): fw params names them
+        first = true;
+        for (const auto& o : config_held_overrides()) {
+            out += std::string(first ? "" : ",") + "{\"instance\":" + json_string(o.instance) + ",\"file\":" + json_string(o.file) +
+                   ",\"path\":" + json_string(o.path) + ",\"pointer\":" + json_string(o.pointer) + "}";
+            first = false;
+        }
         out += "],\"data\":[";  // data files it holds (§4.4): fw data restore leaves them alone
         first = true;
         for (const auto& p : data::data_held_files()) {

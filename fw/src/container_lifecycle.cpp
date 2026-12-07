@@ -237,7 +237,11 @@ bool Container::Core::run_plugins(HandlerKind kind) {
 std::vector<std::string> Container::Core::watched_paths() {
     std::vector<std::string> paths;
     for (auto& bp : blocks)
-        if (bp->desc->kind == BlockKind::fs_plugin && bp->desc->watches_file && bp->plugin) paths.push_back(bp->path);
+        if (bp->desc->kind == BlockKind::fs_plugin && bp->desc->watches_file && bp->plugin) {
+            paths.push_back(bp->path);
+            if (bp->overrides && std::find(paths.begin(), paths.end(), bp->overrides->path) == paths.end())
+                paths.push_back(bp->overrides->path);  // a sub-graph instance's config overrides (plan 2026-12-07 §1.3 B)
+        }
     return paths;
 }
 
@@ -282,7 +286,9 @@ void Container::Core::file_changed(const std::string& path) {
     std::shared_lock<std::shared_timed_mutex> lk(blocks_mu);
     for (auto& bp : blocks) {
         BlockRt& b = *bp;
-        if (b.desc->kind != BlockKind::fs_plugin || !b.desc->watches_file || !b.plugin || b.path != path) continue;
+        if (b.desc->kind != BlockKind::fs_plugin || !b.desc->watches_file || !b.plugin ||
+            (b.path != path && !(b.overrides && b.overrides->path == path)))
+            continue;
         PluginCtx ctx(shared_from_this(), &b);
         try {
             std::lock_guard<std::mutex> pl(b.plugin_mu);
