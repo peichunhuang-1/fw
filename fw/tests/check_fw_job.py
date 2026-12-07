@@ -188,6 +188,69 @@ r = fw_run("bt", "trace", mcap, "--at", "4.5")
 check(r.returncode == 0 and "front/nav  tick 5 " in r.stdout and "pose_ok" in r.stdout, "fw bt trace --at:\n" + r.stdout + r.stderr)
 check(fw_run("rec", "note", sid, "the tree job").returncode == 0 and
       "the tree job" in fw_run("rec", "list").stdout, "fw rec note")
+
+# Every place's recordings (plan 2026-12-07 §4.2): the project's, FW_RUNTIME_DIR's and the package's runtime folder
+check(s0.get("location") == project and s0.get("location_kind") == "project", "the session's place: %s" % s0)
+elsewhere = os.path.join(scratch, "elsewhere")  # FW_RUNTIME_DIR
+xdg = os.path.join(scratch, "xdg")  # its fw/<package>: what ros2 launch of the installed package records into
+shutil.rmtree(elsewhere, ignore_errors=True)
+shutil.rmtree(xdg, ignore_errors=True)
+shutil.copytree(os.path.join(runs, sid), os.path.join(elsewhere, "out", "runs", "20260101-000000_env"))
+pkg = re.search(r"<name>([^<]+)</name>", open(os.path.join(project, "package.xml")).read())
+pkg = pkg.group(1) if pkg else os.path.basename(project)
+shutil.copytree(os.path.join(runs, sid), os.path.join(xdg, "fw", pkg, "out", "runs", "20260101-000001_inst"))
+shutil.copytree(os.path.join(runs, sid), os.path.join(xdg, "fw", "other_pkg", "out", "runs", "20260101-000002_other"))
+env_places = dict(env, FW_RUNTIME_DIR=elsewhere, XDG_DATA_HOME=xdg)
+
+
+def rec_json(*args, e=env_places):
+    r = subprocess.run([fw, "rec", "list", "--json", *args], capture_output=True, text=True, env=e, timeout=60, cwd=project)
+    return {s["session"]: s for s in json.loads(r.stdout)["sessions"]} if r.returncode == 0 else {"error": r.stderr}
+
+
+got = rec_json()
+check(set(got) == {sid, "20260101-000000_env", "20260101-000001_inst"} and
+      got["20260101-000000_env"]["location_kind"] == "env" and got["20260101-000000_env"]["location"] == elsewhere and
+      got["20260101-000001_inst"]["location_kind"] == "installed" and got[sid]["location_kind"] == "project",
+      "fw rec list finds every place's: %s" % got)
+check(set(rec_json("--all")) == {sid, "20260101-000000_env", "20260101-000001_inst", "20260101-000002_other"},
+      "--all: every package's too")
+check(set(rec_json("--runtime-dir", elsewhere)) == {"20260101-000000_env"}, "--runtime-dir: only that folder's")
+r = subprocess.run([fw, "rec", "show", "20260101-000001"], capture_output=True, text=True, env=env_places, timeout=60, cwd=project)
+check(r.returncode == 0 and os.path.join(xdg, "fw", pkg, "out", "runs", "20260101-000001_inst") in r.stdout,
+      "fw rec show finds the installed package's, as the end of a run says: " + r.stdout + r.stderr)
+r = subprocess.run([fw, "rec", "list"], capture_output=True, text=True, env=env_places, timeout=60, cwd=project)
+check(r.returncode == 0 and " IN" in r.stdout.splitlines()[0] and elsewhere in r.stdout, "the table says where: " + r.stdout)
+
+# fw rec mv: a new name in the same place; what the first name told is kept in session.yaml
+r = fw_run("rec", "mv", sid, "first_tree_run")
+moved = os.path.join(runs, "first_tree_run")
+check(r.returncode == 0 and os.path.isdir(moved) and not os.path.exists(os.path.join(runs, sid)) and
+      "graph: tree" in open(os.path.join(moved, "session.yaml")).read(), "fw rec mv: " + r.stdout + r.stderr)
+got = rec_json(e=env)
+check(got.get("first_tree_run", {}).get("graph") == "tree" and got["first_tree_run"]["start"] == s0.get("start"),
+      "renamed, its graph and start as before: %s" % got)
+check(fw_run("rec", "show", "first_tree_run").returncode == 0, "found by its new name")
+check(fw_run("rec", "mv", "first_tree_run", "a/b").returncode == 2, "a name is one folder")
+os.makedirs(os.path.join(runs, "taken"))
+open(os.path.join(runs, "taken", "x.txt"), "w").write("x")
+r = fw_run("rec", "mv", "first_tree_run", "taken")
+check(r.returncode == 1 and "there already" in r.stderr, "not onto another: " + r.stderr)
+shutil.rmtree(os.path.join(runs, "taken"))
+# One still being recorded (its .partial locked by the box) is not renamed or removed
+import fcntl
+live_dir = os.path.join(runs, "20260101-000003_live")
+os.makedirs(live_dir)
+shutil.copy(os.path.join(moved, files[0]), os.path.join(live_dir, files[0] + ".partial"))
+held = open(os.path.join(live_dir, files[0] + ".partial"), "rb")
+fcntl.flock(held, fcntl.LOCK_EX)
+r = fw_run("rec", "mv", "20260101-000003_live", "x")
+check(r.returncode == 1 and "still being recorded" in r.stderr and os.path.isdir(live_dir), "mv refuses a recording: " + r.stderr)
+r = fw_run("rec", "rm", "20260101-000003_live", "--yes")
+check(r.returncode == 1 and os.path.isdir(live_dir), "rm refuses a recording: " + r.stdout)
+held.close()
+shutil.rmtree(live_dir)
+sid = "first_tree_run"
 r = fw_run("rec", "prune", "--keep", "0")
 check(r.returncode == 0 and "would remove" in r.stdout and os.path.isdir(os.path.join(runs, sid)), "prune without --yes: " + r.stdout)
 r = fw_run("rec", "rm", sid, "--yes")

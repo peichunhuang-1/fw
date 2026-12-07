@@ -11,13 +11,13 @@
 //
 // Messages, one JSON object per line. From a box: hello {box, pid, files: [{path, root, overlay: [[key, value]]}]},
 // files {files}, checked {id, held, errors, scope, group, persist, base}, stats {box, pid, state, stats}, tapped {id,
-// error}, bye; its hello also has graph, sha256, launch_pid. To a box: check {id, path, key, value}, overlay {path,
+// error}, bye; its hello also has graph, sha256, launch_pid, session (the folder it records to). To a box: check {id, path, key, value}, overlay {path,
 // entries}, stats_on, stats_off, tap {id, output | resource, record, publish, period_s}. Requests (fw params, the
 // editor): set {root, path, key, value} (or {root, instance, file, key, value}: a sub-graph instance's config://
 // file, set in its overrides file; a box's hello and files also have overrides: [{instance, file, path, pointer}]), diff / commit / discard {root, file, scope, group} or {root, units: [{file,
 // scope, group}]} (exactly those groups; the other form takes an empty field as all), tap {pid, output |
 // resource, record, publish, period_s}, subscribe, unsubscribe, clear_crashes {graph}; each gets one reply {ok, ...}, in order; subscribe's
-// has boxes: [{box, pid, graph, sha256, launch_pid}] and crashes: [{box, pid, graph, time}], oldest first, time in
+// has boxes: [{box, pid, graph, sha256, session, launch_pid}] and crashes: [{box, pid, graph, time}], oldest first, time in
 // seconds since the epoch, when the agent saw it. Pushed to subscribers, and told from replies by their op: stats from
 // the boxes as they sent it, box_up {info}, box_down {box, pid, crashed, crash} (crash: only when crashed),
 // crashes_cleared {graph}, pending_changed {root} (what diff says is different now).
@@ -104,6 +104,7 @@ struct Client {
     std::string box;
     long pid = 0;
     std::string graph, sha256;
+    std::string session;  // the folder its recordings go to (plan 2026-12-07 §1.3 C); empty: not told
     long launch_pid = 0;  // 0: not started by fw launch
     bool subscribed = false;
     bool bye = false;
@@ -397,7 +398,8 @@ private:
 
     static std::string box_json(const Client& b) {
         return "{\"box\":" + json_string(b.box) + ",\"pid\":" + std::to_string(b.pid) + ",\"graph\":" + json_string(b.graph) +
-               ",\"sha256\":" + json_string(b.sha256) + ",\"launch_pid\":" + (b.launch_pid ? std::to_string(b.launch_pid) : "null") +
+               ",\"sha256\":" + json_string(b.sha256) + ",\"session\":" + json_string(b.session) +
+               ",\"launch_pid\":" + (b.launch_pid ? std::to_string(b.launch_pid) : "null") +
                ",\"tappable\":" + b.tappable + "}";
     }
 
@@ -728,6 +730,7 @@ private:
         take_overrides(c, m["overrides"]);
         c.graph = m["graph"] ? m["graph"].as<std::string>() : "";
         c.sha256 = m["sha256"] ? m["sha256"].as<std::string>() : "";
+        c.session = m["session"] ? m["session"].as<std::string>() : "";
         c.launch_pid = m["launch_pid"] && !m["launch_pid"].IsNull() ? m["launch_pid"].as<long>() : 0;
         if (c.role == "box") {
             log("box '" + c.box + "' (pid " + std::to_string(c.pid) + ") connected");

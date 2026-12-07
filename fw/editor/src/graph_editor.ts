@@ -413,6 +413,11 @@ export class GraphSession extends CanvasSession<ToWebview> {
         case "clearCrashes":
           void this.clearCrashes();
           break;
+        case "revealRecording": {  // plan 2026-12-07 §1.3 C
+          const folder = this.editor.boxesOf(this.doc.uri.fsPath).find((b) => b.session)?.session;
+          if (folder) void vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(folder));
+          break;
+        }
         case "setFileTap":
           void this.setFileTap(m.kind, m.ref, m.which, m.on);
           break;

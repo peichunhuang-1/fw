@@ -10,6 +10,7 @@ import { decompressReady } from "../src/core/decompress";
 import { McapFile, readSummary } from "../src/core/mcap";
 import { Replay } from "../src/core/replay";
 import { listRecordings } from "../src/core/sessions";
+import { fwOnPath, placeLabel, placesOf, type RecList, type RecSession } from "../src/core/fw_rec";
 import { cloudPoints, packCloud, unpackCloud, type Cloud } from "../src/core/cloud";
 import { downsample, getPath, parsePath, shown } from "../src/core/fields";
 import { frameAt, kindsFor, LivePlots, plotSeries } from "../src/core/frames";
@@ -177,6 +178,58 @@ test("recordings of a project: sessions, and files outside them", async () => {
     assert.equal(sum.run?.session, "20251111-120000_demo");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a renamed session keeps the graph and start its first name told (session.yaml)", async () => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(require("node:os").tmpdir()), "fw-viewer-"));
+  try {
+    const s = path.join(root, "out/runs/tuned");
+    fs.mkdirSync(s, { recursive: true });
+    fs.writeFileSync(path.join(s, "session.yaml"), "# kept by fw rec mv\ngraph: nav_live\nstart: 1762862400\n");
+    fs.writeFileSync(path.join(s, "notes.md"), "- 2025-11-11 12:05 x\n");
+    const ses = (await listRecordings(root)).sessions[0];
+    assert.deepEqual([ses.id, ses.graph, ses.start], ["tuned", "nav_live", 1762862400 * 1000]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// plan 2026-12-07 §4.2: the places fw rec finds, grouped for the view
+test("the recordings' places: the project's of each folder, then those elsewhere that have any", () => {
+  const ses = (dir: string, location: string, kind: RecSession["location_kind"]): RecSession =>
+    ({ session: path.basename(dir), dir, location, location_kind: kind, start: "2026-01-01T00:00:00", graph: "g", boxes: {}, length_s: 0, size: 0,
+       git: "", state: "done", changed: false, note: "" });
+  const home = "/home/u/.local/share/fw";
+  const list = (folder: string, pkg: string, sessions: RecSession[]): RecList => ({
+    sessions, unsessioned: [],
+    locations: [{ path: folder, kind: "project", runs: `${folder}/out/runs` }, { path: "/rt", kind: "env", runs: "/rt/out/runs" },
+                { path: `${home}/${pkg}`, kind: "installed", runs: `${home}/${pkg}/out/runs` }] });
+  const places = placesOf([
+    { folder: "/w/a", list: list("/w/a", "a", [ses("/w/a/out/runs/1_g", "/w/a", "project"), ses(`${home}/a/out/runs/2_g`, `${home}/a`, "installed")]) },
+    { folder: "/w/b", list: list("/w/b", "b", []) },
+  ]);
+  // b's own place stays though empty; FW_RUNTIME_DIR's and b's package folder have nothing, so they are not shown
+  assert.deepEqual(places.map((p) => [p.location, p.kind, p.sessions.length, p.root]),
+                   [["/w/a", "project", 1, "/w/a"], ["/w/b", "project", 0, "/w/b"], [`${home}/a`, "installed", 1, "/w/a"]]);
+  assert.equal(placeLabel(places[0], "/home/u"), "a");
+  assert.equal(placeLabel(places[2], "/home/u"), "~/.local/share/fw/a");
+  assert.equal(placeLabel({ ...places[0], kind: "env", folder: null }, "/home/u"), "FW_RUNTIME_DIR");
+  // the same session listed by two folders' fw rec is one
+  const twice = placesOf([{ folder: "/w/a", list: list("/w/a", "a", [ses(`${home}/a/out/runs/2_g`, `${home}/a`, "installed")]) },
+                          { folder: "/w/c", list: { ...list("/w/c", "a", [ses(`${home}/a/out/runs/2_g`, `${home}/a`, "installed")]) } }]);
+  assert.equal(twice.find((p) => p.kind === "installed")!.sessions.length, 1);
+});
+
+test("fw on a PATH", () => {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(require("node:os").tmpdir()), "fw-path-"));
+  try {
+    assert.equal(fwOnPath({ PATH: `/nowhere${path.delimiter}${dir}` }), null);
+    fs.writeFileSync(path.join(dir, "fw"), "#!/bin/sh\n", { mode: 0o755 });
+    assert.equal(fwOnPath({ PATH: `/nowhere${path.delimiter}${dir}` }), path.join(dir, "fw"));
+    assert.equal(fwOnPath({}), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -758,7 +811,7 @@ test("the agent's messages are what the viewer's types say", () => {
   const tappable: Record<Exclude<keyof Tappable, "period">, string> = { kind: "string", name: "string", topic: "string", type: "string" };
   sentAs("Tappable", tappable, "tappable/items/[]");
   sentAs("Tappable", tappable, "subscribe (reply)/boxes/[]/tappable/[]");
-  const box: Record<keyof LiveBox, string> = { box: "string", pid: "number", graph: "string", sha256: "string", launch_pid: "number", tappable: "array" };
+  const box: Record<keyof LiveBox, string> = { box: "string", pid: "number", graph: "string", sha256: "string", launch_pid: "number", session: "string", tappable: "array" };
   sentAs("LiveBox", box, "box_up/info");
   sentAs("LiveBox", box, "subscribe (reply)/boxes/[]");
   const channel: Record<keyof StreamChannel, string> = { id: "number", box: "string", pid: "number", kind: "string", name: "string", trace: "boolean", block: "string", port: "string", topic: "string", type: "string", schema: "string", encoding: "string" };

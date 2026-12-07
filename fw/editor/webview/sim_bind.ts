@@ -10,6 +10,10 @@ export function bindProblem(graph: GraphView, node: string, port: string, res: s
   const b = graph.blocks.find((x) => x.id === name);
   const r = graph.world?.resources?.find((x) => x.name === res);
   if (!b || !r) return null;
+  // A block only in the world: its ports are its bindings, and a sensor's message is the port's type (fw check says
+  // whether this fw has it); the world is not written through one
+  if (b.kind === "" && Object.keys(b.sim).length > 0)
+    return r.actuator ? `${res} is an actuator, which the world is written: a block only in the world has outputs only, a device's written input binds it` : null;
   if (b.simPorts === null) return b.kind === "device" || b.kind === "driver" ? null
     : `${name} is ${b.kind ? `${/^[aeiou]/.test(b.kind) ? "an" : "a"} ${b.kind}` : "not a device or a driver"}: only devices and drivers, which touch hardware, are swapped for the world`;
   const sp = b.simPorts.find((x) => x.port === p);

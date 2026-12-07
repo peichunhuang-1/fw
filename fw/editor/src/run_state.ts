@@ -28,6 +28,7 @@ export function runView(input: {
     failure: input.failure,
     agentFailure: input.agentFailure,
     crashes: input.crashes,
+    recording: live ? boxes.find((b) => b.session)?.session ?? null : null,
   };
 }
 

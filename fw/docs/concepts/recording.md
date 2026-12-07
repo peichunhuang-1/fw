@@ -61,16 +61,20 @@ session 以 `fw rec` 管理，可用完整名稱或唯一的前綴指定：
 fw rec list                               # 所有 session：時間、圖、框、長度、大小、狀態
 fw rec list --since 2d --graph nav_live
 fw rec show 20261114-0843                 # 其中的檔案與 channel；圖檔、樹檔是否與現在的專案不同
+fw rec mv 20261114-0843 tuned_r_gps       # 改名（同一個位置）
 fw rec note 20261114-0843 "tuned r_gps"   # 附加到該 session 的 notes.md
 fw rec recover 20261114-0843              # 把中斷的 .mcap.partial 修復為 .mcap
 fw rec rm 20261114-0843 --yes             # 不加 --yes 時只列出將刪除的內容
 fw rec prune --keep 20 --yes              # 或 --older-than 7d
 ```
 
+錄製寫在執行期資料夾的 `out/runs/`：`fw launch` 與編輯器的 Run 是專案本身；以 `ros2 launch` 執行已安裝的套件時是 `~/.local/share/fw/<套件>`；設定了 `FW_RUNTIME_DIR` 時是它（[檔案與 URI](files.md)）。`fw rec` 依序在專案、`FW_RUNTIME_DIR` 與 `~/.local/share/fw/<專案的套件名稱>` 中尋找，因此結束時提示的 `fw rec show <session>` 在專案資料夾中都找得到；不在專案中的 session 在 `fw rec list` 多一欄 `IN` 標示位置。`--all` 另外列出 `~/.local/share/fw/` 下所有套件的錄製，`--runtime-dir <dir>` 只看指定的資料夾。`fw rec mv` 改名前，把原名稱所表示的圖與開始時間寫進 session 的 `session.yaml`，改名後 `--graph` 篩選與時間仍然正確。仍在錄製中的 session 不能改名或刪除。
+
 session 的狀態為 `done`、`recording`（仍在寫入）或 `interrupted`（行程未正常結束）。執行 `nav_live.graph.yaml` 約 50 秒之後，`fw rec show` 的輸出如下（節錄）：
 
 ```text
 session  20261114-005113_nav_live
+in       /workspaces/ekf_nav/out/runs/20261114-005113_nav_live
 graph    nav_live
 state    done
 size     11.4 MB
@@ -119,6 +123,8 @@ fw viewer 是另一個 VS Code 擴充功能，用於回放錄製檔與檢視執�
 
 **回放。** 在檔案總管點選 `.mcap` 即以 viewer 開啟。檔案總管下方的「fw recordings」列出 `out/runs/` 中的 session，點選 session 會把它的所有檔案放進同一個回放。
 
+找得到 `fw` 時（視窗的 `PATH`，或專案的 setup script，即 `fw.setupScript`），清單與 `fw rec list` 相同：除了專案，也列出 `FW_RUNTIME_DIR` 與 `~/.local/share/fw/<套件>` 中的錄製，依位置分組，組名旁顯示完整路徑；只有一個位置時不分組。每個 session 顯示圖、框、長度、大小、狀態與註記的第一行。右鍵選單：**Rename…**（`fw rec mv`）、**Add Note…**（`fw rec note`）、**Recover**（只在異常結束時出現，`fw rec recover`）、**Delete**（`fw rec rm`；可多選，確認後直接刪除，不經垃圾桶）、**Reveal in File Manager** 與 **Copy Path**；不在 session 中的錄製檔也可以改名與刪除。仍在錄製的 session 不能改名或刪除。找不到 `fw` 時只列出各工作區資料夾的 `out/`，可以開啟，但不能整理。
+
 | 操作 | 方式 |
 |---|---|
 | 移動時間 | 拖動時間軸；`◀ tick` / `tick ▶` 前後一個 tick；`⇤ root` / `root ⇥` 跳到上一次或下一次根節點完成；播放速度 0.25×–8×。鍵盤的 ←、→ 步進，空白鍵播放 |
@@ -130,7 +136,7 @@ fw viewer 是另一個 VS Code 擴充功能，用於回放錄製檔與檢視執�
 
 裝有 fw editor 時，樹分頁的實例下拉選單會多出「replay \<session\> · mission/mission」。選取後樹分頁變為唯讀，依游標所在的時刻為節點著色；資料視圖顯示各個鍵當時的值（需要錄製該鍵的 key tap）。錄製時的樹檔與專案現有的不同時，分頁會提示，並可開啟錄製檔內的版本。
 
-**即時檢視。** 圖執行時，展開「fw recordings」的 **Live** 會列出執行中的圖，點選即開啟即時面板。它的操作與回放相同，資料則由各框經 `fw_agent` 串流而來：
+**即時檢視。** 圖執行時，展開「fw recordings」的 **Live** 會列出執行中的圖與它錄製到的 session 資料夾，點選即開啟即時面板；圖結束後，它的錄製自動出現在清單中。編輯器的工具列在執行時也顯示錄製的資料夾（`● <session>`），按下即在檔案管理員中開啟。它的操作與回放相同，資料則由各框經 `fw_agent` 串流而來：
 
 - 開啟時即串流所有行為樹的 trace。其他項目在上方的清單中勾選，或在開啟某個 topic 的面板時自動開啟；不必事先寫進 `taps:`，也不會修改圖檔。資源則需要已經有帶 `period` 的 tap。
 - 游標預設跟隨最新的資料。拖動、步進或播放後停止跟隨，按 `back to live` 返回。

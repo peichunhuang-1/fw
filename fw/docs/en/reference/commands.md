@@ -57,8 +57,9 @@ fw params set [--runtime-dir <dir>] [<instance>:]'config://<file>#/<key>' <value
 fw params diff | commit | discard [--runtime-dir <dir>] [--group <g>] [config://<file>]
 fw data backups data://<file>
 fw data restore data://<file> --backup <n>
-fw rec list [--graph <g>] [--since <t>] [--json]
+fw rec list [--graph <g>] [--since <t>] [--all] [--runtime-dir <dir>] [--json]
 fw rec show <session> [--json]
+fw rec mv <session> <new name>
 fw rec note <session> <text>
 fw rec recover <session>
 fw rec rm <session> [--yes]

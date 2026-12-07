@@ -175,7 +175,7 @@ void run(int hz, std::size_t size) {
             std::fprintf(stderr, "configure failed\n");
             std::exit(1);
         }
-        fw::AgentLink link("bench", [](const std::string&) {}, fw::BoxControl{"/bench.graph.yaml", "", &c, {}});
+        fw::AgentLink link("bench", [](const std::string&) {}, fw::BoxControl{"/bench.graph.yaml", "", &c, {}, ""});
         std::this_thread::sleep_for(500ms);  // connected, tappable told
         Watcher w;
         w.start(std::strcmp(mode, "stream") == 0);

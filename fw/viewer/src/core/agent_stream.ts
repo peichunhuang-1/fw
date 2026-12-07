@@ -20,6 +20,7 @@ export interface LiveBox {
   graph: string;
   sha256: string;
   launch_pid: number | null;
+  session?: string;  // the folder it records to (plan 2026-12-07 §1.3 C); none or empty: not told
   tappable: Tappable[];
 }
 

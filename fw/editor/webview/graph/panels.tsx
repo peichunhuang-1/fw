@@ -241,6 +241,10 @@ export function RunButtons({ run }: { run: RunView }) {
     <>
       <span id="run-state" className={`run-state run-${run.state}`}>{STATE_TEXT[run.state]}</span>
       {run.external && <span id="run-external" className="run-note" title="Started with ros2 launch, not fw launch: stop it the way it was started">not started here</span>}
+      {run.recording && (
+        <button id="run-recording" className="tool run-recording" title={`Recording to ${run.recording}: show it in the file manager`}
+                onClick={() => host.postMessage({ type: "revealRecording" })}>{`● ${run.recording.split(/[\\/]/).pop()}`}</button>
+      )}
       {run.state === "running" && (
         <button id="open-live" className="tool" title="Watch this run in the fw viewer: its trees and taps as they come"
                 onClick={() => host.postMessage({ type: "openLive" })}>Live</button>

@@ -11,6 +11,8 @@ export interface WiredPort {
   types: string[];  // what it must carry as far as is known: its own type, or else what its edges' other ends have
   resource: boolean;  // connected from a resource: a resource port, not an input
   device: boolean;    // an output connected to a device: what the device writes (§4.7)
+  // From a block only in the world: the types its message decodes into, which fit as well as its own (fw check's sim)
+  decodes?: Record<string, string[]>;
 }
 
 const concrete = (p: GraphPort | undefined): string[] => (p?.type && !p.generic ? [p.type] : []);
@@ -22,7 +24,7 @@ export function wiredPorts(graph: GraphView, id: string): WiredPort[] {
     const key = `${side}\0${name}`;
     const found = out.get(key);
     if (found) return found;
-    const fresh = { name, side, types: [], resource: false, device: false, own };
+    const fresh: WiredPort & { own: string[] } = { name, side, types: [], resource: false, device: false, own };
     out.set(key, fresh);
     return fresh;
   };
@@ -34,7 +36,9 @@ export function wiredPorts(graph: GraphView, id: string): WiredPort[] {
       const w = entry(e.targetPort, "in", concrete(block?.inputs.find((p) => p.name === e.targetPort)));
       const from = graph.blocks.find((b) => b.id === e.source);
       const res = graph.resources.find((r) => r.id === e.source);
-      if (from) add(w, concrete(from.outputs.find((p) => p.name === e.sourcePort)));
+      const fromPort = from?.outputs.find((p) => p.name === e.sourcePort);
+      if (from) add(w, concrete(fromPort));
+      if (fromPort?.type && fromPort.decodes) w.decodes = { ...w.decodes, [fromPort.type]: fromPort.decodes };
       if (res && e.sourcePort === null) {
         w.resource = true;
         if (res.type) add(w, [res.type]);
@@ -75,7 +79,7 @@ export function replaceCandidates(graph: GraphView, manifest: Manifest, id: stri
       const port = (w.side === "in" ? inputs : outputs).find((p) => p.name === w.name);
       if (!port) return `it has no ${w.side === "in" ? "input" : "output"} '${w.name}'`;
       if (port.generic || port.type === null) continue;
-      const other = w.types.find((t) => t !== port.type);
+      const other = w.types.find((t) => t !== port.type && !w.decodes?.[t]?.includes(port.type!));
       if (other) return `'${w.name}' is ${port.type} on it, and carries ${other} here`;
     }
     return null;

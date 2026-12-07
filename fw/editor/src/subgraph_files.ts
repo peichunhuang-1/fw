@@ -102,21 +102,25 @@ export function readSubgraphInfo(ref: string, graphsDir: string, includingDir: s
   };
   // The type of an inner block.port, by what kind of port it is
   type Side = "inputs" | "outputs" | "resources" | "calls" | "serves";
-  const typeOf = (end: string, side: Side): string | null => {
+  // generic: the inner port's type is its block's T (§4.6), which fits anything until the graph settles it
+  type Typed = { type: string; generic: boolean };
+  const typeOf = (end: string, side: Side): Typed | null => {
     const dot = end.indexOf(".");
     if (dot <= 0) return null;
     const block = end.slice(0, dot);
     const port = end.slice(dot + 1);
+    const typed = (p: { type: string | null; generic?: boolean } | undefined): Typed | null =>
+      p?.type ? { type: p.type, generic: p.generic === true } : null;
     const sub = nestedOf(block);
-    if (sub) return sub[side].find((p) => p.name === port)?.type ?? null;
+    if (sub) return typed(sub[side].find((p) => p.name === port));
     const b = inner.get(block);
     const m = b ? manifest?.blocks.get(b.type) : undefined;
     if (!m) return null;
-    const call = (c: { request: string; response: string } | undefined) => (c ? `${c.request} -> ${c.response}` : null);
+    const call = (c: { request: string; response: string } | undefined) => (c ? typed({ type: `${c.request} -> ${c.response}` }) : null);
     switch (side) {
-      case "inputs": return m.inputs.find((p) => p.name === port)?.type ?? null;
-      case "outputs": return m.outputs.find((p) => p.name === port)?.type ?? null;
-      case "resources": return m.resources.find((p) => p.name === port)?.type ?? null;
+      case "inputs": return typed(m.inputs.find((p) => p.name === port));
+      case "outputs": return typed(m.outputs.find((p) => p.name === port));
+      case "resources": return typed(m.resources.find((p) => p.name === port));
       case "calls": return call(m.calls.find((p) => p.name === port));
       case "serves": return call(m.serves.find((p) => p.name === port));
     }
@@ -125,9 +129,11 @@ export function readSubgraphInfo(ref: string, graphsDir: string, includingDir: s
   const read = (side: Side, key: "to" | "from"): SubgraphPortInfo[] =>
     Object.entries(isMap(ports[side]) ? ports[side] : {}).map(([name, spec]) => {
       const ends = isMap(spec) ? list(spec[key]) : list(spec);
-      // The first inner port that has a type: the others of one input are connected to the same data
-      const type = ends.map((e) => typeOf(e, side)).find((t) => t !== null) ?? null;
-      return { name, type, inner: ends };
+      // The first inner port that has a type, a concrete one before a generic one: the others of one input are
+      // connected to the same data
+      const typed = ends.map((e) => typeOf(e, side)).filter((t): t is Typed => t !== null);
+      const t = typed.find((x) => !x.generic) ?? typed[0];
+      return { name, type: t?.type ?? null, inner: ends, ...(t?.generic ? { generic: true } : {}) };
     });
   return {
     ref,

@@ -1,6 +1,6 @@
 # 子圖後續：參數與檔案的來源、接腳的編輯、檢查的 target、錄製的管理
 
-> 狀態：2026-12-07 定案（待決事項已決定，見 §6）；第 1 至 3 階段已完成（§5；第 2 階段與本節的差異見 §1.5，第 3 階段見 §3.4）。承接 [UX 與打包計畫](2026-12-03-plan-ux-and-packaging.md) 的子圖（§2）。本計畫處理使用 `orb_slam3_fw` 與 `diffbot_fw` 時發現的四件事：
+> 狀態：2026-12-07 定案（待決事項已決定，見 §6）；第 1 至 4 階段已完成（§5；第 2 階段與本節的差異見 §1.5，第 3 階段見 §3.4，第 4 階段見 §4.4）。承接 [UX 與打包計畫](2026-12-03-plan-ux-and-packaging.md) 的子圖（§2）。本計畫處理使用 `orb_slam3_fw` 與 `diffbot_fw` 時發現的四件事：
 >
 > 1. 已安裝套件的子圖，哪些檔案來自套件、哪些來自放置它的專案，使用者看不出來，有一部分根本找不到。同一個子圖的兩個實例也無法用不同的參數。
 > 2. 子圖的接腳在畫布上只能新增，不能合併或改名；改了之後，放置它的圖也不會跟著改。
@@ -308,6 +308,15 @@
   - 以 `ros2 launch` 執行工作區 `install/` 中的 launch 檔，錄製出現在 `~/.local/share/fw/<套件>` 一組；
   - 改名、加註記、刪除後，清單與 `fw rec list` 一致。
 
+### 4.4 實作與上文的差異（2026-12-07）
+
+- **viewer 與 fw**（2026-12-07 決定）：viewer 原本不需要 fw，只裝 viewer 的機器也能看錄製。因此找得到 fw 時（視窗的 `PATH`，或工作區資料夾的 setup script，即 `fw.setupScript`）以 `fw rec` 列出與整理；找不到時退回自己讀工作區的 `out/`，只能開啟。兩邊都讀 `session.yaml`。
+- 錄製中的判定只看 `.partial` 是否被寫入的行程鎖住（`fw rec` 原有的判定），不看 agent；異常結束而留下 `.partial` 的 session 可以改名與刪除。
+- `session.yaml` 只有 `graph:` 與 `start:`（epoch 秒）兩行，由 `fw rec mv` 第一次改名時寫入。
+- 錄製的資料夾：box 只在有 `FW_SESSION`（由 launch 檔啟動）時告訴 agent；單獨執行的 `fw_container` 在錄製時才建立 session，不回報。編輯器工具列顯示 `● <session>`，按下在檔案管理員中開啟；viewer 的 Live 節點在說明與提示中顯示。
+- 修正：box 原本以專案根目錄檢查 `FW_SESSION` 的資料夾，錄製檔卻寫在執行期資料夾；以 `ros2 launch` 執行已安裝的套件時找不到 launch 檔建立的資料夾，不會錄製。現在兩者都用執行期資料夾。
+- 驗證：三個位置、`mv`、錄製中拒絕 `mv`／`rm` 在 `check_fw_job.py`（以真的 session 複製到 `FW_RUNTIME_DIR` 與 `XDG_DATA_HOME` 下），沒有另寫 `check_fw_rec.py`；viewer 的 e2e 以真的 fw 改名、加註記、刪除。以 `ros2 launch` 執行 `install/` 中 launch 檔的 e2e 沒有做，分組由單元測試涵蓋。
+
 ## 5. 分期
 
 | 階段 | 內容 | 涉及 |
@@ -315,7 +324,7 @@
 | 1（完成） | §1.3 A：已安裝的子圖讀自己套件的檔案；orb 安裝詞彙檔。這是目前 `diffbot_slam` 啟動會失敗的根因，先做。§6.1：子圖裡寫入的 URI 依實例分開。diffbot 刪除與 orb 預設相同的 `config/orb_*.yaml` | fw `runtime_dir`、`sources`、`graph_file`；orb 的 CMake；diffbot |
 | 2（完成） | §1.3 B：實例的 `config` 接腳與覆寫檔（fw 的解析、合併、檢查、`fw params`；編輯器的接腳、Create Config Overrides…、唯讀畫布）；diffbot 改用覆寫檔 | fw `graph_file`、`config_plugin`、`check`、`params`；editor；diffbot |
 | 3（完成） | §3 第 1 至 3 點 | fw `check`；editor |
-| 4 | §4 與 §1.3 C：`fw rec` 找得到每一份錄製、`mv`；viewer 成為錄製的總管；Live 與 Run 顯示錄製的資料夾 | fw `rec`、`agent`；viewer；editor |
+| 4（完成） | §4 與 §1.3 C：`fw rec` 找得到每一份錄製、`mv`；viewer 成為錄製的總管；Live 與 Run 顯示錄製的資料夾 | fw `rec`、`agent`；viewer；editor |
 | 5 | §2.2：Extract 同源合併、`config://` 留在子圖、Merge／Rename、外層圖跟著改 | editor |
 
 每個階段都：

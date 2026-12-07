@@ -237,6 +237,6 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
   - **robots root: <主機資料夾>**：目前掛在 `/robots` 的主機資料夾，按下去可以改（同 **fw: Set robots root…**）：寫入掛載（`fw robots root`），並提議 Rebuild Container。
   命令面板的 **fw: Add robot… / Change robot…** 與 **fw: Set robots root…** 做同樣的事。
 - robot 根目錄沒有預設的主機資料夾，由使用者自己選（與世界掛的同一個）。圖的機器人在 `/robots` 之下（或有 `robot://` 線而沒有資料夾），而這個 container 沒有掛 `/robots` 時，robot 節點顯示 **not mounted** 與 **Set robots root…** 按鈕，hardware 埠寫 not mounted，編輯器也跳出一次警告，按下去就寫入掛載並提議 Rebuild Container；`fw check` 則是錯誤。
-- 有 `sim:` 的圖裡，每個 block 的型別列上有一個小切換鈕，顯示它存在於哪裡：**real+sim**、**real** 或 **sim**。點一下換到下一個，並寫入它的 `targets:`（兩者都有時拿掉 `targets:`）。不在目前 target 的 block 以虛線框、淡色顯示，但切換鈕維持清楚，可以直接點回來。只存在於世界的 block 顯示固定的 **sim**，不能點：它沒有種類可以在機器人上執行。工具列的 Run 寫出會執行哪個 target（**Run · real** 或 **Run · sim**）。
+- 有 `sim:` 的圖裡，每個 block 的型別列上有一個小切換鈕，顯示它存在於哪裡：**real+sim**、**real** 或 **sim**。點一下換到下一個，並寫入它的 `targets:`（兩者都有時拿掉 `targets:`）。不在目前 target 的 block 以虛線框、淡色顯示，但切換鈕維持清楚，可以直接點回來。只存在於世界的 block 顯示固定的 **sim**，不能點：它沒有種類可以在機器人上執行。在畫布上，它的接腳可以連到型別由該訊息解碼而來的輸入（例如 `sensor_msgs/msg/Image` 連到 `fw::Image`），規則與 `fw check` 相同。工具列的 Run 寫出會執行哪個 target（**Run · real** 或 **Run · sim**）。
 
 world 節點的位置和其他節點一樣存在 layout 檔。

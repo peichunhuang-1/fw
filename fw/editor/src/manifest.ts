@@ -69,6 +69,9 @@ export interface Manifest {
   btBuiltins: BtBuiltin[];
   btBlocks: ManifestBlock[];  // BT algorithms, with their package
   params: Map<string, ParamsSchema>;  // the parameter structures of the ports, nested ones too, by name
+  // Each type's .msg form (none: in-process), from the packages' types: a block only in the world gives its message
+  // to an input whose type decodes from it, as fw check's sim target does
+  wires?: Map<string, string>;
 }
 
 export const isBtBlock = (b: ManifestBlock) => b.bt_kind !== undefined && b.bt_kind !== "none";
@@ -88,7 +91,7 @@ export const FILE_RESOURCE = "fw/File";
 export type RosBinding = { topics: [string, string][]; service: { name: string; timeout: string | null } | null };
 
 export function readManifest(stdout: string): Manifest | string {
-  let doc: { fw_manifest?: unknown; packages?: { package: string; blocks: ManifestBlock[]; params?: ParamsSchema[] }[]; builtin?: ManifestBlock[]; bt_builtins?: BtBuiltin[] };
+  let doc: { fw_manifest?: unknown; packages?: { package: string; blocks: ManifestBlock[]; params?: ParamsSchema[]; types?: { name: string; wire: string | null }[] }[]; builtin?: ManifestBlock[]; bt_builtins?: BtBuiltin[] };
   try {
     doc = JSON.parse(stdout);
   } catch {
@@ -111,13 +114,15 @@ export function readManifest(stdout: string): Manifest | string {
     }
   };
   const params = new Map<string, ParamsSchema>();
+  const wires = new Map<string, string>();
   for (const p of doc.packages) {
     read(p.package, p.blocks);
     for (const s of Array.isArray(p.params) ? p.params : []) if (!params.has(s.type)) params.set(s.type, s);
+    for (const t of Array.isArray(p.types) ? p.types : []) if (t.wire && !wires.has(t.name)) wires.set(t.name, t.wire);
   }
   read("built-in", doc.builtin);
   for (const [type, group] of resourceTypes) palette.push({ group, section: "resource", key: "resource", name: type });
-  return { blocks, palette, btBuiltins: Array.isArray(doc.bt_builtins) ? doc.bt_builtins : [], btBlocks, params };
+  return { blocks, palette, btBuiltins: Array.isArray(doc.bt_builtins) ? doc.bt_builtins : [], btBlocks, params, wires };
 }
 
 export type ManifestOutcome = { manifest: Manifest; failure: null } | { manifest: null; failure: string };

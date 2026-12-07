@@ -4,7 +4,7 @@ import { parseDocument } from "yaml";
 import type { HardwareInfo, RobotInfo, SimInfo } from "./check";
 import type { Positions } from "../shared/protocol";
 import type { TreeInfo } from "../shared/tree_info";
-import type { SubgraphInfo } from "../shared/subgraph_info";
+import type { SubgraphInfo, SubgraphPortInfo } from "../shared/subgraph_info";
 import { FILE_RESOURCE, rosNeeds } from "./manifest";
 import type { Manifest, ManifestBlock } from "./manifest";
 import { HARDWARE_HANDLE, WORLD_ID } from "../shared/protocol";
@@ -138,15 +138,16 @@ export function subgraphPortsOf(info: SubgraphInfo | undefined, configPin = fals
   const config: GraphPort[] = configPin
     ? [{ name: "config", role: "input", type: null, trigger: null, generic: false, unknown: false, config: true }] : [];
   if (!info) return { inputs: config, outputs: [] };
-  const port = (name: string, role: PortRole, type: string | null): GraphPort => ({ name, role, type, trigger: null, generic: false, unknown: false });
+  const port = (p: SubgraphPortInfo, role: PortRole): GraphPort =>
+    ({ name: p.name, role, type: p.type, trigger: null, generic: p.generic === true, unknown: false });
   return {
     inputs: [
       ...config,
-      ...info.inputs.map((p) => port(p.name, "input", p.type)),
-      ...info.serves.map((p) => port(p.name, "serve", p.type)),
-      ...info.resources.map((p) => port(p.name, "resource", p.type)),
+      ...info.inputs.map((p) => port(p, "input")),
+      ...info.serves.map((p) => port(p, "serve")),
+      ...info.resources.map((p) => port(p, "resource")),
     ],
-    outputs: [...info.outputs.map((p) => port(p.name, "output", p.type)), ...info.calls.map((p) => port(p.name, "call", p.type))],
+    outputs: [...info.outputs.map((p) => port(p, "output")), ...info.calls.map((p) => port(p, "call"))],
   };
 }
 
@@ -197,9 +198,11 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
       // A block only in the world names no kind: its ports are its bindings, with the world's types
       const simOnly = kind === undefined && Object.keys(bindings).length > 0 ? {
         inputs: [],
-        outputs: Object.entries(bindings).map(([port, res]): GraphPort => ({
-          name: port, role: "output", type: sim?.resources.find((r) => r.name === res)?.type ?? null, trigger: null, generic: false, unknown: false,
-        })),
+        outputs: Object.entries(bindings).map(([port, res]): GraphPort => {
+          const world = sim?.resources.find((r) => r.name === res)?.type ?? null;
+          const decodes = world ? [...(manifest?.wires ?? [])].filter(([, w]) => w === world).map(([t]) => t).filter((t) => t !== world) : [];
+          return { name: port, role: "output", type: world, trigger: null, generic: false, unknown: false, ...(decodes.length > 0 ? { decodes } : {}) };
+        }),
       } : null;
       blocks.set(name, {
         id: name,

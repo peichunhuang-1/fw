@@ -486,9 +486,16 @@ int main(int argc, char** argv) {
 
     // fw_agent (§4.11): made sure to run, for online parameter changes (§4.8) and crash supervision (M4 S8)
     std::error_code absolute_error;
+    // The launch's session folder (FW_SESSION), told to the agent so the editor and viewer show where it records
+    // (plan 2026-12-07 §1.3 C)
+    std::string session_folder;
+    if (const char* id = std::getenv("FW_SESSION"); id && *id) {
+        const std::string root = spec.runtime_root.empty() ? gf.project_root : spec.runtime_root;
+        session_folder = (std::filesystem::path(root) / "out" / "runs" / id).string();
+    }
     auto agent = std::make_unique<fw::AgentLink>(box, [&node](const std::string& path) { node->box().reload_file(path); },
                                                  fw::BoxControl{std::filesystem::weakly_canonical(graph_path, absolute_error).string(),
-                                                                gf.sha256, &node->box(), &fw::ros::message_definition});
+                                                                gf.sha256, &node->box(), &fw::ros::message_definition, session_folder});
 
     // The executor's threads take the box priority (§5): they are started from a thread that applied it
     BoxExecutors exec(node->get_node_base_interface());

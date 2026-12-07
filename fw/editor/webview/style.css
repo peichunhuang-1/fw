@@ -603,3 +603,5 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .target-elsewhere-error { color: var(--vscode-errorForeground); }
 .target-elsewhere-warning { color: var(--vscode-editorWarning-foreground); }
 .target-switch-one.target-on .target-elsewhere { color: inherit; }
+/* Where the running graph records (plan 2026-12-07 §1.3 C) */
+.tool.run-recording { color: var(--vscode-errorForeground); max-width: 22em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

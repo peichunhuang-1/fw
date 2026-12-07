@@ -11,6 +11,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -26,6 +27,7 @@
 
 #include "fw/bt_msgs.hpp"
 #include "fw/descriptor.hpp"
+#include "fw/runtime_dir.hpp"
 #include "sha256.hpp"
 #include "text.hpp"
 
@@ -600,6 +602,7 @@ std::string graph_name(const std::string& file) {
 
 struct Session {
     std::string id, dir;
+    std::string location, kind;  // the runtime folder it is in, and which (Place::kind)
     std::int64_t start = 0;  // epoch seconds
     std::string graph, graph_file;
     std::vector<FileInfo> files;  // the recordings with fw_run
@@ -608,10 +611,28 @@ struct Session {
     bool recording = false, interrupted = false, changed = false;
 };
 
-struct Project {
+// A runtime folder that may hold recordings (plan 2026-12-07 §4.2): its out/runs has the sessions
+struct Place {
     std::string root;
-    fs::path graphs() const { return fs::path(root) / "graphs"; }
+    std::string kind;  // project, env (FW_RUNTIME_DIR), installed (~/.local/share/fw/<pkg>), given (--runtime-dir)
     fs::path runs() const { return fs::path(root) / "out" / "runs"; }
+};
+
+struct Project {
+    std::string root;  // empty: none (fw rec --runtime-dir or --all away from a project)
+    std::vector<Place> places;
+    fs::path graphs() const { return fs::path(root) / "graphs"; }
+    std::string where() const {  // the places, for a message
+        std::string w;
+        for (const auto& pl : places) w += (w.empty() ? "" : ", ") + pl.runs().string();
+        return w;
+    }
+};
+
+// A recording outside any session, and the runtime folder it is in
+struct Loose {
+    FileInfo file;
+    std::string location;
 };
 
 // The project's current copy of a recorded graph file (graph/<file name>): graphs/<file>, else the first of that
@@ -627,6 +648,7 @@ fs::path current_graph(const Project& p, const std::string& file) {
 
 // same / changed / missing for one attachment against the project (R4)
 std::string compare(const Project& p, const FileInfo::Attachment& a) {
+    if (p.root.empty()) return {};  // no project to compare with
     fs::path cur;
     if (a.name.rfind("graph/", 0) == 0) cur = current_graph(p, a.name.substr(6));
     else if (a.name.rfind("trees/", 0) == 0) cur = p.graphs() / a.name.substr(6);
@@ -694,33 +716,54 @@ Session load_session(const Project& p, const fs::path& dir, std::vector<FileInfo
         const auto u = s.id.find('_');
         s.graph = u == std::string::npos ? std::string() : s.id.substr(u + 1);
     }
+    // What fw rec mv kept of the folder's first name (plan 2026-12-07 §4.2): before the recordings and the name
+    std::string kept;
+    if (read_text(dir / "session.yaml", kept)) {
+        std::istringstream in(kept);
+        for (std::string l; std::getline(in, l);) {
+            const auto c = l.find(": ");
+            if (c == std::string::npos) continue;
+            const std::string k = l.substr(0, c), v = l.substr(c + 2);
+            if (k == "graph" && !v.empty()) s.graph = v;
+            else if (k == "start" && !v.empty() && std::all_of(v.begin(), v.end(), [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)); }))
+                s.start = std::stoll(v);
+        }
+    }
     return s;
 }
 
-std::vector<Session> sessions(const Project& p, std::vector<FileInfo>* unsessioned) {
+// Every place's sessions, newest first; loose: the recordings outside them
+std::vector<Session> sessions(const Project& p, std::vector<Loose>* loose) {
     std::vector<Session> out;
-    std::error_code ec;
-    for (fs::directory_iterator it(p.runs(), ec), e; !ec && it != e; it.increment(ec)) {
-        if (!it->is_directory(ec)) {
-            if (unsessioned && is_mcap(it->path())) unsessioned->push_back(read_file(it->path().string(), false));
-            continue;
+    for (const auto& place : p.places) {
+        std::vector<FileInfo> files;
+        std::vector<FileInfo>* unsessioned = loose ? &files : nullptr;
+        std::error_code ec;
+        for (fs::directory_iterator it(place.runs(), ec), e; !ec && it != e; it.increment(ec)) {
+            if (!it->is_directory(ec)) {
+                if (unsessioned && is_mcap(it->path())) unsessioned->push_back(read_file(it->path().string(), false));
+                continue;
+            }
+            if (fs::is_empty(it->path(), ec)) continue;  // a launch that recorded nothing (S1-10)
+            out.push_back(load_session(p, it->path(), unsessioned));
+            out.back().location = place.root;
+            out.back().kind = place.kind;
         }
-        if (fs::is_empty(it->path(), ec)) continue;  // a launch that recorded nothing (S1-10)
-        out.push_back(load_session(p, it->path(), unsessioned));
+        if (unsessioned) {  // out/ outside runs/
+            const fs::path outdir = fs::path(place.root) / "out";
+            for (fs::recursive_directory_iterator it(outdir, ec), e; !ec && it != e; it.increment(ec)) {
+                if (it->path() == place.runs()) {
+                    it.disable_recursion_pending();
+                    continue;
+                }
+                if (it->is_regular_file(ec) && is_mcap(it->path())) unsessioned->push_back(read_file(it->path().string(), false));
+            }
+            for (auto& f : files) loose->push_back({std::move(f), place.root});
+        }
     }
     std::sort(out.begin(), out.end(), [](const Session& a, const Session& b) {
         return a.start != b.start ? a.start > b.start : a.id > b.id;
     });
-    if (unsessioned) {  // out/ outside runs/
-        const fs::path outdir = fs::path(p.root) / "out";
-        for (fs::recursive_directory_iterator it(outdir, ec), e; !ec && it != e; it.increment(ec)) {
-            if (it->path() == p.runs()) {
-                it.disable_recursion_pending();
-                continue;
-            }
-            if (it->is_regular_file(ec) && is_mcap(it->path())) unsessioned->push_back(read_file(it->path().string(), false));
-        }
-    }
     return out;
 }
 
@@ -767,33 +810,40 @@ std::pair<std::uint64_t, std::uint64_t> span_of(const Session& s) {
 }
 
 // A session by its full name or a unique prefix (S1b-8)
+// In every place (plan 2026-12-07 §4.2): the same name in two places is told apart by --runtime-dir
 std::optional<Session> find_session(const Project& p, const std::string& arg) {
-    std::error_code ec;
-    std::vector<std::string> hits;
-    for (fs::directory_iterator it(p.runs(), ec), e; !ec && it != e; it.increment(ec)) {
-        if (!it->is_directory(ec) || fs::is_empty(it->path(), ec)) continue;  // as fw rec list (S1-10)
-        const std::string n = it->path().filename().string();
-        if (n == arg) {
-            hits = {n};
-            break;
+    std::vector<std::pair<const Place*, fs::path>> exact, prefixed;
+    for (const auto& place : p.places) {
+        std::error_code ec;
+        for (fs::directory_iterator it(place.runs(), ec), e; !ec && it != e; it.increment(ec)) {
+            if (!it->is_directory(ec) || fs::is_empty(it->path(), ec)) continue;  // as fw rec list (S1-10)
+            const std::string n = it->path().filename().string();
+            if (n == arg) exact.emplace_back(&place, it->path());
+            else if (n.rfind(arg, 0) == 0) prefixed.emplace_back(&place, it->path());
         }
-        if (n.rfind(arg, 0) == 0) hits.push_back(n);
     }
+    const auto& hits = exact.empty() ? prefixed : exact;
     if (hits.empty()) {
-        std::fprintf(stderr, "fw rec: no session '%s' under %s\n", arg.c_str(), p.runs().c_str());
+        std::fprintf(stderr, "fw rec: no session '%s' under %s\n", arg.c_str(), p.where().c_str());
         return std::nullopt;
     }
     if (hits.size() > 1) {
-        std::sort(hits.begin(), hits.end());
-        std::fprintf(stderr, "fw rec: '%s' matches %zu sessions; give more of the name:\n", arg.c_str(), hits.size());
-        for (const auto& h : hits) std::fprintf(stderr, "  %s\n", h.c_str());
+        std::vector<std::string> names;
+        for (const auto& [place, dir] : hits) names.push_back(dir.string());
+        std::sort(names.begin(), names.end());
+        std::fprintf(stderr, "fw rec: '%s' matches %zu sessions; give more of the name%s:\n", arg.c_str(), hits.size(),
+                     p.places.size() > 1 ? ", or the place with --runtime-dir" : "");
+        for (const auto& n : names) std::fprintf(stderr, "  %s\n", n.c_str());
         return std::nullopt;
     }
-    return load_session(p, p.runs() / hits[0], nullptr);
+    Session s = load_session(p, hits[0].second, nullptr);
+    s.location = hits[0].first->root;
+    s.kind = hits[0].first->kind;
+    return s;
 }
 
 int rec_list(const Project& p, const std::string& graph, std::optional<std::int64_t> since, bool json) {
-    std::vector<FileInfo> loose;
+    std::vector<Loose> loose;
     auto all = sessions(p, &loose);
     std::vector<const Session*> shown;
     for (const auto& s : all)
@@ -804,7 +854,8 @@ int rec_list(const Project& p, const std::string& graph, std::optional<std::int6
             const Session& s = *shown[i];
             const auto [a, b] = span_of(s);
             o += i ? "," : "";
-            o += "{\"session\":" + json_string(s.id) + ",\"dir\":" + json_string(s.dir) + ",\"start\":" + json_string(iso_time(s.start)) +
+            o += "{\"session\":" + json_string(s.id) + ",\"dir\":" + json_string(s.dir) + ",\"location\":" + json_string(s.location) +
+                 ",\"location_kind\":" + json_string(s.kind) + ",\"start\":" + json_string(iso_time(s.start)) +
                  ",\"graph\":" + json_string(s.graph) + ",\"boxes\":{";
             bool first = true;
             for (const auto& [box, n] : boxes_of(s)) {
@@ -817,16 +868,23 @@ int rec_list(const Project& p, const std::string& graph, std::optional<std::int6
         }
         o += "],\"unsessioned\":[";
         for (std::size_t i = 0; i < loose.size(); ++i)
-            o += std::string(i ? "," : "") + "{\"path\":" + json_string(loose[i].path) +
-                 ",\"time\":" + json_string(iso_time(mtime(loose[i].path))) + ",\"size\":" + std::to_string(loose[i].size) + "}";
+            o += std::string(i ? "," : "") + "{\"path\":" + json_string(loose[i].file.path) + ",\"location\":" + json_string(loose[i].location) +
+                 ",\"time\":" + json_string(iso_time(mtime(loose[i].file.path))) + ",\"size\":" + std::to_string(loose[i].file.size) + "}";
+        o += "],\"locations\":[";
+        for (std::size_t i = 0; i < p.places.size(); ++i)
+            o += std::string(i ? "," : "") + "{\"path\":" + json_string(p.places[i].root) + ",\"kind\":" + json_string(p.places[i].kind) +
+                 ",\"runs\":" + json_string(p.places[i].runs().string()) + "}";
         std::printf("%s]}\n", o.c_str());
         return 0;
     }
     if (shown.empty() && loose.empty()) {
-        std::printf("no recordings under %s\n", p.runs().c_str());
+        std::printf("no recordings under %s\n", p.where().c_str());
         return 0;
     }
+    // Where each is, when it is not the project's own (plan 2026-12-07 §4.2)
+    const bool elsewhere = std::any_of(shown.begin(), shown.end(), [](const Session* s) { return s->kind != "project"; });
     std::vector<std::vector<std::string>> rows{{"SESSION", "START", "GRAPH", "BOXES", "LENGTH", "SIZE", "GIT", "STATE", "NOTE"}};
+    if (elsewhere) rows[0].push_back("IN");
     for (const Session* s : shown) {
         const auto [a, b] = span_of(*s);
         std::string boxes;
@@ -835,6 +893,10 @@ int rec_list(const Project& p, const std::string& graph, std::optional<std::int6
         if (s->changed) state += ",changed";
         rows.push_back({s->id, fmt_time(s->start), s->graph, boxes.empty() ? "-" : boxes, b > a ? fmt_length((b - a) / 1e9) : "-",
                         fmt_size(s->size), git_of(*s).empty() ? "-" : git_of(*s), state, first_line(s->notes)});
+        if (elsewhere) {  // the note column is not the last any more: an empty one reads as a dash
+            if (rows.back()[8].empty()) rows.back()[8] = "-";
+            rows.back().push_back(s->kind == "project" ? "project" : s->location);
+        }
     }
     print_table(rows);
     for (const Session* s : shown)
@@ -843,9 +905,9 @@ int rec_list(const Project& p, const std::string& graph, std::optional<std::int6
     if (!loose.empty()) {
         std::printf("\nwithout a session:\n");
         std::error_code ec;
-        for (const auto& f : loose)
-            std::printf("  %s  %s  %s\n", fmt_time(mtime(f.path)).c_str(),
-                        fs::relative(f.path, p.root, ec).string().c_str(), fmt_size(f.size).c_str());
+        for (const auto& l : loose)
+            std::printf("  %s  %s  %s\n", fmt_time(mtime(l.file.path)).c_str(),
+                        fs::relative(l.file.path, l.location, ec).string().c_str(), fmt_size(l.file.size).c_str());
     }
     return 0;
 }
@@ -866,7 +928,8 @@ int rec_show(const Project& p, const std::string& arg, bool json) {
             if (!recorded.count(a.name) && (a.name.rfind("graph/", 0) == 0 || a.name.rfind("trees/", 0) == 0))
                 recorded[a.name] = compare(p, a);
     if (json) {
-        std::string o = "{\"session\":" + json_string(s->id) + ",\"dir\":" + json_string(s->dir) + ",\"start\":" +
+        std::string o = "{\"session\":" + json_string(s->id) + ",\"dir\":" + json_string(s->dir) + ",\"location\":" + json_string(s->location) +
+                        ",\"location_kind\":" + json_string(s->kind) + ",\"start\":" +
                         json_string(iso_time(s->start)) + ",\"graph\":" + json_string(s->graph) + ",\"state\":" + json_string(state_of(*s)) +
                         ",\"git_commit\":" + json_string(run("git_commit")) + ",\"git_dirty\":" + json_string(run("git_dirty")) +
                         ",\"fw_version\":" + json_string(run("fw_version")) + ",\"abi\":" + json_string(run("abi")) + ",\"files\":[";
@@ -893,6 +956,7 @@ int rec_show(const Project& p, const std::string& arg, bool json) {
         return 0;
     }
     std::printf("session  %s\n", s->id.c_str());
+    std::printf("in       %s\n", s->dir.c_str());
     std::printf("started  %s\n", fmt_time(s->start, true).c_str());
     std::printf("graph    %s\n", s->graph.c_str());
     std::printf("state    %s\n", state_of(*s).c_str());
@@ -1017,16 +1081,55 @@ int rec_note(const Project& p, const std::string& arg, const std::string& text) 
     return 0;
 }
 
+// A session's new name (plan 2026-12-07 §4.2), in the same place. Before the first rename, what its name told (the
+// graph, the start) is kept in session.yaml, which fw rec reads before the recordings and the name.
+int rec_mv(const Project& p, const std::string& arg, const std::string& to) {
+    if (to.empty() || to[0] == '.' || to.find_first_of("/\\") != std::string::npos) {
+        std::fprintf(stderr, "fw rec mv: '%s' is no folder name (no /, not starting with .)\n", to.c_str());
+        return 2;
+    }
+    auto s = find_session(p, arg);
+    if (!s) return 1;
+    if (s->recording) {
+        std::fprintf(stderr, "fw rec mv: %s is still being recorded; rename it once its graph stops\n", s->id.c_str());
+        return 1;
+    }
+    const fs::path from = s->dir, dest = fs::path(s->dir).parent_path() / to;
+    std::error_code ec;
+    if (fs::exists(dest, ec)) {
+        std::fprintf(stderr, "fw rec mv: %s is there already\n", dest.c_str());
+        return 1;
+    }
+    if (!fs::exists(from / "session.yaml", ec)) {
+        std::ofstream f(from / "session.yaml", std::ios::binary);
+        f << "# kept by fw rec mv: what the session's first name told\ngraph: " << s->graph << "\nstart: " << s->start << "\n";
+        if (!f.flush()) {
+            std::fprintf(stderr, "fw rec mv: cannot write %s/session.yaml\n", from.c_str());
+            return 1;
+        }
+    }
+    fs::rename(from, dest, ec);
+    if (ec) {
+        std::fprintf(stderr, "fw rec mv: cannot rename %s: %s\n", from.c_str(), ec.message().c_str());
+        return 1;
+    }
+    std::printf("renamed %s to %s\n", s->id.c_str(), dest.c_str());
+    return 0;
+}
+
 int rec_usage() {
     std::fprintf(stderr,
-                 "usage: fw rec list [--graph <name>] [--since <time>] [--json]\n"
+                 "usage: fw rec list [--graph <name>] [--since <time>] [--all] [--runtime-dir <dir>] [--json]\n"
                  "       fw rec show <session> [--json]\n"
+                 "       fw rec mv <session> <new name>\n"
                  "       fw rec note <session> <text>\n"
                  "       fw rec recover <session>\n"
                  "       fw rec rm <session> [--yes]\n"
                  "       fw rec prune (--older-than <time> | --keep <n>) [--graph <name>] [--yes]\n"
                  "         (time: 2026-11-10, 2026-11-10T08:00, or back from now: 30m, 2h, 3d, 1w;\n"
-                 "          session: its name or a unique prefix; options: --root <project>)\n");
+                 "          session: its name or a unique prefix; options: --root <project>, --runtime-dir <dir>)\n"
+                 "  Recordings are looked for in the project's out/runs, FW_RUNTIME_DIR's and ~/.local/share/fw/<package>'s\n"
+                 "  (--all: every package's there); --runtime-dir <dir>: only that folder's.\n");
     return 2;
 }
 
@@ -1036,8 +1139,8 @@ int rec_command(int argc, char** argv, const std::string& default_root) {
     if (argc < 1) return rec_usage();
     const std::string sub = argv[0];
     std::vector<std::string> args;
-    std::string root = default_root, graph;
-    bool json = false, yes = false;
+    std::string root = default_root, graph, runtime_dir;
+    bool json = false, yes = false, all = false;
     std::optional<std::int64_t> since, older;
     std::optional<long> keep;
     for (int i = 1; i < argc; ++i) {
@@ -1046,7 +1149,9 @@ int rec_command(int argc, char** argv, const std::string& default_root) {
         const char* v = nullptr;
         if (a == "--json") json = true;
         else if (a == "--yes") yes = true;
+        else if (a == "--all") all = true;
         else if (a == "--root" && (v = value())) root = v;
+        else if (a == "--runtime-dir" && (v = value())) runtime_dir = v;
         else if (a == "--graph" && (v = value())) graph = v;
         else if ((a == "--since" || a == "--older-than") && (v = value())) {
             auto t = parse_when(v);
@@ -1063,11 +1168,37 @@ int rec_command(int argc, char** argv, const std::string& default_root) {
         } else if (a.empty() || a[0] != '-' || sub == "note") args.push_back(a);
         else return rec_usage();
     }
-    if (root.empty()) {
-        std::fprintf(stderr, "fw rec: no package.xml above this folder; give the project with --root\n");
+    // Where recordings may be (plan 2026-12-07 §4.2): the project's, FW_RUNTIME_DIR's, the package's runtime folder;
+    // --all: every package's runtime folder; --runtime-dir: only that one
+    Project p{root, {}};
+    auto add = [&](const std::string& dir, const char* kind) {
+        std::error_code ec;
+        const fs::path canon = fs::weakly_canonical(dir, ec);
+        for (const auto& pl : p.places)
+            if (fs::weakly_canonical(pl.root, ec) == canon) return;
+        p.places.push_back({dir, kind});
+    };
+    if (!runtime_dir.empty()) {
+        add(runtime_dir, "given");
+    } else {
+        if (!root.empty()) add(root, "project");
+        if (const char* env = std::getenv("FW_RUNTIME_DIR"); env && *env) add(env, "env");
+        if (!root.empty()) add(fw::default_runtime_dir_for(fw::package_name_from_root(root)), "installed");
+        if (all) {
+            const fs::path home = fs::path(fw::default_runtime_dir_for("x")).parent_path();
+            std::vector<std::string> dirs;
+            std::error_code ec;
+            for (fs::directory_iterator it(home, ec), e; !ec && it != e; it.increment(ec))
+                if (it->is_directory(ec)) dirs.push_back(it->path().string());
+            std::sort(dirs.begin(), dirs.end());
+            for (const auto& d : dirs) add(d, "installed");
+        }
+    }
+    if (p.places.empty()) {
+        std::fprintf(stderr, "fw rec: no package.xml above this folder; give the project with --root, or a runtime folder with "
+                             "--runtime-dir (--all: every package's under ~/.local/share/fw)\n");
         return 2;
     }
-    Project p{root};
     if (sub == "list" && args.empty()) return rec_list(p, graph, since, json);
     if (sub == "show" && args.size() == 1) return rec_show(p, args[0], json);
     if (sub == "note" && args.size() >= 2) {
@@ -1076,6 +1207,7 @@ int rec_command(int argc, char** argv, const std::string& default_root) {
         return rec_note(p, args[0], text);
     }
     if (sub == "recover" && args.size() == 1) return rec_recover(p, args[0]);
+    if (sub == "mv" && args.size() == 2) return rec_mv(p, args[0], args[1]);
     if (sub == "rm" && args.size() == 1) {
         auto s = find_session(p, args[0]);
         if (!s) return 1;

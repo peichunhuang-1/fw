@@ -61,16 +61,20 @@ Sessions are managed with `fw rec` and specified by full name or a unique prefix
 fw rec list                               # every session: time, graph, boxes, length, size, state
 fw rec list --since 2d --graph nav_live
 fw rec show 20261114-0843                 # its files and channels; whether its graph and tree files differ from the project now
+fw rec mv 20261114-0843 tuned_r_gps       # renames it (in the same place)
 fw rec note 20261114-0843 "tuned r_gps"   # appends to the session's notes.md
 fw rec recover 20261114-0843              # repairs an interrupted .mcap.partial into a .mcap
 fw rec rm 20261114-0843 --yes             # without --yes, only lists what would be removed
 fw rec prune --keep 20 --yes              # or --older-than 7d
 ```
 
+Recordings are written under the runtime folder's `out/runs/`: the project itself for `fw launch` and the editor's Run; `~/.local/share/fw/<package>` when an installed package runs with `ros2 launch`; `FW_RUNTIME_DIR` when it is set ([Files and URIs](files.md)). `fw rec` looks in the project, `FW_RUNTIME_DIR` and `~/.local/share/fw/<the project's package name>` in that order, so the `fw rec show <session>` suggested at the end of a run finds the session from the project folder; a session not in the project has an extra `IN` column in `fw rec list` saying where it is. `--all` also lists every package's recordings under `~/.local/share/fw/`, and `--runtime-dir <dir>` looks only in the given folder. Before renaming, `fw rec mv` writes the graph and start time the old name told into the session's `session.yaml`, so the `--graph` filter and the time stay right after the rename. A session still being recorded cannot be renamed or removed.
+
 A session's state is `done`, `recording` (still being written) or `interrupted` (the process did not exit normally). After running `nav_live.graph.yaml` for about 50 seconds, `fw rec show` outputs the following (excerpt):
 
 ```text
 session  20261114-005113_nav_live
+in       /workspaces/ekf_nav/out/runs/20261114-005113_nav_live
 graph    nav_live
 state    done
 size     11.4 MB
@@ -119,6 +123,8 @@ fw viewer is a separate VS Code extension for playing back recordings and viewin
 
 **Playback.** Selecting an `.mcap` file in the Explorer opens it in the viewer. "fw recordings" below the Explorer lists the sessions in `out/runs/`; selecting a session puts all of its files into one playback.
 
+When `fw` is found (the window's `PATH`, or the project's setup script, `fw.setupScript`), the list is what `fw rec list` finds: besides the project, the recordings in `FW_RUNTIME_DIR` and `~/.local/share/fw/<package>`, grouped by place, with each group's full path beside its name; with one place only there are no groups. Each session shows its graph, boxes, length, size, state and the first line of its notes. The context menu has **Rename…** (`fw rec mv`), **Add Note…** (`fw rec note`), **Recover** (only for one that ended abnormally, `fw rec recover`), **Delete** (`fw rec rm`; several can be selected, and they are removed for good once confirmed, not moved to the trash), **Reveal in File Manager** and **Copy Path**; recordings outside a session can be renamed and deleted too. A session still being recorded cannot be renamed or deleted. Without `fw`, only each workspace folder's `out/` is listed, to open but not to manage.
+
 | Action | How |
 |---|---|
 | Moving in time | Drag the timeline; `◀ tick` / `tick ▶` step one tick; `⇤ root` / `root ⇥` jump to the previous or next completion of the root; playback speed 0.25×–8×. The ← and → keys step, and the space bar plays |
@@ -130,7 +136,7 @@ Gaps marked on the timeline mean the trace was interrupted (the tap was turned o
 
 With fw editor installed, the instance drop-down of the tree tab gains "replay \<session\> · mission/mission". When selected, the tree tab becomes read-only and colors nodes according to the moment under the cursor; the data view shows each key's value at that time (requires a key tap recording that key). When the tree file in the recording differs from the project's current one, the tab says so and can open the version in the recording.
 
-**Live view.** While a graph runs, expanding **Live** under "fw recordings" lists the running graphs; selecting one opens the live panel. It works like playback, with data streamed from each box through `fw_agent`:
+**Live view.** While a graph runs, expanding **Live** under "fw recordings" lists the running graphs and the session folder each records to; selecting one opens the live panel. Once a graph ends, its recordings appear in the list by themselves. While a graph runs, the editor's toolbar shows the folder it records to as well (`● <session>`), which opens it in the file manager. It works like playback, with data streamed from each box through `fw_agent`:
 
 - The traces of all behavior trees are streamed as soon as it opens. Other items are checked in the list at the top, or turned on automatically when a topic's panel is opened; they need not be written in `taps:` beforehand, and the graph file is not modified. Resources require an existing tap with a `period`.
 - The cursor follows the newest data by default. Dragging, stepping or playing stops following; `back to live` returns.

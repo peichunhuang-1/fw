@@ -57,6 +57,36 @@
         "command": "fw.viewer.openLive",
         "title": "Watch a running graph live",
         "category": "fw"
+      },
+      {
+        "command": "fw.viewer.renameRecording",
+        "title": "Rename…",
+        "category": "fw"
+      },
+      {
+        "command": "fw.viewer.deleteRecording",
+        "title": "Delete",
+        "category": "fw"
+      },
+      {
+        "command": "fw.viewer.noteRecording",
+        "title": "Add Note…",
+        "category": "fw"
+      },
+      {
+        "command": "fw.viewer.recoverRecording",
+        "title": "Recover",
+        "category": "fw"
+      },
+      {
+        "command": "fw.viewer.revealRecording",
+        "title": "Reveal in File Manager",
+        "category": "fw"
+      },
+      {
+        "command": "fw.viewer.copyRecordingPath",
+        "title": "Copy Path",
+        "category": "fw"
       }
     ],
     "menus": {
@@ -71,6 +101,62 @@
         {
           "command": "fw.viewer.openSession",
           "when": "false"
+        },
+        {
+          "command": "fw.viewer.renameRecording",
+          "when": "false"
+        },
+        {
+          "command": "fw.viewer.deleteRecording",
+          "when": "false"
+        },
+        {
+          "command": "fw.viewer.noteRecording",
+          "when": "false"
+        },
+        {
+          "command": "fw.viewer.recoverRecording",
+          "when": "false"
+        },
+        {
+          "command": "fw.viewer.revealRecording",
+          "when": "false"
+        },
+        {
+          "command": "fw.viewer.copyRecordingPath",
+          "when": "false"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "fw.viewer.renameRecording",
+          "when": "view == fw.recordings && (viewItem =~ /^fw\\.session\\.managed(\\.interrupted)?$/ || viewItem == fw.recording.file)",
+          "group": "1_edit@1"
+        },
+        {
+          "command": "fw.viewer.noteRecording",
+          "when": "view == fw.recordings && viewItem =~ /^fw\\.session\\.managed/",
+          "group": "1_edit@2"
+        },
+        {
+          "command": "fw.viewer.recoverRecording",
+          "when": "view == fw.recordings && viewItem == fw.session.managed.interrupted",
+          "group": "1_edit@3"
+        },
+        {
+          "command": "fw.viewer.deleteRecording",
+          "when": "view == fw.recordings && (viewItem =~ /^fw\\.session\\.managed(\\.interrupted)?$/ || viewItem == fw.recording.file)",
+          "group": "2_delete@1"
+        },
+        {
+          "command": "fw.viewer.revealRecording",
+          "when": "view == fw.recordings && viewItem =~ /^fw\\.(session|recording|recordings)/",
+          "group": "3_path@1"
+        },
+        {
+          "command": "fw.viewer.copyRecordingPath",
+          "when": "view == fw.recordings && viewItem =~ /^fw\\.(session|recording|recordings)/",
+          "group": "3_path@2"
         }
       ]
     },

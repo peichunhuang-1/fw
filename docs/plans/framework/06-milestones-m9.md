@@ -78,6 +78,7 @@
 
 - **L4：stream 積壓**（2026-11-11 定案）：每個 channel 依位元組預算，超過時丟該 channel 最舊的，丟棄數顯示在 viewer；trace 不丟（斷鏈由 C5 / L3 處理）；容器 → agent、agent → 編輯器兩段同一規則
 - **R9**（2026-11-11 定案）：`fw rec note <session> "<文字>"` 在 session 資料夾寫 `notes.md`，記下這次執行的目的（併入 S1b）
+- **R10**（[子圖後續計畫](../2026-12-07-plan-subgraph-followup.md) §4 定案）：錄製在執行期資料夾的 `out/runs/`（專案、`FW_RUNTIME_DIR` 或 `~/.local/share/fw/<套件>`）；`fw rec` 依序找專案、`FW_RUNTIME_DIR`、`~/.local/share/fw/<專案的套件名稱>`，`--all` 列出所有套件的，`--runtime-dir` 只看一個；`list --json` 每個 session 帶 `location`、`location_kind`。`fw rec mv <session> <新名稱>` 在同一個位置改名，改名前把原名稱表示的圖與開始時間寫進 `session.yaml`（`graph:`、`start:` 為 epoch 秒），讀 session 時先讀它。錄製中（`.partial` 被鎖住）的 session 拒絕 `mv` 與 `rm`。box 的 hello 帶 `session`（FW_SESSION 的資料夾），agent 在 `box_up` 與 subscribe 回覆轉出；box 以執行期資料夾找 session 資料夾，與錄製檔相同。viewer 找得到 fw 時以 `fw rec` 列出與整理（依位置分組，Rename／Add Note／Recover／Delete），找不到時只讀工作區的 `out/`。
 
 設計討論結束（2026-11-11）。
 

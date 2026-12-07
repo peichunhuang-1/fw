@@ -102,7 +102,7 @@ suite("the viewer on the real fw", () => {
     v.__test.recordings.liveCollapsed();
     await until("the connection closed", () => !v.__test.stream.connected);
     const files = await until("the session's recording", async () => {
-      const sessions = (await view.getChildren()).filter((i) => i.kind === "session");
+      const sessions = (await view.getChildren()).filter((i) => i.kind === "recSession");  // listed by fw rec (plan 2026-12-07 §4.2)
       for (const s of sessions) {
         const f = (await view.getChildren(s)).map((i) => view.getTreeItem(i));
         if (f.some((x) => String(x.label).endsWith(".mcap"))) return f;
@@ -119,5 +119,45 @@ suite("the viewer on the real fw", () => {
     const x = (last.value as { pose: { position: { x: number } } }).pose.position.x;
     assert.ok(Number.isInteger(x) && x >= 1 && x <= 80, `the last pose decoded: x = ${x}`);  // stopped wherever it was
     assert.equal(launch.exitCode === 0 || launch.signalCode === null, true, `fw launch: ${log.slice(-2000)}`);
+  });
+
+  // plan 2026-12-07 §4.2: the view manages the recordings with fw rec, and what it shows is what fw rec list says
+  test("a session renamed, noted and deleted from the recordings view, as fw rec list sees it", async () => {
+    const v = await api();
+    const view = v.__test.recordings;
+    view.refresh();
+    const top = await view.getChildren();
+    const first = top.find((i) => i.kind === "recSession");
+    assert.ok(first && first.kind === "recSession", `fw rec lists the session: ${JSON.stringify(top.map((i) => i.kind))}`);
+    assert.equal(first.rec.location_kind, "project");
+    assert.equal(view.getTreeItem(first).contextValue, "fw.session.managed");
+    const told: string[] = [];
+    view.tell = (m) => void told.push(m);
+    const fwList = () => JSON.parse(require("node:child_process").execFileSync("fw", ["rec", "list", "--json", "--root", root], { encoding: "utf8" })) as
+      { sessions: { session: string; note: string }[] };
+
+    view.ask = async () => "renamed_live";
+    await view.rename(first);
+    assert.deepEqual(told, []);
+    const renamed = await until("the new name", async () =>
+      (await view.getChildren()).find((i) => i.kind === "recSession" && i.rec.session === "renamed_live"));
+    assert.ok(fwList().sessions.some((s) => s.session === "renamed_live"), "fw rec list has it too");
+
+    view.ask = async () => "the live run";
+    await view.note(renamed);
+    await until("its note", async () =>
+      (await view.getChildren()).find((i) => i.kind === "recSession" && i.rec.session === "renamed_live" && i.rec.note === "the live run"));
+
+    let asked = "";
+    view.confirm = async (m) => ((asked = m), false);
+    await view.delete([renamed]);
+    assert.match(asked, /Delete renamed_live\? It is removed for good/);
+    assert.ok(fs.existsSync(path.join(root, "out/runs/renamed_live")), "no means nothing removed");
+    view.confirm = async () => true;
+    await view.delete([renamed]);
+    assert.deepEqual(told, []);
+    assert.ok(!fs.existsSync(path.join(root, "out/runs/renamed_live")));
+    await until("gone from the view", async () => !(await view.getChildren()).some((i) => i.kind === "recSession" && i.rec.session === "renamed_live"));
+    assert.ok(!fwList().sessions.some((s) => s.session === "renamed_live"));
   });
 });

@@ -297,7 +297,8 @@ Result Container::configure() {
         std::string session;  // {session} (§6 M9 R2): reserved only when something uses it
         auto need_session = [&] {
             if (!session.empty()) return true;
-            const std::string why = internal::session(c.g.root, c.g.file, session);
+            // in the runtime folder, as the recordings (an installed package's share/ is not where the launch made it)
+            const std::string why = internal::session(c.g.runtime_root.empty() ? c.g.root : c.g.runtime_root, c.g.file, session);
             if (!why.empty()) c.emit(Severity::error, "box '" + c.box_name + "': no session: " + why);
             return why.empty();
         };

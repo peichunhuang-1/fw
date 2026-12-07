@@ -591,7 +591,7 @@ TEST_CASE(a_subscriber_sees_the_boxes_their_statistics_and_their_end) {
     fw::Container c(gained());
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
     ::setenv("FW_LAUNCH_PID", "4242", 1);
-    auto link = std::make_unique<fw::AgentLink>("seen", [](const std::string&) {}, fw::BoxControl{"/g.graph.yaml", "abc123", &c, {}});
+    auto link = std::make_unique<fw::AgentLink>("seen", [](const std::string&) {}, fw::BoxControl{"/g.graph.yaml", "abc123", &c, {}, "/p/out/runs/20260101-000000_g"});
     ::unsetenv("FW_LAUNCH_PID");
 
     auto sub = connected();
@@ -604,6 +604,7 @@ TEST_CASE(a_subscriber_sees_the_boxes_their_statistics_and_their_end) {
     CHECK(boxes["boxes"][0]["box"].as<std::string>() == "seen" && boxes["boxes"][0]["pid"].as<long>() == ::getpid());
     CHECK(boxes["boxes"][0]["graph"].as<std::string>() == "/g.graph.yaml" && boxes["boxes"][0]["sha256"].as<std::string>() == "abc123");
     CHECK(boxes["boxes"][0]["launch_pid"].as<long>() == 4242);
+    CHECK(boxes["boxes"][0]["session"].as<std::string>() == "/p/out/runs/20260101-000000_g");  // plan 2026-12-07 §1.3 C
 
     auto s = next_push(*sub, "stats");
     CHECK(s.IsDefined() && s["box"].as<std::string>() == "seen" && s["pid"].as<long>() == ::getpid());
@@ -648,7 +649,7 @@ TEST_CASE(a_subscriber_sees_the_boxes_their_statistics_and_their_end) {
 TEST_CASE(a_tap_switch_goes_through_and_a_refusal_comes_back_as_it_is) {
     fw::Container c(gained());
     CHECK(c.configure() == fw::Result::ok);
-    fw::AgentLink link("tapped", [](const std::string&) {}, fw::BoxControl{"/g.graph.yaml", "abc", &c, {}});
+    fw::AgentLink link("tapped", [](const std::string&) {}, fw::BoxControl{"/g.graph.yaml", "abc", &c, {}, ""});
     auto ed = connected();
     const long me = ::getpid();
     YAML::Node r;
@@ -793,7 +794,7 @@ TEST_CASE(a_viewer_watches_a_stream_while_anybody_watches) {
     fw::Container c(g);
     CHECK(c.configure() == fw::Result::ok && c.activate() == fw::Result::ok);
     const long me = ::getpid();
-    fw::BoxControl control{"/s.graph.yaml", "abc", &c, [](const std::string& type) { return type == "test_msgs/msg/Gain" ? "float64 k\n" : ""; }};
+    fw::BoxControl control{"/s.graph.yaml", "abc", &c, [](const std::string& type) { return type == "test_msgs/msg/Gain" ? "float64 k\n" : ""; }, ""};
     auto link = std::make_unique<fw::AgentLink>("streamy", [](const std::string&) {}, control);
 
     Viewer v;
@@ -1207,7 +1208,7 @@ TEST_CASE(the_messages_the_extensions_read_are_as_their_fixture_says) {
     };
 
     ::setenv("FW_LAUNCH_PID", "4242", 1);
-    fw::BoxControl control{"/shape.graph.yaml", "abc", &c, [](const std::string&) { return "float64 k\n"; }};
+    fw::BoxControl control{"/shape.graph.yaml", "abc", &c, [](const std::string&) { return "float64 k\n"; }, ""};
     auto link = std::make_unique<fw::AgentLink>("shaped", [](const std::string&) {}, control);
     ::unsetenv("FW_LAUNCH_PID");
     c.push("r.x", fw::make_msg(1, fw::Time{1}));  // a port, a handler and an output with counts

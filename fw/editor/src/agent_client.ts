@@ -17,6 +17,7 @@ export interface BoxInfo {
   graph: string;      // absolute
   sha256: string;     // of its text when the box read it
   launch_pid: number | null;  // the fw launch that started it; none when something else did
+  session?: string;  // the folder it records to (plan 2026-12-07 §1.3 C); none or empty: not told
 }
 
 function connectTo(file: string): Promise<net.Socket | null> {

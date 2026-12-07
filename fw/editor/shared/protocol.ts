@@ -38,6 +38,9 @@ export interface GraphPort {
   hardware?: HardwareField[];
   // A sub-graph instance's built-in config pin (plan 2026-12-07 §1.3 B): it takes a config overrides file
   config?: boolean;
+  // An output of a block only in the world: the fw types its message decodes into (their .msg form is it). An input
+  // of one of them takes it, as fw check's sim target gives the port the type of the inputs it feeds
+  decodes?: string[];
 }
 
 // A FW_HARDWARE input's field (plan isaac-sim D10) and, once fw check read the robot's hardware, how the robot fills it
@@ -292,6 +295,7 @@ export interface RunView {
   failure: string | null;  // why the last Run or Stop did nothing
   agentFailure: string | null;
   crashes: CrashRecord[];  // of this graph, oldest first
+  recording: string | null;  // the session folder the running boxes record to (plan 2026-12-07 §1.3 C)
 }
 
 // What both pages are sent, a graph's and a tree file's (the extension's CanvasSession sends these)
@@ -357,6 +361,7 @@ export type FromWebview =
   | { type: "autoLayout"; nodes: { id: string; x: number; y: number }[]; routes: Record<string, [number, number][]>; only?: boolean }  // only: these nodes, the rest stay (a group's tab)
   | { type: "run" }
   | { type: "stop" }
+  | { type: "revealRecording" }  // the running session's folder, in the system's file manager
   // The simulated world (plan isaac-sim D9): the target shown and run; a port bound to one of the robot's resources
   // (null: unbound); the robot.yaml picked; a block only in the world, made from a resource
   | { type: "setTarget"; target: Target }

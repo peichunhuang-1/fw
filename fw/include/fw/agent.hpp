@@ -51,6 +51,9 @@ struct BoxControl {
     Container* container = nullptr;  // statistics and taps; outlives the link
     // A streamed type's ros2msg definition (§6 M9 S5-8), for its watchers; unset or empty: they use their own
     std::function<std::string(const std::string& type)> schema;
+    // The folder of the launch's session (FW_SESSION, under the runtime folder's out/runs), where the box's tap
+    // recordings go (plan 2026-12-07 §1.3 C); empty: run alone, it is made when something records
+    std::string session;
 };
 
 // The box side (fw_container): keeps a connection to fw_agent while boxes run, reconnecting (and starting it again)

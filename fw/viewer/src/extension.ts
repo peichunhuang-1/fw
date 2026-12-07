@@ -7,7 +7,7 @@ import { API_VERSION, type ReplayHandle, type ViewerApi } from "./api";
 import { AgentStream } from "./core/agent_stream";
 import { LiveSession, MB } from "./core/live";
 import { ReplayPanel } from "./panel";
-import { RecordingsView } from "./recordings_view";
+import { RecordingsView, type Item } from "./recordings_view";
 import { emulateLink } from "./link";
 
 const panels = new Set<ReplayPanel>();
@@ -139,7 +139,7 @@ export function activate(context: vscode.ExtensionContext): ViewerApi & { __test
   const stream = new AgentStream();
   context.subscriptions.push({ dispose: () => stream.close() });
   const view = new RecordingsView(stream);
-  const tree = vscode.window.createTreeView("fw.recordings", { treeDataProvider: view });
+  const tree = vscode.window.createTreeView("fw.recordings", { treeDataProvider: view, canSelectMany: true });
   context.subscriptions.push(
     vscode.window.registerCustomEditorProvider("fw.mcap", new McapEditor(context), {
       webviewOptions: { retainContextWhenHidden: true },
@@ -149,6 +149,20 @@ export function activate(context: vscode.ExtensionContext): ViewerApi & { __test
     tree.onDidCollapseElement((e) => e.element.kind === "live" && view.liveCollapsed()),
     tree.onDidChangeVisibility((e) => !e.visible && view.liveCollapsed()),
     vscode.commands.registerCommand("fw.viewer.refreshRecordings", () => view.refresh()),
+    // The recordings' context menu (plan 2026-12-07 §4.2); Delete takes what is selected with the item
+    vscode.commands.registerCommand("fw.viewer.renameRecording", (item?: Item) => item && view.rename(item)),
+    vscode.commands.registerCommand("fw.viewer.deleteRecording", (item?: Item, selected?: Item[]) =>
+      view.delete(selected?.length ? selected : item ? [item] : [])),
+    vscode.commands.registerCommand("fw.viewer.noteRecording", (item?: Item) => item && view.note(item)),
+    vscode.commands.registerCommand("fw.viewer.recoverRecording", (item?: Item) => item && view.recover(item)),
+    vscode.commands.registerCommand("fw.viewer.revealRecording", (item?: Item) => {
+      const p = item && RecordingsView.pathOf(item);
+      if (p) void vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(p));
+    }),
+    vscode.commands.registerCommand("fw.viewer.copyRecordingPath", (item?: Item) => {
+      const p = item && RecordingsView.pathOf(item);
+      if (p) void vscode.env.clipboard.writeText(p);
+    }),
     vscode.commands.registerCommand("fw.viewer.openLive", async (graph?: string) => {
       if (graph === undefined) {
         stream.want("command", true);  // a moment to hear of the running graphs

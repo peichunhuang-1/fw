@@ -223,7 +223,7 @@ std::string idle_case(int n, int boxes, double seconds, bool agent, std::string&
         }
         if (agent)
             links.push_back(std::make_unique<fw::AgentLink>(
-                "bench", [](const std::string&) {}, fw::BoxControl{"/bench.graph.yaml", "", cs.back().get(), {}}));
+                "bench", [](const std::string&) {}, fw::BoxControl{"/bench.graph.yaml", "", cs.back().get(), {}, ""}));
     }
     std::this_thread::sleep_for(1s);
     const pid_t apid = agent ? agent_pid() : 0;

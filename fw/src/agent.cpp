@@ -485,6 +485,7 @@ struct AgentLink::Impl {
             bool ok = send(*c, "{\"op\":\"hello\",\"role\":\"box\",\"box\":" + json_string(box) + ",\"pid\":" +
                               std::to_string(::getpid()) + ",\"graph\":" + json_string(control.graph) +
                               ",\"sha256\":" + json_string(control.sha256) + ",\"launch_pid\":" + launch_pid +
+                              ",\"session\":" + json_string(control.session) +
                               ",\"files\":" + sent_files + "}");
             stats_wanted = false;  // the agent says so after this hello
             {

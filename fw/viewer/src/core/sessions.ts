@@ -35,7 +35,7 @@ async function entries(dir: string) {
   }
 }
 
-async function fileOf(p: string): Promise<RecordingFile> {
+export async function fileOf(p: string): Promise<RecordingFile> {
   let s: FileSummary;
   try {
     s = await readSummary(p);
@@ -83,6 +83,13 @@ async function folderSize(dir: string): Promise<number> {
   return n;
 }
 
+// A session folder's recordings, by name (what a session opens to)
+export async function sessionRecordings(dir: string): Promise<RecordingFile[]> {
+  const out: RecordingFile[] = [];
+  for (const e of await entries(dir)) if (e.isFile() && isMcap(e.name)) out.push(await fileOf(path.join(dir, e.name)));
+  return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
 export async function listRecordings(root: string): Promise<Recordings> {
   const runs = path.join(root, "out", "runs");
   const sessions: Session[] = [];
@@ -111,6 +118,12 @@ export async function listRecordings(root: string): Promise<Recordings> {
     s.start = sessionTime(s.id) ?? (await fs.stat(p)).mtimeMs;
     const u = s.id.indexOf("_");
     s.graph = graphFile ? graphName(graphFile) : u >= 0 ? s.id.slice(u + 1) : "";
+    // What fw rec mv kept of its first name (plan 2026-12-07 §4.2), before the recordings and the name
+    const kept = await fs.readFile(path.join(p, "session.yaml"), "utf8").catch(() => "");
+    const keptGraph = /^graph: (.+)$/m.exec(kept)?.[1];
+    const keptStart = /^start: (\d+)$/m.exec(kept)?.[1];
+    if (keptGraph) s.graph = keptGraph;
+    if (keptStart) s.start = Number(keptStart) * 1000;
     s.notes = firstLine(await fs.readFile(path.join(p, "notes.md"), "utf8").catch(() => ""));
     sessions.push(s);
   }

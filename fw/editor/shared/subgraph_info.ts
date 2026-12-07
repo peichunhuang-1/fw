@@ -5,6 +5,7 @@ export interface SubgraphPortInfo {
   name: string;
   type: string | null;  // from the inner port it names (the manifest); null when that cannot be told
   inner: string[];      // the inner block.port(s) it names, as the file writes them
+  generic?: boolean;    // every inner port with a type is generic: the instance's T, which fits any type (fw check decides)
 }
 
 export interface SubgraphInfo {

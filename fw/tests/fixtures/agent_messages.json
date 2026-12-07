@@ -5,6 +5,7 @@
       "graph": "string",
       "launch_pid": "number",
       "pid": "number",
+      "session": "string",
       "sha256": "string",
       "tappable": []
     },
@@ -150,6 +151,7 @@
       "graph": "string",
       "launch_pid": "number",
       "pid": "number",
+      "session": "string",
       "sha256": "string",
       "tappable": [{
         "kind": "string",

@@ -290,6 +290,10 @@ test("Run and Stop: what the agent says and what we started", () => {
   assert.equal(view({ boxes: [box(5, "other")] }).stale, true);
   assert.equal(view({ exit: "e", childAlive: true }).exit, null, "only once it is over");
   assert.equal(view({ exit: "e" }).exit, "e");
+  // Where it records (plan 2026-12-07 §1.3 C): the session folder a box told, while it runs
+  assert.equal(view({ boxes: [box(5), { ...box(5), session: "/p/out/runs/20260101-000000_g" }] }).recording, "/p/out/runs/20260101-000000_g");
+  assert.equal(view({ boxes: [box(5)] }).recording, null, "a box from before it said");
+  assert.equal(view({}).recording, null);
 });
 
 test("only a fw launch gets the signal", () => {
@@ -1752,7 +1756,7 @@ function sentAs(type: string, declared: Record<string, string>, where: string) {
 }
 
 test("the agent's messages are what the editor's types say", () => {
-  const boxInfo: Record<keyof BoxInfo, string> = { box: "string", pid: "number", graph: "string", sha256: "string", launch_pid: "number" };
+  const boxInfo: Record<keyof BoxInfo, string> = { box: "string", pid: "number", graph: "string", sha256: "string", launch_pid: "number", session: "string" };
   sentAs("BoxInfo", boxInfo, "box_up/info");
   sentAs("BoxInfo", boxInfo, "subscribe (reply)/boxes/[]");
   const crash: Record<keyof CrashRecord, string> = { box: "string", pid: "number", graph: "string", time: "number" };
@@ -2177,6 +2181,68 @@ test("sim: the world node, the blocks' bindings and targets, and a block only in
   assert.equal(bare.none, true);
   assert.equal(bare.robotName, null);
   assert.equal(auto.world.none, false);
+});
+
+// A block only in the world (diffbot_slam's cameras): its message fits an input whose type decodes from it, as fw
+// check's sim target gives the port the type of the inputs it feeds; a type that does not is still refused
+test("sim: a block only in the world wires to an input whose type decodes from its message", () => {
+  const m = readManifest(JSON.stringify({ fw_manifest: 1, builtin: [], packages: [{ package: "p", blocks: [{
+    name: "Fuse", kind: "algorithm", inputs: [{ name: "imu", type: "fw/Imu" }, { name: "pose", type: "fw/PoseStamped" }],
+    outputs: [], calls: [], serves: [], resources: [],
+  }], types: [{ name: "fw/Imu", wire: "sensor_msgs/msg/Imu" }, { name: "fw/PoseStamped", wire: "geometry_msgs/msg/PoseStamped" },
+    { name: "p/Inner", wire: null }] }] }));
+  assert.ok(typeof m !== "string");
+  assert.deepEqual([...m.wires!], [["fw/Imu", "sensor_msgs/msg/Imu"], ["fw/PoseStamped", "geometry_msgs/msg/PoseStamped"]]);
+  const text = SIM_GRAPH.replace("      plan: { algorithm: fw/Not }\n",
+    "      plan: { algorithm: fw/Not }\n      sensor: { sim: { imu: imu }, targets: [sim] }\n      fuse: { algorithm: Fuse }\n");
+  const g = parseGraph(text, m, {}, [], SIM).graph!;
+  const out = g.blocks.find((x) => x.id === "sensor")!.outputs[0];
+  assert.deepEqual([out.type, out.decodes], ["sensor_msgs/msg/Imu", ["fw/Imu"]]);
+  assert.equal(wireProblem(g, g, { source: "sensor", sourceHandle: "imu", target: "fuse", targetHandle: "imu" }), null);
+  assert.equal(wireProblem(g, g, { source: "sensor", sourceHandle: "imu", target: "fuse", targetHandle: "pose" }),
+    "sensor.imu is sensor_msgs/msg/Imu, fuse.pose is fw/PoseStamped");
+});
+
+// The canvas's wire rule against fw check's: what fw check accepts, the canvas draws (2026-12-07). A sub-graph pin on
+// a generic inner port takes the instance's T; a folded group's pin is its block's port, of its block's type; a block
+// only in the world binds any of the world's sensors; Replace with… takes the type a world-only port decodes into
+test("the canvas's wire rules follow fw check: generic sub-graph pins, folded group pins, world-only blocks", () => {
+  const m = readManifest(JSON.stringify({ fw_manifest: 1, builtin: [], packages: [{ package: "p", blocks: [
+    { name: "Mix", kind: "algorithm", inputs: [{ name: "in", type: "T", generic: true }], outputs: [{ name: "out", type: "T", generic: true }],
+      calls: [], serves: [], resources: [] },
+    { name: "Fuse", kind: "algorithm", inputs: [{ name: "imu", type: "fw/Imu" }], outputs: [{ name: "pose", type: "fw/PoseStamped" }],
+      calls: [], serves: [], resources: [] },
+  ], types: [{ name: "fw/Imu", wire: "sensor_msgs/msg/Imu" }] }] }));
+  assert.ok(typeof m !== "string");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fw-wire-"));
+  try {
+    fs.writeFileSync(path.join(dir, "mix.subgraph.yaml"),
+      "version: 1\nblocks:\n  x: { algorithm: Mix }\nports:\n  inputs: { in: { to: x.in } }\n  outputs: { out: { from: x.out } }\n");
+    const info = readSubgraphInfo("mix.subgraph.yaml", dir, null, [], m);
+    assert.deepEqual(info.inputs.map((p) => [p.name, p.type, p.generic]), [["in", "T", true]]);
+    const text = SIM_GRAPH.replace("      plan: { algorithm: fw/Not }\n",
+      "      plan: { algorithm: fw/Not }\n      mix: { subgraph: mix.subgraph.yaml }\n      fuse: { algorithm: Fuse }\n" +
+      "      sensor: { sim: { imu: imu }, targets: [sim] }\n      gone: { algorithm: Missing }\n") +
+      "groups:\n  loop: { period: 10ms, blocks: [fuse] }\n";
+    const g = parseGraph(text.replace("edges: []", "edges:\n  - sensor.imu -> gone.in"), m, {}, [], SIM, [], [], [info]).graph!;
+    // fw check settles the instance's T: any type goes in
+    assert.equal(wireProblem(g, g, { source: "fuse", sourceHandle: "pose", target: "mix", targetHandle: "in" }), null);
+    // The folded group's pin is fuse.imu, an fw/Imu: an fw/PoseStamped is refused, as fw check would; the world's IMU fits
+    const shown = foldGroups(g, {}, "sim");
+    assert.equal(wireProblem(g, shown, { source: "mix", sourceHandle: "out", target: "loop:loop", targetHandle: "fuse.imu" }), null);
+    assert.equal(wireProblem(g, shown, { source: "loop:loop", sourceHandle: "fuse.pose", target: "loop:loop", targetHandle: "fuse.imu" }),
+      "fuse.pose is fw/PoseStamped, fuse.imu is fw/Imu");
+    assert.equal(wireProblem(g, shown, { source: "sensor", sourceHandle: "imu", target: "loop:loop", targetHandle: "fuse.imu" }), null);
+    // A block only in the world binds another sensor, not an actuator
+    assert.equal(bindProblem(g, "sensor", "imu", "joints"), null);
+    assert.match(bindProblem(g, "sensor", "imu", "wheels") ?? "", /wheels is an actuator.*a block only in the world has outputs only/);
+    // A block missing from the manifest, fed by the world's IMU: one whose input is fw/Imu replaces it
+    assert.equal(replaceCandidates(g, m, "gone").find((c) => c.name === "Fuse")?.why, "it has no input 'in'");
+    const fed = parseGraph(text.replace("edges: []", "edges:\n  - sensor.imu -> gone.imu"), m, {}, [], SIM, [], [], [info]).graph!;
+    assert.equal(replaceCandidates(fed, m, "gone").find((c) => c.name === "Fuse")?.why, null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("sim: what a binding may name, and why not", () => {

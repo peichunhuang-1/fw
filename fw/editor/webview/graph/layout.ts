@@ -265,7 +265,18 @@ export function keepState(previous: AnyNode[], next: AnyNode[]): AnyNode[] {
   });
 }
 
-function outType(graph: GraphView, node: string, handle: string | null): GraphPort | null {
+// A folded group's node is not a block: its pin is its block's port, named block.port, which full has
+function inner(full: GraphView, node: string, handle: string | null): [GraphView["blocks"][number] | undefined, string | null] {
+  if (!isLoopId(node) || !handle?.includes(".")) return [undefined, handle];
+  const dot = handle.indexOf(".");
+  return [full.blocks.find((x) => x.id === handle.slice(0, dot)), handle.slice(dot + 1)];
+}
+
+function outType(full: GraphView, graph: GraphView, node: string, handle: string | null): GraphPort | null {
+  if (isLoopId(node)) {
+    const [b, port] = inner(full, node, handle);
+    return b?.outputs.find((p) => p.name === port) ?? null;
+  }
   const b = graph.blocks.find((x) => x.id === node);
   if (b) return b.outputs.find((p) => p.name === handle) ?? null;
   const r = graph.resources.find((x) => x.id === node);
@@ -273,9 +284,10 @@ function outType(graph: GraphView, node: string, handle: string | null): GraphPo
   return null;
 }
 
-// Only that the two types differ; every other rule is fw check's (§4.9). graph: what the canvas shows, whose ports the
-// line joins; full: the graph's blocks, those a group folds too. A binding to the world names its block's port, and
-// a folded group's node is not its blocks, so the world's rules (plan isaac-sim D9) read full.
+// Only that the two types differ (a block only in the world's message fits an input that decodes from it); every
+// other rule is fw check's (§4.9). graph: what the canvas shows, whose ports the line joins; full: the graph's blocks,
+// those a group folds too. A binding to the world names its block's port, and a folded group's node is not its
+// blocks, so the world's rules (plan isaac-sim D9) read full.
 export function wireProblem(full: GraphView, graph: GraphView, c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }): string | null {
   if (!c.source || !c.target) return null;
   // To the outline's side in a group's tab: no line, the port is shown on the group's node, where its lines are drawn
@@ -291,11 +303,13 @@ export function wireProblem(full: GraphView, graph: GraphView, c: { source: stri
     const [node, port, res] = c.source === WORLD_ID ? [c.target, c.targetHandle, c.sourceHandle] : [c.source, c.sourceHandle, c.targetHandle];
     return port && res ? bindProblem(full, node, port, res) : null;
   }
-  const from = outType(graph, c.source, c.sourceHandle ?? null);
-  const to = graph.blocks.find((x) => x.id === c.target)?.inputs.find((p) => p.name === c.targetHandle);
+  const from = outType(full, graph, c.source, c.sourceHandle ?? null);
+  const [into, port] = isLoopId(c.target) ? inner(full, c.target, c.targetHandle ?? null)
+    : [graph.blocks.find((x) => x.id === c.target), c.targetHandle ?? null];
+  const to = into?.inputs.find((p) => p.name === port);
   if (!from?.type || !to?.type || from.generic || to.generic || from.type === to.type) return null;
-  const fromName = c.sourceHandle ? `${c.source}.${c.sourceHandle}` : c.source;
-  return `${fromName} is ${from.type}, ${c.target}.${c.targetHandle} is ${to.type}`;
+  if (from.decodes?.includes(to.type)) return null;  // the world's message, decoded into the input's type (fw check's sim)
+  return `${endpointText(c.source, c.sourceHandle)} is ${from.type}, ${endpointText(c.target, c.targetHandle)} is ${to.type}`;
 }
 
 // A refused wire, held for a while under the canvas; a binding refused for a missing TypeAdapter offers to write it
