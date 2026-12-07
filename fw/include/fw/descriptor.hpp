@@ -19,7 +19,7 @@
 // refers to the one of the version it is compiled with. A library built against another version therefore fails at
 // dlopen with an undefined fw_abi_v<old> (the loader reports it as an ABI mismatch), before any of its code runs:
 // the descriptor's tag below is compared only after a descriptor has crossed, too late when its layout changed.
-#define FW_ABI_VERSION 12
+#define FW_ABI_VERSION 13
 #define FW_ABI_CAT(a, b) FW_ABI_CAT_I(a, b)
 #define FW_ABI_CAT_I(a, b) a##b
 #define FW_ABI_ANCHOR FW_ABI_CAT(fw_abi_v, FW_ABI_VERSION)
@@ -38,7 +38,8 @@ namespace fw {
 // 7: sync groups, generic ports (M5); 8: behavior tree leaves, enums (M8); 9: BtTrace.ticked (M9);
 // 10: the C++ spelling and file of registered port types (M6 / M8 supplement); 11: effectors (§4.7: SAFE_STOP,
 // WATCHDOG, ON_EMERGENCY) and samplers (§4.3 groups); 12: devices replace effectors and samplers (§4.7: SAFE_STOP,
-// WATCHDOG and ON_EMERGENCY on any algorithm class; ON_READ). Raise FW_ABI_VERSION above, not this
+// WATCHDOG and ON_EMERGENCY on any algorithm class; ON_READ); 13: a sub-graph instance's config overrides
+// (BlockDescriptor::check_overridden, ParamDecoder's second file, PluginContext::overrides). Raise FW_ABI_VERSION above, not this
 inline constexpr std::uint32_t kAbiVersion = FW_ABI_VERSION;
 
 #if defined(__aarch64__)
