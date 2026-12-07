@@ -48,14 +48,15 @@
 
 **A. 已安裝的子圖讀自己套件的檔案**
 
-- 實例來自已安裝的套件 P 時，子圖裡讀取用的 URI 一律讀 P 的 `share/P/`：
-  - `config://`；
-  - `data://` 的讀取；
-  - plugin 讀的檔案，例如 `orb_vocabulary://`。
-- 寫入（`out://`、`state://`、`data://` 的寫回、參數提案）寫在放置它的圖的執行期資料夾；參數提案寫進覆寫檔（B）。
+- 「已安裝的子圖」指以 `pkg://P/...` 放置、且 P 不是放置它的專案本身的子圖。以 `pkg://` 指向自己的套件時，當作專案內的子圖，否則改了原始碼的 config 要重新建置才會生效。
+- 實例來自已安裝的套件 P 時：
+  - `config://`：只讀 P 的 `share/P/config/`（唯讀的預設）；要改的值寫在覆寫檔（B）。
+  - `data://` 與 plugin 讀的檔案（例如 `orb_vocabulary://`）：先找放置它的圖的執行期資料夾，再找 P 的 `share/P/`。這與已安裝的根圖現在的規則（`resolve_uri_path`：先執行期資料夾、再套件）相同；`store:` 在結束時寫回執行期資料夾，下次啟動讀到的是寫回的那一份，而不是套件的初始檔。
+  - 寫入（`out://`、`state://`、`data://` 的寫回）寫在放置它的圖的執行期資料夾。
+  - 參數：未確認的修改與提案照現在的規則暫存在執行期資料夾的 `.fw/pending/`，`fw params commit` 寫進覆寫檔（B）。
 - 需要的改動：
   - 展開時記下每個實例內部 block 的來源套件（`SubgraphOrigin` 已有 `package`）；
-  - `resolve_uri_path` 對這些 block 以 P 的 share 為讀取的 root；
+  - `resolve_uri_path` 對這些 block 以 P 的 share 為退回的唯讀 root（`config://` 則只用它）；
   - `fw check` 的 config 檢查也套用同一個規則。
 - plugin 讀的套件自有檔案（例如 orb 的詞彙檔）由專案自己在 `CMakeLists.txt` 以一般的 `install()` 安裝到 `share/<套件>/<scheme>/`；`fw pack` 打包的是暫存安裝的內容，所以會一起進 `.deb`。`fw/docs` 的 plugin 一節寫明這個慣例（§6 決定 3）。
 - orb：`CMakeLists.txt` 加上 `install(FILES orb_vocabulary/ORBvoc.bin DESTINATION share/${PROJECT_NAME}/orb_vocabulary)`，與本階段一起做。
@@ -84,6 +85,7 @@
 
   - 巢狀的子圖以實例名稱為前綴：`d/drive.yaml:`。
   - 選這種寫法而不是 `/orb_extractor/...`：鍵與子圖裡的 URI 一一對應，子資料夾（`sensors/lidar.yaml`）也不會混淆。
+  - 鍵裡的 `/` 在參數的路徑（`#/a/b`，JSON Pointer）中要寫成 `~1`（`param_pointer` 已支援），手寫不便。所以 `fw params` 與編輯器不用覆寫檔的路徑指定參數，而是以實例與子圖裡的 URI 指定（見「執行中」）。
 - 合併規則：
   - map 逐鍵深合併，純量與清單整個取代；
   - 覆寫檔沒寫的參數用預設；
@@ -93,18 +95,24 @@
   - 寫了參數結構沒有的欄位（拼錯時不會被悄悄忽略）；
   - 型別不符。
 - 沒有接 `config` 時，行為與現在相同，只讀預設。
+- 與現有規則的關係：
+  - 「同一個 URI（含片段）只能對應一種型別」（[參數](../../fw/docs/concepts/params.md)）：接到 `config` 接腳的 URI 不是某一種參數結構，因此它不能同時接到 block 的埠。同一個子圖的多個實例可以共用同一個覆寫的 URI；不同的子圖要共用一個檔案時，以片段分開（`#/slam_left`）。
+  - 子圖的作者把某個參數埠開成資料接腳（`ports.inputs`）時，那個埠由外層圖接的檔案整份提供，不受覆寫檔影響；覆寫只作用在子圖裡寫的 `config://` 連線上。
 - 執行中：
   - 覆寫檔與預設檔都熱更新，規則與一般的 config 相同（[參數](../../fw/docs/concepts/params.md)）。
-  - `fw params set`、`commit` 寫進**覆寫檔**，例如 `fw params set 'config://slam_left.yaml#/orb_tracking.yaml/thFarPoints' 25`。
-  - 子圖內演算法提出的參數提案也寫進覆寫檔；沒接 `config` 時，提案沒有地方可寫，`fw check` 會警告。
+  - `fw params set` 以實例與子圖裡的 URI 指定參數：`fw params set slam_left:'config://orb_tracking.yaml#/thFarPoints' 25`；`fw params diff` 列出時也用這個寫法。
+  - 實例接了 `config` 時，`commit` 寫進覆寫檔，預設檔不變。
+  - 沒接 `config` 時：
+    - 專案內的子圖：寫進預設檔（就是專案的 config），與現在相同；
+    - 已安裝的子圖：預設檔是唯讀的，`commit` 拒絕並說明要先接 `config`；子圖內有參數提案（連到 `config://` 的輸出）而實例沒接 `config` 時，`fw check` 警告。
 - 實作要點：
-  - 現在一個 config plugin 實例以 URI 為名，同一個預設檔只有一份。加了覆寫之後，plugin 實例改以「預設檔 + 覆寫檔與鍵」為名，兩個實例讀同一個預設檔、各自的覆寫，就是兩個 plugin 實例。
+  - 現在一個 config plugin 實例以 URI 為名（框架計畫 §4.8「執行期形式」：每個 (URI, 行程框) 一個節點，多框時為 `URI@框名`），同一個預設檔只有一份。加了覆寫之後，接了 `config` 的實例各自有一個 plugin 實例，名稱是 `<實例>:<URI>`（例如 `slam_left:config://orb_tracking.yaml`），與 `fw params` 的寫法一致；統計、健康狀態與 `fw params` 都用這個名稱。這條規則要寫回 §4.8。
   - config plugin 已有在檔案內容上套用未提交變更的機制（`config_plugin.cpp` 的 `effective()`），覆寫是在那之前再合併一層。
   - 讀取的順序：預設檔 → 覆寫檔 → 執行中未提交的變更。
 - 編輯器：
   - 實例節點固定顯示 `config` 接腳，樣式與資料接腳區分。
   - 右鍵或雙擊未接的 `config` 接腳 → **Create Config Overrides…**：
-    - 寫出 `config/<實例>.yaml` 並接上；
+    - 寫出 `config/<實例>.yaml` 並接上；這個檔名已經存在時，問使用者要用的名稱（預設 `config/<實例>_overrides.yaml`）；
     - 內容列出這個子圖讀的每一個 config 檔與其中每一個參數，全部是註解，附上預設值、單位與說明（`params_template.ts` 的格式）。
     - 使用者取消某一行的註解，就是覆寫那個參數。這就是發現「有哪些參數可以調」的入口，取代 Copy to Project。
   - 雙擊已接的 `config` 接腳或 `config://` 節點，開啟覆寫檔。
@@ -169,8 +177,7 @@
    - 選取範圍外的同一個來源（同一個 `block.port`），接到範圍內的多個輸入時，只產生一個接腳，`to:` 列出全部端點，名稱取來源埠的名字。
    - 對 A6 而言，`calib` 會直接是一個接腳。
 2. **Extract 時 `config://` 留在子圖裡**：
-   - 跨出範圍的 `config://` 連線不再變成接腳，而是寫進子圖的 `edges:`，成為預設。
-   - 外層圖原本用的檔案若與預設不同，改為實例的 `config` 覆寫（§1.3 B）。
+   - 跨出範圍的 `config://` 連線不再變成接腳，而是原樣寫進子圖的 `edges:`。專案內的子圖讀的就是專案的 `config/`，所以讀到的檔案與 Extract 之前相同，不必再產生覆寫。
    - A6 的第 2 步因此不必再用文字編輯。
 3. **畫布的接腳操作**：
    - **Merge Ports…**：選取兩個以上型別相同的輸入接腳，問合併後的名稱，寫成一個接腳；
@@ -206,7 +213,7 @@
 
 1. **`fw check --json`**：
    - 每筆診斷加上 `targets: ["real"] | ["sim"] | ["real","sim"]`；
-   - 文字的前綴保留給命令列。
+   - 文字的前綴（`real target:`、`sim target:`）只保留給命令列；`--json` 的 `message` 不帶前綴，由 `targets` 表示，免得編輯器篩選後還顯示多餘的前綴。
    - 只跑一次（兩個 target 都檢查），編輯器不必多啟動一個行程。
 2. **編輯器**：
    - Problems 與畫布標記只顯示目前 target 的診斷，以及兩者都有的；
@@ -261,6 +268,7 @@
 3. **`fw rec mv <session> <新名稱>`**：改 session 資料夾的名稱。
    - 正在錄製的 session（agent 回報它在執行中，或資料夾裡有 `.partial`）拒絕改名與刪除；
    - 名稱不能與同一個位置的另一個 session 相同。
+   - session 屬於哪張圖，現在先看錄製檔附帶的圖檔（`graph/` 附件），沒有時才從資料夾名稱 `YYYYmmdd-HHMMSS_<圖>` 推斷（`rec.cpp`）。改名後，沒有附件的 session 會推斷錯，`--graph` 篩選也就失準。所以 `mv` 在改名前，把圖名與開始時間寫進 session 的 `session.yaml`；`fw rec` 讀 session 時，先讀它，再看附件，最後才從資料夾名稱推斷。
 4. **viewer 的 Recordings 清單**：
    - 依位置分組：每個工作區資料夾、`FW_RUNTIME_DIR`、`~/.local/share/fw/<套件>`，組名顯示完整路徑；
    - 每個 session 顯示圖、開始時間、長度、大小、註記的第一行，以及是否異常結束（可 recover）；
@@ -296,6 +304,10 @@
 | 5 | §2.2：Extract 同源合併、`config://` 留在子圖、Merge／Rename、外層圖跟著改 | editor |
 
 每個階段都：
+- 規則寫回框架計畫（`docs/plans/README.md` 的慣例）：
+  - §4.8（filesystem 與參數）：已安裝子圖的讀取規則、`config` 接腳與覆寫、plugin 實例的命名；
+  - §4.9（編輯器）：Problems 依 target 篩選、實例的 config 接腳、錄製的總管；
+  - 錄製與 session 一節：`fw rec` 的位置、`mv`、`session.yaml`。
 - 寫回 `fw/docs/`（中英文）對應的頁面：
   - `graph-file.md` 的子圖一節；
   - `files.md`、`params.md`、`recording.md`、`commands.md`；
@@ -304,7 +316,24 @@
 
 ## 6. 決定（2026-12-07）
 
+待決（矛盾檢查時發現，§6.1）：子圖裡寫入的路徑沒有依實例區分。其餘四項已決定。
+
 1. 不加圖的頂層 `targets: [sim]`。Problems 依目前的 target 篩選即可；`diffbot_slam` 在 real target 下確實有錯誤。
 2. 已安裝的子圖不再讀放置它的專案的同名 config（§1.2）。尚未部署到其他地方，不需要相容舊專案；本 repo 的範例（diffbot 的 `config/orb_*.yaml` 改為覆寫檔、A6 與 B6 教學）與實作同步改好。
 3. 詞彙檔是 orb 的特例：套件要安裝哪些檔案由專案自己在 CMake 寫（`install()`），fw 不另設機制。orb 的安裝於第 1 階段一起改。
 4. viewer 的 Delete 在確認後直接刪除，不經垃圾桶。
+
+### 6.1 待決：子圖裡寫入的檔案，兩個實例會撞在一起
+
+- 子圖展開時，block、group 與私有資源會加上實例前綴（`slam_left__atlas`），但 URI 不會。
+- 同一個子圖放兩個實例時，下列寫入會指向同一個檔案：
+  - `out://`：兩個實例寫同一個檔案，內容互相覆蓋；
+  - `state://`：互相覆蓋，下次啟動兩者讀到同一份；
+  - `store: "data://…"`（私有資源存檔）：結束時後寫的蓋掉先寫的，不會報錯；
+  - `fw::File` 的 `read_write`：載入時報錯（「一個檔案只有一個 `read_write` 的使用者」），至少不會悄悄出錯。
+- 這與先前 ROS topic 名稱的問題（`3af9061`，改為只能經接腳交給母圖）屬於同一類。orb 的子圖目前沒有這些寫入，所以還沒遇到。
+- 選項：
+  1. 子圖裡寫入的 URI 自動加上實例的路徑：`out://traj.mcap` 寫到 `out/<實例>/traj.mcap`，`state://`、`data://` 同理；讀取的 `data://` 先找實例的路徑，再找共用的路徑。使用者不必做任何事。
+  2. 與 ROS 相同，子圖裡不能寫這些 URI，只能經接腳交給母圖，由母圖決定檔名。規則一致，但子圖的作者與使用者都要多接線。
+  3. 維持現狀，只在 `fw check` 發現兩個實例寫同一個檔案時報錯。
+- 建議 1。

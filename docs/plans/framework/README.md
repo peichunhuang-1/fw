@@ -20,7 +20,7 @@
 | M1–M6、M8、M9、「M6 / M8 補充」 | 已結案，已在 `main` |
 | M7 | 已結案，但只做了量測；`fw freeze`、gRPC / WebSocket adapter、自訂 IDL 移至 §8 |
 | 2026-11-13 審視與長測的修正 | 已結案，已在 `main`（§6「審視與長測」） |
-| 使用文件 | 2026-11-15 拆成 `fw/docs/` 下的範例教學（依序）、概念與參考，入口 `fw/docs/README.md`；範例專案 `fw/examples/ekf_nav/`。2026-11-21 補上英文版 `fw/docs/en/`（結構與中文版逐頁對應），文件隨框架安裝於 `share/fw/docs`（`fw docs --path`），`fw new` 產生指向它的 Claude Code skill `.claude/skills/fw/SKILL.md` |
+| 使用文件 | 2026-11-15 拆成 `fw/docs/` 下的範例教學（依序）、概念與參考，入口 `fw/docs/README.md`；範例專案原為 `fw/examples/ekf_nav/`，2026-12-06 起範例教學改為 `orb_slam3_fw` 與 `diffbot_fw`（git submodule，`fw/examples/`），`ekf_nav` 移為測試夾具 `fw/tests/fixtures/ekf_nav/`。2026-11-21 補上英文版 `fw/docs/en/`（結構與中文版逐頁對應），文件隨框架安裝於 `share/fw/docs`（`fw docs --path`），`fw new` 產生指向它的 Claude Code skill `.claude/skills/fw/SKILL.md` |
 | 介面改進第一批 | 2026-11-14 實作（§6「介面改進第一批」），已 commit 2026-11-15；教學的截圖尚未重截 |
 | 介面改進第二批 | 2026-11-15 實作（§6「介面改進第二批」），已 commit 2026-11-15；教學的截圖尚未重截 |
 | 2026-11-16 程式碼審視 | 已結案（§6「程式碼審視」）：風格、重複程式、`fw_agent` 連線上的幾個缺陷；功能與架構沒有變動 |
@@ -39,8 +39,9 @@
 | `docs/plans/framework/`（本資料夾） | 設計規則、里程碑紀錄、待決事項、介面改進計畫 | 開發與維護框架的人 |
 | `docs/plans/issues/` | 使用者回報的問題（重現步驟、縮小範圍的結果），處理結果記在 §8「問題報告」 | 開發框架的人 |
 | `docs/plans/<日期>-gitnexus-plan-*.md` | 單一變更的實作計畫（GitNexus plan），定案的規則仍要寫回本計畫 | 開發框架的人 |
-| `fw/docs/README.md`、`fw/docs/en/README.md` | 使用教學的入口（中文、英文，逐頁對應）：`example/`（從空資料夾依序做出 `ekf_nav`）、`concepts/`、`reference/`；範例教學以介面操作為主線，圖片在 `fw/docs/img/`，重做截圖的腳本在 `fw/docs/tours/` | 使用框架的人 |
-| `fw/examples/ekf_nav/` | 教學的範例專案，也是 2026-11-13 長測所用的專案 | 兩者 |
+| `fw/docs/README.md`、`fw/docs/en/README.md` | 使用教學的入口（中文、英文，逐頁對應）：`example/`（A 線從空資料夾做出 `orb_slam3_fw`，B 線做出 `diffbot_fw`）、`concepts/`、`reference/`；範例教學以介面操作為主線，圖片在 `fw/docs/img/`，重做截圖的腳本在 `fw/docs/tours/` | 使用框架的人 |
+| `fw/examples/orb_slam3_fw/`、`fw/examples/diffbot_fw/` | 範例教學的兩個專案（git submodule） | 兩者 |
+| `fw/tests/fixtures/ekf_nav/` | 原本的教學範例，現為測試夾具；長測（§6「審視與長測」、2026-12-06 長測）所用的專案 | 開發框架的人 |
 | `fw/editor/test/manual/README.md` | 編輯器與 viewer 中自動測試碰不到、需手動確認的項目 | 開發框架的人 |
 
 本計畫的章節與檔案：
@@ -116,7 +117,7 @@
 | 手動看畫面 | 依 `fw/editor/test/manual/README.md`；兩個擴充功能一起試時 `code --extensionDevelopmentPath="$PWD/fw/editor" --extensionDevelopmentPath="$PWD/fw/viewer" <專案>` |
 | 基底映像 `fw-humble:0.1.0` | `fw/docker/build_base.sh`（含 `.deb`、兩個 `.vsix`），`fw/docker/accept_base.sh` 驗收。改了框架或擴充功能後要重建，既有專案再 `Dev Containers: Rebuild Container` 並清掉 `build install log` |
 | `.deb` 打包與驗收 | `fw/docker/package.sh`、`fw/docker/accept.sh`（在乾淨的 `ros:humble-ros-base` 內；執行時一律指定 `--platform`） |
-| 教學的範例 | 在 `fw-humble:0.1.0` 內對 `fw/examples/ekf_nav` 執行 `colcon build`、四張圖的 `fw check`，並照範例教學的最後一步（`fw/docs/example/10-replay.md`）錄製、重播、評估一次 |
+| 教學的範例 | 在各自的 devcontainer 內：`orb_slam3_fw` 照 A5 執行 job 評估（ATE 0.2013 m）、A6 以子圖執行一次；`diffbot_fw` 照 B6 對 `systems/diffbot_slam.graph.yaml` 執行 `fw check --target sim`。測試夾具 `ekf_nav` 的循環見 §6 |
 
 要注意的事：
 
