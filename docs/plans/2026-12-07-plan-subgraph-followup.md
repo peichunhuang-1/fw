@@ -74,14 +74,36 @@
   - 上方固定一條說明：「來自套件 orb_slam3_fw（唯讀）。這裡的修改不會生效；參數改專案的 config/，結構要改請 Copy to Project」；
   - 畫布上的 `config://` 節點雙擊時開啟**實際生效**的那個檔案，套件的預設則唯讀開啟，並提供 Copy to project。
 
-**C. 執行期資料夾**
+**C. 錄到哪裡，要看得到（重點不是位置，而是讓使用者知道它在哪裡）**
 
-- 工作區 colcon 安裝的套件，`ros2 launch` 時應把錄製寫回原始的專案。
-- 做法：
-  - `fw_add_blocks()` 在**開發建置**時，把原始碼資料夾寫進 `install/.../fw_manifest.json` 的 `source_root`；
-  - `fw pack` 的建置不寫；
-  - 執行期資料夾的規則 3 之前，先看 `source_root` 是否存在且可寫，是的話就用它。
-- 錄製開始時印出的 `fw: session …, recording to <dir>`（U2）保留不變；編輯器的 Run 面板加一個開啟該資料夾的連結。
+現在只有終端機會說明位置：
+- 啟動時印 `fw: session …, recording to <dir>`；
+- 結束時印 `recorded … in <path>; see it with: fw rec show <name>`。
+
+其他地方都看不到：
+
+| 地方 | 現狀 | 結果 |
+|---|---|---|
+| viewer 的 Recordings 清單（`viewer/src/recordings_view.ts`） | 只找工作區資料夾的 `out/` | 寫到 `~/.local/share/fw/<套件>` 的錄製**不會出現** |
+| `fw rec list / show`（`fw/src/rec.cpp`） | 只找 `<專案>/out/runs`，沒有 `--runtime-dir` | 上面那種錄製，在專案裡執行結束時提示的 `fw rec show <name>` **找不到** |
+| viewer 的 Live、編輯器的 Run | box 給 agent 的資訊（`box_up`：box、pid、graph、sha256）沒有錄製的位置 | 執行中看不到它錄到哪裡 |
+
+做法（位置的規則不變）：
+
+1. box 啟動時，把 session 的資料夾（`FW_SESSION` 與執行期資料夾）放進給 agent 的 `hello`，agent 在 `box_up` 轉出。
+   - viewer 的 Live 節點顯示「recording to <dir>」，可以直接開啟；
+   - 編輯器的 Run 面板同樣顯示，並提供開啟資料夾的連結。
+2. viewer 的 Recordings 清單除了工作區的 `out/`，也列出執行期資料夾：
+   - `FW_RUNTIME_DIR` 指的資料夾；
+   - 工作區裡的套件在 `~/.local/share/fw/<套件>` 的錄製，另外成一組，標明它的路徑。
+3. `fw rec`：
+   - 依序找 `<專案>/out/runs` 與該專案套件名稱的執行期資料夾；
+   - 加上 `--runtime-dir`；
+   - 結束時提示的指令要真的找得到那個 session。
+4. （可選，§5 待決 4）colcon 開發建置的套件以 `ros2 launch` 執行時，錄製寫回原始的專案：
+   - 由 `fw_add_blocks()` 在開發建置時把原始碼資料夾寫進安裝的 `fw_manifest.json`（`source_root`）；
+   - 或依 `<工作區>/install/<套件>/share/<套件>` 的路徑推斷。
+   - 有了 1 到 3，這一項只是方便，不是必要。
 
 ### 1.4 驗證
 
@@ -94,9 +116,10 @@
   - 在乾淨的容器安裝 orb 的 `.deb`；
   - diffbot 的 `config/` 不放 orb 的檔案，`fw launch systems/diffbot_slam.graph.yaml --target sim` 能啟動，box 不在 configure 失敗；
   - 複製一份 `orb_tracking.yaml` 到 diffbot 並修改，`fw params` 顯示的是專案的值。
-- 執行期資料夾：
-  - colcon 建置後 `ros2 launch diffbot_fw diffbot.launch.py`，錄製在 `diffbot_fw/out/runs/`；
-  - `fw pack` 的 `.deb` 仍寫到 `~/.local/share/fw/`。
+- 錄製的位置：
+  - 以 `ros2 launch` 執行工作區 `install/` 中的 launch 檔，錄製寫到 `~/.local/share/fw/<套件>`；
+  - viewer 的 Recordings 清單列出它，Live 節點在執行中顯示它的路徑；
+  - 結束時提示的 `fw rec show <name>` 在專案資料夾裡執行，找得到這個 session。
 - e2e：
   - 打開已安裝的子圖時，是唯讀畫布並有說明條；
   - 實例細節面板的 Files 一節有 Copy to project。
@@ -134,6 +157,10 @@
    - `config://` 來的輸入接腳，右鍵 **Keep Inside the Sub-graph**：把 `config://… -> 內部埠` 寫進子圖的 `edges:`，刪掉接腳，並依第 3 點修改外層圖；
    - 反向操作是對子圖內的 `config://` 節點按 Expose。
 5. **每個實例自己的 config 資料夾（待決，§5 待決 2）**：
+   - 現狀：已安裝的子圖不能修改，它的 `config://` 固定讀放置它的專案的 `config/`。同一個子圖放兩個實例時，兩者讀同一組檔案，**無法各自設定**。
+   - 目前只有兩種繞法：
+     - 用 Library 的 Copy to Project 把子圖複製進專案，改副本裡的 `config://` 名稱，但之後就與套件的更新脫鉤；
+     - 由子圖的作者把參數開成接腳，讓外層圖逐一接線。orb 的子圖沒有這樣做。
    - 實例上寫 `config: <資料夾>`，子圖裡的 `config://x.yaml` 依序找：
      1. `config/<資料夾>/x.yaml`；
      2. `config/x.yaml`；
@@ -199,7 +226,8 @@
 | 2 | §3 全部（若決定採用 `targets: [sim]`，一併做） | fw `check`；editor |
 | 3 | §1.3 B：`fw check` 的 note、`files` 欄位、實例的 Files 面板、已安裝子圖的唯讀畫布與說明條 | fw `check`；editor |
 | 4 | §2.2 第 1 至 4 點：Extract 同源合併、Merge／Rename、外層圖跟著改、Keep Inside | editor |
-| 5 | §1.3 C 執行期資料夾，§2.2 第 5 點實例的 `config:`（依待決結果） | fw；editor |
+| 5 | §1.3 C 第 1 至 3 點：錄製位置在 viewer、Run、`fw rec` 都看得到 | fw `agent`、`rec`；viewer；editor |
+| 6 | §2.2 第 5 點實例的 `config:`；§1.3 C 第 4 點（依待決結果） | fw；editor |
 
 每個階段都：
 - 寫回 `fw/docs/`（中英文）對應的頁面：`graph-file.md` 的子圖一節、`files.md`、`params.md`、`commands.md`，以及 A6、B6 教學；
@@ -214,4 +242,6 @@
 3. orb 的 `ORBvoc.bin`（46 MB，壓縮後 32 MB）要不要隨 `.deb` 安裝，有兩種做法：
    - 隨 `.deb` 安裝：開箱即用；
    - 改成由使用者下載到專案：`.deb` 保持小，但 §1.3 A 的退回對它無效，需要在說明文件寫清楚。
-4. §1.3 C：開發建置寫入 `source_root` 的做法，是否接受 `fw_manifest.json` 多一個只在開發時才有的欄位。
+4. §1.3 C 第 4 點：要不要讓 colcon 開發建置的錄製寫回原始的專案。有了第 1 至 3 點，不做也找得到錄製。要做的話，二選一：
+   - `fw_manifest.json` 加 `source_root`；
+   - 依路徑推斷。
