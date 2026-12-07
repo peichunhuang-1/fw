@@ -377,10 +377,12 @@ suite("the simulated world on the canvas", () => {
     assert.equal(await session.probe({ action: "text", selector: "#run" }), "Run · real");
   });
 
-  // 2026-12-07: a block only in the world keeps its last binding (with none, fw check would not read the file); and a
-  // file with an error in it keeps the robot node as the last check that read it said, its resources and lines
-  test("a block only in the world keeps its last binding; an error in the file leaves the robot node as it was", async () => {
-    const { uri, session } = await open(SIM_GRAPH.replace("edges:", "      truth:  { sim: { pose: truth/base_link }, targets: [sim] }\nedges:"));
+  // 2026-12-07: a block only in the world is its bindings: its last line taken away takes it (its tap too); a sensor
+  // dragged from the robot node to where there is nothing makes it again, bound. And a file with an error in it keeps
+  // the robot node as the last check that read it said, its resources and lines
+  test("a block only in the world goes with its last binding and comes back from a sensor dragged out; an error in the file leaves the robot node", async () => {
+    const { uri, session } = await open(SIM_GRAPH.replace("edges:", "      truth:  { sim: { pose: truth/base_link }, targets: [sim] }\nedges:") +
+                                        "taps:\n  - { output: truth.pose, publish: true }\n");
     const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
     await until("the sim target", async () => {
       await vscode.commands.executeCommand("fw.targetSim");
@@ -388,22 +390,24 @@ suite("the simulated world on the canvas", () => {
     }, (n) => n === 1);
     await until("the world's resources", () => count(session, ".world .world-row"), (n) => n === 4);
     await until("the imu's and the truth's lines", () => count(session, ".react-flow__edge.edge-sim"), (n) => n === 2);
-    const told: string[] = [];
-    session.tell = (m) => void told.push(m);
-    const before = doc();
     await session.probe({ action: "click", selector: '.react-flow__edge[data-id="sim:truth.pose"]' });
     await until("selected", () => count(session, ".react-flow__edge.selected"), (n) => n === 1);
     await session.probe({ action: "key", key: "Delete" });
-    await until("told why", () => told.length, (n) => n === 1);
-    assert.match(told[0], /truth is only in the world: its bindings are its ports, so its last one stays/);
-    assert.equal(doc(), before);
-    assert.equal(await count(session, ".react-flow__edge.edge-sim"), 2);
+    await until("the block and its tap out of the file", doc, (t) => !t.includes("truth:") && !t.includes("truth.pose"));
+    await until("its node gone", () => count(session, '.react-flow__node[data-id="truth"]'), (n) => n === 0);
+    assert.equal(await count(session, ".world .world-row"), 4, "the robot node as it was");
+    assert.equal(await count(session, ".react-flow__edge.edge-sim"), 1);
+
+    // Made again in one move: the sensor dragged out of the robot node to empty canvas, a block bound to it
+    await session.probe({ action: "dragBy", from: '[data-resource="truth/base_link"] .react-flow__handle', dx: -300, dy: 200 });
+    await until("the world's block in the file", doc, (t) => /base_link(_\d+)?: \{ sim: \{ base_link: truth\/base_link \}, targets: \[sim\] \}/.test(t));
+    await until("its line", () => count(session, ".react-flow__edge.edge-sim"), (n) => n === 2);
 
     // An error in the file (a block that names no kind): fw check does not read it, and the robot node stays
     const edit = new vscode.WorkspaceEdit();
     const live = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!;
-    const at = live.getText().indexOf("sim: { pose: truth/base_link }, ");
-    edit.delete(uri, new vscode.Range(live.positionAt(at), live.positionAt(at + "sim: { pose: truth/base_link }, ".length)));
+    const written = /sim: \{ base_link: truth\/base_link \}, /.exec(live.getText())!;
+    edit.delete(uri, new vscode.Range(live.positionAt(written.index), live.positionAt(written.index + written[0].length)));
     await vscode.workspace.applyEdit(edit);
     await until("fw check's error", () => vscode.languages.getDiagnostics(uri).filter((d) => d.message.includes("names its kind once")).length,
                 (n) => n > 0);

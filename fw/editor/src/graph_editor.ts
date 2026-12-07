@@ -359,17 +359,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
         case "setTarget":
           this.setTarget(m.target);
           break;
-        case "bind": {
-          // A block only in the world is its bindings: its last one stays, or nothing would be left of it (fw check
-          // would not read the file)
-          const b = this.lastGraph?.blocks.find((x) => x.id === m.node);
-          if (m.resource === null && b && b.kind === "" && Object.keys(b.sim).length === 1 && m.port in b.sim) {
-            this.tell(`${m.node} is only in the world: its bindings are its ports, so its last one stays. Delete the block, or drag another of the world's sensors to ${m.node}.${m.port}.`);
-            break;
-          }
+        case "bind":  // a block only in the world goes with its last binding (setSimBinding)
           void this.edit((text) => setSimBinding(text, m.node, m.port, m.resource));
           break;
-        }
         case "mapHardware":
           void this.edit((text) => setHardwareMap(text, m.node, m.field, m.entry));
           break;

@@ -303,8 +303,19 @@ export function setResourceKey(text: string, name: string, key: string, value: s
 // ---- The simulated world (sim-protocol.md, plan isaac-sim D9) ----
 
 // A port of a block bound to one of the robot's resources, in the block's sim: (resource null: unbound; sim: goes
-// with its last binding). Only those lines change.
+// with its last binding). Only those lines change, but for a block only in the world: it names no kind, its bindings
+// are its ports, and with its last one it goes, its lines and taps too (remove)
 export function setSimBinding(text: string, name: string, port: string, resource: string | null): EditResult {
+  if (resource === null) {
+    const p = parse(text);
+    if ("error" in p) return { error: p.error! };
+    const d = declared(p.root!).find((x) => x.section === "blocks" && keyOf(x.pair) === name);
+    const block = d && isMap(d.pair.value) ? d.pair.value : undefined;
+    const sim = block ? pairOf(block, "sim") : undefined;
+    const worldOnly = block !== undefined && ![...BLOCK_KINDS, "subgraph"].some((k) => pairOf(block, k));
+    if (worldOnly && sim && isMap(sim.value) && sim.value.items.length === 1 && pairOf(sim.value, port))
+      return remove(text, { nodes: [name], edges: [] });
+  }
   return setBlockMapKey(text, name, "sim", port, resource);
 }
 

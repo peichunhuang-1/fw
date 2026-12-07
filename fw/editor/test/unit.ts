@@ -2565,6 +2565,13 @@ test("sim: binding a port writes the block's sim:, unbinding takes it out, and s
   const bound = ok(setSimBinding(block, "imu", "imu", "imu"));
   assert.equal(bound, HEAD + "      imu:\n        driver: ImuSerial\n        sim:\n          imu: imu\n");
   assert.equal(ok(setSimBinding(bound, "imu", "imu", null)), block);
+  // A block only in the world is its bindings: with its last one it goes, its tap too; with more, the one goes
+  const world = SIM_GRAPH.replace("edges: []\n", "edges: []\ntaps:\n  - { output: truth.pose, publish: true }\n");
+  const gone = ok(setSimBinding(world, "truth", "pose", null));
+  assert.ok(!gone.includes("truth"), gone);
+  assert.match(gone, /wheels: \{ device: WheelBus, sim: \{ speeds: joints \} \}/);
+  const two = world.replace("truth: { sim: { pose: truth/base_link }", "truth: { sim: { pose: truth/base_link, imu: imu }");
+  assert.match(ok(setSimBinding(two, "truth", "imu", null)), /truth: \{ sim: \{ pose: truth\/base_link \}, targets: \[sim\] \}/);
 });
 
 test("sim: a block only in the world, and the robot the graph drives", () => {
