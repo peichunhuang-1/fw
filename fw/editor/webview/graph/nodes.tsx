@@ -215,7 +215,7 @@ export function Block({ id, selected, data: { block } }: NodeProps<BlockNode>) {
         <div className="block-type"><span className="block-type-text">{block.kind === "subgraph" ? subgraphLabel(block)
           : block.type || (Object.keys(block.sim).length > 0 ? "only in the world" : "?")}{block.missing && block.kind !== "subgraph" && " · not in manifest"}
           {elsewhere && ` · not under ${target}`}</span>
-          {graph?.world && (block.type || Object.keys(block.sim).length > 0) && <TargetsToggle block={block} />}</div>
+          {graph?.world && !graph.subgraph && (block.type || Object.keys(block.sim).length > 0) && <TargetsToggle block={block} />}</div>
         {root?.running && <div className="block-running" id={`running-${block.id}`}>{root.running}</div>}
       </div>
       {Array.from({ length: rows }, (_, i) => (

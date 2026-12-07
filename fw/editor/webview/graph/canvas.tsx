@@ -113,7 +113,7 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
     lastTarget.current = target;
     refit.current = true;
   }
-  const hasWorld = !graph.world.none;  // the robot node (plan isaac-sim D10): when its robot comes, all of it in view
+  const hasWorld = !graph.world.none && !graph.subgraph;  // the robot node (plan isaac-sim D10): when its robot comes, all of it in view
   const lastWorld = useRef(hasWorld);
   if (lastWorld.current !== hasWorld) {
     lastWorld.current = hasWorld;

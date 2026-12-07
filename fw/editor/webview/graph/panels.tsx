@@ -257,9 +257,12 @@ export function RunButtons({ run }: { run: RunView }) {
 }
 
 // Real | Sim: the target the canvas shows and Run runs (the title bar's switch too). Sim with no robot yet has no world.
+// A sub-graph has neither: it runs in the graph that places it.
 function TargetSwitch() {
   const target = useContext(TargetContext);
-  const none = useContext(GraphContext)?.world.none ?? true;
+  const graph = useContext(GraphContext);
+  const none = graph?.world.none ?? true;
+  if (graph?.subgraph) return null;
   const one = (t: Target, label: string, title: string) => (
     <button id={`target-switch-${t}`} className={`target-switch-one${target === t ? " target-on" : ""}`} aria-pressed={target === t} title={title}
             onClick={() => target !== t && host.postMessage({ type: "setTarget", target: t })}>{label}</button>

@@ -252,7 +252,8 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
       });
     }
   // The robot's hardware is drawn from the robot node, not as a URI of its own
-  const robotPort = (text: string) => world !== null && world.robotName !== null && robotHardwareUri(text) === world.robotName;
+  // (a sub-graph has no robot node: a robot:// there is drawn as the URI it is, which fw check refuses)
+  const robotPort = (text: string) => !subgraphPorts && world !== null && world.robotName !== null && robotHardwareUri(text) === world.robotName;
   const uris = new Map<string, GraphUri>();
   const edges: GraphEdge[] = [];
   const seen = new Set<string>();
@@ -311,7 +312,7 @@ export function parseGraph(text: string, manifest: Manifest | null = null, layou
   }
 
   const graph: GraphView = { boxes: boxNames, blocks: [...blocks.values()], resources: [...resources.values()], uris: [...uris.values()], edges, groups,
-                             world };
+                             world, ...(subgraphPorts ? { subgraph: true } : {}) };
   placeNodes(graph, layout);
   placeWorld(graph, layout);
   return { graph, error: null };

@@ -94,9 +94,13 @@ const std::vector<Explanation>& explanations() {
         {"subgraph_parent_key", "error", "a key a sub-graph cannot have",
          "A sub-graph runs inside one box of its parent and drives no robot of its own: boxes, robots, sim, mode, cores, "
          "use_sim_time, ros_distro and taps belong to the parent graph, and so do an inner block's (or a nested instance's) "
-         "hardware, sim and robot: the parent writes hardware: and sim: on the instance.",
-         {"a graph file renamed to .subgraph.yaml", "a device's hardware: mapping inside the sub-graph"},
-         "Keep version, description, blocks, resources, groups, edges and ports; move the rest to the parent graph."},
+         "hardware, sim and robot: the parent writes hardware: and sim: on the instance. So do ROS boundary blocks (ros:), "
+         "whose topic and service names every instance would share, and robot:// connections: the parent connects "
+         "robot://<robot>/hardware to one of the instance's inputs.",
+         {"a graph file renamed to .subgraph.yaml", "a device's hardware: mapping inside the sub-graph",
+          "a ros: block publishing /cmd_vel inside the sub-graph", "robot://rover/hardware -> speed.hw inside the sub-graph"},
+         "Keep version, description, blocks, resources, groups, edges and ports; move the rest to the parent graph, and "
+         "expose what it connects as ports (ports: inputs: { hw: { to: speed.hw } })."},
         {"subgraph_port", "error", "a connection to a sub-graph port that does not exist or goes the wrong way",
          "A connection into an instance names one of its ports: inputs (or resources); a connection from it names one "
          "of its ports: outputs.",

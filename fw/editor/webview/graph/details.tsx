@@ -362,14 +362,16 @@ export function Details({ block }: { block: GraphBlock }) {
 // value it gets in its unit, as fw check read them. The choices are the entries that would fill it; the entry of the
 // field's own name needs no hardware:, so choosing it takes the field out of hardware:.
 export function HardwareMap({ block }: { block: GraphBlock }) {
-  const world = useContext(GraphContext)?.world;
+  const graph = useContext(GraphContext);
+  const world = graph?.world;
   const ports = block.inputs.filter((p) => (p.hardware?.length ?? 0) > 0);
   if (ports.length === 0) return null;
   const read = ports.some((p) => p.hardware!.some((f) => f.filled));
   return (
     <div id="details-hardware" className="details">
-      <div className="details-name">Hardware{world?.robotName ? ` from ${world.robotName}` : ""}</div>
-      {!read && <div className="stat-note">{world?.none ? "No robot yet: Add robot… on the robot node"
+      <div className="details-name">Hardware{world?.robotName && !graph?.subgraph ? ` from ${world.robotName}` : ""}</div>
+      {!read && <div className="stat-note">{graph?.subgraph ? "A sub-graph has no robot: expose this input as a port, and the graph that places it connects robot://<robot>/hardware to it"
+        : world?.none ? "No robot yet: Add robot… on the robot node"
         : "Once fw check reads the robot's robot.yaml (robots: with its path), each field shows the entry it reads"}</div>}
       {ports.map((p) => (
         <div key={p.name} data-hardware-port={p.name}>
@@ -416,7 +418,7 @@ function HardwareField({ block, port, field: f, entries }: { block: GraphBlock; 
 // A device's or driver's ports and the world's resource each is bound to (its sim:)
 export function SimBinding({ block }: { block: GraphBlock }) {
   const graph = useContext(GraphContext);
-  if (!graph?.world || !block.simPorts || block.simPorts.length === 0) return null;
+  if (!graph?.world || graph.subgraph || !block.simPorts || block.simPorts.length === 0) return null;
   return (
     <div id="details-sim" className="details">
       <div className="details-name">Sim binding</div>

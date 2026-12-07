@@ -357,6 +357,10 @@ suite("graph editor", () => {
     assert.ok(session.subgraphMode);
     await paletteReady(session);
     await until("its box", () => count(session, frame("subgraph")), (n) => n === 1);
+    // It drives no robot of its own: no robot node, no Real | Sim, and Add robot… says where the robot goes
+    assert.equal(await count(session, ".react-flow__node-world"), 0, "no robot node");
+    assert.equal(await count(session, "#target-switch"), 0, "no Real | Sim");
+    assert.equal(await session.addRobot(), false);
     assert.ok(!(await session.probe({ action: "texts", selector: ".palette-item" }) as string[]).includes(`subgraphs/${path.basename(uri.fsPath)}`),
               "it cannot place itself");
 

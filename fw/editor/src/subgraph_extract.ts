@@ -69,6 +69,8 @@ export function extractSubgraph(text: string, names: readonly string[], instance
       if (box !== null && box !== b) return { error: `the blocks are in different boxes ('${box}' and '${b}'): a sub-graph runs in one` };
       box = b;
       if (!isMap(entry)) return { error: `'${name}' is not written as a block` };
+      if ("ros" in entry)
+        return { error: `'${name}' is a ROS boundary: its topic and service names are the graph's, so it stays in the graph; extract the blocks around it` };
       const parentKeys = PARENT_KEYS.filter((k) => k in entry);
       if (parentKeys.length > 0)
         return { error: `'${name}' has ${parentKeys.join(", ")}: a block in a sub-graph cannot; the instance writes them, so take them off first` };

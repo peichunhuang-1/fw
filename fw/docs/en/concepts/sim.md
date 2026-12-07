@@ -115,6 +115,7 @@ boxes:
 
 - The key of `sim:` is a port of the block, and the value is a resource of the robot: a sensor (`imu`; a camera's `front/camera_info`), an actuator (`wheels`) or a ground-truth link (`truth/base_link`).
 - An output binds a sensor, and a written input of a device binds an actuator.
+- An actuator has one writer. Two blocks bound to the same actuator are an error, whether they are in one box or two, written by hand or placed by sub-graphs, because they would fight over the same joints. The other blocks send their commands to the block that writes it. A sensor may be read by any number of blocks.
 - Every output and every written input of the block must be bound. An unbound one is an error that names it, because in the world it would silently have no data.
 - A block's parameters (its `latest` inputs) are not used by the bridge. Their connections are dropped under the sim target.
 - `targets: [sim]` makes a block exist only in the world, and `targets: [real]` only on the robot. Under the other target, the block and its connections are removed. A block only in the world names no kind: its ports are its bindings, with the world's message types. When every input a port feeds wants the same fw type, and that type's `.msg` form is the world's message type (`fw::Image` for `sensor_msgs/msg/Image`, for example), the port takes that type instead, so it connects straight to inputs of fw's native types; when the inputs want different types, the port keeps the world's message type and `fw check` names the mismatched connection.

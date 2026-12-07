@@ -315,7 +315,7 @@
         },
         {
           "command": "fw.addRobot",
-          "when": "activeCustomEditorId == fw.graph"
+          "when": "activeCustomEditorId == fw.graph && !fw.subgraphTab"
         },
         {
           "command": "fw.setRobotsRoot",

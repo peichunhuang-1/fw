@@ -189,7 +189,7 @@ npm run manual
 
 1. **折疊節點**：`left`、`right` 是綠色的折疊節點，各有 `x`、`when` 輸入與 `y` 輸出，埠上顯示型別；滑鼠停在節點上，提示列出檔案與內部 block 數。
 2. **多實例命名**：從 Palette 的 `sub-graphs` 拖 `subgraphs/25_filter.subgraph.yaml` 進 `main`，新節點叫 `25_filter` 不合法時改為 `sub_25_filter`，再拖一次得到 `_2` 結尾。
-3. **開啟子圖**：雙擊 `left`，旁邊開出 `25_filter.subgraph.yaml` 的畫布：一個叫 `subgraph` 的框，內有 `scale`、`gate`；框外有 `port://x`、`port://when`、`port://y` 三個節點連到內部埠。標題列沒有 Real | Sim 切換；按 Run 時說明子圖要在放置它的圖裡執行；Problems 不列出這個檔案。
+3. **開啟子圖**：雙擊 `left`，旁邊開出 `25_filter.subgraph.yaml` 的畫布：一個叫 `subgraph` 的框，內有 `scale`、`gate`；框外有 `port://x`、`port://when`、`port://y` 三個節點連到內部埠。沒有機器人節點，標題列與畫布都沒有 Real | Sim 切換，`fw: Add robot…` 不在命令選單中；Palette 沒有 ROS 邊界 block；按 Run 時說明子圖要在放置它的圖裡執行；Problems 不列出這個檔案。
 4. **在子圖裡改**：拖一個 `fw/Not` 進框，文字在最上層的 `blocks:` 多一行（不是 `boxes:` 底下），其他行（含註解）不動。右鍵 `fw/Not` 的輸出埠 → `Expose as Sub-graph Port…`，輸入 `inv`，文字多出 `ports: outputs: inv: { from: ….out }`，框外多一個 `port://inv`。從 `port://x` 拉線到 `fw/Not` 的輸入，`x` 的 `to:` 變成清單。刪掉 `port://inv` 節點，`inv` 從 `ports:` 消失；把 `fw/Not` 改名，`ports:` 裡的引用跟著改。回到 `25_subgraph`，兩個折疊節點的埠跟著更新。
 5. **Extract to Subgraph…**：在 `01_ok_pipeline` 選取 `above`、`gate`，右鍵 `Extract to Subgraph…`，命名後原圖改成一個實例，跨越邊界的連線都經過埠；新檔案在 `graphs/subgraphs/`。
 6. **fw Library**：側欄有 `Sub-graphs`、`Trees` 與 `Installed Packages`；點子圖在畫布開啟、點樹在樹編輯器開啟。已安裝套件的節點列出版本、ABI 狀態與遮蔽的同名套件；展開後有 `Types`（點一個型別開出 Wiki 卡片）、子圖與樹（唯讀開啟，右鍵 `Copy to Project` 複製到 `graphs/subgraphs/` 或 `graphs/trees/` 並開啟）。`apt-get install` / `remove` 一個 fw 套件後幾秒內清單更新。

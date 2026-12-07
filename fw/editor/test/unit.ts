@@ -43,7 +43,7 @@ import { keptRoute, orthoRoute, routeAll, STUB } from "../webview/ortho_route";
 import type { Point, Rect } from "../webview/ortho_route";
 import { autoLayout } from "../webview/elk_layout";
 import { foldGroups, groupOnly, groupPins, placePins, unfoldIds, unfoldMoves } from "../webview/group_view";
-import { heldOf, wireProblem } from "../webview/graph/layout";
+import { heldOf, toNodes, wireProblem } from "../webview/graph/layout";
 import { bezel, clampScale, flatness, jellyAtRest, jellyMatrix, jellyStep, jellyTarget, JELLY_MAX, lensOffset, lensShown, lensZoom, READ_ZOOM, SCALE_MAX, SCALE_MIN, shownZoom, SHOWN_BELOW } from "../webview/lens_math";
 import type { InternalNode } from "@xyflow/react";
 import { readManifest, rosNeeds } from "../src/manifest";
@@ -2725,6 +2725,9 @@ test("Extract to Subgraph moves blocks of one box into a file and routes every c
   assert.match(err(["nope"]), /not a block/);
   assert.match(err(["grid"]), /not a block/);
   assert.match(err(["sink"], "Bad"), /cannot be an instance's name/);
+  const ros = "boxes:\n  m:\n    blocks:\n      a: { algorithm: fw/Not }\n      out: { ros: nav_out, topics: { x: /x } }\nedges:\n  - a.y -> out.x\n";
+  const e3 = extractSubgraph(ros, ["a", "out"], "s", "s.subgraph.yaml", roleOf);
+  assert.match("error" in e3 ? e3.error : "", /'out' is a ROS boundary/);
   assert.match(err(["sink"], "src"), /already in this graph/);
   assert.match(err([]), /choose the blocks/);
   const twoBoxes = "boxes:\n  a:\n    blocks:\n      x: { algorithm: fw/Not }\n  b:\n    blocks:\n      y: { algorithm: fw/Not }\n";
@@ -2828,6 +2831,15 @@ test("a sub-graph's ports: exposed, fed to one more block, renamed with their bl
                           null, {}, [], null, [], [], [], true).graph!;
   assert.deepEqual(view.uris.map((u) => [u.id, u.incoming, u.outgoing]).sort(), [["port://goal", false, true], ["port://torque", true, false]]);
   assert.deepEqual(view.edges.map((e) => e.id).sort(), ["ctl.cmd -> motor.cmd", "motor.torque -> port://torque", "port://goal -> ctl.goal", "port://goal -> motor.goal"]);
+  // A sub-graph drives no robot: no robot node, and a robot:// in it is drawn as the URI it is (fw check refuses it)
+  assert.equal(view.subgraph, true);
+  assert.equal(toNodes(view, "real", null).some((n) => n.type === "world"), false);
+  const withRobot = parseGraph("robots:\n  r1: { kind: rover }\nboxes:\n  subgraph:\n    blocks:\n      ctl: { algorithm: c }\nedges:\n  - robot://r1/hardware -> ctl.hw\n",
+                               null, {}, [], null, [], [], [], true).graph!;
+  assert.deepEqual(withRobot.uris.map((u) => u.id), ["robot://r1/hardware"]);
+  const graphView = parseGraph("boxes:\n  m:\n    blocks:\n      ctl: { algorithm: c }\n").graph!;
+  assert.equal(graphView.subgraph, undefined);
+  assert.equal(toNodes(graphView, "real", null).some((n) => n.type === "world"), true);
   // Renaming a block renames the ends that name it
   const renamed = ok(renameSubgraphPortEnds(t, "motor", "wheel"));
   assert.ok(renamed.includes("goal: { to: [ctl.goal, wheel.goal] }") && renamed.includes("torque: { from: wheel.torque }"));

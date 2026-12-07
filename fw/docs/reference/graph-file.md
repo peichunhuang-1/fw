@@ -75,7 +75,7 @@ edges:
   - shared_map -> left_ctrl.grid             # 框的資源接到資源接腳
 ```
 
-子圖檔的最外層可寫 `version`（必填，固定為 `1`）、`description`、`blocks`（必填）、`resources`、`groups`、`edges` 與 `ports`。子圖在其實例所在的框內執行，不驅動自己的機器人，因此 `boxes`、`robots`、`sim`、`mode`、`cores`、`use_sim_time`、`ros_distro` 與 `taps` 皆為錯誤；內部 block 與巢狀實例亦不可寫 `hardware`、`sim`、`robot`，這些由母圖寫在實例上。`ports` 宣告母圖可連接的接腳，型別由內部的埠決定：
+子圖檔的最外層可寫 `version`（必填，固定為 `1`）、`description`、`blocks`（必填）、`resources`、`groups`、`edges` 與 `ports`。子圖在其實例所在的框內執行，不驅動自己的機器人，因此 `boxes`、`robots`、`sim`、`mode`、`cores`、`use_sim_time`、`ros_distro` 與 `taps` 皆為錯誤；內部 block 與巢狀實例亦不可寫 `hardware`、`sim`、`robot`，這些由母圖寫在實例上。子圖也不可放 ROS 邊界 block（`ros:`），因為它的 topic 與 service 名稱屬於整張圖，每個實例都會用到同一組名稱；也不可寫 `robot://` 的連線。兩者都經由接腳交給母圖：母圖放置 ROS 邊界 block 並連到實例的接腳，並以 `robot://<機器人>/hardware -> <實例>.<接腳>` 接入硬體參數。`ports` 宣告母圖可連接的接腳，型別由內部的埠決定：
 
 ```yaml
 ports:

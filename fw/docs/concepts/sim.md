@@ -115,6 +115,7 @@ boxes:
 
 - `sim:` 的鍵是這個 block 的埠，值是機器人的資源：感測器（`imu`；相機的 `front/camera_info`）、致動器（`wheels`），或 ground truth 的 link（`truth/base_link`）。
 - 輸出綁感測器，device 的寫入輸入綁致動器。
+- 一個致動器只能由一個 block 寫入。兩個 block 綁到同一個致動器時，不論在同一個框或不同的框、手寫的或由子圖放置的，都是錯誤，因為它們會互相搶奪同一組關節。其他 block 的命令應送到寫入它的那個 block。感測器則可由多個 block 讀取。
 - block 的每個輸出與每個寫入輸入都必須綁定。沒綁的是錯誤，訊息會列出它，因為在世界裡它會悄悄地沒有資料。
 - block 的參數（它的 `latest` 輸入）bridge 用不到，sim target 下接到它們的連線會拿掉。
 - `targets: [sim]` 讓 block 只存在於世界，`targets: [real]` 只存在於機器人上。在另一個 target 下，這個 block 和它的連線都會拿掉。只存在於世界的 block 不寫種類：它的埠就是它的綁定，型別取世界的 msg 型別。但一個埠接到的輸入若都要同一個 fw 型別，而該型別的 `.msg` 形式正是世界的 msg 型別（例如 `fw::Image` 之於 `sensor_msgs/msg/Image`），埠就取這個型別，因此可以直接接到 fw 原生型別的輸入；輸入要的型別不一致時，仍取世界的 msg 型別，`fw check` 會指出不相符的連線。

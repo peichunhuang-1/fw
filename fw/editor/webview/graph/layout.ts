@@ -31,7 +31,7 @@ export function toPinEdges(group: string, pins: { inputs: Pin[]; outputs: Pin[] 
 }
 
 // The robot's node is in every graph, its robot chosen or not. group: in a group's tab it is not drawn: what joins its
-// blocks to it goes out through the pins.
+// blocks to it goes out through the pins. A sub-graph file has none: the graph that places it drives the robot.
 export function toNodes(graph: GraphView, target: Target, group: string | null): AnyNode[] {
   return [
     ...graph.uris.map((u): UriNode => ({ id: u.id, type: "uri", position: { x: u.x, y: u.y }, data: { uri: u } })),
@@ -40,7 +40,7 @@ export function toNodes(graph: GraphView, target: Target, group: string | null):
       ? { id: b.id, type: "loop", position: { x: b.x, y: b.y }, data: { block: b } }
       : { id: b.id, type: "block", position: { x: b.x, y: b.y }, data: { block: b } })),
     // last: the graph's own nodes come first in the page
-    ...(group === null
+    ...(group === null && !graph.subgraph
       ? [{ id: WORLD_ID, type: "world", position: { x: graph.world.x, y: graph.world.y }, data: { world: graph.world }, deletable: false } as WorldNode] : []),
   ];
 }

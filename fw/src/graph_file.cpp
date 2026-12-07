@@ -318,6 +318,14 @@ private:
                 if (k == "algorithm" || k == "driver" || k == "device" || k == "ros" || k == "tree" ||
                     k == "transport") {
                     ++kinds;
+                    if (sub_ && k == "ros") {  // its topic and service names are the graph's
+                        error(x, what + ": a ROS boundary belongs to the parent graph: its topic and service names are "
+                                        "the graph's, and every instance would use the same ones; expose the port "
+                                        "(ports: inputs: / outputs:) and place the ros block in the graph that places "
+                                        "the sub-graph"),
+                            code("subgraph_parent_key");
+                        continue;
+                    }
                     if (k == "transport") {
                         error(x, "transport blocks (gRPC / WebSocket) are not implemented yet");
                         continue;
@@ -658,6 +666,14 @@ private:
             for (std::size_t i = 0; i < tmp.edges.size(); ++i) {
                 auto e = tmp.edges[i];
                 const EdgeSrc& src = srcs[i];
+                if (e.from.rfind("robot://", 0) == 0 || e.to.rfind("robot://", 0) == 0) {
+                    error(src.at, "edge '" + e.from + " -> " + e.to + "': robot:// belongs to the parent graph: a "
+                                  "sub-graph drives no robot of its own; take the hardware in through an input (ports: "
+                                  "inputs: hw: { to: <block>.<port> }) and connect robot://<robot>/hardware -> "
+                                  "<instance>.hw in the parent"),
+                        code("subgraph_parent_key");
+                    continue;
+                }
                 const auto from = inner_ref(e.from, true), to = inner_ref(e.to, false);
                 if (!from.second.empty() || !to.second.empty()) {
                     error(src.at, "edge '" + e.from + " -> " + e.to + "': " + (from.second.empty() ? to.second : from.second));
@@ -1005,6 +1021,7 @@ private:
     // Bindings against the robot (sim-protocol.md): every name is one of its resources, in the right direction
     // for the kind of port it binds is checked once the ports are known (when the container is created)
     void sim_blocks(const YAML::Node& root, const GraphSpec& g) {
+        std::map<std::string, std::vector<std::string>> writers;  // an actuator -> a block.port of each block bound to it
         for (const auto& b : g.blocks) {
             if (b.sim.empty()) continue;
             const YAML::Node& at = sim_at_.count(b.name) ? sim_at_[b.name] : root;
@@ -1018,12 +1035,29 @@ private:
             // box connects
             if (!robot || !robot->described) continue;
             for (const auto& [port, res] : b.sim) {
-                if (robot->resources.count(res)) continue;
+                const auto found = robot->resources.find(res);
+                // per block: one block binding it twice is told by the bridge (an output cannot bind an actuator)
+                auto& w = writers[res];
+                if (found != robot->resources.end() && found->second.actuator &&
+                    std::none_of(w.begin(), w.end(), [&](const std::string& e) { return e.rfind(b.name + ".", 0) == 0; }))
+                    w.push_back(b.name + "." + port);
+                if (found != robot->resources.end()) continue;
                 std::string list;
                 for (const auto& [n, r] : robot->resources) list += (list.empty() ? "" : ", ") + n;
                 error(at, "block '" + b.name + "' sim '" + port + "': the robot '" + robot->kind + "' has no '" + res +
                               "' (it has " + (list.empty() ? std::string("nothing to bind") : list) + ")");
             }
+        }
+        // An actuator has one writer: two blocks (in one box or in two, written by hand or placed by sub-graphs)
+        // writing the same joints would fight over them. A sensor may be read by any number of blocks.
+        for (const auto& [res, ends] : writers) {
+            if (ends.size() < 2) continue;
+            std::string list;
+            for (const auto& e : ends) list += (list.empty() ? "" : ", ") + e;
+            const std::string second = ends[1].substr(0, ends[1].find('.'));
+            error(sim_at_.count(second) ? sim_at_[second] : root,
+                  "the robot's actuator '" + res + "' is bound by " + list + ": an actuator takes one writer; bind it "
+                  "to one block, and send the others' commands to that block");
         }
     }
 

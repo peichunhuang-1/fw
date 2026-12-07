@@ -240,6 +240,8 @@ export interface GraphView {
   edges: GraphEdge[];
   groups: GraphGroup[];
   world: GraphWorld;  // its robot, for both targets; none: not chosen yet
+  // A sub-graph file (UX plan §2.4): it drives no robot of its own, so no robot node; the graph that places it does
+  subgraph?: boolean;
 }
 
 // A control-loop group (§4.3 groups), as the file writes it; blocks: those of the file, in its order

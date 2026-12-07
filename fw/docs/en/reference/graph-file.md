@@ -75,7 +75,7 @@ edges:
   - shared_map -> left_ctrl.grid             # a resource of the box into a resource port
 ```
 
-A sub-graph file's top level may have `version` (required, `1`), `description`, `blocks` (required), `resources`, `groups`, `edges` and `ports`. A sub-graph runs in the box of its instance and drives no robot of its own, so `boxes`, `robots`, `sim`, `mode`, `cores`, `use_sim_time`, `ros_distro` and `taps` are errors; inner blocks and nested instances cannot have `hardware`, `sim` or `robot` either: the parent graph writes them on the instance. `ports` declares the ports the parent graph connects to; their types are those of the inner ports:
+A sub-graph file's top level may have `version` (required, `1`), `description`, `blocks` (required), `resources`, `groups`, `edges` and `ports`. A sub-graph runs in the box of its instance and drives no robot of its own, so `boxes`, `robots`, `sim`, `mode`, `cores`, `use_sim_time`, `ros_distro` and `taps` are errors; inner blocks and nested instances cannot have `hardware`, `sim` or `robot` either: the parent graph writes them on the instance. A sub-graph cannot place a ROS boundary block (`ros:`) either, because its topic and service names belong to the whole graph and every instance would use the same ones, nor can it write a `robot://` connection. Both go to the parent graph through ports: the parent places the ROS boundary block and connects it to the instance's ports, and connects `robot://<robot>/hardware -> <instance>.<port>` for the hardware parameters. `ports` declares the ports the parent graph connects to; their types are those of the inner ports:
 
 ```yaml
 ports:

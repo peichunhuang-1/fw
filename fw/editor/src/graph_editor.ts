@@ -70,7 +70,13 @@ const TREE_CHECKS_AT_ONCE = 4;  // Replace reads every tree file's interface
 const WORLD_PROBE_MS = 15_000;  // how often the world node looks at the running world again
 type WorldLiveMessage = Extract<ToWebview, { type: "worldLive" }>;
 const CHECK_WAIT_MS = 30_000;  // New block from the world, for a robot just added: how long its fw check may take
-const FROM_WORLD = "from the world (sim only)";  // New block: a block only in the world, bound to one of its sensors
+const FROM_WORLD = "from the world (sim only)";
+// What a sub-graph leaves to the graph that places it (fw check's subgraph_parent_key)
+const SUBGRAPH_NO_ROBOT = "A sub-graph drives no robot of its own: the graph that places it names the robot, binds the "
+  + "sub-graph's sim ports on the instance (sim:) and connects robot://<robot>/hardware to one of its inputs.";
+const SUBGRAPH_NO_ROS = "A ROS boundary belongs to the graph that places the sub-graph: its topic and service names are "
+  + "the graph's, and every instance would share them. Expose the port here (Expose as Sub-graph Port…) and place the "
+  + "ROS block in that graph.";  // New block: a block only in the world, bound to one of its sensors
 export const VIEW_TYPE = "fw.graph";
 
 // doc: the file the diagnostic is placed in, when it is open here (a tree file's may not be: the line is kept as is)
@@ -1219,6 +1225,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
   // list over the first, or over its robots root input box, which then took no Enter
   private choosingRobot = false;
   async addRobot(): Promise<boolean> {
+    if (this.subgraphMode) {
+      this.tell(SUBGRAPH_NO_ROBOT);
+      return false;
+    }
     if (this.choosingRobot) return false;
     this.choosingRobot = true;
     try {
@@ -1633,7 +1643,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private async newBlock(at: { x: number; y: number; box: string | null } | null) {
     // plan isaac-sim D9: a block only in the world (targets: [sim]), from one of the world's sensors or truth links. Every
     // graph offers it: one with no robot yet picks it first, and goes on with what fw check reads of its robot.yaml.
-    const kind = await this.pickKind([FROM_WORLD]);
+    // A sub-graph does not: it has no robot, and its instance's sim: binds its ports.
+    const kind = await this.pickKind(this.subgraphMode ? [] : [FROM_WORLD]);
     if (!kind) return;
     if (kind === FROM_WORLD) {
       // Waited for from the edit on: a check that was running before it ends on the old text, and does not count
@@ -1784,7 +1795,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
     // A sub-graph cannot place itself
     const own = this.subgraphMode ? path.relative(path.join(root, "graphs"), this.doc.uri.fsPath).split(path.sep).join("/") : null;
     const subgraphs = subgraphPaletteItems(listSubgraphRefs(path.join(root, "graphs"), this.prefixes, readPackageName(root)).filter((r) => r.ref !== own));
-    return { type: "palette", items: [...(this.manifest?.palette ?? []), ...treePaletteItems([...this.treeFiles, ...listInstalledTrees(this.prefixes, readPackageName(root))]), ...subgraphs], failure: this.manifestFailure };
+    // Nor can it hold a ROS boundary: its topics are the graph's (fw check refuses one)
+    const ownItems = (this.manifest?.palette ?? []).filter((i) => !(this.subgraphMode && i.key === "ros"));
+    return { type: "palette", items: [...ownItems, ...treePaletteItems([...this.treeFiles, ...listInstalledTrees(this.prefixes, readPackageName(root))]), ...subgraphs], failure: this.manifestFailure };
   }
 
   private async newBox() {
@@ -1795,6 +1808,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
   // Dropped in a box, it goes there. Outside of them nothing says which, so it is a new box: main if it is the first,
   // otherwise whatever it is called
   async addFromPalette(item: PaletteItem, dropped: string | null, x: number, y: number) {
+    if (this.subgraphMode && item.key === "ros") return this.tell(SUBGRAPH_NO_ROS);
     let box = dropped;
     let newBox = box === null;
     if (box === null) {

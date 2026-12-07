@@ -447,6 +447,62 @@ TEST_CASE(a_graph_without_sub_graphs_is_unchanged) {
     CHECK(has(c.errors, "block 'a' is named x__a in the graph, which declares that name already"));
 }
 
+// What reaches outside the box belongs to the parent: a ROS boundary (every instance would share its topic and
+// service names) and robot://, which the parent connects to one of the instance's inputs
+TEST_CASE(ros_blocks_and_robot_uris_belong_to_the_parent) {
+    Project p;
+    p.write("subgraphs/ros.subgraph.yaml", R"(version: 1
+blocks:
+  a: { algorithm: inc }
+  out: { ros: nav_ros_out, topics: { cmd: /cmd_vel } }
+edges:
+  - a.y -> out.cmd
+  - robot://r1/hardware -> a.hw
+ports:
+  inputs: { x: { to: a.x } }
+)");
+    const auto r = fw::parse_graph_text(R"(version: 1
+ros_distro: humble
+robots:
+  r1: { kind: rover }
+boxes:
+  box:
+    blocks:
+      left: { subgraph: subgraphs/ros.subgraph.yaml }
+)",
+                                        p.graph());
+    CHECK(has(r.errors, "block 'out': a ROS boundary belongs to the parent graph"));
+    CHECK(has(r.errors, "edge 'robot://r1/hardware -> a.hw': robot:// belongs to the parent graph"));
+    bool coded = true;
+    for (const auto& d : r.diagnostics)
+        if (d.message.find("belongs to the parent graph") != std::string::npos) coded = coded && d.where.rule == "subgraph_parent_key";
+    CHECK(coded);
+    // Through ports, the same blocks are fine: the ROS block and robot:// are the parent's
+    p.write("subgraphs/clean.subgraph.yaml", R"(version: 1
+blocks:
+  a: { algorithm: inc }
+ports:
+  inputs: { x: { to: a.x }, hw: { to: a.hw } }
+  outputs: { y: { from: a.y } }
+)");
+    const auto ok = fw::parse_graph_text(R"(version: 1
+ros_distro: humble
+robots:
+  r1: { kind: rover }
+boxes:
+  box:
+    blocks:
+      left: { subgraph: subgraphs/clean.subgraph.yaml }
+      out: { ros: nav_ros_out, topics: { cmd: /cmd_vel } }
+edges:
+  - left.y -> out.cmd
+  - robot://r1/hardware -> left.hw
+)",
+                                         p.graph());
+    CHECK(ok.errors.empty());
+    for (const auto& e : ok.errors) std::printf("  %s\n", e.c_str());
+}
+
 TEST_CASE(hardware_sim_calls_serves_and_inner_taps) {
     Project p;
     // A drive loop with a device bound to the world, two blocks taking the robot's hardware, a call out and a service in

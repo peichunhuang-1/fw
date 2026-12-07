@@ -706,6 +706,56 @@ TEST_CASE(robot_file) {
     CHECK(has(fw::parse_robot_text("name: r\n", "robot.yaml").errors, "fw_robot is required (fw_robot: 1)"));
 }
 
+// An actuator takes one writer: two blocks bound to it fight over the joints, in one box or two, written by hand or
+// placed by sub-graphs; a sensor may be read by any number of blocks
+TEST_CASE(an_actuator_takes_one_writer) {
+    Project p;
+    p.robot(kRover);
+    const std::string robots = "robots:\n  rover: { kind: rover, path: ../../rover }\n";
+    {
+        const auto r = p.graph(robots + R"(boxes:
+  car:
+    blocks:
+      a: { device: Wheels, sim: { cmd: wheels, speeds: joints } }
+      b: { device: Wheels, sim: { cmd: wheels, speeds: joints } }
+  arm:
+    blocks:
+      c: { device: Base, sim: { cmd: wheels } }
+      d: { device: Base, sim: { cmd: base } }
+)");
+        CHECK(has(r.errors, "the robot's actuator 'wheels' is bound by a.cmd, b.cmd, c.cmd: an actuator takes one writer"));
+        CHECK(r.errors.size() == 1);  // joints, a sensor read twice, and base, written once, are fine
+    }
+    {  // One block twice is not two writers (its output on an actuator is the bridge's error, with the ports known)
+        const auto r = p.graph(robots + "boxes:\n  b:\n    blocks:\n      a: { device: Wheels, sim: { speeds: wheels, cmd: wheels } }\n");
+        CHECK(r.errors.empty());
+    }
+    {
+        std::filesystem::create_directories(p.root / "proj" / "graphs" / "subgraphs");
+        std::ofstream(p.root / "proj" / "graphs" / "subgraphs" / "drive.subgraph.yaml") << R"(version: 1
+blocks:
+  wheels: { device: Wheels }
+ports:
+  sim: { cmd: { bind: wheels.cmd } }
+)";
+        const auto two = p.graph(robots + R"(boxes:
+  b:
+    blocks:
+      left:  { subgraph: subgraphs/drive.subgraph.yaml, sim: { cmd: wheels } }
+      right: { subgraph: subgraphs/drive.subgraph.yaml, sim: { cmd: wheels } }
+)");
+        CHECK(has(two.errors, "the robot's actuator 'wheels' is bound by left__wheels.cmd, right__wheels.cmd"));
+        const auto one = p.graph(robots + R"(boxes:
+  b:
+    blocks:
+      left:  { subgraph: subgraphs/drive.subgraph.yaml, sim: { cmd: wheels } }
+      right: { subgraph: subgraphs/drive.subgraph.yaml, sim: { cmd: base } }
+)");
+        CHECK(one.errors.empty());
+        for (const auto& e : one.errors) std::printf("  %s\n", e.c_str());
+    }
+}
+
 TEST_CASE(graph_file_sim) {
     Project p;
     p.robot(kRover);
