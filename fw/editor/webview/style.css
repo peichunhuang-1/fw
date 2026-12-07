@@ -598,3 +598,8 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .world-hardware .port-out { position: relative; }
 .world-hardware-entry { padding: 0 8px 0 14px; font-size: 11px; color: var(--vscode-descriptionForeground); }
 .world-real { min-width: 160px; }
+/* What only the other target's check found (plan 2026-12-07 §3) */
+.target-elsewhere { font-weight: 600; }
+.target-elsewhere-error { color: var(--vscode-errorForeground); }
+.target-elsewhere-warning { color: var(--vscode-editorWarning-foreground); }
+.target-switch-one.target-on .target-elsewhere { color: inherit; }

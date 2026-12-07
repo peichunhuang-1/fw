@@ -1,7 +1,7 @@
 // fw check --json in a child process, so that a block crashing while it loads stays there (§4.9)
 import * as path from "node:path";
 import { FW_TIMEOUT_MS, lastLine, runFw } from "./fw_process";
-import type { Problem, SimPort, ThreadBudget, WorldResource } from "../shared/protocol";
+import type { Elsewhere, Problem, SimPort, Target, ThreadBudget, WorldResource } from "../shared/protocol";
 import type { TreeInfo } from "../shared/tree_info";
 
 // line: from 1; 0 when it has no place in the file
@@ -57,12 +57,13 @@ export interface CheckResult {
   robots: RobotInfo[];  // none from an fw before D10
   hardware: HardwareInfo[];  // none from an fw before plan sim-usability A2, or without a robot whose hardware is read
   subgraphs: InstanceConfig[];  // the top-level instances' config; none from an fw before plan 2026-12-07 phase 2
+  targetsChecked: string[];  // the targets fw checked; none when its checks did not run, or from an fw before them
 }
-export type CheckOutcome = (CheckResult & { failure: null }) | { diagnostics: null; budget: null; trees: null; sim: null; robots: null; hardware: null; subgraphs: null; failure: string };
+export type CheckOutcome = (CheckResult & { failure: null }) | { diagnostics: null; budget: null; trees: null; sim: null; robots: null; hardware: null; subgraphs: null; targetsChecked: null; failure: string };
 
 export function readCheckOutput(stdout: string): CheckResult | string {
   let doc: { fw_check?: unknown; diagnostics?: CheckDiagnostic[]; budget?: ThreadBudget | null; trees?: TreeInfo[]; sim?: SimInfo | null; robots?: RobotInfo[];
-             hardware?: HardwareInfo[]; subgraphs?: { name: string; config?: { overrides: string | null; files: InstanceConfig["files"] } | null }[] };
+             hardware?: HardwareInfo[]; targets_checked?: string[]; subgraphs?: { name: string; config?: { overrides: string | null; files: InstanceConfig["files"] } | null }[] };
   try {
     doc = JSON.parse(stdout);
   } catch {
@@ -74,7 +75,25 @@ export function readCheckOutput(stdout: string): CheckResult | string {
   return { diagnostics: doc.diagnostics, budget: doc.budget ?? null, trees: Array.isArray(doc.trees) ? doc.trees : [], sim,
            robots: Array.isArray(doc.robots) ? doc.robots : [], hardware: Array.isArray(doc.hardware) ? doc.hardware : [],
            subgraphs: (Array.isArray(doc.subgraphs) ? doc.subgraphs : []).flatMap((s) =>
-             (s.config ? [{ name: s.name, overrides: s.config.overrides ?? null, files: Array.isArray(s.config.files) ? s.config.files : [] }] : [])) };
+             (s.config ? [{ name: s.name, overrides: s.config.overrides ?? null, files: Array.isArray(s.config.files) ? s.config.files : [] }] : [])),
+           targetsChecked: Array.isArray(doc.targets_checked) ? doc.targets_checked : [] };
+}
+
+// What the canvas and Problems show under a target (plan 2026-12-07 §3): what it found, or both did, or what no target
+// was checked for; what only the other target found is counted for its side of the Real | Sim switch. Under a target
+// fw did not check (Sim with no world yet), everything shows: there is nothing to compare.
+export function forTarget(diagnostics: Problem[], targetsChecked: string[], target: Target): { shown: Problem[]; elsewhere: Elsewhere | null } {
+  if (!targetsChecked.includes(target)) return { shown: diagnostics, elsewhere: null };
+  const other: Target = target === "real" ? "sim" : "real";
+  const shown: Problem[] = [];
+  let errors = 0;
+  let warnings = 0;
+  for (const d of diagnostics) {
+    if (!d.targets || d.targets.length === 0 || d.targets.includes(target)) shown.push(d);
+    else if (d.severity === "error") errors++;
+    else if (d.severity === "warning") warnings++;
+  }
+  return { shown, elsewhere: errors + warnings > 0 ? { target: other, errors, warnings } : null };
 }
 
 export async function runCheck(file: string, text: string, env: NodeJS.ProcessEnv, signal: AbortSignal,
@@ -100,7 +119,7 @@ export async function runTreeCheck(file: string, unsaved: Record<string, string>
 async function runCheckWith(args: string[], file: string, stdin: string, env: NodeJS.ProcessEnv, signal: AbortSignal,
                             timeoutMs: number): Promise<CheckOutcome> {
   const run = await runFw(args, { cwd: path.dirname(file), env, signal, stdin, timeoutMs });
-  const fail = (failure: string): CheckOutcome => ({ diagnostics: null, budget: null, trees: null, sim: null, robots: null, hardware: null, subgraphs: null, failure });
+  const fail = (failure: string): CheckOutcome => ({ diagnostics: null, budget: null, trees: null, sim: null, robots: null, hardware: null, subgraphs: null, targetsChecked: null, failure });
   switch (run.kind) {
     case "timeout": return fail(`fw check did not finish within ${timeoutMs / 1000} s`);
     case "not_found": return fail("fw is not on the PATH after sourcing the setup script");

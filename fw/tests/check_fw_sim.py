@@ -96,6 +96,22 @@ r = subprocess.run([fw, "check", half], capture_output=True, text=True, env=env)
 real_only = [l for l in r.stderr.splitlines() if "truth_seen" in l]
 check(real_only and all("real target: " in l for l in real_only) and "sim target: " not in r.stderr,
       "fw check, real only: %d %s" % (r.returncode, r.stderr))
+# --json: which target found it is a field, not a prefix (plan 2026-12-07 §3): the editor shows the current target's
+r = subprocess.run([fw, "check", "--json", half], capture_output=True, text=True, env=env)
+doc = json.loads(r.stdout)
+mine = [d for d in doc["diagnostics"] if "truth_seen" in d["message"]]
+check(mine and all(d["targets"] == ["real"] and "target: " not in d["message"] for d in mine) and
+      doc["targets_checked"] == ["real", "sim"], "fw check --json, real only: %s" % doc["diagnostics"])
+both = [d for d in doc["diagnostics"] if "truth_seen" not in d["message"]]
+check(all(d["targets"] == ["real", "sim"] for d in both), "fw check --json, found by both: %s" % both)
+r = subprocess.run([fw, "check", "--json", bad], capture_output=True, text=True, env=env)
+doc = json.loads(r.stdout)
+wrong = [d for d in doc["diagnostics"] if "the world's 'joints'" in d["message"]]
+check(wrong and wrong[0]["targets"] == ["sim"] and not wrong[0]["message"].startswith("sim target: "),
+      "fw check --json, sim only: %s" % doc["diagnostics"])
+r = subprocess.run([fw, "check", "--json", "--target", "real", half], capture_output=True, text=True, env=env)
+doc = json.loads(r.stdout)
+check(all(d["targets"] == ["real"] for d in doc["diagnostics"]), "fw check --json --target real: %s" % doc["diagnostics"])
 
 # fw check --json: the world for the editor's world node (the robot's resources) and the ports a binding may name
 r = subprocess.run([fw, "check", "--json", graph], capture_output=True, text=True, env=env)

@@ -155,7 +155,7 @@ fw launch rover.graph.yaml --target sim [--instance r1]
 fw sim world rover.graph.yaml                   # starts nothing: the world, its /clock, and whether the graph may run in it
 ```
 
-`fw check` checks the sim target as well when the graph has `sim:`, and marks what only one of the targets finds with `real target:` or `sim target:`. A graph whose sensors exist only in the world (`targets: [sim]`), for example, has nothing feeding the blocks that read them under the real target, and those messages are marked `real target:`. `--target sim` checks only that one. The launch file written for such a graph has the launch arguments `target` and `instance` (`ros2 launch <file> target:=real` runs it on the robot).
+`fw check` checks the sim target as well when the graph has `sim:`, and marks what only one of the targets finds with `real target:` or `sim target:`. A graph whose sensors exist only in the world (`targets: [sim]`), for example, has nothing feeding the blocks that read them under the real target, and those messages are marked `real target:`. `fw check --json` adds no prefix and gives each diagnostic's `targets` instead. `--target sim` checks only that one. The launch file written for such a graph has the launch arguments `target` and `instance` (`ros2 launch <file> target:=real` runs it on the robot).
 
 Under the sim target each box:
 
@@ -212,7 +212,7 @@ The world is the only clock. `PERIOD`, groups, `WATCHDOG` and `input_timeout` al
 
 ## In the editor
 
-Every graph has the two targets **Real | Sim**. The switch is beside **Run** on the canvas toolbar (the lit one is the current target), and the tab's title bar (top right) has it too. It chooses which target the canvas shows, and how **Run** runs: the button reads **Run · real** or **Run · sim**, and Sim is `fw launch --target sim`. A graph with no robot yet can switch to Sim too; it has no world to run in, and `fw check` says the robot is missing.
+Every graph has the two targets **Real | Sim**. The switch is beside **Run** on the canvas toolbar (the lit one is the current target), and the tab's title bar (top right) has it too. It chooses which target the canvas shows, and how **Run** runs: the button reads **Run · real** or **Run · sim**, and Sim is `fw launch --target sim`. Problems and the marks on the canvas list the current target's messages (and those both targets find); what only the other target finds is not listed but counted on that side of the switch, such as **Real ⚠2**, whose tooltip says to switch to see them. A graph with no robot yet can switch to Sim too; it has no world to run in, and `fw check` says the robot is missing.
 
 Under Sim:
 

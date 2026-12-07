@@ -8,7 +8,7 @@ import { AgentClient } from "./agent_client";
 import { CanvasSession } from "./canvas_session";
 import type { BoxInfo } from "./agent_client";
 import type { CrashRecord } from "../shared/protocol";
-import { runCheck, runGraphCheckFiles, runTreeCheck } from "./check";
+import { forTarget, runCheck, runGraphCheckFiles, runTreeCheck } from "./check";
 import type { CheckDiagnostic, HardwareInfo, InstanceConfig, RobotInfo, SimInfo } from "./check";
 import { overridesTemplate } from "./config_overrides";
 import type { TreeInfo } from "../shared/tree_info";
@@ -44,7 +44,7 @@ import { configTarget, paramsFileText } from "./params_template";
 import type { ParamsUse } from "./params_template";
 import { ProjectEnv } from "./project_env";
 import { readRobotsRoot, ROBOTS_ROOT } from "./robots_root";
-import type { FromWebview, GraphUri, GraphView, PaletteItem, Probe, Problem, Target, TapKind, ThreadBudget, ToWebview, WorldLive } from "../shared/protocol";
+import type { Elsewhere, FromWebview, GraphUri, GraphView, PaletteItem, Probe, Problem, Target, TapKind, ThreadBudget, ToWebview, WorldLive } from "../shared/protocol";
 import { HARDWARE_HANDLE } from "../shared/protocol";
 import { readWorldProbe } from "./sim_world";
 import { runView } from "./run_state";
@@ -118,7 +118,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private watcher: vscode.FileSystemWatcher | undefined;
   private watching = "";
   private treeUris = new Set<string>();  // tree files this graph's check placed diagnostics in (§4.13)
-  private checked: Problem[] | null = null;  // the last check's diagnostics; null: it has not run
+  private checked: Problem[] | null = null;  // the last check's diagnostics under the target; null: it has not run
+  // All the last check found, under every target it checked (plan 2026-12-07 §3); null: it has not run
+  private allChecked: { diagnostics: Problem[]; targetsChecked: string[]; budget: ThreadBudget | null } | null = null;
   private treeInfos: TreeInfo[] = [];        // and the tree files it read (K5)
   private prefixes: string[] = [];           // AMENT_PREFIX_PATH but the project's install: pkg:// sub-graphs, installed packages
   private subgraphInfos: SubgraphInfo[] = [];  // the sub-graphs the graph places, as last read (UX plan §2.4)
@@ -1170,6 +1172,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.post({ type: "target", target });
     this.showTitleTarget();
     if (!changed) return;
+    this.publishChecked();  // Problems and the canvas show this target's (plan 2026-12-07 §3)
+    this.editor.trees?.graphChanged(this);
     // Under sim the world node says how the running world is, looked at again every so often
     clearInterval(this.worldTimer);
     this.worldTimer = undefined;
@@ -2030,9 +2034,32 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.exposed = exposed;
   }
 
-  private setProblems(problems: Problem[], budget: ThreadBudget | null) {
-    this.problems = { type: "problems", problems, budget };
+  private setProblems(problems: Problem[], budget: ThreadBudget | null, elsewhere: Elsewhere | null = null) {
+    this.problems = { type: "problems", problems, budget, elsewhere };
     this.post(this.problems);
+  }
+
+  // The last check's diagnostics under the current target, to Problems (a tree file's to that file, file: relative to
+  // graphs/) and the canvas; what only the other target found is counted on the switch (plan 2026-12-07 §3)
+  private publishChecked() {
+    if (this.allChecked === null) return;
+    const { shown, elsewhere } = forTarget(this.allChecked.diagnostics, this.allChecked.targetsChecked, this.target);
+    const trees = new Map<string, vscode.Diagnostic[]>();
+    const graphs = path.join(projectRoot(this.doc.uri.fsPath), "graphs");
+    for (const d of shown) {
+      if (!d.file) continue;
+      const uri = vscode.Uri.file(path.join(graphs, d.file));
+      const open = vscode.workspace.textDocuments.find((t) => t.uri.toString() === uri.toString()) ?? null;
+      const list = trees.get(uri.toString()) ?? [];
+      list.push(toVscodeDiagnostic(d, open));
+      trees.set(uri.toString(), list);
+    }
+    for (const u of this.treeUris) if (!trees.has(u)) this.editor.diagnostics.delete(vscode.Uri.parse(u));
+    for (const [u, list] of trees) this.editor.diagnostics.set(vscode.Uri.parse(u), list);
+    this.treeUris = new Set(trees.keys());
+    this.editor.diagnostics.set(this.doc.uri, shown.filter((d) => !d.file).map((d) => toVscodeDiagnostic(d, this.doc)));
+    this.setProblems(shown, this.allChecked.budget, elsewhere);
+    this.checked = shown;
   }
 
   private watch(script: string) {
@@ -2112,6 +2139,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (this.subgraphMode) {
       // fw check reads graphs: a sub-graph's problems are told in the graphs that place it, where its ports are fed
       this.checked = null;
+      this.allChecked = null;
       this.setProblems([], null);
       this.setStatus("A sub-graph is checked in the graphs that place it: open one of them to see its problems.");
       this.checkEnded();
@@ -2121,6 +2149,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const fail = (why: string) => {
       this.editor.diagnostics.delete(this.doc.uri);  // what an earlier run said may no longer hold
       this.checked = null;
+      this.allChecked = null;
       this.editor.trees?.graphChanged(this);
       this.setProblems([], null);
       this.setStatus(`fw check did not run: ${why}`);
@@ -2146,24 +2175,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (running.signal.aborted || version !== this.doc.version) return;
     if (read.some(([t, v]) => t.version !== v)) return;  // a tree file changed meanwhile: that change runs it again
     if (outcome.diagnostics === null) return fail(outcome.failure);
-    // A tree file's diagnostics (file: relative to graphs/) go to that file
-    const trees = new Map<string, vscode.Diagnostic[]>();
-    const graphs = path.join(projectRoot(this.doc.uri.fsPath), "graphs");
-    for (const d of outcome.diagnostics) {
-      if (!d.file) continue;
-      const uri = vscode.Uri.file(path.join(graphs, d.file));
-      const open = vscode.workspace.textDocuments.find((t) => t.uri.toString() === uri.toString()) ?? null;
-      const list = trees.get(uri.toString()) ?? [];
-      list.push(toVscodeDiagnostic(d, open));
-      trees.set(uri.toString(), list);
-    }
-    for (const u of this.treeUris) if (!trees.has(u)) this.editor.diagnostics.delete(vscode.Uri.parse(u));
-    for (const [u, list] of trees) this.editor.diagnostics.set(vscode.Uri.parse(u), list);
-    this.treeUris = new Set(trees.keys());
-    this.editor.diagnostics.set(this.doc.uri, outcome.diagnostics.filter((d) => !d.file).map((d) => toVscodeDiagnostic(d, this.doc)));
-    this.setProblems(outcome.diagnostics, outcome.budget);
+    this.allChecked = { diagnostics: outcome.diagnostics, targetsChecked: outcome.targetsChecked, budget: outcome.budget };
+    this.publishChecked();
     this.setStatus(null);
-    this.checked = outcome.diagnostics;
     const portsChanged = JSON.stringify(outcome.trees) !== JSON.stringify(this.treeInfos) ||
       JSON.stringify(outcome.sim) !== JSON.stringify(this.simInfo) || JSON.stringify(outcome.robots) !== JSON.stringify(this.robotInfos) ||
       JSON.stringify(outcome.hardware) !== JSON.stringify(this.hardwareInfos) ||

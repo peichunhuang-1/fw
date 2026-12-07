@@ -377,6 +377,28 @@ suite("the simulated world on the canvas", () => {
     assert.equal(await session.probe({ action: "text", selector: "#run" }), "Run · real");
   });
 
+  // plan 2026-12-07 §3: Problems follow Real | Sim; what only the other target finds is counted on its side of the switch
+  test("Problems show the current target's; what only the other finds is counted on the switch", async () => {
+    // lone runs only on the robot: its inputs fed by nothing is what only the real target finds
+    const { uri, session } = await open(SIM_GRAPH.replace("edges:", "      lone:   { algorithm: fw/Not, targets: [real] }\nedges:"));
+    const lone = () => vscode.languages.getDiagnostics(uri).filter((d) => d.message.includes("'lone"));
+    await until("real's warnings in Problems", () => lone().length, (n) => n > 0);
+    assert.ok(lone().every((d) => !d.message.startsWith("real target: ")), "which target is not in the text");
+    await until("no count on the side that is on", () => count(session, "#target-switch-real .target-elsewhere"), (n) => n === 0);
+    await until("the sim target", async () => {
+      await vscode.commands.executeCommand("fw.targetSim");
+      return count(session, "#target-switch-sim.target-on");
+    }, (n) => n === 1);
+    await until("real's gone from Problems", () => lone().length, (n) => n === 0);
+    const badge = await until("counted on Real", () => session.probe({ action: "text", selector: "#target-switch-real .target-elsewhere" }),
+                              (t) => typeof t === "string" && /⚠\d+/.test(t));
+    assert.match(String(badge), /⚠\d+/);
+    assert.equal(await count(session, '.react-flow__node[data-id="lone"] .badge'), 0, "and not marked on the canvas");
+    await session.probe({ action: "click", selector: "#target-switch-real" });
+    await until("back under real", () => lone().length, (n) => n > 0);
+    await until("no count on Real", () => count(session, "#target-switch-real .target-elsewhere"), (n) => n === 0);
+  });
+
   // The world's mode (sim-protocol.md, 2026-11-30): chosen on the robot node, with lockstep's step timeout, never by text
   test("the world's mode on the robot node: lockstep, its step timeout, a wrong one refused, and realtime again", async () => {
     const { uri, session } = await open(SIM_GRAPH);

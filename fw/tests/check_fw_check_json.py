@@ -229,6 +229,7 @@ check(unconnected and unconnected[0].get("instance_path") == ["right"] and uncon
 plain_diag = [d for d in doc["diagnostics"] if d["blocks"] == ["a"]]
 check(all("instance_path" not in d for d in plain_diag), "a graph block's diagnostic has no instance: %s" % plain_diag)
 check(doc.get("targets_checked") == ["real"], "the targets checked: %s" % doc.get("targets_checked"))
+check(all(d.get("targets") == ["real"] for d in doc["diagnostics"]), "each diagnostic's targets: %s" % doc["diagnostics"])
 check(unconnected and "never runs its handler" in unconnected[0].get("cause", "") and unconnected[0].get("suggestion"),
       "a coded diagnostic carries its cause and a fix: %s" % unconnected)
 # fw check --explain: the cause and fix after the messages, with the sub-graph instance

@@ -8,7 +8,7 @@ import { unitKey } from "../../shared/pending_view";
 import type { ParamsResult, PendingGroup } from "../../shared/pending_view";
 import { host } from "./host";
 import { BOX_ID } from "./model";
-import { GraphContext, TargetContext } from "./contexts";
+import { ElsewhereContext, GraphContext, TargetContext } from "./contexts";
 import { wireProblem } from "./layout";
 import type { Held } from "./layout";
 
@@ -261,12 +261,26 @@ export function RunButtons({ run }: { run: RunView }) {
 function TargetSwitch() {
   const target = useContext(TargetContext);
   const graph = useContext(GraphContext);
+  const elsewhere = useContext(ElsewhereContext);
   const none = graph?.world.none ?? true;
   if (graph?.subgraph) return null;
-  const one = (t: Target, label: string, title: string) => (
-    <button id={`target-switch-${t}`} className={`target-switch-one${target === t ? " target-on" : ""}`} aria-pressed={target === t} title={title}
-            onClick={() => target !== t && host.postMessage({ type: "setTarget", target: t })}>{label}</button>
-  );
+  // What only the other target's check found: its count here, so that switching is not hiding it (plan 2026-12-07 §3)
+  const found = (t: Target) => {
+    if (elsewhere?.target !== t || t === target) return null;
+    const n = elsewhere.errors + elsewhere.warnings;
+    const what = [elsewhere.errors && `${elsewhere.errors} error${elsewhere.errors > 1 ? "s" : ""}`,
+                  elsewhere.warnings && `${elsewhere.warnings} warning${elsewhere.warnings > 1 ? "s" : ""}`].filter(Boolean).join(" and ");
+    return { n, level: elsewhere.errors > 0 ? "error" : "warning", title: `${what} only the ${t} target finds: switch to ${t === "real" ? "Real" : "Sim"} to see them` };
+  };
+  const one = (t: Target, label: string, title: string) => {
+    const f = found(t);
+    return (
+      <button id={`target-switch-${t}`} className={`target-switch-one${target === t ? " target-on" : ""}`} aria-pressed={target === t}
+              title={f ? `${title}\n${f.title}` : title} onClick={() => target !== t && host.postMessage({ type: "setTarget", target: t })}>
+        {label}{f && <span className={`target-elsewhere target-elsewhere-${f.level}`} title={f.title}>{` ⚠${f.n}`}</span>}
+      </button>
+    );
+  };
   return (
     <span id="target-switch" className="target-switch" data-target={target}>
       {one("real", "Real", "On the robot, with its own hardware")}

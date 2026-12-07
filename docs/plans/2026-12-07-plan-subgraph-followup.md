@@ -1,6 +1,6 @@
 # 子圖後續：參數與檔案的來源、接腳的編輯、檢查的 target、錄製的管理
 
-> 狀態：2026-12-07 定案（待決事項已決定，見 §6）；第 1、2 階段已完成（§5；第 2 階段與本節的差異見 §1.5）。承接 [UX 與打包計畫](2026-12-03-plan-ux-and-packaging.md) 的子圖（§2）。本計畫處理使用 `orb_slam3_fw` 與 `diffbot_fw` 時發現的四件事：
+> 狀態：2026-12-07 定案（待決事項已決定，見 §6）；第 1 至 3 階段已完成（§5；第 2 階段與本節的差異見 §1.5，第 3 階段見 §3.4）。承接 [UX 與打包計畫](2026-12-03-plan-ux-and-packaging.md) 的子圖（§2）。本計畫處理使用 `orb_slam3_fw` 與 `diffbot_fw` 時發現的四件事：
 >
 > 1. 已安裝套件的子圖，哪些檔案來自套件、哪些來自放置它的專案，使用者看不出來，有一部分根本找不到。同一個子圖的兩個實例也無法用不同的參數。
 > 2. 子圖的接腳在畫布上只能新增，不能合併或改名；改了之後，放置它的圖也不會跟著改。
@@ -240,6 +240,12 @@
   - 在 Real 時 Problems 有那則錯誤；
   - 切到 Sim 後消失，切換鈕顯示 `Real ⚠1`。
 
+### 3.4 實作（2026-12-07）
+
+- 依上文實作：`fw check --json` 每筆診斷有 `targets`，命令列仍加前綴；編輯器的 Problems、樹檔的診斷與畫布標示只列目前 target 的，切換鈕另一側顯示 `⚠N`。
+- 補充：在 `fw check` 沒有檢查的 target 下（還沒選機器人的圖切到 Sim，`targets_checked` 只有 `real`），全部顯示，不計數。只在載入前就發現的訊息（解析錯誤等）`targets` 為全部檢查了的 target。
+- 測試在 `check_fw_sim.py`（只 real、只 sim、兩者、`--target`）與 `check_fw_check_json.py`，而不是只在後者：後者的圖沒有 sim target。
+
 ## 4. viewer：錄製的總管
 
 ### 4.1 現狀
@@ -308,7 +314,7 @@
 |---|---|---|
 | 1（完成） | §1.3 A：已安裝的子圖讀自己套件的檔案；orb 安裝詞彙檔。這是目前 `diffbot_slam` 啟動會失敗的根因，先做。§6.1：子圖裡寫入的 URI 依實例分開。diffbot 刪除與 orb 預設相同的 `config/orb_*.yaml` | fw `runtime_dir`、`sources`、`graph_file`；orb 的 CMake；diffbot |
 | 2（完成） | §1.3 B：實例的 `config` 接腳與覆寫檔（fw 的解析、合併、檢查、`fw params`；編輯器的接腳、Create Config Overrides…、唯讀畫布）；diffbot 改用覆寫檔 | fw `graph_file`、`config_plugin`、`check`、`params`；editor；diffbot |
-| 3 | §3 第 1 至 3 點 | fw `check`；editor |
+| 3（完成） | §3 第 1 至 3 點 | fw `check`；editor |
 | 4 | §4 與 §1.3 C：`fw rec` 找得到每一份錄製、`mv`；viewer 成為錄製的總管；Live 與 Run 顯示錄製的資料夾 | fw `rec`、`agent`；viewer；editor |
 | 5 | §2.2：Extract 同源合併、`config://` 留在子圖、Merge／Rename、外層圖跟著改 | editor |
 

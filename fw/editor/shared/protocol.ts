@@ -232,6 +232,15 @@ export interface Problem {
   tree?: string;
   nodes?: string[];
   keys?: string[];
+  // The targets under which it was found (plan 2026-12-07 §3); none from an fw before it, or when no target was checked
+  targets?: string[];
+}
+
+// What only the other target finds: shown on its side of the Real | Sim switch, not in the problems
+export interface Elsewhere {
+  target: Target;
+  errors: number;
+  warnings: number;
 }
 
 export interface ThreadBudget {
@@ -299,7 +308,7 @@ export type ToWebview =
   // routes: the edges' lines from the last automatic layout, by edge id, ends included
   | { type: "graph"; graph: GraphView | null; parseError: string | null; routes: Record<string, [number, number][]>; exposed: Record<string, string[]> }
   // What fw check said last; nothing when it did not run
-  | { type: "problems"; problems: Problem[]; budget: ThreadBudget | null }
+  | { type: "problems"; problems: Problem[]; budget: ThreadBudget | null; elsewhere?: Elsewhere | null }
   // What can be dragged in, and why there is nothing if fw manifest did not run
   | { type: "palette"; items: PaletteItem[]; failure: string | null }
   | { type: "run"; run: RunView }

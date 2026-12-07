@@ -5,7 +5,7 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
-import { readCheckOutput, runCheck } from "../src/check";
+import { forTarget, readCheckOutput, runCheck } from "../src/check";
 import { replaceCandidates, scaffoldSpec, wiredPorts } from "../src/block_ports";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
 import { addSimBlock, replaceRobot, setHardwareMap, setInstance, setResourceKey, setRobot, setSimBinding, setSimKey, setTargets , dropOldSimKeys } from "../src/graph_edits";
@@ -990,9 +990,9 @@ test("auto layout: the robot's node with the rest, and room between the blocks o
 });
 
 test("reading fw check's output", () => {
-  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null, trees: [], sim: null, robots: [], hardware: [], subgraphs: [] });
+  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null, trees: [], sim: null, robots: [], hardware: [], subgraphs: [], targetsChecked: [] });
   const budget = { cores: 4, cores_declared: true, total: 2, boxes: [{ name: "p", workers: 2, threads: 2 }] };
-  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget, trees: [], sim: null, robots: [], hardware: [], subgraphs: [] });
+  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget, trees: [], sim: null, robots: [], hardware: [], subgraphs: [], targetsChecked: [] });
   // A top-level instance's config pin (plan 2026-12-07 §1.3 B); a nested one has none (config: null)
   const files = [{ key: "g.yaml", uri: "config://g.yaml", default_path: "/p/config/g.yaml", read_only: false, overridden_keys: ["/k"] }];
   const read = readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], subgraphs: [
@@ -1000,6 +1000,25 @@ test("reading fw check's output", () => {
   assert.deepEqual(typeof read === "string" ? read : read.subgraphs, [{ name: "left", overrides: "config://over.yaml#/left", files }]);
   assert.match(readCheckOutput("nonsense") as string, /no result/);
   assert.match(readCheckOutput('{"fw_check":2,"diagnostics":[]}') as string, /format 1, fw gave 2/);
+  const both = readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], targets_checked: ["real", "sim"] }));
+  assert.deepEqual(typeof both === "string" ? both : both.targetsChecked, ["real", "sim"]);
+});
+
+// plan 2026-12-07 §3: Problems and the canvas show the current target's; the other's only as a count on the switch
+test("diagnostics under a target: what it found or both did; the other target's counted", () => {
+  const d = (message: string, targets: string[] | undefined, severity: "error" | "warning" = "error") =>
+    ({ severity, code: "", message, line: 1, column: 1, blocks: [], ports: [], edges: [], boxes: [], resources: [], targets });
+  const all = [d("both", ["real", "sim"]), d("real 1", ["real"]), d("real 2", ["real"], "warning"), d("sim", ["sim"]), d("old fw", undefined),
+               d("parse", [])];
+  const sim = forTarget(all, ["real", "sim"], "sim");
+  assert.deepEqual(sim.shown.map((x) => x.message), ["both", "sim", "old fw", "parse"]);
+  assert.deepEqual(sim.elsewhere, { target: "real", errors: 1, warnings: 1 });
+  const real = forTarget(all, ["real", "sim"], "real");
+  assert.deepEqual(real.shown.map((x) => x.message), ["both", "real 1", "real 2", "old fw", "parse"]);
+  assert.deepEqual(real.elsewhere, { target: "sim", errors: 1, warnings: 0 });
+  assert.equal(forTarget([d("both", ["real", "sim"])], ["real", "sim"], "sim").elsewhere, null, "nothing only the other finds");
+  // Sim with no world yet: fw checked only real, and there is nothing to compare
+  assert.deepEqual(forTarget(all, ["real"], "sim"), { shown: all, elsewhere: null });
 });
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "fw-editor-unit-"));

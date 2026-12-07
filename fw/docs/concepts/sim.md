@@ -155,7 +155,7 @@ fw launch rover.graph.yaml --target sim [--instance r1]
 fw sim world rover.graph.yaml                   # 不啟動任何東西：世界、它的 /clock，以及這張圖能不能在裡面執行
 ```
 
-圖有 `sim:` 時，`fw check` 也會檢查 sim target，只有其中一個 target 才有的訊息前面標 `real target:` 或 `sim target:`。例如感測器只存在於世界（`targets: [sim]`）的圖，在 real target 下沒有東西接到讀取它們的 block，這些訊息就標著 `real target:`。`--target sim` 則只檢查它。替這種圖寫出的 launch file 有 `target` 與 `instance` 兩個 launch 參數（`ros2 launch <檔案> target:=real` 就是在機器人上跑）。
+圖有 `sim:` 時，`fw check` 也會檢查 sim target，只有其中一個 target 才有的訊息前面標 `real target:` 或 `sim target:`。例如感測器只存在於世界（`targets: [sim]`）的圖，在 real target 下沒有東西接到讀取它們的 block，這些訊息就標著 `real target:`。`fw check --json` 不加前綴，改以每筆診斷的 `targets` 表示。`--target sim` 則只檢查它。替這種圖寫出的 launch file 有 `target` 與 `instance` 兩個 launch 參數（`ros2 launch <檔案> target:=real` 就是在機器人上跑）。
 
 sim target 下，每個框：
 
@@ -212,7 +212,7 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
 
 ## 在編輯器裡
 
-每張圖都有 **Real | Sim** 兩個 target。切換在畫布工具列的 **Run** 旁邊（亮的那一個是目前的 target），分頁標題列（右上角）也有同一個切換鈕。它決定畫布顯示哪個 target，也決定 **Run** 怎麼執行：按鈕寫 **Run · real** 或 **Run · sim**，Sim 時是 `fw launch --target sim`。還沒選機器人的圖也可以切到 Sim，只是沒有世界可跑，`fw check` 會說缺機器人。
+每張圖都有 **Real | Sim** 兩個 target。切換在畫布工具列的 **Run** 旁邊（亮的那一個是目前的 target），分頁標題列（右上角）也有同一個切換鈕。它決定畫布顯示哪個 target，也決定 **Run** 怎麼執行：按鈕寫 **Run · real** 或 **Run · sim**，Sim 時是 `fw launch --target sim`。Problems 與畫布上的標示只列目前 target 的訊息（以及兩個 target 都有的）；只有另一個 target 才有的訊息不列出，而是在切換鈕的那一側顯示數量，例如 **Real ⚠2**，滑鼠移上去說明切過去才看得到。還沒選機器人的圖也可以切到 Sim，只是沒有世界可跑，`fw check` 會說缺機器人。
 
 切到 Sim 時：
 

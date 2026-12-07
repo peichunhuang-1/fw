@@ -14,8 +14,10 @@ namespace {
 // Parses the graph and runs the whole graph's checks (fw check, and fw launch before it writes anything)
 // The whole graph's checks (appendix C), as every box runs them at configure, under each target it runs in: the one
 // asked for, else real and, when the graph names a world (sim:), sim too (sim-protocol.md). What only the sim target
-// finds is marked so.
-fw::LoadReport checked_targets(const fw::GraphFile& gf, std::optional<fw::Target> only) {
+// finds is marked so: in the message for the command line, else (fw check --json, plan 2026-12-07 §3) in only_in, one
+// entry per diagnostic of the report: "real", "sim", or "" when both found it.
+fw::LoadReport checked_targets(const fw::GraphFile& gf, std::optional<fw::Target> only,
+                               std::vector<std::string>* only_in = nullptr) {
     auto run = [&](fw::Target t) {
         auto spec = gf.spec;
         spec.target = t;
@@ -36,15 +38,18 @@ fw::LoadReport checked_targets(const fw::GraphFile& gf, std::optional<fw::Target
     fw::LoadReport report;
     report.budget = real.budget;
     report.tree_keys = real.tree_keys;
-    for (auto d : real.diagnostics) {
-        if (!in_sim.count(d.message)) d.message = "real target: " + d.message;
+    auto add = [&](fw::Diagnostic d, const std::string& target) {  // target: "" when both found it
+        if (only_in) {
+            only_in->resize(report.diagnostics.size());
+            only_in->push_back(target);
+        } else if (!target.empty()) {
+            d.message = target + " target: " + d.message;
+        }
         report.add(std::move(d));
-    }
-    for (auto d : sim.diagnostics) {
-        if (in_real.count(d.message)) continue;
-        d.message = "sim target: " + d.message;
-        report.add(std::move(d));
-    }
+    };
+    for (const auto& d : real.diagnostics) add(d, in_sim.count(d.message) ? "" : "real");
+    for (const auto& d : sim.diagnostics)
+        if (!in_real.count(d.message)) add(d, "sim");
     return report;
 }
 }  // namespace
@@ -122,7 +127,8 @@ std::optional<fw::GraphFile> checked_graph(const std::string& path, std::optiona
 namespace {
 // ---- fw check --json (§4.9): what the editor reads ----
 // gf: the graph, when it parsed: a diagnostic about a block of a sub-graph names its instance path and file
-std::string diagnostic_json(const fw::Diagnostic& d, const fw::GraphFile* gf = nullptr) {
+// targets: the targets under which it was found (all checked ones unless only one found it)
+std::string diagnostic_json(const fw::Diagnostic& d, const fw::GraphFile* gf, const std::vector<std::string>& targets) {
     std::string origin;
     // The code's cause and a minimal fix (fw explain <code>): the same for every diagnostic of that code
     if (const char* cause = explanation_cause(d.where.rule))
@@ -141,7 +147,8 @@ std::string diagnostic_json(const fw::Diagnostic& d, const fw::GraphFile* gf = n
            ",\"blocks\":" + strings_json(d.where.blocks) + ",\"ports\":" + strings_json(d.where.ports) + ",\"edges\":" + edges + "]" +
            ",\"boxes\":" + strings_json(d.where.boxes) + ",\"resources\":" + strings_json(d.where.resources) +
            ",\"file\":" + fw::json_string(d.file) + ",\"tree\":" + fw::json_string(d.where.tree) +
-           ",\"nodes\":" + strings_json(d.where.nodes) + ",\"keys\":" + strings_json(d.where.keys) + origin + "}";
+           ",\"nodes\":" + strings_json(d.where.nodes) + ",\"keys\":" + strings_json(d.where.keys) +
+           ",\"targets\":" + strings_json(targets) + origin + "}";
 }
 
 // The leaf keys under a node, as JSON Pointers relative to it ("/nfeatures", "/lens/k1")
@@ -417,6 +424,7 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
     };
     const fw::GraphFile* graph = nullptr;  // set once the graph parsed
     std::vector<std::string> targets_checked;  // set once the load-time checks ran
+    std::vector<std::string> only_in;  // per diagnostic of all: the one target that found it, or "" (all checked)
     auto finish = [&](const std::string& sha, const std::vector<fw::Diagnostic>& all, const std::string& budget,
                       const std::string& trees, const std::string& sim = "null", const std::string& robots = "[]",
                       const std::string& hardware = "[]") {
@@ -424,7 +432,8 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
         std::string out = "{\"fw_check\":1,\"sha256\":" + fw::json_string(sha) + ",\"diagnostics\":[";
         for (std::size_t i = 0; i < all.size(); ++i) {
             ok = ok && all[i].severity != fw::Severity::error;
-            out += (i ? "," : "") + diagnostic_json(all[i], graph);
+            const std::string one = i < only_in.size() ? only_in[i] : std::string();
+            out += (i ? "," : "") + diagnostic_json(all[i], graph, one.empty() ? targets_checked : std::vector<std::string>{one});
         }
         out += "],\"budget\":" + budget + ",\"trees\":" + trees + ",\"sim\":" + sim + ",\"robots\":" + robots + ",\"hardware\":" + hardware +
                ",\"subgraphs\":" + (graph ? subgraphs_json(*graph) : std::string("[]")) +
@@ -473,7 +482,10 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
             }
         }
         if (ready) {
-            auto report = checked_targets(gf, target);
+            std::vector<std::string> found_in;
+            auto report = checked_targets(gf, target, &found_in);
+            only_in.resize(all.size());  // what came before: found before any target ran
+            only_in.insert(only_in.end(), found_in.begin(), found_in.end());
             if (target) targets_checked = {*target == fw::Target::sim ? "sim" : "real"};
             else targets_checked = gf.spec.sim ? std::vector<std::string>{"real", "sim"} : std::vector<std::string>{"real"};
             budget = report.budget;

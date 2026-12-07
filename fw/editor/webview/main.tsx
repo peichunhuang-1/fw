@@ -3,14 +3,14 @@ import "./style.css";
 import { ReactFlowProvider } from "@xyflow/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { GraphView, PaletteItem, Problem, RunView, Target, ThreadBudget, ToWebview } from "../shared/protocol";
+import type { Elsewhere, GraphView, PaletteItem, Problem, RunView, Target, ThreadBudget, ToWebview } from "../shared/protocol";
 import { addSample, NO_LIVE, removeBox, settleAsked } from "../shared/live_stats";
 import type { Live, TapRefused, TapState } from "../shared/live_stats";
 import { answerProbe } from "./test_probe";
 import { groupOnly } from "./group_view";
 import { host } from "./graph/host";
 import type { Routes } from "./graph/model";
-import { FileTapContext, RenameContext, TapContext, WorldLiveContext } from "./graph/contexts";
+import { ElsewhereContext, FileTapContext, RenameContext, TapContext, WorldLiveContext } from "./graph/contexts";
 import type { FileTaps, TapControl, WorldLiveState } from "./graph/contexts";
 import { NO_PARAMS } from "./graph/panels";
 import type { ParamsState } from "./graph/panels";
@@ -27,7 +27,7 @@ function App() {
   const [status, setStatus] = useState<string | null>(null);
   const [palette, setPalette] = useState<{ items: PaletteItem[]; failure: string | null }>({ items: [], failure: null });
   const [editError, setEditError] = useState<string | null>(null);
-  const [problems, setProblems] = useState<{ problems: Problem[]; budget: ThreadBudget | null }>({ problems: [], budget: null });
+  const [problems, setProblems] = useState<{ problems: Problem[]; budget: ThreadBudget | null; elsewhere: Elsewhere | null }>({ problems: [], budget: null, elsewhere: null });
   const [fitNonce, setFitNonce] = useState(0);
   const [run, setRun] = useState<RunView | null>(null);
   const [live, setLive] = useState<Live>(NO_LIVE);
@@ -62,7 +62,7 @@ function App() {
       } else if (data.type === "status") {
         setStatus(data.message);
       } else if (data.type === "problems") {
-        setProblems({ problems: data.problems, budget: data.budget });
+        setProblems({ problems: data.problems, budget: data.budget, elsewhere: data.elsewhere ?? null });
       } else if (data.type === "palette") {
         setPalette({ items: data.items, failure: data.failure });
         // The first manifest gives the blocks all their ports: taller, so what fit before may not any more
@@ -129,7 +129,9 @@ function App() {
               <FileTapContext.Provider value={fileTaps}>
               <RenameContext.Provider value={renaming}>
               <WorldLiveContext.Provider value={worldLive}>
+              <ElsewhereContext.Provider value={problems.elsewhere}>
                 <Canvas graph={graph} focus={FOCUS} exposed={exposed} routes={routes} problems={problems.problems} budget={problems.budget} fitNonce={fitNonce} run={run} live={live} params={params} forgetParamsResult={() => setParams((before) => ({ ...before, result: null }))} target={target} />
+              </ElsewhereContext.Provider>
               </WorldLiveContext.Provider>
               </RenameContext.Provider>
               </FileTapContext.Provider>

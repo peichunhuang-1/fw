@@ -1,7 +1,7 @@
 // What the canvas gives its nodes and panels: fw check's marks, the live numbers, the graph, the target, the taps
 import { createContext } from "react";
 import type { EdgeFocus } from "../edge_focus";
-import type { FileTap, GraphView, Problem, Target, TapKind, WorldLive } from "../../shared/protocol";
+import type { Elsewhere, FileTap, GraphView, Problem, Target, TapKind, WorldLive } from "../../shared/protocol";
 import { NO_LIVE } from "../../shared/live_stats";
 import type { Live, TapRefused, TapState, TapSwitch } from "../../shared/live_stats";
 
@@ -46,6 +46,8 @@ export const markClass = (m: Marks | undefined) => (!m ? "" : m.errors > 0 ? " m
 
 export const GraphContext = createContext<GraphView | null>(null);
 export const TargetContext = createContext<Target>("real");
+// What only the other target's check found (plan 2026-12-07 §3): counted on its side of the Real | Sim switch
+export const ElsewhereContext = createContext<Elsewhere | null>(null);
 export type WorldLiveState = { live: WorldLive | null; failure: string | null; looking: boolean };
 export const WorldLiveContext = createContext<WorldLiveState>({ live: null, failure: null, looking: false });  // what the canvas shows: the robot, or the simulated world
 export const SelectionContext = createContext<string[]>([]);  // the selected blocks
