@@ -60,6 +60,13 @@ ABI 標記是三者一起比較的：`FW_ABI_VERSION`、架構（`arm64`、`x86_
 
 升級 fw 後，要以新版 fw 重新執行 `fw pack`，產生新的 `.deb`。`fw pack --verify` 會確認產生的套件帶有這個相依。
 
+其他相依來自兩處：
+
+- 執行檔與函式庫連結到的系統函式庫（例如 `libopencv-core4.5d`），由 `dpkg-shlibdeps` 決定。
+- `package.xml` 的 `<depend>`，由 `rosdep` 換成 apt 套件名稱（`eigen` 是 `libeigen3-dev`）。rosdep 沒有答案時，只有在這台機器上裝有同名的 ROS 套件（`/opt/ros/humble` 或 `AMENT_PREFIX_PATH` 中有 `share/<名稱>/package.xml`）才寫成 `ros-humble-<名稱>`。其他的情況下，`fw pack` 會在建置之前停下，列出這些相依。原因通常是 rosdep 還沒有初始化，執行 `sudo rosdep init`（每台機器一次）與 `rosdep update` 之後再打包即可。
+
+安裝 `.deb` 的機器要能從 apt 的來源取得這些套件。在新的容器裡，先執行 `sudo apt-get update`，否則 apt 的套件清單是空的，所有尚未安裝的相依都會顯示為「not installable」。
+
 ## 升級 fw 之後
 
 在專案資料夾中，以新的環境重新建置：

@@ -204,6 +204,31 @@ deb_out = os.path.join(scratch, "debs")
 r = run([fw_bin, "pack", "--root", prov, "-o", deb_out], env=base_env)
 check(r.returncode == 1 and "TODO" in r.stderr, f"fw pack should reject TODO metadata: rc={r.returncode} {r.stderr}")
 
+# 2a'. A package.xml dependency that neither rosdep names nor is an installed ROS package stops fw pack before the
+# build, rather than going into Depends as a guessed ros-humble-<name> the .deb cannot be installed with (eigen once
+# became ros-humble-eigen); std_msgs, a ROS package installed here, is not in the list
+with open(os.path.join(prov, "package.xml"), "w") as f:
+    f.write(
+        """<?xml version="1.0"?>
+<package format="3">
+  <name>pkg_provider</name>
+  <version>0.1.0</version>
+  <description>Provider package for Phase 1 E2E test</description>
+  <maintainer email="dev@example.com">fw dev</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>fw</depend>
+  <depend>std_msgs</depend>
+  <depend>no_such_dep_fw_pack</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>
+"""
+    )
+r = run([fw_bin, "pack", "--root", prov, "-o", deb_out], env=base_env)
+check(r.returncode == 1 and "no_such_dep_fw_pack (" in r.stderr and "rosdep update" in r.stderr
+      and "std_msgs" not in r.stderr and "building" not in r.stdout + r.stderr,
+      f"fw pack should refuse an unknown dependency before building: rc={r.returncode}\n{r.stdout}\n{r.stderr}")
+
 # 2b. Fix metadata and run `fw pack --verify`
 with open(os.path.join(prov, "package.xml"), "w") as f:
     f.write(

@@ -263,9 +263,15 @@ TempWorkspace make_pack_temp() {
     return tw;
 }
 
-std::string resolve_rosdep_apt(const std::string& dep, const std::string& distro) {
+// why: rosdep's first line when it gives no apt name (not installed, not initialized, the key unknown)
+std::string resolve_rosdep_apt(const std::string& dep, const std::string& distro, std::string& why) {
     const auto r = run_cmd({"rosdep", "resolve", dep, "--rosdistro", distro});
-    if (r.code != 0) return {};
+    if (r.code != 0) {
+        std::istringstream lines(r.err + "\n" + r.out);
+        for (std::string line; std::getline(lines, line) && why.empty();) why = trim_ws(line);
+        if (why.empty()) why = r.code < 0 ? "rosdep could not be run" : "rosdep resolve failed";
+        return {};
+    }
     std::istringstream in(r.out);
     bool after_apt = false;
     for (std::string line; std::getline(in, line);) {
@@ -281,7 +287,24 @@ std::string resolve_rosdep_apt(const std::string& dep, const std::string& distro
             return first;
         }
     }
+    why = "rosdep gives no apt package for it";
     return {};
+}
+
+// A package.xml dependency rosdep cannot name is a ROS package of this distro only when one is installed under that
+// name (share/<dep>/package.xml in /opt/ros/<distro> or on AMENT_PREFIX_PATH): ros-<distro>-<dep>. Anything else
+// would be a guessed name that makes the .deb uninstallable (eigen is libeigen3-dev, not ros-humble-eigen).
+bool installed_ros_package(const std::string& dep, const std::string& distro) {
+    std::vector<fs::path> prefixes = {fs::path("/opt/ros") / distro};
+    if (const char* a = std::getenv("AMENT_PREFIX_PATH"); a && *a) {
+        std::istringstream in(a);
+        for (std::string p; std::getline(in, p, ':');)
+            if (!p.empty()) prefixes.emplace_back(p);
+    }
+    std::error_code ec;
+    for (const auto& p : prefixes)
+        if (fs::exists(p / "share" / dep / "package.xml", ec)) return true;
+    return false;
 }
 
 std::string self_exe() {
@@ -370,6 +393,34 @@ int pack(int argc, char** argv) {
     std::error_code ec;
     fs::create_directories(out_dir_p, ec);
     const fs::path deb_path = out_dir_p / (deb_pkg + "_" + meta.version + "_" + arch + ".deb");
+
+    // package.xml dependencies as Debian packages, before the build: one that cannot be named stops here, not after
+    // ten minutes of building, and never as a guessed name the .deb could not be installed with
+    static const std::set<std::string> kSkipXmlDeps = {
+        "fw", "ament_cmake", "rosidl_default_generators", "ament_lint_auto", "ament_lint_common"};
+    std::vector<std::string> xml_debs;
+    {
+        std::string unresolved;
+        for (const auto& d : meta.deps) {
+            if (d == meta.name || kSkipXmlDeps.count(d)) continue;
+            std::string why;
+            std::string deb = resolve_rosdep_apt(d, distro, why);
+            if (deb.empty() && installed_ros_package(d, distro)) deb = "ros-" + distro + "-" + to_kebab(d);
+            if (deb.empty()) {
+                unresolved += "\n  " + d + " (" + why + ")";
+                continue;
+            }
+            xml_debs.push_back(deb);
+        }
+        if (!unresolved.empty()) {
+            std::fprintf(stderr,
+                         "fw pack: cannot tell the Debian package of these package.xml dependencies, which are not ROS "
+                         "packages installed here:%s\nrosdep names them: run 'rosdep update' (and 'sudo rosdep init' "
+                         "once on this machine), then pack again.\n",
+                         unresolved.c_str());
+            return 1;
+        }
+    }
 
     // 2. Clean Release build & staged install into temporary directory
     const TempWorkspace tmp = make_pack_temp();
@@ -500,13 +551,8 @@ int pack(int argc, char** argv) {
     add_dep("fw-" + distro + " (= " + std::string(FW_VERSION) + ")");
 
     // 4b. package.xml dependencies
-    static const std::set<std::string> kSkipXmlDeps = {
-        "fw", "ament_cmake", "rosidl_default_generators", "ament_lint_auto", "ament_lint_common"};
     std::set<std::string> xml_deb_names;
-    for (const auto& d : meta.deps) {
-        if (d == meta.name || kSkipXmlDeps.count(d)) continue;
-        std::string deb = resolve_rosdep_apt(d, distro);
-        if (deb.empty()) deb = "ros-" + distro + "-" + to_kebab(d);
+    for (const auto& deb : xml_debs) {  // resolved before the build
         xml_deb_names.insert(deb);
         add_dep(deb);
     }

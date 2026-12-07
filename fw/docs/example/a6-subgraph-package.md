@@ -175,10 +175,12 @@ Depends: fw-humble (= 0.1.0), libc6 (>= 2.35), …, ros-humble-mcap-vendor, …
 - 內容包括 block 的函式庫、型別的標頭、子圖、樹檔、根圖與 launch 檔、`config/` 的預設值與型別的文件。
 - `package.xml` 的 `maintainer` 或 `license` 還是範本的 `TODO` 時，`fw pack` 拒絕打包。
 - 套件的相依寫入建置時的 fw 的**精確版本**：裝了另一版 fw 的機器上，`apt-get install` 直接拒絕，而不是裝上之後載入時失敗（[版本與 ABI](../concepts/versioning.md#deb-套件的相依)）。
+- `package.xml` 的相依以 `rosdep` 換成 apt 套件名稱（`eigen` 是 `libeigen3-dev`）。rosdep 還沒初始化時 `fw pack` 會在建置前停下，先執行 `sudo rosdep init`（每台機器一次）與 `rosdep update`。
 
 在另一個容器（或機器）安裝：
 
 ```bash
+sudo apt-get update      # 新的容器裡 apt 的套件清單是空的
 sudo apt-get install ./out/ros-humble-orb-slam3-fw_0.0.1_arm64.deb
 source /opt/ros/humble/setup.bash
 fw packages

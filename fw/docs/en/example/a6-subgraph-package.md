@@ -175,10 +175,12 @@ In a container with 8 cores it takes about 10 minutes: a Release build of the wh
 - The contents are the blocks' libraries, the types' headers, the sub-graphs, the tree files, the root graphs with their launch files, the defaults in `config/`, and the types' documentation.
 - While `package.xml`'s `maintainer` or `license` is still the template's `TODO`, `fw pack` refuses to package.
 - The package depends on the **exact version** of the fw it was built with: on a machine with another fw version, `apt-get install` refuses at once, rather than installing and failing at load time ([Versions and the ABI](../concepts/versioning.md#a-debs-dependencies)).
+- `package.xml`'s dependencies become apt package names through `rosdep` (`eigen` is `libeigen3-dev`). While rosdep has not been initialized, `fw pack` stops before building: run `sudo rosdep init` (once per machine) and `rosdep update` first.
 
 Install it in another container (or machine):
 
 ```bash
+sudo apt-get update      # a new container's apt package lists are empty
 sudo apt-get install ./out/ros-humble-orb-slam3-fw_0.0.1_arm64.deb
 source /opt/ros/humble/setup.bash
 fw packages

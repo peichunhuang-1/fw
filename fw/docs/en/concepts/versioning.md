@@ -60,6 +60,13 @@ A `.deb` made by `fw pack` always declares `Depends: fw-humble (= <the fw versio
 
 After upgrading fw, run `fw pack` again with the new fw to make a new `.deb`. `fw pack --verify` checks that the package it made has this dependency.
 
+The other dependencies come from two places:
+
+- The system libraries the executables and libraries link to (`libopencv-core4.5d`, for example), as `dpkg-shlibdeps` finds them.
+- The `<depend>`s of `package.xml`, which `rosdep` turns into apt package names (`eigen` is `libeigen3-dev`). When rosdep gives no answer, a dependency becomes `ros-humble-<name>` only if a ROS package of that name is installed on this machine (`share/<name>/package.xml` in `/opt/ros/humble` or on `AMENT_PREFIX_PATH`). Otherwise `fw pack` stops before building and lists those dependencies. The usual cause is a rosdep that has not been initialized: run `sudo rosdep init` (once per machine) and `rosdep update`, then pack again.
+
+The machine that installs the `.deb` must be able to get these packages from its apt sources. In a new container, run `sudo apt-get update` first; otherwise apt's package lists are empty and every dependency not yet installed shows as "not installable".
+
 ## After upgrading fw
 
 In the project folder, rebuild with the new environment:
