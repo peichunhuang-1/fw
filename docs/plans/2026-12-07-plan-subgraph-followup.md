@@ -1,12 +1,13 @@
-# 子圖後續：檔案的來源、接腳的編輯、檢查的 target
+# 子圖後續：參數與檔案的來源、接腳的編輯、檢查的 target、錄製的管理
 
-> 狀態：2026-12-07 草案，待決事項見 §5。承接 [UX 與打包計畫](2026-12-03-plan-ux-and-packaging.md) 的子圖（§2）。本計畫處理使用 `orb_slam3_fw` 與 `diffbot_fw` 時發現的三件事：
+> 狀態：2026-12-07 草案，待決事項見 §6。承接 [UX 與打包計畫](2026-12-03-plan-ux-and-packaging.md) 的子圖（§2）。本計畫處理使用 `orb_slam3_fw` 與 `diffbot_fw` 時發現的四件事：
 >
-> 1. 已安裝套件的子圖，哪些檔案來自套件、哪些來自放置它的專案，使用者看不出來；有一部分根本找不到。
-> 2. 子圖的接腳在畫布上只能新增，不能合併或改名，改了之後放置它的圖也不會跟著改。
+> 1. 已安裝套件的子圖，哪些檔案來自套件、哪些來自放置它的專案，使用者看不出來，有一部分根本找不到。同一個子圖的兩個實例也無法用不同的參數。
+> 2. 子圖的接腳在畫布上只能新增，不能合併或改名；改了之後，放置它的圖也不會跟著改。
 > 3. 編輯器的 Problems 同時列出兩個 target 的訊息，不隨 Real | Sim 切換。
+> 4. 錄製檔可能寫在專案以外的地方，viewer 與 `fw rec` 看不到，也沒有地方可以整理。
 
-## 1. 檔案的來源
+## 1. 參數與檔案的來源
 
 ### 1.1 現狀
 
@@ -17,112 +18,134 @@
 | block 的程式、型別 | 套件的函式庫（`/opt/ros/humble/lib`） | 正常 |
 | `tree: trees/...` | 套件的 `share/orb_slam3_fw/trees/`（`pkg://` 子圖的樹固定讀套件的） | 正常 |
 | `config://orb_*.yaml` | diffbot 的 `config/` | 必須手動從 orb 複製過來，否則載入時報 cannot be read |
-| `orb_vocabulary://ORBvoc.bin` | diffbot 的 `orb_vocabulary/ORBvoc.bin` | **找不到**，diffbot 沒有這個檔案。orb 的 `.deb` 也沒有安裝它（`share/orb_slam3_fw/` 中沒有 `orb_vocabulary/`）。`fw check` 不檢查 plugin 的檔案，所以通過；真的啟動時 box 會在 configure 失敗。B6 只跑過 `fw check`，沒有跑過 `fw launch`，所以沒發現 |
-| `out://`、`state://`、錄製檔 | 放置它的圖的執行期資料夾（見 1.2） | |
+| `orb_vocabulary://ORBvoc.bin` | diffbot 的 `orb_vocabulary/ORBvoc.bin` | **找不到**。diffbot 沒有這個檔案，orb 的 `.deb` 也沒有安裝它（`share/orb_slam3_fw/` 中沒有 `orb_vocabulary/`）。`fw check` 不檢查 plugin 的檔案，所以通過；真的啟動時，box 會在 configure 失敗。B6 只跑過 `fw check`，沒有跑過 `fw launch`，所以沒發現 |
+| `out://`、`state://`、錄製檔 | 放置它的圖的執行期資料夾（見 §4） | |
 
-編輯器：雙擊外層圖上的實例，專案內的子圖用畫布打開；已安裝套件的子圖用唯讀的文字編輯器打開。畫面上沒有任何地方說明：改這個檔案不會生效，參數要改專案 `config/` 裡的檔案。外層圖上的實例是摺疊的節點，看不到它用了哪些 config 檔。
+參數方面：
+- 已安裝的子圖不能修改，它的 `config://` 固定讀放置它的專案的 `config/`。
+- 同一個子圖放兩個實例時，兩者讀同一組檔案，**無法各自設定**。
+- 目前只有兩種繞法：
+  - 用 Library 的 Copy to Project 把子圖複製進專案，再改副本裡的 `config://` 名稱，但之後就與套件的更新脫鉤；
+  - 由子圖的作者把每個參數埠開成接腳，讓外層圖逐一接線。orb 的子圖沒有這樣做。
 
-### 1.2 錄製檔與輸出的位置
+編輯器：
+- 雙擊外層圖上的實例：專案內的子圖用畫布打開，已安裝套件的子圖用唯讀的文字編輯器打開。
+- 畫面上沒有任何地方說明：改這個檔案不會生效，以及參數要在哪裡改。
+- 外層圖上的實例是摺疊的節點，看不到它用了哪些 config 檔。
 
-執行期資料夾（`out/runs/` 的錄製、`out://`、`state://`）的規則（`resolve_runtime_dir`，生成的 launch 檔中的 `_default_runtime_dir`）：
+### 1.2 原則
 
-1. `--runtime-dir` 或 launch 參數 `runtime_dir:=`；
-2. 環境變數 `FW_RUNTIME_DIR`；
-3. 圖所在的專案是**已安裝的套件**（有 `fw_manifest.json` 而沒有 `CMakeLists.txt`，或資料夾不可寫）時：`~/.local/share/fw/<套件>`；
-4. 其他情況：專案本身。
+子圖的參數只有兩層，使用者只需要知道一件事：**要改參數，就接上實例的 `config` 接腳，改那個檔案**。
 
-所以 `fw launch systems/diffbot_slam.graph.yaml`、編輯器的 Run，錄製都在 `diffbot_fw/out/runs/`。只有以 `ros2 launch <套件> <圖>.launch.py` 執行時，launch 檔位於 `install/<套件>/share/<套件>/`：這也符合規則 3（colcon 的 `install/` 有 `fw_manifest.json`、沒有 `CMakeLists.txt`），錄製就會跑到 `~/.local/share/fw/<套件>`。從工作區的 `install/` 執行時，這個結果不符合預期。
+| 層 | 已安裝套件的子圖 | 專案內的子圖 |
+|---|---|---|
+| 預設 | 子圖裡寫的 `config://`，讀**套件自己的** `share/<套件>/config/`（唯讀） | 子圖裡寫的 `config://`，讀專案的 `config/`（與現在相同） |
+| 覆寫 | 外層圖接到實例 `config` 接腳的檔案（§1.3 B），只寫要改的參數 | 同左 |
 
-兩個容器目前都沒有錄製檔，無法確認使用者看到的是哪一種情況。
+不再需要把套件的 config 複製到專案，也不提供 Copy to Project 這條路。已安裝的子圖不再讀放置它的專案的 `config/<同名檔>`：這種「同名就悄悄蓋過」的規則正是使用者分不清哪裡會生效的原因。
 
 ### 1.3 方案
 
-**A. 修正：讀取的檔案在專案找不到時，退回套件的預設（建議）**
+**A. 已安裝的子圖讀自己套件的檔案**
 
-- 實例來自已安裝的套件 P 時，子圖裡讀取用的 URI（`config://`、`data://` 的讀取，以及 plugin 讀的檔案）依序找：
-  1. 放置它的專案；
-  2. P 的 `share/P/`。
-- 寫入（`out://`、`state://`、參數提案）一律寫在放置它的圖的執行期資料夾。
-- 這與已安裝的根圖現有的規則一致：`config` 先找執行期資料夾，找不到時讀套件的唯讀預設。
-- 效果：
-  - 不複製也能執行，用的是套件的預設；
-  - 要調參數時，把檔案複製到專案的 `config/`，複製過來的就會蓋過預設。
+- 實例來自已安裝的套件 P 時，子圖裡讀取用的 URI 一律讀 P 的 `share/P/`：
+  - `config://`；
+  - `data://` 的讀取；
+  - plugin 讀的檔案，例如 `orb_vocabulary://`。
+- 寫入（`out://`、`state://`、`data://` 的寫回、參數提案）寫在放置它的圖的執行期資料夾；參數提案寫進覆寫檔（B）。
 - 需要的改動：
   - 展開時記下每個實例內部 block 的來源套件（`SubgraphOrigin` 已有 `package`）；
-  - `resolve_uri_path` 多帶一個退回用的套件 root；
-  - `fw check` 的 config 檢查也套用同一個順序。
-  - 專案內的子圖（非 `pkg://`）不受影響。
-- orb 那邊要另外修：
-  - 把 `orb_vocabulary/ORBvoc.bin` 安裝到 `share/orb_slam3_fw/orb_vocabulary/`；
-  - `fw pack` 的內容清單要包含它（46 MB，壓縮後 32 MB，見 §5 待決 3）。
+  - `resolve_uri_path` 對這些 block 以 P 的 share 為讀取的 root；
+  - `fw check` 的 config 檢查也套用同一個規則。
+- orb 那邊要另外修：把 `orb_vocabulary/ORBvoc.bin` 安裝到 `share/orb_slam3_fw/orb_vocabulary/`（46 MB，壓縮後 32 MB，見 §6 待決 3）。
+- 移轉：diffbot 的 `config/orb_*.yaml` 改為一個覆寫檔 `config/slam.yaml`，只留與 orb 預設不同的值。
 
-**B. 讓使用者看得出改哪裡會生效**
+**B. 實例的 `config` 接腳：一個覆寫檔**
 
-- **`fw check`**：每個來自套件的實例，各印一則 note，列出它讀的檔案及來源。例如：
+- 每個子圖實例都有一個內建的輸入接腳 `config`。
+  - 子圖不能自己宣告名為 `config` 的接腳（`fw check` 報錯）。
+  - 只能由 `config://` 接入，可以帶片段，所以整個系統也可以只用一個檔案：
 
-  ```text
-  note: slam (pkg://orb_slam3_fw/...) reads config://orb_tracking.yaml from orb_slam3_fw's defaults; copy it to config/ to change it
+    ```yaml
+    edges:
+      - config://slam_left.yaml        -> slam_left.config
+      - config://robot.yaml#/slam_right -> slam_right.config
+    ```
+
+- 覆寫檔的格式：最上層的鍵是子圖讀的 config 檔，寫法與子圖裡的 `config://` 相同（含 `.yaml`）；值是要覆寫的部分。
+
+  ```yaml
+  orb_extractor.yaml:
+    nfeatures: 1500
+  orb_tracking.yaml:
+    thFarPoints: 20
   ```
 
-  `--json` 的 `subgraphs[]` 每個實例加上 `files: [{uri, from: "project"|"package", path}]`。
-- **外層圖的實例細節面板**：
-  - 加一節「Files」，逐一列出 `config://` 與其他讀取的檔案，標出目前讀的是「this project」還是「orb_slam3_fw default」；
-  - 每個檔案可以「Open」；
-  - 套件的預設可以「Copy to project」，複製後開啟。
-- **打開已安裝的子圖**：
-  - 預設改用唯讀的畫布，不再是文字；
-  - 上方固定一條說明：「來自套件 orb_slam3_fw（唯讀）。這裡的修改不會生效；參數改專案的 config/，結構要改請 Copy to Project」；
-  - 畫布上的 `config://` 節點雙擊時開啟**實際生效**的那個檔案，套件的預設則唯讀開啟，並提供 Copy to project。
+  - 巢狀的子圖以實例名稱為前綴：`d/drive.yaml:`。
+  - 選這種寫法而不是 `/orb_extractor/...`：鍵與子圖裡的 URI 一一對應，子資料夾（`sensors/lidar.yaml`）也不會混淆。
+- 合併規則：
+  - map 逐鍵深合併，純量與清單整個取代；
+  - 覆寫檔沒寫的參數用預設；
+  - 子圖裡的 `config://x.yaml#/片段`：先合併整個檔案，再取片段。
+- 錯誤（`fw check`，指出覆寫檔的行號）：
+  - 最上層的鍵不是這個子圖讀的 config 檔；
+  - 寫了參數結構沒有的欄位（拼錯時不會被悄悄忽略）；
+  - 型別不符。
+- 沒有接 `config` 時，行為與現在相同，只讀預設。
+- 執行中：
+  - 覆寫檔與預設檔都熱更新，規則與一般的 config 相同（[參數](../../fw/docs/concepts/params.md)）。
+  - `fw params set`、`commit` 寫進**覆寫檔**，例如 `fw params set 'config://slam_left.yaml#/orb_tracking.yaml/thFarPoints' 25`。
+  - 子圖內演算法提出的參數提案也寫進覆寫檔；沒接 `config` 時，提案沒有地方可寫，`fw check` 會警告。
+- 實作要點：
+  - 現在一個 config plugin 實例以 URI 為名，同一個預設檔只有一份。加了覆寫之後，plugin 實例改以「預設檔 + 覆寫檔與鍵」為名，兩個實例讀同一個預設檔、各自的覆寫，就是兩個 plugin 實例。
+  - config plugin 已有在檔案內容上套用未提交變更的機制（`config_plugin.cpp` 的 `effective()`），覆寫是在那之前再合併一層。
+  - 讀取的順序：預設檔 → 覆寫檔 → 執行中未提交的變更。
+- 編輯器：
+  - 實例節點固定顯示 `config` 接腳，樣式與資料接腳區分。
+  - 右鍵或雙擊未接的 `config` 接腳 → **Create Config Overrides…**：
+    - 寫出 `config/<實例>.yaml` 並接上；
+    - 內容列出這個子圖讀的每一個 config 檔與其中每一個參數，全部是註解，附上預設值、單位與說明（`params_template.ts` 的格式）。
+    - 使用者取消某一行的註解，就是覆寫那個參數。這就是發現「有哪些參數可以調」的入口，取代 Copy to Project。
+  - 雙擊已接的 `config` 接腳或 `config://` 節點，開啟覆寫檔。
+- 子圖檔本身：
+  - 已安裝的子圖用唯讀的畫布打開，不再是文字；
+  - 上方固定一條說明：「來自套件 orb_slam3_fw（唯讀）；參數要改，請在放置它的圖接上實例的 config 接腳」；
+  - 畫布上的 `config://` 節點唯讀開啟套件的預設。
+- `fw check`：
+  - `--json` 的 `subgraphs[]` 每個實例加上 `config: { overrides: "config://slam_left.yaml", files: [{uri, default_path, overridden_keys: [...]}] }`；
+  - 編輯器在實例的細節面板列出這些檔案，以及每個檔案被覆寫的參數。
 
-**C. 錄到哪裡，要看得到（重點不是位置，而是讓使用者知道它在哪裡）**
+**C. 執行中看得到錄到哪裡**
 
-現在只有終端機會說明位置：
-- 啟動時印 `fw: session …, recording to <dir>`；
-- 結束時印 `recorded … in <path>; see it with: fw rec show <name>`。
-
-其他地方都看不到：
-
-| 地方 | 現狀 | 結果 |
-|---|---|---|
-| viewer 的 Recordings 清單（`viewer/src/recordings_view.ts`） | 只找工作區資料夾的 `out/` | 寫到 `~/.local/share/fw/<套件>` 的錄製**不會出現** |
-| `fw rec list / show`（`fw/src/rec.cpp`） | 只找 `<專案>/out/runs`，沒有 `--runtime-dir` | 上面那種錄製，在專案裡執行結束時提示的 `fw rec show <name>` **找不到** |
-| viewer 的 Live、編輯器的 Run | box 給 agent 的資訊（`box_up`：box、pid、graph、sha256）沒有錄製的位置 | 執行中看不到它錄到哪裡 |
-
-做法（位置的規則不變）：
-
-1. box 啟動時，把 session 的資料夾（`FW_SESSION` 與執行期資料夾）放進給 agent 的 `hello`，agent 在 `box_up` 轉出。
-   - viewer 的 Live 節點顯示「recording to <dir>」，可以直接開啟；
-   - 編輯器的 Run 面板同樣顯示，並提供開啟資料夾的連結。
-2. viewer 的 Recordings 清單除了工作區的 `out/`，也列出執行期資料夾：
-   - `FW_RUNTIME_DIR` 指的資料夾；
-   - 工作區裡的套件在 `~/.local/share/fw/<套件>` 的錄製，另外成一組，標明它的路徑。
-3. `fw rec`：
-   - 依序找 `<專案>/out/runs` 與該專案套件名稱的執行期資料夾；
-   - 加上 `--runtime-dir`；
-   - 結束時提示的指令要真的找得到那個 session。
-4. （可選，§5 待決 4）colcon 開發建置的套件以 `ros2 launch` 執行時，錄製寫回原始的專案：
-   - 由 `fw_add_blocks()` 在開發建置時把原始碼資料夾寫進安裝的 `fw_manifest.json`（`source_root`）；
-   - 或依 `<工作區>/install/<套件>/share/<套件>` 的路徑推斷。
-   - 有了 1 到 3，這一項只是方便，不是必要。
+- 現在只有終端機會說明位置：
+  - 啟動時印 `fw: session …, recording to <dir>`；
+  - 結束時印 `recorded … in <path>; see it with: fw rec show <name>`。
+- box 給 agent 的資訊（`box_up`：box、pid、graph、sha256）沒有錄製的位置。改法：box 啟動時把 session 的資料夾（`FW_SESSION` 與執行期資料夾）放進給 agent 的 `hello`，agent 在 `box_up` 轉出。
+  - viewer 的 Live 節點顯示「recording to <dir>」，可以直接開啟；
+  - 編輯器的 Run 面板同樣顯示，並提供開啟資料夾的連結。
+- 錄製的列出與整理見 §4。
 
 ### 1.4 驗證
 
-- 單元：`resolve_uri_path` 加上退回用的套件 root 後，四種情況各一個測試：
-  - 專案有檔案；
-  - 只有套件有；
-  - 兩邊都沒有；
-  - 寫入。
+- 單元：
+  - 已安裝子圖的 `config://`、`data://`、plugin 的檔案讀套件的 share；寫入寫到執行期資料夾；
+  - 覆寫的合併：深合併、清單取代、片段；
+  - 錯誤：未知的檔案鍵、未知的欄位、型別不符，各有行號。
+- 兩個實例：
+  - 同一個子圖放兩次，各接不同的覆寫檔，兩者讀到不同的值；
+  - 沒有覆寫的參數兩者相同。
+- 參數：
+  - 熱更新：改覆寫檔，下一次呼叫生效；
+  - `fw params set/commit` 寫進覆寫檔，預設檔不變；
+  - 提案寫進覆寫檔。
 - 整合：
   - 在乾淨的容器安裝 orb 的 `.deb`；
-  - diffbot 的 `config/` 不放 orb 的檔案，`fw launch systems/diffbot_slam.graph.yaml --target sim` 能啟動，box 不在 configure 失敗；
-  - 複製一份 `orb_tracking.yaml` 到 diffbot 並修改，`fw params` 顯示的是專案的值。
-- 錄製的位置：
-  - 以 `ros2 launch` 執行工作區 `install/` 中的 launch 檔，錄製寫到 `~/.local/share/fw/<套件>`；
-  - viewer 的 Recordings 清單列出它，Live 節點在執行中顯示它的路徑；
-  - 結束時提示的 `fw rec show <name>` 在專案資料夾裡執行，找得到這個 session。
+  - diffbot 不放任何 orb 的 config，`fw launch systems/diffbot_slam.graph.yaml --target sim` 能啟動，box 不在 configure 失敗；
+  - 接上 `config/slam.yaml` 覆寫一個值，`fw params` 顯示覆寫後的值。
 - e2e：
-  - 打開已安裝的子圖時，是唯讀畫布並有說明條；
-  - 實例細節面板的 Files 一節有 Copy to project。
+  - Create Config Overrides… 寫出的檔案列出全部參數並已接上；
+  - 打開已安裝的子圖時是唯讀畫布並有說明條；
+  - 執行中 Live 與 Run 面板顯示錄製的資料夾。
 
 ## 2. 子圖接腳的編輯
 
@@ -137,50 +160,35 @@
 | 放置它的圖跟著改 | 不行 | 子圖的接腳一改，外層圖連到舊接腳的線就變成錯誤，要逐一自己改 |
 | Extract to Subgraph… | 可以 | 每一個內部端點各給一個接腳。同一個外部來源接到三個 block（A6 的 `calib`），就產生三個接腳 |
 | 把 `config://` 接腳收進子圖 | 不行 | A6 第 2 步要用文字編輯：刪接腳，把 `config://` 的連線寫進子圖 |
-| 多個 config 合成一個對外接腳 | 不行，也不應該 | 一個接腳只有一種型別；orb 的四個 config 是四種參數結構。型別相同的（`orb_tracking.yaml` 給 tracking 與 local_mapping）本來就能共用一個 |
+| 參數改由外層決定 | 只能逐一開接腳 | 改由實例的 `config` 接腳處理（§1.3 B），不再需要把參數開成資料接腳 |
 
 ### 2.2 方案
 
 1. **Extract 合併同源的接腳**：
-   - 選取範圍外的同一個來源（同一個 `block.port` 或同一個 URI），接到範圍內的多個輸入時，只產生一個接腳，`to:` 列出全部端點，名稱取來源埠的名字。
+   - 選取範圍外的同一個來源（同一個 `block.port`），接到範圍內的多個輸入時，只產生一個接腳，`to:` 列出全部端點，名稱取來源埠的名字。
    - 對 A6 而言，`calib` 會直接是一個接腳。
-2. **畫布的接腳操作**：
+2. **Extract 時 `config://` 留在子圖裡**：
+   - 跨出範圍的 `config://` 連線不再變成接腳，而是寫進子圖的 `edges:`，成為預設。
+   - 外層圖原本用的檔案若與預設不同，改為實例的 `config` 覆寫（§1.3 B）。
+   - A6 的第 2 步因此不必再用文字編輯。
+3. **畫布的接腳操作**：
    - **Merge Ports…**：選取兩個以上型別相同的輸入接腳，問合併後的名稱，寫成一個接腳；
    - **Rename Port…**：`port://` 節點右鍵或 F2；
    - **Expose**：對話框先列出型別相符、可以併入的既有輸入接腳，最後才是新名稱。
-3. **外層圖跟著改**：
-   - 專案內的子圖改名、合併或刪除接腳時，找出 `graphs/` 與 `systems/` 中放置它的圖；
-   - 列出受影響的連線，使用者確認後一起改；
-   - 合併時，原本連到被併掉接腳的線：來源相同的刪掉，來源不同的保留並由 `fw check` 指出。
-   - 已安裝套件的子圖不能這樣改；套件升級後接腳不見時，`fw check` 的 `subgraph_port` 錯誤附上「可能改名為 …」的建議，依型別與內部端點比對。
-4. **`config://` 收進子圖**：
-   - `config://` 來的輸入接腳，右鍵 **Keep Inside the Sub-graph**：把 `config://… -> 內部埠` 寫進子圖的 `edges:`，刪掉接腳，並依第 3 點修改外層圖；
-   - 反向操作是對子圖內的 `config://` 節點按 Expose。
-5. **每個實例自己的 config 資料夾（待決，§5 待決 2）**：
-   - 現狀：已安裝的子圖不能修改，它的 `config://` 固定讀放置它的專案的 `config/`。同一個子圖放兩個實例時，兩者讀同一組檔案，**無法各自設定**。
-   - 目前只有兩種繞法：
-     - 用 Library 的 Copy to Project 把子圖複製進專案，改副本裡的 `config://` 名稱，但之後就與套件的更新脫鉤；
-     - 由子圖的作者把參數開成接腳，讓外層圖逐一接線。orb 的子圖沒有這樣做。
-   - 實例上寫 `config: <資料夾>`，子圖裡的 `config://x.yaml` 依序找：
-     1. `config/<資料夾>/x.yaml`；
-     2. `config/x.yaml`；
-     3. 套件的預設（§1.3 A）。
-   - 這同時解決兩件事：
-     - 同一個子圖放兩個實例時，可以各用一組參數；
-     - 外層圖可以一眼看出這個實例的參數在哪。
-   - 這是「把 config 收成一個對外的設定」的正確形式，不必把不同型別的參數硬合成一個接腳。
+4. **外層圖跟著改**：
+   - 專案內的子圖改名、合併或刪除接腳時，找出 `graphs/` 與 `systems/` 中放置它的圖，列出受影響的連線，使用者確認後一起改。
+   - 合併時，原本連到被併掉接腳的線：來源相同的刪掉，來源不同的保留，並由 `fw check` 指出。
+   - 已安裝套件的子圖不能這樣改。套件升級後接腳不見時，`fw check` 的 `subgraph_port` 錯誤附上「可能改名為 …」的建議，依型別與內部端點比對。
+5. **子圖內的 `config://` 節點**：右鍵 **Expose** 不再提供（參數由 `config` 接腳覆寫）。已經開成接腳的 `config://`，右鍵 **Keep Inside the Sub-graph** 把它收回子圖，並依第 4 點修改外層圖。
 
 ### 2.3 驗證
 
 - 單元：
   - Extract 同源合併（A6 的選取範圍產生一個 `calib`）；
+  - Extract 時 `config://` 留在子圖；
   - Merge、Rename、Keep Inside 的文字編輯，保留原文的註解與縮排；
   - 外層圖連線的改寫。
 - e2e：在子圖畫布合併兩個接腳，外層圖的連線跟著更新，`fw check` 通過。
-- `config:`（若採用）：
-  - 解析與退回的順序；
-  - 兩個實例讀到不同的值；
-  - `fw check --json` 的 `files` 反映實際讀的檔案。
 
 ## 3. 檢查的 target 跟著 Real | Sim
 
@@ -203,7 +211,7 @@
    - Problems 與畫布標記只顯示目前 target 的診斷，以及兩者都有的；
    - Real | Sim 切換鈕上，另一個 target 有錯誤時顯示數字，例如 `Real ⚠2`，滑鼠移上去說明「切到 Real 才會看到」，避免把問題完全藏起來。
 3. **沒有 sim target 的圖**：不變，只有 real。
-4. **只在模擬中執行的系統**（待決，§5 待決 1）：
+4. **只在模擬中執行的系統**（待決，§6 待決 1）：
    - 圖的頂層可以寫 `targets: [sim]`；
    - `fw check` 不檢查 real target，`fw launch --target real` 拒絕，編輯器隱藏 Real；
    - `diffbot_slam` 這種感測器只在世界中的系統適用。
@@ -218,30 +226,90 @@
   - 在 Real 時 Problems 有那則錯誤；
   - 切到 Sim 後消失，切換鈕顯示 `Real ⚠1`。
 
-## 4. 分期
+## 4. viewer：錄製的總管
+
+### 4.1 現狀
+
+執行期資料夾（`out/runs/` 的錄製、`out://`、`state://`）的規則（`resolve_runtime_dir`，以及生成的 launch 檔中的 `_default_runtime_dir`），依序取第一個成立的：
+
+1. `--runtime-dir` 或 launch 參數 `runtime_dir:=`；
+2. 環境變數 `FW_RUNTIME_DIR`；
+3. 圖所在的專案是**已安裝的套件**（有 `fw_manifest.json` 而沒有 `CMakeLists.txt`，或資料夾不可寫）時：`~/.local/share/fw/<套件>`；
+4. 其他情況：專案本身。
+
+所以：
+- `fw launch <專案的圖>` 與編輯器的 Run，錄在專案的 `out/runs/`。
+- `ros2 launch <套件> <圖>.launch.py`：執行的是 `install/<套件>/share/<套件>/` 中的副本，符合規則 3，錄在 `~/.local/share/fw/<套件>`。
+
+| 地方 | 能做的 | 缺的 |
+|---|---|---|
+| viewer 的 Recordings 清單（`viewer/src/recordings_view.ts`） | 列出工作區 `out/` 的 session 與零散的檔案；開啟 session、開啟檔案、看執行中的圖 | 只找工作區的 `out/`，寫到 `~/.local/share/fw/` 的錄製**不會出現**；不能改名、刪除、加註記、救回 |
+| `fw rec`（`fw/src/rec.cpp`） | `list`、`show`、`note`、`recover`、`rm` | 只找 `<專案>/out/runs`，沒有 `--runtime-dir`。上面那種錄製，結束時提示的 `fw rec show <name>` **找不到**；沒有改名 |
+
+### 4.2 方案
+
+位置的規則不變；重點是每一份錄製都看得到、也管得到。
+
+1. **一個實作**：
+   - 列出與整理都由 `fw rec` 做，viewer 呼叫 `fw rec … --json`，命令列與 viewer 的結果一致。
+2. **`fw rec` 找得到每一份錄製**：
+   - `list` 依序找：
+     - 專案的 `out/runs`；
+     - `FW_RUNTIME_DIR`；
+     - `~/.local/share/fw/<專案的套件名稱>`。
+   - `--all` 列出 `~/.local/share/fw/` 底下所有套件的錄製；`--runtime-dir <dir>` 指定另一個資料夾；
+   - 每個 session 帶 `location`。
+   - 結束時印出的 `fw rec show <name>` 在專案資料夾執行時，一定找得到那個 session。
+3. **`fw rec mv <session> <新名稱>`**：改 session 資料夾的名稱。
+   - 正在錄製的 session（agent 回報它在執行中，或資料夾裡有 `.partial`）拒絕改名與刪除；
+   - 名稱不能與同一個位置的另一個 session 相同。
+4. **viewer 的 Recordings 清單**：
+   - 依位置分組：每個工作區資料夾、`FW_RUNTIME_DIR`、`~/.local/share/fw/<套件>`，組名顯示完整路徑；
+   - 每個 session 顯示圖、開始時間、長度、大小、註記的第一行，以及是否異常結束（可 recover）；
+   - 右鍵：
+     - **Rename…**（`fw rec mv`）；
+     - **Delete**（`fw rec rm`，確認後移到系統的垃圾桶；可多選）；
+     - **Add Note…**（`fw rec note`）；
+     - **Recover**（`fw rec recover`，只在異常結束時出現）；
+     - **Reveal in Finder / File Explorer**、**Copy Path**。
+   - 執行中的 Live 節點顯示錄製的資料夾（§1.3 C），結束後自動出現在清單裡，不必按 Refresh。
+5. **零散的錄製檔**（`out://` 寫出的 `.mcap`，不在 session 裡）：照樣列出，可以改名、刪除，開啟方式與現在相同。
+
+### 4.3 驗證
+
+- `check_fw_rec.py`：
+  - 三個位置各放一個 session，`fw rec list --json` 都列出且 `location` 正確；
+  - `mv` 後 `show` 用新名稱找得到；
+  - 正在錄製的 session 拒絕 `mv` 與 `rm`；
+  - 結束時提示的指令找得到 session。
+- viewer 單元測試：分組、項目的欄位、右鍵選單依狀態出現。
+- e2e：
+  - 以 `ros2 launch` 執行工作區 `install/` 中的 launch 檔，錄製出現在 `~/.local/share/fw/<套件>` 一組；
+  - 改名、加註記、刪除後，清單與 `fw rec list` 一致。
+
+## 5. 分期
 
 | 階段 | 內容 | 涉及 |
 |---|---|---|
-| 1 | §1.3 A：套件預設的退回，orb 安裝詞彙檔。這是目前 `diffbot_slam` 啟動會失敗的根因，先做 | fw `runtime_dir`、`sources`、`graph_file`；orb 的 CMake |
-| 2 | §3 全部（若決定採用 `targets: [sim]`，一併做） | fw `check`；editor |
-| 3 | §1.3 B：`fw check` 的 note、`files` 欄位、實例的 Files 面板、已安裝子圖的唯讀畫布與說明條 | fw `check`；editor |
-| 4 | §2.2 第 1 至 4 點：Extract 同源合併、Merge／Rename、外層圖跟著改、Keep Inside | editor |
-| 5 | §1.3 C 第 1 至 3 點：錄製位置在 viewer、Run、`fw rec` 都看得到 | fw `agent`、`rec`；viewer；editor |
-| 6 | §2.2 第 5 點實例的 `config:`；§1.3 C 第 4 點（依待決結果） | fw；editor |
+| 1 | §1.3 A：已安裝的子圖讀自己套件的檔案；orb 安裝詞彙檔。這是目前 `diffbot_slam` 啟動會失敗的根因，先做 | fw `runtime_dir`、`sources`、`graph_file`；orb 的 CMake |
+| 2 | §1.3 B：實例的 `config` 接腳與覆寫檔（fw 的解析、合併、檢查、`fw params`；編輯器的接腳、Create Config Overrides…、唯讀畫布）；diffbot 改用覆寫檔 | fw `graph_file`、`config_plugin`、`check`、`params`；editor；diffbot |
+| 3 | §3 全部（若決定採用 `targets: [sim]`，一併做） | fw `check`；editor |
+| 4 | §4 與 §1.3 C：`fw rec` 找得到每一份錄製、`mv`；viewer 成為錄製的總管；Live 與 Run 顯示錄製的資料夾 | fw `rec`、`agent`；viewer；editor |
+| 5 | §2.2：Extract 同源合併、`config://` 留在子圖、Merge／Rename、外層圖跟著改 | editor |
 
 每個階段都：
-- 寫回 `fw/docs/`（中英文）對應的頁面：`graph-file.md` 的子圖一節、`files.md`、`params.md`、`commands.md`，以及 A6、B6 教學；
-- 完成後跑全套 ctest 與編輯器 e2e。
+- 寫回 `fw/docs/`（中英文）對應的頁面：
+  - `graph-file.md` 的子圖一節；
+  - `files.md`、`params.md`、`recording.md`、`commands.md`；
+  - A6、B6 教學（A6 的第 2 步與 B6 的 config 改為覆寫檔）。
+- 完成後跑全套 ctest 與編輯器、viewer 的 e2e。
 
-## 5. 待決
+## 6. 待決
 
 1. 圖的頂層 `targets: [sim]`（§3.2 第 4 點）：要不要加。
    - 不加：`diffbot_slam` 在 Real 下一直有錯誤，只能靠篩選隱藏。
-2. 實例的 `config: <資料夾>`（§2.2 第 5 點）：要不要做。
-   - 不做：同一個子圖的多個實例只能共用一組參數。
-3. orb 的 `ORBvoc.bin`（46 MB，壓縮後 32 MB）要不要隨 `.deb` 安裝，有兩種做法：
+2. 已安裝的子圖不再讀放置它的專案的同名 config（§1.2）。這是行為的改變：diffbot 現有的 `config/orb_*.yaml` 會變成沒有作用，要改成覆寫檔（計畫中已包含）。另一個選擇是同名檔仍然優先、只加上 `fw check` 的提示，但這樣「哪裡會生效」就又有兩條規則。
+3. orb 的 `ORBvoc.bin`（46 MB，壓縮後 32 MB）要不要隨 `.deb` 安裝：
    - 隨 `.deb` 安裝：開箱即用；
-   - 改成由使用者下載到專案：`.deb` 保持小，但 §1.3 A 的退回對它無效，需要在說明文件寫清楚。
-4. §1.3 C 第 4 點：要不要讓 colcon 開發建置的錄製寫回原始的專案。有了第 1 至 3 點，不做也找得到錄製。要做的話，二選一：
-   - `fw_manifest.json` 加 `source_root`；
-   - 依路徑推斷。
+   - 改成由使用者下載：`.deb` 保持小，但每個放置它的專案都要自己放一份，與 §1.2「已安裝的子圖讀自己套件的檔案」不一致。
+4. viewer 的 Delete 是移到垃圾桶，還是直接刪除。容器裡通常沒有垃圾桶；沒有時改為直接刪除並先確認。
