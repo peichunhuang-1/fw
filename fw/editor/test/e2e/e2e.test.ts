@@ -377,6 +377,41 @@ suite("the simulated world on the canvas", () => {
     assert.equal(await session.probe({ action: "text", selector: "#run" }), "Run · real");
   });
 
+  // 2026-12-07: a block only in the world keeps its last binding (with none, fw check would not read the file); and a
+  // file with an error in it keeps the robot node as the last check that read it said, its resources and lines
+  test("a block only in the world keeps its last binding; an error in the file leaves the robot node as it was", async () => {
+    const { uri, session } = await open(SIM_GRAPH.replace("edges:", "      truth:  { sim: { pose: truth/base_link }, targets: [sim] }\nedges:"));
+    const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
+    await until("the sim target", async () => {
+      await vscode.commands.executeCommand("fw.targetSim");
+      return count(session, "#target-switch-sim.target-on");
+    }, (n) => n === 1);
+    await until("the world's resources", () => count(session, ".world .world-row"), (n) => n === 4);
+    await until("the imu's and the truth's lines", () => count(session, ".react-flow__edge.edge-sim"), (n) => n === 2);
+    const told: string[] = [];
+    session.tell = (m) => void told.push(m);
+    const before = doc();
+    await session.probe({ action: "click", selector: '.react-flow__edge[data-id="sim:truth.pose"]' });
+    await until("selected", () => count(session, ".react-flow__edge.selected"), (n) => n === 1);
+    await session.probe({ action: "key", key: "Delete" });
+    await until("told why", () => told.length, (n) => n === 1);
+    assert.match(told[0], /truth is only in the world: its bindings are its ports, so its last one stays/);
+    assert.equal(doc(), before);
+    assert.equal(await count(session, ".react-flow__edge.edge-sim"), 2);
+
+    // An error in the file (a block that names no kind): fw check does not read it, and the robot node stays
+    const edit = new vscode.WorkspaceEdit();
+    const live = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!;
+    const at = live.getText().indexOf("sim: { pose: truth/base_link }, ");
+    edit.delete(uri, new vscode.Range(live.positionAt(at), live.positionAt(at + "sim: { pose: truth/base_link }, ".length)));
+    await vscode.workspace.applyEdit(edit);
+    await until("fw check's error", () => vscode.languages.getDiagnostics(uri).filter((d) => d.message.includes("names its kind once")).length,
+                (n) => n > 0);
+    assert.equal(await count(session, ".world .world-row"), 4);
+    assert.equal(await count(session, ".world-note"), 0, "not 'once fw check has read its robot.yaml'");
+    assert.equal(await count(session, ".react-flow__edge.edge-sim"), 1, "the imu's line stays");
+  });
+
   // plan 2026-12-07 §3: Problems follow Real | Sim; what only the other target finds is counted on its side of the switch
   test("Problems show the current target's; what only the other finds is counted on the switch", async () => {
     // lone runs only on the robot: its inputs fed by nothing is what only the real target finds

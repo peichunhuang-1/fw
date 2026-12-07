@@ -359,9 +359,17 @@ export class GraphSession extends CanvasSession<ToWebview> {
         case "setTarget":
           this.setTarget(m.target);
           break;
-        case "bind":
+        case "bind": {
+          // A block only in the world is its bindings: its last one stays, or nothing would be left of it (fw check
+          // would not read the file)
+          const b = this.lastGraph?.blocks.find((x) => x.id === m.node);
+          if (m.resource === null && b && b.kind === "" && Object.keys(b.sim).length === 1 && m.port in b.sim) {
+            this.tell(`${m.node} is only in the world: its bindings are its ports, so its last one stays. Delete the block, or drag another of the world's sensors to ${m.node}.${m.port}.`);
+            break;
+          }
           void this.edit((text) => setSimBinding(text, m.node, m.port, m.resource));
           break;
+        }
         case "mapHardware":
           void this.edit((text) => setHardwareMap(text, m.node, m.field, m.entry));
           break;
@@ -2183,6 +2191,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.allChecked = { diagnostics: outcome.diagnostics, targetsChecked: outcome.targetsChecked, budget: outcome.budget };
     this.publishChecked();
     this.setStatus(null);
+    // A graph file with an error in it is not read: fw says nothing of its world, robot or instances then, and the
+    // canvas keeps what the last check that read it said (the robot node stays as it was while the error is fixed)
+    if (!outcome.graphRead)
+      Object.assign(outcome, { sim: this.simInfo, robots: this.robotInfos, hardware: this.hardwareInfos, subgraphs: this.instanceConfigs });
     const portsChanged = JSON.stringify(outcome.trees) !== JSON.stringify(this.treeInfos) ||
       JSON.stringify(outcome.sim) !== JSON.stringify(this.simInfo) || JSON.stringify(outcome.robots) !== JSON.stringify(this.robotInfos) ||
       JSON.stringify(outcome.hardware) !== JSON.stringify(this.hardwareInfos) ||
