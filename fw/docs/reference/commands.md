@@ -73,7 +73,7 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 
 `--profile` 決定沒有寫 `link` 的跨框連線怎麼傳：`dev`（預設）經 DDS，`prod` 經共享記憶體（[同機快速連線](../concepts/boxes-ros.md#同機快速連線)）。`fw launch` 把它寫成 launch 檔的參數 `profile` 的預設值，以 `ros2 launch <file> profile:=dev` 可以改；`fw check --profile` 另外列出每條跨框連線在該 profile 下的傳輸方式。
 
-`--target` 決定圖在哪裡執行（[模擬](../concepts/sim.md#執行)）：`real`（預設）在實體硬體上，`sim` 在模擬世界裡，驅動圖的 `robots:` 指名的機器人。世界裡有好幾台同種機器人時，用 `--instance` 指名其中一台，它覆寫 `robots:` 那一項的 `instance`。圖有 `sim:`，或有 block 綁定到世界時，才有 sim target。不寫 `--target` 時，`fw check` 檢查 real target，圖有 sim target 時也檢查 sim target，只有 sim target 才有的訊息前面標 `sim target:`。對這種圖，`fw launch` 把兩者寫成 launch 檔參數 `target` 與 `instance` 的預設值。
+`--target` 決定圖在哪裡執行（[模擬](../concepts/sim.md#執行)）：`real`（預設）在實體硬體上，`sim` 在模擬世界裡，驅動圖的 `robots:` 指名的機器人。世界裡有好幾台同種機器人時，用 `--instance` 指名其中一台，它覆寫 `robots:` 那一項的 `instance`。圖有 `sim:`，或有 block 綁定到世界時，才有 sim target。不寫 `--target` 時，`fw check` 檢查 real target，圖有 sim target 時也檢查 sim target，只有其中一個 target 才有的訊息前面標 `real target:` 或 `sim target:`，兩者都有的不標。對這種圖，`fw launch` 把兩者寫成 launch 檔參數 `target` 與 `instance` 的預設值。
 
 `fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]` 不啟動任何東西，看看執行中的模擬世界：它的名字、模式、機器人與 `/clock`（每秒幾次、與實際時間的比值）。給了圖時，還會跑框啟動前的同一套檢查，說明圖能不能在這個世界裡執行、會驅動哪一台機器人，以及圖綁定的每個 topic 世界有沒有在發布（感測器）或訂閱（致動器）。找不到世界時，會說明它是用哪個 `ROS_DOMAIN_ID` 與 RMW 找的。都沒問題時結束碼為 0。`--json` 給編輯器的 world 節點用。
 

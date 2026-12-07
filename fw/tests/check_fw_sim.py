@@ -87,6 +87,16 @@ r = subprocess.run([fw, "check", bad], capture_output=True, text=True, env=env)
 check(r.returncode == 1 and "sim target: 'imu.imu' has the type 'sensor_msgs/msg/Imu' (.msg form sensor_msgs/msg/Imu) and "
       "the world's 'joints' is sensor_msgs/msg/JointState" in r.stderr, "fw check, wrong type: %d %s" % (r.returncode, r.stderr))
 
+# What only the real target finds says so: a block on both targets fed by one only in the world has nothing feeding
+# it under real (a system whose sensors are the world's, like diffbot_slam)
+half = os.path.join(project, "graphs", "half.graph.yaml")
+open(half, "w").write(open(graph).read().replace("truth_seen: { ros: odom_out, topics: { odom: /fwsim/truth }, targets: [sim] }",
+                                                 "truth_seen: { ros: odom_out, topics: { odom: /fwsim/truth } }"))
+r = subprocess.run([fw, "check", half], capture_output=True, text=True, env=env)
+real_only = [l for l in r.stderr.splitlines() if "truth_seen" in l]
+check(real_only and all("real target: " in l for l in real_only) and "sim target: " not in r.stderr,
+      "fw check, real only: %d %s" % (r.returncode, r.stderr))
+
 # fw check --json: the world for the editor's world node (the robot's resources) and the ports a binding may name
 r = subprocess.run([fw, "check", "--json", graph], capture_output=True, text=True, env=env)
 sim = json.loads(r.stdout).get("sim") if r.stdout else None

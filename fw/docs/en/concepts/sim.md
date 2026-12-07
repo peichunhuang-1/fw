@@ -155,7 +155,7 @@ fw launch rover.graph.yaml --target sim [--instance r1]
 fw sim world rover.graph.yaml                   # starts nothing: the world, its /clock, and whether the graph may run in it
 ```
 
-`fw check` checks the sim target as well when the graph has `sim:`, and marks what only that target finds with `sim target:`. `--target sim` checks only that one. The launch file written for such a graph has the launch arguments `target` and `instance` (`ros2 launch <file> target:=real` runs it on the robot).
+`fw check` checks the sim target as well when the graph has `sim:`, and marks what only one of the targets finds with `real target:` or `sim target:`. A graph whose sensors exist only in the world (`targets: [sim]`), for example, has nothing feeding the blocks that read them under the real target, and those messages are marked `real target:`. `--target sim` checks only that one. The launch file written for such a graph has the launch arguments `target` and `instance` (`ros2 launch <file> target:=real` runs it on the robot).
 
 Under the sim target each box:
 

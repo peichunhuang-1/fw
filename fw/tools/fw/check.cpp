@@ -23,13 +23,23 @@ fw::LoadReport checked_targets(const fw::GraphFile& gf, std::optional<fw::Target
         return fw::Container(std::move(spec), opts).validate();
     };
     if (only) return run(*only);
-    auto report = run(fw::Target::real);
-    if (!gf.spec.sim) return report;
+    auto real = run(fw::Target::real);
+    if (!gf.spec.sim) return real;
+    // Both targets: what only one of them finds says which (a graph whose sensors are only in the world has
+    // nothing feeding them under real, and that reads as a broken graph unless it says so)
     auto sim = run(fw::Target::sim);
-    std::set<std::string> seen;
-    for (const auto& d : report.diagnostics) seen.insert(d.message);
+    std::set<std::string> in_real, in_sim;
+    for (const auto& d : real.diagnostics) in_real.insert(d.message);
+    for (const auto& d : sim.diagnostics) in_sim.insert(d.message);
+    fw::LoadReport report;
+    report.budget = real.budget;
+    report.tree_keys = real.tree_keys;
+    for (auto d : real.diagnostics) {
+        if (!in_sim.count(d.message)) d.message = "real target: " + d.message;
+        report.add(std::move(d));
+    }
     for (auto d : sim.diagnostics) {
-        if (seen.count(d.message)) continue;
+        if (in_real.count(d.message)) continue;
         d.message = "sim target: " + d.message;
         report.add(std::move(d));
     }

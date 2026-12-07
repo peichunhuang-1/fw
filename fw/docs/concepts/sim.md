@@ -155,7 +155,7 @@ fw launch rover.graph.yaml --target sim [--instance r1]
 fw sim world rover.graph.yaml                   # 不啟動任何東西：世界、它的 /clock，以及這張圖能不能在裡面執行
 ```
 
-圖有 `sim:` 時，`fw check` 也會檢查 sim target，只有該 target 才有的訊息前面標 `sim target:`。`--target sim` 則只檢查它。替這種圖寫出的 launch file 有 `target` 與 `instance` 兩個 launch 參數（`ros2 launch <檔案> target:=real` 就是在機器人上跑）。
+圖有 `sim:` 時，`fw check` 也會檢查 sim target，只有其中一個 target 才有的訊息前面標 `real target:` 或 `sim target:`。例如感測器只存在於世界（`targets: [sim]`）的圖，在 real target 下沒有東西接到讀取它們的 block，這些訊息就標著 `real target:`。`--target sim` 則只檢查它。替這種圖寫出的 launch file 有 `target` 與 `instance` 兩個 launch 參數（`ros2 launch <檔案> target:=real` 就是在機器人上跑）。
 
 sim target 下，每個框：
 
