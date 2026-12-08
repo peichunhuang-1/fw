@@ -100,14 +100,12 @@ FW_HARDWARE(ws_pkg::LibHw, FIELD(wheel, UNIT("m")))
     assert.ok(api.library, "LibraryView is registered on GraphEditor");
     api.library.refresh();
 
-    const groups = await api.library.getChildren();
-    assert.equal(groups.length, 4, `expected 4 top-level groups, got ${JSON.stringify(groups)}`);
+    // The four of the project's source, then its Sub-graphs and Trees, then the Installed Packages (library_view.ts)
+    const top = await api.library.getChildren();
+    assert.deepEqual(top.map((n) => (n.nodeKind === "group" ? n.group.id : n.nodeKind === "assets" ? n.label : n.nodeKind)),
+                     ["blocks", "types", "params", "hardware", "Sub-graphs", "Trees", "installed"]);
     const byId = new Map<string, Extract<LibraryNode, { nodeKind: "group" }>>();
-    for (const g of groups) {
-      assert.equal(g.nodeKind, "group");
-      byId.set(g.group.id, g);
-    }
-    assert.deepEqual([...byId.keys()], ["blocks", "types", "params", "hardware"]);
+    for (const g of top) if (g.nodeKind === "group") byId.set(g.group.id, g);
 
     const blockNodes = await api.library.getChildren(byId.get("blocks")!);
     const libAlg = blockNodes.find((n) => n.nodeKind === "item" && n.item.name === "LibAlg");

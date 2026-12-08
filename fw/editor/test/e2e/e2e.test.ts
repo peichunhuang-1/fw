@@ -324,6 +324,7 @@ suite("the simulated world on the canvas", () => {
 
     // A device's output to a sensor of its type
     await until("its ports", () => count(session, '[data-port="wheels.speeds"] .react-flow__handle'), (n) => n === 1);
+    await until("the world in view", () => session.probe({ action: "onCanvas", selector: '[data-resource="joints"] .react-flow__handle' }), (v) => v === true);
     await session.probe({ action: "drag", from: '[data-port="wheels.speeds"] .react-flow__handle', to: '[data-resource="joints"] .react-flow__handle' });
     await until("the binding in the file", doc, (t) => t.includes("wheels: { device: WheelJs, sim: { speeds: joints } }"));
     await until("its line", () => count(session, ".react-flow__edge.edge-sim"), (n) => n === 2);
@@ -503,6 +504,9 @@ suite("the simulated world on the canvas", () => {
     await until("the world's resources", () => count(session, ".world .world-row"), (n) => n === 4);
     // Sim: both, and they cannot be hidden
     await until("its device's pins", async () => [await count(session, pin("speeds")), await count(session, pin("cmd"))], (v) => v[0] === 1 && v[1] === 1);
+    // The canvas fits the world into view a render after the pins come (fitView is queued): a drag before that ends
+    // where the sensor was, off a narrow canvas, and finds no handle there
+    await until("the world in view", () => session.probe({ action: "onCanvas", selector: '[data-resource="imu"] .react-flow__handle' }), (v) => v === true);
     // To a sensor of another type: refused from the node as from the block, with why (the rules read the group's block)
     const before = doc();
     await session.probe({ action: "drag", from: pin("speeds"), to: '[data-resource="imu"] .react-flow__handle' });
