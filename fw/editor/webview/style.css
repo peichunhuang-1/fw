@@ -406,6 +406,28 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
   font-size: 12px;
 }
 .details-title { font-weight: 600; }
+/* The details' fold: a bar above them that hides them without taking the selection away */
+.details-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-height: 0; }
+.details-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 300px;
+  padding: 3px 10px;
+  color: var(--vscode-editorWidget-foreground);
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-edge);
+  border-radius: 999px;
+  box-shadow: var(--glass-shadow);
+  font-family: var(--vscode-font-family);
+  font-size: 11px;
+  cursor: pointer;
+}
+.details-toggle:hover { background: var(--glass-tool-hover); }
+.details-toggle-mark { font-size: 10px; opacity: 0.8; }
+.details-toggle-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .details-options { color: var(--vscode-descriptionForeground); margin-bottom: 4px; }
 .details-handler { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--vscode-editorWidget-border); overflow-wrap: anywhere; }
 .details-name { font-weight: 600; }

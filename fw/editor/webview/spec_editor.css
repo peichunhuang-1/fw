@@ -322,19 +322,66 @@ button, input, select, textarea { color: inherit; font: inherit; }
   color: var(--vscode-descriptionForeground);
   font-size: 12px;
 }
+/* A setting in the symbol's middle: a soft rounded card, as the pills and chips around it, tinted by its kind */
 .se-core-item {
+  --se-core-accent: var(--vscode-focusBorder);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-family: var(--vscode-editor-font-family);
   font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 3px;
-  background: var(--vscode-editor-background);
-  border: 1px solid var(--vscode-editorWidget-border);
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--se-core-accent) 12%, var(--vscode-editorWidget-background));
+  border: 1px solid color-mix(in srgb, var(--se-core-accent) 45%, transparent);
   color: var(--vscode-editor-foreground);
   max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.se-core-item.se-tagged { --se-core-accent: var(--se-tag-color); }
+.se-core-key {
+  flex-shrink: 0;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--vscode-descriptionForeground);
+}
+.se-core-value {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.se-core-open {
+  flex-shrink: 0;
+  opacity: 0.6;
+  font-size: 10px;
+}
+.se-core-link { cursor: alias; }
+.se-core-link:hover {
+  background: color-mix(in srgb, var(--se-core-accent) 22%, var(--vscode-editorWidget-background));
+  border-color: var(--se-core-accent);
+}
+.se-core-link:hover .se-core-value { text-decoration: underline; }
+
+/* A type's kind (shared/type_tags.ts): only a colour here, the port takes them alike */
+.se-tag-hardware { --se-tag-color: var(--vscode-charts-orange, #d18616); }
+.se-tag-params { --se-tag-color: var(--vscode-charts-purple, #b180d7); }
+.se-tag-message { --se-tag-color: var(--vscode-charts-blue, #3794ff); }
+.se-tag-type { --se-tag-color: var(--vscode-charts-green, #89d185); }
+.se-tag-enum { --se-tag-color: var(--vscode-charts-yellow, #cca700); }
+.se-tag-value { --se-tag-color: var(--vscode-descriptionForeground, #8b8b8b); }
+.se-pin-row.se-tagged { box-shadow: inset 3px 0 0 var(--se-tag-color); }
+.se-pin-row-out.se-tagged { box-shadow: inset -3px 0 0 var(--se-tag-color); }
+.se-chip.se-tag-chip {
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--se-tag-color);
+  border-color: color-mix(in srgb, var(--se-tag-color) 55%, transparent);
+  background: color-mix(in srgb, var(--se-tag-color) 14%, transparent);
+}
+.se-pin-row.selected .se-chip.se-tag-chip { color: inherit; }
 
 /* Pin Row */
 .se-pin-row {

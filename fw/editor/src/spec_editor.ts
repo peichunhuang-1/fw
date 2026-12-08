@@ -26,8 +26,10 @@ import type {
   SpecRenamePair,
   SpecScaffoldResult,
   SpecSchema,
+  SpecTypeRow,
   ToSpecWebview,
 } from "../shared/spec_protocol";
+import { declaredParams, ownHeaders, tagTypes } from "../shared/type_tags";
 import { BUILD_TIMEOUT_MS, buildProject, offerBuild } from "./block_ui";
 import type { BuildSteps } from "./block_ui";
 import { runFw } from "./fw_process";
@@ -235,6 +237,28 @@ export class SpecEditorSession {
 
   private unsavedFiles(): Record<string, string> {
     return collectUnsavedProjectFiles(this.options.root, vscode.workspace.textDocuments);
+  }
+
+  // The rows with what kind each is (hardware, params, message...) and the header of each that is in the project, for
+  // the webview to colour and open: read from the project's own headers, unsaved text first
+  private tagged(rows: SpecTypeRow[]): SpecTypeRow[] {
+    const unsaved = this.unsavedFiles();
+    const declared = new Map<string, "hardware" | "params">();
+    const found = new Set<string>();
+    for (const rel of ownHeaders(rows)) {
+      if (!isUnderProjectRoot(this.options.root, rel)) continue;
+      let text = unsaved[rel];
+      if (text === undefined) {
+        try {
+          text = fs.readFileSync(path.resolve(this.options.root, rel), "utf8");
+        } catch {
+          continue;
+        }
+      }
+      found.add(rel);
+      for (const [cpp, tag] of declaredParams(text)) if (!declared.has(cpp)) declared.set(cpp, tag);
+    }
+    return tagTypes(rows, declared, found);
   }
 
   private async handleMessage(msg: FromSpecWebview): Promise<void> {
@@ -489,7 +513,7 @@ export class SpecEditorSession {
       mode: effectiveMode,
       schema: this.schema,
       spec: initialSpec,
-      types: initialTypes,
+      types: this.tagged(initialTypes),
       services: initialServices,
       packageName: pkg,
       newerMinor: schemaRes.data.version.newerMinor,
@@ -509,7 +533,7 @@ export class SpecEditorSession {
     if (!typesResolvedInInit) {
       void typesPromise.then((res) => {
         if (this.disposed || ac.signal.aborted || !res.ok) return;
-        this.post({ type: "types", types: res.data.types, services: res.data.services });
+        this.post({ type: "types", types: this.tagged(res.data.types), services: res.data.services });
       });
     }
     if (!loadedEdit?.readOnly) {
@@ -693,7 +717,7 @@ export class SpecEditorSession {
     const ac = new AbortController();
     const res = await this.editor.specClient.types(this.options.root, env, this.unsavedFiles(), ac.signal);
     if (res.ok) {
-      this.post({ type: "types", types: res.data.types, services: res.data.services });
+      this.post({ type: "types", types: this.tagged(res.data.types), services: res.data.services });
     }
   }
 

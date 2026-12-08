@@ -14,7 +14,8 @@ import {
   SPEC_MAJOR,
   SPEC_MINOR,
 } from "../shared/spec_protocol";
-import type { SpecApplyResult, SpecListItem, SpecProblem, SpecSchema } from "../shared/spec_protocol";
+import type { SpecApplyResult, SpecListItem, SpecProblem, SpecSchema, SpecTypeRow } from "../shared/spec_protocol";
+import { declaredParams, ownHeaders, tagTypes, typeTag } from "../shared/type_tags";
 import {
   applyTextEditsInMemory,
   buildEditPlanDiffs,
@@ -1239,4 +1240,29 @@ test("installedTypes lists an installed package's documented types, sorted, and 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// The Symbol Editor colours a pin by its type's kind; the port takes them alike, and fw types does not say which
+test("typeTag: hardware and params from their header, messages, enums, built-in values and registered types", () => {
+  const row = (r: Partial<SpecTypeRow> & { id: string }): SpecTypeRow =>
+    ({ source: "package", group: "pkg", wire: null, cpp: null, header: null, enum: null, ...r });
+  const header = "#pragma once\nFW_HARDWARE(pkg::Wheels,\n  FW_FIELD(radius, \"m\"))\nFW_PARAMS( pkg::Gains, FW_FIELD(kp))\n  FW_PARAMS(pkg::Indented)\n";
+  const declared = declaredParams(header);
+  assert.deepEqual([...declared], [["pkg::Wheels", "hardware"], ["pkg::Gains", "params"]]);
+  assert.equal(typeTag(row({ id: "pkg::Wheels", cpp: "pkg::Wheels", header: "params/robot.hpp" }), declared), "hardware");
+  assert.equal(typeTag(row({ id: "pkg::Gains", cpp: "pkg::Gains" }), declared), "params");
+  assert.equal(typeTag(row({ id: "other::Limits", cpp: "other::Limits" }), declared), "params");  // another package's
+  assert.equal(typeTag(row({ id: "pkg/Pose", wire: "pkg/msg/Pose" }), declared), "message");
+  assert.equal(typeTag(row({ id: "geometry_msgs/msg/Twist", source: "ros" }), declared), "message");
+  assert.equal(typeTag(row({ id: "pkg/Mode", enum: ["idle", "run"] }), declared), "enum");
+  assert.equal(typeTag(row({ id: "fw/float64", source: "fw", wire: "", cpp: "double" }), declared), "value");
+  assert.equal(typeTag(row({ id: "pkg/Grid" }), declared), "type");
+  // Only the project's own headers are read, and only one there to read is a file to open
+  const rows = [row({ id: "pkg::Gains", cpp: "pkg::Gains", header: "params/gains.hpp" }), row({ id: "a", header: "/abs/x.hpp" }),
+                row({ id: "b", header: "../up.hpp" }), row({ id: "c", header: "pkg/msg/c.hpp" })];
+  assert.deepEqual(ownHeaders(rows), ["params/gains.hpp", "pkg/msg/c.hpp"]);
+  const tagged = tagTypes(rows, declared, new Set(["params/gains.hpp"]));
+  assert.equal(tagged[0].file, "params/gains.hpp");
+  assert.equal(tagged[0].tag, "params");
+  assert.equal(tagged[3].file, undefined);
 });

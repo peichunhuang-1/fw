@@ -46,6 +46,7 @@ import type {
   SpecTypeRow,
   ToSpecWebview,
 } from "../shared/spec_protocol";
+import { TYPE_TAG_LABEL } from "../shared/type_tags";
 import { SpecPropertyPanel } from "./spec_property_panel";
 import type { SubViewTarget } from "./spec_property_panel";
 import { TypeEditorStage } from "./spec_type_view";
@@ -140,6 +141,39 @@ function applySubViewRef(
   if (!list[target.index]) return parentSpec;
   list[target.index] = { ...list[target.index], [target.propKey]: typeRef };
   return { ...parentSpec, [target.arrayKey]: list };
+}
+
+// The row of fw types a type reference names, for its tag and its file: none for a {cpp} spelling or an ID not listed
+function typeRowOf(t: unknown, types: readonly SpecTypeRow[]): SpecTypeRow | undefined {
+  const id = t && typeof t === "object" ? (t as { id?: string }).id : undefined;
+  return id ? types.find((r) => r.id === id) : undefined;
+}
+
+// A pin's mark of what its type is (hardware, params, message...): a colour bar on the row and a chip. Only the editor
+// tells them apart; the port takes them alike.
+function TypeTagChip({ row }: { row: SpecTypeRow | undefined }) {
+  if (!row?.tag) return null;
+  const l = TYPE_TAG_LABEL[row.tag];
+  return <span className={`se-chip se-tag-chip se-tag-${row.tag}`} title={l.title}>{l.short}</span>;
+}
+function tagClass(row: SpecTypeRow | undefined): string {
+  return row?.tag ? ` se-tagged se-tag-${row.tag}` : "";
+}
+
+// One of the block's settings in the middle of the symbol. One whose type is in the project opens its header on a
+// double-click, as a file on the canvas does.
+function CoreCard({ label, value, row, onOpen }: { label: string; value: string; row?: SpecTypeRow; onOpen?: () => void }) {
+  return (
+    <div
+      className={`se-core-item${tagClass(row)}${onOpen ? " se-core-link" : ""}`}
+      title={onOpen ? `${value}\nDouble-click to open ${row?.file ?? "its file"}` : value}
+      onDoubleClick={onOpen ? (e) => { e.stopPropagation(); onOpen(); } : undefined}
+    >
+      <span className="se-core-key">{label}</span>
+      <span className="se-core-value">{value}</span>
+      {onOpen && <span className="se-core-open" aria-hidden="true">↗</span>}
+    </div>
+  );
 }
 
 function shortTypeLabel(t: unknown): string {
@@ -1157,10 +1191,11 @@ function App() {
                           inputs.map((inp, idx) => {
                             const sev = highestSeverity(problemsAtPath(problems, `/inputs/${idx}`));
                             const isSel = activeSelection.kind === "input" && activeSelection.index === idx;
+                            const row = typeRowOf(inp.type, types);
                             return (
                               <div
                                 key={idx}
-                                className={`se-pin-row ${isSel ? "selected" : ""}`}
+                                className={`se-pin-row ${isSel ? "selected" : ""}${tagClass(row)}`}
                                 data-testid={`pin-in-${idx}`}
                                 onClick={() => setActiveSelection({ kind: "input", index: idx })}
                               >
@@ -1175,6 +1210,7 @@ function App() {
                                     {inp.init !== undefined && <span className="se-chip">init</span>}
                                     {Boolean(inp.optional) && <span className="se-chip">opt</span>}
                                     {Boolean(inp.coalesce) && <span className="se-chip">coal</span>}
+                                    <TypeTagChip row={row} />
                                   </div>
                                   <div className="se-pin-type">{shortTypeLabel(inp.type)}</div>
                                 </div>
@@ -1216,22 +1252,29 @@ function App() {
                       {/* Center Core */}
                       <div className="se-symbol-core" onClick={() => setActiveSelection({ kind: "block" })}>
                         {activeSpec.period !== undefined && (
-                          <div className="se-core-item">
-                            period: {formatDurationValue((activeSpec.period as Record<string, unknown>).period)}
-                          </div>
+                          <CoreCard label="period" value={formatDurationValue((activeSpec.period as Record<string, unknown>).period)} />
                         )}
-                        {activeSpec.params !== undefined && (
-                          <div className="se-core-item">params: {shortTypeLabel(activeSpec.params)}</div>
-                        )}
+                        {activeSpec.params !== undefined && (() => {
+                          const row = typeRowOf(activeSpec.params, types);
+                          const file = row?.file;
+                          return (
+                            <CoreCard
+                              label="params"
+                              value={shortTypeLabel(activeSpec.params)}
+                              row={row}
+                              onOpen={file ? () => vscodeApi.postMessage({ type: "openFile", file }) : undefined}
+                            />
+                          );
+                        })()}
                         {typeof activeSpec.prefix === "string" && activeSpec.prefix && (
-                          <div className="se-core-item">prefix: {activeSpec.prefix}://</div>
+                          <CoreCard label="prefix" value={`${activeSpec.prefix}://`} />
                         )}
-                        {Boolean(activeSpec.one_instance) && <div className="se-core-item">ONE_INSTANCE</div>}
+                        {Boolean(activeSpec.one_instance) && <CoreCard label="instance" value="ONE_INSTANCE" />}
                         {activeSpec.srv !== undefined && (
-                          <div className="se-core-item">srv: {shortTypeLabel(activeSpec.srv)}</div>
+                          <CoreCard label="srv" value={shortTypeLabel(activeSpec.srv)} />
                         )}
                         {typeof activeSpec.on_error === "string" && activeSpec.on_error && (
-                          <div className="se-core-item">on_error: {activeSpec.on_error}</div>
+                          <CoreCard label="on_error" value={activeSpec.on_error} />
                         )}
                         {!activeSpec.period && !activeSpec.params && !activeSpec.prefix && !activeSpec.srv && (
                           <span>Click to edit block properties</span>
@@ -1261,10 +1304,11 @@ function App() {
                           outputs.map((out, idx) => {
                             const sev = highestSeverity(problemsAtPath(problems, `/outputs/${idx}`));
                             const isSel = activeSelection.kind === "output" && activeSelection.index === idx;
+                            const row = typeRowOf(out.type, types);
                             return (
                               <div
                                 key={idx}
-                                className={`se-pin-row se-pin-row-out ${isSel ? "selected" : ""}`}
+                                className={`se-pin-row se-pin-row-out ${isSel ? "selected" : ""}${tagClass(row)}`}
                                 data-testid={`pin-out-${idx}`}
                                 onClick={() => setActiveSelection({ kind: "output", index: idx })}
                               >
@@ -1299,6 +1343,7 @@ function App() {
                                 </div>
                                 <div className="se-pin-info">
                                   <div className="se-pin-name-line">
+                                    <TypeTagChip row={row} />
                                     {Boolean(out.device) && <span className="se-chip">dev</span>}
                                     {out.stream !== undefined && <span className="se-chip">stream:{String(out.stream)}</span>}
                                     {Boolean(out.guaranteed) && <span className="se-chip">guar</span>}

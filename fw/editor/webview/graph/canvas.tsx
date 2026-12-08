@@ -76,6 +76,8 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
   const [overPort, setOverPort] = useState<EdgeFocus | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [layoutError, setLayoutError] = useState<string | null>(null);
+  // The details folded to their bar, with what is selected still selected: they stay folded until opened again
+  const [detailsFolded, setDetailsFolded] = useState(false);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const flow = useReactFlow();
@@ -131,6 +133,7 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
       requestAnimationFrame(() => void flow.fitView(focus === null ? FIT : FIT_GROUP));
     }
   }, [graph, routes, index, dropping, pinEdges, bindEdges, target, setNodes, setEdges, flow]);
+
   // The lines worked out round the nodes: only the edges change, so that the frames (and their pins) are not made again
   useEffect(() => setEdges((previous) => withRoutes(previous, auto)), [auto, setEdges]);
 
@@ -504,11 +507,26 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
           <ParamsOutcome result={params.result} forget={forgetParamsResult} />
           {layoutError && <div className="banner banner-error" id="layout-error">{layoutError}</div>}
           </div>
-          {onlyBlock && <Details block={onlyBlock} />}
-          {onlyBlock && <HardwareMap block={onlyBlock} />}
-          {onlyBlock && target === "sim" && <SimBinding block={onlyBlock} />}
-          {onlyResource && <ResourceDetails resource={onlyResource} />}
-          {(onlyGroup ?? onlyLoop) && <GroupDetails group={(onlyGroup ?? onlyLoop)!} />}
+          {(onlyBlock || onlyResource || onlyGroup || onlyLoop) && (
+            <div className={`details-stack${detailsFolded ? " details-folded" : ""}`}>
+              <button id="details-toggle" className="details-toggle" aria-expanded={!detailsFolded}
+                      title={detailsFolded ? "Show the details" : "Hide the details: what is selected stays selected"}
+                      onClick={() => setDetailsFolded(!detailsFolded)}>
+                <span className="details-toggle-mark" aria-hidden="true">{detailsFolded ? "▸" : "▾"}</span>
+                <span className="details-toggle-label">{detailsFolded ? "Details" : "Hide details"}</span>
+                {detailsFolded && <span className="details-toggle-name">{onlyBlock?.label ?? onlyResource?.id ?? (onlyGroup ?? onlyLoop)?.id}</span>}
+              </button>
+              {!detailsFolded && (
+                <>
+                  {onlyBlock && <Details block={onlyBlock} />}
+                  {onlyBlock && <HardwareMap block={onlyBlock} />}
+                  {onlyBlock && target === "sim" && <SimBinding block={onlyBlock} />}
+                  {onlyResource && <ResourceDetails resource={onlyResource} />}
+                  {(onlyGroup ?? onlyLoop) && <GroupDetails group={(onlyGroup ?? onlyLoop)!} />}
+                </>
+              )}
+            </div>
+          )}
         </Panel>
         <WireHint full={full} held={held} done={() => setHeld(null)} />
         {edgeText && <EdgeHint at={hintAt} lines={edgeText} />}
