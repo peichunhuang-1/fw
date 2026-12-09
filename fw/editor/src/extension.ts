@@ -92,6 +92,8 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     vscode.commands.registerCommand("fw.editBlock", (context: { node: string }) => activeSession()?.editNode(context.node)),
     // The selected blocks when the one right-clicked is among them, else that one (§4.3 groups)
     vscode.commands.registerCommand("fw.newGroup", (context: { nodes: string[] }) => activeSession()?.newGroup(context.nodes)),
+    // A sub-graph's: the outputs (and traces) of the selected blocks into a probe
+    vscode.commands.registerCommand("fw.probeFromSelection", (context: { nodes: string[] }) => activeSession()?.probeFromSelection(context.nodes)),
     vscode.commands.registerCommand("fw.exportPackage", (root?: string) => exportPackage((uri) => editor.setupScript(uri), typeof root === "string" ? root : undefined)),
     vscode.workspace.registerTextDocumentContentProvider(TYPE_DOC_SCHEME, new TypeDocProvider(editor)),
     // From a project type in the fw Library (its entry), an installed one (id and project root), a port's type on the

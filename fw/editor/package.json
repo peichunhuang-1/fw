@@ -131,6 +131,11 @@
         "category": "fw"
       },
       {
+        "command": "fw.probeFromSelection",
+        "title": "Make Probe from Selection…",
+        "category": "fw"
+      },
+      {
         "command": "fw.exportPackage",
         "title": "Export Package (.deb)",
         "category": "fw"
@@ -311,6 +316,10 @@
         {
           "command": "fw.extractSubgraph",
           "when": "webviewId == 'fw.graph' && webviewSection == 'block'"
+        },
+        {
+          "command": "fw.probeFromSelection",
+          "when": "webviewId == 'fw.graph' && webviewSection == 'block' && subgraphView"
         }
       ],
       "commandPalette": [
@@ -364,6 +373,10 @@
         },
         {
           "command": "fw.extractSubgraph",
+          "when": "false"
+        },
+        {
+          "command": "fw.probeFromSelection",
           "when": "false"
         },
         {

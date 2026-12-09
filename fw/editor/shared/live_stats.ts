@@ -125,6 +125,16 @@ const isInstance = (block: string, uri: string, box: string | null) => block ===
 // What arrives at the edge's end. A port is the receiver's, whichever box sends. An edge into a URI that names no port
 // goes to its only write port or serve port; the statistics do not tell those apart, so it takes all of the instance's.
 export function edgeLive(graph: GraphView, edge: GraphEdge, live: Live): EdgeLive | null {
+  // Into a sub-graph's output port (its view, port://<name>): no queue receives it there, so the rate is the inner
+  // output's, as it sends
+  if (edge.target.startsWith("port://") && edge.sourcePort !== null) {
+    const box = boxOf(graph, edge.source);
+    const s = box === null ? undefined : live.get(box);
+    const from = runningEnds(graph, edge.source, edge.sourcePort, "out")[0];
+    const sent = (x: BoxStatsJson) => (from ? x.outputs.find((o) => o.block === from.block && o.port === from.port)?.sent : undefined);
+    if (!s || sent(s.now.stats) === undefined) return null;
+    return { rate: perSecond(s, sent), dropped: 0, discarded: 0, lost: 0 };
+  }
   const isUri = edge.target.includes("://");
   const targetBox = isUri ? boxOf(graph, edge.source) : boxOf(graph, edge.target);
   const sample = targetBox === null ? undefined : live.get(targetBox);

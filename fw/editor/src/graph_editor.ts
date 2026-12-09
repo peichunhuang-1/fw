@@ -19,7 +19,7 @@ import { buildProject, waitFor } from "./block_ui";
 import type { BuildSteps } from "./block_ui";
 import { periodProblem, scaffoldAdded } from "./new_block";
 import type { Choice, GraphKind } from "./new_block";
-import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setHardwareMap, setTargets, setTap, setRobot, replaceRobot, setInstance, setSimKey, tapsOf, addSubgraphPort, dropSubgraphPortEnds, renameSubgraphPortEnds, subgraphPortSide, nodeOf } from "./graph_edits";
+import { addBlock, addBox, addEdge, addGroup, addResource, addSimBlock, boxNames, declaredNames, emptyGraphText, freshName, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setGroupBlocks, setGroupKey, setOnError, setResourceKey, setRosKey, setSimBinding, setHardwareMap, setTargets, setTap, setRobot, replaceRobot, setInstance, setSimKey, tapsOf, addSubgraphPort, dropSubgraphPortEnds, renameSubgraphPortEnds, subgraphPortSide, nodeOf, addProbeEntries, dropProbeEntries, probesOf, removeProbe, renameProbe, PROBE_NAME } from "./graph_edits";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
 import { durationProblem } from "./tree_header";
 import type { EditResult, OnError } from "./graph_edits";
@@ -428,6 +428,15 @@ export class GraphSession extends CanvasSession<ToWebview> {
         case "setFileTap":
           void this.setFileTap(m.kind, m.ref, m.which, m.on);
           break;
+        case "probeAdd":
+          void this.addToProbe(m.entries);
+          break;
+        case "probeDrop":
+          void this.dropFromProbe(m.probe, m.entry);
+          break;
+        case "probeRename":
+          void this.renameProbeAsked(m.probe);
+          break;
         case "setOnError":
           void this.setOnError(m.node, m.value, m.backoff);
           break;
@@ -499,9 +508,11 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const rest = remove(text, { ...what, nodes, edges: what.edges.filter((e) => !portEdges.includes(e)) });
     if ("error" in rest) return rest;
     const going = new Set(nodes);
-    return dropSubgraphPortEnds(rest.text, (_side, name, end) =>
+    const ends = dropSubgraphPortEnds(rest.text, (_side, name, end) =>
       ports.has(name) || going.has(nodeOf(end)) ||
       portEdges.some((e) => (portName(e.from) === name && e.to === end) || (portName(e.to) === name && e.from === end)));
+    if ("error" in ends) return ends;
+    return dropProbeEntries(ends.text, (entry) => going.has(entry.split(".")[0]));  // a probe's taps go with their block
   }
 
   // A line drawn from a port:// node to an inner port: one more block that input feeds (an output names one)
@@ -638,7 +649,12 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   async openNode(node: string) {
-    const tree = this.treeOf(node);
+    let tree = this.treeOf(node);
+    // In an installed package's sub-graph a tree named relative to graphs/ is the package's: its graphs/trees/ are
+    // installed at share/<pkg>/trees/ (graph_file.cpp package_tree)
+    const pkgOfView = installedPackageOf(this.doc.uri.fsPath);
+    if (tree !== null && pkgOfView !== null && !tree.startsWith("pkg://"))
+      tree = `pkg://${pkgOfView}/${tree.startsWith("trees/") ? tree.slice("trees/".length) : tree}`;
     if (tree !== null && tree.startsWith("pkg://")) {  // an installed package's tree: read-only, as text (UX plan §4.4)
       const rest = tree.slice("pkg://".length);
       const pkg = rest.slice(0, rest.indexOf("/"));
@@ -751,6 +767,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
                               this.subgraphInfos, this.subgraphMode);
     if (parsed.graph) {
       if (this.viewOnly !== null) parsed.graph.readOnly = this.viewOnly;
+      if (this.subgraphMode) parsed.graph.probes = probesOf(text);
       for (const b of parsed.graph.blocks) {  // an instance's config, as fw check last read it
         const c = b.subgraph ? this.instanceConfigs.find((x) => x.name === b.id) : undefined;
         if (b.subgraph && c)
@@ -931,6 +948,49 @@ export class GraphSession extends CanvasSession<ToWebview> {
       taps: all.taps.filter((t) => (t.kind === "output" || t.kind === "trace") && t.ref.startsWith(prefix)).map((t) => ({ ...t, ref: t.ref.slice(prefix.length) })),
       recording: all.recording.includes(iv.box) ? [SUBGRAPH_BOX] : [],
     };
+  }
+
+  // ---- A sub-graph's probes: sets of taps its author offers, turned on by name where it is placed ----
+
+  // Taps (block.port, or a behavior block's trace: block) added to a probe: one the sub-graph has, or a new one
+  async addToProbe(entries: string[]) {
+    if (!this.subgraphMode) return this.tell("Probes are a sub-graph's: open its .subgraph.yaml to offer some");
+    if (this.viewOnly !== null) return this.tell(this.viewOnly);
+    if (entries.length === 0) return this.tell("Nothing to add: choose blocks with outputs, or behavior blocks");
+    const NEW = "\u0000new";
+    const have = Object.keys(probesOf(this.viewText()));
+    const what = entries.length === 1 ? entries[0] : `${entries.length} taps`;
+    const picked = have.length === 0 ? NEW
+      : await this.pick(`Add ${what} to a probe`, [...have.map((n) => ({ value: n, label: n })), { value: NEW, label: "New probe…" }]);
+    if (!picked) return;
+    const name = picked === NEW
+      ? (await this.ask(`A name for the probe of ${what}`, "tracking",
+          (v) => (!PROBE_NAME.test(v.trim()) ? "letters, digits and _, not starting with a digit" : have.includes(v.trim()) ? `there is a probe '${v.trim()}' already` : null)))?.trim()
+      : picked;
+    if (!name) return;
+    await this.edit((text) => addProbeEntries(text, name, entries));
+  }
+
+  async dropFromProbe(probe: string, entry: string | null) {
+    if (this.viewOnly !== null) return this.tell(this.viewOnly);
+    await this.edit((text) => (entry === null ? removeProbe(text, probe) : dropProbeEntries(text, (e) => e === entry, probe)));
+  }
+
+  async renameProbeAsked(probe: string) {
+    if (this.viewOnly !== null) return this.tell(this.viewOnly);
+    const to = (await this.ask(`Rename the probe ${probe}`, probe, (v) => (PROBE_NAME.test(v.trim()) ? null : "letters, digits and _, not starting with a digit"), probe))?.trim();
+    if (!to || to === probe) return;
+    await this.edit((text) => renameProbe(text, probe, to));
+  }
+
+  // Make probe from selection…: every output of the chosen blocks, and a behavior block's trace
+  async probeFromSelection(nodes: string[]) {
+    const blocks = (this.lastGraph?.blocks ?? []).filter((b) => nodes.includes(b.id));
+    const entries = blocks.flatMap((b) => [
+      ...(b.kind === "tree" ? [b.id] : []),
+      ...b.outputs.filter((o) => o.role === "output" && !o.unknown).map((o) => `${b.id}.${o.name}`),
+    ]);
+    await this.addToProbe(entries);
   }
 
   refreshFileTaps() {

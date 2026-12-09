@@ -467,6 +467,10 @@ html, body, #root { height: 100%; margin: 0; padding: 0; }
 .stat-note { color: var(--vscode-descriptionForeground); }
 .tap-switches { display: block; }
 .tap-switch { margin-right: 10px; }
+/* a sub-graph's probes that have this output: its name, and × to take it out */
+.probe-chip { display: inline-block; margin-right: 6px; padding: 0 4px; border-radius: 3px; border: 1px solid var(--vscode-panel-border);
+  background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); font-size: 90%; }
+.probe-chip-x { border: none; background: none; color: inherit; cursor: pointer; padding: 0 0 0 3px; }
 .tap-switch input { vertical-align: middle; margin: 0 3px 0 0; }
 .tap-refused { color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
 

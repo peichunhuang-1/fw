@@ -26,7 +26,7 @@ import { SIM_EDGE, boxAt, boxOfNode, endpointText, groupMoves, handleEnd, heldOf
 import type { Held } from "./layout";
 import { Block, Box, Group, LoopBlock, Resource, Uri, pinNeed } from "./nodes";
 import { World } from "./world";
-import { Details, GroupDetails, HardwareMap, ResourceDetails, SimBinding } from "./details";
+import { Details, GroupDetails, HardwareMap, ResourceDetails, SimBinding, SubgraphProbes } from "./details";
 import { BudgetView, CrashList, EdgeHint, ParamsOutcome, ParamsPanel, ProblemList, RunButtons, WireHint, problemItems } from "./panels";
 import type { ParamsState, ProblemFix } from "./panels";
 import { hardwareFix } from "../sim_bind";
@@ -337,6 +337,9 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
   const onlyBlock = only !== null && only.id === detailsFor && only.type === "block" ? (only as BlockNode).data.block : null;
   const onlyResource = only !== null && only.id === detailsFor && only.type === "resource" ? (only as ResourceNode).data.resource : null;
   const onlyLoop = only !== null && only.id === detailsFor && only.type === "loop" ? graph.groups.find((g) => g.id === loopGroup(only.id)) ?? null : null;
+  // A sub-graph's probes show when nothing is selected
+  const probesShown = Boolean(graph.subgraph) && Object.keys(graph.probes ?? {}).length > 0 && !nodes.some((n) => n.selected) &&
+    selectedBoxes.size === 0 && selectedGroups.size === 0;
 
   // A clicked line, and what the mouse is on or else what is selected; see focusOf. A node with no edges brings
   // nothing forward and dims nothing.
@@ -507,14 +510,14 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
           <ParamsOutcome result={params.result} forget={forgetParamsResult} />
           {layoutError && <div className="banner banner-error" id="layout-error">{layoutError}</div>}
           </div>
-          {(onlyBlock || onlyResource || onlyGroup || onlyLoop) && (
+          {(onlyBlock || onlyResource || onlyGroup || onlyLoop || probesShown) && (
             <div className={`details-stack${detailsFolded ? " details-folded" : ""}`}>
               <button id="details-toggle" className="details-toggle" aria-expanded={!detailsFolded}
                       title={detailsFolded ? "Show the details" : "Hide the details: what is selected stays selected"}
                       onClick={() => setDetailsFolded(!detailsFolded)}>
                 <span className="details-toggle-mark" aria-hidden="true">{detailsFolded ? "▸" : "▾"}</span>
                 <span className="details-toggle-label">{detailsFolded ? "Details" : "Hide details"}</span>
-                {detailsFolded && <span className="details-toggle-name">{onlyBlock?.label ?? onlyResource?.id ?? (onlyGroup ?? onlyLoop)?.id}</span>}
+                {detailsFolded && <span className="details-toggle-name">{onlyBlock?.label ?? onlyResource?.id ?? (onlyGroup ?? onlyLoop)?.id ?? "Probes"}</span>}
               </button>
               {!detailsFolded && (
                 <>
@@ -523,6 +526,7 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
                   {onlyBlock && target === "sim" && <SimBinding block={onlyBlock} />}
                   {onlyResource && <ResourceDetails resource={onlyResource} />}
                   {(onlyGroup ?? onlyLoop) && <GroupDetails group={(onlyGroup ?? onlyLoop)!} />}
+                  {probesShown && <SubgraphProbes />}
                 </>
               )}
             </div>

@@ -1110,6 +1110,16 @@ export function renameSubgraphPortEnds(text: string, from: string, to: string): 
   }
   const sim = pairOf(ports, "sim");
   if (sim && isMap(sim.value)) for (const item of sim.value.items) fix(simBind(item), true);
+  // A probe's entries: block.port, or a behavior block's trace (block)
+  const probes = pairOf(p.root, "probes")?.value;
+  if (isMap(probes))
+    for (const probe of probes.items)
+      if (isSeq(probe.value))
+        for (const i of probe.value.items) {
+          if (!isScalar(i) || String(i.value).split(".")[0] !== from) continue;
+          const r = (i as unknown as Located).range;
+          splices.push([r[0], r[1], scalarText(to + String(i.value).slice(from.length), probe.value.flow === true)]);
+        }
   return { text: splices.length ? apply(text, splices) : text };
 }
 
@@ -1119,4 +1129,87 @@ export function subgraphPortSide(text: string, name: string): string | null {
   if ("error" in p) return null;
   const ports = pairOf(p.root, "ports")?.value;
   return Object.keys(PORT_KEY).find((s) => pairOf(pairOf(ports, s)?.value, name)) ?? null;
+}
+
+// ---- A sub-graph's probes (probes: { <name>: [block.port, block] }): sets of taps its author offers ----
+
+export const PROBE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+// The probes as written: name -> its entries
+export function probesOf(text: string): Record<string, string[]> {
+  const p = parse(text);
+  if ("error" in p) return {};
+  const probes = pairOf(p.root, "probes")?.value;
+  const out: Record<string, string[]> = {};
+  if (isMap(probes))
+    for (const probe of probes.items)
+      out[keyOf(probe)] = isSeq(probe.value) ? probe.value.items.filter(isScalar).map((i) => String(i.value)) : [];
+  return out;
+}
+
+// Adds entries to a probe, the probe and probes: too when they are not there; an entry it has stays once
+export function addProbeEntries(text: string, probe: string, entries: string[]): EditResult {
+  if (!PROBE_NAME.test(probe)) return { error: `'${probe}' cannot be a probe's name: letters, digits and _, not starting with a digit` };
+  for (const e of entries) {
+    const p = parse(text);
+    if ("error" in p) return { error: p.error! };
+    const probes = pairOf(p.root, "probes");
+    if (probes && !isEmptyValue(probes.value) && !isMap(probes.value)) return { error: "probes: is not a map: change it in the text" };
+    const item = isMap(probes?.value) ? pairOf(probes.value, probe) : undefined;
+    let r: EditResult;
+    if (!item) {
+      r = placed(text, p.root!, ["probes"], `${probe}: [${scalarText(e, true)}]`);
+    } else if (isSeq(item.value)) {
+      if (item.value.items.some((i) => isScalar(i) && String(i.value) === e)) continue;
+      r = { text: apply(text, [insertInto(text, item.value, { path: [], line: `- ${scalarText(e, item.value.flow === true)}` })]) };
+    } else {
+      return { error: `probe '${probe}' is not a list: change it in the text` };
+    }
+    if ("error" in r) return r;
+    text = r.text;
+  }
+  return { text };
+}
+
+// Takes entries out of the probes; a probe left with none goes, and the probes: with none says {}. A probe named:
+// that probe's only, else every probe's.
+export function dropProbeEntries(text: string, goes: (entry: string) => boolean, only: string | null = null): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const pair = pairOf(p.root, "probes");
+  if (!pair || !isMap(pair.value)) return { text };
+  const splices: Splice[] = [];
+  const whole = new Set<unknown>();
+  for (const probe of pair.value.items) {
+    if (only !== null && keyOf(probe) !== only) continue;
+    if (!isSeq(probe.value)) continue;
+    const drop = (i: unknown) => isScalar(i) && goes(String(i.value));
+    const kept = probe.value.items.filter((i) => !drop(i));
+    if (kept.length === probe.value.items.length) continue;
+    if (kept.length === 0) whole.add(probe);
+    else splices.push(...dropItems(text, probe.value, probe.key, drop));
+  }
+  splices.push(...dropItems(text, pair.value, pair.key, (i) => whole.has(i)));
+  return { text: splices.length ? apply(text, splices) : text };
+}
+
+export function removeProbe(text: string, name: string): EditResult {
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const pair = pairOf(p.root, "probes");
+  if (!pair || !isMap(pair.value) || !pairOf(pair.value, name)) return { error: `there is no probe '${name}'` };
+  return { text: apply(text, dropItems(text, pair.value, pair.key, (i) => keyOf(i as Pair) === name)) };
+}
+
+export function renameProbe(text: string, from: string, to: string): EditResult {
+  if (!PROBE_NAME.test(to)) return { error: `'${to}' cannot be a probe's name: letters, digits and _, not starting with a digit` };
+  const p = parse(text);
+  if ("error" in p) return { error: p.error! };
+  const probes = pairOf(p.root, "probes")?.value;
+  const item = isMap(probes) ? pairOf(probes, from) : undefined;
+  if (!item) return { error: `there is no probe '${from}'` };
+  if (from === to) return { text };
+  if (pairOf(probes, to)) return { error: `there is a probe '${to}' already` };
+  const r = (item.key as unknown as Located).range;
+  return { text: apply(text, [[r[0], r[1], to]]) };
 }

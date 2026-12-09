@@ -373,6 +373,68 @@ function InstanceProbes({ block }: { block: GraphBlock }) {
   );
 }
 
+// A sub-graph's probes on one of its blocks (its author's side): each output, and a behavior block's trace, with the
+// probes that have it (× takes it out) and + probe to add it to one. An installed sub-graph's are shown, not changed.
+function BlockProbes({ block }: { block: GraphBlock }) {
+  const graph = useContext(GraphContext);
+  if (!graph?.subgraph) return null;
+  const probes = Object.entries(graph.probes ?? {});
+  const fixed = graph.readOnly !== undefined && graph.readOnly !== null;
+  const rows = [
+    ...(block.kind === "tree" ? [{ label: "trace", entry: block.id }] : []),
+    ...block.outputs.filter((o) => o.role === "output" && !o.unknown).map((o) => ({ label: `out ${o.name}`, entry: `${block.id}.${o.name}` })),
+  ];
+  if (rows.length === 0) return null;
+  return (
+    <div id="details-block-probes" className="details-live">
+      <div className="details-name">Probes</div>
+      {rows.map(({ label, entry }) => (
+        <div className="stat-row" data-probe-entry={entry} key={entry}>
+          <span className="details-key">{label}</span>{" "}
+          {probes.filter(([, es]) => es.includes(entry)).map(([name]) => (
+            <span className="probe-chip" key={name} data-probe-chip={`${name}/${entry}`}>
+              {name}
+              {!fixed && <button className="probe-chip-x" title={`Take ${entry} out of ${name}`}
+                                 onClick={() => host.postMessage({ type: "probeDrop", probe: name, entry })}>×</button>}
+            </span>
+          ))}
+          {!fixed && <button className="tool details-change" data-probe-add={entry} title="Add it to a probe: a set of taps whoever places this sub-graph turns on by name"
+                             onClick={() => host.postMessage({ type: "probeAdd", entries: [entry] })}>+ probe</button>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// A sub-graph's probes, when nothing is selected: each with what it taps; rename, remove, or take one tap out
+export function SubgraphProbes() {
+  const graph = useContext(GraphContext);
+  const probes = Object.entries(graph?.probes ?? {});
+  if (!graph?.subgraph || probes.length === 0) return null;
+  const fixed = graph.readOnly !== undefined && graph.readOnly !== null;
+  return (
+    <div id="details" className="details">
+      <div className="details-title">Probes <span className="block-type">sets of taps whoever places this sub-graph turns on by name</span></div>
+      {probes.map(([name, entries]) => (
+        <div id={`probe-${name}`} className="details-live" key={name}>
+          <div className="stat-row">
+            <span className="details-name">{name}</span>{" "}
+            {!fixed && <button className="tool details-change" data-probe-rename={name} onClick={() => host.postMessage({ type: "probeRename", probe: name })}>Rename…</button>}
+            {!fixed && <button className="tool details-change" data-probe-remove={name} onClick={() => host.postMessage({ type: "probeDrop", probe: name, entry: null })}>Remove</button>}
+          </div>
+          {entries.map((e) => (
+            <div className="stat-row" key={e}>
+              <span className="details-key">{e.includes(".") ? "out" : "trace"}</span> {e}{" "}
+              {!fixed && <button className="probe-chip-x" title={`Take ${e} out of ${name}`} onClick={() => host.postMessage({ type: "probeDrop", probe: name, entry: e })}>×</button>}
+            </div>
+          ))}
+        </div>
+      ))}
+      {!fixed && <div className="stat-note">Add taps from a block's details (+ probe), or right-click blocks: Make Probe from Selection…</div>}
+    </div>
+  );
+}
+
 export function Details({ block }: { block: GraphBlock }) {
   const list = (label: string, items: string[]) => (items.length > 0 ? <div><span className="details-key">{label}</span> {items.join(", ")}</div> : null);
   return (
@@ -385,6 +447,7 @@ export function Details({ block }: { block: GraphBlock }) {
       {block.kind !== "transport" && <OnErrorChoice block={block} />}
       {block.kind === "subgraph" && <InstanceConfig block={block} />}
       {block.kind === "subgraph" && <InstanceProbes block={block} />}
+      <BlockProbes block={block} />
       {(block.ros?.length ?? 0) > 0 && <RosNames block={block} />}
       {block.actuator && <ActuatorDetails block={block} />}
       {block.kind === "device" && <DeviceDetails block={block} />}

@@ -10,6 +10,7 @@ import { replaceCandidates, scaffoldSpec, wiredPorts } from "../src/block_ports"
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
 import { addSimBlock, replaceRobot, setHardwareMap, setInstance, setResourceKey, setRobot, setSimBinding, setSimKey, setTargets , dropOldSimKeys } from "../src/graph_edits";
 import { addSubgraphPort, dropSubgraphPortEnds, renameSubgraphPortEnds, subgraphPortSide } from "../src/graph_edits";
+import { addProbeEntries, dropProbeEntries, probesOf, removeProbe, renameProbe } from "../src/graph_edits";
 import { readWorldProbe, worldResources } from "../src/sim_world";
 import { bindProblem, hardwareFix, hardwareProblem, missingAdapter, modeNote, unmappedFields } from "../webview/sim_bind";
 import type { SimInfo } from "../src/check";
@@ -1217,6 +1218,17 @@ test("a sub-graph instance's ports are its inner ports in what runs: an edge's r
   across.edges.push({ ...into, id: "b.out -> c.a", from: "b.out", to: "c.a", source: "b", sourcePort: "out", target: "c", targetPort: "a" });
   const remote = addSample(NO_LIVE, sample("two", 2, 0, { ports: [port("c", "a", 1)], remote_in: [{ topic: "/fw/one/b__q/y", received: 1, lost: 4 }] }));
   assert.equal(edgeLive(across, across.edges.at(-1)!, remote)!.lost, 4);
+});
+
+test("in a sub-graph's view, an edge into its output port shows the inner output's rate as it sends", () => {
+  const g: GraphView = structuredClone(LIVE_GRAPH);
+  g.edges.push({ ...g.edges[0], id: "a.out -> port://pose", from: "a.out", to: "port://pose", source: "a", sourcePort: "out", target: "port://pose", targetPort: null });
+  const edge = g.edges.at(-1)!;
+  let live: Live = addSample(NO_LIVE, sample("one", 1, 1000, { outputs: [{ block: "a", port: "out", sent: 10, age: noLatency }] }));
+  assert.deepEqual(edgeLive(g, edge, live), { rate: null, dropped: 0, discarded: 0, lost: 0 });
+  live = addSample(live, sample("one", 1, 3000, { outputs: [{ block: "a", port: "out", sent: 50, age: noLatency }] }));
+  assert.equal(edgeLive(g, edge, live)!.rate, 20);
+  assert.equal(edgeLive(g, edge, addSample(NO_LIVE, sample("one", 1, 0, {}))), null, "not sent yet");
 });
 
 test("an instance's ports through the instances it places, down to the blocks that run", () => {
@@ -3103,6 +3115,29 @@ test("a sub-graph's ports: exposed, fed to one more block, renamed with their bl
                "ports:\n  inputs:\n    cmd: { to: motor.cmd }\n  sim:\n    wheel: { bind: motor.wheel }\n    arm:\n      bind: other.arm\n");
   assert.equal(ok(dropSubgraphPortEnds(sim, (_s, _n, e) => e.startsWith("drv."))), "ports:\n  inputs: {}\n  sim:\n    arm:\n      bind: other.arm\n");
   assert.equal(ok(dropSubgraphPortEnds(sim, (_s, _n, e) => e.startsWith("drv.") || e.startsWith("other."))), "ports:\n  inputs: {}\n  sim: {}\n");
+});
+
+test("a sub-graph's probes: added from its view, kept through the file, renamed and taken out with their blocks", () => {
+  const ok = (r: EditResult) => { assert.ok(!("error" in r), JSON.stringify(r)); return (r as { text: string }).text; };
+  const file = "version: 1\nblocks:\n  a: { algorithm: inc }\n  t: { tree: trees/t.tree.yaml }\nedges: []\n";
+  // Added in the view: probes: and the probe come with the first; one it has stays once
+  let v = ok(addProbeEntries(subgraphToGraph(file), "chain", ["a.y", "t"]));
+  v = ok(addProbeEntries(v, "chain", ["a.y", "a.z"]));
+  v = ok(addProbeEntries(v, "last", ["t"]));
+  assert.deepEqual(probesOf(v), { chain: ["a.y", "t", "a.z"], last: ["t"] });
+  const back = graphToSubgraph(v) as string;
+  assert.match(back, /probes:\n  chain: \[a\.y, t, a\.z\]\n  last: \[t\]\n$/);
+  assert.ok("error" in addProbeEntries(v, "a/b", ["a.y"]));
+  // Renamed with their block (in the view, as the editor does), taken out with it; a probe left with none goes
+  v = ok(renameSubgraphPortEnds(ok(rename(v, "t", "tracking")), "t", "tracking"));
+  assert.deepEqual(probesOf(v), { chain: ["a.y", "tracking", "a.z"], last: ["tracking"] });
+  const dropped = ok(dropProbeEntries(v, (e) => e.split(".")[0] === "tracking"));
+  assert.deepEqual(probesOf(dropped), { chain: ["a.y", "a.z"] });
+  assert.deepEqual(probesOf(ok(dropProbeEntries(v, (e) => e === "a.y", "last"))), probesOf(v), "only the probe named");
+  // A probe renamed, or removed; every probe gone says {}
+  assert.deepEqual(Object.keys(probesOf(ok(renameProbe(v, "chain", "all")))), ["all", "last"]);
+  assert.ok("error" in renameProbe(v, "chain", "last"));
+  assert.match(ok(removeProbe(ok(removeProbe(v, "chain")), "last")), /probes: \{\}\n$/);
 });
 
 test("listInstalledTrees offers installed packages' trees by pkg://, the first prefix winning, not the project's own", () => {

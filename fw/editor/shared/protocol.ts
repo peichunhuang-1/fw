@@ -267,6 +267,8 @@ export interface GraphView {
   world: GraphWorld;  // its robot, for both targets; none: not chosen yet
   // A sub-graph file (UX plan §2.4): it drives no robot of its own, so no robot node; the graph that places it does
   subgraph?: boolean;
+  // A sub-graph's probes as its file writes them (a sub-graph's view only): name -> block.port or block (a trace)
+  probes?: Record<string, string[]>;
   // Why this file is shown only (an installed package's sub-graph, plan 2026-12-07 §1.3 B); absent: it can be edited
   readOnly?: string;
 }
@@ -391,6 +393,11 @@ export type FromWebview =
   | { type: "tap"; pid: number; kind: TapKind; target: string; which: TapSwitch; record: boolean; publish: boolean }
   // A switch of a tap in the file's taps: (ref as the file writes it: imu.imu, grid, mission)
   | { type: "setFileTap"; kind: Exclude<FileTapKind, "key">; ref: string; which: TapSwitch; on: boolean }
+  // A sub-graph's probes: entries added to one (asked which, or a new one); an entry or a whole probe (entry null)
+  // taken out; a probe renamed (the name asked for)
+  | { type: "probeAdd"; entries: string[] }
+  | { type: "probeDrop"; probe: string; entry: string | null }
+  | { type: "probeRename"; probe: string }
   // restart asks how long to wait first; backoff: what the file has now, to start from
   | { type: "setOnError"; node: string; value: "report" | "restart" | "stop_box"; backoff: string | null }
   // A ROS boundary block's names (the details' ROS names): the one named, or with none what is not written yet
