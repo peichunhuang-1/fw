@@ -5,7 +5,7 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
-import { forTarget, readCheckOutput, runCheck } from "../src/check";
+import { forTarget, readCheckOutput, runCheck, runningPorts } from "../src/check";
 import { replaceCandidates, scaffoldSpec, wiredPorts } from "../src/block_ports";
 import { addBlock, addBox, addEdge, addResource, boxNames, emptyGraphText, freshName, minimalChange, moveToBox, remove, rename, renameBox, replaceBlock, rosBoundOf, setOnError, setRosKey, setTap, tapsOf } from "../src/graph_edits";
 import { addSimBlock, replaceRobot, setHardwareMap, setInstance, setResourceKey, setRobot, setSimBinding, setSimKey, setTargets , dropOldSimKeys } from "../src/graph_edits";
@@ -1004,9 +1004,9 @@ test("auto layout: the robot's node with the rest, and room between the blocks o
 });
 
 test("reading fw check's output", () => {
-  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null, trees: [], sim: null, robots: [], hardware: [], subgraphs: [], subFiles: [], targetsChecked: [], graphRead: true });
+  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null, trees: [], sim: null, robots: [], hardware: [], subgraphs: [], subFiles: [], instancePorts: [], targetsChecked: [], graphRead: true });
   const budget = { cores: 4, cores_declared: true, total: 2, boxes: [{ name: "p", workers: 2, threads: 2 }] };
-  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget, trees: [], sim: null, robots: [], hardware: [], subgraphs: [], subFiles: [], targetsChecked: [], graphRead: true });
+  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget, trees: [], sim: null, robots: [], hardware: [], subgraphs: [], subFiles: [], instancePorts: [], targetsChecked: [], graphRead: true });
   // The graph file did not read (an error in it): no sha256, and what fw says of the world is not the graph's
   assert.equal((readCheckOutput('{"fw_check":1,"sha256":"","diagnostics":[],"sim":null}') as { graphRead: boolean }).graphRead, false);
   const subFiles = [{ file: "/p/graphs/subgraphs/c.subgraph.yaml", sha256: "abc" }];
@@ -1189,6 +1189,45 @@ test("the details: numbers of that block only", () => {
   assert.equal(blockLive(live, "a", "two"), null);
   const paired = blockLive(addSample(NO_LIVE, sample("one", 1, 1000, { ports: [{ ...port("a", "left", 9), sync_unmatched: 4 }] })), "a", "one")!;
   assert.equal(paired.inputs[0].note, "unpaired 4");
+});
+
+test("a sub-graph instance's ports are its inner ports in what runs: an edge's rate, its health, its details and taps", () => {
+  // b placed as an instance: its input a feeds b__p.x and b__q.x, its output out is b__q.y
+  const g: GraphView = structuredClone(LIVE_GRAPH);
+  const ports = { inputs: { a: ["b__p.x", "b__q.x"] }, outputs: { out: "b__q.y" } };
+  g.blocks.find((b) => b.id === "b")!.subgraph = { package: null, description: "", blocks: 2, problem: null, ports };
+  const into = g.edges.find((e) => e.from === "a.out" && e.to === "b.a")!;
+  let live: Live = addSample(NO_LIVE, sample("one", 1, 1000, { ports: [port("b__p", "x", 10), port("b__q", "x", 10, 1), port("b", "a", 99)] }));
+  live = addSample(live, sample("one", 1, 2000, {
+    ports: [port("b__p", "x", 14), port("b__q", "x", 14, 3), port("b", "a", 999)],
+    outputs: [{ block: "b__q", port: "y", sent: 7, age: noLatency }],
+    health: [{ block: "b__p", health: "ok", message: "", sources: [], restarts: 0 }, { block: "b__q", health: "degraded", message: "late", sources: [], restarts: 1 }],
+  }));
+  const e = edgeLive(g, into, live)!;
+  assert.deepEqual([e.rate, e.dropped], [8, 3], "both inner ports it feeds, not a block named like the instance");
+  assert.deepEqual(healthOf(live, "b", true), { health: "degraded", message: "late" });
+  assert.equal(healthOf(live, "b")!, null, "a block's own name only, unless it is an instance");
+  const d = blockLive(live, "b", "one", ports)!;
+  assert.deepEqual(d.inputs, [{ port: "a", rate: 8, count: 28, note: "dropped 3" }]);
+  assert.deepEqual(d.outputs, [{ port: "out", rate: null, count: 7, note: "", tap: "b__q.y" }], "a tap asks for the inner output");
+  assert.deepEqual([d.health?.health, d.health?.message, d.health?.restarts], ["degraded", "q: late", 1]);
+  // Out of an instance into another box: the subscription is the inner output's
+  const across = structuredClone(g);
+  across.blocks.find((b) => b.id === "c")!.box = "two";
+  across.edges.push({ ...into, id: "b.out -> c.a", from: "b.out", to: "c.a", source: "b", sourcePort: "out", target: "c", targetPort: "a" });
+  const remote = addSample(NO_LIVE, sample("two", 2, 0, { ports: [port("c", "a", 1)], remote_in: [{ topic: "/fw/one/b__q/y", received: 1, lost: 4 }] }));
+  assert.equal(edgeLive(across, across.edges.at(-1)!, remote)!.lost, 4);
+});
+
+test("an instance's ports through the instances it places, down to the blocks that run", () => {
+  const instances = [
+    { name: "slam", inputs: { img: ["slam__front.img", "slam__track.img"] }, outputs: { pose: "slam__track.pose" } },
+    { name: "slam__track", inputs: { img: ["slam__track__orb.img"] }, outputs: { pose: "slam__track__ba.pose" } },
+  ];
+  assert.deepEqual(runningPorts(instances, "slam"), { inputs: { img: ["slam__front.img", "slam__track__orb.img"] }, outputs: { pose: "slam__track__ba.pose" } });
+  assert.equal(runningPorts(instances, "nope"), null);
+  const read = readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], subgraphs: [{ name: "slam", inputs: { img: ["slam__a.img"] }, outputs: { pose: "slam__a.pose" }, config: null }] }));
+  assert.deepEqual((read as { instancePorts: unknown }).instancePorts, [{ name: "slam", inputs: { img: ["slam__a.img"] }, outputs: { pose: "slam__a.pose" } }]);
 });
 
 test("a tap shows what was asked for until the statistics say so", () => {

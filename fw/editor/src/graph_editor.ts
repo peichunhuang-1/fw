@@ -8,8 +8,8 @@ import { AgentClient } from "./agent_client";
 import { CanvasSession } from "./canvas_session";
 import type { BoxInfo } from "./agent_client";
 import type { CrashRecord } from "../shared/protocol";
-import { forTarget, runCheck, runGraphCheckFiles, runTreeCheck } from "./check";
-import type { CheckDiagnostic, HardwareInfo, InstanceConfig, RobotInfo, SimInfo, SubFile } from "./check";
+import { forTarget, runCheck, runGraphCheckFiles, runningPorts, runTreeCheck } from "./check";
+import type { CheckDiagnostic, HardwareInfo, InstanceConfig, InstancePorts, RobotInfo, SimInfo, SubFile } from "./check";
 import { overridesTemplate } from "./config_overrides";
 import type { TreeInfo } from "../shared/tree_info";
 import { replaceCandidates, scaffoldSpec } from "./block_ports";
@@ -130,7 +130,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private simInfo: SimInfo | null = null;    // and the world its robot.yaml offers (plan isaac-sim D9)
   private robotInfos: RobotInfo[] = [];      // the graph's robots and their hardware, as fw check read them (plan isaac-sim D10)
   private instanceConfigs: InstanceConfig[] = [];  // the instances' config pins, as fw check read them (plan 2026-12-07 §1.3 B)
-  private subFiles: SubFile[] = [];  // the sub-graph files the box's sha256 takes, as fw check last read them
+  private subFiles: SubFile[] = [];
+  private instancePorts: InstancePorts[] = [];  // the instances' ports in flattened names, as fw check last read them  // the sub-graph files the box's sha256 takes, as fw check last read them
   private hardwareInfos: HardwareInfo[] = [];  // how the robot fills each FW_HARDWARE input, as fw check read it (plan sim-usability A2)
   private target: Target = "real";           // what the canvas shows and Run runs
   private worldLive: WorldLiveMessage = { type: "worldLive", live: null, failure: null, looking: false };  // the running world, under sim
@@ -748,6 +749,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
         if (b.subgraph && c)
           b.subgraph.config = { overrides: c.overrides, files: c.files.map((f) => ({ key: f.key, uri: f.uri, defaultPath: f.default_path,
                                                                                      readOnly: f.read_only, overridden: f.overridden_keys })) };
+        const ports = b.subgraph ? runningPorts(this.instancePorts, b.id) : null;
+        if (b.subgraph && ports) b.subgraph.ports = ports;
       }
       this.markUnmounted(parsed.graph);
       parsed.graph.world.rootHost = this.rootHost;
@@ -2188,14 +2191,16 @@ export class GraphSession extends CanvasSession<ToWebview> {
     // canvas keeps what the last check that read it said (the robot node stays as it was while the error is fixed)
     if (!outcome.graphRead)
       Object.assign(outcome, { sim: this.simInfo, robots: this.robotInfos, hardware: this.hardwareInfos, subgraphs: this.instanceConfigs,
-                               subFiles: this.subFiles });
+                               subFiles: this.subFiles, instancePorts: this.instancePorts });
     const subFilesChanged = JSON.stringify(outcome.subFiles) !== JSON.stringify(this.subFiles);
     this.subFiles = outcome.subFiles;
     if (subFilesChanged) this.publishRun();  // what runs may be this text now, or no longer
     const portsChanged = JSON.stringify(outcome.trees) !== JSON.stringify(this.treeInfos) ||
       JSON.stringify(outcome.sim) !== JSON.stringify(this.simInfo) || JSON.stringify(outcome.robots) !== JSON.stringify(this.robotInfos) ||
       JSON.stringify(outcome.hardware) !== JSON.stringify(this.hardwareInfos) ||
-      JSON.stringify(outcome.subgraphs) !== JSON.stringify(this.instanceConfigs);
+      JSON.stringify(outcome.subgraphs) !== JSON.stringify(this.instanceConfigs) ||
+      JSON.stringify(outcome.instancePorts) !== JSON.stringify(this.instancePorts);
+    this.instancePorts = outcome.instancePorts;
     this.treeInfos = outcome.trees;
     this.simInfo = outcome.sim;
     this.robotInfos = outcome.robots;

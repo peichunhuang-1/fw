@@ -69,7 +69,7 @@ function FileTapSwitches({ kind, refName, box }: { kind: Exclude<FileTapKind, "k
 function BlockFileTaps({ block }: { block: GraphBlock }) {
   const all = useContext(LiveContext);
   const { taps } = useContext(FileTapContext);
-  if (blockLive(all, block.id, block.box)) return null;
+  if (blockLive(all, block.id, block.box, block.subgraph?.ports)) return null;
   const declared = block.outputs.filter((o) => !o.unknown && o.role === "output").map((o) => o.name);
   const written = taps.filter((t) => t.kind === "output" && t.ref.startsWith(`${block.id}.`)).map((t) => t.ref.slice(block.id.length + 1));
   const outputs = [...declared, ...written.filter((p) => !declared.includes(p))];
@@ -119,8 +119,10 @@ function TapSwitches({ pid, kind, target }: { pid: number; kind: TapKind; target
 
 function BlockNumbers({ block }: { block: GraphBlock }) {
   const all = useContext(LiveContext);
-  const live = blockLive(all, block.id, block.box);
+  const live = blockLive(all, block.id, block.box, block.subgraph?.ports);
   if (!live) return null;
+  // What runs names an output by: a sub-graph instance's is the inner block.port it stands for
+  const tapTarget = (port: string) => row(port)?.tap ?? block.subgraph?.ports?.outputs[port] ?? `${block.id}.${port}`;
   const tree = all.get(block.box)?.now.stats.trees?.some((t) => t.block === block.id) ?? false;  // a behavior block
   const tappable = live.state === "active" || live.state === "inactive";
   const declared = block.outputs.filter((o) => !o.unknown && o.role === "output").map((o) => o.name);
@@ -151,7 +153,7 @@ function BlockNumbers({ block }: { block: GraphBlock }) {
           <div className="stat-row" data-stat={`out.${port}`} key={port}>
             <span className="details-key">out</span> {port} {o && <span className="stat">{formatRate(o.rate)} · {o.count}</span>}
             {o?.note && <div className="stat-note">{o.note}</div>}
-            {tappable && <TapSwitches pid={live.pid} kind="output" target={`${block.id}.${port}`} />}
+            {tappable && <TapSwitches pid={live.pid} kind="output" target={tapTarget(port)} />}
           </div>
         );
       })}

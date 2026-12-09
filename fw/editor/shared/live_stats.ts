@@ -1,6 +1,6 @@
 // What the canvas shows of a running graph (§4.9). The agent forwards each box's statistics as they are; the numbers on
 // the page come from here, separate from the page so that a test can run it without one.
-import type { GraphEdge, GraphView } from "./protocol";
+import type { GraphBlock, GraphEdge, GraphView } from "./protocol";
 import type { TreeStatsJson } from "./tree_live";
 
 interface Latency { count: number; mean_ns: number; p95_ns: number; max_ns: number }
@@ -66,6 +66,17 @@ export interface EdgeLive {
 
 export const dropsOf = (e: EdgeLive) => e.dropped + e.discarded + e.lost;
 
+// What runs names a port by: a sub-graph instance's port is the inner block.port it stands for (an input may feed
+// several), as fw check last gave them; any other block's is its own
+type PortsOfInstance = NonNullable<NonNullable<GraphBlock["subgraph"]>["ports"]>;
+const atDot = (ref: string) => { const dot = ref.indexOf("."); return { block: ref.slice(0, dot), port: ref.slice(dot + 1) }; };
+export function runningEnds(graph: GraphView, node: string, port: string, side: "in" | "out"): { block: string; port: string }[] {
+  const ports = graph.blocks.find((b) => b.id === node)?.subgraph?.ports;
+  if (!ports) return [{ block: node, port }];
+  const refs = side === "in" ? ports.inputs[port] ?? [] : ports.outputs[port] !== undefined ? [ports.outputs[port]] : [];
+  return refs.filter((r) => r.includes(".")).map(atDot);
+}
+
 function boxOf(graph: GraphView, node: string): string | null {
   return graph.blocks.find((b) => b.id === node)?.box ?? graph.resources.find((r) => r.id === node)?.box ?? null;
 }
@@ -88,9 +99,10 @@ export function edgeLive(graph: GraphView, edge: GraphEdge, live: Live): EdgeLiv
   const sample = targetBox === null ? undefined : live.get(targetBox);
   if (!sample) return null;
   const end = isUri ? splitUri(edge.target) : null;
+  const into = !isUri && edge.targetPort !== null ? runningEnds(graph, edge.target, edge.targetPort, "in") : [];
   const matches = (p: { block: string; port: string }) => (end
     ? isInstance(p.block, end.uri, targetBox) && (end.port === null || p.port === end.port)
-    : p.block === edge.target && p.port === edge.targetPort);
+    : into.some((e) => p.block === e.block && p.port === e.port));
   const ports = sample.now.stats.ports.filter(matches);
   if (ports.length === 0) return null;
   const sum = (stats: BoxStatsJson) => {
@@ -98,7 +110,8 @@ export function edgeLive(graph: GraphView, edge: GraphEdge, live: Live): EdgeLiv
     return found.length === 0 ? undefined : found.reduce((n, p) => n + p.received, 0);
   };
   const sourceBox = boxOf(graph, edge.source);
-  const topic = sourceBox !== null && sourceBox !== targetBox ? `/fw/${sourceBox}/${edge.source}/${edge.sourcePort}` : null;
+  const from = edge.sourcePort === null ? undefined : runningEnds(graph, edge.source, edge.sourcePort, "out")[0];
+  const topic = sourceBox !== null && sourceBox !== targetBox && from ? `/fw/${sourceBox}/${from.block}/${from.port}` : null;
   return {
     rate: perSecond(sample, sum),
     dropped: ports.reduce((n, p) => n + p.dropped, 0),
@@ -130,21 +143,23 @@ export interface NodeHealth { health: string; message: string }
 
 const RANK: Record<string, number> = { ok: 0, degraded: 1, error: 2 };
 
-// A URI has an instance in each box that uses it: the worst of them
-export function healthOf(live: Live, node: string): NodeHealth | null {
+// A URI has an instance in each box that uses it: the worst of them. A sub-graph instance (instance): the worst of its
+// blocks, <instance>__<block> in what runs
+export function healthOf(live: Live, node: string, instance = false): NodeHealth | null {
   let worst: NodeHealth | null = null;
   const isUri = node.includes("://");
   const uri = isUri ? splitUri(node).uri : node;
   for (const [box, s] of live) {
     for (const h of s.now.stats.health) {
-      if (!(isUri ? isInstance(h.block, uri, box) : h.block === node)) continue;
+      if (!(isUri ? isInstance(h.block, uri, box) : h.block === node || (instance && h.block.startsWith(`${node}__`)))) continue;
       if (!worst || (RANK[h.health] ?? 3) > (RANK[worst.health] ?? 3)) worst = { health: h.health, message: h.message };
     }
   }
   return worst;
 }
 
-export interface PortRow { port: string; rate: number | null; count: number; note: string }
+// tap: what a tap of an output is asked for by (block.port in what runs)
+export interface PortRow { port: string; rate: number | null; count: number; note: string; tap?: string }
 export interface HandlerRow { name: string; calls: number; rate: number | null; meanNs: number; maxNs: number; exceptions: number }
 export interface CallRow { port: string; sent: number; ok: number; failed: number; timeouts: number; unavailable: number }
 export interface BlockLive {
@@ -160,9 +175,10 @@ export interface BlockHealthText { health: string; message: string; sources: str
 
 const notes = (items: [string, number][]) => items.filter(([, n]) => n > 0).map(([what, n]) => `${what} ${n}`).join(", ");
 
-export function blockLive(live: Live, block: string, box: string): BlockLive | null {
+export function blockLive(live: Live, block: string, box: string, ports?: PortsOfInstance): BlockLive | null {
   const s = live.get(box);
   if (!s) return null;
+  if (ports) return instanceLive(s, block, ports);
   const { stats } = s.now;
   const health = stats.health.find((h) => h.block === block);
   return {
@@ -198,6 +214,54 @@ export function blockLive(live: Live, block: string, box: string): BlockLive | n
       exceptions: h.exceptions,
     })),
     calls: stats.calls.filter((c) => c.block === block).map((c) => ({ port: c.port, sent: c.sent, ok: c.ok, failed: c.failed, timeouts: c.timeouts, unavailable: c.unavailable })),
+  };
+}
+
+// A sub-graph instance's numbers by its own ports: an input's are those of the inner ports it feeds, an output's the inner
+// one's; its health the worst of its blocks (<instance>__<block>). Its handlers and calls are its blocks'.
+function instanceLive(s: { now: LiveSample; before: LiveSample | null }, block: string, ports: PortsOfInstance): BlockLive {
+  const { stats } = s.now;
+  const inner = stats.health.filter((h) => h.block.startsWith(`${block}__`));
+  const worst = inner.reduce<(typeof inner)[number] | null>((w, h) => (!w || (RANK[h.health] ?? 3) > (RANK[w.health] ?? 3) ? h : w), null);
+  const sum = (found: number[]) => (found.length === 0 ? undefined : found.reduce((n, x) => n + x, 0));
+  return {
+    state: s.now.state,
+    pid: s.now.pid,
+    health: worst ? {
+      health: worst.health,
+      message: worst.message ? `${worst.block.slice(block.length + 2)}: ${worst.message}` : "",
+      sources: worst.sources.filter((x) => x.health !== "ok").map((x) => `${x.source}: ${x.health}${x.message ? `, ${x.message}` : ""}`),
+      restarts: inner.reduce((n, h) => n + h.restarts, 0),
+    } : null,
+    inputs: Object.entries(ports.inputs).flatMap(([port, refs]) => {
+      const ends = refs.filter((r) => r.includes(".")).map(atDot);
+      const at = (x: BoxStatsJson) => x.ports.filter((p) => ends.some((e) => e.block === p.block && e.port === p.port));
+      const found = at(stats);
+      if (found.length === 0) return [];
+      const total = (k: "dropped" | "coalesced" | "discarded" | "sync_unmatched") => found.reduce((n, p) => n + p[k], 0);
+      return [{
+        port,
+        rate: perSecond(s, (x) => sum(at(x).map((p) => p.received))),
+        count: found.reduce((n, p) => n + p.received, 0),
+        note: notes([["dropped", total("dropped")], ["coalesced", total("coalesced")], ["discarded", total("discarded")], ["unpaired", total("sync_unmatched")]]),
+      }];
+    }),
+    outputs: Object.entries(ports.outputs).flatMap(([port, ref]) => {
+      if (!ref.includes(".")) return [];
+      const end = atDot(ref);
+      const o = stats.outputs.find((y) => y.block === end.block && y.port === end.port);
+      if (!o) return [];
+      const remote = stats.remote_out.find((r) => r.block === end.block && r.port === end.port);
+      return [{
+        port,
+        rate: perSecond(s, (x) => x.outputs.find((y) => y.block === end.block && y.port === end.port)?.sent),
+        count: o.sent,
+        note: [o.age.count > 0 ? `age p95 ${formatNs(o.age.p95_ns)}` : "", notes([["failed to send", remote?.failed ?? 0]])].filter(Boolean).join(", "),
+        tap: ref,
+      }];
+    }),
+    handlers: [],
+    calls: [],
   };
 }
 

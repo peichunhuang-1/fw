@@ -84,7 +84,9 @@ export interface GraphBlock {
   box: string;
   kind: string;  // algorithm, driver, device, ros, transport, tree, subgraph
   // A placed sub-graph (kind subgraph): where it comes from and what it holds (UX plan §2.4)
-  subgraph?: { package: string | null; description: string; blocks: number; problem: string | null; config?: InstanceConfigView };
+  // ports: its ports as what runs names them (the flattened inner block.port), as fw check last read them
+  subgraph?: { package: string | null; description: string; blocks: number; problem: string | null; config?: InstanceConfigView;
+               ports?: { inputs: Record<string, string[]>; outputs: Record<string, string> } };
   type: string;  // the name after the kind, e.g. fw/Gate; a tree's file, relative to graphs/
   source?: { file: string; line: number; package?: string } | null;
   missing: boolean;  // the manifest was read and does not have this block

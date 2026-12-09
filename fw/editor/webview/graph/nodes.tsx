@@ -20,8 +20,8 @@ function Badge({ marks }: { marks: Marks | undefined }) {
 }
 
 // Shown only while its box runs
-function HealthDot({ node }: { node: string }) {
-  const h = healthOf(useContext(LiveContext), node);
+function HealthDot({ node, instance = false }: { node: string; instance?: boolean }) {
+  const h = healthOf(useContext(LiveContext), node, instance);
   if (!h) return null;
   return <div className={`health health-${h.health}`} data-health={h.health} title={h.message ? `${h.health}: ${h.message}` : h.health} />;
 }
@@ -210,7 +210,7 @@ export function Block({ id, selected, data: { block } }: NodeProps<BlockNode>) {
       onDoubleClick={() => host.postMessage({ type: "openNode", node: block.id })}
     >
       <Badge marks={marks} />
-      <HealthDot node={block.id} />
+      <HealthDot node={block.id} instance={block.kind === "subgraph"} />
       <div className="block-head">
         <div className="block-title">
           {tree && <TreeIcon />}
