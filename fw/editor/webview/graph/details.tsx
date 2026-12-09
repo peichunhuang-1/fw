@@ -354,6 +354,25 @@ function InstanceConfig({ block }: { block: GraphBlock }) {
   );
 }
 
+// A sub-graph instance's probes: the sets of taps its author offers, each turned on in this graph's taps: by name. They
+// are the file's, so they show whether the box runs or not: every run starts with them.
+function InstanceProbes({ block }: { block: GraphBlock }) {
+  const probes = Object.entries(block.subgraph?.probes ?? {});
+  if (probes.length === 0) return null;
+  return (
+    <div id="details-probes" className="details-live">
+      <div className="details-name">Probes</div>
+      <div className="block-type">The sub-graph's sets of taps, written in taps: here: every run starts with them</div>
+      {probes.map(([name, taps]) => (
+        <div className="stat-row" data-probe={name} key={name} title={taps.map((t) => t.slice(block.id.length + 2)).join("\n")}>
+          <span className="details-key">{name}</span> <span className="block-type">{taps.length} tap{taps.length === 1 ? "" : "s"}</span>{" "}
+          <FileTapSwitches kind="probe" refName={`${block.id}/${name}`} box={block.box} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function Details({ block }: { block: GraphBlock }) {
   const list = (label: string, items: string[]) => (items.length > 0 ? <div><span className="details-key">{label}</span> {items.join(", ")}</div> : null);
   return (
@@ -365,6 +384,7 @@ export function Details({ block }: { block: GraphBlock }) {
       </div>
       {block.kind !== "transport" && <OnErrorChoice block={block} />}
       {block.kind === "subgraph" && <InstanceConfig block={block} />}
+      {block.kind === "subgraph" && <InstanceProbes block={block} />}
       {(block.ros?.length ?? 0) > 0 && <RosNames block={block} />}
       {block.actuator && <ActuatorDetails block={block} />}
       {block.kind === "device" && <DeviceDetails block={block} />}

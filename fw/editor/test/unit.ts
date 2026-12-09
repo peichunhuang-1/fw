@@ -33,7 +33,7 @@ import type { BoxInfo } from "../src/agent_client";
 import type { CrashRecord, GraphView, SimPort } from "../shared/protocol";
 import { edgesInFocus, focusOf } from "../webview/edge_focus";
 import type { EdgeFocus } from "../webview/edge_focus";
-import { addSample, blockLive, dropsOf, edgeLive, edgeText, healthOf, NO_LIVE, removeBox, settleAsked, tapOf } from "../shared/live_stats";
+import { addSample, blockLive, dropsOf, edgeLive, edgeText, healthOf, instanceSample, NO_LIVE, removeBox, settleAsked, tapOf } from "../shared/live_stats";
 import type { BoxStatsJson, Live, LiveSample } from "../shared/live_stats";
 import { baseImage, createProject, dockerNewArgs, packageNameProblem } from "../src/project_create";
 import { graphSha, isFwLaunch, runView } from "../src/run_state";
@@ -1221,13 +1221,13 @@ test("a sub-graph instance's ports are its inner ports in what runs: an edge's r
 
 test("an instance's ports through the instances it places, down to the blocks that run", () => {
   const instances = [
-    { name: "slam", inputs: { img: ["slam__front.img", "slam__track.img"] }, outputs: { pose: "slam__track.pose" } },
-    { name: "slam__track", inputs: { img: ["slam__track__orb.img"] }, outputs: { pose: "slam__track__ba.pose" } },
+    { name: "slam", inputs: { img: ["slam__front.img", "slam__track.img"] }, outputs: { pose: "slam__track.pose" }, probes: {} },
+    { name: "slam__track", inputs: { img: ["slam__track__orb.img"] }, outputs: { pose: "slam__track__ba.pose" }, probes: {} },
   ];
   assert.deepEqual(runningPorts(instances, "slam"), { inputs: { img: ["slam__front.img", "slam__track__orb.img"] }, outputs: { pose: "slam__track__ba.pose" } });
   assert.equal(runningPorts(instances, "nope"), null);
-  const read = readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], subgraphs: [{ name: "slam", inputs: { img: ["slam__a.img"] }, outputs: { pose: "slam__a.pose" }, config: null }] }));
-  assert.deepEqual((read as { instancePorts: unknown }).instancePorts, [{ name: "slam", inputs: { img: ["slam__a.img"] }, outputs: { pose: "slam__a.pose" } }]);
+  const read = readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], subgraphs: [{ name: "slam", inputs: { img: ["slam__a.img"] }, outputs: { pose: "slam__a.pose" }, probes: { t: ["slam__a.pose"] }, config: null }] }));
+  assert.deepEqual((read as { instancePorts: unknown }).instancePorts, [{ name: "slam", inputs: { img: ["slam__a.img"] }, outputs: { pose: "slam__a.pose" }, probes: { t: ["slam__a.pose"] } }]);
 });
 
 test("a tap shows what was asked for until the statistics say so", () => {
@@ -1924,6 +1924,42 @@ test("a tap's switches are written in taps:, and recording sets the box's tap_re
   text = ok(setTap("version: 1\nboxes:\n  main: { tap_record: false, blocks: { imu: { driver: x } } }\ntaps: [{ output: imu.a, publish: true }]\n", "output", "imu.b", "record", true));
   assert.equal(text, "version: 1\nboxes:\n  main: { tap_record: true, blocks: { imu: { driver: x } } }\ntaps: [{ output: imu.a, publish: true }, { output: imu.b, record: true }]\n");
   assert.ok("error" in setTap(HEAD, "output", "nothing.x", "record", true));
+});
+
+test("a tap inside a sub-graph instance (<instance>/<block>...): written on the instance's box, renamed and removed with it", () => {
+  const ok = (r: EditResult) => { assert.ok(!("error" in r), JSON.stringify(r)); return (r as { text: string }).text; };
+  const HEAD = "version: 1\nboxes:\n  vision:\n    blocks:\n      slam: { subgraph: pkg://orb/slam.subgraph.yaml }\nedges: []\n";
+  let text = ok(setTap(HEAD, "output", "slam/tracking.pose", "record", true));
+  assert.equal(text, HEAD.replace("edges: []\n", "    tap_record: true\nedges: []\n") + "taps:\n  - { output: slam/tracking.pose, record: true }\n");
+  text = ok(setTap(text, "trace", "slam/tracking", "record", true));
+  assert.deepEqual(tapsOf(text).taps.map((t) => [t.kind, t.ref]), [["output", "slam/tracking.pose"], ["trace", "slam/tracking"]]);
+  const renamed = ok(rename(text, "slam", "vo"));
+  assert.match(renamed, /- \{ output: vo\/tracking\.pose, record: true \}\n  - \{ trace: vo\/tracking, record: true \}\n$/);
+  assert.match(ok(remove(text, { nodes: ["slam"], edges: [] })), /taps: \[\]\n$/);
+  // A probe: the instance's set of taps by name, written as one item
+  text = ok(setTap(HEAD, "probe", "slam/tracking", "record", true));
+  assert.match(text, /taps:\n  - \{ probe: slam\/tracking, record: true \}\n$/);
+  assert.deepEqual(tapsOf(text).taps, [{ kind: "probe", ref: "slam/tracking", record: true, publish: false, period: null }]);
+  assert.match(ok(rename(text, "slam", "vo")), /- \{ probe: vo\/tracking, record: true \}\n$/);
+  assert.match(ok(remove(text, { nodes: ["slam"], edges: [] })), /taps: \[\]\n$/);
+});
+
+test("what runs as a sub-graph instance's own view shows it: its blocks by their names in the sub-graph", () => {
+  const h = (block: string) => ({ block, health: "ok", message: "", sources: [], restarts: 0 });
+  const s = sample("vision", 7, 1000, {
+    ports: [port("slam__tracking", "frame", 3), port("rig", "left_info", 1), port("slam__other", "x", 1)],
+    outputs: [{ block: "slam__tracking", port: "pose", sent: 2, age: noLatency }],
+    health: [h("slam__tracking"), h("rig"), h("slamx__a")],
+    taps: [{ block: "slam__tracking", port: "pose", record: true, publish: false }],
+    resources: [{ name: "slam__atlas", reads: 1, writes: 2, version: 3, wait: noLatency, hold: noLatency }, { name: "grid", reads: 0, writes: 0, version: 0, wait: noLatency, hold: noLatency }],
+  });
+  const v = instanceSample(s, "slam", "subgraph");
+  assert.deepEqual([v.box, v.pid], ["subgraph", 7]);
+  assert.deepEqual(v.stats.ports.map((p) => `${p.block}.${p.port}`), ["tracking.frame", "other.x"]);
+  assert.deepEqual(v.stats.health.map((x) => x.block), ["tracking"], "not another box's block, nor a name that only begins alike");
+  assert.deepEqual(v.stats.taps.map((t) => t.block), ["tracking"]);
+  assert.deepEqual(v.stats.resources.map((r) => r.name), ["atlas"]);
+  assert.deepEqual(tapOf(addSample(NO_LIVE, v), "tracking.pose"), { record: true, publish: false });
 });
 
 test("the magnifier draws at a zoom where text reads, and comes up only where it does not already", () => {

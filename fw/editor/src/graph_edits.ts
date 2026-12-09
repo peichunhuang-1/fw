@@ -516,7 +516,7 @@ export function addEdge(text: string, from: string, to: string): EditResult {
 
 // ---- Taps ----
 
-const TAP_KINDS: FileTapKind[] = ["output", "resource", "trace", "key"];
+const TAP_KINDS: FileTapKind[] = ["output", "resource", "trace", "key", "probe"];
 const scalarString = (v: unknown) => (isScalar(v) && v.value !== null ? String(v.value) : null);
 
 function tapItemOf(item: unknown): FileTap | null {
@@ -539,8 +539,10 @@ export function tapsOf(text: string): { taps: FileTap[]; recording: string[] } {
   };
 }
 
-// The block a tap is on, or the resource
-const tapNode = (kind: FileTapKind, ref: string) => (kind === "output" ? nodeOf(ref) : kind === "key" ? ref.split("/")[0] : ref);
+// The block a tap is on, or the resource. Inside a sub-graph instance (<instance>/<block>.<port>, <instance>/<block>),
+// the instance: the parent graph declares it, in its box.
+const tapNode = (kind: FileTapKind, ref: string) =>
+  kind === "key" || kind === "probe" || ((kind === "output" || kind === "trace") && ref.includes("/")) ? ref.split("/")[0] : kind === "output" ? nodeOf(ref) : ref;
 
 // Turns one switch of a tap on or off in the file. A tap with neither on is taken out; recording sets tap_record: true
 // on the box it is in, which recording needs. period: a new resource tap's, which it must have.
@@ -743,8 +745,10 @@ export function remove(text: string, what: Removal): EditResult {
       const resource = pairOf(t, "resource")?.value;
       const trace = pairOf(t, "trace")?.value;  // a tree's trace: the block
       const key = pairOf(t, "key")?.value;  // a tree's key: block/key
-      if (isScalar(output) && nodes.has(nodeOf(String(output.value)))) return true;
-      if (isScalar(trace) && nodes.has(String(trace.value))) return true;
+      const probe = pairOf(t, "probe")?.value;  // a sub-graph instance's probe: instance/name
+      if (isScalar(probe) && nodes.has(String(probe.value).split("/")[0])) return true;
+      if (isScalar(output) && (nodes.has(nodeOf(String(output.value))) || nodes.has(String(output.value).split("/")[0]))) return true;
+      if (isScalar(trace) && nodes.has(String(trace.value).split("/")[0])) return true;  // a block, or inside an instance
       if (isScalar(key) && nodes.has(String(key.value).split("/")[0])) return true;
       return isScalar(resource) && nodes.has(String(resource.value));
     }));
@@ -897,7 +901,8 @@ export function rename(text: string, from: string, to: string): EditResult {
   }
   const taps = pairOf(root, "taps")?.value;
   if (isSeq(taps)) {
-    // A tree's trace names its block, a tree's key is block/key: the name before the slash is the block's
+    // A tree's trace names its block, a tree's key is block/key: the name before the slash is the block's. Inside a
+    // sub-graph instance an output or trace is <instance>/<block>...: the name before the slash is the instance's.
     const inTreeTap = (v: unknown, keyed: boolean) => {
       if (!isScalar(v) || typeof v.value !== "string") return;
       if (keyed ? !v.value.startsWith(from + "/") : v.value !== from) return;
@@ -909,7 +914,10 @@ export function rename(text: string, from: string, to: string): EditResult {
       inScalar(pairOf(t, "output")?.value);
       inScalar(pairOf(t, "resource")?.value);
       inTreeTap(pairOf(t, "trace")?.value, false);
+      inTreeTap(pairOf(t, "trace")?.value, true);
+      inTreeTap(pairOf(t, "output")?.value, true);
       inTreeTap(pairOf(t, "key")?.value, true);
+      inTreeTap(pairOf(t, "probe")?.value, true);
     }
   }
   const groups = pairOf(root, "groups")?.value;  // a group lists its blocks by name (§4.3 groups)

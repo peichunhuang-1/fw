@@ -61,6 +61,7 @@ export interface InstancePorts {
   name: string;
   inputs: Record<string, string[]>;
   outputs: Record<string, string>;
+  probes: Record<string, string[]>;  // its probes: name -> the taps it turns on
 }
 
 export interface CheckResult {
@@ -84,7 +85,7 @@ export type CheckOutcome = (CheckResult & { failure: null }) | { diagnostics: nu
 
 export function readCheckOutput(stdout: string): CheckResult | string {
   let doc: { fw_check?: unknown; diagnostics?: CheckDiagnostic[]; budget?: ThreadBudget | null; trees?: TreeInfo[]; sim?: SimInfo | null; robots?: RobotInfo[];
-             hardware?: HardwareInfo[]; targets_checked?: string[]; sha256?: string; sub_files?: SubFile[]; subgraphs?: { name: string; inputs?: Record<string, string[]>; outputs?: Record<string, string>; config?: { overrides: string | null; files: InstanceConfig["files"] } | null }[] };
+             hardware?: HardwareInfo[]; targets_checked?: string[]; sha256?: string; sub_files?: SubFile[]; subgraphs?: { name: string; inputs?: Record<string, string[]>; outputs?: Record<string, string>; probes?: Record<string, string[]>; config?: { overrides: string | null; files: InstanceConfig["files"] } | null }[] };
   try {
     doc = JSON.parse(stdout);
   } catch {
@@ -98,7 +99,7 @@ export function readCheckOutput(stdout: string): CheckResult | string {
            subgraphs: (Array.isArray(doc.subgraphs) ? doc.subgraphs : []).flatMap((s) =>
              (s.config ? [{ name: s.name, overrides: s.config.overrides ?? null, files: Array.isArray(s.config.files) ? s.config.files : [] }] : [])),
            subFiles: Array.isArray(doc.sub_files) ? doc.sub_files : [],
-           instancePorts: (Array.isArray(doc.subgraphs) ? doc.subgraphs : []).map((s) => ({ name: s.name, inputs: s.inputs ?? {}, outputs: s.outputs ?? {} })),
+           instancePorts: (Array.isArray(doc.subgraphs) ? doc.subgraphs : []).map((s) => ({ name: s.name, inputs: s.inputs ?? {}, outputs: s.outputs ?? {}, probes: s.probes ?? {} })),
            targetsChecked: Array.isArray(doc.targets_checked) ? doc.targets_checked : [], graphRead: doc.sha256 !== "" };
 }
 

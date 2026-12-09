@@ -149,6 +149,12 @@ private:
     std::vector<std::string> sub_stack_;                    // files being expanded (cycles)
     std::vector<std::pair<std::string, std::string>> sub_files_;  // every file read and its sha256, in order
     std::map<std::string, SubgraphInstance> instances_;     // by flattened name
+    struct ProbeTap {
+        std::string ref;  // <instance>/<probe>
+        bool record = false, publish = false;
+        YAML::Node at;
+    };
+    std::vector<ProbeTap> probe_taps_;  // taps: { probe: ... }, expanded once the instances are read
     std::map<std::string, SubgraphOrigin> origins_;
     std::vector<EdgeSrc> edge_src_;                         // one per gf.spec.edges entry
     std::map<std::string, EdgeSrc> pin_src_;                // a config pin's connection, by instance
@@ -607,7 +613,7 @@ private:
         }
         static const std::vector<std::string> parents = {"boxes", "robots", "sim", "mode", "cores", "use_sim_time",
                                                          "ros_distro", "taps"};
-        std::vector<std::string> known = {"version", "description", "blocks", "resources", "groups", "edges", "ports"};
+        std::vector<std::string> known = {"version", "description", "blocks", "resources", "groups", "edges", "ports", "probes"};
         known.insert(known.end(), parents.begin(), parents.end());
         std::map<std::string, YAML::Node> at;
         for (const auto& [k, x] : entries(root, "the sub-graph", known)) {
@@ -674,6 +680,7 @@ private:
             }
         }
         if (at.count("ports")) ports(at["ports"], inst);
+        if (at.count("probes")) probes(at["probes"], inst);
         if (at.count("edges")) {
             GraphSpec tmp;
             std::vector<EdgeSrc> srcs;
@@ -719,6 +726,36 @@ private:
     }
 
     // ports: inputs / outputs / resources: name -> { to: block.port | [..] } or { from: block.port }
+    // probes: { <name>: [block.port, block, ...] }: sets of taps a parent turns on by name ({ probe: <instance>/<name> });
+    // an entry with a dot is an output, one without a behavior block's trace. Each names a block of this sub-graph.
+    void probes(const YAML::Node& n, SubgraphInstance& inst) {
+        for (const auto& [name, list] : entries(n, "probes", all_keys(n))) {
+            const std::string pw = "probes '" + name + "'";
+            if (name.find('/') != std::string::npos || name.find('.') != std::string::npos) {
+                error(list, pw + ": a probe's name has no '/' or '.'");
+                code("subgraph_probe");
+                continue;
+            }
+            if (!list.IsSequence()) {
+                error(list, pw + " is a list of outputs (block.port) and behavior blocks' traces (block)");
+                code("subgraph_probe");
+                continue;
+            }
+            auto& out = inst.probes[name];
+            for (const auto& e : list) {
+                const auto s = scalar(e, pw);
+                if (!s) continue;
+                const std::string block = s->substr(0, s->find('.'));
+                if (!sub_->blocks.count(block)) {
+                    error(e, pw + ": '" + block + "' is not a block of this sub-graph");
+                    code("subgraph_probe");
+                    continue;
+                }
+                out.push_back(sub_->prefix + *s);
+            }
+        }
+    }
+
     void ports(const YAML::Node& n, SubgraphInstance& inst) {
         auto inner = [&](const YAML::Node& x, const std::string& what) -> std::optional<std::string> {
             auto s = scalar(x, what);
@@ -1013,6 +1050,41 @@ private:
             const auto r = instance_port(t.output, true, err);
             if (!err.empty()) error(root["taps"] ? root["taps"] : root, "tap output: " + err), code("subgraph_port");
             else if (!r.empty()) t.output = r.front();
+        }
+        // A probe: the taps it names, each with the probe's switches; a tap of the same output or trace (by now in
+        // flattened names) takes both
+        for (const auto& p : probe_taps_) {
+            const auto slash = p.ref.rfind('/');
+            std::string inst_name = slash == std::string::npos ? std::string() : p.ref.substr(0, slash);
+            for (std::size_t i; (i = inst_name.find('/')) != std::string::npos;) inst_name.replace(i, 1, kSubgraphSeparator);
+            const auto it = instances_.find(inst_name);
+            if (slash == std::string::npos || it == instances_.end()) {
+                error(p.at, "tap probe '" + p.ref + "': a probe is named <instance>/<probe>, and '" +
+                                (slash == std::string::npos ? p.ref : p.ref.substr(0, slash)) + "' is no sub-graph instance");
+                code("subgraph_probe");
+                continue;
+            }
+            const auto probe = it->second.probes.find(p.ref.substr(slash + 1));
+            if (probe == it->second.probes.end()) {
+                std::string names;
+                for (const auto& [k, v] : it->second.probes) names += (names.empty() ? "" : ", ") + k;
+                error(p.at, "tap probe '" + p.ref + "': " + it->second.subgraph + " has no probe '" + p.ref.substr(slash + 1) +
+                                "' (its probes: " + (names.empty() ? "none" : names) + ")");
+                code("subgraph_probe");
+                continue;
+            }
+            for (const auto& e : probe->second) {
+                const bool output = e.find('.') != std::string::npos;
+                auto same = std::find_if(g.taps.begin(), g.taps.end(), [&](const TapSpec& t) { return output ? t.output == e : t.trace == e; });
+                if (same == g.taps.end()) {
+                    TapSpec ts;
+                    (output ? ts.output : ts.trace) = e;
+                    g.taps.push_back(ts);
+                    same = std::prev(g.taps.end());
+                }
+                same->record = same->record || p.record;
+                same->publish = same->publish || p.publish;
+            }
         }
         for (const auto& gr : g.groups)
             for (const auto& b : gr.blocks)
@@ -1481,10 +1553,16 @@ private:
         for (const auto& t : n) {
             TapSpec ts;
             bool has_output = false;
-            int named = 0;  // output, resource, trace, key: exactly one
-            for (const auto& [k, x] : entries(t, "a tap", {"output", "resource", "trace", "key", "period", "checkpoint", "record", "publish"})) {
-                if (k == "output" || k == "resource" || k == "trace" || k == "key") ++named;
-                if (k == "trace") {  // a behavior block's trace (§4.13)
+            int named = 0;  // output, resource, trace, key, probe: exactly one
+            std::string probe;
+            for (const auto& [k, x] : entries(t, "a tap", {"output", "resource", "trace", "key", "probe", "period", "checkpoint", "record", "publish"})) {
+                if (k == "output" || k == "resource" || k == "trace" || k == "key" || k == "probe") ++named;
+                if (k == "probe") {  // a sub-graph instance's probe: <instance>/<name>, expanded once the graph is read
+                    if (auto s = scalar(x, "tap probe")) {
+                        probe = *s;
+                        has_output = true;
+                    }
+                } else if (k == "trace") {  // a behavior block's trace (§4.13)
                     if (auto s = scalar(x, "tap trace")) {
                         ts.trace = *s;
                         has_output = true;
@@ -1515,11 +1593,15 @@ private:
                 }
             }
             if (!has_output) {
-                if (t.IsMap()) error(t, "a tap needs an output (block.port), a resource, a trace (behavior block) or a key");
+                if (t.IsMap()) error(t, "a tap needs an output (block.port), a resource, a trace (behavior block), a key or a probe");
                 continue;
             }
             if (named > 1) {
-                error(t, "a tap names one of output, resource, trace and key");
+                error(t, "a tap names one of output, resource, trace, key and probe");
+                continue;
+            }
+            if (!probe.empty()) {
+                probe_taps_.push_back({probe, ts.record, ts.publish, t});
                 continue;
             }
             g.taps.push_back(ts);

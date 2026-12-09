@@ -16,7 +16,8 @@ export interface CrashRecord {
 }
 
 // A tap as the graph file's taps: writes it (§4.10): ref is what follows its kind, e.g. imu.imu, grid, mission, mission/cmd
-export type FileTapKind = "output" | "resource" | "trace" | "key";
+// probe: a sub-graph instance's set of taps, by name (<instance>/<probe>)
+export type FileTapKind = "output" | "resource" | "trace" | "key" | "probe";
 export interface FileTap {
   kind: FileTapKind;
   ref: string;
@@ -86,7 +87,8 @@ export interface GraphBlock {
   // A placed sub-graph (kind subgraph): where it comes from and what it holds (UX plan §2.4)
   // ports: its ports as what runs names them (the flattened inner block.port), as fw check last read them
   subgraph?: { package: string | null; description: string; blocks: number; problem: string | null; config?: InstanceConfigView;
-               ports?: { inputs: Record<string, string[]>; outputs: Record<string, string> } };
+               ports?: { inputs: Record<string, string[]>; outputs: Record<string, string> };
+               probes?: Record<string, string[]> };  // its probes: name -> the taps it turns on (flattened names)
   type: string;  // the name after the kind, e.g. fw/Gate; a tree's file, relative to graphs/
   source?: { file: string; line: number; package?: string } | null;
   missing: boolean;  // the manifest was read and does not have this block
@@ -388,7 +390,7 @@ export type FromWebview =
   // target as the statistics' taps name it: block.port, a resource, block._trace, block._key/<key> (S6d L8)
   | { type: "tap"; pid: number; kind: TapKind; target: string; which: TapSwitch; record: boolean; publish: boolean }
   // A switch of a tap in the file's taps: (ref as the file writes it: imu.imu, grid, mission)
-  | { type: "setFileTap"; kind: Exclude<TapKind, "key">; ref: string; which: TapSwitch; on: boolean }
+  | { type: "setFileTap"; kind: Exclude<FileTapKind, "key">; ref: string; which: TapSwitch; on: boolean }
   // restart asks how long to wait first; backoff: what the file has now, to start from
   | { type: "setOnError"; node: string; value: "report" | "restart" | "stop_box"; backoff: string | null }
   // A ROS boundary block's names (the details' ROS names): the one named, or with none what is not written yet

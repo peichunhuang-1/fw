@@ -77,6 +77,9 @@ struct SubgraphInstance {
     std::map<std::string, std::string> calls;                   // port -> inner block.call port (flattened): a caller
     std::map<std::string, std::string> serves;                  // port -> inner block.serve port (flattened): a provider
     std::map<std::string, std::string> sim;                     // port -> inner device / driver block.port (flattened)
+    // Its probes: sets of taps its author offers (probes: in the sub-graph file), each an inner output block.port or a
+    // behavior block's trace (block), flattened; a parent's taps: names one as { probe: <instance>/<name> }
+    std::map<std::string, std::vector<std::string>> probes;
     // As the parent writes them on the instance (a top-level one only): the world's resource per sim port, and the
     // robot's hardware entry per FW_HARDWARE field of the inner blocks robot://<robot>/hardware reaches through it
     std::map<std::string, std::string> sim_bindings;

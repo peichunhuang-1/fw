@@ -256,6 +256,7 @@ std::string subgraphs_json(const fw::GraphFile& gf) {
         out += (out.size() > 1 ? "," : "") + std::string("{\"name\":") + fw::json_string(s.name) + ",\"instance_path\":" +
                strings_json(s.instance_path) + ",\"box\":" + fw::json_string(s.box) + ",\"subgraph\":" + fw::json_string(s.subgraph) +
                ",\"file\":" + fw::json_string(s.subgraph_file) + ",\"sha256\":" + fw::json_string(s.sha256) +
+               ",\"probes\":" + lists(s.probes) +
                ",\"description\":" + fw::json_string(s.description) + ",\"inputs\":" + lists(s.inputs) + ",\"outputs\":" + outs +
                "},\"resources\":" + lists(s.resources) + ",\"config\":" + instance_config_json(gf, s) + "}";
     }

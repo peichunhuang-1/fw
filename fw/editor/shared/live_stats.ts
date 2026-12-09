@@ -34,6 +34,37 @@ export interface LiveSample {
 
 // The last two samples of each box, by box name; the earlier one only if it is the same process
 export type Live = ReadonlyMap<string, { now: LiveSample; before: LiveSample | null }>;
+
+// A box's sample as a sub-graph instance's own view shows it (its file opened from the instance): its blocks,
+// resources and groups (<instance>__<name> in what runs) by their names in the sub-graph, in the view's one box.
+// What is not the instance's is left out.
+export function instanceSample(sample: LiveSample, instance: string, box: string): LiveSample {
+  const prefix = `${instance}__`;
+  const own = <T extends { block: string }>(xs: T[] | undefined) =>
+    (xs ?? []).filter((x) => x.block.startsWith(prefix)).map((x) => ({ ...x, block: x.block.slice(prefix.length) }));
+  const ownNamed = <T extends { name: string }>(xs: T[] | undefined) =>
+    (xs ?? []).filter((x) => x.name.startsWith(prefix)).map((x) => ({ ...x, name: x.name.slice(prefix.length) }));
+  const st = sample.stats;
+  return {
+    ...sample,
+    box,
+    stats: {
+      ...st,
+      ports: own(st.ports),
+      remote_out: own(st.remote_out),
+      outputs: own(st.outputs),
+      handlers: own(st.handlers),
+      calls: own(st.calls),
+      health: own(st.health),
+      taps: own(st.taps),
+      resources: ownNamed(st.resources),
+      ...(st.trees ? { trees: own(st.trees) } : {}),
+      ...(st.actuators ? { actuators: own(st.actuators) } : {}),
+      ...(st.devices ? { devices: own(st.devices) } : {}),
+      ...(st.groups ? { groups: ownNamed(st.groups) } : {}),
+    },
+  };
+}
 export const NO_LIVE: Live = new Map();
 
 export function addSample(live: Live, sample: LiveSample): Live {

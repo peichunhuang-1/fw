@@ -125,6 +125,13 @@ const std::vector<Explanation>& explanations() {
           "config://slam.yaml connected to the config pin and to a block's params port"},
          "Keep the keys fw check --json lists under subgraphs[].config.files; the editor's Create Config Overrides... "
          "writes them all, commented out."},
+        {"subgraph_probe", "error", "a probe that a sub-graph does not declare, or that names what it does not have",
+         "A sub-graph's probes: are sets of taps its author offers, each entry an inner output (block.port) or a "
+         "behavior block's trace (block). The parent turns one on in its taps: as { probe: <instance>/<name>, record, "
+         "publish }, which taps every entry with those switches.",
+         {"a misspelled probe name", "a probe of a block that is not in the sub-graph", "probe: tracking without the instance"},
+         "taps: [ { probe: slam/tracking, record: true } ]   (fw check --json lists each instance's probes under "
+         "subgraphs[].probes)"},
         {"subgraph_group", "error", "a group that names a sub-graph instance",
          "An instance is not a block: its blocks run in the groups its sub-graph declares.",
          {"groups: { loop: { blocks: [left_ctrl] } } in the parent graph"},

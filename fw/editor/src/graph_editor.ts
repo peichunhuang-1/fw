@@ -33,9 +33,10 @@ import type { Positions } from "../shared/protocol";
 import { amentPrefixes, FILE_RESOURCE, manifestStamp, rosNeeds, runManifest } from "./manifest";
 import { graphSubgraphs, installedPackageOf, listSubgraphRefs, subgraphInstanceName, subgraphPaletteItems } from "./subgraph_files";
 import { extractSubgraph } from "./subgraph_extract";
-import { graphToSubgraph, isSubgraphFile, subgraphToGraph } from "./subgraph_view";
+import { graphToSubgraph, isSubgraphFile, SUBGRAPH_BOX, subgraphToGraph } from "./subgraph_view";
 import type { SubgraphInfo } from "../shared/subgraph_info";
 import type { RosBinding } from "./manifest";
+import { instanceSample } from "../shared/live_stats";
 import type { LiveSample, TapRefused, TapSwitch } from "../shared/live_stats";
 import { configFilesOf, pendingGroups } from "../shared/pending_view";
 import type { ParamsResult, ParamsUnit, PendingGroup, PendingLine } from "../shared/pending_view";
@@ -144,7 +145,11 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private lastGraph: GraphView | null = null;
   private rootWatcher: vscode.FileSystemWatcher;  // the project's devcontainer.json: its robots root mount
   private stopFollowing: vscode.Disposable;
-  private live = new Map<number, LiveSample>();  // by pid: the last of each box, for a page that comes back
+  private live = new Map<number, LiveSample>();
+  // A sub-graph's file opened from an instance of it (UX plan §2.4): the graph that places it, the instance and its box.
+  // What runs shows by the sub-graph's own names, and its taps are the parent's taps: <instance>/<block>..., which an
+  // installed (read-only) sub-graph can have too: they are written in the placing project's file, not the package's.
+  private instanceView: { parentFile: string; instance: string; box: string } | null = null;  // by pid: the last of each box, for a page that comes back
   private refused = new Map<string, TapRefused & { pid: number }>();
   private periods = new Map<string, number>();  // a resource tap's, by pid and name: the statistics do not say it
   // Tests answer in place of the input box
@@ -653,8 +658,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (block?.kind === "subgraph") {  // a placed sub-graph opens its file (UX plan §2.4); an installed one is read-only
       const info = this.subgraphInfos.find((s) => s.ref === block.type);
       if (!info?.file) return this.tell(info?.problem ?? `Sub-graph file not found: ${block.type}`);
-      // an installed one opens read-only (plan 2026-12-07 §1.3 B)
-      return vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(info.file), VIEW_TYPE, this.besideColumn());
+      // an installed one opens read-only (plan 2026-12-07 §1.3 B); it shows what this instance runs
+      await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(info.file), VIEW_TYPE, this.besideColumn());
+      this.editor.session(vscode.Uri.file(info.file))?.bindInstance(this.doc.uri.fsPath, node, block.box);
+      return;
     }
     if (block?.kind === "ros" && this.rosMissing(node).length > 0) return this.bindRos(node);  // code changed: bind what is new
     if (block) {
@@ -751,6 +758,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
                                                                                      readOnly: f.read_only, overridden: f.overridden_keys })) };
         const ports = b.subgraph ? runningPorts(this.instancePorts, b.id) : null;
         if (b.subgraph && ports) b.subgraph.ports = ports;
+        const probes = b.subgraph ? this.instancePorts.find((i) => i.name === b.id)?.probes : undefined;
+        if (b.subgraph && probes && Object.keys(probes).length > 0) b.subgraph.probes = probes;
       }
       this.markUnmounted(parsed.graph);
       parsed.graph.world.rootHost = this.rootHost;
@@ -759,6 +768,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.shown = { type: "graph", graph: parsed.graph, parseError: parsed.error, routes: this.routes, exposed: this.exposed };
     this.post(this.shown);
     if (parsed.graph) this.post(this.fileTapsMessage());
+    if (parsed.graph) for (const v of this.instanceViews()) v.refreshFileTaps();  // their taps are in this file
     // A group that is gone takes its tab with it
     for (const [g, p] of this.groupPanels) if (parsed.graph && !parsed.graph.groups.some((x) => x.id === g)) p.dispose();
     this.post(this.paramsMessage());  // which files this graph reads may be different now
@@ -791,7 +801,32 @@ export class GraphSession extends CanvasSession<ToWebview> {
     return [...this.live.values()];
   }
 
+  // The graph file whose boxes this view shows: its own, or the one placing the instance it was opened from
+  get liveFile(): string {
+    return this.instanceView?.parentFile ?? this.doc.uri.fsPath;
+  }
+
+  // Opened from an instance: what runs is that instance's, its taps the parent's (see instanceView)
+  bindInstance(parentFile: string, instance: string, box: string) {
+    if (!this.subgraphMode) return;
+    const was = this.instanceView;
+    if (was && was.parentFile === parentFile && was.instance === instance && was.box === box) return;
+    this.instanceView = { parentFile, instance, box };
+    for (const pid of [...this.live.keys()]) {
+      this.live.delete(pid);
+      this.post({ type: "liveGone", pid });
+    }
+    for (const s of this.editor.session(vscode.Uri.file(parentFile))?.liveBoxes ?? []) this.liveSample(s);
+    for (const p of this.panels) p.title = `${path.basename(this.doc.uri.fsPath)} — ${instance}`;
+    this.refreshFileTaps();
+  }
+
   liveSample(sample: LiveSample) {
+    const iv = this.instanceView;
+    if (iv) {
+      if (sample.box !== iv.box) return;
+      sample = instanceSample(sample, iv.instance, SUBGRAPH_BOX);
+    }
     this.live.set(sample.pid, sample);
     this.post({ type: "live", sample });
     this.editor.trees?.liveSample(this, sample);
@@ -880,11 +915,43 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   private fileTapsMessage(): ToWebview {
-    return { type: "fileTaps", ...tapsOf(this.viewText()) };
+    const iv = this.instanceView;
+    if (!iv) return { type: "fileTaps", ...tapsOf(this.viewText()) };
+    // The parent's taps inside this instance, by the sub-graph's names
+    let text: string;
+    try {
+      text = this.editor.session(vscode.Uri.file(iv.parentFile))?.viewText() ?? fs.readFileSync(iv.parentFile, "utf8");
+    } catch {
+      return { type: "fileTaps", taps: [], recording: [] };
+    }
+    const all = tapsOf(text);
+    const prefix = `${iv.instance}/`;
+    return {
+      type: "fileTaps",
+      taps: all.taps.filter((t) => (t.kind === "output" || t.kind === "trace") && t.ref.startsWith(prefix)).map((t) => ({ ...t, ref: t.ref.slice(prefix.length) })),
+      recording: all.recording.includes(iv.box) ? [SUBGRAPH_BOX] : [],
+    };
+  }
+
+  refreshFileTaps() {
+    this.post(this.fileTapsMessage());
+  }
+
+  // The views of sub-graphs opened from this graph's instances
+  private instanceViews(): GraphSession[] {
+    return this.editor.openSessions().filter((s) => s !== this && s.instanceView !== null && realPath(s.instanceView.parentFile) === realPath(this.doc.uri.fsPath));
   }
 
   // A tap written in taps:, so every run has it (§4.10). A new resource tap asks how often; Esc writes nothing.
-  async setFileTap(kind: "output" | "resource" | "trace", ref: string, which: TapSwitch, on: boolean) {
+  async setFileTap(kind: "output" | "resource" | "trace" | "probe", ref: string, which: TapSwitch, on: boolean) {
+    const iv = this.instanceView;
+    if (iv) {  // written in the parent's taps:, as <instance>/<block>.<port> or <instance>/<block>
+      const parent = this.editor.session(vscode.Uri.file(iv.parentFile));
+      if (kind === "resource" || kind === "probe") this.tell(`A ${kind} inside a sub-graph instance is tapped from the graph that places it`);
+      else if (!parent) this.tell(`Open ${path.basename(iv.parentFile)} to write this instance's taps in it`);
+      else await parent.setFileTap(kind, `${iv.instance}/${ref}`, which, on);
+      return this.refreshFileTaps();
+    }
     let period: string | null = null;
     if (kind === "resource" && on && !tapsOf(this.viewText()).taps.some((t) => t.kind === kind && t.ref === ref)) {
       period = (await this.ask(`How often to sample ${ref} (period)`, "1s", periodProblem, "1s"))?.trim() ?? null;
@@ -1129,7 +1196,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
       reply = await this.editor.agent.request({
         op: "tap",
         pid: m.pid,
-        ...tapRequest(m.kind, m.target),
+        ...tapRequest(m.kind, this.instanceView ? `${this.instanceView.instance}__${m.target}` : m.target),
         record: m.record,
         publish: m.publish,
         ...(period === undefined ? {} : { period_s: period }),
@@ -2297,7 +2364,7 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
           this.runEvents.fire(run);
         }
         for (const s of this.sessions.values()) {
-          s.keepLive(this.agent.connected ? this.boxesOf(s.doc.uri.fsPath) : []);
+          s.keepLive(this.agent.connected ? this.boxesOf(s.liveFile) : []);
           s.refreshParams();
         }
       },
@@ -2308,7 +2375,7 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
         if (m.op !== "stats") return;
         const graph = this.agent.box(m.pid as number)?.graph;
         const sample: LiveSample = { box: m.box as string, pid: m.pid as number, state: m.state as string, at: Date.now(), stats: m.stats as LiveSample["stats"] };
-        for (const s of this.sessions.values()) if (realPath(s.doc.uri.fsPath) === graph) s.liveSample(sample);
+        for (const s of this.sessions.values()) if (realPath(s.liveFile) === graph) s.liveSample(sample);
       },
       (line) => this.log.appendLine(line),
     );
@@ -2341,6 +2408,10 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
 
   session(uri: vscode.Uri): GraphSession | undefined {
     return this.sessions.get(uri.toString());
+  }
+
+  openSessions(): GraphSession[] {
+    return [...this.sessions.values()];
   }
 
   // An open graph's check placed diagnostics in this tree file: its say, with the load-time checks, wins
