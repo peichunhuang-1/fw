@@ -49,6 +49,12 @@ export interface InstanceConfig {
   files: { key: string; uri: string; default_path: string; read_only: boolean; overridden_keys: string[] }[];
 }
 
+// A sub-graph file fw read, and the sha256 of its text
+export interface SubFile {
+  file: string;
+  sha256: string;
+}
+
 export interface CheckResult {
   diagnostics: CheckDiagnostic[];
   budget: ThreadBudget | null;  // none when the graph does not resolve
@@ -57,16 +63,19 @@ export interface CheckResult {
   robots: RobotInfo[];  // none from an fw before D10
   hardware: HardwareInfo[];  // none from an fw before plan sim-usability A2, or without a robot whose hardware is read
   subgraphs: InstanceConfig[];  // the top-level instances' config; none from an fw before plan 2026-12-07 phase 2
+  // Every sub-graph file the graph places, in the order fw takes them for the graph's sha256 (the box's); none from an fw
+  // before it gave them, or when the graph places none
+  subFiles: SubFile[];
   targetsChecked: string[];  // the targets fw checked; none when its checks did not run, or from an fw before them
   // The graph file read (fw gives its sha256): when it did not, sim, robots, hardware and subgraphs say nothing of the
   // graph, which the editor keeps from the last check that read it
   graphRead: boolean;
 }
-export type CheckOutcome = (CheckResult & { failure: null }) | { diagnostics: null; budget: null; trees: null; sim: null; robots: null; hardware: null; subgraphs: null; targetsChecked: null; graphRead: null; failure: string };
+export type CheckOutcome = (CheckResult & { failure: null }) | { diagnostics: null; budget: null; trees: null; sim: null; robots: null; hardware: null; subgraphs: null; subFiles: null; targetsChecked: null; graphRead: null; failure: string };
 
 export function readCheckOutput(stdout: string): CheckResult | string {
   let doc: { fw_check?: unknown; diagnostics?: CheckDiagnostic[]; budget?: ThreadBudget | null; trees?: TreeInfo[]; sim?: SimInfo | null; robots?: RobotInfo[];
-             hardware?: HardwareInfo[]; targets_checked?: string[]; sha256?: string; subgraphs?: { name: string; config?: { overrides: string | null; files: InstanceConfig["files"] } | null }[] };
+             hardware?: HardwareInfo[]; targets_checked?: string[]; sha256?: string; sub_files?: SubFile[]; subgraphs?: { name: string; config?: { overrides: string | null; files: InstanceConfig["files"] } | null }[] };
   try {
     doc = JSON.parse(stdout);
   } catch {
@@ -79,6 +88,7 @@ export function readCheckOutput(stdout: string): CheckResult | string {
            robots: Array.isArray(doc.robots) ? doc.robots : [], hardware: Array.isArray(doc.hardware) ? doc.hardware : [],
            subgraphs: (Array.isArray(doc.subgraphs) ? doc.subgraphs : []).flatMap((s) =>
              (s.config ? [{ name: s.name, overrides: s.config.overrides ?? null, files: Array.isArray(s.config.files) ? s.config.files : [] }] : [])),
+           subFiles: Array.isArray(doc.sub_files) ? doc.sub_files : [],
            targetsChecked: Array.isArray(doc.targets_checked) ? doc.targets_checked : [], graphRead: doc.sha256 !== "" };
 }
 
@@ -122,7 +132,7 @@ export async function runTreeCheck(file: string, unsaved: Record<string, string>
 async function runCheckWith(args: string[], file: string, stdin: string, env: NodeJS.ProcessEnv, signal: AbortSignal,
                             timeoutMs: number): Promise<CheckOutcome> {
   const run = await runFw(args, { cwd: path.dirname(file), env, signal, stdin, timeoutMs });
-  const fail = (failure: string): CheckOutcome => ({ diagnostics: null, budget: null, trees: null, sim: null, robots: null, hardware: null, subgraphs: null, targetsChecked: null, graphRead: null, failure });
+  const fail = (failure: string): CheckOutcome => ({ diagnostics: null, budget: null, trees: null, sim: null, robots: null, hardware: null, subgraphs: null, subFiles: null, targetsChecked: null, graphRead: null, failure });
   switch (run.kind) {
     case "timeout": return fail(`fw check did not finish within ${timeoutMs / 1000} s`);
     case "not_found": return fail("fw is not on the PATH after sourcing the setup script");

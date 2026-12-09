@@ -9,7 +9,7 @@ import { CanvasSession } from "./canvas_session";
 import type { BoxInfo } from "./agent_client";
 import type { CrashRecord } from "../shared/protocol";
 import { forTarget, runCheck, runGraphCheckFiles, runTreeCheck } from "./check";
-import type { CheckDiagnostic, HardwareInfo, InstanceConfig, RobotInfo, SimInfo } from "./check";
+import type { CheckDiagnostic, HardwareInfo, InstanceConfig, RobotInfo, SimInfo, SubFile } from "./check";
 import { overridesTemplate } from "./config_overrides";
 import type { TreeInfo } from "../shared/tree_info";
 import { replaceCandidates, scaffoldSpec } from "./block_ports";
@@ -47,7 +47,7 @@ import { readRobotsRoot, ROBOTS_ROOT } from "./robots_root";
 import type { Elsewhere, FromWebview, GraphUri, GraphView, PaletteItem, Probe, Problem, Target, TapKind, ThreadBudget, ToWebview, WorldLive } from "../shared/protocol";
 import { HARDWARE_HANDLE } from "../shared/protocol";
 import { readWorldProbe } from "./sim_world";
-import { runView } from "./run_state";
+import { graphSha, runView } from "./run_state";
 import type { BtXml } from "./bt_xml";
 import type { LibraryEntry, LibraryView } from "./library_view";
 import { readPackageName } from "./library_model";
@@ -130,6 +130,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
   private simInfo: SimInfo | null = null;    // and the world its robot.yaml offers (plan isaac-sim D9)
   private robotInfos: RobotInfo[] = [];      // the graph's robots and their hardware, as fw check read them (plan isaac-sim D10)
   private instanceConfigs: InstanceConfig[] = [];  // the instances' config pins, as fw check read them (plan 2026-12-07 §1.3 B)
+  private subFiles: SubFile[] = [];  // the sub-graph files the box's sha256 takes, as fw check last read them
   private hardwareInfos: HardwareInfo[] = [];  // how the robot fills each FW_HARDWARE input, as fw check read it (plan sim-usability A2)
   private target: Target = "real";           // what the canvas shows and Run runs
   private worldLive: WorldLiveMessage = { type: "worldLive", live: null, failure: null, looking: false };  // the running world, under sim
@@ -768,7 +769,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
         childAlive: run.childAlive,
         stopping: run.stopping,
         boxes: this.editor.boxesOf(this.doc.uri.fsPath),
-        textSha: crypto.createHash("sha256").update(this.doc.getText()).digest("hex"),
+        textSha: graphSha(this.doc.getText(), this.subFiles),
         exit: run.exit,
         failure: run.failure,
         agentFailure: this.editor.agent.failure,
@@ -2186,7 +2187,11 @@ export class GraphSession extends CanvasSession<ToWebview> {
     // A graph file with an error in it is not read: fw says nothing of its world, robot or instances then, and the
     // canvas keeps what the last check that read it said (the robot node stays as it was while the error is fixed)
     if (!outcome.graphRead)
-      Object.assign(outcome, { sim: this.simInfo, robots: this.robotInfos, hardware: this.hardwareInfos, subgraphs: this.instanceConfigs });
+      Object.assign(outcome, { sim: this.simInfo, robots: this.robotInfos, hardware: this.hardwareInfos, subgraphs: this.instanceConfigs,
+                               subFiles: this.subFiles });
+    const subFilesChanged = JSON.stringify(outcome.subFiles) !== JSON.stringify(this.subFiles);
+    this.subFiles = outcome.subFiles;
+    if (subFilesChanged) this.publishRun();  // what runs may be this text now, or no longer
     const portsChanged = JSON.stringify(outcome.trees) !== JSON.stringify(this.treeInfos) ||
       JSON.stringify(outcome.sim) !== JSON.stringify(this.simInfo) || JSON.stringify(outcome.robots) !== JSON.stringify(this.robotInfos) ||
       JSON.stringify(outcome.hardware) !== JSON.stringify(this.hardwareInfos) ||

@@ -4,6 +4,7 @@ stdout carrying the JSON only.
 usage: check_fw_check_json.py <fw> <scratch dir>
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -222,6 +223,11 @@ inst = {s["name"]: s for s in doc.get("subgraphs", [])}
 check(set(inst) == {"left", "right"} and inst["left"]["inputs"] == {"in": ["left__p.a"]} and
       inst["left"]["outputs"] == {"out": "left__q.out"} and inst["left"]["description"] == "two nots" and
       inst["right"]["box"] == "main", "the instances: %s" % doc.get("subgraphs"))
+# The graph's sha256 (a running box's) is made from the text and sub_files, as the editor makes it from its own text
+subs = doc.get("sub_files", [])
+whole = placed + "".join("\n%s\n%s" % (f["file"], f["sha256"]) for f in subs)
+check(len(subs) == 2 and all(f["file"].endswith("pair.subgraph.yaml") for f in subs) and
+      doc["sha256"] == hashlib.sha256(whole.encode()).hexdigest(), "sub_files: %s" % subs)
 unconnected = [d for d in doc["diagnostics"] if d["code"] == "unconnected" and d["blocks"] == ["right__p"]]
 check(unconnected and unconnected[0].get("instance_path") == ["right"] and unconnected[0].get("inner_name") == "p" and
       unconnected[0].get("subgraph") == "subgraphs/pair.subgraph.yaml" and unconnected[0]["line"] == 8,

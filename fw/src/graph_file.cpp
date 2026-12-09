@@ -100,9 +100,10 @@ public:
             }
         }
         expand_instance_ports(root, gf.spec);
-        if (!sub_files_.empty()) {  // the launch file's graph is the graph and the sub-graphs it places (§2.3 Phase 2A)
+        gf.sub_files = sub_files_;
+        if (!gf.sub_files.empty()) {  // the launch file's graph is the graph and the sub-graphs it places (§2.3 Phase 2A)
             std::string all = text;
-            for (const auto& [file, sha] : sub_files_) all += "\n" + file + "\n" + sha;
+            for (const auto& [file, sha] : gf.sub_files) all += "\n" + file + "\n" + sha;
             gf.sha256 = internal::sha256_hex(all);
         }
         for (auto& [n, inst] : instances_) gf.subgraphs.push_back(std::move(inst));

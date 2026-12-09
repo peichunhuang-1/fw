@@ -262,6 +262,14 @@ std::string subgraphs_json(const fw::GraphFile& gf) {
     return out + "]";
 }
 
+// Every sub-graph file the graph's sha256 takes, in its order: the editor makes that sha256 from its own text
+std::string sub_files_json(const fw::GraphFile& gf) {
+    std::string out = "[";
+    for (const auto& [file, sha] : gf.sub_files)
+        out += (out.size() > 1 ? "," : "") + std::string("{\"file\":") + fw::json_string(file) + ",\"sha256\":" + fw::json_string(sha) + "}";
+    return out + "]";
+}
+
 std::string budget_json(const std::optional<fw::ThreadBudget>& b) {
     if (!b) return "null";
     std::string boxes;
@@ -483,6 +491,7 @@ int check_json(const std::string& path, const CheckInput& in, std::optional<fw::
         }
         out += "],\"budget\":" + budget + ",\"trees\":" + trees + ",\"sim\":" + sim + ",\"robots\":" + robots + ",\"hardware\":" + hardware +
                ",\"subgraphs\":" + (graph ? subgraphs_json(*graph) : std::string("[]")) +
+               ",\"sub_files\":" + (graph ? sub_files_json(*graph) : std::string("[]")) +
                ",\"targets_checked\":" + strings_json(targets_checked) +
                ",\"ok\":" + std::string(ok ? "true" : "false") + "}\n";
         if (!emit(out)) return 1;

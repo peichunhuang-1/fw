@@ -36,7 +36,7 @@ import type { EdgeFocus } from "../webview/edge_focus";
 import { addSample, blockLive, dropsOf, edgeLive, edgeText, healthOf, NO_LIVE, removeBox, settleAsked, tapOf } from "../shared/live_stats";
 import type { BoxStatsJson, Live, LiveSample } from "../shared/live_stats";
 import { baseImage, createProject, dockerNewArgs, packageNameProblem } from "../src/project_create";
-import { isFwLaunch, runView } from "../src/run_state";
+import { graphSha, isFwLaunch, runView } from "../src/run_state";
 import { configFilesOf, pendingGroups, unitKey } from "../shared/pending_view";
 import type { PendingLine } from "../shared/pending_view";
 import { layoutPath, readLayoutExposed, readLayoutRoutes, readLayoutText, writeLayoutText } from "../src/layout";
@@ -288,6 +288,11 @@ test("Run and Stop: what the agent says and what we started", () => {
   assert.equal(view({ stopping: true, childAlive: true }).state, "stopping", "its boxes are gone, it is not");
   assert.equal(view({ stopping: true }).state, "idle");
   assert.equal(view({ boxes: [box(5, "other")] }).stale, true);
+  // The box's sha256 (fw's GraphFile::sha256): the text's own; with sub-graphs, the text then each file and its sha256
+  assert.equal(graphSha("version: 1\n", []), "09bfcc6a14b83e2192b8673677725c84883ee9cd0c70e45c9ec09daa8f2b2847");
+  const sub = graphSha("version: 1\n", [{ file: "/p/graphs/subgraphs/c.subgraph.yaml", sha256: "abc" }]);
+  assert.equal(sub, "3a6eec8697d95337bf736570f02ef3bcbbac69bd351b395cc071d0f371f5f95d");
+  assert.equal(view({ boxes: [box(5, sub)], textSha: sub }).stale, false, "a graph with a sub-graph runs as it is written");
   assert.equal(view({ exit: "e", childAlive: true }).exit, null, "only once it is over");
   assert.equal(view({ exit: "e" }).exit, "e");
   // Where it records (plan 2026-12-07 §1.3 C): the session folder a box told, while it runs
@@ -994,11 +999,13 @@ test("auto layout: the robot's node with the rest, and room between the blocks o
 });
 
 test("reading fw check's output", () => {
-  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null, trees: [], sim: null, robots: [], hardware: [], subgraphs: [], targetsChecked: [], graphRead: true });
+  assert.deepEqual(readCheckOutput('{"fw_check":1,"diagnostics":[]}'), { diagnostics: [], budget: null, trees: [], sim: null, robots: [], hardware: [], subgraphs: [], subFiles: [], targetsChecked: [], graphRead: true });
   const budget = { cores: 4, cores_declared: true, total: 2, boxes: [{ name: "p", workers: 2, threads: 2 }] };
-  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget, trees: [], sim: null, robots: [], hardware: [], subgraphs: [], targetsChecked: [], graphRead: true });
+  assert.deepEqual(readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], budget })), { diagnostics: [], budget, trees: [], sim: null, robots: [], hardware: [], subgraphs: [], subFiles: [], targetsChecked: [], graphRead: true });
   // The graph file did not read (an error in it): no sha256, and what fw says of the world is not the graph's
   assert.equal((readCheckOutput('{"fw_check":1,"sha256":"","diagnostics":[],"sim":null}') as { graphRead: boolean }).graphRead, false);
+  const subFiles = [{ file: "/p/graphs/subgraphs/c.subgraph.yaml", sha256: "abc" }];
+  assert.deepEqual((readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], sub_files: subFiles })) as { subFiles: unknown }).subFiles, subFiles);
   assert.equal((readCheckOutput('{"fw_check":1,"sha256":"ab12","diagnostics":[]}') as { graphRead: boolean }).graphRead, true);
   // A top-level instance's config pin (plan 2026-12-07 §1.3 B); a nested one has none (config: null)
   const files = [{ key: "g.yaml", uri: "config://g.yaml", default_path: "/p/config/g.yaml", read_only: false, overridden_keys: ["/k"] }];

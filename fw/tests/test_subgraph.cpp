@@ -194,6 +194,15 @@ TEST_CASE(two_instances_of_one_file_in_one_box) {
     // The graph's sha256 covers its sub-graphs; spec keeps the file's own
     CHECK(gf.spec.file_sha256 == fw::internal::sha256_hex(kParent));
     CHECK(gf.sha256 != gf.spec.file_sha256);
+    // Each sub-graph file read, in order: the editor makes the graph's sha256 from its text and these
+    CHECK(gf.sub_files.size() == 2);
+    std::string all = kParent;
+    for (const auto& [file, sha] : gf.sub_files) {
+        CHECK(fs::path(file).filename() == "chain.subgraph.yaml");
+        CHECK(sha == fw::internal::sha256_hex(kChain));
+        all += "\n" + file + "\n" + sha;
+    }
+    CHECK(gf.sha256 == fw::internal::sha256_hex(all));
     CHECK(fw::Container(g).validate().ok());
 }
 
