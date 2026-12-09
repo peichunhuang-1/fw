@@ -543,6 +543,11 @@ test("renaming finds the name as a whole, wherever it is an endpoint", () => {
   assert.match((rename(text, "nope", "c") as { error: string }).error, /no 'nope'/);
   const resource = "resources:\n  r: { type: a/B }\nedges:\n  - r -> b.q\n  - r.version -> b.r\ntaps:\n  - { resource: r, period: 1s }\n";
   assert.equal(ok(rename(resource, "r", "s")), "resources:\n  s: { type: a/B }\nedges:\n  - s -> b.q\n  - s.version -> b.r\ntaps:\n  - { resource: s, period: 1s }\n");
+  // A tree's trace and key taps name the behavior block: block, block/key; another block's that begins alike stays
+  const tree = "taps:\n  - { trace: bt, record: true }\n  - { key: bt/goal, publish: true }\n  - { key: \"bt/x\" }\n  - { trace: bt2 }\n  - { key: bt2/goal }\n";
+  assert.equal(ok(rename("boxes:\n  m:\n    blocks:\n      bt: { tree: t.xml }\n      bt2: { tree: u.xml }\n" + tree, "bt", "mission")),
+               "boxes:\n  m:\n    blocks:\n      mission: { tree: t.xml }\n      bt2: { tree: u.xml }\n" +
+               "taps:\n  - { trace: mission, record: true }\n  - { key: mission/goal, publish: true }\n  - { key: \"mission/x\" }\n  - { trace: bt2 }\n  - { key: bt2/goal }\n");
 });
 
 test("a name for a new block", () => {
@@ -3017,6 +3022,12 @@ test("a sub-graph's ports: exposed, fed to one more block, renamed with their bl
   d = ok(dropSubgraphPortEnds(t, (_s, _n, e) => e.startsWith("motor.")));
   assert.ok(d.includes("goal: { to: [ctl.goal] }") && d.includes("  outputs: {}") && !d.includes("torque"));
   assert.equal(ok(dropSubgraphPortEnds(file, () => false)), file);
+  // A sim port binds one inner port: it is renamed with its block, and goes with it
+  const sim = "ports:\n  inputs:\n    cmd: { to: drv.cmd }\n  sim:\n    wheel: { bind: drv.wheel }\n    arm:\n      bind: other.arm\n";
+  assert.equal(ok(renameSubgraphPortEnds(sim, "drv", "motor")),
+               "ports:\n  inputs:\n    cmd: { to: motor.cmd }\n  sim:\n    wheel: { bind: motor.wheel }\n    arm:\n      bind: other.arm\n");
+  assert.equal(ok(dropSubgraphPortEnds(sim, (_s, _n, e) => e.startsWith("drv."))), "ports:\n  inputs: {}\n  sim:\n    arm:\n      bind: other.arm\n");
+  assert.equal(ok(dropSubgraphPortEnds(sim, (_s, _n, e) => e.startsWith("drv.") || e.startsWith("other."))), "ports:\n  inputs: {}\n  sim: {}\n");
 });
 
 test("listInstalledTrees offers installed packages' trees by pkg://, the first prefix winning, not the project's own", () => {

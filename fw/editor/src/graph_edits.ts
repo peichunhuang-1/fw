@@ -897,9 +897,19 @@ export function rename(text: string, from: string, to: string): EditResult {
   }
   const taps = pairOf(root, "taps")?.value;
   if (isSeq(taps)) {
+    // A tree's trace names its block, a tree's key is block/key: the name before the slash is the block's
+    const inTreeTap = (v: unknown, keyed: boolean) => {
+      if (!isScalar(v) || typeof v.value !== "string") return;
+      if (keyed ? !v.value.startsWith(from + "/") : v.value !== from) return;
+      const r = (v as unknown as Located).range;
+      const at = r[0] + text.slice(r[0], r[1]).indexOf(from);
+      splices.push([at, at + from.length, to]);
+    };
     for (const t of taps.items) {
       inScalar(pairOf(t, "output")?.value);
       inScalar(pairOf(t, "resource")?.value);
+      inTreeTap(pairOf(t, "trace")?.value, false);
+      inTreeTap(pairOf(t, "key")?.value, true);
     }
   }
   const groups = pairOf(root, "groups")?.value;  // a group lists its blocks by name (§4.3 groups)
@@ -1053,7 +1063,19 @@ export function dropSubgraphPortEnds(text: string, drop: (side: string, name: st
     }
     splices.push(...dropItems(text, sidePair.value, sidePair.key, (i) => whole.has(i)));
   }
+  // A sim port binds one inner port (bind: block.port): it goes with it
+  const sim = pairOf(ports, "sim");
+  if (sim && isMap(sim.value))
+    splices.push(...dropItems(text, sim.value, sim.key, (i) => {
+      const bind = simBind(i as Pair);
+      return isScalar(bind) && drop("sim", keyOf(i as Pair), String(bind.value));
+    }));
   return { text: splices.length ? apply(text, splices) : text };
+}
+
+// A sim port's inner port: { bind: block.port }
+function simBind(item: Pair): unknown {
+  return isMap(item.value) ? pairOf(item.value, "bind")?.value : undefined;
 }
 
 // The ports' inner ends that name a block renamed from `from` to `to`
@@ -1078,6 +1100,8 @@ export function renameSubgraphPortEnds(text: string, from: string, to: string): 
       else fix(value, true);
     }
   }
+  const sim = pairOf(ports, "sim");
+  if (sim && isMap(sim.value)) for (const item of sim.value.items) fix(simBind(item), true);
   return { text: splices.length ? apply(text, splices) : text };
 }
 
