@@ -1238,8 +1238,11 @@ test("an instance's ports through the instances it places, down to the blocks th
   ];
   assert.deepEqual(runningPorts(instances, "slam"), { inputs: { img: ["slam__front.img", "slam__track__orb.img"] }, outputs: { pose: "slam__track__ba.pose" } });
   assert.equal(runningPorts(instances, "nope"), null);
-  const read = readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], subgraphs: [{ name: "slam", inputs: { img: ["slam__a.img"] }, outputs: { pose: "slam__a.pose" }, probes: { t: ["slam__a.pose"] }, config: null }] }));
-  assert.deepEqual((read as { instancePorts: unknown }).instancePorts, [{ name: "slam", inputs: { img: ["slam__a.img"] }, outputs: { pose: "slam__a.pose" }, probes: { t: ["slam__a.pose"] } }]);
+  const read = readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], subgraphs: [{ name: "slam", inputs: { img: ["slam__a.img"] }, outputs: { pose: "slam__a.pose" }, probes: { t: ["slam__a.pose"] }, trees: { slam__tracking: "pkg://orb/t.tree.yaml" }, config: null }] }));
+  assert.deepEqual((read as { instancePorts: unknown }).instancePorts, [{ name: "slam", inputs: { img: ["slam__a.img"] }, outputs: { pose: "slam__a.pose" }, probes: { t: ["slam__a.pose"] }, trees: { slam__tracking: "pkg://orb/t.tree.yaml" } }]);
+  // From an fw before it listed them: none
+  const old = readCheckOutput(JSON.stringify({ fw_check: 1, diagnostics: [], subgraphs: [{ name: "slam", config: null }] }));
+  assert.deepEqual((old as { instancePorts: { trees?: unknown }[] }).instancePorts[0].trees, {});
 });
 
 test("a tap shows what was asked for until the statistics say so", () => {
@@ -1953,6 +1956,11 @@ test("a tap inside a sub-graph instance (<instance>/<block>...): written on the 
   assert.match(text, /taps:\n  - \{ probe: slam\/tracking, record: true \}\n$/);
   assert.deepEqual(tapsOf(text).taps, [{ kind: "probe", ref: "slam/tracking", record: true, publish: false, period: null }]);
   assert.match(ok(rename(text, "slam", "vo")), /- \{ probe: vo\/tracking, record: true \}\n$/);
+  assert.match(ok(remove(text, { nodes: ["slam"], edges: [] })), /taps: \[\]\n$/);
+  // A key of an inner behavior block, from its tree's view: <instance>/<block>/<key>
+  text = ok(setTap(HEAD, "key", "slam/tracking/state", "publish", true));
+  assert.deepEqual(tapsOf(text).taps, [{ kind: "key", ref: "slam/tracking/state", record: false, publish: true, period: null }]);
+  assert.match(ok(rename(text, "slam", "vo")), /- \{ key: vo\/tracking\/state, publish: true \}\n$/);
   assert.match(ok(remove(text, { nodes: ["slam"], edges: [] })), /taps: \[\]\n$/);
 });
 

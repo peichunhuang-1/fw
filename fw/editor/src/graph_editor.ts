@@ -45,7 +45,7 @@ import { configTarget, paramsFileText } from "./params_template";
 import type { ParamsUse } from "./params_template";
 import { ProjectEnv } from "./project_env";
 import { readRobotsRoot, ROBOTS_ROOT } from "./robots_root";
-import type { Elsewhere, FromWebview, GraphUri, GraphView, PaletteItem, Probe, Problem, Target, TapKind, ThreadBudget, ToWebview, WorldLive } from "../shared/protocol";
+import type { Elsewhere, FileTap, FileTapKind, FromWebview, GraphUri, GraphView, PaletteItem, Probe, Problem, Target, TapKind, ThreadBudget, ToWebview, WorldLive } from "../shared/protocol";
 import { HARDWARE_HANDLE } from "../shared/protocol";
 import { readWorldProbe } from "./sim_world";
 import { graphSha, runView } from "./run_state";
@@ -475,12 +475,27 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.debounce = setTimeout(() => void this.check(), CHECK_DEBOUNCE_MS);
   }
 
-  // The instances of behavior blocks in this graph, SubTrees included (S6d L1)
+  // The instances of behavior blocks in this graph, SubTrees included (S6d L1); those inside its sub-graph instances
+  // too, by the names they run under (slam__tracking), as fw check last read them
   get treeInstances(): TreeInstance[] {
-    return treeInstances(blockTrees(this.viewText()), this.treeInfos);
+    const inner = this.instancePorts.flatMap((i) => Object.entries(i.trees ?? {}).map(([block, tree]) => ({ block, tree })));
+    return treeInstances([...blockTrees(this.viewText()), ...inner], this.treeInfos);
   }
 
-  // What the last check said of a tree file (relative to graphs/), load-time checks included; null: it has not run
+  // An installed package's tree file (pkg://<pkg>/<rel>) in the first prefix that has the package; null when none does
+  installedTreeFile(tree: string): string | null {
+    const rest = tree.slice("pkg://".length);
+    const pkg = rest.slice(0, rest.indexOf("/"));
+    const prefix = this.prefixes.find((p) => fs.existsSync(path.join(p, "share", pkg)));
+    return prefix ? path.join(prefix, "share", pkg, "trees", ...rest.slice(pkg.length + 1).split("/")) : null;
+  }
+
+  // The tree files the last check read, with their ports and SubTrees: an installed tree's view shows them
+  get checkedTrees(): TreeInfo[] {
+    return this.treeInfos;
+  }
+
+    // What the last check said of a tree file (relative to graphs/), load-time checks included; null: it has not run
   treeProblems(rel: string): Problem[] | null {
     return this.checked === null ? null : this.checked.filter((d) => d.file === rel);
   }
@@ -655,19 +670,30 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const pkgOfView = installedPackageOf(this.doc.uri.fsPath);
     if (tree !== null && pkgOfView !== null && !tree.startsWith("pkg://"))
       tree = `pkg://${pkgOfView}/${tree.startsWith("trees/") ? tree.slice("trees/".length) : tree}`;
-    if (tree !== null && tree.startsWith("pkg://")) {  // an installed package's tree: read-only, as text (UX plan §4.4)
+    if (tree !== null && tree.startsWith("pkg://")) {  // an installed package's tree: in the tree editor, read-only (UX plan §4.4)
       const rest = tree.slice("pkg://".length);
       const pkg = rest.slice(0, rest.indexOf("/"));
+      // This view's own package is the folder it was opened from (its prefixes may not be known yet: it is outside the
+      // workspace); another package, the first prefix that has it
+      const ownShare = pkg === pkgOfView ? this.doc.uri.fsPath.slice(0, this.doc.uri.fsPath.lastIndexOf(`${path.sep}subgraphs${path.sep}`)) : null;
       const prefix = this.prefixes.find((p) => fs.existsSync(path.join(p, "share", pkg)));
-      const file = prefix ? path.join(prefix, "share", pkg, "trees", ...rest.slice(pkg.length + 1).split("/")) : null;
+      const share = ownShare ?? (prefix ? path.join(prefix, "share", pkg) : null);
+      const file = share ? path.join(share, "trees", ...rest.slice(pkg.length + 1).split("/")) : null;
       if (!file || !fs.existsSync(file)) return this.tell(`Tree file not found: ${tree}`);
-      return vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(file)), { preview: true });
+      await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), TREE_VIEW_TYPE);
+      // What runs it: this graph's block, or, in a view of an instance, that block of the instance in its parent
+      const iv = this.instanceView;
+      if (iv) this.editor.trees?.session(vscode.Uri.file(file))?.bind({ graph: iv.parentFile, instance: `${iv.instance}__${node}` });
+      else if (pkgOfView === null) this.editor.trees?.session(vscode.Uri.file(file))?.bind({ graph: this.doc.uri.fsPath, instance: node });
+      return;
     }
     if (tree !== null) {  // a behavior block opens its tree file in the tree editor (K1)
       const file = path.join(projectRoot(this.doc.uri.fsPath), "graphs", tree);
       if (!fs.existsSync(file)) return this.tell(`Tree file not found: ${file}`);
       await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), TREE_VIEW_TYPE);
-      this.editor.trees?.session(vscode.Uri.file(file))?.bind({ graph: this.doc.uri.fsPath, instance: node });  // K2
+      const iv = this.instanceView;  // in a view of an instance: that block of the instance, in its parent (K2)
+      this.editor.trees?.session(vscode.Uri.file(file))?.bind(iv ? { graph: iv.parentFile, instance: `${iv.instance}__${node}` }
+                                                                  : { graph: this.doc.uri.fsPath, instance: node });
       return;
     }
     const block = this.lastGraph?.blocks.find((candidate) => candidate.id === node);
@@ -1003,21 +1029,32 @@ export class GraphSession extends CanvasSession<ToWebview> {
   }
 
   // A tap written in taps:, so every run has it (§4.10). A new resource tap asks how often; Esc writes nothing.
-  async setFileTap(kind: "output" | "resource" | "trace" | "probe", ref: string, which: TapSwitch, on: boolean) {
+  async setFileTap(kind: FileTapKind, ref: string, which: TapSwitch, on: boolean): Promise<boolean> {
     const iv = this.instanceView;
-    if (iv) {  // written in the parent's taps:, as <instance>/<block>.<port> or <instance>/<block>
+    if (iv) {  // written in the parent's taps:, as <instance>/<block>.<port>, <instance>/<block> or <instance>/<block>/<key>
       const parent = this.editor.session(vscode.Uri.file(iv.parentFile));
       if (kind === "resource" || kind === "probe") this.tell(`A ${kind} inside a sub-graph instance is tapped from the graph that places it`);
       else if (!parent) this.tell(`Open ${path.basename(iv.parentFile)} to write this instance's taps in it`);
       else await parent.setFileTap(kind, `${iv.instance}/${ref}`, which, on);
-      return this.refreshFileTaps();
+      this.refreshFileTaps();
+      return true;
     }
     let period: string | null = null;
     if (kind === "resource" && on && !tapsOf(this.viewText()).taps.some((t) => t.kind === kind && t.ref === ref)) {
       period = (await this.ask(`How often to sample ${ref} (period)`, "1s", periodProblem, "1s"))?.trim() ?? null;
-      if (!period || periodProblem(period)) return this.post(this.fileTapsMessage());  // the switch goes back
+      if (!period || periodProblem(period)) {
+        this.post(this.fileTapsMessage());  // the switch goes back
+        return false;
+      }
     }
-    if (!(await this.edit((text) => setTap(text, kind, ref, which, on, period)))) this.post(this.fileTapsMessage());
+    const done = await this.edit((text) => setTap(text, kind, ref, which, on, period));
+    if (!done) this.post(this.fileTapsMessage());
+    return done;
+  }
+
+  // The taps written in this graph (taps:), as a behavior block's view reads its keys'
+  get fileTaps(): FileTap[] {
+    return tapsOf(this.viewText()).taps;
   }
 
   // What the block does once it is in error (§5). restart asks how long to wait before each restart; Esc writes nothing.

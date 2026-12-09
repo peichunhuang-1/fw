@@ -172,6 +172,8 @@ export type ToTreeWebview =
   | { type: "binding"; options: BindingOption[]; current: number | null }
   | { type: "live"; live: TreeLive | null }
   | { type: "tapDone"; slot: string; ok: boolean }
+  // The bound graph's key taps (taps: - { key: ... }) of the bound block, by slot; null: none can be written (not bound)
+  | { type: "fileKeyTaps"; taps: { slot: string; record: boolean; publish: boolean }[] | null }
   // A replay bound (S3), and whether the tab takes edits (S3-4)
   | { type: "replay"; bar: ReplayBar | null; readOnly: boolean };
 
@@ -207,4 +209,6 @@ export type FromTreeWebview =
   | { type: "bind"; to: BindTarget | null }
   | { type: "replayOp"; op: ReplayOp }
   | { type: "tap"; slot: string; which: TapSwitch; record: boolean; publish: boolean }
+  // A key's tap written in the bound graph's taps:, so every run has it
+  | { type: "fileKeyTap"; slot: string; which: TapSwitch; on: boolean }
   | { type: "answer"; id: number; value: unknown };  // tests only

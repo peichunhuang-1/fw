@@ -161,7 +161,7 @@ probes:
   imu:      [imu_preintegration.frame_imu]
 ```
 
-放置它的人在實例的詳細面板（**Probes**，record／publish）打開其中一組，會在他們的圖的 `taps:` 寫入 `{ probe: slam/tracking, record: true }`（[圖檔：子圖的 probe](../reference/graph-file.md)）。圖在執行時，雙擊實例會以唯讀方式打開子圖，並顯示這個實例實際在跑的數據：每個內部 block 的頻率與健康狀態；任何內部輸出都可以 tap，可以只開這次執行，或寫進放置它的圖的 `taps:`，寫成 `slam/<block>.<port>`。
+放置它的人在實例的詳細面板（**Probes**，record／publish）打開其中一組，會在他們的圖的 `taps:` 寫入 `{ probe: slam/tracking, record: true }`（[圖檔：子圖的 probe](../reference/graph-file.md)）。圖在執行時，雙擊實例會以唯讀方式打開子圖，並顯示這個實例實際在跑的數據：每個內部 block 的頻率與健康狀態；任何內部輸出都可以 tap，可以只開這次執行，或寫進放置它的圖的 `taps:`，寫成 `slam/<block>.<port>`。在其中雙擊行為樹 block（`tracking`）會以唯讀方式在樹編輯器打開安裝的樹，並綁定到實際執行它的 block `slam__tracking`：可以看到哪個節點在跑、哪個失敗，以及每個 key 的值。key 的 tap 可以只開這次執行，或在 **in graph** 打開，寫進放置它的圖，成為 `{ key: slam/tracking/<key>, record: true }`。樹卡在 `initialize` 時，就能在這裡看到是哪個條件一直不成立。
 
 ## A6.3 打包成 .deb
 

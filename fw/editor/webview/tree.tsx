@@ -618,6 +618,27 @@ function DataView({ tree, routes, layoutNonce, failed, problems, selected, setSe
 // Key taps asked for and not yet in the statistics (as on the graph, §4.9): the switch shows what was asked meanwhile
 const TapContext = createContext<{ asked: ReadonlyMap<string, TapState>; press: (slot: string, which: TapSwitch, next: TapState) => void }>(
   { asked: new Map(), press: () => {} });
+// The key taps written in the bound graph's taps: (every run has them); null: none can be written here
+const FileKeyTapContext = createContext<{ slot: string; record: boolean; publish: boolean }[] | null>(null);
+
+// A key's tap in the graph's taps: (- { key: <block>/<key> }), written in the graph bound, also when the tree is installed
+function KeyFileTap({ slot }: { slot: string }) {
+  const taps = useContext(FileKeyTapContext);
+  if (taps === null) return null;
+  const t = taps.find((x) => x.slot === slot);
+  const one = (which: TapSwitch) => (
+    <label className="tap-switch" title="Written in the graph's taps: every run has it">
+      <input type="checkbox" data-file-tap={`${slot}/${which}`} checked={t?.[which] ?? false}
+             onChange={(e) => host.postMessage({ type: "fileKeyTap", slot, which, on: e.target.checked })} />
+      {which}
+    </label>
+  );
+  return (
+    <div className="stat-row" id="key-file-tap">
+      <span className="details-key">in graph</span> <span className="tap-switches">{one("record")}{one("publish")}</span>
+    </div>
+  );
+}
 
 // A key's tap switches (L8): only what runs changes; to keep it, it is written in the graph's taps:
 function KeyTap({ k }: { k: KeyLive }) {
@@ -626,7 +647,7 @@ function KeyTap({ k }: { k: KeyLive }) {
   const state = asked.get(k.slot) ?? k.tap;
   const why = (which: TapSwitch) => live.refused.find((r) => r.slot === k.slot && r.which === which)?.why;
   const one = (which: TapSwitch) => (
-    <label className="tap-switch" title={why(which) ?? "Only while it runs: to keep it, write it in the graph's taps:"}>
+    <label className="tap-switch" title={why(which) ?? "Only while it runs: to keep it, turn it on in graph below"}>
       <input type="checkbox" data-tap={`${k.slot}/${which}`} checked={state[which]} disabled={why(which) !== undefined}
              onChange={(e) => press(k.slot, which, { ...state, [which]: e.target.checked })} />
       {which}
@@ -658,6 +679,7 @@ function KeyNumbers({ name }: { name: string }) {
       <div className="tree-line key-value" id="key-value">{valueText(k)}</div>
       <div className="stat-note">{k.type} · writes {k.writes} · stamp {stampText(k.stamp)}{k.slot !== name ? ` · runs as ${k.slot}` : ""}</div>
       {tappable && <KeyTap k={k} />}
+      <KeyFileTap slot={k.slot} />
     </div>
   );
 }
@@ -1043,6 +1065,7 @@ function App() {
   const [live, setLive] = useState<TreeLive | null>(null);
   const [replay, setReplay] = useState<{ bar: ReplayBar | null; readOnly: boolean }>({ bar: null, readOnly: false });
   const [asked, setAsked] = useState<ReadonlyMap<string, TapState>>(new Map());
+  const [fileKeyTaps, setFileKeyTaps] = useState<{ slot: string; record: boolean; publish: boolean }[] | null>(null);
   // What was asked shows until the statistics say the same; with nothing running there is nothing to wait for
   useEffect(() => setAsked((old) => {
     if (old.size === 0) return old;
@@ -1075,6 +1098,7 @@ function App() {
       else if (data.type === "editResult") setEditError(data.error);
       else if (data.type === "binding") setBinding({ options: data.options, current: data.current });
       else if (data.type === "live") setLive(data.live);
+      else if (data.type === "fileKeyTaps") setFileKeyTaps(data.taps);
       else if (data.type === "replay") setReplay({ bar: data.bar, readOnly: data.readOnly });
       else if (data.type === "tapDone" && !data.ok) setAsked((old) => {
         const next = new Map(old);
@@ -1163,6 +1187,7 @@ function App() {
       <ReadOnlyContext.Provider value={replay.readOnly}>
       <LiveContext.Provider value={live}>
       <TapContext.Provider value={tapControl}>
+      <FileKeyTapContext.Provider value={fileKeyTaps}>
       <div className="workspace">
         {view === "control" && !replay.readOnly && <Palette items={palette.items} />}
         <div className={`canvas${live?.replay && !live.replay.known ? " replay-unknown" : ""}`}>
@@ -1191,6 +1216,7 @@ function App() {
         </div>
         </div>
       </div>
+      </FileKeyTapContext.Provider>
       </TapContext.Provider>
       </LiveContext.Provider>
       </ReadOnlyContext.Provider>

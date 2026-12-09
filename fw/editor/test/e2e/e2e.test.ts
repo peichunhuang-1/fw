@@ -45,6 +45,14 @@ root:
   Sequence:
     children:
       - pose_ok: { pose: "{pose}" }
+      - SubTree: { tree: trees/e2e_check.tree.yaml, name: check, pose: "{pose}" }
+`;
+// Its SubTree: its numbers run under nav/check
+const BT_SUB = `version: 1
+inputs:
+  pose: { type: geometry_msgs/msg/PoseStamped }
+root:
+  pose_ok: { pose: "{pose}" }
 `;
 const BT_GRAPH = `version: 1
 ros_distro: humble
@@ -232,6 +240,8 @@ suite("the real fw launch", () => {
     const tree = path.join(root, "graphs", "trees", "e2e_nav.tree.yaml");
     fs.mkdirSync(path.dirname(tree), { recursive: true });
     fs.writeFileSync(tree, BT_TREE);
+    const sub = path.join(root, "graphs", "trees", "e2e_check.tree.yaml");
+    fs.writeFileSync(sub, BT_SUB);
     const { uri, session, api } = await open(BT_GRAPH);
     await clickWhenThere(session, "#run");
     await until(`active, with fw check saying ${JSON.stringify(vscode.languages.getDiagnostics(uri).map((d) => d.message))}`, () => count(session, ".box-state-active"), (n) => n === 1);
@@ -262,6 +272,18 @@ suite("the real fw launch", () => {
     assert.equal(await tab.probe({ action: "click", selector: '.react-flow__node[data-id="key:pose"]' }), true);
     await clickWhenThere(tab, '[data-tap="pose/publish"]');
     await until("the box says the key's tap is on", () => tapped("_key/pose"));
+
+    // The SubTree's tab, from its card: bound to nav/check, with its own numbers
+    assert.equal(await tab.probe({ action: "click", selector: "#view-control" }), true);
+    await until("the SubTree's card", () => count(tab, '.react-flow__node-card[data-id="1"]'), (n) => n === 1);
+    assert.equal(await tab.probe({ action: "dblclick", selector: '.react-flow__node-card[data-id="1"]' }), true);
+    const subTab = (await until("the SubTree's tab", () => api.trees!.session(vscode.Uri.file(sub))))!;
+    await until("bound to it", () => subTab.bound?.instance, (i) => i === "nav/check");
+    await until(`its numbers, with ${JSON.stringify(subTab.bindingOptions())} and ${trees()}`, () => subTab.liveView()?.nodes ?? null,
+                (n) => n !== null && Object.keys(n).length > 0);
+    await until("its root's colour", () => subTab.probe({ action: "attr", selector: '.react-flow__node-card[data-id=""] .tree-card', name: "data-status" }),
+                (v) => typeof v === "string" && v !== "");
+    assert.ok(await count(subTab, '.live-dot[data-last="success"]') >= 1, "pose_ok returned success last");
 
     await vscode.commands.executeCommand("vscode.openWith", uri, "fw.graph");
     await clickWhenThere(session, "#stop");

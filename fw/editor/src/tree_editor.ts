@@ -28,7 +28,7 @@ import type { KeyParams, PortRef } from "./tree_edits";
 import { connectProblem, keyNameProblem, layoutIdOf, newKeyFor } from "../shared/tree_data";
 import { builtinViews, parseTree, takenNames, treeClasses, treePalette } from "./tree_model";
 import { TREE_VIEW_TYPE } from "../shared/tree_protocol";
-import { keyTapTarget, treeLive } from "../shared/tree_live";
+import { installedTree, isInstalledTree, keyTapTarget, treeLive } from "../shared/tree_live";
 import type { TreeLive } from "../shared/tree_live";
 import type { BindTarget, BindingOption, DataPort, DataView, FromTreeWebview, KeyOrigin, PortField, ReplayBar, ReplayOp, ToTreeWebview,
               TreeNodeView, TreeView } from "../shared/tree_protocol";
@@ -40,18 +40,22 @@ import type { ReplayHandle } from "./viewer_link";
 const CHECK_DEBOUNCE_MS = 300;
 const MANIFEST_POLL_MS = 1000;
 
-// The file's path relative to the project's graphs/ folder, as fw writes it; null when it is not under it
+// The file's path relative to the project's graphs/ folder, as fw writes it; an installed package's tree
+// (<prefix>/share/<pkg>/trees/<rel>) as pkg://<pkg>/<rel>; null when it is neither
 export function treeRelative(file: string): string | null {
   const graphs = path.join(projectRoot(file), "graphs");
   const rel = path.relative(graphs, file);
-  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) return installedTree(path.resolve(file));
   return rel.split(path.sep).join("/");
 }
+
 
 // What a tab bound to a replay does not take (§6 M9 S3-4)
 const EDITS = new Set<FromTreeWebview["type"]>(["add", "move", "remove", "set", "connect", "disconnect", "newKey", "renameKey",
   "removeKey", "removeResource", "declareKey", "setKey", "moved", "autoLayout", "newBlock", "tap", "addPort", "setPort", "changeRole", "setTree"]);
 const READ_ONLY = "This tab shows a replay: it takes no edits (choose another binding to edit)";
+const INSTALLED = "This tree is installed with its package: it takes no edits here (change it in its own project). " +
+  "What it records is written in the graph that places it";
 // What a change to the tree's interface does not change (C3)
 const NOT_FOLLOWED = "The trees and graphs that connect to it are not changed; fw check will show where they no longer fit.";
 
@@ -107,8 +111,9 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     this.panels.add(panel);
     panel.title = this.title;
     panel.webview.onDidReceiveMessage((m: FromTreeWebview) => {
-      if (this.readOnly && EDITS.has(m.type)) {
-        if (m.type !== "moved" && m.type !== "autoLayout" && m.type !== "tap") this.refuse(READ_ONLY);
+      // An installed tree takes its key taps (only what runs changes); a replay has none
+      if (this.readOnly && EDITS.has(m.type) && !(m.type === "tap" && !this.replay && !this.isRecorded)) {
+        if (m.type !== "moved" && m.type !== "autoLayout" && m.type !== "tap") this.refuse(this.installed ? INSTALLED : READ_ONLY);
         return;
       }
       switch (m.type) {
@@ -119,6 +124,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
           void panel.webview.postMessage(this.paletteMessage());
           void panel.webview.postMessage(this.bindingMessage());
           void panel.webview.postMessage({ type: "live", live: this.liveView() } satisfies ToTreeWebview);
+          void panel.webview.postMessage(this.fileKeyTapsMessage());
           void panel.webview.postMessage(this.replayMessage());
           break;
         case "csp":
@@ -197,6 +203,9 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
         case "tap":
           void this.tap(m.slot, m.which, m.record, m.publish);
           break;
+        case "fileKeyTap":
+          void this.fileKeyTap(m.slot, m.which, m.on);
+          break;
         case "replayOp":
           void this.replayOp(m.op);
           break;
@@ -236,8 +245,9 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
 
   protected reparse() {
     const rel = this.rel;
-    const info = this.infos.find((t) => t.path === rel) ?? null;
-    const parsed = parseTree(this.doc.getText(), info, this.infos, this.manifest, this.layout);
+    const infos = this.installed ? this.boundGraph()?.checkedTrees ?? this.infos : this.infos;
+    const info = infos.find((t) => t.path === rel) ?? null;
+    const parsed = parseTree(this.doc.getText(), info, infos, this.manifest, this.layout);
     if (parsed.tree) this.last = parsed.tree;
     this.shown = { type: "tree", tree: parsed.tree ?? this.last, parseError: parsed.error, file: rel ?? "", routes: this.routes };
     this.post(this.shown);
@@ -301,6 +311,8 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     const running = (this.running = new AbortController());
     const rel = this.rel;
     if (rel === null) return this.setStatus("fw check did not run: a tree file is in the project's graphs/ folder");
+    // fw checks an installed tree with the graph that places it (its marks are that graph's, L1)
+    if (isInstalledTree(rel)) return this.setStatus(null);
     const env = await this.env();
     if (running.signal.aborted) return;
     if (typeof env === "string") return this.setStatus(`fw check did not run: ${env}`);
@@ -816,15 +828,19 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     for (const sample of this.boundGraph()?.liveBoxes ?? [])
       if (sample.stats.trees?.some((t) => t.block === block)) this.liveNow = sample;
     for (const p of this.panels) p.title = this.title;
+    if (this.installed) this.reparse();  // its ports and SubTrees are as the graph's check read them
     this.post(this.bindingMessage());
     this.post(this.problemsMessage());
     this.postLive();
+    this.post(this.fileKeyTapsMessage());
   }
 
   // The bound graph checked, changed, or closed: the instances and its marks may be others now. Closed, what it sent
   // goes: opened again, it would show as if it still ran (L7)
   graphChanged() {
     if (this.binding && !this.boundGraph()) this.liveNow = this.liveBefore = null;
+    if (this.installed) this.reparse();
+    this.post(this.fileKeyTapsMessage());
     this.post(this.bindingMessage());
     this.post(this.problemsMessage());
     this.postLive();
@@ -848,6 +864,30 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
 
   tapsChanged(graph: GraphSession) {
     if (this.binding && graph.doc.uri.fsPath === this.binding.graph) this.postLive();
+  }
+
+  // The bound block as the graph's taps: write it: slam__tracking runs inside instance slam as slam/tracking
+  private get tapBlock(): string | null {
+    if (!this.binding || this.replay) return null;
+    return this.binding.instance.split("/")[0].split("__").join("/");
+  }
+
+  // The key taps written in the bound graph, of the bound block (L8): every run has them
+  private fileKeyTapsMessage(): ToTreeWebview {
+    const block = this.tapBlock;
+    const graph = this.boundGraph();
+    if (block === null || !graph || this.bindingMissing) return { type: "fileKeyTaps", taps: null };
+    const prefix = `${block}/`;
+    return { type: "fileKeyTaps", taps: graph.fileTaps.filter((t) => t.kind === "key" && t.ref.startsWith(prefix))
+      .map((t) => ({ slot: t.ref.slice(prefix.length), record: t.record, publish: t.publish })) };
+  }
+
+  private async fileKeyTap(slot: string, which: TapSwitch, on: boolean) {
+    const block = this.tapBlock;
+    const graph = this.boundGraph();
+    if (block === null || !graph) this.refuse("Bind this tab to a graph that runs it to write its taps there");
+    else await graph.setFileTap("key", `${block}/${slot}`, which, on);
+    this.post(this.fileKeyTapsMessage());
   }
 
   liveView(): TreeLive | null {
@@ -880,7 +920,11 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
   }
 
   get readOnly(): boolean {
-    return this.replay !== null || this.isRecorded;
+    return this.replay !== null || this.isRecorded || this.installed;
+  }
+
+  get installed(): boolean {
+    return isInstalledTree(this.rel);
   }
 
   get replayBound(): { replay: string; block: string; instance: string } | null {
@@ -1085,6 +1129,25 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
     }
   }
 
+  // A SubTree's file: the project's, under graphs/; an installed package's (pkg://), where it is installed. An installed
+  // tree names its SubTrees as its project did (relative to graphs/): they are its package's (tree_file.cpp)
+  private subtreeFile(tree: string): string | null {
+    const mine = this.rel;
+    if (isInstalledTree(mine) && !tree.startsWith("pkg://")) {
+      const pkg = mine!.slice("pkg://".length).split("/")[0];
+      tree = `pkg://${pkg}/${tree.startsWith("trees/") ? tree.slice("trees/".length) : tree}`;
+    }
+    if (!tree.startsWith("pkg://")) return path.join(projectRoot(this.doc.uri.fsPath), "graphs", tree);
+    // This tree's own package: the folder it is in (share/<pkg>/trees/), whatever the prefixes
+    if (isInstalledTree(mine)) {
+      const [pkg, ...rest] = mine!.slice("pkg://".length).split("/");
+      const [want, ...wantRest] = tree.slice("pkg://".length).split("/");
+      if (want === pkg) return path.join(path.resolve(path.dirname(this.doc.uri.fsPath), ...rest.slice(1).map(() => "..")), ...wantRest);
+    }
+    const graph = this.boundGraph() ?? this.editor.graphSessions[0];
+    return graph?.installedTreeFile(tree) ?? null;
+  }
+
   async open(nodePath: number[]) {
     const node = this.last?.nodes.find((n) => n.id === nodePath.join("."));
     if (!node) return;
@@ -1096,8 +1159,8 @@ export class TreeSession extends CanvasSession<ToTreeWebview> {
         if (!node.name) return this.tell("fw check has not named this SubTree yet; try again in a moment.");
         return this.replays.open(r.handle, r.block, `${r.instance}/${node.name}`, node.tree, this.subtreeAliases(node), this.doc.uri.fsPath, false);
       }
-      const file = path.join(projectRoot(this.doc.uri.fsPath), "graphs", node.tree);
-      if (!fs.existsSync(file)) return this.tell(`Tree file not found: ${file}`);
+      const file = this.subtreeFile(node.tree);
+      if (!file || !fs.existsSync(file)) return this.tell(`Tree file not found: ${file ?? node.tree}`);
       await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), TREE_VIEW_TYPE);
       // Bound here, so is the SubTree's tab: to this instance's SubTree (K2)
       if (this.binding && node.name) this.editor.trees?.session(vscode.Uri.file(file))?.bind({ graph: this.binding.graph, instance: `${this.binding.instance}/${node.name}` });

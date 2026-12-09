@@ -602,6 +602,7 @@ edges:
 taps:
   - { output: left/speed.cmd, record: true }
   - { trace: nav/d/loc, record: true }
+  - { key: nav/d/loc/pose, publish: true }
 )",
                                         p.graph());
     CHECK(r.errors.empty());
@@ -622,7 +623,8 @@ taps:
     CHECK(es.count("left__speed.plan -> planner.plan") && es.count("asker.pose -> left__loc.pose"));
     CHECK(es.count("robot://r1/hardware -> left__speed.hw") && es.count("robot://r1/hardware -> nav__d__motors.hw"));
     // taps of inner blocks
-    CHECK(g.taps.size() == 2 && g.taps[0].output == "left__speed.cmd" && g.taps[1].trace == "nav__d__loc");
+    CHECK(g.taps.size() == 3 && g.taps[0].output == "left__speed.cmd" && g.taps[1].trace == "nav__d__loc" &&
+          g.taps[2].key == "nav__d__loc/pose");
     const auto& inst = r.graph->subgraphs;
     const auto left = std::find_if(inst.begin(), inst.end(), [](const fw::SubgraphInstance& i) { return i.name == "left"; });
     CHECK(left != inst.end() && left->calls.at("plan") == "left__speed.plan" && left->serves.at("pose") == "left__loc.pose" &&
@@ -648,6 +650,7 @@ edges:
   - feed.y -> left.in
 taps:
   - { output: left/zz.y }
+  - { key: left/zz/k }
 )",
                                         p.graph());
     CHECK(!r.graph);
@@ -656,6 +659,7 @@ taps:
     CHECK(has(r.errors, "nested.subgraph.yaml:3:"));
     CHECK(has(r.errors, "sub-graph instance 'x': sim belongs to the parent graph"));
     CHECK(has(r.errors, "tap 'left/zz.y': no such block inside a sub-graph instance"));
+    CHECK(has(r.errors, "tap key 'left/zz/k': no such behavior block inside a sub-graph instance"));
 }
 
 // A sub-graph's probes: sets of taps its author offers; the parent turns one on by name, and each entry is tapped

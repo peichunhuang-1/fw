@@ -353,7 +353,7 @@ test("header entries: added under what is there or in a new section, fields set"
 // ---- What runs (S6d) ----
 
 import { cardLines } from "../webview/tree_layout";
-import { blockTrees, tapRequest, treeInstances, treeLive } from "../shared/tree_live";
+import { blockTrees, installedTree, isInstalledTree, tapRequest, treeInstances, treeLive } from "../shared/tree_live";
 import type { TreeStatsJson } from "../shared/tree_live";
 import type { LiveSample } from "../shared/live_stats";
 import type { TreeNodeView } from "../shared/tree_protocol";
@@ -378,6 +378,23 @@ test("instances: each behavior block, then its SubTrees in preorder; a loop is n
     { instance: "nav/back", tree: "trees/go.tree.yaml" },
     { instance: "nav/back/deep", tree: "trees/nav.tree.yaml" },
     { instance: "arm", tree: "trees/arm.tree.yaml" },
+  ]);
+});
+
+test("an installed package's tree is named pkg://<pkg>/<rel>, as fw names it; its SubTrees run under the instance's block", () => {
+  assert.equal(installedTree("/ws/install/orb_slam3_fw/share/orb_slam3_fw/trees/tracking/track_frame.tree.yaml"),
+               "pkg://orb_slam3_fw/tracking/track_frame.tree.yaml");
+  assert.equal(installedTree("C:\\ws\\install\\share\\p\\trees\\a.tree.yaml"), "pkg://p/a.tree.yaml");
+  assert.equal(installedTree("/ws/install/share/p/graphs/a.tree.yaml"), null);
+  assert.equal(installedTree("/ws/install/share/p/trees/a.graph.yaml"), null);
+  assert.equal(installedTree("/ws/src/p/graphs/trees/a.tree.yaml"), null);
+  assert.ok(isInstalledTree("pkg://p/a.tree.yaml") && !isInstalledTree("trees/a.tree.yaml") && !isInstalledTree(null));
+  // A block inside a sub-graph instance, as fw check lists it: its name is the one that runs
+  const infos = [runInfo("pkg://orb/tracking/track.tree.yaml", [["initialize", "pkg://orb/tracking/init.tree.yaml"]]),
+                 runInfo("pkg://orb/tracking/init.tree.yaml", [])];
+  assert.deepEqual(treeInstances([{ block: "slam__tracking", tree: "pkg://orb/tracking/track.tree.yaml" }], infos), [
+    { instance: "slam__tracking", tree: "pkg://orb/tracking/track.tree.yaml" },
+    { instance: "slam__tracking/initialize", tree: "pkg://orb/tracking/init.tree.yaml" },
   ]);
 });
 

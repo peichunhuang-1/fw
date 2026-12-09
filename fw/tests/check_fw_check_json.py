@@ -224,6 +224,7 @@ check(set(inst) == {"left", "right"} and inst["left"]["inputs"] == {"in": ["left
       inst["left"]["outputs"] == {"out": "left__q.out"} and inst["left"]["description"] == "two nots" and
       inst["right"]["box"] == "main", "the instances: %s" % doc.get("subgraphs"))
 check(inst["left"].get("probes") == {}, "an instance's probes, none here: %s" % inst["left"].get("probes"))
+check(inst["left"].get("trees") == {}, "an instance's behavior blocks, none here: %s" % inst["left"].get("trees"))
 # The graph's sha256 (a running box's) is made from the text and sub_files, as the editor makes it from its own text
 subs = doc.get("sub_files", [])
 whole = placed + "".join("\n%s\n%s" % (f["file"], f["sha256"]) for f in subs)

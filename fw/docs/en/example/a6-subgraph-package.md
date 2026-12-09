@@ -161,7 +161,7 @@ probes:
   imu:      [imu_preintegration.frame_imu]
 ```
 
-Whoever places it turns one on in the instance's details (**Probes**, record / publish), which writes `{ probe: slam/tracking, record: true }` in their graph's `taps:` ([Graph file: a sub-graph's probes](../reference/graph-file.md)). Opening the instance (double-click) shows the sub-graph read-only with what that instance runs, while the graph runs: each inner block's rates and health, and taps of any inner output, switched for the run or written in the placing graph's `taps:` as `slam/<block>.<port>`.
+Whoever places it turns one on in the instance's details (**Probes**, record / publish), which writes `{ probe: slam/tracking, record: true }` in their graph's `taps:` ([Graph file: a sub-graph's probes](../reference/graph-file.md)). Opening the instance (double-click) shows the sub-graph read-only with what that instance runs, while the graph runs: each inner block's rates and health, and taps of any inner output, switched for the run or written in the placing graph's `taps:` as `slam/<block>.<port>`. Double-clicking a behavior block there (`tracking`) opens its installed tree in the tree editor, read-only and bound to `slam__tracking`, the block that runs it: which node is running, which failed, and each key's value. A key's tap is switched for the run, or under **in graph** written in the placing graph as `{ key: slam/tracking/<key>, record: true }`. A tree stuck in `initialize` shows here which condition keeps failing.
 
 ## A6.3 Packaging as a .deb
 

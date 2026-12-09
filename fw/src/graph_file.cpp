@@ -1038,7 +1038,30 @@ private:
             ref = b + (dot == std::string::npos ? std::string() : ref.substr(dot));
             return true;
         };
+        // A key of an inner behavior block: <instance>/<block>/<key> -> <instance>__<block>/<key>
+        auto inner_key = [&](std::string& ref) {
+            const auto first = ref.find('/');
+            if (first == std::string::npos || !instances_.count(ref.substr(0, first)) || origins_.count(ref.substr(0, first))) return true;
+            std::string b = ref.substr(0, first);
+            for (std::size_t at = first; at != std::string::npos;) {
+                const auto next = ref.find('/', at + 1);
+                if (next == std::string::npos) return false;
+                b += kSubgraphSeparator + ref.substr(at + 1, next - at - 1);
+                if (origins_.count(b)) {
+                    ref = b + ref.substr(next);
+                    return true;
+                }
+                at = next;
+            }
+            return false;
+        };
         for (auto& t : g.taps) {
+            if (!t.key.empty() && !inner_key(t.key)) {
+                error(root["taps"] ? root["taps"] : root,
+                      "tap key '" + t.key + "': no such behavior block inside a sub-graph instance (<instance>/<block>/<key>)");
+                code("subgraph_port");
+                continue;
+            }
             if ((!t.output.empty() && !inner_block(t.output)) || (!t.trace.empty() && !inner_block(t.trace))) {
                 error(root["taps"] ? root["taps"] : root, "tap '" + (t.output.empty() ? t.trace : t.output) +
                                                              "': no such block inside a sub-graph instance (<instance>/<block>.<port>)");
