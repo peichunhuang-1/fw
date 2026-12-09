@@ -1815,6 +1815,16 @@ test("a ROS block's bindings are read, added to and changed in place, in either 
   assert.equal(text, HEAD + "      n:\n        ros: scan_in\n        topics:\n          scan: /scan\n          imu: /imu\n      m: { ros: x }\n");
   assert.equal(rosBoundOf(text, "nothing"), null);
   assert.ok("error" in setRosKey(text, "nothing", "topics", "a", "/a"));
+  // A topic written in full: bound to its topic, which changes in place; its stamp stays (diffbot's goal)
+  text = HEAD + "      goal: { ros: goal_in, topics: { goal: { topic: /goal_pose, stamp: header_or_receive } } }\n";
+  assert.deepEqual([...rosBoundOf(text, "goal")!.topics], [["goal", "/goal_pose"]]);
+  text = ok(setRosKey(text, "goal", "topics", "goal", "/nav/goal"));
+  assert.equal(text, HEAD + "      goal: { ros: goal_in, topics: { goal: { topic: /nav/goal, stamp: header_or_receive } } }\n");
+  text = HEAD + "      goal:\n        ros: goal_in\n        topics:\n          goal:\n            stamp: receive\n";
+  assert.equal(rosBoundOf(text, "goal")!.topics.size, 0, "no topic in it: unset");
+  text = ok(setRosKey(text, "goal", "topics", "goal", "/g"));
+  assert.equal(text, HEAD + "      goal:\n        ros: goal_in\n        topics:\n          goal:\n            stamp: receive\n            topic: /g\n");
+  assert.deepEqual([...rosBoundOf(text, "goal")!.topics], [["goal", "/g"]]);
 });
 
 test("on_error is set from the panel: report is taken out, and the restart keys go with anything but restart", () => {

@@ -206,7 +206,11 @@ export function rosBoundOf(text: string, name: string): RosBound | null {
   const str = (v: unknown) => (isScalar(v) && v.value !== null ? String(v.value) : null);
   const topics = new Map<string, string>();
   const t = pairOf(d.pair.value, "topics")?.value;
-  if (isMap(t)) for (const pair of t.items) { const v = str(pair.value); if (v) topics.set(keyOf(pair), v); }
+  // A topic written in full ({ topic: /x, stamp: ... }) is bound to its topic
+  if (isMap(t)) for (const pair of t.items) {
+    const v = isMap(pair.value) ? str(pairOf(pair.value, "topic")?.value) : str(pair.value);
+    if (v) topics.set(keyOf(pair), v);
+  }
   const s = pairOf(d.pair.value, "service")?.value;
   const service = isMap(s) ? { name: str(pairOf(s, "name")?.value), timeout: str(pairOf(s, "timeout")?.value) }
     : str(s) !== null ? { name: str(s), timeout: null } : null;
@@ -227,6 +231,17 @@ export function setRosKey(text: string, name: string, map: "topics" | "service" 
   if (at && isScalar(at.value)) {
     const [start, end] = (at.value as unknown as Located).range;
     return { text: apply(text, [[start, end, scalarText(value, !!flow)]]) };
+  }
+  // A topic written in full ({ topic: /x, stamp: ... }): its topic changes, the rest stays
+  if (at && map === "topics" && isMap(at.value)) {
+    const topic = pairOf(at.value, "topic");
+    const inFlow = !!flow || at.value.flow === true;
+    if (topic && isScalar(topic.value)) {
+      const [start, end] = (topic.value as unknown as Located).range;
+      return { text: apply(text, [[start, end, scalarText(value, inFlow)]]) };
+    }
+    if (topic) return { error: `${name}.${map}.${key}.topic is not a single value: change it in the text` };
+    return placed(text, p.root!, ["boxes", d.box, "blocks", name, map, key], `topic: ${scalarText(value, inFlow)}`);
   }
   if (at) return { error: `${name}.${map}.${key} is not a single value: change it in the text` };
   return placed(text, p.root!, ["boxes", d.box, "blocks", name, map], `${key}: ${scalarText(value, !!flow)}`);
