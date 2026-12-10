@@ -7,6 +7,7 @@ import {
   formatFieldValueInput,
   hardwareFieldFromRobotEntry,
   highestSeverity,
+  isCppExpr,
   moveItem,
   nextPortName,
   parseFieldValueInput,
@@ -153,26 +154,48 @@ function FieldTable({
                     </td>
                     {isParams && (
                       <td>
-                        <input
-                          type="text"
-                          className="se-input se-input-mono"
-                          data-testid={`cell-${listKey}-${idx}-default`}
-                          placeholder="(required)"
-                          value={formatFieldValueInput(f.default)}
-                          onChange={(e) => updateRow(idx, { default: parseFieldValueInput(e.target.value) })}
-                        />
+                        <div className="se-field-row">
+                          <input
+                            type="text"
+                            className="se-input se-input-mono"
+                            data-testid={`cell-${listKey}-${idx}-default`}
+                            placeholder={isCppExpr(f.default) ? "C++ expression" : "(required)"}
+                            value={formatFieldValueInput(f.default)}
+                            onChange={(e) =>
+                              updateRow(idx, {
+                                default: isCppExpr(f.default) ? { cpp: e.target.value } : parseFieldValueInput(e.target.value),
+                              })
+                            }
+                          />
+                          {isCppExpr(f.default) && (
+                            <span className="se-chip" title="C++ expression (edit mode in Property Panel)">
+                              {"{cpp}"}
+                            </span>
+                          )}
+                        </div>
                       </td>
                     )}
                     {showInit && (
                       <td>
-                        <input
-                          type="text"
-                          className="se-input se-input-mono"
-                          data-testid={`cell-${listKey}-${idx}-init`}
-                          placeholder="0 / [1, 0]"
-                          value={formatFieldValueInput(f.init)}
-                          onChange={(e) => updateRow(idx, { init: parseFieldValueInput(e.target.value) })}
-                        />
+                        <div className="se-field-row">
+                          <input
+                            type="text"
+                            className="se-input se-input-mono"
+                            data-testid={`cell-${listKey}-${idx}-init`}
+                            placeholder={isCppExpr(f.init) ? "C++ expression" : "0 / [1, 0]"}
+                            value={formatFieldValueInput(f.init)}
+                            onChange={(e) =>
+                              updateRow(idx, {
+                                init: isCppExpr(f.init) ? { cpp: e.target.value } : parseFieldValueInput(e.target.value),
+                              })
+                            }
+                          />
+                          {isCppExpr(f.init) && (
+                            <span className="se-chip" title="C++ expression (edit mode in Property Panel)">
+                              {"{cpp}"}
+                            </span>
+                          )}
+                        </div>
                       </td>
                     )}
                     {isHardware && (
@@ -765,17 +788,27 @@ export function TypeEditorStage({
                         />
                       </td>
                       <td>
-                        <input
-                          type="text"
-                          className="se-input se-input-mono"
-                          data-testid={`cell-const-${idx}-value`}
-                          value={formatFieldValueInput(c.value)}
-                          onChange={(e) => {
-                            const next = cloneJson(constants);
-                            next[idx] = { ...next[idx], value: parseFieldValueInput(e.target.value) };
-                            onUpdateSpec((prev) => ({ ...prev, constants: next }));
-                          }}
-                        />
+                        <div className="se-field-row">
+                          <input
+                            type="text"
+                            className="se-input se-input-mono"
+                            data-testid={`cell-const-${idx}-value`}
+                            value={formatFieldValueInput(c.value)}
+                            onChange={(e) => {
+                              const next = cloneJson(constants);
+                              next[idx] = {
+                                ...next[idx],
+                                value: isCppExpr(c.value) ? { cpp: e.target.value } : parseFieldValueInput(e.target.value),
+                              };
+                              onUpdateSpec((prev) => ({ ...prev, constants: next }));
+                            }}
+                          />
+                          {isCppExpr(c.value) && (
+                            <span className="se-chip" title="C++ expression (edit mode in Property Panel)">
+                              {"{cpp}"}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="se-table-act" onClick={(e) => e.stopPropagation()}>
                         <button

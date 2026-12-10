@@ -981,7 +981,15 @@ const PORT_NOTE = {
   in: "",
 } as const;
 
-const unquote = (t: string) => (/^"(.*)"$/.test(t) ? JSON.parse(t) as string : t);
+const unquote = (t: string): string => {
+  if (t.length < 2 || !t.startsWith('"') || !t.endsWith('"')) return t;
+  try {
+    const parsed = JSON.parse(t) as unknown;
+    return typeof parsed === "string" ? parsed : t;
+  } catch {
+    return t;
+  }
+};
 
 function Details({ node, builtins }: { node: TreeNodeView; builtins: Map<string, BuiltinView> }) {
   const set = (key: string, value: string | null) => host.postMessage({ type: "set", path: node.path, key, value });

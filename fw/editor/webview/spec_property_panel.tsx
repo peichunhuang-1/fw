@@ -150,7 +150,7 @@ export function SpecPropertyPanel({
         <div className={bodyClass}>
           {fields.map((f) => (
             <SchemaFieldControl
-              key={f.name}
+              key={`${basePath}/${f.name}`}
               field={f}
               value={item[f.name]}
               onChange={(v) =>
@@ -209,7 +209,7 @@ export function SpecPropertyPanel({
         <div className={bodyClass}>
           {fields.map((f) => (
             <SchemaFieldControl
-              key={f.name}
+              key={`${basePath}/${f.name}`}
               field={f}
               value={item[f.name]}
               onChange={(v) =>
@@ -276,7 +276,7 @@ export function SpecPropertyPanel({
         <div className={bodyClass}>
           {visibleFields.map((f) => (
             <SchemaFieldControl
-              key={f.name}
+              key={`${basePath}/${f.name}`}
               field={f}
               value={item[f.name]}
               onChange={(v) =>
@@ -312,7 +312,7 @@ export function SpecPropertyPanel({
       <div className={bodyClass}>
         {bodyFields.map((f) => (
           <SchemaFieldControl
-            key={f.name}
+            key={`block/${kind}/${f.name}`}
             field={f}
             value={activeSpec[f.name]}
             onChange={(v) =>

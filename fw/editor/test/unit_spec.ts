@@ -1266,3 +1266,26 @@ test("typeTag: hardware and params from their header, messages, enums, built-in 
   assert.equal(tagged[0].tag, "params");
   assert.equal(tagged[3].file, undefined);
 });
+
+test("switchSpecKind sanitizes {cpp} field types when switching from type to params/hardware", () => {
+  const schema = SAMPLE_SCHEMA;
+  const typeSpec = {
+    fw_spec: "1.3",
+    kind: "type",
+    name: "Pose",
+    fields: [
+      { name: "v", type: { cpp: "Eigen::Vector3d" }, init: { cpp: "Eigen::Vector3d::Zero()" } },
+      { name: "a", type: { id: "int32", cpp: "int" } },
+    ],
+  };
+  const asParams = switchSpecKind(typeSpec, "params", schema, "pkg");
+  assert.deepEqual(asParams.fields, [
+    { name: "v", type: "float64" },
+    { name: "a", type: "int32" },
+  ]);
+  const asHw = switchSpecKind(typeSpec, "hardware", schema, "pkg");
+  assert.deepEqual(asHw.fields, [
+    { name: "v", type: "float64", unit: "1" },
+    { name: "a", type: "int32", unit: "1" },
+  ]);
+});

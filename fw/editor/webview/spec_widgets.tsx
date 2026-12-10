@@ -561,13 +561,13 @@ export function TypeValueEditor({
 }) {
   const obj = typeof value === "object" && value !== null ? (value as { id?: string; cpp?: string }) : {};
   const hasId = typeof obj.id === "string" && obj.id.length > 0;
-  const hasCpp = typeof obj.cpp === "string" && obj.cpp.length > 0;
-  const [cppMode, setCppMode] = useState(!hasId && hasCpp);
+  const hasCppProp = typeof obj.cpp === "string";
+  const [cppMode, setCppMode] = useState(!hasId && hasCppProp);
 
   useEffect(() => {
-    if (!hasId && hasCpp) setCppMode(true);
-    else if (hasId && !hasCpp) setCppMode(false);
-  }, [hasId, hasCpp]);
+    if (!hasId && hasCppProp) setCppMode(true);
+    else if (hasId || value === undefined) setCppMode(false);
+  }, [hasId, hasCppProp, value]);
 
   const groups = useMemo(() => {
     const map = new Map<string, { value: string; label: string }[]>();
@@ -595,10 +595,10 @@ export function TypeValueEditor({
 
   const currentId = obj.id ?? "";
   const allKnownIds = useMemo(() => new Set(groups.flatMap(([, items]) => items.map((x) => x.value))), [groups]);
-  const [customIdMode, setCustomIdMode] = useState(Boolean(currentId && !allKnownIds.has(currentId)));
+  const [customIdMode, setCustomIdMode] = useState(Boolean(currentId && allKnownIds.size > 0 && !allKnownIds.has(currentId)));
 
   useEffect(() => {
-    if (currentId && !allKnownIds.has(currentId)) setCustomIdMode(true);
+    if (currentId && allKnownIds.size > 0 && !allKnownIds.has(currentId)) setCustomIdMode(true);
   }, [currentId, allKnownIds]);
 
   const selectValue = customIdMode ? "__custom__" : currentId;
@@ -647,8 +647,7 @@ export function TypeValueEditor({
             placeholder="my_ns::MyType"
             value={obj.cpp ?? ""}
             onChange={(e) => {
-              const v = e.target.value;
-              onChange(v ? { cpp: v } : undefined);
+              onChange({ cpp: e.target.value });
             }}
           />
         )}
@@ -794,7 +793,7 @@ export function DurationEditor({
             data-testid={testId ? `${testId}-cpp` : undefined}
             placeholder="std::chrono::milliseconds(20)"
             value={isCppExpr(value) ? value.cpp : ""}
-            onChange={(e) => onChange(e.target.value ? { cpp: e.target.value } : undefined)}
+            onChange={(e) => onChange({ cpp: e.target.value })}
           />
         )}
         {allowUnbounded && (
@@ -878,7 +877,7 @@ export function ScalarValueEditor({
           value={literalText}
           onChange={(e) => {
             const v = e.target.value;
-            if (cppMode) onChange(v ? { cpp: v } : undefined);
+            if (cppMode) onChange({ cpp: v });
             else onChange(parseLiteral(v));
           }}
         />
@@ -934,6 +933,19 @@ export function FieldTypeEditor({
   const candidates = fieldTypeCandidatesForKind(types, effectiveKind);
   const placeholder = cap.placeholder;
   const allowCppToggle = cap.allowCpp;
+
+  const pickGroups: SearchableSelectGroup[] = useMemo(() => {
+    const out: SearchableSelectGroup[] = [
+      { label: "Scalars", options: scalarList.map((t) => ({ value: t, label: t })) },
+    ];
+    if (listPresets.length > 0) {
+      out.push({ label: "Lists", options: listPresets.map((t) => ({ value: t, label: t })) });
+    }
+    if (candidates) {
+      out.push({ label: candidates.label, options: candidates.ids.map((id) => ({ value: id, label: id })) });
+    }
+    return out;
+  }, [scalarList, listPresets, candidates]);
 
   if (effectiveKind !== "msg" && spellingMode) {
     const hasId = Boolean(objVal?.id);
@@ -992,19 +1004,6 @@ export function FieldTypeEditor({
       </div>
     );
   }
-
-  const pickGroups: SearchableSelectGroup[] = useMemo(() => {
-    const out: SearchableSelectGroup[] = [
-      { label: "Scalars", options: scalarList.map((t) => ({ value: t, label: t })) },
-    ];
-    if (listPresets.length > 0) {
-      out.push({ label: "Lists", options: listPresets.map((t) => ({ value: t, label: t })) });
-    }
-    if (candidates) {
-      out.push({ label: candidates.label, options: candidates.ids.map((id) => ({ value: id, label: id })) });
-    }
-    return out;
-  }, [scalarList, listPresets, candidates]);
 
   return (
     <div className="se-field">
@@ -1066,7 +1065,7 @@ export function FieldValueEditor({
 
   useEffect(() => {
     const formatted = formatFieldValueInput(value);
-    if (formatted !== rawText && parseFieldValueInput(rawText) !== value) {
+    if (formatted !== rawText && JSON.stringify(parseFieldValueInput(rawText)) !== JSON.stringify(value)) {
       setRawText(formatted);
     }
   }, [value]);
@@ -1083,7 +1082,7 @@ export function FieldValueEditor({
           onChange={(e) => {
             const v = e.target.value;
             setRawText(v);
-            if (cppMode) onChange(v ? { cpp: v } : undefined);
+            if (cppMode) onChange({ cpp: v });
             else onChange(parseFieldValueInput(v));
           }}
         />
@@ -1138,6 +1137,104 @@ export function UnitSelect({
       searchPlaceholder="Search units…"
       minMenuWidth={180}
       onChange={(v) => onChange(v || undefined)}
+    />
+  );
+}
+
+// ---- Comma-Separated Strings Editor (keeps trailing comma/space while typing) ----
+
+function StringsFieldEditor({
+  value,
+  onChange,
+  testId,
+}: {
+  value: unknown;
+  onChange: (next: unknown) => void;
+  testId?: string;
+}) {
+  const arr = useMemo(() => (Array.isArray(value) ? value.map(String) : []), [value]);
+  const [text, setText] = useState(arr.join(", "));
+
+  useEffect(() => {
+    const parsed = text
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+    if (parsed.length !== arr.length || parsed.some((v, i) => v !== arr[i])) {
+      setText(arr.join(", "));
+    }
+  }, [arr]);
+
+  return (
+    <input
+      type="text"
+      className="se-input se-input-mono"
+      data-testid={testId}
+      placeholder="comma-separated names"
+      value={text}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setText(raw);
+        const items = raw
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean);
+        onChange(items.length > 0 ? items : undefined);
+      }}
+    />
+  );
+}
+
+// ---- Fallback Generic JSON Editor (BE11; keeps draft text while typing partial JSON) ----
+
+function JsonFieldEditor({
+  value,
+  onChange,
+  testId,
+}: {
+  value: unknown;
+  onChange: (next: unknown) => void;
+  testId?: string;
+}) {
+  const [text, setText] = useState(value === undefined ? "" : JSON.stringify(value));
+  const [invalid, setInvalid] = useState(false);
+
+  useEffect(() => {
+    const serialized = value === undefined ? "" : JSON.stringify(value);
+    const trimmed = text.trim();
+    if (!trimmed && value === undefined) return;
+    try {
+      if (trimmed && JSON.stringify(JSON.parse(trimmed)) === serialized) return;
+    } catch {
+      // External value changed while draft was invalid
+    }
+    setText(serialized);
+    setInvalid(false);
+  }, [value]);
+
+  return (
+    <textarea
+      className={`se-textarea${invalid ? " se-input-error" : ""}`}
+      rows={2}
+      data-testid={testId}
+      value={text}
+      onChange={(e) => {
+        const nextText = e.target.value;
+        setText(nextText);
+        const raw = nextText.trim();
+        if (!raw) {
+          setInvalid(false);
+          onChange(undefined);
+          return;
+        }
+        try {
+          const parsed = JSON.parse(raw);
+          setInvalid(false);
+          onChange(parsed);
+        } catch {
+          setInvalid(true);
+        }
+      }}
     />
   );
 }
@@ -1266,23 +1363,9 @@ export function SchemaFieldControl({
   }
 
   if (field.widget === "strings") {
-    const arr = Array.isArray(value) ? value.map(String) : [];
     return (
       <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
-        <input
-          type="text"
-          className="se-input se-input-mono"
-          data-testid={testId}
-          placeholder="comma-separated names"
-          value={arr.join(", ")}
-          onChange={(e) => {
-            const items = e.target.value
-              .split(",")
-              .map((x) => x.trim())
-              .filter(Boolean);
-            onChange(items.length > 0 ? items : undefined);
-          }}
-        />
+        <StringsFieldEditor value={value} onChange={onChange} testId={testId} />
       </FieldShell>
     );
   }
@@ -1431,24 +1514,7 @@ export function SchemaFieldControl({
   // Fallback generic JSON editor for any future unknown schema shape (BE11)
   return (
     <FieldShell label={label} clause={field.clause} description={field.description} problems={problems}>
-      <textarea
-        className="se-textarea"
-        rows={2}
-        data-testid={testId}
-        value={value === undefined ? "" : JSON.stringify(value)}
-        onChange={(e) => {
-          const raw = e.target.value.trim();
-          if (!raw) {
-            onChange(undefined);
-            return;
-          }
-          try {
-            onChange(JSON.parse(raw));
-          } catch {
-            // Keep editing until valid JSON
-          }
-        }}
-      />
+      <JsonFieldEditor value={value} onChange={onChange} testId={testId} />
     </FieldShell>
   );
 }

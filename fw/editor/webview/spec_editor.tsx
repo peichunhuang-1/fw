@@ -1,7 +1,8 @@
 // Symbol Editor & Type Editor Webview (block editor plan 2a.3 / 2a.4).
 // Pure React JSX auto-escaping, strict CSP, zero unsafe DOM sinks, zero native browser popups.
 import "./spec_editor.css";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ErrorInfo, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
   computeExplicitRenames,
@@ -1251,7 +1252,7 @@ function App() {
 
                       {/* Center Core */}
                       <div className="se-symbol-core" onClick={() => setActiveSelection({ kind: "block" })}>
-                        {activeSpec.period !== undefined && (
+                        {typeof activeSpec.period === "object" && activeSpec.period !== null && (
                           <CoreCard label="period" value={formatDurationValue((activeSpec.period as Record<string, unknown>).period)} />
                         )}
                         {activeSpec.params !== undefined && (() => {
@@ -1857,4 +1858,43 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+class SpecErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(_error: Error, _info: ErrorInfo) {
+    // Error is rendered in the fallback banner below.
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="se-root">
+          <div className="se-banner se-banner-error" data-testid="render-error">
+            <span>Spec Editor crashed: {this.state.error.message || String(this.state.error)}</span>
+            <button
+              type="button"
+              className="se-btn se-btn-xs"
+              onClick={() => this.setState({ error: null })}
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+createRoot(document.getElementById("root")!).render(
+  <SpecErrorBoundary>
+    <App />
+  </SpecErrorBoundary>,
+);
