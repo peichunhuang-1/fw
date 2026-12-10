@@ -8,7 +8,7 @@ import { edgesInFocus, focusOf } from "../edge_focus";
 import type { EdgeFocus } from "../edge_focus";
 import { HARDWARE_HANDLE, WORLD_ID } from "../../shared/protocol";
 import type { GraphView, PaletteItem, Problem, RunView, Target, ThreadBudget } from "../../shared/protocol";
-import { dropsOf, edgeLive, edgeText as liveEdgeText } from "../../shared/live_stats";
+import { dropsOf, edgeLive, edgeText as liveEdgeText, pinEdgeLive, simEdgeLive } from "../../shared/live_stats";
 import type { Live } from "../../shared/live_stats";
 import { CLICK_SLOP, useClickWait } from "../click_wait";
 import { keepLinesOnPress, useNodePress, withFocus } from "../edge_lift";
@@ -50,8 +50,13 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
   // The last layout's lines: each stands while its two ends are where they were (keptRoute), a folded group's too
   const routes = allRoutes;
   const index = useMemo(() => indexProblems(problems), [problems]);
-  // As a string, so that the edges are only touched when one starts dropping, not with each second's numbers
-  const droppingKey = graph.edges.filter((e) => { const l = edgeLive(graph, e, live); return l !== null && dropsOf(l) > 0; }).map((e) => e.id).join("\n");
+  // As a string, so that the edges are only touched when one starts dropping, not with each second's numbers.
+  // Look up against full so edges folded onto a group's node (loop:<group>) resolve to their real inner blocks.
+  const droppingKey = graph.edges.filter((e) => {
+    const orig = full.edges.find((x) => x.id === e.id) ?? e;
+    const l = edgeLive(full, orig, live);
+    return l !== null && dropsOf(l) > 0;
+  }).map((e) => e.id).join("\n");
   const dropping = useMemo(() => new Set(droppingKey ? droppingKey.split("\n") : []), [droppingKey]);
   const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>(toNodes(graph, target, focus));
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([...toEdges(graph, index, dropping, routes), ...pinEdges, ...bindEdges]);
@@ -352,11 +357,34 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
   const shownEdges = useMemo(() => withFocus(edges, lit), [edges, lit]);
 
   const edgeText = (() => {
+    if (!overEdge) return null;
     const e = graph.edges.find((x) => x.id === overEdge);
-    if (!e) return null;
-    const numbers = edgeLive(graph, e, live);
-    const lines = [...(numbers ? [liveEdgeText(numbers)] : []), ...(e.crossesBoxes ? ["Crosses boxes: serialized"] : []), ...(index.edges.get(edgeKey(e.from, e.to))?.messages ?? [])];
-    return lines.length > 0 ? lines : null;
+    if (e) {
+      const orig = full.edges.find((x) => x.id === e.id) ?? e;
+      const numbers = edgeLive(full, orig, live);
+      const lines = [...(numbers ? [liveEdgeText(numbers)] : []), ...(e.crossesBoxes ? ["Crosses boxes: serialized"] : []), ...(index.edges.get(edgeKey(e.from, e.to))?.messages ?? [])];
+      return lines.length > 0 ? lines : null;
+    }
+    if (isPinEdge(overEdge)) {
+      const pe = pinEdges.find((x) => x.id === overEdge);
+      const ref = (pe?.data as { port?: string } | undefined)?.port;
+      const dot = ref?.indexOf(".") ?? -1;
+      if (pe && ref && dot > 0) {
+        const side = isGroupId(pe.source) ? "in" : "out";
+        const numbers = pinEdgeLive(full, ref.slice(0, dot), ref.slice(dot + 1), side, live);
+        if (numbers) return [liveEdgeText(numbers)];
+      }
+    }
+    if (overEdge.startsWith(SIM_EDGE)) {
+      const be = bindEdges.find((x) => x.id === overEdge);
+      const bind = (be?.data as { bind?: { node: string; port: string } } | undefined)?.bind;
+      if (be && bind) {
+        const side = be.source === WORLD_ID ? "in" : "out";
+        const numbers = simEdgeLive(full, bind.node, bind.port, side, live);
+        if (numbers) return [liveEdgeText(numbers)];
+      }
+    }
+    return null;
   })();
 
   return (

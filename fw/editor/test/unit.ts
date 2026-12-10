@@ -34,7 +34,7 @@ import type { BoxInfo } from "../src/agent_client";
 import type { CrashRecord, GraphView, SimPort } from "../shared/protocol";
 import { edgesInFocus, focusOf } from "../webview/edge_focus";
 import type { EdgeFocus } from "../webview/edge_focus";
-import { addSample, blockLive, dropsOf, edgeLive, edgeText, healthOf, instanceSample, NO_LIVE, removeBox, settleAsked, tapOf } from "../shared/live_stats";
+import { addSample, blockLive, dropsOf, edgeLive, edgeText, healthOf, instanceSample, NO_LIVE, pinEdgeLive, removeBox, settleAsked, simEdgeLive, tapOf } from "../shared/live_stats";
 import type { BoxStatsJson, Live, LiveSample } from "../shared/live_stats";
 import { baseImage, createProject, dockerNewArgs, packageNameProblem } from "../src/project_create";
 import { graphSha, isFwLaunch, runView } from "../src/run_state";
@@ -1229,6 +1229,125 @@ test("in a sub-graph's view, an edge into its output port shows the inner output
   live = addSample(live, sample("one", 1, 3000, { outputs: [{ block: "a", port: "out", sent: 50, age: noLatency }] }));
   assert.equal(edgeLive(g, edge, live)!.rate, 20);
   assert.equal(edgeLive(g, edge, addSample(NO_LIVE, sample("one", 1, 0, {}))), null, "not sent yet");
+  // A call port into port:// (ports.calls)
+  g.edges.push({ ...g.edges[0], id: "a.req -> port://req", from: "a.req", to: "port://req", source: "a", sourcePort: "req", target: "port://req", targetPort: null });
+  const callPortEdge = g.edges.at(-1)!;
+  let callLive: Live = addSample(NO_LIVE, sample("one", 1, 1000, { calls: [{ block: "a", port: "req", sent: 4, ok: 4, failed: 0, timeouts: 0, unavailable: 0 }] }));
+  callLive = addSample(callLive, sample("one", 1, 3000, { calls: [{ block: "a", port: "req", sent: 14, ok: 14, failed: 0, timeouts: 0, unavailable: 0 }] }));
+  assert.equal(edgeLive(g, callPortEdge, callLive)!.rate, 5);
+});
+
+test("edges into/out of a folded control-loop group, pin edges, ROS outputs, service calls, and sim bindings show live rates", () => {
+  const full = parse(`version: 1
+boxes:
+  one:
+    blocks:
+      src: { algorithm: fw/Not }
+      ctrl: { algorithm: fw/Not }
+      drv: { device: fw/Not }
+      ros_out: { ros: odom_out }
+      svc_in: { ros: reset_in }
+      svc_out: { ros: reset_out }
+  two:
+    blocks:
+      sink: { algorithm: fw/Not }
+groups:
+  loop1: { period: 10ms, blocks: [ctrl, drv] }
+edges:
+  - src.out -> ctrl.cmd
+  - ctrl.out -> drv.cmd
+  - drv.state -> sink.in
+  - src.out -> ros_out.odom
+  - src.call_a -> ctrl.srv
+  - svc_in.call -> svc_out.serve
+`);
+  const folded = foldGroups(full);
+  const intoGroup = folded.edges.find((e) => e.from === "src.out" && e.to === "ctrl.cmd")!;
+  assert.equal(intoGroup.target, "loop:loop1");
+  const outGroup = folded.edges.find((e) => e.from === "drv.state" && e.to === "sink.in")!;
+  assert.equal(outGroup.source, "loop:loop1");
+  const intoRosOut = folded.edges.find((e) => e.from === "src.out" && e.to === "ros_out.odom")!;
+  const callToServe = folded.edges.find((e) => e.from === "src.call_a" && e.to === "ctrl.srv")!;
+  const callToRosSvc = folded.edges.find((e) => e.from === "svc_in.call" && e.to === "svc_out.serve")!;
+
+  let live: Live = addSample(NO_LIVE, sample("one", 1, 1000, {
+    ports: [port("ctrl", "cmd", 10), port("ctrl", "srv (requests)", 2, 1), port("drv", "cmd", 20)],
+    outputs: [{ block: "drv", port: "state", sent: 100, age: noLatency }],
+    calls: [
+      { block: "src", port: "call_a", sent: 2, ok: 2, failed: 0, timeouts: 0, unavailable: 0 },
+      { block: "svc_in", port: "call", sent: 5, ok: 5, failed: 0, timeouts: 0, unavailable: 0 },
+    ],
+    ros_in: [{ block: "drv", port: "state", topic: "/sim/state", received: 100, zero_stamp: 0, not_active: 0, malformed: 0, qos_incompatible: 0, dropped: 1, old_epoch: 0 }],
+    ros_out: [
+      { block: "ros_out", port: "odom", topic: "/odom", sent: 30, failed: 0, qos_incompatible: 0 },
+      { block: "drv", port: "cmd", topic: "/sim/cmd", sent: 20, failed: 0, qos_incompatible: 0 },
+    ],
+    ros_services: [{ block: "svc_out", service: "/reset", requests: 5, unanswered: 0, unavailable: 1 }],
+  }));
+  live = addSample(live, sample("one", 1, 3000, {
+    ports: [port("ctrl", "cmd", 50, 2), port("ctrl", "srv (requests)", 8, 1), port("drv", "cmd", 60)],
+    outputs: [{ block: "drv", port: "state", sent: 300, age: noLatency }],
+    calls: [
+      { block: "src", port: "call_a", sent: 8, ok: 8, failed: 0, timeouts: 0, unavailable: 0 },
+      { block: "svc_in", port: "call", sent: 15, ok: 15, failed: 0, timeouts: 0, unavailable: 0 },
+    ],
+    ros_in: [{ block: "drv", port: "state", topic: "/sim/state", received: 300, zero_stamp: 0, not_active: 0, malformed: 0, qos_incompatible: 0, dropped: 2, old_epoch: 0 }],
+    ros_out: [
+      { block: "ros_out", port: "odom", topic: "/odom", sent: 90, failed: 3, qos_incompatible: 0 },
+      { block: "drv", port: "cmd", topic: "/sim/cmd", sent: 60, failed: 0, qos_incompatible: 0 },
+    ],
+    ros_services: [{ block: "svc_out", service: "/reset", requests: 15, unanswered: 0, unavailable: 1 }],
+  }));
+  live = addSample(live, sample("two", 2, 1000, { ports: [port("sink", "in", 100)], remote_in: [{ topic: "/fw/one/drv/state", received: 100, lost: 4 }] }));
+  live = addSample(live, sample("two", 2, 3000, { ports: [port("sink", "in", 300)], remote_in: [{ topic: "/fw/one/drv/state", received: 300, lost: 4 }] }));
+
+  // Folded group in & out (including cross-box lost resolution from loop: node)
+  const gIn = edgeLive(folded, intoGroup, live)!;
+  assert.deepEqual([gIn.rate, gIn.dropped], [20, 2], "folded group input resolves to inner block.port");
+  const gOut = edgeLive(folded, outGroup, live)!;
+  assert.deepEqual([gOut.rate, gOut.lost], [100, 4], "folded group output across boxes resolves remote_in topic");
+
+  // ROS output edge & blockLive details
+  const rOut = edgeLive(folded, intoRosOut, live)!;
+  assert.deepEqual([rOut.rate, rOut.failed], [30, 3]);
+  assert.equal(edgeText(rOut), "30 /s · failed 3");
+  assert.equal(dropsOf(rOut), 3);
+  const rosDetails = blockLive(live, "ros_out", "one")!;
+  assert.deepEqual(rosDetails.inputs, [{ port: "odom", rate: 30, count: 90, note: "failed to send 3" }]);
+  const svcOutDetails = blockLive(live, "svc_out", "one")!;
+  assert.deepEqual(svcOutDetails.inputs, [{ port: "serve", rate: 5, count: 15, note: "unavailable 1" }]);
+
+  // Service call edges (normal SERVES with "(requests)" suffix, and ros_service_out)
+  const cServe = edgeLive(folded, callToServe, live)!;
+  assert.deepEqual([cServe.rate, cServe.dropped], [3, 1]);
+  const cRosSvc = edgeLive(folded, callToRosSvc, live)!;
+  assert.equal(cRosSvc.rate, 5);
+
+  // port:// -> serve (subgraph serve port with no caller in view)
+  const subG: GraphView = structuredClone(full);
+  subG.edges.push({ id: "port://srv -> ctrl.srv", from: "port://srv", to: "ctrl.srv", source: "port://srv", sourcePort: null, target: "ctrl", targetPort: "srv", crossesBoxes: false });
+  assert.equal(edgeLive(subG, subG.edges.at(-1)!, live)!.rate, 3);
+
+  // Group tab pin edges (in and out)
+  assert.deepEqual(pinEdgeLive(full, "ctrl", "cmd", "in", live)!.rate, 20);
+  assert.deepEqual(pinEdgeLive(full, "drv", "state", "out", live)!.rate, 100);
+
+  // Sim binding edges (sensor out via ros_in, actuator in via ros_out)
+  const simSensor = simEdgeLive(full, "drv", "state", "out", live)!;
+  assert.deepEqual([simSensor.rate, simSensor.dropped], [100, 2]);
+  const simAct = simEdgeLive(full, "drv", "cmd", "in", live)!;
+  assert.equal(simAct.rate, 20);
+
+  // instanceSample preserves and strips prefix on ros_in / ros_out / ros_services
+  const prefixed = sample("one", 1, 1000, {
+    ros_in: [{ block: "sub__drv", port: "state", topic: "/s", received: 1, zero_stamp: 0, not_active: 0, malformed: 0, qos_incompatible: 0, dropped: 0, old_epoch: 0 }],
+    ros_out: [{ block: "sub__drv", port: "cmd", topic: "/c", sent: 2, failed: 0, qos_incompatible: 0 }],
+    ros_services: [{ block: "sub__svc", service: "/r", requests: 3, unanswered: 0, unavailable: 0 }],
+  });
+  const sliced = instanceSample(prefixed, "sub", "subgraph");
+  assert.equal(sliced.stats.ros_in?.[0].block, "drv");
+  assert.equal(sliced.stats.ros_out?.[0].block, "drv");
+  assert.equal(sliced.stats.ros_services?.[0].block, "svc");
 });
 
 test("an instance's ports through the instances it places, down to the blocks that run", () => {
@@ -1837,7 +1956,7 @@ test("the agent's messages are what the editor's types say", () => {
 
   const sample: Record<Exclude<keyof LiveSample, "at">, string> = { box: "string", pid: "number", state: "string", stats: "object" };
   sentAs("LiveSample", sample, "stats");
-  const stats: Record<keyof BoxStatsJson, string> = { ports: "array", remote_in: "array", remote_out: "array", outputs: "array", handlers: "array", calls: "array", health: "array", taps: "array", resources: "array", trees: "array", actuators: "array", devices: "array", groups: "array" };
+  const stats: Record<keyof BoxStatsJson, string> = { ports: "array", remote_in: "array", remote_out: "array", outputs: "array", handlers: "array", calls: "array", health: "array", taps: "array", resources: "array", trees: "array", actuators: "array", devices: "array", groups: "array", ros_in: "array", ros_out: "array", ros_services: "array" };
   sentAs("BoxStatsJson", stats, "stats/stats");
   // The lists with an item in the fixture's graph; remote_in, remote_out, calls, taps, resources, trees, actuators,
   // devices and groups have none
