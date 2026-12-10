@@ -293,6 +293,12 @@ TEST_CASE(driver_params_and_defaults) {
         const auto n = notes();
         // Unconnected: every field has a DEFAULT, so the port has them (§4.8)
         CHECK(!n.empty() && n[0] == (connected ? "driver rate 9.000000 off" : "driver rate 2.500000 on"));
+        // A driver's PARAMS input is reported in BoxStats.ports (received once when fed by config://, 0 when DEFAULTs)
+        const auto st = c.stats();
+        const fw::PortStats* dp = nullptr;
+        for (const auto& ps : st.ports)
+            if (ps.block == "d" && ps.port == "params") dp = &ps;
+        CHECK(dp && dp->received == (connected ? 1u : 0u));
         c.shutdown();
     }
     // A parameter port without a source and a field without DEFAULT: a load error naming the fields

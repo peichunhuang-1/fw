@@ -1415,13 +1415,13 @@ BoxStats Container::stats() const {
             ds.suppressed = bp->dev->suppressed.get();
             s.devices.push_back(std::move(ds));
         }
-        if (bp->is_driver()) continue;
         for (std::size_t i = 0; i < bp->in.size(); ++i) {
             const auto& in = bp->in[i];
             s.ports.push_back({bp->name, in.name, in.received.get(), in.dropped.get(), in.coalesced.get(), in.discarded.get(),
                                in.expired.get(), in.track, in.records.load(std::memory_order_relaxed), in.wait.snapshot(),
                                in.blocked.snapshot(), in.sync_unmatched.get(), in.sync_out_of_order.get()});
         }
+        if (bp->is_driver()) continue;
         if (bp->sync)
             s.syncs.push_back({bp->name, bp->sync->groups.get(), bp->sync->timeouts.get(), bp->sync->ready_dropped.get(),
                                bp->sync->span.snapshot()});
