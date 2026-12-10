@@ -8,7 +8,7 @@ import { edgesInFocus, focusOf } from "../edge_focus";
 import type { EdgeFocus } from "../edge_focus";
 import { HARDWARE_HANDLE, WORLD_ID } from "../../shared/protocol";
 import type { GraphView, PaletteItem, Problem, RunView, Target, ThreadBudget } from "../../shared/protocol";
-import { dropsOf, edgeLive, edgeText as liveEdgeText, pinEdgeLive, simEdgeLive } from "../../shared/live_stats";
+import { dropsOf, edgeLive, edgeNote, edgeText as liveEdgeText, pinEdgeLive, pinEdgeNote, simEdgeLive } from "../../shared/live_stats";
 import type { Live } from "../../shared/live_stats";
 import { CLICK_SLOP, useClickWait } from "../click_wait";
 import { keepLinesOnPress, useNodePress, withFocus } from "../edge_lift";
@@ -362,7 +362,8 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
     if (e) {
       const orig = full.edges.find((x) => x.id === e.id) ?? e;
       const numbers = edgeLive(full, orig, live);
-      const lines = [...(numbers ? [liveEdgeText(numbers)] : []), ...(e.crossesBoxes ? ["Crosses boxes: serialized"] : []), ...(index.edges.get(edgeKey(e.from, e.to))?.messages ?? [])];
+      const note = numbers ? null : edgeNote(full, orig, target);
+      const lines = [...(numbers ? [liveEdgeText(numbers)] : note ? [note] : []), ...(e.crossesBoxes ? ["Crosses boxes: serialized"] : []), ...(index.edges.get(edgeKey(e.from, e.to))?.messages ?? [])];
       return lines.length > 0 ? lines : null;
     }
     if (isPinEdge(overEdge)) {
@@ -370,9 +371,12 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
       const ref = (pe?.data as { port?: string } | undefined)?.port;
       const dot = ref?.indexOf(".") ?? -1;
       if (pe && ref && dot > 0) {
+        const block = ref.slice(0, dot), port = ref.slice(dot + 1);
         const side = isGroupId(pe.source) ? "in" : "out";
-        const numbers = pinEdgeLive(full, ref.slice(0, dot), ref.slice(dot + 1), side, live);
+        const numbers = pinEdgeLive(full, block, port, side, live);
         if (numbers) return [liveEdgeText(numbers)];
+        const note = pinEdgeNote(full, block, port, side, target);
+        if (note) return [note];
       }
     }
     if (overEdge.startsWith(SIM_EDGE)) {

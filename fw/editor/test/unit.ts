@@ -34,7 +34,7 @@ import type { BoxInfo } from "../src/agent_client";
 import type { CrashRecord, GraphView, SimPort } from "../shared/protocol";
 import { edgesInFocus, focusOf } from "../webview/edge_focus";
 import type { EdgeFocus } from "../webview/edge_focus";
-import { addSample, blockLive, dropsOf, edgeLive, edgeText, healthOf, instanceSample, NO_LIVE, pinEdgeLive, removeBox, settleAsked, simEdgeLive, tapOf } from "../shared/live_stats";
+import { addSample, blockLive, dropsOf, edgeLive, edgeNote, edgeText, healthOf, instanceSample, NO_LIVE, pinEdgeLive, pinEdgeNote, removeBox, settleAsked, simEdgeLive, tapOf } from "../shared/live_stats";
 import type { BoxStatsJson, Live, LiveSample } from "../shared/live_stats";
 import { baseImage, createProject, dockerNewArgs, packageNameProblem } from "../src/project_create";
 import { graphSha, isFwLaunch, runView } from "../src/run_state";
@@ -1348,6 +1348,71 @@ edges:
   assert.equal(sliced.stats.ros_in?.[0].block, "drv");
   assert.equal(sliced.stats.ros_out?.[0].block, "drv");
   assert.equal(sliced.stats.ros_services?.[0].block, "svc");
+});
+
+test("live: edgeNote and pinEdgeNote explain sim-retired bridge inputs, target-excluded edges, and subgraph config overrides", () => {
+  const port = (name: string, extra: Partial<GraphView["blocks"][number]["inputs"][number]> = {}) => ({
+    name, role: "input" as const, type: "T", trigger: "latest" as const, generic: false, unknown: false, ...extra,
+  });
+  const block = (id: string, kind: string, inputs: GraphView["blocks"][number]["inputs"], extra: Partial<GraphView["blocks"][number]> = {}) => ({
+    id, label: id, box: "drive", kind, type: id, source: null, missing: false,
+    inputs, outputs: [], handlers: [], threads: null, reentrant: false, onError: null, restartBackoff: null,
+    canRestart: true, actuator: false, watchdogs: [], actuate: null, sim: {}, targets: null, simPorts: null, x: 0, y: 0, ...extra,
+  });
+  const g: GraphView = {
+    boxes: ["drive"],
+    blocks: [
+      block("motors", "device", [
+        port("params"),
+        port("hw", { hardware: [{ key: "wheel_radius", unit: "m" }] }),
+        port("torque", { trigger: "trigger" }),
+      ], { sim: { encoders: "encoders", torque: "motors" } }),
+      block("estimator", "algorithm", [port("params")]),
+      block("lidar", "driver", [port("params")], { sim: { scan: "lidar" } }),
+      block("real_only", "algorithm", [port("x")], { targets: ["real"] }),
+      block("slam", "subgraph", [port("config", { type: null, trigger: null, config: true })]),
+    ],
+    resources: [],
+    uris: [],
+    edges: [
+      { id: "config://bench.yaml -> motors.params", from: "config://bench.yaml", to: "motors.params", source: "config://bench.yaml", sourcePort: null, target: "motors", targetPort: "params", crossesBoxes: false },
+      { id: "robot://diffbot/hardware -> motors.hw", from: "robot://diffbot/hardware", to: "motors.hw", source: "@world", sourcePort: "@hardware", target: "motors", targetPort: "hw", crossesBoxes: false },
+      { id: "pid.torque -> motors.torque", from: "pid.torque", to: "motors.torque", source: "pid", sourcePort: "torque", target: "motors", targetPort: "torque", crossesBoxes: false },
+      { id: "config://estimator.yaml -> estimator.params", from: "config://estimator.yaml", to: "estimator.params", source: "config://estimator.yaml", sourcePort: null, target: "estimator", targetPort: "params", crossesBoxes: false },
+      { id: "config://lidar.yaml -> lidar.params", from: "config://lidar.yaml", to: "lidar.params", source: "config://lidar.yaml", sourcePort: null, target: "lidar", targetPort: "params", crossesBoxes: false },
+      { id: "a.y -> real_only.x", from: "a.y", to: "real_only.x", source: "a", sourcePort: "y", target: "real_only", targetPort: "x", crossesBoxes: false },
+      { id: "config://slam.yaml -> slam.config", from: "config://slam.yaml", to: "slam.config", source: "config://slam.yaml", sourcePort: null, target: "slam", targetPort: "config", crossesBoxes: false },
+    ],
+    groups: [{ id: "wheel_loop", period: "2ms", blocks: ["motors", "estimator"], jitterWarn: null, rtPriority: 80, cpu: null }],
+    world: { id: "@world", robot: "", name: null, robotName: "diffbot", inRobots: true, mode: "lockstep", stepTimeout: null, instance: null, resources: null, hardware: null, unmounted: null, rootHost: null, none: false, x: 0, y: 0 },
+  };
+  const byId = (id: string) => g.edges.find((e) => e.id === id)!;
+
+  // Under sim: sim-bound device's non-trigger inputs (params, hw) and bridged driver's inputs are retired
+  assert.equal(edgeNote(g, byId("config://bench.yaml -> motors.params"), "sim"), "Not used under sim (replaced by sim bridge)");
+  assert.equal(edgeNote(g, byId("robot://diffbot/hardware -> motors.hw"), "sim"), "Not used under sim (replaced by sim bridge)");
+  assert.equal(edgeNote(g, byId("pid.torque -> motors.torque"), "sim"), null);
+  assert.equal(edgeNote(g, byId("config://estimator.yaml -> estimator.params"), "sim"), null);
+  assert.equal(edgeNote(g, byId("config://lidar.yaml -> lidar.params"), "sim"), "Not used under sim (replaced by sim bridge)");
+
+  // Under real: device/driver inputs are active, so no retired note
+  assert.equal(edgeNote(g, byId("config://bench.yaml -> motors.params"), "real"), null);
+  assert.equal(edgeNote(g, byId("robot://diffbot/hardware -> motors.hw"), "real"), null);
+  assert.equal(edgeNote(g, byId("config://lidar.yaml -> lidar.params"), "real"), null);
+
+  // Target-excluded block and subgraph config overrides pin
+  assert.equal(edgeNote(g, byId("a.y -> real_only.x"), "sim"), "Not active under sim");
+  assert.equal(edgeNote(g, byId("a.y -> real_only.x"), "real"), null);
+  assert.equal(edgeNote(g, byId("config://slam.yaml -> slam.config"), "sim"), "Config overrides (applied at load)");
+  assert.equal(edgeNote(g, byId("config://slam.yaml -> slam.config"), "real"), "Config overrides (applied at load)");
+
+  // Also works when given a folded group edge (loop:wheel_loop / motors.params) and group-tab pin edges
+  const foldedEdge = { ...byId("config://bench.yaml -> motors.params"), target: "loop:wheel_loop", targetPort: "motors.params" };
+  assert.equal(edgeNote(g, foldedEdge, "sim"), "Not used under sim (replaced by sim bridge)");
+  assert.equal(pinEdgeNote(g, "motors", "params", "in", "sim"), "Not used under sim (replaced by sim bridge)");
+  assert.equal(pinEdgeNote(g, "motors", "hw", "in", "sim"), "Not used under sim (replaced by sim bridge)");
+  assert.equal(pinEdgeNote(g, "motors", "params", "in", "real"), null);
+  assert.equal(pinEdgeNote(g, "estimator", "params", "in", "sim"), null);
 });
 
 test("an instance's ports through the instances it places, down to the blocks that run", () => {

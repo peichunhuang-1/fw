@@ -1,6 +1,6 @@
 // What the canvas shows of a running graph (§4.9). The agent forwards each box's statistics as they are; the numbers on
 // the page come from here, separate from the page so that a test can run it without one.
-import type { GraphBlock, GraphEdge, GraphView } from "./protocol";
+import type { GraphBlock, GraphEdge, GraphView, Target } from "./protocol";
 import type { TreeStatsJson } from "./tree_live";
 
 interface Latency { count: number; mean_ns: number; p95_ns: number; max_ns: number }
@@ -306,6 +306,57 @@ export function edgeText(e: EdgeLive): string {
   if (e.lost > 0) parts.push(`lost ${e.lost} (between boxes)`);
   if ((e.failed ?? 0) > 0) parts.push(`failed ${e.failed}`);
   return parts.join(" · ");
+}
+
+function unwrapEnd(node: string, port: string | null): { node: string; port: string | null } {
+  if (node.startsWith("loop:") && !node.includes("://") && port !== null && port.includes(".")) {
+    const inner = atDot(port);
+    return { node: inner.block, port: inner.port };
+  }
+  return { node, port };
+}
+
+// Under the sim target (sim_target.cpp: retire_inputs), a device or driver bound to the world is replaced by a bridge:
+// a driver bridge retires all inputs; a device bridge keeps only its trigger (written actuator) inputs and retires its
+// latest / parameter / hardware inputs.
+function isSimRetiredInput(block: GraphBlock, portName: string): boolean {
+  if (Object.keys(block.sim).length === 0) return false;
+  if (block.kind === "driver") return true;
+  if (block.kind !== "device") return false;
+  if (portName in block.sim) return false;
+  const p = block.inputs.find((x) => x.name === portName);
+  if (!p || p.unknown) return false;
+  return (p.trigger !== null && p.trigger !== "trigger") || (p.hardware?.length ?? 0) > 0;
+}
+
+// Why an edge has no runtime traffic stats in the active target: sub-graph config overrides (applied at load), an
+// endpoint excluded by targets:, or an input retired when its device/driver is replaced by a sim bridge.
+export function edgeNote(graph: GraphView, edge: GraphEdge, target: Target): string | null {
+  const src = unwrapEnd(edge.source, edge.sourcePort);
+  const dst = unwrapEnd(edge.target, edge.targetPort);
+  const fromBlock = graph.blocks.find((b) => b.id === src.node);
+  const toBlock = graph.blocks.find((b) => b.id === dst.node);
+  const toPort = dst.port !== null ? toBlock?.inputs.find((p) => p.name === dst.port) : undefined;
+  if (toPort?.config) return "Config overrides (applied at load)";
+  if ((fromBlock?.targets && !fromBlock.targets.includes(target)) || (toBlock?.targets && !toBlock.targets.includes(target))) {
+    return `Not active under ${target}`;
+  }
+  if (target === "sim" && toBlock && dst.port !== null && isSimRetiredInput(toBlock, dst.port)) {
+    return "Not used under sim (replaced by sim bridge)";
+  }
+  return null;
+}
+
+// Same explanation for a group tab's pin edge (pin:<block>.<port>) when pinEdgeLive has no runtime stats
+export function pinEdgeNote(graph: GraphView, block: string, port: string, side: "in" | "out", target: Target): string | null {
+  const b = graph.blocks.find((x) => x.id === block);
+  if (!b) return null;
+  if (side === "in" && b.inputs.find((p) => p.name === port)?.config) return "Config overrides (applied at load)";
+  if (b.targets && !b.targets.includes(target)) return `Not active under ${target}`;
+  if (side === "in" && target === "sim" && isSimRetiredInput(b, port)) {
+    return "Not used under sim (replaced by sim bridge)";
+  }
+  return null;
 }
 
 export interface NodeHealth { health: string; message: string }
