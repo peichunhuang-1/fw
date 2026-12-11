@@ -16,6 +16,7 @@ import type {
   SpecServiceRow,
   SpecTypeRow,
 } from "../shared/spec_protocol";
+import { Icon } from "./icons";
 import { SchemaFieldControl } from "./spec_widgets";
 
 // Target on the Symbol Editor spec to backfill when the inline "New type…" sub-view completes (D3).
@@ -61,11 +62,11 @@ const SELECTION_ARRAY_META: Record<
 > = {
   input: { arrayKey: "inputs", defName: "input", titlePrefix: "Input", pinArrayKey: "inputs" },
   output: { arrayKey: "outputs", defName: "output", titlePrefix: "Output", pinArrayKey: "outputs" },
-  resource: { arrayKey: "resources", defName: "resource", titlePrefix: "resource", pinArrayKey: "resources" },
-  call: { arrayKey: "calls", defName: "call", titlePrefix: "call", pinArrayKey: "calls" },
-  serve: { arrayKey: "serves", defName: "serve", titlePrefix: "serve", pinArrayKey: "serves" },
-  group: { arrayKey: "groups", defName: "group", titlePrefix: "group" },
-  constant: { arrayKey: "constants", defName: "constant", titlePrefix: "constant" },
+  resource: { arrayKey: "resources", defName: "resource", titlePrefix: "Resource", pinArrayKey: "resources" },
+  call: { arrayKey: "calls", defName: "call", titlePrefix: "Call", pinArrayKey: "calls" },
+  serve: { arrayKey: "serves", defName: "serve", titlePrefix: "Serve", pinArrayKey: "serves" },
+  group: { arrayKey: "groups", defName: "group", titlePrefix: "Group" },
+  constant: { arrayKey: "constants", defName: "constant", titlePrefix: "Constant" },
 };
 
 export interface SpecPropertyPanelProps {
@@ -118,7 +119,8 @@ export function SpecPropertyPanel({
         title={`Jump to source line ${wherePos.line}`}
         onClick={() => onJumpToSource(wherePos)}
       >
-        Line {wherePos.line} ↗
+        <span>Line {wherePos.line}</span>
+        <Icon name="externalLink" size={12} />
       </button>
     ) : null;
   const bodyClass = `se-props-body${readOnly ? " se-readonly-body" : ""}`;
@@ -130,7 +132,7 @@ export function SpecPropertyPanel({
     const meta = SELECTION_ARRAY_META[selKind];
     const list = (Array.isArray(activeSpec[meta.arrayKey]) ? activeSpec[meta.arrayKey] : []) as Record<string, unknown>[];
     const item = list[selIndex];
-    if (!item) return <div className="se-muted">Select an element to edit its properties.</div>;
+    if (!item) return <div className="se-props-empty">Select an element to edit its properties</div>;
     const fields = schemaFieldsFor(schema, meta.defName, kind);
     const basePath = `/${meta.arrayKey}/${selIndex}`;
     const backLabel = meta.pinArrayKey ? "Block" : kind;
@@ -192,7 +194,7 @@ export function SpecPropertyPanel({
   // 2) Handler selection (materializes derived handlers before mutating)
   if (activeSelection.kind === "handler") {
     const item = effectiveHandlers[activeSelection.index];
-    if (!item) return <div className="se-muted">Select a handler to edit its properties.</div>;
+    if (!item) return <div className="se-props-empty">Select a handler to edit its properties</div>;
     const fields = schemaFieldsFor(schema, "handler", kind).filter((f) => f.name !== "uses" && f.name !== "emits");
     const basePath = `/handlers/${activeSelection.index}`;
     return (
@@ -241,7 +243,7 @@ export function SpecPropertyPanel({
     const listKey = activeSelection.kind === "field" ? "fields" : activeSelection.kind;
     const list = (Array.isArray(activeSpec[listKey]) ? activeSpec[listKey] : []) as Record<string, unknown>[];
     const item = list[activeSelection.index];
-    if (!item) return <div className="se-muted">Select a field to edit its properties.</div>;
+    if (!item) return <div className="se-props-empty">Select a field to edit its properties</div>;
     const visibleFields = schemaFieldsFor(schema, "field", kind);
     const basePath = `/${listKey}/${activeSelection.index}`;
     return (

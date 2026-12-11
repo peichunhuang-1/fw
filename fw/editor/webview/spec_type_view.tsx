@@ -23,6 +23,7 @@ import type {
   SpecServiceRow,
   SpecTypeRow,
 } from "../shared/spec_protocol";
+import { Icon } from "./icons";
 import { FieldTypeEditor, TypeValueEditor, UnitSelect } from "./spec_widgets";
 
 function FieldTable({
@@ -117,7 +118,7 @@ function FieldTable({
             {fields.length === 0 ? (
               <tr>
                 <td colSpan={6} className="se-muted">
-                  No fields yet — click + Field to add one.
+                  No fields yet — add a field to get started
                 </td>
               </tr>
             ) : (
@@ -221,28 +222,33 @@ function FieldTable({
                     <td className="se-table-act" onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
-                        className="se-btn se-btn-xs se-btn-ghost"
+                        className="se-btn se-btn-icon se-btn-ghost"
                         disabled={idx === 0}
+                        title="Move up"
+                        aria-label="Move up"
                         onClick={() => moveRow(idx, -1)}
                       >
-                        ↑
+                        <Icon name="arrowUp" size={12} />
                       </button>
                       <button
                         type="button"
-                        className="se-btn se-btn-xs se-btn-ghost"
+                        className="se-btn se-btn-icon se-btn-ghost"
                         disabled={idx === fields.length - 1}
+                        title="Move down"
+                        aria-label="Move down"
                         onClick={() => moveRow(idx, 1)}
                       >
-                        ↓
+                        <Icon name="arrowDown" size={12} />
                       </button>
                       <button
                         type="button"
-                        className="se-btn se-btn-xs se-btn-ghost"
+                        className="se-btn se-btn-icon se-btn-ghost"
                         title="Remove field"
+                        aria-label="Remove field"
                         data-testid={`remove-${listKey}-${idx}`}
                         onClick={() => removeRow(idx)}
                       >
-                        ×
+                        <Icon name="x" size={12} />
                       </button>
                     </td>
                   </tr>
@@ -364,7 +370,7 @@ export function TypeEditorStage({
                   disabled={added}
                   onClick={() => importRobotEntry(entry)}
                 >
-                  <span>{added ? "✓" : "+"}</span>
+                  <Icon name={added ? "check" : "plus"} size={12} />
                   <span>{entry.key}</span>
                   <span className="se-chip">
                     {entry.value}
@@ -457,7 +463,7 @@ export function TypeEditorStage({
                 {groups.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="se-muted">
-                      Optional — add named parameter groups for PERSIST / APPLY policies.
+                      Optional — add named parameter groups for PERSIST / APPLY policies
                     </td>
                   </tr>
                 ) : (
@@ -519,7 +525,9 @@ export function TypeEditorStage({
                         <td className="se-table-act" onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
-                            className="se-btn se-btn-xs se-btn-ghost"
+                            className="se-btn se-btn-icon se-btn-ghost"
+                            title="Remove group"
+                            aria-label="Remove group"
                             onClick={() => {
                               const next = cloneJson(groups);
                               next.splice(idx, 1);
@@ -532,7 +540,7 @@ export function TypeEditorStage({
                               onSelect({ kind: "block" });
                             }}
                           >
-                            ×
+                            <Icon name="x" size={12} />
                           </button>
                         </td>
                       </tr>
@@ -686,30 +694,36 @@ export function TypeEditorStage({
                 />
                 <button
                   type="button"
-                  className="se-btn se-btn-xs se-btn-ghost"
+                  className="se-btn se-btn-icon se-btn-ghost"
                   disabled={idx === 0}
+                  title="Move up"
+                  aria-label="Move up"
                   onClick={() => onUpdateSpec((prev) => ({ ...prev, values: moveItem(values, idx, -1) }))}
                 >
-                  ↑
+                  <Icon name="arrowUp" size={12} />
                 </button>
                 <button
                   type="button"
-                  className="se-btn se-btn-xs se-btn-ghost"
+                  className="se-btn se-btn-icon se-btn-ghost"
                   disabled={idx === values.length - 1}
+                  title="Move down"
+                  aria-label="Move down"
                   onClick={() => onUpdateSpec((prev) => ({ ...prev, values: moveItem(values, idx, 1) }))}
                 >
-                  ↓
+                  <Icon name="arrowDown" size={12} />
                 </button>
                 <button
                   type="button"
-                  className="se-btn se-btn-xs se-btn-ghost"
+                  className="se-btn se-btn-icon se-btn-ghost"
+                  title="Remove value"
+                  aria-label="Remove value"
                   onClick={() => {
                     const next = [...values];
                     next.splice(idx, 1);
                     onUpdateSpec((prev) => ({ ...prev, values: next }));
                   }}
                 >
-                  ×
+                  <Icon name="x" size={12} />
                 </button>
               </div>
             ))}
@@ -751,7 +765,7 @@ export function TypeEditorStage({
                 {constants.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="se-muted">
-                      Optional — add rosidl constants (e.g. uint8 MODE_IDLE=0).
+                      Optional — add rosidl constants (e.g. uint8 MODE_IDLE=0)
                     </td>
                   </tr>
                 ) : (
@@ -813,7 +827,9 @@ export function TypeEditorStage({
                       <td className="se-table-act" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
-                          className="se-btn se-btn-xs se-btn-ghost"
+                          className="se-btn se-btn-icon se-btn-ghost"
+                          title="Remove constant"
+                          aria-label="Remove constant"
                           onClick={() => {
                             const next = cloneJson(constants);
                             next.splice(idx, 1);
@@ -826,7 +842,7 @@ export function TypeEditorStage({
                             onSelect({ kind: "block" });
                           }}
                         >
-                          ×
+                          <Icon name="x" size={12} />
                         </button>
                       </td>
                     </tr>

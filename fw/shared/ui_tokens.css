@@ -1,0 +1,183 @@
+/* Shared design tokens for fw VS Code webviews (Graph Editor, Tree Editor, Spec Editor, Recording Viewer).
+   Derived from VS Code semantic theme variables so Light, Dark, and High-Contrast themes render natively.
+   Follows the unslop methodology (Damir Sokolovsky / @heydamir, CC BY 4.0): 4px grid, quiet neutral ramp,
+   three text roles, hairline borders, nested radii, tabular figures, and one ease-out motion curve. */
+
+:root {
+  /* ---- Spacing scale (4px grid; 2px nudge inside compact controls) ---- */
+  --sp-0-5: 2px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
+  /* ---- Radius scale (nested math: panel 10px - 4px pad = 6px control) ---- */
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 10px;
+
+  /* ---- Neutral surface ramp (auto-adapts to VS Code theme) ---- */
+  --ui-bg: var(--vscode-editor-background);
+  --ui-surface-sunken: var(--vscode-sideBar-background, color-mix(in srgb, var(--vscode-foreground) 3%, var(--vscode-editor-background)));
+  --ui-surface: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+  --ui-surface-raised: color-mix(in srgb, var(--vscode-foreground) 5%, var(--ui-surface));
+  --ui-surface-hover: var(--vscode-list-hoverBackground, color-mix(in srgb, var(--vscode-foreground) 7%, transparent));
+  --ui-surface-active: color-mix(in srgb, var(--vscode-focusBorder) 14%, var(--ui-surface));
+
+  /* ---- Hairlines (6-10% primary ink for quiet structure, 16% for elevated frames) ---- */
+  --ui-border: color-mix(in srgb, var(--vscode-foreground) 9%, transparent);
+  --ui-border-strong: color-mix(in srgb, var(--vscode-foreground) 16%, transparent);
+  --ui-border-focus: var(--vscode-focusBorder);
+
+  /* ---- Three text roles ---- */
+  --ui-fg: var(--vscode-foreground, var(--vscode-editor-foreground));
+  --ui-fg-secondary: color-mix(in srgb, var(--ui-fg) 74%, transparent);
+  --ui-fg-muted: var(--vscode-descriptionForeground, color-mix(in srgb, var(--ui-fg) 56%, transparent));
+
+  /* ---- Accent & toned semantic roles ---- */
+  --ui-accent: var(--vscode-focusBorder, var(--vscode-button-background));
+  --ui-btn-primary-bg: var(--vscode-button-background);
+  --ui-btn-primary-fg: var(--vscode-button-foreground);
+  --ui-btn-primary-hover: var(--vscode-button-hoverBackground);
+  --ui-btn-bg: color-mix(in srgb, var(--vscode-foreground) 6%, var(--ui-surface));
+  --ui-btn-hover: color-mix(in srgb, var(--vscode-foreground) 11%, var(--ui-surface));
+
+  --ui-ok: var(--vscode-testing-iconPassed, #2e8b57);
+  --ui-warn: var(--vscode-editorWarning-foreground, #bf8700);
+  --ui-error: var(--vscode-errorForeground, #d1242f);
+  --ui-info: var(--vscode-editorInfo-foreground, var(--vscode-textLink-foreground, #0969da));
+
+  --ui-ok-bg: color-mix(in srgb, var(--ui-ok) 11%, var(--ui-bg));
+  --ui-warn-bg: color-mix(in srgb, var(--ui-warn) 11%, var(--ui-bg));
+  --ui-error-bg: color-mix(in srgb, var(--ui-error) 11%, var(--ui-bg));
+  --ui-info-bg: color-mix(in srgb, var(--ui-info) 11%, var(--ui-bg));
+
+  /* ---- Depth (neutral, light-theme baseline; refined for dark themes below) ---- */
+  --ui-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --ui-shadow-float: 0 6px 20px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.05);
+  --ui-top-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+
+  /* ---- Type scale & weights ---- */
+  --font-ui: var(--vscode-font-family);
+  --font-mono: var(--vscode-editor-font-family);
+  --text-xs: 11px;
+  --lh-xs: 16px;
+  --text-sm: 12px;
+  --lh-sm: 16px;
+  --text-base: 13px;
+  --lh-base: 20px;
+  --text-lg: 15px;
+  --lh-lg: 20px;
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-semi: 600;
+
+  /* ---- Motion (one ease-out curve, purpose-only durations) ---- */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 140ms;
+  --dur-panel: 200ms;
+
+  /* ---- Control heights (4px scale) ---- */
+  --ctl-h-sm: 24px;
+  --ctl-h: 28px;
+  --bar-h: 40px;
+}
+
+body.vscode-dark,
+body.vscode-high-contrast {
+  --ui-surface-raised: color-mix(in srgb, var(--vscode-foreground) 6%, var(--ui-surface));
+  --ui-border: color-mix(in srgb, var(--vscode-foreground) 8%, transparent);
+  --ui-border-strong: color-mix(in srgb, var(--vscode-foreground) 14%, transparent);
+  --ui-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --ui-shadow-float: 0 8px 24px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.24);
+  --ui-top-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+/* ---- Shared primitives ---- */
+
+.ui-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.ui-icon-sm {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.ui-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Signature hardware-bench keycap */
+.ui-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--sp-1);
+  box-sizing: border-box;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1;
+  font-weight: var(--weight-normal);
+  color: var(--ui-fg-muted);
+  background: var(--ui-surface-raised);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-sm);
+  white-space: nowrap;
+}
+
+/* Signature 6px live telemetry status dot */
+.ui-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ui-fg-muted);
+}
+.ui-dot-ok { background: var(--ui-ok); }
+.ui-dot-warn { background: var(--ui-warn); }
+.ui-dot-error { background: var(--ui-error); }
+.ui-dot-info { background: var(--ui-info); }
+
+.ui-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Accessible keyboard focus ring across all webviews */
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--ui-border-focus);
+  outline-offset: -1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

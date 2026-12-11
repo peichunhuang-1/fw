@@ -8,6 +8,7 @@ import { blockLive, formatNs, formatRate, resourceLive, tapOf } from "../../shar
 import type { TapSwitch } from "../../shared/live_stats";
 import { LOOP_ID } from "../group_view";
 import { host } from "./host";
+import { Icon } from "../icons";
 import { FileTapContext, GraphContext, LiveContext, TapContext } from "./contexts";
 
 export function GroupDetails({ group }: { group: GraphGroup }) {
@@ -29,7 +30,7 @@ export function GroupDetails({ group }: { group: GraphGroup }) {
       {row("rt_priority", group.rtPriority === null ? null : String(group.rtPriority), "normal scheduling")}
       {row("cpu", group.cpu === null ? null : String(group.cpu), "any")}
       <div className="stat-note">Blocks: {group.blocks.join(", ")}. Drag a block onto the group's node to add it; double-click the node for its blocks, where a block's details take it out.</div>
-      {!live && <div className="block-type">Numbers show while its box runs</div>}
+      {!live && <div className="block-type">Live metrics appear while running</div>}
       {live && (
         <div id="details-live" className="details-live">
           <div className="stat-row">{live.cycles} cycles, {live.skipped} periods missed, {live.aborted} cut short</div>
@@ -76,7 +77,7 @@ function BlockFileTaps({ block }: { block: GraphBlock }) {
   if (outputs.length === 0 && block.kind !== "tree") return null;
   return (
     <div id="details-taps" className="details-live">
-      <div className="block-type">Taps: written in the file, every run starts with them</div>
+      <div className="block-type">Startup taps (saved in graph file)</div>
       {block.kind === "tree" && (
         <div className="stat-row" data-file-stat="trace">
           <span className="details-key">trace</span> <FileTapSwitches kind="trace" refName={block.id} box={block.box} />
@@ -143,7 +144,10 @@ function BlockNumbers({ block }: { block: GraphBlock }) {
       )}
       {live.inputs.map((p) => (
         <div className="stat-row" data-stat={`in.${p.port}`} key={p.port}>
-          <span className="details-key">in</span> {p.port} <span className="stat">{formatRate(p.rate)} · {p.count}</span>
+          <div className="stat-row-top">
+            <span className="stat-row-label"><span className="details-key">in</span> {p.port}</span>
+            <span className="stat">{formatRate(p.rate)} · {p.count}</span>
+          </div>
           {p.note && <div className="stat-note">{p.note}</div>}
         </div>
       ))}
@@ -151,7 +155,10 @@ function BlockNumbers({ block }: { block: GraphBlock }) {
         const o = row(port);
         return (
           <div className="stat-row" data-stat={`out.${port}`} key={port}>
-            <span className="details-key">out</span> {port} {o && <span className="stat">{formatRate(o.rate)} · {o.count}</span>}
+            <div className="stat-row-top">
+              <span className="stat-row-label"><span className="details-key">out</span> {port}</span>
+              {o && <span className="stat">{formatRate(o.rate)} · {o.count}</span>}
+            </div>
             {o?.note && <div className="stat-note">{o.note}</div>}
             {tappable && <TapSwitches pid={live.pid} kind="output" target={tapTarget(port)} />}
           </div>
@@ -159,13 +166,19 @@ function BlockNumbers({ block }: { block: GraphBlock }) {
       })}
       {live.handlers.map((h) => (
         <div className="stat-row" data-stat={`handler.${h.name}`} key={h.name}>
-          <span className="details-key">fn</span> {h.name} <span className="stat">{formatRate(h.rate)} · {h.calls}</span>
+          <div className="stat-row-top">
+            <span className="stat-row-label"><span className="details-key">fn</span> {h.name}</span>
+            <span className="stat">{formatRate(h.rate)} · {h.calls}</span>
+          </div>
           <div className="stat-note">mean {formatNs(h.meanNs)}, max {formatNs(h.maxNs)}{h.exceptions > 0 ? `, exceptions ${h.exceptions}` : ""}</div>
         </div>
       ))}
       {live.calls.map((c) => (
         <div className="stat-row" data-stat={`call.${c.port}`} key={c.port}>
-          <span className="details-key">call</span> {c.port} <span className="stat">{c.ok} / {c.sent} ok</span>
+          <div className="stat-row-top">
+            <span className="stat-row-label"><span className="details-key">call</span> {c.port}</span>
+            <span className="stat">{c.ok} / {c.sent} ok</span>
+          </div>
           {c.failed + c.timeouts + c.unavailable > 0 && <div className="stat-note">failed {c.failed}, timeouts {c.timeouts}, unavailable {c.unavailable}</div>}
         </div>
       ))}
@@ -202,7 +215,7 @@ export function ResourceDetails({ resource }: { resource: GraphResource }) {
     <div id="details" className="details">
       <div className="details-title">{resource.id} <span className="block-type">{resource.type}</span></div>
       <ResourceOptions resource={resource} />
-      {!r && <div className="block-type">Numbers show while its box runs</div>}
+      {!r && <div className="block-type">Live metrics appear while running</div>}
       {!r && (
         <div id="details-taps" className="details-live">
           <div className="stat-row"><span className="details-key">tap</span> <FileTapSwitches kind="resource" refName={resource.id} box={resource.box} /></div>
@@ -342,7 +355,7 @@ function InstanceConfig({ block }: { block: GraphBlock }) {
         <button className="tool details-change" id="config-overrides" onClick={() => host.postMessage({ type: "configPin", node: block.id })}>
           {c.overrides ? "Open" : "Create…"}</button>
       </div>
-      {c.files.length === 0 && <div className="block-type">The sub-graph reads no config file.</div>}
+      {c.files.length === 0 && <div className="block-type">No config files used</div>}
       {c.files.map((f) => (
         <div className="stat-row" key={f.key} title={`defaults: ${f.defaultPath}${f.readOnly ? " (an installed package's, read-only)" : ""}`}>
           <span className="details-key">{f.key}</span>{" "}
@@ -394,8 +407,8 @@ function BlockProbes({ block }: { block: GraphBlock }) {
           {probes.filter(([, es]) => es.includes(entry)).map(([name]) => (
             <span className="probe-chip" key={name} data-probe-chip={`${name}/${entry}`}>
               {name}
-              {!fixed && <button className="probe-chip-x" title={`Take ${entry} out of ${name}`}
-                                 onClick={() => host.postMessage({ type: "probeDrop", probe: name, entry })}>×</button>}
+              {!fixed && <button className="probe-chip-x" title={`Remove ${entry} from ${name}`} aria-label={`Remove ${entry} from ${name}`}
+                                 onClick={() => host.postMessage({ type: "probeDrop", probe: name, entry })}><Icon name="x" size={11} /></button>}
             </span>
           ))}
           {!fixed && <button className="tool details-change" data-probe-add={entry} title="Add it to a probe: a set of taps whoever places this sub-graph turns on by name"
@@ -425,7 +438,7 @@ export function SubgraphProbes() {
           {entries.map((e) => (
             <div className="stat-row" key={e}>
               <span className="details-key">{e.includes(".") ? "out" : "trace"}</span> {e}{" "}
-              {!fixed && <button className="probe-chip-x" title={`Take ${e} out of ${name}`} onClick={() => host.postMessage({ type: "probeDrop", probe: name, entry: e })}>×</button>}
+              {!fixed && <button className="probe-chip-x" title={`Remove ${e} from ${name}`} aria-label={`Remove ${e} from ${name}`} onClick={() => host.postMessage({ type: "probeDrop", probe: name, entry: e })}><Icon name="x" size={11} /></button>}
             </div>
           ))}
         </div>

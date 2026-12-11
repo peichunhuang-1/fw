@@ -1,154 +1,577 @@
-/* The tree editor (§4.13): cards top to bottom, drop places while dragging */
-.tree-toolbar { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--vscode-editorWidget-border); }
-.tool-on { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
-.tree-problems { position: relative; margin-left: auto; font-size: 12px; }
+/* Behavior tree editor (§4.13): shares fw/shared/ui_tokens.css via style.css */
 
+.tree-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: var(--bar-h);
+  padding: var(--sp-1) var(--sp-3);
+  background: var(--ui-surface-sunken);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.tree-view-seg {
+  display: inline-flex;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--ui-btn-bg);
+}
+
+.tree-view-seg .tool {
+  border: none;
+  border-radius: 0;
+  height: 26px;
+  background: transparent;
+  color: var(--ui-fg-secondary);
+}
+
+.tree-view-seg .tool + .tool {
+  border-left: 1px solid var(--ui-border);
+}
+
+.tree-view-seg .tool:hover {
+  background: var(--ui-btn-hover);
+  color: var(--ui-fg);
+}
+
+.tool-on,
+.tree-view-seg .tool.tool-on {
+  background: var(--ui-btn-primary-bg);
+  color: var(--ui-btn-primary-fg);
+}
+
+.tree-view-seg .tool.tool-on:hover {
+  background: var(--ui-btn-primary-hover);
+  color: var(--ui-btn-primary-fg);
+}
+
+.tree-problems {
+  position: relative;
+  margin-left: auto;
+  font-size: var(--text-sm);
+}
+
+/* ---- Control View Cards ---- */
 .tree-card {
   position: relative;
-  width: 200px;
-  box-sizing: border-box;
-  color: var(--vscode-editor-foreground);
-  background: var(--vscode-editorWidget-background);
-  border: 1px solid var(--vscode-editorWidget-border);
-  border-radius: 4px;
-  font-size: 12px;
+  width: 208px;
+  color: var(--ui-fg);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-md);
+  font-size: var(--text-sm);
+  box-shadow: var(--ui-shadow-sm);
 }
-.tree-control { border-top: 3px solid var(--vscode-charts-blue); }
-.tree-decorator { border-top: 3px solid var(--vscode-charts-purple); }
-.tree-subtree { border-top: 3px solid var(--vscode-charts-green); border-style: solid solid dashed solid; }
-.tree-leaf { border-top: 3px solid var(--vscode-descriptionForeground); }
+
+/* Signature 2px top schematic rail (calibrated, muted saturation) */
+.tree-control { border-top: 2px solid color-mix(in srgb, var(--vscode-charts-blue, #2f81f7) 80%, var(--ui-surface)); }
+.tree-decorator { border-top: 2px solid color-mix(in srgb, var(--vscode-charts-orange, #d29922) 78%, var(--ui-surface)); }
+.tree-subtree { border-top: 2px solid color-mix(in srgb, var(--ui-ok) 80%, var(--ui-surface)); border-style: solid solid dashed solid; }
+.tree-leaf { border-top: 2px solid var(--ui-border-strong); }
 .tree-marked { border-color: var(--mark); }
-.react-flow__node.selected .tree-card { outline: 2px solid var(--vscode-focusBorder); }
-.tree-head { position: relative; display: flex; flex-direction: column; height: 44px; justify-content: center; padding: 0 8px; box-sizing: border-box; }
-.tree-kind { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tree-name { color: var(--vscode-descriptionForeground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tree-line { height: 18px; line-height: 18px; padding: 0 8px; font-family: var(--vscode-editor-font-family); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tree-card .react-flow__handle { opacity: 0; pointer-events: none; }
 
-.tree-slot { width: 8px; height: 100%; border-radius: 4px; background: var(--vscode-focusBorder); opacity: 0.25; }
-.tree-slot-lit { opacity: 1; }
-.tree-empty { padding: 10px 14px; color: var(--vscode-descriptionForeground); border: 1px dashed var(--vscode-editorWidget-border); border-radius: 4px; }
+.react-flow__node.selected .tree-card {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 1px var(--ui-accent), var(--ui-shadow-sm);
+}
 
-/* The details, the tree's settings and the key table float over the canvas's right side, each as tall as it is
-   (scrolled once the canvas is shorter): the canvas keeps its whole width and nothing is drawn under them. Only the
-   cards take the mouse, so the canvas pans through the gap between them. */
+.tree-head {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 44px;
+  justify-content: center;
+  padding: 0 var(--sp-3);
+}
+
+.tree-kind {
+  font-weight: var(--weight-medium);
+  color: var(--ui-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-name {
+  font-size: var(--text-xs);
+  color: var(--ui-fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-line {
+  height: 20px;
+  line-height: 20px;
+  padding: 0 var(--sp-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--ui-fg-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-card .react-flow__handle {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tree-slot {
+  width: 6px;
+  height: 100%;
+  border-radius: var(--r-sm);
+  background: var(--ui-accent);
+  opacity: 0.24;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.tree-slot-lit {
+  opacity: 1;
+}
+
+.tree-empty {
+  padding: var(--sp-3) var(--sp-4);
+  color: var(--ui-fg-muted);
+  background: var(--ui-surface);
+  border: 1px dashed var(--ui-border-strong);
+  border-radius: var(--r-md);
+  font-size: var(--text-sm);
+}
+
+/* ---- Right Floating Inspector Stack ---- */
 .tree-side {
-  position: absolute; top: 8px; right: 8px; bottom: 8px; z-index: 5;
-  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  position: absolute;
+  top: var(--sp-2);
+  right: var(--sp-2);
+  bottom: var(--sp-2);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--sp-2);
   max-width: calc(100% - 16px);
   pointer-events: none;
 }
-.tree-side > * { pointer-events: all; flex: 0 1 auto; min-height: 0; overflow-y: auto; max-width: 100%; }
-.tree-side:empty { display: none; }
-.tree-details { margin: 0; max-height: none; }
-.tree-details-kind { font-weight: 600; margin-bottom: 6px; }
-.tree-details-class { font-weight: 400; color: var(--vscode-descriptionForeground); }
-.tree-field { display: flex; flex-direction: column; margin-bottom: 6px; }
-.tree-field-label { color: var(--vscode-descriptionForeground); }
+
+.tree-side > * {
+  pointer-events: all;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  max-width: 100%;
+}
+
+.tree-side:empty {
+  display: none;
+}
+
+.tree-details {
+  margin: 0;
+  max-height: none;
+}
+
+.tree-details-kind {
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  margin-bottom: var(--sp-2);
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+
+.tree-details-class {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  color: var(--ui-fg-muted);
+}
+
+.tree-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin-bottom: var(--sp-2);
+}
+
+.tree-field-label {
+  font-size: var(--text-xs);
+  color: var(--ui-fg-muted);
+}
+
 .tree-field-input {
-  color: var(--vscode-input-foreground);
-  background: var(--vscode-input-background);
-  border: 1px solid var(--vscode-input-border, transparent);
-  padding: 2px 4px;
-  font-family: var(--vscode-editor-font-family);
+  height: var(--ctl-h);
+  color: var(--vscode-input-foreground, var(--ui-fg));
+  background: var(--vscode-input-background, var(--ui-bg));
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-sm);
+  padding: 0 var(--sp-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
-.tree-ports { margin-top: 6px; }
 
-/* The data view (K8): cards with ports on their sides, keys and resources between them */
-.data-view { width: 100%; height: 100%; }
-.data-card { width: 240px; }
-.data-row { display: flex; justify-content: space-between; height: 20px; line-height: 20px; font-family: var(--vscode-editor-font-family); }
-.data-port { position: relative; display: flex; align-items: center; padding: 0 10px; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.data-port-out { margin-left: auto; }
-.data-row-resource .data-port { max-width: 100%; color: var(--vscode-descriptionForeground); }
-.tree-card .react-flow__handle.data-handle, .data-handle { opacity: 1; pointer-events: all; width: 8px; height: 8px; background: var(--vscode-focusBorder); }
-.data-handle-resource { border-radius: 1px; transform: translate(50%, -50%) rotate(45deg); }
-.data-key, .data-resource {
+.tree-field-input:focus {
+  border-color: var(--ui-border-focus);
+  outline: none;
+}
+
+.tree-ports {
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--ui-border);
+}
+
+.tree-ports .palette-section {
+  margin-top: var(--sp-2);
+  padding: 0;
+}
+
+.tree-ports .tree-line {
+  padding: 0;
+}
+
+/* ---- Data View Cards & Keys (no 22px stadium pill; crisp 6px card + 2px rail) ---- */
+.data-view {
+  width: 100%;
+  height: 100%;
+}
+
+.data-card {
+  width: 240px;
+}
+
+.data-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 22px;
+  line-height: 22px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.data-port {
   position: relative;
-  min-width: 120px;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--sp-3);
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-fg-secondary);
+}
+
+.data-port-out {
+  margin-left: auto;
+}
+
+.data-row-resource .data-port {
+  max-width: 100%;
+  color: var(--ui-fg-muted);
+}
+
+.tree-card .react-flow__handle.data-handle,
+.data-handle {
+  opacity: 1;
+  pointer-events: all;
+  width: 8px;
+  height: 8px;
+  background: var(--ui-accent);
+  border-color: var(--ui-surface);
+}
+
+.data-handle-resource {
+  border-radius: 1px;
+  transform: translate(50%, -50%) rotate(45deg);
+}
+
+.data-key,
+.data-resource {
+  position: relative;
+  min-width: 136px;
+  max-width: 260px;
   height: 44px;
-  box-sizing: border-box;
-  padding: 4px 12px;
-  color: var(--vscode-editor-foreground);
-  background: var(--vscode-editorWidget-background);
-  border: 1px solid var(--vscode-editorWidget-border);
-  border-radius: 22px;
-  font-size: 12px;
+  padding: var(--sp-1) var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  color: var(--ui-fg);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-md);
+  font-size: var(--text-sm);
+  box-shadow: var(--ui-shadow-sm);
 }
-.data-resource { border-radius: 4px; border-style: dashed; }
-.data-key-inputs { border-left: 4px solid var(--vscode-charts-green); }
-.data-key-outputs { border-right: 4px solid var(--vscode-charts-orange); }
-.data-key-implicit { border-style: dotted; }
-/* Narrower than a column (DATA_COLUMN, 300): a long type name is cut, not laid over the card in the next column */
-.data-key, .data-resource { max-width: 260px; }
-.data-key-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.data-key-type { color: var(--vscode-descriptionForeground); white-space: nowrap; font-family: var(--vscode-editor-font-family); overflow: hidden; text-overflow: ellipsis; }
-.react-flow__node.selected .data-key, .react-flow__node.selected .data-resource { outline: 2px solid var(--vscode-focusBorder); }
-.data-edge-implied path, .lit-data-edge-implied path { stroke-dasharray: 4 3; }
 
-/* What runs (K11, S6d L3): the outline by status, faded where the snapshot's tick did not reach, a dot for what it
-   returned last */
+.data-resource {
+  border-style: dashed;
+}
+
+/* Crisp 2px flat signal rails on square-sided 6px cards (never clipped on curved pills) */
+.data-key-inputs {
+  border-left: 3px solid color-mix(in srgb, var(--ui-ok) 85%, var(--ui-surface));
+}
+
+.data-key-outputs {
+  border-right: 3px solid color-mix(in srgb, var(--ui-warn) 85%, var(--ui-surface));
+}
+
+.data-key-implicit {
+  border-style: dotted;
+}
+
+.data-key-name {
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.data-key-dir {
+  color: var(--ui-fg-muted);
+  font-size: 10px;
+}
+
+.data-key-type {
+  color: var(--ui-fg-muted);
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.react-flow__node.selected .data-key,
+.react-flow__node.selected .data-resource {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 1px var(--ui-accent), var(--ui-shadow-sm);
+}
+
+.data-edge-implied path,
+.lit-data-edge-implied path {
+  stroke-dasharray: 4 3;
+}
+
+/* ---- Live Execution & Replay State ---- */
 .tree-card.live { border-width: 2px; }
-.live-running { border-color: var(--vscode-charts-orange, #d18616); }
-.live-success { border-color: var(--vscode-charts-green, #388a34); }
-.live-failure { border-color: var(--vscode-charts-red, #e51400); }
-.live-idle { border-color: var(--vscode-disabledForeground, #888); }
-.live-skipped { border-color: var(--vscode-charts-blue, #1a85ff); border-style: dashed; opacity: 0.8; }
-.live-faded { opacity: 0.45; }
-.live-dot { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; z-index: 1; }
-.live-dot-running { background: var(--vscode-charts-orange, #d18616); }
-.live-dot-success { background: var(--vscode-charts-green, #388a34); }
-.live-dot-failure { background: var(--vscode-charts-red, #e51400); }
-.live-dot-idle { background: var(--vscode-disabledForeground, #888); }
-.live-dot-skipped { background: var(--vscode-charts-blue, #1a85ff); }
-.tree-card .badge { margin-right: 10px; }
+.live-running { border-color: var(--ui-warn); }
+.live-success { border-color: var(--ui-ok); }
+.live-failure { border-color: var(--ui-error); }
+.live-idle { border-color: var(--ui-border-strong); }
+.live-skipped { border-color: var(--ui-info); border-style: dashed; opacity: 0.8; }
+.live-faded { opacity: 0.44; }
 
-/* A key's value under it, in the gap to the next one (L6) */
+/* Signature 6px live telemetry dot */
+.live-dot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  z-index: 1;
+}
+
+.live-dot-running { background: var(--ui-warn); }
+.live-dot-success { background: var(--ui-ok); }
+.live-dot-failure { background: var(--ui-error); }
+.live-dot-idle { background: var(--ui-fg-muted); }
+.live-dot-skipped { background: var(--ui-info); }
+
+.tree-card .badge {
+  margin-right: var(--sp-3);
+}
+
 .data-key-live {
-  position: absolute; top: 100%; left: 0; max-width: 240px; margin-top: 2px;
-  font-size: 11px; font-family: var(--vscode-editor-font-family); color: var(--vscode-descriptionForeground);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  max-width: 248px;
+  margin-top: var(--sp-1);
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.key-value { white-space: pre-wrap; height: auto; max-height: 160px; overflow-y: auto; }
 
-/* The control view's key table (L5) */
+.key-value {
+  white-space: pre-wrap;
+  height: auto;
+  max-height: 160px;
+  overflow-y: auto;
+  padding: var(--sp-1) var(--sp-2);
+  background: var(--ui-bg);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--r-sm);
+}
+
+/* ---- Control View Key Table (Solid surface, no glassmorphism) ---- */
 .key-table {
-  margin: 0; padding: 6px; box-sizing: border-box; font-size: 12px; width: max-content; max-width: 320px; overflow: auto;
-  color: var(--vscode-editorWidget-foreground);
-  background: var(--glass-bg-strong);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-edge);
-  border-radius: 10px;
-  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-shine);
+  margin: 0;
+  padding: var(--sp-2);
+  font-size: var(--text-sm);
+  width: max-content;
+  min-width: 240px;
+  max-width: 340px;
+  overflow: auto;
+  color: var(--ui-fg);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--ui-shadow-float), var(--ui-top-highlight);
 }
-.key-table table { border-collapse: collapse; width: 100%; margin-top: 4px; }
-.key-table th, .key-table td { text-align: left; padding: 2px 6px; border-bottom: 1px solid var(--vscode-editorWidget-border); }
-.key-table-value { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--vscode-editor-font-family); }
-.tree-binding { margin-left: 8px; max-width: 320px; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border); }
 
-/* A replay (§6 M9 S3-8) */
+.key-table-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.key-table table {
+  border-collapse: collapse;
+  width: 100%;
+  margin-top: var(--sp-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.key-table th {
+  text-align: left;
+  font-family: var(--font-ui);
+  font-weight: var(--weight-medium);
+  color: var(--ui-fg-muted);
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.key-table td {
+  text-align: left;
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.key-table tr:last-child td {
+  border-bottom: none;
+}
+
+.key-table tbody tr:hover {
+  background: var(--ui-surface-hover);
+}
+
+.key-table-num {
+  text-align: right !important;
+}
+
+.key-table-value {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-binding {
+  height: var(--ctl-h);
+  max-width: 320px;
+  padding: 0 var(--sp-2);
+  font-size: var(--text-sm);
+  color: var(--vscode-dropdown-foreground, var(--ui-fg));
+  background: var(--vscode-dropdown-background, var(--ui-bg));
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-md);
+}
+
+/* ---- Replay Bar (matches Viewer segmented transport grammar) ---- */
 .replay-bar {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-bottom: 1px solid var(--vscode-panel-border);
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  min-height: 36px;
+  background: var(--ui-surface);
+  border-bottom: 1px solid var(--ui-border);
   flex-wrap: wrap;
 }
+
 .replay-label {
-  font-weight: 600;
-  margin-right: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--ui-fg);
+  margin-right: var(--sp-1);
 }
-.replay-time {
-  margin-left: 8px;
+
+.replay-transport {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--ui-btn-bg);
+}
+
+.replay-transport .tool {
+  border: none;
+  border-radius: 0;
+  height: 24px;
+  padding: 0 var(--sp-2);
+  font-size: var(--text-xs);
+  background: transparent;
+}
+
+.replay-transport .tool + .tool {
+  border-left: 1px solid var(--ui-border);
+}
+
+.replay-transport .tool:hover:not(:disabled) {
+  background: var(--ui-btn-hover);
+}
+
+.replay-speed {
+  height: var(--ctl-h-sm);
+  padding: 0 var(--sp-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  opacity: 0.85;
+  color: var(--vscode-dropdown-foreground, var(--ui-fg));
+  background: var(--vscode-dropdown-background, var(--ui-bg));
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-md);
 }
+
+.replay-time {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-fg-secondary);
+}
+
 .canvas.replay-unknown .tree-card {
-  opacity: 0.45;
+  opacity: 0.44;
 }
-.add-ports { display: inline-flex; gap: 4px; }
-.key-table .add-ports { margin: 4px 0; }
-.tree-field-check { flex-direction: row; align-items: center; gap: 6px; }
-.tree-setting-lit { outline: 2px solid var(--vscode-focusBorder); border-radius: 2px; }
+
+.add-ports {
+  display: inline-flex;
+  gap: var(--sp-1);
+}
+
+.key-table .add-ports {
+  margin-top: var(--sp-2);
+}
+
+.tree-field-check {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.tree-setting-lit {
+  outline: 2px solid var(--ui-accent);
+  border-radius: var(--r-sm);
+}

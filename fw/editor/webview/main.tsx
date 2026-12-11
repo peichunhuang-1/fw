@@ -111,14 +111,14 @@ function App() {
   return (
     <div className="page">
       {graph?.readOnly && <div className="banner" id="read-only">{graph.readOnly}</div>}
-      {parseError && <div className="banner banner-error" id="parse-error">This text is not a graph yet, so the last good one is shown: {parseError}</div>}
+      {parseError && <div className="banner banner-error" id="parse-error">Parse error — showing last valid graph: {parseError}</div>}
       {status && <div className="banner" id="check-status">{status}</div>}
       {palette.failure && <div className="banner" id="manifest-status">{palette.failure}</div>}
       {editError && <div className="banner banner-error" id="edit-error">{editError}</div>}
       {run?.agentFailure && <div className="banner" id="agent-status">{run.agentFailure}</div>}
       {run?.failure && <div className="banner banner-error" id="run-failure">{run.failure}</div>}
       {run?.exit && <div className="banner banner-error" id="run-exit">{run.exit}: see its terminal</div>}
-      {run?.stale && <div className="banner" id="run-stale">What is running is not this text: restart the graph to run it</div>}
+      {run?.stale && <div className="banner" id="run-stale">Graph modified since launch — restart to apply</div>}
       <div className="workspace">
         {FOCUS === null && <Palette items={palette.items} />}
         <div className="canvas">

@@ -9,6 +9,7 @@ import { formatNs, healthOf } from "../../shared/live_stats";
 import { loopGroup, placePins } from "../group_view";
 import type { Pin } from "../group_view";
 import { host } from "./host";
+import { Icon } from "../icons";
 import { GROUP_MARGIN, GROUP_TITLE, PIN_H, PIN_STEP } from "./model";
 import type { BlockNode, BoxNode, GroupNode, LoopNode, ResourceNode, UriNode } from "./model";
 import { GraphContext, LiveContext, OverPortContext, ProblemContext, RenameContext, SelectionContext, TargetContext, markClass } from "./contexts";
@@ -426,12 +427,5 @@ export function Group({ id, data }: NodeProps<GroupNode>) {
 // Two switches, as a tap has: what runs changes, the file does not (write it in taps: to keep it)
 // A behavior block's mark (§4.13 S6e E3): a root with two children
 function TreeIcon() {
-  return (
-    <svg className="tree-icon" width="12" height="12" viewBox="0 0 12 12" aria-label="behavior tree">
-      <rect x="4" y="0.5" width="4" height="3" rx="0.5" />
-      <rect x="0.5" y="8.5" width="4" height="3" rx="0.5" />
-      <rect x="7.5" y="8.5" width="4" height="3" rx="0.5" />
-      <path d="M6 3.5 V6 M2.5 8.5 V6 H9.5 V8.5" fill="none" />
-    </svg>
-  );
+  return <Icon name="tree" size={14} className="tree-icon" aria-label="behavior tree" />;
 }

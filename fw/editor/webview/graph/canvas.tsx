@@ -17,6 +17,7 @@ import { OrthoEdgeView } from "../ortho_edge";
 import { keptRoute, routeAll } from "../ortho_route";
 import type { Point, Rect as RouteRect, Wire } from "../ortho_route";
 import { GlassControls } from "../glass_lens";
+import { Icon } from "../icons";
 import { foldedInto, foldGroups, groupOnly, groupPins, isLoopId, loopGroup, LOOP_ID, unfoldIds, unfoldMoves } from "../group_view";
 import { host } from "./host";
 import { BOX_ID, GROUP_ID, GROUP_MARGIN, GROUP_TITLE, MARGIN, PALETTE_DATA, PIN_ROOM, TITLE, isBoxId, isFrameId, isGroupId } from "./model";
@@ -547,7 +548,7 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
               <button id="details-toggle" className="details-toggle" aria-expanded={!detailsFolded}
                       title={detailsFolded ? "Show the details" : "Hide the details: what is selected stays selected"}
                       onClick={() => setDetailsFolded(!detailsFolded)}>
-                <span className="details-toggle-mark" aria-hidden="true">{detailsFolded ? "▸" : "▾"}</span>
+                <Icon name={detailsFolded ? "chevronRight" : "chevronDown"} size={14} className="details-toggle-mark" />
                 <span className="details-toggle-label">{detailsFolded ? "Details" : "Hide details"}</span>
                 {detailsFolded && <span className="details-toggle-name">{onlyBlock?.label ?? onlyResource?.id ?? (onlyGroup ?? onlyLoop)?.id ?? "Probes"}</span>}
               </button>

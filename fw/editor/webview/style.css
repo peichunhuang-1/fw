@@ -1,633 +1,1662 @@
-html, body, #root { height: 100%; margin: 0; padding: 0; }
+@import "../../shared/ui_tokens.css";
 
-/* Glass: what floats over the canvas lets it show through, blurred, so a node under it is still seen to be there */
-:root {
-  --glass-bg: color-mix(in srgb, var(--vscode-editorWidget-background) 58%, transparent);
-  --glass-bg-strong: color-mix(in srgb, var(--vscode-editorWidget-background) 78%, transparent);
-  --glass-edge: color-mix(in srgb, var(--vscode-foreground) 16%, transparent);
-  --glass-shine: color-mix(in srgb, #ffffff 12%, transparent);
-  --glass-shadow: 0 6px 24px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.18);
-  --glass-blur: blur(16px) saturate(170%);
-  --glass-tool: color-mix(in srgb, var(--vscode-button-secondaryBackground) 55%, transparent);
-  --glass-tool-hover: color-mix(in srgb, var(--vscode-button-secondaryHoverBackground) 80%, transparent);
+* {
+  box-sizing: border-box;
 }
-.page { display: flex; flex-direction: column; height: 100%; }
 
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--ui-bg);
+  color: var(--ui-fg);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+}
 
+.page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* ---- Banners ---- */
 .banner {
-  padding: 6px 12px;
-  color: var(--vscode-inputValidation-warningForeground, inherit);
-  background: var(--vscode-inputValidation-warningBackground);
-  border-bottom: 1px solid var(--vscode-inputValidation-warningBorder);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+  color: var(--vscode-inputValidation-warningForeground, var(--ui-fg));
+  background: var(--ui-warn-bg);
+  border-bottom: 1px solid color-mix(in srgb, var(--ui-warn) 32%, transparent);
 }
+
 .banner-error {
-  color: var(--vscode-inputValidation-errorForeground, inherit);
-  background: var(--vscode-inputValidation-errorBackground);
-  border-bottom-color: var(--vscode-inputValidation-errorBorder);
+  color: var(--vscode-inputValidation-errorForeground, var(--ui-error));
+  background: var(--ui-error-bg);
+  border-bottom-color: color-mix(in srgb, var(--ui-error) 35%, transparent);
 }
 
+/* ---- React Flow Canvas ---- */
 .react-flow {
-  --xy-background-color: var(--vscode-editor-background);
-  --xy-edge-stroke: var(--vscode-descriptionForeground);
-  --xy-handle-background-color: var(--vscode-editor-foreground);
-  --xy-handle-border-color: var(--vscode-editor-background);
-  --xy-controls-button-background-color: var(--vscode-button-secondaryBackground);
-  --xy-controls-button-background-color-hover: var(--vscode-button-secondaryHoverBackground);
-  --xy-controls-button-color: var(--vscode-button-secondaryForeground);
-  --xy-controls-button-color-hover: var(--vscode-button-secondaryForeground);
-  --xy-controls-button-border-color: var(--vscode-editorWidget-border);
-  /* React Flow strokes a focused edge with this, above the .selected rule: a clicked edge took its grey until the
-     focus left it */
-  --xy-edge-stroke-selected: var(--vscode-focusBorder);
+  --xy-background-color: var(--ui-bg);
+  --xy-background-pattern-dots-color-default: color-mix(in srgb, var(--ui-fg) 16%, transparent);
+  --xy-edge-stroke: color-mix(in srgb, var(--ui-fg) 38%, transparent);
+  --xy-handle-background-color: var(--ui-fg-secondary);
+  --xy-handle-border-color: var(--ui-surface);
+  --xy-controls-button-background-color: var(--ui-surface);
+  --xy-controls-button-background-color-hover: var(--ui-surface-raised);
+  --xy-controls-button-color: var(--ui-fg-secondary);
+  --xy-controls-button-color-hover: var(--ui-fg);
+  --xy-controls-button-border-color: var(--ui-border);
+  /* React Flow strokes a focused edge with this, above the .selected rule */
+  --xy-edge-stroke-selected: var(--ui-accent);
 }
 
-.block, .uri {
-  color: var(--vscode-editor-foreground);
-  background: var(--vscode-editorWidget-background);
-  border: 1px solid var(--vscode-editorWidget-border);
-  border-radius: 4px;
-  font-family: var(--vscode-font-family);
-  font-size: 12px;
+.react-flow__controls {
+  box-shadow: var(--ui-shadow-float);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-md);
+  overflow: hidden;
 }
-.block { min-width: 180px; }
-.block-head { padding: 6px 10px; border-bottom: 1px solid var(--vscode-editorWidget-border); }
-.block-name { font-weight: 600; }
-.block-type { color: var(--vscode-descriptionForeground); }
-.port-row { display: flex; justify-content: space-between; gap: 16px; height: 22px; line-height: 22px; }
-.port { position: relative; padding: 0 10px; font-family: var(--vscode-editor-font-family); }
-.port-out { text-align: right; }
-.port.port-config { font-style: italic; color: var(--vscode-charts-red, #e51400); cursor: pointer; }
-.uri { padding: 6px 10px; font-family: var(--vscode-editor-font-family); }
 
-.workspace { flex: 1; min-height: 0; display: flex; }
-.canvas { position: relative; flex: 1; min-width: 0; min-height: 0; }
+.react-flow__controls-button {
+  width: 28px;
+  height: 28px;
+  transition: background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+/* ---- Workspace & Palette Sidebar ---- */
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
 .palette {
-  width: 200px;
+  width: clamp(148px, 30%, 232px);
   flex-shrink: 0;
   overflow-y: auto;
-  padding: 8px;
-  box-sizing: border-box;
-  color: var(--vscode-sideBar-foreground, var(--vscode-foreground));
-  background: var(--vscode-sideBar-background, var(--vscode-editor-background));
-  border-right: 1px solid var(--vscode-editorWidget-border);
-  font-family: var(--vscode-font-family);
-  font-size: 12px;
+  padding: var(--sp-3);
+  color: var(--vscode-sideBar-foreground, var(--ui-fg));
+  background: var(--ui-surface-sunken);
+  border-right: 1px solid var(--ui-border);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
 }
-.palette-new { width: 100%; margin-bottom: 6px; }
-.palette-search-wrap { position: relative; margin-bottom: 6px; }
+
+.palette-new {
+  width: 100%;
+  margin-bottom: var(--sp-2);
+  justify-content: center;
+}
+
+.palette-search-wrap {
+  position: relative;
+  margin-bottom: var(--sp-3);
+}
+
+.palette-search-icon {
+  position: absolute;
+  left: var(--sp-2);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ui-fg-muted);
+  pointer-events: none;
+}
+
 .palette-search {
   width: 100%;
-  box-sizing: border-box;
-  padding: 3px 22px 3px 6px;
+  height: var(--ctl-h);
+  padding: 0 24px 0 28px;
   font: inherit;
-  color: var(--vscode-input-foreground, var(--vscode-foreground));
-  background: var(--vscode-input-background, var(--vscode-editor-background));
-  border: 1px solid var(--vscode-input-border, var(--vscode-editorWidget-border));
-  border-radius: 3px;
+  color: var(--vscode-input-foreground, var(--ui-fg));
+  background: var(--vscode-input-background, var(--ui-bg));
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-md);
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.palette-search:focus {
+  border-color: var(--ui-border-focus);
   outline: none;
 }
-.palette-search:focus { border-color: var(--vscode-focusBorder); }
+
 .palette-search-clear {
   position: absolute;
-  right: 2px;
+  right: 4px;
   top: 50%;
   transform: translateY(-50%);
   border: none;
   background: transparent;
-  color: var(--vscode-descriptionForeground);
+  color: var(--ui-fg-muted);
   cursor: pointer;
-  padding: 0 4px;
-  font-size: 13px;
-  line-height: 1;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-sm);
 }
-.palette-search-clear:hover { color: var(--vscode-foreground); }
+
+.palette-search-clear:hover {
+  color: var(--ui-fg);
+  background: var(--ui-surface-hover);
+}
+
 .palette-empty {
-  padding: 8px 4px;
-  color: var(--vscode-descriptionForeground);
-  font-style: italic;
+  padding: var(--sp-3) var(--sp-1);
+  color: var(--ui-fg-muted);
 }
-.palette summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
-.palette-section { margin-top: 4px; color: var(--vscode-descriptionForeground); }
+
+.palette details {
+  margin-bottom: var(--sp-3);
+}
+
+.palette summary {
+  cursor: pointer;
+  font-weight: var(--weight-medium);
+  color: var(--ui-fg);
+  padding: var(--sp-1) var(--sp-1);
+  border-radius: var(--r-sm);
+  user-select: none;
+}
+
+.palette summary:hover {
+  background: var(--ui-surface-hover);
+}
+
+.palette-section {
+  margin-top: var(--sp-3);
+  margin-bottom: var(--sp-1);
+  padding: 0 var(--sp-2);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--ui-fg-muted);
+}
+
 .palette-item {
-  padding: 2px 6px;
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: var(--sp-1) var(--sp-2);
   margin: 2px 0;
-  border: 1px solid var(--vscode-editorWidget-border);
-  border-radius: 3px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  color: var(--ui-fg-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
   cursor: grab;
   overflow-wrap: anywhere;
+  transition: background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
 }
-.palette-item:hover { background: var(--vscode-list-hoverBackground); }
 
+.palette-item:hover {
+  background: var(--ui-surface-hover);
+  border-color: var(--ui-border);
+  color: var(--ui-fg);
+}
+
+.palette-item:active {
+  cursor: grabbing;
+}
+
+/* ---- Shared Buttons ---- */
 .tool {
-  padding: 3px 8px;
-  color: var(--vscode-button-secondaryForeground);
-  background: var(--vscode-button-secondaryBackground);
-  border: 1px solid var(--vscode-editorWidget-border);
-  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+  height: var(--ctl-h);
+  padding: 0 var(--sp-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
+  color: var(--ui-fg);
+  background: var(--ui-btn-bg);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-md);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.tool:hover:not(:disabled) {
+  background: var(--ui-btn-hover);
+  border-color: color-mix(in srgb, var(--ui-fg) 22%, transparent);
+}
+
+.tool:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.tool:disabled {
+  opacity: 0.44;
+  cursor: default;
+}
+
+.tool-primary {
+  background: var(--ui-btn-primary-bg);
+  color: var(--ui-btn-primary-fg);
+  border-color: transparent;
+}
+
+.tool-primary:hover:not(:disabled) {
+  background: var(--ui-btn-primary-hover);
+  border-color: transparent;
+}
+
+.tool-sm {
+  height: var(--ctl-h-sm);
+  padding: 0 var(--sp-2);
+  font-size: var(--text-xs);
+  border-radius: var(--r-sm);
+}
+
+/* ---- Canvas Nodes (Blocks, Resources, URIs) ---- */
+.block, .uri {
+  position: relative;
+  color: var(--ui-fg);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-md);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  box-shadow: var(--ui-shadow-sm);
+  --frame: 1px;
+}
+
+.block {
+  min-width: 192px;
+}
+
+.block-head {
+  position: relative;
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.block-head:last-child {
+  border-bottom: none;
+}
+
+.block-name {
+  font-weight: var(--weight-medium);
+  color: var(--ui-fg);
+}
+
+.block-type {
+  color: var(--ui-fg-muted);
+  font-size: var(--text-xs);
+  line-height: var(--lh-xs);
+  margin-top: 2px;
+}
+
+.port-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-4);
+  height: 24px;
+  line-height: 24px;
+}
+
+.port {
+  position: relative;
+  padding: 0 var(--sp-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--ui-fg-secondary);
+}
+
+.port-out {
+  text-align: right;
+}
+
+.port.port-config {
+  color: color-mix(in srgb, var(--ui-error) 85%, var(--ui-fg));
   cursor: pointer;
 }
-.tool:hover { background: var(--vscode-button-secondaryHoverBackground); }
-.wire-hint {
-  padding: 4px 10px;
-  color: var(--vscode-inputValidation-errorForeground, inherit);
-  background: var(--vscode-inputValidation-errorBackground);
-  border: 1px solid var(--vscode-inputValidation-errorBorder);
-  border-radius: 3px;
-  font-family: var(--vscode-editor-font-family);
+
+.uri {
+  padding: var(--sp-2) var(--sp-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
+
 .name-input {
   width: 100%;
-  box-sizing: border-box;
-  color: var(--vscode-input-foreground);
-  background: var(--vscode-input-background);
-  border: 1px solid var(--vscode-focusBorder);
+  color: var(--vscode-input-foreground, var(--ui-fg));
+  background: var(--vscode-input-background, var(--ui-bg));
+  border: 1px solid var(--ui-border-focus);
+  border-radius: var(--r-sm);
+  padding: 1px var(--sp-1);
   font: inherit;
-  font-weight: 600;
+  font-weight: var(--weight-medium);
 }
-.block-head { position: relative; }
-.resource { border-style: dashed; }
-.block-missing { border-color: var(--vscode-inputValidation-warningBorder); }
-/* What a node is, at a glance: a colored strip per kind across the top edge (as the tree's cards). It lies over the
-   frame's top border, so a frame lit by a mark, a live state or a selection lights the other three sides and never
-   runs into it; out of the flow, so the node keeps its size and the auto layout places it as before */
-.block-kind-algorithm { --kind: var(--vscode-charts-blue, #1a85ff); }
-.block-kind-driver { --kind: var(--vscode-charts-orange, #d18616); }
-.block-kind-device { --kind: var(--vscode-terminal-ansiCyan, #0598bc); }  /* the hardware (§4.7) */
-.block-kind-algorithm.block-actuator { --kind: var(--vscode-terminal-ansiBrightCyan, #29b8db); }  /* writes a device (§4.7) */
-.block-kind-ros { --kind: var(--vscode-charts-yellow, #cca700); }
-.block-kind-transport { --kind: var(--vscode-descriptionForeground); }
-.block-kind-tree { --kind: var(--vscode-charts-purple, #652d90); }
-.block-kind-subgraph { --kind: var(--vscode-charts-green, #388a34); }  /* a placed sub-graph, folded (UX plan §2.4) */
-.resource { --kind: var(--vscode-charts-green, #388a34); }
-.uri { --kind: var(--vscode-descriptionForeground); }
-.uri.uri-config { --kind: var(--vscode-charts-red, #e51400); }
-.block, .uri { --frame: 1px; }
-.block.mark-error, .block.mark-warning, .block.block-live { --frame: 2px; }
-.block[class*="block-kind-"]::before, .resource::before, .uri::before {
-  content: ""; position: absolute; pointer-events: none;
-  top: calc(-1 * var(--frame)); left: calc(-1 * var(--frame)); right: calc(-1 * var(--frame)); height: calc(var(--frame) + 2px);
-  border-radius: 4px 4px 0 0; background: var(--kind);
-}
-.port-unknown { color: var(--vscode-errorForeground); }
-.react-flow__handle.connectingto:not(.valid) { background: var(--vscode-errorForeground); }
-.react-flow__edge.selected .react-flow__edge-path { stroke: var(--vscode-focusBorder); }
-.react-flow__node.selected > .block,
-.react-flow__node.selected > .uri { border-color: var(--vscode-focusBorder); }
-/* Why a line was refused, under the canvas: in its middle and within its sides, a long one wrapped at about 100
-   characters to a line. The panel spans the canvas, less React Flow's margin, and lets the mouse through where the
-   hint is not. */
-.react-flow__panel.bottom.center.hint-panel { left: 0; right: 0; transform: none; display: flex; justify-content: center; pointer-events: none; }
-.wire-hint { max-width: min(100%, 100ch); box-sizing: border-box; overflow-wrap: anywhere; pointer-events: auto; }
-.wire-hint #write-adapter { margin-left: 10px; font-family: var(--vscode-font-family); }
 
-/* Boxes: only the title takes the mouse, so the canvas pans through the rest */
-.react-flow__node-box { pointer-events: none !important; }
+.resource {
+  border-style: dashed;
+}
+
+.block-missing {
+  border-color: var(--ui-warn);
+}
+
+/* Signature 2px hardware schematic rail per category (4 calibrated families, muted so signal state leads) */
+.block-kind-algorithm { --kind: color-mix(in srgb, var(--vscode-charts-blue, #2f81f7) 78%, var(--ui-surface)); }
+.block-kind-driver { --kind: color-mix(in srgb, var(--vscode-charts-orange, #d29922) 78%, var(--ui-surface)); }
+.block-kind-device { --kind: color-mix(in srgb, var(--vscode-terminal-ansiCyan, #1b9aaa) 78%, var(--ui-surface)); }
+.block-kind-algorithm.block-actuator { --kind: color-mix(in srgb, var(--vscode-terminal-ansiCyan, #1b9aaa) 88%, var(--ui-surface)); }
+.block-kind-ros { --kind: color-mix(in srgb, var(--vscode-charts-yellow, #bf8700) 76%, var(--ui-surface)); }
+.block-kind-transport { --kind: var(--ui-border-strong); }
+.block-kind-tree { --kind: color-mix(in srgb, var(--vscode-charts-blue, #2f81f7) 68%, var(--ui-fg-muted)); }
+.block-kind-subgraph { --kind: color-mix(in srgb, var(--ui-ok) 76%, var(--ui-surface)); }
+.resource { --kind: color-mix(in srgb, var(--ui-ok) 72%, var(--ui-surface)); }
+.uri { --kind: var(--ui-border-strong); }
+.uri.uri-config { --kind: color-mix(in srgb, var(--ui-error) 76%, var(--ui-surface)); }
+
+.block.mark-error,
+.block.mark-warning,
+.block.block-live {
+  --frame: 2px;
+}
+
+.block[class*="block-kind-"]::before,
+.resource::before,
+.uri::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  top: calc(-1 * var(--frame));
+  left: calc(-1 * var(--frame));
+  right: calc(-1 * var(--frame));
+  height: calc(var(--frame) + 1px);
+  border-radius: var(--r-md) var(--r-md) 0 0;
+  background: var(--kind);
+}
+
+.port-unknown {
+  color: var(--ui-error);
+}
+
+.react-flow__handle {
+  width: 7px;
+  height: 7px;
+}
+
+.react-flow__handle.connectingto:not(.valid) {
+  background: var(--ui-error);
+}
+
+.react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--ui-accent);
+}
+
+.react-flow__node.selected > .block,
+.react-flow__node.selected > .uri {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 1px var(--ui-accent), var(--ui-shadow-sm);
+}
+
+/* ---- Wire & Edge Hints ---- */
+.react-flow__panel.bottom.center.hint-panel {
+  left: 0;
+  right: 0;
+  margin: var(--sp-2);
+  transform: none;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.wire-hint {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 6px 10px;
+  max-width: min(100%, 96ch);
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+  color: var(--vscode-inputValidation-errorForeground, var(--ui-error));
+  background: var(--ui-error-bg);
+  border: 1px solid color-mix(in srgb, var(--ui-error) 40%, transparent);
+  border-radius: var(--r-md);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  box-shadow: var(--ui-shadow-float);
+}
+
+.wire-hint #write-adapter {
+  margin-left: var(--sp-2);
+  font-family: var(--font-ui);
+}
+
+.edge-hint {
+  position: fixed;
+  z-index: 10;
+  pointer-events: none;
+  padding: var(--sp-1) var(--sp-2);
+  max-width: min(640px, 50vw);
+  color: var(--ui-fg);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-md);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--ui-shadow-float);
+}
+
+/* ---- Process Boxes & Control-Loop Groups ---- */
+.react-flow__node-box {
+  pointer-events: none !important;
+}
+
 .box-frame {
   width: 100%;
   height: 100%;
-  box-sizing: border-box;
-  border: 1px solid var(--vscode-editorWidget-border);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--vscode-editorWidget-background) 45%, transparent);
-  color: var(--vscode-editor-foreground);
-  font-family: var(--vscode-font-family);
-  font-size: 12px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--ui-surface-sunken) 65%, transparent);
+  color: var(--ui-fg);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
 }
+
 .box-head {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 28px;
-  padding: 0 8px;
+  gap: var(--sp-2);
+  height: 32px;
+  padding: 0 var(--sp-3);
   pointer-events: all;
   cursor: grab;
-  border-bottom: 1px solid var(--vscode-editorWidget-border);
+  border-bottom: 1px solid var(--ui-border);
 }
-.box-name { font-weight: 600; white-space: nowrap; }
-.box-threads { color: var(--vscode-descriptionForeground); white-space: nowrap; }
-.box-empty { padding: 14px 8px; color: var(--vscode-descriptionForeground); }
-.box-target { border: 2px solid var(--vscode-focusBorder); }
-.react-flow__node-box.selected .box-frame { border-color: var(--vscode-focusBorder); }
 
-/* Control-loop groups (§4.3 groups): an outline inside the box; only the title takes the mouse, to select or move it */
-.react-flow__node-group { pointer-events: none !important; background: none; border: none; padding: 0; }
+.box-name {
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.box-threads {
+  color: var(--ui-fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.box-empty {
+  padding: var(--sp-4) var(--sp-3);
+  color: var(--ui-fg-muted);
+  font-size: var(--text-xs);
+}
+
+.box-target {
+  border: 2px solid var(--ui-accent);
+}
+
+.react-flow__node-box.selected .box-frame {
+  border-color: var(--ui-accent);
+}
+
+/* Control-loop groups: quiet neutral dashed instrument outline (no harsh neon magenta) */
+.react-flow__node-group {
+  pointer-events: none !important;
+  background: none;
+  border: none;
+  padding: 0;
+}
+
 .group-frame {
   width: 100%;
   height: 100%;
-  box-sizing: border-box;
-  border: 1px dashed var(--vscode-terminal-ansiMagenta, #bc05bc);
-  border-radius: 6px;
-  color: var(--vscode-editor-foreground);
-  font-family: var(--vscode-font-family);
-  font-size: 11px;
+  border: 1px dashed var(--ui-border-strong);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--ui-fg) 2%, transparent);
+  color: var(--ui-fg);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
 }
+
 .group-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 22px;
-  padding: 0 6px;
+  gap: var(--sp-2);
+  height: 24px;
+  padding: 0 var(--sp-2);
   pointer-events: all;
   cursor: grab;
 }
-.group-name { font-weight: 600; white-space: nowrap; }
-.group-period, .group-live { color: var(--vscode-descriptionForeground); white-space: nowrap; }
-.group-target { border: 2px solid var(--vscode-focusBorder); }
-.group-warn { border-color: var(--vscode-editorWarning-foreground); border-style: solid; }
-.group-warn .group-live { color: var(--vscode-editorWarning-foreground); }
-.react-flow__node-group.selected .group-frame { border-color: var(--vscode-focusBorder); border-style: solid; }
-.details-change { margin-left: 4px; }
 
-/* What fw check says */
-.block { position: relative; }
+.group-name {
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.group-period,
+.group-live {
+  color: var(--ui-fg-muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.group-target {
+  border: 2px solid var(--ui-accent);
+}
+
+.group-warn {
+  border-color: var(--ui-warn);
+  border-style: solid;
+}
+
+.group-warn .group-live {
+  color: var(--ui-warn);
+}
+
+.react-flow__node-group.selected .group-frame {
+  border-color: var(--ui-accent);
+  border-style: solid;
+}
+
+.details-change {
+  margin-left: var(--sp-1);
+}
+
+/* ---- Diagnostics, Marks & Edge Focus ---- */
 .badge {
   position: absolute;
   top: -8px;
   right: -8px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 3px;
-  box-sizing: border-box;
-  border-radius: 8px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: var(--r-sm);
   text-align: center;
-  line-height: 16px;
-  font-size: 11px;
+  line-height: 18px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
   cursor: help;
-  color: var(--vscode-editor-background);
-}
-.box-head .badge { position: static; }
-.mark-error { --mark: var(--vscode-errorForeground); }
-.mark-warning { --mark: var(--vscode-editorWarning-foreground); }
-.block.mark-error, .block.mark-warning, .box-frame.mark-error, .box-frame.mark-warning { border-color: var(--mark); border-width: 2px; }
-.mark-error > .badge, .mark-warning > .badge, .mark-error > .box-head > .badge, .mark-warning > .box-head > .badge { background: var(--mark); }
-.port.mark-error, .port.mark-warning { color: var(--mark); font-weight: 600; }
-.react-flow__edge.mark-error .react-flow__edge-path { stroke: var(--vscode-errorForeground); stroke-width: 2; }
-.react-flow__edge.mark-warning .react-flow__edge-path { stroke: var(--vscode-editorWarning-foreground); stroke-width: 2; }
-.react-flow__edge.edge-cross .react-flow__edge-path { stroke-dasharray: 7 4; }
-/* Focus: see withFocus. A problem keeps its color when it comes forward. */
-.react-flow__edge.edge-dim { opacity: 0.2; }
-.react-flow__edge.edge-lit, .react-flow__edge.edge-lit *, .react-flow__edge.edge-raised, .react-flow__edge.edge-raised * { pointer-events: none !important; }
-/* What the mouse is on comes forward in the text's color, a look; a clicked line, in the selection's, and heavier.
-   A problem keeps its color either way (the rules after these), and a clicked one is heavier still. */
-.react-flow__edge.edge-lit .react-flow__edge-path { stroke: var(--vscode-foreground); stroke-width: 2; }
-.react-flow__edge.edge-pinned .react-flow__edge-path { stroke: var(--vscode-focusBorder); stroke-width: 2.5; }
-.react-flow__edge.lit-mark-error .react-flow__edge-path { stroke: var(--vscode-errorForeground); }
-.react-flow__edge.lit-mark-warning .react-flow__edge-path { stroke: var(--vscode-editorWarning-foreground); }
-.react-flow__edge.lit-edge-cross .react-flow__edge-path { stroke-dasharray: 7 4; }
-.react-flow__edge.edge-dropping .react-flow__edge-path,
-.react-flow__edge.lit-edge-dropping .react-flow__edge-path { stroke: var(--vscode-charts-orange, #d18616); stroke-width: 2; }
-.edge-hint {
-  position: fixed; z-index: 10; pointer-events: none;
-  padding: 4px 10px;
-  max-width: min(640px, 50vw);
-  color: var(--vscode-editorWidget-foreground);
-  background: var(--vscode-editorWidget-background);
-  border: 1px solid var(--vscode-editorWidget-border);
-  border-radius: 3px;
+  color: var(--ui-bg);
 }
 
-/* The toolbar and, under it, the details of what is selected: one column, so that neither is over the other however
-   short the canvas is. Only the two take the mouse. */
-.side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: calc(100% - 30px); max-height: calc(100% - 30px); pointer-events: none; }
-.side > * { pointer-events: all; }
-.toolbar {
-  position: relative; display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
-  padding: 4px; box-sizing: border-box;
-  background: var(--glass-bg);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-edge);
-  border-radius: 10px;
-  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-shine);
+.box-head .badge {
+  position: static;
 }
-/* Its buttons are glass on glass: the card is the edge, a button only a tint in it */
-.toolbar .tool { background: var(--glass-tool); border-color: transparent; border-radius: 6px; }
-.toolbar .tool:hover { background: var(--glass-tool-hover); }
-.toolbar .tool:disabled:hover { background: var(--glass-tool); }
-.toolbar-row { display: flex; flex-wrap: nowrap; justify-content: flex-end; align-items: center; gap: 4px; white-space: nowrap; }
-.toolbar-row:empty, .run-state:empty { display: none; }
-/* Under a line, what tells and does not do: notices and the budget (see Notice in main.tsx) */
-.toolbar-notices { align-self: stretch; padding-top: 4px; border-top: 1px solid var(--glass-edge); }
+
+.mark-error { --mark: var(--ui-error); }
+.mark-warning { --mark: var(--ui-warn); }
+
+.block.mark-error,
+.block.mark-warning,
+.box-frame.mark-error,
+.box-frame.mark-warning {
+  border-color: var(--mark);
+  border-width: 2px;
+}
+
+.mark-error > .badge,
+.mark-warning > .badge,
+.mark-error > .box-head > .badge,
+.mark-warning > .box-head > .badge {
+  background: var(--mark);
+}
+
+.port.mark-error,
+.port.mark-warning {
+  color: var(--mark);
+  font-weight: var(--weight-medium);
+}
+
+.react-flow__edge.mark-error .react-flow__edge-path {
+  stroke: var(--ui-error);
+  stroke-width: 2;
+}
+
+.react-flow__edge.mark-warning .react-flow__edge-path {
+  stroke: var(--ui-warn);
+  stroke-width: 2;
+}
+
+.react-flow__edge.edge-cross .react-flow__edge-path {
+  stroke-dasharray: 6 4;
+}
+
+.react-flow__edge.edge-dim {
+  opacity: 0.18;
+}
+
+.react-flow__edge.edge-lit,
+.react-flow__edge.edge-lit *,
+.react-flow__edge.edge-raised,
+.react-flow__edge.edge-raised * {
+  pointer-events: none !important;
+}
+
+/* Preserve exact stroke-width contract (2px lit, 2.5px pinned) */
+.react-flow__edge.edge-lit .react-flow__edge-path {
+  stroke: var(--ui-fg);
+  stroke-width: 2;
+}
+
+.react-flow__edge.edge-pinned .react-flow__edge-path {
+  stroke: var(--ui-accent);
+  stroke-width: 2.5;
+}
+
+.react-flow__edge.lit-mark-error .react-flow__edge-path {
+  stroke: var(--ui-error);
+}
+
+.react-flow__edge.lit-mark-warning .react-flow__edge-path {
+  stroke: var(--ui-warn);
+}
+
+.react-flow__edge.lit-edge-cross .react-flow__edge-path {
+  stroke-dasharray: 6 4;
+}
+
+.react-flow__edge.edge-dropping .react-flow__edge-path,
+.react-flow__edge.lit-edge-dropping .react-flow__edge-path {
+  stroke: var(--ui-warn);
+  stroke-width: 2;
+}
+
+/* ---- Floating Toolbar & Inspector Stack (Solid surfaces + hairlines, zero glassmorphism) ---- */
+.side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--sp-2);
+  width: calc(100% - 32px);
+  max-height: calc(100% - 32px);
+  pointer-events: none;
+}
+
+.side > * {
+  pointer-events: all;
+}
+
+.toolbar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--sp-1);
+  padding: var(--sp-1);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--ui-shadow-float), var(--ui-top-highlight);
+}
+
+/* Nested radius: 10px panel - 4px padding = 6px controls */
+.toolbar .tool {
+  background: var(--ui-btn-bg);
+  border-color: transparent;
+  border-radius: var(--r-md);
+}
+
+.toolbar .tool:hover:not(:disabled) {
+  background: var(--ui-btn-hover);
+  border-color: var(--ui-border);
+}
+
+.toolbar .tool-primary {
+  background: var(--ui-btn-primary-bg);
+  color: var(--ui-btn-primary-fg);
+}
+
+.toolbar .tool-primary:hover:not(:disabled) {
+  background: var(--ui-btn-primary-hover);
+}
+
+.toolbar-row {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--sp-1);
+  white-space: nowrap;
+}
+
+.toolbar-row:empty,
+.run-state:empty {
+  display: none;
+}
+
+.toolbar-notices {
+  align-self: stretch;
+  padding-top: var(--sp-1);
+  border-top: 1px solid var(--ui-border);
+}
+
+/* Notices: crisp control radius (no 999px pill), quiet tinted surface, aligned 14px SVG icon */
 .notice {
-  display: inline-flex; align-items: center; gap: 5px;
-  padding: 1px 9px 1px 7px; font-size: 12px; line-height: 18px;
-  color: var(--notice-fg); background: color-mix(in srgb, var(--notice-fg) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--notice-fg) 45%, transparent); border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  height: var(--ctl-h-sm);
+  padding: 0 var(--sp-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--notice-fg);
+  background: color-mix(in srgb, var(--notice-fg) 10%, var(--ui-surface));
+  border: 1px solid color-mix(in srgb, var(--notice-fg) 28%, transparent);
+  border-radius: var(--r-md);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.notice:hover {
+  background: color-mix(in srgb, var(--notice-fg) 17%, var(--ui-surface));
+  border-color: color-mix(in srgb, var(--notice-fg) 42%, transparent);
+}
+
+.notice-error { --notice-fg: var(--ui-error); }
+.notice-warning { --notice-fg: var(--ui-warn); }
+.notice-info { --notice-fg: var(--ui-info); }
+
+.params-done {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--ui-fg-secondary);
+}
+
+.params-done-icon {
+  color: var(--ui-ok);
+}
+
+.params-result {
+  align-self: stretch;
+  max-width: 480px;
+  font-size: var(--text-xs);
+}
+
+.params-result-head {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 2px var(--sp-1);
+}
+
+.params-result-going {
+  animation: outcome-going 4s var(--ease-out) forwards;
+}
+
+@keyframes outcome-going {
+  0%, 75% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.params-result-error {
+  color: var(--ui-error);
+  overflow-wrap: anywhere;
+}
+
+.params-result-close {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ui-fg-muted);
+  background: none;
+  border: none;
+  border-radius: var(--r-sm);
   cursor: pointer;
 }
-.notice:hover { background: color-mix(in srgb, var(--notice-fg) 24%, transparent); }
-.notice::before { font-size: 10px; }
-.notice-error::before { content: "\2715"; }
-.notice-warning::before { content: "\26A0"; }
-.notice-info::before { content: "\25CF"; }
-.params-done::before { content: "\2713  "; color: var(--vscode-testing-iconPassed, inherit); }
-.notice-error { --notice-fg: var(--vscode-errorForeground); }
-.notice-warning { --notice-fg: var(--vscode-editorWarning-foreground); }
-.notice-info { --notice-fg: var(--vscode-editorInfo-foreground, var(--vscode-textLink-foreground)); }
-/* What the last Commit or Discard did: a line of text, not a notice; done alone it fades and goes */
-.params-result { align-self: stretch; max-width: 480px; font-size: 12px; }
-.params-result-head { display: flex; justify-content: flex-end; align-items: center; gap: 6px; padding: 0 4px; }
-.params-result-going { animation: outcome-going 4s ease-in forwards; }
-@keyframes outcome-going { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
-.params-result-error { color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
-.params-result-close { padding: 0 4px; color: inherit; background: none; border: none; cursor: pointer; font-size: 14px; line-height: 1; }
-.params-result-close:hover { color: var(--vscode-errorForeground); }
-.toolbar-row > .budget, .toolbar-row > .run-state, .toolbar-row > .run-note { padding: 0 4px; }
-/* Run · real, Run · sim and Stop: one width, so that nothing beside them moves */
-.run-button { min-width: 6.5em; text-align: center; }
-.budget { color: var(--vscode-descriptionForeground); font-size: 12px; white-space: nowrap; }
-.budget-over { color: var(--vscode-errorForeground); font-weight: 600; }
-.tool-error { color: var(--vscode-errorForeground); }
-.tool-warning { color: var(--vscode-editorWarning-foreground); }
+
+.params-result-close:hover {
+  color: var(--ui-fg);
+  background: var(--ui-surface-hover);
+}
+
+.toolbar-row > .budget,
+.toolbar-row > .run-state,
+.toolbar-row > .run-note {
+  padding: 0 var(--sp-2);
+}
+
+.run-button {
+  min-width: 7em;
+  text-align: center;
+}
+
+.budget {
+  color: var(--ui-fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.budget-over {
+  color: var(--ui-error);
+  font-weight: var(--weight-medium);
+}
+
+.tool-error { color: var(--ui-error); }
+.tool-warning { color: var(--ui-warn); }
+
+/* ---- Dropdown Lists (Problems, Crashes, Params) ---- */
 .problem-list {
   position: absolute;
-  top: calc(100% + 4px);  /* under the toolbar's last row, however many it has */
+  top: calc(100% + var(--sp-1));
   right: 0;
   width: 480px;
-  max-height: 300px;
+  max-height: 320px;
   overflow-y: auto;
-  color: var(--vscode-editorWidget-foreground);
-  background: var(--glass-bg-strong);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-edge);
-  border-radius: 10px;
-  box-shadow: var(--glass-shadow);
-  font-size: 12px;
+  color: var(--ui-fg);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--ui-shadow-float), var(--ui-top-highlight);
+  font-size: var(--text-sm);
   z-index: 10;
+  padding: var(--sp-1) 0;
 }
-.crash-list { width: 340px; }
-.params-list { max-height: 380px; }
-.params-file { padding: 4px 8px; border-bottom: 1px solid var(--vscode-editorWidget-border); }
-.params-file-name { display: flex; align-items: center; gap: 6px; font-weight: 600; overflow-wrap: anywhere; }
-.params-group { margin: 4px 0 4px 18px; }
-.params-group-name { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
-.params-line { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 2px 22px; font-family: var(--vscode-editor-font-family); overflow-wrap: anywhere; }
-.params-key { color: var(--vscode-descriptionForeground); }
-.params-old { text-decoration: line-through; color: var(--vscode-descriptionForeground); }
-.params-absent { color: var(--vscode-descriptionForeground); font-style: italic; }
-.params-new { font-weight: 600; }
-.params-tag { padding: 0 4px; font-size: 11px; font-weight: 400; border: 1px solid var(--vscode-editorWidget-border); border-radius: 3px; white-space: nowrap; }
-.params-conflict { color: var(--vscode-errorForeground); border-color: var(--vscode-errorForeground); }
-.params-never, .params-elsewhere, .params-proposal { color: var(--vscode-descriptionForeground); }
-.params-done { color: var(--vscode-descriptionForeground); }
+
+.crash-list {
+  width: 360px;
+}
+
+.params-list {
+  max-height: 380px;
+}
+
+.params-file {
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.params-file-name {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.params-group {
+  margin: var(--sp-1) 0 var(--sp-1) var(--sp-5);
+}
+
+.params-group-name {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  overflow-wrap: anywhere;
+}
+
+.params-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 2px 0 2px var(--sp-6);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.params-key { color: var(--ui-fg-muted); }
+.params-old { text-decoration: line-through; color: var(--ui-fg-muted); }
+.params-absent { color: var(--ui-fg-muted); }
+.params-new { font-weight: var(--weight-medium); color: var(--ui-fg); }
+
+.params-tag {
+  padding: 0 var(--sp-1);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-sm);
+  white-space: nowrap;
+}
+
+.params-conflict {
+  color: var(--ui-error);
+  border-color: color-mix(in srgb, var(--ui-error) 45%, transparent);
+}
+
+.params-never,
+.params-elsewhere,
+.params-proposal {
+  color: var(--ui-fg-muted);
+}
+
 .params-result .problem { cursor: default; }
 .params-result .problem:hover { background: none; }
-.crash { display: flex; gap: 10px; padding: 4px 8px; }
-.crash-box { font-weight: 600; flex: 1; overflow-wrap: anywhere; }
-.crash-note { padding: 4px 8px; color: var(--vscode-descriptionForeground); border-top: 1px solid var(--vscode-editorWidget-border); }
-.crash-actions { padding: 4px 8px; text-align: right; }
-.problem { padding: 4px 8px; cursor: pointer; border-left: 3px solid transparent; overflow-wrap: anywhere; }
-.problem:hover { background: var(--vscode-list-hoverBackground); }
-.problem-error { border-left-color: var(--vscode-errorForeground); }
-.problem-warning { border-left-color: var(--vscode-editorWarning-foreground); }
-/* A problem one click fixes (a FW_HARDWARE field to the robot's entry near its name): the button under its text */
-.problem-fix { display: block; margin-top: 4px; font-family: var(--vscode-font-family); }
-/* A FW_HARDWARE field in a block's details: its choice, then why it has no value and the entry near its name */
-.hardware-field select { max-width: 100%; }
-.hardware-field .stat-note { margin-left: 0; }
 
-.details {
-  width: 300px;
-  max-height: 420px;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 10px;
-  box-sizing: border-box;
-  color: var(--vscode-editorWidget-foreground);
-  background: var(--glass-bg-strong);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-edge);
-  border-radius: 10px;
-  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-shine);
-  font-family: var(--vscode-font-family);
-  font-size: 12px;
+.crash {
+  display: flex;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
 }
-.details-title { font-weight: 600; }
-/* The details' fold: a bar above them that hides them without taking the selection away */
-.details-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-height: 0; }
+
+.crash-box {
+  font-weight: var(--weight-medium);
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.crash-note {
+  padding: var(--sp-2) var(--sp-3);
+  color: var(--ui-fg-muted);
+  font-size: var(--text-xs);
+  border-top: 1px solid var(--ui-border);
+}
+
+.crash-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--ui-border);
+}
+
+.problem {
+  padding: var(--sp-2) var(--sp-3);
+  cursor: pointer;
+  border-left: 2px solid transparent;
+  overflow-wrap: anywhere;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.problem:hover {
+  background: var(--ui-surface-hover);
+}
+
+.problem-error { border-left-color: var(--ui-error); }
+.problem-warning { border-left-color: var(--ui-warn); }
+
+.problem-fix {
+  display: inline-flex;
+  margin-top: var(--sp-1);
+  font-family: var(--font-ui);
+}
+
+.hardware-field select {
+  max-width: 100%;
+}
+
+.hardware-field .stat-note {
+  margin-left: 0;
+}
+
+/* ---- Details Inspector Card ---- */
+.details-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--sp-2);
+  min-height: 0;
+}
+
 .details-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  max-width: 300px;
-  padding: 3px 10px;
-  color: var(--vscode-editorWidget-foreground);
-  background: var(--glass-bg-strong);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-edge);
-  border-radius: 999px;
-  box-shadow: var(--glass-shadow);
-  font-family: var(--vscode-font-family);
-  font-size: 11px;
+  gap: var(--sp-1);
+  max-width: 320px;
+  height: var(--ctl-h);
+  padding: 0 var(--sp-2);
+  color: var(--ui-fg-secondary);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-md);
+  box-shadow: var(--ui-shadow-float);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.details-toggle:hover {
+  background: var(--ui-surface-raised);
+  color: var(--ui-fg);
+}
+
+.details-toggle-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-weight: var(--weight-medium);
+  color: var(--ui-fg);
+}
+
+.details {
+  width: 320px;
+  max-height: 440px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-3);
+  color: var(--ui-fg);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--ui-shadow-float), var(--ui-top-highlight);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+}
+
+.details-title {
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  color: var(--ui-fg);
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-1);
+}
+
+.details-options {
+  color: var(--ui-fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  margin-bottom: var(--sp-2);
+}
+
+.details-handler {
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--ui-border);
+  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.details-name {
+  font-weight: var(--weight-medium);
+  color: var(--ui-fg);
+  margin-bottom: var(--sp-1);
+}
+
+.details-key {
+  display: inline-block;
+  min-width: 32px;
+  color: var(--ui-fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.details-on-error {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+
+.details-select {
+  color: var(--vscode-dropdown-foreground, var(--ui-fg));
+  background: var(--vscode-dropdown-background, var(--ui-bg));
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-sm);
+  font: inherit;
+  font-size: var(--text-xs);
+  height: var(--ctl-h-sm);
+  padding: 0 var(--sp-2);
+}
+
+.details-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: var(--text-xs);
+  color: var(--vscode-textLink-foreground, var(--ui-accent));
   cursor: pointer;
 }
-.details-toggle:hover { background: var(--glass-tool-hover); }
-.details-toggle-mark { font-size: 10px; opacity: 0.8; }
-.details-toggle-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.details-options { color: var(--vscode-descriptionForeground); margin-bottom: 4px; }
-.details-handler { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--vscode-editorWidget-border); overflow-wrap: anywhere; }
-.details-name { font-weight: 600; }
-.details-key { color: var(--vscode-descriptionForeground); }
-.details-on-error { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
-.details-select {
-  color: var(--vscode-dropdown-foreground);
-  background: var(--vscode-dropdown-background);
-  border: 1px solid var(--vscode-dropdown-border, transparent);
-  font: inherit;
-  padding: 1px 2px;
+
+.details-link:hover {
+  text-decoration: underline;
 }
-.details-link { background: none; border: none; padding: 0; font: inherit; color: var(--vscode-textLink-foreground); cursor: pointer; }
-.details-link:hover { text-decoration: underline; }
 
-/* Run and Stop */
-.run-state { color: var(--vscode-descriptionForeground); }
-.run-running { color: var(--vscode-testing-iconPassed, var(--vscode-foreground)); }
-.run-note { color: var(--vscode-descriptionForeground); }
-.tool:disabled { opacity: 0.5; cursor: default; }
+/* ---- Run, Live Telemetry & Taps ---- */
+.run-state {
+  color: var(--ui-fg-muted);
+  font-size: var(--text-xs);
+}
 
-/* What runs */
-.health { position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; }
-.uri { position: relative; }
-.health-ok { background: var(--vscode-testing-iconPassed, #3fb950); }
-.health-degraded { background: var(--vscode-editorWarning-foreground); }
-.health-error { background: var(--vscode-errorForeground); }
-.box-state { color: var(--vscode-descriptionForeground); white-space: nowrap; }
-.box-state-active { color: var(--vscode-testing-iconPassed, var(--vscode-foreground)); }
-.box-state-needs_restart, .box-state-finalized { color: var(--vscode-errorForeground); }
-.details-live { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--vscode-editorWidget-border); }
-.details-health { margin-bottom: 4px; overflow-wrap: anywhere; }
-.health-text-degraded { color: var(--vscode-editorWarning-foreground); }
-.health-text-error { color: var(--vscode-errorForeground); }
-.stat-row { margin-top: 3px; overflow-wrap: anywhere; }
-.stat { float: right; font-variant-numeric: tabular-nums; }
-.stat-note { color: var(--vscode-descriptionForeground); }
-.tap-switches { display: block; }
-.tap-switch { margin-right: 10px; }
-/* a sub-graph's probes that have this output: its name, and × to take it out */
-.probe-chip { display: inline-block; margin-right: 6px; padding: 0 4px; border-radius: 3px; border: 1px solid var(--vscode-panel-border);
-  background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); font-size: 90%; }
-.probe-chip-x { border: none; background: none; color: inherit; cursor: pointer; padding: 0 0 0 3px; }
-.tap-switch input { vertical-align: middle; margin: 0 3px 0 0; }
-.tap-refused { color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
+.run-running {
+  color: var(--ui-ok);
+  font-weight: var(--weight-medium);
+}
 
-/* A behavior block (§4.13 S6e E3): its mark, and its root's status as the tree tab shows it (S6d L3) */
-.block-title { display: flex; align-items: center; gap: 5px; }
-.tree-icon { flex: none; fill: none; stroke: var(--vscode-descriptionForeground); stroke-width: 1; }
+.run-note {
+  color: var(--ui-fg-muted);
+  font-size: var(--text-xs);
+}
+
+/* Signature 6px live status dot */
+.health {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.health-ok { background: var(--ui-ok); }
+.health-degraded { background: var(--ui-warn); }
+.health-error { background: var(--ui-error); }
+
+.box-state {
+  color: var(--ui-fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.box-state-active { color: var(--ui-ok); }
+.box-state-needs_restart,
+.box-state-finalized { color: var(--ui-error); }
+
+.details-live {
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--ui-border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.details-health {
+  margin-bottom: var(--sp-1);
+  overflow-wrap: anywhere;
+  font-size: var(--text-xs);
+}
+
+.health-text-degraded { color: var(--ui-warn); }
+.health-text-error { color: var(--ui-error); }
+
+.stat-row {
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-xs);
+  line-height: var(--lh-sm);
+}
+
+.stat-row-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.stat-row-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--sp-1);
+  min-width: 0;
+  font-family: var(--font-mono);
+}
+
+.stat {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-fg-secondary);
+}
+
+.stat-note {
+  color: var(--ui-fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+
+.tap-switches {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-top: 2px;
+}
+
+.tap-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--ui-fg-secondary);
+  cursor: pointer;
+}
+
+.tap-switch input {
+  margin: 0;
+  accent-color: var(--ui-accent);
+}
+
+.probe-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-right: var(--sp-1);
+  padding: 1px var(--sp-1);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-surface-raised);
+  color: var(--ui-fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.probe-chip-x {
+  border: none;
+  background: none;
+  color: var(--ui-fg-muted);
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.probe-chip-x:hover {
+  color: var(--ui-fg);
+}
+
+.tap-refused {
+  color: var(--ui-error);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+/* ---- Behavior Tree Block on Graph ---- */
+.block-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.tree-icon {
+  flex: none;
+  color: var(--ui-fg-muted);
+}
+
 .block.block-live { border-width: 2px; }
-.block-live-running { border-color: var(--vscode-charts-orange, #d18616); }
-.block-live-success { border-color: var(--vscode-charts-green, #388a34); }
-.block-live-failure { border-color: var(--vscode-charts-red, #e51400); }
-.block-live-idle { border-color: var(--vscode-disabledForeground, #888); }
-.block-live-skipped { border-color: var(--vscode-charts-blue, #1a85ff); border-style: dashed; }
-.block-running { color: var(--vscode-charts-orange, #d18616); font-family: var(--vscode-editor-font-family); }
-.root-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; margin-left: auto; }
-.root-dot-running { background: var(--vscode-charts-orange, #d18616); }
-.root-dot-success { background: var(--vscode-charts-green, #388a34); }
-.root-dot-failure { background: var(--vscode-charts-red, #e51400); }
-.root-dot-idle { background: var(--vscode-disabledForeground, #888); }
-.root-dot-skipped { background: var(--vscode-charts-blue, #1a85ff); }
+.block-live-running { border-color: var(--ui-warn); }
+.block-live-success { border-color: var(--ui-ok); }
+.block-live-failure { border-color: var(--ui-error); }
+.block-live-idle { border-color: var(--ui-border-strong); }
+.block-live-skipped { border-color: var(--ui-info); border-style: dashed; }
 
+.block-running {
+  color: var(--ui-warn);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
 
-/* The magnifier (glass_lens.tsx): clear inside, glass only at the rim, and above the canvas but below its panels */
+.root-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-left: auto;
+}
+
+.root-dot-running { background: var(--ui-warn); }
+.root-dot-success { background: var(--ui-ok); }
+.root-dot-failure { background: var(--ui-error); }
+.root-dot-idle { background: var(--ui-fg-muted); }
+.root-dot-skipped { background: var(--ui-info); }
+
+/* ---- Precision Optical Loupe (replaces jelly glass lens; zero bounce, zero distortion) ---- */
 .glass-lens {
-  position: absolute; left: 0; top: 0; z-index: 4;
-  pointer-events: none; opacity: 0; will-change: transform, opacity;
-  transition: opacity 0.12s ease-in;
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 4;
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: opacity var(--dur-fast) var(--ease-out);
 }
-.glass-lens, .glass-lens * { pointer-events: none !important; }
-.glass-lens.on { opacity: 1; transition-duration: 0.08s; }
-.glass-lens-defs { position: absolute; }
-.glass-lens-jelly { width: 100%; height: 100%; will-change: transform; }
+
+.glass-lens,
+.glass-lens * {
+  pointer-events: none !important;
+}
+
+.glass-lens.on {
+  opacity: 1;
+}
+
 .glass-lens-body {
-  position: relative; width: 100%; height: 100%; overflow: hidden;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.1);
-  transform: scale(0.55);
-  transition: transform 0.14s ease-in;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--ui-border-strong);
+  box-shadow: var(--ui-shadow-float);
+  transform: scale(0.96);
+  transition: transform 160ms var(--ease-out);
 }
-/* It comes up as a drop does: past its size and back, a bounce (a spring, sampled into linear()) */
+
 .glass-lens.on .glass-lens-body {
   transform: scale(1);
-  transition: transform 0.55s linear(0, 0.33 7%, 0.78 15%, 1.06 24%, 1.12 30%, 1.07 38%, 0.99 48%, 0.975 56%, 0.99 68%, 1.003 82%, 1);
 }
-/* Clear, not frosted: the canvas shows a little through, the text drawn again over it keeps its contrast */
+
 .glass-lens-view {
-  position: absolute; inset: 0; overflow: hidden;
-  background-color: color-mix(in srgb, var(--xy-background-color, var(--vscode-editor-background)) 86%, transparent);
-  background-image: radial-gradient(circle, color-mix(in srgb, var(--xy-background-pattern-dots-color-default, #91919a) 45%, transparent) 0.8px, transparent 1.2px);
-}
-.glass-lens-rim {
-  position: absolute; inset: 0; border-radius: inherit;
-  box-shadow:
-    inset 0 0 0 0.5px var(--glass-edge),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.42),
-    inset 0 -0.5px 0 rgba(0, 0, 0, 0.1);
-}
-/* The light on the glass's edge, top left and bottom right, kept to a thin band at the rim */
-.glass-lens-rim::after {
-  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 4px;
-  background: linear-gradient(140deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0) 26%, rgba(255, 255, 255, 0) 74%, rgba(255, 255, 255, 0.1));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-}
-.react-flow__controls-button.glass-lens-toggle.on { color: var(--vscode-focusBorder); }
-@media (prefers-reduced-motion: reduce) {
-  .glass-lens, .glass-lens-body, .glass-lens.on .glass-lens-body { transition: none; }
-  .glass-lens-jelly { transform: none !important; }
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background-color: var(--ui-bg);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--ui-fg) 14%, transparent) 0.8px, transparent 1.2px);
 }
 
-/* A group folded into one node (§4.3 groups), and the one a dragged block would go in */
-.block-loop { border: 1px dashed var(--vscode-terminal-ansiMagenta, #bc05bc); }
-.block-loop .group-live { color: var(--vscode-descriptionForeground); }
-.react-flow__node.loop-target .block-loop { border: 2px solid var(--vscode-focusBorder); }
+/* Subtle calibrated reticle crosshair & magnification readout */
+.glass-lens-reticle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+  opacity: 0.28;
+}
 
-/* In a group's tab, the ports its node shows: pins on the outline's sides, a line from each to its port */
-.group-pin { position: absolute; width: 0; height: 18px; display: flex; align-items: center; pointer-events: all; }
-.group-pin-in { left: 0; }
-.group-pin-out { right: 0; }
-.group-pin-name { position: absolute; white-space: nowrap; font-size: 11px; color: var(--vscode-terminal-ansiMagenta, #bc05bc); }
-.group-pin-in .group-pin-name { right: 8px; }
-.group-pin-out .group-pin-name { left: 8px; }
-.group-pin-add .group-pin-name { color: var(--vscode-descriptionForeground); font-weight: 600; }
-.group-pin-locked .group-pin-name { font-style: italic; }
-/* A pin's line is a line like the others: only the outline is dashed */
-/* The simulated world (plan isaac-sim D9): its node, the lines binding ports to it, the target switch */
-.world { --kind: var(--vscode-charts-green, #388a34); min-width: 190px; border-style: double; border-width: 3px; }
-.world::before {
-  content: ""; position: absolute; pointer-events: none; top: -3px; left: -3px; right: -3px; height: 5px;
-  border-radius: 4px 4px 0 0; background: var(--kind);
+.glass-lens-reticle::before,
+.glass-lens-reticle::after {
+  content: "";
+  position: absolute;
+  background: var(--ui-fg);
 }
-.world-row { justify-content: space-between; }
-.world-row .port-in { padding-left: 10px; }
-.world-actuator .port-in { color: var(--vscode-terminal-ansiBrightCyan, #29b8db); }
-.world-kind { color: var(--vscode-descriptionForeground); font-size: 11px; padding-right: 8px; }
-.world-note { padding: 4px 10px 8px; color: var(--vscode-descriptionForeground); font-size: 11px; max-width: 220px; }
-.world-unmounted { padding: 4px 10px 6px; font-size: 11px; max-width: 240px; border-left: 3px solid var(--vscode-editorWarning-foreground, var(--vscode-errorForeground)); }
-.world-robot { margin-top: 4px; font-size: 11px; }
-.world-tools { display: flex; flex-wrap: wrap; gap: 4px; }
-.world-tools .world-robot { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.world-none { border-style: dashed; }
-/* Real | Sim beside Run: the target it runs, one of two */
-.target-switch { display: inline-flex; border: 1px solid var(--vscode-editorWidget-border); border-radius: 3px; overflow: hidden; }
-.target-switch-one {
-  padding: 3px 8px; border: none; cursor: pointer;
-  color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground);
-}
-.target-switch-one + .target-switch-one { border-left: 1px solid var(--vscode-editorWidget-border); }
-.target-switch-one:hover { background: var(--vscode-button-secondaryHoverBackground); }
-.target-switch-one.target-on { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
-.sim-mark {
-  margin-left: 6px; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 600; vertical-align: middle;
-  color: var(--vscode-badge-foreground); background: var(--vscode-charts-green, #388a34);
-}
-/* Not in the target shown: faint and dashed, all but its targets chip, which stays as clear as any button */
-.block.block-elsewhere { border-style: dashed; }
-.block-elsewhere .block-title, .block-elsewhere .block-type-text, .block-elsewhere .port-row, .block-elsewhere .block-running { opacity: 0.4; }
-.block-bound { border-color: var(--vscode-charts-green, #388a34); }
-.react-flow__edge.edge-sim .react-flow__edge-path,
-.react-flow__edge.lit-edge-sim .react-flow__edge-path { stroke: var(--vscode-charts-green, #388a34); stroke-dasharray: 2 4; stroke-width: 2; }
-.world-live { margin-top: 4px; font-size: 11px; color: var(--vscode-descriptionForeground); max-width: 240px; white-space: normal; }
-.world-live .tool { margin-left: 4px; }
-.world-instance { margin-top: 4px; font-size: 11px; }
-.world-mode { margin-top: 4px; font-size: 11px; }
-.world-mode .tool { margin-left: 4px; }
-.world-mode-note { margin-top: 2px; color: var(--vscode-descriptionForeground); max-width: 240px; white-space: normal; }
-.world.world-ok { --kind: var(--vscode-charts-green, #388a34); }
-.world.world-bad { --kind: var(--vscode-charts-orange, #d18616); }
-.world-topic.world-up { color: var(--vscode-charts-green, #388a34); }
-.world-topic.world-down { color: var(--vscode-errorForeground); }
 
-/* Where a block exists (plan isaac-sim D9): a small chip on its type line, a click goes to the next */
-.targets-toggle {
-  margin-left: 6px;
-  padding: 0 5px;
-  font-size: 10px;
-  line-height: 14px;
-  color: var(--vscode-descriptionForeground);
-  background: transparent;
-  border: 1px solid var(--vscode-panel-border, #8884);
-  border-radius: 7px;
-  cursor: pointer;
+.glass-lens-reticle::before {
+  left: 5px;
+  top: 0;
+  width: 1px;
+  height: 12px;
+}
+
+.glass-lens-reticle::after {
+  top: 5px;
+  left: 0;
+  height: 1px;
+  width: 12px;
+}
+
+.glass-lens-readout {
+  position: absolute;
+  right: var(--sp-2);
+  bottom: var(--sp-1);
+  padding: 1px var(--sp-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-fg-muted);
+  background: color-mix(in srgb, var(--ui-surface) 90%, transparent);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--r-sm);
+}
+
+.react-flow__controls-button.glass-lens-toggle.on {
+  color: var(--ui-accent);
+  background: var(--ui-surface-active);
+}
+
+/* ---- Folded Control-Loop Node & Pins ---- */
+.block-loop {
+  border: 1px dashed var(--ui-border-strong);
+}
+
+.block-loop .group-live {
+  color: var(--ui-fg-muted);
+}
+
+.react-flow__node.loop-target .block-loop {
+  border: 2px solid var(--ui-accent);
+}
+
+.group-pin {
+  position: absolute;
+  width: 0;
+  height: 20px;
+  display: flex;
+  align-items: center;
   pointer-events: all;
 }
-.targets-toggle:hover { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); }
-.targets-toggle.targets-1, .targets-toggle.targets-2 { color: var(--vscode-foreground); }
-.targets-toggle.targets-fixed { cursor: default; border-style: dotted; }
 
-/* The robot's hardware (plan isaac-sim D10): one port, its entries listed below it */
-.world-hardware { border-top: 1px solid var(--vscode-panel-border, #8884); }
+.group-pin-in { left: 0; }
+.group-pin-out { right: 0; }
+
+.group-pin-name {
+  position: absolute;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--ui-fg-secondary);
+}
+
+.group-pin-in .group-pin-name { right: 8px; }
+.group-pin-out .group-pin-name { left: 8px; }
+.group-pin-add .group-pin-name { color: var(--ui-fg-muted); font-weight: var(--weight-medium); }
+.group-pin-locked .group-pin-name { color: var(--ui-fg-muted); }
+
+/* ---- Robot & Simulated World Node ---- */
+.world {
+  --kind: color-mix(in srgb, var(--ui-ok) 80%, var(--ui-surface));
+  min-width: 208px;
+  border: 1px solid var(--ui-border-strong);
+}
+
+.world::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  top: -1px;
+  left: -1px;
+  right: -1px;
+  height: 2px;
+  border-radius: var(--r-md) var(--r-md) 0 0;
+  background: var(--kind);
+}
+
+.world-row { justify-content: space-between; }
+.world-row .port-in { padding-left: var(--sp-3); }
+.world-actuator .port-in { color: color-mix(in srgb, var(--vscode-terminal-ansiCyan, #1b9aaa) 88%, var(--ui-fg)); }
+.world-kind { color: var(--ui-fg-muted); font-size: var(--text-xs); padding-right: var(--sp-2); }
+.world-note { padding: var(--sp-1) var(--sp-3) var(--sp-2); color: var(--ui-fg-muted); font-size: var(--text-xs); max-width: 240px; }
+.world-unmounted { padding: var(--sp-1) var(--sp-3); font-size: var(--text-xs); max-width: 240px; border-left: 2px solid var(--ui-warn); }
+.world-robot { margin-top: var(--sp-1); font-size: var(--text-xs); height: var(--ctl-h-sm); }
+.world-tools { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-1); }
+.world-tools .world-robot { max-width: 224px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.world-none { border-style: dashed; }
+
+/* ---- Real | Sim Segmented Switch ---- */
+.target-switch {
+  display: inline-flex;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--ui-btn-bg);
+}
+
+.target-switch-one {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  height: 26px;
+  padding: 0 var(--sp-2);
+  border: none;
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  color: var(--ui-fg-secondary);
+  background: transparent;
+  transition: background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.target-switch-one + .target-switch-one {
+  border-left: 1px solid var(--ui-border);
+}
+
+.target-switch-one:hover {
+  background: var(--ui-btn-hover);
+  color: var(--ui-fg);
+}
+
+.target-switch-one.target-on {
+  color: var(--ui-btn-primary-fg);
+  background: var(--ui-btn-primary-bg);
+}
+
+.sim-mark {
+  margin-left: var(--sp-1);
+  padding: 0 var(--sp-1);
+  border-radius: var(--r-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--ui-ok);
+  background: var(--ui-ok-bg);
+  border: 1px solid color-mix(in srgb, var(--ui-ok) 32%, transparent);
+}
+
+.block.block-elsewhere { border-style: dashed; }
+.block-elsewhere .block-title,
+.block-elsewhere .block-type-text,
+.block-elsewhere .port-row,
+.block-elsewhere .block-running { opacity: 0.4; }
+.block-bound { border-color: color-mix(in srgb, var(--ui-ok) 65%, var(--ui-border-strong)); }
+
+.react-flow__edge.edge-sim .react-flow__edge-path,
+.react-flow__edge.lit-edge-sim .react-flow__edge-path {
+  stroke: var(--ui-ok);
+  stroke-dasharray: 2 4;
+  stroke-width: 2;
+}
+
+.world-live {
+  margin-top: var(--sp-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-fg-muted);
+  max-width: 248px;
+  white-space: normal;
+}
+
+.world-live .tool { margin-left: var(--sp-1); }
+.world-instance { margin-top: var(--sp-1); font-size: var(--text-xs); }
+.world-mode { margin-top: var(--sp-1); font-size: var(--text-xs); }
+.world-mode .tool { margin-left: var(--sp-1); }
+.world-mode-note { margin-top: 2px; color: var(--ui-fg-muted); max-width: 248px; white-space: normal; }
+.world.world-ok { --kind: var(--ui-ok); }
+.world.world-bad { --kind: var(--ui-warn); }
+.world-topic { display: inline-flex; align-items: center; margin-left: var(--sp-1); }
+.world-topic.world-up { color: var(--ui-ok); }
+.world-topic.world-down { color: var(--ui-error); }
+
+/* Targets toggle chip on block subtitle */
+.targets-toggle {
+  margin-left: var(--sp-1);
+  padding: 0 var(--sp-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 16px;
+  color: var(--ui-fg-muted);
+  background: transparent;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  pointer-events: all;
+  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.targets-toggle:hover {
+  color: var(--ui-fg);
+  border-color: var(--ui-border-focus);
+}
+
+.targets-toggle.targets-1,
+.targets-toggle.targets-2 {
+  color: var(--ui-fg);
+}
+
+.targets-toggle.targets-fixed {
+  cursor: default;
+  border-style: dotted;
+}
+
+.world-hardware {
+  border-top: 1px solid var(--ui-border);
+}
+
 .world-hardware .port-out { position: relative; }
-.world-hardware-entry { padding: 0 8px 0 14px; font-size: 11px; color: var(--vscode-descriptionForeground); }
-.world-real { min-width: 160px; }
-/* What only the other target's check found (plan 2026-12-07 §3) */
-.target-elsewhere { font-weight: 600; }
-.target-elsewhere-error { color: var(--vscode-errorForeground); }
-.target-elsewhere-warning { color: var(--vscode-editorWarning-foreground); }
+
+.world-hardware-entry {
+  padding: 2px var(--sp-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-fg-muted);
+}
+
+.world-real { min-width: 180px; }
+
+.target-elsewhere {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-medium);
+}
+
+.target-elsewhere-error { color: var(--ui-error); }
+.target-elsewhere-warning { color: var(--ui-warn); }
 .target-switch-one.target-on .target-elsewhere { color: inherit; }
-/* Where the running graph records (plan 2026-12-07 §1.3 C) */
-.tool.run-recording { color: var(--vscode-errorForeground); max-width: 22em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.tool.run-recording {
+  color: var(--ui-error);
+  max-width: 22em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

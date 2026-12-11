@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import type { PaletteItem } from "../../shared/protocol";
 import { host } from "./host";
+import { Icon } from "../icons";
 import { PALETTE_DATA } from "./model";
 import { canvasMiddle } from "./canvas";
 
@@ -39,14 +40,18 @@ export function Palette({ items }: { items: PaletteItem[] }) {
   }, [items, q]);
   return (
     <div className="palette" id="palette">
-      <button id="new-block" className="tool palette-new" title="Write a new block's source file: it shows here once it is built" onClick={() => host.postMessage({ type: "newBlock", at: canvasMiddle() })}>New block…</button>
+      <button id="new-block" className="tool palette-new" title="Create a new block source file" onClick={() => host.postMessage({ type: "newBlock", at: canvasMiddle() })}>
+        <Icon name="plus" size={14} />
+        <span>New block…</span>
+      </button>
       <div className="palette-search-wrap">
+        <Icon name="search" size={14} className="palette-search-icon" />
         <input
           type="text"
           className="palette-search"
           id="palette-search"
           aria-label="Search blocks"
-          placeholder="Search blocks…"
+          placeholder="Search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -64,7 +69,7 @@ export function Palette({ items }: { items: PaletteItem[] }) {
             title="Clear search"
             onClick={() => setQuery("")}
           >
-            ×
+            <Icon name="x" size={12} />
           </button>
         )}
       </div>

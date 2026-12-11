@@ -7,6 +7,7 @@ import type { CrashRecord, GraphView, Problem, RunView, Target, ThreadBudget } f
 import { unitKey } from "../../shared/pending_view";
 import type { ParamsResult, PendingGroup } from "../../shared/pending_view";
 import { host } from "./host";
+import { Icon } from "../icons";
 import { BOX_ID } from "./model";
 import { ElsewhereContext, GraphContext, TargetContext } from "./contexts";
 import { wireProblem } from "./layout";
@@ -54,10 +55,12 @@ export function problemItems(p: Problem): { nodes: string[]; edges: string[] } {
 // so that it does not read as a button; it is there while what it tells is so, and only then. The icon is the style's
 // (::before), so that the notice's text is what it says.
 type NoticeLevel = "error" | "warning" | "info";
+const NOTICE_ICON = { error: "alertCircle", warning: "alertTriangle", info: "info" } as const;
 function Notice({ id, level, title, onClick, children }: { id: string; level: NoticeLevel; title?: string; onClick: () => void; children: ReactNode }) {
   return (
     <button id={id} className={`notice notice-${level}`} title={title} onClick={onClick}>
-      {children}
+      <Icon name={NOTICE_ICON[level]} size={13} />
+      <span>{children}</span>
     </button>
   );
 }
@@ -103,7 +106,7 @@ export function CrashList({ crashes, open, toggle }: { crashes: CrashRecord[]; o
           {[...crashes].reverse().map((c) => (
             <div key={`${c.pid}/${c.time}`} className="crash"><span className="crash-box">{c.box}</span><span>pid {c.pid}</span><span>{new Date(c.time * 1000).toLocaleString()}</span></div>
           ))}
-          <div className="crash-note">The connection ended without goodbye: why is in the terminal's output.</div>
+          <div className="crash-note">Process disconnected unexpectedly — see terminal output</div>
           <div className="crash-actions"><button id="crashes-clear" className="tool" onClick={() => { host.postMessage({ type: "clearCrashes" }); toggle(); }}>Clear</button></div>
         </div>
       )}
@@ -138,8 +141,8 @@ export function ParamsOutcome({ result, forget }: { result: ParamsResult | null;
       <div className="params-result-head">
         {result.error
           ? <span className="params-result-error">{result.error}</span>
-          : <span className="params-done">{result.done} change{result.done === 1 ? "" : "s"} {verb}</span>}
-        {stays && <button id="params-result-close" className="params-result-close" title="Close" onClick={forget}>{"\u00D7"}</button>}
+          : <span className="params-done"><Icon name="check" size={13} className="params-done-icon" />{result.done} change{result.done === 1 ? "" : "s"} {verb}</span>}
+        {stays && <button id="params-result-close" className="params-result-close" title="Close" aria-label="Close" onClick={forget}><Icon name="x" size={12} /></button>}
       </div>
       {result.refused.map((r) => <div key={r} className="problem problem-error params-refused">{r}</div>)}
       {result.notes.map((n) => <div key={n} className="problem problem-warning params-note">{n}</div>)}
@@ -242,19 +245,22 @@ export function RunButtons({ run }: { run: RunView }) {
       <span id="run-state" className={`run-state run-${run.state}`}>{STATE_TEXT[run.state]}</span>
       {run.external && <span id="run-external" className="run-note" title="Started with ros2 launch, not fw launch: stop it the way it was started">not started here</span>}
       {run.recording && (
-        <button id="run-recording" className="tool run-recording" title={`Recording to ${run.recording}: show it in the file manager`}
-                onClick={() => host.postMessage({ type: "revealRecording" })}>{`● ${run.recording.split(/[\\/]/).pop()}`}</button>
+        <button id="run-recording" className="tool run-recording" title={`Recording to ${run.recording}: reveal in file manager`}
+                onClick={() => host.postMessage({ type: "revealRecording" })}>
+          <span className="ui-dot ui-dot-error" />
+          <span>{run.recording.split(/[\\/]/).pop()}</span>
+        </button>
       )}
       {run.state === "running" && (
-        <button id="open-live" className="tool" title="Watch this run in the fw viewer: its trees and taps as they come"
+        <button id="open-live" className="tool" title="Open live telemetry in fw viewer"
                 onClick={() => host.postMessage({ type: "openLive" })}>Live</button>
       )}
       <TargetSwitch />
       {run.canStop
         ? <button id="stop" className="tool run-button" onClick={() => host.postMessage({ type: "stop" })}>Stop</button>
-        : <button id="run" className="tool run-button" disabled={!run.canRun} data-target={target}
-                  title={target === "sim" ? "fw launch --target sim: the robot's hardware is the simulated world's"
-                    : "fw launch: on the robot, with its own hardware"}
+        : <button id="run" className="tool tool-primary run-button" disabled={!run.canRun} data-target={target}
+                  title={target === "sim" ? "fw launch --target sim: robot hardware bound to simulated world"
+                    : "fw launch: run on robot hardware"}
                   onClick={() => host.postMessage({ type: "run" })}>{`Run · ${target}`}</button>}
     </>
   );
@@ -281,7 +287,7 @@ function TargetSwitch() {
     return (
       <button id={`target-switch-${t}`} className={`target-switch-one${target === t ? " target-on" : ""}`} aria-pressed={target === t}
               title={f ? `${title}\n${f.title}` : title} onClick={() => target !== t && host.postMessage({ type: "setTarget", target: t })}>
-        {label}{f && <span className={`target-elsewhere target-elsewhere-${f.level}`} title={f.title}>{` ⚠${f.n}`}</span>}
+        {label}{f && <span className={`target-elsewhere target-elsewhere-${f.level}`} title={f.title}><span className="ui-sr-only">⚠</span><Icon name="alertTriangle" size={12} />{f.n}</span>}
       </button>
     );
   };

@@ -2,6 +2,7 @@
 // Security: 100% React JSX auto-escaping; zero dangerouslySetInnerHTML / innerHTML; zero alert/confirm/prompt/console.log.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Icon } from "./icons";
 import {
   fieldKindCapabilities,
   fieldTypeCandidatesForKind,
@@ -29,50 +30,50 @@ import type {
 export function InputPinIcon({ role }: { role?: string }) {
   if (role === "latest") {
     return (
-      <svg className="se-pin-svg" width="18" height="14" viewBox="0 0 18 14" aria-hidden="true">
-        <circle cx="5" cy="7" r="3.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
-        <line x1="9" y1="7" x2="17" y2="7" stroke="currentColor" strokeWidth="1.6" />
+      <svg className="se-pin-svg" width="16" height="14" viewBox="0 0 18 14" aria-hidden="true">
+        <circle cx="5" cy="7" r="3.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <line x1="8.5" y1="7" x2="17" y2="7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
       </svg>
     );
   }
   if (role === "sync") {
     return (
-      <svg className="se-pin-svg" width="18" height="14" viewBox="0 0 18 14" aria-hidden="true">
+      <svg className="se-pin-svg" width="16" height="14" viewBox="0 0 18 14" aria-hidden="true">
         <polygon points="5,2.5 9.5,7 5,11.5 0.5,7" fill="currentColor" />
-        <line x1="9.5" y1="7" x2="17" y2="7" stroke="currentColor" strokeWidth="1.6" />
+        <line x1="9.5" y1="7" x2="17" y2="7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
       </svg>
     );
   }
   if (role === "inout") {
     return (
-      <svg className="se-pin-svg" width="18" height="14" viewBox="0 0 18 14" aria-hidden="true">
+      <svg className="se-pin-svg" width="16" height="14" viewBox="0 0 18 14" aria-hidden="true">
         <polygon points="1,7 6,3.5 6,10.5" fill="currentColor" />
-        <line x1="6" y1="7" x2="12" y2="7" stroke="currentColor" strokeWidth="1.6" />
+        <line x1="6" y1="7" x2="12" y2="7" stroke="currentColor" strokeWidth="1.5" />
         <polygon points="17,7 12,3.5 12,10.5" fill="currentColor" />
       </svg>
     );
   }
   if (role === "trigger") {
     return (
-      <svg className="se-pin-svg" width="18" height="14" viewBox="0 0 18 14" aria-hidden="true">
-        <line x1="1" y1="7" x2="10" y2="7" stroke="currentColor" strokeWidth="1.6" />
+      <svg className="se-pin-svg" width="16" height="14" viewBox="0 0 18 14" aria-hidden="true">
+        <line x1="1" y1="7" x2="10" y2="7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         <polygon points="10,2.5 17,7 10,11.5" fill="currentColor" />
       </svg>
     );
   }
   return (
-    <svg className="se-pin-svg" width="18" height="14" viewBox="0 0 18 14" aria-hidden="true">
-      <line x1="1" y1="7" x2="10" y2="7" stroke="currentColor" strokeWidth="1.4" />
-      <polygon points="10,3 16.5,7 10,11" fill="none" stroke="currentColor" strokeWidth="1.4" />
+    <svg className="se-pin-svg" width="16" height="14" viewBox="0 0 18 14" aria-hidden="true">
+      <line x1="1" y1="7" x2="10" y2="7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <polygon points="10,3 16.5,7 10,11" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
     </svg>
   );
 }
 
 export function OutputPinIcon({ device }: { device?: boolean }) {
   return (
-    <svg className="se-pin-svg" width="18" height="14" viewBox="0 0 18 14" aria-hidden="true">
-      <line x1="1" y1="7" x2="10" y2="7" stroke="currentColor" strokeWidth={device ? "2.1" : "1.6"} />
-      <polygon points="10,2.5 17,7 10,11.5" fill={device ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" />
+    <svg className="se-pin-svg" width="16" height="14" viewBox="0 0 18 14" aria-hidden="true">
+      <line x1="1" y1="7" x2="10" y2="7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <polygon points="10,2.5 17,7 10,11.5" fill={device ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -131,7 +132,7 @@ export function SearchableSelect({
   includeEmptyOption = true,
   footerActions,
   placeholder,
-  searchPlaceholder = "Search…",
+  searchPlaceholder = "Search",
   searchThreshold = 10,
   triggerClassName,
   ariaLabel,
@@ -411,7 +412,7 @@ export function SearchableSelect({
         }}
       >
         <span className="se-combo-label">{selectedLabel}</span>
-        <span className="se-combo-caret" aria-hidden="true">▾</span>
+        <span className="se-combo-caret"><Icon name="chevronDown" size={12} /></span>
       </button>
 
       {open &&
@@ -425,6 +426,7 @@ export function SearchableSelect({
           >
           {showSearch && (
             <div className="se-combo-search-wrap">
+              <Icon name="search" size={13} className="se-combo-search-icon" />
               <input
                 ref={searchRef}
                 type="text"
@@ -444,7 +446,7 @@ export function SearchableSelect({
                     searchRef.current?.focus();
                   }}
                 >
-                  ×
+                  <Icon name="x" size={12} />
                 </button>
               )}
             </div>
@@ -622,7 +624,7 @@ export function TypeValueEditor({
             value={selectValue}
             groups={selectGroups}
             emptyLabel={isService ? "— choose service —" : "— choose type —"}
-            searchPlaceholder={isService ? "Search services…" : "Search types…"}
+            searchPlaceholder={isService ? "Search services" : "Search types"}
             footerActions={footerActions}
             minMenuWidth={280}
             onChange={(v) => {
@@ -685,7 +687,7 @@ export function TypeValueEditor({
       )}
       {cppMode && (
         <div className="se-field-row">
-          <span className="se-pill se-pill-cpp">C++ expression — checked at build time (BE12)</span>
+          <span className="se-pill se-pill-cpp">Raw C++ expression · verified at build</span>
         </div>
       )}
     </div>
@@ -831,7 +833,7 @@ export function DurationEditor({
         </button>
       </div>
       {mode === "cpp" && (
-        <span className="se-pill se-pill-cpp">C++ expression — checked at build time (BE12)</span>
+        <span className="se-pill se-pill-cpp">Raw C++ expression · verified at build</span>
       )}
     </div>
   );
@@ -894,7 +896,7 @@ export function ScalarValueEditor({
         </button>
       </div>
       {cppMode && (
-        <span className="se-pill se-pill-cpp">C++ expression — checked at build time (BE12)</span>
+        <span className="se-pill se-pill-cpp">Raw C++ expression · verified at build</span>
       )}
     </div>
   );
@@ -1000,7 +1002,7 @@ export function FieldTypeEditor({
             />
           </div>
         )}
-        <span className="se-pill se-pill-cpp">C++ spelling — checked at build time (BE12)</span>
+        <span className="se-pill se-pill-cpp">Raw C++ type · verified at build</span>
       </div>
     );
   }
@@ -1104,7 +1106,7 @@ export function FieldValueEditor({
         </button>
       </div>
       {cppMode && (
-        <span className="se-pill se-pill-cpp">C++ expression — checked at build time (BE12)</span>
+        <span className="se-pill se-pill-cpp">Raw C++ expression · verified at build</span>
       )}
     </div>
   );

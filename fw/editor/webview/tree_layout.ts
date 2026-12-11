@@ -2,11 +2,11 @@
 // a node can be dropped, between siblings or under a node that takes a child
 import type { TreeNodeView, TreeView } from "../shared/tree_protocol";
 
-export const CARD_WIDTH = 200;
+export const CARD_WIDTH = 208;
 const GAP = 28;      // between siblings' subtrees
 const ROW_GAP = 56;  // between rows
 const HEAD = 44;     // a card's kind and name
-const LINE = 18;     // each port or setting under them
+const LINE = 20;     // each port or setting under them
 
 export interface Box {
   x: number;
