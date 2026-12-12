@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -307,6 +308,30 @@ TEST_CASE(copy_on_open_leaves_the_file_alone) {
         copies = copies || e.path().filename().string().rfind("copy-", 0) == 0;
     CHECK(!copies);
     CHECK(!fs::exists(path + ".backups/state.json"));
+}
+
+// The same box may run in two processes at once: each keeps its own copy, and only what a gone process left goes
+TEST_CASE(copy_on_open_keeps_a_live_process_s_copy) {
+    const auto root = fresh_root();
+    const std::string path = root + "/data/site.db";
+    write_file(path, "orig");
+    const pid_t dead = ::fork();
+    if (dead == 0) ::_exit(0);
+    ::waitpid(dead, nullptr, 0);  // a pid that is gone
+    const std::string side = path + ".backups/";
+    fs::create_directories(side);
+    write_file(side + "copy-box-p1-20260101T000000.db", "live");  // pid 1 is always there
+    write_file(side + "copy-box-p" + std::to_string(dead) + "-20260101T000000.db", "crashed");
+    write_file(side + "copy-box-20260101T000000.db", "older fw");
+    auto spec = file("data://site.db");
+    spec.copy_on_open = true;
+    fw::Container c(db_graph(root, spec));
+    CHECK(c.configure() == fw::Result::ok);
+    CHECK(fs::exists(side + "copy-box-p1-20260101T000000.db"));
+    CHECK(!fs::exists(side + "copy-box-p" + std::to_string(dead) + "-20260101T000000.db"));
+    CHECK(!fs::exists(side + "copy-box-20260101T000000.db"));
+    CHECK(has(notes(), "cfg " + side + "copy-box-p" + std::to_string(::getpid()) + "-"));
+    c.shutdown();
 }
 
 TEST_CASE(a_folder) {

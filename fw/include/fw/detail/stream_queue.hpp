@@ -106,6 +106,11 @@ public:
     // true: a trace group lost what it had queued
     bool push(const std::string& group, bool trace, std::string bytes) {
         Group& g = groups_[group];
+        if (!trace && bytes.size() > budget_) {  // alone it is over: it goes, and what is queued before it stays
+            ++g.dropped;
+            ++dropped_;
+            return false;
+        }
         bool lost = false;
         if (g.bytes + bytes.size() > budget_) {
             if (trace) {

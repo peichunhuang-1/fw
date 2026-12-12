@@ -2,6 +2,8 @@
 
 #include "rec.hpp"
 
+#include <limits>
+#include <charconv>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -569,9 +571,11 @@ std::optional<std::int64_t> parse_when(const std::string& s) {
         std::size_t n = 0;
         while (n < s.size() && std::isdigit(static_cast<unsigned char>(s[n]))) ++n;
         if (n + 1 == s.size()) {
-            const long long v = std::stoll(s.substr(0, n));
+            long long v = 0;
             const char u = s[n];
             const long long mul = u == 's' ? 1 : u == 'm' ? 60 : u == 'h' ? 3600 : u == 'd' ? 86400 : u == 'w' ? 604800 : 0;
+            const auto [end, ec] = std::from_chars(s.data(), s.data() + n, v);
+            if (mul && (ec != std::errc() || v > std::numeric_limits<long long>::max() / mul)) return std::nullopt;  // too far back
             if (mul) return static_cast<std::int64_t>(std::time(nullptr)) - v * mul;
         }
     }

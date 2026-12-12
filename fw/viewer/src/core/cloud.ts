@@ -81,6 +81,10 @@ export function cloudPoints(c: Cloud, colorField?: string, max = MAX_POINTS): Cl
   if (cf && !TYPES[cf.datatype]) return { kind: "error", error: `${cf.name} is of type ${cf.datatype}, which is not known` };
   const total = c.width * c.height;
   const step = c.point_step;
+  // A field must lie within its point: read past it, the last points run off the data (a RangeError, not a frame)
+  for (const f of cf ? [...axes, cf] : axes)
+    if (f!.offset + TYPES[f!.datatype].size > step)
+      return { kind: "error", error: `${f!.name} at byte ${f!.offset} does not fit in a point of ${step} bytes` };
   const need = (c.height - 1) * c.row_step + c.width * step;
   if (total > 0 && c.data.length < need) return { kind: "error", error: `${c.data.length} bytes do not hold ${c.width}×${c.height} points of ${step} bytes` };
   const count = Math.min(total, max);

@@ -88,6 +88,12 @@ async function open(text: string): Promise<{ uri: vscode.Uri; session: GraphSess
 
 const closeAll = () => vscode.commands.executeCommand("workbench.action.closeAllEditors");
 const count = (s: GraphSession, selector: string) => s.probe({ action: "count", selector }) as Promise<number>;
+// The details open folded (canvas.tsx): their bar comes with a selection, and opened once they stay open for what is
+// selected next. `group`: in that group's tab
+async function openDetails(s: GraphSession, group?: string) {
+  await until("the details bar", () => s.probe({ action: "count", selector: "#details-toggle" }, group) as Promise<number>, (n) => n === 1);
+  await s.probe({ action: "click", selector: '#details-toggle[aria-expanded="false"]' }, group);
+}
 const errorsOf = (uri: vscode.Uri) => vscode.languages.getDiagnostics(uri).filter((d) => d.severity === vscode.DiagnosticSeverity.Error);
 
 // A window the system has not given focus can ignore undo, and nothing here can give it focus (it happened in about
@@ -822,6 +828,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await until("rate and drops", () => session.probe({ action: "text", selector: "#edge-hint" }), (t) => /^[1-9]\d* \/s · dropped 3/.test(String(t)));
     await session.probe({ action: "unhover", selector: ".react-flow__edge.edge-dropping" });
     await session.probe({ action: "click", selector: node("b") });
+    await openDetails(session);
     await until("the numbers in the details", () => session.probe({ action: "text", selector: "#details-live" }), (t) => /camera is late/.test(String(t)) && /dropped 3/.test(String(t)) && /on_a/.test(String(t)) && /max 5\.0 µs/.test(String(t)));
 
     await clickWhenThere(session, "#stop");
@@ -837,6 +844,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await clickWhenThere(session, "#run");
     await until("its state", () => count(session, ".box-state"), (n) => n === 1);
     await session.probe({ action: "click", selector: node("a") });
+    await openDetails(session);
     const publish = '[data-tap="a.out/publish"]', record = '[data-tap="a.out/record"]';
     await until("the switch", () => count(session, publish), (n) => n === 1);
     await session.probe({ action: "click", selector: publish });
@@ -869,6 +877,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     const { uri, session } = await open(LIVE);
     await paletteReady(session);
     await session.probe({ action: "click", selector: node("a") });
+    await openDetails(session);
     const record = '[data-file-tap="a.out/record"]';
     await until("the switch", () => count(session, record), (n) => n === 1);
     await session.probe({ action: "click", selector: record });
@@ -896,6 +905,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     const { uri, session } = await open(LIVE);
     await paletteReady(session);
     await session.probe({ action: "click", selector: node("a") });
+    await openDetails(session);
     const menu = "#details-on-error";
     const chosen = (v: string) => count(session, `${menu} option[value="${v}"]:checked`);
     await until("the menu", () => chosen("report"), (n) => n === 1);
@@ -928,6 +938,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await clickWhenThere(session, "#run");
     await until("its state", () => count(session, ".box-state"), (n) => n === 1);
     await session.probe({ action: "click", selector: node("r") });
+    await openDetails(session);
     const publish = '[data-tap="r/publish"]', record = '[data-tap="r/record"]';
     await until("the switch", () => count(session, publish), (n) => n === 1);
     assert.match(String(await session.probe({ action: "text", selector: "#details-live" })), /reads 7, writes 2/);
@@ -1189,6 +1200,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await settled();
     assert.ok((await textOf(uri)).includes("  loop: { period: 2ms, blocks: [e, a] }\n"));
     await session.probe({ action: "click", selector: node("a") }, "loop");
+    await openDetails(session, "loop");
     await until("its group", () => inTab(session, "#details #leave-group"), (n) => n === 1);
     await session.probe({ action: "click", selector: "#leave-group" }, "loop");
     await editedTo(uri, (t) => t.includes("  loop: { period: 2ms, blocks: [e] }\n"));
@@ -1274,6 +1286,7 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await until("its node", () => count(session, loop), (n) => n === 1);
     await openTab(session);
     await session.probe({ action: "click", selector: `${loop} .block-head` });
+    await openDetails(session);
     await until("its details", () => count(session, "#details [data-group-set]"), (n) => n === 4);
     session.ask = async () => "5ms";
     await session.probe({ action: "click", selector: '#details [data-group-set="period"]' });
@@ -1382,23 +1395,25 @@ exec "${process.env.FW_BIN_DIR}/fw" "$@"
     await paletteReady(session);
     await until("the unconnected port", () => count(session, '[data-port="a.a"].mark-warning'), (n) => n === 1);
     assert.match(String(await session.probe({ action: "attr", selector: '[data-port="a.a"]', name: "title" })), /not connected/);
-    assert.equal(await count(session, "#details"), 0);
+    assert.equal(await count(session, "#details-toggle"), 0);
     await until("measured", () => session.probe({ action: "rect", selector: node("a") }) as Promise<Rect>, (r) => r.width > 0);
     assert.ok(await session.probe({ action: "dragBy", from: node("a"), dx: 40, dy: 60 }));
     await settled();
     assert.equal(await count(session, ".react-flow__node.selected"), 0, "a drag selects nothing");
-    assert.equal(await count(session, "#details"), 0, "a drag opens no details");
+    assert.equal(await count(session, "#details-toggle"), 0, "a drag opens no details");
     await session.probe({ action: "click", selector: node("a") });
+    await openDetails(session);
     await until("the details", () => session.probe({ action: "text", selector: "#details" }), (t) => /on_a/.test(String(t)) && /EMITS out/.test(String(t)));
     const driver = await open(HEAD + "      t: { driver: ticker }\n");
     await paletteReady(driver.session);
     await until("the node", () => count(driver.session, node("t")), (n) => n === 1);
     // A double-click opens the source: its first click selects, and opens no details
     await driver.session.probe({ action: "click", selector: node("t") });
+    await openDetails(driver.session);  // opened: they stay open for what is selected next
     await driver.session.probe({ action: "dblclick", selector: node("t") });
     await new Promise((r) => setTimeout(r, 600));
     assert.equal(await count(driver.session, ".react-flow__node.selected"), 1);
-    assert.equal(await count(driver.session, "#details"), 0, "a double-click opens no details");
+    assert.equal(await count(driver.session, "#details-toggle"), 0, "a double-click opens no details");
     await driver.session.probe({ action: "click", selector: node("t") });
     await until("a driver has none", () => driver.session.probe({ action: "text", selector: "#details" }), (t) => /A driver/.test(String(t)));
     // Two quick presses the system does not count as one double-click are two clicks: the details show

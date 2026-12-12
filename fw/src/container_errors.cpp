@@ -32,6 +32,8 @@ void Container::Core::request_stop(const std::string& why) {
     if (stop_request) {
         stop_request(why);
     } else if (self_stop) {
+        std::lock_guard<std::mutex> lk(stopper_mu);
+        if (closing) return;  // shutdown deactivates: a stopper started now would outlive its join
         if (stopper.joinable()) stopper.detach();  // a previous stop has long finished
         stopper = std::thread(self_stop);
     }

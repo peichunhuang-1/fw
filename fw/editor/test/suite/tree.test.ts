@@ -185,6 +185,13 @@ suite("tree editor", () => {
     await new Promise((r) => setTimeout(r, 600));
     assert.equal(await count(session, `${card("1")}.selected`), 1);
     assert.equal(await count(session, "#tree-details"), 0, "a double-click opens no details");
+    // A click on what a double-click opens does not wait for one either: its details come at once, every time
+    for (const c of ["2", "1"]) {
+      const pressed = Date.now();
+      assert.equal(await session.probe({ action: "click", selector: card(c) }), true);
+      await until("its details", () => count(session, "#tree-details"), (n) => n === 1);
+      assert.ok(Date.now() - pressed < 150, `card ${c}'s details waited ${Date.now() - pressed} ms`);
+    }
     // Its source, where the manifest says: here, outside this workspace, so it says so
     await until("the source", () => vscode.window.visibleTextEditors.some((e) => e.document.fileName.endsWith("positive.cpp")) ? "open" : told.join(),
                 (v) => v === "open" || v.includes(path.join("algorithms", "positive", "positive.cpp")));
@@ -551,8 +558,10 @@ root:
     };
     try {
       // The trace, on the graph's panel of the behavior block
-      // Once: a click again before the details show waits them out anew (a double-click asks for no details)
+      // Once: two clicks in a row would be a double-click, which asks for no details. They open folded (canvas.tsx).
       await until("the click", () => r.gs.probe({ action: "click", selector: '.react-flow__node[data-id="nav"]' }), (v) => v !== null);
+      await until("the details bar", () => r.gs.probe({ action: "count", selector: "#details-toggle" }), (n) => n === 1);
+      await r.gs.probe({ action: "click", selector: '#details-toggle[aria-expanded="false"]' });
       await until("live on the graph", () => r.gs.probe({ action: "count", selector: '[data-tap="nav._trace/publish"]' }), (n) => n === 1);
       await r.gs.probe({ action: "click", selector: '[data-tap="nav._trace/publish"]' });
       await until("asked", () => sent.find((m) => m.trace === "nav"), (m) => m !== undefined && m.publish === true && m.pid === PID);

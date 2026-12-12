@@ -191,12 +191,23 @@ export function activate(context: vscode.ExtensionContext): ViewerApi & { __test
   );
   // The view follows out/: a launch adds a session, fw rec rm removes one
   const watcher = vscode.workspace.createFileSystemWatcher("**/out/**/*.{mcap,partial}");
+  // A recording being written changes on every flush: its growing size is brought up to date every few seconds, not
+  // at each change (each refresh lists every recording and reads every summary). A new or removed one shows at once.
   let pending: NodeJS.Timeout | undefined;
-  const later = () => {
+  let pendingAt = 0;  // when the scheduled refresh runs
+  const refreshIn = (ms: number) => {
+    const at = Date.now() + ms;
+    if (pending && pendingAt <= at) return;  // one sooner is already coming
     if (pending) clearTimeout(pending);
-    pending = setTimeout(() => view.refresh(), 500);
+    pendingAt = at;
+    pending = setTimeout(() => {
+      pending = undefined;
+      view.refresh();
+    }, ms);
   };
-  context.subscriptions.push(watcher, watcher.onDidCreate(later), watcher.onDidDelete(later), watcher.onDidChange(later));
+  const later = () => refreshIn(500);
+  context.subscriptions.push(watcher, watcher.onDidCreate(later), watcher.onDidDelete(later), watcher.onDidChange(() => refreshIn(5000)),
+    { dispose: () => pending && clearTimeout(pending) });
   return {
     apiVersion: API_VERSION,
     openReplay: async (files) => {

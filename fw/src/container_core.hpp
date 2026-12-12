@@ -821,6 +821,8 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     std::function<void(const std::string&)> stop_request;
     std::function<void()> self_stop;   // Container::deactivate, when stop_request is unset
     std::thread stopper;               // runs self_stop; joined by shutdown
+    std::mutex stopper_mu;             // stopper and closing: a worker sets them (request_stop) as shutdown joins
+    bool closing = false;              // shutdown is under way: it deactivates itself, no stopper starts
     std::mutex driver_restart_mu;
     // PERIOD on the ROS clock (§4.3), timer thread only
     std::int64_t last_ros_ns = 0;

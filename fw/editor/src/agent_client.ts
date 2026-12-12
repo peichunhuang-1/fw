@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as path from "node:path";
-import { agentSocketPath } from "../../shared/agent_socket";
+import { agentDirProblem, agentSocketPath } from "../../shared/agent_socket";
 import type { CrashRecord } from "../shared/protocol";
 
 const RETRY_MS = 1000;
@@ -36,8 +36,7 @@ function startAgent(env: NodeJS.ProcessEnv, socket: string): Promise<string | nu
   return new Promise((resolve) => {
     let log: number;
     try {
-      fs.mkdirSync(path.dirname(socket), { recursive: true, mode: 0o700 });
-      log = fs.openSync(path.join(path.dirname(socket), "agent.log"), "a", 0o600);
+      log = fs.openSync(path.join(path.dirname(socket), "agent.log"), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW, 0o600);
     } catch (e) {
       return resolve(`could not write next to ${socket}: ${(e as Error).message}`);
     }
@@ -125,7 +124,13 @@ export class AgentClient {
     try {
       const env = await this.env();
       if (!env) return this.retry();
-      const file = agentSocketPath(env, process.getuid?.() ?? 0);
+      const uid = process.getuid?.() ?? 0;
+      const file = agentSocketPath(env, uid);
+      const unsafe = agentDirProblem(file, true, uid);
+      if (unsafe) {
+        this.setFailure(unsafe);
+        return this.retry();
+      }
       let socket = await connectTo(file);
       if (!socket) {
         const why = await startAgent(env, file);

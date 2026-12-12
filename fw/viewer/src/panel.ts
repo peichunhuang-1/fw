@@ -64,17 +64,25 @@ export class ReplayPanel {
   async #open(): Promise<Replay | undefined> {
     if (this.live) return this.#openLive(this.live);
     const started = Date.now();
+    let opened: Replay;
     try {
-      this.replay = await Replay.open(this.paths, (p, done, total) => {
+      opened = await Replay.open(this.paths, (p, done, total) => {
         if (Date.now() - started > SHOW_PROGRESS_MS && total > 0)
           this.#post({ op: "loading", text: `${path.basename(p)}: ${Math.floor((100 * done) / total)}%` });
       });
     } catch (e) {
-      void vscode.window.showErrorMessage(`fw viewer: ${(e as Error).message}`);
+      if (!this.#disposed) void vscode.window.showErrorMessage(`fw viewer: ${(e as Error).message}`);
       return undefined;
     }
+    // Closed while it opened: dispose() found no replay to close, so its files are closed here, and nothing starts
+    if (this.#disposed) {
+      void opened.close();
+      return undefined;
+    }
+    this.replay = opened;
     this.panels = new PanelHost(this.replay, this.paths, (m) => this.#sent && this.#post(m), this.layoutStore);
     await this.panels.load().catch((e) => console.error(`fw viewer: the layout: ${(e as Error).message}`));
+    if (this.#disposed) return undefined;  // dispose() closed the replay
     this.#disposables.push(this.replay.onCursor(() => {
       this.#sendCursor();
       this.panels?.cursor();
@@ -83,11 +91,17 @@ export class ReplayPanel {
     return this.replay;
   }
 
-  async #openLive(live: LiveSession): Promise<Replay> {
-    const r = (this.replay = await Replay.fromFiles([live.file]));
+  async #openLive(live: LiveSession): Promise<Replay | undefined> {
+    const r = await Replay.fromFiles([live.file]);
+    if (this.#disposed) {  // closed while it opened: no refresh is scheduled on a closed panel
+      void r.close();
+      return undefined;
+    }
+    this.replay = r;
     const watch = (topic: string) => void live.watchTopic(topic), release = (topic: string) => live.releaseTopic(topic);
     this.panels = new PanelHost(r, this.paths, (m) => this.#sent && this.#post(m), this.layoutStore, { graph: live.graph, watch, release });
     await this.panels.load().catch((e) => console.error(`fw viewer: the layout: ${(e as Error).message}`));
+    if (this.#disposed) return undefined;  // dispose() closed the replay
     this.#disposables.push(r.onCursor(() => {
       this.#sendCursor();
       this.panels?.cursor();

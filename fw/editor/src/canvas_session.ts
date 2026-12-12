@@ -146,8 +146,17 @@ export abstract class CanvasSession<ToPage> {
     this.probes.delete(id);
   }
 
-  // The canvas asks; the document is what changes, and everything else follows from that as with any other edit
-  protected async edit(change: (text: string) => EditResult): Promise<boolean> {
+  // The canvas asks; the document is what changes, and everything else follows from that as with any other edit.
+  // One at a time: each reads the text the one before it made. Two sent close together (quick deletes, a drag then a
+  // rename) both read the text before either landed, and the second was put at offsets the first had moved.
+  private editing: Promise<unknown> = Promise.resolve();
+  protected edit(change: (text: string) => EditResult): Promise<boolean> {
+    const run = this.editing.then(() => this.editNow(change));
+    this.editing = run.catch(() => undefined);
+    return run;
+  }
+
+  private async editNow(change: (text: string) => EditResult): Promise<boolean> {
     if (this.viewOnly !== null) {  // an installed package's file (plan 2026-12-07 §1.3 B): shown, not changed
       this.post({ type: "editResult", error: this.viewOnly });
       return false;

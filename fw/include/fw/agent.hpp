@@ -17,6 +17,7 @@ struct BoxStats;
 
 std::string agent_dir();          // the folder of the socket, the lock and the log
 std::string agent_socket_path();
+bool agent_dir_private(std::string& error);  // the folder is a real one of this user, private to it
 
 // A connection to fw_agent, starting it (detached, not a child of anyone) when it does not answer. Empty with
 // `error` set when it cannot be reached.

@@ -61,6 +61,7 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 | 加入 block | 從左側面板拖到畫布上。拖進框內即屬於該框；拖到框外時詢問新框的名稱 |
 | 連線 | 從埠拖到埠。型別不符時當場拒絕 |
 | 刪除、改名 | 選取後按 Delete；雙擊名稱改名，相關的連線一併更新 |
+| 查看選取的東西 | 點選 block、resource 或群組：右上角的 **Details** 列顯示它的名稱，預設收合。點這一列打開細節面板；打開之後，之後選取的東西也都顯示細節，直到再次收起 |
 | 接上 URI | 在埠上按右鍵，選 `Connect a URI...` |
 | 替換 block | 在 block 上按右鍵，選 `Replace block...` |
 | 建立新 block | 面板的 `New block…`，依序回答種類、名稱、各埠的名稱與型別；完成後執行 `fw scaffold` 並開啟產生的檔案，可選擇立即建置。algorithm 的加埠選單有「Add an output to a device」（送給 device 寫的值），加了之後才出現緊急停止的輸入，最後問各命令的 watchdog；在畫布上從連線產生檔案時，接到 device 的輸出自動算是這種輸出；device 只問它讀的輸出、它寫的輸入與參數，再問讀取的預設週期。種類 parameters、type 與 hardware 寫出結構的標頭，不建置；hardware 的欄位可以直接選機器人的項目，robot 節點的 `New struct…` 也是同一組問題 |

@@ -1357,7 +1357,7 @@ TEST_CASE(trace_and_key_taps_are_checked) {
         const std::string path = (root / "graphs" / "g.graph.yaml").string();
         const auto r = fw::parse_graph_text(head + "  - { trace: nav, key: nav/x }\n", path);
         bool both = false;
-        for (const auto& e : r.errors) both = both || e.find("a tap names one of output, resource, trace and key") != std::string::npos;
+        for (const auto& e : r.errors) both = both || e.find("a tap names one of output, resource, trace, key and probe") != std::string::npos;
         CHECK(both);
         const auto ok = fw::parse_graph_text(head + "  - { trace: nav, publish: true }\n  - { key: nav/approach/x, record: true }\n", path);
         for (const auto& e : ok.errors) std::printf("    graph: %s\n", e.c_str());

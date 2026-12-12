@@ -6,6 +6,7 @@
 #include "fw/package_deps.hpp"
 #include "fw/package_index.hpp"
 
+#include <poll.h>
 #include <sys/stat.h>
 #include <utime.h>
 
@@ -87,20 +88,30 @@ ProcOut run_cmd(const std::vector<std::string>& args, const fs::path& cwd = {},
 
     close(out_p[1]);
     close(err_p[1]);
-    auto drain = [](int fd) {
-        std::string s;
-        char buf[4096];
-        for (;;) {
-            const ssize_t n = read(fd, buf, sizeof(buf));
-            if (n > 0) s.append(buf, static_cast<std::size_t>(n));
-            else if (n < 0 && errno == EINTR) continue;
-            else break;
+    // Both pipes at once: read to its end one after the other, a child that fills the second (a build's warnings on
+    // stderr, past the pipe's 64 KB) waits for it to be read while we wait for the first to end, and both hang
+    pollfd fds[2] = {{out_p[0], POLLIN, 0}, {err_p[0], POLLIN, 0}};
+    std::string* into[2] = {&res.out, &res.err};
+    for (int open_n = 2; open_n > 0;) {
+        if (poll(fds, 2, -1) < 0) {
+            if (errno == EINTR) continue;
+            break;
         }
-        close(fd);
-        return s;
-    };
-    res.out = drain(out_p[0]);
-    res.err = drain(err_p[0]);
+        for (int i = 0; i < 2; ++i) {
+            if (fds[i].fd < 0 || fds[i].revents == 0) continue;
+            char buf[4096];
+            const ssize_t n = read(fds[i].fd, buf, sizeof(buf));
+            if (n > 0) into[i]->append(buf, static_cast<std::size_t>(n));
+            else if (n < 0 && errno == EINTR) continue;
+            else {
+                close(fds[i].fd);
+                fds[i].fd = -1;  // poll skips it
+                --open_n;
+            }
+        }
+    }
+    for (const auto& f : fds)
+        if (f.fd >= 0) close(f.fd);
     int st = 0;
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     res.code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;

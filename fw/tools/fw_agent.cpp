@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <stdexcept>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -630,9 +631,14 @@ private:
         push("{\"op\":\"pending_changed\",\"root\":" + json_string(canon(root)) + "}");
     }
 
+    // Throws for a file outside <root>/config: its relative path would climb out of .fw/pending (and the pending layer
+    // would never list it). Both callers answer what it throws.
     static std::string file_under_config(const std::string& root, const std::string& path) {
         const auto rel = fs::path(canon(path)).lexically_relative(fs::path(canon(root)) / "config");
-        return rel.generic_string();
+        const std::string r = rel.generic_string();
+        if (r.empty() || r == "." || r == ".." || r.rfind("../", 0) == 0)
+            throw std::runtime_error(path + " is not under " + root + "/config: only the project's config files have a pending layer");
+        return r;
     }
 
     static fw::PendingFilter filter_of(const YAML::Node& m) {
@@ -1177,8 +1183,12 @@ int main(int argc, char** argv) {
     }
     ::signal(SIGPIPE, SIG_IGN);
     const std::string dir = fw::agent_dir();
+    if (std::string why; !fw::agent_dir_private(why)) {
+        std::fprintf(stderr, "fw_agent: %s\n", why.c_str());
+        return 1;
+    }
     // One per user: the lock is held while it runs
-    const int lock = ::open((dir + "/agent.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    const int lock = ::open((dir + "/agent.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (lock < 0) return 1;
     // Another one runs, or is just exiting (it gives up its socket, then the lock): wait a moment for the lock
     bool locked = false;

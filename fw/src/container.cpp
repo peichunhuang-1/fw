@@ -191,7 +191,10 @@ Container::~Container() {
             if (bp->driver.joinable()) bp->driver.detach();
             if (bp->writer) bp->writer->detach();
         }
-        if (core_->stopper.joinable()) core_->stopper.detach();
+        {
+            std::lock_guard<std::mutex> sl(core_->stopper_mu);
+            if (core_->stopper.joinable()) core_->stopper.detach();
+        }
         new std::shared_ptr<Core>(core_);  // intentional leak
         return;
     }
@@ -396,6 +399,10 @@ Result Container::activate() {
         c.box_error.clear();  // a stop_box stop, or a cleanup failure, is over once the box runs again
     }
     c.stop_pending = false;
+    {
+        std::lock_guard<std::mutex> sl(c.stopper_mu);
+        c.closing = false;  // a shutdown that did not finish (it could not deactivate) is over once the box runs again
+    }
     c.eos_reset();  // a new round (§4.3)
     c.replay_lossless = false;
     c.replay_last_ns = 0;
@@ -590,8 +597,17 @@ Result Container::cleanup() {
 }
 
 Result Container::shutdown() {
-    // A stop_box stop under way finishes first (it runs deactivate on its own thread)
-    if (core_->stopper.joinable() && core_->stopper.get_id() != std::this_thread::get_id()) core_->stopper.join();
+    // A stop_box stop under way finishes first (it runs deactivate on its own thread), and none starts from now on: a
+    // block's error during the deactivate below would start one this join had already missed
+    {
+        std::unique_lock<std::mutex> lk(core_->stopper_mu);
+        core_->closing = true;
+        if (core_->stopper.joinable() && core_->stopper.get_id() != std::this_thread::get_id()) {
+            std::thread t = std::move(core_->stopper);
+            lk.unlock();  // it may itself take stopper_mu (a block's error as it deactivates)
+            t.join();
+        }
+    }
     LifecycleState s = state();
     if (s == LifecycleState::needs_restart) return Result::restart_required;
     if (s == LifecycleState::active) {

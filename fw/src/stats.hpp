@@ -62,9 +62,11 @@ public:
             seen += buckets_[i].load(std::memory_order_relaxed);
             if (seen >= rank) {
                 s.p95 = std::min(Duration(static_cast<std::int64_t>(midpoint(i))), s.max);
-                break;
+                return s;
             }
         }
+        // The buckets are behind the count (a record() under way counts before it fills its bucket): not 0
+        s.p95 = s.max;
         return s;
     }
 

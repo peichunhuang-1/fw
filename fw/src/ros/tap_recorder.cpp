@@ -275,12 +275,23 @@ bool TapRecorder::flush_older(std::chrono::nanoseconds max_age) {
     return d.chunk_open || d.sink.pending();
 }
 
+// Never throws: it ends the destructor too. What cannot be written (a full disk) is told, and the recording stays a
+// .partial, as one cut short is (fw rec lists it as such); renamed, it would claim to be complete.
 void TapRecorder::close() {
     if (!impl_ || !impl_->open) return;
-    impl_->writer.close();
     impl_->open = false;
-    std::error_code ec;
-    std::filesystem::rename(impl_->path + ".partial", impl_->path, ec);  // complete: under its name (out:// rules)
+    bool complete = true;
+    try {
+        impl_->writer.close();
+    } catch (const std::exception& e) {
+        complete = false;
+        if (impl_->warn) impl_->warn(std::string("tap: the recording is not complete, it stays a .partial: ") + e.what());
+    }
+    if (complete) {
+        std::error_code ec;
+        std::filesystem::rename(impl_->path + ".partial", impl_->path, ec);  // complete: under its name (out:// rules)
+        if (ec && impl_->warn) impl_->warn("tap: cannot rename " + impl_->path + ".partial to its name: " + ec.message());
+    }
     if (impl_->lock_fd >= 0) ::close(impl_->lock_fd);  // after the rename: never an unlocked .partial of a live writer
     impl_->lock_fd = -1;
 }

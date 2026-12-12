@@ -89,6 +89,11 @@ async function open(text = GRAPH): Promise<{ uri: vscode.Uri; session: GraphSess
 
 type Page = Pick<GraphSession | TreeSession, "probe">;
 const count = (s: Page, selector: string) => s.probe({ action: "count", selector }) as Promise<number>;
+// The graph's details open folded (canvas.tsx): their bar comes with a selection, and opened they stay open
+async function openDetails(s: Page) {
+  await until("the details bar", () => count(s, "#details-toggle"), (n) => n === 1);
+  await s.probe({ action: "click", selector: '#details-toggle[aria-expanded="false"]' });
+}
 const runState = (s: GraphSession) => s.probe({ action: "text", selector: "#run-state" });
 const clickWhenThere = async (s: Page, id: string) => {
   await until(id, () => count(s, `${id}:not(:disabled)`), (n) => n === 1);
@@ -161,6 +166,7 @@ suite("the real fw launch", () => {
 
     // An int has no .msg form: Container::set_tap's own words
     await session.probe({ action: "click", selector: '.react-flow__node[data-id="t"]' });
+    await openDetails(session);
     const tick = '[data-tap="t.tick/publish"]';
     await clickWhenThere(session, tick);
     await until("refused", () => count(session, `${tick}:disabled`), (n) => n === 1);
@@ -256,6 +262,7 @@ suite("the real fw launch", () => {
 
     // The trace, from the graph's details panel
     await until("the click", () => session.probe({ action: "click", selector: nav }), (v) => v !== null);
+    await openDetails(session);
     await clickWhenThere(session, '[data-tap="nav._trace/publish"]');
     await until("the box says the trace is on", () => tapped("_trace"));
 
@@ -360,6 +367,7 @@ suite("the simulated world on the canvas", () => {
 
     // The details: the written input to the actuator, from what fits
     await session.probe({ action: "click", selector: '.react-flow__node[data-id="wheels"] .block-name' });
+    await openDetails(session);
     await until("the binding's choice", () => count(session, '#details-sim select[data-sim-port="cmd"]'), (n) => n === 1);
     assert.deepEqual(await session.probe({ action: "texts", selector: '#details-sim select[data-sim-port="cmd"] option' }), ["— not bound", "wheels"]);
     await session.probe({ action: "select", selector: '#details-sim select[data-sim-port="cmd"]', value: "wheels" });
@@ -665,6 +673,7 @@ edges:
     await session.probe({ action: "click", selector: "#problems-button" });  // the list closed
     // The details: each field and the entries that fit it, with the value each gives in the field's unit
     await session.probe({ action: "click", selector: '.react-flow__node[data-id="go"] .block-name' });
+    await openDetails(session);
     const choice = (f: string) => `#details-hardware select[data-hardware-select="hw.${f}"]`;
     await until("the fields' choices", () => count(session, `${choice("track")}, ${choice("wheel_radius")}`), (n) => n === 2);
     assert.deepEqual(await session.probe({ action: "texts", selector: `${choice("track")} option` }), ["tracks = 0.34 m", "wheel_radius = 0.06 m (60 mm)"]);

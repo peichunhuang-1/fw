@@ -46,6 +46,28 @@ std::string agent_dir() {
     return d;
 }
 
+// /tmp/fw-<uid> is a name anyone can make first: another user's folder there (or a link to one) would get our
+// socket, lock and log. Only a real folder of ours is used, and only by us: a folder of ours that others may read
+// (made by hand, or by an older fw with the umask's mode) is made private.
+bool agent_dir_private(std::string& error) {
+    const std::string d = agent_dir();
+    struct stat st {};
+    if (::lstat(d.c_str(), &st) != 0) {
+        error = "cannot make " + d + ": " + std::strerror(errno);
+        return false;
+    }
+    if (!S_ISDIR(st.st_mode) || st.st_uid != ::getuid()) {
+        error = d + " is not a folder of this user (another user may have made it): fw_agent's socket is not put there."
+                    " Remove it, or set XDG_RUNTIME_DIR to a folder of your own";
+        return false;
+    }
+    if ((st.st_mode & 077) != 0 && ::chmod(d.c_str(), 0700) != 0) {
+        error = "cannot make " + d + " private: " + std::strerror(errno);
+        return false;
+    }
+    return true;
+}
+
 std::string agent_socket_path() { return agent_dir() + "/agent.sock"; }
 
 std::string json_string(const std::string& s) { return internal::json_string(s); }
@@ -84,7 +106,7 @@ bool start_agent(std::string& error) {
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_addopen(&fa, 1, log.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
+    posix_spawn_file_actions_addopen(&fa, 1, log.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0600);
     posix_spawn_file_actions_adddup2(&fa, 1, 2);
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
@@ -109,6 +131,7 @@ bool start_agent(std::string& error) {
 }  // namespace
 
 std::unique_ptr<AgentConnection> AgentConnection::open(std::string& error, bool start) {
+    if (!agent_dir_private(error)) return nullptr;
     int fd = connect_socket();
     if (fd < 0 && start) {
         if (!start_agent(error)) return nullptr;
@@ -219,6 +242,7 @@ struct AgentLink::Impl {
     std::mutex send_mu;                     // one message at a time: the link thread and proposals both send
     long next_id = 0;                       // proposals waiting for their answer, guarded by mu
     std::map<long, std::string> answered;   // id -> why it failed, empty when it is in the pending layer
+    std::set<long> awaited;                 // the ids a propose still waits for: a late answer is not kept
     // Streams (§6 M9 S5-8): the tap thread queues, the streamer thread writes; reset with each connection
     std::mutex sq_mu;
     std::condition_variable sq_cv;
@@ -255,12 +279,16 @@ struct AgentLink::Impl {
     // On the tap thread (Container::set_stream_sink): only queues
     void streamed(const Container::StreamItem& it) {
         std::string schema;
-        const bool first = [&] {
-            std::lock_guard<std::mutex> lk(sq_mu);
-            return streaming && !announced.count(it.tap);
-        }();
-        if (first && control.schema) schema = control.schema(std::string(it.ep->schema));  // outside the lock: it reads files
-        std::lock_guard<std::mutex> lk(sq_mu);
+        bool have_schema = !control.schema;
+        std::unique_lock<std::mutex> lk(sq_mu);
+        // Asked again under the lock once it is read: a restart of the streams between the two clears what was
+        // announced, and the channel would go out without its schema
+        while (streaming && !have_schema && !announced.count(it.tap)) {
+            lk.unlock();
+            schema = control.schema(std::string(it.ep->schema));  // outside the lock: it reads files
+            have_schema = true;
+            lk.lock();
+        }
         if (!streaming) return;
         if (announced.insert(it.tap).second)
             sq.push("c" + std::to_string(it.tap), false,
@@ -363,14 +391,18 @@ struct AgentLink::Impl {
         if (!cv.wait_for(lk, std::chrono::seconds(5), [this] { return conn != nullptr || stop.load(); }) || !conn)
             return "fw_agent is not connected";
         const std::shared_ptr<AgentConnection> c = conn;  // kept: the link thread drops conn when it closes
+        awaited.insert(id);
         lk.unlock();
-        if (!send(*c, msg)) return "the connection to fw_agent closed";
+        const bool sent = send(*c, msg);
         lk.lock();
-        if (!cv.wait_for(lk, std::chrono::seconds(5), [&] { return answered.count(id) > 0 || stop.load(); }))
-            return "fw_agent did not answer within 5 s";
-        if (!answered.count(id)) return "the box is stopping";
-        std::string why = answered[id];
-        answered.erase(id);
+        const bool came = sent && cv.wait_for(lk, std::chrono::seconds(5), [&] { return answered.count(id) > 0 || stop.load(); });
+        awaited.erase(id);
+        const auto a = answered.find(id);
+        std::string why = a != answered.end() ? a->second : std::string();
+        if (a != answered.end()) answered.erase(a);
+        if (!sent) return "the connection to fw_agent closed";
+        if (!came) return "fw_agent did not answer within 5 s";
+        if (a == answered.end()) return "the box is stopping";
         return why;
     }
 
@@ -462,7 +494,9 @@ struct AgentLink::Impl {
             if (control.container && kind_of(m["kind"].as<std::string>(), k)) control.container->stream_resend(k, m["name"].as<std::string>());
         } else if (op == "proposed") {
             std::lock_guard<std::mutex> lk(mu);
-            answered[m["id"].as<long>()] = m["ok"].as<bool>() ? std::string() : m["error"].as<std::string>();
+            const long id = m["id"].as<long>();
+            if (!awaited.count(id)) return;  // its propose gave up waiting: kept, it would stay for good
+            answered[id] = m["ok"].as<bool>() ? std::string() : m["error"].as<std::string>();
             cv.notify_all();
         }
     }

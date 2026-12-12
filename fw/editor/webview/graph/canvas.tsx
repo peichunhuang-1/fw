@@ -82,8 +82,10 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
   const [overPort, setOverPort] = useState<EdgeFocus | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [layoutError, setLayoutError] = useState<string | null>(null);
-  // The details folded to their bar, with what is selected still selected: they stay folded until opened again
-  const [detailsFolded, setDetailsFolded] = useState(false);
+  // The details folded to their bar, with what is selected still selected: they stay folded until opened again.
+  // Folded when the editor opens: a click selects without covering the canvas, and the bar names what is selected;
+  // opened once, they stay open for what is selected next.
+  const [detailsFolded, setDetailsFolded] = useState(true);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const flow = useReactFlow();

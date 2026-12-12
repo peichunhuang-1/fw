@@ -1,5 +1,6 @@
 #include "bt_xml.hpp"
 
+#include <charconv>
 #include <tinyxml2.h>
 #include <yaml-cpp/yaml.h>
 
@@ -609,12 +610,17 @@ private:
                     if (!std::regex_match(av, integer_re())) error(file, n.line, pw + " is an integer, not '" + av + "'");
                     else n.params.emplace_back(p.fw, av.front() == '+' ? av.substr(1) : av);
                     return;
-                case XmlParam::Kind::duration:
+                case XmlParam::Kind::duration: {
+                    long long ms = 0;
+                    const auto [end, ec] = std::from_chars(av.data(), av.data() + av.size(), ms);
                     if (!std::regex_match(av, std::regex("[0-9]+")))
                         error(file, n.line, pw + " is a number of milliseconds, not '" + av + "'");
+                    else if (ec != std::errc() || end != av.data() + av.size())  // more digits than a duration holds
+                        error(file, n.line, pw + " is too large a number of milliseconds ('" + av + "')");
                     else
-                        n.params.emplace_back(p.fw, std::stoll(av) == 0 ? "0" : std::to_string(std::stoll(av)) + "ms");
+                        n.params.emplace_back(p.fw, ms == 0 ? "0" : std::to_string(ms) + "ms");
                     return;
+                }
                 case XmlParam::Kind::boolean:
                     if (av == "true" || av == "1") n.params.emplace_back(p.fw, "true");
                     else if (av == "false" || av == "0") n.params.emplace_back(p.fw, "false");
