@@ -242,6 +242,13 @@ select:disabled {
   color: var(--ui-fg);
 }
 
+.live .streams-none {
+  margin: 0;
+  padding: var(--sp-1) 0;
+  color: var(--ui-fg-secondary);
+  font-size: var(--text-sm);
+}
+
 .live .streams table {
   width: 100%;
   margin-top: var(--sp-1);

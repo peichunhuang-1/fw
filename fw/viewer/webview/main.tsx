@@ -291,6 +291,15 @@ function LiveBar({ live }: { live: LiveView }) {
         <span className="live-spacer" />
         <span className="abs ui-num">{size(live.bytes)} buffered{live.dropped ? ` · ${live.dropped} dropped` : ""}</span>
       </div>
+      {live.connected && live.boxes.length > 0 && live.tappables.length === 0 ? (
+        // A running graph with nothing to stream: "0 of 0" read as "no data" (ui-lab 2026-12-14 F3). Only outputs of a
+        // message type, or a type with a VIEW, are tapped; the numbers of the others are in the editor's statistics
+        <p className="streams-none" id="streams-none">
+          Nothing in this graph can be streamed here: only outputs of a message type (or a type with a VIEW) can be,
+          and basic types such as int cannot. To see their numbers, select a block on the graph editor's canvas while
+          it runs.
+        </p>
+      ) : (
       <details className="streams">
         <summary className="ui-num">{watched} of {live.tappables.length} streams active</summary>
         <table>
@@ -315,6 +324,7 @@ function LiveBar({ live }: { live: LiveView }) {
           </tbody>
         </table>
       </details>
+      )}
     </section>
   );
 }
