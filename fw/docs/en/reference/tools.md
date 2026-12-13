@@ -58,8 +58,8 @@ Opening a `*.graph.yaml` inside the container shows the canvas by default; the b
 
 | Goal | Operation |
 |---|---|
-| Adding a block | Drag it from the left palette onto the canvas. Dropped inside a box, it belongs to that box; dropped outside, you are asked for a new box's name |
-| Connecting | Drag from port to port. Type mismatches are refused immediately |
+| Adding a block | Drag it from the left palette onto the canvas. Dropped inside a box, it belongs to that box; dropped outside, you choose one of the boxes or `New box…` |
+| Connecting | Drag from port to port. Type mismatches are refused immediately. An input port takes one connection: a second one into it is drawn but marked as an error (fan-in); connect the second source to another block, or merge the two with `fw/Merge` ([Basics](../concepts/basics.md)) |
 | Deleting, renaming | Select and press Delete; double-click a name to rename it, and related connections are updated as well |
 | Seeing what is selected | Click a block, a resource or a group: the **Details** bar at the top right names it, and starts folded. Click the bar to open the details panel; it then stays open for whatever you select next, until you hide it again |
 | Connecting a URI | Right-click a port and choose `Connect a URI...` |
@@ -69,7 +69,7 @@ Opening a `*.graph.yaml` inside the container shows the canvas by default; the b
 | Adding a behavior tree | The "tree" group of the palette lists the tree files under `graphs/`; drag one into a box. Double-click a tree block to open its tree tab |
 | Viewing problems | The Problems panel, or the problem list at the top right of the canvas |
 | Starting and stopping | Run and Stop in the toolbar; output appears in the terminal below |
-| Statistics and taps | Select a block to view each port's statistics and switch taps in the details panel at the bottom right. A colored connection has dropped data |
+| Statistics and taps | While it runs, select a block to view each port's rate and count and switch taps in the details panel at the top right; hover over a connection to see its rate. A colored connection has dropped data |
 | Parameters and crash records | The parameter panel and crash list in the toolbar |
 | Exporting the launch file | `fw: Export the launch file` in the command palette |
 
