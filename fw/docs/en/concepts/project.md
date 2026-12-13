@@ -46,6 +46,8 @@ fw launch graphs/example.graph.yaml      # Ctrl-C to stop
 
 A line `example_print: 1 -> 2` appears every 500 ms. The other graph, `example_job.graph.yaml`, ends by itself: after counting to 20 it prints `done after 20 value(s)` and exits with code 0.
 
+In VS Code the same steps are buttons. Open `graphs/example.graph.yaml` (it opens in the graph editor), press **Build** on the canvas toolbar (a notification shows while it builds; when it ends, its output is in the Output panel under **fw build**), then **Run · real**. The lines appear in a terminal named `fw: example.graph.yaml`, and **Stop** ends the run. **Real** is the default target: a graph with no robot runs on this machine. **Sim** needs a robot ([Simulation](sim.md)).
+
 Development consists of repeating these four steps. A change to each of the three kinds of files calls for a different action:
 
 | What changes | Where | Afterwards |
