@@ -1,0 +1,60 @@
+---
+name: ui-explore
+description: Run a UI exploration of fw's VS Code extensions - an fw-tester agent operates the UI lab's real VS Code like a first-time user towards a mission, an fw-mentor agent who knows the source answers when it gets stuck and records bugs, UX problems and gaps of the docs and the skill. Use when the user asks to explore, test or find bugs in the fw UI with agents, or names a mission in ui-lab/missions/.
+---
+
+# UI exploration: tester and mentor
+
+You coordinate. The tester (agent `fw-tester`) sees only the screen, its project and the installed docs; the mentor
+(agent `fw-mentor`) sees fw's source. They do not talk to each other directly: you carry the messages.
+
+The argument is a mission: a file in `ui-lab/missions/` (by name or number), or a goal in the user's words.
+
+## 0. Ready
+
+1. The agents and this skill are linked into `.claude/` by `ui-lab/lab.sh link` (once per checkout); the MCP server
+   `fw-ui-lab` is registered in `.mcp.json`. If the tools `mcp__fw-ui-lab__*` are missing, tell the user to run
+   `ui-lab/lab.sh link`, run `npm install` in `ui-lab/mcp`, and restart Claude Code, then stop.
+2. `ui-lab/lab.sh status`. If it is down, `ui-lab/lab.sh up` (a fresh profile and a fresh `fw new` project; the first
+   run builds fw and the extensions, several minutes). A mission that needs an existing state says so; otherwise
+   every mission starts fresh: run `ui-lab/lab.sh up --no-build` before it if the lab was used by another mission.
+   `--no-build` skips building fw and the extensions again; leave it out when fw's code changed since the last run.
+3. Make the findings file `ui-lab/findings/<YYYY-MM-DD>-<mission>.md` with this header:
+
+   ```
+   # UI exploration: <mission title>
+   Date: <date>. fw commit: <git rev-parse --short HEAD>. Mission: ui-lab/missions/<file>.
+   Trace: <newest ~/fw-ui-lab/out/trace-*.jsonl once the run started>
+
+   ## Findings
+   ```
+
+## 1. The loop
+
+1. Start the tester (Agent, `subagent_type: fw-tester`) with: the mission's text (goal, start, done-when, limits).
+   Nothing else: no hints from the source, no names of internal things.
+2. When it returns:
+   - `STATUS: done`: go to 2.
+   - `STATUS: stuck`: start the mentor (Agent, `subagent_type: fw-mentor`, or SendMessage to the one already running
+     in this run) with the mission, the tester's whole report, and the findings file's path. When the mentor
+     returns, send its `ANSWER FOR THE TESTER` to the tester with SendMessage (the tester keeps its context); not
+     the mentor's RECORDED part, nothing about the source. Then wait for the tester again.
+   - `STATUS: blocked`: give the report to the mentor to record; stop the mission unless the mentor's answer gives
+     the tester a way around.
+3. A mission has a budget: stop after 6 rounds of questions, or when the tester reports the same question twice.
+
+## 2. The end
+
+1. Give the mentor the tester's last report (its FINDINGS) to record, even when the mission was done without asking.
+2. Read the findings file and the docs/skill changes the mentor made (`git diff --stat fw/docs fw/tools/templates`).
+3. Report to the user: done or not; the findings by kind (bug, ux, docs, skill), one line each with its F-number;
+   what was changed in the docs and the skill; the findings file and the trace file.
+4. Do not fix bugs here and do not commit: the user decides. For a bug the user wants kept fixed, the trace lines
+   and the mentor's "To test it again" are the start of a regression test (`fw/editor/test/e2e` or a tour script).
+
+## Notes
+
+- Watching: the tester's `screenshot`s are the only view; there is no remote desktop. To see the screen yourself,
+  call `mcp__fw-ui-lab__screenshot`.
+- The lab's project is `~/fw-ui-lab/work/demo` on the host; what the tester changed stays there until the next
+  `lab.sh up` (without `--keep`).

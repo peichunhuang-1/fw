@@ -1,0 +1,70 @@
+#!/bin/bash
+# The UI lab: fw's VS Code extensions in a real VS Code, in a container, for an agent to operate like a person
+# (see README.md).
+#   lab.sh up [--keep] [--no-build]   start it (a fresh profile and project unless --keep), wait until VS Code answers
+#   lab.sh down                       stop it
+#   lab.sh status                     is it up, and is CDP answering
+#   lab.sh logs                       the container's output
+#   lab.sh link                       link the agents and the skill into .claude/ (once per checkout)
+set -eo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(dirname "$HERE")"
+NAME="${LAB_NAME:-fw-ui-lab}"
+IMAGE="${LAB_IMAGE:-fw-dev-editor:humble}"
+DIR="${LAB_DIR:-$HOME/fw-ui-lab}"   # outside any git repository: the project fw new makes lives here
+PORT="${LAB_CDP_PORT:-9222}"
+PROJECT="${LAB_PROJECT:-demo}"
+
+cdp_up() { curl -sf "http://127.0.0.1:$PORT/json/version" > /dev/null; }
+
+case "${1:-}" in
+  up)
+    shift
+    fresh=1 build=1
+    for a in "$@"; do
+      case "$a" in --keep) fresh=0 ;; --no-build) build=0 ;; *) echo "unknown option $a" >&2; exit 2 ;; esac
+    done
+    docker image inspect "$IMAGE" > /dev/null 2>&1 || {
+      echo "no image $IMAGE: docker build -t fw-dev:humble fw/docker && docker build -t fw-dev-editor:humble -f fw/docker/Dockerfile.editor fw/docker" >&2
+      exit 1; }
+    docker rm -f "$NAME" > /dev/null 2>&1 || true
+    mkdir -p "$DIR"
+    # Host network: VS Code's CDP listens on 127.0.0.1 only, and the host's MCP server must reach it.
+    # ROS stays on this machine (ROS_LOCALHOST_ONLY) in a domain of its own.
+    docker run -d --name "$NAME" --network host --shm-size=1g \
+      -v "$REPO/fw:/src:ro" -v "$HERE/inside:/lab-inside:ro" -v "$DIR:/lab" -v fw-ui-lab-cache:/cache \
+      -e LAB_UID="$(id -u)" -e LAB_GID="$(id -g)" -e LAB_PROJECT="$PROJECT" -e LAB_CDP_PORT="$PORT" \
+      -e LAB_FRESH="$fresh" -e LAB_REBUILD="$build" -e LAB_PASSWD="${LAB_PASSWD:-1}" \
+      "$IMAGE" bash /lab-inside/start.sh > /dev/null
+    echo "lab: starting $NAME (the first run builds fw and the extensions: several minutes)"
+    for _ in $(seq 1800); do
+      if cdp_up; then echo "lab: up. VS Code on CDP 127.0.0.1:$PORT, project $DIR/work/$PROJECT"; exit 0; fi
+      if [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" != true ]; then
+        echo "lab: the container stopped:" >&2; docker logs --tail 40 "$NAME" >&2; exit 1
+      fi
+      sleep 1
+    done
+    echo "lab: VS Code did not answer in 30 min" >&2; docker logs --tail 40 "$NAME" >&2; exit 1
+    ;;
+  down)
+    docker rm -f "$NAME" > /dev/null 2>&1 && echo "lab: stopped" || echo "lab: was not running"
+    ;;
+  status)
+    if [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ]; then
+      cdp_up && echo "lab: up (CDP 127.0.0.1:$PORT, project $DIR/work/$PROJECT)" || echo "lab: container running, VS Code not answering yet"
+    else echo "lab: down"; fi
+    ;;
+  logs)
+    docker logs "$NAME"
+    ;;
+  link)
+    mkdir -p "$REPO/.claude/agents" "$REPO/.claude/skills"
+    for f in "$HERE"/claude/agents/*.md; do ln -sfn "$f" "$REPO/.claude/agents/$(basename "$f")"; done
+    for d in "$HERE"/claude/skills/*/; do ln -sfn "${d%/}" "$REPO/.claude/skills/$(basename "$d")"; done
+    echo "lab: linked the agents and skills into $REPO/.claude"
+    ;;
+  *)
+    sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac

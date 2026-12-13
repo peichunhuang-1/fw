@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "fw-ui-lab": {
+      "command": "node",
+      "args": ["ui-lab/mcp/server.mjs"],
+      "env": {}
+    }
+  }
+}

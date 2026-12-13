@@ -1,0 +1,71 @@
+# UI lab：讓 agent 像人一樣操作 fw 的介面
+
+`fw/editor/test` 的測試從頁面內部送出事件（`webview/test_probe.ts`），測得到功能，卻測不到「人點下去會發生什麼」：元素被蓋住、焦點不對、找不到按鈕、看不懂訊息。這裡讓 agent 用真的滑鼠和鍵盤操作真的 VS Code，並由兩個 agent 分工：
+
+- **fw-tester**：第一次用 fw 的使用者。只看得到畫面、自己的專案和隨 fw 安裝的文件，看不到 fw 的原始碼。朝任務前進，卡住就提問。
+- **fw-mentor**：看得到原始碼。回答 tester 的問題、從原始碼找出卡住的原因，把 bug 與 UX 問題記進 findings，文件與 skill 的缺漏直接補進 `fw/docs` 與 `fw/tools/templates/claude_skill.md`。
+
+主 session 以 `/ui-explore <任務>` 協調兩者（兩個 agent 不直接對話）。
+
+## 組成
+
+| 部分 | 檔案 | 做什麼 |
+|---|---|---|
+| 實驗室 | `lab.sh`、`inside/` | 在 `fw-dev-editor:humble` 容器裡：以發行版的方式裝 fw（`/opt/fw`，不含測試）、打包並安裝兩個擴充功能（`.vsix`）、`fw new demo`，在 Xvfb 上啟動 VS Code，開 CDP 於 `127.0.0.1:9222` |
+| 操作介面 | `mcp/server.mjs`（MCP server `fw-ui-lab`，登記在根目錄的 `.mcp.json`） | 經 CDP 以真實輸入操作 VS Code，見下 |
+| agent 與 skill | `claude/agents/fw-tester.md`、`fw-mentor.md`、`claude/skills/ui-explore/` | `lab.sh link` 連到 `.claude/`（`.claude/` 不進版控） |
+| 任務 | `missions/*.md` | 目標、起點、完成條件、上限；只寫使用者的目標，不寫怎麼操作 |
+| 結果 | `findings/<日期>-<任務>.md`；`~/fw-ui-lab/out/trace-*.jsonl` | mentor 寫的發現；每個動作的紀錄 |
+
+## MCP 工具
+
+每個動作都是畫面上某一點的真實滑鼠或鍵盤輸入（CDP `Input` 事件，由瀏覽器自己判斷點到什麼），不對元素直接送事件：那一點最上層是什麼，點擊就給誰。
+
+| 工具 | 回傳 |
+|---|---|
+| `look { area?, boxes? }` | 畫面的文字版：VS Code 與其中 webview 的無障礙樹，每個元素有 `[ref=…]`（webview 內是 `f2e12` 這種）。`area`：editor（含 webview）、webview、sidebar、panel、statusbar、quickinput、notifications、menu、dialog，或 `ref:<ref>`。`boxes` 附上螢幕坐標，給沒有 ref 的東西（例如連線）用 |
+| `screenshot { area? }` | 截圖（JPEG）。只在要求時給 |
+| `click`、`hover`、`drag`、`type`、`press`、`scroll`、`wait` | 文字：做了什麼、**實際點到的不是目標時點到了什麼**（包括 VS Code 的選單或清單蓋在 webview 上）、畫面上出現與消失的東西、動作期間的錯誤。加 `shot: true` 順便截圖 |
+| `errors` | VS Code 與 webview 的主控台錯誤、extension host 日誌的 `[error]` 行 |
+| `mark { note }` | 在紀錄裡寫一句：打算做什麼、預期什麼、看到什麼 |
+| `list_files`、`read_file` | 只限 `project/…`（實驗室的專案）與 `docs/…`（`fw docs --path` 的文件） |
+
+每次 `look` 之後 ref 仍有效，直到畫面把它換掉；動作回報裡的「changes」比對時忽略 ref 編號。
+
+## 使用
+
+準備一次（需要 `fw-dev-editor:humble` 映像，見 `fw/docker/Dockerfile.editor`；Node 18 以上）：
+
+```bash
+cd ui-lab/mcp && npm install && cd ..
+./lab.sh link      # agent 與 skill 連到 .claude/；之後重新啟動 Claude Code，讓它載入 .mcp.json 的 fw-ui-lab
+```
+
+每次：
+
+```bash
+./lab.sh up              # 全新的 profile 與專案；第一次要 build fw 與擴充功能（數分鐘），之後只重 build 改過的部分
+./lab.sh up --no-build   # fw 與擴充功能沒改時：跳過 build，約 15 秒
+./lab.sh up --keep       # 保留上次的專案與 VS Code 狀態
+./lab.sh status | logs | down
+```
+
+然後在 Claude Code 裡：`/ui-explore 01`（或 `missions/` 裡的任一個，或直接寫一個目標）。
+
+也可以不經 agent，直接在 Claude Code 裡呼叫 `mcp__fw-ui-lab__*` 工具自己操作。
+
+| 環境變數 | 預設 | 用途 |
+|---|---|---|
+| `LAB_DIR` | `~/fw-ui-lab` | 主機上的實驗室資料夾：`work/<專案>`、`docs/`、`state/`（profile、日誌）、`out/`（動作紀錄）。要在任何 git 儲存庫之外 |
+| `LAB_PROJECT` | `demo` | `fw new` 的專案名稱 |
+| `LAB_CDP_PORT` | `9222` | VS Code 的 CDP 埠（容器用 host 網路） |
+| `LAB_IMAGE` | `fw-dev-editor:humble` | 容器映像 |
+| `LAB_PASSWD` | `1` | `0`：使用者的 uid 不加進容器的 `/etc/passwd`，如同 `docker run -u <uid>`；測查詢使用者名稱會失敗的環境 |
+
+## 已知的限制
+
+- 只有截圖，沒有遠端桌面可以即時看。
+- 容器用 host 網路（CDP 只聽 127.0.0.1）；ROS 限在本機（`ROS_LOCALHOST_ONLY=1`）、domain 77。
+- 原生對話框不在 DOM 裡，看不到也點不到；`settings.json` 已把選單、對話框、檔案對話框都設成 VS Code 自繪的版本。
+- 無障礙樹裡沒有名稱的東西（例如畫布上的連線只有 `group "Edge from …"`、沒有 ref）要用 `boxes` 坐標或截圖去點。這本身也是 tester 可以回報的 ux 問題。
+- 動作紀錄還不能自動轉成回歸測試；目前由 mentor 在 findings 寫出重現步驟。
