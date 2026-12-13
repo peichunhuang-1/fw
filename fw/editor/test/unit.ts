@@ -29,6 +29,7 @@ import { treeRootLive } from "../shared/tree_live";
 import { manifestStamp } from "../src/manifest";
 import { AgentClient } from "../src/agent_client";
 import { agentSocketPath } from "../../shared/agent_socket";
+import { buildProgress } from "../src/fw_process";
 import { readRobotsRoot, ROBOTS_ROOT } from "../src/robots_root";
 import type { BoxInfo } from "../src/agent_client";
 import type { CrashRecord, GraphView, SimPort } from "../shared/protocol";
@@ -3371,4 +3372,17 @@ test("listInstalledTrees offers installed packages' trees by pkg://, the first p
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+// The toolbar's Build shows the build's last step while colcon says nothing (ui-lab finding F2, 2026-12-13)
+test("a build's progress: the last step of make's or ninja's output", () => {
+  assert.equal(buildProgress("-- Configuring done\n-- Generating done\n"), null);
+  assert.deepEqual(buildProgress([
+    "[ 25%] Building CXX object CMakeFiles/demo_fw_blocks.dir/drivers/example_count/example_count.cpp.o",
+    "[ 50%] Building CXX object CMakeFiles/demo_fw_blocks.dir/drivers/example_pulse/example_pulse.cpp.o",
+    "",
+  ].join("\n")), { line: "Compiling example_pulse.cpp", percent: 50 });
+  assert.deepEqual(buildProgress("[100%] Linking CXX shared module libdemo_fw_blocks.so\n-- Installing: /x/package.xml\n"),
+                   { line: "Linking libdemo_fw_blocks.so", percent: 100 });
+  assert.deepEqual(buildProgress("[3/12] Building CXX object CMakeFiles/b.dir/algorithms/a.cpp.o\n"), { line: "Compiling a.cpp", percent: 25 });
 });

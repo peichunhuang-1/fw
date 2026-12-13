@@ -240,6 +240,8 @@ const STATE_TEXT: Record<RunView["state"], string> = { idle: "", starting: "Star
 export function RunButtons({ run }: { run: RunView }) {
   // Run says which target it runs: the one of Real | Sim, here and in the title bar. What comes and goes is at the left.
   const target = useContext(TargetContext);
+  // A graph that names no robot has no hardware: Real runs it on this machine, and says so
+  const robotless = useContext(GraphContext)?.world.none ?? true;
   return (
     <>
       <span id="run-state" className={`run-state run-${run.state}`}>{STATE_TEXT[run.state]}</span>
@@ -260,7 +262,7 @@ export function RunButtons({ run }: { run: RunView }) {
         ? <button id="stop" className="tool run-button" onClick={() => host.postMessage({ type: "stop" })}>Stop</button>
         : <button id="run" className="tool tool-primary run-button" disabled={!run.canRun} data-target={target}
                   title={target === "sim" ? "fw launch --target sim: robot hardware bound to simulated world"
-                    : "fw launch: run on robot hardware"}
+                    : robotless ? "fw launch: run on this machine (the graph names no robot)" : "fw launch: run on robot hardware"}
                   onClick={() => host.postMessage({ type: "run" })}>{`Run · ${target}`}</button>}
     </>
   );
@@ -293,7 +295,7 @@ function TargetSwitch() {
   };
   return (
     <span id="target-switch" className="target-switch" data-target={target}>
-      {one("real", "Real", "On the robot, with its own hardware")}
+      {one("real", "Real", none ? "On this machine: the graph names no robot" : "On the robot, with its own hardware")}
       {one("sim", "Sim", none ? "In the simulated world: add the graph's robot first (the robot node's Add robot…)" : "In the simulated world, the robot's hardware the world's")}
     </span>
   );

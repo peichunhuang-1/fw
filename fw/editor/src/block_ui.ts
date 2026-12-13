@@ -3,7 +3,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { fwRunProblem } from "./fw_process";
+import { fwRunProblem, readBuildProgress } from "./fw_process";
 import type { FwRun } from "./fw_process";
 import { buildNeeds, packageName, typeIdProblem, typeLabel } from "./new_block";
 import type { TypeRow } from "./new_block";
@@ -120,12 +120,23 @@ async function buildPackage(pkg: string, s: BuildSteps): Promise<boolean> {
   }
   const workspace = path.dirname(path.dirname(s.setupScript));  // <workspace>/install/setup.bash
   s.output.appendLine(`$ cd ${workspace} && colcon build --packages-select ${pkg}`);
+  const started = Date.now();
+  const seconds = () => Math.round((Date.now() - started) / 1000);
   const run = await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `Building ${pkg}`, cancellable: true },
-    (_progress, token) => {
+    (progress, token) => {
       const stop = new AbortController();
       token.onCancellationRequested(() => stop.abort());
-      return s.build(workspace, pkg, env, stop.signal);
+      // colcon says nothing until the package is done: what it does meanwhile is in its log. Every second, the time
+      // and the log's last step, so that a build of a minute does not look stuck (the bar fills with make's percent)
+      let filled = 0;
+      const tick = setInterval(() => {
+        const now = readBuildProgress(workspace, pkg, started);
+        const more = now?.percent != null && now.percent > filled ? now.percent - filled : undefined;
+        if (more !== undefined) filled += more;
+        progress.report({ message: `${seconds()} s${now ? ` · ${now.line}` : ""}`, increment: more });
+      }, 1000);
+      return s.build(workspace, pkg, env, stop.signal).finally(() => clearInterval(tick));
     });
   if (run.kind === "ended") s.output.append(run.stdout + run.stderr);
   const why = run.kind === "not_found" ? "colcon is not on the PATH after sourcing the setup script" : fwRunProblem(["build"], run);
@@ -134,6 +145,9 @@ async function buildPackage(pkg: string, s: BuildSteps): Promise<boolean> {
     s.fail(`${pkg} did not build: ${why} (Output: fw build)`);
     return false;
   }
+  // A build that went well says so too, without a message to close
+  s.output.appendLine(`built in ${seconds()} s`);
+  vscode.window.setStatusBarMessage(`$(check) ${pkg} built in ${seconds()} s`, 5000);
   return true;
 }
 
