@@ -1,10 +1,13 @@
 // Where fw_agent listens (§4.11): the same place as agent_socket_path in src/agent.cpp. Shared by the editor and the
 // viewer, which each bundle it: $XDG_RUNTIME_DIR/fw/agent.sock, else /tmp/fw-<uid>/agent.sock.
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 
-export function agentSocketPath(env: NodeJS.ProcessEnv = process.env, uid: number = os.userInfo().uid): string {
+// This process's uid. Not os.userInfo(): that looks the user up in /etc/passwd and throws when the uid has no entry
+// there (a container started with `-u <uid>`), which stopped the viewer from activating at all.
+const myUid = (): number => process.getuid?.() ?? 0;
+
+export function agentSocketPath(env: NodeJS.ProcessEnv = process.env, uid: number = myUid()): string {
   const dir = env.XDG_RUNTIME_DIR ? path.join(env.XDG_RUNTIME_DIR, "fw") : `/tmp/fw-${uid}`;
   return path.join(dir, "agent.sock");
 }
@@ -13,7 +16,7 @@ export function agentSocketPath(env: NodeJS.ProcessEnv = process.env, uid: numbe
 // there (or a link to one) would get our socket and log. Only a real folder of this user is used; one of ours that
 // others may read is made private. `create` makes it when it is missing (the viewer only connects, so it does not).
 // Undefined when it may be used, else why not.
-export function agentDirProblem(socket: string, create: boolean, uid: number = os.userInfo().uid): string | undefined {
+export function agentDirProblem(socket: string, create: boolean, uid: number = myUid()): string | undefined {
   const dir = path.dirname(socket);
   try {
     if (create) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });

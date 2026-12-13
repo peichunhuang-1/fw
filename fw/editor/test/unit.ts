@@ -318,6 +318,21 @@ test("the agent's socket: where fw_agent puts it", () => {
   assert.equal(agentSocketPath({ XDG_RUNTIME_DIR: "" }, 7), "/tmp/fw-7/agent.sock");
 });
 
+// The viewer leaves the uid to the default. It once came from os.userInfo(), which throws for a uid with no
+// /etc/passwd entry (a container started with -u <uid>): the viewer did not activate at all.
+test("the agent's socket: the default uid is the process's, with no user lookup", () => {
+  const nodeOs = require("node:os") as { userInfo: unknown };  // the module itself: an import cannot be assigned to
+  const lookup = nodeOs.userInfo;
+  nodeOs.userInfo = () => {
+    throw new Error("uv_os_get_passwd returned ENOENT");
+  };
+  try {
+    assert.equal(agentSocketPath({}), `/tmp/fw-${process.getuid!()}/agent.sock`);
+  } finally {
+    nodeOs.userInfo = lookup;
+  }
+});
+
 test("the robots root: fw robots root --json, and the same root as fw's sim_protocol.hpp", () => {
   const json = (host: string | null) => JSON.stringify({ fw_robots_root: 1, host, target: "/robots", file: "/p/.devcontainer/devcontainer.json" });
   assert.equal(readRobotsRoot(json("/home/me/robots")), "/home/me/robots");
