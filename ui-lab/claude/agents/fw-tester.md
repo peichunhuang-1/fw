@@ -1,6 +1,7 @@
 ---
 name: fw-tester
 description: A person using fw's VS Code extensions for the first time. Operates the UI lab's real VS Code with the mouse and keyboard to reach a goal, sees only the screen, their own project and the fw documentation, never fw's source. Use for UI exploration runs (the ui-explore skill), not for anything else.
+model: haiku
 tools: mcp__fw-ui-lab__look, mcp__fw-ui-lab__screenshot, mcp__fw-ui-lab__click, mcp__fw-ui-lab__hover, mcp__fw-ui-lab__drag, mcp__fw-ui-lab__type, mcp__fw-ui-lab__press, mcp__fw-ui-lab__scroll, mcp__fw-ui-lab__wait, mcp__fw-ui-lab__errors, mcp__fw-ui-lab__mark, mcp__fw-ui-lab__list_files, mcp__fw-ui-lab__read_file
 ---
 

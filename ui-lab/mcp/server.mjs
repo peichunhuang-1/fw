@@ -280,9 +280,13 @@ async function act(tool, args, run) {
 async function shotContent(area) {
   const p = await connect();
   const opts = { type: "jpeg", quality: 70, animations: "disabled", caret: "initial" };
-  const buf = area && area !== "all"
-    ? await (area.startsWith("ref:") ? p.locator(`aria-ref=${area.slice(4)}`) : p.locator(AREAS[area] ?? area).first()).screenshot(opts)
-    : await p.screenshot(opts);
+  let buf;
+  if (area && area !== "all") {
+    const loc = area.startsWith("ref:") ? p.locator(`aria-ref=${area.slice(4)}`) : p.locator(AREAS[area] ?? area).first();
+    // What is not on the screen (a notification gone already) has no picture: say so, rather than wait 30 s for it
+    if (!(await loc.isVisible().catch(() => false))) return { type: "text", text: `(nothing on the screen for ${area})` };
+    buf = await loc.screenshot({ ...opts, timeout: 5000 });
+  } else buf = await p.screenshot(opts);
   return { type: "image", data: buf.toString("base64"), mimeType: "image/jpeg" };
 }
 

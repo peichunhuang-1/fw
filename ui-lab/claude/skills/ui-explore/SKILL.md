@@ -32,7 +32,9 @@ The argument is a mission: a file in `ui-lab/missions/` (by name or number), or 
 ## 1. The loop
 
 1. Start the tester (Agent, `subagent_type: fw-tester`) with: the mission's text (goal, start, done-when, limits).
-   Nothing else: no hints from the source, no names of internal things.
+   Nothing else: no hints from the source, no names of internal things. The tester runs on a small model on purpose
+   (`model: haiku` in its definition): a user is not expected to be clever, and what a small model cannot work out
+   from the screen and the docs is worth knowing. Pass `model` only when the user asks for another tester.
 2. When it returns:
    - `STATUS: done`: go to 2.
    - `STATUS: stuck`: start the mentor (Agent, `subagent_type: fw-mentor`, or SendMessage to the one already running
