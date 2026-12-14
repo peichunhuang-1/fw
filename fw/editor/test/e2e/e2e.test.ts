@@ -647,6 +647,21 @@ boxes:
     assert.ok(offered[1].includes("imu") && !offered[1].includes("wheels"), `the robot's sensors, not its actuators: ${offered[1]}`);
     await until("the robot node", () => count(second.session, ".world-real #add-robot"), (n) => n === 1);
     assert.equal(await second.session.probe({ action: "text", selector: "#add-robot" }), "Change robot…");
+    // A robot.yaml…: the file dialog starts in the project's robots/ (B1.2 keeps the robot there), else the graph's folder
+    const starts: string[] = [];
+    second.session.pickSoon = async () => "\0file" as never;
+    second.session.pickRobot = async (from: string) => (starts.push(from), undefined);
+    const robotsHere = path.join(root, "robots"), had = fs.existsSync(robotsHere);
+    if (had) fs.renameSync(robotsHere, robotsHere + ".away");
+    try {
+      await second.session.addRobot();
+      fs.mkdirSync(robotsHere);
+      await second.session.addRobot();
+    } finally {
+      fs.rmSync(robotsHere, { recursive: true, force: true });
+      if (had) fs.renameSync(robotsHere + ".away", robotsHere);
+    }
+    assert.deepEqual(starts, [path.join(root, "graphs"), robotsHere]);
   });
 
   // The robot's hardware mapped on the canvas (plan sim-usability A2), not in the text: a field whose name the robot

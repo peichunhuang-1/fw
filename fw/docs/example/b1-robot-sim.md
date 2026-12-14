@@ -108,7 +108,7 @@ world 'mock': proto 1, realtime, ROS humble, epoch 0 (ROS_DOMAIN_ID 0 (not set),
 
 在命令面板執行 `fw: New empty graph`，名稱 `drive`：它寫出 `graphs/drive.graph.yaml`，內含一個空的 box `main`，並以畫布開啟。先按畫布工具列的 **Build** 建置一次（或在終端機執行 `colcon build`）：畫布以專案的 `install/setup.bash` 執行 fw，第一次建置之前 robot 節點列不出機器人的資源（建置結束之前它寫著 `install/setup.bash does not exist`）。畫布上方的 robot 節點寫著 *no robot yet*：
 
-1. 按 **Add robot…**，選 **A robot.yaml…**，選 `robots/diffbot/robot.yaml`。B1.3 的世界開著時，清單還會列出 `r1 (diffbot)`（*in the running world*），世界一回應（幾秒內，清單頂端的忙碌條還在跑）就加在最下面：不要選它，選了它機器人會叫 `r1` 而不是 `diffbot`。圖檔多了 `robots:`，路徑相對於圖檔所在的資料夾：
+1. 按 **Add robot…**，選 **A robot.yaml…**，在檔案對話框裡選 `diffbot/robot.yaml`（對話框從專案的 `robots/` 開始）。節點上的 **robots root: not set** 是給放在自己 repository 裡的機器人用的（[模擬](../concepts/sim.md#機器人與世界)），B1 用不到。B1.3 的世界開著時，清單還會列出 `r1 (diffbot)`（*in the running world*），世界一回應（幾秒內，清單頂端的忙碌條還在跑）就加在最下面：不要選它，選了它機器人會叫 `r1` 而不是 `diffbot`。圖檔多了 `robots:`，路徑相對於圖檔所在的資料夾：
 
    ```yaml
    robots:
@@ -116,7 +116,7 @@ world 'mock': proto 1, realtime, ROS humble, epoch 0 (ROS_DOMAIN_ID 0 (not set),
    ```
 
    `diffbot` 是圖給這台機器人取的名字（`robot://diffbot/...` 用它），`kind` 是 `robot.yaml` 的 `name:`。
-2. 工具列的 **Real | Sim** 切到 **Sim**。robot 節點列出 `diffbot` 的感測器、致動器與 hardware。世界開著時，節點上方顯示 `world mock · realtime` 與 `drives r1`。
+2. 工具列的 **Real | Sim** 切到 **Sim**。robot 節點列出 `diffbot` 的感測器、致動器與 hardware；每台相機還多一列自己的 `camera_info`，所以 `fw sim world` 列出的六個資源在節點上是八列（**Add robot…** 清單裡世界的那一項照資源算：`6 resources`）。世界開著時，節點上方顯示 `world mock · realtime` 與 `drives r1`。
 3. 雙擊 box 的名稱 `main`，改名為 `drive`。把 robot 節點的 `truth/base_link` 那一列拖到框內的空白處：這會建立一個**只存在於世界**的 block（`targets: [sim]`），它的輸出綁到世界的 `truth/base_link`。編輯器先問輸出的名稱，預設為資源的名字 `base_link`：輸入 `pose`，也就是之後章節用的名稱。接著在畫布上請你輸入 block 的名稱：輸入 `truth`。
 4. 點選 `truth`，在詳情面板的 **Startup taps (saved in graph file)** 勾選輸出 `pose` 的 **publish**：每次執行都把它發布到 `/fw/tap/drive/truth/pose`。詳情面板寫著 `Only in the world`：這種 block 沒有程式碼，它的 port 就是它的綁定。
 

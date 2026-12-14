@@ -1496,7 +1496,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
     let live: WorldLive | null = null;
     const asking = this.liveWorld(dir).then((l) => {
       live = l;
-      return (l?.instances ?? []).map((i) => ({ label: `${i.ns} (${i.robot})`, description: `in the running world: ${i.resources.length} resources`, value: `world:${i.ns}` }));
+      // Counted as fw sim world lists them: a camera's camera_info is a row of its own on the node, not a resource more
+      return (l?.instances ?? []).map((i) => ({ label: `${i.ns} (${i.robot})`,
+        description: `in the running world: ${i.resources.filter((r) => r.kind !== "camera_info").length} resources`, value: `world:${i.ns}` }));
     });
     const under = this.robotsUnderRoot();
     const FILE = "\0file", ROOT = "\0root";
@@ -1512,7 +1514,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
     }
     let robot: { kind: string; dir: string | null; instance: string | null; mode: string | null } | null = null;
     if (chosen === FILE) {
-      const picked = await this.pickRobot(dir);
+      // From the project's robots/, where a project keeps its own (B1.2), else the graph's folder
+      const robots = path.join(projectRoot(this.doc.uri.fsPath), "robots");
+      const picked = await this.pickRobot(fs.existsSync(robots) ? robots : dir);
       if (!picked) return false;
       const folder = path.basename(picked) === "robot.yaml" ? path.dirname(picked) : picked;
       const kind = robotYamlName(folder);

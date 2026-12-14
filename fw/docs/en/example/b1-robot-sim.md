@@ -108,7 +108,7 @@ The test world also sends the two cameras' images (flat grey), which slows it do
 
 Run `fw: New empty graph` from the command palette and name it `drive`: it writes `graphs/drive.graph.yaml`, with one empty box `main`, and opens it on the canvas. Press **Build** on the canvas toolbar once (or `colcon build` in a terminal): the canvas runs fw from the project's `install/setup.bash`, and until the first build the robot node cannot list the robot's resources (it says `install/setup.bash does not exist` until the build ends). The robot node at the top of the canvas says *no robot yet*:
 
-1. Press **Add robot…**, choose **A robot.yaml…**, and pick `robots/diffbot/robot.yaml`. With the world of B1.3 up, the list also offers `r1 (diffbot)`, *in the running world*, added at the bottom once the world answers (a few seconds, while the list shows its busy bar): not that one, it names the robot `r1`, not `diffbot`. The graph file gets `robots:`, with the path relative to the graph file's folder:
+1. Press **Add robot…**, choose **A robot.yaml…**, and pick `diffbot/robot.yaml` in the file dialog, which starts in the project's `robots/`. The node's **robots root: not set** is for robots kept in repositories of their own ([Simulation](../concepts/sim.md#the-robot-and-the-world)); B1 does not need it. With the world of B1.3 up, the list also offers `r1 (diffbot)`, *in the running world*, added at the bottom once the world answers (a few seconds, while the list shows its busy bar): not that one, it names the robot `r1`, not `diffbot`. The graph file gets `robots:`, with the path relative to the graph file's folder:
 
    ```yaml
    robots:
@@ -116,7 +116,7 @@ Run `fw: New empty graph` from the command palette and name it `drive`: it write
    ```
 
    `diffbot` is the name the graph gives this robot (`robot://diffbot/...` uses it); `kind` is the `name:` of `robot.yaml`.
-2. Switch **Real | Sim** on the toolbar to **Sim**. The robot node lists `diffbot`'s sensors, actuators and hardware. With the world up, the top of the node shows `world mock · realtime` and `drives r1`.
+2. Switch **Real | Sim** on the toolbar to **Sim**. The robot node lists `diffbot`'s sensors, actuators and hardware; each camera has a second row, its `camera_info`, so the node has eight rows for the six resources `fw sim world` names (and the world's entry of the **Add robot…** list counts: `6 resources`). With the world up, the top of the node shows `world mock · realtime` and `drives r1`.
 3. Double-click the box's name `main` and rename it `drive`. Drag the robot node's `truth/base_link` row to an empty spot in the box: this creates a block that **exists only in the world** (`targets: [sim]`), whose output is bound to the world's `truth/base_link`. The editor first asks for the output's name, offering the resource's `base_link`: type `pose`, the name the later chapters use. Then it asks for the block's name on the canvas: type `truth`.
 4. Select `truth`, and in the details panel's **Startup taps (saved in graph file)** tick **publish** for the output `pose`: every run then publishes it on `/fw/tap/drive/truth/pose`. The details panel says `Only in the world`: such a block has no code, its ports are its bindings.
 
