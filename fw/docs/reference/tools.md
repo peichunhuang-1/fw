@@ -58,6 +58,7 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 
 | 目的 | 操作 |
 |---|---|
+| 建立圖 | 命令面板的 `fw: New empty graph` 詢問名稱，寫出 `graphs/<名稱>.graph.yaml`，內含一個空的 box `main`；雙擊 box 的名稱可改名 |
 | 加入 block | 從左側面板拖到畫布上。拖進框內即屬於該框；拖到框外時從既有的框中選一個，或選 `New box…` |
 | 連線 | 從埠拖到埠。型別不符時當場拒絕。一個輸入埠只接一條連線：第二條會畫上但標為錯誤（fan-in）；把第二個來源接到另一個 block，或用 `fw/Merge` 合併兩者（[基本概念](../concepts/basics.md)） |
 | 刪除、改名 | 選取後按 Delete；雙擊名稱改名，相關的連線一併更新 |

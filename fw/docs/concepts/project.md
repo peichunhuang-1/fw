@@ -20,6 +20,7 @@ demo/
 ├── graphs/*.graph.yaml            圖檔
 ├── graphs/trees/*.tree.yaml       行為樹的樹檔
 ├── systems/*.graph.yaml           組合其他 package 子圖的系統圖（不安裝，見下）
+├── out/runs/                      執行的錄製檔，每個 session 一個資料夾（Run 與 fw launch 寫出；見錄製）
 └── .fw/                           待確認的參數、歷史紀錄與執行輸出（不進版本控制）
 ```
 

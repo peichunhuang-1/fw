@@ -58,6 +58,7 @@ Opening a `*.graph.yaml` inside the container shows the canvas by default; the b
 
 | Goal | Operation |
 |---|---|
+| Creating a graph | `fw: New empty graph` in the command palette asks for the name and writes `graphs/<name>.graph.yaml` with one empty box `main`; double-click the box's name to rename it |
 | Adding a block | Drag it from the left palette onto the canvas. Dropped inside a box, it belongs to that box; dropped outside, you choose one of the boxes or `New box…` |
 | Connecting | Drag from port to port. Type mismatches are refused immediately. An input port takes one connection: a second one into it is drawn but marked as an error (fan-in); connect the second source to another block, or merge the two with `fw/Merge` ([Basics](../concepts/basics.md)) |
 | Deleting, renaming | Select and press Delete; double-click a name to rename it, and related connections are updated as well |

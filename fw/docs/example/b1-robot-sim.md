@@ -63,7 +63,7 @@ hardware:
 | `truth` | 只有世界知道的真值，這裡是車身 `base_link` 的位姿；測試與評估用 |
 | `hardware` | 硬體參數，名稱與單位由機器人的作者決定。B2 起的 block 由 `robot://diffbot/hardware` 取得，不寫在專案的參數檔裡 |
 
-`model` 指向機器人的 URDF，模擬器以它建出機器人；fw 不讀它。從範例複製：
+`model` 指向機器人的 URDF，模擬器以它建出機器人；fw 不讀它。從範例複製。`<fw>` 是你在 [A0.3](a0-start.md#a03-兩個範例專案) clone 的 fw repo（含 submodule）。專案的容器看不到那個資料夾，所以請在你本機的終端機、於專案資料夾執行；容器看得到專案資料夾，檔案馬上就在：
 
 ```bash
 mkdir -p robots/diffbot/urdf
@@ -104,7 +104,7 @@ world 'mock': proto 1, realtime, ROS humble, epoch 0 (ROS_DOMAIN_ID 0 (not set),
 
 ## B1.4 第一張圖
 
-在 `graphs/` 新增 `drive.graph.yaml`，以畫布開啟。畫布上方的 robot 節點寫著 *no robot yet*：
+在命令面板執行 `fw: New empty graph`，名稱 `drive`：它寫出 `graphs/drive.graph.yaml`，內含一個空的 box `main`，並以畫布開啟。先按畫布工具列的 **Build** 建置一次（或在終端機執行 `colcon build`）：畫布以專案的 `install/setup.bash` 執行 fw，第一次建置之前 robot 節點列不出機器人的資源（它寫著 `install/setup.bash does not exist`；建置後按它的 **Refresh**）。畫布上方的 robot 節點寫著 *no robot yet*：
 
 1. 按 **Add robot…**，選 **A robot.yaml…**，選 `robots/diffbot/robot.yaml`。圖檔多了 `robots:`，路徑相對於圖檔所在的資料夾：
 
@@ -114,9 +114,9 @@ world 'mock': proto 1, realtime, ROS humble, epoch 0 (ROS_DOMAIN_ID 0 (not set),
    ```
 
    `diffbot` 是圖給這台機器人取的名字（`robot://diffbot/...` 用它），`kind` 是 `robot.yaml` 的 `name:`。
-2. 工具列的 **Real | Sim** 切到 **Sim**。robot 節點列出 `diffbot` 的感測器、致動器與 hardware；世界開著時，上方顯示 `world 'mock'` 與 `drives r1`。
-3. 按 **New box**，名稱 `drive`。把 robot 節點的 `truth/base_link` 拖到框內的空白處：這會建立一個**只存在於世界**的 block（`targets: [sim]`），命名為 `truth`，它的輸出 `pose` 綁到世界的 `truth/base_link`。
-4. 點選 `truth`，在詳情面板的 **Taps** 一欄勾選輸出 `pose` 的 **publish**：每次執行都把它發布到 `/fw/tap/drive/truth/pose`。
+2. 工具列的 **Real | Sim** 切到 **Sim**。robot 節點列出 `diffbot` 的感測器、致動器與 hardware。在有 block 綁到世界之前（第 3 步），節點上方寫著圖 `has no sim target`；之後，世界開著時，上方顯示 `world mock · realtime` 與 `drives r1`。
+3. 雙擊 box 的名稱 `main`，改名為 `drive`。從 robot 節點 `truth/base_link` 那一列左端的小圓點（拖動那一列本身會移動節點）拖到框內的空白處：這會建立一個**只存在於世界**的 block（`targets: [sim]`），它的輸出綁到世界的 `truth/base_link`。編輯器以資源的名字 `base_link` 命名這個 block 與它的輸出，並立刻請你輸入 block 的名稱：輸入 `truth`。之後的章節把輸出叫做 `pose`：按右上角的 **Open the graph as text**，把 `{ base_link: truth/base_link }` 改成 `{ pose: truth/base_link }`，存檔，再回到畫布。
+4. 點選 `truth`，在詳情面板的 **Taps** 一欄勾選輸出 `pose` 的 **publish**：每次執行都把它發布到 `/fw/tap/drive/truth/pose`。詳情面板也寫著 `No handlers known`：這種 block 沒有程式碼，所以沒有 handler，這是正常的。
 
 圖檔的內容：
 
@@ -139,7 +139,7 @@ taps:
 
 ## B1.5 在世界裡執行
 
-先建置一次（**Build**，或 `colcon build && source install/setup.bash`），再按 **Run · sim**，等同於：
+專案已在 B1.4 建置過（**Build**，或 `colcon build && source install/setup.bash`）；按 **Run · sim**，等同於：
 
 ```bash
 fw launch graphs/drive.graph.yaml --target sim

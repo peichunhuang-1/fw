@@ -20,6 +20,7 @@ demo/
 ├── graphs/*.graph.yaml            graph files
 ├── graphs/trees/*.tree.yaml       behavior-tree files
 ├── systems/*.graph.yaml           system graphs that place other packages' sub-graphs (not installed; see below)
+├── out/runs/                      a run's recordings, one folder per session (written by Run and fw launch; see Recording)
 └── .fw/                           pending parameters, history and run output (not version-controlled)
 ```
 

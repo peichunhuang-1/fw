@@ -188,7 +188,7 @@ friction: 0.05
 encoder_cpr: 4096
 ```
 
-模型本身（`BenchMotors`：慣量、阻尼與摩擦的積分，以及以整數計數讀出角度）與 fw 無關，從範例複製：
+模型本身（`BenchMotors`：慣量、阻尼與摩擦的積分，以及以整數計數讀出角度）與 fw 無關，從範例複製，如 [B1.2](b1-robot-sim.md#b12-描述機器人) 在你本機的終端機執行（`<fw>` 是你 clone 的 fw）：
 
 ```bash
 mkdir -p devices/Motors

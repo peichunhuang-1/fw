@@ -188,7 +188,7 @@ friction: 0.05
 encoder_cpr: 4096
 ```
 
-The model itself (`BenchMotors`: the integration of inertia, damping and friction, and the angle read as whole counts) has nothing to do with fw; copy it from the example:
+The model itself (`BenchMotors`: the integration of inertia, damping and friction, and the angle read as whole counts) has nothing to do with fw; copy it from the example, in a terminal on your machine as in [B1.2](b1-robot-sim.md#b12-describing-the-robot) (`<fw>` is your clone of fw):
 
 ```bash
 mkdir -p devices/Motors
