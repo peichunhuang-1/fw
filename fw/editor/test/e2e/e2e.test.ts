@@ -380,6 +380,7 @@ suite("the simulated world on the canvas", () => {
       return more[0];
     };
     session.pick = async () => "truth/base_link" as never;
+    session.ask = async (_prompt, _hint, _problem, value) => value;  // the output's name: the resource's, as offered
     await clickWhenThere(session, "#new-block");
     await until("the world's block in the file", doc, (t) => /base_link(_\d+)?: \{ sim: \{ base_link: truth\/base_link \}, targets: \[sim\] \}/.test(t));
     assert.deepEqual(kinds, ["from the world (sim only)"]);
@@ -429,15 +430,22 @@ suite("the simulated world on the canvas", () => {
     assert.equal(await count(session, ".world .world-row"), 4, "the robot node as it was");
     assert.equal(await count(session, ".react-flow__edge.edge-sim"), 1);
 
-    // Made again in one move: the sensor dragged out of the robot node to empty canvas, a block bound to it
+    // Made again in one move: the sensor dragged out of the robot node to empty canvas, a block bound to it, its
+    // output named as asked (2026-12-15, mission 03 F3: the tutorial's pose, not the resource's base_link)
+    let asked = "";
+    session.ask = async (prompt) => {
+      asked = prompt;
+      return "pose";
+    };
     await session.probe({ action: "dragBy", from: '[data-resource="truth/base_link"] .react-flow__handle', dx: -300, dy: 200 });
-    await until("the world's block in the file", doc, (t) => /base_link(_\d+)?: \{ sim: \{ base_link: truth\/base_link \}, targets: \[sim\] \}/.test(t));
+    await until("the world's block in the file", doc, (t) => /base_link(_\d+)?: \{ sim: \{ pose: truth\/base_link \}, targets: \[sim\] \}/.test(t));
+    assert.ok(asked.includes("truth/base_link"), asked);
     await until("its line", () => count(session, ".react-flow__edge.edge-sim"), (n) => n === 2);
 
     // An error in the file (a block that names no kind): fw check does not read it, and the robot node stays
     const edit = new vscode.WorkspaceEdit();
     const live = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!;
-    const written = /sim: \{ base_link: truth\/base_link \}, /.exec(live.getText())!;
+    const written = /sim: \{ pose: truth\/base_link \}, /.exec(live.getText())!;
     edit.delete(uri, new vscode.Range(live.positionAt(written.index), live.positionAt(written.index + written[0].length)));
     await vscode.workspace.applyEdit(edit);
     await until("fw check's error", () => vscode.languages.getDiagnostics(uri).filter((d) => d.message.includes("names its kind once")).length,
@@ -631,6 +639,7 @@ boxes:
     // The robot's list shows at once and takes the running world's robots as they come: here, with all of it
     second.session.pickSoon = async (title, now, later) => second.session.pick(title, [...(await later), ...now]);
     second.session.pickKind = async (more: string[] = []) => more[0];
+    second.session.ask = async (_prompt, _hint, _problem, value) => value;  // the output's name: the resource's
     await clickWhenThere(second.session, "#new-block");
     await until("robots: in the file", doc2, (t) => t.includes(`rover: { kind: rover, path: ${path.join(robots, "rover")} }`));
     assert.deepEqual(offered[0], ["root:rover", "\0file", "\0root"]);

@@ -1388,14 +1388,29 @@ export class GraphSession extends CanvasSession<ToWebview> {
       if (typeof env === "string") return send({ failure: env, looking: false });
       // The instance as the graph is now, saved or not (fw sim world reads the saved file)
       const instance = this.lastGraph?.world.instance;
-      const run = await runFw(["sim", "world", this.doc.uri.fsPath, "--json", "--timeout", "3", ...(instance ? ["--instance", instance] : [])],
-                              { cwd: path.dirname(this.doc.uri.fsPath), env, signal: probing.signal, timeoutMs: 20_000 });
+      const look = (graph: string[]) => runFw(["sim", "world", ...graph, "--json", "--timeout", "3", ...(instance ? ["--instance", instance] : [])],
+                                              { cwd: path.dirname(this.doc.uri.fsPath), env, signal: probing.signal, timeoutMs: 20_000 });
+      let run = await look([this.doc.uri.fsPath]);
+      let graphless = false;
       if (probing.signal.aborted) return;
+      // A graph with its robot but no block bound to the world yet has no sim target: fw sim world refuses it, and
+      // the node's question (is the world up, with my robot?) needs no graph: the world as it is, then
+      if (run.kind === "ended" && !run.stdout.trim().startsWith("{") && run.stderr.includes("has no sim target")) {
+        run = await look([]);
+        graphless = true;
+        if (probing.signal.aborted) return;
+      }
       // Exit code 1 is a world the graph cannot run in, said in the JSON
       if (run.kind !== "ended" || run.signal || !run.stdout.trim().startsWith("{"))
         return send({ failure: fwRunProblem(["sim", "world"], run) ?? "fw sim world gave no result", looking: false });
       const live = readWorldProbe(run.stdout);
       if (typeof live === "string") return send({ failure: `${live}: ${lastLine(run.stderr)}`, looking: false });
+      if (graphless && live.found && !live.instance) {
+        // The one the graph would drive, as fw sim world chooses it: the instance it names, else its kind's only one
+        const robot = this.simInfo?.name || this.lastGraph?.world.name || "";
+        const mine = live.instances.filter((i) => i.robot === robot);
+        live.instance = instance ?? (mine.length === 1 ? mine[0].ns : "");
+      }
       const before = JSON.stringify(this.worldNow());
       send({ live, failure: null, looking: false });
       if (JSON.stringify(this.worldNow()) !== before) this.reparse();  // the world node lists what the world built
@@ -1681,7 +1696,11 @@ export class GraphSession extends CanvasSession<ToWebview> {
       box = chosen;
     }
     const last = resource.split("/").pop() ?? resource;
-    const port = /^[A-Za-z_][A-Za-z0-9_]*$/.test(last) ? last : `r_${last.replace(/[^A-Za-z0-9_]/g, "_")}`;
+    const suggested = /^[A-Za-z_][A-Za-z0-9_]*$/.test(last) ? last : `r_${last.replace(/[^A-Za-z0-9_]/g, "_")}`;
+    // Its ports are its bindings: the output's name is the user's (what taps and lines name), the resource's the default
+    const port = (await this.ask(`The name of the block's output bound to ${resource}`, suggested,
+      (v) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.trim()) ? null : "letters, digits and _, not starting with a digit"), suggested))?.trim();
+    if (!port) return;
     const name = freshName(last, declaredNames(this.viewText()));
     this.placeNew(name, at.x, at.y);
     const inBox = box;
@@ -1997,7 +2016,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
     this.building = true;
     this.post({ type: "editResult", error: null });
     try {
-      return await buildProject(this.buildSteps());
+      const built = await buildProject(this.buildSteps());
+      // A first build is what fw sim world needs: the world node says the world now, not the build's lack of it
+      if (built && this.target === "sim") void this.probeWorld(true);
+      return built;
     } finally {
       this.building = false;
     }

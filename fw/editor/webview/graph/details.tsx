@@ -468,7 +468,9 @@ export function Details({ block }: { block: GraphBlock }) {
       <BlockNumbers block={block} />
       <BlockFileTaps block={block} />
       {block.handlers.length === 0 && block.kind === "tree" && <div className="block-type">A behavior tree: double-click to open it</div>}
-      {block.handlers.length === 0 && block.kind !== "tree" && <div className="block-type">{block.kind === "driver" ? "A driver: it has no handlers, it sends from its own thread" : "No handlers known: is it in the manifest?"}</div>}
+      {block.handlers.length === 0 && block.kind !== "tree" && <div className="block-type">{block.kind === "driver" ? "A driver: it has no handlers, it sends from its own thread"
+        : block.kind === "" && Object.keys(block.sim).length > 0 ? "Only in the world: it has no code, its ports are bound to the world (sim:)"
+        : "No handlers known: is it in the manifest?"}</div>}
       {block.handlers.map((h) => (
         <div className="details-handler" key={h.name}>
           <div className="details-name">{h.name} <span className="block-type">{h.kind}</span></div>

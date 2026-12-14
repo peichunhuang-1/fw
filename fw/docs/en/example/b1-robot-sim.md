@@ -104,7 +104,7 @@ The test world also sends the two cameras' images (flat grey), which slows it do
 
 ## B1.4 The first graph
 
-Run `fw: New empty graph` from the command palette and name it `drive`: it writes `graphs/drive.graph.yaml`, with one empty box `main`, and opens it on the canvas. Press **Build** on the canvas toolbar once (or `colcon build` in a terminal): the canvas runs fw from the project's `install/setup.bash`, and until the first build the robot node cannot list the robot's resources (it says `install/setup.bash does not exist`; after the build, press its **Refresh**). The robot node at the top of the canvas says *no robot yet*:
+Run `fw: New empty graph` from the command palette and name it `drive`: it writes `graphs/drive.graph.yaml`, with one empty box `main`, and opens it on the canvas. Press **Build** on the canvas toolbar once (or `colcon build` in a terminal): the canvas runs fw from the project's `install/setup.bash`, and until the first build the robot node cannot list the robot's resources (it says `install/setup.bash does not exist` until the build ends). The robot node at the top of the canvas says *no robot yet*:
 
 1. Press **Add robot…**, choose **A robot.yaml…**, and pick `robots/diffbot/robot.yaml`. The graph file gets `robots:`, with the path relative to the graph file's folder:
 
@@ -114,9 +114,9 @@ Run `fw: New empty graph` from the command palette and name it `drive`: it write
    ```
 
    `diffbot` is the name the graph gives this robot (`robot://diffbot/...` uses it); `kind` is the `name:` of `robot.yaml`.
-2. Switch **Real | Sim** on the toolbar to **Sim**. The robot node lists `diffbot`'s sensors, actuators and hardware. Until a block is bound to the world (step 3), the top of the node says the graph `has no sim target`; after that, with the world up, it shows `world mock · realtime` and `drives r1`.
-3. Double-click the box's name `main` and rename it `drive`. Drag from the small dot at the left end of the robot node's `truth/base_link` row (dragging the row itself moves the node) to an empty spot in the box: this creates a block that **exists only in the world** (`targets: [sim]`), whose output is bound to the world's `truth/base_link`. The editor names the block and its output after the resource, `base_link`, and asks for the block's name at once: type `truth`. The later chapters call the output `pose`: press **Open the graph as text** (top right), change `{ base_link: truth/base_link }` to `{ pose: truth/base_link }`, save, and go back to the canvas.
-4. Select `truth`, and in the **Taps** column of the details panel tick **publish** for the output `pose`: every run then publishes it on `/fw/tap/drive/truth/pose`. The details panel also says `No handlers known`: such a block has no code, so it has no handlers; that is expected.
+2. Switch **Real | Sim** on the toolbar to **Sim**. The robot node lists `diffbot`'s sensors, actuators and hardware. With the world up, the top of the node shows `world mock · realtime` and `drives r1`.
+3. Double-click the box's name `main` and rename it `drive`. Drag the robot node's `truth/base_link` row to an empty spot in the box: this creates a block that **exists only in the world** (`targets: [sim]`), whose output is bound to the world's `truth/base_link`. The editor first asks for the output's name, offering the resource's `base_link`: type `pose`, the name the later chapters use. Then it asks for the block's name on the canvas: type `truth`.
+4. Select `truth`, and in the **Taps** column of the details panel tick **publish** for the output `pose`: every run then publishes it on `/fw/tap/drive/truth/pose`. The details panel says `Only in the world`: such a block has no code, its ports are its bindings.
 
 The graph file:
 

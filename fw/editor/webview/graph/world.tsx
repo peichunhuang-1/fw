@@ -147,7 +147,7 @@ function WorldSim({ id, world }: { id: string; world: GraphWorld }) {
             : <>
                 <span title={live.where}>world {live.name || "?"} · {live.mode} · {live.clocks === 0 ? "/clock paused" : `${Math.round(live.rate)}/s · ${live.rtf.toFixed(2)}×`}</span>
                 {live.problem ? <div className="tool-error" id="world-problem">{live.problem}</div>
-                  : <div id="world-drives">drives {live.instance}</div>}
+                  : live.instance && <div id="world-drives">drives {live.instance}</div>}
               </>}
           <button id="probe-world" className="tool world-robot" disabled={looking} title="Refresh running world status (fw sim world)"
                   onClick={() => host.postMessage({ type: "probeWorld" })}>
@@ -175,8 +175,8 @@ function WorldSim({ id, world }: { id: string; world: GraphWorld }) {
              onMouseEnter={() => setOverPort(null)}>
           <span className="port port-in">
             {r.actuator
-              ? <Handle type="source" position={Position.Left} id={r.name} />
-              : <Handle type="target" position={Position.Left} id={r.name} />}
+              ? <Handle type="source" position={Position.Left} id={r.name} className="world-grip" />
+              : <Handle type="target" position={Position.Left} id={r.name} className="world-grip" />}
             {r.actuator ? "← " : ""}{r.name}
             {topic(r.name) && <span className={`world-topic ${topic(r.name)!.peers > 0 ? "world-up" : "world-down"}`}
               title={`${topic(r.name)!.topic}: ${topic(r.name)!.peers > 0 ? (r.actuator ? "world subscribed" : "world publishing") : (r.actuator ? "no subscriber in world" : "not published by world")}`}>

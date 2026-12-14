@@ -1500,7 +1500,37 @@ html, body, #root {
   background: var(--kind);
 }
 
-.world-row { justify-content: space-between; }
+.world-row { justify-content: space-between; position: relative; }
+/* The whole row starts a binding (and takes one): its handle covers it, drawing the dot at its left end */
+.world-row .port-in { position: static; }
+.world-row .react-flow__handle.world-grip {
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  transform: none;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  cursor: crosshair;
+}
+.world-row .world-grip::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: -4px;
+  width: 7px;
+  height: 7px;
+  transform: translateY(-50%);
+  border-radius: 50%;
+  border: 1px solid var(--xy-handle-border-color);
+  background: var(--xy-handle-background-color);
+  box-sizing: border-box;
+}
+.world-row:hover { background: var(--ui-surface-hover); }
+.world-row .react-flow__handle.world-grip.connectingto:not(.valid) { background: transparent; }
+.world-row .world-grip.connectingto:not(.valid)::after { background: var(--ui-error); }
+.world-row .world-topic { position: relative; z-index: 1; }
 .world-row .port-in { padding-left: var(--sp-3); }
 .world-actuator .port-in { color: color-mix(in srgb, var(--vscode-terminal-ansiCyan, #1b9aaa) 88%, var(--ui-fg)); }
 .world-kind { color: var(--ui-fg-muted); font-size: var(--text-xs); padding-right: var(--sp-2); }
