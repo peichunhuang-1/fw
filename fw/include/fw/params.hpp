@@ -385,7 +385,7 @@ void add_field(ParamsDef<T>& d, const std::string& group, const FieldSpec<Acc, O
     using F = std::remove_reference_t<decltype(f.acc(std::declval<T&>()))>;
     static_assert(param_type<F>::value,
                   "fw: a FW_PARAMS field is a number, bool, std::string, std::array, std::vector or another FW_PARAMS "
-                  "structure (§4.8)");
+                  "structure");
     FieldOps<T> op;
     op.info.key = f.member;
     op.info.group = group;
@@ -558,7 +558,7 @@ std::string struct_text(const S& v) {
 // The schema of a FW_PARAMS structure (manifest, load-time decoding)
 template <class T>
 const ParamsSchema& params_schema() {
-    static_assert(ParamsTraits<T>::declared, "fw: declare the structure with FW_PARAMS(T, ...) (§4.8)");
+    static_assert(ParamsTraits<T>::declared, "fw: declare the structure with FW_PARAMS(T, ...)");
     return ParamsTraits<T>::def().schema;
 }
 

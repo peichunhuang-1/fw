@@ -984,7 +984,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
     protected:
         void call_any(std::string_view port, TypeId type, std::shared_ptr<void> payload) override {
             if (in_parallel)
-                throw std::logic_error("fw: ctx.call inside fw::parallel_for; make the call from the handler itself (§4.3)");
+                throw std::logic_error("fw: ctx.call inside fw::parallel_for; make the call from the handler itself");
             const auto& cs = b_.desc->calls;
             std::size_t k = 0;
             while (k < cs.size() && cs[k].name != port) ++k;
@@ -993,7 +993,7 @@ struct Container::Core : detail::CallSink, std::enable_shared_from_this<Containe
             const auto& allowed = b_.h[h_].d->calls;
             if (std::find(allowed.begin(), allowed.end(), k) == allowed.end())
                 throw std::logic_error("fw: handler '" + b_.h[h_].d->name + "' calls '" + std::string(port) +
-                                       "' without listing it in its USES (§4.1)");
+                                       "' without listing it in its USES");
             if (type != cs[k].request)
                 throw std::invalid_argument("fw: call '" + std::string(port) + "' takes " + std::string(cs[k].request) +
                                             ", got " + std::string(type));

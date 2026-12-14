@@ -1057,7 +1057,7 @@ struct Reading {
                 if (!params(function ? "" : v.name, function ? v.name : "operator()", first->name, ps)) return false;
                 if (ps.size() != v.inputs.size() + v.resources.size() + v.outputs.size())
                     return no((function ? v.name : "operator()") + " has " + std::to_string(ps.size()) + " parameters for " +
-                              std::to_string(v.inputs.size() + v.resources.size() + v.outputs.size()) + " ports (§4.4)");
+                              std::to_string(v.inputs.size() + v.resources.size() + v.outputs.size()) + " ports");
                 for (std::size_t i = 0; i < v.inputs.size(); ++i)
                     if (v.inputs[i].role == "latest") v.inputs[i].optional = optional_param(ps[i]);
             }
@@ -1082,7 +1082,7 @@ struct Reading {
                                                            : h.emits.size();
             if (ps.size() != lead + bound + sent)
                 return no(h.method + " has " + std::to_string(ps.size()) + " parameters for " + std::to_string(lead + bound + sent) +
-                          " (§4.1: its trigger, then USES, then EMITS)");
+                          " (its trigger, then USES, then EMITS)");
             for (std::size_t k = 0, at = lead; k < h.uses.size(); ++k) {
                 if (calls(h.uses[k].port)) continue;
                 if (latest(h.uses[k].port)) h.uses[k].optional = optional_param(ps[at]);
@@ -1266,7 +1266,7 @@ struct Reading {
                 for (std::size_t k = 1; k < t->args.size(); ++k) listed.push_back(trim(t->args[k].text));
                 if (listed != names)
                     return no(t->macro + " lists " + joined(listed, ", ") + ", and struct " + v.name + "'s members are " + joined(names, ", ") +
-                              ": it lists every member, in order (§4.4)");
+                              ": it lists every member, in order");
                 if (t->macro == "FW_COW_TYPE") v.cow = true;
                 else v.tile = "checked";
             }

@@ -161,7 +161,7 @@ bool Container::Core::run_lifecycle(HandlerKind kind) {
             emit(Severity::warning, "block '" + b.name + "' created " + std::to_string(b.configure_created) +
                                         " thread(s) in its constructor / ON_CONFIGURE / ON_ACTIVATE but declares THREADS(" +
                                         std::to_string(b.threads) + "), which allows " + std::to_string(extra) +
-                                        "; declare them with OPTIONS(THREADS(n)) or the graph's threads (§4.3)");
+                                        "; declare them with OPTIONS(THREADS(n)) or the graph's threads");
         }
     }
     return ok;

@@ -51,9 +51,9 @@ The framework binds ports to the function's parameters **by position**, regardle
 A mismatch in order, count or type is a compile error. The compiler's messages are usually long; the actual cause is on the line beginning with `fw:`, for example:
 
 ```text
-fw: this parameter is bound to an input port but is an output form (non-const reference); check the parameter order (§4.1)
+fw: this parameter is bound to an input port but is an output form (non-const reference); check the parameter order
 fw: parameter type differs from the type of the input port it is bound to
-fw: the handler's parameter count does not match its ports (§4.1 parameter order)
+fw: the handler's parameter count does not match its ports (the order is inputs, resources, outputs)
 ```
 
 An input parameter can take the following forms; the port's type is `T` in every case:

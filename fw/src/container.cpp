@@ -1155,7 +1155,7 @@ std::string Container::set_trace_tap(const std::string& block, bool record, bool
         return "trace tap on '" + block + "': recording needs tap_record: true, and box '" + c.box_name + "' does not set it";
     for (auto& bp : c.blocks) {
         if (bp->name != block) continue;
-        if (!bp->bt) return "trace tap on '" + block + "': it is not a behavior block (§4.13)";
+        if (!bp->bt) return "trace tap on '" + block + "': it is not a behavior block";
         bool was;
         {
             std::lock_guard<std::mutex> tl(c.tap_mu);
@@ -1186,7 +1186,7 @@ std::string Container::set_key_tap(const std::string& key, bool record, bool pub
         TapRt* t = c.key_tap_of(*bp, *slot);
         if (!t)
             return "tap on key '" + key + "': its type " + std::string(bp->bt->plan->slots[*slot].type) +
-                   " is an in-process type without a view; it cannot be tapped (§4.10)";
+                   " is an in-process type without a view; it cannot be tapped";
         const bool was = Core::tap_on(t);
         t->record = record;
         t->publish = publish;
@@ -1226,7 +1226,7 @@ std::string Container::set_stream(StreamKind kind, const std::string& name, bool
         case StreamKind::trace:
             for (auto& bp : c.blocks) {
                 if (bp->name != name) continue;
-                if (!bp->bt) return "stream of the trace of '" + name + "': it is not a behavior block (§4.13)";
+                if (!bp->bt) return "stream of the trace of '" + name + "': it is not a behavior block";
                 bool was;
                 {
                     std::lock_guard<std::mutex> tl(c.tap_mu);
@@ -1253,7 +1253,7 @@ std::string Container::set_stream(StreamKind kind, const std::string& name, bool
                     TapRt* t = c.key_tap_of(*bp, *slot);
                     if (!t)
                         return "stream of key '" + name + "': its type " + std::string(bp->bt->plan->slots[*slot].type) +
-                               " is an in-process type without a view; it cannot be tapped (§4.10)";
+                               " is an in-process type without a view; it cannot be tapped";
                     was = t->stream;
                     t->stream = on;
                 }

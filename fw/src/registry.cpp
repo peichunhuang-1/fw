@@ -226,7 +226,7 @@ std::string check_plugin_prefix(const std::string& prefix) {
     bool ok = !prefix.empty() && prefix[0] >= 'a' && prefix[0] <= 'z';
     for (char c : prefix) ok = ok && ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_');
     if (!ok) return "PREFIX(\"" + prefix + "\") is not a folder name (lowercase letters, digits and _, starting with a letter)";
-    if (prefix == "bags") return "bags:// is built in (mcap files, §4.7)";
+    if (prefix == "bags") return "bags:// is built in (mcap files)";
     return {};
 }
 }  // namespace detail

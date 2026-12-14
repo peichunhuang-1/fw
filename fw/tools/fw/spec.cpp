@@ -117,7 +117,7 @@ bool field_shape(const std::string& type, FieldShape& out, std::string& why) {
         const auto close = type.find(']', i);
         const std::string n = close == std::string::npos ? "" : type.substr(i + 1, close - i - 1);
         if (type[i] != '[' || close == std::string::npos || (!n.empty() && (n.size() > 9 || n[0] == '0' || !digits_only(n)))) {
-            why = fmt("'%s' is not a FieldType: its sizes are [] or [N], N a whole number above 0 (spec §0.4)", type.c_str());
+            why = fmt("'%s' is not a FieldType: its sizes are [] or [N], N a whole number above 0", type.c_str());
             return false;
         }
         out.dims.push_back(n);
@@ -135,7 +135,7 @@ bool field_shape(const std::string& type, FieldShape& out, std::string& why) {
         }
     };
     if (out.base.find('/') != std::string::npos ? parts("/") : out.base.find("::") != std::string::npos && parts("::")) return true;
-    why = fmt("'%s' is not a FieldType: bool, string, int8..int64, uint8..uint64, float32, float64 or a type ID, then [] or [N] (spec §0.4)",
+    why = fmt("'%s' is not a FieldType: bool, string, int8..int64, uint8..uint64, float32, float64 or a type ID, then [] or [N]",
               type.c_str());
     return false;
 }
@@ -962,7 +962,7 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
                 if (!shaped) return rd.fail(at + "/type", fmt("a %s field is read from YAML by its type: give its FieldType (id)", params ? "FW_PARAMS" : "FW_HARDWARE"));
                 // Another FW_PARAMS struct (1.6b): its ID is its C++ name, so it has no '/'
                 if (params && !shape.scalar() && shape.base.find('/') != std::string::npos)
-                    return rd.fail(type_at, fmt("a FW_PARAMS field is a number, bool, string, a list of them or another FW_PARAMS struct (§4.8): %s is none",
+                    return rd.fail(type_at, fmt("a FW_PARAMS field is a number, bool, string, a list of them or another FW_PARAMS struct: %s is none",
                                                 shape.base.c_str()));
                 if (hardware && (!shape.scalar() || shape.dims.size() > 1 || (shape.dims.size() == 1 && !shape.number())))
                     return rd.fail(type_at, "a FW_HARDWARE field is a number, bool, string or a list of numbers");
@@ -1061,7 +1061,7 @@ bool read_struct(Reader& rd, const YAML::Node& doc, StructRequest& r) {
                 return true;
             }))
             return false;
-        if (r.values.empty() || r.values.size() > 24) return rd.fail("/values", "FW_ENUM takes 1 to 24 names (§4.13)");
+        if (r.values.empty() || r.values.size() > 24) return rd.fail("/values", "FW_ENUM takes 1 to 24 names");
     }
     if (doc["wire"]) {
         if (!rd.type(doc["wire"], "/wire", r.to, nullptr, "a wire .msg")) return false;

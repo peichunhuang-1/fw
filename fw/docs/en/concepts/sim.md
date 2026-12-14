@@ -127,7 +127,7 @@ Under the real target, `sim:` is not used.
 A bound port carries the world's messages, so its type's `.msg` form must be the resource's message type. A `JointState` port binds a `joint_state` sensor as it is. A native type binds through its `.msg` form: register it with that message and a `TypeAdapter` ([TypeAdapter](types.md#typeadapter)). `fw scaffold <type> --kind adapter --to <msg>` writes the adapter. A type without a `.msg` form cannot be bound. `fw check` names what is missing:
 
 ```text
-error: sim target: 'wheels.cmd' has the type 'drive/MotorCommand' (.msg form drive_msgs/msg/MotorCommand) and the world's 'wheels' is sensor_msgs/msg/JointState; to bind it, register drive::MotorCommand with that message (FW_REGISTER_TYPE(drive::MotorCommand, "drive/MotorCommand", sensor_msgs::msg::JointState) and a rclcpp::TypeAdapter, §4.5)
+error: sim target: 'wheels.cmd' has the type 'drive/MotorCommand' (.msg form drive_msgs/msg/MotorCommand) and the world's 'wheels' is sensor_msgs/msg/JointState; to bind it, register drive::MotorCommand with that message (FW_REGISTER_TYPE(drive::MotorCommand, "drive/MotorCommand", sensor_msgs::msg::JointState) and a rclcpp::TypeAdapter)
 ```
 
 A type has one `.msg` form, which the real device and the world share. Choose it to be the world's message when the device is to be simulated.

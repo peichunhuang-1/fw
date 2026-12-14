@@ -127,7 +127,7 @@ boxes:
 綁定的埠傳的是世界的訊息，所以埠型別的 `.msg` 形式必須是該資源的 msg 型別。`JointState` 的埠可以直接綁 `joint_state` 感測器。原生型別則透過它的 `.msg` 形式綁定：用那個 msg 註冊它，並寫一個 `TypeAdapter`（[TypeAdapter](types.md#typeadapter)）。這個 adapter 可以用 `fw scaffold <type> --kind adapter --to <msg>` 產生。沒有 `.msg` 形式的型別不能綁定。`fw check` 會說明缺了什麼：
 
 ```text
-error: sim target: 'wheels.cmd' has the type 'drive/MotorCommand' (.msg form drive_msgs/msg/MotorCommand) and the world's 'wheels' is sensor_msgs/msg/JointState; to bind it, register drive::MotorCommand with that message (FW_REGISTER_TYPE(drive::MotorCommand, "drive/MotorCommand", sensor_msgs::msg::JointState) and a rclcpp::TypeAdapter, §4.5)
+error: sim target: 'wheels.cmd' has the type 'drive/MotorCommand' (.msg form drive_msgs/msg/MotorCommand) and the world's 'wheels' is sensor_msgs/msg/JointState; to bind it, register drive::MotorCommand with that message (FW_REGISTER_TYPE(drive::MotorCommand, "drive/MotorCommand", sensor_msgs::msg::JointState) and a rclcpp::TypeAdapter)
 ```
 
 一個型別只有一個 `.msg` 形式，實機 device 與世界共用它。要模擬的 device，它的型別就選世界的 msg 當 `.msg` 形式。

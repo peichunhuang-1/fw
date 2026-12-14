@@ -59,7 +59,7 @@ std::string adapter_hint(const std::string& cpp, const std::string& type, const 
                for (std::size_t p; (p = m.find('/')) != std::string::npos;) m.replace(p, 1, "::");
                return m;
            }() +
-           ") and a rclcpp::TypeAdapter, §4.5" +
+           ") and a rclcpp::TypeAdapter" +
            (scaffold ? "; fw scaffold " + type + " --kind adapter --to " + world + " writes it)" : std::string(")"));
 }
 

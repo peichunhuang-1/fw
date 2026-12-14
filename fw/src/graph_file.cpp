@@ -56,7 +56,7 @@ public:
         gf.spec.file_sha256 = gf.sha256;
         if (gf.project_root.empty()) {
             errors_.push_back(path_ + ": no package.xml in this folder or above; a graph file lives in a "
-                                     "project's graphs/ folder (§5 project structure)");
+                                     "project's graphs/ folder");
             diagnostics_.push_back({Severity::error, errors_.back(), {}});
         }
 
@@ -90,7 +90,7 @@ public:
             } else if (k == "taps") {
                 taps(v, gf.spec);
             } else if (k == "resources") {
-                error(v, "resources are declared in their box (boxes: <box>: resources:, §4.4)");
+                error(v, "resources are declared in their box (boxes: <box>: resources:)");
             } else if (k == "groups") {
                 groups(v, gf.spec);
             } else if (k == "sim") {
@@ -254,8 +254,8 @@ private:
                 else if (k == "detection_min_samples") { if (auto i = integer(x, kw, 1)) box.detection_min_samples = static_cast<std::size_t>(*i); }
                 else if (k == "tap_record") {  // true / false (§6 M9 R2); the M4 out:// form is gone
                     if (auto s = scalar(x, kw); s && s->rfind("out://", 0) == 0)
-                        error(x, kw + " is true or false: recordings go to out://runs/<session>/<box>-<run>.mcap "
-                                      "(§6 M9 R2); write tap_record: true instead of '" + *s + "'");
+                        error(x, kw + " is true or false: recordings go to out://runs/<session>/<box>-<run>.mcap"
+                                      "; write tap_record: true instead of '" + *s + "'");
                     else if (auto b = boolean(x, kw)) box.tap_record = *b;
                 }
                 else if (k == "tap_queue") { if (auto i = integer(x, kw, 1)) box.tap_queue = static_cast<std::size_t>(*i); }
@@ -1446,7 +1446,7 @@ private:
                 }
             }
             if (!spec.plugin.empty()) {
-                if (has_type) error(r, rw + ": a file resource (plugin:) has no type: it is a fw::File (§4.4)");
+                if (has_type) error(r, rw + ": a file resource (plugin:) has no type: it is a fw::File");
                 spec.type = "fw/File";
                 has_type = true;
             }
@@ -1560,7 +1560,7 @@ private:
                     g.edges.back().queue = queue;
                 if (link && (from.find("://") != std::string::npos || t.find("://") != std::string::npos))
                     error(e, "edge '" + from + " -> " + t + "': link applies to connections between boxes, not to a "
-                             "URI (§4.3)");
+                             "URI");
                 else
                     g.edges.back().link = link;
             }

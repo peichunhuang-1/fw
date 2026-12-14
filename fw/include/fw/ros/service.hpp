@@ -109,7 +109,7 @@ struct ServiceOpsFor {
 
 template <class Srv, auto OnError>
 BlockDescriptor build_service_in(const char* name) {
-    static_assert(::fw::detail::has_srv_types<Srv>::value, "fw: a service type needs nested Request and Response types (§4.3)");
+    static_assert(::fw::detail::has_srv_types<Srv>::value, "fw: a service type needs nested Request and Response types");
     if constexpr (!std::is_same_v<decltype(OnError), std::nullptr_t>)
         static_assert(std::is_invocable_v<decltype(OnError), CallStatus, const std::string&, typename Srv::Response&>,
                       "fw: on_error is void(fw::CallStatus, const std::string& error, Srv::Response& response)");
@@ -128,7 +128,7 @@ BlockDescriptor build_service_in(const char* name) {
 
 template <class Srv>
 BlockDescriptor build_service_out(const char* name) {
-    static_assert(::fw::detail::has_srv_types<Srv>::value, "fw: a service type needs nested Request and Response types (§4.3)");
+    static_assert(::fw::detail::has_srv_types<Srv>::value, "fw: a service type needs nested Request and Response types");
     BlockDescriptor d;
     d.name = name;
     d.kind = BlockKind::ros_service_out;

@@ -583,7 +583,7 @@ std::vector<std::optional<ResolvedType>> resolve_type_vars(const GraphSpec& g, c
             if (report)
                 report->error(at_block(g.blocks[f.block].name), "block '" + g.blocks[f.block].name + "': its type T would be both " + std::string(t->type) +
                                          " ('" + first[r]->from + " -> " + first[r]->to + "') and " + std::string(f.type.type) +
-                                         " ('" + f.edge->from + " -> " + f.edge->to + "') (§4.6)");
+                                         " ('" + f.edge->from + " -> " + f.edge->to + "')");
         } else {  // an input port does not know the view; a block built without ROS 2 does not know the codec
             if (!t->codec) t->codec = f.type.codec;
             if (t->view.empty()) t->view = f.type.view;
@@ -596,7 +596,7 @@ std::vector<std::optional<ResolvedType>> resolve_type_vars(const GraphSpec& g, c
         result[b] = of_root[root(b)];
         if (!result[b] && report)
             report->error(at_block(g.blocks[b].name), "block '" + g.blocks[b].name + "' (" + desc[b]->name + "): its type T cannot be resolved; "
-                                     "connect it to a port of a concrete type (§4.6)");
+                                     "connect it to a port of a concrete type");
     }
     return result;
 }
@@ -617,7 +617,7 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
         if (d && d->bt_kind != BtKind::none)  // §4.13: tree leaves and graph blocks do not mix
             report.error(at_block(blk.name), "block '" + blk.name + "': '" + blk.type +
                                                  "' is a BT algorithm; it goes in a tree file (graphs/trees/*.tree.yaml), "
-                                                 "not in the graph (§4.13)");
+                                                 "not in the graph");
         if (d && !blk.kind.empty() && d->kind != BlockKind::behavior) {  // the graph file's kind key (appendix B)
             const char* actual = d->kind == BlockKind::algorithm  ? "algorithm"
                                  : d->kind == BlockKind::driver  ? "driver"
@@ -674,16 +674,16 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
                 const auto in = find_input(*own, port);
                 if (!in || !own->inputs[*in].graph_init) {
                     report.error(at_block(g.blocks[b].name), "block '" + g.blocks[b].name + "': init: applies to the 'when' port of fw/Gate and "
-                                            "fw/Switch, not to '" + port + "' (a block's own initial value is INIT in its code, §4.6)");
+                                            "fw/Switch, not to '" + port + "' (a block's own initial value is INIT in its code)");
                     continue;
                 }
                 own->inputs[*in].init = AnyMsg{type_id<bool>(), Time{0}, nullptr, std::make_shared<bool>(value)};
             }
             if (!g.blocks[b].op.empty() && !own->graph_op)
-                report.error(at_block(g.blocks[b].name), "block '" + g.blocks[b].name + "': op: applies to fw/Compare, not to " + own->name + " (§4.6)");
+                report.error(at_block(g.blocks[b].name), "block '" + g.blocks[b].name + "': op: applies to fw/Compare, not to " + own->name);
             if (own->specialize && (types[b] || !own->has_generic_ports()))
                 if (const auto why = own->specialize(*own, g.blocks[b].op); !why.empty())
-                    report.error(at_block(g.blocks[b].name), "block '" + g.blocks[b].name + "' (" + own->name + "): " + why + " (§4.6)");
+                    report.error(at_block(g.blocks[b].name), "block '" + g.blocks[b].name + "' (" + own->name + "): " + why);
             adjusted[b] = own.get();
             m.desc[b] = own.get();
             m.owned.push_back(std::move(own));
@@ -739,7 +739,7 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
             const auto& c = fd->calls[*call];
             const auto& sv = td->serves[*serve];
             if (fi->second == ti->second) {
-                report.error(at_edge(e.from, e.to), what + "a block cannot call itself (§4.3)");
+                report.error(at_edge(e.from, e.to), what + "a block cannot call itself");
                 continue;
             }
             if (c.request != sv.request || c.response != sv.response) {
@@ -748,14 +748,14 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
                 continue;
             }
             if (m.call_target[fi->second][*call]) {
-                report.error(at_edge(e.from, e.to), what + "CALLS port '" + e.from + "' already has a provider; a CALLS port connects to one provider (§4.3)");
+                report.error(at_edge(e.from, e.to), what + "CALLS port '" + e.from + "' already has a provider; a CALLS port connects to one provider");
                 continue;
             }
             m.call_target[fi->second][*call] = PortRef{ti->second, *serve};
             m.serve_depth[ti->second][*serve] += c.max_inflight;
             if (e.link)
                 report.error(at_edge(e.from, e.to), what + "link applies to connections between boxes; a call connection "
-                                                           "stays within one box (§4.3)");
+                                                           "stays within one box");
             continue;
         }
         if (find_serve(*td, tp)) {
@@ -783,14 +783,14 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
         }
         if (++fan_in[ti->second][*in] == 2) {
             report.error(at_edge(e.from, e.to).code("fan_in"), "input '" + e.to + "' has more than one upstream connection; fan-in is not supported, "
-                                    "add another input port or merge with fw/Merge (§4.3)");
+                                    "add another input port or merge with fw/Merge");
         }
         m.edges.push_back({{fi->second, *out}, {ti->second, *in}});
         m.edge_qos.push_back(e.qos);
         m.edge_link.push_back(e.link);
         if (e.link && m.box[fi->second] == m.box[ti->second])
             report.error(at_edge(e.from, e.to), what + "link applies to connections between boxes; this one is inside box '" +
-                                                    m.box[fi->second] + "' (§4.3)");
+                                                    m.box[fi->second] + "'");
         if (e.qos && m.box[fi->second] == m.box[ti->second])
             report.warning(at_edge(e.from, e.to), what + "a QoS override applies to cross-box connections only; this one is inside box '" +
                                       m.box[fi->second] + "'");
@@ -863,7 +863,7 @@ Model resolve(const GraphSpec& g, LoadReport& report) {
                     add_edge_into(where, m, {b, i});
                     report.warning(where.code("stream_depth"), "input '" + blk.name + "." + in.name + "' has queue depth " +
                                               std::to_string(explicit_q->depth) + " but its upstream declares STREAM(" +
-                                              std::to_string(*stream) + "); data that must not be dropped may be dropped (§4.3)");
+                                              std::to_string(*stream) + "); data that must not be dropped may be dropped");
                 }
             } else if (stream) {
                 m.queue[b][i] = {*stream, QueuePolicy::drop_oldest};
@@ -887,7 +887,7 @@ std::string resource_tap_problem(const BlockDescriptor& d, const std::string& re
     if (d.kind != BlockKind::resource || d.resources.empty()) return ref + ": '" + resource + "' is not a resource";
     const auto& r = d.resources[0];
     if (r.file) return ref + ": it is a fw::File; a file is not tapped (its content belongs to the library using it)";
-    if (!period) return ref + ": period is required (how often it is sampled; the framework does not pick one, §4.10)";
+    if (!period) return ref + ": period is required (how often it is sampled; the framework does not pick one)";
     if (period->count() <= 0) return ref + ": period must be greater than 0";
     if (r.wire.empty() && r.view.empty())
         return ref + ": it is the in-process type '" + std::string(r.type) + "' (no .msg form); to tap it, declare a "
@@ -901,7 +901,7 @@ std::string resource_tap_problem(const BlockDescriptor& d, const std::string& re
 std::string key_tap_problem(const GraphSpec::Block& b, const std::string& key, bool record, const std::string& box,
                             bool tap_record) {
     const std::string ref = "tap on key '" + key + "'";
-    if (!b.plan || !b.behavior) return ref + ": '" + b.name + "' is not a behavior block (§4.13)";
+    if (!b.plan || !b.behavior) return ref + ": '" + b.name + "' is not a behavior block";
     const std::string name = key.substr(b.name.size() + 1);
     const auto& plan = *b.plan;
     std::size_t slot = internal::kNoSlot;
@@ -1003,8 +1003,7 @@ void check_groups(const GraphSpec& g, const Model& m, LoadReport& report) {
                                                  (d.kind == BlockKind::driver ? "a driver; a driver runs its own loop, so a group "
                                                                                 "cannot call it once per cycle: what it reads "
                                                                                 "belongs in a device (FW_REGISTER_DEVICE)"
-                                                                              : "not a device or an algorithm") +
-                                                 " (§4.3 groups)");
+                                                                              : "not a device or an algorithm"));
                 continue;
             }
             for (const auto& h : d.handlers) {
@@ -1019,15 +1018,14 @@ void check_groups(const GraphSpec& g, const Model& m, LoadReport& report) {
                 if (why)
                     report.error(at_block(name), what + ": '" + name + "' (" + d.name + ") has " + why +
                                                      ", which keeps its own timing; a group's members run when the cycle "
-                                                     "reaches them (§4.3 groups)");
+                                                     "reaches them");
             }
         }
         if (box.size() > 1)
-            report.error(w, what + " spans boxes; a group runs in one box, on one thread (§4.3 groups)");
+            report.error(w, what + " spans boxes; a group runs in one box, on one thread");
         if (cycle_starts == 0 && !gr.blocks.empty())
             report.error(w, what + " has nothing that runs every cycle: a cycle starts with its devices' reads (ON_READ) "
-                            "and its members' PERIOD handlers, and it has neither, so none of its members would ever run "
-                            "(§4.3 groups)");
+                            "and its members' PERIOD handlers, and it has neither, so none of its members would ever run");
     }
     // Trigger inputs of a member come from its group: what arrives at its own time cannot keep the cycle's order (a
     // device in a group is written by its group only). An actuator's emergency input may come from anywhere: it is
@@ -1047,7 +1045,7 @@ void check_groups(const GraphSpec& g, const Model& m, LoadReport& report) {
                            m.names[e.to.block] + "." + m.desc[e.to.block]->inputs[e.to.port].name});
         report.error(w, "connection '" + w.edges[0].first + " -> " + w.edges[0].second + "': '" + m.names[e.to.block] +
                             "' runs in group '" + to->second + "', and its trigger input comes from outside it; make "
-                            "the input latest, or put '" + m.names[e.from.block] + "' in the group (§4.3 groups)");
+                            "the input latest, or put '" + m.names[e.from.block] + "' in the group");
     }
 }
 
@@ -1065,21 +1063,21 @@ void check_devices(const GraphSpec& /*g: the same arguments as the other checks*
         if (m.box[e.from.block] != m.box[e.to.block]) {
             report.error(w, conn + ": device '" + m.names[e.to.block] + "' is written from box '" + m.box[e.from.block] +
                                 "'; a device is written where it is, from its own box '" + m.box[e.to.block] +
-                                "' (put '" + m.names[e.from.block] + "' there) (§4.7)");
+                                "' (put '" + m.names[e.from.block] + "' there)");
             continue;
         }
         const auto stop = from.safe_stop_handler();
         if (!stop) {
             report.error(w, conn + ": only an actuator writes a device: '" + m.names[e.from.block] + "' (" + from.name +
                                 ") has no SAFE_STOP, so nothing would stop the hardware when its commands stop; declare "
-                                "SAFE_STOP(&Cls::fn, EMITS(\"" + from.outputs.at(e.from.port).name + "\")) (§4.7)");
+                                "SAFE_STOP(&Cls::fn, EMITS(\"" + from.outputs.at(e.from.port).name + "\"))");
             continue;
         }
         const auto& em = from.handlers[*stop].emits;
         if (std::find(em.begin(), em.end(), e.from.port) == em.end())
             report.error(w, conn + ": '" + from.name + "' writes device '" + m.names[e.to.block] + "' from '" +
                                 from.outputs.at(e.from.port).name + "', but its SAFE_STOP does not EMITS it: the device "
-                                "would get no stop value (§4.7)");
+                                "would get no stop value");
     }
 }
 
@@ -1226,7 +1224,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         }
         if (d.kind != BlockKind::device) {
             if (blk.actuate)
-                report.error(at_block(blk.name), "block '" + blk.name + "': actuate applies to devices (§4.7)");
+                report.error(at_block(blk.name), "block '" + blk.name + "': actuate applies to devices");
         } else if (!blk.actuate.value_or(false)) {
             std::string why = g.mode == Mode::job ? "the graph is a job" : "";
             for (std::size_t r = 0; r < m.desc.size() && why.empty(); ++r)
@@ -1235,7 +1233,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 Diagnostic note;
                 note.severity = Severity::info;
                 note.message = "device '" + blk.name + "' is not opened: " + why +
-                               "; what is sent to it is counted, not written. actuate: true opens it (§4.7)";
+                               "; what is sent to it is counted, not written. actuate: true opens it";
                 note.where = at_block(blk.name);
                 report.add(std::move(note));
             }
@@ -1244,7 +1242,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         if (!d.safe_stop_handler()) {
             if (!blk.watchdog.empty())
                 report.error(at_block(blk.name), "block '" + blk.name + "': watchdog applies to actuators (blocks with "
-                                        "SAFE_STOP, §4.7)");
+                                        "SAFE_STOP)");
         } else {
             for (const auto& [port, t] : blk.watchdog) {
                 const auto in = find_input(d, port);
@@ -1294,13 +1292,13 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                              ref + " has " + link(e) + ", but '" + m.names[first.from.block] + "." + out.name + " -> " +
                                  m.names[first.to.block] + "." + m.desc[first.to.block]->inputs[first.to.port].name +
                                  "' has " + link(it->second) + ": both come into box '" + m.box[edge.to.block] +
-                                 "' through one subscription, so they travel alike; write the same link on both (§4.3)");
+                                 "' through one subscription, so they travel alike; write the same link on both");
             }
         }
         if (out.wire.empty()) {
             report.error(at_edge(m.names[edge.from.block] + "." + out.name, m.names[edge.to.block] + "." + in.name), ref + " carries the in-process type '" + std::string(out.type) +
                                     "' (no .msg form), which cannot cross boxes; place both blocks in one box, or have "
-                                    "the block output a .msg version (§4.5)");
+                                    "the block output a .msg version");
             continue;
         }
         if (!out.codec || !in.codec) {
@@ -1313,14 +1311,14 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             const auto q = connection_qos(m, e);
             if (q.reliability == Reliability::best_effort)
                 report.warning(at_edge(m.names[edge.from.block] + "." + out.name, m.names[edge.to.block] + "." + in.name), ref + ": a best_effort override on a connection into a latest input: DDS "
-                                          "may not hand the last value to a box that starts later, which then has none (§4.3)");
+                                          "may not hand the last value to a box that starts later, which then has none");
         }
         if (out.stream && in.trigger != Trigger::latest) {  // a latest input keeps only the last value (no queue)
             const auto q = connection_qos(m, e);
             if (q.reliability != Reliability::reliable || q.depth < *out.stream)
                 report.error(at_edge(m.names[edge.from.block] + "." + out.name, m.names[edge.to.block] + "." + in.name), ref + ": the QoS override weakens the output's STREAM(" + std::to_string(*out.stream) +
                                         ") (every item must arrive): it needs reliable with depth >= " +
-                                        std::to_string(*out.stream) + "; to weaken it, change STREAM in the block's code (§4.3)");
+                                        std::to_string(*out.stream) + "; to weaken it, change STREAM in the block's code");
         }
     }
     for (std::size_t b = 0; b < m.desc.size(); ++b)
@@ -1330,7 +1328,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                                         m.names[t->block] + "." + m.desc[t->block]->serves[t->port].name +
                                         "' crosses boxes ('" + m.box[b] + "' -> '" + m.box[t->block] +
                                         "'); call connections stay within a box, use ros_service_in / ros_service_out "
-                                        "across boxes (§4.3)");
+                                        "across boxes");
 
     // ROS boundary blocks (§4.7 §4.12)
     for (std::size_t b = 0; b < m.desc.size(); ++b) {
@@ -1345,7 +1343,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         for (const auto& [port, rp] : blk.ros) {
             if (d.tf_output && !rp.topic.empty())
                 report.error(at_block(blk.name), "TF output '" + blk.name + "." + port +
-                                        "': tf_out ports publish on /tf, or /tf_static with static_; they take no topic (§4.12)");
+                                        "': tf_out ports publish on /tf, or /tf_static with static_; they take no topic");
             if (d.tf_output && (rp.qos.reliability || rp.qos.depth || rp.qos.durability))
                 report.error(at_block(blk.name), "TF output '" + blk.name + "." + port + "': the QoS of /tf and /tf_static is fixed (as tf2_ros)");
             if (!d.tf_output && rp.static_)
@@ -1356,7 +1354,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                 if (p.wire != TypeId("geometry_msgs/msg/TransformStamped") && p.wire != TypeId("tf2_msgs/msg/TFMessage"))
                     report.error(at_block(blk.name), "TF output type '" + d.name + "': port '" + p.name + "' has type " +
                                             std::string(p.type) + "; tf_out ports take geometry_msgs/msg/TransformStamped "
-                                            "or tf2_msgs/msg/TFMessage (§4.12)");
+                                            "or tf2_msgs/msg/TFMessage");
         const bool in = d.kind == BlockKind::ros_input;
         const char* kind = in ? "ROS input" : "ROS output";
         const std::size_t n = in ? d.outputs.size() : d.inputs.size();
@@ -1371,10 +1369,10 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             for (const auto& p : d.inputs)
                 if (p.queue || p.max_wait)
                     report.error(at_block(blk.name), "ROS output type '" + d.name + "': port '" + p.name +
-                                            "' declares QUEUE / MAX_WAIT, which do not apply to a ROS output (§4.12)");
+                                            "' declares QUEUE / MAX_WAIT, which do not apply to a ROS output");
         if (!in && (!blk.queue.empty() || !blk.max_wait.empty()))
             report.error(at_block(blk.name), "ROS output '" + blk.name + "': queue and MAX_WAIT settings do not apply; a ROS output "
-                                    "publishes where the message is delivered and has no queue (§4.12)");
+                                    "publishes where the message is delivered and has no queue");
         for (std::size_t i = 0; i < n; ++i) {
             const auto r = ros_endpoint(g, m, b, i);
             const std::string ref = std::string(kind) + " port '" + blk.name + "." + r.port + "'";
@@ -1386,7 +1384,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             }
             if (r.wire.empty()) {
                 report.error(at_block(blk.name), ref + " has the in-process type '" + std::string(r.type) +
-                                        "' (no .msg form); ROS topics carry .msg types (§4.5)");
+                                        "' (no .msg form); ROS topics carry .msg types");
                 continue;
             }
             if (!r.codec) {
@@ -1397,18 +1395,18 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             if (in) {
                 if (r.stamp == RosStamp::envelope || r.stamp == RosStamp::message)
                     report.error(at_block(blk.name), ref + ": stamp '" + to_string(r.stamp) +
-                                            "' is for ROS outputs; a ROS input takes header, header_or_receive or receive (§4.3)");
+                                            "' is for ROS outputs; a ROS input takes header, header_or_receive or receive");
                 else if (!stamped && r.stamp != RosStamp::receive)
                     report.error(at_block(blk.name), ref + ": " + std::string(r.wire) + " has no top-level header, so stamp '" +
-                                            to_string(r.stamp) + "' is impossible; the only choice is receive (§4.3)");
+                                            to_string(r.stamp) + "' is impossible; the only choice is receive");
             } else {
                 if (r.stamp != RosStamp::envelope && r.stamp != RosStamp::message)
                     report.error(at_block(blk.name), ref + ": stamp '" + to_string(r.stamp) +
-                                            "' is for ROS inputs; a ROS output takes envelope or message (§4.3)");
+                                            "' is for ROS inputs; a ROS output takes envelope or message");
                 else if (!stamped && r.stamp == RosStamp::envelope)
                     report.error(at_block(blk.name), ref + ": " + std::string(r.wire) +
                                             " has no top-level header to write the envelope stamp to; use stamp "
-                                            "'message' (§4.3)");
+                                            "'message'");
             }
         }
     }
@@ -1459,7 +1457,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
 
     // Taps (§4.10) and the reserved box name
     if (g.boxes.count("tap"))
-        report.error(at_box("tap"), "box name 'tap' is reserved: tap topics are /fw/tap/<box>/<block>/<port> (§4.10)");
+        report.error(at_box("tap"), "box name 'tap' is reserved: tap topics are /fw/tap/<box>/<block>/<port>");
     for (const auto& t : g.taps) {
         if (!t.trace.empty() || !t.key.empty()) {  // a behavior block's trace or key (§4.13)
             const std::string& ref = t.trace.empty() ? t.key : t.trace;
@@ -1488,7 +1486,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
             const bool dir = it != g.boxes.end() && it->second.tap_record;
             if (!t.trace.empty()) {
                 if (m.desc[*b]->kind != BlockKind::behavior)
-                    report.error(at_block(blk), what + ": '" + blk + "' is not a behavior block (§4.13)");
+                    report.error(at_block(blk), what + ": '" + blk + "' is not a behavior block");
                 else if (t.record && !dir)
                     report.error(at_block(blk), what + ": recording needs tap_record: true, and box '" + m.box[*b] + "' does not set it");
             } else if (t.key.find('/') == std::string::npos) {
@@ -1501,7 +1499,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         if (t.checkpoint) {
             const std::string ref = t.resource.empty() ? "tap '" + t.output + "'" : "tap on resource '" + t.resource + "'";
             report.error(t.resource.empty() ? at_port(t.output) : at_resource(t.resource),
-                         ref + ": checkpoint applies to a trace tap (§6 M9 C4)");
+                         ref + ": checkpoint applies to a trace tap");
             continue;
         }
         if (!t.resource.empty()) {  // a resource tap: its resource node
@@ -1563,10 +1561,10 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
         if (in) {
             if (!sv.timeout)
                 report.error(at_block(blk.name), ref + " needs a timeout (service.timeout): external ROS clients have no default "
-                                        "to follow, so the framework does not choose one (§4.7)");
+                                        "to follow, so the framework does not choose one");
             if (!d.service_error_reply)
                 report.warning(at_block(blk.name), ref + " (" + sv.name + ") has no on_error: when a call fails, the external "
-                                          "client gets no response (§4.7)");
+                                          "client gets no response");
         } else if (sv.timeout || sv.max_inflight) {
             report.error(at_block(blk.name), ref + ": timeout and max_inflight belong to the caller (ros_service_in or a CALLS "
                                     "port), not to ros_service_out");
@@ -1731,7 +1729,7 @@ void check(const GraphSpec& g, const Model& m, LoadReport& report) {
                         report.warning(where.code("call_chain"), "call timeout chain: '" + g.blocks[b].name + "." + d.calls[k].name + "' (" +
                                                   ms(d.calls[k].timeout) + ") is not longer than the nested call '" +
                                                   g.blocks[tgt.block].name + "." + pd.calls[j].name + "' (" +
-                                                  ms(pd.calls[j].timeout) + "); the outer call times out first (§4.3)");
+                                                  ms(pd.calls[j].timeout) + "); the outer call times out first");
                     }
                 }
             }

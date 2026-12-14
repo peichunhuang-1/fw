@@ -117,7 +117,7 @@ void on_period(ekf_nav::EkfState& state, PoseWithCovarianceStamped& pose, EkfSta
 block 不可重入，因此一個處理函式執行時間較長時，同一個 block 其他埠的資料必須等待。框架在每個統計視窗檢查各 `trigger` 埠的等待時間；若第 95 百分位超過容許值，且主要是被同一個 block 的其他處理函式占用，就提出警告，例如：
 
 ```text
-[warn] estimator: on_imu(imu) allowed wait 5.0 ms, p95 wait 38.0 ms over 200 samples / 1.0 s, occupied by on_features (mean 40.0 ms); consider splitting the high-rate work into its own block (§5)
+[warn] estimator: on_imu(imu) allowed wait 5.0 ms, p95 wait 38.0 ms over 200 samples / 1.0 s, occupied by on_features (mean 40.0 ms); consider splitting the high-rate work into its own block
 ```
 
 容許值預設為該埠資料的平均到達間隔，即假設每筆資料應在下一筆到達之前處理完。這個門檻可以由開發者指定：

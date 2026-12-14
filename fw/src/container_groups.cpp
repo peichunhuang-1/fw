@@ -355,7 +355,7 @@ void Container::Core::start_driver(BlockRt& block) {
         }
         if (why.empty() && self->sources_on && !b->eos_called)
             why = "run() returned while the box is active without ctx.eos(); a finite driver ends with ctx.eos(), "
-                  "otherwise this is an error (§4.7)";
+                  "otherwise this is an error";
         {
             std::lock_guard<std::mutex> lk(self->stop_mu);
             b->driver_done = true;

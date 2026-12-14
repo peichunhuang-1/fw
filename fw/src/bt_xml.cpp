@@ -442,7 +442,7 @@ private:
             v.text = raw.substr(1, raw.size() - 2);
             if (!v.text.empty() && v.text.front() == '@') {
                 error(file, line, what + ": '" + raw + "' is a root blackboard key (@), which fw does not have: a tree's "
-                                         "keys are its own, and a SubTree's interface is remapped (§4.13)");
+                                         "keys are its own, and a SubTree's interface is remapped");
                 return v;
             }
         } else {
@@ -483,10 +483,10 @@ private:
         }
         const bool script = n.kind == "Script" || n.kind == "ScriptCondition";
         if (script)
-            dropped(file, n.line, what + ": scripts are not supported (§4.13); kept as a placeholder leaf, to be written "
+            dropped(file, n.line, what + ": scripts are not supported; kept as a placeholder leaf, to be written "
                                   "as a BT algorithm");
         if (!n.builtin && !n.subtree && !kids.empty()) {
-            error(file, n.line, "fw has no " + what + ": only the built-in control and decorator nodes have children (§4.13)" +
+            error(file, n.line, "fw has no " + what + ": only the built-in control and decorator nodes have children" +
                                     (n.kind == "Precondition" ? "; Precondition is a script: use a condition leaf with IfThenElse or Sequence" : ""));
             return n;
         }
@@ -512,7 +512,7 @@ private:
                     if (av == "true" || av == "1") n.autoremap = true;
                     else if (av != "false" && av != "0") error(file, n.line, what + " _autoremap is true or false, not '" + av + "'");
                 } else if (script_attributes().count(an)) {
-                    error(file, n.line, what + " " + an + ": pre / post conditions are scripts, which fw does not support (§4.13); "
+                    error(file, n.line, what + " " + an + ": pre / post conditions are scripts, which fw does not support; "
                                                           "without it the tree would do something else");
                 } else if (info_attributes().count(an)) {
                     dropped(file, n.line, what + " " + an + " is not kept");

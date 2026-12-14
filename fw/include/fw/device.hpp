@@ -106,7 +106,7 @@ template <class Fn> struct read_params {
     static_assert(sig::valid, "fw: ON_READ takes a member function of the device's class");
     static_assert(std::is_void_v<typename sig::ret>, "fw: ON_READ returns void; it emits with ctx.emit");
     using SP = strip_read<typename sig::params>;
-    static_assert(SP::ok, "fw: ON_READ takes fw::ReadContext& first (§4.7)");
+    static_assert(SP::ok, "fw: ON_READ takes fw::ReadContext& first");
     using type = typename SP::type;
 };
 template <class InputList, class OutputList, class Srcs, class Fn>
@@ -131,7 +131,7 @@ template <class C> struct no_emits : std::is_same<typename emits_t<C>::type, Emi
 
 template <class Cls, class... Cs>
 BlockDescriptor build_device(const char* name, const Cs&... cs) {
-    static_assert(std::is_class_v<Cls>, "fw: FW_REGISTER_DEVICE needs a class: a device holds its connection (§4.7)");
+    static_assert(std::is_class_v<Cls>, "fw: FW_REGISTER_DEVICE needs a class: a device holds its connection");
     static_assert(count_inst<InputsClause, Cs...> <= 1 && count_inst<OutputsClause, Cs...> <= 1 &&
                       count_inst<PeriodClause, Cs...> <= 1,
                   "fw: INPUTS, OUTPUTS and PERIOD may each appear at most once");
@@ -143,13 +143,13 @@ BlockDescriptor build_device(const char* name, const Cs&... cs) {
                           count_inst<FileChangedClause, Cs...> ==
                       0,
                   "fw: a device takes INPUTS (latest: its parameters), OUTPUTS and ON_READ (what it reads), ON (what it "
-                  "writes), PERIOD and ON_CONFIGURE / ON_ACTIVATE / ON_DEACTIVATE / ON_CLEANUP (§4.7); SAFE_STOP, "
+                  "writes), PERIOD and ON_CONFIGURE / ON_ACTIVATE / ON_DEACTIVATE / ON_CLEANUP; SAFE_STOP, "
                   "WATCHDOG and ON_EMERGENCY belong to the actuator that writes it");
-    static_assert(count_if<is_read, Cs...> <= 1, "fw: ON_READ may appear at most once (§4.7)");
+    static_assert(count_if<is_read, Cs...> <= 1, "fw: ON_READ may appear at most once");
     static_assert(count_if<is_read, Cs...> + count_if<is_on, Cs...> > 0,
-                  "fw: a device reads (OUTPUTS and ON_READ), writes (ON), or both (§4.7)");
+                  "fw: a device reads (OUTPUTS and ON_READ), writes (ON), or both");
     static_assert((no_emits<Cs>::value && ...),
-                  "fw: a device's ON handlers write the hardware and take no EMITS; what it reads comes from ON_READ (§4.7)");
+                  "fw: a device's ON handlers write the hardware and take no EMITS; what it reads comes from ON_READ");
 
     auto ins = get_clause<InputsClause>(cs...);
     auto outs = get_clause<OutputsClause>(cs...);
@@ -160,12 +160,12 @@ BlockDescriptor build_device(const char* name, const Cs&... cs) {
     constexpr std::size_t NI = tlen<DeclIns>::value;
     constexpr std::size_t NO = tlen<OutputList>::value;
     constexpr bool reads = count_if<is_read, Cs...> == 1;
-    static_assert(reads == (NO > 0), "fw: a device with OUTPUTS reads them in ON_READ, and ON_READ needs OUTPUTS (§4.7)");
+    static_assert(reads == (NO > 0), "fw: a device with OUTPUTS reads them in ON_READ, and ON_READ needs OUTPUTS");
     static_assert(count_policy<trigger_t, DeclIns>::value == 0 && count_policy<sync_t, DeclIns>::value == 0 &&
                       count_policy<inout_t, DeclIns>::value == 0,
-                  "fw: a device's INPUTS are latest (its parameters); what it writes is declared with ON (§4.7)");
+                  "fw: a device's INPUTS are latest (its parameters); what it writes is declared with ON");
     static_assert(count_policy<sync_t, OnPorts>::value == 0 && count_policy<latest_t, OnPorts>::value == 0,
-                  "fw: what a device writes is a trigger port (§4.7)");
+                  "fw: what a device writes is a trigger port");
     static_assert(count_inst<PeriodClause, Cs...> == 0 || reads, "fw: PERIOD is how often a device reads; it needs ON_READ");
     static_assert(names_unique<typename tconcat<InputList, OutputList>::type>::value,
                   "fw: port names (inputs and outputs) must be unique within a block");
@@ -181,7 +181,7 @@ BlockDescriptor build_device(const char* name, const Cs&... cs) {
     for (const auto& o : d.outputs)
         if (o.guaranteed)
             Registry::instance().add_error("device '" + std::string(name) + "': GUARANTEED on output '" + o.name +
-                                           "' belongs to filesystem plugins (§4.8)");
+                                           "' belongs to filesystem plugins");
     auto thunks = std::make_shared<std::vector<Thunk>>();
 
     if constexpr (reads) {  // handler 0 (BlockDescriptor::device_reads)

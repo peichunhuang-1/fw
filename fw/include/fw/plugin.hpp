@@ -165,13 +165,13 @@ constexpr bool check_write_clause() {
     if constexpr (is_write_clause<C>::value) {
         using Fn = decltype(std::declval<C>().fn);
         static_assert(strip_ctx<typename fn_sig<Fn>::params>::plugin,
-                      "fw: a plugin's ON / ON_EOS / SERVES handler takes fw::PluginContext& as its first parameter (§4.8)");
+                      "fw: a plugin's ON / ON_EOS / SERVES handler takes fw::PluginContext& as its first parameter");
         static_assert(uses_of<C>::empty && emits_of<C>::empty,
-                      "fw: a plugin's write handlers have no USES / EMITS (§4.8)");
+                      "fw: a plugin's write handlers have no USES / EMITS");
         if constexpr (is_on<C>::value)
             static_assert(decltype(std::declval<C>().port)::has_queue,
                           "fw: a plugin's write port declares its QUEUE(depth, policy): dropped data is missing from "
-                          "the file, so the framework does not pick a default (§4.8)");
+                          "the file, so the framework does not pick a default");
     }
     return true;
 }

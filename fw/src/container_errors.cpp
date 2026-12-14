@@ -108,7 +108,7 @@ void Container::Core::process_restarts(SteadyTime now) {
         if (start_driver) restart_driver(b);
         if (gave_up) {
             emit(Severity::error, "block '" + b.name + "': restart given up: a handler did not return within "
-                                  "stop_timeout; only restarting the process recovers it (§5)");
+                                  "stop_timeout; only restarting the process recovers it");
             finished_one();
         }
     }

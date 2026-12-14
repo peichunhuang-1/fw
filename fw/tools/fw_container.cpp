@@ -194,7 +194,7 @@ int supervise(int argc, char** argv, const std::string& graph_path, const std::s
         if (exited && (code == 0 || code == 1 || code == 2 || code == 4)) return code;
         if (exited && code == 3) {
             if (restart_to.empty()) return 3;
-            std::fprintf(stderr, "fw_container: box '%s': restarting the process (it comes back %s, §5)\n", box.c_str(),
+            std::fprintf(stderr, "fw_container: box '%s': restarting the process (it comes back %s)\n", box.c_str(),
                          restart_to.c_str());
             target = restart_to;
             continue;

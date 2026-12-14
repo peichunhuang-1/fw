@@ -371,7 +371,7 @@ void BoxNode::check_links(const std::string& source) {
                                                                  (in->ep.link == Link::shm ? "over the shared memory link"
                                                                                            : "over DDS") +
                                                                  ": the boxes run with different profiles (fw_container "
-                                                                 "--profile, §4.3); nothing arrives"});
+                                                                 "--profile); nothing arrives"});
             }
         }
     }
@@ -984,7 +984,7 @@ void BoxNode::deliver(In& in, const rclcpp::SerializedMessage& m) {
 BoxNode::CallbackReturn BoxNode::on_configure(const rclcpp_lifecycle::State&) {
     if (restart_needed_) {
         RCLCPP_ERROR(get_logger(), "configure: a block of this box declares RESTART_PROCESS and the box was cleaned up; "
-                     "it configures again only in a new process (fw_container restarts it, §5)");
+                     "it configures again only in a new process (fw_container restarts it)");
         return CallbackReturn::FAILURE;
     }
     const auto r = box_.configure();

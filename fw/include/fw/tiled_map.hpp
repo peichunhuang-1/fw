@@ -135,7 +135,7 @@ private:
         if (epoch_->value.load(std::memory_order_acquire) != at_)
             throw std::logic_error(
                 "fw: a TiledMap tile reference was used after it became invalid: the map was copied, assigned, moved, "
-                "erased from or destroyed, or the handler that got it from a resource returned (§4.4). Call edit() again.");
+                "erased from or destroyed, or the handler that got it from a resource returned. Call edit() again.");
     }
     Tile* p_;
     std::shared_ptr<const detail::MapEpoch> epoch_;
@@ -148,7 +148,7 @@ public:
     using key_type = Key;
     using tile_type = Tile;
     static_assert(detail::TileOk<std::remove_cv_t<Tile>>::value,
-                  "fw: a tile must have value semantics (§4.4): numbers, enums, std containers, std::array, pair, "
+                  "fw: a tile must have value semantics: numbers, enums, std containers, std::array, pair, "
                   "tuple, optional or variant of tiles, std::shared_ptr<const T>, fw::Msg<T>, or a struct declared "
                   "with FW_TILE_TYPE (FW_TILE_UNCHECKED to vouch for a type). No T*, references or "
                   "std::shared_ptr<T> to mutable data: a copied pointer still points at what older versions see");
@@ -704,17 +704,17 @@ inline constexpr bool is_tile_v = detail::TileOk<std::remove_cv_t<T>>::value;
     };                                                                                                                 \
     static_assert(fw::CowTraits<T>::members_ok(),                                                                      \
                   "fw: FW_COW_TYPE members may only be fw::TiledMap, COW types or trivially copyable types without "  \
-                  "pointers (§4.4): anything else is copied whole on every versioned write, or shared behind the "     \
+                  "pointers: anything else is copied whole on every versioned write, or shared behind the "     \
                   "framework's back. A struct member is declared with FW_TILE_TYPE");                                \
     static_assert(fw::CowTraits<T>::layout_ok(),                                                                       \
-                  "fw: FW_COW_TYPE must list every member of the type, in declaration order (§4.4)")
+                  "fw: FW_COW_TYPE must list every member of the type, in declaration order")
 
 // FW_TILE_TYPE(T, members...) in T's own namespace: T can be a tile, or a member of one (§4.4). Lists every member
 // of T, in declaration order, and checks each is a tile type: the error names the one that is not
 #define FW_DETAIL_TILE_MEMBER(m)                                                                                      \
     (void)[] {                                                                                                         \
         static_assert(::fw::is_tile_v<decltype(fw_tile_self::m)>,                                                    \
-                      "fw: FW_TILE_TYPE: member `" #m "` is not a tile type (§4.4): a T*, a reference or a "         \
+                      "fw: FW_TILE_TYPE: member `" #m "` is not a tile type: a T*, a reference or a "         \
                       "std::shared_ptr<T> to mutable data still points at what older versions see after the tile "   \
                       "is copied (use std::shared_ptr<const T>, replaced whole), and a struct needs FW_TILE_TYPE");  \
     }
@@ -731,7 +731,7 @@ inline constexpr bool is_tile_v = detail::TileOk<std::remove_cv_t<T>>::value;
         constexpr std::size_t offset[] = {FW_PP1_MAP(FW_DETAIL_TILE_OFFSET, __VA_ARGS__)};                             \
         _Pragma("GCC diagnostic pop")                                                                                  \
         static_assert(::fw::detail::cow_layout_ok<T>(size, align, offset),                                             \
-                      "fw: FW_TILE_TYPE must list every member of the type, in declaration order (§4.4)");            \
+                      "fw: FW_TILE_TYPE must list every member of the type, in declaration order");            \
     }                                                                                                                  \
     static_assert(true)
 

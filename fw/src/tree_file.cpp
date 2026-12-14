@@ -155,7 +155,7 @@ public:
                                                  "inputs (use trigger for one)");
         if (syncs > 0 && !sync_at)
             error(root, "the tree has sync inputs, so it needs sync: { slop: <duration> } or sync: { exact: true } "
-                        "(how close their stamps must be, §4.3)");
+                        "(how close their stamps must be)");
         if (syncs == 0 && sync_at) error(*sync_at, "sync: applies to a tree with sync inputs, and this one has none");
         return finish(errors_.empty() ? std::shared_ptr<const TreeSpec>(t) : nullptr);
     }
@@ -193,7 +193,7 @@ private:
             return false;
         }
         if (name == "status") {
-            error(at, what + " 'status': status is the behavior block's built-in output (the root's result, §4.13); "
+            error(at, what + " 'status': status is the behavior block's built-in output (the root's result); "
                          "choose another name");
             return false;
         }
@@ -235,7 +235,7 @@ private:
             if (queued && !queue_at)
                 error(v, what + " is " + (p.mode == TreeInputMode::trigger ? "trigger" : "wake") +
                              ", so it needs a queue (queue: { depth: 4, policy: drop_oldest }): each item ticks the tree, "
-                             "and the framework does not choose how many may wait (§4.13)");
+                             "and the framework does not choose how many may wait");
             if (!queued && queue_at)
                 error(*queue_at, what + ": queue applies to trigger and wake inputs (a latest input keeps its last value; "
                                          "a sync group pairs its items)");
@@ -305,7 +305,7 @@ private:
                     error(x, what + ": '" + s + "' names a blackboard key, and key names are letters, digits and _, "
                                     "starting with a letter");
                 else if (v.key == "status")
-                    error(x, what + ": 'status' is the behavior block's built-in output, not a key (§4.13)");
+                    error(x, what + ": 'status' is the behavior block's built-in output, not a key");
                 return v;
             }
         }
@@ -342,7 +342,7 @@ private:
             return {};
         }
         if (*s == "status") {
-            error(x, what + ": 'status' is the behavior block's built-in output, not a key (§4.13)");
+            error(x, what + ": 'status' is the behavior block's built-in output, not a key");
             return {};
         }
         return *s;
@@ -533,7 +533,7 @@ private:
         auto& st = sh_.stack;
         if (auto it = std::find(st.begin(), st.end(), t.tree_path); it != st.end()) {
             error(at, "SubTree '" + t.tree_path + "' refers back to a tree that contains it: " +
-                          chain_text(st, static_cast<std::size_t>(it - st.begin()), t.tree_path) + " (§4.13)");
+                          chain_text(st, static_cast<std::size_t>(it - st.begin()), t.tree_path));
             return;
         }
         if (auto it = sh_.done.find(t.tree_path); it != sh_.done.end()) {
