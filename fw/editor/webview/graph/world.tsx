@@ -110,7 +110,7 @@ function WorldMode({ world }: { world: GraphWorld }) {
   return (
     <div className="world-mode">
       <span className="details-key">mode</span>{" "}
-      <select id="world-mode" value={world.mode}
+      <select id="world-mode" className="details-select" value={world.mode}
               title="sim: mode. realtime: the world runs at its own pace. lockstep: each step waits until every box has handled it, so a run gives the same results each time"
               onChange={(e) => host.postMessage({ type: "setSimMode", mode: e.target.value === "lockstep" ? "lockstep" : "realtime" })}>
         {[...new Set(["realtime", "lockstep", world.mode])].map((m) => <option key={m} value={m}>{m}</option>)}
@@ -158,7 +158,7 @@ function WorldSim({ id, world }: { id: string; world: GraphWorld }) {
         {(sameKind.length > 1 || world.instance !== null) && (
           <div className="world-instance">
             <span className="details-key">instance</span>{" "}
-            <select id="world-instance" value={world.instance ?? ""} title="Which of the world's robots of this kind the graph drives (sim: instance:)"
+            <select id="world-instance" className="details-select" value={world.instance ?? ""} title="Which of the world's robots of this kind the graph drives (sim: instance:)"
                     onChange={(e) => host.postMessage({ type: "setInstance", instance: e.target.value || null })}>
               <option value="">the only one</option>
               {[...new Set([...(world.instance ? [world.instance] : []), ...sameKind.map((i) => i.ns)])].map((ns) => <option key={ns} value={ns}>{ns}</option>)}

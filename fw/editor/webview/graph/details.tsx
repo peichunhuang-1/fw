@@ -523,7 +523,7 @@ function HardwareField({ block, port, field: f, entries }: { block: GraphBlock; 
   return (
     <div className="stat-row hardware-field" data-hardware-field={`${port}.${f.key}`}>
       <span className="details-key">{f.key}</span>{" "}
-      <select data-hardware-select={`${port}.${f.key}`} value={now} className={filled?.problem ? "tool-error" : undefined}
+      <select data-hardware-select={`${port}.${f.key}`} value={now} className={filled?.problem ? "details-select tool-error" : "details-select"}
               title={`the robot's entry that fills ${f.key}${unit}: the robot's own name for it`} onChange={(e) => send(e.target.value)}>
         {choices.map((c) => (
           <option key={c.entry} value={c.entry}>
@@ -554,7 +554,7 @@ export function SimBinding({ block }: { block: GraphBlock }) {
         return (
           <div className="stat-row" key={p.port}>
             <span className="details-key">{p.port}</span>{" "}
-            <select data-sim-port={p.port} value={now} title={p.dir === "output" ? "the sensor it sends" : "the actuator it writes"}
+            <select data-sim-port={p.port} className="details-select" value={now} title={p.dir === "output" ? "the sensor it sends" : "the actuator it writes"}
                     onChange={(e) => host.postMessage({ type: "bind", node: block.id, port: p.port, resource: e.target.value || null })}>
               <option value="">— not bound</option>
               {choices.map((c) => <option key={c} value={c}>{c}</option>)}

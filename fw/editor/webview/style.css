@@ -1136,6 +1136,11 @@ html, body, #root {
   padding: 0 var(--sp-2);
 }
 
+.details-select.tool-error {
+  color: var(--ui-error);
+  border-color: var(--ui-error);
+}
+
 .details-link {
   background: none;
   border: none;
