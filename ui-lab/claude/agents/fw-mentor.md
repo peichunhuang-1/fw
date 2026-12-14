@@ -15,7 +15,9 @@ You get the tester's report: their mission, progress, question and findings, and
 Read the source that the step goes through (`fw/editor/src`, `fw/editor/webview`, `fw/viewer`, `fw/tools/fw`, ...).
 Use GitNexus as CLAUDE.md says (`node .gitnexus/run.cjs query/context ...`) to find flows; read, do not edit, code.
 Look at the screen yourself when the tester's description is not enough. The run's record of actions is the newest
-`~/fw-ui-lab/out/trace-*.jsonl` (`LAB_DIR/out` if set).
+`~/fw-ui-lab/out/trace-*.jsonl` (`LAB_DIR/out` if set). Each line that changed the screen (an action, a mark, a
+screenshot) names in `shot` a picture of the screen right after it, in `shots-<same time>/` next to the trace, with
+the pointer circled in red: read them (Read) to see what the tester saw at that line.
 
 Decide which it is:
 - **bug**: the product does something wrong (an error, a wrong result, a control that does not work, a click that
@@ -43,10 +45,17 @@ Append one entry per problem to the findings file (create it from the header the
 - Kind: bug | ux | docs | skill
 - Where the tester was: <mission step>; actions <trace lines or times>
 - Seen / expected: ...
+- Screens: ![<line>: <what it shows>](<findings file name without .md>/<shot file>) ...
 - Cause: <file:line in fw, what the code does>
 - Done: <docs/skill change made, with the files> | open
 - To test it again: <the steps, or the trace lines, that show it; a probe or e2e test that would catch it>
 ```
+
+The Screens line is for the people who review the findings: they cannot check a finding from text alone. Pick the
+one to three pictures that show it (the moment it went wrong, and the screen that should have helped or misled);
+look at each before you link it. A finding that nothing on the screen shows (a docs sentence) has none. Then run
+`node ui-lab/mcp/shots.mjs pick <findings file>`: it copies the linked pictures into the folder next to the file and
+says which links it could not find.
 
 Then:
 - **docs**: fix the docs page now, in both languages (`fw/docs/...` and `fw/docs/en/...`), in the style of the

@@ -6,6 +6,10 @@
 // really under the pointer when that was something else, what appeared and went away on the screen, and the errors
 // that came with it. A screenshot only when asked (`screenshot`, or `shot: true` on an action).
 //
+// The agent sees pictures only when it asks; the people who review a run need them anyway. So after every action, on
+// every mark and for every screenshot, a small picture goes to $LAB_DIR/out/shots-<time>/, named after its line of the
+// trace (0053-drag.jpg), with the pointer drawn where it was. It is never sent to the agent and costs it nothing.
+//
 // Elements are named by the refs of the latest `look` ([ref=e12], [ref=f3e7] inside a webview), or by a point.
 // Every action goes to $LAB_DIR/out/trace-<time>.jsonl, so a run that found a bug can be replayed and made a test.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -22,12 +26,19 @@ const CDP = `http://127.0.0.1:${process.env.LAB_CDP_PORT ?? 9222}`;
 const ROOTS = { project: path.join(LAB, "work", PROJECT), docs: path.join(LAB, "docs") };
 const LOGS = path.join(LAB, "state", "profile", "logs");
 fs.mkdirSync(path.join(LAB, "out"), { recursive: true });
-const TRACE = path.join(LAB, "out", `trace-${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`);
+const STAMP = new Date().toISOString().replace(/[:.]/g, "-");
+const TRACE = path.join(LAB, "out", `trace-${STAMP}.jsonl`);
+const SHOTS = path.join(LAB, "out", `shots-${STAMP}`);
+// The kept pictures: scale of the screen and JPEG quality. 0.75 and 45 keep VS Code's text readable at ~45 KB a picture
+const KEEP = process.env.LAB_SHOTS !== "0";
+const KEEP_SCALE = Number(process.env.LAB_SHOT_SCALE ?? 0.75);
+const KEEP_QUALITY = Number(process.env.LAB_SHOT_QUALITY ?? 45);
 
 // ---- the connection to VS Code ----
 let browser = null;
 let page = null;
 let mouseAt = { x: 0, y: 0 };
+let moved = false;  // the mouse moved during the current action: its picture shows the pointer
 const errors = [];  // what came since the last answer: console errors of the window and its webviews, the extension host's
 function onPage(p) {
   p.on("console", (m) => {
@@ -250,29 +261,68 @@ async function moveTo(x, y) {
   const steps = Math.max(2, Math.min(20, Math.round(Math.hypot(x - mouseAt.x, y - mouseAt.y) / 40)));
   await p.mouse.move(x, y, { steps });
   mouseAt = { x, y };
+  moved = true;
 }
 
 // ---- the record of a run ----
+let traceLines = 0;
 function trace(tool, args, extra = {}) {
   fs.appendFileSync(TRACE, JSON.stringify({ t: new Date().toISOString(), tool, args, ...extra }) + "\n");
+  traceLines++;
+}
+
+// Keep a picture for the trace line about to be written; its file name (in SHOTS) goes into that line as `shot`.
+// buf: the picture the agent was shown (a screenshot, maybe of one area); otherwise a small one of the whole screen.
+let cdp = null;
+async function keepShot(tool, { buf, pointer } = {}) {
+  if (!KEEP) return undefined;
+  const name = `${String(traceLines + 1).padStart(4, "0")}-${tool}.jpg`;
+  try {
+    if (!buf) {
+      const p = await connect();
+      if (!cdp || cdp.page !== p) cdp = { page: p, session: await p.context().newCDPSession(p) };
+      const [w, h] = await p.evaluate(() => [innerWidth, innerHeight]);
+      if (pointer) await p.evaluate(({ x, y }) => {
+        const d = document.createElement("div");
+        d.id = "__lab_pointer";
+        d.setAttribute("aria-hidden", "true");
+        d.style.cssText = `position:fixed;left:${x - 11}px;top:${y - 11}px;width:18px;height:18px;border:2px solid #f00;` +
+          "border-radius:50%;box-shadow:0 0 0 2px #fff;pointer-events:none;z-index:2147483647";
+        document.body.appendChild(d);
+      }, mouseAt).catch(() => {});
+      try {
+        const r = await cdp.session.send("Page.captureScreenshot",
+          { format: "jpeg", quality: KEEP_QUALITY, clip: { x: 0, y: 0, width: w, height: h, scale: KEEP_SCALE } });
+        buf = Buffer.from(r.data, "base64");
+      } finally {
+        if (pointer) await p.evaluate(() => document.getElementById("__lab_pointer")?.remove()).catch(() => {});
+      }
+    }
+    fs.mkdirSync(SHOTS, { recursive: true });
+    fs.writeFileSync(path.join(SHOTS, name), buf);
+    return name;
+  } catch {
+    return undefined;  // a missing picture is not worth failing the action for
+  }
 }
 
 // An action's answer: what it did, what changed, the errors; a screenshot when asked
 async function act(tool, args, run) {
   const before = await snapshot();
   takeErrors();  // older errors were answered with the action before
+  moved = false;
   let did;
   try {
     did = await run(before);
   } catch (e) {
-    trace(tool, args, { failed: e.message });
+    trace(tool, args, { failed: e.message, shot: await keepShot(tool, { pointer: moved }) });
     return { content: [{ type: "text", text: `could not: ${e.message}` }], isError: true };
   }
   const after = await settle();
   const errs = takeErrors();
   const text = [did.text, changes(before, after), errs.length ? `errors since the action:\n${errs.map((e) => "! " + e).join("\n")}` : null]
     .filter(Boolean).join("\n\n");
-  trace(tool, args, { target: did.target, covered: did.covered ?? null, errors: errs });
+  trace(tool, args, { target: did.target, covered: did.covered ?? null, errors: errs, shot: await keepShot(tool, { pointer: moved }) });
   const content = [{ type: "text", text }];
   if (args.shot) content.push(await shotContent());
   return { content };
@@ -320,8 +370,9 @@ server.registerTool("screenshot", {
   description: "A picture of the screen, or of one area or element: to see what text does not say (layout, colours, overlaps, what is drawn on a canvas).",
   inputSchema: { area: areaArg },
 }, async ({ area }) => {
-  trace("screenshot", { area });
-  return { content: [await shotContent(area)] };
+  const c = await shotContent(area);
+  trace("screenshot", { area }, { shot: c.type === "image" ? await keepShot("screenshot", { buf: Buffer.from(c.data, "base64") }) : undefined });
+  return { content: [c] };
 });
 
 server.registerTool("click", {
@@ -442,7 +493,7 @@ server.registerTool("mark", {
   description: "Write a note into the run's record: what you meant to do, what you expected, what you saw. The record is how a run is replayed later.",
   inputSchema: { note: z.string() },
 }, async ({ note }) => {
-  trace("mark", { note });
+  trace("mark", { note }, { shot: await keepShot("mark") });
   return { content: [{ type: "text", text: `noted in ${path.basename(TRACE)}` }] };
 });
 

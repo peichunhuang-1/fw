@@ -49,14 +49,18 @@ The argument is a mission: a file in `ui-lab/missions/` (by name or number), or 
 
 1. Give the mentor the tester's last report (its FINDINGS) to record, even when the mission was done without asking.
 2. Read the findings file and the docs/skill changes the mentor made (`git diff --stat fw/docs fw/tools/templates`).
+   Run `node ui-lab/mcp/shots.mjs pick <findings file>` (the pictures the findings link, into the folder next to it;
+   fix or drop a link it reports missing) and `node ui-lab/mcp/shots.mjs sheet <trace>` (the whole run as a page:
+   every trace line with its picture, for a reviewer who wants more than the findings show).
 3. Report to the user: done or not; the findings by kind (bug, ux, docs, skill), one line each with its F-number;
-   what was changed in the docs and the skill; the findings file and the trace file.
+   what was changed in the docs and the skill; the findings file, its pictures folder, the trace file and the
+   sheet (`shots-<time>/index.html`).
 4. Do not fix bugs here and do not commit: the user decides. For a bug the user wants kept fixed, the trace lines
    and the mentor's "To test it again" are the start of a regression test (`fw/editor/test/e2e` or a tour script).
 
 ## Notes
 
-- Watching: the tester's `screenshot`s are the only view; there is no remote desktop. To see the screen yourself,
-  call `mcp__fw-ui-lab__screenshot`.
+- Watching: there is no remote desktop. To see the screen yourself, call `mcp__fw-ui-lab__screenshot`; to see what
+  it looked like at a trace line, read that line's `shot` in the run's `shots-<time>/`.
 - The lab's project is `~/fw-ui-lab/work/demo` on the host; what the tester changed stays there until the next
   `lab.sh up` (without `--keep`).
