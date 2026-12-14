@@ -63,7 +63,7 @@ hardware:
 | `truth` | Ground truth only the world knows, here the pose of the body `base_link`; for tests and evaluation |
 | `hardware` | Hardware parameters, named and in units chosen by the robot's author. From B2 on, blocks get them through `robot://diffbot/hardware`, not from the project's parameter files |
 
-`model` points at the robot's URDF, from which a simulator builds the robot; fw does not read it. Copy it from the example. `<fw>` is your clone of the fw repo from [A0.3](a0-start.md#a03-the-two-example-projects) (with its submodules). The project's container does not see that folder, so run this in a terminal on your machine, in the project folder; the container sees the project folder, so the file is there at once:
+`model` points at the robot's URDF, from which a simulator builds the robot; neither fw nor the test world `fw_sim_mock` reads it, so B1–B5 also run while it is missing. Copy it from the example. `<fw>` is your clone of the fw repo from [A0.3](a0-start.md#a03-the-two-example-projects) (with its submodules). The project's container does not see that folder, so run this in a terminal on your machine, in the project folder; the container sees the project folder, so the file is there at once:
 
 ```bash
 mkdir -p robots/diffbot/urdf
@@ -100,13 +100,15 @@ world 'mock': proto 1, realtime, ROS humble, epoch 0 (ROS_DOMAIN_ID 0 (not set),
 /clock: … per second, … x real time
 ```
 
+The `ROS_DOMAIN_ID` and RMW in the first line are your machine's own settings.
+
 The test world also sends the two cameras' images (flat grey), which slows it down; B1–B5 do not need the cameras, and a `/clock` rate below 1.00× does not change the results.
 
 ## B1.4 The first graph
 
 Run `fw: New empty graph` from the command palette and name it `drive`: it writes `graphs/drive.graph.yaml`, with one empty box `main`, and opens it on the canvas. Press **Build** on the canvas toolbar once (or `colcon build` in a terminal): the canvas runs fw from the project's `install/setup.bash`, and until the first build the robot node cannot list the robot's resources (it says `install/setup.bash does not exist` until the build ends). The robot node at the top of the canvas says *no robot yet*:
 
-1. Press **Add robot…**, choose **A robot.yaml…**, and pick `robots/diffbot/robot.yaml`. The graph file gets `robots:`, with the path relative to the graph file's folder:
+1. Press **Add robot…**, choose **A robot.yaml…**, and pick `robots/diffbot/robot.yaml`. With the world of B1.3 up, the list also offers `r1 (diffbot)`, *in the running world*, added at the bottom once the world answers (a few seconds, while the list shows its busy bar): not that one, it names the robot `r1`, not `diffbot`. The graph file gets `robots:`, with the path relative to the graph file's folder:
 
    ```yaml
    robots:
@@ -116,7 +118,7 @@ Run `fw: New empty graph` from the command palette and name it `drive`: it write
    `diffbot` is the name the graph gives this robot (`robot://diffbot/...` uses it); `kind` is the `name:` of `robot.yaml`.
 2. Switch **Real | Sim** on the toolbar to **Sim**. The robot node lists `diffbot`'s sensors, actuators and hardware. With the world up, the top of the node shows `world mock · realtime` and `drives r1`.
 3. Double-click the box's name `main` and rename it `drive`. Drag the robot node's `truth/base_link` row to an empty spot in the box: this creates a block that **exists only in the world** (`targets: [sim]`), whose output is bound to the world's `truth/base_link`. The editor first asks for the output's name, offering the resource's `base_link`: type `pose`, the name the later chapters use. Then it asks for the block's name on the canvas: type `truth`.
-4. Select `truth`, and in the **Taps** column of the details panel tick **publish** for the output `pose`: every run then publishes it on `/fw/tap/drive/truth/pose`. The details panel says `Only in the world`: such a block has no code, its ports are its bindings.
+4. Select `truth`, and in the details panel's **Startup taps (saved in graph file)** tick **publish** for the output `pose`: every run then publishes it on `/fw/tap/drive/truth/pose`. The details panel says `Only in the world`: such a block has no code, its ports are its bindings.
 
 The graph file:
 

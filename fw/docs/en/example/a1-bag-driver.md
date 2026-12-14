@@ -138,7 +138,7 @@ Add `my_slam.graph.yaml` under `graphs/` and open it on the canvas:
 
 1. Press **New box** and name it `main`. Drag `euroc_mcap_driver` into it from the palette on the left, keeping the default name `euroc_mcap_driver`.
 2. Right-click `euroc_mcap_driver.params` → **Connect a URI...**, and choose `config://euroc_mcap_driver.yaml`.
-3. Select `euroc_mcap_driver`, and in the details panel's **Taps** tick **publish** for `left`, `imu` and `groundtruth`. The row of `calib` has no tick box; a note beside it says why it cannot be tapped.
+3. Select `euroc_mcap_driver`, and in the details panel's **Startup taps (saved in graph file)** tick **publish** for `left`, `imu` and `groundtruth`. The row of `calib` has no tick box; a note beside it says why it cannot be tapped.
 4. Open the graph as text (`fw: Open the graph as text`) and add `use_sim_time: true` at the top.
 
 **`graphs/my_slam.graph.yaml`**

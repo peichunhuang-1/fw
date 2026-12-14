@@ -54,7 +54,7 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 
 本節是編輯器操作的對照表；完整的操作流程與畫面見[範例教學](../example/README.md)；編輯器依據什麼、執行中如何經 `fw_agent` 與各框連線，見[編輯器、統計與 fw_agent](../concepts/tools-agent.md)。
 
-在容器內開啟 `*.graph.yaml` 時，預設以畫布顯示，右上角的按鈕可切換回文字。專案尚未建置時，畫布會提示先執行 `colcon build`。
+在容器內開啟 `*.graph.yaml` 時，預設以畫布顯示，右上角的按鈕可切換回文字。專案尚未建置時，畫布會提示先執行 `colcon build`，且左側面板是空的，連內建 block 也沒有：按畫布工具列的 **Build**，建置完成後面板會列出專案的 block 與內建 block。
 
 | 目的 | 操作 |
 |---|---|

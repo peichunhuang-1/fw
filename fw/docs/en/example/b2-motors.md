@@ -272,7 +272,7 @@ Open `graphs/drive.graph.yaml` and switch to **Real**:
 1. Drag `Motors` into the box `drive` and name it `motors`.
 2. Connect `config://bench.yaml` to `motors.params` (right-click the port → **Connect a URI...**).
 3. Drag from the robot node's **hardware** port to `motors.hw`. This port only connects to inputs of an `FW_HARDWARE` type; dragged onto another input it does not drop, and the reason is shown next to the pointer.
-4. In the **Taps** column, tick **publish** for `encoders`.
+4. Select `motors`, and in the details panel's **Startup taps (saved in graph file)** tick **publish** for `encoders`.
 
 `fw check` now reports `device 'motors' (Motors) has no period`: a device outside a group needs the graph to say how often it is read. The canvas has no field for it: press the **Open the graph as text** icon on the tab's title bar (`fw: Open the graph as text` in the command palette) and add `period: 2ms` to `motors`. When B3 puts it in a group, this goes away again.
 

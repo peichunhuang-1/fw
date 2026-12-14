@@ -54,7 +54,7 @@ The flags' `fw scaffold` turns its flags into a spec first, and both write the s
 
 This section is a quick reference for the editor's operations. For complete walkthroughs with screenshots, see the [example tutorial](../example/README.md); for what the editor is based on and how it connects to boxes through `fw_agent` while running, see [The editor, statistics and fw_agent](../concepts/tools-agent.md).
 
-Opening a `*.graph.yaml` inside the container shows the canvas by default; the button at the top right switches back to text. When the project is not built yet, the canvas prompts to run `colcon build` first.
+Opening a `*.graph.yaml` inside the container shows the canvas by default; the button at the top right switches back to text. When the project is not built yet, the canvas prompts to run `colcon build` first, and the palette stays empty, the built-in blocks too: press **Build** in the canvas toolbar, and when it is done the palette lists the project's blocks and the built-in ones.
 
 | Goal | Operation |
 |---|---|

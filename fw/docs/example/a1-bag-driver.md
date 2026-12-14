@@ -138,7 +138,7 @@ lossless: false
 
 1. 按 **New box**，名稱 `main`。從左側面板把 `euroc_mcap_driver` 拖進去，名稱用預設的 `euroc_mcap_driver`。
 2. 在 `euroc_mcap_driver.params` 上按右鍵 → **Connect a URI...**，選 `config://euroc_mcap_driver.yaml`。
-3. 點選 `euroc_mcap_driver`，在詳情面板的 **Taps** 勾選 `left`、`imu`、`groundtruth` 的 **publish**。`calib` 那一列沒有勾選框，旁邊說明它不能 tap 的原因。
+3. 點選 `euroc_mcap_driver`，在詳情面板的 **Startup taps (saved in graph file)** 勾選 `left`、`imu`、`groundtruth` 的 **publish**。`calib` 那一列沒有勾選框，旁邊說明它不能 tap 的原因。
 4. 以文字開啟圖檔（`fw: Open the graph as text`），在最上面加上 `use_sim_time: true`。
 
 **`graphs/my_slam.graph.yaml`**
