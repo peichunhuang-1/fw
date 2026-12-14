@@ -18,6 +18,7 @@ demo/
 ├── filesystem/plugins/            custom file plugins
 ├── config/  bags/  data/          the folders of config://, bags:// and data://
 ├── graphs/*.graph.yaml            graph files
+├── graphs/*.graph.layout.json     where the canvas places each graph's nodes (written by the graph editor; does not change a run)
 ├── graphs/trees/*.tree.yaml       behavior-tree files
 ├── systems/*.graph.yaml           system graphs that place other packages' sub-graphs (not installed; see below)
 ├── out/runs/                      a run's recordings, one folder per session (written by Run and fw launch; see Recording)
