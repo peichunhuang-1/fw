@@ -1,39 +1,43 @@
 # UI exploration: Run the example
-Date: 2026-12-15. fw commit: d8b613d. Mission: ui-lab/missions/01-run-example.md. Tester: fw-tester (haiku).
-Trace: /home/peichun/fw-ui-lab/out/trace-2026-12-14T18-23-57-777Z.jsonl
-Previous run: 45f2f32:ui-lab/findings/2026-12-13-01-run-example.md
+Date: 2026-12-15. fw commit: affcd94. Mission: ui-lab/missions/01-run-example.md. Tester: fw-tester (haiku).
+Trace: /home/peichun/fw-ui-lab/out/trace-2026-12-14T20-16-45-942Z.jsonl
+Previous run: affcd94:ui-lab/findings/01-run-example.md
 
 ## Findings
 
 ### F1. The "build first" banner still names `colcon build`, not the canvas's Build, and has no button
-- Kind: ux (the previous run's F1, unchanged)
-- Where the tester was: opening graphs/example.graph.yaml in a fresh project; trace lines 4-6 (18:24:59-18:25:04)
-- Seen / expected: banner "fw check did not run: /lab/work/demo/install/setup.bash does not exist: build the project first (colcon build), or set fw.setupScript". The tester found Build from the README this time (README now says Build, Run · real, Stop), but noted that the banner itself has no button and does not point to the toolbar's Build. Expected the banner to name **Build** on the canvas toolbar, or to carry a Build button.
-- Screens: ![5: the banner before the first build, Build on the toolbar beside it](01-run-example/0005-mark.jpg)
-- Cause: fw/editor/src/project_env.ts:46 writes the missing-setup-script text in terminal terms ("colcon build"); the graph editor shows it as a plain check banner without an action. Build's first-build path: fw/editor/src/block_ui.ts (firstEnv) and graph_editor.ts.
+- Kind: ux (the previous runs' F1, unchanged)
+- Where the tester was: opening graphs/example.graph.yaml in a fresh project; trace lines 6-8 (20:22:00-20:22:05)
+- Seen / expected: banner "fw check did not run: /lab/work/demo/install/setup.bash does not exist: build the project first (colcon build), or set fw.setupScript" above the canvas, with Run · real enabled beside it. The tester found Build on the toolbar themself, but reported that the banner is the only hint, does not point to the toolbar's Build and has no button, and that Run · real looks ready before any build. Pressing Run · real before a build is refused with the same text (the run's failure is the same environment message), so the user is again sent to a terminal. Expected: the banner (and a Run refused for this reason) names **Build** on the canvas toolbar, or carries a Build button.
+- Screens: ![7: the banner before the first build, Build and an enabled Run · real on the toolbar](01-run-example/0007-mark.jpg)
+- Cause: fw/editor/src/project_env.ts:46 writes the missing-setup-script text in terminal terms ("colcon build"); the graph editor shows it as a plain check banner without an action; fw/editor/src/graph_editor.ts:1319-1330 (startRun) shows the same text as the run's failure when Run is pressed unbuilt. The first-build path the Build button takes: graph_editor.ts firstBuildEnv (around :1997).
 - Done: open
-- To test it again: fresh `fw new`, open graphs/example.graph.yaml: the banner should name (or offer) the toolbar's Build. Unit test on project_env's failure text for a missing script.
+- To test it again: fresh `fw new`, open graphs/example.graph.yaml: the banner should name (or offer) the toolbar's Build; press Run · real before Build: the failure should do the same. Unit test on project_env's failure text for a missing script.
 
-### F2. The red "recording" session button still shows on a run that records nothing; its folder is gone after Stop
-- Kind: ux (the previous run's F4, unchanged)
-- Where the tester was: running the example and after Stop; trace lines 9-12 (18:25:15-18:25:24)
-- Seen / expected: while running, the toolbar shows a red-dotted "20261214-182507_example" button (title "Recording to ...") and the terminal says "recording to .../out/runs/20261214-182507_example". After Stop, project/out/runs/ is empty: nothing was recorded and the folder was removed at exit. The tester noted that nothing tells where the output goes or that a session folder is written; the red indicator says something is recorded when nothing is.
-- Screens: ![9: running, red session button on the toolbar](01-run-example/0009-wait.jpg) ![12: after Stop, out/ in the Explorer but out/runs is empty](01-run-example/0012-wait.jpg)
+### F2. The red "recording" session button still shows on a run that records nothing
+- Kind: ux (the previous runs' F2/F4, unchanged)
+- Where the tester was: running the example; trace lines 11-13 (20:22:10-20:22:19)
+- Seen / expected: while running, the toolbar shows a red-dotted "20261214-202209_example" button and the terminal says "fw: session 20261214-202209_example, recording to /lab/work/demo/out/runs/20261214-202209_example", though the example has no tap or recording block. The tester did not comment on it this time (they called it "a session name"), but the indicator still claims a recording. Expected: no red recording indicator or "recording to" line unless something records.
+- Screens: ![11: running, red session button on the toolbar, "recording to" in the terminal](01-run-example/0011-mark.jpg)
 - Cause: fw/src/launch_file.cpp:106-110 (generated `_session()` prints "recording to" for every launch, `_remove_if_empty` at exit); fw/editor/src/run_state.ts:33 sets `recording` from any live box's session; fw/editor/webview/graph/panels.tsx:249-253 draws it as a red recording button.
 - Done: open
 - To test it again: run the example: a red recording button appears; Stop: out/runs/ has no session folder. The indicator (and the "recording to" line) should appear only when a tap or block records.
 
 Not a problem:
-- "The robot box (No robot configured (required for Sim), robots root: not set) may look like something the run needs": the card itself says it is for Sim, Real is the selected target, and Real's tooltip now says "On this machine: the graph names no robot" (concepts/project.md says the same). The tester ran Real without touching it. No change.
-- "[docs] README says Run · real, Stop, output in the terminal; no note on where the output goes or on out/runs": the output appeared in the terminal named `fw: example.graph.yaml`, as both the README and concepts/project.md ("Build and run": the terminal's name, the fw build Output channel) say; the project tree in concepts/project.md describes out/runs/. The session folder part is F2 (a folder that is announced and then removed), not a docs gap.
-- "No errors during the whole run": a note. The tester's account of the example (pulse emits n each tick, ExamplePrint logs "n -> 2n", runs until stopped) is right.
+- "[ux] Run · real is enabled before a build; consider disabling it or offering Build inline": the part that is a problem is F1 (the message that sends the user to a terminal). Run staying enabled is fine as long as its refusal points to Build.
+- "[ux] build/install/log/out/.fw folders appeared after Build and Run without a prompt": that is what Build and Run do; concepts/project.md (both languages) lists these folders in the project layout. The tester calls it "fine".
+- "[docs] did not consult the docs; did not open example_job.graph.yaml": a note; the mission did not need either.
+- "[ux] the robot box (No robot configured (required for Sim), robots root: not set) may look like it blocks the example": the card says it is for Sim, Real was selected, and the run went through without touching it (as in the previous run). No change.
+- "[ux] the run panel moves when Running appears; Stop appears only in the moved state, so the layout changes under the cursor": the panel grows to the left (Running, session, Live), but Stop takes Run · real's place: the tester clicked Run · real and Stop at the same point (1372,124, trace lines 10 and 14) and both worked. ![14: after Stop, Run · real back at the same place](01-run-example/0014-click.jpg) No change.
+- "No errors with any action": a note. The tester's account of the example (pulse emits n each tick, ExamplePrint logs "n -> 2n", stops cleanly on Stop with exit code 0) is right.
 
 ## Previous findings
 
-Of 45f2f32:ui-lab/findings/2026-12-13-01-run-example.md (fw 12cbc21). No regression: everything that worked then worked now, and the mission went straight through (README -> Build -> Run · real -> Stop, 12 trace lines against 17 before).
+Of affcd94:ui-lab/findings/01-run-example.md (fw d8b613d). No regression: the mission went straight through (open example -> Build -> Run · real -> Stop, 14 trace lines against 12 before; the tester did not read the README this time and still found Build on the toolbar).
 
-- **F1 (banner names colcon build, not Build): still there.** Same text, no button (this run's F1). The tester got past it only because the README now names Build.
-- **F2 (Build shows no progress): fixed, as far as this run can show.** The build took 1 s here, so the progress notification had no time to show; the end is now visible: the status bar says "demo built in 1 s", the banner goes and the palette fills. ![7: "demo built in 1 s" in the status bar after Build](01-run-example/0007-mark.jpg) To see the progress itself, a mission with a longer build (a new block) is needed.
-- **F3 (Real / Run · real tooltips speak of robot hardware): fixed in the code (panels.tsx RunButtons/TargetSwitch, b371a1c), not seen on screen this run.** The tester did not hover, and the button titles are not in the accessibility tree; it did not need them, and did not ask what Real meant this time.
-- **F4 (red recording indicator on every run): still there** (this run's F2): the red session button and "recording to" line on a run that records nothing; out/runs/ empty after Stop.
-- **F5 (README only gives the terminal way): fixed.** The new project's README.md "Check and run" ends with the editor's way (open the example, Build with no sourcing, Run · real, Stop), and the tester read it first and followed it (progress step 1). concepts/project.md (both languages) says the same, with where the output appears.
+- **F1 (banner names colcon build, not Build, no button): still there.** Same text, no button (this run's F1). ![7: the banner before the first build](01-run-example/0007-mark.jpg)
+- **F2 (red recording session button on a run that records nothing): still there** (this run's F2). ![11: red session button and "recording to" line](01-run-example/0011-mark.jpg) The other half (out/runs/ empty after Stop) was not checked this run: out/ is in the Explorer after Stop (line 14) but the tester did not open it.
+- Carried from the run before (45f2f32), as that file listed them:
+  - **Build shows no progress: fixed, as far as this run can show.** The build again took 1 s; the end is visible ("demo built in 1 s", banner gone, palette filled), per the tester's step 2 and line 9. ![9: after Build, banner gone](01-run-example/0009-mark.jpg)
+  - **Real / Run · real tooltips speak of robot hardware: not exercised.** The tester did not hover.
+  - **README only gives the terminal way: fixed (as before), not exercised.** The tester did not open the README this run.
