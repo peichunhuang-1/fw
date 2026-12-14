@@ -636,8 +636,8 @@ boxes:
       offered.push(choices.map((c) => c.value));
       return choices[0].value as never;
     };
-    // The robot's list shows at once and takes the running world's robots as they come: here, with all of it
-    second.session.pickSoon = async (title, now, later) => second.session.pick(title, [...(await later), ...now]);
+    // The robot's list shows at once and takes the running world's robots below it as they come: here, with all of it
+    second.session.pickSoon = async (title, now, later) => second.session.pick(title, [...now, ...(await later)]);
     second.session.pickKind = async (more: string[] = []) => more[0];
     second.session.ask = async (_prompt, _hint, _problem, value) => value;  // the output's name: the resource's
     await clickWhenThere(second.session, "#new-block");

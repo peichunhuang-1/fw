@@ -155,8 +155,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
   // Tests answer in place of the input box
   ask = (prompt: string, placeHolder: string, problem?: (value: string) => string | null, value?: string) =>
     vscode.window.showInputBox({ prompt, placeHolder, value, validateInput: problem ? (v) => problem(v) ?? undefined : undefined });
-  // A choice shown at once with what is known now; what comes later (the running world, asked for seconds) is put first
-  // as it comes, the list busy till then. Tests answer in place of it.
+  // A choice shown at once with what is known now; what comes later (the running world, asked for seconds) is added
+  // below it as it comes, the list busy till then. The rows shown do not move and the highlighted one stays highlighted:
+  // put first, the late rows took the Enter or the click meant for the row the user was on (ui-lab 2026-12-15-03 F1).
+  // Tests answer in place of it.
   pickSoon = async <T extends string>(title: string, now: Choice<T>[], later: Promise<Choice<T>[]>): Promise<T | undefined> => {
     type Item = vscode.QuickPickItem & { value: T };
     const qp = vscode.window.createQuickPick<Item>();
@@ -165,7 +167,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
     qp.busy = true;
     let open = true;
     void later.then((more) => {
-      if (open) qp.items = [...more.map((c) => ({ ...c })), ...now.map((c) => ({ ...c }))];
+      if (!open || more.length === 0) return;
+      const on = qp.activeItems[0];
+      qp.items = [...qp.items, ...more.map((c) => ({ ...c }))];
+      if (on) qp.activeItems = [on];
     }, () => undefined).finally(() => {
       if (open) qp.busy = false;
     });
