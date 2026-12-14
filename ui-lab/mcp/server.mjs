@@ -29,6 +29,16 @@ fs.mkdirSync(path.join(LAB, "out"), { recursive: true });
 const STAMP = new Date().toISOString().replace(/[:.]/g, "-");
 const TRACE = path.join(LAB, "out", `trace-${STAMP}.jsonl`);
 const SHOTS = path.join(LAB, "out", `shots-${STAMP}`);
+// out/ keeps the newest LAB_KEEP_RUNS runs (a trace and its shots folder, this one counted); older ones go. A run's
+// findings keep the pictures they link (shots.mjs pick), so an old trace is needed only for its sheet.
+{
+  const keep = Math.max(1, Number(process.env.LAB_KEEP_RUNS ?? 5)) - 1;
+  const out = path.join(LAB, "out");
+  const stamps = [...new Set(fs.readdirSync(out).map((f) => f.match(/^(?:trace-(.+)\.jsonl|shots-(.+))$/))
+    .filter(Boolean).map((m) => m[1] ?? m[2]))].sort();
+  for (const s of stamps.slice(0, Math.max(0, stamps.length - keep)))
+    for (const f of [`trace-${s}.jsonl`, `shots-${s}`]) fs.rmSync(path.join(out, f), { recursive: true, force: true });
+}
 // The kept pictures: scale of the screen and JPEG quality. 0.75 and 45 keep VS Code's text readable at ~45 KB a picture
 const KEEP = process.env.LAB_SHOTS !== "0";
 const KEEP_SCALE = Number(process.env.LAB_SHOT_SCALE ?? 0.75);

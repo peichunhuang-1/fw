@@ -1,7 +1,7 @@
 // The pictures of a run, for the people who review it (the MCP server keeps one per trace line, see server.mjs).
 //
 //   node shots.mjs pick <findings.md>   copy the pictures the findings file shows into its folder, next to it:
-//                                       findings/2026-12-14-03-x.md links ![..](2026-12-14-03-x/0053-drag.jpg), and
+//                                       findings/03-x.md links ![..](03-x/0053-drag.jpg), and
 //                                       0053-drag.jpg comes from the shots folder of the trace its header names
 //   node shots.mjs sheet [trace.jsonl]  write index.html in the run's shots folder: every line of the trace with its
 //                                       picture, the marks between them (default: the newest trace)
@@ -27,7 +27,7 @@ function pick(findings) {
     if (!link.startsWith(stem + "/")) { console.error(`! ${link}: a picture of this file links ${stem}/<name>`); missing++; continue; }
     const name = link.slice(stem.length + 1);
     const to = path.join(dir, name);
-    if (fs.existsSync(to)) continue;
+    // Always copied: a re-run rewrites the same findings file, and 0053-drag.jpg of the last run is another picture
     const src = path.join(from, name);
     if (!fs.existsSync(src)) { console.error(`! ${link}: not in ${from}`); missing++; continue; }
     fs.mkdirSync(dir, { recursive: true });

@@ -15,7 +15,7 @@
 | 操作介面 | `mcp/server.mjs`（MCP server `fw-ui-lab`，登記在根目錄的 `.mcp.json`） | 經 CDP 以真實輸入操作 VS Code，見下 |
 | agent 與 skill | `claude/agents/fw-tester.md`、`fw-mentor.md`、`claude/skills/ui-explore/` | `lab.sh link` 連到 `.claude/`（`.claude/` 不進版控） |
 | 任務 | `missions/*.md` | 目標、起點、完成條件、上限；只寫使用者的目標，不寫怎麼操作 |
-| 結果 | `findings/<日期>-<任務>.md` 與同名資料夾；`~/fw-ui-lab/out/trace-*.jsonl`、`shots-*/` | mentor 寫的發現與它引用的截圖；每個動作的紀錄與截圖 |
+| 結果 | `findings/<任務>.md` 與同名資料夾；`~/fw-ui-lab/out/trace-*.jsonl`、`shots-*/` | mentor 寫的發現與它引用的截圖（每個任務一份，重跑時覆寫，舊的留在 git 歷史）；每個動作的紀錄與截圖（只留最近幾趟） |
 
 ## MCP 工具
 
@@ -37,6 +37,7 @@
 agent 只在要求時才看圖，但審查報告的人需要圖。所以每個動作、每個 `mark`、每次 `screenshot` 之後，server 都另存一張小圖到 `~/fw-ui-lab/out/shots-<時間>/`（與 `trace-<時間>.jsonl` 同一個時間），檔名是它在 trace 的行號（`0053-drag.jpg`），滑鼠位置畫紅圈；trace 那一行的 `shot` 指向它。這些圖不送給 agent，不花它的 token。預設縮成 0.75 倍、JPEG 品質 45，一張約 45 KB，VS Code 的字仍可讀。
 
 - **findings 裡的圖**：mentor 在每個 finding 的 `Screens:` 行連結一到三張（`![53: 拖放後的 block](2026-12-14-03-tutorial-b1/0053-drag.jpg)`），再執行 `node ui-lab/mcp/shots.mjs pick <findings 檔>`，把連結到的圖複製進 findings 旁的同名資料夾。這個資料夾進版控，只放被引用的圖。
+- **重跑同一個任務**：覆寫同一份 `findings/<任務>.md` 與它的資料夾，不另開新檔；檔頭的 `Previous run: <commit>:<路徑>` 指向上一趟（`git show` 看得到），檔尾的 `## Previous findings` 逐條比較上一趟的發現。要保留上一趟，就在重跑前 commit。
 - **整趟 run**：`node ui-lab/mcp/shots.mjs sheet [trace]`（預設最新的 trace）在 shots 資料夾寫出 `index.html`：trace 的每一行、它的圖、mark 標黃、錯誤標紅。用瀏覽器開，可以從 findings 的行號跳過去（`#L53`）。不進版控。
 
 | 環境變數 | 預設 | 用途 |
@@ -44,6 +45,7 @@ agent 只在要求時才看圖，但審查報告的人需要圖。所以每個�
 | `LAB_SHOTS` | `1` | `0`：不存圖 |
 | `LAB_SHOT_SCALE` | `0.75` | 存圖的縮放 |
 | `LAB_SHOT_QUALITY` | `45` | 存圖的 JPEG 品質 |
+| `LAB_KEEP_RUNS` | `5` | `out/` 保留最近幾趟的 trace 與 shots 資料夾（含這一趟）；server 啟動時刪掉更舊的 |
 
 ## 使用
 

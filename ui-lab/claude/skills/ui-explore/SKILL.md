@@ -19,15 +19,23 @@ The argument is a mission: a file in `ui-lab/missions/` (by name or number), or 
    run builds fw and the extensions, several minutes). A mission that needs an existing state says so; otherwise
    every mission starts fresh: run `ui-lab/lab.sh up --no-build` before it if the lab was used by another mission.
    `--no-build` skips building fw and the extensions again; leave it out when fw's code changed since the last run.
-3. Make the findings file `ui-lab/findings/<YYYY-MM-DD>-<mission>.md` with this header:
+3. The findings file is `ui-lab/findings/<mission>.md` (the mission file's name, `03-tutorial-b1.md`; a goal in the
+   user's words gets a short name of its own). One file per mission: a re-run rewrites it, git keeps the runs before.
+   If it exists, it is the previous run: note `git log -1 --format=%h -- <file>`, keep its findings in mind for the
+   comparison at the end, then empty the file and its pictures folder (`rm -rf ui-lab/findings/<mission>/`) and write
+   this header (no new file with a date or "-rerun" in its name):
 
    ```
    # UI exploration: <mission title>
    Date: <date>. fw commit: <git rev-parse --short HEAD>. Mission: ui-lab/missions/<file>.
    Trace: <newest ~/fw-ui-lab/out/trace-*.jsonl once the run started>
+   Previous run: <commit>:ui-lab/findings/<mission>.md   (only when there was one)
 
    ## Findings
    ```
+
+   A file that is not committed yet (a re-run in the same session) has no commit: compare against what it says, and
+   tell the user that the earlier version is gone unless they commit between runs.
 
 ## 1. The loop
 
@@ -48,6 +56,8 @@ The argument is a mission: a file in `ui-lab/missions/` (by name or number), or 
 ## 2. The end
 
 1. Give the mentor the tester's last report (its FINDINGS) to record, even when the mission was done without asking.
+   With a previous run, also ask for a `## Previous findings` section at the end: each finding of that run (`git show
+   <commit>:ui-lab/findings/<mission>.md`), fixed, still there or not exercised.
 2. Read the findings file and the docs/skill changes the mentor made (`git diff --stat fw/docs fw/tools/templates`).
    Run `node ui-lab/mcp/shots.mjs pick <findings file>` (the pictures the findings link, into the folder next to it;
    fix or drop a link it reports missing) and `node ui-lab/mcp/shots.mjs sheet <trace>` (the whole run as a page:
