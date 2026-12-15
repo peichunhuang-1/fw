@@ -21,9 +21,20 @@ import os from "node:os";
 import path from "node:path";
 
 const LAB = process.env.LAB_DIR ?? path.join(os.homedir(), "fw-ui-lab");
-const PROJECT = process.env.LAB_PROJECT ?? "demo";
+// The lab's project: the one `lab.sh up` started with (state/project, written each time, so a lab started again with
+// another project, `--start diffbot_fw@b1`, is followed without restarting this server); LAB_PROJECT before any.
+const project = () => {
+  try {
+    return fs.readFileSync(path.join(LAB, "state", "project"), "utf8").trim() || null;
+  } catch {
+    return null;
+  }
+};
 const CDP = `http://127.0.0.1:${process.env.LAB_CDP_PORT ?? 9222}`;
-const ROOTS = { project: path.join(LAB, "work", PROJECT), docs: path.join(LAB, "docs") };
+const ROOTS = {
+  get project() { return path.join(LAB, "work", project() ?? process.env.LAB_PROJECT ?? "demo"); },
+  docs: path.join(LAB, "docs"),
+};
 const LOGS = path.join(LAB, "state", "profile", "logs");
 fs.mkdirSync(path.join(LAB, "out"), { recursive: true });
 const STAMP = new Date().toISOString().replace(/[:.]/g, "-");

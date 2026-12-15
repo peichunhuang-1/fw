@@ -214,7 +214,7 @@ fw scaffold Motors --kind device --input params=diffbot_fw::BenchParams:latest \
     --output encoders=diffbot_fw/WheelAngles
 ```
 
-The skeleton is in `devices/Motors/Motors.cpp`, with `open` / `close` (opening and closing the connection), `read` (one read) and a function that writes the torques. The model needs no connection, so `open` / `close` go, and `read` takes the parameters:
+It needs the types of B2.1 and the two structs of B2.2 written first: a type fw cannot find is written into the skeleton as `TODO_…` (`TODO_diffbot_fw_WheelAngles`), which does not build, and `fw scaffold` warns of it (`warning: fw cannot name diffbot_fw/WheelAngles`). The skeleton is in `devices/Motors/Motors.cpp`, with `open` / `close` (opening and closing the connection), `read` (one read) and a function that writes the torques. The model needs no connection, so `open` / `close` go, and `read` takes the parameters:
 
 **`devices/Motors/Motors.cpp`**
 
@@ -263,7 +263,7 @@ The project now has a block of its own, so the three example blocks from `fw new
 rm -r drivers/example_count drivers/example_pulse algorithms/example
 ```
 
-Press **Build**. The full rules for devices are in [Devices and actuators](../concepts/device.md#devices).
+Press **Build** on the canvas toolbar (open any graph, such as `graphs/drive.graph.yaml`; the command palette has no Build), or run `colcon build` in a terminal. The full rules for devices are in [Devices and actuators](../concepts/device.md#devices).
 
 ## B2.4 On the graph
 
@@ -315,11 +315,11 @@ ros2 topic echo --once /fw/tap/drive/motors/encoders --field position
 ```
 
 ```text
-- 0.0
-- 0.0
+array('d', [0.0, 0.0])
+---
 ```
 
-No block writes a torque yet, so the wheels stand still. With the test world still up ([B1.3](b1-robot-sim.md#b13-starting-the-test-world)), press **Stop**, switch to **Sim** and press **Run · sim**: the result is the same, only the data comes from the world. Select `motors`: the details panel shows the reads per second (about 500) and the writes (0).
+No block writes a torque yet, so the wheels stand still. With the test world still up ([B1.3](b1-robot-sim.md#b13-starting-the-test-world); if you stopped it, the robot node under **Sim** says `no world running`: start it again as there), press **Stop**, switch to **Sim** and press **Run · sim**: the result is the same, only the data comes from the world. Select `motors`: the details panel counts the writes (0) and the reads, and its `encoders` row shows the rate: about 500 /s under the real target; under the sim target the device reads at the world's pace, 500 /s times the `/clock` rate the robot node shows (about 250 /s at `0.50×`).
 
 ## Check
 

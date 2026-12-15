@@ -8,10 +8,13 @@
 <step> is start (where B1 starts) or a chapter (b1 ... b6: where that chapter leaves the project).
 
 compare leaves out what a build or a run writes (build/ install/ log/ out/ .fw/, *.layout.json, launch files) and
-compares YAML files (graphs, robot.yaml, config/) as data: comments, quotes, the order of keys and a key whose value
-is empty (the editor's edges: []) do not count; the order of a list does. Exit 0 when they are the same, 1 when not.
+compares YAML files (graphs, robot.yaml, config/) as data: comments, quotes, the order of keys, a key whose value is
+empty (the editor's edges: []) and the spaces around an edge's arrow do not count; the order of a list does. XML
+files (package.xml) are compared as elements, in any order. Exit 0 when they are the same, 1 when not.
 """
 import fnmatch
+import re
+import xml.etree.ElementTree as ET
 import io
 import subprocess
 import sys
@@ -22,7 +25,7 @@ import yaml
 
 FW = Path(__file__).resolve().parent.parent / "fw"
 SKIP = ["build/*", "install/*", "log/*", "out/*", ".fw/*", ".git/*", "*.layout.json", "*.launch.py", "*/__pycache__/*"]
-AS_DATA = ["*.yaml", "*.yml"]
+AS_DATA = ["*.yaml", "*.yml", "*.xml"]
 
 
 def commit(target):
@@ -54,13 +57,22 @@ def files(target):
     return out
 
 
-def data(text):
-    """YAML as data, a key whose value is an empty list or map left out"""
-    def strip(v):
+def data(text, path):
+    """The file as data. YAML: a key whose value is an empty list or map left out, and an edge's string
+    (`a.out -> b.in`) with the spaces around its arrow as fw reads it (they are trimmed). XML (package.xml): the
+    elements, their attributes and text, in any order."""
+    if path.endswith(".xml"):
+        def element(e):
+            return (e.tag, tuple(sorted(e.attrib.items())), (e.text or "").strip(), sorted(element(c) for c in e))
+        return element(ET.fromstring(text))
+
+    def strip(v, key=None):
         if isinstance(v, dict):
-            return {k: strip(x) for k, x in v.items() if x not in ([], {})}
+            return {k: strip(x, k) for k, x in v.items() if x not in ([], {})}
         if isinstance(v, list):
-            return [strip(x) for x in v]
+            return [strip(x, key) for x in v]
+        if key == "edges" and isinstance(v, str):
+            return re.sub(r"\s*->\s*", " -> ", v.strip())
         return v
     return strip(yaml.safe_load(text))
 
@@ -99,9 +111,9 @@ def main():
             elif answer[path] != mine[path]:
                 if any(fnmatch.fnmatch(path, p) for p in AS_DATA):
                     try:
-                        same = data(answer[path]) == data(mine[path])
-                    except yaml.YAMLError as e:
-                        diffs.append(f"differs:  {path} (not YAML: {e})")
+                        same = data(answer[path], path) == data(mine[path], path)
+                    except (yaml.YAMLError, ET.ParseError) as e:
+                        diffs.append(f"differs:  {path} (cannot be read: {e})")
                         continue
                     if same:
                         continue

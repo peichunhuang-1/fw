@@ -18,6 +18,8 @@ IMAGE="${LAB_IMAGE:-fw-dev-editor:humble}"
 DIR="${LAB_DIR:-$HOME/fw-ui-lab}"   # outside any git repository: the project fw new makes lives here
 PORT="${LAB_CDP_PORT:-9222}"
 PROJECT="${LAB_PROJECT:-demo}"
+# status and compare: the project the lab was started with
+[ -z "${LAB_PROJECT:-}" ] && [ "${1:-}" != up ] && [ -s "$DIR/state/project" ] && PROJECT="$(cat "$DIR/state/project")"
 
 cdp_up() { curl -sf "http://127.0.0.1:$PORT/json/version" > /dev/null; }
 
@@ -43,7 +45,8 @@ case "${1:-}" in
       echo "no image $IMAGE: docker build -t fw-dev:humble fw/docker && docker build -t fw-dev-editor:humble -f fw/docker/Dockerfile.editor fw/docker" >&2
       exit 1; }
     docker rm -f "$NAME" > /dev/null 2>&1 || true
-    mkdir -p "$DIR"
+    mkdir -p "$DIR/state"
+    echo "$PROJECT" > "$DIR/state/project"   # the MCP server's project/, and status's
     # Host network: VS Code's CDP listens on 127.0.0.1 only, and the host's MCP server must reach it.
     # ROS stays on this machine (ROS_LOCALHOST_ONLY) in a domain of its own.
     docker run -d --name "$NAME" --network host --shm-size=1g \
