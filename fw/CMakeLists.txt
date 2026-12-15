@@ -607,6 +607,11 @@ if(BUILD_TESTING)
   add_test(NAME spec_doc
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_spec_doc.py $<TARGET_FILE:fw> ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(spec_doc PROPERTIES TIMEOUT 60)
+  # The tutorial's listings are its answers' files, the commits examples/tutorial.yaml names; the example projects'
+  # main is the last chapter's but for the files listed beyond it
+  add_test(NAME tutorial
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_tutorial.py ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(tutorial PROPERTIES TIMEOUT 120)
   # The simulator protocol's constants: sim_protocol.hpp, the mock world and sim-protocol.md, zh and en (refactor
   # plan phase 2)
   add_test(NAME sim_protocol

@@ -48,6 +48,7 @@ Copy `graphs/diffbot.graph.yaml` to `systems/diffbot_slam.graph.yaml`, open it o
 4. **The cameras' calibration.** The sub-graph's `calib` is the calibration of the stereo pair and the IMU (`calib/StereoImuRig`). `orb_slam3_fw`'s `StereoRig` makes it from the two `camera_info`s and a parameter file (the extrinsics between the eyes and from the camera to the IMU, and the IMU's noise). From the palette's group `orb_slam3_fw`, drag `StereoRig` into `slam` and name it `rig`.
 5. Connect: `cameras.left` → `slam.left`, `cameras.right` → `slam.right`, `imu.imu` → `slam.imu`, `cameras.left_info` → `rig.left_info`, `cameras.right_info` → `rig.right_info`, `rig.calib` → `slam.calib`.
 6. **Feedback.** Delete `odom.pose` → `controller.pose` and connect `slam.pose` → `controller.pose` instead. The odometry still publishes `/odom`; its `odom → base_link` no longer goes to `/tf` (delete `tf` and `odom.tf` → `tf.base`), so that two sources do not compete for the same frame.
+7. In **Taps**, tick **record** for `slam.pose`, to compare it later with `odom.pose` and `truth.pose`.
 
 The port types of `cameras` and `imu`: a block that exists only in the world takes the world's message types by default (`sensor_msgs/msg/Image`), but every input they feed here wants fw's native type `fw::Image`, whose `.msg` form is exactly `sensor_msgs/msg/Image`; so the ports take `fw::Image` and connect directly ([Simulation](../concepts/sim.md#binding-blocks-to-the-world)). On a real robot these would be the camera's and the IMU's drivers, bound the same way.
 

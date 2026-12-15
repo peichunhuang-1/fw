@@ -1,0 +1,34 @@
+# The example tutorial's answers (docs/example/README.md): for each project, the commit of its branch `tutorial` that
+# is where each chapter leaves the reader's project. They are the answers a reader's project is compared with, and
+# where a UI lab mission on a chapter starts (ui-lab/lab.sh up --start diffbot_fw@b1 is the project as B2 finds it).
+#
+# A chapter's commit holds what its text lists: each file shown whole under **`<path>`** in the chapter, zh and en, is
+# that commit's file (tests/check_tutorial.py). Changing a chapter's code or graph means changing its commit and those
+# after it (rebase the branch, push it beside the old one, and write the new commits here): this file pins them, as the
+# submodule pins main, so an older fw commit still finds the answers of its own docs.
+#
+# The project's main is the last chapter plus what the tutorial does not make; `beyond` lists the files where they
+# may differ, and every other file of main is the last chapter's.
+diffbot_fw:
+  start: e8b99722e40eaa67e2f662b97e4e86338699cc1e   # fw new diffbot_fw: where B1 starts
+  b1: d5048f7747324c4b3935b992b5e1295f7ecf0ebc
+  b2: 58c007d16bf3e528be8dd1ac932a22d84ec41a60
+  b3: aa4c6fdc328e3854e8b6730068896ef1683d1332
+  b4: 6073b57669d4b1e2a77d5167f93d01352a42183f
+  b5: 9a7b72c8d43a1c4b0d72361168268c6c69cecc70
+  b6: c2a1e90bfe552788d31f65ec46bddf52ca3230b3
+  beyond:
+    - .gitignore                  # main's is fw new's of an older fw
+    - CMakeLists.txt              # installs robots/, registers tests/
+    - package.xml                 # description, maintainer, license
+    - LICENSE
+    - README.md
+    - robots/diffbot/README.md
+    - robots/diffbot/robot.yaml   # the lidar
+    - graphs/diffbot.graph.yaml   # the world's lidar
+    - tests/check_wheel_loop.py
+    - config/.gitkeep             # fw new's placeholders, gone from main
+    - graphs/trees/.gitkeep
+    - params/.gitkeep
+    - systems/.gitkeep
+    - types/.gitkeep

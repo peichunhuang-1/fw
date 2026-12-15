@@ -58,6 +58,10 @@ rate: 50.0   # Hz
 namespace {
 fw::Quaternion yaw_to_quaternion(double yaw) { return {0, 0, std::sin(yaw / 2), std::cos(yaw / 2)}; }
 
+// The angle a wheel turned between two readings: a jump of a whole number of turns is the encoder's angle wrapping
+// (the world's joint_state gives it within [-2*pi, 2*pi)), not motion.
+double turned(double now, double before) { return std::remainder(now - before, 2 * M_PI); }
+
 class WheelOdom {
   public:
     void on_angles(const fw::Msg<diffbot_fw::WheelAngles>& angles, const diffbot_fw::DriveHardware& hw,
@@ -69,8 +73,8 @@ class WheelOdom {
             return;
         }
         if (now <= last_ns_) return;
-        const double dl = (angles->left - last_.left) * hw.wheel_radius;
-        const double dr = (angles->right - last_.right) * hw.wheel_radius;
+        const double dl = turned(angles->left, last_.left) * hw.wheel_radius;
+        const double dr = turned(angles->right, last_.right) * hw.wheel_radius;
         const double dt = (now - last_ns_) * 1e-9;
         const double ds = (dl + dr) / 2, dyaw = (dr - dl) / hw.track;
         x_ += ds * std::cos(yaw_ + dyaw / 2);
