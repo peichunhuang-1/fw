@@ -23,7 +23,7 @@ function PaletteEntry({ item }: { item: PaletteItem }) {
   );
 }
 
-export function Palette({ items }: { items: PaletteItem[] }) {
+export function Palette({ items, hint = null }: { items: PaletteItem[]; hint?: string | null }) {
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const groups = useMemo(() => {
@@ -73,6 +73,12 @@ export function Palette({ items }: { items: PaletteItem[] }) {
           </button>
         )}
       </div>
+      {hint && !q && (
+        <div className="palette-empty" id="palette-hint">
+          {hint}
+          <button className="tool palette-build" onClick={() => host.postMessage({ type: "build" })}>Build</button>
+        </div>
+      )}
       {groups.length === 0 && q ? (
         <div className="palette-empty">No matching blocks</div>
       ) : (

@@ -263,7 +263,7 @@ The project now has a block of its own, so the three example blocks from `fw new
 rm -r drivers/example_count drivers/example_pulse algorithms/example
 ```
 
-Press **Build** on the canvas toolbar (open any graph, such as `graphs/drive.graph.yaml`; the command palette has no Build), or run `colcon build` in a terminal. The full rules for devices are in [Devices and actuators](../concepts/device.md#devices).
+Press **Build** on the canvas toolbar (open any graph, such as `graphs/drive.graph.yaml`), or `fw: Build` in the command palette with a graph in front, or run `colcon build` in a terminal. The full rules for devices are in [Devices and actuators](../concepts/device.md#devices).
 
 ## B2.4 On the graph
 

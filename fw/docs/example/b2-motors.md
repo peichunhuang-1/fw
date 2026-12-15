@@ -263,7 +263,7 @@ FW_REGISTER_DEVICE(Motors,
 rm -r drivers/example_count drivers/example_pulse algorithms/example
 ```
 
-按畫布工具列上的 **Build**（先開任一張圖，例如 `graphs/drive.graph.yaml`；命令面板沒有 Build），或在終端機執行 `colcon build`。device 的完整規則見 [Device 與致動者](../concepts/device.md#device)。
+按畫布工具列上的 **Build**（先開任一張圖，例如 `graphs/drive.graph.yaml`），或在圖在前景時執行命令面板的 `fw: Build`，或在終端機執行 `colcon build`。device 的完整規則見 [Device 與致動者](../concepts/device.md#device)。
 
 ## B2.4 放上圖
 

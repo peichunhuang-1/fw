@@ -162,6 +162,11 @@
         "category": "fw"
       },
       {
+        "command": "fw.build",
+        "title": "Build",
+        "category": "fw"
+      },
+      {
         "command": "fw.importBtXml",
         "title": "Import BehaviorTree.CPP XML...",
         "category": "fw"

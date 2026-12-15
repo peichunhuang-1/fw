@@ -1125,7 +1125,7 @@ test("a setup script that fails, or is not there, says so", async () => {
   const bad = await new ProjectEnv().get(script);
   assert.match(bad.failure!, /failed \(exit code 1\): broken/);
   const none = await new ProjectEnv().get(path.join(scratch, "none.bash"));
-  assert.match(none.failure!, /colcon build/);
+  assert.match(none.failure!, /does not exist: build the project first \(Build on the canvas, or fw: Build\)/);
 });
 
 // ---- What runs ----
@@ -2723,11 +2723,15 @@ test("hardware: robots: written by Add robot or from the world; one robot only",
   const head = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n      a: { algorithm: fw/Not }\n";
   let text = ok(setRobot(head, "rover", "rover", "/robots/rover", null));
   assert.match(text, /^robots:\n  rover: \{ kind: rover, path: \/robots\/rover \}$/m);
+  assert.ok(text.startsWith("version: 1\nros_distro: humble\nrobots:\n  rover:"), "after ros_distro:, as the guide writes it (03-tutorial-b1 F3)");
+  assert.ok(ok(setRobot("version: 1\nboxes: {}\n", "rover", "rover", null, null)).startsWith("version: 1\nrobots:\n  rover:"), "or version:");
+  assert.ok(ok(setRobot("{ version: 1 }\n", "rover", "rover", null, null)).includes("robots"), "a flow root: as before");
+  assert.ok(emptyGraphText("humble").startsWith("version: 1\nros_distro: humble\n"), "unquoted when it can be");
   assert.equal(ok(setRobot(text, "rover", "rover", "/robots/rover", null)), text);  // there already
   assert.match(String((setRobot(text, "r2", "rover", null, null) as { error: string }).error), /the graph has the robot rover already: multi-robot is not supported yet/);
   text = ok(setRobot(head, "r1", "rover", null, "r1", "lockstep"));
   assert.match(text, /r1: \{ kind: rover, instance: r1 \}/);
-  assert.match(text, /^sim:\n  mode: lockstep$/m);
+  assert.ok(text.startsWith("version: 1\nros_distro: humble\nrobots:\n  r1: { kind: rover, instance: r1 }\nsim: { mode: lockstep }\nboxes:"), text);
   const g = parseGraph(text).graph!;
   assert.deepEqual([g.world!.robotName, g.world!.name, g.world!.instance, g.world!.mode], ["r1", "rover", "r1", "lockstep"]);
 });
@@ -3392,4 +3396,21 @@ test("a build's progress: the last step of make's or ninja's output", () => {
   assert.deepEqual(buildProgress("[100%] Linking CXX shared module libdemo_fw_blocks.so\n-- Installing: /x/package.xml\n"),
                    { line: "Linking libdemo_fw_blocks.so", percent: 100 });
   assert.deepEqual(buildProgress("[3/12] Building CXX object CMakeFiles/b.dir/algorithms/a.cpp.o\n"), { line: "Compiling a.cpp", percent: 25 });
+});
+
+import { NEW_NODE, freeSpot } from "../webview/free_spot";
+test("a dropped node: centered on the pointer, or at the nearest place clear of the others", () => {
+  const size = NEW_NODE;
+  assert.deepEqual(freeSpot({ x: 100, y: 100 }, size, []), { x: 10, y: 60 });
+  const robot = { x: 150, y: 0, width: 220, height: 300 };  // dropped at the robot node's left edge (04-tutorial-b2 F6)
+  const at = freeSpot({ x: 160, y: 150 }, size, [robot]);
+  const clear = (a: { x: number; y: number }, b: typeof robot) =>
+    a.x + size.width <= b.x || b.x + b.width <= a.x || a.y + size.height <= b.y || b.y + b.height <= a.y;
+  assert.ok(clear(at, robot), JSON.stringify(at));
+  assert.ok(at.x + size.width <= robot.x, "to the left, the near side");
+  assert.ok(Math.abs(at.y - 110) <= 20, "at the pointer's height");
+  // Between two nodes, the gap that fits
+  const two = [{ x: 0, y: 0, width: 180, height: 80 }, { x: 0, y: 200, width: 180, height: 80 }];
+  const mid = freeSpot({ x: 90, y: 40 }, size, two);
+  assert.ok(two.every((b) => clear(mid, b)), JSON.stringify(mid));
 });

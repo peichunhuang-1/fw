@@ -27,6 +27,7 @@ export abstract class CanvasSession<ToPage> {
   readonly cspViolations: string[] = [];
   protected panels = new Set<vscode.WebviewPanel>();
   protected status: string | null = null;
+  protected statusBuild = false;  // the status says the project is not built: the page offers Build
   protected debounce: NodeJS.Timeout | undefined;
   protected running: AbortController | undefined;
   protected loading: AbortController | undefined;
@@ -118,9 +119,10 @@ export abstract class CanvasSession<ToPage> {
     for (const p of this.panels) void p.webview.postMessage(message);
   }
 
-  protected setStatus(message: string | null) {
+  protected setStatus(message: string | null, build = false) {
     this.status = message;
-    this.post({ type: "status", message });
+    this.statusBuild = build;
+    this.post({ type: "status", message, build });
   }
 
   // Tests look at the page through this (webview/test_probe.ts): its answer, or null when it gives none in time. A

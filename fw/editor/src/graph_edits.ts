@@ -8,7 +8,7 @@ import type { FileTap, FileTapKind, Target } from "../shared/protocol";
 export type EditResult = { text: string } | { error: string };
 
 export function emptyGraphText(rosDistro: string): string {
-  return `version: 1\nros_distro: ${JSON.stringify(rosDistro)}\nboxes:\n  main:\n    blocks: {}\nedges: []\n`;
+  return `version: 1\nros_distro: ${scalarText(rosDistro, false)}\nboxes:\n  main:\n    blocks: {}\nedges: []\n`;
 }
 
 type Splice = [start: number, end: number, text: string];
@@ -413,12 +413,19 @@ export function setRobot(text: string, name: string, kind: string, robotPath: st
   if (isMap(robots?.value) && pairOf(robots.value, name)) return { text };  // there already
   const fields = [`kind: ${scalarText(kind, true)}`, ...(robotPath ? [`path: ${scalarText(robotPath, true)}`] : []),
                   ...(instance ? [`instance: ${scalarText(instance, true)}`] : [])];
-  let out = placed(text, p.root, ["robots"], `${name}: { ${fields.join(", ")} }`);
+  const entry = `${name}: { ${fields.join(", ")} }`;
+  // A new robots: goes near the top, after ros_distro: (or version:), as the guide writes a graph; else at the end
+  const head = robots || p.root!.flow ? undefined : pairOf(p.root, "ros_distro") ?? pairOf(p.root, "version");
+  let out: EditResult;
+  if (head) {
+    const column = startOf(head.key) - lineStart(text, startOf(head.key));
+    const pad = " ".repeat(column);
+    out = { text: apply(text, [insertLine(text, contentEnd(head.value ?? head.key), `${pad}robots:${eolOf(text)}${pad}  ${entry}`)]) };
+  } else out = placed(text, p.root, ["robots"], entry);
   if ("error" in out || simMode === null) return out;
   const q = parse(out.text);
   if ("error" in q || pairOf(q.root, "sim")) return out;
-  out = placed(out.text, q.root, ["sim"], `mode: ${scalarText(simMode, false)}`);
-  return out;
+  return setSimKey(out.text, "mode", simMode);  // after robots:
 }
 
 // The world's settings (sim-protocol.md): sim: mode or step_timeout, set in place, added, or taken out (value null).

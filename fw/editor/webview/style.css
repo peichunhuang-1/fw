@@ -160,6 +160,8 @@ html, body, #root {
   padding: var(--sp-3) var(--sp-1);
   color: var(--ui-fg-muted);
 }
+.palette-build { display: block; margin-top: var(--sp-2); }
+.banner-action { margin-left: var(--sp-2); }
 
 .palette details {
   margin-bottom: var(--sp-3);

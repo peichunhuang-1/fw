@@ -308,7 +308,7 @@ export interface RunView {
 // What both pages are sent, a graph's and a tree file's (the extension's CanvasSession sends these)
 export type CanvasToPage =
   // Why fw check has nothing to say right now; null when it ran
-  | { type: "status"; message: string | null }
+  | { type: "status"; message: string | null; build?: boolean }  // build: the project is not built yet, Build would help
   // Why the last change from the canvas was not made; null when it was
   | { type: "editResult"; error: string | null }
   | { type: "probe"; id: number; probe: Probe };  // tests only
@@ -321,7 +321,7 @@ export type ToWebview =
   // What fw check said last; nothing when it did not run
   | { type: "problems"; problems: Problem[]; budget: ThreadBudget | null; elsewhere?: Elsewhere | null }
   // What can be dragged in, and why there is nothing if fw manifest did not run
-  | { type: "palette"; items: PaletteItem[]; failure: string | null }
+  | { type: "palette"; items: PaletteItem[]; failure: string | null; hint?: string | null }  // hint: why it has no blocks
   | { type: "run"; run: RunView }
   // A box's statistics of the last second, and a box that is gone
   | { type: "live"; sample: LiveSample }

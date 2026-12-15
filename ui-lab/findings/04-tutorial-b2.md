@@ -14,7 +14,7 @@ The chapter was followed to its end state without a question: `DriveHardware` an
 - Seen / expected: with no graph open, the tester looked for `fw: Build` in the command palette and found only VS Code's `Tasks: …Build Task`; Build is only a button on the canvas toolbar (B1.4 says so, B2.3 does not, and B2.3 is done with no graph open). The tester built with `colcon build` instead.
 - Screens: ![16: the palette searched for "fw: Build": only Tasks: Configure Default Build Task / Run Build Task](04-tutorial-b2/0016-type.jpg)
 - Cause: fw/editor/webview/graph/canvas.tsx:507 is the only Build (the canvas toolbar); fw/editor/package.json contributes no build command. The chapter assumed the canvas was open.
-- Done: fw/docs/en/example/b2-motors.md and fw/docs/example/b2-motors.md (B2.3, last paragraph): "Press **Build** on the canvas toolbar (open any graph, such as `graphs/drive.graph.yaml`; the command palette has no Build), or run `colcon build` in a terminal." (A `fw: Build` command in the palette would be a nicety; open.)
+- Done: fw/docs/en/example/b2-motors.md and fw/docs/example/b2-motors.md (B2.3, last paragraph): "Press **Build** on the canvas toolbar (open any graph, such as `graphs/drive.graph.yaml`; the command palette has no Build), or run `colcon build` in a terminal." Later (fix/bug-hunt): `fw: Build` builds the graph in front; B2.3 names it.
 - To test it again: rerun mission 04; at B2.3 the tester opens a graph and presses the toolbar's Build, no palette search.
 
 ### F2. B2.5's echo output is shown as a YAML list; Humble's `--field` prints `array('d', [0.0, 0.0])`
@@ -59,7 +59,7 @@ The chapter was followed to its end state without a question: `DriveHardware` an
 - Seen / expected: the tester dropped `Motors` inside the box `drive`, near its right edge (line 27); the block's top-left went to the pointer, its body over the robot node's left edge, and the box grew to wrap it. Under Real that hides nothing (the **hardware** port is on the node's right). Under Sim the robot node lists its resources with their ports on its left edge, and `encoders`/`motors` were under `motors` until the tester dragged the block left (line 51). Expected: a dropped block is placed clear of other nodes (or the robot node moves off a box).
 - Screens: ![27: the drop: motors_1 over the robot node's left edge](04-tutorial-b2/0027-drag.jpg) ![50: Sim: motors covering the robot node's resource ports](04-tutorial-b2/0050-click.jpg)
 - Cause: fw/editor/webview/graph/canvas.tsx:221-222 (onDrop) sends the pointer's flow position as the block's top-left, with no overlap check; the same cause as 03-tutorial-b1 F4 (open), seen here with the robot node.
-- Done: open (code).
+- Done (fixed later, on fix/bug-hunt): as 02-extend-example F2 (webview/free_spot.ts): dropped over the robot node, the block goes beside it.
 - To test it again: lines 27 and 50 of this trace; an e2e test that drops a block at a box's edge beside the robot node and asserts the two nodes' rectangles do not intersect.
 
 ### F7. The tester's project tools read another project (`demo`), not `diffbot_fw`

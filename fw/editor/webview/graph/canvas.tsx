@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { edgesInFocus, focusOf } from "../edge_focus";
 import type { EdgeFocus } from "../edge_focus";
+import { NEW_NODE, freeSpot } from "../free_spot";
 import { HARDWARE_HANDLE, WORLD_ID } from "../../shared/protocol";
 import type { GraphView, PaletteItem, Problem, RunView, Target, ThreadBudget } from "../../shared/protocol";
 import { dropsOf, edgeLive, edgeNote, edgeText as liveEdgeText, pinEdgeLive, pinEdgeNote, simEdgeLive } from "../../shared/live_stats";
@@ -219,7 +220,10 @@ export function Canvas({ graph: full, focus, exposed, routes: allRoutes, problem
     if (!data) return;
     e.preventDefault();
     const at = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-    host.postMessage({ type: "add", item: JSON.parse(data) as PaletteItem, box: boxAt(graph, nodes, at), x: at.x, y: at.y });
+    // The box is the one under the pointer; the node goes there, clear of the nodes already shown
+    const taken = nodes.map((n) => ({ ...n.position, width: n.measured?.width ?? NEW_NODE.width, height: n.measured?.height ?? NEW_NODE.height }));
+    const spot = freeSpot(at, NEW_NODE, taken);
+    host.postMessage({ type: "add", item: JSON.parse(data) as PaletteItem, box: boxAt(graph, nodes, at), x: spot.x, y: spot.y });
   };
 
   const pinHeight = useStore(useCallback((s) => pinNeed(s.nodeLookup, graph.blocks.map((b) => b.id), pins), [graph, pins]));

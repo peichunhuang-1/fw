@@ -11,7 +11,7 @@ Previous run: affcd94:ui-lab/findings/01-run-example.md
 - Seen / expected: banner "fw check did not run: /lab/work/demo/install/setup.bash does not exist: build the project first (colcon build), or set fw.setupScript" above the canvas, with Run · real enabled beside it. The tester found Build on the toolbar themself, but reported that the banner is the only hint, does not point to the toolbar's Build and has no button, and that Run · real looks ready before any build. Pressing Run · real before a build is refused with the same text (the run's failure is the same environment message), so the user is again sent to a terminal. Expected: the banner (and a Run refused for this reason) names **Build** on the canvas toolbar, or carries a Build button.
 - Screens: ![7: the banner before the first build, Build and an enabled Run · real on the toolbar](01-run-example/0007-mark.jpg)
 - Cause: fw/editor/src/project_env.ts:46 writes the missing-setup-script text in terminal terms ("colcon build"); the graph editor shows it as a plain check banner without an action; fw/editor/src/graph_editor.ts:1319-1330 (startRun) shows the same text as the run's failure when Run is pressed unbuilt. The first-build path the Build button takes: graph_editor.ts firstBuildEnv (around :1997).
-- Done: open
+- Done (fixed later, on fix/bug-hunt): the banner says `build the project first (Build on the canvas, or fw: Build)` and has a **Build** button when the setup script is not there (fw/editor/src/project_env.ts, graph_editor.ts check(), webview/main.tsx #status-build); a `fw: Build` command builds the graph in front. Tested: editor suite "a project not built yet says so".
 - To test it again: fresh `fw new`, open graphs/example.graph.yaml: the banner should name (or offer) the toolbar's Build; press Run · real before Build: the failure should do the same. Unit test on project_env's failure text for a missing script.
 
 ### F2. The red "recording" session button still shows on a run that records nothing
@@ -20,7 +20,7 @@ Previous run: affcd94:ui-lab/findings/01-run-example.md
 - Seen / expected: while running, the toolbar shows a red-dotted "20261214-202209_example" button and the terminal says "fw: session 20261214-202209_example, recording to /lab/work/demo/out/runs/20261214-202209_example", though the example has no tap or recording block. The tester did not comment on it this time (they called it "a session name"), but the indicator still claims a recording. Expected: no red recording indicator or "recording to" line unless something records.
 - Screens: ![11: running, red session button on the toolbar, "recording to" in the terminal](01-run-example/0011-mark.jpg)
 - Cause: fw/src/launch_file.cpp:106-110 (generated `_session()` prints "recording to" for every launch, `_remove_if_empty` at exit); fw/editor/src/run_state.ts:33 sets `recording` from any live box's session; fw/editor/webview/graph/panels.tsx:249-253 draws it as a red recording button.
-- Done: open
+- Done (fixed later, on fix/bug-hunt): the button is red only when a running box writes into the session (`tap_record: true`, or a block path with `{session}`), gray otherwise, its title saying nothing is recorded and the folder goes at the end (run_state.ts runView records, graph_edits.ts recordersOf). Tested: unit "Run and Stop". Docs: concepts/recording.md (both).
 - To test it again: run the example: a red recording button appears; Stop: out/runs/ has no session folder. The indicator (and the "recording to" line) should appear only when a tap or block records.
 
 Not a problem:

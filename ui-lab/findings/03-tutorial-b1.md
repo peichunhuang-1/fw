@@ -31,7 +31,7 @@ The chapter was followed to its end state without a question: the world up with 
 - Seen / expected: the editor's file has `ros_distro: "humble"` (quoted), an `edges: []` line, and `robots:` after `boxes:`; the chapter lists `ros_distro: humble`, no `edges:`, `robots:` first. Same graph (the blocks, bindings and taps match), but a reader comparing the two line by line, as the chapter invites, sees three differences and nothing says they do not matter.
 - Screens: none (a file comparison; the project's `graphs/drive.graph.yaml` after line 90).
 - Cause: fw/editor/src/graph_edits.ts:11 (`fw: New empty graph`'s template) writes `ros_distro: ${JSON.stringify(...)}` and `edges: []`; :416 Add robot… places `robots:` with `placed(...)`, which appends a missing top-level key at the end of the file, after `boxes:` and `edges:`. The chapter's listing is the example project's hand-written file.
-- Done: after the listing, B1.4 (both languages) says the editor's file is the same graph in its own form (quoted distro, empty `edges: []`, `robots:` after `boxes:`; key order does not matter). (Alternatively the template could write the distro unquoted and Add robot… insert `robots:` after `ros_distro:`; open as a nicety, not needed.)
+- Done: after the listing, B1.4 (both languages) says the editor's file is the same graph in its own form (quoted distro, empty `edges: []`, `robots:` after `boxes:`; key order does not matter). Later (fix/bug-hunt): the template writes the distro unquoted and Add robot… inserts `robots:` after `ros_distro:` (a new `sim:` after `robots:`); B1.4 now names only `edges: []`.
 - To test it again: rerun mission 03; no finding on the file's form.
 
 Not a problem:

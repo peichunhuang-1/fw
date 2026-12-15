@@ -286,7 +286,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
         case "ready":
           // Also after the tab comes back: a hidden webview is thrown away
           void panel.webview.postMessage(this.shown);
-          void panel.webview.postMessage({ type: "status", message: this.status } satisfies ToWebview);
+          void panel.webview.postMessage({ type: "status", message: this.status, build: this.statusBuild } satisfies ToWebview);
           void panel.webview.postMessage(this.problems);
           void panel.webview.postMessage(this.paletteMessage());
           void panel.webview.postMessage(this.runMessage());
@@ -2060,8 +2060,12 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const subgraphs = subgraphPaletteItems(listSubgraphRefs(path.join(root, "graphs"), this.prefixes, readPackageName(root)).filter((r) => r.ref !== own));
     // Nor can it hold a ROS boundary: its topics are the graph's (fw check refuses one)
     const ownItems = (this.manifest?.palette ?? []).filter((i) => !(this.subgraphMode && i.key === "ros"));
-    return { type: "palette", items: [...ownItems, ...treePaletteItems([...this.treeFiles, ...listInstalledTrees(this.prefixes, readPackageName(root))]), ...subgraphs], failure: this.manifestFailure };
+    // Before the first build fw manifest cannot run: the palette says so, not nothing (02-extend-example F1)
+    const hint = this.projectLoaded && this.manifest === null && this.manifestFailure === null
+      ? "No blocks yet: the palette lists the project's blocks once it is built." : null;
+    return { type: "palette", items: [...ownItems, ...treePaletteItems([...this.treeFiles, ...listInstalledTrees(this.prefixes, readPackageName(root))]), ...subgraphs], failure: this.manifestFailure, hint };
   }
+  private projectLoaded = false;  // loadProject has ended once: no manifest then is not "not read yet"
 
   private async newBox() {
     const name = (await this.ask("The name of the new box", "sensing"))?.trim();
@@ -2320,6 +2324,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (loading.signal.aborted) return;
     this.manifest = outcome?.manifest ?? null;
     this.manifestFailure = outcome?.failure ?? null;
+    this.projectLoaded = true;
     this.post(this.paletteMessage());
     this.reparse();
   }
@@ -2351,13 +2356,13 @@ export class GraphSession extends CanvasSession<ToWebview> {
       return;
     }
     const running = (this.running = new AbortController());
-    const fail = (why: string) => {
+    const fail = (why: string, build = false) => {
       this.editor.diagnostics.delete(this.doc.uri);  // what an earlier run said may no longer hold
       this.checked = null;
       this.allChecked = null;
       this.editor.trees?.graphChanged(this);
       this.setProblems([], null);
-      this.setStatus(`fw check did not run: ${why}`);
+      this.setStatus(`fw check did not run: ${why}`, build);
       this.checkEnded();
     };
     const script = this.editor.setupScript(this.doc.uri);
@@ -2366,7 +2371,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const version = this.doc.version;
     const env = await this.editor.env.get(script);
     if (running.signal.aborted) return;
-    if (env.env === null) return fail(env.failure);
+    if (env.env === null) return fail(env.failure, !fs.existsSync(script));  // not built yet: the banner offers Build
     // The open tree files of this project, saved or not (K4): fw reads those texts in place of the disk's
     const unsaved: Record<string, string> = {};
     const read: [vscode.TextDocument, number][] = [];

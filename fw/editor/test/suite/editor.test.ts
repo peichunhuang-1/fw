@@ -241,12 +241,17 @@ suite("graph editor", () => {
     fs.rmSync(setupScript);
     const { uri, session } = await open(CYCLE);
     await until("the hint", () => session.probe({ action: "text", selector: "#check-status" }),
-      (t) => typeof t === "string" && t.includes("colcon build"));
+      (t) => typeof t === "string" && t.includes("fw: Build"));
     assert.equal(errorsOf(uri).length, 0);
     await until("nodes anyway", () => count(session, NODES), (n) => n === 2);
+    // What to do about it is a button: on the banner, and on the palette, which says why it has no blocks
+    assert.equal(await count(session, "#status-build"), 1);
+    await until("the palette's hint", () => count(session, "#palette-hint button"), (n) => n === 1);
+    assert.ok((await vscode.commands.getCommands(true)).includes("fw.build"), "and in the command palette");
     writeSetup();
     await until("the check ran", () => errorsOf(uri), (d) => d.length === 1);
     await until("the hint gone", () => count(session, "#check-status"), (n) => n === 0);
+    await until("the palette's hint gone", () => count(session, "#palette-hint"), (n) => n === 0);
   });
 
   test("a crashing check stays in its process and clears what an earlier run said", async () => {
@@ -262,6 +267,7 @@ suite("graph editor", () => {
     const message = await until("the crash", () => session.probe({ action: "text", selector: "#check-status" }),
       (t) => typeof t === "string" && t.includes("SIGSEGV"));
     assert.match(message as string, /boom in a block/);
+    assert.equal(await count(session, "#status-build"), 0, "a build would not help it");
     assert.equal(errorsOf(uri).length, 0);
 
     await vscode.workspace.getConfiguration("fw").update("setupScript", undefined, vscode.ConfigurationTarget.Workspace);
@@ -318,6 +324,21 @@ suite("graph editor", () => {
     await settled();
     for (const id of ids) await until(`${id} in view`, () => s.probe({ action: "onCanvas", selector: node(id) }), (v) => v === true, 3_000);
   };
+
+  // 04-tutorial-b2 F6: a block dropped on another node goes beside it, not over it (centered on the pointer when that is clear)
+  test("a drop on a node places the new one clear of it", async () => {
+    const { uri, session } = await open(HEAD + "      a:   { algorithm: fw/Not }\nedges: []\n");
+    await paletteReady(session);
+    await until("measured", () => count(session, node("a")), (n) => n === 1);
+    await session.probe({ action: "paletteDropOn", item: '.palette-item[data-item="ticker"]', on: node("a") });
+    await editedTo(uri, (t) => t.includes("ticker_1"));
+    await until("the new node", () => count(session, node("ticker_1")), (n) => n === 1);
+    type R = { x: number; y: number; width: number; height: number };
+    const a = await session.probe({ action: "rect", selector: node("a") }) as R;
+    const b = await until("placed", async () => await session.probe({ action: "rect", selector: node("ticker_1") }) as R | null, (r) => r !== null) as R;
+    const apart = b.x >= a.x + a.width || a.x >= b.x + b.width || b.y >= a.y + a.height || a.y >= b.y + b.height;
+    assert.ok(apart, `ticker_1 ${JSON.stringify(b)} over a ${JSON.stringify(a)}`);
+  });
 
   test("the palette has built-in and package blocks, and a drop writes one line", async () => {
     const COMMENTED = HEAD + "      a:   { algorithm: fw/Not }   # aligned by hand\nedges: []\n";

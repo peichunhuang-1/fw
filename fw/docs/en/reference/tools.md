@@ -72,6 +72,7 @@ Opening a `*.graph.yaml` inside the container shows the canvas by default; the b
 | Starting and stopping | Run and Stop in the toolbar; output appears in the terminal below |
 | Statistics and taps | While it runs, select a block to view each port's rate and count and switch taps in the details panel at the top right; hover over a connection to see its rate. A colored connection has dropped data |
 | Parameters and crash records | The parameter panel and crash list in the toolbar |
+| Building | **Build** in the toolbar, or `fw: Build` in the command palette: `colcon build` of the project's package, its output in Output, fw build. Before the first build the bar above the canvas and the palette offer it too |
 | Exporting the launch file | `fw: Export the launch file` in the command palette |
 
 The canvas and the text are two views of one file; the layout is stored separately in `<graph>.layout.json`, which is best version-controlled. Changes to a running graph do not take effect; the canvas indicates that what is running is not this content, and Run must be pressed again. Ports cannot be added to or removed from an existing block on the canvas, because that means changing C++ source.

@@ -105,6 +105,12 @@ export function activate(context: vscode.ExtensionContext): GraphEditor | undefi
     }),
     vscode.commands.registerCommand("fw.extractSubgraph", (context: { nodes: string[] }) => activeSession()?.extractSubgraph(context.nodes)),
     vscode.commands.registerCommand("fw.exportLaunch", () => activeSession()?.exportLaunch()),
+    // The canvas toolbar's Build, from the command palette (04-tutorial-b2 F1): the project of the graph in front
+    vscode.commands.registerCommand("fw.build", () => {
+      const s = activeSession();
+      if (s && "buildNow" in s) return s.buildNow();
+      void vscode.window.showInformationMessage("fw: Build builds the project of the graph in front: open a graph (graphs/*.graph.yaml) first.");
+    }),
     // The Real | Sim switch in the graph tab's title bar (plan isaac-sim D9)
     vscode.commands.registerCommand("fw.targetSim", () => activeSession()?.chooseTarget("sim")),
     vscode.commands.registerCommand("fw.targetReal", () => activeSession()?.chooseTarget("real")),

@@ -106,7 +106,7 @@ The test world also sends the two cameras' images (flat grey), which slows it do
 
 ## B1.4 The first graph
 
-Run `fw: New empty graph` from the command palette and name it `drive`: it writes `graphs/drive.graph.yaml`, with one empty box `main`, and opens it on the canvas. Press **Build** on the canvas toolbar once (or `colcon build` in a terminal): the canvas runs fw from the project's `install/setup.bash`, and until the first build the robot node cannot list the robot's resources (the bar above the canvas says `fw check did not run: … install/setup.bash does not exist` until the build ends). The robot node at the top of the canvas says `No robot configured (required for Sim)`:
+Run `fw: New empty graph` from the command palette and name it `drive`: it writes `graphs/drive.graph.yaml`, with one empty box `main`, and opens it on the canvas. Press **Build** on the canvas toolbar once (the same as `fw: Build` in the command palette, or `colcon build` in a terminal): the canvas runs fw from the project's `install/setup.bash`, and until the first build the robot node cannot list the robot's resources (the bar above the canvas says `fw check did not run: … install/setup.bash does not exist`, with a **Build** button of its own, until the build ends; the palette is empty until then and says so). The robot node at the top of the canvas says `No robot configured (required for Sim)`:
 
 1. Press **Add robot…**, choose **A robot.yaml…**, and pick `diffbot/robot.yaml` in the file dialog, which starts in the project's `robots/`. The node's **robots root: not set** is for robots kept in repositories of their own ([Simulation](../concepts/sim.md#the-robot-and-the-world)); B1 does not need it. With the world of B1.3 up, the list also offers `r1 (diffbot)`, *in the running world*, added at the bottom once the world answers (a few seconds, while the list shows its busy bar): not that one, it names the robot `r1`, not `diffbot`. The graph file gets `robots:`, with the path relative to the graph file's folder:
 
@@ -137,7 +137,7 @@ taps:
   - { output: truth.pose, publish: true }
 ```
 
-The editor's file says the same in its own form: `ros_distro: "humble"` in quotes, an empty `edges: []`, and `robots:` after `boxes:`; the order of the keys does not matter.
+The editor's file has one more line, an empty `edges: []`, which says the same as none.
 
 A block that exists only in the world has no kind (`algorithm:`, `driver:` …): it has no code, its ports are its bindings, and their types are the world's message types, here `nav_msgs/msg/Odometry`. On the real target the block and its connections are removed, so on the robot this graph does nothing.
 
