@@ -32,16 +32,12 @@ else
     }
 fi
 # The .vsix are built here, on this machine's Node, not the image's: say so before the .deb, not after it
-# (esbuild.mjs uses fs.globSync, and @vscode/vsce needs util.styleText and require() of an ES module: Node 22.12)
+# (docker/package_vsix.sh checks it again; Node 22.12 or later)
 NODE_OK=$(node -p 'const [a, b] = process.versions.node.split(".").map(Number); a > 22 || (a === 22 && b >= 12)' 2>/dev/null) \
     || { echo "Node is not installed (needs 22.12 or later)" >&2; exit 1; }
 [ "$NODE_OK" = true ] || { echo "Node $(node -v) is too old (needs 22.12 or later)" >&2; exit 1; }
-VERSION=$(sed -n 's/^project(fw VERSION \([0-9.]*\).*/\1/p' "$FW/CMakeLists.txt")
 # fw, the editor and the viewer go out as one version (§6 M9 S6-6)
-for pkg in editor viewer; do
-    PKG_VERSION=$(node -p "require('$FW/$pkg/package.json').version")
-    [ "$VERSION" = "$PKG_VERSION" ] || { echo "fw is $VERSION but the $pkg is $PKG_VERSION" >&2; exit 1; }
-done
+VERSION=$("$FW/docker/version.sh")
 OUT=$FW/build-base/$ARCH
 rm -rf "$OUT" && mkdir -p "$OUT"
 PKG_VOL_DEFAULT="fw-pkg-${ARCH}-$(printf %s "$FW" | (sha1sum 2>/dev/null || shasum) | cut -c1-8)"
@@ -52,24 +48,10 @@ CACHE_ARGS=()
 echo "== .deb ($ARCH, $DEV)"
 docker run --rm --platform "linux/$ARCH" "${CACHE_ARGS[@]}" -v "$FW:/src:ro" -v "$OUT:/out" "$DEV" bash /src/docker/package.sh > "$OUT/package.log" 2>&1 \
     || { tail -30 "$OUT/package.log"; exit 1; }
-mv "$OUT/fw-humble_${VERSION}_$ARCH.deb" "$OUT/fw-humble.deb"
+mv "$OUT"/fw-humble_*_"$ARCH".deb "$OUT/fw-humble.deb"
 
-for pkg in editor viewer; do
-    echo "== fw-$pkg.vsix"
-    (cd "$FW/$pkg" && npm run --silent package) > "$OUT/vsix-$pkg.log" 2>&1 || { tail -30 "$OUT/vsix-$pkg.log"; exit 1; }
-    cp "$FW/$pkg/dist/fw-$pkg.vsix" "$OUT/"
-    # Every bundle esbuild wrote (and the viewer's wasm decoders) must be in the .vsix: .vscodeignore is an
-    # allow-list, and a missing one only shows as a blank webview or a failing load (tests run from the source tree,
-    # so they cannot catch it)
-    PACKED=$(unzip -Z1 "$OUT/fw-$pkg.vsix")
-    for f in "$FW/$pkg"/dist/*.js "$FW/$pkg"/dist/*.css "$FW/$pkg"/dist/*.wasm; do
-        [ -e "$f" ] || continue
-        grep -qx "extension/dist/$(basename "$f")" <<< "$PACKED" \
-            || { echo "dist/$(basename "$f") is not in fw-$pkg.vsix: add it to $pkg/.vscodeignore" >&2; exit 1; }
-    done
-done
-cp "$FW/docker/Dockerfile.base" "$FW/docker/base_entrypoint.sh" "$OUT/"
-chmod +x "$OUT/base_entrypoint.sh"
+"$FW/docker/package_vsix.sh" "$OUT"
+"$FW/docker/base_context.sh" "$OUT"
 
 echo "== image fw-humble:$VERSION ($ARCH)"
 BUILD_ARGS=(--build-arg "VERSION=$VERSION")

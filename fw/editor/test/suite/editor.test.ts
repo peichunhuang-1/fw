@@ -2183,7 +2183,7 @@ edges:
       await vscode.commands.executeCommand("fw.newProject");
       assert.deepEqual(told, []);
       assert.deepEqual(opened, [path.join(parent, "made_here")]);
-      assert.match(fs.readFileSync(path.join(parent, "made_here", ".devcontainer", "Dockerfile"), "utf8"), /^FROM fw-humble:/m);
+      assert.match(fs.readFileSync(path.join(parent, "made_here", ".devcontainer", "Dockerfile"), "utf8"), /^FROM \$\{FW_IMAGE:-\S+\/fw-humble:/m);
 
       // The folder is taken now: nothing opens, and it says why
       await vscode.commands.executeCommand("fw.newProject");

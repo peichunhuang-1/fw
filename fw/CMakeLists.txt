@@ -191,7 +191,14 @@ add_executable(fw
 add_executable(fw::fw ALIAS fw)
 add_dependencies(fw fw_builtin_docs)
 target_link_libraries(fw PRIVATE fw_graph fw_bt_xml fw_rec fw_doc_engine ${FW_YAML_TARGET})
-target_compile_definitions(fw PRIVATE FW_VERSION="${PROJECT_VERSION}")  # the base image fw new names (§4.9)
+target_compile_definitions(fw PRIVATE FW_VERSION="${PROJECT_VERSION}")
+# The base image fw new names (§4.9): the release of this fw on the registry. FW_IMAGE_TAG is the version's tag
+# (docker/package.sh sets it for a pre-release, 0.2.0-rc.1); not a cached default, so a new version is not left behind
+set(FW_IMAGE_REPO "ghcr.io/peichunhuang-1/fw-humble" CACHE STRING "Registry repository of fw's base image")
+if(NOT FW_IMAGE_TAG)
+  set(FW_IMAGE_TAG "${PROJECT_VERSION}")
+endif()
+target_compile_definitions(fw PRIVATE FW_BASE_IMAGE="${FW_IMAGE_REPO}:${FW_IMAGE_TAG}")
 target_compile_definitions(fw PRIVATE FW_DOCS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/docs")  # fw docs from a build tree
 target_compile_definitions(fw PRIVATE FW_GENERATED_DOCS_DIR="${FW_GENERATED_API_DOCS_DIR}")   # generated API docs in build tree
 # The files fw writes as they are (tools/templates/): each a C++ string, fw_generated/<name>.inc (a change reconfigures)
@@ -349,6 +356,7 @@ install(DIRECTORY docs/ DESTINATION share/fw/docs PATTERN tours EXCLUDE)
 install(DIRECTORY ${FW_GENERATED_API_DOCS_DIR}/ DESTINATION share/fw/docs/api)
 # The test world (a simulator protocol world without a simulator): projects' tests run their robots in it
 install(PROGRAMS tools/fw_sim_mock.py DESTINATION bin RENAME fw_sim_mock)
+install(PROGRAMS tools/project_ci.sh DESTINATION share/fw)  # a project's checks in CI (§5)
 install(FILES docker/setup.bash DESTINATION .)
 install(FILES docker/setup.bash DESTINATION . RENAME local_setup.bash)  # colcon looks for local_setup.* in each AMENT_PREFIX_PATH entry
 

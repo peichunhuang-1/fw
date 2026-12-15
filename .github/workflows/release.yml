@@ -1,0 +1,234 @@
+# fw's release, on a tag vX.Y.Z (or vX.Y.Z-rc.N, a pre-release) on main; RELEASING.md is the procedure.
+# Builds the .deb on amd64 and arm64, both .vsix and the base image, tests each the way a user gets it, and only when
+# everything passed publishes: the image ghcr.io/<owner>/fw-humble (X.Y.Z for both architectures, X.Y and latest;
+# X.Y.Z-<arch> each) and a GitHub Release with the .deb, the .vsix and SHA256SUMS.
+# By hand (workflow_dispatch) it is a dry run of a tag that does not exist yet: everything but publishing.
+name: release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag to try, e.g. v0.2.0 (dry run: nothing is published)"
+        required: true
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' }}
+  IMAGE_REPO: ghcr.io/${{ github.repository_owner }}/fw-humble
+  DEV_REPO: ghcr.io/${{ github.repository_owner }}/fw-dev
+
+jobs:
+  check:
+    name: the tag, the version and the ABI
+    runs-on: ${{ vars.RUNNER_AMD64 || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      deb: ${{ steps.v.outputs.deb }}
+      image: ${{ steps.v.outputs.image }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      first_of_minor: ${{ steps.abi.outputs.first_of_minor }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: the tag names the version in the source
+        id: v
+        run: fw/docker/version.sh --tag "$TAG" | tee -a "$GITHUB_OUTPUT"
+      - name: the tag is on main
+        if: env.DRY_RUN != 'true'
+        run: |
+          git fetch -q origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$TAG is not on main: release tags go on a commit of main (RELEASING.md)"; exit 1; }
+      - name: not published yet
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then echo "::error::the release $TAG exists already"; exit 1; fi
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin > /dev/null
+          if docker manifest inspect "$IMAGE_REPO:${{ steps.v.outputs.image }}" > /dev/null 2>&1; then
+            echo "::error::the image $IMAGE_REPO:${{ steps.v.outputs.image }} exists already"; exit 1
+          fi
+      - name: a patch release keeps FW_ABI_VERSION
+        id: abi
+        run: |
+          V=${{ steps.v.outputs.version }}
+          FIRST="v${V%.*}.0"
+          if [ "${V##*.}" = 0 ]; then echo "first_of_minor=" >> "$GITHUB_OUTPUT"; echo "$V opens its minor version"; exit 0; fi
+          git rev-parse -q --verify "refs/tags/$FIRST" > /dev/null || { echo "::error::$V is a patch release, but there is no $FIRST"; exit 1; }
+          WAS=$(fw/docker/version.sh --abi "$FIRST") NOW=$(fw/docker/version.sh --abi)
+          [ "$WAS" = "$NOW" ] || { echo "::error::FW_ABI_VERSION is $NOW, $FIRST has $WAS: the ABI changed, so this is a new minor version"; exit 1; }
+          echo "first_of_minor=$FIRST" >> "$GITHUB_OUTPUT"
+
+  vsix:
+    name: .vsix
+    needs: check
+    runs-on: ${{ vars.RUNNER_AMD64 || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: fw/docker/package_vsix.sh out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vsix
+          path: out/*.vsix
+          retention-days: 1
+
+  build:
+    name: .deb and image (${{ matrix.arch }}), tested
+    needs: [check, vsix]
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && (vars.RUNNER_ARM64 || 'ubuntu-24.04-arm') || (vars.RUNNER_AMD64 || 'ubuntu-24.04') }}
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      packages: write
+    env:
+      DEB: ${{ needs.check.outputs.deb }}
+      IMAGE: ${{ needs.check.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: .deb (a clean build, file times from the tagged commit)
+        run: |
+          DEV=$(fw/docker/ci_dev_image.sh "$DEV_REPO")
+          mkdir -p ctx
+          docker run --rm -e FW_DEB_VERSION="$DEB" -e SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
+            -v "$PWD/fw:/src:ro" -v "$PWD/ctx:/out" "$DEV" bash /src/docker/package.sh
+          ls ctx
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vsix
+          path: ctx
+      - name: base image (loaded here, pushed only after the tests)
+        run: |
+          cp ctx/fw-humble_*_${{ matrix.arch }}.deb ctx/fw-humble.deb
+          fw/docker/base_context.sh ctx
+          docker build --build-arg "VERSION=$DEB" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$IMAGE" \
+            -t "fw-humble:$IMAGE" -f ctx/Dockerfile.base ctx
+      - name: accept.sh (the .deb in a plain ROS 2 Humble)
+        run: |
+          mkdir -p acc && cp ctx/fw-humble_*_${{ matrix.arch }}.deb fw/docker/accept.sh acc/
+          docker run --rm -v "$PWD/acc:/deb:ro" ros:humble-ros-base bash /deb/accept.sh
+      - name: accept_base.sh (the image as a project's dev container)
+        run: fw/docker/accept_base.sh "fw-humble:$IMAGE"
+      - name: ABI against the minor version's first release
+        if: needs.check.outputs.first_of_minor != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq abigail-tools > /dev/null
+          mkdir -p old
+          gh release download "${{ needs.check.outputs.first_of_minor }}" -p "fw-humble_*_${{ matrix.arch }}.deb" -D old
+          fw/docker/abi_check.sh old/*.deb ctx/fw-humble_*_${{ matrix.arch }}.deb
+      - name: compat (the projects' released .deb of this minor version, on this fw)
+        env:
+          GH_TOKEN: ${{ secrets.EXAMPLES_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          MINOR: ${{ needs.check.outputs.version }}
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "::error::The secret EXAMPLES_TOKEN is not set (RELEASING.md)"; exit 1; }
+          mkdir -p compat && cp fw/docker/compat.sh compat/
+          MM=${MINOR%.*}
+          for repo in diffbot_fw orb_slam3_fw; do
+            # The newest published release of the project for fw X.Y: its notes say "Works with fw X.Y.x"
+            gh api "repos/$OWNER/$repo/releases?per_page=50" > releases.json
+            tag=$(python3 -c 'import json, sys; w = "works with fw %s.x" % sys.argv[2]; print(next((r["tagName"] for r in json.load(open(sys.argv[1])) if not r["draft"] and w in (r["body"] or "").lower()), ""))' releases.json "$MM")
+            if [ -z "$tag" ]; then echo "::notice::$repo has no release for fw $MM.x yet: nothing to check"; continue; fi
+            echo "$repo $tag"
+            gh release download "$tag" -R "$OWNER/$repo" -p "*_${{ matrix.arch }}.deb" -D compat
+          done
+          if ls compat/*.deb > /dev/null 2>&1; then
+            docker run --rm -v "$PWD/compat:/debs:ro" "fw-humble:$IMAGE" bash /debs/compat.sh
+          fi
+      - name: push fw-humble:${{ needs.check.outputs.image }}-${{ matrix.arch }}
+        if: env.DRY_RUN != 'true'
+        run: |
+          docker tag "fw-humble:$IMAGE" "$IMAGE_REPO:$IMAGE-${{ matrix.arch }}"
+          docker push "$IMAGE_REPO:$IMAGE-${{ matrix.arch }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deb-${{ matrix.arch }}
+          path: ctx/fw-humble_*_${{ matrix.arch }}.deb
+          retention-days: 1
+
+  publish:
+    name: publish
+    needs: [check, build]
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ${{ vars.RUNNER_AMD64 || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      IMAGE: ${{ needs.check.outputs.image }}
+      PRERELEASE: ${{ needs.check.outputs.prerelease }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dl
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: the image for both architectures
+        run: |
+          TAGS=(-t "$IMAGE_REPO:$IMAGE")
+          [ "$PRERELEASE" = true ] || TAGS+=(-t "$IMAGE_REPO:${VERSION%.*}" -t "$IMAGE_REPO:latest")
+          docker buildx imagetools create "${TAGS[@]}" "$IMAGE_REPO:$IMAGE-amd64" "$IMAGE_REPO:$IMAGE-arm64"
+          docker buildx imagetools inspect "$IMAGE_REPO:$IMAGE"
+      - name: the release's files
+        run: |
+          mkdir assets
+          # Debian's ~ (X.Y.Z~rc.N) as the tag's -, in the file names only
+          for f in dl/deb-*/*.deb; do b=$(basename "$f"); cp "$f" "assets/${b//\~/-}"; done
+          cp dl/vsix/fw-editor.vsix "assets/fw-editor-$IMAGE.vsix"
+          cp dl/vsix/fw-viewer.vsix "assets/fw-viewer-$IMAGE.vsix"
+          (cd assets && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+      - name: GitHub Release (a draft first, published when its files are all there)
+        run: |
+          DIGEST=$(docker buildx imagetools inspect "$IMAGE_REPO:$IMAGE" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          ABI=$(fw/docker/version.sh --abi)
+          {
+            echo "fw $VERSION for ROS 2 Humble, amd64 and arm64 (FW_ABI_VERSION $ABI)."
+            echo
+            echo "- Base image: \`$IMAGE_REPO:$IMAGE\` (\`$DIGEST\`)"
+            echo "- Packages: \`apt-get install ./fw-humble_<version>_<arch>.deb\`; the editor and the viewer: the two \`.vsix\`"
+            echo "- A project's .deb built with this fw works with fw ${VERSION%.*}.x from $VERSION on (docs/concepts/versioning.md)"
+          } > notes.md
+          FLAGS=(--draft --title "fw $IMAGE" --notes-file notes.md --generate-notes --verify-tag)
+          [ "$PRERELEASE" = true ] && FLAGS+=(--prerelease)
+          gh release create "$TAG" "${FLAGS[@]}" assets/*
+          gh release edit "$TAG" --draft=false

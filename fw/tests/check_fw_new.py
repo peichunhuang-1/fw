@@ -42,16 +42,17 @@ for entry in ["build/", "install/", "log/", ".fw/", "graphs/*.launch.py", "graph
 
 # The base image of this very version, and nothing of @...@ left
 dockerfile = (root / ".devcontainer/Dockerfile").read_text()
-assert re.search(rf"^FROM fw-humble:{re.escape(version)}$", dockerfile, re.M), dockerfile
+# fw's release on the registry, which FW_IMAGE (from devcontainer.json) replaces with a local build
+assert re.search(rf"^ARG FW_IMAGE\nFROM \$\{{FW_IMAGE:-[^}}\s]+/fw-humble:{re.escape(version)}\}}$", dockerfile, re.M), dockerfile
 for file in root.rglob("*"):
     if file.is_file():
-        assert "@NAME@" not in file.read_text() and "@VERSION@" not in file.read_text(), file
+        assert all(t not in file.read_text() for t in ("@NAME@", "@VERSION@", "@IMAGE@")), file
 
 # JSON with comments, as devcontainer.json allows
 text = (root / ".devcontainer/devcontainer.json").read_text()
 config = json.loads(re.sub(r"^\s*//.*$", "", text, flags=re.M))
 assert config["name"] == "demo"
-assert config["build"]["dockerfile"] == "Dockerfile"
+assert config["build"] == {"dockerfile": "Dockerfile", "args": {"FW_IMAGE": "${localEnv:FW_IMAGE}"}}, config["build"]
 assert config["remoteUser"] == "fw"
 assert config["runArgs"] == ["--network=host", "--ipc=host", "--cap-add=SYS_NICE", "--ulimit=rtprio=99"], config["runArgs"]
 assert config["customizations"]["vscode"]["extensions"] == ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix", "anthropic.claude-code"]

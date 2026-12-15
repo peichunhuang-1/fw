@@ -63,6 +63,6 @@
 | 設定 | 預設 | 意義 |
 |---|---|---|
 | `fw.setupScript` | `install/setup.bash` | 提供 fw 執行環境的腳本；相對路徑從工作區根目錄起算 |
-| `fw.baseImage` | 空（即 `fw-humble:<擴充功能的版本>`） | 本機沒有安裝 fw 時，`fw: New project` 以這個映像建立專案。它只決定由哪個映像執行 `fw new`；產生的 `.devcontainer/Dockerfile` 固定寫 `FROM fw-humble:<版本>`，從 registry 拉下的映像要先 `docker tag` 成這個名稱 |
+| `fw.baseImage` | 空（即 fw 該版本的發行映像 `ghcr.io/peichunhuang-1/fw-humble:<擴充功能的版本>`；repository 私有期間要先 `docker login ghcr.io`） | 本機沒有安裝 fw 時，`fw: New project` 以這個映像建立專案。它只決定由哪個映像執行 `fw new`；產生的 `.devcontainer/Dockerfile` 一律以發行映像為基底，要改用本機建置的 `fw-humble:<版本>`，在主機設定 `FW_IMAGE` 再重建容器（[版本與 ABI](versioning.md#升級-fw-之後)） |
 | `fw.viewer.live.channelBudgetMB` | 16 | 即時檢視中每個 channel 最多保留的資料量，超過時先丟最舊的 |
 | `fw.viewer.live.totalBudgetMB` | 256 | 即時檢視合計最多保留的資料量 |

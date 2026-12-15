@@ -1,0 +1,46 @@
+#!/bin/bash
+# The release gate "compat" (RELEASING.md): the projects' released .deb, built with an earlier fw of this minor
+# version, must install on this fw and still work. Inside the base image under test, as root, with the .deb at /debs:
+#   docker run --rm -v <dir with .deb and this script>:/debs:ro <image> bash /debs/compat.sh
+# apt-get install of each (its Depends names the fw it works with), fw packages says ok for each, and fw check of
+# each graph it installed.
+set -eo pipefail
+step() { echo "== $*"; }
+shopt -s nullglob
+DEBS=(/debs/*.deb)
+[ ${#DEBS[@]} -gt 0 ] || { echo "compat.sh: no .deb in /debs"; exit 1; }
+
+step "install ${DEBS[*]##*/} on fw $(dpkg-query -W -f='${Version}' fw-humble)"
+# A mirror in the middle of a sync fails the update now and then: three tries
+for i in 1 2 3; do apt-get update > /tmp/update.log 2>&1 && break; [ $i = 3 ] && { tail -5 /tmp/update.log; exit 1; }; sleep 20; done
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${DEBS[@]}" > /tmp/apt.log 2>&1 \
+    || { tail -30 /tmp/apt.log; echo "compat.sh: apt refused them: they do not declare this fw"; exit 1; }
+set +u
+source /opt/ros/humble/setup.bash
+source /opt/fw/setup.bash
+
+step "fw packages"
+fw packages --json > /tmp/packages.json
+python3 - /tmp/packages.json "${DEBS[@]}" <<'EOF'
+import json, subprocess, sys
+index = json.load(open(sys.argv[1]))
+by_name = {p["package"]: p for p in index["packages"]}
+bad = 0
+for deb in sys.argv[2:]:
+    files = subprocess.run(["dpkg-deb", "--contents", deb], capture_output=True, text=True, check=True).stdout
+    names = {line.split("/share/")[1].split("/")[0] for line in files.splitlines() if "/share/" in line and "/fw_manifest.json" in line}
+    for name in sorted(names):
+        p = by_name.get(name)
+        status = p["abi_status"] if p else "missing"
+        print(f"{name}: {status}" + (f" ({p['abi_detail']})" if p and p.get("abi_detail") else ""))
+        bad += status != "ok"
+sys.exit(1 if bad else 0)
+EOF
+
+step "fw check of the installed graphs"
+for deb in "${DEBS[@]}"; do
+    for g in $(dpkg -L "$(dpkg-deb -f "$deb" Package)" | grep -E '/graphs/[^/]+\.graph\.yaml$'); do
+        fw check "$g"
+    done
+done
+echo COMPATIBLE

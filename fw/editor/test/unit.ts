@@ -1637,8 +1637,8 @@ test("a project's name is a ROS package name, as fw new wants it", () => {
 });
 
 test("the base image follows the extension's version unless a setting names one", () => {
-  assert.equal(baseImage("", "1.2.3"), "fw-humble:1.2.3");
-  assert.equal(baseImage("  ", "1.2.3"), "fw-humble:1.2.3");
+  assert.equal(baseImage("", "1.2.3"), "ghcr.io/peichunhuang-1/fw-humble:1.2.3");
+  assert.equal(baseImage("  ", "1.2.3"), "ghcr.io/peichunhuang-1/fw-humble:1.2.3");
   assert.equal(baseImage("reg/x:1", "1.2.3"), "reg/x:1");
 });
 

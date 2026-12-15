@@ -1,2 +1,5 @@
-# The base image holds ROS 2 Humble and fw @VERSION@. Add what this project needs on top.
-FROM fw-humble:@VERSION@
+# The base image holds ROS 2 Humble and fw @VERSION@: fw's release of that version. Add what this project needs on top.
+# To try a fw built on this machine (fw/docker/build_base.sh makes fw-humble:<version>), set FW_IMAGE on the host,
+# for example FW_IMAGE=fw-humble:@VERSION@, then Rebuild Container; devcontainer.json passes it here.
+ARG FW_IMAGE
+FROM ${FW_IMAGE:-@IMAGE@}

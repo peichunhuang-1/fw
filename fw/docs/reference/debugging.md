@@ -54,4 +54,4 @@
 
 ## 回報問題
 
-回報框架的問題時，請附上：重現的步驟與圖檔；`fw check <圖>` 的輸出；`fw launch` 的輸出（或 `.fw/launch/*.log`）與結束碼；發生崩潰時的 `crashes.jsonl` 與 gdb 的 `bt`；以及環境資訊（`docker image inspect fw-humble:0.1.0 --format '{{.Architecture}} {{.Created}}'`，主機為 macOS 或 Linux）。編輯器的問題另附 Output 面板 `fw` 頻道與 Developer Tools Console 的內容。
+回報框架的問題時，請附上：重現的步驟與圖檔；`fw check <圖>` 的輸出；`fw launch` 的輸出（或 `.fw/launch/*.log`）與結束碼；發生崩潰時的 `crashes.jsonl` 與 gdb 的 `bt`；以及環境資訊（`docker image inspect ghcr.io/peichunhuang-1/fw-humble:<版本> --format '{{.Architecture}} {{.Created}}'`，主機為 macOS 或 Linux）。編輯器的問題另附 Output 面板 `fw` 頻道與 Developer Tools Console 的內容。

@@ -3,11 +3,16 @@
 # fw-dev:humble (any architecture it runs as):
 #   docker run --rm -v <path>/fw:/src:ro -v <out>:/out fw-dev:humble bash /src/docker/package.sh
 # With a volume at /cache (-v <volume>:/cache) the CMake builds are kept there and only changed files rebuild.
+# FW_DEB_VERSION: the package's version when it is not fw's own X.Y.Z, a pre-release's X.Y.Z~rc.N (docker/version.sh --tag);
+# fw new then names that release's image, X.Y.Z-rc.N.
 set -eo pipefail
 source /opt/ros/humble/setup.bash
 PREFIX=/opt/fw
 STAGE=/stage
 VERSION=$(sed -n 's/^project(fw VERSION \([0-9.]*\).*/\1/p' /src/CMakeLists.txt)
+DEB_VERSION=${FW_DEB_VERSION:-$VERSION}
+case "$DEB_VERSION" in "$VERSION"|"$VERSION"~*) ;; *) echo "FW_DEB_VERSION=$DEB_VERSION is not fw $VERSION" >&2; exit 1 ;; esac
+IMAGE_TAG=${DEB_VERSION/\~/-}
 ARCH=$(dpkg --print-architecture)
 if [ -d /cache ]; then W=/cache/w B_MSGS=/cache/b_msgs B_FW=/cache/b; else W=/w B_MSGS=/w/b_msgs B_FW=/w/b; fi
 rm -rf "$W" "$STAGE" && mkdir -p "$W" "$STAGE"
@@ -23,7 +28,8 @@ cmake --build "$B_MSGS" > "$W/msgs_build.log" 2>&1 || { tail -30 "$W/msgs_build.
 DESTDIR=$STAGE cmake --install "$B_MSGS" > /dev/null
 
 # fw itself, without its tests
-cmake -S "$W" -B "$B_FW" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX=$PREFIX > "$W/fw.log" 2>&1 \
+cmake -S "$W" -B "$B_FW" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX=$PREFIX \
+    -DFW_IMAGE_TAG="$IMAGE_TAG" > "$W/fw.log" 2>&1 \
     || { tail -30 "$W/fw.log"; exit 1; }
 cmake --build "$B_FW" > "$W/fw_build.log" 2>&1 || { grep -E "error|FAILED" "$W/fw_build.log" | head -30; exit 1; }
 DESTDIR=$STAGE cmake --install "$B_FW" > /dev/null
@@ -47,7 +53,7 @@ fi
 mkdir -p DEBIAN
 cat > DEBIAN/control <<CONTROL
 Package: fw-humble
-Version: $VERSION
+Version: $DEB_VERSION
 Architecture: $ARCH
 Maintainer: fw maintainers <noreply@example.com>
 Depends: ros-humble-ros-base, doxygen, ${DEVDEPS:+${DEVDEPS}, }${ROSDEPS:+${ROSDEPS}, }${SHLIBS}
@@ -58,7 +64,7 @@ Description: fw robot framework for ROS 2 Humble
  fw_add_blocks(), fw_msgs and the built-in blocks. Source /opt/ros/humble/setup.bash, then $PREFIX/setup.bash.
 CONTROL
 mkdir -p /out
-DEB=/out/fw-humble_${VERSION}_${ARCH}.deb
+DEB=/out/fw-humble_${DEB_VERSION}_${ARCH}.deb
 dpkg-deb --build --root-owner-group "$STAGE" "$DEB" > /dev/null
 # Deterministic list of external apt package names so Dockerfile.base can cache them independently of .deb rebuilds
 dpkg-deb -f "$DEB" Depends | tr ',' '\n' | sed 's/|.*//; s/([^)]*)//g; s/^[[:space:]]*//; s/[[:space:]]*$//' \

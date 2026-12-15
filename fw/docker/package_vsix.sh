@@ -1,0 +1,30 @@
+#!/bin/bash
+# Packs the editor's and the viewer's .vsix (§6 M9 S6-5) into <out>/fw-editor.vsix and <out>/fw-viewer.vsix, on this
+# machine's Node; used by docker/build_base.sh and by CI. Logs in <out>/vsix-<pkg>.log.
+#   docker/package_vsix.sh <out>
+# (esbuild.mjs uses fs.globSync, and @vscode/vsce needs util.styleText and require() of an ES module: Node 22.12)
+set -eo pipefail
+FW=$(cd "$(dirname "$0")/.." && pwd)
+OUT=${1:?package_vsix.sh <out>}
+mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
+NODE_OK=$(node -p 'const [a, b] = process.versions.node.split(".").map(Number); a > 22 || (a === 22 && b >= 12)' 2>/dev/null) \
+    || { echo "Node is not installed (needs 22.12 or later)" >&2; exit 1; }
+[ "$NODE_OK" = true ] || { echo "Node $(node -v) is too old (needs 22.12 or later)" >&2; exit 1; }
+"$FW/docker/version.sh" > /dev/null   # fw, the editor and the viewer are one version
+
+for pkg in editor viewer; do
+    echo "== fw-$pkg.vsix"
+    (cd "$FW/$pkg" && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run --silent package) > "$OUT/vsix-$pkg.log" 2>&1 \
+        || { tail -30 "$OUT/vsix-$pkg.log"; exit 1; }
+    cp "$FW/$pkg/dist/fw-$pkg.vsix" "$OUT/"
+    # Every bundle esbuild wrote (and the viewer's wasm decoders) must be in the .vsix: .vscodeignore is an
+    # allow-list, and a missing one only shows as a blank webview or a failing load (tests run from the source tree,
+    # so they cannot catch it)
+    PACKED=$(unzip -Z1 "$OUT/fw-$pkg.vsix")
+    for f in "$FW/$pkg"/dist/*.js "$FW/$pkg"/dist/*.css "$FW/$pkg"/dist/*.wasm; do
+        [ -e "$f" ] || continue
+        grep -qx "extension/dist/$(basename "$f")" <<< "$PACKED" \
+            || { echo "dist/$(basename "$f") is not in fw-$pkg.vsix: add it to $pkg/.vscodeignore" >&2; exit 1; }
+    done
+done

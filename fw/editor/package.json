@@ -439,7 +439,7 @@
           "type": "string",
           "scope": "application",
           "default": "",
-          "description": "The image that creates a project when fw is not installed here. Empty: fw-humble:<this extension's version>."
+          "description": "The image that creates a project when fw is not installed here. Empty: fw's release of this extension's version, ghcr.io/peichunhuang-1/fw-humble:<version> (docker login ghcr.io first while the repository is private). A fw built on this machine: fw-humble:<version>."
         }
       }
     }

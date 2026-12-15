@@ -7,6 +7,7 @@ usage: check_fw_pack.py <fw> <fw_container> <build_dir> <scratch_dir>
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -272,7 +273,12 @@ if deb_v1:
         check(expected in contents, f"missing {expected} in .deb contents")
 
     info = run(["dpkg-deb", "--info", deb_v1]).stdout
-    check("fw-humble (= " in info, f"missing fw-humble ABI pin in control:\n{info}")
+    # fw from this version to the next minor (docs/concepts/versioning.md); this fw is a source build, not a package
+    m = re.search(r"fw-humble \(>= ([0-9]+)\.([0-9]+)[^)]*\), fw-humble \(<< ([0-9]+)\.([0-9]+)~\)", info)
+    check(m is not None, f"missing the fw-humble range pin in control:\n{info}")
+    if m:
+        check((m[3], int(m[4])) == (m[1], int(m[2]) + 1), f"the pin's upper bound is not the next minor:\n{info}")
+    check("fw-humble (= " not in info, f"an exact fw-humble pin is left in control:\n{info}")
 
 # 2c. Pack v0.2.0 override check
 r = run([fw_bin, "pack", "--root", prov, "-o", deb_out, "--prefix", "/opt/ros/humble", "--version", "0.2.0", "--verify"], env=base_env)

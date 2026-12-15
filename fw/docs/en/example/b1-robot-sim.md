@@ -16,7 +16,7 @@ This chapter uses these things for the first time:
 In VS Code on your machine, run `fw: New project` from the command palette, enter the name `diffbot_fw`, then press **Reopen in Container** ([A0](a0-start.md#a03-the-two-example-projects)). Without the UI:
 
 ```bash
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work fw-humble:0.1.0 fw new diffbot_fw
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/peichunhuang-1/fw-humble:0.2.0 fw new diffbot_fw
 code diffbot_fw
 ```
 

@@ -1,6 +1,7 @@
 {
   "name": "@NAME@",
-  "build": { "dockerfile": "Dockerfile" },
+  // FW_IMAGE: the base image instead of fw's release that Dockerfile names (a fw built on this machine); unset, the release
+  "build": { "dockerfile": "Dockerfile", "args": { "FW_IMAGE": "${localEnv:FW_IMAGE}" } },
   "remoteUser": "fw",
   "runArgs": [
     // Add this robot's devices here, for example "--device=/dev/ttyUSB0"

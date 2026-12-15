@@ -45,20 +45,27 @@ Changes to the CLI, the editor, the documentation, the rules of `fw check`, or f
 
 ## fw versions and the ABI
 
-- **Patch releases** (`0.1.0` → `0.1.1`) do not raise the ABI.
-- **Minor releases** (`0.1` → `0.2`) may raise it; the release notes say so.
+- **Patch releases** (`0.2.0` → `0.2.1`) do not raise the ABI, and do not change what blocks use. fw's release checks it: a patch release whose `FW_ABI_VERSION` differs from its minor version's first release (`0.2.0`), or whose libraries `abidiff` finds incompatible with it, is not published.
+- **Minor releases** (`0.2` → `0.3`) may raise it; the release notes say so. Anything incompatible goes into a new minor version.
+- A pre-release of a version is `X.Y.Z-rc.N` (its package's version is `X.Y.Z~rc.N`, which apt places before `X.Y.Z`).
 - Before 1.0, a minor release may also change graph files or the API; `fw check` points out what has to change.
 
 Whether the ABI changed or not, rebuilding the project after upgrading fw is simplest: see the steps below.
 
 ## A .deb's dependencies
 
-A `.deb` made by `fw pack` always declares `Depends: fw-humble (= <the fw version it was built with>)`, binding it to the **exact version** of the fw that built it. So:
+A `.deb` made by `fw pack` always declares the fw it works with: **from the fw that built it up to the next minor version**. Built with fw 0.2.1, it says `Depends: fw-humble (>= 0.2.1), fw-humble (<< 0.3~)`. So:
 
-- on a machine with another fw installed, `apt-get install` refuses the package, instead of installing it and failing at load time;
-- upgrading fw (`apt-get install fw-humble`) makes apt remove or update the packages that depend on the old version.
+| fw installed | the package built with 0.2.1 |
+|---|---|
+| 0.2.1, 0.2.2, … (a later patch) | installs: patch releases keep the ABI |
+| 0.2.0 (older) | refused: it may use something 0.2.1 added |
+| 0.3.0, or its pre-release 0.3.0-rc.1 | refused: a minor version may change the ABI |
 
-After upgrading fw, run `fw pack` again with the new fw to make a new `.deb`. `fw pack --verify` checks that the package it made has this dependency.
+- On a machine with an fw it does not work with, `apt-get install` refuses the package, instead of installing it and failing at load time.
+- Upgrading fw to a new minor version (`apt-get install fw-humble`) makes apt remove or update the packages built for the old one.
+
+The lower bound is the version of the installed `fw-humble` package (a pre-release's too); when fw is not installed as a package (built from its source), the fw version. After upgrading fw to a new minor version, run `fw pack` again with it to make a new `.deb`; after a patch upgrade the old `.deb` still installs. `fw pack --verify` checks that the package it made has this dependency.
 
 The other dependencies come from two places:
 
@@ -86,4 +93,4 @@ fw skill --update    # renews .claude/skills/fw/SKILL.md to point at the new ver
 
 `build/`, `install/` and `log/` are removed so that no `.so` is left built with the old headers. A package still `mismatch` in `fw packages` is one installed under another prefix (`/opt/ros/humble`, say): it has to be rebuilt and packed again with the new fw.
 
-The development container's base image (`.devcontainer/`) is named after the fw version (`fw-humble:<version>`): when upgrading, change `FROM` in `.devcontainer/Dockerfile` too and rebuild the container.
+The development container's base image (`.devcontainer/`) is fw's release of a version, `ghcr.io/peichunhuang-1/fw-humble:<version>`, named in `FROM` in `.devcontainer/Dockerfile`: when upgrading, change the version there too and rebuild the container. While fw's repository is private, run `docker login ghcr.io` once on each machine, with a token that can read packages (`read:packages`). To try an fw built on this machine (`fw-humble:<version>`, from `fw/docker/build_base.sh`) without changing the file, set `FW_IMAGE=fw-humble:<version>` on the host and rebuild the container: `devcontainer.json` passes it to the Dockerfile.

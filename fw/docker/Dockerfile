@@ -3,6 +3,7 @@
 FROM ros:humble-ros-base
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ninja-build \
+        ccache \
         doxygen \
         libtinyxml2-dev \
         libopencv-core-dev \
