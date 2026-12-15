@@ -58,8 +58,8 @@ def listings(md):
 
 for project, p in spec.items():
     repo = root / "examples" / project
-    if not (repo / ".git").exists():
-        print(f"skip: examples/{project} is not checked out")
+    if git(repo, "rev-parse", "--show-toplevel", check=False).stdout.strip() != str(repo.resolve()):
+        print(f"skip: examples/{project} is not a checked-out submodule here")
         continue
     chapters = [k for k in p if k not in ("start", "beyond")]
     commits = {k: p[k] for k in ["start", *chapters]}
